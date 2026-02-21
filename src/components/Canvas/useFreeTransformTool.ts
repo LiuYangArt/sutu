@@ -65,6 +65,7 @@ interface DragState {
   startPivot: TransformPoint;
   shiftKey: boolean;
   altKey: boolean;
+  constrainedSkew: boolean;
 }
 
 interface EditableTarget {
@@ -72,9 +73,20 @@ interface EditableTarget {
   beforeImage: ImageData;
 }
 
+interface TransformLayerSource {
+  beforeImage: ImageData;
+  baseImage: ImageData | null;
+  floatingImage: ImageData | null;
+}
+
 interface OpenSessionOptions {
   skipSetTool?: boolean;
 }
+
+type TransformSelectionState = Pick<
+  SelectionSnapshot,
+  'hasSelection' | 'selectionMask' | 'selectionPath'
+>;
 
 function cloneImageData(imageData: ImageData): ImageData {
   return new ImageData(new Uint8ClampedArray(imageData.data), imageData.width, imageData.height);
@@ -125,10 +137,8 @@ function applyMaskClear(imageData: ImageData, selectionMask: ImageData | null): 
       const maskAlpha = selectionMask.data[(y * selectionMask.width + x) * 4 + 3] ?? 0;
       if (maskAlpha <= 0) continue;
       const i = (y * imageData.width + x) * 4;
-      imageData.data[i] = 0;
-      imageData.data[i + 1] = 0;
-      imageData.data[i + 2] = 0;
-      imageData.data[i + 3] = 0;
+      const remain = (255 - maskAlpha) / 255;
+      imageData.data[i + 3] = Math.round((imageData.data[i + 3] ?? 0) * remain);
     }
   }
 }
@@ -147,6 +157,128 @@ function clearRectInImageData(imageData: ImageData, bounds: TransformBounds): vo
       imageData.data[i + 3] = 0;
     }
   }
+}
+
+function splitImageBySelectionMask(
+  sourceImage: ImageData,
+  selectionMask: ImageData
+): { baseImage: ImageData; floatingImage: ImageData } {
+  const baseImage = cloneImageData(sourceImage);
+  const floatingImage = new ImageData(sourceImage.width, sourceImage.height);
+  const width = Math.min(sourceImage.width, selectionMask.width);
+  const height = Math.min(sourceImage.height, selectionMask.height);
+
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const i = (y * sourceImage.width + x) * 4;
+      const maskAlpha = selectionMask.data[(y * selectionMask.width + x) * 4 + 3] ?? 0;
+      if (maskAlpha <= 0) continue;
+      const maskFactor = maskAlpha / 255;
+      const remainFactor = 1 - maskFactor;
+      const sourceAlpha = sourceImage.data[i + 3] ?? 0;
+
+      baseImage.data[i + 3] = Math.round(sourceAlpha * remainFactor);
+
+      floatingImage.data[i] = sourceImage.data[i] ?? 0;
+      floatingImage.data[i + 1] = sourceImage.data[i + 1] ?? 0;
+      floatingImage.data[i + 2] = sourceImage.data[i + 2] ?? 0;
+      floatingImage.data[i + 3] = Math.round(sourceAlpha * maskFactor);
+    }
+  }
+
+  return { baseImage, floatingImage };
+}
+
+function normalizeMaskToBinary(mask: ImageData, threshold = 127): ImageData {
+  const output = new ImageData(mask.width, mask.height);
+  for (let i = 0; i < mask.data.length; i += 4) {
+    const alpha = mask.data[i + 3] ?? 0;
+    if (alpha > threshold) {
+      output.data[i] = 255;
+      output.data[i + 1] = 255;
+      output.data[i + 2] = 255;
+      output.data[i + 3] = 255;
+    } else {
+      output.data[i] = 0;
+      output.data[i + 1] = 0;
+      output.data[i + 2] = 0;
+      output.data[i + 3] = 0;
+    }
+  }
+  return output;
+}
+
+function isAxisAlignedRectContour(contour: SelectionPoint[]): boolean {
+  if (!contour || contour.length < 4) return false;
+  const EPSILON = 1e-4;
+  const points = [...contour];
+  const first = points[0];
+  const last = points[points.length - 1];
+  if (
+    first &&
+    last &&
+    Math.abs(first.x - last.x) <= EPSILON &&
+    Math.abs(first.y - last.y) <= EPSILON
+  ) {
+    points.pop();
+  }
+  if (points.length !== 4) return false;
+
+  const minX = Math.min(...points.map((p) => p.x));
+  const maxX = Math.max(...points.map((p) => p.x));
+  const minY = Math.min(...points.map((p) => p.y));
+  const maxY = Math.max(...points.map((p) => p.y));
+  if (maxX - minX <= EPSILON || maxY - minY <= EPSILON) return false;
+
+  const hasCorner = {
+    tl: false,
+    tr: false,
+    br: false,
+    bl: false,
+  };
+
+  for (const point of points) {
+    const onLeft = Math.abs(point.x - minX) <= EPSILON;
+    const onRight = Math.abs(point.x - maxX) <= EPSILON;
+    const onTop = Math.abs(point.y - minY) <= EPSILON;
+    const onBottom = Math.abs(point.y - maxY) <= EPSILON;
+    if (!(onLeft || onRight) || !(onTop || onBottom)) return false;
+    if (onLeft && onTop) hasCorner.tl = true;
+    if (onRight && onTop) hasCorner.tr = true;
+    if (onRight && onBottom) hasCorner.br = true;
+    if (onLeft && onBottom) hasCorner.bl = true;
+  }
+
+  return hasCorner.tl && hasCorner.tr && hasCorner.br && hasCorner.bl;
+}
+
+function shouldUseHardMaskForTransform(selectionPath: SelectionPoint[][]): boolean {
+  return selectionPath.length === 1 && isAxisAlignedRectContour(selectionPath[0] ?? []);
+}
+
+function resolveTransformSelectionMask(selectionState: TransformSelectionState): ImageData | null {
+  if (!selectionState.hasSelection || !selectionState.selectionMask) {
+    return null;
+  }
+  if (!shouldUseHardMaskForTransform(selectionState.selectionPath)) {
+    return selectionState.selectionMask;
+  }
+  return normalizeMaskToBinary(selectionState.selectionMask);
+}
+
+function isIdentityQuadForBounds(
+  quad: readonly TransformPoint[],
+  bounds: TransformBounds
+): boolean {
+  const sourceQuad = createQuadFromBounds(bounds);
+  return (
+    quad.length === sourceQuad.length &&
+    quad.every((point, index) => {
+      const src = sourceQuad[index];
+      if (!src) return false;
+      return Math.abs(point.x - src.x) <= 1e-6 && Math.abs(point.y - src.y) <= 1e-6;
+    })
+  );
 }
 
 function sampleBilinearAlpha(imageData: ImageData, x: number, y: number): number {
@@ -173,18 +305,32 @@ function sampleBilinearAlpha(imageData: ImageData, x: number, y: number): number
 function sampleBilinearRgba(
   imageData: ImageData,
   x: number,
-  y: number
+  y: number,
+  clampBounds?: {
+    minX: number;
+    minY: number;
+    maxX: number;
+    maxY: number;
+  } | null
 ): [number, number, number, number] {
   const width = imageData.width;
   const height = imageData.height;
   if (width <= 0 || height <= 0) return [0, 0, 0, 0];
-  if (x < 0 || y < 0 || x > width - 1 || y > height - 1) return [0, 0, 0, 0];
-  const x0 = Math.max(0, Math.min(width - 1, Math.floor(x)));
-  const y0 = Math.max(0, Math.min(height - 1, Math.floor(y)));
-  const x1 = Math.max(0, Math.min(width - 1, x0 + 1));
-  const y1 = Math.max(0, Math.min(height - 1, y0 + 1));
-  const tx = x - x0;
-  const ty = y - y0;
+
+  const minX = clampBounds ? Math.max(0, Math.min(width - 1, clampBounds.minX)) : 0;
+  const minY = clampBounds ? Math.max(0, Math.min(height - 1, clampBounds.minY)) : 0;
+  const maxX = clampBounds ? Math.max(minX, Math.min(width - 1, clampBounds.maxX)) : width - 1;
+  const maxY = clampBounds ? Math.max(minY, Math.min(height - 1, clampBounds.maxY)) : height - 1;
+
+  if (!clampBounds && (x < minX || y < minY || x > maxX || y > maxY)) return [0, 0, 0, 0];
+  const sampleX = Math.max(minX, Math.min(maxX, x));
+  const sampleY = Math.max(minY, Math.min(maxY, y));
+  const x0 = Math.max(minX, Math.min(maxX, Math.floor(sampleX)));
+  const y0 = Math.max(minY, Math.min(maxY, Math.floor(sampleY)));
+  const x1 = Math.max(minX, Math.min(maxX, x0 + 1));
+  const y1 = Math.max(minY, Math.min(maxY, y0 + 1));
+  const tx = sampleX - x0;
+  const ty = sampleY - y0;
   const idx = (xx: number, yy: number) => (yy * width + xx) * 4;
 
   const i00 = idx(x0, y0);
@@ -192,17 +338,231 @@ function sampleBilinearRgba(
   const i01 = idx(x0, y1);
   const i11 = idx(x1, y1);
 
-  const sampleChannel = (channel: number): number => {
-    const c00 = imageData.data[i00 + channel] ?? 0;
-    const c10 = imageData.data[i10 + channel] ?? 0;
-    const c01 = imageData.data[i01 + channel] ?? 0;
-    const c11 = imageData.data[i11 + channel] ?? 0;
+  const a00 = imageData.data[i00 + 3] ?? 0;
+  const a10 = imageData.data[i10 + 3] ?? 0;
+  const a01 = imageData.data[i01 + 3] ?? 0;
+  const a11 = imageData.data[i11 + 3] ?? 0;
+  const alpha0 = a00 * (1 - tx) + a10 * tx;
+  const alpha1 = a01 * (1 - tx) + a11 * tx;
+  const alpha = alpha0 * (1 - ty) + alpha1 * ty;
+  if (alpha <= 0) return [0, 0, 0, 0];
+
+  const samplePremulChannel = (channel: number): number => {
+    const c00 = (imageData.data[i00 + channel] ?? 0) * (a00 / 255);
+    const c10 = (imageData.data[i10 + channel] ?? 0) * (a10 / 255);
+    const c01 = (imageData.data[i01 + channel] ?? 0) * (a01 / 255);
+    const c11 = (imageData.data[i11 + channel] ?? 0) * (a11 / 255);
     const c0 = c00 * (1 - tx) + c10 * tx;
     const c1 = c01 * (1 - tx) + c11 * tx;
     return c0 * (1 - ty) + c1 * ty;
   };
 
-  return [sampleChannel(0), sampleChannel(1), sampleChannel(2), sampleChannel(3)];
+  const alphaNorm = alpha / 255;
+  if (alphaNorm <= 1e-8) return [0, 0, 0, 0];
+  const invAlpha = 1 / alphaNorm;
+  return [
+    clampByte(samplePremulChannel(0) * invAlpha),
+    clampByte(samplePremulChannel(1) * invAlpha),
+    clampByte(samplePremulChannel(2) * invAlpha),
+    clampByte(alpha),
+  ];
+}
+
+const EDGE_AA_SUBPIXEL_OFFSETS: ReadonlyArray<TransformPoint> = [
+  { x: -0.25, y: -0.25 },
+  { x: 0.25, y: -0.25 },
+  { x: -0.25, y: 0.25 },
+  { x: 0.25, y: 0.25 },
+];
+const EDGE_AA_THRESHOLD = 0.75;
+
+function clampByte(value: number): number {
+  return Math.max(0, Math.min(255, value));
+}
+
+function blendSourceOverPixel(
+  imageData: ImageData,
+  pixelIndex: number,
+  srcR: number,
+  srcG: number,
+  srcB: number,
+  srcA: number
+): void {
+  const clampedSrcA = clampByte(srcA);
+  if (clampedSrcA <= 0) return;
+  const srcAlpha = clampedSrcA / 255;
+
+  const dstR = imageData.data[pixelIndex] ?? 0;
+  const dstG = imageData.data[pixelIndex + 1] ?? 0;
+  const dstB = imageData.data[pixelIndex + 2] ?? 0;
+  const dstAByte = imageData.data[pixelIndex + 3] ?? 0;
+  const dstAlpha = dstAByte / 255;
+
+  const outAlpha = srcAlpha + dstAlpha * (1 - srcAlpha);
+  if (outAlpha <= 1e-8) {
+    imageData.data[pixelIndex] = 0;
+    imageData.data[pixelIndex + 1] = 0;
+    imageData.data[pixelIndex + 2] = 0;
+    imageData.data[pixelIndex + 3] = 0;
+    return;
+  }
+
+  const outPremulR = srcR * srcAlpha + dstR * dstAlpha * (1 - srcAlpha);
+  const outPremulG = srcG * srcAlpha + dstG * dstAlpha * (1 - srcAlpha);
+  const outPremulB = srcB * srcAlpha + dstB * dstAlpha * (1 - srcAlpha);
+  const unpremul = 1 / outAlpha;
+
+  imageData.data[pixelIndex] = clampByte(outPremulR * unpremul);
+  imageData.data[pixelIndex + 1] = clampByte(outPremulG * unpremul);
+  imageData.data[pixelIndex + 2] = clampByte(outPremulB * unpremul);
+  imageData.data[pixelIndex + 3] = clampByte(outAlpha * 255);
+}
+
+function isInsideSourceBounds(
+  point: TransformPoint,
+  sourceBounds: TransformBounds,
+  srcRight: number,
+  srcBottom: number,
+  boundaryPadding = 0
+): boolean {
+  return (
+    point.x >= sourceBounds.x - boundaryPadding &&
+    point.y >= sourceBounds.y - boundaryPadding &&
+    point.x <= srcRight + boundaryPadding &&
+    point.y <= srcBottom + boundaryPadding
+  );
+}
+
+function shouldUseEdgeAA(
+  point: TransformPoint,
+  sourceBounds: TransformBounds,
+  srcRight: number,
+  srcBottom: number,
+  boundaryPadding = 0
+): boolean {
+  if (!isInsideSourceBounds(point, sourceBounds, srcRight, srcBottom, boundaryPadding)) {
+    return true;
+  }
+  const left = sourceBounds.x - boundaryPadding;
+  const top = sourceBounds.y - boundaryPadding;
+  const right = srcRight + boundaryPadding;
+  const bottom = srcBottom + boundaryPadding;
+  const minDistanceToEdge = Math.min(
+    point.x - left,
+    right - point.x,
+    point.y - top,
+    bottom - point.y
+  );
+  return minDistanceToEdge < EDGE_AA_THRESHOLD;
+}
+
+function sampleProjectivePixel(args: {
+  inverse: readonly number[];
+  dstX: number;
+  dstY: number;
+  sourceImage: ImageData;
+  sourceBounds: TransformBounds;
+  srcRight: number;
+  srcBottom: number;
+  selectionMask: ImageData | null;
+  sourceEdgePadding: number;
+  clampSourceSamplingToBounds: boolean;
+}): [number, number, number, number] {
+  const samplingBounds = args.clampSourceSamplingToBounds
+    ? {
+        minX: args.sourceBounds.x,
+        minY: args.sourceBounds.y,
+        maxX: args.srcRight,
+        maxY: args.srcBottom,
+      }
+    : null;
+  const centerProjected = projectPointByHomography(args.inverse, {
+    x: args.dstX,
+    y: args.dstY,
+  });
+  if (
+    centerProjected &&
+    !shouldUseEdgeAA(
+      centerProjected,
+      args.sourceBounds,
+      args.srcRight,
+      args.srcBottom,
+      args.sourceEdgePadding
+    )
+  ) {
+    const maskAlpha = args.selectionMask
+      ? sampleBilinearAlpha(args.selectionMask, centerProjected.x, centerProjected.y)
+      : 255;
+    if (maskAlpha <= 0) return [0, 0, 0, 0];
+    const [r, g, b, a] = sampleBilinearRgba(
+      args.sourceImage,
+      centerProjected.x,
+      centerProjected.y,
+      samplingBounds
+    );
+    const mixedAlpha = a * (maskAlpha / 255);
+    if (mixedAlpha <= 0) return [0, 0, 0, 0];
+    return [r, g, b, mixedAlpha];
+  }
+
+  let accumPremulR = 0;
+  let accumPremulG = 0;
+  let accumPremulB = 0;
+  let accumAlpha = 0;
+
+  for (const offset of EDGE_AA_SUBPIXEL_OFFSETS) {
+    const projected = projectPointByHomography(args.inverse, {
+      x: args.dstX + offset.x,
+      y: args.dstY + offset.y,
+    });
+    if (!projected) continue;
+    if (
+      !isInsideSourceBounds(
+        projected,
+        args.sourceBounds,
+        args.srcRight,
+        args.srcBottom,
+        args.sourceEdgePadding
+      )
+    ) {
+      continue;
+    }
+    const maskAlpha = args.selectionMask
+      ? sampleBilinearAlpha(args.selectionMask, projected.x, projected.y)
+      : 255;
+    if (maskAlpha <= 0) continue;
+
+    const [r, g, b, a] = sampleBilinearRgba(
+      args.sourceImage,
+      projected.x,
+      projected.y,
+      samplingBounds
+    );
+    const mixedAlpha = a * (maskAlpha / 255);
+    if (mixedAlpha <= 0) continue;
+    const alphaNorm = mixedAlpha / 255;
+    accumPremulR += r * alphaNorm;
+    accumPremulG += g * alphaNorm;
+    accumPremulB += b * alphaNorm;
+    accumAlpha += mixedAlpha;
+  }
+
+  const sampleCount = EDGE_AA_SUBPIXEL_OFFSETS.length;
+  if (sampleCount <= 0) return [0, 0, 0, 0];
+  const outAlpha = accumAlpha / sampleCount;
+  if (outAlpha <= 0) return [0, 0, 0, 0];
+
+  const premulR = accumPremulR / sampleCount;
+  const premulG = accumPremulG / sampleCount;
+  const premulB = accumPremulB / sampleCount;
+  const unpremulScale = 255 / outAlpha;
+
+  return [
+    clampByte(premulR * unpremulScale),
+    clampByte(premulG * unpremulScale),
+    clampByte(premulB * unpremulScale),
+    clampByte(outAlpha),
+  ];
 }
 
 function renderProjectiveTransformedImage(args: {
@@ -210,10 +570,14 @@ function renderProjectiveTransformedImage(args: {
   sourceBounds: TransformBounds;
   quad: TransformPoint[];
   selectionMask: ImageData | null;
+  baseImage?: ImageData | null;
 }): ImageData {
-  const output = cloneImageData(args.sourceImage);
-  applyMaskClear(output, args.selectionMask);
-  if (!args.selectionMask) {
+  const hasBaseImage = !!args.baseImage;
+  const output = args.baseImage ? cloneImageData(args.baseImage) : cloneImageData(args.sourceImage);
+  if (!args.baseImage) {
+    applyMaskClear(output, args.selectionMask);
+  }
+  if (!args.baseImage && !args.selectionMask) {
     clearRectInImageData(output, args.sourceBounds);
   }
 
@@ -240,35 +604,35 @@ function renderProjectiveTransformedImage(args: {
   );
   const srcRight = args.sourceBounds.x + args.sourceBounds.width - 1;
   const srcBottom = args.sourceBounds.y + args.sourceBounds.height - 1;
+  const clampSourceSamplingToBounds = hasBaseImage;
+  const sourceEdgePadding = clampSourceSamplingToBounds ? 0.5 : 0;
   const dstRight = dstBounds.x + dstBounds.width;
   const dstBottom = dstBounds.y + dstBounds.height;
 
   for (let y = Math.floor(dstBounds.y); y < dstBottom; y += 1) {
     for (let x = Math.floor(dstBounds.x); x < dstRight; x += 1) {
-      const projected = projectPointByHomography(inverse, { x: x + 0.5, y: y + 0.5 });
-      if (!projected) continue;
-      if (
-        projected.x < args.sourceBounds.x ||
-        projected.y < args.sourceBounds.y ||
-        projected.x > srcRight ||
-        projected.y > srcBottom
-      ) {
-        continue;
-      }
-
-      const maskAlpha = args.selectionMask
-        ? sampleBilinearAlpha(args.selectionMask, projected.x, projected.y)
-        : 255;
-      if (maskAlpha <= 0) continue;
-
-      const [r, g, b, a] = sampleBilinearRgba(args.sourceImage, projected.x, projected.y);
-      const mixedAlpha = a * (maskAlpha / 255);
-      if (mixedAlpha <= 0) continue;
+      const [r, g, b, a] = sampleProjectivePixel({
+        inverse,
+        dstX: x,
+        dstY: y,
+        sourceImage: args.sourceImage,
+        sourceBounds: args.sourceBounds,
+        srcRight,
+        srcBottom,
+        selectionMask: args.selectionMask,
+        sourceEdgePadding,
+        clampSourceSamplingToBounds,
+      });
+      if (a <= 0) continue;
       const outIndex = (y * output.width + x) * 4;
-      output.data[outIndex] = Math.round(r);
-      output.data[outIndex + 1] = Math.round(g);
-      output.data[outIndex + 2] = Math.round(b);
-      output.data[outIndex + 3] = Math.round(mixedAlpha);
+      if (hasBaseImage) {
+        blendSourceOverPixel(output, outIndex, r, g, b, a);
+      } else {
+        output.data[outIndex] = Math.round(r);
+        output.data[outIndex + 1] = Math.round(g);
+        output.data[outIndex + 2] = Math.round(b);
+        output.data[outIndex + 3] = Math.round(a);
+      }
     }
   }
 
@@ -280,8 +644,23 @@ function transformSelectionMaskProjective(args: {
   sourceBounds: TransformBounds;
   quad: TransformPoint[];
 }): ImageData {
-  const output = new ImageData(args.selectionMask.width, args.selectionMask.height);
   const sourceQuad = createQuadFromBounds(args.sourceBounds);
+  const isIdentity =
+    args.quad.length === sourceQuad.length &&
+    args.quad.every((point, index) => {
+      const src = sourceQuad[index];
+      if (!src) return false;
+      return Math.abs(point.x - src.x) <= 1e-6 && Math.abs(point.y - src.y) <= 1e-6;
+    });
+  if (isIdentity) {
+    return new ImageData(
+      new Uint8ClampedArray(args.selectionMask.data),
+      args.selectionMask.width,
+      args.selectionMask.height
+    );
+  }
+
+  const output = new ImageData(args.selectionMask.width, args.selectionMask.height);
   const forward = solveHomography(sourceQuad, args.quad);
   const inverse = forward ? invertHomography(forward) : null;
   if (!inverse) {
@@ -309,7 +688,7 @@ function transformSelectionMaskProjective(args: {
 
   for (let y = Math.floor(dstBounds.y); y < dstBottom; y += 1) {
     for (let x = Math.floor(dstBounds.x); x < dstRight; x += 1) {
-      const projected = projectPointByHomography(inverse, { x: x + 0.5, y: y + 0.5 });
+      const projected = projectPointByHomography(inverse, { x, y });
       if (!projected) continue;
       if (
         projected.x < args.sourceBounds.x ||
@@ -399,7 +778,7 @@ export function useFreeTransformTool({
 
   const sessionRef = useRef<TransformSessionState | null>(null);
   const dragRef = useRef<DragState | null>(null);
-  const sourceMapRef = useRef<Map<string, ImageData>>(new Map());
+  const sourceMapRef = useRef<Map<string, TransformLayerSource>>(new Map());
   const prevToolRef = useRef<ToolType | null>(currentTool);
   const prevObservedToolRef = useRef<ToolType>(currentTool);
   const prevObservedLayerRef = useRef<string | null>(activeLayerId);
@@ -421,16 +800,33 @@ export function useFreeTransformTool({
       const selectionMask = target.selectionBefore?.hasSelection
         ? target.selectionBefore.selectionMask
         : null;
+      const hasSelection = !!selectionMask;
+      const isIdentity = isIdentityQuadForBounds(target.quad, target.sourceBounds);
 
       for (const layerId of target.targetLayerIds) {
-        const sourceImage = sourceMapRef.current.get(layerId);
-        if (!sourceImage) continue;
-        const nextImage = renderProjectiveTransformedImage({
-          sourceImage,
-          sourceBounds: target.sourceBounds,
-          quad: target.quad,
-          selectionMask,
-        });
+        const sourceEntry = sourceMapRef.current.get(layerId);
+        if (!sourceEntry) continue;
+        let nextImage: ImageData;
+        if (hasSelection && sourceEntry.baseImage && sourceEntry.floatingImage) {
+          if (isIdentity) {
+            nextImage = cloneImageData(sourceEntry.beforeImage);
+          } else {
+            nextImage = renderProjectiveTransformedImage({
+              sourceImage: sourceEntry.floatingImage,
+              sourceBounds: target.sourceBounds,
+              quad: target.quad,
+              selectionMask: null,
+              baseImage: sourceEntry.baseImage,
+            });
+          }
+        } else {
+          nextImage = renderProjectiveTransformedImage({
+            sourceImage: sourceEntry.beforeImage,
+            sourceBounds: target.sourceBounds,
+            quad: target.quad,
+            selectionMask: null,
+          });
+        }
         renderer.setLayerImageData(layerId, nextImage);
       }
       markLayerDirty(target.targetLayerIds);
@@ -445,9 +841,9 @@ export function useFreeTransformTool({
     const current = sessionRef.current;
     if (!renderer || !current) return;
     for (const layerId of current.targetLayerIds) {
-      const beforeImage = sourceMapRef.current.get(layerId);
-      if (!beforeImage) continue;
-      renderer.setLayerImageData(layerId, beforeImage);
+      const sourceEntry = sourceMapRef.current.get(layerId);
+      if (!sourceEntry?.beforeImage) continue;
+      renderer.setLayerImageData(layerId, sourceEntry.beforeImage);
     }
     markLayerDirty(current.targetLayerIds);
     compositeAndRender();
@@ -509,19 +905,25 @@ export function useFreeTransformTool({
         pushToast(t('transform.toast.emptyContent'), { variant: 'error' });
         return false;
       }
+      const transformSelectionMask = resolveTransformSelectionMask(selectionState);
 
       let sourceBounds: TransformBounds | null = null;
-      if (selectionState.hasSelection && selectionState.selectionMask && selectionState.bounds) {
-        sourceBounds = clampBoundsToCanvas(
-          {
-            x: selectionState.bounds.x,
-            y: selectionState.bounds.y,
-            width: selectionState.bounds.width,
-            height: selectionState.bounds.height,
-          },
-          width,
-          height
-        );
+      if (selectionState.hasSelection && transformSelectionMask) {
+        const maskDrivenBounds = computeAlphaBounds(transformSelectionMask);
+        if (maskDrivenBounds) {
+          sourceBounds = clampBoundsToCanvas(maskDrivenBounds, width, height);
+        } else if (selectionState.bounds) {
+          sourceBounds = clampBoundsToCanvas(
+            {
+              x: selectionState.bounds.x,
+              y: selectionState.bounds.y,
+              width: selectionState.bounds.width,
+              height: selectionState.bounds.height,
+            },
+            width,
+            height
+          );
+        }
       } else {
         for (const target of targets) {
           sourceBounds = unionBounds(sourceBounds, computeAlphaBounds(target.beforeImage));
@@ -534,7 +936,21 @@ export function useFreeTransformTool({
       }
 
       onBeforeCanvasMutation?.();
-      sourceMapRef.current = new Map(targets.map((target) => [target.id, target.beforeImage]));
+      sourceMapRef.current = new Map(
+        targets.map((target) => {
+          const sourceEntry: TransformLayerSource = {
+            beforeImage: target.beforeImage,
+            baseImage: null,
+            floatingImage: null,
+          };
+          if (selectionState.hasSelection && transformSelectionMask) {
+            const split = splitImageBySelectionMask(target.beforeImage, transformSelectionMask);
+            sourceEntry.baseImage = split.baseImage;
+            sourceEntry.floatingImage = split.floatingImage;
+          }
+          return [target.id, sourceEntry];
+        })
+      );
 
       const quad = createQuadFromBounds(sourceBounds);
       const warp = buildWarpControlPointsFromQuad(quad);
@@ -563,7 +979,7 @@ export function useFreeTransformTool({
         selectionBefore: selectionState.hasSelection
           ? {
               hasSelection: selectionState.hasSelection,
-              selectionMask: selectionState.selectionMask,
+              selectionMask: transformSelectionMask,
               selectionMaskPending: false,
               selectionPath: selectionState.selectionPath,
               bounds: selectionState.bounds,
@@ -607,7 +1023,8 @@ export function useFreeTransformTool({
         afterImage?: ImageData;
       }> = [];
       for (const layerId of current.targetLayerIds) {
-        const beforeImage = sourceMapRef.current.get(layerId);
+        const sourceEntry = sourceMapRef.current.get(layerId);
+        const beforeImage = sourceEntry?.beforeImage;
         const afterImage = renderer.getLayerImageData(layerId);
         if (!beforeImage || !afterImage) continue;
         historyLayers.push({ layerId, beforeImage, afterImage: cloneImageData(afterImage) });
@@ -854,6 +1271,11 @@ export function useFreeTransformTool({
         startPivot: clonePoint(current.pivot),
         shiftKey: event.shiftKey,
         altKey: event.altKey,
+        constrainedSkew:
+          mode === 'skew' &&
+          isEdgeHandle(hit.kind) &&
+          (event.ctrlKey || event.metaKey) &&
+          event.shiftKey,
       };
       dragRef.current = drag;
       setDragState(drag);
@@ -934,26 +1356,50 @@ export function useFreeTransformTool({
         switch (drag.handle) {
           case 'edge-top':
             if (nextQuad[0] && nextQuad[1] && drag.startQuad[0] && drag.startQuad[1]) {
-              nextQuad[0] = { x: drag.startQuad[0].x + dx, y: drag.startQuad[0].y };
-              nextQuad[1] = { x: drag.startQuad[1].x + dx, y: drag.startQuad[1].y };
+              nextQuad[0] = {
+                x: drag.startQuad[0].x + dx,
+                y: drag.startQuad[0].y + (drag.constrainedSkew ? 0 : dy),
+              };
+              nextQuad[1] = {
+                x: drag.startQuad[1].x + dx,
+                y: drag.startQuad[1].y + (drag.constrainedSkew ? 0 : dy),
+              };
             }
             break;
           case 'edge-bottom':
             if (nextQuad[2] && nextQuad[3] && drag.startQuad[2] && drag.startQuad[3]) {
-              nextQuad[2] = { x: drag.startQuad[2].x + dx, y: drag.startQuad[2].y };
-              nextQuad[3] = { x: drag.startQuad[3].x + dx, y: drag.startQuad[3].y };
+              nextQuad[2] = {
+                x: drag.startQuad[2].x + dx,
+                y: drag.startQuad[2].y + (drag.constrainedSkew ? 0 : dy),
+              };
+              nextQuad[3] = {
+                x: drag.startQuad[3].x + dx,
+                y: drag.startQuad[3].y + (drag.constrainedSkew ? 0 : dy),
+              };
             }
             break;
           case 'edge-left':
             if (nextQuad[0] && nextQuad[3] && drag.startQuad[0] && drag.startQuad[3]) {
-              nextQuad[0] = { x: drag.startQuad[0].x, y: drag.startQuad[0].y + dy };
-              nextQuad[3] = { x: drag.startQuad[3].x, y: drag.startQuad[3].y + dy };
+              nextQuad[0] = {
+                x: drag.startQuad[0].x + (drag.constrainedSkew ? 0 : dx),
+                y: drag.startQuad[0].y + dy,
+              };
+              nextQuad[3] = {
+                x: drag.startQuad[3].x + (drag.constrainedSkew ? 0 : dx),
+                y: drag.startQuad[3].y + dy,
+              };
             }
             break;
           case 'edge-right':
             if (nextQuad[1] && nextQuad[2] && drag.startQuad[1] && drag.startQuad[2]) {
-              nextQuad[1] = { x: drag.startQuad[1].x, y: drag.startQuad[1].y + dy };
-              nextQuad[2] = { x: drag.startQuad[2].x, y: drag.startQuad[2].y + dy };
+              nextQuad[1] = {
+                x: drag.startQuad[1].x + (drag.constrainedSkew ? 0 : dx),
+                y: drag.startQuad[1].y + dy,
+              };
+              nextQuad[2] = {
+                x: drag.startQuad[2].x + (drag.constrainedSkew ? 0 : dx),
+                y: drag.startQuad[2].y + dy,
+              };
             }
             break;
         }

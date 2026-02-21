@@ -18,6 +18,168 @@ function createImage(): ImageData {
   return image;
 }
 
+function createOpaqueRectImage(
+  width: number,
+  height: number,
+  bounds: { x: number; y: number; width: number; height: number }
+): ImageData {
+  const image = new ImageData(width, height);
+  const right = Math.min(width, bounds.x + bounds.width);
+  const bottom = Math.min(height, bounds.y + bounds.height);
+  for (let y = Math.max(0, bounds.y); y < bottom; y += 1) {
+    for (let x = Math.max(0, bounds.x); x < right; x += 1) {
+      const index = (y * width + x) * 4;
+      image.data[index] = 180;
+      image.data[index + 1] = 140;
+      image.data[index + 2] = 90;
+      image.data[index + 3] = 255;
+    }
+  }
+  return image;
+}
+
+function createPatternImage(width: number, height: number): ImageData {
+  const image = new ImageData(width, height);
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const i = (y * width + x) * 4;
+      image.data[i] = (x * 31 + y * 13) % 256;
+      image.data[i + 1] = (x * 17 + y * 29) % 256;
+      image.data[i + 2] = (x * 11 + y * 7) % 256;
+      image.data[i + 3] = 255;
+    }
+  }
+  return image;
+}
+
+function createSoftRectSelectionMask(
+  width: number,
+  height: number,
+  bounds: { x: number; y: number; width: number; height: number }
+): ImageData {
+  const mask = new ImageData(width, height);
+  const right = bounds.x + bounds.width - 1;
+  const bottom = bounds.y + bounds.height - 1;
+  for (let y = bounds.y; y <= bottom; y += 1) {
+    for (let x = bounds.x; x <= right; x += 1) {
+      const i = (y * width + x) * 4;
+      const onEdge = x === bounds.x || x === right || y === bounds.y || y === bottom;
+      const alpha = onEdge ? 128 : 255;
+      mask.data[i] = 255;
+      mask.data[i + 1] = 255;
+      mask.data[i + 2] = 255;
+      mask.data[i + 3] = alpha;
+    }
+  }
+  return mask;
+}
+
+function createHardRectSelectionMask(
+  width: number,
+  height: number,
+  bounds: { x: number; y: number; width: number; height: number }
+): ImageData {
+  const mask = new ImageData(width, height);
+  const right = bounds.x + bounds.width - 1;
+  const bottom = bounds.y + bounds.height - 1;
+  for (let y = bounds.y; y <= bottom; y += 1) {
+    for (let x = bounds.x; x <= right; x += 1) {
+      const i = (y * width + x) * 4;
+      mask.data[i] = 255;
+      mask.data[i + 1] = 255;
+      mask.data[i + 2] = 255;
+      mask.data[i + 3] = 255;
+    }
+  }
+  return mask;
+}
+
+function createSolidImage(
+  width: number,
+  height: number,
+  rgba: [number, number, number, number]
+): ImageData {
+  const image = new ImageData(width, height);
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const i = (y * width + x) * 4;
+      image.data[i] = rgba[0];
+      image.data[i + 1] = rgba[1];
+      image.data[i + 2] = rgba[2];
+      image.data[i + 3] = rgba[3];
+    }
+  }
+  return image;
+}
+
+function hasPartialAlpha(image: ImageData): boolean {
+  for (let i = 3; i < image.data.length; i += 4) {
+    const alpha = image.data[i] ?? 0;
+    if (alpha > 0 && alpha < 255) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function setupToolHarness(args: { image: ImageData; width: number; height: number }) {
+  let currentImage = args.image;
+  const setTool = vi.fn();
+  const compositeAndRender = vi.fn();
+  const markLayerDirty = vi.fn();
+  const updateThumbnail = vi.fn();
+  const renderer = {
+    getLayerImageData: vi.fn(() => currentImage),
+    setLayerImageData: vi.fn((_id: string, nextImage: ImageData) => {
+      currentImage = nextImage;
+    }),
+  };
+  const layerRendererRef = { current: renderer as unknown as LayerRenderer };
+
+  useDocumentStore.setState({
+    width: args.width,
+    height: args.height,
+    layers: [
+      {
+        id: 'layer-1',
+        name: 'Layer 1',
+        type: 'raster',
+        visible: true,
+        locked: false,
+        opacity: 100,
+        blendMode: 'normal',
+        isBackground: false,
+      },
+    ],
+    activeLayerId: 'layer-1',
+    selectedLayerIds: ['layer-1'],
+    layerSelectionAnchorId: 'layer-1',
+  });
+
+  const hook = renderHook(() =>
+    useFreeTransformTool({
+      currentTool: 'brush',
+      setTool,
+      activeLayerId: 'layer-1',
+      selectedLayerIds: ['layer-1'],
+      layers: useDocumentStore.getState().layers,
+      width: args.width,
+      height: args.height,
+      scale: 1,
+      layerRendererRef,
+      gpuDisplayActive: true,
+      compositeAndRender,
+      markLayerDirty,
+      updateThumbnail,
+    })
+  );
+
+  return {
+    ...hook,
+    getCurrentImage: () => currentImage,
+  };
+}
+
 function mockCanvasGetContext(
   this: HTMLCanvasElement,
   contextId: '2d',
@@ -88,36 +250,7 @@ describe('useFreeTransformTool', () => {
 
   it('maintains local undo/redo without polluting document history before commit', async () => {
     const image = createImage();
-    let currentImage = image;
-    const setTool = vi.fn();
-    const compositeAndRender = vi.fn();
-    const markLayerDirty = vi.fn();
-    const updateThumbnail = vi.fn();
-    const renderer = {
-      getLayerImageData: vi.fn(() => currentImage),
-      setLayerImageData: vi.fn((_id: string, nextImage: ImageData) => {
-        currentImage = nextImage;
-      }),
-    };
-    const layerRendererRef = { current: renderer as unknown as LayerRenderer };
-
-    const { result } = renderHook(() =>
-      useFreeTransformTool({
-        currentTool: 'brush',
-        setTool,
-        activeLayerId: 'layer-1',
-        selectedLayerIds: ['layer-1'],
-        layers: useDocumentStore.getState().layers,
-        width: 8,
-        height: 8,
-        scale: 1,
-        layerRendererRef,
-        gpuDisplayActive: true,
-        compositeAndRender,
-        markLayerDirty,
-        updateThumbnail,
-      })
-    );
+    const { result } = setupToolHarness({ image, width: 8, height: 8 });
 
     act(() => {
       expect(result.current.openSession()).toBe(true);
@@ -138,5 +271,379 @@ describe('useFreeTransformTool', () => {
     expect(committed).toBe(true);
     expect(useHistoryStore.getState().undoStack).toHaveLength(1);
     expect(useHistoryStore.getState().undoStack[0]?.type).toBe('transform');
+  });
+
+  it('keeps pixels unchanged when opening transform session with existing soft-edge selection', () => {
+    const width = 24;
+    const height = 24;
+    const image = createPatternImage(width, height);
+    const before = new Uint8ClampedArray(image.data);
+    const selectionBounds = { x: 6, y: 5, width: 10, height: 11 };
+    const selectionMask = createSoftRectSelectionMask(width, height, selectionBounds);
+
+    useSelectionStore.getState().applySnapshot({
+      hasSelection: true,
+      selectionMask,
+      selectionMaskPending: false,
+      selectionPath: [
+        [
+          { x: selectionBounds.x, y: selectionBounds.y },
+          { x: selectionBounds.x + selectionBounds.width, y: selectionBounds.y },
+          {
+            x: selectionBounds.x + selectionBounds.width,
+            y: selectionBounds.y + selectionBounds.height,
+          },
+          { x: selectionBounds.x, y: selectionBounds.y + selectionBounds.height },
+        ],
+      ],
+      bounds: selectionBounds,
+    });
+
+    const { result, getCurrentImage } = setupToolHarness({ image, width, height });
+
+    act(() => {
+      expect(result.current.openSession()).toBe(true);
+    });
+
+    expect(Array.from(getCurrentImage().data)).toEqual(Array.from(before));
+  });
+
+  it('source-over composites transformed floating selection over base without hollow seam', () => {
+    const width = 40;
+    const height = 40;
+    const image = createSolidImage(width, height, [90, 160, 80, 255]);
+    const selectionBounds = { x: 10, y: 10, width: 12, height: 12 };
+    const selectionMask = createSoftRectSelectionMask(width, height, selectionBounds);
+
+    useSelectionStore.getState().applySnapshot({
+      hasSelection: true,
+      selectionMask,
+      selectionMaskPending: false,
+      selectionPath: [
+        [
+          { x: selectionBounds.x, y: selectionBounds.y },
+          { x: selectionBounds.x + selectionBounds.width, y: selectionBounds.y },
+          {
+            x: selectionBounds.x + selectionBounds.width,
+            y: selectionBounds.y + selectionBounds.height,
+          },
+          { x: selectionBounds.x, y: selectionBounds.y + selectionBounds.height },
+        ],
+      ],
+      bounds: selectionBounds,
+    });
+
+    const { result, getCurrentImage } = setupToolHarness({ image, width, height });
+
+    act(() => {
+      expect(result.current.openSession()).toBe(true);
+    });
+
+    const currentBounds = result.current.displayBounds;
+    expect(currentBounds).toBeTruthy();
+    if (!currentBounds) return;
+
+    act(() => {
+      result.current.updateProperties({ x: currentBounds.x + 0.1 });
+    });
+
+    const probeX = selectionBounds.x + 2;
+    const probeY = selectionBounds.y;
+    const probeIndex = (probeY * width + probeX) * 4 + 3;
+    const probeAlpha = getCurrentImage().data[probeIndex] ?? 0;
+    expect(probeAlpha).toBeGreaterThanOrEqual(150);
+  });
+
+  it('keeps bottom edge opaque when only top edge is skewed for hard-rect selection', () => {
+    const width = 120;
+    const height = 100;
+    const image = createSolidImage(width, height, [230, 230, 230, 255]);
+    const selectionBounds = { x: 24, y: 20, width: 48, height: 36 };
+    const selectionMask = createHardRectSelectionMask(width, height, selectionBounds);
+
+    useSelectionStore.getState().applySnapshot({
+      hasSelection: true,
+      selectionMask,
+      selectionMaskPending: false,
+      selectionPath: [
+        [
+          { x: selectionBounds.x, y: selectionBounds.y },
+          { x: selectionBounds.x + selectionBounds.width, y: selectionBounds.y },
+          {
+            x: selectionBounds.x + selectionBounds.width,
+            y: selectionBounds.y + selectionBounds.height,
+          },
+          { x: selectionBounds.x, y: selectionBounds.y + selectionBounds.height },
+        ],
+      ],
+      bounds: selectionBounds,
+    });
+
+    const { result, getCurrentImage } = setupToolHarness({ image, width, height });
+
+    act(() => {
+      expect(result.current.openSession()).toBe(true);
+    });
+
+    const startQuad = result.current.session?.quad.map((point) => ({ ...point }));
+    expect(startQuad).toBeTruthy();
+    if (!startQuad) return;
+    const topMid = {
+      x: (startQuad[0]!.x + startQuad[1]!.x) * 0.5,
+      y: (startQuad[0]!.y + startQuad[1]!.y) * 0.5,
+    };
+
+    act(() => {
+      expect(
+        result.current.handlePointerDown(topMid, {
+          pointerId: 4,
+          ctrlKey: true,
+          metaKey: false,
+          altKey: false,
+          shiftKey: false,
+        })
+      ).toBe(true);
+      result.current.handlePointerMove({ x: topMid.x + 18, y: topMid.y });
+      result.current.handlePointerUp(4);
+    });
+
+    const after = getCurrentImage();
+    const probeY = selectionBounds.y + selectionBounds.height - 1;
+    const probeX = selectionBounds.x + Math.floor(selectionBounds.width * 0.5);
+    const probeIndex = (probeY * width + probeX) * 4 + 3;
+    const probeAlpha = after.data[probeIndex] ?? 0;
+
+    expect(probeAlpha).toBeGreaterThanOrEqual(250);
+  });
+
+  it('normalizes axis-aligned rect selection mask to avoid bottom seam during skew', () => {
+    const width = 120;
+    const height = 100;
+    const image = createSolidImage(width, height, [230, 230, 230, 255]);
+    const selectionBounds = { x: 24, y: 20, width: 48, height: 36 };
+    const selectionMask = createSoftRectSelectionMask(width, height, selectionBounds);
+
+    useSelectionStore.getState().applySnapshot({
+      hasSelection: true,
+      selectionMask,
+      selectionMaskPending: false,
+      selectionPath: [
+        [
+          { x: selectionBounds.x, y: selectionBounds.y, type: 'polygonal' },
+          {
+            x: selectionBounds.x + selectionBounds.width,
+            y: selectionBounds.y,
+            type: 'polygonal',
+          },
+          {
+            x: selectionBounds.x + selectionBounds.width,
+            y: selectionBounds.y + selectionBounds.height,
+            type: 'polygonal',
+          },
+          {
+            x: selectionBounds.x,
+            y: selectionBounds.y + selectionBounds.height,
+            type: 'polygonal',
+          },
+          { x: selectionBounds.x, y: selectionBounds.y, type: 'polygonal' },
+        ],
+      ],
+      bounds: selectionBounds,
+    });
+
+    const { result, getCurrentImage } = setupToolHarness({ image, width, height });
+
+    act(() => {
+      expect(result.current.openSession()).toBe(true);
+    });
+
+    const startQuad = result.current.session?.quad.map((point) => ({ ...point }));
+    expect(startQuad).toBeTruthy();
+    if (!startQuad) return;
+    const topMid = {
+      x: (startQuad[0]!.x + startQuad[1]!.x) * 0.5,
+      y: (startQuad[0]!.y + startQuad[1]!.y) * 0.5,
+    };
+
+    act(() => {
+      expect(
+        result.current.handlePointerDown(topMid, {
+          pointerId: 9,
+          ctrlKey: true,
+          metaKey: false,
+          altKey: false,
+          shiftKey: false,
+        })
+      ).toBe(true);
+      result.current.handlePointerMove({ x: topMid.x + 18, y: topMid.y });
+      result.current.handlePointerUp(9);
+    });
+
+    const after = getCurrentImage();
+    const probeY = selectionBounds.y + selectionBounds.height - 1;
+    const probeX = selectionBounds.x + Math.floor(selectionBounds.width * 0.5);
+    const probeIndex = (probeY * width + probeX) * 4 + 3;
+    const probeAlpha = after.data[probeIndex] ?? 0;
+    expect(probeAlpha).toBeGreaterThanOrEqual(250);
+  });
+
+  it('derives source bounds from selection mask coverage instead of path bounds', () => {
+    const width = 32;
+    const height = 24;
+    const image = createSolidImage(width, height, [200, 200, 200, 255]);
+    const selectionMask = new ImageData(width, height);
+    for (let y = 6; y <= 16; y += 1) {
+      for (let x = 8; x <= 18; x += 1) {
+        const i = (y * width + x) * 4;
+        selectionMask.data[i] = 255;
+        selectionMask.data[i + 1] = 255;
+        selectionMask.data[i + 2] = 255;
+        selectionMask.data[i + 3] = 255;
+      }
+    }
+
+    useSelectionStore.getState().applySnapshot({
+      hasSelection: true,
+      selectionMask,
+      selectionMaskPending: false,
+      selectionPath: [
+        [
+          { x: 8, y: 6 },
+          { x: 18, y: 6 },
+          { x: 18, y: 16 },
+          { x: 8, y: 16 },
+        ],
+      ],
+      bounds: { x: 8, y: 6, width: 10, height: 10 },
+    });
+
+    const { result } = setupToolHarness({ image, width, height });
+    act(() => {
+      expect(result.current.openSession()).toBe(true);
+    });
+
+    expect(result.current.session?.sourceBounds).toEqual({
+      x: 8,
+      y: 6,
+      width: 11,
+      height: 11,
+    });
+  });
+
+  it('allows free skew for ctrl/cmd + edge midpoint drag', () => {
+    const image = createOpaqueRectImage(120, 120, { x: 20, y: 20, width: 80, height: 80 });
+    const { result } = setupToolHarness({ image, width: 120, height: 120 });
+
+    act(() => {
+      expect(result.current.openSession()).toBe(true);
+    });
+
+    const startQuad = result.current.session?.quad.map((point) => ({ ...point }));
+    expect(startQuad).toBeTruthy();
+    if (!startQuad) return;
+    const topMid = {
+      x: (startQuad[0]!.x + startQuad[1]!.x) * 0.5,
+      y: (startQuad[0]!.y + startQuad[1]!.y) * 0.5,
+    };
+
+    act(() => {
+      expect(
+        result.current.handlePointerDown(topMid, {
+          pointerId: 1,
+          ctrlKey: true,
+          metaKey: false,
+          altKey: false,
+          shiftKey: false,
+        })
+      ).toBe(true);
+      result.current.handlePointerMove({ x: topMid.x + 12, y: topMid.y + 7 });
+      result.current.handlePointerUp(1);
+    });
+
+    const quad = result.current.session?.quad;
+    expect(quad).toBeTruthy();
+    if (!quad) return;
+
+    expect(quad[0]?.x).toBeCloseTo((startQuad[0]?.x ?? 0) + 12, 4);
+    expect(quad[0]?.y).toBeCloseTo((startQuad[0]?.y ?? 0) + 7, 4);
+    expect(quad[1]?.x).toBeCloseTo((startQuad[1]?.x ?? 0) + 12, 4);
+    expect(quad[1]?.y).toBeCloseTo((startQuad[1]?.y ?? 0) + 7, 4);
+    expect(quad[2]?.x).toBeCloseTo(startQuad[2]?.x ?? 0, 4);
+    expect(quad[2]?.y).toBeCloseTo(startQuad[2]?.y ?? 0, 4);
+    expect(quad[3]?.x).toBeCloseTo(startQuad[3]?.x ?? 0, 4);
+    expect(quad[3]?.y).toBeCloseTo(startQuad[3]?.y ?? 0, 4);
+  });
+
+  it('keeps constrained skew for ctrl/cmd+shift + edge midpoint drag', () => {
+    const image = createOpaqueRectImage(120, 120, { x: 20, y: 20, width: 80, height: 80 });
+    const { result } = setupToolHarness({ image, width: 120, height: 120 });
+
+    act(() => {
+      expect(result.current.openSession()).toBe(true);
+    });
+
+    const startQuad = result.current.session?.quad.map((point) => ({ ...point }));
+    expect(startQuad).toBeTruthy();
+    if (!startQuad) return;
+    const topMid = {
+      x: (startQuad[0]!.x + startQuad[1]!.x) * 0.5,
+      y: (startQuad[0]!.y + startQuad[1]!.y) * 0.5,
+    };
+
+    act(() => {
+      expect(
+        result.current.handlePointerDown(topMid, {
+          pointerId: 2,
+          ctrlKey: true,
+          metaKey: false,
+          altKey: false,
+          shiftKey: true,
+        })
+      ).toBe(true);
+      result.current.handlePointerMove({ x: topMid.x + 12, y: topMid.y + 7 });
+      result.current.handlePointerUp(2);
+    });
+
+    const quad = result.current.session?.quad;
+    expect(quad).toBeTruthy();
+    if (!quad) return;
+
+    expect(quad[0]?.x).toBeCloseTo((startQuad[0]?.x ?? 0) + 12, 4);
+    expect(quad[0]?.y).toBeCloseTo(startQuad[0]?.y ?? 0, 4);
+    expect(quad[1]?.x).toBeCloseTo((startQuad[1]?.x ?? 0) + 12, 4);
+    expect(quad[1]?.y).toBeCloseTo(startQuad[1]?.y ?? 0, 4);
+  });
+
+  it('adds anti-aliased alpha transition on transformed edges', () => {
+    const image = createOpaqueRectImage(120, 120, { x: 20, y: 20, width: 80, height: 80 });
+    const { result, getCurrentImage } = setupToolHarness({ image, width: 120, height: 120 });
+
+    act(() => {
+      expect(result.current.openSession()).toBe(true);
+    });
+
+    const startQuad = result.current.session?.quad.map((point) => ({ ...point }));
+    expect(startQuad).toBeTruthy();
+    if (!startQuad) return;
+    const topMid = {
+      x: (startQuad[0]!.x + startQuad[1]!.x) * 0.5,
+      y: (startQuad[0]!.y + startQuad[1]!.y) * 0.5,
+    };
+
+    act(() => {
+      expect(
+        result.current.handlePointerDown(topMid, {
+          pointerId: 3,
+          ctrlKey: true,
+          metaKey: false,
+          altKey: false,
+          shiftKey: true,
+        })
+      ).toBe(true);
+      result.current.handlePointerMove({ x: topMid.x + 17.5, y: topMid.y });
+      result.current.handlePointerUp(3);
+    });
+
+    expect(hasPartialAlpha(getCurrentImage())).toBe(true);
   });
 });

@@ -8,6 +8,7 @@ import {
 } from '@/stores/selection';
 import { useDocumentStore } from '@/stores/document';
 import { useViewportStore } from '@/stores/viewport';
+import { useTransformToolbarStore } from '@/stores/transformToolbar';
 import { createHistoryEntryId, type HistoryEntry, useHistoryStore } from '@/stores/history';
 import { useSettingsStore } from '@/stores/settings';
 import { useTabletStore } from '@/stores/tablet';
@@ -1488,6 +1489,10 @@ export function Canvas() {
     handleRedo();
   }, [handleRedo]);
 
+  const setTransformToolbarSnapshot = useTransformToolbarStore((s) => s.setSnapshot);
+  const setTransformToolbarHandlers = useTransformToolbarStore((s) => s.setHandlers);
+  const resetTransformToolbar = useTransformToolbarStore((s) => s.reset);
+
   const freeTransform = useFreeTransformTool({
     currentTool,
     setTool,
@@ -1521,6 +1526,64 @@ export function Canvas() {
       return freeTransform.handleLocalRedo();
     };
   }, [freeTransform]);
+
+  useEffect(() => {
+    setTransformToolbarHandlers({
+      onUndoLocal: freeTransform.handleLocalUndo,
+      onRedoLocal: freeTransform.handleLocalRedo,
+      onSetModeLock: freeTransform.setModeLock,
+      onSetLinkEnabled: freeTransform.setLinkEnabled,
+      onUpdateProperties: freeTransform.updateProperties,
+      onCommit: () => {
+        void freeTransform.commitSession({ restorePreviousTool: true });
+      },
+      onCancel: () => {
+        freeTransform.cancelSession({ restorePreviousTool: true });
+      },
+    });
+  }, [
+    freeTransform.cancelSession,
+    freeTransform.commitSession,
+    freeTransform.handleLocalRedo,
+    freeTransform.handleLocalUndo,
+    freeTransform.setLinkEnabled,
+    freeTransform.setModeLock,
+    freeTransform.updateProperties,
+    setTransformToolbarHandlers,
+  ]);
+
+  useEffect(() => {
+    setTransformToolbarSnapshot({
+      isActive: freeTransform.isActive,
+      modeLock: freeTransform.session?.modeLock ?? 'auto',
+      linkEnabled: freeTransform.session?.linkEnabled ?? true,
+      displayBounds: freeTransform.displayBounds
+        ? {
+            x: freeTransform.displayBounds.x,
+            y: freeTransform.displayBounds.y,
+            width: freeTransform.displayBounds.width,
+            height: freeTransform.displayBounds.height,
+          }
+        : null,
+      displayAngleDeg: freeTransform.displayAngleDeg,
+      canLocalUndo: freeTransform.canLocalUndo,
+      canLocalRedo: freeTransform.canLocalRedo,
+    });
+  }, [
+    freeTransform.canLocalRedo,
+    freeTransform.canLocalUndo,
+    freeTransform.displayAngleDeg,
+    freeTransform.displayBounds,
+    freeTransform.isActive,
+    freeTransform.session,
+    setTransformToolbarSnapshot,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      resetTransformToolbar();
+    };
+  }, [resetTransformToolbar]);
 
   const {
     handleMovePointerDown,
@@ -3416,21 +3479,6 @@ export function Canvas() {
         offsetX={offsetX}
         offsetY={offsetY}
         previewSelectionPaths={freeTransform.previewSelectionPaths}
-        displayBounds={freeTransform.displayBounds}
-        displayAngleDeg={freeTransform.displayAngleDeg}
-        canLocalUndo={freeTransform.canLocalUndo}
-        canLocalRedo={freeTransform.canLocalRedo}
-        onUndoLocal={freeTransform.handleLocalUndo}
-        onRedoLocal={freeTransform.handleLocalRedo}
-        onSetModeLock={freeTransform.setModeLock}
-        onSetLinkEnabled={freeTransform.setLinkEnabled}
-        onUpdateProperties={freeTransform.updateProperties}
-        onCommit={() => {
-          void freeTransform.commitSession({ restorePreviousTool: true });
-        }}
-        onCancel={() => {
-          freeTransform.cancelSession({ restorePreviousTool: true });
-        }}
       />
       <div className="canvas-viewport" style={viewportStyle}>
         <canvas

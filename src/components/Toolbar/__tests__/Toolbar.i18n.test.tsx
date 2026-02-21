@@ -5,6 +5,8 @@ import { useI18nStore } from '@/stores/i18n';
 import { useSettingsStore } from '@/stores/settings';
 import { useFileStore } from '@/stores/file';
 import { useDocumentStore } from '@/stores/document';
+import { useToolStore } from '@/stores/tool';
+import { useTransformToolbarStore } from '@/stores/transformToolbar';
 
 function seedI18n(): void {
   useI18nStore.setState((state) => ({
@@ -46,6 +48,21 @@ function seedI18n(): void {
           'toolbar.brush.pressureAffectsOpacity': 'Pressure affects opacity',
           'toolbar.brush.openBrushLibrary': 'Brush Library (Ctrl+F5)',
           'toolbar.brush.openBrushSettings': 'Brush Settings',
+          'transform.mode.auto': 'Auto',
+          'transform.mode.scale': 'Scale',
+          'transform.mode.rotate': 'Rotate',
+          'transform.mode.skew': 'Skew',
+          'transform.mode.distort': 'Distort',
+          'transform.mode.perspective': 'Perspective',
+          'transform.mode.warp': 'Warp',
+          'transform.property.x': 'X',
+          'transform.property.y': 'Y',
+          'transform.property.w': 'W',
+          'transform.property.h': 'H',
+          'transform.property.angle': 'Angle',
+          'transform.property.link': 'Link',
+          'transform.action.commit': 'Commit',
+          'transform.action.cancel': 'Cancel',
         },
       },
     },
@@ -75,6 +92,11 @@ describe('Toolbar i18n rendering', () => {
       isDirty: false,
       filePath: null,
     }));
+    useToolStore.setState((state) => ({
+      ...state,
+      currentTool: 'brush',
+    }));
+    useTransformToolbarStore.getState().reset();
   });
 
   it('renders translated menu labels', () => {
@@ -86,5 +108,27 @@ describe('Toolbar i18n rendering', () => {
     expect(screen.getByText('Open')).toBeInTheDocument();
     expect(screen.getByText('Quick Export')).toBeInTheDocument();
     expect(screen.getByText('Settings')).toBeInTheDocument();
+  });
+
+  it('renders transform controls in top toolbar when current tool is transform', () => {
+    useToolStore.setState((state) => ({
+      ...state,
+      currentTool: 'transform',
+    }));
+    useTransformToolbarStore.getState().setSnapshot({
+      isActive: true,
+      modeLock: 'auto',
+      linkEnabled: true,
+      displayBounds: { x: 0, y: 0, width: 1920, height: 1080 },
+      displayAngleDeg: 0,
+      canLocalUndo: true,
+      canLocalRedo: true,
+    });
+
+    render(<Toolbar />);
+
+    expect(screen.getByTestId('transform-toolbar')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Commit' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
   });
 });
