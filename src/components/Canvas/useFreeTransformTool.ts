@@ -24,10 +24,13 @@ import {
   createQuadFromBounds,
   createTransformSnapshot,
   getTopEdgeAngleRadians,
+  invertHomography,
+  projectPointByHomography,
   resolveAspectLocked,
   resolveGestureMode,
   rotatePointsAroundPivot,
   scaleQuadFromBounds,
+  solveHomography,
   translatePoints,
   type TransformHandleKind,
 } from './transformMath';
@@ -113,25 +116,6 @@ function unionBounds(a: TransformBounds | null, b: TransformBounds | null): Tran
   return { x: left, y: top, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
 }
 
-function safeGetCanvas2DContext(canvas: HTMLCanvasElement): CanvasRenderingContext2D | null {
-  try {
-    return canvas.getContext('2d');
-  } catch {
-    return null;
-  }
-}
-
-function imageDataToCanvas(imageData: ImageData): HTMLCanvasElement {
-  const canvas = document.createElement('canvas');
-  canvas.width = imageData.width;
-  canvas.height = imageData.height;
-  const ctx = safeGetCanvas2DContext(canvas);
-  if (ctx) {
-    ctx.putImageData(imageData, 0, 0);
-  }
-  return canvas;
-}
-
 function applyMaskClear(imageData: ImageData, selectionMask: ImageData | null): void {
   if (!selectionMask) return;
   const width = Math.min(imageData.width, selectionMask.width);
@@ -149,95 +133,203 @@ function applyMaskClear(imageData: ImageData, selectionMask: ImageData | null): 
   }
 }
 
-function resolveRectAndAngle(
-  quad: readonly TransformPoint[],
-  pivot: TransformPoint
-): { rect: TransformBounds; angle: number } {
-  const angle = getTopEdgeAngleRadians(quad);
-  const unrotated = rotatePointsAroundPivot(quad, pivot, -angle);
-  return {
-    rect: computeQuadBounds(unrotated),
-    angle,
-  };
+function clearRectInImageData(imageData: ImageData, bounds: TransformBounds): void {
+  const left = Math.max(0, Math.floor(bounds.x));
+  const top = Math.max(0, Math.floor(bounds.y));
+  const right = Math.min(imageData.width, Math.ceil(bounds.x + bounds.width));
+  const bottom = Math.min(imageData.height, Math.ceil(bounds.y + bounds.height));
+  for (let y = top; y < bottom; y += 1) {
+    for (let x = left; x < right; x += 1) {
+      const i = (y * imageData.width + x) * 4;
+      imageData.data[i] = 0;
+      imageData.data[i + 1] = 0;
+      imageData.data[i + 2] = 0;
+      imageData.data[i + 3] = 0;
+    }
+  }
 }
 
-function renderAffineTransformedImage(args: {
+function sampleBilinearAlpha(imageData: ImageData, x: number, y: number): number {
+  const width = imageData.width;
+  const height = imageData.height;
+  if (width <= 0 || height <= 0) return 0;
+  if (x < 0 || y < 0 || x > width - 1 || y > height - 1) return 0;
+  const x0 = Math.max(0, Math.min(width - 1, Math.floor(x)));
+  const y0 = Math.max(0, Math.min(height - 1, Math.floor(y)));
+  const x1 = Math.max(0, Math.min(width - 1, x0 + 1));
+  const y1 = Math.max(0, Math.min(height - 1, y0 + 1));
+  const tx = x - x0;
+  const ty = y - y0;
+  const idx = (xx: number, yy: number) => (yy * width + xx) * 4 + 3;
+  const a00 = imageData.data[idx(x0, y0)] ?? 0;
+  const a10 = imageData.data[idx(x1, y0)] ?? 0;
+  const a01 = imageData.data[idx(x0, y1)] ?? 0;
+  const a11 = imageData.data[idx(x1, y1)] ?? 0;
+  const a0 = a00 * (1 - tx) + a10 * tx;
+  const a1 = a01 * (1 - tx) + a11 * tx;
+  return a0 * (1 - ty) + a1 * ty;
+}
+
+function sampleBilinearRgba(
+  imageData: ImageData,
+  x: number,
+  y: number
+): [number, number, number, number] {
+  const width = imageData.width;
+  const height = imageData.height;
+  if (width <= 0 || height <= 0) return [0, 0, 0, 0];
+  if (x < 0 || y < 0 || x > width - 1 || y > height - 1) return [0, 0, 0, 0];
+  const x0 = Math.max(0, Math.min(width - 1, Math.floor(x)));
+  const y0 = Math.max(0, Math.min(height - 1, Math.floor(y)));
+  const x1 = Math.max(0, Math.min(width - 1, x0 + 1));
+  const y1 = Math.max(0, Math.min(height - 1, y0 + 1));
+  const tx = x - x0;
+  const ty = y - y0;
+  const idx = (xx: number, yy: number) => (yy * width + xx) * 4;
+
+  const i00 = idx(x0, y0);
+  const i10 = idx(x1, y0);
+  const i01 = idx(x0, y1);
+  const i11 = idx(x1, y1);
+
+  const sampleChannel = (channel: number): number => {
+    const c00 = imageData.data[i00 + channel] ?? 0;
+    const c10 = imageData.data[i10 + channel] ?? 0;
+    const c01 = imageData.data[i01 + channel] ?? 0;
+    const c11 = imageData.data[i11 + channel] ?? 0;
+    const c0 = c00 * (1 - tx) + c10 * tx;
+    const c1 = c01 * (1 - tx) + c11 * tx;
+    return c0 * (1 - ty) + c1 * ty;
+  };
+
+  return [sampleChannel(0), sampleChannel(1), sampleChannel(2), sampleChannel(3)];
+}
+
+function renderProjectiveTransformedImage(args: {
   sourceImage: ImageData;
   sourceBounds: TransformBounds;
   quad: TransformPoint[];
-  pivot: TransformPoint;
   selectionMask: ImageData | null;
 }): ImageData {
   const output = cloneImageData(args.sourceImage);
   applyMaskClear(output, args.selectionMask);
-
-  const canvas = imageDataToCanvas(output);
-  const ctx = safeGetCanvas2DContext(canvas);
-  if (!ctx) return output;
-
-  const sourceCanvas = imageDataToCanvas(args.sourceImage);
-  const { rect, angle } = resolveRectAndAngle(args.quad, args.pivot);
-
   if (!args.selectionMask) {
-    ctx.clearRect(
-      args.sourceBounds.x,
-      args.sourceBounds.y,
-      args.sourceBounds.width,
-      args.sourceBounds.height
-    );
+    clearRectInImageData(output, args.sourceBounds);
   }
 
-  ctx.save();
-  ctx.translate(args.pivot.x, args.pivot.y);
-  ctx.rotate(angle);
-  ctx.translate(-args.pivot.x, -args.pivot.y);
-  ctx.drawImage(
-    sourceCanvas,
-    args.sourceBounds.x,
-    args.sourceBounds.y,
-    args.sourceBounds.width,
-    args.sourceBounds.height,
-    rect.x,
-    rect.y,
-    rect.width,
-    rect.height
-  );
-  ctx.restore();
+  const sourceQuad = createQuadFromBounds(args.sourceBounds);
+  const forward = solveHomography(sourceQuad, args.quad);
+  const inverse = forward ? invertHomography(forward) : null;
+  if (!inverse) {
+    return output;
+  }
 
-  return ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const dstBounds = clampBoundsToCanvas(
+    {
+      x: Math.floor(Math.min(...args.quad.map((point) => point.x))),
+      y: Math.floor(Math.min(...args.quad.map((point) => point.y))),
+      width:
+        Math.ceil(Math.max(...args.quad.map((point) => point.x))) -
+        Math.floor(Math.min(...args.quad.map((point) => point.x))),
+      height:
+        Math.ceil(Math.max(...args.quad.map((point) => point.y))) -
+        Math.floor(Math.min(...args.quad.map((point) => point.y))),
+    },
+    output.width,
+    output.height
+  );
+  const srcRight = args.sourceBounds.x + args.sourceBounds.width - 1;
+  const srcBottom = args.sourceBounds.y + args.sourceBounds.height - 1;
+  const dstRight = dstBounds.x + dstBounds.width;
+  const dstBottom = dstBounds.y + dstBounds.height;
+
+  for (let y = Math.floor(dstBounds.y); y < dstBottom; y += 1) {
+    for (let x = Math.floor(dstBounds.x); x < dstRight; x += 1) {
+      const projected = projectPointByHomography(inverse, { x: x + 0.5, y: y + 0.5 });
+      if (!projected) continue;
+      if (
+        projected.x < args.sourceBounds.x ||
+        projected.y < args.sourceBounds.y ||
+        projected.x > srcRight ||
+        projected.y > srcBottom
+      ) {
+        continue;
+      }
+
+      const maskAlpha = args.selectionMask
+        ? sampleBilinearAlpha(args.selectionMask, projected.x, projected.y)
+        : 255;
+      if (maskAlpha <= 0) continue;
+
+      const [r, g, b, a] = sampleBilinearRgba(args.sourceImage, projected.x, projected.y);
+      const mixedAlpha = a * (maskAlpha / 255);
+      if (mixedAlpha <= 0) continue;
+      const outIndex = (y * output.width + x) * 4;
+      output.data[outIndex] = Math.round(r);
+      output.data[outIndex + 1] = Math.round(g);
+      output.data[outIndex + 2] = Math.round(b);
+      output.data[outIndex + 3] = Math.round(mixedAlpha);
+    }
+  }
+
+  return output;
 }
 
-function transformSelectionMaskAffine(args: {
+function transformSelectionMaskProjective(args: {
   selectionMask: ImageData;
   sourceBounds: TransformBounds;
   quad: TransformPoint[];
-  pivot: TransformPoint;
 }): ImageData {
-  const sourceCanvas = imageDataToCanvas(args.selectionMask);
   const output = new ImageData(args.selectionMask.width, args.selectionMask.height);
-  const outCanvas = imageDataToCanvas(output);
-  const outCtx = safeGetCanvas2DContext(outCanvas);
-  if (!outCtx) return output;
+  const sourceQuad = createQuadFromBounds(args.sourceBounds);
+  const forward = solveHomography(sourceQuad, args.quad);
+  const inverse = forward ? invertHomography(forward) : null;
+  if (!inverse) {
+    return output;
+  }
 
-  const { rect, angle } = resolveRectAndAngle(args.quad, args.pivot);
-  outCtx.clearRect(0, 0, outCanvas.width, outCanvas.height);
-  outCtx.save();
-  outCtx.translate(args.pivot.x, args.pivot.y);
-  outCtx.rotate(angle);
-  outCtx.translate(-args.pivot.x, -args.pivot.y);
-  outCtx.drawImage(
-    sourceCanvas,
-    args.sourceBounds.x,
-    args.sourceBounds.y,
-    args.sourceBounds.width,
-    args.sourceBounds.height,
-    rect.x,
-    rect.y,
-    rect.width,
-    rect.height
+  const dstBounds = clampBoundsToCanvas(
+    {
+      x: Math.floor(Math.min(...args.quad.map((point) => point.x))),
+      y: Math.floor(Math.min(...args.quad.map((point) => point.y))),
+      width:
+        Math.ceil(Math.max(...args.quad.map((point) => point.x))) -
+        Math.floor(Math.min(...args.quad.map((point) => point.x))),
+      height:
+        Math.ceil(Math.max(...args.quad.map((point) => point.y))) -
+        Math.floor(Math.min(...args.quad.map((point) => point.y))),
+    },
+    output.width,
+    output.height
   );
-  outCtx.restore();
-  return outCtx.getImageData(0, 0, outCanvas.width, outCanvas.height);
+  const srcRight = args.sourceBounds.x + args.sourceBounds.width - 1;
+  const srcBottom = args.sourceBounds.y + args.sourceBounds.height - 1;
+  const dstRight = dstBounds.x + dstBounds.width;
+  const dstBottom = dstBounds.y + dstBounds.height;
+
+  for (let y = Math.floor(dstBounds.y); y < dstBottom; y += 1) {
+    for (let x = Math.floor(dstBounds.x); x < dstRight; x += 1) {
+      const projected = projectPointByHomography(inverse, { x: x + 0.5, y: y + 0.5 });
+      if (!projected) continue;
+      if (
+        projected.x < args.sourceBounds.x ||
+        projected.y < args.sourceBounds.y ||
+        projected.x > srcRight ||
+        projected.y > srcBottom
+      ) {
+        continue;
+      }
+      const alpha = sampleBilinearAlpha(args.selectionMask, projected.x, projected.y);
+      if (alpha <= 0) continue;
+      const outIndex = (y * output.width + x) * 4;
+      const nextAlpha = Math.max(output.data[outIndex + 3] ?? 0, Math.round(alpha));
+      output.data[outIndex] = 0;
+      output.data[outIndex + 1] = 0;
+      output.data[outIndex + 2] = 0;
+      output.data[outIndex + 3] = nextAlpha;
+    }
+  }
+  return output;
 }
 
 function maskBounds(mask: ImageData): TransformBounds | null {
@@ -333,11 +425,10 @@ export function useFreeTransformTool({
       for (const layerId of target.targetLayerIds) {
         const sourceImage = sourceMapRef.current.get(layerId);
         if (!sourceImage) continue;
-        const nextImage = renderAffineTransformedImage({
+        const nextImage = renderProjectiveTransformedImage({
           sourceImage,
           sourceBounds: target.sourceBounds,
           quad: target.quad,
-          pivot: target.pivot,
           selectionMask,
         });
         renderer.setLayerImageData(layerId, nextImage);
@@ -527,11 +618,10 @@ export function useFreeTransformTool({
 
       let selectionAfter: SelectionSnapshot | undefined;
       if (current.selectionBefore?.hasSelection && current.selectionBefore.selectionMask) {
-        const transformedMask = transformSelectionMaskAffine({
+        const transformedMask = transformSelectionMaskProjective({
           selectionMask: current.selectionBefore.selectionMask,
           sourceBounds: current.sourceBounds,
           quad: current.quad,
-          pivot: current.pivot,
         });
         const nextPath = traceMaskToPaths(transformedMask);
         const nextBounds = maskBounds(transformedMask);
@@ -1047,6 +1137,32 @@ export function useFreeTransformTool({
     () => (session ? (getTopEdgeAngleRadians(session.quad) * 180) / Math.PI : 0),
     [session]
   );
+  const previewSelectionPaths = useMemo(() => {
+    if (
+      !session?.selectionBefore?.hasSelection ||
+      session.selectionBefore.selectionPath.length <= 0
+    ) {
+      return null;
+    }
+    const sourceQuad = createQuadFromBounds(session.sourceBounds);
+    const homography = solveHomography(sourceQuad, session.quad);
+    if (!homography) {
+      return session.selectionBefore.selectionPath.map((path) =>
+        path.map((point) => ({ x: point.x, y: point.y }))
+      );
+    }
+    return session.selectionBefore.selectionPath.map((path) =>
+      path
+        .map(
+          (point) =>
+            projectPointByHomography(homography, { x: point.x, y: point.y }) ?? {
+              x: point.x,
+              y: point.y,
+            }
+        )
+        .map((point) => ({ x: point.x, y: point.y }))
+    );
+  }, [session]);
 
   return {
     isActive: !!session,
@@ -1056,6 +1172,7 @@ export function useFreeTransformTool({
     displayAngleDeg,
     canLocalUndo,
     canLocalRedo,
+    previewSelectionPaths,
     openSession,
     commitSession,
     cancelSession,

@@ -3402,17 +3402,20 @@ export function Canvas() {
       style={{ cursor: cursorStyle }}
     >
       <div className="canvas-checkerboard" style={{ clipPath: clipPathKey }} />
-      <SelectionOverlay
-        scale={displayScale}
-        offsetX={offsetX}
-        offsetY={offsetY}
-        latchedFillPreview={pendingSelectionAutoFillPreview}
-      />
+      {!freeTransform.isActive ? (
+        <SelectionOverlay
+          scale={displayScale}
+          offsetX={offsetX}
+          offsetY={offsetY}
+          latchedFillPreview={pendingSelectionAutoFillPreview}
+        />
+      ) : null}
       <TransformOverlay
         session={freeTransform.session}
         scale={displayScale}
         offsetX={offsetX}
         offsetY={offsetY}
+        previewSelectionPaths={freeTransform.previewSelectionPaths}
         displayBounds={freeTransform.displayBounds}
         displayAngleDeg={freeTransform.displayAngleDeg}
         canLocalUndo={freeTransform.canLocalUndo}

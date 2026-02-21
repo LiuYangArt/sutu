@@ -8,6 +8,7 @@ interface TransformOverlayProps {
   scale: number;
   offsetX: number;
   offsetY: number;
+  previewSelectionPaths?: Array<Array<{ x: number; y: number }>> | null;
   displayBounds: { x: number; y: number; width: number; height: number } | null;
   displayAngleDeg: number;
   canLocalUndo: boolean;
@@ -47,6 +48,7 @@ export function TransformOverlay({
   scale,
   offsetX,
   offsetY,
+  previewSelectionPaths,
   displayBounds,
   displayAngleDeg,
   canLocalUndo,
@@ -124,13 +126,22 @@ export function TransformOverlay({
       }
     }
 
+    const selectionPolylines =
+      previewSelectionPaths?.map((path) =>
+        path
+          .map((point) => toScreenPoint(point.x, point.y))
+          .map((point) => `${point.x},${point.y}`)
+          .join(' ')
+      ) ?? [];
+
     return {
       quadPoints,
       handles,
       pivot,
       warpSegments,
+      selectionPolylines,
     };
-  }, [offsetX, offsetY, scale, session]);
+  }, [offsetX, offsetY, previewSelectionPaths, scale, session]);
 
   const propertyControls = useMemo(
     () => [
@@ -174,24 +185,28 @@ export function TransformOverlay({
             <polygon
               points={overlayGeometry.quadPoints}
               fill="none"
-              stroke="rgba(255,255,255,0.95)"
-              strokeWidth={1.25}
-            />
-            <polygon
-              points={overlayGeometry.quadPoints}
-              fill="none"
-              stroke="rgba(0,0,0,0.85)"
-              strokeWidth={1}
-              strokeDasharray="4 4"
+              stroke="rgba(123, 179, 255, 0.95)"
+              strokeWidth={1.5}
             />
             {overlayGeometry.handles.map((handle) => (
-              <circle
+              <rect
                 key={handle.kind}
-                cx={handle.point.x}
-                cy={handle.point.y}
-                r={4}
-                fill="rgba(255,255,255,0.95)"
-                stroke="rgba(0,0,0,0.85)"
+                x={handle.point.x - 4}
+                y={handle.point.y - 4}
+                width={8}
+                height={8}
+                fill="rgba(214,233,255,0.96)"
+                stroke="rgba(90,149,231,0.95)"
+                strokeWidth={1}
+              />
+            ))}
+            {overlayGeometry.selectionPolylines.map((points, index) => (
+              <polyline
+                key={`selection-preview-${index}`}
+                points={points}
+                fill="none"
+                stroke="rgba(20,20,20,0.9)"
+                strokeDasharray="4 4"
                 strokeWidth={1}
               />
             ))}
