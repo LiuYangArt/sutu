@@ -56,6 +56,8 @@ export function formatHistoryEntryLabel(entry: HistoryEntry): string {
       return t('historyPanel.entry.layerProperties');
     case 'resizeCanvas':
       return t('historyPanel.entry.resizeCanvas');
+    case 'transform':
+      return t('historyPanel.entry.freeTransform');
     case 'selection':
       return t('historyPanel.entry.selectionChange');
   }
@@ -77,6 +79,8 @@ export function getHistoryEntryKey(entry: HistoryEntry, index: number): string {
       return `layerProps-${entry.timestamp}-${index}`;
     case 'resizeCanvas':
       return `resizeCanvas-${entry.timestamp}-${index}`;
+    case 'transform':
+      return `transform-${entry.entryId}`;
     case 'selection':
       return `selection-${entry.timestamp}-${index}`;
   }

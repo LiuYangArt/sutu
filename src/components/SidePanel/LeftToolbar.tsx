@@ -29,6 +29,7 @@ const TOOL_SHORTCUTS: Record<ToolType, string> = {
   eraser: 'E',
   eyedropper: 'Alt',
   gradient: 'G',
+  transform: 'Ctrl+T',
   move: 'V',
   select: 'M',
   lasso: 'S',

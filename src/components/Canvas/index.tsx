@@ -31,6 +31,8 @@ import { useStrokeProcessor } from './useStrokeProcessor';
 import { useGradientTool, type GradientPreviewPayload } from './useGradientTool';
 import { SelectionOverlay } from './SelectionOverlay';
 import { BrushQuickPanel } from './BrushQuickPanel';
+import { useFreeTransformTool } from './useFreeTransformTool';
+import { TransformOverlay } from './TransformOverlay';
 import { clientToCanvasPoint, getDisplayScale, getSafeDevicePixelRatio } from './canvasGeometry';
 import { isNativeTabletStreamingBackend } from './inputUtils';
 import { LatencyProfiler } from '@/benchmark/LatencyProfiler';
@@ -85,6 +87,7 @@ import { runGpuMovePreviewFrame } from './movePreviewGpuSync';
 import { buildPressureCurveLut } from '@/utils/pressureCurve';
 
 import './Canvas.css';
+import './TransformOverlay.css';
 
 const MIN_GRADIENT_GUIDE_SCALE = 0.0001;
 
@@ -479,6 +482,9 @@ export function Canvas() {
   const disposeCurvesSessionOnUnmountRef = useRef<() => void>(() => {});
   const finalizeFloatingSelectionSessionRef = useRef<(reason?: string) => void>(() => undefined);
   const hasFloatingSelectionSessionRef = useRef<() => boolean>(() => false);
+  const openFreeTransformRef = useRef<() => void>(() => undefined);
+  const transformUndoRef = useRef<() => boolean>(() => false);
+  const transformRedoRef = useRef<() => boolean>(() => false);
   const commitSelectionFillGpuRef = useRef<
     ((params: ApplyGpuSelectionFillToActiveLayerParams) => Promise<boolean>) | null
   >(null);
@@ -568,6 +574,7 @@ export function Canvas() {
     width,
     height,
     activeLayerId,
+    selectedLayerIds,
     setActiveLayer,
     layers,
     initDocument,
@@ -577,6 +584,7 @@ export function Canvas() {
     width: s.width,
     height: s.height,
     activeLayerId: s.activeLayerId,
+    selectedLayerIds: s.selectedLayerIds,
     setActiveLayer: s.setActiveLayer,
     layers: s.layers,
     initDocument: s.initDocument,
@@ -1470,6 +1478,50 @@ export function Canvas() {
     onBeforeCanvasMutation,
   });
 
+  const handleUndoWithTransform = useCallback(() => {
+    if (transformUndoRef.current()) return;
+    handleUndo();
+  }, [handleUndo]);
+
+  const handleRedoWithTransform = useCallback(() => {
+    if (transformRedoRef.current()) return;
+    handleRedo();
+  }, [handleRedo]);
+
+  const freeTransform = useFreeTransformTool({
+    currentTool,
+    setTool,
+    activeLayerId,
+    selectedLayerIds,
+    layers,
+    width,
+    height,
+    scale: displayScale,
+    layerRendererRef,
+    gpuDisplayActive,
+    onBeforeCanvasMutation,
+    compositeAndRender,
+    markLayerDirty,
+    updateThumbnail,
+  });
+
+  useEffect(() => {
+    openFreeTransformRef.current = () => {
+      freeTransform.openSession();
+    };
+  }, [freeTransform]);
+
+  useEffect(() => {
+    transformUndoRef.current = () => {
+      if (!freeTransform.isActive) return false;
+      return freeTransform.handleLocalUndo();
+    };
+    transformRedoRef.current = () => {
+      if (!freeTransform.isActive) return false;
+      return freeTransform.handleLocalRedo();
+    };
+  }, [freeTransform]);
+
   const {
     handleMovePointerDown,
     handleMovePointerMove,
@@ -1989,8 +2041,8 @@ export function Canvas() {
     compositeAndRender,
     fillActiveLayer,
     handleClearSelection,
-    handleUndo,
-    handleRedo,
+    handleUndo: handleUndoWithTransform,
+    handleRedo: handleRedoWithTransform,
     jumpToHistoryIndex,
     handleClearLayer,
     handleDuplicateLayer,
@@ -2334,8 +2386,8 @@ export function Canvas() {
     currentSize,
     setTool,
     setCurrentSize,
-    handleUndo,
-    handleRedo,
+    handleUndo: handleUndoWithTransform,
+    handleRedo: handleRedoWithTransform,
     selectAll,
     deselectAll,
     cancelSelection,
@@ -2360,6 +2412,9 @@ export function Canvas() {
     },
     handleToggleHistoryPanel: () => {
       togglePanel('history-panel');
+    },
+    handleOpenFreeTransform: () => {
+      openFreeTransformRef.current();
     },
   });
 
@@ -3222,6 +3277,24 @@ export function Canvas() {
     handleGradientPointerDown,
     handleGradientPointerMove,
     handleGradientPointerUp,
+    handleTransformPointerDown: (_canvasX, _canvasY, e) => {
+      return freeTransform.handlePointerDown(
+        { x: _canvasX, y: _canvasY },
+        {
+          pointerId: e.pointerId,
+          ctrlKey: e.ctrlKey,
+          metaKey: e.metaKey,
+          altKey: e.altKey,
+          shiftKey: e.shiftKey,
+        }
+      );
+    },
+    handleTransformPointerMove: (canvasX, canvasY) => {
+      freeTransform.handlePointerMove({ x: canvasX, y: canvasY });
+    },
+    handleTransformPointerUp: (_canvasX, _canvasY, e) => {
+      freeTransform.handlePointerUp(e.pointerId);
+    },
     updateShiftLineCursor,
     lockShiftLine,
     constrainShiftLinePoint,
@@ -3296,6 +3369,11 @@ export function Canvas() {
     [isBrushQuickPanelTool]
   );
 
+  const handleCanvasDoubleClick = useCallback(() => {
+    if (!freeTransform.isActive) return;
+    freeTransform.handleDoubleClick();
+  }, [freeTransform]);
+
   // 计算 viewport 变换样式
   const viewportStyle: React.CSSProperties = {
     transform: `translate(${offsetX}px, ${offsetY}px) scale(${displayScale})`,
@@ -3319,6 +3397,7 @@ export function Canvas() {
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerCancel}
       onContextMenu={handleCanvasContextMenu}
+      onDoubleClick={handleCanvasDoubleClick}
       // Note: onPointerEnter cursor handling is done by native event listener
       style={{ cursor: cursorStyle }}
     >
@@ -3328,6 +3407,27 @@ export function Canvas() {
         offsetX={offsetX}
         offsetY={offsetY}
         latchedFillPreview={pendingSelectionAutoFillPreview}
+      />
+      <TransformOverlay
+        session={freeTransform.session}
+        scale={displayScale}
+        offsetX={offsetX}
+        offsetY={offsetY}
+        displayBounds={freeTransform.displayBounds}
+        displayAngleDeg={freeTransform.displayAngleDeg}
+        canLocalUndo={freeTransform.canLocalUndo}
+        canLocalRedo={freeTransform.canLocalRedo}
+        onUndoLocal={freeTransform.handleLocalUndo}
+        onRedoLocal={freeTransform.handleLocalRedo}
+        onSetModeLock={freeTransform.setModeLock}
+        onSetLinkEnabled={freeTransform.setLinkEnabled}
+        onUpdateProperties={freeTransform.updateProperties}
+        onCommit={() => {
+          void freeTransform.commitSession({ restorePreviousTool: true });
+        }}
+        onCancel={() => {
+          freeTransform.cancelSession({ restorePreviousTool: true });
+        }}
       />
       <div className="canvas-viewport" style={viewportStyle}>
         <canvas

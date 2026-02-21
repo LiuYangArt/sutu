@@ -14,6 +14,7 @@ export type ToolType =
   | 'eraser'
   | 'eyedropper'
   | 'gradient'
+  | 'transform'
   | 'move'
   | 'select'
   | 'lasso'

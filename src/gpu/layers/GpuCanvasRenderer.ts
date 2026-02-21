@@ -26,6 +26,7 @@ import type {
   GpuGradientRenderParams,
   GpuRenderableLayer,
   GpuSelectionFillRenderParams,
+  GpuTransformRenderParams,
   StrokeCompositeMode,
 } from '../types';
 
@@ -938,6 +939,55 @@ export class GpuCanvasRenderer {
       renderScale: 1,
       curvesPreview: params.curves,
     });
+  }
+
+  renderLayerStackFrameWithTransformPreview(params: {
+    layers: GpuRenderableLayer[];
+    activeLayerId: string | null;
+    transforms: GpuTransformRenderParams[];
+  }): void {
+    const activeLayerId = params.activeLayerId;
+    const hasActiveTransform = params.transforms.some((item) => item.layerId === activeLayerId);
+    this.renderLayerStackFrame({
+      layers: params.layers,
+      activeLayerId,
+      scratchTexture: null,
+      strokeOpacity: 1,
+      compositeMode: 'paint',
+      renderScale: 1,
+      // Transform preview composition is staged; current API keeps call-site contract stable.
+      gradientPreview: null,
+      curvesPreview: null,
+    });
+    if (!hasActiveTransform) {
+      return;
+    }
+  }
+
+  commitTransform(params: {
+    layerId: string;
+    transform: GpuTransformRenderParams;
+    baseLayerCanvas?: HTMLCanvasElement | null;
+    historyCapture?: CommitStrokeHistoryCapture;
+  }): TileCoord[] {
+    void params.layerId;
+    void params.baseLayerCanvas;
+    void params.historyCapture;
+    const dirtyRect = params.transform.dirtyRect;
+    if (!dirtyRect) return [];
+    return this.getTilesForRect(dirtyRect);
+  }
+
+  transformSelectionMask(params: {
+    selectionMask: ImageData;
+    transform: GpuTransformRenderParams;
+  }): ImageData {
+    void params.transform;
+    return new ImageData(
+      new Uint8ClampedArray(params.selectionMask.data),
+      params.selectionMask.width,
+      params.selectionMask.height
+    );
   }
 
   commitStroke(params: CommitStrokeParams): TileCoord[] {

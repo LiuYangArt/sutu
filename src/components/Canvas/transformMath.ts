@@ -1,0 +1,420 @@
+import type { TransformBounds, TransformMode, TransformPoint } from '@/types/transform';
+
+export type TransformHandleKind =
+  | 'none'
+  | 'body'
+  | 'pivot'
+  | 'corner-tl'
+  | 'corner-tr'
+  | 'corner-br'
+  | 'corner-bl'
+  | 'edge-top'
+  | 'edge-right'
+  | 'edge-bottom'
+  | 'edge-left'
+  | `warp-${number}`;
+
+export interface TransformGestureModifiers {
+  ctrlKey: boolean;
+  metaKey: boolean;
+  altKey: boolean;
+  shiftKey: boolean;
+}
+
+const GRID_SIZE = 4;
+
+export function clonePoint(point: TransformPoint): TransformPoint {
+  return { x: point.x, y: point.y };
+}
+
+export function clonePoints(points: readonly TransformPoint[]): TransformPoint[] {
+  return points.map((point) => clonePoint(point));
+}
+
+export function createQuadFromBounds(bounds: TransformBounds): TransformPoint[] {
+  const x = bounds.x;
+  const y = bounds.y;
+  const right = bounds.x + bounds.width;
+  const bottom = bounds.y + bounds.height;
+  return [
+    { x, y },
+    { x: right, y },
+    { x: right, y: bottom },
+    { x, y: bottom },
+  ];
+}
+
+export function computeQuadBounds(quad: readonly TransformPoint[]): TransformBounds {
+  let minX = Number.POSITIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+  for (const point of quad) {
+    minX = Math.min(minX, point.x);
+    minY = Math.min(minY, point.y);
+    maxX = Math.max(maxX, point.x);
+    maxY = Math.max(maxY, point.y);
+  }
+  if (
+    !Number.isFinite(minX) ||
+    !Number.isFinite(minY) ||
+    !Number.isFinite(maxX) ||
+    !Number.isFinite(maxY)
+  ) {
+    return { x: 0, y: 0, width: 0, height: 0 };
+  }
+  return {
+    x: minX,
+    y: minY,
+    width: Math.max(0, maxX - minX),
+    height: Math.max(0, maxY - minY),
+  };
+}
+
+export function computeQuadCenter(quad: readonly TransformPoint[]): TransformPoint {
+  if (quad.length === 0) return { x: 0, y: 0 };
+  let sumX = 0;
+  let sumY = 0;
+  for (const point of quad) {
+    sumX += point.x;
+    sumY += point.y;
+  }
+  return {
+    x: sumX / quad.length,
+    y: sumY / quad.length,
+  };
+}
+
+export function getTopEdgeAngleRadians(quad: readonly TransformPoint[]): number {
+  if (quad.length < 2) return 0;
+  const a = quad[0]!;
+  const b = quad[1]!;
+  return Math.atan2(b.y - a.y, b.x - a.x);
+}
+
+export function resolveAspectLocked(linkEnabled: boolean, shiftKey: boolean): boolean {
+  return shiftKey ? !linkEnabled : linkEnabled;
+}
+
+function isCornerHandle(handle: TransformHandleKind): boolean {
+  return (
+    handle === 'corner-tl' ||
+    handle === 'corner-tr' ||
+    handle === 'corner-br' ||
+    handle === 'corner-bl'
+  );
+}
+
+function isEdgeHandle(handle: TransformHandleKind): boolean {
+  return (
+    handle === 'edge-top' ||
+    handle === 'edge-right' ||
+    handle === 'edge-bottom' ||
+    handle === 'edge-left'
+  );
+}
+
+export function resolveAutoGestureMode(
+  handle: TransformHandleKind,
+  modifiers: TransformGestureModifiers
+): TransformMode {
+  const primaryModifier = modifiers.ctrlKey || modifiers.metaKey;
+  if (primaryModifier && modifiers.altKey && modifiers.shiftKey && isCornerHandle(handle)) {
+    return 'perspective';
+  }
+  if (primaryModifier && isEdgeHandle(handle)) {
+    return 'skew';
+  }
+  if (primaryModifier && isCornerHandle(handle)) {
+    return 'distort';
+  }
+  return 'scale';
+}
+
+export function resolveGestureMode(args: {
+  modeLock: TransformMode;
+  handle: TransformHandleKind;
+  modifiers: TransformGestureModifiers;
+}): TransformMode {
+  if (args.modeLock !== 'auto') return args.modeLock;
+  return resolveAutoGestureMode(args.handle, args.modifiers);
+}
+
+export function rotatePointsAroundPivot(
+  points: readonly TransformPoint[],
+  pivot: TransformPoint,
+  radiansDelta: number
+): TransformPoint[] {
+  const cos = Math.cos(radiansDelta);
+  const sin = Math.sin(radiansDelta);
+  return points.map((point) => {
+    const localX = point.x - pivot.x;
+    const localY = point.y - pivot.y;
+    return {
+      x: pivot.x + localX * cos - localY * sin,
+      y: pivot.y + localX * sin + localY * cos,
+    };
+  });
+}
+
+export function translatePoints(
+  points: readonly TransformPoint[],
+  deltaX: number,
+  deltaY: number
+): TransformPoint[] {
+  return points.map((point) => ({
+    x: point.x + deltaX,
+    y: point.y + deltaY,
+  }));
+}
+
+export function scaleQuadFromBounds(args: {
+  quad: readonly TransformPoint[];
+  nextBounds: TransformBounds;
+  preserveAspect: boolean;
+}): TransformPoint[] {
+  const current = computeQuadBounds(args.quad);
+  const width = Math.max(1e-6, current.width);
+  const height = Math.max(1e-6, current.height);
+
+  let nextWidth = Math.max(1e-6, args.nextBounds.width);
+  let nextHeight = Math.max(1e-6, args.nextBounds.height);
+
+  if (args.preserveAspect) {
+    const aspect = width / height;
+    if (Math.abs(nextWidth - current.width) >= Math.abs(nextHeight - current.height)) {
+      nextHeight = nextWidth / aspect;
+    } else {
+      nextWidth = nextHeight * aspect;
+    }
+  }
+
+  const scaleX = nextWidth / width;
+  const scaleY = nextHeight / height;
+
+  return args.quad.map((point) => ({
+    x: args.nextBounds.x + (point.x - current.x) * scaleX,
+    y: args.nextBounds.y + (point.y - current.y) * scaleY,
+  }));
+}
+
+export function buildWarpControlPointsFromQuad(quad: readonly TransformPoint[]): TransformPoint[] {
+  const tl = quad[0] ?? { x: 0, y: 0 };
+  const tr = quad[1] ?? { x: 0, y: 0 };
+  const br = quad[2] ?? { x: 0, y: 0 };
+  const bl = quad[3] ?? { x: 0, y: 0 };
+
+  const points: TransformPoint[] = [];
+  for (let row = 0; row < GRID_SIZE; row += 1) {
+    const v = row / (GRID_SIZE - 1);
+    for (let col = 0; col < GRID_SIZE; col += 1) {
+      const u = col / (GRID_SIZE - 1);
+      const top = {
+        x: tl.x + (tr.x - tl.x) * u,
+        y: tl.y + (tr.y - tl.y) * u,
+      };
+      const bottom = {
+        x: bl.x + (br.x - bl.x) * u,
+        y: bl.y + (br.y - bl.y) * u,
+      };
+      points.push({
+        x: top.x + (bottom.x - top.x) * v,
+        y: top.y + (bottom.y - top.y) * v,
+      });
+    }
+  }
+  return points;
+}
+
+export function createTransformSnapshot(args: {
+  quad: readonly TransformPoint[];
+  warpControlPoints: readonly TransformPoint[];
+  pivot: TransformPoint;
+  modeLock: TransformMode;
+}) {
+  return {
+    quad: clonePoints(args.quad),
+    warpControlPoints: clonePoints(args.warpControlPoints),
+    pivot: clonePoint(args.pivot),
+    modeLock: args.modeLock,
+  };
+}
+
+function gaussianElimination(matrix: number[][]): number[] | null {
+  const n = matrix.length;
+  for (let col = 0; col < n; col += 1) {
+    let pivot = col;
+    let maxAbs = Math.abs(matrix[col]?.[col] ?? 0);
+    for (let row = col + 1; row < n; row += 1) {
+      const candidate = Math.abs(matrix[row]?.[col] ?? 0);
+      if (candidate > maxAbs) {
+        maxAbs = candidate;
+        pivot = row;
+      }
+    }
+
+    if (maxAbs < 1e-8) {
+      return null;
+    }
+
+    if (pivot !== col) {
+      const tmp = matrix[col];
+      matrix[col] = matrix[pivot] ?? [];
+      matrix[pivot] = tmp ?? [];
+    }
+
+    const pivotValue = matrix[col]?.[col] ?? 0;
+    if (Math.abs(pivotValue) < 1e-8) {
+      return null;
+    }
+
+    for (let k = col; k <= n; k += 1) {
+      matrix[col]![k] = (matrix[col]?.[k] ?? 0) / pivotValue;
+    }
+
+    for (let row = 0; row < n; row += 1) {
+      if (row === col) continue;
+      const factor = matrix[row]?.[col] ?? 0;
+      if (Math.abs(factor) < 1e-12) continue;
+      for (let k = col; k <= n; k += 1) {
+        matrix[row]![k] = (matrix[row]?.[k] ?? 0) - factor * (matrix[col]?.[k] ?? 0);
+      }
+    }
+  }
+
+  const result: number[] = [];
+  for (let row = 0; row < n; row += 1) {
+    result.push(matrix[row]?.[n] ?? 0);
+  }
+  return result;
+}
+
+export function solveHomography(
+  sourceQuad: readonly TransformPoint[],
+  destinationQuad: readonly TransformPoint[]
+): number[] | null {
+  if (sourceQuad.length < 4 || destinationQuad.length < 4) {
+    return null;
+  }
+
+  const matrix: number[][] = [];
+  for (let i = 0; i < 4; i += 1) {
+    const src = sourceQuad[i]!;
+    const dst = destinationQuad[i]!;
+    const x = src.x;
+    const y = src.y;
+    const u = dst.x;
+    const v = dst.y;
+
+    matrix.push([x, y, 1, 0, 0, 0, -u * x, -u * y, u]);
+    matrix.push([0, 0, 0, x, y, 1, -v * x, -v * y, v]);
+  }
+
+  const solution = gaussianElimination(matrix);
+  if (!solution || solution.length !== 8) {
+    return null;
+  }
+
+  return [
+    solution[0] ?? 0,
+    solution[1] ?? 0,
+    solution[2] ?? 0,
+    solution[3] ?? 0,
+    solution[4] ?? 0,
+    solution[5] ?? 0,
+    solution[6] ?? 0,
+    solution[7] ?? 0,
+    1,
+  ];
+}
+
+export function invertHomography(matrix: readonly number[]): number[] | null {
+  if (matrix.length !== 9) return null;
+  const a = matrix[0] ?? 0;
+  const b = matrix[1] ?? 0;
+  const c = matrix[2] ?? 0;
+  const d = matrix[3] ?? 0;
+  const e = matrix[4] ?? 0;
+  const f = matrix[5] ?? 0;
+  const g = matrix[6] ?? 0;
+  const h = matrix[7] ?? 0;
+  const i = matrix[8] ?? 0;
+  const A = e * i - f * h;
+  const B = -(d * i - f * g);
+  const C = d * h - e * g;
+  const D = -(b * i - c * h);
+  const E = a * i - c * g;
+  const F = -(a * h - b * g);
+  const G = b * f - c * e;
+  const H = -(a * f - c * d);
+  const I = a * e - b * d;
+
+  const det = a * A + b * B + c * C;
+  if (Math.abs(det) < 1e-8) {
+    return null;
+  }
+  const invDet = 1 / det;
+  return [
+    A * invDet,
+    D * invDet,
+    G * invDet,
+    B * invDet,
+    E * invDet,
+    H * invDet,
+    C * invDet,
+    F * invDet,
+    I * invDet,
+  ];
+}
+
+export function projectPointByHomography(
+  matrix: readonly number[],
+  point: TransformPoint
+): TransformPoint | null {
+  if (matrix.length !== 9) return null;
+  const x = point.x;
+  const y = point.y;
+  const w = matrix[6]! * x + matrix[7]! * y + matrix[8]!;
+  if (Math.abs(w) < 1e-8) return null;
+  return {
+    x: (matrix[0]! * x + matrix[1]! * y + matrix[2]!) / w,
+    y: (matrix[3]! * x + matrix[4]! * y + matrix[5]!) / w,
+  };
+}
+
+export function isPointInPolygon(
+  point: TransformPoint,
+  polygon: readonly TransformPoint[]
+): boolean {
+  let inside = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i, i += 1) {
+    const pi = polygon[i];
+    const pj = polygon[j];
+    if (!pi || !pj) continue;
+    const yiAbove = pi.y > point.y;
+    const yjAbove = pj.y > point.y;
+    if (yiAbove === yjAbove) continue;
+    const intersectX = ((pj.x - pi.x) * (point.y - pi.y)) / (pj.y - pi.y || 1e-6) + pi.x;
+    if (point.x < intersectX) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+export function clampBoundsToCanvas(
+  bounds: TransformBounds,
+  canvasWidth: number,
+  canvasHeight: number
+): TransformBounds {
+  const x = Math.max(0, Math.min(bounds.x, canvasWidth));
+  const y = Math.max(0, Math.min(bounds.y, canvasHeight));
+  const right = Math.max(x, Math.min(bounds.x + bounds.width, canvasWidth));
+  const bottom = Math.max(y, Math.min(bounds.y + bounds.height, canvasHeight));
+  return {
+    x,
+    y,
+    width: Math.max(0, right - x),
+    height: Math.max(0, bottom - y),
+  };
+}

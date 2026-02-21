@@ -49,6 +49,7 @@ const TOOL_CURSORS: Record<ToolType, string> = {
   eraser: 'none',
   eyedropper: 'none', // Custom SVG cursor is generated dynamically
   gradient: 'crosshair',
+  transform: MOVE_TOOL_CURSOR,
   move: MOVE_TOOL_CURSOR,
   select: 'crosshair',
   lasso: 'crosshair',

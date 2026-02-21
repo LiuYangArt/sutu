@@ -30,6 +30,9 @@ export type {
   GpuCurvesRenderParams,
   GpuSelectionFillConfig,
   GpuSelectionFillRenderParams,
+  GpuTransformQuality,
+  GpuTransformCell,
+  GpuTransformRenderParams,
 } from './types';
 
 export {
