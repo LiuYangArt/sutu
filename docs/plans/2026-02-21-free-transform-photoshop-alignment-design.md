@@ -2,7 +2,32 @@
 
 **日期**: 2026-02-21  
 **关联 Issue**: #130  
-**状态**: Draft（仅设计，不含实现）
+**状态**: In Progress（设计+实现跟踪）  
+**最近更新**: 2026-02-21
+
+## 0. 实施任务清单与完成状态（Task List）
+
+说明：以下状态按当前分支代码实际落地情况更新。  
+标记含义：`✅ 完成` / `🟡 部分完成` / `❌ 未完成`。
+
+| ID | 任务 | 状态 | 完成情况 |
+| --- | --- | --- | --- |
+| T1 | 类型与公共接口（`ToolType='transform'`、transform types、导出） | ✅ | 已落地：`src/types/transform.ts`、`src/stores/tool.ts`、相关 `ToolType` 白名单同步。 |
+| T2 | 会话状态机与目标解析（进入/提交/取消/本地历史） | ✅ | 已落地：`useFreeTransformTool` 支持会话、本地 undo/redo、Enter/Esc、自动提交。 |
+| T3 | Overlay 与属性栏（PS 风格控制框、8 点、pivot、模式显示） | 🟡 | 属性栏已完成；控制框与控制点已改为 `SVG overlay` 绘制，需继续做手工验收稳定性。 |
+| T4 | 指针/键盘路由（`Ctrl/Cmd+T`、transform 专用 pointer 分发） | ✅ | 已接入 `useKeyboardShortcuts` + `usePointerHandlers` + Canvas 全局 undo/redo 路由。 |
+| T5 | 文档历史单条提交（`Free Transform`）+ undo/redo | ✅ | 已落地 `TransformEntry`、`pushTransform`、timeline 标签与历史回放分支。 |
+| T6 | 选区跟随变形（提交时 selection before/after） | 🟡 | 已实现“提交后选区快照跟随”，当前基于 affine 路径；尚未切换为 GPU 变形 mask 主路径。 |
+| T7 | GPU 全链路（预览/提交/selection transform 真正走 transform shader） | ❌ | 仅完成 API 与 shader 占位接线；`GpuCanvasRenderer` 的 transform preview/commit 仍为 staged/stub。 |
+| T8 | 右键模式菜单（Auto + 六模式） | ❌ | 尚未落地。当前以属性栏模式切换为主。 |
+| T9 | i18n 文案补齐（en-US/zh-CN） | ✅ | transform 模式、属性、动作、toast、history 文案已补齐。 |
+| T10 | 自动化测试（math、hook、history、timeline、shader） | ✅ | 已补齐并通过相关测试；全量测试通过。 |
+
+### 0.1 当前里程碑判断
+
+1. 用户可进入 `Ctrl/Cmd+T` 会话并进行基础变换编辑。
+2. 历史模型与提交语义已经成型（会话内本地历史 + 提交后单条文档历史）。
+3. 距离“按计划一次完成 A+B+C 的全 GPU Free Transform”仍有关键缺口：GPU 真实提交链路与右键模式菜单。
 
 ## 1. 结论（先说怎么做）
 

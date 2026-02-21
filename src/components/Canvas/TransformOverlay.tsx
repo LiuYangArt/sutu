@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useI18n } from '@/i18n';
 import type { TransformMode, TransformSessionState } from '@/types/transform';
 import { getCornerAndEdgeHandles } from './transformHitTest';
@@ -60,8 +60,6 @@ export function TransformOverlay({
   onCancel,
 }: TransformOverlayProps) {
   const { t } = useI18n();
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [size, setSize] = useState({ width: 0, height: 0 });
   const [propertyDraft, setPropertyDraft] = useState({
     x: '',
     y: '',
@@ -85,105 +83,54 @@ export function TransformOverlay({
     });
   }, [displayAngleDeg, displayBounds, session?.sessionId]);
 
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
+  const overlayGeometry = useMemo(() => {
+    if (!session || session.quad.length < 4) {
+      return null;
+    }
+    const safeScale = Number.isFinite(scale) && scale > 0 ? scale : 1;
+    const toScreenPoint = (x: number, y: number) => ({
+      x: offsetX + x * safeScale,
+      y: offsetY + y * safeScale,
+    });
 
-    const updateSize = () => {
-      const rect = canvas.parentElement?.getBoundingClientRect() ?? canvas.getBoundingClientRect();
-      setSize({
-        width: Math.max(1, Math.round(rect.width)),
-        height: Math.max(1, Math.round(rect.height)),
-      });
-    };
-
-    updateSize();
-    const observer = new ResizeObserver(updateSize);
-    observer.observe(canvas);
-    return () => observer.disconnect();
-  }, []);
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    const ctx = canvas?.getContext('2d');
-    if (!canvas || !ctx) return;
-
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    if (!session) return;
-
-    ctx.save();
-    ctx.translate(offsetX, offsetY);
-    ctx.scale(scale, scale);
-
-    const quad = session.quad;
-    if (quad.length >= 4) {
-      ctx.beginPath();
-      ctx.moveTo(quad[0]!.x, quad[0]!.y);
-      for (let i = 1; i < quad.length; i += 1) {
-        const point = quad[i]!;
-        ctx.lineTo(point.x, point.y);
-      }
-      ctx.closePath();
-      ctx.strokeStyle = 'rgba(255,255,255,0.95)';
-      ctx.lineWidth = 1 / Math.max(scale, 0.001);
-      ctx.stroke();
-      ctx.strokeStyle = 'rgba(0,0,0,0.85)';
-      ctx.setLineDash([4 / Math.max(scale, 0.001), 4 / Math.max(scale, 0.001)]);
-      ctx.stroke();
-      ctx.setLineDash([]);
-
-      const handles = getCornerAndEdgeHandles(quad);
-      for (const handle of handles) {
-        ctx.fillStyle = 'rgba(255,255,255,0.95)';
-        ctx.strokeStyle = 'rgba(0,0,0,0.85)';
-        ctx.lineWidth = 1 / Math.max(scale, 0.001);
-        const radius = 4 / Math.max(scale, 0.001);
-        ctx.beginPath();
-        ctx.arc(handle.point.x, handle.point.y, radius, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-      }
-
-      if (session.warpControlPoints.length >= 16) {
-        ctx.strokeStyle = 'rgba(100, 180, 255, 0.7)';
-        ctx.lineWidth = 1 / Math.max(scale, 0.001);
-        for (let row = 0; row < 4; row += 1) {
-          for (let col = 0; col < 3; col += 1) {
-            const left = session.warpControlPoints[row * 4 + col];
-            const right = session.warpControlPoints[row * 4 + col + 1];
-            if (!left || !right) continue;
-            ctx.beginPath();
-            ctx.moveTo(left.x, left.y);
-            ctx.lineTo(right.x, right.y);
-            ctx.stroke();
-          }
-        }
-        for (let col = 0; col < 4; col += 1) {
-          for (let row = 0; row < 3; row += 1) {
-            const top = session.warpControlPoints[row * 4 + col];
-            const bottom = session.warpControlPoints[(row + 1) * 4 + col];
-            if (!top || !bottom) continue;
-            ctx.beginPath();
-            ctx.moveTo(top.x, top.y);
-            ctx.lineTo(bottom.x, bottom.y);
-            ctx.stroke();
-          }
+    const quad = session.quad.map((point) => toScreenPoint(point.x, point.y));
+    const quadPoints = quad.map((point) => `${point.x},${point.y}`).join(' ');
+    const handles = getCornerAndEdgeHandles(session.quad).map((handle) => ({
+      kind: handle.kind,
+      point: toScreenPoint(handle.point.x, handle.point.y),
+    }));
+    const pivot = toScreenPoint(session.pivot.x, session.pivot.y);
+    const warpSegments: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
+    if (session.warpControlPoints.length >= 16) {
+      for (let row = 0; row < 4; row += 1) {
+        for (let col = 0; col < 3; col += 1) {
+          const left = session.warpControlPoints[row * 4 + col];
+          const right = session.warpControlPoints[row * 4 + col + 1];
+          if (!left || !right) continue;
+          const l = toScreenPoint(left.x, left.y);
+          const r = toScreenPoint(right.x, right.y);
+          warpSegments.push({ x1: l.x, y1: l.y, x2: r.x, y2: r.y });
         }
       }
-
-      const pivot = session.pivot;
-      const pivotRadius = 5 / Math.max(scale, 0.001);
-      ctx.fillStyle = 'rgba(255,200,64,0.95)';
-      ctx.strokeStyle = 'rgba(0,0,0,0.85)';
-      ctx.lineWidth = 1 / Math.max(scale, 0.001);
-      ctx.beginPath();
-      ctx.arc(pivot.x, pivot.y, pivotRadius, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
+      for (let col = 0; col < 4; col += 1) {
+        for (let row = 0; row < 3; row += 1) {
+          const top = session.warpControlPoints[row * 4 + col];
+          const bottom = session.warpControlPoints[(row + 1) * 4 + col];
+          if (!top || !bottom) continue;
+          const tPoint = toScreenPoint(top.x, top.y);
+          const b = toScreenPoint(bottom.x, bottom.y);
+          warpSegments.push({ x1: tPoint.x, y1: tPoint.y, x2: b.x, y2: b.y });
+        }
+      }
     }
 
-    ctx.restore();
-  }, [offsetX, offsetY, scale, session, size.width, size.height]);
+    return {
+      quadPoints,
+      handles,
+      pivot,
+      warpSegments,
+    };
+  }, [offsetX, offsetY, scale, session]);
 
   const propertyControls = useMemo(
     () => [
@@ -221,12 +168,57 @@ export function TransformOverlay({
 
   return (
     <>
-      <canvas
-        ref={canvasRef}
-        width={size.width}
-        height={size.height}
-        className="transform-overlay-canvas"
-      />
+      <svg className="transform-overlay-svg" aria-hidden="true">
+        {overlayGeometry ? (
+          <>
+            <polygon
+              points={overlayGeometry.quadPoints}
+              fill="none"
+              stroke="rgba(255,255,255,0.95)"
+              strokeWidth={1.25}
+            />
+            <polygon
+              points={overlayGeometry.quadPoints}
+              fill="none"
+              stroke="rgba(0,0,0,0.85)"
+              strokeWidth={1}
+              strokeDasharray="4 4"
+            />
+            {overlayGeometry.handles.map((handle) => (
+              <circle
+                key={handle.kind}
+                cx={handle.point.x}
+                cy={handle.point.y}
+                r={4}
+                fill="rgba(255,255,255,0.95)"
+                stroke="rgba(0,0,0,0.85)"
+                strokeWidth={1}
+              />
+            ))}
+            {session.modeLock === 'warp'
+              ? overlayGeometry.warpSegments.map((segment, index) => (
+                  <line
+                    key={`warp-${index}`}
+                    x1={segment.x1}
+                    y1={segment.y1}
+                    x2={segment.x2}
+                    y2={segment.y2}
+                    stroke="rgba(100,180,255,0.75)"
+                    strokeWidth={1}
+                  />
+                ))
+              : null}
+            <circle
+              cx={overlayGeometry.pivot.x}
+              cy={overlayGeometry.pivot.y}
+              r={5}
+              fill="rgba(255,200,64,0.95)"
+              stroke="rgba(0,0,0,0.85)"
+              strokeWidth={1}
+            />
+          </>
+        ) : null}
+      </svg>
       <div className="transform-property-bar" data-testid="transform-property-bar">
         <select
           value={session.modeLock}
