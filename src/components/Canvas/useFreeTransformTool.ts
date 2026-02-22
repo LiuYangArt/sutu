@@ -13,6 +13,7 @@ import {
 } from '@/stores/floatingSelectionSession';
 import { traceMaskToPaths } from '@/utils/selectionAlgorithms';
 import { useI18n } from '@/i18n';
+import type { GpuTransformRenderParams, GpuTransformQuality } from '@/gpu';
 import type {
   TransformBounds,
   TransformMode,
@@ -56,6 +57,11 @@ import {
 } from './transformMath';
 import { renderWarpTransformedImage, transformSelectionMaskWarp } from './warpRasterizer';
 import { hitTestTransformOverlay } from './transformHitTest';
+import {
+  buildProjectiveGpuTransformParams,
+  createCanvasFromImageData as createGpuCanvasFromImageData,
+} from './transformGpuBridge';
+import { logGpuTransformDiag } from './transformGpuDiag';
 
 const LOCAL_HISTORY_LIMIT = 200;
 const WARP_SOFT_UV_PROJECT_SUBDIVISIONS = 28;
@@ -76,6 +82,11 @@ interface UseFreeTransformToolParams {
   compositeAndRender: (options?: { forceCpu?: boolean }) => void;
   markLayerDirty: (layerIds?: string | string[]) => void;
   updateThumbnail: (layerId: string) => void;
+  gpuTransformPipelineV1Enabled?: boolean;
+  renderGpuTransformPreview?: (params: FreeTransformGpuPreviewPayload) => boolean;
+  commitGpuTransform?: (params: FreeTransformGpuCommitPayload) => Promise<boolean>;
+  clearGpuTransformPreview?: (sourceIds?: readonly string[]) => void;
+  onGpuTransformFallback?: (reason: string, error?: unknown) => void;
 }
 
 type PreviewPathPoint = { x: number; y: number };
@@ -105,16 +116,43 @@ interface TransformLayerSource {
   beforeImage: ImageData;
   baseImage: ImageData | null;
   floatingImage: ImageData | null;
+  gpuSourceCanvas: HTMLCanvasElement | null;
+  gpuBaseCanvas: HTMLCanvasElement | null;
+  gpuBaseImage: ImageData | null;
 }
 
 interface OpenSessionOptions {
   skipSetTool?: boolean;
 }
 
+export interface FreeTransformGpuPreviewPayload {
+  activeLayerId: string | null;
+  transforms: GpuTransformRenderParams[];
+}
+
+export interface FreeTransformGpuCommitPayload {
+  layerId: string;
+  transform: GpuTransformRenderParams;
+  baseLayerCanvas: HTMLCanvasElement;
+}
+
 type TransformSelectionState = Pick<
   SelectionSnapshot,
   'hasSelection' | 'selectionMask' | 'selectionPath'
 >;
+
+function buildGpuTransformSessionDiagPayload(
+  target: TransformSessionState
+): Record<string, unknown> {
+  return {
+    sessionId: target.sessionId,
+    layerCount: target.targetLayerIds.length,
+    activeLayerId: target.targetLayerIds[0] ?? null,
+    modeLock: target.modeLock,
+    useWarp: shouldUseWarpRender(target),
+    hasSelectionBefore: !!target.selectionBefore?.hasSelection,
+  };
+}
 
 function cloneImageData(imageData: ImageData): ImageData {
   return new ImageData(new Uint8ClampedArray(imageData.data), imageData.width, imageData.height);
@@ -215,6 +253,15 @@ function clearRectInImageData(imageData: ImageData, bounds: TransformBounds): vo
       imageData.data[i + 3] = 0;
     }
   }
+}
+
+function buildProjectiveBaseImage(
+  beforeImage: ImageData,
+  sourceBounds: TransformBounds
+): ImageData {
+  const base = cloneImageData(beforeImage);
+  clearRectInImageData(base, sourceBounds);
+  return base;
 }
 
 function splitImageBySelectionMask(
@@ -916,6 +963,11 @@ export function useFreeTransformTool({
   compositeAndRender,
   markLayerDirty,
   updateThumbnail,
+  gpuTransformPipelineV1Enabled = false,
+  renderGpuTransformPreview,
+  commitGpuTransform,
+  clearGpuTransformPreview,
+  onGpuTransformFallback,
 }: UseFreeTransformToolParams) {
   const { t } = useI18n();
   const pushToast = useToastStore((s) => s.pushToast);
@@ -933,6 +985,9 @@ export function useFreeTransformTool({
   const prevObservedLayerRef = useRef<string | null>(activeLayerId);
   const autoCommitRef = useRef(false);
   const suppressNextDoubleClickCommitRef = useRef(false);
+  const gpuPreviewRafRef = useRef<number | null>(null);
+  const pendingGpuPreviewSessionRef = useRef<TransformSessionState | null>(null);
+  const gpuTransformSourceIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     sessionRef.current = session;
@@ -942,10 +997,250 @@ export function useFreeTransformTool({
     dragRef.current = dragState;
   }, [dragState]);
 
-  const applyPreview = useCallback(
+  const cancelScheduledGpuPreview = useCallback(() => {
+    if (gpuPreviewRafRef.current !== null) {
+      logGpuTransformDiag('FreeTransform', 'cancelScheduledGpuPreview', {
+        rafId: gpuPreviewRafRef.current,
+      });
+      window.cancelAnimationFrame(gpuPreviewRafRef.current);
+      gpuPreviewRafRef.current = null;
+    }
+    pendingGpuPreviewSessionRef.current = null;
+  }, []);
+
+  const releaseGpuTransformSources = useCallback(
+    (reason: string = 'unspecified') => {
+      const sourceIds = Array.from(gpuTransformSourceIdsRef.current);
+      if (sourceIds.length > 0) {
+        logGpuTransformDiag('FreeTransform', 'releaseGpuTransformSources', {
+          reason,
+          sourceIdCount: sourceIds.length,
+        });
+      }
+      clearGpuTransformPreview?.(Array.from(gpuTransformSourceIdsRef.current));
+      gpuTransformSourceIdsRef.current.clear();
+    },
+    [clearGpuTransformPreview]
+  );
+
+  const notifyGpuFallback = useCallback(
+    (reason: string, error?: unknown) => {
+      logGpuTransformDiag('FreeTransform', 'notifyGpuFallback', {
+        reason,
+        hasError: error !== undefined,
+        errorName: error instanceof Error ? error.name : undefined,
+        errorMessage: error instanceof Error ? error.message : undefined,
+      });
+      onGpuTransformFallback?.(reason, error);
+    },
+    [onGpuTransformFallback]
+  );
+
+  const canUseGpuProjectivePath = useCallback(
+    (target: TransformSessionState, requireCommit: boolean): boolean => {
+      const fail = (reason: string): false => {
+        logGpuTransformDiag('FreeTransform', 'canUseGpuProjectivePath:false', {
+          reason,
+          requireCommit,
+          ...buildGpuTransformSessionDiagPayload(target),
+          hasRenderGpuTransformPreview: !!renderGpuTransformPreview,
+          hasClearGpuTransformPreview: !!clearGpuTransformPreview,
+          hasCommitGpuTransform: !!commitGpuTransform,
+          gpuDisplayActive,
+          gpuTransformPipelineV1Enabled,
+        });
+        return false;
+      };
+      if (!gpuTransformPipelineV1Enabled) return fail('pipeline-disabled');
+      if (!gpuDisplayActive) return fail('gpu-display-inactive');
+      if (shouldUseWarpRender(target)) return fail('warp-required');
+      if (target.targetLayerIds.length !== 1) return fail('layer-count-not-supported');
+      if (!renderGpuTransformPreview || !clearGpuTransformPreview) {
+        return fail('preview-api-missing');
+      }
+      if (requireCommit && !commitGpuTransform) return fail('commit-api-missing');
+      logGpuTransformDiag('FreeTransform', 'canUseGpuProjectivePath:true', {
+        requireCommit,
+        ...buildGpuTransformSessionDiagPayload(target),
+      });
+      return true;
+    },
+    [
+      clearGpuTransformPreview,
+      commitGpuTransform,
+      gpuDisplayActive,
+      gpuTransformPipelineV1Enabled,
+      renderGpuTransformPreview,
+    ]
+  );
+
+  const resolveGpuTransformLayerPayload = useCallback(
+    (
+      target: TransformSessionState,
+      layerId: string,
+      quality: GpuTransformQuality
+    ): { transform: GpuTransformRenderParams; baseLayerCanvas: HTMLCanvasElement } | null => {
+      const sourceEntry = sourceMapRef.current.get(layerId);
+      if (!sourceEntry) {
+        logGpuTransformDiag('FreeTransform', 'resolveGpuTransformLayerPayload:fail', {
+          reason: 'source-entry-missing',
+          layerId,
+          quality,
+          ...buildGpuTransformSessionDiagPayload(target),
+        });
+        return null;
+      }
+
+      const hasSplitSelectionSource =
+        !!target.selectionBefore?.hasSelection &&
+        !!sourceEntry.baseImage &&
+        !!sourceEntry.floatingImage;
+      const useSelectionMask = !!target.selectionBefore?.hasSelection && !hasSplitSelectionSource;
+
+      const sourceImage = hasSplitSelectionSource
+        ? sourceEntry.floatingImage
+        : sourceEntry.beforeImage;
+      if (!sourceImage) {
+        logGpuTransformDiag('FreeTransform', 'resolveGpuTransformLayerPayload:fail', {
+          reason: 'source-image-missing',
+          layerId,
+          quality,
+          hasSplitSelectionSource,
+          ...buildGpuTransformSessionDiagPayload(target),
+        });
+        return null;
+      }
+
+      if (!sourceEntry.gpuSourceCanvas) {
+        sourceEntry.gpuSourceCanvas = createGpuCanvasFromImageData(sourceImage);
+      }
+
+      if (!sourceEntry.gpuBaseImage) {
+        sourceEntry.gpuBaseImage = hasSplitSelectionSource
+          ? sourceEntry.baseImage
+          : buildProjectiveBaseImage(sourceEntry.beforeImage, target.sourceBounds);
+      }
+      if (!sourceEntry.gpuBaseImage) {
+        logGpuTransformDiag('FreeTransform', 'resolveGpuTransformLayerPayload:fail', {
+          reason: 'gpu-base-image-missing',
+          layerId,
+          quality,
+          hasSplitSelectionSource,
+          ...buildGpuTransformSessionDiagPayload(target),
+        });
+        return null;
+      }
+      if (!sourceEntry.gpuBaseCanvas) {
+        sourceEntry.gpuBaseCanvas = createGpuCanvasFromImageData(sourceEntry.gpuBaseImage);
+      }
+
+      const sourceId = `${target.sessionId}:${layerId}`;
+      gpuTransformSourceIdsRef.current.add(sourceId);
+      const transform = buildProjectiveGpuTransformParams({
+        layerId,
+        sourceId,
+        sourceCanvas: sourceEntry.gpuSourceCanvas,
+        sourceBounds: target.sourceBounds,
+        quad: target.quad,
+        useSelectionMask,
+        quality,
+        canvasWidth: width,
+        canvasHeight: height,
+      });
+      if (!transform) {
+        logGpuTransformDiag('FreeTransform', 'resolveGpuTransformLayerPayload:fail', {
+          reason: 'build-projective-transform-failed',
+          layerId,
+          quality,
+          ...buildGpuTransformSessionDiagPayload(target),
+        });
+        return null;
+      }
+      transform.baseLayerCanvas = sourceEntry.gpuBaseCanvas;
+      logGpuTransformDiag('FreeTransform', 'resolveGpuTransformLayerPayload:success', {
+        layerId,
+        quality,
+        sourceId,
+        dirtyRect: transform.dirtyRect,
+      });
+      return {
+        transform,
+        baseLayerCanvas: sourceEntry.gpuBaseCanvas,
+      };
+    },
+    [height, width]
+  );
+
+  const renderGpuProjectivePreview = useCallback(
+    (target: TransformSessionState, quality: GpuTransformQuality = 'preview'): boolean => {
+      if (!renderGpuTransformPreview) {
+        logGpuTransformDiag('FreeTransform', 'renderGpuProjectivePreview:fail', {
+          reason: 'render-callback-missing',
+          quality,
+          ...buildGpuTransformSessionDiagPayload(target),
+        });
+        return false;
+      }
+      logGpuTransformDiag('FreeTransform', 'renderGpuProjectivePreview:start', {
+        quality,
+        ...buildGpuTransformSessionDiagPayload(target),
+      });
+      const transforms: GpuTransformRenderParams[] = [];
+      for (const layerId of target.targetLayerIds) {
+        const payload = resolveGpuTransformLayerPayload(target, layerId, quality);
+        if (!payload) {
+          notifyGpuFallback('gpu-transform-preview-payload');
+          return false;
+        }
+        transforms.push(payload.transform);
+      }
+      if (transforms.length <= 0) return false;
+
+      try {
+        const rendered = renderGpuTransformPreview({
+          activeLayerId: target.targetLayerIds[0] ?? null,
+          transforms,
+        });
+        if (!rendered) {
+          notifyGpuFallback('gpu-transform-preview-render');
+          logGpuTransformDiag('FreeTransform', 'renderGpuProjectivePreview:fail', {
+            reason: 'render-returned-false',
+            quality,
+            ...buildGpuTransformSessionDiagPayload(target),
+          });
+        } else {
+          logGpuTransformDiag('FreeTransform', 'renderGpuProjectivePreview:success', {
+            quality,
+            transformCount: transforms.length,
+            ...buildGpuTransformSessionDiagPayload(target),
+          });
+        }
+        return rendered;
+      } catch (error) {
+        notifyGpuFallback('gpu-transform-preview-exception', error);
+        logGpuTransformDiag('FreeTransform', 'renderGpuProjectivePreview:exception', {
+          quality,
+          errorName: error instanceof Error ? error.name : undefined,
+          errorMessage: error instanceof Error ? error.message : String(error),
+          ...buildGpuTransformSessionDiagPayload(target),
+        });
+        return false;
+      }
+    },
+    [notifyGpuFallback, renderGpuTransformPreview, resolveGpuTransformLayerPayload]
+  );
+
+  const applyPreviewCpu = useCallback(
     (target: TransformSessionState, quality: 'preview' | 'commit' = 'preview') => {
       const renderer = layerRendererRef.current;
-      if (!renderer) return false;
+      if (!renderer) {
+        logGpuTransformDiag('FreeTransform', 'applyPreviewCpu:fail', {
+          reason: 'renderer-missing',
+          quality,
+          ...buildGpuTransformSessionDiagPayload(target),
+        });
+        return false;
+      }
 
       const selectionMask = target.selectionBefore?.hasSelection
         ? target.selectionBefore.selectionMask
@@ -954,6 +1249,14 @@ export function useFreeTransformTool({
       const isIdentity = isIdentityQuadForBounds(target.quad, target.sourceBounds);
       const useWarp = shouldUseWarpRender(target);
       const subdivisions = quality === 'commit' ? 48 : 24;
+      logGpuTransformDiag('FreeTransform', 'applyPreviewCpu:start', {
+        quality,
+        hasSelection,
+        isIdentity,
+        useWarp,
+        subdivisions,
+        ...buildGpuTransformSessionDiagPayload(target),
+      });
 
       for (const layerId of target.targetLayerIds) {
         const sourceEntry = sourceMapRef.current.get(layerId);
@@ -1007,15 +1310,112 @@ export function useFreeTransformTool({
       }
       markLayerDirty(target.targetLayerIds);
       compositeAndRender();
+      logGpuTransformDiag('FreeTransform', 'applyPreviewCpu:success', {
+        quality,
+        useWarp,
+        ...buildGpuTransformSessionDiagPayload(target),
+      });
       return true;
     },
     [compositeAndRender, layerRendererRef, markLayerDirty]
   );
 
+  const applyPreview = useCallback(
+    (target: TransformSessionState, quality: 'preview' | 'commit' = 'preview') => {
+      const canUseGpuPreview = quality === 'preview' && canUseGpuProjectivePath(target, false);
+      logGpuTransformDiag('FreeTransform', 'applyPreview:begin', {
+        quality,
+        canUseGpuPreview,
+        ...buildGpuTransformSessionDiagPayload(target),
+      });
+      if (canUseGpuPreview) {
+        const rendered = renderGpuProjectivePreview(target, quality);
+        if (rendered) {
+          logGpuTransformDiag('FreeTransform', 'applyPreview:gpu-success', {
+            quality,
+            ...buildGpuTransformSessionDiagPayload(target),
+          });
+          return true;
+        }
+        logGpuTransformDiag('FreeTransform', 'applyPreview:gpu-failed-fallback-cpu', {
+          quality,
+          ...buildGpuTransformSessionDiagPayload(target),
+        });
+        releaseGpuTransformSources('applyPreview:gpu-failed');
+      } else if (quality === 'preview') {
+        logGpuTransformDiag('FreeTransform', 'applyPreview:cpu-preview-release-gpu-sources', {
+          quality,
+          ...buildGpuTransformSessionDiagPayload(target),
+        });
+        releaseGpuTransformSources('applyPreview:preview-cpu-path');
+      }
+      return applyPreviewCpu(target, quality);
+    },
+    [
+      applyPreviewCpu,
+      canUseGpuProjectivePath,
+      releaseGpuTransformSources,
+      renderGpuProjectivePreview,
+    ]
+  );
+
+  const scheduleGpuPreview = useCallback(
+    (target: TransformSessionState): void => {
+      pendingGpuPreviewSessionRef.current = target;
+      logGpuTransformDiag('FreeTransform', 'scheduleGpuPreview:queue', {
+        hasPendingRaf: gpuPreviewRafRef.current !== null,
+        ...buildGpuTransformSessionDiagPayload(target),
+      });
+      if (gpuPreviewRafRef.current !== null) return;
+      gpuPreviewRafRef.current = window.requestAnimationFrame(() => {
+        gpuPreviewRafRef.current = null;
+        const pending = pendingGpuPreviewSessionRef.current;
+        pendingGpuPreviewSessionRef.current = null;
+        if (!pending) {
+          logGpuTransformDiag('FreeTransform', 'scheduleGpuPreview:raf-no-pending');
+          return;
+        }
+        logGpuTransformDiag('FreeTransform', 'scheduleGpuPreview:raf-run', {
+          ...buildGpuTransformSessionDiagPayload(pending),
+        });
+        if (canUseGpuProjectivePath(pending, false)) {
+          const rendered = renderGpuProjectivePreview(pending, 'preview');
+          if (rendered) {
+            logGpuTransformDiag('FreeTransform', 'scheduleGpuPreview:raf-gpu-success', {
+              ...buildGpuTransformSessionDiagPayload(pending),
+            });
+            return;
+          }
+          logGpuTransformDiag('FreeTransform', 'scheduleGpuPreview:raf-gpu-failed', {
+            ...buildGpuTransformSessionDiagPayload(pending),
+          });
+          releaseGpuTransformSources('scheduleGpuPreview:raf-gpu-failed');
+        } else {
+          logGpuTransformDiag('FreeTransform', 'scheduleGpuPreview:raf-cpu-fallback', {
+            ...buildGpuTransformSessionDiagPayload(pending),
+          });
+          releaseGpuTransformSources('scheduleGpuPreview:raf-cpu-fallback');
+        }
+        applyPreviewCpu(pending, 'preview');
+      });
+    },
+    [
+      applyPreviewCpu,
+      canUseGpuProjectivePath,
+      releaseGpuTransformSources,
+      renderGpuProjectivePreview,
+    ]
+  );
+
   const restoreSource = useCallback(() => {
+    cancelScheduledGpuPreview();
+    releaseGpuTransformSources('restoreSource');
     const renderer = layerRendererRef.current;
     const current = sessionRef.current;
     if (!renderer || !current) return;
+    logGpuTransformDiag('FreeTransform', 'restoreSource:start', {
+      ...buildGpuTransformSessionDiagPayload(current),
+    });
     for (const layerId of current.targetLayerIds) {
       const sourceEntry = sourceMapRef.current.get(layerId);
       if (!sourceEntry?.beforeImage) continue;
@@ -1023,16 +1423,32 @@ export function useFreeTransformTool({
     }
     markLayerDirty(current.targetLayerIds);
     compositeAndRender();
-  }, [compositeAndRender, layerRendererRef, markLayerDirty]);
+  }, [
+    cancelScheduledGpuPreview,
+    compositeAndRender,
+    layerRendererRef,
+    markLayerDirty,
+    releaseGpuTransformSources,
+  ]);
 
   const clearSession = useCallback(() => {
+    const current = sessionRef.current;
+    if (current) {
+      logGpuTransformDiag('FreeTransform', 'clearSession:start', {
+        ...buildGpuTransformSessionDiagPayload(current),
+      });
+    } else {
+      logGpuTransformDiag('FreeTransform', 'clearSession:start', { sessionId: null });
+    }
+    cancelScheduledGpuPreview();
+    releaseGpuTransformSources('clearSession');
     sourceMapRef.current.clear();
     setDragState(null);
     dragRef.current = null;
     suppressNextDoubleClickCommitRef.current = false;
     setSession(null);
     sessionRef.current = null;
-  }, []);
+  }, [cancelScheduledGpuPreview, releaseGpuTransformSources]);
   const cleanupHandlersRef = useRef({
     restoreSource,
     clearSession,
@@ -1076,8 +1492,18 @@ export function useFreeTransformTool({
 
   const openSession = useCallback(
     (options?: OpenSessionOptions): boolean => {
+      logGpuTransformDiag('FreeTransform', 'openSession:start', {
+        currentTool,
+        activeLayerId,
+        selectedLayerCount: selectedLayerIds.length,
+        skipSetTool: options?.skipSetTool ?? false,
+        gpuDisplayActive,
+      });
       if (!gpuDisplayActive) {
         pushToast(t('transform.toast.gpuUnavailable'), { variant: 'error' });
+        logGpuTransformDiag('FreeTransform', 'openSession:fail', {
+          reason: 'gpu-display-inactive',
+        });
         return false;
       }
       if (sessionRef.current) return true;
@@ -1085,12 +1511,16 @@ export function useFreeTransformTool({
       const targets = resolveTargets();
       if (targets.length <= 0) {
         pushToast(t('transform.toast.noEditableTarget'), { variant: 'error' });
+        logGpuTransformDiag('FreeTransform', 'openSession:fail', { reason: 'no-editable-target' });
         return false;
       }
 
       const selectionState = useSelectionStore.getState();
       if (selectionState.selectionMaskPending) {
         pushToast(t('transform.toast.emptyContent'), { variant: 'error' });
+        logGpuTransformDiag('FreeTransform', 'openSession:fail', {
+          reason: 'selection-mask-pending',
+        });
         return false;
       }
       const transformSelectionMask = resolveTransformSelectionMask(selectionState);
@@ -1120,6 +1550,7 @@ export function useFreeTransformTool({
 
       if (!sourceBounds || sourceBounds.width <= 0 || sourceBounds.height <= 0) {
         pushToast(t('transform.toast.emptyContent'), { variant: 'error' });
+        logGpuTransformDiag('FreeTransform', 'openSession:fail', { reason: 'empty-source-bounds' });
         return false;
       }
 
@@ -1147,6 +1578,9 @@ export function useFreeTransformTool({
             beforeImage: target.beforeImage,
             baseImage: null,
             floatingImage: null,
+            gpuSourceCanvas: null,
+            gpuBaseCanvas: null,
+            gpuBaseImage: null,
           };
           if (selectionState.hasSelection && transformSelectionMask) {
             if (reusableFloatingSession && reusableFloatingSession.layerId === target.id) {
@@ -1206,6 +1640,10 @@ export function useFreeTransformTool({
 
       sessionRef.current = nextSession;
       setSession(nextSession);
+      logGpuTransformDiag('FreeTransform', 'openSession:created', {
+        ...buildGpuTransformSessionDiagPayload(nextSession),
+        sourceBounds: nextSession.sourceBounds,
+      });
       applyPreview(nextSession);
 
       if (!options?.skipSetTool && currentTool !== 'transform') {
@@ -1231,11 +1669,53 @@ export function useFreeTransformTool({
     async (options?: { restorePreviousTool?: boolean }): Promise<boolean> => {
       const current = sessionRef.current;
       const renderer = layerRendererRef.current;
-      if (!current || !renderer) return false;
+      if (!current || !renderer) {
+        logGpuTransformDiag('FreeTransform', 'commitSession:fail', {
+          reason: 'session-or-renderer-missing',
+        });
+        return false;
+      }
+      cancelScheduledGpuPreview();
       const useWarp = shouldUseWarpRender(current);
+      const canUseGpuCommit = !useWarp && canUseGpuProjectivePath(current, true);
+      logGpuTransformDiag('FreeTransform', 'commitSession:start', {
+        useWarp,
+        canUseGpuCommit,
+        ...buildGpuTransformSessionDiagPayload(current),
+      });
 
-      if (useWarp) {
-        applyPreview(current, 'commit');
+      if (canUseGpuCommit && commitGpuTransform) {
+        const layerId = current.targetLayerIds[0];
+        if (layerId) {
+          const payload = resolveGpuTransformLayerPayload(current, layerId, 'commit');
+          const committed =
+            payload &&
+            (await commitGpuTransform({
+              layerId,
+              transform: payload.transform,
+              baseLayerCanvas: payload.baseLayerCanvas,
+            }));
+          if (!committed) {
+            notifyGpuFallback('gpu-transform-commit-fallback');
+            logGpuTransformDiag('FreeTransform', 'commitSession:gpu-fallback-to-cpu', {
+              layerId,
+              ...buildGpuTransformSessionDiagPayload(current),
+            });
+            applyPreviewCpu(current, 'commit');
+          }
+        } else {
+          logGpuTransformDiag('FreeTransform', 'commitSession:cpu-commit', {
+            reason: 'missing-layer-id',
+            ...buildGpuTransformSessionDiagPayload(current),
+          });
+          applyPreviewCpu(current, 'commit');
+        }
+      } else {
+        logGpuTransformDiag('FreeTransform', 'commitSession:cpu-commit', {
+          reason: canUseGpuCommit ? 'missing-gpu-commit-callback' : 'gpu-commit-unavailable',
+          ...buildGpuTransformSessionDiagPayload(current),
+        });
+        applyPreviewCpu(current, 'commit');
       }
 
       const historyLayers: Array<{
@@ -1251,6 +1731,10 @@ export function useFreeTransformTool({
         historyLayers.push({ layerId, beforeImage, afterImage: cloneImageData(afterImage) });
       }
       if (historyLayers.length <= 0) {
+        logGpuTransformDiag('FreeTransform', 'commitSession:fail', {
+          reason: 'no-history-layers',
+          ...buildGpuTransformSessionDiagPayload(current),
+        });
         return false;
       }
 
@@ -1328,15 +1812,26 @@ export function useFreeTransformTool({
       if (restorePreviousTool && currentTool === 'transform' && entryTool) {
         setTool(entryTool);
       }
+      logGpuTransformDiag('FreeTransform', 'commitSession:success', {
+        restorePreviousTool,
+        restoredTool: restorePreviousTool && currentTool === 'transform' ? entryTool : null,
+        historyLayerCount: historyLayers.length,
+        ...buildGpuTransformSessionDiagPayload(current),
+      });
       return true;
     },
     [
-      applyPreview,
+      applyPreviewCpu,
+      canUseGpuProjectivePath,
+      cancelScheduledGpuPreview,
       clearSession,
+      commitGpuTransform,
       currentTool,
       layerRendererRef,
       markDocumentDirty,
+      notifyGpuFallback,
       pushTransform,
+      resolveGpuTransformLayerPayload,
       setTool,
       updateThumbnail,
     ]
@@ -1346,12 +1841,20 @@ export function useFreeTransformTool({
     (options?: { restorePreviousTool?: boolean }): boolean => {
       const current = sessionRef.current;
       if (!current) return false;
+      logGpuTransformDiag('FreeTransform', 'cancelSession:start', {
+        restorePreviousTool: options?.restorePreviousTool ?? true,
+        ...buildGpuTransformSessionDiagPayload(current),
+      });
       restoreSource();
       const entryTool = (current.entryTool as ToolType | null) ?? prevToolRef.current;
       clearSession();
       if ((options?.restorePreviousTool ?? true) && currentTool === 'transform' && entryTool) {
         setTool(entryTool);
       }
+      logGpuTransformDiag('FreeTransform', 'cancelSession:success', {
+        restoredTool:
+          (options?.restorePreviousTool ?? true) && currentTool === 'transform' ? entryTool : null,
+      });
       return true;
     },
     [clearSession, currentTool, restoreSource, setTool]
@@ -1401,9 +1904,26 @@ export function useFreeTransformTool({
       };
       sessionRef.current = nextSession;
       setSession(nextSession);
-      applyPreview(nextSession);
+      logGpuTransformDiag('FreeTransform', 'applySnapshot', {
+        pushUndo,
+        undoDepth: nextSession.undoStack.length,
+        redoDepth: nextSession.redoStack.length,
+        ...buildGpuTransformSessionDiagPayload(nextSession),
+      });
+      if (!pushUndo && canUseGpuProjectivePath(nextSession, false)) {
+        logGpuTransformDiag('FreeTransform', 'applySnapshot:schedule-gpu-preview', {
+          ...buildGpuTransformSessionDiagPayload(nextSession),
+        });
+        scheduleGpuPreview(nextSession);
+      } else {
+        logGpuTransformDiag('FreeTransform', 'applySnapshot:apply-preview-immediate', {
+          pushUndo,
+          ...buildGpuTransformSessionDiagPayload(nextSession),
+        });
+        applyPreview(nextSession);
+      }
     },
-    [applyPreview]
+    [applyPreview, canUseGpuProjectivePath, scheduleGpuPreview]
   );
 
   const handleLocalUndo = useCallback((): boolean => {
@@ -1588,6 +2108,16 @@ export function useFreeTransformTool({
           event.shiftKey,
         softWarpDeformationIndex,
       };
+      logGpuTransformDiag('FreeTransform', 'handlePointerDown:captured', {
+        pointerId: event.pointerId,
+        handle: hit.kind,
+        mode,
+        ctrlKey: event.ctrlKey,
+        metaKey: event.metaKey,
+        altKey: event.altKey,
+        shiftKey: event.shiftKey,
+        ...buildGpuTransformSessionDiagPayload(current),
+      });
       dragRef.current = drag;
       setDragState(drag);
       return true;
@@ -1850,6 +2380,12 @@ export function useFreeTransformTool({
       const current = sessionRef.current;
       const drag = dragRef.current;
       if (!current || !drag || drag.pointerId !== pointerId) return;
+      logGpuTransformDiag('FreeTransform', 'handlePointerUp:start', {
+        pointerId,
+        dragHandle: drag.handle,
+        dragMode: drag.mode,
+        ...buildGpuTransformSessionDiagPayload(current),
+      });
       dragRef.current = null;
       setDragState(null);
       let finalWarp = current.warp;
@@ -1865,8 +2401,20 @@ export function useFreeTransformTool({
         }
       }
       applySnapshot(current.quad, current.pivot, true, finalWarp);
+      const persisted = sessionRef.current;
+      if (persisted && canUseGpuProjectivePath(persisted, false)) {
+        logGpuTransformDiag('FreeTransform', 'handlePointerUp:schedule-post-up-preview', {
+          ...buildGpuTransformSessionDiagPayload(persisted),
+        });
+        scheduleGpuPreview(persisted);
+      } else {
+        logGpuTransformDiag('FreeTransform', 'handlePointerUp:no-post-up-gpu-preview', {
+          hasPersisted: !!persisted,
+          ...buildGpuTransformSessionDiagPayload(current),
+        });
+      }
     },
-    [applySnapshot]
+    [applySnapshot, canUseGpuProjectivePath, scheduleGpuPreview]
   );
 
   const handleDoubleClick = useCallback(() => {

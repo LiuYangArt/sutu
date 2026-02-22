@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
-import { useFreeTransformTool } from '../useFreeTransformTool';
+import {
+  useFreeTransformTool,
+  type FreeTransformGpuCommitPayload,
+  type FreeTransformGpuPreviewPayload,
+} from '../useFreeTransformTool';
 import { evaluateWarpSurface } from '../transformMath';
 import { useDocumentStore } from '@/stores/document';
 import { useSelectionStore } from '@/stores/selection';
@@ -233,7 +237,16 @@ function composeSessionImage(args: {
   return out;
 }
 
-function setupToolHarness(args: { image: ImageData; width: number; height: number }) {
+function setupToolHarness(args: {
+  image: ImageData;
+  width: number;
+  height: number;
+  gpuTransformPipelineV1Enabled?: boolean;
+  renderGpuTransformPreview?: (payload: FreeTransformGpuPreviewPayload) => boolean;
+  commitGpuTransform?: (payload: FreeTransformGpuCommitPayload) => Promise<boolean>;
+  clearGpuTransformPreview?: (sourceIds?: readonly string[]) => void;
+  onGpuTransformFallback?: (reason: string, error?: unknown) => void;
+}) {
   let currentImage = args.image;
   const setTool = vi.fn();
   const compositeAndRender = vi.fn();
@@ -282,12 +295,18 @@ function setupToolHarness(args: { image: ImageData; width: number; height: numbe
       compositeAndRender,
       markLayerDirty,
       updateThumbnail,
+      gpuTransformPipelineV1Enabled: args.gpuTransformPipelineV1Enabled ?? false,
+      renderGpuTransformPreview: args.renderGpuTransformPreview,
+      commitGpuTransform: args.commitGpuTransform,
+      clearGpuTransformPreview: args.clearGpuTransformPreview,
+      onGpuTransformFallback: args.onGpuTransformFallback,
     })
   );
 
   return {
     ...hook,
     getCurrentImage: () => currentImage,
+    renderer,
   };
 }
 
@@ -384,6 +403,87 @@ describe('useFreeTransformTool', () => {
     expect(committed).toBe(true);
     expect(useHistoryStore.getState().undoStack).toHaveLength(1);
     expect(useHistoryStore.getState().undoStack[0]?.type).toBe('transform');
+  });
+
+  it('uses GPU projective preview path when pipeline is enabled', () => {
+    const image = createPatternImage(32, 32);
+    const renderGpuTransformPreview = vi.fn<[FreeTransformGpuPreviewPayload], boolean>(() => true);
+    const { result, renderer } = setupToolHarness({
+      image,
+      width: 32,
+      height: 32,
+      gpuTransformPipelineV1Enabled: true,
+      renderGpuTransformPreview,
+      clearGpuTransformPreview: vi.fn(),
+    });
+
+    act(() => {
+      expect(result.current.openSession()).toBe(true);
+    });
+
+    expect(renderGpuTransformPreview).toHaveBeenCalled();
+    expect(renderer.setLayerImageData).not.toHaveBeenCalled();
+
+    const bounds = result.current.displayBounds;
+    expect(bounds).toBeTruthy();
+    if (!bounds) return;
+
+    act(() => {
+      result.current.updateProperties({ x: bounds.x + 1.25 });
+    });
+
+    expect(renderGpuTransformPreview).toHaveBeenCalledTimes(2);
+    expect(renderer.setLayerImageData).not.toHaveBeenCalled();
+  });
+
+  it('disables selection mask on GPU projective path when selection was split into base/floating', () => {
+    const width = 48;
+    const height = 48;
+    applyRectSelectionSnapshot({
+      width,
+      height,
+      bounds: { x: 8, y: 10, width: 24, height: 22 },
+      softEdge: true,
+    });
+    const image = createPatternImage(width, height);
+    const renderGpuTransformPreview = vi.fn<[FreeTransformGpuPreviewPayload], boolean>(() => true);
+    const { result } = setupToolHarness({
+      image,
+      width,
+      height,
+      gpuTransformPipelineV1Enabled: true,
+      renderGpuTransformPreview,
+      clearGpuTransformPreview: vi.fn(),
+    });
+
+    act(() => {
+      expect(result.current.openSession()).toBe(true);
+    });
+
+    expect(renderGpuTransformPreview).toHaveBeenCalledTimes(1);
+    const firstPayload = renderGpuTransformPreview.mock.calls[0]?.[0];
+    expect(firstPayload?.transforms[0]?.useSelectionMask).toBe(false);
+  });
+
+  it('falls back to CPU preview when GPU projective preview fails', () => {
+    const image = createPatternImage(24, 24);
+    const fallbackSpy = vi.fn();
+    const { result, renderer } = setupToolHarness({
+      image,
+      width: 24,
+      height: 24,
+      gpuTransformPipelineV1Enabled: true,
+      renderGpuTransformPreview: vi.fn(() => false),
+      clearGpuTransformPreview: vi.fn(),
+      onGpuTransformFallback: fallbackSpy,
+    });
+
+    act(() => {
+      expect(result.current.openSession()).toBe(true);
+    });
+
+    expect(renderer.setLayerImageData).toHaveBeenCalled();
+    expect(fallbackSpy).toHaveBeenCalled();
   });
 
   it('writes shared floating session after transform commit with selection', async () => {

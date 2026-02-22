@@ -534,6 +534,16 @@ export function mapWarpByHomography(args: {
   sourceQuad: readonly TransformPoint[];
   destinationQuad: readonly TransformPoint[];
 }): WarpState {
+  // Keep pure projective transforms on the canonical default warp so auto mode
+  // can stay on the GPU projective path instead of degrading into warp mode.
+  if (
+    args.sourceQuad.length >= 4 &&
+    args.destinationQuad.length >= 4 &&
+    isWarpDefaultForQuad(args.warp, args.sourceQuad)
+  ) {
+    return createDefaultWarpStateFromQuad(args.destinationQuad, args.warp.gridSize);
+  }
+
   const matrix = solveHomography(args.sourceQuad, args.destinationQuad);
   if (!matrix) {
     return cloneWarpState(args.warp);

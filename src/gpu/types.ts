@@ -193,6 +193,10 @@ export interface GpuTransformCell {
 
 export interface GpuTransformRenderParams {
   layerId: string;
+  sourceId: string;
+  sourceCanvas: HTMLCanvasElement;
+  baseLayerCanvas?: HTMLCanvasElement;
+  useSelectionMask: boolean;
   sourceBounds: Rect | null;
   quad: readonly [number, number, number, number, number, number, number, number];
   cells: GpuTransformCell[];

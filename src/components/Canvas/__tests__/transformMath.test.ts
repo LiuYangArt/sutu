@@ -12,6 +12,8 @@ import {
   createQuadFromBounds,
   evaluateWarpSurface,
   evaluateWarpBoundary,
+  isWarpDefaultForQuad,
+  mapWarpByHomography,
 } from '../transformMath';
 
 describe('transformMath', () => {
@@ -208,5 +210,23 @@ describe('transformMath', () => {
     }
 
     expect(warp.softField?.deformations.length ?? 0).toBeLessThanOrEqual(4);
+  });
+
+  it('keeps mapped default warp recognizable as projective quad transform', () => {
+    const sourceQuad = createQuadFromBounds({ x: 20, y: 20, width: 80, height: 60 });
+    const defaultWarp = createDefaultWarpStateFromQuad(sourceQuad);
+    const destinationQuad = [
+      { x: 38, y: 20 },
+      { x: 104, y: 27 },
+      { x: 96, y: 86 },
+      { x: 22, y: 80 },
+    ];
+    const mappedWarp = mapWarpByHomography({
+      warp: defaultWarp,
+      sourceQuad,
+      destinationQuad,
+    });
+
+    expect(isWarpDefaultForQuad(mappedWarp, destinationQuad)).toBe(true);
   });
 });

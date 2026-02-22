@@ -2,6 +2,12 @@ import { describe, expect, it } from 'vitest';
 import shaderSource from '../shaders/tileTransformComposite.wgsl?raw';
 
 describe('tileTransformComposite shader selection sampling', () => {
+  it('uses WGSL struct field comma separators', () => {
+    expect(shaderSource).toContain('tile_origin: vec2<u32>,');
+    expect(shaderSource).toContain('@builtin(position) position: vec4<f32>,');
+    expect(shaderSource).not.toContain('tile_origin: vec2<u32>;');
+  });
+
   it('clamps selection coordinates to texture bounds', () => {
     expect(shaderSource).toContain('let selection_dims = textureDimensions(selection_tex);');
     expect(shaderSource).toContain('let sel_x = min(global_xy.x, selection_dims.x - 1u);');
