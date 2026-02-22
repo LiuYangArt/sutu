@@ -280,11 +280,11 @@ describe('useMoveTool', () => {
     const previewDrawImage = previewCtx
       ? (previewCtx.drawImage as unknown as ReturnType<typeof vi.fn>)
       : null;
-    const primedFromSource =
+    const primedFromCanvas =
       previewDrawImage?.mock.calls.some(
-        (call: unknown[]) => call[0] === layerA.canvas && call[1] === 0 && call[2] === 0
+        (call: unknown[]) => call[0] instanceof HTMLCanvasElement && call[1] === 0 && call[2] === 0
       ) ?? false;
-    expect(primedFromSource).toBe(true);
+    expect(primedFromCanvas).toBe(true);
 
     const previewDrawCount = (layerA.ctx.drawImage as unknown as ReturnType<typeof vi.fn>).mock
       .calls.length;
