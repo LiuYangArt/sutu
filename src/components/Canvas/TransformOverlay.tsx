@@ -1,7 +1,11 @@
 import { useMemo } from 'react';
 import type { WarpCornerId } from '@/types/transform';
 import type { TransformSessionState } from '@/types/transform';
-import { getWarpCornerAnchorIndex, isWarpCornerAnchorIndex } from './transformMath';
+import {
+  evaluateWarpSurface,
+  getWarpCornerAnchorIndex,
+  isWarpCornerAnchorIndex,
+} from './transformMath';
 import { getCornerAndEdgeHandles } from './transformHitTest';
 
 interface TransformOverlayProps {
@@ -15,6 +19,23 @@ interface TransformOverlayProps {
 interface ScreenPoint {
   x: number;
   y: number;
+}
+
+const TRANSFORM_GUIDE_STROKE_COLOR = '#558EF0';
+const TRANSFORM_OUTLINE_STROKE_WIDTH = 2;
+const TRANSFORM_GUIDE_STROKE_WIDTH = 1;
+const WARP_GUIDE_T_VALUES: readonly number[] = [1 / 3, 2 / 3];
+const WARP_GUIDE_SAMPLE_COUNT = 24;
+
+function isWarpSoftDebugEnabled(): boolean {
+  if (typeof window === 'undefined') return false;
+  return Boolean(
+    (
+      window as Window & {
+        __transformWarpSoftDebug?: boolean;
+      }
+    ).__transformWarpSoftDebug
+  );
 }
 
 export function TransformOverlay({
@@ -37,6 +58,7 @@ export function TransformOverlay({
     const quad = session.quad.map((point) => toScreenPoint(point.x, point.y));
     const quadPoints = quad.map((point) => `${point.x},${point.y}`).join(' ');
     const warpModeVisible = session.modeLock === 'warp';
+    const showWarpSoftDebug = isWarpSoftDebugEnabled();
     const handles = warpModeVisible
       ? []
       : getCornerAndEdgeHandles(session.quad).map((handle) => ({
@@ -89,6 +111,64 @@ export function TransformOverlay({
           .join(' ')
       ) ?? [];
 
+    const warpGuidePolylines: string[] = [];
+    if (warpModeVisible) {
+      const buildGuidePolyline = (
+        resolver: (index: number, sampleCount: number) => { u: number; v: number }
+      ): string => {
+        const points: string[] = [];
+        for (let i = 0; i <= WARP_GUIDE_SAMPLE_COUNT; i += 1) {
+          const { u, v } = resolver(i, WARP_GUIDE_SAMPLE_COUNT);
+          const p = evaluateWarpSurface(session.warp, u, v);
+          const screen = toScreenPoint(p.x, p.y);
+          points.push(`${screen.x},${screen.y}`);
+        }
+        return points.join(' ');
+      };
+
+      for (const u of WARP_GUIDE_T_VALUES) {
+        warpGuidePolylines.push(
+          buildGuidePolyline((index, sampleCount) => ({
+            u,
+            v: index / sampleCount,
+          }))
+        );
+      }
+      for (const v of WARP_GUIDE_T_VALUES) {
+        warpGuidePolylines.push(
+          buildGuidePolyline((index, sampleCount) => ({
+            u: index / sampleCount,
+            v,
+          }))
+        );
+      }
+    }
+
+    const warpSoftDebugCircles =
+      warpModeVisible && showWarpSoftDebug
+        ? (session.warp.softField?.deformations ?? []).map((deformation, index) => {
+            const center = evaluateWarpSurface(
+              session.warp,
+              deformation.centerUv.x,
+              deformation.centerUv.y
+            );
+            const centerScreen = toScreenPoint(center.x, center.y);
+            const radiusCanvas =
+              deformation.radiusUv *
+              Math.min(session.sourceBounds.width, session.sourceBounds.height);
+            return {
+              id: `warp-soft-debug-${index}`,
+              cx: centerScreen.x,
+              cy: centerScreen.y,
+              r: Math.max(2, radiusCanvas * safeScale),
+              stroke:
+                deformation.falloff === 'gaussian'
+                  ? 'rgba(92, 184, 255, 0.92)'
+                  : 'rgba(121, 211, 152, 0.92)',
+            };
+          })
+        : [];
+
     return {
       quadPoints,
       handles,
@@ -98,6 +178,8 @@ export function TransformOverlay({
       cornerHandles,
       cornerAnchorIndexes,
       selectionPolylines,
+      warpGuidePolylines,
+      warpSoftDebugCircles,
     };
   }, [offsetX, offsetY, previewSelectionPaths, scale, session]);
 
@@ -112,9 +194,20 @@ export function TransformOverlay({
           <polygon
             points={overlayGeometry.quadPoints}
             fill="none"
-            stroke="rgba(123, 179, 255, 0.95)"
-            strokeWidth={1.5}
+            stroke={TRANSFORM_GUIDE_STROKE_COLOR}
+            strokeWidth={TRANSFORM_OUTLINE_STROKE_WIDTH}
           />
+          {overlayGeometry.warpModeVisible
+            ? overlayGeometry.warpGuidePolylines.map((points, index) => (
+                <polyline
+                  key={`warp-guide-${index}`}
+                  points={points}
+                  fill="none"
+                  stroke={TRANSFORM_GUIDE_STROKE_COLOR}
+                  strokeWidth={TRANSFORM_GUIDE_STROKE_WIDTH}
+                />
+              ))
+            : null}
           {overlayGeometry.handles.map((handle) => (
             <rect
               key={handle.kind}
@@ -176,6 +269,21 @@ export function TransformOverlay({
                   />
                 );
               })
+            : null}
+
+          {overlayGeometry.warpModeVisible
+            ? overlayGeometry.warpSoftDebugCircles.map((circle) => (
+                <circle
+                  key={circle.id}
+                  cx={circle.cx}
+                  cy={circle.cy}
+                  r={circle.r}
+                  fill="none"
+                  stroke={circle.stroke}
+                  strokeDasharray="6 4"
+                  strokeWidth={1}
+                />
+              ))
             : null}
 
           <circle

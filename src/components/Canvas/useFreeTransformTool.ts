@@ -17,6 +17,7 @@ import type {
 } from '@/types/transform';
 import { LayerRenderer } from '@/utils/layerRenderer';
 import {
+  appendWarpSoftDeformation,
   cloneWarpState,
   clampBoundsToCanvas,
   clonePoint,
@@ -26,11 +27,14 @@ import {
   createDefaultWarpStateFromQuad,
   createQuadFromBounds,
   createTransformSnapshot,
+  ensureWarpSoftFieldState,
   getTopEdgeAngleRadians,
   invertHomography,
   isWarpDefaultForQuad,
   mapWarpByHomography,
+  projectPointToWarpUv,
   projectPointByHomography,
+  removeWarpSoftDeformation,
   resolveAspectLocked,
   resolveGestureMode,
   rotatePointsAroundPivot,
@@ -38,6 +42,7 @@ import {
   solveHomography,
   translatePoints,
   type TransformHandleKind,
+  updateWarpSoftDeformationDelta,
   getWarpCornerIdFromAnchorIndex,
   getWarpCornerAnchorIndex,
   warpStateToQuad,
@@ -47,6 +52,8 @@ import { renderWarpTransformedImage, transformSelectionMaskWarp } from './warpRa
 import { hitTestTransformOverlay } from './transformHitTest';
 
 const LOCAL_HISTORY_LIMIT = 200;
+const WARP_SOFT_UV_PROJECT_SUBDIVISIONS = 28;
+const WARP_SOFT_MIN_COMMIT_DELTA_PX = 0.5;
 
 interface UseFreeTransformToolParams {
   currentTool: ToolType;
@@ -76,6 +83,7 @@ interface DragState {
   shiftKey: boolean;
   altKey: boolean;
   constrainedSkew: boolean;
+  softWarpDeformationIndex: number | null;
 }
 
 interface EditableTarget {
@@ -1372,13 +1380,36 @@ export function useFreeTransformTool({
           shiftKey: event.shiftKey,
         },
       });
+      let startWarpForDrag = cloneWarpState(current.warp);
+      let softWarpDeformationIndex: number | null = null;
+      if (current.modeLock === 'warp' && hit.kind === 'warp-soft-body') {
+        const uvCenter = projectPointToWarpUv(
+          point,
+          current.warp,
+          current.sourceBounds,
+          WARP_SOFT_UV_PROJECT_SUBDIVISIONS
+        );
+        if (!uvCenter) {
+          return false;
+        }
+        const nextWarp = cloneWarpState(current.warp);
+        const softField = ensureWarpSoftFieldState(nextWarp);
+        softWarpDeformationIndex = appendWarpSoftDeformation(nextWarp, {
+          centerUv: uvCenter,
+          deltaCanvas: { x: 0, y: 0 },
+          radiusUv: softField.defaultRadiusUv,
+          falloff: softField.defaultFalloff,
+          strength: softField.defaultStrength,
+        });
+        startWarpForDrag = nextWarp;
+      }
       const drag: DragState = {
         pointerId: event.pointerId,
         handle: hit.kind,
         mode,
         startPoint: clonePoint(point),
         startQuad: clonePoints(current.quad),
-        startWarp: cloneWarpState(current.warp),
+        startWarp: startWarpForDrag,
         startPivot: clonePoint(current.pivot),
         shiftKey: event.shiftKey,
         altKey: event.altKey,
@@ -1387,6 +1418,7 @@ export function useFreeTransformTool({
           isEdgeHandle(hit.kind) &&
           (event.ctrlKey || event.metaKey) &&
           event.shiftKey,
+        softWarpDeformationIndex,
       };
       dragRef.current = drag;
       setDragState(drag);
@@ -1408,6 +1440,15 @@ export function useFreeTransformTool({
           sourceQuad: drag.startQuad,
           destinationQuad: nextQuad,
         });
+
+      if (drag.handle === 'warp-soft-body' && current.modeLock === 'warp') {
+        if (drag.softWarpDeformationIndex === null) return;
+        const nextWarp = cloneWarpState(drag.startWarp);
+        updateWarpSoftDeformationDelta(nextWarp, drag.softWarpDeformationIndex, { x: dx, y: dy });
+        const nextQuad = warpStateToQuad(nextWarp);
+        applySnapshot(nextQuad, drag.startPivot, false, nextWarp);
+        return;
+      }
 
       if (drag.handle === 'pivot') {
         applySnapshot(drag.startQuad, point, false, drag.startWarp);
@@ -1643,7 +1684,19 @@ export function useFreeTransformTool({
       if (!current || !drag || drag.pointerId !== pointerId) return;
       dragRef.current = null;
       setDragState(null);
-      applySnapshot(current.quad, current.pivot, true, current.warp);
+      let finalWarp = current.warp;
+      if (drag.handle === 'warp-soft-body' && drag.softWarpDeformationIndex !== null) {
+        const deformation =
+          current.warp.softField?.deformations[drag.softWarpDeformationIndex] ?? null;
+        const deltaX = deformation?.deltaCanvas.x ?? 0;
+        const deltaY = deformation?.deltaCanvas.y ?? 0;
+        if (deltaX * deltaX + deltaY * deltaY < WARP_SOFT_MIN_COMMIT_DELTA_PX ** 2) {
+          const cleanedWarp = cloneWarpState(current.warp);
+          removeWarpSoftDeformation(cleanedWarp, drag.softWarpDeformationIndex);
+          finalWarp = cleanedWarp;
+        }
+      }
+      applySnapshot(current.quad, current.pivot, true, finalWarp);
     },
     [applySnapshot]
   );

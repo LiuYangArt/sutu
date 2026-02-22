@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
+  appendWarpSoftDeformation,
   createDefaultWarpStateFromQuad,
+  evaluateWarpResidualContinuous,
   resolveAutoGestureMode,
   resolveAspectLocked,
   resolveGestureMode,
   solveHomography,
   projectPointByHomography,
+  projectPointToWarpUv,
   createQuadFromBounds,
   evaluateWarpSurface,
   evaluateWarpBoundary,
@@ -116,5 +119,94 @@ describe('transformMath', () => {
 
     expect(surfaceAtTopThird.x).toBeCloseTo(boundaryAtTopThird.x, 4);
     expect(surfaceAtTopThird.y).toBeCloseTo(boundaryAtTopThird.y, 4);
+  });
+
+  it('continuous residual keeps warp boundary unchanged', () => {
+    const quad = createQuadFromBounds({ x: 0, y: 0, width: 120, height: 90 });
+    const warp = createDefaultWarpStateFromQuad(quad);
+    appendWarpSoftDeformation(warp, {
+      centerUv: { x: 0.5, y: 0.5 },
+      deltaCanvas: { x: 22, y: -16 },
+      radiusUv: 0.3,
+      falloff: 'gaussian',
+      strength: 1,
+    });
+
+    const surfaceTop = evaluateWarpSurface(warp, 0.42, 0);
+    const boundaryTop = evaluateWarpBoundary(warp, 'top', 0.42);
+
+    expect(surfaceTop.x).toBeCloseTo(boundaryTop.x, 4);
+    expect(surfaceTop.y).toBeCloseTo(boundaryTop.y, 4);
+  });
+
+  it('global envelope decays smoothly near edges', () => {
+    const quad = createQuadFromBounds({ x: 0, y: 0, width: 120, height: 90 });
+    const warp = createDefaultWarpStateFromQuad(quad);
+    appendWarpSoftDeformation(warp, {
+      centerUv: { x: 0.5, y: 0.5 },
+      deltaCanvas: { x: 0, y: 18 },
+      radiusUv: 0.25,
+      falloff: 'gaussian',
+      strength: 1,
+    });
+
+    const center = evaluateWarpResidualContinuous(warp, 0.5, 0.5);
+    const nearEdge = evaluateWarpResidualContinuous(warp, 0.5, 0.08);
+    const edge = evaluateWarpResidualContinuous(warp, 0.5, 0);
+
+    expect(Math.abs(center.y)).toBeGreaterThan(Math.abs(nearEdge.y));
+    expect(Math.abs(nearEdge.y)).toBeGreaterThan(Math.abs(edge.y));
+    expect(edge.x).toBeCloseTo(0, 6);
+    expect(edge.y).toBeCloseTo(0, 6);
+  });
+
+  it('gaussian falloff decreases monotonically with distance', () => {
+    const quad = createQuadFromBounds({ x: 0, y: 0, width: 100, height: 100 });
+    const warp = createDefaultWarpStateFromQuad(quad);
+    appendWarpSoftDeformation(warp, {
+      centerUv: { x: 0.5, y: 0.5 },
+      deltaCanvas: { x: 16, y: 0 },
+      radiusUv: 0.22,
+      falloff: 'gaussian',
+      strength: 1,
+    });
+
+    const near = evaluateWarpResidualContinuous(warp, 0.55, 0.5);
+    const mid = evaluateWarpResidualContinuous(warp, 0.68, 0.5);
+    const far = evaluateWarpResidualContinuous(warp, 0.9, 0.5);
+
+    expect(Math.abs(near.x)).toBeGreaterThan(Math.abs(mid.x));
+    expect(Math.abs(mid.x)).toBeGreaterThan(Math.abs(far.x));
+  });
+
+  it('projectPointToWarpUv resolves stable uv for center hit', () => {
+    const sourceBounds = { x: 10, y: 20, width: 160, height: 120 };
+    const quad = createQuadFromBounds(sourceBounds);
+    const warp = createDefaultWarpStateFromQuad(quad);
+    const centerPoint = evaluateWarpSurface(warp, 0.5, 0.5);
+
+    const uv = projectPointToWarpUv(centerPoint, warp, sourceBounds, 24);
+    expect(uv).not.toBeNull();
+    if (!uv) return;
+    expect(uv.x).toBeCloseTo(0.5, 2);
+    expect(uv.y).toBeCloseTo(0.5, 2);
+  });
+
+  it('deformation merge keeps bounded count under maxDeformations', () => {
+    const quad = createQuadFromBounds({ x: 0, y: 0, width: 100, height: 100 });
+    const warp = createDefaultWarpStateFromQuad(quad);
+    warp.softField = {
+      ...warp.softField!,
+      maxDeformations: 4,
+    };
+
+    for (let i = 0; i < 12; i += 1) {
+      appendWarpSoftDeformation(warp, {
+        centerUv: { x: (i % 4) / 3, y: ((i + 1) % 4) / 3 },
+        deltaCanvas: { x: i, y: -i * 0.5 },
+      });
+    }
+
+    expect(warp.softField?.deformations.length ?? 0).toBeLessThanOrEqual(4);
   });
 });

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 import { useFreeTransformTool } from '../useFreeTransformTool';
+import { evaluateWarpSurface } from '../transformMath';
 import { useDocumentStore } from '@/stores/document';
 import { useSelectionStore } from '@/stores/selection';
 import { useHistoryStore } from '@/stores/history';
@@ -780,6 +781,191 @@ describe('useFreeTransformTool', () => {
     const oppositeHandleAfter = result.current.session?.warp.corners.tl.handleIn;
     expect(oppositeHandleAfter?.x).toBeCloseTo(oppositeHandleBefore.x, 4);
     expect(oppositeHandleAfter?.y).toBeCloseTo(oppositeHandleBefore.y, 4);
+  });
+
+  it('warp body drag applies localized deformation with falloff', () => {
+    const image = createOpaqueRectImage(160, 120, { x: 20, y: 20, width: 120, height: 80 });
+    const { result } = setupToolHarness({ image, width: 160, height: 120 });
+
+    act(() => {
+      expect(result.current.openSession()).toBe(true);
+      result.current.setModeLock('warp');
+    });
+
+    const startWarp = result.current.session?.warp;
+    const center = result.current.session?.pivot;
+    expect(startWarp).toBeTruthy();
+    expect(center).toBeTruthy();
+    if (!startWarp || !center) return;
+
+    act(() => {
+      expect(
+        result.current.handlePointerDown(center, {
+          pointerId: 41,
+          ctrlKey: false,
+          metaKey: false,
+          altKey: false,
+          shiftKey: false,
+        })
+      ).toBe(true);
+      result.current.handlePointerMove({ x: center.x + 18, y: center.y });
+      result.current.handlePointerUp(41);
+    });
+
+    const nextWarp = result.current.session?.warp;
+    expect(nextWarp?.softField?.deformations.length ?? 0).toBeGreaterThan(0);
+    if (!nextWarp) return;
+
+    const centerBefore = evaluateWarpSurface(startWarp, 0.5, 0.5);
+    const centerAfter = evaluateWarpSurface(nextWarp, 0.5, 0.5);
+    const edgeBefore = evaluateWarpSurface(startWarp, 0.08, 0.5);
+    const edgeAfter = evaluateWarpSurface(nextWarp, 0.08, 0.5);
+    const centerDelta = Math.hypot(centerAfter.x - centerBefore.x, centerAfter.y - centerBefore.y);
+    const edgeDelta = Math.hypot(edgeAfter.x - edgeBefore.x, edgeAfter.y - edgeBefore.y);
+
+    expect(centerDelta).toBeGreaterThan(edgeDelta);
+  });
+
+  it('warp corner handles have higher hit priority than soft body', () => {
+    const image = createOpaqueRectImage(120, 120, { x: 20, y: 20, width: 80, height: 80 });
+    const { result } = setupToolHarness({ image, width: 120, height: 120 });
+
+    act(() => {
+      expect(result.current.openSession()).toBe(true);
+      result.current.setModeLock('warp');
+    });
+
+    const handle = result.current.session?.warp.corners.tl.handleOut;
+    expect(handle).toBeTruthy();
+    if (!handle) return;
+
+    act(() => {
+      expect(
+        result.current.handlePointerDown(handle, {
+          pointerId: 42,
+          ctrlKey: false,
+          metaKey: false,
+          altKey: false,
+          shiftKey: false,
+        })
+      ).toBe(true);
+    });
+
+    expect(result.current.dragState?.handle).toBe('warp-handle-tl-out');
+
+    act(() => {
+      result.current.handlePointerUp(42);
+    });
+  });
+
+  it('warp soft drag keeps a stable uv center across pointer moves', () => {
+    const image = createOpaqueRectImage(120, 120, { x: 20, y: 20, width: 80, height: 80 });
+    const { result } = setupToolHarness({ image, width: 120, height: 120 });
+
+    act(() => {
+      expect(result.current.openSession()).toBe(true);
+      result.current.setModeLock('warp');
+    });
+
+    const center = result.current.session?.pivot;
+    expect(center).toBeTruthy();
+    if (!center) return;
+
+    act(() => {
+      expect(
+        result.current.handlePointerDown(center, {
+          pointerId: 43,
+          ctrlKey: false,
+          metaKey: false,
+          altKey: false,
+          shiftKey: false,
+        })
+      ).toBe(true);
+    });
+
+    const softIndex = result.current.dragState?.softWarpDeformationIndex ?? -1;
+    const startCenterUv =
+      softIndex >= 0
+        ? result.current.dragState?.startWarp.softField?.deformations[softIndex]?.centerUv
+        : null;
+    expect(result.current.dragState?.handle).toBe('warp-soft-body');
+    expect(startCenterUv).toBeTruthy();
+    if (!startCenterUv) return;
+
+    act(() => {
+      result.current.handlePointerMove({ x: center.x + 6, y: center.y + 2 });
+      result.current.handlePointerMove({ x: center.x + 14, y: center.y + 5 });
+      result.current.handlePointerMove({ x: center.x + 20, y: center.y + 7 });
+      result.current.handlePointerUp(43);
+    });
+
+    const deformations = result.current.session?.warp.softField?.deformations ?? [];
+    expect(deformations).toHaveLength(1);
+    expect(deformations[0]?.centerUv.x).toBeCloseTo(startCenterUv.x, 4);
+    expect(deformations[0]?.centerUv.y).toBeCloseTo(startCenterUv.y, 4);
+  });
+
+  it('mode switch preserves soft deformations', () => {
+    const image = createOpaqueRectImage(140, 140, { x: 20, y: 20, width: 100, height: 100 });
+    const { result } = setupToolHarness({ image, width: 140, height: 140 });
+
+    act(() => {
+      expect(result.current.openSession()).toBe(true);
+      result.current.setModeLock('warp');
+    });
+
+    const center = result.current.session?.pivot;
+    expect(center).toBeTruthy();
+    if (!center) return;
+
+    act(() => {
+      expect(
+        result.current.handlePointerDown(center, {
+          pointerId: 44,
+          ctrlKey: false,
+          metaKey: false,
+          altKey: false,
+          shiftKey: false,
+        })
+      ).toBe(true);
+      result.current.handlePointerMove({ x: center.x + 14, y: center.y + 2 });
+      result.current.handlePointerUp(44);
+    });
+
+    const beforeDelta = result.current.session?.warp.softField?.deformations[0]?.deltaCanvas;
+    expect(beforeDelta).toBeTruthy();
+    if (!beforeDelta) return;
+
+    act(() => {
+      result.current.setModeLock('scale');
+    });
+
+    const cornerBr = result.current.session?.quad[2];
+    expect(cornerBr).toBeTruthy();
+    if (!cornerBr) return;
+
+    act(() => {
+      expect(
+        result.current.handlePointerDown(cornerBr, {
+          pointerId: 45,
+          ctrlKey: false,
+          metaKey: false,
+          altKey: false,
+          shiftKey: false,
+        })
+      ).toBe(true);
+      result.current.handlePointerMove({ x: cornerBr.x + 10, y: cornerBr.y + 10 });
+      result.current.handlePointerUp(45);
+      result.current.setModeLock('warp');
+    });
+
+    const afterDeformation = result.current.session?.warp.softField?.deformations[0];
+    expect(result.current.session?.warp.softField?.deformations.length ?? 0).toBeGreaterThan(0);
+    expect(afterDeformation).toBeTruthy();
+    if (!afterDeformation) return;
+    expect(
+      Math.hypot(afterDeformation.deltaCanvas.x, afterDeformation.deltaCanvas.y)
+    ).toBeGreaterThan(0);
   });
 
   it('toggles corner smooth mode on warp anchor double click', () => {

@@ -1,5 +1,6 @@
 import type { TransformPoint, WarpState } from '@/types/transform';
 import {
+  evaluateWarpBoundary,
   isPointInPolygon,
   type TransformHandleKind,
   WARP_GRID_SIZE,
@@ -23,6 +24,29 @@ function midpoint(a: TransformPoint, b: TransformPoint): TransformPoint {
     x: (a.x + b.x) * 0.5,
     y: (a.y + b.y) * 0.5,
   };
+}
+
+function buildWarpBoundaryPolygon(warp: WarpState, samplesPerEdge = 24): TransformPoint[] {
+  const sampleCount = Math.max(4, Math.floor(samplesPerEdge));
+  const top: TransformPoint[] = [];
+  const right: TransformPoint[] = [];
+  const bottom: TransformPoint[] = [];
+  const left: TransformPoint[] = [];
+
+  for (let i = 0; i <= sampleCount; i += 1) {
+    const t = i / sampleCount;
+    top.push(evaluateWarpBoundary(warp, 'top', t));
+    right.push(evaluateWarpBoundary(warp, 'right', t));
+    bottom.push(evaluateWarpBoundary(warp, 'bottom', t));
+    left.push(evaluateWarpBoundary(warp, 'left', t));
+  }
+
+  return [
+    ...top,
+    ...right.slice(1),
+    ...bottom.slice(0, -1).reverse(),
+    ...left.slice(1, -1).reverse(),
+  ];
 }
 
 export function getCornerAndEdgeHandles(
@@ -84,6 +108,12 @@ export function hitTestTransformOverlay(args: {
         return { kind: `warp-anchor-${i}`, point: warpPoint, warpIndex: i };
       }
     }
+
+    const warpBoundary = buildWarpBoundaryPolygon(args.warp);
+    if (isPointInPolygon(args.point, warpBoundary)) {
+      return { kind: 'warp-soft-body' };
+    }
+    return { kind: 'none' };
   }
 
   if (distanceSquared(args.point, args.pivot) <= baseRadiusSq) {

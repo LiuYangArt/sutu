@@ -7,10 +7,13 @@ import type {
   WarpState,
 } from '@/types/transform';
 import {
+  appendWarpSoftDeformation,
   cloneWarpState,
   createDefaultWarpStateFromQuad,
   evaluateWarpBoundary,
+  evaluateWarpResidualContinuous,
   evaluateWarpSurface,
+  ensureWarpSoftFieldState,
   getWarpAnchorIndex,
   getWarpAnchorRowCol,
   getWarpCornerAnchorIndex,
@@ -18,9 +21,15 @@ import {
   isWarpBoundaryAnchorIndex,
   isWarpCornerAnchorIndex,
   isWarpDefaultForQuad,
+  removeWarpSoftDeformation,
+  updateWarpSoftDeformationDelta,
   syncWarpCornersFromAnchors,
   updateWarpCornerFromAnchor,
   warpStateToQuad,
+  WARP_SOFT_DEFAULT_FALLOFF,
+  WARP_SOFT_DEFAULT_MAX_DEFORMATIONS,
+  WARP_SOFT_DEFAULT_RADIUS_UV,
+  WARP_SOFT_DEFAULT_STRENGTH,
   WARP_GRID_SIZE,
 } from './warpSurface';
 import {
@@ -33,6 +42,7 @@ import {
 export type TransformHandleKind =
   | 'none'
   | 'body'
+  | 'warp-soft-body'
   | 'pivot'
   | 'corner-tl'
   | 'corner-tr'
@@ -52,14 +62,23 @@ export interface TransformGestureModifiers {
   shiftKey: boolean;
 }
 
-export { WARP_GRID_SIZE };
+export {
+  WARP_GRID_SIZE,
+  WARP_SOFT_DEFAULT_FALLOFF,
+  WARP_SOFT_DEFAULT_MAX_DEFORMATIONS,
+  WARP_SOFT_DEFAULT_RADIUS_UV,
+  WARP_SOFT_DEFAULT_STRENGTH,
+};
 export type { WarpMesh, WarpMeshTriangle, WarpMeshVertex };
 export { buildWarpMesh };
 export {
+  appendWarpSoftDeformation,
   cloneWarpState,
   createDefaultWarpStateFromQuad,
   evaluateWarpBoundary,
+  evaluateWarpResidualContinuous,
   evaluateWarpSurface,
+  ensureWarpSoftFieldState,
   getWarpAnchorIndex,
   getWarpAnchorRowCol,
   getWarpCornerAnchorIndex,
@@ -67,7 +86,9 @@ export {
   isWarpBoundaryAnchorIndex,
   isWarpCornerAnchorIndex,
   isWarpDefaultForQuad,
+  removeWarpSoftDeformation,
   syncWarpCornersFromAnchors,
+  updateWarpSoftDeformationDelta,
   updateWarpCornerFromAnchor,
   warpStateToQuad,
 };
@@ -415,6 +436,99 @@ export function projectPointByHomography(
   };
 }
 
+function toBarycentric(args: {
+  point: TransformPoint;
+  a: TransformPoint;
+  b: TransformPoint;
+  c: TransformPoint;
+}): { w0: number; w1: number; w2: number } | null {
+  const v0x = args.b.x - args.a.x;
+  const v0y = args.b.y - args.a.y;
+  const v1x = args.c.x - args.a.x;
+  const v1y = args.c.y - args.a.y;
+  const v2x = args.point.x - args.a.x;
+  const v2y = args.point.y - args.a.y;
+
+  const denom = v0x * v1y - v1x * v0y;
+  if (Math.abs(denom) <= 1e-8) {
+    return null;
+  }
+
+  const invDenom = 1 / denom;
+  const w1 = (v2x * v1y - v1x * v2y) * invDenom;
+  const w2 = (v0x * v2y - v2x * v0y) * invDenom;
+  const w0 = 1 - w1 - w2;
+  return { w0, w1, w2 };
+}
+
+function isInsideTriangle(weights: { w0: number; w1: number; w2: number }): boolean {
+  return weights.w0 >= -1e-6 && weights.w1 >= -1e-6 && weights.w2 >= -1e-6;
+}
+
+function interpolatePoint(
+  weights: { w0: number; w1: number; w2: number },
+  points: readonly [TransformPoint, TransformPoint, TransformPoint]
+): TransformPoint {
+  return {
+    x: points[0].x * weights.w0 + points[1].x * weights.w1 + points[2].x * weights.w2,
+    y: points[0].y * weights.w0 + points[1].y * weights.w1 + points[2].y * weights.w2,
+  };
+}
+
+function mapSourcePointToUv(source: TransformPoint, sourceBounds: TransformBounds): TransformPoint {
+  const width = Math.max(1e-6, sourceBounds.width);
+  const height = Math.max(1e-6, sourceBounds.height);
+  return {
+    x: Math.max(0, Math.min(1, (source.x - sourceBounds.x) / width)),
+    y: Math.max(0, Math.min(1, (source.y - sourceBounds.y) / height)),
+  };
+}
+
+function cloneSoftDeformation<T extends { centerUv: TransformPoint; deltaCanvas: TransformPoint }>(
+  deformation: T
+): T {
+  return {
+    ...deformation,
+    centerUv: { x: deformation.centerUv.x, y: deformation.centerUv.y },
+    deltaCanvas: { x: deformation.deltaCanvas.x, y: deformation.deltaCanvas.y },
+  };
+}
+
+export function projectPointToWarpUv(
+  point: TransformPoint,
+  warp: WarpState,
+  sourceBounds: TransformBounds,
+  subdivisions = 24
+): TransformPoint | null {
+  const normalizedSubdivisions = Number.isFinite(subdivisions) ? Math.floor(subdivisions) : 24;
+  const safeSubdivisions = Math.max(8, normalizedSubdivisions);
+  const mesh = buildWarpMesh({
+    warp,
+    sourceBounds,
+    subdivisionsX: safeSubdivisions,
+    subdivisionsY: safeSubdivisions,
+  });
+
+  for (const triangle of mesh.triangles) {
+    const bary = toBarycentric({
+      point,
+      a: triangle.destination[0],
+      b: triangle.destination[1],
+      c: triangle.destination[2],
+    });
+    if (!bary || !isInsideTriangle(bary)) continue;
+
+    const source = interpolatePoint(bary, triangle.source);
+    return mapSourcePointToUv(source, sourceBounds);
+  }
+
+  const inverse = solveHomography(warpStateToQuad(warp), createQuadFromBounds(sourceBounds));
+  if (!inverse) return null;
+  const source = projectPointByHomography(inverse, point);
+  if (!source) return null;
+  return mapSourcePointToUv(source, sourceBounds);
+}
+
 export function mapWarpByHomography(args: {
   warp: WarpState;
   sourceQuad: readonly TransformPoint[];
@@ -438,6 +552,33 @@ export function mapWarpByHomography(args: {
       projectPointByHomography(matrix, corner.handleIn) ?? clonePoint(corner.handleIn);
     corner.handleOut =
       projectPointByHomography(matrix, corner.handleOut) ?? clonePoint(corner.handleOut);
+  }
+
+  const sourceSoftField = args.warp.softField;
+  if (sourceSoftField && sourceSoftField.deformations.length > 0) {
+    const nextSoftField = ensureWarpSoftFieldState(nextWarp);
+    nextSoftField.defaultRadiusUv = sourceSoftField.defaultRadiusUv;
+    nextSoftField.defaultFalloff = sourceSoftField.defaultFalloff;
+    nextSoftField.defaultStrength = sourceSoftField.defaultStrength;
+    nextSoftField.maxDeformations = sourceSoftField.maxDeformations;
+    nextSoftField.deformations = sourceSoftField.deformations.map((deformation) => {
+      const center = evaluateWarpSurface(args.warp, deformation.centerUv.x, deformation.centerUv.y);
+      const centerPlusDelta = {
+        x: center.x + deformation.deltaCanvas.x,
+        y: center.y + deformation.deltaCanvas.y,
+      };
+      const mappedCenter = projectPointByHomography(matrix, center);
+      const mappedDeltaTip = projectPointByHomography(matrix, centerPlusDelta);
+      if (!mappedCenter || !mappedDeltaTip) {
+        return cloneSoftDeformation(deformation);
+      }
+      const mapped = cloneSoftDeformation(deformation);
+      mapped.deltaCanvas = {
+        x: mappedDeltaTip.x - mappedCenter.x,
+        y: mappedDeltaTip.y - mappedCenter.y,
+      };
+      return mapped;
+    });
   }
   return nextWarp;
 }

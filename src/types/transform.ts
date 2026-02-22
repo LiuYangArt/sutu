@@ -34,10 +34,29 @@ export interface WarpCornerState {
   smooth: boolean;
 }
 
+export type WarpSoftFalloff = 'gaussian' | 'smooth';
+
+export interface WarpSoftDeformation {
+  centerUv: TransformPoint;
+  deltaCanvas: TransformPoint;
+  radiusUv: number;
+  falloff: WarpSoftFalloff;
+  strength: number;
+}
+
+export interface WarpSoftFieldState {
+  deformations: WarpSoftDeformation[];
+  defaultRadiusUv: number;
+  defaultFalloff: WarpSoftFalloff;
+  defaultStrength: number;
+  maxDeformations: number;
+}
+
 export interface WarpState {
   gridSize: number;
   anchors: TransformPoint[];
   corners: Record<WarpCornerId, WarpCornerState>;
+  softField?: WarpSoftFieldState;
 }
 
 export interface TransformSnapshot {
