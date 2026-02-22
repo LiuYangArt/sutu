@@ -1,4 +1,34 @@
-import type { TransformBounds, TransformMode, TransformPoint } from '@/types/transform';
+import type {
+  TransformBounds,
+  TransformMode,
+  TransformPoint,
+  WarpCornerId,
+  WarpHandleSide,
+  WarpState,
+} from '@/types/transform';
+import {
+  cloneWarpState,
+  createDefaultWarpStateFromQuad,
+  evaluateWarpBoundary,
+  evaluateWarpSurface,
+  getWarpAnchorIndex,
+  getWarpAnchorRowCol,
+  getWarpCornerAnchorIndex,
+  getWarpCornerIdFromAnchorIndex,
+  isWarpBoundaryAnchorIndex,
+  isWarpCornerAnchorIndex,
+  isWarpDefaultForQuad,
+  syncWarpCornersFromAnchors,
+  updateWarpCornerFromAnchor,
+  warpStateToQuad,
+  WARP_GRID_SIZE,
+} from './warpSurface';
+import {
+  buildWarpMesh,
+  type WarpMesh,
+  type WarpMeshTriangle,
+  type WarpMeshVertex,
+} from './warpMesh';
 
 export type TransformHandleKind =
   | 'none'
@@ -12,7 +42,8 @@ export type TransformHandleKind =
   | 'edge-right'
   | 'edge-bottom'
   | 'edge-left'
-  | `warp-${number}`;
+  | `warp-anchor-${number}`
+  | `warp-handle-${WarpCornerId}-${WarpHandleSide}`;
 
 export interface TransformGestureModifiers {
   ctrlKey: boolean;
@@ -21,7 +52,25 @@ export interface TransformGestureModifiers {
   shiftKey: boolean;
 }
 
-const GRID_SIZE = 4;
+export { WARP_GRID_SIZE };
+export type { WarpMesh, WarpMeshTriangle, WarpMeshVertex };
+export { buildWarpMesh };
+export {
+  cloneWarpState,
+  createDefaultWarpStateFromQuad,
+  evaluateWarpBoundary,
+  evaluateWarpSurface,
+  getWarpAnchorIndex,
+  getWarpAnchorRowCol,
+  getWarpCornerAnchorIndex,
+  getWarpCornerIdFromAnchorIndex,
+  isWarpBoundaryAnchorIndex,
+  isWarpCornerAnchorIndex,
+  isWarpDefaultForQuad,
+  syncWarpCornersFromAnchors,
+  updateWarpCornerFromAnchor,
+  warpStateToQuad,
+};
 
 export function clonePoint(point: TransformPoint): TransformPoint {
   return { x: point.x, y: point.y };
@@ -198,43 +247,27 @@ export function scaleQuadFromBounds(args: {
   }));
 }
 
+/**
+ * @deprecated Compatibility helper kept for one migration cycle.
+ */
 export function buildWarpControlPointsFromQuad(quad: readonly TransformPoint[]): TransformPoint[] {
-  const tl = quad[0] ?? { x: 0, y: 0 };
-  const tr = quad[1] ?? { x: 0, y: 0 };
-  const br = quad[2] ?? { x: 0, y: 0 };
-  const bl = quad[3] ?? { x: 0, y: 0 };
-
-  const points: TransformPoint[] = [];
-  for (let row = 0; row < GRID_SIZE; row += 1) {
-    const v = row / (GRID_SIZE - 1);
-    for (let col = 0; col < GRID_SIZE; col += 1) {
-      const u = col / (GRID_SIZE - 1);
-      const top = {
-        x: tl.x + (tr.x - tl.x) * u,
-        y: tl.y + (tr.y - tl.y) * u,
-      };
-      const bottom = {
-        x: bl.x + (br.x - bl.x) * u,
-        y: bl.y + (br.y - bl.y) * u,
-      };
-      points.push({
-        x: top.x + (bottom.x - top.x) * v,
-        y: top.y + (bottom.y - top.y) * v,
-      });
-    }
-  }
-  return points;
+  return createDefaultWarpStateFromQuad(quad, WARP_GRID_SIZE).anchors;
 }
 
 export function createTransformSnapshot(args: {
   quad: readonly TransformPoint[];
-  warpControlPoints: readonly TransformPoint[];
+  warp: WarpState;
+  /**
+   * @deprecated Compatibility field kept for one migration cycle.
+   */
+  warpControlPoints?: readonly TransformPoint[];
   pivot: TransformPoint;
   modeLock: TransformMode;
 }) {
   return {
     quad: clonePoints(args.quad),
-    warpControlPoints: clonePoints(args.warpControlPoints),
+    warp: cloneWarpState(args.warp),
+    warpControlPoints: args.warpControlPoints ? clonePoints(args.warpControlPoints) : undefined,
     pivot: clonePoint(args.pivot),
     modeLock: args.modeLock,
   };
@@ -380,6 +413,33 @@ export function projectPointByHomography(
     x: (matrix[0]! * x + matrix[1]! * y + matrix[2]!) / w,
     y: (matrix[3]! * x + matrix[4]! * y + matrix[5]!) / w,
   };
+}
+
+export function mapWarpByHomography(args: {
+  warp: WarpState;
+  sourceQuad: readonly TransformPoint[];
+  destinationQuad: readonly TransformPoint[];
+}): WarpState {
+  const matrix = solveHomography(args.sourceQuad, args.destinationQuad);
+  if (!matrix) {
+    return cloneWarpState(args.warp);
+  }
+
+  const nextWarp = cloneWarpState(args.warp);
+  nextWarp.anchors = nextWarp.anchors.map(
+    (point) => projectPointByHomography(matrix, point) ?? clonePoint(point)
+  );
+
+  const cornerIds: WarpCornerId[] = ['tl', 'tr', 'br', 'bl'];
+  for (const cornerId of cornerIds) {
+    const corner = nextWarp.corners[cornerId];
+    corner.anchor = projectPointByHomography(matrix, corner.anchor) ?? clonePoint(corner.anchor);
+    corner.handleIn =
+      projectPointByHomography(matrix, corner.handleIn) ?? clonePoint(corner.handleIn);
+    corner.handleOut =
+      projectPointByHomography(matrix, corner.handleOut) ?? clonePoint(corner.handleOut);
+  }
+  return nextWarp;
 }
 
 export function isPointInPolygon(

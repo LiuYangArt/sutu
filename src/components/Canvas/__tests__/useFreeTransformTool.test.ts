@@ -122,6 +122,22 @@ function hasPartialAlpha(image: ImageData): boolean {
   return false;
 }
 
+function countDifferentPixels(a: ImageData, b: ImageData): number {
+  const length = Math.min(a.data.length, b.data.length);
+  let diff = 0;
+  for (let i = 0; i < length; i += 4) {
+    if (
+      (a.data[i] ?? 0) !== (b.data[i] ?? 0) ||
+      (a.data[i + 1] ?? 0) !== (b.data[i + 1] ?? 0) ||
+      (a.data[i + 2] ?? 0) !== (b.data[i + 2] ?? 0) ||
+      (a.data[i + 3] ?? 0) !== (b.data[i + 3] ?? 0)
+    ) {
+      diff += 1;
+    }
+  }
+  return diff;
+}
+
 function setupToolHarness(args: { image: ImageData; width: number; height: number }) {
   let currentImage = args.image;
   const setTool = vi.fn();
@@ -645,5 +661,104 @@ describe('useFreeTransformTool', () => {
     });
 
     expect(hasPartialAlpha(getCurrentImage())).toBe(true);
+  });
+
+  it('adds anti-aliased alpha transition on warp edges', () => {
+    const image = createOpaqueRectImage(120, 120, { x: 20, y: 20, width: 80, height: 80 });
+    const { result, getCurrentImage } = setupToolHarness({ image, width: 120, height: 120 });
+
+    act(() => {
+      expect(result.current.openSession()).toBe(true);
+      result.current.setModeLock('warp');
+    });
+
+    const handle = result.current.session?.warp.corners.tl.handleOut;
+    expect(handle).toBeTruthy();
+    if (!handle) return;
+
+    act(() => {
+      expect(
+        result.current.handlePointerDown(handle, {
+          pointerId: 31,
+          ctrlKey: false,
+          metaKey: false,
+          altKey: false,
+          shiftKey: false,
+        })
+      ).toBe(true);
+      result.current.handlePointerMove({ x: handle.x + 22.5, y: handle.y - 18.25 });
+      result.current.handlePointerUp(31);
+    });
+
+    expect(hasPartialAlpha(getCurrentImage())).toBe(true);
+  });
+
+  it('warps corner handle and changes pixels while quad remains unchanged', () => {
+    const image = createOpaqueRectImage(120, 120, { x: 20, y: 20, width: 80, height: 80 });
+    const { result, getCurrentImage } = setupToolHarness({ image, width: 120, height: 120 });
+
+    act(() => {
+      expect(result.current.openSession()).toBe(true);
+      result.current.setModeLock('warp');
+    });
+
+    const before = new ImageData(new Uint8ClampedArray(getCurrentImage().data), 120, 120);
+    const startQuad = result.current.session?.quad.map((point) => ({ ...point })) ?? [];
+    const handle = result.current.session?.warp.corners.tl.handleOut;
+    const oppositeHandleBefore = result.current.session?.warp.corners.tl.handleIn;
+    expect(handle).toBeTruthy();
+    expect(oppositeHandleBefore).toBeTruthy();
+    if (!handle || !oppositeHandleBefore) return;
+
+    act(() => {
+      expect(
+        result.current.handlePointerDown(handle, {
+          pointerId: 21,
+          ctrlKey: false,
+          metaKey: false,
+          altKey: false,
+          shiftKey: false,
+        })
+      ).toBe(true);
+      result.current.handlePointerMove({ x: handle.x + 12, y: handle.y - 8 });
+      result.current.handlePointerUp(21);
+    });
+
+    const after = getCurrentImage();
+    expect(countDifferentPixels(before, after)).toBeGreaterThan(40);
+    expect(result.current.session?.quad).toEqual(startQuad);
+    const oppositeHandleAfter = result.current.session?.warp.corners.tl.handleIn;
+    expect(oppositeHandleAfter?.x).toBeCloseTo(oppositeHandleBefore.x, 4);
+    expect(oppositeHandleAfter?.y).toBeCloseTo(oppositeHandleBefore.y, 4);
+  });
+
+  it('toggles corner smooth mode on warp anchor double click', () => {
+    const image = createOpaqueRectImage(120, 120, { x: 20, y: 20, width: 80, height: 80 });
+    const { result } = setupToolHarness({ image, width: 120, height: 120 });
+
+    act(() => {
+      expect(result.current.openSession()).toBe(true);
+      result.current.setModeLock('warp');
+    });
+
+    const anchor = result.current.session?.warp.corners.tl.anchor;
+    const beforeSmooth = result.current.session?.warp.corners.tl.smooth;
+    expect(anchor).toBeTruthy();
+    if (!anchor || typeof beforeSmooth !== 'boolean') return;
+
+    act(() => {
+      expect(
+        result.current.handlePointerDown(anchor, {
+          pointerId: 22,
+          ctrlKey: false,
+          metaKey: false,
+          altKey: false,
+          shiftKey: false,
+          detail: 2,
+        })
+      ).toBe(true);
+    });
+
+    expect(result.current.session?.warp.corners.tl.smooth).toBe(!beforeSmooth);
   });
 });

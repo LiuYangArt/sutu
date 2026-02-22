@@ -118,6 +118,9 @@ export function TransformToolbar(): JSX.Element | null {
           </option>
         ))}
       </select>
+      {modeLock === 'warp' ? (
+        <span className="transform-warp-hint">{t('transform.warp.hint')}</span>
+      ) : null}
 
       {propertyControls.map((control) => (
         <label key={control.key} className="setting transform-setting">

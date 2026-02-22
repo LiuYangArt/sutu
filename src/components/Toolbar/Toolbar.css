@@ -84,6 +84,15 @@
   white-space: nowrap;
 }
 
+.transform-warp-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+  max-width: 220px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .selection-toolbar {
   display: flex;
   align-items: center;

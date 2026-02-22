@@ -12,19 +12,24 @@ import type {
   TransformMode,
   TransformPoint,
   TransformSessionState,
+  WarpCornerId,
+  WarpState,
 } from '@/types/transform';
 import { LayerRenderer } from '@/utils/layerRenderer';
 import {
-  buildWarpControlPointsFromQuad,
+  cloneWarpState,
   clampBoundsToCanvas,
   clonePoint,
   clonePoints,
   computeQuadBounds,
   computeQuadCenter,
+  createDefaultWarpStateFromQuad,
   createQuadFromBounds,
   createTransformSnapshot,
   getTopEdgeAngleRadians,
   invertHomography,
+  isWarpDefaultForQuad,
+  mapWarpByHomography,
   projectPointByHomography,
   resolveAspectLocked,
   resolveGestureMode,
@@ -33,7 +38,12 @@ import {
   solveHomography,
   translatePoints,
   type TransformHandleKind,
+  getWarpCornerIdFromAnchorIndex,
+  getWarpCornerAnchorIndex,
+  warpStateToQuad,
+  updateWarpCornerFromAnchor,
 } from './transformMath';
+import { renderWarpTransformedImage, transformSelectionMaskWarp } from './warpRasterizer';
 import { hitTestTransformOverlay } from './transformHitTest';
 
 const LOCAL_HISTORY_LIMIT = 200;
@@ -61,7 +71,7 @@ interface DragState {
   mode: TransformMode;
   startPoint: TransformPoint;
   startQuad: TransformPoint[];
-  startWarpControlPoints: TransformPoint[];
+  startWarp: WarpState;
   startPivot: TransformPoint;
   shiftKey: boolean;
   altKey: boolean;
@@ -734,7 +744,35 @@ function isEdgeHandle(handle: TransformHandleKind): boolean {
 }
 
 function isWarpHandle(handle: TransformHandleKind): boolean {
-  return handle.startsWith('warp-');
+  return handle.startsWith('warp-anchor-') || handle.startsWith('warp-handle-');
+}
+
+function parseWarpAnchorIndex(handle: TransformHandleKind): number | null {
+  if (!handle.startsWith('warp-anchor-')) return null;
+  const rawIndex = Number.parseInt(handle.slice('warp-anchor-'.length), 10);
+  if (!Number.isInteger(rawIndex)) return null;
+  return rawIndex;
+}
+
+function parseWarpBezierHandle(
+  handle: TransformHandleKind
+): { cornerId: WarpCornerId; side: 'in' | 'out' } | null {
+  if (!handle.startsWith('warp-handle-')) return null;
+  const parts = handle.split('-');
+  if (parts.length !== 4) return null;
+  const cornerId = parts[2];
+  const side = parts[3];
+  if (
+    (cornerId === 'tl' || cornerId === 'tr' || cornerId === 'br' || cornerId === 'bl') &&
+    (side === 'in' || side === 'out')
+  ) {
+    return { cornerId, side };
+  }
+  return null;
+}
+
+function shouldUseWarpRender(session: TransformSessionState): boolean {
+  return session.modeLock === 'warp' || !isWarpDefaultForQuad(session.warp, session.quad);
 }
 
 function resolveCornerIndex(handle: TransformHandleKind): number | null {
@@ -783,6 +821,7 @@ export function useFreeTransformTool({
   const prevObservedToolRef = useRef<ToolType>(currentTool);
   const prevObservedLayerRef = useRef<string | null>(activeLayerId);
   const autoCommitRef = useRef(false);
+  const suppressNextDoubleClickCommitRef = useRef(false);
 
   useEffect(() => {
     sessionRef.current = session;
@@ -793,7 +832,7 @@ export function useFreeTransformTool({
   }, [dragState]);
 
   const applyPreview = useCallback(
-    (target: TransformSessionState) => {
+    (target: TransformSessionState, quality: 'preview' | 'commit' = 'preview') => {
       const renderer = layerRendererRef.current;
       if (!renderer) return false;
 
@@ -802,14 +841,26 @@ export function useFreeTransformTool({
         : null;
       const hasSelection = !!selectionMask;
       const isIdentity = isIdentityQuadForBounds(target.quad, target.sourceBounds);
+      const useWarp = shouldUseWarpRender(target);
+      const subdivisions = quality === 'commit' ? 48 : 24;
 
       for (const layerId of target.targetLayerIds) {
         const sourceEntry = sourceMapRef.current.get(layerId);
         if (!sourceEntry) continue;
         let nextImage: ImageData;
         if (hasSelection && sourceEntry.baseImage && sourceEntry.floatingImage) {
-          if (isIdentity) {
+          if (isIdentity && !useWarp) {
             nextImage = cloneImageData(sourceEntry.beforeImage);
+          } else if (useWarp) {
+            nextImage = renderWarpTransformedImage({
+              sourceImage: sourceEntry.floatingImage,
+              sourceBounds: target.sourceBounds,
+              warp: target.warp,
+              selectionMask: null,
+              baseImage: sourceEntry.baseImage,
+              subdivisionsX: subdivisions,
+              subdivisionsY: subdivisions,
+            });
           } else {
             nextImage = renderProjectiveTransformedImage({
               sourceImage: sourceEntry.floatingImage,
@@ -820,12 +871,26 @@ export function useFreeTransformTool({
             });
           }
         } else {
-          nextImage = renderProjectiveTransformedImage({
-            sourceImage: sourceEntry.beforeImage,
-            sourceBounds: target.sourceBounds,
-            quad: target.quad,
-            selectionMask: null,
-          });
+          if (useWarp) {
+            const clearedBase = cloneImageData(sourceEntry.beforeImage);
+            clearRectInImageData(clearedBase, target.sourceBounds);
+            nextImage = renderWarpTransformedImage({
+              sourceImage: sourceEntry.beforeImage,
+              sourceBounds: target.sourceBounds,
+              warp: target.warp,
+              selectionMask: null,
+              baseImage: clearedBase,
+              subdivisionsX: subdivisions,
+              subdivisionsY: subdivisions,
+            });
+          } else {
+            nextImage = renderProjectiveTransformedImage({
+              sourceImage: sourceEntry.beforeImage,
+              sourceBounds: target.sourceBounds,
+              quad: target.quad,
+              selectionMask: null,
+            });
+          }
         }
         renderer.setLayerImageData(layerId, nextImage);
       }
@@ -853,6 +918,7 @@ export function useFreeTransformTool({
     sourceMapRef.current.clear();
     setDragState(null);
     dragRef.current = null;
+    suppressNextDoubleClickCommitRef.current = false;
     setSession(null);
     sessionRef.current = null;
   }, []);
@@ -953,11 +1019,12 @@ export function useFreeTransformTool({
       );
 
       const quad = createQuadFromBounds(sourceBounds);
-      const warp = buildWarpControlPointsFromQuad(quad);
+      const warp = createDefaultWarpStateFromQuad(quad);
       const pivot = computeQuadCenter(quad);
       const snapshot = createTransformSnapshot({
         quad,
-        warpControlPoints: warp,
+        warp,
+        warpControlPoints: warp.anchors,
         pivot,
         modeLock: 'auto',
       });
@@ -970,7 +1037,8 @@ export function useFreeTransformTool({
         targetLayerIds: targets.map((target) => target.id),
         sourceBounds,
         quad,
-        warpControlPoints: warp,
+        warp,
+        warpControlPoints: warp.anchors,
         pivot,
         modeLock: 'auto',
         linkEnabled: true,
@@ -1016,6 +1084,11 @@ export function useFreeTransformTool({
       const current = sessionRef.current;
       const renderer = layerRendererRef.current;
       if (!current || !renderer) return false;
+      const useWarp = shouldUseWarpRender(current);
+
+      if (useWarp) {
+        applyPreview(current, 'commit');
+      }
 
       const historyLayers: Array<{
         layerId: string;
@@ -1035,11 +1108,19 @@ export function useFreeTransformTool({
 
       let selectionAfter: SelectionSnapshot | undefined;
       if (current.selectionBefore?.hasSelection && current.selectionBefore.selectionMask) {
-        const transformedMask = transformSelectionMaskProjective({
-          selectionMask: current.selectionBefore.selectionMask,
-          sourceBounds: current.sourceBounds,
-          quad: current.quad,
-        });
+        const transformedMask = useWarp
+          ? transformSelectionMaskWarp({
+              selectionMask: current.selectionBefore.selectionMask,
+              sourceBounds: current.sourceBounds,
+              warp: current.warp,
+              subdivisionsX: 48,
+              subdivisionsY: 48,
+            })
+          : transformSelectionMaskProjective({
+              selectionMask: current.selectionBefore.selectionMask,
+              sourceBounds: current.sourceBounds,
+              quad: current.quad,
+            });
         const nextPath = traceMaskToPaths(transformedMask);
         const nextBounds = maskBounds(transformedMask);
         const hasSelection = nextPath.length > 0 && !!nextBounds;
@@ -1075,6 +1156,7 @@ export function useFreeTransformTool({
       return true;
     },
     [
+      applyPreview,
       clearSession,
       currentTool,
       layerRendererRef,
@@ -1101,22 +1183,31 @@ export function useFreeTransformTool({
   );
 
   const applySnapshot = useCallback(
-    (
-      quad: TransformPoint[],
-      pivot: TransformPoint,
-      pushUndo: boolean,
-      warpControlPoints?: TransformPoint[]
-    ) => {
+    (quad: TransformPoint[], pivot: TransformPoint, pushUndo: boolean, warp?: WarpState) => {
       const current = sessionRef.current;
       if (!current) return;
-      const nextWarpControlPoints = warpControlPoints
-        ? clonePoints(warpControlPoints)
-        : buildWarpControlPointsFromQuad(quad);
+
+      const nextWarp = warp
+        ? cloneWarpState(warp)
+        : mapWarpByHomography({
+            warp: current.warp,
+            sourceQuad: current.quad,
+            destinationQuad: quad,
+          });
+
+      const cornerIds: WarpCornerId[] = ['tl', 'tr', 'br', 'bl'];
+      for (const cornerId of cornerIds) {
+        const cornerIndex = getWarpCornerAnchorIndex(cornerId);
+        nextWarp.anchors[cornerIndex] = clonePoint(nextWarp.corners[cornerId].anchor);
+      }
+
+      const nextWarpControlPoints = clonePoints(nextWarp.anchors);
       const undoStack = [...current.undoStack];
       if (pushUndo) {
         undoStack.push(
           createTransformSnapshot({
             quad,
+            warp: nextWarp,
             warpControlPoints: nextWarpControlPoints,
             pivot,
             modeLock: current.modeLock,
@@ -1127,6 +1218,7 @@ export function useFreeTransformTool({
       const nextSession: TransformSessionState = {
         ...current,
         quad: clonePoints(quad),
+        warp: nextWarp,
         warpControlPoints: nextWarpControlPoints,
         pivot: clonePoint(pivot),
         undoStack,
@@ -1149,7 +1241,8 @@ export function useFreeTransformTool({
       ...current.redoStack,
       createTransformSnapshot({
         quad: current.quad,
-        warpControlPoints: current.warpControlPoints,
+        warp: current.warp,
+        warpControlPoints: current.warp.anchors,
         pivot: current.pivot,
         modeLock: current.modeLock,
       }),
@@ -1158,7 +1251,8 @@ export function useFreeTransformTool({
     const nextSession: TransformSessionState = {
       ...current,
       quad: clonePoints(prev.quad),
-      warpControlPoints: clonePoints(prev.warpControlPoints),
+      warp: cloneWarpState(prev.warp),
+      warpControlPoints: clonePoints(prev.warpControlPoints ?? prev.warp.anchors),
       pivot: clonePoint(prev.pivot),
       modeLock: prev.modeLock,
       undoStack,
@@ -1180,7 +1274,8 @@ export function useFreeTransformTool({
     const nextSession: TransformSessionState = {
       ...current,
       quad: clonePoints(next.quad),
-      warpControlPoints: clonePoints(next.warpControlPoints),
+      warp: cloneWarpState(next.warp),
+      warpControlPoints: clonePoints(next.warpControlPoints ?? next.warp.anchors),
       pivot: clonePoint(next.pivot),
       modeLock: next.modeLock,
       undoStack,
@@ -1238,7 +1333,9 @@ export function useFreeTransformTool({
   const handlePointerDown = useCallback(
     (
       point: TransformPoint,
-      event: Pick<PointerEvent, 'pointerId' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>
+      event: Pick<PointerEvent, 'pointerId' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'> & {
+        detail?: number;
+      }
     ): boolean => {
       const current = sessionRef.current;
       if (!current) return false;
@@ -1246,11 +1343,25 @@ export function useFreeTransformTool({
         point,
         quad: current.quad,
         pivot: current.pivot,
-        warpControlPoints: current.warpControlPoints,
+        warp: current.warp,
         enableWarpPoints: current.modeLock === 'warp',
         scale,
       });
       if (hit.kind === 'none') return false;
+
+      if (current.modeLock === 'warp' && (event.detail ?? 1) >= 2) {
+        const cornerAnchorIndex = parseWarpAnchorIndex(hit.kind);
+        const cornerId =
+          cornerAnchorIndex === null ? null : getWarpCornerIdFromAnchorIndex(cornerAnchorIndex);
+        if (cornerId) {
+          const nextWarp = cloneWarpState(current.warp);
+          nextWarp.corners[cornerId].smooth = !nextWarp.corners[cornerId].smooth;
+          suppressNextDoubleClickCommitRef.current = true;
+          applySnapshot(current.quad, current.pivot, true, nextWarp);
+          return true;
+        }
+      }
+
       const mode = resolveGestureMode({
         modeLock: current.modeLock,
         handle: hit.kind,
@@ -1267,7 +1378,7 @@ export function useFreeTransformTool({
         mode,
         startPoint: clonePoint(point),
         startQuad: clonePoints(current.quad),
-        startWarpControlPoints: clonePoints(current.warpControlPoints),
+        startWarp: cloneWarpState(current.warp),
         startPivot: clonePoint(current.pivot),
         shiftKey: event.shiftKey,
         altKey: event.altKey,
@@ -1281,7 +1392,7 @@ export function useFreeTransformTool({
       setDragState(drag);
       return true;
     },
-    [scale]
+    [applySnapshot, scale]
   );
 
   const handlePointerMove = useCallback(
@@ -1291,16 +1402,24 @@ export function useFreeTransformTool({
       if (!current || !drag) return;
       const dx = point.x - drag.startPoint.x;
       const dy = point.y - drag.startPoint.y;
+      const mapWarpForQuad = (nextQuad: TransformPoint[]): WarpState =>
+        mapWarpByHomography({
+          warp: drag.startWarp,
+          sourceQuad: drag.startQuad,
+          destinationQuad: nextQuad,
+        });
 
       if (drag.handle === 'pivot') {
-        applySnapshot(drag.startQuad, point, false);
+        applySnapshot(drag.startQuad, point, false, drag.startWarp);
         return;
       }
       if (drag.handle === 'body') {
+        const nextQuad = translatePoints(drag.startQuad, dx, dy);
         applySnapshot(
-          translatePoints(drag.startQuad, dx, dy),
+          nextQuad,
           { x: drag.startPivot.x + dx, y: drag.startPivot.y + dy },
-          false
+          false,
+          mapWarpForQuad(nextQuad)
         );
         return;
       }
@@ -1315,11 +1434,8 @@ export function useFreeTransformTool({
           const step = Math.PI / 12;
           delta = Math.round(delta / step) * step;
         }
-        applySnapshot(
-          rotatePointsAroundPivot(drag.startQuad, drag.startPivot, delta),
-          drag.startPivot,
-          false
-        );
+        const nextQuad = rotatePointsAroundPivot(drag.startQuad, drag.startPivot, delta);
+        applySnapshot(nextQuad, drag.startPivot, false, mapWarpForQuad(nextQuad));
         return;
       }
 
@@ -1328,7 +1444,7 @@ export function useFreeTransformTool({
         if (cornerIndex !== null && drag.startQuad[cornerIndex]) {
           const nextQuad = clonePoints(drag.startQuad);
           nextQuad[cornerIndex] = clonePoint(point);
-          applySnapshot(nextQuad, drag.startPivot, false);
+          applySnapshot(nextQuad, drag.startPivot, false, mapWarpForQuad(nextQuad));
         }
         return;
       }
@@ -1346,7 +1462,7 @@ export function useFreeTransformTool({
               y: opposite.y - dy,
             };
           }
-          applySnapshot(nextQuad, drag.startPivot, false);
+          applySnapshot(nextQuad, drag.startPivot, false, mapWarpForQuad(nextQuad));
         }
         return;
       }
@@ -1403,30 +1519,54 @@ export function useFreeTransformTool({
             }
             break;
         }
-        applySnapshot(nextQuad, drag.startPivot, false);
+        applySnapshot(nextQuad, drag.startPivot, false, mapWarpForQuad(nextQuad));
         return;
       }
 
       if (isWarpHandle(drag.handle) && current.modeLock === 'warp') {
-        const rawIndex = Number.parseInt(drag.handle.slice(5), 10);
-        if (
-          Number.isInteger(rawIndex) &&
-          rawIndex >= 0 &&
-          rawIndex < drag.startWarpControlPoints.length
-        ) {
-          const nextWarp = clonePoints(drag.startWarpControlPoints);
-          nextWarp[rawIndex] = clonePoint(point);
-          const nextQuad = clonePoints(drag.startQuad);
-          const warpCornerToQuadIndex = new Map<number, number>([
-            [0, 0],
-            [3, 1],
-            [15, 2],
-            [12, 3],
-          ]);
-          const mappedCorner = warpCornerToQuadIndex.get(rawIndex);
-          if (mappedCorner !== undefined) {
-            nextQuad[mappedCorner] = clonePoint(point);
+        const anchorIndex = parseWarpAnchorIndex(drag.handle);
+        if (anchorIndex !== null) {
+          if (anchorIndex >= 0 && anchorIndex < drag.startWarp.anchors.length) {
+            const nextWarp = cloneWarpState(drag.startWarp);
+            nextWarp.anchors[anchorIndex] = clonePoint(point);
+            const cornerId = getWarpCornerIdFromAnchorIndex(anchorIndex);
+            if (cornerId) {
+              updateWarpCornerFromAnchor(nextWarp, cornerId, point);
+            }
+            const nextQuad = warpStateToQuad(nextWarp);
+            applySnapshot(nextQuad, drag.startPivot, false, nextWarp);
           }
+          return;
+        }
+
+        const bezierHandle = parseWarpBezierHandle(drag.handle);
+        if (bezierHandle) {
+          const nextWarp = cloneWarpState(drag.startWarp);
+          const corner = nextWarp.corners[bezierHandle.cornerId];
+          if (bezierHandle.side === 'in') {
+            corner.handleIn = clonePoint(point);
+          } else {
+            corner.handleOut = clonePoint(point);
+          }
+
+          if (corner.smooth && !drag.altKey) {
+            const anchor = corner.anchor;
+            const vector =
+              bezierHandle.side === 'in'
+                ? { x: point.x - anchor.x, y: point.y - anchor.y }
+                : { x: point.x - anchor.x, y: point.y - anchor.y };
+            const mirrored = {
+              x: anchor.x - vector.x,
+              y: anchor.y - vector.y,
+            };
+            if (bezierHandle.side === 'in') {
+              corner.handleOut = mirrored;
+            } else {
+              corner.handleIn = mirrored;
+            }
+          }
+
+          const nextQuad = warpStateToQuad(nextWarp);
           applySnapshot(nextQuad, drag.startPivot, false, nextWarp);
         }
         return;
@@ -1490,7 +1630,7 @@ export function useFreeTransformTool({
           nextBounds,
           preserveAspect: resolveAspectLocked(current.linkEnabled, drag.shiftKey),
         });
-        applySnapshot(scaled, drag.startPivot, false);
+        applySnapshot(scaled, drag.startPivot, false, mapWarpForQuad(scaled));
       }
     },
     [applySnapshot]
@@ -1503,13 +1643,17 @@ export function useFreeTransformTool({
       if (!current || !drag || drag.pointerId !== pointerId) return;
       dragRef.current = null;
       setDragState(null);
-      applySnapshot(current.quad, current.pivot, true, current.warpControlPoints);
+      applySnapshot(current.quad, current.pivot, true, current.warp);
     },
     [applySnapshot]
   );
 
   const handleDoubleClick = useCallback(() => {
     if (!sessionRef.current) return;
+    if (suppressNextDoubleClickCommitRef.current) {
+      suppressNextDoubleClickCommitRef.current = false;
+      return;
+    }
     void commitSession({ restorePreviousTool: true });
   }, [commitSession]);
 

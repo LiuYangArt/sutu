@@ -21,9 +21,32 @@ export interface TransformBounds {
   height: number;
 }
 
+export type WarpCornerId = 'tl' | 'tr' | 'br' | 'bl';
+
+export type WarpHandleSide = 'in' | 'out';
+
+export type WarpHandleId = `warp-handle-${WarpCornerId}-${WarpHandleSide}`;
+
+export interface WarpCornerState {
+  anchor: TransformPoint;
+  handleIn: TransformPoint;
+  handleOut: TransformPoint;
+  smooth: boolean;
+}
+
+export interface WarpState {
+  gridSize: number;
+  anchors: TransformPoint[];
+  corners: Record<WarpCornerId, WarpCornerState>;
+}
+
 export interface TransformSnapshot {
   quad: TransformPoint[];
-  warpControlPoints: TransformPoint[];
+  warp: WarpState;
+  /**
+   * @deprecated Compatibility field kept for one migration cycle.
+   */
+  warpControlPoints?: TransformPoint[];
   pivot: TransformPoint;
   modeLock: TransformMode;
 }
@@ -38,7 +61,11 @@ export interface TransformSessionState {
   targetLayerIds: string[];
   sourceBounds: TransformBounds;
   quad: TransformPoint[];
-  warpControlPoints: TransformPoint[];
+  warp: WarpState;
+  /**
+   * @deprecated Compatibility field kept for one migration cycle.
+   */
+  warpControlPoints?: TransformPoint[];
   pivot: TransformPoint;
   modeLock: TransformMode;
   linkEnabled: boolean;

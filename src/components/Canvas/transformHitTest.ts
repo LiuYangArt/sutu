@@ -1,5 +1,10 @@
-import type { TransformPoint } from '@/types/transform';
-import { isPointInPolygon, type TransformHandleKind } from './transformMath';
+import type { TransformPoint, WarpState } from '@/types/transform';
+import {
+  isPointInPolygon,
+  type TransformHandleKind,
+  WARP_GRID_SIZE,
+  isWarpCornerAnchorIndex,
+} from './transformMath';
 
 export interface TransformHitResult {
   kind: TransformHandleKind;
@@ -43,7 +48,7 @@ export function hitTestTransformOverlay(args: {
   point: TransformPoint;
   quad: readonly TransformPoint[];
   pivot: TransformPoint;
-  warpControlPoints: readonly TransformPoint[];
+  warp: WarpState | null;
   enableWarpPoints: boolean;
   scale: number;
 }): TransformHitResult {
@@ -51,26 +56,46 @@ export function hitTestTransformOverlay(args: {
   const baseRadius = 8 / safeScale;
   const baseRadiusSq = baseRadius * baseRadius;
 
-  if (distanceSquared(args.point, args.pivot) <= baseRadiusSq) {
-    return { kind: 'pivot', point: args.pivot };
-  }
+  if (args.enableWarpPoints && args.warp) {
+    const cornerIds: Array<'tl' | 'tr' | 'br' | 'bl'> = ['tl', 'tr', 'br', 'bl'];
+    const handleRadius = 6 / safeScale;
+    const handleRadiusSq = handleRadius * handleRadius;
+    for (const cornerId of cornerIds) {
+      const corner = args.warp.corners[cornerId];
+      if (!corner) continue;
+      if (distanceSquared(args.point, corner.handleIn) <= handleRadiusSq) {
+        return { kind: `warp-handle-${cornerId}-in`, point: corner.handleIn };
+      }
+      if (distanceSquared(args.point, corner.handleOut) <= handleRadiusSq) {
+        return { kind: `warp-handle-${cornerId}-out`, point: corner.handleOut };
+      }
+    }
 
-  if (args.enableWarpPoints) {
     const warpRadius = 6 / safeScale;
     const warpRadiusSq = warpRadius * warpRadius;
-    for (let i = 0; i < args.warpControlPoints.length; i += 1) {
-      const warpPoint = args.warpControlPoints[i];
+    const anchors = args.warp.anchors;
+    for (let i = 0; i < anchors.length; i += 1) {
+      if (!isWarpCornerAnchorIndex(i, args.warp.gridSize)) {
+        continue;
+      }
+      const warpPoint = anchors[i];
       if (!warpPoint) continue;
       if (distanceSquared(args.point, warpPoint) <= warpRadiusSq) {
-        return { kind: `warp-${i}`, point: warpPoint, warpIndex: i };
+        return { kind: `warp-anchor-${i}`, point: warpPoint, warpIndex: i };
       }
     }
   }
 
-  const handlePoints = getCornerAndEdgeHandles(args.quad);
-  for (const handle of handlePoints) {
-    if (distanceSquared(args.point, handle.point) <= baseRadiusSq) {
-      return handle;
+  if (distanceSquared(args.point, args.pivot) <= baseRadiusSq) {
+    return { kind: 'pivot', point: args.pivot };
+  }
+
+  if (!args.enableWarpPoints) {
+    const handlePoints = getCornerAndEdgeHandles(args.quad);
+    for (const handle of handlePoints) {
+      if (distanceSquared(args.point, handle.point) <= baseRadiusSq) {
+        return handle;
+      }
     }
   }
 
@@ -79,4 +104,16 @@ export function hitTestTransformOverlay(args: {
   }
 
   return { kind: 'none' };
+}
+
+export function resolveWarpCornerHitIndex(kind: TransformHandleKind): number | null {
+  if (!kind.startsWith('warp-anchor-')) return null;
+  const raw = Number.parseInt(kind.slice('warp-anchor-'.length), 10);
+  if (!Number.isInteger(raw)) return null;
+  if (raw < 0 || raw >= WARP_GRID_SIZE * WARP_GRID_SIZE) return null;
+  return raw;
+}
+
+export function isWarpCornerAnchor(index: number): boolean {
+  return isWarpCornerAnchorIndex(index);
 }

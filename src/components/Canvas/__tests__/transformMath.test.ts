@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
+  createDefaultWarpStateFromQuad,
   resolveAutoGestureMode,
   resolveAspectLocked,
   resolveGestureMode,
   solveHomography,
   projectPointByHomography,
   createQuadFromBounds,
+  evaluateWarpSurface,
+  evaluateWarpBoundary,
 } from '../transformMath';
 
 describe('transformMath', () => {
@@ -82,5 +85,36 @@ describe('transformMath', () => {
 
     expect(projected.x).toBeCloseTo(110, 3);
     expect(projected.y).toBeCloseTo(70, 3);
+  });
+
+  it('creates default warp state whose knots match evaluated surface', () => {
+    const quad = createQuadFromBounds({ x: 10, y: 20, width: 80, height: 60 });
+    const warp = createDefaultWarpStateFromQuad(quad);
+    expect(warp.anchors).toHaveLength(16);
+    for (let row = 0; row < 4; row += 1) {
+      for (let col = 0; col < 4; col += 1) {
+        const u = col / 3;
+        const v = row / 3;
+        const surface = evaluateWarpSurface(warp, u, v);
+        const anchor = warp.anchors[row * 4 + col];
+        expect(anchor).toBeTruthy();
+        if (!anchor) continue;
+        expect(surface.x).toBeCloseTo(anchor.x, 4);
+        expect(surface.y).toBeCloseTo(anchor.y, 4);
+      }
+    }
+  });
+
+  it('keeps boundary curve independent from non-corner boundary knots', () => {
+    const quad = createQuadFromBounds({ x: 0, y: 0, width: 100, height: 100 });
+    const warp = createDefaultWarpStateFromQuad(quad);
+    warp.corners.tl.handleOut = { x: 30, y: -28 };
+    warp.corners.tr.handleIn = { x: 70, y: -24 };
+
+    const surfaceAtTopThird = evaluateWarpSurface(warp, 1 / 3, 0);
+    const boundaryAtTopThird = evaluateWarpBoundary(warp, 'top', 1 / 3);
+
+    expect(surfaceAtTopThird.x).toBeCloseTo(boundaryAtTopThird.x, 4);
+    expect(surfaceAtTopThird.y).toBeCloseTo(boundaryAtTopThird.y, 4);
   });
 });

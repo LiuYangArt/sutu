@@ -13,6 +13,7 @@ import { createHistoryEntryId, type HistoryEntry, useHistoryStore } from '@/stor
 import { useSettingsStore } from '@/stores/settings';
 import { useTabletStore } from '@/stores/tablet';
 import { usePanelStore } from '@/stores/panel';
+import { useI18n } from '@/i18n';
 import { useSelectionHandler } from './useSelectionHandler';
 import { useCursor } from './useCursor';
 import { useBrushRenderer, BrushRenderConfig } from './useBrushRenderer';
@@ -86,11 +87,28 @@ import {
 } from './gpuLayerStackPolicy';
 import { runGpuMovePreviewFrame } from './movePreviewGpuSync';
 import { buildPressureCurveLut } from '@/utils/pressureCurve';
+import type { TransformMode } from '@/types/transform';
+import {
+  dispatchGlobalContextMenuOpened,
+  subscribeGlobalContextMenuOpened,
+} from '@/utils/contextMenuBus';
 
 import './Canvas.css';
 import './TransformOverlay.css';
 
 const MIN_GRADIENT_GUIDE_SCALE = 0.0001;
+const TRANSFORM_CONTEXT_MENU_MODES: TransformMode[] = [
+  'auto',
+  'scale',
+  'rotate',
+  'skew',
+  'distort',
+  'perspective',
+  'warp',
+];
+const TRANSFORM_CONTEXT_MENU_PADDING = 8;
+const TRANSFORM_CONTEXT_MENU_WIDTH = 164;
+const TRANSFORM_CONTEXT_MENU_ITEM_HEIGHT = 30;
 
 function strokeGradientGuideLine(
   ctx: CanvasRenderingContext2D,
@@ -303,6 +321,12 @@ interface PendingSelectionAutoFillPreview {
   startedAt: number;
 }
 
+interface TransformContextMenuState {
+  open: boolean;
+  x: number;
+  y: number;
+}
+
 interface CurvesSessionState {
   sessionId: string;
   layerId: string;
@@ -442,6 +466,7 @@ function resolveSelectionDirtyRect(
 }
 
 export function Canvas() {
+  const { t } = useI18n();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const gpuCanvasRef = useRef<HTMLCanvasElement>(null);
   const gradientPreviewCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -497,6 +522,12 @@ export function Canvas() {
   const [brushQuickPanelOpen, setBrushQuickPanelOpen] = useState(false);
   const [brushQuickPanelAnchor, setBrushQuickPanelAnchor] = useState({ x: 0, y: 0 });
   const [brushQuickPanelHovering, setBrushQuickPanelHovering] = useState(false);
+  const [transformContextMenu, setTransformContextMenu] = useState<TransformContextMenuState>({
+    open: false,
+    x: 0,
+    y: 0,
+  });
+  const transformContextMenuRef = useRef<HTMLDivElement>(null);
   const [pendingSelectionAutoFillPreview, setPendingSelectionAutoFillPreview] =
     useState<PendingSelectionAutoFillPreview | null>(null);
 
@@ -3349,6 +3380,7 @@ export function Canvas() {
           metaKey: e.metaKey,
           altKey: e.altKey,
           shiftKey: e.shiftKey,
+          detail: e.detail,
         }
       );
     },
@@ -3391,6 +3423,30 @@ export function Canvas() {
     setBrushQuickPanelHovering(false);
   }, []);
 
+  const closeTransformContextMenu = useCallback(() => {
+    setTransformContextMenu((prev) => (prev.open ? { ...prev, open: false } : prev));
+  }, []);
+
+  const openTransformContextMenu = useCallback((x: number, y: number) => {
+    const menuHeight =
+      TRANSFORM_CONTEXT_MENU_MODES.length * TRANSFORM_CONTEXT_MENU_ITEM_HEIGHT +
+      TRANSFORM_CONTEXT_MENU_PADDING * 2;
+    const maxX = Math.max(
+      TRANSFORM_CONTEXT_MENU_PADDING,
+      window.innerWidth - TRANSFORM_CONTEXT_MENU_WIDTH - TRANSFORM_CONTEXT_MENU_PADDING
+    );
+    const maxY = Math.max(
+      TRANSFORM_CONTEXT_MENU_PADDING,
+      window.innerHeight - menuHeight - TRANSFORM_CONTEXT_MENU_PADDING
+    );
+    setTransformContextMenu({
+      open: true,
+      x: Math.min(Math.max(x, TRANSFORM_CONTEXT_MENU_PADDING), maxX),
+      y: Math.min(Math.max(y, TRANSFORM_CONTEXT_MENU_PADDING), maxY),
+    });
+    dispatchGlobalContextMenuOpened('canvas-transform');
+  }, []);
+
   const openBrushQuickPanel = useCallback((x: number, y: number) => {
     setBrushQuickPanelAnchor({ x, y });
     setBrushQuickPanelOpen(true);
@@ -3401,12 +3457,52 @@ export function Canvas() {
     setBrushQuickPanelOpen(false);
   }, [isBrushQuickPanelTool]);
 
+  useEffect(() => {
+    if (freeTransform.isActive) return;
+    closeTransformContextMenu();
+  }, [closeTransformContextMenu, freeTransform.isActive]);
+
+  useEffect(() => {
+    if (!transformContextMenu.open) return;
+
+    const handleOutsidePointerDown = (event: PointerEvent) => {
+      const menu = transformContextMenuRef.current;
+      if (menu && event.target instanceof Node && menu.contains(event.target)) return;
+      closeTransformContextMenu();
+    };
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      closeTransformContextMenu();
+    };
+
+    window.addEventListener('pointerdown', handleOutsidePointerDown, true);
+    window.addEventListener('keydown', handleEscape);
+    return () => {
+      window.removeEventListener('pointerdown', handleOutsidePointerDown, true);
+      window.removeEventListener('keydown', handleEscape);
+    };
+  }, [closeTransformContextMenu, transformContextMenu.open]);
+
+  useEffect(() => {
+    return subscribeGlobalContextMenuOpened('canvas-transform', closeTransformContextMenu);
+  }, [closeTransformContextMenu]);
+
   const handleCanvasPointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
+      if (freeTransform.isActive && e.button === 2) {
+        e.preventDefault();
+        openTransformContextMenu(e.clientX, e.clientY);
+        return;
+      }
+
       if (isBrushQuickPanelTool && e.button === 2) {
         e.preventDefault();
         openBrushQuickPanel(e.clientX, e.clientY);
         return;
+      }
+
+      if (transformContextMenu.open && e.button === 0) {
+        closeTransformContextMenu();
       }
 
       if (brushQuickPanelOpen && e.button === 0) {
@@ -3416,8 +3512,12 @@ export function Canvas() {
       handlePointerDown(e);
     },
     [
+      freeTransform.isActive,
       isBrushQuickPanelTool,
+      transformContextMenu.open,
       brushQuickPanelOpen,
+      openTransformContextMenu,
+      closeTransformContextMenu,
       openBrushQuickPanel,
       closeBrushQuickPanel,
       handlePointerDown,
@@ -3426,10 +3526,10 @@ export function Canvas() {
 
   const handleCanvasContextMenu = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
-      if (!isBrushQuickPanelTool) return;
+      if (!isBrushQuickPanelTool && !freeTransform.isActive) return;
       e.preventDefault();
     },
-    [isBrushQuickPanelTool]
+    [freeTransform.isActive, isBrushQuickPanelTool]
   );
 
   const handleCanvasDoubleClick = useCallback(() => {
@@ -3621,6 +3721,41 @@ export function Canvas() {
               strokeLinejoin="round"
             />
           </svg>
+        </div>
+      )}
+      {transformContextMenu.open && freeTransform.isActive && (
+        <div
+          ref={transformContextMenuRef}
+          className="layer-context-menu"
+          style={{
+            position: 'fixed',
+            left: transformContextMenu.x,
+            top: transformContextMenu.y,
+          }}
+          onPointerDown={(e) => {
+            e.stopPropagation();
+          }}
+          onContextMenu={(e) => {
+            e.preventDefault();
+          }}
+        >
+          {TRANSFORM_CONTEXT_MENU_MODES.map((mode) => {
+            const isActive = freeTransform.session?.modeLock === mode;
+            return (
+              <button
+                key={mode}
+                type="button"
+                className="context-menu-item"
+                onClick={() => {
+                  freeTransform.setModeLock(mode);
+                  closeTransformContextMenu();
+                }}
+                aria-current={isActive}
+              >
+                {t(`transform.mode.${mode}`)}
+              </button>
+            );
+          })}
         </div>
       )}
       <BrushQuickPanel

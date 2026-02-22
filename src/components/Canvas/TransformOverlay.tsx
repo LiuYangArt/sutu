@@ -1,5 +1,7 @@
 import { useMemo } from 'react';
+import type { WarpCornerId } from '@/types/transform';
 import type { TransformSessionState } from '@/types/transform';
+import { getWarpCornerAnchorIndex, isWarpCornerAnchorIndex } from './transformMath';
 import { getCornerAndEdgeHandles } from './transformHitTest';
 
 interface TransformOverlayProps {
@@ -8,6 +10,11 @@ interface TransformOverlayProps {
   offsetX: number;
   offsetY: number;
   previewSelectionPaths?: Array<Array<{ x: number; y: number }>> | null;
+}
+
+interface ScreenPoint {
+  x: number;
+  y: number;
 }
 
 export function TransformOverlay({
@@ -22,41 +29,57 @@ export function TransformOverlay({
       return null;
     }
     const safeScale = Number.isFinite(scale) && scale > 0 ? scale : 1;
-    const toScreenPoint = (x: number, y: number) => ({
+    const toScreenPoint = (x: number, y: number): ScreenPoint => ({
       x: offsetX + x * safeScale,
       y: offsetY + y * safeScale,
     });
 
     const quad = session.quad.map((point) => toScreenPoint(point.x, point.y));
     const quadPoints = quad.map((point) => `${point.x},${point.y}`).join(' ');
-    const handles = getCornerAndEdgeHandles(session.quad).map((handle) => ({
-      kind: handle.kind,
-      point: toScreenPoint(handle.point.x, handle.point.y),
-    }));
+    const warpModeVisible = session.modeLock === 'warp';
+    const handles = warpModeVisible
+      ? []
+      : getCornerAndEdgeHandles(session.quad).map((handle) => ({
+          kind: handle.kind,
+          point: toScreenPoint(handle.point.x, handle.point.y),
+        }));
     const pivot = toScreenPoint(session.pivot.x, session.pivot.y);
-    const warpSegments: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
-    if (session.warpControlPoints.length >= 16) {
-      for (let row = 0; row < 4; row += 1) {
-        for (let col = 0; col < 3; col += 1) {
-          const left = session.warpControlPoints[row * 4 + col];
-          const right = session.warpControlPoints[row * 4 + col + 1];
-          if (!left || !right) continue;
-          const l = toScreenPoint(left.x, left.y);
-          const r = toScreenPoint(right.x, right.y);
-          warpSegments.push({ x1: l.x, y1: l.y, x2: r.x, y2: r.y });
-        }
-      }
-      for (let col = 0; col < 4; col += 1) {
-        for (let row = 0; row < 3; row += 1) {
-          const top = session.warpControlPoints[row * 4 + col];
-          const bottom = session.warpControlPoints[(row + 1) * 4 + col];
-          if (!top || !bottom) continue;
-          const tPoint = toScreenPoint(top.x, top.y);
-          const b = toScreenPoint(bottom.x, bottom.y);
-          warpSegments.push({ x1: tPoint.x, y1: tPoint.y, x2: b.x, y2: b.y });
-        }
-      }
-    }
+
+    const warpAnchors = session.warp.anchors
+      .map((point, index) => ({
+        index,
+        point: toScreenPoint(point.x, point.y),
+      }))
+      .filter((item) => isWarpCornerAnchorIndex(item.index, session.warp.gridSize));
+
+    const cornerIds: WarpCornerId[] = ['tl', 'tr', 'br', 'bl'];
+    const cornerHandles = cornerIds.flatMap((cornerId) => {
+      const corner = session.warp.corners[cornerId];
+      const anchor = toScreenPoint(corner.anchor.x, corner.anchor.y);
+      const inPoint = toScreenPoint(corner.handleIn.x, corner.handleIn.y);
+      const outPoint = toScreenPoint(corner.handleOut.x, corner.handleOut.y);
+      return [
+        {
+          id: `warp-handle-${cornerId}-in`,
+          anchor,
+          handle: inPoint,
+          smooth: corner.smooth,
+        },
+        {
+          id: `warp-handle-${cornerId}-out`,
+          anchor,
+          handle: outPoint,
+          smooth: corner.smooth,
+        },
+      ];
+    });
+
+    const cornerAnchorIndexes = new Set<number>([
+      getWarpCornerAnchorIndex('tl'),
+      getWarpCornerAnchorIndex('tr'),
+      getWarpCornerAnchorIndex('br'),
+      getWarpCornerAnchorIndex('bl'),
+    ]);
 
     const selectionPolylines =
       previewSelectionPaths?.map((path) =>
@@ -70,7 +93,10 @@ export function TransformOverlay({
       quadPoints,
       handles,
       pivot,
-      warpSegments,
+      warpModeVisible,
+      warpAnchors,
+      cornerHandles,
+      cornerAnchorIndexes,
       selectionPolylines,
     };
   }, [offsetX, offsetY, previewSelectionPaths, scale, session]);
@@ -111,19 +137,47 @@ export function TransformOverlay({
               strokeWidth={1}
             />
           ))}
-          {session.modeLock === 'warp'
-            ? overlayGeometry.warpSegments.map((segment, index) => (
-                <line
-                  key={`warp-${index}`}
-                  x1={segment.x1}
-                  y1={segment.y1}
-                  x2={segment.x2}
-                  y2={segment.y2}
-                  stroke="rgba(100,180,255,0.75)"
-                  strokeWidth={1}
-                />
+
+          {overlayGeometry.warpModeVisible
+            ? overlayGeometry.cornerHandles.map((item) => (
+                <g key={item.id}>
+                  <line
+                    x1={item.anchor.x}
+                    y1={item.anchor.y}
+                    x2={item.handle.x}
+                    y2={item.handle.y}
+                    stroke={item.smooth ? 'rgba(96,166,255,0.95)' : 'rgba(140,160,190,0.95)'}
+                    strokeWidth={1}
+                  />
+                  <circle
+                    cx={item.handle.x}
+                    cy={item.handle.y}
+                    r={3.5}
+                    fill="rgba(225,242,255,0.98)"
+                    stroke="rgba(90,149,231,0.95)"
+                    strokeWidth={1}
+                  />
+                </g>
               ))
             : null}
+
+          {overlayGeometry.warpModeVisible
+            ? overlayGeometry.warpAnchors.map((item) => {
+                const isCorner = overlayGeometry.cornerAnchorIndexes.has(item.index);
+                return (
+                  <circle
+                    key={`warp-anchor-${item.index}`}
+                    cx={item.point.x}
+                    cy={item.point.y}
+                    r={isCorner ? 4.2 : 3.2}
+                    fill={isCorner ? 'rgba(176,223,255,0.98)' : 'rgba(200,236,255,0.95)'}
+                    stroke="rgba(77,141,229,0.98)"
+                    strokeWidth={1}
+                  />
+                );
+              })
+            : null}
+
           <circle
             cx={overlayGeometry.pivot.x}
             cy={overlayGeometry.pivot.y}

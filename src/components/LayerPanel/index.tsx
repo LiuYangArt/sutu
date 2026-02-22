@@ -18,6 +18,10 @@ import { useDocumentStore, type BlendMode } from '@/stores/document';
 import { useToastStore } from '@/stores/toast';
 import { useI18n } from '@/i18n';
 import { BLEND_MODE_MENU_ITEMS, getBlendModeLabelKey } from '@/utils/blendModeMenu';
+import {
+  dispatchGlobalContextMenuOpened,
+  subscribeGlobalContextMenuOpened,
+} from '@/utils/contextMenuBus';
 import './LayerPanel.css';
 const CONTEXT_MENU_ESTIMATED_WIDTH = 240;
 const CONTEXT_MENU_ESTIMATED_HEIGHT = 280;
@@ -147,6 +151,7 @@ export function LayerPanel(): JSX.Element {
       y,
       layerId,
     });
+    dispatchGlobalContextMenuOpened('layer-panel');
   }, []);
 
   const getDisplayOrderedSelectionIds = useCallback(
@@ -214,6 +219,10 @@ export function LayerPanel(): JSX.Element {
     document.addEventListener('click', handleClickOutside);
     return () => document.removeEventListener('click', handleClickOutside);
   }, [closeContextMenu, contextMenu.visible]);
+
+  useEffect(() => {
+    return subscribeGlobalContextMenuOpened('layer-panel', closeContextMenu);
+  }, [closeContextMenu]);
 
   // Close blend mode dropdown when clicking outside
   useEffect(() => {

@@ -530,6 +530,7 @@
     "transform.property.angle": "Angle",
     "transform.property.link": "Link",
     "transform.property.pivot": "Pivot",
+    "transform.warp.hint": "Warp: drag anchors/handles, Alt breaks linkage, double-click corner anchor toggles smooth/corner.",
     "transform.action.commit": "Commit",
     "transform.action.cancel": "Cancel",
     "transform.toast.gpuUnavailable": "Free Transform requires GPU rendering.",

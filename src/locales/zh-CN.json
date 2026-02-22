@@ -529,6 +529,7 @@
     "transform.property.angle": "角度",
     "transform.property.link": "链接",
     "transform.property.pivot": "枢轴",
+    "transform.warp.hint": "变形模式：拖拽锚点/控制柄，按住 Alt 可打断联动，双击角锚点可切换平滑/角点。",
     "transform.action.commit": "提交",
     "transform.action.cancel": "取消",
     "transform.toast.gpuUnavailable": "自由变换需要启用 GPU 渲染。",
