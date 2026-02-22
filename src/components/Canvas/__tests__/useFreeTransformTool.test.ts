@@ -5,6 +5,11 @@ import { evaluateWarpSurface } from '../transformMath';
 import { useDocumentStore } from '@/stores/document';
 import { useSelectionStore } from '@/stores/selection';
 import { useHistoryStore } from '@/stores/history';
+import {
+  bindFloatingSelectionSession,
+  clearFloatingSelectionSession,
+  hasFloatingSelectionSession,
+} from '@/stores/floatingSelectionSession';
 import type { LayerRenderer } from '@/utils/layerRenderer';
 
 type MockedCanvasContext = CanvasRenderingContext2D | GPUCanvasContext | null;
@@ -250,6 +255,7 @@ describe('useFreeTransformTool', () => {
       mockCanvasGetContext as typeof HTMLCanvasElement.prototype.getContext
     );
 
+    clearFloatingSelectionSession();
     useHistoryStore.getState().clear();
     useSelectionStore.getState().deselectAll();
     useDocumentStore.setState({
@@ -274,6 +280,7 @@ describe('useFreeTransformTool', () => {
   });
 
   afterEach(() => {
+    clearFloatingSelectionSession();
     vi.restoreAllMocks();
   });
 
@@ -300,6 +307,51 @@ describe('useFreeTransformTool', () => {
     expect(committed).toBe(true);
     expect(useHistoryStore.getState().undoStack).toHaveLength(1);
     expect(useHistoryStore.getState().undoStack[0]?.type).toBe('transform');
+  });
+
+  it('writes shared floating session after transform commit with selection', async () => {
+    const width = 24;
+    const height = 24;
+    const image = createPatternImage(width, height);
+    const selectionBounds = { x: 6, y: 5, width: 10, height: 11 };
+    const selectionMask = createSoftRectSelectionMask(width, height, selectionBounds);
+
+    useSelectionStore.getState().applySnapshot({
+      hasSelection: true,
+      selectionMask,
+      selectionMaskPending: false,
+      selectionPath: [
+        [
+          { x: selectionBounds.x, y: selectionBounds.y },
+          { x: selectionBounds.x + selectionBounds.width, y: selectionBounds.y },
+          {
+            x: selectionBounds.x + selectionBounds.width,
+            y: selectionBounds.y + selectionBounds.height,
+          },
+          { x: selectionBounds.x, y: selectionBounds.y + selectionBounds.height },
+        ],
+      ],
+      bounds: selectionBounds,
+    });
+
+    const { result } = setupToolHarness({ image, width, height });
+
+    act(() => {
+      expect(result.current.openSession()).toBe(true);
+    });
+
+    let committed = false;
+    await act(async () => {
+      committed = await result.current.commitSession({ restorePreviousTool: false });
+    });
+    expect(committed).toBe(true);
+    expect(hasFloatingSelectionSession()).toBe(true);
+
+    const currentMask = useSelectionStore.getState().selectionMask;
+    expect(currentMask).toBeTruthy();
+    if (!currentMask) return;
+    const sharedSession = bindFloatingSelectionSession('layer-1', currentMask);
+    expect(sharedSession).toBeTruthy();
   });
 
   it('keeps pixels unchanged when opening transform session with existing soft-edge selection', () => {

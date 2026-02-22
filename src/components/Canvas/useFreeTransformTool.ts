@@ -6,9 +6,11 @@ import { useSelectionStore, type SelectionSnapshot, type SelectionPoint } from '
 import { useHistoryStore, createHistoryEntryId } from '@/stores/history';
 import { useToastStore } from '@/stores/toast';
 import {
-  clearFloatingSelectionHandoff,
-  setFloatingSelectionHandoff,
-} from '@/stores/floatingSelectionHandoff';
+  bindFloatingSelectionSession,
+  clearFloatingSelectionSession,
+  hasFloatingSelectionSession as hasFloatingSelectionSessionStore,
+  upsertFloatingSelectionSession,
+} from '@/stores/floatingSelectionSession';
 import { traceMaskToPaths } from '@/utils/selectionAlgorithms';
 import { useI18n } from '@/i18n';
 import type {
@@ -112,6 +114,36 @@ type TransformSelectionState = Pick<
 
 function cloneImageData(imageData: ImageData): ImageData {
   return new ImageData(new Uint8ClampedArray(imageData.data), imageData.width, imageData.height);
+}
+
+function createCanvasFromImageData(imageData: ImageData): HTMLCanvasElement | null {
+  const canvas = document.createElement('canvas');
+  canvas.width = imageData.width;
+  canvas.height = imageData.height;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return null;
+  ctx.putImageData(imageData, 0, 0);
+  return canvas;
+}
+
+function offsetImageData(source: ImageData, offsetX: number, offsetY: number): ImageData {
+  if (offsetX === 0 && offsetY === 0) {
+    return cloneImageData(source);
+  }
+  const canvas = createCanvasFromImageData(source);
+  if (!canvas) {
+    return cloneImageData(source);
+  }
+  const outCanvas = document.createElement('canvas');
+  outCanvas.width = source.width;
+  outCanvas.height = source.height;
+  const outCtx = outCanvas.getContext('2d', { willReadFrequently: true });
+  if (!outCtx) {
+    return cloneImageData(source);
+  }
+  outCtx.clearRect(0, 0, source.width, source.height);
+  outCtx.drawImage(canvas, offsetX, offsetY);
+  return outCtx.getImageData(0, 0, source.width, source.height);
 }
 
 function isEditableDomTarget(target: EventTarget | null): boolean {
@@ -1013,7 +1045,24 @@ export function useFreeTransformTool({
         return false;
       }
 
-      onBeforeCanvasMutation?.();
+      let reusableFloatingSession: ReturnType<typeof bindFloatingSelectionSession> = null;
+      const canReuseSingleLayerSession =
+        targets.length === 1 && !!transformSelectionMask && selectionState.hasSelection;
+      if (canReuseSingleLayerSession) {
+        const targetLayerId = targets[0]?.id;
+        if (targetLayerId && transformSelectionMask) {
+          reusableFloatingSession = bindFloatingSelectionSession(
+            targetLayerId,
+            transformSelectionMask
+          );
+          if (!reusableFloatingSession && hasFloatingSelectionSessionStore()) {
+            onBeforeCanvasMutation?.();
+          }
+        }
+      } else if (hasFloatingSelectionSessionStore()) {
+        onBeforeCanvasMutation?.();
+      }
+
       sourceMapRef.current = new Map(
         targets.map((target) => {
           const sourceEntry: TransformLayerSource = {
@@ -1022,9 +1071,18 @@ export function useFreeTransformTool({
             floatingImage: null,
           };
           if (selectionState.hasSelection && transformSelectionMask) {
-            const split = splitImageBySelectionMask(target.beforeImage, transformSelectionMask);
-            sourceEntry.baseImage = split.baseImage;
-            sourceEntry.floatingImage = split.floatingImage;
+            if (reusableFloatingSession && reusableFloatingSession.layerId === target.id) {
+              sourceEntry.baseImage = cloneImageData(reusableFloatingSession.baseImage);
+              sourceEntry.floatingImage = offsetImageData(
+                reusableFloatingSession.floatingImage,
+                reusableFloatingSession.offsetX,
+                reusableFloatingSession.offsetY
+              );
+            } else {
+              const split = splitImageBySelectionMask(target.beforeImage, transformSelectionMask);
+              sourceEntry.baseImage = split.baseImage;
+              sourceEntry.floatingImage = split.floatingImage;
+            }
           }
           return [target.id, sourceEntry];
         })
@@ -1147,15 +1205,14 @@ export function useFreeTransformTool({
         selectionAfter = snapshot;
       }
 
-      if (selectionAfter?.hasSelection && selectionAfter.selectionMask) {
-        const handoffLayers: Array<{
-          layerId: string;
-          baseImage: ImageData;
-          floatingImage: ImageData;
-        }> = [];
-        for (const layerId of current.targetLayerIds) {
-          const sourceEntry = sourceMapRef.current.get(layerId);
-          if (!sourceEntry?.baseImage || !sourceEntry.floatingImage) continue;
+      if (
+        selectionAfter?.hasSelection &&
+        selectionAfter.selectionMask &&
+        current.targetLayerIds.length === 1
+      ) {
+        const layerId = current.targetLayerIds[0]!;
+        const sourceEntry = sourceMapRef.current.get(layerId);
+        if (sourceEntry?.baseImage && sourceEntry.floatingImage) {
           const transformedFloating = useWarp
             ? renderWarpTransformedImage({
                 sourceImage: sourceEntry.floatingImage,
@@ -1171,22 +1228,22 @@ export function useFreeTransformTool({
                 quad: current.quad,
                 selectionMask: null,
               });
-          handoffLayers.push({
+          upsertFloatingSelectionSession({
             layerId,
+            selectionMask: selectionAfter.selectionMask,
             baseImage: sourceEntry.baseImage,
             floatingImage: transformedFloating,
-          });
-        }
-        if (handoffLayers.length > 0) {
-          setFloatingSelectionHandoff({
-            selectionMaskRef: selectionAfter.selectionMask,
-            layers: handoffLayers,
+            offsetX: 0,
+            offsetY: 0,
+            ownerTool: 'transform',
+            canvasWidth: sourceEntry.beforeImage.width,
+            canvasHeight: sourceEntry.beforeImage.height,
           });
         } else {
-          clearFloatingSelectionHandoff();
+          clearFloatingSelectionSession();
         }
       } else {
-        clearFloatingSelectionHandoff();
+        clearFloatingSelectionSession();
       }
 
       pushTransform({

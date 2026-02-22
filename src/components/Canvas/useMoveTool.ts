@@ -2,11 +2,14 @@ import { useCallback, useEffect, useRef, type RefObject } from 'react';
 import type { Layer } from '@/stores/document';
 import type { ToolType } from '@/stores/tool';
 import { useSelectionStore, type SelectionSnapshot } from '@/stores/selection';
-import { useHistoryStore, type TransformEntry } from '@/stores/history';
 import {
-  clearFloatingSelectionHandoff,
-  consumeFloatingSelectionHandoff,
-} from '@/stores/floatingSelectionHandoff';
+  bindFloatingSelectionSession,
+  clearFloatingSelectionSession,
+  finalizeFloatingSelectionSession as finalizeFloatingSelectionSessionStore,
+  hasFloatingSelectionSession as hasFloatingSelectionSessionStore,
+  invalidateFloatingSelectionSession as invalidateFloatingSelectionSessionStore,
+  upsertFloatingSelectionSession,
+} from '@/stores/floatingSelectionSession';
 import { LayerRenderer } from '@/utils/layerRenderer';
 
 interface SaveMoveHistoryOptions {
@@ -92,15 +95,6 @@ interface MoveSession {
   historyPromise: Promise<void>;
 }
 
-interface FloatingSelectionState {
-  layerId: string;
-  baseCanvas: HTMLCanvasElement;
-  selectionData: SelectionPreviewData;
-  offsetX: number;
-  offsetY: number;
-  selectionMaskRef: ImageData;
-}
-
 // Selection mask rasterization uses a small edge expansion (see selection.ts/pathToMask).
 // Keep move preview bounds aligned with that expansion to avoid edge clipping during drag.
 const SELECTION_MASK_EDGE_PAD_LEFT = 1;
@@ -138,42 +132,45 @@ function createCanvasFromImageData(imageData: ImageData): HTMLCanvasElement | nu
   return created.canvas;
 }
 
-function masksHaveSameAlpha(a: ImageData, b: ImageData): boolean {
-  if (a === b) return true;
-  if (a.width !== b.width || a.height !== b.height) return false;
-  const length = a.data.length;
-  if (length !== b.data.length) return false;
-  for (let i = 3; i < length; i += 4) {
-    if (a.data[i] !== b.data[i]) return false;
-  }
-  return true;
-}
-
-function getLatestTransformEntryForLayer(layerId: string): TransformEntry | null {
-  const undoStack = useHistoryStore.getState().undoStack;
-  for (let i = undoStack.length - 1; i >= 0; i -= 1) {
-    const entry = undoStack[i];
-    if (!entry || entry.type !== 'transform') continue;
-    if (entry.layers.some((layer) => layer.layerId === layerId)) {
-      return entry;
-    }
-  }
-  return null;
-}
-
-function buildBaseCanvasFromImageAndMask(
-  sourceImage: ImageData,
-  selectionMask: ImageData
-): HTMLCanvasElement | null {
-  const baseCanvas = createCanvasFromImageData(sourceImage);
-  const maskCanvas = createCanvasFromImageData(selectionMask);
-  if (!baseCanvas || !maskCanvas) return null;
-  const ctx = baseCanvas.getContext('2d', { willReadFrequently: true });
+function readCanvasImageData(canvas: HTMLCanvasElement): ImageData | null {
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) return null;
-  ctx.globalCompositeOperation = 'destination-out';
-  ctx.drawImage(maskCanvas, 0, 0);
-  ctx.globalCompositeOperation = 'source-over';
-  return baseCanvas;
+  return ctx.getImageData(0, 0, canvas.width, canvas.height);
+}
+
+function composeFloatingImage(args: {
+  selection: SelectionPreviewData;
+  offsetX: number;
+  offsetY: number;
+  width: number;
+  height: number;
+}): ImageData | null {
+  const { selection, offsetX, offsetY, width, height } = args;
+  const composed = createCanvasWithContext(width, height);
+  if (!composed) return null;
+  composed.ctx.clearRect(0, 0, width, height);
+  composed.ctx.drawImage(
+    selection.floatingCanvas,
+    selection.bounds.left + offsetX,
+    selection.bounds.top + offsetY
+  );
+  return composed.ctx.getImageData(0, 0, width, height);
+}
+
+function mergeFloatingSessionToLayer(args: {
+  layerCtx: CanvasRenderingContext2D;
+  baseImage: ImageData;
+  floatingImage: ImageData;
+  offsetX: number;
+  offsetY: number;
+}): boolean {
+  const baseCanvas = createCanvasFromImageData(args.baseImage);
+  const floatingCanvas = createCanvasFromImageData(args.floatingImage);
+  if (!baseCanvas || !floatingCanvas) return false;
+  args.layerCtx.clearRect(0, 0, args.baseImage.width, args.baseImage.height);
+  args.layerCtx.drawImage(baseCanvas, 0, 0);
+  args.layerCtx.drawImage(floatingCanvas, args.offsetX, args.offsetY);
+  return true;
 }
 
 function normalizeClipRect(
@@ -427,16 +424,7 @@ function renderSelectionPreview(args: {
   const { ctx, sourceCanvas, selection, deltaX, deltaY, width, height, clipRect } = args;
   clearCanvasWithOptionalClip({ ctx, width, height, clipRect });
   drawCanvasAtOffset(ctx, sourceCanvas, 0, 0, clipRect);
-
-  ctx.globalCompositeOperation = 'destination-out';
-  drawCanvasAtOffset(
-    ctx,
-    selection.maskCanvas,
-    selection.bounds.left,
-    selection.bounds.top,
-    clipRect
-  );
-
+  // sourceCanvas is already the pre-cut base image; cutting again causes secondary holes.
   ctx.globalCompositeOperation = 'source-over';
   drawCanvasAtOffset(
     ctx,
@@ -539,8 +527,46 @@ export function useMoveTool({
   getVisibleCanvasRect,
 }: UseMoveToolParams) {
   const moveSessionRef = useRef<MoveSession | null>(null);
-  const floatingSelectionRef = useRef<FloatingSelectionState | null>(null);
   const movePreviewRafRef = useRef<number | null>(null);
+
+  const persistSharedSelectionSession = useCallback(
+    (args: {
+      layerId: string;
+      selectionMask: ImageData;
+      baseCanvas: HTMLCanvasElement;
+      selection: SelectionPreviewData;
+      offsetX: number;
+      offsetY: number;
+    }): boolean => {
+      const { layerId, selectionMask, baseCanvas, selection, offsetX, offsetY } = args;
+      const baseImage = readCanvasImageData(baseCanvas);
+      const floatingImage = composeFloatingImage({
+        selection,
+        offsetX,
+        offsetY,
+        width,
+        height,
+      });
+      if (!baseImage || !floatingImage) {
+        clearFloatingSelectionSession();
+        return false;
+      }
+
+      upsertFloatingSelectionSession({
+        layerId,
+        selectionMask,
+        baseImage,
+        floatingImage,
+        offsetX: 0,
+        offsetY: 0,
+        ownerTool: 'move',
+        canvasWidth: width,
+        canvasHeight: height,
+      });
+      return true;
+    },
+    [height, width]
+  );
 
   const clearPreviewRaf = useCallback(() => {
     if (movePreviewRafRef.current !== null) {
@@ -579,7 +605,6 @@ export function useMoveTool({
   useEffect(() => {
     if (currentTool === 'move') return;
     const session = moveSessionRef.current;
-    floatingSelectionRef.current = null;
     if (!session) return;
     moveSessionRef.current = null;
     session.cancelled = true;
@@ -758,12 +783,17 @@ export function useMoveTool({
             clipRect: null,
           });
           const committedSelectionMask = useSelectionStore.getState().selectionMask;
-          if (committedSelectionMask && floatingSelectionRef.current) {
-            floatingSelectionRef.current.offsetX = session.deltaX;
-            floatingSelectionRef.current.offsetY = session.deltaY;
-            floatingSelectionRef.current.selectionMaskRef = committedSelectionMask;
+          if (committedSelectionMask) {
+            persistSharedSelectionSession({
+              layerId: session.layerId,
+              selectionMask: committedSelectionMask,
+              baseCanvas: session.sourceCanvas,
+              selection: session.selectionData,
+              offsetX: session.deltaX,
+              offsetY: session.deltaY,
+            });
           } else {
-            floatingSelectionRef.current = null;
+            clearFloatingSelectionSession();
           }
 
           if (session.selectionBefore) {
@@ -776,7 +806,7 @@ export function useMoveTool({
             saveStrokeToHistory();
           }
         } else {
-          floatingSelectionRef.current = null;
+          clearFloatingSelectionSession();
           commitFullLayerMove({
             layerCtx: session.layerCtx,
             offsetX: session.deltaX,
@@ -804,6 +834,7 @@ export function useMoveTool({
       compositeAndRender,
       height,
       markLayerDirty,
+      persistSharedSelectionSession,
       resetSessionToBase,
       saveStrokeToHistory,
       updateThumbnail,
@@ -863,101 +894,41 @@ export function useMoveTool({
       const selectionStore = useSelectionStore.getState();
       const selectionMask = selectionStore.hasSelection ? selectionStore.selectionMask : null;
       if (selectionMask) {
-        const handoff = consumeFloatingSelectionHandoff(activeLayerId, selectionMask);
-        let recoveredFromTransformHistory = false;
-        if (handoff) {
-          const handoffBaseCanvas = createCanvasFromImageData(handoff.baseImage);
-          const handoffFloatingCanvas = createCanvasFromImageData(handoff.floatingImage);
-          if (handoffBaseCanvas && handoffFloatingCanvas) {
-            const selectionData = buildSelectionPreviewData({
-              sourceCanvas: handoffFloatingCanvas,
+        const sharedSession = bindFloatingSelectionSession(activeLayerId, selectionMask);
+        if (sharedSession) {
+          const sharedBaseCanvas = createCanvasFromImageData(sharedSession.baseImage);
+          const sharedFloatingCanvas = createCanvasFromImageData(sharedSession.floatingImage);
+          if (sharedBaseCanvas && sharedFloatingCanvas) {
+            const sharedSelectionData = buildSelectionPreviewData({
+              sourceCanvas: sharedFloatingCanvas,
               selectionMask,
               bounds: selectionStore.bounds,
               width,
               height,
             });
-            if (selectionData) {
-              floatingSelectionRef.current = {
-                layerId: activeLayerId,
-                baseCanvas: handoffBaseCanvas,
-                selectionData,
-                offsetX: 0,
-                offsetY: 0,
-                selectionMaskRef: selectionMask,
-              };
+            if (sharedSelectionData) {
+              const anchorOffsetX = roundDelta(sharedSession.offsetX);
+              const anchorOffsetY = roundDelta(sharedSession.offsetY);
+              session.mode = 'selection';
+              session.selectionData = sharedSelectionData;
+              session.sourceCanvas = sharedBaseCanvas;
+              session.anchorOffsetX = anchorOffsetX;
+              session.anchorOffsetY = anchorOffsetY;
+              session.deltaX = anchorOffsetX;
+              session.deltaY = anchorOffsetY;
+              session.renderedDeltaX = Number.NaN;
+              session.renderedDeltaY = Number.NaN;
+              session.selectionBefore = selectionStore.createSnapshot();
+              selectionStore.beginMove({ x: canvasX, y: canvasY, type: 'freehand' });
             } else {
-              clearFloatingSelectionHandoff();
+              invalidateFloatingSelectionSessionStore('move-bind-empty-selection');
             }
           } else {
-            clearFloatingSelectionHandoff();
+            invalidateFloatingSelectionSessionStore('move-bind-invalid-images');
           }
         }
 
-        if (!floatingSelectionRef.current) {
-          const latestTransformEntry = getLatestTransformEntryForLayer(activeLayerId);
-          const transformLayer = latestTransformEntry?.layers.find(
-            (entry) => entry.layerId === activeLayerId
-          );
-          const beforeMask = latestTransformEntry?.selectionBefore?.selectionMask ?? null;
-          const afterMask = latestTransformEntry?.selectionAfter?.selectionMask ?? null;
-          const canRecoverFromTransform =
-            !!transformLayer &&
-            !!beforeMask &&
-            !!afterMask &&
-            masksHaveSameAlpha(afterMask, selectionMask);
-          if (canRecoverFromTransform && transformLayer && beforeMask) {
-            const recoveredBase = buildBaseCanvasFromImageAndMask(
-              transformLayer.beforeImage,
-              beforeMask
-            );
-            const recoveredFloatingSource =
-              (transformLayer.afterImage && createCanvasFromImageData(transformLayer.afterImage)) ||
-              layer.canvas;
-            if (recoveredBase && recoveredFloatingSource) {
-              const recoveredSelectionData = buildSelectionPreviewData({
-                sourceCanvas: recoveredFloatingSource,
-                selectionMask,
-                bounds: selectionStore.bounds,
-                width,
-                height,
-              });
-              if (recoveredSelectionData) {
-                floatingSelectionRef.current = {
-                  layerId: activeLayerId,
-                  baseCanvas: recoveredBase,
-                  selectionData: recoveredSelectionData,
-                  offsetX: 0,
-                  offsetY: 0,
-                  selectionMaskRef: selectionMask,
-                };
-                recoveredFromTransformHistory = true;
-              }
-            }
-          }
-        }
-
-        const floatingState = floatingSelectionRef.current;
-        const canReuseFloating =
-          !!floatingState &&
-          floatingState.layerId === activeLayerId &&
-          floatingState.selectionMaskRef === selectionMask;
-        if (canReuseFloating && floatingState) {
-          session.mode = 'selection';
-          session.selectionData = floatingState.selectionData;
-          session.sourceCanvas = floatingState.baseCanvas;
-          session.anchorOffsetX = floatingState.offsetX;
-          session.anchorOffsetY = floatingState.offsetY;
-          session.deltaX = floatingState.offsetX;
-          session.deltaY = floatingState.offsetY;
-          session.renderedDeltaX = Number.NaN;
-          session.renderedDeltaY = Number.NaN;
-          session.selectionBefore = selectionStore.createSnapshot();
-          if (recoveredFromTransformHistory) {
-            session.anchorOffsetX = 0;
-            session.anchorOffsetY = 0;
-          }
-          selectionStore.beginMove({ x: canvasX, y: canvasY, type: 'freehand' });
-        } else {
+        if (session.mode !== 'selection') {
           const selectionData = buildSelectionPreviewData({
             sourceCanvas: layer.canvas,
             selectionMask,
@@ -966,7 +937,7 @@ export function useMoveTool({
             height,
           });
           if (!selectionData) {
-            floatingSelectionRef.current = null;
+            clearFloatingSelectionSession();
             return true;
           }
           const baseCanvas = buildSelectionAnchorBaseCanvas({
@@ -976,28 +947,27 @@ export function useMoveTool({
             height,
           });
           if (!baseCanvas) {
-            floatingSelectionRef.current = null;
+            clearFloatingSelectionSession();
             return true;
           }
-
-          floatingSelectionRef.current = {
-            layerId: activeLayerId,
-            baseCanvas,
-            selectionData,
-            offsetX: 0,
-            offsetY: 0,
-            selectionMaskRef: selectionMask,
-          };
 
           session.mode = 'selection';
           session.selectionData = selectionData;
           session.sourceCanvas = baseCanvas;
           session.selectionBefore = selectionStore.createSnapshot();
           selectionStore.beginMove({ x: canvasX, y: canvasY, type: 'freehand' });
+
+          persistSharedSelectionSession({
+            layerId: activeLayerId,
+            selectionMask,
+            baseCanvas,
+            selection: selectionData,
+            offsetX: 0,
+            offsetY: 0,
+          });
         }
       } else {
-        clearFloatingSelectionHandoff();
-        floatingSelectionRef.current = null;
+        clearFloatingSelectionSession();
       }
 
       moveSessionRef.current = session;
@@ -1011,6 +981,7 @@ export function useMoveTool({
       layerRendererRef,
       layers,
       pickLayerByPixel,
+      persistSharedSelectionSession,
       syncAllPendingGpuLayersToCpu,
       width,
     ]
@@ -1048,27 +1019,57 @@ export function useMoveTool({
 
   const finalizeFloatingSelectionSession = useCallback(
     (reason = 'external'): void => {
-      void reason;
       const session = moveSessionRef.current;
-      if (!session || session.mode !== 'selection') {
-        floatingSelectionRef.current = null;
+      if (session && session.mode === 'selection') {
+        moveSessionRef.current = null;
+        clearPreviewRaf();
+        session.cancelled = true;
+        useSelectionStore.getState().cancelMove();
+        resetSessionToBase(session);
+      }
+
+      const finalized = finalizeFloatingSelectionSessionStore(reason);
+      if (!finalized) {
         compositeAndRender();
         return;
       }
 
-      moveSessionRef.current = null;
-      clearPreviewRaf();
-      session.cancelled = true;
-      useSelectionStore.getState().cancelMove();
-      floatingSelectionRef.current = null;
-      resetSessionToBase(session);
+      const renderer = layerRendererRef.current;
+      const layer = renderer?.getLayer(finalized.layerId);
+      if (!layer) {
+        compositeAndRender();
+        return;
+      }
+
+      const merged = mergeFloatingSessionToLayer({
+        layerCtx: layer.ctx,
+        baseImage: finalized.baseImage,
+        floatingImage: finalized.floatingImage,
+        offsetX: finalized.offsetX,
+        offsetY: finalized.offsetY,
+      });
+      if (!merged) {
+        invalidateFloatingSelectionSessionStore('move-finalize-merge-failed');
+        compositeAndRender();
+        return;
+      }
+
+      markLayerDirty(finalized.layerId);
+      updateThumbnail(finalized.layerId);
+      compositeAndRender();
     },
-    [clearPreviewRaf, compositeAndRender, resetSessionToBase]
+    [
+      clearPreviewRaf,
+      compositeAndRender,
+      layerRendererRef,
+      markLayerDirty,
+      resetSessionToBase,
+      updateThumbnail,
+    ]
   );
 
   const hasFloatingSelectionSession = useCallback((): boolean => {
-    const session = moveSessionRef.current;
-    return !!session && session.mode === 'selection';
+    return hasFloatingSelectionSessionStore();
   }, []);
 
   return {

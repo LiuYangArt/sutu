@@ -9,7 +9,10 @@ import {
 import { useDocumentStore } from '@/stores/document';
 import { useViewportStore } from '@/stores/viewport';
 import { useTransformToolbarStore } from '@/stores/transformToolbar';
-import { clearFloatingSelectionHandoff } from '@/stores/floatingSelectionHandoff';
+import {
+  hasFloatingSelectionSession as hasFloatingSelectionSessionStore,
+  invalidateFloatingSelectionSession,
+} from '@/stores/floatingSelectionSession';
 import { createHistoryEntryId, type HistoryEntry, useHistoryStore } from '@/stores/history';
 import { useSettingsStore } from '@/stores/settings';
 import { useTabletStore } from '@/stores/tablet';
@@ -775,12 +778,10 @@ export function Canvas() {
   }, []);
 
   const onBeforeCanvasMutation = useCallback(() => {
-    clearFloatingSelectionHandoff();
     finalizeFloatingSessionIfNeeded('canvas-mutation');
   }, [finalizeFloatingSessionIfNeeded]);
 
   const onBeforeSelectionMutation = useCallback(() => {
-    clearFloatingSelectionHandoff();
     finalizeFloatingSessionIfNeeded('selection-mutation');
   }, [finalizeFloatingSessionIfNeeded]);
 
@@ -1653,6 +1654,33 @@ export function Canvas() {
   });
   finalizeFloatingSelectionSessionRef.current = finalizeFloatingSelectionSession;
   hasFloatingSelectionSessionRef.current = hasFloatingSelectionSession;
+  const observedFloatingSessionLayerRef = useRef<string | null>(null);
+  const observedFloatingSessionSizeRef = useRef<{ width: number; height: number } | null>(null);
+
+  useEffect(() => {
+    const previousLayerId = observedFloatingSessionLayerRef.current;
+    if (previousLayerId === null) {
+      observedFloatingSessionLayerRef.current = activeLayerId;
+      return;
+    }
+    if (previousLayerId !== activeLayerId && hasFloatingSelectionSessionRef.current()) {
+      finalizeFloatingSelectionSessionRef.current('active-layer-changed');
+    }
+    observedFloatingSessionLayerRef.current = activeLayerId;
+  }, [activeLayerId]);
+
+  useEffect(() => {
+    const previousSize = observedFloatingSessionSizeRef.current;
+    if (!previousSize) {
+      observedFloatingSessionSizeRef.current = { width, height };
+      return;
+    }
+    const didSizeChange = previousSize.width !== width || previousSize.height !== height;
+    if (didSizeChange && hasFloatingSelectionSessionStore()) {
+      invalidateFloatingSelectionSession('canvas-size-changed');
+    }
+    observedFloatingSessionSizeRef.current = { width, height };
+  }, [height, width]);
 
   const handleSelectionCommitted = useCallback(
     async ({

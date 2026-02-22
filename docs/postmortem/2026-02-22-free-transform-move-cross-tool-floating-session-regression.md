@@ -1,7 +1,7 @@
 # FreeTransform -> Move 跨工具浮层回归复盘（2026-02-22）
 
 **日期**：2026-02-22  
-**状态**：阶段复盘（方案1失败，已转方案2重做）  
+**状态**：阶段复盘（方案1失败，方案2已修复并通过手测）  
 **关联文档**：`docs/plans/2026-02-22-free-transform-move-shared-floating-session-implementation-plan.md`
 
 ## 背景
@@ -92,3 +92,36 @@
 3. 历史系统负责可撤销性，不应承担实时会话真值来源。
 4. 若“测试全绿但用户稳定复现”，优先怀疑测试口径缺失，而非继续补丁。
 
+## 追加复盘（2026-02-22，方案2落地后）
+
+### 新发现的直接根因
+
+共享会话落地后仍有“二次挖空”，最终定位到 Move 渲染路径中的语义冲突：
+
+1. `sourceCanvas` 在会话里已经是“预挖空 base”（anchor base）。
+2. `renderSelectionPreview` 又执行了一次 `destination-out`（按 mask 再挖一次）。
+3. 结果是拖动预览/提交过程中发生二次挖空。
+
+这解释了两个现象同时出现：
+
+1. `FreeTransform -> Move` 首拖仍会挖空。
+2. 纯 Move 连续拖动也会挖空（不是只跨工具才触发）。
+
+### 最终修复
+
+1. 删除 `useMoveTool.renderSelectionPreview` 中对 mask 的二次 `destination-out`。
+2. 保留“直接绘制预挖空 base + 浮层偏移合成”的路径。
+3. 补充回归测试：连续两次 Move 拖动（共享 session 复用路径）期间，不允许出现 `destination-out`。
+
+### 为什么此前没拦住
+
+1. 之前用例重点在“是否命中共享 session”，缺少“连续拖动是否二次挖空”的行为断言。
+2. 没有对关键合成操作（`globalCompositeOperation`）做观测断言，只检查了分支命中。
+
+### 新的防回归约束
+
+1. Move 中 `sourceCanvas` 合同已冻结为“已挖空 base”；该合同下禁止再次 mask 挖空。
+2. 共享会话相关测试必须至少包含“二次拖动”链路，而非只测首拖。
+3. 跨工具问题验收必须同时覆盖：
+   1. `FreeTransform -> Move` 连拖。
+   2. 纯 Move 连拖。
