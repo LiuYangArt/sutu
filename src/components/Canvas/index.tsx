@@ -561,7 +561,7 @@ export function Canvas() {
   >(null);
   const [keepGpuCanvasVisible, setKeepGpuCanvasVisible] = useState(false);
   const [gpuSelectionPipelineV2Enabled, setGpuSelectionPipelineV2Enabled] = useState(true);
-  const [gpuTransformPipelineV1Enabled, setGpuTransformPipelineV1Enabled] = useState(false);
+  const [gpuTransformPipelineV1Enabled, setGpuTransformPipelineV1Enabled] = useState(true);
   const gpuTransformMetricsRef = useRef<{
     previewFrames: number;
     previewTotalMs: number;

@@ -14,8 +14,7 @@ struct TransformUniforms {
 @group(0) @binding(0) var<uniform> uniforms: TransformUniforms;
 @group(0) @binding(1) var base_tex: texture_2d<f32>;
 @group(0) @binding(2) var source_tex: texture_2d<f32>;
-@group(0) @binding(3) var source_sampler: sampler;
-@group(0) @binding(4) var selection_tex: texture_2d<f32>;
+@group(0) @binding(3) var selection_tex: texture_2d<f32>;
 
 struct VsOut {
   @builtin(position) position: vec4<f32>,
@@ -43,8 +42,8 @@ fn transform_to_source(canvas_xy: vec2<f32>) -> vec3<f32> {
   return projected;
 }
 
-fn source_over(base: vec4<f32>, src: vec4<f32>) -> vec4<f32> {
-  let src_alpha = clamp(src.a, 0.0, 1.0);
+fn source_over_premul(base: vec4<f32>, src_premul: vec4<f32>) -> vec4<f32> {
+  let src_alpha = clamp(src_premul.a, 0.0, 1.0);
   if (src_alpha <= 1e-6) {
     return base;
   }
@@ -53,8 +52,9 @@ fn source_over(base: vec4<f32>, src: vec4<f32>) -> vec4<f32> {
   if (out_alpha <= 1e-6) {
     return vec4<f32>(0.0);
   }
-  let out_rgb =
-    (src.rgb * src_alpha + base.rgb * dst_alpha * (1.0 - src_alpha)) / out_alpha;
+  let out_premul =
+    src_premul.rgb + (base.rgb * dst_alpha) * (1.0 - src_alpha);
+  let out_rgb = out_premul / out_alpha;
   return vec4<f32>(out_rgb, out_alpha);
 }
 
@@ -89,13 +89,52 @@ fn project_to_source(canvas_xy: vec2<f32>) -> vec2<f32> {
   return projected.xy * inv_w;
 }
 
-fn sample_preview(uv: vec2<f32>) -> vec4<f32> {
-  return textureSampleLevel(source_tex, source_sampler, uv, 0.0);
+fn sample_bilinear_premul(src_xy: vec2<f32>) -> vec4<f32> {
+  let dims = textureDimensions(source_tex);
+  if (dims.x == 0u || dims.y == 0u) {
+    return vec4<f32>(0.0);
+  }
+
+  let max_x = f32(max(i32(dims.x) - 1, 0));
+  let max_y = f32(max(i32(dims.y) - 1, 0));
+  let sample_x = clamp(src_xy.x, 0.0, max_x);
+  let sample_y = clamp(src_xy.y, 0.0, max_y);
+  let x0 = u32(floor(sample_x));
+  let y0 = u32(floor(sample_y));
+  let x1 = min(x0 + 1u, dims.x - 1u);
+  let y1 = min(y0 + 1u, dims.y - 1u);
+  let tx = sample_x - f32(x0);
+  let ty = sample_y - f32(y0);
+
+  let c00 = textureLoad(source_tex, vec2<i32>(i32(x0), i32(y0)), 0);
+  let c10 = textureLoad(source_tex, vec2<i32>(i32(x1), i32(y0)), 0);
+  let c01 = textureLoad(source_tex, vec2<i32>(i32(x0), i32(y1)), 0);
+  let c11 = textureLoad(source_tex, vec2<i32>(i32(x1), i32(y1)), 0);
+
+  let a0 = mix(c00.a, c10.a, tx);
+  let a1 = mix(c01.a, c11.a, tx);
+  let alpha = mix(a0, a1, ty);
+  if (alpha <= 1e-6) {
+    return vec4<f32>(0.0);
+  }
+
+  let p00 = c00.rgb * c00.a;
+  let p10 = c10.rgb * c10.a;
+  let p01 = c01.rgb * c01.a;
+  let p11 = c11.rgb * c11.a;
+  let p0 = mix(p00, p10, tx);
+  let p1 = mix(p01, p11, tx);
+  let premul = mix(p0, p1, ty);
+  return vec4<f32>(premul, alpha);
 }
 
-fn sample_commit(uv: vec2<f32>) -> vec4<f32> {
+fn sample_preview(src_xy: vec2<f32>) -> vec4<f32> {
+  return sample_bilinear_premul(src_xy);
+}
+
+fn sample_commit(src_xy: vec2<f32>) -> vec4<f32> {
   // Placeholder for high-quality branch (e.g. bicubic taps) during commit pass.
-  return textureSampleLevel(source_tex, source_sampler, uv, 0.0);
+  return sample_bilinear_premul(src_xy);
 }
 
 @fragment
@@ -113,7 +152,6 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
   }
 
   let src_xy = project_to_source(vec2<f32>(f32(global_xy.x), f32(global_xy.y)));
-  let src_dims = vec2<f32>(textureDimensions(source_tex));
   if (
     src_xy.x < uniforms.source_bounds.x ||
     src_xy.y < uniforms.source_bounds.y ||
@@ -123,8 +161,11 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     return base;
   }
 
-  let uv = (src_xy + vec2<f32>(0.5, 0.5)) / src_dims;
-  let sampled = select(sample_preview(uv), sample_commit(uv), uniforms.quality == 1u);
-  let src = vec4<f32>(sampled.rgb, sampled.a * selection_alpha);
-  return source_over(base, src);
+  let sampled = select(sample_preview(src_xy), sample_commit(src_xy), uniforms.quality == 1u);
+  let src_alpha = sampled.a * selection_alpha;
+  if (src_alpha <= 1e-6) {
+    return base;
+  }
+  let src_premul = vec4<f32>(sampled.rgb * selection_alpha, src_alpha);
+  return source_over_premul(base, src_premul);
 }

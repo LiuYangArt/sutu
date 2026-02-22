@@ -276,7 +276,6 @@ export class GpuCanvasRenderer {
   private transformUniformStride: number;
   private transformUniformSlots: number;
   private transformUniformWriteIndex = 0;
-  private transformSourceSampler: GPUSampler;
   private transformSourceTextures: Map<
     string,
     {
@@ -589,8 +588,7 @@ export class GpuCanvasRenderer {
         },
         { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
         { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
-        { binding: 3, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
-        { binding: 4, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+        { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
       ],
     });
     this.transformPipelineLayout = device.createPipelineLayout({
@@ -613,13 +611,6 @@ export class GpuCanvasRenderer {
     );
     this.transformUniformSlots = INITIAL_TRANSFORM_UNIFORM_SLOTS;
     this.transformUniformBuffer = this.createTransformUniformBuffer(this.transformUniformSlots);
-    this.transformSourceSampler = device.createSampler({
-      magFilter: 'linear',
-      minFilter: 'linear',
-      mipmapFilter: 'linear',
-      addressModeU: 'clamp-to-edge',
-      addressModeV: 'clamp-to-edge',
-    });
 
     this.whiteMaskTexture = createSolidMaskTexture1x1(device, 'Selection Mask Fallback', 255);
     this.whiteMaskView = this.whiteMaskTexture.createView();
@@ -2719,8 +2710,7 @@ export class GpuCanvasRenderer {
         },
         { binding: 1, resource: tileView },
         { binding: 2, resource: sourceView },
-        { binding: 3, resource: this.transformSourceSampler },
-        { binding: 4, resource: selectionView },
+        { binding: 3, resource: selectionView },
       ],
     });
 

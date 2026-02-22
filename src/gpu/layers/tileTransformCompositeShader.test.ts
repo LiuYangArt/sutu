@@ -25,4 +25,12 @@ describe('tileTransformComposite shader selection sampling', () => {
     expect(shaderSource).toContain('fn sample_commit');
     expect(shaderSource).toContain('uniforms.quality == 1u');
   });
+
+  it('uses premultiplied bilinear sampling to avoid dark fringe', () => {
+    expect(shaderSource).toContain('fn sample_bilinear_premul');
+    expect(shaderSource).toContain('let p00 = c00.rgb * c00.a;');
+    expect(shaderSource).toContain('return vec4<f32>(premul, alpha);');
+    expect(shaderSource).toContain('fn source_over_premul');
+    expect(shaderSource).toContain('let out_premul =');
+  });
 });
