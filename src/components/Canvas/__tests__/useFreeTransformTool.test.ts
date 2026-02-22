@@ -13,6 +13,7 @@ import {
 import type { LayerRenderer } from '@/utils/layerRenderer';
 
 type MockedCanvasContext = CanvasRenderingContext2D | GPUCanvasContext | null;
+type RectBounds = { x: number; y: number; width: number; height: number };
 
 function createImage(): ImageData {
   const image = new ImageData(8, 8);
@@ -58,11 +59,7 @@ function createPatternImage(width: number, height: number): ImageData {
   return image;
 }
 
-function createSoftRectSelectionMask(
-  width: number,
-  height: number,
-  bounds: { x: number; y: number; width: number; height: number }
-): ImageData {
+function createSoftRectSelectionMask(width: number, height: number, bounds: RectBounds): ImageData {
   const mask = new ImageData(width, height);
   const right = bounds.x + bounds.width - 1;
   const bottom = bounds.y + bounds.height - 1;
@@ -80,11 +77,7 @@ function createSoftRectSelectionMask(
   return mask;
 }
 
-function createHardRectSelectionMask(
-  width: number,
-  height: number,
-  bounds: { x: number; y: number; width: number; height: number }
-): ImageData {
+function createHardRectSelectionMask(width: number, height: number, bounds: RectBounds): ImageData {
   const mask = new ImageData(width, height);
   const right = bounds.x + bounds.width - 1;
   const bottom = bounds.y + bounds.height - 1;
@@ -98,6 +91,32 @@ function createHardRectSelectionMask(
     }
   }
   return mask;
+}
+
+function applyRectSelectionSnapshot(args: {
+  width: number;
+  height: number;
+  bounds: RectBounds;
+  softEdge: boolean;
+}): void {
+  const { width, height, bounds, softEdge } = args;
+  const selectionMask = softEdge
+    ? createSoftRectSelectionMask(width, height, bounds)
+    : createHardRectSelectionMask(width, height, bounds);
+  useSelectionStore.getState().applySnapshot({
+    hasSelection: true,
+    selectionMask,
+    selectionMaskPending: false,
+    selectionPath: [
+      [
+        { x: bounds.x, y: bounds.y },
+        { x: bounds.x + bounds.width, y: bounds.y },
+        { x: bounds.x + bounds.width, y: bounds.y + bounds.height },
+        { x: bounds.x, y: bounds.y + bounds.height },
+      ],
+    ],
+    bounds,
+  });
 }
 
 function createSolidImage(
@@ -693,6 +712,169 @@ describe('useFreeTransformTool', () => {
     expect(quad[0]?.y).toBeCloseTo(startQuad[0]?.y ?? 0, 4);
     expect(quad[1]?.x).toBeCloseTo((startQuad[1]?.x ?? 0) + 12, 4);
     expect(quad[1]?.y).toBeCloseTo(startQuad[1]?.y ?? 0, 4);
+  });
+
+  it('keeps selection preview at original path during drag, then updates on pointer up', () => {
+    const width = 120;
+    const height = 120;
+    const image = createOpaqueRectImage(width, height, { x: 20, y: 20, width: 80, height: 80 });
+    const selectionBounds = { x: 32, y: 34, width: 36, height: 30 };
+    applyRectSelectionSnapshot({
+      width,
+      height,
+      bounds: selectionBounds,
+      softEdge: false,
+    });
+
+    const { result } = setupToolHarness({ image, width, height });
+    act(() => {
+      expect(result.current.openSession()).toBe(true);
+    });
+
+    const beforeDragPaths = result.current.previewSelectionPaths;
+    const cornerBr = result.current.session?.quad[2];
+    expect(beforeDragPaths).toBeTruthy();
+    expect(cornerBr).toBeTruthy();
+    if (!beforeDragPaths || !cornerBr) return;
+
+    act(() => {
+      expect(
+        result.current.handlePointerDown(cornerBr, {
+          pointerId: 46,
+          ctrlKey: false,
+          metaKey: false,
+          altKey: false,
+          shiftKey: false,
+        })
+      ).toBe(true);
+      result.current.handlePointerMove({ x: cornerBr.x + 16, y: cornerBr.y + 10 });
+    });
+
+    expect(result.current.previewSelectionPaths).toEqual(beforeDragPaths);
+
+    act(() => {
+      result.current.handlePointerUp(46);
+    });
+
+    expect(result.current.previewSelectionPaths).not.toEqual(beforeDragPaths);
+  });
+
+  it('uses latest released selection preview as baseline for the next drag', () => {
+    const width = 120;
+    const height = 120;
+    const image = createOpaqueRectImage(width, height, { x: 20, y: 20, width: 80, height: 80 });
+    const selectionBounds = { x: 32, y: 34, width: 36, height: 30 };
+    applyRectSelectionSnapshot({
+      width,
+      height,
+      bounds: selectionBounds,
+      softEdge: false,
+    });
+
+    const { result } = setupToolHarness({ image, width, height });
+    act(() => {
+      expect(result.current.openSession()).toBe(true);
+    });
+
+    const initialPaths = result.current.previewSelectionPaths;
+    const firstCorner = result.current.session?.quad[2];
+    expect(initialPaths).toBeTruthy();
+    expect(firstCorner).toBeTruthy();
+    if (!initialPaths || !firstCorner) return;
+
+    act(() => {
+      expect(
+        result.current.handlePointerDown(firstCorner, {
+          pointerId: 47,
+          ctrlKey: false,
+          metaKey: false,
+          altKey: false,
+          shiftKey: false,
+        })
+      ).toBe(true);
+      result.current.handlePointerMove({ x: firstCorner.x + 16, y: firstCorner.y + 10 });
+      result.current.handlePointerUp(47);
+    });
+
+    const releasedPaths = result.current.previewSelectionPaths;
+    expect(releasedPaths).toBeTruthy();
+    expect(releasedPaths).not.toEqual(initialPaths);
+    const secondCorner = result.current.session?.quad[2];
+    expect(secondCorner).toBeTruthy();
+    if (!releasedPaths || !secondCorner) return;
+
+    act(() => {
+      expect(
+        result.current.handlePointerDown(secondCorner, {
+          pointerId: 48,
+          ctrlKey: false,
+          metaKey: false,
+          altKey: false,
+          shiftKey: false,
+        })
+      ).toBe(true);
+      result.current.handlePointerMove({ x: secondCorner.x + 8, y: secondCorner.y + 6 });
+    });
+
+    expect(result.current.previewSelectionPaths).toEqual(releasedPaths);
+    expect(result.current.previewSelectionPaths).not.toEqual(initialPaths);
+
+    act(() => {
+      result.current.handlePointerUp(48);
+    });
+  });
+
+  it('keeps pointer-up preview selection consistent with committed selection', async () => {
+    const width = 120;
+    const height = 120;
+    const image = createOpaqueRectImage(width, height, { x: 20, y: 20, width: 80, height: 80 });
+    const selectionBounds = { x: 32, y: 34, width: 36, height: 30 };
+    applyRectSelectionSnapshot({
+      width,
+      height,
+      bounds: selectionBounds,
+      softEdge: true,
+    });
+
+    const { result } = setupToolHarness({ image, width, height });
+    act(() => {
+      expect(result.current.openSession()).toBe(true);
+    });
+
+    const cornerBr = result.current.session?.quad[2];
+    expect(cornerBr).toBeTruthy();
+    if (!cornerBr) return;
+
+    act(() => {
+      expect(
+        result.current.handlePointerDown(cornerBr, {
+          pointerId: 49,
+          ctrlKey: false,
+          metaKey: false,
+          altKey: false,
+          shiftKey: false,
+        })
+      ).toBe(true);
+      result.current.handlePointerMove({ x: cornerBr.x + 14, y: cornerBr.y + 11 });
+      result.current.handlePointerUp(49);
+    });
+
+    const previewAfterPointerUp = result.current.previewSelectionPaths?.map((path) =>
+      path.map((point) => ({ x: point.x, y: point.y }))
+    );
+    expect(previewAfterPointerUp).toBeTruthy();
+    if (!previewAfterPointerUp) return;
+
+    let committed = false;
+    await act(async () => {
+      committed = await result.current.commitSession({ restorePreviousTool: false });
+    });
+    expect(committed).toBe(true);
+
+    const committedSelectionPath = useSelectionStore
+      .getState()
+      .selectionPath.map((path) => path.map((point) => ({ x: point.x, y: point.y })));
+    expect(previewAfterPointerUp).toEqual(committedSelectionPath);
   });
 
   it('adds anti-aliased alpha transition on transformed edges', () => {

@@ -78,6 +78,9 @@ interface UseFreeTransformToolParams {
   updateThumbnail: (layerId: string) => void;
 }
 
+type PreviewPathPoint = { x: number; y: number };
+type PreviewSelectionPaths = PreviewPathPoint[][];
+
 interface DragState {
   pointerId: number;
   handle: TransformHandleKind;
@@ -86,6 +89,7 @@ interface DragState {
   startQuad: TransformPoint[];
   startWarp: WarpState;
   startPivot: TransformPoint;
+  startSelectionPreviewPaths: PreviewSelectionPaths | null;
   shiftKey: boolean;
   altKey: boolean;
   constrainedSkew: boolean;
@@ -819,6 +823,69 @@ function shouldUseWarpRender(session: TransformSessionState): boolean {
   return session.modeLock === 'warp' || !isWarpDefaultForQuad(session.warp, session.quad);
 }
 
+function cloneSelectionPreviewPaths(
+  paths: readonly (readonly PreviewPathPoint[])[]
+): PreviewSelectionPaths {
+  return paths.map((path) => path.map((point) => ({ x: point.x, y: point.y })));
+}
+
+function projectSelectionPreviewPaths(
+  session: TransformSessionState
+): PreviewSelectionPaths | null {
+  if (!session.selectionBefore?.hasSelection || session.selectionBefore.selectionPath.length <= 0) {
+    return null;
+  }
+  const sourcePaths = session.selectionBefore.selectionPath;
+  const sourceQuad = createQuadFromBounds(session.sourceBounds);
+  const homography = solveHomography(sourceQuad, session.quad);
+  if (!homography) {
+    return cloneSelectionPreviewPaths(sourcePaths);
+  }
+  return sourcePaths.map((path) =>
+    path
+      .map(
+        (point) =>
+          projectPointByHomography(homography, { x: point.x, y: point.y }) ?? {
+            x: point.x,
+            y: point.y,
+          }
+      )
+      .map((point) => ({ x: point.x, y: point.y }))
+  );
+}
+
+function resolveSelectionPreviewPaths(
+  session: TransformSessionState
+): PreviewSelectionPaths | null {
+  if (!session.selectionBefore?.hasSelection || session.selectionBefore.selectionPath.length <= 0) {
+    return null;
+  }
+  const selectionMask = session.selectionBefore.selectionMask;
+  if (!selectionMask) {
+    return projectSelectionPreviewPaths(session);
+  }
+
+  const useWarp = shouldUseWarpRender(session);
+  const transformedMask = useWarp
+    ? transformSelectionMaskWarp({
+        selectionMask,
+        sourceBounds: session.sourceBounds,
+        warp: session.warp,
+        subdivisionsX: 48,
+        subdivisionsY: 48,
+      })
+    : transformSelectionMaskProjective({
+        selectionMask,
+        sourceBounds: session.sourceBounds,
+        quad: session.quad,
+      });
+  const tracedPaths = traceMaskToPaths(transformedMask);
+  if (tracedPaths.length > 0) {
+    return cloneSelectionPreviewPaths(tracedPaths);
+  }
+  return projectSelectionPreviewPaths(session);
+}
+
 function resolveCornerIndex(handle: TransformHandleKind): number | null {
   switch (handle) {
     case 'corner-tl':
@@ -1514,6 +1581,7 @@ export function useFreeTransformTool({
         startQuad: clonePoints(current.quad),
         startWarp: startWarpForDrag,
         startPivot: clonePoint(current.pivot),
+        startSelectionPreviewPaths: resolveSelectionPreviewPaths(current),
         shiftKey: event.shiftKey,
         altKey: event.altKey,
         constrainedSkew:
@@ -1884,31 +1952,16 @@ export function useFreeTransformTool({
     [session]
   );
   const previewSelectionPaths = useMemo(() => {
-    if (
-      !session?.selectionBefore?.hasSelection ||
-      session.selectionBefore.selectionPath.length <= 0
-    ) {
+    if (!session) {
       return null;
     }
-    const sourceQuad = createQuadFromBounds(session.sourceBounds);
-    const homography = solveHomography(sourceQuad, session.quad);
-    if (!homography) {
-      return session.selectionBefore.selectionPath.map((path) =>
+    if (dragState?.startSelectionPreviewPaths) {
+      return dragState.startSelectionPreviewPaths.map((path) =>
         path.map((point) => ({ x: point.x, y: point.y }))
       );
     }
-    return session.selectionBefore.selectionPath.map((path) =>
-      path
-        .map(
-          (point) =>
-            projectPointByHomography(homography, { x: point.x, y: point.y }) ?? {
-              x: point.x,
-              y: point.y,
-            }
-        )
-        .map((point) => ({ x: point.x, y: point.y }))
-    );
-  }, [session]);
+    return resolveSelectionPreviewPaths(session);
+  }, [dragState, session]);
 
   return {
     isActive: !!session,
