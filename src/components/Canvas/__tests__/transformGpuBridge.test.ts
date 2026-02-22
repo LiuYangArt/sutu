@@ -1,39 +1,99 @@
 import { describe, expect, it } from 'vitest';
-import { buildProjectiveGpuTransformParams } from '../transformGpuBridge';
-
-function createCanvas(width: number, height: number): HTMLCanvasElement {
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  return canvas;
-}
+import { createDefaultWarpStateFromQuad, createQuadFromBounds } from '../transformMath';
+import {
+  buildProjectiveGpuTransformParams,
+  buildWarpGpuTransformParams,
+} from '../transformGpuBridge';
 
 describe('transformGpuBridge', () => {
-  it('expands dirtyRect to cover source and destination bounds', () => {
-    const canvas = createCanvas(128, 128);
-    const transform = buildProjectiveGpuTransformParams({
+  it('expands projective dirtyRect to cover source and destination bounds', () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 128;
+    const sourceBounds = { x: 16, y: 24, width: 32, height: 28 };
+    const quad = [
+      { x: 56, y: 24 },
+      { x: 88, y: 24 },
+      { x: 88, y: 52 },
+      { x: 56, y: 52 },
+    ] as const;
+
+    const params = buildProjectiveGpuTransformParams({
       layerId: 'layer-1',
-      sourceId: 'session:layer-1',
+      sourceId: 'session-0:layer-1',
       sourceCanvas: canvas,
-      sourceBounds: { x: 16, y: 24, width: 32, height: 28 },
-      quad: [
-        { x: 56, y: 24 },
-        { x: 88, y: 24 },
-        { x: 88, y: 52 },
-        { x: 56, y: 52 },
-      ],
+      sourceBounds,
+      quad,
       useSelectionMask: false,
       quality: 'preview',
-      canvasWidth: 128,
-      canvasHeight: 128,
+      canvasWidth: canvas.width,
+      canvasHeight: canvas.height,
     });
 
-    expect(transform).toBeTruthy();
-    expect(transform?.dirtyRect).toEqual({
+    expect(params?.dirtyRect).toEqual({
       left: 16,
       top: 24,
       right: 88,
       bottom: 52,
     });
+  });
+
+  it('builds projective transform params as a single GPU cell', () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 96;
+    canvas.height = 72;
+    const sourceBounds = { x: 12, y: 10, width: 28, height: 24 };
+    const quad = createQuadFromBounds(sourceBounds);
+
+    const params = buildProjectiveGpuTransformParams({
+      layerId: 'layer-1',
+      sourceId: 'session-1:layer-1',
+      sourceCanvas: canvas,
+      sourceBounds,
+      quad,
+      useSelectionMask: false,
+      quality: 'preview',
+      canvasWidth: canvas.width,
+      canvasHeight: canvas.height,
+    });
+
+    expect(params).toBeTruthy();
+    expect(params?.cells).toHaveLength(1);
+  });
+
+  it('builds warp transform params as multi-cell GPU payload', () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 96;
+    const sourceBounds = { x: 16, y: 14, width: 48, height: 36 };
+    const quad = createQuadFromBounds(sourceBounds);
+    const warp = createDefaultWarpStateFromQuad(quad);
+    warp.corners.tl.handleOut = {
+      x: warp.corners.tl.handleOut.x + 18,
+      y: warp.corners.tl.handleOut.y - 12,
+    };
+    warp.corners.tr.handleIn = {
+      x: warp.corners.tr.handleIn.x - 16,
+      y: warp.corners.tr.handleIn.y - 10,
+    };
+
+    const params = buildWarpGpuTransformParams({
+      layerId: 'layer-1',
+      sourceId: 'session-2:layer-1',
+      sourceCanvas: canvas,
+      sourceBounds,
+      warp,
+      useSelectionMask: false,
+      quality: 'preview',
+      canvasWidth: canvas.width,
+      canvasHeight: canvas.height,
+      subdivisionsX: 6,
+      subdivisionsY: 5,
+    });
+
+    expect(params).toBeTruthy();
+    expect((params?.cells.length ?? 0) > 1).toBe(true);
+    expect((params?.dirtyRect?.left ?? 0) <= sourceBounds.x).toBe(true);
+    expect((params?.dirtyRect?.top ?? 0) <= sourceBounds.y).toBe(true);
   });
 });

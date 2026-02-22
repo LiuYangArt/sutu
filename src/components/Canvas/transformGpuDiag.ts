@@ -12,6 +12,10 @@ export interface GpuTransformDiagSnapshot {
   enabled: boolean;
   count: number;
   nextSeq: number;
+  previewActive: boolean;
+  lastClearReason: string | null;
+  lastFallbackReason: string | null;
+  sessionOwner: string | null;
   events: GpuTransformDiagEvent[];
 }
 
@@ -34,6 +38,12 @@ function syncEnabledFromWindow(): boolean {
     enabled = win.__gpuTransformDiagEnabled;
   }
   return enabled;
+}
+
+function getStringPayloadField(payload: unknown, key: string): string | null {
+  if (!payload || typeof payload !== 'object') return null;
+  const value = (payload as Record<string, unknown>)[key];
+  return typeof value === 'string' ? value : null;
 }
 
 export function isGpuTransformDiagEnabled(): boolean {
@@ -81,10 +91,47 @@ export function resetGpuTransformDiagEvents(): boolean {
 }
 
 export function getGpuTransformDiagSnapshot(): GpuTransformDiagSnapshot {
+  let previewActive = false;
+  let sessionOwner: string | null = null;
+  for (const event of history) {
+    if (event.event === 'renderGpuTransformPreview:success') {
+      previewActive = true;
+    } else if (event.event === 'clearGpuTransformPreview') {
+      previewActive = false;
+    }
+
+    if (event.scope === 'FreeTransform' && event.event === 'openSession:created') {
+      sessionOwner = 'transform';
+    } else if (event.scope === 'FreeTransform' && event.event === 'clearSession:start') {
+      sessionOwner = null;
+    }
+  }
+
+  let lastClearReason: string | null = null;
+  let lastFallbackReason: string | null = null;
+  for (let i = history.length - 1; i >= 0; i -= 1) {
+    const entry = history[i];
+    if (!entry) continue;
+    if (lastClearReason === null && entry.event === 'clearGpuTransformPreview') {
+      lastClearReason = getStringPayloadField(entry.payload, 'reason');
+    }
+    if (
+      lastFallbackReason === null &&
+      (entry.event === 'handleGpuTransformFallback' || entry.event === 'notifyGpuFallback')
+    ) {
+      lastFallbackReason = getStringPayloadField(entry.payload, 'reason');
+    }
+    if (lastClearReason !== null && lastFallbackReason !== null) break;
+  }
+
   return {
     enabled: syncEnabledFromWindow(),
     count: history.length,
     nextSeq: seq,
+    previewActive,
+    lastClearReason,
+    lastFallbackReason,
+    sessionOwner,
     events: history.slice(),
   };
 }

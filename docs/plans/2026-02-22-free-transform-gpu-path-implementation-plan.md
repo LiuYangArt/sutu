@@ -5,6 +5,7 @@
 **关联文档**:
 - `docs/plans/2026-02-21-free-transform-photoshop-alignment-design.md`
 - `docs/plans/2026-02-22-free-transform-move-shared-floating-session-implementation-plan.md`
+- `docs/postmortem/2026-02-22-free-transform-gpu-b1-rollout-regression-chain.md`
 - `docs/postmortem/2026-02-21-free-transform-selection-seam-and-fringe.md`
 - `docs/postmortem/2026-02-22-free-transform-move-cross-tool-floating-session-regression.md`
 - `docs/postmortem/2026-02-11-gpu-gradient-fullchain-rollout-bugs.md`

@@ -33,4 +33,13 @@ describe('tileTransformComposite shader selection sampling', () => {
     expect(shaderSource).toContain('fn source_over_premul');
     expect(shaderSource).toContain('let out_premul =');
   });
+
+  it('clips sampling to the active transform cell quad', () => {
+    expect(shaderSource).toContain('cell_quad_row0: vec4<f32>,');
+    expect(shaderSource).toContain('cell_quad_row1: vec4<f32>,');
+    expect(shaderSource).toContain('cell_clip: u32,');
+    expect(shaderSource).toContain('fn within_cell_quad');
+    expect(shaderSource).toContain('if (!within_cell_quad(canvas_xy)) {');
+    expect(shaderSource).toContain('return base;');
+  });
 });

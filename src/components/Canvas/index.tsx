@@ -272,6 +272,8 @@ declare global {
     __gpuSelectionPipelineV2Set?: (enabled: boolean) => boolean;
     __gpuTransformPipelineV1?: () => boolean;
     __gpuTransformPipelineV1Set?: (enabled: boolean) => boolean;
+    __gpuTransformWarpV1?: () => boolean;
+    __gpuTransformWarpV1Set?: (enabled: boolean) => boolean;
     __gpuTransformPipelineV1Metrics?: () => {
       previewFrames: number;
       avgPreviewMs: number;
@@ -562,6 +564,7 @@ export function Canvas() {
   const [keepGpuCanvasVisible, setKeepGpuCanvasVisible] = useState(false);
   const [gpuSelectionPipelineV2Enabled, setGpuSelectionPipelineV2Enabled] = useState(true);
   const [gpuTransformPipelineV1Enabled, setGpuTransformPipelineV1Enabled] = useState(true);
+  const [gpuTransformWarpV1Enabled, setGpuTransformWarpV1Enabled] = useState(true);
   const gpuTransformMetricsRef = useRef<{
     previewFrames: number;
     previewTotalMs: number;
@@ -1067,6 +1070,12 @@ export function Canvas() {
       setGpuTransformPipelineV1Enabled(enabled);
       return true;
     };
+    window.__gpuTransformWarpV1 = () => gpuTransformWarpV1Enabled;
+    window.__gpuTransformWarpV1Set = (enabled: boolean) => {
+      if (typeof enabled !== 'boolean') return false;
+      setGpuTransformWarpV1Enabled(enabled);
+      return true;
+    };
     window.__gpuTransformPipelineV1Metrics = () => {
       const metrics = gpuTransformMetricsRef.current;
       return {
@@ -1082,9 +1091,11 @@ export function Canvas() {
     return () => {
       delete window.__gpuTransformPipelineV1;
       delete window.__gpuTransformPipelineV1Set;
+      delete window.__gpuTransformWarpV1;
+      delete window.__gpuTransformWarpV1Set;
       delete window.__gpuTransformPipelineV1Metrics;
     };
-  }, [gpuTransformPipelineV1Enabled]);
+  }, [gpuTransformPipelineV1Enabled, gpuTransformWarpV1Enabled]);
 
   useEffect(() => {
     window.__gpuTransformDiag = () => isGpuTransformDiagEnabled();
@@ -1827,17 +1838,21 @@ export function Canvas() {
     ]
   );
 
-  const clearGpuTransformPreview = useCallback((sourceIds?: readonly string[]) => {
-    logGpuTransformDiag('Canvas', 'clearGpuTransformPreview', {
-      sourceIdCount: sourceIds?.length ?? 0,
-      hadActivePreview: !!activeGpuTransformPreviewRef.current,
-    });
-    const gpuRenderer = gpuRendererRef.current;
-    if (gpuRenderer) {
-      gpuRenderer.releaseTransformSources(sourceIds);
-    }
-    activeGpuTransformPreviewRef.current = null;
-  }, []);
+  const clearGpuTransformPreview = useCallback(
+    (sourceIds?: readonly string[], reason: string = 'unspecified') => {
+      logGpuTransformDiag('Canvas', 'clearGpuTransformPreview', {
+        reason,
+        sourceIdCount: sourceIds?.length ?? 0,
+        hadActivePreview: !!activeGpuTransformPreviewRef.current,
+      });
+      const gpuRenderer = gpuRendererRef.current;
+      if (gpuRenderer) {
+        gpuRenderer.releaseTransformSources(sourceIds);
+      }
+      activeGpuTransformPreviewRef.current = null;
+    },
+    []
+  );
 
   const commitGpuTransformWithReadback = useCallback(
     async (params: FreeTransformGpuCommitPayload): Promise<boolean> => {
@@ -1935,6 +1950,27 @@ export function Canvas() {
     ]
   );
 
+  const transformGpuSelectionMask = useCallback(
+    (params: {
+      selectionMask: ImageData;
+      transform: FreeTransformGpuCommitPayload['transform'];
+    }): ImageData | null => {
+      if (!gpuDisplayActive || !gpuTransformPipelineV1Enabled) return null;
+      const gpuRenderer = gpuRendererRef.current;
+      if (!gpuRenderer) return null;
+      try {
+        return gpuRenderer.transformSelectionMask(params);
+      } catch (error) {
+        logGpuTransformDiag('Canvas', 'transformGpuSelectionMask:exception', {
+          errorName: error instanceof Error ? error.name : undefined,
+          errorMessage: error instanceof Error ? error.message : String(error),
+        });
+        return null;
+      }
+    },
+    [gpuDisplayActive, gpuTransformPipelineV1Enabled]
+  );
+
   const setTransformToolbarSnapshot = useTransformToolbarStore((s) => s.setSnapshot);
   const setTransformToolbarHandlers = useTransformToolbarStore((s) => s.setHandlers);
   const resetTransformToolbar = useTransformToolbarStore((s) => s.reset);
@@ -1955,9 +1991,11 @@ export function Canvas() {
     markLayerDirty,
     updateThumbnail,
     gpuTransformPipelineV1Enabled,
+    gpuTransformWarpV1Enabled,
     renderGpuTransformPreview,
     commitGpuTransform: commitGpuTransformWithReadback,
     clearGpuTransformPreview,
+    transformGpuSelectionMask,
     onGpuTransformFallback: handleGpuTransformFallback,
   });
 

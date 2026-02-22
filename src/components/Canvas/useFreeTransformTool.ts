@@ -59,6 +59,7 @@ import { renderWarpTransformedImage, transformSelectionMaskWarp } from './warpRa
 import { hitTestTransformOverlay } from './transformHitTest';
 import {
   buildProjectiveGpuTransformParams,
+  buildWarpGpuTransformParams,
   createCanvasFromImageData as createGpuCanvasFromImageData,
 } from './transformGpuBridge';
 import { logGpuTransformDiag } from './transformGpuDiag';
@@ -83,9 +84,14 @@ interface UseFreeTransformToolParams {
   markLayerDirty: (layerIds?: string | string[]) => void;
   updateThumbnail: (layerId: string) => void;
   gpuTransformPipelineV1Enabled?: boolean;
+  gpuTransformWarpV1Enabled?: boolean;
   renderGpuTransformPreview?: (params: FreeTransformGpuPreviewPayload) => boolean;
   commitGpuTransform?: (params: FreeTransformGpuCommitPayload) => Promise<boolean>;
-  clearGpuTransformPreview?: (sourceIds?: readonly string[]) => void;
+  clearGpuTransformPreview?: (sourceIds?: readonly string[], reason?: string) => void;
+  transformGpuSelectionMask?: (params: {
+    selectionMask: ImageData;
+    transform: GpuTransformRenderParams;
+  }) => ImageData | null;
   onGpuTransformFallback?: (reason: string, error?: unknown) => void;
 }
 
@@ -964,9 +970,11 @@ export function useFreeTransformTool({
   markLayerDirty,
   updateThumbnail,
   gpuTransformPipelineV1Enabled = false,
+  gpuTransformWarpV1Enabled = false,
   renderGpuTransformPreview,
   commitGpuTransform,
   clearGpuTransformPreview,
+  transformGpuSelectionMask,
   onGpuTransformFallback,
 }: UseFreeTransformToolParams) {
   const { t } = useI18n();
@@ -1017,7 +1025,7 @@ export function useFreeTransformTool({
           sourceIdCount: sourceIds.length,
         });
       }
-      clearGpuTransformPreview?.(Array.from(gpuTransformSourceIdsRef.current));
+      clearGpuTransformPreview?.(Array.from(gpuTransformSourceIdsRef.current), reason);
       gpuTransformSourceIdsRef.current.clear();
     },
     [clearGpuTransformPreview]
@@ -1048,12 +1056,14 @@ export function useFreeTransformTool({
           hasCommitGpuTransform: !!commitGpuTransform,
           gpuDisplayActive,
           gpuTransformPipelineV1Enabled,
+          gpuTransformWarpV1Enabled,
         });
         return false;
       };
       if (!gpuTransformPipelineV1Enabled) return fail('pipeline-disabled');
       if (!gpuDisplayActive) return fail('gpu-display-inactive');
-      if (shouldUseWarpRender(target)) return fail('warp-required');
+      const useWarp = shouldUseWarpRender(target);
+      if (useWarp && !gpuTransformWarpV1Enabled) return fail('warp-gpu-disabled');
       if (target.targetLayerIds.length !== 1) return fail('layer-count-not-supported');
       if (!renderGpuTransformPreview || !clearGpuTransformPreview) {
         return fail('preview-api-missing');
@@ -1070,6 +1080,7 @@ export function useFreeTransformTool({
       commitGpuTransform,
       gpuDisplayActive,
       gpuTransformPipelineV1Enabled,
+      gpuTransformWarpV1Enabled,
       renderGpuTransformPreview,
     ]
   );
@@ -1095,6 +1106,7 @@ export function useFreeTransformTool({
         !!target.selectionBefore?.hasSelection &&
         !!sourceEntry.baseImage &&
         !!sourceEntry.floatingImage;
+      const useWarp = shouldUseWarpRender(target);
       const useSelectionMask = !!target.selectionBefore?.hasSelection && !hasSplitSelectionSource;
 
       const sourceImage = hasSplitSelectionSource
@@ -1136,22 +1148,35 @@ export function useFreeTransformTool({
 
       const sourceId = `${target.sessionId}:${layerId}`;
       gpuTransformSourceIdsRef.current.add(sourceId);
-      const transform = buildProjectiveGpuTransformParams({
-        layerId,
-        sourceId,
-        sourceCanvas: sourceEntry.gpuSourceCanvas,
-        sourceBounds: target.sourceBounds,
-        quad: target.quad,
-        useSelectionMask,
-        quality,
-        canvasWidth: width,
-        canvasHeight: height,
-      });
+      const transform = useWarp
+        ? buildWarpGpuTransformParams({
+            layerId,
+            sourceId,
+            sourceCanvas: sourceEntry.gpuSourceCanvas,
+            sourceBounds: target.sourceBounds,
+            warp: target.warp,
+            useSelectionMask,
+            quality,
+            canvasWidth: width,
+            canvasHeight: height,
+          })
+        : buildProjectiveGpuTransformParams({
+            layerId,
+            sourceId,
+            sourceCanvas: sourceEntry.gpuSourceCanvas,
+            sourceBounds: target.sourceBounds,
+            quad: target.quad,
+            useSelectionMask,
+            quality,
+            canvasWidth: width,
+            canvasHeight: height,
+          });
       if (!transform) {
         logGpuTransformDiag('FreeTransform', 'resolveGpuTransformLayerPayload:fail', {
-          reason: 'build-projective-transform-failed',
+          reason: useWarp ? 'build-warp-transform-failed' : 'build-projective-transform-failed',
           layerId,
           quality,
+          useWarp,
           ...buildGpuTransformSessionDiagPayload(target),
         });
         return null;
@@ -1161,6 +1186,7 @@ export function useFreeTransformTool({
         layerId,
         quality,
         sourceId,
+        useWarp,
         dirtyRect: transform.dirtyRect,
       });
       return {
@@ -1677,7 +1703,8 @@ export function useFreeTransformTool({
       }
       cancelScheduledGpuPreview();
       const useWarp = shouldUseWarpRender(current);
-      const canUseGpuCommit = !useWarp && canUseGpuProjectivePath(current, true);
+      const canUseGpuCommit = canUseGpuProjectivePath(current, true);
+      let committedGpuTransform: GpuTransformRenderParams | null = null;
       logGpuTransformDiag('FreeTransform', 'commitSession:start', {
         useWarp,
         canUseGpuCommit,
@@ -1695,6 +1722,9 @@ export function useFreeTransformTool({
               transform: payload.transform,
               baseLayerCanvas: payload.baseLayerCanvas,
             }));
+          if (committed && payload) {
+            committedGpuTransform = payload.transform;
+          }
           if (!committed) {
             notifyGpuFallback('gpu-transform-commit-fallback');
             logGpuTransformDiag('FreeTransform', 'commitSession:gpu-fallback-to-cpu', {
@@ -1740,19 +1770,32 @@ export function useFreeTransformTool({
 
       let selectionAfter: SelectionSnapshot | undefined;
       if (current.selectionBefore?.hasSelection && current.selectionBefore.selectionMask) {
-        const transformedMask = useWarp
-          ? transformSelectionMaskWarp({
+        let transformedMask: ImageData | null = null;
+        if (committedGpuTransform && transformGpuSelectionMask) {
+          try {
+            transformedMask = transformGpuSelectionMask({
               selectionMask: current.selectionBefore.selectionMask,
-              sourceBounds: current.sourceBounds,
-              warp: current.warp,
-              subdivisionsX: 48,
-              subdivisionsY: 48,
-            })
-          : transformSelectionMaskProjective({
-              selectionMask: current.selectionBefore.selectionMask,
-              sourceBounds: current.sourceBounds,
-              quad: current.quad,
+              transform: committedGpuTransform,
             });
+          } catch (error) {
+            notifyGpuFallback('gpu-transform-selection-mask', error);
+          }
+        }
+        if (!transformedMask) {
+          transformedMask = useWarp
+            ? transformSelectionMaskWarp({
+                selectionMask: current.selectionBefore.selectionMask,
+                sourceBounds: current.sourceBounds,
+                warp: current.warp,
+                subdivisionsX: 48,
+                subdivisionsY: 48,
+              })
+            : transformSelectionMaskProjective({
+                selectionMask: current.selectionBefore.selectionMask,
+                sourceBounds: current.sourceBounds,
+                quad: current.quad,
+              });
+        }
         const nextPath = traceMaskToPaths(transformedMask);
         const nextBounds = maskBounds(transformedMask);
         const hasSelection = nextPath.length > 0 && !!nextBounds;
@@ -1833,6 +1876,7 @@ export function useFreeTransformTool({
       pushTransform,
       resolveGpuTransformLayerPayload,
       setTool,
+      transformGpuSelectionMask,
       updateThumbnail,
     ]
   );

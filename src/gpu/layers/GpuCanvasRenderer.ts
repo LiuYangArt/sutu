@@ -158,8 +158,88 @@ const CURVES_UNIFORM_BYTES = 32;
 const INITIAL_CURVES_UNIFORM_SLOTS = 1024;
 const SELECTION_FILL_UNIFORM_BYTES = 32;
 const INITIAL_SELECTION_FILL_UNIFORM_SLOTS = 1024;
-const TRANSFORM_UNIFORM_BYTES = 96;
+const TRANSFORM_UNIFORM_BYTES = 128;
 const INITIAL_TRANSFORM_UNIFORM_SLOTS = 1024;
+const TRANSFORM_CELL_EPSILON = 1e-3;
+
+type TransformQuadTuple = readonly [number, number, number, number, number, number, number, number];
+
+function orient2d(ax: number, ay: number, bx: number, by: number, px: number, py: number): number {
+  return (px - ax) * (by - ay) - (py - ay) * (bx - ax);
+}
+
+function pointInTriangle(
+  px: number,
+  py: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  cx: number,
+  cy: number
+): boolean {
+  const e0 = orient2d(ax, ay, bx, by, px, py);
+  const e1 = orient2d(bx, by, cx, cy, px, py);
+  const e2 = orient2d(cx, cy, ax, ay, px, py);
+  const hasNeg =
+    e0 < -TRANSFORM_CELL_EPSILON || e1 < -TRANSFORM_CELL_EPSILON || e2 < -TRANSFORM_CELL_EPSILON;
+  const hasPos =
+    e0 > TRANSFORM_CELL_EPSILON || e1 > TRANSFORM_CELL_EPSILON || e2 > TRANSFORM_CELL_EPSILON;
+  return !(hasNeg && hasPos);
+}
+
+function pointInQuad(px: number, py: number, quad: TransformQuadTuple): boolean {
+  const x0 = quad[0] ?? 0;
+  const y0 = quad[1] ?? 0;
+  const x1 = quad[2] ?? 0;
+  const y1 = quad[3] ?? 0;
+  const x2 = quad[4] ?? 0;
+  const y2 = quad[5] ?? 0;
+  const x3 = quad[6] ?? 0;
+  const y3 = quad[7] ?? 0;
+  return (
+    pointInTriangle(px, py, x0, y0, x1, y1, x2, y2) ||
+    pointInTriangle(px, py, x0, y0, x2, y2, x3, y3)
+  );
+}
+
+function projectPointByHomography(
+  matrix: readonly [number, number, number, number, number, number, number, number, number],
+  x: number,
+  y: number
+): { x: number; y: number } | null {
+  const wx = (matrix[0] ?? 1) * x + (matrix[1] ?? 0) * y + (matrix[2] ?? 0);
+  const wy = (matrix[3] ?? 0) * x + (matrix[4] ?? 1) * y + (matrix[5] ?? 0);
+  const wz = (matrix[6] ?? 0) * x + (matrix[7] ?? 0) * y + (matrix[8] ?? 1);
+  if (Math.abs(wz) <= 1e-6) return null;
+  return { x: wx / wz, y: wy / wz };
+}
+
+function sampleBilinearMaskAlpha(mask: ImageData, x: number, y: number): number {
+  const width = mask.width;
+  const height = mask.height;
+  if (width <= 0 || height <= 0) return 0;
+
+  const maxX = Math.max(0, width - 1);
+  const maxY = Math.max(0, height - 1);
+  const sampleX = Math.max(0, Math.min(maxX, x));
+  const sampleY = Math.max(0, Math.min(maxY, y));
+  const x0 = Math.floor(sampleX);
+  const y0 = Math.floor(sampleY);
+  const x1 = Math.min(maxX, x0 + 1);
+  const y1 = Math.min(maxY, y0 + 1);
+  const tx = sampleX - x0;
+  const ty = sampleY - y0;
+  const idx = (xx: number, yy: number) => (yy * width + xx) * 4 + 3;
+
+  const a00 = mask.data[idx(x0, y0)] ?? 0;
+  const a10 = mask.data[idx(x1, y0)] ?? 0;
+  const a01 = mask.data[idx(x0, y1)] ?? 0;
+  const a11 = mask.data[idx(x1, y1)] ?? 0;
+  const a0 = a00 + (a10 - a00) * tx;
+  const a1 = a01 + (a11 - a01) * tx;
+  return a0 + (a1 - a0) * ty;
+}
 
 function createSolidMaskTexture1x1(device: GPUDevice, label: string, value: number): GPUTexture {
   const texture = device.createTexture({
@@ -929,7 +1009,7 @@ export class GpuCanvasRenderer {
                   [this.tileSize, this.tileSize, 1]
                 );
               }
-              this.renderTransformCompositePass({
+              const didRenderTransformPreview = this.renderTransformCompositePass({
                 encoder,
                 targetView: this.activePreviewView,
                 tileView: activeSource.view,
@@ -942,11 +1022,13 @@ export class GpuCanvasRenderer {
                 transform: transformPreview,
                 loadExistingTarget: preserveOutsideDirtyRegion,
               });
-              activeSource = {
-                texture: this.activePreviewTexture,
-                view: this.activePreviewView,
-                source: 'active-preview',
-              };
+              if (didRenderTransformPreview) {
+                activeSource = {
+                  texture: this.activePreviewTexture,
+                  view: this.activePreviewView,
+                  source: 'active-preview',
+                };
+              }
             }
           }
         } else if (scratchView) {
@@ -1148,7 +1230,7 @@ export class GpuCanvasRenderer {
           );
         }
 
-        this.renderTransformCompositePass({
+        const didRenderTransform = this.renderTransformCompositePass({
           encoder,
           targetView: activeLayerTmpView,
           tileView: existingTile.view,
@@ -1159,12 +1241,13 @@ export class GpuCanvasRenderer {
           transform,
           loadExistingTarget: preserveOutsideDirtyRegion,
         });
-
-        encoder.copyTextureToTexture(
-          { texture: activeLayerTmpTexture },
-          { texture: existingTile.texture },
-          [this.tileSize, this.tileSize, 1]
-        );
+        if (didRenderTransform) {
+          encoder.copyTextureToTexture(
+            { texture: activeLayerTmpTexture },
+            { texture: existingTile.texture },
+            [this.tileSize, this.tileSize, 1]
+          );
+        }
         historyCapture?.store.captureAfterTile(
           historyCapture.entryId,
           encoder,
@@ -1210,12 +1293,62 @@ export class GpuCanvasRenderer {
     selectionMask: ImageData;
     transform: GpuTransformRenderParams;
   }): ImageData {
-    void params.transform;
-    return new ImageData(
-      new Uint8ClampedArray(params.selectionMask.data),
-      params.selectionMask.width,
-      params.selectionMask.height
-    );
+    const { selectionMask, transform } = params;
+    const output = new ImageData(selectionMask.width, selectionMask.height);
+    const sourceBounds = transform.sourceBounds;
+    if (!sourceBounds || transform.cells.length <= 0) {
+      return output;
+    }
+
+    const dirtyRect = transform.dirtyRect ?? {
+      left: 0,
+      top: 0,
+      right: output.width,
+      bottom: output.height,
+    };
+    const left = Math.max(0, Math.floor(dirtyRect.left));
+    const top = Math.max(0, Math.floor(dirtyRect.top));
+    const right = Math.min(output.width, Math.ceil(dirtyRect.right));
+    const bottom = Math.min(output.height, Math.ceil(dirtyRect.bottom));
+
+    for (const cell of transform.cells) {
+      const quad = cell.destinationQuad;
+      const minX = Math.min(quad[0] ?? 0, quad[2] ?? 0, quad[4] ?? 0, quad[6] ?? 0);
+      const maxX = Math.max(quad[0] ?? 0, quad[2] ?? 0, quad[4] ?? 0, quad[6] ?? 0);
+      const minY = Math.min(quad[1] ?? 0, quad[3] ?? 0, quad[5] ?? 0, quad[7] ?? 0);
+      const maxY = Math.max(quad[1] ?? 0, quad[3] ?? 0, quad[5] ?? 0, quad[7] ?? 0);
+      const cellLeft = Math.max(left, Math.floor(minX));
+      const cellTop = Math.max(top, Math.floor(minY));
+      const cellRight = Math.min(right - 1, Math.ceil(maxX));
+      const cellBottom = Math.min(bottom - 1, Math.ceil(maxY));
+      if (cellRight < cellLeft || cellBottom < cellTop) continue;
+
+      for (let y = cellTop; y <= cellBottom; y += 1) {
+        for (let x = cellLeft; x <= cellRight; x += 1) {
+          if (!pointInQuad(x, y, quad)) continue;
+          const projected = projectPointByHomography(cell.inverseMatrix, x, y);
+          if (!projected) continue;
+          if (
+            projected.x < sourceBounds.left ||
+            projected.y < sourceBounds.top ||
+            projected.x >= sourceBounds.right ||
+            projected.y >= sourceBounds.bottom
+          ) {
+            continue;
+          }
+          const alpha = sampleBilinearMaskAlpha(selectionMask, projected.x, projected.y);
+          if (alpha <= 0) continue;
+          const outIndex = (y * output.width + x) * 4;
+          const existingAlpha = output.data[outIndex + 3] ?? 0;
+          const nextAlpha = Math.max(existingAlpha, Math.round(Math.max(0, Math.min(255, alpha))));
+          output.data[outIndex] = 0;
+          output.data[outIndex + 1] = 0;
+          output.data[outIndex + 2] = 0;
+          output.data[outIndex + 3] = nextAlpha;
+        }
+      }
+    }
+    return output;
   }
 
   commitStroke(params: CommitStrokeParams): TileCoord[] {
@@ -2676,7 +2809,7 @@ export class GpuCanvasRenderer {
     drawRegion?: TileDrawRegion;
     transform: GpuTransformRenderParams;
     loadExistingTarget?: boolean;
-  }): void {
+  }): boolean {
     const {
       encoder,
       targetView,
@@ -2688,49 +2821,149 @@ export class GpuCanvasRenderer {
       transform,
       loadExistingTarget,
     } = args;
-    const uniformOffset = this.writeTransformUniforms({
-      canvasWidth: this.width,
-      canvasHeight: this.height,
-      tileOriginX: tileRect.originX,
-      tileOriginY: tileRect.originY,
-      sourceBounds: transform.sourceBounds,
-      inverseMatrix: transform.cells[0]?.inverseMatrix,
-      quality: transform.quality,
-    });
+    const cells =
+      transform.cells.length > 0
+        ? transform.cells
+        : [
+            {
+              row: 0,
+              col: 0,
+              inverseMatrix: [1, 0, 0, 0, 1, 0, 0, 0, 1] as const,
+              destinationQuad: transform.quad,
+            },
+          ];
 
-    const bindGroup = this.device.createBindGroup({
-      layout: this.transformBindGroupLayout,
-      entries: [
-        {
-          binding: 0,
-          resource: {
-            buffer: this.transformUniformBuffer,
-            size: TRANSFORM_UNIFORM_BYTES,
+    const fullViewport = drawRegion ?? {
+      x: 0,
+      y: 0,
+      width: tileRect.width,
+      height: tileRect.height,
+    };
+    let hasRenderedAnyCell = false;
+    const renderCell = (
+      cell: (typeof cells)[number],
+      viewport: TileDrawRegion,
+      loadOp: GPULoadOp
+    ): void => {
+      const uniformOffset = this.writeTransformUniforms({
+        canvasWidth: this.width,
+        canvasHeight: this.height,
+        tileOriginX: tileRect.originX,
+        tileOriginY: tileRect.originY,
+        sourceBounds: transform.sourceBounds,
+        inverseMatrix: cell.inverseMatrix,
+        destinationQuad: cell.destinationQuad,
+        quality: transform.quality,
+        clipToCell: true,
+      });
+
+      const bindGroup = this.device.createBindGroup({
+        layout: this.transformBindGroupLayout,
+        entries: [
+          {
+            binding: 0,
+            resource: {
+              buffer: this.transformUniformBuffer,
+              size: TRANSFORM_UNIFORM_BYTES,
+            },
           },
-        },
-        { binding: 1, resource: tileView },
-        { binding: 2, resource: sourceView },
-        { binding: 3, resource: selectionView },
-      ],
-    });
+          { binding: 1, resource: tileView },
+          { binding: 2, resource: sourceView },
+          { binding: 3, resource: selectionView },
+        ],
+      });
 
-    const pass = encoder.beginRenderPass({
-      colorAttachments: [
-        {
-          view: targetView,
-          clearValue: { r: 0, g: 0, b: 0, a: 0 },
-          loadOp: loadExistingTarget ? 'load' : 'clear',
-          storeOp: 'store',
-        },
-      ],
-    });
-    pass.setPipeline(this.transformPipeline);
-    pass.setBindGroup(0, bindGroup, [uniformOffset]);
-    const viewport = drawRegion ?? { x: 0, y: 0, width: tileRect.width, height: tileRect.height };
-    pass.setViewport(viewport.x, viewport.y, viewport.width, viewport.height, 0, 1);
-    pass.setScissorRect(viewport.x, viewport.y, viewport.width, viewport.height);
-    pass.draw(3, 1, 0, 0);
-    pass.end();
+      const pass = encoder.beginRenderPass({
+        colorAttachments: [
+          {
+            view: targetView,
+            clearValue: { r: 0, g: 0, b: 0, a: 0 },
+            loadOp,
+            storeOp: 'store',
+          },
+        ],
+      });
+      pass.setPipeline(this.transformPipeline);
+      pass.setBindGroup(0, bindGroup, [uniformOffset]);
+      pass.setViewport(viewport.x, viewport.y, viewport.width, viewport.height, 0, 1);
+      pass.setScissorRect(viewport.x, viewport.y, viewport.width, viewport.height);
+      pass.draw(3, 1, 0, 0);
+      pass.end();
+      hasRenderedAnyCell = true;
+    };
+
+    const firstCell = cells[0];
+    if (!firstCell) return false;
+    renderCell(firstCell, fullViewport, loadExistingTarget ? 'load' : 'clear');
+
+    for (let i = 1; i < cells.length; i += 1) {
+      const cell = cells[i];
+      if (!cell) continue;
+      const cellDrawRegion = this.resolveTransformCellDrawRegion({
+        tileRect,
+        baseDrawRegion: drawRegion,
+        destinationQuad: cell.destinationQuad,
+      });
+      if (!cellDrawRegion) continue;
+      renderCell(cell, cellDrawRegion, 'load');
+    }
+    return hasRenderedAnyCell;
+  }
+
+  private resolveTransformCellDrawRegion(args: {
+    tileRect: TileRect;
+    baseDrawRegion?: TileDrawRegion;
+    destinationQuad: readonly [number, number, number, number, number, number, number, number];
+  }): TileDrawRegion | null {
+    const { tileRect, baseDrawRegion, destinationQuad } = args;
+    const minX = Math.min(
+      destinationQuad[0] ?? 0,
+      destinationQuad[2] ?? 0,
+      destinationQuad[4] ?? 0,
+      destinationQuad[6] ?? 0
+    );
+    const maxX = Math.max(
+      destinationQuad[0] ?? 0,
+      destinationQuad[2] ?? 0,
+      destinationQuad[4] ?? 0,
+      destinationQuad[6] ?? 0
+    );
+    const minY = Math.min(
+      destinationQuad[1] ?? 0,
+      destinationQuad[3] ?? 0,
+      destinationQuad[5] ?? 0,
+      destinationQuad[7] ?? 0
+    );
+    const maxY = Math.max(
+      destinationQuad[1] ?? 0,
+      destinationQuad[3] ?? 0,
+      destinationQuad[5] ?? 0,
+      destinationQuad[7] ?? 0
+    );
+
+    let left = Math.floor(minX) - tileRect.originX;
+    let top = Math.floor(minY) - tileRect.originY;
+    let right = Math.ceil(maxX) - tileRect.originX;
+    let bottom = Math.ceil(maxY) - tileRect.originY;
+
+    left = Math.max(0, left);
+    top = Math.max(0, top);
+    right = Math.min(tileRect.width, right);
+    bottom = Math.min(tileRect.height, bottom);
+
+    if (baseDrawRegion) {
+      left = Math.max(left, baseDrawRegion.x);
+      top = Math.max(top, baseDrawRegion.y);
+      right = Math.min(right, baseDrawRegion.x + baseDrawRegion.width);
+      bottom = Math.min(bottom, baseDrawRegion.y + baseDrawRegion.height);
+    }
+    if (right <= left || bottom <= top) return null;
+    return {
+      x: left,
+      y: top,
+      width: right - left,
+      height: bottom - top,
+    };
   }
 
   private syncCanvasDimensionsIfNeeded(): void {
@@ -2831,7 +3064,9 @@ export class GpuCanvasRenderer {
     inverseMatrix:
       | readonly [number, number, number, number, number, number, number, number, number]
       | undefined;
+    destinationQuad: readonly [number, number, number, number, number, number, number, number];
     quality: GpuTransformRenderParams['quality'];
+    clipToCell: boolean;
   }): number {
     const offset = this.nextTransformUniformOffset();
     const data = new ArrayBuffer(TRANSFORM_UNIFORM_BYTES);
@@ -2869,10 +3104,20 @@ export class GpuCanvasRenderer {
     view.setFloat32(72, sourceBounds.right, true);
     view.setFloat32(76, sourceBounds.bottom, true);
 
-    view.setUint32(80, args.quality === 'commit' ? 1 : 0, true);
-    view.setUint32(84, 0, true);
-    view.setUint32(88, 0, true);
-    view.setUint32(92, 0, true);
+    view.setFloat32(80, args.destinationQuad[0] ?? 0, true);
+    view.setFloat32(84, args.destinationQuad[1] ?? 0, true);
+    view.setFloat32(88, args.destinationQuad[2] ?? 0, true);
+    view.setFloat32(92, args.destinationQuad[3] ?? 0, true);
+
+    view.setFloat32(96, args.destinationQuad[4] ?? 0, true);
+    view.setFloat32(100, args.destinationQuad[5] ?? 0, true);
+    view.setFloat32(104, args.destinationQuad[6] ?? 0, true);
+    view.setFloat32(108, args.destinationQuad[7] ?? 0, true);
+
+    view.setUint32(112, args.quality === 'commit' ? 1 : 0, true);
+    view.setUint32(116, args.clipToCell ? 1 : 0, true);
+    view.setUint32(120, 0, true);
+    view.setUint32(124, 0, true);
     this.device.queue.writeBuffer(this.transformUniformBuffer, offset, data);
     return offset;
   }

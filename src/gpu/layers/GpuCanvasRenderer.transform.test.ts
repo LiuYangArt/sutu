@@ -16,6 +16,12 @@ describe('GpuCanvasRenderer transform path', () => {
     expect(rendererSource).toContain('this.renderTransformCompositePass({');
   });
 
+  it('supports multi-cell transform rendering with per-cell clipping', () => {
+    expect(rendererSource).toContain('for (let i = 1; i < cells.length; i += 1) {');
+    expect(rendererSource).toContain('resolveTransformCellDrawRegion');
+    expect(rendererSource).toContain('clipToCell: true');
+  });
+
   it('supports transform source cache release', () => {
     expect(rendererSource).toContain(
       'releaseTransformSources(sourceIds?: readonly string[]): void'

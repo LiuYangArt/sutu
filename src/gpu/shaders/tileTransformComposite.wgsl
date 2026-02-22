@@ -5,10 +5,12 @@ struct TransformUniforms {
   dst_to_src_row1: vec4<f32>,
   dst_to_src_row2: vec4<f32>,
   source_bounds: vec4<f32>,
+  cell_quad_row0: vec4<f32>,
+  cell_quad_row1: vec4<f32>,
   quality: u32,
+  cell_clip: u32,
   _pad0: u32,
   _pad1: u32,
-  _pad2: u32,
 };
 
 @group(0) @binding(0) var<uniform> uniforms: TransformUniforms;
@@ -89,6 +91,36 @@ fn project_to_source(canvas_xy: vec2<f32>) -> vec2<f32> {
   return projected.xy * inv_w;
 }
 
+fn orient2d(a: vec2<f32>, b: vec2<f32>, p: vec2<f32>) -> f32 {
+  return (p.x - a.x) * (b.y - a.y) - (p.y - a.y) * (b.x - a.x);
+}
+
+fn point_in_triangle(
+  point: vec2<f32>,
+  a: vec2<f32>,
+  b: vec2<f32>,
+  c: vec2<f32>
+) -> bool {
+  let eps = 1e-3;
+  let e0 = orient2d(a, b, point);
+  let e1 = orient2d(b, c, point);
+  let e2 = orient2d(c, a, point);
+  let has_neg = (e0 < -eps) || (e1 < -eps) || (e2 < -eps);
+  let has_pos = (e0 > eps) || (e1 > eps) || (e2 > eps);
+  return !(has_neg && has_pos);
+}
+
+fn within_cell_quad(canvas_xy: vec2<f32>) -> bool {
+  if (uniforms.cell_clip == 0u) {
+    return true;
+  }
+  let q0 = uniforms.cell_quad_row0.xy;
+  let q1 = uniforms.cell_quad_row0.zw;
+  let q2 = uniforms.cell_quad_row1.xy;
+  let q3 = uniforms.cell_quad_row1.zw;
+  return point_in_triangle(canvas_xy, q0, q1, q2) || point_in_triangle(canvas_xy, q0, q2, q3);
+}
+
 fn sample_bilinear_premul(src_xy: vec2<f32>) -> vec4<f32> {
   let dims = textureDimensions(source_tex);
   if (dims.x == 0u || dims.y == 0u) {
@@ -151,7 +183,12 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     return base;
   }
 
-  let src_xy = project_to_source(vec2<f32>(f32(global_xy.x), f32(global_xy.y)));
+  let canvas_xy = vec2<f32>(f32(global_xy.x), f32(global_xy.y));
+  if (!within_cell_quad(canvas_xy)) {
+    return base;
+  }
+
+  let src_xy = project_to_source(canvas_xy);
   if (
     src_xy.x < uniforms.source_bounds.x ||
     src_xy.y < uniforms.source_bounds.y ||

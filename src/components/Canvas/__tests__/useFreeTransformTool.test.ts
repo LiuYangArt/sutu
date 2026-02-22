@@ -242,6 +242,7 @@ function setupToolHarness(args: {
   width: number;
   height: number;
   gpuTransformPipelineV1Enabled?: boolean;
+  gpuTransformWarpV1Enabled?: boolean;
   renderGpuTransformPreview?: (payload: FreeTransformGpuPreviewPayload) => boolean;
   commitGpuTransform?: (payload: FreeTransformGpuCommitPayload) => Promise<boolean>;
   clearGpuTransformPreview?: (sourceIds?: readonly string[]) => void;
@@ -296,6 +297,7 @@ function setupToolHarness(args: {
       markLayerDirty,
       updateThumbnail,
       gpuTransformPipelineV1Enabled: args.gpuTransformPipelineV1Enabled ?? false,
+      gpuTransformWarpV1Enabled: args.gpuTransformWarpV1Enabled ?? false,
       renderGpuTransformPreview: args.renderGpuTransformPreview,
       commitGpuTransform: args.commitGpuTransform,
       clearGpuTransformPreview: args.clearGpuTransformPreview,
@@ -434,6 +436,68 @@ describe('useFreeTransformTool', () => {
 
     expect(renderGpuTransformPreview).toHaveBeenCalledTimes(2);
     expect(renderer.setLayerImageData).not.toHaveBeenCalled();
+  });
+
+  it('uses GPU warp preview/commit path and keeps preview active until commit', async () => {
+    const image = createPatternImage(72, 72);
+    const renderGpuTransformPreview = vi.fn<[FreeTransformGpuPreviewPayload], boolean>(() => true);
+    const commitGpuTransform = vi.fn<[FreeTransformGpuCommitPayload], Promise<boolean>>(
+      async () => {
+        return true;
+      }
+    );
+    const clearGpuTransformPreview = vi.fn();
+    const { result } = setupToolHarness({
+      image,
+      width: 72,
+      height: 72,
+      gpuTransformPipelineV1Enabled: true,
+      gpuTransformWarpV1Enabled: true,
+      renderGpuTransformPreview,
+      commitGpuTransform,
+      clearGpuTransformPreview,
+    });
+
+    act(() => {
+      expect(result.current.openSession()).toBe(true);
+      result.current.setModeLock('warp');
+    });
+
+    const handle = result.current.session?.warp.corners.tl.handleOut;
+    expect(handle).toBeTruthy();
+    if (!handle) return;
+
+    act(() => {
+      expect(
+        result.current.handlePointerDown(handle, {
+          pointerId: 91,
+          ctrlKey: false,
+          metaKey: false,
+          altKey: false,
+          shiftKey: false,
+        })
+      ).toBe(true);
+      result.current.handlePointerMove({ x: handle.x + 18, y: handle.y - 14 });
+      result.current.handlePointerUp(91);
+    });
+
+    expect(renderGpuTransformPreview).toHaveBeenCalled();
+    const hasWarpPreviewPayload = renderGpuTransformPreview.mock.calls.some((call) => {
+      const transform = call[0]?.transforms[0];
+      return (transform?.cells.length ?? 0) > 1;
+    });
+    expect(hasWarpPreviewPayload).toBe(true);
+    expect(clearGpuTransformPreview).not.toHaveBeenCalled();
+
+    let committed = false;
+    await act(async () => {
+      committed = await result.current.commitSession({ restorePreviousTool: false });
+    });
+    expect(committed).toBe(true);
+    expect(commitGpuTransform).toHaveBeenCalled();
+    const commitPayload = commitGpuTransform.mock.calls[0]?.[0];
+    expect((commitPayload?.transform.cells.length ?? 0) > 1).toBe(true);
+    expect(clearGpuTransformPreview).toHaveBeenCalled();
   });
 
   it('disables selection mask on GPU projective path when selection was split into base/floating', () => {

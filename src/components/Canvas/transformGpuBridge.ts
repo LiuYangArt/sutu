@@ -1,7 +1,8 @@
 import type { GpuTransformQuality, GpuTransformRenderParams } from '@/gpu';
 import type { Rect } from '@/utils/strokeBuffer';
-import type { TransformBounds, TransformPoint } from '@/types/transform';
+import type { TransformBounds, TransformPoint, WarpState } from '@/types/transform';
 import { createQuadFromBounds, invertHomography, solveHomography } from './transformMath';
+import { buildWarpMesh } from './warpMesh';
 
 function clampRectToCanvas(rect: Rect, width: number, height: number): Rect | null {
   const left = Math.max(0, Math.floor(rect.left));
@@ -39,6 +40,24 @@ function toMatrixTuple(
     matrix[7] ?? 0,
     matrix[8] ?? 0,
   ];
+}
+
+function clampSubdivisions(value: number): number {
+  if (!Number.isFinite(value)) return 1;
+  return Math.max(1, Math.floor(value));
+}
+
+function computeWarpCellBounds(
+  quad: readonly [TransformPoint, TransformPoint, TransformPoint, TransformPoint]
+): Rect {
+  const xs = quad.map((point) => point.x);
+  const ys = quad.map((point) => point.y);
+  return {
+    left: Math.min(...xs),
+    top: Math.min(...ys),
+    right: Math.max(...xs),
+    bottom: Math.max(...ys),
+  };
 }
 
 function computeDirtyRectForTransform(
@@ -88,6 +107,37 @@ export interface BuildProjectiveGpuTransformParamsArgs {
   canvasHeight: number;
 }
 
+export interface BuildWarpGpuTransformParamsArgs {
+  layerId: string;
+  sourceId: string;
+  sourceCanvas: HTMLCanvasElement;
+  sourceBounds: TransformBounds;
+  warp: WarpState;
+  useSelectionMask: boolean;
+  quality: GpuTransformQuality;
+  canvasWidth: number;
+  canvasHeight: number;
+  subdivisionsX?: number;
+  subdivisionsY?: number;
+}
+
+function resolveWarpPreviewSubdivisions(
+  quality: GpuTransformQuality,
+  value: number | undefined
+): number {
+  if (typeof value === 'number') return clampSubdivisions(value);
+  return quality === 'commit' ? 24 : 12;
+}
+
+function resolveWarpOuterQuad(warp: WarpState): readonly TransformPoint[] {
+  return [
+    warp.corners.tl.anchor,
+    warp.corners.tr.anchor,
+    warp.corners.br.anchor,
+    warp.corners.bl.anchor,
+  ];
+}
+
 export function buildProjectiveGpuTransformParams(
   args: BuildProjectiveGpuTransformParamsArgs
 ): GpuTransformRenderParams | null {
@@ -128,6 +178,90 @@ export function buildProjectiveGpuTransformParams(
         destinationQuad: quadTuple,
       },
     ],
+    dirtyRect,
+    quality: args.quality,
+  };
+}
+
+export function buildWarpGpuTransformParams(
+  args: BuildWarpGpuTransformParamsArgs
+): GpuTransformRenderParams | null {
+  const subdivisionsX = resolveWarpPreviewSubdivisions(args.quality, args.subdivisionsX);
+  const subdivisionsY = resolveWarpPreviewSubdivisions(args.quality, args.subdivisionsY);
+  const mesh = buildWarpMesh({
+    warp: args.warp,
+    sourceBounds: args.sourceBounds,
+    subdivisionsX,
+    subdivisionsY,
+  });
+  const columns = mesh.columns;
+  const rows = mesh.rows;
+  const verticesPerRow = columns + 1;
+  const sourceBoundsRect = {
+    left: args.sourceBounds.x,
+    top: args.sourceBounds.y,
+    right: args.sourceBounds.x + args.sourceBounds.width,
+    bottom: args.sourceBounds.y + args.sourceBounds.height,
+  };
+  const dirtyRect = clampRectToCanvas(
+    {
+      left: Math.min(sourceBoundsRect.left, mesh.bounds.x),
+      top: Math.min(sourceBoundsRect.top, mesh.bounds.y),
+      right: Math.max(sourceBoundsRect.right, mesh.bounds.x + mesh.bounds.width),
+      bottom: Math.max(sourceBoundsRect.bottom, mesh.bounds.y + mesh.bounds.height),
+    },
+    args.canvasWidth,
+    args.canvasHeight
+  );
+  if (!dirtyRect) return null;
+
+  const cells: GpuTransformRenderParams['cells'] = [];
+  for (let row = 0; row < rows; row += 1) {
+    for (let col = 0; col < columns; col += 1) {
+      const tl = mesh.vertices[row * verticesPerRow + col];
+      const tr = mesh.vertices[row * verticesPerRow + col + 1];
+      const bl = mesh.vertices[(row + 1) * verticesPerRow + col];
+      const br = mesh.vertices[(row + 1) * verticesPerRow + col + 1];
+      if (!tl || !tr || !br || !bl) continue;
+      const sourceQuad: [TransformPoint, TransformPoint, TransformPoint, TransformPoint] = [
+        tl.source,
+        tr.source,
+        br.source,
+        bl.source,
+      ];
+      const destinationQuad: [TransformPoint, TransformPoint, TransformPoint, TransformPoint] = [
+        tl.destination,
+        tr.destination,
+        br.destination,
+        bl.destination,
+      ];
+      const forward = solveHomography(sourceQuad, destinationQuad);
+      const inverse = forward ? invertHomography(forward) : null;
+      if (!inverse) continue;
+      const cellBounds = computeWarpCellBounds(destinationQuad);
+      if (
+        cellBounds.right - cellBounds.left <= 1e-6 ||
+        cellBounds.bottom - cellBounds.top <= 1e-6
+      ) {
+        continue;
+      }
+      cells.push({
+        row,
+        col,
+        inverseMatrix: toMatrixTuple(inverse),
+        destinationQuad: flattenQuad(destinationQuad),
+      });
+    }
+  }
+  if (cells.length <= 0) return null;
+  return {
+    layerId: args.layerId,
+    sourceId: args.sourceId,
+    sourceCanvas: args.sourceCanvas,
+    useSelectionMask: args.useSelectionMask,
+    sourceBounds: sourceBoundsRect,
+    quad: flattenQuad(resolveWarpOuterQuad(args.warp)),
+    cells,
     dirtyRect,
     quality: args.quality,
   };
