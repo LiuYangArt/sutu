@@ -1033,6 +1033,17 @@ export function useFreeTransformTool({
     setSession(null);
     sessionRef.current = null;
   }, []);
+  const cleanupHandlersRef = useRef({
+    restoreSource,
+    clearSession,
+  });
+
+  useEffect(() => {
+    cleanupHandlersRef.current = {
+      restoreSource,
+      clearSession,
+    };
+  }, [clearSession, restoreSource]);
 
   const resolveTargets = useCallback((): EditableTarget[] => {
     const renderer = layerRendererRef.current;
@@ -1278,33 +1289,19 @@ export function useFreeTransformTool({
         current.targetLayerIds.length === 1
       ) {
         const layerId = current.targetLayerIds[0]!;
-        const sourceEntry = sourceMapRef.current.get(layerId);
-        if (sourceEntry?.baseImage && sourceEntry.floatingImage) {
-          const transformedFloating = useWarp
-            ? renderWarpTransformedImage({
-                sourceImage: sourceEntry.floatingImage,
-                sourceBounds: current.sourceBounds,
-                warp: current.warp,
-                selectionMask: null,
-                subdivisionsX: 48,
-                subdivisionsY: 48,
-              })
-            : renderProjectiveTransformedImage({
-                sourceImage: sourceEntry.floatingImage,
-                sourceBounds: current.sourceBounds,
-                quad: current.quad,
-                selectionMask: null,
-              });
+        const committedLayer = historyLayers.find((entry) => entry.layerId === layerId)?.afterImage;
+        if (committedLayer) {
+          const split = splitImageBySelectionMask(committedLayer, selectionAfter.selectionMask);
           upsertFloatingSelectionSession({
             layerId,
             selectionMask: selectionAfter.selectionMask,
-            baseImage: sourceEntry.baseImage,
-            floatingImage: transformedFloating,
+            baseImage: split.baseImage,
+            floatingImage: split.floatingImage,
             offsetX: 0,
             offsetY: 0,
             ownerTool: 'transform',
-            canvasWidth: sourceEntry.beforeImage.width,
-            canvasHeight: sourceEntry.beforeImage.height,
+            canvasWidth: committedLayer.width,
+            canvasHeight: committedLayer.height,
           });
         } else {
           clearFloatingSelectionSession();
@@ -1935,10 +1932,10 @@ export function useFreeTransformTool({
   useEffect(() => {
     return () => {
       if (!sessionRef.current) return;
-      restoreSource();
-      clearSession();
+      cleanupHandlersRef.current.restoreSource();
+      cleanupHandlersRef.current.clearSession();
     };
-  }, [clearSession, restoreSource]);
+  }, []);
 
   const canLocalUndo = (session?.undoStack.length ?? 0) > 1;
   const canLocalRedo = (session?.redoStack.length ?? 0) > 0;

@@ -707,6 +707,59 @@ describe('useMoveTool', () => {
     expect(updateThumbnail).toHaveBeenCalledWith('layerA');
   });
 
+  it('finalizeFloatingSelectionSession clears transform-owned session without secondary merge', () => {
+    const width = 20;
+    const height = 20;
+    const layerA = makeLayerCanvas('layerA', width, height);
+    const renderer = {
+      getLayer: vi.fn(() => layerA),
+    } as unknown as LayerRenderer;
+
+    const selectionMask = buildSelectionMask(width, height);
+    upsertFloatingSelectionSession({
+      layerId: 'layerA',
+      selectionMask,
+      baseImage: new ImageData(width, height),
+      floatingImage: new ImageData(width, height),
+      offsetX: 0,
+      offsetY: 0,
+      ownerTool: 'transform',
+      canvasWidth: width,
+      canvasHeight: height,
+    });
+
+    const markLayerDirty = vi.fn();
+    const updateThumbnail = vi.fn();
+    const compositeAndRender = vi.fn();
+    const { result } = renderHook(() =>
+      useMoveTool({
+        layerRendererRef: { current: renderer },
+        currentTool: 'move',
+        layers: [{ id: 'layerA', visible: true, locked: false, opacity: 100 } as Layer],
+        activeLayerId: 'layerA',
+        width,
+        height,
+        setActiveLayer: vi.fn(),
+        syncAllPendingGpuLayersToCpu: vi.fn(async () => 0),
+        captureBeforeImage: vi.fn(async () => undefined),
+        saveStrokeToHistory: vi.fn(),
+        markLayerDirty,
+        compositeAndRender,
+        updateThumbnail,
+      })
+    );
+
+    act(() => {
+      result.current.finalizeFloatingSelectionSession('test-transform-finalize');
+    });
+
+    expect(bindFloatingSelectionSession('layerA', selectionMask)).toBeNull();
+    expect(markLayerDirty).not.toHaveBeenCalled();
+    expect(updateThumbnail).not.toHaveBeenCalled();
+    expect(layerA.ctx.clearRect).not.toHaveBeenCalled();
+    expect(compositeAndRender).toHaveBeenCalled();
+  });
+
   it('selection preview redraw clears clip rect instead of copy-clearing full canvas', async () => {
     const width = 32;
     const height = 32;

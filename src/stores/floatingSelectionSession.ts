@@ -64,7 +64,7 @@ function logLifecycle(
   detail: object
 ) {
   if (!import.meta.env.DEV || import.meta.env.MODE === 'test') return;
-  console.warn('[FloatingSelectionSession]', { event, ...detail });
+  console.debug('[FloatingSelectionSession]', { event, ...detail });
 }
 
 export function upsertFloatingSelectionSession(

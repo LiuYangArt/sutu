@@ -125,3 +125,46 @@
 3. 跨工具问题验收必须同时覆盖：
    1. `FreeTransform -> Move` 连拖。
    2. 纯 Move 连拖。
+
+## 追加复盘（2026-02-22，后续回归）
+
+### 症状 1：`Ctrl + D`/切层 finalize 后偶发 seam 与“挖空回填”
+
+根因是 transform 提交后写入共享会话的数据来源不对：
+
+1. 旧实现把共享会话写成 `sourceEntry.baseImage + transformedFloating`。
+2. 这组数据与“已经提交到图层的最终像素”并非严格等价（采样/混合路径存在细小差异）。
+3. 在后续 `finalize` 再 merge 一次时，差异被放大为可见 seam 或回填。
+
+修复：
+
+1. transform 提交后不再用中间态重建共享会话。
+2. 改为从提交后的 `afterImage` + `selectionAfter.mask` 重新拆分 `base/floating`，确保会话像素与最终图层一致。
+
+### 症状 2：变形中切层时，视觉像“取消”而非“应用”
+
+根因是 `useFreeTransformTool` 的卸载清理 effect 依赖了可变回调：
+
+1. effect cleanup 中执行 `restoreSource()`。
+2. 当切层触发渲染并导致依赖回调重绑时，cleanup 会被提前触发（并非真正卸载）。
+3. 于是先发生回滚，用户看到的效果就像取消。
+
+修复：
+
+1. 把 cleanup 改为仅在真实卸载时执行（空依赖）。
+2. 使用 ref 持有最新的 `restoreSource/clearSession`，避免闭包过期。
+
+### 症状 3：切层自动应用时 Console 出现黄色告警
+
+1. 该告警不是错误，而是 `FloatingSelectionSession` 生命周期调试日志使用了 `console.warn`。
+2. 在切层场景会正常触发 `create/finalize(active-layer-changed)`，因此被渲染成 warning。
+
+修复：
+
+1. 将该调试日志降级为 `console.debug`，保留可观测性但不污染告警通道。
+
+### 新增防回归测试
+
+1. `useFreeTransformTool`: 共享会话重组像素必须与已提交层像素完全一致。
+2. `useMoveTool`: transform-owner 的会话在 finalize 时不允许二次 merge。
+3. `useFreeTransformTool`: 切层时即便 render 回调重绑，也必须走 auto-commit，不得回滚。

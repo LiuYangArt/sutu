@@ -1034,6 +1034,13 @@ export function useMoveTool({
         return;
       }
 
+      // Transform sessions are already committed to layer pixels at apply-time.
+      // Re-merging base+floating here can introduce secondary seams/refill artifacts.
+      if (finalized.ownerTool === 'transform') {
+        compositeAndRender();
+        return;
+      }
+
       const renderer = layerRendererRef.current;
       const layer = renderer?.getLayer(finalized.layerId);
       if (!layer) {

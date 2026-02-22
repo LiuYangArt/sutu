@@ -175,6 +175,64 @@ function countDifferentPixels(a: ImageData, b: ImageData): number {
   return diff;
 }
 
+function composeSessionImage(args: {
+  baseImage: ImageData;
+  floatingImage: ImageData;
+  offsetX: number;
+  offsetY: number;
+}): ImageData {
+  const { baseImage, floatingImage, offsetX, offsetY } = args;
+  const out = new ImageData(
+    new Uint8ClampedArray(baseImage.data),
+    baseImage.width,
+    baseImage.height
+  );
+  const dx = Math.round(offsetX);
+  const dy = Math.round(offsetY);
+
+  for (let y = 0; y < out.height; y += 1) {
+    for (let x = 0; x < out.width; x += 1) {
+      const srcX = x - dx;
+      const srcY = y - dy;
+      if (srcX < 0 || srcY < 0 || srcX >= floatingImage.width || srcY >= floatingImage.height) {
+        continue;
+      }
+
+      const dstIdx = (y * out.width + x) * 4;
+      const srcIdx = (srcY * floatingImage.width + srcX) * 4;
+      const srcA = (floatingImage.data[srcIdx + 3] ?? 0) / 255;
+      if (srcA <= 0) continue;
+
+      const dstA = (out.data[dstIdx + 3] ?? 0) / 255;
+      const outA = srcA + dstA * (1 - srcA);
+      if (outA <= 1e-8) {
+        out.data[dstIdx] = 0;
+        out.data[dstIdx + 1] = 0;
+        out.data[dstIdx + 2] = 0;
+        out.data[dstIdx + 3] = 0;
+        continue;
+      }
+
+      const srcR = floatingImage.data[srcIdx] ?? 0;
+      const srcG = floatingImage.data[srcIdx + 1] ?? 0;
+      const srcB = floatingImage.data[srcIdx + 2] ?? 0;
+      const dstR = out.data[dstIdx] ?? 0;
+      const dstG = out.data[dstIdx + 1] ?? 0;
+      const dstB = out.data[dstIdx + 2] ?? 0;
+      const outR = (srcR * srcA + dstR * dstA * (1 - srcA)) / outA;
+      const outG = (srcG * srcA + dstG * dstA * (1 - srcA)) / outA;
+      const outB = (srcB * srcA + dstB * dstA * (1 - srcA)) / outA;
+
+      out.data[dstIdx] = Math.round(outR);
+      out.data[dstIdx + 1] = Math.round(outG);
+      out.data[dstIdx + 2] = Math.round(outB);
+      out.data[dstIdx + 3] = Math.round(outA * 255);
+    }
+  }
+
+  return out;
+}
+
 function setupToolHarness(args: { image: ImageData; width: number; height: number }) {
   let currentImage = args.image;
   const setTool = vi.fn();
@@ -371,6 +429,189 @@ describe('useFreeTransformTool', () => {
     if (!currentMask) return;
     const sharedSession = bindFloatingSelectionSession('layer-1', currentMask);
     expect(sharedSession).toBeTruthy();
+  });
+
+  it('keeps transform shared session pixel-equivalent to committed layer output', async () => {
+    const width = 64;
+    const height = 64;
+    const image = createPatternImage(width, height);
+    const selectionBounds = { x: 10, y: 12, width: 24, height: 20 };
+    const selectionMask = createSoftRectSelectionMask(width, height, selectionBounds);
+
+    useSelectionStore.getState().applySnapshot({
+      hasSelection: true,
+      selectionMask,
+      selectionMaskPending: false,
+      selectionPath: [
+        [
+          { x: selectionBounds.x, y: selectionBounds.y },
+          { x: selectionBounds.x + selectionBounds.width, y: selectionBounds.y },
+          {
+            x: selectionBounds.x + selectionBounds.width,
+            y: selectionBounds.y + selectionBounds.height,
+          },
+          { x: selectionBounds.x, y: selectionBounds.y + selectionBounds.height },
+        ],
+      ],
+      bounds: selectionBounds,
+    });
+
+    const { result, getCurrentImage } = setupToolHarness({ image, width, height });
+
+    act(() => {
+      expect(result.current.openSession()).toBe(true);
+    });
+    const currentBounds = result.current.displayBounds;
+    expect(currentBounds).toBeTruthy();
+    if (!currentBounds) return;
+
+    act(() => {
+      result.current.updateProperties({
+        x: currentBounds.x + 1.25,
+        y: currentBounds.y + 0.35,
+      });
+    });
+
+    let committed = false;
+    await act(async () => {
+      committed = await result.current.commitSession({ restorePreviousTool: false });
+    });
+    expect(committed).toBe(true);
+
+    const committedImage = getCurrentImage();
+    const committedMask = useSelectionStore.getState().selectionMask;
+    expect(committedMask).toBeTruthy();
+    if (!committedMask) return;
+    const sharedSession = bindFloatingSelectionSession('layer-1', committedMask);
+    expect(sharedSession).toBeTruthy();
+    if (!sharedSession) return;
+
+    const recomposed = composeSessionImage({
+      baseImage: sharedSession.baseImage,
+      floatingImage: sharedSession.floatingImage,
+      offsetX: sharedSession.offsetX,
+      offsetY: sharedSession.offsetY,
+    });
+    expect(countDifferentPixels(recomposed, committedImage)).toBe(0);
+  });
+
+  it('auto-commits on active-layer change even when render callbacks rebind', async () => {
+    const width = 48;
+    const height = 48;
+    const original = createPatternImage(width, height);
+    const originalSnapshot = new ImageData(new Uint8ClampedArray(original.data), width, height);
+    let currentImage = original;
+
+    const setTool = vi.fn();
+    const compositeAndRenderA = vi.fn();
+    const compositeAndRenderB = vi.fn();
+    const markLayerDirtyA = vi.fn();
+    const markLayerDirtyB = vi.fn();
+    const updateThumbnail = vi.fn();
+    const renderer = {
+      getLayerImageData: vi.fn(() => currentImage),
+      setLayerImageData: vi.fn((_id: string, nextImage: ImageData) => {
+        currentImage = nextImage;
+      }),
+    };
+    const layerRendererRef = { current: renderer as unknown as LayerRenderer };
+
+    const layers = [
+      {
+        id: 'layer-1',
+        name: 'Layer 1',
+        type: 'raster' as const,
+        visible: true,
+        locked: false,
+        opacity: 100,
+        blendMode: 'normal' as const,
+        isBackground: false,
+      },
+      {
+        id: 'layer-2',
+        name: 'Layer 2',
+        type: 'raster' as const,
+        visible: true,
+        locked: false,
+        opacity: 100,
+        blendMode: 'normal' as const,
+        isBackground: false,
+      },
+    ];
+
+    type HarnessProps = {
+      currentTool: 'brush' | 'transform';
+      activeLayerId: string;
+      selectedLayerIds: string[];
+      compositeAndRender: () => void;
+      markLayerDirty: (layerIds?: string | string[]) => void;
+    };
+
+    const initialProps: HarnessProps = {
+      currentTool: 'brush',
+      activeLayerId: 'layer-1',
+      selectedLayerIds: ['layer-1'],
+      compositeAndRender: compositeAndRenderA,
+      markLayerDirty: markLayerDirtyA,
+    };
+
+    const { result, rerender } = renderHook(
+      (props: HarnessProps) =>
+        useFreeTransformTool({
+          currentTool: props.currentTool,
+          setTool,
+          activeLayerId: props.activeLayerId,
+          selectedLayerIds: props.selectedLayerIds,
+          layers,
+          width,
+          height,
+          scale: 1,
+          layerRendererRef,
+          gpuDisplayActive: true,
+          compositeAndRender: props.compositeAndRender,
+          markLayerDirty: props.markLayerDirty,
+          updateThumbnail,
+        }),
+      {
+        initialProps,
+      }
+    );
+
+    act(() => {
+      expect(result.current.openSession()).toBe(true);
+    });
+    expect(setTool).toHaveBeenCalledWith('transform');
+
+    rerender({
+      currentTool: 'transform',
+      activeLayerId: 'layer-1',
+      selectedLayerIds: ['layer-1'],
+      compositeAndRender: compositeAndRenderA,
+      markLayerDirty: markLayerDirtyA,
+    });
+
+    const currentBounds = result.current.displayBounds;
+    expect(currentBounds).toBeTruthy();
+    if (!currentBounds) return;
+
+    act(() => {
+      result.current.updateProperties({ x: currentBounds.x + 3.25, y: currentBounds.y + 1.1 });
+    });
+    expect(countDifferentPixels(currentImage, originalSnapshot)).toBeGreaterThan(0);
+
+    await act(async () => {
+      rerender({
+        currentTool: 'transform',
+        activeLayerId: 'layer-2',
+        selectedLayerIds: ['layer-2'],
+        compositeAndRender: compositeAndRenderB,
+        markLayerDirty: markLayerDirtyB,
+      });
+      await Promise.resolve();
+    });
+
+    expect(result.current.isActive).toBe(false);
+    expect(countDifferentPixels(currentImage, originalSnapshot)).toBeGreaterThan(0);
   });
 
   it('keeps pixels unchanged when opening transform session with existing soft-edge selection', () => {
