@@ -5,6 +5,10 @@ import type { ToolType } from '@/stores/tool';
 import { useSelectionStore, type SelectionSnapshot, type SelectionPoint } from '@/stores/selection';
 import { useHistoryStore, createHistoryEntryId } from '@/stores/history';
 import { useToastStore } from '@/stores/toast';
+import {
+  clearFloatingSelectionHandoff,
+  setFloatingSelectionHandoff,
+} from '@/stores/floatingSelectionHandoff';
 import { traceMaskToPaths } from '@/utils/selectionAlgorithms';
 import { useI18n } from '@/i18n';
 import type {
@@ -1141,6 +1145,48 @@ export function useFreeTransformTool({
         };
         useSelectionStore.getState().applySnapshot(snapshot);
         selectionAfter = snapshot;
+      }
+
+      if (selectionAfter?.hasSelection && selectionAfter.selectionMask) {
+        const handoffLayers: Array<{
+          layerId: string;
+          baseImage: ImageData;
+          floatingImage: ImageData;
+        }> = [];
+        for (const layerId of current.targetLayerIds) {
+          const sourceEntry = sourceMapRef.current.get(layerId);
+          if (!sourceEntry?.baseImage || !sourceEntry.floatingImage) continue;
+          const transformedFloating = useWarp
+            ? renderWarpTransformedImage({
+                sourceImage: sourceEntry.floatingImage,
+                sourceBounds: current.sourceBounds,
+                warp: current.warp,
+                selectionMask: null,
+                subdivisionsX: 48,
+                subdivisionsY: 48,
+              })
+            : renderProjectiveTransformedImage({
+                sourceImage: sourceEntry.floatingImage,
+                sourceBounds: current.sourceBounds,
+                quad: current.quad,
+                selectionMask: null,
+              });
+          handoffLayers.push({
+            layerId,
+            baseImage: sourceEntry.baseImage,
+            floatingImage: transformedFloating,
+          });
+        }
+        if (handoffLayers.length > 0) {
+          setFloatingSelectionHandoff({
+            selectionMaskRef: selectionAfter.selectionMask,
+            layers: handoffLayers,
+          });
+        } else {
+          clearFloatingSelectionHandoff();
+        }
+      } else {
+        clearFloatingSelectionHandoff();
       }
 
       pushTransform({

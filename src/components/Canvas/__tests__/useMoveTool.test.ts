@@ -2,6 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { useMoveTool } from '../useMoveTool';
 import { useSelectionStore } from '@/stores/selection';
+import {
+  clearFloatingSelectionHandoff,
+  setFloatingSelectionHandoff,
+} from '@/stores/floatingSelectionHandoff';
+import { useHistoryStore, createHistoryEntryId } from '@/stores/history';
 import type { Layer } from '@/stores/document';
 import { LayerRenderer } from '@/utils/layerRenderer';
 
@@ -63,9 +68,15 @@ function buildSelectionMask(width: number, height: number): ImageData {
   return new ImageData(maskData, width, height);
 }
 
+function cloneMask(mask: ImageData): ImageData {
+  return new ImageData(new Uint8ClampedArray(mask.data), mask.width, mask.height);
+}
+
 describe('useMoveTool', () => {
   beforeEach(() => {
     useSelectionStore.getState().deselectAll();
+    useHistoryStore.getState().clear();
+    clearFloatingSelectionHandoff();
 
     vi.spyOn(HTMLCanvasElement.prototype as any, 'getContext').mockImplementation(function (
       this: HTMLCanvasElement
@@ -81,6 +92,8 @@ describe('useMoveTool', () => {
 
   afterEach(() => {
     useSelectionStore.getState().deselectAll();
+    useHistoryStore.getState().clear();
+    clearFloatingSelectionHandoff();
     vi.restoreAllMocks();
   });
 
@@ -289,6 +302,307 @@ describe('useMoveTool', () => {
     const previewDrawCount = (layerA.ctx.drawImage as unknown as ReturnType<typeof vi.fn>).mock
       .calls.length;
     expect(previewDrawCount).toBe(0);
+
+    rafSpy.mockRestore();
+    cancelSpy.mockRestore();
+  });
+
+  it('consumes transform handoff for first move after free transform', async () => {
+    const width = 32;
+    const height = 32;
+    const layerA = makeLayerCanvas('layerA', width, height);
+    const renderer = {
+      getLayer: vi.fn(() => layerA),
+    } as unknown as LayerRenderer;
+
+    const selectionMask = buildSelectionMask(width, height);
+    useSelectionStore.setState({
+      hasSelection: true,
+      selectionMask,
+      selectionMaskPending: false,
+      selectionPath: [
+        [
+          { x: 2, y: 2, type: 'freehand' },
+          { x: 10, y: 2, type: 'freehand' },
+          { x: 10, y: 10, type: 'freehand' },
+          { x: 2, y: 10, type: 'freehand' },
+        ],
+      ],
+      bounds: { x: 2, y: 2, width: 8, height: 8 },
+    });
+
+    const baseImage = new ImageData(width, height);
+    const floatingImage = new ImageData(width, height);
+    for (let i = 0; i < floatingImage.data.length; i += 4) {
+      floatingImage.data[i + 3] = 255;
+    }
+    setFloatingSelectionHandoff({
+      selectionMaskRef: selectionMask,
+      layers: [{ layerId: 'layerA', baseImage, floatingImage }],
+    });
+
+    const compositeAndRender = vi.fn();
+    const { result } = renderHook(() =>
+      useMoveTool({
+        layerRendererRef: { current: renderer },
+        currentTool: 'move',
+        layers: [{ id: 'layerA', visible: true, locked: false, opacity: 100 } as Layer],
+        activeLayerId: 'layerA',
+        width,
+        height,
+        setActiveLayer: vi.fn(),
+        syncAllPendingGpuLayersToCpu: vi.fn(async () => 0),
+        captureBeforeImage: vi.fn(async () => undefined),
+        saveStrokeToHistory: vi.fn(),
+        markLayerDirty: vi.fn(),
+        compositeAndRender,
+        updateThumbnail: vi.fn(),
+      })
+    );
+
+    const rafSpy = vi
+      .spyOn(window, 'requestAnimationFrame')
+      .mockImplementation((callback: FrameRequestCallback) => {
+        callback(0);
+        return 1;
+      });
+    const cancelSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => undefined);
+
+    act(() => {
+      result.current.handleMovePointerDown(4, 4, { ctrlKey: false, pointerId: 151 });
+      result.current.handleMovePointerMove(8, 8, { pointerId: 151 });
+    });
+
+    const previewCanvas = compositeAndRender.mock.calls.find((call) => {
+      const payload = call[0] as
+        | {
+            movePreview?: { layerId: string; canvas?: HTMLCanvasElement };
+          }
+        | undefined;
+      return payload?.movePreview?.layerId === 'layerA';
+    })?.[0]?.movePreview?.canvas;
+    expect(previewCanvas).toBeTruthy();
+    const previewCtx = previewCanvas?.getContext('2d', {
+      willReadFrequently: true,
+    }) as MockContext2D | null;
+    const previewDrawImage = previewCtx
+      ? (previewCtx.drawImage as unknown as ReturnType<typeof vi.fn>)
+      : null;
+    const usedLayerCanvasAsBase =
+      previewDrawImage?.mock.calls.some((call: unknown[]) => call[0] === layerA.canvas) ?? false;
+    expect(usedLayerCanvasAsBase).toBe(false);
+
+    rafSpy.mockRestore();
+    cancelSpy.mockRestore();
+  });
+
+  it('consumes transform handoff when selection mask instance changes but alpha mask is same', async () => {
+    const width = 32;
+    const height = 32;
+    const layerA = makeLayerCanvas('layerA', width, height);
+    const renderer = {
+      getLayer: vi.fn(() => layerA),
+    } as unknown as LayerRenderer;
+
+    const originalMask = buildSelectionMask(width, height);
+    setFloatingSelectionHandoff({
+      selectionMaskRef: originalMask,
+      layers: [
+        {
+          layerId: 'layerA',
+          baseImage: new ImageData(width, height),
+          floatingImage: new ImageData(width, height),
+        },
+      ],
+    });
+
+    const clonedSelectionMask = cloneMask(originalMask);
+    useSelectionStore.setState({
+      hasSelection: true,
+      selectionMask: clonedSelectionMask,
+      selectionMaskPending: false,
+      selectionPath: [
+        [
+          { x: 2, y: 2, type: 'freehand' },
+          { x: 10, y: 2, type: 'freehand' },
+          { x: 10, y: 10, type: 'freehand' },
+          { x: 2, y: 10, type: 'freehand' },
+        ],
+      ],
+      bounds: { x: 2, y: 2, width: 8, height: 8 },
+    });
+
+    const compositeAndRender = vi.fn();
+    const { result } = renderHook(() =>
+      useMoveTool({
+        layerRendererRef: { current: renderer },
+        currentTool: 'move',
+        layers: [{ id: 'layerA', visible: true, locked: false, opacity: 100 } as Layer],
+        activeLayerId: 'layerA',
+        width,
+        height,
+        setActiveLayer: vi.fn(),
+        syncAllPendingGpuLayersToCpu: vi.fn(async () => 0),
+        captureBeforeImage: vi.fn(async () => undefined),
+        saveStrokeToHistory: vi.fn(),
+        markLayerDirty: vi.fn(),
+        compositeAndRender,
+        updateThumbnail: vi.fn(),
+      })
+    );
+
+    const rafSpy = vi
+      .spyOn(window, 'requestAnimationFrame')
+      .mockImplementation((callback: FrameRequestCallback) => {
+        callback(0);
+        return 1;
+      });
+    const cancelSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => undefined);
+
+    act(() => {
+      result.current.handleMovePointerDown(4, 4, { ctrlKey: false, pointerId: 161 });
+      result.current.handleMovePointerMove(8, 8, { pointerId: 161 });
+    });
+
+    const previewCanvas = compositeAndRender.mock.calls.find((call) => {
+      const payload = call[0] as
+        | {
+            movePreview?: { layerId: string; canvas?: HTMLCanvasElement };
+          }
+        | undefined;
+      return payload?.movePreview?.layerId === 'layerA';
+    })?.[0]?.movePreview?.canvas;
+    expect(previewCanvas).toBeTruthy();
+    const previewCtx = previewCanvas?.getContext('2d', {
+      willReadFrequently: true,
+    }) as MockContext2D | null;
+    const previewDrawImage = previewCtx
+      ? (previewCtx.drawImage as unknown as ReturnType<typeof vi.fn>)
+      : null;
+    const usedLayerCanvasAsBase =
+      previewDrawImage?.mock.calls.some((call: unknown[]) => call[0] === layerA.canvas) ?? false;
+    expect(usedLayerCanvasAsBase).toBe(false);
+
+    rafSpy.mockRestore();
+    cancelSpy.mockRestore();
+  });
+
+  it('recovers transform floating base from latest transform history when handoff is unavailable', async () => {
+    const width = 32;
+    const height = 32;
+    const layerA = makeLayerCanvas('layerA', width, height);
+    const renderer = {
+      getLayer: vi.fn(() => layerA),
+    } as unknown as LayerRenderer;
+
+    const beforeImage = new ImageData(width, height);
+    for (let i = 0; i < beforeImage.data.length; i += 4) {
+      beforeImage.data[i] = 20;
+      beforeImage.data[i + 1] = 30;
+      beforeImage.data[i + 2] = 40;
+      beforeImage.data[i + 3] = 255;
+    }
+    const afterImage = new ImageData(width, height);
+    for (let i = 0; i < afterImage.data.length; i += 4) {
+      afterImage.data[i] = 90;
+      afterImage.data[i + 1] = 100;
+      afterImage.data[i + 2] = 110;
+      afterImage.data[i + 3] = 255;
+    }
+    const beforeMask = buildSelectionMask(width, height);
+    const afterMask = cloneMask(beforeMask);
+    useHistoryStore.setState((state) => ({
+      undoStack: [
+        ...state.undoStack,
+        {
+          type: 'transform',
+          entryId: createHistoryEntryId('transform'),
+          layers: [{ layerId: 'layerA', beforeImage, afterImage }],
+          selectionBefore: {
+            hasSelection: true,
+            selectionMask: beforeMask,
+            selectionMaskPending: false,
+            selectionPath: [],
+            bounds: { x: 2, y: 2, width: 8, height: 8 },
+          },
+          selectionAfter: {
+            hasSelection: true,
+            selectionMask: afterMask,
+            selectionMaskPending: false,
+            selectionPath: [],
+            bounds: { x: 4, y: 4, width: 8, height: 8 },
+          },
+          timestamp: Date.now(),
+        },
+      ],
+      redoStack: [],
+    }));
+
+    useSelectionStore.setState({
+      hasSelection: true,
+      selectionMask: afterMask,
+      selectionMaskPending: false,
+      selectionPath: [
+        [
+          { x: 4, y: 4, type: 'freehand' },
+          { x: 12, y: 4, type: 'freehand' },
+          { x: 12, y: 12, type: 'freehand' },
+          { x: 4, y: 12, type: 'freehand' },
+        ],
+      ],
+      bounds: { x: 4, y: 4, width: 8, height: 8 },
+    });
+
+    const compositeAndRender = vi.fn();
+    const { result } = renderHook(() =>
+      useMoveTool({
+        layerRendererRef: { current: renderer },
+        currentTool: 'move',
+        layers: [{ id: 'layerA', visible: true, locked: false, opacity: 100 } as Layer],
+        activeLayerId: 'layerA',
+        width,
+        height,
+        setActiveLayer: vi.fn(),
+        syncAllPendingGpuLayersToCpu: vi.fn(async () => 0),
+        captureBeforeImage: vi.fn(async () => undefined),
+        saveStrokeToHistory: vi.fn(),
+        markLayerDirty: vi.fn(),
+        compositeAndRender,
+        updateThumbnail: vi.fn(),
+      })
+    );
+
+    const rafSpy = vi
+      .spyOn(window, 'requestAnimationFrame')
+      .mockImplementation((callback: FrameRequestCallback) => {
+        callback(0);
+        return 1;
+      });
+    const cancelSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => undefined);
+
+    act(() => {
+      result.current.handleMovePointerDown(6, 6, { ctrlKey: false, pointerId: 171 });
+      result.current.handleMovePointerMove(10, 10, { pointerId: 171 });
+    });
+
+    const previewCanvas = compositeAndRender.mock.calls.find((call) => {
+      const payload = call[0] as
+        | {
+            movePreview?: { layerId: string; canvas?: HTMLCanvasElement };
+          }
+        | undefined;
+      return payload?.movePreview?.layerId === 'layerA';
+    })?.[0]?.movePreview?.canvas;
+    expect(previewCanvas).toBeTruthy();
+    const previewCtx = previewCanvas?.getContext('2d', {
+      willReadFrequently: true,
+    }) as MockContext2D | null;
+    const previewDrawImage = previewCtx
+      ? (previewCtx.drawImage as unknown as ReturnType<typeof vi.fn>)
+      : null;
+    const usedLayerCanvasAsBase =
+      previewDrawImage?.mock.calls.some((call: unknown[]) => call[0] === layerA.canvas) ?? false;
+    expect(usedLayerCanvasAsBase).toBe(false);
 
     rafSpy.mockRestore();
     cancelSpy.mockRestore();

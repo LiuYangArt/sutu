@@ -9,6 +9,7 @@ import {
 import { useDocumentStore } from '@/stores/document';
 import { useViewportStore } from '@/stores/viewport';
 import { useTransformToolbarStore } from '@/stores/transformToolbar';
+import { clearFloatingSelectionHandoff } from '@/stores/floatingSelectionHandoff';
 import { createHistoryEntryId, type HistoryEntry, useHistoryStore } from '@/stores/history';
 import { useSettingsStore } from '@/stores/settings';
 import { useTabletStore } from '@/stores/tablet';
@@ -774,10 +775,12 @@ export function Canvas() {
   }, []);
 
   const onBeforeCanvasMutation = useCallback(() => {
+    clearFloatingSelectionHandoff();
     finalizeFloatingSessionIfNeeded('canvas-mutation');
   }, [finalizeFloatingSessionIfNeeded]);
 
   const onBeforeSelectionMutation = useCallback(() => {
+    clearFloatingSelectionHandoff();
     finalizeFloatingSessionIfNeeded('selection-mutation');
   }, [finalizeFloatingSessionIfNeeded]);
 

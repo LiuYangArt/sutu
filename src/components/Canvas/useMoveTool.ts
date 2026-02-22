@@ -2,6 +2,11 @@ import { useCallback, useEffect, useRef, type RefObject } from 'react';
 import type { Layer } from '@/stores/document';
 import type { ToolType } from '@/stores/tool';
 import { useSelectionStore, type SelectionSnapshot } from '@/stores/selection';
+import { useHistoryStore, type TransformEntry } from '@/stores/history';
+import {
+  clearFloatingSelectionHandoff,
+  consumeFloatingSelectionHandoff,
+} from '@/stores/floatingSelectionHandoff';
 import { LayerRenderer } from '@/utils/layerRenderer';
 
 interface SaveMoveHistoryOptions {
@@ -124,6 +129,51 @@ function createCanvasWithContext(
   }
   if (!ctx) return null;
   return { canvas, ctx };
+}
+
+function createCanvasFromImageData(imageData: ImageData): HTMLCanvasElement | null {
+  const created = createCanvasWithContext(imageData.width, imageData.height);
+  if (!created) return null;
+  created.ctx.putImageData(imageData, 0, 0);
+  return created.canvas;
+}
+
+function masksHaveSameAlpha(a: ImageData, b: ImageData): boolean {
+  if (a === b) return true;
+  if (a.width !== b.width || a.height !== b.height) return false;
+  const length = a.data.length;
+  if (length !== b.data.length) return false;
+  for (let i = 3; i < length; i += 4) {
+    if (a.data[i] !== b.data[i]) return false;
+  }
+  return true;
+}
+
+function getLatestTransformEntryForLayer(layerId: string): TransformEntry | null {
+  const undoStack = useHistoryStore.getState().undoStack;
+  for (let i = undoStack.length - 1; i >= 0; i -= 1) {
+    const entry = undoStack[i];
+    if (!entry || entry.type !== 'transform') continue;
+    if (entry.layers.some((layer) => layer.layerId === layerId)) {
+      return entry;
+    }
+  }
+  return null;
+}
+
+function buildBaseCanvasFromImageAndMask(
+  sourceImage: ImageData,
+  selectionMask: ImageData
+): HTMLCanvasElement | null {
+  const baseCanvas = createCanvasFromImageData(sourceImage);
+  const maskCanvas = createCanvasFromImageData(selectionMask);
+  if (!baseCanvas || !maskCanvas) return null;
+  const ctx = baseCanvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return null;
+  ctx.globalCompositeOperation = 'destination-out';
+  ctx.drawImage(maskCanvas, 0, 0);
+  ctx.globalCompositeOperation = 'source-over';
+  return baseCanvas;
 }
 
 function normalizeClipRect(
@@ -813,6 +863,79 @@ export function useMoveTool({
       const selectionStore = useSelectionStore.getState();
       const selectionMask = selectionStore.hasSelection ? selectionStore.selectionMask : null;
       if (selectionMask) {
+        const handoff = consumeFloatingSelectionHandoff(activeLayerId, selectionMask);
+        let recoveredFromTransformHistory = false;
+        if (handoff) {
+          const handoffBaseCanvas = createCanvasFromImageData(handoff.baseImage);
+          const handoffFloatingCanvas = createCanvasFromImageData(handoff.floatingImage);
+          if (handoffBaseCanvas && handoffFloatingCanvas) {
+            const selectionData = buildSelectionPreviewData({
+              sourceCanvas: handoffFloatingCanvas,
+              selectionMask,
+              bounds: selectionStore.bounds,
+              width,
+              height,
+            });
+            if (selectionData) {
+              floatingSelectionRef.current = {
+                layerId: activeLayerId,
+                baseCanvas: handoffBaseCanvas,
+                selectionData,
+                offsetX: 0,
+                offsetY: 0,
+                selectionMaskRef: selectionMask,
+              };
+            } else {
+              clearFloatingSelectionHandoff();
+            }
+          } else {
+            clearFloatingSelectionHandoff();
+          }
+        }
+
+        if (!floatingSelectionRef.current) {
+          const latestTransformEntry = getLatestTransformEntryForLayer(activeLayerId);
+          const transformLayer = latestTransformEntry?.layers.find(
+            (entry) => entry.layerId === activeLayerId
+          );
+          const beforeMask = latestTransformEntry?.selectionBefore?.selectionMask ?? null;
+          const afterMask = latestTransformEntry?.selectionAfter?.selectionMask ?? null;
+          const canRecoverFromTransform =
+            !!transformLayer &&
+            !!beforeMask &&
+            !!afterMask &&
+            masksHaveSameAlpha(afterMask, selectionMask);
+          if (canRecoverFromTransform && transformLayer && beforeMask) {
+            const recoveredBase = buildBaseCanvasFromImageAndMask(
+              transformLayer.beforeImage,
+              beforeMask
+            );
+            const recoveredFloatingSource =
+              (transformLayer.afterImage && createCanvasFromImageData(transformLayer.afterImage)) ||
+              layer.canvas;
+            if (recoveredBase && recoveredFloatingSource) {
+              const recoveredSelectionData = buildSelectionPreviewData({
+                sourceCanvas: recoveredFloatingSource,
+                selectionMask,
+                bounds: selectionStore.bounds,
+                width,
+                height,
+              });
+              if (recoveredSelectionData) {
+                floatingSelectionRef.current = {
+                  layerId: activeLayerId,
+                  baseCanvas: recoveredBase,
+                  selectionData: recoveredSelectionData,
+                  offsetX: 0,
+                  offsetY: 0,
+                  selectionMaskRef: selectionMask,
+                };
+                recoveredFromTransformHistory = true;
+              }
+            }
+          }
+        }
+
         const floatingState = floatingSelectionRef.current;
         const canReuseFloating =
           !!floatingState &&
@@ -829,6 +952,10 @@ export function useMoveTool({
           session.renderedDeltaX = Number.NaN;
           session.renderedDeltaY = Number.NaN;
           session.selectionBefore = selectionStore.createSnapshot();
+          if (recoveredFromTransformHistory) {
+            session.anchorOffsetX = 0;
+            session.anchorOffsetY = 0;
+          }
           selectionStore.beginMove({ x: canvasX, y: canvasY, type: 'freehand' });
         } else {
           const selectionData = buildSelectionPreviewData({
@@ -869,6 +996,7 @@ export function useMoveTool({
           selectionStore.beginMove({ x: canvasX, y: canvasY, type: 'freehand' });
         }
       } else {
+        clearFloatingSelectionHandoff();
         floatingSelectionRef.current = null;
       }
 
