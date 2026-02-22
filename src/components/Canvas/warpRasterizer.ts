@@ -197,13 +197,14 @@ function isInsideSourceBounds(
   point: TransformPoint,
   sourceBounds: TransformBounds,
   srcRight: number,
-  srcBottom: number
+  srcBottom: number,
+  boundaryPadding = 0
 ): boolean {
   return (
-    point.x >= sourceBounds.x &&
-    point.y >= sourceBounds.y &&
-    point.x <= srcRight &&
-    point.y <= srcBottom
+    point.x >= sourceBounds.x - boundaryPadding &&
+    point.y >= sourceBounds.y - boundaryPadding &&
+    point.x <= srcRight + boundaryPadding &&
+    point.y <= srcBottom + boundaryPadding
   );
 }
 
@@ -211,18 +212,56 @@ function shouldUseEdgeAA(
   point: TransformPoint,
   sourceBounds: TransformBounds,
   srcRight: number,
-  srcBottom: number
+  srcBottom: number,
+  boundaryPadding = 0
 ): boolean {
-  if (!isInsideSourceBounds(point, sourceBounds, srcRight, srcBottom)) {
+  if (!isInsideSourceBounds(point, sourceBounds, srcRight, srcBottom, boundaryPadding)) {
     return true;
   }
+  const left = sourceBounds.x - boundaryPadding;
+  const top = sourceBounds.y - boundaryPadding;
+  const right = srcRight + boundaryPadding;
+  const bottom = srcBottom + boundaryPadding;
   const minDistanceToEdge = Math.min(
-    point.x - sourceBounds.x,
-    srcRight - point.x,
-    point.y - sourceBounds.y,
-    srcBottom - point.y
+    point.x - left,
+    right - point.x,
+    point.y - top,
+    bottom - point.y
   );
   return minDistanceToEdge < EDGE_AA_THRESHOLD;
+}
+
+function resolveSourcePointForSubpixel(args: {
+  point: TransformPoint;
+  source: readonly [TransformPoint, TransformPoint, TransformPoint];
+  destination: readonly [TransformPoint, TransformPoint, TransformPoint];
+  sourceBounds: TransformBounds;
+  srcRight: number;
+  srcBottom: number;
+  sourceEdgePadding: number;
+}): TransformPoint | null {
+  const bary = toBarycentric({
+    point: args.point,
+    a: args.destination[0],
+    b: args.destination[1],
+    c: args.destination[2],
+  });
+  if (!bary) return null;
+
+  const sourcePoint = interpolateSourcePoint(bary, args.source);
+  if (
+    !isInsideSourceBounds(
+      sourcePoint,
+      args.sourceBounds,
+      args.srcRight,
+      args.srcBottom,
+      args.sourceEdgePadding
+    )
+  ) {
+    return null;
+  }
+
+  return sourcePoint;
 }
 
 function sampleTrianglePixel(args: {
@@ -237,6 +276,7 @@ function sampleTrianglePixel(args: {
   sourceBounds: TransformBounds;
   srcRight: number;
   srcBottom: number;
+  sourceEdgePadding: number;
   selectionMask: ImageData | null;
 }): [number, number, number, number] {
   const centerSourcePoint = interpolateSourcePoint(args.centerBary, args.triangle.source);
@@ -244,7 +284,8 @@ function sampleTrianglePixel(args: {
     centerSourcePoint,
     args.sourceBounds,
     args.srcRight,
-    args.srcBottom
+    args.srcBottom,
+    args.sourceEdgePadding
   );
   if (!useEdgeAA) {
     const maskAlpha = args.selectionMask
@@ -270,16 +311,18 @@ function sampleTrianglePixel(args: {
   const sampleCount = EDGE_AA_SUBPIXEL_OFFSETS.length;
 
   for (const offset of EDGE_AA_SUBPIXEL_OFFSETS) {
-    const point = { x: args.x + 0.5 + offset.x, y: args.y + 0.5 + offset.y };
-    const bary = toBarycentric({
+    const point = { x: args.x + offset.x, y: args.y + offset.y };
+    const sourcePoint = resolveSourcePointForSubpixel({
       point,
-      a: args.triangle.destination[0],
-      b: args.triangle.destination[1],
-      c: args.triangle.destination[2],
+      source: args.triangle.source,
+      destination: args.triangle.destination,
+      sourceBounds: args.sourceBounds,
+      srcRight: args.srcRight,
+      srcBottom: args.srcBottom,
+      sourceEdgePadding: args.sourceEdgePadding,
     });
-    if (!bary || !isInsideTriangle(bary)) continue;
+    if (!sourcePoint) continue;
 
-    const sourcePoint = interpolateSourcePoint(bary, args.triangle.source);
     const maskAlpha = args.selectionMask
       ? sampleBilinearAlpha(args.selectionMask, sourcePoint.x, sourcePoint.y)
       : 255;
@@ -329,6 +372,7 @@ function sampleTriangleMaskAlpha(args: {
   sourceBounds: TransformBounds;
   srcRight: number;
   srcBottom: number;
+  sourceEdgePadding: number;
   selectionMask: ImageData;
 }): number {
   const centerSourcePoint = interpolateSourcePoint(args.centerBary, args.triangle.source);
@@ -336,7 +380,8 @@ function sampleTriangleMaskAlpha(args: {
     centerSourcePoint,
     args.sourceBounds,
     args.srcRight,
-    args.srcBottom
+    args.srcBottom,
+    args.sourceEdgePadding
   );
   if (!useEdgeAA) {
     return sampleBilinearAlpha(args.selectionMask, centerSourcePoint.x, centerSourcePoint.y);
@@ -346,15 +391,17 @@ function sampleTriangleMaskAlpha(args: {
   const sampleCount = EDGE_AA_SUBPIXEL_OFFSETS.length;
 
   for (const offset of EDGE_AA_SUBPIXEL_OFFSETS) {
-    const point = { x: args.x + 0.5 + offset.x, y: args.y + 0.5 + offset.y };
-    const bary = toBarycentric({
+    const point = { x: args.x + offset.x, y: args.y + offset.y };
+    const sourcePoint = resolveSourcePointForSubpixel({
       point,
-      a: args.triangle.destination[0],
-      b: args.triangle.destination[1],
-      c: args.triangle.destination[2],
+      source: args.triangle.source,
+      destination: args.triangle.destination,
+      sourceBounds: args.sourceBounds,
+      srcRight: args.srcRight,
+      srcBottom: args.srcBottom,
+      sourceEdgePadding: args.sourceEdgePadding,
     });
-    if (!bary || !isInsideTriangle(bary)) continue;
-    const sourcePoint = interpolateSourcePoint(bary, args.triangle.source);
+    if (!sourcePoint) continue;
     const alpha = sampleBilinearAlpha(args.selectionMask, sourcePoint.x, sourcePoint.y);
     accumAlpha += alpha;
   }
@@ -392,6 +439,7 @@ export function renderWarpTransformedImage(args: {
   });
   const srcRight = args.sourceBounds.x + args.sourceBounds.width - 1;
   const srcBottom = args.sourceBounds.y + args.sourceBounds.height - 1;
+  const sourceEdgePadding = args.baseImage ? 0.75 : 0;
 
   for (const triangle of mesh.triangles) {
     const minX = Math.max(0, Math.floor(triangle.bounds.x));
@@ -401,7 +449,7 @@ export function renderWarpTransformedImage(args: {
 
     for (let y = minY; y <= maxY; y += 1) {
       for (let x = minX; x <= maxX; x += 1) {
-        const point = { x: x + 0.5, y: y + 0.5 };
+        const point = { x, y };
         const bary = toBarycentric({
           point,
           a: triangle.destination[0],
@@ -418,6 +466,7 @@ export function renderWarpTransformedImage(args: {
           sourceBounds: args.sourceBounds,
           srcRight,
           srcBottom,
+          sourceEdgePadding,
           selectionMask: args.selectionMask,
         });
         if (a <= 0) continue;
@@ -454,6 +503,7 @@ export function transformSelectionMaskWarp(args: {
   });
   const srcRight = args.sourceBounds.x + args.sourceBounds.width - 1;
   const srcBottom = args.sourceBounds.y + args.sourceBounds.height - 1;
+  const sourceEdgePadding = 0;
 
   for (const triangle of mesh.triangles) {
     const minX = Math.max(0, Math.floor(triangle.bounds.x));
@@ -463,7 +513,7 @@ export function transformSelectionMaskWarp(args: {
 
     for (let y = minY; y <= maxY; y += 1) {
       for (let x = minX; x <= maxX; x += 1) {
-        const point = { x: x + 0.5, y: y + 0.5 };
+        const point = { x, y };
         const bary = toBarycentric({
           point,
           a: triangle.destination[0],
@@ -479,6 +529,7 @@ export function transformSelectionMaskWarp(args: {
           sourceBounds: args.sourceBounds,
           srcRight,
           srcBottom,
+          sourceEdgePadding,
           selectionMask: args.selectionMask,
         });
         if (alpha <= 0) continue;

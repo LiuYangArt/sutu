@@ -96,3 +96,33 @@
 1. 提取统一 `context-menu bus` 小模块，避免多个组件复制事件名与监听逻辑。  
 2. 在 Playwright 增加“菜单互斥 + warp 角点行为”的可视化回归用例。  
 3. 下一轮再恢复九宫格内部编辑时，必须保证内部点不参与边界曲线端点求值。
+
+---
+
+## 补充复盘：Warp 边缘漏底（二次定位，2026-02-22）
+
+### 新现象
+
+- 在 `Warp` 中仅拉动顶部角点 handle，底边（视觉上未变形的边）仍出现明显锯齿和漏底。  
+- 与 Photoshop 对比时，Sutu 底边 alpha 发生系统性下降，而不是仅在曲边局部出现 AA 过渡。
+
+### 根因
+
+1. **采样坐标系不一致**：warp 光栅路径在像素中心判定与子采样中额外使用了 `+0.5` 偏移，和 projective 路径不一致。  
+   结果：在边界像素上更容易落入“半覆盖”分支，导致本应不透明的边被错误稀释。  
+2. **子采样有效性判定偏差**：子样本仅按目标三角形内外裁剪，未先按源域边界进行统一过滤，遇到网格剖分线与边界叠加时易欠覆盖。  
+3. **边界容差过紧**：base 合成路径需要更稳定的 source 边界容差，避免浮点/插值抖动触发不必要的边缘 AA。
+
+### 修复
+
+1. warp 路径采样坐标对齐 projective（去除额外半像素偏移）。  
+2. 子样本改为先做 barycentric 映射，再按 source bounds + padding 判定有效性。  
+3. `baseImage` 合成场景引入 `sourceEdgePadding`，降低未变形边的误判概率。  
+4. `selection mask warp` 复用同一套 source 边界判定策略，避免像素/遮罩边界行为分叉。
+
+### 回归保障
+
+- 新增用例：`keeps unchanged bottom span opaque after warp top-handle drag`，锁定“只动上边 handle，底边中段不应漏底”。  
+- 回归命令：  
+  1. `pnpm -s vitest run src/components/Canvas/__tests__/useFreeTransformTool.test.ts src/components/Canvas/__tests__/transformMath.test.ts`  
+  2. `pnpm -s typecheck`

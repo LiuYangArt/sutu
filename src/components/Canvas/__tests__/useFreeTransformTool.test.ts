@@ -122,6 +122,18 @@ function hasPartialAlpha(image: ImageData): boolean {
   return false;
 }
 
+function minAlphaOnRow(image: ImageData, y: number, startX: number, endX: number): number {
+  const clampedY = Math.max(0, Math.min(image.height - 1, y));
+  const fromX = Math.max(0, Math.min(image.width - 1, startX));
+  const toX = Math.max(fromX, Math.min(image.width - 1, endX));
+  let minAlpha = 255;
+  for (let x = fromX; x <= toX; x += 1) {
+    const alpha = image.data[(clampedY * image.width + x) * 4 + 3] ?? 0;
+    minAlpha = Math.min(minAlpha, alpha);
+  }
+  return minAlpha;
+}
+
 function countDifferentPixels(a: ImageData, b: ImageData): number {
   const length = Math.min(a.data.length, b.data.length);
   let diff = 0;
@@ -691,6 +703,44 @@ describe('useFreeTransformTool', () => {
     });
 
     expect(hasPartialAlpha(getCurrentImage())).toBe(true);
+  });
+
+  it('keeps unchanged bottom span opaque after warp top-handle drag', () => {
+    const sourceBounds = { x: 20, y: 20, width: 80, height: 80 };
+    const image = createOpaqueRectImage(120, 120, sourceBounds);
+    const { result, getCurrentImage } = setupToolHarness({ image, width: 120, height: 120 });
+
+    act(() => {
+      expect(result.current.openSession()).toBe(true);
+      result.current.setModeLock('warp');
+    });
+
+    const handle = result.current.session?.warp.corners.tl.handleOut;
+    expect(handle).toBeTruthy();
+    if (!handle) return;
+
+    act(() => {
+      expect(
+        result.current.handlePointerDown(handle, {
+          pointerId: 32,
+          ctrlKey: false,
+          metaKey: false,
+          altKey: false,
+          shiftKey: false,
+        })
+      ).toBe(true);
+      result.current.handlePointerMove({ x: handle.x + 24.5, y: handle.y - 18.5 });
+      result.current.handlePointerUp(32);
+    });
+
+    const bottomY = sourceBounds.y + sourceBounds.height - 1;
+    const minAlpha = minAlphaOnRow(
+      getCurrentImage(),
+      bottomY,
+      sourceBounds.x + 8,
+      sourceBounds.x + sourceBounds.width - 12
+    );
+    expect(minAlpha).toBeGreaterThanOrEqual(250);
   });
 
   it('warps corner handle and changes pixels while quad remains unchanged', () => {
