@@ -75,41 +75,33 @@ function sampleBilinearRgba(
   const i01 = idx(x0, y1);
   const i11 = idx(x1, y1);
 
-  const c00r = imageData.data[i00] ?? 0;
-  const c00g = imageData.data[i00 + 1] ?? 0;
-  const c00b = imageData.data[i00 + 2] ?? 0;
-  const c00a = imageData.data[i00 + 3] ?? 0;
+  const a00 = imageData.data[i00 + 3] ?? 0;
+  const a10 = imageData.data[i10 + 3] ?? 0;
+  const a01 = imageData.data[i01 + 3] ?? 0;
+  const a11 = imageData.data[i11 + 3] ?? 0;
+  const alpha0 = a00 * (1 - tx) + a10 * tx;
+  const alpha1 = a01 * (1 - tx) + a11 * tx;
+  const alpha = alpha0 * (1 - ty) + alpha1 * ty;
+  if (alpha <= 0) return [0, 0, 0, 0];
 
-  const c10r = imageData.data[i10] ?? 0;
-  const c10g = imageData.data[i10 + 1] ?? 0;
-  const c10b = imageData.data[i10 + 2] ?? 0;
-  const c10a = imageData.data[i10 + 3] ?? 0;
+  const samplePremulChannel = (channel: number): number => {
+    const c00 = (imageData.data[i00 + channel] ?? 0) * (a00 / 255);
+    const c10 = (imageData.data[i10 + channel] ?? 0) * (a10 / 255);
+    const c01 = (imageData.data[i01 + channel] ?? 0) * (a01 / 255);
+    const c11 = (imageData.data[i11 + channel] ?? 0) * (a11 / 255);
+    const c0 = c00 * (1 - tx) + c10 * tx;
+    const c1 = c01 * (1 - tx) + c11 * tx;
+    return c0 * (1 - ty) + c1 * ty;
+  };
 
-  const c01r = imageData.data[i01] ?? 0;
-  const c01g = imageData.data[i01 + 1] ?? 0;
-  const c01b = imageData.data[i01 + 2] ?? 0;
-  const c01a = imageData.data[i01 + 3] ?? 0;
-
-  const c11r = imageData.data[i11] ?? 0;
-  const c11g = imageData.data[i11 + 1] ?? 0;
-  const c11b = imageData.data[i11 + 2] ?? 0;
-  const c11a = imageData.data[i11 + 3] ?? 0;
-
-  const r0 = c00r * (1 - tx) + c10r * tx;
-  const g0 = c00g * (1 - tx) + c10g * tx;
-  const b0 = c00b * (1 - tx) + c10b * tx;
-  const a0 = c00a * (1 - tx) + c10a * tx;
-
-  const r1 = c01r * (1 - tx) + c11r * tx;
-  const g1 = c01g * (1 - tx) + c11g * tx;
-  const b1 = c01b * (1 - tx) + c11b * tx;
-  const a1 = c01a * (1 - tx) + c11a * tx;
-
+  const alphaNorm = alpha / 255;
+  if (alphaNorm <= 1e-8) return [0, 0, 0, 0];
+  const invAlpha = 1 / alphaNorm;
   return [
-    r0 * (1 - ty) + r1 * ty,
-    g0 * (1 - ty) + g1 * ty,
-    b0 * (1 - ty) + b1 * ty,
-    a0 * (1 - ty) + a1 * ty,
+    clampByte(samplePremulChannel(0) * invAlpha),
+    clampByte(samplePremulChannel(1) * invAlpha),
+    clampByte(samplePremulChannel(2) * invAlpha),
+    clampByte(alpha),
   ];
 }
 

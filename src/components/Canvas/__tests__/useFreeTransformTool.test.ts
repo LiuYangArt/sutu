@@ -706,6 +706,54 @@ describe('useFreeTransformTool', () => {
     expect(hasPartialAlpha(getCurrentImage())).toBe(true);
   });
 
+  it('keeps warp edge partial-alpha pixels tinted instead of dark fringe', () => {
+    const sourceColor = { r: 180, g: 140, b: 90 };
+    const image = createOpaqueRectImage(120, 120, { x: 20, y: 20, width: 80, height: 80 });
+    const { result, getCurrentImage } = setupToolHarness({ image, width: 120, height: 120 });
+
+    act(() => {
+      expect(result.current.openSession()).toBe(true);
+      result.current.setModeLock('warp');
+    });
+
+    const handle = result.current.session?.warp.corners.tl.handleOut;
+    expect(handle).toBeTruthy();
+    if (!handle) return;
+
+    act(() => {
+      expect(
+        result.current.handlePointerDown(handle, {
+          pointerId: 311,
+          ctrlKey: false,
+          metaKey: false,
+          altKey: false,
+          shiftKey: false,
+        })
+      ).toBe(true);
+      result.current.handlePointerMove({ x: handle.x + 22.5, y: handle.y - 18.25 });
+      result.current.handlePointerUp(311);
+    });
+
+    const after = getCurrentImage();
+    let partialCount = 0;
+    let minPartialR = 255;
+    let minPartialG = 255;
+    let minPartialB = 255;
+    for (let i = 0; i < after.data.length; i += 4) {
+      const alpha = after.data[i + 3] ?? 0;
+      if (alpha < 16 || alpha >= 255) continue;
+      partialCount += 1;
+      minPartialR = Math.min(minPartialR, after.data[i] ?? 0);
+      minPartialG = Math.min(minPartialG, after.data[i + 1] ?? 0);
+      minPartialB = Math.min(minPartialB, after.data[i + 2] ?? 0);
+    }
+
+    expect(partialCount).toBeGreaterThan(0);
+    expect(minPartialR).toBeGreaterThanOrEqual(sourceColor.r - 32);
+    expect(minPartialG).toBeGreaterThanOrEqual(sourceColor.g - 32);
+    expect(minPartialB).toBeGreaterThanOrEqual(sourceColor.b - 32);
+  });
+
   it('keeps unchanged bottom span opaque after warp top-handle drag', () => {
     const sourceBounds = { x: 20, y: 20, width: 80, height: 80 };
     const image = createOpaqueRectImage(120, 120, sourceBounds);
