@@ -237,7 +237,6 @@ export function dispatchShortcutKeyboardEvent(event: KeyboardEvent): boolean {
   if (isShortcutEventConsumed(event)) return true;
 
   const shortcutState = useShortcutStore.getState();
-  if (shortcutState.routingMode === 'legacy') return false;
   if (shortcutState.recording) return false;
 
   const binding = keyboardEventToBinding(event);
@@ -253,14 +252,6 @@ export function dispatchShortcutKeyboardEvent(event: KeyboardEvent): boolean {
   markConsumed(event, selectedCommand.id);
   event.preventDefault();
   event.stopPropagation();
-
-  if (import.meta.env.DEV && shortcutState.routingMode === 'hybrid') {
-    console.debug('[shortcuts] runtime hit', {
-      binding,
-      commandId: selectedCommand.id,
-      contexts: runtimeState.activeContexts,
-    });
-  }
 
   runCommand(selectedCommand, 'shortcut', runtimeState);
   return true;

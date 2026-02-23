@@ -118,7 +118,7 @@ export function useKeyboardShortcuts({
     const handleKeyDown = (e: KeyboardEvent) => {
       if (isShortcutEventConsumed(e)) return;
       const shortcutState = useShortcutStore.getState();
-      const isUnifiedMode = shortcutState.routingMode === 'unified' && shortcutState.initialized;
+      const isUnifiedMode = shortcutState.initialized;
       if (e.code === 'Space' && !e.repeat) {
         setSpacePressed(true);
       }

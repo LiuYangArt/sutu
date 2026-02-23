@@ -122,7 +122,7 @@ function App() {
   const handleDebugShortcut = useCallback((e: KeyboardEvent) => {
     if (isShortcutEventConsumed(e)) return;
     const shortcutState = useShortcutStore.getState();
-    if (shortcutState.routingMode === 'unified' && shortcutState.initialized) return;
+    if (shortcutState.initialized) return;
     if (e.shiftKey && e.ctrlKey && e.key.toLowerCase() === 'd') {
       e.preventDefault();
       setShowDebugPanel((prev) => !prev);
@@ -145,7 +145,7 @@ function App() {
     (e: KeyboardEvent) => {
       if (isShortcutEventConsumed(e)) return;
       const shortcutState = useShortcutStore.getState();
-      if (shortcutState.routingMode === 'unified' && shortcutState.initialized) return;
+      if (shortcutState.initialized) return;
       // Ctrl+N: New
       if (e.ctrlKey && e.key.toLowerCase() === 'n') {
         e.preventDefault();

@@ -1,10 +1,10 @@
-export type ShortcutRoutingMode = 'legacy' | 'hybrid' | 'unified';
+export type ShortcutRoutingMode = 'unified';
 
 const ROUTING_MODE_STORAGE_KEY = 'paintboard.shortcutRoutingMode.v1';
-const DEFAULT_ROUTING_MODE: ShortcutRoutingMode = 'hybrid';
+const DEFAULT_ROUTING_MODE: ShortcutRoutingMode = 'unified';
 
 function isRoutingMode(value: string | null): value is ShortcutRoutingMode {
-  return value === 'legacy' || value === 'hybrid' || value === 'unified';
+  return value === 'unified';
 }
 
 export function getDefaultRoutingMode(): ShortcutRoutingMode {

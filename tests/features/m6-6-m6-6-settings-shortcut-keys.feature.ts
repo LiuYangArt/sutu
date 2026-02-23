@@ -13,7 +13,6 @@ describe('[Feature]: M6.6 快捷键系统（Settings > Shortcut Keys，独立快
     store.resetAllBindings();
     store.setPaletteOpen(false);
     store.setRecording(false);
-    store.setRoutingMode('hybrid');
     useShortcutStore.setState({ initialized: true });
   });
 

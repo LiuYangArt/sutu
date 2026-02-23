@@ -1,10 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Download, RotateCcw, Upload, Keyboard, Plus, Check, X, Redo2 } from 'lucide-react';
+import { Download, RotateCcw, Upload, Plus, Check, X, Redo2 } from 'lucide-react';
 import { keyboardEventToBinding, uniqueNormalizedBindings } from '@/shortcuts/binding';
 import { useShortcutStore } from '@/shortcuts/store';
 import { useI18n } from '@/i18n';
 import { detectConflictsForCommand, type ShortcutConflict } from '@/shortcuts/conflict';
-import type { ShortcutRoutingMode } from '@/commands/routingMode';
 import './ShortcutKeysSettings.css';
 
 interface CommandViewItem {
@@ -46,8 +45,6 @@ export function ShortcutKeysSettings(): JSX.Element {
   const { t } = useI18n();
   const commandDefinitions = useShortcutStore((state) => state.commandDefinitions);
   const bindings = useShortcutStore((state) => state.bindings);
-  const routingMode = useShortcutStore((state) => state.routingMode);
-  const setRoutingMode = useShortcutStore((state) => state.setRoutingMode);
   const setCommandBindings = useShortcutStore((state) => state.setCommandBindings);
   const resetCommandBindings = useShortcutStore((state) => state.resetCommandBindings);
   const resetAllBindings = useShortcutStore((state) => state.resetAllBindings);
@@ -336,20 +333,6 @@ export function ShortcutKeysSettings(): JSX.Element {
       <div className="settings-section">
         <label className="settings-label">{t('shortcutKeys.title')}</label>
         <div className="shortcut-keys-actions">
-          <div className="shortcut-keys-routing">
-            <Keyboard size={14} />
-            <span>{t('shortcutKeys.routingMode')}</span>
-            <select
-              className="settings-select"
-              value={routingMode}
-              onChange={(event) => setRoutingMode(event.target.value as ShortcutRoutingMode)}
-            >
-              <option value="legacy">{t('shortcutKeys.routingMode.legacy')}</option>
-              <option value="hybrid">{t('shortcutKeys.routingMode.hybrid')}</option>
-              <option value="unified">{t('shortcutKeys.routingMode.unified')}</option>
-            </select>
-          </div>
-
           <div className="shortcut-keys-toolbar">
             <button className="settings-btn" onClick={handleImportClick}>
               <Upload size={14} />

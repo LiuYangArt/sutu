@@ -20,7 +20,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function isRoutingMode(value: unknown): value is ShortcutRoutingMode {
-  return value === 'legacy' || value === 'hybrid' || value === 'unified';
+  return value === 'unified';
 }
 
 function sanitizeBindingsMap(
@@ -86,7 +86,9 @@ export function parseShortcutsFile(
   const routingModeRaw = parsed.routingMode;
   const routingMode = isRoutingMode(routingModeRaw) ? routingModeRaw : undefined;
   if (routingModeRaw !== undefined && !routingMode) {
-    warnings.push(`Invalid routingMode value dropped: ${String(routingModeRaw)}`);
+    warnings.push(
+      `Deprecated routingMode dropped and forced to unified: ${String(routingModeRaw)}`
+    );
   }
 
   const bindings = sanitizeBindingsMap(parsed.bindings, knownCommandIds, warnings);

@@ -10,14 +10,6 @@
   flex-wrap: wrap;
 }
 
-.shortcut-keys-routing {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  color: var(--text-secondary);
-}
-
 .shortcut-keys-toolbar {
   display: inline-flex;
   align-items: center;

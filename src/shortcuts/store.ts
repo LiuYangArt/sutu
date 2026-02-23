@@ -2,7 +2,6 @@ import { create } from 'zustand';
 import { buildDefaultBindingsMap } from '@/commands/bindings/defaultBindings';
 import {
   getDefaultRoutingMode,
-  loadRoutingModeOverride,
   persistRoutingModeOverride,
   type ShortcutRoutingMode,
 } from '@/commands/routingMode';
@@ -50,7 +49,6 @@ interface ShortcutStoreState {
   initialize: () => Promise<void>;
   setPaletteOpen: (open: boolean) => void;
   setRecording: (recording: boolean) => void;
-  setRoutingMode: (mode: ShortcutRoutingMode) => void;
   setCommandBindings: (commandId: string, bindings: string[]) => SetCommandBindingsResult;
   resetCommandBindings: (commandId: string) => void;
   resetAllBindings: () => void;
@@ -148,7 +146,7 @@ export const useShortcutStore = create<ShortcutStoreState>((set, get) => ({
   bindings: defaultBindings,
   bindingLabels: initialDerived.bindingLabels,
   commandIdsByBinding: initialDerived.commandIdsByBinding,
-  routingMode: loadRoutingModeOverride() ?? getDefaultRoutingMode(),
+  routingMode: getDefaultRoutingMode(),
   paletteOpen: false,
   recording: false,
   initialized: false,
@@ -201,14 +199,6 @@ export const useShortcutStore = create<ShortcutStoreState>((set, get) => ({
 
   setRecording: (recording) => {
     set({ recording });
-  },
-
-  setRoutingMode: (mode) => {
-    const state = get();
-    if (state.routingMode === mode) return;
-    set({ routingMode: mode });
-    persistRoutingModeOverride(mode);
-    void persistShortcuts(state.bindings, mode);
   },
 
   setCommandBindings: (commandId, nextBindings) => {

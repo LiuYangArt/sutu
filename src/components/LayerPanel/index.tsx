@@ -742,7 +742,7 @@ export function LayerPanel(): JSX.Element {
     function handleKeyDown(e: KeyboardEvent) {
       if (isShortcutEventConsumed(e)) return;
       const shortcutState = useShortcutStore.getState();
-      if (shortcutState.routingMode === 'unified' && shortcutState.initialized) return;
+      if (shortcutState.initialized) return;
       if (e.key !== 'F2' || editingLayerId || renameDialog.visible) return;
       if (isEditableTarget(e.target)) return;
       if (selectedLayerIds.length > 1) {
