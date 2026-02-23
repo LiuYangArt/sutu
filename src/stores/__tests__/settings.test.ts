@@ -16,6 +16,7 @@ vi.mock('@tauri-apps/plugin-fs', () => ({
 }));
 
 import {
+  DEFAULT_BRIDGE_SETTINGS,
   DEFAULT_CURSOR_LOD_DEBUG_SETTINGS,
   DEFAULT_NEW_FILE_SETTINGS,
   DEFAULT_QUICK_EXPORT_SETTINGS,
@@ -79,6 +80,7 @@ describe('settings store newFile persistence', () => {
           eraser: null,
         },
       },
+      bridge: { ...DEFAULT_BRIDGE_SETTINGS },
     }));
   });
 
@@ -129,6 +131,7 @@ describe('settings store newFile persistence', () => {
       brush: null,
       eraser: null,
     });
+    expect(state.bridge).toEqual(DEFAULT_BRIDGE_SETTINGS);
     expect(state.tablet.pressureCurvePoints.length).toBeGreaterThanOrEqual(2);
     expect(state.tablet.maxBrushSpeedPxPerMs).toBe(30);
     expect(state.tablet.brushSpeedSmoothingSamples).toBe(3);
@@ -322,6 +325,11 @@ describe('settings store newFile persistence', () => {
           eraser?: string | null;
         };
       };
+      bridge?: {
+        linkMode?: string;
+        port?: number;
+        enableConnection?: boolean;
+      };
     };
     expect(parsed.general?.autosaveIntervalMinutes).toBe(15);
     expect(parsed.general?.openLastFileOnStartup).toBe(false);
@@ -339,6 +347,9 @@ describe('settings store newFile persistence', () => {
     expect(parsed.quickExport?.backgroundPreset).toBe('black');
     expect(parsed.brushLibrary?.selectedPresetByTool?.brush).toBe('preset-soft-round');
     expect(parsed.brushLibrary?.selectedPresetByTool?.eraser).toBe('preset-hard-eraser');
+    expect(parsed.bridge?.linkMode).toBe('manual');
+    expect(parsed.bridge?.port).toBe(30121);
+    expect(parsed.bridge?.enableConnection).toBe(false);
   });
 
   it('persists language changes', async () => {
@@ -493,6 +504,50 @@ describe('settings store newFile persistence', () => {
     const state = useSettingsStore.getState();
 
     expect(state.quickExport.maxSize).toBe(960);
+  });
+
+  it('loads and persists bridge settings', async () => {
+    fsMocks.exists.mockResolvedValue(true);
+    fsMocks.readTextFile.mockResolvedValue(
+      JSON.stringify({
+        bridge: {
+          linkMode: 'auto',
+          port: 30122,
+          enableConnection: true,
+        },
+      })
+    );
+    fsMocks.mkdir.mockResolvedValue(undefined);
+    fsMocks.writeTextFile.mockResolvedValue(undefined);
+
+    await useSettingsStore.getState()._loadSettings();
+    expect(useSettingsStore.getState().bridge).toEqual({
+      linkMode: 'auto',
+      port: 30122,
+      enableConnection: true,
+    });
+
+    useSettingsStore.getState().setBridge({
+      linkMode: 'manual',
+      port: 30121,
+      enableConnection: false,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 600));
+
+    const lastCall = fsMocks.writeTextFile.mock.calls[fsMocks.writeTextFile.mock.calls.length - 1];
+    const content = String(lastCall?.[1] ?? '{}');
+    const parsed = JSON.parse(content) as {
+      bridge?: {
+        linkMode?: string;
+        port?: number;
+        enableConnection?: boolean;
+      };
+    };
+    expect(parsed.bridge).toEqual({
+      linkMode: 'manual',
+      port: 30121,
+      enableConnection: false,
+    });
   });
 
   it('loads and persists selection preview toggles', async () => {

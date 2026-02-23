@@ -16,6 +16,7 @@ import {
   Grid3x3,
   ImageUpscale,
   Share,
+  ChevronsLeftRightEllipsis,
 } from 'lucide-react';
 import { useToolStore } from '@/stores/tool';
 import { useViewportStore } from '@/stores/viewport';
@@ -347,6 +348,11 @@ export function Toolbar(): JSX.Element {
     win.__openQuickExportPanel?.();
   };
 
+  const handleOpenBridgePanel = () => {
+    const win = window as Window & { __openBridgePanel?: () => void };
+    win.__openBridgePanel?.();
+  };
+
   return (
     <header className="toolbar">
       <AppMenu />
@@ -372,6 +378,9 @@ export function Toolbar(): JSX.Element {
           title={t('toolbar.quickExportShortcutTitle', { shortcut: quickExportShortcut })}
         >
           <Share {...ICON_PROPS} />
+        </button>
+        <button onClick={handleOpenBridgePanel} title={t('toolbar.bridge')}>
+          <ChevronsLeftRightEllipsis {...ICON_PROPS} />
         </button>
       </div>
 

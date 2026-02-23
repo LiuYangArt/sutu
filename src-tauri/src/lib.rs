@@ -8,6 +8,7 @@ pub mod abr;
 pub mod app_meta;
 pub mod bench;
 pub mod benchmark;
+pub mod bridge;
 pub mod brush;
 pub mod commands;
 pub mod core;
@@ -253,6 +254,12 @@ pub fn run() {
             // Benchmark
             commands::report_benchmark,
             bench::start_benchmark,
+            // Bridge V2
+            bridge::commands::bridge_get_status,
+            bridge::commands::bridge_set_config,
+            bridge::commands::bridge_enable_connection,
+            bridge::commands::bridge_disable_connection,
+            bridge::commands::bridge_manual_connect,
         ])
         .setup(|_app| {
             #[cfg(debug_assertions)]

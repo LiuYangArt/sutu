@@ -6,6 +6,7 @@ import { PatternLibraryPanel } from './components/PatternLibrary';
 import { BrushLibraryPanel } from './components/BrushLibrary';
 import { CanvasSizePanel } from './components/CanvasSizePanel';
 import { QuickExportPanel } from './components/QuickExportPanel';
+import { BridgePanel } from './components/BridgePanel';
 import { NewFilePanel, type BackgroundPreset } from './components/NewFilePanel';
 import { ConfirmUnsavedChangesDialog } from './components/ConfirmUnsavedChangesDialog';
 import { GradientEditorModal } from './components/GradientEditor/GradientEditorModal';
@@ -43,6 +44,7 @@ declare global {
     __toggleDebugPanel?: () => void;
     __openCanvasSizePanel?: () => void;
     __openQuickExportPanel?: () => void;
+    __openBridgePanel?: () => void;
     __requestNewFile?: () => void;
     __requestAppExit?: () => void;
     __canvasFillLayer?: (color: string) => void;
@@ -99,6 +101,7 @@ function App() {
   const [showBrushLibrary, setShowBrushLibrary] = useState(false);
   const [showCanvasSizePanel, setShowCanvasSizePanel] = useState(false);
   const [showQuickExportPanel, setShowQuickExportPanel] = useState(false);
+  const [showBridgePanel, setShowBridgePanel] = useState(false);
   const [showNewFilePanel, setShowNewFilePanel] = useState(false);
   const [showUnsavedChangesDialog, setShowUnsavedChangesDialog] = useState(false);
   const settingsLoaded = useSettingsStore((s) => s.isLoaded);
@@ -319,6 +322,13 @@ function App() {
       delete window.__openQuickExportPanel;
     };
   }, [setShowQuickExportPanel]);
+
+  useEffect(() => {
+    window.__openBridgePanel = () => setShowBridgePanel(true);
+    return () => {
+      delete window.__openBridgePanel;
+    };
+  }, [setShowBridgePanel]);
 
   useEffect(() => {
     window.__requestNewFile = () => {
@@ -693,6 +703,7 @@ function App() {
         isOpen={showQuickExportPanel}
         onClose={() => setShowQuickExportPanel(false)}
       />
+      <BridgePanel isOpen={showBridgePanel} onClose={() => setShowBridgePanel(false)} />
       <ConfirmUnsavedChangesDialog
         isOpen={showUnsavedChangesDialog}
         onCancel={() => setShowUnsavedChangesDialog(false)}

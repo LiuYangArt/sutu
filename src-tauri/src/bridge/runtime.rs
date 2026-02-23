@@ -1,0 +1,864 @@
+use crate::bridge::errors::{
+    BridgeRuntimeErrorInfo, E_HEARTBEAT_TIMEOUT, E_LAUNCH_FAILED, E_MSG_TOO_LARGE, E_PORT_INVALID,
+    E_PORT_IN_USE, E_PROTO_MISMATCH, E_SHM_ATTACH_FAIL, E_SOCKET_IO, E_STOP_REQUESTED,
+};
+use crate::bridge::framing::{encode_frame, FrameDecoder};
+use crate::bridge::launcher;
+use crate::bridge::protocol::{
+    decode_control_message, encode_control_message, AckMessage, BridgeControlMessage,
+    BridgeTransport, HelloAckMessage, HelloMessage, HEARTBEAT_INTERVAL_MS, HEARTBEAT_TIMEOUT_MS,
+    MAX_CONTROL_MESSAGE_BYTES, MAX_INFLIGHT_FRAMES, PROTOCOL_MAGIC, PROTOCOL_VERSION,
+};
+use crate::bridge::transport_shm;
+use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
+use std::io::{ErrorKind, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+const LISTENER_POLL_INTERVAL: Duration = Duration::from_millis(40);
+const READ_WAIT_INTERVAL: Duration = Duration::from_millis(10);
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum BridgeLinkMode {
+    Auto,
+    Manual,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum BridgeConnectionState {
+    Disabled,
+    Listening,
+    Handshaking,
+    Streaming,
+    Recovering,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BridgeConfig {
+    pub link_mode: BridgeLinkMode,
+    pub port: u16,
+    pub enable_connection: bool,
+    pub blender_path: Option<String>,
+}
+
+impl Default for BridgeConfig {
+    fn default() -> Self {
+        Self {
+            link_mode: BridgeLinkMode::Manual,
+            port: 30121,
+            enable_connection: false,
+            blender_path: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BridgeConfigUpdate {
+    pub link_mode: Option<BridgeLinkMode>,
+    pub port: Option<u16>,
+    pub enable_connection: Option<bool>,
+    pub blender_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BridgeStatus {
+    pub state: BridgeConnectionState,
+    pub enabled: bool,
+    pub mode: BridgeLinkMode,
+    pub port: u16,
+    pub transport: Option<BridgeTransport>,
+    pub degraded: bool,
+    pub session_id: Option<u64>,
+    pub inflight_frames: usize,
+    pub max_inflight_frames: usize,
+    pub last_error: Option<BridgeRuntimeErrorInfo>,
+}
+
+#[derive(Debug)]
+struct BridgeRuntimeCore {
+    config: BridgeConfig,
+    state: BridgeConnectionState,
+    transport: Option<BridgeTransport>,
+    degraded: bool,
+    session_counter: u64,
+    active_session_id: Option<u64>,
+    inflight_frame_ids: VecDeque<u64>,
+    max_inflight_frames: usize,
+    last_error: Option<BridgeRuntimeErrorInfo>,
+}
+
+impl BridgeRuntimeCore {
+    fn new() -> Self {
+        Self {
+            config: BridgeConfig::default(),
+            state: BridgeConnectionState::Disabled,
+            transport: None,
+            degraded: false,
+            session_counter: 0,
+            active_session_id: None,
+            inflight_frame_ids: VecDeque::new(),
+            max_inflight_frames: MAX_INFLIGHT_FRAMES,
+            last_error: None,
+        }
+    }
+
+    fn set_error(&mut self, code: impl Into<String>, message: impl Into<String>) {
+        self.last_error = Some(BridgeRuntimeErrorInfo::new(code, message));
+    }
+
+    fn clear_error(&mut self) {
+        self.last_error = None;
+    }
+
+    fn mark_disabled(&mut self) {
+        self.state = BridgeConnectionState::Disabled;
+        self.transport = None;
+        self.degraded = false;
+        self.active_session_id = None;
+        self.inflight_frame_ids.clear();
+    }
+
+    fn mark_listening(&mut self) {
+        self.state = BridgeConnectionState::Listening;
+        self.transport = None;
+        self.degraded = false;
+        self.active_session_id = None;
+        self.inflight_frame_ids.clear();
+    }
+
+    fn mark_handshaking(&mut self) {
+        self.state = BridgeConnectionState::Handshaking;
+    }
+
+    fn mark_streaming(&mut self, transport: BridgeTransport, degraded: bool) {
+        self.state = BridgeConnectionState::Streaming;
+        self.transport = Some(transport);
+        self.degraded = degraded;
+        self.session_counter = self.session_counter.saturating_add(1);
+        self.active_session_id = Some(self.session_counter);
+        self.inflight_frame_ids.clear();
+    }
+
+    fn mark_recovering(&mut self) {
+        self.state = BridgeConnectionState::Recovering;
+    }
+
+    fn handle_disconnect(&mut self) {
+        if self.config.enable_connection {
+            self.mark_recovering();
+            self.mark_listening();
+        } else {
+            self.mark_disabled();
+        }
+    }
+
+    fn register_frame(&mut self, frame_id: u64) -> Option<u64> {
+        if self.inflight_frame_ids.len() >= self.max_inflight_frames {
+            let dropped = self.inflight_frame_ids.pop_front();
+            self.inflight_frame_ids.push_back(frame_id);
+            return dropped;
+        }
+        self.inflight_frame_ids.push_back(frame_id);
+        None
+    }
+
+    fn ack_frame(&mut self, frame_id: u64) {
+        if let Some(index) = self
+            .inflight_frame_ids
+            .iter()
+            .position(|id| *id == frame_id)
+        {
+            let _ = self.inflight_frame_ids.remove(index);
+        }
+    }
+
+    fn status_snapshot(&self) -> BridgeStatus {
+        BridgeStatus {
+            state: self.state,
+            enabled: self.config.enable_connection,
+            mode: self.config.link_mode,
+            port: self.config.port,
+            transport: self.transport,
+            degraded: self.degraded,
+            session_id: self.active_session_id,
+            inflight_frames: self.inflight_frame_ids.len(),
+            max_inflight_frames: self.max_inflight_frames,
+            last_error: self.last_error.clone(),
+        }
+    }
+}
+
+struct BridgeWorkerHandle {
+    stop_tx: Sender<()>,
+    join_handle: JoinHandle<()>,
+}
+
+pub struct BridgeRuntimeManager {
+    core: Arc<Mutex<BridgeRuntimeCore>>,
+    worker: Mutex<Option<BridgeWorkerHandle>>,
+}
+
+impl BridgeRuntimeManager {
+    pub fn new() -> Self {
+        Self {
+            core: Arc::new(Mutex::new(BridgeRuntimeCore::new())),
+            worker: Mutex::new(None),
+        }
+    }
+
+    pub fn get_status(&self) -> BridgeStatus {
+        lock_or_recover(&self.core).status_snapshot()
+    }
+
+    pub fn set_config(
+        &self,
+        update: BridgeConfigUpdate,
+    ) -> Result<BridgeStatus, BridgeRuntimeErrorInfo> {
+        let (enabled_after_update, should_stop) = {
+            let mut core = lock_or_recover(&self.core);
+
+            if let Some(port) = update.port {
+                validate_port(port)?;
+                core.config.port = port;
+            }
+            if let Some(link_mode) = update.link_mode {
+                core.config.link_mode = link_mode;
+            }
+            if let Some(enable_connection) = update.enable_connection {
+                core.config.enable_connection = enable_connection;
+            }
+            if let Some(blender_path) = update.blender_path {
+                let trimmed = blender_path.trim();
+                core.config.blender_path = if trimmed.is_empty() {
+                    None
+                } else {
+                    Some(trimmed.to_string())
+                };
+            }
+            if !core.config.enable_connection {
+                core.mark_disabled();
+            }
+            (
+                core.config.enable_connection,
+                !core.config.enable_connection,
+            )
+        };
+
+        if should_stop {
+            self.stop_worker();
+            return Ok(self.get_status());
+        }
+
+        if enabled_after_update {
+            self.restart_worker();
+        }
+        Ok(self.get_status())
+    }
+
+    pub fn enable_connection(&self) -> Result<BridgeStatus, BridgeRuntimeErrorInfo> {
+        {
+            let mut core = lock_or_recover(&self.core);
+            validate_port(core.config.port)?;
+            core.config.enable_connection = true;
+            core.clear_error();
+            core.mark_listening();
+        }
+        self.restart_worker();
+        Ok(self.get_status())
+    }
+
+    pub fn disable_connection(&self) -> Result<BridgeStatus, BridgeRuntimeErrorInfo> {
+        {
+            let mut core = lock_or_recover(&self.core);
+            core.config.enable_connection = false;
+            core.mark_disabled();
+        }
+        self.stop_worker();
+        Ok(self.get_status())
+    }
+
+    pub fn manual_connect(&self) -> Result<BridgeStatus, BridgeRuntimeErrorInfo> {
+        {
+            let mut core = lock_or_recover(&self.core);
+            validate_port(core.config.port)?;
+            core.config.link_mode = BridgeLinkMode::Manual;
+            core.config.enable_connection = true;
+            core.clear_error();
+            core.mark_listening();
+        }
+        self.restart_worker();
+        Ok(self.get_status())
+    }
+
+    fn restart_worker(&self) {
+        self.stop_worker();
+        self.start_worker();
+    }
+
+    fn start_worker(&self) {
+        {
+            let core = lock_or_recover(&self.core);
+            if !core.config.enable_connection {
+                return;
+            }
+        }
+
+        let (stop_tx, stop_rx) = mpsc::channel::<()>();
+        let core = Arc::clone(&self.core);
+        let join_handle = thread::spawn(move || {
+            worker_main(core, stop_rx);
+        });
+        let mut worker_guard = lock_or_recover(&self.worker);
+        *worker_guard = Some(BridgeWorkerHandle {
+            stop_tx,
+            join_handle,
+        });
+    }
+
+    fn stop_worker(&self) {
+        let worker = {
+            let mut worker_guard = lock_or_recover(&self.worker);
+            worker_guard.take()
+        };
+        if let Some(handle) = worker {
+            let _ = handle.stop_tx.send(());
+            let _ = handle.join_handle.join();
+        }
+    }
+}
+
+pub fn global_bridge_runtime() -> &'static BridgeRuntimeManager {
+    static RUNTIME: OnceLock<BridgeRuntimeManager> = OnceLock::new();
+    RUNTIME.get_or_init(BridgeRuntimeManager::new)
+}
+
+fn lock_or_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    match mutex.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
+fn validate_port(port: u16) -> Result<(), BridgeRuntimeErrorInfo> {
+    if (1024..=65535).contains(&port) {
+        Ok(())
+    } else {
+        Err(BridgeRuntimeErrorInfo::new(
+            E_PORT_INVALID,
+            format!("bridge port must be in range 1024-65535, got {port}"),
+        ))
+    }
+}
+
+fn worker_main(core: Arc<Mutex<BridgeRuntimeCore>>, stop_rx: Receiver<()>) {
+    let mut backoff = ReconnectBackoff::new();
+
+    loop {
+        if is_stop_requested(&stop_rx) {
+            break;
+        }
+
+        let config = {
+            let core_guard = lock_or_recover(&core);
+            if !core_guard.config.enable_connection {
+                break;
+            }
+            core_guard.config.clone()
+        };
+
+        if config.link_mode == BridgeLinkMode::Auto {
+            if let Err(message) =
+                launcher::try_launch_blender(config.blender_path.as_deref(), config.port)
+            {
+                let mut core_guard = lock_or_recover(&core);
+                core_guard.set_error(E_LAUNCH_FAILED, message);
+                tracing::warn!(
+                    target: "sutu::bridge",
+                    "bridge auto launch failed, mode fallback remains listening"
+                );
+            }
+        }
+
+        match TcpListener::bind(("127.0.0.1", config.port)) {
+            Ok(listener) => {
+                if let Err(error) = listener.set_nonblocking(true) {
+                    let mut core_guard = lock_or_recover(&core);
+                    core_guard.set_error(
+                        E_SOCKET_IO,
+                        format!("failed to set nonblocking listener: {error}"),
+                    );
+                    core_guard.mark_recovering();
+                    drop(core_guard);
+                    thread::sleep(backoff.next_delay());
+                    continue;
+                }
+
+                {
+                    let mut core_guard = lock_or_recover(&core);
+                    core_guard.clear_error();
+                    core_guard.mark_listening();
+                }
+
+                backoff.reset();
+                let keep_rebinding = listen_loop(listener, &core, &stop_rx);
+                if !keep_rebinding {
+                    break;
+                }
+            }
+            Err(error) => {
+                let code = match error.kind() {
+                    ErrorKind::AddrInUse => E_PORT_IN_USE,
+                    _ => E_SOCKET_IO,
+                };
+                let mut core_guard = lock_or_recover(&core);
+                core_guard.set_error(
+                    code,
+                    format!("failed to bind 127.0.0.1:{}: {error}", config.port),
+                );
+                core_guard.mark_recovering();
+                drop(core_guard);
+                thread::sleep(backoff.next_delay());
+            }
+        }
+    }
+}
+
+fn listen_loop(
+    listener: TcpListener,
+    core: &Arc<Mutex<BridgeRuntimeCore>>,
+    stop_rx: &Receiver<()>,
+) -> bool {
+    loop {
+        if is_stop_requested(stop_rx) {
+            return false;
+        }
+
+        match listener.accept() {
+            Ok((stream, addr)) => {
+                if !addr.ip().is_loopback() {
+                    continue;
+                }
+
+                match handle_client(stream, core, stop_rx) {
+                    Ok(()) => {
+                        let mut core_guard = lock_or_recover(core);
+                        core_guard.handle_disconnect();
+                    }
+                    Err(error) => {
+                        if error.code == E_STOP_REQUESTED {
+                            return false;
+                        }
+
+                        let mut core_guard = lock_or_recover(core);
+                        core_guard.last_error = Some(error);
+                        core_guard.mark_recovering();
+                        core_guard.handle_disconnect();
+                    }
+                }
+            }
+            Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                thread::sleep(LISTENER_POLL_INTERVAL);
+            }
+            Err(error) => {
+                let mut core_guard = lock_or_recover(core);
+                core_guard.set_error(E_SOCKET_IO, format!("listener accept failed: {error}"));
+                core_guard.mark_recovering();
+                return true;
+            }
+        }
+    }
+}
+
+fn handle_client(
+    mut stream: TcpStream,
+    core: &Arc<Mutex<BridgeRuntimeCore>>,
+    stop_rx: &Receiver<()>,
+) -> Result<(), BridgeRuntimeErrorInfo> {
+    stream
+        .set_read_timeout(Some(Duration::from_millis(200)))
+        .map_err(|error| {
+            BridgeRuntimeErrorInfo::new(E_SOCKET_IO, format!("failed to set read timeout: {error}"))
+        })?;
+    stream
+        .set_write_timeout(Some(Duration::from_millis(200)))
+        .map_err(|error| {
+            BridgeRuntimeErrorInfo::new(
+                E_SOCKET_IO,
+                format!("failed to set write timeout: {error}"),
+            )
+        })?;
+
+    {
+        let mut core_guard = lock_or_recover(core);
+        core_guard.mark_handshaking();
+    }
+
+    let mut decoder = FrameDecoder::new(MAX_CONTROL_MESSAGE_BYTES);
+    let handshake_deadline = Instant::now() + Duration::from_millis(HEARTBEAT_TIMEOUT_MS);
+    let hello = match read_next_control_message(
+        &mut stream,
+        &mut decoder,
+        stop_rx,
+        Some(handshake_deadline),
+    )? {
+        Some(BridgeControlMessage::Hello(message)) => message,
+        Some(_) => {
+            send_reject_hello_ack(&mut stream, "first message must be hello");
+            return Err(BridgeRuntimeErrorInfo::new(
+                E_PROTO_MISMATCH,
+                "first message must be hello",
+            ));
+        }
+        None => {
+            return Err(BridgeRuntimeErrorInfo::new(
+                E_PROTO_MISMATCH,
+                "hello handshake timed out",
+            ))
+        }
+    };
+
+    validate_hello(&hello)?;
+    let (selected_transport, degraded) = select_transport(&hello.capabilities)?;
+    let hello_ack = BridgeControlMessage::HelloAck(HelloAckMessage {
+        accepted: true,
+        server_version: env!("CARGO_PKG_VERSION").to_string(),
+        selected_transport: Some(selected_transport),
+        reason: None,
+    });
+    write_control_message(&mut stream, &hello_ack)?;
+
+    {
+        let mut core_guard = lock_or_recover(core);
+        core_guard.clear_error();
+        core_guard.mark_streaming(selected_transport, degraded);
+    }
+
+    let heartbeat_timeout = Duration::from_millis(HEARTBEAT_TIMEOUT_MS);
+    let heartbeat_interval = Duration::from_millis(HEARTBEAT_INTERVAL_MS);
+    let mut last_heartbeat = Instant::now();
+
+    loop {
+        if is_stop_requested(stop_rx) {
+            return Err(BridgeRuntimeErrorInfo::new(
+                E_STOP_REQUESTED,
+                "bridge worker stop requested",
+            ));
+        }
+
+        let next_deadline = Instant::now() + heartbeat_interval;
+        match read_next_control_message(&mut stream, &mut decoder, stop_rx, Some(next_deadline))? {
+            Some(message) => match message {
+                BridgeControlMessage::Heartbeat(_) => {
+                    last_heartbeat = Instant::now();
+                    let response = BridgeControlMessage::Heartbeat(
+                        crate::bridge::protocol::HeartbeatMessage {
+                            timestamp_ms: now_millis(),
+                        },
+                    );
+                    write_control_message(&mut stream, &response)?;
+                }
+                BridgeControlMessage::StartStream(_) => {
+                    let ack = BridgeControlMessage::Ack(AckMessage { frame_id: 0 });
+                    write_control_message(&mut stream, &ack)?;
+                }
+                BridgeControlMessage::StopStream(_) => {
+                    return Ok(());
+                }
+                BridgeControlMessage::FrameMeta(meta) => {
+                    let dropped = {
+                        let mut core_guard = lock_or_recover(core);
+                        core_guard.register_frame(meta.frame_id)
+                    };
+                    if let Some(dropped_frame_id) = dropped {
+                        let session_id =
+                            lock_or_recover(core).active_session_id.unwrap_or_default();
+                        tracing::warn!(
+                            target: "sutu::bridge",
+                            session_id,
+                            frame_id = meta.frame_id,
+                            drop_reason = "max_inflight_frames",
+                            dropped_frame_id,
+                            "bridge dropped stale inflight frame"
+                        );
+                    }
+                }
+                BridgeControlMessage::Ack(ack) => {
+                    let mut core_guard = lock_or_recover(core);
+                    core_guard.ack_frame(ack.frame_id);
+                }
+                BridgeControlMessage::Error(error_message) => {
+                    let mut core_guard = lock_or_recover(core);
+                    core_guard.set_error(error_message.code, error_message.message);
+                }
+                BridgeControlMessage::Hello(_) | BridgeControlMessage::HelloAck(_) => {
+                    return Err(BridgeRuntimeErrorInfo::new(
+                        E_PROTO_MISMATCH,
+                        "unexpected hello message in streaming phase",
+                    ));
+                }
+            },
+            None => {
+                if last_heartbeat.elapsed() > heartbeat_timeout {
+                    return Err(BridgeRuntimeErrorInfo::new(
+                        E_HEARTBEAT_TIMEOUT,
+                        "heartbeat timeout",
+                    ));
+                }
+            }
+        }
+    }
+}
+
+fn validate_hello(message: &HelloMessage) -> Result<(), BridgeRuntimeErrorInfo> {
+    if message.magic != PROTOCOL_MAGIC {
+        return Err(BridgeRuntimeErrorInfo::new(
+            E_PROTO_MISMATCH,
+            format!("protocol magic mismatch: {}", message.magic),
+        ));
+    }
+    if message.protocol_version != PROTOCOL_VERSION {
+        return Err(BridgeRuntimeErrorInfo::new(
+            E_PROTO_MISMATCH,
+            format!(
+                "protocol version mismatch: expected {PROTOCOL_VERSION}, got {}",
+                message.protocol_version
+            ),
+        ));
+    }
+    Ok(())
+}
+
+fn select_transport(
+    capabilities: &[String],
+) -> Result<(BridgeTransport, bool), BridgeRuntimeErrorInfo> {
+    let has_shm = capabilities
+        .iter()
+        .any(|capability| capability == "shm_ring");
+    let has_tcp_lz4 = capabilities
+        .iter()
+        .any(|capability| capability == "tcp_lz4");
+
+    if has_shm {
+        if transport_shm::is_available() {
+            return Ok((BridgeTransport::Shm, false));
+        }
+        if has_tcp_lz4 {
+            return Ok((BridgeTransport::TcpLz4, true));
+        }
+        return Err(BridgeRuntimeErrorInfo::new(
+            E_SHM_ATTACH_FAIL,
+            "shared memory requested but unavailable and tcp_lz4 fallback missing",
+        ));
+    }
+
+    if has_tcp_lz4 {
+        return Ok((BridgeTransport::TcpLz4, false));
+    }
+
+    Err(BridgeRuntimeErrorInfo::new(
+        E_PROTO_MISMATCH,
+        "no compatible transport capability",
+    ))
+}
+
+fn send_reject_hello_ack(stream: &mut TcpStream, reason: &str) {
+    let reject = BridgeControlMessage::HelloAck(HelloAckMessage {
+        accepted: false,
+        server_version: env!("CARGO_PKG_VERSION").to_string(),
+        selected_transport: None,
+        reason: Some(reason.to_string()),
+    });
+    let _ = write_control_message(stream, &reject);
+}
+
+fn write_control_message(
+    stream: &mut TcpStream,
+    message: &BridgeControlMessage,
+) -> Result<(), BridgeRuntimeErrorInfo> {
+    let payload = encode_control_message(message)?;
+    if payload.len() > MAX_CONTROL_MESSAGE_BYTES {
+        return Err(BridgeRuntimeErrorInfo::new(
+            E_MSG_TOO_LARGE,
+            format!(
+                "control message exceeds maximum payload: {} > {}",
+                payload.len(),
+                MAX_CONTROL_MESSAGE_BYTES
+            ),
+        ));
+    }
+    let framed = encode_frame(&payload)?;
+    stream.write_all(&framed).map_err(|error| {
+        BridgeRuntimeErrorInfo::new(
+            E_SOCKET_IO,
+            format!("failed to write framed message: {error}"),
+        )
+    })?;
+    Ok(())
+}
+
+fn read_next_control_message(
+    stream: &mut TcpStream,
+    decoder: &mut FrameDecoder,
+    stop_rx: &Receiver<()>,
+    deadline: Option<Instant>,
+) -> Result<Option<BridgeControlMessage>, BridgeRuntimeErrorInfo> {
+    loop {
+        if is_stop_requested(stop_rx) {
+            return Err(BridgeRuntimeErrorInfo::new(
+                E_STOP_REQUESTED,
+                "bridge worker stop requested",
+            ));
+        }
+        if let Some(end_at) = deadline {
+            if Instant::now() >= end_at {
+                return Ok(None);
+            }
+        }
+
+        let mut buffer = [0u8; 4096];
+        match stream.read(&mut buffer) {
+            Ok(0) => {
+                return Err(BridgeRuntimeErrorInfo::new(
+                    E_SOCKET_IO,
+                    "socket closed by peer",
+                ))
+            }
+            Ok(read_bytes) => {
+                let frames = decoder.push_bytes(&buffer[..read_bytes])?;
+                if frames.is_empty() {
+                    continue;
+                }
+                if let Some(payload) = frames.into_iter().next() {
+                    let message = decode_control_message(&payload)?;
+                    return Ok(Some(message));
+                }
+            }
+            Err(error)
+                if error.kind() == ErrorKind::WouldBlock
+                    || error.kind() == ErrorKind::TimedOut
+                    || error.kind() == ErrorKind::Interrupted =>
+            {
+                thread::sleep(READ_WAIT_INTERVAL);
+                continue;
+            }
+            Err(error) => {
+                return Err(BridgeRuntimeErrorInfo::new(
+                    E_SOCKET_IO,
+                    format!("failed to read socket: {error}"),
+                ))
+            }
+        }
+    }
+}
+
+fn is_stop_requested(stop_rx: &Receiver<()>) -> bool {
+    match stop_rx.try_recv() {
+        Ok(_) | Err(TryRecvError::Disconnected) => true,
+        Err(TryRecvError::Empty) => false,
+    }
+}
+
+fn now_millis() -> u64 {
+    match SystemTime::now().duration_since(UNIX_EPOCH) {
+        Ok(duration) => duration.as_millis() as u64,
+        Err(_) => 0,
+    }
+}
+
+struct ReconnectBackoff {
+    schedule_ms: [u64; 4],
+    index: usize,
+}
+
+impl ReconnectBackoff {
+    fn new() -> Self {
+        Self {
+            schedule_ms: [500, 1000, 2000, 5000],
+            index: 0,
+        }
+    }
+
+    fn next_delay(&mut self) -> Duration {
+        let index = self.index.min(self.schedule_ms.len() - 1);
+        let delay_ms = self.schedule_ms[index];
+        if self.index < self.schedule_ms.len() - 1 {
+            self.index += 1;
+        }
+        Duration::from_millis(delay_ms)
+    }
+
+    fn reset(&mut self) {
+        self.index = 0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bridge_runtime_state_machine_enable_manual_auto_disconnect_reconnect() {
+        let mut core = BridgeRuntimeCore::new();
+        assert_eq!(core.state, BridgeConnectionState::Disabled);
+
+        core.config.enable_connection = true;
+        core.config.link_mode = BridgeLinkMode::Manual;
+        core.mark_listening();
+        assert_eq!(core.state, BridgeConnectionState::Listening);
+
+        core.mark_handshaking();
+        assert_eq!(core.state, BridgeConnectionState::Handshaking);
+
+        core.mark_streaming(BridgeTransport::TcpLz4, false);
+        assert_eq!(core.state, BridgeConnectionState::Streaming);
+        assert_eq!(core.transport, Some(BridgeTransport::TcpLz4));
+
+        core.handle_disconnect();
+        assert_eq!(core.state, BridgeConnectionState::Listening);
+
+        core.config.link_mode = BridgeLinkMode::Auto;
+        core.mark_listening();
+        assert_eq!(core.status_snapshot().mode, BridgeLinkMode::Auto);
+
+        core.config.enable_connection = false;
+        core.handle_disconnect();
+        assert_eq!(core.state, BridgeConnectionState::Disabled);
+    }
+
+    #[test]
+    fn bridge_runtime_backpressure_drops_oldest_unacked_frame() {
+        let mut core = BridgeRuntimeCore::new();
+        core.config.enable_connection = true;
+        core.mark_streaming(BridgeTransport::TcpLz4, false);
+
+        assert_eq!(core.register_frame(1), None);
+        assert_eq!(core.register_frame(2), None);
+        assert_eq!(core.register_frame(3), None);
+        assert_eq!(core.register_frame(4), Some(1));
+        assert_eq!(
+            core.inflight_frame_ids
+                .iter()
+                .copied()
+                .collect::<Vec<u64>>(),
+            vec![2, 3, 4]
+        );
+
+        core.ack_frame(3);
+        assert_eq!(
+            core.inflight_frame_ids
+                .iter()
+                .copied()
+                .collect::<Vec<u64>>(),
+            vec![2, 4]
+        );
+    }
+}
