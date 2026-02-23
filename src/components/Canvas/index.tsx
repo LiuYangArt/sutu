@@ -100,6 +100,7 @@ import {
   dispatchGlobalContextMenuOpened,
   subscribeGlobalContextMenuOpened,
 } from '@/utils/contextMenuBus';
+import { getNextAutoLayerName } from '@/utils/layerName';
 import {
   getGpuTransformDiagEvents,
   getGpuTransformDiagSnapshot,
@@ -204,6 +205,8 @@ declare global {
   interface Window {
     __canvasFillLayer?: (color: string) => void;
     __canvasClearSelection?: () => void;
+    __canvasCopyImage?: () => void | Promise<void>;
+    __canvasBeforeSelectionMutation?: () => void;
     __canvasClearLayer?: () => void;
     __getLayerImageData?: (layerId: string) => Promise<string | undefined>;
     __getLayerImageBytes?: (layerId: string) => Promise<number[] | undefined>;
@@ -852,6 +855,13 @@ export function Canvas() {
   const onBeforeSelectionMutation = useCallback(() => {
     finalizeFloatingSessionIfNeeded('selection-mutation');
   }, [finalizeFloatingSessionIfNeeded]);
+
+  useEffect(() => {
+    window.__canvasBeforeSelectionMutation = onBeforeSelectionMutation;
+    return () => {
+      delete window.__canvasBeforeSelectionMutation;
+    };
+  }, [onBeforeSelectionMutation]);
 
   const clearPendingSelectionAutoFillPreview = useCallback(() => {
     setPendingSelectionAutoFillPreview(null);
@@ -2674,6 +2684,7 @@ export function Canvas() {
     jumpToHistoryIndex,
     handleClearLayer,
     handleDuplicateLayer,
+    handleCopyImage: handleCopyActiveLayerImage,
     handlePreviewLayerBlendMode,
     handleClearLayerBlendModePreview,
     handleSetLayerOpacity,
@@ -3028,7 +3039,10 @@ export function Canvas() {
     handleCopyImage: handleCopyActiveLayerImage,
     handleCreateLayer: () => {
       const doc = useDocumentStore.getState();
-      doc.addLayer({ name: `Layer ${doc.layers.length + 1}`, type: 'raster' });
+      doc.addLayer({
+        name: getNextAutoLayerName(doc.layers, t('layerPanel.defaultLayerName')),
+        type: 'raster',
+      });
     },
     handleMergeSelectedLayers: () => {
       const selectedIds = useDocumentStore.getState().selectedLayerIds;

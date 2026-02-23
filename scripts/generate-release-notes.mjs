@@ -116,6 +116,23 @@ function normalizeIssueLabels(labels) {
     .filter(Boolean);
 }
 
+function normalizeIssueStateReason(item) {
+  const raw = String(item?.state_reason || item?.stateReason || '').trim().toLowerCase();
+  if (!raw) {
+    return '';
+  }
+  if (raw === 'completed') {
+    return 'completed';
+  }
+  if (raw === 'not_planned' || raw === 'not-planned') {
+    return 'not_planned';
+  }
+  if (raw === 'duplicate') {
+    return 'duplicate';
+  }
+  return raw;
+}
+
 function normalizeIssueItem(item, repo) {
   if (!item || typeof item !== 'object') {
     return null;
@@ -139,12 +156,14 @@ function normalizeIssueItem(item, repo) {
   const fallbackUrl = repo ? `https://github.com/${repo}/issues/${number}` : '';
   const url = String(item.html_url || item.url || fallbackUrl).trim() || fallbackUrl;
   const labels = normalizeIssueLabels(item.labels);
+  const closeReason = normalizeIssueStateReason(item);
 
   return {
     number,
     title,
     closedAt,
     closedAtMs,
+    closeReason,
     url,
     labels,
   };
@@ -205,6 +224,9 @@ async function collectResolvedIssuesBetweenTags({ repo, previousTagDate, current
         continue;
       }
       if (normalized.closedAtMs <= fromMs || normalized.closedAtMs > toMs) {
+        continue;
+      }
+      if (normalized.closeReason !== 'completed') {
         continue;
       }
       if (seen.has(normalized.number)) {

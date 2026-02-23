@@ -25,6 +25,7 @@ import { useSettingsStore } from '@/stores/settings';
 import { useFileStore } from '@/stores/file';
 import { useDocumentStore } from '@/stores/document';
 import { useI18n } from '@/i18n';
+import { useShortcutLabel } from '@/shortcuts/store';
 import { GradientToolIcon } from '@/components/common/GradientToolIcon';
 import { BrushToolbar } from './BrushToolbar';
 import { GradientToolbar } from './GradientToolbar';
@@ -69,6 +70,16 @@ function AppMenu(): JSX.Element {
   const isDirty = useDocumentStore((s) => s.isDirty);
   const filePath = useDocumentStore((s) => s.filePath);
   const showUnsavedIndicator = isDirty || !filePath;
+  const shortcutNew = useShortcutLabel('file.new', 'Ctrl+N');
+  const shortcutOpen = useShortcutLabel('file.open', 'Ctrl+O');
+  const shortcutSave = useShortcutLabel('file.save', 'Ctrl+S');
+  const shortcutSaveAs = useShortcutLabel('file.saveAs', 'Ctrl+Shift+S');
+  const shortcutQuickExport = useShortcutLabel('file.quickExport', 'Ctrl+Shift+E');
+  const shortcutSettings = useShortcutLabel('settings.toggle', 'Ctrl+Alt+Shift+U');
+  const shortcutBrushPanel = useShortcutLabel('panel.brushSettings.toggle', 'F5');
+  const shortcutHistoryPanel = useShortcutLabel('panel.history.toggle', 'Ctrl+H');
+  const shortcutPatternLibrary = useShortcutLabel('panel.patternLibrary.toggle', 'F6');
+  const shortcutBrushLibrary = useShortcutLabel('panel.brushLibrary.toggle', 'Ctrl+F5');
 
   // Close menu when clicking outside
   useEffect(() => {
@@ -171,13 +182,13 @@ function AppMenu(): JSX.Element {
           <button className="menu-item" onClick={handleNew}>
             <FilePlus size={16} />
             <span>{t('toolbar.menu.new')}</span>
-            <span className="shortcut">Ctrl+N</span>
+            <span className="shortcut">{shortcutNew}</span>
           </button>
 
           <button className="menu-item" onClick={handleOpen} disabled={isLoading}>
             <FolderOpen size={16} />
             <span>{t('toolbar.menu.open')}</span>
-            <span className="shortcut">Ctrl+O</span>
+            <span className="shortcut">{shortcutOpen}</span>
           </button>
 
           <div
@@ -217,19 +228,19 @@ function AppMenu(): JSX.Element {
               {t('toolbar.menu.save')}
               {showUnsavedIndicator ? ' *' : ''}
             </span>
-            <span className="shortcut">Ctrl+S</span>
+            <span className="shortcut">{shortcutSave}</span>
           </button>
 
           <button className="menu-item" onClick={handleSaveAs} disabled={isSaving}>
             <Save size={16} />
             <span>{t('toolbar.menu.saveAs')}</span>
-            <span className="shortcut">Ctrl+Shift+S</span>
+            <span className="shortcut">{shortcutSaveAs}</span>
           </button>
 
           <button className="menu-item" onClick={handleOpenQuickExport}>
             <Share size={16} />
             <span>{t('toolbar.menu.export')}</span>
-            <span className="shortcut">Ctrl+Shift+E</span>
+            <span className="shortcut">{shortcutQuickExport}</span>
           </button>
 
           <div className="menu-divider" />
@@ -237,6 +248,7 @@ function AppMenu(): JSX.Element {
           <button className="menu-item" onClick={handleOpenSettings}>
             <Settings size={16} />
             <span>{t('toolbar.menu.settings')}</span>
+            <span className="shortcut">{shortcutSettings}</span>
           </button>
 
           <div
@@ -253,7 +265,7 @@ function AppMenu(): JSX.Element {
                 <button className="menu-item" onClick={handleToggleBrushPanel}>
                   <Paintbrush size={14} />
                   <span>{t('toolbar.menu.panels.brushSettings')}</span>
-                  <span className="shortcut">F5</span>
+                  <span className="shortcut">{shortcutBrushPanel}</span>
                 </button>
                 <button className="menu-item" onClick={handleToggleGradientPanel}>
                   <GradientToolIcon size={14} strokeWidth={1.5} />
@@ -262,7 +274,7 @@ function AppMenu(): JSX.Element {
                 <button className="menu-item" onClick={handleToggleHistoryPanel}>
                   <Undo2 size={14} />
                   <span>{t('toolbar.menu.panels.history')}</span>
-                  <span className="shortcut">Ctrl+H</span>
+                  <span className="shortcut">{shortcutHistoryPanel}</span>
                 </button>
                 <button
                   className="menu-item"
@@ -274,7 +286,7 @@ function AppMenu(): JSX.Element {
                 >
                   <Grid3x3 size={14} />
                   <span>{t('toolbar.menu.panels.patternLibrary')}</span>
-                  <span className="shortcut">F6</span>
+                  <span className="shortcut">{shortcutPatternLibrary}</span>
                 </button>
                 <button
                   className="menu-item"
@@ -286,7 +298,7 @@ function AppMenu(): JSX.Element {
                 >
                   <Paintbrush size={14} />
                   <span>{t('toolbar.menu.panels.brushLibrary')}</span>
-                  <span className="shortcut">Ctrl+F5</span>
+                  <span className="shortcut">{shortcutBrushLibrary}</span>
                 </button>
               </div>
             )}
@@ -311,6 +323,7 @@ export function Toolbar(): JSX.Element {
   const { scale, zoomIn, zoomOut, resetZoom } = useViewportStore();
 
   const { canUndo, canRedo } = useHistoryStore();
+  const quickExportShortcut = useShortcutLabel('file.quickExport', 'Ctrl+Shift+E');
 
   const zoomPercent = Math.round(scale * 100);
 
@@ -354,7 +367,10 @@ export function Toolbar(): JSX.Element {
         <button onClick={handleOpenCanvasSizePanel} title={t('toolbar.canvasSize')}>
           <ImageUpscale {...ICON_PROPS} />
         </button>
-        <button onClick={handleOpenQuickExportPanel} title={t('toolbar.quickExportShortcutTitle')}>
+        <button
+          onClick={handleOpenQuickExportPanel}
+          title={t('toolbar.quickExportShortcutTitle', { shortcut: quickExportShortcut })}
+        >
           <Share {...ICON_PROPS} />
         </button>
       </div>

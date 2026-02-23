@@ -38,6 +38,7 @@ import {
 import type { GpuBrushCommitMetricsSnapshot, GpuBrushCommitReadbackMode } from '@/gpu';
 import type { KritaPressureGateResult } from '@/engine/kritaParityInput/testing/gateRunner';
 import { runLatencyBenchmark } from '@/utils/LatencyTest';
+import { useShortcutLabel } from '@/shortcuts/store';
 import './DebugPanel.css';
 
 // --- Types ---
@@ -820,6 +821,7 @@ function ActionGrid({
 
 export function DebugPanel({ canvas, onClose }: DebugPanelProps) {
   const isDevBuild = import.meta.env.DEV || import.meta.env.MODE === 'test';
+  const toggleDebugShortcut = useShortcutLabel('debug.toggle', 'Ctrl+Shift+D');
   const [activeTab, setActiveTab] = useState<DebugPanelTab>('gpu-tests');
   const [results, setResults] = useState<TestResult[]>([]);
   const [runningTest, setRunningTest] = useState<string | null>(null);
@@ -2092,7 +2094,11 @@ export function DebugPanel({ canvas, onClose }: DebugPanelProps) {
           <Bug size={18} />
           <span>Debug Panel</span>
         </div>
-        <button className="debug-close-btn" onClick={onClose} title="Close (Shift+Ctrl+D)">
+        <button
+          className="debug-close-btn"
+          onClick={onClose}
+          title={`Close (${toggleDebugShortcut})`}
+        >
           <X size={16} />
         </button>
       </div>
@@ -2429,7 +2435,7 @@ export function DebugPanel({ canvas, onClose }: DebugPanelProps) {
       />
 
       <div className="debug-panel-footer">
-        <span className="debug-hint">Press Shift+Ctrl+D to toggle</span>
+        <span className="debug-hint">{`Press ${toggleDebugShortcut} to toggle`}</span>
       </div>
     </div>
   );

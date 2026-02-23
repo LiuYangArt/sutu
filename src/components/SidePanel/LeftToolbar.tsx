@@ -18,22 +18,23 @@ import { useToolStore, ToolType } from '@/stores/tool';
 import { useSelectionStore, type SelectionShape } from '@/stores/selection';
 import { useViewportStore } from '@/stores/viewport';
 import { useI18n } from '@/i18n';
+import { useShortcutStore } from '@/shortcuts/store';
 import { GradientToolIcon } from '@/components/common/GradientToolIcon';
 import './SidePanel.css';
 
 const ICON_PROPS = { size: 24, strokeWidth: 1.5 } as const;
 type ToolItem = { id: ToolType; icon: ComponentType<LucideProps> };
 
-const TOOL_SHORTCUTS: Record<ToolType, string> = {
-  brush: 'B',
-  eraser: 'E',
-  eyedropper: 'Alt',
-  gradient: 'G',
-  transform: 'Ctrl+T',
-  move: 'V',
-  select: 'M',
-  lasso: 'S',
-  zoom: 'Z',
+const TOOL_COMMAND_IDS: Record<ToolType, string> = {
+  brush: 'tool.brush',
+  eraser: 'tool.eraser',
+  eyedropper: 'tool.eyedropper',
+  gradient: 'tool.gradient',
+  transform: 'transform.free',
+  move: 'tool.move',
+  select: 'tool.select',
+  lasso: 'tool.lasso',
+  zoom: 'tool.zoom',
 };
 
 const TOOLS: ToolItem[] = [
@@ -47,8 +48,13 @@ const TOOLS: ToolItem[] = [
   { id: 'zoom', icon: ZoomIcon },
 ];
 
-function getToolTooltip(tool: ToolItem, t: (key: string) => string): string {
-  const shortcut = TOOL_SHORTCUTS[tool.id];
+function getToolTooltip(
+  tool: ToolItem,
+  t: (key: string) => string,
+  labels: Record<string, string>
+): string {
+  const commandId = TOOL_COMMAND_IDS[tool.id];
+  const shortcut = labels[commandId] ?? '';
   if (tool.id === 'zoom') {
     return `${t(`leftToolbar.tool.${tool.id}`)} (${shortcut}) - ${t('leftToolbar.zoomDoubleClickHint')}`;
   }
@@ -70,6 +76,7 @@ export function LeftToolbar(): JSX.Element {
   const { currentTool, setTool } = useToolStore();
   const selectionShape = useSelectionStore((s) => s.selectionShape);
   const setScale = useViewportStore((s) => s.setScale);
+  const shortcutLabels = useShortcutStore((state) => state.bindingLabels);
 
   const handleToolDoubleClick = (toolId: ToolType) => {
     if (toolId === 'zoom') {
@@ -88,7 +95,7 @@ export function LeftToolbar(): JSX.Element {
               className={`tool-grid-btn ${currentTool === tool.id ? 'active' : ''}`}
               onClick={() => setTool(tool.id)}
               onDoubleClick={() => handleToolDoubleClick(tool.id)}
-              title={getToolTooltip(tool, t)}
+              title={getToolTooltip(tool, t, shortcutLabels)}
             >
               <IconComponent {...ICON_PROPS} />
             </button>
