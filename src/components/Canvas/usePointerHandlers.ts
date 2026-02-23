@@ -106,6 +106,21 @@ interface UsePointerHandlersParams {
     canvasY: number,
     e: PointerEvent | React.PointerEvent
   ) => void;
+  handleTransformPointerDown?: (
+    canvasX: number,
+    canvasY: number,
+    e: PointerEvent | React.PointerEvent
+  ) => boolean;
+  handleTransformPointerMove?: (
+    canvasX: number,
+    canvasY: number,
+    e: PointerEvent | React.PointerEvent
+  ) => void;
+  handleTransformPointerUp?: (
+    canvasX: number,
+    canvasY: number,
+    e: PointerEvent | React.PointerEvent
+  ) => void;
   updateShiftLineCursor: (x: number, y: number) => void;
   lockShiftLine: (point: { x: number; y: number }) => void;
   constrainShiftLinePoint: (x: number, y: number) => { x: number; y: number };
@@ -172,6 +187,9 @@ export function usePointerHandlers({
   handleGradientPointerDown,
   handleGradientPointerMove,
   handleGradientPointerUp,
+  handleTransformPointerDown,
+  handleTransformPointerMove,
+  handleTransformPointerUp,
   updateShiftLineCursor,
   lockShiftLine,
   constrainShiftLinePoint,
@@ -449,6 +467,15 @@ export function usePointerHandlers({
         const lastEvent = coalescedEvents[coalescedEvents.length - 1] ?? nativeEvent;
         const { x: canvasX, y: canvasY } = pointerEventToCanvasPoint(canvas, lastEvent);
         handleGradientPointerMove?.(canvasX, canvasY, lastEvent);
+        return;
+      }
+
+      if (currentTool === 'transform') {
+        const canvas = canvasRef.current;
+        if (!canvas) return;
+        const lastEvent = coalescedEvents[coalescedEvents.length - 1] ?? nativeEvent;
+        const { x: canvasX, y: canvasY } = pointerEventToCanvasPoint(canvas, lastEvent);
+        handleTransformPointerMove?.(canvasX, canvasY, lastEvent);
         return;
       }
 
@@ -733,6 +760,7 @@ export function usePointerHandlers({
       currentTool,
       handleMovePointerMove,
       handleGradientPointerMove,
+      handleTransformPointerMove,
       updateShiftLineCursor,
       isDrawingRef,
       usingRawInput,
@@ -1027,6 +1055,14 @@ export function usePointerHandlers({
         return;
       }
 
+      if (currentTool === 'transform') {
+        withCanvasPoint((canvasX, canvasY) =>
+          handleTransformPointerUp?.(canvasX, canvasY, nativeEvent)
+        );
+        endPointerSession(nativeEvent.pointerId);
+        return;
+      }
+
       if (isStrokeTool(currentTool) && isDrawingRef.current) {
         const canvas = canvasRef.current;
         if (canvas) {
@@ -1175,6 +1211,7 @@ export function usePointerHandlers({
       currentTool,
       handleMovePointerUp,
       handleGradientPointerUp,
+      handleTransformPointerUp,
       usingRawInput,
       requestFinishCurrentStroke,
       endPointerSession,
@@ -1530,6 +1567,14 @@ export function usePointerHandlers({
         return;
       }
 
+      if (currentTool === 'transform') {
+        const handled = handleTransformPointerDown?.(canvasX, canvasY, pe) ?? false;
+        if (handled) {
+          beginPointerSession(pe.pointerId, pe.isTrusted);
+        }
+        return;
+      }
+
       const activeLayer = layers.find((l) => l.id === activeLayerId);
       if (!activeLayerId || !activeLayer?.visible) {
         logTabletTrace('frontend.pointerdown.blocked_inactive_layer', {
@@ -1742,6 +1787,7 @@ export function usePointerHandlers({
       handleSelectionPointerDown,
       handleMovePointerDown,
       handleGradientPointerDown,
+      handleTransformPointerDown,
       layers,
       activeLayerId,
       lockShiftLine,

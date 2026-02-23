@@ -39,6 +39,60 @@
   padding: 0 4px;
 }
 
+.transform-toolbar {
+  gap: 6px;
+}
+
+.transform-mode-select {
+  height: 28px;
+  min-width: 88px;
+  padding: 0 8px;
+}
+
+.transform-setting {
+  gap: 4px;
+}
+
+.transform-setting .setting-label {
+  min-width: 0;
+}
+
+.transform-value-input {
+  width: 54px;
+  height: 24px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-size: 11px;
+  font-family: var(--font-mono);
+  padding: 0 6px;
+}
+
+.transform-value-input:focus {
+  outline: none;
+  border-color: var(--primary);
+}
+
+.transform-link-toggle {
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.transform-warp-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+  max-width: 220px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .selection-toolbar {
   display: flex;
   align-items: center;

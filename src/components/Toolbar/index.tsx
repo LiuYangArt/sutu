@@ -30,6 +30,7 @@ import { BrushToolbar } from './BrushToolbar';
 import { GradientToolbar } from './GradientToolbar';
 import { SelectionToolbar } from './SelectionToolbar';
 import { ZoomToolOptions } from './ZoomToolOptions';
+import { TransformToolbar } from './TransformToolbar';
 import './Toolbar.css';
 
 /** Common icon props for toolbar icons */
@@ -344,6 +345,7 @@ export function Toolbar(): JSX.Element {
         {currentTool === 'gradient' && <GradientToolbar />}
         {(currentTool === 'select' || currentTool === 'lasso') && <SelectionToolbar />}
         {(currentTool === 'zoom' || currentTool === 'move') && <ZoomToolOptions />}
+        {currentTool === 'transform' && <TransformToolbar />}
       </div>
 
       <div className="toolbar-spacer" />

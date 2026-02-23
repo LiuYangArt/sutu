@@ -60,6 +60,7 @@ interface UseKeyboardShortcutsParams {
   handleMergeAllLayers?: () => void;
   handleOpenCurvesPanel?: () => void;
   handleToggleHistoryPanel?: () => void;
+  handleOpenFreeTransform?: () => void;
 }
 
 export function useKeyboardShortcuts({
@@ -84,6 +85,7 @@ export function useKeyboardShortcuts({
   handleMergeAllLayers,
   handleOpenCurvesPanel,
   handleToggleHistoryPanel,
+  handleOpenFreeTransform,
 }: UseKeyboardShortcutsParams): { spacePressed: boolean } {
   const [spacePressed, setSpacePressed] = useState(false);
   const pushSelection = useHistoryStore((s) => s.pushSelection);
@@ -123,7 +125,8 @@ export function useKeyboardShortcuts({
           (isTextEditingCommand(e.code) ||
             e.code === 'KeyE' ||
             e.code === 'KeyM' ||
-            e.code === 'KeyH')
+            e.code === 'KeyH' ||
+            e.code === 'KeyT')
         ) {
           return;
         }
@@ -191,6 +194,11 @@ export function useKeyboardShortcuts({
           case 'KeyH': {
             e.preventDefault();
             handleToggleHistoryPanel?.();
+            return;
+          }
+          case 'KeyT': {
+            e.preventDefault();
+            handleOpenFreeTransform?.();
             return;
           }
           case 'KeyV': {
@@ -344,6 +352,7 @@ export function useKeyboardShortcuts({
     handleMergeAllLayers,
     handleOpenCurvesPanel,
     handleToggleHistoryPanel,
+    handleOpenFreeTransform,
     toggleSelectionShape,
   ]);
 

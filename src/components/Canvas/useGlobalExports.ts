@@ -98,6 +98,7 @@ const TOOL_TYPES = new Set<ToolType>([
   'eraser',
   'eyedropper',
   'gradient',
+  'transform',
   'move',
   'select',
   'lasso',

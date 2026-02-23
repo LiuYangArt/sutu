@@ -12,15 +12,22 @@ import {
   Copy,
   FolderPlus,
   Pencil,
+  SlidersHorizontal,
   Layers,
+  Move,
 } from 'lucide-react';
+import { usePanelStore } from '@/stores/panel';
 import { useDocumentStore, type BlendMode } from '@/stores/document';
 import { useToastStore } from '@/stores/toast';
 import { useI18n } from '@/i18n';
 import { BLEND_MODE_MENU_ITEMS, getBlendModeLabelKey } from '@/utils/blendModeMenu';
+import {
+  dispatchGlobalContextMenuOpened,
+  subscribeGlobalContextMenuOpened,
+} from '@/utils/contextMenuBus';
 import './LayerPanel.css';
 const CONTEXT_MENU_ESTIMATED_WIDTH = 240;
-const CONTEXT_MENU_ESTIMATED_HEIGHT = 280;
+const CONTEXT_MENU_ESTIMATED_HEIGHT = 360;
 const CONTEXT_MENU_GUTTER = 8;
 
 interface ContextMenuState {
@@ -111,6 +118,7 @@ export function LayerPanel(): JSX.Element {
     height: s.height,
   }));
   const pushToast = useToastStore((s) => s.pushToast);
+  const openPanel = usePanelStore((s) => s.openPanel);
   const selectedLayerIdSet = new Set(selectedLayerIds);
   const activeLayer = layers.find((l) => l.id === activeLayerId);
   const activeBlendMode = activeLayer?.blendMode ?? 'normal';
@@ -147,6 +155,7 @@ export function LayerPanel(): JSX.Element {
       y,
       layerId,
     });
+    dispatchGlobalContextMenuOpened('layer-panel');
   }, []);
 
   const getDisplayOrderedSelectionIds = useCallback(
@@ -214,6 +223,10 @@ export function LayerPanel(): JSX.Element {
     document.addEventListener('click', handleClickOutside);
     return () => document.removeEventListener('click', handleClickOutside);
   }, [closeContextMenu, contextMenu.visible]);
+
+  useEffect(() => {
+    return subscribeGlobalContextMenuOpened('layer-panel', closeContextMenu);
+  }, [closeContextMenu]);
 
   // Close blend mode dropdown when clicking outside
   useEffect(() => {
@@ -438,6 +451,19 @@ export function LayerPanel(): JSX.Element {
     closeContextMenu();
   }, [closeContextMenu, getContextSelectionIds, safeRemoveLayer, safeRemoveLayers]);
 
+  const handleOpenCurvesFromContextMenu = useCallback(() => {
+    openPanel('curves-panel');
+    closeContextMenu();
+  }, [closeContextMenu, openPanel]);
+
+  const handleOpenFreeTransformFromContextMenu = useCallback(() => {
+    const win = window as Window & {
+      __canvasOpenFreeTransform?: () => boolean;
+    };
+    win.__canvasOpenFreeTransform?.();
+    closeContextMenu();
+  }, [closeContextMenu]);
+
   const handleMergeLayerSelection = useCallback(() => {
     const targetIds = getContextSelectionIds();
     if (targetIds.length > 1) {
@@ -601,15 +627,42 @@ export function LayerPanel(): JSX.Element {
         return;
       }
 
-      setActiveLayer(layerId);
+      if (layerId === activeLayerId) {
+        setActiveLayer(layerId);
+        return;
+      }
+
+      const win = window as Window & {
+        __canvasCommitTransformBeforeLayerSwitch?: (nextLayerId: string) => Promise<boolean>;
+      };
+      const commitBeforeLayerSwitch = win.__canvasCommitTransformBeforeLayerSwitch;
+      if (!commitBeforeLayerSwitch) {
+        setActiveLayer(layerId);
+        return;
+      }
+
+      void commitBeforeLayerSwitch(layerId)
+        .then((canSwitch) => {
+          if (!canSwitch) {
+            pushToast(t('transform.toast.commitFailed'), { variant: 'error' });
+            return;
+          }
+          setActiveLayer(layerId);
+        })
+        .catch((error) => {
+          console.warn('[LayerPanel] Failed to commit transform before switching layer', error);
+          pushToast(t('transform.toast.commitFailed'), { variant: 'error' });
+        });
     },
     [
       activeLayerId,
       applyLayerSelection,
       displayLayerIds,
       layerSelectionAnchorId,
+      pushToast,
       selectedLayerIds,
       setActiveLayer,
+      t,
     ]
   );
 
@@ -652,14 +705,6 @@ export function LayerPanel(): JSX.Element {
   function handleAddLayer(): void {
     addLayer({
       name: getNextLayerName(t('layerPanel.defaultLayerName'), layers.length),
-      type: 'raster',
-    });
-  }
-
-  function handleAddGroup(): void {
-    // TODO: Implement group/folder layer type
-    addLayer({
-      name: getNextLayerName(t('layerPanel.defaultGroupName'), layers.length),
       type: 'raster',
     });
   }
@@ -853,13 +898,6 @@ export function LayerPanel(): JSX.Element {
           </button>
           <button
             className="toolbar-btn"
-            onClick={handleAddGroup}
-            title={t('layerPanel.toolbar.newGroup')}
-          >
-            <FolderPlus size={16} />
-          </button>
-          <button
-            className="toolbar-btn"
             onClick={handleClearLayer}
             title={t('layerPanel.toolbar.clearLayer')}
             disabled={!activeLayerId}
@@ -918,6 +956,24 @@ export function LayerPanel(): JSX.Element {
                   : t('layerPanel.contextMenu.rename')}
               </span>
               <span className="context-menu-shortcut">F2</span>
+            </button>
+            <button
+              className="context-menu-item"
+              onClick={handleOpenCurvesFromContextMenu}
+              disabled={!contextHasLayer}
+            >
+              <SlidersHorizontal size={14} />
+              <span>{t('layerPanel.contextMenu.curvesAdjustment')}</span>
+              <span className="context-menu-shortcut">Ctrl+M</span>
+            </button>
+            <button
+              className="context-menu-item"
+              onClick={handleOpenFreeTransformFromContextMenu}
+              disabled={!contextHasLayer}
+            >
+              <Move size={14} />
+              <span>{t('layerPanel.contextMenu.freeTransform')}</span>
+              <span className="context-menu-shortcut">Ctrl+T</span>
             </button>
             <div className="context-menu-divider" />
             <button

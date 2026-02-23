@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { render, fireEvent, screen, within } from '@testing-library/react';
+import { render, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { LayerPanel } from '../index';
 import { useDocumentStore, type Layer } from '@/stores/document';
 import { useToastStore } from '@/stores/toast';
@@ -24,9 +24,11 @@ describe('LayerPanel multi selection', () => {
     const win = window as Window & {
       __canvasPreviewLayerBlendMode?: (ids: string[], value: Layer['blendMode']) => number;
       __canvasClearLayerBlendModePreview?: () => number;
+      __canvasCommitTransformBeforeLayerSwitch?: (nextLayerId: string) => Promise<boolean>;
     };
     delete win.__canvasPreviewLayerBlendMode;
     delete win.__canvasClearLayerBlendModePreview;
+    delete win.__canvasCommitTransformBeforeLayerSwitch;
 
     const layers: Layer[] = [
       createLayer('layer_a', 'A'),
@@ -102,6 +104,8 @@ describe('LayerPanel multi selection', () => {
     const menu = within(contextMenu);
     expect(menu.getByRole('button', { name: /new layer/i })).toBeInTheDocument();
     expect(menu.getByRole('button', { name: /batch rename/i })).toBeInTheDocument();
+    expect(menu.getByRole('button', { name: /curves adjustment/i })).toBeEnabled();
+    expect(menu.getByRole('button', { name: /free transform/i })).toBeEnabled();
     expect(menu.getByRole('button', { name: /merge selected layers/i })).toBeEnabled();
     expect(menu.getByRole('button', { name: /merge all layers/i })).toBeEnabled();
 
@@ -109,6 +113,24 @@ describe('LayerPanel multi selection', () => {
     expect(mergeAllSpy).toHaveBeenCalledTimes(1);
 
     delete win.__canvasMergeAllLayers;
+  });
+
+  it('invokes canvas free transform entry from context menu', () => {
+    const openTransformSpy = vi.fn(() => true);
+    const win = window as Window & { __canvasOpenFreeTransform?: () => boolean };
+    win.__canvasOpenFreeTransform = openTransformSpy;
+
+    render(<LayerPanel />);
+    const items = screen.getAllByTestId('layer-item');
+
+    fireEvent.contextMenu(items[0]!);
+
+    const contextMenu = document.querySelector('.layer-context-menu') as HTMLElement | null;
+    expect(contextMenu).toBeTruthy();
+    if (!contextMenu) return;
+
+    fireEvent.click(within(contextMenu).getByRole('button', { name: /free transform/i }));
+    expect(openTransformSpy).toHaveBeenCalledTimes(1);
   });
 
   it('opens context menu on layer list empty area', () => {
@@ -175,5 +197,41 @@ describe('LayerPanel multi selection', () => {
 
     fireEvent.mouseLeave(dropdown);
     expect(clearSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('commits active free transform before switching layer', async () => {
+    const commitSpy = vi.fn(async () => true);
+    const win = window as Window & {
+      __canvasCommitTransformBeforeLayerSwitch?: (nextLayerId: string) => Promise<boolean>;
+    };
+    win.__canvasCommitTransformBeforeLayerSwitch = commitSpy;
+
+    render(<LayerPanel />);
+
+    const items = screen.getAllByTestId('layer-item');
+    fireEvent.click(items[1]!);
+
+    expect(commitSpy).toHaveBeenCalledWith('layer_c');
+    await waitFor(() => {
+      expect(useDocumentStore.getState().activeLayerId).toBe('layer_c');
+    });
+  });
+
+  it('blocks layer switch when free transform auto-commit fails', async () => {
+    const commitSpy = vi.fn(async () => false);
+    const win = window as Window & {
+      __canvasCommitTransformBeforeLayerSwitch?: (nextLayerId: string) => Promise<boolean>;
+    };
+    win.__canvasCommitTransformBeforeLayerSwitch = commitSpy;
+
+    render(<LayerPanel />);
+
+    const items = screen.getAllByTestId('layer-item');
+    fireEvent.click(items[1]!);
+
+    await waitFor(() => {
+      expect(useDocumentStore.getState().activeLayerId).toBe('layer_d');
+    });
+    expect(useToastStore.getState().toasts.length).toBeGreaterThan(0);
   });
 });

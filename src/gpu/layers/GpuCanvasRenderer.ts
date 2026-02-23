@@ -3,6 +3,7 @@ import tileLayerBlendShader from '../shaders/tileLayerBlend.wgsl?raw';
 import tileGradientCompositeShader from '../shaders/tileGradientComposite.wgsl?raw';
 import tileCurvesCompositeShader from '../shaders/tileCurvesComposite.wgsl?raw';
 import tileSelectionFillCompositeShader from '../shaders/tileSelectionFillComposite.wgsl?raw';
+import tileTransformCompositeShader from '../shaders/tileTransformComposite.wgsl?raw';
 import { GpuLayerStore, type TileCoord, type TileRect } from './GpuLayerStore';
 import { TileResidencyManager } from './TileResidencyManager';
 import { SelectionMaskGpu } from './SelectionMaskGpu';
@@ -26,6 +27,7 @@ import type {
   GpuGradientRenderParams,
   GpuRenderableLayer,
   GpuSelectionFillRenderParams,
+  GpuTransformRenderParams,
   StrokeCompositeMode,
 } from '../types';
 
@@ -69,6 +71,7 @@ interface RenderLayerStackFrameParams {
   renderScale: number;
   gradientPreview?: GpuGradientRenderParams | null;
   curvesPreview?: GpuCurvesRenderParams | null;
+  transformPreview?: GpuTransformRenderParams | null;
 }
 
 interface ReadbackTarget {
@@ -155,6 +158,88 @@ const CURVES_UNIFORM_BYTES = 32;
 const INITIAL_CURVES_UNIFORM_SLOTS = 1024;
 const SELECTION_FILL_UNIFORM_BYTES = 32;
 const INITIAL_SELECTION_FILL_UNIFORM_SLOTS = 1024;
+const TRANSFORM_UNIFORM_BYTES = 128;
+const INITIAL_TRANSFORM_UNIFORM_SLOTS = 1024;
+const TRANSFORM_CELL_EPSILON = 1e-3;
+
+type TransformQuadTuple = readonly [number, number, number, number, number, number, number, number];
+
+function orient2d(ax: number, ay: number, bx: number, by: number, px: number, py: number): number {
+  return (px - ax) * (by - ay) - (py - ay) * (bx - ax);
+}
+
+function pointInTriangle(
+  px: number,
+  py: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  cx: number,
+  cy: number
+): boolean {
+  const e0 = orient2d(ax, ay, bx, by, px, py);
+  const e1 = orient2d(bx, by, cx, cy, px, py);
+  const e2 = orient2d(cx, cy, ax, ay, px, py);
+  const hasNeg =
+    e0 < -TRANSFORM_CELL_EPSILON || e1 < -TRANSFORM_CELL_EPSILON || e2 < -TRANSFORM_CELL_EPSILON;
+  const hasPos =
+    e0 > TRANSFORM_CELL_EPSILON || e1 > TRANSFORM_CELL_EPSILON || e2 > TRANSFORM_CELL_EPSILON;
+  return !(hasNeg && hasPos);
+}
+
+function pointInQuad(px: number, py: number, quad: TransformQuadTuple): boolean {
+  const x0 = quad[0] ?? 0;
+  const y0 = quad[1] ?? 0;
+  const x1 = quad[2] ?? 0;
+  const y1 = quad[3] ?? 0;
+  const x2 = quad[4] ?? 0;
+  const y2 = quad[5] ?? 0;
+  const x3 = quad[6] ?? 0;
+  const y3 = quad[7] ?? 0;
+  return (
+    pointInTriangle(px, py, x0, y0, x1, y1, x3, y3) ||
+    pointInTriangle(px, py, x1, y1, x2, y2, x3, y3)
+  );
+}
+
+function projectPointByHomography(
+  matrix: readonly [number, number, number, number, number, number, number, number, number],
+  x: number,
+  y: number
+): { x: number; y: number } | null {
+  const wx = (matrix[0] ?? 1) * x + (matrix[1] ?? 0) * y + (matrix[2] ?? 0);
+  const wy = (matrix[3] ?? 0) * x + (matrix[4] ?? 1) * y + (matrix[5] ?? 0);
+  const wz = (matrix[6] ?? 0) * x + (matrix[7] ?? 0) * y + (matrix[8] ?? 1);
+  if (Math.abs(wz) <= 1e-6) return null;
+  return { x: wx / wz, y: wy / wz };
+}
+
+function sampleBilinearMaskAlpha(mask: ImageData, x: number, y: number): number {
+  const width = mask.width;
+  const height = mask.height;
+  if (width <= 0 || height <= 0) return 0;
+
+  const maxX = Math.max(0, width - 1);
+  const maxY = Math.max(0, height - 1);
+  const sampleX = Math.max(0, Math.min(maxX, x));
+  const sampleY = Math.max(0, Math.min(maxY, y));
+  const x0 = Math.floor(sampleX);
+  const y0 = Math.floor(sampleY);
+  const x1 = Math.min(maxX, x0 + 1);
+  const y1 = Math.min(maxY, y0 + 1);
+  const tx = sampleX - x0;
+  const ty = sampleY - y0;
+  const idx = (xx: number, yy: number) => (yy * width + xx) * 4 + 3;
+
+  const a00 = mask.data[idx(x0, y0)] ?? 0;
+  const a10 = mask.data[idx(x1, y0)] ?? 0;
+  const a01 = mask.data[idx(x0, y1)] ?? 0;
+  const a11 = mask.data[idx(x1, y1)] ?? 0;
+  const a0 = a00 + (a10 - a00) * tx;
+  const a1 = a01 + (a11 - a01) * tx;
+  return a0 + (a1 - a0) * ty;
+}
 
 function createSolidMaskTexture1x1(device: GPUDevice, label: string, value: number): GPUTexture {
   const texture = device.createTexture({
@@ -264,6 +349,24 @@ export class GpuCanvasRenderer {
   private selectionFillUniformStride: number;
   private selectionFillUniformSlots: number;
   private selectionFillUniformWriteIndex = 0;
+  private transformBindGroupLayout: GPUBindGroupLayout;
+  private transformPipelineLayout: GPUPipelineLayout;
+  private transformPipeline: GPURenderPipeline;
+  private transformUniformBuffer: GPUBuffer;
+  private transformUniformStride: number;
+  private transformUniformSlots: number;
+  private transformUniformWriteIndex = 0;
+  private retiredTransformUniformBuffers: GPUBuffer[] = [];
+  private transformUniformRetireScheduled = false;
+  private transformSourceTextures: Map<
+    string,
+    {
+      texture: GPUTexture;
+      view: GPUTextureView;
+      width: number;
+      height: number;
+    }
+  > = new Map();
 
   private whiteMaskTexture: GPUTexture;
   private whiteMaskView: GPUTextureView;
@@ -277,6 +380,8 @@ export class GpuCanvasRenderer {
   private workTileViewB: GPUTextureView;
   private activePreviewTexture: GPUTexture;
   private activePreviewView: GPUTextureView;
+  private transformCellPingTexture: GPUTexture;
+  private transformCellPingView: GPUTextureView;
 
   private width: number;
   private height: number;
@@ -550,6 +655,46 @@ export class GpuCanvasRenderer {
     this.selectionFillUniformBuffer = this.createSelectionFillUniformBuffer(
       this.selectionFillUniformSlots
     );
+    const transformShaderModule = device.createShaderModule({
+      label: 'Tile Transform Composite Shader',
+      code: tileTransformCompositeShader,
+    });
+    this.transformBindGroupLayout = device.createBindGroupLayout({
+      entries: [
+        {
+          binding: 0,
+          visibility: GPUShaderStage.FRAGMENT,
+          buffer: {
+            type: 'uniform',
+            hasDynamicOffset: true,
+            minBindingSize: TRANSFORM_UNIFORM_BYTES,
+          },
+        },
+        { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+        { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+        { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+      ],
+    });
+    this.transformPipelineLayout = device.createPipelineLayout({
+      bindGroupLayouts: [this.transformBindGroupLayout],
+    });
+    this.transformPipeline = device.createRenderPipeline({
+      label: 'Tile Transform Composite Pipeline',
+      layout: this.transformPipelineLayout,
+      vertex: { module: transformShaderModule, entryPoint: 'vs_main' },
+      fragment: {
+        module: transformShaderModule,
+        entryPoint: 'fs_main',
+        targets: [{ format: this.layerFormat }],
+      },
+      primitive: { topology: 'triangle-list' },
+    });
+    this.transformUniformStride = alignTo(
+      TRANSFORM_UNIFORM_BYTES,
+      device.limits.minUniformBufferOffsetAlignment
+    );
+    this.transformUniformSlots = INITIAL_TRANSFORM_UNIFORM_SLOTS;
+    this.transformUniformBuffer = this.createTransformUniformBuffer(this.transformUniformSlots);
 
     this.whiteMaskTexture = createSolidMaskTexture1x1(device, 'Selection Mask Fallback', 255);
     this.whiteMaskView = this.whiteMaskTexture.createView();
@@ -576,6 +721,8 @@ export class GpuCanvasRenderer {
     this.workTileViewB = this.workTileTextureB.createView();
     this.activePreviewTexture = this.createTileRenderTexture('Active Preview Tile');
     this.activePreviewView = this.activePreviewTexture.createView();
+    this.transformCellPingTexture = this.createTileRenderTexture('Transform Cell Ping Tile');
+    this.transformCellPingView = this.transformCellPingTexture.createView();
 
     this.rebuildVisibleTiles();
   }
@@ -611,6 +758,23 @@ export class GpuCanvasRenderer {
       belowCacheTileCount: this.belowCacheTiles.size,
       lastInvalidationReason: this.belowCacheLastInvalidationReason,
     };
+  }
+
+  releaseTransformSources(sourceIds?: readonly string[]): void {
+    if (!sourceIds) {
+      for (const item of this.transformSourceTextures.values()) {
+        item.texture.destroy();
+      }
+      this.transformSourceTextures.clear();
+      return;
+    }
+
+    for (const sourceId of sourceIds) {
+      const cached = this.transformSourceTextures.get(sourceId);
+      if (!cached) continue;
+      cached.texture.destroy();
+      this.transformSourceTextures.delete(sourceId);
+    }
   }
 
   syncLayerFromCanvas(layerId: string, canvas: HTMLCanvasElement, revision: number): void {
@@ -702,6 +866,7 @@ export class GpuCanvasRenderer {
     const { layers, activeLayerId, scratchTexture, strokeOpacity, renderScale } = params;
     const gradientPreview = params.gradientPreview ?? null;
     const curvesPreview = params.curvesPreview ?? null;
+    const transformPreview = params.transformPreview ?? null;
     const compositeMode = params.compositeMode ?? 'paint';
     this.pruneLayerRevisionState(layers);
     const visibleLayers = layers.filter((layer) => layer.visible);
@@ -720,6 +885,7 @@ export class GpuCanvasRenderer {
       });
       pass.end();
       this.device.queue.submit([encoder.finish()]);
+      this.flushRetiredTransformUniformBuffers();
       return;
     }
 
@@ -748,9 +914,19 @@ export class GpuCanvasRenderer {
       this.ensureCurvesUniformBufferCapacity(this.visibleTiles.length);
       this.curvesLut.update(curvesPreview);
     }
+    if (transformPreview) {
+      this.ensureTransformUniformBufferCapacity(
+        this.estimateTransformUniformSlotsForTiles(this.visibleTiles.length, transformPreview)
+      );
+    }
+    const transformCellBuckets =
+      transformPreview && transformPreview.layerId === activeLayer?.id
+        ? this.bucketTransformCellsByTiles(transformPreview, this.visibleTiles)
+        : null;
     this.layerBlendUniformWriteIndex = 0;
     this.gradientUniformWriteIndex = 0;
     this.curvesUniformWriteIndex = 0;
+    this.transformUniformWriteIndex = 0;
     const selectionView = this.selectionMask.getTextureView() ?? this.whiteMaskView;
     const scratchView = scratchTexture ? scratchTexture.createView() : null;
     const clampedStrokeOpacity = Math.max(0, Math.min(1, strokeOpacity));
@@ -830,6 +1006,50 @@ export class GpuCanvasRenderer {
               view: this.activePreviewView,
               source: 'active-preview',
             };
+          }
+        } else if (transformPreview && transformPreview.layerId === activeLayer.id) {
+          const transformCellsForTile = transformCellBuckets?.get(this.getTileKey(coord));
+          if (!transformCellsForTile || transformCellsForTile.length <= 0) {
+            // Keep active source unchanged when warp cells do not intersect this tile.
+          } else {
+            const previewDrawRegion = transformPreview.dirtyRect
+              ? computeTileDrawRegion(rect, transformPreview.dirtyRect)
+              : { x: 0, y: 0, width: rect.width, height: rect.height };
+            if (previewDrawRegion) {
+              const transformSourceView = this.resolveTransformSourceView(transformPreview);
+              if (transformSourceView) {
+                const preserveOutsideDirtyRegion = !this.isFullTileDraw(previewDrawRegion, rect);
+                if (preserveOutsideDirtyRegion) {
+                  encoder.copyTextureToTexture(
+                    { texture: activeSource.texture },
+                    { texture: this.activePreviewTexture },
+                    [this.tileSize, this.tileSize, 1]
+                  );
+                }
+                const didRenderTransformPreview = this.renderTransformCompositePass({
+                  encoder,
+                  targetTexture: this.activePreviewTexture,
+                  targetView: this.activePreviewView,
+                  tileView: activeSource.view,
+                  sourceView: transformSourceView,
+                  selectionView: transformPreview.useSelectionMask
+                    ? selectionView
+                    : this.whiteMaskView,
+                  tileRect: rect,
+                  drawRegion: previewDrawRegion,
+                  transform: transformPreview,
+                  candidateCells: transformCellsForTile,
+                  loadExistingTarget: preserveOutsideDirtyRegion,
+                });
+                if (didRenderTransformPreview) {
+                  activeSource = {
+                    texture: this.activePreviewTexture,
+                    view: this.activePreviewView,
+                    source: 'active-preview',
+                  };
+                }
+              }
+            }
           }
         } else if (scratchView) {
           this.renderCompositePass({
@@ -912,6 +1132,7 @@ export class GpuCanvasRenderer {
       clearPass.end();
     }
     this.device.queue.submit([encoder.finish()]);
+    this.flushRetiredTransformUniformBuffers();
   }
 
   renderLayerStackFrameWithGradientPreview(
@@ -938,6 +1159,227 @@ export class GpuCanvasRenderer {
       renderScale: 1,
       curvesPreview: params.curves,
     });
+  }
+
+  renderLayerStackFrameWithTransformPreview(params: {
+    layers: GpuRenderableLayer[];
+    activeLayerId: string | null;
+    transforms: GpuTransformRenderParams[];
+  }): void {
+    const activeLayerId = params.activeLayerId;
+    const activeTransform =
+      activeLayerId === null
+        ? null
+        : (params.transforms.find((item) => item.layerId === activeLayerId) ?? null);
+    this.renderLayerStackFrame({
+      layers: params.layers,
+      activeLayerId,
+      scratchTexture: null,
+      strokeOpacity: 1,
+      compositeMode: 'paint',
+      renderScale: 1,
+      gradientPreview: null,
+      curvesPreview: null,
+      transformPreview: activeTransform,
+    });
+  }
+
+  commitTransform(params: {
+    layerId: string;
+    transform: GpuTransformRenderParams;
+    baseLayerCanvas?: HTMLCanvasElement | null;
+    historyCapture?: CommitStrokeHistoryCapture;
+  }): TileCoord[] {
+    const { layerId, transform, baseLayerCanvas, historyCapture } = params;
+    const dirtyRect = transform.dirtyRect ?? {
+      left: 0,
+      top: 0,
+      right: this.width,
+      bottom: this.height,
+    };
+    if (!transform.sourceBounds) return [];
+    const tiles = this.getTilesForRect(dirtyRect);
+    if (tiles.length === 0) return [];
+
+    const sourceView = this.resolveTransformSourceView(transform);
+    if (!sourceView) return [];
+
+    this.ensureTransformUniformBufferCapacity(
+      this.estimateTransformUniformSlotsForTiles(tiles.length, transform)
+    );
+    this.transformUniformWriteIndex = 0;
+    const selectionView = transform.useSelectionMask
+      ? (this.selectionMask.getTextureView() ?? this.whiteMaskView)
+      : this.whiteMaskView;
+    const transformCellBuckets = this.bucketTransformCellsByTiles(transform, tiles);
+
+    const encoder = this.device.createCommandEncoder();
+    let activeLayerTmpTexture: GPUTexture | null = null;
+    let activeLayerTmpView: GPUTextureView | null = null;
+    const committedTiles: TileCoord[] = [];
+
+    for (const coord of tiles) {
+      const transformCellsForTile = transformCellBuckets.get(this.getTileKey(coord));
+      if (!transformCellsForTile || transformCellsForTile.length <= 0) continue;
+      const rect = this.layerStore.getTileRect(coord);
+      if (rect.width <= 0 || rect.height <= 0) continue;
+      const drawRegion = computeTileDrawRegion(rect, dirtyRect);
+      if (!drawRegion) continue;
+
+      let existingTile = this.layerStore.getTile(layerId, coord);
+      if (!existingTile && baseLayerCanvas) {
+        this.layerStore.uploadTilesFromCanvas(layerId, baseLayerCanvas, [coord], {
+          onlyMissing: true,
+        });
+        existingTile = this.layerStore.getTile(layerId, coord);
+      }
+
+      historyCapture?.store.captureBeforeTile(
+        historyCapture.entryId,
+        encoder,
+        layerId,
+        coord,
+        existingTile?.texture ?? this.transparentLayerTexture
+      );
+
+      if (existingTile) {
+        if (!activeLayerTmpTexture || !activeLayerTmpView) {
+          activeLayerTmpTexture = this.createTempTileTexture();
+          activeLayerTmpView = activeLayerTmpTexture.createView();
+        }
+        const preserveOutsideDirtyRegion = !this.isFullTileDraw(drawRegion, rect);
+        if (preserveOutsideDirtyRegion) {
+          encoder.copyTextureToTexture(
+            { texture: existingTile.texture },
+            { texture: activeLayerTmpTexture },
+            [this.tileSize, this.tileSize, 1]
+          );
+        }
+
+        const didRenderTransform = this.renderTransformCompositePass({
+          encoder,
+          targetTexture: activeLayerTmpTexture,
+          targetView: activeLayerTmpView,
+          tileView: existingTile.view,
+          sourceView,
+          selectionView,
+          tileRect: rect,
+          drawRegion,
+          transform,
+          candidateCells: transformCellsForTile,
+          loadExistingTarget: preserveOutsideDirtyRegion,
+        });
+        if (didRenderTransform) {
+          encoder.copyTextureToTexture(
+            { texture: activeLayerTmpTexture },
+            { texture: existingTile.texture },
+            [this.tileSize, this.tileSize, 1]
+          );
+        }
+        historyCapture?.store.captureAfterTile(
+          historyCapture.entryId,
+          encoder,
+          layerId,
+          coord,
+          existingTile.texture
+        );
+      } else {
+        const newTile = this.layerStore.getOrCreateTile(layerId, coord);
+        this.renderTransformCompositePass({
+          encoder,
+          targetTexture: newTile.texture,
+          targetView: newTile.view,
+          tileView: this.transparentLayerView,
+          sourceView,
+          selectionView,
+          tileRect: rect,
+          drawRegion,
+          transform,
+          candidateCells: transformCellsForTile,
+        });
+        historyCapture?.store.captureAfterTile(
+          historyCapture.entryId,
+          encoder,
+          layerId,
+          coord,
+          newTile.texture
+        );
+      }
+
+      committedTiles.push(coord);
+    }
+
+    this.device.queue.submit([encoder.finish()]);
+    this.flushRetiredTransformUniformBuffers();
+    if (activeLayerTmpTexture) {
+      activeLayerTmpTexture.destroy();
+    }
+    if (committedTiles.length > 0) {
+      this.bumpLayerContentGeneration(layerId);
+    }
+    return committedTiles;
+  }
+
+  transformSelectionMask(params: {
+    selectionMask: ImageData;
+    transform: GpuTransformRenderParams;
+  }): ImageData {
+    const { selectionMask, transform } = params;
+    const output = new ImageData(selectionMask.width, selectionMask.height);
+    const sourceBounds = transform.sourceBounds;
+    if (!sourceBounds || transform.cells.length <= 0) {
+      return output;
+    }
+
+    const dirtyRect = transform.dirtyRect ?? {
+      left: 0,
+      top: 0,
+      right: output.width,
+      bottom: output.height,
+    };
+    const left = Math.max(0, Math.floor(dirtyRect.left));
+    const top = Math.max(0, Math.floor(dirtyRect.top));
+    const right = Math.min(output.width, Math.ceil(dirtyRect.right));
+    const bottom = Math.min(output.height, Math.ceil(dirtyRect.bottom));
+
+    for (const cell of transform.cells) {
+      const quad = cell.destinationQuad;
+      const minX = Math.min(quad[0] ?? 0, quad[2] ?? 0, quad[4] ?? 0, quad[6] ?? 0);
+      const maxX = Math.max(quad[0] ?? 0, quad[2] ?? 0, quad[4] ?? 0, quad[6] ?? 0);
+      const minY = Math.min(quad[1] ?? 0, quad[3] ?? 0, quad[5] ?? 0, quad[7] ?? 0);
+      const maxY = Math.max(quad[1] ?? 0, quad[3] ?? 0, quad[5] ?? 0, quad[7] ?? 0);
+      const cellLeft = Math.max(left, Math.floor(minX));
+      const cellTop = Math.max(top, Math.floor(minY));
+      const cellRight = Math.min(right - 1, Math.ceil(maxX));
+      const cellBottom = Math.min(bottom - 1, Math.ceil(maxY));
+      if (cellRight < cellLeft || cellBottom < cellTop) continue;
+
+      for (let y = cellTop; y <= cellBottom; y += 1) {
+        for (let x = cellLeft; x <= cellRight; x += 1) {
+          if (!pointInQuad(x, y, quad)) continue;
+          const projected = projectPointByHomography(cell.inverseMatrix, x, y);
+          if (!projected) continue;
+          if (
+            projected.x < sourceBounds.left ||
+            projected.y < sourceBounds.top ||
+            projected.x >= sourceBounds.right ||
+            projected.y >= sourceBounds.bottom
+          ) {
+            continue;
+          }
+          const alpha = sampleBilinearMaskAlpha(selectionMask, projected.x, projected.y);
+          if (alpha <= 0) continue;
+          const outIndex = (y * output.width + x) * 4;
+          const existingAlpha = output.data[outIndex + 3] ?? 0;
+          const nextAlpha = Math.max(existingAlpha, Math.round(Math.max(0, Math.min(255, alpha))));
+          output.data[outIndex] = 0;
+          output.data[outIndex + 1] = 0;
+          output.data[outIndex + 2] = 0;
+          output.data[outIndex + 3] = nextAlpha;
+        }
+      }
+    }
+    return output;
   }
 
   commitStroke(params: CommitStrokeParams): TileCoord[] {
@@ -1697,6 +2139,81 @@ export class GpuCanvasRenderer {
     };
   }
 
+  private resolveTransformSourceView(transform: GpuTransformRenderParams): GPUTextureView | null {
+    const sourceCanvas = transform.sourceCanvas;
+    if (!sourceCanvas || sourceCanvas.width <= 0 || sourceCanvas.height <= 0) {
+      return null;
+    }
+
+    const cached = this.transformSourceTextures.get(transform.sourceId);
+    if (cached && cached.width === sourceCanvas.width && cached.height === sourceCanvas.height) {
+      return cached.view;
+    }
+
+    if (cached) {
+      cached.texture.destroy();
+      this.transformSourceTextures.delete(transform.sourceId);
+    }
+
+    const texture = this.device.createTexture({
+      label: `Transform Source ${transform.sourceId}`,
+      size: [sourceCanvas.width, sourceCanvas.height],
+      format: this.layerFormat,
+      usage:
+        GPUTextureUsage.TEXTURE_BINDING |
+        GPUTextureUsage.COPY_DST |
+        GPUTextureUsage.RENDER_ATTACHMENT,
+    });
+    if (!this.uploadCanvasToTexture(texture, sourceCanvas)) {
+      texture.destroy();
+      return null;
+    }
+    const view = texture.createView();
+    this.transformSourceTextures.set(transform.sourceId, {
+      texture,
+      view,
+      width: sourceCanvas.width,
+      height: sourceCanvas.height,
+    });
+    return view;
+  }
+
+  private uploadCanvasToTexture(texture: GPUTexture, canvas: HTMLCanvasElement): boolean {
+    const width = canvas.width;
+    const height = canvas.height;
+    if (width <= 0 || height <= 0) {
+      return false;
+    }
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) {
+      return false;
+    }
+    const image = ctx.getImageData(0, 0, width, height);
+    const rowBytes = width * 4;
+    const bytesPerRow = alignTo(rowBytes, 256);
+    let upload: Uint8Array<ArrayBuffer>;
+
+    if (bytesPerRow === rowBytes) {
+      upload = new Uint8Array(new ArrayBuffer(image.data.length));
+      upload.set(image.data);
+    } else {
+      upload = new Uint8Array(new ArrayBuffer(bytesPerRow * height));
+      for (let y = 0; y < height; y += 1) {
+        const srcStart = y * rowBytes;
+        const dstStart = y * bytesPerRow;
+        upload.set(image.data.subarray(srcStart, srcStart + rowBytes), dstStart);
+      }
+    }
+
+    this.device.queue.writeTexture(
+      { texture },
+      upload,
+      { bytesPerRow, rowsPerImage: height },
+      { width, height }
+    );
+    return true;
+  }
+
   private blendLayerIntoCurrent(args: {
     encoder: GPUCommandEncoder;
     current: TileSourceRef;
@@ -2313,6 +2830,271 @@ export class GpuCanvasRenderer {
     pass.end();
   }
 
+  private renderTransformCompositePass(args: {
+    encoder: GPUCommandEncoder;
+    targetTexture: GPUTexture;
+    targetView: GPUTextureView;
+    tileView: GPUTextureView;
+    sourceView: GPUTextureView;
+    selectionView: GPUTextureView;
+    tileRect: TileRect;
+    drawRegion?: TileDrawRegion;
+    transform: GpuTransformRenderParams;
+    candidateCells?: readonly GpuTransformRenderParams['cells'][number][];
+    loadExistingTarget?: boolean;
+  }): boolean {
+    const {
+      encoder,
+      targetTexture,
+      targetView,
+      tileView,
+      sourceView,
+      selectionView,
+      tileRect,
+      drawRegion,
+      transform,
+      candidateCells,
+      loadExistingTarget,
+    } = args;
+    const cells =
+      candidateCells && candidateCells.length > 0
+        ? candidateCells
+        : transform.cells.length > 0
+          ? transform.cells
+          : [
+              {
+                row: 0,
+                col: 0,
+                inverseMatrix: [1, 0, 0, 0, 1, 0, 0, 0, 1] as const,
+                destinationQuad: transform.quad,
+              },
+            ];
+    if (candidateCells && candidateCells.length <= 0) return false;
+
+    let hasRenderedAnyCell = false;
+    let baseSourceView = tileView;
+    const cellRenderQueue: Array<{
+      cell: (typeof cells)[number];
+      viewport: TileDrawRegion;
+    }> = [];
+    for (const cell of cells) {
+      const cellDrawRegion = this.resolveTransformCellDrawRegion({
+        tileRect,
+        baseDrawRegion: drawRegion,
+        destinationQuad: cell.destinationQuad,
+      });
+      if (!cellDrawRegion) continue;
+      cellRenderQueue.push({ cell, viewport: cellDrawRegion });
+    }
+    if (cellRenderQueue.length <= 0) return false;
+
+    const renderCell = (
+      cell: (typeof cells)[number],
+      viewport: TileDrawRegion,
+      loadOp: GPULoadOp
+    ): void => {
+      const uniformOffset = this.writeTransformUniforms({
+        canvasWidth: this.width,
+        canvasHeight: this.height,
+        tileOriginX: tileRect.originX,
+        tileOriginY: tileRect.originY,
+        sourceBounds: transform.sourceBounds,
+        inverseMatrix: cell.inverseMatrix,
+        destinationQuad: cell.destinationQuad,
+        quality: transform.quality,
+        clipToCell: true,
+      });
+
+      const bindGroup = this.device.createBindGroup({
+        layout: this.transformBindGroupLayout,
+        entries: [
+          {
+            binding: 0,
+            resource: {
+              buffer: this.transformUniformBuffer,
+              size: TRANSFORM_UNIFORM_BYTES,
+            },
+          },
+          { binding: 1, resource: baseSourceView },
+          { binding: 2, resource: sourceView },
+          { binding: 3, resource: selectionView },
+        ],
+      });
+
+      const pass = encoder.beginRenderPass({
+        colorAttachments: [
+          {
+            view: targetView,
+            clearValue: { r: 0, g: 0, b: 0, a: 0 },
+            loadOp,
+            storeOp: 'store',
+          },
+        ],
+      });
+      pass.setPipeline(this.transformPipeline);
+      pass.setBindGroup(0, bindGroup, [uniformOffset]);
+      pass.setViewport(viewport.x, viewport.y, viewport.width, viewport.height, 0, 1);
+      pass.setScissorRect(viewport.x, viewport.y, viewport.width, viewport.height);
+      pass.draw(3, 1, 0, 0);
+      pass.end();
+      hasRenderedAnyCell = true;
+    };
+
+    const firstEntry = cellRenderQueue[0];
+    if (!firstEntry) return false;
+    renderCell(firstEntry.cell, firstEntry.viewport, loadExistingTarget ? 'load' : 'clear');
+    if (hasRenderedAnyCell && cellRenderQueue.length > 1) {
+      encoder.copyTextureToTexture(
+        { texture: targetTexture },
+        { texture: this.transformCellPingTexture },
+        [this.tileSize, this.tileSize, 1]
+      );
+      baseSourceView = this.transformCellPingView;
+    }
+
+    for (let i = 1; i < cellRenderQueue.length; i += 1) {
+      const entry = cellRenderQueue[i];
+      if (!entry) continue;
+      renderCell(entry.cell, entry.viewport, 'load');
+      if (hasRenderedAnyCell && i < cellRenderQueue.length - 1) {
+        encoder.copyTextureToTexture(
+          { texture: targetTexture },
+          { texture: this.transformCellPingTexture },
+          [this.tileSize, this.tileSize, 1]
+        );
+        baseSourceView = this.transformCellPingView;
+      }
+    }
+    return hasRenderedAnyCell;
+  }
+
+  private resolveTransformCellDrawRegion(args: {
+    tileRect: TileRect;
+    baseDrawRegion?: TileDrawRegion;
+    destinationQuad: readonly [number, number, number, number, number, number, number, number];
+  }): TileDrawRegion | null {
+    const { tileRect, baseDrawRegion, destinationQuad } = args;
+    const minX = Math.min(
+      destinationQuad[0] ?? 0,
+      destinationQuad[2] ?? 0,
+      destinationQuad[4] ?? 0,
+      destinationQuad[6] ?? 0
+    );
+    const maxX = Math.max(
+      destinationQuad[0] ?? 0,
+      destinationQuad[2] ?? 0,
+      destinationQuad[4] ?? 0,
+      destinationQuad[6] ?? 0
+    );
+    const minY = Math.min(
+      destinationQuad[1] ?? 0,
+      destinationQuad[3] ?? 0,
+      destinationQuad[5] ?? 0,
+      destinationQuad[7] ?? 0
+    );
+    const maxY = Math.max(
+      destinationQuad[1] ?? 0,
+      destinationQuad[3] ?? 0,
+      destinationQuad[5] ?? 0,
+      destinationQuad[7] ?? 0
+    );
+
+    let left = Math.floor(minX) - tileRect.originX;
+    let top = Math.floor(minY) - tileRect.originY;
+    let right = Math.ceil(maxX) - tileRect.originX;
+    let bottom = Math.ceil(maxY) - tileRect.originY;
+
+    left = Math.max(0, left);
+    top = Math.max(0, top);
+    right = Math.min(tileRect.width, right);
+    bottom = Math.min(tileRect.height, bottom);
+
+    if (baseDrawRegion) {
+      left = Math.max(left, baseDrawRegion.x);
+      top = Math.max(top, baseDrawRegion.y);
+      right = Math.min(right, baseDrawRegion.x + baseDrawRegion.width);
+      bottom = Math.min(bottom, baseDrawRegion.y + baseDrawRegion.height);
+    }
+    if (right <= left || bottom <= top) return null;
+    return {
+      x: left,
+      y: top,
+      width: right - left,
+      height: bottom - top,
+    };
+  }
+
+  private bucketTransformCellsByTiles(
+    transform: GpuTransformRenderParams,
+    tiles: readonly TileCoord[]
+  ): Map<string, GpuTransformRenderParams['cells']> {
+    const buckets = new Map<string, GpuTransformRenderParams['cells']>();
+    if (tiles.length <= 0) return buckets;
+
+    let minTileX = Number.POSITIVE_INFINITY;
+    let minTileY = Number.POSITIVE_INFINITY;
+    let maxTileX = Number.NEGATIVE_INFINITY;
+    let maxTileY = Number.NEGATIVE_INFINITY;
+    for (const tile of tiles) {
+      minTileX = Math.min(minTileX, tile.x);
+      minTileY = Math.min(minTileY, tile.y);
+      maxTileX = Math.max(maxTileX, tile.x);
+      maxTileY = Math.max(maxTileY, tile.y);
+    }
+    if (
+      !Number.isFinite(minTileX) ||
+      !Number.isFinite(minTileY) ||
+      !Number.isFinite(maxTileX) ||
+      !Number.isFinite(maxTileY)
+    ) {
+      return buckets;
+    }
+
+    const cells =
+      transform.cells.length > 0
+        ? transform.cells
+        : [
+            {
+              row: 0,
+              col: 0,
+              inverseMatrix: [1, 0, 0, 0, 1, 0, 0, 0, 1] as const,
+              destinationQuad: transform.quad,
+            },
+          ];
+    for (const cell of cells) {
+      const quad = cell.destinationQuad;
+      const minX = Math.min(quad[0] ?? 0, quad[2] ?? 0, quad[4] ?? 0, quad[6] ?? 0);
+      const maxX = Math.max(quad[0] ?? 0, quad[2] ?? 0, quad[4] ?? 0, quad[6] ?? 0);
+      const minY = Math.min(quad[1] ?? 0, quad[3] ?? 0, quad[5] ?? 0, quad[7] ?? 0);
+      const maxY = Math.max(quad[1] ?? 0, quad[3] ?? 0, quad[5] ?? 0, quad[7] ?? 0);
+
+      let startTileX = Math.floor(minX / this.tileSize);
+      let endTileXExclusive = Math.ceil(maxX / this.tileSize);
+      let startTileY = Math.floor(minY / this.tileSize);
+      let endTileYExclusive = Math.ceil(maxY / this.tileSize);
+
+      startTileX = Math.max(minTileX, startTileX);
+      startTileY = Math.max(minTileY, startTileY);
+      endTileXExclusive = Math.min(maxTileX + 1, endTileXExclusive);
+      endTileYExclusive = Math.min(maxTileY + 1, endTileYExclusive);
+
+      if (endTileXExclusive <= startTileX || endTileYExclusive <= startTileY) continue;
+      for (let tileY = startTileY; tileY < endTileYExclusive; tileY += 1) {
+        for (let tileX = startTileX; tileX < endTileXExclusive; tileX += 1) {
+          const key = `${tileX}_${tileY}`;
+          let bucket = buckets.get(key);
+          if (!bucket) {
+            bucket = [];
+            buckets.set(key, bucket);
+          }
+          bucket.push(cell);
+        }
+      }
+    }
+
+    return buckets;
+  }
+
   private syncCanvasDimensionsIfNeeded(): void {
     const canvasWidth = this.canvas.width;
     const canvasHeight = this.canvas.height;
@@ -2399,6 +3181,73 @@ export class GpuCanvasRenderer {
     view.setFloat32(24, args.fillColor[2], true);
     view.setFloat32(28, args.fillColor[3], true);
     this.device.queue.writeBuffer(this.selectionFillUniformBuffer, offset, data);
+    return offset;
+  }
+
+  private writeTransformUniforms(args: {
+    canvasWidth: number;
+    canvasHeight: number;
+    tileOriginX: number;
+    tileOriginY: number;
+    sourceBounds: Rect | null;
+    inverseMatrix:
+      | readonly [number, number, number, number, number, number, number, number, number]
+      | undefined;
+    destinationQuad: readonly [number, number, number, number, number, number, number, number];
+    quality: GpuTransformRenderParams['quality'];
+    clipToCell: boolean;
+  }): number {
+    const offset = this.nextTransformUniformOffset();
+    const data = new ArrayBuffer(TRANSFORM_UNIFORM_BYTES);
+    const view = new DataView(data);
+    const matrix = args.inverseMatrix ?? ([1, 0, 0, 0, 1, 0, 0, 0, 1] as const);
+    const sourceBounds = args.sourceBounds ?? {
+      left: 0,
+      top: 0,
+      right: args.canvasWidth,
+      bottom: args.canvasHeight,
+    };
+
+    view.setUint32(0, args.tileOriginX >>> 0, true);
+    view.setUint32(4, args.tileOriginY >>> 0, true);
+    view.setUint32(8, args.canvasWidth >>> 0, true);
+    view.setUint32(12, args.canvasHeight >>> 0, true);
+
+    view.setFloat32(16, matrix[0] ?? 1, true);
+    view.setFloat32(20, matrix[1] ?? 0, true);
+    view.setFloat32(24, matrix[2] ?? 0, true);
+    view.setFloat32(28, 0, true);
+
+    view.setFloat32(32, matrix[3] ?? 0, true);
+    view.setFloat32(36, matrix[4] ?? 1, true);
+    view.setFloat32(40, matrix[5] ?? 0, true);
+    view.setFloat32(44, 0, true);
+
+    view.setFloat32(48, matrix[6] ?? 0, true);
+    view.setFloat32(52, matrix[7] ?? 0, true);
+    view.setFloat32(56, matrix[8] ?? 1, true);
+    view.setFloat32(60, 0, true);
+
+    view.setFloat32(64, sourceBounds.left, true);
+    view.setFloat32(68, sourceBounds.top, true);
+    view.setFloat32(72, sourceBounds.right, true);
+    view.setFloat32(76, sourceBounds.bottom, true);
+
+    view.setFloat32(80, args.destinationQuad[0] ?? 0, true);
+    view.setFloat32(84, args.destinationQuad[1] ?? 0, true);
+    view.setFloat32(88, args.destinationQuad[2] ?? 0, true);
+    view.setFloat32(92, args.destinationQuad[3] ?? 0, true);
+
+    view.setFloat32(96, args.destinationQuad[4] ?? 0, true);
+    view.setFloat32(100, args.destinationQuad[5] ?? 0, true);
+    view.setFloat32(104, args.destinationQuad[6] ?? 0, true);
+    view.setFloat32(108, args.destinationQuad[7] ?? 0, true);
+
+    view.setUint32(112, args.quality === 'commit' ? 1 : 0, true);
+    view.setUint32(116, args.clipToCell ? 1 : 0, true);
+    view.setUint32(120, 0, true);
+    view.setUint32(124, 0, true);
+    this.device.queue.writeBuffer(this.transformUniformBuffer, offset, data);
     return offset;
   }
 
@@ -2582,6 +3431,61 @@ export class GpuCanvasRenderer {
     );
   }
 
+  private createTransformUniformBuffer(slots: number): GPUBuffer {
+    const size = Math.max(this.transformUniformStride, this.transformUniformStride * slots);
+    return this.device.createBuffer({
+      label: 'Tile Transform Composite Uniforms',
+      size,
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    });
+  }
+
+  private ensureTransformUniformBufferCapacity(requiredSlots: number): void {
+    if (requiredSlots <= this.transformUniformSlots) return;
+    let nextSlots = this.transformUniformSlots;
+    while (nextSlots < requiredSlots) {
+      nextSlots *= 2;
+    }
+    this.retireTransformUniformBuffer(this.transformUniformBuffer);
+    this.transformUniformSlots = nextSlots;
+    this.transformUniformBuffer = this.createTransformUniformBuffer(this.transformUniformSlots);
+  }
+
+  private estimateTransformUniformSlotsForTiles(
+    tileCount: number,
+    transform: GpuTransformRenderParams
+  ): number {
+    const normalizedTileCount = Math.max(1, tileCount);
+    const perTilePassCount = Math.max(1, transform.cells.length);
+    return normalizedTileCount * perTilePassCount;
+  }
+
+  private retireTransformUniformBuffer(buffer: GPUBuffer): void {
+    this.retiredTransformUniformBuffers.push(buffer);
+  }
+
+  private flushRetiredTransformUniformBuffers(): void {
+    if (this.retiredTransformUniformBuffers.length <= 0 || this.transformUniformRetireScheduled) {
+      return;
+    }
+    this.transformUniformRetireScheduled = true;
+    void this.device.queue
+      .onSubmittedWorkDone()
+      .catch(() => undefined)
+      .then(() => {
+        const retired = this.retiredTransformUniformBuffers.splice(0);
+        for (const buffer of retired) {
+          buffer.destroy();
+        }
+      })
+      .finally(() => {
+        this.transformUniformRetireScheduled = false;
+        if (this.retiredTransformUniformBuffers.length > 0) {
+          this.flushRetiredTransformUniformBuffers();
+        }
+      });
+  }
+
   private nextLayerBlendUniformOffset(): number {
     if (this.layerBlendUniformWriteIndex >= this.layerBlendUniformSlots) {
       this.ensureLayerBlendUniformCapacity(this.layerBlendUniformWriteIndex + 1);
@@ -2615,6 +3519,15 @@ export class GpuCanvasRenderer {
     }
     const offset = this.selectionFillUniformWriteIndex * this.selectionFillUniformStride;
     this.selectionFillUniformWriteIndex += 1;
+    return offset;
+  }
+
+  private nextTransformUniformOffset(): number {
+    if (this.transformUniformWriteIndex >= this.transformUniformSlots) {
+      this.ensureTransformUniformBufferCapacity(this.transformUniformWriteIndex + 1);
+    }
+    const offset = this.transformUniformWriteIndex * this.transformUniformStride;
+    this.transformUniformWriteIndex += 1;
     return offset;
   }
 
