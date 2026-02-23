@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { X } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { useI18n } from '@/i18n';
-import { useSettingsStore, type BridgeLinkMode } from '@/stores/settings';
+import { useSettingsStore } from '@/stores/settings';
 import { useToastStore } from '@/stores/toast';
 import './BridgePanel.css';
 
@@ -20,7 +20,7 @@ interface BridgeRuntimeErrorInfo {
 interface BridgeRuntimeStatus {
   state: BridgeRuntimeState;
   enabled: boolean;
-  mode: BridgeLinkMode;
+  mode: 'auto' | 'manual';
   port: number;
   transport: BridgeTransport | null;
   degraded: boolean;
@@ -36,9 +36,12 @@ interface BridgePanelProps {
 }
 
 interface BridgeConfigPayload {
-  linkMode: BridgeLinkMode;
   port: number;
   enableConnection: boolean;
+}
+
+interface BridgeRuntimeConfigPayload extends BridgeConfigPayload {
+  linkMode: 'manual';
 }
 
 function parsePort(value: string): number | null {
@@ -48,10 +51,6 @@ function parsePort(value: string): number | null {
   if (!Number.isInteger(parsed)) return null;
   if (parsed < MIN_PORT || parsed > MAX_PORT) return null;
   return parsed;
-}
-
-function isBridgeLinkMode(value: string): value is BridgeLinkMode {
-  return value === 'auto' || value === 'manual';
 }
 
 function getErrorMessage(error: unknown): string {
@@ -73,7 +72,6 @@ export function BridgePanel({ isOpen, onClose }: BridgePanelProps): JSX.Element 
   const bridge = useSettingsStore((s) => s.bridge);
   const setBridge = useSettingsStore((s) => s.setBridge);
 
-  const [linkMode, setLinkMode] = useState<BridgeLinkMode>('manual');
   const [portInput, setPortInput] = useState('30121');
   const [enableConnection, setEnableConnection] = useState(false);
   const [isMutating, setIsMutating] = useState(false);
@@ -94,7 +92,6 @@ export function BridgePanel({ isOpen, onClose }: BridgePanelProps): JSX.Element 
 
   useEffect(() => {
     if (!isOpen) return;
-    setLinkMode(bridge.linkMode);
     setPortInput(String(bridge.port));
     setEnableConnection(bridge.enableConnection);
     const loadStatus = async () => {
@@ -106,13 +103,17 @@ export function BridgePanel({ isOpen, onClose }: BridgePanelProps): JSX.Element 
       }
     };
     void loadStatus();
-  }, [isOpen, bridge.linkMode, bridge.port, bridge.enableConnection]);
+  }, [isOpen, bridge.port, bridge.enableConnection]);
 
   async function applyConfig(nextConfig: BridgeConfigPayload): Promise<void> {
-    setBridge(nextConfig);
+    setBridge({ ...nextConfig, linkMode: 'manual' });
     try {
+      const runtimeConfig: BridgeRuntimeConfigPayload = {
+        ...nextConfig,
+        linkMode: 'manual',
+      };
       const nextStatus = await invoke<BridgeRuntimeStatus>('bridge_set_config', {
-        config: nextConfig,
+        config: runtimeConfig,
       });
       setStatus(nextStatus);
     } catch (error) {
@@ -124,17 +125,6 @@ export function BridgePanel({ isOpen, onClose }: BridgePanelProps): JSX.Element 
       );
     }
   }
-
-  const handleModeChange = async (value: string) => {
-    if (!isBridgeLinkMode(value)) return;
-    const nextPort = parsePort(portInput) ?? bridge.port;
-    setLinkMode(value);
-    await applyConfig({
-      linkMode: value,
-      port: nextPort,
-      enableConnection,
-    });
-  };
 
   const commitPort = async () => {
     const parsed = parsePort(portInput);
@@ -151,7 +141,6 @@ export function BridgePanel({ isOpen, onClose }: BridgePanelProps): JSX.Element 
     }
 
     await applyConfig({
-      linkMode,
       port: parsed,
       enableConnection,
     });
@@ -161,14 +150,17 @@ export function BridgePanel({ isOpen, onClose }: BridgePanelProps): JSX.Element 
     setIsMutating(true);
     setEnableConnection(checked);
     const nextConfig: BridgeConfigPayload = {
-      linkMode,
       port: parsePort(portInput) ?? bridge.port,
       enableConnection: checked,
     };
 
-    setBridge(nextConfig);
+    setBridge({ ...nextConfig, linkMode: 'manual' });
     try {
-      await invoke<BridgeRuntimeStatus>('bridge_set_config', { config: nextConfig });
+      const runtimeConfig: BridgeRuntimeConfigPayload = {
+        ...nextConfig,
+        linkMode: 'manual',
+      };
+      await invoke<BridgeRuntimeStatus>('bridge_set_config', { config: runtimeConfig });
       const command = checked ? 'bridge_enable_connection' : 'bridge_disable_connection';
       const nextStatus = await invoke<BridgeRuntimeStatus>(command);
       setStatus(nextStatus);
@@ -199,21 +191,6 @@ export function BridgePanel({ isOpen, onClose }: BridgePanelProps): JSX.Element 
         </div>
 
         <div className="bridge-body">
-          <div className="bridge-field">
-            <label>{t('bridge.linkMode')}</label>
-            <select
-              aria-label={t('bridge.linkMode')}
-              className="bridge-select"
-              value={linkMode}
-              onChange={(event) => {
-                void handleModeChange(event.target.value);
-              }}
-            >
-              <option value="manual">{t('bridge.mode.manual')}</option>
-              <option value="auto">{t('bridge.mode.auto')}</option>
-            </select>
-          </div>
-
           <div className="bridge-field">
             <label>{t('bridge.port')}</label>
             <input

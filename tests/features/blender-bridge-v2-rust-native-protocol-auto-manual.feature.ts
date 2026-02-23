@@ -27,9 +27,6 @@ function seedI18n(): void {
         messages: {
           'common.close': 'Close',
           'bridge.title': 'Blender Bridge',
-          'bridge.linkMode': 'Link Mode',
-          'bridge.mode.auto': 'Auto',
-          'bridge.mode.manual': 'Manual',
           'bridge.port': 'Port',
           'bridge.enableConnection': 'Enable Connection',
           'bridge.status.label': 'Status',
@@ -93,7 +90,7 @@ describe('[Feature]: Blender Bridge V2（Rust Native Protocol + Auto/Manual）',
     mocks.invoke.mockImplementation(
       async (
         command: string,
-        payload?: { config?: { linkMode: 'auto' | 'manual'; port: number } }
+        payload?: { config?: { linkMode: 'manual'; port: number } }
       ) => {
         if (command === 'bridge_get_status') return idleStatus;
         if (command === 'bridge_set_config') {
@@ -116,7 +113,7 @@ describe('[Feature]: Blender Bridge V2（Rust Native Protocol + Auto/Manual）',
     );
   });
 
-  it('渲染 Bridge 面板核心字段（mode/port/enable）', async () => {
+  it('渲染 Bridge 面板核心字段（port/enable）', async () => {
     render(React.createElement(BridgePanel, { isOpen: true, onClose: vi.fn() }));
 
     await waitFor(() => {
@@ -124,17 +121,12 @@ describe('[Feature]: Blender Bridge V2（Rust Native Protocol + Auto/Manual）',
     });
 
     expect(screen.getByRole('heading', { name: 'Blender Bridge' })).toBeInTheDocument();
-    expect(screen.getByLabelText('Link Mode')).toBeInTheDocument();
     expect(screen.getByLabelText('Port')).toBeInTheDocument();
     expect(screen.getByLabelText('Enable Connection')).toBeInTheDocument();
   });
 
-  it('修改 mode 与 port 会触发 bridge_set_config 且同步 settings', async () => {
+  it('修改 port 会触发 bridge_set_config 且同步 settings', async () => {
     render(React.createElement(BridgePanel, { isOpen: true, onClose: vi.fn() }));
-
-    fireEvent.change(screen.getByLabelText('Link Mode'), {
-      target: { value: 'auto' },
-    });
 
     fireEvent.change(screen.getByLabelText('Port'), {
       target: { value: '30122' },
@@ -144,7 +136,7 @@ describe('[Feature]: Blender Bridge V2（Rust Native Protocol + Auto/Manual）',
     await waitFor(() => {
       expect(mocks.invoke).toHaveBeenCalledWith('bridge_set_config', {
         config: {
-          linkMode: 'auto',
+          linkMode: 'manual',
           port: 30122,
           enableConnection: false,
         },
@@ -152,7 +144,7 @@ describe('[Feature]: Blender Bridge V2（Rust Native Protocol + Auto/Manual）',
     });
 
     expect(useSettingsStore.getState().bridge).toEqual({
-      linkMode: 'auto',
+      linkMode: 'manual',
       port: 30122,
       enableConnection: false,
     });

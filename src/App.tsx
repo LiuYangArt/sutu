@@ -17,7 +17,7 @@ import { useDocumentStore, type ResizeCanvasOptions } from './stores/document';
 import { useSelectionStore } from './stores/selection';
 import { useTabletStore } from './stores/tablet';
 import { useToolStore } from './stores/tool';
-import { useSettingsStore, initializeSettings } from './stores/settings';
+import { useSettingsStore, initializeSettings, type BridgeSettings } from './stores/settings';
 import { initializeI18n } from './stores/i18n';
 import { useFileStore } from './stores/file';
 import { attachShortcutRuntime, isShortcutEventConsumed } from './commands/runtime';
@@ -102,6 +102,16 @@ function bridgeTrace(message: string, payload?: unknown): void {
     return;
   }
   console.info(`[BridgeTrace] ${message}`, payload);
+}
+
+async function syncBridgeRuntimeConfig(settings: BridgeSettings): Promise<void> {
+  const config = {
+    linkMode: 'manual' as const,
+    port: settings.port,
+    enableConnection: settings.enableConnection,
+  };
+  await invoke('bridge_set_config', { config });
+  bridgeTrace('startup bridge config synced', config);
 }
 
 // Wait for Tauri IPC to be ready
@@ -616,6 +626,13 @@ function App() {
       if (!tauriReady) {
         console.warn('[App] Tauri not available, tablet features disabled');
         return;
+      }
+
+      try {
+        const bridgeSettings = useSettingsStore.getState().bridge;
+        await syncBridgeRuntimeConfig(bridgeSettings);
+      } catch (error) {
+        console.warn('[Bridge] Failed to sync runtime config on startup', error);
       }
 
       // Use settings from store (now loaded from file)
