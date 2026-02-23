@@ -262,7 +262,14 @@ export function useGlobalExports({
       __getThumbnail?: () => Promise<string | undefined>;
       __getThumbnailBytes?: () => Promise<number[] | undefined>;
       __loadLayerImages?: (
-        layersData: Array<{ id: string; imageData?: string; offsetX?: number; offsetY?: number }>,
+        layersData: Array<{
+          id: string;
+          imageData?: string;
+          offsetX?: number;
+          offsetY?: number;
+          drawWidth?: number;
+          drawHeight?: number;
+        }>,
         benchmarkSessionId?: string
       ) => Promise<void>;
       __canvasUndo?: () => void;
@@ -1094,7 +1101,14 @@ export function useGlobalExports({
     // Uses project:// custom protocol for zero-copy binary transfer
     // Supports both encoded images (PNG/WebP) and raw RGBA data (with optional LZ4 compression)
     win.__loadLayerImages = async (
-      layersData: Array<{ id: string; imageData?: string; offsetX?: number; offsetY?: number }>,
+      layersData: Array<{
+        id: string;
+        imageData?: string;
+        offsetX?: number;
+        offsetY?: number;
+        drawWidth?: number;
+        drawHeight?: number;
+      }>,
       benchmarkSessionId?: string
     ): Promise<void> => {
       if (!layerRendererRef.current) return;
@@ -1107,6 +1121,52 @@ export function useGlobalExports({
       function updateThumbnailForLayer(layerId: string, layerCanvas: HTMLCanvasElement): void {
         const thumb = renderLayerThumbnail(layerCanvas, docWidth, docHeight);
         if (thumb) updateLayerThumbnail(layerId, thumb);
+      }
+
+      function drawImageSourceWithPlacement(
+        ctx: CanvasRenderingContext2D,
+        source: CanvasImageSource,
+        offsetX: number,
+        offsetY: number,
+        drawWidth: number | null,
+        drawHeight: number | null
+      ): void {
+        if (drawWidth !== null && drawHeight !== null) {
+          ctx.drawImage(source, offsetX, offsetY, drawWidth, drawHeight);
+          return;
+        }
+        ctx.drawImage(source, offsetX, offsetY);
+      }
+
+      function drawImageDataWithPlacement(
+        ctx: CanvasRenderingContext2D,
+        imageData: ImageData,
+        imgWidth: number,
+        imgHeight: number,
+        offsetX: number,
+        offsetY: number,
+        drawWidth: number | null,
+        drawHeight: number | null
+      ): void {
+        const needsScale =
+          drawWidth !== null &&
+          drawHeight !== null &&
+          (drawWidth !== imgWidth || drawHeight !== imgHeight);
+        if (!needsScale) {
+          ctx.putImageData(imageData, offsetX, offsetY);
+          return;
+        }
+
+        const stagingCanvas = document.createElement('canvas');
+        stagingCanvas.width = imgWidth;
+        stagingCanvas.height = imgHeight;
+        const stagingCtx = stagingCanvas.getContext('2d');
+        if (!stagingCtx) {
+          ctx.putImageData(imageData, offsetX, offsetY);
+          return;
+        }
+        stagingCtx.putImageData(imageData, 0, 0);
+        ctx.drawImage(stagingCanvas, offsetX, offsetY, drawWidth, drawHeight);
       }
 
       let fetchTotal = 0;
@@ -1122,6 +1182,14 @@ export function useGlobalExports({
         // Get offset for layer positioning
         const offsetX = layerData.offsetX ?? 0;
         const offsetY = layerData.offsetY ?? 0;
+        const drawWidth =
+          typeof layerData.drawWidth === 'number' && Number.isFinite(layerData.drawWidth)
+            ? Math.max(1, Math.round(layerData.drawWidth))
+            : null;
+        const drawHeight =
+          typeof layerData.drawHeight === 'number' && Number.isFinite(layerData.drawHeight)
+            ? Math.max(1, Math.round(layerData.drawHeight))
+            : null;
 
         // Determine image source: project:// protocol or legacy base64
         if (layerData.imageData) {
@@ -1135,7 +1203,7 @@ export function useGlobalExports({
           await new Promise<void>((resolve) => {
             img.onload = () => {
               layer.ctx.clearRect(0, 0, layer.canvas.width, layer.canvas.height);
-              layer.ctx.drawImage(img, offsetX, offsetY);
+              drawImageSourceWithPlacement(layer.ctx, img, offsetX, offsetY, drawWidth, drawHeight);
               updateThumbnailForLayer(layerData.id, layer.canvas);
               resolve();
             };
@@ -1169,7 +1237,16 @@ export function useGlobalExports({
                   imgHeight
                 );
                 layer.ctx.clearRect(0, 0, layer.canvas.width, layer.canvas.height);
-                layer.ctx.putImageData(imageData, offsetX, offsetY);
+                drawImageDataWithPlacement(
+                  layer.ctx,
+                  imageData,
+                  imgWidth,
+                  imgHeight,
+                  offsetX,
+                  offsetY,
+                  drawWidth,
+                  drawHeight
+                );
                 updateThumbnailForLayer(layerData.id, layer.canvas);
                 renderTotal += performance.now() - renderStart;
               }
@@ -1179,7 +1256,16 @@ export function useGlobalExports({
                 const renderStart = performance.now();
                 const imageData = new ImageData(new Uint8ClampedArray(buffer), imgWidth, imgHeight);
                 layer.ctx.clearRect(0, 0, layer.canvas.width, layer.canvas.height);
-                layer.ctx.putImageData(imageData, offsetX, offsetY);
+                drawImageDataWithPlacement(
+                  layer.ctx,
+                  imageData,
+                  imgWidth,
+                  imgHeight,
+                  offsetX,
+                  offsetY,
+                  drawWidth,
+                  drawHeight
+                );
                 updateThumbnailForLayer(layerData.id, layer.canvas);
                 renderTotal += performance.now() - renderStart;
               }
@@ -1190,7 +1276,14 @@ export function useGlobalExports({
               const blob = new Blob([buffer], { type: contentType });
               const bitmap = await createImageBitmap(blob);
               layer.ctx.clearRect(0, 0, layer.canvas.width, layer.canvas.height);
-              layer.ctx.drawImage(bitmap, offsetX, offsetY);
+              drawImageSourceWithPlacement(
+                layer.ctx,
+                bitmap,
+                offsetX,
+                offsetY,
+                drawWidth,
+                drawHeight
+              );
               updateThumbnailForLayer(layerData.id, layer.canvas);
               renderTotal += performance.now() - renderStart;
             }

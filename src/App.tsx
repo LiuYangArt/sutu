@@ -1,4 +1,6 @@
 import { useEffect, useState, useRef, useCallback, lazy, Suspense } from 'react';
+import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { Canvas } from './components/Canvas';
 import { Toolbar } from './components/Toolbar';
@@ -52,6 +54,17 @@ declare global {
     __canvasRemoveLayer?: (id: string) => void;
     __canvasRemoveLayers?: (ids: string[]) => void;
     __canvasResize?: (options: ResizeCanvasOptions) => void;
+    __loadLayerImages?: (
+      layersData: Array<{
+        id: string;
+        imageData?: string;
+        offsetX?: number;
+        offsetY?: number;
+        drawWidth?: number;
+        drawHeight?: number;
+      }>,
+      benchmarkSessionId?: string
+    ) => Promise<void>;
   }
 }
 
@@ -65,6 +78,31 @@ type ExitWindowHandle = {
   show: () => Promise<void>;
   destroy: () => Promise<void>;
 };
+
+interface BridgeFrameReadyEventPayload {
+  frameId: number;
+  width: number;
+  height: number;
+  timestampMs: number;
+}
+
+interface BridgeCachedFrameInfo {
+  frameId: number;
+  width: number;
+  height: number;
+  timestampMs: number;
+}
+
+const BRIDGE_TRACE_ENABLED = import.meta.env.DEV && import.meta.env.MODE !== 'test';
+
+function bridgeTrace(message: string, payload?: unknown): void {
+  if (!BRIDGE_TRACE_ENABLED) return;
+  if (payload === undefined) {
+    console.info(`[BridgeTrace] ${message}`);
+    return;
+  }
+  console.info(`[BridgeTrace] ${message}`, payload);
+}
 
 // Wait for Tauri IPC to be ready
 const waitForTauri = async (maxRetries = 50, interval = 100): Promise<boolean> => {
@@ -115,6 +153,9 @@ function App() {
   const tabletInitializedRef = useRef(false);
   const startupRestoreTriggeredRef = useRef(false);
   const appExitInProgressRef = useRef(false);
+  const bridgeLayerIdRef = useRef<string | null>(null);
+  const bridgeFrameQueueRef = useRef<BridgeFrameReadyEventPayload[]>([]);
+  const bridgeFrameProcessingRef = useRef(false);
 
   // Get tablet store actions (stable references)
   const initTablet = useTabletStore((s) => s.init);
@@ -329,6 +370,180 @@ function App() {
       delete window.__openBridgePanel;
     };
   }, [setShowBridgePanel]);
+
+  const ensureBridgeLayer = useCallback((): string | null => {
+    const docState = useDocumentStore.getState();
+    const cachedId = bridgeLayerIdRef.current;
+    if (
+      cachedId &&
+      docState.layers.some((layer) => layer.id === cachedId && layer.type === 'raster')
+    ) {
+      bridgeTrace('reuse cached BlenderBridge layer', { layerId: cachedId });
+      return cachedId;
+    }
+
+    const existingByName = docState.layers.find(
+      (layer) => layer.type === 'raster' && layer.name === 'BlenderBridge'
+    );
+    if (existingByName) {
+      bridgeLayerIdRef.current = existingByName.id;
+      bridgeTrace('reuse existing BlenderBridge layer by name', { layerId: existingByName.id });
+      return existingByName.id;
+    }
+
+    const previousSelection = {
+      activeLayerId: docState.activeLayerId,
+      selectedLayerIds: [...docState.selectedLayerIds],
+      layerSelectionAnchorId: docState.layerSelectionAnchorId,
+    };
+
+    docState.addLayer({ name: 'BlenderBridge', type: 'raster' });
+    const afterAdd = useDocumentStore.getState();
+    const createdId = afterAdd.activeLayerId;
+    if (!createdId) {
+      bridgeTrace('failed to create BlenderBridge layer: activeLayerId is null');
+      return null;
+    }
+    bridgeLayerIdRef.current = createdId;
+    bridgeTrace('created BlenderBridge layer', { layerId: createdId });
+
+    if (previousSelection.activeLayerId || previousSelection.selectedLayerIds.length > 0) {
+      afterAdd.setLayerSelection(
+        previousSelection.selectedLayerIds,
+        previousSelection.activeLayerId,
+        previousSelection.layerSelectionAnchorId
+      );
+    } else {
+      afterAdd.clearLayerSelection();
+    }
+
+    return createdId;
+  }, []);
+
+  const applyBridgeFrameToLayer = useCallback(
+    async (eventPayload: BridgeFrameReadyEventPayload): Promise<void> => {
+      bridgeTrace('apply frame start', eventPayload);
+      if (!isTauri()) {
+        bridgeTrace('skip apply frame: tauri runtime unavailable');
+        return;
+      }
+      const layerId = ensureBridgeLayer();
+      if (!layerId) {
+        bridgeTrace('skip apply frame: target layer unavailable');
+        return;
+      }
+
+      const frameInfo = await invoke<BridgeCachedFrameInfo>('bridge_cache_latest_frame_for_layer', {
+        layerId,
+      });
+      bridgeTrace('cached latest frame for layer', { layerId, frameInfo });
+
+      const docState = useDocumentStore.getState();
+      if (
+        frameInfo.width <= 0 ||
+        frameInfo.height <= 0 ||
+        docState.width <= 0 ||
+        docState.height <= 0
+      ) {
+        bridgeTrace('skip apply frame: invalid frame/doc dimensions', {
+          frame: { width: frameInfo.width, height: frameInfo.height },
+          doc: { width: docState.width, height: docState.height },
+        });
+        return;
+      }
+
+      const scale = Math.min(docState.width / frameInfo.width, docState.height / frameInfo.height);
+      if (!Number.isFinite(scale) || scale <= 0) {
+        bridgeTrace('skip apply frame: invalid scale', { scale });
+        return;
+      }
+
+      const drawWidth = Math.max(1, Math.round(frameInfo.width * scale));
+      const drawHeight = Math.max(1, Math.round(frameInfo.height * scale));
+      const offsetX = Math.round((docState.width - drawWidth) / 2);
+      const offsetY = Math.round((docState.height - drawHeight) / 2);
+
+      const loader = window.__loadLayerImages;
+      if (!loader) {
+        bridgeTrace('skip apply frame: __loadLayerImages is not ready');
+        return;
+      }
+
+      bridgeTrace('apply frame draw params', {
+        layerId,
+        drawWidth,
+        drawHeight,
+        offsetX,
+        offsetY,
+        docWidth: docState.width,
+        docHeight: docState.height,
+      });
+
+      await loader([{ id: layerId, offsetX, offsetY, drawWidth, drawHeight }]);
+      bridgeTrace('apply frame done', { layerId, frameId: frameInfo.frameId });
+    },
+    [ensureBridgeLayer]
+  );
+
+  const drainBridgeFrameQueue = useCallback(async (): Promise<void> => {
+    if (bridgeFrameProcessingRef.current) return;
+    bridgeFrameProcessingRef.current = true;
+    try {
+      while (bridgeFrameQueueRef.current.length > 0) {
+        bridgeTrace('drain queue tick', { queueSize: bridgeFrameQueueRef.current.length });
+        const latest = bridgeFrameQueueRef.current[bridgeFrameQueueRef.current.length - 1];
+        bridgeFrameQueueRef.current.length = 0;
+        if (!latest) break;
+        try {
+          await applyBridgeFrameToLayer(latest);
+        } catch (error) {
+          console.warn('[Bridge] Failed to apply frame to layer', error);
+          bridgeTrace('apply frame failed', error);
+        }
+      }
+    } finally {
+      bridgeFrameProcessingRef.current = false;
+    }
+  }, [applyBridgeFrameToLayer]);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+
+    let unlisten: (() => void) | null = null;
+    let disposed = false;
+
+    const setupListener = async () => {
+      try {
+        const teardown = await listen<BridgeFrameReadyEventPayload>(
+          'bridge-frame-ready',
+          (event) => {
+            if (disposed) return;
+            bridgeTrace('received bridge-frame-ready event', event.payload);
+            bridgeFrameQueueRef.current.push(event.payload);
+            bridgeTrace('queued frame event', { queueSize: bridgeFrameQueueRef.current.length });
+            void drainBridgeFrameQueue();
+          }
+        );
+        if (disposed) {
+          teardown();
+          return;
+        }
+        unlisten = teardown;
+        bridgeTrace('bridge-frame-ready listener registered');
+      } catch (error) {
+        console.warn('[Bridge] Failed to register frame listener', error);
+        bridgeTrace('bridge-frame-ready listener register failed', error);
+      }
+    };
+
+    void setupListener();
+    return () => {
+      disposed = true;
+      bridgeFrameQueueRef.current.length = 0;
+      if (unlisten) unlisten();
+      bridgeTrace('bridge-frame-ready listener disposed');
+    };
+  }, [drainBridgeFrameQueue]);
 
   useEffect(() => {
     window.__requestNewFile = () => {

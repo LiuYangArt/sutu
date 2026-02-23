@@ -1,15 +1,19 @@
 use crate::bridge::errors::{
-    BridgeRuntimeErrorInfo, E_HEARTBEAT_TIMEOUT, E_LAUNCH_FAILED, E_MSG_TOO_LARGE, E_PORT_INVALID,
-    E_PORT_IN_USE, E_PROTO_MISMATCH, E_SHM_ATTACH_FAIL, E_SOCKET_IO, E_STOP_REQUESTED,
+    BridgeRuntimeErrorInfo, E_FRAME_UNAVAILABLE, E_HEARTBEAT_TIMEOUT, E_LAUNCH_FAILED,
+    E_MSG_TOO_LARGE, E_PORT_INVALID, E_PORT_IN_USE, E_PROTO_MISMATCH, E_SHM_ATTACH_FAIL,
+    E_SOCKET_IO, E_STOP_REQUESTED,
 };
 use crate::bridge::framing::{encode_frame, FrameDecoder};
 use crate::bridge::launcher;
 use crate::bridge::protocol::{
     decode_control_message, encode_control_message, AckMessage, BridgeControlMessage,
-    BridgeTransport, HelloAckMessage, HelloMessage, HEARTBEAT_INTERVAL_MS, HEARTBEAT_TIMEOUT_MS,
-    MAX_CONTROL_MESSAGE_BYTES, MAX_INFLIGHT_FRAMES, PROTOCOL_MAGIC, PROTOCOL_VERSION,
+    BridgeTransport, FrameMetaMessage, HelloAckMessage, HelloMessage, HEARTBEAT_INTERVAL_MS,
+    HEARTBEAT_TIMEOUT_MS, MAX_CONTROL_MESSAGE_BYTES, MAX_INFLIGHT_FRAMES, PROTOCOL_MAGIC,
+    PROTOCOL_VERSION,
 };
 use crate::bridge::transport_shm;
+use crate::bridge::transport_tcp_lz4;
+use crate::file::layer_cache::cache_layer_rgba;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::io::{ErrorKind, Read, Write};
@@ -18,9 +22,40 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tauri::Emitter;
 
 const LISTENER_POLL_INTERVAL: Duration = Duration::from_millis(40);
 const READ_WAIT_INTERVAL: Duration = Duration::from_millis(10);
+const MAX_STREAM_PAYLOAD_BYTES: usize = 128 * 1024 * 1024;
+const BRIDGE_FRAME_READY_EVENT: &str = "bridge-frame-ready";
+static BRIDGE_APP_HANDLE: OnceLock<tauri::AppHandle> = OnceLock::new();
+
+#[derive(Debug, Clone)]
+struct BridgeLatestFrame {
+    frame_id: u64,
+    width: u32,
+    height: u32,
+    timestamp_ms: u64,
+    rgba: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BridgeFrameReadyEventPayload {
+    pub frame_id: u64,
+    pub width: u32,
+    pub height: u32,
+    pub timestamp_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BridgeCachedFrameInfo {
+    pub frame_id: u64,
+    pub width: u32,
+    pub height: u32,
+    pub timestamp_ms: u64,
+}
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -94,6 +129,7 @@ struct BridgeRuntimeCore {
     inflight_frame_ids: VecDeque<u64>,
     max_inflight_frames: usize,
     last_error: Option<BridgeRuntimeErrorInfo>,
+    latest_frame: Option<BridgeLatestFrame>,
 }
 
 impl BridgeRuntimeCore {
@@ -108,6 +144,7 @@ impl BridgeRuntimeCore {
             inflight_frame_ids: VecDeque::new(),
             max_inflight_frames: MAX_INFLIGHT_FRAMES,
             last_error: None,
+            latest_frame: None,
         }
     }
 
@@ -179,6 +216,10 @@ impl BridgeRuntimeCore {
         {
             let _ = self.inflight_frame_ids.remove(index);
         }
+    }
+
+    fn set_latest_frame(&mut self, frame: BridgeLatestFrame) {
+        self.latest_frame = Some(frame);
     }
 
     fn status_snapshot(&self) -> BridgeStatus {
@@ -299,6 +340,27 @@ impl BridgeRuntimeManager {
         Ok(self.get_status())
     }
 
+    pub fn cache_latest_frame_for_layer(
+        &self,
+        layer_id: String,
+    ) -> Result<BridgeCachedFrameInfo, BridgeRuntimeErrorInfo> {
+        let frame = {
+            let core = lock_or_recover(&self.core);
+            core.latest_frame.clone().ok_or_else(|| {
+                BridgeRuntimeErrorInfo::new(E_FRAME_UNAVAILABLE, "no bridge frame received yet")
+            })?
+        };
+
+        cache_layer_rgba(layer_id, frame.rgba, frame.width, frame.height);
+
+        Ok(BridgeCachedFrameInfo {
+            frame_id: frame.frame_id,
+            width: frame.width,
+            height: frame.height,
+            timestamp_ms: frame.timestamp_ms,
+        })
+    }
+
     fn restart_worker(&self) {
         self.stop_worker();
         self.start_worker();
@@ -339,6 +401,14 @@ impl BridgeRuntimeManager {
 pub fn global_bridge_runtime() -> &'static BridgeRuntimeManager {
     static RUNTIME: OnceLock<BridgeRuntimeManager> = OnceLock::new();
     RUNTIME.get_or_init(BridgeRuntimeManager::new)
+}
+
+pub fn set_bridge_app_handle(app_handle: tauri::AppHandle) {
+    let _ = BRIDGE_APP_HANDLE.set(app_handle);
+}
+
+fn bridge_app_handle() -> Option<tauri::AppHandle> {
+    BRIDGE_APP_HANDLE.get().cloned()
 }
 
 fn lock_or_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -478,6 +548,77 @@ fn listen_loop(
     }
 }
 
+struct FramedPayloadReader {
+    decoder: FrameDecoder,
+    pending_payloads: VecDeque<Vec<u8>>,
+}
+
+impl FramedPayloadReader {
+    fn new(max_payload_len: usize) -> Self {
+        Self {
+            decoder: FrameDecoder::new(max_payload_len),
+            pending_payloads: VecDeque::new(),
+        }
+    }
+
+    fn read_next_payload(
+        &mut self,
+        stream: &mut TcpStream,
+        stop_rx: &Receiver<()>,
+        deadline: Option<Instant>,
+    ) -> Result<Option<Vec<u8>>, BridgeRuntimeErrorInfo> {
+        loop {
+            if let Some(payload) = self.pending_payloads.pop_front() {
+                return Ok(Some(payload));
+            }
+            if is_stop_requested(stop_rx) {
+                return Err(BridgeRuntimeErrorInfo::new(
+                    E_STOP_REQUESTED,
+                    "bridge worker stop requested",
+                ));
+            }
+            if let Some(end_at) = deadline {
+                if Instant::now() >= end_at {
+                    return Ok(None);
+                }
+            }
+
+            let mut buffer = [0u8; 4096];
+            match stream.read(&mut buffer) {
+                Ok(0) => {
+                    return Err(BridgeRuntimeErrorInfo::new(
+                        E_SOCKET_IO,
+                        "socket closed by peer",
+                    ))
+                }
+                Ok(read_bytes) => {
+                    let frames = self.decoder.push_bytes(&buffer[..read_bytes])?;
+                    if frames.is_empty() {
+                        continue;
+                    }
+                    for payload in frames {
+                        self.pending_payloads.push_back(payload);
+                    }
+                }
+                Err(error)
+                    if error.kind() == ErrorKind::WouldBlock
+                        || error.kind() == ErrorKind::TimedOut
+                        || error.kind() == ErrorKind::Interrupted =>
+                {
+                    thread::sleep(READ_WAIT_INTERVAL);
+                    continue;
+                }
+                Err(error) => {
+                    return Err(BridgeRuntimeErrorInfo::new(
+                        E_SOCKET_IO,
+                        format!("failed to read socket: {error}"),
+                    ))
+                }
+            }
+        }
+    }
+}
+
 fn handle_client(
     mut stream: TcpStream,
     core: &Arc<Mutex<BridgeRuntimeCore>>,
@@ -502,11 +643,11 @@ fn handle_client(
         core_guard.mark_handshaking();
     }
 
-    let mut decoder = FrameDecoder::new(MAX_CONTROL_MESSAGE_BYTES);
+    let mut payload_reader = FramedPayloadReader::new(MAX_STREAM_PAYLOAD_BYTES);
     let handshake_deadline = Instant::now() + Duration::from_millis(HEARTBEAT_TIMEOUT_MS);
     let hello = match read_next_control_message(
         &mut stream,
-        &mut decoder,
+        &mut payload_reader,
         stop_rx,
         Some(handshake_deadline),
     )? {
@@ -545,6 +686,7 @@ fn handle_client(
     let heartbeat_timeout = Duration::from_millis(HEARTBEAT_TIMEOUT_MS);
     let heartbeat_interval = Duration::from_millis(HEARTBEAT_INTERVAL_MS);
     let mut last_heartbeat = Instant::now();
+    let mut pending_tcp_chunk_meta: Option<FrameMetaMessage> = None;
 
     loop {
         if is_stop_requested(stop_rx) {
@@ -555,57 +697,97 @@ fn handle_client(
         }
 
         let next_deadline = Instant::now() + heartbeat_interval;
-        match read_next_control_message(&mut stream, &mut decoder, stop_rx, Some(next_deadline))? {
-            Some(message) => match message {
-                BridgeControlMessage::Heartbeat(_) => {
-                    last_heartbeat = Instant::now();
-                    let response = BridgeControlMessage::Heartbeat(
-                        crate::bridge::protocol::HeartbeatMessage {
-                            timestamp_ms: now_millis(),
-                        },
-                    );
-                    write_control_message(&mut stream, &response)?;
-                }
-                BridgeControlMessage::StartStream(_) => {
-                    let ack = BridgeControlMessage::Ack(AckMessage { frame_id: 0 });
-                    write_control_message(&mut stream, &ack)?;
-                }
-                BridgeControlMessage::StopStream(_) => {
-                    return Ok(());
-                }
-                BridgeControlMessage::FrameMeta(meta) => {
-                    let dropped = {
+        match payload_reader.read_next_payload(&mut stream, stop_rx, Some(next_deadline))? {
+            Some(payload) => {
+                if let Some(meta) = pending_tcp_chunk_meta.take() {
+                    let frame = decode_tcp_chunk_to_frame(&meta, &payload)?;
+                    {
                         let mut core_guard = lock_or_recover(core);
-                        core_guard.register_frame(meta.frame_id)
-                    };
-                    if let Some(dropped_frame_id) = dropped {
-                        let session_id =
-                            lock_or_recover(core).active_session_id.unwrap_or_default();
-                        tracing::warn!(
-                            target: "sutu::bridge",
-                            session_id,
-                            frame_id = meta.frame_id,
-                            drop_reason = "max_inflight_frames",
-                            dropped_frame_id,
-                            "bridge dropped stale inflight frame"
+                        core_guard.set_latest_frame(frame.clone());
+                        core_guard.ack_frame(meta.frame_id);
+                    }
+                    let ack = BridgeControlMessage::Ack(AckMessage {
+                        frame_id: meta.frame_id,
+                    });
+                    write_control_message(&mut stream, &ack)?;
+                    emit_bridge_frame_ready_event(&BridgeFrameReadyEventPayload {
+                        frame_id: frame.frame_id,
+                        width: frame.width,
+                        height: frame.height,
+                        timestamp_ms: frame.timestamp_ms,
+                    });
+                    continue;
+                }
+
+                let message = decode_control_message(&payload)?;
+                match message {
+                    BridgeControlMessage::Heartbeat(_) => {
+                        last_heartbeat = Instant::now();
+                        let response = BridgeControlMessage::Heartbeat(
+                            crate::bridge::protocol::HeartbeatMessage {
+                                timestamp_ms: now_millis(),
+                            },
                         );
+                        write_control_message(&mut stream, &response)?;
+                    }
+                    BridgeControlMessage::StartStream(_) => {
+                        let ack = BridgeControlMessage::Ack(AckMessage { frame_id: 0 });
+                        write_control_message(&mut stream, &ack)?;
+                    }
+                    BridgeControlMessage::StopStream(_) => {
+                        return Ok(());
+                    }
+                    BridgeControlMessage::FrameMeta(meta) => {
+                        let dropped = {
+                            let mut core_guard = lock_or_recover(core);
+                            core_guard.register_frame(meta.frame_id)
+                        };
+                        if let Some(dropped_frame_id) = dropped {
+                            let session_id =
+                                lock_or_recover(core).active_session_id.unwrap_or_default();
+                            tracing::warn!(
+                                target: "sutu::bridge",
+                                session_id,
+                                frame_id = meta.frame_id,
+                                drop_reason = "max_inflight_frames",
+                                dropped_frame_id,
+                                "bridge dropped stale inflight frame"
+                            );
+                        }
+                        match meta.transport {
+                            BridgeTransport::TcpLz4 => {
+                                if meta.chunk_size.unwrap_or_default() == 0 {
+                                    return Err(BridgeRuntimeErrorInfo::new(
+                                        E_PROTO_MISMATCH,
+                                        "frame_meta tcp_lz4 missing chunk_size",
+                                    ));
+                                }
+                                pending_tcp_chunk_meta = Some(meta);
+                            }
+                            BridgeTransport::Shm => {
+                                return Err(BridgeRuntimeErrorInfo::new(
+                                    E_SHM_ATTACH_FAIL,
+                                    "shared-memory frame data path is not enabled",
+                                ));
+                            }
+                        }
+                    }
+                    BridgeControlMessage::Ack(ack) => {
+                        let mut core_guard = lock_or_recover(core);
+                        core_guard.ack_frame(ack.frame_id);
+                    }
+                    BridgeControlMessage::Error(error_message) => {
+                        let mut core_guard = lock_or_recover(core);
+                        core_guard.set_error(error_message.code, error_message.message);
+                    }
+                    BridgeControlMessage::Hello(_) | BridgeControlMessage::HelloAck(_) => {
+                        return Err(BridgeRuntimeErrorInfo::new(
+                            E_PROTO_MISMATCH,
+                            "unexpected hello message in streaming phase",
+                        ));
                     }
                 }
-                BridgeControlMessage::Ack(ack) => {
-                    let mut core_guard = lock_or_recover(core);
-                    core_guard.ack_frame(ack.frame_id);
-                }
-                BridgeControlMessage::Error(error_message) => {
-                    let mut core_guard = lock_or_recover(core);
-                    core_guard.set_error(error_message.code, error_message.message);
-                }
-                BridgeControlMessage::Hello(_) | BridgeControlMessage::HelloAck(_) => {
-                    return Err(BridgeRuntimeErrorInfo::new(
-                        E_PROTO_MISMATCH,
-                        "unexpected hello message in streaming phase",
-                    ));
-                }
-            },
+            }
             None => {
                 if last_heartbeat.elapsed() > heartbeat_timeout {
                     return Err(BridgeRuntimeErrorInfo::new(
@@ -615,6 +797,136 @@ fn handle_client(
                 }
             }
         }
+    }
+}
+
+fn decode_tcp_chunk_to_frame(
+    meta: &FrameMetaMessage,
+    chunk_payload: &[u8],
+) -> Result<BridgeLatestFrame, BridgeRuntimeErrorInfo> {
+    if !meta.pixel_format.eq_ignore_ascii_case("rgba8") {
+        return Err(BridgeRuntimeErrorInfo::new(
+            E_PROTO_MISMATCH,
+            format!("unsupported pixel format: {}", meta.pixel_format),
+        ));
+    }
+
+    let stride = meta.stride as usize;
+    let height = meta.height as usize;
+    let width = meta.width as usize;
+    let row_bytes = width.checked_mul(4).ok_or_else(|| {
+        BridgeRuntimeErrorInfo::new(E_MSG_TOO_LARGE, "frame row size overflow for rgba8")
+    })?;
+    if stride < row_bytes {
+        return Err(BridgeRuntimeErrorInfo::new(
+            E_PROTO_MISMATCH,
+            format!("frame stride is smaller than rgba row size: {stride} < {row_bytes}"),
+        ));
+    }
+    let expected_len = stride.checked_mul(height).ok_or_else(|| {
+        BridgeRuntimeErrorInfo::new(E_MSG_TOO_LARGE, "frame payload size overflow")
+    })?;
+    let chunk_size = meta.chunk_size.unwrap_or_default() as usize;
+    if chunk_size != chunk_payload.len() {
+        return Err(BridgeRuntimeErrorInfo::new(
+            E_PROTO_MISMATCH,
+            format!(
+                "frame chunk size mismatch: frame_meta={}, actual={}",
+                chunk_size,
+                chunk_payload.len()
+            ),
+        ));
+    }
+
+    let decoded =
+        transport_tcp_lz4::decode_chunk_payload(chunk_payload, expected_len).map_err(|error| {
+            BridgeRuntimeErrorInfo::new(
+                E_PROTO_MISMATCH,
+                format!("failed to decode chunk: {error}"),
+            )
+        })?;
+    if decoded.len() < expected_len {
+        return Err(BridgeRuntimeErrorInfo::new(
+            E_PROTO_MISMATCH,
+            format!(
+                "decoded payload is smaller than expected: {} < {}",
+                decoded.len(),
+                expected_len
+            ),
+        ));
+    }
+
+    let mut rgba = if stride == row_bytes {
+        decoded
+    } else {
+        let total = row_bytes.checked_mul(height).ok_or_else(|| {
+            BridgeRuntimeErrorInfo::new(E_MSG_TOO_LARGE, "tight rgba output size overflow")
+        })?;
+        let mut packed = vec![0u8; total];
+        for row in 0..height {
+            let src_start = row * stride;
+            let src_end = src_start + row_bytes;
+            let dst_start = row * row_bytes;
+            let dst_end = dst_start + row_bytes;
+            packed[dst_start..dst_end].copy_from_slice(&decoded[src_start..src_end]);
+        }
+        packed
+    };
+
+    normalize_bridge_alpha_if_mostly_zero(&mut rgba, meta.frame_id);
+
+    Ok(BridgeLatestFrame {
+        frame_id: meta.frame_id,
+        width: meta.width,
+        height: meta.height,
+        timestamp_ms: meta.timestamp_ms,
+        rgba,
+    })
+}
+
+fn normalize_bridge_alpha_if_mostly_zero(rgba: &mut [u8], frame_id: u64) {
+    if rgba.len() < 4 {
+        return;
+    }
+
+    let mut alpha_count = 0usize;
+    let mut alpha_zero_count = 0usize;
+    for alpha in rgba.iter().skip(3).step_by(4) {
+        alpha_count += 1;
+        if *alpha == 0 {
+            alpha_zero_count += 1;
+        }
+    }
+    if alpha_count == 0 {
+        return;
+    }
+
+    let zero_ratio = alpha_zero_count as f64 / alpha_count as f64;
+    if zero_ratio < 0.90 {
+        return;
+    }
+
+    for alpha in rgba.iter_mut().skip(3).step_by(4) {
+        *alpha = 255;
+    }
+
+    tracing::debug!(
+        target: "sutu::bridge",
+        frame_id,
+        alpha_zero_ratio = zero_ratio,
+        "bridge frame alpha normalized to opaque"
+    );
+}
+
+fn emit_bridge_frame_ready_event(payload: &BridgeFrameReadyEventPayload) {
+    let Some(app_handle) = bridge_app_handle() else {
+        return;
+    };
+    if let Err(error) = app_handle.emit(BRIDGE_FRAME_READY_EVENT, payload) {
+        tracing::warn!(
+            target: "sutu::bridge",
+            "failed to emit bridge frame event: {error}"
+        );
     }
 }
 
@@ -652,7 +964,7 @@ fn select_transport(
             return Ok((BridgeTransport::Shm, false));
         }
         if has_tcp_lz4 {
-            return Ok((BridgeTransport::TcpLz4, true));
+            return Ok((BridgeTransport::TcpLz4, false));
         }
         return Err(BridgeRuntimeErrorInfo::new(
             E_SHM_ATTACH_FAIL,
@@ -707,57 +1019,16 @@ fn write_control_message(
 
 fn read_next_control_message(
     stream: &mut TcpStream,
-    decoder: &mut FrameDecoder,
+    payload_reader: &mut FramedPayloadReader,
     stop_rx: &Receiver<()>,
     deadline: Option<Instant>,
 ) -> Result<Option<BridgeControlMessage>, BridgeRuntimeErrorInfo> {
-    loop {
-        if is_stop_requested(stop_rx) {
-            return Err(BridgeRuntimeErrorInfo::new(
-                E_STOP_REQUESTED,
-                "bridge worker stop requested",
-            ));
-        }
-        if let Some(end_at) = deadline {
-            if Instant::now() >= end_at {
-                return Ok(None);
-            }
-        }
-
-        let mut buffer = [0u8; 4096];
-        match stream.read(&mut buffer) {
-            Ok(0) => {
-                return Err(BridgeRuntimeErrorInfo::new(
-                    E_SOCKET_IO,
-                    "socket closed by peer",
-                ))
-            }
-            Ok(read_bytes) => {
-                let frames = decoder.push_bytes(&buffer[..read_bytes])?;
-                if frames.is_empty() {
-                    continue;
-                }
-                if let Some(payload) = frames.into_iter().next() {
-                    let message = decode_control_message(&payload)?;
-                    return Ok(Some(message));
-                }
-            }
-            Err(error)
-                if error.kind() == ErrorKind::WouldBlock
-                    || error.kind() == ErrorKind::TimedOut
-                    || error.kind() == ErrorKind::Interrupted =>
-            {
-                thread::sleep(READ_WAIT_INTERVAL);
-                continue;
-            }
-            Err(error) => {
-                return Err(BridgeRuntimeErrorInfo::new(
-                    E_SOCKET_IO,
-                    format!("failed to read socket: {error}"),
-                ))
-            }
-        }
-    }
+    let payload = payload_reader.read_next_payload(stream, stop_rx, deadline)?;
+    let Some(payload) = payload else {
+        return Ok(None);
+    };
+    let message = decode_control_message(&payload)?;
+    Ok(Some(message))
 }
 
 fn is_stop_requested(stop_rx: &Receiver<()>) -> bool {

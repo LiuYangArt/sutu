@@ -215,7 +215,14 @@ declare global {
     __getThumbnail?: () => Promise<string | undefined>;
     __getThumbnailBytes?: () => Promise<number[] | undefined>;
     __loadLayerImages?: (
-      layersData: Array<{ id: string; imageData?: string; offsetX?: number; offsetY?: number }>,
+      layersData: Array<{
+        id: string;
+        imageData?: string;
+        offsetX?: number;
+        offsetY?: number;
+        drawWidth?: number;
+        drawHeight?: number;
+      }>,
       benchmarkSessionId?: string
     ) => Promise<void>;
     __gpuBrushDebugRects?: boolean;

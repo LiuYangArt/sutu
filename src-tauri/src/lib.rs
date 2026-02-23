@@ -260,8 +260,10 @@ pub fn run() {
             bridge::commands::bridge_enable_connection,
             bridge::commands::bridge_disable_connection,
             bridge::commands::bridge_manual_connect,
+            bridge::commands::bridge_cache_latest_frame_for_layer,
         ])
         .setup(|_app| {
+            bridge::runtime::set_bridge_app_handle(_app.handle().clone());
             #[cfg(debug_assertions)]
             {
                 use tauri::Manager;

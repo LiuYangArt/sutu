@@ -1,4 +1,6 @@
-use crate::bridge::runtime::{global_bridge_runtime, BridgeConfigUpdate, BridgeStatus};
+use crate::bridge::runtime::{
+    global_bridge_runtime, BridgeCachedFrameInfo, BridgeConfigUpdate, BridgeStatus,
+};
 
 fn to_tauri_error(error: crate::bridge::errors::BridgeRuntimeErrorInfo) -> String {
     format!("{}: {}", error.code, error.message)
@@ -34,5 +36,14 @@ pub fn bridge_disable_connection() -> Result<BridgeStatus, String> {
 pub fn bridge_manual_connect() -> Result<BridgeStatus, String> {
     global_bridge_runtime()
         .manual_connect()
+        .map_err(to_tauri_error)
+}
+
+#[tauri::command]
+pub fn bridge_cache_latest_frame_for_layer(
+    layer_id: String,
+) -> Result<BridgeCachedFrameInfo, String> {
+    global_bridge_runtime()
+        .cache_latest_frame_for_layer(layer_id)
         .map_err(to_tauri_error)
 }
