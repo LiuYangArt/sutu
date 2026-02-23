@@ -3149,6 +3149,8 @@ export function Canvas() {
     brushTexture: cursorBrushTexture,
     forceDomCursor: forceDomCursorDebug,
     canvasRef,
+    transformHoverHandle: freeTransform.hoverHandle,
+    transformModeLock: freeTransform.session?.modeLock ?? null,
   });
 
   const clearGradientPreview = useCallback(() => {

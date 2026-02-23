@@ -169,6 +169,39 @@ describe('useCursor', () => {
     expect(btoaSpy).not.toHaveBeenCalled();
   });
 
+  it('uses hand cursor when free-transform hovers outside rotate zone', () => {
+    const props = createProps({
+      currentTool: 'transform',
+      transformModeLock: 'auto',
+      transformHoverHandle: 'outside-rotate',
+    });
+
+    const { result } = renderHook(() => useCursor(props));
+    expect(result.current.cursorStyle).toContain(', grab');
+  });
+
+  it('uses mouse-pointer-2 cursor when free-transform hovers control handles', () => {
+    const props = createProps({
+      currentTool: 'transform',
+      transformModeLock: 'auto',
+      transformHoverHandle: 'edge-top',
+    });
+
+    const { result } = renderHook(() => useCursor(props));
+    expect(result.current.cursorStyle).toContain(', default');
+  });
+
+  it('keeps move cursor when free-transform hovers body area', () => {
+    const props = createProps({
+      currentTool: 'transform',
+      transformModeLock: 'auto',
+      transformHoverHandle: 'body',
+    });
+
+    const { result } = renderHook(() => useCursor(props));
+    expect(result.current.cursorStyle).toContain(', move');
+  });
+
   it('reuses cached hardware cursor URL for identical key', () => {
     const btoaSpy = vi.spyOn(globalThis, 'btoa');
     const props = createProps({

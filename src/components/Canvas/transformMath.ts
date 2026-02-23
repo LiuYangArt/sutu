@@ -42,6 +42,7 @@ import {
 export type TransformHandleKind =
   | 'none'
   | 'body'
+  | 'outside-rotate'
   | 'warp-soft-body'
   | 'pivot'
   | 'corner-tl'
@@ -188,6 +189,9 @@ export function resolveAutoGestureMode(
   handle: TransformHandleKind,
   modifiers: TransformGestureModifiers
 ): TransformMode {
+  if (handle === 'outside-rotate') {
+    return 'rotate';
+  }
   const primaryModifier = modifiers.ctrlKey || modifiers.metaKey;
   if (primaryModifier && modifiers.altKey && modifiers.shiftKey && isCornerHandle(handle)) {
     return 'perspective';

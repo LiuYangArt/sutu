@@ -26,6 +26,26 @@ function midpoint(a: TransformPoint, b: TransformPoint): TransformPoint {
   };
 }
 
+function pointToSegmentDistanceSquared(
+  point: TransformPoint,
+  start: TransformPoint,
+  end: TransformPoint
+): number {
+  const dx = end.x - start.x;
+  const dy = end.y - start.y;
+  if (dx === 0 && dy === 0) {
+    return distanceSquared(point, start);
+  }
+
+  const t = ((point.x - start.x) * dx + (point.y - start.y) * dy) / (dx * dx + dy * dy);
+  const clampedT = Math.max(0, Math.min(1, t));
+  const projected = {
+    x: start.x + dx * clampedT,
+    y: start.y + dy * clampedT,
+  };
+  return distanceSquared(point, projected);
+}
+
 function buildWarpBoundaryPolygon(warp: WarpState, samplesPerEdge = 24): TransformPoint[] {
   const sampleCount = Math.max(4, Math.floor(samplesPerEdge));
   const top: TransformPoint[] = [];
@@ -77,8 +97,8 @@ export function hitTestTransformOverlay(args: {
   scale: number;
 }): TransformHitResult {
   const safeScale = Number.isFinite(args.scale) && args.scale > 0 ? args.scale : 1;
-  const baseRadius = 8 / safeScale;
-  const baseRadiusSq = baseRadius * baseRadius;
+  const nonWarpHandleHitRadius = 9 / safeScale;
+  const nonWarpHandleHitRadiusSq = nonWarpHandleHitRadius * nonWarpHandleHitRadius;
 
   if (args.enableWarpPoints && args.warp) {
     const cornerIds: Array<'tl' | 'tr' | 'br' | 'bl'> = ['tl', 'tr', 'br', 'bl'];
@@ -116,21 +136,46 @@ export function hitTestTransformOverlay(args: {
     return { kind: 'none' };
   }
 
-  if (distanceSquared(args.point, args.pivot) <= baseRadiusSq) {
+  if (distanceSquared(args.point, args.pivot) <= nonWarpHandleHitRadiusSq) {
     return { kind: 'pivot', point: args.pivot };
   }
 
   if (!args.enableWarpPoints) {
     const handlePoints = getCornerAndEdgeHandles(args.quad);
     for (const handle of handlePoints) {
-      if (distanceSquared(args.point, handle.point) <= baseRadiusSq) {
+      if (distanceSquared(args.point, handle.point) <= nonWarpHandleHitRadiusSq) {
         return handle;
+      }
+    }
+
+    const tl = args.quad[0];
+    const tr = args.quad[1];
+    const br = args.quad[2];
+    const bl = args.quad[3];
+    if (tl && tr && br && bl) {
+      const edgeBandRadius = 6 / safeScale;
+      const edgeBandRadiusSq = edgeBandRadius * edgeBandRadius;
+      if (pointToSegmentDistanceSquared(args.point, tl, tr) <= edgeBandRadiusSq) {
+        return { kind: 'edge-top', point: midpoint(tl, tr) };
+      }
+      if (pointToSegmentDistanceSquared(args.point, tr, br) <= edgeBandRadiusSq) {
+        return { kind: 'edge-right', point: midpoint(tr, br) };
+      }
+      if (pointToSegmentDistanceSquared(args.point, br, bl) <= edgeBandRadiusSq) {
+        return { kind: 'edge-bottom', point: midpoint(br, bl) };
+      }
+      if (pointToSegmentDistanceSquared(args.point, bl, tl) <= edgeBandRadiusSq) {
+        return { kind: 'edge-left', point: midpoint(bl, tl) };
       }
     }
   }
 
   if (isPointInPolygon(args.point, args.quad)) {
     return { kind: 'body' };
+  }
+
+  if (!args.enableWarpPoints) {
+    return { kind: 'outside-rotate' };
   }
 
   return { kind: 'none' };

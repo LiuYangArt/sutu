@@ -5,7 +5,7 @@ import {
   type FreeTransformGpuCommitPayload,
   type FreeTransformGpuPreviewPayload,
 } from '../useFreeTransformTool';
-import { evaluateWarpSurface } from '../transformMath';
+import { computeQuadBounds, computeQuadCenter, evaluateWarpSurface } from '../transformMath';
 import { useDocumentStore } from '@/stores/document';
 import { useSelectionStore } from '@/stores/selection';
 import { useHistoryStore } from '@/stores/history';
@@ -1164,6 +1164,220 @@ describe('useFreeTransformTool', () => {
     expect(quad[0]?.y).toBeCloseTo(startQuad[0]?.y ?? 0, 4);
     expect(quad[1]?.x).toBeCloseTo((startQuad[1]?.x ?? 0) + 12, 4);
     expect(quad[1]?.y).toBeCloseTo(startQuad[1]?.y ?? 0, 4);
+  });
+
+  it('keeps proportional scale anchor stable after axis is chosen on first move', () => {
+    const image = createOpaqueRectImage(180, 120, { x: 20, y: 20, width: 90, height: 50 });
+    const { result } = setupToolHarness({ image, width: 180, height: 120 });
+
+    act(() => {
+      expect(result.current.openSession()).toBe(true);
+    });
+
+    const startQuad = result.current.session?.quad.map((point) => ({ ...point }));
+    expect(startQuad).toBeTruthy();
+    if (!startQuad) return;
+
+    const baseBounds = computeQuadBounds(startQuad);
+    const cornerBr = startQuad[2];
+    expect(cornerBr).toBeTruthy();
+    if (!cornerBr) return;
+
+    const move1 = { x: cornerBr.x + 18, y: cornerBr.y + 8 };
+    const move2 = { x: cornerBr.x + 19, y: cornerBr.y + 46 };
+
+    act(() => {
+      expect(
+        result.current.handlePointerDown(cornerBr, {
+          pointerId: 28,
+          ctrlKey: false,
+          metaKey: false,
+          altKey: false,
+          shiftKey: false,
+        })
+      ).toBe(true);
+      result.current.handlePointerMove(move1);
+      result.current.handlePointerMove(move2);
+      result.current.handlePointerUp(28);
+    });
+
+    const nextQuad = result.current.session?.quad;
+    expect(nextQuad).toBeTruthy();
+    if (!nextQuad) return;
+    const nextBounds = computeQuadBounds(nextQuad);
+    const expectedWidth = Math.max(1, move2.x - baseBounds.x);
+    expect(nextBounds.width).toBeCloseTo(expectedWidth, 3);
+    expect(nextBounds.width / nextBounds.height).toBeCloseTo(
+      baseBounds.width / baseBounds.height,
+      4
+    );
+  });
+
+  it('remaps pivot with scale and keeps relative offset to transform bounds center', () => {
+    const image = createOpaqueRectImage(140, 140, { x: 20, y: 20, width: 80, height: 60 });
+    const { result } = setupToolHarness({ image, width: 140, height: 140 });
+
+    act(() => {
+      expect(result.current.openSession()).toBe(true);
+    });
+
+    const startQuad = result.current.session?.quad.map((point) => ({ ...point }));
+    const startPivot = result.current.session?.pivot;
+    expect(startQuad).toBeTruthy();
+    expect(startPivot).toBeTruthy();
+    if (!startQuad || !startPivot) return;
+
+    const cornerBr = startQuad[2];
+    expect(cornerBr).toBeTruthy();
+    if (!cornerBr) return;
+
+    act(() => {
+      expect(
+        result.current.handlePointerDown(cornerBr, {
+          pointerId: 30,
+          ctrlKey: false,
+          metaKey: false,
+          altKey: false,
+          shiftKey: false,
+        })
+      ).toBe(true);
+      result.current.handlePointerMove({ x: cornerBr.x + 24, y: cornerBr.y + 14 });
+      result.current.handlePointerUp(30);
+    });
+
+    const nextQuad = result.current.session?.quad;
+    const nextPivot = result.current.session?.pivot;
+    expect(nextQuad).toBeTruthy();
+    expect(nextPivot).toBeTruthy();
+    if (!nextQuad || !nextPivot) return;
+    const nextCenter = computeQuadCenter(nextQuad);
+    expect(nextPivot.x).toBeCloseTo(nextCenter.x, 4);
+    expect(nextPivot.y).toBeCloseTo(nextCenter.y, 4);
+  });
+
+  it('snaps dragged pivot to transform center and edge control points', () => {
+    const image = createOpaqueRectImage(120, 120, { x: 20, y: 20, width: 80, height: 80 });
+    const { result } = setupToolHarness({ image, width: 120, height: 120 });
+
+    act(() => {
+      expect(result.current.openSession()).toBe(true);
+    });
+
+    const quad = result.current.session?.quad;
+    const startPivot = result.current.session?.pivot;
+    expect(quad).toBeTruthy();
+    expect(startPivot).toBeTruthy();
+    if (!quad || !startPivot) return;
+
+    const center = computeQuadCenter(quad);
+    const topMid = {
+      x: (quad[0]!.x + quad[1]!.x) * 0.5,
+      y: (quad[0]!.y + quad[1]!.y) * 0.5,
+    };
+
+    act(() => {
+      expect(
+        result.current.handlePointerDown(startPivot, {
+          pointerId: 31,
+          ctrlKey: false,
+          metaKey: false,
+          altKey: false,
+          shiftKey: false,
+        })
+      ).toBe(true);
+      result.current.handlePointerMove({ x: topMid.x + 4, y: topMid.y + 3 });
+    });
+    expect(result.current.session?.pivot.x).toBeCloseTo(topMid.x, 4);
+    expect(result.current.session?.pivot.y).toBeCloseTo(topMid.y, 4);
+
+    act(() => {
+      result.current.handlePointerMove({ x: center.x + 3, y: center.y - 2 });
+      result.current.handlePointerUp(31);
+    });
+    expect(result.current.session?.pivot.x).toBeCloseTo(center.x, 4);
+    expect(result.current.session?.pivot.y).toBeCloseTo(center.y, 4);
+  });
+
+  it('starts rotate drag when pointer-down happens outside non-warp bounds', () => {
+    const image = createOpaqueRectImage(120, 120, { x: 20, y: 20, width: 80, height: 80 });
+    const { result } = setupToolHarness({ image, width: 120, height: 120 });
+
+    act(() => {
+      expect(result.current.openSession()).toBe(true);
+    });
+
+    const quadBefore = result.current.session?.quad.map((point) => ({ ...point }));
+    expect(quadBefore).toBeTruthy();
+    if (!quadBefore) return;
+
+    const topMid = {
+      x: (quadBefore[0]!.x + quadBefore[1]!.x) * 0.5,
+      y: (quadBefore[0]!.y + quadBefore[1]!.y) * 0.5,
+    };
+    const outsideStart = { x: topMid.x, y: topMid.y - 20 };
+
+    act(() => {
+      expect(
+        result.current.handlePointerDown(outsideStart, {
+          pointerId: 29,
+          ctrlKey: false,
+          metaKey: false,
+          altKey: false,
+          shiftKey: false,
+        })
+      ).toBe(true);
+    });
+
+    expect(result.current.dragState?.handle).toBe('outside-rotate');
+    expect(result.current.dragState?.mode).toBe('rotate');
+
+    act(() => {
+      result.current.handlePointerMove({ x: outsideStart.x + 24, y: outsideStart.y + 8 });
+      result.current.handlePointerUp(29);
+    });
+
+    const quadAfter = result.current.session?.quad;
+    expect(quadAfter).toBeTruthy();
+    if (!quadAfter) return;
+    expect(result.current.displayAngleDeg).not.toBeCloseTo(0, 3);
+  });
+
+  it('updates hover handle for body, edge, and outside rotate zone in non-warp mode', () => {
+    const image = createOpaqueRectImage(120, 120, { x: 20, y: 20, width: 80, height: 80 });
+    const { result } = setupToolHarness({ image, width: 120, height: 120 });
+
+    act(() => {
+      expect(result.current.openSession()).toBe(true);
+    });
+
+    const quad = result.current.session?.quad;
+    expect(quad).toBeTruthy();
+    if (!quad) return;
+
+    const center = {
+      x: (quad[0]!.x + quad[2]!.x) * 0.5 + 14,
+      y: (quad[0]!.y + quad[2]!.y) * 0.5 + 10,
+    };
+    const topMid = {
+      x: (quad[0]!.x + quad[1]!.x) * 0.5,
+      y: (quad[0]!.y + quad[1]!.y) * 0.5,
+    };
+    const outside = { x: topMid.x, y: topMid.y - 18 };
+
+    act(() => {
+      result.current.handlePointerMove(center);
+    });
+    expect(result.current.hoverHandle).toBe('body');
+
+    act(() => {
+      result.current.handlePointerMove(topMid);
+    });
+    expect(result.current.hoverHandle).toBe('edge-top');
+
+    act(() => {
+      result.current.handlePointerMove(outside);
+    });
+    expect(result.current.hoverHandle).toBe('outside-rotate');
   });
 
   it('keeps selection preview at original path during drag, then updates on pointer up', () => {

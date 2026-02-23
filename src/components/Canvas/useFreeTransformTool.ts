@@ -56,7 +56,7 @@ import {
   updateWarpCornerFromAnchor,
 } from './transformMath';
 import { renderWarpTransformedImage, transformSelectionMaskWarp } from './warpRasterizer';
-import { hitTestTransformOverlay } from './transformHitTest';
+import { getCornerAndEdgeHandles, hitTestTransformOverlay } from './transformHitTest';
 import {
   buildProjectiveGpuTransformParams,
   buildWarpGpuTransformParams,
@@ -69,6 +69,7 @@ const WARP_SOFT_UV_PROJECT_SUBDIVISIONS = 28;
 const WARP_SOFT_MIN_COMMIT_DELTA_PX = 0.5;
 const WARP_BEZIER_HANDLE_PREVIEW_MAX_SUBDIVISIONS = 22;
 const APPLY_SNAPSHOT_WARP_CLONED_OPTIONS = { warpAlreadyCloned: true } as const;
+const PIVOT_SNAP_RADIUS_SCREEN_PX = 14;
 
 interface UseFreeTransformToolParams {
   currentTool: ToolType;
@@ -113,6 +114,7 @@ interface DragState {
   altKey: boolean;
   constrainedSkew: boolean;
   softWarpDeformationIndex: number | null;
+  proportionalScaleAxis: 'x' | 'y' | null;
 }
 
 interface EditableTarget {
@@ -856,6 +858,92 @@ function isEdgeHandle(handle: TransformHandleKind): boolean {
   );
 }
 
+function isLeftHandle(handle: TransformHandleKind): boolean {
+  return handle === 'corner-tl' || handle === 'corner-bl' || handle === 'edge-left';
+}
+
+function isRightHandle(handle: TransformHandleKind): boolean {
+  return handle === 'corner-tr' || handle === 'corner-br' || handle === 'edge-right';
+}
+
+function isTopHandle(handle: TransformHandleKind): boolean {
+  return handle === 'corner-tl' || handle === 'corner-tr' || handle === 'edge-top';
+}
+
+function isBottomHandle(handle: TransformHandleKind): boolean {
+  return handle === 'corner-bl' || handle === 'corner-br' || handle === 'edge-bottom';
+}
+
+function isHorizontalEdgeHandle(handle: TransformHandleKind): boolean {
+  return handle === 'edge-left' || handle === 'edge-right';
+}
+
+function isVerticalEdgeHandle(handle: TransformHandleKind): boolean {
+  return handle === 'edge-top' || handle === 'edge-bottom';
+}
+
+function remapPivotFromBounds(params: {
+  pivot: TransformPoint;
+  fromBounds: TransformBounds;
+  toBounds: TransformBounds;
+}): TransformPoint {
+  const fromCenterX = params.fromBounds.x + params.fromBounds.width * 0.5;
+  const fromCenterY = params.fromBounds.y + params.fromBounds.height * 0.5;
+  const toCenterX = params.toBounds.x + params.toBounds.width * 0.5;
+  const toCenterY = params.toBounds.y + params.toBounds.height * 0.5;
+  const fromWidth = Math.max(1e-6, params.fromBounds.width);
+  const fromHeight = Math.max(1e-6, params.fromBounds.height);
+  const offsetXRatio = (params.pivot.x - fromCenterX) / fromWidth;
+  const offsetYRatio = (params.pivot.y - fromCenterY) / fromHeight;
+  return {
+    x: toCenterX + offsetXRatio * params.toBounds.width,
+    y: toCenterY + offsetYRatio * params.toBounds.height,
+  };
+}
+
+function resolvePivotSnapTarget(params: {
+  point: TransformPoint;
+  quad: readonly TransformPoint[];
+  scale: number;
+}): TransformPoint {
+  const safeScale = Number.isFinite(params.scale) && params.scale > 0 ? params.scale : 1;
+  const snapRadius = PIVOT_SNAP_RADIUS_SCREEN_PX / safeScale;
+  const snapRadiusSq = snapRadius * snapRadius;
+  const center = computeQuadCenter(params.quad);
+  const candidates = [center, ...getCornerAndEdgeHandles(params.quad).map((item) => item.point)];
+  let bestPoint: TransformPoint | null = null;
+  let bestDistanceSq = Number.POSITIVE_INFINITY;
+  for (const candidate of candidates) {
+    const dx = params.point.x - candidate.x;
+    const dy = params.point.y - candidate.y;
+    const distanceSq = dx * dx + dy * dy;
+    if (distanceSq > snapRadiusSq || distanceSq >= bestDistanceSq) {
+      continue;
+    }
+    bestPoint = candidate;
+    bestDistanceSq = distanceSq;
+  }
+  return bestPoint ? clonePoint(bestPoint) : clonePoint(params.point);
+}
+
+function resolveInitialProportionalScaleAxis(args: {
+  handle: TransformHandleKind;
+  baseBounds: TransformBounds;
+  nextBounds: TransformBounds;
+}): 'x' | 'y' {
+  if (args.handle === 'edge-left' || args.handle === 'edge-right') {
+    return 'x';
+  }
+  if (args.handle === 'edge-top' || args.handle === 'edge-bottom') {
+    return 'y';
+  }
+  const baseWidth = Math.max(1e-6, args.baseBounds.width);
+  const baseHeight = Math.max(1e-6, args.baseBounds.height);
+  const widthScaleDelta = Math.abs(args.nextBounds.width / baseWidth - 1);
+  const heightScaleDelta = Math.abs(args.nextBounds.height / baseHeight - 1);
+  return widthScaleDelta >= heightScaleDelta ? 'x' : 'y';
+}
+
 function isWarpHandle(handle: TransformHandleKind): boolean {
   return handle.startsWith('warp-anchor-') || handle.startsWith('warp-handle-');
 }
@@ -996,9 +1084,11 @@ export function useFreeTransformTool({
 
   const [session, setSession] = useState<TransformSessionState | null>(null);
   const [dragState, setDragState] = useState<DragState | null>(null);
+  const [hoverHandle, setHoverHandle] = useState<TransformHandleKind>('none');
 
   const sessionRef = useRef<TransformSessionState | null>(null);
   const dragRef = useRef<DragState | null>(null);
+  const hoverHandleRef = useRef<TransformHandleKind>('none');
   const sourceMapRef = useRef<Map<string, TransformLayerSource>>(new Map());
   const prevToolRef = useRef<ToolType | null>(currentTool);
   const prevObservedToolRef = useRef<ToolType>(currentTool);
@@ -1017,6 +1107,12 @@ export function useFreeTransformTool({
   useEffect(() => {
     dragRef.current = dragState;
   }, [dragState]);
+
+  const setHoverHandleIfChanged = useCallback((nextHandle: TransformHandleKind) => {
+    if (hoverHandleRef.current === nextHandle) return;
+    hoverHandleRef.current = nextHandle;
+    setHoverHandle(nextHandle);
+  }, []);
 
   const cancelScheduledGpuPreview = useCallback(() => {
     if (gpuPreviewRafRef.current !== null) {
@@ -1489,11 +1585,12 @@ export function useFreeTransformTool({
     sourceMapRef.current.clear();
     setDragState(null);
     dragRef.current = null;
+    setHoverHandleIfChanged('none');
     warpPreviewMaxSubdivisionsRef.current = null;
     suppressNextDoubleClickCommitRef.current = false;
     setSession(null);
     sessionRef.current = null;
-  }, [cancelScheduledGpuPreview, releaseGpuTransformSources]);
+  }, [cancelScheduledGpuPreview, releaseGpuTransformSources, setHoverHandleIfChanged]);
   const cleanupHandlersRef = useRef({
     restoreSource,
     clearSession,
@@ -2145,6 +2242,7 @@ export function useFreeTransformTool({
       });
       if (hit.kind === 'none') return false;
       warpPreviewMaxSubdivisionsRef.current = null;
+      setHoverHandleIfChanged(hit.kind);
 
       if (current.modeLock === 'warp' && (event.detail ?? 1) >= 2) {
         const cornerAnchorIndex = parseWarpAnchorIndex(hit.kind);
@@ -2165,16 +2263,19 @@ export function useFreeTransformTool({
         }
       }
 
-      const mode = resolveGestureMode({
-        modeLock: current.modeLock,
-        handle: hit.kind,
-        modifiers: {
-          ctrlKey: event.ctrlKey,
-          metaKey: event.metaKey,
-          altKey: event.altKey,
-          shiftKey: event.shiftKey,
-        },
-      });
+      const mode =
+        hit.kind === 'outside-rotate'
+          ? 'rotate'
+          : resolveGestureMode({
+              modeLock: current.modeLock,
+              handle: hit.kind,
+              modifiers: {
+                ctrlKey: event.ctrlKey,
+                metaKey: event.metaKey,
+                altKey: event.altKey,
+                shiftKey: event.shiftKey,
+              },
+            });
       let startWarpForDrag = cloneWarpState(current.warp);
       let softWarpDeformationIndex: number | null = null;
       if (current.modeLock === 'warp' && hit.kind === 'warp-soft-body') {
@@ -2215,6 +2316,7 @@ export function useFreeTransformTool({
           (event.ctrlKey || event.metaKey) &&
           event.shiftKey,
         softWarpDeformationIndex,
+        proportionalScaleAxis: null,
       };
       if (current.modeLock === 'warp' && parseWarpBezierHandle(hit.kind)) {
         warpPreviewMaxSubdivisionsRef.current = WARP_BEZIER_HANDLE_PREVIEW_MAX_SUBDIVISIONS;
@@ -2233,14 +2335,29 @@ export function useFreeTransformTool({
       setDragState(drag);
       return true;
     },
-    [applySnapshot, scale]
+    [applySnapshot, scale, setHoverHandleIfChanged]
   );
 
   const handlePointerMove = useCallback(
     (point: TransformPoint): void => {
       const current = sessionRef.current;
+      if (!current) {
+        setHoverHandleIfChanged('none');
+        return;
+      }
       const drag = dragRef.current;
-      if (!current || !drag) return;
+      if (!drag) {
+        const hit = hitTestTransformOverlay({
+          point,
+          quad: current.quad,
+          pivot: current.pivot,
+          warp: current.warp,
+          enableWarpPoints: current.modeLock === 'warp',
+          scale,
+        });
+        setHoverHandleIfChanged(hit.kind);
+        return;
+      }
       const dx = point.x - drag.startPoint.x;
       const dy = point.y - drag.startPoint.y;
       const mapWarpForQuad = (nextQuad: TransformPoint[]): WarpState =>
@@ -2266,7 +2383,12 @@ export function useFreeTransformTool({
       }
 
       if (drag.handle === 'pivot') {
-        applySnapshot(drag.startQuad, point, false, drag.startWarp);
+        const snappedPivot = resolvePivotSnapTarget({
+          point,
+          quad: current.quad,
+          scale,
+        });
+        applySnapshot(drag.startQuad, snappedPivot, false, drag.startWarp);
         return;
       }
       if (drag.handle === 'body') {
@@ -2470,21 +2592,13 @@ export function useFreeTransformTool({
         const centerY = baseBounds.y + baseBounds.height / 2;
 
         const nextBounds = { ...baseBounds };
-        if (
-          drag.handle === 'corner-tl' ||
-          drag.handle === 'corner-bl' ||
-          drag.handle === 'edge-left'
-        ) {
+        if (isLeftHandle(drag.handle)) {
           nextBounds.x = drag.altKey
             ? centerX - Math.abs(point.x - centerX)
             : Math.min(point.x, right - 1);
           nextBounds.width = drag.altKey ? Math.abs(point.x - centerX) * 2 : right - nextBounds.x;
         }
-        if (
-          drag.handle === 'corner-tr' ||
-          drag.handle === 'corner-br' ||
-          drag.handle === 'edge-right'
-        ) {
+        if (isRightHandle(drag.handle)) {
           nextBounds.width = drag.altKey
             ? Math.abs(point.x - centerX) * 2
             : Math.max(1, point.x - baseBounds.x);
@@ -2492,21 +2606,13 @@ export function useFreeTransformTool({
             nextBounds.x = centerX - nextBounds.width / 2;
           }
         }
-        if (
-          drag.handle === 'corner-tl' ||
-          drag.handle === 'corner-tr' ||
-          drag.handle === 'edge-top'
-        ) {
+        if (isTopHandle(drag.handle)) {
           nextBounds.y = drag.altKey
             ? centerY - Math.abs(point.y - centerY)
             : Math.min(point.y, bottom - 1);
           nextBounds.height = drag.altKey ? Math.abs(point.y - centerY) * 2 : bottom - nextBounds.y;
         }
-        if (
-          drag.handle === 'corner-bl' ||
-          drag.handle === 'corner-br' ||
-          drag.handle === 'edge-bottom'
-        ) {
+        if (isBottomHandle(drag.handle)) {
           nextBounds.height = drag.altKey
             ? Math.abs(point.y - centerY) * 2
             : Math.max(1, point.y - baseBounds.y);
@@ -2515,21 +2621,64 @@ export function useFreeTransformTool({
           }
         }
 
+        const preserveAspect = resolveAspectLocked(current.linkEnabled, drag.shiftKey);
+        if (preserveAspect) {
+          let proportionalAxis = drag.proportionalScaleAxis;
+          if (!proportionalAxis) {
+            proportionalAxis = resolveInitialProportionalScaleAxis({
+              handle: drag.handle,
+              baseBounds,
+              nextBounds,
+            });
+            const nextDragState: DragState = { ...drag, proportionalScaleAxis: proportionalAxis };
+            dragRef.current = nextDragState;
+            setDragState(nextDragState);
+          }
+
+          const baseWidth = Math.max(1e-6, baseBounds.width);
+          const baseHeight = Math.max(1e-6, baseBounds.height);
+          const aspect = baseWidth / baseHeight;
+          if (proportionalAxis === 'x') {
+            nextBounds.height = Math.max(1, nextBounds.width / Math.max(1e-6, aspect));
+            if (drag.altKey || isHorizontalEdgeHandle(drag.handle)) {
+              nextBounds.y = centerY - nextBounds.height * 0.5;
+            } else if (isTopHandle(drag.handle)) {
+              nextBounds.y = bottom - nextBounds.height;
+            } else if (isBottomHandle(drag.handle)) {
+              nextBounds.y = baseBounds.y;
+            }
+          } else {
+            nextBounds.width = Math.max(1, nextBounds.height * aspect);
+            if (drag.altKey || isVerticalEdgeHandle(drag.handle)) {
+              nextBounds.x = centerX - nextBounds.width * 0.5;
+            } else if (isLeftHandle(drag.handle)) {
+              nextBounds.x = right - nextBounds.width;
+            } else if (isRightHandle(drag.handle)) {
+              nextBounds.x = baseBounds.x;
+            }
+          }
+        }
+
         const scaled = scaleQuadFromBounds({
           quad: drag.startQuad,
           nextBounds,
-          preserveAspect: resolveAspectLocked(current.linkEnabled, drag.shiftKey),
+          preserveAspect: false,
+        });
+        const nextPivot = remapPivotFromBounds({
+          pivot: drag.startPivot,
+          fromBounds: baseBounds,
+          toBounds: nextBounds,
         });
         applySnapshot(
           scaled,
-          drag.startPivot,
+          nextPivot,
           false,
           mapWarpForQuad(scaled),
           APPLY_SNAPSHOT_WARP_CLONED_OPTIONS
         );
       }
     },
-    [applySnapshot]
+    [applySnapshot, scale, setHoverHandleIfChanged]
   );
 
   const handlePointerUp = useCallback(
@@ -2674,6 +2823,7 @@ export function useFreeTransformTool({
     isActive: !!session,
     session,
     dragState,
+    hoverHandle,
     displayBounds,
     displayAngleDeg,
     canLocalUndo,
