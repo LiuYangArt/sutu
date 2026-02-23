@@ -2,7 +2,7 @@
 chcp 65001
 echo obsidian_vault_path
 
-set /P vault_path=version: 
+set /P vault_path=vault path: 
 PAUSE
 
 

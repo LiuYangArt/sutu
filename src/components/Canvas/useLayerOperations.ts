@@ -131,6 +131,10 @@ interface DecodedImageSource {
   cleanup: () => void;
 }
 
+function cloneImageData(imageData: ImageData): ImageData {
+  return new ImageData(new Uint8ClampedArray(imageData.data), imageData.width, imageData.height);
+}
+
 function createCanvasContext2D(
   width: number,
   height: number
@@ -1032,9 +1036,15 @@ export function useLayerOperations({
   const applyUndoStep = useCallback(async (): Promise<boolean> => {
     let entry = undo();
     while (entry) {
-      while (entry && entry.type === 'stroke') {
-        const strokeEntry = entry;
-        if (layers.some((l) => l.id === strokeEntry.layerId)) {
+      while (entry && (entry.type === 'stroke' || entry.type === 'transform')) {
+        const currentEntry = entry;
+        const hasValidLayer =
+          currentEntry.type === 'stroke'
+            ? layers.some((l) => l.id === currentEntry.layerId)
+            : currentEntry.layers.some((layer) =>
+                layers.some((candidate) => candidate.id === layer.layerId)
+              );
+        if (hasValidLayer) {
           break;
         }
         entry = undo();
@@ -1051,7 +1061,7 @@ export function useLayerOperations({
 
       const renderer = layerRendererRef.current;
       if (!renderer) return false;
-      let skippedBrokenStroke = false;
+      let skippedBrokenEntry = false;
 
       switch (entry.type) {
         case 'stroke': {
@@ -1080,7 +1090,7 @@ export function useLayerOperations({
               entryId: entry.entryId,
               snapshotMode: entry.snapshotMode,
             });
-            skippedBrokenStroke = true;
+            skippedBrokenEntry = true;
             break;
           }
           renderer.setLayerImageData(entry.layerId, entry.beforeImage);
@@ -1091,6 +1101,35 @@ export function useLayerOperations({
           markLayerDirty(entry.layerId);
           compositeAndRender();
           updateThumbnail(entry.layerId);
+          break;
+        }
+        case 'transform': {
+          const restoredLayerIds: string[] = [];
+          for (const layer of entry.layers) {
+            if (!layers.some((candidate) => candidate.id === layer.layerId)) continue;
+            const currentImageData = renderer.getLayerImageData(layer.layerId);
+            if (currentImageData && !layer.afterImage) {
+              layer.afterImage = cloneImageData(currentImageData);
+            }
+            renderer.setLayerImageData(layer.layerId, layer.beforeImage);
+            restoredLayerIds.push(layer.layerId);
+          }
+
+          if (entry.selectionBefore) {
+            entry.selectionAfter = useSelectionStore.getState().createSnapshot();
+            useSelectionStore.getState().applySnapshot(entry.selectionBefore);
+          }
+
+          if (restoredLayerIds.length <= 0) {
+            skippedBrokenEntry = true;
+            break;
+          }
+
+          markLayerDirty(restoredLayerIds);
+          compositeAndRender();
+          for (const layerId of restoredLayerIds) {
+            updateThumbnail(layerId);
+          }
           break;
         }
         case 'layerProps': {
@@ -1282,7 +1321,7 @@ export function useLayerOperations({
           break;
         }
       }
-      if (skippedBrokenStroke) {
+      if (skippedBrokenEntry) {
         entry = undo();
         continue;
       }
@@ -1342,6 +1381,26 @@ export function useLayerOperations({
         markLayerDirty(entry.layerId);
         compositeAndRender();
         updateThumbnail(entry.layerId);
+        break;
+      }
+      case 'transform': {
+        const appliedLayerIds: string[] = [];
+        for (const layer of entry.layers) {
+          if (!layers.some((candidate) => candidate.id === layer.layerId)) continue;
+          if (!layer.afterImage) continue;
+          renderer.setLayerImageData(layer.layerId, layer.afterImage);
+          appliedLayerIds.push(layer.layerId);
+        }
+        if (entry.selectionAfter) {
+          useSelectionStore.getState().applySnapshot(entry.selectionAfter);
+        }
+        if (appliedLayerIds.length > 0) {
+          markLayerDirty(appliedLayerIds);
+          compositeAndRender();
+          for (const layerId of appliedLayerIds) {
+            updateThumbnail(layerId);
+          }
+        }
         break;
       }
       case 'layerProps': {
@@ -1477,6 +1536,7 @@ export function useLayerOperations({
     onBeforeCanvasMutation,
     layerRendererRef,
     applyGpuStrokeHistory,
+    layers,
     markLayerDirty,
     compositeAndRender,
     updateThumbnail,

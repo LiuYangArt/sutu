@@ -182,6 +182,28 @@ export interface GpuSelectionFillRenderParams extends GpuSelectionFillConfig {
   dirtyRect: Rect | null;
 }
 
+export type GpuTransformQuality = 'preview' | 'commit';
+
+export interface GpuTransformCell {
+  row: number;
+  col: number;
+  inverseMatrix: readonly [number, number, number, number, number, number, number, number, number];
+  destinationQuad: readonly [number, number, number, number, number, number, number, number];
+}
+
+export interface GpuTransformRenderParams {
+  layerId: string;
+  sourceId: string;
+  sourceCanvas: HTMLCanvasElement;
+  baseLayerCanvas?: HTMLCanvasElement;
+  useSelectionMask: boolean;
+  sourceBounds: Rect | null;
+  quad: readonly [number, number, number, number, number, number, number, number];
+  cells: GpuTransformCell[];
+  dirtyRect: Rect | null;
+  quality: GpuTransformQuality;
+}
+
 export interface GpuBrushCommitMetricsSnapshot {
   attemptCount: number;
   committedCount: number;

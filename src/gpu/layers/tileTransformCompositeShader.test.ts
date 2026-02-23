@@ -1,0 +1,62 @@
+import { describe, expect, it } from 'vitest';
+import shaderSource from '../shaders/tileTransformComposite.wgsl?raw';
+
+describe('tileTransformComposite shader selection sampling', () => {
+  it('uses WGSL struct field comma separators', () => {
+    expect(shaderSource).toContain('tile_origin: vec2<u32>,');
+    expect(shaderSource).toContain('@builtin(position) position: vec4<f32>,');
+    expect(shaderSource).not.toContain('tile_origin: vec2<u32>;');
+  });
+
+  it('clamps selection coordinates to texture bounds', () => {
+    expect(shaderSource).toContain('let selection_dims = textureDimensions(selection_tex);');
+    expect(shaderSource).toContain('let sel_x = min(global_xy.x, selection_dims.x - 1u);');
+    expect(shaderSource).toContain('let sel_y = min(global_xy.y, selection_dims.y - 1u);');
+  });
+
+  it('does not sample selection texture with unclamped global coordinates', () => {
+    expect(shaderSource).not.toContain(
+      'textureLoad(selection_tex, vec2<i32>(i32(global_xy.x), i32(global_xy.y)), 0).r'
+    );
+  });
+
+  it('contains preview/commit quality branches', () => {
+    expect(shaderSource).toContain('fn sample_preview');
+    expect(shaderSource).toContain('fn sample_commit');
+    expect(shaderSource).toContain('uniforms.quality == 1u');
+  });
+
+  it('uses premultiplied bilinear sampling to avoid dark fringe', () => {
+    expect(shaderSource).toContain('fn sample_bilinear_premul');
+    expect(shaderSource).toContain('let p00 = c00.rgb * c00.a;');
+    expect(shaderSource).toContain('return vec4<f32>(premul, alpha);');
+    expect(shaderSource).toContain('fn source_over_premul');
+    expect(shaderSource).toContain('let out_premul =');
+  });
+
+  it('clips sampling to the active transform cell quad', () => {
+    expect(shaderSource).toContain('cell_quad_row0: vec4<f32>,');
+    expect(shaderSource).toContain('cell_quad_row1: vec4<f32>,');
+    expect(shaderSource).toContain('cell_clip: u32,');
+    expect(shaderSource).toContain('fn within_cell_quad');
+    expect(shaderSource).toContain(
+      'return point_in_triangle(canvas_xy, q0, q1, q3) || point_in_triangle(canvas_xy, q1, q2, q3);'
+    );
+    expect(shaderSource).not.toContain(
+      'return point_in_triangle(canvas_xy, q0, q1, q2) || point_in_triangle(canvas_xy, q0, q2, q3);'
+    );
+    expect(shaderSource).toContain('if (!within_cell_quad(canvas_xy_center)) {');
+    expect(shaderSource).toContain('return base;');
+  });
+
+  it('aligns source bounds handling with edge padding and clamped sampling', () => {
+    expect(shaderSource).toContain('const SOURCE_BOUNDS_EDGE_PADDING = 0.75;');
+    expect(shaderSource).toContain('let src_bounds_max = max(src_bounds_min');
+    expect(shaderSource).toContain('src_xy.x < src_bounds_min.x - SOURCE_BOUNDS_EDGE_PADDING');
+    expect(shaderSource).toContain(
+      'let clamped_src_xy = clamp(src_xy, src_bounds_min, src_bounds_max);'
+    );
+    expect(shaderSource).toContain('sample_preview(clamped_src_xy)');
+    expect(shaderSource).toContain('sample_commit(clamped_src_xy)');
+  });
+});

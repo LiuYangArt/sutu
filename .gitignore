@@ -102,3 +102,4 @@ notes.md
 task_plan.md
 .codex/tmp/
 temp/
+.playwright-cli/

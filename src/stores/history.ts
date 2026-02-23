@@ -13,6 +13,7 @@ export type HistoryEntry =
   | MergeLayersEntry
   | LayerPropsEntry
   | ResizeCanvasEntry
+  | TransformEntry
   | SelectionEntry;
 
 export type StrokeSnapshotMode = 'cpu' | 'gpu';
@@ -36,6 +37,21 @@ export interface PushStrokeParams {
   beforeImage?: ImageData;
   selectionBefore?: SelectionSnapshot;
   selectionAfter?: SelectionSnapshot;
+}
+
+export interface TransformLayerSnapshot {
+  layerId: string;
+  beforeImage: ImageData;
+  afterImage?: ImageData;
+}
+
+export interface TransformEntry {
+  type: 'transform';
+  entryId: string;
+  layers: TransformLayerSnapshot[];
+  selectionBefore?: SelectionSnapshot;
+  selectionAfter?: SelectionSnapshot;
+  timestamp: number;
 }
 
 interface AddLayerEntry {
@@ -176,6 +192,14 @@ interface HistoryState {
   // Push selection change operation (stores immutable snapshot references)
   pushSelection: (before: SelectionSnapshot) => void;
 
+  // Push free transform operation (single document history entry)
+  pushTransform: (params: {
+    entryId: string;
+    layers: TransformLayerSnapshot[];
+    selectionBefore?: SelectionSnapshot;
+    selectionAfter?: SelectionSnapshot;
+  }) => void;
+
   // Undo/Redo
   undo: () => HistoryEntry | null;
   redo: () => HistoryEntry | null;
@@ -219,6 +243,14 @@ function cloneLayerPropsChange(change: LayerPropsChange): LayerPropsChange {
     beforeBlendMode: change.beforeBlendMode,
     afterOpacity: change.afterOpacity,
     afterBlendMode: change.afterBlendMode,
+  };
+}
+
+function cloneTransformLayerSnapshot(layer: TransformLayerSnapshot): TransformLayerSnapshot {
+  return {
+    layerId: layer.layerId,
+    beforeImage: cloneImageData(layer.beforeImage),
+    afterImage: layer.afterImage ? cloneImageData(layer.afterImage) : undefined,
   };
 }
 
@@ -443,6 +475,18 @@ export const useHistoryStore = create<HistoryState>((set, get) => {
       pushEntry({
         type: 'selection',
         before,
+        timestamp: Date.now(),
+      });
+    },
+
+    pushTransform: ({ entryId, layers, selectionBefore, selectionAfter }) => {
+      if (layers.length <= 0) return;
+      pushEntry({
+        type: 'transform',
+        entryId,
+        layers: layers.map(cloneTransformLayerSnapshot),
+        selectionBefore,
+        selectionAfter,
         timestamp: Date.now(),
       });
     },

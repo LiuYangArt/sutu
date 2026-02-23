@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { formatHistoryEntryLabel } from './historyTimeline';
-import type { StrokeEntry } from '@/stores/history';
+import { formatHistoryEntryLabel, getHistoryEntryKey } from './historyTimeline';
+import type { StrokeEntry, TransformEntry } from '@/stores/history';
 
 function createStrokeEntry(entryId: string): StrokeEntry {
   return {
@@ -9,6 +9,21 @@ function createStrokeEntry(entryId: string): StrokeEntry {
     entryId,
     snapshotMode: 'cpu',
     beforeImage: new ImageData(1, 1),
+    timestamp: Date.now(),
+  };
+}
+
+function createTransformEntry(entryId: string): TransformEntry {
+  return {
+    type: 'transform',
+    entryId,
+    layers: [
+      {
+        layerId: 'layer-1',
+        beforeImage: new ImageData(1, 1),
+        afterImage: new ImageData(1, 1),
+      },
+    ],
     timestamp: Date.now(),
   };
 }
@@ -26,5 +41,11 @@ describe('historyTimeline.formatHistoryEntryLabel', () => {
 
   it('falls back to brush stroke label', () => {
     expect(formatHistoryEntryLabel(createStrokeEntry('stroke-1'))).toBe('Brush Stroke');
+  });
+
+  it('formats transform entry label and stable key', () => {
+    const entry = createTransformEntry('transform-abc');
+    expect(formatHistoryEntryLabel(entry)).toBe('Free Transform');
+    expect(getHistoryEntryKey(entry, 0)).toBe('transform-transform-abc');
   });
 });

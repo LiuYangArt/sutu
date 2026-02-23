@@ -2,12 +2,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { useMoveTool } from '../useMoveTool';
 import { useSelectionStore } from '@/stores/selection';
+import {
+  bindFloatingSelectionSession,
+  clearFloatingSelectionSession,
+  upsertFloatingSelectionSession,
+} from '@/stores/floatingSelectionSession';
+import { useHistoryStore } from '@/stores/history';
 import type { Layer } from '@/stores/document';
 import { LayerRenderer } from '@/utils/layerRenderer';
 
 type MockContext2D = CanvasRenderingContext2D & {
   getImageData: ReturnType<typeof vi.fn>;
+  __compositeOps: string[];
 };
+
+const mockContexts: MockContext2D[] = [];
 
 function createMockContext(canvas: HTMLCanvasElement): MockContext2D {
   const ctx = {
@@ -27,9 +36,22 @@ function createMockContext(canvas: HTMLCanvasElement): MockContext2D {
     fill: vi.fn(),
     save: vi.fn(),
     restore: vi.fn(),
-    globalCompositeOperation: 'source-over',
     fillStyle: '#fff',
+    __compositeOps: ['source-over'],
   } as unknown as MockContext2D;
+  let compositeOp = 'source-over';
+  Object.defineProperty(ctx, 'globalCompositeOperation', {
+    configurable: true,
+    enumerable: true,
+    get() {
+      return compositeOp;
+    },
+    set(value: string) {
+      compositeOp = value;
+      ctx.__compositeOps.push(value);
+    },
+  });
+  mockContexts.push(ctx);
   return ctx;
 }
 
@@ -63,9 +85,30 @@ function buildSelectionMask(width: number, height: number): ImageData {
   return new ImageData(maskData, width, height);
 }
 
+function cloneMask(mask: ImageData): ImageData {
+  return new ImageData(new Uint8ClampedArray(mask.data), mask.width, mask.height);
+}
+
+function resetCompositeOpsHistory(
+  contexts: Array<MockContext2D | null | undefined> = mockContexts
+): void {
+  for (const ctx of contexts) {
+    if (!ctx) continue;
+    ctx.__compositeOps.length = 0;
+    ctx.__compositeOps.push('source-over');
+  }
+}
+
+function hasCompositeOperation(operation: string): boolean {
+  return mockContexts.some((ctx) => ctx.__compositeOps.includes(operation));
+}
+
 describe('useMoveTool', () => {
   beforeEach(() => {
+    mockContexts.length = 0;
     useSelectionStore.getState().deselectAll();
+    useHistoryStore.getState().clear();
+    clearFloatingSelectionSession();
 
     vi.spyOn(HTMLCanvasElement.prototype as any, 'getContext').mockImplementation(function (
       this: HTMLCanvasElement
@@ -81,6 +124,8 @@ describe('useMoveTool', () => {
 
   afterEach(() => {
     useSelectionStore.getState().deselectAll();
+    useHistoryStore.getState().clear();
+    clearFloatingSelectionSession();
     vi.restoreAllMocks();
   });
 
@@ -280,11 +325,11 @@ describe('useMoveTool', () => {
     const previewDrawImage = previewCtx
       ? (previewCtx.drawImage as unknown as ReturnType<typeof vi.fn>)
       : null;
-    const primedFromSource =
+    const primedFromCanvas =
       previewDrawImage?.mock.calls.some(
-        (call: unknown[]) => call[0] === layerA.canvas && call[1] === 0 && call[2] === 0
+        (call: unknown[]) => call[0] instanceof HTMLCanvasElement && call[1] === 0 && call[2] === 0
       ) ?? false;
-    expect(primedFromSource).toBe(true);
+    expect(primedFromCanvas).toBe(true);
 
     const previewDrawCount = (layerA.ctx.drawImage as unknown as ReturnType<typeof vi.fn>).mock
       .calls.length;
@@ -292,6 +337,427 @@ describe('useMoveTool', () => {
 
     rafSpy.mockRestore();
     cancelSpy.mockRestore();
+  });
+
+  it('reuses shared floating session for first move after transform commit', async () => {
+    const width = 32;
+    const height = 32;
+    const layerA = makeLayerCanvas('layerA', width, height);
+    const renderer = {
+      getLayer: vi.fn(() => layerA),
+    } as unknown as LayerRenderer;
+
+    const selectionMask = buildSelectionMask(width, height);
+    useSelectionStore.setState({
+      hasSelection: true,
+      selectionMask,
+      selectionMaskPending: false,
+      selectionPath: [
+        [
+          { x: 2, y: 2, type: 'freehand' },
+          { x: 10, y: 2, type: 'freehand' },
+          { x: 10, y: 10, type: 'freehand' },
+          { x: 2, y: 10, type: 'freehand' },
+        ],
+      ],
+      bounds: { x: 2, y: 2, width: 8, height: 8 },
+    });
+
+    const baseImage = new ImageData(width, height);
+    const floatingImage = new ImageData(width, height);
+    for (let i = 0; i < floatingImage.data.length; i += 4) {
+      floatingImage.data[i + 3] = 255;
+    }
+    upsertFloatingSelectionSession({
+      layerId: 'layerA',
+      selectionMask,
+      baseImage,
+      floatingImage,
+      offsetX: 0,
+      offsetY: 0,
+      ownerTool: 'transform',
+      canvasWidth: width,
+      canvasHeight: height,
+    });
+
+    const compositeAndRender = vi.fn();
+    const { result } = renderHook(() =>
+      useMoveTool({
+        layerRendererRef: { current: renderer },
+        currentTool: 'move',
+        layers: [{ id: 'layerA', visible: true, locked: false, opacity: 100 } as Layer],
+        activeLayerId: 'layerA',
+        width,
+        height,
+        setActiveLayer: vi.fn(),
+        syncAllPendingGpuLayersToCpu: vi.fn(async () => 0),
+        captureBeforeImage: vi.fn(async () => undefined),
+        saveStrokeToHistory: vi.fn(),
+        markLayerDirty: vi.fn(),
+        compositeAndRender,
+        updateThumbnail: vi.fn(),
+      })
+    );
+
+    const rafSpy = vi
+      .spyOn(window, 'requestAnimationFrame')
+      .mockImplementation((callback: FrameRequestCallback) => {
+        callback(0);
+        return 1;
+      });
+    const cancelSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => undefined);
+
+    act(() => {
+      result.current.handleMovePointerDown(4, 4, { ctrlKey: false, pointerId: 151 });
+      result.current.handleMovePointerMove(8, 8, { pointerId: 151 });
+    });
+
+    const previewCanvas = compositeAndRender.mock.calls.find((call) => {
+      const payload = call[0] as
+        | {
+            movePreview?: { layerId: string; canvas?: HTMLCanvasElement };
+          }
+        | undefined;
+      return payload?.movePreview?.layerId === 'layerA';
+    })?.[0]?.movePreview?.canvas;
+    expect(previewCanvas).toBeTruthy();
+    const previewCtx = previewCanvas?.getContext('2d', {
+      willReadFrequently: true,
+    }) as MockContext2D | null;
+    const previewDrawImage = previewCtx
+      ? (previewCtx.drawImage as unknown as ReturnType<typeof vi.fn>)
+      : null;
+    const usedLayerCanvasAsBase =
+      previewDrawImage?.mock.calls.some((call: unknown[]) => call[0] === layerA.canvas) ?? false;
+    expect(usedLayerCanvasAsBase).toBe(false);
+
+    rafSpy.mockRestore();
+    cancelSpy.mockRestore();
+  });
+
+  it('keeps second selection drag in shared-session mode without destination-out recut', async () => {
+    const width = 32;
+    const height = 32;
+    const layerA = makeLayerCanvas('layerA', width, height);
+    const renderer = {
+      getLayer: vi.fn(() => layerA),
+    } as unknown as LayerRenderer;
+
+    const selectionMask = buildSelectionMask(width, height);
+    useSelectionStore.setState({
+      hasSelection: true,
+      selectionMask,
+      selectionMaskPending: false,
+      selectionPath: [
+        [
+          { x: 2, y: 2, type: 'freehand' },
+          { x: 10, y: 2, type: 'freehand' },
+          { x: 10, y: 10, type: 'freehand' },
+          { x: 2, y: 10, type: 'freehand' },
+        ],
+      ],
+      bounds: { x: 2, y: 2, width: 8, height: 8 },
+    });
+
+    const { result } = renderHook(() =>
+      useMoveTool({
+        layerRendererRef: { current: renderer },
+        currentTool: 'move',
+        layers: [{ id: 'layerA', visible: true, locked: false, opacity: 100 } as Layer],
+        activeLayerId: 'layerA',
+        width,
+        height,
+        setActiveLayer: vi.fn(),
+        syncAllPendingGpuLayersToCpu: vi.fn(async () => 0),
+        captureBeforeImage: vi.fn(async () => undefined),
+        saveStrokeToHistory: vi.fn(),
+        markLayerDirty: vi.fn(),
+        compositeAndRender: vi.fn(),
+        updateThumbnail: vi.fn(),
+      })
+    );
+
+    const rafSpy = vi
+      .spyOn(window, 'requestAnimationFrame')
+      .mockImplementation((callback: FrameRequestCallback) => {
+        callback(0);
+        return 1;
+      });
+    const cancelSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => undefined);
+
+    act(() => {
+      result.current.handleMovePointerDown(4, 4, { ctrlKey: false, pointerId: 201 });
+      result.current.handleMovePointerMove(8, 8, { pointerId: 201 });
+      result.current.handleMovePointerUp(8, 8, { pointerId: 201 });
+    });
+    await act(async () => {
+      await flushAsync();
+    });
+
+    const committedMask = useSelectionStore.getState().selectionMask;
+    expect(committedMask).toBeTruthy();
+    expect(bindFloatingSelectionSession('layerA', committedMask!)).toBeTruthy();
+
+    resetCompositeOpsHistory();
+
+    act(() => {
+      result.current.handleMovePointerDown(8, 8, { ctrlKey: false, pointerId: 202 });
+      result.current.handleMovePointerMove(12, 12, { pointerId: 202 });
+      result.current.handleMovePointerUp(12, 12, { pointerId: 202 });
+    });
+    await act(async () => {
+      await flushAsync();
+    });
+
+    expect(hasCompositeOperation('destination-out')).toBe(false);
+
+    rafSpy.mockRestore();
+    cancelSpy.mockRestore();
+  });
+
+  it('binds shared session when selection mask instance changes but alpha is same', async () => {
+    const width = 32;
+    const height = 32;
+    const layerA = makeLayerCanvas('layerA', width, height);
+    const renderer = {
+      getLayer: vi.fn(() => layerA),
+    } as unknown as LayerRenderer;
+
+    const originalMask = buildSelectionMask(width, height);
+    upsertFloatingSelectionSession({
+      layerId: 'layerA',
+      selectionMask: originalMask,
+      baseImage: new ImageData(width, height),
+      floatingImage: new ImageData(width, height),
+      offsetX: 0,
+      offsetY: 0,
+      ownerTool: 'transform',
+      canvasWidth: width,
+      canvasHeight: height,
+    });
+
+    const clonedSelectionMask = cloneMask(originalMask);
+    useSelectionStore.setState({
+      hasSelection: true,
+      selectionMask: clonedSelectionMask,
+      selectionMaskPending: false,
+      selectionPath: [
+        [
+          { x: 2, y: 2, type: 'freehand' },
+          { x: 10, y: 2, type: 'freehand' },
+          { x: 10, y: 10, type: 'freehand' },
+          { x: 2, y: 10, type: 'freehand' },
+        ],
+      ],
+      bounds: { x: 2, y: 2, width: 8, height: 8 },
+    });
+
+    const compositeAndRender = vi.fn();
+    const { result } = renderHook(() =>
+      useMoveTool({
+        layerRendererRef: { current: renderer },
+        currentTool: 'move',
+        layers: [{ id: 'layerA', visible: true, locked: false, opacity: 100 } as Layer],
+        activeLayerId: 'layerA',
+        width,
+        height,
+        setActiveLayer: vi.fn(),
+        syncAllPendingGpuLayersToCpu: vi.fn(async () => 0),
+        captureBeforeImage: vi.fn(async () => undefined),
+        saveStrokeToHistory: vi.fn(),
+        markLayerDirty: vi.fn(),
+        compositeAndRender,
+        updateThumbnail: vi.fn(),
+      })
+    );
+
+    const rafSpy = vi
+      .spyOn(window, 'requestAnimationFrame')
+      .mockImplementation((callback: FrameRequestCallback) => {
+        callback(0);
+        return 1;
+      });
+    const cancelSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => undefined);
+
+    act(() => {
+      result.current.handleMovePointerDown(4, 4, { ctrlKey: false, pointerId: 161 });
+      result.current.handleMovePointerMove(8, 8, { pointerId: 161 });
+    });
+
+    const previewCanvas = compositeAndRender.mock.calls.find((call) => {
+      const payload = call[0] as
+        | {
+            movePreview?: { layerId: string; canvas?: HTMLCanvasElement };
+          }
+        | undefined;
+      return payload?.movePreview?.layerId === 'layerA';
+    })?.[0]?.movePreview?.canvas;
+    expect(previewCanvas).toBeTruthy();
+    const previewCtx = previewCanvas?.getContext('2d', {
+      willReadFrequently: true,
+    }) as MockContext2D | null;
+    const previewDrawImage = previewCtx
+      ? (previewCtx.drawImage as unknown as ReturnType<typeof vi.fn>)
+      : null;
+    const usedLayerCanvasAsBase =
+      previewDrawImage?.mock.calls.some((call: unknown[]) => call[0] === layerA.canvas) ?? false;
+    expect(usedLayerCanvasAsBase).toBe(false);
+
+    rafSpy.mockRestore();
+    cancelSpy.mockRestore();
+  });
+
+  it('creates shared floating session from layer split when no reusable session exists', async () => {
+    const width = 32;
+    const height = 32;
+    const layerA = makeLayerCanvas('layerA', width, height);
+    const renderer = {
+      getLayer: vi.fn(() => layerA),
+    } as unknown as LayerRenderer;
+
+    const selectionMask = buildSelectionMask(width, height);
+    useSelectionStore.setState({
+      hasSelection: true,
+      selectionMask,
+      selectionMaskPending: false,
+      selectionPath: [
+        [
+          { x: 4, y: 4, type: 'freehand' },
+          { x: 12, y: 4, type: 'freehand' },
+          { x: 12, y: 12, type: 'freehand' },
+          { x: 4, y: 12, type: 'freehand' },
+        ],
+      ],
+      bounds: { x: 4, y: 4, width: 8, height: 8 },
+    });
+
+    const { result } = renderHook(() =>
+      useMoveTool({
+        layerRendererRef: { current: renderer },
+        currentTool: 'move',
+        layers: [{ id: 'layerA', visible: true, locked: false, opacity: 100 } as Layer],
+        activeLayerId: 'layerA',
+        width,
+        height,
+        setActiveLayer: vi.fn(),
+        syncAllPendingGpuLayersToCpu: vi.fn(async () => 0),
+        captureBeforeImage: vi.fn(async () => undefined),
+        saveStrokeToHistory: vi.fn(),
+        markLayerDirty: vi.fn(),
+        compositeAndRender: vi.fn(),
+        updateThumbnail: vi.fn(),
+      })
+    );
+
+    act(() => {
+      result.current.handleMovePointerDown(6, 6, { ctrlKey: false, pointerId: 171 });
+    });
+
+    const boundSession = bindFloatingSelectionSession('layerA', selectionMask);
+    expect(boundSession).toBeTruthy();
+  });
+
+  it('finalizeFloatingSelectionSession merges and closes shared session', () => {
+    const width = 20;
+    const height = 20;
+    const layerA = makeLayerCanvas('layerA', width, height);
+    const renderer = {
+      getLayer: vi.fn(() => layerA),
+    } as unknown as LayerRenderer;
+
+    const selectionMask = buildSelectionMask(width, height);
+    upsertFloatingSelectionSession({
+      layerId: 'layerA',
+      selectionMask,
+      baseImage: new ImageData(width, height),
+      floatingImage: new ImageData(width, height),
+      offsetX: 2,
+      offsetY: 1,
+      ownerTool: 'move',
+      canvasWidth: width,
+      canvasHeight: height,
+    });
+
+    const markLayerDirty = vi.fn();
+    const updateThumbnail = vi.fn();
+    const { result } = renderHook(() =>
+      useMoveTool({
+        layerRendererRef: { current: renderer },
+        currentTool: 'move',
+        layers: [{ id: 'layerA', visible: true, locked: false, opacity: 100 } as Layer],
+        activeLayerId: 'layerA',
+        width,
+        height,
+        setActiveLayer: vi.fn(),
+        syncAllPendingGpuLayersToCpu: vi.fn(async () => 0),
+        captureBeforeImage: vi.fn(async () => undefined),
+        saveStrokeToHistory: vi.fn(),
+        markLayerDirty,
+        compositeAndRender: vi.fn(),
+        updateThumbnail,
+      })
+    );
+
+    act(() => {
+      result.current.finalizeFloatingSelectionSession('test-finalize');
+    });
+
+    expect(bindFloatingSelectionSession('layerA', selectionMask)).toBeNull();
+    expect(markLayerDirty).toHaveBeenCalledWith('layerA');
+    expect(updateThumbnail).toHaveBeenCalledWith('layerA');
+  });
+
+  it('finalizeFloatingSelectionSession clears transform-owned session without secondary merge', () => {
+    const width = 20;
+    const height = 20;
+    const layerA = makeLayerCanvas('layerA', width, height);
+    const renderer = {
+      getLayer: vi.fn(() => layerA),
+    } as unknown as LayerRenderer;
+
+    const selectionMask = buildSelectionMask(width, height);
+    upsertFloatingSelectionSession({
+      layerId: 'layerA',
+      selectionMask,
+      baseImage: new ImageData(width, height),
+      floatingImage: new ImageData(width, height),
+      offsetX: 0,
+      offsetY: 0,
+      ownerTool: 'transform',
+      canvasWidth: width,
+      canvasHeight: height,
+    });
+
+    const markLayerDirty = vi.fn();
+    const updateThumbnail = vi.fn();
+    const compositeAndRender = vi.fn();
+    const { result } = renderHook(() =>
+      useMoveTool({
+        layerRendererRef: { current: renderer },
+        currentTool: 'move',
+        layers: [{ id: 'layerA', visible: true, locked: false, opacity: 100 } as Layer],
+        activeLayerId: 'layerA',
+        width,
+        height,
+        setActiveLayer: vi.fn(),
+        syncAllPendingGpuLayersToCpu: vi.fn(async () => 0),
+        captureBeforeImage: vi.fn(async () => undefined),
+        saveStrokeToHistory: vi.fn(),
+        markLayerDirty,
+        compositeAndRender,
+        updateThumbnail,
+      })
+    );
+
+    act(() => {
+      result.current.finalizeFloatingSelectionSession('test-transform-finalize');
+    });
+
+    expect(bindFloatingSelectionSession('layerA', selectionMask)).toBeNull();
+    expect(markLayerDirty).not.toHaveBeenCalled();
+    expect(updateThumbnail).not.toHaveBeenCalled();
+    expect(layerA.ctx.clearRect).not.toHaveBeenCalled();
+    expect(compositeAndRender).toHaveBeenCalled();
   });
 
   it('selection preview redraw clears clip rect instead of copy-clearing full canvas', async () => {

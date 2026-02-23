@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { ToolType } from '@/stores/tool';
 import { useSelectionStore } from '@/stores/selection';
+import type { TransformMode } from '@/types/transform';
 import { logTabletTrace } from '@/utils/tabletTrace';
 import { clientToCanvasPoint } from './canvasGeometry';
 
@@ -49,6 +50,7 @@ const TOOL_CURSORS: Record<ToolType, string> = {
   eraser: 'none',
   eyedropper: 'none', // Custom SVG cursor is generated dynamically
   gradient: 'crosshair',
+  transform: MOVE_TOOL_CURSOR,
   move: MOVE_TOOL_CURSOR,
   select: 'crosshair',
   lasso: 'crosshair',
@@ -114,6 +116,34 @@ const SELECTION_MOVE_CURSOR = (() => {
   const svg = `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M4.037 4.688a.495.495 0 0 1 .651-.651l16 6.5a.5.5 0 0 1-.063.947l-6.124 1.58a2 2 0 0 0-1.438 1.435l-1.579 6.126a.5.5 0 0 1-.947.063z" fill="white" stroke="black" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   return `url("data:image/svg+xml;base64,${btoa(svg)}") 4 4, default`;
 })();
+
+/** Hand cursor for transform outside-rotate zone (lucide-react hand icon) */
+const TRANSFORM_ROTATE_CURSOR = (() => {
+  const iconPaths = [
+    'M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2',
+    'M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2',
+    'M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8',
+    'M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15',
+  ];
+  const strokeAttrs = 'fill="none" stroke-linecap="round" stroke-linejoin="round"';
+  const iconContent = iconPaths.map((d) => `<path d="${d}"/>`).join('');
+  const svg = `<svg width="24" height="24" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+    <g stroke="white" stroke-width="3" ${strokeAttrs}>
+      ${iconContent}
+    </g>
+    <g stroke="black" stroke-width="1.8" ${strokeAttrs}>
+      ${iconContent}
+    </g>
+  </svg>`;
+  return `url("data:image/svg+xml;base64,${btoa(svg)}") 12 12, grab`;
+})();
+
+function isTransformControlHoverHandle(kind: string | null | undefined): boolean {
+  if (!kind || kind === 'none' || kind === 'body' || kind === 'outside-rotate') {
+    return false;
+  }
+  return true;
+}
 
 /** Set cursor position with center offset */
 const setCursorPosition = (cursor: HTMLDivElement, x: number, y: number) => {
@@ -421,6 +451,10 @@ interface UseCursorProps {
   forceDomCursor?: boolean;
   /** Canvas ref for coordinate conversion (selection cursor) */
   canvasRef?: React.RefObject<HTMLCanvasElement>;
+  /** Free transform hover handle for context-aware cursor updates */
+  transformHoverHandle?: string | null;
+  /** Free transform mode lock (warp keeps existing cursor behavior) */
+  transformModeLock?: TransformMode | null;
 }
 
 export function useCursor({
@@ -438,6 +472,8 @@ export function useCursor({
   brushTexture,
   forceDomCursor = false,
   canvasRef,
+  transformHoverHandle,
+  transformModeLock,
 }: UseCursorProps) {
   const lastMousePosRef = useRef<{ x: number; y: number } | null>(null);
 
@@ -727,6 +763,12 @@ export function useCursor({
   let cursorStyle = TOOL_CURSORS[currentTool];
   if (isInteracting) {
     cursorStyle = 'grab';
+  } else if (currentTool === 'transform' && transformModeLock !== 'warp') {
+    if (transformHoverHandle === 'outside-rotate') {
+      cursorStyle = TRANSFORM_ROTATE_CURSOR;
+    } else if (isTransformControlHoverHandle(transformHoverHandle)) {
+      cursorStyle = SELECTION_MOVE_CURSOR;
+    }
   } else if (isSelectionTool) {
     // 1. Modifiers (Ctrl/Shift) -> Hardware +/- cursor
     if ((shiftPressed || ctrlPressed) && selectionCursorStyle) {

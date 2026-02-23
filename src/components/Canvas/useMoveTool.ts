@@ -2,6 +2,14 @@ import { useCallback, useEffect, useRef, type RefObject } from 'react';
 import type { Layer } from '@/stores/document';
 import type { ToolType } from '@/stores/tool';
 import { useSelectionStore, type SelectionSnapshot } from '@/stores/selection';
+import {
+  bindFloatingSelectionSession,
+  clearFloatingSelectionSession,
+  finalizeFloatingSelectionSession as finalizeFloatingSelectionSessionStore,
+  hasFloatingSelectionSession as hasFloatingSelectionSessionStore,
+  invalidateFloatingSelectionSession as invalidateFloatingSelectionSessionStore,
+  upsertFloatingSelectionSession,
+} from '@/stores/floatingSelectionSession';
 import { LayerRenderer } from '@/utils/layerRenderer';
 
 interface SaveMoveHistoryOptions {
@@ -81,6 +89,8 @@ interface MoveSession {
   previewCanvas: HTMLCanvasElement;
   previewCtx: CanvasRenderingContext2D;
   selectionData: SelectionPreviewData | null;
+  anchorOffsetX: number;
+  anchorOffsetY: number;
   selectionBefore?: SelectionSnapshot;
   historyPromise: Promise<void>;
 }
@@ -113,6 +123,54 @@ function createCanvasWithContext(
   }
   if (!ctx) return null;
   return { canvas, ctx };
+}
+
+function createCanvasFromImageData(imageData: ImageData): HTMLCanvasElement | null {
+  const created = createCanvasWithContext(imageData.width, imageData.height);
+  if (!created) return null;
+  created.ctx.putImageData(imageData, 0, 0);
+  return created.canvas;
+}
+
+function readCanvasImageData(canvas: HTMLCanvasElement): ImageData | null {
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return null;
+  return ctx.getImageData(0, 0, canvas.width, canvas.height);
+}
+
+function composeFloatingImage(args: {
+  selection: SelectionPreviewData;
+  offsetX: number;
+  offsetY: number;
+  width: number;
+  height: number;
+}): ImageData | null {
+  const { selection, offsetX, offsetY, width, height } = args;
+  const composed = createCanvasWithContext(width, height);
+  if (!composed) return null;
+  composed.ctx.clearRect(0, 0, width, height);
+  composed.ctx.drawImage(
+    selection.floatingCanvas,
+    selection.bounds.left + offsetX,
+    selection.bounds.top + offsetY
+  );
+  return composed.ctx.getImageData(0, 0, width, height);
+}
+
+function mergeFloatingSessionToLayer(args: {
+  layerCtx: CanvasRenderingContext2D;
+  baseImage: ImageData;
+  floatingImage: ImageData;
+  offsetX: number;
+  offsetY: number;
+}): boolean {
+  const baseCanvas = createCanvasFromImageData(args.baseImage);
+  const floatingCanvas = createCanvasFromImageData(args.floatingImage);
+  if (!baseCanvas || !floatingCanvas) return false;
+  args.layerCtx.clearRect(0, 0, args.baseImage.width, args.baseImage.height);
+  args.layerCtx.drawImage(baseCanvas, 0, 0);
+  args.layerCtx.drawImage(floatingCanvas, args.offsetX, args.offsetY);
+  return true;
 }
 
 function normalizeClipRect(
@@ -333,6 +391,26 @@ function buildSelectionPreviewData(args: {
   };
 }
 
+function buildSelectionAnchorBaseCanvas(args: {
+  sourceCanvas: HTMLCanvasElement;
+  selection: SelectionPreviewData;
+  width: number;
+  height: number;
+}): HTMLCanvasElement | null {
+  const base = createCanvasWithContext(args.width, args.height);
+  if (!base) return null;
+  base.ctx.clearRect(0, 0, args.width, args.height);
+  base.ctx.drawImage(args.sourceCanvas, 0, 0);
+  base.ctx.globalCompositeOperation = 'destination-out';
+  base.ctx.drawImage(
+    args.selection.maskCanvas,
+    args.selection.bounds.left,
+    args.selection.bounds.top
+  );
+  base.ctx.globalCompositeOperation = 'source-over';
+  return base.canvas;
+}
+
 function renderSelectionPreview(args: {
   ctx: CanvasRenderingContext2D;
   sourceCanvas: HTMLCanvasElement;
@@ -346,16 +424,7 @@ function renderSelectionPreview(args: {
   const { ctx, sourceCanvas, selection, deltaX, deltaY, width, height, clipRect } = args;
   clearCanvasWithOptionalClip({ ctx, width, height, clipRect });
   drawCanvasAtOffset(ctx, sourceCanvas, 0, 0, clipRect);
-
-  ctx.globalCompositeOperation = 'destination-out';
-  drawCanvasAtOffset(
-    ctx,
-    selection.maskCanvas,
-    selection.bounds.left,
-    selection.bounds.top,
-    clipRect
-  );
-
+  // sourceCanvas is already the pre-cut base image; cutting again causes secondary holes.
   ctx.globalCompositeOperation = 'source-over';
   drawCanvasAtOffset(
     ctx,
@@ -379,34 +448,6 @@ function commitFullLayerMove(args: {
   snapshot.ctx.drawImage(layerCtx.canvas, 0, 0);
   layerCtx.clearRect(0, 0, width, height);
   layerCtx.drawImage(snapshot.canvas, offsetX, offsetY);
-}
-
-function commitSelectionMove(args: {
-  layerCtx: CanvasRenderingContext2D;
-  selection: SelectionPreviewData;
-  offsetX: number;
-  offsetY: number;
-  width: number;
-  height: number;
-}): void {
-  const { layerCtx, selection, offsetX, offsetY, width, height } = args;
-  const snapshot = createCanvasWithContext(width, height);
-  if (!snapshot) return;
-  snapshot.ctx.drawImage(layerCtx.canvas, 0, 0);
-
-  layerCtx.clearRect(0, 0, width, height);
-  layerCtx.drawImage(snapshot.canvas, 0, 0);
-
-  layerCtx.save();
-  layerCtx.globalCompositeOperation = 'destination-out';
-  layerCtx.drawImage(selection.maskCanvas, selection.bounds.left, selection.bounds.top);
-  layerCtx.restore();
-
-  layerCtx.drawImage(
-    selection.floatingCanvas,
-    selection.bounds.left + offsetX,
-    selection.bounds.top + offsetY
-  );
 }
 
 function computeFullMoveDirtyRect(args: {
@@ -487,6 +528,45 @@ export function useMoveTool({
 }: UseMoveToolParams) {
   const moveSessionRef = useRef<MoveSession | null>(null);
   const movePreviewRafRef = useRef<number | null>(null);
+
+  const persistSharedSelectionSession = useCallback(
+    (args: {
+      layerId: string;
+      selectionMask: ImageData;
+      baseCanvas: HTMLCanvasElement;
+      selection: SelectionPreviewData;
+      offsetX: number;
+      offsetY: number;
+    }): boolean => {
+      const { layerId, selectionMask, baseCanvas, selection, offsetX, offsetY } = args;
+      const baseImage = readCanvasImageData(baseCanvas);
+      const floatingImage = composeFloatingImage({
+        selection,
+        offsetX,
+        offsetY,
+        width,
+        height,
+      });
+      if (!baseImage || !floatingImage) {
+        clearFloatingSelectionSession();
+        return false;
+      }
+
+      upsertFloatingSelectionSession({
+        layerId,
+        selectionMask,
+        baseImage,
+        floatingImage,
+        offsetX: 0,
+        offsetY: 0,
+        ownerTool: 'move',
+        canvasWidth: width,
+        canvasHeight: height,
+      });
+      return true;
+    },
+    [height, width]
+  );
 
   const clearPreviewRaf = useCallback(() => {
     if (movePreviewRafRef.current !== null) {
@@ -577,8 +657,10 @@ export function useMoveTool({
 
   const applyMovePreview = useCallback(
     (session: MoveSession, canvasX: number, canvasY: number, previewOnly: boolean): void => {
-      const nextOffsetX = roundDelta(canvasX - session.startX);
-      const nextOffsetY = roundDelta(canvasY - session.startY);
+      const relativeOffsetX = roundDelta(canvasX - session.startX);
+      const relativeOffsetY = roundDelta(canvasY - session.startY);
+      const nextOffsetX = session.anchorOffsetX + relativeOffsetX;
+      const nextOffsetY = session.anchorOffsetY + relativeOffsetY;
       if (session.renderedDeltaX === nextOffsetX && session.renderedDeltaY === nextOffsetY) {
         return;
       }
@@ -589,12 +671,12 @@ export function useMoveTool({
       session.deltaY = nextOffsetY;
       session.renderedDeltaX = nextOffsetX;
       session.renderedDeltaY = nextOffsetY;
-      if (nextOffsetX !== 0 || nextOffsetY !== 0) {
+      if (relativeOffsetX !== 0 || relativeOffsetY !== 0) {
         session.moved = true;
       }
 
       if (session.mode === 'selection') {
-        applySelectionPreviewPath(nextOffsetX, nextOffsetY);
+        applySelectionPreviewPath(relativeOffsetX, relativeOffsetY);
       }
 
       const visibleClip = previewOnly ? getPreviewClipRect() : null;
@@ -690,14 +772,29 @@ export function useMoveTool({
         if (session.mode === 'selection' && session.selectionData) {
           const selectionStore = useSelectionStore.getState();
           selectionStore.commitMove(width, height);
-          commitSelectionMove({
-            layerCtx: session.layerCtx,
+          renderSelectionPreview({
+            ctx: session.layerCtx,
+            sourceCanvas: session.sourceCanvas,
             selection: session.selectionData,
-            offsetX: session.deltaX,
-            offsetY: session.deltaY,
+            deltaX: session.deltaX,
+            deltaY: session.deltaY,
             width,
             height,
+            clipRect: null,
           });
+          const committedSelectionMask = useSelectionStore.getState().selectionMask;
+          if (committedSelectionMask) {
+            persistSharedSelectionSession({
+              layerId: session.layerId,
+              selectionMask: committedSelectionMask,
+              baseCanvas: session.sourceCanvas,
+              selection: session.selectionData,
+              offsetX: session.deltaX,
+              offsetY: session.deltaY,
+            });
+          } else {
+            clearFloatingSelectionSession();
+          }
 
           if (session.selectionBefore) {
             const selectionAfter = useSelectionStore.getState().createSnapshot();
@@ -709,6 +806,7 @@ export function useMoveTool({
             saveStrokeToHistory();
           }
         } else {
+          clearFloatingSelectionSession();
           commitFullLayerMove({
             layerCtx: session.layerCtx,
             offsetX: session.deltaX,
@@ -736,6 +834,7 @@ export function useMoveTool({
       compositeAndRender,
       height,
       markLayerDirty,
+      persistSharedSelectionSession,
       resetSessionToBase,
       saveStrokeToHistory,
       updateThumbnail,
@@ -787,25 +886,88 @@ export function useMoveTool({
         previewCanvas: preview.canvas,
         previewCtx: preview.ctx,
         selectionData: null,
+        anchorOffsetX: 0,
+        anchorOffsetY: 0,
         historyPromise,
       };
 
       const selectionStore = useSelectionStore.getState();
       const selectionMask = selectionStore.hasSelection ? selectionStore.selectionMask : null;
       if (selectionMask) {
-        const selectionData = buildSelectionPreviewData({
-          sourceCanvas: layer.canvas,
-          selectionMask,
-          bounds: selectionStore.bounds,
-          width,
-          height,
-        });
-        if (!selectionData) return true;
+        const sharedSession = bindFloatingSelectionSession(activeLayerId, selectionMask);
+        if (sharedSession) {
+          const sharedBaseCanvas = createCanvasFromImageData(sharedSession.baseImage);
+          const sharedFloatingCanvas = createCanvasFromImageData(sharedSession.floatingImage);
+          if (sharedBaseCanvas && sharedFloatingCanvas) {
+            const sharedSelectionData = buildSelectionPreviewData({
+              sourceCanvas: sharedFloatingCanvas,
+              selectionMask,
+              bounds: selectionStore.bounds,
+              width,
+              height,
+            });
+            if (sharedSelectionData) {
+              const anchorOffsetX = roundDelta(sharedSession.offsetX);
+              const anchorOffsetY = roundDelta(sharedSession.offsetY);
+              session.mode = 'selection';
+              session.selectionData = sharedSelectionData;
+              session.sourceCanvas = sharedBaseCanvas;
+              session.anchorOffsetX = anchorOffsetX;
+              session.anchorOffsetY = anchorOffsetY;
+              session.deltaX = anchorOffsetX;
+              session.deltaY = anchorOffsetY;
+              session.renderedDeltaX = Number.NaN;
+              session.renderedDeltaY = Number.NaN;
+              session.selectionBefore = selectionStore.createSnapshot();
+              selectionStore.beginMove({ x: canvasX, y: canvasY, type: 'freehand' });
+            } else {
+              invalidateFloatingSelectionSessionStore('move-bind-empty-selection');
+            }
+          } else {
+            invalidateFloatingSelectionSessionStore('move-bind-invalid-images');
+          }
+        }
 
-        session.mode = 'selection';
-        session.selectionData = selectionData;
-        session.selectionBefore = selectionStore.createSnapshot();
-        selectionStore.beginMove({ x: canvasX, y: canvasY, type: 'freehand' });
+        if (session.mode !== 'selection') {
+          const selectionData = buildSelectionPreviewData({
+            sourceCanvas: layer.canvas,
+            selectionMask,
+            bounds: selectionStore.bounds,
+            width,
+            height,
+          });
+          if (!selectionData) {
+            clearFloatingSelectionSession();
+            return true;
+          }
+          const baseCanvas = buildSelectionAnchorBaseCanvas({
+            sourceCanvas: layer.canvas,
+            selection: selectionData,
+            width,
+            height,
+          });
+          if (!baseCanvas) {
+            clearFloatingSelectionSession();
+            return true;
+          }
+
+          session.mode = 'selection';
+          session.selectionData = selectionData;
+          session.sourceCanvas = baseCanvas;
+          session.selectionBefore = selectionStore.createSnapshot();
+          selectionStore.beginMove({ x: canvasX, y: canvasY, type: 'freehand' });
+
+          persistSharedSelectionSession({
+            layerId: activeLayerId,
+            selectionMask,
+            baseCanvas,
+            selection: selectionData,
+            offsetX: 0,
+            offsetY: 0,
+          });
+        }
+      } else {
+        clearFloatingSelectionSession();
       }
 
       moveSessionRef.current = session;
@@ -819,6 +981,7 @@ export function useMoveTool({
       layerRendererRef,
       layers,
       pickLayerByPixel,
+      persistSharedSelectionSession,
       syncAllPendingGpuLayersToCpu,
       width,
     ]
@@ -856,25 +1019,64 @@ export function useMoveTool({
 
   const finalizeFloatingSelectionSession = useCallback(
     (reason = 'external'): void => {
-      void reason;
       const session = moveSessionRef.current;
-      if (!session || session.mode !== 'selection') {
+      if (session && session.mode === 'selection') {
+        moveSessionRef.current = null;
+        clearPreviewRaf();
+        session.cancelled = true;
+        useSelectionStore.getState().cancelMove();
+        resetSessionToBase(session);
+      }
+
+      const finalized = finalizeFloatingSelectionSessionStore(reason);
+      if (!finalized) {
         compositeAndRender();
         return;
       }
 
-      moveSessionRef.current = null;
-      clearPreviewRaf();
-      session.cancelled = true;
-      useSelectionStore.getState().cancelMove();
-      resetSessionToBase(session);
+      // Transform sessions are already committed to layer pixels at apply-time.
+      // Re-merging base+floating here can introduce secondary seams/refill artifacts.
+      if (finalized.ownerTool === 'transform') {
+        compositeAndRender();
+        return;
+      }
+
+      const renderer = layerRendererRef.current;
+      const layer = renderer?.getLayer(finalized.layerId);
+      if (!layer) {
+        compositeAndRender();
+        return;
+      }
+
+      const merged = mergeFloatingSessionToLayer({
+        layerCtx: layer.ctx,
+        baseImage: finalized.baseImage,
+        floatingImage: finalized.floatingImage,
+        offsetX: finalized.offsetX,
+        offsetY: finalized.offsetY,
+      });
+      if (!merged) {
+        invalidateFloatingSelectionSessionStore('move-finalize-merge-failed');
+        compositeAndRender();
+        return;
+      }
+
+      markLayerDirty(finalized.layerId);
+      updateThumbnail(finalized.layerId);
+      compositeAndRender();
     },
-    [clearPreviewRaf, compositeAndRender, resetSessionToBase]
+    [
+      clearPreviewRaf,
+      compositeAndRender,
+      layerRendererRef,
+      markLayerDirty,
+      resetSessionToBase,
+      updateThumbnail,
+    ]
   );
 
   const hasFloatingSelectionSession = useCallback((): boolean => {
-    const session = moveSessionRef.current;
-    return !!session && session.mode === 'selection';
+    return hasFloatingSelectionSessionStore();
   }, []);
 
   return {

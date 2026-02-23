@@ -504,6 +504,66 @@ describe('useKeyboardShortcuts', () => {
     expect(handleToggleHistoryPanel).toHaveBeenCalledTimes(2);
   });
 
+  it('handles Ctrl/Cmd+T to open free transform', () => {
+    const handleOpenFreeTransform = vi.fn();
+
+    renderHook(() =>
+      useKeyboardShortcuts({
+        currentTool: 'brush',
+        currentSize: 50,
+        setTool: vi.fn(),
+        setCurrentSize: vi.fn(),
+        handleUndo: vi.fn(),
+        handleRedo: vi.fn(),
+        selectAll: vi.fn(),
+        deselectAll: vi.fn(),
+        cancelSelection: vi.fn(),
+        width: 100,
+        height: 100,
+        setIsPanning: vi.fn(),
+        panStartRef: { current: null },
+        handleOpenFreeTransform,
+      })
+    );
+
+    act(() => {
+      dispatchWindowKeyDown({ code: 'KeyT', ctrlKey: true });
+      dispatchWindowKeyDown({ code: 'KeyT', metaKey: true });
+    });
+
+    expect(handleOpenFreeTransform).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not intercept Ctrl+T in text input', () => {
+    const handleOpenFreeTransform = vi.fn();
+
+    renderHook(() =>
+      useKeyboardShortcuts({
+        currentTool: 'brush',
+        currentSize: 50,
+        setTool: vi.fn(),
+        setCurrentSize: vi.fn(),
+        handleUndo: vi.fn(),
+        handleRedo: vi.fn(),
+        selectAll: vi.fn(),
+        deselectAll: vi.fn(),
+        cancelSelection: vi.fn(),
+        width: 100,
+        height: 100,
+        setIsPanning: vi.fn(),
+        panStartRef: { current: null },
+        handleOpenFreeTransform,
+      })
+    );
+
+    const input = document.createElement('input');
+    document.body.appendChild(input);
+    const event = dispatchInputKeyDown(input, { code: 'KeyT', ctrlKey: true });
+    expect(event.defaultPrevented).toBe(false);
+    expect(handleOpenFreeTransform).not.toHaveBeenCalled();
+    input.remove();
+  });
+
   it('does not intercept Ctrl+A/Z/Y/X/C/V/J in input/textarea', () => {
     const setTool = vi.fn<[ToolType], void>();
     const handleUndo = vi.fn();
