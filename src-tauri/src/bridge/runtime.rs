@@ -856,7 +856,7 @@ fn decode_tcp_chunk_to_frame(
         ));
     }
 
-    let mut rgba = if stride == row_bytes {
+    let rgba = if stride == row_bytes {
         decoded
     } else {
         let total = row_bytes.checked_mul(height).ok_or_else(|| {
@@ -873,8 +873,6 @@ fn decode_tcp_chunk_to_frame(
         packed
     };
 
-    normalize_bridge_alpha_if_mostly_zero(&mut rgba, meta.frame_id);
-
     Ok(BridgeLatestFrame {
         frame_id: meta.frame_id,
         width: meta.width,
@@ -882,40 +880,6 @@ fn decode_tcp_chunk_to_frame(
         timestamp_ms: meta.timestamp_ms,
         rgba,
     })
-}
-
-fn normalize_bridge_alpha_if_mostly_zero(rgba: &mut [u8], frame_id: u64) {
-    if rgba.len() < 4 {
-        return;
-    }
-
-    let mut alpha_count = 0usize;
-    let mut alpha_zero_count = 0usize;
-    for alpha in rgba.iter().skip(3).step_by(4) {
-        alpha_count += 1;
-        if *alpha == 0 {
-            alpha_zero_count += 1;
-        }
-    }
-    if alpha_count == 0 {
-        return;
-    }
-
-    let zero_ratio = alpha_zero_count as f64 / alpha_count as f64;
-    if zero_ratio < 0.90 {
-        return;
-    }
-
-    for alpha in rgba.iter_mut().skip(3).step_by(4) {
-        *alpha = 255;
-    }
-
-    tracing::debug!(
-        target: "sutu::bridge",
-        frame_id,
-        alpha_zero_ratio = zero_ratio,
-        "bridge frame alpha normalized to opaque"
-    );
 }
 
 fn emit_bridge_frame_ready_event(payload: &BridgeFrameReadyEventPayload) {
