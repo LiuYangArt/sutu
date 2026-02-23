@@ -1,0 +1,590 @@
+import type { CommandDefinition } from '@/commands/types';
+import { useDocumentStore } from '@/stores/document';
+import { useFileStore } from '@/stores/file';
+import { useHistoryStore } from '@/stores/history';
+import { usePanelStore } from '@/stores/panel';
+import { didSelectionChange, useSelectionStore } from '@/stores/selection';
+import { useSettingsStore } from '@/stores/settings';
+import { useToolStore, type ToolType } from '@/stores/tool';
+import { t } from '@/i18n';
+import { stepBrushSizeBySliderProgress } from '@/utils/sliderScales';
+import { getNextAutoLayerName } from '@/utils/layerName';
+
+type CommandWindow = Window & {
+  __requestNewFile?: () => void;
+  __openQuickExportPanel?: () => void;
+  __togglePatternLibrary?: () => void;
+  __openPatternLibrary?: () => void;
+  __toggleBrushLibrary?: () => void;
+  __openBrushLibrary?: () => void;
+  __toggleDebugPanel?: () => void;
+  __canvasFillLayer?: (color: string) => void;
+  __canvasClearSelection?: () => void;
+  __canvasRemoveLayer?: (id: string) => void;
+  __canvasRemoveLayers?: (ids: string[]) => void;
+  __canvasDuplicateLayer?: (from: string, to: string) => void;
+  __canvasMergeSelectedLayers?: (ids?: string[]) => number;
+  __canvasMergeAllLayers?: () => number;
+  __canvasUndo?: () => void;
+  __canvasRedo?: () => void;
+  __curvesShortcutSessionActive?: boolean;
+  __canvasOpenFreeTransform?: () => boolean;
+  __layerPanelStartRename?: () => void;
+  __canvasCopyImage?: () => void | Promise<void>;
+  __canvasBeforeSelectionMutation?: () => void;
+};
+
+function getCommandWindow(): CommandWindow {
+  return window as CommandWindow;
+}
+
+function isCurvesShortcutSessionActive(): boolean {
+  return Boolean(getCommandWindow().__curvesShortcutSessionActive);
+}
+
+function notifyBeforeSelectionMutation(): void {
+  getCommandWindow().__canvasBeforeSelectionMutation?.();
+}
+
+function runSelectionMutation(action: () => void): void {
+  const selectionStore = useSelectionStore.getState();
+  const before = selectionStore.createSnapshot();
+  notifyBeforeSelectionMutation();
+  action();
+  const after = useSelectionStore.getState().createSnapshot();
+  if (didSelectionChange(before, after)) {
+    useHistoryStore.getState().pushSelection(before);
+  }
+}
+
+function removeActiveLayerOrClearSelection(): void {
+  const win = getCommandWindow();
+  const { hasSelection } = useSelectionStore.getState();
+  if (hasSelection) {
+    win.__canvasClearSelection?.();
+    return;
+  }
+
+  const { activeLayerId, layers, selectedLayerIds } = useDocumentStore.getState();
+  if (selectedLayerIds.length > 1) {
+    win.__canvasRemoveLayers?.(selectedLayerIds);
+    return;
+  }
+  if (!activeLayerId) return;
+  const activeLayer = layers.find((layer) => layer.id === activeLayerId);
+  if (activeLayer && !activeLayer.isBackground) {
+    win.__canvasRemoveLayer?.(activeLayerId);
+  }
+}
+
+function setCurrentTool(tool: ToolType): void {
+  useToolStore.getState().setTool(tool);
+}
+
+const commandDefinitions: CommandDefinition[] = [
+  {
+    id: 'file.new',
+    titleKey: 'toolbar.menu.new',
+    category: 'file',
+    contexts: ['global'],
+    visibility: 'user',
+    editablePolicy: 'allowInEditable',
+    defaultBindings: { windows: ['Ctrl+N'], mac: ['Meta+N'] },
+    run: () => {
+      getCommandWindow().__requestNewFile?.();
+    },
+  },
+  {
+    id: 'file.open',
+    titleKey: 'toolbar.menu.open',
+    category: 'file',
+    contexts: ['global'],
+    visibility: 'user',
+    editablePolicy: 'allowInEditable',
+    defaultBindings: { windows: ['Ctrl+O'], mac: ['Meta+O'] },
+    run: () => {
+      void useFileStore.getState().open();
+    },
+  },
+  {
+    id: 'file.save',
+    titleKey: 'toolbar.menu.save',
+    category: 'file',
+    contexts: ['global'],
+    visibility: 'user',
+    editablePolicy: 'allowInEditable',
+    defaultBindings: { windows: ['Ctrl+S'], mac: ['Meta+S'] },
+    run: () => {
+      void useFileStore.getState().save(false);
+    },
+  },
+  {
+    id: 'file.saveAs',
+    titleKey: 'toolbar.menu.saveAs',
+    category: 'file',
+    contexts: ['global'],
+    visibility: 'user',
+    editablePolicy: 'allowInEditable',
+    defaultBindings: { windows: ['Ctrl+Shift+S'], mac: ['Meta+Shift+S'] },
+    run: () => {
+      void useFileStore.getState().save(true);
+    },
+  },
+  {
+    id: 'file.quickExport',
+    titleKey: 'toolbar.menu.export',
+    category: 'file',
+    contexts: ['global'],
+    visibility: 'user',
+    editablePolicy: 'allowInEditable',
+    defaultBindings: { windows: ['Ctrl+Shift+E'], mac: ['Meta+Shift+E'] },
+    run: () => {
+      getCommandWindow().__openQuickExportPanel?.();
+    },
+  },
+  {
+    id: 'settings.toggle',
+    titleKey: 'commands.settings.toggle',
+    category: 'settings',
+    contexts: ['global'],
+    visibility: 'user',
+    editablePolicy: 'allowInEditable',
+    defaultBindings: { windows: ['Ctrl+Alt+Shift+U'], mac: ['Meta+Alt+Shift+U'] },
+    run: () => {
+      const settingsStore = useSettingsStore.getState();
+      if (settingsStore.isOpen) {
+        settingsStore.closeSettings();
+      } else {
+        settingsStore.openSettings();
+      }
+    },
+  },
+  {
+    id: 'panel.brushSettings.toggle',
+    titleKey: 'toolbar.menu.panels.brushSettings',
+    category: 'panel',
+    contexts: ['global'],
+    visibility: 'user',
+    editablePolicy: 'allowInEditable',
+    defaultBindings: { windows: ['F5'], mac: ['F5'] },
+    run: () => {
+      usePanelStore.getState().togglePanel('brush-panel');
+    },
+  },
+  {
+    id: 'panel.patternLibrary.toggle',
+    titleKey: 'toolbar.menu.panels.patternLibrary',
+    category: 'panel',
+    contexts: ['global'],
+    visibility: 'user',
+    editablePolicy: 'allowInEditable',
+    defaultBindings: { windows: ['F6'], mac: ['F6'] },
+    run: () => {
+      const win = getCommandWindow();
+      if (win.__togglePatternLibrary) {
+        win.__togglePatternLibrary();
+        return;
+      }
+      win.__openPatternLibrary?.();
+    },
+  },
+  {
+    id: 'panel.brushLibrary.toggle',
+    titleKey: 'toolbar.menu.panels.brushLibrary',
+    category: 'panel',
+    contexts: ['global'],
+    visibility: 'user',
+    editablePolicy: 'allowInEditable',
+    defaultBindings: { windows: ['Ctrl+F5'], mac: ['Meta+F5'] },
+    run: () => {
+      const win = getCommandWindow();
+      if (win.__toggleBrushLibrary) {
+        win.__toggleBrushLibrary();
+        return;
+      }
+      win.__openBrushLibrary?.();
+    },
+  },
+  {
+    id: 'panel.history.toggle',
+    titleKey: 'toolbar.menu.panels.history',
+    category: 'panel',
+    contexts: ['global', 'tool'],
+    visibility: 'user',
+    defaultBindings: { windows: ['Ctrl+H'], mac: ['Meta+H'] },
+    run: () => {
+      usePanelStore.getState().togglePanel('history-panel');
+    },
+  },
+  {
+    id: 'panel.curves.open',
+    titleKey: 'layerPanel.contextMenu.curvesAdjustment',
+    category: 'panel',
+    contexts: ['global', 'tool'],
+    visibility: 'user',
+    defaultBindings: { windows: ['Ctrl+M'], mac: ['Meta+M'] },
+    run: () => {
+      usePanelStore.getState().openPanel('curves-panel');
+    },
+  },
+  {
+    id: 'palette.open',
+    titleKey: 'commands.palette.open',
+    category: 'view',
+    contexts: ['global'],
+    visibility: 'user',
+    defaultBindings: { windows: ['F3'], mac: ['F3', 'Meta+Shift+P'] },
+    run: ({ setPaletteOpen }) => {
+      setPaletteOpen(true);
+    },
+  },
+  {
+    id: 'debug.toggle',
+    titleKey: 'commands.debug.toggle',
+    category: 'debug',
+    contexts: ['global'],
+    visibility: 'dev',
+    editablePolicy: 'allowInEditable',
+    defaultBindings: { windows: ['Ctrl+Shift+D'], mac: ['Meta+Shift+D'] },
+    run: () => {
+      getCommandWindow().__toggleDebugPanel?.();
+    },
+  },
+  {
+    id: 'edit.undo',
+    titleKey: 'toolbar.undo',
+    category: 'edit',
+    contexts: ['global', 'tool', 'panel'],
+    visibility: 'user',
+    when: () => !isCurvesShortcutSessionActive(),
+    defaultBindings: { windows: ['Ctrl+Z'], mac: ['Meta+Z'] },
+    run: () => {
+      getCommandWindow().__canvasUndo?.();
+    },
+  },
+  {
+    id: 'edit.redo',
+    titleKey: 'toolbar.redo',
+    category: 'edit',
+    contexts: ['global', 'tool', 'panel'],
+    visibility: 'user',
+    when: () => !isCurvesShortcutSessionActive(),
+    defaultBindings: {
+      windows: ['Ctrl+Y', 'Ctrl+Shift+Z'],
+      mac: ['Meta+Shift+Z', 'Meta+Y'],
+    },
+    run: () => {
+      getCommandWindow().__canvasRedo?.();
+    },
+  },
+  {
+    id: 'edit.copyLayerImage',
+    titleKey: 'commands.edit.copyLayerImage',
+    category: 'edit',
+    contexts: ['tool'],
+    visibility: 'user',
+    defaultBindings: { windows: ['Ctrl+C'], mac: ['Meta+C'] },
+    run: () => {
+      void getCommandWindow().__canvasCopyImage?.();
+    },
+  },
+  {
+    id: 'selection.selectAll',
+    titleKey: 'commands.selection.selectAll',
+    category: 'edit',
+    contexts: ['tool'],
+    visibility: 'user',
+    defaultBindings: { windows: ['Ctrl+A'], mac: ['Meta+A'] },
+    run: () => {
+      const { width, height } = useDocumentStore.getState();
+      runSelectionMutation(() => {
+        useSelectionStore.getState().selectAll(width, height);
+      });
+    },
+  },
+  {
+    id: 'selection.deselectAll',
+    titleKey: 'commands.selection.deselectAll',
+    category: 'edit',
+    contexts: ['tool'],
+    visibility: 'user',
+    defaultBindings: { windows: ['Ctrl+D'], mac: ['Meta+D'] },
+    run: () => {
+      runSelectionMutation(() => {
+        useSelectionStore.getState().deselectAll();
+      });
+    },
+  },
+  {
+    id: 'selection.cancel',
+    titleKey: 'commands.selection.cancel',
+    category: 'edit',
+    contexts: ['tool'],
+    visibility: 'user',
+    defaultBindings: { windows: ['Escape'], mac: ['Escape'] },
+    run: () => {
+      notifyBeforeSelectionMutation();
+      const selectionStore = useSelectionStore.getState();
+      if (selectionStore.isMoving) {
+        selectionStore.cancelMove();
+      } else {
+        selectionStore.cancelSelection();
+      }
+    },
+  },
+  {
+    id: 'layer.create',
+    titleKey: 'layerPanel.contextMenu.newLayer',
+    category: 'layer',
+    contexts: ['tool', 'panel'],
+    visibility: 'user',
+    defaultBindings: { windows: ['N'], mac: ['N'] },
+    run: () => {
+      const documentStore = useDocumentStore.getState();
+      documentStore.addLayer({
+        name: getNextAutoLayerName(documentStore.layers, t('layerPanel.defaultLayerName')),
+        type: 'raster',
+      });
+    },
+  },
+  {
+    id: 'layer.rename',
+    titleKey: 'layerPanel.contextMenu.rename',
+    category: 'layer',
+    contexts: ['panel', 'tool'],
+    visibility: 'user',
+    defaultBindings: { windows: ['F2'], mac: ['F2'] },
+    run: () => {
+      getCommandWindow().__layerPanelStartRename?.();
+    },
+  },
+  {
+    id: 'layer.duplicate',
+    titleKey: 'layerPanel.contextMenu.duplicateLayer',
+    category: 'layer',
+    contexts: ['tool', 'panel'],
+    visibility: 'user',
+    defaultBindings: { windows: ['Ctrl+J'], mac: ['Meta+J'] },
+    run: () => {
+      const win = getCommandWindow();
+      const { activeLayerId, duplicateLayer } = useDocumentStore.getState();
+      if (!activeLayerId) return;
+      const newLayerId = duplicateLayer(activeLayerId);
+      if (!newLayerId) return;
+      win.__canvasDuplicateLayer?.(activeLayerId, newLayerId);
+    },
+  },
+  {
+    id: 'layer.mergeSelected',
+    titleKey: 'layerPanel.contextMenu.mergeSelectedLayers',
+    category: 'layer',
+    contexts: ['tool', 'panel'],
+    visibility: 'user',
+    defaultBindings: { windows: ['Ctrl+E'], mac: ['Meta+E'] },
+    run: () => {
+      const selectedIds = useDocumentStore.getState().selectedLayerIds;
+      getCommandWindow().__canvasMergeSelectedLayers?.(selectedIds);
+    },
+  },
+  {
+    id: 'layer.mergeAll',
+    titleKey: 'layerPanel.contextMenu.mergeAllLayers',
+    category: 'layer',
+    contexts: ['tool', 'panel'],
+    visibility: 'user',
+    defaultBindings: { windows: ['Ctrl+Alt+E'], mac: ['Meta+Alt+E'] },
+    run: () => {
+      getCommandWindow().__canvasMergeAllLayers?.();
+    },
+  },
+  {
+    id: 'layer.deleteOrClearSelection',
+    titleKey: 'commands.layer.deleteOrClearSelection',
+    category: 'layer',
+    contexts: ['tool', 'panel'],
+    visibility: 'user',
+    defaultBindings: { windows: ['Delete'], mac: ['Delete'] },
+    run: () => {
+      removeActiveLayerOrClearSelection();
+    },
+  },
+  {
+    id: 'layer.fillForeground',
+    titleKey: 'commands.layer.fillForeground',
+    category: 'layer',
+    contexts: ['tool'],
+    visibility: 'user',
+    defaultBindings: { windows: ['Alt+Backspace'], mac: ['Alt+Backspace'] },
+    run: () => {
+      const brushColor = useToolStore.getState().brushColor;
+      getCommandWindow().__canvasFillLayer?.(brushColor);
+    },
+  },
+  {
+    id: 'transform.free',
+    titleKey: 'layerPanel.contextMenu.freeTransform',
+    category: 'tool',
+    contexts: ['tool', 'panel'],
+    visibility: 'user',
+    defaultBindings: { windows: ['Ctrl+T'], mac: ['Meta+T'] },
+    run: () => {
+      getCommandWindow().__canvasOpenFreeTransform?.();
+    },
+  },
+  {
+    id: 'color.reset',
+    titleKey: 'colorPanel.resetColors',
+    category: 'tool',
+    contexts: ['tool'],
+    visibility: 'user',
+    defaultBindings: { windows: ['D'], mac: ['D'] },
+    run: () => {
+      useToolStore.getState().resetColors();
+    },
+  },
+  {
+    id: 'color.swap',
+    titleKey: 'colorPanel.swapColors',
+    category: 'tool',
+    contexts: ['tool'],
+    visibility: 'user',
+    defaultBindings: { windows: ['X'], mac: ['X'] },
+    run: () => {
+      useToolStore.getState().swapColors();
+    },
+  },
+  {
+    id: 'tool.brush',
+    titleKey: 'leftToolbar.tool.brush',
+    category: 'tool',
+    contexts: ['tool'],
+    visibility: 'user',
+    defaultBindings: { windows: ['B'], mac: ['B'] },
+    run: () => {
+      setCurrentTool('brush');
+    },
+  },
+  {
+    id: 'tool.eraser',
+    titleKey: 'leftToolbar.tool.eraser',
+    category: 'tool',
+    contexts: ['tool'],
+    visibility: 'user',
+    defaultBindings: { windows: ['E'], mac: ['E'] },
+    run: () => {
+      setCurrentTool('eraser');
+    },
+  },
+  {
+    id: 'tool.eyedropper',
+    titleKey: 'leftToolbar.tool.eyedropper',
+    category: 'tool',
+    contexts: ['tool'],
+    visibility: 'user',
+    defaultBindings: { windows: ['I'], mac: ['I'] },
+    run: () => {
+      setCurrentTool('eyedropper');
+    },
+  },
+  {
+    id: 'tool.gradient',
+    titleKey: 'leftToolbar.tool.gradient',
+    category: 'tool',
+    contexts: ['tool'],
+    visibility: 'user',
+    defaultBindings: { windows: ['G'], mac: ['G'] },
+    run: () => {
+      setCurrentTool('gradient');
+    },
+  },
+  {
+    id: 'tool.select',
+    titleKey: 'leftToolbar.tool.select',
+    category: 'tool',
+    contexts: ['tool'],
+    visibility: 'user',
+    defaultBindings: { windows: ['M', 'Shift+M'], mac: ['M', 'Shift+M'] },
+    run: ({ event }) => {
+      if (event?.shiftKey) {
+        const selectionStore = useSelectionStore.getState();
+        if (selectionStore.selectionShape === 'rect') {
+          selectionStore.setSelectionShape('circle');
+        } else {
+          selectionStore.setSelectionShape('rect');
+        }
+      }
+      setCurrentTool('select');
+    },
+  },
+  {
+    id: 'tool.lasso',
+    titleKey: 'leftToolbar.tool.lasso',
+    category: 'tool',
+    contexts: ['tool'],
+    visibility: 'user',
+    defaultBindings: { windows: ['S'], mac: ['S'] },
+    run: () => {
+      setCurrentTool('lasso');
+    },
+  },
+  {
+    id: 'tool.move',
+    titleKey: 'leftToolbar.tool.move',
+    category: 'tool',
+    contexts: ['tool'],
+    visibility: 'user',
+    defaultBindings: { windows: ['V'], mac: ['V'] },
+    run: () => {
+      setCurrentTool('move');
+    },
+  },
+  {
+    id: 'tool.zoom',
+    titleKey: 'leftToolbar.tool.zoom',
+    category: 'tool',
+    contexts: ['tool'],
+    visibility: 'user',
+    defaultBindings: { windows: ['Z'], mac: ['Z'] },
+    run: () => {
+      setCurrentTool('zoom');
+    },
+  },
+  {
+    id: 'brush.size.decrease',
+    titleKey: 'commands.brush.sizeDecrease',
+    category: 'tool',
+    contexts: ['tool'],
+    visibility: 'user',
+    repeatPolicy: 'allow',
+    defaultBindings: { windows: ['['], mac: ['['] },
+    run: () => {
+      const toolStore = useToolStore.getState();
+      toolStore.setCurrentSize(stepBrushSizeBySliderProgress(toolStore.getCurrentSize(), -1));
+    },
+  },
+  {
+    id: 'brush.size.increase',
+    titleKey: 'commands.brush.sizeIncrease',
+    category: 'tool',
+    contexts: ['tool'],
+    visibility: 'user',
+    repeatPolicy: 'allow',
+    defaultBindings: { windows: [']'], mac: [']'] },
+    run: () => {
+      const toolStore = useToolStore.getState();
+      toolStore.setCurrentSize(stepBrushSizeBySliderProgress(toolStore.getCurrentSize(), 1));
+    },
+  },
+];
+
+const commandDefinitionsById = new Map(
+  commandDefinitions.map((definition) => [definition.id, definition])
+);
+
+export function getCommandDefinitions(): CommandDefinition[] {
+  return commandDefinitions;
+}
+
+export function getCommandDefinitionById(commandId: string): CommandDefinition | null {
+  return commandDefinitionsById.get(commandId) ?? null;
+}

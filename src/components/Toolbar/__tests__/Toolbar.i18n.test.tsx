@@ -108,6 +108,7 @@ describe('Toolbar i18n rendering', () => {
     expect(screen.getByText('Open')).toBeInTheDocument();
     expect(screen.getByText('Quick Export')).toBeInTheDocument();
     expect(screen.getByText('Settings')).toBeInTheDocument();
+    expect(screen.getByText('Ctrl+Alt+Shift+U')).toBeInTheDocument();
   });
 
   it('renders transform controls in top toolbar when current tool is transform', () => {

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { X, Palette, Tablet, Brush, Settings2 } from 'lucide-react';
+import { Palette, Tablet, Brush, Settings2, Keyboard } from 'lucide-react';
 import {
   useSettingsStore,
   ACCENT_COLORS,
@@ -16,6 +16,7 @@ import { useI18nStore } from '@/stores/i18n';
 import { useTabletStore, BackendType, InputBackpressureMode, TabletStatus } from '@/stores/tablet';
 import { detectPlatformKind } from '@/utils/platform';
 import { PressureCurveEditor } from './PressureCurveEditor';
+import { ShortcutKeysSettings } from './ShortcutKeysSettings';
 import { getPressureCurvePresetPoints } from '@/utils/pressureCurve';
 import './SettingsPanel.css';
 
@@ -41,6 +42,7 @@ interface ColorSwatchProps {
 const TABS: TabConfig[] = [
   { id: 'appearance', labelKey: 'settings.tab.appearance', icon: <Palette size={16} /> },
   { id: 'general', labelKey: 'settings.tab.general', icon: <Settings2 size={16} /> },
+  { id: 'shortcutKeys', labelKey: 'settings.tab.shortcutKeys', icon: <Keyboard size={16} /> },
   { id: 'brush', labelKey: 'settings.tab.brush', icon: <Brush size={16} /> },
   { id: 'tablet', labelKey: 'settings.tab.tablet', icon: <Tablet size={16} /> },
 ];
@@ -1217,8 +1219,7 @@ function BrushSettings() {
 
 // Main Settings Panel
 export function SettingsPanel() {
-  const { isOpen, activeTab, closeSettings, setActiveTab } = useSettingsStore();
-  const { t } = useI18n();
+  const { activeTab, setActiveTab } = useSettingsStore();
   const scrollDragRef = useRef<SettingsScrollDragState | null>(null);
 
   const clearScrollDragSession = useCallback((pointerId?: number): boolean => {
@@ -1231,11 +1232,6 @@ export function SettingsPanel() {
   }, []);
 
   useEffect(() => {
-    if (!isOpen) {
-      clearScrollDragSession();
-      return;
-    }
-
     const handleWindowPointerMove = (event: PointerEvent): void => {
       const drag = scrollDragRef.current;
       if (!drag || drag.pointerId !== event.pointerId) return;
@@ -1268,6 +1264,7 @@ export function SettingsPanel() {
     window.addEventListener('blur', handleWindowBlur);
 
     return () => {
+      clearScrollDragSession();
       window.removeEventListener('pointermove', handleWindowPointerMove, { capture: true });
       window.removeEventListener('pointerrawupdate', handleWindowPointerRawUpdate, {
         capture: true,
@@ -1276,9 +1273,7 @@ export function SettingsPanel() {
       window.removeEventListener('pointercancel', handleWindowPointerCancel, { capture: true });
       window.removeEventListener('blur', handleWindowBlur);
     };
-  }, [isOpen, clearScrollDragSession]);
-
-  if (!isOpen) return null;
+  }, [clearScrollDragSession]);
 
   const handleSettingsMainPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     const currentDrag = scrollDragRef.current;
@@ -1359,6 +1354,8 @@ export function SettingsPanel() {
         return <AppearanceSettings />;
       case 'general':
         return <GeneralSettings />;
+      case 'shortcutKeys':
+        return <ShortcutKeysSettings />;
       case 'brush':
         return <BrushSettings />;
       case 'tablet':
@@ -1369,29 +1366,18 @@ export function SettingsPanel() {
   };
 
   return (
-    <div className="settings-overlay">
-      <div className="settings-panel mica-panel" onClick={(e) => e.stopPropagation()}>
-        {/* Header */}
-        <div className="settings-header">
-          <h2>{t('settings.title')}</h2>
-          <button className="settings-close-btn" onClick={closeSettings}>
-            <X size={18} />
-          </button>
-        </div>
-
-        {/* Body */}
-        <div className="settings-body">
-          <SettingsSidebar tabs={TABS} activeTabId={activeTab} onTabSelect={setActiveTab} />
-          <div
-            className="settings-main"
-            onPointerDown={handleSettingsMainPointerDown}
-            onPointerMove={handleSettingsMainPointerMove}
-            onPointerUp={finishSettingsMainPointerDrag}
-            onPointerCancel={finishSettingsMainPointerDrag}
-            onLostPointerCapture={handleSettingsMainLostPointerCapture}
-          >
-            {renderContent()}
-          </div>
+    <div className="settings-panel-content">
+      <div className="settings-body">
+        <SettingsSidebar tabs={TABS} activeTabId={activeTab} onTabSelect={setActiveTab} />
+        <div
+          className="settings-main"
+          onPointerDown={handleSettingsMainPointerDown}
+          onPointerMove={handleSettingsMainPointerMove}
+          onPointerUp={finishSettingsMainPointerDrag}
+          onPointerCancel={finishSettingsMainPointerDrag}
+          onLostPointerCapture={handleSettingsMainLostPointerCapture}
+        >
+          {renderContent()}
         </div>
       </div>
     </div>

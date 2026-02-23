@@ -831,3 +831,33 @@ pnpm -s playwright test e2e/move-tool.spec.ts
 - ✅ 单元测试：每次提交前运行
 - ✅ E2E 测试：每次 PR 运行
 - ✅ 性能基准：每次合并到 main 运行
+
+---
+
+## 12. 统一快捷键系统专项回归（M6.6）
+
+### 12.1 覆盖目标
+
+| 目标 | 自动化用例 | 关注点 |
+|------|-----------|--------|
+| 命令注册与可编辑配置一致 | `tests/features/m6-6-m6-6-settings-shortcut-keys.feature.ts` | 新命令可被识别、冲突可拦截、导入导出可回放 |
+| 统一键盘运行时稳定 | `src/components/Canvas/__tests__/useKeyboardShortcuts.test.ts` | 统一 runtime 初始化后，旁路监听让位；不重复触发 |
+| 菜单快捷键展示与 i18n 稳定 | `src/components/Toolbar/__tests__/Toolbar.i18n.test.tsx` | 菜单项（含 Settings）显示快捷键提示，不因重构丢失 |
+| 旧配置兼容收敛到 unified | `src/shortcuts/schema.ts` 对应单测（新增时） | 导入旧 `routingMode` 时自动收敛，不恢复 legacy/hybrid |
+
+### 12.2 推荐回归命令
+
+```bash
+pnpm -s test -- tests/features/m6-6-m6-6-settings-shortcut-keys.feature.ts
+pnpm -s test -- src/components/Toolbar/__tests__/Toolbar.i18n.test.tsx
+pnpm -s test -- src/components/Canvas/__tests__/useKeyboardShortcuts.test.ts
+pnpm -s typecheck
+```
+
+### 12.3 手动验证步骤（发布前）
+
+1. 打开 `Settings > Shortcut Keys`，搜索 `settings.toggle` 并改成一个新组合键。
+2. 打开顶栏菜单，确认 `Settings` 菜单右侧快捷键提示同步更新为新值。
+3. 直接按新组合键，确认 Settings 面板可以开/关，且不会触发两次。
+4. 退出并重启应用，确认绑定持久化生效。
+5. 导入包含历史 `routingMode` 字段的旧 shortcuts 文件，确认系统仍按 unified 行为执行。

@@ -59,6 +59,7 @@ interface UseGlobalExportsParams {
   jumpToHistoryIndex?: (targetIndex: number) => Promise<boolean>;
   handleClearLayer: () => void;
   handleDuplicateLayer: (from: string, to: string) => void;
+  handleCopyImage?: () => void | Promise<void>;
   handlePreviewLayerBlendMode?: (ids: string[], blendMode: BlendMode) => number;
   handleClearLayerBlendModePreview?: () => number;
   handleSetLayerOpacity?: (ids: string[], opacity: number) => number;
@@ -219,6 +220,7 @@ export function useGlobalExports({
   jumpToHistoryIndex,
   handleClearLayer,
   handleDuplicateLayer,
+  handleCopyImage,
   handlePreviewLayerBlendMode,
   handleClearLayerBlendModePreview,
   handleSetLayerOpacity,
@@ -268,6 +270,7 @@ export function useGlobalExports({
       __canvasHistoryJumpTo?: (targetIndex: number) => Promise<boolean>;
       __canvasClearLayer?: () => void;
       __canvasDuplicateLayer?: (from: string, to: string) => void;
+      __canvasCopyImage?: () => void | Promise<void>;
       __canvasPreviewLayerBlendMode?: (ids: string[], blendMode: BlendMode) => number;
       __canvasClearLayerBlendModePreview?: () => number;
       __canvasSetLayerOpacity?: (ids: string[], opacity: number) => number;
@@ -349,6 +352,9 @@ export function useGlobalExports({
     };
     win.__canvasClearLayer = handleClearLayer;
     win.__canvasDuplicateLayer = handleDuplicateLayer;
+    if (handleCopyImage) {
+      win.__canvasCopyImage = handleCopyImage;
+    }
     if (handlePreviewLayerBlendMode) {
       win.__canvasPreviewLayerBlendMode = handlePreviewLayerBlendMode;
     }
@@ -1246,6 +1252,7 @@ export function useGlobalExports({
       delete win.__canvasHistoryJumpTo;
       delete win.__canvasClearLayer;
       delete win.__canvasDuplicateLayer;
+      delete win.__canvasCopyImage;
       delete win.__canvasPreviewLayerBlendMode;
       delete win.__canvasClearLayerBlendModePreview;
       delete win.__canvasSetLayerOpacity;
@@ -1291,6 +1298,7 @@ export function useGlobalExports({
     jumpToHistoryIndex,
     handleClearLayer,
     handleDuplicateLayer,
+    handleCopyImage,
     handlePreviewLayerBlendMode,
     handleClearLayerBlendModePreview,
     handleSetLayerOpacity,

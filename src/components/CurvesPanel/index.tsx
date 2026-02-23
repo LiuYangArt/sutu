@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Redo2, Undo2 } from 'lucide-react';
 import { usePanelStore } from '@/stores/panel';
+import { useShortcutLabel } from '@/shortcuts/store';
 import type {
   CurvePoint,
   CurvesCommitRequest,
@@ -33,6 +34,7 @@ const CURVE_RENDER_SAMPLES = 2048;
 const DRAG_DELETE_OVERSHOOT_THRESHOLD_PX = 36;
 
 type CurvesBridgeWindow = Window & {
+  __curvesShortcutSessionActive?: boolean;
   __canvasCurvesBeginSession?: () => CurvesSessionInfo | null;
   __canvasCurvesPreview?: (sessionId: string, payload: CurvesPreviewPayload) => CurvesPreviewResult;
   __canvasCurvesCommit?: (
@@ -122,6 +124,8 @@ function resolveHistogramByChannel(
 }
 
 export function CurvesPanel(): JSX.Element {
+  const shortcutUndo = useShortcutLabel('edit.undo', 'Ctrl+Z');
+  const shortcutRedo = useShortcutLabel('edit.redo', 'Ctrl+Y');
   const closePanel = usePanelStore((s) => s.closePanel);
   const pointIdRef = useRef(0);
   const graphRef = useRef<SVGSVGElement | null>(null);
@@ -330,9 +334,11 @@ export function CurvesPanel(): JSX.Element {
 
   useEffect(() => {
     const win = window as CurvesBridgeWindow;
+    win.__curvesShortcutSessionActive = true;
     const info = win.__canvasCurvesBeginSession?.() ?? null;
     if (!info) {
       setErrorText('当前图层不可调整（图层锁定、不可见或选区尚未就绪）。');
+      win.__curvesShortcutSessionActive = false;
       return;
     }
     sessionIdRef.current = info.sessionId;
@@ -341,6 +347,7 @@ export function CurvesPanel(): JSX.Element {
     setAllowForceCpuCommit(false);
     setConfirmForceCpuCommit(false);
     return () => {
+      win.__curvesShortcutSessionActive = false;
       const shouldCancel = !committedRef.current;
       endSession(shouldCancel);
     };
@@ -706,7 +713,7 @@ export function CurvesPanel(): JSX.Element {
           className="curves-panel__icon-btn"
           disabled={!canUndo || isCommitting}
           onClick={handleLocalUndo}
-          title="Undo (Ctrl+Z)"
+          title={`Undo (${shortcutUndo})`}
           aria-label="Undo"
         >
           <Undo2 size={16} strokeWidth={1.5} />
@@ -716,7 +723,7 @@ export function CurvesPanel(): JSX.Element {
           className="curves-panel__icon-btn"
           disabled={!canRedo || isCommitting}
           onClick={handleLocalRedo}
-          title="Redo (Ctrl+Y)"
+          title={`Redo (${shortcutRedo})`}
           aria-label="Redo"
         >
           <Redo2 size={16} strokeWidth={1.5} />

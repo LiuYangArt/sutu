@@ -205,6 +205,8 @@ declare global {
   interface Window {
     __canvasFillLayer?: (color: string) => void;
     __canvasClearSelection?: () => void;
+    __canvasCopyImage?: () => void | Promise<void>;
+    __canvasBeforeSelectionMutation?: () => void;
     __canvasClearLayer?: () => void;
     __getLayerImageData?: (layerId: string) => Promise<string | undefined>;
     __getLayerImageBytes?: (layerId: string) => Promise<number[] | undefined>;
@@ -853,6 +855,13 @@ export function Canvas() {
   const onBeforeSelectionMutation = useCallback(() => {
     finalizeFloatingSessionIfNeeded('selection-mutation');
   }, [finalizeFloatingSessionIfNeeded]);
+
+  useEffect(() => {
+    window.__canvasBeforeSelectionMutation = onBeforeSelectionMutation;
+    return () => {
+      delete window.__canvasBeforeSelectionMutation;
+    };
+  }, [onBeforeSelectionMutation]);
 
   const clearPendingSelectionAutoFillPreview = useCallback(() => {
     setPendingSelectionAutoFillPreview(null);
@@ -2675,6 +2684,7 @@ export function Canvas() {
     jumpToHistoryIndex,
     handleClearLayer,
     handleDuplicateLayer,
+    handleCopyImage: handleCopyActiveLayerImage,
     handlePreviewLayerBlendMode,
     handleClearLayerBlendModePreview,
     handleSetLayerOpacity,

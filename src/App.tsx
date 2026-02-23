@@ -2,7 +2,6 @@ import { useEffect, useState, useRef, useCallback, lazy, Suspense } from 'react'
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { Canvas } from './components/Canvas';
 import { Toolbar } from './components/Toolbar';
-import { SettingsPanel } from './components/SettingsPanel';
 import { PatternLibraryPanel } from './components/PatternLibrary';
 import { BrushLibraryPanel } from './components/BrushLibrary';
 import { CanvasSizePanel } from './components/CanvasSizePanel';
@@ -10,6 +9,7 @@ import { QuickExportPanel } from './components/QuickExportPanel';
 import { NewFilePanel, type BackgroundPreset } from './components/NewFilePanel';
 import { ConfirmUnsavedChangesDialog } from './components/ConfirmUnsavedChangesDialog';
 import { GradientEditorModal } from './components/GradientEditor/GradientEditorModal';
+import { CommandPalette } from './components/CommandPalette';
 import { useDocumentStore, type ResizeCanvasOptions } from './stores/document';
 import { useSelectionStore } from './stores/selection';
 import { useTabletStore } from './stores/tablet';
@@ -17,6 +17,7 @@ import { useToolStore } from './stores/tool';
 import { useSettingsStore, initializeSettings } from './stores/settings';
 import { initializeI18n } from './stores/i18n';
 import { useFileStore } from './stores/file';
+import { attachShortcutRuntime, isShortcutEventConsumed } from './commands/runtime';
 import { restoreStartupBrushPresetSelection } from './stores/startupBrushPreset';
 import { LeftToolbar, RightPanel } from './components/SidePanel';
 import { PanelLayer } from './components/UI/PanelLayer';
@@ -25,6 +26,7 @@ import { usePanelStore } from './stores/panel';
 import { useHistoryStore } from './stores/history';
 import { useViewportStore } from './stores/viewport';
 import { initializeGradientStore } from './stores/gradient';
+import { initializeShortcuts, useShortcutStore } from './shortcuts/store';
 import { APP_DISPLAY_NAME } from './constants/appMeta';
 import { useI18n } from './i18n';
 
@@ -35,7 +37,10 @@ const DebugPanel = lazy(() => import('./components/DebugPanel'));
 declare global {
   interface Window {
     __openPatternLibrary?: () => void;
+    __togglePatternLibrary?: () => void;
     __openBrushLibrary?: () => void;
+    __toggleBrushLibrary?: () => void;
+    __toggleDebugPanel?: () => void;
     __openCanvasSizePanel?: () => void;
     __openQuickExportPanel?: () => void;
     __requestNewFile?: () => void;
@@ -115,6 +120,9 @@ function App() {
 
   // Toggle debug panel with Shift+Ctrl+D
   const handleDebugShortcut = useCallback((e: KeyboardEvent) => {
+    if (isShortcutEventConsumed(e)) return;
+    const shortcutState = useShortcutStore.getState();
+    if (shortcutState.initialized) return;
     if (e.shiftKey && e.ctrlKey && e.key.toLowerCase() === 'd') {
       e.preventDefault();
       setShowDebugPanel((prev) => !prev);
@@ -124,7 +132,9 @@ function App() {
   // Drawing shortcuts: D (reset colors), X (swap colors), I (eyedropper), Alt+Backspace (fill), F5 (brush panel), Ctrl+F5 (brush library), Ctrl+Alt+Shift+U (settings)
   // File shortcuts: Ctrl+S (save), Ctrl+Shift+S (save as), Ctrl+O (open), Ctrl+Shift+E (quick export)
   const togglePanel = usePanelStore((s) => s.togglePanel);
+  const settingsPanelOpen = usePanelStore((s) => s.panels['settings-panel']?.isOpen ?? false);
   const isSettingsOpen = useSettingsStore((s) => s.isOpen);
+  const syncSettingsPanelOpen = useSettingsStore((s) => s.syncSettingsPanelOpen);
   const openSettings = useSettingsStore((s) => s.openSettings);
   const closeSettings = useSettingsStore((s) => s.closeSettings);
   const fileSave = useFileStore((s) => s.save);
@@ -133,6 +143,9 @@ function App() {
   const restoreOnStartup = useFileStore((s) => s.restoreOnStartup);
   const handleDrawingShortcuts = useCallback(
     (e: KeyboardEvent) => {
+      if (isShortcutEventConsumed(e)) return;
+      const shortcutState = useShortcutStore.getState();
+      if (shortcutState.initialized) return;
       // Ctrl+N: New
       if (e.ctrlKey && e.key.toLowerCase() === 'n') {
         e.preventDefault();
@@ -263,20 +276,35 @@ function App() {
     ]
   );
 
+  useEffect(() => {
+    return attachShortcutRuntime();
+  }, []);
+
   // Expose global function to open Pattern Library
   useEffect(() => {
     window.__openPatternLibrary = () => setShowPatternLibrary(true);
+    window.__togglePatternLibrary = () => setShowPatternLibrary((prev) => !prev);
     return () => {
       delete window.__openPatternLibrary;
+      delete window.__togglePatternLibrary;
     };
   }, [setShowPatternLibrary]);
 
   useEffect(() => {
     window.__openBrushLibrary = () => setShowBrushLibrary(true);
+    window.__toggleBrushLibrary = () => setShowBrushLibrary((prev) => !prev);
     return () => {
       delete window.__openBrushLibrary;
+      delete window.__toggleBrushLibrary;
     };
   }, [setShowBrushLibrary]);
+
+  useEffect(() => {
+    window.__toggleDebugPanel = () => setShowDebugPanel((prev) => !prev);
+    return () => {
+      delete window.__toggleDebugPanel;
+    };
+  }, []);
 
   useEffect(() => {
     window.__openCanvasSizePanel = () => setShowCanvasSizePanel(true);
@@ -318,6 +346,10 @@ function App() {
   }, [handleDebugShortcut, handleDrawingShortcuts]);
 
   useEffect(() => {
+    syncSettingsPanelOpen(settingsPanelOpen);
+  }, [settingsPanelOpen, syncSettingsPanelOpen]);
+
+  useEffect(() => {
     const handleContextMenu = (event: MouseEvent) => {
       event.preventDefault();
     };
@@ -338,6 +370,7 @@ function App() {
     const initialize = async () => {
       // Initialize settings first (load from file, apply CSS variables)
       await initializeSettings();
+      await initializeShortcuts();
       const preferredLocale = useSettingsStore.getState().general.language;
       const resolvedLocale = await initializeI18n(preferredLocale);
       if (resolvedLocale !== preferredLocale) {
@@ -522,6 +555,7 @@ function App() {
 
   // Register floating panels.
   const registerPanel = usePanelStore((s) => s.registerPanel);
+  const openPanel = usePanelStore((s) => s.openPanel);
   const closePanel = usePanelStore((s) => s.closePanel);
 
   useEffect(() => {
@@ -559,13 +593,30 @@ function App() {
       minWidth: 240,
       minHeight: 280,
     });
+    registerPanel({
+      id: 'settings-panel',
+      title: t('settings.title'),
+      defaultGeometry: {
+        x: Math.max(40, Math.round(window.innerWidth / 2 - 500)),
+        y: Math.max(40, Math.round(window.innerHeight / 2 - 330)),
+        width: 1000,
+        height: 660,
+      },
+      minWidth: 720,
+      minHeight: 460,
+    });
 
     // Ensure panels are closed by default
     closePanel('brush-panel');
     closePanel('gradient-panel');
     closePanel('curves-panel');
     closePanel('history-panel');
-  }, [registerPanel, closePanel, currentLocale, t]);
+    if (useSettingsStore.getState().isOpen) {
+      openPanel('settings-panel');
+    } else {
+      closePanel('settings-panel');
+    }
+  }, [registerPanel, openPanel, closePanel, currentLocale, t]);
 
   if (!isReady) {
     return (
@@ -620,10 +671,9 @@ function App() {
       {/* Floating panels */}
       <PanelLayer />
       <GradientEditorModal />
+      <CommandPalette />
       {/* Toast notifications */}
       <ToastLayer />
-      {/* Settings Panel */}
-      <SettingsPanel />
       {/* Pattern Library Panel */}
       <PatternLibraryPanel
         isOpen={showPatternLibrary}

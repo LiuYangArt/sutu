@@ -1,6 +1,8 @@
 import { useEffect, useState, useCallback, type MutableRefObject } from 'react';
+import { isShortcutEventConsumed } from '@/commands/runtime';
 import { useSelectionStore, didSelectionChange } from '@/stores/selection';
 import { useHistoryStore } from '@/stores/history';
+import { useShortcutStore } from '@/shortcuts/store';
 import { ToolType } from '@/stores/tool';
 import { stepBrushSizeBySliderProgress } from '@/utils/sliderScales';
 
@@ -114,8 +116,17 @@ export function useKeyboardShortcuts({
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (isShortcutEventConsumed(e)) return;
+      const shortcutState = useShortcutStore.getState();
+      const isUnifiedMode = shortcutState.initialized;
       if (e.code === 'Space' && !e.repeat) {
         setSpacePressed(true);
+      }
+      if (isUnifiedMode) {
+        if (e.code === 'Space') {
+          e.preventDefault();
+        }
+        return;
       }
 
       // 优先处理修饰键组合 (Undo/Redo/Selection)
