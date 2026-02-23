@@ -312,6 +312,22 @@ function setupToolHarness(args: {
   };
 }
 
+function getTransformSessionOrThrow(result: ReturnType<typeof setupToolHarness>['result']) {
+  const session = result.current.session;
+  expect(session).toBeTruthy();
+  if (!session) {
+    throw new Error('Transform session should be active');
+  }
+  return session;
+}
+
+function openTransformSessionOrThrow(result: ReturnType<typeof setupToolHarness>['result']) {
+  act(() => {
+    expect(result.current.openSession()).toBe(true);
+  });
+  return getTransformSessionOrThrow(result);
+}
+
 function mockCanvasGetContext(
   this: HTMLCanvasElement,
   contextId: '2d',
@@ -405,6 +421,60 @@ describe('useFreeTransformTool', () => {
     expect(committed).toBe(true);
     expect(useHistoryStore.getState().undoStack).toHaveLength(1);
     expect(useHistoryStore.getState().undoStack[0]?.type).toBe('transform');
+  });
+
+  it('applies rotate 180 command around current pivot', () => {
+    const image = createPatternImage(16, 16);
+    const { result } = setupToolHarness({ image, width: 16, height: 16 });
+    const start = openTransformSessionOrThrow(result);
+
+    act(() => {
+      result.current.rotateByDegrees(180);
+    });
+
+    const next = getTransformSessionOrThrow(result);
+
+    start.quad.forEach((point, index) => {
+      const rotated = next.quad[index];
+      expect(rotated?.x).toBeCloseTo(start.pivot.x * 2 - point.x, 5);
+      expect(rotated?.y).toBeCloseTo(start.pivot.y * 2 - point.y, 5);
+    });
+  });
+
+  it('applies flip horizontal command around current pivot', () => {
+    const image = createPatternImage(16, 16);
+    const { result } = setupToolHarness({ image, width: 16, height: 16 });
+    const start = openTransformSessionOrThrow(result);
+
+    act(() => {
+      result.current.flipHorizontal();
+    });
+
+    const next = getTransformSessionOrThrow(result);
+
+    start.quad.forEach((point, index) => {
+      const flipped = next.quad[index];
+      expect(flipped?.x).toBeCloseTo(start.pivot.x * 2 - point.x, 5);
+      expect(flipped?.y).toBeCloseTo(point.y, 5);
+    });
+  });
+
+  it('applies flip vertical command around current pivot', () => {
+    const image = createPatternImage(16, 16);
+    const { result } = setupToolHarness({ image, width: 16, height: 16 });
+    const start = openTransformSessionOrThrow(result);
+
+    act(() => {
+      result.current.flipVertical();
+    });
+
+    const next = getTransformSessionOrThrow(result);
+
+    start.quad.forEach((point, index) => {
+      const flipped = next.quad[index];
+      expect(flipped?.x).toBeCloseTo(point.x, 5);
+      expect(flipped?.y).toBeCloseTo(start.pivot.y * 2 - point.y, 5);
+    });
   });
 
   it('uses GPU projective preview path when pipeline is enabled', () => {

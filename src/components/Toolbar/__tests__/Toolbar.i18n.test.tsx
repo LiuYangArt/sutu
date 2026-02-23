@@ -128,6 +128,11 @@ describe('Toolbar i18n rendering', () => {
     render(<Toolbar />);
 
     expect(screen.getByTestId('transform-toolbar')).toBeInTheDocument();
+    const modeSelect = screen.getByRole('combobox');
+    const options = Array.from(modeSelect.querySelectorAll('option')).map((option) =>
+      option.textContent?.trim()
+    );
+    expect(options).toEqual(['Auto', 'Warp']);
     expect(screen.getByRole('button', { name: 'Commit' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
   });

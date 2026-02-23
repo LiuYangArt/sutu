@@ -115,18 +115,24 @@ import './Canvas.css';
 import './TransformOverlay.css';
 
 const MIN_GRADIENT_GUIDE_SCALE = 0.0001;
-const TRANSFORM_CONTEXT_MENU_MODES: TransformMode[] = [
-  'auto',
-  'scale',
-  'rotate',
-  'skew',
-  'distort',
-  'perspective',
-  'warp',
-];
+const TRANSFORM_CONTEXT_MENU_MODES: TransformMode[] = ['auto', 'warp'];
+const TRANSFORM_CONTEXT_MENU_ACTIONS = [
+  { id: 'rotate180', labelKey: 'transform.context.rotate180' },
+  { id: 'rotate90Clockwise', labelKey: 'transform.context.rotate90Clockwise' },
+  { id: 'rotateNegative90Clockwise', labelKey: 'transform.context.rotateNegative90Clockwise' },
+  { id: 'flipHorizontal', labelKey: 'transform.context.flipHorizontal' },
+  { id: 'flipVertical', labelKey: 'transform.context.flipVertical' },
+] as const;
+type TransformContextMenuActionId = (typeof TRANSFORM_CONTEXT_MENU_ACTIONS)[number]['id'];
 const TRANSFORM_CONTEXT_MENU_PADDING = 8;
-const TRANSFORM_CONTEXT_MENU_WIDTH = 164;
+const TRANSFORM_CONTEXT_MENU_WIDTH = 236;
 const TRANSFORM_CONTEXT_MENU_ITEM_HEIGHT = 30;
+const TRANSFORM_CONTEXT_MENU_DIVIDER_HEIGHT = 9;
+const TRANSFORM_CONTEXT_MENU_TOTAL_HEIGHT =
+  (TRANSFORM_CONTEXT_MENU_MODES.length + TRANSFORM_CONTEXT_MENU_ACTIONS.length) *
+    TRANSFORM_CONTEXT_MENU_ITEM_HEIGHT +
+  TRANSFORM_CONTEXT_MENU_PADDING * 2 +
+  TRANSFORM_CONTEXT_MENU_DIVIDER_HEIGHT;
 
 function strokeGradientGuideLine(
   ctx: CanvasRenderingContext2D,
@@ -3949,17 +3955,38 @@ export function Canvas() {
     setTransformContextMenu((prev) => (prev.open ? { ...prev, open: false } : prev));
   }, []);
 
+  const runTransformContextAction = useCallback(
+    (actionId: TransformContextMenuActionId) => {
+      switch (actionId) {
+        case 'rotate180':
+          freeTransform.rotateByDegrees(180);
+          break;
+        case 'rotate90Clockwise':
+          freeTransform.rotateByDegrees(90);
+          break;
+        case 'rotateNegative90Clockwise':
+          freeTransform.rotateByDegrees(-90);
+          break;
+        case 'flipHorizontal':
+          freeTransform.flipHorizontal();
+          break;
+        case 'flipVertical':
+          freeTransform.flipVertical();
+          break;
+      }
+      closeTransformContextMenu();
+    },
+    [closeTransformContextMenu, freeTransform]
+  );
+
   const openTransformContextMenu = useCallback((x: number, y: number) => {
-    const menuHeight =
-      TRANSFORM_CONTEXT_MENU_MODES.length * TRANSFORM_CONTEXT_MENU_ITEM_HEIGHT +
-      TRANSFORM_CONTEXT_MENU_PADDING * 2;
     const maxX = Math.max(
       TRANSFORM_CONTEXT_MENU_PADDING,
       window.innerWidth - TRANSFORM_CONTEXT_MENU_WIDTH - TRANSFORM_CONTEXT_MENU_PADDING
     );
     const maxY = Math.max(
       TRANSFORM_CONTEXT_MENU_PADDING,
-      window.innerHeight - menuHeight - TRANSFORM_CONTEXT_MENU_PADDING
+      window.innerHeight - TRANSFORM_CONTEXT_MENU_TOTAL_HEIGHT - TRANSFORM_CONTEXT_MENU_PADDING
     );
     setTransformContextMenu({
       open: true,
@@ -4278,6 +4305,22 @@ export function Canvas() {
               </button>
             );
           })}
+          <div
+            aria-hidden="true"
+            style={{ height: 1, margin: '4px 8px', background: 'rgba(255, 255, 255, 0.18)' }}
+          />
+          {TRANSFORM_CONTEXT_MENU_ACTIONS.map((action) => (
+            <button
+              key={action.id}
+              type="button"
+              className="context-menu-item"
+              onClick={() => {
+                runTransformContextAction(action.id);
+              }}
+            >
+              {t(action.labelKey)}
+            </button>
+          ))}
         </div>
       )}
       <BrushQuickPanel

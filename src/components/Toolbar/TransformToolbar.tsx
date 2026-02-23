@@ -3,15 +3,7 @@ import { useI18n } from '@/i18n';
 import type { TransformMode } from '@/types/transform';
 import { useTransformToolbarStore } from '@/stores/transformToolbar';
 
-const MODE_ORDER: TransformMode[] = [
-  'auto',
-  'scale',
-  'rotate',
-  'skew',
-  'distort',
-  'perspective',
-  'warp',
-];
+const MODE_ORDER: TransformMode[] = ['auto', 'warp'];
 
 type TransformPropertyKey = 'x' | 'y' | 'width' | 'height' | 'angleDeg';
 

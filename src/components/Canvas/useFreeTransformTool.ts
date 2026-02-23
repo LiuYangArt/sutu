@@ -2223,6 +2223,40 @@ export function useFreeTransformTool({
     [applySnapshot]
   );
 
+  const rotateByDegrees = useCallback(
+    (deltaDeg: number) => {
+      if (!Number.isFinite(deltaDeg)) return;
+      const current = sessionRef.current;
+      if (!current) return;
+      const delta = (deltaDeg * Math.PI) / 180;
+      const nextQuad = rotatePointsAroundPivot(current.quad, current.pivot, delta);
+      applySnapshot(nextQuad, current.pivot, true);
+    },
+    [applySnapshot]
+  );
+
+  const flipHorizontal = useCallback(() => {
+    const current = sessionRef.current;
+    if (!current) return;
+    const pivotX = current.pivot.x;
+    const nextQuad = current.quad.map((point) => ({
+      x: pivotX * 2 - point.x,
+      y: point.y,
+    }));
+    applySnapshot(nextQuad, current.pivot, true);
+  }, [applySnapshot]);
+
+  const flipVertical = useCallback(() => {
+    const current = sessionRef.current;
+    if (!current) return;
+    const pivotY = current.pivot.y;
+    const nextQuad = current.quad.map((point) => ({
+      x: point.x,
+      y: pivotY * 2 - point.y,
+    }));
+    applySnapshot(nextQuad, current.pivot, true);
+  }, [applySnapshot]);
+
   const handlePointerDown = useCallback(
     (
       point: TransformPoint,
@@ -2835,6 +2869,9 @@ export function useFreeTransformTool({
     setModeLock,
     setLinkEnabled,
     updateProperties,
+    rotateByDegrees,
+    flipHorizontal,
+    flipVertical,
     handleLocalUndo,
     handleLocalRedo,
     handlePointerDown,
