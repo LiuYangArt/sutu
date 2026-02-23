@@ -126,7 +126,7 @@
     "layerPanel.contextMenu.newLayer": "New Layer",
     "layerPanel.contextMenu.rename": "Rename",
     "layerPanel.defaultGroupName": "Default Group Name",
-    "layerPanel.defaultLayerName": "Default Layer Name",
+    "layerPanel.defaultLayerName": "Layer",
     "layerPanel.empty": "Empty",
     "layerPanel.layerItem.hideLayer": "Hide Layer",
     "layerPanel.layerItem.showLayer": "Show Layer",

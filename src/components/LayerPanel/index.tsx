@@ -21,6 +21,7 @@ import { useDocumentStore, type BlendMode } from '@/stores/document';
 import { useToastStore } from '@/stores/toast';
 import { useI18n } from '@/i18n';
 import { BLEND_MODE_MENU_ITEMS, getBlendModeLabelKey } from '@/utils/blendModeMenu';
+import { getNextAutoLayerName } from '@/utils/layerName';
 import {
   dispatchGlobalContextMenuOpened,
   subscribeGlobalContextMenuOpened,
@@ -42,10 +43,6 @@ interface RenameDialogState {
   mode: 'single' | 'batch';
   targetIds: string[];
   value: string;
-}
-
-function getNextLayerName(prefix: string, layerCount: number): string {
-  return `${prefix} ${layerCount + 1}`;
 }
 
 function resolveContextMenuLayerId(
@@ -428,11 +425,11 @@ export function LayerPanel(): JSX.Element {
 
   const handleCreateLayerFromContextMenu = useCallback(() => {
     addLayer({
-      name: getNextLayerName(t('layerPanel.defaultLayerName'), layers.length),
+      name: getNextAutoLayerName(layers, t('layerPanel.defaultLayerName')),
       type: 'raster',
     });
     closeContextMenu();
-  }, [addLayer, closeContextMenu, layers.length, t]);
+  }, [addLayer, closeContextMenu, layers, t]);
 
   const handleDeleteLayer = useCallback(() => {
     const targetIds = getContextSelectionIds();
@@ -704,7 +701,7 @@ export function LayerPanel(): JSX.Element {
 
   function handleAddLayer(): void {
     addLayer({
-      name: getNextLayerName(t('layerPanel.defaultLayerName'), layers.length),
+      name: getNextAutoLayerName(layers, t('layerPanel.defaultLayerName')),
       type: 'raster',
     });
   }

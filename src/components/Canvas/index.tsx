@@ -100,6 +100,7 @@ import {
   dispatchGlobalContextMenuOpened,
   subscribeGlobalContextMenuOpened,
 } from '@/utils/contextMenuBus';
+import { getNextAutoLayerName } from '@/utils/layerName';
 import {
   getGpuTransformDiagEvents,
   getGpuTransformDiagSnapshot,
@@ -3028,7 +3029,10 @@ export function Canvas() {
     handleCopyImage: handleCopyActiveLayerImage,
     handleCreateLayer: () => {
       const doc = useDocumentStore.getState();
-      doc.addLayer({ name: `Layer ${doc.layers.length + 1}`, type: 'raster' });
+      doc.addLayer({
+        name: getNextAutoLayerName(doc.layers, t('layerPanel.defaultLayerName')),
+        type: 'raster',
+      });
     },
     handleMergeSelectedLayers: () => {
       const selectedIds = useDocumentStore.getState().selectedLayerIds;
