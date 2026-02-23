@@ -104,6 +104,8 @@ describe('LayerPanel multi selection', () => {
     const menu = within(contextMenu);
     expect(menu.getByRole('button', { name: /new layer/i })).toBeInTheDocument();
     expect(menu.getByRole('button', { name: /batch rename/i })).toBeInTheDocument();
+    expect(menu.getByRole('button', { name: /curves adjustment/i })).toBeEnabled();
+    expect(menu.getByRole('button', { name: /free transform/i })).toBeEnabled();
     expect(menu.getByRole('button', { name: /merge selected layers/i })).toBeEnabled();
     expect(menu.getByRole('button', { name: /merge all layers/i })).toBeEnabled();
 
@@ -111,6 +113,24 @@ describe('LayerPanel multi selection', () => {
     expect(mergeAllSpy).toHaveBeenCalledTimes(1);
 
     delete win.__canvasMergeAllLayers;
+  });
+
+  it('invokes canvas free transform entry from context menu', () => {
+    const openTransformSpy = vi.fn(() => true);
+    const win = window as Window & { __canvasOpenFreeTransform?: () => boolean };
+    win.__canvasOpenFreeTransform = openTransformSpy;
+
+    render(<LayerPanel />);
+    const items = screen.getAllByTestId('layer-item');
+
+    fireEvent.contextMenu(items[0]!);
+
+    const contextMenu = document.querySelector('.layer-context-menu') as HTMLElement | null;
+    expect(contextMenu).toBeTruthy();
+    if (!contextMenu) return;
+
+    fireEvent.click(within(contextMenu).getByRole('button', { name: /free transform/i }));
+    expect(openTransformSpy).toHaveBeenCalledTimes(1);
   });
 
   it('opens context menu on layer list empty area', () => {

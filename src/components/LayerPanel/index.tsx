@@ -12,8 +12,11 @@ import {
   Copy,
   FolderPlus,
   Pencil,
+  SlidersHorizontal,
   Layers,
+  Move,
 } from 'lucide-react';
+import { usePanelStore } from '@/stores/panel';
 import { useDocumentStore, type BlendMode } from '@/stores/document';
 import { useToastStore } from '@/stores/toast';
 import { useI18n } from '@/i18n';
@@ -24,7 +27,7 @@ import {
 } from '@/utils/contextMenuBus';
 import './LayerPanel.css';
 const CONTEXT_MENU_ESTIMATED_WIDTH = 240;
-const CONTEXT_MENU_ESTIMATED_HEIGHT = 280;
+const CONTEXT_MENU_ESTIMATED_HEIGHT = 360;
 const CONTEXT_MENU_GUTTER = 8;
 
 interface ContextMenuState {
@@ -115,6 +118,7 @@ export function LayerPanel(): JSX.Element {
     height: s.height,
   }));
   const pushToast = useToastStore((s) => s.pushToast);
+  const openPanel = usePanelStore((s) => s.openPanel);
   const selectedLayerIdSet = new Set(selectedLayerIds);
   const activeLayer = layers.find((l) => l.id === activeLayerId);
   const activeBlendMode = activeLayer?.blendMode ?? 'normal';
@@ -447,6 +451,19 @@ export function LayerPanel(): JSX.Element {
     closeContextMenu();
   }, [closeContextMenu, getContextSelectionIds, safeRemoveLayer, safeRemoveLayers]);
 
+  const handleOpenCurvesFromContextMenu = useCallback(() => {
+    openPanel('curves-panel');
+    closeContextMenu();
+  }, [closeContextMenu, openPanel]);
+
+  const handleOpenFreeTransformFromContextMenu = useCallback(() => {
+    const win = window as Window & {
+      __canvasOpenFreeTransform?: () => boolean;
+    };
+    win.__canvasOpenFreeTransform?.();
+    closeContextMenu();
+  }, [closeContextMenu]);
+
   const handleMergeLayerSelection = useCallback(() => {
     const targetIds = getContextSelectionIds();
     if (targetIds.length > 1) {
@@ -692,14 +709,6 @@ export function LayerPanel(): JSX.Element {
     });
   }
 
-  function handleAddGroup(): void {
-    // TODO: Implement group/folder layer type
-    addLayer({
-      name: getNextLayerName(t('layerPanel.defaultGroupName'), layers.length),
-      type: 'raster',
-    });
-  }
-
   // Handle rename completion
   const handleRenameComplete = useCallback(
     (id: string, newName: string) => {
@@ -889,13 +898,6 @@ export function LayerPanel(): JSX.Element {
           </button>
           <button
             className="toolbar-btn"
-            onClick={handleAddGroup}
-            title={t('layerPanel.toolbar.newGroup')}
-          >
-            <FolderPlus size={16} />
-          </button>
-          <button
-            className="toolbar-btn"
             onClick={handleClearLayer}
             title={t('layerPanel.toolbar.clearLayer')}
             disabled={!activeLayerId}
@@ -954,6 +956,24 @@ export function LayerPanel(): JSX.Element {
                   : t('layerPanel.contextMenu.rename')}
               </span>
               <span className="context-menu-shortcut">F2</span>
+            </button>
+            <button
+              className="context-menu-item"
+              onClick={handleOpenCurvesFromContextMenu}
+              disabled={!contextHasLayer}
+            >
+              <SlidersHorizontal size={14} />
+              <span>{t('layerPanel.contextMenu.curvesAdjustment')}</span>
+              <span className="context-menu-shortcut">Ctrl+M</span>
+            </button>
+            <button
+              className="context-menu-item"
+              onClick={handleOpenFreeTransformFromContextMenu}
+              disabled={!contextHasLayer}
+            >
+              <Move size={14} />
+              <span>{t('layerPanel.contextMenu.freeTransform')}</span>
+              <span className="context-menu-shortcut">Ctrl+T</span>
             </button>
             <div className="context-menu-divider" />
             <button

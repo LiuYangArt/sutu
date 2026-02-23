@@ -119,6 +119,8 @@
     "layerPanel.contextMenu.deleteLayer": "Delete Layer",
     "layerPanel.contextMenu.deleteLayers": "Delete {{count}} Layers",
     "layerPanel.contextMenu.duplicateLayer": "Duplicate Layer",
+    "layerPanel.contextMenu.curvesAdjustment": "Curves Adjustment",
+    "layerPanel.contextMenu.freeTransform": "Free Transform",
     "layerPanel.contextMenu.mergeAllLayers": "Merge All Layers",
     "layerPanel.contextMenu.mergeSelectedLayers": "Merge Selected Layers",
     "layerPanel.contextMenu.newLayer": "New Layer",

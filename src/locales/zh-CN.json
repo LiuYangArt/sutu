@@ -119,6 +119,8 @@
     "layerPanel.contextMenu.deleteLayer": "删除图层",
     "layerPanel.contextMenu.deleteLayers": "删除 {{count}} 个图层",
     "layerPanel.contextMenu.duplicateLayer": "复制图层",
+    "layerPanel.contextMenu.curvesAdjustment": "曲线调整",
+    "layerPanel.contextMenu.freeTransform": "自由变换",
     "layerPanel.contextMenu.mergeAllLayers": "合并全部图层",
     "layerPanel.contextMenu.mergeSelectedLayers": "合并选中图层",
     "layerPanel.contextMenu.newLayer": "新建图层",

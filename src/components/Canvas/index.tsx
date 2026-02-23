@@ -306,6 +306,7 @@ declare global {
       request?: CurvesCommitRequest
     ) => Promise<CurvesCommitResult>;
     __canvasCurvesCancel?: (sessionId: string) => void;
+    __canvasOpenFreeTransform?: () => boolean;
     __canvasCommitTransformBeforeLayerSwitch?: (nextLayerId: string) => Promise<boolean>;
     __strokeDiagnostics?: {
       onPointBuffered: () => void;
@@ -2047,6 +2048,13 @@ export function Canvas() {
     freeTransform.updateProperties,
     setTransformToolbarHandlers,
   ]);
+
+  useEffect(() => {
+    window.__canvasOpenFreeTransform = () => freeTransform.openSession();
+    return () => {
+      delete window.__canvasOpenFreeTransform;
+    };
+  }, [freeTransform]);
 
   useEffect(() => {
     window.__canvasCommitTransformBeforeLayerSwitch = async (_nextLayerId: string) => {
