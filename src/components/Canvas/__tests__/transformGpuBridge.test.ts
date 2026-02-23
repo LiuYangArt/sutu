@@ -117,7 +117,10 @@ describe('transformGpuBridge', () => {
       canvasHeight: canvas.height,
     });
 
-    expect(params?.cells.length).toBe(32 * 32 * 2);
+    const expectedPreviewSubdivisions = Math.round(32 / Math.SQRT2);
+    expect(params?.cells.length).toBe(
+      expectedPreviewSubdivisions * expectedPreviewSubdivisions * 2
+    );
     expect(params?.cells.every((cell) => cell.destinationQuad[4] === cell.destinationQuad[6])).toBe(
       true
     );
@@ -154,6 +157,52 @@ describe('transformGpuBridge', () => {
       canvasHeight: canvas.height,
     });
 
-    expect((params?.cells.length ?? 0) > 32 * 32).toBe(true);
+    const baselineCells = Math.round(32 / Math.SQRT2) ** 2 * 2;
+    const previewCellCap = 28 * 28 * 2;
+    expect((params?.cells.length ?? 0) > baselineCells).toBe(true);
+    expect((params?.cells.length ?? 0) <= previewCellCap).toBe(true);
+  });
+
+  it('keeps commit warp quality above preview cap for high-curvature boundaries', () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 200;
+    canvas.height = 160;
+    const sourceBounds = { x: 28, y: 24, width: 96, height: 72 };
+    const quad = createQuadFromBounds(sourceBounds);
+    const warp = createDefaultWarpStateFromQuad(quad);
+    warp.corners.tr.handleOut = {
+      x: warp.corners.tr.handleOut.x + 72,
+      y: warp.corners.tr.handleOut.y + 8,
+    };
+    warp.corners.br.handleIn = {
+      x: warp.corners.br.handleIn.x + 72,
+      y: warp.corners.br.handleIn.y - 8,
+    };
+
+    const previewParams = buildWarpGpuTransformParams({
+      layerId: 'layer-1',
+      sourceId: 'session-5-preview:layer-1',
+      sourceCanvas: canvas,
+      sourceBounds,
+      warp,
+      useSelectionMask: false,
+      quality: 'preview',
+      canvasWidth: canvas.width,
+      canvasHeight: canvas.height,
+    });
+    const commitParams = buildWarpGpuTransformParams({
+      layerId: 'layer-1',
+      sourceId: 'session-5-commit:layer-1',
+      sourceCanvas: canvas,
+      sourceBounds,
+      warp,
+      useSelectionMask: false,
+      quality: 'commit',
+      canvasWidth: canvas.width,
+      canvasHeight: canvas.height,
+    });
+
+    expect((previewParams?.cells.length ?? 0) > 0).toBe(true);
+    expect((commitParams?.cells.length ?? 0) > (previewParams?.cells.length ?? 0)).toBe(true);
   });
 });

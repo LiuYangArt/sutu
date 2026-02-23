@@ -253,15 +253,26 @@ function resolveWarpPreviewSubdivisions(
   value: number | undefined
 ): number {
   if (typeof value === 'number') return clampSubdivisions(value);
-  const base = quality === 'commit' ? 48 : 32;
+  const legacyQuadSubdivisionsBase = quality === 'commit' ? 48 : 32;
   const curvaturePx = estimateWarpBoundaryCurvaturePx(warp);
+  let legacyQuadSubdivisions = legacyQuadSubdivisionsBase;
   if (curvaturePx >= 48) {
-    return quality === 'commit' ? 64 : 56;
+    legacyQuadSubdivisions = quality === 'commit' ? 64 : 56;
+  } else if (curvaturePx >= 20) {
+    legacyQuadSubdivisions = quality === 'commit' ? 56 : 48;
   }
-  if (curvaturePx >= 20) {
-    return quality === 'commit' ? 56 : 48;
+
+  // Warp now uses triangle cells (2 primitives per grid cell).
+  // Scale down subdivision count to keep primitive budget close to the previous quad-cell path.
+  const trianglePathSubdivisions = Math.round(legacyQuadSubdivisions / Math.SQRT2);
+  if (quality === 'preview') {
+    // Keep interactive latency stable for high-curvature handle drags.
+    const PREVIEW_MAX_SUBDIVISIONS = 28;
+    return clampSubdivisions(
+      Math.max(8, Math.min(PREVIEW_MAX_SUBDIVISIONS, trianglePathSubdivisions))
+    );
   }
-  return base;
+  return clampSubdivisions(Math.max(8, trianglePathSubdivisions));
 }
 
 function resolveWarpOuterQuad(warp: WarpState): readonly TransformPoint[] {

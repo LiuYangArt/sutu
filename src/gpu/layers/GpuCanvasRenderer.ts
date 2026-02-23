@@ -2851,14 +2851,23 @@ export class GpuCanvasRenderer {
             },
           ];
 
-    const fullViewport = drawRegion ?? {
-      x: 0,
-      y: 0,
-      width: tileRect.width,
-      height: tileRect.height,
-    };
     let hasRenderedAnyCell = false;
     let baseSourceView = tileView;
+    const cellRenderQueue: Array<{
+      cell: (typeof cells)[number];
+      viewport: TileDrawRegion;
+    }> = [];
+    for (const cell of cells) {
+      const cellDrawRegion = this.resolveTransformCellDrawRegion({
+        tileRect,
+        baseDrawRegion: drawRegion,
+        destinationQuad: cell.destinationQuad,
+      });
+      if (!cellDrawRegion) continue;
+      cellRenderQueue.push({ cell, viewport: cellDrawRegion });
+    }
+    if (cellRenderQueue.length <= 0) return false;
+
     const renderCell = (
       cell: (typeof cells)[number],
       viewport: TileDrawRegion,
@@ -2911,10 +2920,10 @@ export class GpuCanvasRenderer {
       hasRenderedAnyCell = true;
     };
 
-    const firstCell = cells[0];
-    if (!firstCell) return false;
-    renderCell(firstCell, fullViewport, loadExistingTarget ? 'load' : 'clear');
-    if (hasRenderedAnyCell && cells.length > 1) {
+    const firstEntry = cellRenderQueue[0];
+    if (!firstEntry) return false;
+    renderCell(firstEntry.cell, firstEntry.viewport, loadExistingTarget ? 'load' : 'clear');
+    if (hasRenderedAnyCell && cellRenderQueue.length > 1) {
       encoder.copyTextureToTexture(
         { texture: targetTexture },
         { texture: this.transformCellPingTexture },
@@ -2923,17 +2932,11 @@ export class GpuCanvasRenderer {
       baseSourceView = this.transformCellPingView;
     }
 
-    for (let i = 1; i < cells.length; i += 1) {
-      const cell = cells[i];
-      if (!cell) continue;
-      const cellDrawRegion = this.resolveTransformCellDrawRegion({
-        tileRect,
-        baseDrawRegion: drawRegion,
-        destinationQuad: cell.destinationQuad,
-      });
-      if (!cellDrawRegion) continue;
-      renderCell(cell, cellDrawRegion, 'load');
-      if (hasRenderedAnyCell && i < cells.length - 1) {
+    for (let i = 1; i < cellRenderQueue.length; i += 1) {
+      const entry = cellRenderQueue[i];
+      if (!entry) continue;
+      renderCell(entry.cell, entry.viewport, 'load');
+      if (hasRenderedAnyCell && i < cellRenderQueue.length - 1) {
         encoder.copyTextureToTexture(
           { texture: targetTexture },
           { texture: this.transformCellPingTexture },

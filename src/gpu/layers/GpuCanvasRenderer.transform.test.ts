@@ -17,7 +17,10 @@ describe('GpuCanvasRenderer transform path', () => {
   });
 
   it('supports multi-cell transform rendering with per-cell clipping', () => {
-    expect(rendererSource).toContain('for (let i = 1; i < cells.length; i += 1) {');
+    expect(rendererSource).toContain('const cellRenderQueue: Array<{');
+    expect(rendererSource).toContain('for (const cell of cells) {');
+    expect(rendererSource).toContain('if (cellRenderQueue.length <= 0) return false;');
+    expect(rendererSource).toContain('for (let i = 1; i < cellRenderQueue.length; i += 1) {');
     expect(rendererSource).toContain('resolveTransformCellDrawRegion');
     expect(rendererSource).toContain('clipToCell: true');
     expect(rendererSource).toContain('targetTexture: GPUTexture;');
