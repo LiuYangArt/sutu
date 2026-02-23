@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Download, RotateCcw, Upload, Keyboard } from 'lucide-react';
+import { Download, RotateCcw, Upload, Keyboard, Plus, Check, X, Redo2 } from 'lucide-react';
 import { keyboardEventToBinding, uniqueNormalizedBindings } from '@/shortcuts/binding';
 import { useShortcutStore } from '@/shortcuts/store';
 import { useI18n } from '@/i18n';
-import type { ShortcutConflict } from '@/shortcuts/conflict';
+import { detectConflictsForCommand, type ShortcutConflict } from '@/shortcuts/conflict';
 import type { ShortcutRoutingMode } from '@/commands/routingMode';
 import './ShortcutKeysSettings.css';
 
@@ -12,7 +12,6 @@ interface CommandViewItem {
   title: string;
   category: string;
   categoryKey: string;
-  shortcutLabel: string;
 }
 
 const CATEGORY_ORDER = [
@@ -25,6 +24,12 @@ const CATEGORY_ORDER = [
   'settings',
   'debug',
 ] as const;
+
+const EDIT_ICON_PROPS = {
+  size: 15,
+  strokeWidth: 2.35,
+  absoluteStrokeWidth: true,
+} as const;
 
 function formatConflictMessage(
   conflicts: ShortcutConflict[],
@@ -41,7 +46,6 @@ export function ShortcutKeysSettings(): JSX.Element {
   const { t } = useI18n();
   const commandDefinitions = useShortcutStore((state) => state.commandDefinitions);
   const bindings = useShortcutStore((state) => state.bindings);
-  const bindingLabels = useShortcutStore((state) => state.bindingLabels);
   const routingMode = useShortcutStore((state) => state.routingMode);
   const setRoutingMode = useShortcutStore((state) => state.setRoutingMode);
   const setCommandBindings = useShortcutStore((state) => state.setCommandBindings);
@@ -57,7 +61,25 @@ export function ShortcutKeysSettings(): JSX.Element {
   const [draftBindings, setDraftBindings] = useState<string[]>([]);
   const [captureMode, setCaptureMode] = useState<'replace' | 'append' | null>(null);
   const [statusText, setStatusText] = useState('');
-  const [conflictText, setConflictText] = useState('');
+  const [globalErrorText, setGlobalErrorText] = useState('');
+  const [rowInlineErrorText, setRowInlineErrorText] = useState('');
+
+  const commandDefinitionsById = useMemo(
+    () => new Map(commandDefinitions.map((definition) => [definition.id, definition])),
+    [commandDefinitions]
+  );
+
+  function resolveCommandTitle(commandId: string): string {
+    const definition = commandDefinitionsById.get(commandId);
+    if (!definition) return commandId;
+    return t(definition.titleKey);
+  }
+
+  function resolveCaptureHint(mode: 'replace' | 'append' | null): string {
+    if (mode === 'replace') return t('shortcutKeys.captureHint.replace');
+    if (mode === 'append') return t('shortcutKeys.captureHint.append');
+    return t('shortcutKeys.editHint');
+  }
 
   useEffect(() => {
     setRecording(Boolean(activeCommandId && captureMode));
@@ -76,7 +98,6 @@ export function ShortcutKeysSettings(): JSX.Element {
           title,
           category: t(`command.category.${categoryKey}`),
           categoryKey,
-          shortcutLabel: bindingLabels[definition.id] ?? '',
         };
       })
       .filter((item) => {
@@ -88,7 +109,7 @@ export function ShortcutKeysSettings(): JSX.Element {
         );
       })
       .sort((left, right) => left.title.localeCompare(right.title));
-  }, [bindingLabels, commandDefinitions, query, t]);
+  }, [commandDefinitions, query, t]);
 
   const groupedItems = useMemo(() => {
     const groups = new Map<string, CommandViewItem[]>();
@@ -112,11 +133,25 @@ export function ShortcutKeysSettings(): JSX.Element {
     return t(definition.titleKey);
   }, [activeCommandId, commandDefinitions, t]);
 
-  const resolveCommandTitle = (commandId: string): string => {
-    const definition = commandDefinitions.find((item) => item.id === commandId);
-    if (!definition) return commandId;
-    return t(definition.titleKey);
-  };
+  const liveConflictText = useMemo(() => {
+    if (!activeCommandId) return '';
+    const normalizedDraft = uniqueNormalizedBindings(draftBindings);
+    const candidateBindings = {
+      ...bindings,
+      [activeCommandId]: normalizedDraft,
+    };
+    const conflicts = detectConflictsForCommand(
+      activeCommandId,
+      normalizedDraft,
+      candidateBindings,
+      commandDefinitionsById
+    );
+    return formatConflictMessage(conflicts, resolveCommandTitle);
+  }, [activeCommandId, draftBindings, bindings, commandDefinitionsById, resolveCommandTitle]);
+
+  useEffect(() => {
+    setRowInlineErrorText('');
+  }, [activeCommandId, draftBindings, captureMode]);
 
   useEffect(() => {
     if (!activeCommandId || !captureMode) return;
@@ -166,7 +201,8 @@ export function ShortcutKeysSettings(): JSX.Element {
     setActiveCommandId(commandId);
     setDraftBindings(bindings[commandId] ?? []);
     setCaptureMode(null);
-    setConflictText('');
+    setGlobalErrorText('');
+    setRowInlineErrorText('');
     setStatusText('');
   };
 
@@ -174,21 +210,24 @@ export function ShortcutKeysSettings(): JSX.Element {
     setActiveCommandId(null);
     setDraftBindings([]);
     setCaptureMode(null);
-    setConflictText('');
+    setRowInlineErrorText('');
   };
 
   const handleSave = (): void => {
     if (!activeCommandId) return;
     const result = setCommandBindings(activeCommandId, draftBindings);
     if (!result.ok) {
+      setStatusText('');
       if (result.conflicts) {
-        setConflictText(formatConflictMessage(result.conflicts, resolveCommandTitle));
+        // Conflicts are shown by liveConflictText.
+        setRowInlineErrorText('');
       } else {
-        setConflictText(result.error ?? t('shortcutKeys.error.saveFailed'));
+        setRowInlineErrorText(result.error ?? t('shortcutKeys.error.saveFailed'));
       }
       return;
     }
-    setConflictText('');
+    setGlobalErrorText('');
+    setRowInlineErrorText('');
     setStatusText(t('shortcutKeys.status.saved', { command: activeCommandTitle }));
     setActiveCommandId(null);
     setDraftBindings([]);
@@ -202,28 +241,59 @@ export function ShortcutKeysSettings(): JSX.Element {
     setActiveCommandId(null);
     setDraftBindings([]);
     setCaptureMode(null);
-    setConflictText('');
+    setRowInlineErrorText('');
   };
 
   const handleResetAll = (): void => {
     resetAllBindings();
     setStatusText(t('shortcutKeys.status.resetAll'));
-    setConflictText('');
+    setGlobalErrorText('');
+    setRowInlineErrorText('');
     setActiveCommandId(null);
     setDraftBindings([]);
     setCaptureMode(null);
   };
 
-  const handleExport = (): void => {
+  const handleExport = async (): Promise<void> => {
     const text = exportBindingsToJson();
-    const blob = new Blob([text], { type: 'application/json;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = 'shortcuts.json';
-    anchor.click();
-    URL.revokeObjectURL(url);
-    setStatusText(t('shortcutKeys.status.exported'));
+    const defaultFileName = `shortcuts-${new Date().toISOString().slice(0, 10)}.json`;
+
+    try {
+      const [{ save }, { writeTextFile }] = await Promise.all([
+        import('@tauri-apps/plugin-dialog'),
+        import('@tauri-apps/plugin-fs'),
+      ]);
+      const path = await save({
+        defaultPath: defaultFileName,
+        filters: [{ name: 'JSON', extensions: ['json'] }],
+      });
+      if (!path) {
+        setGlobalErrorText('');
+        setStatusText(t('shortcutKeys.status.exportCanceled'));
+        return;
+      }
+      await writeTextFile(path, text);
+      setGlobalErrorText('');
+      setStatusText(t('shortcutKeys.status.exportedTo', { path }));
+      return;
+    } catch {
+      // Fall through to browser download fallback.
+    }
+
+    try {
+      const blob = new Blob([text], { type: 'application/json;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = defaultFileName;
+      anchor.click();
+      URL.revokeObjectURL(url);
+      setGlobalErrorText('');
+      setStatusText(t('shortcutKeys.status.exportedFallback', { fileName: defaultFileName }));
+    } catch {
+      setGlobalErrorText(t('shortcutKeys.error.exportFailed'));
+      setStatusText('');
+    }
   };
 
   const handleImportClick = (): void => {
@@ -240,17 +310,20 @@ export function ShortcutKeysSettings(): JSX.Element {
       const content = await file.text();
       const result = importBindingsFromJson(content);
       if (!result.ok) {
+        setStatusText('');
         if (result.conflicts) {
-          setConflictText(formatConflictMessage(result.conflicts, resolveCommandTitle));
+          setGlobalErrorText(formatConflictMessage(result.conflicts, resolveCommandTitle));
         } else {
-          setConflictText(result.error ?? t('shortcutKeys.error.importFailed'));
+          setGlobalErrorText(result.error ?? t('shortcutKeys.error.importFailed'));
         }
         return;
       }
-      setConflictText('');
+      setGlobalErrorText('');
+      setRowInlineErrorText('');
       setStatusText(t('shortcutKeys.status.imported'));
     } catch {
-      setConflictText(t('shortcutKeys.error.importFailed'));
+      setGlobalErrorText(t('shortcutKeys.error.importFailed'));
+      setStatusText('');
     } finally {
       event.target.value = '';
     }
@@ -282,7 +355,12 @@ export function ShortcutKeysSettings(): JSX.Element {
               <Upload size={14} />
               <span>{t('shortcutKeys.import')}</span>
             </button>
-            <button className="settings-btn" onClick={handleExport}>
+            <button
+              className="settings-btn"
+              onClick={() => {
+                void handleExport();
+              }}
+            >
               <Download size={14} />
               <span>{t('shortcutKeys.export')}</span>
             </button>
@@ -315,12 +393,7 @@ export function ShortcutKeysSettings(): JSX.Element {
       </div>
 
       {statusText && <div className="shortcut-keys-status">{statusText}</div>}
-      {conflictText && (
-        <div className="shortcut-keys-conflict">
-          <span>{t('shortcutKeys.conflict')}</span>
-          <span>{conflictText}</span>
-        </div>
-      )}
+      {globalErrorText && <div className="shortcut-keys-global-error">{globalErrorText}</div>}
 
       <div className="shortcut-keys-table">
         {groupedItems.map((group) => (
@@ -337,51 +410,107 @@ export function ShortcutKeysSettings(): JSX.Element {
                   </div>
 
                   <div className="shortcut-keys-binding">
-                    <div className="shortcut-keys-chips">
-                      {currentBindings.length === 0 ? (
-                        <span className="shortcut-keys-empty">{t('shortcutKeys.unbound')}</span>
+                    <div className="shortcut-keys-binding-main">
+                      <div className="shortcut-keys-chips">
+                        {currentBindings.length === 0 ? (
+                          <span className="shortcut-keys-empty">{t('shortcutKeys.unbound')}</span>
+                        ) : (
+                          currentBindings.map((binding) => (
+                            <span
+                              key={binding}
+                              className={[
+                                'shortcut-chip',
+                                editing ? 'shortcut-chip-editable' : '',
+                                editing && captureMode === 'replace'
+                                  ? 'shortcut-chip-replacing'
+                                  : '',
+                              ]
+                                .filter(Boolean)
+                                .join(' ')}
+                              onDoubleClick={() => {
+                                if (!editing) return;
+                                setRowInlineErrorText('');
+                                setCaptureMode('replace');
+                              }}
+                              title={editing ? t('shortcutKeys.doubleClickToReplace') : undefined}
+                            >
+                              {binding}
+                              {editing && (
+                                <button
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    setDraftBindings((prev) =>
+                                      prev.filter((value) => value !== binding)
+                                    );
+                                  }}
+                                  title={t('common.close')}
+                                >
+                                  ×
+                                </button>
+                              )}
+                            </span>
+                          ))
+                        )}
+                      </div>
+
+                      {!editing ? (
+                        <button className="settings-btn" onClick={() => startEditing(item.id)}>
+                          {t('shortcutKeys.edit')}
+                        </button>
                       ) : (
-                        currentBindings.map((binding) => (
-                          <span key={binding} className="shortcut-chip">
-                            {binding}
-                            {editing && (
-                              <button
-                                onClick={() =>
-                                  setDraftBindings((prev) =>
-                                    prev.filter((value) => value !== binding)
-                                  )
-                                }
-                                title={t('common.close')}
-                              >
-                                ×
-                              </button>
-                            )}
-                          </span>
-                        ))
+                        <div className="shortcut-keys-inline-actions">
+                          <button
+                            className="settings-btn shortcut-keys-icon-btn"
+                            onClick={() => {
+                              setRowInlineErrorText('');
+                              setCaptureMode('append');
+                            }}
+                            title={t('shortcutKeys.appendBinding')}
+                            aria-label={t('shortcutKeys.appendBinding')}
+                          >
+                            <Plus {...EDIT_ICON_PROPS} />
+                          </button>
+                          <button
+                            className="settings-btn primary shortcut-keys-icon-btn"
+                            onClick={handleSave}
+                            title={t('common.apply')}
+                            aria-label={t('common.apply')}
+                          >
+                            <Check {...EDIT_ICON_PROPS} />
+                          </button>
+                          <button
+                            className="settings-btn shortcut-keys-icon-btn"
+                            onClick={cancelEditing}
+                            title={t('common.cancel')}
+                            aria-label={t('common.cancel')}
+                          >
+                            <X {...EDIT_ICON_PROPS} />
+                          </button>
+                          <button
+                            className="settings-btn danger shortcut-keys-icon-btn"
+                            onClick={handleResetCurrent}
+                            title={t('shortcutKeys.reset')}
+                            aria-label={t('shortcutKeys.reset')}
+                          >
+                            <Redo2 {...EDIT_ICON_PROPS} />
+                          </button>
+                        </div>
                       )}
                     </div>
 
-                    {!editing ? (
-                      <button className="settings-btn" onClick={() => startEditing(item.id)}>
-                        {t('shortcutKeys.edit')}
-                      </button>
-                    ) : (
-                      <div className="shortcut-keys-inline-actions">
-                        <button className="settings-btn" onClick={() => setCaptureMode('replace')}>
-                          {t('shortcutKeys.record')}
-                        </button>
-                        <button className="settings-btn" onClick={() => setCaptureMode('append')}>
-                          {t('shortcutKeys.addBinding')}
-                        </button>
-                        <button className="settings-btn primary" onClick={handleSave}>
-                          {t('common.apply')}
-                        </button>
-                        <button className="settings-btn" onClick={cancelEditing}>
-                          {t('common.cancel')}
-                        </button>
-                        <button className="settings-btn danger" onClick={handleResetCurrent}>
-                          {t('shortcutKeys.reset')}
-                        </button>
+                    {editing && (
+                      <div className="shortcut-keys-edit-hint">
+                        {resolveCaptureHint(captureMode)}
+                      </div>
+                    )}
+                    {editing && (liveConflictText || rowInlineErrorText) && (
+                      <div className="shortcut-keys-row-conflict">
+                        {liveConflictText && (
+                          <span className="shortcut-keys-row-conflict-title">
+                            {t('shortcutKeys.conflict')}
+                          </span>
+                        )}
+                        <span>{liveConflictText || rowInlineErrorText}</span>
                       </div>
                     )}
                   </div>
@@ -391,14 +520,6 @@ export function ShortcutKeysSettings(): JSX.Element {
           </section>
         ))}
       </div>
-
-      {captureMode && (
-        <div className="shortcut-keys-capture-hint">
-          {captureMode === 'replace'
-            ? t('shortcutKeys.captureHint.replace')
-            : t('shortcutKeys.captureHint.append')}
-        </div>
-      )}
     </div>
   );
 }

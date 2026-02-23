@@ -43,10 +43,7 @@
   font-size: 12px;
 }
 
-.shortcut-keys-conflict {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+.shortcut-keys-global-error {
   color: var(--danger);
   font-size: 12px;
 }
@@ -106,6 +103,13 @@
 
 .shortcut-keys-binding {
   display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.shortcut-keys-binding-main {
+  display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
@@ -137,6 +141,16 @@
   font-family: 'Consolas', 'SFMono-Regular', Menlo, Monaco, monospace;
 }
 
+.shortcut-chip-editable {
+  cursor: pointer;
+}
+
+.shortcut-chip-replacing {
+  border-color: var(--primary);
+  background: color-mix(in srgb, var(--primary) 20%, var(--bg-primary));
+  animation: shortcut-chip-pulse 1.6s ease-in-out infinite;
+}
+
 .shortcut-chip button {
   border: none;
   background: transparent;
@@ -153,10 +167,71 @@
   flex-wrap: wrap;
 }
 
-.shortcut-keys-capture-hint {
-  margin-top: 2px;
+.shortcut-keys-icon-btn {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #f3f6fb !important;
+}
+
+.shortcut-keys-icon-btn svg {
+  width: 15px !important;
+  height: 15px !important;
+  display: block;
+  flex: 0 0 auto;
+  stroke: currentColor !important;
+  fill: none !important;
+  stroke-width: 2.35 !important;
+  color: currentColor !important;
+}
+
+.shortcut-keys-icon-btn svg * {
+  stroke: currentColor !important;
+  fill: none !important;
+}
+
+.shortcut-keys-icon-btn.primary,
+.shortcut-keys-icon-btn.danger {
+  color: #fff !important;
+}
+
+@keyframes shortcut-chip-pulse {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--primary) 45%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--primary) 0%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--primary) 0%, transparent);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shortcut-chip-replacing {
+    animation: none;
+  }
+}
+
+.shortcut-keys-edit-hint {
   color: var(--text-secondary);
   font-size: 12px;
+  line-height: 1.4;
+}
+
+.shortcut-keys-row-conflict {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--danger);
+  font-size: 12px;
+}
+
+.shortcut-keys-row-conflict-title {
+  font-weight: 600;
 }
 
 @media (max-width: 900px) {
@@ -164,7 +239,7 @@
     grid-template-columns: 1fr;
   }
 
-  .shortcut-keys-binding {
+  .shortcut-keys-binding-main {
     flex-direction: column;
     align-items: flex-start;
   }
