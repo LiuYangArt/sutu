@@ -27,6 +27,15 @@ function flattenQuad(
   return [p0.x, p0.y, p1.x, p1.y, p2.x, p2.y, p3.x, p3.y];
 }
 
+function flattenTriangleAsDegenerateQuad(
+  triangle: readonly [TransformPoint, TransformPoint, TransformPoint]
+): [number, number, number, number, number, number, number, number] {
+  const p0 = triangle[0];
+  const p1 = triangle[1];
+  const p2 = triangle[2];
+  return [p0.x, p0.y, p1.x, p1.y, p2.x, p2.y, p2.x, p2.y];
+}
+
 function toMatrixTuple(
   matrix: readonly number[]
 ): readonly [number, number, number, number, number, number, number, number, number] {
@@ -67,6 +76,87 @@ function distancePointToSegment(
   return Math.hypot(point.x - projX, point.y - projY);
 }
 
+function invert3x3(
+  matrix: readonly [number, number, number, number, number, number, number, number, number]
+): readonly [number, number, number, number, number, number, number, number, number] | null {
+  const m00 = matrix[0];
+  const m01 = matrix[1];
+  const m02 = matrix[2];
+  const m10 = matrix[3];
+  const m11 = matrix[4];
+  const m12 = matrix[5];
+  const m20 = matrix[6];
+  const m21 = matrix[7];
+  const m22 = matrix[8];
+
+  const c00 = m11 * m22 - m12 * m21;
+  const c01 = -(m10 * m22 - m12 * m20);
+  const c02 = m10 * m21 - m11 * m20;
+  const c10 = -(m01 * m22 - m02 * m21);
+  const c11 = m00 * m22 - m02 * m20;
+  const c12 = -(m00 * m21 - m01 * m20);
+  const c20 = m01 * m12 - m02 * m11;
+  const c21 = -(m00 * m12 - m02 * m10);
+  const c22 = m00 * m11 - m01 * m10;
+
+  const det = m00 * c00 + m01 * c01 + m02 * c02;
+  if (Math.abs(det) <= 1e-8) return null;
+  const invDet = 1 / det;
+
+  return [
+    c00 * invDet,
+    c10 * invDet,
+    c20 * invDet,
+    c01 * invDet,
+    c11 * invDet,
+    c21 * invDet,
+    c02 * invDet,
+    c12 * invDet,
+    c22 * invDet,
+  ];
+}
+
+function solveAffineDestinationToSourceMatrix(args: {
+  source: readonly [TransformPoint, TransformPoint, TransformPoint];
+  destination: readonly [TransformPoint, TransformPoint, TransformPoint];
+}): readonly [number, number, number, number, number, number, number, number, number] | null {
+  const d0 = args.destination[0];
+  const d1 = args.destination[1];
+  const d2 = args.destination[2];
+  const s0 = args.source[0];
+  const s1 = args.source[1];
+  const s2 = args.source[2];
+
+  const destinationMatrix: readonly [
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+  ] = [d0.x, d0.y, 1, d1.x, d1.y, 1, d2.x, d2.y, 1];
+  const invDestination = invert3x3(destinationMatrix);
+  if (!invDestination) return null;
+
+  const solveCoefficients = (
+    v0: number,
+    v1: number,
+    v2: number
+  ): readonly [number, number, number] => {
+    return [
+      invDestination[0] * v0 + invDestination[1] * v1 + invDestination[2] * v2,
+      invDestination[3] * v0 + invDestination[4] * v1 + invDestination[5] * v2,
+      invDestination[6] * v0 + invDestination[7] * v1 + invDestination[8] * v2,
+    ];
+  };
+  const [a, b, c] = solveCoefficients(s0.x, s1.x, s2.x);
+  const [d, e, f] = solveCoefficients(s0.y, s1.y, s2.y);
+  return [a, b, c, d, e, f, 0, 0, 1];
+}
+
 function estimateWarpBoundaryCurvaturePx(warp: WarpState): number {
   const edges: Array<'top' | 'right' | 'bottom' | 'left'> = ['top', 'right', 'bottom', 'left'];
   const samplesPerEdge = 12;
@@ -83,11 +173,11 @@ function estimateWarpBoundaryCurvaturePx(warp: WarpState): number {
   return maxDeviation;
 }
 
-function computeWarpCellBounds(
-  quad: readonly [TransformPoint, TransformPoint, TransformPoint, TransformPoint]
+function computeTriangleBounds(
+  triangle: readonly [TransformPoint, TransformPoint, TransformPoint]
 ): Rect {
-  const xs = quad.map((point) => point.x);
-  const ys = quad.map((point) => point.y);
+  const xs = triangle.map((point) => point.x);
+  const ys = triangle.map((point) => point.y);
   return {
     left: Math.min(...xs),
     top: Math.min(...ys),
@@ -268,34 +358,63 @@ export function buildWarpGpuTransformParams(
       const bl = mesh.vertices[(row + 1) * verticesPerRow + col];
       const br = mesh.vertices[(row + 1) * verticesPerRow + col + 1];
       if (!tl || !tr || !br || !bl) continue;
-      const sourceQuad: [TransformPoint, TransformPoint, TransformPoint, TransformPoint] = [
+      const sourceTriA: [TransformPoint, TransformPoint, TransformPoint] = [
         tl.source,
+        tr.source,
+        bl.source,
+      ];
+      const destinationTriA: [TransformPoint, TransformPoint, TransformPoint] = [
+        tl.destination,
+        tr.destination,
+        bl.destination,
+      ];
+      const inverseTriA = solveAffineDestinationToSourceMatrix({
+        source: sourceTriA,
+        destination: destinationTriA,
+      });
+      if (inverseTriA) {
+        const triABounds = computeTriangleBounds(destinationTriA);
+        if (
+          triABounds.right - triABounds.left > 1e-6 &&
+          triABounds.bottom - triABounds.top > 1e-6
+        ) {
+          cells.push({
+            row,
+            col: col * 2,
+            inverseMatrix: inverseTriA,
+            destinationQuad: flattenTriangleAsDegenerateQuad(destinationTriA),
+          });
+        }
+      }
+
+      const sourceTriB: [TransformPoint, TransformPoint, TransformPoint] = [
         tr.source,
         br.source,
         bl.source,
       ];
-      const destinationQuad: [TransformPoint, TransformPoint, TransformPoint, TransformPoint] = [
-        tl.destination,
+      const destinationTriB: [TransformPoint, TransformPoint, TransformPoint] = [
         tr.destination,
         br.destination,
         bl.destination,
       ];
-      const forward = solveHomography(sourceQuad, destinationQuad);
-      const inverse = forward ? invertHomography(forward) : null;
-      if (!inverse) continue;
-      const cellBounds = computeWarpCellBounds(destinationQuad);
-      if (
-        cellBounds.right - cellBounds.left <= 1e-6 ||
-        cellBounds.bottom - cellBounds.top <= 1e-6
-      ) {
-        continue;
-      }
-      cells.push({
-        row,
-        col,
-        inverseMatrix: toMatrixTuple(inverse),
-        destinationQuad: flattenQuad(destinationQuad),
+      const inverseTriB = solveAffineDestinationToSourceMatrix({
+        source: sourceTriB,
+        destination: destinationTriB,
       });
+      if (inverseTriB) {
+        const triBBounds = computeTriangleBounds(destinationTriB);
+        if (
+          triBBounds.right - triBBounds.left > 1e-6 &&
+          triBBounds.bottom - triBBounds.top > 1e-6
+        ) {
+          cells.push({
+            row,
+            col: col * 2 + 1,
+            inverseMatrix: inverseTriB,
+            destinationQuad: flattenTriangleAsDegenerateQuad(destinationTriB),
+          });
+        }
+      }
     }
   }
   if (cells.length <= 0) return null;

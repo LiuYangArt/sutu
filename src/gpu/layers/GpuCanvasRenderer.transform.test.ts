@@ -24,6 +24,12 @@ describe('GpuCanvasRenderer transform path', () => {
     expect(rendererSource).toContain('{ texture: this.transformCellPingTexture }');
   });
 
+  it('keeps quad clipping diagonal aligned with warp mesh triangulation', () => {
+    expect(rendererSource).toContain('pointInTriangle(px, py, x0, y0, x1, y1, x3, y3)');
+    expect(rendererSource).toContain('pointInTriangle(px, py, x1, y1, x2, y2, x3, y3)');
+    expect(rendererSource).not.toContain('pointInTriangle(px, py, x0, y0, x1, y1, x2, y2)');
+  });
+
   it('avoids destroying transform uniform buffer before queued work is submitted', () => {
     expect(rendererSource).toContain('retireTransformUniformBuffer(this.transformUniformBuffer);');
     expect(rendererSource).toContain('flushRetiredTransformUniformBuffers');

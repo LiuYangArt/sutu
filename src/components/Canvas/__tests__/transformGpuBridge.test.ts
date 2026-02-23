@@ -117,7 +117,13 @@ describe('transformGpuBridge', () => {
       canvasHeight: canvas.height,
     });
 
-    expect(params?.cells.length).toBe(32 * 32);
+    expect(params?.cells.length).toBe(32 * 32 * 2);
+    expect(params?.cells.every((cell) => cell.destinationQuad[4] === cell.destinationQuad[6])).toBe(
+      true
+    );
+    expect(params?.cells.every((cell) => cell.destinationQuad[5] === cell.destinationQuad[7])).toBe(
+      true
+    );
   });
 
   it('raises preview subdivisions when boundary curvature is high', () => {

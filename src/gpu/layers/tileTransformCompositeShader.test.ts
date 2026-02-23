@@ -39,6 +39,12 @@ describe('tileTransformComposite shader selection sampling', () => {
     expect(shaderSource).toContain('cell_quad_row1: vec4<f32>,');
     expect(shaderSource).toContain('cell_clip: u32,');
     expect(shaderSource).toContain('fn within_cell_quad');
+    expect(shaderSource).toContain(
+      'return point_in_triangle(canvas_xy, q0, q1, q3) || point_in_triangle(canvas_xy, q1, q2, q3);'
+    );
+    expect(shaderSource).not.toContain(
+      'return point_in_triangle(canvas_xy, q0, q1, q2) || point_in_triangle(canvas_xy, q0, q2, q3);'
+    );
     expect(shaderSource).toContain('if (!within_cell_quad(canvas_xy_center)) {');
     expect(shaderSource).toContain('return base;');
   });

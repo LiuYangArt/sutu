@@ -121,7 +121,8 @@ fn within_cell_quad(canvas_xy: vec2<f32>) -> bool {
   let q1 = uniforms.cell_quad_row0.zw;
   let q2 = uniforms.cell_quad_row1.xy;
   let q3 = uniforms.cell_quad_row1.zw;
-  return point_in_triangle(canvas_xy, q0, q1, q2) || point_in_triangle(canvas_xy, q0, q2, q3);
+  // Keep quad split aligned with warp mesh triangles (tr-bl diagonal).
+  return point_in_triangle(canvas_xy, q0, q1, q3) || point_in_triangle(canvas_xy, q1, q2, q3);
 }
 
 fn sample_bilinear_premul(src_xy: vec2<f32>) -> vec4<f32> {

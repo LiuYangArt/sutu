@@ -198,8 +198,8 @@ function pointInQuad(px: number, py: number, quad: TransformQuadTuple): boolean 
   const x3 = quad[6] ?? 0;
   const y3 = quad[7] ?? 0;
   return (
-    pointInTriangle(px, py, x0, y0, x1, y1, x2, y2) ||
-    pointInTriangle(px, py, x0, y0, x2, y2, x3, y3)
+    pointInTriangle(px, py, x0, y0, x1, y1, x3, y3) ||
+    pointInTriangle(px, py, x1, y1, x2, y2, x3, y3)
   );
 }
 
