@@ -54,4 +54,31 @@ describe('[Feature]: M6.6 快捷键系统（Settings > Shortcut Keys，独立快
     expect(importResult.ok).toBe(true);
     expect(useShortcutStore.getState().bindings['file.save']).toEqual(['Ctrl+Alt+S']);
   });
+
+  it('导出和兼容导入后都保持 unified routingMode 字段', () => {
+    const store = useShortcutStore.getState();
+
+    const exported = JSON.parse(store.exportBindingsToJson()) as {
+      routingMode?: string;
+    };
+    expect(exported.routingMode).toBe('unified');
+
+    const importResult = store.importBindingsFromJson(
+      JSON.stringify({
+        version: 1,
+        updatedAt: '2026-02-23T00:00:00.000Z',
+        routingMode: 'legacy',
+        bindings: {
+          'file.save': ['Ctrl+Alt+S'],
+        },
+      })
+    );
+    expect(importResult.ok).toBe(true);
+    expect(useShortcutStore.getState().bindings['file.save']).toEqual(['Ctrl+Alt+S']);
+
+    const reExported = JSON.parse(store.exportBindingsToJson()) as {
+      routingMode?: string;
+    };
+    expect(reExported.routingMode).toBe('unified');
+  });
 });

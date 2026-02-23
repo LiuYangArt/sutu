@@ -169,8 +169,8 @@ pnpm format           # 格式化代码
 
 ### 持久化设置：
 
-- Windows: `C:\Users\<用户名>\AppData\Roaming\com.paintboard\settings.json`
-- macOS: `~/Library/Application Support/com.paintboard/settings.json`
+- Windows: `C:\Users\<用户名>\AppData\Roaming\com.sutu\settings.json`
+- macOS: `~/Library/Application Support/com.sutu/settings.json`
 
 ## 相关文档
 
@@ -184,10 +184,6 @@ pnpm format           # 格式化代码
 - **项目灵感**: [project_idea.md](file:///f:/CodeProjects/PaintBoard/docs/project_idea.md)
 - **DEBUG经验**: @docs/postmortem/
 - **kirta源码**: F:\CodeProjects\krita\
-
-## 开发阶段
-
-参见 `docs/todo/development-roadmap.md` 获取完整路线图。
 
 ## 版本管理
 
