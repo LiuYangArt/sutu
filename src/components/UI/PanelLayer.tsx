@@ -7,11 +7,13 @@ import { useShallow } from 'zustand/react/shallow';
 import { BrushPanel } from '../BrushPanel';
 import { CurvesPanel } from '../CurvesPanel';
 import { HistoryPanel } from '../HistoryPanel';
+import { SettingsPanel } from '../SettingsPanel';
 
 const PANEL_REGISTRY: Record<string, React.FC> = {
   'brush-panel': BrushPanel,
   'curves-panel': CurvesPanel,
   'history-panel': HistoryPanel,
+  'settings-panel': SettingsPanel,
   'debug-panel': () => <div style={{ padding: 10, color: '#ccc' }}>Debug Info Content</div>,
 };
 

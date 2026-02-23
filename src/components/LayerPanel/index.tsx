@@ -20,6 +20,8 @@ import { usePanelStore } from '@/stores/panel';
 import { useDocumentStore, type BlendMode } from '@/stores/document';
 import { useToastStore } from '@/stores/toast';
 import { useI18n } from '@/i18n';
+import { isShortcutEventConsumed } from '@/commands/runtime';
+import { useShortcutLabel, useShortcutStore } from '@/shortcuts/store';
 import { BLEND_MODE_MENU_ITEMS, getBlendModeLabelKey } from '@/utils/blendModeMenu';
 import { getNextAutoLayerName } from '@/utils/layerName';
 import {
@@ -738,6 +740,9 @@ export function LayerPanel(): JSX.Element {
   // F2 shortcut to rename active layer
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
+      if (isShortcutEventConsumed(e)) return;
+      const shortcutState = useShortcutStore.getState();
+      if (shortcutState.routingMode === 'unified' && shortcutState.initialized) return;
       if (e.key !== 'F2' || editingLayerId || renameDialog.visible) return;
       if (isEditableTarget(e.target)) return;
       if (selectedLayerIds.length > 1) {
@@ -752,6 +757,23 @@ export function LayerPanel(): JSX.Element {
     }
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [activeLayerId, editingLayerId, openRenameDialog, renameDialog.visible, selectedLayerIds]);
+
+  useEffect(() => {
+    const win = window as Window & { __layerPanelStartRename?: () => void };
+    win.__layerPanelStartRename = () => {
+      if (editingLayerId || renameDialog.visible) return;
+      if (selectedLayerIds.length > 1) {
+        openRenameDialog(selectedLayerIds, 'batch');
+        return;
+      }
+      if (activeLayerId) {
+        setEditingLayerId(activeLayerId);
+      }
+    };
+    return () => {
+      delete win.__layerPanelStartRename;
+    };
   }, [activeLayerId, editingLayerId, openRenameDialog, renameDialog.visible, selectedLayerIds]);
 
   const contextSelectionIds = getContextSelectionIds();
@@ -772,6 +794,13 @@ export function LayerPanel(): JSX.Element {
       ? t('layerPanel.renameDialog.baseName')
       : t('layerPanel.renameDialog.layerName');
   const contextMenuPosition = clampContextMenuPosition(contextMenu.x, contextMenu.y);
+  const shortcutCreateLayer = useShortcutLabel('layer.create', 'N');
+  const shortcutRenameLayer = useShortcutLabel('layer.rename', 'F2');
+  const shortcutOpenCurves = useShortcutLabel('panel.curves.open', 'Ctrl+M');
+  const shortcutFreeTransform = useShortcutLabel('transform.free', 'Ctrl+T');
+  const shortcutMergeSelected = useShortcutLabel('layer.mergeSelected', 'Ctrl+E');
+  const shortcutMergeAll = useShortcutLabel('layer.mergeAll', 'Ctrl+Alt+E');
+  const shortcutDelete = useShortcutLabel('layer.deleteOrClearSelection', 'Delete');
 
   return (
     <aside className="layer-panel">
@@ -939,7 +968,7 @@ export function LayerPanel(): JSX.Element {
             <button className="context-menu-item" onClick={handleCreateLayerFromContextMenu}>
               <Plus size={14} />
               <span>{t('layerPanel.contextMenu.newLayer')}</span>
-              <span className="context-menu-shortcut">N</span>
+              <span className="context-menu-shortcut">{shortcutCreateLayer}</span>
             </button>
             <button
               className="context-menu-item"
@@ -952,7 +981,7 @@ export function LayerPanel(): JSX.Element {
                   ? t('layerPanel.contextMenu.batchRename')
                   : t('layerPanel.contextMenu.rename')}
               </span>
-              <span className="context-menu-shortcut">F2</span>
+              <span className="context-menu-shortcut">{shortcutRenameLayer}</span>
             </button>
             <button
               className="context-menu-item"
@@ -961,7 +990,7 @@ export function LayerPanel(): JSX.Element {
             >
               <SlidersHorizontal size={14} />
               <span>{t('layerPanel.contextMenu.curvesAdjustment')}</span>
-              <span className="context-menu-shortcut">Ctrl+M</span>
+              <span className="context-menu-shortcut">{shortcutOpenCurves}</span>
             </button>
             <button
               className="context-menu-item"
@@ -970,7 +999,7 @@ export function LayerPanel(): JSX.Element {
             >
               <Move size={14} />
               <span>{t('layerPanel.contextMenu.freeTransform')}</span>
-              <span className="context-menu-shortcut">Ctrl+T</span>
+              <span className="context-menu-shortcut">{shortcutFreeTransform}</span>
             </button>
             <div className="context-menu-divider" />
             <button
@@ -988,7 +1017,7 @@ export function LayerPanel(): JSX.Element {
             >
               <FolderPlus size={14} />
               <span>{t('layerPanel.contextMenu.mergeSelectedLayers')}</span>
-              <span className="context-menu-shortcut">Ctrl+E</span>
+              <span className="context-menu-shortcut">{shortcutMergeSelected}</span>
             </button>
             <button
               className="context-menu-item"
@@ -997,7 +1026,7 @@ export function LayerPanel(): JSX.Element {
             >
               <Layers size={14} />
               <span>{t('layerPanel.contextMenu.mergeAllLayers')}</span>
-              <span className="context-menu-shortcut">Ctrl+Alt+E</span>
+              <span className="context-menu-shortcut">{shortcutMergeAll}</span>
             </button>
             <div className="context-menu-divider" />
             <button
@@ -1007,7 +1036,7 @@ export function LayerPanel(): JSX.Element {
             >
               <Trash2 size={14} />
               <span>{contextDeleteLabel}</span>
-              <span className="context-menu-shortcut">Delete</span>
+              <span className="context-menu-shortcut">{shortcutDelete}</span>
             </button>
           </div>,
           document.body

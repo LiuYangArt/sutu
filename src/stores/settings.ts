@@ -14,6 +14,7 @@ import {
   getPressureCurvePresetPoints,
   normalizePressureCurvePoints,
 } from '@/utils/pressureCurve';
+import { usePanelStore } from '@/stores/panel';
 
 // Settings file path (relative to app config directory)
 const SETTINGS_FILE = 'settings.json';
@@ -179,6 +180,7 @@ interface SettingsState extends PersistedSettings {
   // Actions
   openSettings: () => void;
   closeSettings: () => void;
+  syncSettingsPanelOpen: (open: boolean) => void;
   setActiveTab: (tab: string) => void;
 
   // Appearance actions
@@ -689,8 +691,24 @@ export const useSettingsStore = create<SettingsState>()(
     ...defaultSettings,
 
     // Panel actions
-    openSettings: () => set({ isOpen: true }),
-    closeSettings: () => set({ isOpen: false }),
+    openSettings: () => {
+      set((state) => {
+        state.isOpen = true;
+      });
+      usePanelStore.getState().openPanel('settings-panel');
+    },
+    closeSettings: () => {
+      set((state) => {
+        state.isOpen = false;
+      });
+      usePanelStore.getState().closePanel('settings-panel');
+    },
+    syncSettingsPanelOpen: (open) => {
+      set((state) => {
+        if (state.isOpen === open) return;
+        state.isOpen = open;
+      });
+    },
     setActiveTab: (tab) => set({ activeTab: tab }),
 
     // Appearance actions

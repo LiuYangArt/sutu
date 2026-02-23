@@ -3,6 +3,7 @@ import { Paintbrush, SlidersHorizontal } from 'lucide-react';
 import { useNonLinearSlider } from '@/hooks/useNonLinearSlider';
 import { useToolStore } from '@/stores/tool';
 import { usePanelStore } from '@/stores/panel';
+import { useShortcutLabel } from '@/shortcuts/store';
 import { BRUSH_SIZE_SLIDER_CONFIG } from '@/utils/sliderScales';
 import { useI18n } from '@/i18n';
 
@@ -132,6 +133,7 @@ function PressureToggle({
 
 export function BrushToolbar(): JSX.Element {
   const { t } = useI18n();
+  const brushLibraryShortcut = useShortcutLabel('panel.brushLibrary.toggle', 'Ctrl+F5');
   const {
     currentTool,
     brushSize,
@@ -279,7 +281,7 @@ export function BrushToolbar(): JSX.Element {
       <button
         className="tool-btn"
         onClick={openBrushLibrary}
-        title={t('toolbar.brush.openBrushLibrary')}
+        title={t('toolbar.brush.openBrushLibrary', { shortcut: brushLibraryShortcut })}
       >
         <Paintbrush {...ICON_PROPS} />
       </button>

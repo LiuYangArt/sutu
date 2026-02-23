@@ -1,0 +1,171 @@
+.shortcut-keys-settings {
+  gap: 16px;
+}
+
+.shortcut-keys-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.shortcut-keys-routing {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.shortcut-keys-toolbar {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.shortcut-keys-import-input {
+  display: none;
+}
+
+.shortcut-keys-search {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  padding: 8px 10px;
+  font-size: 13px;
+}
+
+.shortcut-keys-status {
+  color: var(--success);
+  font-size: 12px;
+}
+
+.shortcut-keys-conflict {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--danger);
+  font-size: 12px;
+}
+
+.shortcut-keys-table {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.shortcut-keys-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.shortcut-keys-group h4 {
+  margin: 0;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.shortcut-keys-row {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) minmax(260px, 2fr);
+  gap: 12px;
+  align-items: center;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
+}
+
+.shortcut-keys-row.editing {
+  border-color: var(--primary-border);
+  background: var(--primary-bg);
+}
+
+.shortcut-keys-command {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.shortcut-keys-command-title {
+  color: var(--text-primary);
+  font-size: 13px;
+}
+
+.shortcut-keys-command-id {
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-family: 'Consolas', 'SFMono-Regular', Menlo, Monaco, monospace;
+}
+
+.shortcut-keys-binding {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.shortcut-keys-chips {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-height: 30px;
+}
+
+.shortcut-keys-empty {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.shortcut-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-size: 12px;
+  padding: 2px 8px;
+  font-family: 'Consolas', 'SFMono-Regular', Menlo, Monaco, monospace;
+}
+
+.shortcut-chip button {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  padding: 0;
+  line-height: 1;
+}
+
+.shortcut-keys-inline-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.shortcut-keys-capture-hint {
+  margin-top: 2px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+@media (max-width: 900px) {
+  .shortcut-keys-row {
+    grid-template-columns: 1fr;
+  }
+
+  .shortcut-keys-binding {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}

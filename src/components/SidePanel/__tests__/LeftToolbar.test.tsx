@@ -15,7 +15,7 @@ describe('LeftToolbar', () => {
 
   it('updates marquee icon when selection shape changes', () => {
     const { rerender } = render(<LeftToolbar />);
-    const marqueeButton = screen.getByTitle(/M\)$/);
+    const marqueeButton = screen.getByTitle(/Marquee/);
 
     const rectIcon = marqueeButton.querySelector('svg');
     expect(rectIcon?.classList.contains('lucide-square-dashed')).toBe(true);
