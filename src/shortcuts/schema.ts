@@ -1,4 +1,4 @@
-import type { ShortcutRoutingMode } from '@/commands/routingMode';
+import { getDefaultRoutingMode, type ShortcutRoutingMode } from '@/commands/routingMode';
 import { uniqueNormalizedBindings } from '@/shortcuts/binding';
 
 export const SHORTCUTS_SCHEMA_VERSION = 1;
@@ -104,14 +104,11 @@ export function parseShortcutsFile(
   };
 }
 
-export function createShortcutsFile(
-  bindings: Record<string, string[]>,
-  routingMode: ShortcutRoutingMode
-): ShortcutsFileV1 {
+export function createShortcutsFile(bindings: Record<string, string[]>): ShortcutsFileV1 {
   return {
     version: SHORTCUTS_SCHEMA_VERSION,
     updatedAt: new Date().toISOString(),
-    routingMode,
+    routingMode: getDefaultRoutingMode(),
     bindings,
   };
 }

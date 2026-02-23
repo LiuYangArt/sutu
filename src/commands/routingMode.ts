@@ -1,30 +1,16 @@
 export type ShortcutRoutingMode = 'unified';
 
 const ROUTING_MODE_STORAGE_KEY = 'paintboard.shortcutRoutingMode.v1';
-const DEFAULT_ROUTING_MODE: ShortcutRoutingMode = 'unified';
-
-function isRoutingMode(value: string | null): value is ShortcutRoutingMode {
-  return value === 'unified';
-}
+const UNIFIED_ROUTING_MODE: ShortcutRoutingMode = 'unified';
 
 export function getDefaultRoutingMode(): ShortcutRoutingMode {
-  return DEFAULT_ROUTING_MODE;
+  return UNIFIED_ROUTING_MODE;
 }
 
-export function loadRoutingModeOverride(): ShortcutRoutingMode {
-  try {
-    if (typeof localStorage === 'undefined') return DEFAULT_ROUTING_MODE;
-    const value = localStorage.getItem(ROUTING_MODE_STORAGE_KEY);
-    return isRoutingMode(value) ? value : DEFAULT_ROUTING_MODE;
-  } catch {
-    return DEFAULT_ROUTING_MODE;
-  }
-}
-
-export function persistRoutingModeOverride(mode: ShortcutRoutingMode): void {
+export function persistRoutingModeOverride(): void {
   try {
     if (typeof localStorage === 'undefined') return;
-    localStorage.setItem(ROUTING_MODE_STORAGE_KEY, mode);
+    localStorage.setItem(ROUTING_MODE_STORAGE_KEY, UNIFIED_ROUTING_MODE);
   } catch {
     // Ignore persistence failures in restricted runtimes.
   }

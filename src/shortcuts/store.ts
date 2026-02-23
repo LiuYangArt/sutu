@@ -1,10 +1,6 @@
 import { create } from 'zustand';
 import { buildDefaultBindingsMap } from '@/commands/bindings/defaultBindings';
-import {
-  getDefaultRoutingMode,
-  persistRoutingModeOverride,
-  type ShortcutRoutingMode,
-} from '@/commands/routingMode';
+import { persistRoutingModeOverride } from '@/commands/routingMode';
 import { getCommandDefinitions } from '@/commands/registry';
 import type { CommandDefinition, ShortcutPlatform } from '@/commands/types';
 import { detectPlatformKind } from '@/utils/platform';
@@ -40,7 +36,6 @@ interface ShortcutStoreState {
   bindings: Record<string, string[]>;
   bindingLabels: Record<string, string>;
   commandIdsByBinding: Record<string, string[]>;
-  routingMode: ShortcutRoutingMode;
   paletteOpen: boolean;
   recording: boolean;
   initialized: boolean;
@@ -128,11 +123,8 @@ function logWarnings(warnings: string[]): void {
   }
 }
 
-async function persistShortcuts(
-  bindings: Record<string, string[]>,
-  routingMode: ShortcutRoutingMode
-): Promise<void> {
-  await saveShortcutsFile(createShortcutsFile(bindings, routingMode));
+async function persistShortcuts(bindings: Record<string, string[]>): Promise<void> {
+  await saveShortcutsFile(createShortcutsFile(bindings));
 }
 
 const platform = resolveShortcutPlatform();
@@ -146,7 +138,6 @@ export const useShortcutStore = create<ShortcutStoreState>((set, get) => ({
   bindings: defaultBindings,
   bindingLabels: initialDerived.bindingLabels,
   commandIdsByBinding: initialDerived.commandIdsByBinding,
-  routingMode: getDefaultRoutingMode(),
   paletteOpen: false,
   recording: false,
   initialized: false,
@@ -162,7 +153,6 @@ export const useShortcutStore = create<ShortcutStoreState>((set, get) => ({
     logWarnings(loaded.warnings);
 
     let nextBindings = state.defaultBindings;
-    let nextRoutingMode = state.routingMode;
 
     if (loaded.file) {
       const candidateBindings = mergeKnownBindings(state.defaultBindings, loaded.file.bindings);
@@ -175,9 +165,6 @@ export const useShortcutStore = create<ShortcutStoreState>((set, get) => ({
       } else {
         nextBindings = candidateBindings;
       }
-      if (loaded.file.routingMode) {
-        nextRoutingMode = loaded.file.routingMode;
-      }
     }
 
     const derived = buildDerivedState(nextBindings, state.platform);
@@ -185,12 +172,11 @@ export const useShortcutStore = create<ShortcutStoreState>((set, get) => ({
       bindings: nextBindings,
       bindingLabels: derived.bindingLabels,
       commandIdsByBinding: derived.commandIdsByBinding,
-      routingMode: nextRoutingMode,
       initialized: true,
       loading: false,
       loadError: null,
     });
-    persistRoutingModeOverride(nextRoutingMode);
+    persistRoutingModeOverride();
   },
 
   setPaletteOpen: (open) => {
@@ -228,7 +214,7 @@ export const useShortcutStore = create<ShortcutStoreState>((set, get) => ({
       bindingLabels: derived.bindingLabels,
       commandIdsByBinding: derived.commandIdsByBinding,
     });
-    void persistShortcuts(candidateBindings, state.routingMode);
+    void persistShortcuts(candidateBindings);
     return { ok: true };
   },
 
@@ -245,7 +231,7 @@ export const useShortcutStore = create<ShortcutStoreState>((set, get) => ({
       bindingLabels: derived.bindingLabels,
       commandIdsByBinding: derived.commandIdsByBinding,
     });
-    void persistShortcuts(candidateBindings, state.routingMode);
+    void persistShortcuts(candidateBindings);
   },
 
   resetAllBindings: () => {
@@ -257,7 +243,7 @@ export const useShortcutStore = create<ShortcutStoreState>((set, get) => ({
       bindingLabels: derived.bindingLabels,
       commandIdsByBinding: derived.commandIdsByBinding,
     });
-    void persistShortcuts(candidateBindings, state.routingMode);
+    void persistShortcuts(candidateBindings);
   },
 
   importBindingsFromJson: (rawText) => {
@@ -274,22 +260,20 @@ export const useShortcutStore = create<ShortcutStoreState>((set, get) => ({
       return { ok: false, conflicts };
     }
 
-    const nextRoutingMode = parsed.file.routingMode ?? state.routingMode;
     const derived = buildDerivedState(candidateBindings, state.platform);
     set({
       bindings: candidateBindings,
       bindingLabels: derived.bindingLabels,
       commandIdsByBinding: derived.commandIdsByBinding,
-      routingMode: nextRoutingMode,
     });
-    persistRoutingModeOverride(nextRoutingMode);
-    void persistShortcuts(candidateBindings, nextRoutingMode);
+    persistRoutingModeOverride();
+    void persistShortcuts(candidateBindings);
     return { ok: true };
   },
 
   exportBindingsToJson: () => {
     const state = get();
-    return JSON.stringify(createShortcutsFile(state.bindings, state.routingMode), null, 2);
+    return JSON.stringify(createShortcutsFile(state.bindings), null, 2);
   },
 
   getBindingsForCommand: (commandId) => {

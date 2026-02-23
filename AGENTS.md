@@ -129,6 +129,16 @@ pnpm format           # 格式化代码
   - 可见文案切换后无 key 泄漏（直接显示 key）
   - 缺失 key 行为符合回退链路
 
+### 统一快捷键系统约束（M6.6+）
+
+- 快捷键能力必须基于统一命令系统：`src/commands/registry.ts` + `src/commands/runtime.ts` + `src/shortcuts/store.ts`。
+- 禁止新增或恢复 `legacy/hybrid` 路由模式；当前仅允许 unified 路径。
+- 新增快捷键功能时，必须先注册 command（含 `id/titleKey/category/contexts/defaultBindings`），再接入 UI。
+- 菜单项/面板项/tooltip 的快捷键显示，必须通过 `useShortcutLabel(commandId, fallback)` 获取，禁止硬编码组合键字符串。
+- 命令可编辑性必须保持一致：需要用户可改键的命令，`visibility` 设为 `user`，并在 Shortcut Keys 页可见。
+- 任意旁路 `window.addEventListener('keydown', ...)` 仅可用于统一运行时初始化前的临时兜底，且必须在 unified 初始化后让位；禁止新增长期并行监听分发路径。
+- 详细规范见：`docs/standards/unified-shortcuts.md`。
+
 ### 文件大小限制
 
 - **单个文件不超过 1000 行**
@@ -167,6 +177,7 @@ pnpm format           # 格式化代码
 - **UI 规范**: [ui-guidelines.md](file:///f:/CodeProjects/PaintBoard/docs/ui-guidelines.md)
 - **架构设计**: [architecture.md](file:///f:/CodeProjects/PaintBoard/docs/architecture.md)
 - **测试策略**: [testing-strategy.md](file:///f:/CodeProjects/PaintBoard/docs/testing-strategy.md)
+- **快捷键规范**: [unified-shortcuts.md](file:///f:/CodeProjects/PaintBoard/docs/standards/unified-shortcuts.md)
 - **开发环境搭建**: [development-setup.md](file:///f:/CodeProjects/PaintBoard/docs/development-setup.md)
 - **开发路线图**: [development-roadmap.md](file:///f:/CodeProjects/PaintBoard/docs/todo/development-roadmap.md)
 - **GPU-First 归档**: [2026-02-05-gpu-first-brush-design.md](file:///f:/CodeProjects/PaintBoard/docs/design/done/2026-02-05-gpu-first-brush-design.md)

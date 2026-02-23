@@ -75,6 +75,7 @@ function AppMenu(): JSX.Element {
   const shortcutSave = useShortcutLabel('file.save', 'Ctrl+S');
   const shortcutSaveAs = useShortcutLabel('file.saveAs', 'Ctrl+Shift+S');
   const shortcutQuickExport = useShortcutLabel('file.quickExport', 'Ctrl+Shift+E');
+  const shortcutSettings = useShortcutLabel('settings.toggle', 'Ctrl+Alt+Shift+U');
   const shortcutBrushPanel = useShortcutLabel('panel.brushSettings.toggle', 'F5');
   const shortcutHistoryPanel = useShortcutLabel('panel.history.toggle', 'Ctrl+H');
   const shortcutPatternLibrary = useShortcutLabel('panel.patternLibrary.toggle', 'F6');
@@ -247,6 +248,7 @@ function AppMenu(): JSX.Element {
           <button className="menu-item" onClick={handleOpenSettings}>
             <Settings size={16} />
             <span>{t('toolbar.menu.settings')}</span>
+            <span className="shortcut">{shortcutSettings}</span>
           </button>
 
           <div
