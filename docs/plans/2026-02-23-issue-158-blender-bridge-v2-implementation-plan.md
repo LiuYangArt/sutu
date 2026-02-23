@@ -306,15 +306,15 @@
 
 ### 8.1 PaintBoard 主仓任务
 
-- [ ] 在 `src/stores/settings.ts` 新增 `bridge` 配置模型与持久化迁移逻辑
-- [ ] 新增 `src/components/BridgePanel/BridgePanel.tsx` + CSS，复用 Quick Export 视觉骨架
-- [ ] 在 `src/components/Toolbar/index.tsx` 增加 Bridge 按钮和打开入口
-- [ ] 在 `src/App.tsx` 增加 `showBridgePanel` 与全局桥接函数（window bridge）
-- [ ] 在 `src/locales/en-US.json`、`src/locales/zh-CN.json` 补齐 Bridge 文案
-- [ ] 新增 `src-tauri/src/bridge/*` 模块与协议实现
-- [ ] 在 `src-tauri/src/lib.rs` 注册 Bridge IPC（避免继续向 `commands.rs` 扩张）
-- [ ] 为 Bridge 模块新增 Rust 单测（codec/framing/state machine）
-- [ ] 补齐 `tests/features/blender-bridge-v2-rust-native-protocol-auto-manual.feature.ts`
+- [x] 在 `src/stores/settings.ts` 新增 `bridge` 配置模型与持久化迁移逻辑
+- [x] 新增 `src/components/BridgePanel/BridgePanel.tsx` + CSS，复用 Quick Export 视觉骨架
+- [x] 在 `src/components/Toolbar/index.tsx` 增加 Bridge 按钮和打开入口
+- [x] 在 `src/App.tsx` 增加 `showBridgePanel` 与全局桥接函数（window bridge）
+- [x] 在 `src/locales/en-US.json`、`src/locales/zh-CN.json` 补齐 Bridge 文案
+- [x] 新增 `src-tauri/src/bridge/*` 模块与协议实现
+- [x] 在 `src-tauri/src/lib.rs` 注册 Bridge IPC（避免继续向 `commands.rs` 扩张）
+- [x] 为 Bridge 模块新增 Rust 单测（codec/framing/state machine）
+- [x] 补齐 `tests/features/blender-bridge-v2-rust-native-protocol-auto-manual.feature.ts`
 
 ### 8.2 Companion 插件仓任务（`sutu_blender_bridge`）
 
