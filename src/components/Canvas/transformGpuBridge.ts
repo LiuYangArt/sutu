@@ -2,6 +2,7 @@ import type { GpuTransformQuality, GpuTransformRenderParams } from '@/gpu';
 import type { Rect } from '@/utils/strokeBuffer';
 import type { TransformBounds, TransformPoint, WarpState } from '@/types/transform';
 import { createQuadFromBounds, invertHomography, solveHomography } from './transformMath';
+import { evaluateWarpBoundary } from './warpSurface';
 import { buildWarpMesh } from './warpMesh';
 
 function clampRectToCanvas(rect: Rect, width: number, height: number): Rect | null {
@@ -45,6 +46,41 @@ function toMatrixTuple(
 function clampSubdivisions(value: number): number {
   if (!Number.isFinite(value)) return 1;
   return Math.max(1, Math.floor(value));
+}
+
+function distancePointToSegment(
+  point: TransformPoint,
+  a: TransformPoint,
+  b: TransformPoint
+): number {
+  const abx = b.x - a.x;
+  const aby = b.y - a.y;
+  const apx = point.x - a.x;
+  const apy = point.y - a.y;
+  const len2 = abx * abx + aby * aby;
+  if (len2 <= 1e-6) {
+    return Math.hypot(apx, apy);
+  }
+  const t = Math.max(0, Math.min(1, (apx * abx + apy * aby) / len2));
+  const projX = a.x + abx * t;
+  const projY = a.y + aby * t;
+  return Math.hypot(point.x - projX, point.y - projY);
+}
+
+function estimateWarpBoundaryCurvaturePx(warp: WarpState): number {
+  const edges: Array<'top' | 'right' | 'bottom' | 'left'> = ['top', 'right', 'bottom', 'left'];
+  const samplesPerEdge = 12;
+  let maxDeviation = 0;
+  for (const edge of edges) {
+    const start = evaluateWarpBoundary(warp, edge, 0);
+    const end = evaluateWarpBoundary(warp, edge, 1);
+    for (let i = 1; i < samplesPerEdge; i += 1) {
+      const t = i / samplesPerEdge;
+      const point = evaluateWarpBoundary(warp, edge, t);
+      maxDeviation = Math.max(maxDeviation, distancePointToSegment(point, start, end));
+    }
+  }
+  return maxDeviation;
 }
 
 function computeWarpCellBounds(
@@ -122,11 +158,20 @@ export interface BuildWarpGpuTransformParamsArgs {
 }
 
 function resolveWarpPreviewSubdivisions(
+  warp: WarpState,
   quality: GpuTransformQuality,
   value: number | undefined
 ): number {
   if (typeof value === 'number') return clampSubdivisions(value);
-  return quality === 'commit' ? 24 : 12;
+  const base = quality === 'commit' ? 48 : 32;
+  const curvaturePx = estimateWarpBoundaryCurvaturePx(warp);
+  if (curvaturePx >= 48) {
+    return quality === 'commit' ? 64 : 56;
+  }
+  if (curvaturePx >= 20) {
+    return quality === 'commit' ? 56 : 48;
+  }
+  return base;
 }
 
 function resolveWarpOuterQuad(warp: WarpState): readonly TransformPoint[] {
@@ -186,8 +231,8 @@ export function buildProjectiveGpuTransformParams(
 export function buildWarpGpuTransformParams(
   args: BuildWarpGpuTransformParamsArgs
 ): GpuTransformRenderParams | null {
-  const subdivisionsX = resolveWarpPreviewSubdivisions(args.quality, args.subdivisionsX);
-  const subdivisionsY = resolveWarpPreviewSubdivisions(args.quality, args.subdivisionsY);
+  const subdivisionsX = resolveWarpPreviewSubdivisions(args.warp, args.quality, args.subdivisionsX);
+  const subdivisionsY = resolveWarpPreviewSubdivisions(args.warp, args.quality, args.subdivisionsY);
   const mesh = buildWarpMesh({
     warp: args.warp,
     sourceBounds: args.sourceBounds,

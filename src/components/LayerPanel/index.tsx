@@ -610,15 +610,42 @@ export function LayerPanel(): JSX.Element {
         return;
       }
 
-      setActiveLayer(layerId);
+      if (layerId === activeLayerId) {
+        setActiveLayer(layerId);
+        return;
+      }
+
+      const win = window as Window & {
+        __canvasCommitTransformBeforeLayerSwitch?: (nextLayerId: string) => Promise<boolean>;
+      };
+      const commitBeforeLayerSwitch = win.__canvasCommitTransformBeforeLayerSwitch;
+      if (!commitBeforeLayerSwitch) {
+        setActiveLayer(layerId);
+        return;
+      }
+
+      void commitBeforeLayerSwitch(layerId)
+        .then((canSwitch) => {
+          if (!canSwitch) {
+            pushToast(t('transform.toast.commitFailed'), { variant: 'error' });
+            return;
+          }
+          setActiveLayer(layerId);
+        })
+        .catch((error) => {
+          console.warn('[LayerPanel] Failed to commit transform before switching layer', error);
+          pushToast(t('transform.toast.commitFailed'), { variant: 'error' });
+        });
     },
     [
       activeLayerId,
       applyLayerSelection,
       displayLayerIds,
       layerSelectionAnchorId,
+      pushToast,
       selectedLayerIds,
       setActiveLayer,
+      t,
     ]
   );
 

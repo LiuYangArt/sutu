@@ -164,6 +164,16 @@ function cloneImageData(imageData: ImageData): ImageData {
   return new ImageData(new Uint8ClampedArray(imageData.data), imageData.width, imageData.height);
 }
 
+function hasAnyPixelDifference(a: ImageData, b: ImageData): boolean {
+  if (a.width !== b.width || a.height !== b.height) return true;
+  const len = a.data.length;
+  if (len !== b.data.length) return true;
+  for (let i = 0; i < len; i += 1) {
+    if (a.data[i] !== b.data[i]) return true;
+  }
+  return false;
+}
+
 function createCanvasFromImageData(imageData: ImageData): HTMLCanvasElement | null {
   const canvas = document.createElement('canvas');
   canvas.width = imageData.width;
@@ -1748,17 +1758,46 @@ export function useFreeTransformTool({
         applyPreviewCpu(current, 'commit');
       }
 
-      const historyLayers: Array<{
+      const collectHistoryLayers = (): Array<{
         layerId: string;
         beforeImage: ImageData;
         afterImage?: ImageData;
-      }> = [];
-      for (const layerId of current.targetLayerIds) {
-        const sourceEntry = sourceMapRef.current.get(layerId);
+      }> => {
+        const layersSnapshot: Array<{
+          layerId: string;
+          beforeImage: ImageData;
+          afterImage?: ImageData;
+        }> = [];
+        for (const layerId of current.targetLayerIds) {
+          const sourceEntry = sourceMapRef.current.get(layerId);
+          const beforeImage = sourceEntry?.beforeImage;
+          const afterImage = renderer.getLayerImageData(layerId);
+          if (!beforeImage || !afterImage) continue;
+          layersSnapshot.push({ layerId, beforeImage, afterImage: cloneImageData(afterImage) });
+        }
+        return layersSnapshot;
+      };
+
+      let historyLayers = collectHistoryLayers();
+      const expectPixelMutation =
+        useWarp || !isIdentityQuadForBounds(current.quad, current.sourceBounds);
+      if (committedGpuTransform && expectPixelMutation && current.targetLayerIds.length === 1) {
+        const layerId = current.targetLayerIds[0];
+        const sourceEntry = layerId ? sourceMapRef.current.get(layerId) : null;
+        const committedLayer = layerId
+          ? historyLayers.find((entry) => entry.layerId === layerId)?.afterImage
+          : null;
         const beforeImage = sourceEntry?.beforeImage;
-        const afterImage = renderer.getLayerImageData(layerId);
-        if (!beforeImage || !afterImage) continue;
-        historyLayers.push({ layerId, beforeImage, afterImage: cloneImageData(afterImage) });
+        if (beforeImage && committedLayer && !hasAnyPixelDifference(beforeImage, committedLayer)) {
+          notifyGpuFallback('gpu-transform-commit-noop-fallback');
+          logGpuTransformDiag('FreeTransform', 'commitSession:gpu-noop-fallback-to-cpu', {
+            layerId,
+            ...buildGpuTransformSessionDiagPayload(current),
+          });
+          applyPreviewCpu(current, 'commit');
+          committedGpuTransform = null;
+          historyLayers = collectHistoryLayers();
+        }
       }
       if (historyLayers.length <= 0) {
         logGpuTransformDiag('FreeTransform', 'commitSession:fail', {

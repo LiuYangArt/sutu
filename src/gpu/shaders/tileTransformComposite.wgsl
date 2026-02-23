@@ -13,6 +13,9 @@ struct TransformUniforms {
   _pad1: u32,
 };
 
+const CELL_CLIP_EPSILON = 1e-3;
+const SOURCE_BOUNDS_EDGE_PADDING = 0.75;
+
 @group(0) @binding(0) var<uniform> uniforms: TransformUniforms;
 @group(0) @binding(1) var base_tex: texture_2d<f32>;
 @group(0) @binding(2) var source_tex: texture_2d<f32>;
@@ -101,7 +104,7 @@ fn point_in_triangle(
   b: vec2<f32>,
   c: vec2<f32>
 ) -> bool {
-  let eps = 1e-3;
+  let eps = CELL_CLIP_EPSILON;
   let e0 = orient2d(a, b, point);
   let e1 = orient2d(b, c, point);
   let e2 = orient2d(c, a, point);
@@ -174,6 +177,10 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
   let local_xy = vec2<u32>(u32(max(pos.x, 0.0)), u32(max(pos.y, 0.0)));
   let base = resolve_base(local_xy);
   let global_xy = to_canvas_global(local_xy);
+  let canvas_xy_center = vec2<f32>(
+    pos.x + f32(uniforms.tile_origin.x),
+    pos.y + f32(uniforms.tile_origin.y)
+  );
   if (!within_canvas(global_xy)) {
     return base;
   }
@@ -183,22 +190,28 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     return base;
   }
 
-  let canvas_xy = vec2<f32>(f32(global_xy.x), f32(global_xy.y));
-  if (!within_cell_quad(canvas_xy)) {
+  if (!within_cell_quad(canvas_xy_center)) {
     return base;
   }
 
-  let src_xy = project_to_source(canvas_xy);
+  let src_xy = project_to_source(canvas_xy_center);
+  let src_bounds_min = uniforms.source_bounds.xy;
+  let src_bounds_max = max(src_bounds_min, uniforms.source_bounds.zw - vec2<f32>(1.0, 1.0));
   if (
-    src_xy.x < uniforms.source_bounds.x ||
-    src_xy.y < uniforms.source_bounds.y ||
-    src_xy.x >= uniforms.source_bounds.z ||
-    src_xy.y >= uniforms.source_bounds.w
+    src_xy.x < src_bounds_min.x - SOURCE_BOUNDS_EDGE_PADDING ||
+    src_xy.y < src_bounds_min.y - SOURCE_BOUNDS_EDGE_PADDING ||
+    src_xy.x > src_bounds_max.x + SOURCE_BOUNDS_EDGE_PADDING ||
+    src_xy.y > src_bounds_max.y + SOURCE_BOUNDS_EDGE_PADDING
   ) {
     return base;
   }
 
-  let sampled = select(sample_preview(src_xy), sample_commit(src_xy), uniforms.quality == 1u);
+  let clamped_src_xy = clamp(src_xy, src_bounds_min, src_bounds_max);
+  let sampled = select(
+    sample_preview(clamped_src_xy),
+    sample_commit(clamped_src_xy),
+    uniforms.quality == 1u
+  );
   let src_alpha = sampled.a * selection_alpha;
   if (src_alpha <= 1e-6) {
     return base;

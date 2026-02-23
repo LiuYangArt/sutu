@@ -39,7 +39,18 @@ describe('tileTransformComposite shader selection sampling', () => {
     expect(shaderSource).toContain('cell_quad_row1: vec4<f32>,');
     expect(shaderSource).toContain('cell_clip: u32,');
     expect(shaderSource).toContain('fn within_cell_quad');
-    expect(shaderSource).toContain('if (!within_cell_quad(canvas_xy)) {');
+    expect(shaderSource).toContain('if (!within_cell_quad(canvas_xy_center)) {');
     expect(shaderSource).toContain('return base;');
+  });
+
+  it('aligns source bounds handling with edge padding and clamped sampling', () => {
+    expect(shaderSource).toContain('const SOURCE_BOUNDS_EDGE_PADDING = 0.75;');
+    expect(shaderSource).toContain('let src_bounds_max = max(src_bounds_min');
+    expect(shaderSource).toContain('src_xy.x < src_bounds_min.x - SOURCE_BOUNDS_EDGE_PADDING');
+    expect(shaderSource).toContain(
+      'let clamped_src_xy = clamp(src_xy, src_bounds_min, src_bounds_max);'
+    );
+    expect(shaderSource).toContain('sample_preview(clamped_src_xy)');
+    expect(shaderSource).toContain('sample_commit(clamped_src_xy)');
   });
 });

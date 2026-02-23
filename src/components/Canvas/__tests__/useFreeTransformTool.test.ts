@@ -550,6 +550,53 @@ describe('useFreeTransformTool', () => {
     expect(fallbackSpy).toHaveBeenCalled();
   });
 
+  it('falls back to CPU commit when GPU commit reports success but pixels remain unchanged', async () => {
+    const image = createPatternImage(48, 48);
+    const original = new ImageData(new Uint8ClampedArray(image.data), image.width, image.height);
+    const fallbackSpy = vi.fn();
+    const renderGpuTransformPreview = vi.fn<[FreeTransformGpuPreviewPayload], boolean>(() => true);
+    const commitGpuTransform = vi.fn<[FreeTransformGpuCommitPayload], Promise<boolean>>(
+      async () => true
+    );
+    const { result, renderer, getCurrentImage } = setupToolHarness({
+      image,
+      width: 48,
+      height: 48,
+      gpuTransformPipelineV1Enabled: true,
+      renderGpuTransformPreview,
+      commitGpuTransform,
+      clearGpuTransformPreview: vi.fn(),
+      onGpuTransformFallback: fallbackSpy,
+    });
+
+    act(() => {
+      expect(result.current.openSession()).toBe(true);
+    });
+    const bounds = result.current.displayBounds;
+    expect(bounds).toBeTruthy();
+    if (!bounds) return;
+
+    act(() => {
+      result.current.updateProperties({
+        x: bounds.x + 6.5,
+        y: bounds.y + 3.25,
+      });
+    });
+    expect(renderer.setLayerImageData).not.toHaveBeenCalled();
+
+    let committed = false;
+    await act(async () => {
+      committed = await result.current.commitSession({ restorePreviousTool: false });
+    });
+    expect(committed).toBe(true);
+    expect(commitGpuTransform).toHaveBeenCalledTimes(1);
+    expect(renderer.setLayerImageData).toHaveBeenCalled();
+    expect(countDifferentPixels(getCurrentImage(), original)).toBeGreaterThan(0);
+    expect(
+      fallbackSpy.mock.calls.some((call) => call[0] === 'gpu-transform-commit-noop-fallback')
+    ).toBe(true);
+  });
+
   it('writes shared floating session after transform commit with selection', async () => {
     const width = 24;
     const height = 24;

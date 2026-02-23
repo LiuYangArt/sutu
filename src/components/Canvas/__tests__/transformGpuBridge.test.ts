@@ -96,4 +96,58 @@ describe('transformGpuBridge', () => {
     expect((params?.dirtyRect?.left ?? 0) <= sourceBounds.x).toBe(true);
     expect((params?.dirtyRect?.top ?? 0) <= sourceBounds.y).toBe(true);
   });
+
+  it('keeps baseline warp preview subdivisions for low-curvature boundaries', () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 160;
+    canvas.height = 120;
+    const sourceBounds = { x: 20, y: 16, width: 80, height: 56 };
+    const quad = createQuadFromBounds(sourceBounds);
+    const warp = createDefaultWarpStateFromQuad(quad);
+
+    const params = buildWarpGpuTransformParams({
+      layerId: 'layer-1',
+      sourceId: 'session-3:layer-1',
+      sourceCanvas: canvas,
+      sourceBounds,
+      warp,
+      useSelectionMask: false,
+      quality: 'preview',
+      canvasWidth: canvas.width,
+      canvasHeight: canvas.height,
+    });
+
+    expect(params?.cells.length).toBe(32 * 32);
+  });
+
+  it('raises preview subdivisions when boundary curvature is high', () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 200;
+    canvas.height = 160;
+    const sourceBounds = { x: 28, y: 24, width: 96, height: 72 };
+    const quad = createQuadFromBounds(sourceBounds);
+    const warp = createDefaultWarpStateFromQuad(quad);
+    warp.corners.tr.handleOut = {
+      x: warp.corners.tr.handleOut.x + 72,
+      y: warp.corners.tr.handleOut.y + 8,
+    };
+    warp.corners.br.handleIn = {
+      x: warp.corners.br.handleIn.x + 72,
+      y: warp.corners.br.handleIn.y - 8,
+    };
+
+    const params = buildWarpGpuTransformParams({
+      layerId: 'layer-1',
+      sourceId: 'session-4:layer-1',
+      sourceCanvas: canvas,
+      sourceBounds,
+      warp,
+      useSelectionMask: false,
+      quality: 'preview',
+      canvasWidth: canvas.width,
+      canvasHeight: canvas.height,
+    });
+
+    expect((params?.cells.length ?? 0) > 32 * 32).toBe(true);
+  });
 });

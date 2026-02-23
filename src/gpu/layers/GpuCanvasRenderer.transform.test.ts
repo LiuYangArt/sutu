@@ -20,6 +20,14 @@ describe('GpuCanvasRenderer transform path', () => {
     expect(rendererSource).toContain('for (let i = 1; i < cells.length; i += 1) {');
     expect(rendererSource).toContain('resolveTransformCellDrawRegion');
     expect(rendererSource).toContain('clipToCell: true');
+    expect(rendererSource).toContain('targetTexture: GPUTexture;');
+    expect(rendererSource).toContain('{ texture: this.transformCellPingTexture }');
+  });
+
+  it('avoids destroying transform uniform buffer before queued work is submitted', () => {
+    expect(rendererSource).toContain('retireTransformUniformBuffer(this.transformUniformBuffer);');
+    expect(rendererSource).toContain('flushRetiredTransformUniformBuffers');
+    expect(rendererSource).toContain('onSubmittedWorkDone()');
   });
 
   it('supports transform source cache release', () => {

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { render, fireEvent, screen, within } from '@testing-library/react';
+import { render, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { LayerPanel } from '../index';
 import { useDocumentStore, type Layer } from '@/stores/document';
 import { useToastStore } from '@/stores/toast';
@@ -24,9 +24,11 @@ describe('LayerPanel multi selection', () => {
     const win = window as Window & {
       __canvasPreviewLayerBlendMode?: (ids: string[], value: Layer['blendMode']) => number;
       __canvasClearLayerBlendModePreview?: () => number;
+      __canvasCommitTransformBeforeLayerSwitch?: (nextLayerId: string) => Promise<boolean>;
     };
     delete win.__canvasPreviewLayerBlendMode;
     delete win.__canvasClearLayerBlendModePreview;
+    delete win.__canvasCommitTransformBeforeLayerSwitch;
 
     const layers: Layer[] = [
       createLayer('layer_a', 'A'),
@@ -175,5 +177,41 @@ describe('LayerPanel multi selection', () => {
 
     fireEvent.mouseLeave(dropdown);
     expect(clearSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('commits active free transform before switching layer', async () => {
+    const commitSpy = vi.fn(async () => true);
+    const win = window as Window & {
+      __canvasCommitTransformBeforeLayerSwitch?: (nextLayerId: string) => Promise<boolean>;
+    };
+    win.__canvasCommitTransformBeforeLayerSwitch = commitSpy;
+
+    render(<LayerPanel />);
+
+    const items = screen.getAllByTestId('layer-item');
+    fireEvent.click(items[1]!);
+
+    expect(commitSpy).toHaveBeenCalledWith('layer_c');
+    await waitFor(() => {
+      expect(useDocumentStore.getState().activeLayerId).toBe('layer_c');
+    });
+  });
+
+  it('blocks layer switch when free transform auto-commit fails', async () => {
+    const commitSpy = vi.fn(async () => false);
+    const win = window as Window & {
+      __canvasCommitTransformBeforeLayerSwitch?: (nextLayerId: string) => Promise<boolean>;
+    };
+    win.__canvasCommitTransformBeforeLayerSwitch = commitSpy;
+
+    render(<LayerPanel />);
+
+    const items = screen.getAllByTestId('layer-item');
+    fireEvent.click(items[1]!);
+
+    await waitFor(() => {
+      expect(useDocumentStore.getState().activeLayerId).toBe('layer_d');
+    });
+    expect(useToastStore.getState().toasts.length).toBeGreaterThan(0);
   });
 });

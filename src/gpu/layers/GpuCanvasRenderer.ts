@@ -356,6 +356,8 @@ export class GpuCanvasRenderer {
   private transformUniformStride: number;
   private transformUniformSlots: number;
   private transformUniformWriteIndex = 0;
+  private retiredTransformUniformBuffers: GPUBuffer[] = [];
+  private transformUniformRetireScheduled = false;
   private transformSourceTextures: Map<
     string,
     {
@@ -378,6 +380,8 @@ export class GpuCanvasRenderer {
   private workTileViewB: GPUTextureView;
   private activePreviewTexture: GPUTexture;
   private activePreviewView: GPUTextureView;
+  private transformCellPingTexture: GPUTexture;
+  private transformCellPingView: GPUTextureView;
 
   private width: number;
   private height: number;
@@ -717,6 +721,8 @@ export class GpuCanvasRenderer {
     this.workTileViewB = this.workTileTextureB.createView();
     this.activePreviewTexture = this.createTileRenderTexture('Active Preview Tile');
     this.activePreviewView = this.activePreviewTexture.createView();
+    this.transformCellPingTexture = this.createTileRenderTexture('Transform Cell Ping Tile');
+    this.transformCellPingView = this.transformCellPingTexture.createView();
 
     this.rebuildVisibleTiles();
   }
@@ -879,6 +885,7 @@ export class GpuCanvasRenderer {
       });
       pass.end();
       this.device.queue.submit([encoder.finish()]);
+      this.flushRetiredTransformUniformBuffers();
       return;
     }
 
@@ -908,7 +915,9 @@ export class GpuCanvasRenderer {
       this.curvesLut.update(curvesPreview);
     }
     if (transformPreview) {
-      this.ensureTransformUniformBufferCapacity(this.visibleTiles.length);
+      this.ensureTransformUniformBufferCapacity(
+        this.estimateTransformUniformSlotsForTiles(this.visibleTiles.length, transformPreview)
+      );
     }
     this.layerBlendUniformWriteIndex = 0;
     this.gradientUniformWriteIndex = 0;
@@ -1011,6 +1020,7 @@ export class GpuCanvasRenderer {
               }
               const didRenderTransformPreview = this.renderTransformCompositePass({
                 encoder,
+                targetTexture: this.activePreviewTexture,
                 targetView: this.activePreviewView,
                 tileView: activeSource.view,
                 sourceView: transformSourceView,
@@ -1112,6 +1122,7 @@ export class GpuCanvasRenderer {
       clearPass.end();
     }
     this.device.queue.submit([encoder.finish()]);
+    this.flushRetiredTransformUniformBuffers();
   }
 
   renderLayerStackFrameWithGradientPreview(
@@ -1183,7 +1194,9 @@ export class GpuCanvasRenderer {
     const sourceView = this.resolveTransformSourceView(transform);
     if (!sourceView) return [];
 
-    this.ensureTransformUniformBufferCapacity(tiles.length);
+    this.ensureTransformUniformBufferCapacity(
+      this.estimateTransformUniformSlotsForTiles(tiles.length, transform)
+    );
     this.transformUniformWriteIndex = 0;
     const selectionView = transform.useSelectionMask
       ? (this.selectionMask.getTextureView() ?? this.whiteMaskView)
@@ -1232,6 +1245,7 @@ export class GpuCanvasRenderer {
 
         const didRenderTransform = this.renderTransformCompositePass({
           encoder,
+          targetTexture: activeLayerTmpTexture,
           targetView: activeLayerTmpView,
           tileView: existingTile.view,
           sourceView,
@@ -1259,6 +1273,7 @@ export class GpuCanvasRenderer {
         const newTile = this.layerStore.getOrCreateTile(layerId, coord);
         this.renderTransformCompositePass({
           encoder,
+          targetTexture: newTile.texture,
           targetView: newTile.view,
           tileView: this.transparentLayerView,
           sourceView,
@@ -1280,6 +1295,7 @@ export class GpuCanvasRenderer {
     }
 
     this.device.queue.submit([encoder.finish()]);
+    this.flushRetiredTransformUniformBuffers();
     if (activeLayerTmpTexture) {
       activeLayerTmpTexture.destroy();
     }
@@ -2801,6 +2817,7 @@ export class GpuCanvasRenderer {
 
   private renderTransformCompositePass(args: {
     encoder: GPUCommandEncoder;
+    targetTexture: GPUTexture;
     targetView: GPUTextureView;
     tileView: GPUTextureView;
     sourceView: GPUTextureView;
@@ -2812,6 +2829,7 @@ export class GpuCanvasRenderer {
   }): boolean {
     const {
       encoder,
+      targetTexture,
       targetView,
       tileView,
       sourceView,
@@ -2840,6 +2858,7 @@ export class GpuCanvasRenderer {
       height: tileRect.height,
     };
     let hasRenderedAnyCell = false;
+    let baseSourceView = tileView;
     const renderCell = (
       cell: (typeof cells)[number],
       viewport: TileDrawRegion,
@@ -2867,7 +2886,7 @@ export class GpuCanvasRenderer {
               size: TRANSFORM_UNIFORM_BYTES,
             },
           },
-          { binding: 1, resource: tileView },
+          { binding: 1, resource: baseSourceView },
           { binding: 2, resource: sourceView },
           { binding: 3, resource: selectionView },
         ],
@@ -2895,6 +2914,14 @@ export class GpuCanvasRenderer {
     const firstCell = cells[0];
     if (!firstCell) return false;
     renderCell(firstCell, fullViewport, loadExistingTarget ? 'load' : 'clear');
+    if (hasRenderedAnyCell && cells.length > 1) {
+      encoder.copyTextureToTexture(
+        { texture: targetTexture },
+        { texture: this.transformCellPingTexture },
+        [this.tileSize, this.tileSize, 1]
+      );
+      baseSourceView = this.transformCellPingView;
+    }
 
     for (let i = 1; i < cells.length; i += 1) {
       const cell = cells[i];
@@ -2906,6 +2933,14 @@ export class GpuCanvasRenderer {
       });
       if (!cellDrawRegion) continue;
       renderCell(cell, cellDrawRegion, 'load');
+      if (hasRenderedAnyCell && i < cells.length - 1) {
+        encoder.copyTextureToTexture(
+          { texture: targetTexture },
+          { texture: this.transformCellPingTexture },
+          [this.tileSize, this.tileSize, 1]
+        );
+        baseSourceView = this.transformCellPingView;
+      }
     }
     return hasRenderedAnyCell;
   }
@@ -3317,9 +3352,44 @@ export class GpuCanvasRenderer {
     while (nextSlots < requiredSlots) {
       nextSlots *= 2;
     }
-    this.transformUniformBuffer.destroy();
+    this.retireTransformUniformBuffer(this.transformUniformBuffer);
     this.transformUniformSlots = nextSlots;
     this.transformUniformBuffer = this.createTransformUniformBuffer(this.transformUniformSlots);
+  }
+
+  private estimateTransformUniformSlotsForTiles(
+    tileCount: number,
+    transform: GpuTransformRenderParams
+  ): number {
+    const normalizedTileCount = Math.max(1, tileCount);
+    const perTilePassCount = Math.max(1, transform.cells.length);
+    return normalizedTileCount * perTilePassCount;
+  }
+
+  private retireTransformUniformBuffer(buffer: GPUBuffer): void {
+    this.retiredTransformUniformBuffers.push(buffer);
+  }
+
+  private flushRetiredTransformUniformBuffers(): void {
+    if (this.retiredTransformUniformBuffers.length <= 0 || this.transformUniformRetireScheduled) {
+      return;
+    }
+    this.transformUniformRetireScheduled = true;
+    void this.device.queue
+      .onSubmittedWorkDone()
+      .catch(() => undefined)
+      .then(() => {
+        const retired = this.retiredTransformUniformBuffers.splice(0);
+        for (const buffer of retired) {
+          buffer.destroy();
+        }
+      })
+      .finally(() => {
+        this.transformUniformRetireScheduled = false;
+        if (this.retiredTransformUniformBuffers.length > 0) {
+          this.flushRetiredTransformUniformBuffers();
+        }
+      });
   }
 
   private nextLayerBlendUniformOffset(): number {
