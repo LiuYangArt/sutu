@@ -398,6 +398,12 @@ impl BridgeRuntimeManager {
     }
 }
 
+impl Default for BridgeRuntimeManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 pub fn global_bridge_runtime() -> &'static BridgeRuntimeManager {
     static RUNTIME: OnceLock<BridgeRuntimeManager> = OnceLock::new();
     RUNTIME.get_or_init(BridgeRuntimeManager::new)
