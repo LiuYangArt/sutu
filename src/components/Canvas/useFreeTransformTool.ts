@@ -67,6 +67,8 @@ import { logGpuTransformDiag } from './transformGpuDiag';
 const LOCAL_HISTORY_LIMIT = 200;
 const WARP_SOFT_UV_PROJECT_SUBDIVISIONS = 28;
 const WARP_SOFT_MIN_COMMIT_DELTA_PX = 0.5;
+const WARP_BEZIER_HANDLE_PREVIEW_MAX_SUBDIVISIONS = 22;
+const APPLY_SNAPSHOT_WARP_CLONED_OPTIONS = { warpAlreadyCloned: true } as const;
 
 interface UseFreeTransformToolParams {
   currentTool: ToolType;
@@ -1006,6 +1008,7 @@ export function useFreeTransformTool({
   const gpuPreviewRafRef = useRef<number | null>(null);
   const pendingGpuPreviewSessionRef = useRef<TransformSessionState | null>(null);
   const gpuTransformSourceIdsRef = useRef<Set<string>>(new Set());
+  const warpPreviewMaxSubdivisionsRef = useRef<number | null>(null);
 
   useEffect(() => {
     sessionRef.current = session;
@@ -1117,6 +1120,10 @@ export function useFreeTransformTool({
         !!sourceEntry.baseImage &&
         !!sourceEntry.floatingImage;
       const useWarp = shouldUseWarpRender(target);
+      const previewMaxSubdivisions =
+        quality === 'preview' && useWarp
+          ? (warpPreviewMaxSubdivisionsRef.current ?? undefined)
+          : undefined;
       const useSelectionMask = !!target.selectionBefore?.hasSelection && !hasSplitSelectionSource;
 
       const sourceImage = hasSplitSelectionSource
@@ -1169,6 +1176,7 @@ export function useFreeTransformTool({
             quality,
             canvasWidth: width,
             canvasHeight: height,
+            previewMaxSubdivisions,
           })
         : buildProjectiveGpuTransformParams({
             layerId,
@@ -1481,6 +1489,7 @@ export function useFreeTransformTool({
     sourceMapRef.current.clear();
     setDragState(null);
     dragRef.current = null;
+    warpPreviewMaxSubdivisionsRef.current = null;
     suppressNextDoubleClickCommitRef.current = false;
     setSession(null);
     sessionRef.current = null;
@@ -1944,17 +1953,26 @@ export function useFreeTransformTool({
   );
 
   const applySnapshot = useCallback(
-    (quad: TransformPoint[], pivot: TransformPoint, pushUndo: boolean, warp?: WarpState) => {
+    (
+      quad: TransformPoint[],
+      pivot: TransformPoint,
+      pushUndo: boolean,
+      warp?: WarpState,
+      options?: { warpAlreadyCloned?: boolean }
+    ) => {
       const current = sessionRef.current;
       if (!current) return;
 
-      const nextWarp = warp
-        ? cloneWarpState(warp)
-        : mapWarpByHomography({
-            warp: current.warp,
-            sourceQuad: current.quad,
-            destinationQuad: quad,
-          });
+      let nextWarp: WarpState;
+      if (warp) {
+        nextWarp = options?.warpAlreadyCloned ? warp : cloneWarpState(warp);
+      } else {
+        nextWarp = mapWarpByHomography({
+          warp: current.warp,
+          sourceQuad: current.quad,
+          destinationQuad: quad,
+        });
+      }
 
       const cornerIds: WarpCornerId[] = ['tl', 'tr', 'br', 'bl'];
       for (const cornerId of cornerIds) {
@@ -2126,6 +2144,7 @@ export function useFreeTransformTool({
         scale,
       });
       if (hit.kind === 'none') return false;
+      warpPreviewMaxSubdivisionsRef.current = null;
 
       if (current.modeLock === 'warp' && (event.detail ?? 1) >= 2) {
         const cornerAnchorIndex = parseWarpAnchorIndex(hit.kind);
@@ -2135,7 +2154,13 @@ export function useFreeTransformTool({
           const nextWarp = cloneWarpState(current.warp);
           nextWarp.corners[cornerId].smooth = !nextWarp.corners[cornerId].smooth;
           suppressNextDoubleClickCommitRef.current = true;
-          applySnapshot(current.quad, current.pivot, true, nextWarp);
+          applySnapshot(
+            current.quad,
+            current.pivot,
+            true,
+            nextWarp,
+            APPLY_SNAPSHOT_WARP_CLONED_OPTIONS
+          );
           return true;
         }
       }
@@ -2191,6 +2216,9 @@ export function useFreeTransformTool({
           event.shiftKey,
         softWarpDeformationIndex,
       };
+      if (current.modeLock === 'warp' && parseWarpBezierHandle(hit.kind)) {
+        warpPreviewMaxSubdivisionsRef.current = WARP_BEZIER_HANDLE_PREVIEW_MAX_SUBDIVISIONS;
+      }
       logGpuTransformDiag('FreeTransform', 'handlePointerDown:captured', {
         pointerId: event.pointerId,
         handle: hit.kind,
@@ -2227,7 +2255,13 @@ export function useFreeTransformTool({
         const nextWarp = cloneWarpState(drag.startWarp);
         updateWarpSoftDeformationDelta(nextWarp, drag.softWarpDeformationIndex, { x: dx, y: dy });
         const nextQuad = warpStateToQuad(nextWarp);
-        applySnapshot(nextQuad, drag.startPivot, false, nextWarp);
+        applySnapshot(
+          nextQuad,
+          drag.startPivot,
+          false,
+          nextWarp,
+          APPLY_SNAPSHOT_WARP_CLONED_OPTIONS
+        );
         return;
       }
 
@@ -2241,7 +2275,8 @@ export function useFreeTransformTool({
           nextQuad,
           { x: drag.startPivot.x + dx, y: drag.startPivot.y + dy },
           false,
-          mapWarpForQuad(nextQuad)
+          mapWarpForQuad(nextQuad),
+          APPLY_SNAPSHOT_WARP_CLONED_OPTIONS
         );
         return;
       }
@@ -2257,7 +2292,13 @@ export function useFreeTransformTool({
           delta = Math.round(delta / step) * step;
         }
         const nextQuad = rotatePointsAroundPivot(drag.startQuad, drag.startPivot, delta);
-        applySnapshot(nextQuad, drag.startPivot, false, mapWarpForQuad(nextQuad));
+        applySnapshot(
+          nextQuad,
+          drag.startPivot,
+          false,
+          mapWarpForQuad(nextQuad),
+          APPLY_SNAPSHOT_WARP_CLONED_OPTIONS
+        );
         return;
       }
 
@@ -2266,7 +2307,13 @@ export function useFreeTransformTool({
         if (cornerIndex !== null && drag.startQuad[cornerIndex]) {
           const nextQuad = clonePoints(drag.startQuad);
           nextQuad[cornerIndex] = clonePoint(point);
-          applySnapshot(nextQuad, drag.startPivot, false, mapWarpForQuad(nextQuad));
+          applySnapshot(
+            nextQuad,
+            drag.startPivot,
+            false,
+            mapWarpForQuad(nextQuad),
+            APPLY_SNAPSHOT_WARP_CLONED_OPTIONS
+          );
         }
         return;
       }
@@ -2284,7 +2331,13 @@ export function useFreeTransformTool({
               y: opposite.y - dy,
             };
           }
-          applySnapshot(nextQuad, drag.startPivot, false, mapWarpForQuad(nextQuad));
+          applySnapshot(
+            nextQuad,
+            drag.startPivot,
+            false,
+            mapWarpForQuad(nextQuad),
+            APPLY_SNAPSHOT_WARP_CLONED_OPTIONS
+          );
         }
         return;
       }
@@ -2341,7 +2394,13 @@ export function useFreeTransformTool({
             }
             break;
         }
-        applySnapshot(nextQuad, drag.startPivot, false, mapWarpForQuad(nextQuad));
+        applySnapshot(
+          nextQuad,
+          drag.startPivot,
+          false,
+          mapWarpForQuad(nextQuad),
+          APPLY_SNAPSHOT_WARP_CLONED_OPTIONS
+        );
         return;
       }
 
@@ -2356,7 +2415,13 @@ export function useFreeTransformTool({
               updateWarpCornerFromAnchor(nextWarp, cornerId, point);
             }
             const nextQuad = warpStateToQuad(nextWarp);
-            applySnapshot(nextQuad, drag.startPivot, false, nextWarp);
+            applySnapshot(
+              nextQuad,
+              drag.startPivot,
+              false,
+              nextWarp,
+              APPLY_SNAPSHOT_WARP_CLONED_OPTIONS
+            );
           }
           return;
         }
@@ -2373,10 +2438,7 @@ export function useFreeTransformTool({
 
           if (corner.smooth && !drag.altKey) {
             const anchor = corner.anchor;
-            const vector =
-              bezierHandle.side === 'in'
-                ? { x: point.x - anchor.x, y: point.y - anchor.y }
-                : { x: point.x - anchor.x, y: point.y - anchor.y };
+            const vector = { x: point.x - anchor.x, y: point.y - anchor.y };
             const mirrored = {
               x: anchor.x - vector.x,
               y: anchor.y - vector.y,
@@ -2389,7 +2451,13 @@ export function useFreeTransformTool({
           }
 
           const nextQuad = warpStateToQuad(nextWarp);
-          applySnapshot(nextQuad, drag.startPivot, false, nextWarp);
+          applySnapshot(
+            nextQuad,
+            drag.startPivot,
+            false,
+            nextWarp,
+            APPLY_SNAPSHOT_WARP_CLONED_OPTIONS
+          );
         }
         return;
       }
@@ -2452,7 +2520,13 @@ export function useFreeTransformTool({
           nextBounds,
           preserveAspect: resolveAspectLocked(current.linkEnabled, drag.shiftKey),
         });
-        applySnapshot(scaled, drag.startPivot, false, mapWarpForQuad(scaled));
+        applySnapshot(
+          scaled,
+          drag.startPivot,
+          false,
+          mapWarpForQuad(scaled),
+          APPLY_SNAPSHOT_WARP_CLONED_OPTIONS
+        );
       }
     },
     [applySnapshot]
@@ -2472,6 +2546,7 @@ export function useFreeTransformTool({
       dragRef.current = null;
       setDragState(null);
       let finalWarp = current.warp;
+      let finalWarpAlreadyCloned = false;
       if (drag.handle === 'warp-soft-body' && drag.softWarpDeformationIndex !== null) {
         const deformation =
           current.warp.softField?.deformations[drag.softWarpDeformationIndex] ?? null;
@@ -2481,9 +2556,13 @@ export function useFreeTransformTool({
           const cleanedWarp = cloneWarpState(current.warp);
           removeWarpSoftDeformation(cleanedWarp, drag.softWarpDeformationIndex);
           finalWarp = cleanedWarp;
+          finalWarpAlreadyCloned = true;
         }
       }
-      applySnapshot(current.quad, current.pivot, true, finalWarp);
+      applySnapshot(current.quad, current.pivot, true, finalWarp, {
+        warpAlreadyCloned: finalWarpAlreadyCloned,
+      });
+      warpPreviewMaxSubdivisionsRef.current = null;
       const persisted = sessionRef.current;
       if (persisted && canUseGpuProjectivePath(persisted, false)) {
         logGpuTransformDiag('FreeTransform', 'handlePointerUp:schedule-post-up-preview', {

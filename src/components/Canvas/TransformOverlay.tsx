@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import type { WarpCornerId } from '@/types/transform';
 import type { TransformSessionState } from '@/types/transform';
 import {
+  evaluateWarpBoundary,
   evaluateWarpSurface,
   getWarpCornerAnchorIndex,
   isWarpCornerAnchorIndex,
@@ -26,6 +27,7 @@ const TRANSFORM_OUTLINE_STROKE_WIDTH = 2;
 const TRANSFORM_GUIDE_STROKE_WIDTH = 1;
 const WARP_GUIDE_T_VALUES: readonly number[] = [1 / 3, 2 / 3];
 const WARP_GUIDE_SAMPLE_COUNT = 24;
+const WARP_BOUNDARY_SAMPLE_COUNT = 40;
 
 function isWarpSoftDebugEnabled(): boolean {
   if (typeof window === 'undefined') return false;
@@ -112,7 +114,25 @@ export function TransformOverlay({
       ) ?? [];
 
     const warpGuidePolylines: string[] = [];
+    const warpBoundaryPolylines: string[] = [];
     if (warpModeVisible) {
+      const boundaryEdges: Array<'top' | 'right' | 'bottom' | 'left'> = [
+        'top',
+        'right',
+        'bottom',
+        'left',
+      ];
+      for (const edge of boundaryEdges) {
+        const points: string[] = [];
+        for (let i = 0; i <= WARP_BOUNDARY_SAMPLE_COUNT; i += 1) {
+          const t = i / WARP_BOUNDARY_SAMPLE_COUNT;
+          const p = evaluateWarpBoundary(session.warp, edge, t);
+          const screen = toScreenPoint(p.x, p.y);
+          points.push(`${screen.x},${screen.y}`);
+        }
+        warpBoundaryPolylines.push(points.join(' '));
+      }
+
       const buildGuidePolyline = (
         resolver: (index: number, sampleCount: number) => { u: number; v: number }
       ): string => {
@@ -178,6 +198,7 @@ export function TransformOverlay({
       cornerHandles,
       cornerAnchorIndexes,
       selectionPolylines,
+      warpBoundaryPolylines,
       warpGuidePolylines,
       warpSoftDebugCircles,
     };
@@ -191,12 +212,24 @@ export function TransformOverlay({
     <svg className="transform-overlay-svg" aria-hidden="true">
       {overlayGeometry ? (
         <>
-          <polygon
-            points={overlayGeometry.quadPoints}
-            fill="none"
-            stroke={TRANSFORM_GUIDE_STROKE_COLOR}
-            strokeWidth={TRANSFORM_OUTLINE_STROKE_WIDTH}
-          />
+          {overlayGeometry.warpModeVisible ? (
+            overlayGeometry.warpBoundaryPolylines.map((points, index) => (
+              <polyline
+                key={`warp-boundary-${index}`}
+                points={points}
+                fill="none"
+                stroke={TRANSFORM_GUIDE_STROKE_COLOR}
+                strokeWidth={TRANSFORM_OUTLINE_STROKE_WIDTH}
+              />
+            ))
+          ) : (
+            <polygon
+              points={overlayGeometry.quadPoints}
+              fill="none"
+              stroke={TRANSFORM_GUIDE_STROKE_COLOR}
+              strokeWidth={TRANSFORM_OUTLINE_STROKE_WIDTH}
+            />
+          )}
           {overlayGeometry.warpModeVisible
             ? overlayGeometry.warpGuidePolylines.map((points, index) => (
                 <polyline

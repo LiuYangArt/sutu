@@ -919,6 +919,10 @@ export class GpuCanvasRenderer {
         this.estimateTransformUniformSlotsForTiles(this.visibleTiles.length, transformPreview)
       );
     }
+    const transformCellBuckets =
+      transformPreview && transformPreview.layerId === activeLayer?.id
+        ? this.bucketTransformCellsByTiles(transformPreview, this.visibleTiles)
+        : null;
     this.layerBlendUniformWriteIndex = 0;
     this.gradientUniformWriteIndex = 0;
     this.curvesUniformWriteIndex = 0;
@@ -1004,40 +1008,46 @@ export class GpuCanvasRenderer {
             };
           }
         } else if (transformPreview && transformPreview.layerId === activeLayer.id) {
-          const previewDrawRegion = transformPreview.dirtyRect
-            ? computeTileDrawRegion(rect, transformPreview.dirtyRect)
-            : { x: 0, y: 0, width: rect.width, height: rect.height };
-          if (previewDrawRegion) {
-            const transformSourceView = this.resolveTransformSourceView(transformPreview);
-            if (transformSourceView) {
-              const preserveOutsideDirtyRegion = !this.isFullTileDraw(previewDrawRegion, rect);
-              if (preserveOutsideDirtyRegion) {
-                encoder.copyTextureToTexture(
-                  { texture: activeSource.texture },
-                  { texture: this.activePreviewTexture },
-                  [this.tileSize, this.tileSize, 1]
-                );
-              }
-              const didRenderTransformPreview = this.renderTransformCompositePass({
-                encoder,
-                targetTexture: this.activePreviewTexture,
-                targetView: this.activePreviewView,
-                tileView: activeSource.view,
-                sourceView: transformSourceView,
-                selectionView: transformPreview.useSelectionMask
-                  ? selectionView
-                  : this.whiteMaskView,
-                tileRect: rect,
-                drawRegion: previewDrawRegion,
-                transform: transformPreview,
-                loadExistingTarget: preserveOutsideDirtyRegion,
-              });
-              if (didRenderTransformPreview) {
-                activeSource = {
-                  texture: this.activePreviewTexture,
-                  view: this.activePreviewView,
-                  source: 'active-preview',
-                };
+          const transformCellsForTile = transformCellBuckets?.get(this.getTileKey(coord));
+          if (!transformCellsForTile || transformCellsForTile.length <= 0) {
+            // Keep active source unchanged when warp cells do not intersect this tile.
+          } else {
+            const previewDrawRegion = transformPreview.dirtyRect
+              ? computeTileDrawRegion(rect, transformPreview.dirtyRect)
+              : { x: 0, y: 0, width: rect.width, height: rect.height };
+            if (previewDrawRegion) {
+              const transformSourceView = this.resolveTransformSourceView(transformPreview);
+              if (transformSourceView) {
+                const preserveOutsideDirtyRegion = !this.isFullTileDraw(previewDrawRegion, rect);
+                if (preserveOutsideDirtyRegion) {
+                  encoder.copyTextureToTexture(
+                    { texture: activeSource.texture },
+                    { texture: this.activePreviewTexture },
+                    [this.tileSize, this.tileSize, 1]
+                  );
+                }
+                const didRenderTransformPreview = this.renderTransformCompositePass({
+                  encoder,
+                  targetTexture: this.activePreviewTexture,
+                  targetView: this.activePreviewView,
+                  tileView: activeSource.view,
+                  sourceView: transformSourceView,
+                  selectionView: transformPreview.useSelectionMask
+                    ? selectionView
+                    : this.whiteMaskView,
+                  tileRect: rect,
+                  drawRegion: previewDrawRegion,
+                  transform: transformPreview,
+                  candidateCells: transformCellsForTile,
+                  loadExistingTarget: preserveOutsideDirtyRegion,
+                });
+                if (didRenderTransformPreview) {
+                  activeSource = {
+                    texture: this.activePreviewTexture,
+                    view: this.activePreviewView,
+                    source: 'active-preview',
+                  };
+                }
               }
             }
           }
@@ -1201,6 +1211,7 @@ export class GpuCanvasRenderer {
     const selectionView = transform.useSelectionMask
       ? (this.selectionMask.getTextureView() ?? this.whiteMaskView)
       : this.whiteMaskView;
+    const transformCellBuckets = this.bucketTransformCellsByTiles(transform, tiles);
 
     const encoder = this.device.createCommandEncoder();
     let activeLayerTmpTexture: GPUTexture | null = null;
@@ -1208,6 +1219,8 @@ export class GpuCanvasRenderer {
     const committedTiles: TileCoord[] = [];
 
     for (const coord of tiles) {
+      const transformCellsForTile = transformCellBuckets.get(this.getTileKey(coord));
+      if (!transformCellsForTile || transformCellsForTile.length <= 0) continue;
       const rect = this.layerStore.getTileRect(coord);
       if (rect.width <= 0 || rect.height <= 0) continue;
       const drawRegion = computeTileDrawRegion(rect, dirtyRect);
@@ -1253,6 +1266,7 @@ export class GpuCanvasRenderer {
           tileRect: rect,
           drawRegion,
           transform,
+          candidateCells: transformCellsForTile,
           loadExistingTarget: preserveOutsideDirtyRegion,
         });
         if (didRenderTransform) {
@@ -1281,6 +1295,7 @@ export class GpuCanvasRenderer {
           tileRect: rect,
           drawRegion,
           transform,
+          candidateCells: transformCellsForTile,
         });
         historyCapture?.store.captureAfterTile(
           historyCapture.entryId,
@@ -2825,6 +2840,7 @@ export class GpuCanvasRenderer {
     tileRect: TileRect;
     drawRegion?: TileDrawRegion;
     transform: GpuTransformRenderParams;
+    candidateCells?: readonly GpuTransformRenderParams['cells'][number][];
     loadExistingTarget?: boolean;
   }): boolean {
     const {
@@ -2837,19 +2853,23 @@ export class GpuCanvasRenderer {
       tileRect,
       drawRegion,
       transform,
+      candidateCells,
       loadExistingTarget,
     } = args;
     const cells =
-      transform.cells.length > 0
-        ? transform.cells
-        : [
-            {
-              row: 0,
-              col: 0,
-              inverseMatrix: [1, 0, 0, 0, 1, 0, 0, 0, 1] as const,
-              destinationQuad: transform.quad,
-            },
-          ];
+      candidateCells && candidateCells.length > 0
+        ? candidateCells
+        : transform.cells.length > 0
+          ? transform.cells
+          : [
+              {
+                row: 0,
+                col: 0,
+                inverseMatrix: [1, 0, 0, 0, 1, 0, 0, 0, 1] as const,
+                destinationQuad: transform.quad,
+              },
+            ];
+    if (candidateCells && candidateCells.length <= 0) return false;
 
     let hasRenderedAnyCell = false;
     let baseSourceView = tileView;
@@ -3002,6 +3022,77 @@ export class GpuCanvasRenderer {
       width: right - left,
       height: bottom - top,
     };
+  }
+
+  private bucketTransformCellsByTiles(
+    transform: GpuTransformRenderParams,
+    tiles: readonly TileCoord[]
+  ): Map<string, GpuTransformRenderParams['cells']> {
+    const buckets = new Map<string, GpuTransformRenderParams['cells']>();
+    if (tiles.length <= 0) return buckets;
+
+    let minTileX = Number.POSITIVE_INFINITY;
+    let minTileY = Number.POSITIVE_INFINITY;
+    let maxTileX = Number.NEGATIVE_INFINITY;
+    let maxTileY = Number.NEGATIVE_INFINITY;
+    for (const tile of tiles) {
+      minTileX = Math.min(minTileX, tile.x);
+      minTileY = Math.min(minTileY, tile.y);
+      maxTileX = Math.max(maxTileX, tile.x);
+      maxTileY = Math.max(maxTileY, tile.y);
+    }
+    if (
+      !Number.isFinite(minTileX) ||
+      !Number.isFinite(minTileY) ||
+      !Number.isFinite(maxTileX) ||
+      !Number.isFinite(maxTileY)
+    ) {
+      return buckets;
+    }
+
+    const cells =
+      transform.cells.length > 0
+        ? transform.cells
+        : [
+            {
+              row: 0,
+              col: 0,
+              inverseMatrix: [1, 0, 0, 0, 1, 0, 0, 0, 1] as const,
+              destinationQuad: transform.quad,
+            },
+          ];
+    for (const cell of cells) {
+      const quad = cell.destinationQuad;
+      const minX = Math.min(quad[0] ?? 0, quad[2] ?? 0, quad[4] ?? 0, quad[6] ?? 0);
+      const maxX = Math.max(quad[0] ?? 0, quad[2] ?? 0, quad[4] ?? 0, quad[6] ?? 0);
+      const minY = Math.min(quad[1] ?? 0, quad[3] ?? 0, quad[5] ?? 0, quad[7] ?? 0);
+      const maxY = Math.max(quad[1] ?? 0, quad[3] ?? 0, quad[5] ?? 0, quad[7] ?? 0);
+
+      let startTileX = Math.floor(minX / this.tileSize);
+      let endTileXExclusive = Math.ceil(maxX / this.tileSize);
+      let startTileY = Math.floor(minY / this.tileSize);
+      let endTileYExclusive = Math.ceil(maxY / this.tileSize);
+
+      startTileX = Math.max(minTileX, startTileX);
+      startTileY = Math.max(minTileY, startTileY);
+      endTileXExclusive = Math.min(maxTileX + 1, endTileXExclusive);
+      endTileYExclusive = Math.min(maxTileY + 1, endTileYExclusive);
+
+      if (endTileXExclusive <= startTileX || endTileYExclusive <= startTileY) continue;
+      for (let tileY = startTileY; tileY < endTileYExclusive; tileY += 1) {
+        for (let tileX = startTileX; tileX < endTileXExclusive; tileX += 1) {
+          const key = `${tileX}_${tileY}`;
+          let bucket = buckets.get(key);
+          if (!bucket) {
+            bucket = [];
+            buckets.set(key, bucket);
+          }
+          bucket.push(cell);
+        }
+      }
+    }
+
+    return buckets;
   }
 
   private syncCanvasDimensionsIfNeeded(): void {

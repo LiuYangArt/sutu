@@ -142,3 +142,80 @@ GPU warp 在 cell 复合时与 CPU 光栅化语义不一致，叠加导致边界
 1. 角点 handle 的交互迟滞降低，和中部点拖拽体感更接近。  
 2. seam 修复不回归（几何语义保持 triangle 同构）。  
 3. 自动化回归继续全绿。
+
+## 12. 四次性能优化（2026-02-24 凌晨，tile 分桶）
+
+### 12.1 现象
+
+虽然单 tile 内已做 `cellRenderQueue` 过滤，但 preview/commit 仍存在 `tile x cells` 的遍历成本：每个 tile 都要扫描全量 cells 才能得到交集队列。
+
+### 12.2 处理
+
+1. 在进入 tile 循环前先构建 `bucketTransformCellsByTiles`，把 cells 预分配到可能命中的 tile。  
+2. tile 循环内直接取 `transformCellsForTile`，无命中则跳过该 tile 的 transform 逻辑。  
+3. `renderTransformCompositePass` 增加 `candidateCells`，仅处理该 tile 命中的 cell 子集。
+
+### 12.3 结果
+
+1. 显著降低了高细分 warp 下的 CPU 遍历量。  
+2. 对 seam 修复无影响（仍是同一 triangle 几何语义）。  
+3. 与现有 transform/warp 回归测试兼容。
+
+## 13. 交互对齐补充（2026-02-24 凌晨，PS 视觉语义）
+
+### 13.1 现象
+
+warp 模式下外层控制框始终画成直线四边形，不随角点 handle 拉动后的曲边变化，和 Photoshop 视觉语义不一致。
+
+### 13.2 处理
+
+1. `TransformOverlay` 在 warp 模式下改为绘制四条采样贝塞尔边界（top/right/bottom/left），不再使用固定 `session.quad` 多边形。  
+2. 非 warp 模式继续沿用原有四边形控制框。
+
+### 13.3 结果
+
+1. 控制框可随 warp 边界实时变化，和实际变形外轮廓一致。  
+2. 仅影响 overlay 可视层，不改命中与提交语义。
+
+## 14. 微优化（2026-02-24 凌晨，曲率复用）
+
+1. `buildWarpGpuTransformParams` 中，`estimateWarpBoundaryCurvaturePx` 从每帧调用两次（X/Y 各一次）改为一次计算后复用到两个方向。  
+2. 属于小开销优化，但对高频 pointermove 路径是纯收益。
+
+## 15. 交互跟手优化（2026-02-24，贝塞尔 handle 跳动专项）
+
+### 15.1 现象
+
+在 seam 修复与前几轮性能回调后，用户仍反馈 warp 角点贝塞尔 handle 拖动“有点一跳一跳”；中部点拖拽体感相对更顺。
+
+### 15.2 根因
+
+1. `useFreeTransformTool` 的 warp pointermove 路径存在“先 clone，再在 `applySnapshot` 二次 clone”的重复对象构建。  
+2. 贝塞尔 handle 拖拽更容易进入高曲率场景，preview 仍沿用通用 cap，导致交互帧预算紧张时更容易丢帧。
+
+### 15.3 处理
+
+1. `applySnapshot` 增加 `warpAlreadyCloned` 选项；对已在分支内 clone 过的 warp，跳过二次 clone。  
+2. 引入“贝塞尔 handle 拖拽专用 preview cap”（`22`），仅在 warp-handle 交互预览阶段生效。  
+3. commit 质量不降级：该 cap 不影响 commit 路径。  
+4. 新增测试覆盖：`transformGpuBridge` 验证“自定义低 cap 生效且低于默认 preview cells”。
+
+### 15.4 结果
+
+1. 贝塞尔 handle 拖拽跟手性改善，迟滞与跳动体感下降。  
+2. seam 修复语义保持不变（triangle 同构路径不变），无回归信号。  
+3. 现有 transform/wgsl/typecheck 回归继续通过。
+
+## 16. 后续性能优化方向（不影响当前正确性）
+
+1. **Warp mesh/cell 增量缓存**：对同一拖拽序列复用上一帧 mesh 拓扑与 tile 分桶，仅更新受影响边界参数。  
+2. **GPU 编码开销收敛**：继续减少每帧 bind group / command encoder 的重复创建，探索可复用命令模板。  
+3. **交互与预览解耦**：保留 handle/overlay 的高频更新，允许图像 preview 采用轻量节流策略，优先保证“指针跟手”。  
+4. **质量分级细化**：在 preview 内再细分“普通拖拽 / 高曲率 handle 拖拽”预算档位，commit 保持高质量兜底。  
+5. **可观测性补全**：补充 `pointermove -> session update -> gpu preview submit` 分段耗时统计，避免仅用 Task Manager 占用率判断瓶颈。
+
+## 17. 用户体感回归结论（2026-02-24）
+
+1. 用户实测反馈“现在感觉很不错”，说明本轮 seam 修复与交互性能优化在真实操作场景下已达到可用目标。  
+2. 当前优先级从“阻断修复”切换到“持续打磨”：后续以可观测性与局部热点优化为主，不再做大范围语义改动。  
+3. 文档策略：每次性能微调都保留“现象-根因-改动-验证”四段记录，保证后续回归排查可追溯。

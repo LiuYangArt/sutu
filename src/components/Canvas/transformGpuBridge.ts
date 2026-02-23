@@ -57,6 +57,8 @@ function clampSubdivisions(value: number): number {
   return Math.max(1, Math.floor(value));
 }
 
+const DEFAULT_WARP_PREVIEW_MAX_SUBDIVISIONS = 28;
+
 function distancePointToSegment(
   point: TransformPoint,
   a: TransformPoint,
@@ -245,16 +247,17 @@ export interface BuildWarpGpuTransformParamsArgs {
   canvasHeight: number;
   subdivisionsX?: number;
   subdivisionsY?: number;
+  previewMaxSubdivisions?: number;
 }
 
 function resolveWarpPreviewSubdivisions(
-  warp: WarpState,
   quality: GpuTransformQuality,
-  value: number | undefined
+  value: number | undefined,
+  curvaturePx: number,
+  previewMaxSubdivisions?: number
 ): number {
   if (typeof value === 'number') return clampSubdivisions(value);
   const legacyQuadSubdivisionsBase = quality === 'commit' ? 48 : 32;
-  const curvaturePx = estimateWarpBoundaryCurvaturePx(warp);
   let legacyQuadSubdivisions = legacyQuadSubdivisionsBase;
   if (curvaturePx >= 48) {
     legacyQuadSubdivisions = quality === 'commit' ? 64 : 56;
@@ -267,9 +270,11 @@ function resolveWarpPreviewSubdivisions(
   const trianglePathSubdivisions = Math.round(legacyQuadSubdivisions / Math.SQRT2);
   if (quality === 'preview') {
     // Keep interactive latency stable for high-curvature handle drags.
-    const PREVIEW_MAX_SUBDIVISIONS = 28;
+    const previewMaxSubdivisionsCap = clampSubdivisions(
+      previewMaxSubdivisions ?? DEFAULT_WARP_PREVIEW_MAX_SUBDIVISIONS
+    );
     return clampSubdivisions(
-      Math.max(8, Math.min(PREVIEW_MAX_SUBDIVISIONS, trianglePathSubdivisions))
+      Math.max(8, Math.min(previewMaxSubdivisionsCap, trianglePathSubdivisions))
     );
   }
   return clampSubdivisions(Math.max(8, trianglePathSubdivisions));
@@ -332,8 +337,19 @@ export function buildProjectiveGpuTransformParams(
 export function buildWarpGpuTransformParams(
   args: BuildWarpGpuTransformParamsArgs
 ): GpuTransformRenderParams | null {
-  const subdivisionsX = resolveWarpPreviewSubdivisions(args.warp, args.quality, args.subdivisionsX);
-  const subdivisionsY = resolveWarpPreviewSubdivisions(args.warp, args.quality, args.subdivisionsY);
+  const curvaturePx = estimateWarpBoundaryCurvaturePx(args.warp);
+  const subdivisionsX = resolveWarpPreviewSubdivisions(
+    args.quality,
+    args.subdivisionsX,
+    curvaturePx,
+    args.previewMaxSubdivisions
+  );
+  const subdivisionsY = resolveWarpPreviewSubdivisions(
+    args.quality,
+    args.subdivisionsY,
+    curvaturePx,
+    args.previewMaxSubdivisions
+  );
   const mesh = buildWarpMesh({
     warp: args.warp,
     sourceBounds: args.sourceBounds,

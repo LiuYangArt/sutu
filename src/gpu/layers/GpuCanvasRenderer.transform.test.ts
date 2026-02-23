@@ -27,6 +27,15 @@ describe('GpuCanvasRenderer transform path', () => {
     expect(rendererSource).toContain('{ texture: this.transformCellPingTexture }');
   });
 
+  it('buckets transform cells per tile before preview/commit traversal', () => {
+    expect(rendererSource).toContain(
+      'const transformCellBuckets = this.bucketTransformCellsByTiles'
+    );
+    expect(rendererSource).toContain('const transformCellsForTile = transformCellBuckets.get');
+    expect(rendererSource).toContain('private bucketTransformCellsByTiles(');
+    expect(rendererSource).toContain('candidateCells?: readonly GpuTransformRenderParams');
+  });
+
   it('keeps quad clipping diagonal aligned with warp mesh triangulation', () => {
     expect(rendererSource).toContain('pointInTriangle(px, py, x0, y0, x1, y1, x3, y3)');
     expect(rendererSource).toContain('pointInTriangle(px, py, x1, y1, x2, y2, x3, y3)');

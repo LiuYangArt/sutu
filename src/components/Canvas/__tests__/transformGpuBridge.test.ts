@@ -163,6 +163,52 @@ describe('transformGpuBridge', () => {
     expect((params?.cells.length ?? 0) <= previewCellCap).toBe(true);
   });
 
+  it('supports lower preview subdivision cap for interactive bezier-handle drag', () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 200;
+    canvas.height = 160;
+    const sourceBounds = { x: 28, y: 24, width: 96, height: 72 };
+    const quad = createQuadFromBounds(sourceBounds);
+    const warp = createDefaultWarpStateFromQuad(quad);
+    warp.corners.tr.handleOut = {
+      x: warp.corners.tr.handleOut.x + 72,
+      y: warp.corners.tr.handleOut.y + 8,
+    };
+    warp.corners.br.handleIn = {
+      x: warp.corners.br.handleIn.x + 72,
+      y: warp.corners.br.handleIn.y - 8,
+    };
+
+    const defaultPreview = buildWarpGpuTransformParams({
+      layerId: 'layer-1',
+      sourceId: 'session-5-default:layer-1',
+      sourceCanvas: canvas,
+      sourceBounds,
+      warp,
+      useSelectionMask: false,
+      quality: 'preview',
+      canvasWidth: canvas.width,
+      canvasHeight: canvas.height,
+    });
+    const fastPreview = buildWarpGpuTransformParams({
+      layerId: 'layer-1',
+      sourceId: 'session-5-fast:layer-1',
+      sourceCanvas: canvas,
+      sourceBounds,
+      warp,
+      useSelectionMask: false,
+      quality: 'preview',
+      canvasWidth: canvas.width,
+      canvasHeight: canvas.height,
+      previewMaxSubdivisions: 22,
+    });
+
+    expect((defaultPreview?.cells.length ?? 0) > 0).toBe(true);
+    expect((fastPreview?.cells.length ?? 0) > 0).toBe(true);
+    expect((fastPreview?.cells.length ?? 0) < (defaultPreview?.cells.length ?? 0)).toBe(true);
+    expect((fastPreview?.cells.length ?? 0) <= 22 * 22 * 2).toBe(true);
+  });
+
   it('keeps commit warp quality above preview cap for high-curvature boundaries', () => {
     const canvas = document.createElement('canvas');
     canvas.width = 200;
