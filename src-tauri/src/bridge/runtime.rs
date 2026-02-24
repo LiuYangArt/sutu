@@ -362,41 +362,6 @@ impl BridgeRuntimeManager {
         Ok(self.get_status())
     }
 
-    pub fn enable_connection(&self) -> Result<BridgeStatus, BridgeRuntimeErrorInfo> {
-        {
-            let mut core = lock_or_recover(&self.core);
-            validate_port(core.config.port)?;
-            core.config.enable_connection = true;
-            core.clear_error();
-            core.mark_listening();
-        }
-        self.restart_worker();
-        Ok(self.get_status())
-    }
-
-    pub fn disable_connection(&self) -> Result<BridgeStatus, BridgeRuntimeErrorInfo> {
-        {
-            let mut core = lock_or_recover(&self.core);
-            core.config.enable_connection = false;
-            core.mark_disabled();
-        }
-        self.stop_worker();
-        Ok(self.get_status())
-    }
-
-    pub fn manual_connect(&self) -> Result<BridgeStatus, BridgeRuntimeErrorInfo> {
-        {
-            let mut core = lock_or_recover(&self.core);
-            validate_port(core.config.port)?;
-            core.config.link_mode = BridgeLinkMode::Manual;
-            core.config.enable_connection = true;
-            core.clear_error();
-            core.mark_listening();
-        }
-        self.restart_worker();
-        Ok(self.get_status())
-    }
-
     pub fn cache_latest_frame_for_layer(
         &self,
         layer_id: String,

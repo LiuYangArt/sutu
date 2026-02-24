@@ -154,9 +154,9 @@ export function BridgeSettings(): JSX.Element {
         ...nextConfig,
         linkMode: 'manual',
       };
-      await invoke<BridgeRuntimeStatus>('bridge_set_config', { config: runtimeConfig });
-      const command = checked ? 'bridge_enable_connection' : 'bridge_disable_connection';
-      const nextStatus = await invoke<BridgeRuntimeStatus>(command);
+      const nextStatus = await invoke<BridgeRuntimeStatus>('bridge_set_config', {
+        config: runtimeConfig,
+      });
       setStatus(nextStatus);
     } catch (error) {
       setEnableConnection(!checked);

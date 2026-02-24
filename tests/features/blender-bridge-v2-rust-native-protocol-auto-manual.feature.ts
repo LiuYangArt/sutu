@@ -91,24 +91,19 @@ describe('[Feature]: Blender Bridge V2（Rust Native Protocol + Auto/Manual）',
     mocks.invoke.mockImplementation(
       async (
         command: string,
-        payload?: { config?: { linkMode: 'manual'; port: number } }
+        payload?: { config?: { linkMode: 'manual'; port: number; enableConnection: boolean } }
       ) => {
         if (command === 'bridge_get_status') return idleStatus;
         if (command === 'bridge_set_config') {
+          const enabled = payload?.config?.enableConnection ?? idleStatus.enabled;
           return {
             ...idleStatus,
             mode: payload?.config?.linkMode ?? idleStatus.mode,
             port: payload?.config?.port ?? idleStatus.port,
+            enabled,
+            state: enabled ? 'listening' : 'disabled',
           } satisfies MockBridgeStatus;
         }
-        if (command === 'bridge_enable_connection') {
-          return {
-            ...idleStatus,
-            state: 'listening',
-            enabled: true,
-          } satisfies MockBridgeStatus;
-        }
-        if (command === 'bridge_disable_connection') return idleStatus;
         throw new Error(`unexpected command: ${command}`);
       }
     );
@@ -151,18 +146,30 @@ describe('[Feature]: Blender Bridge V2（Rust Native Protocol + Auto/Manual）',
     });
   });
 
-  it('切换 enable 会触发 enable/disable IPC', async () => {
+  it('切换 enable 会触发 bridge_set_config IPC', async () => {
     render(React.createElement(BridgeSettings));
     const toggle = screen.getByLabelText('Enable Connection');
 
     fireEvent.click(toggle);
     await waitFor(() => {
-      expect(mocks.invoke).toHaveBeenCalledWith('bridge_enable_connection');
+      expect(mocks.invoke).toHaveBeenCalledWith('bridge_set_config', {
+        config: {
+          linkMode: 'manual',
+          port: 30121,
+          enableConnection: true,
+        },
+      });
     });
 
     fireEvent.click(toggle);
     await waitFor(() => {
-      expect(mocks.invoke).toHaveBeenCalledWith('bridge_disable_connection');
+      expect(mocks.invoke).toHaveBeenCalledWith('bridge_set_config', {
+        config: {
+          linkMode: 'manual',
+          port: 30121,
+          enableConnection: false,
+        },
+      });
     });
   });
 

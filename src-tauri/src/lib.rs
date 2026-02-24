@@ -257,9 +257,6 @@ pub fn run() {
             // Bridge V2
             bridge::commands::bridge_get_status,
             bridge::commands::bridge_set_config,
-            bridge::commands::bridge_enable_connection,
-            bridge::commands::bridge_disable_connection,
-            bridge::commands::bridge_manual_connect,
             bridge::commands::bridge_set_stream_target_size,
             bridge::commands::bridge_cache_latest_frame_for_layer,
         ])
