@@ -90,6 +90,25 @@ impl LayerCache {
         );
     }
 
+    /// Store raw RGBA data without compression (lower latency, higher bandwidth/memory)
+    pub fn store_layer_rgba_raw(
+        &mut self,
+        layer_id: String,
+        data: Vec<u8>,
+        width: u32,
+        height: u32,
+    ) {
+        self.layers.insert(
+            layer_id,
+            CachedLayer {
+                data,
+                mime_type: "image/x-rgba",
+                width: Some(width),
+                height: Some(height),
+            },
+        );
+    }
+
     /// Store thumbnail
     pub fn store_thumbnail(&mut self, data: Vec<u8>, mime_type: &'static str) {
         self.thumbnail = Some(CachedLayer {
@@ -184,6 +203,17 @@ pub fn cache_layer_rgba(layer_id: String, data: Vec<u8>, width: u32, height: u32
     }
 }
 
+/// Store layer raw RGBA data without compression in global cache
+pub fn cache_layer_rgba_raw(layer_id: String, data: Vec<u8>, width: u32, height: u32) {
+    let mut guard = LAYER_CACHE.write();
+    if guard.is_none() {
+        *guard = Some(LayerCache::new());
+    }
+    if let Some(cache) = guard.as_mut() {
+        cache.store_layer_rgba_raw(layer_id, data, width, height);
+    }
+}
+
 /// Store thumbnail in global cache
 pub fn cache_thumbnail(data: Vec<u8>, mime_type: &'static str) {
     let mut guard = LAYER_CACHE.write();
@@ -233,6 +263,14 @@ mod tests {
         cache.store_layer_webp("layer2".to_string(), vec![0x52, 0x49, 0x46, 0x46]);
         let layer2 = cache.get_layer("layer2").unwrap();
         assert_eq!(layer2.mime_type, "image/webp");
+
+        // Store raw RGBA layer (bridge low-latency path)
+        cache.store_layer_rgba_raw("layer3".to_string(), vec![1, 2, 3, 4], 1, 1);
+        let layer3 = cache.get_layer("layer3").unwrap();
+        assert_eq!(layer3.mime_type, "image/x-rgba");
+        assert_eq!(layer3.data, vec![1, 2, 3, 4]);
+        assert_eq!(layer3.width, Some(1));
+        assert_eq!(layer3.height, Some(1));
 
         // Clear
         cache.clear();

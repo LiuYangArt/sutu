@@ -15,6 +15,9 @@
 在Release中下载最新的安装包。
 [https://github.com/LiuYangArt/sutu/releases](https://github.com/LiuYangArt/sutu/releases)
 
+blender连接插件
+[https://github.com/LiuYangArt/sutu_blender_bridge/](https://github.com/LiuYangArt/sutu_blender_bridge)
+
 ## bug反馈和新功能需求
 
 在此提交issue [https://github.com/LiuYangArt/sutu/issues](https://github.com/LiuYangArt/sutu/issues)

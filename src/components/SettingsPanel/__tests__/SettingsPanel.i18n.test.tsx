@@ -14,6 +14,7 @@ function seedI18nState(): void {
         messages: {
           'settings.title': 'Settings',
           'settings.tab.appearance': 'Appearance',
+          'settings.tab.blenderBridge': 'Blender Bridge',
           'settings.tab.general': 'General',
           'settings.tab.shortcutKeys': 'Shortcut Keys',
           'settings.tab.brush': 'Brush',
@@ -32,6 +33,7 @@ function seedI18nState(): void {
         messages: {
           'settings.title': '设置',
           'settings.tab.appearance': '外观',
+          'settings.tab.blenderBridge': 'Blender 桥接',
           'settings.tab.general': '通用',
           'settings.tab.shortcutKeys': '快捷键',
           'settings.tab.brush': '画笔',

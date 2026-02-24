@@ -159,6 +159,14 @@ export interface BrushLibrarySettings {
   selectedPresetByTool: BrushPresetSelectionByTool;
 }
 
+export type BridgeLinkMode = 'auto' | 'manual';
+
+export interface BridgeSettings {
+  linkMode: BridgeLinkMode;
+  port: number;
+  enableConnection: boolean;
+}
+
 interface PersistedSettings {
   appearance: AppearanceSettings;
   tablet: TabletSettings;
@@ -167,6 +175,7 @@ interface PersistedSettings {
   general: GeneralSettings;
   quickExport: QuickExportSettings;
   brushLibrary: BrushLibrarySettings;
+  bridge: BridgeSettings;
 }
 
 interface SettingsState extends PersistedSettings {
@@ -226,6 +235,7 @@ interface SettingsState extends PersistedSettings {
   setQuickExport: (patch: Partial<QuickExportSettings>) => void;
   setBrushLibrarySelectedPreset: (tool: BrushPresetSelectionTool, id: string | null) => void;
   setBrushLibrarySelection: (selection: BrushPresetSelectionByTool) => void;
+  setBridge: (patch: Partial<BridgeSettings>) => void;
 
   // Persistence
   _loadSettings: () => Promise<void>;
@@ -249,6 +259,12 @@ export const DEFAULT_QUICK_EXPORT_SETTINGS: QuickExportSettings = {
   maxSize: 0,
   transparentBackground: true,
   backgroundPreset: 'current-bg',
+};
+
+export const DEFAULT_BRIDGE_SETTINGS: BridgeSettings = {
+  linkMode: 'manual',
+  port: 30121,
+  enableConnection: false,
 };
 
 function resolvePlatformKind(): PlatformKind {
@@ -468,6 +484,32 @@ function mergeLoadedBrushLibrarySettings(loadedBrushLibrary: unknown): BrushLibr
   };
 }
 
+function normalizeBridgeLinkMode(value: unknown): BridgeLinkMode {
+  return value === 'auto' ? 'auto' : 'manual';
+}
+
+function normalizeBridgePort(value: unknown): number {
+  if (typeof value === 'number' && Number.isInteger(value) && value >= 1024 && value <= 65535) {
+    return value;
+  }
+  return DEFAULT_BRIDGE_SETTINGS.port;
+}
+
+function mergeLoadedBridgeSettings(loadedBridge: unknown): BridgeSettings {
+  if (!loadedBridge || typeof loadedBridge !== 'object') {
+    return { ...DEFAULT_BRIDGE_SETTINGS };
+  }
+  const partial = loadedBridge as Partial<BridgeSettings>;
+  return {
+    linkMode: normalizeBridgeLinkMode(partial.linkMode),
+    port: normalizeBridgePort(partial.port),
+    enableConnection:
+      typeof partial.enableConnection === 'boolean'
+        ? partial.enableConnection
+        : DEFAULT_BRIDGE_SETTINGS.enableConnection,
+  };
+}
+
 function clampAutosaveIntervalMinutes(value: number): number {
   if (!Number.isFinite(value)) return 10;
   return Math.max(1, Math.floor(value));
@@ -608,6 +650,7 @@ const defaultSettings: PersistedSettings = {
       eraser: null,
     },
   },
+  bridge: { ...DEFAULT_BRIDGE_SETTINGS },
 };
 
 function createCustomSizePresetId(): string {
@@ -958,6 +1001,23 @@ export const useSettingsStore = create<SettingsState>()(
       debouncedSave(() => get()._saveSettings());
     },
 
+    setBridge: (patch) => {
+      set((state) => {
+        state.bridge = {
+          linkMode:
+            patch.linkMode === undefined
+              ? state.bridge.linkMode
+              : normalizeBridgeLinkMode(patch.linkMode),
+          port: patch.port === undefined ? state.bridge.port : normalizeBridgePort(patch.port),
+          enableConnection:
+            patch.enableConnection === undefined
+              ? state.bridge.enableConnection
+              : patch.enableConnection,
+        };
+      });
+      debouncedSave(() => get()._saveSettings());
+    },
+
     // Load settings from file
     _loadSettings: async () => {
       try {
@@ -1058,6 +1118,7 @@ export const useSettingsStore = create<SettingsState>()(
             state.brushLibrary = mergeLoadedBrushLibrarySettings(
               (loaded as Partial<PersistedSettings>).brushLibrary
             );
+            state.bridge = mergeLoadedBridgeSettings((loaded as Partial<PersistedSettings>).bridge);
             state.isLoaded = true;
           });
 
@@ -1093,6 +1154,7 @@ export const useSettingsStore = create<SettingsState>()(
           general: state.general,
           quickExport: state.quickExport,
           brushLibrary: state.brushLibrary,
+          bridge: state.bridge,
         };
 
         await writeTextFile(SETTINGS_FILE, JSON.stringify(data, null, 2), {

@@ -8,6 +8,7 @@ pub mod abr;
 pub mod app_meta;
 pub mod bench;
 pub mod benchmark;
+pub mod bridge;
 pub mod brush;
 pub mod commands;
 pub mod core;
@@ -253,8 +254,17 @@ pub fn run() {
             // Benchmark
             commands::report_benchmark,
             bench::start_benchmark,
+            // Bridge V2
+            bridge::commands::bridge_get_status,
+            bridge::commands::bridge_set_config,
+            bridge::commands::bridge_enable_connection,
+            bridge::commands::bridge_disable_connection,
+            bridge::commands::bridge_manual_connect,
+            bridge::commands::bridge_set_stream_target_size,
+            bridge::commands::bridge_cache_latest_frame_for_layer,
         ])
         .setup(|_app| {
+            bridge::runtime::set_bridge_app_handle(_app.handle().clone());
             #[cfg(debug_assertions)]
             {
                 use tauri::Manager;

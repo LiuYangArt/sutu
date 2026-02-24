@@ -1,4 +1,4 @@
-import { useEffect, type RefObject } from 'react';
+import { useEffect, useRef, type RefObject } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { join, tempDir } from '@tauri-apps/api/path';
 import {
@@ -251,6 +251,11 @@ export function useGlobalExports({
   replayStrokeCapture,
   downloadStrokeCapture,
 }: UseGlobalExportsParams): void {
+  const bridgeScaleStagingRef = useRef<{
+    canvas: HTMLCanvasElement;
+    ctx: CanvasRenderingContext2D;
+  } | null>(null);
+
   useEffect(() => {
     const win = window as Window & {
       __canvasFillLayer?: (color: string) => void;
@@ -262,7 +267,16 @@ export function useGlobalExports({
       __getThumbnail?: () => Promise<string | undefined>;
       __getThumbnailBytes?: () => Promise<number[] | undefined>;
       __loadLayerImages?: (
-        layersData: Array<{ id: string; imageData?: string; offsetX?: number; offsetY?: number }>,
+        layersData: Array<{
+          id: string;
+          imageData?: string;
+          offsetX?: number;
+          offsetY?: number;
+          drawWidth?: number;
+          drawHeight?: number;
+          skipThumbnail?: boolean;
+          traceBridgePerf?: boolean;
+        }>,
         benchmarkSessionId?: string
       ) => Promise<void>;
       __canvasUndo?: () => void;
@@ -1094,7 +1108,16 @@ export function useGlobalExports({
     // Uses project:// custom protocol for zero-copy binary transfer
     // Supports both encoded images (PNG/WebP) and raw RGBA data (with optional LZ4 compression)
     win.__loadLayerImages = async (
-      layersData: Array<{ id: string; imageData?: string; offsetX?: number; offsetY?: number }>,
+      layersData: Array<{
+        id: string;
+        imageData?: string;
+        offsetX?: number;
+        offsetY?: number;
+        drawWidth?: number;
+        drawHeight?: number;
+        skipThumbnail?: boolean;
+        traceBridgePerf?: boolean;
+      }>,
       benchmarkSessionId?: string
     ): Promise<void> => {
       if (!layerRendererRef.current) return;
@@ -1109,9 +1132,70 @@ export function useGlobalExports({
         if (thumb) updateLayerThumbnail(layerId, thumb);
       }
 
+      function drawImageSourceWithPlacement(
+        ctx: CanvasRenderingContext2D,
+        source: CanvasImageSource,
+        offsetX: number,
+        offsetY: number,
+        drawWidth: number | null,
+        drawHeight: number | null
+      ): void {
+        if (drawWidth !== null && drawHeight !== null) {
+          ctx.drawImage(source, offsetX, offsetY, drawWidth, drawHeight);
+          return;
+        }
+        ctx.drawImage(source, offsetX, offsetY);
+      }
+
+      function drawImageDataWithPlacement(
+        ctx: CanvasRenderingContext2D,
+        imageData: ImageData,
+        imgWidth: number,
+        imgHeight: number,
+        offsetX: number,
+        offsetY: number,
+        drawWidth: number | null,
+        drawHeight: number | null
+      ): void {
+        const needsScale =
+          drawWidth !== null &&
+          drawHeight !== null &&
+          (drawWidth !== imgWidth || drawHeight !== imgHeight);
+        if (!needsScale) {
+          ctx.putImageData(imageData, offsetX, offsetY);
+          return;
+        }
+
+        let staging = bridgeScaleStagingRef.current;
+        if (!staging || staging.canvas.width !== imgWidth || staging.canvas.height !== imgHeight) {
+          const canvas = document.createElement('canvas');
+          canvas.width = imgWidth;
+          canvas.height = imgHeight;
+          const stagingCtx = canvas.getContext('2d');
+          if (!stagingCtx) {
+            ctx.putImageData(imageData, offsetX, offsetY);
+            return;
+          }
+          staging = { canvas, ctx: stagingCtx };
+          bridgeScaleStagingRef.current = staging;
+        }
+        const stagingCtx = staging.ctx;
+        if (!stagingCtx) {
+          ctx.putImageData(imageData, offsetX, offsetY);
+          return;
+        }
+        stagingCtx.putImageData(imageData, 0, 0);
+        ctx.drawImage(staging.canvas, offsetX, offsetY, drawWidth, drawHeight);
+      }
+
       let fetchTotal = 0;
       let decompressTotal = 0;
       let renderTotal = 0;
+      let thumbnailTotal = 0;
+      let markDirtyTotal = 0;
+      let compositeTotal = 0;
+      const loadStartTotal = performance.now();
+      const shouldTraceBridgePerf = layersData.some((layer) => layer.traceBridgePerf);
       const loadedLayerIds: string[] = [];
 
       for (const layerData of layersData) {
@@ -1122,6 +1206,14 @@ export function useGlobalExports({
         // Get offset for layer positioning
         const offsetX = layerData.offsetX ?? 0;
         const offsetY = layerData.offsetY ?? 0;
+        const drawWidth =
+          typeof layerData.drawWidth === 'number' && Number.isFinite(layerData.drawWidth)
+            ? Math.max(1, Math.round(layerData.drawWidth))
+            : null;
+        const drawHeight =
+          typeof layerData.drawHeight === 'number' && Number.isFinite(layerData.drawHeight)
+            ? Math.max(1, Math.round(layerData.drawHeight))
+            : null;
 
         // Determine image source: project:// protocol or legacy base64
         if (layerData.imageData) {
@@ -1135,8 +1227,12 @@ export function useGlobalExports({
           await new Promise<void>((resolve) => {
             img.onload = () => {
               layer.ctx.clearRect(0, 0, layer.canvas.width, layer.canvas.height);
-              layer.ctx.drawImage(img, offsetX, offsetY);
-              updateThumbnailForLayer(layerData.id, layer.canvas);
+              drawImageSourceWithPlacement(layer.ctx, img, offsetX, offsetY, drawWidth, drawHeight);
+              if (!layerData.skipThumbnail) {
+                const thumbnailStart = performance.now();
+                updateThumbnailForLayer(layerData.id, layer.canvas);
+                thumbnailTotal += performance.now() - thumbnailStart;
+              }
               resolve();
             };
             img.onerror = () => resolve();
@@ -1169,8 +1265,21 @@ export function useGlobalExports({
                   imgHeight
                 );
                 layer.ctx.clearRect(0, 0, layer.canvas.width, layer.canvas.height);
-                layer.ctx.putImageData(imageData, offsetX, offsetY);
-                updateThumbnailForLayer(layerData.id, layer.canvas);
+                drawImageDataWithPlacement(
+                  layer.ctx,
+                  imageData,
+                  imgWidth,
+                  imgHeight,
+                  offsetX,
+                  offsetY,
+                  drawWidth,
+                  drawHeight
+                );
+                if (!layerData.skipThumbnail) {
+                  const thumbnailStart = performance.now();
+                  updateThumbnailForLayer(layerData.id, layer.canvas);
+                  thumbnailTotal += performance.now() - thumbnailStart;
+                }
                 renderTotal += performance.now() - renderStart;
               }
             } else if (contentType === 'image/x-rgba') {
@@ -1179,8 +1288,21 @@ export function useGlobalExports({
                 const renderStart = performance.now();
                 const imageData = new ImageData(new Uint8ClampedArray(buffer), imgWidth, imgHeight);
                 layer.ctx.clearRect(0, 0, layer.canvas.width, layer.canvas.height);
-                layer.ctx.putImageData(imageData, offsetX, offsetY);
-                updateThumbnailForLayer(layerData.id, layer.canvas);
+                drawImageDataWithPlacement(
+                  layer.ctx,
+                  imageData,
+                  imgWidth,
+                  imgHeight,
+                  offsetX,
+                  offsetY,
+                  drawWidth,
+                  drawHeight
+                );
+                if (!layerData.skipThumbnail) {
+                  const thumbnailStart = performance.now();
+                  updateThumbnailForLayer(layerData.id, layer.canvas);
+                  thumbnailTotal += performance.now() - thumbnailStart;
+                }
                 renderTotal += performance.now() - renderStart;
               }
             } else {
@@ -1190,8 +1312,19 @@ export function useGlobalExports({
               const blob = new Blob([buffer], { type: contentType });
               const bitmap = await createImageBitmap(blob);
               layer.ctx.clearRect(0, 0, layer.canvas.width, layer.canvas.height);
-              layer.ctx.drawImage(bitmap, offsetX, offsetY);
-              updateThumbnailForLayer(layerData.id, layer.canvas);
+              drawImageSourceWithPlacement(
+                layer.ctx,
+                bitmap,
+                offsetX,
+                offsetY,
+                drawWidth,
+                drawHeight
+              );
+              if (!layerData.skipThumbnail) {
+                const thumbnailStart = performance.now();
+                updateThumbnailForLayer(layerData.id, layer.canvas);
+                thumbnailTotal += performance.now() - thumbnailStart;
+              }
               renderTotal += performance.now() - renderStart;
             }
           } catch (e) {
@@ -1201,7 +1334,9 @@ export function useGlobalExports({
       }
 
       if (loadedLayerIds.length > 0) {
+        const markDirtyStart = performance.now();
         markGpuLayerDirty?.(loadedLayerIds);
+        markDirtyTotal += performance.now() - markDirtyStart;
       }
 
       // Report benchmark phases to backend if session ID is provided
@@ -1234,7 +1369,23 @@ export function useGlobalExports({
       }
 
       // Trigger re-render
+      const compositeStart = performance.now();
       compositeAndRender();
+      compositeTotal += performance.now() - compositeStart;
+
+      if (shouldTraceBridgePerf) {
+        const totalMs = performance.now() - loadStartTotal;
+        console.info(
+          `[BridgeLoadBreakdown] layers=${loadedLayerIds.length} ` +
+            `fetch=${fetchTotal.toFixed(2)}ms ` +
+            `decompress=${decompressTotal.toFixed(2)}ms ` +
+            `render=${renderTotal.toFixed(2)}ms ` +
+            `thumbnail=${thumbnailTotal.toFixed(2)}ms ` +
+            `markDirty=${markDirtyTotal.toFixed(2)}ms ` +
+            `composite=${compositeTotal.toFixed(2)}ms ` +
+            `total=${totalMs.toFixed(2)}ms`
+        );
+      }
     };
 
     return () => {

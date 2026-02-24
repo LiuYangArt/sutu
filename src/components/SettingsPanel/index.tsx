@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Palette, Tablet, Brush, Settings2, Keyboard } from 'lucide-react';
+import {
+  Palette,
+  Tablet,
+  Brush,
+  Settings2,
+  Keyboard,
+  ChevronsLeftRightEllipsis,
+} from 'lucide-react';
 import {
   useSettingsStore,
   ACCENT_COLORS,
@@ -17,6 +24,7 @@ import { useTabletStore, BackendType, InputBackpressureMode, TabletStatus } from
 import { detectPlatformKind } from '@/utils/platform';
 import { PressureCurveEditor } from './PressureCurveEditor';
 import { ShortcutKeysSettings } from './ShortcutKeysSettings';
+import { BridgeSettings } from './BridgeSettings';
 import { getPressureCurvePresetPoints } from '@/utils/pressureCurve';
 import './SettingsPanel.css';
 
@@ -45,6 +53,11 @@ const TABS: TabConfig[] = [
   { id: 'shortcutKeys', labelKey: 'settings.tab.shortcutKeys', icon: <Keyboard size={16} /> },
   { id: 'brush', labelKey: 'settings.tab.brush', icon: <Brush size={16} /> },
   { id: 'tablet', labelKey: 'settings.tab.tablet', icon: <Tablet size={16} /> },
+  {
+    id: 'blenderBridge',
+    labelKey: 'settings.tab.blenderBridge',
+    icon: <ChevronsLeftRightEllipsis size={16} />,
+  },
 ];
 const POINTER_DIAG_UPDATE_INTERVAL_MS = 66;
 const FALLBACK_SCROLLBAR_HIT_WIDTH = 18;
@@ -1360,6 +1373,8 @@ export function SettingsPanel() {
         return <BrushSettings />;
       case 'tablet':
         return <TabletSettings />;
+      case 'blenderBridge':
+        return <BridgeSettings />;
       default:
         return <AppearanceSettings />;
     }

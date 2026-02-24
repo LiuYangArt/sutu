@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Download, RotateCcw, Upload, Plus, Check, X, Redo2 } from 'lucide-react';
 import { keyboardEventToBinding, uniqueNormalizedBindings } from '@/shortcuts/binding';
 import { useShortcutStore } from '@/shortcuts/store';
@@ -66,11 +66,14 @@ export function ShortcutKeysSettings(): JSX.Element {
     [commandDefinitions]
   );
 
-  function resolveCommandTitle(commandId: string): string {
-    const definition = commandDefinitionsById.get(commandId);
-    if (!definition) return commandId;
-    return t(definition.titleKey);
-  }
+  const resolveCommandTitle = useCallback(
+    (commandId: string): string => {
+      const definition = commandDefinitionsById.get(commandId);
+      if (!definition) return commandId;
+      return t(definition.titleKey);
+    },
+    [commandDefinitionsById, t]
+  );
 
   function resolveCaptureHint(mode: 'replace' | 'append' | null): string {
     if (mode === 'replace') return t('shortcutKeys.captureHint.replace');
