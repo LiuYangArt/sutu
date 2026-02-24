@@ -5,7 +5,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
-import { BridgePanel } from '@/components/BridgePanel';
+import { BridgeSettings } from '@/components/SettingsPanel/BridgeSettings';
 import { useSettingsStore } from '@/stores/settings';
 import { useI18nStore } from '@/stores/i18n';
 
@@ -26,6 +26,7 @@ function seedI18n(): void {
         source: 'builtin',
         messages: {
           'common.close': 'Close',
+          'settings.tab.blenderBridge': 'Blender Bridge',
           'bridge.title': 'Blender Bridge',
           'bridge.port': 'Port',
           'bridge.enableConnection': 'Enable Connection',
@@ -114,7 +115,7 @@ describe('[Feature]: Blender Bridge V2（Rust Native Protocol + Auto/Manual）',
   });
 
   it('渲染 Bridge 面板核心字段（port/enable）', async () => {
-    render(React.createElement(BridgePanel, { isOpen: true, onClose: vi.fn() }));
+    render(React.createElement(BridgeSettings));
 
     await waitFor(() => {
       expect(mocks.invoke).toHaveBeenCalledWith('bridge_get_status');
@@ -126,7 +127,7 @@ describe('[Feature]: Blender Bridge V2（Rust Native Protocol + Auto/Manual）',
   });
 
   it('修改 port 会触发 bridge_set_config 且同步 settings', async () => {
-    render(React.createElement(BridgePanel, { isOpen: true, onClose: vi.fn() }));
+    render(React.createElement(BridgeSettings));
 
     fireEvent.change(screen.getByLabelText('Port'), {
       target: { value: '30122' },
@@ -151,7 +152,7 @@ describe('[Feature]: Blender Bridge V2（Rust Native Protocol + Auto/Manual）',
   });
 
   it('切换 enable 会触发 enable/disable IPC', async () => {
-    render(React.createElement(BridgePanel, { isOpen: true, onClose: vi.fn() }));
+    render(React.createElement(BridgeSettings));
     const toggle = screen.getByLabelText('Enable Connection');
 
     fireEvent.click(toggle);
@@ -166,7 +167,7 @@ describe('[Feature]: Blender Bridge V2（Rust Native Protocol + Auto/Manual）',
   });
 
   it('切换 enable 后会同步更新 settings.bridge.enableConnection', async () => {
-    render(React.createElement(BridgePanel, { isOpen: true, onClose: vi.fn() }));
+    render(React.createElement(BridgeSettings));
     const toggle = screen.getByLabelText('Enable Connection');
 
     fireEvent.click(toggle);
