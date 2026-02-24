@@ -77,6 +77,10 @@ pub struct ErrorMessage {
 #[serde(rename_all = "camelCase")]
 pub struct HeartbeatMessage {
     pub timestamp_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_width: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_height: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

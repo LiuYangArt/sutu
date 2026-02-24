@@ -1,6 +1,6 @@
 # Blender Bridge：SHM 与传输线程策略文档（可实施版 v2）
 
-**日期**: 2026-02-23（2026-02-24 修订）  
+**日期**: 2026-02-23（2026-02-24 状态更新）  
 **适用范围**: `sutu` + `sutu_blender_bridge`  
 **关联**:
 1. `docs/plans/2026-02-23-issue-158-blender-bridge-v2-implementation-plan.md`
@@ -20,20 +20,36 @@ blender 插件仓：`F:\CodeProjects\sutu_blender_bridge`
 
 ---
 
-## 2. 当前状态与落地缺口
+## 2. 当前状态与完成情况（2026-02-24）
 
-### 2.1 已有基础
+### 2.1 已完成（代码已落地）
 
 1. 协议已具备 `transport=shm|tcp_lz4` 与 `frame_meta.shmSlot` 字段。  
-2. 插件侧已有共享内存 ring 写入基础：`bridge/shm_ring.py`、`bridge/frame_sender.py`。  
-3. TCP+LZ4 路径与 inflight+ack 已可运行。
+2. Rust 已实现 `transport_shm attach/read_slot/close`，并接入 `FrameMeta(transport=shm)` 数据面。  
+3. 插件侧已实现 `shm_ring_v1` header（24 bytes）与 seq 一致性写入。  
+4. ring 命名已固定为 `sutu_bridge_v2_{port}_{slot_size}`，`slot_count=4`。  
+5. 会话级回退已打通：`E_SHM_ATTACH_FAIL -> Recovering -> 冷却窗口优先 tcp_lz4`。  
+6. Windows 下已修复 Python SHM 与 Rust 打开语义兼容（raw mapping attach）。
+7. Bridge 实时链路已切到低延迟缓存策略：`bridge_cache_latest_frame_for_layer` 使用 `image/x-rgba`（不做每帧 LZ4 压缩）。
+8. Bridge 前端已新增 `BridgeLoadBreakdown` 日志，可拆分 `fetch/decompress/render/thumbnail/markDirty/composite`。
+9. Bridge 缓存支持按目标显示尺寸降采样（`preferredWidth/preferredHeight`），用于减少单帧搬运字节量。
 
-### 2.2 阻塞缺口（必须先补）
+### 2.2 未完成 / 后续项
 
-1. Rust 侧 `transport_shm` 目前仅可用性门控，尚无真实 attach/read 数据路径。  
-2. 现协议尚无会话内传输切换消息，当前“不断连切换”不可落地。  
-3. 现有 SHM slot 无写入一致性标记（仅裸 payload），存在读到 torn/覆盖数据风险。  
-4. `slot_size` 变化后的重挂载契约未冻结（缺少明确的命名/重建规则）。
+1. **会话内无断流切换**（`TransportSwitch`）未实现，仍是会话级回退。  
+2. **S5 性能门禁**未完成：尚未形成 `1080p/4K` 的 SHM vs TCP+LZ4 对比报告（CPU/p95/丢帧）。  
+3. **跨阶段时延可观测性**部分完成：已新增 frontend `BridgePerf` 日志（单帧 + 5s 窗口 `avg/p95/max`），但尚未沉淀自动 benchmark 报告。  
+4. 当前 frontend console 的 `BridgeTrace` 偏流程日志，读起来不直观，不是性能指标日志。
+
+### 2.3 关键问题直答（针对当前联调）
+
+1. **Blender 发送 / Sutu 接收是否有多线程或异步优化？**  
+   - 有基础优化：Blender 采集在主线程，网络发送在 `BridgeClient` worker 线程；Rust 侧是 bridge worker 线程；Frontend 侧是事件队列 latest-wins 合并消费。  
+   - 但还没有做到 Rust 三段流水线（`I/O -> 解码/读取 -> 缓存/事件`）并行化。  
+2. **是否已经有 SHM 后的 benchmark？**  
+   - 还没有完整 benchmark 报告，S5 仍未完成。  
+3. **是否已经能在 console 看到端到端分段耗时？**  
+   - 目前不能。已有的是流程日志和帧元信息，不是统一分段耗时统计（无 `p50/p95` 聚合）。
 
 ---
 
@@ -98,11 +114,15 @@ blender 插件仓：`F:\CodeProjects\sutu_blender_bridge`
 
 ### S1 Rust SHM Reader 最小闭环
 
+**状态**：已完成  
+
 1. 在 `src-tauri/src/bridge/transport_shm.rs` 实现：`attach/read_slot/close`。  
 2. 在 `runtime.rs` 的 `FrameMeta(transport=shm)` 分支接入：`read -> 校验 -> pack -> cache -> ack`。  
 3. 补充平台适配层（Windows/macOS），并在断连时确保资源释放。
 
 ### S2 插件 SHM Header 与重建策略
+
+**状态**：已完成  
 
 1. `bridge/shm_ring.py` 写入 `shm_ring_v1` header。  
 2. `bridge/frame_sender.py` 按 `slot_size` 生成 ring name 并处理重建。  
@@ -110,17 +130,25 @@ blender 插件仓：`F:\CodeProjects\sutu_blender_bridge`
 
 ### S3 回退与状态机打通
 
+**状态**：部分完成（MVP 部分完成）  
+
 1. Rust 增加 SHM 失败冷却与协商降级策略。  
 2. `degraded` 字段在发生回退时必须可观测。  
 3. 日志统一输出：`session_id`、`frame_id`、`transport`、`fallback_reason`。
 
+补充说明：当前已具备回退日志与错误回传，但尚未实现会话内热切换。
+
 ### S4 Frontend 消费优化
+
+**状态**：已完成（按 MVP 口径）  
 
 1. 保持事件驱动，减少每帧 IPC 往返。  
 2. 图层刷新保持合并策略，避免主线程抖动放大。  
 3. 仅消费必要元数据，不在前端重复解码/重组大块像素。
 
 ### S5 性能门禁
+
+**状态**：未完成  
 
 1. 1080p 与 4K 分别采集：CPU、端到端延迟、丢帧率。  
 2. 默认启用 SHM 的前提：`p95 延迟 <= tcp_lz4` 且 `CPU 不高于 tcp_lz4`。  
@@ -132,17 +160,23 @@ blender 插件仓：`F:\CodeProjects\sutu_blender_bridge`
 
 ### 6.1 Blender 侧
 
+**现状**：已部分落地  
+
 1. 采集（依赖 Blender API）留主线程。  
-2. 压缩与 socket 发送在后台线程。  
+2. socket 发送/心跳/重连在后台 worker 线程；采集仍在主线程回调。  
 3. 队列满执行 latest-wins 丢帧，禁止无界积压。
 
 ### 6.2 Rust 侧
 
+**现状**：已部分落地  
+
 1. 维持 worker 主模型。  
-2. 如压测显示心跳受阻，再拆为有界队列：`I/O -> 解码/读取 -> 缓存/事件`。  
+2. 当前尚未拆分为 `I/O -> 解码/读取 -> 缓存/事件` 三段并行队列。  
 3. 心跳与控制消息优先级高于大帧处理。
 
 ### 6.3 Frontend 侧
+
+**现状**：已落地  
 
 1. 保持队列合并消费最新帧。  
 2. 避免每帧触发重计算链路。  
@@ -183,7 +217,59 @@ blender 插件仓：`F:\CodeProjects\sutu_blender_bridge`
 
 ---
 
-## 9. 非目标（本文件不处理）
+## 9. 可观测性现状（回答“console 是否已有阶段耗时”）
+
+### 9.1 当前已有
+
+1. Blender 侧可看到：ring 创建、`frame_meta(shm)` 推进、错误码。  
+2. Rust 侧可看到：`fallback_reason`、回退/降级状态日志。  
+3. Frontend 侧 `BridgeTrace` 可看到：事件入队、队列消费、apply start/done。
+4. Frontend 侧 `BridgePerf` 可看到：  
+   - 单帧分段耗时：`e2e / b2r / r2f / queue / apply`；  
+   - 5 秒窗口摘要：`samples + avg/p95/max`（样本数足够时）。
+
+### 9.2 当前没有（重点）
+
+1. **没有自动化基准报告**：当前是开发期 console 观测，尚未形成可归档的 benchmark 工具链。  
+2. **没有跨平台统一口径报表**：还未输出到文件/面板，也未形成 CI 门禁。  
+3. 当前时间戳主要用 wall-clock 毫秒，精度与时钟漂移容忍度有限（适合联调，不是最终严谨测量链路）。
+
+### 9.3 结论
+
+目前 frontend console 已可直观看到单帧与窗口级分段耗时；下一步是把这套观测固化为可复现 benchmark 与门禁阈值。
+
+### 9.4 日志速读（按当前常见日志）
+
+1. `[SutuBridge] shm ring ready name=... slot_count=... slot_size=...`  
+   - Blender 端：SHM ring 已创建/就绪。  
+2. `[SutuBridge] shm frame_meta frame_id=... slot=...`  
+   - Blender 端：该帧已写入 SHM，并通过控制面发出 `frame_meta`。  
+3. `[SutuBridge][E_SHM_ATTACH_FAIL] failed to read shm slot ... os error 2`  
+   - Rust 端：按 `frame_meta` 去 attach ring 失败（通常是 ring 名称/生命周期不匹配或重建窗口竞态）。  
+4. `bridge session marked for shm cooldown fallback` / 面板显示 `recovering`  
+   - Rust 端：进入 SHM 冷却并触发会话级回退。  
+5. 面板显示 `transport: tcp_lz4`  
+   - 回退成功，当前会话改走 TCP+LZ4。  
+6. `[BridgeTrace] received bridge-frame-ready event -> queued -> drain queue -> apply frame done`  
+   - Frontend 端：事件收到、排队、消费并最终绘制完成（这是流程，不是分段耗时）。
+
+---
+
+## 10. 下一步建议（S5 前置最小方案）
+
+1. Blender 发送 `timestamp_ms`（已存在）并新增 `send_monotonic_ns`（可选）。  
+2. Rust 在 `frame_meta` 解析成功时记录 `recv_monotonic_ns`，发 `bridge-frame-ready` 时一并携带。  
+3. Frontend 现已输出单帧分段耗时：
+   - `blender->rust`
+   - `rust->frontend-event`
+   - `frontend-queue-wait`
+   - `frontend-apply`
+   - `end-to-end`
+4. 进一步将摘要从 console 升级为可导出 benchmark（按 1080p/4K、shm/tcp_lz4 双轨记录）。
+
+---
+
+## 11. 非目标（本文件不处理）
 
 1. WebSocket 主链路替换。  
 2. Cycles 采集策略细节（由独立文档负责）。  

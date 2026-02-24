@@ -62,6 +62,8 @@ declare global {
         offsetY?: number;
         drawWidth?: number;
         drawHeight?: number;
+        skipThumbnail?: boolean;
+        traceBridgePerf?: boolean;
       }>,
       benchmarkSessionId?: string
     ) => Promise<void>;
@@ -84,6 +86,12 @@ interface BridgeFrameReadyEventPayload {
   width: number;
   height: number;
   timestampMs: number;
+  transport: 'shm' | 'tcp_lz4';
+  rustRecvTimestampMs: number;
+  rustDecodeDoneTimestampMs: number;
+  rustStoreDoneTimestampMs: number;
+  rustAckTimestampMs: number;
+  rustEmitTimestampMs: number;
 }
 
 interface BridgeCachedFrameInfo {
@@ -91,9 +99,53 @@ interface BridgeCachedFrameInfo {
   width: number;
   height: number;
   timestampMs: number;
+  cachedWidth: number;
+  cachedHeight: number;
+  transport: 'shm' | 'tcp_lz4';
+  rustRecvTimestampMs: number;
+  rustDecodeDoneTimestampMs: number;
+  rustStoreDoneTimestampMs: number;
+  rustAckTimestampMs: number;
+  rustEmitTimestampMs: number;
+  rustCacheFetchMs: number;
+  rustCacheResizeMs: number;
+  rustCacheStoreMs: number;
+  rustCacheTotalMs: number;
+}
+
+interface QueuedBridgeFrameEvent {
+  payload: BridgeFrameReadyEventPayload;
+  frontendEventEpochMs: number;
+  frontendEventPerfMs: number;
+}
+
+interface BridgePerfSample {
+  eventFrameId: number;
+  frameId: number;
+  frameMatched: boolean;
+  transport: 'shm' | 'tcp_lz4';
+  blenderToRustMs: number | null;
+  rustDecodeMs: number | null;
+  rustStoreMs: number | null;
+  rustAckMs: number | null;
+  rustEmitGapMs: number | null;
+  rustToFrontendEventMs: number | null;
+  frontendAfterEmitMs: number | null;
+  frontendQueueWaitMs: number;
+  frontendInvokeMs: number;
+  invokeRustFetchMs: number | null;
+  invokeRustResizeMs: number | null;
+  invokeRustStoreMs: number | null;
+  invokeRustTotalMs: number | null;
+  invokeIpcOverheadMs: number | null;
+  frontendLoadMs: number;
+  frontendApplyMs: number;
+  endToEndMs: number | null;
 }
 
 const BRIDGE_TRACE_ENABLED = import.meta.env.DEV && import.meta.env.MODE !== 'test';
+const BRIDGE_PERF_WINDOW_MS = 5000;
+const BRIDGE_PERF_MIN_SAMPLES_FOR_P95 = 5;
 
 function bridgeTrace(message: string, payload?: unknown): void {
   if (!BRIDGE_TRACE_ENABLED) return;
@@ -104,6 +156,17 @@ function bridgeTrace(message: string, payload?: unknown): void {
   console.info(`[BridgeTrace] ${message}`, payload);
 }
 
+function clampDurationMs(value: number): number | null {
+  if (!Number.isFinite(value)) return null;
+  if (value < 0 || value > 120_000) return null;
+  return value;
+}
+
+function formatDurationMs(value: number | null): string {
+  if (value === null) return 'n/a';
+  return `${value.toFixed(2)}ms`;
+}
+
 async function syncBridgeRuntimeConfig(settings: BridgeSettings): Promise<void> {
   const config = {
     linkMode: 'manual' as const,
@@ -112,6 +175,17 @@ async function syncBridgeRuntimeConfig(settings: BridgeSettings): Promise<void> 
   };
   await invoke('bridge_set_config', { config });
   bridgeTrace('startup bridge config synced', config);
+}
+
+async function syncBridgeStreamTargetSize(
+  targetWidth: number | null,
+  targetHeight: number | null
+): Promise<void> {
+  await invoke('bridge_set_stream_target_size', {
+    targetWidth,
+    targetHeight,
+  });
+  bridgeTrace('stream target size synced', { targetWidth, targetHeight });
 }
 
 // Wait for Tauri IPC to be ready
@@ -164,8 +238,10 @@ function App() {
   const startupRestoreTriggeredRef = useRef(false);
   const appExitInProgressRef = useRef(false);
   const bridgeLayerIdRef = useRef<string | null>(null);
-  const bridgeFrameQueueRef = useRef<BridgeFrameReadyEventPayload[]>([]);
+  const bridgeFrameQueueRef = useRef<QueuedBridgeFrameEvent[]>([]);
   const bridgeFrameProcessingRef = useRef(false);
+  const bridgePerfWindowStartMsRef = useRef<number>(Date.now());
+  const bridgePerfSamplesRef = useRef<BridgePerfSample[]>([]);
 
   // Get tablet store actions (stable references)
   const initTablet = useTabletStore((s) => s.init);
@@ -430,8 +506,149 @@ function App() {
     return createdId;
   }, []);
 
+  const recordBridgePerfSample = useCallback((sample: BridgePerfSample): void => {
+    if (!BRIDGE_TRACE_ENABLED) return;
+
+    console.info(
+      `[BridgePerf] eventFrame=${sample.eventFrameId} frame=${sample.frameId} match=${sample.frameMatched ? 1 : 0} transport=${sample.transport} ` +
+        `e2e=${formatDurationMs(sample.endToEndMs)} ` +
+        `b2r=${formatDurationMs(sample.blenderToRustMs)} ` +
+        `r_decode=${formatDurationMs(sample.rustDecodeMs)} ` +
+        `r_store=${formatDurationMs(sample.rustStoreMs)} ` +
+        `r_ack=${formatDurationMs(sample.rustAckMs)} ` +
+        `r_emit=${formatDurationMs(sample.rustEmitGapMs)} ` +
+        `r2f=${formatDurationMs(sample.rustToFrontendEventMs)} ` +
+        `f_after_emit=${formatDurationMs(sample.frontendAfterEmitMs)} ` +
+        `queue=${formatDurationMs(sample.frontendQueueWaitMs)} ` +
+        `invoke=${formatDurationMs(sample.frontendInvokeMs)} ` +
+        `invoke_r_fetch=${formatDurationMs(sample.invokeRustFetchMs)} ` +
+        `invoke_r_resize=${formatDurationMs(sample.invokeRustResizeMs)} ` +
+        `invoke_r_store=${formatDurationMs(sample.invokeRustStoreMs)} ` +
+        `invoke_r_total=${formatDurationMs(sample.invokeRustTotalMs)} ` +
+        `invoke_ipc=${formatDurationMs(sample.invokeIpcOverheadMs)} ` +
+        `load=${formatDurationMs(sample.frontendLoadMs)} ` +
+        `apply=${formatDurationMs(sample.frontendApplyMs)}`
+    );
+
+    bridgePerfSamplesRef.current.push(sample);
+    const nowMs = Date.now();
+    const elapsedMs = nowMs - bridgePerfWindowStartMsRef.current;
+    if (elapsedMs < BRIDGE_PERF_WINDOW_MS) {
+      return;
+    }
+
+    const samples = bridgePerfSamplesRef.current;
+    bridgePerfSamplesRef.current = [];
+    bridgePerfWindowStartMsRef.current = nowMs;
+    if (samples.length <= 0) return;
+
+    const includeP95 = samples.length >= BRIDGE_PERF_MIN_SAMPLES_FOR_P95;
+    const summarize = (
+      values: number[]
+    ): { avg: number; p95: number | null; max: number } | null => {
+      if (values.length === 0) return null;
+      const sorted = [...values].sort((a, b) => a - b);
+      const avg = sorted.reduce((sum, value) => sum + value, 0) / sorted.length;
+      const p95 = includeP95
+        ? (sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * 0.95) - 1)] ??
+          sorted[sorted.length - 1] ??
+          0)
+        : null;
+      const max = sorted[sorted.length - 1] ?? 0;
+      return { avg, p95, max };
+    };
+
+    const metricText = (
+      summary: { avg: number; p95: number | null; max: number } | null
+    ): string => {
+      if (!summary) return 'n/a';
+      if (summary.p95 === null) {
+        return `avg/max=${summary.avg.toFixed(2)}/${summary.max.toFixed(2)}ms`;
+      }
+      return `avg/p95/max=${summary.avg.toFixed(2)}/${summary.p95.toFixed(2)}/${summary.max.toFixed(2)}ms`;
+    };
+
+    const endToEnd = summarize(
+      samples.flatMap((item) => (item.endToEndMs === null ? [] : [item.endToEndMs]))
+    );
+    const blenderToRust = summarize(
+      samples.flatMap((item) => (item.blenderToRustMs === null ? [] : [item.blenderToRustMs]))
+    );
+    const rustDecode = summarize(
+      samples.flatMap((item) => (item.rustDecodeMs === null ? [] : [item.rustDecodeMs]))
+    );
+    const rustStore = summarize(
+      samples.flatMap((item) => (item.rustStoreMs === null ? [] : [item.rustStoreMs]))
+    );
+    const rustAck = summarize(
+      samples.flatMap((item) => (item.rustAckMs === null ? [] : [item.rustAckMs]))
+    );
+    const rustEmitGap = summarize(
+      samples.flatMap((item) => (item.rustEmitGapMs === null ? [] : [item.rustEmitGapMs]))
+    );
+    const rustToFrontend = summarize(
+      samples.flatMap((item) =>
+        item.rustToFrontendEventMs === null ? [] : [item.rustToFrontendEventMs]
+      )
+    );
+    const frontendAfterEmit = summarize(
+      samples.flatMap((item) =>
+        item.frontendAfterEmitMs === null ? [] : [item.frontendAfterEmitMs]
+      )
+    );
+    const queueWait = summarize(samples.map((item) => item.frontendQueueWaitMs));
+    const invokeWait = summarize(samples.map((item) => item.frontendInvokeMs));
+    const invokeRustFetch = summarize(
+      samples.flatMap((item) => (item.invokeRustFetchMs === null ? [] : [item.invokeRustFetchMs]))
+    );
+    const invokeRustResize = summarize(
+      samples.flatMap((item) => (item.invokeRustResizeMs === null ? [] : [item.invokeRustResizeMs]))
+    );
+    const invokeRustStore = summarize(
+      samples.flatMap((item) => (item.invokeRustStoreMs === null ? [] : [item.invokeRustStoreMs]))
+    );
+    const invokeRustTotal = summarize(
+      samples.flatMap((item) => (item.invokeRustTotalMs === null ? [] : [item.invokeRustTotalMs]))
+    );
+    const invokeIpc = summarize(
+      samples.flatMap((item) =>
+        item.invokeIpcOverheadMs === null ? [] : [item.invokeIpcOverheadMs]
+      )
+    );
+    const loadWait = summarize(samples.map((item) => item.frontendLoadMs));
+    const frontendApply = summarize(samples.map((item) => item.frontendApplyMs));
+    const shmCount = samples.filter((item) => item.transport === 'shm').length;
+    const tcpCount = samples.length - shmCount;
+    const mismatchCount = samples.filter((item) => !item.frameMatched).length;
+
+    console.info(
+      `[BridgePerfSummary] window=${(elapsedMs / 1000).toFixed(1)}s samples=${samples.length} ` +
+        `transport(shm/tcp)=${shmCount}/${tcpCount} frameMismatch=${mismatchCount} ` +
+        `e2e(${metricText(endToEnd)}) ` +
+        `b2r=${metricText(blenderToRust)} ` +
+        `r_decode=${metricText(rustDecode)} ` +
+        `r_store=${metricText(rustStore)} ` +
+        `r_ack=${metricText(rustAck)} ` +
+        `r_emit=${metricText(rustEmitGap)} ` +
+        `r2f=${metricText(rustToFrontend)} ` +
+        `f_after_emit=${metricText(frontendAfterEmit)} ` +
+        `queue=${metricText(queueWait)} ` +
+        `invoke=${metricText(invokeWait)} ` +
+        `invoke_r_fetch=${metricText(invokeRustFetch)} ` +
+        `invoke_r_resize=${metricText(invokeRustResize)} ` +
+        `invoke_r_store=${metricText(invokeRustStore)} ` +
+        `invoke_r_total=${metricText(invokeRustTotal)} ` +
+        `invoke_ipc=${metricText(invokeIpc)} ` +
+        `load=${metricText(loadWait)} ` +
+        `apply=${metricText(frontendApply)}`
+    );
+  }, []);
+
   const applyBridgeFrameToLayer = useCallback(
-    async (eventPayload: BridgeFrameReadyEventPayload): Promise<void> => {
+    async (queuedEvent: QueuedBridgeFrameEvent): Promise<void> => {
+      const { payload: eventPayload } = queuedEvent;
+      const applyStartPerfMs = performance.now();
+      const applyStartEpochMs = Date.now();
       bridgeTrace('apply frame start', eventPayload);
       if (!isTauri()) {
         bridgeTrace('skip apply frame: tauri runtime unavailable');
@@ -443,35 +660,42 @@ function App() {
         return;
       }
 
-      const frameInfo = await invoke<BridgeCachedFrameInfo>('bridge_cache_latest_frame_for_layer', {
-        layerId,
-      });
-      bridgeTrace('cached latest frame for layer', { layerId, frameInfo });
-
       const docState = useDocumentStore.getState();
       if (
-        frameInfo.width <= 0 ||
-        frameInfo.height <= 0 ||
+        eventPayload.width <= 0 ||
+        eventPayload.height <= 0 ||
         docState.width <= 0 ||
         docState.height <= 0
       ) {
         bridgeTrace('skip apply frame: invalid frame/doc dimensions', {
-          frame: { width: frameInfo.width, height: frameInfo.height },
+          frame: { width: eventPayload.width, height: eventPayload.height },
           doc: { width: docState.width, height: docState.height },
         });
         return;
       }
 
-      const scale = Math.min(docState.width / frameInfo.width, docState.height / frameInfo.height);
+      const scale = Math.min(
+        docState.width / eventPayload.width,
+        docState.height / eventPayload.height
+      );
       if (!Number.isFinite(scale) || scale <= 0) {
         bridgeTrace('skip apply frame: invalid scale', { scale });
         return;
       }
 
-      const drawWidth = Math.max(1, Math.round(frameInfo.width * scale));
-      const drawHeight = Math.max(1, Math.round(frameInfo.height * scale));
+      const drawWidth = Math.max(1, Math.round(eventPayload.width * scale));
+      const drawHeight = Math.max(1, Math.round(eventPayload.height * scale));
       const offsetX = Math.round((docState.width - drawWidth) / 2);
       const offsetY = Math.round((docState.height - drawHeight) / 2);
+
+      const invokeStartPerfMs = performance.now();
+      const frameInfo = await invoke<BridgeCachedFrameInfo>('bridge_cache_latest_frame_for_layer', {
+        layerId,
+        preferredWidth: drawWidth,
+        preferredHeight: drawHeight,
+      });
+      const invokeEndPerfMs = performance.now();
+      bridgeTrace('cached latest frame for layer', { layerId, frameInfo });
 
       const loader = window.__loadLayerImages;
       if (!loader) {
@@ -483,16 +707,89 @@ function App() {
         layerId,
         drawWidth,
         drawHeight,
+        cachedWidth: frameInfo.cachedWidth,
+        cachedHeight: frameInfo.cachedHeight,
         offsetX,
         offsetY,
         docWidth: docState.width,
         docHeight: docState.height,
       });
 
-      await loader([{ id: layerId, offsetX, offsetY, drawWidth, drawHeight }]);
+      const loadStartPerfMs = performance.now();
+      await loader([
+        {
+          id: layerId,
+          offsetX,
+          offsetY,
+          drawWidth,
+          drawHeight,
+          skipThumbnail: true,
+          traceBridgePerf: true,
+        },
+      ]);
+      const loadEndPerfMs = performance.now();
       bridgeTrace('apply frame done', { layerId, frameId: frameInfo.frameId });
+
+      const applyDonePerfMs = performance.now();
+      const applyDoneEpochMs = Date.now();
+      const frameMatched = frameInfo.frameId === eventPayload.frameId;
+      const blenderToRustMs = clampDurationMs(
+        frameInfo.rustRecvTimestampMs - frameInfo.timestampMs
+      );
+      const rustDecodeMs = clampDurationMs(
+        frameInfo.rustDecodeDoneTimestampMs - frameInfo.rustRecvTimestampMs
+      );
+      const rustStoreMs = clampDurationMs(
+        frameInfo.rustStoreDoneTimestampMs - frameInfo.rustDecodeDoneTimestampMs
+      );
+      const rustAckMs = clampDurationMs(
+        frameInfo.rustAckTimestampMs - frameInfo.rustStoreDoneTimestampMs
+      );
+      const rustEmitGapMs = clampDurationMs(
+        frameInfo.rustEmitTimestampMs - frameInfo.rustAckTimestampMs
+      );
+      const rustToFrontendEventMs = frameMatched
+        ? clampDurationMs(queuedEvent.frontendEventEpochMs - eventPayload.rustEmitTimestampMs)
+        : null;
+      const frontendAfterEmitMs = clampDurationMs(
+        applyStartEpochMs - frameInfo.rustEmitTimestampMs
+      );
+      const frontendQueueWaitMs = Math.max(0, applyStartPerfMs - queuedEvent.frontendEventPerfMs);
+      const frontendInvokeMs = Math.max(0, invokeEndPerfMs - invokeStartPerfMs);
+      const invokeRustFetchMs = clampDurationMs(frameInfo.rustCacheFetchMs);
+      const invokeRustResizeMs = clampDurationMs(frameInfo.rustCacheResizeMs);
+      const invokeRustStoreMs = clampDurationMs(frameInfo.rustCacheStoreMs);
+      const invokeRustTotalMs = clampDurationMs(frameInfo.rustCacheTotalMs);
+      const invokeIpcOverheadMs = clampDurationMs(frontendInvokeMs - frameInfo.rustCacheTotalMs);
+      const frontendLoadMs = Math.max(0, loadEndPerfMs - loadStartPerfMs);
+      const frontendApplyMs = Math.max(0, applyDonePerfMs - applyStartPerfMs);
+      const endToEndMs = clampDurationMs(applyDoneEpochMs - frameInfo.timestampMs);
+
+      recordBridgePerfSample({
+        eventFrameId: eventPayload.frameId,
+        frameId: frameInfo.frameId,
+        frameMatched,
+        transport: frameInfo.transport,
+        blenderToRustMs,
+        rustDecodeMs,
+        rustStoreMs,
+        rustAckMs,
+        rustEmitGapMs,
+        rustToFrontendEventMs,
+        frontendAfterEmitMs,
+        frontendQueueWaitMs,
+        frontendInvokeMs,
+        invokeRustFetchMs,
+        invokeRustResizeMs,
+        invokeRustStoreMs,
+        invokeRustTotalMs,
+        invokeIpcOverheadMs,
+        frontendLoadMs,
+        frontendApplyMs,
+        endToEndMs,
+      });
     },
-    [ensureBridgeLayer]
+    [ensureBridgeLayer, recordBridgePerfSample]
   );
 
   const drainBridgeFrameQueue = useCallback(async (): Promise<void> => {
@@ -529,7 +826,11 @@ function App() {
           (event) => {
             if (disposed) return;
             bridgeTrace('received bridge-frame-ready event', event.payload);
-            bridgeFrameQueueRef.current.push(event.payload);
+            bridgeFrameQueueRef.current.push({
+              payload: event.payload,
+              frontendEventEpochMs: Date.now(),
+              frontendEventPerfMs: performance.now(),
+            });
             bridgeTrace('queued frame event', { queueSize: bridgeFrameQueueRef.current.length });
             void drainBridgeFrameQueue();
           }
@@ -631,6 +932,11 @@ function App() {
       try {
         const bridgeSettings = useSettingsStore.getState().bridge;
         await syncBridgeRuntimeConfig(bridgeSettings);
+        const docState = useDocumentStore.getState();
+        await syncBridgeStreamTargetSize(
+          docState.width > 0 ? docState.width : null,
+          docState.height > 0 ? docState.height : null
+        );
       } catch (error) {
         console.warn('[Bridge] Failed to sync runtime config on startup', error);
       }
@@ -669,6 +975,16 @@ function App() {
     });
     setIsReady(true);
   }, [initDocument]);
+
+  useEffect(() => {
+    if (!isReady || !settingsLoaded || !isTauri()) return;
+
+    const targetWidth = docDefaults.width > 0 ? docDefaults.width : null;
+    const targetHeight = docDefaults.height > 0 ? docDefaults.height : null;
+    void syncBridgeStreamTargetSize(targetWidth, targetHeight).catch((error) => {
+      console.warn('[Bridge] Failed to sync stream target size', error);
+    });
+  }, [isReady, settingsLoaded, docDefaults.width, docDefaults.height]);
 
   useEffect(() => {
     if (!isReady || !settingsLoaded || startupRestoreTriggeredRef.current) return;

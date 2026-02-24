@@ -13,7 +13,7 @@ use crate::bridge::protocol::{
 };
 use crate::bridge::transport_shm;
 use crate::bridge::transport_tcp_lz4;
-use crate::file::layer_cache::cache_layer_rgba;
+use crate::file::layer_cache::cache_layer_rgba_raw;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::io::{ErrorKind, Read, Write};
@@ -37,6 +37,12 @@ struct BridgeLatestFrame {
     width: u32,
     height: u32,
     timestamp_ms: u64,
+    transport: BridgeTransport,
+    rust_recv_timestamp_ms: u64,
+    rust_decode_done_timestamp_ms: u64,
+    rust_store_done_timestamp_ms: u64,
+    rust_ack_timestamp_ms: u64,
+    rust_emit_timestamp_ms: u64,
     rgba: Vec<u8>,
 }
 
@@ -47,6 +53,12 @@ pub struct BridgeFrameReadyEventPayload {
     pub width: u32,
     pub height: u32,
     pub timestamp_ms: u64,
+    pub transport: BridgeTransport,
+    pub rust_recv_timestamp_ms: u64,
+    pub rust_decode_done_timestamp_ms: u64,
+    pub rust_store_done_timestamp_ms: u64,
+    pub rust_ack_timestamp_ms: u64,
+    pub rust_emit_timestamp_ms: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -56,6 +68,18 @@ pub struct BridgeCachedFrameInfo {
     pub width: u32,
     pub height: u32,
     pub timestamp_ms: u64,
+    pub cached_width: u32,
+    pub cached_height: u32,
+    pub transport: BridgeTransport,
+    pub rust_recv_timestamp_ms: u64,
+    pub rust_decode_done_timestamp_ms: u64,
+    pub rust_store_done_timestamp_ms: u64,
+    pub rust_ack_timestamp_ms: u64,
+    pub rust_emit_timestamp_ms: u64,
+    pub rust_cache_fetch_ms: f64,
+    pub rust_cache_resize_ms: f64,
+    pub rust_cache_store_ms: f64,
+    pub rust_cache_total_ms: f64,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -135,6 +159,8 @@ struct BridgeRuntimeCore {
     shm_cooldown_until_ms: Option<u64>,
     last_error: Option<BridgeRuntimeErrorInfo>,
     latest_frame: Option<BridgeLatestFrame>,
+    target_stream_width: Option<u32>,
+    target_stream_height: Option<u32>,
 }
 
 impl BridgeRuntimeCore {
@@ -152,6 +178,8 @@ impl BridgeRuntimeCore {
             shm_cooldown_until_ms: None,
             last_error: None,
             latest_frame: None,
+            target_stream_width: None,
+            target_stream_height: None,
         }
     }
 
@@ -372,22 +400,69 @@ impl BridgeRuntimeManager {
     pub fn cache_latest_frame_for_layer(
         &self,
         layer_id: String,
+        preferred_width: Option<u32>,
+        preferred_height: Option<u32>,
     ) -> Result<BridgeCachedFrameInfo, BridgeRuntimeErrorInfo> {
+        {
+            let mut core = lock_or_recover(&self.core);
+            core.target_stream_width = preferred_width;
+            core.target_stream_height = preferred_height;
+        }
+        let command_start = Instant::now();
+        let fetch_start = Instant::now();
         let frame = {
             let core = lock_or_recover(&self.core);
             core.latest_frame.clone().ok_or_else(|| {
                 BridgeRuntimeErrorInfo::new(E_FRAME_UNAVAILABLE, "no bridge frame received yet")
             })?
         };
+        let fetch_ms = elapsed_ms(fetch_start);
 
-        cache_layer_rgba(layer_id, frame.rgba, frame.width, frame.height);
+        let resize_start = Instant::now();
+        let (cached_rgba, cached_width, cached_height) = prepare_cached_bridge_rgba(
+            &frame.rgba,
+            frame.width,
+            frame.height,
+            preferred_width,
+            preferred_height,
+        )?;
+        let resize_ms = elapsed_ms(resize_start);
+
+        let store_start = Instant::now();
+        // Bridge stream path prioritizes latency: skip per-frame LZ4 compression.
+        cache_layer_rgba_raw(layer_id, cached_rgba, cached_width, cached_height);
+        let store_ms = elapsed_ms(store_start);
+        let total_ms = elapsed_ms(command_start);
 
         Ok(BridgeCachedFrameInfo {
             frame_id: frame.frame_id,
             width: frame.width,
             height: frame.height,
             timestamp_ms: frame.timestamp_ms,
+            cached_width: cached_width,
+            cached_height: cached_height,
+            transport: frame.transport,
+            rust_recv_timestamp_ms: frame.rust_recv_timestamp_ms,
+            rust_decode_done_timestamp_ms: frame.rust_decode_done_timestamp_ms,
+            rust_store_done_timestamp_ms: frame.rust_store_done_timestamp_ms,
+            rust_ack_timestamp_ms: frame.rust_ack_timestamp_ms,
+            rust_emit_timestamp_ms: frame.rust_emit_timestamp_ms,
+            rust_cache_fetch_ms: fetch_ms,
+            rust_cache_resize_ms: resize_ms,
+            rust_cache_store_ms: store_ms,
+            rust_cache_total_ms: total_ms,
         })
+    }
+
+    pub fn set_stream_target_size(
+        &self,
+        target_width: Option<u32>,
+        target_height: Option<u32>,
+    ) -> BridgeStatus {
+        let mut core = lock_or_recover(&self.core);
+        core.target_stream_width = normalize_positive_u32(target_width);
+        core.target_stream_height = normalize_positive_u32(target_height);
+        core.status_snapshot()
     }
 
     fn restart_worker(&self) {
@@ -768,21 +843,42 @@ fn handle_client(
         match payload_reader.read_next_payload(&mut stream, stop_rx, Some(next_deadline))? {
             Some(payload) => {
                 if let Some(meta) = pending_tcp_chunk_meta.take() {
-                    let frame = decode_tcp_chunk_to_frame(&meta, &payload)?;
+                    let rust_recv_timestamp_ms = now_millis();
+                    let mut frame = decode_tcp_chunk_to_frame(&meta, &payload)?;
+                    let rust_decode_done_timestamp_ms = now_millis();
+                    frame.transport = BridgeTransport::TcpLz4;
+                    frame.rust_recv_timestamp_ms = rust_recv_timestamp_ms;
+                    frame.rust_decode_done_timestamp_ms = rust_decode_done_timestamp_ms;
                     {
                         let mut core_guard = lock_or_recover(core);
                         core_guard.set_latest_frame(frame.clone());
                         core_guard.ack_frame(meta.frame_id);
                     }
+                    let rust_store_done_timestamp_ms = now_millis();
+                    frame.rust_store_done_timestamp_ms = rust_store_done_timestamp_ms;
                     let ack = BridgeControlMessage::Ack(AckMessage {
                         frame_id: meta.frame_id,
                     });
                     write_control_message(&mut stream, &ack)?;
-                    emit_bridge_frame_ready_event(&BridgeFrameReadyEventPayload {
+                    let rust_ack_timestamp_ms = now_millis();
+                    frame.rust_ack_timestamp_ms = rust_ack_timestamp_ms;
+                    let rust_emit_timestamp_ms = now_millis();
+                    frame.rust_emit_timestamp_ms = rust_emit_timestamp_ms;
+                    {
+                        let mut core_guard = lock_or_recover(core);
+                        core_guard.set_latest_frame(frame.clone());
+                    }
+                    emit_bridge_frame_ready_event(BridgeFrameReadyEventPayload {
                         frame_id: frame.frame_id,
                         width: frame.width,
                         height: frame.height,
                         timestamp_ms: frame.timestamp_ms,
+                        transport: BridgeTransport::TcpLz4,
+                        rust_recv_timestamp_ms,
+                        rust_decode_done_timestamp_ms,
+                        rust_store_done_timestamp_ms,
+                        rust_ack_timestamp_ms,
+                        rust_emit_timestamp_ms,
                     });
                     continue;
                 }
@@ -791,9 +887,18 @@ fn handle_client(
                 match message {
                     BridgeControlMessage::Heartbeat(_) => {
                         last_heartbeat = Instant::now();
+                        let (target_width, target_height) = {
+                            let core_guard = lock_or_recover(core);
+                            (
+                                core_guard.target_stream_width,
+                                core_guard.target_stream_height,
+                            )
+                        };
                         let response = BridgeControlMessage::Heartbeat(
                             crate::bridge::protocol::HeartbeatMessage {
                                 timestamp_ms: now_millis(),
+                                target_width,
+                                target_height,
                             },
                         );
                         write_control_message(&mut stream, &response)?;
@@ -835,7 +940,8 @@ fn handle_client(
                             BridgeTransport::Shm => {
                                 let session_id =
                                     lock_or_recover(core).active_session_id.unwrap_or_default();
-                                let frame = match decode_shm_slot_to_frame(
+                                let rust_recv_timestamp_ms = now_millis();
+                                let mut frame = match decode_shm_slot_to_frame(
                                     active_port,
                                     &meta,
                                     &mut shm_reader,
@@ -862,6 +968,10 @@ fn handle_client(
                                         return Err(error);
                                     }
                                 };
+                                let rust_decode_done_timestamp_ms = now_millis();
+                                frame.transport = BridgeTransport::Shm;
+                                frame.rust_recv_timestamp_ms = rust_recv_timestamp_ms;
+                                frame.rust_decode_done_timestamp_ms = rust_decode_done_timestamp_ms;
                                 if frame.frame_id != meta.frame_id
                                     || frame.timestamp_ms != meta.timestamp_ms
                                 {
@@ -882,15 +992,31 @@ fn handle_client(
                                     core_guard.set_latest_frame(frame.clone());
                                     core_guard.ack_frame(meta.frame_id);
                                 }
+                                let rust_store_done_timestamp_ms = now_millis();
+                                frame.rust_store_done_timestamp_ms = rust_store_done_timestamp_ms;
                                 let ack = BridgeControlMessage::Ack(AckMessage {
                                     frame_id: meta.frame_id,
                                 });
                                 write_control_message(&mut stream, &ack)?;
-                                emit_bridge_frame_ready_event(&BridgeFrameReadyEventPayload {
+                                let rust_ack_timestamp_ms = now_millis();
+                                frame.rust_ack_timestamp_ms = rust_ack_timestamp_ms;
+                                let rust_emit_timestamp_ms = now_millis();
+                                frame.rust_emit_timestamp_ms = rust_emit_timestamp_ms;
+                                {
+                                    let mut core_guard = lock_or_recover(core);
+                                    core_guard.set_latest_frame(frame.clone());
+                                }
+                                emit_bridge_frame_ready_event(BridgeFrameReadyEventPayload {
                                     frame_id: frame.frame_id,
                                     width: frame.width,
                                     height: frame.height,
                                     timestamp_ms: frame.timestamp_ms,
+                                    transport: BridgeTransport::Shm,
+                                    rust_recv_timestamp_ms,
+                                    rust_decode_done_timestamp_ms,
+                                    rust_store_done_timestamp_ms,
+                                    rust_ack_timestamp_ms,
+                                    rust_emit_timestamp_ms,
                                 });
                             }
                         }
@@ -1001,6 +1127,12 @@ fn decode_tcp_chunk_to_frame(
         width: meta.width,
         height: meta.height,
         timestamp_ms: meta.timestamp_ms,
+        transport: BridgeTransport::TcpLz4,
+        rust_recv_timestamp_ms: 0,
+        rust_decode_done_timestamp_ms: 0,
+        rust_store_done_timestamp_ms: 0,
+        rust_ack_timestamp_ms: 0,
+        rust_emit_timestamp_ms: 0,
         rgba,
     })
 }
@@ -1112,11 +1244,17 @@ fn decode_shm_slot_to_frame(
         width: meta.width,
         height: meta.height,
         timestamp_ms: slot_timestamp_ms,
+        transport: BridgeTransport::Shm,
+        rust_recv_timestamp_ms: 0,
+        rust_decode_done_timestamp_ms: 0,
+        rust_store_done_timestamp_ms: 0,
+        rust_ack_timestamp_ms: 0,
+        rust_emit_timestamp_ms: 0,
         rgba,
     })
 }
 
-fn emit_bridge_frame_ready_event(payload: &BridgeFrameReadyEventPayload) {
+fn emit_bridge_frame_ready_event(payload: BridgeFrameReadyEventPayload) {
     let Some(app_handle) = bridge_app_handle() else {
         return;
     };
@@ -1253,6 +1391,102 @@ fn now_millis() -> u64 {
     }
 }
 
+fn elapsed_ms(start: Instant) -> f64 {
+    start.elapsed().as_secs_f64() * 1000.0
+}
+
+fn normalize_positive_u32(value: Option<u32>) -> Option<u32> {
+    match value {
+        Some(0) => None,
+        Some(v) => Some(v),
+        None => None,
+    }
+}
+
+fn prepare_cached_bridge_rgba(
+    source_rgba: &[u8],
+    source_width: u32,
+    source_height: u32,
+    preferred_width: Option<u32>,
+    preferred_height: Option<u32>,
+) -> Result<(Vec<u8>, u32, u32), BridgeRuntimeErrorInfo> {
+    let Some(target_width) = preferred_width else {
+        return Ok((source_rgba.to_vec(), source_width, source_height));
+    };
+    let Some(target_height) = preferred_height else {
+        return Ok((source_rgba.to_vec(), source_width, source_height));
+    };
+    if target_width == 0 || target_height == 0 {
+        return Ok((source_rgba.to_vec(), source_width, source_height));
+    }
+    if target_width >= source_width && target_height >= source_height {
+        return Ok((source_rgba.to_vec(), source_width, source_height));
+    }
+    if target_width == source_width && target_height == source_height {
+        return Ok((source_rgba.to_vec(), source_width, source_height));
+    }
+    let resized = downscale_rgba_nearest(
+        source_rgba,
+        source_width,
+        source_height,
+        target_width,
+        target_height,
+    )?;
+    Ok((resized, target_width, target_height))
+}
+
+fn downscale_rgba_nearest(
+    source_rgba: &[u8],
+    source_width: u32,
+    source_height: u32,
+    target_width: u32,
+    target_height: u32,
+) -> Result<Vec<u8>, BridgeRuntimeErrorInfo> {
+    let source_w = source_width as usize;
+    let source_h = source_height as usize;
+    let target_w = target_width as usize;
+    let target_h = target_height as usize;
+
+    let source_len = source_w
+        .checked_mul(source_h)
+        .and_then(|v| v.checked_mul(4))
+        .ok_or_else(|| BridgeRuntimeErrorInfo::new(E_MSG_TOO_LARGE, "source rgba size overflow"))?;
+    if source_rgba.len() < source_len {
+        return Err(BridgeRuntimeErrorInfo::new(
+            E_PROTO_MISMATCH,
+            format!(
+                "source rgba too small for resize: actual={}, expected={}",
+                source_rgba.len(),
+                source_len
+            ),
+        ));
+    }
+    let target_len = target_w
+        .checked_mul(target_h)
+        .and_then(|v| v.checked_mul(4))
+        .ok_or_else(|| BridgeRuntimeErrorInfo::new(E_MSG_TOO_LARGE, "target rgba size overflow"))?;
+    let mut out = vec![0u8; target_len];
+
+    // Precompute x mapping to avoid per-pixel division in inner loop.
+    let x_map: Vec<usize> = (0..target_w)
+        .map(|x| (x.saturating_mul(source_w) / target_w).saturating_mul(4))
+        .collect();
+    let source_row_bytes = source_w.saturating_mul(4);
+    let target_row_bytes = target_w.saturating_mul(4);
+
+    for y in 0..target_h {
+        let src_y = y.saturating_mul(source_h) / target_h;
+        let src_row_start = src_y.saturating_mul(source_row_bytes);
+        let dst_row_start = y.saturating_mul(target_row_bytes);
+        for (x, src_x4) in x_map.iter().enumerate() {
+            let src_idx = src_row_start + src_x4;
+            let dst_idx = dst_row_start + x.saturating_mul(4);
+            out[dst_idx..dst_idx + 4].copy_from_slice(&source_rgba[src_idx..src_idx + 4]);
+        }
+    }
+    Ok(out)
+}
+
 struct ReconnectBackoff {
     schedule_ms: [u64; 4],
     index: usize,
@@ -1355,5 +1589,26 @@ mod tests {
         let capabilities = vec!["shm_ring".to_string()];
         let error = select_transport(&capabilities, true).expect_err("missing tcp fallback");
         assert_eq!(error.code, E_SHM_ATTACH_FAIL);
+    }
+
+    #[test]
+    fn bridge_downscale_rgba_nearest_reduces_to_target_size() {
+        let source = vec![
+            255, 0, 0, 255, 0, 255, 0, 255, // row 0
+            0, 0, 255, 255, 255, 255, 255, 255, // row 1
+        ];
+        let resized = downscale_rgba_nearest(&source, 2, 2, 1, 1).expect("resize should succeed");
+        assert_eq!(resized.len(), 4);
+        assert_eq!(resized, vec![255, 0, 0, 255]);
+    }
+
+    #[test]
+    fn bridge_prepare_cached_rgba_keeps_source_when_preferred_larger() {
+        let source = vec![1, 2, 3, 4, 5, 6, 7, 8];
+        let (cached, w, h) =
+            prepare_cached_bridge_rgba(&source, 1, 2, Some(2), Some(4)).expect("should fallback");
+        assert_eq!(w, 1);
+        assert_eq!(h, 2);
+        assert_eq!(cached, source);
     }
 }

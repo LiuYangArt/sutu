@@ -93,3 +93,43 @@ Windows 下验证通过：
 3. SHM/ring 切换属于高竞态区，必须有短暂保活或版本化策略，避免 in-flight meta 命中已销毁对象。
 4. Bridge 关键日志应保持结构化最小集：`session_id/frame_id/transport/ring/slot/fallback_reason`。
 
+## 7. 后续优化追加（2026-02-24 晚）
+
+### 7.1 新增结论
+
+1. `SHM attach fail` 修复后，主性能瓶颈已从“传输路径不稳定/反复降级”转移到“采集与前端合成”。
+2. 让 Sutu 主动下发目标画布尺寸（heartbeat hint）并由 Blender 自动缩放，明显降低了 Rust 侧 resize 成本。
+3. “首帧先发后拿 hint”会导致第一拍尺寸不一致；应改为“拿到 hint 再发首帧”。
+
+### 7.2 本轮补丁
+
+1. 协议层：heartbeat 增加可选 `targetWidth/targetHeight`。
+2. Sutu 运行时：支持主动设置 stream target（启动后与画布尺寸变化时同步）。
+3. Blender 插件：
+   1. 接收并缓存 heartbeat hint。
+   2. 无 hint 时不发送首帧（等待服务端目标尺寸）。
+   3. 推流尺寸改为全自动：按 hint 缩放，且不会超过 Blender 当前采集尺寸。
+   4. 移除手动 `Stream Scaling` UI（避免双源配置与误操作）。
+
+### 7.3 关键观测（修复后）
+
+基于本地日志窗口（`transport=shm`）：
+
+1. `invoke_r_resize` 从几十毫秒量级降到约 `0.7ms`（接近可忽略）。
+2. `e2e` 稳定在约 `106~121ms`。
+3. 当前主要耗时变为：
+   1. `b2r`（Blender 采集/读回 + 传入 Rust 可见）：约 `53~65ms`
+   2. `load`（前端加载/合成）：约 `43~48ms`
+   3. `apply`：约 `48~52ms`
+
+### 7.4 下一阶段优化方向（优先级）
+
+1. **P0：Blender 采集路径降耗（b2r）**
+   1. 优先减少 `GPU->CPU` 读回开销（分辨率/采样策略/读取路径）。
+   2. 维持 latest-wins，避免大幅改动线程模型导致稳定性回退。
+2. **P0：前端合成链路降耗（load/apply）**
+   1. 聚焦 `__loadLayerImages` 的 compositing 热点，减少每帧重复工作。
+   2. 保持 `skipThumbnail`，继续避免无关链路开销。
+3. **P1：观测增强**
+   1. 固定输出 `BridgePerfSummary` 的 `avg/p95/max`，作为每次优化回归门槛。
+   2. 对首帧握手阶段保留 `waiting stream target hint` 单次日志，便于定位时序问题。

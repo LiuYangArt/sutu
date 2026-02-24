@@ -222,6 +222,8 @@ declare global {
         offsetY?: number;
         drawWidth?: number;
         drawHeight?: number;
+        skipThumbnail?: boolean;
+        traceBridgePerf?: boolean;
       }>,
       benchmarkSessionId?: string
     ) => Promise<void>;
