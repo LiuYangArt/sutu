@@ -1,10 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
-import { X } from 'lucide-react';
 import { invoke } from '@tauri-apps/api/core';
 import { useI18n } from '@/i18n';
 import { useSettingsStore } from '@/stores/settings';
 import { useToastStore } from '@/stores/toast';
-import './BridgePanel.css';
 
 const MIN_PORT = 1024;
 const MAX_PORT = 65535;
@@ -28,11 +26,6 @@ interface BridgeRuntimeStatus {
   inflightFrames: number;
   maxInflightFrames: number;
   lastError: BridgeRuntimeErrorInfo | null;
-}
-
-interface BridgePanelProps {
-  isOpen: boolean;
-  onClose: () => void;
 }
 
 interface BridgeConfigPayload {
@@ -66,44 +59,45 @@ function normalizeStatusLabelKey(status: BridgeRuntimeStatus | null): string {
   return 'bridge.status.listening';
 }
 
-export function BridgePanel({ isOpen, onClose }: BridgePanelProps): JSX.Element | null {
+export function BridgeSettings(): JSX.Element {
   const { t } = useI18n();
   const pushToast = useToastStore((s) => s.pushToast);
   const bridge = useSettingsStore((s) => s.bridge);
   const setBridge = useSettingsStore((s) => s.setBridge);
 
-  const [portInput, setPortInput] = useState('30121');
-  const [enableConnection, setEnableConnection] = useState(false);
+  const [portInput, setPortInput] = useState(String(bridge.port));
+  const [enableConnection, setEnableConnection] = useState(bridge.enableConnection);
   const [isMutating, setIsMutating] = useState(false);
   const [status, setStatus] = useState<BridgeRuntimeStatus | null>(null);
 
   const statusLabelKey = useMemo(() => normalizeStatusLabelKey(status), [status]);
   const statusToneClass = useMemo(() => {
-    if (statusLabelKey === 'bridge.status.error') return 'bridge-status-pill--error';
-    if (statusLabelKey === 'bridge.status.degraded') return 'bridge-status-pill--degraded';
-    if (statusLabelKey === 'bridge.status.connected') return 'bridge-status-pill--connected';
-    return 'bridge-status-pill--idle';
+    if (statusLabelKey === 'bridge.status.error') return 'bridge-settings-status-pill--error';
+    if (statusLabelKey === 'bridge.status.degraded') return 'bridge-settings-status-pill--degraded';
+    if (statusLabelKey === 'bridge.status.connected')
+      return 'bridge-settings-status-pill--connected';
+    return 'bridge-settings-status-pill--idle';
   }, [statusLabelKey]);
-
   const transportLabel = useMemo(() => {
     if (!status?.transport) return '-';
     return status.transport === 'shm' ? t('bridge.transport.shm') : t('bridge.transport.tcpLz4');
   }, [status, t]);
 
   useEffect(() => {
-    if (!isOpen) return;
     setPortInput(String(bridge.port));
     setEnableConnection(bridge.enableConnection);
+
     const loadStatus = async () => {
       try {
         const nextStatus = await invoke<BridgeRuntimeStatus>('bridge_get_status');
         setStatus(nextStatus);
       } catch {
-        // Keep stale status on open failures.
+        // Keep stale status on load failure.
       }
     };
+
     void loadStatus();
-  }, [isOpen, bridge.port, bridge.enableConnection]);
+  }, [bridge.port, bridge.enableConnection]);
 
   async function applyConfig(nextConfig: BridgeConfigPayload): Promise<void> {
     setBridge({ ...nextConfig, linkMode: 'manual' });
@@ -178,63 +172,67 @@ export function BridgePanel({ isOpen, onClose }: BridgePanelProps): JSX.Element 
     }
   };
 
-  if (!isOpen) return null;
-
   return (
-    <div className="bridge-overlay">
-      <div className="bridge-panel mica-panel" onClick={(event) => event.stopPropagation()}>
-        <div className="mica-panel-header bridge-header">
-          <h2>{t('bridge.title')}</h2>
-          <button className="bridge-close-btn" onClick={onClose} title={t('common.close')}>
-            <X size={18} />
-          </button>
-        </div>
+    <div className="settings-content">
+      <h3 className="settings-section-title">{t('settings.tab.blenderBridge')}</h3>
 
-        <div className="bridge-body">
-          <div className="bridge-field">
-            <label>{t('bridge.port')}</label>
-            <input
-              className="bridge-port-input"
-              type="number"
-              aria-label={t('bridge.port')}
-              min={MIN_PORT}
-              max={MAX_PORT}
-              value={portInput}
-              onChange={(event) => setPortInput(event.target.value)}
-              onBlur={() => {
+      <div className="settings-section">
+        <label className="settings-label">{t('bridge.port')}</label>
+        <div className="settings-row bridge-settings-input-row">
+          <input
+            className="settings-number-input bridge-settings-port-input"
+            type="number"
+            aria-label={t('bridge.port')}
+            min={MIN_PORT}
+            max={MAX_PORT}
+            value={portInput}
+            onChange={(event) => setPortInput(event.target.value)}
+            onBlur={() => {
+              void commitPort();
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
                 void commitPort();
+              }
+            }}
+          />
+        </div>
+      </div>
+
+      <div className="settings-section">
+        <label className="settings-label">{t('bridge.enableConnection')}</label>
+        <div className="settings-row">
+          <span className="settings-description">{t('bridge.enableConnection')}</span>
+          <label className="toggle-switch" title={t('bridge.enableConnection')}>
+            <input
+              type="checkbox"
+              aria-label={t('bridge.enableConnection')}
+              checked={enableConnection}
+              disabled={isMutating}
+              onChange={(event) => {
+                void handleEnableChange(event.target.checked);
               }}
             />
-          </div>
+            <span className="toggle-slider" />
+          </label>
+        </div>
+      </div>
 
-          <div className="bridge-field bridge-field-toggle">
-            <label>{t('bridge.enableConnection')}</label>
-            <label className="bridge-toggle" title={t('bridge.enableConnection')}>
-              <input
-                type="checkbox"
-                aria-label={t('bridge.enableConnection')}
-                checked={enableConnection}
-                disabled={isMutating}
-                onChange={(event) => {
-                  void handleEnableChange(event.target.checked);
-                }}
-              />
-              <span className="bridge-toggle-slider" />
-            </label>
+      <div className="settings-section">
+        <label className="settings-label">{t('bridge.status.label')}</label>
+        <div className="bridge-settings-runtime">
+          <div className="bridge-settings-runtime-row">
+            <span>{t('bridge.status.label')}</span>
+            <span className={`bridge-settings-status-pill ${statusToneClass}`}>
+              {t(statusLabelKey)}
+            </span>
           </div>
-
-          <div className="bridge-status-row">
-            <span className="bridge-status-label">{t('bridge.status.label')}</span>
-            <span className={`bridge-status-pill ${statusToneClass}`}>{t(statusLabelKey)}</span>
-          </div>
-
-          <div className="bridge-meta-row">
+          <div className="bridge-settings-runtime-row">
             <span>{t('bridge.transport.label')}</span>
-            <span className="bridge-meta-value">{transportLabel}</span>
+            <span className="bridge-settings-meta-value">{transportLabel}</span>
           </div>
-
           {status?.lastError?.message ? (
-            <p className="bridge-error-message">{status.lastError.message}</p>
+            <p className="bridge-settings-error-message">{status.lastError.message}</p>
           ) : null}
         </div>
       </div>

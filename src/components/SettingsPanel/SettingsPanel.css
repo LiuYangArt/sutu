@@ -312,6 +312,78 @@
   color: var(--text-secondary);
 }
 
+.bridge-settings-input-row {
+  justify-content: flex-start;
+}
+
+.bridge-settings-port-input {
+  width: min(220px, 100%);
+}
+
+.bridge-settings-runtime {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--bg-tertiary);
+}
+
+.bridge-settings-runtime-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.bridge-settings-runtime-row span:first-child {
+  color: var(--text-secondary);
+}
+
+.bridge-settings-status-pill {
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border);
+  padding: 2px 10px;
+  font-size: 11px;
+  letter-spacing: 0.02em;
+}
+
+.bridge-settings-status-pill--idle {
+  color: var(--text-secondary);
+  background: var(--bg-secondary);
+}
+
+.bridge-settings-status-pill--connected {
+  color: #1f8a4c;
+  background: rgba(31, 138, 76, 0.15);
+  border-color: rgba(31, 138, 76, 0.35);
+}
+
+.bridge-settings-status-pill--degraded {
+  color: #b07700;
+  background: rgba(176, 119, 0, 0.12);
+  border-color: rgba(176, 119, 0, 0.32);
+}
+
+.bridge-settings-status-pill--error {
+  color: #c0392b;
+  background: rgba(192, 57, 43, 0.12);
+  border-color: rgba(192, 57, 43, 0.32);
+}
+
+.bridge-settings-meta-value {
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+}
+
+.bridge-settings-error-message {
+  margin: 0;
+  font-size: 12px;
+  color: #d06155;
+}
+
 /* Actions */
 .settings-actions {
   display: flex;

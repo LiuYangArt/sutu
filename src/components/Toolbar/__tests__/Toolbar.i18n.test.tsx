@@ -33,7 +33,6 @@ function seedI18n(): void {
           'toolbar.menu.panels.brushLibrary': 'Brush Library',
           'toolbar.menu.exit': 'Exit',
           'toolbar.canvasSize': 'Canvas Size',
-          'toolbar.bridge': 'Blender Bridge',
           'toolbar.quickExportShortcutTitle': 'Quick Export (Ctrl+Shift+E)',
           'toolbar.zoomOut': 'Zoom Out',
           'toolbar.zoomIn': 'Zoom In',
