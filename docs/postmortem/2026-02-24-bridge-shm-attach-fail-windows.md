@@ -133,3 +133,47 @@ Windows 下验证通过：
 3. **P1：观测增强**
    1. 固定输出 `BridgePerfSummary` 的 `avg/p95/max`，作为每次优化回归门槛。
    2. 对首帧握手阶段保留 `waiting stream target hint` 单次日志，便于定位时序问题。
+
+## 8. 日志开关约定（2026-02-24）
+
+为避免日常开发被 Bridge 日志刷屏，前端日志改为“默认静默，按需打开”。
+
+### 8.1 Bridge 日志分级
+
+键：`localStorage['sutu.bridge.logMode']`
+
+1. `off`（默认）
+   1. 关闭 `BridgeTrace`
+   2. 关闭逐帧 `BridgePerf`
+   3. 关闭 `BridgePerfSummary`
+   4. 关闭 `BridgeLoadBreakdown`
+2. `summary`
+   1. 仅输出 `BridgePerfSummary`
+   2. 适合性能回归对比
+3. `verbose`
+   1. 输出 `BridgeTrace + BridgePerf + BridgePerfSummary + BridgeLoadBreakdown`
+   2. 仅用于排障，日志量大
+
+### 8.2 GPU 预算日志开关
+
+键：`localStorage['sutu.gpu.logResidency']`
+
+1. 默认关闭
+2. 设置为 `true/1/on` 时输出：
+   1. `Residency budget from probe ...`
+   2. `Residency budget fallback ...`
+
+### 8.3 现场操作命令（DevTools Console）
+
+1. 关闭 Bridge 日志（默认）  
+   `localStorage.setItem('sutu.bridge.logMode', 'off')`
+2. 开启汇总日志  
+   `localStorage.setItem('sutu.bridge.logMode', 'summary')`
+3. 开启详细日志  
+   `localStorage.setItem('sutu.bridge.logMode', 'verbose')`
+4. 开启 GPU 预算日志  
+   `localStorage.setItem('sutu.gpu.logResidency', 'true')`
+5. 关闭 GPU 预算日志  
+   `localStorage.removeItem('sutu.gpu.logResidency')`
+
+设置后刷新页面生效。

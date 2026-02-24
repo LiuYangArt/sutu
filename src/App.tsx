@@ -67,6 +67,7 @@ declare global {
       }>,
       benchmarkSessionId?: string
     ) => Promise<void>;
+    __SUTU_BRIDGE_LOG_MODE?: 'off' | 'summary' | 'verbose';
   }
 }
 
@@ -143,7 +144,39 @@ interface BridgePerfSample {
   endToEndMs: number | null;
 }
 
-const BRIDGE_TRACE_ENABLED = import.meta.env.DEV && import.meta.env.MODE !== 'test';
+type BridgeLogMode = 'off' | 'summary' | 'verbose';
+
+function parseBridgeLogMode(raw: unknown): BridgeLogMode | null {
+  if (typeof raw !== 'string') return null;
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === 'off' || normalized === 'summary' || normalized === 'verbose') {
+    return normalized;
+  }
+  return null;
+}
+
+function resolveBridgeLogMode(): BridgeLogMode {
+  if (!import.meta.env.DEV || import.meta.env.MODE === 'test') return 'off';
+  if (typeof window === 'undefined') return 'off';
+
+  const globalMode = parseBridgeLogMode(window.__SUTU_BRIDGE_LOG_MODE);
+  if (globalMode) return globalMode;
+
+  try {
+    const persisted = parseBridgeLogMode(window.localStorage.getItem('sutu.bridge.logMode'));
+    if (persisted) return persisted;
+  } catch {
+    // ignore storage read errors
+  }
+  return 'off';
+}
+
+const BRIDGE_LOG_MODE = resolveBridgeLogMode();
+const BRIDGE_TRACE_ENABLED = BRIDGE_LOG_MODE === 'verbose';
+const BRIDGE_PERF_FRAME_LOG_ENABLED = BRIDGE_LOG_MODE === 'verbose';
+const BRIDGE_PERF_SUMMARY_LOG_ENABLED =
+  BRIDGE_LOG_MODE === 'summary' || BRIDGE_LOG_MODE === 'verbose';
+const BRIDGE_LOAD_BREAKDOWN_ENABLED = BRIDGE_LOG_MODE === 'verbose';
 const BRIDGE_PERF_WINDOW_MS = 5000;
 const BRIDGE_PERF_MIN_SAMPLES_FOR_P95 = 5;
 
@@ -242,6 +275,7 @@ function App() {
   const bridgeFrameProcessingRef = useRef(false);
   const bridgePerfWindowStartMsRef = useRef<number>(Date.now());
   const bridgePerfSamplesRef = useRef<BridgePerfSample[]>([]);
+  const lastBridgeTargetRef = useRef<{ width: number | null; height: number | null } | null>(null);
 
   // Get tablet store actions (stable references)
   const initTablet = useTabletStore((s) => s.init);
@@ -507,28 +541,31 @@ function App() {
   }, []);
 
   const recordBridgePerfSample = useCallback((sample: BridgePerfSample): void => {
-    if (!BRIDGE_TRACE_ENABLED) return;
+    if (!BRIDGE_PERF_FRAME_LOG_ENABLED && !BRIDGE_PERF_SUMMARY_LOG_ENABLED) return;
 
-    console.info(
-      `[BridgePerf] eventFrame=${sample.eventFrameId} frame=${sample.frameId} match=${sample.frameMatched ? 1 : 0} transport=${sample.transport} ` +
-        `e2e=${formatDurationMs(sample.endToEndMs)} ` +
-        `b2r=${formatDurationMs(sample.blenderToRustMs)} ` +
-        `r_decode=${formatDurationMs(sample.rustDecodeMs)} ` +
-        `r_store=${formatDurationMs(sample.rustStoreMs)} ` +
-        `r_ack=${formatDurationMs(sample.rustAckMs)} ` +
-        `r_emit=${formatDurationMs(sample.rustEmitGapMs)} ` +
-        `r2f=${formatDurationMs(sample.rustToFrontendEventMs)} ` +
-        `f_after_emit=${formatDurationMs(sample.frontendAfterEmitMs)} ` +
-        `queue=${formatDurationMs(sample.frontendQueueWaitMs)} ` +
-        `invoke=${formatDurationMs(sample.frontendInvokeMs)} ` +
-        `invoke_r_fetch=${formatDurationMs(sample.invokeRustFetchMs)} ` +
-        `invoke_r_resize=${formatDurationMs(sample.invokeRustResizeMs)} ` +
-        `invoke_r_store=${formatDurationMs(sample.invokeRustStoreMs)} ` +
-        `invoke_r_total=${formatDurationMs(sample.invokeRustTotalMs)} ` +
-        `invoke_ipc=${formatDurationMs(sample.invokeIpcOverheadMs)} ` +
-        `load=${formatDurationMs(sample.frontendLoadMs)} ` +
-        `apply=${formatDurationMs(sample.frontendApplyMs)}`
-    );
+    if (BRIDGE_PERF_FRAME_LOG_ENABLED) {
+      console.info(
+        `[BridgePerf] eventFrame=${sample.eventFrameId} frame=${sample.frameId} match=${sample.frameMatched ? 1 : 0} transport=${sample.transport} ` +
+          `e2e=${formatDurationMs(sample.endToEndMs)} ` +
+          `b2r=${formatDurationMs(sample.blenderToRustMs)} ` +
+          `r_decode=${formatDurationMs(sample.rustDecodeMs)} ` +
+          `r_store=${formatDurationMs(sample.rustStoreMs)} ` +
+          `r_ack=${formatDurationMs(sample.rustAckMs)} ` +
+          `r_emit=${formatDurationMs(sample.rustEmitGapMs)} ` +
+          `r2f=${formatDurationMs(sample.rustToFrontendEventMs)} ` +
+          `f_after_emit=${formatDurationMs(sample.frontendAfterEmitMs)} ` +
+          `queue=${formatDurationMs(sample.frontendQueueWaitMs)} ` +
+          `invoke=${formatDurationMs(sample.frontendInvokeMs)} ` +
+          `invoke_r_fetch=${formatDurationMs(sample.invokeRustFetchMs)} ` +
+          `invoke_r_resize=${formatDurationMs(sample.invokeRustResizeMs)} ` +
+          `invoke_r_store=${formatDurationMs(sample.invokeRustStoreMs)} ` +
+          `invoke_r_total=${formatDurationMs(sample.invokeRustTotalMs)} ` +
+          `invoke_ipc=${formatDurationMs(sample.invokeIpcOverheadMs)} ` +
+          `load=${formatDurationMs(sample.frontendLoadMs)} ` +
+          `apply=${formatDurationMs(sample.frontendApplyMs)}`
+      );
+    }
+    if (!BRIDGE_PERF_SUMMARY_LOG_ENABLED) return;
 
     bridgePerfSamplesRef.current.push(sample);
     const nowMs = Date.now();
@@ -724,7 +761,7 @@ function App() {
           drawWidth,
           drawHeight,
           skipThumbnail: true,
-          traceBridgePerf: true,
+          traceBridgePerf: BRIDGE_LOAD_BREAKDOWN_ENABLED,
         },
       ]);
       const loadEndPerfMs = performance.now();
@@ -790,6 +827,16 @@ function App() {
       });
     },
     [ensureBridgeLayer, recordBridgePerfSample]
+  );
+
+  const syncBridgeStreamTargetSizeIfNeeded = useCallback(
+    async (targetWidth: number | null, targetHeight: number | null): Promise<void> => {
+      const previous = lastBridgeTargetRef.current;
+      if (previous?.width === targetWidth && previous.height === targetHeight) return;
+      lastBridgeTargetRef.current = { width: targetWidth, height: targetHeight };
+      await syncBridgeStreamTargetSize(targetWidth, targetHeight);
+    },
+    []
   );
 
   const drainBridgeFrameQueue = useCallback(async (): Promise<void> => {
@@ -933,7 +980,7 @@ function App() {
         const bridgeSettings = useSettingsStore.getState().bridge;
         await syncBridgeRuntimeConfig(bridgeSettings);
         const docState = useDocumentStore.getState();
-        await syncBridgeStreamTargetSize(
+        await syncBridgeStreamTargetSizeIfNeeded(
           docState.width > 0 ? docState.width : null,
           docState.height > 0 ? docState.height : null
         );
@@ -964,7 +1011,7 @@ function App() {
         tabletInitializedRef.current = false;
       }
     };
-  }, [initTablet, startTablet, cleanupTablet]); // Run once on mount (deps are stable)
+  }, [initTablet, startTablet, cleanupTablet, syncBridgeStreamTargetSizeIfNeeded]); // Run once on mount (deps are stable)
 
   useEffect(() => {
     // 初始化默认文档
@@ -981,10 +1028,16 @@ function App() {
 
     const targetWidth = docDefaults.width > 0 ? docDefaults.width : null;
     const targetHeight = docDefaults.height > 0 ? docDefaults.height : null;
-    void syncBridgeStreamTargetSize(targetWidth, targetHeight).catch((error) => {
+    void syncBridgeStreamTargetSizeIfNeeded(targetWidth, targetHeight).catch((error) => {
       console.warn('[Bridge] Failed to sync stream target size', error);
     });
-  }, [isReady, settingsLoaded, docDefaults.width, docDefaults.height]);
+  }, [
+    isReady,
+    settingsLoaded,
+    docDefaults.width,
+    docDefaults.height,
+    syncBridgeStreamTargetSizeIfNeeded,
+  ]);
 
   useEffect(() => {
     if (!isReady || !settingsLoaded || startupRestoreTriggeredRef.current) return;

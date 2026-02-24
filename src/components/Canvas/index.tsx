@@ -135,6 +135,21 @@ const TRANSFORM_CONTEXT_MENU_TOTAL_HEIGHT =
   TRANSFORM_CONTEXT_MENU_PADDING * 2 +
   TRANSFORM_CONTEXT_MENU_DIVIDER_HEIGHT;
 
+function isGpuResidencyLogEnabled(): boolean {
+  if (!import.meta.env.DEV || import.meta.env.MODE === 'test') return false;
+  if (typeof window === 'undefined') return false;
+  try {
+    const raw = window.localStorage.getItem('sutu.gpu.logResidency');
+    if (!raw) return false;
+    const normalized = raw.trim().toLowerCase();
+    return normalized === '1' || normalized === 'true' || normalized === 'on';
+  } catch {
+    return false;
+  }
+}
+
+const GPU_RESIDENCY_LOG_ENABLED = isGpuResidencyLogEnabled();
+
 function strokeGradientGuideLine(
   ctx: CanvasRenderingContext2D,
   start: { x: number; y: number },
@@ -1011,16 +1026,20 @@ export function Canvas() {
     pruneGpuStrokeHistory();
 
     if (!residencyBudgetLoggedRef.current) {
-      const budgetMb = (budgetInfo.budgetBytes / (1024 * 1024)).toFixed(0);
-      if (budgetInfo.source === 'probe') {
-        const maxProbeGb = ((budgetInfo.maxAllocationBytes ?? 0) / (1024 * 1024 * 1024)).toFixed(2);
-        // eslint-disable-next-line no-console
-        console.info(
-          `[GpuCanvasRenderer] Residency budget from probe: ${budgetMb} MB (probe max ${maxProbeGb} GiB)`
-        );
-      } else {
-        // eslint-disable-next-line no-console
-        console.info(`[GpuCanvasRenderer] Residency budget fallback: ${budgetMb} MB`);
+      if (GPU_RESIDENCY_LOG_ENABLED) {
+        const budgetMb = (budgetInfo.budgetBytes / (1024 * 1024)).toFixed(0);
+        if (budgetInfo.source === 'probe') {
+          const maxProbeGb = ((budgetInfo.maxAllocationBytes ?? 0) / (1024 * 1024 * 1024)).toFixed(
+            2
+          );
+          // eslint-disable-next-line no-console
+          console.info(
+            `[GpuCanvasRenderer] Residency budget from probe: ${budgetMb} MB (probe max ${maxProbeGb} GiB)`
+          );
+        } else {
+          // eslint-disable-next-line no-console
+          console.info(`[GpuCanvasRenderer] Residency budget fallback: ${budgetMb} MB`);
+        }
       }
       residencyBudgetLoggedRef.current = true;
     }
