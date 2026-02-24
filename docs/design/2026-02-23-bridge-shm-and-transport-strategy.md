@@ -1,128 +1,190 @@
-# Blender Bridge：SHM 与传输线程策略文档
+# Blender Bridge：SHM 与传输线程策略文档（可实施版 v2）
 
-**日期**: 2026-02-23  
-**适用范围**: `PaintBoard` + `sutu_blender_bridge`  
-**关联**: `docs/plans/2026-02-23-issue-158-blender-bridge-v2-implementation-plan.md`
+**日期**: 2026-02-23（2026-02-24 修订）  
+**适用范围**: `sutu` + `sutu_blender_bridge`  
+**关联**:
+1. `docs/plans/2026-02-23-issue-158-blender-bridge-v2-implementation-plan.md`
+2. `docs/design/2026-02-23-bridge-cycles-capture-strategy.md`
 
-## 1. 直接结论
+blender 插件仓：`F:\CodeProjects\sutu_blender_bridge`
 
-1. **SHM 方向建议继续推进**：控制面保持 TCP，数据面优先 SHM，失败自动回退 TCP+LZ4。  
-2. **Sutu 侧不再暴露 Link Mode**：Sutu 作为 listener 固定运行，连接模式只在 Blender 插件侧选择。  
-3. **不建议把主链路改为 WebSocket**：本机 `localhost` 场景下，WebSocket 不是性能上限方案。  
-4. **链路保持 `Blender -> Rust -> Frontend`**：优化方向是减少每帧 IPC 往返，不是绕过 Rust。  
-5. **Cycles 独立策略**：见 `docs/design/2026-02-23-bridge-cycles-capture-strategy.md`。
+## 1. 直接结论（修订）
 
----
-
-## 2. SHM 策略
-
-### 2.1 当前状态
-
-1. 协议已包含 `shm` 协商能力与 `frame_meta.shmSlot` 字段。  
-2. Blender 插件侧已有共享内存 ring 基础能力：`bridge/shm_ring.py`、`bridge/frame_sender.py`。  
-3. Sutu 侧当前仅做 `shm` 可用性门控，尚未接入真正的数据面读取；协商到 `shm` 时会报未启用路径。
-
-### 2.2 目标
-
-1. 在不改控制面协议的前提下，完成 SHM 数据面闭环。  
-2. SHM 不可用或异常时自动回退到 TCP+LZ4，且会话不断开。  
-3. 保持现有 inflight + ack 语义，避免高分辨率下内存堆积。
-
-### 2.3 传输契约（MVP）
-
-1. ring name 使用确定性规则：`sutu_bridge_v2_{port}`（与插件现状一致）。  
-2. `frame_meta.transport=shm` 时：
-   - `shmSlot` 必填；
-   - `width/height/stride/pixelFormat/timestampMs` 必填；
-   - payload 不再通过 socket 发送二进制 chunk。  
-3. Sutu 按 `expected_bytes = stride * height` 读取 slot 前缀字节并做严格校验。  
-4. 校验失败（slot 越界、长度不符、映射失效）按 `E_SHM_ATTACH_FAIL` 处理并触发回退。
-
-### 2.4 分阶段落地
-
-1. **Phase S1: Rust SHM Reader 最小可用**
-   - 在 `src-tauri/src/bridge/transport_shm.rs` 增加 ring attach/read API；
-   - 在 `runtime.rs` 的 `FrameMeta(transport=shm)` 分支接入 read -> pack -> cache -> ack。
-
-2. **Phase S2: 连接生命周期稳定化**
-   - 会话开始 attach，断开后 close；
-   - slot_size 变化时允许重新 attach；
-   - 失败只降级当前会话数据面，不直接打断连接控制面。
-
-3. **Phase S3: 回退与可观测性**
-   - `shm` 失败自动切 `tcp_lz4`；
-   - 日志新增：`session_id`、`frame_id`、`transport`、`fallback_reason`。
-
-4. **Phase S4: 性能门禁**
-   - 1080p 与 4K 分别采样 CPU 占用、端到端延迟、丢帧率；
-   - 明确“低于 TCP+LZ4”才默认开启 SHM。
-
-### 2.5 验收口径
-
-1. Windows/macOS 下可持续接收 `shm` 帧，连接稳定。  
-2. 强制 SHM 失败时能自动回退 TCP+LZ4。  
-3. `maxInflightFrames` 仍然有效，无明显内存增长。  
-4. 导出链路和画布写入结果与 TCP+LZ4 保持一致。
+1. **SHM 继续推进**：控制面保持 TCP + MessagePack，数据面优先 SHM，失败回退 TCP+LZ4。  
+2. **回退策略分层**：  
+   - MVP（本阶段）采用“**会话级回退**”：SHM 失败后触发重连并优先协商 TCP+LZ4；  
+   - v1.1 才做“**会话内无断流切换**”（需要新增 `transport_switch` 协议消息）。  
+3. **保持 `Blender -> Rust -> Frontend`**：优化重点是减少 Rust->Frontend 每帧 IPC，而不是绕过 Rust。  
+4. **不改 WebSocket 主链路**：`localhost` 场景下，TCP/SHM 仍是性能与复杂度更优解。  
+5. **Cycles 独立处理**：按 `bridge-cycles-capture-strategy.md` 执行，不混入本文件实时链路决策。
 
 ---
 
-## 3. 传输链路与线程模型补充
+## 2. 当前状态与落地缺口
 
-### 3.1 WebSocket vs TCP/SHM（选型结论）
+### 2.1 已有基础
 
-1. 本项目本机桥接链路不建议将数据主链路切换到 WebSocket。  
-2. 在 `localhost` 场景，原生 TCP 的协议开销更低，且与当前 Bridge V2 framing 直接兼容。  
-3. WebSocket 的主要价值是浏览器生态兼容，不是本场景性能上限。  
-4. 推荐口径保持：
-   - 控制面：TCP
-   - 数据面：SHM 优先，TCP+LZ4 回退
-   - 如需 WebSocket，仅作为调试/监控辅助通道
+1. 协议已具备 `transport=shm|tcp_lz4` 与 `frame_meta.shmSlot` 字段。  
+2. 插件侧已有共享内存 ring 写入基础：`bridge/shm_ring.py`、`bridge/frame_sender.py`。  
+3. TCP+LZ4 路径与 inflight+ack 已可运行。
 
-### 3.2 `Blender -> Rust -> Frontend` vs “直接发前端”
+### 2.2 阻塞缺口（必须先补）
 
-1. 推荐继续保持 `Blender -> Rust -> Frontend` 三段链路。  
-2. 主要原因：
-   - SHM 数据面需要原生层管理，前端无法直接承担等价能力；
-   - Rust 端可做协议校验、解码、背压、回退和统一错误码；
-   - 前端保留轻量 UI 消费可降低主线程抖动。
-3. 优化方向不是“绕过 Rust”，而是“减少 Rust->Frontend 每帧往返调用”，优先采用事件驱动和批量/节流通知。
-
-### 3.3 异步/多线程建议（防止卡主线程）
-
-1. Blender 侧：
-   - 采集（依赖 Blender API）留在主线程；
-   - 压缩与 socket 发送在后台线程；
-   - 主线程只做“采集 + 入队”，队列满时执行 latest-wins 丢帧策略。
-2. Sutu Rust 侧：
-   - 保持 worker 线程模型；
-   - 进一步拆分为 `I/O读取 -> 解码/解压 -> 缓存/事件` 三段有界队列；
-   - 心跳与控制消息优先级高于大帧处理，避免心跳被帧处理阻塞。
-3. Frontend 侧：
-   - 避免每帧重计算/重解码；
-   - 只消费必要元数据，图层更新采用合并刷新策略。
-
-### 3.4 异步改造验收指标
-
-1. 长时间推流（>=10 分钟）期间，UI 主线程无明显冻结。  
-2. 心跳超时率接近 0，连接状态机无异常抖动。  
-3. 高分辨率下丢帧可控且延迟稳定（优先低延迟而非无界积压）。  
-4. 断开/重连后队列与线程资源可回收，无泄漏。
+1. Rust 侧 `transport_shm` 目前仅可用性门控，尚无真实 attach/read 数据路径。  
+2. 现协议尚无会话内传输切换消息，当前“不断连切换”不可落地。  
+3. 现有 SHM slot 无写入一致性标记（仅裸 payload），存在读到 torn/覆盖数据风险。  
+4. `slot_size` 变化后的重挂载契约未冻结（缺少明确的命名/重建规则）。
 
 ---
 
-## 4. 测试清单增补
+## 3. `shm_ring_v1` 传输契约（MVP 冻结）
 
-1. SHM
-   - ring attach/read/close 单测；
-   - slot 越界、长度不匹配、重连后重新 attach；
-   - SHM 失败自动回退 TCP+LZ4。
+### 3.1 Ring 命名与容量规则
 
-2. 传输线程模型
-   - 压缩/发送线程负载验证；
-   - 心跳与大帧并发压力测试；
-   - 长时推流资源回收与内存增长监控。
+1. ring name 改为确定性规则：`sutu_bridge_v2_{port}_{slot_size}`。  
+2. `slot_size = SHM_HEADER_BYTES + stride * height`。  
+3. `slot_count` 固定为 `4`（`maxInflightFrames + 1`），避免常态覆盖未确认帧。  
+4. 分辨率/stride 变化导致 `slot_size` 变化时，发送端重建 ring，接收端重新 attach。
 
-3. E2E（手工）
-   - 1080p、4K、透明背景、长时间推流（>=10 分钟）；
-   - Windows/macOS 双平台各跑一轮。
+### 3.2 Slot Header（固定 24 bytes）
 
+`SHM_HEADER_BYTES = 24`，小端序：
+
+1. `seq: u32`（偶数=提交完成，奇数=写入中）  
+2. `payload_len: u32`（必须等于 `stride * height`）  
+3. `frame_id: u64`  
+4. `timestamp_ms: u64`
+
+### 3.3 写入/读取一致性规则
+
+1. Writer：
+   - 写入开始前将 `seq` 置为奇数；
+   - 写 header（除 `seq` 外字段）+ payload；
+   - 完成后将 `seq` 置为下一个偶数。  
+2. Reader：
+   - 读取 `seq1`，若为奇数则重试；
+   - 读取 header+payload；
+   - 再读 `seq2`，仅当 `seq1 == seq2` 且为偶数才认为成功。  
+3. 任一校验失败（slot 越界/长度不符/seq 不一致/映射失效）返回 `E_SHM_ATTACH_FAIL`。
+
+### 3.4 `FrameMeta(transport=shm)` 约束
+
+1. `shmSlot` 必填。  
+2. `width/height/stride/pixelFormat/timestampMs` 必填。  
+3. `chunkSize` 必须为 `null`。  
+4. payload 不通过 socket 发送二进制 chunk。
+
+---
+
+## 4. 回退策略（MVP 与后续）
+
+### 4.1 MVP：会话级回退（本次交付）
+
+1. 当 SHM 读取失败时：  
+   - Rust 记录 `fallback_reason=E_SHM_ATTACH_FAIL`；  
+   - 结束当前会话并进入 `Recovering`；  
+   - 在一个短冷却窗口内（如 30s）暂时禁用 SHM 协商，优先选 `tcp_lz4`。  
+2. 目标是“自动恢复且无需用户干预”，不承诺该次会话完全无断流。
+
+### 4.2 v1.1：会话内切换（后续增强）
+
+1. 新增控制消息 `TransportSwitch`（或等价机制）。  
+2. 允许当前 session 内从 `shm -> tcp_lz4` 热切换并保持 socket 会话。  
+3. 该项不作为 MVP 验收门槛。
+
+---
+
+## 5. 分阶段实施（S1-S5）
+
+### S1 Rust SHM Reader 最小闭环
+
+1. 在 `src-tauri/src/bridge/transport_shm.rs` 实现：`attach/read_slot/close`。  
+2. 在 `runtime.rs` 的 `FrameMeta(transport=shm)` 分支接入：`read -> 校验 -> pack -> cache -> ack`。  
+3. 补充平台适配层（Windows/macOS），并在断连时确保资源释放。
+
+### S2 插件 SHM Header 与重建策略
+
+1. `bridge/shm_ring.py` 写入 `shm_ring_v1` header。  
+2. `bridge/frame_sender.py` 按 `slot_size` 生成 ring name 并处理重建。  
+3. 明确 `slot_count=4`，与 Rust 常量一致。
+
+### S3 回退与状态机打通
+
+1. Rust 增加 SHM 失败冷却与协商降级策略。  
+2. `degraded` 字段在发生回退时必须可观测。  
+3. 日志统一输出：`session_id`、`frame_id`、`transport`、`fallback_reason`。
+
+### S4 Frontend 消费优化
+
+1. 保持事件驱动，减少每帧 IPC 往返。  
+2. 图层刷新保持合并策略，避免主线程抖动放大。  
+3. 仅消费必要元数据，不在前端重复解码/重组大块像素。
+
+### S5 性能门禁
+
+1. 1080p 与 4K 分别采集：CPU、端到端延迟、丢帧率。  
+2. 默认启用 SHM 的前提：`p95 延迟 <= tcp_lz4` 且 `CPU 不高于 tcp_lz4`。  
+3. 若不满足门禁，默认回退到 `tcp_lz4`，SHM 保留实验开关。
+
+---
+
+## 6. 线程模型建议
+
+### 6.1 Blender 侧
+
+1. 采集（依赖 Blender API）留主线程。  
+2. 压缩与 socket 发送在后台线程。  
+3. 队列满执行 latest-wins 丢帧，禁止无界积压。
+
+### 6.2 Rust 侧
+
+1. 维持 worker 主模型。  
+2. 如压测显示心跳受阻，再拆为有界队列：`I/O -> 解码/读取 -> 缓存/事件`。  
+3. 心跳与控制消息优先级高于大帧处理。
+
+### 6.3 Frontend 侧
+
+1. 保持队列合并消费最新帧。  
+2. 避免每帧触发重计算链路。  
+3. 画布更新采用批量刷新策略。
+
+---
+
+## 7. 验收口径（MVP）
+
+1. Windows/macOS 下可持续接收 SHM 帧，连接稳定。  
+2. 强制制造 SHM 失败时，系统自动恢复并降级到 TCP+LZ4（允许一次会话重连）。  
+3. `maxInflightFrames` 生效，无明显内存增长。  
+4. 导出链路与画布结果和 TCP+LZ4 路径一致。  
+5. 长时推流（>=10 分钟）期间，主线程无明显冻结、无线程/句柄泄漏。
+
+---
+
+## 8. 测试清单增补
+
+### 8.1 SHM 单测/集成测
+
+1. ring attach/read/close。  
+2. slot 越界、payload 长度不匹配、seq torn 校验失败。  
+3. 分辨率变化导致 `slot_size` 变化后的重建与重挂载。  
+4. SHM 失败后会话级降级到 TCP+LZ4。
+
+### 8.2 线程与稳定性
+
+1. 心跳与大帧并发压力测试。  
+2. 长时推流资源回收与内存增长监控。  
+3. 断开/重连后队列、socket、SHM 资源可回收。
+
+### 8.3 E2E（手工）
+
+1. 1080p、4K、透明背景、长时间推流（>=10 分钟）。  
+2. Windows/macOS 双平台各跑一轮。  
+3. 手动注入 SHM 故障，验证自动降级与恢复时延。
+
+---
+
+## 9. 非目标（本文件不处理）
+
+1. WebSocket 主链路替换。  
+2. Cycles 采集策略细节（由独立文档负责）。  
+3. Bridge 业务功能扩展（live/animation/nav）。
