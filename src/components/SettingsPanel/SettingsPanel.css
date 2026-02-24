@@ -384,6 +384,17 @@
   color: #d06155;
 }
 
+.bridge-settings-plugin-row {
+  justify-content: flex-start;
+}
+
+.bridge-settings-plugin-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
+
 /* Actions */
 .settings-actions {
   display: flex;

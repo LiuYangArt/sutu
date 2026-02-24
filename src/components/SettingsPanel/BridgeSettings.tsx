@@ -1,11 +1,13 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
+import { openUrl } from '@tauri-apps/plugin-opener';
 import { useI18n } from '@/i18n';
 import { useSettingsStore } from '@/stores/settings';
 import { useToastStore } from '@/stores/toast';
 
 const MIN_PORT = 1024;
 const MAX_PORT = 65535;
+const BRIDGE_PLUGIN_REPO_URL = 'https://github.com/LiuYangArt/sutu_blender_bridge';
 
 type BridgeRuntimeState = 'disabled' | 'listening' | 'handshaking' | 'streaming' | 'recovering';
 type BridgeTransport = 'shm' | 'tcp_lz4';
@@ -65,18 +67,21 @@ export function BridgeSettings(): JSX.Element {
   const [isMutating, setIsMutating] = useState(false);
   const [status, setStatus] = useState<BridgeRuntimeStatus | null>(null);
 
-  const statusLabelKey = useMemo(() => normalizeStatusLabelKey(status), [status]);
-  const statusToneClass = useMemo(() => {
-    if (statusLabelKey === 'bridge.status.error') return 'bridge-settings-status-pill--error';
-    if (statusLabelKey === 'bridge.status.degraded') return 'bridge-settings-status-pill--degraded';
-    if (statusLabelKey === 'bridge.status.connected')
-      return 'bridge-settings-status-pill--connected';
-    return 'bridge-settings-status-pill--idle';
-  }, [statusLabelKey]);
-  const transportLabel = useMemo(() => {
-    if (!status?.transport) return '-';
-    return status.transport === 'shm' ? t('bridge.transport.shm') : t('bridge.transport.tcpLz4');
-  }, [status, t]);
+  const statusLabelKey = normalizeStatusLabelKey(status);
+  let statusToneClass = 'bridge-settings-status-pill--idle';
+  if (statusLabelKey === 'bridge.status.error') {
+    statusToneClass = 'bridge-settings-status-pill--error';
+  } else if (statusLabelKey === 'bridge.status.degraded') {
+    statusToneClass = 'bridge-settings-status-pill--degraded';
+  } else if (statusLabelKey === 'bridge.status.connected') {
+    statusToneClass = 'bridge-settings-status-pill--connected';
+  }
+
+  let transportLabel = '-';
+  if (status?.transport) {
+    transportLabel =
+      status.transport === 'shm' ? t('bridge.transport.shm') : t('bridge.transport.tcpLz4');
+  }
 
   useEffect(() => {
     setPortInput(String(bridge.port));
@@ -159,6 +164,19 @@ export function BridgeSettings(): JSX.Element {
     }
   };
 
+  const handleOpenPluginRepository = async () => {
+    try {
+      await openUrl(BRIDGE_PLUGIN_REPO_URL);
+    } catch (error) {
+      pushToast(
+        t('bridge.toast.openPluginRepoFailed', {
+          message: getErrorMessage(error),
+        }),
+        { variant: 'error' }
+      );
+    }
+  };
+
   return (
     <div className="settings-content">
       <h3 className="settings-section-title">{t('settings.tab.blenderBridge')}</h3>
@@ -222,6 +240,22 @@ export function BridgeSettings(): JSX.Element {
             <p className="bridge-settings-error-message">{status.lastError.message}</p>
           ) : null}
         </div>
+      </div>
+
+      <div className="settings-section">
+        <label className="settings-label">{t('bridge.plugin.title')}</label>
+        <div className="settings-row bridge-settings-plugin-row">
+          <span className="settings-description">{t('bridge.plugin.description')}</span>
+        </div>
+        <button
+          type="button"
+          className="settings-btn bridge-settings-plugin-link"
+          onClick={() => {
+            void handleOpenPluginRepository();
+          }}
+        >
+          {t('bridge.plugin.linkLabel')}
+        </button>
       </div>
     </div>
   );

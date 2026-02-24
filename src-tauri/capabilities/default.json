@@ -14,6 +14,7 @@
     "core:event:allow-listen",
     "core:event:allow-emit",
     "dialog:default",
+    "opener:default",
     "dialog:allow-save",
     {
       "identifier": "fs:allow-exists",
