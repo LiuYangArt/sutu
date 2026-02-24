@@ -412,8 +412,9 @@
 
 ## 14. 补充策略文档
 
-SHM 数据面与 Cycles 降级策略已独立沉淀到：
+SHM 与 Cycles 已拆分为两份独立策略文档：
 
-`docs/design/2026-02-23-bridge-shm-and-cycles-strategy.md`
+1. `docs/design/2026-02-23-bridge-shm-and-transport-strategy.md`
+2. `docs/design/2026-02-23-bridge-cycles-capture-strategy.md`
 
-后续 Bridge 实现、评审与回归测试以该补充策略为执行参考。
+后续 Bridge 实现、评审与回归测试按对应策略文档分别执行。
