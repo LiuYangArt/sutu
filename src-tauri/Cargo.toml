@@ -60,6 +60,7 @@ lz4_flex = "0.11"
 dirs = "5"
 sha2 = "0.10"
 hex = "0.4"
+shared_memory = "0.12"
 
 # Windows-only tablet/input dependencies
 [target.'cfg(windows)'.dependencies]

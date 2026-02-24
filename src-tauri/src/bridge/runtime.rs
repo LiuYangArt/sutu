@@ -7,9 +7,9 @@ use crate::bridge::framing::{encode_frame, FrameDecoder};
 use crate::bridge::launcher;
 use crate::bridge::protocol::{
     decode_control_message, encode_control_message, AckMessage, BridgeControlMessage,
-    BridgeTransport, FrameMetaMessage, HelloAckMessage, HelloMessage, HEARTBEAT_INTERVAL_MS,
-    HEARTBEAT_TIMEOUT_MS, MAX_CONTROL_MESSAGE_BYTES, MAX_INFLIGHT_FRAMES, PROTOCOL_MAGIC,
-    PROTOCOL_VERSION,
+    BridgeTransport, ErrorMessage, FrameMetaMessage, HelloAckMessage, HelloMessage,
+    HEARTBEAT_INTERVAL_MS, HEARTBEAT_TIMEOUT_MS, MAX_CONTROL_MESSAGE_BYTES, MAX_INFLIGHT_FRAMES,
+    PROTOCOL_MAGIC, PROTOCOL_VERSION,
 };
 use crate::bridge::transport_shm;
 use crate::bridge::transport_tcp_lz4;
@@ -28,6 +28,7 @@ const LISTENER_POLL_INTERVAL: Duration = Duration::from_millis(40);
 const READ_WAIT_INTERVAL: Duration = Duration::from_millis(10);
 const MAX_STREAM_PAYLOAD_BYTES: usize = 128 * 1024 * 1024;
 const BRIDGE_FRAME_READY_EVENT: &str = "bridge-frame-ready";
+const SHM_FALLBACK_COOLDOWN_MS: u64 = 30_000;
 static BRIDGE_APP_HANDLE: OnceLock<tauri::AppHandle> = OnceLock::new();
 
 #[derive(Debug, Clone)]
@@ -115,6 +116,8 @@ pub struct BridgeStatus {
     pub session_id: Option<u64>,
     pub inflight_frames: usize,
     pub max_inflight_frames: usize,
+    pub fallback_reason: Option<String>,
+    pub shm_cooldown_until_ms: Option<u64>,
     pub last_error: Option<BridgeRuntimeErrorInfo>,
 }
 
@@ -128,6 +131,8 @@ struct BridgeRuntimeCore {
     active_session_id: Option<u64>,
     inflight_frame_ids: VecDeque<u64>,
     max_inflight_frames: usize,
+    last_fallback_reason: Option<String>,
+    shm_cooldown_until_ms: Option<u64>,
     last_error: Option<BridgeRuntimeErrorInfo>,
     latest_frame: Option<BridgeLatestFrame>,
 }
@@ -143,6 +148,8 @@ impl BridgeRuntimeCore {
             active_session_id: None,
             inflight_frame_ids: VecDeque::new(),
             max_inflight_frames: MAX_INFLIGHT_FRAMES,
+            last_fallback_reason: None,
+            shm_cooldown_until_ms: None,
             last_error: None,
             latest_frame: None,
         }
@@ -180,9 +187,29 @@ impl BridgeRuntimeCore {
         self.state = BridgeConnectionState::Streaming;
         self.transport = Some(transport);
         self.degraded = degraded;
+        if !degraded {
+            self.last_fallback_reason = None;
+        }
         self.session_counter = self.session_counter.saturating_add(1);
         self.active_session_id = Some(self.session_counter);
         self.inflight_frame_ids.clear();
+    }
+
+    fn activate_shm_fallback(&mut self, reason: &str) {
+        self.last_fallback_reason = Some(reason.to_string());
+        self.shm_cooldown_until_ms = Some(now_millis().saturating_add(SHM_FALLBACK_COOLDOWN_MS));
+    }
+
+    fn is_shm_cooldown_active(&mut self) -> bool {
+        let now_ms = now_millis();
+        match self.shm_cooldown_until_ms {
+            Some(until_ms) if until_ms > now_ms => true,
+            Some(_) => {
+                self.shm_cooldown_until_ms = None;
+                false
+            }
+            None => false,
+        }
     }
 
     fn mark_recovering(&mut self) {
@@ -233,6 +260,8 @@ impl BridgeRuntimeCore {
             session_id: self.active_session_id,
             inflight_frames: self.inflight_frame_ids.len(),
             max_inflight_frames: self.max_inflight_frames,
+            fallback_reason: self.last_fallback_reason.clone(),
+            shm_cooldown_until_ms: self.shm_cooldown_until_ms,
             last_error: self.last_error.clone(),
         }
     }
@@ -534,8 +563,21 @@ fn listen_loop(
                             return false;
                         }
 
+                        let is_shm_fallback = error.code == E_SHM_ATTACH_FAIL;
                         let mut core_guard = lock_or_recover(core);
+                        let session_id = core_guard.active_session_id.unwrap_or_default();
                         core_guard.last_error = Some(error);
+                        if is_shm_fallback {
+                            core_guard.activate_shm_fallback(E_SHM_ATTACH_FAIL);
+                            tracing::warn!(
+                                target: "sutu::bridge",
+                                session_id,
+                                transport = "shm",
+                                fallback_reason = E_SHM_ATTACH_FAIL,
+                                cooldown_ms = SHM_FALLBACK_COOLDOWN_MS,
+                                "bridge session marked for shm cooldown fallback"
+                            );
+                        }
                         core_guard.mark_recovering();
                         core_guard.handle_disconnect();
                     }
@@ -674,7 +716,12 @@ fn handle_client(
     };
 
     validate_hello(&hello)?;
-    let (selected_transport, degraded) = select_transport(&hello.capabilities)?;
+    let shm_cooldown_active = {
+        let mut core_guard = lock_or_recover(core);
+        core_guard.is_shm_cooldown_active()
+    };
+    let (selected_transport, degraded) =
+        select_transport(&hello.capabilities, shm_cooldown_active)?;
     let hello_ack = BridgeControlMessage::HelloAck(HelloAckMessage {
         accepted: true,
         server_version: env!("CARGO_PKG_VERSION").to_string(),
@@ -688,11 +735,26 @@ fn handle_client(
         core_guard.clear_error();
         core_guard.mark_streaming(selected_transport, degraded);
     }
+    if degraded {
+        let core_guard = lock_or_recover(core);
+        tracing::warn!(
+            target: "sutu::bridge",
+            session_id = core_guard.active_session_id.unwrap_or_default(),
+            transport = "tcp_lz4",
+            fallback_reason = core_guard
+                .last_fallback_reason
+                .as_deref()
+                .unwrap_or(E_SHM_ATTACH_FAIL),
+            "bridge negotiated degraded transport after shm fallback"
+        );
+    }
 
     let heartbeat_timeout = Duration::from_millis(HEARTBEAT_TIMEOUT_MS);
     let heartbeat_interval = Duration::from_millis(HEARTBEAT_INTERVAL_MS);
     let mut last_heartbeat = Instant::now();
     let mut pending_tcp_chunk_meta: Option<FrameMetaMessage> = None;
+    let mut shm_reader = transport_shm::ShmRingReader::new();
+    let active_port = lock_or_recover(core).config.port;
 
     loop {
         if is_stop_requested(stop_rx) {
@@ -771,10 +833,65 @@ fn handle_client(
                                 pending_tcp_chunk_meta = Some(meta);
                             }
                             BridgeTransport::Shm => {
-                                return Err(BridgeRuntimeErrorInfo::new(
-                                    E_SHM_ATTACH_FAIL,
-                                    "shared-memory frame data path is not enabled",
-                                ));
+                                let session_id =
+                                    lock_or_recover(core).active_session_id.unwrap_or_default();
+                                let frame = match decode_shm_slot_to_frame(
+                                    active_port,
+                                    &meta,
+                                    &mut shm_reader,
+                                ) {
+                                    Ok(frame) => frame,
+                                    Err(error) => {
+                                        if error.code == E_SHM_ATTACH_FAIL {
+                                            tracing::warn!(
+                                                target: "sutu::bridge",
+                                                session_id,
+                                                frame_id = meta.frame_id,
+                                                transport = "shm",
+                                                fallback_reason = E_SHM_ATTACH_FAIL,
+                                                error_message = error.message.as_str(),
+                                                "bridge shm read failed"
+                                            );
+                                        }
+                                        let outbound_error =
+                                            BridgeControlMessage::Error(ErrorMessage {
+                                                code: error.code.clone(),
+                                                message: error.message.clone(),
+                                            });
+                                        let _ = write_control_message(&mut stream, &outbound_error);
+                                        return Err(error);
+                                    }
+                                };
+                                if frame.frame_id != meta.frame_id
+                                    || frame.timestamp_ms != meta.timestamp_ms
+                                {
+                                    tracing::warn!(
+                                        target: "sutu::bridge",
+                                        session_id,
+                                        frame_id = meta.frame_id,
+                                        slot_frame_id = frame.frame_id,
+                                        timestamp_ms = meta.timestamp_ms,
+                                        slot_timestamp_ms = frame.timestamp_ms,
+                                        transport = "shm",
+                                        drop_reason = "slot_overwritten_before_read",
+                                        "bridge shm slot drift detected, frame payload accepted"
+                                    );
+                                }
+                                {
+                                    let mut core_guard = lock_or_recover(core);
+                                    core_guard.set_latest_frame(frame.clone());
+                                    core_guard.ack_frame(meta.frame_id);
+                                }
+                                let ack = BridgeControlMessage::Ack(AckMessage {
+                                    frame_id: meta.frame_id,
+                                });
+                                write_control_message(&mut stream, &ack)?;
+                                emit_bridge_frame_ready_event(&BridgeFrameReadyEventPayload {
+                                    frame_id: frame.frame_id,
+                                    width: frame.width,
+                                    height: frame.height,
+                                    timestamp_ms: frame.timestamp_ms,
+                                });
                             }
                         }
                     }
@@ -888,6 +1005,117 @@ fn decode_tcp_chunk_to_frame(
     })
 }
 
+fn decode_shm_slot_to_frame(
+    port: u16,
+    meta: &FrameMetaMessage,
+    shm_reader: &mut transport_shm::ShmRingReader,
+) -> Result<BridgeLatestFrame, BridgeRuntimeErrorInfo> {
+    if !meta.pixel_format.eq_ignore_ascii_case("rgba8") {
+        return Err(BridgeRuntimeErrorInfo::new(
+            E_SHM_ATTACH_FAIL,
+            format!("unsupported shm pixel format: {}", meta.pixel_format),
+        ));
+    }
+    if meta.chunk_size.is_some() {
+        return Err(BridgeRuntimeErrorInfo::new(
+            E_SHM_ATTACH_FAIL,
+            "frame_meta shm must not include chunk_size",
+        ));
+    }
+    let shm_slot = meta.shm_slot.ok_or_else(|| {
+        BridgeRuntimeErrorInfo::new(E_SHM_ATTACH_FAIL, "frame_meta shm missing shm_slot")
+    })?;
+    let slot_size = transport_shm::slot_size_with_header(
+        transport_shm::expected_payload_len(meta.stride, meta.height).map_err(|error| {
+            BridgeRuntimeErrorInfo::new(
+                E_SHM_ATTACH_FAIL,
+                format!(
+                    "invalid shm payload dimensions width={} height={} stride={}: {error}",
+                    meta.width, meta.height, meta.stride
+                ),
+            )
+        })?,
+    )
+    .map_err(|error| {
+        BridgeRuntimeErrorInfo::new(
+            E_SHM_ATTACH_FAIL,
+            format!(
+                "invalid shm slot size width={} height={} stride={}: {error}",
+                meta.width, meta.height, meta.stride
+            ),
+        )
+    })?;
+    let shm_ring_name = transport_shm::ring_name(port, slot_size);
+
+    let stride = meta.stride as usize;
+    let height = meta.height as usize;
+    let width = meta.width as usize;
+    let row_bytes = width.checked_mul(4).ok_or_else(|| {
+        BridgeRuntimeErrorInfo::new(E_SHM_ATTACH_FAIL, "frame row size overflow for rgba8")
+    })?;
+    if stride < row_bytes {
+        return Err(BridgeRuntimeErrorInfo::new(
+            E_SHM_ATTACH_FAIL,
+            format!("frame stride is smaller than rgba row size: {stride} < {row_bytes}"),
+        ));
+    }
+    let expected_len = stride.checked_mul(height).ok_or_else(|| {
+        BridgeRuntimeErrorInfo::new(E_SHM_ATTACH_FAIL, "frame payload size overflow")
+    })?;
+    let slot_data = shm_reader
+        .read_slot_rgba8(port, shm_slot, meta.stride, meta.height)
+        .map_err(|error| {
+            BridgeRuntimeErrorInfo::new(
+                E_SHM_ATTACH_FAIL,
+                format!(
+                    "failed to read shm slot {shm_slot} from ring={shm_ring_name} (w={} h={} stride={}): {error}",
+                    meta.width,
+                    meta.height,
+                    meta.stride
+                ),
+            )
+        })?;
+    // Slot may be overwritten by a newer frame under burst load. Keep payload
+    // integrity checks strict, but do not hard-fail on frame_id/timestamp drift.
+    if slot_data.payload.len() < expected_len {
+        return Err(BridgeRuntimeErrorInfo::new(
+            E_SHM_ATTACH_FAIL,
+            format!(
+                "shm payload is smaller than expected: {} < {}",
+                slot_data.payload.len(),
+                expected_len
+            ),
+        ));
+    }
+
+    let slot_frame_id = slot_data.frame_id;
+    let slot_timestamp_ms = slot_data.timestamp_ms;
+    let rgba = if stride == row_bytes {
+        slot_data.payload
+    } else {
+        let total = row_bytes.checked_mul(height).ok_or_else(|| {
+            BridgeRuntimeErrorInfo::new(E_SHM_ATTACH_FAIL, "tight rgba output size overflow")
+        })?;
+        let mut packed = vec![0u8; total];
+        for row in 0..height {
+            let src_start = row * stride;
+            let src_end = src_start + row_bytes;
+            let dst_start = row * row_bytes;
+            let dst_end = dst_start + row_bytes;
+            packed[dst_start..dst_end].copy_from_slice(&slot_data.payload[src_start..src_end]);
+        }
+        packed
+    };
+
+    Ok(BridgeLatestFrame {
+        frame_id: slot_frame_id,
+        width: meta.width,
+        height: meta.height,
+        timestamp_ms: slot_timestamp_ms,
+        rgba,
+    })
+}
+
 fn emit_bridge_frame_ready_event(payload: &BridgeFrameReadyEventPayload) {
     let Some(app_handle) = bridge_app_handle() else {
         return;
@@ -921,6 +1149,7 @@ fn validate_hello(message: &HelloMessage) -> Result<(), BridgeRuntimeErrorInfo> 
 
 fn select_transport(
     capabilities: &[String],
+    shm_cooldown_active: bool,
 ) -> Result<(BridgeTransport, bool), BridgeRuntimeErrorInfo> {
     let has_shm = capabilities
         .iter()
@@ -930,6 +1159,15 @@ fn select_transport(
         .any(|capability| capability == "tcp_lz4");
 
     if has_shm {
+        if shm_cooldown_active {
+            if has_tcp_lz4 {
+                return Ok((BridgeTransport::TcpLz4, true));
+            }
+            return Err(BridgeRuntimeErrorInfo::new(
+                E_SHM_ATTACH_FAIL,
+                "shared memory fallback cooldown active but tcp_lz4 fallback missing",
+            ));
+        }
         if transport_shm::is_available() {
             return Ok((BridgeTransport::Shm, false));
         }
@@ -1101,5 +1339,21 @@ mod tests {
                 .collect::<Vec<u64>>(),
             vec![2, 4]
         );
+    }
+
+    #[test]
+    fn bridge_select_transport_uses_tcp_with_degraded_when_shm_cooldown_active() {
+        let capabilities = vec!["shm_ring".to_string(), "tcp_lz4".to_string()];
+        let (transport, degraded) =
+            select_transport(&capabilities, true).expect("transport should be selected");
+        assert_eq!(transport, BridgeTransport::TcpLz4);
+        assert!(degraded);
+    }
+
+    #[test]
+    fn bridge_select_transport_requires_tcp_when_shm_cooldown_active() {
+        let capabilities = vec!["shm_ring".to_string()];
+        let error = select_transport(&capabilities, true).expect_err("missing tcp fallback");
+        assert_eq!(error.code, E_SHM_ATTACH_FAIL);
     }
 }
