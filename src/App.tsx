@@ -1204,6 +1204,7 @@ function App() {
       },
       minWidth: 720,
       minHeight: 460,
+      minimizable: false,
     });
 
     // Ensure panels are closed by default

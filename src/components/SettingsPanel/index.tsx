@@ -1059,6 +1059,7 @@ const GPU_RENDER_SCALE_MODES: {
 ];
 
 function BrushSettings() {
+  const isDevBuild = import.meta.env.DEV || import.meta.env.MODE === 'test';
   const brush = useSettingsStore((s) => s.brush);
   const setRenderMode = useSettingsStore((s) => s.setRenderMode);
   const setGpuRenderScaleMode = useSettingsStore((s) => s.setGpuRenderScaleMode);
@@ -1125,107 +1126,109 @@ function BrushSettings() {
         </div>
 
         {renderMode === 'gpu' && (
-          <>
-            <div className="settings-row">
-              <span>{t('settings.brush.renderer.downsample')}</span>
-              <select
-                className="settings-select"
-                value={gpuRenderScaleMode}
-                onChange={(e) => setGpuRenderScaleMode(e.target.value as GPURenderScaleMode)}
-                title={t(
-                  GPU_RENDER_SCALE_MODES.find((m) => m.id === gpuRenderScaleMode)?.descriptionKey ??
-                    'settings.brush.renderer.downsample.off.description'
-                )}
-              >
-                {GPU_RENDER_SCALE_MODES.map((mode) => (
-                  <option key={mode.id} value={mode.id}>
-                    {t(mode.labelKey)}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </>
+          <div className="settings-row">
+            <span>{t('settings.brush.renderer.downsample')}</span>
+            <select
+              className="settings-select"
+              value={gpuRenderScaleMode}
+              onChange={(e) => setGpuRenderScaleMode(e.target.value as GPURenderScaleMode)}
+              title={t(
+                GPU_RENDER_SCALE_MODES.find((m) => m.id === gpuRenderScaleMode)?.descriptionKey ??
+                  'settings.brush.renderer.downsample.off.description'
+              )}
+            >
+              {GPU_RENDER_SCALE_MODES.map((mode) => (
+                <option key={mode.id} value={mode.id}>
+                  {t(mode.labelKey)}
+                </option>
+              ))}
+            </select>
+          </div>
         )}
 
-        <div className="settings-row">
-          <span title={forceDomCursorDebugDescription}>
-            {t('settings.brush.cursor.forceDomDebug.label')}
-          </span>
-          <label className="toggle-switch">
-            <input
-              type="checkbox"
-              checked={forceDomCursorDebug}
-              onChange={(e) => setForceDomCursorDebug(e.target.checked)}
-            />
-            <span className="toggle-slider" />
-          </label>
-        </div>
+        {isDevBuild && (
+          <div className="settings-row">
+            <span title={forceDomCursorDebugDescription}>
+              {t('settings.brush.cursor.forceDomDebug.label')}
+            </span>
+            <label className="toggle-switch">
+              <input
+                type="checkbox"
+                checked={forceDomCursorDebug}
+                onChange={(e) => setForceDomCursorDebug(e.target.checked)}
+              />
+              <span className="toggle-slider" />
+            </label>
+          </div>
+        )}
       </div>
 
-      <div className="settings-section">
-        <label className="settings-label">{t('settings.brush.cursor.lodDebug.title')}</label>
-        <div className="settings-row">
-          <span className="settings-description">
-            {t('settings.brush.cursor.lodDebug.description')}
-          </span>
+      {isDevBuild && (
+        <div className="settings-section">
+          <label className="settings-label">{t('settings.brush.cursor.lodDebug.title')}</label>
+          <div className="settings-row">
+            <span className="settings-description">
+              {t('settings.brush.cursor.lodDebug.description')}
+            </span>
+          </div>
+          <div className="settings-row">
+            <span>{t('settings.brush.cursor.lodDebug.lod0PathLenSoftLimit')}</span>
+            <input
+              type="number"
+              min={1}
+              step={1}
+              className="settings-number-input"
+              value={lod0Input}
+              onChange={(e) => setLod0Input(e.target.value)}
+              onBlur={() => commitCursorLodLimit('lod0PathLenSoftLimit', lod0Input, setLod0Input)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  commitCursorLodLimit('lod0PathLenSoftLimit', lod0Input, setLod0Input);
+                }
+              }}
+            />
+          </div>
+          <div className="settings-row">
+            <span>{t('settings.brush.cursor.lodDebug.lod1PathLenLimit')}</span>
+            <input
+              type="number"
+              min={1}
+              step={1}
+              className="settings-number-input"
+              value={lod1Input}
+              onChange={(e) => setLod1Input(e.target.value)}
+              onBlur={() => commitCursorLodLimit('lod1PathLenLimit', lod1Input, setLod1Input)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  commitCursorLodLimit('lod1PathLenLimit', lod1Input, setLod1Input);
+                }
+              }}
+            />
+          </div>
+          <div className="settings-row">
+            <span>{t('settings.brush.cursor.lodDebug.lod2PathLenLimit')}</span>
+            <input
+              type="number"
+              min={1}
+              step={1}
+              className="settings-number-input"
+              value={lod2Input}
+              onChange={(e) => setLod2Input(e.target.value)}
+              onBlur={() => commitCursorLodLimit('lod2PathLenLimit', lod2Input, setLod2Input)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  commitCursorLodLimit('lod2PathLenLimit', lod2Input, setLod2Input);
+                }
+              }}
+            />
+          </div>
+          <div className="settings-actions">
+            <button className="settings-btn" onClick={resetCursorLodDebugDefaults}>
+              {t('settings.brush.cursor.lodDebug.resetDefaults')}
+            </button>
+          </div>
         </div>
-        <div className="settings-row">
-          <span>{t('settings.brush.cursor.lodDebug.lod0PathLenSoftLimit')}</span>
-          <input
-            type="number"
-            min={1}
-            step={1}
-            className="settings-number-input"
-            value={lod0Input}
-            onChange={(e) => setLod0Input(e.target.value)}
-            onBlur={() => commitCursorLodLimit('lod0PathLenSoftLimit', lod0Input, setLod0Input)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                commitCursorLodLimit('lod0PathLenSoftLimit', lod0Input, setLod0Input);
-              }
-            }}
-          />
-        </div>
-        <div className="settings-row">
-          <span>{t('settings.brush.cursor.lodDebug.lod1PathLenLimit')}</span>
-          <input
-            type="number"
-            min={1}
-            step={1}
-            className="settings-number-input"
-            value={lod1Input}
-            onChange={(e) => setLod1Input(e.target.value)}
-            onBlur={() => commitCursorLodLimit('lod1PathLenLimit', lod1Input, setLod1Input)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                commitCursorLodLimit('lod1PathLenLimit', lod1Input, setLod1Input);
-              }
-            }}
-          />
-        </div>
-        <div className="settings-row">
-          <span>{t('settings.brush.cursor.lodDebug.lod2PathLenLimit')}</span>
-          <input
-            type="number"
-            min={1}
-            step={1}
-            className="settings-number-input"
-            value={lod2Input}
-            onChange={(e) => setLod2Input(e.target.value)}
-            onBlur={() => commitCursorLodLimit('lod2PathLenLimit', lod2Input, setLod2Input)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                commitCursorLodLimit('lod2PathLenLimit', lod2Input, setLod2Input);
-              }
-            }}
-          />
-        </div>
-        <div className="settings-actions">
-          <button className="settings-btn" onClick={resetCursorLodDebugDefaults}>
-            {t('settings.brush.cursor.lodDebug.resetDefaults')}
-          </button>
-        </div>
-      </div>
+      )}
     </div>
   );
 }
