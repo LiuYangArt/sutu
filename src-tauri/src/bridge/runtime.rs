@@ -1,10 +1,9 @@
 use crate::bridge::errors::{
-    BridgeRuntimeErrorInfo, E_FRAME_UNAVAILABLE, E_HEARTBEAT_TIMEOUT, E_LAUNCH_FAILED,
-    E_MSG_TOO_LARGE, E_PORT_INVALID, E_PORT_IN_USE, E_PROTO_MISMATCH, E_SHM_ATTACH_FAIL,
-    E_SOCKET_IO, E_STOP_REQUESTED,
+    BridgeRuntimeErrorInfo, E_FRAME_UNAVAILABLE, E_HEARTBEAT_TIMEOUT, E_MSG_TOO_LARGE,
+    E_PORT_INVALID, E_PORT_IN_USE, E_PROTO_MISMATCH, E_SHM_ATTACH_FAIL, E_SOCKET_IO,
+    E_STOP_REQUESTED,
 };
 use crate::bridge::framing::{encode_frame, FrameDecoder};
-use crate::bridge::launcher;
 use crate::bridge::protocol::{
     decode_control_message, encode_control_message, AckMessage, BridgeControlMessage,
     BridgeTransport, ErrorMessage, FrameMetaMessage, HelloAckMessage, HelloMessage,
@@ -84,13 +83,6 @@ pub struct BridgeCachedFrameInfo {
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub enum BridgeLinkMode {
-    Auto,
-    Manual,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
 pub enum BridgeConnectionState {
     Disabled,
     Listening,
@@ -102,19 +94,15 @@ pub enum BridgeConnectionState {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct BridgeConfig {
-    pub link_mode: BridgeLinkMode,
     pub port: u16,
     pub enable_connection: bool,
-    pub blender_path: Option<String>,
 }
 
 impl Default for BridgeConfig {
     fn default() -> Self {
         Self {
-            link_mode: BridgeLinkMode::Manual,
             port: 30121,
             enable_connection: false,
-            blender_path: None,
         }
     }
 }
@@ -122,10 +110,8 @@ impl Default for BridgeConfig {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BridgeConfigUpdate {
-    pub link_mode: Option<BridgeLinkMode>,
     pub port: Option<u16>,
     pub enable_connection: Option<bool>,
-    pub blender_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -133,7 +119,6 @@ pub struct BridgeConfigUpdate {
 pub struct BridgeStatus {
     pub state: BridgeConnectionState,
     pub enabled: bool,
-    pub mode: BridgeLinkMode,
     pub port: u16,
     pub transport: Option<BridgeTransport>,
     pub degraded: bool,
@@ -281,7 +266,6 @@ impl BridgeRuntimeCore {
         BridgeStatus {
             state: self.state,
             enabled: self.config.enable_connection,
-            mode: self.config.link_mode,
             port: self.config.port,
             transport: self.transport,
             degraded: self.degraded,
@@ -328,19 +312,8 @@ impl BridgeRuntimeManager {
                 validate_port(port)?;
                 core.config.port = port;
             }
-            if let Some(link_mode) = update.link_mode {
-                core.config.link_mode = link_mode;
-            }
             if let Some(enable_connection) = update.enable_connection {
                 core.config.enable_connection = enable_connection;
-            }
-            if let Some(blender_path) = update.blender_path {
-                let trimmed = blender_path.trim();
-                core.config.blender_path = if trimmed.is_empty() {
-                    None
-                } else {
-                    Some(trimmed.to_string())
-                };
             }
             if !core.config.enable_connection {
                 core.mark_disabled();
@@ -519,19 +492,6 @@ fn worker_main(core: Arc<Mutex<BridgeRuntimeCore>>, stop_rx: Receiver<()>) {
             }
             core_guard.config.clone()
         };
-
-        if config.link_mode == BridgeLinkMode::Auto {
-            if let Err(message) =
-                launcher::try_launch_blender(config.blender_path.as_deref(), config.port)
-            {
-                let mut core_guard = lock_or_recover(&core);
-                core_guard.set_error(E_LAUNCH_FAILED, message);
-                tracing::warn!(
-                    target: "sutu::bridge",
-                    "bridge auto launch failed, mode fallback remains listening"
-                );
-            }
-        }
 
         match TcpListener::bind(("127.0.0.1", config.port)) {
             Ok(listener) => {
@@ -1484,12 +1444,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn bridge_runtime_state_machine_enable_manual_auto_disconnect_reconnect() {
+    fn bridge_runtime_state_machine_enable_disconnect_reconnect() {
         let mut core = BridgeRuntimeCore::new();
         assert_eq!(core.state, BridgeConnectionState::Disabled);
 
         core.config.enable_connection = true;
-        core.config.link_mode = BridgeLinkMode::Manual;
         core.mark_listening();
         assert_eq!(core.state, BridgeConnectionState::Listening);
 
@@ -1502,10 +1461,6 @@ mod tests {
 
         core.handle_disconnect();
         assert_eq!(core.state, BridgeConnectionState::Listening);
-
-        core.config.link_mode = BridgeLinkMode::Auto;
-        core.mark_listening();
-        assert_eq!(core.status_snapshot().mode, BridgeLinkMode::Auto);
 
         core.config.enable_connection = false;
         core.handle_disconnect();

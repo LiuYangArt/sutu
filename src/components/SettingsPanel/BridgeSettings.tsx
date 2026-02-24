@@ -18,7 +18,6 @@ interface BridgeRuntimeErrorInfo {
 interface BridgeRuntimeStatus {
   state: BridgeRuntimeState;
   enabled: boolean;
-  mode: 'auto' | 'manual';
   port: number;
   transport: BridgeTransport | null;
   degraded: boolean;
@@ -31,10 +30,6 @@ interface BridgeRuntimeStatus {
 interface BridgeConfigPayload {
   port: number;
   enableConnection: boolean;
-}
-
-interface BridgeRuntimeConfigPayload extends BridgeConfigPayload {
-  linkMode: 'manual';
 }
 
 function parsePort(value: string): number | null {
@@ -100,14 +95,10 @@ export function BridgeSettings(): JSX.Element {
   }, [bridge.port, bridge.enableConnection]);
 
   async function applyConfig(nextConfig: BridgeConfigPayload): Promise<void> {
-    setBridge({ ...nextConfig, linkMode: 'manual' });
+    setBridge(nextConfig);
     try {
-      const runtimeConfig: BridgeRuntimeConfigPayload = {
-        ...nextConfig,
-        linkMode: 'manual',
-      };
       const nextStatus = await invoke<BridgeRuntimeStatus>('bridge_set_config', {
-        config: runtimeConfig,
+        config: nextConfig,
       });
       setStatus(nextStatus);
     } catch (error) {
@@ -148,14 +139,10 @@ export function BridgeSettings(): JSX.Element {
       enableConnection: checked,
     };
 
-    setBridge({ ...nextConfig, linkMode: 'manual' });
+    setBridge(nextConfig);
     try {
-      const runtimeConfig: BridgeRuntimeConfigPayload = {
-        ...nextConfig,
-        linkMode: 'manual',
-      };
       const nextStatus = await invoke<BridgeRuntimeStatus>('bridge_set_config', {
-        config: runtimeConfig,
+        config: nextConfig,
       });
       setStatus(nextStatus);
     } catch (error) {

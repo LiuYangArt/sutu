@@ -1,5 +1,5 @@
 /**
- * @description 功能测试: [Feature]: Blender Bridge V2（Rust Native Protocol + Auto/Manual）
+ * @description 功能测试: [Feature]: Blender Bridge V2（Rust Native Protocol）
  * @issue #158
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -53,7 +53,6 @@ function seedI18n(): void {
 interface MockBridgeStatus {
   state: 'disabled' | 'listening' | 'handshaking' | 'streaming' | 'recovering';
   enabled: boolean;
-  mode: 'auto' | 'manual';
   port: number;
   transport: 'shm' | 'tcp_lz4' | null;
   degraded: boolean;
@@ -63,13 +62,12 @@ interface MockBridgeStatus {
   lastError: null | { code: string; message: string };
 }
 
-describe('[Feature]: Blender Bridge V2（Rust Native Protocol + Auto/Manual）', () => {
+describe('[Feature]: Blender Bridge V2（Rust Native Protocol）', () => {
   beforeEach(() => {
     seedI18n();
     useSettingsStore.setState((state) => ({
       ...state,
       bridge: {
-        linkMode: 'manual',
         port: 30121,
         enableConnection: false,
       },
@@ -78,7 +76,6 @@ describe('[Feature]: Blender Bridge V2（Rust Native Protocol + Auto/Manual）',
     const idleStatus: MockBridgeStatus = {
       state: 'disabled',
       enabled: false,
-      mode: 'manual',
       port: 30121,
       transport: null,
       degraded: false,
@@ -91,14 +88,13 @@ describe('[Feature]: Blender Bridge V2（Rust Native Protocol + Auto/Manual）',
     mocks.invoke.mockImplementation(
       async (
         command: string,
-        payload?: { config?: { linkMode: 'manual'; port: number; enableConnection: boolean } }
+        payload?: { config?: { port: number; enableConnection: boolean } }
       ) => {
         if (command === 'bridge_get_status') return idleStatus;
         if (command === 'bridge_set_config') {
           const enabled = payload?.config?.enableConnection ?? idleStatus.enabled;
           return {
             ...idleStatus,
-            mode: payload?.config?.linkMode ?? idleStatus.mode,
             port: payload?.config?.port ?? idleStatus.port,
             enabled,
             state: enabled ? 'listening' : 'disabled',
@@ -132,7 +128,6 @@ describe('[Feature]: Blender Bridge V2（Rust Native Protocol + Auto/Manual）',
     await waitFor(() => {
       expect(mocks.invoke).toHaveBeenCalledWith('bridge_set_config', {
         config: {
-          linkMode: 'manual',
           port: 30122,
           enableConnection: false,
         },
@@ -140,7 +135,6 @@ describe('[Feature]: Blender Bridge V2（Rust Native Protocol + Auto/Manual）',
     });
 
     expect(useSettingsStore.getState().bridge).toEqual({
-      linkMode: 'manual',
       port: 30122,
       enableConnection: false,
     });
@@ -154,7 +148,6 @@ describe('[Feature]: Blender Bridge V2（Rust Native Protocol + Auto/Manual）',
     await waitFor(() => {
       expect(mocks.invoke).toHaveBeenCalledWith('bridge_set_config', {
         config: {
-          linkMode: 'manual',
           port: 30121,
           enableConnection: true,
         },
@@ -165,7 +158,6 @@ describe('[Feature]: Blender Bridge V2（Rust Native Protocol + Auto/Manual）',
     await waitFor(() => {
       expect(mocks.invoke).toHaveBeenCalledWith('bridge_set_config', {
         config: {
-          linkMode: 'manual',
           port: 30121,
           enableConnection: false,
         },

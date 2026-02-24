@@ -159,10 +159,7 @@ export interface BrushLibrarySettings {
   selectedPresetByTool: BrushPresetSelectionByTool;
 }
 
-export type BridgeLinkMode = 'auto' | 'manual';
-
 export interface BridgeSettings {
-  linkMode: BridgeLinkMode;
   port: number;
   enableConnection: boolean;
 }
@@ -262,7 +259,6 @@ export const DEFAULT_QUICK_EXPORT_SETTINGS: QuickExportSettings = {
 };
 
 export const DEFAULT_BRIDGE_SETTINGS: BridgeSettings = {
-  linkMode: 'manual',
   port: 30121,
   enableConnection: false,
 };
@@ -484,10 +480,6 @@ function mergeLoadedBrushLibrarySettings(loadedBrushLibrary: unknown): BrushLibr
   };
 }
 
-function normalizeBridgeLinkMode(value: unknown): BridgeLinkMode {
-  return value === 'auto' ? 'auto' : 'manual';
-}
-
 function normalizeBridgePort(value: unknown): number {
   if (typeof value === 'number' && Number.isInteger(value) && value >= 1024 && value <= 65535) {
     return value;
@@ -501,7 +493,6 @@ function mergeLoadedBridgeSettings(loadedBridge: unknown): BridgeSettings {
   }
   const partial = loadedBridge as Partial<BridgeSettings>;
   return {
-    linkMode: normalizeBridgeLinkMode(partial.linkMode),
     port: normalizeBridgePort(partial.port),
     enableConnection:
       typeof partial.enableConnection === 'boolean'
@@ -1004,10 +995,6 @@ export const useSettingsStore = create<SettingsState>()(
     setBridge: (patch) => {
       set((state) => {
         state.bridge = {
-          linkMode:
-            patch.linkMode === undefined
-              ? state.bridge.linkMode
-              : normalizeBridgeLinkMode(patch.linkMode),
           port: patch.port === undefined ? state.bridge.port : normalizeBridgePort(patch.port),
           enableConnection:
             patch.enableConnection === undefined

@@ -326,7 +326,6 @@ describe('settings store newFile persistence', () => {
         };
       };
       bridge?: {
-        linkMode?: string;
         port?: number;
         enableConnection?: boolean;
       };
@@ -347,7 +346,6 @@ describe('settings store newFile persistence', () => {
     expect(parsed.quickExport?.backgroundPreset).toBe('black');
     expect(parsed.brushLibrary?.selectedPresetByTool?.brush).toBe('preset-soft-round');
     expect(parsed.brushLibrary?.selectedPresetByTool?.eraser).toBe('preset-hard-eraser');
-    expect(parsed.bridge?.linkMode).toBe('manual');
     expect(parsed.bridge?.port).toBe(30121);
     expect(parsed.bridge?.enableConnection).toBe(false);
   });
@@ -511,7 +509,6 @@ describe('settings store newFile persistence', () => {
     fsMocks.readTextFile.mockResolvedValue(
       JSON.stringify({
         bridge: {
-          linkMode: 'auto',
           port: 30122,
           enableConnection: true,
         },
@@ -522,13 +519,11 @@ describe('settings store newFile persistence', () => {
 
     await useSettingsStore.getState()._loadSettings();
     expect(useSettingsStore.getState().bridge).toEqual({
-      linkMode: 'auto',
       port: 30122,
       enableConnection: true,
     });
 
     useSettingsStore.getState().setBridge({
-      linkMode: 'manual',
       port: 30121,
       enableConnection: false,
     });
@@ -538,13 +533,11 @@ describe('settings store newFile persistence', () => {
     const content = String(lastCall?.[1] ?? '{}');
     const parsed = JSON.parse(content) as {
       bridge?: {
-        linkMode?: string;
         port?: number;
         enableConnection?: boolean;
       };
     };
     expect(parsed.bridge).toEqual({
-      linkMode: 'manual',
       port: 30121,
       enableConnection: false,
     });

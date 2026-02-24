@@ -200,7 +200,6 @@ function formatDurationMs(value: number | null): string {
 
 async function syncBridgeRuntimeConfig(settings: BridgeSettings): Promise<void> {
   const config = {
-    linkMode: 'manual' as const,
     port: settings.port,
     enableConnection: settings.enableConnection,
   };
