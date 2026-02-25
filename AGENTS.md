@@ -10,6 +10,10 @@
 
 **目标**: Wacom 数位板输入延迟 < 12ms
 
+主repo： https://github.com/LiuYangArt/sutu
+发布repo： https://github.com/LiuYangArt/sutu-releases
+blender-bridge： https://github.com/LiuYangArt/sutu-blender-bridge
+
 ## 笔刷系统
 
 - 当前采用 **GPU-First** 架构：实时绘画链路以 WebGPU 为主，默认不走 GPU→CPU readback。CPU 路径仅用于 fallback（设备不支持 WebGPU）和一致性校验，不再作为实时主链路。笔刷系统目标是对齐 Photoshop 的手感与视觉结果。
