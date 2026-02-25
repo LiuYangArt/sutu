@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useCallback, useMemo, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { LOCKED_NOISE_SETTINGS, useToolStore, ToolType } from '@/stores/tool';
 import {
   useSelectionStore,
@@ -2225,6 +2226,11 @@ export function Canvas() {
           opacity: selectionAutoFillOpacity,
           selectionBefore: before,
           selectionAfter: after,
+          beforeComposite: () => {
+            flushSync(() => {
+              clearPendingSelectionAutoFillPreview();
+            });
+          },
         });
         if (!applied) {
           console.error('[GPU_SELECTION_FILL_FAILED]', {

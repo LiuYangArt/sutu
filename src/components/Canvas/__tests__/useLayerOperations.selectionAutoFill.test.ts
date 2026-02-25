@@ -109,6 +109,7 @@ describe('useLayerOperations.applySelectionAutoFillToActiveLayer', () => {
     const compositeAndRender = vi.fn();
     const markLayerDirty = vi.fn();
     const applyGpuSelectionFillToActiveLayer = vi.fn(async (_params: unknown) => true);
+    const beforeComposite = vi.fn();
 
     const { result } = renderHook(() =>
       useLayerOperations({
@@ -130,6 +131,7 @@ describe('useLayerOperations.applySelectionAutoFillToActiveLayer', () => {
         opacity: 1,
         selectionBefore,
         selectionAfter,
+        beforeComposite,
       });
     });
 
@@ -148,6 +150,11 @@ describe('useLayerOperations.applySelectionAutoFillToActiveLayer', () => {
         opacity: 1,
       })
     );
+    expect(beforeComposite).toHaveBeenCalledTimes(1);
+    const beforeCompositeCallOrder =
+      beforeComposite.mock.invocationCallOrder[0] ?? Number.MAX_SAFE_INTEGER;
+    const compositeCallOrder = compositeAndRender.mock.invocationCallOrder[0] ?? -1;
+    expect(beforeCompositeCallOrder).toBeLessThan(compositeCallOrder);
   });
 
   it('returns false and does not push stroke history when auto fill cannot apply', async () => {

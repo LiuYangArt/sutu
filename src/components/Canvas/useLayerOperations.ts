@@ -93,6 +93,7 @@ export interface ApplySelectionAutoFillToActiveLayerParams {
   opacity: number;
   selectionBefore: SelectionSnapshot;
   selectionAfter: SelectionSnapshot;
+  beforeComposite?: (() => void) | null;
 }
 
 export interface ApplyGpuSelectionFillToActiveLayerParams {
@@ -821,6 +822,7 @@ export function useLayerOperations({
       opacity,
       selectionBefore,
       selectionAfter,
+      beforeComposite,
     }: ApplySelectionAutoFillToActiveLayerParams): Promise<boolean> => {
       if (!activeLayerId) return false;
       if (
@@ -884,6 +886,7 @@ export function useLayerOperations({
       saveStrokeToHistory({ selectionBefore, selectionAfter });
       setDocumentDirty(true);
 
+      beforeComposite?.();
       markLayerDirty(activeLayerId);
       updateThumbnail(activeLayerId);
       compositeAndRender();
