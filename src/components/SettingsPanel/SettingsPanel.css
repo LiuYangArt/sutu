@@ -384,15 +384,53 @@
   color: #d06155;
 }
 
-.bridge-settings-plugin-row {
+.settings-external-link-row {
   justify-content: flex-start;
 }
 
-.bridge-settings-plugin-link {
+.settings-external-link-button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   text-decoration: none;
+}
+
+.about-settings-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--bg-tertiary);
+}
+
+.about-settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+}
+
+.about-settings-row span:first-child {
+  color: var(--text-secondary);
+}
+
+.about-settings-row span:last-child {
+  color: var(--text-primary);
+}
+
+.about-settings-intro {
+  margin: 0;
+  line-height: 1.5;
+}
+
+.about-settings-links {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
 }
 
 /* Actions */

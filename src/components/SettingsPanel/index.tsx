@@ -6,6 +6,7 @@ import {
   Settings2,
   Keyboard,
   ChevronsLeftRightEllipsis,
+  Info,
 } from 'lucide-react';
 import {
   useSettingsStore,
@@ -25,6 +26,7 @@ import { detectPlatformKind } from '@/utils/platform';
 import { PressureCurveEditor } from './PressureCurveEditor';
 import { ShortcutKeysSettings } from './ShortcutKeysSettings';
 import { BridgeSettings } from './BridgeSettings';
+import { AboutSettings } from './AboutSettings';
 import { getPressureCurvePresetPoints } from '@/utils/pressureCurve';
 import './SettingsPanel.css';
 
@@ -58,6 +60,7 @@ const TABS: TabConfig[] = [
     labelKey: 'settings.tab.blenderBridge',
     icon: <ChevronsLeftRightEllipsis size={16} />,
   },
+  { id: 'about', labelKey: 'settings.tab.about', icon: <Info size={16} /> },
 ];
 const POINTER_DIAG_UPDATE_INTERVAL_MS = 66;
 const FALLBACK_SCROLLBAR_HIT_WIDTH = 18;
@@ -1378,6 +1381,8 @@ export function SettingsPanel() {
         return <TabletSettings />;
       case 'blenderBridge':
         return <BridgeSettings />;
+      case 'about':
+        return <AboutSettings />;
       default:
         return <AppearanceSettings />;
     }

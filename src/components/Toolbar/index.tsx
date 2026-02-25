@@ -11,6 +11,7 @@ import {
   FolderOpen,
   FilePlus,
   LogOut,
+  Info,
   ChevronRight,
   Paintbrush,
   Grid3x3,
@@ -59,6 +60,7 @@ function AppMenu(): JSX.Element {
 
   // Settings
   const openSettings = useSettingsStore((s) => s.openSettings);
+  const setSettingsTab = useSettingsStore((s) => s.setActiveTab);
   const recentFiles = useSettingsStore((s) => s.general.recentFiles);
 
   // File operations
@@ -121,6 +123,13 @@ function AppMenu(): JSX.Element {
 
   const handleOpenSettings = () => {
     setIsOpen(false);
+    openSettings();
+  };
+
+  const handleOpenAbout = () => {
+    setIsOpen(false);
+    setActiveSubmenu('none');
+    setSettingsTab('about');
     openSettings();
   };
 
@@ -303,6 +312,11 @@ function AppMenu(): JSX.Element {
               </div>
             )}
           </div>
+
+          <button className="menu-item" onClick={handleOpenAbout}>
+            <Info size={16} />
+            <span>{t('toolbar.menu.about')}</span>
+          </button>
 
           <div className="menu-divider" />
 

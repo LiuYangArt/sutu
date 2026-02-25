@@ -7,7 +7,7 @@ import { useToastStore } from '@/stores/toast';
 
 const MIN_PORT = 1024;
 const MAX_PORT = 65535;
-const BRIDGE_PLUGIN_REPO_URL = 'https://github.com/LiuYangArt/sutu_blender_bridge';
+const BRIDGE_PLUGIN_REPO_URL = 'https://github.com/LiuYangArt/sutu-blender-bridge';
 
 type BridgeRuntimeState = 'disabled' | 'listening' | 'handshaking' | 'streaming' | 'recovering';
 type BridgeTransport = 'shm' | 'tcp_lz4';
@@ -244,12 +244,12 @@ export function BridgeSettings(): JSX.Element {
 
       <div className="settings-section">
         <label className="settings-label">{t('bridge.plugin.title')}</label>
-        <div className="settings-row bridge-settings-plugin-row">
+        <div className="settings-row settings-external-link-row">
           <span className="settings-description">{t('bridge.plugin.description')}</span>
         </div>
         <button
           type="button"
-          className="settings-btn bridge-settings-plugin-link"
+          className="settings-btn settings-external-link-button"
           onClick={() => {
             void handleOpenPluginRepository();
           }}
