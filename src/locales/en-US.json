@@ -562,7 +562,7 @@
     "toolbar.selection.translucentPreview": "Translucent Preview",
     "toolbar.selection.translucentPreviewOn": "Translucent Preview: On",
     "toolbar.selection.translucentPreviewOff": "Translucent Preview: Off",
-    "toolbar.selection.fillOpacity": "Fill Opacity",
+    "toolbar.selection.opacity": "Opacity",
     "toolbar.zoom.fit": "Fit",
     "toolbar.zoom.fitToWindow": "Fit to window",
     "toolbar.zoom.actualPixels": "Actual pixels (100%)",

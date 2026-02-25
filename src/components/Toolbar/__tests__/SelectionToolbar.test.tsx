@@ -28,24 +28,9 @@ describe('SelectionToolbar', () => {
     resetSelectionToolbarSettings();
   });
 
-  it('disables translucent preview toggle when auto fill is off', () => {
+  it('does not render translucent preview toggle', () => {
     render(<SelectionToolbar />);
-
-    const previewToggle = screen.getByRole('button', { name: 'Translucent Preview' });
-    expect(previewToggle).toBeDisabled();
-  });
-
-  it('enables translucent preview toggle after turning on auto fill', () => {
-    render(<SelectionToolbar />);
-
-    const autoFillToggle = screen.getByRole('button', { name: 'Auto Fill Selection' });
-    const previewToggle = screen.getByRole('button', { name: 'Translucent Preview' });
-
-    expect(previewToggle).toBeDisabled();
-    fireEvent.click(autoFillToggle);
-
-    expect(useSettingsStore.getState().general.selectionAutoFillEnabled).toBe(true);
-    expect(previewToggle).not.toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Translucent Preview' })).not.toBeInTheDocument();
   });
 
   it('updates auto fill opacity from slider', () => {
@@ -60,35 +45,29 @@ describe('SelectionToolbar', () => {
 
     render(<SelectionToolbar />);
 
-    const slider = screen.getByRole('slider', { name: 'Fill Opacity' });
+    const slider = screen.getByRole('slider', { name: 'Opacity' });
     fireEvent.change(slider, { target: { value: '0.37' } });
 
     expect(useSettingsStore.getState().general.selectionAutoFillOpacity).toBeCloseTo(0.37);
   });
 
-  it('toggles translucent preview setting and active style', () => {
+  it('disables opacity slider when auto fill is off and enables it after toggle', () => {
     useSettingsStore.setState((state) => ({
       ...state,
       general: {
         ...state.general,
-        selectionAutoFillEnabled: true,
-        selectionPreviewTranslucent: true,
+        selectionAutoFillEnabled: false,
         selectionAutoFillOpacity: 1,
       },
     }));
 
     render(<SelectionToolbar />);
+    const slider = screen.getByRole('slider', { name: 'Opacity' });
+    const autoFillToggle = screen.getByRole('button', { name: 'Auto Fill Selection' });
 
-    const previewToggle = screen.getByRole('button', { name: 'Translucent Preview' });
-
-    expect(previewToggle).toHaveAttribute('aria-pressed', 'true');
-    expect(previewToggle).toHaveClass('active');
-
-    fireEvent.click(previewToggle);
-
-    expect(useSettingsStore.getState().general.selectionPreviewTranslucent).toBe(false);
-    expect(previewToggle).toHaveAttribute('aria-pressed', 'false');
-    expect(previewToggle).not.toHaveClass('active');
+    expect(slider).toBeDisabled();
+    fireEvent.click(autoFillToggle);
+    expect(slider).not.toBeDisabled();
   });
 
   it('toggles marquee shape between rect and circle', () => {

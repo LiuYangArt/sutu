@@ -561,7 +561,7 @@
     "toolbar.selection.translucentPreview": "半透明预览",
     "toolbar.selection.translucentPreviewOn": "半透明预览：开",
     "toolbar.selection.translucentPreviewOff": "半透明预览：关",
-    "toolbar.selection.fillOpacity": "填充不透明度",
+    "toolbar.selection.opacity": "不透明度",
     "toolbar.zoom.fit": "适应",
     "toolbar.zoom.fitToWindow": "适应窗口",
     "toolbar.zoom.actualPixels": "实际像素 (100%)",

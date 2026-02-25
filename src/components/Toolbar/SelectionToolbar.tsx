@@ -9,32 +9,18 @@ const ACTION_ICON_PROPS = { size: 19, strokeWidth: 1.6 } as const;
 
 export function SelectionToolbar() {
   const { t } = useI18n();
+  const selectionOpacityLabel = t('toolbar.selection.opacity');
   const currentTool = useToolStore((s) => s.currentTool);
   const selectionShape = useSelectionStore((s) => s.selectionShape);
   const setSelectionShape = useSelectionStore((s) => s.setSelectionShape);
   const autoFillEnabled = useSettingsStore((s) => s.general.selectionAutoFillEnabled);
-  const previewTranslucent = useSettingsStore((s) => s.general.selectionPreviewTranslucent);
   const autoFillOpacity = useSettingsStore((s) => s.general.selectionAutoFillOpacity);
   const setAutoFillEnabled = useSettingsStore((s) => s.setSelectionAutoFillEnabled);
-  const setPreviewTranslucent = useSettingsStore((s) => s.setSelectionPreviewTranslucent);
   const setSelectionAutoFillOpacity = useSettingsStore((s) => s.setSelectionAutoFillOpacity);
-  const previewToggleDisabled = !autoFillEnabled;
-  const opacitySliderDisabled = !autoFillEnabled;
   const autoFillOpacityPercent = Math.round(autoFillOpacity * 100);
-  const previewToggleTitle = previewTranslucent
-    ? t('toolbar.selection.translucentPreviewOn')
-    : t('toolbar.selection.translucentPreviewOff');
 
   function handleToggleAutoFill(): void {
     setAutoFillEnabled(!autoFillEnabled);
-  }
-
-  function handleTogglePreviewTranslucent(): void {
-    setPreviewTranslucent(!previewTranslucent);
-  }
-
-  function handleAutoFillOpacityChange(value: number): void {
-    setSelectionAutoFillOpacity(value);
   }
 
   return (
@@ -77,32 +63,17 @@ export function SelectionToolbar() {
       >
         <PaintBucket {...ACTION_ICON_PROPS} />
       </button>
-      <button
-        type="button"
-        className={`tool-option-btn selection-preview-toggle-btn ${
-          previewTranslucent ? 'active' : ''
-        }`}
-        onClick={handleTogglePreviewTranslucent}
-        title={previewToggleTitle}
-        aria-label={t('toolbar.selection.translucentPreview')}
-        aria-pressed={previewTranslucent}
-        disabled={previewToggleDisabled}
-      >
-        <span className="selection-preview-toggle-label">
-          {t('toolbar.selection.translucentPreview')}
-        </span>
-      </button>
       <div className="setting selection-fill-opacity-setting">
-        <span className="setting-label">{t('toolbar.selection.fillOpacity')}</span>
+        <span className="setting-label">{selectionOpacityLabel}</span>
         <input
           type="range"
           min={0}
           max={1}
           step={0.01}
           value={autoFillOpacity}
-          onChange={(event) => handleAutoFillOpacityChange(Number(event.target.value))}
-          aria-label={t('toolbar.selection.fillOpacity')}
-          disabled={opacitySliderDisabled}
+          onChange={(event) => setSelectionAutoFillOpacity(Number(event.target.value))}
+          aria-label={selectionOpacityLabel}
+          disabled={!autoFillEnabled}
         />
         <span className="setting-value">{autoFillOpacityPercent}%</span>
       </div>

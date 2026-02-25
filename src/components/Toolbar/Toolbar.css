@@ -124,25 +124,8 @@
   justify-content: center;
 }
 
-.selection-preview-toggle-btn {
-  min-width: 0;
-  width: auto;
-  justify-content: flex-start;
-  gap: 0;
-  padding: 0 8px;
-}
-
-.selection-preview-toggle-label {
-  font-size: 11px;
-  letter-spacing: 0;
-  white-space: nowrap;
-  line-height: 1;
-}
-
 .selection-fill-opacity-setting {
-  margin-left: 4px;
-  padding-left: 8px;
-  border-left: 1px solid var(--divider);
+  padding-left: 4px;
   gap: 6px;
 }
 
