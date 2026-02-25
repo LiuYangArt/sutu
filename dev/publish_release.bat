@@ -122,6 +122,8 @@ if /i "!confirm!"=="Y" (
         echo Release push succeeded.
         echo Check build progress:
         echo https://github.com/LiuYangArt/PaintBoard/actions
+        echo Public downloads:
+        echo https://github.com/LiuYangArt/sutu-releases/releases
         echo ========================================================
     ) else (
         echo.

@@ -189,12 +189,41 @@ jobs:
           RELEASE_NOTES_API_PATH: ${{ vars.RELEASE_NOTES_API_PATH || '/v1/chat/completions' }}
         run: node scripts/generate-release-notes.mjs
 
-      - name: Upload Release Assets
-        uses: softprops/action-gh-release@v2
-        with:
-          name: ${{ steps.app_meta.outputs.app_name }} v${{ steps.get_version.outputs.VERSION }}
-          draft: false
-          prerelease: false
-          body_path: release-body.md
-          files: |
-            release-assets/**/*
+      - name: Publish assets to public releases repository
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.PUBLIC_RELEASE_TOKEN }}
+          TARGET_REPO: ${{ vars.PUBLIC_RELEASE_REPOSITORY || 'LiuYangArt/sutu-releases' }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_TITLE: ${{ steps.app_meta.outputs.app_name }} v${{ steps.get_version.outputs.VERSION }}
+        run: |
+          set -euo pipefail
+
+          if [[ -z "${GH_TOKEN:-}" ]]; then
+            echo "::error::Missing secret PUBLIC_RELEASE_TOKEN."
+            exit 1
+          fi
+
+          shopt -s globstar nullglob
+          files=(release-assets/**/*)
+          if (( ${#files[@]} == 0 )); then
+            echo "::error::No release files were found under release-assets/."
+            exit 1
+          fi
+
+          if gh release view "$RELEASE_TAG" -R "$TARGET_REPO" >/dev/null 2>&1; then
+            echo "Release ${RELEASE_TAG} already exists in ${TARGET_REPO}; updating notes and assets."
+            gh release edit "$RELEASE_TAG" \
+              -R "$TARGET_REPO" \
+              --title "$RELEASE_TITLE" \
+              --notes-file release-body.md
+            gh release upload "$RELEASE_TAG" "${files[@]}" -R "$TARGET_REPO" --clobber
+          else
+            echo "Creating release ${RELEASE_TAG} in ${TARGET_REPO}."
+            gh release create "$RELEASE_TAG" "${files[@]}" \
+              -R "$TARGET_REPO" \
+              --title "$RELEASE_TITLE" \
+              --notes-file release-body.md
+          fi
+
+          echo "Public release URL: https://github.com/${TARGET_REPO}/releases/tag/${RELEASE_TAG}"
