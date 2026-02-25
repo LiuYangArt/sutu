@@ -20,7 +20,7 @@ fn test_load_liuyang_paintbrushes() {
 
     let d = resolve_abr_path(
         "liuyang_paintbrushes.abr",
-        "f:\\CodeProjects\\PaintBoard\\abr\\liuyang_paintbrushes.abr",
+        "f:\\CodeProjects\\sutu\\abr\\liuyang_paintbrushes.abr",
     );
 
     assert!(d.exists(), "Test file not found at {:?}", d);
@@ -92,7 +92,7 @@ fn test_liuyang_sampled_brush_5_4_dual_brush_import() {
 
     let d = resolve_abr_path(
         "liuyang_paintbrushes.abr",
-        "f:\\CodeProjects\\PaintBoard\\abr\\liuyang_paintbrushes.abr",
+        "f:\\CodeProjects\\sutu\\abr\\liuyang_paintbrushes.abr",
     );
 
     assert!(d.exists(), "Test file not found at {:?}", d);
@@ -149,10 +149,7 @@ fn test_liuyang_sampled_brush_5_4_dual_brush_import() {
 fn test_load_202002_v9() {
     use crate::abr::AbrParser;
 
-    let d = resolve_abr_path(
-        "202002.abr",
-        "f:\\CodeProjects\\PaintBoard\\abr\\202002.abr",
-    );
+    let d = resolve_abr_path("202002.abr", "f:\\CodeProjects\\sutu\\abr\\202002.abr");
 
     assert!(d.exists(), "Test file not found at {:?}", d);
 

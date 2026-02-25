@@ -121,7 +121,7 @@ if /i "!confirm!"=="Y" (
         echo ========================================================
         echo Release push succeeded.
         echo Check build progress:
-        echo https://github.com/LiuYangArt/PaintBoard/actions
+        echo https://github.com/LiuYangArt/sutu/actions
         echo Public downloads:
         echo https://github.com/LiuYangArt/sutu-releases/releases
         echo ========================================================
@@ -156,7 +156,7 @@ if !errorlevel! equ 0 (
     echo.
     echo Remote package preview triggered.
     echo See workflow runs:
-    echo https://github.com/LiuYangArt/PaintBoard/actions/workflows/package-preview.yml
+    echo https://github.com/LiuYangArt/sutu/actions/workflows/package-preview.yml
 ) else (
     echo.
     echo [ERROR] Failed to trigger preview workflow.
@@ -183,7 +183,7 @@ if !errorlevel! equ 0 (
                     echo.
                     echo Remote package preview triggered.
                     echo See workflow runs:
-                    echo https://github.com/LiuYangArt/PaintBoard/actions/workflows/package-preview.yml
+                    echo https://github.com/LiuYangArt/sutu/actions/workflows/package-preview.yml
                 ) else (
                     echo.
                     echo [ERROR] Retry failed.

@@ -10,7 +10,7 @@ use std::io::{Cursor, Read, Seek, SeekFrom};
 use std::path::Path;
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let pat_path = Path::new("f:/CodeProjects/PaintBoard/abr/test_patterns.pat");
+    let pat_path = Path::new("f:/CodeProjects/sutu/abr/test_patterns.pat");
     let mut file = File::open(pat_path)?;
     let mut data = Vec::new();
     file.read_to_end(&mut data)?;
@@ -100,7 +100,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     // Let's rely on finding "8BIM" or VMA inside? No, VMA is inside image data.
 
-    let output_dir = Path::new("f:/CodeProjects/PaintBoard/debug_output/pat_file");
+    let output_dir = Path::new("f:/CodeProjects/sutu/debug_output/pat_file");
     if !output_dir.exists() {
         std::fs::create_dir_all(output_dir)?;
     }
@@ -113,7 +113,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     cursor.set_position(10);
 
-    let output_dir = Path::new("f:/CodeProjects/PaintBoard/debug_output/pat_decoded");
+    let output_dir = Path::new("f:/CodeProjects/sutu/debug_output/pat_decoded");
     if !output_dir.exists() {
         std::fs::create_dir_all(output_dir)?;
     }

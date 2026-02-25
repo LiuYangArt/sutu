@@ -11,7 +11,7 @@ use std::path::Path;
 use sutu_lib::abr::AbrParser;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let abr_path = Path::new("f:/CodeProjects/PaintBoard/abr/liuyang_paintbrushes.abr");
+    let abr_path = Path::new("f:/CodeProjects/sutu/abr/liuyang_paintbrushes.abr");
     let mut file = File::open(abr_path)?;
     let mut data = Vec::new();
     file.read_to_end(&mut data)?;
@@ -21,7 +21,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("VERIFY PATTERN DECODE_IMAGE OUTPUT");
     println!("===================================\n");
 
-    let output_dir = Path::new("f:/CodeProjects/PaintBoard/debug_output/verify_decode");
+    let output_dir = Path::new("f:/CodeProjects/sutu/debug_output/verify_decode");
     if !output_dir.exists() {
         std::fs::create_dir_all(output_dir)?;
     }

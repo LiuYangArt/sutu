@@ -187,6 +187,8 @@ jobs:
           RELEASE_NOTES_MODEL: ${{ vars.RELEASE_NOTES_MODEL || 'gpt-4.1-mini' }}
           RELEASE_NOTES_API_BASE_URL: ${{ vars.RELEASE_NOTES_API_BASE_URL || 'https://api.openai.com' }}
           RELEASE_NOTES_API_PATH: ${{ vars.RELEASE_NOTES_API_PATH || '/v1/chat/completions' }}
+          RELEASE_NOTES_TARGET_REPOSITORY: ${{ vars.PUBLIC_RELEASE_REPOSITORY || 'LiuYangArt/sutu-releases' }}
+          RELEASE_NOTES_STRIP_PRIVATE_LINKS: 'true'
         run: node scripts/generate-release-notes.mjs
 
       - name: Publish assets to public releases repository

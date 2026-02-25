@@ -58,7 +58,14 @@ function writePngDataUrl(dataUrl, outputPath) {
 function resolveDefaultCapturePath() {
   const appData = process.env.APPDATA;
   if (!appData) return null;
-  return path.join(appData, 'com.paintboard', 'debug-data', 'debug-stroke-capture.json');
+  const candidates = [
+    path.join(appData, 'com.sutu', 'debug-data', 'debug-stroke-capture.json'),
+    path.join(appData, 'com.paintboard', 'debug-data', 'debug-stroke-capture.json'),
+  ];
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p;
+  }
+  return candidates[0] ?? null;
 }
 
 function loadCaptureFromFile(capturePath) {

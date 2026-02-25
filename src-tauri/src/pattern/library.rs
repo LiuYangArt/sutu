@@ -505,7 +505,7 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos();
-        std::env::temp_dir().join(format!("paintboard_pattern_library_{}_{}", name, now))
+        std::env::temp_dir().join(format!("sutu_pattern_library_{}_{}", name, now))
     }
 
     #[test]

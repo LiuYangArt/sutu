@@ -497,7 +497,7 @@ fn decode_vma_channel(
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let path_str = r"f:\CodeProjects\PaintBoard\abr\liuyang_paintbrushes.abr";
+    let path_str = r"f:\CodeProjects\sutu\abr\liuyang_paintbrushes.abr";
     println!("DEBUGGING ABR: {}", path_str);
 
     let mut file = File::open(path_str)?;
@@ -510,7 +510,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     println!("Patterns found: {}", abr.patterns.len());
 
-    let output_dir = Path::new(r"f:\CodeProjects\PaintBoard\debug_output");
+    let output_dir = Path::new(r"f:\CodeProjects\sutu\debug_output");
     if !output_dir.exists() {
         std::fs::create_dir_all(output_dir)?;
     }

@@ -9,10 +9,28 @@
 import { execSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { extractFirstJsonObject, joinUrl, stripThinkingArtifacts } from './lib/ai-provider-client.mjs';
+import {
+  extractFirstJsonObject,
+  joinUrl,
+  stripThinkingArtifacts,
+} from './lib/ai-provider-client.mjs';
 
 function log(message) {
   process.stdout.write(`[release-notes] ${message}\n`);
+}
+
+function parseBooleanEnv(value, fallback = false) {
+  if (value === undefined || value === null) {
+    return fallback;
+  }
+  const normalized = String(value).trim().toLowerCase();
+  if (normalized === '1' || normalized === 'true' || normalized === 'yes' || normalized === 'on') {
+    return true;
+  }
+  if (normalized === '0' || normalized === 'false' || normalized === 'no' || normalized === 'off') {
+    return false;
+  }
+  return fallback;
 }
 
 function run(command) {
@@ -96,7 +114,11 @@ function tryParseDateMs(value) {
 }
 
 function normalizeIssueTitle(rawTitle) {
-  return normalizeSentence(String(rawTitle || '').replace(/\s*#\d+\s*$/g, '').trim());
+  return normalizeSentence(
+    String(rawTitle || '')
+      .replace(/\s*#\d+\s*$/g, '')
+      .trim()
+  );
 }
 
 function normalizeIssueLabels(labels) {
@@ -117,7 +139,9 @@ function normalizeIssueLabels(labels) {
 }
 
 function normalizeIssueStateReason(item) {
-  const raw = String(item?.state_reason || item?.stateReason || '').trim().toLowerCase();
+  const raw = String(item?.state_reason || item?.stateReason || '')
+    .trim()
+    .toLowerCase();
   if (!raw) {
     return '';
   }
@@ -172,7 +196,7 @@ function normalizeIssueItem(item, repo) {
 async function fetchJson(url, token) {
   const headers = {
     Accept: 'application/vnd.github+json',
-    'User-Agent': 'paintboard-release-notes-bot',
+    'User-Agent': 'sutu-release-notes-bot',
   };
   if (token) {
     headers.Authorization = `Bearer ${token}`;
@@ -191,7 +215,12 @@ async function fetchJson(url, token) {
   return response.json();
 }
 
-async function collectResolvedIssuesBetweenTags({ repo, previousTagDate, currentTagDate, githubToken }) {
+async function collectResolvedIssuesBetweenTags({
+  repo,
+  previousTagDate,
+  currentTagDate,
+  githubToken,
+}) {
   if (!repo || !previousTagDate || !currentTagDate) {
     return [];
   }
@@ -404,10 +433,20 @@ function buildChangesSectionByLanguage(summary, compareUrl) {
   };
 }
 
-function buildResolvedIssuesSectionByLanguage(issues) {
+function buildResolvedIssuesSectionByLanguage(issues, options = {}) {
   const list = Array.isArray(issues) ? issues.slice(0, 10) : [];
   if (list.length === 0) {
     return { zh: '', en: '' };
+  }
+
+  if (options.stripPrivateLinks) {
+    return {
+      zh: ['#### 本版本已关闭 Issues', `- 本版本共关闭 ${issues.length} 个 Issue。`].join('\n'),
+      en: [
+        '#### Resolved Issues in This Release',
+        `- This release closed ${issues.length} issues.`,
+      ].join('\n'),
+    };
   }
 
   const zhLines = ['#### 本版本已关闭 Issues'];
@@ -419,8 +458,12 @@ function buildResolvedIssuesSectionByLanguage(issues) {
     enLines.push(line);
   }
   if (issues.length > list.length) {
-    zhLines.push(`- 以及另外 ${issues.length - list.length} 个已关闭 Issue（见上方 Compare 链接）。`);
-    enLines.push(`- Plus ${issues.length - list.length} more resolved issues (see Compare link above).`);
+    zhLines.push(
+      `- 以及另外 ${issues.length - list.length} 个已关闭 Issue（见上方 Compare 链接）。`
+    );
+    enLines.push(
+      `- Plus ${issues.length - list.length} more resolved issues (see Compare link above).`
+    );
   }
 
   return {
@@ -437,7 +480,9 @@ const IGNORE_PATTERNS = [
 
 const FIX_PATTERNS = [/修复|fix|bug|crash|异常|错误|闪退|崩溃|失效|问题/i];
 
-const FEATURE_PATTERNS = [/新增|增加|支持|加入|实现|introduce|add|support|implement|feature|新功能|工具/i];
+const FEATURE_PATTERNS = [
+  /新增|增加|支持|加入|实现|introduce|add|support|implement|feature|新功能|工具/i,
+];
 
 const TOPIC_RULES = [
   {
@@ -557,7 +602,10 @@ function summarizeFallback(commits, resolvedIssues) {
     }
 
     if (isFeatureCommit(subject)) {
-      pushFeature('新增或改进了部分用户可见功能。', 'Added or improved several user-facing features.');
+      pushFeature(
+        '新增或改进了部分用户可见功能。',
+        'Added or improved several user-facing features.'
+      );
     }
   }
 
@@ -572,10 +620,16 @@ function summarizeFallback(commits, resolvedIssues) {
     const forceFix = labels.has('bug');
 
     if (forceFeature || (!forceFix && isFeatureCommit(title))) {
-      pushFeature('根据社区反馈完成了若干可见功能改进。', 'Delivered several user-visible improvements based on community feedback.');
+      pushFeature(
+        '根据社区反馈完成了若干可见功能改进。',
+        'Delivered several user-visible improvements based on community feedback.'
+      );
       continue;
     }
-    pushFix('修复并关闭了多项社区反馈问题。', 'Fixed and closed multiple community-reported issues.');
+    pushFix(
+      '修复并关闭了多项社区反馈问题。',
+      'Fixed and closed multiple community-reported issues.'
+    );
   }
 
   return { features, fixes };
@@ -602,7 +656,9 @@ async function generateAiSummary({
   const issueBlock = resolvedIssues.length
     ? resolvedIssues
         .slice(0, 120)
-        .map((item, index) => `${index + 1}. #${item.number} ${item.title} (closed: ${item.closedAt})`)
+        .map(
+          (item, index) => `${index + 1}. #${item.number} ${item.title} (closed: ${item.closedAt})`
+        )
         .join('\n')
     : '(no resolved issues found)';
 
@@ -673,7 +729,7 @@ async function generateAiSummary({
 }
 
 async function main() {
-  const appName = (process.env.APP_NAME || 'PaintBoard').trim();
+  const appName = (process.env.APP_NAME || 'Sutu').trim();
   const currentTag = resolveCurrentTag();
   if (!currentTag) {
     throw new Error('无法确定当前发布 tag，请设置 RELEASE_TAG 或 GITHUB_REF_NAME。');
@@ -685,27 +741,54 @@ async function main() {
   const commits = collectCommits(previousTag, currentTag);
   const previousTagDate = resolveTagCommitDate(previousTag);
   const currentTagDate = resolveTagCommitDate(currentTag);
-  const repo = (process.env.GITHUB_REPOSITORY || '').trim();
-  const compareUrl = previousTag && repo ? `https://github.com/${repo}/compare/${previousTag}...${currentTag}` : '';
+  const sourceRepository = (process.env.GITHUB_REPOSITORY || '').trim();
+  const targetRepository = (
+    process.env.RELEASE_NOTES_TARGET_REPOSITORY ||
+    process.env.PUBLIC_RELEASE_REPOSITORY ||
+    sourceRepository
+  ).trim();
+  const stripPrivateLinks =
+    parseBooleanEnv(process.env.RELEASE_NOTES_STRIP_PRIVATE_LINKS, false) ||
+    (Boolean(sourceRepository) &&
+      Boolean(targetRepository) &&
+      sourceRepository.toLowerCase() !== targetRepository.toLowerCase());
+  const compareUrl =
+    !stripPrivateLinks && previousTag && sourceRepository
+      ? `https://github.com/${sourceRepository}/compare/${previousTag}...${currentTag}`
+      : '';
   const githubToken = (process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '').trim();
 
   const aiApiKey = (process.env.RELEASE_NOTES_API_KEY || process.env.OPENAI_API_KEY || '').trim();
-  const aiModel = (process.env.RELEASE_NOTES_MODEL || process.env.OPENAI_MODEL || 'gpt-4.1-mini').trim();
-  const aiApiBaseUrl = (process.env.RELEASE_NOTES_API_BASE_URL || process.env.OPENAI_API_BASE_URL || 'https://api.openai.com').trim();
-  const aiApiPath = (process.env.RELEASE_NOTES_API_PATH || process.env.OPENAI_API_PATH || '/v1/chat/completions').trim();
+  const aiModel = (
+    process.env.RELEASE_NOTES_MODEL ||
+    process.env.OPENAI_MODEL ||
+    'gpt-4.1-mini'
+  ).trim();
+  const aiApiBaseUrl = (
+    process.env.RELEASE_NOTES_API_BASE_URL ||
+    process.env.OPENAI_API_BASE_URL ||
+    'https://api.openai.com'
+  ).trim();
+  const aiApiPath = (
+    process.env.RELEASE_NOTES_API_PATH ||
+    process.env.OPENAI_API_PATH ||
+    '/v1/chat/completions'
+  ).trim();
 
   let resolvedIssues = [];
-  if (repo && previousTag && previousTagDate && currentTagDate) {
+  if (sourceRepository && previousTag && previousTagDate && currentTagDate) {
     try {
       resolvedIssues = await collectResolvedIssuesBetweenTags({
-        repo,
+        repo: sourceRepository,
         previousTagDate,
         currentTagDate,
         githubToken,
       });
       log(`已收集 release 区间关闭 issues: ${resolvedIssues.length}`);
     } catch (error) {
-      log(`收集 release 区间 issues 失败，继续仅基于 commits。原因: ${error instanceof Error ? error.message : String(error)}`);
+      log(
+        `收集 release 区间 issues 失败，继续仅基于 commits。原因: ${error instanceof Error ? error.message : String(error)}`
+      );
     }
   } else {
     log('当前缺少前一个 tag 或 tag 时间窗，跳过 issue 区间采集。');
@@ -728,7 +811,9 @@ async function main() {
       });
       log(`AI 生成成功（model=${aiModel}）。`);
     } catch (error) {
-      log(`AI 生成失败，使用回退摘要。原因: ${error instanceof Error ? error.message : String(error)}`);
+      log(
+        `AI 生成失败，使用回退摘要。原因: ${error instanceof Error ? error.message : String(error)}`
+      );
     }
   } else {
     log('未检测到 RELEASE_NOTES_API_KEY（或 OPENAI_API_KEY），使用回退摘要。');
@@ -739,9 +824,15 @@ async function main() {
   }
 
   const changesByLanguage = buildChangesSectionByLanguage(summary, compareUrl);
-  const resolvedIssuesByLanguage = buildResolvedIssuesSectionByLanguage(resolvedIssues);
-  const zhResolvedIssuesSection = resolvedIssuesByLanguage.zh ? ['', resolvedIssuesByLanguage.zh] : [];
-  const enResolvedIssuesSection = resolvedIssuesByLanguage.en ? ['', resolvedIssuesByLanguage.en] : [];
+  const resolvedIssuesByLanguage = buildResolvedIssuesSectionByLanguage(resolvedIssues, {
+    stripPrivateLinks,
+  });
+  const zhResolvedIssuesSection = resolvedIssuesByLanguage.zh
+    ? ['', resolvedIssuesByLanguage.zh]
+    : [];
+  const enResolvedIssuesSection = resolvedIssuesByLanguage.en
+    ? ['', resolvedIssuesByLanguage.en]
+    : [];
 
   const body = [
     `## ${appName} v${version}`,
@@ -779,6 +870,8 @@ async function main() {
 }
 
 main().catch((error) => {
-  process.stderr.write(`[release-notes] ${error instanceof Error ? error.stack || error.message : String(error)}\n`);
+  process.stderr.write(
+    `[release-notes] ${error instanceof Error ? error.stack || error.message : String(error)}\n`
+  );
   process.exit(1);
 });

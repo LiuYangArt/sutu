@@ -4,7 +4,7 @@ interface GlobalContextMenuOpenedDetail {
   source: GlobalContextMenuSource;
 }
 
-const GLOBAL_CONTEXT_MENU_OPENED_EVENT = 'paintboard:context-menu-opened';
+const GLOBAL_CONTEXT_MENU_OPENED_EVENT = 'sutu:context-menu-opened';
 
 export function dispatchGlobalContextMenuOpened(source: GlobalContextMenuSource): void {
   if (typeof window === 'undefined') return;

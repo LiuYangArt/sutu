@@ -58,8 +58,8 @@ function resolveDefaultCapturePath() {
   const appData = process.env.APPDATA;
   if (!appData) return null;
   const candidates = [
-    path.join(appData, 'com.paintboard', 'debug-data', 'debug-stroke-capture.json'),
     path.join(appData, 'com.sutu', 'debug-data', 'debug-stroke-capture.json'),
+    path.join(appData, 'com.paintboard', 'debug-data', 'debug-stroke-capture.json'),
   ];
   for (const p of candidates) {
     if (fs.existsSync(p)) return p;
@@ -74,10 +74,7 @@ const capturePath = path.resolve(
   repoRoot,
   cli.capture ?? resolveDefaultCapturePath() ?? 'debug-stroke-capture.json'
 );
-const outputDir = path.resolve(
-  repoRoot,
-  cli.output ?? 'debug_output/brush_softness_compare'
-);
+const outputDir = path.resolve(repoRoot, cli.output ?? 'debug_output/brush_softness_compare');
 const waitMs = Math.max(0, Math.floor(toNumber(cli['wait-ms'], 300)));
 const replaySpeed = Math.max(0.05, toNumber(cli.speed, 1));
 const headless = toBoolean(cli.headless, false);

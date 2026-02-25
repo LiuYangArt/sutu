@@ -113,8 +113,8 @@ describe('useMoveTool', () => {
     vi.spyOn(HTMLCanvasElement.prototype as any, 'getContext').mockImplementation(function (
       this: HTMLCanvasElement
     ) {
-      const key = '__paintboard_ctx__' as const;
-      const self = this as HTMLCanvasElement & { __paintboard_ctx__?: MockContext2D };
+      const key = '__sutu_ctx__' as const;
+      const self = this as HTMLCanvasElement & { __sutu_ctx__?: MockContext2D };
       if (!self[key]) {
         self[key] = createMockContext(this);
       }

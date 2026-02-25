@@ -14,8 +14,8 @@ import { useShortcutStore } from '@/shortcuts/store';
 import { usePanelStore } from '@/stores/panel';
 import { useSettingsStore } from '@/stores/settings';
 
-const EVENT_CONSUMED_COMMAND_KEY = Symbol('paintboard.shortcutConsumedCommand');
-const EVENT_CONSUMED_MARK_KEY = Symbol('paintboard.shortcutConsumedMark');
+const EVENT_CONSUMED_COMMAND_KEY = Symbol('sutu.shortcutConsumedCommand');
+const EVENT_CONSUMED_MARK_KEY = Symbol('sutu.shortcutConsumedMark');
 
 type ShortcutKeyboardEvent = KeyboardEvent & {
   [EVENT_CONSUMED_COMMAND_KEY]?: string;
