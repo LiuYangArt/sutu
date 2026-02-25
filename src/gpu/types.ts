@@ -176,6 +176,7 @@ export interface GpuCurvesRenderParams {
 
 export interface GpuSelectionFillConfig {
   color: string;
+  opacity: number;
 }
 
 export interface GpuSelectionFillRenderParams extends GpuSelectionFillConfig {

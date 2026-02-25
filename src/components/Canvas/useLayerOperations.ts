@@ -90,6 +90,7 @@ export interface ApplyGradientToActiveLayerParams extends GradientRenderConfig {
 
 export interface ApplySelectionAutoFillToActiveLayerParams {
   color: string;
+  opacity: number;
   selectionBefore: SelectionSnapshot;
   selectionAfter: SelectionSnapshot;
 }
@@ -97,6 +98,7 @@ export interface ApplySelectionAutoFillToActiveLayerParams {
 export interface ApplyGpuSelectionFillToActiveLayerParams {
   layerId: string;
   color: string;
+  opacity: number;
   selectionMask: ImageData;
   dirtyRect: Rect;
   historyMeta: CapturedStrokeHistoryMeta | null;
@@ -816,6 +818,7 @@ export function useLayerOperations({
   const applySelectionAutoFillToActiveLayer = useCallback(
     async ({
       color,
+      opacity,
       selectionBefore,
       selectionAfter,
     }: ApplySelectionAutoFillToActiveLayerParams): Promise<boolean> => {
@@ -853,6 +856,7 @@ export function useLayerOperations({
         const applied = await applyGpuSelectionFillToActiveLayer({
           layerId: activeLayerId,
           color,
+          opacity,
           selectionMask: selectionAfter.selectionMask,
           dirtyRect,
           historyMeta,

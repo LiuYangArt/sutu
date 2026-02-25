@@ -68,6 +68,7 @@ describe('settings store newFile persistence', () => {
         recentFiles: [],
         selectionAutoFillEnabled: false,
         selectionPreviewTranslucent: true,
+        selectionAutoFillOpacity: 1,
       },
       newFile: {
         customSizePresets: [],
@@ -126,6 +127,7 @@ describe('settings store newFile persistence', () => {
     expect(state.general.recentFiles).toEqual([]);
     expect(state.general.selectionAutoFillEnabled).toBe(false);
     expect(state.general.selectionPreviewTranslucent).toBe(true);
+    expect(state.general.selectionAutoFillOpacity).toBe(1);
     expect(state.quickExport).toEqual(DEFAULT_QUICK_EXPORT_SETTINGS);
     expect(state.brushLibrary.selectedPresetByTool).toEqual({
       brush: null,
@@ -311,6 +313,7 @@ describe('settings store newFile persistence', () => {
         recentFiles?: string[];
         selectionAutoFillEnabled?: boolean;
         selectionPreviewTranslucent?: boolean;
+        selectionAutoFillOpacity?: number;
       };
       quickExport?: {
         lastPath?: string;
@@ -339,6 +342,7 @@ describe('settings store newFile persistence', () => {
     ]);
     expect(parsed.general?.selectionAutoFillEnabled).toBe(false);
     expect(parsed.general?.selectionPreviewTranslucent).toBe(true);
+    expect(parsed.general?.selectionAutoFillOpacity).toBe(1);
     expect(parsed.quickExport?.lastPath).toBe('D:\\exports\\sample.png');
     expect(parsed.quickExport?.lastFormat).toBe('png');
     expect(parsed.quickExport?.maxSize).toBe(1000);
@@ -554,6 +558,7 @@ describe('settings store newFile persistence', () => {
           recentFiles: [],
           selectionAutoFillEnabled: true,
           selectionPreviewTranslucent: false,
+          selectionAutoFillOpacity: 0.35,
         },
       })
     );
@@ -564,9 +569,11 @@ describe('settings store newFile persistence', () => {
     expect(useSettingsStore.getState().general.language).toBe('en-US');
     expect(useSettingsStore.getState().general.selectionAutoFillEnabled).toBe(true);
     expect(useSettingsStore.getState().general.selectionPreviewTranslucent).toBe(false);
+    expect(useSettingsStore.getState().general.selectionAutoFillOpacity).toBe(0.35);
 
     useSettingsStore.getState().setSelectionAutoFillEnabled(false);
     useSettingsStore.getState().setSelectionPreviewTranslucent(true);
+    useSettingsStore.getState().setSelectionAutoFillOpacity(0.72);
     await new Promise((resolve) => setTimeout(resolve, 600));
 
     const lastCall = fsMocks.writeTextFile.mock.calls[fsMocks.writeTextFile.mock.calls.length - 1];
@@ -576,11 +583,13 @@ describe('settings store newFile persistence', () => {
         language?: string;
         selectionAutoFillEnabled?: boolean;
         selectionPreviewTranslucent?: boolean;
+        selectionAutoFillOpacity?: number;
       };
     };
     expect(parsed.general?.language).toBe('en-US');
     expect(parsed.general?.selectionAutoFillEnabled).toBe(false);
     expect(parsed.general?.selectionPreviewTranslucent).toBe(true);
+    expect(parsed.general?.selectionAutoFillOpacity).toBe(0.72);
   });
 
   it('auto-migrates legacy macOS pointerevent backend to macnative once', async () => {

@@ -70,6 +70,7 @@ describe('SelectionOverlay', () => {
         ...state.general,
         selectionAutoFillEnabled: false,
         selectionPreviewTranslucent: true,
+        selectionAutoFillOpacity: 1,
       },
     }));
     useToolStore.setState({ brushColor: '#00AA33' });
@@ -154,6 +155,25 @@ describe('SelectionOverlay', () => {
     await waitFor(() => {
       expect(ctx.fill).toHaveBeenCalled();
       expect(ctx.fillStyle).toBe('rgba(0, 170, 51, 1)');
+    });
+  });
+
+  it('applies auto fill opacity to preview alpha', async () => {
+    useSettingsStore.setState((state) => ({
+      ...state,
+      general: {
+        ...state.general,
+        selectionAutoFillEnabled: true,
+        selectionPreviewTranslucent: false,
+        selectionAutoFillOpacity: 0.4,
+      },
+    }));
+
+    render(<SelectionOverlay scale={1} offsetX={0} offsetY={0} />);
+
+    await waitFor(() => {
+      expect(ctx.fill).toHaveBeenCalled();
+      expect(ctx.fillStyle).toBe('rgba(0, 170, 51, 0.4)');
     });
   });
 

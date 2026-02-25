@@ -12,6 +12,7 @@ function resetSelectionToolbarSettings(): void {
       ...state.general,
       selectionAutoFillEnabled: false,
       selectionPreviewTranslucent: true,
+      selectionAutoFillOpacity: 1,
     },
   }));
 
@@ -47,6 +48,24 @@ describe('SelectionToolbar', () => {
     expect(previewToggle).not.toBeDisabled();
   });
 
+  it('updates auto fill opacity from slider', () => {
+    useSettingsStore.setState((state) => ({
+      ...state,
+      general: {
+        ...state.general,
+        selectionAutoFillEnabled: true,
+        selectionAutoFillOpacity: 1,
+      },
+    }));
+
+    render(<SelectionToolbar />);
+
+    const slider = screen.getByRole('slider', { name: 'Fill Opacity' });
+    fireEvent.change(slider, { target: { value: '0.37' } });
+
+    expect(useSettingsStore.getState().general.selectionAutoFillOpacity).toBeCloseTo(0.37);
+  });
+
   it('toggles translucent preview setting and active style', () => {
     useSettingsStore.setState((state) => ({
       ...state,
@@ -54,6 +73,7 @@ describe('SelectionToolbar', () => {
         ...state.general,
         selectionAutoFillEnabled: true,
         selectionPreviewTranslucent: true,
+        selectionAutoFillOpacity: 1,
       },
     }));
 

@@ -688,7 +688,7 @@ export function Canvas() {
 
   const {
     brush: { renderMode, forceDomCursorDebug },
-    general: { selectionAutoFillEnabled },
+    general: { selectionAutoFillEnabled, selectionAutoFillOpacity },
     tablet: {
       pressureCurvePoints,
       maxBrushSpeedPxPerMs,
@@ -2222,6 +2222,7 @@ export function Canvas() {
       try {
         const applied = await applySelectionAutoFillToActiveLayer({
           color: brushColor,
+          opacity: selectionAutoFillOpacity,
           selectionBefore: before,
           selectionAfter: after,
         });
@@ -2242,6 +2243,7 @@ export function Canvas() {
       brushColor,
       clearPendingSelectionAutoFillPreview,
       selectionAutoFillEnabled,
+      selectionAutoFillOpacity,
     ]
   );
 
@@ -2429,6 +2431,7 @@ export function Canvas() {
           layerId: params.layerId,
           fill: {
             color: params.color,
+            opacity: params.opacity,
             dirtyRect: params.dirtyRect,
           },
           baseLayerCanvas: layer.canvas,

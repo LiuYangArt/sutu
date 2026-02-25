@@ -162,6 +162,7 @@ describe('file store autosave and startup restore', () => {
         recentFiles: [],
         selectionAutoFillEnabled: false,
         selectionPreviewTranslucent: true,
+        selectionAutoFillOpacity: 1,
       },
     }));
   });

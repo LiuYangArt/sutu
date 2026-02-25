@@ -139,6 +139,27 @@
   line-height: 1;
 }
 
+.selection-fill-opacity-setting {
+  margin-left: 4px;
+  padding-left: 8px;
+  border-left: 1px solid var(--divider);
+  gap: 6px;
+}
+
+.selection-fill-opacity-setting .setting-label {
+  min-width: 0;
+}
+
+.selection-fill-opacity-setting input[type='range'] {
+  width: 132px;
+}
+
+.selection-fill-opacity-setting .setting-value {
+  width: 36px;
+  min-width: 36px;
+  flex-basis: 36px;
+}
+
 .zoom-tool-options {
   display: flex;
   align-items: center;

@@ -1754,7 +1754,7 @@ export class GpuCanvasRenderer {
     this.ensureSelectionFillUniformBufferCapacity(tiles.length);
     this.selectionFillUniformWriteIndex = 0;
     const selectionView = this.selectionMask.getTextureView() ?? this.whiteMaskView;
-    const fillColor = this.resolveSelectionFillColor(fill.color);
+    const fillColor = this.resolveSelectionFillColor(fill.color, fill.opacity);
 
     const encoder = this.device.createCommandEncoder();
     let activeLayerTmpTexture: GPUTexture | null = null;
@@ -3251,7 +3251,11 @@ export class GpuCanvasRenderer {
     return offset;
   }
 
-  private resolveSelectionFillColor(color: string): [number, number, number, number] {
+  private resolveSelectionFillColor(
+    color: string,
+    opacity: number
+  ): [number, number, number, number] {
+    const alpha = Number.isFinite(opacity) ? Math.max(0, Math.min(1, opacity)) : 1;
     const normalized = color.trim().startsWith('#') ? color.trim().slice(1) : color.trim();
     const expanded =
       normalized.length === 3
@@ -3261,12 +3265,12 @@ export class GpuCanvasRenderer {
             .join('')
         : normalized;
     if (!/^[0-9a-fA-F]{6}$/.test(expanded)) {
-      return [0, 0, 0, 1];
+      return [0, 0, 0, alpha];
     }
     const r = Number.parseInt(expanded.slice(0, 2), 16) / 255;
     const g = Number.parseInt(expanded.slice(2, 4), 16) / 255;
     const b = Number.parseInt(expanded.slice(4, 6), 16) / 255;
-    return [r, g, b, 1];
+    return [r, g, b, alpha];
   }
 
   private toGradientLutInput(gradient: GpuGradientRenderParams): GradientRampLutUpdateInput {

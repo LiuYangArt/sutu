@@ -146,6 +146,7 @@ export interface GeneralSettings {
   recentFiles: string[];
   selectionAutoFillEnabled: boolean;
   selectionPreviewTranslucent: boolean;
+  selectionAutoFillOpacity: number;
 }
 
 export type BrushPresetSelectionTool = 'brush' | 'eraser';
@@ -224,6 +225,7 @@ interface SettingsState extends PersistedSettings {
   setOpenLastFileOnStartup: (enabled: boolean) => void;
   setSelectionAutoFillEnabled: (enabled: boolean) => void;
   setSelectionPreviewTranslucent: (enabled: boolean) => void;
+  setSelectionAutoFillOpacity: (opacity: number) => void;
   addRecentFile: (path: string) => void;
   setRecentFiles: (paths: string[]) => void;
   removeRecentFile: (path: string) => void;
@@ -506,6 +508,11 @@ function clampAutosaveIntervalMinutes(value: number): number {
   return Math.max(1, Math.floor(value));
 }
 
+function clampSelectionAutoFillOpacity(value: number): number {
+  if (!Number.isFinite(value)) return 1;
+  return Math.max(0, Math.min(1, value));
+}
+
 const MAX_RECENT_FILES = 10;
 
 function normalizeRecentFilePath(value: unknown): string | null {
@@ -633,6 +640,7 @@ const defaultSettings: PersistedSettings = {
     recentFiles: [],
     selectionAutoFillEnabled: false,
     selectionPreviewTranslucent: true,
+    selectionAutoFillOpacity: 1,
   },
   quickExport: { ...DEFAULT_QUICK_EXPORT_SETTINGS },
   brushLibrary: {
@@ -946,6 +954,14 @@ export const useSettingsStore = create<SettingsState>()(
       debouncedSave(() => get()._saveSettings());
     },
 
+    setSelectionAutoFillOpacity: (opacity) => {
+      const normalized = clampSelectionAutoFillOpacity(opacity);
+      set((state) => {
+        state.general.selectionAutoFillOpacity = normalized;
+      });
+      debouncedSave(() => get()._saveSettings());
+    },
+
     addRecentFile: (path) => {
       set((state) => {
         state.general.recentFiles = buildRecentFilesWith(path, state.general.recentFiles);
@@ -1094,6 +1110,10 @@ export const useSettingsStore = create<SettingsState>()(
                 selectionPreviewTranslucent: normalizeBoolean(
                   loaded.general.selectionPreviewTranslucent,
                   defaultSettings.general.selectionPreviewTranslucent
+                ),
+                selectionAutoFillOpacity: clampSelectionAutoFillOpacity(
+                  loaded.general.selectionAutoFillOpacity ??
+                    defaultSettings.general.selectionAutoFillOpacity
                 ),
               };
             } else {

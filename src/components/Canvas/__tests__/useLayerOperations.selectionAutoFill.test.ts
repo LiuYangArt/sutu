@@ -127,6 +127,7 @@ describe('useLayerOperations.applySelectionAutoFillToActiveLayer', () => {
     await act(async () => {
       applied = await result.current.applySelectionAutoFillToActiveLayer({
         color: '#3366FF',
+        opacity: 1,
         selectionBefore,
         selectionAfter,
       });
@@ -142,6 +143,11 @@ describe('useLayerOperations.applySelectionAutoFillToActiveLayer', () => {
     expect(markLayerDirty).toHaveBeenCalledWith(layer.id);
     expect(compositeAndRender).toHaveBeenCalledTimes(1);
     expect(applyGpuSelectionFillToActiveLayer).toHaveBeenCalledTimes(1);
+    expect(applyGpuSelectionFillToActiveLayer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        opacity: 1,
+      })
+    );
   });
 
   it('returns false and does not push stroke history when auto fill cannot apply', async () => {
@@ -185,6 +191,7 @@ describe('useLayerOperations.applySelectionAutoFillToActiveLayer', () => {
     await act(async () => {
       applied = await result.current.applySelectionAutoFillToActiveLayer({
         color: '#3366FF',
+        opacity: 1,
         selectionBefore,
         selectionAfter,
       });
@@ -235,6 +242,7 @@ describe('useLayerOperations.applySelectionAutoFillToActiveLayer', () => {
     await act(async () => {
       applied = await result.current.applySelectionAutoFillToActiveLayer({
         color: '#3366FF',
+        opacity: 1,
         selectionBefore,
         selectionAfter,
       });
@@ -289,6 +297,7 @@ describe('useLayerOperations.applySelectionAutoFillToActiveLayer', () => {
     await act(async () => {
       applied = await result.current.applySelectionAutoFillToActiveLayer({
         color: '#3366FF',
+        opacity: 1,
         selectionBefore,
         selectionAfter,
       });

@@ -38,6 +38,11 @@ function resolveSelectionPreviewAlpha(selectionPreviewTranslucent: boolean): num
   return SELECTION_PREVIEW_ALPHA_OPAQUE;
 }
 
+function clampFillOpacity(value: number): number {
+  if (!Number.isFinite(value)) return 1;
+  return Math.max(0, Math.min(1, value));
+}
+
 /**
  * Overlay canvas for rendering marching ants selection border.
  * Separated from main canvas to avoid redrawing the entire canvas on each animation frame.
@@ -54,6 +59,7 @@ export function SelectionOverlay({
   const selectionPreviewTranslucent = useSettingsStore(
     (s) => s.general.selectionPreviewTranslucent
   );
+  const selectionAutoFillOpacity = useSettingsStore((s) => s.general.selectionAutoFillOpacity);
   const brushColor = useToolStore((s) => s.brushColor);
   const {
     hasSelection,
@@ -80,7 +86,9 @@ export function SelectionOverlay({
     if (latchedFillPreview.path.length < 3) return null;
     return latchedFillPreview.path;
   }, [latchedFillPreview]);
-  const previewAlpha = resolveSelectionPreviewAlpha(selectionPreviewTranslucent);
+  const previewAlpha =
+    resolveSelectionPreviewAlpha(selectionPreviewTranslucent) *
+    clampFillOpacity(selectionAutoFillOpacity);
   const creationFillStyle = useMemo(
     () => toRgbaWithAlpha(brushColor, previewAlpha),
     [brushColor, previewAlpha]
@@ -246,6 +254,7 @@ export function SelectionOverlay({
     offsetX,
     offsetY,
     selectionAutoFillEnabled,
+    selectionAutoFillOpacity,
     creationFillStyle,
     latchedPath,
     latchedFillStyle,

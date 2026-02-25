@@ -12,10 +12,8 @@
 
 ## 笔刷系统
 
-当前采用 **GPU-First** 架构：实时绘画链路以 WebGPU 为主，默认不走 GPU→CPU readback。
-CPU 路径仅用于 fallback（设备不支持 WebGPU）和一致性校验，不再作为实时主链路。
-笔刷系统目标是对齐 Photoshop 的手感与视觉结果。
-当前阶段进度与约束以 `docs/design/done/2026-02-05-gpu-first-brush-design.md`（GPU-first 改造归档）为准。
+- 当前采用 **GPU-First** 架构：实时绘画链路以 WebGPU 为主，默认不走 GPU→CPU readback。CPU 路径仅用于 fallback（设备不支持 WebGPU）和一致性校验，不再作为实时主链路。笔刷系统目标是对齐 Photoshop 的手感与视觉结果。
+- 当前阶段进度与约束以 `docs/design/done/2026-02-05-gpu-first-brush-design.md`（GPU-first 改造归档）为准。
 
 ## 常用命令
 
@@ -174,16 +172,16 @@ pnpm format           # 格式化代码
 
 ## 相关文档
 
-- **UI 规范**: [ui-guidelines.md](file:///f:/CodeProjects/PaintBoard/docs/ui-guidelines.md)
-- **架构设计**: [architecture.md](file:///f:/CodeProjects/PaintBoard/docs/architecture.md)
-- **测试策略**: [testing-strategy.md](file:///f:/CodeProjects/PaintBoard/docs/testing-strategy.md)
-- **快捷键规范**: [unified-shortcuts.md](file:///f:/CodeProjects/PaintBoard/docs/standards/unified-shortcuts.md)
-- **开发环境搭建**: [development-setup.md](file:///f:/CodeProjects/PaintBoard/docs/development-setup.md)
-- **开发路线图**: [development-roadmap.md](file:///f:/CodeProjects/PaintBoard/docs/todo/development-roadmap.md)
-- **GPU-First 归档**: [2026-02-05-gpu-first-brush-design.md](file:///f:/CodeProjects/PaintBoard/docs/design/done/2026-02-05-gpu-first-brush-design.md)
+- **UI 规范**: [ui-guidelines.md](/docs/ui-guidelines.md)
+- **架构设计**: [architecture.md](/docs/architecture.md)
+- **测试策略**: [testing-strategy.md](/docs/testing-strategy.md)
+- **快捷键规范**: [unified-shortcuts.md](/docs/standards/unified-shortcuts.md)
+- **开发环境搭建**: [development-setup.md](/docs/development-setup.md)
+- **任务列表**: [issues.md](/docs/todo/issues.md)
+- **GPU 画笔系统归档**: [2026-02-05-gpu-first-brush-design.md](/docs/design/done/2026-02-05-gpu-first-brush-design.md)
 - **项目灵感**: [project_idea.md](file:///f:/CodeProjects/PaintBoard/docs/project_idea.md)
 - **DEBUG经验**: @docs/postmortem/
-- **kirta源码**: F:\CodeProjects\krita\
+- **参考项目源码**: F:\CodeProjects\krita\ F:\CodeProjects\sutu_blender_bridge
 
 ## 版本管理
 
@@ -191,6 +189,5 @@ pnpm format           # 格式化代码
 
 ## Plan Mode
 
-- 提出计划时检查计划的置信度，如果不够高，尝试通过修改计划提高。
-- 当置信度无法再提高时，把疑虑明确告知用户。
+- 提出计划时检查计划的置信度，如果不够高，尝试通过修改计划提高。当置信度无法再提高时，把疑虑明确告知用户。
 - 禁止引用deprecated下的任何内容
