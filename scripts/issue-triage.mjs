@@ -16,6 +16,7 @@ const DUPLICATE_SIMILARITY = Number.parseFloat(process.env.ISSUE_DUPLICATE_SIMIL
 const TRIAGE_MODE = (process.env.ISSUE_TRIAGE_MODE || 'incremental').trim().toLowerCase();
 const DRY_RUN_CLOSE = /^(1|true|yes)$/i.test(process.env.ISSUE_TRIAGE_DRY_RUN_CLOSE || 'true');
 const SKIP_GIT_WRITE = /^(1|true|yes)$/i.test(process.env.ISSUE_TRIAGE_SKIP_GIT || 'false');
+const SKIP_TODO_SYNC = /^(1|true|yes)$/i.test(process.env.ISSUE_TRIAGE_SKIP_TODO_SYNC || 'false');
 const READ_ONLY = /^(1|true|yes)$/i.test(process.env.ISSUE_TRIAGE_READONLY || 'false');
 
 const PRIORITY_LABELS = ['priority:p0', 'priority:p1', 'priority:p2', 'priority:p3'];
@@ -625,6 +626,8 @@ async function main() {
 
   if (TRIAGE_MODE === 'retry') {
     log(`Skip ${TODO_FILE_PATH} update in retry mode to reduce write frequency.`);
+  } else if (SKIP_TODO_SYNC) {
+    log(`Skip ${TODO_FILE_PATH} update because ISSUE_TRIAGE_SKIP_TODO_SYNC is enabled.`);
   } else {
     const refreshedOpenIssues = listOpenIssues();
     const closedDuplicates = listClosedDuplicateIssues();
