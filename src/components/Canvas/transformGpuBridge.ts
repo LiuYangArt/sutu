@@ -58,6 +58,7 @@ function clampSubdivisions(value: number): number {
 }
 
 const DEFAULT_WARP_PREVIEW_MAX_SUBDIVISIONS = 28;
+const WARP_DIRTY_RECT_MARGIN_PX = 2;
 
 function distancePointToSegment(
   point: TransformPoint,
@@ -230,6 +231,8 @@ export interface BuildProjectiveGpuTransformParamsArgs {
   sourceBounds: TransformBounds;
   quad: readonly TransformPoint[];
   useSelectionMask: boolean;
+  sourceEdgePaddingPx?: number;
+  clampSourceSamplingToBounds?: boolean;
   quality: GpuTransformQuality;
   canvasWidth: number;
   canvasHeight: number;
@@ -242,12 +245,32 @@ export interface BuildWarpGpuTransformParamsArgs {
   sourceBounds: TransformBounds;
   warp: WarpState;
   useSelectionMask: boolean;
+  sourceEdgePaddingPx?: number;
+  clampSourceSamplingToBounds?: boolean;
   quality: GpuTransformQuality;
   canvasWidth: number;
   canvasHeight: number;
   subdivisionsX?: number;
   subdivisionsY?: number;
   previewMaxSubdivisions?: number;
+}
+
+interface SourceSamplingConfig {
+  sourceEdgePaddingPx: number;
+  clampSourceSamplingToBounds: boolean;
+}
+
+function resolveSourceSamplingConfig(
+  args: {
+    sourceEdgePaddingPx?: number;
+    clampSourceSamplingToBounds?: boolean;
+  },
+  defaultPaddingPx: number
+): SourceSamplingConfig {
+  return {
+    sourceEdgePaddingPx: Math.max(0, args.sourceEdgePaddingPx ?? defaultPaddingPx),
+    clampSourceSamplingToBounds: args.clampSourceSamplingToBounds ?? true,
+  };
 }
 
 function resolveWarpPreviewSubdivisions(
@@ -292,6 +315,7 @@ function resolveWarpOuterQuad(warp: WarpState): readonly TransformPoint[] {
 export function buildProjectiveGpuTransformParams(
   args: BuildProjectiveGpuTransformParamsArgs
 ): GpuTransformRenderParams | null {
+  const sourceSampling = resolveSourceSamplingConfig(args, 0.5);
   const sourceQuad = createQuadFromBounds(args.sourceBounds);
   const forward = solveHomography(sourceQuad, args.quad as TransformPoint[]);
   const inverse = forward ? invertHomography(forward) : null;
@@ -314,6 +338,7 @@ export function buildProjectiveGpuTransformParams(
     sourceId: args.sourceId,
     sourceCanvas: args.sourceCanvas,
     useSelectionMask: args.useSelectionMask,
+    ...sourceSampling,
     sourceBounds: {
       left: args.sourceBounds.x,
       top: args.sourceBounds.y,
@@ -337,6 +362,7 @@ export function buildProjectiveGpuTransformParams(
 export function buildWarpGpuTransformParams(
   args: BuildWarpGpuTransformParamsArgs
 ): GpuTransformRenderParams | null {
+  const sourceSampling = resolveSourceSamplingConfig(args, 0.75);
   const curvaturePx = estimateWarpBoundaryCurvaturePx(args.warp);
   const subdivisionsX = resolveWarpPreviewSubdivisions(
     args.quality,
@@ -367,10 +393,14 @@ export function buildWarpGpuTransformParams(
   };
   const dirtyRect = clampRectToCanvas(
     {
-      left: Math.min(sourceBoundsRect.left, mesh.bounds.x),
-      top: Math.min(sourceBoundsRect.top, mesh.bounds.y),
-      right: Math.max(sourceBoundsRect.right, mesh.bounds.x + mesh.bounds.width),
-      bottom: Math.max(sourceBoundsRect.bottom, mesh.bounds.y + mesh.bounds.height),
+      left: Math.min(sourceBoundsRect.left, mesh.bounds.x) - WARP_DIRTY_RECT_MARGIN_PX,
+      top: Math.min(sourceBoundsRect.top, mesh.bounds.y) - WARP_DIRTY_RECT_MARGIN_PX,
+      right:
+        Math.max(sourceBoundsRect.right, mesh.bounds.x + mesh.bounds.width) +
+        WARP_DIRTY_RECT_MARGIN_PX,
+      bottom:
+        Math.max(sourceBoundsRect.bottom, mesh.bounds.y + mesh.bounds.height) +
+        WARP_DIRTY_RECT_MARGIN_PX,
     },
     args.canvasWidth,
     args.canvasHeight
@@ -450,6 +480,7 @@ export function buildWarpGpuTransformParams(
     sourceId: args.sourceId,
     sourceCanvas: args.sourceCanvas,
     useSelectionMask: args.useSelectionMask,
+    ...sourceSampling,
     sourceBounds: sourceBoundsRect,
     quad: flattenQuad(resolveWarpOuterQuad(args.warp)),
     cells,

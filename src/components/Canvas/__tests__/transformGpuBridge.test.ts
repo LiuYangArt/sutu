@@ -59,6 +59,8 @@ describe('transformGpuBridge', () => {
 
     expect(params).toBeTruthy();
     expect(params?.cells).toHaveLength(1);
+    expect(params?.sourceEdgePaddingPx).toBeCloseTo(0.5, 5);
+    expect(params?.clampSourceSamplingToBounds).toBe(true);
   });
 
   it('builds warp transform params as multi-cell GPU payload', () => {
@@ -95,6 +97,37 @@ describe('transformGpuBridge', () => {
     expect((params?.cells.length ?? 0) > 1).toBe(true);
     expect((params?.dirtyRect?.left ?? 0) <= sourceBounds.x).toBe(true);
     expect((params?.dirtyRect?.top ?? 0) <= sourceBounds.y).toBe(true);
+    expect(params?.sourceEdgePaddingPx).toBeCloseTo(0.75, 5);
+    expect(params?.clampSourceSamplingToBounds).toBe(true);
+  });
+
+  it('supports disabling source-bounds clamp for soft-irregular selection split', () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 96;
+    const sourceBounds = { x: 16, y: 14, width: 48, height: 36 };
+    const quad = createQuadFromBounds(sourceBounds);
+    const warp = createDefaultWarpStateFromQuad(quad);
+
+    const params = buildWarpGpuTransformParams({
+      layerId: 'layer-1',
+      sourceId: 'session-2-soft:layer-1',
+      sourceCanvas: canvas,
+      sourceBounds,
+      warp,
+      useSelectionMask: false,
+      sourceEdgePaddingPx: 0,
+      clampSourceSamplingToBounds: false,
+      quality: 'preview',
+      canvasWidth: canvas.width,
+      canvasHeight: canvas.height,
+      subdivisionsX: 6,
+      subdivisionsY: 5,
+    });
+
+    expect(params).toBeTruthy();
+    expect(params?.sourceEdgePaddingPx).toBe(0);
+    expect(params?.clampSourceSamplingToBounds).toBe(false);
   });
 
   it('keeps baseline warp preview subdivisions for low-curvature boundaries', () => {

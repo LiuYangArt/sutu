@@ -1018,14 +1018,14 @@ export class GpuCanvasRenderer {
             if (previewDrawRegion) {
               const transformSourceView = this.resolveTransformSourceView(transformPreview);
               if (transformSourceView) {
-                const preserveOutsideDirtyRegion = !this.isFullTileDraw(previewDrawRegion, rect);
-                if (preserveOutsideDirtyRegion) {
-                  encoder.copyTextureToTexture(
-                    { texture: activeSource.texture },
-                    { texture: this.activePreviewTexture },
-                    [this.tileSize, this.tileSize, 1]
-                  );
-                }
+                // Prime the target with the current tile content before drawing clipped transform cells.
+                // A tile may have drawRegion=full while cell coverage is sparse, so clear+partial draw
+                // can leak transparent checkerboard blocks.
+                encoder.copyTextureToTexture(
+                  { texture: activeSource.texture },
+                  { texture: this.activePreviewTexture },
+                  [this.tileSize, this.tileSize, 1]
+                );
                 const didRenderTransformPreview = this.renderTransformCompositePass({
                   encoder,
                   targetTexture: this.activePreviewTexture,
@@ -1039,7 +1039,7 @@ export class GpuCanvasRenderer {
                   drawRegion: previewDrawRegion,
                   transform: transformPreview,
                   candidateCells: transformCellsForTile,
-                  loadExistingTarget: preserveOutsideDirtyRegion,
+                  loadExistingTarget: true,
                 });
                 if (didRenderTransformPreview) {
                   activeSource = {
@@ -1247,14 +1247,11 @@ export class GpuCanvasRenderer {
           activeLayerTmpTexture = this.createTempTileTexture();
           activeLayerTmpView = activeLayerTmpTexture.createView();
         }
-        const preserveOutsideDirtyRegion = !this.isFullTileDraw(drawRegion, rect);
-        if (preserveOutsideDirtyRegion) {
-          encoder.copyTextureToTexture(
-            { texture: existingTile.texture },
-            { texture: activeLayerTmpTexture },
-            [this.tileSize, this.tileSize, 1]
-          );
-        }
+        encoder.copyTextureToTexture(
+          { texture: existingTile.texture },
+          { texture: activeLayerTmpTexture },
+          [this.tileSize, this.tileSize, 1]
+        );
 
         const didRenderTransform = this.renderTransformCompositePass({
           encoder,
@@ -1267,7 +1264,7 @@ export class GpuCanvasRenderer {
           drawRegion,
           transform,
           candidateCells: transformCellsForTile,
-          loadExistingTarget: preserveOutsideDirtyRegion,
+          loadExistingTarget: true,
         });
         if (didRenderTransform) {
           encoder.copyTextureToTexture(
@@ -2899,6 +2896,8 @@ export class GpuCanvasRenderer {
         tileOriginX: tileRect.originX,
         tileOriginY: tileRect.originY,
         sourceBounds: transform.sourceBounds,
+        sourceEdgePaddingPx: transform.sourceEdgePaddingPx,
+        clampSourceSamplingToBounds: transform.clampSourceSamplingToBounds,
         inverseMatrix: cell.inverseMatrix,
         destinationQuad: cell.destinationQuad,
         quality: transform.quality,
@@ -2999,10 +2998,10 @@ export class GpuCanvasRenderer {
       destinationQuad[7] ?? 0
     );
 
-    let left = Math.floor(minX) - tileRect.originX;
-    let top = Math.floor(minY) - tileRect.originY;
-    let right = Math.ceil(maxX) - tileRect.originX;
-    let bottom = Math.ceil(maxY) - tileRect.originY;
+    let left = Math.floor(minX - TRANSFORM_CELL_EPSILON) - tileRect.originX;
+    let top = Math.floor(minY - TRANSFORM_CELL_EPSILON) - tileRect.originY;
+    let right = Math.ceil(maxX + TRANSFORM_CELL_EPSILON) - tileRect.originX;
+    let bottom = Math.ceil(maxY + TRANSFORM_CELL_EPSILON) - tileRect.originY;
 
     left = Math.max(0, left);
     top = Math.max(0, top);
@@ -3068,10 +3067,10 @@ export class GpuCanvasRenderer {
       const minY = Math.min(quad[1] ?? 0, quad[3] ?? 0, quad[5] ?? 0, quad[7] ?? 0);
       const maxY = Math.max(quad[1] ?? 0, quad[3] ?? 0, quad[5] ?? 0, quad[7] ?? 0);
 
-      let startTileX = Math.floor(minX / this.tileSize);
-      let endTileXExclusive = Math.ceil(maxX / this.tileSize);
-      let startTileY = Math.floor(minY / this.tileSize);
-      let endTileYExclusive = Math.ceil(maxY / this.tileSize);
+      let startTileX = Math.floor((minX - TRANSFORM_CELL_EPSILON) / this.tileSize);
+      let endTileXExclusive = Math.ceil((maxX + TRANSFORM_CELL_EPSILON) / this.tileSize);
+      let startTileY = Math.floor((minY - TRANSFORM_CELL_EPSILON) / this.tileSize);
+      let endTileYExclusive = Math.ceil((maxY + TRANSFORM_CELL_EPSILON) / this.tileSize);
 
       startTileX = Math.max(minTileX, startTileX);
       startTileY = Math.max(minTileY, startTileY);
@@ -3190,6 +3189,8 @@ export class GpuCanvasRenderer {
     tileOriginX: number;
     tileOriginY: number;
     sourceBounds: Rect | null;
+    sourceEdgePaddingPx: number;
+    clampSourceSamplingToBounds: boolean;
     inverseMatrix:
       | readonly [number, number, number, number, number, number, number, number, number]
       | undefined;
@@ -3245,8 +3246,8 @@ export class GpuCanvasRenderer {
 
     view.setUint32(112, args.quality === 'commit' ? 1 : 0, true);
     view.setUint32(116, args.clipToCell ? 1 : 0, true);
-    view.setUint32(120, 0, true);
-    view.setUint32(124, 0, true);
+    view.setFloat32(120, Math.max(0, args.sourceEdgePaddingPx), true);
+    view.setUint32(124, args.clampSourceSamplingToBounds ? 1 : 0, true);
     this.device.queue.writeBuffer(this.transformUniformBuffer, offset, data);
     return offset;
   }

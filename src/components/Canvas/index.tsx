@@ -362,6 +362,7 @@ type QueuedPoint = {
 
 const GPU_TILE_SIZE = 512;
 const GPU_LAYER_FORMAT: GPUTextureFormat = 'rgba8unorm';
+const TRANSFORM_DIRTY_TILE_GUARD_PX = 2;
 const MIN_GPU_HISTORY_BUDGET_BYTES = 256 * 1024 * 1024;
 const MAX_GPU_HISTORY_BUDGET_BYTES = 1024 * 1024 * 1024;
 const GPU_HISTORY_BUDGET_RATIO = 0.2;
@@ -545,6 +546,22 @@ function resolveTileCoordsForRectWithFallback(
   const tiles = collectTileCoordsForRect(rect ?? null, width, height, tileSize);
   if (tiles.length > 0) return tiles;
   return collectTileCoordsForRect(null, width, height, tileSize);
+}
+
+function inflateTransformDirtyRect(
+  rect: Rect | null | undefined,
+  sourceEdgePaddingPx: number | undefined
+): Rect | null {
+  if (!rect) return null;
+  const rawPadding = sourceEdgePaddingPx ?? 0;
+  const safePadding = Number.isFinite(rawPadding) ? Math.max(0, rawPadding) : 0;
+  const inflatePx = Math.max(TRANSFORM_DIRTY_TILE_GUARD_PX, safePadding + 1);
+  return {
+    left: rect.left - inflatePx,
+    top: rect.top - inflatePx,
+    right: rect.right + inflatePx,
+    bottom: rect.bottom + inflatePx,
+  };
 }
 
 export function Canvas() {
@@ -1791,8 +1808,13 @@ export function Canvas() {
   }, []);
 
   const resolveTransformDirtyTiles = useCallback(
-    (dirtyRect: Rect | null | undefined) => {
-      return resolveTileCoordsForRectWithFallback(dirtyRect, width, height, GPU_TILE_SIZE);
+    (dirtyRect: Rect | null | undefined, sourceEdgePaddingPx?: number) => {
+      return resolveTileCoordsForRectWithFallback(
+        inflateTransformDirtyRect(dirtyRect, sourceEdgePaddingPx),
+        width,
+        height,
+        GPU_TILE_SIZE
+      );
     },
     [height, width]
   );
@@ -1832,7 +1854,7 @@ export function Canvas() {
             gpuRenderer.syncLayerTilesFromCanvas(
               visibleLayer.id,
               transform.baseLayerCanvas,
-              resolveTransformDirtyTiles(transform.dirtyRect)
+              resolveTransformDirtyTiles(transform.dirtyRect, transform.sourceEdgePaddingPx)
             );
             continue;
           }
@@ -1935,7 +1957,10 @@ export function Canvas() {
             gpuRenderer.syncLayerTilesFromCanvas(
               visibleLayer.id,
               params.baseLayerCanvas,
-              resolveTransformDirtyTiles(params.transform.dirtyRect)
+              resolveTransformDirtyTiles(
+                params.transform.dirtyRect,
+                params.transform.sourceEdgePaddingPx
+              )
             );
             continue;
           }

@@ -50,13 +50,15 @@ describe('tileTransformComposite shader selection sampling', () => {
   });
 
   it('aligns source bounds handling with edge padding and clamped sampling', () => {
-    expect(shaderSource).toContain('const SOURCE_BOUNDS_EDGE_PADDING = 0.75;');
+    expect(shaderSource).toContain('source_edge_padding_px: f32,');
+    expect(shaderSource).toContain('clamp_source_sampling_to_bounds: u32,');
     expect(shaderSource).toContain('let src_bounds_max = max(src_bounds_min');
-    expect(shaderSource).toContain('src_xy.x < src_bounds_min.x - SOURCE_BOUNDS_EDGE_PADDING');
     expect(shaderSource).toContain(
-      'let clamped_src_xy = clamp(src_xy, src_bounds_min, src_bounds_max);'
+      'let source_edge_padding = max(0.0, uniforms.source_edge_padding_px);'
     );
-    expect(shaderSource).toContain('sample_preview(clamped_src_xy)');
-    expect(shaderSource).toContain('sample_commit(clamped_src_xy)');
+    expect(shaderSource).toContain('src_xy.x < src_bounds_min.x - source_edge_padding');
+    expect(shaderSource).toContain('if (uniforms.clamp_source_sampling_to_bounds != 0u) {');
+    expect(shaderSource).toContain('sample_preview(sampled_src_xy)');
+    expect(shaderSource).toContain('sample_commit(sampled_src_xy)');
   });
 });

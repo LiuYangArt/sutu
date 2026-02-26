@@ -25,6 +25,15 @@ describe('GpuCanvasRenderer transform path', () => {
     expect(rendererSource).toContain('clipToCell: true');
     expect(rendererSource).toContain('targetTexture: GPUTexture;');
     expect(rendererSource).toContain('{ texture: this.transformCellPingTexture }');
+    expect(rendererSource).toContain('Math.floor(minX - TRANSFORM_CELL_EPSILON)');
+    expect(rendererSource).toContain('Math.ceil(maxX + TRANSFORM_CELL_EPSILON)');
+  });
+
+  it('primes transform targets before clipped cell draws to avoid checkerboard holes', () => {
+    expect(rendererSource).toContain('// Prime the target with the current tile content');
+    expect(rendererSource).toContain('{ texture: activeSource.texture }');
+    expect(rendererSource).toContain('{ texture: existingTile.texture }');
+    expect(rendererSource).toContain('loadExistingTarget: true');
   });
 
   it('buckets transform cells per tile before preview/commit traversal', () => {
@@ -34,6 +43,8 @@ describe('GpuCanvasRenderer transform path', () => {
     expect(rendererSource).toContain('const transformCellsForTile = transformCellBuckets.get');
     expect(rendererSource).toContain('private bucketTransformCellsByTiles(');
     expect(rendererSource).toContain('candidateCells?: readonly GpuTransformRenderParams');
+    expect(rendererSource).toContain('Math.floor((minX - TRANSFORM_CELL_EPSILON) / this.tileSize)');
+    expect(rendererSource).toContain('Math.ceil((maxX + TRANSFORM_CELL_EPSILON) / this.tileSize)');
   });
 
   it('keeps quad clipping diagonal aligned with warp mesh triangulation', () => {

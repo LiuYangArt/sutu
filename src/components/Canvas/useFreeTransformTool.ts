@@ -18,6 +18,7 @@ import type {
   TransformBounds,
   TransformMode,
   TransformPoint,
+  TransformSelectionProfile,
   TransformSessionState,
   WarpCornerId,
   WarpState,
@@ -70,6 +71,8 @@ const WARP_SOFT_MIN_COMMIT_DELTA_PX = 0.5;
 const WARP_BEZIER_HANDLE_PREVIEW_MAX_SUBDIVISIONS = 22;
 const APPLY_SNAPSHOT_WARP_CLONED_OPTIONS = { warpAlreadyCloned: true } as const;
 const PIVOT_SNAP_RADIUS_SCREEN_PX = 14;
+const HARD_RECT_PROJECTIVE_SOURCE_EDGE_PADDING_PX = 0.5;
+const HARD_RECT_WARP_SOURCE_EDGE_PADDING_PX = 0.75;
 
 interface UseFreeTransformToolParams {
   currentTool: ToolType;
@@ -160,12 +163,32 @@ function buildGpuTransformSessionDiagPayload(
     activeLayerId: target.targetLayerIds[0] ?? null,
     modeLock: target.modeLock,
     useWarp: shouldUseWarpRender(target),
+    selectionProfile: target.selectionProfile,
     hasSelectionBefore: !!target.selectionBefore?.hasSelection,
   };
 }
 
 function cloneImageData(imageData: ImageData): ImageData {
   return new ImageData(new Uint8ClampedArray(imageData.data), imageData.width, imageData.height);
+}
+
+function cloneSelectionSnapshot(snapshot: SelectionSnapshot): SelectionSnapshot {
+  return {
+    hasSelection: snapshot.hasSelection,
+    selectionMask: snapshot.selectionMask ? cloneImageData(snapshot.selectionMask) : null,
+    selectionMaskPending: snapshot.selectionMaskPending,
+    selectionPath: snapshot.selectionPath.map((path) =>
+      path.map((point) => ({ x: point.x, y: point.y }))
+    ),
+    bounds: snapshot.bounds
+      ? {
+          x: snapshot.bounds.x,
+          y: snapshot.bounds.y,
+          width: snapshot.bounds.width,
+          height: snapshot.bounds.height,
+        }
+      : null,
+  };
 }
 
 function hasAnyPixelDifference(a: ImageData, b: ImageData): boolean {
@@ -381,6 +404,12 @@ function shouldUseHardMaskForTransform(selectionPath: SelectionPoint[][]): boole
   return selectionPath.length === 1 && isAxisAlignedRectContour(selectionPath[0] ?? []);
 }
 
+function resolveTransformSelectionProfile(
+  selectionPath: SelectionPoint[][]
+): TransformSelectionProfile {
+  return shouldUseHardMaskForTransform(selectionPath) ? 'hard-rect' : 'soft-irregular';
+}
+
 function resolveTransformSelectionMask(selectionState: TransformSelectionState): ImageData | null {
   if (!selectionState.hasSelection || !selectionState.selectionMask) {
     return null;
@@ -403,6 +432,13 @@ function isIdentityQuadForBounds(
       if (!src) return false;
       return Math.abs(point.x - src.x) <= 1e-6 && Math.abs(point.y - src.y) <= 1e-6;
     })
+  );
+}
+
+function isNoOpTransformSession(session: TransformSessionState): boolean {
+  return (
+    isIdentityQuadForBounds(session.quad, session.sourceBounds) &&
+    isWarpDefaultForQuad(session.warp, session.quad)
   );
 }
 
@@ -696,6 +732,7 @@ function renderProjectiveTransformedImage(args: {
   quad: TransformPoint[];
   selectionMask: ImageData | null;
   baseImage?: ImageData | null;
+  selectionProfile?: TransformSelectionProfile;
 }): ImageData {
   const hasBaseImage = !!args.baseImage;
   const output = args.baseImage ? cloneImageData(args.baseImage) : cloneImageData(args.sourceImage);
@@ -729,8 +766,11 @@ function renderProjectiveTransformedImage(args: {
   );
   const srcRight = args.sourceBounds.x + args.sourceBounds.width - 1;
   const srcBottom = args.sourceBounds.y + args.sourceBounds.height - 1;
-  const clampSourceSamplingToBounds = hasBaseImage;
-  const sourceEdgePadding = clampSourceSamplingToBounds ? 0.5 : 0;
+  const clampSourceSamplingToBounds =
+    hasBaseImage && (args.selectionProfile ?? 'hard-rect') === 'hard-rect';
+  const sourceEdgePadding = clampSourceSamplingToBounds
+    ? HARD_RECT_PROJECTIVE_SOURCE_EDGE_PADDING_PX
+    : 0;
   const dstRight = dstBounds.x + dstBounds.width;
   const dstBottom = dstBounds.y + dstBounds.height;
 
@@ -1017,6 +1057,9 @@ function resolveSelectionPreviewPaths(
   if (!selectionMask) {
     return projectSelectionPreviewPaths(session);
   }
+  if (isNoOpTransformSession(session)) {
+    return cloneSelectionPreviewPaths(session.selectionBefore.selectionPath);
+  }
 
   const useWarp = shouldUseWarpRender(session);
   const transformedMask = useWarp
@@ -1221,6 +1264,13 @@ export function useFreeTransformTool({
           ? (warpPreviewMaxSubdivisionsRef.current ?? undefined)
           : undefined;
       const useSelectionMask = !!target.selectionBefore?.hasSelection && !hasSplitSelectionSource;
+      const clampSourceSamplingToBounds =
+        !hasSplitSelectionSource || target.selectionProfile === 'hard-rect';
+      const sourceEdgePaddingPx = clampSourceSamplingToBounds
+        ? useWarp
+          ? HARD_RECT_WARP_SOURCE_EDGE_PADDING_PX
+          : HARD_RECT_PROJECTIVE_SOURCE_EDGE_PADDING_PX
+        : 0;
 
       const sourceImage = hasSplitSelectionSource
         ? sourceEntry.floatingImage
@@ -1269,6 +1319,8 @@ export function useFreeTransformTool({
             sourceBounds: target.sourceBounds,
             warp: target.warp,
             useSelectionMask,
+            sourceEdgePaddingPx,
+            clampSourceSamplingToBounds,
             quality,
             canvasWidth: width,
             canvasHeight: height,
@@ -1281,6 +1333,8 @@ export function useFreeTransformTool({
             sourceBounds: target.sourceBounds,
             quad: target.quad,
             useSelectionMask,
+            sourceEdgePaddingPx,
+            clampSourceSamplingToBounds,
             quality,
             canvasWidth: width,
             canvasHeight: height,
@@ -1301,6 +1355,8 @@ export function useFreeTransformTool({
         quality,
         sourceId,
         useWarp,
+        sourceEdgePaddingPx,
+        clampSourceSamplingToBounds,
         dirtyRect: transform.dirtyRect,
       });
       return {
@@ -1412,6 +1468,7 @@ export function useFreeTransformTool({
               warp: target.warp,
               selectionMask: null,
               baseImage: sourceEntry.baseImage,
+              selectionProfile: target.selectionProfile,
               subdivisionsX: subdivisions,
               subdivisionsY: subdivisions,
             });
@@ -1422,6 +1479,7 @@ export function useFreeTransformTool({
               quad: target.quad,
               selectionMask: null,
               baseImage: sourceEntry.baseImage,
+              selectionProfile: target.selectionProfile,
             });
           }
         } else {
@@ -1666,6 +1724,9 @@ export function useFreeTransformTool({
         return false;
       }
       const transformSelectionMask = resolveTransformSelectionMask(selectionState);
+      const selectionProfile: TransformSelectionProfile = selectionState.hasSelection
+        ? resolveTransformSelectionProfile(selectionState.selectionPath)
+        : 'hard-rect';
 
       let sourceBounds: TransformBounds | null = null;
       if (selectionState.hasSelection && transformSelectionMask) {
@@ -1768,6 +1829,7 @@ export function useFreeTransformTool({
         linkEnabled: true,
         undoStack: [snapshot],
         redoStack: [],
+        selectionProfile,
         selectionBefore: selectionState.hasSelection
           ? {
               hasSelection: selectionState.hasSelection,
@@ -1819,13 +1881,62 @@ export function useFreeTransformTool({
       }
       cancelScheduledGpuPreview();
       const useWarp = shouldUseWarpRender(current);
+      const isNoOpCommit = isNoOpTransformSession(current);
       const canUseGpuCommit = canUseGpuProjectivePath(current, true);
       let committedGpuTransform: GpuTransformRenderParams | null = null;
       logGpuTransformDiag('FreeTransform', 'commitSession:start', {
         useWarp,
+        isNoOpCommit,
         canUseGpuCommit,
         ...buildGpuTransformSessionDiagPayload(current),
       });
+
+      if (isNoOpCommit) {
+        const selectionBefore = current.selectionBefore;
+        if (selectionBefore) {
+          useSelectionStore.getState().applySnapshot(cloneSelectionSnapshot(selectionBefore));
+        }
+        let wroteSharedSession = false;
+        if (
+          selectionBefore?.hasSelection &&
+          selectionBefore.selectionMask &&
+          current.targetLayerIds.length === 1
+        ) {
+          const layerId = current.targetLayerIds[0];
+          const sourceEntry = layerId ? sourceMapRef.current.get(layerId) : null;
+          if (layerId && sourceEntry?.baseImage && sourceEntry.floatingImage) {
+            upsertFloatingSelectionSession({
+              layerId,
+              selectionMask: cloneImageData(selectionBefore.selectionMask),
+              baseImage: cloneImageData(sourceEntry.baseImage),
+              floatingImage: cloneImageData(sourceEntry.floatingImage),
+              offsetX: 0,
+              offsetY: 0,
+              ownerTool: 'transform',
+              canvasWidth: sourceEntry.beforeImage.width,
+              canvasHeight: sourceEntry.beforeImage.height,
+            });
+            wroteSharedSession = true;
+          }
+        }
+        if (!wroteSharedSession) {
+          clearFloatingSelectionSession();
+        }
+        const restorePreviousTool = options?.restorePreviousTool ?? true;
+        const entryTool = (current.entryTool as ToolType | null) ?? prevToolRef.current;
+        clearSession();
+        markLayerDirty(current.targetLayerIds);
+        compositeAndRender();
+        if (restorePreviousTool && currentTool === 'transform' && entryTool) {
+          setTool(entryTool);
+        }
+        logGpuTransformDiag('FreeTransform', 'commitSession:success-noop-short-circuit', {
+          restorePreviousTool,
+          restoredTool: restorePreviousTool && currentTool === 'transform' ? entryTool : null,
+          ...buildGpuTransformSessionDiagPayload(current),
+        });
+        return true;
+      }
 
       if (canUseGpuCommit && commitGpuTransform) {
         const layerId = current.targetLayerIds[0];
@@ -2013,10 +2124,12 @@ export function useFreeTransformTool({
       canUseGpuProjectivePath,
       cancelScheduledGpuPreview,
       clearSession,
+      compositeAndRender,
       commitGpuTransform,
       currentTool,
       layerRendererRef,
       markDocumentDirty,
+      markLayerDirty,
       notifyGpuFallback,
       pushTransform,
       resolveGpuTransformLayerPayload,

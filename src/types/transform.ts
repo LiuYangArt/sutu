@@ -75,6 +75,8 @@ export interface TransformLayerSource {
   beforeImage: ImageData;
 }
 
+export type TransformSelectionProfile = 'hard-rect' | 'soft-irregular';
+
 export interface TransformSessionState {
   sessionId: string;
   targetLayerIds: string[];
@@ -90,6 +92,7 @@ export interface TransformSessionState {
   linkEnabled: boolean;
   undoStack: TransformSnapshot[];
   redoStack: TransformSnapshot[];
+  selectionProfile: TransformSelectionProfile;
   selectionBefore: SelectionSnapshot | null;
   entryTool: string | null;
 }

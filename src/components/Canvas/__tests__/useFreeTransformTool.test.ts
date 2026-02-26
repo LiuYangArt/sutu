@@ -6,6 +6,7 @@ import {
   type FreeTransformGpuPreviewPayload,
 } from '../useFreeTransformTool';
 import { computeQuadBounds, computeQuadCenter, evaluateWarpSurface } from '../transformMath';
+import { transformSelectionMaskWarp } from '../warpRasterizer';
 import { useDocumentStore } from '@/stores/document';
 import { useSelectionStore } from '@/stores/selection';
 import { useHistoryStore } from '@/stores/history';
@@ -123,6 +124,60 @@ function applyRectSelectionSnapshot(args: {
   });
 }
 
+function createSoftDiamondSelectionMask(
+  width: number,
+  height: number,
+  bounds: RectBounds
+): ImageData {
+  const mask = new ImageData(width, height);
+  const centerX = bounds.x + (bounds.width - 1) * 0.5;
+  const centerY = bounds.y + (bounds.height - 1) * 0.5;
+  const invHalfWidth = 1 / Math.max(1, bounds.width * 0.5);
+  const invHalfHeight = 1 / Math.max(1, bounds.height * 0.5);
+  for (let y = Math.max(0, bounds.y); y < Math.min(height, bounds.y + bounds.height); y += 1) {
+    for (let x = Math.max(0, bounds.x); x < Math.min(width, bounds.x + bounds.width); x += 1) {
+      const nx = Math.abs((x - centerX) * invHalfWidth);
+      const ny = Math.abs((y - centerY) * invHalfHeight);
+      const distance = nx + ny;
+      if (distance > 1.08) continue;
+      const softAlpha = distance >= 0.92 ? Math.max(0, Math.round((1.08 - distance) * 1600)) : 255;
+      if (softAlpha <= 0) continue;
+      const i = (y * width + x) * 4;
+      mask.data[i] = 255;
+      mask.data[i + 1] = 255;
+      mask.data[i + 2] = 255;
+      mask.data[i + 3] = softAlpha;
+    }
+  }
+  return mask;
+}
+
+function applyLassoSelectionSnapshot(args: {
+  width: number;
+  height: number;
+  bounds: RectBounds;
+}): ImageData {
+  const { width, height, bounds } = args;
+  const selectionMask = createSoftDiamondSelectionMask(width, height, bounds);
+  const centerX = bounds.x + bounds.width * 0.5;
+  const centerY = bounds.y + bounds.height * 0.5;
+  useSelectionStore.getState().applySnapshot({
+    hasSelection: true,
+    selectionMask,
+    selectionMaskPending: false,
+    selectionPath: [
+      [
+        { x: centerX, y: bounds.y },
+        { x: bounds.x + bounds.width, y: centerY - 2 },
+        { x: centerX + 2, y: bounds.y + bounds.height },
+        { x: bounds.x, y: centerY + 1 },
+      ],
+    ],
+    bounds,
+  });
+  return selectionMask;
+}
+
 function createSolidImage(
   width: number,
   height: number,
@@ -174,6 +229,34 @@ function countDifferentPixels(a: ImageData, b: ImageData): number {
       (a.data[i + 3] ?? 0) !== (b.data[i + 3] ?? 0)
     ) {
       diff += 1;
+    }
+  }
+  return diff;
+}
+
+function countDifferentPixelsOutsideMask(
+  before: ImageData,
+  after: ImageData,
+  mask: ImageData
+): number {
+  const width = Math.min(before.width, after.width, mask.width);
+  const height = Math.min(before.height, after.height, mask.height);
+  let diff = 0;
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const beforeIdx = (y * before.width + x) * 4;
+      const afterIdx = (y * after.width + x) * 4;
+      const maskIdx = (y * mask.width + x) * 4;
+      const maskAlpha = mask.data[maskIdx + 3] ?? 0;
+      if (maskAlpha > 0) continue;
+      if (
+        (before.data[beforeIdx] ?? 0) !== (after.data[afterIdx] ?? 0) ||
+        (before.data[beforeIdx + 1] ?? 0) !== (after.data[afterIdx + 1] ?? 0) ||
+        (before.data[beforeIdx + 2] ?? 0) !== (after.data[afterIdx + 2] ?? 0) ||
+        (before.data[beforeIdx + 3] ?? 0) !== (after.data[afterIdx + 3] ?? 0)
+      ) {
+        diff += 1;
+      }
     }
   }
   return diff;
@@ -599,6 +682,35 @@ describe('useFreeTransformTool', () => {
     expect(firstPayload?.transforms[0]?.useSelectionMask).toBe(false);
   });
 
+  it('disables source-bounds clamp on GPU payload for soft-irregular split selection', () => {
+    const width = 64;
+    const height = 64;
+    applyLassoSelectionSnapshot({
+      width,
+      height,
+      bounds: { x: 14, y: 10, width: 30, height: 34 },
+    });
+    const image = createPatternImage(width, height);
+    const renderGpuTransformPreview = vi.fn<[FreeTransformGpuPreviewPayload], boolean>(() => true);
+    const { result } = setupToolHarness({
+      image,
+      width,
+      height,
+      gpuTransformPipelineV1Enabled: true,
+      renderGpuTransformPreview,
+      clearGpuTransformPreview: vi.fn(),
+    });
+
+    act(() => {
+      expect(result.current.openSession()).toBe(true);
+    });
+
+    expect(renderGpuTransformPreview).toHaveBeenCalledTimes(1);
+    const firstPayload = renderGpuTransformPreview.mock.calls[0]?.[0];
+    expect(firstPayload?.transforms[0]?.clampSourceSamplingToBounds).toBe(false);
+    expect(firstPayload?.transforms[0]?.sourceEdgePaddingPx).toBe(0);
+  });
+
   it('falls back to CPU preview when GPU projective preview fails', () => {
     const image = createPatternImage(24, 24);
     const fallbackSpy = vi.fn();
@@ -665,6 +777,53 @@ describe('useFreeTransformTool', () => {
     expect(
       fallbackSpy.mock.calls.some((call) => call[0] === 'gpu-transform-commit-noop-fallback')
     ).toBe(true);
+  });
+
+  it('keeps lasso no-op apply byte-identical and skips GPU commit path', async () => {
+    const width = 64;
+    const height = 64;
+    const image = createPatternImage(width, height);
+    applyLassoSelectionSnapshot({
+      width,
+      height,
+      bounds: { x: 15, y: 12, width: 28, height: 32 },
+    });
+    const expectedImage = new ImageData(new Uint8ClampedArray(image.data), width, height);
+    const expectedSelectionMask = useSelectionStore.getState().selectionMask;
+    expect(expectedSelectionMask).toBeTruthy();
+    if (!expectedSelectionMask) return;
+    const expectedSelectionMaskData = new Uint8ClampedArray(expectedSelectionMask.data);
+    const renderGpuTransformPreview = vi.fn<[FreeTransformGpuPreviewPayload], boolean>(() => true);
+    const commitGpuTransform = vi.fn<[FreeTransformGpuCommitPayload], Promise<boolean>>(
+      async () => true
+    );
+    const { result, getCurrentImage } = setupToolHarness({
+      image,
+      width,
+      height,
+      gpuTransformPipelineV1Enabled: true,
+      renderGpuTransformPreview,
+      commitGpuTransform,
+      clearGpuTransformPreview: vi.fn(),
+    });
+
+    act(() => {
+      expect(result.current.openSession()).toBe(true);
+    });
+
+    let committed = false;
+    await act(async () => {
+      committed = await result.current.commitSession({ restorePreviousTool: false });
+    });
+
+    expect(committed).toBe(true);
+    expect(commitGpuTransform).not.toHaveBeenCalled();
+    expect(getCurrentImage().data).toEqual(expectedImage.data);
+    const nextSelectionMask = useSelectionStore.getState().selectionMask;
+    expect(nextSelectionMask).toBeTruthy();
+    if (!nextSelectionMask) return;
+    expect(nextSelectionMask.data).toEqual(expectedSelectionMaskData);
+    expect(useHistoryStore.getState().undoStack).toHaveLength(0);
   });
 
   it('writes shared floating session after transform commit with selection', async () => {
@@ -1760,6 +1919,64 @@ describe('useFreeTransformTool', () => {
       sourceBounds.x + sourceBounds.width - 12
     );
     expect(minAlpha).toBeGreaterThanOrEqual(250);
+  });
+
+  it('keeps pixels outside lasso support unchanged after warp deformation', () => {
+    const width = 120;
+    const height = 120;
+    const image = createPatternImage(width, height);
+    const selectionMask = applyLassoSelectionSnapshot({
+      width,
+      height,
+      bounds: { x: 26, y: 22, width: 56, height: 52 },
+    });
+    const { result, getCurrentImage } = setupToolHarness({ image, width, height });
+
+    act(() => {
+      expect(result.current.openSession()).toBe(true);
+      result.current.setModeLock('warp');
+    });
+    const beforeWarp = new ImageData(new Uint8ClampedArray(getCurrentImage().data), width, height);
+
+    const handle = result.current.session?.warp.corners.tl.handleOut;
+    expect(handle).toBeTruthy();
+    if (!handle) return;
+
+    act(() => {
+      expect(
+        result.current.handlePointerDown(handle, {
+          pointerId: 53,
+          ctrlKey: false,
+          metaKey: false,
+          altKey: false,
+          shiftKey: false,
+        })
+      ).toBe(true);
+      result.current.handlePointerMove({ x: handle.x + 28, y: handle.y - 21 });
+      result.current.handlePointerUp(53);
+    });
+
+    const activeSession = result.current.session;
+    expect(activeSession).toBeTruthy();
+    if (!activeSession) return;
+    const transformedMask = transformSelectionMaskWarp({
+      selectionMask,
+      sourceBounds: activeSession.sourceBounds,
+      warp: activeSession.warp,
+      subdivisionsX: 48,
+      subdivisionsY: 48,
+    });
+    const supportUnionMask = new ImageData(width, height);
+    for (let i = 0; i < supportUnionMask.data.length; i += 4) {
+      supportUnionMask.data[i + 3] = Math.max(
+        selectionMask.data[i + 3] ?? 0,
+        transformedMask.data[i + 3] ?? 0
+      );
+    }
+
+    const afterWarp = getCurrentImage();
+    const outsideDiff = countDifferentPixelsOutsideMask(beforeWarp, afterWarp, supportUnionMask);
+    expect(outsideDiff).toBe(0);
   });
 
   it('warps corner handle and changes pixels while quad remains unchanged', () => {

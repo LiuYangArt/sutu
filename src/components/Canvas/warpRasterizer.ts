@@ -1,4 +1,9 @@
-import type { TransformBounds, TransformPoint, WarpState } from '@/types/transform';
+import type {
+  TransformBounds,
+  TransformPoint,
+  TransformSelectionProfile,
+  WarpState,
+} from '@/types/transform';
 import { buildWarpMesh } from './warpMesh';
 
 const EPSILON = 1e-6;
@@ -269,8 +274,10 @@ function sampleTrianglePixel(args: {
   srcRight: number;
   srcBottom: number;
   sourceEdgePadding: number;
+  clampSourceSamplingToBounds: boolean;
   selectionMask: ImageData | null;
 }): [number, number, number, number] {
+  const samplingBounds = args.clampSourceSamplingToBounds ? args.sourceBounds : null;
   const centerSourcePoint = interpolateSourcePoint(args.centerBary, args.triangle.source);
   const useEdgeAA = shouldUseEdgeAA(
     centerSourcePoint,
@@ -289,7 +296,7 @@ function sampleTrianglePixel(args: {
       args.sourceImage,
       centerSourcePoint.x,
       centerSourcePoint.y,
-      args.sourceBounds
+      samplingBounds
     );
     const mixedAlpha = a * (maskAlpha / 255);
     if (mixedAlpha <= 0) return [0, 0, 0, 0];
@@ -324,7 +331,7 @@ function sampleTrianglePixel(args: {
       args.sourceImage,
       sourcePoint.x,
       sourcePoint.y,
-      args.sourceBounds
+      samplingBounds
     );
     const mixedAlpha = a * (maskAlpha / 255);
     if (mixedAlpha <= 0) continue;
@@ -408,6 +415,9 @@ export function renderWarpTransformedImage(args: {
   warp: WarpState;
   selectionMask: ImageData | null;
   baseImage?: ImageData | null;
+  selectionProfile?: TransformSelectionProfile;
+  sourceEdgePaddingPx?: number;
+  clampSourceSamplingToBounds?: boolean;
   subdivisionsX: number;
   subdivisionsY: number;
 }): ImageData {
@@ -431,7 +441,15 @@ export function renderWarpTransformedImage(args: {
   });
   const srcRight = args.sourceBounds.x + args.sourceBounds.width - 1;
   const srcBottom = args.sourceBounds.y + args.sourceBounds.height - 1;
-  const sourceEdgePadding = args.baseImage ? 0.75 : 0;
+  const resolvedProfile = args.selectionProfile ?? 'hard-rect';
+  const defaultClampSourceSamplingToBounds = args.baseImage
+    ? resolvedProfile === 'hard-rect'
+    : false;
+  const clampSourceSamplingToBounds =
+    args.clampSourceSamplingToBounds ?? defaultClampSourceSamplingToBounds;
+  const sourceEdgePadding = clampSourceSamplingToBounds
+    ? Math.max(0, args.sourceEdgePaddingPx ?? 0.75)
+    : 0;
 
   for (const triangle of mesh.triangles) {
     const minX = Math.max(0, Math.floor(triangle.bounds.x));
@@ -459,6 +477,7 @@ export function renderWarpTransformedImage(args: {
           srcRight,
           srcBottom,
           sourceEdgePadding,
+          clampSourceSamplingToBounds,
           selectionMask: args.selectionMask,
         });
         if (a <= 0) continue;

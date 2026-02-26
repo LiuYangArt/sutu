@@ -9,12 +9,11 @@ struct TransformUniforms {
   cell_quad_row1: vec4<f32>,
   quality: u32,
   cell_clip: u32,
-  _pad0: u32,
-  _pad1: u32,
+  source_edge_padding_px: f32,
+  clamp_source_sampling_to_bounds: u32,
 };
 
 const CELL_CLIP_EPSILON = 1e-3;
-const SOURCE_BOUNDS_EDGE_PADDING = 0.75;
 
 @group(0) @binding(0) var<uniform> uniforms: TransformUniforms;
 @group(0) @binding(1) var base_tex: texture_2d<f32>;
@@ -198,19 +197,23 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
   let src_xy = project_to_source(canvas_xy_center);
   let src_bounds_min = uniforms.source_bounds.xy;
   let src_bounds_max = max(src_bounds_min, uniforms.source_bounds.zw - vec2<f32>(1.0, 1.0));
+  let source_edge_padding = max(0.0, uniforms.source_edge_padding_px);
   if (
-    src_xy.x < src_bounds_min.x - SOURCE_BOUNDS_EDGE_PADDING ||
-    src_xy.y < src_bounds_min.y - SOURCE_BOUNDS_EDGE_PADDING ||
-    src_xy.x > src_bounds_max.x + SOURCE_BOUNDS_EDGE_PADDING ||
-    src_xy.y > src_bounds_max.y + SOURCE_BOUNDS_EDGE_PADDING
+    src_xy.x < src_bounds_min.x - source_edge_padding ||
+    src_xy.y < src_bounds_min.y - source_edge_padding ||
+    src_xy.x > src_bounds_max.x + source_edge_padding ||
+    src_xy.y > src_bounds_max.y + source_edge_padding
   ) {
     return base;
   }
 
-  let clamped_src_xy = clamp(src_xy, src_bounds_min, src_bounds_max);
+  var sampled_src_xy = src_xy;
+  if (uniforms.clamp_source_sampling_to_bounds != 0u) {
+    sampled_src_xy = clamp(src_xy, src_bounds_min, src_bounds_max);
+  }
   let sampled = select(
-    sample_preview(clamped_src_xy),
-    sample_commit(clamped_src_xy),
+    sample_preview(sampled_src_xy),
+    sample_commit(sampled_src_xy),
     uniforms.quality == 1u
   );
   let src_alpha = sampled.a * selection_alpha;
