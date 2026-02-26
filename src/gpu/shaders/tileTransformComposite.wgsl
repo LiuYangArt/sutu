@@ -177,10 +177,8 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
   let local_xy = vec2<u32>(u32(max(pos.x, 0.0)), u32(max(pos.y, 0.0)));
   let base = resolve_base(local_xy);
   let global_xy = to_canvas_global(local_xy);
-  let canvas_xy_center = vec2<f32>(
-    pos.x + f32(uniforms.tile_origin.x),
-    pos.y + f32(uniforms.tile_origin.y)
-  );
+  // Keep transform sampling space aligned with CPU rasterizer: pixel centers are integer canvas coords.
+  let canvas_xy = vec2<f32>(f32(global_xy.x), f32(global_xy.y));
   if (!within_canvas(global_xy)) {
     return base;
   }
@@ -190,11 +188,11 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     return base;
   }
 
-  if (!within_cell_quad(canvas_xy_center)) {
+  if (!within_cell_quad(canvas_xy)) {
     return base;
   }
 
-  let src_xy = project_to_source(canvas_xy_center);
+  let src_xy = project_to_source(canvas_xy);
   let src_bounds_min = uniforms.source_bounds.xy;
   let src_bounds_max = max(src_bounds_min, uniforms.source_bounds.zw - vec2<f32>(1.0, 1.0));
   let source_edge_padding = max(0.0, uniforms.source_edge_padding_px);

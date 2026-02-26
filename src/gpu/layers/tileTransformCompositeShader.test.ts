@@ -45,7 +45,6 @@ describe('tileTransformComposite shader selection sampling', () => {
     expect(shaderSource).not.toContain(
       'return point_in_triangle(canvas_xy, q0, q1, q2) || point_in_triangle(canvas_xy, q0, q2, q3);'
     );
-    expect(shaderSource).toContain('if (!within_cell_quad(canvas_xy_center)) {');
     expect(shaderSource).toContain('return base;');
   });
 
@@ -60,5 +59,14 @@ describe('tileTransformComposite shader selection sampling', () => {
     expect(shaderSource).toContain('if (uniforms.clamp_source_sampling_to_bounds != 0u) {');
     expect(shaderSource).toContain('sample_preview(sampled_src_xy)');
     expect(shaderSource).toContain('sample_commit(sampled_src_xy)');
+  });
+
+  it('uses integer canvas pixel coordinates to keep GPU/CPU transform sampling parity', () => {
+    expect(shaderSource).toContain(
+      'let canvas_xy = vec2<f32>(f32(global_xy.x), f32(global_xy.y));'
+    );
+    expect(shaderSource).toContain('if (!within_cell_quad(canvas_xy)) {');
+    expect(shaderSource).toContain('let src_xy = project_to_source(canvas_xy);');
+    expect(shaderSource).not.toContain('let canvas_xy_center = vec2<f32>(');
   });
 });
