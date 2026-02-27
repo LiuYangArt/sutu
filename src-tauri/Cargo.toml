@@ -2,7 +2,6 @@
 name = "sutu"
 version = "0.15.5"
 description = "Professional painting software with low-latency pen input"
-license = "GPL-3.0-only"
 authors = ["Sutu Team"]
 edition = "2021"
 rust-version = "1.75"
