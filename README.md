@@ -16,7 +16,7 @@
 - 支持部分ps工具（选区/lasso/渐变填充/自由变换等）
 - blender 连接插件， 可快速发送blender画面到本软件图层。 https://github.com/LiuYangArt/sutu-blender-bridge
 
-##开发
+## 开发
 
 - 开发脚本在dev\ 下。 windows运行 dev.bat， mac运行 dev.command
 - 打包用publish-release脚本，通过github action发布release包到 https://github.com/LiuYangArt/sutu-releases
