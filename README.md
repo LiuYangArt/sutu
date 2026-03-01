@@ -1,6 +1,6 @@
 ## 注意
 
-这是一个纯vibe-coding的实验性项目。
+这是一个纯vibe-coding的实验性项目。主力使用 vscode+codex插件 , gpt-5.3-codex
 
 # Sutu (速涂)
 
@@ -14,3 +14,11 @@
 - 支持基础的psd读写
 - 支持ps所有图层混合模式，效果一致
 - 支持部分ps工具（选区/lasso/渐变填充/自由变换等）
+- blender 连接插件， 可快速发送blender画面到本软件图层。 https://github.com/LiuYangArt/sutu-blender-bridge
+
+## 开发
+
+- 开发脚本在dev\ 下。 windows运行 dev.bat， mac运行 dev.command
+- 打包用publish-release脚本，通过github action发布release包到 https://github.com/LiuYangArt/sutu-releases
+- release note由github action+ai， 根据最近git commit信息以及最近完成的issue自动生成
+- github action会定时扫描issues，自动排列优先级
