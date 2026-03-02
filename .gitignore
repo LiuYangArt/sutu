@@ -89,7 +89,6 @@ run_claude_pwsh.bat
 *.psd
 *.abr
 *.pat
-.agent/skills/99-evolution/hooks/settings.example.json
 test-results/
 debug_output/
 __tmp_dir_test/
