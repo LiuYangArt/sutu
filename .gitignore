@@ -104,3 +104,4 @@ task_plan.md
 temp/
 .playwright-cli/
 .alma-snapshots
+.agent
