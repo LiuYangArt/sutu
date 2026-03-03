@@ -4,8 +4,12 @@ import canvasSource from '../index.tsx?raw';
 describe('Canvas transform GPU sync', () => {
   it('uses dirty-tile sync for active transform layer in preview and commit', () => {
     expect(canvasSource).toContain('const resolveTransformDirtyTiles = useCallback(');
-    expect(canvasSource).toContain('resolveTransformDirtyTiles(transform.dirtyRect)');
-    expect(canvasSource).toContain('resolveTransformDirtyTiles(params.transform.dirtyRect)');
+    expect(canvasSource).toMatch(
+      /resolveTransformDirtyTiles\(\s*transform\.dirtyRect(?:\s*,\s*transform\.sourceEdgePaddingPx)?\s*\)/
+    );
+    expect(canvasSource).toMatch(
+      /resolveTransformDirtyTiles\(\s*params\.transform\.dirtyRect(?:\s*,\s*params\.transform\.sourceEdgePaddingPx)?\s*\)/
+    );
   });
 
   it('reuses active transform preview payload during regular composite render', () => {
