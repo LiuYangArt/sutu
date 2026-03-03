@@ -137,6 +137,12 @@ interface UsePointerHandlersParams {
   onBeforeCanvasMutation?: () => void;
 }
 
+interface EyedropperSessionState {
+  active: boolean;
+  pointerId: number | null;
+  token: number;
+}
+
 function isStrokeTool(tool: ToolType): boolean {
   return tool === 'brush' || tool === 'eraser';
 }
@@ -235,6 +241,15 @@ export function usePointerHandlers({
   const focusIsolationRef = useRef<boolean>(false);
   // Only track DOM contact-session activity; hover moves must not suppress native pump.
   const lastDomPointerActivityMsRef = useRef(0);
+  const eyedropperSessionRef = useRef<EyedropperSessionState>({
+    active: false,
+    pointerId: null,
+    token: 0,
+  });
+  const eyedropperLatestPointRef = useRef<{ x: number; y: number; pointerId: number } | null>(null);
+  const eyedropperRafRef = useRef<number | null>(null);
+  const eyedropperSamplingInFlightRef = useRef(false);
+  const eyedropperLastPixelRef = useRef<{ x: number; y: number } | null>(null);
 
   useEffect(() => {
     isPanningRef.current = isPanning;
@@ -298,6 +313,36 @@ export function usePointerHandlers({
     [setActivePointerId, trySetPointerCapture]
   );
 
+  const resetEyedropperSamplingState = useCallback(() => {
+    if (eyedropperRafRef.current !== null) {
+      cancelAnimationFrame(eyedropperRafRef.current);
+      eyedropperRafRef.current = null;
+    }
+    eyedropperLatestPointRef.current = null;
+    eyedropperSamplingInFlightRef.current = false;
+    eyedropperLastPixelRef.current = null;
+  }, []);
+
+  const invalidateEyedropperSession = useCallback(
+    (pointerId?: number) => {
+      const session = eyedropperSessionRef.current;
+      if (
+        typeof pointerId === 'number' &&
+        session.pointerId !== null &&
+        session.pointerId !== pointerId
+      ) {
+        return;
+      }
+      eyedropperSessionRef.current = {
+        active: false,
+        pointerId: null,
+        token: session.token + 1,
+      };
+      resetEyedropperSamplingState();
+    },
+    [resetEyedropperSamplingState]
+  );
+
   const endPointerSession = useCallback(
     (pointerId?: number) => {
       const releaseId =
@@ -307,9 +352,10 @@ export function usePointerHandlers({
       if (didClear) {
         activeSessionBackendRef.current = null;
         sessionStartedWithoutTrustedDownRef.current = false;
+        invalidateEyedropperSession();
       }
     },
-    [clearActivePointerId, tryReleasePointerCapture]
+    [clearActivePointerId, invalidateEyedropperSession, tryReleasePointerCapture]
   );
 
   const requestFinishCurrentStroke = useCallback((): Promise<void> => {
@@ -437,17 +483,16 @@ export function usePointerHandlers({
     [resetNativeSessionRouter]
   );
 
-  const pickColorAt = useCallback(
-    async (canvasX: number, canvasY: number) => {
+  const readColorAt = useCallback(
+    async (canvasX: number, canvasY: number): Promise<string | null> => {
       const x = Math.floor(canvasX);
       const y = Math.floor(canvasY);
-      if (x < 0 || x >= width || y < 0 || y >= height) return;
+      if (x < 0 || x >= width || y < 0 || y >= height) return null;
 
       if (useGpuDisplay && sampleGpuPixelColor) {
         const gpuHex = await sampleGpuPixelColor(x, y);
         if (gpuHex) {
-          setBrushColor(gpuHex);
-          return;
+          return gpuHex;
         }
       }
 
@@ -455,22 +500,148 @@ export function usePointerHandlers({
       const fallbackCanvas = canvasRef.current;
       const sourceCanvas = compositeCanvas ?? fallbackCanvas;
       const ctx = sourceCanvas?.getContext('2d', { willReadFrequently: true });
-      if (!sourceCanvas || !ctx) return;
+      if (!sourceCanvas || !ctx) return null;
 
       const pixel = ctx.getImageData(x, y, 1, 1).data;
       const alpha = pixel[3] ?? 0;
-      if (alpha <= 0) return;
+      if (alpha <= 0) return null;
       const r = pixel[0] ?? 0;
       const g = pixel[1] ?? 0;
       const b = pixel[2] ?? 0;
 
-      const hex = `#${r.toString(16).padStart(2, '0')}${g
+      return `#${r.toString(16).padStart(2, '0')}${g
         .toString(16)
         .padStart(2, '0')}${b.toString(16).padStart(2, '0')}`;
-      setBrushColor(hex);
     },
-    [width, height, useGpuDisplay, sampleGpuPixelColor, setBrushColor, layerRendererRef, canvasRef]
+    [width, height, useGpuDisplay, sampleGpuPixelColor, layerRendererRef, canvasRef]
   );
+
+  const startEyedropperSession = useCallback(
+    (pointerId: number, isTrusted: boolean): void => {
+      beginPointerSession(pointerId, isTrusted);
+      const token = eyedropperSessionRef.current.token + 1;
+      eyedropperSessionRef.current = {
+        active: true,
+        pointerId,
+        token,
+      };
+      resetEyedropperSamplingState();
+    },
+    [beginPointerSession, resetEyedropperSamplingState]
+  );
+
+  const commitEyedropperSample = useCallback(
+    async (canvasX: number, canvasY: number, pointerId: number, token: number): Promise<void> => {
+      const x = Math.floor(canvasX);
+      const y = Math.floor(canvasY);
+      if (x < 0 || x >= width || y < 0 || y >= height) {
+        return;
+      }
+
+      const lastPixel = eyedropperLastPixelRef.current;
+      if (lastPixel && lastPixel.x === x && lastPixel.y === y) {
+        return;
+      }
+
+      const color = await readColorAt(x, y);
+      const session = eyedropperSessionRef.current;
+      if (!session.active || session.token !== token || session.pointerId !== pointerId) {
+        return;
+      }
+
+      eyedropperLastPixelRef.current = { x, y };
+      if (!color) {
+        return;
+      }
+      setBrushColor(color);
+    },
+    [height, readColorAt, setBrushColor, width]
+  );
+
+  const sampleLatestEyedropperPoint = useCallback(async (): Promise<void> => {
+    if (eyedropperSamplingInFlightRef.current) {
+      return;
+    }
+    const session = eyedropperSessionRef.current;
+    if (!session.active || session.pointerId === null) {
+      return;
+    }
+    const latestPoint = eyedropperLatestPointRef.current;
+    if (!latestPoint || latestPoint.pointerId !== session.pointerId) {
+      return;
+    }
+
+    eyedropperSamplingInFlightRef.current = true;
+    eyedropperLatestPointRef.current = null;
+    const token = session.token;
+    const pointerId = latestPoint.pointerId;
+
+    try {
+      await commitEyedropperSample(latestPoint.x, latestPoint.y, pointerId, token);
+    } finally {
+      eyedropperSamplingInFlightRef.current = false;
+    }
+
+    const nextSession = eyedropperSessionRef.current;
+    if (!nextSession.active || nextSession.token !== token || nextSession.pointerId !== pointerId) {
+      return;
+    }
+    if (!eyedropperLatestPointRef.current || eyedropperRafRef.current !== null) {
+      return;
+    }
+
+    eyedropperRafRef.current = requestAnimationFrame(() => {
+      eyedropperRafRef.current = null;
+      void sampleLatestEyedropperPoint();
+    });
+  }, [commitEyedropperSample]);
+
+  const scheduleEyedropperSampling = useCallback(() => {
+    if (eyedropperRafRef.current !== null) {
+      return;
+    }
+    eyedropperRafRef.current = requestAnimationFrame(() => {
+      eyedropperRafRef.current = null;
+      void sampleLatestEyedropperPoint();
+    });
+  }, [sampleLatestEyedropperPoint]);
+
+  const queueEyedropperSample = useCallback(
+    (pointerId: number, canvasX: number, canvasY: number, mode: 'immediate' | 'raf' = 'raf') => {
+      const session = eyedropperSessionRef.current;
+      if (!session.active || session.pointerId !== pointerId) {
+        return;
+      }
+      eyedropperLatestPointRef.current = {
+        x: canvasX,
+        y: canvasY,
+        pointerId,
+      };
+      if (mode === 'immediate') {
+        void sampleLatestEyedropperPoint();
+        return;
+      }
+      scheduleEyedropperSampling();
+    },
+    [sampleLatestEyedropperPoint, scheduleEyedropperSampling]
+  );
+
+  useEffect(() => {
+    if (currentTool === 'eyedropper') {
+      return;
+    }
+    const activeEyedropperSession = eyedropperSessionRef.current;
+    if (!activeEyedropperSession.active) {
+      return;
+    }
+    invalidateEyedropperSession(activeEyedropperSession.pointerId ?? undefined);
+  }, [currentTool, invalidateEyedropperSession]);
+
+  useEffect(() => {
+    return () => {
+      invalidateEyedropperSession();
+    };
+  }, [invalidateEyedropperSession]);
 
   const processPointerMoveNative = useCallback(
     (nativeEvent: PointerEvent) => {
@@ -590,6 +761,21 @@ export function usePointerHandlers({
         });
       }
       updateShiftLineCursor(mappedHoverPoint.x, mappedHoverPoint.y);
+
+      if (currentTool === 'eyedropper') {
+        const eyedropperSession = eyedropperSessionRef.current;
+        if (!eyedropperSession.active || eyedropperSession.pointerId !== nativeEvent.pointerId) {
+          return;
+        }
+        const hasPointerContact =
+          (typeof lastEvent.pressure === 'number' && lastEvent.pressure > 0) ||
+          lastEvent.buttons !== 0;
+        if (!hasPointerContact) {
+          return;
+        }
+        queueEyedropperSample(nativeEvent.pointerId, mappedHoverPoint.x, mappedHoverPoint.y);
+        return;
+      }
 
       if (!isDrawingRef.current) return;
       if (!isStrokeTool(currentTool)) return;
@@ -856,6 +1042,7 @@ export function usePointerHandlers({
       handleGradientPointerMove,
       handleTransformPointerMove,
       updateShiftLineCursor,
+      queueEyedropperSample,
       isDrawingRef,
       usingRawInput,
       getIngressCursorSnapshot,
@@ -1167,6 +1354,11 @@ export function usePointerHandlers({
         withCanvasPoint((canvasX, canvasY) =>
           handleTransformPointerUp?.(canvasX, canvasY, nativeEvent)
         );
+        endPointerSession(nativeEvent.pointerId);
+        return;
+      }
+
+      if (currentTool === 'eyedropper') {
         endPointerSession(nativeEvent.pointerId);
         return;
       }
@@ -1623,7 +1815,8 @@ export function usePointerHandlers({
       updateShiftLineCursor(canvasX, canvasY);
 
       if (currentTool === 'eyedropper') {
-        void pickColorAt(canvasX, canvasY);
+        startEyedropperSession(pe.pointerId, pe.isTrusted);
+        queueEyedropperSample(pe.pointerId, canvasX, canvasY, 'immediate');
         return;
       }
 
@@ -1900,7 +2093,8 @@ export function usePointerHandlers({
       scale,
       canvasRef,
       updateShiftLineCursor,
-      pickColorAt,
+      startEyedropperSession,
+      queueEyedropperSample,
       isSelectionToolActive,
       handleSelectionPointerDown,
       handleMovePointerDown,
