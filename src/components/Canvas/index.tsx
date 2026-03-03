@@ -597,6 +597,7 @@ export function Canvas() {
   const prevGpuDisplayLayerIdRef = useRef<string | null>(null);
   const pendingGpuCpuSyncLayerRef = useRef<string | null>(null);
   const pendingGpuCpuSyncRafRef = useRef<number | null>(null);
+  const syncPendingGpuCpuPromiseRef = useRef<Promise<number> | null>(null);
   const gpuCanvasClearedForCpuRef = useRef(false);
   const pendingMovePreviewRestoreRef = useRef<{
     layerId: string;
@@ -1360,15 +1361,26 @@ export function Canvas() {
   );
 
   const syncAllPendingGpuLayersToCpu = useCallback(async (): Promise<number> => {
-    const layerIds = Array.from(pendingGpuCpuSyncTilesRef.current.keys());
-    if (layerIds.length === 0) return 0;
-    let synced = 0;
-    for (const layerId of layerIds) {
-      if (await syncGpuLayerToCpu(layerId)) {
-        synced += 1;
-      }
+    if (syncPendingGpuCpuPromiseRef.current) {
+      return syncPendingGpuCpuPromiseRef.current;
     }
-    return synced;
+    const pending = (async (): Promise<number> => {
+      const layerIds = Array.from(pendingGpuCpuSyncTilesRef.current.keys());
+      if (layerIds.length === 0) return 0;
+      let synced = 0;
+      for (const layerId of layerIds) {
+        if (await syncGpuLayerToCpu(layerId)) {
+          synced += 1;
+        }
+      }
+      return synced;
+    })().finally(() => {
+      if (syncPendingGpuCpuPromiseRef.current === pending) {
+        syncPendingGpuCpuPromiseRef.current = null;
+      }
+    });
+    syncPendingGpuCpuPromiseRef.current = pending;
+    return pending;
   }, [syncGpuLayerToCpu]);
 
   const schedulePendingGpuCpuSync = useCallback(
@@ -2103,6 +2115,7 @@ export function Canvas() {
       },
     });
   }, [
+    freeTransform,
     freeTransform.cancelSession,
     freeTransform.commitSession,
     freeTransform.handleLocalRedo,
@@ -2128,7 +2141,7 @@ export function Canvas() {
     return () => {
       delete window.__canvasCommitTransformBeforeLayerSwitch;
     };
-  }, [freeTransform.commitSession, freeTransform.isActive]);
+  }, [freeTransform, freeTransform.commitSession, freeTransform.isActive]);
 
   useEffect(() => {
     setTransformToolbarSnapshot({
@@ -2662,7 +2675,9 @@ export function Canvas() {
       if (!renderer) return null;
 
       // Eyedropper must sample what is currently visible; sync pending no-readback tiles first.
-      await syncAllPendingGpuLayersToCpu();
+      if (pendingGpuCpuSyncTilesRef.current.size > 0) {
+        await syncAllPendingGpuLayersToCpu();
+      }
 
       const x = Math.floor(canvasX);
       const y = Math.floor(canvasY);
