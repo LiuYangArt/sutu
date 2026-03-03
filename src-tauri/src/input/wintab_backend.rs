@@ -54,6 +54,14 @@ const CONTEXT_REENABLE_INTERVAL_LOOPS: u64 = 100;
 #[cfg(target_os = "windows")]
 static WINTAB_TRACE_ENABLED: AtomicBool = AtomicBool::new(false);
 
+fn should_drop_unfocused_contact_sample(
+    window_focused: bool,
+    contact_bit: bool,
+    has_pressure: bool,
+) -> bool {
+    !window_focused && (contact_bit || has_pressure)
+}
+
 #[cfg(target_os = "windows")]
 pub fn set_wintab_trace_enabled(enabled: bool) {
     WINTAB_TRACE_ENABLED.store(enabled, Ordering::Relaxed);
@@ -74,6 +82,12 @@ pub fn is_wintab_trace_enabled() -> bool {
 #[cfg(not(target_os = "windows"))]
 pub fn is_wintab_trace_enabled() -> bool {
     false
+}
+
+#[cfg(target_os = "windows")]
+fn is_wintab_target_window_focused(hwnd: HWND) -> bool {
+    let foreground = unsafe { GetForegroundWindow() };
+    foreground.0 != 0 && foreground == hwnd
 }
 
 /// WinTab backend for Windows tablet input
@@ -489,10 +503,33 @@ impl TabletBackend for WinTabBackend {
                 };
 
                 if count > 0 {
+                    let window_focused = is_wintab_target_window_focused(hwnd_val);
+                    if !window_focused && was_in_proximity {
+                        let _ = events.enqueue_event(TabletEventV3::ProximityLeave);
+                        was_in_proximity = false;
+                    }
+
                     for packet in packets.iter().take(count as usize) {
                         // Check proximity from pkStatus (TPS::PROXIMITY = 0x01)
                         let proximity_bit = packet.pkStatus.bits() & 0x01 != 0;
                         let contact_bit = packet.pkButtons.0 & 0x01 != 0;
+                        if should_drop_unfocused_contact_sample(
+                            window_focused,
+                            contact_bit,
+                            packet.pkNormalPressure > 0,
+                        ) {
+                            if is_wintab_trace_enabled() {
+                                tracing::info!(
+                                    "[WinTabTrace][Rust][drop_unfocused_contact] pointer_id={} status_bits=0x{:x} buttons=0x{:x} raw_pressure={} window_focused={}",
+                                    packet.pkCursor,
+                                    packet.pkStatus.bits(),
+                                    packet.pkButtons.0,
+                                    packet.pkNormalPressure,
+                                    window_focused
+                                );
+                            }
+                            continue;
+                        }
                         let in_proximity =
                             proximity_bit || contact_bit || packet.pkNormalPressure > 0;
 
@@ -636,5 +673,13 @@ mod tests {
         let backend = WinTabBackend::new();
         assert_eq!(backend.status(), TabletStatus::Disconnected);
         assert!(backend.info().is_none());
+    }
+
+    #[test]
+    fn test_should_drop_unfocused_contact_sample() {
+        assert!(should_drop_unfocused_contact_sample(false, true, false));
+        assert!(should_drop_unfocused_contact_sample(false, false, true));
+        assert!(!should_drop_unfocused_contact_sample(true, true, true));
+        assert!(!should_drop_unfocused_contact_sample(false, false, false));
     }
 }

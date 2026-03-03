@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { TabletInputPoint } from '@/stores/tablet';
 import {
+  bindNativeSeedToDomPointerDown,
   getIngressGateDiagnosticsSnapshot,
   getNativeCoordinateDiagnosticsSnapshot,
   isNativeTabletStreamingBackend,
@@ -145,6 +146,98 @@ describe('inputUtils', () => {
     const resolved = resolveNativeStrokePoints([], current);
     expect(resolved).toHaveLength(1);
     expect(resolved[0]?.seq).toBe(22);
+  });
+
+  it('bindNativeSeedToDomPointerDown accepts seed when down point is close in time and space', () => {
+    const seed = [
+      createNativePoint({
+        seq: 41,
+        stroke_id: 5,
+        phase: 'down',
+        x_px: 500,
+        y_px: 300,
+        host_time_us: 1_730_000_000_000_000,
+      }),
+      createNativePoint({
+        seq: 42,
+        stroke_id: 5,
+        phase: 'move',
+        x_px: 508,
+        y_px: 306,
+        host_time_us: 1_730_000_000_000_500,
+      }),
+    ];
+    const decision = bindNativeSeedToDomPointerDown(
+      seed,
+      {
+        hostTimeUs: 1_730_000_000_120_000,
+        xPx: 510,
+        yPx: 302,
+      },
+      {
+        maxTimeDeltaUs: 200_000,
+        maxDistancePx: 40,
+      }
+    );
+    expect(decision.rejectedReason).toBeNull();
+    expect(decision.acceptedPoints).toHaveLength(2);
+    expect(decision.skippedTimeCheck).toBe(false);
+  });
+
+  it('bindNativeSeedToDomPointerDown rejects seed when down point is too old', () => {
+    const seed = [
+      createNativePoint({
+        seq: 51,
+        stroke_id: 6,
+        phase: 'down',
+        x_px: 400,
+        y_px: 220,
+        host_time_us: 1_730_000_000_000_000,
+      }),
+    ];
+    const decision = bindNativeSeedToDomPointerDown(
+      seed,
+      {
+        hostTimeUs: 1_730_000_001_500_000,
+        xPx: 402,
+        yPx: 219,
+      },
+      {
+        maxTimeDeltaUs: 200_000,
+        maxDistancePx: 20,
+      }
+    );
+    expect(decision.rejectedReason).toBe('time_mismatch');
+    expect(decision.acceptedPoints).toHaveLength(0);
+    expect(decision.timeDeltaUs).toBeGreaterThan(1_000_000);
+  });
+
+  it('bindNativeSeedToDomPointerDown rejects seed when down point is too far from DOM pointerdown', () => {
+    const seed = [
+      createNativePoint({
+        seq: 61,
+        stroke_id: 7,
+        phase: 'down',
+        x_px: 100,
+        y_px: 120,
+        host_time_us: 1_730_000_000_000_000,
+      }),
+    ];
+    const decision = bindNativeSeedToDomPointerDown(
+      seed,
+      {
+        hostTimeUs: 1_730_000_000_050_000,
+        xPx: 260,
+        yPx: 280,
+      },
+      {
+        maxTimeDeltaUs: 200_000,
+        maxDistancePx: 40,
+      }
+    );
+    expect(decision.rejectedReason).toBe('distance_mismatch');
+    expect(decision.acceptedPoints).toHaveLength(0);
+    expect(decision.distancePx).toBeGreaterThan(200);
   });
 
   it('mapNativeWindowPxToCanvasPoint maps window client px to canvas px', () => {

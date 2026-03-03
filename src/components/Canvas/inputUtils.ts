@@ -98,7 +98,7 @@ function resolveDeviceTimeUs(value: number | null | undefined, hostTimeUs: numbe
   return hostTimeUs;
 }
 
-type NativeTabletPointLike = Pick<
+export type NativeTabletPointLike = Pick<
   TabletInputPoint,
   | 'source'
   | 'phase'
@@ -114,8 +114,31 @@ type NativeTabletPointLike = Pick<
   Partial<Pick<TabletInputPoint, 'timestamp_ms'>> &
   Partial<UnifiedPointerEventV3>;
 
-type NativeStrokePointLike = Pick<TabletInputPoint, 'seq' | 'stroke_id' | 'pointer_id' | 'phase'> &
+export type NativeStrokePointLike = Pick<
+  TabletInputPoint,
+  'seq' | 'stroke_id' | 'pointer_id' | 'phase'
+> &
   NativeTabletPointLike;
+
+export interface NativeSeedBindingAnchor {
+  hostTimeUs: number;
+  xPx: number;
+  yPx: number;
+}
+
+export interface NativeSeedBindingOptions {
+  maxTimeDeltaUs?: number;
+  maxDistancePx?: number;
+}
+
+export interface NativeSeedBindingResult {
+  acceptedPoints: NativeStrokePointLike[];
+  rejectedReason: 'missing_down' | 'time_mismatch' | 'distance_mismatch' | null;
+  downHostTimeUs: number | null;
+  timeDeltaUs: number | null;
+  distancePx: number | null;
+  skippedTimeCheck: boolean;
+}
 
 let nativeCoordinateDiagnostics: NativeCoordinateDiagnostics = {
   total_count: 0,
@@ -129,6 +152,10 @@ let ingressGateDiagnostics: IngressGateDiagnostics = {
   canvas_lock_drop_count: 0,
   move_tool_drop_count: 0,
 };
+
+const EPOCH_TIME_CHECK_MIN_US = 1_000_000_000_000;
+const DEFAULT_NATIVE_SEED_MAX_TIME_DELTA_US = 300_000;
+const DEFAULT_NATIVE_SEED_MAX_DISTANCE_PX = 180;
 
 function recordNativeCoordinateSample(source: StrictInputSource, outOfView: boolean): void {
   nativeCoordinateDiagnostics.total_count += 1;
@@ -355,4 +382,80 @@ export function resolveNativeStrokePoints(
     .slice(firstDownIndex)
     .filter((point) => point.phase === 'down' || point.phase === 'move');
   return currentStrokeSeed;
+}
+
+function isEpochHostTimeUs(value: number): boolean {
+  return Number.isFinite(value) && value >= EPOCH_TIME_CHECK_MIN_US;
+}
+
+export function bindNativeSeedToDomPointerDown(
+  seedPoints: NativeStrokePointLike[],
+  anchor: NativeSeedBindingAnchor,
+  options: NativeSeedBindingOptions = {}
+): NativeSeedBindingResult {
+  if (seedPoints.length <= 0) {
+    return {
+      acceptedPoints: [],
+      rejectedReason: null,
+      downHostTimeUs: null,
+      timeDeltaUs: null,
+      distancePx: null,
+      skippedTimeCheck: true,
+    };
+  }
+
+  const maxTimeDeltaUs = Number.isFinite(options.maxTimeDeltaUs)
+    ? Math.max(0, Math.round(options.maxTimeDeltaUs!))
+    : DEFAULT_NATIVE_SEED_MAX_TIME_DELTA_US;
+  const maxDistancePx = Number.isFinite(options.maxDistancePx)
+    ? Math.max(0, options.maxDistancePx!)
+    : DEFAULT_NATIVE_SEED_MAX_DISTANCE_PX;
+  const downPoint = seedPoints.find((point) => point.phase === 'down');
+  if (!downPoint) {
+    return {
+      acceptedPoints: [],
+      rejectedReason: 'missing_down',
+      downHostTimeUs: null,
+      timeDeltaUs: null,
+      distancePx: null,
+      skippedTimeCheck: true,
+    };
+  }
+
+  const downHostTimeUs = resolveHostTimeUs(downPoint.host_time_us, downPoint.timestamp_ms);
+  const shouldCheckTime = isEpochHostTimeUs(anchor.hostTimeUs) && isEpochHostTimeUs(downHostTimeUs);
+  const timeDeltaUs = shouldCheckTime ? Math.abs(downHostTimeUs - anchor.hostTimeUs) : null;
+  if (timeDeltaUs !== null && timeDeltaUs > maxTimeDeltaUs) {
+    return {
+      acceptedPoints: [],
+      rejectedReason: 'time_mismatch',
+      downHostTimeUs,
+      timeDeltaUs,
+      distancePx: null,
+      skippedTimeCheck: false,
+    };
+  }
+
+  const dx = downPoint.x_px - anchor.xPx;
+  const dy = downPoint.y_px - anchor.yPx;
+  const distancePx = Math.hypot(dx, dy);
+  if (!Number.isFinite(distancePx) || distancePx > maxDistancePx) {
+    return {
+      acceptedPoints: [],
+      rejectedReason: 'distance_mismatch',
+      downHostTimeUs,
+      timeDeltaUs,
+      distancePx: Number.isFinite(distancePx) ? distancePx : null,
+      skippedTimeCheck: !shouldCheckTime,
+    };
+  }
+
+  return {
+    acceptedPoints: seedPoints,
+    rejectedReason: null,
+    downHostTimeUs,
+    timeDeltaUs,
+    distancePx,
+    skippedTimeCheck: !shouldCheckTime,
+  };
 }
