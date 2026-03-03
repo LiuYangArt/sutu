@@ -493,6 +493,39 @@ function createRectPath(start: SelectionPoint, end: SelectionPoint): SelectionPo
   return points.map((p) => ({ ...p, type: 'polygonal' }));
 }
 
+function clampCoordinate(value: number, max: number): number {
+  const safeMax = Number.isFinite(max) ? Math.max(0, max) : 0;
+  return Math.min(Math.max(value, 0), safeMax);
+}
+
+function clampPointToDocument(
+  point: SelectionPoint,
+  docWidth: number,
+  docHeight: number
+): SelectionPoint {
+  return {
+    ...point,
+    x: clampCoordinate(point.x, docWidth),
+    y: clampCoordinate(point.y, docHeight),
+  };
+}
+
+function clampPathToDocument(
+  path: SelectionPoint[],
+  docWidth: number,
+  docHeight: number
+): SelectionPoint[] {
+  return path.map((point) => clampPointToDocument(point, docWidth, docHeight));
+}
+
+function clampContoursToDocument(
+  contours: SelectionPoint[][],
+  docWidth: number,
+  docHeight: number
+): SelectionPoint[][] {
+  return contours.map((path) => clampPathToDocument(path, docWidth, docHeight));
+}
+
 /**
  * Create ellipse path from two corner points (bounding rectangle)
  */
@@ -593,7 +626,7 @@ export const useSelectionStore = create<SelectionState>()((set, get) => ({
 
   commitSelection: (documentWidth, documentHeight) => {
     const state = get();
-    const path = state.creationPoints;
+    const path = clampPathToDocument(state.creationPoints, documentWidth, documentHeight);
 
     // Need at least 3 points to form a valid selection
     if (path.length < 3) {
@@ -702,13 +735,14 @@ export const useSelectionStore = create<SelectionState>()((set, get) => ({
         if (current.selectionMaskBuildId !== buildId) {
           return current;
         }
-        const bounds = calculateBounds(result.path);
-        const hasSelection = result.path.length > 0 && !!bounds;
+        const clampedPath = clampContoursToDocument(result.path, documentWidth, documentHeight);
+        const bounds = calculateBounds(clampedPath);
+        const hasSelection = clampedPath.length > 0 && !!bounds;
         return {
           hasSelection,
           selectionMask: hasSelection ? result.mask : null,
           selectionMaskPending: false,
-          selectionPath: hasSelection ? result.path : [],
+          selectionPath: hasSelection ? clampedPath : [],
           bounds: hasSelection ? bounds : null,
         };
       });

@@ -217,6 +217,34 @@ describe('useSelectionHandler', () => {
     expect(payload?.mode).toBe('new');
   });
 
+  it('clamps marquee rect to document bounds when dragging outside canvas', () => {
+    const { result } = renderHook(() => useSelectionHandler({ currentTool: 'select', scale: 1 }));
+
+    act(() => {
+      result.current.handleSelectionPointerDown(100, 120, {
+        altKey: false,
+        shiftKey: false,
+        ctrlKey: false,
+      } as PointerEvent);
+      result.current.handleSelectionPointerMove(420, -30, {} as PointerEvent);
+      result.current.handleSelectionPointerUp(420, -30);
+    });
+
+    const state = useSelectionStore.getState();
+    expect(state.hasSelection).toBe(true);
+    expect(state.selectionPath).toHaveLength(1);
+    const contour = state.selectionPath[0] ?? [];
+    expect(
+      contour.every((point) => point.x >= 0 && point.x <= 256 && point.y >= 0 && point.y <= 256)
+    ).toBe(true);
+    expect(state.bounds).toEqual({
+      x: 100,
+      y: 0,
+      width: 156,
+      height: 120,
+    });
+  });
+
   it('自动填色回调失败时，回退为 selection 历史记录', async () => {
     const onSelectionCommitted = vi.fn(async () => false);
     const { result } = renderHook(() =>

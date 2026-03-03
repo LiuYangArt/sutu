@@ -30,6 +30,11 @@ function isAltKey(code: string): boolean {
   return code === 'AltLeft' || code === 'AltRight';
 }
 
+function clampToDocumentRange(value: number, max: number): number {
+  const safeMax = Number.isFinite(max) ? Math.max(0, max) : 0;
+  return Math.min(Math.max(value, 0), safeMax);
+}
+
 interface SelectionHandlerResult {
   /** Handle pointer down for selection tools. Returns true if handled. */
   handleSelectionPointerDown: (
@@ -134,6 +139,15 @@ export function useSelectionHandler({
   const currentToolRef = useRef(currentTool);
   currentToolRef.current = currentTool;
   const previousToolRef = useRef(currentTool);
+
+  const clampPointToDocument = useCallback((point: SelectionPoint): SelectionPoint => {
+    const { width, height } = useDocumentStore.getState();
+    return {
+      ...point,
+      x: clampToDocumentRange(point.x, width),
+      y: clampToDocumentRange(point.y, height),
+    };
+  }, []);
 
   const resetGestureRefs = useCallback(function resetGestureRefs(): void {
     selectionHistoryBeforeRef.current = null;
@@ -382,11 +396,11 @@ export function useSelectionHandler({
       // Track mouse down state for Alt release handling
       isMouseDownRef.current = true;
       const isAltPressed = e.altKey;
-      const point: SelectionPoint = {
+      const point = clampPointToDocument({
         x: canvasX,
         y: canvasY,
         type: isAltPressed ? 'polygonal' : 'freehand',
-      };
+      });
 
       // Reset drag tracking
       hasDraggedRef.current = false;
@@ -465,6 +479,7 @@ export function useSelectionHandler({
       currentTool,
       isCreating,
       hasSelection,
+      clampPointToDocument,
       beginSelection,
       isPointInSelection,
       beginMove,
@@ -477,7 +492,7 @@ export function useSelectionHandler({
   const handleSelectionPointerMove = useCallback(
     (canvasX: number, canvasY: number, _e: PointerEvent | React.PointerEvent): void => {
       // Default type to freehand if not specified, but we'll override it below
-      const point: SelectionPoint = { x: canvasX, y: canvasY, type: 'freehand' };
+      const point = clampPointToDocument({ x: canvasX, y: canvasY, type: 'freehand' });
 
       // Handle move mode
       if (isMoving) {
@@ -546,7 +561,15 @@ export function useSelectionHandler({
         }
       }
     },
-    [currentTool, isMoving, updateMove, updateCreationRect, addCreationPoint, updatePreviewPoint]
+    [
+      clampPointToDocument,
+      currentTool,
+      isMoving,
+      updateMove,
+      updateCreationRect,
+      addCreationPoint,
+      updatePreviewPoint,
+    ]
   );
 
   const handleSelectionPointerUp = useCallback(
@@ -584,7 +607,7 @@ export function useSelectionHandler({
 
       if (!isSelectingRef.current) return;
 
-      const point: SelectionPoint = { x: canvasX, y: canvasY, type: 'freehand' };
+      const point = clampPointToDocument({ x: canvasX, y: canvasY, type: 'freehand' });
 
       // For lasso tool in polygonal mode (Alt pressed), don't commit yet
       // User needs to release Alt to finish (handled in handleKeyUp)
@@ -604,6 +627,7 @@ export function useSelectionHandler({
       currentTool,
       altPressed,
       isMoving,
+      clampPointToDocument,
       addCreationPoint,
       commitMove,
       deselectAll,
