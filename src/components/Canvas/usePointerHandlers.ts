@@ -6,6 +6,7 @@ import { useUiInteractionStore } from '@/stores/uiInteraction';
 import { LatencyProfiler } from '@/benchmark/LatencyProfiler';
 import { LayerRenderer } from '@/utils/layerRenderer';
 import {
+  bindNativeSeedToDomPointerDown,
   isNativeTabletStreamingState,
   mapNativeWindowPxToCanvasPoint,
   parseNativeTabletSample,
@@ -153,6 +154,21 @@ function normalizeBackendSessionKey(backendName: string | null): string {
   return backendName.toLowerCase();
 }
 
+function resolvePointerEventHostTimeUsForSeed(evt: Pick<PointerEvent, 'timeStamp'>): number {
+  if (typeof evt.timeStamp === 'number' && Number.isFinite(evt.timeStamp) && evt.timeStamp >= 0) {
+    const perf = typeof performance !== 'undefined' ? performance : null;
+    const timeOrigin =
+      perf && typeof perf.timeOrigin === 'number' && Number.isFinite(perf.timeOrigin)
+        ? perf.timeOrigin
+        : null;
+    if (typeof timeOrigin === 'number' && timeOrigin > 0) {
+      return Math.max(0, Math.round((timeOrigin + evt.timeStamp) * 1000));
+    }
+    return Math.max(0, Math.round(evt.timeStamp * 1000));
+  }
+  return Math.max(0, Math.round(Date.now() * 1000));
+}
+
 export function usePointerHandlers({
   containerRef,
   canvasRef,
@@ -206,6 +222,8 @@ export function usePointerHandlers({
 }: UsePointerHandlersParams) {
   const DOM_POINTER_ACTIVITY_TIMEOUT_MS = 24;
   const DUPLICATE_POINTERDOWN_IGNORE_WINDOW_MS = 120;
+  const NATIVE_SEED_MAX_TIME_DELTA_US = 300_000;
+  const NATIVE_SEED_MAX_DISTANCE_PX = 180;
   const activePointerIdRef = useRef<number | null>(null);
   const activeSessionBackendRef = useRef<string | null>(null);
   const sessionStartedWithoutTrustedDownRef = useRef<boolean>(false);
@@ -214,6 +232,7 @@ export function usePointerHandlers({
   const isPanningRef = useRef(isPanning);
   const finishingStrokePromiseRef = useRef<Promise<void> | null>(null);
   const nativeMissingInputStreakRef = useRef(0);
+  const focusIsolationRef = useRef<boolean>(false);
   // Only track DOM contact-session activity; hover moves must not suppress native pump.
   const lastDomPointerActivityMsRef = useRef(0);
 
@@ -342,9 +361,81 @@ export function usePointerHandlers({
     getGateState: getIngressGateState,
   });
 
-  const flushNativePointBuffer = useCallback(() => {
-    consumeNativeRoutedPoints('flush');
-  }, [consumeNativeRoutedPoints]);
+  const flushNativePointBuffer = useCallback(
+    (stage: string = 'flush') => {
+      return consumeNativeRoutedPoints(stage);
+    },
+    [consumeNativeRoutedPoints]
+  );
+
+  const enterFocusIsolation = useCallback(
+    (reason: string) => {
+      focusIsolationRef.current = true;
+
+      if (isPanningRef.current) {
+        setIsPanning(false);
+        panStartRef.current = null;
+      }
+
+      if (isZoomingRef.current) {
+        isZoomingRef.current = false;
+        zoomStartRef.current = null;
+      }
+
+      usingRawInput.current = false;
+      nativeMissingInputStreakRef.current = 0;
+      resetNativeSessionRouter();
+      const dropped = flushNativePointBuffer('focus_isolation.flush');
+      endPointerSession();
+      void requestFinishCurrentStroke();
+
+      logTabletTrace('frontend.focus_isolation.enter', {
+        reason,
+        dropped_events: dropped.events.length,
+        dropped_raw_points: dropped.rawPoints.length,
+        read_cursor_seq: dropped.cursor.seq,
+        buffer_epoch: dropped.bufferEpoch,
+      });
+    },
+    [
+      setIsPanning,
+      panStartRef,
+      isZoomingRef,
+      zoomStartRef,
+      usingRawInput,
+      resetNativeSessionRouter,
+      flushNativePointBuffer,
+      endPointerSession,
+      requestFinishCurrentStroke,
+    ]
+  );
+
+  const leaveFocusIsolation = useCallback(
+    (nativeEvent: PointerEvent): boolean => {
+      if (!focusIsolationRef.current) {
+        return true;
+      }
+      if (!nativeEvent.isTrusted) {
+        logTabletTrace('frontend.focus_isolation.block_untrusted_pointerdown', {
+          pointer_id: nativeEvent.pointerId,
+          client_x: nativeEvent.clientX,
+          client_y: nativeEvent.clientY,
+          event_type: nativeEvent.type,
+        });
+        return false;
+      }
+
+      focusIsolationRef.current = false;
+      resetNativeSessionRouter();
+      logTabletTrace('frontend.focus_isolation.exit', {
+        pointer_id: nativeEvent.pointerId,
+        client_x: nativeEvent.clientX,
+        client_y: nativeEvent.clientY,
+      });
+      return true;
+    },
+    [resetNativeSessionRouter]
+  );
 
   const pickColorAt = useCallback(
     async (canvasX: number, canvasY: number) => {
@@ -384,6 +475,9 @@ export function usePointerHandlers({
   const processPointerMoveNative = useCallback(
     (nativeEvent: PointerEvent) => {
       if (useUiInteractionStore.getState().isCanvasInputLocked && !isDrawingRef.current) {
+        return;
+      }
+      if (focusIsolationRef.current) {
         return;
       }
       const activePointerId = activePointerIdRef.current;
@@ -777,6 +871,9 @@ export function usePointerHandlers({
 
   const handleRawPointerIngressEvents = useCallback(
     (events: PointerEvent[]) => {
+      if (focusIsolationRef.current) {
+        return;
+      }
       if (!isDrawingRef.current || !isStrokeTool(currentTool)) {
         return;
       }
@@ -893,6 +990,10 @@ export function usePointerHandlers({
       if (!isNativeTabletStreamingState(state)) {
         return;
       }
+      if (focusIsolationRef.current) {
+        flushNativePointBuffer('native_tick.focus_isolation');
+        return;
+      }
 
       const gateState = getIngressGateState();
       const blockedByGesture =
@@ -979,6 +1080,7 @@ export function usePointerHandlers({
     currentTool,
     getIngressGateState,
     consumeNativeRoutedPoints,
+    flushNativePointBuffer,
     isDrawingRef,
     strokeStateRef,
     pendingPointsRef,
@@ -993,6 +1095,12 @@ export function usePointerHandlers({
   const processPointerUpNative = useCallback(
     (nativeEvent: PointerEvent) => {
       if (useUiInteractionStore.getState().isCanvasInputLocked && !isDrawingRef.current) {
+        return;
+      }
+      if (focusIsolationRef.current) {
+        usingRawInput.current = false;
+        nativeMissingInputStreakRef.current = 0;
+        endPointerSession(nativeEvent.pointerId);
         return;
       }
       markDomPointerActivity();
@@ -1227,35 +1335,8 @@ export function usePointerHandlers({
   );
 
   const resetPointerSessionOnBlur = useCallback(() => {
-    if (activePointerIdRef.current === null) {
-      return;
-    }
-
-    if (isPanningRef.current) {
-      setIsPanning(false);
-      panStartRef.current = null;
-    }
-
-    if (isZoomingRef.current) {
-      isZoomingRef.current = false;
-      zoomStartRef.current = null;
-    }
-
-    usingRawInput.current = false;
-    nativeMissingInputStreakRef.current = 0;
-    resetNativeSessionRouter();
-    endPointerSession();
-    void requestFinishCurrentStroke();
-  }, [
-    setIsPanning,
-    panStartRef,
-    isZoomingRef,
-    zoomStartRef,
-    usingRawInput,
-    resetNativeSessionRouter,
-    endPointerSession,
-    requestFinishCurrentStroke,
-  ]);
+    enterFocusIsolation('window_blur');
+  }, [enterFocusIsolation]);
 
   useEffect(() => {
     const shouldHandleWindowFallbackEvent = (event: PointerEvent): boolean => {
@@ -1390,6 +1471,9 @@ export function usePointerHandlers({
           stroke_state: strokeStateRef.current,
           is_drawing: isDrawingRef.current,
         });
+        return;
+      }
+      if (!leaveFocusIsolation(pe)) {
         return;
       }
       nativeMissingInputStreakRef.current = 0;
@@ -1597,7 +1681,36 @@ export function usePointerHandlers({
         if (shouldUseNativeBackend) {
           const nativeBatch = consumeNativeRoutedPoints('pointerdown.seed');
           const resolvedNativePoints = resolveNativeStrokePoints(nativeBatch.events, null);
-          for (const nativePoint of resolvedNativePoints) {
+          const seedBinding = bindNativeSeedToDomPointerDown(
+            resolvedNativePoints,
+            {
+              hostTimeUs: resolvePointerEventHostTimeUsForSeed(pe),
+              xPx: pe.clientX,
+              yPx: pe.clientY,
+            },
+            {
+              maxTimeDeltaUs: NATIVE_SEED_MAX_TIME_DELTA_US,
+              maxDistancePx: NATIVE_SEED_MAX_DISTANCE_PX,
+            }
+          );
+          const acceptedSeedPoints = seedBinding.acceptedPoints;
+          if (seedBinding.rejectedReason) {
+            logTabletTrace('frontend.pointerdown.native_seed_rejected', {
+              pointer_id: pe.pointerId,
+              reason: seedBinding.rejectedReason,
+              read_cursor_seq: nativeBatch.cursor.seq,
+              buffer_epoch: nativeBatch.bufferEpoch,
+              buffered_native_points: nativeBatch.rawPoints.length,
+              resolved_seed_points: resolvedNativePoints.length,
+              down_host_time_us: seedBinding.downHostTimeUs,
+              time_delta_us: seedBinding.timeDeltaUs,
+              distance_px: seedBinding.distancePx,
+              skipped_time_check: seedBinding.skippedTimeCheck,
+              dom_x_px: pe.clientX,
+              dom_y_px: pe.clientY,
+            });
+          }
+          for (const nativePoint of acceptedSeedPoints) {
             const normalized = parseNativeTabletSample(nativePoint);
             if (normalized.phase === 'hover') continue;
             const mapped = mapNativeWindowPxToCanvasPoint(
@@ -1642,6 +1755,10 @@ export function usePointerHandlers({
               read_cursor_seq: nativeBatch.cursor.seq,
               buffer_epoch: nativeBatch.bufferEpoch,
               buffered_native_points: nativeBatch.rawPoints.length,
+              seed_rejected_reason: seedBinding.rejectedReason,
+              seed_time_delta_us: seedBinding.timeDeltaUs,
+              seed_distance_px: seedBinding.distancePx,
+              seed_skipped_time_check: seedBinding.skippedTimeCheck,
             });
           }
         } else {
@@ -1768,6 +1885,7 @@ export function usePointerHandlers({
     },
     [
       markDomPointerActivity,
+      leaveFocusIsolation,
       containerRef,
       spacePressed,
       setIsPanning,
@@ -1815,6 +1933,12 @@ export function usePointerHandlers({
 
     const tick = () => {
       if (cancelled) return;
+
+      if (focusIsolationRef.current) {
+        flushNativePointBuffer('native_pump.focus_isolation');
+        rafId = requestAnimationFrame(tick);
+        return;
+      }
 
       const canvasInputLocked = useUiInteractionStore.getState().isCanvasInputLocked;
       if (canvasInputLocked && !isDrawingRef.current) {

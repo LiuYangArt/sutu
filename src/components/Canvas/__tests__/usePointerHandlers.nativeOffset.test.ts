@@ -394,6 +394,80 @@ describe('usePointerHandlers native geometry path', () => {
     expect(params.lockShiftLine).toHaveBeenCalledWith({ x: 120, y: 140 });
   });
 
+  it('resets native ingress on blur even when no active pointer exists', () => {
+    const ctx = createHookContext();
+    const params = createHookParams(ctx, 'brush');
+    renderHook(() => usePointerHandlers(params as any));
+
+    readPointBufferSinceMock.mockReturnValue({
+      points: [],
+      nextSeq: 0,
+      bufferEpoch: 0,
+    });
+    readPointBufferSinceMock.mockClear();
+
+    act(() => {
+      window.dispatchEvent(new Event('blur'));
+    });
+
+    expect(readPointBufferSinceMock.mock.calls.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('rejects stale native seed after blur isolation before next trusted pointerdown', async () => {
+    const ctx = createHookContext();
+    const params = createHookParams(ctx, 'brush');
+    const { result } = renderHook(() => usePointerHandlers(params as any));
+
+    const staleSeed = createNativePoint({
+      seq: 90,
+      stroke_id: 12,
+      pointer_id: 12,
+      phase: 'down',
+      x_px: 480,
+      y_px: 484,
+      host_time_us: 1_730_000_000_000_000,
+    });
+
+    readPointBufferSinceMock.mockReturnValue({
+      points: [staleSeed],
+      nextSeq: 90,
+      bufferEpoch: 0,
+    });
+    readPointBufferSinceMock
+      .mockReturnValueOnce({
+        points: [staleSeed],
+        nextSeq: 90,
+        bufferEpoch: 0,
+      })
+      .mockReturnValueOnce({
+        points: [staleSeed],
+        nextSeq: 90,
+        bufferEpoch: 0,
+      });
+
+    act(() => {
+      window.dispatchEvent(new Event('blur'));
+    });
+
+    await act(async () => {
+      result.current.handlePointerDown(
+        createReactPointerEvent(
+          createNativePointerEvent({
+            pointerId: 1,
+            clientX: 40,
+            clientY: 50,
+            type: 'pointerdown',
+          })
+        )
+      );
+      await Promise.resolve();
+    });
+
+    expect(readPointBufferSinceMock.mock.calls.length).toBeGreaterThanOrEqual(3);
+    expect(params.pendingPointsRef.current).toHaveLength(0);
+    expect(params.lockShiftLine).toHaveBeenCalledWith({ x: 40, y: 50 });
+  });
+
   it('does not read native buffer on pointermove when there is no new native sample', async () => {
     const ctx = createHookContext();
     const params = createHookParams(ctx, 'brush');
