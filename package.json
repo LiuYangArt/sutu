@@ -1,6 +1,6 @@
 {
   "name": "sutu",
-  "version": "0.15.6",
+  "version": "0.16.0",
   "description": "Professional painting software with low-latency pen input",
   "license": "UNLICENSED",
   "type": "module",
