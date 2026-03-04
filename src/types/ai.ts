@@ -26,6 +26,10 @@ export interface AiImg2ImgExportSettings {
   payloadSoftLimitBytes: number;
 }
 
+export interface AiGenerationDebugSettings {
+  enabled: boolean;
+}
+
 export interface AiGenerationSettings {
   activeProviderKind: ProviderKind;
   providerConfigs: Record<ProviderKind, AiProviderConfig>;
@@ -35,6 +39,7 @@ export interface AiGenerationSettings {
   selectionMode: boolean;
   resolution: AiResolution;
   img2imgExport: AiImg2ImgExportSettings;
+  debug: AiGenerationDebugSettings;
 }
 
 export interface AiSelectionRegion {
@@ -79,6 +84,10 @@ export const AI_DEFAULT_IMG2IMG_EXPORT_SETTINGS: AiImg2ImgExportSettings = {
   payloadSoftLimitBytes: 2_000_000,
 };
 
+export const AI_DEFAULT_GENERATION_DEBUG_SETTINGS: AiGenerationDebugSettings = {
+  enabled: false,
+};
+
 function createDefaultProviderConfig(kind: ProviderKind): AiProviderConfig {
   const template = AI_PROVIDER_TEMPLATE_MAP[kind];
   return {
@@ -106,6 +115,7 @@ export const DEFAULT_AI_GENERATION_SETTINGS: AiGenerationSettings = {
   selectionMode: true,
   resolution: '1K',
   img2imgExport: { ...AI_DEFAULT_IMG2IMG_EXPORT_SETTINGS },
+  debug: { ...AI_DEFAULT_GENERATION_DEBUG_SETTINGS },
 };
 
 export function createAiPresetId(): string {

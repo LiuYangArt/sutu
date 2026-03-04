@@ -40,6 +40,27 @@ function buildGenerateParams(kind: ProviderKind) {
   };
 }
 
+const ONE_PIXEL_PNG_BASE64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO3ZxGQAAAAASUVORK5CYII=';
+
+function binaryResponse(base64: string, contentType: string): Response {
+  const maybeBuffer = (
+    globalThis as unknown as {
+      Buffer?: { from: (value: string, encoding: string) => ArrayBufferLike | ArrayLike<number> };
+    }
+  ).Buffer;
+  if (!maybeBuffer) {
+    throw new Error('Buffer is unavailable in test runtime.');
+  }
+  const bytes = Uint8Array.from(maybeBuffer.from(base64, 'base64') as ArrayLike<number>);
+  return new Response(bytes, {
+    status: 200,
+    headers: {
+      'content-type': contentType,
+    },
+  });
+}
+
 describe('aiImageClient', () => {
   it('throws E_PROVIDER_CONFIG_INVALID when api key is missing', async () => {
     const fetchMock = vi.fn(async () => jsonResponse({}));
@@ -82,6 +103,46 @@ describe('aiImageClient', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('emits generate request and response debug events when debug hooks are provided', async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({
+        choices: [
+          {
+            message: {
+              images: [
+                {
+                  image_url: {
+                    url: 'data:image/png;base64,QUJD',
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      })
+    );
+    const onEvent = vi.fn();
+    const client = createAiImageClient({ fetchImpl: fetchMock });
+
+    await client.generate({
+      ...buildGenerateParams('openrouter'),
+      debugHooks: { onEvent },
+    });
+
+    expect(onEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        stage: 'generate.request',
+        providerKind: 'openrouter',
+      })
+    );
+    expect(onEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        stage: 'generate.response',
+        providerKind: 'openrouter',
+      })
+    );
+  });
+
   it('parses GPTGod markdown image URL in choices[0].message.content', async () => {
     const fetchMock = vi
       .fn<[RequestInfo | URL, RequestInit?], Promise<Response>>(async () => jsonResponse({}))
@@ -110,6 +171,77 @@ describe('aiImageClient', () => {
         signal: expect.any(Object),
       })
     );
+  });
+
+  it('normalizes non-image data URL mime by sniffing bytes', async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({
+        choices: [
+          {
+            message: {
+              images: [
+                {
+                  image_url: {
+                    url: `data:application/octet-stream;base64,${ONE_PIXEL_PNG_BASE64}`,
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      })
+    );
+    const client = createAiImageClient({ fetchImpl: fetchMock });
+
+    const result = await client.generate(buildGenerateParams('openrouter'));
+
+    expect(result.startsWith('data:image/png;base64,')).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('normalizes remote image with octet-stream content type by sniffing bytes', async () => {
+    const fetchMock = vi
+      .fn<[RequestInfo | URL, RequestInit?], Promise<Response>>(async () => jsonResponse({}))
+      .mockResolvedValueOnce(
+        jsonResponse({
+          choices: [
+            {
+              message: {
+                content: '![Image](https://cdn.example.com/output.bin)',
+              },
+            },
+          ],
+        })
+      )
+      .mockResolvedValueOnce(binaryResponse(ONE_PIXEL_PNG_BASE64, 'application/octet-stream'));
+    const client = createAiImageClient({ fetchImpl: fetchMock });
+
+    const result = await client.generate(buildGenerateParams('gptgod'));
+
+    expect(result.startsWith('data:image/png;base64,')).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('throws E_PROVIDER_RESPONSE_SHAPE when remote URL returns non-image bytes', async () => {
+    const fetchMock = vi
+      .fn<[RequestInfo | URL, RequestInit?], Promise<Response>>(async () => jsonResponse({}))
+      .mockResolvedValueOnce(
+        jsonResponse({
+          choices: [
+            {
+              message: {
+                content: '![Image](https://cdn.example.com/not-image)',
+              },
+            },
+          ],
+        })
+      )
+      .mockResolvedValueOnce(new Response('<html>ok</html>', { status: 200 }));
+    const client = createAiImageClient({ fetchImpl: fetchMock });
+
+    await expect(client.generate(buildGenerateParams('gptgod'))).rejects.toMatchObject({
+      code: 'E_PROVIDER_RESPONSE_SHAPE',
+    });
   });
 
   it('throws E_PROVIDER_RESPONSE_SHAPE and preserves provider message for invalid payload', async () => {

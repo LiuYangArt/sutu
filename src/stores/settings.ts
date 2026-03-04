@@ -16,6 +16,7 @@ import {
 } from '@/utils/pressureCurve';
 import { usePanelStore } from '@/stores/panel';
 import {
+  AI_DEFAULT_GENERATION_DEBUG_SETTINGS,
   AI_DEFAULT_IMG2IMG_EXPORT_SETTINGS,
   AI_GENERATION_MODES,
   AI_IMG2IMG_MAX_SIZE_RANGE,
@@ -26,6 +27,7 @@ import {
   DEFAULT_AI_GENERATION_SETTINGS,
   createDefaultProviderConfigs,
   type AiGenerationMode,
+  type AiGenerationDebugSettings,
   type AiGenerationSettings,
   type AiImg2ImgExportSettings,
   type AiPromptPreset,
@@ -264,6 +266,7 @@ interface SettingsState extends PersistedSettings {
   setAiSelectionMode: (enabled: boolean) => void;
   setAiLastPrompt: (prompt: string) => void;
   setAiImg2ImgExport: (patch: Partial<AiImg2ImgExportSettings>) => void;
+  setAiDebugEnabled: (enabled: boolean) => void;
 
   // Persistence
   _loadSettings: () => Promise<void>;
@@ -647,6 +650,19 @@ function normalizeAiImg2ImgExport(
   };
 }
 
+function normalizeAiGenerationDebugSettings(
+  value: unknown,
+  fallback: AiGenerationDebugSettings = AI_DEFAULT_GENERATION_DEBUG_SETTINGS
+): AiGenerationDebugSettings {
+  if (!value || typeof value !== 'object') {
+    return { ...fallback };
+  }
+  const partial = value as Partial<AiGenerationDebugSettings>;
+  return {
+    enabled: normalizeBoolean(partial.enabled, fallback.enabled),
+  };
+}
+
 function hasNonEmptyText(value: unknown): boolean {
   return typeof value === 'string' && value.trim().length > 0;
 }
@@ -793,6 +809,7 @@ function cloneAiGenerationSettings(base: AiGenerationSettings): AiGenerationSett
     selectionMode: base.selectionMode,
     resolution: base.resolution,
     img2imgExport: { ...base.img2imgExport },
+    debug: { ...base.debug },
   };
 }
 
@@ -855,6 +872,7 @@ function mergeLoadedAiGenerationSettings(
     selectionMode: normalizeBoolean(partial.selectionMode, fallback.selectionMode),
     resolution: normalizeAiResolution(partial.resolution, fallback.resolution),
     img2imgExport: normalizeAiImg2ImgExport(partial.img2imgExport, fallback.img2imgExport),
+    debug: normalizeAiGenerationDebugSettings(partial.debug, fallback.debug),
   };
 }
 
@@ -1451,6 +1469,19 @@ export const useSettingsStore = create<SettingsState>()(
             ...patch,
           },
           state.aiGeneration.img2imgExport
+        );
+      });
+      debouncedSave(() => get()._saveSettings());
+    },
+
+    setAiDebugEnabled: (enabled) => {
+      set((state) => {
+        state.aiGeneration.debug = normalizeAiGenerationDebugSettings(
+          {
+            ...state.aiGeneration.debug,
+            enabled,
+          },
+          state.aiGeneration.debug
         );
       });
       debouncedSave(() => get()._saveSettings());

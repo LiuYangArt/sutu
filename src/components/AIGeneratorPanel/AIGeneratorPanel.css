@@ -212,3 +212,24 @@
   border-color: #9e4040;
   color: #ff9f9f;
 }
+
+.ai-generator-debug-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+}
+
+.ai-generator-debug-path {
+  display: block;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1.2;
+  white-space: normal;
+  word-break: break-all;
+}

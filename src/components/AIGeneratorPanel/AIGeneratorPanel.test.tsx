@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { AIGeneratorPanel } from './AIGeneratorPanel';
 import { useDocumentStore } from '@/stores/document';
@@ -11,6 +11,36 @@ const aiClientMocks = vi.hoisted(() => ({
   generate: vi.fn(),
   testConnection: vi.fn(),
 }));
+
+const ONE_PIXEL_PNG_DATA_URL =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO3ZxGQAAAAASUVORK5CYII=';
+
+const OriginalImage = globalThis.Image;
+
+class MockImage {
+  onload: ((this: GlobalEventHandlers, ev: Event) => unknown) | null = null;
+  onerror: ((this: GlobalEventHandlers, ev: Event | string) => unknown) | null = null;
+  naturalWidth = 0;
+  naturalHeight = 0;
+
+  set src(value: string) {
+    queueMicrotask(() => {
+      if (typeof value === 'string' && value.startsWith('data:image/')) {
+        this.naturalWidth = 1;
+        this.naturalHeight = 1;
+        this.onload?.call(this as unknown as GlobalEventHandlers, new Event('load'));
+      } else {
+        this.onerror?.call(this as unknown as GlobalEventHandlers, new Event('error'));
+      }
+    });
+  }
+}
+
+(globalThis as unknown as { Image: typeof Image }).Image = MockImage as unknown as typeof Image;
+
+afterAll(() => {
+  (globalThis as unknown as { Image: typeof Image }).Image = OriginalImage;
+});
 
 vi.mock('@/ai/aiImageClient', () => ({
   aiImageClient: {
@@ -72,6 +102,9 @@ function seedI18n(): void {
           'aiGenerator.resolution': 'Resolution',
           'aiGenerator.smartRatio': 'Smart Ratio',
           'aiGenerator.selectionMode': 'Use Selection Region',
+          'aiGenerator.debug.enable': 'Enable Debug Logging',
+          'aiGenerator.debug.logPath': 'Debug Log Path',
+          'aiGenerator.debug.openFolder': 'Open Debug Folder',
           'aiGenerator.maxSize': 'Input Max Size',
           'aiGenerator.quality': 'Input Quality',
           'aiGenerator.action.generate': 'Generate',
@@ -223,7 +256,7 @@ describe('AIGeneratorPanel', () => {
   });
 
   it('generates text2img with auto ratio from canvas', async () => {
-    aiClientMocks.generate.mockResolvedValue('data:image/png;base64,AAA=');
+    aiClientMocks.generate.mockResolvedValue(ONE_PIXEL_PNG_DATA_URL);
     const loadLayerImages = vi.fn().mockResolvedValue(undefined);
     (window as Window & { __loadLayerImages?: typeof loadLayerImages }).__loadLayerImages =
       loadLayerImages;

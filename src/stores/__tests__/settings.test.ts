@@ -602,6 +602,9 @@ describe('settings store newFile persistence', () => {
             quality: 72,
             payloadSoftLimitBytes: 1500000,
           },
+          debug: {
+            enabled: true,
+          },
         },
       })
     );
@@ -619,6 +622,7 @@ describe('settings store newFile persistence', () => {
     expect(loaded.resolution).toBe('2K');
     expect(loaded.img2imgExport.maxSize).toBe(1536);
     expect(loaded.img2imgExport.quality).toBe(72);
+    expect(loaded.debug.enabled).toBe(true);
 
     useSettingsStore.getState().setAiActiveProviderKind('gptgod');
     useSettingsStore.getState().setAiProviderConfig('gptgod', {
@@ -631,6 +635,7 @@ describe('settings store newFile persistence', () => {
     useSettingsStore.getState().setAiSelectionMode(false);
     useSettingsStore.getState().setAiLastPrompt('cinematic waterfall');
     useSettingsStore.getState().setAiImg2ImgExport({ maxSize: 2048, quality: 80 });
+    useSettingsStore.getState().setAiDebugEnabled(false);
     await new Promise((resolve) => setTimeout(resolve, 600));
 
     const lastCall = fsMocks.writeTextFile.mock.calls[fsMocks.writeTextFile.mock.calls.length - 1];
@@ -653,6 +658,9 @@ describe('settings store newFile persistence', () => {
           maxSize?: number;
           quality?: number;
         };
+        debug?: {
+          enabled?: boolean;
+        };
       };
     };
 
@@ -666,6 +674,7 @@ describe('settings store newFile persistence', () => {
     expect(parsed.aiGeneration?.lastPrompt).toBe('cinematic waterfall');
     expect(parsed.aiGeneration?.img2imgExport?.maxSize).toBe(2048);
     expect(parsed.aiGeneration?.img2imgExport?.quality).toBe(80);
+    expect(parsed.aiGeneration?.debug?.enabled).toBe(false);
   });
 
   it('loads and persists selection preview toggles', async () => {

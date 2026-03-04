@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Plus, RefreshCw, Save, Sparkles, Trash2 } from 'lucide-react';
 import { useI18n } from '@/i18n';
-import { aiImageClient, AiImageClientError } from '@/ai/aiImageClient';
+import { aiImageClient, AiImageClientError, type AiClientDebugEvent } from '@/ai/aiImageClient';
 import { useDocumentStore } from '@/stores/document';
 import type { SelectionBounds } from '@/stores/selection';
 import { useSelectionStore } from '@/stores/selection';
@@ -20,6 +20,12 @@ import {
 import { preprocessImg2ImgInput } from '@/utils/ai/imgInputPreprocess';
 import { computeGenerationRatio } from '@/utils/ai/ratio';
 import { computeSmartCanvasResizePlan } from '@/utils/ai/smartCanvasRatio';
+import {
+  createAiDebugRunId,
+  getAiDebugDirectoryHint,
+  openAiDebugDirectory,
+  persistAiDebugEvent,
+} from '@/utils/ai/debugLogs';
 import './AIGeneratorPanel.css';
 
 type AIGeneratorPanelWindow = Window & {
@@ -97,6 +103,32 @@ function cloneProviderConfig(config: AiProviderConfig): AiProviderConfig {
   };
 }
 
+async function ensureImageDataUrlDecodable(dataUrl: string): Promise<void> {
+  if (!dataUrl.startsWith('data:image/')) {
+    throw new Error('Generated payload is not an image data URL.');
+  }
+  await new Promise<void>((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      if (img.naturalWidth <= 0 || img.naturalHeight <= 0) {
+        reject(new Error('Generated image dimensions are invalid.'));
+        return;
+      }
+      resolve();
+    };
+    img.onerror = () => reject(new Error('Generated image decode failed.'));
+    img.src = dataUrl;
+  });
+}
+
+async function waitForNextAnimationFrame(frames = 1): Promise<void> {
+  for (let i = 0; i < frames; i += 1) {
+    await new Promise<void>((resolve) => {
+      requestAnimationFrame(() => resolve());
+    });
+  }
+}
+
 export function AIGeneratorPanel(): JSX.Element {
   const { t } = useI18n();
   const pushToast = useToastStore((state) => state.pushToast);
@@ -109,6 +141,7 @@ export function AIGeneratorPanel(): JSX.Element {
   const setAiSelectionMode = useSettingsStore((state) => state.setAiSelectionMode);
   const setAiLastPrompt = useSettingsStore((state) => state.setAiLastPrompt);
   const setAiImg2ImgExport = useSettingsStore((state) => state.setAiImg2ImgExport);
+  const setAiDebugEnabled = useSettingsStore((state) => state.setAiDebugEnabled);
   const docWidth = useDocumentStore((state) => state.width);
   const docHeight = useDocumentStore((state) => state.height);
   const docBackgroundFillColor = useDocumentStore((state) => state.backgroundFillColor);
@@ -124,6 +157,7 @@ export function AIGeneratorPanel(): JSX.Element {
   const [showApiKeyPlain, setShowApiKeyPlain] = useState(false);
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('idle');
   const [connectionMessage, setConnectionMessage] = useState('');
+  const aiDebugPathHint = useMemo(() => getAiDebugDirectoryHint(), []);
 
   const activeProviderKind = aiGeneration.activeProviderKind;
   const activeProviderConfig = aiGeneration.providerConfigs[activeProviderKind];
@@ -197,6 +231,22 @@ export function AIGeneratorPanel(): JSX.Element {
       pushToast(t('aiGenerator.toast.providerTestFailed', { message }), { variant: 'error' });
     } finally {
       setIsTestingProvider(false);
+    }
+  };
+
+  const handleOpenDebugFolder = async () => {
+    try {
+      const openedPath = await openAiDebugDirectory();
+      pushToast(t('aiGenerator.toast.debugFolderOpened', { path: openedPath }), {
+        variant: 'success',
+      });
+    } catch (error) {
+      pushToast(
+        t('aiGenerator.toast.debugFolderOpenFailed', {
+          message: getErrorMessage(error),
+        }),
+        { variant: 'error' }
+      );
     }
   };
 
@@ -369,6 +419,8 @@ export function AIGeneratorPanel(): JSX.Element {
       name: t('aiGenerator.layerName', { time: nowTimeToken() }),
       type: 'raster',
     });
+    // Layer renderer syncs document layers in a later effect; wait briefly before import.
+    await waitForNextAnimationFrame(2);
     const targetLayerId = useDocumentStore.getState().activeLayerId;
     if (!targetLayerId) {
       throw new Error(t('aiGenerator.error.noTargetLayer'));
@@ -400,6 +452,26 @@ export function AIGeneratorPanel(): JSX.Element {
       hasSelection,
       selectionBounds,
     });
+    const debugRunId = aiGeneration.debug.enabled ? createAiDebugRunId() : null;
+    const debugWriteErrors: string[] = [];
+    const debugHooks =
+      debugRunId === null
+        ? undefined
+        : {
+            onEvent: async (event: AiClientDebugEvent) => {
+              try {
+                await persistAiDebugEvent({
+                  runId: debugRunId,
+                  providerKind: activeProviderKind,
+                  event,
+                });
+              } catch (error) {
+                if (debugWriteErrors.length === 0) {
+                  debugWriteErrors.push(getErrorMessage(error));
+                }
+              }
+            },
+          };
 
     setIsGenerating(true);
     try {
@@ -420,15 +492,40 @@ export function AIGeneratorPanel(): JSX.Element {
         resolution: aiGeneration.resolution,
         ratio,
         inputImageDataUrl,
+        debugHooks,
       });
 
+      await ensureImageDataUrlDecodable(generatedDataUrl);
       await importGeneratedImage(generatedDataUrl, selectionRegion);
       pushToast(t('aiGenerator.toast.generateSuccess'), { variant: 'success' });
+      if (debugRunId) {
+        pushToast(
+          t('aiGenerator.toast.debugCaptured', {
+            runId: debugRunId,
+            path: aiDebugPathHint,
+          }),
+          { variant: 'info' }
+        );
+      }
     } catch (error) {
       pushToast(t('aiGenerator.toast.generateFailed', { message: getErrorMessage(error) }), {
         variant: 'error',
       });
+      if (debugRunId) {
+        pushToast(
+          t('aiGenerator.toast.debugCaptured', {
+            runId: debugRunId,
+            path: aiDebugPathHint,
+          }),
+          { variant: 'info' }
+        );
+      }
     } finally {
+      if (debugWriteErrors.length > 0) {
+        pushToast(t('aiGenerator.toast.debugWriteFailed', { message: debugWriteErrors[0] ?? '' }), {
+          variant: 'error',
+        });
+      }
       setIsGenerating(false);
     }
   };
@@ -659,6 +756,29 @@ export function AIGeneratorPanel(): JSX.Element {
               onChange={(event) => setAiSelectionMode(event.target.checked)}
             />
             <span>{t('aiGenerator.selectionMode')}</span>
+          </label>
+
+          <label className="ai-generator-switch">
+            <input
+              type="checkbox"
+              checked={aiGeneration.debug.enabled}
+              onChange={(event) => setAiDebugEnabled(event.target.checked)}
+            />
+            <span>{t('aiGenerator.debug.enable')}</span>
+          </label>
+
+          <label className="ai-generator-field">
+            <span>{t('aiGenerator.debug.logPath')}</span>
+            <div className="ai-generator-debug-row">
+              <button
+                type="button"
+                className="ai-generator-btn ghost"
+                onClick={() => void handleOpenDebugFolder()}
+              >
+                <span>{t('aiGenerator.debug.openFolder')}</span>
+              </button>
+              <code className="ai-generator-debug-path">{aiDebugPathHint}</code>
+            </div>
           </label>
 
           <div className="ai-generator-grid">

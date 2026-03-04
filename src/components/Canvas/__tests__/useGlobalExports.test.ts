@@ -587,6 +587,94 @@ describe('useGlobalExports', () => {
     }
   });
 
+  it('throws when __loadLayerImages legacy base64 decode fails', async () => {
+    useDocumentStore.setState({
+      layers: [
+        {
+          id: 'layerA',
+          name: 'Layer A',
+          type: 'raster',
+          visible: true,
+          locked: false,
+          opacity: 100,
+          blendMode: 'normal',
+        },
+      ],
+      activeLayerId: 'layerA',
+    });
+
+    const OriginalImage = globalThis.Image;
+    class ErrorImage {
+      crossOrigin: string | null = null;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(_value: string) {
+        queueMicrotask(() => this.onerror?.());
+      }
+    }
+    (globalThis as any).Image = ErrorImage as any;
+
+    try {
+      const canvasA = document.createElement('canvas');
+      const layerRenderer = {
+        getLayer: (id: string) => {
+          if (id === 'layerA') return { canvas: canvasA, ctx: canvasA.getContext('2d') };
+          return null;
+        },
+        composite: () => canvasA,
+      } as any;
+
+      renderHook(() =>
+        useGlobalExports({
+          layerRendererRef: { current: layerRenderer } as any,
+          compositeAndRender: vi.fn(),
+          fillActiveLayer: vi.fn(),
+          handleClearSelection: vi.fn(),
+          handleUndo: vi.fn(),
+          handleRedo: vi.fn(),
+          handleClearLayer: vi.fn(),
+          handleDuplicateLayer: vi.fn(),
+          handleRemoveLayer: vi.fn(),
+          handleResizeCanvas: vi.fn(),
+        })
+      );
+
+      const win = window as any;
+      await expect(
+        win.__loadLayerImages([{ id: 'layerA', imageData: 'data:image/png;base64,broken' }])
+      ).rejects.toThrow(/Failed to decode layer image/i);
+    } finally {
+      (globalThis as any).Image = OriginalImage as any;
+    }
+  });
+
+  it('throws when __loadLayerImages target layer is missing in renderer', async () => {
+    const layerRenderer = {
+      getLayer: (_id: string) => null,
+      composite: () => document.createElement('canvas'),
+    } as any;
+
+    renderHook(() =>
+      useGlobalExports({
+        layerRendererRef: { current: layerRenderer } as any,
+        compositeAndRender: vi.fn(),
+        fillActiveLayer: vi.fn(),
+        handleClearSelection: vi.fn(),
+        handleUndo: vi.fn(),
+        handleRedo: vi.fn(),
+        handleClearLayer: vi.fn(),
+        handleDuplicateLayer: vi.fn(),
+        handleRemoveLayer: vi.fn(),
+        handleResizeCanvas: vi.fn(),
+      })
+    );
+
+    const win = window as any;
+    await expect(
+      win.__loadLayerImages([{ id: 'layer_missing', imageData: 'data:image/png;base64,stub' }])
+    ).rejects.toThrow(/Layer renderer missing target layers/i);
+  });
+
   it('loads layer image via project protocol URL on macOS mapping', async () => {
     useDocumentStore.setState({
       layers: [
