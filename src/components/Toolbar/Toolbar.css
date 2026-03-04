@@ -184,6 +184,20 @@
   background: transparent;
 }
 
+.tiling-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.tiling-preview-btn {
+  width: 32px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
 /* Tool Buttons */
 .tool-btn {
   width: 32px;

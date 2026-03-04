@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { Paintbrush, Ruler, SlidersHorizontal } from 'lucide-react';
+import { Eye, Paintbrush, Ruler, SlidersHorizontal } from 'lucide-react';
 import { useNonLinearSlider } from '@/hooks/useNonLinearSlider';
 import { useToolStore } from '@/stores/tool';
 import { usePanelStore } from '@/stores/panel';
@@ -194,6 +194,10 @@ export function BrushToolbar(): JSX.Element {
   const roundedCurrentSize = Math.round(currentSize);
   const flowPercent = Math.round(brushFlow * 100);
   const opacityPercent = Math.round(brushOpacity * 100);
+  const tilingPreviewLabel = t('toolbar.brush.tilingPreview');
+  const tilingPreviewTitle = tilingEnabled
+    ? tilingPreviewLabel
+    : t('toolbar.brush.tilingPreviewDisabledHint');
 
   return (
     <div className="toolbar-section brush-settings">
@@ -294,26 +298,25 @@ export function BrushToolbar(): JSX.Element {
         <Ruler {...ICON_PROPS} />
       </button>
 
-      <button
-        className={`tool-option-btn ${tilingEnabled ? 'active' : ''}`}
-        onClick={toggleTiling}
-        title={t('toolbar.brush.tiling')}
-      >
-        {t('toolbar.brush.tiling')}
-      </button>
+      <div className="tiling-controls">
+        <button
+          className={`tool-option-btn ${tilingEnabled ? 'active' : ''}`}
+          onClick={toggleTiling}
+          title={t('toolbar.brush.tiling')}
+        >
+          {t('toolbar.brush.tiling')}
+        </button>
 
-      <button
-        className={`tool-option-btn ${tilingPreviewEnabled ? 'active' : ''}`}
-        onClick={toggleTilingPreview}
-        disabled={!tilingEnabled}
-        title={
-          tilingEnabled
-            ? t('toolbar.brush.tilingPreview')
-            : t('toolbar.brush.tilingPreviewDisabledHint')
-        }
-      >
-        {t('toolbar.brush.tilingPreview')}
-      </button>
+        <button
+          className={`tool-option-btn tiling-preview-btn ${tilingPreviewEnabled ? 'active' : ''}`}
+          onClick={toggleTilingPreview}
+          disabled={!tilingEnabled}
+          title={tilingPreviewTitle}
+          aria-label={tilingPreviewLabel}
+        >
+          <Eye {...ICON_PROPS} />
+        </button>
+      </div>
 
       <button
         className="tool-btn"
