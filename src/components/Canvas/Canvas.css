@@ -49,6 +49,15 @@
   z-index: 2;
 }
 
+.tiling-center-frame {
+  position: absolute;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  pointer-events: none;
+  z-index: 3;
+}
+
 /* Screen-space checkerboard background */
 .canvas-checkerboard {
   position: absolute;

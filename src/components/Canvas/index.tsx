@@ -4368,6 +4368,13 @@ export function Canvas() {
     transform: `translate(${offsetX}px, ${offsetY}px) scale(${displayScale})`,
     transformOrigin: '0 0',
   };
+  const centerFrameStrokeWidth = 1 / Math.max(displayScale, MIN_GRADIENT_GUIDE_SCALE);
+  const tilingCenterFrameStyle: React.CSSProperties = {
+    width,
+    height,
+    border: `${centerFrameStrokeWidth}px solid rgba(0, 0, 0, 0.5)`,
+    boxShadow: `0 0 0 ${centerFrameStrokeWidth}px rgba(255, 255, 255, 0.5)`,
+  };
 
   // Calculate clip-path for checkerboard
   const x = offsetX;
@@ -4441,6 +4448,13 @@ export function Canvas() {
           className="gradient-preview-canvas"
           data-testid="gradient-preview-canvas"
         />
+        {tilingPreviewActive ? (
+          <div
+            className="tiling-center-frame"
+            data-testid="tiling-center-frame"
+            style={tilingCenterFrameStyle}
+          />
+        ) : null}
       </div>
       {showDomCursor && !brushQuickPanelHovering && (
         <div
