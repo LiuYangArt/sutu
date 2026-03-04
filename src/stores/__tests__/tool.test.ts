@@ -5,6 +5,8 @@ import { appHyphenStorageKey } from '@/constants/appMeta';
 interface PersistedBrushSettingsPayload {
   state?: {
     recentSwatches?: string[];
+    tilingEnabled?: boolean;
+    tilingPreviewEnabled?: boolean;
     brushTexture?: PersistedTextureRef | null;
     brushProfile?: {
       texture?: PersistedTextureRef | null;
@@ -56,6 +58,8 @@ describe('ToolStore', () => {
       brushColor: '#000000',
       backgroundColor: '#ffffff',
       recentSwatches: [],
+      tilingEnabled: false,
+      tilingPreviewEnabled: false,
       brushFlow: 1,
       brushOpacity: 1,
       brushHardness: 100,
@@ -115,6 +119,31 @@ describe('ToolStore', () => {
       expect(state.brushFlow).toBeCloseTo(0.25);
       expect(state.brushHardness).toBe(42);
       expect(state.eraserProfile.size).toBe(16);
+    });
+  });
+
+  describe('tiling state', () => {
+    it('keeps preview disabled when tiling is off', () => {
+      const store = useToolStore.getState();
+
+      store.setTilingPreviewEnabled(true);
+      expect(useToolStore.getState().tilingPreviewEnabled).toBe(false);
+
+      store.toggleTilingPreview();
+      expect(useToolStore.getState().tilingPreviewEnabled).toBe(false);
+    });
+
+    it('auto-disables preview when tiling is turned off', () => {
+      const store = useToolStore.getState();
+
+      store.setTilingEnabled(true);
+      store.setTilingPreviewEnabled(true);
+      expect(useToolStore.getState().tilingPreviewEnabled).toBe(true);
+
+      store.setTilingEnabled(false);
+      const state = useToolStore.getState();
+      expect(state.tilingEnabled).toBe(false);
+      expect(state.tilingPreviewEnabled).toBe(false);
     });
   });
 
@@ -206,6 +235,16 @@ describe('ToolStore', () => {
   });
 
   describe('persistence', () => {
+    it('persists tiling mode flags', () => {
+      const store = useToolStore.getState();
+      store.setTilingEnabled(true);
+      store.setTilingPreviewEnabled(true);
+
+      const parsed = readPersistedBrushSettings();
+      expect(parsed.state?.tilingEnabled).toBe(true);
+      expect(parsed.state?.tilingPreviewEnabled).toBe(true);
+    });
+
     it('persists recent swatches with canonical order', () => {
       const store = useToolStore.getState();
       store.addRecentSwatch('#00aa00');
@@ -349,6 +388,25 @@ describe('ToolStore', () => {
       expect(state.dualBrush.texture?.width).toBe(40);
       expect(state.dualBrush.texture?.height).toBe(64);
       expect(state.brushProfile.dualBrush.texture?.id).toBe('legacy-dual-tip');
+    });
+
+    it('migrates v9 payload by backfilling tiling flags with safe defaults', async () => {
+      window.localStorage.setItem(
+        appHyphenStorageKey('brush-settings'),
+        JSON.stringify({
+          state: {
+            brushColor: '#112233',
+            tilingPreviewEnabled: true,
+          },
+          version: 9,
+        })
+      );
+
+      await useToolStore.persist.rehydrate();
+
+      const state = useToolStore.getState();
+      expect(state.tilingEnabled).toBe(false);
+      expect(state.tilingPreviewEnabled).toBe(false);
     });
   });
 

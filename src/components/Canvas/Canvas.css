@@ -23,6 +23,7 @@
 }
 
 .gpu-canvas,
+.tiling-preview-canvas,
 .main-canvas,
 .gradient-preview-canvas {
   position: absolute;
@@ -33,6 +34,10 @@
 }
 
 .gpu-canvas {
+  z-index: 0;
+}
+
+.tiling-preview-canvas {
   z-index: 0;
 }
 

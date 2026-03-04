@@ -96,6 +96,7 @@ import {
 } from './gpuLayerStackPolicy';
 import { collectTileCoordsForRect, runGpuMovePreviewFrame } from './movePreviewGpuSync';
 import { buildPressureCurveLut } from '@/utils/pressureCurve';
+import { drawTilingPreviewFrame, resizeTilingPreviewCanvas } from './tilingPreview';
 import type { TransformMode } from '@/types/transform';
 import {
   dispatchGlobalContextMenuOpened,
@@ -367,6 +368,10 @@ const MIN_GPU_HISTORY_BUDGET_BYTES = 256 * 1024 * 1024;
 const MAX_GPU_HISTORY_BUDGET_BYTES = 1024 * 1024 * 1024;
 const GPU_HISTORY_BUDGET_RATIO = 0.2;
 const ENABLE_GPU_CURVES = true;
+const TILING_PREVIEW_ACTIVE_FPS = 12;
+const TILING_PREVIEW_ACTIVE_INTERVAL_MS = 1000 / TILING_PREVIEW_ACTIVE_FPS;
+const TILING_PREVIEW_FRAME_BUDGET_MS = 6;
+const TILING_PREVIEW_OVER_BUDGET_STREAK_LIMIT = 6;
 
 interface CompositeClipRect {
   left: number;
@@ -569,6 +574,7 @@ export function Canvas() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const gpuCanvasRef = useRef<HTMLCanvasElement>(null);
   const gradientPreviewCanvasRef = useRef<HTMLCanvasElement>(null);
+  const tilingPreviewCanvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const isDrawingRef = useRef(false);
   const brushCursorRef = useRef<HTMLDivElement>(null);
@@ -603,6 +609,13 @@ export function Canvas() {
     layerId: string;
     dirtyRect: CompositeClipRect | null;
   } | null>(null);
+  const tilingPreviewLoopRafRef = useRef<number | null>(null);
+  const tilingPreviewRefreshRafRef = useRef<number | null>(null);
+  const tilingPreviewLastFrameMsRef = useRef<number>(0);
+  const tilingPreviewOverBudgetStreakRef = useRef<number>(0);
+  const tilingPreviewStrokeEndOnlyRef = useRef<boolean>(false);
+  const tilingPreviewLastDrawingRef = useRef<boolean>(false);
+  const requestTilingPreviewRefreshRef = useRef<(mode?: 'normal' | 'force') => void>(() => {});
   const activeGpuTransformPreviewRef = useRef<FreeTransformGpuPreviewPayload | null>(null);
   const lastPointerClientPosRef = useRef<{ x: number; y: number } | null>(null);
   const curvesSessionRef = useRef<CurvesSessionState | null>(null);
@@ -697,6 +710,8 @@ export function Canvas() {
     pressureFlowEnabled,
     pressureOpacityEnabled,
     pressureSizeEnabled,
+    tilingEnabled,
+    tilingPreviewEnabled,
     eraserBackgroundMode,
   } = useToolStore();
 
@@ -1471,220 +1486,224 @@ export function Canvas() {
 
       if (!canvas || !renderer) return;
 
-      // Ensure display canvas buffer matches document size (needed for immediate resize/undo/redo)
-      const { width: docWidth, height: docHeight } = useDocumentStore.getState();
-      if (canvas.width !== docWidth) canvas.width = docWidth;
-      if (canvas.height !== docHeight) canvas.height = docHeight;
-      const gpuCanvas = gpuCanvasRef.current;
-      if (gpuCanvas) {
-        if (gpuCanvas.width !== docWidth) gpuCanvas.width = docWidth;
-        if (gpuCanvas.height !== docHeight) gpuCanvas.height = docHeight;
-      }
+      try {
+        // Ensure display canvas buffer matches document size (needed for immediate resize/undo/redo)
+        const { width: docWidth, height: docHeight } = useDocumentStore.getState();
+        if (canvas.width !== docWidth) canvas.width = docWidth;
+        if (canvas.height !== docHeight) canvas.height = docHeight;
+        const gpuCanvas = gpuCanvasRef.current;
+        if (gpuCanvas) {
+          if (gpuCanvas.width !== docWidth) gpuCanvas.width = docWidth;
+          if (gpuCanvas.height !== docHeight) gpuCanvas.height = docHeight;
+        }
 
-      const clipRect = options?.clipRect ?? null;
-      const movePreview = options?.movePreview ?? null;
-      const normalizedRegion = clipRect
-        ? (() => {
-            const x = Math.max(0, Math.floor(clipRect.left));
-            const y = Math.max(0, Math.floor(clipRect.top));
-            const right = Math.min(docWidth, Math.ceil(clipRect.right));
-            const bottom = Math.min(docHeight, Math.ceil(clipRect.bottom));
-            const width = right - x;
-            const height = bottom - y;
-            if (width <= 0 || height <= 0) return null;
-            return { x, y, width, height };
-          })()
-        : null;
-      const normalizedMovePreviewRect = movePreview?.dirtyRect
-        ? (() => {
-            const x = Math.max(0, Math.floor(movePreview.dirtyRect.left));
-            const y = Math.max(0, Math.floor(movePreview.dirtyRect.top));
-            const right = Math.min(docWidth, Math.ceil(movePreview.dirtyRect.right));
-            const bottom = Math.min(docHeight, Math.ceil(movePreview.dirtyRect.bottom));
-            if (right <= x || bottom <= y) return null;
-            return { left: x, top: y, right, bottom };
-          })()
-        : null;
+        const clipRect = options?.clipRect ?? null;
+        const movePreview = options?.movePreview ?? null;
+        const normalizedRegion = clipRect
+          ? (() => {
+              const x = Math.max(0, Math.floor(clipRect.left));
+              const y = Math.max(0, Math.floor(clipRect.top));
+              const right = Math.min(docWidth, Math.ceil(clipRect.right));
+              const bottom = Math.min(docHeight, Math.ceil(clipRect.bottom));
+              const width = right - x;
+              const height = bottom - y;
+              if (width <= 0 || height <= 0) return null;
+              return { x, y, width, height };
+            })()
+          : null;
+        const normalizedMovePreviewRect = movePreview?.dirtyRect
+          ? (() => {
+              const x = Math.max(0, Math.floor(movePreview.dirtyRect.left));
+              const y = Math.max(0, Math.floor(movePreview.dirtyRect.top));
+              const right = Math.min(docWidth, Math.ceil(movePreview.dirtyRect.right));
+              const bottom = Math.min(docHeight, Math.ceil(movePreview.dirtyRect.bottom));
+              if (right <= x || bottom <= y) return null;
+              return { left: x, top: y, right, bottom };
+            })()
+          : null;
 
-      const useGpuPath =
-        gpuDisplayActive &&
-        !!gpuRendererRef.current &&
-        !options?.forceCpu &&
-        (normalizedRegion === null || !!movePreview);
-      if (isGpuTransformDiagEnabled()) {
-        logGpuTransformDiag('Canvas', 'compositeAndRender:decision', {
-          useGpuPath,
-          gpuDisplayActive,
-          hasGpuRenderer: !!gpuRendererRef.current,
-          forceCpu: options?.forceCpu === true,
-          hasNormalizedRegion: normalizedRegion !== null,
-          hasMovePreview: !!movePreview,
-          hasTransformPreview: !!activeGpuTransformPreviewRef.current,
-        });
-      }
-      if (useGpuPath) {
-        const gpuRenderer = gpuRendererRef.current;
-        if (!gpuRenderer) return;
-        const visibleGpuLayers = getVisibleGpuRenderableLayers();
-        const activeTransformPreview = movePreview ? null : activeGpuTransformPreviewRef.current;
-        const transformPreviewCandidate = activeTransformPreview?.transforms[0] ?? null;
-        const canRenderTransformPreview =
-          !!activeTransformPreview &&
-          activeTransformPreview.transforms.length === 1 &&
-          !!activeTransformPreview.activeLayerId &&
-          !!transformPreviewCandidate &&
-          transformPreviewCandidate.layerId === activeTransformPreview.activeLayerId &&
-          !!transformPreviewCandidate.baseLayerCanvas;
-        if (activeTransformPreview && !canRenderTransformPreview) {
-          logGpuTransformDiag('Canvas', 'compositeAndRender:transform-preview-skip', {
-            activeLayerId: activeTransformPreview.activeLayerId,
-            transformCount: activeTransformPreview.transforms.length,
-            hasTransform: !!transformPreviewCandidate,
-            transformLayerId: transformPreviewCandidate?.layerId ?? null,
-            hasBaseLayerCanvas: !!transformPreviewCandidate?.baseLayerCanvas,
+        const useGpuPath =
+          gpuDisplayActive &&
+          !!gpuRendererRef.current &&
+          !options?.forceCpu &&
+          (normalizedRegion === null || !!movePreview);
+        if (isGpuTransformDiagEnabled()) {
+          logGpuTransformDiag('Canvas', 'compositeAndRender:decision', {
+            useGpuPath,
+            gpuDisplayActive,
+            hasGpuRenderer: !!gpuRendererRef.current,
+            forceCpu: options?.forceCpu === true,
+            hasNormalizedRegion: normalizedRegion !== null,
+            hasMovePreview: !!movePreview,
+            hasTransformPreview: !!activeGpuTransformPreviewRef.current,
           });
         }
-        if (canRenderTransformPreview && transformPreviewCandidate) {
-          const transform = transformPreviewCandidate;
-          logGpuTransformDiag('Canvas', 'compositeAndRender:transform-preview-hit', {
-            layerId: transform.layerId,
-            quality: transform.quality,
-            dirtyRect: transform.dirtyRect,
-          });
-          for (const visibleLayer of visibleGpuLayers) {
-            if (visibleLayer.id === transform.layerId) {
-              gpuRenderer.syncLayerTilesFromCanvas(
-                visibleLayer.id,
-                transform.baseLayerCanvas!,
-                resolveTileCoordsForRectWithFallback(
-                  transform.dirtyRect,
-                  docWidth,
-                  docHeight,
-                  GPU_TILE_SIZE
-                )
-              );
-              continue;
-            }
-            const sourceLayer = renderer.getLayer(visibleLayer.id);
-            if (!sourceLayer) continue;
-            gpuRenderer.syncLayerFromCanvas(
-              visibleLayer.id,
-              sourceLayer.canvas,
-              visibleLayer.revision
-            );
+        if (useGpuPath) {
+          const gpuRenderer = gpuRendererRef.current;
+          if (!gpuRenderer) return;
+          const visibleGpuLayers = getVisibleGpuRenderableLayers();
+          const activeTransformPreview = movePreview ? null : activeGpuTransformPreviewRef.current;
+          const transformPreviewCandidate = activeTransformPreview?.transforms[0] ?? null;
+          const canRenderTransformPreview =
+            !!activeTransformPreview &&
+            activeTransformPreview.transforms.length === 1 &&
+            !!activeTransformPreview.activeLayerId &&
+            !!transformPreviewCandidate &&
+            transformPreviewCandidate.layerId === activeTransformPreview.activeLayerId &&
+            !!transformPreviewCandidate.baseLayerCanvas;
+          if (activeTransformPreview && !canRenderTransformPreview) {
+            logGpuTransformDiag('Canvas', 'compositeAndRender:transform-preview-skip', {
+              activeLayerId: activeTransformPreview.activeLayerId,
+              transformCount: activeTransformPreview.transforms.length,
+              hasTransform: !!transformPreviewCandidate,
+              transformLayerId: transformPreviewCandidate?.layerId ?? null,
+              hasBaseLayerCanvas: !!transformPreviewCandidate?.baseLayerCanvas,
+            });
           }
-          pendingMovePreviewRestoreRef.current = null;
-          gpuRenderer.renderLayerStackFrameWithTransformPreview({
-            layers: visibleGpuLayers,
-            activeLayerId: transform.layerId,
-            transforms: activeTransformPreview.transforms,
+          if (canRenderTransformPreview && transformPreviewCandidate) {
+            const transform = transformPreviewCandidate;
+            logGpuTransformDiag('Canvas', 'compositeAndRender:transform-preview-hit', {
+              layerId: transform.layerId,
+              quality: transform.quality,
+              dirtyRect: transform.dirtyRect,
+            });
+            for (const visibleLayer of visibleGpuLayers) {
+              if (visibleLayer.id === transform.layerId) {
+                gpuRenderer.syncLayerTilesFromCanvas(
+                  visibleLayer.id,
+                  transform.baseLayerCanvas!,
+                  resolveTileCoordsForRectWithFallback(
+                    transform.dirtyRect,
+                    docWidth,
+                    docHeight,
+                    GPU_TILE_SIZE
+                  )
+                );
+                continue;
+              }
+              const sourceLayer = renderer.getLayer(visibleLayer.id);
+              if (!sourceLayer) continue;
+              gpuRenderer.syncLayerFromCanvas(
+                visibleLayer.id,
+                sourceLayer.canvas,
+                visibleLayer.revision
+              );
+            }
+            pendingMovePreviewRestoreRef.current = null;
+            gpuRenderer.renderLayerStackFrameWithTransformPreview({
+              layers: visibleGpuLayers,
+              activeLayerId: transform.layerId,
+              transforms: activeTransformPreview.transforms,
+            });
+            const ctx = canvas.getContext('2d');
+            if (ctx) ctx.clearRect(0, 0, docWidth, docHeight);
+            gpuCanvasClearedForCpuRef.current = false;
+            logGpuTransformDiag('Canvas', 'compositeAndRender:transform-preview-rendered', {
+              layerId: transform.layerId,
+            });
+            return;
+          }
+          logGpuTransformDiag('Canvas', 'compositeAndRender:move-preview-path', {
+            hasMovePreview: !!movePreview,
+            pendingRestoreLayerId: pendingMovePreviewRestoreRef.current?.layerId ?? null,
+          });
+          pendingMovePreviewRestoreRef.current = runGpuMovePreviewFrame({
+            gpuRenderer,
+            visibleLayers: visibleGpuLayers,
+            movePreview: movePreview
+              ? {
+                  layerId: movePreview.layerId,
+                  canvas: movePreview.canvas,
+                  dirtyRect: normalizedMovePreviewRect,
+                }
+              : null,
+            pendingRestore: pendingMovePreviewRestoreRef.current,
+            getLayerCanvas: (layerId: string) => renderer.getLayer(layerId)?.canvas ?? null,
+            width: docWidth,
+            height: docHeight,
+            tileSize: GPU_TILE_SIZE,
+            onRender: (layers) => {
+              gpuRenderer.renderLayerStackFrame({
+                layers,
+                activeLayerId,
+                scratchTexture: null,
+                strokeOpacity: 1,
+                compositeMode: 'paint',
+                renderScale: getGpuRenderScale(),
+              });
+            },
           });
           const ctx = canvas.getContext('2d');
           if (ctx) ctx.clearRect(0, 0, docWidth, docHeight);
           gpuCanvasClearedForCpuRef.current = false;
-          logGpuTransformDiag('Canvas', 'compositeAndRender:transform-preview-rendered', {
-            layerId: transform.layerId,
+          logGpuTransformDiag('Canvas', 'compositeAndRender:move-preview-rendered', {
+            restoreLayerId: pendingMovePreviewRestoreRef.current?.layerId ?? null,
           });
           return;
         }
-        logGpuTransformDiag('Canvas', 'compositeAndRender:move-preview-path', {
-          hasMovePreview: !!movePreview,
-          pendingRestoreLayerId: pendingMovePreviewRestoreRef.current?.layerId ?? null,
-        });
-        pendingMovePreviewRestoreRef.current = runGpuMovePreviewFrame({
-          gpuRenderer,
-          visibleLayers: visibleGpuLayers,
-          movePreview: movePreview
-            ? {
-                layerId: movePreview.layerId,
-                canvas: movePreview.canvas,
-                dirtyRect: normalizedMovePreviewRect,
-              }
-            : null,
-          pendingRestore: pendingMovePreviewRestoreRef.current,
-          getLayerCanvas: (layerId: string) => renderer.getLayer(layerId)?.canvas ?? null,
-          width: docWidth,
-          height: docHeight,
-          tileSize: GPU_TILE_SIZE,
-          onRender: (layers) => {
-            gpuRenderer.renderLayerStackFrame({
-              layers,
-              activeLayerId,
-              scratchTexture: null,
-              strokeOpacity: 1,
-              compositeMode: 'paint',
-              renderScale: getGpuRenderScale(),
-            });
-          },
-        });
+
+        if (activeGpuTransformPreviewRef.current) {
+          logGpuTransformDiag('Canvas', 'compositeAndRender:cpu-path-with-transform-preview', {
+            gpuDisplayActive,
+            forceCpu: options?.forceCpu === true,
+            hasNormalizedRegion: normalizedRegion !== null,
+            hasMovePreview: !!movePreview,
+          });
+        }
+        if (gpuDisplayActive && gpuRendererRef.current && !gpuCanvasClearedForCpuRef.current) {
+          gpuRendererRef.current.renderLayerStackFrame({
+            layers: [],
+            activeLayerId: null,
+            scratchTexture: null,
+            strokeOpacity: 1,
+            compositeMode: 'paint',
+            renderScale: 1,
+          });
+          gpuCanvasClearedForCpuRef.current = true;
+        }
+
         const ctx = canvas.getContext('2d');
-        if (ctx) ctx.clearRect(0, 0, docWidth, docHeight);
-        gpuCanvasClearedForCpuRef.current = false;
-        logGpuTransformDiag('Canvas', 'compositeAndRender:move-preview-rendered', {
-          restoreLayerId: pendingMovePreviewRestoreRef.current?.layerId ?? null,
-        });
-        return;
-      }
+        if (!ctx) return;
 
-      if (activeGpuTransformPreviewRef.current) {
-        logGpuTransformDiag('Canvas', 'compositeAndRender:cpu-path-with-transform-preview', {
-          gpuDisplayActive,
-          forceCpu: options?.forceCpu === true,
-          hasNormalizedRegion: normalizedRegion !== null,
-          hasMovePreview: !!movePreview,
-        });
-      }
-      if (gpuDisplayActive && gpuRendererRef.current && !gpuCanvasClearedForCpuRef.current) {
-        gpuRendererRef.current.renderLayerStackFrame({
-          layers: [],
-          activeLayerId: null,
-          scratchTexture: null,
-          strokeOpacity: 1,
-          compositeMode: 'paint',
-          renderScale: 1,
-        });
-        gpuCanvasClearedForCpuRef.current = true;
-      }
-
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
-
-      const movePreviewSource: LayerMovePreview | undefined = movePreview
-        ? {
-            activeLayerId: movePreview.layerId,
-            canvas: movePreview.canvas,
-          }
-        : undefined;
-      const compositeCanvas = renderer.composite(
-        undefined,
-        normalizedRegion ?? undefined,
-        movePreviewSource
-      );
-      if (normalizedRegion) {
-        logGpuTransformDiag('Canvas', 'compositeAndRender:cpu-region', normalizedRegion);
-        ctx.clearRect(
-          normalizedRegion.x,
-          normalizedRegion.y,
-          normalizedRegion.width,
-          normalizedRegion.height
+        const movePreviewSource: LayerMovePreview | undefined = movePreview
+          ? {
+              activeLayerId: movePreview.layerId,
+              canvas: movePreview.canvas,
+            }
+          : undefined;
+        const compositeCanvas = renderer.composite(
+          undefined,
+          normalizedRegion ?? undefined,
+          movePreviewSource
         );
-        ctx.drawImage(
-          compositeCanvas,
-          normalizedRegion.x,
-          normalizedRegion.y,
-          normalizedRegion.width,
-          normalizedRegion.height,
-          normalizedRegion.x,
-          normalizedRegion.y,
-          normalizedRegion.width,
-          normalizedRegion.height
-        );
-        return;
-      }
+        if (normalizedRegion) {
+          logGpuTransformDiag('Canvas', 'compositeAndRender:cpu-region', normalizedRegion);
+          ctx.clearRect(
+            normalizedRegion.x,
+            normalizedRegion.y,
+            normalizedRegion.width,
+            normalizedRegion.height
+          );
+          ctx.drawImage(
+            compositeCanvas,
+            normalizedRegion.x,
+            normalizedRegion.y,
+            normalizedRegion.width,
+            normalizedRegion.height,
+            normalizedRegion.x,
+            normalizedRegion.y,
+            normalizedRegion.width,
+            normalizedRegion.height
+          );
+          return;
+        }
 
-      logGpuTransformDiag('Canvas', 'compositeAndRender:cpu-full');
-      ctx.clearRect(0, 0, docWidth, docHeight);
-      ctx.drawImage(compositeCanvas, 0, 0);
+        logGpuTransformDiag('Canvas', 'compositeAndRender:cpu-full');
+        ctx.clearRect(0, 0, docWidth, docHeight);
+        ctx.drawImage(compositeCanvas, 0, 0);
+      } finally {
+        requestTilingPreviewRefreshRef.current('normal');
+      }
     },
     [activeLayerId, getGpuRenderScale, getVisibleGpuRenderableLayers, gpuDisplayActive]
   );
@@ -2729,6 +2748,152 @@ export function Canvas() {
   }, [gpuDisplayActive, activeLayerId, syncGpuLayerToCpu, compositeAndRender]);
 
   const showGpuCanvas = gpuDisplayActive || keepGpuCanvasVisible;
+  const tilingPreviewActive = tilingEnabled && tilingPreviewEnabled;
+
+  const clearTilingPreviewCanvas = useCallback((): void => {
+    const previewCanvas = tilingPreviewCanvasRef.current;
+    if (!previewCanvas) return;
+    const ctx = previewCanvas.getContext('2d');
+    if (!ctx) return;
+    ctx.clearRect(0, 0, previewCanvas.width, previewCanvas.height);
+  }, []);
+
+  const drawTilingPreview = useCallback(
+    (mode: 'normal' | 'force'): boolean => {
+      const previewCanvas = tilingPreviewCanvasRef.current;
+      if (!previewCanvas) return false;
+      if (!tilingPreviewActive) {
+        clearTilingPreviewCanvas();
+        return false;
+      }
+
+      const sourceCanvas = gpuDisplayActive ? gpuCanvasRef.current : canvasRef.current;
+      if (!sourceCanvas || width <= 0 || height <= 0) {
+        clearTilingPreviewCanvas();
+        return false;
+      }
+
+      const ctx = previewCanvas.getContext('2d');
+      if (!ctx) return false;
+
+      resizeTilingPreviewCanvas(previewCanvas, width, height);
+      const startMs = performance.now();
+      drawTilingPreviewFrame({
+        ctx,
+        source: sourceCanvas,
+        width,
+        height,
+      });
+      const elapsedMs = performance.now() - startMs;
+
+      if (mode === 'normal' && isDrawingRef.current) {
+        if (elapsedMs > TILING_PREVIEW_FRAME_BUDGET_MS) {
+          tilingPreviewOverBudgetStreakRef.current += 1;
+        } else {
+          tilingPreviewOverBudgetStreakRef.current = 0;
+        }
+        if (tilingPreviewOverBudgetStreakRef.current >= TILING_PREVIEW_OVER_BUDGET_STREAK_LIMIT) {
+          tilingPreviewStrokeEndOnlyRef.current = true;
+        }
+      } else if (!isDrawingRef.current) {
+        tilingPreviewOverBudgetStreakRef.current = 0;
+      }
+
+      return true;
+    },
+    [clearTilingPreviewCanvas, gpuDisplayActive, height, tilingPreviewActive, width]
+  );
+
+  const requestTilingPreviewRefresh = useCallback(
+    (mode: 'normal' | 'force' = 'normal'): void => {
+      if (!tilingPreviewActive) {
+        clearTilingPreviewCanvas();
+        return;
+      }
+
+      if (mode === 'force') {
+        drawTilingPreview('force');
+        return;
+      }
+
+      if (tilingPreviewRefreshRafRef.current !== null) {
+        return;
+      }
+
+      tilingPreviewRefreshRafRef.current = requestAnimationFrame(() => {
+        tilingPreviewRefreshRafRef.current = null;
+        drawTilingPreview('normal');
+      });
+    },
+    [clearTilingPreviewCanvas, drawTilingPreview, tilingPreviewActive]
+  );
+
+  useEffect(() => {
+    requestTilingPreviewRefreshRef.current = requestTilingPreviewRefresh;
+  }, [requestTilingPreviewRefresh]);
+
+  useEffect(() => {
+    if (!tilingPreviewActive) {
+      tilingPreviewStrokeEndOnlyRef.current = false;
+      tilingPreviewOverBudgetStreakRef.current = 0;
+      tilingPreviewLastDrawingRef.current = false;
+      tilingPreviewLastFrameMsRef.current = 0;
+      if (tilingPreviewLoopRafRef.current !== null) {
+        cancelAnimationFrame(tilingPreviewLoopRafRef.current);
+        tilingPreviewLoopRafRef.current = null;
+      }
+      if (tilingPreviewRefreshRafRef.current !== null) {
+        cancelAnimationFrame(tilingPreviewRefreshRafRef.current);
+        tilingPreviewRefreshRafRef.current = null;
+      }
+      clearTilingPreviewCanvas();
+      return;
+    }
+
+    requestTilingPreviewRefresh('force');
+    const loop = (now: number) => {
+      const drawing = isDrawingRef.current;
+      if (drawing) {
+        if (!tilingPreviewStrokeEndOnlyRef.current) {
+          const lastFrameMs = tilingPreviewLastFrameMsRef.current;
+          if (
+            lastFrameMs === 0 ||
+            now - tilingPreviewLastFrameMsRef.current >= TILING_PREVIEW_ACTIVE_INTERVAL_MS
+          ) {
+            tilingPreviewLastFrameMsRef.current = now;
+            drawTilingPreview('normal');
+          }
+        }
+      } else {
+        if (tilingPreviewLastDrawingRef.current) {
+          tilingPreviewStrokeEndOnlyRef.current = false;
+          tilingPreviewOverBudgetStreakRef.current = 0;
+          tilingPreviewLastFrameMsRef.current = 0;
+          drawTilingPreview('force');
+        }
+      }
+
+      tilingPreviewLastDrawingRef.current = drawing;
+      tilingPreviewLoopRafRef.current = requestAnimationFrame(loop);
+    };
+
+    tilingPreviewLoopRafRef.current = requestAnimationFrame(loop);
+    return () => {
+      if (tilingPreviewLoopRafRef.current !== null) {
+        cancelAnimationFrame(tilingPreviewLoopRafRef.current);
+        tilingPreviewLoopRafRef.current = null;
+      }
+      if (tilingPreviewRefreshRafRef.current !== null) {
+        cancelAnimationFrame(tilingPreviewRefreshRafRef.current);
+        tilingPreviewRefreshRafRef.current = null;
+      }
+    };
+  }, [
+    clearTilingPreviewCanvas,
+    drawTilingPreview,
+    requestTilingPreviewRefresh,
+    tilingPreviewActive,
+  ]);
 
   const exportGpuLayerImageData = useCallback(
     async (layerId: string): Promise<ImageData | null> => {
@@ -2983,6 +3148,7 @@ export function Canvas() {
       noiseDensityJitter: LOCKED_NOISE_SETTINGS.densityJitter,
       dualBrushEnabled,
       dualBrush,
+      tilingEnabled,
       strokeCompositeMode,
       selectionHandledByGpu:
         gpuDisplayActive &&
@@ -3031,6 +3197,7 @@ export function Canvas() {
     noiseEnabled,
     dualBrushEnabled,
     dualBrush,
+    tilingEnabled,
     gpuDisplayActive,
     gpuSelectionPipelineV2Enabled,
     hasSelection,
@@ -4229,6 +4396,18 @@ export function Canvas() {
         previewSelectionPaths={freeTransform.previewSelectionPaths}
       />
       <div className="canvas-viewport" style={viewportStyle}>
+        <canvas
+          ref={tilingPreviewCanvasRef}
+          width={Math.max(1, width * 3)}
+          height={Math.max(1, height * 3)}
+          className="tiling-preview-canvas"
+          data-testid="tiling-preview-canvas"
+          style={{
+            display: tilingPreviewActive ? 'block' : 'none',
+            left: -width,
+            top: -height,
+          }}
+        />
         <canvas
           ref={gpuCanvasRef}
           width={width}

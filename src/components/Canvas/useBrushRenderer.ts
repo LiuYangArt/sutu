@@ -61,6 +61,7 @@ import { computeTextureDepth } from '@/utils/textureDynamics';
 import { useSelectionStore } from '@/stores/selection';
 import { useToastStore } from '@/stores/toast';
 import { logTabletTrace } from '@/utils/tabletTrace';
+import { computeTilingReplicaPositions } from './tilingDab';
 import {
   DualBrushSecondaryPipeline,
   KritaPressurePipeline,
@@ -345,6 +346,8 @@ export interface BrushRenderConfig {
   // Dual Brush settings (Photoshop-compatible)
   dualBrushEnabled: boolean;
   dualBrush?: DualBrushSettings;
+  // Tileable stroke mode (replicate dabs across wrapping edges)
+  tilingEnabled?: boolean;
   // When true, selection clipping is fully handled in GPU compositing shader.
   selectionHandledByGpu?: boolean;
   strokeCompositeMode: StrokeCompositeMode;
@@ -691,11 +694,34 @@ export function useBrushRenderer({
     [backend]
   );
 
+  const stampDabWithTiling = useCallback(
+    (dabParams: DabParams, tilingEnabled: boolean): void => {
+      const radius = Number.isFinite(dabParams.size) ? Math.max(0, dabParams.size * 0.5) : 0;
+      const targets = computeTilingReplicaPositions({
+        x: dabParams.x,
+        y: dabParams.y,
+        radius,
+        width,
+        height,
+        enabled: tilingEnabled,
+      });
+      for (const target of targets) {
+        stampDabToBackend({
+          ...dabParams,
+          x: target.x,
+          y: target.y,
+        });
+      }
+    },
+    [height, stampDabToBackend, width]
+  );
+
   const stampSecondaryDabs = useCallback(
     (
       dabs: Array<{ x: number; y: number }>,
       secondarySize: number,
-      dualBrushSettings: DualBrushSettings
+      dualBrushSettings: DualBrushSettings,
+      tilingEnabled: boolean
     ): void => {
       for (const secDab of dabs) {
         let secondaryDirection = 0;
@@ -708,31 +734,41 @@ export function useBrushRenderer({
           );
         }
         prevSecondaryDabPosRef.current = { x: secDab.x, y: secDab.y };
+        const targets = computeTilingReplicaPositions({
+          x: secDab.x,
+          y: secDab.y,
+          radius: Number.isFinite(secondarySize) ? Math.max(0, secondarySize * 0.5) : 0,
+          width,
+          height,
+          enabled: tilingEnabled,
+        });
 
-        if (backend === 'gpu' && gpuBufferRef.current) {
-          gpuBufferRef.current.stampSecondaryDab(
-            secDab.x,
-            secDab.y,
-            secondarySize,
-            dualBrushSettings,
-            (secondaryDirection * Math.PI) / 180
-          );
-        } else {
-          const cpuBuffer = ensureCPUBuffer();
-          cpuBuffer.stampSecondaryDab(
-            secDab.x,
-            secDab.y,
-            secondarySize,
-            {
-              ...dualBrushSettings,
-              brushTexture: dualBrushSettings.texture,
-            },
-            (secondaryDirection * Math.PI) / 180
-          );
+        for (const target of targets) {
+          if (backend === 'gpu' && gpuBufferRef.current) {
+            gpuBufferRef.current.stampSecondaryDab(
+              target.x,
+              target.y,
+              secondarySize,
+              dualBrushSettings,
+              (secondaryDirection * Math.PI) / 180
+            );
+          } else {
+            const cpuBuffer = ensureCPUBuffer();
+            cpuBuffer.stampSecondaryDab(
+              target.x,
+              target.y,
+              secondarySize,
+              {
+                ...dualBrushSettings,
+                brushTexture: dualBrushSettings.texture,
+              },
+              (secondaryDirection * Math.PI) / 180
+            );
+          }
         }
       }
     },
-    [backend, ensureCPUBuffer]
+    [backend, ensureCPUBuffer, height, width]
   );
 
   const resolveStrokeLockedConfig = useCallback((config: BrushRenderConfig): BrushRenderConfig => {
@@ -787,6 +823,7 @@ export function useBrushRenderer({
         config.colorDynamicsEnabled &&
         config.colorDynamics &&
         isColorDynamicsActive(config.colorDynamics);
+      const tilingEnabled = config.tilingEnabled === true;
       const colorDynamicsApplyPerTip = config.colorDynamics?.applyPerTip !== false;
       let strokeColorJitterSample: ColorJitterSample | undefined;
       if (useColorDynamics && !colorDynamicsApplyPerTip) {
@@ -991,11 +1028,11 @@ export function useBrushRenderer({
             spacing: config.spacing,
           };
 
-          stampDabToBackend(dabParams);
+          stampDabWithTiling(dabParams, tilingEnabled);
         }
       }
     },
-    [backend, mapStamperPressureToBrush, resolveDabFlowAndOpacity, stampDabToBackend]
+    [backend, mapStamperPressureToBrush, resolveDabFlowAndOpacity, stampDabWithTiling]
   );
 
   const setFinalizeDebugSnapshot = useCallback(
@@ -1059,7 +1096,8 @@ export function useBrushRenderer({
         stampSecondaryDabs(
           secondaryFinalizeDabs,
           dualBrushLock.dualBrush.size,
-          dualBrushLock.dualBrush
+          dualBrushLock.dualBrush,
+          config.tilingEnabled === true
         );
       }
       if (finalizeDabs.length > 0) {
@@ -1318,7 +1356,12 @@ export function useBrushRenderer({
         );
 
         const secondaryResult = secondaryPipelineRef.current.processSample(rawSample);
-        stampSecondaryDabs(secondaryResult.paint_infos, secondarySize, dualBrushSettings);
+        stampSecondaryDabs(
+          secondaryResult.paint_infos,
+          secondarySize,
+          dualBrushSettings,
+          effectiveConfig.tilingEnabled === true
+        );
       }
 
       lastPointerDynamicsRef.current = { tiltX, tiltY, rotation };
