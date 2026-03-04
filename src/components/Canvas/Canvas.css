@@ -23,6 +23,7 @@
 }
 
 .gpu-canvas,
+.tiling-preview-canvas,
 .main-canvas,
 .gradient-preview-canvas {
   position: absolute;
@@ -36,12 +37,25 @@
   z-index: 0;
 }
 
+.tiling-preview-canvas {
+  z-index: 0;
+}
+
 .main-canvas {
   z-index: 1;
 }
 
 .gradient-preview-canvas {
   z-index: 2;
+}
+
+.tiling-center-frame {
+  position: absolute;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  pointer-events: none;
+  z-index: 3;
 }
 
 /* Screen-space checkerboard background */

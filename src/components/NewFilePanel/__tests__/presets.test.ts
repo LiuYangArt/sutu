@@ -7,9 +7,10 @@ import {
 } from '../presets';
 
 describe('new file presets', () => {
-  it('includes expected paper and device preset dimensions', () => {
+  it('includes expected paper, device, and texture preset dimensions', () => {
     const a4 = DEFAULT_SIZE_PRESETS.find((preset) => preset.id === 'paper-a4');
     const p4k = DEFAULT_SIZE_PRESETS.find((preset) => preset.id === 'device-4k');
+    const t2k = DEFAULT_SIZE_PRESETS.find((preset) => preset.id === 'texture-2k');
 
     expect(a4).toBeDefined();
     expect(a4?.width).toBe(2480);
@@ -18,6 +19,11 @@ describe('new file presets', () => {
     expect(p4k).toBeDefined();
     expect(p4k?.width).toBe(3840);
     expect(p4k?.height).toBe(2160);
+
+    expect(t2k).toBeDefined();
+    expect(t2k?.width).toBe(2048);
+    expect(t2k?.height).toBe(2048);
+    expect(t2k?.group).toBe('texture');
   });
 
   it('applies preset orientation by swapping width and height when needed', () => {
@@ -46,6 +52,10 @@ describe('new file presets', () => {
     expect(findPresetMatchByDimensions(1200, 1600, all)).toEqual({
       presetId: 'custom-card',
       orientation: 'portrait',
+    });
+    expect(findPresetMatchByDimensions(2048, 2048, all)).toEqual({
+      presetId: 'texture-2k',
+      orientation: 'landscape',
     });
     expect(findPresetMatchByDimensions(999, 999, all)).toBeNull();
   });

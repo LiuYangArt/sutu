@@ -25,6 +25,7 @@ function seedI18n(): void {
           'toolbar.menu.saveAs': 'Save As',
           'toolbar.menu.export': 'Quick Export',
           'toolbar.menu.settings': 'Settings',
+          'toolbar.menu.about': 'About',
           'toolbar.menu.panels': 'Panels',
           'toolbar.menu.panels.brushSettings': 'Brush Settings',
           'toolbar.menu.panels.gradientEditor': 'Gradient Editor',
@@ -46,6 +47,9 @@ function seedI18n(): void {
           'toolbar.brush.pressureAffectsSize': 'Pressure affects size',
           'toolbar.brush.pressureAffectsFlow': 'Pressure affects flow',
           'toolbar.brush.pressureAffectsOpacity': 'Pressure affects opacity',
+          'toolbar.brush.tiling': 'Tiling',
+          'toolbar.brush.tilingPreview': 'Tiling Preview',
+          'toolbar.brush.tilingPreviewDisabledHint': 'Enable Tiling first to use preview',
           'toolbar.brush.openBrushLibrary': 'Brush Library (Ctrl+F5)',
           'toolbar.brush.openBrushSettings': 'Brush Settings',
           'transform.mode.auto': 'Auto',
@@ -95,6 +99,8 @@ describe('Toolbar i18n rendering', () => {
     useToolStore.setState((state) => ({
       ...state,
       currentTool: 'brush',
+      tilingEnabled: false,
+      tilingPreviewEnabled: false,
     }));
     useTransformToolbarStore.getState().reset();
   });
@@ -136,5 +142,42 @@ describe('Toolbar i18n rendering', () => {
     expect(options).toEqual(['Auto', 'Warp']);
     expect(screen.getByRole('button', { name: 'Commit' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
+  });
+
+  it('renders tiling controls and keeps preview disabled before tiling is enabled', () => {
+    render(<Toolbar />);
+
+    const tilingButton = screen.getByRole('button', { name: 'Tiling' });
+    const previewButton = screen.getByRole('button', { name: 'Tiling Preview' });
+
+    expect(previewButton).toBeDisabled();
+
+    fireEvent.click(tilingButton);
+    expect(useToolStore.getState().tilingEnabled).toBe(true);
+    expect(previewButton).not.toBeDisabled();
+
+    fireEvent.click(previewButton);
+    expect(useToolStore.getState().tilingPreviewEnabled).toBe(true);
+  });
+
+  it('restores preview preference when tiling is toggled off and on', () => {
+    render(<Toolbar />);
+
+    const tilingButton = screen.getByRole('button', { name: 'Tiling' });
+    const previewButton = screen.getByRole('button', { name: 'Tiling Preview' });
+
+    fireEvent.click(tilingButton);
+    fireEvent.click(previewButton);
+    expect(useToolStore.getState().tilingPreviewEnabled).toBe(true);
+
+    fireEvent.click(tilingButton);
+    expect(useToolStore.getState().tilingEnabled).toBe(false);
+    expect(useToolStore.getState().tilingPreviewEnabled).toBe(true);
+    expect(previewButton).toBeDisabled();
+
+    fireEvent.click(tilingButton);
+    expect(useToolStore.getState().tilingEnabled).toBe(true);
+    expect(useToolStore.getState().tilingPreviewEnabled).toBe(true);
+    expect(previewButton).not.toBeDisabled();
   });
 });

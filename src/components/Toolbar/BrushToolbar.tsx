@@ -149,6 +149,10 @@ export function BrushToolbar(): JSX.Element {
     togglePressureFlow,
     pressureOpacityEnabled,
     togglePressureOpacity,
+    tilingEnabled,
+    tilingPreviewEnabled,
+    toggleTiling,
+    toggleTilingPreview,
     eraserBackgroundMode,
     toggleEraserBackgroundMode,
   } = useToolStore();
@@ -277,6 +281,27 @@ export function BrushToolbar(): JSX.Element {
             : t('toolbar.brush.eraseToTransparent')}
         </button>
       )}
+
+      <button
+        className={`tool-option-btn ${tilingEnabled ? 'active' : ''}`}
+        onClick={toggleTiling}
+        title={t('toolbar.brush.tiling')}
+      >
+        {t('toolbar.brush.tiling')}
+      </button>
+
+      <button
+        className={`tool-option-btn ${tilingPreviewEnabled ? 'active' : ''}`}
+        onClick={toggleTilingPreview}
+        disabled={!tilingEnabled}
+        title={
+          tilingEnabled
+            ? t('toolbar.brush.tilingPreview')
+            : t('toolbar.brush.tilingPreviewDisabledHint')
+        }
+      >
+        {t('toolbar.brush.tilingPreview')}
+      </button>
 
       <button
         className="tool-btn"

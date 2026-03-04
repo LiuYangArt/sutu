@@ -54,18 +54,22 @@ export function NewFilePanel({
   const pushToast = useToastStore((s) => s.pushToast);
 
   const allSizePresets = useMemo(() => buildAllSizePresets(customSizePresets), [customSizePresets]);
-  const paperPresets = useMemo(
-    () => allSizePresets.filter((preset) => preset.group === 'paper'),
-    [allSizePresets]
-  );
-  const devicePresets = useMemo(
-    () => allSizePresets.filter((preset) => preset.group === 'device'),
-    [allSizePresets]
-  );
-  const customPresets = useMemo(
-    () => allSizePresets.filter((preset) => preset.group === 'custom'),
-    [allSizePresets]
-  );
+  const groupedPresets = useMemo(() => {
+    const grouped: Record<SizePreset['group'], SizePreset[]> = {
+      paper: [],
+      device: [],
+      texture: [],
+      custom: [],
+    };
+    for (const preset of allSizePresets) {
+      grouped[preset.group].push(preset);
+    }
+    return grouped;
+  }, [allSizePresets]);
+  const paperPresets = groupedPresets.paper;
+  const devicePresets = groupedPresets.device;
+  const texturePresets = groupedPresets.texture;
+  const customPresets = groupedPresets.custom;
 
   const [width, setWidth] = useState(String(defaultValues.width));
   const [height, setHeight] = useState(String(defaultValues.height));
@@ -284,6 +288,13 @@ export function NewFilePanel({
                 </optgroup>
                 <optgroup label={t('newFile.group.device')}>
                   {devicePresets.map((preset) => (
+                    <option key={preset.id} value={preset.id}>
+                      {preset.name} ({preset.width} × {preset.height})
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label={t('newFile.group.texture')}>
+                  {texturePresets.map((preset) => (
                     <option key={preset.id} value={preset.id}>
                       {preset.name} ({preset.width} × {preset.height})
                     </option>

@@ -563,6 +563,8 @@ interface ToolState {
   brushColor: string;
   backgroundColor: string;
   recentSwatches: string[];
+  tilingEnabled: boolean;
+  tilingPreviewEnabled: boolean;
   brushTexture: BrushTexture | null; // Texture for sampled brushes (from ABR import)
 
   // Eraser settings (independent from brush)
@@ -635,6 +637,10 @@ interface ToolState {
   setBackgroundColor: (color: string) => void;
   setBrushTexture: (texture: BrushTexture | null) => void;
   clearBrushTexture: () => void;
+  setTilingEnabled: (enabled: boolean) => void;
+  toggleTiling: () => void;
+  setTilingPreviewEnabled: (enabled: boolean) => void;
+  toggleTilingPreview: () => void;
   setEraserSize: (size: number) => void;
   setEraserBackgroundMode: (mode: EraserBackgroundMode) => void;
   toggleEraserBackgroundMode: () => void;
@@ -896,6 +902,8 @@ export const useToolStore = create<ToolState>()(
         brushColor: '#000000',
         backgroundColor: '#ffffff',
         recentSwatches: [],
+        tilingEnabled: false,
+        tilingPreviewEnabled: false,
         brushTexture: null, // No texture by default (procedural brush)
         eraserSize: 20,
         eraserBackgroundMode: 'background-color',
@@ -1044,6 +1052,31 @@ export const useToolStore = create<ToolState>()(
           setWithActiveProfile(() => ({ brushTexture: cloneBrushTexture(texture) })),
 
         clearBrushTexture: () => setWithActiveProfile(() => ({ brushTexture: null })),
+
+        setTilingEnabled: (enabled) =>
+          set((state) => ({
+            tilingEnabled: enabled,
+            tilingPreviewEnabled: state.tilingPreviewEnabled,
+          })),
+
+        toggleTiling: () =>
+          set((state) => {
+            const nextEnabled = !state.tilingEnabled;
+            return {
+              tilingEnabled: nextEnabled,
+              tilingPreviewEnabled: state.tilingPreviewEnabled,
+            };
+          }),
+
+        setTilingPreviewEnabled: (enabled) =>
+          set((state) => ({
+            tilingPreviewEnabled: state.tilingEnabled ? enabled : false,
+          })),
+
+        toggleTilingPreview: () =>
+          set((state) => ({
+            tilingPreviewEnabled: state.tilingEnabled ? !state.tilingPreviewEnabled : false,
+          })),
 
         setEraserSize: (size) =>
           set((state) => {
@@ -1268,9 +1301,9 @@ export const useToolStore = create<ToolState>()(
     },
     {
       name: appHyphenStorageKey('brush-settings'),
-      version: 9,
+      version: 11,
       // Only persist brush-related settings, not current tool or runtime state
-      migrate: (persistedState: unknown) => {
+      migrate: (persistedState: unknown, _version) => {
         if (!isRecord(persistedState)) {
           return persistedState as ToolState;
         }
@@ -1323,6 +1356,8 @@ export const useToolStore = create<ToolState>()(
         const eraserBackgroundMode: EraserBackgroundMode =
           state.eraserBackgroundMode === 'transparent' ? 'transparent' : 'background-color';
         const recentSwatches = normalizeRecentSwatchList(state.recentSwatches);
+        const tilingEnabled = false;
+        const tilingPreviewEnabled = state.tilingPreviewEnabled === true;
 
         return {
           ...(state as unknown as ToolState),
@@ -1332,6 +1367,8 @@ export const useToolStore = create<ToolState>()(
           eraserSize: eraserProfile.size,
           eraserBackgroundMode,
           recentSwatches,
+          tilingEnabled,
+          tilingPreviewEnabled,
         };
       },
       partialize: (state) =>
@@ -1375,6 +1412,7 @@ export const useToolStore = create<ToolState>()(
             brushColor: state.brushColor,
             backgroundColor: state.backgroundColor,
             recentSwatches: normalizeRecentSwatchList(state.recentSwatches),
+            tilingPreviewEnabled: state.tilingPreviewEnabled,
             brushTexture: serializeTexture(state.brushTexture),
             eraserSize: state.eraserSize,
             eraserBackgroundMode: state.eraserBackgroundMode,
