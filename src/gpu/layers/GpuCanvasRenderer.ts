@@ -72,6 +72,7 @@ interface RenderLayerStackFrameParams {
   gradientPreview?: GpuGradientRenderParams | null;
   curvesPreview?: GpuCurvesRenderParams | null;
   transformPreview?: GpuTransformRenderParams | null;
+  tilingPreview?: RenderLayerStackTilingPreviewParams | null;
 }
 
 interface ReadbackTarget {
@@ -96,12 +97,18 @@ interface RenderLayerStackGradientPreviewFrameParams {
   layers: GpuRenderableLayer[];
   activeLayerId: string | null;
   gradient: GpuGradientRenderParams;
+  tilingPreviewEnabled?: boolean;
 }
 
 interface RenderLayerStackCurvesPreviewFrameParams {
   layers: GpuRenderableLayer[];
   activeLayerId: string | null;
   curves: GpuCurvesRenderParams;
+  tilingPreviewEnabled?: boolean;
+}
+
+interface RenderLayerStackTilingPreviewParams {
+  enabled: boolean;
 }
 
 interface CommitGradientParams {
@@ -161,6 +168,17 @@ const INITIAL_SELECTION_FILL_UNIFORM_SLOTS = 1024;
 const TRANSFORM_UNIFORM_BYTES = 128;
 const INITIAL_TRANSFORM_UNIFORM_SLOTS = 1024;
 const TRANSFORM_CELL_EPSILON = 1e-3;
+const TILING_PREVIEW_CELL_OFFSETS: ReadonlyArray<{ x: number; y: number }> = Object.freeze([
+  { x: 0, y: 0 },
+  { x: -1, y: -1 },
+  { x: 0, y: -1 },
+  { x: 1, y: -1 },
+  { x: -1, y: 0 },
+  { x: 1, y: 0 },
+  { x: -1, y: 1 },
+  { x: 0, y: 1 },
+  { x: 1, y: 1 },
+]);
 
 type TransformQuadTuple = readonly [number, number, number, number, number, number, number, number];
 
@@ -385,6 +403,8 @@ export class GpuCanvasRenderer {
 
   private width: number;
   private height: number;
+  private presentationWidth: number;
+  private presentationHeight: number;
   private tileSize: number;
   private layerFormat: GPUTextureFormat;
   private visibleTiles: TileCoord[] = [];
@@ -409,6 +429,8 @@ export class GpuCanvasRenderer {
     this.layerFormat = options.layerFormat;
     this.width = canvas.width;
     this.height = canvas.height;
+    this.presentationWidth = canvas.width;
+    this.presentationHeight = canvas.height;
 
     this.context.configure({
       device,
@@ -730,16 +752,26 @@ export class GpuCanvasRenderer {
   resize(width: number, height: number): void {
     this.width = width;
     this.height = height;
-    this.canvas.width = width;
-    this.canvas.height = height;
+    this.layerStore.resize(width, height);
+    this.invalidateBelowCache('canvas-resize');
+    this.rebuildVisibleTiles();
+  }
+
+  setPresentationSize(width: number, height: number): void {
+    const nextWidth = Math.max(1, Math.floor(width));
+    const nextHeight = Math.max(1, Math.floor(height));
+    if (nextWidth === this.presentationWidth && nextHeight === this.presentationHeight) {
+      return;
+    }
+    this.canvas.width = nextWidth;
+    this.canvas.height = nextHeight;
+    this.presentationWidth = nextWidth;
+    this.presentationHeight = nextHeight;
     this.context.configure({
       device: this.device,
       format: this.canvasFormat,
       alphaMode: 'premultiplied',
     });
-    this.layerStore.resize(width, height);
-    this.invalidateBelowCache('canvas-resize');
-    this.rebuildVisibleTiles();
   }
 
   setSelectionMask(mask: ImageData | null): void {
@@ -820,7 +852,11 @@ export class GpuCanvasRenderer {
     for (const coord of this.visibleTiles) {
       const rect = this.layerStore.getTileRect(coord);
       if (rect.width <= 0 || rect.height <= 0) continue;
-      const viewport = computeClampedDisplayViewport(rect, this.canvas.width, this.canvas.height);
+      const viewport = computeClampedDisplayViewport(
+        rect,
+        this.presentationWidth,
+        this.presentationHeight
+      );
       if (!viewport) continue;
 
       const tile = this.layerStore.getTile(layerId, coord);
@@ -867,6 +903,7 @@ export class GpuCanvasRenderer {
     const gradientPreview = params.gradientPreview ?? null;
     const curvesPreview = params.curvesPreview ?? null;
     const transformPreview = params.transformPreview ?? null;
+    const tilingPreviewEnabled = params.tilingPreview?.enabled === true;
     const compositeMode = params.compositeMode ?? 'paint';
     this.pruneLayerRevisionState(layers);
     const visibleLayers = layers.filter((layer) => layer.visible);
@@ -902,7 +939,8 @@ export class GpuCanvasRenderer {
       this.belowCacheSignature = belowSignature;
     }
 
-    this.ensureUniformBufferCapacity(this.visibleTiles.length * 2);
+    const displayInstanceCount = tilingPreviewEnabled ? TILING_PREVIEW_CELL_OFFSETS.length : 1;
+    this.ensureUniformBufferCapacity(this.visibleTiles.length * (displayInstanceCount + 1));
     const estimatedBlendPasses =
       this.visibleTiles.length * Math.max(1, visibleLayers.length) + visibleLayers.length;
     this.ensureLayerBlendUniformCapacity(estimatedBlendPasses);
@@ -1105,16 +1143,17 @@ export class GpuCanvasRenderer {
         ],
       });
       displayPass.setPipeline(this.displayPipeline);
-      const tileDrawn = this.drawDisplayTile({
+      const drawCount = this.drawDisplayTileInstances({
         pass: displayPass,
         tileView: current.view,
         tileRect: rect,
         uniformIndex,
+        tilingPreviewEnabled,
       });
       displayPass.end();
-      if (tileDrawn) {
+      if (drawCount > 0) {
         hasDrawnTile = true;
-        uniformIndex += 1;
+        uniformIndex += drawCount;
       }
     }
 
@@ -1135,6 +1174,15 @@ export class GpuCanvasRenderer {
     this.flushRetiredTransformUniformBuffers();
   }
 
+  renderLayerStackFrameWithTilingPreview(
+    params: Omit<RenderLayerStackFrameParams, 'tilingPreview'>
+  ): void {
+    this.renderLayerStackFrame({
+      ...params,
+      tilingPreview: { enabled: true },
+    });
+  }
+
   renderLayerStackFrameWithGradientPreview(
     params: RenderLayerStackGradientPreviewFrameParams
   ): void {
@@ -1146,6 +1194,7 @@ export class GpuCanvasRenderer {
       compositeMode: 'paint',
       renderScale: 1,
       gradientPreview: params.gradient,
+      tilingPreview: params.tilingPreviewEnabled ? { enabled: true } : null,
     });
   }
 
@@ -1158,6 +1207,7 @@ export class GpuCanvasRenderer {
       compositeMode: 'paint',
       renderScale: 1,
       curvesPreview: params.curves,
+      tilingPreview: params.tilingPreviewEnabled ? { enabled: true } : null,
     });
   }
 
@@ -1165,6 +1215,7 @@ export class GpuCanvasRenderer {
     layers: GpuRenderableLayer[];
     activeLayerId: string | null;
     transforms: GpuTransformRenderParams[];
+    tilingPreviewEnabled?: boolean;
   }): void {
     const activeLayerId = params.activeLayerId;
     const activeTransform =
@@ -1181,6 +1232,7 @@ export class GpuCanvasRenderer {
       gradientPreview: null,
       curvesPreview: null,
       transformPreview: activeTransform,
+      tilingPreview: params.tilingPreviewEnabled ? { enabled: true } : null,
     });
   }
 
@@ -2250,20 +2302,81 @@ export class GpuCanvasRenderer {
     return target;
   }
 
+  private drawDisplayTileInstances(args: {
+    pass: GPURenderPassEncoder;
+    tileView: GPUTextureView;
+    tileRect: TileRect;
+    uniformIndex: number;
+    tilingPreviewEnabled: boolean;
+  }): number {
+    const { pass, tileView, tileRect, uniformIndex, tilingPreviewEnabled } = args;
+    if (!tilingPreviewEnabled) {
+      return this.drawDisplayTile({
+        pass,
+        tileView,
+        tileRect,
+        uniformIndex,
+        canvasWidth: this.presentationWidth,
+        canvasHeight: this.presentationHeight,
+      })
+        ? 1
+        : 0;
+    }
+
+    let drawCount = 0;
+    for (const offset of TILING_PREVIEW_CELL_OFFSETS) {
+      const drawOffsetX = (offset.x + 1) * this.width;
+      const drawOffsetY = (offset.y + 1) * this.height;
+      const drawn = this.drawDisplayTile({
+        pass,
+        tileView,
+        tileRect,
+        uniformIndex: uniformIndex + drawCount,
+        canvasWidth: this.presentationWidth,
+        canvasHeight: this.presentationHeight,
+        drawOffsetX,
+        drawOffsetY,
+      });
+      if (drawn) {
+        drawCount += 1;
+      }
+    }
+    return drawCount;
+  }
+
   private drawDisplayTile(args: {
     pass: GPURenderPassEncoder;
     tileView: GPUTextureView;
     tileRect: TileRect;
     uniformIndex: number;
+    canvasWidth: number;
+    canvasHeight: number;
+    drawOffsetX?: number;
+    drawOffsetY?: number;
   }): boolean {
-    const { pass, tileView, tileRect, uniformIndex } = args;
-    const viewport = computeClampedDisplayViewport(tileRect, this.canvas.width, this.canvas.height);
+    const {
+      pass,
+      tileView,
+      tileRect,
+      uniformIndex,
+      canvasWidth,
+      canvasHeight,
+      drawOffsetX = 0,
+      drawOffsetY = 0,
+    } = args;
+    const displayRect: TileRect = {
+      originX: tileRect.originX + drawOffsetX,
+      originY: tileRect.originY + drawOffsetY,
+      width: tileRect.width,
+      height: tileRect.height,
+    };
+    const viewport = computeClampedDisplayViewport(displayRect, canvasWidth, canvasHeight);
     if (!viewport) return false;
     const uniformOffset = this.writeUniforms(uniformIndex, {
-      canvasWidth: this.width,
-      canvasHeight: this.height,
-      tileOriginX: tileRect.originX,
-      tileOriginY: tileRect.originY,
+      canvasWidth,
+      canvasHeight,
+      tileOriginX: displayRect.originX,
+      tileOriginY: displayRect.originY,
       positionOriginX: 0,
       positionOriginY: 0,
       strokeOpacity: 0,
@@ -3097,8 +3210,14 @@ export class GpuCanvasRenderer {
   private syncCanvasDimensionsIfNeeded(): void {
     const canvasWidth = this.canvas.width;
     const canvasHeight = this.canvas.height;
-    if (canvasWidth === this.width && canvasHeight === this.height) return;
-    this.resize(canvasWidth, canvasHeight);
+    if (canvasWidth === this.presentationWidth && canvasHeight === this.presentationHeight) return;
+    this.presentationWidth = canvasWidth;
+    this.presentationHeight = canvasHeight;
+    this.context.configure({
+      device: this.device,
+      format: this.canvasFormat,
+      alphaMode: 'premultiplied',
+    });
   }
 
   private writeGradientUniforms(args: {

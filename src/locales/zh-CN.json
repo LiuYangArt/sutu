@@ -165,6 +165,7 @@
     "newFile.group.custom": "自定义",
     "newFile.group.device": "设备",
     "newFile.group.paper": "纸张",
+    "newFile.group.texture": "贴图",
     "newFile.height": "高度",
     "newFile.orientation": "方向",
     "newFile.orientationLandscape": "横向",

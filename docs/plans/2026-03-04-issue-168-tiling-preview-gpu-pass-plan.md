@@ -1,7 +1,7 @@
 # Issue #168 Tiling Preview GPU Pass 升级计划（v2）
 
 **日期**: 2026-03-04  
-**状态**: Draft v1（待实施）  
+**状态**: In Progress（代码已落地，待手工验收）  
 **关联 Issue**: `#168`  
 **背景**: 已完成 v1（dab 跨边界 + 预览开关 + CPU/节流预览）。在 Windows + Chromium + WebGPU 路径下，`drawImage(webgpuCanvas)` 触发 `Invalid Texture/Invalid CommandBuffer`，导致预览中断与控制台连锁报错。
 
@@ -149,11 +149,11 @@
 
 ## Task List
 
-- [ ] T0: 在 `GpuCanvasRenderer` 设计并实现 tiling preview pass API  
-- [ ] T1: 完成 GPU 模式 3x3 实例绘制（中心+周边）  
-- [ ] T2: `Canvas/index.tsx` 切换到 GPU preview pass，移除 GPU canvas 读取依赖  
-- [ ] T3: 接入 preview 节流与超预算降级  
-- [ ] T4: 补齐测试与回归命令  
+- [x] T0: 在 `GpuCanvasRenderer` 设计并实现 tiling preview pass API  
+- [x] T1: 完成 GPU 模式 3x3 实例绘制（中心+周边）  
+- [x] T2: `Canvas/index.tsx` 切换到 GPU preview pass，移除 GPU canvas 读取依赖  
+- [x] T3: 接入 preview 节流与超预算降级  
+- [x] T4: 补齐测试与回归命令  
 - [ ] T5: 完成手工验收并更新 issue 记录
 
 ---
@@ -169,4 +169,3 @@
 3. GPU pass 若涉及额外纹理/中间 target，需严控生命周期，避免再次出现 validation 链式报错。
 
 总体判断：路线正确，风险可控，建议按 Phase A->B->C 顺序推进，先稳定性后性能。
-

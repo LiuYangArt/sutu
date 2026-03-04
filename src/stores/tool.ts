@@ -1056,7 +1056,7 @@ export const useToolStore = create<ToolState>()(
         setTilingEnabled: (enabled) =>
           set((state) => ({
             tilingEnabled: enabled,
-            tilingPreviewEnabled: enabled ? state.tilingPreviewEnabled : false,
+            tilingPreviewEnabled: state.tilingPreviewEnabled,
           })),
 
         toggleTiling: () =>
@@ -1064,7 +1064,7 @@ export const useToolStore = create<ToolState>()(
             const nextEnabled = !state.tilingEnabled;
             return {
               tilingEnabled: nextEnabled,
-              tilingPreviewEnabled: nextEnabled ? state.tilingPreviewEnabled : false,
+              tilingPreviewEnabled: state.tilingPreviewEnabled,
             };
           }),
 
@@ -1301,7 +1301,7 @@ export const useToolStore = create<ToolState>()(
     },
     {
       name: appHyphenStorageKey('brush-settings'),
-      version: 10,
+      version: 11,
       // Only persist brush-related settings, not current tool or runtime state
       migrate: (persistedState: unknown, _version) => {
         if (!isRecord(persistedState)) {
@@ -1356,8 +1356,8 @@ export const useToolStore = create<ToolState>()(
         const eraserBackgroundMode: EraserBackgroundMode =
           state.eraserBackgroundMode === 'transparent' ? 'transparent' : 'background-color';
         const recentSwatches = normalizeRecentSwatchList(state.recentSwatches);
-        const tilingEnabled = state.tilingEnabled === true;
-        const tilingPreviewEnabled = tilingEnabled && state.tilingPreviewEnabled === true;
+        const tilingEnabled = false;
+        const tilingPreviewEnabled = state.tilingPreviewEnabled === true;
 
         return {
           ...(state as unknown as ToolState),
@@ -1412,7 +1412,6 @@ export const useToolStore = create<ToolState>()(
             brushColor: state.brushColor,
             backgroundColor: state.backgroundColor,
             recentSwatches: normalizeRecentSwatchList(state.recentSwatches),
-            tilingEnabled: state.tilingEnabled,
             tilingPreviewEnabled: state.tilingPreviewEnabled,
             brushTexture: serializeTexture(state.brushTexture),
             eraserSize: state.eraserSize,

@@ -1,6 +1,6 @@
 import type { CustomSizePreset, NewFileOrientation } from '@/stores/settings';
 
-export type SizePresetGroup = 'paper' | 'device' | 'custom';
+export type SizePresetGroup = 'paper' | 'device' | 'texture' | 'custom';
 
 export interface SizePreset {
   id: string;
@@ -14,6 +14,17 @@ export interface SizePreset {
 interface PresetMatchResult {
   presetId: string;
   orientation: NewFileOrientation;
+}
+
+function mapDefaultPresets(
+  presets: ReadonlyArray<Omit<SizePreset, 'group' | 'isDefault'>>,
+  group: Exclude<SizePresetGroup, 'custom'>
+): SizePreset[] {
+  return presets.map((preset) => ({
+    ...preset,
+    group,
+    isDefault: true,
+  }));
 }
 
 const PAPER_SIZE_PRESETS: ReadonlyArray<Omit<SizePreset, 'group' | 'isDefault'>> = [
@@ -32,13 +43,16 @@ const DEVICE_SIZE_PRESETS: ReadonlyArray<Omit<SizePreset, 'group' | 'isDefault'>
   { id: 'device-8k', name: '8K', width: 7680, height: 4320 },
 ];
 
+const TEXTURE_SIZE_PRESETS: ReadonlyArray<Omit<SizePreset, 'group' | 'isDefault'>> = [
+  { id: 'texture-1k', name: 'Texture 1K', width: 1024, height: 1024 },
+  { id: 'texture-2k', name: 'Texture 2K', width: 2048, height: 2048 },
+  { id: 'texture-4k', name: 'Texture 4K', width: 4096, height: 4096 },
+];
+
 export const DEFAULT_SIZE_PRESETS: ReadonlyArray<SizePreset> = [
-  ...PAPER_SIZE_PRESETS.map((preset) => ({ ...preset, group: 'paper' as const, isDefault: true })),
-  ...DEVICE_SIZE_PRESETS.map((preset) => ({
-    ...preset,
-    group: 'device' as const,
-    isDefault: true,
-  })),
+  ...mapDefaultPresets(PAPER_SIZE_PRESETS, 'paper'),
+  ...mapDefaultPresets(DEVICE_SIZE_PRESETS, 'device'),
+  ...mapDefaultPresets(TEXTURE_SIZE_PRESETS, 'texture'),
 ];
 
 export function toOrientedSize(

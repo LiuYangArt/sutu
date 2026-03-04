@@ -54,6 +54,31 @@ describe('NewFilePanel', () => {
     expect(heightInput!).toHaveValue(3508);
   });
 
+  it('applies texture preset dimensions from the texture group', () => {
+    render(
+      <NewFilePanel
+        isOpen
+        onClose={() => {}}
+        defaultValues={{ width: 1000, height: 1000 }}
+        onCreate={() => {}}
+      />
+    );
+
+    const selects = screen.getAllByRole('combobox');
+    const presetSelect = selects[0];
+    expect(presetSelect).toBeDefined();
+
+    const spinButtons = screen.getAllByRole('spinbutton');
+    const widthInput = spinButtons[0];
+    const heightInput = spinButtons[1];
+    expect(widthInput).toBeDefined();
+    expect(heightInput).toBeDefined();
+
+    fireEvent.change(presetSelect!, { target: { value: 'texture-2k' } });
+    expect(widthInput!).toHaveValue(2048);
+    expect(heightInput!).toHaveValue(2048);
+  });
+
   it('blocks duplicated preset names ignoring case', () => {
     render(
       <NewFilePanel

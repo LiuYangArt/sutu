@@ -133,7 +133,7 @@ describe('ToolStore', () => {
       expect(useToolStore.getState().tilingPreviewEnabled).toBe(false);
     });
 
-    it('auto-disables preview when tiling is turned off', () => {
+    it('keeps preview preference when tiling is turned off', () => {
       const store = useToolStore.getState();
 
       store.setTilingEnabled(true);
@@ -143,7 +143,21 @@ describe('ToolStore', () => {
       store.setTilingEnabled(false);
       const state = useToolStore.getState();
       expect(state.tilingEnabled).toBe(false);
-      expect(state.tilingPreviewEnabled).toBe(false);
+      expect(state.tilingPreviewEnabled).toBe(true);
+    });
+
+    it('restores preview immediately when re-enabling tiling', () => {
+      const store = useToolStore.getState();
+
+      store.setTilingEnabled(true);
+      store.setTilingPreviewEnabled(true);
+      store.setTilingEnabled(false);
+      expect(useToolStore.getState().tilingPreviewEnabled).toBe(true);
+
+      store.setTilingEnabled(true);
+      const state = useToolStore.getState();
+      expect(state.tilingEnabled).toBe(true);
+      expect(state.tilingPreviewEnabled).toBe(true);
     });
   });
 
@@ -235,14 +249,14 @@ describe('ToolStore', () => {
   });
 
   describe('persistence', () => {
-    it('persists tiling mode flags', () => {
+    it('persists tiling preview flag but not tiling runtime flag', () => {
       const store = useToolStore.getState();
       store.setTilingEnabled(true);
       store.setTilingPreviewEnabled(true);
 
       const parsed = readPersistedBrushSettings();
-      expect(parsed.state?.tilingEnabled).toBe(true);
       expect(parsed.state?.tilingPreviewEnabled).toBe(true);
+      expect('tilingEnabled' in (parsed.state ?? {})).toBe(false);
     });
 
     it('persists recent swatches with canonical order', () => {
@@ -390,7 +404,7 @@ describe('ToolStore', () => {
       expect(state.brushProfile.dualBrush.texture?.id).toBe('legacy-dual-tip');
     });
 
-    it('migrates v9 payload by backfilling tiling flags with safe defaults', async () => {
+    it('migrates v9 payload by keeping preview preference but resetting tiling runtime flag', async () => {
       window.localStorage.setItem(
         appHyphenStorageKey('brush-settings'),
         JSON.stringify({
@@ -406,7 +420,26 @@ describe('ToolStore', () => {
 
       const state = useToolStore.getState();
       expect(state.tilingEnabled).toBe(false);
-      expect(state.tilingPreviewEnabled).toBe(false);
+      expect(state.tilingPreviewEnabled).toBe(true);
+    });
+
+    it('migrates v10 payload by forcing tiling off while preserving preview preference', async () => {
+      window.localStorage.setItem(
+        appHyphenStorageKey('brush-settings'),
+        JSON.stringify({
+          state: {
+            tilingEnabled: true,
+            tilingPreviewEnabled: true,
+          },
+          version: 10,
+        })
+      );
+
+      await useToolStore.persist.rehydrate();
+
+      const state = useToolStore.getState();
+      expect(state.tilingEnabled).toBe(false);
+      expect(state.tilingPreviewEnabled).toBe(true);
     });
   });
 
