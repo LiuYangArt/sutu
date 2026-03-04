@@ -343,6 +343,7 @@ declare global {
       onStrokeEnd: () => void;
       onStateChange: (state: string) => void;
     };
+    __classicShiftDiag?: boolean;
   }
 }
 
@@ -683,6 +684,7 @@ export function Canvas() {
     brushTexture,
     brushColor,
     backgroundColor,
+    lineMode,
     brushOpacity,
     brushFlow,
     brushHardness,
@@ -956,6 +958,7 @@ export function Canvas() {
     getPreviewCompositeMode,
     isStrokeActive,
     getLastDabPosition,
+    getLastDabSample,
     getDebugRects,
     flushPending,
     backend: brushBackend,
@@ -1483,12 +1486,14 @@ export function Canvas() {
 
   const {
     getGuideLine: getShiftLineGuide,
+    getAnchorSample: getShiftLineAnchor,
     updateCursor: updateShiftLineCursor,
     constrainPoint: constrainShiftLinePoint,
     lockLine: lockShiftLine,
     onStrokeEnd: onShiftLineStrokeEnd,
   } = useShiftLineMode({
     enabled: isLineToolActive,
+    mode: lineMode,
     onInvalidate: requestRender,
     focusContainerRef: containerRef,
   });
@@ -3356,6 +3361,7 @@ export function Canvas() {
     getPreviewCompositeMode,
     isStrokeActive,
     getLastDabPosition,
+    getLastDabSample,
     getDebugRects,
     flushPending,
     compositeAndRender,
@@ -4309,6 +4315,8 @@ export function Canvas() {
     updateShiftLineCursor,
     lockShiftLine,
     constrainShiftLinePoint,
+    getShiftLineAnchor,
+    lineMode,
     usingRawInput: usingRawInputRef,
     isDrawingRef,
     strokeStateRef,

@@ -48,6 +48,30 @@ describe('useShiftLineMode', () => {
     unmount();
   });
 
+  it('classic mode locks guide to vertical/horizontal axis', () => {
+    const { result, unmount } = renderHook(() =>
+      useShiftLineMode({ enabled: true, mode: 'classic' })
+    );
+
+    act(() => {
+      result.current.onStrokeEnd({ x: 0, y: 0, pressure: 0.4 });
+      dispatchKey('keydown', 'Shift');
+    });
+
+    act(() => {
+      result.current.lockLine({ x: 3, y: 10 });
+    });
+
+    // Classic mode does not show preview guide lines.
+    expect(result.current.getGuideLine()).toBeNull();
+
+    const projected = result.current.constrainPoint(6, 7);
+    expect(projected.x).toBeCloseTo(0, 5);
+    expect(projected.y).toBeCloseTo(7, 5);
+
+    unmount();
+  });
+
   it('constrains points to locked segment and clamps', () => {
     const { result, unmount } = renderHook(() => useShiftLineMode({ enabled: true }));
 
@@ -93,6 +117,18 @@ describe('useShiftLineMode', () => {
     });
 
     expect(result.current.getAnchorPoint()).toEqual({ x: 10, y: 0 });
+    unmount();
+  });
+
+  it('stores anchor pressure from stroke end sample', () => {
+    const { result, unmount } = renderHook(() => useShiftLineMode({ enabled: true }));
+
+    act(() => {
+      result.current.onStrokeEnd({ x: 18, y: 9, pressure: 0.66 });
+    });
+
+    const sample = result.current.getAnchorSample();
+    expect(sample).toEqual({ x: 18, y: 9, pressure: 0.66 });
     unmount();
   });
 

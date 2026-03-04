@@ -21,6 +21,7 @@ export type ToolType =
   | 'zoom';
 
 export type PressureCurve = 'linear' | 'soft' | 'hard' | 'sCurve';
+export type BrushLineMode = 'classic' | 'ruler';
 
 export type BrushMaskType = 'gaussian';
 const FORCED_BRUSH_MASK_TYPE: BrushMaskType = 'gaussian';
@@ -563,6 +564,7 @@ interface ToolState {
   brushColor: string;
   backgroundColor: string;
   recentSwatches: string[];
+  lineMode: BrushLineMode;
   tilingEnabled: boolean;
   tilingPreviewEnabled: boolean;
   brushTexture: BrushTexture | null; // Texture for sampled brushes (from ABR import)
@@ -635,6 +637,8 @@ interface ToolState {
   setBrushAngle: (angle: number) => void;
   setBrushColor: (color: string) => void;
   setBackgroundColor: (color: string) => void;
+  setLineMode: (mode: BrushLineMode) => void;
+  toggleLineMode: () => void;
   setBrushTexture: (texture: BrushTexture | null) => void;
   clearBrushTexture: () => void;
   setTilingEnabled: (enabled: boolean) => void;
@@ -902,6 +906,7 @@ export const useToolStore = create<ToolState>()(
         brushColor: '#000000',
         backgroundColor: '#ffffff',
         recentSwatches: [],
+        lineMode: 'classic',
         tilingEnabled: false,
         tilingPreviewEnabled: false,
         brushTexture: null, // No texture by default (procedural brush)
@@ -1047,6 +1052,16 @@ export const useToolStore = create<ToolState>()(
           }),
 
         setBackgroundColor: (color) => set({ backgroundColor: color }),
+
+        setLineMode: (mode) =>
+          set(() => ({
+            lineMode: mode,
+          })),
+
+        toggleLineMode: () =>
+          set((state) => ({
+            lineMode: state.lineMode === 'ruler' ? 'classic' : 'ruler',
+          })),
 
         setBrushTexture: (texture) =>
           setWithActiveProfile(() => ({ brushTexture: cloneBrushTexture(texture) })),
@@ -1301,7 +1316,7 @@ export const useToolStore = create<ToolState>()(
     },
     {
       name: appHyphenStorageKey('brush-settings'),
-      version: 11,
+      version: 12,
       // Only persist brush-related settings, not current tool or runtime state
       migrate: (persistedState: unknown, _version) => {
         if (!isRecord(persistedState)) {
@@ -1356,6 +1371,7 @@ export const useToolStore = create<ToolState>()(
         const eraserBackgroundMode: EraserBackgroundMode =
           state.eraserBackgroundMode === 'transparent' ? 'transparent' : 'background-color';
         const recentSwatches = normalizeRecentSwatchList(state.recentSwatches);
+        const lineMode: BrushLineMode = state.lineMode === 'ruler' ? 'ruler' : 'classic';
         const tilingEnabled = false;
         const tilingPreviewEnabled = state.tilingPreviewEnabled === true;
 
@@ -1367,6 +1383,7 @@ export const useToolStore = create<ToolState>()(
           eraserSize: eraserProfile.size,
           eraserBackgroundMode,
           recentSwatches,
+          lineMode,
           tilingEnabled,
           tilingPreviewEnabled,
         };
@@ -1412,6 +1429,7 @@ export const useToolStore = create<ToolState>()(
             brushColor: state.brushColor,
             backgroundColor: state.backgroundColor,
             recentSwatches: normalizeRecentSwatchList(state.recentSwatches),
+            lineMode: state.lineMode,
             tilingPreviewEnabled: state.tilingPreviewEnabled,
             brushTexture: serializeTexture(state.brushTexture),
             eraserSize: state.eraserSize,

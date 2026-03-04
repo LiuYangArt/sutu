@@ -47,6 +47,9 @@ function seedI18n(): void {
           'toolbar.brush.pressureAffectsSize': 'Pressure affects size',
           'toolbar.brush.pressureAffectsFlow': 'Pressure affects flow',
           'toolbar.brush.pressureAffectsOpacity': 'Pressure affects opacity',
+          'toolbar.brush.lineMode': 'Line Mode',
+          'toolbar.brush.lineMode.classic': 'Classic',
+          'toolbar.brush.lineMode.ruler': 'Ruler',
           'toolbar.brush.tiling': 'Tiling',
           'toolbar.brush.tilingPreview': 'Tiling Preview',
           'toolbar.brush.tilingPreviewDisabledHint': 'Enable Tiling first to use preview',
@@ -99,6 +102,7 @@ describe('Toolbar i18n rendering', () => {
     useToolStore.setState((state) => ({
       ...state,
       currentTool: 'brush',
+      lineMode: 'ruler',
       tilingEnabled: false,
       tilingPreviewEnabled: false,
     }));
@@ -158,6 +162,22 @@ describe('Toolbar i18n rendering', () => {
 
     fireEvent.click(previewButton);
     expect(useToolStore.getState().tilingPreviewEnabled).toBe(true);
+  });
+
+  it('renders ruler toggle button and updates store when toggled', () => {
+    render(<Toolbar />);
+
+    const rulerToggleButton = screen.getByRole('button', { name: 'Ruler' });
+    expect(rulerToggleButton.className).toContain('active');
+    expect(useToolStore.getState().lineMode).toBe('ruler');
+
+    fireEvent.click(rulerToggleButton);
+    expect(useToolStore.getState().lineMode).toBe('classic');
+    expect(rulerToggleButton.className).not.toContain('active');
+
+    fireEvent.click(rulerToggleButton);
+    expect(useToolStore.getState().lineMode).toBe('ruler');
+    expect(rulerToggleButton.className).toContain('active');
   });
 
   it('restores preview preference when tiling is toggled off and on', () => {

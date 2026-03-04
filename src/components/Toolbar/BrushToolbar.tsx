@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { Paintbrush, SlidersHorizontal } from 'lucide-react';
+import { Paintbrush, Ruler, SlidersHorizontal } from 'lucide-react';
 import { useNonLinearSlider } from '@/hooks/useNonLinearSlider';
 import { useToolStore } from '@/stores/tool';
 import { usePanelStore } from '@/stores/panel';
@@ -149,6 +149,8 @@ export function BrushToolbar(): JSX.Element {
     togglePressureFlow,
     pressureOpacityEnabled,
     togglePressureOpacity,
+    lineMode,
+    toggleLineMode,
     tilingEnabled,
     tilingPreviewEnabled,
     toggleTiling,
@@ -281,6 +283,16 @@ export function BrushToolbar(): JSX.Element {
             : t('toolbar.brush.eraseToTransparent')}
         </button>
       )}
+
+      <button
+        className={`tool-btn ${lineMode === 'ruler' ? 'active' : ''}`}
+        onClick={toggleLineMode}
+        title={t('toolbar.brush.lineMode.ruler')}
+        aria-label={t('toolbar.brush.lineMode.ruler')}
+        aria-pressed={lineMode === 'ruler'}
+      >
+        <Ruler {...ICON_PROPS} />
+      </button>
 
       <button
         className={`tool-option-btn ${tilingEnabled ? 'active' : ''}`}
