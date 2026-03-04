@@ -162,6 +162,8 @@ function createHookParams(ctx: HookContext, tool: ToolType = 'brush') {
     updateShiftLineCursor: vi.fn(),
     lockShiftLine: vi.fn(),
     constrainShiftLinePoint: vi.fn((x: number, y: number) => ({ x, y })),
+    getShiftLineAnchor: vi.fn(() => null),
+    lineMode: 'ruler' as const,
     usingRawInput: { current: false },
     isDrawingRef: { current: false },
     strokeStateRef: { current: 'idle' },

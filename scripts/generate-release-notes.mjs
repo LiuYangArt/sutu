@@ -313,6 +313,16 @@ function cjkCount(text) {
   return matches ? matches.length : 0;
 }
 
+const MAC_RELATED_PATTERNS = [/\bmacnative\b/i, /\bmacos\b/i, /\bdarwin\b/i, /\bapple\b/i, /\bmac\b/i, /苹果/i];
+
+function isMacRelatedText(text) {
+  const normalized = normalizeSentence(text);
+  if (!normalized) {
+    return false;
+  }
+  return MAC_RELATED_PATTERNS.some((pattern) => pattern.test(normalized));
+}
+
 function normalizePairItem(item) {
   if (!item || typeof item !== 'object') {
     return null;
@@ -335,6 +345,9 @@ function dedupePairs(items) {
   for (const item of items) {
     const normalized = normalizePairItem(item);
     if (!normalized) {
+      continue;
+    }
+    if (isMacRelatedText(`${normalized.zh} ${normalized.en}`)) {
       continue;
     }
     const key = `${normalized.zh}__${normalized.en}`.toLowerCase();
@@ -679,10 +692,11 @@ async function generateAiSummary({
     '2) 同时参考 commits 与 resolved issues，两者信息要融合，优先保留用户可感知变化。',
     '3) 忽略内部改动：发布流程、CI、文档、图标、重构、纯维护。',
     '4) 每类最多 3 条，句子简洁、面向用户价值。',
-    '5) 只返回一个 JSON 对象，不要 markdown，不要代码块，不要解释，不要 thinking/reasoning。',
-    '6) JSON 结构必须是：',
+    '5) 不要提及 macOS/macnative/darwin/apple 等 mac 相关内容。',
+    '6) 只返回一个 JSON 对象，不要 markdown，不要代码块，不要解释，不要 thinking/reasoning。',
+    '7) JSON 结构必须是：',
     '{"features":[{"zh":"...","en":"..."}],"fixes":[{"zh":"...","en":"..."}]}',
-    '7) en 字段必须是英文，不能包含中文字符。',
+    '8) en 字段必须是英文，不能包含中文字符。',
   ].join('\n');
 
   const endpoint = joinUrl(aiApiBaseUrl, aiApiPath);
@@ -794,6 +808,14 @@ async function main() {
     log('当前缺少前一个 tag 或 tag 时间窗，跳过 issue 区间采集。');
   }
 
+  const filteredCommits = commits.filter((item) => !isMacRelatedText(item.subject));
+  const filteredResolvedIssues = resolvedIssues.filter((item) => !isMacRelatedText(item.title));
+  if (filteredCommits.length !== commits.length || filteredResolvedIssues.length !== resolvedIssues.length) {
+    log(
+      `已过滤 mac 相关条目: commits=${commits.length - filteredCommits.length}, issues=${resolvedIssues.length - filteredResolvedIssues.length}`
+    );
+  }
+
   let summary = null;
   if (aiApiKey) {
     try {
@@ -802,8 +824,8 @@ async function main() {
         version,
         currentTag,
         previousTag,
-        commits,
-        resolvedIssues,
+        commits: filteredCommits,
+        resolvedIssues: filteredResolvedIssues,
         aiApiKey,
         aiModel,
         aiApiBaseUrl,
@@ -820,11 +842,11 @@ async function main() {
   }
 
   if (!summary) {
-    summary = summarizeFallback(commits, resolvedIssues);
+    summary = summarizeFallback(filteredCommits, filteredResolvedIssues);
   }
 
   const changesByLanguage = buildChangesSectionByLanguage(summary, compareUrl);
-  const resolvedIssuesByLanguage = buildResolvedIssuesSectionByLanguage(resolvedIssues, {
+  const resolvedIssuesByLanguage = buildResolvedIssuesSectionByLanguage(filteredResolvedIssues, {
     stripPrivateLinks,
   });
   const zhResolvedIssuesSection = resolvedIssuesByLanguage.zh
@@ -843,12 +865,10 @@ async function main() {
     '',
     '#### 安装',
     '- Windows 下载 `.msi` 或 `.exe` 安装包；便携模式使用 `.zip`。',
-    '- macOS 下载 `.dmg` 安装包（如需自动更新，可同时下载 app 压缩包与签名文件）。',
     '',
     '#### 系统要求',
     '- Windows 10（1903）或更高版本。',
     '- 需要 WebView2 Runtime（Windows 11 内置，Windows 10 会自动安装）。',
-    '- macOS 11 或更高版本（实际最低版本以应用/SDK 配置为准）。',
     '',
     '### English',
     changesByLanguage.en,
@@ -856,12 +876,10 @@ async function main() {
     '',
     '#### Installation',
     '- On Windows, download the `.msi` or `.exe` installer; use `.zip` for portable mode.',
-    '- On macOS, download the `.dmg` package (optionally download app archive/signature for updater flows).',
     '',
     '#### Requirements',
     '- Windows 10 (1903) or later.',
     '- WebView2 Runtime is required (built into Windows 11 and auto-installed on Windows 10).',
-    '- macOS 11 or later (actual minimum follows app/SDK configuration).',
     '',
   ].join('\n');
 

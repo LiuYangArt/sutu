@@ -68,7 +68,7 @@ interface UseStrokeProcessorParams {
     end: { x: number; y: number };
   } | null;
   constrainShiftLinePoint: (x: number, y: number) => { x: number; y: number };
-  onShiftLineStrokeEnd: (lastDabPos?: { x: number; y: number } | null) => void;
+  onShiftLineStrokeEnd: (lastDabPos?: { x: number; y: number; pressure?: number } | null) => void;
   isDrawingRef: MutableRefObject<boolean>;
   strokeStateRef: MutableRefObject<string>;
   pendingPointsRef: MutableRefObject<QueuedPoint[]>;
@@ -102,6 +102,7 @@ interface UseStrokeProcessorParams {
   getPreviewCompositeMode: () => StrokeCompositeMode;
   isStrokeActive: () => boolean;
   getLastDabPosition: () => { x: number; y: number } | null;
+  getLastDabSample: () => { x: number; y: number; pressure: number } | null;
   getDebugRects: () => DebugRect[] | null;
   flushPending: () => void;
   compositeAndRender: () => void;
@@ -186,6 +187,7 @@ export function useStrokeProcessor({
   getPreviewCompositeMode,
   isStrokeActive,
   getLastDabPosition,
+  getLastDabSample,
   getDebugRects,
   flushPending,
   compositeAndRender,
@@ -638,8 +640,18 @@ export function useStrokeProcessor({
 
     if (isBrushStroke) {
       const fallbackPos = lastRenderedPosRef.current ?? lastInputPosRef.current;
-      const lastPos = getLastDabPosition() ?? fallbackPos;
-      onShiftLineStrokeEnd(lastPos ?? null);
+      const lastSample =
+        getLastDabSample() ??
+        (() => {
+          const fallback = getLastDabPosition() ?? fallbackPos;
+          if (!fallback) return null;
+          return {
+            x: fallback.x,
+            y: fallback.y,
+            pressure: lastPressureRef.current,
+          };
+        })();
+      onShiftLineStrokeEnd(lastSample ?? null);
     }
     lastInputPosRef.current = null;
 
@@ -679,6 +691,7 @@ export function useStrokeProcessor({
     activeLayerId,
     updateThumbnail,
     getLastDabPosition,
+    getLastDabSample,
     isStrokeActive,
     onShiftLineStrokeEnd,
     lastRenderedPosRef,

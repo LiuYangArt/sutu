@@ -5,6 +5,7 @@ import { appHyphenStorageKey } from '@/constants/appMeta';
 interface PersistedBrushSettingsPayload {
   state?: {
     recentSwatches?: string[];
+    lineMode?: 'classic' | 'ruler';
     tilingEnabled?: boolean;
     tilingPreviewEnabled?: boolean;
     brushTexture?: PersistedTextureRef | null;
@@ -58,6 +59,7 @@ describe('ToolStore', () => {
       brushColor: '#000000',
       backgroundColor: '#ffffff',
       recentSwatches: [],
+      lineMode: 'classic',
       tilingEnabled: false,
       tilingPreviewEnabled: false,
       brushFlow: 1,
@@ -161,6 +163,19 @@ describe('ToolStore', () => {
     });
   });
 
+  describe('line mode', () => {
+    it('uses classic as default mode', () => {
+      const store = useToolStore.getState();
+      expect(store.lineMode).toBe('classic');
+    });
+
+    it('updates line mode via setLineMode', () => {
+      const store = useToolStore.getState();
+      store.setLineMode('ruler');
+      expect(useToolStore.getState().lineMode).toBe('ruler');
+    });
+  });
+
   describe('setBrushSize', () => {
     it('should set brush size', () => {
       const store = useToolStore.getState();
@@ -257,6 +272,14 @@ describe('ToolStore', () => {
       const parsed = readPersistedBrushSettings();
       expect(parsed.state?.tilingPreviewEnabled).toBe(true);
       expect('tilingEnabled' in (parsed.state ?? {})).toBe(false);
+    });
+
+    it('persists line mode', () => {
+      const store = useToolStore.getState();
+      store.setLineMode('classic');
+
+      const parsed = readPersistedBrushSettings();
+      expect(parsed.state?.lineMode).toBe('classic');
     });
 
     it('persists recent swatches with canonical order', () => {
@@ -440,6 +463,23 @@ describe('ToolStore', () => {
       const state = useToolStore.getState();
       expect(state.tilingEnabled).toBe(false);
       expect(state.tilingPreviewEnabled).toBe(true);
+    });
+
+    it('migrates v11 payload by defaulting line mode to classic when missing', async () => {
+      window.localStorage.setItem(
+        appHyphenStorageKey('brush-settings'),
+        JSON.stringify({
+          state: {
+            brushColor: '#112233',
+          },
+          version: 11,
+        })
+      );
+
+      await useToolStore.persist.rehydrate();
+
+      const state = useToolStore.getState();
+      expect(state.lineMode).toBe('classic');
     });
   });
 

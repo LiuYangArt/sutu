@@ -390,6 +390,7 @@ export interface UseBrushRendererResult {
   getPreviewCompositeMode: () => StrokeCompositeMode;
   isStrokeActive: () => boolean;
   getLastDabPosition: () => { x: number; y: number } | null;
+  getLastDabSample: () => { x: number; y: number; pressure: number } | null;
   /** Flush pending dabs to GPU (call once per frame) */
   flushPending: () => void;
   /** Actual backend in use (may differ from requested if GPU unavailable) */
@@ -476,6 +477,7 @@ export function useBrushRenderer({
   // Shape Dynamics: Capture initial direction at stroke start
   const initialDirectionRef = useRef<number | null>(null);
   const lastDabPosRef = useRef<{ x: number; y: number } | null>(null);
+  const lastDabSampleRef = useRef<{ x: number; y: number; pressure: number } | null>(null);
 
   // Stroke Opacity (Photoshop-like): applied when compositing stroke buffer to layer.
   // We store it in a ref because endStroke() does not receive config.
@@ -614,6 +616,7 @@ export function useBrushRenderer({
       prevSecondaryDabPosRef.current = null;
       initialDirectionRef.current = null;
       lastDabPosRef.current = null;
+      lastDabSampleRef.current = null;
       strokeOpacityRef.current = 1.0;
       strokeCompositeModeRef.current = 'paint';
       strokeCompositeModeLockedRef.current = false;
@@ -887,6 +890,7 @@ export function useBrushRenderer({
           min: 0,
           max: 1,
         });
+        lastDabSampleRef.current = { x: dab.x, y: dab.y, pressure: dabPressure };
         let dabSize = config.size;
         let dabRoundness = config.roundness / 100;
         let dabAngle = config.angle;
@@ -1481,6 +1485,7 @@ export function useBrushRenderer({
   }, [backend]);
 
   const getLastDabPosition = useCallback(() => lastDabPosRef.current, []);
+  const getLastDabSample = useCallback(() => lastDabSampleRef.current, []);
 
   const getDebugRects = useCallback(() => {
     if (backend === 'gpu' && gpuBufferRef.current) {
@@ -1640,6 +1645,7 @@ export function useBrushRenderer({
     getPreviewCompositeMode,
     isStrokeActive,
     getLastDabPosition,
+    getLastDabSample,
     getDebugRects,
     flushPending,
     backend,
