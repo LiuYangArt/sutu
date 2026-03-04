@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, type RefObject, type MutableRefObject } from 'react';
 import { useTabletStore } from '@/stores/tablet';
-import { ToolType } from '@/stores/tool';
+import type { BrushLineMode, ToolType } from '@/stores/tool';
 import { Layer } from '@/stores/document';
 import { useUiInteractionStore } from '@/stores/uiInteraction';
 import { LatencyProfiler } from '@/benchmark/LatencyProfiler';
@@ -15,7 +15,7 @@ import {
   resolveNativeStrokePoints,
 } from './inputUtils';
 import { clientToCanvasPoint } from './canvasGeometry';
-import { logTabletTrace } from '@/utils/tabletTrace';
+import { isTabletInputTraceEnabled, logTabletTrace } from '@/utils/tabletTrace';
 import { useUnifiedInputIngress, createIngressGateStateV3 } from './useUnifiedInputIngress';
 
 function pointerEventToCanvasPoint(
@@ -125,6 +125,8 @@ interface UsePointerHandlersParams {
   updateShiftLineCursor: (x: number, y: number) => void;
   lockShiftLine: (point: { x: number; y: number }) => void;
   constrainShiftLinePoint: (x: number, y: number) => { x: number; y: number };
+  getShiftLineAnchor: () => { x: number; y: number; pressure: number } | null;
+  lineMode: BrushLineMode;
   usingRawInput: MutableRefObject<boolean>;
   isDrawingRef: MutableRefObject<boolean>;
   strokeStateRef: MutableRefObject<string>;
@@ -141,6 +143,19 @@ interface EyedropperSessionState {
   active: boolean;
   pointerId: number | null;
   token: number;
+}
+
+type ClassicAxis = 'horizontal' | 'vertical';
+
+interface ClassicGestureState {
+  pointerId: number;
+  down: { x: number; y: number };
+  anchor: { x: number; y: number; pressure: number } | null;
+  deferClickCandidate: boolean;
+  downPressure: number | null;
+  moved: boolean;
+  axis: ClassicAxis | null;
+  constraintActive: boolean;
 }
 
 function isStrokeTool(tool: ToolType): boolean {
@@ -173,6 +188,62 @@ function resolvePointerEventHostTimeUsForSeed(evt: Pick<PointerEvent, 'timeStamp
     return Math.max(0, Math.round(evt.timeStamp * 1000));
   }
   return Math.max(0, Math.round(Date.now() * 1000));
+}
+
+function clampUnitPressure(value: unknown, fallback = 0): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return Math.max(0, Math.min(1, fallback));
+  }
+  return Math.max(0, Math.min(1, value));
+}
+
+type ClassicShiftDiagWindow = Window & {
+  __classicShiftDiag?: boolean;
+};
+
+function isClassicShiftDiagEnabled(): boolean {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  return (window as ClassicShiftDiagWindow).__classicShiftDiag === true;
+}
+
+function serializeClassicGestureForDiag(
+  gesture: ClassicGestureState | null
+): Record<string, unknown> {
+  if (!gesture) {
+    return { gesture: null };
+  }
+  return {
+    gesture_pointer_id: gesture.pointerId,
+    gesture_down_x: gesture.down.x,
+    gesture_down_y: gesture.down.y,
+    gesture_anchor_x: gesture.anchor?.x ?? null,
+    gesture_anchor_y: gesture.anchor?.y ?? null,
+    gesture_anchor_pressure: gesture.anchor?.pressure ?? null,
+    gesture_defer_click_candidate: gesture.deferClickCandidate,
+    gesture_down_pressure: gesture.downPressure,
+    gesture_moved: gesture.moved,
+    gesture_axis: gesture.axis ?? null,
+    gesture_constraint_active: gesture.constraintActive,
+  };
+}
+
+function logClassicShiftDiag(
+  scope: string,
+  payload: Record<string, unknown>,
+  gesture?: ClassicGestureState | null
+): void {
+  if (!isClassicShiftDiagEnabled()) {
+    return;
+  }
+  const record =
+    gesture === undefined ? payload : { ...payload, ...serializeClassicGestureForDiag(gesture) };
+  logTabletTrace(`frontend.classic_shift.${scope}`, record);
+  if (!isTabletInputTraceEnabled()) {
+    // eslint-disable-next-line no-console
+    console.info(`[ClassicShiftDiag][${scope}]`, record);
+  }
 }
 
 export function usePointerHandlers({
@@ -215,6 +286,8 @@ export function usePointerHandlers({
   updateShiftLineCursor,
   lockShiftLine,
   constrainShiftLinePoint,
+  getShiftLineAnchor,
+  lineMode,
   usingRawInput,
   isDrawingRef,
   strokeStateRef,
@@ -227,6 +300,8 @@ export function usePointerHandlers({
   onBeforeCanvasMutation,
 }: UsePointerHandlersParams) {
   const DOM_POINTER_ACTIVITY_TIMEOUT_MS = 24;
+  const CLASSIC_SHIFT_AXIS_LOCK_THRESHOLD_SCREEN_PX = 4;
+  const CLASSIC_SHIFT_CLICK_CANCEL_THRESHOLD_SCREEN_PX = 18;
   const DUPLICATE_POINTERDOWN_IGNORE_WINDOW_MS = 120;
   const NATIVE_SEED_MAX_TIME_DELTA_US = 300_000;
   const NATIVE_SEED_MAX_DISTANCE_PX = 180;
@@ -236,8 +311,13 @@ export function usePointerHandlers({
   const lastTrustedPointerDownAtMsRef = useRef<number>(-Infinity);
   const nonCanvasPointerIdsRef = useRef<Set<number>>(new Set());
   const isPanningRef = useRef(isPanning);
+  const currentToolRef = useRef(currentTool);
+  const lineModeRef = useRef(lineMode);
   const finishingStrokePromiseRef = useRef<Promise<void> | null>(null);
   const nativeMissingInputStreakRef = useRef(0);
+  const currentStrokeDownRef = useRef<{ x: number; y: number } | null>(null);
+  const classicGestureRef = useRef<ClassicGestureState | null>(null);
+  const classicShiftPressedRef = useRef(false);
   const focusIsolationRef = useRef<boolean>(false);
   // Only track DOM contact-session activity; hover moves must not suppress native pump.
   const lastDomPointerActivityMsRef = useRef(0);
@@ -254,6 +334,144 @@ export function usePointerHandlers({
   useEffect(() => {
     isPanningRef.current = isPanning;
   }, [isPanning]);
+
+  useEffect(() => {
+    currentToolRef.current = currentTool;
+  }, [currentTool]);
+
+  useEffect(() => {
+    lineModeRef.current = lineMode;
+  }, [lineMode]);
+
+  const getClassicThresholdsCanvasPx = useCallback(() => {
+    const safeScale = Number.isFinite(scale) && scale > 0 ? scale : 1;
+    return {
+      axisLock: CLASSIC_SHIFT_AXIS_LOCK_THRESHOLD_SCREEN_PX / safeScale,
+      clickCancel: CLASSIC_SHIFT_CLICK_CANCEL_THRESHOLD_SCREEN_PX / safeScale,
+    };
+  }, [scale]);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Shift') {
+        return;
+      }
+      classicShiftPressedRef.current = true;
+      if (lineModeRef.current !== 'classic') {
+        logClassicShiftDiag('keydown.skip_non_classic_mode', {
+          line_mode: lineModeRef.current,
+          drawing_active: isDrawingRef.current,
+          active_pointer_id: activePointerIdRef.current,
+        });
+        return;
+      }
+      if (!isStrokeTool(currentToolRef.current) || !isDrawingRef.current) {
+        logClassicShiftDiag('keydown.skip_not_active_stroke', {
+          line_mode: lineModeRef.current,
+          current_tool: currentToolRef.current,
+          drawing_active: isDrawingRef.current,
+          active_pointer_id: activePointerIdRef.current,
+        });
+        return;
+      }
+      const pointerId = activePointerIdRef.current;
+      const latestPoint = lastInputPosRef.current;
+      if (pointerId === null || latestPoint === null) {
+        logClassicShiftDiag('keydown.skip_missing_pointer_state', {
+          pointer_id: pointerId,
+          has_latest_point: latestPoint !== null,
+          current_stroke_down_exists: currentStrokeDownRef.current !== null,
+        });
+        return;
+      }
+      const existing = classicGestureRef.current;
+      if (existing && existing.pointerId === pointerId && existing.constraintActive) {
+        logClassicShiftDiag(
+          'keydown.skip_constraint_already_active',
+          {
+            pointer_id: pointerId,
+          },
+          existing
+        );
+        return;
+      }
+      const tabletState = useTabletStore.getState();
+      const livePressure = tabletState.currentPoint?.pressure;
+      const downPressure =
+        typeof livePressure === 'number' && Number.isFinite(livePressure) ? livePressure : null;
+      const strokeDown = currentStrokeDownRef.current ?? latestPoint;
+      const dx = latestPoint.x - strokeDown.x;
+      const dy = latestPoint.y - strokeDown.y;
+      const { clickCancel } = getClassicThresholdsCanvasPx();
+      const movedSinceStrokeStart = dx * dx + dy * dy >= clickCancel * clickCancel;
+      const anchorCandidate = !movedSinceStrokeStart ? getShiftLineAnchor() : null;
+      classicGestureRef.current = {
+        pointerId,
+        down: { x: latestPoint.x, y: latestPoint.y },
+        anchor: anchorCandidate,
+        deferClickCandidate: false,
+        downPressure,
+        moved: false,
+        axis: null,
+        constraintActive: true,
+      };
+      logClassicShiftDiag(
+        'keydown.activate_constraint',
+        {
+          pointer_id: pointerId,
+          latest_x: latestPoint.x,
+          latest_y: latestPoint.y,
+          stroke_down_x: strokeDown.x,
+          stroke_down_y: strokeDown.y,
+          moved_since_stroke_start: movedSinceStrokeStart,
+          click_cancel_threshold_canvas_px: clickCancel,
+          anchor_exists: anchorCandidate !== null,
+        },
+        classicGestureRef.current
+      );
+    };
+
+    const handleKeyUp = (event: KeyboardEvent) => {
+      if (event.key !== 'Shift') {
+        return;
+      }
+      const gestureBeforeRelease = classicGestureRef.current;
+      classicShiftPressedRef.current = false;
+      if (classicGestureRef.current) {
+        classicGestureRef.current.constraintActive = false;
+        classicGestureRef.current.axis = null;
+      }
+      logClassicShiftDiag(
+        'keyup.release_constraint',
+        {
+          had_gesture_before_release: gestureBeforeRelease !== null,
+          active_pointer_id: activePointerIdRef.current,
+        },
+        classicGestureRef.current
+      );
+    };
+
+    const handleBlur = () => {
+      logClassicShiftDiag(
+        'window.blur_reset',
+        {
+          active_pointer_id: activePointerIdRef.current,
+        },
+        classicGestureRef.current
+      );
+      classicShiftPressedRef.current = false;
+      classicGestureRef.current = null;
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keyup', handleKeyUp);
+    window.addEventListener('blur', handleBlur);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('blur', handleBlur);
+    };
+  }, [getClassicThresholdsCanvasPx, getShiftLineAnchor, isDrawingRef, lastInputPosRef]);
 
   const setActivePointerId = useCallback((pointerId: number) => {
     activePointerIdRef.current = pointerId;
@@ -350,6 +568,8 @@ export function usePointerHandlers({
       tryReleasePointerCapture(releaseId);
       const didClear = clearActivePointerId(pointerId);
       if (didClear) {
+        currentStrokeDownRef.current = null;
+        classicGestureRef.current = null;
         activeSessionBackendRef.current = null;
         sessionStartedWithoutTrustedDownRef.current = false;
         invalidateEyedropperSession();
@@ -643,6 +863,134 @@ export function usePointerHandlers({
     };
   }, [invalidateEyedropperSession]);
 
+  const resolveClassicLineEndPressure = useCallback(
+    (
+      preferredEndPressure: number | undefined,
+      tabletStateSnapshot: ReturnType<typeof useTabletStore.getState>,
+      startPressure: number
+    ): number => {
+      if (typeof preferredEndPressure === 'number' && Number.isFinite(preferredEndPressure)) {
+        return clampUnitPressure(preferredEndPressure, startPressure);
+      }
+      const currentTipPressure = tabletStateSnapshot.currentPoint?.pressure;
+      if (typeof currentTipPressure === 'number' && Number.isFinite(currentTipPressure)) {
+        return clampUnitPressure(currentTipPressure, startPressure);
+      }
+      return clampUnitPressure(startPressure, startPressure);
+    },
+    []
+  );
+
+  const hasClassicGestureExceededAxisLockThreshold = useCallback(
+    (gesture: ClassicGestureState, x: number, y: number): boolean => {
+      const dx = x - gesture.down.x;
+      const dy = y - gesture.down.y;
+      const { axisLock } = getClassicThresholdsCanvasPx();
+      const distSq = dx * dx + dy * dy;
+      return distSq >= axisLock * axisLock;
+    },
+    [getClassicThresholdsCanvasPx]
+  );
+
+  const isClassicShiftConstraintActive = useCallback(
+    (pointerId: number): boolean => {
+      if (lineMode !== 'classic') {
+        return false;
+      }
+      const gesture = classicGestureRef.current;
+      if (!gesture || gesture.pointerId !== pointerId || !gesture.constraintActive) {
+        return false;
+      }
+      return true;
+    },
+    [lineMode]
+  );
+
+  const resolveClassicGesturePoint = useCallback(
+    (pointerId: number, x: number, y: number): { x: number; y: number } => {
+      if (!isClassicShiftConstraintActive(pointerId)) {
+        return { x, y };
+      }
+      const gesture = classicGestureRef.current;
+      if (!gesture || gesture.pointerId !== pointerId) {
+        return { x, y };
+      }
+
+      const previousMoved = gesture.moved;
+      const previousAxis = gesture.axis;
+      const dx = x - gesture.down.x;
+      const dy = y - gesture.down.y;
+      if (hasClassicGestureExceededAxisLockThreshold(gesture, x, y)) {
+        gesture.moved = true;
+      }
+      if (!previousMoved && gesture.moved) {
+        logClassicShiftDiag(
+          'move.threshold_crossed',
+          {
+            pointer_id: pointerId,
+            input_x: x,
+            input_y: y,
+            dx,
+            dy,
+          },
+          gesture
+        );
+      }
+
+      if (gesture.axis === null && gesture.moved) {
+        const absDx = Math.abs(dx);
+        const absDy = Math.abs(dy);
+        gesture.axis = absDx >= absDy ? 'horizontal' : 'vertical';
+      }
+      if (previousAxis === null && gesture.axis !== null) {
+        logClassicShiftDiag(
+          'move.axis_selected',
+          {
+            pointer_id: pointerId,
+            input_x: x,
+            input_y: y,
+            dx,
+            dy,
+          },
+          gesture
+        );
+      }
+
+      if (gesture.axis === 'horizontal') {
+        return { x, y: gesture.down.y };
+      }
+      if (gesture.axis === 'vertical') {
+        return { x: gesture.down.x, y };
+      }
+      return { x, y };
+    },
+    [hasClassicGestureExceededAxisLockThreshold, isClassicShiftConstraintActive]
+  );
+
+  const shouldSkipClassicGesturePoint = useCallback(
+    (pointerId: number): boolean => {
+      if (!isClassicShiftConstraintActive(pointerId)) {
+        return false;
+      }
+      const gesture = classicGestureRef.current;
+      if (!gesture || gesture.pointerId !== pointerId) {
+        return false;
+      }
+      const shouldSkipPoint = !gesture.moved;
+      if (shouldSkipPoint) {
+        logClassicShiftDiag(
+          'move.skip_until_drag_threshold',
+          {
+            pointer_id: pointerId,
+          },
+          gesture
+        );
+      }
+      return shouldSkipPoint;
+    },
+    [isClassicShiftConstraintActive]
+  );
+
   const processPointerMoveNative = useCallback(
     (nativeEvent: PointerEvent) => {
       if (useUiInteractionStore.getState().isCanvasInputLocked && !isDrawingRef.current) {
@@ -780,7 +1128,6 @@ export function usePointerHandlers({
       if (!isDrawingRef.current) return;
       if (!isStrokeTool(currentTool)) return;
       if (usingRawInput.current) return;
-
       const tabletState = useTabletStore.getState();
       const isNativeBackendActive = isNativeTabletStreamingState(tabletState);
       const shouldUseNativeBackend = isNativeBackendActive && nativeEvent.isTrusted;
@@ -879,11 +1226,18 @@ export function usePointerHandlers({
             normalized.yPx,
             normalized.source
           );
+          const classicConstraintPointerId = activePointerIdRef.current ?? nativeEvent.pointerId;
+          const constrainedMapped = isClassicShiftConstraintActive(classicConstraintPointerId)
+            ? resolveClassicGesturePoint(classicConstraintPointerId, mapped.x, mapped.y)
+            : mapped;
+          if (shouldSkipClassicGesturePoint(classicConstraintPointerId)) {
+            continue;
+          }
           const idx = pointIndexRef.current++;
           latencyProfilerRef.current.markInputReceived(idx, nativeEvent);
           const queuedPoint: QueuedPoint = {
-            x: mapped.x,
-            y: mapped.y,
+            x: constrainedMapped.x,
+            y: constrainedMapped.y,
             pressure: normalized.pressure,
             tiltX: normalized.tiltX,
             tiltY: normalized.tiltY,
@@ -895,6 +1249,7 @@ export function usePointerHandlers({
             deviceTimeUs: normalized.deviceTimeUs,
             pointIndex: idx,
           };
+          lastInputPosRef.current = { x: queuedPoint.x, y: queuedPoint.y };
 
           logTabletTrace('frontend.pointermove.native_consume', {
             pointer_id: nativeEvent.pointerId,
@@ -905,8 +1260,8 @@ export function usePointerHandlers({
             source: normalized.source,
             x_px: normalized.xPx,
             y_px: normalized.yPx,
-            mapped_canvas_x: mapped.x,
-            mapped_canvas_y: mapped.y,
+            mapped_canvas_x: constrainedMapped.x,
+            mapped_canvas_y: constrainedMapped.y,
             pressure_0_1: normalized.pressure,
             host_time_us: normalized.hostTimeUs,
             device_time_us: normalized.deviceTimeUs,
@@ -917,8 +1272,8 @@ export function usePointerHandlers({
             phase: normalized.phase,
             xPx: normalized.xPx,
             yPx: normalized.yPx,
-            mappedX: mapped.x,
-            mappedY: mapped.y,
+            mappedX: constrainedMapped.x,
+            mappedY: constrainedMapped.y,
           };
           if (!firstNativeConsumed) {
             firstNativeConsumed = consumed;
@@ -986,11 +1341,18 @@ export function usePointerHandlers({
           { clientX: routedSample.xPx, clientY: routedSample.yPx },
           rect
         );
+        const classicConstraintPointerId = activePointerIdRef.current ?? evt.pointerId;
+        const constrainedCanvas = isClassicShiftConstraintActive(classicConstraintPointerId)
+          ? resolveClassicGesturePoint(classicConstraintPointerId, canvasX, canvasY)
+          : { x: canvasX, y: canvasY };
+        if (shouldSkipClassicGesturePoint(classicConstraintPointerId)) {
+          continue;
+        }
         const idx = pointIndexRef.current++;
         latencyProfilerRef.current.markInputReceived(idx, evt);
         const queuedPoint: QueuedPoint = {
-          x: canvasX,
-          y: canvasY,
+          x: constrainedCanvas.x,
+          y: constrainedCanvas.y,
           pressure: routedSample.pressure,
           tiltX: routedSample.tiltX,
           tiltY: routedSample.tiltY,
@@ -1002,6 +1364,7 @@ export function usePointerHandlers({
           deviceTimeUs: routedSample.deviceTimeUs,
           pointIndex: idx,
         };
+        lastInputPosRef.current = { x: queuedPoint.x, y: queuedPoint.y };
 
         logTabletTrace('frontend.pointermove.pointerevent_consume', {
           pointer_id: evt.pointerId,
@@ -1009,8 +1372,8 @@ export function usePointerHandlers({
           source: routedSample.source,
           client_x: routedSample.xPx,
           client_y: routedSample.yPx,
-          mapped_canvas_x: canvasX,
-          mapped_canvas_y: canvasY,
+          mapped_canvas_x: constrainedCanvas.x,
+          mapped_canvas_y: constrainedCanvas.y,
           pressure_0_1: routedSample.pressure,
           host_time_us: routedSample.hostTimeUs,
           device_time_us: routedSample.deviceTimeUs,
@@ -1042,9 +1405,13 @@ export function usePointerHandlers({
       handleGradientPointerMove,
       handleTransformPointerMove,
       updateShiftLineCursor,
+      isClassicShiftConstraintActive,
+      resolveClassicGesturePoint,
+      shouldSkipClassicGesturePoint,
       queueEyedropperSample,
       isDrawingRef,
       usingRawInput,
+      lastInputPosRef,
       getIngressCursorSnapshot,
       consumeNativeRoutedPoints,
       routePointerIngressPoints,
@@ -1099,11 +1466,18 @@ export function usePointerHandlers({
           { clientX: routedSample.xPx, clientY: routedSample.yPx },
           rect
         );
+        const classicConstraintPointerId = activePointerIdRef.current ?? evt.pointerId;
+        const constrainedMapped = isClassicShiftConstraintActive(classicConstraintPointerId)
+          ? resolveClassicGesturePoint(classicConstraintPointerId, mapped.x, mapped.y)
+          : mapped;
+        if (shouldSkipClassicGesturePoint(classicConstraintPointerId)) {
+          continue;
+        }
         const idx = pointIndexRef.current++;
         latencyProfilerRef.current.markInputReceived(idx, evt);
         const queuedPoint: QueuedPoint = {
-          x: mapped.x,
-          y: mapped.y,
+          x: constrainedMapped.x,
+          y: constrainedMapped.y,
           pressure: routedSample.pressure,
           tiltX: routedSample.tiltX,
           tiltY: routedSample.tiltY,
@@ -1115,6 +1489,7 @@ export function usePointerHandlers({
           deviceTimeUs: routedSample.deviceTimeUs,
           pointIndex: idx,
         };
+        lastInputPosRef.current = { x: queuedPoint.x, y: queuedPoint.y };
 
         const strokeState = strokeStateRef.current;
         if (strokeState === 'starting') {
@@ -1131,8 +1506,8 @@ export function usePointerHandlers({
           source: routedSample.source,
           client_x: routedSample.xPx,
           client_y: routedSample.yPx,
-          mapped_canvas_x: mapped.x,
-          mapped_canvas_y: mapped.y,
+          mapped_canvas_x: constrainedMapped.x,
+          mapped_canvas_y: constrainedMapped.y,
           pressure_0_1: routedSample.pressure,
           host_time_us: routedSample.hostTimeUs,
           device_time_us: routedSample.deviceTimeUs,
@@ -1144,11 +1519,15 @@ export function usePointerHandlers({
       canvasRef,
       isDrawingRef,
       routePointerIngressPoints,
+      isClassicShiftConstraintActive,
+      resolveClassicGesturePoint,
+      shouldSkipClassicGesturePoint,
       pointIndexRef,
       latencyProfilerRef,
       strokeStateRef,
       pendingPointsRef,
       inputQueueRef,
+      lastInputPosRef,
     ]
   );
 
@@ -1214,13 +1593,22 @@ export function usePointerHandlers({
           normalized.yPx,
           normalized.source
         );
+        const classicConstraintPointerId = activePointerIdRef.current ?? nativePoint.pointer_id;
+        const constrainedMapped = isClassicShiftConstraintActive(classicConstraintPointerId)
+          ? resolveClassicGesturePoint(classicConstraintPointerId, mapped.x, mapped.y)
+          : mapped;
+        const shouldSkipQueuedPoint =
+          normalized.phase !== 'up' && shouldSkipClassicGesturePoint(classicConstraintPointerId);
+        if (shouldSkipQueuedPoint) {
+          continue;
+        }
         const idx = pointIndexRef.current++;
         latencyProfilerRef.current.markInputReceived(idx, {
           timeStamp: normalized.timestampMs,
         } as PointerEvent);
         const queuedPoint: QueuedPoint = {
-          x: mapped.x,
-          y: mapped.y,
+          x: constrainedMapped.x,
+          y: constrainedMapped.y,
           pressure: normalized.pressure,
           tiltX: normalized.tiltX,
           tiltY: normalized.tiltY,
@@ -1232,6 +1620,7 @@ export function usePointerHandlers({
           deviceTimeUs: normalized.deviceTimeUs,
           pointIndex: idx,
         };
+        lastInputPosRef.current = { x: queuedPoint.x, y: queuedPoint.y };
 
         const strokeState = strokeStateRef.current;
         if (strokeState === 'starting') {
@@ -1247,12 +1636,22 @@ export function usePointerHandlers({
           stroke_id: nativePoint.stroke_id,
           seq: nativePoint.seq,
           phase: normalized.phase,
-          mapped_canvas_x: mapped.x,
-          mapped_canvas_y: mapped.y,
+          mapped_canvas_x: constrainedMapped.x,
+          mapped_canvas_y: constrainedMapped.y,
           pressure_0_1: normalized.pressure,
         });
 
         if (normalized.phase === 'up') {
+          logClassicShiftDiag(
+            'native_tick.pointerup',
+            {
+              pointer_id: nativePoint.pointer_id,
+              mapped_canvas_x: constrainedMapped.x,
+              mapped_canvas_y: constrainedMapped.y,
+              stroke_state: strokeStateRef.current,
+            },
+            lineMode === 'classic' ? classicGestureRef.current : null
+          );
           usingRawInput.current = false;
           nativeMissingInputStreakRef.current = 0;
           endPointerSession(nativePoint.pointer_id);
@@ -1274,6 +1673,10 @@ export function usePointerHandlers({
     inputQueueRef,
     pointIndexRef,
     latencyProfilerRef,
+    isClassicShiftConstraintActive,
+    resolveClassicGesturePoint,
+    shouldSkipClassicGesturePoint,
+    lastInputPosRef,
     usingRawInput,
     endPointerSession,
     requestFinishCurrentStroke,
@@ -1367,10 +1770,11 @@ export function usePointerHandlers({
         const canvas = canvasRef.current;
         if (canvas) {
           const rect = canvas.getBoundingClientRect();
+          const pointerUpCanvas = pointerEventToCanvasPoint(canvas, nativeEvent, rect);
           const tabletState = useTabletStore.getState();
           const isNativeBackendActive = isNativeTabletStreamingState(tabletState);
           const shouldUseNativeBackend = isNativeBackendActive && nativeEvent.isTrusted;
-          const queuedTailPoints: QueuedPoint[] = [];
+          let queuedTailPoints: QueuedPoint[] = [];
           if (shouldUseNativeBackend) {
             const nativeBatch = consumeNativeRoutedPoints('pointerup');
             const resolvedNativePoints = nativeBatch.events;
@@ -1437,46 +1841,145 @@ export function usePointerHandlers({
             ]);
             const routedEvent = ingressBatch.events[0];
             if (!routedEvent) {
-              usingRawInput.current = false;
-              nativeMissingInputStreakRef.current = 0;
-              endPointerSession(nativeEvent.pointerId);
-              void requestFinishCurrentStroke();
-              return;
+              const idx = pointIndexRef.current++;
+              latencyProfilerRef.current.markInputReceived(idx, nativeEvent);
+              queuedTailPoints.push({
+                x: pointerUpCanvas.x,
+                y: pointerUpCanvas.y,
+                pressure: normalized.pressure,
+                tiltX: normalized.tiltX,
+                tiltY: normalized.tiltY,
+                rotation: normalized.rotation,
+                timestampMs: normalized.timestampMs,
+                source: normalized.source,
+                phase: 'up',
+                hostTimeUs: normalized.hostTimeUs,
+                deviceTimeUs: normalized.deviceTimeUs,
+                pointIndex: idx,
+              });
+              logTabletTrace('frontend.pointerup.pointerevent_fallback', {
+                pointer_id: nativeEvent.pointerId,
+                phase: 'up',
+                source: normalized.source,
+                client_x: nativeEvent.clientX,
+                client_y: nativeEvent.clientY,
+                mapped_canvas_x: pointerUpCanvas.x,
+                mapped_canvas_y: pointerUpCanvas.y,
+                pressure_0_1: normalized.pressure,
+                host_time_us: normalized.hostTimeUs,
+                device_time_us: normalized.deviceTimeUs,
+              });
+            } else {
+              const routedSample = parseNativeTabletSample(routedEvent);
+              const mapped = pointerEventToCanvasPoint(
+                canvas,
+                { clientX: routedSample.xPx, clientY: routedSample.yPx },
+                rect
+              );
+              const idx = pointIndexRef.current++;
+              latencyProfilerRef.current.markInputReceived(idx, nativeEvent);
+              queuedTailPoints.push({
+                x: mapped.x,
+                y: mapped.y,
+                pressure: routedSample.pressure,
+                tiltX: routedSample.tiltX,
+                tiltY: routedSample.tiltY,
+                rotation: routedSample.rotation,
+                timestampMs: routedSample.timestampMs,
+                source: routedSample.source,
+                phase: routedSample.phase,
+                hostTimeUs: routedSample.hostTimeUs,
+                deviceTimeUs: routedSample.deviceTimeUs,
+                pointIndex: idx,
+              });
+              logTabletTrace('frontend.pointerup.pointerevent_consume', {
+                pointer_id: nativeEvent.pointerId,
+                phase: routedSample.phase,
+                source: routedSample.source,
+                client_x: routedSample.xPx,
+                client_y: routedSample.yPx,
+                mapped_canvas_x: mapped.x,
+                mapped_canvas_y: mapped.y,
+                pressure_0_1: routedSample.pressure,
+                host_time_us: routedSample.hostTimeUs,
+                device_time_us: routedSample.deviceTimeUs,
+              });
             }
-            const routedSample = parseNativeTabletSample(routedEvent);
-            const mapped = pointerEventToCanvasPoint(
-              canvas,
-              { clientX: routedSample.xPx, clientY: routedSample.yPx },
-              rect
+          }
+
+          let classicPointerUpCanvas = pointerUpCanvas;
+          if (queuedTailPoints.length > 0) {
+            const tailPoint = queuedTailPoints[queuedTailPoints.length - 1]!;
+            classicPointerUpCanvas = { x: tailPoint.x, y: tailPoint.y };
+          }
+
+          const classicGesture = lineMode === 'classic' ? classicGestureRef.current : null;
+          if (classicGesture && classicGesture.pointerId === nativeEvent.pointerId) {
+            const movedBeforePointerUp = classicGesture.moved;
+            if (
+              hasClassicGestureExceededAxisLockThreshold(
+                classicGesture,
+                classicPointerUpCanvas.x,
+                classicPointerUpCanvas.y
+              )
+            ) {
+              classicGesture.moved = true;
+            }
+            logClassicShiftDiag(
+              'pointerup.classic_finalize',
+              {
+                pointer_id: nativeEvent.pointerId,
+                pointerup_canvas_x: classicPointerUpCanvas.x,
+                pointerup_canvas_y: classicPointerUpCanvas.y,
+                pointerup_dom_canvas_x: pointerUpCanvas.x,
+                pointerup_dom_canvas_y: pointerUpCanvas.y,
+                queued_tail_points_before: queuedTailPoints.length,
+                moved_before_pointerup: movedBeforePointerUp,
+                moved_after_pointerup: classicGesture.moved,
+              },
+              classicGesture
             );
-            const idx = pointIndexRef.current++;
-            latencyProfilerRef.current.markInputReceived(idx, nativeEvent);
-            queuedTailPoints.push({
-              x: mapped.x,
-              y: mapped.y,
-              pressure: routedSample.pressure,
-              tiltX: routedSample.tiltX,
-              tiltY: routedSample.tiltY,
-              rotation: routedSample.rotation,
-              timestampMs: routedSample.timestampMs,
-              source: routedSample.source,
-              phase: routedSample.phase,
-              hostTimeUs: routedSample.hostTimeUs,
-              deviceTimeUs: routedSample.deviceTimeUs,
-              pointIndex: idx,
-            });
-            logTabletTrace('frontend.pointerup.pointerevent_consume', {
-              pointer_id: nativeEvent.pointerId,
-              phase: routedSample.phase,
-              source: routedSample.source,
-              client_x: routedSample.xPx,
-              client_y: routedSample.yPx,
-              mapped_canvas_x: mapped.x,
-              mapped_canvas_y: mapped.y,
-              pressure_0_1: routedSample.pressure,
-              host_time_us: routedSample.hostTimeUs,
-              device_time_us: routedSample.deviceTimeUs,
-            });
+            if (classicGesture.moved) {
+              queuedTailPoints = queuedTailPoints.map((point) => {
+                const constrained = resolveClassicGesturePoint(
+                  nativeEvent.pointerId,
+                  point.x,
+                  point.y
+                );
+                return {
+                  ...point,
+                  x: constrained.x,
+                  y: constrained.y,
+                };
+              });
+              logClassicShiftDiag(
+                'pointerup.classic_drag_tail_constrained',
+                {
+                  pointer_id: nativeEvent.pointerId,
+                  queued_tail_points_after: queuedTailPoints.length,
+                },
+                classicGesture
+              );
+            } else if (classicGesture.anchor !== null) {
+              queuedTailPoints = [];
+              logClassicShiftDiag(
+                'pointerup.classic_click_tail_dropped',
+                {
+                  pointer_id: nativeEvent.pointerId,
+                  queued_tail_points_after: queuedTailPoints.length,
+                },
+                classicGesture
+              );
+            } else {
+              logClassicShiftDiag(
+                'pointerup.classic_no_drag',
+                {
+                  pointer_id: nativeEvent.pointerId,
+                  queued_tail_points_after: queuedTailPoints.length,
+                },
+                classicGesture
+              );
+            }
           }
 
           const state = strokeStateRef.current;
@@ -1512,6 +2015,7 @@ export function usePointerHandlers({
       handleMovePointerUp,
       handleGradientPointerUp,
       handleTransformPointerUp,
+      lineMode,
       usingRawInput,
       requestFinishCurrentStroke,
       endPointerSession,
@@ -1521,6 +2025,8 @@ export function usePointerHandlers({
       inputQueueRef,
       pointIndexRef,
       latencyProfilerRef,
+      resolveClassicGesturePoint,
+      hasClassicGestureExceededAxisLockThreshold,
       consumeNativeRoutedPoints,
       routePointerIngressPoints,
     ]
@@ -2006,20 +2512,76 @@ export function usePointerHandlers({
       }
 
       let constrainedDown = { x: canvasX, y: canvasY };
+      let preferredDownPoint: Omit<QueuedPoint, 'pointIndex'> | undefined;
+      const classicShiftAnchor = lineMode === 'classic' ? getShiftLineAnchor() : null;
+      const shiftPressedAtPointerDown = pe.shiftKey || classicShiftPressedRef.current;
       if (isStrokeTool(currentTool)) {
-        const preferredDownPoint =
+        preferredDownPoint =
           strokeSeedPoints.find((point) => point.phase === 'down') ?? strokeSeedPoints[0];
         const downX = preferredDownPoint?.x ?? canvasX;
         const downY = preferredDownPoint?.y ?? canvasY;
-        lockShiftLine({ x: downX, y: downY });
-        constrainedDown = constrainShiftLinePoint(downX, downY);
+        const shouldUseClassicGesture = lineMode === 'classic' && shiftPressedAtPointerDown;
+        if (!shouldUseClassicGesture) {
+          logClassicShiftDiag('pointerdown.classic_disabled', {
+            pointer_id: pe.pointerId,
+            line_mode: lineMode,
+            shift_pressed_at_pointerdown: shiftPressedAtPointerDown,
+            pointer_event_shift_key: pe.shiftKey,
+            classic_shift_pressed_ref: classicShiftPressedRef.current,
+            classic_anchor_exists: classicShiftAnchor !== null,
+            down_x: downX,
+            down_y: downY,
+          });
+          classicShiftPressedRef.current = false;
+          lockShiftLine({ x: downX, y: downY });
+          constrainedDown = constrainShiftLinePoint(downX, downY);
+          classicGestureRef.current = null;
+        } else {
+          classicShiftPressedRef.current = true;
+          constrainedDown = { x: downX, y: downY };
+          classicGestureRef.current = {
+            pointerId: pe.pointerId,
+            down: { x: downX, y: downY },
+            anchor: classicShiftAnchor,
+            deferClickCandidate: false,
+            downPressure:
+              typeof preferredDownPoint?.pressure === 'number'
+                ? preferredDownPoint.pressure
+                : typeof pe.pressure === 'number'
+                  ? pe.pressure
+                  : null,
+            moved: false,
+            axis: null,
+            constraintActive: true,
+          };
+          logClassicShiftDiag(
+            'pointerdown.classic_arm',
+            {
+              pointer_id: pe.pointerId,
+              line_mode: lineMode,
+              shift_pressed_at_pointerdown: shiftPressedAtPointerDown,
+              pointer_event_shift_key: pe.shiftKey,
+              classic_anchor_exists: classicShiftAnchor !== null,
+              down_x: downX,
+              down_y: downY,
+            },
+            classicGestureRef.current
+          );
+        }
         lastInputPosRef.current = { x: constrainedDown.x, y: constrainedDown.y };
+        currentStrokeDownRef.current = { x: constrainedDown.x, y: constrainedDown.y };
       }
 
       beginPointerSession(pe.pointerId, pe.isTrusted);
       usingRawInput.current = false;
 
       if (!isStrokeTool(currentTool)) {
+        logClassicShiftDiag('pointerdown.non_stroke_tool', {
+          pointer_id: pe.pointerId,
+          tool: currentTool,
+          line_mode: lineMode,
+        });
+        classicGestureRef.current = null;
         return;
       }
 
@@ -2027,13 +2589,83 @@ export function usePointerHandlers({
 
       isDrawingRef.current = true;
       const fallbackTimestampMs = Number.isFinite(pe.timeStamp) ? pe.timeStamp : performance.now();
-      const constrainedSeedPoints =
-        strokeSeedPoints.length > 0
+      const shouldBuildClassicImmediateSegment =
+        lineMode === 'classic' && shiftPressedAtPointerDown && classicShiftAnchor !== null;
+      const constrainedSeedPoints = shouldBuildClassicImmediateSegment
+        ? (() => {
+            const seedSource = preferredDownPoint?.source ?? 'pointerevent';
+            const seedTiltX = preferredDownPoint?.tiltX ?? 0;
+            const seedTiltY = preferredDownPoint?.tiltY ?? 0;
+            const seedRotation = preferredDownPoint?.rotation ?? 0;
+            const endTimestampMs = Number.isFinite(preferredDownPoint?.timestampMs)
+              ? (preferredDownPoint?.timestampMs ?? fallbackTimestampMs)
+              : fallbackTimestampMs;
+            const startTimestampMs = Math.max(0, endTimestampMs - 1);
+            const endHostTimeUs = Number.isFinite(preferredDownPoint?.hostTimeUs)
+              ? (preferredDownPoint?.hostTimeUs ?? Math.max(0, Math.round(endTimestampMs * 1000)))
+              : Math.max(0, Math.round(endTimestampMs * 1000));
+            const startHostTimeUs = Math.max(0, Math.round(startTimestampMs * 1000));
+            const seedDeviceTimeUs = Number.isFinite(preferredDownPoint?.deviceTimeUs)
+              ? (preferredDownPoint?.deviceTimeUs ?? endHostTimeUs)
+              : endHostTimeUs;
+            const startPressure = clampUnitPressure(
+              classicShiftAnchor?.pressure,
+              preferredDownPoint?.pressure ?? pe.pressure
+            );
+            const endPressure = resolveClassicLineEndPressure(
+              preferredDownPoint?.pressure ?? pe.pressure,
+              tabletStateSnapshot,
+              startPressure
+            );
+            logClassicShiftDiag(
+              'pointerdown.classic_initial_segment_built',
+              {
+                pointer_id: pe.pointerId,
+                segment_start_x: classicShiftAnchor?.x ?? null,
+                segment_start_y: classicShiftAnchor?.y ?? null,
+                segment_end_x: constrainedDown.x,
+                segment_end_y: constrainedDown.y,
+              },
+              classicGestureRef.current
+            );
+            return [
+              {
+                x: classicShiftAnchor!.x,
+                y: classicShiftAnchor!.y,
+                pressure: startPressure,
+                tiltX: seedTiltX,
+                tiltY: seedTiltY,
+                rotation: seedRotation,
+                timestampMs: startTimestampMs,
+                source: seedSource,
+                phase: 'down' as const,
+                hostTimeUs: startHostTimeUs,
+                deviceTimeUs: seedDeviceTimeUs,
+              },
+              {
+                x: constrainedDown.x,
+                y: constrainedDown.y,
+                pressure: endPressure,
+                tiltX: seedTiltX,
+                tiltY: seedTiltY,
+                rotation: seedRotation,
+                timestampMs: endTimestampMs,
+                source: seedSource,
+                phase: 'move' as const,
+                hostTimeUs: endHostTimeUs,
+                deviceTimeUs: seedDeviceTimeUs,
+              },
+            ];
+          })()
+        : strokeSeedPoints.length > 0
           ? strokeSeedPoints.map((point, index) => {
               if (index === 0) {
                 return { ...point, x: constrainedDown.x, y: constrainedDown.y };
               }
-              const constrained = constrainShiftLinePoint(point.x, point.y);
+              const constrained =
+                lineMode === 'classic'
+                  ? resolveClassicGesturePoint(pe.pointerId, point.x, point.y)
+                  : constrainShiftLinePoint(point.x, point.y);
               return {
                 ...point,
                 x: constrained.x,
@@ -2104,7 +2736,11 @@ export function usePointerHandlers({
       activeLayerId,
       lockShiftLine,
       constrainShiftLinePoint,
+      getShiftLineAnchor,
+      lineMode,
       lastInputPosRef,
+      resolveClassicGesturePoint,
+      resolveClassicLineEndPressure,
       beginPointerSession,
       consumeNativeRoutedPoints,
       routePointerIngressPoints,
@@ -2193,9 +2829,51 @@ export function usePointerHandlers({
                   continue;
                 }
 
-                const constrainedDown = constrainShiftLinePoint(mapped.x, mapped.y);
-                lockShiftLine({ x: constrainedDown.x, y: constrainedDown.y });
+                const shouldUseClassicGesture =
+                  lineMode === 'classic' && classicShiftPressedRef.current;
+                const constrainedDown =
+                  lineMode === 'classic'
+                    ? { x: mapped.x, y: mapped.y }
+                    : constrainShiftLinePoint(mapped.x, mapped.y);
+                if (!shouldUseClassicGesture) {
+                  logClassicShiftDiag('native_pump.pointerdown.classic_disabled', {
+                    pointer_id: nativePoint.pointer_id,
+                    line_mode: lineMode,
+                    shift_pressed_ref: classicShiftPressedRef.current,
+                    mapped_x: mapped.x,
+                    mapped_y: mapped.y,
+                  });
+                  classicGestureRef.current = null;
+                } else {
+                  const anchorSample = getShiftLineAnchor();
+                  classicGestureRef.current = {
+                    pointerId: nativePoint.pointer_id,
+                    down: { x: constrainedDown.x, y: constrainedDown.y },
+                    anchor: anchorSample,
+                    deferClickCandidate: false,
+                    downPressure: normalized.pressure,
+                    moved: false,
+                    axis: null,
+                    constraintActive: true,
+                  };
+                  logClassicShiftDiag(
+                    'native_pump.pointerdown.classic_arm',
+                    {
+                      pointer_id: nativePoint.pointer_id,
+                      line_mode: lineMode,
+                      shift_pressed_ref: classicShiftPressedRef.current,
+                      mapped_x: mapped.x,
+                      mapped_y: mapped.y,
+                      anchor_exists: anchorSample !== null,
+                    },
+                    classicGestureRef.current
+                  );
+                }
+                if (lineMode !== 'classic') {
+                  lockShiftLine({ x: constrainedDown.x, y: constrainedDown.y });
+                }
                 lastInputPosRef.current = { x: constrainedDown.x, y: constrainedDown.y };
+                currentStrokeDownRef.current = { x: constrainedDown.x, y: constrainedDown.y };
 
                 beginPointerSession(nativePoint.pointer_id, false);
                 usingRawInput.current = false;
@@ -2205,24 +2883,84 @@ export function usePointerHandlers({
                 strokeStateRef.current = 'starting';
                 pendingEndRef.current = false;
 
-                const idx = pointIndexRef.current++;
-                pendingPointsRef.current = [
-                  {
-                    x: constrainedDown.x,
-                    y: constrainedDown.y,
-                    pressure: normalized.pressure,
-                    tiltX: normalized.tiltX,
-                    tiltY: normalized.tiltY,
-                    rotation: normalized.rotation,
-                    timestampMs: normalized.timestampMs,
-                    source: normalized.source,
-                    phase: normalized.phase,
-                    hostTimeUs: normalized.hostTimeUs,
-                    deviceTimeUs: normalized.deviceTimeUs,
-                    pointIndex: idx,
-                  },
-                ];
-                window.__strokeDiagnostics?.onPointBuffered();
+                const shouldBuildClassicInitialSegment =
+                  shouldUseClassicGesture && classicGestureRef.current?.anchor !== null;
+                if (shouldBuildClassicInitialSegment) {
+                  const anchorPoint = classicGestureRef.current!.anchor!;
+                  const startTimestampMs = Math.max(0, normalized.timestampMs - 1);
+                  const startHostTimeUs = Math.max(0, Math.round(startTimestampMs * 1000));
+                  const startPressure = clampUnitPressure(
+                    anchorPoint.pressure,
+                    normalized.pressure
+                  );
+                  const endPressure = resolveClassicLineEndPressure(
+                    normalized.pressure,
+                    tabletState,
+                    startPressure
+                  );
+                  pendingPointsRef.current = [
+                    {
+                      x: anchorPoint.x,
+                      y: anchorPoint.y,
+                      pressure: startPressure,
+                      tiltX: normalized.tiltX,
+                      tiltY: normalized.tiltY,
+                      rotation: normalized.rotation,
+                      timestampMs: startTimestampMs,
+                      source: normalized.source,
+                      phase: 'down',
+                      hostTimeUs: startHostTimeUs,
+                      deviceTimeUs: normalized.deviceTimeUs,
+                      pointIndex: pointIndexRef.current++,
+                    },
+                    {
+                      x: constrainedDown.x,
+                      y: constrainedDown.y,
+                      pressure: endPressure,
+                      tiltX: normalized.tiltX,
+                      tiltY: normalized.tiltY,
+                      rotation: normalized.rotation,
+                      timestampMs: normalized.timestampMs,
+                      source: normalized.source,
+                      phase: 'move',
+                      hostTimeUs: normalized.hostTimeUs,
+                      deviceTimeUs: normalized.deviceTimeUs,
+                      pointIndex: pointIndexRef.current++,
+                    },
+                  ];
+                  logClassicShiftDiag(
+                    'native_pump.pointerdown.classic_initial_segment_built',
+                    {
+                      pointer_id: nativePoint.pointer_id,
+                      segment_start_x: anchorPoint.x,
+                      segment_start_y: anchorPoint.y,
+                      segment_end_x: constrainedDown.x,
+                      segment_end_y: constrainedDown.y,
+                    },
+                    classicGestureRef.current
+                  );
+                } else {
+                  const idx = pointIndexRef.current++;
+                  pendingPointsRef.current = [
+                    {
+                      x: constrainedDown.x,
+                      y: constrainedDown.y,
+                      pressure: normalized.pressure,
+                      tiltX: normalized.tiltX,
+                      tiltY: normalized.tiltY,
+                      rotation: normalized.rotation,
+                      timestampMs: normalized.timestampMs,
+                      source: normalized.source,
+                      phase: normalized.phase,
+                      hostTimeUs: normalized.hostTimeUs,
+                      deviceTimeUs: normalized.deviceTimeUs,
+                      pointIndex: idx,
+                    },
+                  ];
+                }
+                for (let i = 0; i < pendingPointsRef.current.length; i += 1) {
+                  window.__strokeDiagnostics?.onPointBuffered();
+                }
                 window.__strokeDiagnostics?.onStrokeStart();
 
                 logTabletTrace('frontend.native_pump.stroke_start', {
@@ -2254,9 +2992,15 @@ export function usePointerHandlers({
               }
 
               const idx = pointIndexRef.current++;
+              const constrainedMapped = isClassicShiftConstraintActive(nativePoint.pointer_id)
+                ? resolveClassicGesturePoint(nativePoint.pointer_id, mapped.x, mapped.y)
+                : mapped;
+              if (shouldSkipClassicGesturePoint(nativePoint.pointer_id)) {
+                continue;
+              }
               const queuedPoint: QueuedPoint = {
-                x: mapped.x,
-                y: mapped.y,
+                x: constrainedMapped.x,
+                y: constrainedMapped.y,
                 pressure: normalized.pressure,
                 tiltX: normalized.tiltX,
                 tiltY: normalized.tiltY,
@@ -2268,6 +3012,7 @@ export function usePointerHandlers({
                 deviceTimeUs: normalized.deviceTimeUs,
                 pointIndex: idx,
               };
+              lastInputPosRef.current = { x: queuedPoint.x, y: queuedPoint.y };
 
               const state = strokeStateRef.current;
               if (state === 'starting') {
@@ -2283,8 +3028,8 @@ export function usePointerHandlers({
                 stroke_id: nativePoint.stroke_id,
                 seq: nativePoint.seq,
                 phase: normalized.phase,
-                mapped_canvas_x: mapped.x,
-                mapped_canvas_y: mapped.y,
+                mapped_canvas_x: constrainedMapped.x,
+                mapped_canvas_y: constrainedMapped.y,
                 pressure_0_1: normalized.pressure,
                 stroke_state: strokeStateRef.current,
                 fallback_mode: true,
@@ -2320,6 +3065,11 @@ export function usePointerHandlers({
     activeLayerId,
     constrainShiftLinePoint,
     lockShiftLine,
+    lineMode,
+    getShiftLineAnchor,
+    isClassicShiftConstraintActive,
+    resolveClassicGesturePoint,
+    shouldSkipClassicGesturePoint,
     lastInputPosRef,
     beginPointerSession,
     usingRawInput,

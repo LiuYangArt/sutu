@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import type { RefObject } from 'react';
 import { usePointerHandlers } from '../usePointerHandlers';
-import type { ToolType } from '@/stores/tool';
+import type { BrushLineMode, ToolType } from '@/stores/tool';
 import { useUiInteractionStore } from '@/stores/uiInteraction';
 
 interface HookContext {
@@ -14,6 +14,16 @@ interface HookContext {
   releasePointerCaptureSpy: ReturnType<typeof vi.fn>;
 }
 
+function dispatchShiftKey(type: 'keydown' | 'keyup'): void {
+  window.dispatchEvent(
+    new KeyboardEvent(type, {
+      key: 'Shift',
+      bubbles: true,
+      cancelable: true,
+    })
+  );
+}
+
 function createNativePointerEvent(
   init: Partial<PointerEvent> & {
     pointerId?: number;
@@ -21,6 +31,7 @@ function createNativePointerEvent(
     clientY?: number;
     pointerType?: string;
     pressure?: number;
+    shiftKey?: boolean;
     isTrusted?: boolean;
   } = {}
 ): PointerEvent {
@@ -35,6 +46,7 @@ function createNativePointerEvent(
     twist: init.twist ?? 0,
     button: init.button ?? 0,
     buttons: init.buttons ?? 1,
+    shiftKey: init.shiftKey ?? false,
     isPrimary: init.isPrimary ?? true,
     isTrusted: init.isTrusted ?? true,
     getCoalescedEvents: init.getCoalescedEvents ?? (() => []),
@@ -132,11 +144,17 @@ function createHookParams(ctx: HookContext, tool: ToolType = 'brush') {
     updateShiftLineCursor: vi.fn(),
     lockShiftLine: vi.fn(),
     constrainShiftLinePoint: vi.fn((x: number, y: number) => ({ x, y })),
+    getShiftLineAnchor: vi.fn((): { x: number; y: number; pressure: number } | null => null),
+    lineMode: 'ruler' as BrushLineMode,
     usingRawInput: { current: false },
     isDrawingRef: { current: false },
     strokeStateRef: { current: 'idle' },
-    pendingPointsRef: { current: [] },
-    inputQueueRef: { current: [] },
+    pendingPointsRef: {
+      current: [] as Array<{ x: number; y: number; pressure: number; [key: string]: unknown }>,
+    },
+    inputQueueRef: {
+      current: [] as Array<{ x: number; y: number; pressure: number; [key: string]: unknown }>,
+    },
     pointIndexRef: { current: 0 },
     pendingEndRef: { current: false },
     lastInputPosRef: { current: null },
@@ -174,6 +192,7 @@ async function waitForFrame(ms = 24): Promise<void> {
 describe('usePointerHandlers', () => {
   beforeEach(() => {
     useUiInteractionStore.getState().resetCanvasInputLock();
+    dispatchShiftKey('keyup');
   });
 
   it('captures pointer on canvas container for stroke start', () => {
@@ -519,6 +538,624 @@ describe('usePointerHandlers', () => {
     expect(params.onBeforeCanvasMutation).not.toHaveBeenCalled();
     expect(params.captureBeforeImage).not.toHaveBeenCalled();
     expect(params.initializeBrushStroke).not.toHaveBeenCalled();
+  });
+
+  it('builds classic Shift+Click segment on pointerup with pressure interpolation', async () => {
+    const ctx = createHookContext();
+    const params = createHookParams(ctx, 'brush');
+    params.lineMode = 'classic';
+    vi.mocked(params.getShiftLineAnchor).mockReturnValue({
+      x: 20,
+      y: 30,
+      pressure: 0.25,
+    });
+
+    const { result } = renderPointerHandlers(params);
+    const down = createReactPointerEvent(
+      createNativePointerEvent({
+        pointerId: 12,
+        clientX: 120,
+        clientY: 160,
+        pressure: 0.8,
+        shiftKey: true,
+      })
+    );
+    const up = createReactPointerEvent(
+      createNativePointerEvent({
+        pointerId: 12,
+        clientX: 120,
+        clientY: 160,
+        pressure: 0.8,
+        buttons: 0,
+        shiftKey: true,
+      })
+    );
+
+    await act(async () => {
+      result.current.handlePointerDown(down);
+      await Promise.resolve();
+    });
+    act(() => {
+      result.current.handlePointerUp(up);
+    });
+
+    expect(params.pendingPointsRef.current).toHaveLength(2);
+    const first = params.pendingPointsRef.current[0]!;
+    const second = params.pendingPointsRef.current[1]!;
+    expect(first.x).toBe(20);
+    expect(first.y).toBe(30);
+    expect(first.pressure).toBeCloseTo(0.25, 4);
+    expect(second.x).toBe(120);
+    expect(second.y).toBe(160);
+    expect(second.pressure).toBeCloseTo(0.8, 4);
+    expect(params.lockShiftLine).not.toHaveBeenCalled();
+  });
+
+  it('keeps classic Shift+Click segment available when Shift keyup happens before pointerup', async () => {
+    const ctx = createHookContext();
+    const params = createHookParams(ctx, 'brush');
+    params.lineMode = 'classic';
+    vi.mocked(params.getShiftLineAnchor).mockReturnValue({
+      x: 25,
+      y: 35,
+      pressure: 0.22,
+    });
+
+    const { result } = renderPointerHandlers(params);
+    const down = createReactPointerEvent(
+      createNativePointerEvent({
+        pointerId: 77,
+        clientX: 120,
+        clientY: 160,
+        pressure: 0.75,
+        shiftKey: true,
+      })
+    );
+    const up = createReactPointerEvent(
+      createNativePointerEvent({
+        pointerId: 77,
+        clientX: 120,
+        clientY: 160,
+        pressure: 0.75,
+        buttons: 0,
+        shiftKey: false,
+      })
+    );
+
+    await act(async () => {
+      result.current.handlePointerDown(down);
+      await Promise.resolve();
+    });
+
+    act(() => {
+      dispatchShiftKey('keyup');
+      result.current.handlePointerUp(up);
+    });
+
+    expect(params.pendingPointsRef.current).toHaveLength(2);
+    const first = params.pendingPointsRef.current[0]!;
+    const second = params.pendingPointsRef.current[1]!;
+    expect(first.x).toBe(25);
+    expect(first.y).toBe(35);
+    expect(second.x).toBe(120);
+    expect(second.y).toBe(160);
+  });
+
+  it('does not retroactively build classic Shift segment when Shift keydown arrives after pointerdown', async () => {
+    const ctx = createHookContext();
+    const params = createHookParams(ctx, 'brush');
+    params.lineMode = 'classic';
+    vi.mocked(params.getShiftLineAnchor).mockReturnValue({
+      x: 35,
+      y: 45,
+      pressure: 0.28,
+    });
+
+    const { result } = renderPointerHandlers(params);
+    const down = createReactPointerEvent(
+      createNativePointerEvent({
+        pointerId: 78,
+        clientX: 140,
+        clientY: 180,
+        pressure: 0.72,
+        shiftKey: false,
+      })
+    );
+    const up = createReactPointerEvent(
+      createNativePointerEvent({
+        pointerId: 78,
+        clientX: 140,
+        clientY: 180,
+        pressure: 0.72,
+        buttons: 0,
+        shiftKey: false,
+      })
+    );
+
+    await act(async () => {
+      result.current.handlePointerDown(down);
+      await Promise.resolve();
+    });
+
+    act(() => {
+      dispatchShiftKey('keydown');
+      result.current.handlePointerUp(up);
+    });
+
+    expect(params.pendingPointsRef.current).toHaveLength(1);
+    const only = params.pendingPointsRef.current[0]!;
+    expect(only.x).toBe(140);
+    expect(only.y).toBe(180);
+  });
+
+  it('keeps classic Shift+Click segment stable when move jitter stays below threshold', async () => {
+    const ctx = createHookContext();
+    const params = createHookParams(ctx, 'brush');
+    params.lineMode = 'classic';
+    vi.mocked(params.getShiftLineAnchor).mockReturnValue({
+      x: 50,
+      y: 60,
+      pressure: 0.35,
+    });
+
+    const { result } = renderPointerHandlers(params);
+    const down = createReactPointerEvent(
+      createNativePointerEvent({
+        pointerId: 31,
+        clientX: 200,
+        clientY: 220,
+        pressure: 0.7,
+        shiftKey: true,
+      })
+    );
+    const jitterMove = createReactPointerEvent(
+      createNativePointerEvent({
+        pointerId: 31,
+        clientX: 202,
+        clientY: 221,
+        pressure: 0.7,
+        buttons: 1,
+        shiftKey: true,
+      })
+    );
+    const up = createReactPointerEvent(
+      createNativePointerEvent({
+        pointerId: 31,
+        clientX: 200,
+        clientY: 220,
+        pressure: 0.7,
+        buttons: 0,
+        shiftKey: true,
+      })
+    );
+
+    await act(async () => {
+      result.current.handlePointerDown(down);
+      await Promise.resolve();
+    });
+    act(() => {
+      result.current.handlePointerMove(jitterMove);
+      result.current.handlePointerUp(up);
+    });
+
+    expect(params.pendingPointsRef.current).toHaveLength(2);
+    const first = params.pendingPointsRef.current[0]!;
+    const second = params.pendingPointsRef.current[1]!;
+    expect(first.x).toBe(50);
+    expect(first.y).toBe(60);
+    expect(second.x).toBe(200);
+    expect(second.y).toBe(220);
+  });
+
+  it('extends classic Shift drag after axis-lock threshold is crossed', async () => {
+    const ctx = createHookContext();
+    const params = createHookParams(ctx, 'brush');
+    params.lineMode = 'classic';
+    vi.mocked(params.getShiftLineAnchor).mockReturnValue({
+      x: 70,
+      y: 80,
+      pressure: 0.4,
+    });
+
+    const { result } = renderPointerHandlers(params);
+    const down = createReactPointerEvent(
+      createNativePointerEvent({
+        pointerId: 32,
+        clientX: 200,
+        clientY: 220,
+        pressure: 0.7,
+        shiftKey: true,
+      })
+    );
+    const jitterMove = createReactPointerEvent(
+      createNativePointerEvent({
+        pointerId: 32,
+        clientX: 206,
+        clientY: 224,
+        pressure: 0.7,
+        buttons: 1,
+        shiftKey: true,
+      })
+    );
+    const up = createReactPointerEvent(
+      createNativePointerEvent({
+        pointerId: 32,
+        clientX: 206,
+        clientY: 224,
+        pressure: 0.7,
+        buttons: 0,
+        shiftKey: true,
+      })
+    );
+
+    await act(async () => {
+      result.current.handlePointerDown(down);
+      await Promise.resolve();
+    });
+    act(() => {
+      result.current.handlePointerMove(jitterMove);
+      result.current.handlePointerUp(up);
+    });
+
+    expect(params.pendingPointsRef.current).toHaveLength(4);
+    const first = params.pendingPointsRef.current[0]!;
+    const second = params.pendingPointsRef.current[1]!;
+    const third = params.pendingPointsRef.current[2]!;
+    const fourth = params.pendingPointsRef.current[3]!;
+    expect(first.x).toBe(70);
+    expect(first.y).toBe(80);
+    expect(second.x).toBe(200);
+    expect(second.y).toBe(220);
+    expect(third.x).toBe(206);
+    expect(third.y).toBe(220);
+    expect(fourth.x).toBe(206);
+    expect(fourth.y).toBe(220);
+  });
+
+  it('keeps classic drag axis constrained when pointer returns near down point after threshold', async () => {
+    const ctx = createHookContext();
+    const params = createHookParams(ctx, 'brush');
+    params.lineMode = 'classic';
+    vi.mocked(params.getShiftLineAnchor).mockReturnValue({
+      x: 120,
+      y: 140,
+      pressure: 0.45,
+    });
+
+    const { result } = renderPointerHandlers(params);
+    const down = createReactPointerEvent(
+      createNativePointerEvent({
+        pointerId: 35,
+        clientX: 300,
+        clientY: 300,
+        pressure: 0.7,
+        shiftKey: true,
+      })
+    );
+    const jitterMoveNearCancel = createReactPointerEvent(
+      createNativePointerEvent({
+        pointerId: 35,
+        clientX: 287,
+        clientY: 293,
+        pressure: 0.7,
+        buttons: 1,
+        shiftKey: true,
+      })
+    );
+    const up = createReactPointerEvent(
+      createNativePointerEvent({
+        pointerId: 35,
+        clientX: 300,
+        clientY: 300,
+        pressure: 0.7,
+        buttons: 0,
+        shiftKey: true,
+      })
+    );
+
+    await act(async () => {
+      result.current.handlePointerDown(down);
+      await Promise.resolve();
+    });
+    act(() => {
+      result.current.handlePointerMove(jitterMoveNearCancel);
+      result.current.handlePointerUp(up);
+    });
+
+    expect(params.pendingPointsRef.current).toHaveLength(4);
+    const first = params.pendingPointsRef.current[0]!;
+    const second = params.pendingPointsRef.current[1]!;
+    const third = params.pendingPointsRef.current[2]!;
+    const fourth = params.pendingPointsRef.current[3]!;
+    expect(first.x).toBe(120);
+    expect(first.y).toBe(140);
+    expect(second.x).toBe(300);
+    expect(second.y).toBe(300);
+    expect(third.x).toBe(287);
+    expect(third.y).toBe(300);
+    expect(fourth.x).toBe(300);
+    expect(fourth.y).toBe(300);
+  });
+
+  it('treats classic pointerup displacement above threshold as drag even when move samples are missing', async () => {
+    const ctx = createHookContext();
+    const params = createHookParams(ctx, 'brush');
+    params.lineMode = 'classic';
+    vi.mocked(params.getShiftLineAnchor).mockReturnValue({
+      x: 40,
+      y: 50,
+      pressure: 0.3,
+    });
+
+    const { result } = renderPointerHandlers(params);
+    const down = createReactPointerEvent(
+      createNativePointerEvent({
+        pointerId: 66,
+        clientX: 100,
+        clientY: 100,
+        pressure: 0.65,
+        shiftKey: true,
+      })
+    );
+    const up = createReactPointerEvent(
+      createNativePointerEvent({
+        pointerId: 66,
+        clientX: 130,
+        clientY: 120,
+        pressure: 0.65,
+        buttons: 0,
+        shiftKey: true,
+      })
+    );
+
+    await act(async () => {
+      result.current.handlePointerDown(down);
+      await Promise.resolve();
+    });
+
+    act(() => {
+      result.current.handlePointerUp(up);
+    });
+
+    expect(params.pendingPointsRef.current).toHaveLength(3);
+    const first = params.pendingPointsRef.current[0]!;
+    const second = params.pendingPointsRef.current[1]!;
+    const tail = params.pendingPointsRef.current[2]!;
+    expect(first.x).toBe(40);
+    expect(first.y).toBe(50);
+    expect(second.x).toBe(100);
+    expect(second.y).toBe(100);
+    expect(tail.x).toBe(130);
+    expect(tail.y).toBe(100);
+  });
+
+  it('builds classic initial segment immediately on pointerdown when Shift and anchor are available', async () => {
+    const ctx = createHookContext();
+    const params = createHookParams(ctx, 'brush');
+    params.lineMode = 'classic';
+    vi.mocked(params.getShiftLineAnchor).mockReturnValue({
+      x: 30,
+      y: 40,
+      pressure: 0.2,
+    });
+
+    const { result } = renderPointerHandlers(params);
+    const down = createReactPointerEvent(
+      createNativePointerEvent({
+        pointerId: 88,
+        clientX: 160,
+        clientY: 190,
+        pressure: 0.68,
+        shiftKey: true,
+      })
+    );
+
+    await act(async () => {
+      result.current.handlePointerDown(down);
+      await Promise.resolve();
+    });
+
+    expect(params.pendingPointsRef.current).toHaveLength(2);
+    const first = params.pendingPointsRef.current[0]!;
+    const second = params.pendingPointsRef.current[1]!;
+    expect(first.x).toBe(30);
+    expect(first.y).toBe(40);
+    expect(second.x).toBe(160);
+    expect(second.y).toBe(190);
+  });
+
+  it('locks classic Shift+Drag axis by initial direction and keeps it stable', async () => {
+    const ctx = createHookContext();
+    const params = createHookParams(ctx, 'brush');
+    params.lineMode = 'classic';
+    vi.mocked(params.getShiftLineAnchor).mockReturnValue(null);
+
+    const { result } = renderPointerHandlers(params);
+    const down = createReactPointerEvent(
+      createNativePointerEvent({
+        pointerId: 44,
+        clientX: 100,
+        clientY: 100,
+        pressure: 0.6,
+        shiftKey: true,
+      })
+    );
+    const move1 = createReactPointerEvent(
+      createNativePointerEvent({
+        pointerId: 44,
+        clientX: 112,
+        clientY: 104,
+        pressure: 0.6,
+        buttons: 1,
+        shiftKey: false,
+      })
+    );
+    const move2 = createReactPointerEvent(
+      createNativePointerEvent({
+        pointerId: 44,
+        clientX: 118,
+        clientY: 140,
+        pressure: 0.6,
+        buttons: 1,
+        shiftKey: false,
+      })
+    );
+
+    await act(async () => {
+      result.current.handlePointerDown(down);
+      await Promise.resolve();
+    });
+    act(() => {
+      result.current.handlePointerMove(move1);
+      result.current.handlePointerMove(move2);
+    });
+
+    expect(params.pendingPointsRef.current.length).toBeGreaterThanOrEqual(2);
+    const first = params.pendingPointsRef.current[0]!;
+    const second = params.pendingPointsRef.current[1]!;
+    expect(first.y).toBe(100);
+    expect(second.y).toBe(100);
+  });
+
+  it('cancels classic Shift+Drag axis constraint immediately after Shift keyup', async () => {
+    const ctx = createHookContext();
+    const params = createHookParams(ctx, 'brush');
+    params.lineMode = 'classic';
+    vi.mocked(params.getShiftLineAnchor).mockReturnValue(null);
+
+    const { result } = renderPointerHandlers(params);
+    const down = createReactPointerEvent(
+      createNativePointerEvent({
+        pointerId: 55,
+        clientX: 200,
+        clientY: 200,
+        pressure: 0.7,
+        shiftKey: true,
+      })
+    );
+    const moveWhileShift = createReactPointerEvent(
+      createNativePointerEvent({
+        pointerId: 55,
+        clientX: 220,
+        clientY: 206,
+        pressure: 0.7,
+        buttons: 1,
+        shiftKey: false,
+      })
+    );
+    const moveAfterShiftRelease = createReactPointerEvent(
+      createNativePointerEvent({
+        pointerId: 55,
+        clientX: 230,
+        clientY: 220,
+        pressure: 0.7,
+        buttons: 1,
+        shiftKey: false,
+      })
+    );
+
+    await act(async () => {
+      result.current.handlePointerDown(down);
+      await Promise.resolve();
+    });
+
+    act(() => {
+      result.current.handlePointerMove(moveWhileShift);
+    });
+
+    const constrainedPoint = params.pendingPointsRef.current[1]!;
+    expect(constrainedPoint.y).toBe(200);
+
+    act(() => {
+      dispatchShiftKey('keyup');
+      result.current.handlePointerMove(moveAfterShiftRelease);
+    });
+
+    const unconstrainedPoint = params.pendingPointsRef.current[2]!;
+    expect(unconstrainedPoint.x).toBe(230);
+    expect(unconstrainedPoint.y).toBe(220);
+  });
+
+  it('activates classic axis lock when Shift is pressed mid-stroke and releases on keyup', async () => {
+    const ctx = createHookContext();
+    const params = createHookParams(ctx, 'brush');
+    params.lineMode = 'classic';
+    vi.mocked(params.getShiftLineAnchor).mockReturnValue(null);
+
+    const { result } = renderPointerHandlers(params);
+    const down = createReactPointerEvent(
+      createNativePointerEvent({
+        pointerId: 88,
+        clientX: 100,
+        clientY: 100,
+        pressure: 0.7,
+        shiftKey: false,
+      })
+    );
+    const moveFree = createReactPointerEvent(
+      createNativePointerEvent({
+        pointerId: 88,
+        clientX: 120,
+        clientY: 108,
+        pressure: 0.7,
+        buttons: 1,
+        shiftKey: false,
+      })
+    );
+    const moveWhileShift1 = createReactPointerEvent(
+      createNativePointerEvent({
+        pointerId: 88,
+        clientX: 136,
+        clientY: 114,
+        pressure: 0.7,
+        buttons: 1,
+        shiftKey: false,
+      })
+    );
+    const moveWhileShift2 = createReactPointerEvent(
+      createNativePointerEvent({
+        pointerId: 88,
+        clientX: 142,
+        clientY: 150,
+        pressure: 0.7,
+        buttons: 1,
+        shiftKey: false,
+      })
+    );
+    const moveAfterRelease = createReactPointerEvent(
+      createNativePointerEvent({
+        pointerId: 88,
+        clientX: 150,
+        clientY: 125,
+        pressure: 0.7,
+        buttons: 1,
+        shiftKey: false,
+      })
+    );
+
+    await act(async () => {
+      result.current.handlePointerDown(down);
+      await Promise.resolve();
+    });
+
+    act(() => {
+      result.current.handlePointerMove(moveFree);
+      dispatchShiftKey('keydown');
+      result.current.handlePointerMove(moveWhileShift1);
+      result.current.handlePointerMove(moveWhileShift2);
+      dispatchShiftKey('keyup');
+      result.current.handlePointerMove(moveAfterRelease);
+    });
+
+    expect(params.pendingPointsRef.current.length).toBeGreaterThanOrEqual(5);
+    const freePoint = params.pendingPointsRef.current[1]!;
+    const constrainedPoint1 = params.pendingPointsRef.current[2]!;
+    const constrainedPoint2 = params.pendingPointsRef.current[3]!;
+    const freeAfterRelease = params.pendingPointsRef.current[4]!;
+    expect(freePoint.y).toBe(108);
+    expect(constrainedPoint1.y).toBe(108);
+    expect(constrainedPoint2.y).toBe(108);
+    expect(freeAfterRelease.y).toBe(125);
   });
 
   it('locks canvas input for non-canvas pointerdown and unlocks on pointerup', () => {
