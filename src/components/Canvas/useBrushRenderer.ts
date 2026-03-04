@@ -121,6 +121,11 @@ function clampFiniteDeltaUs(deltaUs: number): number {
   return Math.min(MAX_RAW_TIME_DELTA_US, Math.round(deltaUs));
 }
 
+function resolveTilingRadius(size: number): number {
+  if (!Number.isFinite(size)) return 0;
+  return Math.max(0, size * 0.5);
+}
+
 function computeTipDimensions(
   size: number,
   roundness: number,
@@ -696,11 +701,10 @@ export function useBrushRenderer({
 
   const stampDabWithTiling = useCallback(
     (dabParams: DabParams, tilingEnabled: boolean): void => {
-      const radius = Number.isFinite(dabParams.size) ? Math.max(0, dabParams.size * 0.5) : 0;
       const targets = computeTilingReplicaPositions({
         x: dabParams.x,
         y: dabParams.y,
-        radius,
+        radius: resolveTilingRadius(dabParams.size),
         width,
         height,
         enabled: tilingEnabled,
@@ -737,11 +741,12 @@ export function useBrushRenderer({
         const targets = computeTilingReplicaPositions({
           x: secDab.x,
           y: secDab.y,
-          radius: Number.isFinite(secondarySize) ? Math.max(0, secondarySize * 0.5) : 0,
+          radius: resolveTilingRadius(secondarySize),
           width,
           height,
           enabled: tilingEnabled,
         });
+        const secondaryDirectionRad = (secondaryDirection * Math.PI) / 180;
 
         for (const target of targets) {
           if (backend === 'gpu' && gpuBufferRef.current) {
@@ -750,7 +755,7 @@ export function useBrushRenderer({
               target.y,
               secondarySize,
               dualBrushSettings,
-              (secondaryDirection * Math.PI) / 180
+              secondaryDirectionRad
             );
           } else {
             const cpuBuffer = ensureCPUBuffer();
@@ -762,7 +767,7 @@ export function useBrushRenderer({
                 ...dualBrushSettings,
                 brushTexture: dualBrushSettings.texture,
               },
-              (secondaryDirection * Math.PI) / 180
+              secondaryDirectionRad
             );
           }
         }

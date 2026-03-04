@@ -2766,8 +2766,21 @@ export function Canvas() {
         clearTilingPreviewCanvas();
         return false;
       }
+      const drawing = isDrawingRef.current;
 
-      const sourceCanvas = gpuDisplayActive ? gpuCanvasRef.current : canvasRef.current;
+      let sourceCanvas: CanvasImageSource | null = null;
+      if (gpuDisplayActive) {
+        // Avoid drawing directly from WebGPU presentation canvas.
+        // On Windows this can trigger GPU texture validation errors
+        // when browser performs internal copy from swap-chain surface.
+        if (drawing) {
+          return false;
+        }
+        sourceCanvas = layerRendererRef.current?.composite() ?? null;
+      } else {
+        sourceCanvas = canvasRef.current;
+      }
+
       if (!sourceCanvas || width <= 0 || height <= 0) {
         clearTilingPreviewCanvas();
         return false;
@@ -2786,7 +2799,7 @@ export function Canvas() {
       });
       const elapsedMs = performance.now() - startMs;
 
-      if (mode === 'normal' && isDrawingRef.current) {
+      if (mode === 'normal' && drawing) {
         if (elapsedMs > TILING_PREVIEW_FRAME_BUDGET_MS) {
           tilingPreviewOverBudgetStreakRef.current += 1;
         } else {
@@ -2795,7 +2808,7 @@ export function Canvas() {
         if (tilingPreviewOverBudgetStreakRef.current >= TILING_PREVIEW_OVER_BUDGET_STREAK_LIMIT) {
           tilingPreviewStrokeEndOnlyRef.current = true;
         }
-      } else if (!isDrawingRef.current) {
+      } else if (!drawing) {
         tilingPreviewOverBudgetStreakRef.current = 0;
       }
 
@@ -2832,20 +2845,28 @@ export function Canvas() {
     requestTilingPreviewRefreshRef.current = requestTilingPreviewRefresh;
   }, [requestTilingPreviewRefresh]);
 
+  const cancelTilingPreviewRafs = useCallback(() => {
+    if (tilingPreviewLoopRafRef.current !== null) {
+      cancelAnimationFrame(tilingPreviewLoopRafRef.current);
+      tilingPreviewLoopRafRef.current = null;
+    }
+    if (tilingPreviewRefreshRafRef.current !== null) {
+      cancelAnimationFrame(tilingPreviewRefreshRafRef.current);
+      tilingPreviewRefreshRafRef.current = null;
+    }
+  }, []);
+
+  const resetTilingPreviewRuntimeState = useCallback(() => {
+    tilingPreviewStrokeEndOnlyRef.current = false;
+    tilingPreviewOverBudgetStreakRef.current = 0;
+    tilingPreviewLastDrawingRef.current = false;
+    tilingPreviewLastFrameMsRef.current = 0;
+  }, []);
+
   useEffect(() => {
     if (!tilingPreviewActive) {
-      tilingPreviewStrokeEndOnlyRef.current = false;
-      tilingPreviewOverBudgetStreakRef.current = 0;
-      tilingPreviewLastDrawingRef.current = false;
-      tilingPreviewLastFrameMsRef.current = 0;
-      if (tilingPreviewLoopRafRef.current !== null) {
-        cancelAnimationFrame(tilingPreviewLoopRafRef.current);
-        tilingPreviewLoopRafRef.current = null;
-      }
-      if (tilingPreviewRefreshRafRef.current !== null) {
-        cancelAnimationFrame(tilingPreviewRefreshRafRef.current);
-        tilingPreviewRefreshRafRef.current = null;
-      }
+      resetTilingPreviewRuntimeState();
+      cancelTilingPreviewRafs();
       clearTilingPreviewCanvas();
       return;
     }
@@ -2856,19 +2877,14 @@ export function Canvas() {
       if (drawing) {
         if (!tilingPreviewStrokeEndOnlyRef.current) {
           const lastFrameMs = tilingPreviewLastFrameMsRef.current;
-          if (
-            lastFrameMs === 0 ||
-            now - tilingPreviewLastFrameMsRef.current >= TILING_PREVIEW_ACTIVE_INTERVAL_MS
-          ) {
+          if (lastFrameMs === 0 || now - lastFrameMs >= TILING_PREVIEW_ACTIVE_INTERVAL_MS) {
             tilingPreviewLastFrameMsRef.current = now;
             drawTilingPreview('normal');
           }
         }
       } else {
         if (tilingPreviewLastDrawingRef.current) {
-          tilingPreviewStrokeEndOnlyRef.current = false;
-          tilingPreviewOverBudgetStreakRef.current = 0;
-          tilingPreviewLastFrameMsRef.current = 0;
+          resetTilingPreviewRuntimeState();
           drawTilingPreview('force');
         }
       }
@@ -2879,19 +2895,14 @@ export function Canvas() {
 
     tilingPreviewLoopRafRef.current = requestAnimationFrame(loop);
     return () => {
-      if (tilingPreviewLoopRafRef.current !== null) {
-        cancelAnimationFrame(tilingPreviewLoopRafRef.current);
-        tilingPreviewLoopRafRef.current = null;
-      }
-      if (tilingPreviewRefreshRafRef.current !== null) {
-        cancelAnimationFrame(tilingPreviewRefreshRafRef.current);
-        tilingPreviewRefreshRafRef.current = null;
-      }
+      cancelTilingPreviewRafs();
     };
   }, [
+    cancelTilingPreviewRafs,
     clearTilingPreviewCanvas,
     drawTilingPreview,
     requestTilingPreviewRefresh,
+    resetTilingPreviewRuntimeState,
     tilingPreviewActive,
   ]);
 
