@@ -1,0 +1,214 @@
+.ai-generator-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  max-height: 100%;
+  overflow: auto;
+  padding: 12px;
+  background: var(--bg-panel);
+  color: var(--text-primary);
+  font-size: 12px;
+}
+
+.ai-generator-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding: 2px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-secondary);
+}
+
+.ai-generator-tab-btn {
+  height: 30px;
+  border-radius: var(--radius-sm);
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.ai-generator-tab-btn.active {
+  background: var(--bg-primary);
+  color: var(--text-primary);
+}
+
+.ai-generator-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
+}
+
+.ai-generator-section-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.ai-generator-mode {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.ai-generator-mode-btn {
+  height: 30px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.ai-generator-mode-btn.active {
+  background: var(--primary-bg);
+  border-color: var(--primary-border);
+  color: var(--primary);
+}
+
+.ai-generator-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ai-generator-field span {
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.ai-generator-field input,
+.ai-generator-field textarea,
+.ai-generator-field select {
+  width: 100%;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-size: 12px;
+  padding: 6px 8px;
+}
+
+.ai-generator-field textarea {
+  resize: vertical;
+  min-height: 92px;
+}
+
+.ai-generator-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.ai-generator-switch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-secondary);
+}
+
+.ai-generator-ratio-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px;
+}
+
+.ai-generator-btn {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.ai-generator-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+
+.ai-generator-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.ai-generator-btn.primary {
+  border-color: var(--primary-border);
+  background: var(--primary-bg);
+  color: var(--primary);
+}
+
+.ai-generator-btn.ghost {
+  background: transparent;
+}
+
+.ai-generator-btn.danger {
+  color: #ef8080;
+}
+
+.ai-generator-preset-row,
+.ai-generator-provider-add {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+
+.ai-generator-provider-main-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px;
+  align-items: end;
+}
+
+.ai-generator-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.ai-generator-actions--preset {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.ai-generator-meta {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.ai-generator-connection {
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+  padding: 6px 8px;
+  font-size: 11px;
+  word-break: break-word;
+}
+
+.ai-generator-connection--testing {
+  border-color: var(--primary-border);
+  color: var(--text-primary);
+}
+
+.ai-generator-connection--success {
+  border-color: #3a8f5a;
+  color: #8ee8ad;
+}
+
+.ai-generator-connection--error {
+  border-color: #9e4040;
+  color: #ff9f9f;
+}

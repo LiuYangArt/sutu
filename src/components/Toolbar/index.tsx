@@ -17,6 +17,7 @@ import {
   Grid3x3,
   ImageUpscale,
   Share,
+  Banana,
 } from 'lucide-react';
 import { useToolStore } from '@/stores/tool';
 import { useViewportStore } from '@/stores/viewport';
@@ -333,6 +334,7 @@ function AppMenu(): JSX.Element {
 export function Toolbar(): JSX.Element {
   const { t } = useI18n();
   const currentTool = useToolStore((s) => s.currentTool);
+  const openPanel = usePanelStore((s) => s.openPanel);
 
   const { scale, zoomIn, zoomOut, resetZoom } = useViewportStore();
 
@@ -361,6 +363,10 @@ export function Toolbar(): JSX.Element {
     win.__openQuickExportPanel?.();
   };
 
+  const handleOpenAiGeneratorPanel = () => {
+    openPanel('ai-generator-panel');
+  };
+
   return (
     <header className="toolbar">
       <AppMenu />
@@ -386,6 +392,9 @@ export function Toolbar(): JSX.Element {
           title={t('toolbar.quickExportShortcutTitle', { shortcut: quickExportShortcut })}
         >
           <Share {...ICON_PROPS} />
+        </button>
+        <button onClick={handleOpenAiGeneratorPanel} title={t('toolbar.aiGenerator')}>
+          <Banana {...ICON_PROPS} />
         </button>
       </div>
 

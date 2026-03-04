@@ -8,12 +8,14 @@ import { BrushPanel } from '../BrushPanel';
 import { CurvesPanel } from '../CurvesPanel';
 import { HistoryPanel } from '../HistoryPanel';
 import { SettingsPanel } from '../SettingsPanel';
+import { AIGeneratorPanel } from '../AIGeneratorPanel';
 
 const PANEL_REGISTRY: Record<string, React.FC> = {
   'brush-panel': BrushPanel,
   'curves-panel': CurvesPanel,
   'history-panel': HistoryPanel,
   'settings-panel': SettingsPanel,
+  'ai-generator-panel': AIGeneratorPanel,
   'debug-panel': () => <div style={{ padding: 10, color: '#ccc' }}>Debug Info Content</div>,
 };
 

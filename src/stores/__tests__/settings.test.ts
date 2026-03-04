@@ -23,6 +23,7 @@ import {
   useSettingsStore,
 } from '../settings';
 import { buildPressureCurveLut } from '@/utils/pressureCurve';
+import { DEFAULT_AI_GENERATION_SETTINGS } from '@/types/ai';
 
 describe('settings store newFile persistence', () => {
   beforeEach(() => {
@@ -82,6 +83,17 @@ describe('settings store newFile persistence', () => {
         },
       },
       bridge: { ...DEFAULT_BRIDGE_SETTINGS },
+      aiGeneration: {
+        ...DEFAULT_AI_GENERATION_SETTINGS,
+        providerConfigs: {
+          gemini: { ...DEFAULT_AI_GENERATION_SETTINGS.providerConfigs.gemini },
+          openrouter: { ...DEFAULT_AI_GENERATION_SETTINGS.providerConfigs.openrouter },
+          yunwu: { ...DEFAULT_AI_GENERATION_SETTINGS.providerConfigs.yunwu },
+          gptgod: { ...DEFAULT_AI_GENERATION_SETTINGS.providerConfigs.gptgod },
+        },
+        presets: DEFAULT_AI_GENERATION_SETTINGS.presets.map((preset) => ({ ...preset })),
+        img2imgExport: { ...DEFAULT_AI_GENERATION_SETTINGS.img2imgExport },
+      },
     }));
   });
 
@@ -134,6 +146,15 @@ describe('settings store newFile persistence', () => {
       eraser: null,
     });
     expect(state.bridge).toEqual(DEFAULT_BRIDGE_SETTINGS);
+    expect(state.aiGeneration.resolution).toBe(DEFAULT_AI_GENERATION_SETTINGS.resolution);
+    expect(state.aiGeneration.selectionMode).toBe(DEFAULT_AI_GENERATION_SETTINGS.selectionMode);
+    expect(Object.keys(state.aiGeneration.providerConfigs)).toHaveLength(4);
+    expect(state.aiGeneration.img2imgExport.maxSize).toBe(
+      DEFAULT_AI_GENERATION_SETTINGS.img2imgExport.maxSize
+    );
+    expect(state.aiGeneration.img2imgExport.quality).toBe(
+      DEFAULT_AI_GENERATION_SETTINGS.img2imgExport.quality
+    );
     expect(state.tablet.pressureCurvePoints.length).toBeGreaterThanOrEqual(2);
     expect(state.tablet.maxBrushSpeedPxPerMs).toBe(30);
     expect(state.tablet.brushSpeedSmoothingSamples).toBe(3);
@@ -545,6 +566,106 @@ describe('settings store newFile persistence', () => {
       port: 30121,
       enableConnection: false,
     });
+  });
+
+  it('loads and persists aiGeneration settings', async () => {
+    fsMocks.exists.mockResolvedValue(true);
+    fsMocks.readTextFile.mockResolvedValue(
+      JSON.stringify({
+        aiGeneration: {
+          activeProviderId: 'provider_custom',
+          providers: [
+            {
+              id: 'provider_custom',
+              name: 'OpenRouter Main',
+              kind: 'openrouter',
+              apiKey: 'masked-key',
+              baseUrl: 'https://openrouter.ai',
+              model: 'google/gemini-2.5-flash-image-preview',
+              enabled: true,
+            },
+          ],
+          presets: [
+            {
+              id: 'preset_1',
+              name: 'Sketch',
+              prompt: 'clean line art',
+              updatedAt: '2026-03-04T00:00:00.000Z',
+            },
+          ],
+          lastPrompt: 'a banana astronaut',
+          lastMode: 'img2img',
+          selectionMode: true,
+          resolution: '2K',
+          img2imgExport: {
+            maxSize: 1536,
+            quality: 72,
+            payloadSoftLimitBytes: 1500000,
+          },
+        },
+      })
+    );
+    fsMocks.mkdir.mockResolvedValue(undefined);
+    fsMocks.writeTextFile.mockResolvedValue(undefined);
+
+    await useSettingsStore.getState()._loadSettings();
+    const loaded = useSettingsStore.getState().aiGeneration;
+
+    expect(loaded.activeProviderKind).toBe('openrouter');
+    expect(loaded.providerConfigs.openrouter.apiKey).toBe('masked-key');
+    expect(loaded.providerConfigs.openrouter.baseUrl).toBe('https://openrouter.ai');
+    expect(loaded.providerConfigs.openrouter.model).toBe('google/gemini-2.5-flash-image-preview');
+    expect(loaded.lastMode).toBe('img2img');
+    expect(loaded.resolution).toBe('2K');
+    expect(loaded.img2imgExport.maxSize).toBe(1536);
+    expect(loaded.img2imgExport.quality).toBe(72);
+
+    useSettingsStore.getState().setAiActiveProviderKind('gptgod');
+    useSettingsStore.getState().setAiProviderConfig('gptgod', {
+      apiKey: 'gptgod-key',
+      baseUrl: 'https://api.gptgod.online',
+      model: 'gpt-image-1',
+    });
+    useSettingsStore.getState().setAiMode('text2img');
+    useSettingsStore.getState().setAiResolution('4K');
+    useSettingsStore.getState().setAiSelectionMode(false);
+    useSettingsStore.getState().setAiLastPrompt('cinematic waterfall');
+    useSettingsStore.getState().setAiImg2ImgExport({ maxSize: 2048, quality: 80 });
+    await new Promise((resolve) => setTimeout(resolve, 600));
+
+    const lastCall = fsMocks.writeTextFile.mock.calls[fsMocks.writeTextFile.mock.calls.length - 1];
+    const content = String(lastCall?.[1] ?? '{}');
+    const parsed = JSON.parse(content) as {
+      aiGeneration?: {
+        activeProviderKind?: string;
+        providerConfigs?: {
+          gptgod?: {
+            apiKey?: string;
+            baseUrl?: string;
+            model?: string;
+          };
+        };
+        lastMode?: string;
+        resolution?: string;
+        selectionMode?: boolean;
+        lastPrompt?: string;
+        img2imgExport?: {
+          maxSize?: number;
+          quality?: number;
+        };
+      };
+    };
+
+    expect(parsed.aiGeneration?.activeProviderKind).toBe('gptgod');
+    expect(parsed.aiGeneration?.providerConfigs?.gptgod?.apiKey).toBe('gptgod-key');
+    expect(parsed.aiGeneration?.providerConfigs?.gptgod?.baseUrl).toBe('https://api.gptgod.online');
+    expect(parsed.aiGeneration?.providerConfigs?.gptgod?.model).toBe('gpt-image-1');
+    expect(parsed.aiGeneration?.lastMode).toBe('text2img');
+    expect(parsed.aiGeneration?.resolution).toBe('4K');
+    expect(parsed.aiGeneration?.selectionMode).toBe(false);
+    expect(parsed.aiGeneration?.lastPrompt).toBe('cinematic waterfall');
+    expect(parsed.aiGeneration?.img2imgExport?.maxSize).toBe(2048);
+    expect(parsed.aiGeneration?.img2imgExport?.quality).toBe(80);
   });
 
   it('loads and persists selection preview toggles', async () => {
