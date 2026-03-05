@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Plus, RefreshCw, Save, Sparkles, Trash2 } from 'lucide-react';
 import { useI18n } from '@/i18n';
 import {
@@ -52,6 +52,7 @@ type AIGeneratorPanelWindow = Window & {
 type PanelTab = 'generate' | 'settings';
 type ConnectionStatus = 'idle' | 'testing' | 'success' | 'error';
 type ImageSize = { width: number; height: number };
+const MAX_CONCURRENT_GENERATIONS = 10;
 
 function parsePositiveInt(value: string): number | null {
   const parsed = Number.parseInt(value, 10);
@@ -92,6 +93,17 @@ function cloneProviderConfig(config: AiProviderConfig): AiProviderConfig {
     baseUrl: config.baseUrl,
     model: config.model,
   };
+}
+
+function resolveNewlyAddedLayerId(previousLayerIds: ReadonlySet<string>): string | null {
+  const { layers, activeLayerId } = useDocumentStore.getState();
+  for (let index = layers.length - 1; index >= 0; index -= 1) {
+    const layer = layers[index];
+    if (layer && !previousLayerIds.has(layer.id)) {
+      return layer.id;
+    }
+  }
+  return activeLayerId;
 }
 
 async function ensureImageDataUrlDecodable(dataUrl: string): Promise<ImageSize> {
@@ -162,7 +174,8 @@ export function AIGeneratorPanel(): JSX.Element {
   const hasSelection = useSelectionStore((state) => state.hasSelection);
 
   const [activeTab, setActiveTab] = useState<PanelTab>('generate');
-  const [isGenerating, setIsGenerating] = useState(false);
+  const [activeGenerationCount, setActiveGenerationCount] = useState(0);
+  const activeGenerationCountRef = useRef(0);
   const [isTestingProvider, setIsTestingProvider] = useState(false);
   const [selectedPresetId, setSelectedPresetId] = useState<string | null>(
     aiGeneration.presets[0]?.id ?? null
@@ -210,6 +223,7 @@ export function AIGeneratorPanel(): JSX.Element {
     () => maskApiKey(providerDraft.apiKey || activeProviderConfig.apiKey),
     [activeProviderConfig.apiKey, providerDraft.apiKey]
   );
+  const isGenerating = activeGenerationCount > 0;
 
   const applyProviderDraftPatch = (patch: Partial<AiProviderConfig>) => {
     setProviderDraft((prev) => ({
@@ -217,6 +231,22 @@ export function AIGeneratorPanel(): JSX.Element {
       baseUrl: patch.baseUrl ?? prev.baseUrl,
       model: patch.model ?? prev.model,
     }));
+  };
+
+  const tryAcquireGenerationSlot = (): boolean => {
+    if (activeGenerationCountRef.current >= MAX_CONCURRENT_GENERATIONS) {
+      return false;
+    }
+    const next = activeGenerationCountRef.current + 1;
+    activeGenerationCountRef.current = next;
+    setActiveGenerationCount(next);
+    return true;
+  };
+
+  const releaseGenerationSlot = (): void => {
+    const next = Math.max(0, activeGenerationCountRef.current - 1);
+    activeGenerationCountRef.current = next;
+    setActiveGenerationCount(next);
   };
 
   const pushDebugCapturedToast = (runId: string | null): void => {
@@ -445,16 +475,17 @@ export function AIGeneratorPanel(): JSX.Element {
       throw new Error(t('aiGenerator.error.missingLoadLayerApi'));
     }
 
+    const layerIdsBeforeAdd = new Set(useDocumentStore.getState().layers.map((layer) => layer.id));
     useDocumentStore.getState().addLayer({
       name: t('aiGenerator.layerName', { time: nowTimeToken() }),
       type: 'raster',
     });
-    // Layer renderer syncs document layers in a later effect; wait briefly before import.
-    await waitForNextAnimationFrame(2);
-    const targetLayerId = useDocumentStore.getState().activeLayerId;
+    const targetLayerId = resolveNewlyAddedLayerId(layerIdsBeforeAdd);
     if (!targetLayerId) {
       throw new Error(t('aiGenerator.error.noTargetLayer'));
     }
+    // Layer renderer syncs document layers in a later effect; wait briefly before import.
+    await waitForNextAnimationFrame(2);
 
     const placement = computePsImportPlacement({
       imageWidth: generatedImageSize.width,
@@ -482,6 +513,13 @@ export function AIGeneratorPanel(): JSX.Element {
       pushToast(t('aiGenerator.toast.emptyPrompt'), { variant: 'error' });
       return;
     }
+    if (!tryAcquireGenerationSlot()) {
+      pushToast(
+        t('aiGenerator.toast.concurrentLimitReached', { max: MAX_CONCURRENT_GENERATIONS }),
+        { variant: 'info' }
+      );
+      return;
+    }
 
     const ratio = computeGenerationRatio({
       canvasWidth: docWidth,
@@ -503,7 +541,6 @@ export function AIGeneratorPanel(): JSX.Element {
       },
     });
 
-    setIsGenerating(true);
     try {
       let inputImageDataUrl: string | undefined;
 
@@ -537,7 +574,7 @@ export function AIGeneratorPanel(): JSX.Element {
           variant: 'error',
         });
       }
-      setIsGenerating(false);
+      releaseGenerationSlot();
     }
   };
 
@@ -645,14 +682,13 @@ export function AIGeneratorPanel(): JSX.Element {
             <button
               type="button"
               data-testid="ai-generate-action"
-              className="ai-generator-btn primary"
+              className={`ai-generator-btn${isGenerating ? ' primary' : ''}`}
               onClick={() => void handleGenerate()}
-              disabled={isGenerating}
             >
               <Sparkles size={14} />
               <span>
                 {isGenerating
-                  ? t('aiGenerator.action.generating')
+                  ? t('aiGenerator.action.generatingCount', { count: activeGenerationCount })
                   : t('aiGenerator.action.generate')}
               </span>
             </button>

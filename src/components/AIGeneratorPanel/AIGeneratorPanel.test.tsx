@@ -5,6 +5,7 @@ import { useDocumentStore } from '@/stores/document';
 import { useI18nStore } from '@/stores/i18n';
 import { useSelectionStore } from '@/stores/selection';
 import { useSettingsStore } from '@/stores/settings';
+import { useToastStore } from '@/stores/toast';
 import { DEFAULT_AI_GENERATION_SETTINGS, type AiGenerationSettings } from '@/types/ai';
 
 const aiClientMocks = vi.hoisted(() => ({
@@ -51,6 +52,16 @@ vi.mock('@/ai/aiImageClient', () => ({
     code = 'E_RESPONSE_NO_IMAGE';
   },
 }));
+
+function createDeferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+  return { promise, resolve, reject };
+}
 
 function buildAiSettings(): AiGenerationSettings {
   return {
@@ -109,6 +120,7 @@ function seedI18n(): void {
           'aiGenerator.quality': 'Input Quality',
           'aiGenerator.action.generate': 'Generate',
           'aiGenerator.action.generating': 'Generating...',
+          'aiGenerator.action.generatingCount': 'Generating {{count}} images',
           'aiGenerator.preset.title': 'Prompt Presets',
           'aiGenerator.preset.selectPlaceholder': 'Select a preset',
           'aiGenerator.preset.add': 'Add',
@@ -150,6 +162,8 @@ function seedI18n(): void {
           'aiGenerator.toast.smartRatioAlreadyMatched': 'Already matched {{ratio}}',
           'aiGenerator.toast.smartRatioResized': 'Resized {{from}} to {{to}} at {{ratio}}',
           'aiGenerator.toast.smartRatioFailed': 'Smart ratio failed: {{message}}',
+          'aiGenerator.toast.concurrentLimitReached':
+            'Cannot generate more than {{max}} images at once.',
           'aiGenerator.error.missingFlattenApi': 'Missing flatten',
           'aiGenerator.error.flattenedImageUnavailable': 'Flattened unavailable',
           'aiGenerator.error.missingLoadLayerApi': 'Missing load api',
@@ -186,6 +200,10 @@ describe('AIGeneratorPanel', () => {
       ...state,
       hasSelection: false,
       bounds: null,
+    }));
+    useToastStore.setState((state) => ({
+      ...state,
+      toasts: [],
     }));
     (window as Window & { __loadLayerImages?: unknown }).__loadLayerImages = undefined;
     (window as Window & { __getFlattenedImage?: unknown }).__getFlattenedImage = undefined;
@@ -330,5 +348,75 @@ describe('AIGeneratorPanel', () => {
       )
     );
     await waitFor(() => expect(screen.getByText('Connection success.')).toBeInTheDocument());
+  });
+
+  it('supports concurrent generation, keeps button enabled, and imports by completion order', async () => {
+    const firstTask = createDeferred<string>();
+    const secondTask = createDeferred<string>();
+    aiClientMocks.generate
+      .mockImplementationOnce(() => firstTask.promise)
+      .mockImplementationOnce(() => secondTask.promise);
+    const loadLayerImages = vi.fn().mockResolvedValue(undefined);
+    (window as Window & { __loadLayerImages?: typeof loadLayerImages }).__loadLayerImages =
+      loadLayerImages;
+
+    render(<AIGeneratorPanel />);
+
+    const generateButton = screen.getByTestId('ai-generate-action');
+    fireEvent.click(generateButton);
+    fireEvent.click(generateButton);
+
+    expect(generateButton).not.toBeDisabled();
+    await waitFor(() => expect(screen.getByText('Generating 2 images')).toBeInTheDocument());
+
+    secondTask.resolve(ONE_PIXEL_PNG_DATA_URL);
+    await waitFor(() => expect(loadLayerImages).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByText('Generating 1 images')).toBeInTheDocument());
+
+    firstTask.resolve(ONE_PIXEL_PNG_DATA_URL);
+    await waitFor(() => expect(loadLayerImages).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(screen.getByTestId('ai-generate-action')).toHaveTextContent('Generate')
+    );
+
+    const firstImportedLayerId = (loadLayerImages.mock.calls[0]?.[0]?.[0]?.id ?? '') as string;
+    const secondImportedLayerId = (loadLayerImages.mock.calls[1]?.[0]?.[0]?.id ?? '') as string;
+    const layers = useDocumentStore.getState().layers;
+    expect(layers).toHaveLength(2);
+    expect(layers[0]?.id).toBe(firstImportedLayerId);
+    expect(layers[1]?.id).toBe(secondImportedLayerId);
+  });
+
+  it('blocks creation when concurrent generation tasks exceed 10', async () => {
+    const pendingTasks = Array.from({ length: 10 }, () => createDeferred<string>());
+    let callIndex = 0;
+    aiClientMocks.generate.mockImplementation(() => pendingTasks[callIndex++]!.promise);
+    const loadLayerImages = vi.fn().mockResolvedValue(undefined);
+    (window as Window & { __loadLayerImages?: typeof loadLayerImages }).__loadLayerImages =
+      loadLayerImages;
+
+    render(<AIGeneratorPanel />);
+    const generateButton = screen.getByTestId('ai-generate-action');
+
+    for (let i = 0; i < 11; i += 1) {
+      fireEvent.click(generateButton);
+    }
+
+    await waitFor(() => expect(aiClientMocks.generate).toHaveBeenCalledTimes(10));
+    expect(generateButton).not.toBeDisabled();
+    await waitFor(() => expect(screen.getByText('Generating 10 images')).toBeInTheDocument());
+
+    const hasLimitToast = useToastStore
+      .getState()
+      .toasts.some((toast) =>
+        toast.message.includes('Cannot generate more than 10 images at once.')
+      );
+    expect(hasLimitToast).toBe(true);
+
+    pendingTasks.forEach((task) => task.resolve(ONE_PIXEL_PNG_DATA_URL));
+    await waitFor(() => expect(loadLayerImages).toHaveBeenCalledTimes(10));
+    await waitFor(() =>
+      expect(screen.getByTestId('ai-generate-action')).toHaveTextContent('Generate')
+    );
   });
 });
