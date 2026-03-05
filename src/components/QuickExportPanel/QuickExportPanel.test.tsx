@@ -10,15 +10,9 @@ const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
 }));
 
-vi.mock('@tauri-apps/plugin-dialog', () => ({
+vi.mock('@/platform/adapter', () => ({
   save: mocks.save,
-}));
-
-vi.mock('@tauri-apps/plugin-fs', () => ({
   writeFile: mocks.writeFile,
-}));
-
-vi.mock('@tauri-apps/api/core', () => ({
   invoke: mocks.invoke,
 }));
 

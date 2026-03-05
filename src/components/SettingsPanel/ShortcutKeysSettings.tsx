@@ -3,6 +3,7 @@ import { Download, RotateCcw, Upload, Plus, Check, X, Redo2 } from 'lucide-react
 import { keyboardEventToBinding, uniqueNormalizedBindings } from '@/shortcuts/binding';
 import { useShortcutStore } from '@/shortcuts/store';
 import { useI18n } from '@/i18n';
+import { save, writeTextFile } from '@/platform/adapter';
 import { detectConflictsForCommand, type ShortcutConflict } from '@/shortcuts/conflict';
 import './ShortcutKeysSettings.css';
 
@@ -259,10 +260,6 @@ export function ShortcutKeysSettings(): JSX.Element {
     const defaultFileName = `shortcuts-${new Date().toISOString().slice(0, 10)}.json`;
 
     try {
-      const [{ save }, { writeTextFile }] = await Promise.all([
-        import('@tauri-apps/plugin-dialog'),
-        import('@tauri-apps/plugin-fs'),
-      ]);
       const path = await save({
         defaultPath: defaultFileName,
         filters: [{ name: 'JSON', extensions: ['json'] }],

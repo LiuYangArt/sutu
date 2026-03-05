@@ -1,6 +1,5 @@
 import { useState } from 'react';
-import { invoke } from '@tauri-apps/api/core';
-import { open } from '@tauri-apps/plugin-dialog';
+import { invoke, open } from '@/platform/adapter';
 import { useToolStore, BrushTexture } from '@/stores/tool';
 import { useSettingsStore } from '@/stores/settings';
 import {

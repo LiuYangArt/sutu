@@ -11,10 +11,12 @@ import { useI18nStore } from '@/stores/i18n';
 
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
+  openUrl: vi.fn(),
 }));
 
-vi.mock('@tauri-apps/api/core', () => ({
+vi.mock('@/platform/adapter', () => ({
   invoke: mocks.invoke,
+  openUrl: mocks.openUrl,
 }));
 
 function seedI18n(): void {

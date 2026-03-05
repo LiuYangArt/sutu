@@ -1,6 +1,12 @@
-import { appConfigDir, join } from '@tauri-apps/api/path';
-import { BaseDirectory, mkdir, writeTextFile } from '@tauri-apps/plugin-fs';
-import { openPath, revealItemInDir } from '@tauri-apps/plugin-opener';
+import {
+  appConfigDir,
+  BaseDirectory,
+  join,
+  mkdir,
+  openPath,
+  revealItemInDir,
+  writeTextFile,
+} from '@/platform/adapter';
 import type { AiClientDebugEvent } from '@/ai/aiImageClient';
 import type { ProviderKind } from '@/types/ai';
 

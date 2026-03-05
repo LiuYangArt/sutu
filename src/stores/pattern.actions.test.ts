@@ -4,7 +4,7 @@ const coreMocks = vi.hoisted(() => ({
   invoke: vi.fn(),
 }));
 
-vi.mock('@tauri-apps/api/core', () => ({
+vi.mock('@/platform/adapter', () => ({
   invoke: coreMocks.invoke,
 }));
 

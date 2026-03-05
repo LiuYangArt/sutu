@@ -1,5 +1,5 @@
 import { useToolStore } from '@/stores/tool';
-import { writeTextFile } from '@tauri-apps/plugin-fs';
+import { save, writeTextFile } from '@/platform/adapter';
 import { RealisticInputSimulator } from './RealisticInputSimulator';
 import { LatencyProfiler } from './LatencyProfiler';
 import { FPSCounter } from './FPSCounter';
@@ -208,9 +208,6 @@ export async function downloadBenchmarkReport(report: BenchmarkReport): Promise<
   const filename = `benchmark-${new Date().toISOString().split('T')[0]}.json`;
 
   try {
-    // Try Tauri dialog + fs API
-    const { save } = await import('@tauri-apps/plugin-dialog');
-
     const path = await save({
       defaultPath: filename,
       filters: [{ name: 'JSON', extensions: ['json'] }],

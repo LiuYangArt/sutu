@@ -3,7 +3,14 @@
 ## Validation
 
 - [ ] `pnpm check:all`
+- [ ] `pnpm check:tauri-imports`
 - [ ] `cargo check --manifest-path src-tauri/Cargo.toml --lib`
+
+## Runtime-First Checklist
+
+- [ ] No new business-layer direct import of `@tauri-apps/*` (only `src/platform/adapter/tauri/**` allowed)
+- [ ] Web fallback exists for newly-added runtime capabilities (supported or explicit unsupported)
+- [ ] User-visible runtime error messages are understandable and use i18n keys when applicable
 
 ## Input Ingress Guard (Required for input-related PRs)
 

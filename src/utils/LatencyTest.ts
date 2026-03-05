@@ -1,4 +1,4 @@
-import { Channel, invoke } from '@tauri-apps/api/core';
+import { createInvokeChannel, invoke } from '@/platform/adapter';
 
 export interface LatencyResult {
   avgJitter: number;
@@ -51,7 +51,7 @@ export async function runLatencyBenchmark(
   freqHz: number = 240,
   durationMs: number = 2000
 ): Promise<LatencyResult> {
-  const channel = new Channel<Uint8Array>();
+  const channel = createInvokeChannel<Uint8Array>();
   const tracker = new JitterTracker(freqHz);
   let msgCount = 0;
 
@@ -61,7 +61,7 @@ export async function runLatencyBenchmark(
   };
 
   await invoke('start_benchmark', {
-    onEvent: channel,
+    onEvent: channel.toInvokePayload(),
     freqHz,
     durationMs,
   });

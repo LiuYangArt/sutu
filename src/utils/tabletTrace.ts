@@ -1,3 +1,5 @@
+import { BaseDirectory, isTauriRuntime, mkdir, writeTextFile } from '@/platform/adapter';
+
 type TabletTraceWindow = Window & {
   __tabletInputTraceEnabled?: boolean;
 };
@@ -27,11 +29,11 @@ function getPerfNowMs(): number | null {
 }
 
 async function ensureTraceFileReady(): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
   if (traceFileInitFailed) return false;
   if (!traceFileInitPromise) {
     traceFileInitPromise = (async () => {
       try {
-        const { BaseDirectory, mkdir, writeTextFile } = await import('@tauri-apps/plugin-fs');
         await mkdir(TABLET_TRACE_FILE_DIR, {
           baseDir: BaseDirectory.AppConfig,
           recursive: true,
@@ -59,7 +61,6 @@ async function flushTraceQueue(): Promise<void> {
   const batch = traceWriteQueue.join('');
   traceWriteQueue = [];
   try {
-    const { BaseDirectory, writeTextFile } = await import('@tauri-apps/plugin-fs');
     await writeTextFile(TABLET_TRACE_FILE_RELATIVE_PATH, batch, {
       baseDir: BaseDirectory.AppConfig,
       append: true,
