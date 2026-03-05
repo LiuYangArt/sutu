@@ -55,7 +55,9 @@ type AbrWasmModule = {
 let abrWasmModulePromise: Promise<AbrWasmModule> | null = null;
 const HIDDEN_WARNING_CODES = new Set<string>(['duplicate_brush_id']);
 
-function toUint8Array(value: Uint8Array | number[] | ArrayBuffer): Uint8Array {
+type BinaryPayload = Uint8Array | number[] | ArrayBuffer;
+
+function toUint8Array(value: BinaryPayload): Uint8Array {
   if (value instanceof Uint8Array) {
     return value;
   }
@@ -106,6 +108,22 @@ function dedupeWarnings(warnings: AbrImportWarning[]): AbrImportWarning[] {
     });
   }
   return [...map.values()];
+}
+
+function toImportAbrResult(rawResult: WebImportAbrResult): ImportAbrResult {
+  return {
+    presets: rawResult.presets,
+    tips: rawResult.tips,
+    patterns: rawResult.patterns,
+    benchmark: rawResult.benchmark,
+  };
+}
+
+function buildNormalizedWarnings(
+  result: ImportAbrResult,
+  warnings: AbrImportWarning[] = []
+): AbrImportWarning[] {
+  return dedupeWarnings([...warnings, ...buildComputedWarnings(result)]);
 }
 
 function registerWebPayloadAssets(rawResult: WebImportAbrResult): void {
@@ -210,32 +228,31 @@ export function getAbrImportSourceLabel(source: AbrImportSource): string {
   return source.kind === 'path' ? source.path : source.file.name;
 }
 
+function isVisibleWarning(warning: AbrImportWarning): boolean {
+  return !HIDDEN_WARNING_CODES.has(warning.code);
+}
+
 export function formatAbrImportWarnings(warnings: AbrImportWarning[]): string[] {
-  return warnings
-    .filter((warning) => !HIDDEN_WARNING_CODES.has(warning.code))
-    .map((warning) =>
-      t(warning.messageKey, {
-        count: warning.count,
-      })
-    );
+  return warnings.filter(isVisibleWarning).map((warning) =>
+    t(warning.messageKey, {
+      count: warning.count,
+    })
+  );
 }
 
 export async function importAbrFromSource(
   source: AbrImportSource,
   options?: ImportAbrOptions
 ): Promise<AbrImportExecutionResult> {
+  const sourceLabel = getAbrImportSourceLabel(source);
+
   if (source.kind === 'path') {
-    const payload: { path: string; options?: ImportAbrOptions } = {
-      path: source.path,
-    };
-    if (options) {
-      payload.options = options;
-    }
+    const payload = options ? { path: source.path, options } : { path: source.path };
     const result = await invoke<ImportAbrResult>('import_abr_file', payload);
-    const warnings = dedupeWarnings(buildComputedWarnings(result));
+    const warnings = buildNormalizedWarnings(result);
     return {
       runtime: 'tauri',
-      sourceLabel: source.path,
+      sourceLabel,
       result,
       warnings,
     };
@@ -246,20 +263,12 @@ export async function importAbrFromSource(
   const rawResult = wasm.import_abr_from_bytes(data, options ?? null) as WebImportAbrResult;
   registerWebPayloadAssets(rawResult);
 
-  const result: ImportAbrResult = {
-    presets: rawResult.presets,
-    tips: rawResult.tips,
-    patterns: rawResult.patterns,
-    benchmark: rawResult.benchmark,
-  };
-  const warnings = dedupeWarnings([
-    ...(rawResult.warnings ?? []),
-    ...buildComputedWarnings(result),
-  ]);
+  const result = toImportAbrResult(rawResult);
+  const warnings = buildNormalizedWarnings(result, rawResult.warnings ?? []);
 
   return {
     runtime: 'web',
-    sourceLabel: source.file.name,
+    sourceLabel,
     result,
     warnings,
   };
