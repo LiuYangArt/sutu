@@ -807,6 +807,20 @@ mod uuid {
         }
     }
 
+    #[cfg(target_arch = "wasm32")]
+    fn rand_u128() -> u128 {
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let tick = js_sys::Date::now() as u128;
+        let seq = COUNTER.fetch_add(1, Ordering::Relaxed) as u128;
+
+        tick.wrapping_mul(0x9e3779b97f4a7c15)
+            .wrapping_add(seq.rotate_left(17))
+            .wrapping_add(0x6a09e667f3bcc908)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     fn rand_u128() -> u128 {
         use std::time::{SystemTime, UNIX_EPOCH};
         let t = SystemTime::now()
