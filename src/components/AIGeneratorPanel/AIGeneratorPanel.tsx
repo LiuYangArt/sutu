@@ -192,7 +192,11 @@ export function AIGeneratorPanel(): JSX.Element {
   );
 
   useEffect(() => {
-    setProviderDraft(cloneProviderConfig(activeProviderConfig));
+    setProviderDraft({
+      apiKey: activeProviderConfig.apiKey,
+      baseUrl: activeProviderConfig.baseUrl,
+      model: activeProviderConfig.model,
+    });
     setConnectionStatus('idle');
     setConnectionMessage('');
   }, [
@@ -603,6 +607,7 @@ export function AIGeneratorPanel(): JSX.Element {
             <div className="ai-generator-section-title">{t('aiGenerator.preset.title')}</div>
             <div className="ai-generator-preset-row">
               <select
+                className="ai-generator-preset-select"
                 value={selectedPresetId ?? ''}
                 onChange={(event) => handlePresetChange(event.target.value || null)}
               >

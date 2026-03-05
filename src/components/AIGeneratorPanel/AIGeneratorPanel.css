@@ -88,7 +88,8 @@
 
 .ai-generator-field input,
 .ai-generator-field textarea,
-.ai-generator-field select {
+.ai-generator-field select,
+.ai-generator-preset-select {
   width: 100%;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
@@ -98,7 +99,8 @@
   padding: 6px 8px;
 }
 
-.ai-generator-field select {
+.ai-generator-field select,
+.ai-generator-preset-select {
   appearance: none;
   -webkit-appearance: none;
   -moz-appearance: none;
@@ -115,16 +117,19 @@
   background-repeat: no-repeat;
 }
 
-.ai-generator-field select:hover {
+.ai-generator-field select:hover,
+.ai-generator-preset-select:hover {
   border-color: var(--primary);
 }
 
-.ai-generator-field select:focus {
+.ai-generator-field select:focus,
+.ai-generator-preset-select:focus {
   outline: none;
   border-color: var(--primary);
 }
 
-.ai-generator-field select option {
+.ai-generator-field select option,
+.ai-generator-preset-select option {
   background: var(--bg-primary);
   color: var(--text-primary);
 }
