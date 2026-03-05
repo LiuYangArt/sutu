@@ -4,7 +4,12 @@ import { listen, UnlistenFn } from '@tauri-apps/api/event';
 import { detectPlatformKind } from '@/utils/platform';
 import { isTabletInputTraceEnabled, logTabletTrace } from '@/utils/tabletTrace';
 
+function isTauriRuntime(): boolean {
+  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+}
+
 function resolveDefaultRequestedBackend(): BackendType {
+  if (!isTauriRuntime()) return 'pointerevent';
   const platformKind = detectPlatformKind();
   if (platformKind === 'windows') return 'wintab';
   if (platformKind === 'macos') return 'macnative';

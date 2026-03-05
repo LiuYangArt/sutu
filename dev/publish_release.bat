@@ -83,6 +83,33 @@ if /i "!run_local_check!"=="Y" (
     echo Local checks skipped.
 )
 
+set "release_branch="
+for /f %%i in ('git rev-parse --abbrev-ref HEAD 2^>nul') do set "release_branch=%%i"
+if not defined release_branch (
+    echo.
+    echo [ERROR] Unable to detect current git branch.
+    set "vtype="
+    pause
+    goto menu
+)
+if /i "!release_branch!"=="HEAD" (
+    echo.
+    echo [ERROR] Detached HEAD is not allowed for release.
+    echo Please checkout main/master branch first.
+    set "vtype="
+    pause
+    goto menu
+)
+if /i not "!release_branch!"=="main" if /i not "!release_branch!"=="master" (
+    echo.
+    echo [ERROR] Release is only allowed on main/master.
+    echo Current branch: !release_branch!
+    echo Please merge to main/master and retry.
+    set "vtype="
+    pause
+    goto menu
+)
+
 echo.
 echo --------------------------------------------------------
 echo [1/2] Running npm version !vtype! ...
@@ -118,12 +145,89 @@ if /i "!confirm!"=="Y" (
     git push --follow-tags
     if !errorlevel! equ 0 (
         echo.
+        echo --------------------------------------------------------
+        echo [3/3] Deploy web production to Cloudflare Pages
+        echo --------------------------------------------------------
+        if not defined CF_PAGES_PROJECT set "CF_PAGES_PROJECT=sutu-web-mvp"
+        set "CF_PAGES_BRANCH=main"
+        set "WEB_DEPLOY_OK=1"
+
+        where wrangler >nul 2>nul
+        if errorlevel 1 (
+            echo [ERROR] wrangler CLI not found.
+            echo Install: npm i -g wrangler
+            echo Release tag is already pushed. Please deploy web production manually.
+            set "WEB_DEPLOY_OK=0"
+        )
+
+        if "!WEB_DEPLOY_OK!"=="1" (
+            wrangler whoami >nul 2>nul
+            if errorlevel 1 (
+                echo [ERROR] Cloudflare auth missing or expired.
+                echo Run: wrangler login
+                echo Release tag is already pushed. Please deploy web production manually.
+                set "WEB_DEPLOY_OK=0"
+            )
+        )
+
+        if "!WEB_DEPLOY_OK!"=="1" (
+            echo Building web bundle (VITE_RUNTIME_TARGET=web)...
+            set "VITE_RUNTIME_TARGET=web"
+            call pnpm run build:dev
+            if errorlevel 1 (
+                echo [ERROR] Web build failed. Release tag is already pushed.
+                echo Please run production web deploy manually after fixing build.
+                set "WEB_DEPLOY_OK=0"
+            )
+        )
+        set "VITE_RUNTIME_TARGET="
+
+        if "!WEB_DEPLOY_OK!"=="1" (
+            if not exist "dist\index.html" (
+                echo [ERROR] Missing dist\index.html after web build.
+                echo Release tag is already pushed. Please deploy web production manually.
+                set "WEB_DEPLOY_OK=0"
+            )
+        )
+
+        if "!WEB_DEPLOY_OK!"=="1" (
+            set "WEB_DEPLOY_COMMIT_HASH="
+            set "WEB_DEPLOY_COMMIT_MESSAGE="
+            for /f %%i in ('git rev-parse HEAD 2^>nul') do set "WEB_DEPLOY_COMMIT_HASH=%%i"
+            for /f "delims=" %%i in ('git log -1 --pretty^=%%s 2^>nul') do set "WEB_DEPLOY_COMMIT_MESSAGE=%%i"
+
+            echo Deploying to Cloudflare Pages project: !CF_PAGES_PROJECT! (branch: !CF_PAGES_BRANCH!)
+            if defined WEB_DEPLOY_COMMIT_HASH (
+                if defined WEB_DEPLOY_COMMIT_MESSAGE (
+                    wrangler pages deploy dist --project-name "!CF_PAGES_PROJECT!" --branch "!CF_PAGES_BRANCH!" --commit-hash "!WEB_DEPLOY_COMMIT_HASH!" --commit-message "!WEB_DEPLOY_COMMIT_MESSAGE!" --commit-dirty=true
+                ) else (
+                    wrangler pages deploy dist --project-name "!CF_PAGES_PROJECT!" --branch "!CF_PAGES_BRANCH!" --commit-hash "!WEB_DEPLOY_COMMIT_HASH!" --commit-dirty=true
+                )
+            ) else (
+                wrangler pages deploy dist --project-name "!CF_PAGES_PROJECT!" --branch "!CF_PAGES_BRANCH!" --commit-dirty=true
+            )
+            if errorlevel 1 (
+                echo [ERROR] Web production deploy failed.
+                echo Release tag is already pushed. Please retry deploy manually.
+                set "WEB_DEPLOY_OK=0"
+            ) else (
+                echo [OK] Web production deploy succeeded.
+            )
+        )
+
+        echo.
         echo ========================================================
         echo Release push succeeded.
         echo Check build progress:
         echo https://github.com/LiuYangArt/sutu/actions
         echo Public downloads:
         echo https://github.com/LiuYangArt/sutu-releases/releases
+        echo Web production:
+        echo https://sutu-web-mvp.pages.dev
+        if "!WEB_DEPLOY_OK!"=="0" (
+            echo Web deploy status:
+            echo FAILED - please run deploy manually after fixing issues.
+        )
         echo ========================================================
     ) else (
         echo.
