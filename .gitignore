@@ -74,6 +74,7 @@ PRN
 
 .cursor/
 .aider/
+.codex/
 
 # Local development overrides
 *.local
@@ -99,7 +100,6 @@ target-cargo-dualbrush/
 target-cargo-dualbrush8HEnqj/CACHEDIR.TAG
 notes.md
 task_plan.md
-.codex/tmp/
 temp/
 .playwright-cli/
 .alma-snapshots

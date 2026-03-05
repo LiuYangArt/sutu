@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { X, Share, FolderOpen, ArrowUp } from 'lucide-react';
-import { invoke, save, writeFile } from '@/platform/adapter';
+import { getRuntimeAdapterKind, invoke, save, writeFile } from '@/platform/adapter';
 import { useDocumentStore } from '@/stores/document';
 import { useSettingsStore } from '@/stores/settings';
 import { useToolStore } from '@/stores/tool';
@@ -97,6 +97,7 @@ interface QuickExportPanelProps {
 
 export function QuickExportPanel({ isOpen, onClose }: QuickExportPanelProps): JSX.Element | null {
   const { t } = useI18n();
+  const isWebRuntime = getRuntimeAdapterKind() === 'web';
   const doc = useDocumentStore((s) => ({
     width: s.width,
     height: s.height,
@@ -218,6 +219,10 @@ export function QuickExportPanel({ isOpen, onClose }: QuickExportPanelProps): JS
   };
 
   const handleReveal = async () => {
+    if (isWebRuntime) {
+      pushToast(t('quickExport.toast.revealUnavailableOnWeb'), { variant: 'error' });
+      return;
+    }
     const path = exportPath.trim();
     if (!isLikelyValidQuickExportPath(path)) {
       pushToast(t('quickExport.toast.configureValidPathFirst'), { variant: 'error' });
@@ -349,9 +354,13 @@ export function QuickExportPanel({ isOpen, onClose }: QuickExportPanelProps): JS
               <button
                 className="quick-export-path-btn"
                 onClick={handleReveal}
-                disabled={!isLikelyValidQuickExportPath(exportPath)}
+                disabled={isWebRuntime || !isLikelyValidQuickExportPath(exportPath)}
                 type="button"
-                title={t('quickExport.revealInExplorer')}
+                title={
+                  isWebRuntime
+                    ? t('quickExport.revealUnavailableOnWeb')
+                    : t('quickExport.revealInExplorer')
+                }
               >
                 <ArrowUp size={15} />
               </button>

@@ -3,14 +3,41 @@ import {
   type PlatformAdapter,
   type PlatformBaseDirectory,
   type PlatformDialogFilter,
+  type PlatformDialogSaveOptions,
   type PlatformFsEntry,
 } from '@/platform/adapter/types';
 
 const STORAGE_PREFIX = 'sutu.runtimefs';
+const SAVE_PICKER_STEM_PREFIX = 'save-picker-stem:';
 
 const inMemoryTextStore = new Map<string, string>();
 const inMemoryBinaryStore = new Map<string, Uint8Array>();
 const inMemoryDirectoryStore = new Set<string>();
+const pendingSavePickerHandles = new Map<string, BrowserSaveFileHandle>();
+
+interface BrowserSaveFileSystemWritable {
+  write(data: string | BufferSource | Blob): Promise<void>;
+  close(): Promise<void>;
+}
+
+interface BrowserSaveFileHandle {
+  name?: string;
+  createWritable(): Promise<BrowserSaveFileSystemWritable>;
+}
+
+interface BrowserSavePickerTypeOption {
+  description?: string;
+  accept: Record<string, string[]>;
+}
+
+interface BrowserSavePickerOptions {
+  suggestedName?: string;
+  types?: BrowserSavePickerTypeOption[];
+}
+
+type BrowserShowSaveFilePicker = (
+  options?: BrowserSavePickerOptions
+) => Promise<BrowserSaveFileHandle>;
 
 function createUnsupportedCapabilityError(capability: string): PlatformCapabilityError {
   return new PlatformCapabilityError({
@@ -165,6 +192,124 @@ function resolveDownloadFileName(path: string, fallback: string): string {
   const segments = normalized.split('/').filter(Boolean);
   const fromPath = segments.length > 0 ? segments[segments.length - 1] : undefined;
   return fromPath && fromPath.trim().length > 0 ? fromPath : fallback;
+}
+
+function resolveSaveStemKey(path: string): string | null {
+  const fileName = resolveDownloadFileName(path, '').trim();
+  if (!fileName) return null;
+  const lastDot = fileName.lastIndexOf('.');
+  const baseName = lastDot > 0 ? fileName.slice(0, lastDot) : fileName;
+  if (!baseName) return null;
+  return `${SAVE_PICKER_STEM_PREFIX}${baseName.toLowerCase()}`;
+}
+
+function registerPendingSavePickerHandle(path: string, handle: BrowserSaveFileHandle): void {
+  const normalized = normalizeRelativePath(path);
+  if (!normalized) return;
+  pendingSavePickerHandles.set(normalized, handle);
+  const stemKey = resolveSaveStemKey(normalized);
+  if (stemKey) {
+    pendingSavePickerHandles.set(stemKey, handle);
+  }
+}
+
+function consumePendingSavePickerHandle(path: string): BrowserSaveFileHandle | null {
+  const normalized = normalizeRelativePath(path);
+  if (!normalized) return null;
+  const stemKey = resolveSaveStemKey(normalized);
+  const handle =
+    pendingSavePickerHandles.get(normalized) ??
+    (stemKey ? pendingSavePickerHandles.get(stemKey) : undefined);
+  if (!handle) return null;
+  for (const [key, value] of pendingSavePickerHandles.entries()) {
+    if (value === handle) {
+      pendingSavePickerHandles.delete(key);
+    }
+  }
+  return handle;
+}
+
+function createBinaryBlobPayload(bytes: Uint8Array): Blob {
+  const copy = Uint8Array.from(bytes);
+  return new Blob([copy.buffer as ArrayBuffer], {
+    type: 'application/octet-stream',
+  });
+}
+
+async function writeToSavePickerHandle(
+  handle: BrowserSaveFileHandle,
+  payload: string | Uint8Array
+): Promise<boolean> {
+  try {
+    const writable = await handle.createWritable();
+    const writablePayload =
+      typeof payload === 'string' ? payload : createBinaryBlobPayload(payload);
+    await writable.write(writablePayload);
+    await writable.close();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function getSavePickerOrNull(): BrowserShowSaveFilePicker | null {
+  if (typeof window === 'undefined') return null;
+  const candidate = (window as Window & { showSaveFilePicker?: BrowserShowSaveFilePicker })
+    .showSaveFilePicker;
+  return typeof candidate === 'function' ? candidate : null;
+}
+
+function isAbortError(error: unknown): boolean {
+  return error instanceof DOMException && error.name === 'AbortError';
+}
+
+function resolveWebSaveDefaultFileName(defaultPath?: string): string {
+  const fallback = `untitled-${new Date().toISOString().slice(0, 10)}`;
+  if (!defaultPath) return fallback;
+  return resolveDownloadFileName(defaultPath, fallback);
+}
+
+function buildSavePickerTypes(filters?: PlatformDialogFilter[]): BrowserSavePickerTypeOption[] {
+  if (!filters || filters.length === 0) return [];
+  const result: BrowserSavePickerTypeOption[] = [];
+  for (const filter of filters) {
+    const extensions = (filter.extensions ?? [])
+      .map((ext) => ext.trim().toLowerCase())
+      .filter((ext) => ext.length > 0)
+      .map((ext) => (ext.startsWith('.') ? ext : `.${ext}`));
+    if (extensions.length === 0) {
+      continue;
+    }
+    result.push({
+      ...(filter.name ? { description: filter.name } : {}),
+      accept: {
+        'application/octet-stream': [...new Set(extensions)],
+      },
+    });
+  }
+  return result;
+}
+
+async function showBrowserSaveDialog(options?: PlatformDialogSaveOptions): Promise<string | null> {
+  const fallbackName = resolveWebSaveDefaultFileName(options?.defaultPath);
+  const picker = getSavePickerOrNull();
+  if (!picker) return fallbackName;
+
+  const pickerTypes = buildSavePickerTypes(options?.filters);
+  try {
+    const handle = await picker({
+      suggestedName: fallbackName,
+      ...(pickerTypes.length > 0 ? { types: pickerTypes } : {}),
+    });
+    const selectedName = (handle.name ?? fallbackName).trim() || fallbackName;
+    registerPendingSavePickerHandle(selectedName, handle);
+    return selectedName;
+  } catch (error) {
+    if (isAbortError(error)) {
+      return null;
+    }
+    return fallbackName;
+  }
 }
 
 function downloadBlob(payload: Blob, fileName: string): void {
@@ -325,8 +470,7 @@ export const webPlatformAdapter: PlatformAdapter = {
 
   dialog: {
     open: async (options) => showBrowserOpenDialog(options),
-    save: async (options) =>
-      options?.defaultPath?.trim() || `untitled-${new Date().toISOString().slice(0, 10)}`,
+    save: async (options) => showBrowserSaveDialog(options),
     confirm: async (message) => {
       if (typeof window === 'undefined' || typeof window.confirm !== 'function') return false;
       return window.confirm(message);
@@ -359,6 +503,13 @@ export const webPlatformAdapter: PlatformAdapter = {
     writeTextFile: async (path, contents, options) => {
       const normalized = normalizeRelativePath(path);
       if (!options?.baseDir) {
+        const savePickerHandle = consumePendingSavePickerHandle(normalized);
+        if (savePickerHandle) {
+          const wroteByPicker = await writeToSavePickerHandle(savePickerHandle, contents);
+          if (wroteByPicker) {
+            return;
+          }
+        }
         const fileName = resolveDownloadFileName(normalized, 'download.txt');
         const payload = new Blob([contents], { type: 'text/plain;charset=utf-8' });
         downloadBlob(payload, fileName);
@@ -376,6 +527,13 @@ export const webPlatformAdapter: PlatformAdapter = {
       const normalized = normalizeRelativePath(path);
       const bytes = contents instanceof Uint8Array ? contents : Uint8Array.from(contents);
       if (!options?.baseDir) {
+        const savePickerHandle = consumePendingSavePickerHandle(normalized);
+        if (savePickerHandle) {
+          const wroteByPicker = await writeToSavePickerHandle(savePickerHandle, bytes);
+          if (wroteByPicker) {
+            return;
+          }
+        }
         const fileName = resolveDownloadFileName(normalized, 'download.bin');
         const copy = Uint8Array.from(bytes);
         const payload = new Blob([copy.buffer as ArrayBuffer], {

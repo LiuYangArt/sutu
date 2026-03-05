@@ -176,9 +176,11 @@ const BRIDGE_PERF_MIN_SAMPLES_FOR_P95 = 5;
 function bridgeTrace(message: string, payload?: unknown): void {
   if (!BRIDGE_TRACE_ENABLED) return;
   if (payload === undefined) {
+    // eslint-disable-next-line no-console
     console.info(`[BridgeTrace] ${message}`);
     return;
   }
+  // eslint-disable-next-line no-console
   console.info(`[BridgeTrace] ${message}`, payload);
 }
 
@@ -528,6 +530,7 @@ function App() {
     if (!BRIDGE_PERF_FRAME_LOG_ENABLED && !BRIDGE_PERF_SUMMARY_LOG_ENABLED) return;
 
     if (BRIDGE_PERF_FRAME_LOG_ENABLED) {
+      // eslint-disable-next-line no-console
       console.info(
         `[BridgePerf] eventFrame=${sample.eventFrameId} frame=${sample.frameId} match=${sample.frameMatched ? 1 : 0} transport=${sample.transport} ` +
           `e2e=${formatDurationMs(sample.endToEndMs)} ` +
@@ -642,6 +645,7 @@ function App() {
     const tcpCount = samples.length - shmCount;
     const mismatchCount = samples.filter((item) => !item.frameMatched).length;
 
+    // eslint-disable-next-line no-console
     console.info(
       `[BridgePerfSummary] window=${(elapsedMs / 1000).toFixed(1)}s samples=${samples.length} ` +
         `transport(shm/tcp)=${shmCount}/${tcpCount} frameMismatch=${mismatchCount} ` +
@@ -849,6 +853,7 @@ function App() {
 
     let unlisten: (() => void) | null = null;
     let disposed = false;
+    const bridgeFrameQueue = bridgeFrameQueueRef.current;
 
     const setupListener = async () => {
       try {
@@ -857,12 +862,12 @@ function App() {
           (event) => {
             if (disposed) return;
             bridgeTrace('received bridge-frame-ready event', event.payload);
-            bridgeFrameQueueRef.current.push({
+            bridgeFrameQueue.push({
               payload: event.payload,
               frontendEventEpochMs: Date.now(),
               frontendEventPerfMs: performance.now(),
             });
-            bridgeTrace('queued frame event', { queueSize: bridgeFrameQueueRef.current.length });
+            bridgeTrace('queued frame event', { queueSize: bridgeFrameQueue.length });
             void drainBridgeFrameQueue();
           }
         );
@@ -881,7 +886,7 @@ function App() {
     void setupListener();
     return () => {
       disposed = true;
-      bridgeFrameQueueRef.current.length = 0;
+      bridgeFrameQueue.length = 0;
       if (unlisten) unlisten();
       bridgeTrace('bridge-frame-ready listener disposed');
     };
