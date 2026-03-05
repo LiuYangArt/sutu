@@ -21,21 +21,12 @@ const fsMocks = vi.hoisted(() => ({
   mkdir: vi.fn(),
 }));
 
-vi.mock('@tauri-apps/api/core', () => ({
+vi.mock('@/platform/adapter', () => ({
   invoke: coreMocks.invoke,
-}));
-
-vi.mock('@tauri-apps/plugin-dialog', () => ({
   save: dialogMocks.save,
   open: dialogMocks.open,
-}));
-
-vi.mock('@tauri-apps/api/path', () => ({
   tempDir: pathMocks.tempDir,
   join: pathMocks.join,
-}));
-
-vi.mock('@tauri-apps/plugin-fs', () => ({
   BaseDirectory: { AppConfig: 'AppConfig' },
   exists: fsMocks.exists,
   readTextFile: fsMocks.readTextFile,

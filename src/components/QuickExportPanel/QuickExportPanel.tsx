@@ -1,8 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { X, Share, FolderOpen, ArrowUp } from 'lucide-react';
-import { invoke } from '@tauri-apps/api/core';
-import { save } from '@tauri-apps/plugin-dialog';
-import { writeFile } from '@tauri-apps/plugin-fs';
+import { invoke, save, writeFile } from '@/platform/adapter';
 import { useDocumentStore } from '@/stores/document';
 import { useSettingsStore } from '@/stores/settings';
 import { useToolStore } from '@/stores/tool';

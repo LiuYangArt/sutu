@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { confirm, open } from '@tauri-apps/plugin-dialog';
+import { confirm, open } from '@/platform/adapter';
 import {
   ArrowRightLeft,
   ChevronDown,

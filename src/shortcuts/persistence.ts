@@ -1,12 +1,15 @@
-import { BaseDirectory, exists, mkdir, readTextFile, writeTextFile } from '@tauri-apps/plugin-fs';
+import {
+  BaseDirectory,
+  exists,
+  isTauriRuntime,
+  mkdir,
+  readTextFile,
+  writeTextFile,
+} from '@/platform/adapter';
 import type { ShortcutsFileV1 } from '@/shortcuts/schema';
 import { parseShortcutsFile } from '@/shortcuts/schema';
 
 export const SHORTCUTS_FILE_NAME = 'shortcuts.json';
-
-function isTauriRuntime(): boolean {
-  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
-}
 
 export interface LoadShortcutsResult {
   file: ShortcutsFileV1 | null;

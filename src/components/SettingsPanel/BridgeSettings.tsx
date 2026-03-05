@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
-import { invoke } from '@tauri-apps/api/core';
-import { openUrl } from '@tauri-apps/plugin-opener';
+import { invoke, openUrl } from '@/platform/adapter';
 import { useI18n } from '@/i18n';
 import { useSettingsStore } from '@/stores/settings';
 import { useToastStore } from '@/stores/toast';

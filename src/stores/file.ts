@@ -2,10 +2,18 @@
  * File operations store for save/load/autosave/startup-restore functionality
  */
 import { create } from 'zustand';
-import { invoke } from '@tauri-apps/api/core';
-import { join, tempDir } from '@tauri-apps/api/path';
-import { save, open } from '@tauri-apps/plugin-dialog';
-import { BaseDirectory, exists, mkdir, readTextFile, writeTextFile } from '@tauri-apps/plugin-fs';
+import {
+  BaseDirectory,
+  exists,
+  invoke,
+  join,
+  mkdir,
+  open,
+  readTextFile,
+  save,
+  tempDir,
+  writeTextFile,
+} from '@/platform/adapter';
 import { useDocumentStore, FileFormat, Layer } from './document';
 import { useSettingsStore } from './settings';
 import { appHyphenStorageKey } from '@/constants/appMeta';

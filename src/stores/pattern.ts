@@ -8,7 +8,7 @@
  */
 
 import { create } from 'zustand';
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/platform/adapter';
 import { buildProjectProtocolUrl } from '@/utils/projectProtocolUrl';
 
 // ============================================================================

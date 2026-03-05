@@ -12,6 +12,7 @@ if "%1"=="" goto menu
 
 if "%1"=="install" goto install
 if "%1"=="dev" goto dev
+if "%1"=="dev-frontend" goto dev_frontend
 if "%1"=="build" goto build
 if "%1"=="build-release" goto build_release
 if "%1"=="test" goto test
@@ -32,33 +33,35 @@ echo        Sutu Development Menu
 echo   ============================================
 echo.
 echo   [1] dev            Start development server
-echo   [2] build          Build project (debug)
-echo   [3] build-release  Build project (release)
-echo   [4] install        Install dependencies
-echo   [5] test           Run all tests
-echo   [6] check          Run all checks
-echo   [7] lint           Run linters
-echo   [8] format         Format code
-echo   [9] clean          Clean build artifacts
-echo   [10] sync-icons    Regenerate all icon assets
-echo   [11] deploy-web    Build web bundle and deploy to Cloudflare Pages
-echo   [12] cleanup-web-preview  Delete current-branch Cloudflare preview deploys
+echo   [2] dev-frontend   Start frontend-only dev server (pnpm dev:frontend)
+echo   [3] build          Build project (debug)
+echo   [4] build-release  Build project (release)
+echo   [5] install        Install dependencies
+echo   [6] test           Run all tests
+echo   [7] check          Run all checks
+echo   [8] lint           Run linters
+echo   [9] format         Format code
+echo   [10] clean          Clean build artifacts
+echo   [11] sync-icons    Regenerate all icon assets
+echo   [12] deploy-web    Build web bundle and deploy to Cloudflare Pages
+echo   [13] cleanup-web-preview  Delete current-branch Cloudflare preview deploys
 echo   [0] exit           Exit
 echo.
-set /p choice="  Enter choice [1-12, 0 to exit]: "
+set /p choice="  Enter choice [1-13, 0 to exit]: "
 
 if "%choice%"=="1" goto dev
-if "%choice%"=="2" goto build
-if "%choice%"=="3" goto build_release
-if "%choice%"=="4" goto install
-if "%choice%"=="5" goto test
-if "%choice%"=="6" goto check
-if "%choice%"=="7" goto lint
-if "%choice%"=="8" goto format
-if "%choice%"=="9" goto clean
-if "%choice%"=="10" goto sync_icons
-if "%choice%"=="11" goto deploy_web
-if "%choice%"=="12" goto cleanup_web_preview
+if "%choice%"=="2" goto dev_frontend
+if "%choice%"=="3" goto build
+if "%choice%"=="4" goto build_release
+if "%choice%"=="5" goto install
+if "%choice%"=="6" goto test
+if "%choice%"=="7" goto check
+if "%choice%"=="8" goto lint
+if "%choice%"=="9" goto format
+if "%choice%"=="10" goto clean
+if "%choice%"=="11" goto sync_icons
+if "%choice%"=="12" goto deploy_web
+if "%choice%"=="13" goto cleanup_web_preview
 if "%choice%"=="0" goto end
 echo.
 echo   Invalid choice, please try again.
@@ -77,6 +80,12 @@ goto done
 echo.
 echo [Sutu] Starting development server...
 call pnpm tauri dev
+goto done
+
+:dev_frontend
+echo.
+echo [Sutu] Starting frontend-only development server...
+call pnpm dev:frontend
 goto done
 
 :build
@@ -216,14 +225,19 @@ if not exist "dist\index.html" (
   goto error
 )
 
-if "%CF_PAGES_BRANCH%"=="" (
-  echo [Sutu] Deploying dist to project "%CF_PAGES_PROJECT%" (production)...
-  call wrangler pages deploy dist --project-name "%CF_PAGES_PROJECT%"
-) else (
-  echo [Sutu] Deploying dist to project "%CF_PAGES_PROJECT%" on branch "%CF_PAGES_BRANCH%"...
-  call wrangler pages deploy dist --project-name "%CF_PAGES_PROJECT%" --branch "%CF_PAGES_BRANCH%"
-)
+if "%CF_PAGES_BRANCH%"=="" goto deploy_web_production
+
+echo [Sutu] Deploying dist to project "%CF_PAGES_PROJECT%" on branch "%CF_PAGES_BRANCH%"...
+call wrangler pages deploy dist --project-name "%CF_PAGES_PROJECT%" --branch "%CF_PAGES_BRANCH%"
 if errorlevel 1 goto error
+goto deploy_web_after
+
+:deploy_web_production
+echo [Sutu] Deploying dist to project "%CF_PAGES_PROJECT%" in production mode...
+call wrangler pages deploy dist --project-name "%CF_PAGES_PROJECT%"
+if errorlevel 1 goto error
+
+:deploy_web_after
 
 echo [Sutu] Web deployment completed.
 echo [Sutu] Note: local Tauri build/dev flow is unchanged.
@@ -250,6 +264,7 @@ echo.
 echo  Commands:
 echo    install        Install all dependencies (pnpm + cargo)
 echo    dev            Start development server with hot reload
+echo    dev-frontend   Start frontend-only development server (pnpm dev:frontend)
 echo    build          Build project (debug mode)
 echo    build-release  Build project (release mode, optimized)
 echo    test           Run all tests (frontend + Rust)

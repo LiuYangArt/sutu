@@ -10,7 +10,7 @@
 
 import { useEffect, useState, useCallback } from 'react';
 import { X, Upload, Trash2, Edit2, FolderPlus, Search } from 'lucide-react';
-import { open } from '@tauri-apps/plugin-dialog';
+import { open } from '@/platform/adapter';
 import { LZ4Image } from '@/components/common/LZ4Image';
 import {
   usePatternLibraryStore,

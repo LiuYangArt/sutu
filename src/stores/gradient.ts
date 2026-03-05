@@ -1,4 +1,4 @@
-import { BaseDirectory, exists, readTextFile, writeTextFile } from '@tauri-apps/plugin-fs';
+import { BaseDirectory, exists, readTextFile, writeTextFile } from '@/platform/adapter';
 import { create } from 'zustand';
 import { immer } from 'zustand/middleware/immer';
 import type { BlendMode } from './document';

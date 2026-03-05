@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/platform/adapter';
 import { useToolStore } from '@/stores/tool';
 import { prewarmBrushTextures } from '@/utils/brushLoader';
 import {

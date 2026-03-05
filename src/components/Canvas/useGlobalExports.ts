@@ -1,14 +1,16 @@
 import { useEffect, useRef, type RefObject } from 'react';
-import { invoke } from '@tauri-apps/api/core';
-import { join, tempDir } from '@tauri-apps/api/path';
 import {
   BaseDirectory,
   exists,
+  invoke,
+  isTauriRuntime,
+  join,
   mkdir,
   readTextFile,
+  tempDir,
   writeFile,
   writeTextFile,
-} from '@tauri-apps/plugin-fs';
+} from '@/platform/adapter';
 import { useDocumentStore, type BlendMode, type ResizeCanvasOptions } from '@/stores/document';
 import { useViewportStore } from '@/stores/viewport';
 import { useSettingsStore } from '@/stores/settings';
@@ -348,7 +350,7 @@ export function useGlobalExports({
       __tabletInputTraceEnabled?: boolean;
     };
 
-    const isTauriRuntime = '__TAURI_INTERNALS__' in window;
+    const tauriRuntime = isTauriRuntime();
     const appConfigPath = `AppConfig/${DEBUG_CAPTURE_RELATIVE_PATH}`;
     const localStoragePath = `localStorage:${DEBUG_CAPTURE_LOCAL_KEY}`;
 
@@ -775,7 +777,7 @@ export function useGlobalExports({
     win.__strokeCaptureSaveFixed = async (capture): Promise<FixedStrokeCaptureSaveResult> => {
       const fallbackCapture = getLastStrokeCapture?.() ?? null;
       const resolvedCapture = parseStrokeCaptureInput(capture, fallbackCapture);
-      const fallbackSource: FixedCaptureSource = isTauriRuntime ? 'appconfig' : 'localstorage';
+      const fallbackSource: FixedCaptureSource = tauriRuntime ? 'appconfig' : 'localstorage';
       const fallbackPath = getFallbackPath(fallbackSource);
 
       if (!resolvedCapture) {
@@ -790,7 +792,7 @@ export function useGlobalExports({
 
       const serialized = JSON.stringify(resolvedCapture, null, 2);
 
-      if (isTauriRuntime) {
+      if (tauriRuntime) {
         try {
           await mkdir(DEBUG_CAPTURE_DIR, { baseDir: BaseDirectory.AppConfig, recursive: true });
           await writeTextFile(DEBUG_CAPTURE_RELATIVE_PATH, serialized, {
@@ -832,7 +834,7 @@ export function useGlobalExports({
       }
     };
     win.__strokeCaptureLoadFixed = async (): Promise<FixedStrokeCaptureLoadResult | null> => {
-      if (isTauriRuntime) {
+      if (tauriRuntime) {
         try {
           const hasFile = await exists(DEBUG_CAPTURE_RELATIVE_PATH, {
             baseDir: BaseDirectory.AppConfig,

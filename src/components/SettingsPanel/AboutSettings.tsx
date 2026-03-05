@@ -1,4 +1,4 @@
-import { openUrl } from '@tauri-apps/plugin-opener';
+import { openUrl } from '@/platform/adapter';
 import packageJson from '../../../package.json';
 import { useI18n } from '@/i18n';
 import { APP_DISPLAY_NAME } from '@/constants/appMeta';

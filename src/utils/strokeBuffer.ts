@@ -15,7 +15,7 @@
  * - Persistent buffer avoids frequent getImageData/putImageData calls
  */
 
-import { invoke } from '@tauri-apps/api/core';
+import { invoke } from '@/platform/adapter';
 import { MaskCache, type MaskCacheParams } from './maskCache';
 import { TextureMaskCache } from './textureMaskCache';
 import type { BrushTexture, DualBrushSettings, DualBlendMode } from '@/stores/tool';

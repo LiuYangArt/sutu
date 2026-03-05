@@ -6,7 +6,7 @@ const fsMocks = vi.hoisted(() => ({
   readTextFile: vi.fn(),
 }));
 
-vi.mock('@tauri-apps/plugin-fs', () => ({
+vi.mock('@/platform/adapter', () => ({
   BaseDirectory: { AppConfig: 'AppConfig' },
   exists: fsMocks.exists,
   readDir: fsMocks.readDir,

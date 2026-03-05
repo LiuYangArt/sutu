@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { BaseDirectory, exists, readDir, readTextFile } from '@tauri-apps/plugin-fs';
+import { BaseDirectory, exists, readDir, readTextFile } from '@/platform/adapter';
 import type {
   I18nParams,
   LocaleCatalogEntry,

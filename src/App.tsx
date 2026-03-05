@@ -1,7 +1,5 @@
 import { useEffect, useState, useRef, useCallback, lazy, Suspense } from 'react';
-import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
-import { getCurrentWindow } from '@tauri-apps/api/window';
+import { getCurrentWindow, invoke, isTauriRuntime, listen } from '@/platform/adapter';
 import { Canvas } from './components/Canvas';
 import { Toolbar } from './components/Toolbar';
 import { PatternLibraryPanel } from './components/PatternLibrary';
@@ -69,10 +67,7 @@ declare global {
   }
 }
 
-// Check if running in Tauri environment
-const isTauri = () => {
-  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
-};
+const isTauri = isTauriRuntime;
 
 type ExitWindowHandle = {
   hide: () => Promise<void>;
