@@ -1409,6 +1409,7 @@ export function useGlobalExports({
 
       if (shouldTraceBridgePerf) {
         const totalMs = performance.now() - loadStartTotal;
+        // eslint-disable-next-line no-console
         console.info(
           `[BridgeLoadBreakdown] layers=${loadedLayerIds.length} ` +
             `fetch=${fetchTotal.toFixed(2)}ms ` +
