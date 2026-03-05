@@ -6,6 +6,7 @@ node_modules/
 dist/*
 !dist/.gitkeep
 src-tauri/target/
+crates/**/target/
 
 # IDE
 .vscode/*
@@ -41,6 +42,7 @@ coverage/
 
 # Tauri
 src-tauri/Cargo.lock
+crates/**/Cargo.lock
 src-tauri/gen/
 
 # Rust

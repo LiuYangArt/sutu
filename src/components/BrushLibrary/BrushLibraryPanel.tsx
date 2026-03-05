@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { confirm, open } from '@/platform/adapter';
+import { confirm } from '@/platform/adapter';
 import {
   ArrowRightLeft,
   ChevronDown,
@@ -18,6 +18,7 @@ import {
   useSelectedPresetIdForCurrentTool,
 } from '@/stores/brushLibrary';
 import { useI18n } from '@/i18n';
+import { pickAbrImportSources } from '@/utils/abrImportService';
 import './BrushLibraryPanel.css';
 
 interface BrushLibraryPanelProps {
@@ -72,18 +73,9 @@ export function BrushLibraryPanel({ isOpen, onClose }: BrushLibraryPanelProps): 
 
   const handleImport = async () => {
     try {
-      const selected = await open({
-        multiple: true,
-        filters: [{ name: 'Photoshop Brushes', extensions: ['abr'] }],
-      });
-
-      if (!selected) {
-        return;
-      }
-
-      const paths = Array.isArray(selected) ? selected : [selected];
-      for (const path of paths) {
-        await importAbrFile(path);
+      const sources = await pickAbrImportSources({ multiple: true });
+      for (const source of sources) {
+        await importAbrFile(source);
       }
     } catch (err) {
       console.error('[BrushLibrary] import failed', err);
