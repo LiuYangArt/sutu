@@ -115,15 +115,23 @@ function buildDeployCommand(repoRoot) {
   };
 }
 
+function shouldDeployProduction(branch) {
+  const normalized = (branch ?? "").trim().toLowerCase();
+  return normalized === "main" || normalized === "master";
+}
+
 function main() {
   const options = parseArgs(process.argv.slice(2));
   const repoRoot = resolveRepoRoot(options.repoRoot);
-  const branch = resolveBranch(options.branch, repoRoot);
+  const resolvedBranch = resolveBranch(options.branch, repoRoot);
+  const deployProduction = shouldDeployProduction(resolvedBranch);
+  const branch = deployProduction ? "" : resolvedBranch;
   const deploy = buildDeployCommand(repoRoot);
 
   logStep(`Repo root: ${repoRoot}`);
   logStep(`Project: ${options.projectName}`);
-  logStep(`Branch: ${branch}`);
+  logStep(`Branch: ${resolvedBranch}`);
+  logStep(`Mode: ${deployProduction ? "production" : "preview"}`);
   logStep(`Platform: ${process.platform}`);
 
   const env = {
@@ -135,7 +143,7 @@ function main() {
   if (options.dryRun) {
     logStep("Dry run enabled. Command preview:");
     console.log(`  CF_PAGES_PROJECT=${env.CF_PAGES_PROJECT}`);
-    console.log(`  CF_PAGES_BRANCH=${env.CF_PAGES_BRANCH}`);
+    console.log(`  CF_PAGES_BRANCH=${env.CF_PAGES_BRANCH || "<empty -> production>"}`);
     console.log(`  ${deploy.label}`);
     return;
   }

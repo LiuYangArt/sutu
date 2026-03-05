@@ -5,7 +5,7 @@ description: Deploy the current Git branch web preview to Cloudflare Pages by in
 
 # Web Preview Deploy
 
-Deploy web preview builds through repository-standard commands, with safe defaults for branch previews.
+Deploy web builds through repository-standard commands. Branch previews remain the default, while `main/master` auto-target production.
 On Windows, invoke `dev/dev.bat deploy-web`; on macOS/Linux, invoke `dev/dev.sh deploy-web`.
 
 ## Quick Start
@@ -31,14 +31,15 @@ node .agents/skills/web-preview-deploy/scripts/deploy_web_preview.mjs --dry-run
 ## Workflow
 
 1. Resolve current Git branch automatically when `--branch` is omitted.
-2. Set `CF_PAGES_PROJECT` and `CF_PAGES_BRANCH` environment variables.
-3. Invoke `dev/dev.bat deploy-web` (Windows) or `dev/dev.sh deploy-web` (macOS/Linux).
-4. Return deployment output and URL to the user.
+2. If resolved branch is `main` or `master`, deploy production by leaving `CF_PAGES_BRANCH` empty.
+3. Otherwise set `CF_PAGES_BRANCH` to the branch name for preview deployment.
+4. Invoke `dev/dev.bat deploy-web` (Windows) or `dev/dev.sh deploy-web` (macOS/Linux).
+5. Return deployment output and URL to the user.
 
 ## Safety Rules
 
-- Default to preview deployment (current branch).
-- Only use `main/master` when user explicitly requests production deployment.
+- Default to preview deployment for non-`main/master` branches.
+- Auto-deploy to production when branch is `main` or `master`.
 - Do not bypass `dev/dev.bat` / `dev/dev.sh`; keep repository entry points.
 
 ## Failure Handling
