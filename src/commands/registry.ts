@@ -211,7 +211,7 @@ const commandDefinitions: CommandDefinition[] = [
     category: 'panel',
     contexts: ['global', 'tool'],
     visibility: 'user',
-    defaultBindings: { windows: ['Ctrl+H'], mac: ['Meta+H'] },
+    defaultBindings: { windows: ['Ctrl+H', 'Ctrl+Alt+H'], mac: ['Meta+H'] },
     run: () => {
       usePanelStore.getState().togglePanel('history-panel');
     },
@@ -364,7 +364,7 @@ const commandDefinitions: CommandDefinition[] = [
     category: 'layer',
     contexts: ['tool', 'panel'],
     visibility: 'user',
-    defaultBindings: { windows: ['Ctrl+J'], mac: ['Meta+J'] },
+    defaultBindings: { windows: ['Ctrl+J', 'Ctrl+Alt+D'], mac: ['Meta+J'] },
     run: () => {
       const win = getCommandWindow();
       const { activeLayerId, duplicateLayer } = useDocumentStore.getState();
@@ -380,7 +380,7 @@ const commandDefinitions: CommandDefinition[] = [
     category: 'layer',
     contexts: ['tool', 'panel'],
     visibility: 'user',
-    defaultBindings: { windows: ['Ctrl+E'], mac: ['Meta+E'] },
+    defaultBindings: { windows: ['Ctrl+E', 'Ctrl+Alt+E'], mac: ['Meta+E'] },
     run: () => {
       const selectedIds = useDocumentStore.getState().selectedLayerIds;
       getCommandWindow().__canvasMergeSelectedLayers?.(selectedIds);
@@ -392,7 +392,7 @@ const commandDefinitions: CommandDefinition[] = [
     category: 'layer',
     contexts: ['tool', 'panel'],
     visibility: 'user',
-    defaultBindings: { windows: ['Ctrl+Alt+E'], mac: ['Meta+Alt+E'] },
+    defaultBindings: { windows: ['Ctrl+Alt+Shift+E'], mac: ['Meta+Alt+E'] },
     run: () => {
       getCommandWindow().__canvasMergeAllLayers?.();
     },
@@ -426,7 +426,7 @@ const commandDefinitions: CommandDefinition[] = [
     category: 'tool',
     contexts: ['tool', 'panel'],
     visibility: 'user',
-    defaultBindings: { windows: ['Ctrl+T'], mac: ['Meta+T'] },
+    defaultBindings: { windows: ['Ctrl+T', 'Ctrl+Alt+T'], mac: ['Meta+T'] },
     run: () => {
       getCommandWindow().__canvasOpenFreeTransform?.();
     },
