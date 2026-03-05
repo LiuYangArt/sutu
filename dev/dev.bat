@@ -21,6 +21,7 @@ if "%1"=="format" goto format
 if "%1"=="clean" goto clean
 if "%1"=="sync-icons" goto sync_icons
 if "%1"=="deploy-web" goto deploy_web
+if "%1"=="cleanup-web-preview" goto cleanup_web_preview
 goto help
 
 :menu
@@ -40,10 +41,11 @@ echo   [7] lint           Run linters
 echo   [8] format         Format code
 echo   [9] clean          Clean build artifacts
 echo   [10] sync-icons    Regenerate all icon assets
-echo   [11] deploy-web    Deploy web preview/production
+echo   [11] deploy-web    Build web bundle and deploy to Cloudflare Pages
+echo   [12] cleanup-web-preview  Delete current-branch Cloudflare preview deploys
 echo   [0] exit           Exit
 echo.
-set /p choice="  Enter choice [1-11, 0 to exit]: "
+set /p choice="  Enter choice [1-12, 0 to exit]: "
 
 if "%choice%"=="1" goto dev
 if "%choice%"=="2" goto build
@@ -56,6 +58,7 @@ if "%choice%"=="8" goto format
 if "%choice%"=="9" goto clean
 if "%choice%"=="10" goto sync_icons
 if "%choice%"=="11" goto deploy_web
+if "%choice%"=="12" goto cleanup_web_preview
 if "%choice%"=="0" goto end
 echo.
 echo   Invalid choice, please try again.
@@ -162,53 +165,79 @@ goto done
 
 :deploy_web
 echo.
-echo [Sutu] Deploying web bundle to Cloudflare Pages...
-where wrangler >nul 2>nul
+echo [Sutu] Preparing web deployment to Cloudflare Pages...
+
+where wrangler >nul 2>&1
 if errorlevel 1 (
-  echo [Sutu] ERROR: wrangler is missing. Install: npm i -g wrangler
+  echo [Sutu] ERROR: wrangler CLI not found.
+  echo [Sutu] Install it first: npm i -g wrangler
   goto done
 )
 
-call wrangler whoami >nul 2>nul
+echo [Sutu] Checking Cloudflare auth status...
+call wrangler whoami >nul 2>&1
 if errorlevel 1 (
-  echo [Sutu] ERROR: Cloudflare auth missing or expired. Run: wrangler login
+  echo [Sutu] ERROR: Cloudflare auth is missing or expired.
+  echo [Sutu] Run: wrangler login
   goto done
 )
 
-set "project=%CF_PAGES_PROJECT%"
-if not defined project set "project=sutu-web-mvp"
-
-set "branch=%CF_PAGES_BRANCH%"
-if not defined branch (
-  for /f %%i in ('git rev-parse --abbrev-ref HEAD 2^>nul') do set "branch=%%i"
+if "%CF_PAGES_PROJECT%"=="" (
+  set /p CF_PAGES_PROJECT="  Enter Cloudflare Pages project name: "
 )
-if /i "%branch%"=="HEAD" set "branch="
+
+if "%CF_PAGES_PROJECT%"=="" (
+  echo [Sutu] ERROR: Project name is required.
+  goto done
+)
+
+if "%CF_PAGES_BRANCH%"=="" (
+  set "CURRENT_BRANCH="
+  for /f %%i in ('git rev-parse --abbrev-ref HEAD 2^>nul') do set "CURRENT_BRANCH=%%i"
+  if not "!CURRENT_BRANCH!"=="" (
+    if /i not "!CURRENT_BRANCH!"=="HEAD" (
+      set /p CF_PAGES_BRANCH="  Deploy branch (empty = current branch: !CURRENT_BRANCH!): "
+      if "!CF_PAGES_BRANCH!"=="" set "CF_PAGES_BRANCH=!CURRENT_BRANCH!"
+    )
+  )
+)
+
+if "%CF_PAGES_BRANCH%"=="" (
+  set /p CF_PAGES_BRANCH="  Deploy branch (empty = production branch): "
+)
 
 echo [Sutu] Building web bundle with VITE_RUNTIME_TARGET=web...
 set "VITE_RUNTIME_TARGET=web"
 call pnpm run build:dev
-if errorlevel 1 (
-  set "VITE_RUNTIME_TARGET="
+if errorlevel 1 goto error
+
+if not exist "dist\index.html" (
+  echo [Sutu] ERROR: Missing dist\index.html after build.
   goto error
 )
-set "VITE_RUNTIME_TARGET="
 
-if not exist dist\index.html (
-  echo [Sutu] ERROR: Missing dist\index.html after web build.
-  goto done
-)
-
-if defined branch (
-  echo [Sutu] Deploying preview to project "%project%" ^(branch: %branch%^)...
-  call wrangler pages deploy dist --project-name "%project%" --branch "%branch%"
-  if errorlevel 1 goto error
+if "%CF_PAGES_BRANCH%"=="" (
+  echo [Sutu] Deploying dist to project "%CF_PAGES_PROJECT%" (production)...
+  call wrangler pages deploy dist --project-name "%CF_PAGES_PROJECT%"
 ) else (
-  echo [Sutu] Branch is empty; deploying as production to project "%project%".
-  call wrangler pages deploy dist --project-name "%project%"
-  if errorlevel 1 goto error
+  echo [Sutu] Deploying dist to project "%CF_PAGES_PROJECT%" on branch "%CF_PAGES_BRANCH%"...
+  call wrangler pages deploy dist --project-name "%CF_PAGES_PROJECT%" --branch "%CF_PAGES_BRANCH%"
 )
+if errorlevel 1 goto error
 
-echo [Sutu] Web deploy completed!
+echo [Sutu] Web deployment completed.
+echo [Sutu] Note: local Tauri build/dev flow is unchanged.
+goto done
+
+:cleanup_web_preview
+echo.
+echo [Sutu] Cleaning Cloudflare Pages preview deployments for one branch...
+set "CLEAN_BRANCH=%2"
+set "CLEAN_PROJECT=%CF_PAGES_PROJECT%"
+if "%CLEAN_PROJECT%"=="" set "CLEAN_PROJECT=sutu-web-mvp"
+
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0cleanup_web_preview.ps1" -ProjectName "%CLEAN_PROJECT%" -Branch "%CLEAN_BRANCH%"
+if errorlevel 1 goto error
 goto done
 
 :help
@@ -229,7 +258,8 @@ echo    lint           Run linters only
 echo    format         Format all code
 echo    clean          Remove all build artifacts
 echo    sync-icons     Regenerate all icon assets from src-tauri/icons/icon.png
-echo    deploy-web     Build and deploy web bundle to Cloudflare Pages
+echo    deploy-web     Build web bundle and deploy dist to Cloudflare Pages
+echo    cleanup-web-preview  Delete preview deployments for target branch
 echo.
 goto done
 

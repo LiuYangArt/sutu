@@ -31,7 +31,12 @@ pnpm check:all        # 全量检查（类型 + lint + 测试）
 pnpm format           # 格式化代码
 
 # 发布
-.dev/publish_release.bat  # 版本发布助手
+dev/publish_release.bat  # 版本发布助手
+
+# Web (Cloudflare Pages)
+dev/create_pages_project.bat   # 初始化/幂等创建 Pages 项目
+dev/dev.bat deploy-web         # 发布 Web（默认当前 git 分支 preview）
+dev/dev.bat cleanup-web-preview # 清理分支 preview 部署
 ```
 
 ## 架构
@@ -181,6 +186,7 @@ pnpm format           # 格式化代码
 - **测试策略**: [testing-strategy.md](/docs/testing-strategy.md)
 - **快捷键规范**: [unified-shortcuts.md](/docs/standards/unified-shortcuts.md)
 - **开发环境搭建**: [development-setup.md](/docs/development-setup.md)
+- **Web 部署运行手册**: [cloudflare-pages-web-deploy-runbook.md](/docs/development/cloudflare-pages-web-deploy-runbook.md)
 - **任务列表**: [issues.md](/docs/todo/issues.md)
 - **GPU 画笔系统归档**: [2026-02-05-gpu-first-brush-design.md](/docs/design/done/2026-02-05-gpu-first-brush-design.md)
 - **项目灵感**: [project_idea.md](file:///f:/CodeProjects/PaintBoard/docs/project_idea.md)

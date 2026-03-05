@@ -104,6 +104,10 @@ function normalizeBackendType(
   return preferredBackend;
 }
 
+function isTauriRuntime(): boolean {
+  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+}
+
 interface PointerEventDiagnosticsSnapshot {
   eventType: string;
   pointerType: string;
@@ -484,6 +488,15 @@ function TabletSettings() {
   const showBackendToggle = platformKind === 'windows' || platformKind === 'macos';
   const activeBackendLower =
     typeof activeBackend === 'string' ? activeBackend.toLowerCase() : 'none';
+  const isRunningInTauri = isTauriRuntime();
+  const isWebRuntime = !isRunningInTauri;
+  const statusColorDisplay = isWebRuntime ? '#4f8cff' : statusColor;
+  const statusLabelDisplay = isWebRuntime
+    ? t('settings.tablet.status.value.pointerEvent')
+    : statusLabel;
+  const requestedBackendDisplay = isRunningInTauri ? requestedBackend : 'pointerevent';
+  const activeBackendDisplay =
+    isRunningInTauri || activeBackendLower !== 'none' ? activeBackend : 'pointerevent';
   const requestedBackendType = normalizeBackendType(
     requestedBackend || tablet.backend,
     preferredNativeBackend
@@ -655,7 +668,14 @@ function TabletSettings() {
     <div className="settings-content">
       <h3 className="settings-section-title">{t('settings.tab.tablet')}</h3>
 
-      {isInitialized && showBackendToggle && (
+      {isWebRuntime && (
+        <div className="settings-section">
+          <label className="settings-label">{t('settings.tablet.webMode.title')}</label>
+          <div className="tablet-live-hint">{t('settings.tablet.webMode.description')}</div>
+        </div>
+      )}
+
+      {isRunningInTauri && isInitialized && showBackendToggle && (
         <div className="settings-section">
           <label className="settings-label">{t('settings.tablet.backendSwitch.title')}</label>
           <div className="settings-actions">
@@ -713,20 +733,22 @@ function TabletSettings() {
         <div className="tablet-status-info">
           <div className="status-row">
             <span>{t('settings.tablet.status.status')}</span>
-            <span style={{ color: statusColor }}>{statusLabel}</span>
+            <span style={{ color: statusColorDisplay }}>{statusLabelDisplay}</span>
           </div>
           <div className="status-row">
             <span>{t('settings.tablet.status.requestedBackend')}</span>
-            <span>{requestedBackend}</span>
+            <span>{requestedBackendDisplay}</span>
           </div>
           <div className="status-row">
             <span>{t('settings.tablet.status.activeBackend')}</span>
-            <span>{activeBackend}</span>
+            <span>{activeBackendDisplay}</span>
           </div>
-          <div className="status-row">
-            <span>{t('settings.tablet.status.backpressure')}</span>
-            <span>{backpressureModeLabel}</span>
-          </div>
+          {isRunningInTauri && (
+            <div className="status-row">
+              <span>{t('settings.tablet.status.backpressure')}</span>
+              <span>{backpressureModeLabel}</span>
+            </div>
+          )}
           {info && (
             <>
               <div className="status-row">
@@ -748,66 +770,68 @@ function TabletSettings() {
         </div>
       </div>
 
-      <div className="settings-section">
-        <label className="settings-label">{t('settings.tablet.inputPipeline.title')}</label>
-        <div className="settings-row">
-          <span>{t('settings.tablet.inputPipeline.backpressureMode')}</span>
-          <select
-            className="settings-select"
-            value={tablet.backpressureMode}
-            onChange={(e) => setBackpressureMode(e.target.value as InputBackpressureMode)}
-          >
-            <option value="lossless">{t('settings.tablet.inputPipeline.lossless')}</option>
-            <option value="latency_capped">
-              {t('settings.tablet.inputPipeline.latencyCapped')}
-            </option>
-          </select>
+      {isRunningInTauri && (
+        <div className="settings-section">
+          <label className="settings-label">{t('settings.tablet.inputPipeline.title')}</label>
+          <div className="settings-row">
+            <span>{t('settings.tablet.inputPipeline.backpressureMode')}</span>
+            <select
+              className="settings-select"
+              value={tablet.backpressureMode}
+              onChange={(e) => setBackpressureMode(e.target.value as InputBackpressureMode)}
+            >
+              <option value="lossless">{t('settings.tablet.inputPipeline.lossless')}</option>
+              <option value="latency_capped">
+                {t('settings.tablet.inputPipeline.latencyCapped')}
+              </option>
+            </select>
+          </div>
+          <div className="settings-row">
+            <span>{t('settings.tablet.inputPipeline.queueEnqueuedDequeued')}</span>
+            <span>
+              {queueMetrics.enqueued} / {queueMetrics.dequeued}
+            </span>
+          </div>
+          <div className="settings-row">
+            <span>{t('settings.tablet.inputPipeline.queueDropped')}</span>
+            <span>{queueMetrics.dropped}</span>
+          </div>
+          <div className="settings-row">
+            <span>{t('settings.tablet.inputPipeline.queueDepth')}</span>
+            <span>
+              {queueMetrics.current_depth} / {queueMetrics.max_depth}
+            </span>
+          </div>
+          <div className="settings-row">
+            <span>{t('settings.tablet.inputPipeline.queueLatencyPercentiles')}</span>
+            <span>
+              {formatLatencyUs(queueMetrics.latency_p50_us)} /{' '}
+              {formatLatencyUs(queueMetrics.latency_p95_us)} /{' '}
+              {formatLatencyUs(queueMetrics.latency_p99_us)}
+            </span>
+          </div>
+          <div className="settings-row">
+            <span>{t('settings.tablet.inputPipeline.queueLatencyLast')}</span>
+            <span>{formatLatencyUs(queueMetrics.latency_last_us)}</span>
+          </div>
+          {isInitialized && (
+            <>
+              <div className="settings-actions">
+                <button
+                  className="settings-btn"
+                  disabled={isApplyingPipelineConfig}
+                  onClick={handleApplyPipelineConfig}
+                >
+                  {isApplyingPipelineConfig
+                    ? t('settings.tablet.inputPipeline.applying')
+                    : t('settings.tablet.inputPipeline.applyConfig')}
+                </button>
+              </div>
+              <div className="tablet-live-hint">{t('settings.tablet.inputPipeline.applyHint')}</div>
+            </>
+          )}
         </div>
-        <div className="settings-row">
-          <span>{t('settings.tablet.inputPipeline.queueEnqueuedDequeued')}</span>
-          <span>
-            {queueMetrics.enqueued} / {queueMetrics.dequeued}
-          </span>
-        </div>
-        <div className="settings-row">
-          <span>{t('settings.tablet.inputPipeline.queueDropped')}</span>
-          <span>{queueMetrics.dropped}</span>
-        </div>
-        <div className="settings-row">
-          <span>{t('settings.tablet.inputPipeline.queueDepth')}</span>
-          <span>
-            {queueMetrics.current_depth} / {queueMetrics.max_depth}
-          </span>
-        </div>
-        <div className="settings-row">
-          <span>{t('settings.tablet.inputPipeline.queueLatencyPercentiles')}</span>
-          <span>
-            {formatLatencyUs(queueMetrics.latency_p50_us)} /{' '}
-            {formatLatencyUs(queueMetrics.latency_p95_us)} /{' '}
-            {formatLatencyUs(queueMetrics.latency_p99_us)}
-          </span>
-        </div>
-        <div className="settings-row">
-          <span>{t('settings.tablet.inputPipeline.queueLatencyLast')}</span>
-          <span>{formatLatencyUs(queueMetrics.latency_last_us)}</span>
-        </div>
-        {isInitialized && (
-          <>
-            <div className="settings-actions">
-              <button
-                className="settings-btn"
-                disabled={isApplyingPipelineConfig}
-                onClick={handleApplyPipelineConfig}
-              >
-                {isApplyingPipelineConfig
-                  ? t('settings.tablet.inputPipeline.applying')
-                  : t('settings.tablet.inputPipeline.applyConfig')}
-              </button>
-            </div>
-            <div className="tablet-live-hint">{t('settings.tablet.inputPipeline.applyHint')}</div>
-          </>
-        )}
-      </div>
+      )}
 
       <div className="settings-section">
         <label className="settings-label">
@@ -948,7 +972,7 @@ function TabletSettings() {
       </div>
 
       {/* Configuration (only before init) */}
-      {!isInitialized && (
+      {isRunningInTauri && !isInitialized && (
         <div className="settings-section">
           <label className="settings-label">{t('settings.tablet.configuration.title')}</label>
 
@@ -1002,30 +1026,32 @@ function TabletSettings() {
       )}
 
       {/* Actions */}
-      <div className="settings-section">
-        <label className="settings-label">{t('settings.tablet.actions.title')}</label>
-        <div className="settings-actions">
-          {!isInitialized ? (
-            <button className="settings-btn primary" onClick={handleInit}>
-              {t('settings.tablet.actions.initialize')}
-            </button>
-          ) : (
-            <>
-              <button
-                className={`settings-btn ${isStreaming ? 'danger' : 'primary'}`}
-                onClick={handleToggleStream}
-              >
-                {isStreaming
-                  ? t('settings.tablet.actions.stop')
-                  : t('settings.tablet.actions.start')}
+      {isRunningInTauri && (
+        <div className="settings-section">
+          <label className="settings-label">{t('settings.tablet.actions.title')}</label>
+          <div className="settings-actions">
+            {!isInitialized ? (
+              <button className="settings-btn primary" onClick={handleInit}>
+                {t('settings.tablet.actions.initialize')}
               </button>
-              <button className="settings-btn" onClick={refresh}>
-                {t('settings.tablet.actions.refresh')}
-              </button>
-            </>
-          )}
+            ) : (
+              <>
+                <button
+                  className={`settings-btn ${isStreaming ? 'danger' : 'primary'}`}
+                  onClick={handleToggleStream}
+                >
+                  {isStreaming
+                    ? t('settings.tablet.actions.stop')
+                    : t('settings.tablet.actions.start')}
+                </button>
+                <button className="settings-btn" onClick={refresh}>
+                  {t('settings.tablet.actions.refresh')}
+                </button>
+              </>
+            )}
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }
