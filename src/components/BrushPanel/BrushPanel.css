@@ -305,6 +305,15 @@
   margin-top: 4px;
 }
 
+.abr-warning {
+  font-size: 11px;
+  color: var(--warning);
+  padding: 4px 8px;
+  background: var(--warning-bg);
+  border-radius: var(--radius-sm);
+  margin-top: 4px;
+}
+
 .abr-preset-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));

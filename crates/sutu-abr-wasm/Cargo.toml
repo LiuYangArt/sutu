@@ -1,0 +1,18 @@
+[package]
+name = "sutu-abr-wasm"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+byteorder = "1.5"
+indexmap = "2.11.4"
+js-sys = "0.3"
+serde = { version = "1", features = ["derive"] }
+thiserror = "1"
+tracing = "0.1"
+uuid = { version = "1", features = ["v4", "fast-rng", "js"] }
+wasm-bindgen = "0.2"
+serde-wasm-bindgen = "0.6"

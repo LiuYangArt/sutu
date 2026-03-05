@@ -53,6 +53,26 @@ function buildImageDataFromGray(gray: Uint8Array, width: number, height: number)
   return new ImageData(rgba, width, height);
 }
 
+export function registerBrushTextureGray(
+  textureId: string,
+  width: number,
+  height: number,
+  grayBytes: Uint8Array | number[]
+): void {
+  if (!textureId || width <= 0 || height <= 0) {
+    return;
+  }
+  const gray = grayBytes instanceof Uint8Array ? grayBytes : Uint8Array.from(grayBytes);
+  if (gray.length !== width * height) {
+    console.warn(
+      `[BrushLoader] Skip invalid gray texture payload for ${textureId}: ${gray.length} bytes`
+    );
+    return;
+  }
+  const imageData = buildImageDataFromGray(gray, width, height);
+  touchTextureCache(textureId, imageData);
+}
+
 /**
  * Loads a brush texture via the project protocol URL.
  * Decompresses LZ4 Gray8 data and converts to RGBA ImageData

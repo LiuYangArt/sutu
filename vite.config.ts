@@ -38,6 +38,7 @@ export default defineConfig({
   // Force pre-bundle CommonJS dependencies
   optimizeDeps: {
     include: ['lz4js'],
+    entries: ['index.html'],
   },
 
   build: {

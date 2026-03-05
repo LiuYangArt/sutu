@@ -8,12 +8,14 @@ const mocks = vi.hoisted(() => ({
   save: vi.fn(),
   writeFile: vi.fn(),
   invoke: vi.fn(),
+  getRuntimeAdapterKind: vi.fn(() => 'tauri'),
 }));
 
 vi.mock('@/platform/adapter', () => ({
   save: mocks.save,
   writeFile: mocks.writeFile,
   invoke: mocks.invoke,
+  getRuntimeAdapterKind: mocks.getRuntimeAdapterKind,
 }));
 
 describe('QuickExportPanel', () => {
@@ -21,6 +23,8 @@ describe('QuickExportPanel', () => {
     mocks.save.mockReset();
     mocks.writeFile.mockReset();
     mocks.invoke.mockReset();
+    mocks.getRuntimeAdapterKind.mockReset();
+    mocks.getRuntimeAdapterKind.mockReturnValue('tauri');
 
     useDocumentStore.setState({
       width: 400,

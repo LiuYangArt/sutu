@@ -217,7 +217,7 @@
     <div id="results"></div>
 
     <script type="module">
-      import { StrokeAccumulator, BrushStamper } from '../../src/utils/strokeBuffer.ts';
+      import { StrokeAccumulator } from '../../src/utils/strokeBuffer.ts';
       import { GPUContext, GPUStrokeAccumulator } from '../../src/gpu/index.ts';
       import { patternManager } from '../../src/utils/patternManager.ts';
       import { computeTextureDepth } from '../../src/utils/textureDynamics.ts';
@@ -287,7 +287,7 @@
         const mode = els.testMode.value;
         const descriptions = {
           point: '测试 5 个重叠 dab 的累积效果（用于验证 Alpha Darken）',
-          stroke: '测试理想笔触绘制效果（BrushStamper + 正弦波轨迹）',
+          stroke: '测试理想笔触绘制效果（等间距采样 + 正弦波轨迹）',
           realtime: '模拟真实输入（随机丢点 15%、位置抖动 ±3px、压感噪声）',
           textureEachTip:
             '轻量 Texture Each Tip 对照：off / on / on+jitter（不用 replay，可快速看“是否明显变深”）',
@@ -706,6 +706,43 @@
         };
       }
 
+      function resampleDabsBySpacing(points, spacing) {
+        if (!Array.isArray(points) || points.length === 0) {
+          return [];
+        }
+        const effectiveSpacing = Math.max(0.5, Number.isFinite(spacing) ? spacing : 1);
+        const first = points[0];
+        const dabs = [{ x: first.x, y: first.y, pressure: first.pressure ?? 1 }];
+        let lastX = first.x;
+        let lastY = first.y;
+        let lastPressure = first.pressure ?? 1;
+
+        for (let i = 1; i < points.length; i++) {
+          const current = points[i];
+          if (!current) continue;
+          const currentPressure = current.pressure ?? 1;
+          let dx = current.x - lastX;
+          let dy = current.y - lastY;
+          let distance = Math.hypot(dx, dy);
+
+          while (distance >= effectiveSpacing) {
+            const t = effectiveSpacing / distance;
+            const nextX = lastX + dx * t;
+            const nextY = lastY + dy * t;
+            const nextPressure = lastPressure + (currentPressure - lastPressure) * t;
+            dabs.push({ x: nextX, y: nextY, pressure: nextPressure });
+            lastX = nextX;
+            lastY = nextY;
+            lastPressure = nextPressure;
+            dx = current.x - lastX;
+            dy = current.y - lastY;
+            distance = Math.hypot(dx, dy);
+          }
+        }
+
+        return dabs;
+      }
+
       function generateDabPositions(mode, size, spacingPercent) {
         const spacingPx = size * spacingPercent;
         if (mode === 'point') {
@@ -718,16 +755,13 @@
           ];
         }
 
-        const stamper = new BrushStamper();
-        const dabs = [];
-        stamper.beginStroke();
-
         if (mode === 'realtime') {
           const dropRate = 0.15;
           const jitterAmount = 3;
           const startX = 50;
           const endX = 450;
           const steps = 80;
+          const points = [];
 
           for (let i = 0; i <= steps; i++) {
             if (Math.random() < dropRate) continue;
@@ -741,24 +775,25 @@
               0.1,
               Math.min(1.0, basePressure + (Math.random() - 0.5) * 0.2)
             );
-            dabs.push(...stamper.processPoint(x, y, pressure, spacingPx));
+            points.push({ x, y, pressure });
           }
-          return dabs;
+          return resampleDabsBySpacing(points, spacingPx);
         }
 
         const startX = 50;
         const endX = 450;
         const steps = 100;
+        const points = [];
 
         for (let i = 0; i <= steps; i++) {
           const t = i / steps;
           const x = startX + (endX - startX) * t;
           const y = 150 + Math.sin(t * Math.PI * 2) * 50;
           const pressure = 0.5 + Math.sin(t * Math.PI) * 0.5;
-          dabs.push(...stamper.processPoint(x, y, pressure, spacingPx));
+          points.push({ x, y, pressure });
         }
 
-        return dabs;
+        return resampleDabsBySpacing(points, spacingPx);
       }
 
       function computeAlphaMetrics(canvas) {
@@ -795,3 +830,5 @@
     </script>
   </body>
 </html>
+
+
