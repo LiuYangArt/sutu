@@ -19,6 +19,7 @@ chmod +x dev/dev.sh dev/dev.command dev/ios_dev.sh dev/ios_dev.command dev/publi
 ./dev/dev.sh dev
 ./dev/dev.sh check
 ./dev/dev.sh build-release   # macOS: 产出 .app/.dmg；Linux: 仅 release 二进制
+./dev/dev.sh deploy-web      # 部署网页预览（默认当前分支）/生产（分支留空）
 ./dev/dev.sh doctor
 ./dev/ios_dev.sh bootstrap   # 检查环境 + 初始化 iOS 工程
 ./dev/ios_dev.sh dev         # 真机调试（自动 --host）
@@ -68,6 +69,7 @@ chmod +x dev/dev.sh dev/dev.command dev/ios_dev.sh dev/ios_dev.command dev/publi
 dev\dev.bat install
 dev\dev.bat dev
 dev\dev.bat build
+dev\dev.bat deploy-web
 dev\issue.bat
 dev\issue.bat today
 dev\issue.bat workflow-full

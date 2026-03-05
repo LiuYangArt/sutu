@@ -260,6 +260,46 @@ cmd_sync_icons() {
   log_ok "Icon assets updated."
 }
 
+cmd_deploy_web() {
+  if ! command -v wrangler >/dev/null 2>&1; then
+    log_err "wrangler is missing. Install: npm i -g wrangler"
+    return 1
+  fi
+
+  if ! wrangler whoami >/dev/null 2>&1; then
+    log_err "Cloudflare auth missing or expired. Run: wrangler login"
+    return 1
+  fi
+
+  local project="${CF_PAGES_PROJECT:-sutu-web-mvp}"
+  local branch="${CF_PAGES_BRANCH:-}"
+
+  if [[ -z "$branch" ]]; then
+    branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
+    if [[ "$branch" == "HEAD" ]]; then
+      branch=""
+    fi
+  fi
+
+  log_step "Building web bundle with VITE_RUNTIME_TARGET=web..."
+  VITE_RUNTIME_TARGET=web run_cmd pnpm run build:dev || return 1
+
+  if [[ ! -f "dist/index.html" ]]; then
+    log_err "Missing dist/index.html after web build."
+    return 1
+  fi
+
+  if [[ -n "$branch" ]]; then
+    log_step "Deploying preview to project '$project' (branch: $branch)..."
+    run_cmd wrangler pages deploy dist --project-name "$project" --branch "$branch" || return 1
+  else
+    log_warn "Branch is empty; deploying as production to project '$project'."
+    run_cmd wrangler pages deploy dist --project-name "$project" || return 1
+  fi
+
+  log_ok "Web deploy completed."
+}
+
 cmd_doctor() {
   printf "\nSutu Environment Doctor\n"
   printf "=======================\n"
@@ -328,6 +368,7 @@ Commands:
   format             Format code
   clean              Remove build artifacts
   sync-icons         Regenerate icon assets
+  deploy-web         Build and deploy web bundle to Cloudflare Pages
   doctor             Print environment status
   help               Show this help
 EOF
@@ -348,6 +389,7 @@ dispatch() {
     format) cmd_format ;;
     clean) cmd_clean ;;
     sync-icons) cmd_sync_icons ;;
+    deploy-web) cmd_deploy_web ;;
     doctor) cmd_doctor ;;
     help|"") show_help ;;
     *)
@@ -378,9 +420,10 @@ menu_loop() {
 [11] clean           Clean build artifacts
 [12] sync-icons      Regenerate icon assets
 [13] doctor          Environment status
+[14] deploy-web      Deploy web preview/production
 [0] exit
 EOF
-    printf "\nEnter choice [0-13]: "
+    printf "\nEnter choice [0-14]: "
     read -r choice
 
     local cmd=""
@@ -398,6 +441,7 @@ EOF
       11) cmd="clean" ;;
       12) cmd="sync-icons" ;;
       13) cmd="doctor" ;;
+      14) cmd="deploy-web" ;;
       0) break ;;
       *)
         printf "\nInvalid choice.\n"
