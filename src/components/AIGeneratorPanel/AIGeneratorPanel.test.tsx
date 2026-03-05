@@ -145,7 +145,6 @@ function seedI18n(): void {
           'aiGenerator.toast.presetSaved': 'Preset saved',
           'aiGenerator.toast.presetRenamed': 'Preset renamed',
           'aiGenerator.toast.presetDeleted': 'Preset deleted',
-          'aiGenerator.toast.selectionFallbackCanvas': 'No selection',
           'aiGenerator.toast.generateSuccess': 'Generate success',
           'aiGenerator.toast.generateFailed': 'Generate failed: {{message}}',
           'aiGenerator.toast.smartRatioAlreadyMatched': 'Already matched {{ratio}}',
@@ -273,6 +272,40 @@ describe('AIGeneratorPanel', () => {
       })
     );
     await waitFor(() => expect(loadLayerImages).toHaveBeenCalledTimes(1));
+  });
+
+  it('applies PS-style selection region placement for text2img import', async () => {
+    aiClientMocks.generate.mockResolvedValue(ONE_PIXEL_PNG_DATA_URL);
+    const loadLayerImages = vi.fn().mockResolvedValue(undefined);
+    (window as Window & { __loadLayerImages?: typeof loadLayerImages }).__loadLayerImages =
+      loadLayerImages;
+
+    useSelectionStore.setState((state) => ({
+      ...state,
+      hasSelection: true,
+      bounds: {
+        x: 100,
+        y: 100,
+        width: 500,
+        height: 300,
+      },
+    }));
+
+    render(<AIGeneratorPanel />);
+
+    fireEvent.click(screen.getByTestId('ai-generate-action'));
+
+    await waitFor(() => expect(loadLayerImages).toHaveBeenCalledTimes(1));
+    const [payload] = loadLayerImages.mock.calls[0] ?? [];
+    const firstLayer = payload?.[0];
+    expect(firstLayer).toBeTruthy();
+    if (!firstLayer) {
+      throw new Error('Layer payload missing');
+    }
+    expect(firstLayer.offsetX).toBeCloseTo(200.5, 3);
+    expect(firstLayer.offsetY).toBeCloseTo(100, 3);
+    expect(firstLayer.drawWidth).toBeCloseTo(300, 3);
+    expect(firstLayer.drawHeight).toBeCloseTo(300, 3);
   });
 
   it('tests provider connection with current draft without saving', async () => {

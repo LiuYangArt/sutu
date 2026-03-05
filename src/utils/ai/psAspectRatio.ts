@@ -6,18 +6,19 @@ export interface PsAspectRatioItem {
 
 export const PS_ASPECT_RATIOS: PsAspectRatioItem[] = [
   { id: '1:1', width: 1, height: 1 },
-  { id: '4:3', width: 4, height: 3 },
-  { id: '3:4', width: 3, height: 4 },
-  { id: '3:2', width: 3, height: 2 },
+  { id: '1:8', width: 1, height: 8 },
+  { id: '1:4', width: 1, height: 4 },
   { id: '2:3', width: 2, height: 3 },
-  { id: '5:4', width: 5, height: 4 },
+  { id: '3:2', width: 3, height: 2 },
+  { id: '3:4', width: 3, height: 4 },
+  { id: '4:3', width: 4, height: 3 },
+  { id: '4:1', width: 4, height: 1 },
   { id: '4:5', width: 4, height: 5 },
-  { id: '7:5', width: 7, height: 5 },
-  { id: '5:7', width: 5, height: 7 },
+  { id: '5:4', width: 5, height: 4 },
+  { id: '8:1', width: 8, height: 1 },
   { id: '16:9', width: 16, height: 9 },
   { id: '9:16', width: 9, height: 16 },
   { id: '21:9', width: 21, height: 9 },
-  { id: '9:21', width: 9, height: 21 },
 ];
 
 function gcd(a: number, b: number): number {
@@ -64,6 +65,10 @@ export function parseAspectRatio(value: string): PsAspectRatioItem | null {
 }
 
 export function findNearestPsAspectRatio(width: number, height: number): string {
+  return findNearestPsAspectRatioItem(width, height).id;
+}
+
+export function findNearestPsAspectRatioItem(width: number, height: number): PsAspectRatioItem {
   const safeWidth = Math.max(1, Math.round(width));
   const safeHeight = Math.max(1, Math.round(height));
   const target = safeWidth / safeHeight;
@@ -78,5 +83,5 @@ export function findNearestPsAspectRatio(width: number, height: number): string 
       bestDelta = delta;
     }
   }
-  return best.id;
+  return best;
 }

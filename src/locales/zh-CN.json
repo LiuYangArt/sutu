@@ -312,7 +312,6 @@
     "aiGenerator.toast.presetSaved": "预设「{{name}}」已更新。",
     "aiGenerator.toast.presetRenamed": "预设已重命名为「{{name}}」。",
     "aiGenerator.toast.presetDeleted": "预设已删除。",
-    "aiGenerator.toast.selectionFallbackCanvas": "未检测到选区，已回退整画布。",
     "aiGenerator.toast.smartRatioAlreadyMatched": "当前画布已匹配 {{ratio}} 比例。",
     "aiGenerator.toast.smartRatioResized": "画布已调整（{{from}} -> {{to}}），目标比例 {{ratio}}。",
     "aiGenerator.toast.smartRatioFailed": "智能比例失败：{{message}}",

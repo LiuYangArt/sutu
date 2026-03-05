@@ -1,9 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Plus, RefreshCw, Save, Sparkles, Trash2 } from 'lucide-react';
 import { useI18n } from '@/i18n';
-import { aiImageClient, AiImageClientError, type AiClientDebugEvent } from '@/ai/aiImageClient';
+import {
+  aiImageClient,
+  AiImageClientError,
+  type AiClientDebugEvent,
+  type AiClientDebugHooks,
+} from '@/ai/aiImageClient';
 import { useDocumentStore } from '@/stores/document';
-import type { SelectionBounds } from '@/stores/selection';
 import { useSelectionStore } from '@/stores/selection';
 import { useSettingsStore } from '@/stores/settings';
 import { useToastStore } from '@/stores/toast';
@@ -18,6 +22,7 @@ import {
   type ProviderKind,
 } from '@/types/ai';
 import { preprocessImg2ImgInput } from '@/utils/ai/imgInputPreprocess';
+import { computePsGenerationRegion, computePsImportPlacement } from '@/utils/ai/psImportPlacement';
 import { computeGenerationRatio } from '@/utils/ai/ratio';
 import { computeSmartCanvasResizePlan } from '@/utils/ai/smartCanvasRatio';
 import {
@@ -46,6 +51,7 @@ type AIGeneratorPanelWindow = Window & {
 
 type PanelTab = 'generate' | 'settings';
 type ConnectionStatus = 'idle' | 'testing' | 'success' | 'error';
+type ImageSize = { width: number; height: number };
 
 function parsePositiveInt(value: string): number | null {
   const parsed = Number.parseInt(value, 10);
@@ -55,21 +61,6 @@ function parsePositiveInt(value: string): number | null {
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
-}
-
-function normalizeSelectionRegion(
-  bounds: SelectionBounds | null,
-  docWidth: number,
-  docHeight: number
-): AiSelectionRegion | null {
-  if (!bounds || bounds.width <= 0 || bounds.height <= 0) {
-    return null;
-  }
-  const x = clamp(Math.floor(bounds.x), 0, Math.max(docWidth - 1, 0));
-  const y = clamp(Math.floor(bounds.y), 0, Math.max(docHeight - 1, 0));
-  const width = clamp(Math.round(bounds.width), 1, Math.max(docWidth - x, 1));
-  const height = clamp(Math.round(bounds.height), 1, Math.max(docHeight - y, 1));
-  return { x, y, width, height };
 }
 
 function nowTimeToken(): string {
@@ -103,18 +94,18 @@ function cloneProviderConfig(config: AiProviderConfig): AiProviderConfig {
   };
 }
 
-async function ensureImageDataUrlDecodable(dataUrl: string): Promise<void> {
+async function ensureImageDataUrlDecodable(dataUrl: string): Promise<ImageSize> {
   if (!dataUrl.startsWith('data:image/')) {
     throw new Error('Generated payload is not an image data URL.');
   }
-  await new Promise<void>((resolve, reject) => {
+  return new Promise<ImageSize>((resolve, reject) => {
     const img = new Image();
     img.onload = () => {
       if (img.naturalWidth <= 0 || img.naturalHeight <= 0) {
         reject(new Error('Generated image dimensions are invalid.'));
         return;
       }
-      resolve();
+      resolve({ width: img.naturalWidth, height: img.naturalHeight });
     };
     img.onerror = () => reject(new Error('Generated image decode failed.'));
     img.src = dataUrl;
@@ -127,6 +118,28 @@ async function waitForNextAnimationFrame(frames = 1): Promise<void> {
       requestAnimationFrame(() => resolve());
     });
   }
+}
+
+function createAiDebugHooks(params: {
+  debugRunId: string | null;
+  providerKind: ProviderKind;
+  onWriteError: (error: unknown) => void;
+}): AiClientDebugHooks | undefined {
+  const runId = params.debugRunId;
+  if (runId === null) return undefined;
+  return {
+    onEvent: async (event: AiClientDebugEvent): Promise<void> => {
+      try {
+        await persistAiDebugEvent({
+          runId,
+          providerKind: params.providerKind,
+          event,
+        });
+      } catch (error) {
+        params.onWriteError(error);
+      }
+    },
+  };
 }
 
 export function AIGeneratorPanel(): JSX.Element {
@@ -204,6 +217,35 @@ export function AIGeneratorPanel(): JSX.Element {
       baseUrl: patch.baseUrl ?? prev.baseUrl,
       model: patch.model ?? prev.model,
     }));
+  };
+
+  const pushDebugCapturedToast = (runId: string | null): void => {
+    if (!runId) return;
+    pushToast(
+      t('aiGenerator.toast.debugCaptured', {
+        runId,
+        path: aiDebugPathHint,
+      }),
+      { variant: 'info' }
+    );
+  };
+
+  const resolveSelectionRegion = (): AiSelectionRegion | null => {
+    if (!aiGeneration.selectionMode || !hasSelection) return null;
+    return computePsGenerationRegion(selectionBounds, docWidth, docHeight);
+  };
+
+  const updateImg2ImgNumberSetting = (
+    rawValue: string,
+    min: number,
+    max: number,
+    key: 'maxSize' | 'quality'
+  ): void => {
+    const parsed = parsePositiveInt(rawValue);
+    if (!parsed) return;
+    setAiImg2ImgExport({
+      [key]: clamp(parsed, min, max),
+    });
   };
 
   const handleSaveProviderSettings = () => {
@@ -371,10 +413,9 @@ export function AIGeneratorPanel(): JSX.Element {
     }
   };
 
-  const resolveInputImageForImg2Img = async (): Promise<{
-    inputImageDataUrl: string;
-    selectionRegion: AiSelectionRegion | null;
-  }> => {
+  const resolveInputImageForImg2Img = async (
+    selectionRegion: AiSelectionRegion | null
+  ): Promise<string> => {
     const win = window as AIGeneratorPanelWindow;
     if (typeof win.__getFlattenedImage !== 'function') {
       throw new Error(t('aiGenerator.error.missingFlattenApi'));
@@ -384,15 +425,6 @@ export function AIGeneratorPanel(): JSX.Element {
       throw new Error(t('aiGenerator.error.flattenedImageUnavailable'));
     }
 
-    let selectionRegion: AiSelectionRegion | null = null;
-    if (aiGeneration.selectionMode) {
-      if (hasSelection) {
-        selectionRegion = normalizeSelectionRegion(selectionBounds, docWidth, docHeight);
-      } else {
-        pushToast(t('aiGenerator.toast.selectionFallbackCanvas'), { variant: 'info' });
-      }
-    }
-
     const preprocessed = await preprocessImg2ImgInput(flattened, {
       maxSize: aiGeneration.img2imgExport.maxSize,
       quality: aiGeneration.img2imgExport.quality,
@@ -400,15 +432,13 @@ export function AIGeneratorPanel(): JSX.Element {
       selectionRegion,
     });
 
-    return {
-      inputImageDataUrl: preprocessed.webpDataUrl,
-      selectionRegion,
-    };
+    return preprocessed.webpDataUrl;
   };
 
   const importGeneratedImage = async (
     imageDataUrl: string,
-    selectionRegion: AiSelectionRegion | null
+    selectionRegion: AiSelectionRegion | null,
+    generatedImageSize: ImageSize
   ): Promise<void> => {
     const win = window as AIGeneratorPanelWindow;
     if (typeof win.__loadLayerImages !== 'function') {
@@ -426,14 +456,22 @@ export function AIGeneratorPanel(): JSX.Element {
       throw new Error(t('aiGenerator.error.noTargetLayer'));
     }
 
+    const placement = computePsImportPlacement({
+      imageWidth: generatedImageSize.width,
+      imageHeight: generatedImageSize.height,
+      canvasWidth: docWidth,
+      canvasHeight: docHeight,
+      region: selectionRegion,
+    });
+
     await win.__loadLayerImages([
       {
         id: targetLayerId,
         imageData: imageDataUrl,
-        offsetX: selectionRegion?.x ?? 0,
-        offsetY: selectionRegion?.y ?? 0,
-        drawWidth: selectionRegion?.width ?? docWidth,
-        drawHeight: selectionRegion?.height ?? docHeight,
+        offsetX: placement.offsetX,
+        offsetY: placement.offsetY,
+        drawWidth: placement.drawWidth,
+        drawHeight: placement.drawHeight,
       },
     ]);
   };
@@ -452,36 +490,25 @@ export function AIGeneratorPanel(): JSX.Element {
       hasSelection,
       selectionBounds,
     });
+    const selectionRegion = resolveSelectionRegion();
     const debugRunId = aiGeneration.debug.enabled ? createAiDebugRunId() : null;
     const debugWriteErrors: string[] = [];
-    const debugHooks =
-      debugRunId === null
-        ? undefined
-        : {
-            onEvent: async (event: AiClientDebugEvent) => {
-              try {
-                await persistAiDebugEvent({
-                  runId: debugRunId,
-                  providerKind: activeProviderKind,
-                  event,
-                });
-              } catch (error) {
-                if (debugWriteErrors.length === 0) {
-                  debugWriteErrors.push(getErrorMessage(error));
-                }
-              }
-            },
-          };
+    const debugHooks = createAiDebugHooks({
+      debugRunId,
+      providerKind: activeProviderKind,
+      onWriteError: (error) => {
+        if (debugWriteErrors.length === 0) {
+          debugWriteErrors.push(getErrorMessage(error));
+        }
+      },
+    });
 
     setIsGenerating(true);
     try {
       let inputImageDataUrl: string | undefined;
-      let selectionRegion: AiSelectionRegion | null = null;
 
       if (aiGeneration.lastMode === 'img2img') {
-        const resolved = await resolveInputImageForImg2Img();
-        inputImageDataUrl = resolved.inputImageDataUrl;
-        selectionRegion = resolved.selectionRegion;
+        inputImageDataUrl = await resolveInputImageForImg2Img(selectionRegion);
       }
 
       const generatedDataUrl = await aiImageClient.generate({
@@ -495,31 +522,15 @@ export function AIGeneratorPanel(): JSX.Element {
         debugHooks,
       });
 
-      await ensureImageDataUrlDecodable(generatedDataUrl);
-      await importGeneratedImage(generatedDataUrl, selectionRegion);
+      const generatedImageSize = await ensureImageDataUrlDecodable(generatedDataUrl);
+      await importGeneratedImage(generatedDataUrl, selectionRegion, generatedImageSize);
       pushToast(t('aiGenerator.toast.generateSuccess'), { variant: 'success' });
-      if (debugRunId) {
-        pushToast(
-          t('aiGenerator.toast.debugCaptured', {
-            runId: debugRunId,
-            path: aiDebugPathHint,
-          }),
-          { variant: 'info' }
-        );
-      }
+      pushDebugCapturedToast(debugRunId);
     } catch (error) {
       pushToast(t('aiGenerator.toast.generateFailed', { message: getErrorMessage(error) }), {
         variant: 'error',
       });
-      if (debugRunId) {
-        pushToast(
-          t('aiGenerator.toast.debugCaptured', {
-            runId: debugRunId,
-            path: aiDebugPathHint,
-          }),
-          { variant: 'info' }
-        );
-      }
+      pushDebugCapturedToast(debugRunId);
     } finally {
       if (debugWriteErrors.length > 0) {
         pushToast(t('aiGenerator.toast.debugWriteFailed', { message: debugWriteErrors[0] ?? '' }), {
@@ -786,17 +797,14 @@ export function AIGeneratorPanel(): JSX.Element {
               <span>{t('aiGenerator.maxSize')}</span>
               <input
                 value={String(aiGeneration.img2imgExport.maxSize)}
-                onChange={(event) => {
-                  const parsed = parsePositiveInt(event.target.value);
-                  if (!parsed) return;
-                  setAiImg2ImgExport({
-                    maxSize: clamp(
-                      parsed,
-                      AI_IMG2IMG_MAX_SIZE_RANGE.min,
-                      AI_IMG2IMG_MAX_SIZE_RANGE.max
-                    ),
-                  });
-                }}
+                onChange={(event) =>
+                  updateImg2ImgNumberSetting(
+                    event.target.value,
+                    AI_IMG2IMG_MAX_SIZE_RANGE.min,
+                    AI_IMG2IMG_MAX_SIZE_RANGE.max,
+                    'maxSize'
+                  )
+                }
               />
             </label>
 
@@ -804,17 +812,14 @@ export function AIGeneratorPanel(): JSX.Element {
               <span>{t('aiGenerator.quality')}</span>
               <input
                 value={String(aiGeneration.img2imgExport.quality)}
-                onChange={(event) => {
-                  const parsed = parsePositiveInt(event.target.value);
-                  if (!parsed) return;
-                  setAiImg2ImgExport({
-                    quality: clamp(
-                      parsed,
-                      AI_IMG2IMG_QUALITY_RANGE.min,
-                      AI_IMG2IMG_QUALITY_RANGE.max
-                    ),
-                  });
-                }}
+                onChange={(event) =>
+                  updateImg2ImgNumberSetting(
+                    event.target.value,
+                    AI_IMG2IMG_QUALITY_RANGE.min,
+                    AI_IMG2IMG_QUALITY_RANGE.max,
+                    'quality'
+                  )
+                }
               />
             </label>
           </div>

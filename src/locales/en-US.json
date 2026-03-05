@@ -312,7 +312,6 @@
     "aiGenerator.toast.presetSaved": "Preset \"{{name}}\" updated.",
     "aiGenerator.toast.presetRenamed": "Preset renamed to \"{{name}}\".",
     "aiGenerator.toast.presetDeleted": "Preset deleted.",
-    "aiGenerator.toast.selectionFallbackCanvas": "No selection detected. Falling back to full canvas.",
     "aiGenerator.toast.smartRatioAlreadyMatched": "Canvas already matches {{ratio}}.",
     "aiGenerator.toast.smartRatioResized": "Canvas resized ({{from}} -> {{to}}), target ratio {{ratio}}.",
     "aiGenerator.toast.smartRatioFailed": "Smart Ratio failed: {{message}}",
