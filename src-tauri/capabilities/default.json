@@ -15,6 +15,7 @@
     "core:event:allow-emit",
     "dialog:default",
     "opener:default",
+    "opener:allow-open-path",
     "dialog:allow-save",
     {
       "identifier": "fs:allow-exists",

@@ -15,6 +15,26 @@ import {
   normalizePressureCurvePoints,
 } from '@/utils/pressureCurve';
 import { usePanelStore } from '@/stores/panel';
+import {
+  AI_DEFAULT_GENERATION_DEBUG_SETTINGS,
+  AI_DEFAULT_IMG2IMG_EXPORT_SETTINGS,
+  AI_GENERATION_MODES,
+  AI_IMG2IMG_MAX_SIZE_RANGE,
+  AI_IMG2IMG_QUALITY_RANGE,
+  AI_PROVIDER_KINDS,
+  AI_PROVIDER_TEMPLATE_MAP,
+  AI_RESOLUTIONS,
+  DEFAULT_AI_GENERATION_SETTINGS,
+  createDefaultProviderConfigs,
+  type AiGenerationMode,
+  type AiGenerationDebugSettings,
+  type AiGenerationSettings,
+  type AiImg2ImgExportSettings,
+  type AiPromptPreset,
+  type AiProviderConfig,
+  type AiResolution,
+  type ProviderKind,
+} from '@/types/ai';
 
 // Settings file path (relative to app config directory)
 const SETTINGS_FILE = 'settings.json';
@@ -174,6 +194,7 @@ interface PersistedSettings {
   quickExport: QuickExportSettings;
   brushLibrary: BrushLibrarySettings;
   bridge: BridgeSettings;
+  aiGeneration: AiGenerationSettings;
 }
 
 interface SettingsState extends PersistedSettings {
@@ -235,6 +256,17 @@ interface SettingsState extends PersistedSettings {
   setBrushLibrarySelectedPreset: (tool: BrushPresetSelectionTool, id: string | null) => void;
   setBrushLibrarySelection: (selection: BrushPresetSelectionByTool) => void;
   setBridge: (patch: Partial<BridgeSettings>) => void;
+  setAiGeneration: (patch: Partial<AiGenerationSettings>) => void;
+  setAiActiveProviderKind: (kind: ProviderKind) => void;
+  setAiProviderConfig: (kind: ProviderKind, patch: Partial<AiProviderConfig>) => void;
+  setAiCurrentProviderConfig: (patch: Partial<AiProviderConfig>) => void;
+  setAiPresets: (presets: AiPromptPreset[]) => void;
+  setAiMode: (mode: AiGenerationMode) => void;
+  setAiResolution: (resolution: AiResolution) => void;
+  setAiSelectionMode: (enabled: boolean) => void;
+  setAiLastPrompt: (prompt: string) => void;
+  setAiImg2ImgExport: (patch: Partial<AiImg2ImgExportSettings>) => void;
+  setAiDebugEnabled: (enabled: boolean) => void;
 
   // Persistence
   _loadSettings: () => Promise<void>;
@@ -552,6 +584,312 @@ function normalizeLanguage(value: unknown): string {
   return normalized;
 }
 
+function normalizeProviderKind(value: unknown, fallback: ProviderKind = 'gemini'): ProviderKind {
+  if (typeof value !== 'string') return fallback;
+  if (AI_PROVIDER_KINDS.includes(value as ProviderKind)) {
+    return value as ProviderKind;
+  }
+  return fallback;
+}
+
+function normalizeAiResolution(value: unknown, fallback: AiResolution = '1K'): AiResolution {
+  if (typeof value !== 'string') return fallback;
+  if (AI_RESOLUTIONS.includes(value as AiResolution)) {
+    return value as AiResolution;
+  }
+  return fallback;
+}
+
+function normalizeAiGenerationMode(
+  value: unknown,
+  fallback: AiGenerationMode = 'text2img'
+): AiGenerationMode {
+  if (typeof value !== 'string') return fallback;
+  if (AI_GENERATION_MODES.includes(value as AiGenerationMode)) {
+    return value as AiGenerationMode;
+  }
+  return fallback;
+}
+
+function clampAiImg2ImgMaxSize(value: unknown, fallback: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return Math.max(
+    AI_IMG2IMG_MAX_SIZE_RANGE.min,
+    Math.min(AI_IMG2IMG_MAX_SIZE_RANGE.max, Math.round(value))
+  );
+}
+
+function clampAiImg2ImgQuality(value: unknown, fallback: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return Math.max(
+    AI_IMG2IMG_QUALITY_RANGE.min,
+    Math.min(AI_IMG2IMG_QUALITY_RANGE.max, Math.round(value))
+  );
+}
+
+function clampAiPayloadSoftLimit(value: unknown, fallback: number): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return Math.max(512_000, Math.min(16_000_000, Math.round(value)));
+}
+
+function normalizeAiImg2ImgExport(
+  value: unknown,
+  fallback: AiImg2ImgExportSettings = AI_DEFAULT_IMG2IMG_EXPORT_SETTINGS
+): AiImg2ImgExportSettings {
+  if (!value || typeof value !== 'object') {
+    return { ...fallback };
+  }
+  const partial = value as Partial<AiImg2ImgExportSettings>;
+  return {
+    maxSize: clampAiImg2ImgMaxSize(partial.maxSize, fallback.maxSize),
+    quality: clampAiImg2ImgQuality(partial.quality, fallback.quality),
+    payloadSoftLimitBytes: clampAiPayloadSoftLimit(
+      partial.payloadSoftLimitBytes,
+      fallback.payloadSoftLimitBytes
+    ),
+  };
+}
+
+function normalizeAiGenerationDebugSettings(
+  value: unknown,
+  fallback: AiGenerationDebugSettings = AI_DEFAULT_GENERATION_DEBUG_SETTINGS
+): AiGenerationDebugSettings {
+  if (!value || typeof value !== 'object') {
+    return { ...fallback };
+  }
+  const partial = value as Partial<AiGenerationDebugSettings>;
+  return {
+    enabled: normalizeBoolean(partial.enabled, fallback.enabled),
+  };
+}
+
+function hasNonEmptyText(value: unknown): boolean {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+function normalizeAiProviderConfig(
+  value: unknown,
+  kind: ProviderKind,
+  fallback: AiProviderConfig
+): AiProviderConfig {
+  if (!value || typeof value !== 'object') {
+    return { ...fallback };
+  }
+  const partial = value as Partial<AiProviderConfig>;
+  return {
+    apiKey: typeof partial.apiKey === 'string' ? partial.apiKey : fallback.apiKey,
+    baseUrl: hasNonEmptyText(partial.baseUrl)
+      ? String(partial.baseUrl).trim()
+      : AI_PROVIDER_TEMPLATE_MAP[kind].baseUrl,
+    model: hasNonEmptyText(partial.model)
+      ? String(partial.model).trim()
+      : AI_PROVIDER_TEMPLATE_MAP[kind].model,
+  };
+}
+
+interface LegacyProviderCandidate {
+  kind: ProviderKind;
+  id: string | null;
+  config: AiProviderConfig;
+  rank: 0 | 1 | 2;
+}
+
+function normalizeLegacyProviderCandidate(
+  value: unknown,
+  index: number
+): LegacyProviderCandidate | null {
+  if (!value || typeof value !== 'object') return null;
+  const partial = value as {
+    id?: unknown;
+    kind?: unknown;
+    apiKey?: unknown;
+    baseUrl?: unknown;
+    model?: unknown;
+  };
+  const kind = normalizeProviderKind(partial.kind);
+  const template = AI_PROVIDER_TEMPLATE_MAP[kind];
+  const apiKey = typeof partial.apiKey === 'string' ? partial.apiKey : '';
+  const hasApiKey = hasNonEmptyText(partial.apiKey);
+  const hasBaseUrl = hasNonEmptyText(partial.baseUrl);
+  const hasModel = hasNonEmptyText(partial.model);
+  const rank: 0 | 1 | 2 =
+    hasApiKey && hasBaseUrl && hasModel ? 2 : hasApiKey || hasBaseUrl || hasModel ? 1 : 0;
+  return {
+    kind,
+    id:
+      typeof partial.id === 'string' && partial.id.trim().length > 0
+        ? partial.id.trim()
+        : `legacy_provider_${kind}_${index}`,
+    config: {
+      apiKey,
+      baseUrl: hasBaseUrl ? String(partial.baseUrl).trim() : template.baseUrl,
+      model: hasModel ? String(partial.model).trim() : template.model,
+    },
+    rank,
+  };
+}
+
+function buildMigratedProviderConfigs(
+  legacyProviders: unknown[],
+  fallback: Record<ProviderKind, AiProviderConfig>
+): Record<ProviderKind, AiProviderConfig> {
+  const bestByKind = new Map<ProviderKind, LegacyProviderCandidate>();
+
+  legacyProviders.forEach((item, index) => {
+    const candidate = normalizeLegacyProviderCandidate(item, index);
+    if (!candidate) return;
+    const current = bestByKind.get(candidate.kind);
+    if (!current || candidate.rank > current.rank) {
+      bestByKind.set(candidate.kind, candidate);
+    }
+  });
+
+  const result = createDefaultProviderConfigs();
+  AI_PROVIDER_KINDS.forEach((kind) => {
+    const selected = bestByKind.get(kind);
+    const fallbackConfig = fallback[kind] ?? result[kind];
+    result[kind] = selected ? selected.config : { ...fallbackConfig };
+  });
+  return result;
+}
+
+function resolveLegacyActiveProviderKind(
+  activeProviderId: unknown,
+  legacyProviders: unknown[],
+  fallback: ProviderKind
+): ProviderKind {
+  if (typeof activeProviderId !== 'string' || activeProviderId.trim().length === 0) {
+    return fallback;
+  }
+  const match = legacyProviders
+    .map((item, index) => normalizeLegacyProviderCandidate(item, index))
+    .find(
+      (provider): provider is LegacyProviderCandidate =>
+        provider !== null && provider.id === activeProviderId
+    );
+  return match?.kind ?? fallback;
+}
+
+function normalizeAiPromptPreset(value: unknown, index: number): AiPromptPreset | null {
+  if (!value || typeof value !== 'object') return null;
+  const partial = value as Partial<AiPromptPreset>;
+  const name =
+    typeof partial.name === 'string' && partial.name.trim().length > 0 ? partial.name.trim() : null;
+  const prompt = typeof partial.prompt === 'string' ? partial.prompt : '';
+  if (!name) return null;
+  const id =
+    typeof partial.id === 'string' && partial.id.trim().length > 0
+      ? partial.id.trim()
+      : `legacy_ai_preset_${index}`;
+  const updatedAt =
+    typeof partial.updatedAt === 'string' && partial.updatedAt.trim().length > 0
+      ? partial.updatedAt
+      : new Date(0).toISOString();
+  return {
+    id,
+    name,
+    prompt,
+    updatedAt,
+  };
+}
+
+function cloneAiGenerationSettings(base: AiGenerationSettings): AiGenerationSettings {
+  const providerConfigs = createDefaultProviderConfigs();
+  AI_PROVIDER_KINDS.forEach((kind) => {
+    providerConfigs[kind] = {
+      ...base.providerConfigs[kind],
+    };
+  });
+  return {
+    activeProviderKind: base.activeProviderKind,
+    providerConfigs,
+    presets: base.presets.map((preset) => ({ ...preset })),
+    lastPrompt: base.lastPrompt,
+    lastMode: base.lastMode,
+    selectionMode: base.selectionMode,
+    resolution: base.resolution,
+    img2imgExport: { ...base.img2imgExport },
+    debug: { ...base.debug },
+  };
+}
+
+function mergeLoadedAiGenerationSettings(
+  loadedAiGeneration: unknown,
+  fallback: AiGenerationSettings
+): AiGenerationSettings {
+  if (!loadedAiGeneration || typeof loadedAiGeneration !== 'object') {
+    return cloneAiGenerationSettings(fallback);
+  }
+  const partial = loadedAiGeneration as Partial<
+    AiGenerationSettings & {
+      providers?: unknown[];
+      activeProviderId?: unknown;
+      lastRatio?: unknown;
+      providerConfigs?: Record<string, unknown>;
+    }
+  >;
+
+  const providerConfigs = createDefaultProviderConfigs();
+  const loadedProviderConfigs = partial.providerConfigs;
+  if (loadedProviderConfigs && typeof loadedProviderConfigs === 'object') {
+    AI_PROVIDER_KINDS.forEach((kind) => {
+      providerConfigs[kind] = normalizeAiProviderConfig(
+        loadedProviderConfigs[kind],
+        kind,
+        fallback.providerConfigs[kind]
+      );
+    });
+  } else {
+    const legacyProviders = Array.isArray(partial.providers) ? partial.providers : [];
+    const migrated = buildMigratedProviderConfigs(legacyProviders, fallback.providerConfigs);
+    AI_PROVIDER_KINDS.forEach((kind) => {
+      providerConfigs[kind] = migrated[kind];
+    });
+  }
+
+  let activeProviderKind = normalizeProviderKind(
+    partial.activeProviderKind,
+    fallback.activeProviderKind
+  );
+  if (!(partial.providerConfigs && typeof partial.providerConfigs === 'object')) {
+    activeProviderKind = resolveLegacyActiveProviderKind(
+      partial.activeProviderId,
+      Array.isArray(partial.providers) ? partial.providers : [],
+      activeProviderKind
+    );
+  }
+
+  const presetsRaw = Array.isArray(partial.presets) ? partial.presets : fallback.presets;
+  const presets = presetsRaw
+    .map((item, index) => normalizeAiPromptPreset(item, index))
+    .filter((preset): preset is AiPromptPreset => preset !== null);
+  return {
+    activeProviderKind,
+    providerConfigs,
+    presets,
+    lastPrompt: typeof partial.lastPrompt === 'string' ? partial.lastPrompt : fallback.lastPrompt,
+    lastMode: normalizeAiGenerationMode(partial.lastMode, fallback.lastMode),
+    selectionMode: normalizeBoolean(partial.selectionMode, fallback.selectionMode),
+    resolution: normalizeAiResolution(partial.resolution, fallback.resolution),
+    img2imgExport: normalizeAiImg2ImgExport(partial.img2imgExport, fallback.img2imgExport),
+    debug: normalizeAiGenerationDebugSettings(partial.debug, fallback.debug),
+  };
+}
+
+function isLegacyAiGenerationShape(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return false;
+  const partial = value as {
+    activeProviderId?: unknown;
+    providers?: unknown;
+    lastRatio?: unknown;
+    providerConfigs?: unknown;
+  };
+  if (Array.isArray(partial.providers)) return true;
+  if (typeof partial.activeProviderId === 'string') return true;
+  if (Object.prototype.hasOwnProperty.call(partial, 'lastRatio')) return true;
+  return !partial.providerConfigs;
+}
+
 function buildRecentFilesWith(path: string, current: string[]): string[] {
   const normalizedPath = normalizeRecentFilePath(path);
   if (!normalizedPath) {
@@ -650,6 +988,7 @@ const defaultSettings: PersistedSettings = {
     },
   },
   bridge: { ...DEFAULT_BRIDGE_SETTINGS },
+  aiGeneration: cloneAiGenerationSettings(DEFAULT_AI_GENERATION_SETTINGS),
 };
 
 function createCustomSizePresetId(): string {
@@ -1021,6 +1360,133 @@ export const useSettingsStore = create<SettingsState>()(
       debouncedSave(() => get()._saveSettings());
     },
 
+    setAiGeneration: (patch) => {
+      set((state) => {
+        state.aiGeneration = mergeLoadedAiGenerationSettings(
+          {
+            ...state.aiGeneration,
+            ...patch,
+          },
+          state.aiGeneration
+        );
+      });
+      debouncedSave(() => get()._saveSettings());
+    },
+
+    setAiActiveProviderKind: (kind) => {
+      set((state) => {
+        state.aiGeneration.activeProviderKind = normalizeProviderKind(
+          kind,
+          state.aiGeneration.activeProviderKind
+        );
+      });
+      debouncedSave(() => get()._saveSettings());
+    },
+
+    setAiProviderConfig: (kind, patch) => {
+      set((state) => {
+        const normalizedKind = normalizeProviderKind(kind, state.aiGeneration.activeProviderKind);
+        const current = state.aiGeneration.providerConfigs[normalizedKind];
+        const next = normalizeAiProviderConfig(
+          {
+            ...current,
+            ...patch,
+          },
+          normalizedKind,
+          current
+        );
+        state.aiGeneration.providerConfigs[normalizedKind] = next;
+      });
+      debouncedSave(() => get()._saveSettings());
+    },
+
+    setAiCurrentProviderConfig: (patch) => {
+      set((state) => {
+        const kind = state.aiGeneration.activeProviderKind;
+        const current = state.aiGeneration.providerConfigs[kind];
+        const next = normalizeAiProviderConfig(
+          {
+            ...current,
+            ...patch,
+          },
+          kind,
+          current
+        );
+        state.aiGeneration.providerConfigs[kind] = next;
+      });
+      debouncedSave(() => get()._saveSettings());
+    },
+
+    setAiPresets: (presets) => {
+      set((state) => {
+        state.aiGeneration = mergeLoadedAiGenerationSettings(
+          {
+            ...state.aiGeneration,
+            presets,
+          },
+          state.aiGeneration
+        );
+      });
+      debouncedSave(() => get()._saveSettings());
+    },
+
+    setAiMode: (mode) => {
+      set((state) => {
+        state.aiGeneration.lastMode = normalizeAiGenerationMode(mode, state.aiGeneration.lastMode);
+      });
+      debouncedSave(() => get()._saveSettings());
+    },
+
+    setAiResolution: (resolution) => {
+      set((state) => {
+        state.aiGeneration.resolution = normalizeAiResolution(
+          resolution,
+          state.aiGeneration.resolution
+        );
+      });
+      debouncedSave(() => get()._saveSettings());
+    },
+
+    setAiSelectionMode: (enabled) => {
+      set((state) => {
+        state.aiGeneration.selectionMode = enabled;
+      });
+      debouncedSave(() => get()._saveSettings());
+    },
+
+    setAiLastPrompt: (prompt) => {
+      set((state) => {
+        state.aiGeneration.lastPrompt = prompt;
+      });
+      debouncedSave(() => get()._saveSettings());
+    },
+
+    setAiImg2ImgExport: (patch) => {
+      set((state) => {
+        state.aiGeneration.img2imgExport = normalizeAiImg2ImgExport(
+          {
+            ...state.aiGeneration.img2imgExport,
+            ...patch,
+          },
+          state.aiGeneration.img2imgExport
+        );
+      });
+      debouncedSave(() => get()._saveSettings());
+    },
+
+    setAiDebugEnabled: (enabled) => {
+      set((state) => {
+        state.aiGeneration.debug = normalizeAiGenerationDebugSettings(
+          {
+            ...state.aiGeneration.debug,
+            enabled,
+          },
+          state.aiGeneration.debug
+        );
+      });
+      debouncedSave(() => get()._saveSettings());
+    },
+
     // Load settings from file
     _loadSettings: async () => {
       try {
@@ -1030,6 +1496,9 @@ export const useSettingsStore = create<SettingsState>()(
           const content = await readTextFile(SETTINGS_FILE, { baseDir: BaseDirectory.AppConfig });
           const loaded = JSON.parse(content) as Partial<PersistedSettings>;
           let needsSaveAfterMigration = false;
+          if (isLegacyAiGenerationShape((loaded as Partial<PersistedSettings>).aiGeneration)) {
+            needsSaveAfterMigration = true;
+          }
 
           set((state) => {
             // Merge with defaults to handle missing fields
@@ -1126,6 +1595,10 @@ export const useSettingsStore = create<SettingsState>()(
               (loaded as Partial<PersistedSettings>).brushLibrary
             );
             state.bridge = mergeLoadedBridgeSettings((loaded as Partial<PersistedSettings>).bridge);
+            state.aiGeneration = mergeLoadedAiGenerationSettings(
+              (loaded as Partial<PersistedSettings>).aiGeneration,
+              defaultSettings.aiGeneration
+            );
             state.isLoaded = true;
           });
 
@@ -1162,6 +1635,7 @@ export const useSettingsStore = create<SettingsState>()(
           quickExport: state.quickExport,
           brushLibrary: state.brushLibrary,
           bridge: state.bridge,
+          aiGeneration: state.aiGeneration,
         };
 
         await writeTextFile(SETTINGS_FILE, JSON.stringify(data, null, 2), {

@@ -1194,6 +1194,14 @@ function App() {
       minHeight: 280,
     });
     registerPanel({
+      id: 'ai-generator-panel',
+      title: t('app.panel.aiGenerator'),
+      defaultGeometry: { x: window.innerWidth - 440, y: 120, width: 400, height: 700 },
+      defaultAlignment: { horizontal: 'right', vertical: 'top', offsetX: 20, offsetY: 80 },
+      minWidth: 340,
+      minHeight: 420,
+    });
+    registerPanel({
       id: 'settings-panel',
       title: t('settings.title'),
       defaultGeometry: {
@@ -1212,6 +1220,7 @@ function App() {
     closePanel('gradient-panel');
     closePanel('curves-panel');
     closePanel('history-panel');
+    closePanel('ai-generator-panel');
     if (useSettingsStore.getState().isOpen) {
       openPanel('settings-panel');
     } else {

@@ -33,6 +33,7 @@ function seedI18n(): void {
           'toolbar.menu.panels.patternLibrary': 'Pattern Library',
           'toolbar.menu.panels.brushLibrary': 'Brush Library',
           'toolbar.menu.exit': 'Exit',
+          'toolbar.aiGenerator': 'Nano Banana AI',
           'toolbar.canvasSize': 'Canvas Size',
           'toolbar.quickExportShortcutTitle': 'Quick Export (Ctrl+Shift+E)',
           'toolbar.zoomOut': 'Zoom Out',
@@ -111,6 +112,8 @@ describe('Toolbar i18n rendering', () => {
 
   it('renders translated menu labels', () => {
     render(<Toolbar />);
+
+    expect(screen.getByTitle('Nano Banana AI')).toBeInTheDocument();
 
     fireEvent.click(screen.getByTitle('Menu'));
 

@@ -1197,10 +1197,31 @@ export function useGlobalExports({
       const loadStartTotal = performance.now();
       const shouldTraceBridgePerf = layersData.some((layer) => layer.traceBridgePerf);
       const loadedLayerIds: string[] = [];
+      const missingImageTargetLayerIds: string[] = [];
+      const WAIT_FOR_LAYER_MAX_FRAMES = 12;
+
+      async function waitForRendererLayer(
+        layerId: string
+      ): Promise<ReturnType<LayerRenderer['getLayer']>> {
+        for (let frame = 0; frame < WAIT_FOR_LAYER_MAX_FRAMES; frame += 1) {
+          const found = layerRendererRef.current?.getLayer(layerId);
+          if (found) return found;
+          await waitForAnimationFrame();
+        }
+        return undefined;
+      }
 
       for (const layerData of layersData) {
-        const layer = layerRendererRef.current.getLayer(layerData.id);
-        if (!layer) continue;
+        let layer = layerRendererRef.current.getLayer(layerData.id);
+        if (!layer && layerData.imageData) {
+          layer = await waitForRendererLayer(layerData.id);
+        }
+        if (!layer) {
+          if (layerData.imageData) {
+            missingImageTargetLayerIds.push(layerData.id);
+          }
+          continue;
+        }
         loadedLayerIds.push(layerData.id);
 
         // Get offset for layer positioning
@@ -1221,10 +1242,13 @@ export function useGlobalExports({
           const imgSrc = layerData.imageData.startsWith('data:')
             ? layerData.imageData
             : `data:image/png;base64,${layerData.imageData}`;
+          const isDataUrl = imgSrc.startsWith('data:');
 
           const img = new Image();
-          img.crossOrigin = 'anonymous';
-          await new Promise<void>((resolve) => {
+          if (!isDataUrl) {
+            img.crossOrigin = 'anonymous';
+          }
+          await new Promise<void>((resolve, reject) => {
             img.onload = () => {
               layer.ctx.clearRect(0, 0, layer.canvas.width, layer.canvas.height);
               drawImageSourceWithPlacement(layer.ctx, img, offsetX, offsetY, drawWidth, drawHeight);
@@ -1235,7 +1259,9 @@ export function useGlobalExports({
               }
               resolve();
             };
-            img.onerror = () => resolve();
+            img.onerror = () => {
+              reject(new Error(`Failed to decode layer image for layer ${layerData.id}.`));
+            };
             img.src = imgSrc;
           });
         } else {
@@ -1331,6 +1357,12 @@ export function useGlobalExports({
             console.warn(`Failed to load layer image: ${layerData.id}`, e);
           }
         }
+      }
+
+      if (missingImageTargetLayerIds.length > 0) {
+        throw new Error(
+          `Layer renderer missing target layers: ${missingImageTargetLayerIds.join(', ')}`
+        );
       }
 
       if (loadedLayerIds.length > 0) {
