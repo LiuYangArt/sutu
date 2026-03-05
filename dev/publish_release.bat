@@ -83,6 +83,33 @@ if /i "!run_local_check!"=="Y" (
     echo Local checks skipped.
 )
 
+set "release_branch="
+for /f %%i in ('git rev-parse --abbrev-ref HEAD 2^>nul') do set "release_branch=%%i"
+if not defined release_branch (
+    echo.
+    echo [ERROR] Unable to detect current git branch.
+    set "vtype="
+    pause
+    goto menu
+)
+if /i "!release_branch!"=="HEAD" (
+    echo.
+    echo [ERROR] Detached HEAD is not allowed for release.
+    echo Please checkout main/master branch first.
+    set "vtype="
+    pause
+    goto menu
+)
+if /i not "!release_branch!"=="main" if /i not "!release_branch!"=="master" (
+    echo.
+    echo [ERROR] Release is only allowed on main/master.
+    echo Current branch: !release_branch!
+    echo Please merge to main/master and retry.
+    set "vtype="
+    pause
+    goto menu
+)
+
 echo.
 echo --------------------------------------------------------
 echo [1/2] Running npm version !vtype! ...
@@ -164,8 +191,21 @@ if /i "!confirm!"=="Y" (
         )
 
         if "!WEB_DEPLOY_OK!"=="1" (
+            set "WEB_DEPLOY_COMMIT_HASH="
+            set "WEB_DEPLOY_COMMIT_MESSAGE="
+            for /f %%i in ('git rev-parse HEAD 2^>nul') do set "WEB_DEPLOY_COMMIT_HASH=%%i"
+            for /f "delims=" %%i in ('git log -1 --pretty^=%%s 2^>nul') do set "WEB_DEPLOY_COMMIT_MESSAGE=%%i"
+
             echo Deploying to Cloudflare Pages project: !CF_PAGES_PROJECT! (branch: !CF_PAGES_BRANCH!)
-            wrangler pages deploy dist --project-name "!CF_PAGES_PROJECT!" --branch "!CF_PAGES_BRANCH!" --commit-dirty=true
+            if defined WEB_DEPLOY_COMMIT_HASH (
+                if defined WEB_DEPLOY_COMMIT_MESSAGE (
+                    wrangler pages deploy dist --project-name "!CF_PAGES_PROJECT!" --branch "!CF_PAGES_BRANCH!" --commit-hash "!WEB_DEPLOY_COMMIT_HASH!" --commit-message "!WEB_DEPLOY_COMMIT_MESSAGE!" --commit-dirty=true
+                ) else (
+                    wrangler pages deploy dist --project-name "!CF_PAGES_PROJECT!" --branch "!CF_PAGES_BRANCH!" --commit-hash "!WEB_DEPLOY_COMMIT_HASH!" --commit-dirty=true
+                )
+            ) else (
+                wrangler pages deploy dist --project-name "!CF_PAGES_PROJECT!" --branch "!CF_PAGES_BRANCH!" --commit-dirty=true
+            )
             if errorlevel 1 (
                 echo [ERROR] Web production deploy failed.
                 echo Release tag is already pushed. Please retry deploy manually.

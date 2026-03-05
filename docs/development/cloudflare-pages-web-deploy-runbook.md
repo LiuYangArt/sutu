@@ -69,6 +69,7 @@ dev\dev.bat cleanup-web-preview feat/your-branch
 
 - 如果该分支从未部署过 preview，脚本会自动跳过并返回成功。
 - `task-workflow` 的 `task-wrap-up` 已支持自动检测该清理脚本并执行（仅在 merge 成功后触发）。
+- 该自动清理能力依赖本地 `task-workflow` skill 版本；若在其他机器未注入该版本，请手动执行 `dev\dev.bat cleanup-web-preview`。
 
 ## 5. Release：自动生产部署
 
