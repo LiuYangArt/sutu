@@ -20,6 +20,10 @@ import {
   type AbrImportSource,
   type AbrImportWarning,
 } from '@/utils/abrImportService';
+import {
+  loadPersistedWebBrushLibraryState,
+  persistWebBrushLibraryState,
+} from '@/stores/webBrushLibraryPersistence';
 
 export type { BrushPresetSelectionByTool, BrushPresetSelectionTool } from '@/stores/settings';
 
@@ -546,11 +550,15 @@ export const useBrushLibraryStore = create<BrushLibraryState>((set, get) => {
       set({ isLoading: true, error: null });
       try {
         if (getRuntimeAdapterKind() === 'web') {
-          const snapshot = normalizeSnapshot({
-            presets: get().presets,
-            tips: get().tips,
-            groups: get().groups,
-          });
+          const restored = await loadPersistedWebBrushLibraryState();
+          const snapshot = normalizeSnapshot(
+            restored?.snapshot ?? {
+              presets: get().presets,
+              tips: get().tips,
+              groups: get().groups,
+            }
+          );
+          useToolStore.getState().setPatterns(restored?.patterns ?? []);
           commitSnapshot(snapshot, get().selectedPresetByTool, false);
           return;
         }
@@ -605,7 +613,17 @@ export const useBrushLibraryStore = create<BrushLibraryState>((set, get) => {
         }
 
         commitSnapshot(webResult.snapshot, get().selectedPresetByTool, false);
+        let persistenceWarning: string | null = null;
+        try {
+          await persistWebBrushLibraryState(webResult.snapshot, useToolStore.getState().patterns);
+        } catch (error) {
+          persistenceWarning = `Failed to persist web brush library: ${String(error)}`;
+        }
+
         const warningMessages = formatAbrImportWarnings(webResult.warnings ?? []);
+        if (persistenceWarning) {
+          warningMessages.push(persistenceWarning);
+        }
         if (warningMessages.length > 0) {
           set({ error: warningMessages.join(' ') });
         }
