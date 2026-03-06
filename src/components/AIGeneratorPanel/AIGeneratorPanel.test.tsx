@@ -6,7 +6,11 @@ import { useI18nStore } from '@/stores/i18n';
 import { useSelectionStore } from '@/stores/selection';
 import { useSettingsStore } from '@/stores/settings';
 import { useToastStore } from '@/stores/toast';
-import { DEFAULT_AI_GENERATION_SETTINGS, type AiGenerationSettings } from '@/types/ai';
+import {
+  AI_PROVIDER_TEMPLATE_MAP,
+  DEFAULT_AI_GENERATION_SETTINGS,
+  type AiGenerationSettings,
+} from '@/types/ai';
 
 const aiClientMocks = vi.hoisted(() => ({
   generate: vi.fn(),
@@ -76,12 +80,12 @@ function buildAiSettings(): AiGenerationSettings {
       openrouter: {
         apiKey: '',
         baseUrl: 'https://openrouter.ai',
-        model: 'google/gemini-2.5-flash-image-preview',
+        model: AI_PROVIDER_TEMPLATE_MAP.openrouter.model,
       },
       yunwu: {
         apiKey: '',
         baseUrl: 'https://yunwu.ai',
-        model: 'gemini-2.5-flash-image-preview',
+        model: AI_PROVIDER_TEMPLATE_MAP.yunwu.model,
       },
       gptgod: {
         apiKey: '',

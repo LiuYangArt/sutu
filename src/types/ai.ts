@@ -49,18 +49,21 @@ export interface AiSelectionRegion {
   height: number;
 }
 
+export const DEFAULT_GEMINI_IMAGE_PREVIEW_MODEL = 'gemini-3.1-flash-image-preview';
+export const DEFAULT_OPENROUTER_IMAGE_PREVIEW_MODEL = 'google/gemini-3.1-flash-image-preview';
+
 export const AI_PROVIDER_TEMPLATE_MAP: Record<ProviderKind, { baseUrl: string; model: string }> = {
   gemini: {
     baseUrl: 'https://generativelanguage.googleapis.com',
-    model: 'gemini-2.5-flash-image-preview',
+    model: DEFAULT_GEMINI_IMAGE_PREVIEW_MODEL,
   },
   openrouter: {
     baseUrl: 'https://openrouter.ai',
-    model: 'google/gemini-2.5-flash-image-preview',
+    model: DEFAULT_OPENROUTER_IMAGE_PREVIEW_MODEL,
   },
   yunwu: {
     baseUrl: 'https://yunwu.ai',
-    model: 'gemini-2.5-flash-image-preview',
+    model: DEFAULT_GEMINI_IMAGE_PREVIEW_MODEL,
   },
   gptgod: {
     baseUrl: 'https://api.gptgod.online',

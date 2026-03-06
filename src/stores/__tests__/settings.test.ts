@@ -23,7 +23,7 @@ import {
   useSettingsStore,
 } from '../settings';
 import { buildPressureCurveLut } from '@/utils/pressureCurve';
-import { DEFAULT_AI_GENERATION_SETTINGS } from '@/types/ai';
+import { AI_PROVIDER_TEMPLATE_MAP, DEFAULT_AI_GENERATION_SETTINGS } from '@/types/ai';
 
 describe('settings store newFile persistence', () => {
   beforeEach(() => {
@@ -611,7 +611,7 @@ describe('settings store newFile persistence', () => {
               kind: 'openrouter',
               apiKey: 'masked-key',
               baseUrl: 'https://openrouter.ai',
-              model: 'google/gemini-2.5-flash-image-preview',
+              model: AI_PROVIDER_TEMPLATE_MAP.openrouter.model,
               enabled: true,
             },
           ],
@@ -647,7 +647,7 @@ describe('settings store newFile persistence', () => {
     expect(loaded.activeProviderKind).toBe('openrouter');
     expect(loaded.providerConfigs.openrouter.apiKey).toBe('masked-key');
     expect(loaded.providerConfigs.openrouter.baseUrl).toBe('https://openrouter.ai');
-    expect(loaded.providerConfigs.openrouter.model).toBe('google/gemini-2.5-flash-image-preview');
+    expect(loaded.providerConfigs.openrouter.model).toBe(AI_PROVIDER_TEMPLATE_MAP.openrouter.model);
     expect(loaded.lastMode).toBe('img2img');
     expect(loaded.resolution).toBe('2K');
     expect(loaded.img2imgExport.maxSize).toBe(1536);
