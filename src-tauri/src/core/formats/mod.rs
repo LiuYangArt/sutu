@@ -5,6 +5,7 @@ use crate::core::contracts::ProjectDataCore;
 use crate::core::errors::CoreError;
 use crate::file::FileFormat;
 use std::path::Path;
+use sutu_core_formats as shared_formats;
 
 fn tiff_disabled_error() -> CoreError {
     CoreError::InvalidInput("TIFF format is currently disabled".to_string())
@@ -15,13 +16,10 @@ pub fn save_project_core(
     format: FileFormat,
     project: &ProjectDataCore,
 ) -> Result<(), CoreError> {
-    match format {
-        FileFormat::Ora => crate::file::ora::save_ora_core(path, project)?,
-        FileFormat::Tiff => return Err(tiff_disabled_error()),
-        FileFormat::Psd => crate::file::psd::save_psd_core(path, project)?,
+    if format == FileFormat::Tiff {
+        return Err(tiff_disabled_error());
     }
-
-    Ok(())
+    shared_formats::save_project_core_to_path(path, format, project).map_err(CoreError::from)
 }
 
 pub fn load_project_core(path: &Path) -> Result<ProjectDataCore, CoreError> {
@@ -45,6 +43,7 @@ mod tests {
     use super::*;
     use crate::core::contracts::{LayerDataCore, ProjectDataCore};
     use image::{ImageBuffer, ImageFormat, Rgba};
+    use std::fs;
 
     fn make_png_bytes(r: u8, g: u8, b: u8, a: u8) -> Vec<u8> {
         let img = ImageBuffer::from_pixel(1, 1, Rgba([r, g, b, a]));
@@ -90,6 +89,30 @@ mod tests {
         std::env::temp_dir().join(format!("sutu_core_roundtrip_{}.{}", ts, ext))
     }
 
+    fn assert_equivalent(actual: &ProjectDataCore, expected: &ProjectDataCore) {
+        assert_eq!(actual.width, expected.width);
+        assert_eq!(actual.height, expected.height);
+        assert_eq!(actual.dpi, expected.dpi);
+        assert_eq!(actual.layers.len(), expected.layers.len());
+
+        for (actual_layer, expected_layer) in actual.layers.iter().zip(expected.layers.iter()) {
+            assert_eq!(actual_layer.name, expected_layer.name);
+            assert_eq!(actual_layer.layer_type, expected_layer.layer_type);
+            assert_eq!(actual_layer.visible, expected_layer.visible);
+            assert_eq!(actual_layer.locked, expected_layer.locked);
+            assert_eq!(actual_layer.blend_mode, expected_layer.blend_mode);
+            assert_eq!(actual_layer.is_background, expected_layer.is_background);
+            assert_eq!(actual_layer.offset_x, expected_layer.offset_x);
+            assert_eq!(actual_layer.offset_y, expected_layer.offset_y);
+            assert!(
+                (actual_layer.opacity - expected_layer.opacity).abs() < 0.0001,
+                "opacity mismatch: actual={}, expected={}",
+                actual_layer.opacity,
+                expected_layer.opacity
+            );
+        }
+    }
+
     #[test]
     fn ora_roundtrip_keeps_document_shape() {
         let path = temp_file_path("ora");
@@ -98,10 +121,7 @@ mod tests {
         save_project_core(&path, FileFormat::Ora, &project).unwrap();
         let loaded = load_project_core(&path).unwrap();
 
-        assert_eq!(loaded.width, project.width);
-        assert_eq!(loaded.height, project.height);
-        assert_eq!(loaded.layers.len(), project.layers.len());
-        assert_eq!(loaded.layers[0].name, "Layer 1");
+        assert_equivalent(&loaded, &project);
 
         let _ = std::fs::remove_file(path);
     }
@@ -114,10 +134,36 @@ mod tests {
         save_project_core(&path, FileFormat::Psd, &project).unwrap();
         let loaded = load_project_core(&path).unwrap();
 
-        assert_eq!(loaded.width, project.width);
-        assert_eq!(loaded.height, project.height);
-        assert!(!loaded.layers.is_empty());
+        assert_equivalent(&loaded, &project);
 
         let _ = std::fs::remove_file(path);
+    }
+
+    fn assert_legacy_path_loader_matches_shared_bytes_loader(
+        format: FileFormat,
+        extension: &str,
+        file_name_hint: &str,
+    ) {
+        let path = temp_file_path(extension);
+        let project = sample_project_core();
+        let bytes = shared_formats::save_project_core_to_bytes(format, &project).unwrap();
+        fs::write(&path, &bytes).unwrap();
+
+        let legacy_loaded = load_project_core(&path).unwrap();
+        let shared_loaded =
+            shared_formats::load_project_core_from_bytes(&bytes, Some(file_name_hint)).unwrap();
+        assert_equivalent(&legacy_loaded, &shared_loaded);
+
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn ora_legacy_path_loader_matches_shared_bytes_loader() {
+        assert_legacy_path_loader_matches_shared_bytes_loader(FileFormat::Ora, "ora", "sample.ora");
+    }
+
+    #[test]
+    fn psd_legacy_path_loader_matches_shared_bytes_loader() {
+        assert_legacy_path_loader_matches_shared_bytes_loader(FileFormat::Psd, "psd", "sample.psd");
     }
 }

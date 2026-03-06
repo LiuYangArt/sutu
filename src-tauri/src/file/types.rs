@@ -1,6 +1,7 @@
 //! File format types for ORA and TIFF support
 
 use serde::{Deserialize, Serialize};
+pub use sutu_core_formats::FileFormat;
 
 /// Layer data for IPC transfer between frontend and backend
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -42,40 +43,6 @@ pub struct ProjectData {
     /// Backend benchmark data for performance monitoring
     #[serde(skip_serializing_if = "Option::is_none")]
     pub benchmark: Option<crate::benchmark::BackendBenchmark>,
-}
-
-/// Supported file formats
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum FileFormat {
-    Ora,
-    Tiff,
-    Psd,
-}
-
-impl FileFormat {
-    /// Detect format from file extension
-    pub fn from_path(path: &str) -> Option<Self> {
-        let path_lower = path.to_lowercase();
-        if path_lower.ends_with(".ora") {
-            Some(FileFormat::Ora)
-        } else if path_lower.ends_with(".tiff") || path_lower.ends_with(".tif") {
-            Some(FileFormat::Tiff)
-        } else if path_lower.ends_with(".psd") {
-            Some(FileFormat::Psd)
-        } else {
-            None
-        }
-    }
-
-    /// Get default file extension
-    pub fn extension(&self) -> &'static str {
-        match self {
-            FileFormat::Ora => "ora",
-            FileFormat::Tiff => "tiff",
-            FileFormat::Psd => "psd",
-        }
-    }
 }
 
 /// Result of file save/load operations

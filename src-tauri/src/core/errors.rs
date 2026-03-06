@@ -20,3 +20,16 @@ impl From<crate::file::FileError> for CoreError {
         Self::FileFormat(value.to_string())
     }
 }
+
+impl From<sutu_core_formats::CoreError> for CoreError {
+    fn from(value: sutu_core_formats::CoreError) -> Self {
+        match value.code() {
+            "invalid_input" => Self::InvalidInput(value.message().to_string()),
+            "runtime_unavailable" => Self::Io(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                value.message().to_string(),
+            )),
+            _ => Self::FileFormat(value.to_string()),
+        }
+    }
+}

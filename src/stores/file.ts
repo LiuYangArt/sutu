@@ -5,61 +5,34 @@ import { create } from 'zustand';
 import {
   BaseDirectory,
   exists,
+  getRuntimeAdapterKind,
   invoke,
   join,
   mkdir,
-  open,
   readTextFile,
   save,
   tempDir,
+  writeFile,
   writeTextFile,
 } from '@/platform/adapter';
 import { useDocumentStore, FileFormat, Layer } from './document';
 import { useSettingsStore } from './settings';
 import { appHyphenStorageKey } from '@/constants/appMeta';
 import { t } from '@/i18n';
+import {
+  loadProjectFromFile,
+  pickWebProjectFiles,
+  saveProjectToBytes,
+} from '@/platform/formats/service';
+import type {
+  LayerDataV2,
+  LayerImageLoadPayload,
+  ProjectDataV2,
+  ProjectFormat,
+} from '@/platform/formats/types';
 
 const SESSION_FILE = 'autosave-session.json';
 const TEMP_AUTOSAVE_FILE_NAME = `${appHyphenStorageKey('autosave')}.ora`;
-
-// Types matching Rust backend
-interface LayerDataV2 {
-  id: string;
-  name: string;
-  type: string;
-  visible: boolean;
-  locked: boolean;
-  opacity: number;
-  blendMode: string;
-  isBackground?: boolean;
-  offsetX: number;
-  offsetY: number;
-  layerPngBytes?: number[];
-  legacyImageDataBase64?: string;
-}
-
-interface BackendBenchmark {
-  sessionId: string;
-  filePath: string;
-  format: string;
-  fileReadMs: number;
-  formatParseMs: number;
-  decodeCacheMs: number;
-  totalMs: number;
-  layerCount: number;
-}
-
-interface ProjectDataV2 {
-  width: number;
-  height: number;
-  dpi: number;
-  layers: LayerDataV2[];
-  flattenedPngBytes?: number[];
-  thumbnailPngBytes?: number[];
-  legacyFlattenedImageBase64?: string;
-  legacyThumbnailBase64?: string;
-  benchmark?: BackendBenchmark;
-}
 
 interface FileOperationResult {
   success: boolean;
@@ -110,13 +83,6 @@ type CanvasExportWindow = Window & {
   __getFlattenedImageBytes?: () => Promise<number[] | undefined>;
   __getLayerImageBytes?: (layerId: string) => Promise<number[] | undefined>;
 };
-
-interface LayerImageLoadPayload {
-  id: string;
-  imageData?: string;
-  offsetX?: number;
-  offsetY?: number;
-}
 
 interface FileState {
   isSaving: boolean;
@@ -284,6 +250,7 @@ function layerV2ToLoadImagePayload(layer: LayerDataV2): LayerImageLoadPayload {
   return {
     id: layer.id,
     imageData: normalizeImageDataToDataUrl(layer.legacyImageDataBase64),
+    pngBytes: layer.layerPngBytes,
     offsetX: layer.offsetX,
     offsetY: layer.offsetY,
   };
@@ -337,11 +304,81 @@ async function buildProjectDataSnapshotV2(options: ProjectSnapshotOptions): Prom
   };
 }
 
+async function loadProjectDataIntoDocument(
+  filePath: string,
+  projectData: ProjectDataV2,
+  options: OpenPathOptions,
+  runtime: 'web' | 'tauri',
+  set: (partial: Partial<FileState>) => void
+): Promise<boolean> {
+  const loadedLayers = projectData.layers.map(layerDataV2ToLayer);
+  const activeLayerId = loadedLayers[loadedLayers.length - 1]?.id ?? null;
+  const detectedFormat = detectFileFormatFromPath(filePath) ?? 'ora';
+
+  useDocumentStore.setState({
+    width: projectData.width,
+    height: projectData.height,
+    dpi: projectData.dpi,
+    layers: loadedLayers,
+    activeLayerId,
+    selectedLayerIds: activeLayerId ? [activeLayerId] : [],
+    layerSelectionAnchorId: activeLayerId,
+    filePath: options.asUntitled ? null : filePath,
+    fileFormat: options.asUntitled ? null : detectedFormat,
+    isDirty: false,
+  });
+
+  set({ isLoading: false });
+
+  await new Promise<void>((resolve) =>
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+  );
+  await new Promise<void>((resolve) => setTimeout(resolve, 100));
+
+  const win = window as Window & {
+    __loadLayerImages?: (
+      layers: LayerImageLoadPayload[],
+      benchmarkSessionId?: string
+    ) => Promise<void>;
+  };
+  if (win.__loadLayerImages) {
+    await win.__loadLayerImages(
+      projectData.layers.map(layerV2ToLoadImagePayload),
+      runtime === 'tauri' ? projectData.benchmark?.sessionId : undefined
+    );
+  }
+
+  if (runtime === 'tauri') {
+    if (options.rememberAsLastSaved) {
+      await updateSessionData((prev) => ({
+        ...prev,
+        lastSavedPath: filePath,
+        hasUnsavedTemp: options.clearUnsavedTemp ? false : prev.hasUnsavedTemp,
+      }));
+    } else if (options.clearUnsavedTemp) {
+      await updateSessionData((prev) => ({ ...prev, hasUnsavedTemp: false }));
+    }
+
+    if (!options.asUntitled && options.trackRecent) {
+      useSettingsStore.getState().addRecentFile(filePath);
+    }
+  }
+
+  return true;
+}
+
 async function loadProjectIntoDocument(
   filePath: string,
   options: OpenPathOptions,
   set: (partial: Partial<FileState>) => void
 ): Promise<boolean> {
+  const runtime = getRuntimeAdapterKind();
+  if (runtime !== 'tauri') {
+    const message = '[file] openPath is unavailable in web runtime';
+    set({ error: message });
+    return false;
+  }
+
   set({ isLoading: true, error: null });
 
   try {
@@ -359,59 +396,7 @@ async function loadProjectIntoDocument(
         durationMs: ipcTransferMs,
       });
     }
-
-    const loadedLayers = projectData.layers.map(layerDataV2ToLayer);
-    const activeLayerId = loadedLayers[loadedLayers.length - 1]?.id ?? null;
-    const detectedFormat = detectFileFormatFromPath(filePath) ?? 'ora';
-
-    useDocumentStore.setState({
-      width: projectData.width,
-      height: projectData.height,
-      dpi: projectData.dpi,
-      layers: loadedLayers,
-      activeLayerId,
-      selectedLayerIds: activeLayerId ? [activeLayerId] : [],
-      layerSelectionAnchorId: activeLayerId,
-      filePath: options.asUntitled ? null : filePath,
-      fileFormat: options.asUntitled ? null : detectedFormat,
-      isDirty: false,
-    });
-
-    set({ isLoading: false });
-
-    await new Promise<void>((resolve) =>
-      requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
-    );
-    await new Promise<void>((resolve) => setTimeout(resolve, 100));
-
-    const win = window as Window & {
-      __loadLayerImages?: (
-        layers: LayerImageLoadPayload[],
-        benchmarkSessionId?: string
-      ) => Promise<void>;
-    };
-    if (win.__loadLayerImages) {
-      await win.__loadLayerImages(
-        projectData.layers.map(layerV2ToLoadImagePayload),
-        projectData.benchmark?.sessionId
-      );
-    }
-
-    if (options.rememberAsLastSaved) {
-      await updateSessionData((prev) => ({
-        ...prev,
-        lastSavedPath: filePath,
-        hasUnsavedTemp: options.clearUnsavedTemp ? false : prev.hasUnsavedTemp,
-      }));
-    } else if (options.clearUnsavedTemp) {
-      await updateSessionData((prev) => ({ ...prev, hasUnsavedTemp: false }));
-    }
-
-    if (!options.asUntitled && options.trackRecent) {
-      useSettingsStore.getState().addRecentFile(filePath);
-    }
-
-    return true;
+    return await loadProjectDataIntoDocument(filePath, projectData, options, 'tauri', set);
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : String(error);
     set({ isLoading: false, error: errorMessage });
@@ -440,6 +425,7 @@ async function saveProjectToTarget(
   options: SaveTargetOptions,
   set: (partial: Partial<FileState>) => void
 ): Promise<SaveTargetResult> {
+  const runtime = getRuntimeAdapterKind();
   set({ isSaving: true, error: null });
 
   try {
@@ -460,15 +446,21 @@ async function saveProjectToTarget(
       includeThumbnail,
       includeFlattenedImage,
     });
-    const v2Result = await invoke<FileOperationResult>('save_project_v2', {
-      path: targetPath,
-      format: targetFormat,
-      project: projectDataV2,
-    });
-    if (!v2Result.success) {
-      const message = v2Result.error || t('fileStore.error.unknownSaveError');
-      set({ isSaving: false, error: message });
-      return { success: false, error: message };
+
+    if (runtime === 'tauri') {
+      const v2Result = await invoke<FileOperationResult>('save_project_v2', {
+        path: targetPath,
+        format: targetFormat,
+        project: projectDataV2,
+      });
+      if (!v2Result.success) {
+        const message = v2Result.error || t('fileStore.error.unknownSaveError');
+        set({ isSaving: false, error: message });
+        return { success: false, error: message };
+      }
+    } else {
+      const bytes = await saveProjectToBytes(targetFormat as ProjectFormat, projectDataV2);
+      await writeFile(targetPath, bytes);
     }
 
     applySaveSuccess();
@@ -487,6 +479,7 @@ export const useFileStore = create<FileState>((set, get) => ({
   error: null,
 
   save: async (saveAs = false) => {
+    const runtime = getRuntimeAdapterKind();
     const docStore = useDocumentStore.getState();
     const hadExistingPath = !!docStore.filePath;
     let targetPath = docStore.filePath;
@@ -529,18 +522,20 @@ export const useFileStore = create<FileState>((set, get) => ({
       return false;
     }
 
-    await updateSessionData((prev) => ({
-      ...prev,
-      lastSavedPath: targetPath,
-      hasUnsavedTemp: false,
-    }));
+    if (runtime === 'tauri') {
+      await updateSessionData((prev) => ({
+        ...prev,
+        lastSavedPath: targetPath,
+        hasUnsavedTemp: false,
+      }));
 
-    if (!hadExistingPath) {
-      try {
-        const tempAutosavePath = await getTempAutosavePath();
-        await invoke('delete_file_if_exists', { path: tempAutosavePath });
-      } catch {
-        // Temp file cleanup is best-effort.
+      if (!hadExistingPath) {
+        try {
+          const tempAutosavePath = await getTempAutosavePath();
+          await invoke('delete_file_if_exists', { path: tempAutosavePath });
+        } catch {
+          // Temp file cleanup is best-effort.
+        }
       }
     }
 
@@ -548,20 +543,43 @@ export const useFileStore = create<FileState>((set, get) => ({
   },
 
   open: async () => {
+    const runtime = getRuntimeAdapterKind();
+    if (runtime === 'web') {
+      const files = await pickWebProjectFiles();
+      const file = files[0];
+      if (!file) return false;
+
+      const openOptions = normalizeOpenPathOptions({
+        asUntitled: false,
+        rememberAsLastSaved: false,
+        clearUnsavedTemp: false,
+        trackRecent: false,
+      });
+      set({ isLoading: true, error: null });
+
+      try {
+        useDocumentStore.getState().reset();
+        const projectData = await loadProjectFromFile(file);
+        return await loadProjectDataIntoDocument(file.name, projectData, openOptions, 'web', set);
+      } catch (error) {
+        const errorMessage = error instanceof Error ? error.message : String(error);
+        set({ isLoading: false, error: errorMessage });
+        console.error('Open failed:', error);
+        return false;
+      }
+    }
+
+    const { open } = await import('@/platform/adapter');
     const result = await open({
       title: t('fileStore.dialog.openProject.title'),
       filters: [
         { name: t('fileStore.dialog.filter.allSupported'), extensions: ['ora', 'psd'] },
         { name: t('fileStore.dialog.filter.openRaster'), extensions: ['ora'] },
         { name: t('fileStore.dialog.filter.photoshop'), extensions: ['psd'] },
-        // TIFF layer support disabled - see docs/postmortem/tiff-layer-support.md
       ],
       multiple: false,
     });
-
-    if (!result) {
-      return false; // User cancelled
-    }
+    if (!result) return false;
 
     const filePath = Array.isArray(result) ? result[0] : result;
     if (!filePath) return false;
@@ -579,6 +597,12 @@ export const useFileStore = create<FileState>((set, get) => ({
 
   pruneMissingRecentFiles: async () => {
     const { recentFiles } = useSettingsStore.getState().general;
+    if (getRuntimeAdapterKind() === 'web') {
+      if (recentFiles.length > 0) {
+        useSettingsStore.getState().setRecentFiles([]);
+      }
+      return;
+    }
     if (recentFiles.length === 0) {
       return;
     }
@@ -604,6 +628,10 @@ export const useFileStore = create<FileState>((set, get) => ({
   },
 
   runAutoSaveTick: async () => {
+    if (getRuntimeAdapterKind() === 'web') {
+      return;
+    }
+
     const fileState = get();
     if (fileState.isSaving || fileState.isLoading) return;
 
@@ -662,6 +690,10 @@ export const useFileStore = create<FileState>((set, get) => ({
   },
 
   restoreOnStartup: async () => {
+    if (getRuntimeAdapterKind() === 'web') {
+      return false;
+    }
+
     await get().pruneMissingRecentFiles();
 
     const { openLastFileOnStartup } = useSettingsStore.getState().general;

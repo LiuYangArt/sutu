@@ -3,35 +3,9 @@
 //! Collects timing data from both backend (Rust) and frontend (TypeScript),
 //! then outputs a formatted report to the terminal.
 
-use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Mutex;
-use std::time::Instant;
-
-/// Backend benchmark data collected during file loading
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BackendBenchmark {
-    /// Unique session ID to correlate frontend/backend data
-    pub session_id: String,
-    /// File path being loaded
-    pub file_path: String,
-    /// File format (psd/ora)
-    pub format: String,
-    /// Phase 1: File read from disk (ms)
-    pub file_read_ms: f64,
-    /// Phase 2: Format parsing (ms)
-    pub format_parse_ms: f64,
-    /// Phase 3+4: Decode and cache (ms)
-    pub decode_cache_ms: f64,
-    /// Total backend time (ms)
-    pub total_ms: f64,
-    /// Number of layers
-    pub layer_count: usize,
-    /// Timestamp when data was sent to frontend
-    #[serde(skip)]
-    pub send_timestamp: Option<Instant>,
-}
+pub use sutu_core_formats::{generate_session_id, BackendBenchmark};
 
 /// Complete benchmark session data
 #[derive(Debug, Default)]
@@ -181,15 +155,4 @@ fn format_report(session: &BenchmarkSession) -> String {
     let _ = write!(out, "{line}");
 
     out
-}
-
-/// Generate a simple session ID
-pub fn generate_session_id() -> String {
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default();
-
-    format!("bench_{:x}{:x}", now.as_secs(), now.subsec_nanos())
 }

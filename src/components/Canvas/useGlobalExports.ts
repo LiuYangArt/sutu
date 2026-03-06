@@ -33,6 +33,7 @@ import type {
 } from '@/test/strokeCaptureFixedFile';
 import type { StrokeCaptureData, StrokeReplayOptions } from '@/test/StrokeCapture';
 import { appDotStorageKey, appHyphenStorageKey } from '@/constants/appMeta';
+import { toUint8Array } from '@/platform/formats/types';
 import type { StrokeFinalizeDebugSnapshot } from '@/utils/strokeBuffer';
 import {
   getTabletInputTraceFileHint,
@@ -271,6 +272,7 @@ export function useGlobalExports({
         layersData: Array<{
           id: string;
           imageData?: string;
+          pngBytes?: Uint8Array | number[] | ArrayBuffer;
           offsetX?: number;
           offsetY?: number;
           drawWidth?: number;
@@ -1129,6 +1131,7 @@ export function useGlobalExports({
       layersData: Array<{
         id: string;
         imageData?: string;
+        pngBytes?: Uint8Array | number[] | ArrayBuffer;
         offsetX?: number;
         offsetY?: number;
         drawWidth?: number;
@@ -1231,11 +1234,11 @@ export function useGlobalExports({
 
       for (const layerData of layersData) {
         let layer = layerRendererRef.current.getLayer(layerData.id);
-        if (!layer && layerData.imageData) {
+        if (!layer && (layerData.imageData || layerData.pngBytes)) {
           layer = await waitForRendererLayer(layerData.id);
         }
         if (!layer) {
-          if (layerData.imageData) {
+          if (layerData.imageData || layerData.pngBytes) {
             missingImageTargetLayerIds.push(layerData.id);
           }
           continue;
@@ -1255,7 +1258,24 @@ export function useGlobalExports({
             : null;
 
         // Determine image source: project:// protocol or legacy base64
-        if (layerData.imageData) {
+        if (layerData.pngBytes) {
+          const pngBytes = toUint8Array(layerData.pngBytes);
+          if (!pngBytes) {
+            throw new Error(`Missing PNG bytes for layer ${layerData.id}.`);
+          }
+          const renderStart = performance.now();
+          const bitmap = await createImageBitmap(
+            new Blob([Uint8Array.from(pngBytes).buffer], { type: 'image/png' })
+          );
+          layer.ctx.clearRect(0, 0, layer.canvas.width, layer.canvas.height);
+          drawImageSourceWithPlacement(layer.ctx, bitmap, offsetX, offsetY, drawWidth, drawHeight);
+          if (!layerData.skipThumbnail) {
+            const thumbnailStart = performance.now();
+            updateThumbnailForLayer(layerData.id, layer.canvas);
+            thumbnailTotal += performance.now() - thumbnailStart;
+          }
+          renderTotal += performance.now() - renderStart;
+        } else if (layerData.imageData) {
           // Legacy: base64 data provided (for backward compatibility)
           const imgSrc = layerData.imageData.startsWith('data:')
             ? layerData.imageData
