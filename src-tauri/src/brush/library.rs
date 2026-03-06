@@ -7,7 +7,9 @@ use std::path::PathBuf;
 
 use crate::abr::BrushPreset;
 use crate::app_meta::APP_CONFIG_DIR_NAME;
-use crate::brush::library_import::{hash_preset, merge_abr_import_into_library_snapshot};
+use crate::brush::library_import::{
+    canonicalize_brush_library_snapshot, hash_preset, merge_abr_import_into_library_snapshot,
+};
 use crate::brush::{clone_cached_brush, delete_cached_brush};
 
 pub use crate::brush::library_contract::{
@@ -101,19 +103,7 @@ impl BrushLibrary {
     }
 
     pub fn snapshot(&self) -> BrushLibrarySnapshot {
-        let mut presets: Vec<_> = self.index.presets.values().cloned().collect();
-        presets.sort_by(|a, b| {
-            a.group
-                .as_deref()
-                .unwrap_or("")
-                .cmp(b.group.as_deref().unwrap_or(""))
-                .then_with(|| a.preset.name.cmp(&b.preset.name))
-        });
-
-        let mut tips: Vec<_> = self.index.tips.values().cloned().collect();
-        tips.sort_by(|a, b| a.tip.name.cmp(&b.tip.name));
-
-        let mut groups: Vec<_> = self
+        let groups: Vec<_> = self
             .index
             .groups
             .iter()
@@ -122,13 +112,12 @@ impl BrushLibrary {
                 preset_ids: ids.clone(),
             })
             .collect();
-        groups.sort_by(|a, b| a.name.cmp(&b.name));
 
-        BrushLibrarySnapshot {
-            presets,
-            tips,
+        canonicalize_brush_library_snapshot(BrushLibrarySnapshot {
+            presets: self.index.presets.values().cloned().collect(),
+            tips: self.index.tips.values().cloned().collect(),
             groups,
-        }
+        })
     }
 
     pub fn import_from_abr(

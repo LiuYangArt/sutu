@@ -1,0 +1,106 @@
+// @vitest-environment node
+
+import { beforeAll, describe, expect, it } from 'vitest';
+import { coerceBrushLibrarySnapshot, type BrushLibrarySnapshot } from '@/stores/brushLibraryShared';
+import { import_abr_to_library_from_bytes } from '@/wasm/sutu-abr-wasm/pkg/sutu_abr_wasm';
+import {
+  ensureAbrWasmInitialized,
+  readRepoFile,
+  resolveRepoPath,
+  runCargoBin,
+} from './abrNodeTestUtils';
+
+interface RawLibraryImportResult {
+  snapshot: unknown;
+}
+
+interface BrushLibraryParitySnapshot {
+  groups: Array<{
+    name: string;
+    presetIds: string[];
+  }>;
+  presets: Array<{
+    id: string;
+    name: string;
+    sourceUuid: string | null;
+    tipId: string | null;
+    group: string | null;
+    hasTexture: boolean;
+    contentHash: string;
+    dualBrushId: string | null;
+    dualBrushName: string | null;
+  }>;
+  tips: Array<{
+    id: string;
+    name: string;
+    sourceUuid: string | null;
+    hasTexture: boolean;
+    contentHash: string;
+  }>;
+}
+
+function toParitySnapshot(snapshot: BrushLibrarySnapshot): BrushLibraryParitySnapshot {
+  return {
+    groups: snapshot.groups.map((group) => ({
+      name: group.name,
+      presetIds: [...group.presetIds],
+    })),
+    presets: snapshot.presets.map((preset) => ({
+      id: preset.id,
+      name: preset.name,
+      sourceUuid: preset.sourceUuid ?? null,
+      tipId: preset.tipId ?? null,
+      group: preset.group ?? null,
+      hasTexture: preset.hasTexture,
+      contentHash: preset.contentHash,
+      dualBrushId: preset.dualBrushSettings?.brushId ?? null,
+      dualBrushName: preset.dualBrushSettings?.brushName ?? null,
+    })),
+    tips: snapshot.tips.map((tip) => ({
+      id: tip.id,
+      name: tip.name,
+      sourceUuid: tip.sourceUuid ?? null,
+      hasTexture: tip.hasTexture,
+      contentHash: tip.contentHash,
+    })),
+  };
+}
+
+async function loadDesktopParitySnapshot(): Promise<BrushLibraryParitySnapshot> {
+  const abrPath = await resolveRepoPath('abr', 'liuyang_paintbrushes.abr');
+  const parity = JSON.parse(
+    await runCargoBin('abr_library_snapshot_dump', [abrPath])
+  ) as BrushLibraryParitySnapshot;
+  if (
+    !Array.isArray(parity.groups) ||
+    !Array.isArray(parity.presets) ||
+    !Array.isArray(parity.tips)
+  ) {
+    throw new Error('Desktop snapshot dump returned an invalid parity snapshot');
+  }
+  return parity;
+}
+
+beforeAll(async () => {
+  await ensureAbrWasmInitialized();
+});
+
+describe('abr desktop/web parity', () => {
+  it('matches desktop canonical snapshot for liuyang_paintbrushes.abr', async () => {
+    const bytes = new Uint8Array(await readRepoFile(['abr', 'liuyang_paintbrushes.abr']));
+    const webResult = import_abr_to_library_from_bytes(
+      bytes,
+      { presets: [], tips: [], groups: [] },
+      'liuyang_paintbrushes.abr',
+      null
+    ) as RawLibraryImportResult;
+    const webSnapshot = coerceBrushLibrarySnapshot(webResult.snapshot);
+    if (!webSnapshot) {
+      throw new Error('Web ABR import returned an invalid brush library snapshot');
+    }
+
+    const desktopSnapshot = await loadDesktopParitySnapshot();
+
+    expect(toParitySnapshot(webSnapshot)).toEqual(desktopSnapshot);
+  });
+});

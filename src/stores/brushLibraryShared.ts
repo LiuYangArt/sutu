@@ -23,6 +23,42 @@ export interface BrushLibrarySnapshot {
   groups: BrushLibraryGroup[];
 }
 
+function compareStrings(left: string, right: string): number {
+  if (left < right) {
+    return -1;
+  }
+  if (left > right) {
+    return 1;
+  }
+  return 0;
+}
+
+function compareNullableStrings(left: string | null, right: string | null): number {
+  return compareStrings(left ?? '', right ?? '');
+}
+
+function canonicalizeBrushLibrarySnapshot(snapshot: BrushLibrarySnapshot): BrushLibrarySnapshot {
+  return {
+    presets: [...snapshot.presets].sort((left, right) => {
+      return (
+        compareNullableStrings(left.group, right.group) ||
+        compareStrings(left.name, right.name) ||
+        compareStrings(left.id, right.id)
+      );
+    }),
+    tips: [...snapshot.tips].sort((left, right) => {
+      return compareStrings(left.name, right.name) || compareStrings(left.id, right.id);
+    }),
+    groups: snapshot.groups
+      .filter((group) => group.presetIds.length > 0)
+      .map((group) => ({
+        name: group.name,
+        presetIds: [...group.presetIds],
+      }))
+      .sort((left, right) => compareStrings(left.name, right.name)),
+  };
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
@@ -156,9 +192,9 @@ export function coerceBrushLibrarySnapshot(value: unknown): BrushLibrarySnapshot
     groups.push(normalized);
   }
 
-  return {
+  return canonicalizeBrushLibrarySnapshot({
     presets,
     tips,
     groups,
-  };
+  });
 }

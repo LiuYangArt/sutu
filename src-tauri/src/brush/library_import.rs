@@ -28,6 +28,30 @@ pub struct BrushLibraryImportPlan {
     pub tip_asset_plans: Vec<BrushTipAssetPlan>,
 }
 
+pub fn canonicalize_brush_library_snapshot(
+    mut snapshot: BrushLibrarySnapshot,
+) -> BrushLibrarySnapshot {
+    snapshot.presets.sort_by(|left, right| {
+        left.group
+            .as_deref()
+            .unwrap_or("")
+            .cmp(right.group.as_deref().unwrap_or(""))
+            .then_with(|| left.preset.name.cmp(&right.preset.name))
+            .then_with(|| left.preset.id.cmp(&right.preset.id))
+    });
+    snapshot.tips.sort_by(|left, right| {
+        left.tip
+            .name
+            .cmp(&right.tip.name)
+            .then_with(|| left.tip.id.cmp(&right.tip.id))
+    });
+    snapshot.groups.retain(|group| !group.preset_ids.is_empty());
+    snapshot
+        .groups
+        .sort_by(|left, right| left.name.cmp(&right.name));
+    snapshot
+}
+
 pub fn merge_abr_import_into_library_snapshot(
     current_snapshot: &BrushLibrarySnapshot,
     source_path: &str,
@@ -155,19 +179,7 @@ pub fn merge_abr_import_into_library_snapshot(
         imported_preset_count += 1;
     }
 
-    let mut snapshot_presets: Vec<BrushLibraryPreset> = presets_by_id.into_values().collect();
-    snapshot_presets.sort_by(|left, right| {
-        left.group
-            .as_deref()
-            .unwrap_or("")
-            .cmp(right.group.as_deref().unwrap_or(""))
-            .then_with(|| left.preset.name.cmp(&right.preset.name))
-    });
-
-    let mut snapshot_tips: Vec<BrushTipResource> = tips_by_id.into_values().collect();
-    snapshot_tips.sort_by(|left, right| left.tip.name.cmp(&right.tip.name));
-
-    let mut snapshot_groups: Vec<BrushLibraryGroup> = groups_by_name
+    let snapshot_groups: Vec<BrushLibraryGroup> = groups_by_name
         .into_iter()
         .filter_map(|(name, preset_ids)| {
             if preset_ids.is_empty() {
@@ -177,7 +189,12 @@ pub fn merge_abr_import_into_library_snapshot(
             }
         })
         .collect();
-    snapshot_groups.sort_by(|left, right| left.name.cmp(&right.name));
+
+    let snapshot = canonicalize_brush_library_snapshot(BrushLibrarySnapshot {
+        presets: presets_by_id.into_values().collect(),
+        tips: tips_by_id.into_values().collect(),
+        groups: snapshot_groups,
+    });
 
     BrushLibraryImportPlan {
         result: BrushLibraryImportResult {
@@ -185,11 +202,7 @@ pub fn merge_abr_import_into_library_snapshot(
             skipped_preset_count,
             imported_tip_count,
             skipped_tip_count,
-            snapshot: BrushLibrarySnapshot {
-                presets: snapshot_presets,
-                tips: snapshot_tips,
-                groups: snapshot_groups,
-            },
+            snapshot,
         },
         tip_asset_plans,
     }
@@ -543,5 +556,48 @@ mod tests {
                 .any(|tip| tip.tip.id == dual_brush_id),
             "remapped dual brush id should resolve to an existing tip"
         );
+    }
+
+    #[test]
+    fn canonicalize_snapshot_uses_stable_id_tiebreakers() {
+        let group = Some("Group".to_string());
+        let left_preset = BrushLibraryPreset {
+            preset: make_preset("preset-b", Some("preset-b"), "Same Name", None),
+            tip_id: None,
+            group: group.clone(),
+            source: "source".to_string(),
+            content_hash: "hash-b".to_string(),
+        };
+        let right_preset = BrushLibraryPreset {
+            preset: make_preset("preset-a", Some("preset-a"), "Same Name", None),
+            tip_id: None,
+            group,
+            source: "source".to_string(),
+            content_hash: "hash-a".to_string(),
+        };
+        let left_tip = BrushTipResource {
+            tip: make_tip("tip-b", Some("tip-b"), "Same Tip"),
+            source: "source".to_string(),
+            content_hash: "tip-hash-b".to_string(),
+        };
+        let right_tip = BrushTipResource {
+            tip: make_tip("tip-a", Some("tip-a"), "Same Tip"),
+            source: "source".to_string(),
+            content_hash: "tip-hash-a".to_string(),
+        };
+
+        let snapshot = canonicalize_brush_library_snapshot(BrushLibrarySnapshot {
+            presets: vec![left_preset, right_preset],
+            tips: vec![left_tip, right_tip],
+            groups: vec![BrushLibraryGroup {
+                name: "Group".to_string(),
+                preset_ids: vec!["preset-b".to_string(), "preset-a".to_string()],
+            }],
+        });
+
+        assert_eq!(snapshot.presets[0].preset.id, "preset-a");
+        assert_eq!(snapshot.presets[1].preset.id, "preset-b");
+        assert_eq!(snapshot.tips[0].tip.id, "tip-a");
+        assert_eq!(snapshot.tips[1].tip.id, "tip-b");
     }
 }
