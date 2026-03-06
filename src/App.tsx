@@ -15,7 +15,6 @@ import { useSelectionStore } from './stores/selection';
 import { useTabletStore } from './stores/tablet';
 import { useToolStore } from './stores/tool';
 import { useSettingsStore, initializeSettings, type BridgeSettings } from './stores/settings';
-import { initializeI18n } from './stores/i18n';
 import { useFileStore } from './stores/file';
 import { attachShortcutRuntime, isShortcutEventConsumed } from './commands/runtime';
 import { restoreStartupBrushPresetSelection } from './stores/startupBrushPreset';
@@ -29,6 +28,7 @@ import { initializeGradientStore } from './stores/gradient';
 import { initializeShortcuts, useShortcutStore } from './shortcuts/store';
 import { APP_DISPLAY_NAME } from './constants/appMeta';
 import { useI18n } from './i18n';
+import { initializeLocaleFromSettings } from './i18n/startup';
 
 // Lazy load DebugPanel (only used in dev mode)
 const DebugPanel = lazy(() => import('./components/DebugPanel'));
@@ -943,11 +943,7 @@ function App() {
       // Initialize settings first (load from file, apply CSS variables)
       await initializeSettings();
       await initializeShortcuts();
-      const preferredLocale = useSettingsStore.getState().general.language;
-      const resolvedLocale = await initializeI18n(preferredLocale);
-      if (resolvedLocale !== preferredLocale) {
-        useSettingsStore.getState().setLanguage(resolvedLocale);
-      }
+      await initializeLocaleFromSettings();
       await initializeGradientStore();
 
       // Restore brush preset selection metadata from settings file.

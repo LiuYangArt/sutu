@@ -71,6 +71,15 @@ export default defineConfig({
             return 'gpu-core';
           }
 
+          if (
+            normalizedId.includes('/src/components/') &&
+            !normalizedId.includes('/src/components/Canvas/') &&
+            !normalizedId.includes('/src/components/DebugPanel/') &&
+            !normalizedId.includes('/src/components/UI/')
+          ) {
+            return 'app-panels';
+          }
+
           return undefined;
         },
       },

@@ -1,0 +1,96 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import App from '@/App';
+import { useI18n } from '@/i18n';
+import { APP_DISPLAY_NAME } from '@/constants/appMeta';
+import { initializeWebEntryBootstrap } from '@/web-entry/bootstrap';
+import {
+  getWebEntryPathname,
+  navigateToWebApp,
+  resolveWebEntryRuntimeKind,
+  resolveWebEntryView,
+} from '@/web-entry/runtime';
+import { WebLandingPage } from '@/web-entry/WebLandingPage';
+import './webEntry.css';
+
+function toggleWebEntryMode(enabled: boolean): void {
+  if (typeof document === 'undefined') return;
+  const root = document.getElementById('root');
+  document.documentElement.classList.toggle('web-entry-mode', enabled);
+  document.body.classList.toggle('web-entry-mode', enabled);
+  root?.classList.toggle('web-entry-mode', enabled);
+  document.title = enabled ? `${APP_DISPLAY_NAME} | Web` : APP_DISPLAY_NAME;
+}
+
+export function WebEntryShell() {
+  const runtime = useMemo(() => resolveWebEntryRuntimeKind(), []);
+  const [pathname, setPathname] = useState(() => getWebEntryPathname());
+  const [landingReady, setLandingReady] = useState(
+    () => resolveWebEntryView({ runtime, pathname: getWebEntryPathname() }) !== 'landing'
+  );
+  const { t } = useI18n();
+
+  const currentView = resolveWebEntryView({ runtime, pathname });
+
+  useEffect(() => {
+    if (runtime !== 'web') return;
+
+    const handlePopState = () => {
+      setPathname(getWebEntryPathname());
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+    };
+  }, [runtime]);
+
+  useEffect(() => {
+    const shouldEnableWebEntryMode = runtime === 'web' && currentView === 'landing';
+    toggleWebEntryMode(shouldEnableWebEntryMode);
+    return () => {
+      toggleWebEntryMode(false);
+    };
+  }, [currentView, runtime]);
+
+  useEffect(() => {
+    if (runtime !== 'web' || currentView !== 'landing') {
+      setLandingReady(true);
+      return;
+    }
+
+    let cancelled = false;
+    setLandingReady(false);
+
+    void initializeWebEntryBootstrap()
+      .catch((error) => {
+        console.warn('[WebEntry] Failed to initialize landing prerequisites', error);
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLandingReady(true);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentView, runtime]);
+
+  const handleOpenWebApp = useCallback(() => {
+    setPathname(navigateToWebApp());
+  }, []);
+
+  if (currentView === 'app') {
+    return <App />;
+  }
+
+  if (!landingReady) {
+    return (
+      <div className="loading">
+        <span>{t('app.loading', { appName: APP_DISPLAY_NAME })}</span>
+      </div>
+    );
+  }
+
+  return <WebLandingPage onOpenWebApp={handleOpenWebApp} />;
+}

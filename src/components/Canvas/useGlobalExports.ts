@@ -24,11 +24,7 @@ import {
   parseScatterSettings,
   parseTextureSettings,
 } from './replayContextParsers';
-import {
-  resolveGateCaptureInput,
-  type M4ParityGateOptions,
-  type M4ParityGateResult,
-} from '@/test/m4FeatureParityGate';
+import { type M4ParityGateOptions, type M4ParityGateResult } from '@/test/m4FeatureParityGate';
 import type { KritaPressureGateResult } from '@/engine/kritaParityInput/testing/gateRunner';
 import type {
   FixedCaptureSource,
@@ -50,6 +46,9 @@ import {
   persistResidencyBudgetFromProbe,
   type GpuBrushCommitMetricsSnapshot,
 } from '@/gpu';
+
+type M4ParityGateModule = typeof import('@/test/m4FeatureParityGate');
+type KritaPressureGateModule = typeof import('@/engine/kritaParityInput/testing/gateRunner');
 
 interface UseGlobalExportsParams {
   layerRendererRef: RefObject<LayerRenderer | null>;
@@ -353,9 +352,25 @@ export function useGlobalExports({
     const tauriRuntime = isTauriRuntime();
     const appConfigPath = `AppConfig/${DEBUG_CAPTURE_RELATIVE_PATH}`;
     const localStoragePath = `localStorage:${DEBUG_CAPTURE_LOCAL_KEY}`;
+    let m4ParityGateModulePromise: Promise<M4ParityGateModule> | null = null;
+    let kritaPressureGateModulePromise: Promise<KritaPressureGateModule> | null = null;
 
     const getFallbackPath = (source: FixedCaptureSource): string => {
       return source === 'appconfig' ? appConfigPath : localStoragePath;
+    };
+
+    const loadM4ParityGateModule = async (): Promise<M4ParityGateModule> => {
+      if (!m4ParityGateModulePromise) {
+        m4ParityGateModulePromise = import('@/test/m4FeatureParityGate');
+      }
+      return m4ParityGateModulePromise;
+    };
+
+    const loadKritaPressureGateModule = async (): Promise<KritaPressureGateModule> => {
+      if (!kritaPressureGateModulePromise) {
+        kritaPressureGateModulePromise = import('@/engine/kritaParityInput/testing/gateRunner');
+      }
+      return kritaPressureGateModulePromise;
     };
 
     win.__canvasFillLayer = fillActiveLayer;
@@ -882,7 +897,7 @@ export function useGlobalExports({
       null;
     win.__gpuM4ParityGate = async (options?: M4ParityGateOptions): Promise<M4ParityGateResult> => {
       if (!m4ParityGate) {
-        const { createM4ParityGate } = await import('@/test/m4FeatureParityGate');
+        const { createM4ParityGate } = await loadM4ParityGateModule();
         m4ParityGate = createM4ParityGate({
           replay: async (
             capture,
@@ -929,6 +944,7 @@ export function useGlobalExports({
     win.__kritaPressureFullGate = async (options): Promise<KritaPressureGateResult> => {
       const resolvedOptions = options ?? {};
       const fallbackCapture = getLastStrokeCapture?.() ?? null;
+      const { resolveGateCaptureInput } = await loadM4ParityGateModule();
       const resolvedCapture = await resolveGateCaptureInput({
         capture: resolvedOptions.capture,
         fallbackCapture,
@@ -941,7 +957,7 @@ export function useGlobalExports({
         missingCaptureError: 'Missing capture input for krita pressure full gate',
       });
 
-      const { runKritaPressureGate } = await import('@/engine/kritaParityInput/testing/gateRunner');
+      const { runKritaPressureGate } = await loadKritaPressureGateModule();
       return runKritaPressureGate(resolvedCapture.capture, {
         baseline_version: resolvedOptions.baselineVersion ?? 'krita-5.2-default-wintab',
         threshold_version: resolvedOptions.thresholdVersion ?? 'krita-pressure-thresholds.v1',

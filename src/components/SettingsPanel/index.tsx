@@ -20,9 +20,9 @@ import {
   GPURenderScaleMode,
 } from '@/stores/settings';
 import { useI18n } from '@/i18n';
-import { useI18nStore } from '@/stores/i18n';
 import { useTabletStore, BackendType, InputBackpressureMode, TabletStatus } from '@/stores/tablet';
 import { detectPlatformKind } from '@/utils/platform';
+import { applyLanguageSelection } from '@/i18n/startup';
 import { PressureCurveEditor } from './PressureCurveEditor';
 import { ShortcutKeysSettings } from './ShortcutKeysSettings';
 import { BridgeSettings } from './BridgeSettings';
@@ -355,10 +355,8 @@ function AppearanceSettings() {
 
 function GeneralSettings() {
   const general = useSettingsStore((s) => s.general);
-  const setLanguage = useSettingsStore((s) => s.setLanguage);
   const setAutosaveIntervalMinutes = useSettingsStore((s) => s.setAutosaveIntervalMinutes);
   const setOpenLastFileOnStartup = useSettingsStore((s) => s.setOpenLastFileOnStartup);
-  const setLocale = useI18nStore((s) => s.setLocale);
   const { t, availableLocales } = useI18n();
   const [intervalInput, setIntervalInput] = useState(String(general.autosaveIntervalMinutes));
 
@@ -389,8 +387,7 @@ function GeneralSettings() {
             className="settings-select"
             value={general.language}
             onChange={(e) => {
-              const resolved = setLocale(e.target.value);
-              setLanguage(resolved);
+              applyLanguageSelection(e.target.value);
             }}
             aria-label={t('settings.general.language')}
           >
