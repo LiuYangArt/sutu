@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { Eye, Paintbrush, Ruler, SlidersHorizontal } from 'lucide-react';
+import { Eye, Paintbrush, Ruler, SlidersHorizontal, Waves } from 'lucide-react';
 import { useNonLinearSlider } from '@/hooks/useNonLinearSlider';
 import { useToolStore } from '@/stores/tool';
 import { usePanelStore } from '@/stores/panel';
@@ -145,6 +145,8 @@ export function BrushToolbar(): JSX.Element {
     setBrushOpacity,
     pressureSizeEnabled,
     togglePressureSize,
+    toolSmoothingMode,
+    toggleToolSmoothingMode,
     pressureFlowEnabled,
     togglePressureFlow,
     pressureOpacityEnabled,
@@ -296,6 +298,16 @@ export function BrushToolbar(): JSX.Element {
         aria-pressed={lineMode === 'ruler'}
       >
         <Ruler {...ICON_PROPS} />
+      </button>
+
+      <button
+        className={`tool-btn ${toolSmoothingMode === 'basic' ? 'active' : ''}`}
+        onClick={toggleToolSmoothingMode}
+        title={t('toolbar.brush.basicSmoothing')}
+        aria-label={t('toolbar.brush.basicSmoothing')}
+        aria-pressed={toolSmoothingMode === 'basic'}
+      >
+        <Waves {...ICON_PROPS} />
       </button>
 
       <div className="tiling-controls">

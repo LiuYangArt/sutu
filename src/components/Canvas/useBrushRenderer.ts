@@ -75,6 +75,7 @@ import {
   normalizeInputSource,
   type PaintInfo,
 } from '@/engine/kritaParityInput';
+import type { ToolSmoothingMode } from '@/engine/kritaParityInput/toolSmoothing/types';
 
 const MIN_ROUNDNESS = 0.01;
 const STROKE_PROGRESS_DISTANCE_PX = 1200;
@@ -194,6 +195,7 @@ function createPipelineConfig(params: {
   spacingPx: number;
   timedSpacingEnabled: boolean;
   maxIntervalMs: number;
+  toolSmoothingMode?: ToolSmoothingMode;
 }): KritaPressurePipelineConfig {
   return {
     pressure_enabled: true,
@@ -204,6 +206,7 @@ function createPipelineConfig(params: {
     spacing_px: params.spacingPx,
     max_interval_us: Math.max(1_000, Math.round(params.maxIntervalMs * 1000)),
     timed_spacing_enabled: params.timedSpacingEnabled,
+    tool_smoothing_mode: params.toolSmoothingMode ?? 'none',
   };
 }
 
@@ -228,6 +231,7 @@ function createInitialPipelineConfig(): KritaPressurePipelineConfig {
     spacingPx: 1,
     timedSpacingEnabled: timingConfig.timedSpacingEnabled,
     maxIntervalMs: timingConfig.maxIntervalMs,
+    toolSmoothingMode: 'none',
   });
 }
 
@@ -321,6 +325,7 @@ export interface BrushRenderConfig {
   maxBrushSpeedPxPerMs?: number;
   brushSpeedSmoothingSamples?: number;
   lowPressureAdaptiveSmoothingEnabled?: boolean;
+  toolSmoothingMode?: ToolSmoothingMode;
   pressureCurve: PressureCurve;
   texture?: BrushTexture | null; // Texture for sampled brushes (from ABR import)
   // Shape Dynamics settings (Photoshop-compatible)
@@ -1266,6 +1271,7 @@ export function useBrushRenderer({
           spacingPx: lastSpacingPxRef.current,
           timedSpacingEnabled: timingConfig.timedSpacingEnabled,
           maxIntervalMs: timingConfig.maxIntervalMs,
+          toolSmoothingMode: effectiveConfig.toolSmoothingMode,
         })
       );
 
@@ -1361,6 +1367,7 @@ export function useBrushRenderer({
             spacingPx: Math.max(0.5, secondarySpacingPx),
             timedSpacingEnabled: timingConfig.timedSpacingEnabled,
             maxIntervalMs: timingConfig.maxIntervalMs,
+            toolSmoothingMode: effectiveConfig.toolSmoothingMode,
           })
         );
 

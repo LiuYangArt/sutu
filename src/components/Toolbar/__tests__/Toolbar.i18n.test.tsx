@@ -48,6 +48,7 @@ function seedI18n(): void {
           'toolbar.brush.pressureAffectsSize': 'Pressure affects size',
           'toolbar.brush.pressureAffectsFlow': 'Pressure affects flow',
           'toolbar.brush.pressureAffectsOpacity': 'Pressure affects opacity',
+          'toolbar.brush.basicSmoothing': 'Basic Smoothing',
           'toolbar.brush.lineMode': 'Line Mode',
           'toolbar.brush.lineMode.classic': 'Classic',
           'toolbar.brush.lineMode.ruler': 'Ruler',
@@ -104,6 +105,7 @@ describe('Toolbar i18n rendering', () => {
       ...state,
       currentTool: 'brush',
       lineMode: 'ruler',
+      toolSmoothingMode: 'none',
       tilingEnabled: false,
       tilingPreviewEnabled: false,
     }));
@@ -165,6 +167,18 @@ describe('Toolbar i18n rendering', () => {
 
     fireEvent.click(previewButton);
     expect(useToolStore.getState().tilingPreviewEnabled).toBe(true);
+  });
+
+  it('renders brush smoothing toggle and toggles active state', () => {
+    render(<Toolbar />);
+
+    const button = screen.getByRole('button', { name: 'Basic Smoothing' });
+    expect(button).toBeInTheDocument();
+    expect(button).toHaveAttribute('aria-pressed', 'false');
+
+    fireEvent.click(button);
+
+    expect(useToolStore.getState().toolSmoothingMode).toBe('basic');
   });
 
   it('renders ruler toggle button and updates store when toggled', () => {

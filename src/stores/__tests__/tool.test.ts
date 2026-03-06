@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { useToolStore, DEFAULT_DUAL_BRUSH } from '../tool';
+import { useToolStore, DEFAULT_DUAL_BRUSH, resolveDefaultToolSmoothingMode } from '../tool';
 import { appHyphenStorageKey } from '@/constants/appMeta';
 
 interface PersistedBrushSettingsPayload {
@@ -8,6 +8,7 @@ interface PersistedBrushSettingsPayload {
     lineMode?: 'classic' | 'ruler';
     tilingEnabled?: boolean;
     tilingPreviewEnabled?: boolean;
+    toolSmoothingMode?: 'none' | 'basic';
     brushTexture?: PersistedTextureRef | null;
     brushProfile?: {
       texture?: PersistedTextureRef | null;
@@ -60,6 +61,7 @@ describe('ToolStore', () => {
       backgroundColor: '#ffffff',
       recentSwatches: [],
       lineMode: 'classic',
+      toolSmoothingMode: 'none',
       tilingEnabled: false,
       tilingPreviewEnabled: false,
       brushFlow: 1,
@@ -176,6 +178,25 @@ describe('ToolStore', () => {
     });
   });
 
+  describe('tool smoothing mode', () => {
+    it('resolves web mac default to basic', () => {
+      expect(resolveDefaultToolSmoothingMode('macos', 'web')).toBe('basic');
+      expect(resolveDefaultToolSmoothingMode('windows', 'web')).toBe('none');
+      expect(resolveDefaultToolSmoothingMode('macos', 'tauri')).toBe('none');
+    });
+
+    it('toggles between none and basic', () => {
+      const store = useToolStore.getState();
+      expect(store.toolSmoothingMode).toBe('none');
+
+      store.toggleToolSmoothingMode();
+      expect(useToolStore.getState().toolSmoothingMode).toBe('basic');
+
+      store.toggleToolSmoothingMode();
+      expect(useToolStore.getState().toolSmoothingMode).toBe('none');
+    });
+  });
+
   describe('setBrushSize', () => {
     it('should set brush size', () => {
       const store = useToolStore.getState();
@@ -280,6 +301,14 @@ describe('ToolStore', () => {
 
       const parsed = readPersistedBrushSettings();
       expect(parsed.state?.lineMode).toBe('classic');
+    });
+
+    it('persists tool smoothing mode', () => {
+      const store = useToolStore.getState();
+      store.setToolSmoothingMode('basic');
+
+      const parsed = readPersistedBrushSettings();
+      expect(parsed.state?.toolSmoothingMode).toBe('basic');
     });
 
     it('persists recent swatches with canonical order', () => {
@@ -480,6 +509,23 @@ describe('ToolStore', () => {
 
       const state = useToolStore.getState();
       expect(state.lineMode).toBe('classic');
+    });
+
+    it('migrates v12 payload by defaulting tool smoothing mode when missing', async () => {
+      window.localStorage.setItem(
+        appHyphenStorageKey('brush-settings'),
+        JSON.stringify({
+          state: {
+            brushColor: '#112233',
+          },
+          version: 12,
+        })
+      );
+
+      await useToolStore.persist.rehydrate();
+
+      const state = useToolStore.getState();
+      expect(state.toolSmoothingMode).toBe('none');
     });
   });
 
