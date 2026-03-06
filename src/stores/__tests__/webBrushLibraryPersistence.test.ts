@@ -216,6 +216,47 @@ describe('webBrushLibraryPersistence', () => {
     expect(restored.issue.code).toBe('corrupt-data');
   });
 
+  it('repairs nested preset and tip records written by older broken web imports', async () => {
+    await seedRuntimeAssets();
+    await persistWebBrushLibraryState(TEST_SNAPSHOT, [TEST_PATTERN_INFO]);
+
+    setIndexedDbRecord(TEST_DB, SNAPSHOT_STORE, SNAPSHOT_KEY, {
+      id: SNAPSHOT_KEY,
+      snapshot: {
+        presets: [
+          {
+            preset: {
+              ...TEST_SNAPSHOT.presets[0],
+            },
+            tipId: TEST_TEXTURE_ID,
+            group: 'Imported',
+            source: 'example.abr',
+            contentHash: 'hash-preset-1',
+          },
+        ],
+        tips: [
+          {
+            tip: {
+              ...TEST_SNAPSHOT.tips[0],
+            },
+            source: 'example.abr',
+            contentHash: 'hash-tip-1',
+          },
+        ],
+        groups: [{ name: 'Imported', preset_ids: ['web-preset-1'] }],
+      },
+      patterns: [TEST_PATTERN_INFO],
+    });
+
+    const restored = await loadPersistedWebBrushLibraryState();
+    expect(restored.kind).toBe('success');
+    if (restored.kind !== 'success') {
+      throw new Error('expected repaired load result');
+    }
+
+    expect(restored.state.snapshot).toEqual(TEST_SNAPSHOT);
+  });
+
   it('migrates legacy localStorage payload into IndexedDB once', async () => {
     await writeTextFile(LEGACY_FILE, buildLegacyPayload(), {
       baseDir: BaseDirectory.AppConfig,

@@ -1,6 +1,6 @@
 import { BaseDirectory, exists, readTextFile, writeTextFile } from '@/platform/adapter';
 import type { PatternInfo } from '@/components/BrushPanel/types';
-import type { BrushLibrarySnapshot } from '@/stores/brushLibraryShared';
+import { coerceBrushLibrarySnapshot, type BrushLibrarySnapshot } from '@/stores/brushLibraryShared';
 import { getCachedBrushTexture, registerBrushTextureGray } from '@/utils/brushLoader';
 import { patternManager } from '@/utils/patternManager';
 
@@ -341,15 +341,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
 
-function isValidSnapshot(value: unknown): value is BrushLibrarySnapshot {
-  return (
-    isRecord(value) &&
-    Array.isArray(value.presets) &&
-    Array.isArray(value.tips) &&
-    Array.isArray(value.groups)
-  );
-}
-
 function isValidPatternList(value: unknown): value is PatternInfo[] {
   return Array.isArray(value);
 }
@@ -557,11 +548,12 @@ async function loadFromIndexedDb(db: IDBDatabase): Promise<
     snapshotTx.objectStore(SNAPSHOT_STORE).get(SNAPSHOT_KEY)
   );
   await transactionDone(snapshotTx);
-  if (
-    !isRecord(snapshotResult) ||
-    !isValidSnapshot(snapshotResult.snapshot) ||
-    !isValidPatternList(snapshotResult.patterns)
-  ) {
+  if (!isRecord(snapshotResult) || !isValidPatternList(snapshotResult.patterns)) {
+    throw createIssue('corrupt-data', 'read-snapshot', 'Brush library snapshot is invalid', meta);
+  }
+
+  const normalizedSnapshot = coerceBrushLibrarySnapshot(snapshotResult.snapshot);
+  if (!normalizedSnapshot) {
     throw createIssue('corrupt-data', 'read-snapshot', 'Brush library snapshot is invalid', meta);
   }
 
@@ -602,7 +594,7 @@ async function loadFromIndexedDb(db: IDBDatabase): Promise<
 
   return {
     kind: 'success',
-    snapshot: snapshotResult.snapshot,
+    snapshot: normalizedSnapshot,
     patterns: snapshotResult.patterns,
     meta,
   };
@@ -674,12 +666,13 @@ async function loadLegacyPayload(): Promise<
       baseDir: BaseDirectory.AppConfig,
     });
     const parsed = JSON.parse(raw) as Partial<LegacyPersistedWebBrushLibraryPayload>;
+    const normalizedSnapshot = coerceBrushLibrarySnapshot(parsed.snapshot);
     if (parsed.version === 0) {
       return { kind: 'none' };
     }
     if (
       parsed.version !== 1 ||
-      !isValidSnapshot(parsed.snapshot) ||
+      !normalizedSnapshot ||
       !Array.isArray(parsed.tipTextures) ||
       !Array.isArray(parsed.patternPayloads) ||
       !isValidPatternList(parsed.patterns)
@@ -697,7 +690,7 @@ async function loadLegacyPayload(): Promise<
     return {
       kind: 'success',
       state: {
-        snapshot: parsed.snapshot,
+        snapshot: normalizedSnapshot,
         patterns: parsed.patterns,
         tipTextures: parsed.tipTextures.map((texture) => ({
           id: texture.id,
@@ -798,7 +791,22 @@ export async function persistWebBrushLibraryState(
   snapshot: BrushLibrarySnapshot,
   patterns: PatternInfo[]
 ): Promise<PersistWebBrushLibraryResult> {
-  const payload = makePendingPersistPayload(snapshot, patterns);
+  const normalizedSnapshot = coerceBrushLibrarySnapshot(snapshot);
+  if (!normalizedSnapshot) {
+    const meta = defaultMeta();
+    return {
+      ok: false,
+      storageInfo: buildStorageInfo(await readNavigatorStorageEstimate(), meta),
+      issue: createIssue(
+        'corrupt-data',
+        'write-transaction',
+        'Brush library snapshot is invalid',
+        meta
+      ),
+    };
+  }
+
+  const payload = makePendingPersistPayload(normalizedSnapshot, patterns);
 
   let db: IDBDatabase | null = null;
   let meta = defaultMeta();

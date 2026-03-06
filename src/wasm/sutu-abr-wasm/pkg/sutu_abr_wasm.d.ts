@@ -3,11 +3,26 @@
 
 export function import_abr_from_bytes(data: Uint8Array, options: any): any;
 
+export function import_abr_to_library_from_bytes(
+  data: Uint8Array,
+  current_snapshot: any,
+  source_label: string,
+  options: any
+): any;
+
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
 
 export interface InitOutput {
   readonly memory: WebAssembly.Memory;
   readonly import_abr_from_bytes: (a: number, b: number, c: any) => [number, number, number];
+  readonly import_abr_to_library_from_bytes: (
+    a: number,
+    b: number,
+    c: any,
+    d: number,
+    e: number,
+    f: any
+  ) => [number, number, number];
   readonly __wbindgen_malloc: (a: number, b: number) => number;
   readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
   readonly __wbindgen_exn_store: (a: number) => void;

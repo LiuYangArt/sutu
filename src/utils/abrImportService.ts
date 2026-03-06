@@ -1,6 +1,7 @@
 import { t } from '@/i18n';
 import { getRuntimeAdapterKind, invoke, open } from '@/platform/adapter';
 import type { ImportAbrOptions, ImportAbrResult } from '@/components/BrushPanel/types';
+import { coerceBrushLibrarySnapshot, type BrushLibrarySnapshot } from '@/stores/brushLibraryShared';
 import { patternManager } from '@/utils/patternManager';
 import { registerBrushTextureGray } from '@/utils/brushLoader';
 
@@ -47,9 +48,28 @@ interface WebImportAbrResult extends ImportAbrResult {
   warnings?: AbrImportWarning[];
 }
 
+export interface WebBrushLibraryImportResult {
+  importedPresetCount: number;
+  skippedPresetCount: number;
+  importedTipCount: number;
+  skippedTipCount: number;
+  snapshot: BrushLibrarySnapshot;
+  patterns: ImportAbrResult['patterns'];
+  tipTextures: WebTipTexturePayload[];
+  patternPayloads: WebPatternPayload[];
+  warnings?: AbrImportWarning[];
+  benchmark: ImportAbrResult['benchmark'];
+}
+
 type AbrWasmModule = {
   default: (input?: unknown) => Promise<unknown>;
   import_abr_from_bytes: (data: Uint8Array, options: unknown) => unknown;
+  import_abr_to_library_from_bytes: (
+    data: Uint8Array,
+    currentSnapshot: unknown,
+    sourceLabel: string,
+    options: unknown
+  ) => unknown;
 };
 
 let abrWasmModulePromise: Promise<AbrWasmModule> | null = null;
@@ -150,10 +170,35 @@ function registerWebPayloadAssets(rawResult: WebImportAbrResult): void {
   }
 }
 
+function registerWebBrushLibraryAssets(rawResult: WebBrushLibraryImportResult): void {
+  for (const texture of rawResult.tipTextures ?? []) {
+    registerBrushTextureGray(
+      texture.id,
+      texture.width,
+      texture.height,
+      toUint8Array(texture.grayBytes)
+    );
+  }
+
+  for (const payload of rawResult.patternPayloads ?? []) {
+    try {
+      patternManager.registerPattern({
+        id: payload.id,
+        width: payload.width,
+        height: payload.height,
+        data: toUint8Array(payload.rgbaBytes),
+      });
+    } catch (error) {
+      console.warn('[ABR Import] Failed to register brush library pattern payload:', error);
+    }
+  }
+}
+
 async function loadAbrWasmModule(): Promise<AbrWasmModule> {
   if (!abrWasmModulePromise) {
     abrWasmModulePromise = (async () => {
-      const mod = (await import('@/wasm/sutu-abr-wasm/pkg/sutu_abr_wasm')) as AbrWasmModule;
+      const mod =
+        (await import('@/wasm/sutu-abr-wasm/pkg/sutu_abr_wasm')) as unknown as AbrWasmModule;
       await mod.default();
       return mod;
     })();
@@ -272,4 +317,41 @@ export async function importAbrFromSource(
     result,
     warnings,
   };
+}
+
+export async function importAbrToBrushLibraryFromSource(
+  source: Extract<AbrImportSource, { kind: 'file' }>,
+  currentSnapshot: BrushLibrarySnapshot,
+  options?: ImportAbrOptions
+): Promise<WebBrushLibraryImportResult> {
+  const data = new Uint8Array(await source.file.arrayBuffer());
+  const wasm = await loadAbrWasmModule();
+  const sourceLabel = getAbrImportSourceLabel(source);
+  const normalizedCurrentSnapshot = coerceBrushLibrarySnapshot(currentSnapshot);
+  if (!normalizedCurrentSnapshot) {
+    throw new Error('Current web brush library snapshot is invalid');
+  }
+  const rawResult = wasm.import_abr_to_library_from_bytes(
+    data,
+    normalizedCurrentSnapshot,
+    sourceLabel,
+    options ?? null
+  ) as WebBrushLibraryImportResult;
+  const normalizedSnapshot = coerceBrushLibrarySnapshot(rawResult.snapshot);
+  if (!normalizedSnapshot) {
+    throw new Error('Web ABR import returned an invalid brush library snapshot');
+  }
+  rawResult.snapshot = normalizedSnapshot;
+
+  registerWebBrushLibraryAssets(rawResult);
+  rawResult.warnings = buildNormalizedWarnings(
+    {
+      presets: rawResult.snapshot.presets,
+      tips: rawResult.snapshot.tips,
+      patterns: rawResult.patterns,
+      benchmark: rawResult.benchmark,
+    },
+    rawResult.warnings ?? []
+  );
+  return rawResult;
 }

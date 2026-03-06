@@ -16,8 +16,7 @@ import type {
 import { applyPresetToToolStore } from '@/components/BrushPanel/settings/BrushPresets';
 import {
   formatAbrImportWarnings,
-  getAbrImportSourceLabel,
-  importAbrFromSource,
+  importAbrToBrushLibraryFromSource,
   type AbrImportSource,
   type AbrImportWarning,
 } from '@/utils/abrImportService';
@@ -32,6 +31,7 @@ import {
   type WebBrushLibraryStorageInfo,
 } from '@/stores/webBrushLibraryPersistence';
 import {
+  coerceBrushLibrarySnapshot,
   type BrushLibraryGroup,
   type BrushLibraryPreset,
   type BrushLibrarySnapshot,
@@ -175,10 +175,15 @@ function normalizePreset(preset: BrushLibraryPreset): BrushLibraryPreset {
 }
 
 function normalizeSnapshot(snapshot: BrushLibrarySnapshot): BrushLibrarySnapshot {
+  const coerced = coerceBrushLibrarySnapshot(snapshot);
+  if (!coerced) {
+    return createEmptySnapshot();
+  }
+
   return {
-    presets: snapshot.presets.map(normalizePreset),
-    tips: snapshot.tips,
-    groups: snapshot.groups,
+    presets: coerced.presets.map(normalizePreset),
+    tips: coerced.tips,
+    groups: coerced.groups,
   };
 }
 
@@ -249,76 +254,50 @@ function buildImportAbrOptions(): ImportAbrOptions {
   };
 }
 
-function hashStringFNV1a(text: string): string {
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < text.length; i += 1) {
-    hash ^= text.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return `web-${(hash >>> 0).toString(16)}`;
-}
-
-function buildTipContentHash(tip: BrushTipResource): string {
-  return hashStringFNV1a(
-    JSON.stringify({
-      id: tip.id,
-      sourceUuid: tip.sourceUuid ?? null,
-      name: tip.name,
-      diameter: tip.diameter,
-      spacing: tip.spacing,
-      hardness: tip.hardness,
-      angle: tip.angle,
-      roundness: tip.roundness,
-      hasTexture: tip.hasTexture,
-      textureWidth: tip.textureWidth ?? null,
-      textureHeight: tip.textureHeight ?? null,
-    })
-  );
-}
-
-function buildPresetContentHash(preset: BrushLibraryPreset): string {
-  return hashStringFNV1a(
-    JSON.stringify({
-      id: preset.id,
-      sourceUuid: preset.sourceUuid ?? null,
-      name: preset.name,
-      diameter: preset.diameter,
-      spacing: preset.spacing,
-      hardness: preset.hardness,
-      angle: preset.angle,
-      roundness: preset.roundness,
-      hasTexture: preset.hasTexture,
-      tipId: preset.tipId ?? null,
-      textureSettings: preset.textureSettings ?? null,
-      dualBrushSettings: preset.dualBrushSettings ?? null,
-    })
-  );
-}
-
-function deriveImportGroupName(sourceLabel: string): string {
-  const normalized = sourceLabel.replace(/\\/g, '/');
-  const filename = normalized.split('/').pop() ?? '';
-  const fileStem = filename.replace(/\.[^.]+$/, '').trim();
-  return fileStem.length > 0 ? fileStem : 'Imported';
-}
-
-function buildGroupsFromPresets(presets: BrushLibraryPreset[]): BrushLibraryGroup[] {
+function reconcileGroups(snapshot: BrushLibrarySnapshot): BrushLibraryGroup[] {
+  const presetMap = new Map(snapshot.presets.map((preset) => [preset.id, preset]));
   const grouped = new Map<string, string[]>();
-  for (const preset of presets) {
-    if (!preset.group) {
+  const groupedIds = new Set<string>();
+
+  const ensureGroup = (name: string): string[] => {
+    const existing = grouped.get(name);
+    if (existing) {
+      return existing;
+    }
+    const created: string[] = [];
+    grouped.set(name, created);
+    return created;
+  };
+
+  for (const group of snapshot.groups) {
+    const ids = ensureGroup(group.name);
+    for (const presetId of group.presetIds) {
+      if (groupedIds.has(presetId)) {
+        continue;
+      }
+      const preset = presetMap.get(presetId);
+      if (!preset || preset.group !== group.name) {
+        continue;
+      }
+      ids.push(presetId);
+      groupedIds.add(presetId);
+    }
+  }
+
+  for (const preset of snapshot.presets) {
+    if (!preset.group || groupedIds.has(preset.id)) {
       continue;
     }
-    const ids = grouped.get(preset.group) ?? [];
-    ids.push(preset.id);
-    grouped.set(preset.group, ids);
+    ensureGroup(preset.group).push(preset.id);
+    groupedIds.add(preset.id);
   }
 
   return [...grouped.entries()]
+    .filter(([, presetIds]) => presetIds.length > 0)
     .map(([name, presetIds]) => ({
       name,
       presetIds,
-    }))
-    .sort((left, right) => left.name.localeCompare(right.name));
+    }));
 }
 
 function createEmptySnapshot(): BrushLibrarySnapshot {
@@ -329,13 +308,19 @@ function createEmptySnapshot(): BrushLibrarySnapshot {
   };
 }
 
+function addReferencedTipId(ids: Set<string>, tipId: string | null | undefined): void {
+  if (tipId) {
+    ids.add(tipId);
+  }
+}
+
 function getReferencedTipIds(snapshot: BrushLibrarySnapshot): Set<string> {
   const ids = new Set<string>();
   for (const preset of snapshot.presets) {
-    if (!preset.hasTexture) {
-      continue;
+    if (preset.hasTexture) {
+      addReferencedTipId(ids, preset.tipId ?? preset.id);
     }
-    ids.add(preset.tipId ?? preset.id);
+    addReferencedTipId(ids, preset.dualBrushSettings?.brushId ?? null);
   }
   return ids;
 }
@@ -376,7 +361,7 @@ function pruneWebSnapshotResources(
   const nextSnapshot = normalizeSnapshot({
     presets: snapshot.presets,
     tips: nextTips,
-    groups: buildGroupsFromPresets(snapshot.presets),
+    groups: reconcileGroups(snapshot),
   });
 
   return {
@@ -430,74 +415,6 @@ function mergeStorageInfo(
   next?: WebBrushLibraryStorageInfo | null
 ): WebBrushLibraryStorageInfo | null {
   return next ?? current;
-}
-
-function buildWebImportResult(
-  currentSnapshot: BrushLibrarySnapshot,
-  sourceLabel: string,
-  importedPresets: BrushPreset[],
-  importedTips: BrushPreset[],
-  warnings: AbrImportWarning[]
-): BrushLibraryImportResult {
-  const tipsById = new Map(currentSnapshot.tips.map((tip) => [tip.id, tip]));
-  const presetsById = new Map(currentSnapshot.presets.map((preset) => [preset.id, preset]));
-
-  let importedTipCount = 0;
-  let skippedTipCount = 0;
-  for (const tip of importedTips) {
-    if (tipsById.has(tip.id)) {
-      skippedTipCount += 1;
-      continue;
-    }
-
-    const nextTip: BrushTipResource = {
-      ...tip,
-      source: sourceLabel,
-      contentHash: '',
-    };
-    nextTip.contentHash = buildTipContentHash(nextTip);
-    tipsById.set(nextTip.id, nextTip);
-    importedTipCount += 1;
-  }
-
-  const groupName = deriveImportGroupName(sourceLabel);
-  let importedPresetCount = 0;
-  let skippedPresetCount = 0;
-  for (const preset of importedPresets) {
-    if (presetsById.has(preset.id)) {
-      skippedPresetCount += 1;
-      continue;
-    }
-
-    const nextPreset: BrushLibraryPreset = normalizePreset({
-      ...preset,
-      tipId: preset.tipId ?? (preset.hasTexture ? preset.id : null),
-      group: groupName,
-      source: sourceLabel,
-      contentHash: '',
-    });
-    nextPreset.contentHash = buildPresetContentHash(nextPreset);
-    presetsById.set(nextPreset.id, nextPreset);
-    importedPresetCount += 1;
-  }
-
-  const nextSnapshot = normalizeSnapshot({
-    presets: [...presetsById.values()].sort(
-      (left, right) =>
-        (left.group ?? '').localeCompare(right.group ?? '') || left.name.localeCompare(right.name)
-    ),
-    tips: [...tipsById.values()].sort((left, right) => left.name.localeCompare(right.name)),
-    groups: buildGroupsFromPresets([...presetsById.values()]),
-  });
-
-  return {
-    importedPresetCount,
-    skippedPresetCount,
-    importedTipCount,
-    skippedTipCount,
-    warnings,
-    snapshot: nextSnapshot,
-  };
 }
 
 function persistSelectionToSettings(selection: BrushPresetSelectionByTool): void {
@@ -726,7 +643,7 @@ export const useBrushLibraryStore = create<BrushLibraryState>((set, get) => {
     const previousPatternIds = new Set(
       useToolStore.getState().patterns.map((pattern) => pattern.id)
     );
-    const nextState = pruneWebSnapshotResources(nextSnapshot, nextPatterns);
+    const nextState = pruneWebSnapshotResources(normalizeSnapshot(nextSnapshot), nextPatterns);
     const removedTipIds = nextState.removedTipIds.filter((id) =>
       previousSnapshot.tips.some((tip) => tip.id === id)
     );
@@ -880,25 +797,18 @@ export const useBrushLibraryStore = create<BrushLibraryState>((set, get) => {
           return normalized;
         }
 
-        const execution = await importAbrFromSource(source, options);
         const currentSnapshot: BrushLibrarySnapshot = {
           presets: get().presets,
           tips: get().tips,
           groups: get().groups,
         };
-        const webResult = buildWebImportResult(
-          currentSnapshot,
-          getAbrImportSourceLabel(source),
-          execution.result.presets,
-          execution.result.tips,
-          execution.warnings
-        );
+        const webResult = await importAbrToBrushLibraryFromSource(source, currentSnapshot, options);
 
         const warningMessages = formatAbrImportWarnings(webResult.warnings ?? []);
         const existingPatterns = useToolStore.getState().patterns;
         const nextPatterns = [...existingPatterns];
         const existingPatternIds = new Set(existingPatterns.map((pattern) => pattern.id));
-        for (const pattern of execution.result.patterns) {
+        for (const pattern of webResult.patterns) {
           if (existingPatternIds.has(pattern.id)) {
             continue;
           }

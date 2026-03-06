@@ -2,6 +2,14 @@
 /* eslint-disable */
 export const memory: WebAssembly.Memory;
 export const import_abr_from_bytes: (a: number, b: number, c: any) => [number, number, number];
+export const import_abr_to_library_from_bytes: (
+  a: number,
+  b: number,
+  c: any,
+  d: number,
+  e: number,
+  f: any
+) => [number, number, number];
 export const __wbindgen_malloc: (a: number, b: number) => number;
 export const __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
 export const __wbindgen_exn_store: (a: number) => void;

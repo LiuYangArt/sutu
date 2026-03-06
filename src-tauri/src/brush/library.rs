@@ -2,66 +2,18 @@
 
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use crate::abr::BrushPreset;
 use crate::app_meta::APP_CONFIG_DIR_NAME;
+use crate::brush::library_import::{hash_preset, merge_abr_import_into_library_snapshot};
 use crate::brush::{clone_cached_brush, delete_cached_brush};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BrushTipResource {
-    #[serde(flatten)]
-    pub tip: BrushPreset,
-    pub source: String,
-    pub content_hash: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BrushLibraryPreset {
-    #[serde(flatten)]
-    pub preset: BrushPreset,
-    pub tip_id: Option<String>,
-    pub group: Option<String>,
-    pub source: String,
-    pub content_hash: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BrushLibraryPresetPayload {
-    pub preset: BrushPreset,
-    pub tip_id: Option<String>,
-    pub group: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BrushLibraryGroup {
-    pub name: String,
-    pub preset_ids: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BrushLibrarySnapshot {
-    pub presets: Vec<BrushLibraryPreset>,
-    pub tips: Vec<BrushTipResource>,
-    pub groups: Vec<BrushLibraryGroup>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BrushLibraryImportResult {
-    pub imported_preset_count: usize,
-    pub skipped_preset_count: usize,
-    pub imported_tip_count: usize,
-    pub skipped_tip_count: usize,
-    pub snapshot: BrushLibrarySnapshot,
-}
+pub use crate::brush::library_contract::{
+    BrushLibraryGroup, BrushLibraryImportResult, BrushLibraryPreset, BrushLibraryPresetPayload,
+    BrushLibrarySnapshot, BrushTipResource,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -130,6 +82,24 @@ impl BrushLibrary {
         Ok(())
     }
 
+    fn replace_snapshot(&mut self, snapshot: BrushLibrarySnapshot) {
+        let mut next_index = BrushLibraryIndex::default();
+
+        for preset in snapshot.presets {
+            next_index.presets.insert(preset.preset.id.clone(), preset);
+        }
+        for tip in snapshot.tips {
+            next_index.tips.insert(tip.tip.id.clone(), tip);
+        }
+        for group in snapshot.groups {
+            next_index.groups.insert(group.name, group.preset_ids);
+        }
+
+        self.index = next_index;
+        self.cleanup_groups();
+        self.dirty = true;
+    }
+
     pub fn snapshot(&self) -> BrushLibrarySnapshot {
         let mut presets: Vec<_> = self.index.presets.values().cloned().collect();
         presets.sort_by(|a, b| {
@@ -167,122 +137,19 @@ impl BrushLibrary {
         presets: Vec<BrushPreset>,
         tips: Vec<BrushPreset>,
     ) -> Result<BrushLibraryImportResult, String> {
-        let source = source_path.to_string();
-        let group_name = Path::new(source_path)
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or("Imported")
-            .to_string();
+        let current_snapshot = self.snapshot();
+        let import_plan =
+            merge_abr_import_into_library_snapshot(&current_snapshot, source_path, presets, tips);
 
-        let mut imported_tip_count = 0usize;
-        let mut skipped_tip_count = 0usize;
-        let mut imported_preset_count = 0usize;
-        let mut skipped_preset_count = 0usize;
-
-        let mut tip_aliases: HashMap<String, String> = HashMap::new();
-
-        for mut tip in tips {
-            let incoming_tip_id = tip.id.clone();
-            let source_uuid = sanitize_optional_id(tip.source_uuid.as_deref());
-            let content_hash = hash_tip(&tip);
-
-            let existing_tip_id = source_uuid
-                .as_deref()
-                .and_then(|uuid| self.find_tip_id_by_source_uuid(uuid))
-                .or_else(|| self.find_tip_id_by_content_hash(&content_hash));
-
-            let resolved_tip_id = if let Some(existing_id) = existing_tip_id {
-                skipped_tip_count += 1;
-                existing_id
-            } else {
-                let unique_tip_id = self.ensure_unique_tip_id(&incoming_tip_id);
-                if unique_tip_id != incoming_tip_id {
-                    let _ = clone_cached_brush(&incoming_tip_id, &unique_tip_id);
-                }
-                tip.id = unique_tip_id.clone();
-
-                let resource = BrushTipResource {
-                    tip,
-                    source: source.clone(),
-                    content_hash,
-                };
-                self.index.tips.insert(unique_tip_id.clone(), resource);
-                imported_tip_count += 1;
-                self.dirty = true;
-                unique_tip_id
-            };
-
-            tip_aliases.insert(incoming_tip_id, resolved_tip_id.clone());
-            if let Some(uuid) = source_uuid {
-                tip_aliases.insert(uuid, resolved_tip_id.clone());
+        for asset_plan in &import_plan.tip_asset_plans {
+            if asset_plan.should_store_asset && asset_plan.incoming_id != asset_plan.resolved_id {
+                let _ = clone_cached_brush(&asset_plan.incoming_id, &asset_plan.resolved_id);
             }
         }
 
-        for mut preset in presets {
-            let primary_tip_id = self.resolve_primary_tip_id(&preset, &tip_aliases);
-            let mapped_dual = preset
-                .dual_brush_settings
-                .as_ref()
-                .and_then(|dual| dual.brush_id.as_ref())
-                .and_then(|id| tip_aliases.get(id).cloned())
-                .or_else(|| {
-                    preset
-                        .dual_brush_settings
-                        .as_ref()
-                        .and_then(|dual| dual.brush_id.clone())
-                        .and_then(|id| self.resolve_tip_candidate(&id))
-                });
-
-            if let Some(dual) = preset.dual_brush_settings.as_mut() {
-                dual.brush_id = mapped_dual;
-            }
-
-            let source_uuid = sanitize_optional_id(preset.source_uuid.as_deref());
-            let content_hash = hash_preset(&preset, primary_tip_id.as_deref());
-            let duplicate_preset_id = source_uuid
-                .as_deref()
-                .and_then(|uuid| self.find_preset_id_by_source_uuid(uuid))
-                .or_else(|| self.find_preset_id_by_content_hash(&content_hash));
-
-            if duplicate_preset_id.is_some() {
-                skipped_preset_count += 1;
-                continue;
-            }
-
-            let incoming_id = preset.id.clone();
-            let unique_id = self.ensure_unique_preset_id(&incoming_id);
-            preset.id = unique_id.clone();
-
-            let entry = BrushLibraryPreset {
-                preset,
-                tip_id: primary_tip_id,
-                group: Some(group_name.clone()),
-                source: source.clone(),
-                content_hash,
-            };
-
-            self.index.presets.insert(unique_id.clone(), entry);
-            self.index
-                .groups
-                .entry(group_name.clone())
-                .or_default()
-                .push(unique_id);
-
-            imported_preset_count += 1;
-            self.dirty = true;
-        }
-
-        self.cleanup_groups();
+        self.replace_snapshot(import_plan.result.snapshot.clone());
         self.save().map_err(|e| e.to_string())?;
-
-        Ok(BrushLibraryImportResult {
-            imported_preset_count,
-            skipped_preset_count,
-            imported_tip_count,
-            skipped_tip_count,
-            snapshot: self.snapshot(),
-        })
+        Ok(import_plan.result)
     }
 
     pub fn rename_preset(&mut self, id: &str, new_name: String) -> Result<(), String> {
@@ -541,34 +408,6 @@ impl BrushLibrary {
         Ok(created)
     }
 
-    fn resolve_primary_tip_id(
-        &self,
-        preset: &BrushPreset,
-        tip_aliases: &HashMap<String, String>,
-    ) -> Option<String> {
-        if !preset.has_texture {
-            return None;
-        }
-
-        tip_aliases
-            .get(&preset.id)
-            .cloned()
-            .or_else(|| {
-                preset
-                    .source_uuid
-                    .as_deref()
-                    .and_then(|uuid| tip_aliases.get(uuid))
-                    .cloned()
-            })
-            .or_else(|| self.resolve_tip_candidate(&preset.id))
-            .or_else(|| {
-                preset
-                    .source_uuid
-                    .as_deref()
-                    .and_then(|uuid| self.find_tip_id_by_source_uuid(uuid))
-            })
-    }
-
     fn resolve_tip_candidate(&self, candidate: &str) -> Option<String> {
         if self.index.tips.contains_key(candidate) {
             return Some(candidate.to_string());
@@ -590,10 +429,6 @@ impl BrushLibrary {
         }
     }
 
-    fn ensure_unique_tip_id(&self, preferred: &str) -> String {
-        ensure_unique_id(preferred, |id| self.index.tips.contains_key(id))
-    }
-
     fn ensure_unique_preset_id(&self, preferred: &str) -> String {
         ensure_unique_id(preferred, |id| self.index.presets.contains_key(id))
     }
@@ -604,30 +439,6 @@ impl BrushLibrary {
             .values()
             .find(|tip| tip.tip.source_uuid.as_deref() == Some(source_uuid))
             .map(|tip| tip.tip.id.clone())
-    }
-
-    fn find_tip_id_by_content_hash(&self, content_hash: &str) -> Option<String> {
-        self.index
-            .tips
-            .values()
-            .find(|tip| tip.content_hash == content_hash)
-            .map(|tip| tip.tip.id.clone())
-    }
-
-    fn find_preset_id_by_source_uuid(&self, source_uuid: &str) -> Option<String> {
-        self.index
-            .presets
-            .values()
-            .find(|preset| preset.preset.source_uuid.as_deref() == Some(source_uuid))
-            .map(|preset| preset.preset.id.clone())
-    }
-
-    fn find_preset_id_by_content_hash(&self, content_hash: &str) -> Option<String> {
-        self.index
-            .presets
-            .values()
-            .find(|preset| preset.content_hash == content_hash)
-            .map(|preset| preset.preset.id.clone())
     }
 
     fn remove_preset_from_groups(&mut self, preset_id: &str) {
@@ -676,36 +487,6 @@ where
         }
         suffix += 1;
     }
-}
-
-fn sanitize_optional_id(value: Option<&str>) -> Option<String> {
-    value
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-        .map(ToString::to_string)
-}
-
-fn hash_tip(tip: &BrushPreset) -> String {
-    let mut normalized = tip.clone();
-    normalized.id.clear();
-    normalized.name.clear();
-
-    hash_serde(&("tip", normalized))
-}
-
-fn hash_preset(preset: &BrushPreset, tip_id: Option<&str>) -> String {
-    let mut normalized = preset.clone();
-    normalized.id.clear();
-    normalized.name.clear();
-
-    hash_serde(&("preset", normalized, tip_id))
-}
-
-fn hash_serde<T: Serialize>(value: &T) -> String {
-    let bytes = serde_json::to_vec(value).unwrap_or_default();
-    let mut hasher = Sha256::new();
-    hasher.update(bytes);
-    hex::encode(hasher.finalize())
 }
 
 fn unique_id_token() -> String {
