@@ -1,0 +1,61 @@
+export type ProjectFormat = 'ora' | 'psd';
+
+export type BinaryPayload = Uint8Array | number[] | ArrayBuffer;
+
+export interface BackendBenchmark {
+  sessionId: string;
+  filePath: string;
+  format: string;
+  fileReadMs: number;
+  formatParseMs: number;
+  decodeCacheMs: number;
+  totalMs: number;
+  layerCount: number;
+}
+
+export interface LayerDataV2 {
+  id: string;
+  name: string;
+  type: string;
+  visible: boolean;
+  locked: boolean;
+  opacity: number;
+  blendMode: string;
+  isBackground?: boolean;
+  offsetX: number;
+  offsetY: number;
+  layerPngBytes?: BinaryPayload;
+  legacyImageDataBase64?: string;
+}
+
+export interface ProjectDataV2 {
+  width: number;
+  height: number;
+  dpi: number;
+  layers: LayerDataV2[];
+  flattenedPngBytes?: BinaryPayload;
+  thumbnailPngBytes?: BinaryPayload;
+  legacyFlattenedImageBase64?: string;
+  legacyThumbnailBase64?: string;
+  benchmark?: BackendBenchmark;
+}
+
+export interface LayerImageLoadPayload {
+  id: string;
+  imageData?: string;
+  pngBytes?: BinaryPayload;
+  offsetX?: number;
+  offsetY?: number;
+}
+
+export interface FormatWorkerError {
+  code?: string;
+  message: string;
+}
+
+export function toUint8Array(value?: BinaryPayload): Uint8Array | undefined {
+  if (!value) return undefined;
+  if (value instanceof Uint8Array) return value;
+  if (value instanceof ArrayBuffer) return new Uint8Array(value);
+  return Uint8Array.from(value);
+}

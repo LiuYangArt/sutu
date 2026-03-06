@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const coreMocks = vi.hoisted(() => ({
   invoke: vi.fn(),
+  getRuntimeAdapterKind: vi.fn(),
 }));
 
 const dialogMocks = vi.hoisted(() => ({
@@ -23,6 +24,7 @@ const fsMocks = vi.hoisted(() => ({
 
 vi.mock('@/platform/adapter', () => ({
   invoke: coreMocks.invoke,
+  getRuntimeAdapterKind: coreMocks.getRuntimeAdapterKind,
   save: dialogMocks.save,
   open: dialogMocks.open,
   tempDir: pathMocks.tempDir,
@@ -81,6 +83,7 @@ describe('file store autosave and startup restore', () => {
 
   beforeEach(() => {
     coreMocks.invoke.mockReset();
+    coreMocks.getRuntimeAdapterKind.mockReset();
     dialogMocks.save.mockReset();
     dialogMocks.open.mockReset();
     pathMocks.tempDir.mockReset();
@@ -98,6 +101,7 @@ describe('file store autosave and startup restore', () => {
     fsMocks.readTextFile.mockResolvedValue('{}');
     fsMocks.writeTextFile.mockResolvedValue(undefined);
     fsMocks.mkdir.mockResolvedValue(undefined);
+    coreMocks.getRuntimeAdapterKind.mockReturnValue('tauri');
 
     coreMocks.invoke.mockImplementation(async (cmd: string, payload?: Record<string, unknown>) => {
       if (cmd === 'save_project_v2') {

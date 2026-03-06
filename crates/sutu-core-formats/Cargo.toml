@@ -1,0 +1,14 @@
+[package]
+name = "sutu-core-formats"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+byteorder = "1.5"
+image = "0.25"
+psd = "0.3"
+quick-xml = { version = "0.31", features = ["serialize"] }
+serde = { version = "1", features = ["derive"] }
+thiserror = "1"
+tracing = "0.1"
+zip = { version = "2.1", default-features = false, features = ["deflate"] }

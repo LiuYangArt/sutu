@@ -54,6 +54,7 @@ declare global {
       layersData: Array<{
         id: string;
         imageData?: string;
+        pngBytes?: Uint8Array | number[] | ArrayBuffer;
         offsetX?: number;
         offsetY?: number;
         drawWidth?: number;
