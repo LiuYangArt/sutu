@@ -660,6 +660,7 @@
     "toolbar.brush.pressureAffectsSize": "Pressure affects size",
     "toolbar.brush.pressureAffectsFlow": "Pressure affects flow",
     "toolbar.brush.pressureAffectsOpacity": "Pressure affects opacity",
+    "toolbar.brush.basicSmoothing": "Basic Smoothing",
     "toolbar.brush.lineMode": "Line Mode",
     "toolbar.brush.lineMode.classic": "Classic",
     "toolbar.brush.lineMode.ruler": "Ruler",

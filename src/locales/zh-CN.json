@@ -659,6 +659,7 @@
     "toolbar.brush.pressureAffectsSize": "压感影响大小",
     "toolbar.brush.pressureAffectsFlow": "压感影响流量",
     "toolbar.brush.pressureAffectsOpacity": "压感影响不透明度",
+    "toolbar.brush.basicSmoothing": "基础平滑",
     "toolbar.brush.lineMode": "直线模式",
     "toolbar.brush.lineMode.classic": "经典",
     "toolbar.brush.lineMode.ruler": "标尺",

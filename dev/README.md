@@ -17,6 +17,7 @@ chmod +x dev/dev.sh dev/dev.command dev/ios_dev.sh dev/ios_dev.command dev/publi
 # 命令模式
 ./dev/dev.sh bootstrap
 ./dev/dev.sh dev
+./dev/dev.sh dev-frontend   # 仅启动前端 Vite，适合验证网页端
 ./dev/dev.sh check
 ./dev/dev.sh build-release   # macOS: 产出 .app/.dmg；Linux: 仅 release 二进制
 ./dev/dev.sh deploy-web      # 部署网页预览（默认当前分支）
@@ -31,6 +32,7 @@ chmod +x dev/dev.sh dev/dev.command dev/ios_dev.sh dev/ios_dev.command dev/publi
 ```
 
 在 macOS Finder 中也可以双击 `dev/dev.command`、`dev/ios_dev.command` 或 `dev/publish_release.command` 打开菜单。
+如果是在终端里调用，也可以直接透传命令，例如：`./dev/dev.command dev-frontend`。
 
 ## 发布配置文档
 
