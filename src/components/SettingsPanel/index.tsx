@@ -22,7 +22,6 @@ import {
 import { useI18n } from '@/i18n';
 import { useTabletStore, BackendType, InputBackpressureMode, TabletStatus } from '@/stores/tablet';
 import { detectPlatformKind } from '@/utils/platform';
-import { AUTO_LANGUAGE_VALUE } from '@/i18n/localePreference';
 import { applyLanguageSelection } from '@/i18n/startup';
 import { PressureCurveEditor } from './PressureCurveEditor';
 import { ShortcutKeysSettings } from './ShortcutKeysSettings';
@@ -386,13 +385,12 @@ function GeneralSettings() {
           <span className="settings-description">{t('settings.general.languageDesc')}</span>
           <select
             className="settings-select"
-            value={general.languageMode === 'auto' ? AUTO_LANGUAGE_VALUE : general.language}
+            value={general.language}
             onChange={(e) => {
               applyLanguageSelection(e.target.value);
             }}
             aria-label={t('settings.general.language')}
           >
-            <option value={AUTO_LANGUAGE_VALUE}>{t('settings.general.languageAuto')}</option>
             {availableLocales.map((locale) => (
               <option key={locale.code} value={locale.code}>
                 {locale.displayName} ({locale.nativeName})

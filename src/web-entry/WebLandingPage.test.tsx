@@ -59,6 +59,7 @@ describe('WebLandingPage', () => {
       'href',
       'https://github.com/LiuYangArt/sutu-releases/issues'
     );
+    expect(screen.queryByRole('link', { name: /Open repository/i })).not.toBeInTheDocument();
   });
 
   it('invokes internal navigation when opening the web app', async () => {
@@ -87,17 +88,40 @@ describe('WebLandingPage', () => {
     expect(screen.getByRole('button', { name: '打开 Web App' })).toBeInTheDocument();
   });
 
-  it('switches to auto mode using browser language preferences', async () => {
+  it('does not expose auto locale mode in the language menu', async () => {
     const user = userEvent.setup();
 
     render(<WebLandingPage onOpenWebApp={vi.fn()} />);
 
     await user.click(screen.getByRole('button', { name: 'Language: English' }));
-    await user.click(screen.getByRole('menuitemradio', { name: 'Auto (match browser) en-US' }));
+
+    expect(
+      screen.queryByRole('menuitemradio', { name: /Auto \(match browser\)/i })
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole('menuitemradio', { name: 'English en-US' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitemradio', { name: '简体中文 zh-CN' })).toBeInTheDocument();
+  });
+
+  it('pins the browser-selected locale once the user explicitly chooses it', async () => {
+    const user = userEvent.setup();
+
+    useSettingsStore.setState((state) => ({
+      ...state,
+      general: {
+        ...state.general,
+        language: 'en-US',
+        languageMode: 'auto',
+      },
+    }));
+
+    render(<WebLandingPage onOpenWebApp={vi.fn()} />);
+
+    await user.click(screen.getByRole('button', { name: 'Language: English' }));
+    await user.click(screen.getByRole('menuitemradio', { name: 'English en-US' }));
 
     expect(useI18nStore.getState().currentLocale).toBe('en-US');
     expect(useSettingsStore.getState().general.language).toBe('en-US');
-    expect(useSettingsStore.getState().general.languageMode).toBe('auto');
+    expect(useSettingsStore.getState().general.languageMode).toBe('manual');
     expect(settingsMocks.persistSettingsNow).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('button', { name: 'Language: English' })).toBeInTheDocument();
   });

@@ -21,7 +21,6 @@ function seedI18nState(): void {
           'settings.tab.brush': 'Brush',
           'settings.tab.tablet': 'Tablet',
           'settings.general.language': 'Language',
-          'settings.general.languageAuto': 'Auto (match browser)',
           'settings.general.languageDesc': 'UI language',
           'settings.general.autoSave': 'Autosave',
           'settings.general.autoSaveDesc': 'Save every N minutes',
@@ -42,7 +41,6 @@ function seedI18nState(): void {
           'settings.tab.brush': '画笔',
           'settings.tab.tablet': '数位板',
           'settings.general.language': '语言',
-          'settings.general.languageAuto': '自动（跟随浏览器）',
           'settings.general.languageDesc': '界面语言',
           'settings.general.autoSave': '自动保存',
           'settings.general.autoSaveDesc': '每 N 分钟保存',
@@ -80,7 +78,7 @@ function setNavigatorLanguages(languages: readonly string[], language: string): 
 }
 
 describe('SettingsPanel language selector', () => {
-  let consoleErrorSpy: any;
+  let consoleErrorSpy: { mockRestore: () => void };
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -119,7 +117,6 @@ describe('SettingsPanel language selector', () => {
     render(<SettingsPanel />);
 
     const languageSelect = screen.getByLabelText('Language');
-    expect(screen.getByRole('option', { name: 'Auto (match browser)' })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: 'English (English)' })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: '简体中文 (简体中文)' })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: '日本語 (日本語)' })).toBeInTheDocument();
@@ -133,18 +130,35 @@ describe('SettingsPanel language selector', () => {
     expect(useI18nStore.getState().currentLocale).toBe('zh-CN');
   });
 
-  it('switches to auto mode and resolves browser locale preferences', () => {
+  it('does not render an explicit auto option and switches from auto to manual on selection', () => {
+    useI18nStore.setState((state) => ({
+      ...state,
+      currentLocale: 'zh-CN',
+    }));
+    useSettingsStore.setState((state) => ({
+      ...state,
+      general: {
+        ...state.general,
+        language: 'zh-CN',
+        languageMode: 'auto',
+      },
+    }));
+
     render(<SettingsPanel />);
 
+    expect(
+      screen.queryByRole('option', { name: /Auto \(match browser\)/i })
+    ).not.toBeInTheDocument();
+
     act(() => {
-      fireEvent.change(screen.getByLabelText('Language'), {
-        target: { value: 'auto' },
+      fireEvent.change(screen.getByLabelText('语言'), {
+        target: { value: 'en-US' },
       });
       vi.runOnlyPendingTimers();
     });
 
     expect(useSettingsStore.getState().general.language).toBe('en-US');
-    expect(useSettingsStore.getState().general.languageMode).toBe('auto');
+    expect(useSettingsStore.getState().general.languageMode).toBe('manual');
     expect(useI18nStore.getState().currentLocale).toBe('en-US');
   });
 });

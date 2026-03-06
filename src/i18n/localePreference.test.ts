@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   buildLocalePreferenceCandidates,
   resolveLocaleFromPreferences,
-  resolveStoredLanguagePreference,
 } from '@/i18n/localePreference';
 
 function setNavigatorLanguages(languages: readonly string[], language: string): void {
@@ -49,12 +48,13 @@ describe('locale preference helpers', () => {
     setNavigatorLanguages(['zh-Hans', 'fr-FR'], 'zh-CN');
 
     expect(
-      resolveStoredLanguagePreference(
-        {
+      resolveLocaleFromPreferences(
+        buildLocalePreferenceCandidates({
           language: 'en-US',
           languageMode: 'auto',
-        },
-        ['en-US', 'zh-CN']
+        }),
+        ['en-US', 'zh-CN'],
+        'en-US'
       )
     ).toBe('zh-CN');
 

@@ -244,22 +244,52 @@
 
 .web-entry__subtitle,
 .web-entry__description,
+.web-entry__feature-list,
 .web-entry__info-card p,
 .web-entry__limitations {
   font-family: 'Aptos', 'Trebuchet MS', 'PingFang SC', 'Microsoft YaHei UI', sans-serif;
 }
 
 .web-entry__subtitle {
-  max-width: 56ch;
+  max-width: 42ch;
   margin-top: 22px;
   color: var(--web-entry-text);
   font-size: clamp(16px, 1.5vw, 22px);
   line-height: 1.7;
 }
 
+.web-entry__feature-list {
+  display: grid;
+  gap: 10px;
+  max-width: 48ch;
+  margin: 18px 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--web-entry-text);
+  font-size: 16px;
+  line-height: 1.5;
+}
+
+.web-entry__feature-list li {
+  position: relative;
+  padding-left: 18px;
+}
+
+.web-entry__feature-list li::before {
+  content: '';
+  position: absolute;
+  top: 10px;
+  left: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 145, 112, 0.95);
+  box-shadow: 0 0 14px rgba(255, 145, 112, 0.38);
+}
+
 .web-entry__description {
   max-width: 62ch;
-  margin-top: 14px;
+  margin-top: 18px;
   color: var(--web-entry-text-muted);
   font-size: 15px;
   line-height: 1.8;

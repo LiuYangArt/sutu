@@ -11,7 +11,6 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '@/i18n';
 import { APP_DISPLAY_NAME } from '@/constants/appMeta';
-import { AUTO_LANGUAGE_VALUE, resolveStoredLanguagePreference } from '@/i18n/localePreference';
 import { applyLanguageSelectionAndPersist } from '@/i18n/startup';
 import { useSettingsStore } from '@/stores/settings';
 import packageMeta from '../../package.json';
@@ -19,7 +18,6 @@ import packageMeta from '../../package.json';
 const DESKTOP_RELEASES_URL = 'https://github.com/LiuYangArt/sutu-releases';
 const REPORT_ISSUE_URL = 'https://github.com/LiuYangArt/sutu-releases/issues';
 const VERSION_NOTES_URL = 'https://github.com/LiuYangArt/sutu-releases/releases';
-const REPOSITORY_URL = 'https://github.com/LiuYangArt/sutu';
 
 interface WebLandingPageProps {
   onOpenWebApp: () => void;
@@ -35,22 +33,10 @@ export function WebLandingPage({ onOpenWebApp }: WebLandingPageProps) {
   const { availableLocales, currentLocale, t } = useI18n();
   const [languageMenuOpen, setLanguageMenuOpen] = useState(false);
   const languageMenuRef = useRef<HTMLDivElement | null>(null);
-  const storedLanguage = useSettingsStore((state) => state.general.language);
   const languageMode = useSettingsStore((state) => state.general.languageMode);
   const currentLocaleMeta = useMemo(
     () => availableLocales.find((locale) => locale.code === currentLocale) ?? availableLocales[0],
     [availableLocales, currentLocale]
-  );
-  const autoPreviewLocale = useMemo(
-    () =>
-      resolveStoredLanguagePreference(
-        {
-          language: storedLanguage,
-          languageMode: 'auto',
-        },
-        availableLocales.map((locale) => locale.code)
-      ),
-    [availableLocales, storedLanguage]
   );
 
   useEffect(() => {
@@ -77,11 +63,6 @@ export function WebLandingPage({ onOpenWebApp }: WebLandingPageProps) {
   }, [languageMenuOpen]);
 
   const handleLocaleSelect = async (localeCode: string) => {
-    if (localeCode === AUTO_LANGUAGE_VALUE && languageMode === 'auto') {
-      setLanguageMenuOpen(false);
-      return;
-    }
-
     if (localeCode === currentLocale && languageMode === 'manual') {
       setLanguageMenuOpen(false);
       return;
@@ -120,24 +101,8 @@ export function WebLandingPage({ onOpenWebApp }: WebLandingPageProps) {
               role="menu"
               aria-label={t('webEntry.language.menuLabel')}
             >
-              <button
-                type="button"
-                role="menuitemradio"
-                aria-checked={languageMode === 'auto'}
-                className="web-entry__language-item"
-                data-selected={languageMode === 'auto'}
-                onClick={() => {
-                  void handleLocaleSelect(AUTO_LANGUAGE_VALUE);
-                }}
-              >
-                <span className="web-entry__language-item-name">
-                  {t('settings.general.languageAuto')}
-                </span>
-                <span className="web-entry__language-item-code">{autoPreviewLocale}</span>
-              </button>
-
               {availableLocales.map((locale) => {
-                const selected = languageMode === 'manual' && locale.code === currentLocale;
+                const selected = locale.code === currentLocale;
                 return (
                   <button
                     key={locale.code}
@@ -174,6 +139,11 @@ export function WebLandingPage({ onOpenWebApp }: WebLandingPageProps) {
 
           <h1 className="web-entry__title">{t('webEntry.hero.title')}</h1>
           <p className="web-entry__subtitle">{t('webEntry.hero.subtitle')}</p>
+          <ul className="web-entry__feature-list" aria-label={t('webEntry.hero.featureListLabel')}>
+            <li>{t('webEntry.hero.featureInstant')}</li>
+            <li>{t('webEntry.hero.featureAbr')}</li>
+            <li>{t('webEntry.hero.featureBrushAttributes')}</li>
+          </ul>
           <p className="web-entry__description">{t('webEntry.hero.description')}</p>
 
           <div className="web-entry__actions" aria-label={t('webEntry.hero.actionsLabel')}>
@@ -236,19 +206,8 @@ export function WebLandingPage({ onOpenWebApp }: WebLandingPageProps) {
               <li>{t('webEntry.info.knownLimitationsItemTablet')}</li>
               <li>{t('webEntry.info.knownLimitationsItemProject')}</li>
               <li>{t('webEntry.info.knownLimitationsItemPerformance')}</li>
+              <li>{t('webEntry.info.knownLimitationsItemPressure')}</li>
             </ul>
-          </section>
-
-          <section className="web-entry__info-card">
-            <div className="web-entry__info-heading">
-              <Bug size={18} strokeWidth={1.8} />
-              <h2>{t('webEntry.info.help')}</h2>
-            </div>
-            <p>{t('webEntry.info.helpBody')}</p>
-            <a href={REPOSITORY_URL} target="_blank" rel="noreferrer">
-              {t('webEntry.info.helpLink')}
-              <ArrowUpRight size={16} strokeWidth={1.8} />
-            </a>
           </section>
         </aside>
       </main>

@@ -7,8 +7,6 @@ export interface StoredLanguagePreference {
   languageMode: LanguageMode;
 }
 
-export const AUTO_LANGUAGE_VALUE = 'auto';
-
 function normalizeLocaleCandidate(value: unknown): LocaleCode | null {
   if (typeof value !== 'string') return null;
   const normalized = value.trim();
@@ -75,18 +73,6 @@ export function buildLocalePreferenceCandidates(
   }
 
   return dedupeLocaleCandidates([...getBrowserLocalePreferences(), manualLocale, fallbackLocale]);
-}
-
-export function resolveStoredLanguagePreference(
-  preference: StoredLanguagePreference,
-  availableLocales: readonly LocaleCode[],
-  fallbackLocale: LocaleCode = 'en-US'
-): LocaleCode {
-  return resolveLocaleFromPreferences(
-    buildLocalePreferenceCandidates(preference, fallbackLocale),
-    availableLocales,
-    fallbackLocale
-  );
 }
 
 export function resolveLocaleFromPreferences(
