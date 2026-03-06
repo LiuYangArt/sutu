@@ -106,6 +106,7 @@ describe('LayerPanel multi selection', () => {
     expect(menu.getByRole('button', { name: /batch rename/i })).toBeInTheDocument();
     expect(menu.getByRole('button', { name: /curves adjustment/i })).toBeEnabled();
     expect(menu.getByRole('button', { name: /free transform/i })).toBeEnabled();
+    expect(menu.getByRole('button', { name: /copy active layer image/i })).toBeEnabled();
     expect(menu.getByRole('button', { name: /merge selected layers/i })).toBeEnabled();
     expect(menu.getByRole('button', { name: /merge all layers/i })).toBeEnabled();
 
@@ -131,6 +132,24 @@ describe('LayerPanel multi selection', () => {
 
     fireEvent.click(within(contextMenu).getByRole('button', { name: /free transform/i }));
     expect(openTransformSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('invokes canvas copy image entry from context menu', () => {
+    const copyImageSpy = vi.fn();
+    const win = window as Window & { __canvasCopyImage?: () => void };
+    win.__canvasCopyImage = copyImageSpy;
+
+    render(<LayerPanel />);
+    const items = screen.getAllByTestId('layer-item');
+
+    fireEvent.contextMenu(items[0]!);
+
+    const contextMenu = document.querySelector('.layer-context-menu') as HTMLElement | null;
+    expect(contextMenu).toBeTruthy();
+    if (!contextMenu) return;
+
+    fireEvent.click(within(contextMenu).getByRole('button', { name: /copy active layer image/i }));
+    expect(copyImageSpy).toHaveBeenCalledTimes(1);
   });
 
   it('opens context menu on layer list empty area', () => {

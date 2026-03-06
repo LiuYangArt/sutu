@@ -37,6 +37,7 @@ import { usePointerHandlers } from './usePointerHandlers';
 import { useStrokeProcessor } from './useStrokeProcessor';
 import { useGradientTool, type GradientPreviewPayload } from './useGradientTool';
 import { SelectionOverlay } from './SelectionOverlay';
+import { SelectionContextMenu } from './SelectionContextMenu';
 import { BrushQuickPanel } from './BrushQuickPanel';
 import {
   useFreeTransformTool,
@@ -136,6 +137,11 @@ const TRANSFORM_CONTEXT_MENU_TOTAL_HEIGHT =
     TRANSFORM_CONTEXT_MENU_ITEM_HEIGHT +
   TRANSFORM_CONTEXT_MENU_PADDING * 2 +
   TRANSFORM_CONTEXT_MENU_DIVIDER_HEIGHT;
+const SELECTION_CONTEXT_MENU_PADDING = 8;
+const SELECTION_CONTEXT_MENU_WIDTH = 240;
+const SELECTION_CONTEXT_MENU_ITEM_HEIGHT = 32;
+const SELECTION_CONTEXT_MENU_TOTAL_HEIGHT =
+  SELECTION_CONTEXT_MENU_ITEM_HEIGHT * 4 + SELECTION_CONTEXT_MENU_PADDING * 2;
 
 function isGpuResidencyLogEnabled(): boolean {
   if (!import.meta.env.DEV || import.meta.env.MODE === 'test') return false;
@@ -408,6 +414,12 @@ interface TransformContextMenuState {
   y: number;
 }
 
+interface SelectionContextMenuState {
+  open: boolean;
+  x: number;
+  y: number;
+}
+
 interface CurvesSessionState {
   sessionId: string;
   layerId: string;
@@ -662,6 +674,11 @@ export function Canvas() {
     x: 0,
     y: 0,
   });
+  const [selectionContextMenu, setSelectionContextMenu] = useState<SelectionContextMenuState>({
+    open: false,
+    x: 0,
+    y: 0,
+  });
   const transformContextMenuRef = useRef<HTMLDivElement>(null);
   const [pendingSelectionAutoFillPreview, setPendingSelectionAutoFillPreview] =
     useState<PendingSelectionAutoFillPreview | null>(null);
@@ -724,6 +741,7 @@ export function Canvas() {
   const brushSize = useToolStore((s) => s.brushSize);
   const currentSize = currentTool === 'eraser' ? eraserSize : brushSize;
   const isBrushQuickPanelTool = currentTool === 'brush' || currentTool === 'eraser';
+  const isSelectionContextMenuTool = currentTool === 'select' || currentTool === 'lasso';
 
   const {
     brush: { renderMode, forceDomCursorDebug },
@@ -946,6 +964,7 @@ export function Canvas() {
   const { selectAll, deselectAll, cancelSelection } = useSelectionStore();
   const hasSelection = useSelectionStore((s) => s.hasSelection);
   const isCreatingSelection = useSelectionStore((s) => s.isCreating);
+  const isSelectionMoving = useSelectionStore((s) => s.isMoving);
   const selectionMask = useSelectionStore((s) => s.selectionMask);
   const selectionMaskPending = useSelectionStore((s) => s.selectionMaskPending);
 
@@ -4352,6 +4371,10 @@ export function Canvas() {
     setTransformContextMenu((prev) => (prev.open ? { ...prev, open: false } : prev));
   }, []);
 
+  const closeSelectionContextMenu = useCallback(() => {
+    setSelectionContextMenu((prev) => (prev.open ? { ...prev, open: false } : prev));
+  }, []);
+
   const runTransformContextAction = useCallback(
     (actionId: TransformContextMenuActionId) => {
       switch (actionId) {
@@ -4393,6 +4416,23 @@ export function Canvas() {
     dispatchGlobalContextMenuOpened('canvas-transform');
   }, []);
 
+  const openSelectionContextMenu = useCallback((x: number, y: number) => {
+    const maxX = Math.max(
+      SELECTION_CONTEXT_MENU_PADDING,
+      window.innerWidth - SELECTION_CONTEXT_MENU_WIDTH - SELECTION_CONTEXT_MENU_PADDING
+    );
+    const maxY = Math.max(
+      SELECTION_CONTEXT_MENU_PADDING,
+      window.innerHeight - SELECTION_CONTEXT_MENU_TOTAL_HEIGHT - SELECTION_CONTEXT_MENU_PADDING
+    );
+    setSelectionContextMenu({
+      open: true,
+      x: Math.min(Math.max(x, SELECTION_CONTEXT_MENU_PADDING), maxX),
+      y: Math.min(Math.max(y, SELECTION_CONTEXT_MENU_PADDING), maxY),
+    });
+    dispatchGlobalContextMenuOpened('canvas-selection');
+  }, []);
+
   const openBrushQuickPanel = useCallback((x: number, y: number) => {
     setBrushQuickPanelAnchor({ x, y });
     setBrushQuickPanelOpen(true);
@@ -4407,6 +4447,11 @@ export function Canvas() {
     if (freeTransform.isActive) return;
     closeTransformContextMenu();
   }, [closeTransformContextMenu, freeTransform.isActive]);
+
+  useEffect(() => {
+    if (isSelectionContextMenuTool && !freeTransform.isActive) return;
+    closeSelectionContextMenu();
+  }, [closeSelectionContextMenu, freeTransform.isActive, isSelectionContextMenuTool]);
 
   useEffect(() => {
     if (!transformContextMenu.open) return;
@@ -4441,6 +4486,12 @@ export function Canvas() {
         return;
       }
 
+      if (isSelectionContextMenuTool && e.button === 2) {
+        e.preventDefault();
+        openSelectionContextMenu(e.clientX, e.clientY);
+        return;
+      }
+
       if (isBrushQuickPanelTool && e.button === 2) {
         e.preventDefault();
         openBrushQuickPanel(e.clientX, e.clientY);
@@ -4451,6 +4502,10 @@ export function Canvas() {
         closeTransformContextMenu();
       }
 
+      if (selectionContextMenu.open && e.button === 0) {
+        closeSelectionContextMenu();
+      }
+
       if (brushQuickPanelOpen && e.button === 0) {
         closeBrushQuickPanel();
       }
@@ -4459,11 +4514,15 @@ export function Canvas() {
     },
     [
       freeTransform.isActive,
+      isSelectionContextMenuTool,
       isBrushQuickPanelTool,
       transformContextMenu.open,
+      selectionContextMenu.open,
       brushQuickPanelOpen,
       openTransformContextMenu,
+      openSelectionContextMenu,
       closeTransformContextMenu,
+      closeSelectionContextMenu,
       openBrushQuickPanel,
       closeBrushQuickPanel,
       handlePointerDown,
@@ -4472,10 +4531,12 @@ export function Canvas() {
 
   const handleCanvasContextMenu = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
-      if (!isBrushQuickPanelTool && !freeTransform.isActive) return;
+      if (!isBrushQuickPanelTool && !isSelectionContextMenuTool && !freeTransform.isActive) {
+        return;
+      }
       e.preventDefault();
     },
-    [freeTransform.isActive, isBrushQuickPanelTool]
+    [freeTransform.isActive, isBrushQuickPanelTool, isSelectionContextMenuTool]
   );
 
   const handleCanvasDoubleClick = useCallback(() => {
@@ -4750,6 +4811,15 @@ export function Canvas() {
           ))}
         </div>
       )}
+      <SelectionContextMenu
+        open={selectionContextMenu.open && isSelectionContextMenuTool && !freeTransform.isActive}
+        x={selectionContextMenu.x}
+        y={selectionContextMenu.y}
+        canFreeTransform={hasSelection}
+        canDeselect={hasSelection}
+        canCancel={hasSelection || isSelectionMoving || isCreatingSelection || selectionMaskPending}
+        onClose={closeSelectionContextMenu}
+      />
       <BrushQuickPanel
         isOpen={brushQuickPanelOpen}
         anchorX={brushQuickPanelAnchor.x}

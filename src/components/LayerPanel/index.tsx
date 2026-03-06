@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, memo, useRef } from 'react';
+import { useState, useEffect, useCallback, memo, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Eye,
@@ -16,11 +16,10 @@ import {
   Layers,
   Move,
 } from 'lucide-react';
-import { usePanelStore } from '@/stores/panel';
 import { useDocumentStore, type BlendMode } from '@/stores/document';
 import { useToastStore } from '@/stores/toast';
 import { useI18n } from '@/i18n';
-import { isShortcutEventConsumed } from '@/commands/runtime';
+import { executeCommandById, isShortcutEventConsumed } from '@/commands/runtime';
 import { useShortcutLabel, useShortcutStore } from '@/shortcuts/store';
 import { BLEND_MODE_MENU_ITEMS, getBlendModeLabelKey } from '@/utils/blendModeMenu';
 import { getNextAutoLayerName } from '@/utils/layerName';
@@ -30,7 +29,7 @@ import {
 } from '@/utils/contextMenuBus';
 import './LayerPanel.css';
 const CONTEXT_MENU_ESTIMATED_WIDTH = 240;
-const CONTEXT_MENU_ESTIMATED_HEIGHT = 360;
+const CONTEXT_MENU_ESTIMATED_HEIGHT = 404;
 const CONTEXT_MENU_GUTTER = 8;
 
 interface ContextMenuState {
@@ -117,8 +116,7 @@ export function LayerPanel(): JSX.Element {
     height: s.height,
   }));
   const pushToast = useToastStore((s) => s.pushToast);
-  const openPanel = usePanelStore((s) => s.openPanel);
-  const selectedLayerIdSet = new Set(selectedLayerIds);
+  const selectedLayerIdSet = useMemo(() => new Set(selectedLayerIds), [selectedLayerIds]);
   const activeLayer = layers.find((l) => l.id === activeLayerId);
   const activeBlendMode = activeLayer?.blendMode ?? 'normal';
   const activeBlendModeLabel = t(getBlendModeLabelKey(activeBlendMode));
@@ -451,15 +449,17 @@ export function LayerPanel(): JSX.Element {
   }, [closeContextMenu, getContextSelectionIds, safeRemoveLayer, safeRemoveLayers]);
 
   const handleOpenCurvesFromContextMenu = useCallback(() => {
-    openPanel('curves-panel');
+    executeCommandById('panel.curves.open');
     closeContextMenu();
-  }, [closeContextMenu, openPanel]);
+  }, [closeContextMenu]);
 
   const handleOpenFreeTransformFromContextMenu = useCallback(() => {
-    const win = window as Window & {
-      __canvasOpenFreeTransform?: () => boolean;
-    };
-    win.__canvasOpenFreeTransform?.();
+    executeCommandById('transform.free');
+    closeContextMenu();
+  }, [closeContextMenu]);
+
+  const handleCopyLayerImageFromContextMenu = useCallback(() => {
+    executeCommandById('edit.copyLayerImage');
     closeContextMenu();
   }, [closeContextMenu]);
 
@@ -798,6 +798,7 @@ export function LayerPanel(): JSX.Element {
   const shortcutRenameLayer = useShortcutLabel('layer.rename', 'F2');
   const shortcutOpenCurves = useShortcutLabel('panel.curves.open', 'Ctrl+M');
   const shortcutFreeTransform = useShortcutLabel('transform.free', 'Ctrl+T');
+  const shortcutCopyLayerImage = useShortcutLabel('edit.copyLayerImage', 'Ctrl+C');
   const shortcutMergeSelected = useShortcutLabel('layer.mergeSelected', 'Ctrl+E');
   const shortcutMergeAll = useShortcutLabel('layer.mergeAll', 'Ctrl+Alt+E');
   const shortcutDelete = useShortcutLabel('layer.deleteOrClearSelection', 'Delete');
@@ -1000,6 +1001,15 @@ export function LayerPanel(): JSX.Element {
               <Move size={14} />
               <span>{t('layerPanel.contextMenu.freeTransform')}</span>
               <span className="context-menu-shortcut">{shortcutFreeTransform}</span>
+            </button>
+            <button
+              className="context-menu-item"
+              onClick={handleCopyLayerImageFromContextMenu}
+              disabled={!contextHasLayer}
+            >
+              <Copy size={14} />
+              <span>{t('commands.edit.copyLayerImage')}</span>
+              <span className="context-menu-shortcut">{shortcutCopyLayerImage}</span>
             </button>
             <div className="context-menu-divider" />
             <button

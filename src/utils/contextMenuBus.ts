@@ -1,4 +1,4 @@
-export type GlobalContextMenuSource = 'layer-panel' | 'canvas-transform';
+export type GlobalContextMenuSource = 'layer-panel' | 'canvas-transform' | 'canvas-selection';
 
 interface GlobalContextMenuOpenedDetail {
   source: GlobalContextMenuSource;
