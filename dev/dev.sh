@@ -9,6 +9,9 @@ set -u
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$PROJECT_DIR" || exit 1
 
+DEFAULT_PAGES_PROJECT="sutu-web-mvp"
+DEFAULT_PAGES_PRODUCTION_BRANCH="master"
+
 if [[ -t 1 ]]; then
   C_RESET=$'\033[0m'
   C_CYAN=$'\033[36m'
@@ -271,14 +274,22 @@ cmd_deploy_web() {
     return 1
   fi
 
-  local project="${CF_PAGES_PROJECT:-sutu-web-mvp}"
+  local project="${CF_PAGES_PROJECT:-$DEFAULT_PAGES_PROJECT}"
+  local production_branch="${CF_PAGES_PRODUCTION_BRANCH:-$DEFAULT_PAGES_PRODUCTION_BRANCH}"
   local branch="${CF_PAGES_BRANCH:-}"
 
   if [[ -z "$branch" ]]; then
     branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
-    if [[ "$branch" == "HEAD" ]]; then
-      branch=""
-    fi
+  fi
+
+  if [[ -z "$branch" || "$branch" == "HEAD" ]]; then
+    log_err "Preview deploy requires a concrete branch."
+    return 1
+  fi
+
+  if [[ "$branch" == "$production_branch" ]]; then
+    log_err "Branch '$branch' is configured as production. Use deploy-web-production instead."
+    return 1
   fi
 
   log_step "Building web bundle with VITE_RUNTIME_TARGET=web..."
@@ -289,15 +300,63 @@ cmd_deploy_web() {
     return 1
   fi
 
-  if [[ -n "$branch" ]]; then
-    log_step "Deploying preview to project '$project' (branch: $branch)..."
-    run_cmd wrangler pages deploy dist --project-name "$project" --branch "$branch" || return 1
-  else
-    log_warn "Branch is empty; deploying as production to project '$project'."
-    run_cmd wrangler pages deploy dist --project-name "$project" || return 1
+  log_step "Deploying preview to project '$project' (branch: $branch)..."
+  run_cmd wrangler pages deploy dist --project-name "$project" --branch "$branch" || return 1
+
+  log_ok "Preview web deploy completed."
+}
+
+cmd_deploy_web_production() {
+  if ! command -v wrangler >/dev/null 2>&1; then
+    log_err "wrangler is missing. Install: npm i -g wrangler"
+    return 1
   fi
 
-  log_ok "Web deploy completed."
+  if ! wrangler whoami >/dev/null 2>&1; then
+    log_err "Cloudflare auth missing or expired. Run: wrangler login"
+    return 1
+  fi
+
+  local project="${CF_PAGES_PROJECT:-$DEFAULT_PAGES_PROJECT}"
+  local production_branch="${CF_PAGES_PRODUCTION_BRANCH:-$DEFAULT_PAGES_PRODUCTION_BRANCH}"
+  local current_branch
+  current_branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
+
+  if [[ -z "$current_branch" || "$current_branch" == "HEAD" ]]; then
+    log_err "Production deploy requires a checked out branch."
+    return 1
+  fi
+
+  if [[ "$current_branch" != "$production_branch" ]]; then
+    log_err "Production deploy must run from branch '$production_branch'. Current branch: $current_branch"
+    return 1
+  fi
+
+  log_step "Building web bundle with VITE_RUNTIME_TARGET=web..."
+  VITE_RUNTIME_TARGET=web run_cmd pnpm run build:dev || return 1
+
+  if [[ ! -f "dist/index.html" ]]; then
+    log_err "Missing dist/index.html after web build."
+    return 1
+  fi
+
+  local commit_hash commit_message
+  commit_hash="$(git rev-parse HEAD 2>/dev/null || true)"
+  commit_message="$(git log -1 --pretty=%s 2>/dev/null || true)"
+
+  log_step "Deploying production to project '$project' (branch: $production_branch)..."
+  if [[ -n "$commit_hash" ]]; then
+    if [[ -n "$commit_message" ]]; then
+      run_cmd wrangler pages deploy dist --project-name "$project" --branch "$production_branch" --commit-hash "$commit_hash" --commit-message "$commit_message" --commit-dirty=true || return 1
+    else
+      run_cmd wrangler pages deploy dist --project-name "$project" --branch "$production_branch" --commit-hash "$commit_hash" --commit-dirty=true || return 1
+    fi
+  else
+    run_cmd wrangler pages deploy dist --project-name "$project" --branch "$production_branch" --commit-dirty=true || return 1
+  fi
+
+  log_ok "Production web deploy completed."
+  printf 'Production URL: https://%s.pages.dev\n' "$project"
 }
 
 cmd_doctor() {
@@ -368,7 +427,8 @@ Commands:
   format             Format code
   clean              Remove build artifacts
   sync-icons         Regenerate icon assets
-  deploy-web         Build and deploy web bundle to Cloudflare Pages
+  deploy-web         Build and deploy web preview to Cloudflare Pages
+  deploy-web-production  Build and deploy web production to Cloudflare Pages
   doctor             Print environment status
   help               Show this help
 EOF
@@ -390,6 +450,7 @@ dispatch() {
     clean) cmd_clean ;;
     sync-icons) cmd_sync_icons ;;
     deploy-web) cmd_deploy_web ;;
+    deploy-web-production) cmd_deploy_web_production ;;
     doctor) cmd_doctor ;;
     help|"") show_help ;;
     *)
@@ -420,10 +481,11 @@ menu_loop() {
 [11] clean           Clean build artifacts
 [12] sync-icons      Regenerate icon assets
 [13] doctor          Environment status
-[14] deploy-web      Deploy web preview/production
+[14] deploy-web      Deploy web preview
+[15] deploy-web-production  Deploy web production
 [0] exit
 EOF
-    printf "\nEnter choice [0-14]: "
+    printf "\nEnter choice [0-15]: "
     read -r choice
 
     local cmd=""
@@ -442,6 +504,7 @@ EOF
       12) cmd="sync-icons" ;;
       13) cmd="doctor" ;;
       14) cmd="deploy-web" ;;
+      15) cmd="deploy-web-production" ;;
       0) break ;;
       *)
         printf "\nInvalid choice.\n"

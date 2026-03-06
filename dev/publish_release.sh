@@ -6,6 +6,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 cd "$PROJECT_DIR" || exit 1
 
+DEFAULT_RELEASE_BRANCH="master"
+
 if [[ -t 1 ]]; then
   C_RESET=$'\033[0m'
   C_CYAN=$'\033[36m'
@@ -205,7 +207,7 @@ preview_build() {
 
   current_branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
   if [[ -z "$current_branch" || "$current_branch" == "HEAD" ]]; then
-    current_branch="main"
+    current_branch="$DEFAULT_RELEASE_BRANCH"
   fi
 
   printf 'Current branch: %s\n' "$current_branch"
@@ -229,7 +231,7 @@ preview_build() {
 
   default_branch="$(gh repo view --json defaultBranchRef --jq '.defaultBranchRef.name' 2>/dev/null || true)"
   if [[ -z "$default_branch" ]]; then
-    default_branch="main"
+    default_branch="$DEFAULT_RELEASE_BRANCH"
   fi
 
   printf 'Default branch: %s\n' "$default_branch"

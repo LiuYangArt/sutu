@@ -19,7 +19,8 @@ chmod +x dev/dev.sh dev/dev.command dev/ios_dev.sh dev/ios_dev.command dev/publi
 ./dev/dev.sh dev
 ./dev/dev.sh check
 ./dev/dev.sh build-release   # macOS: 产出 .app/.dmg；Linux: 仅 release 二进制
-./dev/dev.sh deploy-web      # 部署网页预览（默认当前分支）/生产（分支留空）
+./dev/dev.sh deploy-web      # 部署网页预览（默认当前分支）
+./dev/dev.sh deploy-web-production  # 部署网页生产环境（仅允许 production 分支）
 ./dev/dev.sh doctor
 ./dev/ios_dev.sh bootstrap   # 检查环境 + 初始化 iOS 工程
 ./dev/ios_dev.sh dev         # 真机调试（自动 --host）
@@ -37,7 +38,7 @@ chmod +x dev/dev.sh dev/dev.command dev/ios_dev.sh dev/ios_dev.command dev/publi
 - Web 发布（Cloudflare Pages MVP）：`docs/development/cloudflare-pages-mvp-deploy.md`
 - Web 部署运行手册（创建/预览/清理/生产）：`docs/development/cloudflare-pages-web-deploy-runbook.md`
 
-`dev\publish_release.bat` 在 `git push --follow-tags` 成功后，会自动执行一次 Cloudflare Pages 生产部署（默认项目 `sutu-web-mvp`，分支 `main`）。
+`dev\publish_release.bat` 在 `git push --follow-tags` 成功后，会自动执行一次 Cloudflare Pages 生产部署（默认项目 `sutu-web-mvp`，分支 `master`）。
 
 ### PowerShell (推荐)
 
@@ -74,6 +75,7 @@ dev\dev.bat install
 dev\dev.bat dev
 dev\dev.bat build
 dev\dev.bat deploy-web
+dev\dev.bat deploy-web-production
 dev\issue.bat
 dev\issue.bat today
 dev\issue.bat workflow-full
@@ -82,16 +84,20 @@ dev\issue.bat workflow-full
 Cloudflare Pages 一键部署（Windows CMD）：
 
 ```cmd
-REM 交互输入项目名；分支留空会默认当前 git 分支（preview）
+REM 发布当前分支的 preview
 dev\dev.bat deploy-web
 
 REM 或预设项目名（避免每次输入）
 set CF_PAGES_PROJECT=your-pages-project
 dev\dev.bat deploy-web
 
-REM 可选：显式指定 Pages 分支（例如 main = production）
-set CF_PAGES_BRANCH=main
+REM 显式指定 preview 分支
+set CF_PAGES_BRANCH=feat/your-branch
 dev\dev.bat deploy-web
+
+REM 发布 production（默认 production 分支 = master）
+set CF_PAGES_PROJECT=sutu-web-mvp
+dev\dev.bat deploy-web-production
 
 REM 清理当前分支的 Pages preview 部署
 dev\dev.bat cleanup-web-preview
@@ -101,13 +107,14 @@ dev\dev.bat cleanup-web-preview
 
 - 该命令仅在部署时注入 `VITE_RUNTIME_TARGET=web`，不会改动本地 Tauri `dev/build` 流程。
 - 首次使用前需先执行 `wrangler login` 并确保 Pages 项目已在 Cloudflare 创建。
+- `deploy-web` 现在只用于 preview；生产发布必须使用 `deploy-web-production`。
 - `cleanup-web-preview` 默认清理当前分支；也可传分支名：`dev\dev.bat cleanup-web-preview feat/xxx`
 
 创建 Pages 项目（幂等，已存在会自动跳过）：
 
 ```cmd
 dev\create_pages_project.bat
-dev\create_pages_project.bat sutu-web-mvp main
+dev\create_pages_project.bat sutu-web-mvp master
 ```
 
 ## Issue 自动化助手

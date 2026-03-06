@@ -1,6 +1,6 @@
 param(
   [string]$ProjectName = "sutu-web-mvp",
-  [string]$ProductionBranch = "main"
+  [string]$ProductionBranch = "master"
 )
 
 $ErrorActionPreference = "Stop"
@@ -29,6 +29,20 @@ function Get-ProjectDomains($item) {
     return @("$($item.'Project Domains')")
   }
   return @()
+}
+
+function Get-ProjectProductionBranch($item) {
+  if ($null -eq $item) { return "" }
+  if ($item.PSObject.Properties.Match("production_branch").Count -gt 0) {
+    return "$($item.production_branch)"
+  }
+  if ($item.PSObject.Properties.Match("productionBranch").Count -gt 0) {
+    return "$($item.productionBranch)"
+  }
+  if ($item.PSObject.Properties.Match("Production Branch").Count -gt 0) {
+    return "$($item.'Production Branch')"
+  }
+  return ""
 }
 
 if ([string]::IsNullOrWhiteSpace($ProjectName)) {
@@ -66,6 +80,14 @@ $targetName = $ProjectName.Trim().ToLowerInvariant()
 $existing = $projects | Where-Object { (Get-ProjectName $_).Trim().ToLowerInvariant() -eq $targetName } | Select-Object -First 1
 if ($null -ne $existing) {
   Write-Step "Project '$ProjectName' already exists. Skip creation."
+  $existingProductionBranch = Get-ProjectProductionBranch $existing
+  if (-not [string]::IsNullOrWhiteSpace($existingProductionBranch)) {
+    Write-Host "  Production branch: $existingProductionBranch"
+    if ($existingProductionBranch -ne $ProductionBranch) {
+      Write-Host "  [WARN] Expected production branch '$ProductionBranch' but Pages is configured with '$existingProductionBranch'." -ForegroundColor Yellow
+      Write-Host "  [WARN] Update the Pages project settings or recreate the project before production deploy." -ForegroundColor Yellow
+    }
+  }
   Write-Step "Domains:"
   foreach ($domain in (Get-ProjectDomains $existing)) {
     if (-not [string]::IsNullOrWhiteSpace("$domain")) {
@@ -117,3 +139,4 @@ foreach ($domain in (Get-ProjectDomains $created)) {
 Write-Step "Next:"
 Write-Host "  1) set CF_PAGES_PROJECT=$ProjectName" 
 Write-Host "  2) dev\dev.bat deploy-web"
+Write-Host "  3) dev\dev.bat deploy-web-production"

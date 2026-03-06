@@ -1,6 +1,9 @@
 @echo off
 setlocal EnableExtensions EnableDelayedExpansion
 
+if not defined CF_PAGES_PROJECT set "CF_PAGES_PROJECT=sutu-web-mvp"
+if not defined CF_PAGES_PRODUCTION_BRANCH set "CF_PAGES_PRODUCTION_BRANCH=master"
+
 cd /d "%~dp0.." || (
     echo [ERROR] Failed to switch to repo root.
     pause
@@ -95,16 +98,16 @@ if not defined release_branch (
 if /i "!release_branch!"=="HEAD" (
     echo.
     echo [ERROR] Detached HEAD is not allowed for release.
-    echo Please checkout main/master branch first.
+    echo Please checkout !CF_PAGES_PRODUCTION_BRANCH! branch first.
     set "vtype="
     pause
     goto menu
 )
-if /i not "!release_branch!"=="main" if /i not "!release_branch!"=="master" (
+if /i not "!release_branch!"=="!CF_PAGES_PRODUCTION_BRANCH!" (
     echo.
-    echo [ERROR] Release is only allowed on main/master.
+    echo [ERROR] Release is only allowed on !CF_PAGES_PRODUCTION_BRANCH!.
     echo Current branch: !release_branch!
-    echo Please merge to main/master and retry.
+    echo Please merge to !CF_PAGES_PRODUCTION_BRANCH! and retry.
     set "vtype="
     pause
     goto menu
@@ -148,8 +151,6 @@ if /i "!confirm!"=="Y" (
         echo --------------------------------------------------------
         echo [3/3] Deploy web production to Cloudflare Pages
         echo --------------------------------------------------------
-        if not defined CF_PAGES_PROJECT set "CF_PAGES_PROJECT=sutu-web-mvp"
-        set "CF_PAGES_BRANCH=main"
         set "WEB_DEPLOY_OK=1"
 
         where wrangler >nul 2>nul
@@ -196,15 +197,15 @@ if /i "!confirm!"=="Y" (
             for /f %%i in ('git rev-parse HEAD 2^>nul') do set "WEB_DEPLOY_COMMIT_HASH=%%i"
             for /f "delims=" %%i in ('git log -1 --pretty^=%%s 2^>nul') do set "WEB_DEPLOY_COMMIT_MESSAGE=%%i"
 
-            echo Deploying to Cloudflare Pages project: !CF_PAGES_PROJECT! (branch: !CF_PAGES_BRANCH!)
+            echo Deploying to Cloudflare Pages project: !CF_PAGES_PROJECT! (branch: !CF_PAGES_PRODUCTION_BRANCH!)
             if defined WEB_DEPLOY_COMMIT_HASH (
                 if defined WEB_DEPLOY_COMMIT_MESSAGE (
-                    wrangler pages deploy dist --project-name "!CF_PAGES_PROJECT!" --branch "!CF_PAGES_BRANCH!" --commit-hash "!WEB_DEPLOY_COMMIT_HASH!" --commit-message "!WEB_DEPLOY_COMMIT_MESSAGE!" --commit-dirty=true
+                    wrangler pages deploy dist --project-name "!CF_PAGES_PROJECT!" --branch "!CF_PAGES_PRODUCTION_BRANCH!" --commit-hash "!WEB_DEPLOY_COMMIT_HASH!" --commit-message "!WEB_DEPLOY_COMMIT_MESSAGE!" --commit-dirty=true
                 ) else (
-                    wrangler pages deploy dist --project-name "!CF_PAGES_PROJECT!" --branch "!CF_PAGES_BRANCH!" --commit-hash "!WEB_DEPLOY_COMMIT_HASH!" --commit-dirty=true
+                    wrangler pages deploy dist --project-name "!CF_PAGES_PROJECT!" --branch "!CF_PAGES_PRODUCTION_BRANCH!" --commit-hash "!WEB_DEPLOY_COMMIT_HASH!" --commit-dirty=true
                 )
             ) else (
-                wrangler pages deploy dist --project-name "!CF_PAGES_PROJECT!" --branch "!CF_PAGES_BRANCH!" --commit-dirty=true
+                wrangler pages deploy dist --project-name "!CF_PAGES_PROJECT!" --branch "!CF_PAGES_PRODUCTION_BRANCH!" --commit-dirty=true
             )
             if errorlevel 1 (
                 echo [ERROR] Web production deploy failed.
@@ -250,7 +251,7 @@ echo --------------------------------------------------------
 
 set "current_branch="
 for /f %%i in ('git rev-parse --abbrev-ref HEAD') do set "current_branch=%%i"
-if not defined current_branch set "current_branch=main"
+if not defined current_branch set "current_branch=!CF_PAGES_PRODUCTION_BRANCH!"
 
 echo Current branch: !current_branch!
 echo Triggering workflow: package-preview.yml
@@ -266,7 +267,7 @@ if !errorlevel! equ 0 (
     echo [ERROR] Failed to trigger preview workflow.
     set "default_branch="
     for /f %%i in ('gh repo view --json defaultBranchRef --jq ".defaultBranchRef.name" 2^>nul') do set "default_branch=%%i"
-    if not defined default_branch set "default_branch=main"
+    if not defined default_branch set "default_branch=!CF_PAGES_PRODUCTION_BRANCH!"
 
     echo Default branch: !default_branch!
     echo Current branch: !current_branch!

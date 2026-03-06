@@ -2,6 +2,7 @@
 
 > 适用范围：`sutu` 仓库 Web 预览与生产发布  
 > 默认 Pages 项目：`sutu-web-mvp`
+> 当前约定 production branch：`master`
 
 ## 1. URL 类型说明
 
@@ -30,7 +31,7 @@ dev\create_pages_project.bat
 或指定名称/生产分支：
 
 ```cmd
-dev\create_pages_project.bat sutu-web-mvp main
+dev\create_pages_project.bat sutu-web-mvp master
 ```
 
 脚本特性：
@@ -49,9 +50,23 @@ dev\dev.bat deploy-web
 
 - `deploy-web` 会构建 Web 包并发布到 Pages。
 - 分支输入留空时，默认使用当前 Git 分支作为 `--branch`（preview）。
-- 若显式设置 `CF_PAGES_BRANCH=main`，将作为生产部署。
+- `deploy-web` 不再承担生产部署职责；若目标分支等于 production branch，会直接报错。
 
-## 4. 分支清理：删除 preview 部署
+## 4. 生产发布：显式 production 命令
+
+```cmd
+set CF_PAGES_PROJECT=sutu-web-mvp
+dev\dev.bat deploy-web-production
+```
+
+行为说明：
+
+- `deploy-web-production` 会先构建 Web 包，再显式以 `master` 作为 `--branch` 执行 Pages 部署。
+- 命令要求当前 Git 分支必须是 production branch（默认 `master`），否则直接失败，避免误发。
+- 生产地址固定为：
+  - `https://sutu-web-mvp.pages.dev`
+
+## 5. 分支清理：删除 preview 部署
 
 删除当前分支的 preview：
 
@@ -71,7 +86,7 @@ dev\dev.bat cleanup-web-preview feat/your-branch
 - `task-workflow` 的 `task-wrap-up` 已支持自动检测该清理脚本并执行（仅在 merge 成功后触发）。
 - 该自动清理能力依赖本地 `task-workflow` skill 版本；若在其他机器未注入该版本，请手动执行 `dev\dev.bat cleanup-web-preview`。
 
-## 5. Release：自动生产部署
+## 6. Release：自动生产部署
 
 使用发布助手：
 
@@ -83,9 +98,9 @@ dev\publish_release.bat
 
 1. 版本升级与打 tag  
 2. `git push --follow-tags`  
-3. 自动执行 Web 生产部署到 `main`（默认项目 `sutu-web-mvp`）
+3. 自动执行 Web 生产部署到 `master`（默认项目 `sutu-web-mvp`）
 
-## 6. 失败排查
+## 7. 失败排查
 
 - `wrangler` 不存在：
   - `npm i -g wrangler`
@@ -96,5 +111,5 @@ dev\publish_release.bat
 - 生产部署失败但 release 已推送：
   - 修复后手动执行：
     - `set CF_PAGES_PROJECT=sutu-web-mvp`
-    - `set CF_PAGES_BRANCH=main`
-    - `dev\dev.bat deploy-web`
+    - `set CF_PAGES_PRODUCTION_BRANCH=master`
+    - `dev\dev.bat deploy-web-production`
