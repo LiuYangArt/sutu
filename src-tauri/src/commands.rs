@@ -735,89 +735,19 @@ use crate::brush::soft_dab::{render_soft_dab, GaussParams};
 // ABR Brush Import
 // ============================================================================
 
-use crate::abr::{AbrBrush, AbrParser, BrushPreset, CursorLodPathLenLimits};
+use crate::abr::import_shared::{
+    import_abr_from_path_with_assets, ImportAbrOptions, ImportAbrResult,
+};
 use crate::brush::library as brush_library;
 use crate::brush::library::{
     BrushLibraryImportResult, BrushLibraryPreset, BrushLibraryPresetPayload, BrushLibrarySnapshot,
 };
 use crate::brush::{cache_brush_gray_ref, cache_pattern_rgba};
-use rayon::prelude::*;
 
-/// Pattern metadata for frontend
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PatternInfo {
-    pub id: String,
-    pub name: String,
-    pub width: u32,
-    pub height: u32,
-    pub mode: String,
-}
-
-/// ABR import result with benchmark info
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ImportAbrResult {
-    /// Brush presets (metadata only, textures via protocol)
-    pub presets: Vec<BrushPreset>,
-    /// Brush tips list for Dual Brush selector (includes tip-only brushes)
-    pub tips: Vec<BrushPreset>,
-    /// Imported patterns (metadata)
-    pub patterns: Vec<PatternInfo>,
-    /// Benchmark timing info
-    pub benchmark: AbrBenchmark,
-}
-
-/// ABR import benchmark timing
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AbrBenchmark {
-    /// Total import time in milliseconds
-    pub total_ms: f64,
-    /// File read time in milliseconds
-    pub read_ms: f64,
-    /// Parse time in milliseconds
-    pub parse_ms: f64,
-    /// Cache time in milliseconds
-    pub cache_ms: f64,
-    /// Number of brushes loaded
-    pub brush_count: usize,
-    /// Number of patterns (textures) loaded
-    pub pattern_count: usize,
-    /// Total raw texture bytes
-    pub raw_bytes: usize,
-    /// Total compressed bytes
-    pub compressed_bytes: usize,
-}
-
-#[derive(Debug)]
-struct PendingPresetBuild {
-    order: usize,
-    is_tip_only: bool,
-    brush: AbrBrush,
-    id: String,
-}
-
-#[derive(Debug)]
-struct BuiltPreset {
-    order: usize,
-    is_tip_only: bool,
-    preset: BrushPreset,
-}
-
-#[derive(Debug, Clone, Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct ImportAbrOptions {
-    pub cursor_lod: Option<ImportAbrCursorLodOptions>,
-}
-
-#[derive(Debug, Clone, Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct ImportAbrCursorLodOptions {
-    pub lod0_path_len_soft_limit: Option<u32>,
-    pub lod1_path_len_limit: Option<u32>,
-    pub lod2_path_len_limit: Option<u32>,
-}
+#[cfg(test)]
+use crate::abr::import_shared::build_preset_with_id;
+#[cfg(test)]
+use crate::abr::CursorLodPathLenLimits;
 
 // ============================================================================
 // File Format Support (ORA, TIFF)
@@ -887,33 +817,6 @@ pub fn stamp_soft_dab(
 ///
 /// Parses a Photoshop ABR brush file, caches textures via BrushCache,
 /// and returns lightweight metadata. Textures are served via `project://brush/{id}`.
-fn normalize_cursor_path_len_limit(value: Option<u32>, default_value: usize) -> usize {
-    const MIN_LIMIT: usize = 512;
-    const MAX_LIMIT: usize = 2_000_000;
-    let raw = value.map(|v| v as usize).unwrap_or(default_value);
-    raw.clamp(MIN_LIMIT, MAX_LIMIT)
-}
-
-fn resolve_cursor_lod_path_len_limits(
-    options: Option<&ImportAbrOptions>,
-) -> CursorLodPathLenLimits {
-    let cursor_lod = options.and_then(|opts| opts.cursor_lod.as_ref());
-    CursorLodPathLenLimits {
-        lod0_path_len_soft_limit: normalize_cursor_path_len_limit(
-            cursor_lod.and_then(|value| value.lod0_path_len_soft_limit),
-            CursorLodPathLenLimits::default().lod0_path_len_soft_limit,
-        ),
-        lod1_path_len_limit: normalize_cursor_path_len_limit(
-            cursor_lod.and_then(|value| value.lod1_path_len_limit),
-            CursorLodPathLenLimits::default().lod1_path_len_limit,
-        ),
-        lod2_path_len_limit: normalize_cursor_path_len_limit(
-            cursor_lod.and_then(|value| value.lod2_path_len_limit),
-            CursorLodPathLenLimits::default().lod2_path_len_limit,
-        ),
-    }
-}
-
 #[tauri::command]
 pub async fn import_abr_file(
     path: String,
@@ -927,249 +830,75 @@ pub async fn import_abr_to_brush_library(
     path: String,
     options: Option<ImportAbrOptions>,
 ) -> Result<BrushLibraryImportResult, String> {
-    let import_result = import_abr_file_internal(&path, options.as_ref())?;
-    brush_library::import_from_abr(&path, import_result.presets, import_result.tips)
+    let shared = import_abr_from_path_with_assets(&path, options.as_ref())?;
+
+    for pattern in &shared.pattern_payloads {
+        let metadata = shared
+            .patterns
+            .iter()
+            .find(|item| item.id == pattern.id)
+            .cloned()
+            .ok_or_else(|| format!("Pattern metadata missing for {}", pattern.id))?;
+        cache_pattern_rgba(
+            pattern.id.clone(),
+            pattern.rgba_bytes.clone(),
+            pattern.width,
+            pattern.height,
+            metadata.name,
+            metadata.mode,
+        );
+    }
+
+    for texture in &shared.tip_textures {
+        cache_brush_gray_ref(
+            texture.id.clone(),
+            &texture.gray_bytes,
+            texture.width,
+            texture.height,
+            String::new(),
+        );
+    }
+
+    let result = brush_library::import_from_abr(&path, shared.presets, shared.tips)?;
+    Ok(result)
 }
 
 fn import_abr_file_internal(
     path: &str,
     options: Option<&ImportAbrOptions>,
 ) -> Result<ImportAbrResult, String> {
-    let total_start = std::time::Instant::now();
-    let cursor_lod_limits = resolve_cursor_lod_path_len_limits(options);
+    let mut shared = import_abr_from_path_with_assets(path, options)?;
 
-    // Step 1: Read file
-    let read_start = std::time::Instant::now();
-    let data = std::fs::read(path).map_err(|e| format!("Failed to read file: {}", e))?;
-    let read_ms = read_start.elapsed().as_secs_f64() * 1000.0;
-
-    // Step 2: Parse ABR
-    let parse_start = std::time::Instant::now();
-    let abr_file =
-        AbrParser::parse(&data).map_err(|e| format!("Failed to parse ABR file: {}", e))?;
-    let parse_ms = parse_start.elapsed().as_secs_f64() * 1000.0;
-
-    // Step 3: Cache textures and build presets
-    let cache_start = std::time::Instant::now();
-    let mut raw_bytes: usize = 0;
-    let mut pattern_decode_failures: usize = 0;
-    let mut texture_pattern_resolved_by_name: usize = 0;
-    let mut unresolved_texture_links: usize = 0;
-    let mut duplicate_id_count: usize = 0;
-
-    // Cache patterns first
-    let mut pattern_infos = Vec::new();
-    let mut pattern_name_map: std::collections::HashMap<String, String> =
-        std::collections::HashMap::new();
-
-    for pattern in &abr_file.patterns {
-        // Use decode_image_with_dimensions() to get both RGBA data AND actual dimensions
-        // The VMA structure may have different dimensions than pattern metadata
-        let (rgba_data, actual_width, actual_height) = match pattern.decode_image_with_dimensions()
-        {
-            Some(result) => result,
-            None => {
-                pattern_decode_failures += 1;
-                continue;
-            }
-        };
-
-        if pattern.id.is_empty() {
-            // Generate a UUID if missing - though parser usually handles this
-            continue;
-        }
-
-        // CACHE THE PATTERN WITH ACTUAL DIMENSIONS!
-        // Use actual_width/height from VMA, not pattern metadata
+    for pattern in &shared.pattern_payloads {
+        let metadata = shared
+            .patterns
+            .iter()
+            .find(|item| item.id == pattern.id)
+            .cloned()
+            .ok_or_else(|| format!("Pattern metadata missing for {}", pattern.id))?;
         cache_pattern_rgba(
             pattern.id.clone(),
-            rgba_data, // Use the converted RGBA data
-            actual_width,
-            actual_height,
-            pattern.name.clone(),
-            pattern.mode_name().to_string(),
+            pattern.rgba_bytes.clone(),
+            pattern.width,
+            pattern.height,
+            metadata.name,
+            metadata.mode,
         );
-
-        pattern_infos.push(PatternInfo {
-            id: pattern.id.clone(),
-            name: pattern.name.clone(),
-            width: actual_width,
-            height: actual_height,
-            mode: pattern.mode_name().to_string(),
-        });
-
-        // Add to name map for fallback lookup
-        pattern_name_map.insert(pattern.name.clone(), pattern.id.clone());
-
-        raw_bytes += pattern.data.len();
     }
 
-    let mut presets: Vec<BrushPreset> = Vec::with_capacity(abr_file.brushes.len());
-    let mut tips: Vec<BrushPreset> = Vec::with_capacity(abr_file.brushes.len());
-    let mut pending_preset_builds: Vec<PendingPresetBuild> =
-        Vec::with_capacity(abr_file.brushes.len());
-    // Track usage of IDs to ensure uniqueness within this import batch
-    // Map ID -> count (how many times seen so far)
-    let mut id_counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-
-    for (order, mut brush) in abr_file.brushes.into_iter().enumerate() {
-        let is_tip_only = brush.is_tip_only;
-
-        if let Some(ref mut tex) = brush.texture_settings {
-            // Resolution Logic:
-            let mut resolved = false;
-            // 1. Check if pattern_id exists in our loaded patterns
-            if let Some(ref pid) = tex.pattern_id {
-                if pattern_infos.iter().any(|p| p.id == *pid) {
-                    resolved = true;
-                }
-            }
-
-            // 2. Fallback: Lookup by Name
-            if !resolved {
-                if let Some(ref pname) = tex.pattern_name {
-                    if let Some(mapped_id) = pattern_name_map.get(pname) {
-                        tex.pattern_id = Some(mapped_id.clone());
-                        texture_pattern_resolved_by_name += 1;
-                        resolved = true;
-                    }
-                }
-            }
-
-            if !resolved && tex.enabled {
-                unresolved_texture_links += 1;
-            }
-        }
-        // Generate base ID (from UUID or random)
-        let base_id = brush.uuid.clone().unwrap_or_else(uuid_simple);
-
-        // Ensure uniqueness
-        let count = id_counts.entry(base_id.clone()).or_insert(0);
-        let id = if *count == 0 {
-            base_id.clone()
-        } else {
-            // Append suffix for duplicates: uuid-1, uuid-2, etc.
-            format!("{}-{}", base_id, count)
-        };
-        *count += 1;
-
-        if id != base_id {
-            duplicate_id_count += 1;
-        }
-
-        // Record texture bytes for benchmark (cache write moved to parallel build stage).
-        if !brush.is_computed {
-            if let Some(tip) = brush.tip_image.as_ref() {
-                raw_bytes += tip.data.len();
-            }
-        }
-
-        pending_preset_builds.push(PendingPresetBuild {
-            order,
-            is_tip_only,
-            brush,
-            id,
-        });
+    for texture in &shared.tip_textures {
+        cache_brush_gray_ref(
+            texture.id.clone(),
+            &texture.gray_bytes,
+            texture.width,
+            texture.height,
+            String::new(),
+        );
     }
 
-    let mut built_presets: Vec<BuiltPreset> = pending_preset_builds
-        .into_par_iter()
-        .map(|pending| {
-            if !pending.brush.is_computed {
-                if let Some(tip) = pending.brush.tip_image.as_ref() {
-                    cache_brush_gray_ref(
-                        pending.id.clone(),
-                        &tip.data,
-                        tip.width,
-                        tip.height,
-                        pending.brush.name.clone(),
-                    );
-                }
-            }
-            let preset = build_preset_with_id(pending.brush, pending.id, cursor_lod_limits);
-            BuiltPreset {
-                order: pending.order,
-                is_tip_only: pending.is_tip_only,
-                preset,
-            }
-        })
-        .collect();
-    built_presets.sort_unstable_by_key(|item| item.order);
-
-    for item in built_presets {
-        if item.is_tip_only {
-            tips.push(item.preset);
-            continue;
-        }
-        presets.push(item.preset.clone());
-        tips.push(item.preset);
-    }
-
-    let cache_ms = cache_start.elapsed().as_secs_f64() * 1000.0;
-
-    // Get compressed size from cache stats
     let (_, compressed_bytes) = crate::brush::get_brush_cache_stats();
-    let brush_count = presets.len();
-
-    let total_ms = total_start.elapsed().as_secs_f64() * 1000.0;
-
-    // Benchmark logging
-    let compression_ratio = if raw_bytes > 0 {
-        compressed_bytes as f64 / raw_bytes as f64 * 100.0
-    } else {
-        0.0
-    };
-
-    let import_diagnostics = format!(
-        "parse_version={:?}, decode_failures={}, texture_name_fallbacks={}, unresolved_texture_links={}, duplicate_ids={}",
-        abr_file.version,
-        pattern_decode_failures,
-        texture_pattern_resolved_by_name,
-        unresolved_texture_links,
-        duplicate_id_count
-    );
-    tracing::info!(
-        "[ABR Benchmark] Loaded {} brushes in {:.2}ms (read: {:.2}ms, parse: {:.2}ms, cache: {:.2}ms) | {}",
-        brush_count,
-        total_ms,
-        read_ms,
-        parse_ms,
-        cache_ms,
-        import_diagnostics
-    );
-    tracing::info!(
-        "[ABR Benchmark] Texture data: {} KB raw -> {} KB compressed ({:.1}%)",
-        raw_bytes / 1024,
-        compressed_bytes / 1024,
-        compression_ratio
-    );
-
-    Ok(ImportAbrResult {
-        presets,
-        tips,
-        patterns: pattern_infos,
-        benchmark: AbrBenchmark {
-            total_ms,
-            read_ms,
-            parse_ms,
-            cache_ms,
-            brush_count,
-            pattern_count: abr_file.patterns.len(),
-            raw_bytes,
-            compressed_bytes,
-        },
-    })
-}
-
-/// Build BrushPreset with a specific ID (used when we generate ID before caching)
-fn build_preset_with_id(
-    brush: AbrBrush,
-    id: String,
-    cursor_lod_limits: CursorLodPathLenLimits,
-) -> BrushPreset {
-    let mut preset = BrushPreset::from_abr_with_cursor_lod(brush, cursor_lod_limits);
-    preset.id = id;
-    preset
+    shared.benchmark.compressed_bytes = compressed_bytes;
+    Ok(shared.metadata_only())
 }
 
 // ============================================================================

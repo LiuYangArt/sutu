@@ -83,8 +83,10 @@ name = "brush_benchmark"
 harness = false
 
 [features]
-default = ["custom-protocol"]
+default = ["custom-protocol", "desktop-crate", "parallel-import"]
 custom-protocol = ["tauri/custom-protocol"]
+desktop-crate = []
+parallel-import = []
 
 [profile.release]
 panic = "abort"

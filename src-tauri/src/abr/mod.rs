@@ -29,6 +29,7 @@ pub mod cursor;
 pub mod defaults;
 pub mod descriptor;
 pub mod error;
+pub mod import_shared;
 mod parser;
 pub mod patt;
 mod samp;
@@ -45,8 +46,8 @@ pub use patt::PatternResource;
 pub use samp::normalize_brush_texture;
 pub use types::{
     AbrBrush, AbrDynamics, AbrFile, AbrVersion, BrushPreset, ColorDynamicsSettings, ControlSource,
-    CursorBoundsData, CursorComplexityData, GrayscaleImage, ScatterSettings, ShapeDynamicsSettings,
-    TextureBlendMode, TextureSettings, TransferSettings,
+    CursorBoundsData, CursorComplexityData, DualBlendMode, DualBrushSettings, GrayscaleImage,
+    ScatterSettings, ShapeDynamicsSettings, TextureBlendMode, TextureSettings, TransferSettings,
 };
 
 #[cfg(test)]

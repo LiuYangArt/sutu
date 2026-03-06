@@ -17,6 +17,8 @@ pub mod cache;
 mod engine;
 mod interpolation;
 pub mod library;
+pub mod library_contract;
+pub mod library_import;
 pub mod pattern_cache;
 pub mod soft_dab;
 mod stamper;

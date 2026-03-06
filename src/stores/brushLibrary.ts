@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { getRuntimeAdapterKind, invoke } from '@/platform/adapter';
 import { useToolStore } from '@/stores/tool';
-import { prewarmBrushTextures } from '@/utils/brushLoader';
+import { prewarmBrushTextures, removeCachedBrushTexture } from '@/utils/brushLoader';
 import {
   useSettingsStore,
   type BrushPresetSelectionByTool,
@@ -11,43 +11,63 @@ import type {
   BrushPreset,
   DualBrushSettingsPreset,
   ImportAbrOptions,
+  PatternInfo,
 } from '@/components/BrushPanel/types';
 import { applyPresetToToolStore } from '@/components/BrushPanel/settings/BrushPresets';
 import {
   formatAbrImportWarnings,
-  getAbrImportSourceLabel,
-  importAbrFromSource,
+  importAbrToBrushLibraryFromSource,
   type AbrImportSource,
   type AbrImportWarning,
 } from '@/utils/abrImportService';
 import {
+  clearPersistedWebBrushLibraryState,
+  getWebBrushLibraryStorageInfo,
   loadPersistedWebBrushLibraryState,
   persistWebBrushLibraryState,
+  type WebBrushLibraryRepositoryErrorCode,
+  type WebBrushLibraryRepositoryIssue,
+  type WebBrushLibraryRepositoryStage,
+  type WebBrushLibraryStorageInfo,
 } from '@/stores/webBrushLibraryPersistence';
+import {
+  coerceBrushLibrarySnapshot,
+  type BrushLibraryGroup,
+  type BrushLibraryPreset,
+  type BrushLibrarySnapshot,
+  type BrushTipResource,
+} from '@/stores/brushLibraryShared';
+import { patternManager } from '@/utils/patternManager';
 
 export type { BrushPresetSelectionByTool, BrushPresetSelectionTool } from '@/stores/settings';
+export type {
+  BrushLibraryGroup,
+  BrushLibraryPreset,
+  BrushLibrarySnapshot,
+  BrushTipResource,
+} from '@/stores/brushLibraryShared';
 
-export interface BrushTipResource extends BrushPreset {
-  source: string;
-  contentHash: string;
-}
+export type BrushLibraryPersistenceStatus =
+  | 'idle'
+  | 'restoring'
+  | 'ready'
+  | 'persist-warning'
+  | 'restore-error'
+  | 'origin-mismatch';
 
-export interface BrushLibraryPreset extends BrushPreset {
-  tipId: string | null;
-  group: string | null;
-  source: string;
-  contentHash: string;
-}
+export type BrushLibraryPersistenceAction = 'clear-web-cache' | 'reimport';
 
-export interface BrushLibraryGroup {
-  name: string;
-  presetIds: string[];
-}
-
-interface BrushLibrarySnapshot {
-  presets: BrushLibraryPreset[];
-  tips: BrushTipResource[];
-  groups: BrushLibraryGroup[];
+export interface BrushLibraryPersistenceNotice {
+  status: Exclude<BrushLibraryPersistenceStatus, 'idle' | 'ready'>;
+  stage: WebBrushLibraryRepositoryStage | null;
+  reason:
+    | WebBrushLibraryRepositoryErrorCode
+    | 'legacy-migration-warning'
+    | 'storage-scoped-to-origin'
+    | null;
+  action: BrushLibraryPersistenceAction | null;
+  detail: string;
+  storageInfo: WebBrushLibraryStorageInfo | null;
 }
 
 export interface BrushLibraryImportResult {
@@ -118,6 +138,9 @@ interface BrushLibraryState {
   hasLoaded: boolean;
   isLoading: boolean;
   error: string | null;
+  persistenceStatus: BrushLibraryPersistenceStatus;
+  persistenceNotice: BrushLibraryPersistenceNotice | null;
+  storageInfo: WebBrushLibraryStorageInfo | null;
 
   loadLibrary: () => Promise<void>;
   importAbrFile: (source: AbrImportSource) => Promise<BrushLibraryImportResult>;
@@ -137,6 +160,8 @@ interface BrushLibraryState {
   hydrateSelectionFromSettings: () => void;
   setSearchQuery: (query: string) => void;
   clearError: () => void;
+  clearPersistenceNotice: () => void;
+  clearWebBrushCache: () => Promise<void>;
 }
 
 const BRUSH_TEXTURE_PREWARM_LIMIT = 24;
@@ -150,10 +175,15 @@ function normalizePreset(preset: BrushLibraryPreset): BrushLibraryPreset {
 }
 
 function normalizeSnapshot(snapshot: BrushLibrarySnapshot): BrushLibrarySnapshot {
+  const coerced = coerceBrushLibrarySnapshot(snapshot);
+  if (!coerced) {
+    return createEmptySnapshot();
+  }
+
   return {
-    presets: snapshot.presets.map(normalizePreset),
-    tips: snapshot.tips,
-    groups: snapshot.groups,
+    presets: coerced.presets.map(normalizePreset),
+    tips: coerced.tips,
+    groups: coerced.groups,
   };
 }
 
@@ -224,144 +254,167 @@ function buildImportAbrOptions(): ImportAbrOptions {
   };
 }
 
-function hashStringFNV1a(text: string): string {
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < text.length; i += 1) {
-    hash ^= text.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return `web-${(hash >>> 0).toString(16)}`;
-}
-
-function buildTipContentHash(tip: BrushTipResource): string {
-  return hashStringFNV1a(
-    JSON.stringify({
-      id: tip.id,
-      sourceUuid: tip.sourceUuid ?? null,
-      name: tip.name,
-      diameter: tip.diameter,
-      spacing: tip.spacing,
-      hardness: tip.hardness,
-      angle: tip.angle,
-      roundness: tip.roundness,
-      hasTexture: tip.hasTexture,
-      textureWidth: tip.textureWidth ?? null,
-      textureHeight: tip.textureHeight ?? null,
-    })
-  );
-}
-
-function buildPresetContentHash(preset: BrushLibraryPreset): string {
-  return hashStringFNV1a(
-    JSON.stringify({
-      id: preset.id,
-      sourceUuid: preset.sourceUuid ?? null,
-      name: preset.name,
-      diameter: preset.diameter,
-      spacing: preset.spacing,
-      hardness: preset.hardness,
-      angle: preset.angle,
-      roundness: preset.roundness,
-      hasTexture: preset.hasTexture,
-      tipId: preset.tipId ?? null,
-      textureSettings: preset.textureSettings ?? null,
-      dualBrushSettings: preset.dualBrushSettings ?? null,
-    })
-  );
-}
-
-function deriveImportGroupName(sourceLabel: string): string {
-  const normalized = sourceLabel.replace(/\\/g, '/');
-  const filename = normalized.split('/').pop() ?? '';
-  const fileStem = filename.replace(/\.[^.]+$/, '').trim();
-  return fileStem.length > 0 ? fileStem : 'Imported';
-}
-
-function buildGroupsFromPresets(presets: BrushLibraryPreset[]): BrushLibraryGroup[] {
+function reconcileGroups(snapshot: BrushLibrarySnapshot): BrushLibraryGroup[] {
+  const presetMap = new Map(snapshot.presets.map((preset) => [preset.id, preset]));
   const grouped = new Map<string, string[]>();
-  for (const preset of presets) {
-    if (!preset.group) {
+  const groupedIds = new Set<string>();
+
+  const ensureGroup = (name: string): string[] => {
+    const existing = grouped.get(name);
+    if (existing) {
+      return existing;
+    }
+    const created: string[] = [];
+    grouped.set(name, created);
+    return created;
+  };
+
+  for (const group of snapshot.groups) {
+    const ids = ensureGroup(group.name);
+    for (const presetId of group.presetIds) {
+      if (groupedIds.has(presetId)) {
+        continue;
+      }
+      const preset = presetMap.get(presetId);
+      if (!preset || preset.group !== group.name) {
+        continue;
+      }
+      ids.push(presetId);
+      groupedIds.add(presetId);
+    }
+  }
+
+  for (const preset of snapshot.presets) {
+    if (!preset.group || groupedIds.has(preset.id)) {
       continue;
     }
-    const ids = grouped.get(preset.group) ?? [];
-    ids.push(preset.id);
-    grouped.set(preset.group, ids);
+    ensureGroup(preset.group).push(preset.id);
+    groupedIds.add(preset.id);
   }
 
   return [...grouped.entries()]
+    .filter(([, presetIds]) => presetIds.length > 0)
     .map(([name, presetIds]) => ({
       name,
       presetIds,
-    }))
-    .sort((left, right) => left.name.localeCompare(right.name));
+    }));
 }
 
-function buildWebImportResult(
-  currentSnapshot: BrushLibrarySnapshot,
-  sourceLabel: string,
-  importedPresets: BrushPreset[],
-  importedTips: BrushPreset[],
-  warnings: AbrImportWarning[]
-): BrushLibraryImportResult {
-  const tipsById = new Map(currentSnapshot.tips.map((tip) => [tip.id, tip]));
-  const presetsById = new Map(currentSnapshot.presets.map((preset) => [preset.id, preset]));
+function createEmptySnapshot(): BrushLibrarySnapshot {
+  return {
+    presets: [],
+    tips: [],
+    groups: [],
+  };
+}
 
-  let importedTipCount = 0;
-  let skippedTipCount = 0;
-  for (const tip of importedTips) {
-    if (tipsById.has(tip.id)) {
-      skippedTipCount += 1;
-      continue;
-    }
-
-    const nextTip: BrushTipResource = {
-      ...tip,
-      source: sourceLabel,
-      contentHash: '',
-    };
-    nextTip.contentHash = buildTipContentHash(nextTip);
-    tipsById.set(nextTip.id, nextTip);
-    importedTipCount += 1;
+function addReferencedTipId(ids: Set<string>, tipId: string | null | undefined): void {
+  if (tipId) {
+    ids.add(tipId);
   }
+}
 
-  const groupName = deriveImportGroupName(sourceLabel);
-  let importedPresetCount = 0;
-  let skippedPresetCount = 0;
-  for (const preset of importedPresets) {
-    if (presetsById.has(preset.id)) {
-      skippedPresetCount += 1;
-      continue;
+function getReferencedTipIds(snapshot: BrushLibrarySnapshot): Set<string> {
+  const ids = new Set<string>();
+  for (const preset of snapshot.presets) {
+    if (preset.hasTexture) {
+      addReferencedTipId(ids, preset.tipId ?? preset.id);
     }
-
-    const nextPreset: BrushLibraryPreset = normalizePreset({
-      ...preset,
-      tipId: preset.tipId ?? (preset.hasTexture ? preset.id : null),
-      group: groupName,
-      source: sourceLabel,
-      contentHash: '',
-    });
-    nextPreset.contentHash = buildPresetContentHash(nextPreset);
-    presetsById.set(nextPreset.id, nextPreset);
-    importedPresetCount += 1;
+    addReferencedTipId(ids, preset.dualBrushSettings?.brushId ?? null);
   }
+  return ids;
+}
+
+function getReferencedPatternIds(snapshot: BrushLibrarySnapshot): Set<string> {
+  const ids = new Set<string>();
+  for (const preset of snapshot.presets) {
+    const patternId = preset.textureSettings?.patternId ?? null;
+    if (patternId) {
+      ids.add(patternId);
+    }
+  }
+  return ids;
+}
+
+function pruneWebSnapshotResources(
+  snapshot: BrushLibrarySnapshot,
+  patterns: PatternInfo[]
+): {
+  snapshot: BrushLibrarySnapshot;
+  patterns: PatternInfo[];
+  removedTipIds: string[];
+  removedPatternIds: string[];
+} {
+  const referencedTipIds = getReferencedTipIds(snapshot);
+  const referencedPatternIds = getReferencedPatternIds(snapshot);
+
+  const nextTips = snapshot.tips.filter((tip) => referencedTipIds.has(tip.id));
+  const removedTipIds = snapshot.tips
+    .filter((tip) => !referencedTipIds.has(tip.id))
+    .map((tip) => tip.id);
+
+  const nextPatterns = patterns.filter((pattern) => referencedPatternIds.has(pattern.id));
+  const removedPatternIds = patterns
+    .filter((pattern) => !referencedPatternIds.has(pattern.id))
+    .map((pattern) => pattern.id);
 
   const nextSnapshot = normalizeSnapshot({
-    presets: [...presetsById.values()].sort(
-      (left, right) =>
-        (left.group ?? '').localeCompare(right.group ?? '') || left.name.localeCompare(right.name)
-    ),
-    tips: [...tipsById.values()].sort((left, right) => left.name.localeCompare(right.name)),
-    groups: buildGroupsFromPresets([...presetsById.values()]),
+    presets: snapshot.presets,
+    tips: nextTips,
+    groups: reconcileGroups(snapshot),
   });
 
   return {
-    importedPresetCount,
-    skippedPresetCount,
-    importedTipCount,
-    skippedTipCount,
-    warnings,
     snapshot: nextSnapshot,
+    patterns: nextPatterns,
+    removedTipIds,
+    removedPatternIds,
   };
+}
+
+function cleanupWebResources(removedTipIds: string[], removedPatternIds: string[]): void {
+  for (const tipId of removedTipIds) {
+    removeCachedBrushTexture(tipId);
+  }
+  for (const patternId of removedPatternIds) {
+    patternManager.removePattern(patternId);
+  }
+}
+
+function createPersistenceNotice(
+  notice: Omit<BrushLibraryPersistenceNotice, 'storageInfo'> & {
+    storageInfo?: WebBrushLibraryStorageInfo | null;
+  }
+): BrushLibraryPersistenceNotice {
+  return {
+    ...notice,
+    storageInfo: notice.storageInfo ?? null,
+  };
+}
+
+function issueToPersistenceNotice(
+  status: Extract<
+    BrushLibraryPersistenceStatus,
+    'persist-warning' | 'restore-error' | 'origin-mismatch'
+  >,
+  issue: WebBrushLibraryRepositoryIssue,
+  storageInfo: WebBrushLibraryStorageInfo | null
+): BrushLibraryPersistenceNotice {
+  return createPersistenceNotice({
+    status,
+    stage: issue.stage,
+    reason: issue.code,
+    action: issue.code === 'quota-exceeded' ? 'reimport' : 'clear-web-cache',
+    detail: issue.message,
+    storageInfo,
+  });
+}
+
+function mergeStorageInfo(
+  current: WebBrushLibraryStorageInfo | null,
+  next?: WebBrushLibraryStorageInfo | null
+): WebBrushLibraryStorageInfo | null {
+  return next ?? current;
 }
 
 function persistSelectionToSettings(selection: BrushPresetSelectionByTool): void {
@@ -509,7 +562,13 @@ export const useBrushLibraryStore = create<BrushLibraryState>((set, get) => {
   function commitSnapshot(
     snapshot: BrushLibrarySnapshot,
     selection: BrushPresetSelectionByTool,
-    isLoading?: boolean
+    options: {
+      isLoading?: boolean;
+      persistenceStatus?: BrushLibraryPersistenceStatus;
+      persistenceNotice?: BrushLibraryPersistenceNotice | null;
+      storageInfo?: WebBrushLibraryStorageInfo | null;
+      error?: string | null;
+    } = {}
   ): void {
     const sanitizedSelection = sanitizeSelectionByTool(snapshot.presets, selection);
     const nextState: Partial<BrushLibraryState> = {
@@ -517,8 +576,20 @@ export const useBrushLibraryStore = create<BrushLibraryState>((set, get) => {
       selectedPresetByTool: sanitizedSelection,
       hasLoaded: true,
     };
-    if (isLoading !== undefined) {
-      nextState.isLoading = isLoading;
+    if (options.isLoading !== undefined) {
+      nextState.isLoading = options.isLoading;
+    }
+    if (options.persistenceStatus !== undefined) {
+      nextState.persistenceStatus = options.persistenceStatus;
+    }
+    if (options.persistenceNotice !== undefined) {
+      nextState.persistenceNotice = options.persistenceNotice;
+    }
+    if (options.storageInfo !== undefined) {
+      nextState.storageInfo = options.storageInfo;
+    }
+    if (options.error !== undefined) {
+      nextState.error = options.error;
     }
     set(nextState);
     persistSelectionToSettings(sanitizedSelection);
@@ -531,6 +602,68 @@ export const useBrushLibraryStore = create<BrushLibraryState>((set, get) => {
     commitSnapshot(snapshot, selection);
   }
 
+  function setPersistenceState(
+    status: BrushLibraryPersistenceStatus,
+    notice?: BrushLibraryPersistenceNotice | null,
+    storageInfo?: WebBrushLibraryStorageInfo | null
+  ): void {
+    set({
+      persistenceStatus: status,
+      persistenceNotice: notice ?? null,
+      storageInfo: mergeStorageInfo(get().storageInfo, storageInfo),
+    });
+  }
+
+  async function applyWebPersistenceResult(
+    result: Awaited<ReturnType<typeof persistWebBrushLibraryState>>
+  ): Promise<void> {
+    if (result.ok) {
+      setPersistenceState('ready', null, result.storageInfo);
+      return;
+    }
+
+    setPersistenceState(
+      'persist-warning',
+      issueToPersistenceNotice('persist-warning', result.issue, result.storageInfo),
+      result.storageInfo
+    );
+  }
+
+  async function commitWebSnapshotAndPersist(
+    nextSnapshot: BrushLibrarySnapshot,
+    nextSelection: BrushPresetSelectionByTool,
+    nextPatterns: PatternInfo[],
+    error: string | null = null
+  ): Promise<void> {
+    const previousSnapshot: BrushLibrarySnapshot = {
+      presets: get().presets,
+      tips: get().tips,
+      groups: get().groups,
+    };
+    const previousPatternIds = new Set(
+      useToolStore.getState().patterns.map((pattern) => pattern.id)
+    );
+    const nextState = pruneWebSnapshotResources(normalizeSnapshot(nextSnapshot), nextPatterns);
+    const removedTipIds = nextState.removedTipIds.filter((id) =>
+      previousSnapshot.tips.some((tip) => tip.id === id)
+    );
+    const removedPatternIds = nextState.removedPatternIds.filter((id) =>
+      previousPatternIds.has(id)
+    );
+
+    cleanupWebResources(removedTipIds, removedPatternIds);
+    useToolStore.getState().setPatterns(nextState.patterns);
+    commitSnapshot(nextState.snapshot, nextSelection, {
+      isLoading: false,
+      persistenceStatus: 'ready',
+      persistenceNotice: null,
+      error,
+    });
+
+    const persistResult = await persistWebBrushLibraryState(nextState.snapshot, nextState.patterns);
+    await applyWebPersistenceResult(persistResult);
+  }
+
   return {
     presets: [],
     tips: [],
@@ -540,6 +673,9 @@ export const useBrushLibraryStore = create<BrushLibraryState>((set, get) => {
     hasLoaded: false,
     isLoading: false,
     error: null,
+    persistenceStatus: 'idle',
+    persistenceNotice: null,
+    storageInfo: null,
 
     loadLibrary: async () => {
       const { hasLoaded, isLoading } = get();
@@ -550,21 +686,94 @@ export const useBrushLibraryStore = create<BrushLibraryState>((set, get) => {
       set({ isLoading: true, error: null });
       try {
         if (getRuntimeAdapterKind() === 'web') {
-          const restored = await loadPersistedWebBrushLibraryState();
-          const snapshot = normalizeSnapshot(
-            restored?.snapshot ?? {
-              presets: get().presets,
-              tips: get().tips,
-              groups: get().groups,
-            }
+          setPersistenceState(
+            'restoring',
+            createPersistenceNotice({
+              status: 'restoring',
+              stage: null,
+              reason: null,
+              action: null,
+              detail: '',
+            })
           );
-          useToolStore.getState().setPatterns(restored?.patterns ?? []);
-          commitSnapshot(snapshot, get().selectedPresetByTool, false);
+          const restored = await loadPersistedWebBrushLibraryState();
+          if (restored.kind === 'success') {
+            useToolStore.getState().setPatterns(restored.state.patterns);
+            commitSnapshot(normalizeSnapshot(restored.state.snapshot), get().selectedPresetByTool, {
+              isLoading: false,
+              persistenceStatus: 'ready',
+              persistenceNotice: restored.state.warning
+                ? createPersistenceNotice({
+                    status: 'persist-warning',
+                    stage: restored.state.warning.stage,
+                    reason: restored.state.warning.code,
+                    action:
+                      restored.state.warning.code === 'quota-exceeded'
+                        ? 'reimport'
+                        : 'clear-web-cache',
+                    detail: restored.state.warning.message,
+                    storageInfo: restored.state.storageInfo,
+                  })
+                : null,
+              storageInfo: restored.state.storageInfo,
+            });
+            return;
+          }
+
+          if (restored.kind === 'empty') {
+            useToolStore.getState().setPatterns([]);
+            commitSnapshot(createEmptySnapshot(), get().selectedPresetByTool, {
+              isLoading: false,
+              persistenceStatus: restored.warning ? 'persist-warning' : 'ready',
+              persistenceNotice: restored.warning
+                ? createPersistenceNotice({
+                    status: 'persist-warning',
+                    stage: restored.warning.stage,
+                    reason:
+                      restored.warning.stage === 'migrate-legacy'
+                        ? 'legacy-migration-warning'
+                        : restored.warning.code,
+                    action: 'clear-web-cache',
+                    detail: restored.warning.message,
+                    storageInfo: restored.storageInfo,
+                  })
+                : null,
+              storageInfo: restored.storageInfo,
+            });
+            return;
+          }
+
+          if (restored.kind === 'origin-mismatch') {
+            useToolStore.getState().setPatterns([]);
+            commitSnapshot(createEmptySnapshot(), get().selectedPresetByTool, {
+              isLoading: false,
+              persistenceStatus: 'origin-mismatch',
+              persistenceNotice: issueToPersistenceNotice(
+                'origin-mismatch',
+                restored.issue,
+                restored.storageInfo
+              ),
+              storageInfo: restored.storageInfo,
+            });
+            return;
+          }
+
+          useToolStore.getState().setPatterns([]);
+          commitSnapshot(createEmptySnapshot(), get().selectedPresetByTool, {
+            isLoading: false,
+            persistenceStatus: 'restore-error',
+            persistenceNotice: issueToPersistenceNotice(
+              'restore-error',
+              restored.issue,
+              restored.storageInfo
+            ),
+            storageInfo: restored.storageInfo,
+          });
           return;
         }
 
         const snapshot = await fetchLibrarySnapshot();
-        commitSnapshot(snapshot, get().selectedPresetByTool, false);
+        commitSnapshot(snapshot, get().selectedPresetByTool, { isLoading: false });
       } catch (err) {
         set({ isLoading: false, error: String(err) });
       }
@@ -584,49 +793,35 @@ export const useBrushLibraryStore = create<BrushLibraryState>((set, get) => {
             ...result,
             snapshot: normalizeSnapshot(result.snapshot),
           };
-          commitSnapshot(normalized.snapshot, get().selectedPresetByTool, false);
+          commitSnapshot(normalized.snapshot, get().selectedPresetByTool, { isLoading: false });
           return normalized;
         }
 
-        const execution = await importAbrFromSource(source, options);
         const currentSnapshot: BrushLibrarySnapshot = {
           presets: get().presets,
           tips: get().tips,
           groups: get().groups,
         };
-        const webResult = buildWebImportResult(
-          currentSnapshot,
-          getAbrImportSourceLabel(source),
-          execution.result.presets,
-          execution.result.tips,
-          execution.warnings
-        );
-
-        if (execution.result.patterns.length > 0) {
-          const existingPatternIds = new Set(useToolStore.getState().patterns.map((p) => p.id));
-          const newPatterns = execution.result.patterns.filter(
-            (p) => !existingPatternIds.has(p.id)
-          );
-          if (newPatterns.length > 0) {
-            useToolStore.getState().appendPatterns(newPatterns);
-          }
-        }
-
-        commitSnapshot(webResult.snapshot, get().selectedPresetByTool, false);
-        let persistenceWarning: string | null = null;
-        try {
-          await persistWebBrushLibraryState(webResult.snapshot, useToolStore.getState().patterns);
-        } catch (error) {
-          persistenceWarning = `Failed to persist web brush library: ${String(error)}`;
-        }
+        const webResult = await importAbrToBrushLibraryFromSource(source, currentSnapshot, options);
 
         const warningMessages = formatAbrImportWarnings(webResult.warnings ?? []);
-        if (persistenceWarning) {
-          warningMessages.push(persistenceWarning);
+        const existingPatterns = useToolStore.getState().patterns;
+        const nextPatterns = [...existingPatterns];
+        const existingPatternIds = new Set(existingPatterns.map((pattern) => pattern.id));
+        for (const pattern of webResult.patterns) {
+          if (existingPatternIds.has(pattern.id)) {
+            continue;
+          }
+          existingPatternIds.add(pattern.id);
+          nextPatterns.push(pattern);
         }
-        if (warningMessages.length > 0) {
-          set({ error: warningMessages.join(' ') });
-        }
+
+        await commitWebSnapshotAndPersist(
+          webResult.snapshot,
+          get().selectedPresetByTool,
+          nextPatterns,
+          warningMessages.length > 0 ? warningMessages.join(' ') : null
+        );
         return webResult;
       } catch (err) {
         set({ isLoading: false, error: String(err) });
@@ -636,6 +831,21 @@ export const useBrushLibraryStore = create<BrushLibraryState>((set, get) => {
 
     renamePreset: async (id: string, newName: string) => {
       try {
+        if (getRuntimeAdapterKind() === 'web') {
+          const snapshot: BrushLibrarySnapshot = {
+            presets: get().presets.map((preset) =>
+              preset.id === id ? normalizePreset({ ...preset, name: newName }) : preset
+            ),
+            tips: get().tips,
+            groups: get().groups,
+          };
+          await commitWebSnapshotAndPersist(
+            normalizeSnapshot(snapshot),
+            get().selectedPresetByTool,
+            useToolStore.getState().patterns
+          );
+          return;
+        }
         await invoke('rename_brush_preset', { id, newName });
         await reloadSnapshot(get().selectedPresetByTool);
       } catch (err) {
@@ -646,6 +856,24 @@ export const useBrushLibraryStore = create<BrushLibraryState>((set, get) => {
 
     deletePreset: async (id: string) => {
       try {
+        if (getRuntimeAdapterKind() === 'web') {
+          const selection = get().selectedPresetByTool;
+          const nextSelection = {
+            brush: selection.brush === id ? null : selection.brush,
+            eraser: selection.eraser === id ? null : selection.eraser,
+          };
+          const snapshot: BrushLibrarySnapshot = {
+            presets: get().presets.filter((preset) => preset.id !== id),
+            tips: get().tips,
+            groups: get().groups,
+          };
+          await commitWebSnapshotAndPersist(
+            normalizeSnapshot(snapshot),
+            nextSelection,
+            useToolStore.getState().patterns
+          );
+          return;
+        }
         await invoke('delete_brush_preset', { id });
         const selection = get().selectedPresetByTool;
         const nextSelection = {
@@ -661,6 +889,29 @@ export const useBrushLibraryStore = create<BrushLibraryState>((set, get) => {
 
     deleteGroup: async (groupName: string) => {
       try {
+        if (getRuntimeAdapterKind() === 'web') {
+          const removedIds = new Set(
+            get()
+              .presets.filter((preset) => preset.group === groupName)
+              .map((preset) => preset.id)
+          );
+          const selection = get().selectedPresetByTool;
+          const nextSelection = {
+            brush: selection.brush && removedIds.has(selection.brush) ? null : selection.brush,
+            eraser: selection.eraser && removedIds.has(selection.eraser) ? null : selection.eraser,
+          };
+          const snapshot: BrushLibrarySnapshot = {
+            presets: get().presets.filter((preset) => preset.group !== groupName),
+            tips: get().tips,
+            groups: get().groups,
+          };
+          await commitWebSnapshotAndPersist(
+            normalizeSnapshot(snapshot),
+            nextSelection,
+            useToolStore.getState().patterns
+          );
+          return;
+        }
         await invoke('delete_brush_group', { groupName });
         await reloadSnapshot(get().selectedPresetByTool);
       } catch (err) {
@@ -671,6 +922,21 @@ export const useBrushLibraryStore = create<BrushLibraryState>((set, get) => {
 
     movePresetToGroup: async (id: string, group: string) => {
       try {
+        if (getRuntimeAdapterKind() === 'web') {
+          const snapshot: BrushLibrarySnapshot = {
+            presets: get().presets.map((preset) =>
+              preset.id === id ? normalizePreset({ ...preset, group }) : preset
+            ),
+            tips: get().tips,
+            groups: get().groups,
+          };
+          await commitWebSnapshotAndPersist(
+            normalizeSnapshot(snapshot),
+            get().selectedPresetByTool,
+            useToolStore.getState().patterns
+          );
+          return;
+        }
         await invoke('move_brush_preset_to_group', { id, group });
         await reloadSnapshot(get().selectedPresetByTool);
       } catch (err) {
@@ -681,6 +947,21 @@ export const useBrushLibraryStore = create<BrushLibraryState>((set, get) => {
 
     renameGroup: async (oldName: string, newName: string) => {
       try {
+        if (getRuntimeAdapterKind() === 'web') {
+          const snapshot: BrushLibrarySnapshot = {
+            presets: get().presets.map((preset) =>
+              preset.group === oldName ? normalizePreset({ ...preset, group: newName }) : preset
+            ),
+            tips: get().tips,
+            groups: get().groups,
+          };
+          await commitWebSnapshotAndPersist(
+            normalizeSnapshot(snapshot),
+            get().selectedPresetByTool,
+            useToolStore.getState().patterns
+          );
+          return;
+        }
         await invoke('rename_brush_group', { oldName, newName });
         await reloadSnapshot(get().selectedPresetByTool);
       } catch (err) {
@@ -798,6 +1079,61 @@ export const useBrushLibraryStore = create<BrushLibraryState>((set, get) => {
     setSearchQuery: (query: string) => set({ searchQuery: query }),
 
     clearError: () => set({ error: null }),
+
+    clearPersistenceNotice: () =>
+      set({
+        persistenceStatus: get().hasLoaded ? 'ready' : 'idle',
+        persistenceNotice: null,
+      }),
+
+    clearWebBrushCache: async () => {
+      if (getRuntimeAdapterKind() !== 'web') {
+        return;
+      }
+
+      const currentSnapshot: BrushLibrarySnapshot = {
+        presets: get().presets,
+        tips: get().tips,
+        groups: get().groups,
+      };
+      const currentPatterns = useToolStore.getState().patterns;
+
+      try {
+        await clearPersistedWebBrushLibraryState();
+        cleanupWebResources(
+          currentSnapshot.tips.map((tip) => tip.id),
+          currentPatterns.map((pattern) => pattern.id)
+        );
+        useToolStore.getState().setPatterns([]);
+        commitSnapshot(
+          createEmptySnapshot(),
+          { brush: null, eraser: null },
+          {
+            isLoading: false,
+            persistenceStatus: 'ready',
+            persistenceNotice: null,
+            storageInfo: await getWebBrushLibraryStorageInfo(),
+            error: null,
+          }
+        );
+      } catch (error) {
+        const issue = issueToPersistenceNotice(
+          'restore-error',
+          {
+            code: 'corrupt-data',
+            stage: 'write-transaction',
+            message: error instanceof Error ? error.message : String(error),
+            currentOrigin: get().storageInfo?.currentOrigin ?? 'unknown-origin',
+            lastSavedOrigin: get().storageInfo?.lastSavedOrigin ?? null,
+          },
+          get().storageInfo
+        );
+        set({
+          persistenceStatus: 'restore-error',
+          persistenceNotice: issue,
+        });
+      }
+    },
   };
 });
 
