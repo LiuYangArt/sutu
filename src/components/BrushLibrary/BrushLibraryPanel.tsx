@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { confirm } from '@/platform/adapter';
+import { confirm, getRuntimeAdapterKind } from '@/platform/adapter';
 import {
   ArrowRightLeft,
   ChevronDown,
@@ -29,12 +29,15 @@ interface BrushLibraryPanelProps {
 export function BrushLibraryPanel({ isOpen, onClose }: BrushLibraryPanelProps): JSX.Element | null {
   const { t } = useI18n();
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
+  const isWebRuntime = getRuntimeAdapterKind() === 'web';
   const presetCount = useBrushLibraryStore((state) => state.presets.length);
   const tipsCount = useBrushLibraryStore((state) => state.tips.length);
   const selectedPresetId = useSelectedPresetIdForCurrentTool();
   const {
     isLoading,
     error,
+    persistenceStatus,
+    persistenceNotice,
     searchQuery,
     setSearchQuery,
     loadLibrary,
@@ -46,6 +49,8 @@ export function BrushLibraryPanel({ isOpen, onClose }: BrushLibraryPanelProps): 
     renameGroup,
     applyPresetById,
     clearError,
+    clearPersistenceNotice,
+    clearWebBrushCache,
   } = useBrushLibraryStore();
 
   const groupedPresets = useGroupedBrushPresets();
@@ -67,6 +72,12 @@ export function BrushLibraryPanel({ isOpen, onClose }: BrushLibraryPanelProps): 
 
   const confirmDelete = async (message: string): Promise<boolean> =>
     confirm(message, {
+      title: t('brushLibrary.title'),
+      kind: 'warning',
+    });
+
+  const confirmClearWebCache = async (): Promise<boolean> =>
+    confirm(t('brushLibrary.web.confirm.clearCache'), {
       title: t('brushLibrary.title'),
       kind: 'warning',
     });
@@ -99,6 +110,18 @@ export function BrushLibraryPanel({ isOpen, onClose }: BrushLibraryPanelProps): 
       await deletePreset(presetId);
     } catch (err) {
       console.error('[BrushLibrary] delete failed', err);
+    }
+  };
+
+  const handleClearWebCache = async () => {
+    const confirmed = await confirmClearWebCache();
+    if (!confirmed) {
+      return;
+    }
+    try {
+      await clearWebBrushCache();
+    } catch (err) {
+      console.error('[BrushLibrary] clear web cache failed', err);
     }
   };
 
@@ -201,6 +224,46 @@ export function BrushLibraryPanel({ isOpen, onClose }: BrushLibraryPanelProps): 
     return null;
   }
 
+  const persistenceMessage = (() => {
+    if (!persistenceNotice) {
+      return null;
+    }
+
+    switch (persistenceNotice.status) {
+      case 'restoring':
+        return t('brushLibrary.web.notice.restoring');
+      case 'origin-mismatch':
+        return t('brushLibrary.web.notice.originMismatch');
+      case 'restore-error':
+        if (persistenceNotice.reason === 'schema-mismatch') {
+          return t('brushLibrary.web.notice.schemaMismatch');
+        }
+        if (persistenceNotice.reason === 'open-failed') {
+          return t('brushLibrary.web.notice.openFailed');
+        }
+        return t('brushLibrary.web.notice.restoreError');
+      case 'persist-warning':
+        if (persistenceNotice.reason === 'quota-exceeded') {
+          return t('brushLibrary.web.notice.quotaExceeded');
+        }
+        if (persistenceNotice.reason === 'legacy-migration-warning') {
+          return t('brushLibrary.web.notice.legacyMigrationFailed');
+        }
+        return t('brushLibrary.web.notice.persistWarning');
+      default:
+        return null;
+    }
+  })();
+
+  const persistenceActionLabel = (() => {
+    if (!persistenceNotice?.action) {
+      return null;
+    }
+    return persistenceNotice.action === 'clear-web-cache'
+      ? t('brushLibrary.web.action.clearCache')
+      : t('brushLibrary.web.action.reimport');
+  })();
+
   return (
     <div className="brush-library-overlay">
       <div className="brush-library-panel mica-panel" onClick={(event) => event.stopPropagation()}>
@@ -227,6 +290,12 @@ export function BrushLibraryPanel({ isOpen, onClose }: BrushLibraryPanelProps): 
               <Upload size={14} />
               {t('brushLibrary.importAbr')}
             </button>
+            {isWebRuntime && (
+              <button className="brush-library-btn" onClick={() => void handleClearWebCache()}>
+                <Trash2 size={14} />
+                {t('brushLibrary.web.clearCache')}
+              </button>
+            )}
             <button
               className="brush-library-btn"
               onClick={handleDelete}
@@ -254,6 +323,44 @@ export function BrushLibraryPanel({ isOpen, onClose }: BrushLibraryPanelProps): 
           </div>
         </div>
 
+        {persistenceNotice && persistenceMessage && (
+          <div
+            className={`brush-library-notice brush-library-notice-${persistenceNotice.status}`}
+            role="status"
+          >
+            <div className="brush-library-notice-copy">
+              <strong>{persistenceMessage}</strong>
+              {persistenceNotice.status !== 'restoring' && (
+                <span>{t('brushLibrary.web.notice.lossReasons')}</span>
+              )}
+              {persistenceNotice.detail && persistenceNotice.status !== 'restoring' && (
+                <span className="brush-library-notice-detail">{persistenceNotice.detail}</span>
+              )}
+            </div>
+            <div className="brush-library-notice-actions">
+              {persistenceActionLabel && (
+                <button
+                  className="brush-library-btn"
+                  onClick={() => {
+                    if (persistenceNotice.action === 'clear-web-cache') {
+                      void handleClearWebCache();
+                      return;
+                    }
+                    void handleImport();
+                  }}
+                >
+                  {persistenceActionLabel}
+                </button>
+              )}
+              {persistenceNotice.status !== 'restoring' && (
+                <button className="brush-library-notice-dismiss" onClick={clearPersistenceNotice}>
+                  {t('brushLibrary.web.action.dismiss')}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
         {error && (
           <div className="brush-library-error">
             <span>{error}</span>
@@ -263,7 +370,11 @@ export function BrushLibraryPanel({ isOpen, onClose }: BrushLibraryPanelProps): 
 
         <div className="brush-library-content">
           {isLoading ? (
-            <div className="brush-library-loading">{t('brushLibrary.loading')}</div>
+            <div className="brush-library-loading">
+              {persistenceStatus === 'restoring'
+                ? t('brushLibrary.web.loading.restore')
+                : t('brushLibrary.loading')}
+            </div>
           ) : groupedPresets.length === 0 ? (
             <div className="brush-library-empty">
               <FolderPlus size={48} strokeWidth={1} />
@@ -358,6 +469,10 @@ export function BrushLibraryPanel({ isOpen, onClose }: BrushLibraryPanelProps): 
             })
           )}
         </div>
+
+        {isWebRuntime && (
+          <div className="brush-library-web-hint">{t('brushLibrary.web.notice.lossReasons')}</div>
+        )}
 
         <div className="brush-library-footer">
           <span>{t('brushLibrary.footer.presets', { count: presetCount })}</span>

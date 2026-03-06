@@ -277,6 +277,75 @@
   cursor: pointer;
 }
 
+.brush-library-notice {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 12px 20px 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 12px;
+}
+
+.brush-library-notice-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.brush-library-notice-copy strong {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.brush-library-notice-copy span {
+  color: var(--text-secondary);
+}
+
+.brush-library-notice-detail {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  word-break: break-word;
+}
+
+.brush-library-notice-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.brush-library-notice-dismiss {
+  background: transparent;
+  border: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+  padding: 4px 6px;
+}
+
+.brush-library-notice-restoring {
+  border-color: var(--accent);
+}
+
+.brush-library-notice-persist-warning {
+  border-color: var(--warning, #d0a000);
+}
+
+.brush-library-notice-restore-error,
+.brush-library-notice-origin-mismatch {
+  border-color: var(--danger);
+}
+
+.brush-library-web-hint {
+  padding: 8px 20px 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
 .brush-library-footer {
   display: flex;
   justify-content: flex-end;

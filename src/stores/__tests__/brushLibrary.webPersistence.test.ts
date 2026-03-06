@@ -3,6 +3,7 @@ import type { PatternInfo } from '@/components/BrushPanel/types';
 import { __resetBrushTextureCacheForTests, registerBrushTextureGray } from '@/utils/brushLoader';
 import { patternManager } from '@/utils/patternManager';
 import { useToolStore } from '@/stores/tool';
+import { failNextIndexedDbTransaction } from '@/test/browserStorageMocks';
 import { useBrushLibraryStore } from '../brushLibrary';
 import {
   clearPersistedWebBrushLibraryState,
@@ -65,35 +66,44 @@ const TEST_PATTERN_INFO: PatternInfo = {
   mode: 'rgb',
 };
 
+function resetBrushLibraryStore(): void {
+  useBrushLibraryStore.setState({
+    presets: [],
+    tips: [],
+    groups: [],
+    selectedPresetByTool: { brush: null, eraser: null },
+    searchQuery: '',
+    hasLoaded: false,
+    isLoading: false,
+    error: null,
+    persistenceStatus: 'idle',
+    persistenceNotice: null,
+    storageInfo: null,
+  });
+}
+
+async function seedPersistedLibrary(): Promise<void> {
+  registerBrushTextureGray(TEST_TEXTURE_ID, 2, 2, Uint8Array.from([0, 64, 128, 255]));
+  patternManager.registerPattern({
+    id: TEST_PATTERN_ID,
+    width: 2,
+    height: 2,
+    data: Uint8Array.from([255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255]),
+  });
+  await persistWebBrushLibraryState(TEST_SNAPSHOT, [TEST_PATTERN_INFO]);
+}
+
 describe('brushLibrary web persistence integration', () => {
   beforeEach(async () => {
-    localStorage.clear();
     await clearPersistedWebBrushLibraryState();
     __resetBrushTextureCacheForTests();
     patternManager.removePattern(TEST_PATTERN_ID);
     useToolStore.getState().setPatterns([]);
-    useBrushLibraryStore.setState({
-      presets: [],
-      tips: [],
-      groups: [],
-      selectedPresetByTool: { brush: null, eraser: null },
-      searchQuery: '',
-      hasLoaded: false,
-      isLoading: false,
-      error: null,
-    });
+    resetBrushLibraryStore();
   });
 
   it('loads persisted web brush library into the store on startup', async () => {
-    registerBrushTextureGray(TEST_TEXTURE_ID, 2, 2, Uint8Array.from([0, 64, 128, 255]));
-    patternManager.registerPattern({
-      id: TEST_PATTERN_ID,
-      width: 2,
-      height: 2,
-      data: Uint8Array.from([255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255]),
-    });
-
-    await persistWebBrushLibraryState(TEST_SNAPSHOT, [TEST_PATTERN_INFO]);
+    await seedPersistedLibrary();
 
     __resetBrushTextureCacheForTests();
     patternManager.removePattern(TEST_PATTERN_ID);
@@ -105,6 +115,7 @@ describe('brushLibrary web persistence integration', () => {
     expect(brushLibraryState.presets).toEqual(TEST_SNAPSHOT.presets);
     expect(brushLibraryState.tips).toEqual(TEST_SNAPSHOT.tips);
     expect(brushLibraryState.groups).toEqual(TEST_SNAPSHOT.groups);
+    expect(brushLibraryState.persistenceStatus).toBe('ready');
     expect(useToolStore.getState().patterns).toEqual([TEST_PATTERN_INFO]);
   });
 
@@ -126,6 +137,66 @@ describe('brushLibrary web persistence integration', () => {
     expect(brushLibraryState.presets).toEqual([]);
     expect(brushLibraryState.tips).toEqual([]);
     expect(brushLibraryState.groups).toEqual([]);
+    expect(brushLibraryState.persistenceStatus).toBe('ready');
+    expect(useToolStore.getState().patterns).toEqual([]);
+  });
+
+  it('keeps web-side rename and delete mutations after reload', async () => {
+    await seedPersistedLibrary();
+    await useBrushLibraryStore.getState().loadLibrary();
+
+    await useBrushLibraryStore.getState().renamePreset('web-store-preset-1', 'Renamed Brush');
+    await useBrushLibraryStore.getState().movePresetToGroup('web-store-preset-1', 'Moved');
+
+    resetBrushLibraryStore();
+    useToolStore.getState().setPatterns([]);
+    patternManager.removePattern(TEST_PATTERN_ID);
+    __resetBrushTextureCacheForTests();
+
+    await useBrushLibraryStore.getState().loadLibrary();
+
+    let brushLibraryState = useBrushLibraryStore.getState();
+    expect(brushLibraryState.presets[0]?.name).toBe('Renamed Brush');
+    expect(brushLibraryState.presets[0]?.group).toBe('Moved');
+
+    await useBrushLibraryStore.getState().deleteGroup('Moved');
+
+    resetBrushLibraryStore();
+    useToolStore.getState().setPatterns([]);
+    patternManager.removePattern(TEST_PATTERN_ID);
+    __resetBrushTextureCacheForTests();
+
+    await useBrushLibraryStore.getState().loadLibrary();
+    brushLibraryState = useBrushLibraryStore.getState();
+    expect(brushLibraryState.presets).toEqual([]);
+    expect(brushLibraryState.tips).toEqual([]);
+    expect(useToolStore.getState().patterns).toEqual([]);
+  });
+
+  it('keeps current runtime changes when persistence fails and exposes a warning state', async () => {
+    await seedPersistedLibrary();
+    await useBrushLibraryStore.getState().loadLibrary();
+
+    failNextIndexedDbTransaction('QuotaExceededError');
+    await useBrushLibraryStore.getState().renamePreset('web-store-preset-1', 'Volatile Rename');
+
+    const brushLibraryState = useBrushLibraryStore.getState();
+    expect(brushLibraryState.presets[0]?.name).toBe('Volatile Rename');
+    expect(brushLibraryState.persistenceStatus).toBe('persist-warning');
+    expect(brushLibraryState.persistenceNotice?.reason).toBe('quota-exceeded');
+  });
+
+  it('clears web cache and resets in-memory library state', async () => {
+    await seedPersistedLibrary();
+    await useBrushLibraryStore.getState().loadLibrary();
+
+    await useBrushLibraryStore.getState().clearWebBrushCache();
+
+    const brushLibraryState = useBrushLibraryStore.getState();
+    expect(brushLibraryState.presets).toEqual([]);
+    expect(brushLibraryState.tips).toEqual([]);
+    expect(brushLibraryState.groups).toEqual([]);
+    expect(brushLibraryState.persistenceNotice).toBeNull();
     expect(useToolStore.getState().patterns).toEqual([]);
   });
 });

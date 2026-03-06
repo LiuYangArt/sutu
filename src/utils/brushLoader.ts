@@ -40,6 +40,11 @@ export function getCachedBrushTexture(textureId: string): ImageData | null {
   return readTextureCache(textureId);
 }
 
+export function removeCachedBrushTexture(textureId: string): boolean {
+  inFlightLoads.delete(textureId);
+  return textureCache.delete(textureId);
+}
+
 function buildImageDataFromGray(gray: Uint8Array, width: number, height: number): ImageData {
   const rgba = new Uint8ClampedArray(width * height * 4);
   for (let i = 0; i < gray.length; i++) {

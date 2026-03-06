@@ -1,4 +1,5 @@
 import '@testing-library/jest-dom/vitest';
+import { installBrowserStorageMocks, resetBrowserStorageMocks } from '@/test/browserStorageMocks';
 
 // Polyfill ImageData for jsdom environments where it's missing.
 // Supports both constructor overloads:
@@ -86,6 +87,11 @@ vi.mock('@tauri-apps/api', () => ({
 Object.defineProperty(navigator, 'gpu', {
   value: undefined,
   writable: true,
+});
+
+installBrowserStorageMocks();
+beforeEach(() => {
+  resetBrowserStorageMocks();
 });
 
 // Suppress console warnings in tests
