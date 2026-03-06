@@ -329,3 +329,15 @@ input:focus {
   background: var(--divider);
   margin: 4px auto;
 }
+
+html.web-entry-mode,
+body.web-entry-mode,
+#root.web-entry-mode {
+  overflow: auto;
+}
+
+body.web-entry-mode {
+  touch-action: auto;
+  -webkit-user-select: auto;
+  user-select: auto;
+}

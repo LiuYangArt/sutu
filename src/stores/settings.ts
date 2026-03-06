@@ -15,6 +15,7 @@ import {
   normalizePressureCurvePoints,
 } from '@/utils/pressureCurve';
 import { usePanelStore } from '@/stores/panel';
+import { normalizeLanguageMode, type LanguageMode } from '@/i18n/localePreference';
 import {
   AI_DEFAULT_GENERATION_DEBUG_SETTINGS,
   AI_DEFAULT_IMG2IMG_EXPORT_SETTINGS,
@@ -161,6 +162,7 @@ export interface NewFileSettings {
 
 export interface GeneralSettings {
   language: string;
+  languageMode: LanguageMode;
   autosaveIntervalMinutes: number;
   openLastFileOnStartup: boolean;
   recentFiles: string[];
@@ -242,6 +244,7 @@ interface SettingsState extends PersistedSettings {
 
   // General actions
   setLanguage: (language: string) => void;
+  setLanguageMode: (mode: LanguageMode) => void;
   setAutosaveIntervalMinutes: (minutes: number) => void;
   setOpenLastFileOnStartup: (enabled: boolean) => void;
   setSelectionAutoFillEnabled: (enabled: boolean) => void;
@@ -973,6 +976,7 @@ const defaultSettings: PersistedSettings = {
   newFile: cloneDefaultNewFileSettings(),
   general: {
     language: 'en-US',
+    languageMode: 'auto',
     autosaveIntervalMinutes: 10,
     openLastFileOnStartup: true,
     recentFiles: [],
@@ -1260,6 +1264,14 @@ export const useSettingsStore = create<SettingsState>()(
       const normalized = normalizeLanguage(language);
       set((state) => {
         state.general.language = normalized;
+      });
+      debouncedSave(() => get()._saveSettings());
+    },
+
+    setLanguageMode: (mode) => {
+      const normalized = normalizeLanguageMode(mode);
+      set((state) => {
+        state.general.languageMode = normalized;
       });
       debouncedSave(() => get()._saveSettings());
     },
@@ -1567,6 +1579,12 @@ export const useSettingsStore = create<SettingsState>()(
                 language: normalizeLanguage(
                   loaded.general.language ?? defaultSettings.general.language
                 ),
+                languageMode: normalizeLanguageMode(
+                  loaded.general.languageMode,
+                  typeof loaded.general.language === 'string'
+                    ? 'manual'
+                    : defaultSettings.general.languageMode
+                ),
                 autosaveIntervalMinutes: clampAutosaveIntervalMinutes(
                   loaded.general.autosaveIntervalMinutes ??
                     defaultSettings.general.autosaveIntervalMinutes
@@ -1650,5 +1668,12 @@ export const useSettingsStore = create<SettingsState>()(
 
 // Initialize settings on load
 export async function initializeSettings(): Promise<void> {
+  if (useSettingsStore.getState().isLoaded) {
+    return;
+  }
   await useSettingsStore.getState()._loadSettings();
+}
+
+export async function persistSettingsNow(): Promise<void> {
+  await useSettingsStore.getState()._saveSettings();
 }

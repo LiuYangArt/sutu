@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { BaseDirectory, exists, readDir, readTextFile } from '@/platform/adapter';
+import { resolveLocaleFromPreferences } from '@/i18n/localePreference';
 import type {
   I18nParams,
   LocaleCatalogEntry,
@@ -19,8 +20,8 @@ interface I18nState {
   availableLocales: LocaleMeta[];
   currentLocale: LocaleCode;
   initialized: boolean;
-  initializeI18n: (preferredLocale: LocaleCode) => Promise<LocaleCode>;
-  setLocale: (locale: LocaleCode) => LocaleCode;
+  initializeI18n: (preferredLocale: LocaleCode | readonly LocaleCode[]) => Promise<LocaleCode>;
+  setLocale: (locale: LocaleCode | readonly LocaleCode[]) => LocaleCode;
   translate: (key: string, params?: I18nParams) => string;
 }
 
@@ -110,11 +111,12 @@ function buildCatalogs(
   return { catalogs, availableLocales };
 }
 
-function resolveLocale(preferredLocale: LocaleCode, catalogs: LocaleCatalogMap): LocaleCode {
-  if (preferredLocale && catalogs[preferredLocale]) return preferredLocale;
-  if (catalogs[I18N_FALLBACK_LOCALE]) return I18N_FALLBACK_LOCALE;
-  const first = Object.keys(catalogs)[0];
-  return first || I18N_FALLBACK_LOCALE;
+function resolveLocale(
+  preferredLocale: LocaleCode | readonly LocaleCode[],
+  catalogs: LocaleCatalogMap
+): LocaleCode {
+  const candidates = Array.isArray(preferredLocale) ? preferredLocale : [preferredLocale];
+  return resolveLocaleFromPreferences(candidates, Object.keys(catalogs), I18N_FALLBACK_LOCALE);
 }
 
 function warnMissingKeyOnce(locale: LocaleCode, key: string): void {
@@ -225,6 +227,8 @@ export const useI18nStore = create<I18nState>((set, get) => ({
   },
 }));
 
-export async function initializeI18n(preferredLocale: LocaleCode): Promise<LocaleCode> {
+export async function initializeI18n(
+  preferredLocale: LocaleCode | readonly LocaleCode[]
+): Promise<LocaleCode> {
   return useI18nStore.getState().initializeI18n(preferredLocale);
 }

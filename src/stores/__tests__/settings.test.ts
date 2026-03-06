@@ -64,6 +64,7 @@ describe('settings store newFile persistence', () => {
       },
       general: {
         language: 'en-US',
+        languageMode: 'auto',
         autosaveIntervalMinutes: 10,
         openLastFileOnStartup: true,
         recentFiles: [],
@@ -136,6 +137,7 @@ describe('settings store newFile persistence', () => {
     expect(state.general.autosaveIntervalMinutes).toBe(10);
     expect(state.general.openLastFileOnStartup).toBe(true);
     expect(state.general.language).toBe('en-US');
+    expect(state.general.languageMode).toBe('auto');
     expect(state.general.recentFiles).toEqual([]);
     expect(state.general.selectionAutoFillEnabled).toBe(false);
     expect(state.general.selectionPreviewTranslucent).toBe(true);
@@ -239,6 +241,7 @@ describe('settings store newFile persistence', () => {
       JSON.stringify({
         general: {
           language: 'en-US',
+          languageMode: 'manual',
           autosaveIntervalMinutes: 8,
           openLastFileOnStartup: true,
           recentFiles: [
@@ -276,6 +279,7 @@ describe('settings store newFile persistence', () => {
       'C:\\I.psd',
       'C:\\J.psd',
     ]);
+    expect(state.general.languageMode).toBe('manual');
   });
 
   it('migrates legacy general settings without language to en-US', async () => {
@@ -294,9 +298,29 @@ describe('settings store newFile persistence', () => {
     const state = useSettingsStore.getState();
 
     expect(state.general.language).toBe('en-US');
+    expect(state.general.languageMode).toBe('auto');
     expect(state.general.autosaveIntervalMinutes).toBe(6);
     expect(state.general.openLastFileOnStartup).toBe(false);
     expect(state.general.recentFiles).toEqual(['C:\\legacy.psd']);
+  });
+
+  it('migrates legacy explicit language settings to manual mode', async () => {
+    fsMocks.exists.mockResolvedValue(true);
+    fsMocks.readTextFile.mockResolvedValue(
+      JSON.stringify({
+        general: {
+          language: 'zh-CN',
+          autosaveIntervalMinutes: 7,
+        },
+      })
+    );
+
+    await useSettingsStore.getState()._loadSettings();
+    const state = useSettingsStore.getState();
+
+    expect(state.general.language).toBe('zh-CN');
+    expect(state.general.languageMode).toBe('manual');
+    expect(state.general.autosaveIntervalMinutes).toBe(7);
   });
 
   it('persists general settings fields', async () => {
@@ -329,6 +353,7 @@ describe('settings store newFile persistence', () => {
     const parsed = JSON.parse(content) as {
       general?: {
         language?: string;
+        languageMode?: string;
         autosaveIntervalMinutes?: number;
         openLastFileOnStartup?: boolean;
         recentFiles?: string[];
@@ -357,6 +382,7 @@ describe('settings store newFile persistence', () => {
     expect(parsed.general?.autosaveIntervalMinutes).toBe(15);
     expect(parsed.general?.openLastFileOnStartup).toBe(false);
     expect(parsed.general?.language).toBe('en-US');
+    expect(parsed.general?.languageMode).toBe('auto');
     expect(parsed.general?.recentFiles).toEqual([
       'C:\\projects\\ALPHA.psd',
       'C:\\projects\\beta.ora',
@@ -381,14 +407,18 @@ describe('settings store newFile persistence', () => {
     fsMocks.writeTextFile.mockResolvedValue(undefined);
 
     await useSettingsStore.getState()._loadSettings();
+    useSettingsStore.getState().setLanguageMode('manual');
     useSettingsStore.getState().setLanguage('zh-CN');
     await new Promise((resolve) => setTimeout(resolve, 600));
 
     const lastCall = fsMocks.writeTextFile.mock.calls[fsMocks.writeTextFile.mock.calls.length - 1];
     const content = String(lastCall?.[1] ?? '{}');
-    const parsed = JSON.parse(content) as { general?: { language?: string } };
+    const parsed = JSON.parse(content) as {
+      general?: { language?: string; languageMode?: string };
+    };
 
     expect(parsed.general?.language).toBe('zh-CN');
+    expect(parsed.general?.languageMode).toBe('manual');
   });
 
   it('persists brush debug force-dom-cursor toggle', async () => {
@@ -683,6 +713,7 @@ describe('settings store newFile persistence', () => {
       JSON.stringify({
         general: {
           language: 'en-US',
+          languageMode: 'manual',
           autosaveIntervalMinutes: 12,
           openLastFileOnStartup: true,
           recentFiles: [],
@@ -697,6 +728,7 @@ describe('settings store newFile persistence', () => {
 
     await useSettingsStore.getState()._loadSettings();
     expect(useSettingsStore.getState().general.language).toBe('en-US');
+    expect(useSettingsStore.getState().general.languageMode).toBe('manual');
     expect(useSettingsStore.getState().general.selectionAutoFillEnabled).toBe(true);
     expect(useSettingsStore.getState().general.selectionPreviewTranslucent).toBe(false);
     expect(useSettingsStore.getState().general.selectionAutoFillOpacity).toBe(0.35);
@@ -711,12 +743,14 @@ describe('settings store newFile persistence', () => {
     const parsed = JSON.parse(content) as {
       general?: {
         language?: string;
+        languageMode?: string;
         selectionAutoFillEnabled?: boolean;
         selectionPreviewTranslucent?: boolean;
         selectionAutoFillOpacity?: number;
       };
     };
     expect(parsed.general?.language).toBe('en-US');
+    expect(parsed.general?.languageMode).toBe('manual');
     expect(parsed.general?.selectionAutoFillEnabled).toBe(false);
     expect(parsed.general?.selectionPreviewTranslucent).toBe(true);
     expect(parsed.general?.selectionAutoFillOpacity).toBe(0.72);

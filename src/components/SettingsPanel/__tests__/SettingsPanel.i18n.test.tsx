@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { SettingsPanel } from '../index';
 import { useSettingsStore } from '@/stores/settings';
 import { useI18nStore } from '@/stores/i18n';
@@ -21,6 +21,7 @@ function seedI18nState(): void {
           'settings.tab.brush': 'Brush',
           'settings.tab.tablet': 'Tablet',
           'settings.general.language': 'Language',
+          'settings.general.languageAuto': 'Auto (match browser)',
           'settings.general.languageDesc': 'UI language',
           'settings.general.autoSave': 'Autosave',
           'settings.general.autoSaveDesc': 'Save every N minutes',
@@ -41,6 +42,7 @@ function seedI18nState(): void {
           'settings.tab.brush': '画笔',
           'settings.tab.tablet': '数位板',
           'settings.general.language': '语言',
+          'settings.general.languageAuto': '自动（跟随浏览器）',
           'settings.general.languageDesc': '界面语言',
           'settings.general.autoSave': '自动保存',
           'settings.general.autoSaveDesc': '每 N 分钟保存',
@@ -66,12 +68,24 @@ function seedI18nState(): void {
   }));
 }
 
+function setNavigatorLanguages(languages: readonly string[], language: string): void {
+  Object.defineProperty(window.navigator, 'languages', {
+    configurable: true,
+    value: [...languages],
+  });
+  Object.defineProperty(window.navigator, 'language', {
+    configurable: true,
+    value: language,
+  });
+}
+
 describe('SettingsPanel language selector', () => {
   let consoleErrorSpy: any;
 
   beforeEach(() => {
     vi.useFakeTimers();
     consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    setNavigatorLanguages(['en-US'], 'en-US');
     seedI18nState();
     useSettingsStore.setState((state) => ({
       ...state,
@@ -80,27 +94,32 @@ describe('SettingsPanel language selector', () => {
       general: {
         ...state.general,
         language: 'en-US',
+        languageMode: 'manual',
       },
     }));
   });
 
   afterEach(() => {
+    cleanup();
     act(() => {
       vi.runOnlyPendingTimers();
     });
     vi.useRealTimers();
     consoleErrorSpy.mockRestore();
-    useSettingsStore.setState((state) => ({
-      ...state,
-      isOpen: false,
-      activeTab: 'appearance',
-    }));
+    act(() => {
+      useSettingsStore.setState((state) => ({
+        ...state,
+        isOpen: false,
+        activeTab: 'appearance',
+      }));
+    });
   });
 
   it('renders dynamic locale options from i18n store and syncs selected language', () => {
     render(<SettingsPanel />);
 
     const languageSelect = screen.getByLabelText('Language');
+    expect(screen.getByRole('option', { name: 'Auto (match browser)' })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: 'English (English)' })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: '简体中文 (简体中文)' })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: '日本語 (日本語)' })).toBeInTheDocument();
@@ -112,5 +131,20 @@ describe('SettingsPanel language selector', () => {
 
     expect(useSettingsStore.getState().general.language).toBe('zh-CN');
     expect(useI18nStore.getState().currentLocale).toBe('zh-CN');
+  });
+
+  it('switches to auto mode and resolves browser locale preferences', () => {
+    render(<SettingsPanel />);
+
+    act(() => {
+      fireEvent.change(screen.getByLabelText('Language'), {
+        target: { value: 'auto' },
+      });
+      vi.runOnlyPendingTimers();
+    });
+
+    expect(useSettingsStore.getState().general.language).toBe('en-US');
+    expect(useSettingsStore.getState().general.languageMode).toBe('auto');
+    expect(useI18nStore.getState().currentLocale).toBe('en-US');
   });
 });

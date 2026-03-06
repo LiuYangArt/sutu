@@ -103,6 +103,13 @@ describe('i18n store', () => {
     expect(useI18nStore.getState().translate('common.save')).toBe('Save Project');
   });
 
+  it('matches preferred locale variants to the closest supported locale', async () => {
+    const { initializeI18n } = await loadI18nModule();
+    const resolved = await initializeI18n(['zh-Hans', 'en-GB']);
+
+    expect(resolved).toBe('zh-CN');
+  });
+
   it('uses fallback chain current locale -> en-US -> key', async () => {
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const { initializeI18n, useI18nStore } = await loadI18nModule();
