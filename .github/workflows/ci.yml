@@ -181,6 +181,34 @@ jobs:
         if: github.ref == 'refs/heads/main'
         run: cargo build --manifest-path src-tauri/Cargo.toml --release
 
+  web-smoke:
+    name: Web Smoke (Chromium)
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v2
+        with:
+          version: 8
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'pnpm'
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Playwright Chromium
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Run Web MVP smoke tests
+        run: pnpm exec playwright test e2e/web-mvp-smoke.spec.ts --project=chromium
+
   # ============================================
   # Performance Benchmarks (main branch only)
   # ============================================
