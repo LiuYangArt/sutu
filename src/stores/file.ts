@@ -11,6 +11,7 @@ import {
   mkdir,
   readTextFile,
   save,
+  open,
   tempDir,
   writeFile,
   writeTextFile,
@@ -723,7 +724,6 @@ export const useFileStore = create<FileState>((set, get) => ({
       }
     }
 
-    const { open } = await import('@/platform/adapter');
     const result = await open({
       title: t('fileStore.dialog.openProject.title'),
       filters: [
