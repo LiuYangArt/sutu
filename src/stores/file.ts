@@ -37,6 +37,7 @@ import {
   persistWebCanvasDraft,
   type WebCanvasDraftRepositoryErrorCode,
 } from './webCanvasDraftPersistence';
+import { useViewportStore } from './viewport';
 
 const SESSION_FILE = 'autosave-session.json';
 const TEMP_AUTOSAVE_FILE_NAME = `${appHyphenStorageKey('autosave')}.ora`;
@@ -435,6 +436,8 @@ async function loadProjectDataIntoDocument(
   });
 
   set({ isLoading: false });
+
+  useViewportStore.getState().requestCenterOnNextLayout(projectData.width, projectData.height);
 
   await new Promise<void>((resolve) =>
     requestAnimationFrame(() => requestAnimationFrame(() => resolve()))

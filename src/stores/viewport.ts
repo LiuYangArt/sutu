@@ -1,10 +1,25 @@
 import { create } from 'zustand';
 
+function resolveRenderedScale(renderedScale: number): number {
+  return Number.isFinite(renderedScale) && renderedScale > 0 ? renderedScale : 1;
+}
+
+function computeCenteredOffset(
+  canvasSize: number,
+  viewportSize: number,
+  renderedScale: number
+): number {
+  return (viewportSize - canvasSize * resolveRenderedScale(renderedScale)) / 2;
+}
+
 interface ViewportState {
   // Transform state
   scale: number;
   offsetX: number;
   offsetY: number;
+  pendingCenteringRequestId: number;
+  pendingCenteringCanvasWidth: number | null;
+  pendingCenteringCanvasHeight: number | null;
 
   // Interaction state
   isPanning: boolean;
@@ -23,6 +38,15 @@ interface ViewportState {
     viewportWidth: number,
     viewportHeight: number
   ) => void;
+  resetZoomToCenter: (
+    canvasWidth: number,
+    canvasHeight: number,
+    viewportWidth: number,
+    viewportHeight: number,
+    renderedScale?: number
+  ) => void;
+  requestCenterOnNextLayout: (canvasWidth: number, canvasHeight: number) => void;
+  clearPendingCenterOnNextLayout: () => void;
   resetZoom: () => void;
   setOffset: (x: number, y: number) => void;
   pan: (deltaX: number, deltaY: number) => void;
@@ -37,6 +61,9 @@ export const useViewportStore = create<ViewportState>((set, get) => ({
   scale: 1,
   offsetX: 0,
   offsetY: 0,
+  pendingCenteringRequestId: 0,
+  pendingCenteringCanvasWidth: null,
+  pendingCenteringCanvasHeight: null,
   isPanning: false,
   minScale: MIN_SCALE,
   maxScale: MAX_SCALE,
@@ -85,6 +112,28 @@ export const useViewportStore = create<ViewportState>((set, get) => ({
 
     set({ scale: newScale, offsetX, offsetY });
   },
+
+  resetZoomToCenter: (
+    canvasWidth,
+    canvasHeight,
+    viewportWidth,
+    viewportHeight,
+    renderedScale = 1
+  ) => {
+    const offsetX = computeCenteredOffset(canvasWidth, viewportWidth, renderedScale);
+    const offsetY = computeCenteredOffset(canvasHeight, viewportHeight, renderedScale);
+    set({ scale: 1, offsetX, offsetY });
+  },
+
+  requestCenterOnNextLayout: (canvasWidth, canvasHeight) =>
+    set((state) => ({
+      pendingCenteringRequestId: state.pendingCenteringRequestId + 1,
+      pendingCenteringCanvasWidth: canvasWidth,
+      pendingCenteringCanvasHeight: canvasHeight,
+    })),
+
+  clearPendingCenterOnNextLayout: () =>
+    set({ pendingCenteringCanvasWidth: null, pendingCenteringCanvasHeight: null }),
 
   resetZoom: () => set({ scale: 1, offsetX: 0, offsetY: 0 }),
 

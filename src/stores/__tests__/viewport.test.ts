@@ -148,6 +148,36 @@ describe('ViewportStore', () => {
       expect(state.offsetX).toBe(0);
       expect(state.offsetY).toBe(0);
     });
+
+    it('should reset to 100% and center the canvas when requested', () => {
+      const store = useViewportStore.getState();
+      store.setScale(2);
+      store.setOffset(100, 200);
+
+      store.resetZoomToCenter(400, 300, 1000, 700, 0.5);
+
+      const state = useViewportStore.getState();
+      expect(state.scale).toBe(1);
+      expect(state.offsetX).toBe(400);
+      expect(state.offsetY).toBe(275);
+    });
+
+    it('should queue a centering request for the next layout pass', () => {
+      const store = useViewportStore.getState();
+
+      store.requestCenterOnNextLayout(640, 480);
+
+      let state = useViewportStore.getState();
+      expect(state.pendingCenteringRequestId).toBe(1);
+      expect(state.pendingCenteringCanvasWidth).toBe(640);
+      expect(state.pendingCenteringCanvasHeight).toBe(480);
+
+      store.clearPendingCenterOnNextLayout();
+
+      state = useViewportStore.getState();
+      expect(state.pendingCenteringCanvasWidth).toBeNull();
+      expect(state.pendingCenteringCanvasHeight).toBeNull();
+    });
   });
 
   describe('pan', () => {

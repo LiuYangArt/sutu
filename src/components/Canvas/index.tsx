@@ -785,12 +785,62 @@ export function Canvas() {
   const openPanel = usePanelStore((s) => s.openPanel);
   const togglePanel = usePanelStore((s) => s.togglePanel);
 
-  const { isPanning, scale, setScale, setIsPanning, pan, zoomIn, zoomOut, offsetX, offsetY } =
-    useViewportStore();
+  const {
+    isPanning,
+    scale,
+    setScale,
+    setIsPanning,
+    pan,
+    zoomIn,
+    zoomOut,
+    offsetX,
+    offsetY,
+    pendingCenteringRequestId,
+    pendingCenteringCanvasWidth,
+    pendingCenteringCanvasHeight,
+    resetZoomToCenter,
+    clearPendingCenterOnNextLayout,
+  } = useViewportStore();
   const displayScale = useMemo(
     () => getDisplayScale(scale, devicePixelRatio),
     [scale, devicePixelRatio]
   );
+  const actualPixelsDisplayScale = useMemo(
+    () => getDisplayScale(1, devicePixelRatio),
+    [devicePixelRatio]
+  );
+
+  useEffect(() => {
+    if (pendingCenteringCanvasWidth === null || pendingCenteringCanvasHeight === null) {
+      return;
+    }
+
+    const container = containerRef.current;
+    if (!container) {
+      return;
+    }
+
+    const rect = container.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) {
+      return;
+    }
+
+    resetZoomToCenter(
+      pendingCenteringCanvasWidth,
+      pendingCenteringCanvasHeight,
+      rect.width,
+      rect.height,
+      actualPixelsDisplayScale
+    );
+    clearPendingCenterOnNextLayout();
+  }, [
+    pendingCenteringRequestId,
+    pendingCenteringCanvasWidth,
+    pendingCenteringCanvasHeight,
+    actualPixelsDisplayScale,
+    resetZoomToCenter,
+    clearPendingCenterOnNextLayout,
+  ]);
 
   useEffect(() => {
     let disposed = false;
