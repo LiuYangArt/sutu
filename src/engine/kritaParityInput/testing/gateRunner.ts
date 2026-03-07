@@ -23,6 +23,36 @@ import { KritaPressurePipeline } from '../pipeline/kritaPressurePipeline';
 
 type Metrics = Record<string, number | boolean>;
 
+const EPSILON = 1e-6;
+
+function hasVisiblePressureDab(dabs: PaintInfo[]): boolean {
+  return dabs.some((dab) => dab.pressure_01 > EPSILON);
+}
+
+function shouldRecoverLastContactDab(
+  emittedDabCount: number,
+  dabs: PaintInfo[],
+  previous: PaintInfo,
+  lastPhase: RawInputSample['phase'] | null
+): boolean {
+  return (
+    emittedDabCount === 0 &&
+    !hasVisiblePressureDab(dabs) &&
+    previous.pressure_01 > EPSILON &&
+    lastPhase !== 'up'
+  );
+}
+
+function shouldAppendTerminalDab(tail: PaintInfo | undefined, next: PaintInfo): boolean {
+  return (
+    !tail ||
+    Math.abs(tail.x_px - next.x_px) > EPSILON ||
+    Math.abs(tail.y_px - next.y_px) > EPSILON ||
+    Math.abs(tail.time_us - next.time_us) > 1 ||
+    Math.abs(tail.pressure_01 - next.pressure_01) > EPSILON
+  );
+}
+
 type SemanticCheckName =
   | 'no_start_distance_gate'
   | 'no_start_transition_ramp'
@@ -405,18 +435,15 @@ function runReference(
     const mixed: PaintInfo[] = [];
     if (ts.length > 0) {
       mixed.push(...ts.map((t) => mixPaintInfo(prev!, info, t)));
-    } else if (distance <= 1e-6 && duration <= 1e-6 && phase === 'up') {
-      mixed.push(info);
     }
 
     if (phase === 'up') {
+      if (shouldRecoverLastContactDab(emittedDabCount, mixed, prev, lastPhase)) {
+        mixed.unshift(prev);
+      }
+
       const tail = mixed[mixed.length - 1];
-      const needsAppendTerminal =
-        !tail ||
-        Math.abs(tail.x_px - info.x_px) > 1e-6 ||
-        Math.abs(tail.y_px - info.y_px) > 1e-6 ||
-        Math.abs(tail.time_us - info.time_us) > 1;
-      if (needsAppendTerminal) {
+      if (shouldAppendTerminalDab(tail, info)) {
         mixed.push(info);
       }
     }

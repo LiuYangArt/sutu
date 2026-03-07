@@ -7,6 +7,34 @@ import type { ToolSmoothingMode } from '../toolSmoothing/types';
 
 const EPSILON = 1e-6;
 
+function hasVisiblePressureDab(dabs: PaintInfo[]): boolean {
+  return dabs.some((dab) => dab.pressure_01 > EPSILON);
+}
+
+function shouldRecoverLastContactDab(
+  emittedDabCount: number,
+  dabs: PaintInfo[],
+  previous: PaintInfo,
+  lastPhase: NormalizedInputPhase | null
+): boolean {
+  return (
+    emittedDabCount === 0 &&
+    !hasVisiblePressureDab(dabs) &&
+    previous.pressure_01 > EPSILON &&
+    lastPhase !== 'up'
+  );
+}
+
+function shouldAppendTerminalDab(tail: PaintInfo | undefined, next: PaintInfo): boolean {
+  return (
+    !tail ||
+    Math.abs(tail.x_px - next.x_px) > EPSILON ||
+    Math.abs(tail.y_px - next.y_px) > EPSILON ||
+    Math.abs(tail.time_us - next.time_us) > 1 ||
+    Math.abs(tail.pressure_01 - next.pressure_01) > EPSILON
+  );
+}
+
 export interface KritaPressurePipelineConfig extends PaintInfoBuilderConfig {
   spacing_px: number;
   max_interval_us: number;
@@ -145,18 +173,15 @@ export class KritaPressurePipeline {
       for (const t of ts) {
         mixed.push(mixPaintInfo(from, to, t));
       }
-    } else if (distancePx <= EPSILON && durationUs <= EPSILON && phase === 'up') {
-      mixed.push(to);
     }
 
     if (phase === 'up') {
+      if (shouldRecoverLastContactDab(this.emittedDabCount, mixed, from, this.lastPhase)) {
+        mixed.unshift(from);
+      }
+
       const tail = mixed[mixed.length - 1];
-      const needsAppendTerminal =
-        !tail ||
-        Math.abs(tail.x_px - to.x_px) > EPSILON ||
-        Math.abs(tail.y_px - to.y_px) > EPSILON ||
-        Math.abs(tail.time_us - to.time_us) > 1;
-      if (needsAppendTerminal) {
+      if (shouldAppendTerminalDab(tail, to)) {
         mixed.push(to);
       }
     }
