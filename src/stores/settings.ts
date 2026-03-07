@@ -185,6 +185,7 @@ export interface BrushLibrarySettings {
 export interface BridgeSettings {
   port: number;
   enableConnection: boolean;
+  websocketUrl: string;
 }
 
 interface PersistedSettings {
@@ -298,6 +299,7 @@ export const DEFAULT_QUICK_EXPORT_SETTINGS: QuickExportSettings = {
 export const DEFAULT_BRIDGE_SETTINGS: BridgeSettings = {
   port: 30121,
   enableConnection: false,
+  websocketUrl: 'ws://127.0.0.1:30122',
 };
 
 function resolvePlatformKind(): PlatformKind {
@@ -535,6 +537,10 @@ function mergeLoadedBridgeSettings(loadedBridge: unknown): BridgeSettings {
       typeof partial.enableConnection === 'boolean'
         ? partial.enableConnection
         : DEFAULT_BRIDGE_SETTINGS.enableConnection,
+    websocketUrl:
+      typeof partial.websocketUrl === 'string' && partial.websocketUrl.trim().length > 0
+        ? partial.websocketUrl.trim()
+        : DEFAULT_BRIDGE_SETTINGS.websocketUrl,
   };
 }
 
@@ -1367,6 +1373,10 @@ export const useSettingsStore = create<SettingsState>()(
             patch.enableConnection === undefined
               ? state.bridge.enableConnection
               : patch.enableConnection,
+          websocketUrl:
+            patch.websocketUrl === undefined
+              ? state.bridge.websocketUrl
+              : patch.websocketUrl.trim() || DEFAULT_BRIDGE_SETTINGS.websocketUrl,
         };
       });
       debouncedSave(() => get()._saveSettings());

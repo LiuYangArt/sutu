@@ -231,6 +231,8 @@
     "bridge.transport.label": "Transport",
     "bridge.transport.shm": "Shared Memory",
     "bridge.transport.tcpLz4": "TCP + LZ4",
+    "bridge.transport.websocket": "WebSocket",
+    "bridge.websocketUrl": "WebSocket URL",
     "quickExport.aria.backgroundFill": "Background Fill",
     "quickExport.aria.exportFormat": "Export Format",
     "quickExport.aria.exportMaxSize": "Export Max Size",
