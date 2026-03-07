@@ -1197,6 +1197,7 @@ function App() {
       defaultAlignment: { horizontal: 'right', vertical: 'top', offsetX: 20, offsetY: 80 },
       minWidth: 340,
       minHeight: 420,
+      minimizable: false,
     });
     registerPanel({
       id: 'settings-panel',

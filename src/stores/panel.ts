@@ -75,7 +75,7 @@ function extractCapabilities(config: PanelConfig) {
     resizable: config.resizable ?? true,
     autoHeight: config.autoHeight ?? false,
     closable: config.closable ?? true,
-    minimizable: config.minimizable ?? true,
+    minimizable: config.minimizable ?? false,
     minWidth: config.minWidth,
     minHeight: config.minHeight,
     maxWidth: config.maxWidth,
@@ -114,6 +114,10 @@ export const usePanelStore = create<PanelStoreState>()(
             const existingPanel = state.panels[config.id];
             if (existingPanel) {
               Object.assign(existingPanel, capabilities);
+
+              if (capabilities.minimizable === false) {
+                existingPanel.isCollapsed = false;
+              }
 
               // Force reset dimensions if not resizable (fix for stale persisted state)
               if (capabilities.resizable === false) {

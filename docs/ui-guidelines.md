@@ -49,6 +49,12 @@ This document defines the UI standards for PaintBoard, ensuring visual consisten
 
 **Preferred**: Use `.mica-panel` utility class for consistent glass effect.
 
+### Floating Panel 行为
+
+- 所有 `floating panel` 默认不提供最小化/折叠按钮，只保留关闭入口。
+- 新增 floating panel 时，面板配置必须显式或隐式满足 `minimizable: false`，避免出现头部 `-` 按钮。
+- 如果未来确实需要最小化交互，必须先更新本规范并补充明确的使用场景与交互说明。
+
 | Token             | Value                           | Usage                             |
 | ----------------- | ------------------------------- | --------------------------------- |
 | `--mica-bg`       | `rgba(20, 20, 25, 0.8)`         | Semi-transparent panel background |

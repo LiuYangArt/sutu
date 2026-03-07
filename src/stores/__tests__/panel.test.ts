@@ -65,6 +65,19 @@ describe('PanelStore', () => {
       expect(panel?.zIndex).toBeGreaterThan(100);
     });
 
+    it('should disable minimization by default when config does not opt in', () => {
+      const store = usePanelStore.getState();
+
+      store.registerPanel({
+        id: 'default-panel',
+        title: 'Default Panel',
+        defaultGeometry: { x: 0, y: 0, width: 320, height: 240 },
+      });
+
+      const panel = usePanelStore.getState().panels['default-panel'];
+      expect(panel?.minimizable).toBe(false);
+    });
+
     it('should preserve existing panel state on re-registration', () => {
       const store = usePanelStore.getState();
 
@@ -77,6 +90,22 @@ describe('PanelStore', () => {
       const panel = usePanelStore.getState().panels['test-panel'];
       expect(panel?.x).toBe(200);
       expect(panel?.y).toBe(200);
+    });
+
+    it('should restore collapsed panel to expanded when minimization is disabled', () => {
+      const store = usePanelStore.getState();
+
+      store.registerPanel(testPanelConfig);
+      store.minimizePanel('test-panel', true);
+
+      store.registerPanel({
+        ...testPanelConfig,
+        minimizable: false,
+      });
+
+      const panel = usePanelStore.getState().panels['test-panel'];
+      expect(panel?.minimizable).toBe(false);
+      expect(panel?.isCollapsed).toBe(false);
     });
   });
 
