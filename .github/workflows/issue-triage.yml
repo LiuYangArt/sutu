@@ -2,7 +2,7 @@ name: Issue Triage
 
 on:
   schedule:
-    - cron: '0 */8 * * *'
+    - cron: '15 0 * * *'
   workflow_dispatch:
     inputs:
       mode:
@@ -61,7 +61,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ISSUE_TRIAGE_MODE: ${{ steps.resolve_mode.outputs.mode }}
-          ISSUE_LOOKBACK_HOURS: ${{ vars.ISSUE_LOOKBACK_HOURS || '8' }}
+          ISSUE_LOOKBACK_HOURS: ${{ vars.ISSUE_LOOKBACK_HOURS || '24' }}
           ISSUE_AI_TIMEOUT_MS: ${{ vars.ISSUE_AI_TIMEOUT_MS || '30000' }}
           ISSUE_AI_RETRY_DELAYS_MS: ${{ vars.ISSUE_AI_RETRY_DELAYS_MS || '30000,120000,480000' }}
           ISSUE_DUPLICATE_CONFIDENCE: ${{ vars.ISSUE_DUPLICATE_CONFIDENCE || '0.92' }}

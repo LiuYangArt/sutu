@@ -2,6 +2,7 @@ import type { GradientPreset } from '@/stores/gradient';
 import { buildGradientPreviewCss } from './utils';
 import { useI18n } from '@/i18n';
 import { getGradientPresetDisplayName } from './presetI18n';
+import { useStableScrollbarDrag } from '@/hooks/useStableScrollbarDrag';
 
 interface PresetGridProps {
   presets: GradientPreset[];
@@ -41,6 +42,7 @@ export function PresetGrid({
   onDelete,
 }: PresetGridProps): JSX.Element {
   const { t } = useI18n();
+  const presetListScroll = useStableScrollbarDrag<HTMLDivElement>();
   return (
     <section className="gradient-presets">
       <div className="gradient-presets-header">
@@ -50,7 +52,11 @@ export function PresetGrid({
         </button>
       </div>
 
-      <div className="gradient-preset-list">
+      <div
+        className="gradient-preset-list"
+        ref={presetListScroll.containerRef}
+        {...presetListScroll.events}
+      >
         {presets.map((preset) => {
           const active = preset.id === activePresetId;
           const displayName = getGradientPresetDisplayName(preset, t);

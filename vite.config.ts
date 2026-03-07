@@ -71,6 +71,18 @@ export default defineConfig({
             return 'gpu-core';
           }
 
+          if (normalizedId.includes('/src/components/SettingsPanel/')) {
+            return 'settings-panel';
+          }
+
+          if (
+            normalizedId.includes('/src/components/BrushLibrary/') ||
+            normalizedId.includes('/src/components/PatternLibrary/')
+          ) {
+            return 'asset-libraries';
+          }
+
+
           if (
             normalizedId.includes('/src/components/') &&
             !normalizedId.includes('/src/components/Canvas/') &&

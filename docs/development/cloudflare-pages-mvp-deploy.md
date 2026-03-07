@@ -69,6 +69,21 @@ dev\dev.bat cleanup-web-preview feat/your-branch
 3. 切换橡皮擦可正常擦除轨迹。
 4. 缩放/平移画布可用，无阻塞性错误。
 
+### 5.1 本地自动化冒烟（推荐先跑）
+
+```bash
+pnpm test:e2e:web-smoke
+```
+
+### 5.2 跨浏览器基线复测
+
+```bash
+pnpm exec playwright install chromium firefox webkit
+pnpm test:e2e:web-smoke:baseline
+```
+
+详细说明见：`docs/testing/2026-03-07-web-mvp-smoke-baseline.md`
+
 ## 6. 常见问题
 
 ### 6.1 `wrangler` 不存在

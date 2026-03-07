@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { NonLinearSliderConfig } from '@/utils/sliderScales';
 import { useNonLinearSlider } from '@/hooks/useNonLinearSlider';
+import { useStableRangeInput } from '@/hooks/useStableRangeInput';
 /** Pressure toggle button component */
 interface PressureToggleProps {
   enabled: boolean;
@@ -192,6 +193,14 @@ export function SliderRow({
     });
   }, []);
 
+  const rangeInput = useStableRangeInput({
+    min: 0,
+    max: internalMax,
+    step: 1,
+    disabled,
+    onValueChange: (nextValue) => emitChange(calculateValue(nextValue)),
+  });
+
   return (
     <div className={`brush-setting-row ${disabled ? 'disabled' : ''}`}>
       <span className="brush-setting-label">{label}</span>
@@ -203,6 +212,7 @@ export function SliderRow({
         />
       )}
       <input
+        ref={rangeInput.inputRef}
         type="range"
         min={0}
         max={internalMax}
@@ -210,6 +220,7 @@ export function SliderRow({
         value={sliderPosition}
         onChange={(e) => emitChange(calculateValue(Number(e.target.value)))}
         disabled={disabled}
+        {...rangeInput.events}
       />
       <EditableValue
         value={value}

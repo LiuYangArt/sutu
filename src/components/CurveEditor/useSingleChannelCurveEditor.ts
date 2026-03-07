@@ -251,6 +251,9 @@ export function useSingleChannelCurveEditor<TPoint extends SingleChannelCurvePoi
       const graph = graphRef.current;
       if (!graph) return;
 
+      event.preventDefault();
+      event.stopPropagation();
+
       const rect = graph.getBoundingClientRect();
       const clickPoint = fromGraphPoint(event.clientX, event.clientY, rect);
       const livePoints = pointsRef.current;
@@ -306,7 +309,6 @@ export function useSingleChannelCurveEditor<TPoint extends SingleChannelCurvePoi
         canDeleteByDragOut: canDeletePointAtIndex(newPointIndex, livePoints.length + 1),
         commitToken: null,
       };
-      event.preventDefault();
     },
     [
       createPointId,

@@ -22,6 +22,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
+    "test:e2e:web-smoke": "playwright test e2e/web-mvp-smoke.spec.ts",
+    "test:e2e:web-smoke:baseline": "playwright test -c playwright.web-baseline.config.ts e2e/web-mvp-smoke.spec.ts",
     "test:coverage": "vitest run --coverage",
     "issue:triage": "node scripts/issue-triage.mjs",
     "task:today": "node scripts/local-daily-priority.mjs",
@@ -29,7 +31,7 @@
     "version": "node scripts/sync-version.mjs && node scripts/sync-app-meta.mjs && git add app.meta.json package.json index.html src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/capabilities/default.json src/constants/appMeta.ts src-tauri/src/app_meta.rs"
   },
   "dependencies": {
-    "@tauri-apps/api": "^2.9.1",
+    "@tauri-apps/api": "^2.10.1",
     "@tauri-apps/plugin-dialog": "^2.5.0",
     "@tauri-apps/plugin-fs": "^2.0.0",
     "@tauri-apps/plugin-opener": "^2.5.0",

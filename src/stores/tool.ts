@@ -8,6 +8,10 @@ import {
 import { patternManager } from '@/utils/patternManager';
 import { appHyphenStorageKey } from '@/constants/appMeta';
 import { normalizeHex } from '@/utils/colorUtils';
+import { detectPlatformKind } from '@/utils/platform';
+import { getRuntimeKind, type RuntimeKind } from '@/platform/runtime';
+import type { PlatformKind } from '@/utils/platform';
+import type { ToolSmoothingMode } from '@/engine/kritaParityInput/toolSmoothing/types';
 
 export type ToolType =
   | 'brush'
@@ -26,6 +30,21 @@ export type BrushLineMode = 'classic' | 'ruler';
 export type BrushMaskType = 'gaussian';
 const FORCED_BRUSH_MASK_TYPE: BrushMaskType = 'gaussian';
 export const RECENT_SWATCH_LIMIT = 6;
+
+function normalizeToolSmoothingMode(value: unknown): ToolSmoothingMode | null {
+  return value === 'basic' || value === 'none' ? value : null;
+}
+
+export function resolveDefaultToolSmoothingMode(
+  platform: PlatformKind,
+  runtime: RuntimeKind
+): ToolSmoothingMode {
+  return runtime === 'web' && platform === 'macos' ? 'basic' : 'none';
+}
+
+function getDefaultToolSmoothingMode(): ToolSmoothingMode {
+  return resolveDefaultToolSmoothingMode(detectPlatformKind(), getRuntimeKind());
+}
 
 /**
  * Control source for dynamic brush parameters (Photoshop-compatible)
@@ -577,6 +596,7 @@ interface ToolState {
 
   // Pressure sensitivity settings
   pressureSizeEnabled: boolean;
+  toolSmoothingMode: ToolSmoothingMode;
   pressureFlowEnabled: boolean; // Pressure affects flow (per-dab)
   pressureOpacityEnabled: boolean; // Pressure affects opacity (legacy, can be disabled)
   pressureCurve: PressureCurve;
@@ -657,6 +677,8 @@ interface ToolState {
   swapColors: () => void;
   resetColors: () => void;
   togglePressureSize: () => void;
+  setToolSmoothingMode: (mode: ToolSmoothingMode) => void;
+  toggleToolSmoothingMode: () => void;
   togglePressureFlow: () => void;
   togglePressureOpacity: () => void;
   setPressureCurve: (curve: PressureCurve) => void;
@@ -913,6 +935,7 @@ export const useToolStore = create<ToolState>()(
         eraserSize: 20,
         eraserBackgroundMode: 'background-color',
         pressureSizeEnabled: false,
+        toolSmoothingMode: getDefaultToolSmoothingMode(),
         pressureFlowEnabled: false,
         pressureOpacityEnabled: true, // Only opacity affected by pressure by default
         pressureCurve: 'linear',
@@ -1172,6 +1195,19 @@ export const useToolStore = create<ToolState>()(
         togglePressureSize: () =>
           setWithActiveProfile((state) => ({ pressureSizeEnabled: !state.pressureSizeEnabled })),
 
+        setToolSmoothingMode: (mode) =>
+          set((state) => {
+            if (state.toolSmoothingMode === mode) {
+              return state;
+            }
+            return { toolSmoothingMode: mode };
+          }),
+
+        toggleToolSmoothingMode: () =>
+          set((state) => ({
+            toolSmoothingMode: state.toolSmoothingMode === 'basic' ? 'none' : 'basic',
+          })),
+
         togglePressureFlow: () =>
           setWithActiveProfile((state) => ({ pressureFlowEnabled: !state.pressureFlowEnabled })),
 
@@ -1316,7 +1352,7 @@ export const useToolStore = create<ToolState>()(
     },
     {
       name: appHyphenStorageKey('brush-settings'),
-      version: 12,
+      version: 13,
       // Only persist brush-related settings, not current tool or runtime state
       migrate: (persistedState: unknown, _version) => {
         if (!isRecord(persistedState)) {
@@ -1372,6 +1408,8 @@ export const useToolStore = create<ToolState>()(
           state.eraserBackgroundMode === 'transparent' ? 'transparent' : 'background-color';
         const recentSwatches = normalizeRecentSwatchList(state.recentSwatches);
         const lineMode: BrushLineMode = state.lineMode === 'ruler' ? 'ruler' : 'classic';
+        const toolSmoothingMode =
+          normalizeToolSmoothingMode(state.toolSmoothingMode) ?? getDefaultToolSmoothingMode();
         const tilingEnabled = false;
         const tilingPreviewEnabled = state.tilingPreviewEnabled === true;
 
@@ -1384,6 +1422,7 @@ export const useToolStore = create<ToolState>()(
           eraserBackgroundMode,
           recentSwatches,
           lineMode,
+          toolSmoothingMode,
           tilingEnabled,
           tilingPreviewEnabled,
         };
@@ -1435,6 +1474,7 @@ export const useToolStore = create<ToolState>()(
             eraserSize: state.eraserSize,
             eraserBackgroundMode: state.eraserBackgroundMode,
             pressureSizeEnabled: state.pressureSizeEnabled,
+            toolSmoothingMode: state.toolSmoothingMode,
             pressureFlowEnabled: state.pressureFlowEnabled,
             pressureOpacityEnabled: state.pressureOpacityEnabled,
             pressureCurve: state.pressureCurve,

@@ -19,6 +19,7 @@ import {
   PatternResource,
 } from '@/stores/pattern';
 import { useI18n } from '@/i18n';
+import { useStableScrollbarDrag } from '@/hooks/useStableScrollbarDrag';
 import './PatternLibraryPanel.css';
 
 interface PatternLibraryPanelProps {
@@ -34,6 +35,7 @@ export function PatternLibraryPanel({
   onSelect,
 }: PatternLibraryPanelProps): JSX.Element | null {
   const { t } = useI18n();
+  const contentScroll = useStableScrollbarDrag<HTMLDivElement>();
   const patternCount = usePatternLibraryStore((s) => s.patterns.length);
   const {
     isLoading,
@@ -190,7 +192,11 @@ export function PatternLibraryPanel({
         )}
 
         {/* Content */}
-        <div className="pattern-library-content">
+        <div
+          className="pattern-library-content"
+          ref={contentScroll.containerRef}
+          {...contentScroll.events}
+        >
           {isLoading ? (
             <div className="pattern-library-loading">{t('patternLibrary.loading')}</div>
           ) : groupedPatterns.length === 0 ? (

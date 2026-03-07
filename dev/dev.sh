@@ -173,6 +173,12 @@ cmd_dev() {
   run_cmd pnpm dev
 }
 
+cmd_dev_frontend() {
+  log_step "Starting frontend-only dev server for web validation..."
+  log_warn "This mode skips Tauri and only starts Vite."
+  run_cmd pnpm dev:frontend
+}
+
 cmd_build() {
   log_step "Building project (debug)..."
   run_cmd pnpm build:dev || return 1
@@ -419,6 +425,7 @@ Commands:
   install-toolchain  Install/check: Xcode CLT, node, pnpm, rust
   install-deps       Install project dependencies (pnpm install)
   dev                Start development server
+  dev-frontend       Start frontend-only dev server (Vite, web validation)
   build              Build project (debug)
   build-release      Build release (macOS: app+dmg, others: binary)
   test               Run frontend + rust tests
@@ -441,6 +448,7 @@ dispatch() {
     install-toolchain) install_toolchain ;;
     install-deps) install_deps ;;
     dev) cmd_dev ;;
+    dev-frontend) cmd_dev_frontend ;;
     build) cmd_build ;;
     build-release) cmd_build_release ;;
     test) cmd_test ;;
@@ -472,20 +480,21 @@ menu_loop() {
 [2] install-toolchain
 [3] install-deps
 [4] dev              Start development server
-[5] build            Build project (debug)
-[6] build-release    Build release (macOS: app+dmg)
-[7] test             Run tests
-[8] check            Run all checks
-[9] lint             Run linters
-[10] format          Format code
-[11] clean           Clean build artifacts
-[12] sync-icons      Regenerate icon assets
-[13] doctor          Environment status
-[14] deploy-web      Deploy web preview
-[15] deploy-web-production  Deploy web production
+[5] dev-frontend     Start frontend-only dev server
+[6] build            Build project (debug)
+[7] build-release    Build release (macOS: app+dmg)
+[8] test             Run tests
+[9] check            Run all checks
+[10] lint           Run linters
+[11] format         Format code
+[12] clean          Clean build artifacts
+[13] sync-icons     Regenerate icon assets
+[14] doctor         Environment status
+[15] deploy-web     Deploy web preview
+[16] deploy-web-production  Deploy web production
 [0] exit
 EOF
-    printf "\nEnter choice [0-15]: "
+    printf "\nEnter choice [0-16]: "
     read -r choice
 
     local cmd=""
@@ -494,17 +503,18 @@ EOF
       2) cmd="install-toolchain" ;;
       3) cmd="install-deps" ;;
       4) cmd="dev" ;;
-      5) cmd="build" ;;
-      6) cmd="build-release" ;;
-      7) cmd="test" ;;
-      8) cmd="check" ;;
-      9) cmd="lint" ;;
-      10) cmd="format" ;;
-      11) cmd="clean" ;;
-      12) cmd="sync-icons" ;;
-      13) cmd="doctor" ;;
-      14) cmd="deploy-web" ;;
-      15) cmd="deploy-web-production" ;;
+      5) cmd="dev-frontend" ;;
+      6) cmd="build" ;;
+      7) cmd="build-release" ;;
+      8) cmd="test" ;;
+      9) cmd="check" ;;
+      10) cmd="lint" ;;
+      11) cmd="format" ;;
+      12) cmd="clean" ;;
+      13) cmd="sync-icons" ;;
+      14) cmd="doctor" ;;
+      15) cmd="deploy-web" ;;
+      16) cmd="deploy-web-production" ;;
       0) break ;;
       *)
         printf "\nInvalid choice.\n"

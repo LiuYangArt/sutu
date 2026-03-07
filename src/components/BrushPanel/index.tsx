@@ -13,6 +13,7 @@ import { BuildupSettings } from './settings/BuildupSettings';
 import { NoiseSettings } from './settings/NoiseSettings';
 import { useBrushLibraryStore, useSelectedPresetIdForCurrentTool } from '@/stores/brushLibrary';
 import { useI18n } from '@/i18n';
+import { useStableScrollbarDrag } from '@/hooks/useStableScrollbarDrag';
 
 interface PresetDialogResult {
   name: string;
@@ -39,6 +40,7 @@ function promptPresetInfo(
 
 export function BrushPanel(): JSX.Element {
   const { t } = useI18n();
+  const brushContentScroll = useStableScrollbarDrag<HTMLDivElement>();
   const [activeTab, setActiveTab] = useState('tip_shape');
   const loadLibrary = useBrushLibraryStore((state) => state.loadLibrary);
   const presets = useBrushLibraryStore((state) => state.presets);
@@ -152,7 +154,13 @@ export function BrushPanel(): JSX.Element {
         onSave={() => void handleSave()}
         onSaveAs={() => void handleSaveAs()}
       />
-      <div className="brush-content brush-panel">{renderContent()}</div>
+      <div
+        className="brush-content brush-panel"
+        ref={brushContentScroll.containerRef}
+        {...brushContentScroll.events}
+      >
+        {renderContent()}
+      </div>
     </div>
   );
 }

@@ -2,13 +2,44 @@ import { mixPaintInfo } from '../core/paintInfoMix';
 import { PaintInfoBuilder, type PaintInfoBuilderConfig } from '../core/paintInfoBuilder';
 import { KritaSegmentSampler } from '../core/segmentSampler';
 import type { NormalizedInputPhase, PaintInfo, RawInputSample } from '../core/types';
+import { ToolSmoothingSession } from '../toolSmoothing/ToolSmoothingSession';
+import type { ToolSmoothingMode } from '../toolSmoothing/types';
 
 const EPSILON = 1e-6;
+
+function hasVisiblePressureDab(dabs: PaintInfo[]): boolean {
+  return dabs.some((dab) => dab.pressure_01 > EPSILON);
+}
+
+function shouldRecoverLastContactDab(
+  emittedDabCount: number,
+  dabs: PaintInfo[],
+  previous: PaintInfo,
+  lastPhase: NormalizedInputPhase | null
+): boolean {
+  return (
+    emittedDabCount === 0 &&
+    !hasVisiblePressureDab(dabs) &&
+    previous.pressure_01 > EPSILON &&
+    lastPhase !== 'up'
+  );
+}
+
+function shouldAppendTerminalDab(tail: PaintInfo | undefined, next: PaintInfo): boolean {
+  return (
+    !tail ||
+    Math.abs(tail.x_px - next.x_px) > EPSILON ||
+    Math.abs(tail.y_px - next.y_px) > EPSILON ||
+    Math.abs(tail.time_us - next.time_us) > 1 ||
+    Math.abs(tail.pressure_01 - next.pressure_01) > EPSILON
+  );
+}
 
 export interface KritaPressurePipelineConfig extends PaintInfoBuilderConfig {
   spacing_px: number;
   max_interval_us: number;
   timed_spacing_enabled?: boolean;
+  tool_smoothing_mode?: ToolSmoothingMode;
 }
 
 export interface PipelineStepResult {
@@ -19,6 +50,7 @@ export interface PipelineStepResult {
 export class KritaPressurePipeline {
   private readonly builder: PaintInfoBuilder;
   private readonly sampler = new KritaSegmentSampler();
+  private readonly toolSmoothing: ToolSmoothingSession;
   private lastInfo: PaintInfo | null = null;
   private lastPhase: NormalizedInputPhase | null = null;
   private seenPointerUp = false;
@@ -29,6 +61,9 @@ export class KritaPressurePipeline {
 
   constructor(config: KritaPressurePipelineConfig) {
     this.builder = new PaintInfoBuilder(config);
+    this.toolSmoothing = new ToolSmoothingSession({
+      mode: config.tool_smoothing_mode ?? 'none',
+    });
     this.spacingPx = Math.max(0.5, config.spacing_px);
     this.maxIntervalUs = Math.max(1_000, config.max_interval_us);
     this.timedSpacingEnabled = config.timed_spacing_enabled !== false;
@@ -37,6 +72,7 @@ export class KritaPressurePipeline {
   reset(): void {
     this.builder.reset();
     this.sampler.reset();
+    this.toolSmoothing.reset();
     this.lastInfo = null;
     this.lastPhase = null;
     this.seenPointerUp = false;
@@ -45,6 +81,9 @@ export class KritaPressurePipeline {
 
   updateConfig(config: Partial<KritaPressurePipelineConfig>): void {
     this.builder.updateConfig(config);
+    if (typeof config.tool_smoothing_mode === 'string') {
+      this.toolSmoothing.updateConfig({ mode: config.tool_smoothing_mode });
+    }
     if (typeof config.spacing_px === 'number') {
       this.spacingPx = Math.max(0.5, config.spacing_px);
     }
@@ -57,6 +96,43 @@ export class KritaPressurePipeline {
   }
 
   processSample(sample: RawInputSample): PipelineStepResult {
+    const smoothedSamples = this.toolSmoothing.processSample(sample);
+    const paintInfos: PaintInfo[] = [];
+    let currentInfo = this.createFallbackCurrentInfo(sample);
+
+    for (const smoothedSample of smoothedSamples) {
+      const result = this.processDirectSample(smoothedSample);
+      paintInfos.push(...result.paint_infos);
+      currentInfo = result.current_info;
+    }
+
+    return {
+      paint_infos: paintInfos,
+      current_info: currentInfo,
+    };
+  }
+
+  finalize(): PaintInfo[] {
+    const pendingSamples = this.toolSmoothing.finalize();
+    const flushedInfos: PaintInfo[] = [];
+    for (const sample of pendingSamples) {
+      flushedInfos.push(...this.processDirectSample(sample).paint_infos);
+    }
+
+    if (!this.lastInfo) {
+      this.reset();
+      return flushedInfos;
+    }
+
+    const finalPoint = this.lastInfo;
+    const shouldEmitFinalPoint =
+      flushedInfos.length === 0 &&
+      (this.emittedDabCount === 0 || (!this.seenPointerUp && this.lastPhase !== 'up'));
+    this.reset();
+    return shouldEmitFinalPoint ? [...flushedInfos, finalPoint] : flushedInfos;
+  }
+
+  private processDirectSample(sample: RawInputSample): PipelineStepResult {
     const { info } = this.builder.build(sample);
     const phase = sample.phase;
 
@@ -97,18 +173,15 @@ export class KritaPressurePipeline {
       for (const t of ts) {
         mixed.push(mixPaintInfo(from, to, t));
       }
-    } else if (distancePx <= EPSILON && durationUs <= EPSILON && phase === 'up') {
-      mixed.push(to);
     }
 
     if (phase === 'up') {
+      if (shouldRecoverLastContactDab(this.emittedDabCount, mixed, from, this.lastPhase)) {
+        mixed.unshift(from);
+      }
+
       const tail = mixed[mixed.length - 1];
-      const needsAppendTerminal =
-        !tail ||
-        Math.abs(tail.x_px - to.x_px) > EPSILON ||
-        Math.abs(tail.y_px - to.y_px) > EPSILON ||
-        Math.abs(tail.time_us - to.time_us) > 1;
-      if (needsAppendTerminal) {
+      if (shouldAppendTerminalDab(tail, to)) {
         mixed.push(to);
       }
     }
@@ -123,12 +196,15 @@ export class KritaPressurePipeline {
     };
   }
 
-  finalize(): PaintInfo[] {
-    if (!this.lastInfo) return [];
-    const finalPoint = this.lastInfo;
-    const shouldEmitFinalPoint =
-      this.emittedDabCount === 0 || (!this.seenPointerUp && this.lastPhase !== 'up');
-    this.reset();
-    return shouldEmitFinalPoint ? [finalPoint] : [];
+  private createFallbackCurrentInfo(sample: RawInputSample): PaintInfo {
+    return (
+      this.lastInfo ?? {
+        x_px: sample.x_px,
+        y_px: sample.y_px,
+        pressure_01: Math.max(0, Math.min(1, sample.pressure_01)),
+        drawing_speed_01: 0,
+        time_us: Math.max(sample.host_time_us, sample.device_time_us),
+      }
+    );
   }
 }

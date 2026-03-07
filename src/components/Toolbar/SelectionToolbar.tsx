@@ -3,6 +3,7 @@ import { useSettingsStore } from '@/stores/settings';
 import { useToolStore } from '@/stores/tool';
 import { useSelectionStore } from '@/stores/selection';
 import { useI18n } from '@/i18n';
+import { useStableRangeInput } from '@/hooks/useStableRangeInput';
 
 const SHAPE_ICON_PROPS = { size: 20, strokeWidth: 1.75 } as const;
 const ACTION_ICON_PROPS = { size: 19, strokeWidth: 1.6 } as const;
@@ -17,6 +18,13 @@ export function SelectionToolbar() {
   const autoFillOpacity = useSettingsStore((s) => s.general.selectionAutoFillOpacity);
   const setAutoFillEnabled = useSettingsStore((s) => s.setSelectionAutoFillEnabled);
   const setSelectionAutoFillOpacity = useSettingsStore((s) => s.setSelectionAutoFillOpacity);
+  const opacityRangeInput = useStableRangeInput({
+    min: 0,
+    max: 1,
+    step: 0.01,
+    disabled: !autoFillEnabled,
+    onValueChange: setSelectionAutoFillOpacity,
+  });
   const autoFillOpacityPercent = Math.round(autoFillOpacity * 100);
 
   function handleToggleAutoFill(): void {
@@ -66,6 +74,7 @@ export function SelectionToolbar() {
       <div className="setting selection-fill-opacity-setting">
         <span className="setting-label">{selectionOpacityLabel}</span>
         <input
+          ref={opacityRangeInput.inputRef}
           type="range"
           min={0}
           max={1}
@@ -74,6 +83,7 @@ export function SelectionToolbar() {
           onChange={(event) => setSelectionAutoFillOpacity(Number(event.target.value))}
           aria-label={selectionOpacityLabel}
           disabled={!autoFillEnabled}
+          {...opacityRangeInput.events}
         />
         <span className="setting-value">{autoFillOpacityPercent}%</span>
       </div>

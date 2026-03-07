@@ -3,6 +3,7 @@ import { useToolStore } from '@/stores/tool';
 import { usePatternLibraryStore } from '@/stores/pattern';
 import { useShallow } from 'zustand/react/shallow';
 import { useI18n } from '@/i18n';
+import { useStableScrollbarDrag } from '@/hooks/useStableScrollbarDrag';
 
 export interface TabConfig {
   id: string;
@@ -27,6 +28,7 @@ export function BrushSettingsSidebar({
   onSaveAs,
 }: BrushSettingsSidebarProps): JSX.Element {
   const { t } = useI18n();
+  const sidebarTabsScroll = useStableScrollbarDrag<HTMLDivElement>();
   // Select all toggle states and actions
   const {
     shapeDynamicsEnabled,
@@ -125,7 +127,11 @@ export function BrushSettingsSidebar({
 
   return (
     <div className="brush-sidebar">
-      <div className="brush-sidebar-tabs">
+      <div
+        className="brush-sidebar-tabs"
+        ref={sidebarTabsScroll.containerRef}
+        {...sidebarTabsScroll.events}
+      >
         {tabs.map((tab) => {
           const toggle = toggleMap[tab.id] ?? null;
           const hasCheckbox = toggle !== null;

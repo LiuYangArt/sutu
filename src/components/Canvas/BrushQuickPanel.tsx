@@ -12,6 +12,7 @@ import { BRUSH_SIZE_SLIDER_CONFIG } from '@/utils/sliderScales';
 import { SliderRow } from '@/components/BrushPanel/BrushPanelComponents';
 import { calculateBrushQuickPanelPosition } from './brushQuickPanelPosition';
 import { appHyphenStorageKey } from '@/constants/appMeta';
+import { useStableScrollbarDrag } from '@/hooks/useStableScrollbarDrag';
 import './BrushQuickPanel.css';
 
 interface BrushQuickPanelProps {
@@ -61,7 +62,7 @@ const MIN_PANEL_HEIGHT = 360;
 const PANEL_RESIZE_HANDLE_SIZE = 20;
 const PANEL_SIZE_STORAGE_KEY = appHyphenStorageKey('brush-quick-panel-size-v1');
 const PANEL_INTERACTIVE_SELECTOR =
-  'button, input, textarea, select, .brush-setting-value, .brush-quick-search, .brush-quick-library';
+  'button, input, textarea, select, .brush-setting-value, .brush-quick-search, .brush-quick-library, [data-pointer-drag-interactive="true"]';
 const PANEL_SCROLLABLE_SELECTOR = '.brush-quick-library';
 
 function groupPresets(
@@ -257,6 +258,7 @@ export function BrushQuickPanel({
   });
   const [panelSize, setPanelSize] = useState<PanelSize>(() => readPanelSizeFromStorage());
   const panelSizeRef = useRef(panelSize);
+  const brushLibraryScroll = useStableScrollbarDrag<HTMLDivElement>();
   const lastAnchorRef = useRef<{ x: number; y: number } | null>(null);
   const dragRef = useRef<PanelDragState | null>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -544,7 +546,11 @@ export function BrushQuickPanel({
           </div>
         )}
 
-        <div className="brush-quick-library">
+        <div
+          className="brush-quick-library"
+          ref={brushLibraryScroll.containerRef}
+          {...brushLibraryScroll.events}
+        >
           {isLoading ? (
             <div className="brush-quick-empty">Loading brush library...</div>
           ) : groupedPresets.length === 0 ? (

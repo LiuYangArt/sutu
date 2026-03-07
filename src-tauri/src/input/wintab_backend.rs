@@ -54,6 +54,7 @@ const CONTEXT_REENABLE_INTERVAL_LOOPS: u64 = 100;
 #[cfg(target_os = "windows")]
 static WINTAB_TRACE_ENABLED: AtomicBool = AtomicBool::new(false);
 
+#[cfg(any(target_os = "windows", test))]
 fn should_drop_unfocused_contact_sample(
     window_focused: bool,
     contact_bit: bool,

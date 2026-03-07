@@ -8,6 +8,11 @@ This document defines the UI standards for PaintBoard, ensuring visual consisten
 2. **No Hardcoding**: Never use raw color values, z-index numbers, or border-radius in component CSS
 3. **Fluent/Mica Style**: Follow Windows 11 inspired glass morphism aesthetic
 
+> [!IMPORTANT]
+> Continuous-drag interactions must follow `docs/standards/pointer-drag-session-model.md`.
+> This applies to custom drag controls, `input[type="range"]`, and scrollbar drags in scrollable containers.
+> Do not introduce per-component `pointerdown/move/up` drag loops when one of the unified hooks already fits.
+
 ---
 
 ## Accent Color
@@ -43,6 +48,12 @@ This document defines the UI standards for PaintBoard, ensuring visual consisten
 ## Panel Background
 
 **Preferred**: Use `.mica-panel` utility class for consistent glass effect.
+
+### Floating Panel 行为
+
+- 所有 `floating panel` 默认不提供最小化/折叠按钮，只保留关闭入口。
+- 新增 floating panel 时，面板配置必须显式或隐式满足 `minimizable: false`，避免出现头部 `-` 按钮。
+- 如果未来确实需要最小化交互，必须先更新本规范并补充明确的使用场景与交互说明。
 
 | Token             | Value                           | Usage                             |
 | ----------------- | ------------------------------- | --------------------------------- |

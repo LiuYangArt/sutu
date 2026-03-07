@@ -19,6 +19,7 @@ import {
 } from '@/stores/brushLibrary';
 import { useI18n } from '@/i18n';
 import { pickAbrImportSources } from '@/utils/abrImportService';
+import { useStableScrollbarDrag } from '@/hooks/useStableScrollbarDrag';
 import './BrushLibraryPanel.css';
 
 interface BrushLibraryPanelProps {
@@ -28,6 +29,7 @@ interface BrushLibraryPanelProps {
 
 export function BrushLibraryPanel({ isOpen, onClose }: BrushLibraryPanelProps): JSX.Element | null {
   const { t } = useI18n();
+  const contentScroll = useStableScrollbarDrag<HTMLDivElement>();
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
   const isWebRuntime = getRuntimeAdapterKind() === 'web';
   const presetCount = useBrushLibraryStore((state) => state.presets.length);
@@ -368,7 +370,11 @@ export function BrushLibraryPanel({ isOpen, onClose }: BrushLibraryPanelProps): 
           </div>
         )}
 
-        <div className="brush-library-content">
+        <div
+          className="brush-library-content"
+          ref={contentScroll.containerRef}
+          {...contentScroll.events}
+        >
           {isLoading ? (
             <div className="brush-library-loading">
               {persistenceStatus === 'restoring'
