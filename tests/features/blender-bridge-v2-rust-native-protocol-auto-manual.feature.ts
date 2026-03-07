@@ -12,11 +12,13 @@ import { useI18nStore } from '@/stores/i18n';
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
   openUrl: vi.fn(),
+  isTauriRuntime: vi.fn(() => true),
 }));
 
 vi.mock('@/platform/adapter', () => ({
   invoke: mocks.invoke,
   openUrl: mocks.openUrl,
+  isTauriRuntime: mocks.isTauriRuntime,
 }));
 
 function seedI18n(): void {
@@ -41,6 +43,12 @@ function seedI18n(): void {
           'bridge.transport.label': 'Transport',
           'bridge.transport.shm': 'Shared Memory',
           'bridge.transport.tcpLz4': 'TCP + LZ4',
+          'bridge.transport.websocket': 'WebSocket',
+          'bridge.websocketUrl': 'WebSocket URL',
+          'bridge.plugin.title': 'Blender Plugin',
+          'bridge.plugin.description':
+            'Download or update the Blender plugin from the GitHub repository.',
+          'bridge.plugin.linkLabel': 'Open Plugin Repository',
           'bridge.toast.invalidPort': 'Port must be between {{min}} and {{max}}.',
           'bridge.toast.runtimeError': 'Bridge runtime error: {{message}}',
         },
@@ -72,6 +80,7 @@ describe('[Feature]: Blender Bridge V2（Rust Native Protocol）', () => {
       bridge: {
         port: 30121,
         enableConnection: false,
+        websocketUrl: 'ws://127.0.0.1:30122',
       },
     }));
 
@@ -139,6 +148,7 @@ describe('[Feature]: Blender Bridge V2（Rust Native Protocol）', () => {
     expect(useSettingsStore.getState().bridge).toEqual({
       port: 30122,
       enableConnection: false,
+      websocketUrl: 'ws://127.0.0.1:30122',
     });
   });
 

@@ -29,6 +29,8 @@ import { initializeShortcuts, useShortcutStore } from './shortcuts/store';
 import { APP_DISPLAY_NAME } from './constants/appMeta';
 import { useI18n } from './i18n';
 import { initializeLocaleFromSettings } from './i18n/startup';
+import { getWebSocketBridgeRuntime } from '@/bridge/websocketBridgeRuntime';
+import type { BridgeTransport, WebSocketBridgeFrame } from '@/bridge/types';
 
 // Lazy load DebugPanel (only used in dev mode)
 const DebugPanel = lazy(() => import('./components/DebugPanel'));
@@ -81,7 +83,7 @@ interface BridgeFrameReadyEventPayload {
   width: number;
   height: number;
   timestampMs: number;
-  transport: 'shm' | 'tcp_lz4';
+  transport: Exclude<BridgeTransport, 'websocket'>;
   rustRecvTimestampMs: number;
   rustDecodeDoneTimestampMs: number;
   rustStoreDoneTimestampMs: number;
@@ -96,7 +98,7 @@ interface BridgeCachedFrameInfo {
   timestampMs: number;
   cachedWidth: number;
   cachedHeight: number;
-  transport: 'shm' | 'tcp_lz4';
+  transport: Exclude<BridgeTransport, 'websocket'>;
   rustRecvTimestampMs: number;
   rustDecodeDoneTimestampMs: number;
   rustStoreDoneTimestampMs: number;
@@ -109,7 +111,8 @@ interface BridgeCachedFrameInfo {
 }
 
 interface QueuedBridgeFrameEvent {
-  payload: BridgeFrameReadyEventPayload;
+  source: 'desktop' | 'websocket';
+  payload: BridgeFrameReadyEventPayload | WebSocketBridgeFrame;
   frontendEventEpochMs: number;
   frontendEventPerfMs: number;
 }
@@ -118,7 +121,7 @@ interface BridgePerfSample {
   eventFrameId: number;
   frameId: number;
   frameMatched: boolean;
-  transport: 'shm' | 'tcp_lz4';
+  transport: BridgeTransport;
   blenderToRustMs: number | null;
   rustDecodeMs: number | null;
   rustStoreMs: number | null;
@@ -205,6 +208,34 @@ async function syncBridgeRuntimeConfig(settings: BridgeSettings): Promise<void> 
   bridgeTrace('startup bridge config synced', config);
 }
 
+function resolveBridgeFramePlacement(
+  frameWidth: number,
+  frameHeight: number,
+  docWidth: number,
+  docHeight: number
+): {
+  drawWidth: number;
+  drawHeight: number;
+  offsetX: number;
+  offsetY: number;
+} | null {
+  if (frameWidth <= 0 || frameHeight <= 0 || docWidth <= 0 || docHeight <= 0) {
+    return null;
+  }
+  const scale = Math.min(docWidth / frameWidth, docHeight / frameHeight);
+  if (!Number.isFinite(scale) || scale <= 0) {
+    return null;
+  }
+  const drawWidth = Math.max(1, Math.round(frameWidth * scale));
+  const drawHeight = Math.max(1, Math.round(frameHeight * scale));
+  return {
+    drawWidth,
+    drawHeight,
+    offsetX: Math.round((docWidth - drawWidth) / 2),
+    offsetY: Math.round((docHeight - drawHeight) / 2),
+  };
+}
+
 async function syncBridgeStreamTargetSize(
   targetWidth: number | null,
   targetHeight: number | null
@@ -254,6 +285,7 @@ function App() {
   const [showNewFilePanel, setShowNewFilePanel] = useState(false);
   const [showUnsavedChangesDialog, setShowUnsavedChangesDialog] = useState(false);
   const settingsLoaded = useSettingsStore((s) => s.isLoaded);
+  const bridgeSettings = useSettingsStore((s) => s.bridge);
   const autosaveIntervalMinutes = useSettingsStore((s) => s.general.autosaveIntervalMinutes);
   const setNewFileLastUsed = useSettingsStore((s) => s.setNewFileLastUsed);
   const initDocument = useDocumentStore((s) => s.initDocument);
@@ -644,13 +676,14 @@ function App() {
     const loadWait = summarize(samples.map((item) => item.frontendLoadMs));
     const frontendApply = summarize(samples.map((item) => item.frontendApplyMs));
     const shmCount = samples.filter((item) => item.transport === 'shm').length;
-    const tcpCount = samples.length - shmCount;
+    const tcpCount = samples.filter((item) => item.transport === 'tcp_lz4').length;
+    const websocketCount = samples.filter((item) => item.transport === 'websocket').length;
     const mismatchCount = samples.filter((item) => !item.frameMatched).length;
 
     // eslint-disable-next-line no-console
     console.info(
       `[BridgePerfSummary] window=${(elapsedMs / 1000).toFixed(1)}s samples=${samples.length} ` +
-        `transport(shm/tcp)=${shmCount}/${tcpCount} frameMismatch=${mismatchCount} ` +
+        `transport(shm/tcp/ws)=${shmCount}/${tcpCount}/${websocketCount} frameMismatch=${mismatchCount} ` +
         `e2e(${metricText(endToEnd)}) ` +
         `b2r=${metricText(blenderToRust)} ` +
         `r_decode=${metricText(rustDecode)} ` +
@@ -673,7 +706,69 @@ function App() {
 
   const applyBridgeFrameToLayer = useCallback(
     async (queuedEvent: QueuedBridgeFrameEvent): Promise<void> => {
-      const { payload: eventPayload } = queuedEvent;
+      if (queuedEvent.source !== 'desktop') {
+        const eventPayload = queuedEvent.payload as WebSocketBridgeFrame;
+        const applyStartPerfMs = performance.now();
+        const layerId = ensureBridgeLayer();
+        if (!layerId) return;
+
+        const docState = useDocumentStore.getState();
+        const placement = resolveBridgeFramePlacement(
+          eventPayload.width,
+          eventPayload.height,
+          docState.width,
+          docState.height
+        );
+        if (!placement) return;
+
+        const loader = window.__loadLayerImages;
+        if (!loader) return;
+
+        const loadStartPerfMs = performance.now();
+        await loader([
+          {
+            id: layerId,
+            pngBytes: eventPayload.pngBytes,
+            offsetX: placement.offsetX,
+            offsetY: placement.offsetY,
+            drawWidth: placement.drawWidth,
+            drawHeight: placement.drawHeight,
+            skipThumbnail: true,
+            traceBridgePerf: BRIDGE_LOAD_BREAKDOWN_ENABLED,
+          },
+        ]);
+        const loadEndPerfMs = performance.now();
+        const applyDonePerfMs = performance.now();
+        const applyDoneEpochMs = Date.now();
+
+        recordBridgePerfSample({
+          eventFrameId: eventPayload.frameId,
+          frameId: eventPayload.frameId,
+          frameMatched: true,
+          transport: 'websocket',
+          blenderToRustMs: null,
+          rustDecodeMs: null,
+          rustStoreMs: null,
+          rustAckMs: null,
+          rustEmitGapMs: null,
+          rustToFrontendEventMs: null,
+          frontendAfterEmitMs: null,
+          frontendQueueWaitMs: Math.max(0, applyStartPerfMs - queuedEvent.frontendEventPerfMs),
+          frontendInvokeMs: 0,
+          invokeRustFetchMs: null,
+          invokeRustResizeMs: null,
+          invokeRustStoreMs: null,
+          invokeRustTotalMs: null,
+          invokeIpcOverheadMs: null,
+          frontendLoadMs: Math.max(0, loadEndPerfMs - loadStartPerfMs),
+          frontendApplyMs: Math.max(0, applyDonePerfMs - applyStartPerfMs),
+          endToEndMs: clampDurationMs(applyDoneEpochMs - eventPayload.timestampMs),
+        });
+        bridgeTrace('apply websocket frame done', { layerId, frameId: eventPayload.frameId });
+        return;
+      }
+
+      const eventPayload = queuedEvent.payload as BridgeFrameReadyEventPayload;
       const applyStartPerfMs = performance.now();
       const applyStartEpochMs = Date.now();
       bridgeTrace('apply frame start', eventPayload);
@@ -701,25 +796,22 @@ function App() {
         return;
       }
 
-      const scale = Math.min(
-        docState.width / eventPayload.width,
-        docState.height / eventPayload.height
+      const placement = resolveBridgeFramePlacement(
+        eventPayload.width,
+        eventPayload.height,
+        docState.width,
+        docState.height
       );
-      if (!Number.isFinite(scale) || scale <= 0) {
-        bridgeTrace('skip apply frame: invalid scale', { scale });
+      if (!placement) {
+        bridgeTrace('skip apply frame: invalid placement');
         return;
       }
-
-      const drawWidth = Math.max(1, Math.round(eventPayload.width * scale));
-      const drawHeight = Math.max(1, Math.round(eventPayload.height * scale));
-      const offsetX = Math.round((docState.width - drawWidth) / 2);
-      const offsetY = Math.round((docState.height - drawHeight) / 2);
 
       const invokeStartPerfMs = performance.now();
       const frameInfo = await invoke<BridgeCachedFrameInfo>('bridge_cache_latest_frame_for_layer', {
         layerId,
-        preferredWidth: drawWidth,
-        preferredHeight: drawHeight,
+        preferredWidth: placement.drawWidth,
+        preferredHeight: placement.drawHeight,
       });
       const invokeEndPerfMs = performance.now();
       bridgeTrace('cached latest frame for layer', { layerId, frameInfo });
@@ -732,12 +824,12 @@ function App() {
 
       bridgeTrace('apply frame draw params', {
         layerId,
-        drawWidth,
-        drawHeight,
+        drawWidth: placement.drawWidth,
+        drawHeight: placement.drawHeight,
         cachedWidth: frameInfo.cachedWidth,
         cachedHeight: frameInfo.cachedHeight,
-        offsetX,
-        offsetY,
+        offsetX: placement.offsetX,
+        offsetY: placement.offsetY,
         docWidth: docState.width,
         docHeight: docState.height,
       });
@@ -746,10 +838,10 @@ function App() {
       await loader([
         {
           id: layerId,
-          offsetX,
-          offsetY,
-          drawWidth,
-          drawHeight,
+          offsetX: placement.offsetX,
+          offsetY: placement.offsetY,
+          drawWidth: placement.drawWidth,
+          drawHeight: placement.drawHeight,
           skipThumbnail: true,
           traceBridgePerf: BRIDGE_LOAD_BREAKDOWN_ENABLED,
         },
@@ -851,13 +943,13 @@ function App() {
   }, [applyBridgeFrameToLayer]);
 
   useEffect(() => {
-    if (!isTauri()) return;
-
     let unlisten: (() => void) | null = null;
     let disposed = false;
     const bridgeFrameQueue = bridgeFrameQueueRef.current;
+    const runtime = getWebSocketBridgeRuntime();
+    let unsubscribeFrames: (() => void) | null = null;
 
-    const setupListener = async () => {
+    const setupDesktopListener = async () => {
       try {
         const teardown = await listen<BridgeFrameReadyEventPayload>(
           'bridge-frame-ready',
@@ -865,6 +957,7 @@ function App() {
             if (disposed) return;
             bridgeTrace('received bridge-frame-ready event', event.payload);
             bridgeFrameQueue.push({
+              source: 'desktop',
               payload: event.payload,
               frontendEventEpochMs: Date.now(),
               frontendEventPerfMs: performance.now(),
@@ -885,14 +978,42 @@ function App() {
       }
     };
 
-    void setupListener();
+    if (isTauri()) {
+      void setupDesktopListener();
+    } else {
+      const bridgeSettings = useSettingsStore.getState().bridge;
+      runtime.configure({
+        url: bridgeSettings.websocketUrl,
+        enableConnection: bridgeSettings.enableConnection,
+      });
+      unsubscribeFrames = runtime.subscribeFrames((frame) => {
+        if (disposed) return;
+        bridgeFrameQueue.push({
+          source: 'websocket',
+          payload: frame,
+          frontendEventEpochMs: Date.now(),
+          frontendEventPerfMs: performance.now(),
+        });
+        void drainBridgeFrameQueue();
+      });
+    }
     return () => {
       disposed = true;
       bridgeFrameQueue.length = 0;
       if (unlisten) unlisten();
+      if (unsubscribeFrames) unsubscribeFrames();
       bridgeTrace('bridge-frame-ready listener disposed');
     };
   }, [drainBridgeFrameQueue]);
+
+  useEffect(() => {
+    if (!settingsLoaded) return;
+    if (isTauri()) return;
+    getWebSocketBridgeRuntime().configure({
+      url: bridgeSettings.websocketUrl,
+      enableConnection: bridgeSettings.enableConnection,
+    });
+  }, [settingsLoaded, bridgeSettings.enableConnection, bridgeSettings.websocketUrl]);
 
   useEffect(() => {
     window.__requestNewFile = () => {
@@ -964,13 +1085,19 @@ function App() {
       }
 
       try {
-        const bridgeSettings = useSettingsStore.getState().bridge;
-        await syncBridgeRuntimeConfig(bridgeSettings);
-        const docState = useDocumentStore.getState();
-        await syncBridgeStreamTargetSizeIfNeeded(
-          docState.width > 0 ? docState.width : null,
-          docState.height > 0 ? docState.height : null
-        );
+        if (isTauri()) {
+          await syncBridgeRuntimeConfig(bridgeSettings);
+          const docState = useDocumentStore.getState();
+          await syncBridgeStreamTargetSizeIfNeeded(
+            docState.width > 0 ? docState.width : null,
+            docState.height > 0 ? docState.height : null
+          );
+        } else {
+          getWebSocketBridgeRuntime().configure({
+            url: bridgeSettings.websocketUrl,
+            enableConnection: bridgeSettings.enableConnection,
+          });
+        }
       } catch (error) {
         console.warn('[Bridge] Failed to sync runtime config on startup', error);
       }

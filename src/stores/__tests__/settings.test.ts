@@ -377,6 +377,7 @@ describe('settings store newFile persistence', () => {
       bridge?: {
         port?: number;
         enableConnection?: boolean;
+        websocketUrl?: string;
       };
     };
     expect(parsed.general?.autosaveIntervalMinutes).toBe(15);
@@ -399,6 +400,7 @@ describe('settings store newFile persistence', () => {
     expect(parsed.brushLibrary?.selectedPresetByTool?.eraser).toBe('preset-hard-eraser');
     expect(parsed.bridge?.port).toBe(30121);
     expect(parsed.bridge?.enableConnection).toBe(false);
+    expect(parsed.bridge?.websocketUrl).toBe(DEFAULT_BRIDGE_SETTINGS.websocketUrl);
   });
 
   it('persists language changes', async () => {
@@ -566,6 +568,7 @@ describe('settings store newFile persistence', () => {
         bridge: {
           port: 30122,
           enableConnection: true,
+          websocketUrl: 'ws://127.0.0.1:40122',
         },
       })
     );
@@ -576,11 +579,13 @@ describe('settings store newFile persistence', () => {
     expect(useSettingsStore.getState().bridge).toEqual({
       port: 30122,
       enableConnection: true,
+      websocketUrl: 'ws://127.0.0.1:40122',
     });
 
     useSettingsStore.getState().setBridge({
       port: 30121,
       enableConnection: false,
+      websocketUrl: 'ws://127.0.0.1:30122',
     });
     await new Promise((resolve) => setTimeout(resolve, 600));
 
@@ -590,11 +595,13 @@ describe('settings store newFile persistence', () => {
       bridge?: {
         port?: number;
         enableConnection?: boolean;
+        websocketUrl?: string;
       };
     };
     expect(parsed.bridge).toEqual({
       port: 30121,
       enableConnection: false,
+      websocketUrl: 'ws://127.0.0.1:30122',
     });
   });
 
