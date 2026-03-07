@@ -2,11 +2,13 @@ import { X } from 'lucide-react';
 import { usePanelStore } from '@/stores/panel';
 import { GradientEditor } from './index';
 import { useI18n } from '@/i18n';
+import { useStableScrollbarDrag } from '@/hooks/useStableScrollbarDrag';
 
 export function GradientEditorModal(): JSX.Element | null {
   const { t } = useI18n();
   const isOpen = usePanelStore((s) => s.panels['gradient-panel']?.isOpen ?? false);
   const closePanel = usePanelStore((s) => s.closePanel);
+  const contentScroll = useStableScrollbarDrag<HTMLDivElement>();
 
   if (!isOpen) return null;
 
@@ -27,7 +29,11 @@ export function GradientEditorModal(): JSX.Element | null {
             <X size={18} />
           </button>
         </div>
-        <div className="gradient-editor-modal-content">
+        <div
+          className="gradient-editor-modal-content"
+          ref={contentScroll.containerRef}
+          {...contentScroll.events}
+        >
           <GradientEditor />
         </div>
       </div>

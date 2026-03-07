@@ -22,6 +22,7 @@ import {
   type ProviderKind,
 } from '@/types/ai';
 import { preprocessImg2ImgInput } from '@/utils/ai/imgInputPreprocess';
+import { useStableScrollbarDrag } from '@/hooks/useStableScrollbarDrag';
 import { computePsGenerationRegion, computePsImportPlacement } from '@/utils/ai/psImportPlacement';
 import { computeGenerationRatio } from '@/utils/ai/ratio';
 import { computeSmartCanvasResizePlan } from '@/utils/ai/smartCanvasRatio';
@@ -157,6 +158,7 @@ function createAiDebugHooks(params: {
 
 export function AIGeneratorPanel(): JSX.Element {
   const { t } = useI18n();
+  const panelScroll = useStableScrollbarDrag<HTMLDivElement>();
   const pushToast = useToastStore((state) => state.pushToast);
   const aiGeneration = useSettingsStore((state) => state.aiGeneration);
   const setAiActiveProviderKind = useSettingsStore((state) => state.setAiActiveProviderKind);
@@ -584,7 +586,7 @@ export function AIGeneratorPanel(): JSX.Element {
   };
 
   return (
-    <div className="ai-generator-panel">
+    <div className="ai-generator-panel" ref={panelScroll.containerRef} {...panelScroll.events}>
       <div className="ai-generator-tabs">
         <button
           type="button"

@@ -1,6 +1,7 @@
 import type { ColorStop, OpacityStop } from '@/stores/gradient';
 import { clamp01, resolveStopDisplayColor } from './utils';
 import { useI18n } from '@/i18n';
+import { useStableScrollbarDrag } from '@/hooks/useStableScrollbarDrag';
 
 interface StopEditorProps {
   colorStop: ColorStop | null;
@@ -38,6 +39,7 @@ export function StopEditor({
   onRemoveOpacityStop,
 }: StopEditorProps): JSX.Element {
   const { t } = useI18n();
+  const stopEditorScroll = useStableScrollbarDrag<HTMLElement>();
   const canDeleteOpacityStop = opacityStopCount > 2;
   const canDeleteColorStop = colorStopCount > 2;
 
@@ -78,7 +80,11 @@ export function StopEditor({
   }
 
   return (
-    <section className="gradient-stop-editor">
+    <section
+      className="gradient-stop-editor"
+      ref={stopEditorScroll.containerRef}
+      {...stopEditorScroll.events}
+    >
       <h4>{t('gradientEditor.stops')}</h4>
 
       {opacityStop && (

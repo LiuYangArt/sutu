@@ -37,7 +37,12 @@ export const VerticalHueSlider = memo(function VerticalHueSlider({
   const topPercent = (hue / 360) * 100;
 
   return (
-    <div className="vertical-hue-slider" ref={containerRef} {...events}>
+    <div
+      className="vertical-hue-slider"
+      data-pointer-drag-interactive="true"
+      ref={containerRef}
+      {...events}
+    >
       <div className="vertical-hue-pointer" ref={pointerRef} style={{ top: `${topPercent}%` }} />
     </div>
   );

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Eye, Paintbrush, Ruler, SlidersHorizontal, Waves } from 'lucide-react';
 import { useNonLinearSlider } from '@/hooks/useNonLinearSlider';
+import { useStableRangeInput } from '@/hooks/useStableRangeInput';
 import { useToolStore } from '@/stores/tool';
 import { usePanelStore } from '@/stores/panel';
 import { useShortcutLabel } from '@/shortcuts/store';
@@ -193,6 +194,25 @@ export function BrushToolbar(): JSX.Element {
     nonLinearConfig: BRUSH_SIZE_SLIDER_CONFIG,
   });
 
+  const sizeRangeInput = useStableRangeInput({
+    min: 0,
+    max: sizeSliderMax,
+    step: 1,
+    onValueChange: (nextValue) => setCurrentSize(calculateSizeValue(nextValue)),
+  });
+  const flowRangeInput = useStableRangeInput({
+    min: UNIT_VALUE_MIN,
+    max: UNIT_VALUE_MAX,
+    step: UNIT_VALUE_STEP,
+    onValueChange: setBrushFlow,
+  });
+  const opacityRangeInput = useStableRangeInput({
+    min: UNIT_VALUE_MIN,
+    max: UNIT_VALUE_MAX,
+    step: UNIT_VALUE_STEP,
+    onValueChange: setBrushOpacity,
+  });
+
   const roundedCurrentSize = Math.round(currentSize);
   const flowPercent = Math.round(brushFlow * 100);
   const opacityPercent = Math.round(brushOpacity * 100);
@@ -211,12 +231,14 @@ export function BrushToolbar(): JSX.Element {
           title={t('toolbar.brush.pressureAffectsSize')}
         />
         <input
+          ref={sizeRangeInput.inputRef}
           type="range"
           min={0}
           max={sizeSliderMax}
           step={1}
           value={sizeSliderPosition}
           onChange={(e) => setCurrentSize(calculateSizeValue(Number(e.target.value)))}
+          {...sizeRangeInput.events}
         />
         <EditableNumericValue
           value={roundedCurrentSize}
@@ -236,12 +258,14 @@ export function BrushToolbar(): JSX.Element {
           title={t('toolbar.brush.pressureAffectsFlow')}
         />
         <input
+          ref={flowRangeInput.inputRef}
           type="range"
           min={UNIT_VALUE_MIN}
           max={UNIT_VALUE_MAX}
           step={UNIT_VALUE_STEP}
           value={brushFlow}
           onChange={(e) => setBrushFlow(Number(e.target.value))}
+          {...flowRangeInput.events}
         />
         <EditableNumericValue
           value={flowPercent}
@@ -261,12 +285,14 @@ export function BrushToolbar(): JSX.Element {
           title={t('toolbar.brush.pressureAffectsOpacity')}
         />
         <input
+          ref={opacityRangeInput.inputRef}
           type="range"
           min={UNIT_VALUE_MIN}
           max={UNIT_VALUE_MAX}
           step={UNIT_VALUE_STEP}
           value={brushOpacity}
           onChange={(e) => setBrushOpacity(Number(e.target.value))}
+          {...opacityRangeInput.events}
         />
         <EditableNumericValue
           value={opacityPercent}

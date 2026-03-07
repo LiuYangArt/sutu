@@ -114,6 +114,62 @@ describe('SettingsPanel scrollbar pen drag', () => {
     removeSpy.mockRestore();
   });
 
+  it('压力曲线编辑器不会触发 settings-main 的 pen 滚动接管', () => {
+    act(() => {
+      useSettingsStore.setState({ isOpen: true, activeTab: 'tablet' });
+    });
+
+    const { container } = render(<SettingsPanel />);
+    const main = container.querySelector('.settings-main') as HTMLDivElement;
+    expect(main).toBeTruthy();
+
+    setupScrollableMain(main);
+
+    const graph = container.querySelector('.pressure-curve-editor') as SVGSVGElement;
+    expect(graph).toBeTruthy();
+
+    Object.defineProperty(graph, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => ({
+        left: 0,
+        top: 0,
+        right: 256,
+        bottom: 256,
+        width: 256,
+        height: 256,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      }),
+    });
+    Object.defineProperty(document, 'elementFromPoint', {
+      value: vi.fn(() => graph),
+      configurable: true,
+    });
+    Object.defineProperty(main, 'setPointerCapture', { value: vi.fn(), configurable: true });
+    Object.defineProperty(main, 'releasePointerCapture', { value: vi.fn(), configurable: true });
+
+    fireEvent.pointerDown(graph, {
+      pointerId: 21,
+      pointerType: 'pen',
+      button: 0,
+      buttons: 1,
+      clientX: 128,
+      clientY: 128,
+    });
+
+    fireEvent.pointerMove(main, {
+      pointerId: 21,
+      pointerType: 'pen',
+      buttons: 1,
+      clientX: 128,
+      clientY: 192,
+    });
+
+    expect(main.setPointerCapture).not.toHaveBeenCalled();
+    expect(main.scrollTop).toBe(0);
+  });
+
   it('lostpointercapture 会终止滚动会话', () => {
     const { container } = render(<SettingsPanel />);
     const main = container.querySelector('.settings-main') as HTMLDivElement;

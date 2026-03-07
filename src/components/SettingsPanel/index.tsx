@@ -24,6 +24,7 @@ import { useTabletStore, BackendType, InputBackpressureMode, TabletStatus } from
 import { detectPlatformKind } from '@/utils/platform';
 import { applyLanguageSelection } from '@/i18n/startup';
 import { PressureCurveEditor } from './PressureCurveEditor';
+import { useStableScrollbarDrag } from '@/hooks/useStableScrollbarDrag';
 import { ShortcutKeysSettings } from './ShortcutKeysSettings';
 import { BridgeSettings } from './BridgeSettings';
 import { AboutSettings } from './AboutSettings';
@@ -66,7 +67,7 @@ const POINTER_DIAG_UPDATE_INTERVAL_MS = 66;
 const FALLBACK_SCROLLBAR_HIT_WIDTH = 18;
 const FALLBACK_SCROLLBAR_HIT_HEIGHT = 18;
 const SETTINGS_SCROLL_DRAG_BLOCK_SELECTOR =
-  'button, input, textarea, select, option, a, [role="button"], .toggle-switch, .settings-select, .settings-number-input';
+  'button, input, textarea, select, option, a, [role="button"], .toggle-switch, .settings-select, .settings-number-input, [data-pointer-drag-interactive="true"]';
 
 function getTabletStatusColor(status: TabletStatus): string {
   if (status === 'Connected') return '#4f4';
@@ -250,8 +251,9 @@ function releasePointerCaptureSafely(container: HTMLDivElement, pointerId: numbe
 // Sidebar component
 function SettingsSidebar({ tabs, activeTabId, onTabSelect }: SettingsSidebarProps) {
   const { t } = useI18n();
+  const sidebarScroll = useStableScrollbarDrag<HTMLDivElement>();
   return (
-    <div className="settings-sidebar">
+    <div className="settings-sidebar" ref={sidebarScroll.containerRef} {...sidebarScroll.events}>
       {tabs.map((tab) => (
         <button
           key={tab.id}

@@ -3,6 +3,7 @@ import { Search } from 'lucide-react';
 import { executeCommandById } from '@/commands/runtime';
 import { useI18n } from '@/i18n';
 import { useShortcutStore } from '@/shortcuts/store';
+import { useStableScrollbarDrag } from '@/hooks/useStableScrollbarDrag';
 import './CommandPalette.css';
 
 interface CommandListItem {
@@ -22,6 +23,7 @@ export function CommandPalette(): JSX.Element | null {
   const bindings = useShortcutStore((state) => state.bindingLabels);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const resultsScroll = useStableScrollbarDrag<HTMLDivElement>();
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
 
@@ -135,7 +137,11 @@ export function CommandPalette(): JSX.Element | null {
           />
         </div>
 
-        <div className="command-palette-results">
+        <div
+          className="command-palette-results"
+          ref={resultsScroll.containerRef}
+          {...resultsScroll.events}
+        >
           {commandItems.length === 0 ? (
             <div className="command-palette-empty">{t('commandPalette.noResults')}</div>
           ) : (
