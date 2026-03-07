@@ -20,16 +20,47 @@ export function usePointerDrag(
     onPointerDown: (e: React.PointerEvent) => void;
     onPointerMove: (e: React.PointerEvent) => void;
     onPointerUp: (e: React.PointerEvent) => void;
-    onPointerLeave: (e: React.PointerEvent) => void;
+    onPointerCancel: (e: React.PointerEvent) => void;
+    onLostPointerCapture: (e: React.PointerEvent) => void;
   };
 } {
   const containerRef = useRef<HTMLDivElement>(null);
   const isDragging = useRef(false);
+  const activePointerIdRef = useRef<number | null>(null);
   const rectRef = useRef<DOMRect | null>(null);
+
+  const finishDrag = useCallback(
+    (pointerId?: number) => {
+      const activePointerId = activePointerIdRef.current;
+      if (!isDragging.current || !containerRef.current || activePointerId === null) return;
+      if (typeof pointerId === 'number' && activePointerId !== pointerId) return;
+
+      isDragging.current = false;
+      activePointerIdRef.current = null;
+
+      try {
+        containerRef.current.releasePointerCapture(activePointerId);
+      } catch {
+        // Ignore pointer release failures on platform/browser edge cases.
+      }
+
+      rectRef.current = null;
+
+      if (options?.hideCursor) {
+        containerRef.current.style.cursor = '';
+      }
+
+      options?.onDragEnd?.();
+    },
+    [options]
+  );
 
   const handlePointerMove = useCallback(
     (e: React.PointerEvent) => {
       if (!isDragging.current || !containerRef.current) return;
+      if (activePointerIdRef.current !== e.pointerId) return;
+
+      e.preventDefault();
 
       // Use cached rect if available, otherwise get fresh (fallback)
       const rect = rectRef.current || containerRef.current.getBoundingClientRect();
@@ -44,14 +75,22 @@ export function usePointerDrag(
   const handlePointerDown = useCallback(
     (e: React.PointerEvent) => {
       if (e.button !== 0) return;
+      if (isDragging.current) return;
 
       // Prevent defaults to avoid text selection/scrolling
       e.preventDefault();
+      e.stopPropagation();
 
       if (!containerRef.current) return;
 
       isDragging.current = true;
-      containerRef.current.setPointerCapture(e.pointerId);
+      activePointerIdRef.current = e.pointerId;
+
+      try {
+        containerRef.current.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore pointer capture failures on platform/browser edge cases.
+      }
 
       // Cache the rect to avoid reflows during drag
       rectRef.current = containerRef.current.getBoundingClientRect();
@@ -70,19 +109,23 @@ export function usePointerDrag(
 
   const handlePointerUp = useCallback(
     (e: React.PointerEvent) => {
-      if (isDragging.current && containerRef.current) {
-        isDragging.current = false;
-        containerRef.current.releasePointerCapture(e.pointerId);
-        rectRef.current = null;
-
-        if (options?.hideCursor) {
-          containerRef.current.style.cursor = '';
-        }
-
-        options?.onDragEnd?.();
-      }
+      finishDrag(e.pointerId);
     },
-    [options]
+    [finishDrag]
+  );
+
+  const handlePointerCancel = useCallback(
+    (e: React.PointerEvent) => {
+      finishDrag(e.pointerId);
+    },
+    [finishDrag]
+  );
+
+  const handleLostPointerCapture = useCallback(
+    (e: React.PointerEvent) => {
+      finishDrag(e.pointerId);
+    },
+    [finishDrag]
   );
 
   return {
@@ -91,7 +134,8 @@ export function usePointerDrag(
       onPointerDown: handlePointerDown,
       onPointerMove: handlePointerMove,
       onPointerUp: handlePointerUp,
-      onPointerLeave: handlePointerUp,
+      onPointerCancel: handlePointerCancel,
+      onLostPointerCapture: handleLostPointerCapture,
     },
   };
 }

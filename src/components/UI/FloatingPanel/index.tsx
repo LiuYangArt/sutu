@@ -5,6 +5,7 @@ import type { PanelGeometry } from '../../../stores/panel';
 import { usePanelDrag } from './usePanelDrag';
 import { usePanelResize, ResizeDirection } from './usePanelResize';
 import React, { useCallback, useRef } from 'react';
+import { useStableScrollbarDrag } from '@/hooks/useStableScrollbarDrag';
 import {
   calculateNewAlignment,
   calculateSnapAlignment,
@@ -176,6 +177,8 @@ export const FloatingPanel = React.memo(function FloatingPanel({
     [panel, panelId, updateGeometry, minWidth, minHeight, updateAlignment]
   );
 
+  const panelContentScroll = useStableScrollbarDrag<HTMLDivElement>();
+
   // 1. Hooks must run before return
   // 2. We can render null if panel is invalid/closed after hooks
   if (!panel || !panel.isOpen) return null;
@@ -202,6 +205,7 @@ export const FloatingPanel = React.memo(function FloatingPanel({
   const isResizable = panel.resizable !== false;
   const isClosable = panel.closable !== false;
   const isMinimizable = panel.minimizable !== false;
+
   const stopHeaderPointerDown = (event: React.PointerEvent<HTMLButtonElement>) => {
     event.stopPropagation();
   };
@@ -247,7 +251,13 @@ export const FloatingPanel = React.memo(function FloatingPanel({
 
       {!panel.isCollapsed && (
         <>
-          <div className={Style.panelContent}>{children}</div>
+          <div
+            className={Style.panelContent}
+            ref={panelContentScroll.containerRef}
+            {...panelContentScroll.events}
+          >
+            {children}
+          </div>
           {isResizable &&
             (['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'] as ResizeDirection[]).map((dir) => (
               <ResizeHandle key={dir} dir={dir} onResize={handleResize} />

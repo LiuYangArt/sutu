@@ -23,6 +23,8 @@ import { executeCommandById, isShortcutEventConsumed } from '@/commands/runtime'
 import { useShortcutLabel, useShortcutStore } from '@/shortcuts/store';
 import { BLEND_MODE_MENU_ITEMS, getBlendModeLabelKey } from '@/utils/blendModeMenu';
 import { getNextAutoLayerName } from '@/utils/layerName';
+import { useStableScrollbarDrag } from '@/hooks/useStableScrollbarDrag';
+import { useStableRangeInput } from '@/hooks/useStableRangeInput';
 import {
   dispatchGlobalContextMenuOpened,
   subscribeGlobalContextMenuOpened,
@@ -117,7 +119,16 @@ export function LayerPanel(): JSX.Element {
   }));
   const pushToast = useToastStore((s) => s.pushToast);
   const selectedLayerIdSet = useMemo(() => new Set(selectedLayerIds), [selectedLayerIds]);
+  const layerListScroll = useStableScrollbarDrag<HTMLDivElement>();
+  const blendDropdownScroll = useStableScrollbarDrag<HTMLDivElement>();
   const activeLayer = layers.find((l) => l.id === activeLayerId);
+  const opacityRangeInput = useStableRangeInput({
+    min: 0,
+    max: 100,
+    step: 1,
+    disabled: !activeLayer,
+    onValueChange: (nextValue) => applyBatchLayerOpacity(Math.round(nextValue)),
+  });
   const activeBlendMode = activeLayer?.blendMode ?? 'normal';
   const activeBlendModeLabel = t(getBlendModeLabelKey(activeBlendMode));
   const displayLayers = [...layers].reverse();
@@ -807,6 +818,8 @@ export function LayerPanel(): JSX.Element {
     <aside className="layer-panel">
       <div
         className="layer-list"
+        ref={layerListScroll.containerRef}
+        {...layerListScroll.events}
         onDragOver={(e) => {
           e.preventDefault();
           e.dataTransfer.dropEffect = 'move';
@@ -871,6 +884,8 @@ export function LayerPanel(): JSX.Element {
               role="listbox"
               aria-label={t('layerPanel.blendMode')}
               onMouseLeave={clearBlendModePreview}
+              ref={blendDropdownScroll.containerRef}
+              {...blendDropdownScroll.events}
             >
               {BLEND_MODE_MENU_ITEMS.map((item) => {
                 if (item.kind === 'separator') {
@@ -903,6 +918,7 @@ export function LayerPanel(): JSX.Element {
         <label className="opacity-control">
           <span>{t('layerPanel.opacity')}</span>
           <input
+            ref={opacityRangeInput.inputRef}
             type="range"
             min="0"
             max="100"
@@ -911,6 +927,7 @@ export function LayerPanel(): JSX.Element {
               applyBatchLayerOpacity(Number(e.target.value));
             }}
             disabled={!activeLayer}
+            {...opacityRangeInput.events}
           />
           <span>{activeLayer?.opacity ?? 100}%</span>
         </label>

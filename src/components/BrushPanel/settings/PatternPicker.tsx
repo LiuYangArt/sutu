@@ -16,6 +16,7 @@ import {
 } from '@/stores/pattern';
 import { patternManager } from '@/utils/patternManager';
 import { useI18n } from '@/i18n';
+import { useStableScrollbarDrag } from '@/hooks/useStableScrollbarDrag';
 import './PatternPicker.css';
 
 interface PatternPickerProps {
@@ -44,6 +45,7 @@ export function PatternPicker({
   fallbackPattern = null,
 }: PatternPickerProps): JSX.Element {
   const { t } = useI18n();
+  const patternGridScroll = useStableScrollbarDrag<HTMLDivElement>();
   const [isOpen, setIsOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
@@ -152,7 +154,11 @@ export function PatternPicker({
           </div>
 
           {/* Pattern grid */}
-          <div className="pattern-picker-grid">
+          <div
+            className="pattern-picker-grid"
+            ref={patternGridScroll.containerRef}
+            {...patternGridScroll.events}
+          >
             {/* Clear option */}
             <button
               className={`pattern-grid-item ${selectedId === null ? 'selected' : ''}`}

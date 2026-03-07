@@ -43,6 +43,7 @@ export const SaturationSquare = memo(function SaturationSquare({
   return (
     <div
       className="saturation-square"
+      data-pointer-drag-interactive="true"
       ref={containerRef}
       style={{ backgroundColor: bgColor }}
       {...events}

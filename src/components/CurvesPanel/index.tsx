@@ -607,6 +607,7 @@ export function CurvesPanel(): JSX.Element {
         <svg
           ref={graphRef}
           className="curves-panel__graph"
+          data-pointer-drag-interactive="true"
           viewBox={`0 0 ${GRAPH_SIZE} ${GRAPH_SIZE}`}
           role="img"
           aria-label="Curves graph"

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useStableScrollbarDrag } from '@/hooks/useStableScrollbarDrag';
 import {
   useGradientStore,
   type ColorStop,
@@ -11,6 +12,7 @@ import { buildGradientPreviewCss } from '@/components/GradientEditor/utils';
 import { BLEND_MODE_MENU_ITEMS, getBlendModeLabelKey } from '@/utils/blendModeMenu';
 import { useI18n } from '@/i18n';
 import { getGradientPresetDisplayName } from '@/components/GradientEditor/presetI18n';
+import { useStableRangeInput } from '@/hooks/useStableRangeInput';
 
 const SHAPE_OPTIONS: GradientShape[] = ['linear', 'radial', 'angle', 'reflected', 'diamond'];
 
@@ -29,6 +31,8 @@ export function GradientToolbar(): JSX.Element {
   const [presetMenuOpen, setPresetMenuOpen] = useState(false);
   const blendMenuRef = useRef<HTMLDivElement | null>(null);
   const presetMenuRef = useRef<HTMLDivElement | null>(null);
+  const presetDropdownScroll = useStableScrollbarDrag<HTMLDivElement>();
+  const blendDropdownScroll = useStableScrollbarDrag<HTMLDivElement>();
 
   const presets = useGradientStore((s) => s.presets);
   const settings = useGradientStore((s) => s.settings);
@@ -39,6 +43,12 @@ export function GradientToolbar(): JSX.Element {
   const setReverse = useGradientStore((s) => s.setReverse);
   const setDither = useGradientStore((s) => s.setDither);
   const setTransparency = useGradientStore((s) => s.setTransparency);
+  const opacityRangeInput = useStableRangeInput({
+    min: 0,
+    max: 1,
+    step: 0.01,
+    onValueChange: setOpacity,
+  });
 
   const foregroundColor = useToolStore((s) => s.brushColor);
   const backgroundColor = useToolStore((s) => s.backgroundColor);
@@ -103,6 +113,8 @@ export function GradientToolbar(): JSX.Element {
             className="toolbar-gradient-preset-dropdown"
             role="listbox"
             aria-label={t('toolbar.gradient.gradientPresets')}
+            ref={presetDropdownScroll.containerRef}
+            {...presetDropdownScroll.events}
           >
             {presets.map((preset) => {
               const active = preset.id === settings.activePresetId;
@@ -177,6 +189,8 @@ export function GradientToolbar(): JSX.Element {
               className="blend-mode-dropdown gradient-blend-mode-dropdown"
               role="listbox"
               aria-label={t('toolbar.gradient.blendMode')}
+              ref={blendDropdownScroll.containerRef}
+              {...blendDropdownScroll.events}
             >
               {BLEND_MODE_MENU_ITEMS.map((item) => {
                 if (item.kind === 'separator') {
@@ -208,12 +222,14 @@ export function GradientToolbar(): JSX.Element {
       <label className="setting gradient-setting">
         <span className="setting-label">{t('toolbar.gradient.opacity')}</span>
         <input
+          ref={opacityRangeInput.inputRef}
           type="range"
           min={0}
           max={1}
           step={0.01}
           value={settings.opacity}
           onChange={(event) => setOpacity(Number(event.target.value))}
+          {...opacityRangeInput.events}
         />
         <span className="setting-value">{Math.round(settings.opacity * 100)}%</span>
       </label>

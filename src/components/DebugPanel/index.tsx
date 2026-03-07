@@ -26,6 +26,7 @@ import {
   type StrokeCaptureData,
 } from '../../test';
 import { LatencyProfilerStats, FrameStats, LagometerStats } from '@/benchmark/types';
+import { useStableScrollbarDrag } from '@/hooks/useStableScrollbarDrag';
 import {
   BenchmarkRunner,
   DEFAULT_SCENARIOS,
@@ -820,6 +821,7 @@ function ActionGrid({
 // --- Main Component ---
 
 export function DebugPanel({ canvas, onClose }: DebugPanelProps) {
+  const panelContentScroll = useStableScrollbarDrag<HTMLDivElement>();
   const isDevBuild = import.meta.env.DEV || import.meta.env.MODE === 'test';
   const toggleDebugShortcut = useShortcutLabel('debug.toggle', 'Ctrl+Shift+D');
   const [activeTab, setActiveTab] = useState<DebugPanelTab>('gpu-tests');
@@ -2124,7 +2126,11 @@ export function DebugPanel({ canvas, onClose }: DebugPanelProps) {
         </button>
       </div>
 
-      <div className="debug-panel-content">
+      <div
+        className="debug-panel-content"
+        ref={panelContentScroll.containerRef}
+        {...panelContentScroll.events}
+      >
         {activeTab === 'gpu-tests' && (
           <div className="debug-section">
             <h3>GPU Brush</h3>
@@ -2448,6 +2454,7 @@ function ResultsSection({
   onToggleExpanded,
   onCopyReport,
 }: ResultsSectionProps) {
+  const resultsScroll = useStableScrollbarDrag<HTMLDivElement>();
   if (results.length === 0) {
     return null;
   }
@@ -2455,7 +2462,7 @@ function ResultsSection({
   return (
     <div className="debug-section">
       <h3>Results</h3>
-      <div className="debug-results">
+      <div className="debug-results" ref={resultsScroll.containerRef} {...resultsScroll.events}>
         {results.map((result, index) => (
           <div
             key={index}
@@ -2482,13 +2489,20 @@ function ResultsSection({
               {result.report &&
                 (expandedResult === index ? <ChevronUp size={14} /> : <ChevronDown size={14} />)}
             </div>
-            {expandedResult === index && result.report && (
-              <pre className="debug-result-report">{result.report}</pre>
-            )}
+            {expandedResult === index && result.report && <ResultReport report={result.report} />}
           </div>
         ))}
       </div>
     </div>
+  );
+}
+
+function ResultReport({ report }: { report: string }): JSX.Element {
+  const reportScroll = useStableScrollbarDrag<HTMLPreElement>();
+  return (
+    <pre className="debug-result-report" ref={reportScroll.containerRef} {...reportScroll.events}>
+      {report}
+    </pre>
   );
 }
 

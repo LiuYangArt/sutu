@@ -121,6 +121,7 @@ export function PressureCurveEditor({ points, onChange }: PressureCurveEditorPro
     <svg
       ref={graphRef}
       className="pressure-curve-editor"
+      data-pointer-drag-interactive="true"
       viewBox={`0 0 ${GRAPH_SIZE} ${GRAPH_SIZE}`}
       role="img"
       aria-label="Pressure curve editor"
