@@ -1,6 +1,6 @@
 ## 注意
 
-这是一个纯vibe-coding的实验性项目。主力使用 vscode+codex插件 , gpt-5.3-codex
+这是一个纯vibe-coding的实验性项目。
 
 # Sutu (速涂)
 
@@ -15,6 +15,11 @@
 - 支持ps所有图层混合模式，效果一致
 - 支持部分ps工具（选区/lasso/渐变填充/自由变换等）
 - blender 连接插件， 可快速发送blender画面到本软件图层。 https://github.com/LiuYangArt/sutu-blender-bridge
+- 支持本地/网页版本
+
+## 网页版
+[https://sutupaint.com/](https://sutupaint.com/)
+注意网页版在windows下需要使用windows ink才能正确支持压感（wacom驱动中设置）。
 
 ## 开发
 
