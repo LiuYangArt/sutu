@@ -22,6 +22,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
+    "test:e2e:web-smoke": "playwright test e2e/web-mvp-smoke.spec.ts",
+    "test:e2e:web-smoke:baseline": "playwright test -c playwright.web-baseline.config.ts e2e/web-mvp-smoke.spec.ts",
     "test:coverage": "vitest run --coverage",
     "issue:triage": "node scripts/issue-triage.mjs",
     "task:today": "node scripts/local-daily-priority.mjs",

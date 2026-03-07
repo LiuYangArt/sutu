@@ -1,0 +1,307 @@
+import { expect, test, type Page } from '@playwright/test';
+
+type SampledPixel = {
+  r: number;
+  g: number;
+  b: number;
+  a: number;
+};
+
+type RatioPoint = {
+  x: number;
+  y: number;
+};
+
+type ClientPoint = {
+  x: number;
+  y: number;
+};
+
+type CanvasMetrics = {
+  box: { x: number; y: number; width: number; height: number };
+  canvasWidth: number;
+  canvasHeight: number;
+};
+
+const NON_BLOCKING_ERROR_PATTERNS = [/__TAURI__/, /window\.__TAURI_INTERNALS__/];
+
+function filterCriticalErrors(errors: string[]): string[] {
+  return errors.filter(
+    (error) => !NON_BLOCKING_ERROR_PATTERNS.some((pattern) => pattern.test(error))
+  );
+}
+
+function pixelDistance(left: SampledPixel, right: SampledPixel): number {
+  return Math.abs(left.r - right.r) + Math.abs(left.g - right.g) + Math.abs(left.b - right.b);
+}
+
+function collectRuntimeErrors(page: Page): string[] {
+  const errors: string[] = [];
+
+  page.on('console', (message) => {
+    if (message.type() === 'error') {
+      errors.push(message.text());
+    }
+  });
+
+  page.on('pageerror', (error) => {
+    errors.push(error.message);
+  });
+
+  return errors;
+}
+
+function getCanvasClientPoint(metrics: CanvasMetrics, ratioPoint: RatioPoint): ClientPoint {
+  return {
+    x: metrics.box.x + metrics.box.width * ratioPoint.x,
+    y: metrics.box.y + metrics.box.height * ratioPoint.y,
+  };
+}
+
+async function waitForWebAppReady(page: Page): Promise<string[]> {
+  const errors = collectRuntimeErrors(page);
+
+  await page.goto('/app');
+  await page.waitForLoadState('networkidle');
+  await expect(page.getByTestId('main-canvas')).toBeVisible({ timeout: 10000 });
+  await expect
+    .poll(
+      async () =>
+        page.evaluate(() => {
+          const win = window as Window & {
+            __getFlattenedImage?: () => Promise<string | undefined>;
+          };
+          return typeof win.__getFlattenedImage === 'function';
+        }),
+      { timeout: 10000 }
+    )
+    .toBe(true);
+
+  return errors;
+}
+
+async function getCanvasMetrics(page: Page): Promise<CanvasMetrics> {
+  const canvas = page.getByTestId('main-canvas');
+  const box = await canvas.boundingBox();
+  if (!box) {
+    throw new Error('Main canvas not found');
+  }
+
+  const { width, height } = await canvas.evaluate((element) => {
+    const htmlCanvas = element as HTMLCanvasElement;
+    return {
+      width: htmlCanvas.width,
+      height: htmlCanvas.height,
+    };
+  });
+
+  return {
+    box,
+    canvasWidth: width,
+    canvasHeight: height,
+  };
+}
+
+async function drawStroke(
+  page: Page,
+  metrics: CanvasMetrics,
+  startRatio: RatioPoint,
+  endRatio: RatioPoint,
+  steps: number = 24
+): Promise<void> {
+  const startPoint = getCanvasClientPoint(metrics, startRatio);
+  const endPoint = getCanvasClientPoint(metrics, endRatio);
+
+  await page.mouse.move(startPoint.x, startPoint.y);
+  await page.mouse.down();
+  await page.mouse.move(endPoint.x, endPoint.y, { steps });
+  await page.mouse.up();
+}
+
+async function getFlattenedImage(page: Page): Promise<string> {
+  const dataUrl = await page.evaluate(async () => {
+    const win = window as Window & {
+      __getFlattenedImage?: () => Promise<string | undefined>;
+    };
+    return (await win.__getFlattenedImage?.()) ?? null;
+  });
+
+  if (!dataUrl) {
+    throw new Error('Flattened image is unavailable');
+  }
+
+  return dataUrl;
+}
+
+async function sampleFlattenedPixel(
+  page: Page,
+  point: ClientPoint,
+  radius: number = 2
+): Promise<SampledPixel> {
+  return page.evaluate(
+    async ({ point: targetPoint, radius: sampleRadius }) => {
+      const win = window as Window & {
+        __getFlattenedImage?: () => Promise<string | undefined>;
+      };
+      const dataUrl = await win.__getFlattenedImage?.();
+      if (!dataUrl) {
+        throw new Error('Flattened image is unavailable');
+      }
+
+      const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const nextImage = new Image();
+        nextImage.onload = () => resolve(nextImage);
+        nextImage.onerror = () => reject(new Error('Failed to decode flattened image'));
+        nextImage.src = dataUrl;
+      });
+
+      const canvas = document.createElement('canvas');
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const context = canvas.getContext('2d');
+      if (!context) {
+        throw new Error('Canvas 2D context is unavailable');
+      }
+
+      context.drawImage(image, 0, 0);
+
+      let totalR = 0;
+      let totalG = 0;
+      let totalB = 0;
+      let totalA = 0;
+      let totalCount = 0;
+
+      for (let offsetY = -sampleRadius; offsetY <= sampleRadius; offsetY += 1) {
+        for (let offsetX = -sampleRadius; offsetX <= sampleRadius; offsetX += 1) {
+          const x = Math.min(Math.max(0, targetPoint.x + offsetX), image.width - 1);
+          const y = Math.min(Math.max(0, targetPoint.y + offsetY), image.height - 1);
+          const [r, g, b, a] = context.getImageData(x, y, 1, 1).data;
+          totalR += r;
+          totalG += g;
+          totalB += b;
+          totalA += a;
+          totalCount += 1;
+        }
+      }
+
+      return {
+        r: Math.round(totalR / totalCount),
+        g: Math.round(totalG / totalCount),
+        b: Math.round(totalB / totalCount),
+        a: Math.round(totalA / totalCount),
+      };
+    },
+    { point, radius }
+  );
+}
+
+async function getViewportTransform(page: Page): Promise<string> {
+  const viewport = page.locator('.canvas-viewport').first();
+  await expect(viewport).toHaveCount(1);
+  return viewport.evaluate((element) => (element as HTMLElement).style.transform);
+}
+
+test.describe('Web MVP smoke baseline', () => {
+  test('loads /app without blocking runtime errors', async ({ page }) => {
+    const errors = await waitForWebAppReady(page);
+
+    await expect(page.locator('.toolbar')).toBeVisible();
+    expect(filterCriticalErrors(errors)).toEqual([]);
+  });
+
+  test('supports continuous drawing and eraser recovery', async ({ page }) => {
+    await waitForWebAppReady(page);
+    const metrics = await getCanvasMetrics(page);
+    const checkpoint = {
+      x: Math.round(metrics.canvasWidth * 0.46),
+      y: Math.round(metrics.canvasHeight * 0.46),
+    };
+
+    const baselinePixel = await sampleFlattenedPixel(page, checkpoint, 3);
+    const baselineImage = await getFlattenedImage(page);
+
+    await page.keyboard.press('B');
+    await drawStroke(page, metrics, { x: 0.18, y: 0.28 }, { x: 0.74, y: 0.64 }, 28);
+    await drawStroke(page, metrics, { x: 0.22, y: 0.38 }, { x: 0.78, y: 0.42 }, 28);
+
+    const drawnImage = await getFlattenedImage(page);
+    const drawnPixel = await sampleFlattenedPixel(page, checkpoint, 3);
+
+    expect(drawnImage).not.toBe(baselineImage);
+    expect(pixelDistance(drawnPixel, baselinePixel)).toBeGreaterThan(45);
+
+    await page.keyboard.press('E');
+    await drawStroke(page, metrics, { x: 0.34, y: 0.46 }, { x: 0.58, y: 0.46 }, 12);
+
+    const erasedImage = await getFlattenedImage(page);
+    const erasedPixel = await sampleFlattenedPixel(page, checkpoint, 3);
+
+    expect(erasedImage).not.toBe(drawnImage);
+    expect(pixelDistance(erasedPixel, baselinePixel)).toBeLessThan(
+      pixelDistance(drawnPixel, baselinePixel)
+    );
+  });
+
+  test('supports zoom and pan viewport interaction', async ({ page }) => {
+    await waitForWebAppReady(page);
+    const metrics = await getCanvasMetrics(page);
+    const panStartPoint = getCanvasClientPoint(metrics, { x: 0.5, y: 0.5 });
+    const panEndPoint = getCanvasClientPoint(metrics, { x: 0.62, y: 0.58 });
+
+    const initialTransform = await getViewportTransform(page);
+    const zoomInButton = page.locator('.toolbar-section.zoom-controls button').nth(2);
+    const zoomLabel = page.locator('.toolbar-section.zoom-controls .zoom-level');
+    const initialZoomLabel = (await zoomLabel.textContent())?.trim();
+
+    await zoomInButton.click();
+
+    await expect
+      .poll(async () => (await zoomLabel.textContent())?.trim())
+      .not.toBe(initialZoomLabel ?? '');
+
+    const zoomedTransform = await getViewportTransform(page);
+    expect(zoomedTransform).not.toBe(initialTransform);
+
+    await page.keyboard.down('Space');
+    await page.mouse.move(panStartPoint.x, panStartPoint.y);
+    await page.mouse.down();
+    await page.mouse.move(panEndPoint.x, panEndPoint.y, { steps: 8 });
+    await page.mouse.up();
+    await page.keyboard.up('Space');
+
+    await expect
+      .poll(async () => {
+        const currentTransform = await getViewportTransform(page);
+        return currentTransform !== zoomedTransform;
+      })
+      .toBe(true);
+  });
+
+  test('exports PNG through the web fallback download path', async ({ page }) => {
+    const errors = await waitForWebAppReady(page);
+    const metrics = await getCanvasMetrics(page);
+
+    await page.keyboard.press('B');
+    await drawStroke(page, metrics, { x: 0.24, y: 0.24 }, { x: 0.68, y: 0.68 }, 24);
+
+    await page.evaluate(() => {
+      const win = window as Window & { __openQuickExportPanel?: () => void };
+      win.__openQuickExportPanel?.();
+    });
+
+    const exportPanel = page.locator('.quick-export-panel');
+    await expect(exportPanel).toBeVisible();
+
+    const exportPathInput = exportPanel.locator('.quick-export-path-input');
+    await exportPathInput.fill('web-mvp-smoke.png');
+    await exportPathInput.blur();
+
+    const downloadPromise = page.waitForEvent('download');
+    await exportPanel.locator('.quick-export-run-btn').click();
+    const download = await downloadPromise;
+
+    expect(await download.failure()).toBeNull();
+    expect(download.suggestedFilename()).toBe('web-mvp-smoke.png');
+    expect(filterCriticalErrors(errors)).toEqual([]);
+  });
+});
