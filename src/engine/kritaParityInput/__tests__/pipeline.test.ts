@@ -144,4 +144,47 @@ describe('KritaPressurePipeline', () => {
     const finalize = pipeline.finalize();
     expect(finalize.length).toBe(0);
   });
+
+  it('emits a visible non-zero dab before zero-pressure pointerup when no dab was emitted yet', () => {
+    const pipeline = new KritaPressurePipeline({
+      pressure_enabled: true,
+      global_pressure_lut: createDefaultGlobalPressureLut(),
+      use_device_time_for_speed: false,
+      max_allowed_speed_px_per_ms: 30,
+      speed_smoothing_samples: 3,
+      spacing_px: 10_000,
+      max_interval_us: 4_000,
+      timed_spacing_enabled: false,
+    });
+
+    pipeline.processSample({
+      x_px: 32,
+      y_px: 48,
+      pressure_01: 0.18,
+      tilt_x_deg: 0,
+      tilt_y_deg: 0,
+      rotation_deg: 0,
+      host_time_us: 1_000,
+      device_time_us: 1_000,
+      source: 'pointerevent',
+      phase: 'down',
+    });
+
+    const up = pipeline.processSample({
+      x_px: 33,
+      y_px: 49,
+      pressure_01: 0,
+      tilt_x_deg: 0,
+      tilt_y_deg: 0,
+      rotation_deg: 0,
+      host_time_us: 2_000,
+      device_time_us: 2_000,
+      source: 'pointerevent',
+      phase: 'up',
+    });
+
+    expect(up.paint_infos.length).toBeGreaterThanOrEqual(2);
+    expect(up.paint_infos[0]?.pressure_01).toBeCloseTo(0.18, 6);
+    expect(up.paint_infos[up.paint_infos.length - 1]?.pressure_01).toBe(0);
+  });
 });
