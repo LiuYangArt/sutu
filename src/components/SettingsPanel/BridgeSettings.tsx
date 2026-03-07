@@ -38,6 +38,33 @@ function normalizeStatusLabelKey(status: BridgeRuntimeStatus | null): string {
   return 'bridge.status.listening';
 }
 
+function resolveStatusToneClass(statusLabelKey: string): string {
+  if (statusLabelKey === 'bridge.status.error') {
+    return 'bridge-settings-status-pill--error';
+  }
+  if (statusLabelKey === 'bridge.status.degraded') {
+    return 'bridge-settings-status-pill--degraded';
+  }
+  if (statusLabelKey === 'bridge.status.connected') {
+    return 'bridge-settings-status-pill--connected';
+  }
+  return 'bridge-settings-status-pill--idle';
+}
+
+function resolveTransportLabel(
+  status: BridgeRuntimeStatus | null,
+  t: ReturnType<typeof useI18n>['t']
+): string {
+  if (!status?.transport) return '-';
+  if (status.transport === 'shm') {
+    return t('bridge.transport.shm');
+  }
+  if (status.transport === 'tcp_lz4') {
+    return t('bridge.transport.tcpLz4');
+  }
+  return t('bridge.transport.websocket');
+}
+
 export function BridgeSettings(): JSX.Element {
   const { t } = useI18n();
   const pushToast = useToastStore((s) => s.pushToast);
@@ -50,24 +77,16 @@ export function BridgeSettings(): JSX.Element {
   const [status, setStatus] = useState<BridgeRuntimeStatus | null>(null);
 
   const statusLabelKey = normalizeStatusLabelKey(status);
-  let statusToneClass = 'bridge-settings-status-pill--idle';
-  if (statusLabelKey === 'bridge.status.error') {
-    statusToneClass = 'bridge-settings-status-pill--error';
-  } else if (statusLabelKey === 'bridge.status.degraded') {
-    statusToneClass = 'bridge-settings-status-pill--degraded';
-  } else if (statusLabelKey === 'bridge.status.connected') {
-    statusToneClass = 'bridge-settings-status-pill--connected';
-  }
+  const statusToneClass = resolveStatusToneClass(statusLabelKey);
+  const transportLabel = resolveTransportLabel(status, t);
 
-  let transportLabel = '-';
-  if (status?.transport) {
-    if (status.transport === 'shm') {
-      transportLabel = t('bridge.transport.shm');
-    } else if (status.transport === 'tcp_lz4') {
-      transportLabel = t('bridge.transport.tcpLz4');
-    } else {
-      transportLabel = t('bridge.transport.websocket');
-    }
+  function syncWebSocketRuntime(nextWebSocketUrl: string, nextEnableConnection: boolean): void {
+    const runtime = getWebSocketBridgeRuntime();
+    runtime.configure({
+      url: nextWebSocketUrl,
+      enableConnection: nextEnableConnection,
+    });
+    setStatus(runtime.getStatus());
   }
 
   useEffect(() => {
@@ -90,12 +109,8 @@ export function BridgeSettings(): JSX.Element {
       return;
     }
 
-    const runtime = getWebSocketBridgeRuntime();
-    runtime.configure({
-      url: bridge.websocketUrl,
-      enableConnection: bridge.enableConnection,
-    });
-    return runtime.subscribeStatus((nextStatus) => {
+    syncWebSocketRuntime(bridge.websocketUrl, bridge.enableConnection);
+    return getWebSocketBridgeRuntime().subscribeStatus((nextStatus) => {
       setStatus(nextStatus);
     });
   }, [bridge.enableConnection, bridge.websocketUrl]);
@@ -103,12 +118,7 @@ export function BridgeSettings(): JSX.Element {
   async function applyConfig(nextConfig: BridgeConfigPayload): Promise<void> {
     setBridge(nextConfig);
     if (!isTauriRuntime()) {
-      const runtime = getWebSocketBridgeRuntime();
-      runtime.configure({
-        url: nextConfig.websocketUrl,
-        enableConnection: nextConfig.enableConnection,
-      });
-      setStatus(runtime.getStatus());
+      syncWebSocketRuntime(nextConfig.websocketUrl, nextConfig.enableConnection);
       return;
     }
     try {
@@ -162,12 +172,7 @@ export function BridgeSettings(): JSX.Element {
 
     setBridge(nextConfig);
     if (!isTauriRuntime()) {
-      const runtime = getWebSocketBridgeRuntime();
-      runtime.configure({
-        url: nextConfig.websocketUrl,
-        enableConnection: checked,
-      });
-      setStatus(runtime.getStatus());
+      syncWebSocketRuntime(nextConfig.websocketUrl, checked);
       setIsMutating(false);
       return;
     }
@@ -245,20 +250,10 @@ export function BridgeSettings(): JSX.Element {
               onChange={(event) => {
                 const websocketUrl = event.target.value;
                 setBridge({ websocketUrl });
-                const runtime = getWebSocketBridgeRuntime();
-                runtime.configure({
-                  url: websocketUrl,
-                  enableConnection,
-                });
-                setStatus(runtime.getStatus());
+                syncWebSocketRuntime(websocketUrl, enableConnection);
               }}
               onBlur={() => {
-                const runtime = getWebSocketBridgeRuntime();
-                runtime.configure({
-                  url: bridge.websocketUrl,
-                  enableConnection,
-                });
-                setStatus(runtime.getStatus());
+                syncWebSocketRuntime(bridge.websocketUrl, enableConnection);
               }}
             />
           </div>
