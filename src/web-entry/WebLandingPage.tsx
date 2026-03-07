@@ -2,7 +2,6 @@ import {
   ArrowRight,
   ArrowUpRight,
   BookOpenText,
-  Bug,
   Download,
   Languages,
   MessageCircleMore,
@@ -17,8 +16,7 @@ import { useSettingsStore } from '@/stores/settings';
 import packageMeta from '../../package.json';
 
 const DESKTOP_RELEASES_URL = 'https://github.com/LiuYangArt/sutu-releases';
-const DISCORD_SERVER_URL = 'https://discord.com/channels/1476589673622016032/';
-const REPORT_ISSUE_URL = 'https://github.com/LiuYangArt/sutu-releases/issues';
+const DISCORD_SERVER_URL = 'https://discord.gg/nuW2KAkJEj';
 const VERSION_NOTES_URL = 'https://github.com/LiuYangArt/sutu-releases/releases';
 
 interface WebLandingPageProps {
@@ -176,16 +174,6 @@ export function WebLandingPage({ onOpenWebApp }: WebLandingPageProps) {
             >
               <span>{t('webEntry.cta.joinDiscord')}</span>
               <MessageCircleMore size={18} strokeWidth={2} />
-            </a>
-
-            <a
-              className="web-entry__action web-entry__action--tertiary"
-              href={REPORT_ISSUE_URL}
-              target="_blank"
-              rel="noreferrer"
-            >
-              <span>{t('webEntry.cta.reportIssue')}</span>
-              <Bug size={18} strokeWidth={2} />
             </a>
           </div>
         </section>

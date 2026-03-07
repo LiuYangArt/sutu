@@ -796,7 +796,6 @@
     "webEntry.cta.openWebApp": "打开 Web App",
     "webEntry.cta.downloadDesktop": "下载桌面版",
     "webEntry.cta.joinDiscord": "加入 Discord",
-    "webEntry.cta.reportIssue": "反馈问题",
     "webEntry.info.versionNotes": "版本说明",
     "webEntry.info.versionNotesBody": "网页构建沿用与桌面版一致的绘画核心，目前提供预览版本 {{version}}。",
     "webEntry.info.versionNotesLink": "查看发布记录",

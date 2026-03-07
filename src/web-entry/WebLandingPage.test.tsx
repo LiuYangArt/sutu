@@ -57,11 +57,7 @@ describe('WebLandingPage', () => {
     );
     expect(screen.getByRole('link', { name: 'Join Discord' })).toHaveAttribute(
       'href',
-      'https://discord.com/channels/1476589673622016032/'
-    );
-    expect(screen.getByRole('link', { name: 'Report Issue' })).toHaveAttribute(
-      'href',
-      'https://github.com/LiuYangArt/sutu-releases/issues'
+      'https://discord.gg/nuW2KAkJEj'
     );
     expect(screen.queryByRole('link', { name: /Open repository/i })).not.toBeInTheDocument();
   });

@@ -5,7 +5,7 @@ import { APP_DISPLAY_NAME } from '@/constants/appMeta';
 import { useToastStore } from '@/stores/toast';
 
 const RELEASE_REPO_URL = 'https://github.com/LiuYangArt/sutu-releases/';
-const DISCORD_SERVER_URL = 'https://discord.com/channels/1476589673622016032/';
+const DISCORD_SERVER_URL = 'https://discord.gg/nuW2KAkJEj';
 const SOCIAL_LINKS = [
   { id: 'x', labelKey: 'settings.about.social.x', url: 'https://x.com/liuy' },
   {

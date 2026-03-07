@@ -341,11 +341,6 @@
   color: #fff;
 }
 
-.web-entry__action--tertiary {
-  background: linear-gradient(135deg, #2d2421 0%, #443632 100%);
-  color: var(--web-entry-text);
-}
-
 .web-entry__aside {
   display: grid;
   gap: 18px;
