@@ -336,6 +336,11 @@
   background: linear-gradient(135deg, #f3dec7 0%, #fff4e8 100%);
 }
 
+.web-entry__action--discord {
+  background: linear-gradient(135deg, #5865f2 0%, #7b84ff 100%);
+  color: #fff;
+}
+
 .web-entry__action--tertiary {
   background: linear-gradient(135deg, #2d2421 0%, #443632 100%);
   color: var(--web-entry-text);

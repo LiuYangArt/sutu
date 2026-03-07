@@ -5,6 +5,7 @@ import {
   Bug,
   Download,
   Languages,
+  MessageCircleMore,
   Sparkles,
   TriangleAlert,
 } from 'lucide-react';
@@ -16,6 +17,7 @@ import { useSettingsStore } from '@/stores/settings';
 import packageMeta from '../../package.json';
 
 const DESKTOP_RELEASES_URL = 'https://github.com/LiuYangArt/sutu-releases';
+const DISCORD_SERVER_URL = 'https://discord.com/channels/1476589673622016032/';
 const REPORT_ISSUE_URL = 'https://github.com/LiuYangArt/sutu-releases/issues';
 const VERSION_NOTES_URL = 'https://github.com/LiuYangArt/sutu-releases/releases';
 
@@ -167,6 +169,16 @@ export function WebLandingPage({ onOpenWebApp }: WebLandingPageProps) {
             </a>
 
             <a
+              className="web-entry__action web-entry__action--discord"
+              href={DISCORD_SERVER_URL}
+              target="_blank"
+              rel="noreferrer"
+            >
+              <span>{t('webEntry.cta.joinDiscord')}</span>
+              <MessageCircleMore size={18} strokeWidth={2} />
+            </a>
+
+            <a
               className="web-entry__action web-entry__action--tertiary"
               href={REPORT_ISSUE_URL}
               target="_blank"
@@ -192,6 +204,18 @@ export function WebLandingPage({ onOpenWebApp }: WebLandingPageProps) {
             <p>{t('webEntry.info.versionNotesBody', { version: packageMeta.version })}</p>
             <a href={VERSION_NOTES_URL} target="_blank" rel="noreferrer">
               {t('webEntry.info.versionNotesLink')}
+              <ArrowUpRight size={16} strokeWidth={1.8} />
+            </a>
+          </section>
+
+          <section className="web-entry__info-card">
+            <div className="web-entry__info-heading">
+              <MessageCircleMore size={18} strokeWidth={1.8} />
+              <h2>{t('webEntry.info.discord.title')}</h2>
+            </div>
+            <p>{t('webEntry.info.discord.body')}</p>
+            <a href={DISCORD_SERVER_URL} target="_blank" rel="noreferrer">
+              {t('webEntry.info.discord.linkLabel')}
               <ArrowUpRight size={16} strokeWidth={1.8} />
             </a>
           </section>

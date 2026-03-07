@@ -5,6 +5,7 @@ import { APP_DISPLAY_NAME } from '@/constants/appMeta';
 import { useToastStore } from '@/stores/toast';
 
 const RELEASE_REPO_URL = 'https://github.com/LiuYangArt/sutu-releases/';
+const DISCORD_SERVER_URL = 'https://discord.com/channels/1476589673622016032/';
 const SOCIAL_LINKS = [
   { id: 'x', labelKey: 'settings.about.social.x', url: 'https://x.com/liuy' },
   {
@@ -83,6 +84,24 @@ export function AboutSettings(): JSX.Element {
         >
           {t('settings.about.release.linkLabel')}
         </button>
+      </div>
+
+      <div className="settings-section">
+        <label className="settings-label">{t('settings.about.discord.title')}</label>
+        <div className="about-settings-featured-card">
+          <p className="settings-description about-settings-intro">
+            {t('settings.about.discord.description')}
+          </p>
+          <button
+            type="button"
+            className="settings-btn settings-external-link-button about-settings-discord-button"
+            onClick={() => {
+              void openExternalUrl(DISCORD_SERVER_URL, 'settings.about.toast.openDiscordFailed');
+            }}
+          >
+            {t('settings.about.discord.linkLabel')}
+          </button>
+        </div>
       </div>
 
       <div className="settings-section">
