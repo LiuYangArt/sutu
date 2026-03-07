@@ -158,6 +158,39 @@ function getDisplayNameFromPath(path: string | null | undefined): string | null 
   return parts[parts.length - 1] ?? null;
 }
 
+function resolveWebDraftFormatHint(
+  filePath: string | null,
+  fileFormat: FileFormat | null
+): ProjectFormat | null {
+  if (fileFormat) {
+    return toProjectFormatHint(fileFormat);
+  }
+  if (!filePath) {
+    return null;
+  }
+  return toProjectFormatHint(detectFileFormatFromPath(filePath));
+}
+
+function getWebDraftSaveIssueMessageKey(code: WebCanvasDraftRepositoryErrorCode): string {
+  if (code === 'quota-exceeded') {
+    return 'fileStore.webDraft.toast.saveQuotaExceeded';
+  }
+  return 'fileStore.webDraft.toast.saveFailed';
+}
+
+function getWebDraftRestoreIssueMessageKey(code: WebCanvasDraftRepositoryErrorCode): string {
+  if (code === 'origin-mismatch') {
+    return 'fileStore.webDraft.toast.originMismatch';
+  }
+  if (code === 'corrupt-data') {
+    return 'fileStore.webDraft.toast.corruptData';
+  }
+  if (code === 'quota-exceeded') {
+    return 'fileStore.webDraft.toast.saveQuotaExceeded';
+  }
+  return 'fileStore.webDraft.toast.restoreFailed';
+}
+
 function shouldShowWebDraftToast(code: string): boolean {
   const now = Date.now();
   if (
@@ -176,11 +209,9 @@ function notifyWebDraftSaveIssue(code: WebCanvasDraftRepositoryErrorCode): void 
     return;
   }
 
-  const messageKey =
-    code === 'quota-exceeded'
-      ? 'fileStore.webDraft.toast.saveQuotaExceeded'
-      : 'fileStore.webDraft.toast.saveFailed';
-  useToastStore.getState().pushToast(t(messageKey), { variant: 'error' });
+  useToastStore.getState().pushToast(t(getWebDraftSaveIssueMessageKey(code)), {
+    variant: 'error',
+  });
 }
 
 function notifyWebDraftRestoreFailure(code: WebCanvasDraftRepositoryErrorCode): void {
@@ -188,15 +219,9 @@ function notifyWebDraftRestoreFailure(code: WebCanvasDraftRepositoryErrorCode): 
     return;
   }
 
-  const messageKey =
-    code === 'origin-mismatch'
-      ? 'fileStore.webDraft.toast.originMismatch'
-      : code === 'corrupt-data'
-        ? 'fileStore.webDraft.toast.corruptData'
-        : code === 'quota-exceeded'
-          ? 'fileStore.webDraft.toast.saveQuotaExceeded'
-          : 'fileStore.webDraft.toast.restoreFailed';
-  useToastStore.getState().pushToast(t(messageKey), { variant: 'error' });
+  useToastStore.getState().pushToast(t(getWebDraftRestoreIssueMessageKey(code)), {
+    variant: 'error',
+  });
 }
 
 function notifyWebDraftRestored(sourceName: string | null): void {
@@ -204,14 +229,10 @@ function notifyWebDraftRestored(sourceName: string | null): void {
     return;
   }
 
-  useToastStore
-    .getState()
-    .pushToast(
-      sourceName
-        ? t('fileStore.webDraft.toast.restoredNamed', { name: sourceName })
-        : t('fileStore.webDraft.toast.restoredUntitled'),
-      { variant: 'info' }
-    );
+  const message = sourceName
+    ? t('fileStore.webDraft.toast.restoredNamed', { name: sourceName })
+    : t('fileStore.webDraft.toast.restoredUntitled');
+  useToastStore.getState().pushToast(message, { variant: 'info' });
 }
 
 function resolveSaveTarget(path: string): { path: string; format: FileFormat } {
@@ -479,11 +500,7 @@ async function persistCurrentWebDraft(
     const persistResult = await persistWebCanvasDraft({
       snapshot,
       sourceName: getDisplayNameFromPath(docStore.filePath),
-      fileFormatHint:
-        toProjectFormatHint(docStore.fileFormat) ??
-        (docStore.filePath
-          ? toProjectFormatHint(detectFileFormatFromPath(docStore.filePath))
-          : null),
+      fileFormatHint: resolveWebDraftFormatHint(docStore.filePath, docStore.fileFormat),
     });
 
     if (!persistResult.ok) {
