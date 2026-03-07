@@ -298,6 +298,7 @@ function App() {
   const fileSave = useFileStore((s) => s.save);
   const fileOpen = useFileStore((s) => s.open);
   const runAutoSaveTick = useFileStore((s) => s.runAutoSaveTick);
+  const flushWebDraftNow = useFileStore((s) => s.flushWebDraftNow);
   const restoreOnStartup = useFileStore((s) => s.restoreOnStartup);
   const handleDrawingShortcuts = useCallback(
     (e: KeyboardEvent) => {
@@ -1051,6 +1052,44 @@ function App() {
     };
   }, [isReady, settingsLoaded, autosaveIntervalMinutes, runAutoSaveTick]);
 
+  useEffect(() => {
+    if (!isReady || !settingsLoaded || isTauri()) {
+      return;
+    }
+
+    let timer: number | null = null;
+    const scheduleCheckpoint = () => {
+      if (timer !== null) {
+        window.clearTimeout(timer);
+      }
+      timer = window.setTimeout(() => {
+        void runAutoSaveTick();
+      }, 3000);
+    };
+
+    if (useDocumentStore.getState().isDirty) {
+      scheduleCheckpoint();
+    }
+
+    const unsubscribe = useDocumentStore.subscribe((state) => {
+      if (!state.isDirty) {
+        if (timer !== null) {
+          window.clearTimeout(timer);
+          timer = null;
+        }
+        return;
+      }
+      scheduleCheckpoint();
+    });
+
+    return () => {
+      if (timer !== null) {
+        window.clearTimeout(timer);
+      }
+      unsubscribe();
+    };
+  }, [isReady, settingsLoaded, runAutoSaveTick]);
+
   const requestAppExit = useCallback(async (): Promise<boolean> => {
     if (appExitInProgressRef.current) {
       return false;
@@ -1110,13 +1149,35 @@ function App() {
   useEffect(() => {
     const handleBeforeUnload = () => {
       if (appExitInProgressRef.current) return;
-      void runAutoSaveTick();
+      void flushWebDraftNow();
     };
     window.addEventListener('beforeunload', handleBeforeUnload);
     return () => {
       window.removeEventListener('beforeunload', handleBeforeUnload);
     };
-  }, [runAutoSaveTick]);
+  }, [flushWebDraftNow]);
+
+  useEffect(() => {
+    if (isTauri()) {
+      return;
+    }
+
+    const handlePageHide = () => {
+      void flushWebDraftNow();
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        void flushWebDraftNow();
+      }
+    };
+
+    window.addEventListener('pagehide', handlePageHide);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.removeEventListener('pagehide', handlePageHide);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [flushWebDraftNow]);
 
   useEffect(() => {
     let unlisten: (() => void) | null = null;

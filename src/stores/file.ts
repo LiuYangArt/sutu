@@ -17,6 +17,7 @@ import {
 } from '@/platform/adapter';
 import { useDocumentStore, FileFormat, Layer } from './document';
 import { useSettingsStore } from './settings';
+import { useToastStore } from './toast';
 import { appHyphenStorageKey } from '@/constants/appMeta';
 import { t } from '@/i18n';
 import {
@@ -30,6 +31,11 @@ import type {
   ProjectDataV2,
   ProjectFormat,
 } from '@/platform/formats/types';
+import {
+  loadPersistedWebCanvasDraft,
+  persistWebCanvasDraft,
+  type WebCanvasDraftRepositoryErrorCode,
+} from './webCanvasDraftPersistence';
 
 const SESSION_FILE = 'autosave-session.json';
 const TEMP_AUTOSAVE_FILE_NAME = `${appHyphenStorageKey('autosave')}.ora`;
@@ -84,6 +90,12 @@ type CanvasExportWindow = Window & {
   __getLayerImageBytes?: (layerId: string) => Promise<number[] | undefined>;
 };
 
+const WEB_DRAFT_CHECKPOINT_MIN_INTERVAL_MS = 15_000;
+const WEB_DRAFT_TOAST_COOLDOWN_MS = 60_000;
+
+let lastWebDraftSaveAt = 0;
+let lastWebDraftToast: { code: string; at: number } | null = null;
+
 interface FileState {
   isSaving: boolean;
   isLoading: boolean;
@@ -95,6 +107,7 @@ interface FileState {
   openPath: (path: string, options?: OpenPathOptions) => Promise<boolean>;
   pruneMissingRecentFiles: () => Promise<void>;
   runAutoSaveTick: () => Promise<void>;
+  flushWebDraftNow: () => Promise<void>;
   restoreOnStartup: () => Promise<boolean>;
   reset: () => void;
 }
@@ -128,6 +141,98 @@ function detectFileFormatFromPath(path: string): FileFormat | null {
   if (lowerPath.endsWith('.psd')) return 'psd';
   if (lowerPath.endsWith('.ora')) return 'ora';
   return null;
+}
+
+function toProjectFormatHint(format: FileFormat | null | undefined): ProjectFormat | null {
+  if (format === 'ora' || format === 'psd') {
+    return format;
+  }
+  return null;
+}
+
+function getDisplayNameFromPath(path: string | null | undefined): string | null {
+  if (!path) return null;
+  const normalized = path.replace(/\\/g, '/').trim();
+  if (!normalized) return null;
+  const parts = normalized.split('/').filter(Boolean);
+  return parts[parts.length - 1] ?? null;
+}
+
+function resolveWebDraftFormatHint(
+  filePath: string | null,
+  fileFormat: FileFormat | null
+): ProjectFormat | null {
+  if (fileFormat) {
+    return toProjectFormatHint(fileFormat);
+  }
+  if (!filePath) {
+    return null;
+  }
+  return toProjectFormatHint(detectFileFormatFromPath(filePath));
+}
+
+function getWebDraftSaveIssueMessageKey(code: WebCanvasDraftRepositoryErrorCode): string {
+  if (code === 'quota-exceeded') {
+    return 'fileStore.webDraft.toast.saveQuotaExceeded';
+  }
+  return 'fileStore.webDraft.toast.saveFailed';
+}
+
+function getWebDraftRestoreIssueMessageKey(code: WebCanvasDraftRepositoryErrorCode): string {
+  if (code === 'origin-mismatch') {
+    return 'fileStore.webDraft.toast.originMismatch';
+  }
+  if (code === 'corrupt-data') {
+    return 'fileStore.webDraft.toast.corruptData';
+  }
+  if (code === 'quota-exceeded') {
+    return 'fileStore.webDraft.toast.saveQuotaExceeded';
+  }
+  return 'fileStore.webDraft.toast.restoreFailed';
+}
+
+function shouldShowWebDraftToast(code: string): boolean {
+  const now = Date.now();
+  if (
+    lastWebDraftToast &&
+    lastWebDraftToast.code === code &&
+    now - lastWebDraftToast.at < WEB_DRAFT_TOAST_COOLDOWN_MS
+  ) {
+    return false;
+  }
+  lastWebDraftToast = { code, at: now };
+  return true;
+}
+
+function notifyWebDraftSaveIssue(code: WebCanvasDraftRepositoryErrorCode): void {
+  if (!shouldShowWebDraftToast(`save:${code}`)) {
+    return;
+  }
+
+  useToastStore.getState().pushToast(t(getWebDraftSaveIssueMessageKey(code)), {
+    variant: 'error',
+  });
+}
+
+function notifyWebDraftRestoreFailure(code: WebCanvasDraftRepositoryErrorCode): void {
+  if (!shouldShowWebDraftToast(`restore:${code}`)) {
+    return;
+  }
+
+  useToastStore.getState().pushToast(t(getWebDraftRestoreIssueMessageKey(code)), {
+    variant: 'error',
+  });
+}
+
+function notifyWebDraftRestored(sourceName: string | null): void {
+  if (!shouldShowWebDraftToast(`restored:${sourceName ?? 'untitled'}`)) {
+    return;
+  }
+
+  const message = sourceName
+    ? t('fileStore.webDraft.toast.restoredNamed', { name: sourceName })
+    : t('fileStore.webDraft.toast.restoredUntitled');
+  useToastStore.getState().pushToast(message, { variant: 'info' });
 }
 
 function resolveSaveTarget(path: string): { path: string; format: FileFormat } {
@@ -365,6 +470,55 @@ async function loadProjectDataIntoDocument(
   }
 
   return true;
+}
+
+async function persistCurrentWebDraft(
+  set: (partial: Partial<FileState>) => void,
+  options?: { force?: boolean }
+): Promise<boolean> {
+  if (getRuntimeAdapterKind() !== 'web') {
+    return false;
+  }
+
+  const fileState = useFileStore.getState();
+  if (fileState.isSaving || fileState.isLoading) return false;
+
+  const docStore = useDocumentStore.getState();
+  if (!docStore.isDirty) return false;
+
+  const now = Date.now();
+  if (!options?.force && now - lastWebDraftSaveAt < WEB_DRAFT_CHECKPOINT_MIN_INTERVAL_MS) {
+    return false;
+  }
+
+  try {
+    const snapshot = await buildProjectDataSnapshotV2({
+      includeThumbnail: false,
+      includeFlattenedImage: false,
+    });
+
+    const persistResult = await persistWebCanvasDraft({
+      snapshot,
+      sourceName: getDisplayNameFromPath(docStore.filePath),
+      fileFormatHint: resolveWebDraftFormatHint(docStore.filePath, docStore.fileFormat),
+    });
+
+    if (!persistResult.ok) {
+      set({ error: persistResult.issue.message });
+      notifyWebDraftSaveIssue(persistResult.issue.code);
+      return false;
+    }
+
+    lastWebDraftSaveAt = now;
+    set({ error: null });
+    return true;
+  } catch (error) {
+    const errorMessage = error instanceof Error ? error.message : String(error);
+    set({ error: errorMessage });
+    notifyWebDraftSaveIssue('corrupt-data');
+    console.error('Web draft save failed:', error);
+    return false;
+  }
 }
 
 async function loadProjectIntoDocument(
@@ -629,6 +783,7 @@ export const useFileStore = create<FileState>((set, get) => ({
 
   runAutoSaveTick: async () => {
     if (getRuntimeAdapterKind() === 'web') {
+      await persistCurrentWebDraft(set);
       return;
     }
 
@@ -689,8 +844,55 @@ export const useFileStore = create<FileState>((set, get) => ({
     }
   },
 
+  flushWebDraftNow: async () => {
+    if (getRuntimeAdapterKind() === 'web') {
+      await persistCurrentWebDraft(set, { force: true });
+      return;
+    }
+
+    await get().runAutoSaveTick();
+  },
+
   restoreOnStartup: async () => {
     if (getRuntimeAdapterKind() === 'web') {
+      const { openLastFileOnStartup } = useSettingsStore.getState().general;
+      if (!openLastFileOnStartup) {
+        return false;
+      }
+
+      set({ isLoading: true, error: null });
+
+      const restored = await loadPersistedWebCanvasDraft();
+      if (restored.kind === 'empty') {
+        set({ isLoading: false });
+        return false;
+      }
+
+      if (restored.kind !== 'success') {
+        set({ isLoading: false, error: restored.issue.message });
+        notifyWebDraftRestoreFailure(restored.issue.code);
+        return false;
+      }
+
+      const restoredDraft = await loadProjectDataIntoDocument(
+        restored.draft.sourceName ?? t('fileStore.dialog.saveProject.defaultPath'),
+        restored.draft.snapshot,
+        {
+          asUntitled: true,
+          rememberAsLastSaved: false,
+          clearUnsavedTemp: false,
+          suppressErrorLog: true,
+          trackRecent: false,
+        },
+        'web',
+        set
+      );
+
+      if (restoredDraft) {
+        notifyWebDraftRestored(restored.draft.sourceName);
+        return true;
+      }
+
       return false;
     }
 
@@ -734,6 +936,8 @@ export const useFileStore = create<FileState>((set, get) => ({
   },
 
   reset: () => {
+    lastWebDraftSaveAt = 0;
+    lastWebDraftToast = null;
     set({
       isSaving: false,
       isLoading: false,

@@ -197,9 +197,24 @@ function isAliasedDeleteError(commandResult) {
   return /aliased deployment/i.test(output) || /8000035/.test(output);
 }
 
-function resolveWranglerOAuthToken() {
+function resolveWranglerOAuthToken(repoRoot) {
   const envToken = process.env.CLOUDFLARE_API_TOKEN?.trim();
   if (envToken) return envToken;
+
+  const authTokenResult = runWrangler(["auth", "token", "--json"], {
+    cwd: repoRoot,
+    allowFailure: true,
+  });
+  if (authTokenResult.ok && authTokenResult.stdout.trim()) {
+    try {
+      const authToken = JSON.parse(authTokenResult.stdout)?.token;
+      if (typeof authToken === "string" && authToken.trim()) {
+        return authToken.trim();
+      }
+    } catch {
+      // Ignore parse errors and continue with file-based fallbacks.
+    }
+  }
 
   const candidates = [];
   if (process.platform === "win32") {
@@ -214,6 +229,7 @@ function resolveWranglerOAuthToken() {
   const xdgConfigHome = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config");
   candidates.push(path.join(xdgConfigHome, ".wrangler", "config", "default.toml"));
   candidates.push(path.join(os.homedir(), ".wrangler", "config", "default.toml"));
+  candidates.push(path.join(os.homedir(), "Library", "Preferences", ".wrangler", "config", "default.toml"));
 
   for (const configPath of candidates) {
     if (!configPath || !fs.existsSync(configPath)) continue;
@@ -320,7 +336,7 @@ async function main() {
     }
 
     if (!apiToken) {
-      apiToken = resolveWranglerOAuthToken();
+      apiToken = resolveWranglerOAuthToken(repoRoot);
       if (!apiToken) {
         failureCount += 1;
         warnStep(`Aliased deployment detected for ${target.id}, but API token is unavailable.`);

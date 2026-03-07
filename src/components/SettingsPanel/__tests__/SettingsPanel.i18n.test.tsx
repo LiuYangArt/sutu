@@ -26,6 +26,10 @@ function seedI18nState(): void {
           'settings.general.autoSaveDesc': 'Save every N minutes',
           'settings.general.startup': 'Startup',
           'settings.general.openLastFileOnStartup': 'Open last file on startup',
+          'settings.general.openLastFileOnStartupDesktopDesc':
+            'Desktop: reopen the last file or autosave temp when available.',
+          'settings.general.openLastFileOnStartupWebDesc':
+            'Web: restore the last browser draft saved for this site.',
         },
       },
       'zh-CN': {
@@ -46,6 +50,10 @@ function seedI18nState(): void {
           'settings.general.autoSaveDesc': '每 N 分钟保存',
           'settings.general.startup': '启动',
           'settings.general.openLastFileOnStartup': '启动时打开最近文件',
+          'settings.general.openLastFileOnStartupDesktopDesc':
+            '桌面端：启动时尽量重新打开上次文件或自动保存临时文件。',
+          'settings.general.openLastFileOnStartupWebDesc':
+            'Web 端：启动时恢复当前站点上次保存的浏览器草稿。',
         },
       },
       'ja-JP': {
@@ -160,5 +168,13 @@ describe('SettingsPanel language selector', () => {
     expect(useSettingsStore.getState().general.language).toBe('en-US');
     expect(useSettingsStore.getState().general.languageMode).toBe('manual');
     expect(useI18nStore.getState().currentLocale).toBe('en-US');
+  });
+
+  it('shows web startup restore hint in browser runtime', () => {
+    render(<SettingsPanel />);
+
+    expect(
+      screen.getByText('Web: restore the last browser draft saved for this site.')
+    ).toBeInTheDocument();
   });
 });

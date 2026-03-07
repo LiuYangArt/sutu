@@ -361,6 +361,9 @@ function GeneralSettings() {
   const setOpenLastFileOnStartup = useSettingsStore((s) => s.setOpenLastFileOnStartup);
   const { t, availableLocales } = useI18n();
   const [intervalInput, setIntervalInput] = useState(String(general.autosaveIntervalMinutes));
+  const startupHintKey = isTauriRuntime()
+    ? 'settings.general.openLastFileOnStartupDesktopDesc'
+    : 'settings.general.openLastFileOnStartupWebDesc';
 
   useEffect(() => {
     setIntervalInput(String(general.autosaveIntervalMinutes));
@@ -437,6 +440,9 @@ function GeneralSettings() {
             />
             <span className="toggle-slider" />
           </label>
+        </div>
+        <div className="settings-row">
+          <span className="settings-description">{t(startupHintKey)}</span>
         </div>
       </div>
     </div>
