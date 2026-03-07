@@ -39,6 +39,8 @@ vi.mock('@/platform/adapter', () => ({
 import { useDocumentStore } from '../document';
 import { useFileStore } from '../file';
 import { useSettingsStore } from '../settings';
+import { useToastStore } from '../toast';
+import { loadPersistedWebCanvasDraft, persistWebCanvasDraft } from '../webCanvasDraftPersistence';
 
 type ExportWindow = Window & {
   __getThumbnailBytes?: () => Promise<number[] | undefined>;
@@ -138,6 +140,7 @@ describe('file store autosave and startup restore', () => {
     exportWindow.__getLayerImageBytes = vi.fn().mockResolvedValue(undefined);
 
     useFileStore.setState({ isSaving: false, isLoading: false, error: null });
+    useToastStore.setState({ toasts: [] });
     useDocumentStore.getState().reset();
     useDocumentStore.setState({
       width: 1200,
@@ -160,6 +163,65 @@ describe('file store autosave and startup restore', () => {
         selectionAutoFillOpacity: 1,
       },
     }));
+  });
+
+  it('persists dirty web drafts into IndexedDB on autosave tick', async () => {
+    coreMocks.getRuntimeAdapterKind.mockReturnValue('web');
+    useDocumentStore.setState({
+      width: 900,
+      height: 700,
+      dpi: 72,
+      layers: [],
+      filePath: null,
+      fileFormat: null,
+      isDirty: true,
+    });
+
+    await useFileStore.getState().runAutoSaveTick();
+
+    const restored = await loadPersistedWebCanvasDraft();
+    expect(restored.kind).toBe('success');
+    if (restored.kind !== 'success') {
+      throw new Error('expected restored web draft');
+    }
+    expect(restored.draft.width).toBe(900);
+    expect(useDocumentStore.getState().isDirty).toBe(true);
+  });
+
+  it('flushes web draft immediately even inside the normal throttle window', async () => {
+    coreMocks.getRuntimeAdapterKind.mockReturnValue('web');
+    useDocumentStore.setState({ width: 900, height: 700, dpi: 72, layers: [], isDirty: true });
+
+    await useFileStore.getState().runAutoSaveTick();
+
+    useDocumentStore.setState({ width: 1200, height: 800, dpi: 144, layers: [], isDirty: true });
+    await useFileStore.getState().flushWebDraftNow();
+
+    const restored = await loadPersistedWebCanvasDraft();
+    expect(restored.kind).toBe('success');
+    if (restored.kind !== 'success') {
+      throw new Error('expected restored web draft');
+    }
+    expect(restored.draft.width).toBe(1200);
+    expect(restored.draft.dpi).toBe(144);
+  });
+
+  it('restores persisted web draft on startup and keeps document untitled', async () => {
+    coreMocks.getRuntimeAdapterKind.mockReturnValue('web');
+    await persistWebCanvasDraft({
+      snapshot: createLoadedProject(),
+      sourceName: 'web-draft.ora',
+      fileFormatHint: 'ora',
+    });
+
+    const restored = await useFileStore.getState().restoreOnStartup();
+
+    expect(restored).toBe(true);
+    expect(useDocumentStore.getState().width).toBe(800);
+    expect(useDocumentStore.getState().height).toBe(600);
+    expect(useDocumentStore.getState().filePath).toBeNull();
+    expect(useDocumentStore.getState().fileFormat).toBeNull();
+    expect(useToastStore.getState().toasts.length).toBeGreaterThan(0);
   });
 
   it('autosaves unsaved dirty document to temp ORA', async () => {
