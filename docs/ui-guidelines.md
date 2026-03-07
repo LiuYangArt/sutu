@@ -8,6 +8,11 @@ This document defines the UI standards for PaintBoard, ensuring visual consisten
 2. **No Hardcoding**: Never use raw color values, z-index numbers, or border-radius in component CSS
 3. **Fluent/Mica Style**: Follow Windows 11 inspired glass morphism aesthetic
 
+> [!IMPORTANT]
+> Continuous-drag interactions must follow `docs/standards/pointer-drag-session-model.md`.
+> This applies to custom drag controls, `input[type="range"]`, and scrollbar drags in scrollable containers.
+> Do not introduce per-component `pointerdown/move/up` drag loops when one of the unified hooks already fits.
+
 ---
 
 ## Accent Color
