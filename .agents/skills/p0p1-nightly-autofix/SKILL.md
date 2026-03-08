@@ -16,7 +16,7 @@ It is optimized for scheduled automations where merge must remain manual.
 Use this skill when the request includes any of:
 
 - Nightly/daily auto-fix workflow for GitHub issues
-- Focus on `severity:P0` / `severity:P1` bugs
+- Focus on high-severity bugs labeled by either `severity:P0/P1` or `priority:p0/p1`
 - Requirement of one issue per PR for easier QA
 - Requirement to avoid auto-merge and wait for manual testing
 
@@ -30,9 +30,11 @@ Do not use this skill for:
 
 Before running the workflow, verify:
 
-1. Repository has labels: `bug`, `severity:P0`, `severity:P1`, `needs-manual-test`.
+1. Repository has labels: `bug`, `needs-manual-test`, and at least one supported high-priority label scheme:
+   - `severity:P0`, `severity:P1`, or
+   - `priority:p0`, `priority:p1`.
 2. You can run GitHub CLI with repository write permissions.
-3. Default branch is known (usually `main`).
+3. Default branch can be resolved at runtime via `gh repo view`.
 4. Automation run has a bounded issue cap (recommended: `max 3`).
 
 If any precondition fails, stop and report blockers in the summary.
@@ -61,7 +63,9 @@ Run this skill with reliability-first behavior:
 
 ### Step 1: Select Candidate Issues
 
-1. Query open issues with labels `bug` + (`severity:P0` or `severity:P1`).
+1. Query open issues with label `bug` and high-priority labels:
+   - `severity:P0` or `severity:P1`, or
+   - `priority:p0` or `priority:p1`.
 2. Exclude issues that already have open PRs linked to the same issue id or `codex/bug-<issue>` branch family.
 3. Prioritize:
    - P0 before P1
@@ -75,17 +79,19 @@ If no candidates remain, produce a short "no-op" inbox summary and exit.
 Process issues serially; do not mix fixes in one branch.
 
 1. Create branch `codex/bug-<issue-number>-<short-topic>`.
-2. Reproduce the issue first.
-3. If reproduction fails:
+2. Resolve PR base branch from repository default branch (do not hardcode `main`/`master`).
+3. Reproduce the issue first.
+4. If reproduction fails:
    - Do not guess-fix.
    - Comment on the issue with missing context needed.
    - Mark it as `blocked` in summary.
-4. Implement the minimal viable fix.
-5. Run targeted checks (smallest set that proves fix safety):
+5. Implement the minimal viable fix.
+6. Run targeted checks (smallest set that proves fix safety):
    - file-level or module-level tests first
    - relevant typecheck/lint for changed scope
-6. Commit with issue reference in message.
-7. Push and create exactly one PR for this issue.
+7. Commit with issue reference in message.
+8. Push and create exactly one PR for this issue.
+9. For transient GitHub failures (`gh pr create`, `gh label create`, `gh pr edit`), retry up to 3 times with short backoff before marking `failed`.
 
 ### Step 3: Build QA-Ready PR Body
 
@@ -101,7 +107,7 @@ Every PR must include:
 Also add labels:
 
 - `needs-manual-test`
-- issue severity label (`severity:P0` or `severity:P1`)
+- original high-priority label (`severity:P0/P1` or `priority:p0/p1`)
 
 Never auto-merge in this skill.
 
