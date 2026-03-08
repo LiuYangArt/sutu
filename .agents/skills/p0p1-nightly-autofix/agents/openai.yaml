@@ -1,0 +1,4 @@
+interface:
+  display_name: "P0P1 Nightly Autofix"
+  short_description: "Auto-fix severe bugs into testable one-issue PRs"
+  default_prompt: "Use $p0p1-nightly-autofix to fetch open severity:P0/P1 bug issues, create one fix PR per issue, and output a QA-ready summary."
