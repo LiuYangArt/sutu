@@ -259,7 +259,7 @@ if errorlevel 1 (
 )
 
 if "!WEB_DEPLOY_OK!"=="1" (
-    wrangler whoami >nul 2>nul
+    call wrangler whoami >nul 2>nul
     if errorlevel 1 (
         echo [ERROR] Cloudflare auth missing or expired.
         echo Run: wrangler login
@@ -297,12 +297,12 @@ if "!WEB_DEPLOY_OK!"=="1" (
     echo Deploying to Cloudflare Pages project: !CF_PAGES_PROJECT! (branch: !CF_PAGES_PRODUCTION_BRANCH!)
     if defined WEB_DEPLOY_COMMIT_HASH (
         if defined WEB_DEPLOY_COMMIT_MESSAGE (
-            wrangler pages deploy dist --project-name "!CF_PAGES_PROJECT!" --branch "!CF_PAGES_PRODUCTION_BRANCH!" --commit-hash "!WEB_DEPLOY_COMMIT_HASH!" --commit-message "!WEB_DEPLOY_COMMIT_MESSAGE!" --commit-dirty=true
+            call wrangler pages deploy dist --project-name "!CF_PAGES_PROJECT!" --branch "!CF_PAGES_PRODUCTION_BRANCH!" --commit-hash "!WEB_DEPLOY_COMMIT_HASH!" --commit-message "!WEB_DEPLOY_COMMIT_MESSAGE!" --commit-dirty=true
         ) else (
-            wrangler pages deploy dist --project-name "!CF_PAGES_PROJECT!" --branch "!CF_PAGES_PRODUCTION_BRANCH!" --commit-hash "!WEB_DEPLOY_COMMIT_HASH!" --commit-dirty=true
+            call wrangler pages deploy dist --project-name "!CF_PAGES_PROJECT!" --branch "!CF_PAGES_PRODUCTION_BRANCH!" --commit-hash "!WEB_DEPLOY_COMMIT_HASH!" --commit-dirty=true
         )
     ) else (
-        wrangler pages deploy dist --project-name "!CF_PAGES_PROJECT!" --branch "!CF_PAGES_PRODUCTION_BRANCH!" --commit-dirty=true
+        call wrangler pages deploy dist --project-name "!CF_PAGES_PROJECT!" --branch "!CF_PAGES_PRODUCTION_BRANCH!" --commit-dirty=true
     )
     if errorlevel 1 (
         echo [ERROR] Web production deploy failed.
