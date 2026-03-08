@@ -3,17 +3,19 @@ setlocal EnableExtensions EnableDelayedExpansion
 
 if not defined CF_PAGES_PROJECT set "CF_PAGES_PROJECT=sutu-web-mvp"
 if not defined CF_PAGES_PRODUCTION_BRANCH set "CF_PAGES_PRODUCTION_BRANCH=master"
+if not defined RELEASE_HELPER_NONINTERACTIVE set "RELEASE_HELPER_NONINTERACTIVE=0"
+if not defined RELEASE_HELPER_NO_PAUSE set "RELEASE_HELPER_NO_PAUSE=0"
 
 cd /d "%~dp0.." || (
     echo [ERROR] Failed to switch to repo root.
-    pause
+    call :maybe_pause
     exit /b 1
 )
 
 node -e "const v = require('./package.json').version; const [ma, mi, pa] = v.split('.').map(Number); console.log('set CURRENT_VERSION=' + v); console.log('set NEXT_PATCH=' + ma + '.' + mi + '.' + (pa + 1)); console.log('set NEXT_MINOR=' + ma + '.' + (mi + 1) + '.0'); console.log('set NEXT_MAJOR=' + (ma + 1) + '.0.0');" > versions.bat
 if errorlevel 1 (
     echo [ERROR] Failed to read version from package.json.
-    pause
+    call :maybe_pause
     exit /b 1
 )
 
@@ -21,12 +23,13 @@ call versions.bat
 if errorlevel 1 (
     echo [ERROR] Failed to parse version values.
     del versions.bat >nul 2>nul
-    pause
+    call :maybe_pause
     exit /b 1
 )
 del versions.bat >nul 2>nul
 
 :menu
+if "%RELEASE_HELPER_NONINTERACTIVE%"=="1" goto automation_menu
 cls
 echo ========================================================
 echo                 Sutu Release Helper
@@ -59,6 +62,23 @@ if not defined vtype (
     timeout /t 2 >nul
     goto menu
 )
+goto after_menu
+
+:automation_menu
+set "choice=%RELEASE_HELPER_CHOICE%"
+if not defined choice set "choice=1"
+echo [AUTO] Select [1-5]: !choice!
+if "%choice%"=="1" set "vtype=patch"
+if "%choice%"=="2" set "vtype=minor"
+if "%choice%"=="3" set "vtype=major"
+if "%choice%"=="4" goto :eof
+if "%choice%"=="5" goto preview_build
+if not defined vtype (
+    echo [ERROR] Invalid RELEASE_HELPER_CHOICE: !choice!
+    exit /b 1
+)
+
+:after_menu
 
 echo.
 echo --------------------------------------------------------
@@ -66,7 +86,13 @@ echo [0/2] Local pre-release check
 echo --------------------------------------------------------
 echo.
 set "run_local_check="
-set /p "run_local_check=Run local checks first? Y/N [Y recommended]: "
+if "%RELEASE_HELPER_NONINTERACTIVE%"=="1" (
+    set "run_local_check=%RELEASE_HELPER_RUN_LOCAL_CHECK%"
+    if not defined run_local_check set "run_local_check=N"
+    echo [AUTO] Run local checks first? Y/N [Y recommended]: !run_local_check!
+) else (
+    set /p "run_local_check=Run local checks first? Y/N [Y recommended]: "
+)
 
 if /i "!run_local_check!"=="Y" (
     powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0pre_release_check.ps1"
@@ -74,7 +100,13 @@ if /i "!run_local_check!"=="Y" (
         echo.
         echo [ERROR] Local checks failed.
         set "force_publish="
-        set /p "force_publish=Continue release anyway? Y/N: "
+        if "%RELEASE_HELPER_NONINTERACTIVE%"=="1" (
+            set "force_publish=%RELEASE_HELPER_FORCE_PUBLISH%"
+            if not defined force_publish set "force_publish=N"
+            echo [AUTO] Continue release anyway? Y/N: !force_publish!
+        ) else (
+            set /p "force_publish=Continue release anyway? Y/N: "
+        )
         if /i not "!force_publish!"=="Y" (
             echo Release cancelled. Returning to menu.
             timeout /t 2 >nul
@@ -92,7 +124,7 @@ if not defined release_branch (
     echo.
     echo [ERROR] Unable to detect current git branch.
     set "vtype="
-    pause
+    call :maybe_pause
     goto menu
 )
 if /i "!release_branch!"=="HEAD" (
@@ -100,7 +132,7 @@ if /i "!release_branch!"=="HEAD" (
     echo [ERROR] Detached HEAD is not allowed for release.
     echo Please checkout !CF_PAGES_PRODUCTION_BRANCH! branch first.
     set "vtype="
-    pause
+    call :maybe_pause
     goto menu
 )
 if /i not "!release_branch!"=="!CF_PAGES_PRODUCTION_BRANCH!" (
@@ -109,7 +141,7 @@ if /i not "!release_branch!"=="!CF_PAGES_PRODUCTION_BRANCH!" (
     echo Current branch: !release_branch!
     echo Please merge to !CF_PAGES_PRODUCTION_BRANCH! and retry.
     set "vtype="
-    pause
+    call :maybe_pause
     goto menu
 )
 
@@ -128,7 +160,7 @@ if errorlevel 1 (
     echo.
     echo [ERROR] Version update failed.
     echo Please check local git status.
-    pause
+    call :maybe_pause
     set "vtype="
     goto menu
 )
@@ -138,7 +170,7 @@ for /f %%i in ('node -e "process.stdout.write(require('./package.json').version)
 if not defined released_version (
     echo.
     echo [ERROR] Failed to read released version after npm version.
-    pause
+    call :maybe_pause
     set "vtype="
     goto menu
 )
@@ -153,140 +185,150 @@ echo Target branch: !release_branch!
 echo Target tag   : !release_tag!
 echo.
 set "confirm="
-set /p "confirm=Push now? Y/N: "
+if "%RELEASE_HELPER_NONINTERACTIVE%"=="1" (
+    set "confirm=%RELEASE_HELPER_CONFIRM_PUSH%"
+    if not defined confirm set "confirm=Y"
+    echo [AUTO] Push now? Y/N: !confirm!
+) else (
+    set /p "confirm=Push now? Y/N: "
+)
 
 if /i "!confirm!"=="N" (
     echo.
     echo Push cancelled. Version/tag remain local.
     echo You can push later with:
     echo   git push origin !release_branch! !release_tag!
-    pause
-) else if /i not "!confirm!"=="Y" (
+    call :maybe_pause
+    goto :eof
+)
+
+if /i not "!confirm!"=="Y" (
     echo.
     echo [ERROR] Invalid input: "!confirm!"
     echo Please enter Y or N.
-    pause
+    call :maybe_pause
     set "vtype="
     goto menu
-) else (
+)
+
+echo.
+echo Pushing...
+git push origin "!release_branch!" "!release_tag!"
+if not !errorlevel! equ 0 (
     echo.
-    echo Pushing...
-    git push origin "!release_branch!" "!release_tag!"
-    if !errorlevel! equ 0 (
-        set "remote_branch_ref="
-        set "remote_tag_ref="
-        for /f %%i in ('git ls-remote --heads origin "refs/heads/!release_branch!" 2^>nul') do set "remote_branch_ref=%%i"
-        for /f %%i in ('git ls-remote --tags origin "refs/tags/!release_tag!" 2^>nul') do set "remote_tag_ref=%%i"
+    echo [ERROR] Push failed. Check network and git config.
+    echo Retry with:
+    echo   git push origin !release_branch! !release_tag!
+    call :maybe_pause
+    goto :eof
+)
 
-        if not defined remote_branch_ref (
-            echo [ERROR] Push command returned success, but remote branch !release_branch! was not found.
-            echo Please verify remote state before continuing.
-            pause
-            set "vtype="
-            goto menu
-        )
+set "remote_branch_ref="
+set "remote_tag_ref="
+for /f %%i in ('git ls-remote --heads origin "refs/heads/!release_branch!" 2^>nul') do set "remote_branch_ref=%%i"
+for /f %%i in ('git ls-remote --tags origin "refs/tags/!release_tag!" 2^>nul') do set "remote_tag_ref=%%i"
 
-        if not defined remote_tag_ref (
-            echo [ERROR] Push command returned success, but remote tag !release_tag! was not found.
-            echo Please verify remote state before continuing.
-            pause
-            set "vtype="
-            goto menu
-        )
+if not defined remote_branch_ref (
+    echo [ERROR] Push command returned success, but remote branch !release_branch! was not found.
+    echo Please verify remote state before continuing.
+    call :maybe_pause
+    set "vtype="
+    goto menu
+)
 
-        echo.
-        echo --------------------------------------------------------
-        echo [3/3] Deploy web production to Cloudflare Pages
-        echo --------------------------------------------------------
-        set "WEB_DEPLOY_OK=1"
+if not defined remote_tag_ref (
+    echo [ERROR] Push command returned success, but remote tag !release_tag! was not found.
+    echo Please verify remote state before continuing.
+    call :maybe_pause
+    set "vtype="
+    goto menu
+)
 
-        where wrangler >nul 2>nul
-        if errorlevel 1 (
-            echo [ERROR] wrangler CLI not found.
-            echo Install: npm i -g wrangler
-            echo Release tag is already pushed. Please deploy web production manually.
-            set "WEB_DEPLOY_OK=0"
-        )
+echo.
+echo --------------------------------------------------------
+echo [3/3] Deploy web production to Cloudflare Pages
+echo --------------------------------------------------------
+set "WEB_DEPLOY_OK=1"
 
-        if "!WEB_DEPLOY_OK!"=="1" (
-            wrangler whoami >nul 2>nul
-            if errorlevel 1 (
-                echo [ERROR] Cloudflare auth missing or expired.
-                echo Run: wrangler login
-                echo Release tag is already pushed. Please deploy web production manually.
-                set "WEB_DEPLOY_OK=0"
-            )
-        )
+where wrangler >nul 2>nul
+if errorlevel 1 (
+    echo [ERROR] wrangler CLI not found.
+    echo Install: npm i -g wrangler
+    echo Release tag is already pushed. Please deploy web production manually.
+    set "WEB_DEPLOY_OK=0"
+)
 
-        if "!WEB_DEPLOY_OK!"=="1" (
-            echo Building web bundle (VITE_RUNTIME_TARGET=web)...
-            set "VITE_RUNTIME_TARGET=web"
-            call pnpm run build:dev
-            if errorlevel 1 (
-                echo [ERROR] Web build failed. Release tag is already pushed.
-                echo Please run production web deploy manually after fixing build.
-                set "WEB_DEPLOY_OK=0"
-            )
-        )
-        set "VITE_RUNTIME_TARGET="
-
-        if "!WEB_DEPLOY_OK!"=="1" (
-            if not exist "dist\index.html" (
-                echo [ERROR] Missing dist\index.html after web build.
-                echo Release tag is already pushed. Please deploy web production manually.
-                set "WEB_DEPLOY_OK=0"
-            )
-        )
-
-        if "!WEB_DEPLOY_OK!"=="1" (
-            set "WEB_DEPLOY_COMMIT_HASH="
-            set "WEB_DEPLOY_COMMIT_MESSAGE="
-            for /f %%i in ('git rev-parse HEAD 2^>nul') do set "WEB_DEPLOY_COMMIT_HASH=%%i"
-            for /f "delims=" %%i in ('git log -1 --pretty^=%%s 2^>nul') do set "WEB_DEPLOY_COMMIT_MESSAGE=%%i"
-
-            echo Deploying to Cloudflare Pages project: !CF_PAGES_PROJECT! (branch: !CF_PAGES_PRODUCTION_BRANCH!)
-            if defined WEB_DEPLOY_COMMIT_HASH (
-                if defined WEB_DEPLOY_COMMIT_MESSAGE (
-                    wrangler pages deploy dist --project-name "!CF_PAGES_PROJECT!" --branch "!CF_PAGES_PRODUCTION_BRANCH!" --commit-hash "!WEB_DEPLOY_COMMIT_HASH!" --commit-message "!WEB_DEPLOY_COMMIT_MESSAGE!" --commit-dirty=true
-                ) else (
-                    wrangler pages deploy dist --project-name "!CF_PAGES_PROJECT!" --branch "!CF_PAGES_PRODUCTION_BRANCH!" --commit-hash "!WEB_DEPLOY_COMMIT_HASH!" --commit-dirty=true
-                )
-            ) else (
-                wrangler pages deploy dist --project-name "!CF_PAGES_PROJECT!" --branch "!CF_PAGES_PRODUCTION_BRANCH!" --commit-dirty=true
-            )
-            if errorlevel 1 (
-                echo [ERROR] Web production deploy failed.
-                echo Release tag is already pushed. Please retry deploy manually.
-                set "WEB_DEPLOY_OK=0"
-            ) else (
-                echo [OK] Web production deploy succeeded.
-            )
-        )
-
-        echo.
-        echo ========================================================
-        echo Release push succeeded.
-        echo Check build progress:
-        echo https://github.com/LiuYangArt/sutu/actions
-        echo Public downloads:
-        echo https://github.com/LiuYangArt/sutu-releases/releases
-        echo Web production:
-        echo https://sutu-web-mvp.pages.dev
-        if "!WEB_DEPLOY_OK!"=="0" (
-            echo Web deploy status:
-            echo FAILED - please run deploy manually after fixing issues.
-        )
-        echo ========================================================
-    ) else (
-        echo.
-        echo [ERROR] Push failed. Check network and git config.
-        echo Retry with:
-        echo   git push origin !release_branch! !release_tag!
-        pause
+if "!WEB_DEPLOY_OK!"=="1" (
+    wrangler whoami >nul 2>nul
+    if errorlevel 1 (
+        echo [ERROR] Cloudflare auth missing or expired.
+        echo Run: wrangler login
+        echo Release tag is already pushed. Please deploy web production manually.
+        set "WEB_DEPLOY_OK=0"
     )
 )
 
-pause
+if "!WEB_DEPLOY_OK!"=="1" (
+    echo Building web bundle (VITE_RUNTIME_TARGET=web)...
+    set "VITE_RUNTIME_TARGET=web"
+    call pnpm run build:dev
+    if errorlevel 1 (
+        echo [ERROR] Web build failed. Release tag is already pushed.
+        echo Please run production web deploy manually after fixing build.
+        set "WEB_DEPLOY_OK=0"
+    )
+)
+set "VITE_RUNTIME_TARGET="
+
+if "!WEB_DEPLOY_OK!"=="1" (
+    if not exist "dist\index.html" (
+        echo [ERROR] Missing dist\index.html after web build.
+        echo Release tag is already pushed. Please deploy web production manually.
+        set "WEB_DEPLOY_OK=0"
+    )
+)
+
+if "!WEB_DEPLOY_OK!"=="1" (
+    set "WEB_DEPLOY_COMMIT_HASH="
+    set "WEB_DEPLOY_COMMIT_MESSAGE="
+    for /f %%i in ('git rev-parse HEAD 2^>nul') do set "WEB_DEPLOY_COMMIT_HASH=%%i"
+    for /f "delims=" %%i in ('git log -1 --pretty^=%%s 2^>nul') do set "WEB_DEPLOY_COMMIT_MESSAGE=%%i"
+
+    echo Deploying to Cloudflare Pages project: !CF_PAGES_PROJECT! (branch: !CF_PAGES_PRODUCTION_BRANCH!)
+    if defined WEB_DEPLOY_COMMIT_HASH (
+        if defined WEB_DEPLOY_COMMIT_MESSAGE (
+            wrangler pages deploy dist --project-name "!CF_PAGES_PROJECT!" --branch "!CF_PAGES_PRODUCTION_BRANCH!" --commit-hash "!WEB_DEPLOY_COMMIT_HASH!" --commit-message "!WEB_DEPLOY_COMMIT_MESSAGE!" --commit-dirty=true
+        ) else (
+            wrangler pages deploy dist --project-name "!CF_PAGES_PROJECT!" --branch "!CF_PAGES_PRODUCTION_BRANCH!" --commit-hash "!WEB_DEPLOY_COMMIT_HASH!" --commit-dirty=true
+        )
+    ) else (
+        wrangler pages deploy dist --project-name "!CF_PAGES_PROJECT!" --branch "!CF_PAGES_PRODUCTION_BRANCH!" --commit-dirty=true
+    )
+    if errorlevel 1 (
+        echo [ERROR] Web production deploy failed.
+        echo Release tag is already pushed. Please retry deploy manually.
+        set "WEB_DEPLOY_OK=0"
+    ) else (
+        echo [OK] Web production deploy succeeded.
+    )
+)
+
+echo.
+echo ========================================================
+echo Release push succeeded.
+echo Check build progress:
+echo https://github.com/LiuYangArt/sutu/actions
+echo Public downloads:
+echo https://github.com/LiuYangArt/sutu-releases/releases
+echo Web production:
+echo https://sutu-web-mvp.pages.dev
+if "!WEB_DEPLOY_OK!"=="0" (
+    echo Web deploy status:
+    echo FAILED - please run deploy manually after fixing issues.
+)
+echo ========================================================
+
+call :maybe_pause
 goto :eof
 
 :preview_build
@@ -351,5 +393,10 @@ if !errorlevel! equ 0 (
     )
 )
 
-pause
+call :maybe_pause
 goto menu
+
+:maybe_pause
+if "%RELEASE_HELPER_NO_PAUSE%"=="1" exit /b 0
+pause
+exit /b 0
