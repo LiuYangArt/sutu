@@ -1241,7 +1241,7 @@ impl AbrParser {
 
         // Angle (Angl) - Degrees
         if let Some(DescriptorValue::UnitFloat { value, .. }) = brsh.get("Angl") {
-            brush.angle = *value as f32;
+            brush.angle = Self::normalize_imported_tip_angle(*value as f32, brush.is_computed);
         }
 
         // Roundness (Rndn) - Percent, stored as 0-100, we need 0.0-1.0
@@ -1497,7 +1497,9 @@ impl AbrParser {
         }
 
         // Flow dynamics (flVr / flowDynamics)
-        if let Some(fl) = Self::get_descriptor(brush_desc, &["flVr", "flDy", "flowDynamics"]) {
+        if let Some(fl) =
+            Self::get_descriptor(brush_desc, &["prVr", "flVr", "flDy", "flowDynamics"])
+        {
             has_transfer_info = true;
             if let Some(v) = fl.get("bVTy") {
                 transfer.flow_control = Self::parse_control_source(v);
@@ -1721,6 +1723,17 @@ impl AbrParser {
             },
             _ => ControlSource::Off,
         }
+    }
+
+    fn normalize_imported_tip_angle(angle: f32, is_computed: bool) -> f32 {
+        if is_computed {
+            return angle;
+        }
+
+        // Photoshop ABR angle is stored in brush-space coordinates, while our sampled-tip
+        // renderer works in canvas-space (Y-down). Negating sampled tip angle matches PS
+        // orientation for imported sampled brushes like "reflet eau".
+        -angle
     }
 
     /// Parse Dual Brush settings from descriptor
@@ -2407,6 +2420,38 @@ mod tests {
     }
 
     #[test]
+    fn test_transfer_flow_supports_prvr_alias() {
+        let mut desc: indexmap::IndexMap<String, DescriptorValue> = indexmap::IndexMap::new();
+
+        let mut prvr: indexmap::IndexMap<String, DescriptorValue> = indexmap::IndexMap::new();
+        prvr.insert("bVTy".to_string(), DescriptorValue::Integer(2));
+        prvr.insert(
+            "jitter".to_string(),
+            DescriptorValue::UnitFloat {
+                unit: "#Prc".to_string(),
+                value: 0.0,
+            },
+        );
+        prvr.insert(
+            "Mnm ".to_string(),
+            DescriptorValue::UnitFloat {
+                unit: "#Prc".to_string(),
+                value: 12.0,
+            },
+        );
+        desc.insert("prVr".to_string(), DescriptorValue::Descriptor(prvr));
+
+        let mut brush = make_test_brush("Simple Round 100");
+        AbrParser::apply_advanced_dynamics_from_descriptor(&desc, &mut brush);
+
+        assert_eq!(brush.transfer_enabled, Some(true));
+        let tr = brush.transfer.expect("transfer");
+        assert_eq!(tr.flow_control, crate::abr::ControlSource::PenPressure);
+        assert_eq!(tr.flow_jitter, 0.0);
+        assert_eq!(tr.minimum_flow, 12.0);
+    }
+
+    #[test]
     fn test_apply_brush_tip_params_hardness_keeps_percent_scale() {
         let mut brush = make_test_brush("Hardness");
         brush.diameter = 10.0;
@@ -2422,6 +2467,42 @@ mod tests {
 
         AbrParser::apply_brush_tip_params(&brsh, &mut brush);
         assert_eq!(brush.hardness, Some(100.0));
+    }
+
+    #[test]
+    fn test_apply_brush_tip_params_negates_sampled_angle_for_canvas_space() {
+        let mut brush = make_test_brush("reflet eau");
+        brush.is_computed = false;
+
+        let mut brsh: indexmap::IndexMap<String, DescriptorValue> = indexmap::IndexMap::new();
+        brsh.insert(
+            "Angl".to_string(),
+            DescriptorValue::UnitFloat {
+                unit: "#Ang".to_string(),
+                value: -28.0,
+            },
+        );
+
+        AbrParser::apply_brush_tip_params(&brsh, &mut brush);
+        assert_eq!(brush.angle, 28.0);
+    }
+
+    #[test]
+    fn test_apply_brush_tip_params_keeps_computed_angle_sign() {
+        let mut brush = make_test_brush("Hard Elliptical");
+        brush.is_computed = true;
+
+        let mut brsh: indexmap::IndexMap<String, DescriptorValue> = indexmap::IndexMap::new();
+        brsh.insert(
+            "Angl".to_string(),
+            DescriptorValue::UnitFloat {
+                unit: "#Ang".to_string(),
+                value: -28.0,
+            },
+        );
+
+        AbrParser::apply_brush_tip_params(&brsh, &mut brush);
+        assert_eq!(brush.angle, -28.0);
     }
 
     #[test]
