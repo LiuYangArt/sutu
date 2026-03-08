@@ -65,6 +65,15 @@ function normalizeUrl(raw: string): string {
   return trimmed.length > 0 ? trimmed : DEFAULT_URL;
 }
 
+function isValidWebSocketUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'ws:' || parsed.protocol === 'wss:';
+  } catch {
+    return false;
+  }
+}
+
 function decodeBase64PngBytes(raw: string): Uint8Array | null {
   try {
     const binary = window.atob(raw);
@@ -185,6 +194,22 @@ export class WebSocketBridgeRuntime {
     }
 
     if (!urlChanged && !enabledChanged && this.socket) {
+      return;
+    }
+
+    if (!isValidWebSocketUrl(normalizedUrl)) {
+      this.clearReconnectTimer();
+      this.closeSocket('invalid_url');
+      this.setStatus({
+        state: 'disabled',
+        transport: null,
+        sessionId: null,
+        clientCount: 0,
+        lastError: {
+          code: 'E_WS_INVALID_URL',
+          message: 'WebSocket URL must start with ws:// or wss://',
+        },
+      });
       return;
     }
 
