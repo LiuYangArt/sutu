@@ -233,4 +233,25 @@ describe('WebSocketBridgeRuntime', () => {
       transport: 'websocket',
     });
   });
+
+  it('does not reconnect when websocket URL is invalid', () => {
+    const runtime = createRuntime();
+
+    runtime.configure({
+      url: 'http://127.0.0.1:30122',
+      enableConnection: true,
+    });
+
+    expect(sockets).toHaveLength(0);
+    expect(scheduleReconnectCallCount).toBe(0);
+    expect(runtime.getStatus()).toMatchObject({
+      enabled: true,
+      state: 'disabled',
+      transport: null,
+      lastError: {
+        code: 'E_WS_INVALID_URL',
+        message: 'WebSocket URL must start with ws:// or wss://',
+      },
+    });
+  });
 });
