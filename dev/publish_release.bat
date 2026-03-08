@@ -133,20 +133,59 @@ if errorlevel 1 (
     goto menu
 )
 
+set "released_version="
+for /f %%i in ('node -e "process.stdout.write(require('./package.json').version)" 2^>nul') do set "released_version=%%i"
+if not defined released_version (
+    echo.
+    echo [ERROR] Failed to read released version after npm version.
+    pause
+    set "vtype="
+    goto menu
+)
+set "release_tag=v!released_version!"
+
 echo.
 echo --------------------------------------------------------
 echo [2/2] Push release tag to GitHub
 echo --------------------------------------------------------
 echo This will trigger GitHub Actions release build for Windows and macOS.
+echo Target branch: !release_branch!
+echo Target tag   : !release_tag!
 echo.
-set "confirm="
-set /p "confirm=Push now? Y/N: "
+choice /C YN /N /M "Push now? [Y/N]: "
 
-if /i "!confirm!"=="Y" (
+if errorlevel 2 (
+    echo.
+    echo Push cancelled. Version/tag remain local.
+    echo You can push later with:
+    echo   git push origin !release_branch! !release_tag!
+    pause
+) else (
     echo.
     echo Pushing...
-    git push --follow-tags
+    git push origin "!release_branch!" "!release_tag!"
     if !errorlevel! equ 0 (
+        set "remote_branch_ref="
+        set "remote_tag_ref="
+        for /f %%i in ('git ls-remote --heads origin "refs/heads/!release_branch!" 2^>nul') do set "remote_branch_ref=%%i"
+        for /f %%i in ('git ls-remote --tags origin "refs/tags/!release_tag!" 2^>nul') do set "remote_tag_ref=%%i"
+
+        if not defined remote_branch_ref (
+            echo [ERROR] Push command returned success, but remote branch !release_branch! was not found.
+            echo Please verify remote state before continuing.
+            pause
+            set "vtype="
+            goto menu
+        )
+
+        if not defined remote_tag_ref (
+            echo [ERROR] Push command returned success, but remote tag !release_tag! was not found.
+            echo Please verify remote state before continuing.
+            pause
+            set "vtype="
+            goto menu
+        )
+
         echo.
         echo --------------------------------------------------------
         echo [3/3] Deploy web production to Cloudflare Pages
@@ -233,11 +272,10 @@ if /i "!confirm!"=="Y" (
     ) else (
         echo.
         echo [ERROR] Push failed. Check network and git config.
+        echo Retry with:
+        echo   git push origin !release_branch! !release_tag!
+        pause
     )
-) else (
-    echo.
-    echo Push cancelled. Version/tag remain local.
-    echo You can push later with: git push --follow-tags
 )
 
 pause
