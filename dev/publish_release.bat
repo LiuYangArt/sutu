@@ -152,14 +152,22 @@ echo This will trigger GitHub Actions release build for Windows and macOS.
 echo Target branch: !release_branch!
 echo Target tag   : !release_tag!
 echo.
-choice /C YN /N /M "Push now? [Y/N]: "
+set "confirm="
+set /p "confirm=Push now? Y/N: "
 
-if errorlevel 2 (
+if /i "!confirm!"=="N" (
     echo.
     echo Push cancelled. Version/tag remain local.
     echo You can push later with:
     echo   git push origin !release_branch! !release_tag!
     pause
+) else if /i not "!confirm!"=="Y" (
+    echo.
+    echo [ERROR] Invalid input: "!confirm!"
+    echo Please enter Y or N.
+    pause
+    set "vtype="
+    goto menu
 ) else (
     echo.
     echo Pushing...
