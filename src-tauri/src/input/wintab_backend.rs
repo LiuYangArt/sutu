@@ -7,8 +7,10 @@ use super::backend::{
     default_event_queue_capacity, InputEventQueue, InputQueueMetrics, TabletBackend, TabletConfig,
     TabletEventV3, TabletInfo, TabletStatus,
 };
+#[cfg(any(target_os = "windows", test))]
+use super::krita_v3::CoordinateMapper;
 #[cfg(target_os = "windows")]
-use super::krita_v3::{CoordinateMapper, WinTabAdapter};
+use super::krita_v3::WinTabAdapter;
 #[cfg(target_os = "windows")]
 use std::collections::HashMap;
 #[cfg(target_os = "windows")]
@@ -61,6 +63,38 @@ fn should_drop_unfocused_contact_sample(
     has_pressure: bool,
 ) -> bool {
     !window_focused && (contact_bit || has_pressure)
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn resolve_wintab_output_region(
+    context_out_org_x: i32,
+    context_out_org_y: i32,
+    context_out_ext_x: i32,
+    context_out_ext_y: i32,
+    virtual_left: i32,
+    virtual_top: i32,
+    virtual_width: f32,
+    virtual_height: f32,
+) -> (i32, i32, f32, f32, &'static str) {
+    let context_width = context_out_ext_x.unsigned_abs() as f32;
+    let context_height = context_out_ext_y.unsigned_abs() as f32;
+    if context_width >= 1.0 && context_height >= 1.0 {
+        return (
+            context_out_org_x,
+            context_out_org_y,
+            context_width,
+            context_height,
+            "context_output",
+        );
+    }
+
+    (
+        virtual_left,
+        virtual_top,
+        virtual_width.max(1.0),
+        virtual_height.max(1.0),
+        "virtual_screen_fallback",
+    )
 }
 
 #[cfg(target_os = "windows")]
@@ -426,17 +460,36 @@ impl TabletBackend for WinTabBackend {
             let virtual_top = unsafe { GetSystemMetrics(SM_YVIRTUALSCREEN) };
             let virtual_width = unsafe { GetSystemMetrics(SM_CXVIRTUALSCREEN) }.max(1) as f32;
             let virtual_height = unsafe { GetSystemMetrics(SM_CYVIRTUALSCREEN) }.max(1) as f32;
+            let (output_left, output_top, output_width, output_height, output_source) =
+                resolve_wintab_output_region(
+                    log_context.lcOutOrgXYZ.x,
+                    log_context.lcOutOrgXYZ.y,
+                    log_context.lcOutExtXYZ.x,
+                    log_context.lcOutExtXYZ.y,
+                    virtual_left,
+                    virtual_top,
+                    virtual_width,
+                    virtual_height,
+                );
             tracing::info!(
-                "[WinTab] Virtual screen: origin=({}, {}), size={}x{}",
+                "[WinTab] Virtual screen fallback: origin=({}, {}), size={}x{}",
                 virtual_left,
                 virtual_top,
                 virtual_width,
                 virtual_height
             );
+            tracing::info!(
+                "[WinTab] Output region: origin=({}, {}), size={}x{}, source={}",
+                output_left,
+                output_top,
+                output_width,
+                output_height,
+                output_source
+            );
 
             let mapper = CoordinateMapper::with_axis_range(
-                virtual_width,
-                virtual_height,
+                output_width,
+                output_height,
                 map_x_min,
                 map_x_max,
                 map_y_min,
@@ -552,8 +605,8 @@ impl TabletBackend for WinTabBackend {
                         if let Some(mut sample) =
                             adapter.convert_packet(packet, super::current_time_us())
                         {
-                            let screen_x = sample.x_px + virtual_left as f32;
-                            let screen_y = sample.y_px + virtual_top as f32;
+                            let screen_x = sample.x_px + output_left as f32;
+                            let screen_y = sample.y_px + output_top as f32;
                             let mut client_point = POINT {
                                 x: screen_x.round() as i32,
                                 y: screen_y.round() as i32,
@@ -682,5 +735,50 @@ mod tests {
         assert!(should_drop_unfocused_contact_sample(false, false, true));
         assert!(!should_drop_unfocused_contact_sample(true, true, true));
         assert!(!should_drop_unfocused_contact_sample(false, false, false));
+    }
+
+    #[test]
+    fn test_resolve_wintab_output_region_prefers_context_output() {
+        let (left, top, width, height, source) =
+            resolve_wintab_output_region(1920, 0, 1920, -1080, 0, 0, 3840.0, 1080.0);
+        assert_eq!(left, 1920);
+        assert_eq!(top, 0);
+        assert_eq!(width, 1920.0);
+        assert_eq!(height, 1080.0);
+        assert_eq!(source, "context_output");
+    }
+
+    #[test]
+    fn test_resolve_wintab_output_region_falls_back_to_virtual_when_context_invalid() {
+        let (left, top, width, height, source) =
+            resolve_wintab_output_region(0, 0, 0, 0, -2560, 0, 5120.0, 1440.0);
+        assert_eq!(left, -2560);
+        assert_eq!(top, 0);
+        assert_eq!(width, 5120.0);
+        assert_eq!(height, 1440.0);
+        assert_eq!(source, "virtual_screen_fallback");
+    }
+
+    #[test]
+    fn test_single_display_mapping_is_not_stretched_to_virtual_desktop() {
+        let raw_mid_x = 5000;
+        let raw_mid_y = 5000;
+        let raw_min = 0;
+        let raw_max = 10000;
+
+        let virtual_mapper = CoordinateMapper::with_axis_range(
+            3840.0, 2160.0, raw_min, raw_max, raw_min, raw_max, false,
+        );
+        let context_mapper = CoordinateMapper::with_axis_range(
+            1920.0, 1080.0, raw_min, raw_max, raw_min, raw_max, false,
+        );
+
+        let (virtual_x, _virtual_y) = virtual_mapper.map_output_xy(raw_mid_x, raw_mid_y);
+        let (context_x, _context_y) = context_mapper.map_output_xy(raw_mid_x, raw_mid_y);
+
+        let old_screen_x = virtual_x;
+        let fixed_screen_x = context_x + 1920.0;
+        assert_eq!(old_screen_x, 1920.0);
+        assert_eq!(fixed_screen_x, 2880.0);
     }
 }
