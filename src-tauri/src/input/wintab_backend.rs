@@ -8,7 +8,7 @@ use super::backend::{
     TabletEventV3, TabletInfo, TabletStatus,
 };
 #[cfg(target_os = "windows")]
-use super::krita_v3::{CoordinateMapper, WinTabAdapter};
+use super::krita_v3::{NativeTabletDebugCoordsV3, PacketPositionMapper, WinTabAdapter};
 #[cfg(target_os = "windows")]
 use std::collections::HashMap;
 #[cfg(target_os = "windows")]
@@ -22,16 +22,13 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 #[cfg(target_os = "windows")]
-use windows::Win32::Foundation::{HWND, POINT, RECT};
+use windows::Win32::Foundation::{GetLastError, SetLastError, HWND, POINT, RECT, WIN32_ERROR};
 #[cfg(target_os = "windows")]
-use windows::Win32::Graphics::Gdi::ScreenToClient;
+use windows::Win32::Graphics::Gdi::MapWindowPoints;
 #[cfg(target_os = "windows")]
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 #[cfg(target_os = "windows")]
-use windows::Win32::UI::WindowsAndMessaging::{
-    GetClientRect, GetForegroundWindow, GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
-    SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
-};
+use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, GetForegroundWindow};
 #[cfg(target_os = "windows")]
 use wintab_lite::{cast_void, Packet, AXIS, CXO, DVC, HCTX, INT, LOGCONTEXT, LPVOID, WTI, WTPKT};
 
@@ -61,6 +58,59 @@ fn should_drop_unfocused_contact_sample(
     has_pressure: bool,
 ) -> bool {
     !window_focused && (contact_bit || has_pressure)
+}
+
+#[cfg(target_os = "windows")]
+fn map_window_points_checked(
+    hwnd_from: HWND,
+    hwnd_to: HWND,
+    points: &mut [POINT],
+) -> Result<(), String> {
+    unsafe {
+        SetLastError(WIN32_ERROR(0));
+    }
+    let result = unsafe { MapWindowPoints(hwnd_from, hwnd_to, points) };
+    if result == 0 {
+        let last_error = unsafe { GetLastError() };
+        if last_error.0 != 0 {
+            return Err(format!(
+                "MapWindowPoints({}, {}) failed with {}",
+                hwnd_from.0, hwnd_to.0, last_error.0
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn map_wintab_screen_to_client_px(
+    hwnd: HWND,
+    screen_x_px: f32,
+    screen_y_px: f32,
+) -> Result<(f32, f32), String> {
+    let mut point = [POINT {
+        x: screen_x_px.round() as i32,
+        y: screen_y_px.round() as i32,
+    }];
+    map_window_points_checked(HWND(0), hwnd, &mut point)?;
+    Ok((point[0].x as f32, point[0].y as f32))
+}
+
+#[cfg(target_os = "windows")]
+fn resolve_client_origin_screen_px(hwnd: HWND) -> Result<(i32, i32), String> {
+    let mut point = [POINT { x: 0, y: 0 }];
+    map_window_points_checked(hwnd, HWND(0), &mut point)?;
+    Ok((point[0].x, point[0].y))
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn normalize_wintab_client_px_to_css_client_px(
+    client_x_physical_px: f32,
+    client_y_physical_px: f32,
+    dpi: u32,
+) -> (f32, f32) {
+    let scale = ((dpi.max(1) as f32) / 96.0).max(0.0001);
+    (client_x_physical_px / scale, client_y_physical_px / scale)
 }
 
 #[cfg(target_os = "windows")]
@@ -311,42 +361,22 @@ impl TabletBackend for WinTabBackend {
                 return;
             };
 
-            // Get default context (DEFCONTEXT for digitizer-relative coordinates)
+            // Get default system context so packet XY follows Wacom's system-pixel contract.
             let mut log_context = LOGCONTEXT::default();
-            let ctx_result = unsafe { wt_info(WTI::DEFCONTEXT, 0, cast_void!(log_context)) };
+            let ctx_result = unsafe { wt_info(WTI::DEFSYSCTX, 0, cast_void!(log_context)) };
             if ctx_result == 0 {
-                tracing::error!("[WinTab] Failed to get default context");
+                tracing::error!("[WinTab] Failed to get default system context");
                 return;
             }
 
-            // Query tablet axes for coordinate conversion
-            let mut tablet_x = AXIS::default();
-            let mut tablet_y = AXIS::default();
-            unsafe {
-                wt_info(WTI::DEVICES, DVC::X as u32, cast_void!(tablet_x));
-                wt_info(WTI::DEVICES, DVC::Y as u32, cast_void!(tablet_y));
-            }
-            tracing::info!(
-                "[WinTab] Tablet axes: X({}-{}), Y({}-{})",
-                tablet_x.axMin,
-                tablet_x.axMax,
-                tablet_y.axMin,
-                tablet_y.axMax
-            );
-
             // Configure context for our needs
-            // CXO::SYSTEM is required for WinTab to receive packet data
-            // When Windows Ink is disabled in Wacom driver, this won't interfere
+            // Keep system-context semantics explicit and request the full packet payload.
             log_context.lcOptions |= CXO::SYSTEM;
             // CRITICAL: lcPktData MUST be WTPKT::all() to match Packet struct layout
             log_context.lcPktData = WTPKT::all();
             log_context.lcPktMode = WTPKT::empty(); // All fields in absolute mode
             log_context.lcMoveMask =
                 WTPKT::X | WTPKT::Y | WTPKT::NORMAL_PRESSURE | WTPKT::ORIENTATION | WTPKT::ROTATION;
-
-            // Flip Y axis (tablet Y is inverted by default)
-            let default_y_extent = log_context.lcOutExtXYZ.y;
-            log_context.lcOutExtXYZ.y = -default_y_extent;
 
             // Use provided HWND or get foreground window as fallback
             let hwnd_val = if let Some(h) = hwnd_value {
@@ -355,6 +385,12 @@ impl TabletBackend for WinTabBackend {
                 let hwnd = unsafe { GetForegroundWindow() };
                 HWND(hwnd.0)
             };
+            if hwnd_val.0 == 0 {
+                tracing::error!(
+                    "[WinTab] Failed to resolve a target HWND for system-context mapping"
+                );
+                return;
+            }
             tracing::info!("[WinTab] Using window handle: {:?}", hwnd_val);
 
             let context_ptr = unsafe { wt_open(hwnd_val, &mut log_context as *mut LOGCONTEXT, 1) };
@@ -383,10 +419,10 @@ impl TabletBackend for WinTabBackend {
                     let height = (client_rect.bottom - client_rect.top).max(1) as f32;
                     (width, height)
                 } else {
-                    let fallback_width = log_context.lcOutExtXYZ.x.abs().max(1) as f32;
-                    let fallback_height = log_context.lcOutExtXYZ.y.abs().max(1) as f32;
+                    let fallback_width = log_context.lcSysExtXY.x.abs().max(1) as f32;
+                    let fallback_height = log_context.lcSysExtXY.y.abs().max(1) as f32;
                     tracing::warn!(
-                        "[WinTab] GetClientRect failed, fallback to context extents {}x{}",
+                        "[WinTab] GetClientRect failed, fallback to system extents {}x{}",
                         fallback_width,
                         fallback_height
                     );
@@ -401,50 +437,15 @@ impl TabletBackend for WinTabBackend {
             if dpi == 0 {
                 dpi = 96;
             }
-            let mut dpi_scale = (dpi as f32 / 96.0).max(0.25);
-            tracing::info!("[WinTab] Window DPI: {}, scale={:.4}", dpi, dpi_scale);
-
-            let context_in_x_min = log_context.lcInOrgXYZ.x;
-            let context_in_x_max = context_in_x_min.saturating_add(log_context.lcInExtXYZ.x);
-            let context_in_y_min = log_context.lcInOrgXYZ.y;
-            let context_in_y_max = context_in_y_min.saturating_add(log_context.lcInExtXYZ.y);
-
-            let has_context_x_range = context_in_x_min != context_in_x_max;
-            let has_context_y_range = context_in_y_min != context_in_y_max;
-            let (map_x_min, map_x_max) = if has_context_x_range {
-                (context_in_x_min, context_in_x_max)
-            } else {
-                (tablet_x.axMin, tablet_x.axMax)
-            };
-            let (map_y_min, map_y_max) = if has_context_y_range {
-                (context_in_y_min, context_in_y_max)
-            } else {
-                (tablet_y.axMin, tablet_y.axMax)
-            };
-
-            let virtual_left = unsafe { GetSystemMetrics(SM_XVIRTUALSCREEN) };
-            let virtual_top = unsafe { GetSystemMetrics(SM_YVIRTUALSCREEN) };
-            let virtual_width = unsafe { GetSystemMetrics(SM_CXVIRTUALSCREEN) }.max(1) as f32;
-            let virtual_height = unsafe { GetSystemMetrics(SM_CYVIRTUALSCREEN) }.max(1) as f32;
-            tracing::info!(
-                "[WinTab] Virtual screen: origin=({}, {}), size={}x{}",
-                virtual_left,
-                virtual_top,
-                virtual_width,
-                virtual_height
-            );
-
-            let mapper = CoordinateMapper::with_axis_range(
-                virtual_width,
-                virtual_height,
-                map_x_min,
-                map_x_max,
-                map_y_min,
-                map_y_max,
-                false,
+            tracing::info!("[WinTab] Window DPI: {}", dpi);
+            let position_mapper = PacketPositionMapper::system_context_screen(
+                log_context.lcSysOrgXY.x,
+                log_context.lcSysOrgXY.y,
+                log_context.lcSysExtXY.x,
+                log_context.lcSysExtXY.y,
             );
             tracing::info!(
-                "[WinTab] Context map in_org=({}, {}), in_ext=({}, {}), out_org=({}, {}), out_ext=({}, {})",
+                "[WinTab] System context in_org=({}, {}), in_ext=({}, {}), out_org=({}, {}), out_ext=({}, {}), sys_org=({}, {}), sys_ext=({}, {})",
                 log_context.lcInOrgXYZ.x,
                 log_context.lcInOrgXYZ.y,
                 log_context.lcInExtXYZ.x,
@@ -452,19 +453,14 @@ impl TabletBackend for WinTabBackend {
                 log_context.lcOutOrgXYZ.x,
                 log_context.lcOutOrgXYZ.y,
                 log_context.lcOutExtXYZ.x,
-                log_context.lcOutExtXYZ.y
+                log_context.lcOutExtXYZ.y,
+                log_context.lcSysOrgXY.x,
+                log_context.lcSysOrgXY.y,
+                log_context.lcSysExtXY.x,
+                log_context.lcSysExtXY.y
             );
             tracing::info!(
-                "[WinTab] Coordinate mapping range: x=[{}..{}], y=[{}..{}], source={}",
-                map_x_min,
-                map_x_max,
-                map_y_min,
-                map_y_max,
-                if has_context_x_range && has_context_y_range {
-                    "context_input"
-                } else {
-                    "device_axis_fallback"
-                }
+                "[WinTab] Position contract: context=WTI_DEFSYSCTX, packet_xy=system_pixels_dpi_adjusted"
             );
             let mut adapters: HashMap<u32, WinTabAdapter> = HashMap::new();
 
@@ -477,7 +473,6 @@ impl TabletBackend for WinTabBackend {
                     let current_dpi = unsafe { GetDpiForWindow(hwnd_val) };
                     if current_dpi != 0 {
                         dpi = current_dpi;
-                        dpi_scale = (dpi as f32 / 96.0).max(0.25);
                     }
                 }
 
@@ -546,32 +541,75 @@ impl TabletBackend for WinTabBackend {
                                 pointer_id,
                                 format!("wintab_cursor_{}", pointer_id),
                                 pressure_max,
-                                mapper,
+                                position_mapper,
                             )
                         });
                         if let Some(mut sample) =
                             adapter.convert_packet(packet, super::current_time_us())
                         {
-                            let screen_x = sample.x_px + virtual_left as f32;
-                            let screen_y = sample.y_px + virtual_top as f32;
-                            let mut client_point = POINT {
-                                x: screen_x.round() as i32,
-                                y: screen_y.round() as i32,
-                            };
-                            if unsafe { ScreenToClient(hwnd_val, &mut client_point) }.as_bool() {
-                                sample.x_px = client_point.x as f32 / dpi_scale;
-                                sample.y_px = client_point.y as f32 / dpi_scale;
-                            } else {
-                                // Fallback: best-effort clamp into current client extents.
-                                sample.x_px =
-                                    (sample.x_px / dpi_scale).clamp(0.0, window_width / dpi_scale);
-                                sample.y_px =
-                                    (sample.y_px / dpi_scale).clamp(0.0, window_height / dpi_scale);
-                            }
+                            let screen_x = sample.x_px;
+                            let screen_y = sample.y_px;
+                            let (client_x_physical, client_y_physical) =
+                                match map_wintab_screen_to_client_px(hwnd_val, screen_x, screen_y) {
+                                    Ok(mapped) => mapped,
+                                    Err(error) => {
+                                        tracing::warn!(
+                                        "[WinTab] Failed to map screen->client for hwnd={} raw_x={} raw_y={} screen_x_px={:.2} screen_y_px={:.2}: {}",
+                                        hwnd_val.0,
+                                        packet.pkXYZ.x,
+                                        packet.pkXYZ.y,
+                                        screen_x,
+                                        screen_y,
+                                        error
+                                    );
+                                        continue;
+                                    }
+                                };
+                            let (client_x_css, client_y_css) =
+                                normalize_wintab_client_px_to_css_client_px(
+                                    client_x_physical,
+                                    client_y_physical,
+                                    dpi,
+                                );
+                            sample.x_px = client_x_css;
+                            sample.y_px = client_y_css;
 
-                            if is_wintab_trace_enabled() {
+                            let trace_enabled = is_wintab_trace_enabled();
+                            let client_origin = if trace_enabled {
+                                resolve_client_origin_screen_px(hwnd_val).ok()
+                            } else {
+                                None
+                            };
+                            sample.debug_coords = if trace_enabled {
+                                Some(NativeTabletDebugCoordsV3 {
+                                    raw_x: packet.pkXYZ.x,
+                                    raw_y: packet.pkXYZ.y,
+                                    screen_x_px: screen_x,
+                                    screen_y_px: screen_y,
+                                    client_x_physical_px: client_x_physical,
+                                    client_y_physical_px: client_y_physical,
+                                    client_x_css_px: client_x_css,
+                                    client_y_css_px: client_y_css,
+                                    client_origin_screen_x_px: client_origin.map(|(x, _)| x as f32),
+                                    client_origin_screen_y_px: client_origin.map(|(_, y)| y as f32),
+                                    client_width_physical_px: window_width,
+                                    client_height_physical_px: window_height,
+                                    dpi,
+                                    sys_org_x: log_context.lcSysOrgXY.x,
+                                    sys_org_y: log_context.lcSysOrgXY.y,
+                                    sys_ext_x: log_context.lcSysExtXY.x,
+                                    sys_ext_y: log_context.lcSysExtXY.y,
+                                })
+                            } else {
+                                None
+                            };
+
+                            if trace_enabled {
+                                let client_origin_text = client_origin
+                                    .map(|(x, y)| format!("{},{}", x, y))
+                                    .unwrap_or_else(|| "none".to_string());
                                 tracing::info!(
-                                    "[WinTabTrace][Rust][packet] host_time_us={} device_time_us={} pointer_id={} stroke_id={} phase={:?} raw_x={} raw_y={} screen_x_px={:.2} screen_y_px={:.2} mapped_x_px={:.2} mapped_y_px={:.2} dpi={} dpi_scale={:.4} raw_pressure={} pressure_0_1={:.4} buttons=0x{:x} status_bits=0x{:x}",
+                                    "[WinTabTrace][Rust][packet] host_time_us={} device_time_us={} pointer_id={} stroke_id={} phase={:?} raw_x={} raw_y={} screen_x_px={:.2} screen_y_px={:.2} client_x_physical_px={:.2} client_y_physical_px={:.2} client_x_css_px={:.2} client_y_css_px={:.2} client_origin_screen={} client_width_physical_px={:.2} client_height_physical_px={:.2} dpi={} dpi_scale={:.4} raw_pressure={} pressure_0_1={:.4} buttons=0x{:x} status_bits=0x{:x}",
                                     sample.host_time_us,
                                     sample.device_time_us.unwrap_or(sample.host_time_us),
                                     sample.pointer_id,
@@ -581,10 +619,15 @@ impl TabletBackend for WinTabBackend {
                                     packet.pkXYZ.y,
                                     screen_x,
                                     screen_y,
-                                    sample.x_px,
-                                    sample.y_px,
+                                    client_x_physical,
+                                    client_y_physical,
+                                    client_x_css,
+                                    client_y_css,
+                                    client_origin_text,
+                                    window_width,
+                                    window_height,
                                     dpi,
-                                    dpi_scale,
+                                    (dpi.max(1) as f32) / 96.0,
                                     packet.pkNormalPressure,
                                     sample.pressure_0_1,
                                     packet.pkButtons.0,
@@ -682,5 +725,19 @@ mod tests {
         assert!(should_drop_unfocused_contact_sample(false, false, true));
         assert!(!should_drop_unfocused_contact_sample(true, true, true));
         assert!(!should_drop_unfocused_contact_sample(false, false, false));
+    }
+
+    #[test]
+    fn normalizes_wintab_physical_client_px_to_css_client_px() {
+        let (x, y) = normalize_wintab_client_px_to_css_client_px(703.0, 955.0, 144);
+        assert!((x - 468.6667).abs() < 0.01);
+        assert!((y - 636.6667).abs() < 0.01);
+    }
+
+    #[test]
+    fn preserves_top_down_y_when_normalizing_client_px_to_css() {
+        let (x, y) = normalize_wintab_client_px_to_css_client_px(703.0, 336.0, 144);
+        assert!((x - 468.6667).abs() < 0.01);
+        assert!((y - 224.0).abs() < 0.01);
     }
 }

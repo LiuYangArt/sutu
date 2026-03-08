@@ -433,6 +433,7 @@ mod tests {
             rotation_deg: 0.0,
             host_time_us,
             device_time_us: Some(host_time_us),
+            debug_coords: None,
         }
     }
 

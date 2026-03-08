@@ -74,6 +74,26 @@ interface TabletStatusStatePatch {
 export type InputSource = 'wintab' | 'pointerevent' | 'macnative';
 export type InputPhase = 'hover' | 'down' | 'move' | 'up';
 
+export interface NativeTabletDebugCoordsV3 {
+  raw_x: number;
+  raw_y: number;
+  screen_x_px: number;
+  screen_y_px: number;
+  client_x_physical_px: number;
+  client_y_physical_px: number;
+  client_x_css_px: number;
+  client_y_css_px: number;
+  client_origin_screen_x_px?: number | null;
+  client_origin_screen_y_px?: number | null;
+  client_width_physical_px: number;
+  client_height_physical_px: number;
+  dpi: number;
+  sys_org_x: number;
+  sys_org_y: number;
+  sys_ext_x: number;
+  sys_ext_y: number;
+}
+
 export interface NativeTabletEventV3 {
   seq: number;
   stroke_id: number;
@@ -89,6 +109,7 @@ export interface NativeTabletEventV3 {
   rotation_deg: number;
   host_time_us: number;
   device_time_us?: number | null;
+  debug_coords?: NativeTabletDebugCoordsV3 | null;
 }
 
 export interface RawInputPoint {
@@ -518,6 +539,7 @@ export const useTabletStore = create<TabletState>((set, get) => ({
               pressure_0_1: point.pressure_0_1,
               host_time_us: point.host_time_us,
               device_time_us: point.device_time_us,
+              debug_coords: point.debug_coords ?? null,
             });
           } else if (point.phase === 'move' && nativeTraceStrokeActive && point.seq % 8 === 0) {
             logTabletTrace('frontend.recv.native_v3', {
@@ -531,6 +553,7 @@ export const useTabletStore = create<TabletState>((set, get) => ({
               pressure_0_1: point.pressure_0_1,
               host_time_us: point.host_time_us,
               device_time_us: point.device_time_us,
+              debug_coords: point.debug_coords ?? null,
             });
           } else if (point.phase === 'up') {
             if (nativeTraceStrokeActive) {
@@ -545,6 +568,7 @@ export const useTabletStore = create<TabletState>((set, get) => ({
                 pressure_0_1: point.pressure_0_1,
                 host_time_us: point.host_time_us,
                 device_time_us: point.device_time_us,
+                debug_coords: point.debug_coords ?? null,
               });
             }
             nativeTraceStrokeActive = false;
