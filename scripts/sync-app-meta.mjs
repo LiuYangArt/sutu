@@ -26,7 +26,17 @@ const appVersion = pkg.version;
 const windowTitle = `${appMeta.displayName} v${appVersion}`;
 
 function writeJson(path, value) {
-  writeFileSync(path, JSON.stringify(value, null, 2) + '\n');
+  writeTextIfChanged(path, JSON.stringify(value, null, 2) + '\n');
+}
+
+function writeTextIfChanged(path, nextContent) {
+  const currentContent = existsSync(path) ? readFileSync(path, 'utf-8') : null;
+  if (currentContent === nextContent) {
+    return false;
+  }
+
+  writeFileSync(path, nextContent);
+  return true;
 }
 
 function log(message) {
@@ -106,7 +116,7 @@ log(`📦 使用版本号: ${appVersion}`);
   cargo = replaceTomlStringValueInSection(cargo, 'package', 'name', appMeta.rustPackageName);
   cargo = replaceTomlStringValueInSection(cargo, 'lib', 'name', appMeta.rustLibName);
   cargo = cargo.replace(/^authors\s*=\s*\[[^\]]*\]/m, `authors = ["${appMeta.teamName}"]`);
-  writeFileSync(cargoTomlPath, cargo);
+  writeTextIfChanged(cargoTomlPath, cargo);
   log(`   ✅ Cargo.toml package/lib/authors`);
 }
 
@@ -141,7 +151,7 @@ export function appDotStorageKey(suffix: string): string {
   return \`\${APP_STORAGE_PREFIX}.\${suffix}\`;
 }
 `;
-  writeFileSync(frontendMetaPath, ts);
+  writeTextIfChanged(frontendMetaPath, ts);
   log(`   ✅ src/constants/appMeta.ts generated`);
 }
 
@@ -157,7 +167,7 @@ pub const APP_ORA_NAMESPACE: &str = "${escapeRustString(appMeta.oraNamespace)}";
 pub const APP_ORA_LEGACY_NAMESPACE: &str = "${escapeRustString(appMeta.legacyOraNamespace)}";
 pub const APP_LOG_TARGET: &str = "${escapeRustString(appMeta.logTarget)}";
 `;
-  writeFileSync(rustMetaPath, rs);
+  writeTextIfChanged(rustMetaPath, rs);
   log(`   ✅ src-tauri/src/app_meta.rs generated`);
 }
 
@@ -167,7 +177,7 @@ pub const APP_LOG_TARGET: &str = "${escapeRustString(appMeta.logTarget)}";
   const before = readFileSync(indexPath, 'utf-8');
   const after = before.replace(/<title>[^<]*<\/title>/, `<title>${appMeta.displayName}</title>`);
   if (after !== before) {
-    writeFileSync(indexPath, after);
+    writeTextIfChanged(indexPath, after);
   }
   log(`   ✅ index.html title`);
 }
