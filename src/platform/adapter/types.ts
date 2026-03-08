@@ -76,12 +76,20 @@ export interface PlatformWindowCloseRequestedEvent {
   preventDefault(): void;
 }
 
+export interface PlatformPhysicalPosition {
+  x: number;
+  y: number;
+}
+
 export interface PlatformWindowHandle {
   hide(): Promise<void>;
   show(): Promise<void>;
   destroy(): Promise<void>;
   onCloseRequested(
     handler: (event: PlatformWindowCloseRequestedEvent) => void | Promise<void>
+  ): Promise<UnlistenFn>;
+  onMoved(
+    handler: (event: PlatformEvent<PlatformPhysicalPosition>) => void | Promise<void>
   ): Promise<UnlistenFn>;
 }
 
