@@ -169,6 +169,10 @@ export const tauriPlatformAdapter: PlatformAdapter = {
           window.onCloseRequested((event) => {
             void handler(event);
           }),
+        onMoved: async (handler) =>
+          window.onMoved((event) => {
+            void handler(event);
+          }),
       };
     },
   },

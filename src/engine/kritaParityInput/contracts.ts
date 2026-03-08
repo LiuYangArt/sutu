@@ -12,6 +12,26 @@ export type {
   GateStatus,
 } from './core/types';
 
+export interface NativeTabletDebugCoordsV3 {
+  raw_x: number;
+  raw_y: number;
+  screen_x_px: number;
+  screen_y_px: number;
+  client_x_physical_px: number;
+  client_y_physical_px: number;
+  client_x_css_px: number;
+  client_y_css_px: number;
+  client_origin_screen_x_px?: number;
+  client_origin_screen_y_px?: number;
+  client_width_physical_px: number;
+  client_height_physical_px: number;
+  dpi: number;
+  sys_org_x: number;
+  sys_org_y: number;
+  sys_ext_x: number;
+  sys_ext_y: number;
+}
+
 export interface NativeTabletEventV3 {
   seq: number;
   stroke_id: number;
@@ -27,4 +47,5 @@ export interface NativeTabletEventV3 {
   rotation_deg: number;
   host_time_us: number;
   device_time_us?: number;
+  debug_coords?: NativeTabletDebugCoordsV3 | null;
 }

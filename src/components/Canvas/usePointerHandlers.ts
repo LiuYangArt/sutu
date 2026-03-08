@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, type RefObject, type MutableRefObject } from 'react';
-import { useTabletStore } from '@/stores/tablet';
+import { clearPointBuffer, useTabletStore } from '@/stores/tablet';
 import type { BrushLineMode, ToolType } from '@/stores/tool';
 import { Layer } from '@/stores/document';
 import { useUiInteractionStore } from '@/stores/uiInteraction';
 import { LatencyProfiler } from '@/benchmark/LatencyProfiler';
 import { LayerRenderer } from '@/utils/layerRenderer';
+import { getCurrentWindow, isTauriRuntime } from '@/platform/adapter';
 import {
   bindNativeSeedToDomPointerDown,
   isNativeTabletStreamingState,
@@ -314,6 +315,7 @@ export function usePointerHandlers({
   const currentToolRef = useRef(currentTool);
   const lineModeRef = useRef(lineMode);
   const finishingStrokePromiseRef = useRef<Promise<void> | null>(null);
+  const strokeBootstrapPromiseRef = useRef<Promise<void> | null>(null);
   const nativeMissingInputStreakRef = useRef(0);
   const currentStrokeDownRef = useRef<{ x: number; y: number } | null>(null);
   const classicGestureRef = useRef<ClassicGestureState | null>(null);
@@ -585,6 +587,10 @@ export function usePointerHandlers({
     const pending = (async () => {
       try {
         await finishCurrentStroke();
+        const bootstrapPromise = strokeBootstrapPromiseRef.current;
+        if (bootstrapPromise) {
+          await bootstrapPromise;
+        }
       } catch (error) {
         // eslint-disable-next-line no-console
         console.error('[Pointer] finishCurrentStroke failed', error);
@@ -597,6 +603,18 @@ export function usePointerHandlers({
     finishingStrokePromiseRef.current = pending;
     return pending;
   }, [finishCurrentStroke]);
+
+  const runStrokeBootstrap = useCallback((task: () => Promise<void>): Promise<void> => {
+    const pending = (async () => {
+      await task();
+    })().finally(() => {
+      if (strokeBootstrapPromiseRef.current === pending) {
+        strokeBootstrapPromiseRef.current = null;
+      }
+    });
+    strokeBootstrapPromiseRef.current = pending;
+    return pending;
+  }, []);
 
   const getNowMs = useCallback((): number => {
     if (typeof performance !== 'undefined' && typeof performance.now === 'function') {
@@ -634,6 +652,11 @@ export function usePointerHandlers({
     [consumeNativeRoutedPoints]
   );
 
+  const resetNativeIngressState = useCallback(() => {
+    clearPointBuffer();
+    resetNativeSessionRouter();
+  }, [resetNativeSessionRouter]);
+
   const enterFocusIsolation = useCallback(
     (reason: string) => {
       focusIsolationRef.current = true;
@@ -650,8 +673,8 @@ export function usePointerHandlers({
 
       usingRawInput.current = false;
       nativeMissingInputStreakRef.current = 0;
-      resetNativeSessionRouter();
       const dropped = flushNativePointBuffer('focus_isolation.flush');
+      resetNativeIngressState();
       endPointerSession();
       void requestFinishCurrentStroke();
 
@@ -669,8 +692,8 @@ export function usePointerHandlers({
       isZoomingRef,
       zoomStartRef,
       usingRawInput,
-      resetNativeSessionRouter,
       flushNativePointBuffer,
+      resetNativeIngressState,
       endPointerSession,
       requestFinishCurrentStroke,
     ]
@@ -692,7 +715,7 @@ export function usePointerHandlers({
       }
 
       focusIsolationRef.current = false;
-      resetNativeSessionRouter();
+      resetNativeIngressState();
       logTabletTrace('frontend.focus_isolation.exit', {
         pointer_id: nativeEvent.pointerId,
         client_x: nativeEvent.clientX,
@@ -700,8 +723,47 @@ export function usePointerHandlers({
       });
       return true;
     },
-    [resetNativeSessionRouter]
+    [resetNativeIngressState]
   );
+
+  useEffect(() => {
+    if (!isTauriRuntime()) {
+      return;
+    }
+
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+
+    const registerWindowMoveIsolation = async () => {
+      try {
+        const appWindow = getCurrentWindow();
+        const teardown = await appWindow.onMoved(() => {
+          if (focusIsolationRef.current) {
+            return;
+          }
+          enterFocusIsolation('window_moved');
+        });
+
+        if (disposed) {
+          teardown();
+          return;
+        }
+
+        unlisten = teardown;
+      } catch (error) {
+        console.warn('[Pointer] Failed to register window move isolation', error);
+      }
+    };
+
+    void registerWindowMoveIsolation();
+
+    return () => {
+      disposed = true;
+      if (unlisten) {
+        unlisten();
+      }
+    };
+  }, [enterFocusIsolation]);
 
   const readColorAt = useCallback(
     async (canvasX: number, canvasY: number): Promise<string | null> => {
@@ -1014,6 +1076,8 @@ export function usePointerHandlers({
           active_pointer_id: activePointerId,
           client_x: nativeEvent.clientX,
           client_y: nativeEvent.clientY,
+          screen_x: nativeEvent.screenX,
+          screen_y: nativeEvent.screenY,
           pressure: nativeEvent.pressure,
           tilt_x_deg: nativeEvent.tiltX,
           tilt_y_deg: nativeEvent.tiltY,
@@ -1704,6 +1768,8 @@ export function usePointerHandlers({
         active_pointer_id: activePointerId,
         client_x: nativeEvent.clientX,
         client_y: nativeEvent.clientY,
+        screen_x: nativeEvent.screenX,
+        screen_y: nativeEvent.screenY,
         pressure: nativeEvent.pressure,
         tilt_x_deg: nativeEvent.tiltX,
         tilt_y_deg: nativeEvent.tiltY,
@@ -2305,6 +2371,8 @@ export function usePointerHandlers({
         pointer_id: pe.pointerId,
         client_x: pe.clientX,
         client_y: pe.clientY,
+        screen_x: pe.screenX,
+        screen_y: pe.screenY,
         mapped_canvas_x: canvasX,
         mapped_canvas_y: canvasY,
         pressure: pe.pressure,
@@ -2705,8 +2773,10 @@ export function usePointerHandlers({
       }
 
       window.__strokeDiagnostics?.onStrokeStart();
-      await captureBeforeImage();
-      await initializeBrushStroke();
+      await runStrokeBootstrap(async () => {
+        await captureBeforeImage();
+        await initializeBrushStroke();
+      });
     },
     [
       markDomPointerActivity,
@@ -2751,6 +2821,7 @@ export function usePointerHandlers({
       latencyProfilerRef,
       pendingPointsRef,
       pendingEndRef,
+      runStrokeBootstrap,
       captureBeforeImage,
       initializeBrushStroke,
       endPointerSession,
@@ -2974,10 +3045,10 @@ export function usePointerHandlers({
                   dom_inactive_ms: domInactiveForMs,
                 });
 
-                void (async () => {
+                void runStrokeBootstrap(async () => {
                   await captureBeforeImage();
                   await initializeBrushStroke();
-                })();
+                });
                 continue;
               }
 
@@ -3084,6 +3155,7 @@ export function usePointerHandlers({
     requestFinishCurrentStroke,
     captureBeforeImage,
     initializeBrushStroke,
+    runStrokeBootstrap,
     consumeNativeRoutedPoints,
     flushNativePointBuffer,
     isZoomingRef,

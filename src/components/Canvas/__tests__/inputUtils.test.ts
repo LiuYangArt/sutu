@@ -254,6 +254,23 @@ describe('inputUtils', () => {
     expect(mapped.y).toBeCloseTo(250, 6);
   });
 
+  it('mapNativeWindowPxToCanvasPoint treats wintab coordinates as client px', () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1400;
+    canvas.height = 900;
+
+    const mapped = mapNativeWindowPxToCanvasPoint(
+      canvas,
+      { left: 10, top: 20, width: 1400, height: 900 },
+      766,
+      225,
+      'wintab'
+    );
+
+    expect(mapped.x).toBeCloseTo(756, 6);
+    expect(mapped.y).toBeCloseTo(205, 6);
+  });
+
   it('tracks macnative out-of-view coordinate diagnostics', () => {
     const canvas = document.createElement('canvas');
     canvas.width = 1000;

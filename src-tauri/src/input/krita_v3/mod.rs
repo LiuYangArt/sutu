@@ -16,6 +16,6 @@ pub use phase_machine::{PhaseMachine, PhaseOutput};
 pub use phase_machine_mac::PhaseOutputMac;
 pub use timebase::MonotonicTimebase;
 pub use timebase_mac::MonotonicTimebaseMac;
-pub use types::{InputPhaseV3, InputSourceV3, NativeTabletEventV3};
+pub use types::{InputPhaseV3, InputSourceV3, NativeTabletDebugCoordsV3, NativeTabletEventV3};
 #[cfg(target_os = "windows")]
-pub use wintab_adapter::WinTabAdapter;
+pub use wintab_adapter::{PacketPositionMapper, WinTabAdapter};

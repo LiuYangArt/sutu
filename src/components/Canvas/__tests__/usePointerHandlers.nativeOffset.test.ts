@@ -6,13 +6,37 @@ import type { TabletInputPoint } from '@/stores/tablet';
 
 const readPointBufferSinceMock = vi.fn();
 const getTabletStateMock = vi.fn();
+const clearPointBufferMock = vi.fn();
+let movedHandler: (() => void) | null = null;
 
 vi.mock('@/stores/tablet', () => ({
   readPointBufferSince: (...args: unknown[]) => readPointBufferSinceMock(...args),
+  clearPointBuffer: () => clearPointBufferMock(),
   useTabletStore: {
     getState: () => getTabletStateMock(),
   },
 }));
+
+vi.mock('@/platform/adapter', async () => {
+  const actual = await vi.importActual<typeof import('@/platform/adapter')>('@/platform/adapter');
+  return {
+    ...actual,
+    isTauriRuntime: () => true,
+    getCurrentWindow: () =>
+      ({
+        hide: vi.fn(async () => undefined),
+        show: vi.fn(async () => undefined),
+        destroy: vi.fn(async () => undefined),
+        onCloseRequested: vi.fn(async () => () => undefined),
+        onMoved: vi.fn(async (handler: () => void) => {
+          movedHandler = handler;
+          return () => {
+            movedHandler = null;
+          };
+        }),
+      }) as ReturnType<typeof actual.getCurrentWindow>,
+  };
+});
 
 import { usePointerHandlers } from '../usePointerHandlers';
 
@@ -181,6 +205,8 @@ describe('usePointerHandlers native geometry path', () => {
   beforeEach(() => {
     readPointBufferSinceMock.mockReset();
     getTabletStateMock.mockReset();
+    clearPointBufferMock.mockReset();
+    movedHandler = null;
     getTabletStateMock.mockReturnValue({
       isStreaming: true,
       backend: 'wintab',
@@ -468,6 +494,51 @@ describe('usePointerHandlers native geometry path', () => {
     expect(readPointBufferSinceMock.mock.calls.length).toBeGreaterThanOrEqual(3);
     expect(params.pendingPointsRef.current).toHaveLength(0);
     expect(params.lockShiftLine).toHaveBeenCalledWith({ x: 40, y: 50 });
+  });
+
+  it('drops near-by stale native seed after window move isolation before next trusted pointerdown', async () => {
+    const ctx = createHookContext();
+    const params = createHookParams(ctx, 'brush');
+    const { result } = renderHook(() => usePointerHandlers(params as any));
+
+    const staleSeed = createNativePoint({
+      seq: 91,
+      stroke_id: 13,
+      pointer_id: 13,
+      phase: 'down',
+      x_px: 120,
+      y_px: 20,
+      host_time_us: 1_730_000_000_000_000,
+    });
+
+    readPointBufferSinceMock.mockReturnValue({
+      points: [staleSeed],
+      nextSeq: 91,
+      bufferEpoch: 0,
+    });
+
+    act(() => {
+      movedHandler?.();
+    });
+
+    await act(async () => {
+      result.current.handlePointerDown(
+        createReactPointerEvent(
+          createNativePointerEvent({
+            pointerId: 1,
+            clientX: 120,
+            clientY: 150,
+            type: 'pointerdown',
+            timeStamp: 1_730_000_000_050,
+          })
+        )
+      );
+      await Promise.resolve();
+    });
+
+    expect(clearPointBufferMock).toHaveBeenCalledTimes(2);
+    expect(params.pendingPointsRef.current).toHaveLength(0);
+    expect(params.lockShiftLine).toHaveBeenCalledWith({ x: 120, y: 150 });
   });
 
   it('does not read native buffer on pointermove when there is no new native sample', async () => {
@@ -833,5 +904,88 @@ describe('usePointerHandlers native geometry path', () => {
     });
 
     expect(params.captureBeforeImage).toHaveBeenCalledTimes(1);
+  });
+
+  it('waits pending stroke bootstrap when previous stroke is still starting', async () => {
+    const ctx = createHookContext();
+    const params = createHookParams(ctx, 'brush');
+    const { result } = renderHook(() => usePointerHandlers(params as any));
+
+    readPointBufferSinceMock.mockReturnValue({
+      points: [],
+      nextSeq: 0,
+      bufferEpoch: 0,
+    });
+
+    let resolveFirstBootstrap: (() => void) | null = null;
+    const firstBootstrap = new Promise<undefined>((resolve) => {
+      resolveFirstBootstrap = () => resolve(undefined);
+    });
+    let bootstrapCallCount = 0;
+    vi.mocked(params.captureBeforeImage).mockImplementation(() => {
+      bootstrapCallCount += 1;
+      return bootstrapCallCount === 1 ? firstBootstrap : Promise.resolve(undefined);
+    });
+    vi.mocked(params.finishCurrentStroke).mockResolvedValue(undefined);
+
+    await act(async () => {
+      result.current.handlePointerDown(
+        createReactPointerEvent(
+          createNativePointerEvent({
+            pointerId: 1,
+            clientX: 100,
+            clientY: 120,
+            type: 'pointerdown',
+          })
+        )
+      );
+      await Promise.resolve();
+    });
+
+    expect(params.captureBeforeImage).toHaveBeenCalledTimes(1);
+    expect(params.strokeStateRef.current).toBe('starting');
+    expect(params.isDrawingRef.current).toBe(true);
+
+    await act(async () => {
+      result.current.handlePointerUp(
+        createReactPointerEvent(
+          createNativePointerEvent({
+            pointerId: 1,
+            clientX: 100,
+            clientY: 120,
+            type: 'pointerup',
+            buttons: 0,
+            pressure: 0,
+          })
+        )
+      );
+      await Promise.resolve();
+    });
+
+    expect(params.finishCurrentStroke).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      result.current.handlePointerDown(
+        createReactPointerEvent(
+          createNativePointerEvent({
+            pointerId: 1,
+            clientX: 140,
+            clientY: 160,
+            type: 'pointerdown',
+          })
+        )
+      );
+      await Promise.resolve();
+    });
+
+    expect(params.captureBeforeImage).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolveFirstBootstrap?.();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(params.captureBeforeImage).toHaveBeenCalledTimes(2);
   });
 });
