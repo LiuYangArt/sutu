@@ -106,14 +106,12 @@ function mergeJob(
     };
   }
 
+  const nextTrigger = next.force || !current.force ? next.trigger : current.trigger;
   current.force = current.force || next.force;
   if (next.schedule === 'immediate') {
     current.schedule = 'immediate';
   }
-  current.trigger = current.force ? current.trigger : next.trigger;
-  if (next.force) {
-    current.trigger = next.trigger;
-  }
+  current.trigger = nextTrigger;
   current.resolvers.push(resolve);
   current.rejecters.push(reject);
   return current;

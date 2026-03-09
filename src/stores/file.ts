@@ -175,13 +175,20 @@ function clearWebDraftLayerExportCache(): void {
   webDraftLayerExportCache.clear();
 }
 
-function invalidateWebDraftLayerExportCacheEntries(layerIds?: string | string[]): void {
+function toWebDraftLayerIdList(layerIds?: string | string[]): string[] | null {
   if (!layerIds) {
+    return null;
+  }
+  return typeof layerIds === 'string' ? [layerIds] : layerIds;
+}
+
+function invalidateWebDraftLayerExportCacheEntries(layerIds?: string | string[]): void {
+  const normalizedLayerIds = toWebDraftLayerIdList(layerIds);
+  if (!normalizedLayerIds) {
     clearWebDraftLayerExportCache();
     return;
   }
 
-  const normalizedLayerIds = typeof layerIds === 'string' ? [layerIds] : layerIds;
   for (const layerId of normalizedLayerIds) {
     webDraftLayerExportCache.delete(layerId);
   }
@@ -469,6 +476,63 @@ function ensureRequiredBytes(
   }
 }
 
+function getReusableWebDraftRasterBytes(args: {
+  forceRasterLayerExport?: boolean;
+  bitmapRevision: number | null;
+  cachedEntry?: WebDraftLayerExportCacheEntry;
+}): number[] | null {
+  const { forceRasterLayerExport, bitmapRevision, cachedEntry } = args;
+  if (
+    forceRasterLayerExport !== true &&
+    bitmapRevision !== null &&
+    cachedEntry &&
+    cachedEntry.bitmapRevision === bitmapRevision &&
+    cachedEntry.pngBytes.length > 0
+  ) {
+    return cachedEntry.pngBytes;
+  }
+  return null;
+}
+
+async function buildLayerSnapshotData(
+  layer: Layer,
+  options: ProjectSnapshotOptions,
+  metrics: WebDraftSnapshotBuildMetrics
+): Promise<LayerDataV2> {
+  if (layer.type !== 'raster') {
+    return layerToLayerDataV2(layer, undefined);
+  }
+
+  const bitmapRevision = getLayerBitmapRevision(layer.id);
+  const cachedEntry = webDraftLayerExportCache.get(layer.id);
+  const reusablePngBytes = getReusableWebDraftRasterBytes({
+    forceRasterLayerExport: options.forceRasterLayerExport,
+    bitmapRevision,
+    cachedEntry,
+  });
+
+  if (reusablePngBytes) {
+    metrics.reusedRasterLayerCount += 1;
+    return layerToLayerDataV2(layer, reusablePngBytes);
+  }
+
+  const layerPngBytes = await getLayerImageBytes(layer.id);
+  ensureRequiredBytes(layerPngBytes, `[file] Missing layer bytes for raster layer: ${layer.id}`);
+
+  if (bitmapRevision === null) {
+    webDraftLayerExportCache.delete(layer.id);
+  } else {
+    webDraftLayerExportCache.set(layer.id, {
+      layerId: layer.id,
+      bitmapRevision,
+      pngBytes: layerPngBytes,
+    });
+  }
+
+  metrics.exportedRasterLayerCount += 1;
+  return layerToLayerDataV2(layer, layerPngBytes);
+}
+
 async function buildProjectDataSnapshotV2(
   options: ProjectSnapshotOptions
 ): Promise<{ snapshot: ProjectDataV2; metrics: WebDraftSnapshotBuildMetrics }> {
@@ -478,38 +542,9 @@ async function buildProjectDataSnapshotV2(
     exportedRasterLayerCount: 0,
     reusedRasterLayerCount: 0,
   };
-  const layerDataPromises = docStore.layers.map(async (layer) => {
-    if (layer.type !== 'raster') {
-      return layerToLayerDataV2(layer, undefined);
-    }
-    const bitmapRevision = getLayerBitmapRevision(layer.id);
-    const cachedEntry = webDraftLayerExportCache.get(layer.id);
-    if (
-      !options.forceRasterLayerExport &&
-      bitmapRevision !== null &&
-      cachedEntry &&
-      cachedEntry.bitmapRevision === bitmapRevision &&
-      cachedEntry.pngBytes.length > 0
-    ) {
-      metrics.reusedRasterLayerCount += 1;
-      return layerToLayerDataV2(layer, cachedEntry.pngBytes);
-    }
-
-    const layerPngBytes = await getLayerImageBytes(layer.id);
-    ensureRequiredBytes(layerPngBytes, `[file] Missing layer bytes for raster layer: ${layer.id}`);
-    if (bitmapRevision !== null) {
-      webDraftLayerExportCache.set(layer.id, {
-        layerId: layer.id,
-        bitmapRevision,
-        pngBytes: layerPngBytes,
-      });
-    } else {
-      webDraftLayerExportCache.delete(layer.id);
-    }
-    metrics.exportedRasterLayerCount += 1;
-    return layerToLayerDataV2(layer, layerPngBytes);
-  });
-  const layers = await Promise.all(layerDataPromises);
+  const layers = await Promise.all(
+    docStore.layers.map((layer) => buildLayerSnapshotData(layer, options, metrics))
+  );
 
   const [thumbnailPngBytes, flattenedPngBytes] = await Promise.all([
     options.includeThumbnail ? getThumbnailBytes() : Promise.resolve(undefined),
