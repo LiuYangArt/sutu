@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, type RefObject, type MutableRefObject } from 'react';
 import { ToolType } from '@/stores/tool';
+import { useFileStore } from '@/stores/file';
 import { clearPointBuffer, useTabletStore } from '@/stores/tablet';
 import { LatencyProfiler } from '@/benchmark/LatencyProfiler';
 import { LagometerMonitor } from '@/benchmark/LagometerMonitor';
@@ -667,6 +668,7 @@ export function useStrokeProcessor({
     }
 
     isDrawingRef.current = false;
+    useFileStore.getState().setWebDraftStrokeActive(false);
     strokeStateRef.current = 'idle';
     pendingPointsRef.current = [];
     inputQueueRef.current = [];
@@ -809,6 +811,7 @@ export function useStrokeProcessor({
       inputQueueRef.current = [];
       pendingEndRef.current = false;
       isDrawingRef.current = false;
+      useFileStore.getState().setWebDraftStrokeActive(false);
       lastDynamicsRef.current = { tiltX: 0, tiltY: 0, rotation: 0 };
     }
   }, [

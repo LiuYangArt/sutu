@@ -15,7 +15,12 @@ import { useSelectionStore } from './stores/selection';
 import { useTabletStore } from './stores/tablet';
 import { useToolStore } from './stores/tool';
 import { useSettingsStore, initializeSettings, type BridgeSettings } from './stores/settings';
-import { useFileStore } from './stores/file';
+import {
+  getLastWebDraftSaveAtMs,
+  getWebDraftAutosaveMinIntervalMs,
+  resolveWebDraftAutosaveDelayMs,
+  useFileStore,
+} from './stores/file';
 import { attachShortcutRuntime, isShortcutEventConsumed } from './commands/runtime';
 import { restoreStartupBrushPresetSelection } from './stores/startupBrushPreset';
 import { LeftToolbar, RightPanel } from './components/SidePanel';
@@ -286,9 +291,13 @@ function App() {
   const [showUnsavedChangesDialog, setShowUnsavedChangesDialog] = useState(false);
   const settingsLoaded = useSettingsStore((s) => s.isLoaded);
   const bridgeSettings = useSettingsStore((s) => s.bridge);
+  const isDocumentDirty = useDocumentStore((s) => s.isDirty);
   const autosaveIntervalMinutes = useSettingsStore((s) => s.general.autosaveIntervalMinutes);
   const enableContinuousWebDraftAutosave = useSettingsStore(
     (s) => s.general.enableContinuousWebDraftAutosave
+  );
+  const webDraftAutosaveIntervalSeconds = useSettingsStore(
+    (s) => s.general.webDraftAutosaveIntervalSeconds
   );
   const setNewFileLastUsed = useSettingsStore((s) => s.setNewFileLastUsed);
   const initDocument = useDocumentStore((s) => s.initDocument);
@@ -334,7 +343,9 @@ function App() {
   const fileOpen = useFileStore((s) => s.open);
   const runAutoSaveTick = useFileStore((s) => s.runAutoSaveTick);
   const flushWebDraftNow = useFileStore((s) => s.flushWebDraftNow);
+  const webDraftStrokeActive = useFileStore((s) => s.webDraftStrokeActive);
   const restoreOnStartup = useFileStore((s) => s.restoreOnStartup);
+  const webDraftDirtySinceRef = useRef<number | null>(null);
   const handleDrawingShortcuts = useCallback(
     (e: KeyboardEvent) => {
       if (isShortcutEventConsumed(e)) return;
@@ -1173,7 +1184,7 @@ function App() {
 
   useEffect(() => {
     if (!isReady || !settingsLoaded) return;
-    if (!isTauri() && !enableContinuousWebDraftAutosave) return;
+    if (!isTauri()) return;
     const intervalMs = Math.max(1, autosaveIntervalMinutes) * 60 * 1000;
     const timer = window.setInterval(() => {
       void runAutoSaveTick();
@@ -1182,51 +1193,87 @@ function App() {
     return () => {
       window.clearInterval(timer);
     };
-  }, [
-    isReady,
-    settingsLoaded,
-    autosaveIntervalMinutes,
-    enableContinuousWebDraftAutosave,
-    runAutoSaveTick,
-  ]);
+  }, [isReady, settingsLoaded, autosaveIntervalMinutes, runAutoSaveTick]);
 
   useEffect(() => {
-    if (!isReady || !settingsLoaded || isTauri() || !enableContinuousWebDraftAutosave) {
+    if (isTauri()) {
+      return;
+    }
+    if (!isDocumentDirty) {
+      webDraftDirtySinceRef.current = null;
+      return;
+    }
+    if (webDraftDirtySinceRef.current === null) {
+      webDraftDirtySinceRef.current = Date.now();
+    }
+  }, [isDocumentDirty]);
+
+  useEffect(() => {
+    if (
+      !isReady ||
+      !settingsLoaded ||
+      isTauri() ||
+      !enableContinuousWebDraftAutosave ||
+      !isDocumentDirty ||
+      webDraftStrokeActive
+    ) {
       return;
     }
 
     let timer: number | null = null;
-    const scheduleCheckpoint = () => {
+    let cancelled = false;
+    const scheduleAttempt = (overrideDelayMs?: number) => {
       if (timer !== null) {
         window.clearTimeout(timer);
       }
+      const minIntervalMs = getWebDraftAutosaveMinIntervalMs();
+      const delayMs =
+        overrideDelayMs ??
+        resolveWebDraftAutosaveDelayMs({
+          now: Date.now(),
+          lastSaveAt: getLastWebDraftSaveAtMs(),
+          dirtySinceAt: webDraftDirtySinceRef.current,
+          minIntervalMs,
+        });
       timer = window.setTimeout(() => {
-        void runAutoSaveTick();
-      }, 3000);
+        void (async () => {
+          if (cancelled) return;
+          const saved = await runAutoSaveTick('idle');
+          if (cancelled || saved) return;
+          if (
+            isTauri() ||
+            !useDocumentStore.getState().isDirty ||
+            useFileStore.getState().webDraftStrokeActive ||
+            !useSettingsStore.getState().general.enableContinuousWebDraftAutosave
+          ) {
+            return;
+          }
+          const currentMinIntervalMs = getWebDraftAutosaveMinIntervalMs();
+          const remainingIntervalMs = Math.max(
+            250,
+            getLastWebDraftSaveAtMs() + currentMinIntervalMs - Date.now()
+          );
+          scheduleAttempt(remainingIntervalMs);
+        })();
+      }, delayMs);
     };
-
-    if (useDocumentStore.getState().isDirty) {
-      scheduleCheckpoint();
-    }
-
-    const unsubscribe = useDocumentStore.subscribe((state) => {
-      if (!state.isDirty) {
-        if (timer !== null) {
-          window.clearTimeout(timer);
-          timer = null;
-        }
-        return;
-      }
-      scheduleCheckpoint();
-    });
+    scheduleAttempt();
 
     return () => {
+      cancelled = true;
       if (timer !== null) {
         window.clearTimeout(timer);
       }
-      unsubscribe();
     };
-  }, [isReady, settingsLoaded, enableContinuousWebDraftAutosave, runAutoSaveTick]);
+  }, [
+    isReady,
+    settingsLoaded,
+    isDocumentDirty,
+    enableContinuousWebDraftAutosave,
+    webDraftAutosaveIntervalSeconds,
+    webDraftStrokeActive,
+    runAutoSaveTick,
+  ]);
 
   const requestAppExit = useCallback(async (): Promise<boolean> => {
     if (appExitInProgressRef.current) {
@@ -1287,7 +1334,7 @@ function App() {
   useEffect(() => {
     const handleBeforeUnload = () => {
       if (appExitInProgressRef.current) return;
-      void flushWebDraftNow();
+      void flushWebDraftNow('beforeunload');
     };
     window.addEventListener('beforeunload', handleBeforeUnload);
     return () => {
@@ -1301,11 +1348,11 @@ function App() {
     }
 
     const handlePageHide = () => {
-      void flushWebDraftNow();
+      void flushWebDraftNow('pagehide');
     };
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
-        void flushWebDraftNow();
+        void flushWebDraftNow('visibilitychange');
       }
     };
 

@@ -90,27 +90,52 @@ type CanvasExportWindow = Window & {
   __getThumbnailBytes?: () => Promise<number[] | undefined>;
   __getFlattenedImageBytes?: () => Promise<number[] | undefined>;
   __getLayerImageBytes?: (layerId: string) => Promise<number[] | undefined>;
+  __getLayerBitmapRevision?: (layerId: string) => number | undefined;
 };
 
-const WEB_DRAFT_CHECKPOINT_MIN_INTERVAL_MS = 15_000;
+export type WebDraftSaveTrigger =
+  | 'idle'
+  | 'beforeunload'
+  | 'pagehide'
+  | 'visibilitychange'
+  | 'flush'
+  | 'unknown';
+
+interface WebDraftLayerExportCacheEntry {
+  layerId: string;
+  bitmapRevision: number;
+  pngBytes: number[];
+}
+
+interface WebDraftSnapshotBuildMetrics {
+  exportedRasterLayerCount: number;
+  reusedRasterLayerCount: number;
+}
+
+export const WEB_DRAFT_IDLE_DELAY_MS = 1_500;
+export const WEB_DRAFT_MAX_DIRTY_WINDOW_MS = 20_000;
 const WEB_DRAFT_TOAST_COOLDOWN_MS = 60_000;
 
 let lastWebDraftSaveAt = 0;
 let lastWebDraftToast: { code: string; at: number } | null = null;
+let webDraftStrokeActive = false;
+const webDraftLayerExportCache = new Map<string, WebDraftLayerExportCacheEntry>();
 
 interface FileState {
   isSaving: boolean;
   isLoading: boolean;
   error: string | null;
+  webDraftStrokeActive: boolean;
 
   // Actions
   save: (saveAs?: boolean) => Promise<boolean>;
   open: () => Promise<boolean>;
   openPath: (path: string, options?: OpenPathOptions) => Promise<boolean>;
   pruneMissingRecentFiles: () => Promise<void>;
-  runAutoSaveTick: () => Promise<void>;
-  flushWebDraftNow: () => Promise<void>;
+  runAutoSaveTick: (trigger?: WebDraftSaveTrigger) => Promise<boolean>;
+  flushWebDraftNow: (trigger?: WebDraftSaveTrigger) => Promise<boolean>;
   restoreOnStartup: () => Promise<boolean>;
+  setWebDraftStrokeActive: (active: boolean) => void;
   reset: () => void;
 }
 
@@ -136,6 +161,58 @@ async function getThumbnailBytes(): Promise<number[] | undefined> {
 async function getFlattenedImageBytes(): Promise<number[] | undefined> {
   const win = getCanvasExportWindow();
   return win.__getFlattenedImageBytes?.();
+}
+
+function getLayerBitmapRevision(layerId: string): number | null {
+  const win = getCanvasExportWindow();
+  const revision = win.__getLayerBitmapRevision?.(layerId);
+  return typeof revision === 'number' && Number.isFinite(revision) ? revision : null;
+}
+
+function clearWebDraftLayerExportCache(): void {
+  webDraftLayerExportCache.clear();
+}
+
+function reconcileWebDraftLayerExportCache(layers: Layer[]): void {
+  const liveRasterLayerIds = new Set(
+    layers.filter((layer) => layer.type === 'raster').map((layer) => layer.id)
+  );
+  for (const layerId of webDraftLayerExportCache.keys()) {
+    if (!liveRasterLayerIds.has(layerId)) {
+      webDraftLayerExportCache.delete(layerId);
+    }
+  }
+}
+
+export function getLastWebDraftSaveAtMs(): number {
+  return lastWebDraftSaveAt;
+}
+
+export function getWebDraftAutosaveMinIntervalMs(): number {
+  return Math.max(1, useSettingsStore.getState().general.webDraftAutosaveIntervalSeconds) * 1000;
+}
+
+export function resolveWebDraftAutosaveDelayMs(args: {
+  now: number;
+  lastSaveAt: number;
+  dirtySinceAt: number | null;
+  minIntervalMs: number;
+  idleDelayMs?: number;
+  maxDirtyWindowMs?: number;
+}): number {
+  const idleDelayMs = args.idleDelayMs ?? WEB_DRAFT_IDLE_DELAY_MS;
+  const maxDirtyWindowMs = args.maxDirtyWindowMs ?? WEB_DRAFT_MAX_DIRTY_WINDOW_MS;
+  const remainingIntervalMs = Math.max(0, args.lastSaveAt + args.minIntervalMs - args.now);
+  const idleEligibleDelayMs = Math.max(idleDelayMs, remainingIntervalMs);
+  if (args.dirtySinceAt === null) {
+    return idleEligibleDelayMs;
+  }
+  const dirtyAgeMs = Math.max(0, args.now - args.dirtySinceAt);
+  if (dirtyAgeMs >= maxDirtyWindowMs) {
+    return 0;
+  }
+  const remainingDirtyWindowMs = Math.max(0, maxDirtyWindowMs - dirtyAgeMs);
+  return Math.min(idleEligibleDelayMs, remainingDirtyWindowMs);
 }
 
 function detectFileFormatFromPath(path: string): FileFormat | null {
@@ -377,14 +454,43 @@ function ensureRequiredBytes(
   }
 }
 
-async function buildProjectDataSnapshotV2(options: ProjectSnapshotOptions): Promise<ProjectDataV2> {
+async function buildProjectDataSnapshotV2(
+  options: ProjectSnapshotOptions
+): Promise<{ snapshot: ProjectDataV2; metrics: WebDraftSnapshotBuildMetrics }> {
   const docStore = useDocumentStore.getState();
+  reconcileWebDraftLayerExportCache(docStore.layers);
+  const metrics: WebDraftSnapshotBuildMetrics = {
+    exportedRasterLayerCount: 0,
+    reusedRasterLayerCount: 0,
+  };
   const layerDataPromises = docStore.layers.map(async (layer) => {
     if (layer.type !== 'raster') {
       return layerToLayerDataV2(layer, undefined);
     }
+    const bitmapRevision = getLayerBitmapRevision(layer.id);
+    const cachedEntry = webDraftLayerExportCache.get(layer.id);
+    if (
+      bitmapRevision !== null &&
+      cachedEntry &&
+      cachedEntry.bitmapRevision === bitmapRevision &&
+      cachedEntry.pngBytes.length > 0
+    ) {
+      metrics.reusedRasterLayerCount += 1;
+      return layerToLayerDataV2(layer, cachedEntry.pngBytes);
+    }
+
     const layerPngBytes = await getLayerImageBytes(layer.id);
     ensureRequiredBytes(layerPngBytes, `[file] Missing layer bytes for raster layer: ${layer.id}`);
+    if (bitmapRevision !== null) {
+      webDraftLayerExportCache.set(layer.id, {
+        layerId: layer.id,
+        bitmapRevision,
+        pngBytes: layerPngBytes,
+      });
+    } else {
+      webDraftLayerExportCache.delete(layer.id);
+    }
+    metrics.exportedRasterLayerCount += 1;
     return layerToLayerDataV2(layer, layerPngBytes);
   });
   const layers = await Promise.all(layerDataPromises);
@@ -402,12 +508,15 @@ async function buildProjectDataSnapshotV2(options: ProjectSnapshotOptions): Prom
   }
 
   return {
-    width: docStore.width,
-    height: docStore.height,
-    dpi: docStore.dpi,
-    layers,
-    flattenedPngBytes,
-    thumbnailPngBytes,
+    snapshot: {
+      width: docStore.width,
+      height: docStore.height,
+      dpi: docStore.dpi,
+      layers,
+      flattenedPngBytes,
+      thumbnailPngBytes,
+    },
+    metrics,
   };
 }
 
@@ -418,6 +527,7 @@ async function loadProjectDataIntoDocument(
   runtime: 'web' | 'tauri',
   set: (partial: Partial<FileState>) => void
 ): Promise<boolean> {
+  clearWebDraftLayerExportCache();
   const loadedLayers = projectData.layers.map(layerDataV2ToLayer);
   const activeLayerId = loadedLayers[loadedLayers.length - 1]?.id ?? null;
   const detectedFormat = detectFileFormatFromPath(filePath) ?? 'ora';
@@ -478,7 +588,7 @@ async function loadProjectDataIntoDocument(
 
 async function persistCurrentWebDraft(
   set: (partial: Partial<FileState>) => void,
-  options?: { force?: boolean }
+  options?: { force?: boolean; trigger?: WebDraftSaveTrigger }
 ): Promise<boolean> {
   if (getRuntimeAdapterKind() !== 'web') {
     return false;
@@ -494,12 +604,14 @@ async function persistCurrentWebDraft(
   }
 
   const now = Date.now();
-  if (!options?.force && now - lastWebDraftSaveAt < WEB_DRAFT_CHECKPOINT_MIN_INTERVAL_MS) {
+  const minIntervalMs = getWebDraftAutosaveMinIntervalMs();
+  if (!options?.force && now - lastWebDraftSaveAt < minIntervalMs) {
     return false;
   }
 
   try {
-    const snapshot = await buildProjectDataSnapshotV2({
+    const startedAt = performance.now();
+    const { snapshot, metrics } = await buildProjectDataSnapshotV2({
       includeThumbnail: false,
       includeFlattenedImage: false,
     });
@@ -518,6 +630,14 @@ async function persistCurrentWebDraft(
 
     lastWebDraftSaveAt = now;
     set({ error: null });
+    if (import.meta.env.DEV) {
+      console.info('[WebDraftAutosave]', {
+        trigger: options?.trigger ?? 'unknown',
+        exportedRasterLayerCount: metrics.exportedRasterLayerCount,
+        reusedRasterLayerCount: metrics.reusedRasterLayerCount,
+        durationMs: performance.now() - startedAt,
+      });
+    }
     return true;
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : String(error);
@@ -603,7 +723,7 @@ async function saveProjectToTarget(
       set({ isSaving: false });
     };
 
-    const projectDataV2 = await buildProjectDataSnapshotV2({
+    const { snapshot: projectDataV2 } = await buildProjectDataSnapshotV2({
       includeThumbnail,
       includeFlattenedImage,
     });
@@ -638,6 +758,7 @@ export const useFileStore = create<FileState>((set, get) => ({
   isSaving: false,
   isLoading: false,
   error: null,
+  webDraftStrokeActive,
 
   save: async (saveAs = false) => {
     const runtime = getRuntimeAdapterKind();
@@ -787,17 +908,16 @@ export const useFileStore = create<FileState>((set, get) => ({
     useSettingsStore.getState().setRecentFiles(nextRecentFiles);
   },
 
-  runAutoSaveTick: async () => {
+  runAutoSaveTick: async (trigger = 'unknown') => {
     if (getRuntimeAdapterKind() === 'web') {
-      await persistCurrentWebDraft(set);
-      return;
+      return await persistCurrentWebDraft(set, { trigger });
     }
 
     const fileState = get();
-    if (fileState.isSaving || fileState.isLoading) return;
+    if (fileState.isSaving || fileState.isLoading) return false;
 
     const docStore = useDocumentStore.getState();
-    if (!docStore.isDirty) return;
+    if (!docStore.isDirty) return false;
 
     const tempAutosavePath = await getTempAutosavePath();
 
@@ -817,7 +937,7 @@ export const useFileStore = create<FileState>((set, get) => ({
           lastSavedPath: docStore.filePath,
           hasUnsavedTemp: false,
         }));
-        return;
+        return true;
       }
 
       const fallbackSave = await saveProjectToTarget(
@@ -832,8 +952,9 @@ export const useFileStore = create<FileState>((set, get) => ({
           hasUnsavedTemp: true,
           lastSavedPath: docStore.filePath,
         }));
+        return true;
       }
-      return;
+      return false;
     }
 
     const tempSave = await saveProjectToTarget(
@@ -847,16 +968,17 @@ export const useFileStore = create<FileState>((set, get) => ({
         ...prev,
         hasUnsavedTemp: true,
       }));
+      return true;
     }
+    return false;
   },
 
-  flushWebDraftNow: async () => {
+  flushWebDraftNow: async (trigger = 'flush') => {
     if (getRuntimeAdapterKind() === 'web') {
-      await persistCurrentWebDraft(set, { force: true });
-      return;
+      return await persistCurrentWebDraft(set, { force: true, trigger });
     }
 
-    await get().runAutoSaveTick();
+    return await get().runAutoSaveTick(trigger);
   },
 
   restoreOnStartup: async () => {
@@ -941,13 +1063,21 @@ export const useFileStore = create<FileState>((set, get) => ({
     return false;
   },
 
+  setWebDraftStrokeActive: (active) => {
+    webDraftStrokeActive = active;
+    set({ webDraftStrokeActive: active });
+  },
+
   reset: () => {
     lastWebDraftSaveAt = 0;
     lastWebDraftToast = null;
+    webDraftStrokeActive = false;
+    clearWebDraftLayerExportCache();
     set({
       isSaving: false,
       isLoading: false,
       error: null,
+      webDraftStrokeActive: false,
     });
   },
 }));

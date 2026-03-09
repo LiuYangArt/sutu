@@ -82,6 +82,7 @@ interface UseGlobalExportsParams {
   setGpuBrushNoReadbackPilot?: (enabled: boolean) => boolean;
   getStrokeFinalizeDebugSnapshot?: () => StrokeFinalizeDebugSnapshot | null;
   markGpuLayerDirty?: (layerIds?: string | string[]) => void;
+  getLayerRevision?: (layerId: string) => number;
   exportGpuLayerImageData?: (layerId: string) => Promise<ImageData | null>;
   exportGpuFlattenedImageData?: () => Promise<ImageData | null>;
   syncGpuLayerToCpu?: (layerId: string) => Promise<boolean>;
@@ -243,6 +244,7 @@ export function useGlobalExports({
   setGpuBrushNoReadbackPilot,
   getStrokeFinalizeDebugSnapshot,
   markGpuLayerDirty,
+  getLayerRevision,
   exportGpuLayerImageData,
   exportGpuFlattenedImageData,
   syncGpuLayerToCpu,
@@ -264,6 +266,7 @@ export function useGlobalExports({
       __canvasClearSelection?: () => void;
       __getLayerImageData?: (layerId: string) => Promise<string | undefined>;
       __getLayerImageBytes?: (layerId: string) => Promise<number[] | undefined>;
+      __getLayerBitmapRevision?: (layerId: string) => number | undefined;
       __getFlattenedImage?: () => Promise<string | undefined>;
       __getFlattenedImageBytes?: () => Promise<number[] | undefined>;
       __getThumbnail?: () => Promise<string | undefined>;
@@ -1026,6 +1029,10 @@ export function useGlobalExports({
       return bytes ? Array.from(bytes) : undefined;
     };
 
+    win.__getLayerBitmapRevision = (layerId: string): number | undefined => {
+      return getLayerRevision?.(layerId);
+    };
+
     // Get flattened (composited) image
     win.__getFlattenedImage = async (): Promise<string | undefined> => {
       const gpuImage = await tryGpuFlattenedExportImageData('flattened');
@@ -1464,6 +1471,7 @@ export function useGlobalExports({
       delete win.__canvasClearSelection;
       delete win.__getLayerImageData;
       delete win.__getLayerImageBytes;
+      delete win.__getLayerBitmapRevision;
       delete win.__getFlattenedImage;
       delete win.__getFlattenedImageBytes;
       delete win.__getThumbnail;
@@ -1541,6 +1549,7 @@ export function useGlobalExports({
     setGpuBrushNoReadbackPilot,
     getStrokeFinalizeDebugSnapshot,
     markGpuLayerDirty,
+    getLayerRevision,
     exportGpuLayerImageData,
     exportGpuFlattenedImageData,
     syncGpuLayerToCpu,

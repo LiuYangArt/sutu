@@ -23,10 +23,13 @@ function seedI18nState(): void {
           'settings.general.language': 'Language',
           'settings.general.languageDesc': 'UI language',
           'settings.general.autoSave': 'Autosave',
-          'settings.general.autoSaveDesc': 'Save every N minutes',
+          'settings.general.autoSaveDesc': 'Desktop: save the current document every N minutes',
           'settings.general.continuousWebDraftAutosave': 'Continuous web draft autosave',
           'settings.general.continuousWebDraftAutosaveDesc':
-            'Web only: when disabled, stop the periodic autosave tick and the dirty-after-3-seconds browser draft checkpoint during drawing.',
+            'Web only: save browser drafts after stroke end or an idle window instead of interrupting active drawing.',
+          'settings.general.webDraftAutosaveIntervalSeconds': 'Web draft save interval',
+          'settings.general.webDraftAutosaveIntervalSecondsDesc':
+            'Web only: minimum seconds between background draft saves.',
           'settings.general.startup': 'Startup',
           'settings.general.openLastFileOnStartup': 'Open last file on startup',
           'settings.general.openLastFileOnStartupDesktopDesc':
@@ -50,10 +53,13 @@ function seedI18nState(): void {
           'settings.general.language': '语言',
           'settings.general.languageDesc': '界面语言',
           'settings.general.autoSave': '自动保存',
-          'settings.general.autoSaveDesc': '每 N 分钟保存',
+          'settings.general.autoSaveDesc': '桌面端：每 N 分钟自动保存当前文档',
           'settings.general.continuousWebDraftAutosave': '持续保存 Web 草稿',
           'settings.general.continuousWebDraftAutosaveDesc':
-            '仅 Web 端：关闭后，绘制过程中不再触发按分钟自动保存，也不再触发文档变脏 3 秒后的浏览器草稿 checkpoint。',
+            '仅 Web 端：优先在笔划结束或出现空闲窗口后保存浏览器草稿，避免打断连续绘制。',
+          'settings.general.webDraftAutosaveIntervalSeconds': 'Web 草稿保存间隔',
+          'settings.general.webDraftAutosaveIntervalSecondsDesc':
+            '仅 Web 端：两次后台草稿保存之间的最小秒数。',
           'settings.general.startup': '启动',
           'settings.general.openLastFileOnStartup': '启动时打开最近文件',
           'settings.general.openLastFileOnStartupDesktopDesc':
@@ -108,6 +114,7 @@ describe('SettingsPanel language selector', () => {
         language: 'en-US',
         languageMode: 'manual',
         enableContinuousWebDraftAutosave: true,
+        webDraftAutosaveIntervalSeconds: 10,
       },
     }));
   });
@@ -192,15 +199,21 @@ describe('SettingsPanel language selector', () => {
     expect(toggle.checked).toBe(true);
     expect(
       screen.getByText(
-        'Web only: when disabled, stop the periodic autosave tick and the dirty-after-3-seconds browser draft checkpoint during drawing.'
+        'Web only: save browser drafts after stroke end or an idle window instead of interrupting active drawing.'
       )
     ).toBeInTheDocument();
+    expect(screen.getByLabelText('Web draft save interval')).toHaveValue(10);
 
     act(() => {
       fireEvent.click(toggle);
+      fireEvent.change(screen.getByLabelText('Web draft save interval'), {
+        target: { value: '12' },
+      });
+      fireEvent.blur(screen.getByLabelText('Web draft save interval'));
       vi.runOnlyPendingTimers();
     });
 
     expect(useSettingsStore.getState().general.enableContinuousWebDraftAutosave).toBe(false);
+    expect(useSettingsStore.getState().general.webDraftAutosaveIntervalSeconds).toBe(12);
   });
 });

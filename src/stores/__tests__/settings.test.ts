@@ -67,6 +67,7 @@ describe('settings store newFile persistence', () => {
         languageMode: 'auto',
         autosaveIntervalMinutes: 10,
         enableContinuousWebDraftAutosave: true,
+        webDraftAutosaveIntervalSeconds: 10,
         openLastFileOnStartup: true,
         recentFiles: [],
         selectionAutoFillEnabled: false,
@@ -137,6 +138,7 @@ describe('settings store newFile persistence', () => {
     expect('colorBlendMode' in (state.brush as unknown as Record<string, unknown>)).toBe(false);
     expect(state.general.autosaveIntervalMinutes).toBe(10);
     expect(state.general.enableContinuousWebDraftAutosave).toBe(true);
+    expect(state.general.webDraftAutosaveIntervalSeconds).toBe(10);
     expect(state.general.openLastFileOnStartup).toBe(true);
     expect(state.general.language).toBe('en-US');
     expect(state.general.languageMode).toBe('auto');
@@ -303,6 +305,7 @@ describe('settings store newFile persistence', () => {
     expect(state.general.languageMode).toBe('auto');
     expect(state.general.autosaveIntervalMinutes).toBe(6);
     expect(state.general.enableContinuousWebDraftAutosave).toBe(true);
+    expect(state.general.webDraftAutosaveIntervalSeconds).toBe(10);
     expect(state.general.openLastFileOnStartup).toBe(false);
     expect(state.general.recentFiles).toEqual(['C:\\legacy.psd']);
   });
@@ -334,6 +337,7 @@ describe('settings store newFile persistence', () => {
     await useSettingsStore.getState()._loadSettings();
     useSettingsStore.getState().setAutosaveIntervalMinutes(15);
     useSettingsStore.getState().setEnableContinuousWebDraftAutosave(false);
+    useSettingsStore.getState().setWebDraftAutosaveIntervalSeconds(12);
     useSettingsStore.getState().setOpenLastFileOnStartup(false);
     useSettingsStore.getState().setQuickExport({
       lastPath: 'D:\\exports\\sample.png',
@@ -360,6 +364,7 @@ describe('settings store newFile persistence', () => {
         languageMode?: string;
         autosaveIntervalMinutes?: number;
         enableContinuousWebDraftAutosave?: boolean;
+        webDraftAutosaveIntervalSeconds?: number;
         openLastFileOnStartup?: boolean;
         recentFiles?: string[];
         selectionAutoFillEnabled?: boolean;
@@ -387,6 +392,7 @@ describe('settings store newFile persistence', () => {
     };
     expect(parsed.general?.autosaveIntervalMinutes).toBe(15);
     expect(parsed.general?.enableContinuousWebDraftAutosave).toBe(false);
+    expect(parsed.general?.webDraftAutosaveIntervalSeconds).toBe(12);
     expect(parsed.general?.openLastFileOnStartup).toBe(false);
     expect(parsed.general?.language).toBe('en-US');
     expect(parsed.general?.languageMode).toBe('auto');
