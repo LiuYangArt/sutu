@@ -1,5 +1,6 @@
 /* Toolbar - Fluent/Mica Style */
 .toolbar {
+  --toolbar-setting-value-width: 42px;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -133,6 +134,10 @@
   min-width: 0;
 }
 
+.selection-fill-opacity-setting.is-disabled .setting-label {
+  color: var(--text-disabled);
+}
+
 .selection-fill-opacity-setting input[type='range'] {
   width: 132px;
 }
@@ -231,7 +236,6 @@
 
 /* Brush Settings */
 .brush-settings {
-  --toolbar-setting-value-width: 42px;
   gap: 16px;
 }
 
@@ -449,6 +453,12 @@
   border-radius: var(--radius-full);
 }
 
+.setting input[type='range']:disabled {
+  cursor: not-allowed;
+  background: rgba(255, 255, 255, 0.06);
+  opacity: 0.7;
+}
+
 .setting input[type='range']::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
@@ -460,8 +470,18 @@
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
 }
 
+.setting input[type='range']:disabled::-webkit-slider-thumb {
+  background: var(--text-disabled);
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
 .setting input[type='range']::-webkit-slider-thumb:hover {
   background: var(--primary);
+}
+
+.setting input[type='range']:disabled::-webkit-slider-thumb:hover {
+  background: var(--text-disabled);
 }
 
 .setting-value {
@@ -478,6 +498,11 @@
 
 .setting-value.editable {
   cursor: text;
+}
+
+.setting-value.disabled {
+  cursor: default;
+  color: var(--text-disabled);
 }
 
 .setting-value-input {

@@ -1,4 +1,3 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Eye, Paintbrush, Ruler, SlidersHorizontal, Waves } from 'lucide-react';
 import { useNonLinearSlider } from '@/hooks/useNonLinearSlider';
 import { useStableRangeInput } from '@/hooks/useStableRangeInput';
@@ -7,6 +6,7 @@ import { usePanelStore } from '@/stores/panel';
 import { useShortcutLabel } from '@/shortcuts/store';
 import { BRUSH_SIZE_SLIDER_CONFIG } from '@/utils/sliderScales';
 import { useI18n } from '@/i18n';
+import { EditableNumericValue } from './EditableNumericValue';
 
 const ICON_PROPS = { size: 18, strokeWidth: 1.5 } as const;
 const BRUSH_SIZE_MIN = 1;
@@ -17,98 +17,8 @@ const UNIT_VALUE_MIN = 0.01;
 const UNIT_VALUE_MAX = 1;
 const UNIT_VALUE_STEP = 0.01;
 
-function clampValue(value: number, min: number, max: number): number {
-  return Math.max(min, Math.min(max, value));
-}
-
-function parseDraftValue(draft: string, fallback: number, min: number, max: number): number {
-  const parsed = Number.parseFloat(draft);
-  if (Number.isNaN(parsed)) return fallback;
-  return clampValue(parsed, min, max);
-}
-
 function percentToUnit(value: number): number {
   return Math.round(value) / 100;
-}
-
-interface EditableNumericValueProps {
-  value: number;
-  displayValue: string;
-  min: number;
-  max: number;
-  editTitle: string;
-  onCommit: (value: number) => void;
-}
-
-function EditableNumericValue({
-  value,
-  displayValue,
-  min,
-  max,
-  editTitle,
-  onCommit,
-}: EditableNumericValueProps): JSX.Element {
-  const [isEditing, setIsEditing] = useState(false);
-  const [draft, setDraft] = useState(value.toString());
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (!isEditing) {
-      setDraft(value.toString());
-    }
-  }, [value, isEditing]);
-
-  useEffect(() => {
-    if (isEditing) {
-      inputRef.current?.select();
-    }
-  }, [isEditing]);
-
-  function commitEdit(): void {
-    const nextValue = parseDraftValue(draft, value, min, max);
-    onCommit(nextValue);
-    setIsEditing(false);
-  }
-
-  function cancelEdit(): void {
-    setDraft(value.toString());
-    setIsEditing(false);
-  }
-
-  function handleKeyDown(event: KeyboardEvent<HTMLInputElement>): void {
-    if (event.key === 'Enter') {
-      commitEdit();
-      return;
-    }
-    if (event.key === 'Escape') {
-      cancelEdit();
-    }
-  }
-
-  if (isEditing) {
-    return (
-      <input
-        ref={inputRef}
-        type="text"
-        className="setting-value-input"
-        value={draft}
-        onChange={(event) => setDraft(event.target.value)}
-        onBlur={commitEdit}
-        onKeyDown={handleKeyDown}
-      />
-    );
-  }
-
-  return (
-    <span
-      className="setting-value editable"
-      onMouseDown={(event) => event.preventDefault()}
-      onClick={() => setIsEditing(true)}
-      title={editTitle}
-    >
-      {displayValue}
-    </span>
-  );
 }
 
 /** Pressure toggle button component */
@@ -245,7 +155,8 @@ export function BrushToolbar(): JSX.Element {
           displayValue={`${roundedCurrentSize}px`}
           min={BRUSH_SIZE_MIN}
           max={BRUSH_SIZE_MAX}
-          editTitle={t('toolbar.brush.clickToEdit')}
+          editTitle={t('common.clickToEditValue')}
+          inputAriaLabel={t('toolbar.brush.size')}
           onCommit={(nextValue) => setCurrentSize(Math.round(nextValue))}
         />
       </div>
@@ -272,7 +183,8 @@ export function BrushToolbar(): JSX.Element {
           displayValue={`${flowPercent}%`}
           min={UNIT_PERCENT_MIN}
           max={UNIT_PERCENT_MAX}
-          editTitle={t('toolbar.brush.clickToEdit')}
+          editTitle={t('common.clickToEditValue')}
+          inputAriaLabel={t('toolbar.brush.flow')}
           onCommit={(nextValue) => setBrushFlow(percentToUnit(nextValue))}
         />
       </div>
@@ -299,7 +211,8 @@ export function BrushToolbar(): JSX.Element {
           displayValue={`${opacityPercent}%`}
           min={UNIT_PERCENT_MIN}
           max={UNIT_PERCENT_MAX}
-          editTitle={t('toolbar.brush.clickToEdit')}
+          editTitle={t('common.clickToEditValue')}
+          inputAriaLabel={t('toolbar.brush.opacity')}
           onCommit={(nextValue) => setBrushOpacity(percentToUnit(nextValue))}
         />
       </div>

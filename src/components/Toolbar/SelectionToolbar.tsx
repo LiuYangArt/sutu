@@ -4,9 +4,13 @@ import { useToolStore } from '@/stores/tool';
 import { useSelectionStore } from '@/stores/selection';
 import { useI18n } from '@/i18n';
 import { useStableRangeInput } from '@/hooks/useStableRangeInput';
+import { EditableNumericValue } from './EditableNumericValue';
 
 const SHAPE_ICON_PROPS = { size: 20, strokeWidth: 1.75 } as const;
 const ACTION_ICON_PROPS = { size: 19, strokeWidth: 1.6 } as const;
+const UNIT_PERCENT_MIN = 0;
+const UNIT_PERCENT_MAX = 100;
+const SELECTION_VALUE_WIDTH = '36px';
 
 export function SelectionToolbar() {
   const { t } = useI18n();
@@ -26,6 +30,9 @@ export function SelectionToolbar() {
     onValueChange: setSelectionAutoFillOpacity,
   });
   const autoFillOpacityPercent = Math.round(autoFillOpacity * 100);
+  const opacitySettingClassName = autoFillEnabled
+    ? 'setting selection-fill-opacity-setting'
+    : 'setting selection-fill-opacity-setting is-disabled';
 
   function handleToggleAutoFill(): void {
     setAutoFillEnabled(!autoFillEnabled);
@@ -71,7 +78,7 @@ export function SelectionToolbar() {
       >
         <PaintBucket {...ACTION_ICON_PROPS} />
       </button>
-      <div className="setting selection-fill-opacity-setting">
+      <div className={opacitySettingClassName}>
         <span className="setting-label">{selectionOpacityLabel}</span>
         <input
           ref={opacityRangeInput.inputRef}
@@ -85,7 +92,17 @@ export function SelectionToolbar() {
           disabled={!autoFillEnabled}
           {...opacityRangeInput.events}
         />
-        <span className="setting-value">{autoFillOpacityPercent}%</span>
+        <EditableNumericValue
+          value={autoFillOpacityPercent}
+          displayValue={`${autoFillOpacityPercent}%`}
+          min={UNIT_PERCENT_MIN}
+          max={UNIT_PERCENT_MAX}
+          editTitle={t('common.clickToEditValue')}
+          inputAriaLabel={selectionOpacityLabel}
+          disabled={!autoFillEnabled}
+          width={SELECTION_VALUE_WIDTH}
+          onCommit={(nextValue) => setSelectionAutoFillOpacity(Math.round(nextValue) / 100)}
+        />
       </div>
     </div>
   );

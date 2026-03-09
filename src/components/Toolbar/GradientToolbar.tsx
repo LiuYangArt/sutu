@@ -13,6 +13,7 @@ import { BLEND_MODE_MENU_ITEMS, getBlendModeLabelKey } from '@/utils/blendModeMe
 import { useI18n } from '@/i18n';
 import { getGradientPresetDisplayName } from '@/components/GradientEditor/presetI18n';
 import { useStableRangeInput } from '@/hooks/useStableRangeInput';
+import { EditableNumericValue } from './EditableNumericValue';
 
 const SHAPE_OPTIONS: GradientShape[] = ['linear', 'radial', 'angle', 'reflected', 'diamond'];
 
@@ -43,6 +44,7 @@ export function GradientToolbar(): JSX.Element {
   const setReverse = useGradientStore((s) => s.setReverse);
   const setDither = useGradientStore((s) => s.setDither);
   const setTransparency = useGradientStore((s) => s.setTransparency);
+  const opacityLabel = t('toolbar.gradient.opacity');
   const opacityRangeInput = useStableRangeInput({
     min: 0,
     max: 1,
@@ -219,8 +221,8 @@ export function GradientToolbar(): JSX.Element {
         </div>
       </div>
 
-      <label className="setting gradient-setting">
-        <span className="setting-label">{t('toolbar.gradient.opacity')}</span>
+      <div className="setting gradient-setting">
+        <span className="setting-label">{opacityLabel}</span>
         <input
           ref={opacityRangeInput.inputRef}
           type="range"
@@ -229,10 +231,19 @@ export function GradientToolbar(): JSX.Element {
           step={0.01}
           value={settings.opacity}
           onChange={(event) => setOpacity(Number(event.target.value))}
+          aria-label={opacityLabel}
           {...opacityRangeInput.events}
         />
-        <span className="setting-value">{Math.round(settings.opacity * 100)}%</span>
-      </label>
+        <EditableNumericValue
+          value={Math.round(settings.opacity * 100)}
+          displayValue={`${Math.round(settings.opacity * 100)}%`}
+          min={0}
+          max={100}
+          editTitle={t('common.clickToEditValue')}
+          inputAriaLabel={opacityLabel}
+          onCommit={(nextValue) => setOpacity(Math.round(nextValue) / 100)}
+        />
+      </div>
 
       <div className="gradient-toggle-group">
         <button

@@ -23,6 +23,21 @@ function resetSelectionToolbarSettings(): void {
   }));
 }
 
+function enableAutoFill(tool: 'select' | 'lasso' = 'select'): void {
+  useSettingsStore.setState((state) => ({
+    ...state,
+    general: {
+      ...state.general,
+      selectionAutoFillEnabled: true,
+      selectionAutoFillOpacity: 1,
+    },
+  }));
+  useToolStore.setState((state) => ({
+    ...state,
+    currentTool: tool,
+  }));
+}
+
 describe('SelectionToolbar', () => {
   beforeEach(() => {
     resetSelectionToolbarSettings();
@@ -34,14 +49,7 @@ describe('SelectionToolbar', () => {
   });
 
   it('updates auto fill opacity from slider', () => {
-    useSettingsStore.setState((state) => ({
-      ...state,
-      general: {
-        ...state.general,
-        selectionAutoFillEnabled: true,
-        selectionAutoFillOpacity: 1,
-      },
-    }));
+    enableAutoFill();
 
     render(<SelectionToolbar />);
 
@@ -49,6 +57,32 @@ describe('SelectionToolbar', () => {
     fireEvent.change(slider, { target: { value: '0.37' } });
 
     expect(useSettingsStore.getState().general.selectionAutoFillOpacity).toBeCloseTo(0.37);
+  });
+
+  it('updates auto fill opacity from numeric input', () => {
+    enableAutoFill();
+
+    render(<SelectionToolbar />);
+
+    fireEvent.click(screen.getByText('100%'));
+    const input = screen.getByRole('textbox', { name: 'Opacity' });
+    fireEvent.change(input, { target: { value: '42' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    expect(useSettingsStore.getState().general.selectionAutoFillOpacity).toBeCloseTo(0.42);
+  });
+
+  it('updates auto fill opacity from numeric input in lasso mode', () => {
+    enableAutoFill('lasso');
+
+    render(<SelectionToolbar />);
+
+    fireEvent.click(screen.getByText('100%'));
+    const input = screen.getByRole('textbox', { name: 'Opacity' });
+    fireEvent.change(input, { target: { value: '35' } });
+    fireEvent.blur(input);
+
+    expect(useSettingsStore.getState().general.selectionAutoFillOpacity).toBeCloseTo(0.35);
   });
 
   it('disables opacity slider when auto fill is off and enables it after toggle', () => {
@@ -68,6 +102,14 @@ describe('SelectionToolbar', () => {
     expect(slider).toBeDisabled();
     fireEvent.click(autoFillToggle);
     expect(slider).not.toBeDisabled();
+  });
+
+  it('keeps opacity numeric value non-editable when auto fill is off', () => {
+    render(<SelectionToolbar />);
+
+    fireEvent.click(screen.getByText('100%'));
+
+    expect(screen.queryByRole('textbox', { name: 'Opacity' })).not.toBeInTheDocument();
   });
 
   it('toggles marquee shape between rect and circle', () => {

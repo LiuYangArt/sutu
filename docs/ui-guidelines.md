@@ -172,6 +172,15 @@ Use CSS variables for all z-index values. Never use magic numbers.
 
 ---
 
+## Slider Value Pattern
+
+- Every slider must render a trailing numeric value in the same row.
+- That trailing value must be directly editable by click, commit on `Enter` or blur, and keep the same clamp/range semantics as the slider.
+- Disabled sliders must also disable the trailing numeric value; do not leave an editable number behind a disabled slider.
+- Display units must stay aligned with the slider meaning, such as `%`, `px`, or other explicit units.
+
+---
+
 ## Prohibited Patterns
 
 ### Never Hardcode
