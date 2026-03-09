@@ -3,6 +3,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { BrushToolbar } from '../BrushToolbar';
 import { useToolStore } from '@/stores/tool';
 import { usePanelStore } from '@/stores/panel';
+import { useToastStore } from '@/stores/toast';
 
 vi.mock('@/shortcuts/store', () => ({
   useShortcutLabel: () => 'Ctrl+F5',
@@ -25,6 +26,10 @@ vi.mock('@/i18n', () => ({
           'toolbar.brush.tiling': 'Tiling',
           'toolbar.brush.tilingPreview': 'Tiling Preview',
           'toolbar.brush.tilingPreviewDisabledHint': 'Enable Tiling first to use preview',
+          'toolbar.brush.tilingPreviewUnsupportedHint':
+            "Current canvas exceeds this device's GPU tiling preview limit.",
+          'toolbar.brush.tilingPreviewUnsupportedToast':
+            'GPU tiling preview is unavailable for the current canvas size.',
           'toolbar.brush.openBrushLibrary': 'Brush Library (Ctrl+F5)',
           'toolbar.brush.openBrushSettings': 'Brush Settings',
           'toolbar.brush.eraserBackgroundMode': 'Eraser background mode',
@@ -44,6 +49,7 @@ describe('BrushToolbar', () => {
         'brush-panel': { id: 'brush-panel', isOpen: false },
       },
     }));
+    useToastStore.setState({ toasts: [] });
     useToolStore.setState((state) => ({
       ...state,
       currentTool: 'brush',
@@ -58,6 +64,8 @@ describe('BrushToolbar', () => {
       lineMode: 'classic',
       tilingEnabled: false,
       tilingPreviewEnabled: false,
+      gpuTilingPreviewSupported: true,
+      gpuTilingPreviewMaxCanvasDimension: null,
       eraserBackgroundMode: 'background-color',
     }));
   });
@@ -71,5 +79,23 @@ describe('BrushToolbar', () => {
     fireEvent.click(button);
 
     expect(useToolStore.getState().toolSmoothingMode).toBe('basic');
+  });
+
+  it('blocks tiling preview when runtime support reports the canvas is too large', () => {
+    useToolStore.setState((state) => ({
+      ...state,
+      tilingEnabled: true,
+      tilingPreviewEnabled: false,
+      gpuTilingPreviewSupported: false,
+      gpuTilingPreviewMaxCanvasDimension: 2730,
+    }));
+
+    render(<BrushToolbar />);
+
+    const button = screen.getByRole('button', { name: 'Tiling Preview' });
+    fireEvent.click(button);
+
+    expect(useToolStore.getState().tilingPreviewEnabled).toBe(false);
+    expect(useToastStore.getState().toasts).toHaveLength(1);
   });
 });

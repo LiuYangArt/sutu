@@ -49,6 +49,8 @@ export {
 export { GPUContext, shouldUseGPU, reportGPUFallback } from './context';
 export { GPUStrokeAccumulator } from './GPUStrokeAccumulator';
 export { GPUProfiler, CPUTimer } from './profiler';
+export type { GpuTilingPreviewSupportResult } from './tilingPreviewLimits';
+export { evaluateGpuTilingPreviewSupport } from './tilingPreviewLimits';
 
 // Resources
 export { PingPongBuffer } from './resources/PingPongBuffer';

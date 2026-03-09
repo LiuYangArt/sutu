@@ -689,6 +689,8 @@
     "toolbar.brush.tiling": "平铺",
     "toolbar.brush.tilingPreview": "平铺预览",
     "toolbar.brush.tilingPreviewDisabledHint": "请先开启平铺模式再使用预览",
+    "toolbar.brush.tilingPreviewUnsupportedHint": "当前画布已超过此设备的 GPU 平铺预览上限（单边约 {{max}} px）。",
+    "toolbar.brush.tilingPreviewUnsupportedToast": "当前设备无法为这个画布尺寸（{{width}} x {{height}}）开启 GPU 平铺预览。",
     "toolbar.brush.openBrushLibrary": "打开笔刷库 ({{shortcut}})",
     "toolbar.brush.openBrushSettings": "打开画笔设置",
     "toolbar.gradient.openGradientEditor": "打开渐变编辑器",

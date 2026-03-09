@@ -690,6 +690,8 @@
     "toolbar.brush.tiling": "Tiling",
     "toolbar.brush.tilingPreview": "Tiling Preview",
     "toolbar.brush.tilingPreviewDisabledHint": "Enable Tiling first to use preview",
+    "toolbar.brush.tilingPreviewUnsupportedHint": "Current canvas exceeds this device's GPU tiling preview limit (about {{max}} px per side).",
+    "toolbar.brush.tilingPreviewUnsupportedToast": "GPU tiling preview is unavailable for the current canvas size ({{width}} x {{height}}) on this device.",
     "toolbar.brush.openBrushLibrary": "Brush Library ({{shortcut}})",
     "toolbar.brush.openBrushSettings": "Brush Settings",
     "toolbar.gradient.openGradientEditor": "Open Gradient Editor",

@@ -18,6 +18,7 @@ import { createHistoryEntryId, type HistoryEntry, useHistoryStore } from '@/stor
 import { useSettingsStore } from '@/stores/settings';
 import { useTabletStore } from '@/stores/tablet';
 import { usePanelStore } from '@/stores/panel';
+import { useToastStore } from '@/stores/toast';
 import { useI18n } from '@/i18n';
 import { useSelectionHandler } from './useSelectionHandler';
 import { useCursor } from './useCursor';
@@ -67,6 +68,7 @@ import {
   GpuCanvasRenderer,
   GpuStrokeCommitCoordinator,
   GpuStrokeHistoryStore,
+  evaluateGpuTilingPreviewSupport,
   loadResidencyBudget,
   type GpuCurvesRenderParams,
   type GpuRenderableLayer,
@@ -588,6 +590,7 @@ function inflateTransformDirtyRect(
 
 export function Canvas() {
   const { t } = useI18n();
+  const pushToast = useToastStore((s) => s.pushToast);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const gpuCanvasRef = useRef<HTMLCanvasElement>(null);
   const gradientPreviewCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -633,6 +636,7 @@ export function Canvas() {
   const tilingPreviewStrokeEndOnlyRef = useRef<boolean>(false);
   const tilingPreviewLastDrawingRef = useRef<boolean>(false);
   const requestTilingPreviewRefreshRef = useRef<(mode?: 'normal' | 'force') => void>(() => {});
+  const tilingPreviewUnsupportedToastSignatureRef = useRef<string | null>(null);
   const activeGpuTransformPreviewRef = useRef<FreeTransformGpuPreviewPayload | null>(null);
   const lastPointerClientPosRef = useRef<{ x: number; y: number } | null>(null);
   const curvesSessionRef = useRef<CurvesSessionState | null>(null);
@@ -738,6 +742,10 @@ export function Canvas() {
     tilingPreviewEnabled,
     eraserBackgroundMode,
   } = useToolStore();
+  const setTilingPreviewEnabled = useToolStore((s) => s.setTilingPreviewEnabled);
+  const setGpuTilingPreviewRuntimeSupport = useToolStore(
+    (s) => s.setGpuTilingPreviewRuntimeSupport
+  );
 
   const { eraserSize } = useToolStore();
   const brushSize = useToolStore((s) => s.brushSize);
@@ -1095,6 +1103,61 @@ export function Canvas() {
   );
 
   const gpuDisplayActive = gpuLayerStackPathAvailable;
+  const gpuTilingPreviewSupport = useMemo(
+    () =>
+      evaluateGpuTilingPreviewSupport({
+        width,
+        height,
+        maxTextureDimension2D: GPUContext.getInstance().limits?.maxTextureDimension2D ?? null,
+      }),
+    [gpuAvailable, height, width]
+  );
+  const gpuTilingPreviewRuntimeSupported = !gpuDisplayActive || gpuTilingPreviewSupport.supported;
+
+  useEffect(() => {
+    setGpuTilingPreviewRuntimeSupport(
+      gpuTilingPreviewRuntimeSupported,
+      gpuTilingPreviewSupport.maxCanvasDimension
+    );
+  }, [
+    gpuTilingPreviewRuntimeSupported,
+    gpuTilingPreviewSupport.maxCanvasDimension,
+    setGpuTilingPreviewRuntimeSupport,
+  ]);
+
+  useEffect(() => {
+    if (!gpuDisplayActive || gpuTilingPreviewRuntimeSupported) {
+      tilingPreviewUnsupportedToastSignatureRef.current = null;
+      return;
+    }
+    if (!tilingEnabled || !tilingPreviewEnabled) return;
+
+    const signature = `${width}x${height}`;
+    if (tilingPreviewUnsupportedToastSignatureRef.current !== signature) {
+      tilingPreviewUnsupportedToastSignatureRef.current = signature;
+      pushToast(
+        t('toolbar.brush.tilingPreviewUnsupportedToast', {
+          width,
+          height,
+        }),
+        {
+          variant: 'error',
+          durationMs: 3600,
+        }
+      );
+    }
+    setTilingPreviewEnabled(false);
+  }, [
+    gpuDisplayActive,
+    gpuTilingPreviewRuntimeSupported,
+    height,
+    pushToast,
+    setTilingPreviewEnabled,
+    t,
+    tilingEnabled,
+    tilingPreviewEnabled,
+    width,
+  ]);
 
   const gpuHistoryEnabled = useMemo(
     () =>
@@ -1180,14 +1243,15 @@ export function Canvas() {
     }
 
     gpuRendererRef.current.resize(width, height);
-    const presentationWidth =
-      gpuDisplayActive && tilingEnabled && tilingPreviewEnabled ? Math.max(1, width * 3) : width;
-    const presentationHeight =
-      gpuDisplayActive && tilingEnabled && tilingPreviewEnabled ? Math.max(1, height * 3) : height;
+    const gpuTilingPreviewDisplayActive =
+      gpuDisplayActive && tilingEnabled && tilingPreviewEnabled && gpuTilingPreviewRuntimeSupported;
+    const presentationWidth = gpuTilingPreviewDisplayActive ? Math.max(1, width * 3) : width;
+    const presentationHeight = gpuTilingPreviewDisplayActive ? Math.max(1, height * 3) : height;
     gpuRendererRef.current.setPresentationSize(presentationWidth, presentationHeight);
   }, [
     gpuAvailable,
     gpuDisplayActive,
+    gpuTilingPreviewRuntimeSupported,
     height,
     pruneGpuStrokeHistory,
     tilingEnabled,
@@ -1597,6 +1661,7 @@ export function Canvas() {
   const resolveGpuTilingPreviewEnabled = useCallback(
     (mode?: 'normal' | 'force'): boolean => {
       if (!gpuDisplayActive || !tilingEnabled || !tilingPreviewEnabled) return false;
+      if (!gpuTilingPreviewRuntimeSupported) return false;
       if (mode === 'force') return true;
       const drawing = isDrawingRef.current;
       if (!drawing) return true;
@@ -1604,7 +1669,7 @@ export function Canvas() {
       if (effectiveMode !== 'normal') return false;
       return !tilingPreviewStrokeEndOnlyRef.current;
     },
-    [gpuDisplayActive, tilingEnabled, tilingPreviewEnabled]
+    [gpuDisplayActive, gpuTilingPreviewRuntimeSupported, tilingEnabled, tilingPreviewEnabled]
   );
 
   // Composite all layers and render to display canvas
@@ -1621,7 +1686,10 @@ export function Canvas() {
         if (canvas.width !== docWidth) canvas.width = docWidth;
         if (canvas.height !== docHeight) canvas.height = docHeight;
         const gpuTilingPreviewDisplayActive =
-          gpuDisplayActive && tilingEnabled && tilingPreviewEnabled;
+          gpuDisplayActive &&
+          tilingEnabled &&
+          tilingPreviewEnabled &&
+          gpuTilingPreviewRuntimeSupported;
         const gpuCanvasTargetWidth = gpuTilingPreviewDisplayActive
           ? Math.max(1, docWidth * 3)
           : docWidth;
@@ -1854,6 +1922,7 @@ export function Canvas() {
       getGpuRenderScale,
       getVisibleGpuRenderableLayers,
       gpuDisplayActive,
+      gpuTilingPreviewRuntimeSupported,
       resolveGpuTilingPreviewEnabled,
       tilingEnabled,
       tilingPreviewEnabled,
@@ -2922,7 +2991,8 @@ export function Canvas() {
 
   const showGpuCanvas = gpuDisplayActive || keepGpuCanvasVisible;
   const tilingPreviewActive = tilingEnabled && tilingPreviewEnabled;
-  const gpuTilingPreviewDisplayActive = gpuDisplayActive && tilingPreviewActive;
+  const gpuTilingPreviewDisplayActive =
+    gpuDisplayActive && tilingPreviewActive && gpuTilingPreviewRuntimeSupported;
   const gpuCanvasDisplayWidth = gpuTilingPreviewDisplayActive ? Math.max(1, width * 3) : width;
   const gpuCanvasDisplayHeight = gpuTilingPreviewDisplayActive ? Math.max(1, height * 3) : height;
 

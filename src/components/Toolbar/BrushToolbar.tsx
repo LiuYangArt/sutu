@@ -2,7 +2,9 @@ import { Eye, Paintbrush, Ruler, SlidersHorizontal, Waves } from 'lucide-react';
 import { useNonLinearSlider } from '@/hooks/useNonLinearSlider';
 import { useStableRangeInput } from '@/hooks/useStableRangeInput';
 import { useToolStore } from '@/stores/tool';
+import { useDocumentStore } from '@/stores/document';
 import { usePanelStore } from '@/stores/panel';
+import { useToastStore } from '@/stores/toast';
 import { useShortcutLabel } from '@/shortcuts/store';
 import { BRUSH_SIZE_SLIDER_CONFIG } from '@/utils/sliderScales';
 import { useI18n } from '@/i18n';
@@ -19,6 +21,25 @@ const UNIT_VALUE_STEP = 0.01;
 
 function percentToUnit(value: number): number {
   return Math.round(value) / 100;
+}
+
+function resolveTilingPreviewTitle(params: {
+  tilingEnabled: boolean;
+  tilingPreviewBlocked: boolean;
+  maxCanvasDimension: number | null;
+  tilingPreviewLabel: string;
+  t: (key: string, params?: Record<string, string | number>) => string;
+}): string {
+  const { tilingEnabled, tilingPreviewBlocked, maxCanvasDimension, tilingPreviewLabel, t } = params;
+  if (!tilingEnabled) {
+    return t('toolbar.brush.tilingPreviewDisabledHint');
+  }
+  if (tilingPreviewBlocked) {
+    return t('toolbar.brush.tilingPreviewUnsupportedHint', {
+      max: maxCanvasDimension ?? '?',
+    });
+  }
+  return tilingPreviewLabel;
 }
 
 /** Pressure toggle button component */
@@ -44,6 +65,7 @@ function PressureToggle({
 
 export function BrushToolbar(): JSX.Element {
   const { t } = useI18n();
+  const pushToast = useToastStore((s) => s.pushToast);
   const brushLibraryShortcut = useShortcutLabel('panel.brushLibrary.toggle', 'Ctrl+F5');
   const {
     currentTool,
@@ -66,11 +88,14 @@ export function BrushToolbar(): JSX.Element {
     toggleLineMode,
     tilingEnabled,
     tilingPreviewEnabled,
+    gpuTilingPreviewSupported,
+    gpuTilingPreviewMaxCanvasDimension,
     toggleTiling,
     toggleTilingPreview,
     eraserBackgroundMode,
     toggleEraserBackgroundMode,
   } = useToolStore();
+  const { width: canvasWidth, height: canvasHeight } = useDocumentStore();
 
   // Brush panel toggle
   const brushPanelOpen = usePanelStore((s) => s.panels['brush-panel']?.isOpen);
@@ -127,9 +152,32 @@ export function BrushToolbar(): JSX.Element {
   const flowPercent = Math.round(brushFlow * 100);
   const opacityPercent = Math.round(brushOpacity * 100);
   const tilingPreviewLabel = t('toolbar.brush.tilingPreview');
-  const tilingPreviewTitle = tilingEnabled
-    ? tilingPreviewLabel
-    : t('toolbar.brush.tilingPreviewDisabledHint');
+  const tilingPreviewBlocked = tilingEnabled && !gpuTilingPreviewSupported;
+  const tilingPreviewTitle = resolveTilingPreviewTitle({
+    tilingEnabled,
+    tilingPreviewBlocked,
+    maxCanvasDimension: gpuTilingPreviewMaxCanvasDimension,
+    tilingPreviewLabel,
+    t,
+  });
+
+  function handleToggleTilingPreview(): void {
+    if (!tilingEnabled) return;
+    if (tilingPreviewBlocked) {
+      pushToast(
+        t('toolbar.brush.tilingPreviewUnsupportedToast', {
+          width: canvasWidth,
+          height: canvasHeight,
+        }),
+        {
+          variant: 'error',
+          durationMs: 3600,
+        }
+      );
+      return;
+    }
+    toggleTilingPreview();
+  }
 
   return (
     <div className="toolbar-section brush-settings">
@@ -260,7 +308,7 @@ export function BrushToolbar(): JSX.Element {
 
         <button
           className={`tool-option-btn tiling-preview-btn ${tilingPreviewEnabled ? 'active' : ''}`}
-          onClick={toggleTilingPreview}
+          onClick={handleToggleTilingPreview}
           disabled={!tilingEnabled}
           title={tilingPreviewTitle}
           aria-label={tilingPreviewLabel}

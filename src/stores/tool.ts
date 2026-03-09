@@ -586,6 +586,8 @@ interface ToolState {
   lineMode: BrushLineMode;
   tilingEnabled: boolean;
   tilingPreviewEnabled: boolean;
+  gpuTilingPreviewSupported: boolean;
+  gpuTilingPreviewMaxCanvasDimension: number | null;
   brushTexture: BrushTexture | null; // Texture for sampled brushes (from ABR import)
 
   // Eraser settings (independent from brush)
@@ -665,6 +667,10 @@ interface ToolState {
   toggleTiling: () => void;
   setTilingPreviewEnabled: (enabled: boolean) => void;
   toggleTilingPreview: () => void;
+  setGpuTilingPreviewRuntimeSupport: (
+    supported: boolean,
+    maxCanvasDimension: number | null
+  ) => void;
   setEraserSize: (size: number) => void;
   setEraserBackgroundMode: (mode: EraserBackgroundMode) => void;
   toggleEraserBackgroundMode: () => void;
@@ -931,6 +937,8 @@ export const useToolStore = create<ToolState>()(
         lineMode: 'classic',
         tilingEnabled: false,
         tilingPreviewEnabled: false,
+        gpuTilingPreviewSupported: true,
+        gpuTilingPreviewMaxCanvasDimension: null,
         brushTexture: null, // No texture by default (procedural brush)
         eraserSize: 20,
         eraserBackgroundMode: 'background-color',
@@ -1114,6 +1122,12 @@ export const useToolStore = create<ToolState>()(
         toggleTilingPreview: () =>
           set((state) => ({
             tilingPreviewEnabled: state.tilingEnabled ? !state.tilingPreviewEnabled : false,
+          })),
+
+        setGpuTilingPreviewRuntimeSupport: (supported, maxCanvasDimension) =>
+          set(() => ({
+            gpuTilingPreviewSupported: supported,
+            gpuTilingPreviewMaxCanvasDimension: maxCanvasDimension,
           })),
 
         setEraserSize: (size) =>
