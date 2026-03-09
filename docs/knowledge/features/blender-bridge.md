@@ -12,8 +12,17 @@ Blender Bridge 用来把 Blender 插件传来的画面，直接送进 Sutu 画�
 - 桌面端可设置：`Port`
 - Web 运行时可设置：`WebSocket 地址`
 - 同页还可以看到：连接开关、状态、传输方式、插件仓库入口
+- Blender 插件下载：<https://github.com/LiuYangArt/sutu-blender-bridge>
 
 ## 怎么操作
+
+### 第一次先装插件
+
+1. 打开 Blender 插件仓库：<https://github.com/LiuYangArt/sutu-blender-bridge>。
+2. 按仓库里的安装说明，把插件安装到你的 Blender。
+3. 安装完成后，先确认 Blender 端已经能看到并启用这个插件。
+
+### Sutu 里连接并接收画面
 
 1. 打开 Sutu 的设置面板。
 2. 切换到 **Blender 桥接**。
@@ -50,6 +59,11 @@ Blender Bridge 用来把 Blender 插件传来的画面，直接送进 Sutu 画�
 - **降级**：能用，但用了备用传输方式
 
 如果一直是“监听中”，通常说明 Sutu 这边已经准备好，但 Blender 插件还没真正开始发画面。
+
+再检查两点：
+
+- 你是否已经在 Blender 里正确安装并启用了插件
+- Blender 侧插件的连接参数是否和 Sutu 设置页一致
 
 ### 为什么它老是改同一层？
 
