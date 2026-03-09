@@ -24,6 +24,9 @@ function seedI18nState(): void {
           'settings.general.languageDesc': 'UI language',
           'settings.general.autoSave': 'Autosave',
           'settings.general.autoSaveDesc': 'Save every N minutes',
+          'settings.general.continuousWebDraftAutosave': 'Continuous web draft autosave',
+          'settings.general.continuousWebDraftAutosaveDesc':
+            'Web only: when disabled, stop the periodic autosave tick and the dirty-after-3-seconds browser draft checkpoint during drawing.',
           'settings.general.startup': 'Startup',
           'settings.general.openLastFileOnStartup': 'Open last file on startup',
           'settings.general.openLastFileOnStartupDesktopDesc':
@@ -48,6 +51,9 @@ function seedI18nState(): void {
           'settings.general.languageDesc': '界面语言',
           'settings.general.autoSave': '自动保存',
           'settings.general.autoSaveDesc': '每 N 分钟保存',
+          'settings.general.continuousWebDraftAutosave': '持续保存 Web 草稿',
+          'settings.general.continuousWebDraftAutosaveDesc':
+            '仅 Web 端：关闭后，绘制过程中不再触发按分钟自动保存，也不再触发文档变脏 3 秒后的浏览器草稿 checkpoint。',
           'settings.general.startup': '启动',
           'settings.general.openLastFileOnStartup': '启动时打开最近文件',
           'settings.general.openLastFileOnStartupDesktopDesc':
@@ -101,6 +107,7 @@ describe('SettingsPanel language selector', () => {
         ...state.general,
         language: 'en-US',
         languageMode: 'manual',
+        enableContinuousWebDraftAutosave: true,
       },
     }));
   });
@@ -176,5 +183,24 @@ describe('SettingsPanel language selector', () => {
     expect(
       screen.getByText('Web: restore the last browser draft saved for this site.')
     ).toBeInTheDocument();
+  });
+
+  it('shows the web-only continuous draft autosave toggle and syncs it to settings', () => {
+    render(<SettingsPanel />);
+
+    const toggle = screen.getByLabelText('Continuous web draft autosave') as HTMLInputElement;
+    expect(toggle.checked).toBe(true);
+    expect(
+      screen.getByText(
+        'Web only: when disabled, stop the periodic autosave tick and the dirty-after-3-seconds browser draft checkpoint during drawing.'
+      )
+    ).toBeInTheDocument();
+
+    act(() => {
+      fireEvent.click(toggle);
+      vi.runOnlyPendingTimers();
+    });
+
+    expect(useSettingsStore.getState().general.enableContinuousWebDraftAutosave).toBe(false);
   });
 });

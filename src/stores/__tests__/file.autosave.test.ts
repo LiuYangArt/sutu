@@ -155,7 +155,9 @@ describe('file store autosave and startup restore', () => {
       ...state,
       general: {
         language: 'en-US',
+        languageMode: 'manual',
         autosaveIntervalMinutes: 10,
+        enableContinuousWebDraftAutosave: true,
         openLastFileOnStartup: true,
         recentFiles: [],
         selectionAutoFillEnabled: false,
@@ -204,6 +206,39 @@ describe('file store autosave and startup restore', () => {
     }
     expect(restored.draft.width).toBe(1200);
     expect(restored.draft.dpi).toBe(144);
+  });
+
+  it('skips continuous web draft autosave when the web-only toggle is disabled', async () => {
+    coreMocks.getRuntimeAdapterKind.mockReturnValue('web');
+    await persistWebCanvasDraft({
+      snapshot: {
+        width: 900,
+        height: 700,
+        dpi: 72,
+        layers: [],
+      },
+      sourceName: null,
+      fileFormatHint: null,
+    });
+
+    useSettingsStore.setState((state) => ({
+      ...state,
+      general: {
+        ...state.general,
+        enableContinuousWebDraftAutosave: false,
+      },
+    }));
+    useDocumentStore.setState({ width: 1200, height: 800, dpi: 144, layers: [], isDirty: true });
+
+    await useFileStore.getState().runAutoSaveTick();
+
+    const restored = await loadPersistedWebCanvasDraft();
+    expect(restored.kind).toBe('success');
+    if (restored.kind !== 'success') {
+      throw new Error('expected restored web draft');
+    }
+    expect(restored.draft.width).toBe(900);
+    expect(restored.draft.dpi).toBe(72);
   });
 
   it('restores persisted web draft on startup and keeps document untitled', async () => {

@@ -358,12 +358,16 @@ function AppearanceSettings() {
 function GeneralSettings() {
   const general = useSettingsStore((s) => s.general);
   const setAutosaveIntervalMinutes = useSettingsStore((s) => s.setAutosaveIntervalMinutes);
+  const setEnableContinuousWebDraftAutosave = useSettingsStore(
+    (s) => s.setEnableContinuousWebDraftAutosave
+  );
   const setOpenLastFileOnStartup = useSettingsStore((s) => s.setOpenLastFileOnStartup);
   const { t, availableLocales } = useI18n();
+  const isWebRuntime = !isTauriRuntime();
   const [intervalInput, setIntervalInput] = useState(String(general.autosaveIntervalMinutes));
-  const startupHintKey = isTauriRuntime()
-    ? 'settings.general.openLastFileOnStartupDesktopDesc'
-    : 'settings.general.openLastFileOnStartupWebDesc';
+  const startupHintKey = isWebRuntime
+    ? 'settings.general.openLastFileOnStartupWebDesc'
+    : 'settings.general.openLastFileOnStartupDesktopDesc';
 
   useEffect(() => {
     setIntervalInput(String(general.autosaveIntervalMinutes));
@@ -424,6 +428,29 @@ function GeneralSettings() {
             }}
           />
         </div>
+        {isWebRuntime ? (
+          <>
+            <div className="settings-row">
+              <span className="settings-description">
+                {t('settings.general.continuousWebDraftAutosave')}
+              </span>
+              <label className="toggle-switch">
+                <input
+                  type="checkbox"
+                  aria-label={t('settings.general.continuousWebDraftAutosave')}
+                  checked={general.enableContinuousWebDraftAutosave}
+                  onChange={(e) => setEnableContinuousWebDraftAutosave(e.target.checked)}
+                />
+                <span className="toggle-slider" />
+              </label>
+            </div>
+            <div className="settings-row">
+              <span className="settings-description">
+                {t('settings.general.continuousWebDraftAutosaveDesc')}
+              </span>
+            </div>
+          </>
+        ) : null}
       </div>
 
       <div className="settings-section">

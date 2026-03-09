@@ -489,6 +489,9 @@ async function persistCurrentWebDraft(
 
   const docStore = useDocumentStore.getState();
   if (!docStore.isDirty) return false;
+  if (!options?.force && !useSettingsStore.getState().general.enableContinuousWebDraftAutosave) {
+    return false;
+  }
 
   const now = Date.now();
   if (!options?.force && now - lastWebDraftSaveAt < WEB_DRAFT_CHECKPOINT_MIN_INTERVAL_MS) {

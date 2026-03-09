@@ -164,6 +164,7 @@ export interface GeneralSettings {
   language: string;
   languageMode: LanguageMode;
   autosaveIntervalMinutes: number;
+  enableContinuousWebDraftAutosave: boolean;
   openLastFileOnStartup: boolean;
   recentFiles: string[];
   selectionAutoFillEnabled: boolean;
@@ -247,6 +248,7 @@ interface SettingsState extends PersistedSettings {
   setLanguage: (language: string) => void;
   setLanguageMode: (mode: LanguageMode) => void;
   setAutosaveIntervalMinutes: (minutes: number) => void;
+  setEnableContinuousWebDraftAutosave: (enabled: boolean) => void;
   setOpenLastFileOnStartup: (enabled: boolean) => void;
   setSelectionAutoFillEnabled: (enabled: boolean) => void;
   setSelectionPreviewTranslucent: (enabled: boolean) => void;
@@ -984,6 +986,7 @@ const defaultSettings: PersistedSettings = {
     language: 'en-US',
     languageMode: 'auto',
     autosaveIntervalMinutes: 10,
+    enableContinuousWebDraftAutosave: true,
     openLastFileOnStartup: true,
     recentFiles: [],
     selectionAutoFillEnabled: false,
@@ -1286,6 +1289,13 @@ export const useSettingsStore = create<SettingsState>()(
       const normalized = clampAutosaveIntervalMinutes(minutes);
       set((state) => {
         state.general.autosaveIntervalMinutes = normalized;
+      });
+      debouncedSave(() => get()._saveSettings());
+    },
+
+    setEnableContinuousWebDraftAutosave: (enabled) => {
+      set((state) => {
+        state.general.enableContinuousWebDraftAutosave = enabled;
       });
       debouncedSave(() => get()._saveSettings());
     },
@@ -1598,6 +1608,14 @@ export const useSettingsStore = create<SettingsState>()(
                 autosaveIntervalMinutes: clampAutosaveIntervalMinutes(
                   loaded.general.autosaveIntervalMinutes ??
                     defaultSettings.general.autosaveIntervalMinutes
+                ),
+                enableContinuousWebDraftAutosave: normalizeBoolean(
+                  loaded.general.enableContinuousWebDraftAutosave,
+                  defaultSettings.general.enableContinuousWebDraftAutosave
+                ),
+                openLastFileOnStartup: normalizeBoolean(
+                  loaded.general.openLastFileOnStartup,
+                  defaultSettings.general.openLastFileOnStartup
                 ),
                 recentFiles: normalizeRecentFiles(loaded.general.recentFiles),
                 selectionAutoFillEnabled: normalizeBoolean(

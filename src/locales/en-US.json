@@ -385,6 +385,8 @@
     "settings.brush.renderer.title": "Renderer",
     "settings.general.autoSave": "Autosave",
     "settings.general.autoSaveDesc": "Save every N minutes",
+    "settings.general.continuousWebDraftAutosave": "Continuous web draft autosave",
+    "settings.general.continuousWebDraftAutosaveDesc": "Web only: when disabled, stop the periodic autosave tick and the dirty-after-3-seconds browser draft checkpoint during drawing.",
     "settings.general.language": "Language",
     "settings.general.languageDesc": "UI language used by the application",
     "settings.general.openLastFileOnStartup": "Open last file on startup",

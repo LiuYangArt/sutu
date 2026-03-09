@@ -287,6 +287,9 @@ function App() {
   const settingsLoaded = useSettingsStore((s) => s.isLoaded);
   const bridgeSettings = useSettingsStore((s) => s.bridge);
   const autosaveIntervalMinutes = useSettingsStore((s) => s.general.autosaveIntervalMinutes);
+  const enableContinuousWebDraftAutosave = useSettingsStore(
+    (s) => s.general.enableContinuousWebDraftAutosave
+  );
   const setNewFileLastUsed = useSettingsStore((s) => s.setNewFileLastUsed);
   const initDocument = useDocumentStore((s) => s.initDocument);
   const docDefaults = useDocumentStore((s) => ({
@@ -1170,6 +1173,7 @@ function App() {
 
   useEffect(() => {
     if (!isReady || !settingsLoaded) return;
+    if (!isTauri() && !enableContinuousWebDraftAutosave) return;
     const intervalMs = Math.max(1, autosaveIntervalMinutes) * 60 * 1000;
     const timer = window.setInterval(() => {
       void runAutoSaveTick();
@@ -1178,10 +1182,16 @@ function App() {
     return () => {
       window.clearInterval(timer);
     };
-  }, [isReady, settingsLoaded, autosaveIntervalMinutes, runAutoSaveTick]);
+  }, [
+    isReady,
+    settingsLoaded,
+    autosaveIntervalMinutes,
+    enableContinuousWebDraftAutosave,
+    runAutoSaveTick,
+  ]);
 
   useEffect(() => {
-    if (!isReady || !settingsLoaded || isTauri()) {
+    if (!isReady || !settingsLoaded || isTauri() || !enableContinuousWebDraftAutosave) {
       return;
     }
 
@@ -1216,7 +1226,7 @@ function App() {
       }
       unsubscribe();
     };
-  }, [isReady, settingsLoaded, runAutoSaveTick]);
+  }, [isReady, settingsLoaded, enableContinuousWebDraftAutosave, runAutoSaveTick]);
 
   const requestAppExit = useCallback(async (): Promise<boolean> => {
     if (appExitInProgressRef.current) {
