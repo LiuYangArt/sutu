@@ -432,23 +432,25 @@ function GeneralSettings() {
 
       <div className="settings-section">
         <label className="settings-label">{t('settings.general.autoSave')}</label>
-        <div className="settings-row">
-          <span className="settings-description">{t('settings.general.autoSaveDesc')}</span>
-          <input
-            type="number"
-            min={1}
-            step={1}
-            className="settings-number-input"
-            value={intervalInput}
-            onChange={(e) => setIntervalInput(e.target.value)}
-            onBlur={commitInterval}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                commitInterval();
-              }
-            }}
-          />
-        </div>
+        {!isWebRuntime ? (
+          <div className="settings-row">
+            <span className="settings-description">{t('settings.general.autoSaveDesc')}</span>
+            <input
+              type="number"
+              min={1}
+              step={1}
+              className="settings-number-input"
+              value={intervalInput}
+              onChange={(e) => setIntervalInput(e.target.value)}
+              onBlur={commitInterval}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  commitInterval();
+                }
+              }}
+            />
+          </div>
+        ) : null}
         {isWebRuntime ? (
           <>
             <div className="settings-row">

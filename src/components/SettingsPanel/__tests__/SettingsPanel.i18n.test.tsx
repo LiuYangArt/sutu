@@ -198,11 +198,15 @@ describe('SettingsPanel language selector', () => {
     const toggle = screen.getByLabelText('Continuous web draft autosave') as HTMLInputElement;
     expect(toggle.checked).toBe(true);
     expect(
+      screen.queryByText('Desktop: save the current document every N minutes')
+    ).not.toBeInTheDocument();
+    expect(
       screen.getByText(
         'Web only: save browser drafts after stroke end or an idle window instead of interrupting active drawing.'
       )
     ).toBeInTheDocument();
     expect(screen.getByLabelText('Web draft save interval')).toHaveValue(10);
+    expect(screen.getAllByRole('spinbutton')).toHaveLength(1);
 
     act(() => {
       fireEvent.click(toggle);
