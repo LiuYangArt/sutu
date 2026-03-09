@@ -34,6 +34,7 @@ import { useMoveTool } from './useMoveTool';
 import { useGlobalExports } from './useGlobalExports';
 import { useKeyboardShortcuts } from './useKeyboardShortcuts';
 import { usePointerHandlers } from './usePointerHandlers';
+import { useCanvasTouchGestures, type TouchGesturePoint } from './useCanvasTouchGestures';
 import { useStrokeProcessor } from './useStrokeProcessor';
 import { useGradientTool, type GradientPreviewPayload } from './useGradientTool';
 import { SelectionOverlay } from './SelectionOverlay';
@@ -4403,6 +4404,45 @@ export function Canvas() {
     onBeforeCanvasMutation,
   });
 
+  const cancelMainTouchPointerSession = useCallback(
+    (touch: TouchGesturePoint) => {
+      handlePointerCancel({
+        nativeEvent: {
+          pointerId: touch.pointerId,
+          pointerType: 'touch',
+          clientX: touch.clientX,
+          clientY: touch.clientY,
+          screenX: touch.clientX,
+          screenY: touch.clientY,
+          pressure: 0,
+          tiltX: 0,
+          tiltY: 0,
+          twist: 0,
+          button: 0,
+          buttons: 0,
+          isPrimary: false,
+          isTrusted: true,
+          type: 'pointercancel',
+          getCoalescedEvents: () => [],
+        } as unknown as PointerEvent,
+      } as React.PointerEvent<HTMLDivElement>);
+    },
+    [handlePointerCancel]
+  );
+
+  const {
+    handlePointerDown: handleTouchGesturePointerDown,
+    handlePointerMove: handleTouchGesturePointerMove,
+    handlePointerUp: handleTouchGesturePointerUp,
+    handlePointerCancel: handleTouchGesturePointerCancel,
+    handleLostPointerCapture: handleTouchGestureLostPointerCapture,
+  } = useCanvasTouchGestures({
+    containerRef,
+    pan,
+    setScale,
+    cancelMainPointerSession: cancelMainTouchPointerSession,
+  });
+
   useEffect(() => {
     rawPointerIngressHandlerRef.current = handleRawPointerIngressEvents;
     return () => {
@@ -4534,6 +4574,10 @@ export function Canvas() {
 
   const handleCanvasPointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
+      if (handleTouchGesturePointerDown(e)) {
+        return;
+      }
+
       if (freeTransform.isActive && e.button === 2) {
         e.preventDefault();
         openTransformContextMenu(e.clientX, e.clientY);
@@ -4580,7 +4624,48 @@ export function Canvas() {
       openBrushQuickPanel,
       closeBrushQuickPanel,
       handlePointerDown,
+      handleTouchGesturePointerDown,
     ]
+  );
+
+  const handleCanvasPointerMove = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (handleTouchGesturePointerMove(e)) {
+        return;
+      }
+      handlePointerMove(e);
+    },
+    [handlePointerMove, handleTouchGesturePointerMove]
+  );
+
+  const handleCanvasPointerUp = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (handleTouchGesturePointerUp(e)) {
+        return;
+      }
+      handlePointerUp(e);
+    },
+    [handlePointerUp, handleTouchGesturePointerUp]
+  );
+
+  const handleCanvasPointerCancel = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (handleTouchGesturePointerCancel(e)) {
+        return;
+      }
+      handlePointerCancel(e);
+    },
+    [handlePointerCancel, handleTouchGesturePointerCancel]
+  );
+
+  const handleCanvasLostPointerCapture = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (handleTouchGestureLostPointerCapture(e)) {
+        return;
+      }
+      handlePointerCancel(e);
+    },
+    [handlePointerCancel, handleTouchGestureLostPointerCapture]
   );
 
   const handleCanvasContextMenu = useCallback(
@@ -4624,9 +4709,10 @@ export function Canvas() {
       className="canvas-container"
       tabIndex={-1}
       onPointerDown={handleCanvasPointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerUp}
-      onPointerCancel={handlePointerCancel}
+      onPointerMove={handleCanvasPointerMove}
+      onPointerUp={handleCanvasPointerUp}
+      onPointerCancel={handleCanvasPointerCancel}
+      onLostPointerCapture={handleCanvasLostPointerCapture}
       onContextMenu={handleCanvasContextMenu}
       onDoubleClick={handleCanvasDoubleClick}
       // Note: onPointerEnter cursor handling is done by native event listener
