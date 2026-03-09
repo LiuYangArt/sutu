@@ -66,6 +66,8 @@ describe('settings store newFile persistence', () => {
         language: 'en-US',
         languageMode: 'auto',
         autosaveIntervalMinutes: 10,
+        enableContinuousWebDraftAutosave: true,
+        webDraftAutosaveIntervalSeconds: 10,
         openLastFileOnStartup: true,
         recentFiles: [],
         selectionAutoFillEnabled: false,
@@ -135,6 +137,8 @@ describe('settings store newFile persistence', () => {
     expect(state.brush.cursorLodDebug).toEqual(DEFAULT_CURSOR_LOD_DEBUG_SETTINGS);
     expect('colorBlendMode' in (state.brush as unknown as Record<string, unknown>)).toBe(false);
     expect(state.general.autosaveIntervalMinutes).toBe(10);
+    expect(state.general.enableContinuousWebDraftAutosave).toBe(true);
+    expect(state.general.webDraftAutosaveIntervalSeconds).toBe(10);
     expect(state.general.openLastFileOnStartup).toBe(true);
     expect(state.general.language).toBe('en-US');
     expect(state.general.languageMode).toBe('auto');
@@ -300,6 +304,8 @@ describe('settings store newFile persistence', () => {
     expect(state.general.language).toBe('en-US');
     expect(state.general.languageMode).toBe('auto');
     expect(state.general.autosaveIntervalMinutes).toBe(6);
+    expect(state.general.enableContinuousWebDraftAutosave).toBe(true);
+    expect(state.general.webDraftAutosaveIntervalSeconds).toBe(10);
     expect(state.general.openLastFileOnStartup).toBe(false);
     expect(state.general.recentFiles).toEqual(['C:\\legacy.psd']);
   });
@@ -330,6 +336,8 @@ describe('settings store newFile persistence', () => {
 
     await useSettingsStore.getState()._loadSettings();
     useSettingsStore.getState().setAutosaveIntervalMinutes(15);
+    useSettingsStore.getState().setEnableContinuousWebDraftAutosave(false);
+    useSettingsStore.getState().setWebDraftAutosaveIntervalSeconds(12);
     useSettingsStore.getState().setOpenLastFileOnStartup(false);
     useSettingsStore.getState().setQuickExport({
       lastPath: 'D:\\exports\\sample.png',
@@ -355,6 +363,8 @@ describe('settings store newFile persistence', () => {
         language?: string;
         languageMode?: string;
         autosaveIntervalMinutes?: number;
+        enableContinuousWebDraftAutosave?: boolean;
+        webDraftAutosaveIntervalSeconds?: number;
         openLastFileOnStartup?: boolean;
         recentFiles?: string[];
         selectionAutoFillEnabled?: boolean;
@@ -381,6 +391,8 @@ describe('settings store newFile persistence', () => {
       };
     };
     expect(parsed.general?.autosaveIntervalMinutes).toBe(15);
+    expect(parsed.general?.enableContinuousWebDraftAutosave).toBe(false);
+    expect(parsed.general?.webDraftAutosaveIntervalSeconds).toBe(12);
     expect(parsed.general?.openLastFileOnStartup).toBe(false);
     expect(parsed.general?.language).toBe('en-US');
     expect(parsed.general?.languageMode).toBe('auto');
@@ -722,6 +734,7 @@ describe('settings store newFile persistence', () => {
           language: 'en-US',
           languageMode: 'manual',
           autosaveIntervalMinutes: 12,
+          enableContinuousWebDraftAutosave: false,
           openLastFileOnStartup: true,
           recentFiles: [],
           selectionAutoFillEnabled: true,
@@ -736,6 +749,7 @@ describe('settings store newFile persistence', () => {
     await useSettingsStore.getState()._loadSettings();
     expect(useSettingsStore.getState().general.language).toBe('en-US');
     expect(useSettingsStore.getState().general.languageMode).toBe('manual');
+    expect(useSettingsStore.getState().general.enableContinuousWebDraftAutosave).toBe(false);
     expect(useSettingsStore.getState().general.selectionAutoFillEnabled).toBe(true);
     expect(useSettingsStore.getState().general.selectionPreviewTranslucent).toBe(false);
     expect(useSettingsStore.getState().general.selectionAutoFillOpacity).toBe(0.35);
@@ -751,6 +765,7 @@ describe('settings store newFile persistence', () => {
       general?: {
         language?: string;
         languageMode?: string;
+        enableContinuousWebDraftAutosave?: boolean;
         selectionAutoFillEnabled?: boolean;
         selectionPreviewTranslucent?: boolean;
         selectionAutoFillOpacity?: number;
@@ -758,6 +773,7 @@ describe('settings store newFile persistence', () => {
     };
     expect(parsed.general?.language).toBe('en-US');
     expect(parsed.general?.languageMode).toBe('manual');
+    expect(parsed.general?.enableContinuousWebDraftAutosave).toBe(false);
     expect(parsed.general?.selectionAutoFillEnabled).toBe(false);
     expect(parsed.general?.selectionPreviewTranslucent).toBe(true);
     expect(parsed.general?.selectionAutoFillOpacity).toBe(0.72);

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, type RefObject, type MutableRefObject }
 import { clearPointBuffer, useTabletStore } from '@/stores/tablet';
 import type { BrushLineMode, ToolType } from '@/stores/tool';
 import { Layer } from '@/stores/document';
+import { useFileStore } from '@/stores/file';
 import { useUiInteractionStore } from '@/stores/uiInteraction';
 import { LatencyProfiler } from '@/benchmark/LatencyProfiler';
 import { LayerRenderer } from '@/utils/layerRenderer';
@@ -2656,6 +2657,7 @@ export function usePointerHandlers({
       onBeforeCanvasMutation?.();
 
       isDrawingRef.current = true;
+      useFileStore.getState().setWebDraftStrokeActive(true);
       const fallbackTimestampMs = Number.isFinite(pe.timeStamp) ? pe.timeStamp : performance.now();
       const shouldBuildClassicImmediateSegment =
         lineMode === 'classic' && shiftPressedAtPointerDown && classicShiftAnchor !== null;
@@ -2951,6 +2953,7 @@ export function usePointerHandlers({
                 onBeforeCanvasMutation?.();
 
                 isDrawingRef.current = true;
+                useFileStore.getState().setWebDraftStrokeActive(true);
                 strokeStateRef.current = 'starting';
                 pendingEndRef.current = false;
 

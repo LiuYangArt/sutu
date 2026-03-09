@@ -18,6 +18,7 @@ function cleanupGlobals(): void {
   delete win.__canvasClearSelection;
   delete win.__getLayerImageData;
   delete win.__getLayerImageBytes;
+  delete win.__getLayerBitmapRevision;
   delete win.__getFlattenedImage;
   delete win.__getFlattenedImageBytes;
   delete win.__getThumbnail;
@@ -257,6 +258,7 @@ describe('useGlobalExports', () => {
     expect(typeof win.__canvasResize).toBe('function');
     expect(typeof win.__getLayerImageData).toBe('function');
     expect(typeof win.__getLayerImageBytes).toBe('function');
+    expect(typeof win.__getLayerBitmapRevision).toBe('function');
     expect(typeof win.__getFlattenedImage).toBe('function');
     expect(typeof win.__getFlattenedImageBytes).toBe('function');
     expect(typeof win.__getThumbnail).toBe('function');
@@ -381,6 +383,7 @@ describe('useGlobalExports', () => {
     expect(win.__canvasClearSelection).toBeUndefined();
     expect(win.__getLayerImageData).toBeUndefined();
     expect(win.__getLayerImageBytes).toBeUndefined();
+    expect(win.__getLayerBitmapRevision).toBeUndefined();
     expect(win.__getFlattenedImage).toBeUndefined();
     expect(win.__getFlattenedImageBytes).toBeUndefined();
     expect(win.__getThumbnail).toBeUndefined();

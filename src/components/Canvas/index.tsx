@@ -3142,6 +3142,7 @@ export function Canvas() {
     setGpuBrushNoReadbackPilot,
     getStrokeFinalizeDebugSnapshot,
     markGpuLayerDirty: markLayerDirty,
+    getLayerRevision,
     exportGpuLayerImageData,
     exportGpuFlattenedImageData,
     syncGpuLayerToCpu,

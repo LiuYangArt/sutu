@@ -164,6 +164,8 @@ export interface GeneralSettings {
   language: string;
   languageMode: LanguageMode;
   autosaveIntervalMinutes: number;
+  enableContinuousWebDraftAutosave: boolean;
+  webDraftAutosaveIntervalSeconds: number;
   openLastFileOnStartup: boolean;
   recentFiles: string[];
   selectionAutoFillEnabled: boolean;
@@ -247,6 +249,8 @@ interface SettingsState extends PersistedSettings {
   setLanguage: (language: string) => void;
   setLanguageMode: (mode: LanguageMode) => void;
   setAutosaveIntervalMinutes: (minutes: number) => void;
+  setEnableContinuousWebDraftAutosave: (enabled: boolean) => void;
+  setWebDraftAutosaveIntervalSeconds: (seconds: number) => void;
   setOpenLastFileOnStartup: (enabled: boolean) => void;
   setSelectionAutoFillEnabled: (enabled: boolean) => void;
   setSelectionPreviewTranslucent: (enabled: boolean) => void;
@@ -545,6 +549,11 @@ function mergeLoadedBridgeSettings(loadedBridge: unknown): BridgeSettings {
 }
 
 function clampAutosaveIntervalMinutes(value: number): number {
+  if (!Number.isFinite(value)) return 10;
+  return Math.max(1, Math.floor(value));
+}
+
+function clampWebDraftAutosaveIntervalSeconds(value: number): number {
   if (!Number.isFinite(value)) return 10;
   return Math.max(1, Math.floor(value));
 }
@@ -984,6 +993,8 @@ const defaultSettings: PersistedSettings = {
     language: 'en-US',
     languageMode: 'auto',
     autosaveIntervalMinutes: 10,
+    enableContinuousWebDraftAutosave: true,
+    webDraftAutosaveIntervalSeconds: 10,
     openLastFileOnStartup: true,
     recentFiles: [],
     selectionAutoFillEnabled: false,
@@ -1286,6 +1297,21 @@ export const useSettingsStore = create<SettingsState>()(
       const normalized = clampAutosaveIntervalMinutes(minutes);
       set((state) => {
         state.general.autosaveIntervalMinutes = normalized;
+      });
+      debouncedSave(() => get()._saveSettings());
+    },
+
+    setEnableContinuousWebDraftAutosave: (enabled) => {
+      set((state) => {
+        state.general.enableContinuousWebDraftAutosave = enabled;
+      });
+      debouncedSave(() => get()._saveSettings());
+    },
+
+    setWebDraftAutosaveIntervalSeconds: (seconds) => {
+      const normalized = clampWebDraftAutosaveIntervalSeconds(seconds);
+      set((state) => {
+        state.general.webDraftAutosaveIntervalSeconds = normalized;
       });
       debouncedSave(() => get()._saveSettings());
     },
@@ -1598,6 +1624,18 @@ export const useSettingsStore = create<SettingsState>()(
                 autosaveIntervalMinutes: clampAutosaveIntervalMinutes(
                   loaded.general.autosaveIntervalMinutes ??
                     defaultSettings.general.autosaveIntervalMinutes
+                ),
+                enableContinuousWebDraftAutosave: normalizeBoolean(
+                  loaded.general.enableContinuousWebDraftAutosave,
+                  defaultSettings.general.enableContinuousWebDraftAutosave
+                ),
+                webDraftAutosaveIntervalSeconds: clampWebDraftAutosaveIntervalSeconds(
+                  loaded.general.webDraftAutosaveIntervalSeconds ??
+                    defaultSettings.general.webDraftAutosaveIntervalSeconds
+                ),
+                openLastFileOnStartup: normalizeBoolean(
+                  loaded.general.openLastFileOnStartup,
+                  defaultSettings.general.openLastFileOnStartup
                 ),
                 recentFiles: normalizeRecentFiles(loaded.general.recentFiles),
                 selectionAutoFillEnabled: normalizeBoolean(

@@ -358,16 +358,30 @@ function AppearanceSettings() {
 function GeneralSettings() {
   const general = useSettingsStore((s) => s.general);
   const setAutosaveIntervalMinutes = useSettingsStore((s) => s.setAutosaveIntervalMinutes);
+  const setEnableContinuousWebDraftAutosave = useSettingsStore(
+    (s) => s.setEnableContinuousWebDraftAutosave
+  );
+  const setWebDraftAutosaveIntervalSeconds = useSettingsStore(
+    (s) => s.setWebDraftAutosaveIntervalSeconds
+  );
   const setOpenLastFileOnStartup = useSettingsStore((s) => s.setOpenLastFileOnStartup);
   const { t, availableLocales } = useI18n();
+  const isWebRuntime = !isTauriRuntime();
   const [intervalInput, setIntervalInput] = useState(String(general.autosaveIntervalMinutes));
-  const startupHintKey = isTauriRuntime()
-    ? 'settings.general.openLastFileOnStartupDesktopDesc'
-    : 'settings.general.openLastFileOnStartupWebDesc';
+  const [webDraftIntervalInput, setWebDraftIntervalInput] = useState(
+    String(general.webDraftAutosaveIntervalSeconds)
+  );
+  const startupHintKey = isWebRuntime
+    ? 'settings.general.openLastFileOnStartupWebDesc'
+    : 'settings.general.openLastFileOnStartupDesktopDesc';
 
   useEffect(() => {
     setIntervalInput(String(general.autosaveIntervalMinutes));
   }, [general.autosaveIntervalMinutes]);
+
+  useEffect(() => {
+    setWebDraftIntervalInput(String(general.webDraftAutosaveIntervalSeconds));
+  }, [general.webDraftAutosaveIntervalSeconds]);
 
   const commitInterval = () => {
     const parsed = Number.parseInt(intervalInput, 10);
@@ -378,6 +392,17 @@ function GeneralSettings() {
     const normalized = Math.max(1, parsed);
     setAutosaveIntervalMinutes(normalized);
     setIntervalInput(String(normalized));
+  };
+
+  const commitWebDraftInterval = () => {
+    const parsed = Number.parseInt(webDraftIntervalInput, 10);
+    if (!Number.isFinite(parsed) || parsed < 1) {
+      setWebDraftIntervalInput(String(general.webDraftAutosaveIntervalSeconds));
+      return;
+    }
+    const normalized = Math.max(1, parsed);
+    setWebDraftAutosaveIntervalSeconds(normalized);
+    setWebDraftIntervalInput(String(normalized));
   };
 
   return (
@@ -407,23 +432,68 @@ function GeneralSettings() {
 
       <div className="settings-section">
         <label className="settings-label">{t('settings.general.autoSave')}</label>
-        <div className="settings-row">
-          <span className="settings-description">{t('settings.general.autoSaveDesc')}</span>
-          <input
-            type="number"
-            min={1}
-            step={1}
-            className="settings-number-input"
-            value={intervalInput}
-            onChange={(e) => setIntervalInput(e.target.value)}
-            onBlur={commitInterval}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                commitInterval();
-              }
-            }}
-          />
-        </div>
+        {!isWebRuntime ? (
+          <div className="settings-row">
+            <span className="settings-description">{t('settings.general.autoSaveDesc')}</span>
+            <input
+              type="number"
+              min={1}
+              step={1}
+              className="settings-number-input"
+              value={intervalInput}
+              onChange={(e) => setIntervalInput(e.target.value)}
+              onBlur={commitInterval}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  commitInterval();
+                }
+              }}
+            />
+          </div>
+        ) : null}
+        {isWebRuntime ? (
+          <>
+            <div className="settings-row">
+              <span className="settings-description">
+                {t('settings.general.continuousWebDraftAutosave')}
+              </span>
+              <label className="toggle-switch">
+                <input
+                  type="checkbox"
+                  aria-label={t('settings.general.continuousWebDraftAutosave')}
+                  checked={general.enableContinuousWebDraftAutosave}
+                  onChange={(e) => setEnableContinuousWebDraftAutosave(e.target.checked)}
+                />
+                <span className="toggle-slider" />
+              </label>
+            </div>
+            <div className="settings-row">
+              <span className="settings-description">
+                {t('settings.general.continuousWebDraftAutosaveDesc')}
+              </span>
+            </div>
+            <div className="settings-row">
+              <span className="settings-description">
+                {t('settings.general.webDraftAutosaveIntervalSecondsDesc')}
+              </span>
+              <input
+                type="number"
+                min={1}
+                step={1}
+                className="settings-number-input"
+                value={webDraftIntervalInput}
+                onChange={(e) => setWebDraftIntervalInput(e.target.value)}
+                onBlur={commitWebDraftInterval}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    commitWebDraftInterval();
+                  }
+                }}
+                aria-label={t('settings.general.webDraftAutosaveIntervalSeconds')}
+              />
+            </div>
+          </>
+        ) : null}
       </div>
 
       <div className="settings-section">
