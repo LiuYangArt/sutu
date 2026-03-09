@@ -1149,7 +1149,7 @@ function App() {
       dpi: 72,
     });
     setIsReady(true);
-    useViewportStore.getState().requestCenterOnNextLayout(1920, 1080);
+    useViewportStore.getState().requestFitOnNextLayoutIfNeeded(1920, 1080);
   }, [initDocument]);
 
   useEffect(() => {
@@ -1501,7 +1501,7 @@ function App() {
       dpi: 72,
       background: { preset: v.backgroundPreset, fillColor },
     });
-    useViewportStore.getState().requestCenterOnNextLayout(v.width, v.height);
+    useViewportStore.getState().requestFitOnNextLayoutIfNeeded(v.width, v.height);
 
     setNewFileLastUsed({
       width: v.width,

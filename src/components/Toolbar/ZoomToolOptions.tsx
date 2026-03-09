@@ -1,6 +1,7 @@
 import { useViewportStore } from '@/stores/viewport';
 import { useDocumentStore } from '@/stores/document';
 import { useI18n } from '@/i18n';
+import { getDisplayScale, getSafeDevicePixelRatio } from '@/components/Canvas/canvasGeometry';
 
 export function ZoomToolOptions() {
   const { t } = useI18n();
@@ -11,7 +12,8 @@ export function ZoomToolOptions() {
     const container = document.querySelector('.canvas-container');
     if (!container) return;
     const rect = container.getBoundingClientRect();
-    zoomToFit(width, height, rect.width, rect.height);
+    const actualPixelsDisplayScale = getDisplayScale(1, getSafeDevicePixelRatio(window));
+    zoomToFit(width, height, rect.width, rect.height, actualPixelsDisplayScale);
   };
 
   return (

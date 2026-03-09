@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { useViewportStore } from '../viewport';
+import { shouldZoomToFit, useViewportStore } from '../viewport';
 
 describe('ViewportStore', () => {
   beforeEach(() => {
@@ -8,6 +8,10 @@ describe('ViewportStore', () => {
       scale: 1,
       offsetX: 0,
       offsetY: 0,
+      pendingCenteringRequestId: 0,
+      pendingCenteringCanvasWidth: null,
+      pendingCenteringCanvasHeight: null,
+      pendingCenteringMode: 'center',
       isPanning: false,
     });
   });
@@ -133,6 +137,17 @@ describe('ViewportStore', () => {
       expect(state.offsetX).toBeGreaterThan(0);
       expect(state.offsetY).toBeGreaterThan(0);
     });
+
+    it('should account for actual rendered scale when fitting on high DPI displays', () => {
+      const store = useViewportStore.getState();
+
+      store.zoomToFit(1000, 1000, 500, 500, 0.5);
+
+      const state = useViewportStore.getState();
+      expect(state.scale).toBeCloseTo(0.84);
+      expect(state.offsetX).toBeCloseTo(40);
+      expect(state.offsetY).toBeCloseTo(40);
+    });
   });
 
   describe('resetZoom', () => {
@@ -177,6 +192,29 @@ describe('ViewportStore', () => {
       state = useViewportStore.getState();
       expect(state.pendingCenteringCanvasWidth).toBeNull();
       expect(state.pendingCenteringCanvasHeight).toBeNull();
+      expect(state.pendingCenteringMode).toBe('center');
+    });
+
+    it('should queue a fit-if-needed request for the next layout pass', () => {
+      const store = useViewportStore.getState();
+
+      store.requestFitOnNextLayoutIfNeeded(2048, 2048);
+
+      const state = useViewportStore.getState();
+      expect(state.pendingCenteringRequestId).toBe(1);
+      expect(state.pendingCenteringCanvasWidth).toBe(2048);
+      expect(state.pendingCenteringCanvasHeight).toBe(2048);
+      expect(state.pendingCenteringMode).toBe('fit-if-needed');
+    });
+  });
+
+  describe('shouldZoomToFit', () => {
+    it('returns true when the canvas cannot fully fit at actual pixels', () => {
+      expect(shouldZoomToFit(2000, 1200, 800, 600, 0.5)).toBe(true);
+    });
+
+    it('returns false when actual-pixel centering already fits', () => {
+      expect(shouldZoomToFit(400, 300, 1200, 900, 0.5)).toBe(false);
     });
   });
 

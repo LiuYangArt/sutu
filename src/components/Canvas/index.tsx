@@ -8,7 +8,7 @@ import {
   type SelectionSnapshot,
 } from '@/stores/selection';
 import { useDocumentStore } from '@/stores/document';
-import { useViewportStore } from '@/stores/viewport';
+import { shouldZoomToFit, useViewportStore } from '@/stores/viewport';
 import { useTransformToolbarStore } from '@/stores/transformToolbar';
 import {
   hasFloatingSelectionSession as hasFloatingSelectionSessionStore,
@@ -794,11 +794,13 @@ export function Canvas() {
     pan,
     zoomIn,
     zoomOut,
+    zoomToFit,
     offsetX,
     offsetY,
     pendingCenteringRequestId,
     pendingCenteringCanvasWidth,
     pendingCenteringCanvasHeight,
+    pendingCenteringMode,
     resetZoomToCenter,
     clearPendingCenterOnNextLayout,
   } = useViewportStore();
@@ -826,19 +828,40 @@ export function Canvas() {
       return;
     }
 
-    resetZoomToCenter(
-      pendingCenteringCanvasWidth,
-      pendingCenteringCanvasHeight,
-      rect.width,
-      rect.height,
-      actualPixelsDisplayScale
-    );
+    if (
+      pendingCenteringMode === 'fit-if-needed' &&
+      shouldZoomToFit(
+        pendingCenteringCanvasWidth,
+        pendingCenteringCanvasHeight,
+        rect.width,
+        rect.height,
+        actualPixelsDisplayScale
+      )
+    ) {
+      zoomToFit(
+        pendingCenteringCanvasWidth,
+        pendingCenteringCanvasHeight,
+        rect.width,
+        rect.height,
+        actualPixelsDisplayScale
+      );
+    } else {
+      resetZoomToCenter(
+        pendingCenteringCanvasWidth,
+        pendingCenteringCanvasHeight,
+        rect.width,
+        rect.height,
+        actualPixelsDisplayScale
+      );
+    }
     clearPendingCenterOnNextLayout();
   }, [
     pendingCenteringRequestId,
     pendingCenteringCanvasWidth,
     pendingCenteringCanvasHeight,
+    pendingCenteringMode,
     actualPixelsDisplayScale,
+    zoomToFit,
     resetZoomToCenter,
     clearPendingCenterOnNextLayout,
   ]);
