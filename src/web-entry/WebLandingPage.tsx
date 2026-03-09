@@ -6,6 +6,7 @@ import { useSettingsStore } from '@/stores/settings';
 
 const DESKTOP_RELEASES_URL = 'https://github.com/LiuYangArt/sutu-releases';
 const DISCORD_SERVER_URL = 'https://discord.gg/nuW2KAkJEj';
+const SHOW_WEB_ENTRY_DISCORD_CARD = false;
 
 interface WebLandingPageProps {
   onOpenWebApp: () => void;
@@ -167,16 +168,18 @@ export function WebLandingPage({ onOpenWebApp }: WebLandingPageProps): JSX.Eleme
             <p className="web-entry__action-note">{t('webEntry.hero.eyebrow')}</p>
           </div>
 
-          <a
-            className="web-entry__discord-card"
-            href={DISCORD_SERVER_URL}
-            target="_blank"
-            rel="noreferrer"
-            aria-label={t('webEntry.info.discord.linkLabel')}
-          >
-            <h2>{t('webEntry.info.discord.title')}</h2>
-            <p>{t('webEntry.info.discord.body')}</p>
-          </a>
+          {SHOW_WEB_ENTRY_DISCORD_CARD ? (
+            <a
+              className="web-entry__discord-card"
+              href={DISCORD_SERVER_URL}
+              target="_blank"
+              rel="noreferrer"
+              aria-label={t('webEntry.info.discord.linkLabel')}
+            >
+              <h2>{t('webEntry.info.discord.title')}</h2>
+              <p>{t('webEntry.info.discord.body')}</p>
+            </a>
+          ) : null}
         </section>
 
         <aside className="web-entry__panel web-entry__panel--blank" aria-hidden="true" />

@@ -55,10 +55,7 @@ describe('WebLandingPage', () => {
       'href',
       'https://github.com/LiuYangArt/sutu-releases'
     );
-    expect(screen.getByRole('link', { name: 'Join Discord' })).toHaveAttribute(
-      'href',
-      'https://discord.gg/nuW2KAkJEj'
-    );
+    expect(screen.queryByRole('link', { name: 'Join Discord' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /Open repository/i })).not.toBeInTheDocument();
   });
 
