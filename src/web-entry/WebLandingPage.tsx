@@ -1,23 +1,11 @@
-import {
-  ArrowRight,
-  ArrowUpRight,
-  BookOpenText,
-  Download,
-  Languages,
-  MessageCircleMore,
-  Sparkles,
-  TriangleAlert,
-} from 'lucide-react';
+import { Languages } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '@/i18n';
-import { APP_DISPLAY_NAME } from '@/constants/appMeta';
 import { applyLanguageSelectionAndPersist } from '@/i18n/startup';
 import { useSettingsStore } from '@/stores/settings';
-import packageMeta from '../../package.json';
 
 const DESKTOP_RELEASES_URL = 'https://github.com/LiuYangArt/sutu-releases';
 const DISCORD_SERVER_URL = 'https://discord.gg/nuW2KAkJEj';
-const VERSION_NOTES_URL = 'https://github.com/LiuYangArt/sutu-releases/releases';
 
 interface WebLandingPageProps {
   onOpenWebApp: () => void;
@@ -29,11 +17,12 @@ function resolveLocaleShortLabel(localeCode: string): string {
   return localeCode.slice(0, 2).toUpperCase();
 }
 
-export function WebLandingPage({ onOpenWebApp }: WebLandingPageProps) {
+export function WebLandingPage({ onOpenWebApp }: WebLandingPageProps): JSX.Element {
   const { availableLocales, currentLocale, t } = useI18n();
   const [languageMenuOpen, setLanguageMenuOpen] = useState(false);
   const languageMenuRef = useRef<HTMLDivElement | null>(null);
   const languageMode = useSettingsStore((state) => state.general.languageMode);
+  const isEnglishLocale = currentLocale.startsWith('en');
   const currentLocaleMeta = useMemo(
     () => availableLocales.find((locale) => locale.code === currentLocale) ?? availableLocales[0],
     [availableLocales, currentLocale]
@@ -62,7 +51,7 @@ export function WebLandingPage({ onOpenWebApp }: WebLandingPageProps) {
     };
   }, [languageMenuOpen]);
 
-  const handleLocaleSelect = async (localeCode: string) => {
+  const handleLocaleSelect = async (localeCode: string): Promise<void> => {
     if (localeCode === currentLocale && languageMode === 'manual') {
       setLanguageMenuOpen(false);
       return;
@@ -73,7 +62,7 @@ export function WebLandingPage({ onOpenWebApp }: WebLandingPageProps) {
   };
 
   return (
-    <div className="web-entry">
+    <div className={`web-entry${isEnglishLocale ? ' web-entry--latin' : ''}`}>
       <div className="web-entry__atmosphere web-entry__atmosphere--mesh" />
       <div className="web-entry__atmosphere web-entry__atmosphere--grain" />
       <div className="web-entry__atmosphere web-entry__atmosphere--streak" />
@@ -126,102 +115,71 @@ export function WebLandingPage({ onOpenWebApp }: WebLandingPageProps) {
       </div>
 
       <main className="web-entry__layout">
-        <section className="web-entry__hero">
-          <div className="web-entry__eyebrow">
-            <Sparkles size={16} strokeWidth={1.8} />
-            <span>{t('webEntry.hero.eyebrow')}</span>
+        <section className="web-entry__panel web-entry__panel--light">
+          <div className="web-entry__intro">
+            <div className="web-entry__brand">
+              <p className="web-entry__brand-latin">SUTU</p>
+              <p className="web-entry__brand-zh">{t('webEntry.hero.brandZh')}</p>
+            </div>
+
+            <h1 className="web-entry__title">{t('webEntry.hero.title')}</h1>
+            <p className="web-entry__subtitle">{t('webEntry.hero.subtitle')}</p>
+            <ul
+              className="web-entry__feature-list"
+              aria-label={t('webEntry.hero.featureListLabel')}
+            >
+              <li>{t('webEntry.hero.featureInstant')}</li>
+              <li>{t('webEntry.hero.featureAbr')}</li>
+              <li>{t('webEntry.hero.featureBrushAttributes')}</li>
+            </ul>
           </div>
 
-          <div className="web-entry__brand">
-            <p className="web-entry__brand-latin">{APP_DISPLAY_NAME}</p>
-            <p className="web-entry__brand-zh">{t('webEntry.hero.brandZh')}</p>
-          </div>
-
-          <h1 className="web-entry__title">{t('webEntry.hero.title')}</h1>
-          <p className="web-entry__subtitle">{t('webEntry.hero.subtitle')}</p>
-          <ul className="web-entry__feature-list" aria-label={t('webEntry.hero.featureListLabel')}>
-            <li>{t('webEntry.hero.featureInstant')}</li>
-            <li>{t('webEntry.hero.featureAbr')}</li>
-            <li>{t('webEntry.hero.featureBrushAttributes')}</li>
-          </ul>
-          <p className="web-entry__description">{t('webEntry.hero.description')}</p>
-
-          <div className="web-entry__actions" aria-label={t('webEntry.hero.actionsLabel')}>
-            <button
-              type="button"
-              className="web-entry__action web-entry__action--primary"
-              onClick={onOpenWebApp}
-            >
-              <span>{t('webEntry.cta.openWebApp')}</span>
-              <ArrowRight size={18} strokeWidth={2} />
-            </button>
-
-            <a
-              className="web-entry__action web-entry__action--secondary"
-              href={DESKTOP_RELEASES_URL}
-              target="_blank"
-              rel="noreferrer"
-            >
-              <span>{t('webEntry.cta.downloadDesktop')}</span>
-              <Download size={18} strokeWidth={2} />
-            </a>
-
-            <a
-              className="web-entry__action web-entry__action--discord"
-              href={DISCORD_SERVER_URL}
-              target="_blank"
-              rel="noreferrer"
-            >
-              <span>{t('webEntry.cta.joinDiscord')}</span>
-              <MessageCircleMore size={18} strokeWidth={2} />
-            </a>
-          </div>
+          <section className="web-entry__tips-card" aria-labelledby="web-entry-tips-title">
+            <h2 id="web-entry-tips-title" className="web-entry__tips-title">
+              {t('webEntry.info.knownLimitations')}
+            </h2>
+            <p>{t('webEntry.info.knownLimitationsItemTablet')}</p>
+            <p>{t('webEntry.info.knownLimitationsItemPerformance')}</p>
+            <p>{t('webEntry.info.knownLimitationsItemPressure')}</p>
+          </section>
         </section>
 
-        <aside className="web-entry__aside">
-          <section className="web-entry__summary-card">
-            <span className="web-entry__summary-label">{t('webEntry.hero.versionLabel')}</span>
-            <strong className="web-entry__summary-version">v{packageMeta.version}</strong>
-          </section>
+        <section className="web-entry__panel web-entry__panel--dark">
+          <div className="web-entry__action-group">
+            <div className="web-entry__actions" aria-label={t('webEntry.hero.actionsLabel')}>
+              <button
+                type="button"
+                className="web-entry__action web-entry__action--primary"
+                onClick={onOpenWebApp}
+              >
+                <span>{t('webEntry.cta.openWebApp')}</span>
+              </button>
 
-          <section className="web-entry__info-card">
-            <div className="web-entry__info-heading">
-              <BookOpenText size={18} strokeWidth={1.8} />
-              <h2>{t('webEntry.info.versionNotes')}</h2>
+              <a
+                className="web-entry__action web-entry__action--secondary"
+                href={DESKTOP_RELEASES_URL}
+                target="_blank"
+                rel="noreferrer"
+              >
+                <span>{t('webEntry.cta.downloadDesktop')}</span>
+              </a>
             </div>
-            <p>{t('webEntry.info.versionNotesBody', { version: packageMeta.version })}</p>
-            <a href={VERSION_NOTES_URL} target="_blank" rel="noreferrer">
-              {t('webEntry.info.versionNotesLink')}
-              <ArrowUpRight size={16} strokeWidth={1.8} />
-            </a>
-          </section>
+            <p className="web-entry__action-note">{t('webEntry.hero.eyebrow')}</p>
+          </div>
 
-          <section className="web-entry__info-card">
-            <div className="web-entry__info-heading">
-              <MessageCircleMore size={18} strokeWidth={1.8} />
-              <h2>{t('webEntry.info.discord.title')}</h2>
-            </div>
+          <a
+            className="web-entry__discord-card"
+            href={DISCORD_SERVER_URL}
+            target="_blank"
+            rel="noreferrer"
+            aria-label={t('webEntry.info.discord.linkLabel')}
+          >
+            <h2>{t('webEntry.info.discord.title')}</h2>
             <p>{t('webEntry.info.discord.body')}</p>
-            <a href={DISCORD_SERVER_URL} target="_blank" rel="noreferrer">
-              {t('webEntry.info.discord.linkLabel')}
-              <ArrowUpRight size={16} strokeWidth={1.8} />
-            </a>
-          </section>
+          </a>
+        </section>
 
-          <section className="web-entry__info-card">
-            <div className="web-entry__info-heading">
-              <TriangleAlert size={18} strokeWidth={1.8} />
-              <h2>{t('webEntry.info.knownLimitations')}</h2>
-            </div>
-            <p>{t('webEntry.info.knownLimitationsBody')}</p>
-            <ul className="web-entry__limitations">
-              <li>{t('webEntry.info.knownLimitationsItemTablet')}</li>
-              <li>{t('webEntry.info.knownLimitationsItemProject')}</li>
-              <li>{t('webEntry.info.knownLimitationsItemPerformance')}</li>
-              <li>{t('webEntry.info.knownLimitationsItemPressure')}</li>
-            </ul>
-          </section>
-        </aside>
+        <aside className="web-entry__panel web-entry__panel--blank" aria-hidden="true" />
       </main>
     </div>
   );

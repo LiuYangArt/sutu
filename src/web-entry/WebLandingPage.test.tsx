@@ -50,8 +50,8 @@ describe('WebLandingPage', () => {
   it('renders CTA buttons and stable external links', () => {
     render(<WebLandingPage onOpenWebApp={vi.fn()} />);
 
-    expect(screen.getByRole('button', { name: 'Open Web App' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Download Desktop' })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: 'Open Web' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Get Desktop' })).toHaveAttribute(
       'href',
       'https://github.com/LiuYangArt/sutu-releases'
     );
@@ -68,7 +68,7 @@ describe('WebLandingPage', () => {
 
     render(<WebLandingPage onOpenWebApp={onOpenWebApp} />);
 
-    await user.click(screen.getByRole('button', { name: 'Open Web App' }));
+    await user.click(screen.getByRole('button', { name: 'Open Web' }));
 
     expect(onOpenWebApp).toHaveBeenCalledTimes(1);
   });
@@ -85,7 +85,7 @@ describe('WebLandingPage', () => {
     expect(useSettingsStore.getState().general.language).toBe('zh-CN');
     expect(useSettingsStore.getState().general.languageMode).toBe('manual');
     expect(settingsMocks.persistSettingsNow).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole('button', { name: '打开 Web App' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '打开网页版' })).toBeInTheDocument();
   });
 
   it('does not expose auto locale mode in the language menu', async () => {
