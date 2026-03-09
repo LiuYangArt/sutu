@@ -444,6 +444,7 @@ function layerV2ToLoadImagePayload(layer: LayerDataV2): LayerImageLoadPayload {
 interface ProjectSnapshotOptions {
   includeThumbnail: boolean;
   includeFlattenedImage: boolean;
+  forceRasterLayerExport?: boolean;
 }
 
 function ensureRequiredBytes(
@@ -471,6 +472,7 @@ async function buildProjectDataSnapshotV2(
     const bitmapRevision = getLayerBitmapRevision(layer.id);
     const cachedEntry = webDraftLayerExportCache.get(layer.id);
     if (
+      !options.forceRasterLayerExport &&
       bitmapRevision !== null &&
       cachedEntry &&
       cachedEntry.bitmapRevision === bitmapRevision &&
@@ -615,6 +617,7 @@ async function persistCurrentWebDraft(
     const { snapshot, metrics } = await buildProjectDataSnapshotV2({
       includeThumbnail: false,
       includeFlattenedImage: false,
+      forceRasterLayerExport: options?.force === true,
     });
 
     const persistResult = await persistWebCanvasDraft({

@@ -197,6 +197,94 @@ describe('file store autosave and startup restore', () => {
     coreMocks.getRuntimeAdapterKind.mockReturnValue('web');
     const getLayerImageBytesMock = vi.fn().mockResolvedValue([9, 8, 7]);
     const getLayerBitmapRevisionMock = vi.fn().mockReturnValue(4);
+    const nowSpy = vi.spyOn(Date, 'now');
+    const exportWindow = window as ExportWindow;
+    exportWindow.__getLayerImageBytes =
+      getLayerImageBytesMock as ExportWindow['__getLayerImageBytes'];
+    exportWindow.__getLayerBitmapRevision =
+      getLayerBitmapRevisionMock as ExportWindow['__getLayerBitmapRevision'];
+
+    useDocumentStore.setState({
+      width: 900,
+      height: 700,
+      dpi: 72,
+      layers: [
+        {
+          id: 'layer_1',
+          name: 'Layer 1',
+          type: 'raster',
+          visible: true,
+          locked: false,
+          opacity: 100,
+          blendMode: 'normal',
+        },
+      ],
+      filePath: null,
+      fileFormat: null,
+      isDirty: true,
+    });
+
+    try {
+      nowSpy.mockReturnValue(100_000);
+      const firstSaved = await useFileStore.getState().runAutoSaveTick('idle');
+      expect(firstSaved).toBe(true);
+      expect(getLayerImageBytesMock).toHaveBeenCalledTimes(1);
+
+      useDocumentStore.setState((state) => ({
+        ...state,
+        isDirty: true,
+        layers: state.layers.map((layer) =>
+          layer.id === 'layer_1' ? { ...layer, name: 'Renamed layer' } : layer
+        ),
+      }));
+
+      nowSpy.mockReturnValue(112_000);
+      const secondSaved = await useFileStore.getState().runAutoSaveTick('idle');
+      expect(secondSaved).toBe(true);
+      expect(getLayerImageBytesMock).toHaveBeenCalledTimes(1);
+
+      const restored = await loadPersistedWebCanvasDraft();
+      expect(restored.kind).toBe('success');
+      if (restored.kind !== 'success') {
+        throw new Error('expected restored web draft');
+      }
+      expect(restored.draft.snapshot.layers[0]?.name).toBe('Renamed layer');
+      const layerPngBytes = restored.draft.snapshot.layers[0]?.layerPngBytes;
+      const normalizedLayerPngBytes =
+        layerPngBytes instanceof ArrayBuffer
+          ? Array.from(new Uint8Array(layerPngBytes))
+          : Array.from(layerPngBytes ?? []);
+      expect(normalizedLayerPngBytes).toEqual([9, 8, 7]);
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  it('flushes web draft immediately even inside the normal throttle window', async () => {
+    coreMocks.getRuntimeAdapterKind.mockReturnValue('web');
+    useDocumentStore.setState({ width: 900, height: 700, dpi: 72, layers: [], isDirty: true });
+
+    await useFileStore.getState().runAutoSaveTick();
+
+    useDocumentStore.setState({ width: 1200, height: 800, dpi: 144, layers: [], isDirty: true });
+    await useFileStore.getState().flushWebDraftNow();
+
+    const restored = await loadPersistedWebCanvasDraft();
+    expect(restored.kind).toBe('success');
+    if (restored.kind !== 'success') {
+      throw new Error('expected restored web draft');
+    }
+    expect(restored.draft.width).toBe(1200);
+    expect(restored.draft.dpi).toBe(144);
+  });
+
+  it('re-exports raster PNG bytes during forced flush even when revision is unchanged', async () => {
+    coreMocks.getRuntimeAdapterKind.mockReturnValue('web');
+    const getLayerImageBytesMock = vi
+      .fn()
+      .mockResolvedValueOnce([9, 8, 7])
+      .mockResolvedValueOnce([1, 2, 3]);
+    const getLayerBitmapRevisionMock = vi.fn().mockReturnValue(4);
     const exportWindow = window as ExportWindow;
     exportWindow.__getLayerImageBytes =
       getLayerImageBytesMock as ExportWindow['__getLayerImageBytes'];
@@ -225,50 +313,27 @@ describe('file store autosave and startup restore', () => {
 
     const firstSaved = await useFileStore.getState().runAutoSaveTick('idle');
     expect(firstSaved).toBe(true);
-    expect(getLayerImageBytesMock).toHaveBeenCalledTimes(1);
 
     useDocumentStore.setState((state) => ({
       ...state,
       isDirty: true,
-      layers: state.layers.map((layer) =>
-        layer.id === 'layer_1' ? { ...layer, name: 'Renamed layer' } : layer
-      ),
     }));
 
-    const secondSaved = await useFileStore.getState().flushWebDraftNow('flush');
-    expect(secondSaved).toBe(true);
-    expect(getLayerImageBytesMock).toHaveBeenCalledTimes(1);
+    const flushed = await useFileStore.getState().flushWebDraftNow('flush');
+    expect(flushed).toBe(true);
+    expect(getLayerImageBytesMock).toHaveBeenCalledTimes(2);
 
     const restored = await loadPersistedWebCanvasDraft();
     expect(restored.kind).toBe('success');
     if (restored.kind !== 'success') {
       throw new Error('expected restored web draft');
     }
-    expect(restored.draft.snapshot.layers[0]?.name).toBe('Renamed layer');
     const layerPngBytes = restored.draft.snapshot.layers[0]?.layerPngBytes;
     const normalizedLayerPngBytes =
       layerPngBytes instanceof ArrayBuffer
         ? Array.from(new Uint8Array(layerPngBytes))
         : Array.from(layerPngBytes ?? []);
-    expect(normalizedLayerPngBytes).toEqual([9, 8, 7]);
-  });
-
-  it('flushes web draft immediately even inside the normal throttle window', async () => {
-    coreMocks.getRuntimeAdapterKind.mockReturnValue('web');
-    useDocumentStore.setState({ width: 900, height: 700, dpi: 72, layers: [], isDirty: true });
-
-    await useFileStore.getState().runAutoSaveTick();
-
-    useDocumentStore.setState({ width: 1200, height: 800, dpi: 144, layers: [], isDirty: true });
-    await useFileStore.getState().flushWebDraftNow();
-
-    const restored = await loadPersistedWebCanvasDraft();
-    expect(restored.kind).toBe('success');
-    if (restored.kind !== 'success') {
-      throw new Error('expected restored web draft');
-    }
-    expect(restored.draft.width).toBe(1200);
-    expect(restored.draft.dpi).toBe(144);
+    expect(normalizedLayerPngBytes).toEqual([1, 2, 3]);
   });
 
   it('skips continuous web draft autosave when the web-only toggle is disabled', async () => {
