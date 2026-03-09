@@ -34,6 +34,7 @@ import type {
 import type { StrokeCaptureData, StrokeReplayOptions } from '@/test/StrokeCapture';
 import { appDotStorageKey, appHyphenStorageKey } from '@/constants/appMeta';
 import { toUint8Array } from '@/platform/formats/types';
+import { encodeCanvasToPngBytes, encodeImageDataToPngBytes } from '@/utils/pngEncode';
 import type { StrokeFinalizeDebugSnapshot } from '@/utils/strokeBuffer';
 import {
   getTabletInputTraceFileHint,
@@ -183,24 +184,8 @@ function imageDataToDataUrl(imageData: ImageData): string | undefined {
   return canvas.toDataURL('image/png');
 }
 
-function dataUrlToPngBytes(dataUrl: string): Uint8Array | undefined {
-  const base64Index = dataUrl.indexOf('base64,');
-  if (base64Index < 0) return undefined;
-  const base64 = dataUrl.slice(base64Index + 'base64,'.length);
-  try {
-    const binary = atob(base64);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i += 1) {
-      bytes[i] = binary.charCodeAt(i);
-    }
-    return bytes;
-  } catch {
-    return undefined;
-  }
-}
-
 async function canvasToPngBytes(canvas: HTMLCanvasElement): Promise<Uint8Array | undefined> {
-  return Promise.resolve(dataUrlToPngBytes(canvas.toDataURL('image/png')));
+  return await encodeCanvasToPngBytes(canvas);
 }
 
 function imageDataToCanvas(imageData: ImageData): HTMLCanvasElement | null {
@@ -1011,9 +996,7 @@ export function useGlobalExports({
         try {
           const image = await exportGpuLayerImageData(layerId);
           if (image) {
-            const canvas = imageDataToCanvas(image);
-            if (!canvas) return undefined;
-            const bytes = await canvasToPngBytes(canvas);
+            const bytes = await encodeImageDataToPngBytes(image);
             return bytes ? Array.from(bytes) : undefined;
           }
         } catch (error) {
@@ -1049,9 +1032,7 @@ export function useGlobalExports({
     win.__getFlattenedImageBytes = async (): Promise<number[] | undefined> => {
       const gpuImage = await tryGpuFlattenedExportImageData('flattened');
       if (gpuImage) {
-        const canvas = imageDataToCanvas(gpuImage);
-        if (!canvas) return undefined;
-        const bytes = await canvasToPngBytes(canvas);
+        const bytes = await encodeImageDataToPngBytes(gpuImage);
         return bytes ? Array.from(bytes) : undefined;
       }
 
@@ -1102,7 +1083,8 @@ export function useGlobalExports({
       let compositeCanvas: HTMLCanvasElement | null = null;
       const gpuImage = await tryGpuFlattenedExportImageData('thumbnail');
       if (gpuImage) {
-        compositeCanvas = imageDataToCanvas(gpuImage);
+        const bytes = await encodeImageDataToPngBytes(gpuImage);
+        return bytes ? Array.from(bytes) : undefined;
       }
 
       if (!compositeCanvas) {

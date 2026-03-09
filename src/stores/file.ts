@@ -37,6 +37,7 @@ import {
   persistWebCanvasDraft,
   type WebCanvasDraftRepositoryErrorCode,
 } from './webCanvasDraftPersistence';
+import { enqueueWebDraftSave, resetWebDraftSaveQueue } from './webDraftSaveQueue';
 import { useViewportStore } from './viewport';
 
 const SESSION_FILE = 'autosave-session.json';
@@ -910,7 +911,14 @@ export const useFileStore = create<FileState>((set, get) => ({
 
   runAutoSaveTick: async (trigger = 'unknown') => {
     if (getRuntimeAdapterKind() === 'web') {
-      return await persistCurrentWebDraft(set, { trigger });
+      return await enqueueWebDraftSave(
+        {
+          force: false,
+          trigger,
+          schedule: 'background',
+        },
+        (options) => persistCurrentWebDraft(set, options)
+      );
     }
 
     const fileState = get();
@@ -975,7 +983,14 @@ export const useFileStore = create<FileState>((set, get) => ({
 
   flushWebDraftNow: async (trigger = 'flush') => {
     if (getRuntimeAdapterKind() === 'web') {
-      return await persistCurrentWebDraft(set, { force: true, trigger });
+      return await enqueueWebDraftSave(
+        {
+          force: true,
+          trigger,
+          schedule: 'immediate',
+        },
+        (options) => persistCurrentWebDraft(set, options)
+      );
     }
 
     return await get().runAutoSaveTick(trigger);
@@ -1073,6 +1088,7 @@ export const useFileStore = create<FileState>((set, get) => ({
     lastWebDraftToast = null;
     webDraftStrokeActive = false;
     clearWebDraftLayerExportCache();
+    resetWebDraftSaveQueue();
     set({
       isSaving: false,
       isLoading: false,
