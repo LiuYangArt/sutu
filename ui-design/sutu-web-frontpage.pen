@@ -1,0 +1,365 @@
+{
+  "version": "2.8",
+  "children": [
+    {
+      "type": "frame",
+      "id": "bi8Au",
+      "x": 0,
+      "y": 0,
+      "name": "SUTU Web Entry Draft",
+      "clip": true,
+      "height": 1040,
+      "fill": "#1c1c1c",
+      "children": [
+        {
+          "type": "frame",
+          "id": "2P1Ip",
+          "name": "Left Panel",
+          "width": 700,
+          "height": "fill_container",
+          "fill": "#d9d7d2",
+          "stroke": {
+            "align": "outside",
+            "thickness": 0
+          },
+          "layout": "vertical",
+          "gap": 24,
+          "padding": [
+            80,
+            36
+          ],
+          "children": [
+            {
+              "type": "frame",
+              "id": "BwiGV",
+              "name": "Intro Cluster",
+              "width": "fill_container",
+              "fill": "#d9d7d2",
+              "layout": "vertical",
+              "gap": 8,
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "2I9Mw",
+                  "name": "Brand Stack",
+                  "width": "fill_container",
+                  "fill": "#d9d7d2",
+                  "layout": "vertical",
+                  "gap": 10,
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "0Ddtf",
+                      "name": "brandTitle",
+                      "fill": "#262626",
+                      "textGrowth": "fixed-width-height",
+                      "width": 580,
+                      "height": 184,
+                      "content": "SUTU",
+                      "lineHeight": 0.86,
+                      "fontFamily": "Inter",
+                      "fontSize": 200,
+                      "fontWeight": "900"
+                    },
+                    {
+                      "type": "frame",
+                      "id": "cStvE",
+                      "name": "Brand Meta Row",
+                      "width": 580,
+                      "height": 98,
+                      "fill": "#d9d7d2",
+                      "justifyContent": "space_between",
+                      "alignItems": "end",
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "qkIAV",
+                          "name": "ZH Badge",
+                          "width": 246,
+                          "height": 98,
+                          "fill": "#262626",
+                          "padding": [
+                            14,
+                            5
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "jGTLE",
+                              "name": "badgeText",
+                              "fill": "#d9d7d2",
+                              "textGrowth": "fixed-width",
+                              "width": "fit_content(142)",
+                              "content": "速涂",
+                              "fontFamily": "Inter",
+                              "fontSize": 70,
+                              "fontWeight": "800",
+                              "letterSpacing": 1
+                            }
+                          ]
+                        },
+                        {
+                          "type": "text",
+                          "id": "JmEeG",
+                          "name": "versionText",
+                          "fill": "#323232",
+                          "content": "v0.17.3",
+                          "fontFamily": "Inter",
+                          "fontSize": 54,
+                          "fontWeight": "normal"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "FahAR",
+                  "name": "Content Cluster",
+                  "width": "fill_container",
+                  "fill": "#d9d7d2",
+                  "layout": "vertical",
+                  "gap": 12,
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "9f9sz",
+                      "name": "subtitle",
+                      "fill": "#2a2a2a",
+                      "textGrowth": "fixed-width-height",
+                      "width": 628,
+                      "height": 56,
+                      "content": "轻量化数字绘图软件",
+                      "fontFamily": "Inter",
+                      "fontSize": 38,
+                      "fontWeight": "800"
+                    },
+                    {
+                      "type": "text",
+                      "id": "iD2vO",
+                      "name": "desc",
+                      "fill": "#505050",
+                      "content": "Sutu（速涂）是一款轻量化绘图软件，\n专注于流畅的数字绘画体验",
+                      "lineHeight": 1.55,
+                      "fontFamily": "Inter",
+                      "fontSize": 19,
+                      "fontWeight": "normal"
+                    },
+                    {
+                      "type": "text",
+                      "id": "8aU6Z",
+                      "name": "bullets",
+                      "fill": "#4f4f4f",
+                      "content": "- 即开即画\n- 支持 Photoshop ABR 笔刷文件导入\n- 支持大部分经典笔刷属性",
+                      "lineHeight": 1.65,
+                      "fontFamily": "Inter",
+                      "fontSize": 18,
+                      "fontWeight": "normal"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "vDjMX",
+              "name": "Tips Card",
+              "width": 580,
+              "height": 160,
+              "fill": "#cbcbcb",
+              "stroke": {
+                "align": "outside",
+                "thickness": {
+                  "bottom": 12
+                },
+                "fill": "#2f2f2f"
+              },
+              "layout": "vertical",
+              "gap": 8,
+              "padding": [
+                5,
+                14
+              ],
+              "children": [
+                {
+                  "type": "text",
+                  "id": "s6IYG",
+                  "name": "suggestionTitle",
+                  "fill": "#353535",
+                  "content": "使用建议",
+                  "fontFamily": "Inter",
+                  "fontSize": 34,
+                  "fontWeight": "500"
+                },
+                {
+                  "type": "text",
+                  "id": "5jV1F",
+                  "name": "suggestionBody",
+                  "fill": "#585858",
+                  "content": "适合快速草图、配色尝试和灵感记录。\n不同浏览器和设备上的流畅度会有差异，体验以你的当前环境为准。\n网页版 Windows 下如需压感，需要在数位板驱动里开启 Windows Ink。",
+                  "lineHeight": 1.55,
+                  "fontFamily": "Inter",
+                  "fontSize": 14,
+                  "fontWeight": "normal"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "XaKpS",
+          "name": "Center Panel",
+          "width": 560,
+          "height": "fill_container",
+          "fill": "#222222",
+          "layout": "vertical",
+          "gap": 12,
+          "padding": [
+            100,
+            24
+          ],
+          "children": [
+            {
+              "type": "frame",
+              "id": "in34i",
+              "name": "Action Cluster",
+              "width": "fill_container",
+              "fill": "#222222",
+              "layout": "vertical",
+              "gap": 4,
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "TN4Lm",
+                  "name": "Actions Row",
+                  "width": "fill_container",
+                  "fill": "#222222",
+                  "gap": 16,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "7JqgL",
+                      "name": "Open Web",
+                      "width": 236,
+                      "height": 76,
+                      "fill": "#67c4ea",
+                      "cornerRadius": 8,
+                      "layout": "vertical",
+                      "padding": [
+                        10,
+                        15
+                      ],
+                      "justifyContent": "end",
+                      "alignItems": "end",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "F4WlX",
+                          "name": "btnWebText",
+                          "fill": "#262626",
+                          "content": "打开网页版",
+                          "fontFamily": "Inter",
+                          "fontSize": 27,
+                          "fontWeight": "800"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "KeKAI",
+                      "name": "Download Desktop",
+                      "width": 256,
+                      "height": 76,
+                      "fill": "#67c4ea",
+                      "cornerRadius": 8,
+                      "layout": "vertical",
+                      "padding": [
+                        10,
+                        15
+                      ],
+                      "justifyContent": "end",
+                      "alignItems": "end",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "MqFFX",
+                          "name": "btnDesktopText",
+                          "fill": "#262626",
+                          "content": "下载桌面版",
+                          "fontFamily": "Inter",
+                          "fontSize": 27,
+                          "fontWeight": "800"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "id": "vLwlz",
+                  "name": "noteText",
+                  "fill": "#68c8f0",
+                  "textGrowth": "fixed-width-height",
+                  "width": 236,
+                  "height": "fit_content(23)",
+                  "content": "即开即画",
+                  "fontFamily": "Inter",
+                  "fontSize": 16,
+                  "fontWeight": "500"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "p8aQD",
+              "name": "Discord Card",
+              "width": "fill_container",
+              "fill": "#67c4ea",
+              "cornerRadius": 8,
+              "layout": "vertical",
+              "gap": 16,
+              "padding": [
+                22,
+                18
+              ],
+              "children": [
+                {
+                  "type": "text",
+                  "id": "SBoB7",
+                  "name": "discordTitle",
+                  "fill": "#282828",
+                  "content": "加入DISCORD社区",
+                  "fontFamily": "Inter",
+                  "fontSize": 37,
+                  "fontWeight": "900"
+                },
+                {
+                  "type": "text",
+                  "id": "Q2mPd",
+                  "name": "discordBody",
+                  "fill": "#35535f",
+                  "content": "Discord 服务器里已经接入客服机器人，现在这里\n是反馈 Bug、提交需求和留下建议的优先入口",
+                  "lineHeight": 1.6,
+                  "fontFamily": "Inter",
+                  "fontSize": 15,
+                  "fontWeight": "normal"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "cR0Z5",
+          "name": "Right Panel",
+          "width": 320,
+          "height": "fill_container",
+          "fill": "#d9d7d2",
+          "layout": "vertical"
+        }
+      ]
+    }
+  ]
+}
