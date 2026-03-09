@@ -3444,7 +3444,6 @@ export function Canvas() {
     saveStrokeToHistory,
     discardCapturedStrokeHistory,
     updateThumbnail,
-    markLayerDirty,
   });
 
   const previousLineToolRef = useRef<ToolType | null>(currentTool);

@@ -110,7 +110,6 @@ interface UseStrokeProcessorParams {
   saveStrokeToHistory: () => void;
   discardCapturedStrokeHistory: () => void;
   updateThumbnail: (layerId: string) => void;
-  markLayerDirty: (layerId: string) => void;
 }
 
 function drawDebugRects(
@@ -196,7 +195,6 @@ export function useStrokeProcessor({
   saveStrokeToHistory,
   discardCapturedStrokeHistory,
   updateThumbnail,
-  markLayerDirty,
 }: UseStrokeProcessorParams) {
   // Get the active layer's context for drawing
   const getActiveLayerCtx = useCallback(() => {
@@ -662,7 +660,7 @@ export function useStrokeProcessor({
     if (persistHistoryEntry) {
       saveStrokeToHistory();
       if (activeLayerId) {
-        markLayerDirty(activeLayerId);
+        useFileStore.getState().invalidateWebDraftLayerExportCache(activeLayerId);
         updateThumbnail(activeLayerId);
       }
     } else {
@@ -694,7 +692,6 @@ export function useStrokeProcessor({
     saveStrokeToHistory,
     discardCapturedStrokeHistory,
     activeLayerId,
-    markLayerDirty,
     updateThumbnail,
     getLastDabPosition,
     getLastDabSample,

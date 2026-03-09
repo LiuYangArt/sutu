@@ -336,6 +336,69 @@ describe('file store autosave and startup restore', () => {
     expect(normalizedLayerPngBytes).toEqual([1, 2, 3]);
   });
 
+  it('re-exports raster PNG bytes after the cache is invalidated for a changed layer', async () => {
+    coreMocks.getRuntimeAdapterKind.mockReturnValue('web');
+    const getLayerImageBytesMock = vi
+      .fn()
+      .mockResolvedValueOnce([9, 8, 7])
+      .mockResolvedValueOnce([3, 2, 1]);
+    const getLayerBitmapRevisionMock = vi.fn().mockReturnValue(4);
+    const nowSpy = vi.spyOn(Date, 'now');
+    const exportWindow = window as ExportWindow;
+    exportWindow.__getLayerImageBytes =
+      getLayerImageBytesMock as ExportWindow['__getLayerImageBytes'];
+    exportWindow.__getLayerBitmapRevision =
+      getLayerBitmapRevisionMock as ExportWindow['__getLayerBitmapRevision'];
+
+    useDocumentStore.setState({
+      width: 900,
+      height: 700,
+      dpi: 72,
+      layers: [
+        {
+          id: 'layer_1',
+          name: 'Layer 1',
+          type: 'raster',
+          visible: true,
+          locked: false,
+          opacity: 100,
+          blendMode: 'normal',
+        },
+      ],
+      filePath: null,
+      fileFormat: null,
+      isDirty: true,
+    });
+
+    try {
+      nowSpy.mockReturnValue(100_000);
+      const firstSaved = await useFileStore.getState().runAutoSaveTick('idle');
+      expect(firstSaved).toBe(true);
+
+      useFileStore.getState().invalidateWebDraftLayerExportCache('layer_1');
+      useDocumentStore.setState((state) => ({ ...state, isDirty: true }));
+
+      nowSpy.mockReturnValue(112_000);
+      const secondSaved = await useFileStore.getState().runAutoSaveTick('idle');
+      expect(secondSaved).toBe(true);
+      expect(getLayerImageBytesMock).toHaveBeenCalledTimes(2);
+
+      const restored = await loadPersistedWebCanvasDraft();
+      expect(restored.kind).toBe('success');
+      if (restored.kind !== 'success') {
+        throw new Error('expected restored web draft');
+      }
+      const layerPngBytes = restored.draft.snapshot.layers[0]?.layerPngBytes;
+      const normalizedLayerPngBytes =
+        layerPngBytes instanceof ArrayBuffer
+          ? Array.from(new Uint8Array(layerPngBytes))
+          : Array.from(layerPngBytes ?? []);
+      expect(normalizedLayerPngBytes).toEqual([3, 2, 1]);
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
   it('skips continuous web draft autosave when the web-only toggle is disabled', async () => {
     coreMocks.getRuntimeAdapterKind.mockReturnValue('web');
     await persistWebCanvasDraft({

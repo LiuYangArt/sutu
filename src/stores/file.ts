@@ -137,6 +137,7 @@ interface FileState {
   flushWebDraftNow: (trigger?: WebDraftSaveTrigger) => Promise<boolean>;
   restoreOnStartup: () => Promise<boolean>;
   setWebDraftStrokeActive: (active: boolean) => void;
+  invalidateWebDraftLayerExportCache: (layerIds?: string | string[]) => void;
   reset: () => void;
 }
 
@@ -172,6 +173,18 @@ function getLayerBitmapRevision(layerId: string): number | null {
 
 function clearWebDraftLayerExportCache(): void {
   webDraftLayerExportCache.clear();
+}
+
+function invalidateWebDraftLayerExportCacheEntries(layerIds?: string | string[]): void {
+  if (!layerIds) {
+    clearWebDraftLayerExportCache();
+    return;
+  }
+
+  const normalizedLayerIds = typeof layerIds === 'string' ? [layerIds] : layerIds;
+  for (const layerId of normalizedLayerIds) {
+    webDraftLayerExportCache.delete(layerId);
+  }
 }
 
 function reconcileWebDraftLayerExportCache(layers: Layer[]): void {
@@ -1084,6 +1097,10 @@ export const useFileStore = create<FileState>((set, get) => ({
   setWebDraftStrokeActive: (active) => {
     webDraftStrokeActive = active;
     set({ webDraftStrokeActive: active });
+  },
+
+  invalidateWebDraftLayerExportCache: (layerIds) => {
+    invalidateWebDraftLayerExportCacheEntries(layerIds);
   },
 
   reset: () => {
