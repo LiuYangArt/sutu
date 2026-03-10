@@ -46,6 +46,12 @@ type TestWindow = Window & {
       error?: string;
     }>;
   }>;
+  __tabletInputTraceGet?: () => boolean;
+  __tabletInputTraceSet?: (enabled: boolean) => Promise<{
+    frontendEnabled: boolean;
+    backendEnabled: boolean;
+    traceFile: { baseDir: 'AppConfig'; relativePath: string };
+  }>;
 };
 
 function createFixedCapture(): StrokeCaptureData {
@@ -119,6 +125,15 @@ describe('DebugPanel', () => {
     (window as TestWindow).__gpuBrushCommitReadbackModeSet = vi.fn(() => true);
     (window as TestWindow).__gpuBrushNoReadbackPilot = vi.fn(() => false);
     (window as TestWindow).__gpuBrushNoReadbackPilotSet = vi.fn(() => true);
+    (window as TestWindow).__tabletInputTraceGet = vi.fn(() => false);
+    (window as TestWindow).__tabletInputTraceSet = vi.fn(async (enabled: boolean) => ({
+      frontendEnabled: enabled,
+      backendEnabled: enabled,
+      traceFile: {
+        baseDir: 'AppConfig' as const,
+        relativePath: 'debug/tablet-input-trace.ndjson',
+      },
+    }));
     (window as TestWindow).__strokeCaptureStart = vi.fn(() => true);
     (window as TestWindow).__strokeCaptureStop = vi.fn(() => createFixedCapture());
     (window as TestWindow).__strokeCaptureSaveFixed = vi.fn(async () => ({
@@ -168,6 +183,8 @@ describe('DebugPanel', () => {
     delete (window as TestWindow).__gpuBrushCommitReadbackModeSet;
     delete (window as TestWindow).__gpuBrushNoReadbackPilot;
     delete (window as TestWindow).__gpuBrushNoReadbackPilotSet;
+    delete (window as TestWindow).__tabletInputTraceGet;
+    delete (window as TestWindow).__tabletInputTraceSet;
     delete (window as TestWindow).__strokeCaptureStart;
     delete (window as TestWindow).__strokeCaptureStop;
     delete (window as TestWindow).__strokeCaptureSaveFixed;
@@ -375,6 +392,37 @@ describe('DebugPanel', () => {
       screen.getByText(
         'No-Readback active: Undo/Redo use on-demand GPU-to-CPU sync; export uses GPU export readback path.'
       )
+    ).toBeInTheDocument();
+  });
+
+  it('Tablet Trace 开关调用全局 API 并同步状态提示', async () => {
+    const user = userEvent.setup();
+    let traceEnabled = false;
+    const getTraceSpy = vi.fn(() => traceEnabled);
+    const setTraceSpy = vi.fn(async (enabled: boolean) => {
+      traceEnabled = enabled;
+      return {
+        frontendEnabled: enabled,
+        backendEnabled: enabled,
+        traceFile: {
+          baseDir: 'AppConfig' as const,
+          relativePath: 'debug/tablet-input-trace.ndjson',
+        },
+      };
+    });
+    (window as TestWindow).__tabletInputTraceGet = getTraceSpy;
+    (window as TestWindow).__tabletInputTraceSet = setTraceSpy;
+
+    render(<DebugPanel canvas={document.createElement('canvas')} onClose={() => undefined} />);
+
+    await user.click(screen.getByRole('button', { name: 'Tablet Trace: OFF' }));
+
+    expect(setTraceSpy).toHaveBeenCalledWith(true);
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Tablet Trace: ON' })).toBeInTheDocument();
+    });
+    expect(
+      screen.getByText('Tablet Trace ON | backend=ON | AppConfig/debug/tablet-input-trace.ndjson')
     ).toBeInTheDocument();
   });
 

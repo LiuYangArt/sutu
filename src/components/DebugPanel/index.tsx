@@ -133,6 +133,17 @@ type RAfFrameSlice = {
   frameCount: number;
 };
 
+type TabletInputTraceToggleResult = {
+  frontendEnabled: boolean;
+  backendEnabled: boolean;
+  traceFile: { baseDir: 'AppConfig'; relativePath: string };
+};
+
+type DebugPanelWindow = Window & {
+  __tabletInputTraceGet?: () => boolean;
+  __tabletInputTraceSet?: (enabled: boolean) => Promise<TabletInputTraceToggleResult>;
+};
+
 type Phase6B3RoundResult = {
   mode: GpuBrushCommitReadbackMode;
   sequenceIndex: number;
@@ -786,6 +797,16 @@ function readBatchUnionFlag(): boolean {
   return typeof flag === 'boolean' ? flag : true;
 }
 
+function getDebugPanelWindow(): DebugPanelWindow | null {
+  if (typeof window === 'undefined') return null;
+  return window as DebugPanelWindow;
+}
+
+function readTabletInputTraceFlag(): boolean {
+  const getter = getDebugPanelWindow()?.__tabletInputTraceGet;
+  return typeof getter === 'function' ? Boolean(getter()) : false;
+}
+
 function ActionGrid({
   onRunTest,
   isRunning,
@@ -834,6 +855,9 @@ export function DebugPanel({ canvas, onClose }: DebugPanelProps) {
   const [copiedResultIndex, setCopiedResultIndex] = useState<number | null>(null);
   const [debugRectsEnabled, setDebugRectsEnabled] = useState(readDebugRectsFlag);
   const [batchUnionEnabled, setBatchUnionEnabled] = useState(readBatchUnionFlag);
+  const [tabletInputTraceEnabled, setTabletInputTraceEnabled] = useState(readTabletInputTraceFlag);
+  const [tabletInputTraceBusy, setTabletInputTraceBusy] = useState(false);
+  const [tabletInputTraceMessage, setTabletInputTraceMessage] = useState<string>('');
   const [gpuDiagResetMessage, setGpuDiagResetMessage] = useState<string>('');
   const [gpuLayerStackStats, setGpuLayerStackStats] =
     useState<GpuLayerStackCacheStatsSnapshot | null>(null);
@@ -966,6 +990,40 @@ export function DebugPanel({ canvas, onClose }: DebugPanelProps) {
   useEffect(() => {
     refreshGpuSelectionPipelineV2State();
   }, [refreshGpuSelectionPipelineV2State]);
+
+  useEffect(() => {
+    setTabletInputTraceEnabled(readTabletInputTraceFlag());
+  }, []);
+
+  const toggleTabletInputTrace = useCallback(async () => {
+    const debugWindow = getDebugPanelWindow();
+    const getter = debugWindow?.__tabletInputTraceGet;
+    const setter = debugWindow?.__tabletInputTraceSet;
+    if (typeof setter !== 'function') {
+      setTabletInputTraceMessage('Tablet trace API unavailable');
+      return;
+    }
+
+    const next = typeof getter === 'function' ? !getter() : !tabletInputTraceEnabled;
+    setTabletInputTraceBusy(true);
+    try {
+      const result = await setter(next);
+      const current =
+        typeof getter === 'function' ? Boolean(getter()) : Boolean(result.frontendEnabled);
+      setTabletInputTraceEnabled(current);
+      setTabletInputTraceMessage(
+        `Tablet Trace ${current ? 'ON' : 'OFF'} | backend=${result.backendEnabled ? 'ON' : 'OFF'} | ${result.traceFile.baseDir}/${result.traceFile.relativePath}`
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      setTabletInputTraceEnabled(
+        typeof getter === 'function' ? Boolean(getter()) : tabletInputTraceEnabled
+      );
+      setTabletInputTraceMessage(`Tablet Trace toggle failed: ${message}`);
+    } finally {
+      setTabletInputTraceBusy(false);
+    }
+  }, [tabletInputTraceEnabled]);
 
   const toggleNoReadbackPilot = useCallback(() => {
     const getter = window.__gpuBrushNoReadbackPilot;
@@ -2182,6 +2240,23 @@ export function DebugPanel({ canvas, onClose }: DebugPanelProps) {
                 <span>Batch-Union Preview</span>
               </button>
             </div>
+            <div className="debug-button-row" style={{ marginTop: '8px' }}>
+              <button
+                className={`debug-btn secondary ${tabletInputTraceEnabled ? 'active' : ''}`}
+                onClick={() => {
+                  void toggleTabletInputTrace();
+                }}
+                disabled={tabletInputTraceBusy}
+                title="window.__tabletInputTraceSet(true/false)"
+              >
+                <span>Tablet Trace: {tabletInputTraceEnabled ? 'ON' : 'OFF'}</span>
+              </button>
+            </div>
+            {tabletInputTraceMessage && (
+              <div className="debug-note" style={{ marginTop: '6px' }}>
+                {tabletInputTraceMessage}
+              </div>
+            )}
             {isDevBuild && (
               <div className="debug-button-row" style={{ marginTop: '8px' }}>
                 <button
