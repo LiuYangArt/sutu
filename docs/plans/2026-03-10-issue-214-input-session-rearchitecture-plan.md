@@ -792,3 +792,153 @@ flush 应该是“隔离 / 丢弃 / 诊断”的辅助动作，不应重新参�
    - low-pressure 最小可消费策略  
    - ingress pre-down tail 噪声收口  
    - teardown reason 显式化与 trace 诊断增强。
+
+## 16. 2026-03-10 新 Trace 判因与下一轮修复计划（23:34 Asia/Shanghai）
+
+### 16.1 新样本结论（用户反馈“长距离也会丢”）
+
+样本：`C:\Users\LiuYang\AppData\Roaming\com.sutu\debug\tablet-input-trace.ndjson`（`LastWriteTime=2026-03-10 23:34:27`）。
+
+关键读数：
+
+1. `low_pressure_accepted_events = 861`
+2. `low_pressure_session_drop_events = 0`
+3. `low_pressure_input_without_dabs = 2`（按 low-pressure 分类口径，`0.232%`）
+4. `frontend.anomaly.input_without_dabs = 28`（其中 `16` 条最终 `dabs_count=0` 未恢复）
+5. `frontend.anomaly.native_missing_with_pointer = 8`
+6. `frontend.anomaly.native_down_without_seed = 37`
+7. `frontend.anomaly.native_seq_rewind_recovery_fail = 25`
+8. `frontend.recv.proximity_leave = 29`，`frontend.recv.synthetic_native_up = 13`
+9. `frontend.ingress.drop_gesture = 12`
+10. `native_pump_primary_consume_rate = 0`（主链仍未回退到 pump）
+
+直接判断：
+
+1. “低压防抖过严”不是唯一主因；它仅解释小部分低压样本。
+2. 当前至少存在两类问题：
+   1. **阶段A（consume 前）**：`recv_native` 已到，但在 `proximity/synthetic_up/gate` 边界出现 `native_missing_with_pointer` 与 `drop_before_consume`。
+   2. **阶段B（consume 后）**：`native_fallback + native_tick + move` 已进入消费，但 `pipeline_dabs=0`，且一部分样本位移并非微抖动（单步约 `1~2.24px`，局部空洞可达 `3.6~5.1px`）。
+
+### 16.2 失效阶段定位（回答“他是在什么阶段出的问题”）
+
+本轮结论：问题主要出在以下两个阶段，而不是 brush smoothing 阶段：
+
+1. **输入会话阶段（Ingress Consume 前）**
+   - 症状：`native_missing_with_pointer`、`drop_before_consume`、`native_down_without_seed` 与 `seq_rewind_recovery_fail` 在 `proximity_leave/enter` 高频切换窗口聚集。
+   - 影响：会出现整段甚至整笔“原生事件到了但没进入正式消费”。
+2. **点到 Dab 发射阶段（Consume 后、Render 前）**
+   - 症状：`frontend.anomaly.input_without_dabs` 中存在 `dabs_count=0` 未恢复，且不限于极低压微位移。
+   - 影响：用户体感为“中低压连续移动时局部断线/空洞”，并非纯可见能量过低。
+
+### 16.3 下一轮修复计划（遵守 Krita 对齐与本计划边界）
+
+#### P0-A：修复 `proximity/synthetic_up` 边界的 consume 前丢失
+
+目标：
+
+1. 降低 `native_missing_with_pointer`。
+2. 降低 `native_down_without_seed` 与 `seq_rewind_recovery_fail` 在 proximity 边界窗口的异常堆积。
+
+动作：
+
+1. 在 ingress/router 层引入“`proximity_leave` 后短窗口隔离规则”：
+   - 将 synthetic up 及其尾随少量 pre-down move 标记为 `stale_tail` 并快速丢弃；
+   - 仅允许新的明确 `down` 重新建会话。
+2. 对 `pointermove` 侧 `native_wait` 路径增加“连续缺包熔断 + 快速重置 read cursor”策略：
+   - 缺包 streak 到阈值后主动触发一次受控 teardown/rebase（不通过 pump 主消费）。
+3. 增补专项测试：
+   - `proximity_leave -> synthetic_up -> new_down` 不串笔且可立即重启；
+   - proximity 高频切换场景下，`drop_before_consume` 不再成段增加。
+
+验收：
+
+1. 同口径 trace 中 `native_missing_with_pointer` 显著下降（目标接近 0）。
+2. `native_down_without_seed`、`seq_rewind_recovery_fail` 较本样本明显回落并可解释。
+3. `native_pump_primary_consume_rate` 继续保持 0。
+
+#### P0-B：修复 `native_fallback move` 的非低压 `input_without_dabs`
+
+目标：
+
+1. 减少 `frontend.anomaly.input_without_dabs` 的未恢复样本（尤其 pressure `0.08~0.2` 区间）。
+2. 保持轨迹几何与 smoothing 基线不变。
+
+动作：
+
+1. 在 `pipeline_dabs=0 && phase=move` 路径引入“最小可消费 dab”判定分层：
+   - 低压（`<=0.08`）沿用现有 continuation 逻辑；
+   - 中低压（`0.08~0.2`）增加 fallback-special 的最小发射保障（仅在 `native_fallback` 路径触发）。
+2. 发射保障使用“输入点原位 dab + 最小可见能量阈值”：
+   - 不修改 spacing 采样器内部 smoothing；
+   - 不更改轨迹点位置、曲线重建与插值路径。
+3. 增补测试：
+   - `native_fallback + move + pressure 0.1~0.15 + pipeline_dabs=0` 时应至少产出 1 个 dab；
+   - 对 pointerevent/dom_seeded 既有基线无回归。
+
+验收：
+
+1. `frontend.anomaly.input_without_dabs` 未恢复样本显著下降。
+2. `low_pressure_unclassified_count = 0` 保持不变。
+3. 轨迹形状基线测试无变化（若变化，视为越界，停止并回退方案）。
+
+#### P1：观测与诊断增强
+
+目标：
+
+1. 让“长距离丢失”可直接归因到阶段A或阶段B，减少人工二次分析成本。
+
+动作：
+
+1. 在 `analyze-tablet-trace.mjs` 增加 `input_without_dabs` 的恢复分桶：
+   - `recovered_by_starter / recovered_by_continuation / unrecovered`。
+2. 输出 `unrecovered` 样本的位移统计（单步 delta 与段落 gap）以及 `session_owner/ingress_path` 分布。
+
+验收：
+
+1. 一条命令可输出“会话丢失 vs 发射缺口”的分层结论。
+
+### 16.4 越界保护（再次确认）
+
+1. 下一轮严格禁止修改：
+   - `tool smoothing`
+   - Bezier / weighted / stabilizer / pixel-perfect 等轨迹几何逻辑
+   - 任何会改变路径形状的插值策略
+2. 下一轮只允许修改：
+   - ingress/session owner/reset/discard/synthetic 边界
+   - `pipeline_dabs=0` 时的最小发射保障与可见能量保障
+   - trace/diagnostic 标签与分析脚本
+
+## 17. 2026-03-10 计划复核与优化收敛（补充）
+### 17.1 剩余工作复核（基于当前代码与最新 trace）
+结论来自 `scripts/debug/analyze-tablet-trace.mjs` 同口径输出：
+1. 已基本收口：`low_pressure_session_drop_events=0`、`low_pressure_classification_missing_owner_count=0`、`low_pressure_unclassified_count=0`、`native_pump_primary_consume_rate=0`。
+2. 仍阻塞收口：`native_missing_with_pointer=8`、`native_down_without_seed=37`、`native_seq_rewind_recovery_fail=25`、`input_without_dabs=28`（低压仅 `2`，说明还有非低压发射缺口）、`native_empty_with_contact_rate=0.875%`（高于门禁 `<=0.500%`）。
+3. “长距离也会丢”与阶段A（consume 前）+ 阶段B（consume 后发射前）双残留一致，不是单一 low-pressure 阈值问题。
+### 17.2 结论：原计划能不能解决问题
+1. 方向正确：问题已拆到会话边界与点到 dab 发射层，且保持不改 smoothing。
+2. 当前不足：缺少“阶段A/阶段B各自闭环门禁 + 连续样本通过条件”，仍可能出现“计数下降但体感不稳”。
+3. 优化重点：不改总方向，只重排执行顺序与门禁定义。
+### 17.3 优化后的执行顺序（替代 16.3 的推进节奏）
+#### P0-0：先补诊断分层（半天）
+1. 在 `analyze-tablet-trace.mjs` 增加 `input_without_dabs` 分桶：`pressure_band`（`(0,0.08]`、`(0.08,0.2]`、`(0.2,+inf)`）、`session_owner/ingress_path`、`recovered_by_starter/continuation/unrecovered`。
+2. 增加 `drop_before_consume` 与 `native_missing_with_pointer` 的 proximity 邻域关联统计。
+3. 验收：单次命令直接回答“主因在阶段A还是阶段B”，且无未归类 `input_without_dabs`。
+#### P0-1：阶段A先收口（consume 前）
+1. ingress/router 落地 `proximity_leave` 后短窗口隔离：synthetic up + 尾随 pre-down move 标记 `stale_tail`，仅新 `down` 可重启会话。
+2. `pointermove.native_wait` 缺包 streak 达阈值后，执行受控 teardown + cursor/rebase 快速复位（不走 pump 主消费）。
+3. 增加 proximity 邻域测试，分离“正常噪声”与“边界失配”。
+4. 验收：`native_missing_with_pointer` 接近 0；`native_down_without_seed/seq_rewind_recovery_fail` 明显下降；`native_pump_primary_consume_rate` 维持 0。
+#### P0-2：阶段B再收口（consume 后发射缺口）
+1. 在 `pipeline_dabs=0 && phase=move` 增加按压力区间最小发射保障：`<=0.08` 继续沿用现逻辑，`0.08~0.2` 仅对 `native_fallback` 增强。
+2. 仅允许“原位最小可见 dab”，禁止修改 spacing/smoothing/轨迹几何。
+3. 增补测试：`native_fallback + move + pressure 0.1~0.15 + pipeline_dabs=0` 至少发射 1 dab；`dom_seeded/pointerevent` 无回归。
+4. 验收：`input_without_dabs` 未恢复样本持续下降，`low_pressure_unclassified_count=0`，轨迹基线不变。
+#### P1：收口门禁与关闭条件
+1. 连续 3 次同口径 trace 同时满足：`native_empty_with_contact_rate<=0.500%`、`native_missing_with_pointer` 接近 0 且不成段、`low_pressure_session_drop_events=0`、`low_pressure_classification_missing_owner_count=0`、`input_without_dabs_rate` 无 pressure band 偏斜、`native_pump_primary_consume_rate=0`。
+2. 仅保留 1 轮人工手测确认手感。
+### 17.4 实施切片建议（减少回归风险）
+1. PR-1：只改诊断与 analyzer 输出（不改行为）。
+2. PR-2：只改阶段A（proximity/synthetic_up/缺包复位）。
+3. PR-3：只改阶段B（`pipeline_dabs=0` 最小发射保障）。
+4. PR-4：补齐门禁测试与文档收口。
+5. 若 PR-2 后阶段A已达标但体感仍有空洞，再推进 PR-3，避免双层行为同改导致归因混乱。
