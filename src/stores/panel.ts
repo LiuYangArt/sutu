@@ -50,6 +50,9 @@ export interface PanelConfig {
   minimizable?: boolean;
 }
 
+const MIN_VISIBLE_TITLEBAR_WIDTH = 160;
+const MIN_VISIBLE_TITLEBAR_HEIGHT = 48;
+
 interface PanelStoreState {
   // Configs are static registry
   configs: Record<string, PanelConfig>;
@@ -66,6 +69,49 @@ interface PanelStoreState {
   updateGeometry: (id: string, geometry: Partial<PanelGeometry>) => void;
   updateAlignment: (id: string, alignment: PanelAlignment | undefined) => void;
   bringToFront: (id: string) => void;
+}
+
+function clamp(value: number, min: number, max: number): number {
+  if (max < min) return min;
+  return Math.min(max, Math.max(min, value));
+}
+
+function getFiniteNumber(value: number, fallback: number): number {
+  return Number.isFinite(value) ? Math.round(value) : fallback;
+}
+
+function getViewportSize(): { width: number; height: number } | null {
+  if (typeof window === 'undefined') return null;
+  const width = Number.isFinite(window.innerWidth) ? window.innerWidth : 0;
+  const height = Number.isFinite(window.innerHeight) ? window.innerHeight : 0;
+  if (width <= 0 || height <= 0) return null;
+  return { width, height };
+}
+
+function sanitizePanelGeometry(geometry: PanelGeometry): PanelGeometry {
+  const width = Math.max(1, getFiniteNumber(geometry.width, 320));
+  const height = Math.max(1, getFiniteNumber(geometry.height, 240));
+  const x = getFiniteNumber(geometry.x, 0);
+  const y = getFiniteNumber(geometry.y, 0);
+  const viewport = getViewportSize();
+
+  if (!viewport) {
+    return { x, y, width, height };
+  }
+
+  const visibleWidth = Math.min(MIN_VISIBLE_TITLEBAR_WIDTH, viewport.width);
+  const visibleHeight = Math.min(MIN_VISIBLE_TITLEBAR_HEIGHT, viewport.height);
+
+  return {
+    width,
+    height,
+    x: clamp(x, visibleWidth - width, viewport.width - visibleWidth),
+    y: clamp(y, 0, Math.max(0, viewport.height - visibleHeight)),
+  };
+}
+
+function sanitizePanelStateGeometry(panel: PanelState): void {
+  Object.assign(panel, sanitizePanelGeometry(panel));
 }
 
 // Helper to extract code-driven capabilities from config
@@ -100,9 +146,10 @@ export const usePanelStore = create<PanelStoreState>()(
 
           // If state doesn't exist, initialize it
           if (!state.panels[config.id]) {
+            const geometry = sanitizePanelGeometry(config.defaultGeometry);
             state.panels[config.id] = {
               id: config.id,
-              ...config.defaultGeometry,
+              ...geometry,
               isOpen: true,
               isCollapsed: false,
               zIndex: state.maxZIndex + 1,
@@ -124,6 +171,8 @@ export const usePanelStore = create<PanelStoreState>()(
                 existingPanel.width = config.defaultGeometry.width;
                 existingPanel.height = config.defaultGeometry.height;
               }
+
+              sanitizePanelStateGeometry(existingPanel);
             }
           }
         }),
@@ -131,6 +180,7 @@ export const usePanelStore = create<PanelStoreState>()(
       openPanel: (id) =>
         set((state) => {
           if (state.panels[id]) {
+            sanitizePanelStateGeometry(state.panels[id]);
             state.panels[id].isOpen = true;
             state.panels[id].zIndex = state.maxZIndex + 1;
             state.maxZIndex += 1;
@@ -151,6 +201,7 @@ export const usePanelStore = create<PanelStoreState>()(
             const nextOpen = !state.panels[id].isOpen;
             state.panels[id].isOpen = nextOpen;
             if (nextOpen) {
+              sanitizePanelStateGeometry(state.panels[id]);
               state.panels[id].zIndex = state.maxZIndex + 1;
               state.maxZIndex += 1;
               state.activeId = id;
@@ -168,7 +219,14 @@ export const usePanelStore = create<PanelStoreState>()(
       updateGeometry: (id, geometry) =>
         set((state) => {
           if (state.panels[id]) {
-            Object.assign(state.panels[id], geometry);
+            const currentPanel = state.panels[id];
+            const nextGeometry = sanitizePanelGeometry({
+              x: geometry.x ?? currentPanel.x,
+              y: geometry.y ?? currentPanel.y,
+              width: geometry.width ?? currentPanel.width,
+              height: geometry.height ?? currentPanel.height,
+            });
+            Object.assign(currentPanel, nextGeometry);
           }
         }),
 

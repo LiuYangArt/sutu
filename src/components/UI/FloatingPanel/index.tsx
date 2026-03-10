@@ -4,7 +4,7 @@ import { usePanelStore } from '../../../stores/panel';
 import type { PanelGeometry } from '../../../stores/panel';
 import { usePanelDrag } from './usePanelDrag';
 import { usePanelResize, ResizeDirection } from './usePanelResize';
-import React, { useCallback, useRef } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import { useStableScrollbarDrag } from '@/hooks/useStableScrollbarDrag';
 import {
   calculateNewAlignment,
@@ -65,6 +65,20 @@ export const FloatingPanel = React.memo(function FloatingPanel({
     bringToFront(panelId);
   }, [bringToFront, panelId]);
   const dragPositionRef = useRef<{ x: number; y: number } | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (panel?.alignment) return;
+
+    const handleResize = () => {
+      updateGeometry(panelId, {});
+    };
+
+    window.addEventListener('resize', handleResize);
+    return () => {
+      window.removeEventListener('resize', handleResize);
+    };
+  }, [panel?.alignment, panelId, updateGeometry]);
 
   // Handle Drag Move - updates visual position (x, y) immediately for smoothness
   const handleMove = useCallback(
