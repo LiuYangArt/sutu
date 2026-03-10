@@ -2,40 +2,25 @@
 
 ## 运行摘要
 
-- 运行时间：2026-03-09 04:22 CST
-- 运行类型：首次基线建立
-- 扫描范围：当前 UI、当前状态管理、当前行为代码、相关测试、README、现有知识库
-- 结果：新增 3 篇，修订 5 篇目录结构，保留 6 篇原内容不大改
+- 运行时间：2026-03-10 08:29 CST
+- 运行类型：增量巡检
+- 对比基线：2026-03-08T20:22:11Z 之后的提交与变更文件
+- 扫描范围：git 提交、变更文件、合并提交标题、关闭 issue 线索；并复核现有知识库
+- 结果：未发现新增/变更/废弃的用户可感知功能，功能文档与目录均无需改写
 
-## 新增文档
+## 本次证据
 
-- `docs/knowledge/features/quick-export.md`：基于顶部菜单入口、快捷键、导出面板和测试补建
-- `docs/knowledge/features/curves-adjustment.md`：基于图层右键入口、曲线面板和历史条目补建
-- `docs/knowledge/features/history-panel.md`：基于面板入口、快捷键、跳转行为和测试补建
+- 提交范围仅检测到 1 个提交：`c8d49452e77bc2e44c4bd6169576b0f6032c88ad`
+- 该提交改动全部位于 `docs/knowledge/*`，未触达 UI、状态管理、行为逻辑、i18n、测试、README
+- 未检测到合并提交标题（merge commit）新增
+- 未检测到提交中带有 `closes/fixes/resolves #issue` 的关闭 issue 线索
 
-## 更新文档
+## 本次变更
 
-- `docs/knowledge/index.md`：目录从 8 项扩到 11 项，并更新当前基线状态
-- `docs/knowledge/features/brush-tool.md`：统一章节标题为“怎么操作”
-- `docs/knowledge/features/canvas-basics.md`：统一章节标题为“怎么操作”，保留尺寸与缩放两个子段
-- `docs/knowledge/features/free-transform.md`：统一章节标题为“怎么操作”
-- `docs/knowledge/features/gradient-tool.md`：统一章节标题为“怎么操作”
-- `docs/knowledge/features/layers.md`：统一章节标题为“怎么操作”
-
-## 本次取证重点
-
-- 工具栏与左侧工具栏：确认画笔、渐变、缩放、AI、快速导出等真实入口
-- 图层面板与右键菜单：确认自由变换、曲线调整、批量重命名、合并等入口
-- 设置页与 i18n：确认 Blender Bridge、快速导出、历史记录、曲线等可见文案
-- 状态管理：确认默认值与实际限制，例如 AI 并发上限、平铺预览限制、JPG 不支持透明
-- 测试：确认 Smart Ratio、快速导出、Bridge 配置、历史跳转、渐变透明等行为
-
-## 无需更新
-
-- `blender-bridge`、`nano-banana-ai`、`tiling-painting`、`free-transform` 现有主流程描述与当前代码基本一致
-- 本次没有发现仅靠旧计划文档才能成立的结论
+- 无功能知识库正文变更（`docs/knowledge/index.md` 与 `docs/knowledge/features/*.md` 保持不变）
+- 仅更新本文件，记录本轮“无需更新知识库”
 
 ## Needs Human Review
 
-- `brush-tool` 中“尺子模式”的中文用户名称与手感描述只能从图标与代码行为侧确认，若产品想统一对外文案，建议人工定稿
-- `history-panel` 当前文档按已接入的历史条目类型描述，但未逐项覆盖所有未来可能新增的条目名
+- 无新增待确认项
+- 沿用上轮待确认项：`brush-tool` 中“尺子模式”对外中文名称仍建议产品统一定稿
