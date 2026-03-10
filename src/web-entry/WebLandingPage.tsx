@@ -148,13 +148,16 @@ export function WebLandingPage({ onOpenWebApp }: WebLandingPageProps): JSX.Eleme
         <section className="web-entry__panel web-entry__panel--dark">
           <div className="web-entry__action-group">
             <div className="web-entry__actions" aria-label={t('webEntry.hero.actionsLabel')}>
-              <button
-                type="button"
-                className="web-entry__action web-entry__action--primary"
-                onClick={onOpenWebApp}
-              >
-                <span>{t('webEntry.cta.openWebApp')}</span>
-              </button>
+              <div className="web-entry__action-stack">
+                <button
+                  type="button"
+                  className="web-entry__action web-entry__action--primary"
+                  onClick={onOpenWebApp}
+                >
+                  <span>{t('webEntry.cta.openWebApp')}</span>
+                </button>
+                <p className="web-entry__action-note">{t('webEntry.hero.eyebrow')}</p>
+              </div>
 
               <a
                 className="web-entry__action web-entry__action--secondary"
@@ -165,7 +168,6 @@ export function WebLandingPage({ onOpenWebApp }: WebLandingPageProps): JSX.Eleme
                 <span>{t('webEntry.cta.downloadDesktop')}</span>
               </a>
             </div>
-            <p className="web-entry__action-note">{t('webEntry.hero.eyebrow')}</p>
           </div>
 
           {SHOW_WEB_ENTRY_DISCORD_CARD ? (
