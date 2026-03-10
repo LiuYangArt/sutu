@@ -86,4 +86,41 @@ describe('UnifiedSessionRouterV3', () => {
     expect(mixed.acceptedEvents).toHaveLength(0);
     expect(mixed.diagnosticsDelta.mixed_source_reject_count).toBe(1);
   });
+
+  it('drops late tail after explicit stroke teardown and accepts next down', () => {
+    const router = new UnifiedSessionRouterV3();
+    let cursor = createIngressCursorV3();
+
+    const started = router.route({
+      points: [makePoint({ seq: 1, stroke_id: 9, phase: 'down', source: 'wintab' })],
+      cursor,
+      bufferEpoch: 0,
+      gateState: createIngressGateStateV3(),
+    });
+
+    const ended = router.endActiveStroke(started.nextCursor);
+    expect(ended.endedStrokeId).toBe(9);
+    cursor = ended.nextCursor;
+
+    const lateTail = router.route({
+      points: [
+        makePoint({ seq: 2, stroke_id: 9, phase: 'move', source: 'wintab' }),
+        makePoint({ seq: 3, stroke_id: 9, phase: 'up', source: 'wintab' }),
+      ],
+      cursor,
+      bufferEpoch: 0,
+      gateState: createIngressGateStateV3(),
+    });
+    expect(lateTail.acceptedEvents).toHaveLength(0);
+    expect(lateTail.diagnosticsDelta.native_down_without_seed_count).toBe(2);
+
+    const nextStroke = router.route({
+      points: [makePoint({ seq: 4, stroke_id: 10, phase: 'down', source: 'wintab' })],
+      cursor: lateTail.nextCursor,
+      bufferEpoch: 0,
+      gateState: createIngressGateStateV3(),
+    });
+    expect(nextStroke.acceptedEvents.map((event) => event.phase)).toEqual(['down']);
+    expect(nextStroke.nextCursor.activeStrokeId).toBe(10);
+  });
 });

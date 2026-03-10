@@ -5,6 +5,7 @@ import {
   createIngressCursorV3,
   createIngressGateStateV3,
   normalizeTabletPointsToIngress,
+  type EndActiveStrokeResultV3,
   type IngressCursorV3,
   type IngressGateStateV3,
   type UnifiedIngressDiagnosticsDeltaV3,
@@ -25,6 +26,12 @@ export interface UnifiedPointerIngressBatch {
   events: UnifiedIngressPointV3[];
   cursor: IngressCursorV3;
   diagnosticsDelta: UnifiedIngressDiagnosticsDeltaV3;
+}
+
+export interface UnifiedIngressEndResult {
+  cursor: IngressCursorV3;
+  endedStrokeId: number | null;
+  endedSource: UnifiedIngressPointV3['source'] | null;
 }
 
 interface UseUnifiedInputIngressParams {
@@ -89,6 +96,28 @@ export function useUnifiedInputIngress({ getGateState }: UseUnifiedInputIngressP
       activeSource: null,
     });
     syntheticSeqRef.current = 0;
+  }, []);
+
+  const endUnifiedStroke = useCallback((stage: string): UnifiedIngressEndResult => {
+    const endResult: EndActiveStrokeResultV3 = routerRef.current.endActiveStroke(cursorRef.current);
+    cursorRef.current = endResult.nextCursor;
+    syntheticSeqRef.current = Math.max(syntheticSeqRef.current, endResult.nextCursor.seq);
+
+    if (endResult.endedStrokeId !== null) {
+      logTabletTrace('frontend.ingress.session_teardown', {
+        stage,
+        stroke_id: endResult.endedStrokeId,
+        source: endResult.endedSource,
+        read_cursor_seq: endResult.nextCursor.seq,
+        buffer_epoch: endResult.nextCursor.bufferEpoch,
+      });
+    }
+
+    return {
+      cursor: endResult.nextCursor,
+      endedStrokeId: endResult.endedStrokeId,
+      endedSource: endResult.endedSource,
+    };
   }, []);
 
   const consumeNativeRoutedPoints = useCallback(
@@ -181,6 +210,7 @@ export function useUnifiedInputIngress({ getGateState }: UseUnifiedInputIngressP
 
   return {
     consumeNativeRoutedPoints,
+    endUnifiedStroke,
     routePointerIngressPoints,
     getCursorSnapshot,
     resetUnifiedIngress,

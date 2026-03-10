@@ -7,6 +7,7 @@ import type { BrushLineMode, ToolType } from '@/stores/tool';
 const ingressMocks = vi.hoisted(() => {
   return {
     consumeNativeRoutedPoints: vi.fn(),
+    endUnifiedStroke: vi.fn(),
     routePointerIngressPoints: vi.fn(),
     getCursorSnapshot: vi.fn(),
     resetUnifiedIngress: vi.fn(),
@@ -17,6 +18,7 @@ vi.mock('../useUnifiedInputIngress', () => {
   return {
     useUnifiedInputIngress: () => ({
       consumeNativeRoutedPoints: ingressMocks.consumeNativeRoutedPoints,
+      endUnifiedStroke: ingressMocks.endUnifiedStroke,
       routePointerIngressPoints: ingressMocks.routePointerIngressPoints,
       getCursorSnapshot: ingressMocks.getCursorSnapshot,
       resetUnifiedIngress: ingressMocks.resetUnifiedIngress,
@@ -227,6 +229,7 @@ function makeNativePoint(
 describe('usePointerHandlers classic/native pointerup', () => {
   beforeEach(() => {
     ingressMocks.consumeNativeRoutedPoints.mockReset();
+    ingressMocks.endUnifiedStroke.mockReset();
     ingressMocks.routePointerIngressPoints.mockReset();
     ingressMocks.getCursorSnapshot.mockReset();
     ingressMocks.resetUnifiedIngress.mockReset();
@@ -328,5 +331,57 @@ describe('usePointerHandlers classic/native pointerup', () => {
     expect(first.y).toBe(30);
     expect(second.x).toBe(120);
     expect(second.y).toBe(160);
+  });
+
+  it('tears down unified ingress stroke on pointerup even when native up is absent', async () => {
+    ingressMocks.consumeNativeRoutedPoints.mockImplementation((stage: string) => {
+      if (stage === 'pointerdown.seed') {
+        return {
+          ...makeEmptyNativeBatch(),
+          events: [makeNativePoint({ seq: 10, phase: 'down', x_px: 120, y_px: 160 })],
+        };
+      }
+      return makeEmptyNativeBatch();
+    });
+
+    const ctx = createHookContext();
+    const params = createHookParams(ctx, 'brush');
+
+    const { result } = renderHook(() =>
+      usePointerHandlers(params as unknown as Parameters<typeof usePointerHandlers>[0])
+    );
+
+    await act(async () => {
+      result.current.handlePointerDown(
+        createReactPointerEvent(
+          createNativePointerEvent({
+            pointerId: 3,
+            clientX: 120,
+            clientY: 160,
+            pressure: 0.4,
+          })
+        )
+      );
+      await Promise.resolve();
+    });
+
+    act(() => {
+      params.isDrawingRef.current = true;
+      params.strokeStateRef.current = 'active';
+      result.current.handlePointerUp(
+        createReactPointerEvent(
+          createNativePointerEvent({
+            pointerId: 3,
+            clientX: 122,
+            clientY: 162,
+            pressure: 0,
+            buttons: 0,
+            type: 'pointerup',
+          })
+        )
+      );
+    });
+
+    expect(ingressMocks.endUnifiedStroke).toHaveBeenCalledWith('pointerup.complete');
   });
 });

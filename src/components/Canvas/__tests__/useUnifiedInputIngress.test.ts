@@ -119,4 +119,69 @@ describe('useUnifiedInputIngress', () => {
     expect(batch?.events[0]?.seq).toBeGreaterThan(0);
     expect(batch?.events[1]?.seq).toBeGreaterThan(batch?.events[0]?.seq ?? 0);
   });
+
+  it('ends active ingress stroke and rejects late native tail from the same stroke', () => {
+    readPointBufferSinceMock
+      .mockReturnValueOnce({
+        points: [
+          {
+            ...makePoint({ seq: 1, stroke_id: 5, phase: 'down', source: 'wintab' }),
+            device_id: 'd1',
+            x: 10,
+            y: 20,
+            pressure: 0.5,
+            tilt_x: 0,
+            tilt_y: 0,
+            rotation: 0,
+            timestamp_ms: 1,
+          },
+        ],
+        nextSeq: 1,
+        bufferEpoch: 0,
+      })
+      .mockReturnValueOnce({
+        points: [
+          {
+            ...makePoint({ seq: 2, stroke_id: 5, phase: 'move', source: 'wintab' }),
+            device_id: 'd1',
+            x: 11,
+            y: 21,
+            pressure: 0.5,
+            tilt_x: 0,
+            tilt_y: 0,
+            rotation: 0,
+            timestamp_ms: 2,
+          },
+          {
+            ...makePoint({ seq: 3, stroke_id: 5, phase: 'up', source: 'wintab' }),
+            device_id: 'd1',
+            x: 12,
+            y: 22,
+            pressure: 0,
+            tilt_x: 0,
+            tilt_y: 0,
+            rotation: 0,
+            timestamp_ms: 3,
+          },
+        ],
+        nextSeq: 3,
+        bufferEpoch: 0,
+      });
+
+    const { result } = renderHook(() =>
+      useUnifiedInputIngress({
+        getGateState: () => createIngressGateStateV3(),
+      })
+    );
+
+    const firstBatch = result.current.consumeNativeRoutedPoints('test.native.start');
+    expect(firstBatch.events.map((event) => event.phase)).toEqual(['down']);
+
+    const teardown = result.current.endUnifiedStroke('test.native.end');
+    expect(teardown.endedStrokeId).toBe(5);
+
+    const lateTailBatch = result.current.consumeNativeRoutedPoints('test.native.late_tail');
+    expect(lateTailBatch.events).toHaveLength(0);
+    expect(lateTailBatch.diagnosticsDelta.native_down_without_seed_count).toBe(2);
+  });
 });

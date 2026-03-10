@@ -55,6 +55,12 @@ export interface UnifiedSessionRouterV3Result {
   diagnosticsDelta: UnifiedIngressDiagnosticsDeltaV3;
 }
 
+export interface EndActiveStrokeResultV3 {
+  nextCursor: IngressCursorV3;
+  endedStrokeId: number | null;
+  endedSource: UnifiedInputSourceV3 | null;
+}
+
 const EMPTY_DIAGNOSTICS_DELTA: UnifiedIngressDiagnosticsDeltaV3 = {
   mixed_source_reject_count: 0,
   native_down_without_seed_count: 0,
@@ -132,6 +138,26 @@ export class UnifiedSessionRouterV3 {
     this.strokeSource.clear();
   }
 
+  endActiveStroke(cursor: IngressCursorV3): EndActiveStrokeResultV3 {
+    const endedStrokeId = cursor.activeStrokeId;
+    const endedSource = cursor.activeSource;
+
+    if (endedStrokeId !== null) {
+      this.strokeSource.delete(endedStrokeId);
+    }
+
+    return {
+      nextCursor: createIngressCursorV3({
+        seq: cursor.seq,
+        bufferEpoch: cursor.bufferEpoch,
+        activeStrokeId: null,
+        activeSource: null,
+      }),
+      endedStrokeId,
+      endedSource,
+    };
+  }
+
   route(input: UnifiedSessionRouterV3Input): UnifiedSessionRouterV3Result {
     const diagnosticsDelta: UnifiedIngressDiagnosticsDeltaV3 = { ...EMPTY_DIAGNOSTICS_DELTA };
     const acceptedEvents: UnifiedIngressPointV3[] = [];
@@ -184,7 +210,7 @@ export class UnifiedSessionRouterV3 {
         diagnosticsDelta.mixed_source_reject_count += 1;
         continue;
       }
-      if (!existingSource) {
+      if (!existingSource && point.phase === 'down') {
         this.strokeSource.set(point.stroke_id, point.source);
       }
 
