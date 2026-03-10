@@ -6,6 +6,7 @@ import { ToolSmoothingSession } from '../toolSmoothing/ToolSmoothingSession';
 import type { ToolSmoothingMode } from '../toolSmoothing/types';
 
 const EPSILON = 1e-6;
+const LOW_PRESSURE_INITIAL_DAB_MAX = 0.08;
 
 function hasVisiblePressureDab(dabs: PaintInfo[]): boolean {
   return dabs.some((dab) => dab.pressure_01 > EPSILON);
@@ -141,6 +142,17 @@ export class KritaPressurePipeline {
       this.lastPhase = phase;
       this.seenPointerUp = phase === 'up';
       if (phase === 'up') {
+        this.emittedDabCount += 1;
+        return {
+          paint_infos: [info],
+          current_info: info,
+        };
+      }
+      if (
+        phase === 'down' &&
+        info.pressure_01 > EPSILON &&
+        info.pressure_01 <= LOW_PRESSURE_INITIAL_DAB_MAX
+      ) {
         this.emittedDabCount += 1;
         return {
           paint_infos: [info],

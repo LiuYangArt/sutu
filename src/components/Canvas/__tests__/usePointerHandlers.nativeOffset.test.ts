@@ -207,6 +207,8 @@ describe('usePointerHandlers native geometry path', () => {
     getTabletStateMock.mockReset();
     clearPointBufferMock.mockReset();
     movedHandler = null;
+    delete (window as typeof window & { __forceNativePumpFallback?: boolean })
+      .__forceNativePumpFallback;
     getTabletStateMock.mockReturnValue({
       isStreaming: true,
       backend: 'wintab',
@@ -643,6 +645,150 @@ describe('usePointerHandlers native geometry path', () => {
       rafSpy.mockRestore();
       cancelSpy.mockRestore();
     }
+  });
+
+  it('starts native pump fallback by default when DOM is inactive', async () => {
+    const ctx = createHookContext();
+    const params = createHookParams(ctx, 'brush');
+
+    readPointBufferSinceMock.mockReturnValue({
+      points: [createNativePoint({ seq: 1, stroke_id: 9, phase: 'down', x_px: 180, y_px: 200 })],
+      nextSeq: 1,
+      bufferEpoch: 0,
+    });
+
+    let rafCallback: FrameRequestCallback | null = null;
+    const rafSpy = vi
+      .spyOn(window, 'requestAnimationFrame')
+      .mockImplementation((cb: FrameRequestCallback): number => {
+        rafCallback = cb;
+        return 1;
+      });
+    const cancelSpy = vi
+      .spyOn(window, 'cancelAnimationFrame')
+      .mockImplementation((): void => undefined);
+    const performanceNowSpy = vi.spyOn(performance, 'now').mockReturnValue(1_000);
+
+    try {
+      renderHook(() => usePointerHandlers(params as any));
+      await act(async () => {
+        rafCallback?.(0);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(readPointBufferSinceMock).toHaveBeenCalled();
+      expect(params.captureBeforeImage).toHaveBeenCalledTimes(1);
+      expect(params.initializeBrushStroke).toHaveBeenCalledTimes(1);
+    } finally {
+      performanceNowSpy.mockRestore();
+      rafSpy.mockRestore();
+      cancelSpy.mockRestore();
+    }
+  });
+
+  it('continues consuming move and up packets for pump-only native strokes by default', async () => {
+    const ctx = createHookContext();
+    const params = createHookParams(ctx, 'brush');
+
+    readPointBufferSinceMock.mockReturnValue({
+      points: [
+        createNativePoint({ seq: 1, stroke_id: 9, phase: 'down', x_px: 180, y_px: 200 }),
+        createNativePoint({ seq: 2, stroke_id: 9, phase: 'move', x_px: 210, y_px: 220 }),
+        createNativePoint({
+          seq: 3,
+          stroke_id: 9,
+          phase: 'up',
+          x_px: 230,
+          y_px: 240,
+          pressure_0_1: 0,
+          pressure: 0,
+        }),
+      ],
+      nextSeq: 3,
+      bufferEpoch: 0,
+    });
+
+    let rafCallback: FrameRequestCallback | null = null;
+    const rafSpy = vi
+      .spyOn(window, 'requestAnimationFrame')
+      .mockImplementation((cb: FrameRequestCallback): number => {
+        rafCallback = cb;
+        return 1;
+      });
+    const cancelSpy = vi
+      .spyOn(window, 'cancelAnimationFrame')
+      .mockImplementation((): void => undefined);
+    const performanceNowSpy = vi.spyOn(performance, 'now').mockReturnValue(1_000);
+
+    try {
+      renderHook(() => usePointerHandlers(params as any));
+      await act(async () => {
+        rafCallback?.(0);
+        await Promise.resolve();
+        await Promise.resolve();
+      });
+
+      expect(params.pendingPointsRef.current).toHaveLength(3);
+      expect(
+        params.pendingPointsRef.current.map((point) => (point as { phase?: string }).phase ?? null)
+      ).toEqual(['down', 'move', 'up']);
+      expect(params.finishCurrentStroke).toHaveBeenCalledTimes(1);
+    } finally {
+      performanceNowSpy.mockRestore();
+      rafSpy.mockRestore();
+      cancelSpy.mockRestore();
+    }
+  });
+
+  it('adopts late trusted pointerdown after native-only session start instead of poisoning later DOM downs', async () => {
+    const ctx = createHookContext();
+    const params = createHookParams(ctx, 'brush');
+
+    readPointBufferSinceMock.mockReturnValue({
+      points: [],
+      nextSeq: 0,
+      bufferEpoch: 0,
+    });
+
+    const { result } = renderHook(() => usePointerHandlers(params as any));
+    await act(async () => {
+      result.current.handlePointerDown(
+        createReactPointerEvent(
+          createNativePointerEvent({
+            pointerId: 1,
+            clientX: 100,
+            clientY: 120,
+            type: 'pointerdown',
+            isTrusted: false,
+          })
+        )
+      );
+      await Promise.resolve();
+    });
+
+    params.isDrawingRef.current = true;
+    params.strokeStateRef.current = 'active';
+    readPointBufferSinceMock.mockClear();
+
+    await act(async () => {
+      result.current.handlePointerDown(
+        createReactPointerEvent(
+          createNativePointerEvent({
+            pointerId: 1,
+            clientX: 101,
+            clientY: 121,
+            type: 'pointerdown',
+            isTrusted: true,
+          })
+        )
+      );
+      await Promise.resolve();
+    });
+
+    expect((ctx.container as any).setPointerCapture).toHaveBeenCalledWith(1);
+    expect(params.finishCurrentStroke).not.toHaveBeenCalled();
+    expect(readPointBufferSinceMock).not.toHaveBeenCalled();
   });
 
   it('ignores late duplicate pointerdown when native stroke is already active', async () => {

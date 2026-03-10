@@ -181,6 +181,55 @@ function sliceTailPoints<T>(points: T[], limit: number): T[] {
   return limit > 0 ? points.slice(-limit) : [];
 }
 
+function createSyntheticNativeUpPoint(point: TabletInputPoint): TabletInputPoint | null {
+  const isNativePoint = point.source === 'wintab' || point.source === 'macnative';
+  if (!isNativePoint || point.phase === 'hover' || point.phase === 'up') {
+    return null;
+  }
+
+  const nextSeq = Number.isFinite(point.seq) ? point.seq + 1 : point.seq;
+  const nextHostTimeUs = Number.isFinite(point.host_time_us) ? point.host_time_us + 1 : 0;
+  const nextDeviceTimeUs = Number.isFinite(point.device_time_us)
+    ? point.device_time_us + 1
+    : nextHostTimeUs;
+  const nextTimestampMs = Number.isFinite(point.timestamp_ms)
+    ? point.timestamp_ms + 0.001
+    : nextHostTimeUs / 1000;
+
+  return {
+    ...point,
+    seq: nextSeq,
+    phase: 'up',
+    pressure_0_1: 0,
+    pressure: 0,
+    host_time_us: nextHostTimeUs,
+    device_time_us: nextDeviceTimeUs,
+    timestamp_ms: nextTimestampMs,
+  };
+}
+
+function publishSyntheticNativeUp(
+  setState: typeof useTabletStore.setState,
+  point: TabletInputPoint
+): void {
+  const addResult = addPointToBuffer(point);
+  if (addResult.seqRewindReset) {
+    setState({ bufferEpoch: addResult.bufferEpoch });
+  }
+  setState((state) => ({
+    currentPoint: point,
+    nativeIngressTick: state.nativeIngressTick + 1,
+  }));
+  logTabletTrace('frontend.recv.synthetic_native_up', {
+    seq: point.seq,
+    stroke_id: point.stroke_id,
+    pointer_id: point.pointer_id,
+    source: point.source,
+    x_px: point.x_px,
+    y_px: point.y_px,
+  });
+}
+
 function shouldResetBufferForSeqRewind(
   latest: TabletInputPoint,
   incoming: TabletInputPoint
@@ -605,11 +654,21 @@ export const useTabletStore = create<TabletState>((set, get) => ({
           logTabletTrace('frontend.recv.proximity_enter', {});
           get()._setProximity(true);
         } else if (payload === 'ProximityLeave') {
-          logTabletTrace('frontend.recv.proximity_leave', {});
+          const latestPoint = getLatestPoint();
+          const syntheticUpPoint = latestPoint ? createSyntheticNativeUpPoint(latestPoint) : null;
+          logTabletTrace('frontend.recv.proximity_leave', {
+            buffered_points: pointBuffer.length,
+            buffer_epoch: pointBufferEpoch,
+            synthesized_up: syntheticUpPoint !== null,
+            stroke_id: syntheticUpPoint?.stroke_id ?? null,
+            seq: syntheticUpPoint?.seq ?? null,
+          });
           nativeTraceStrokeActive = false;
           get()._setProximity(false);
-          clearPointBuffer();
-          set({ currentPoint: null, bufferEpoch: getPointBufferEpoch() });
+          if (syntheticUpPoint) {
+            publishSyntheticNativeUp(set, syntheticUpPoint);
+          }
+          set({ currentPoint: null });
         } else if (typeof payload === 'object' && payload !== null && 'StatusChanged' in payload) {
           logTabletTrace('frontend.recv.status_changed', {
             status: payload.StatusChanged,
