@@ -28,6 +28,13 @@
 3. flush 阶段重新走 gate，把整笔当成手势噪音丢掉。
 4. `native_pump` 从 debug 兜底逐步演变成事实上的主消费路径之一。
 
+同时，针对“轻压力下画不出线”的用户体感，需要在计划里明确两类故障边界：
+
+1. **会话层丢点（Issue 214 主目标）**：输入点没有进入可消费队列。
+2. **渲染层可见性不足（并行观测目标）**：输入点已进入并产出 dab，但因为 sub-pixel 覆盖或 opacity 组合导致近似不可见。
+
+如果不先分层，后续即使 owner 重构完成，也可能把渲染可见性问题误判成输入会话回归。
+
 ## 2. 为什么会和 Krita 差这么大
 
 ### 2.1 真正对齐到 Krita 的部分
@@ -146,6 +153,21 @@ flush 应该是“隔离 / 丢弃 / 诊断”的辅助动作，不应重新参�
 
 这类问题不会直接导致“整笔丢失”，但会显著降低故障定位效率，必须在重构计划中一起约束。
 
+### 3.6 低压不出线缺少分层判因（新增）
+
+当前还缺一个闭环：当用户反馈“轻压没线”时，系统无法快速回答“到底是点没进来，还是点进来了但不可见”。
+
+表现：
+
+1. raw 小画板可见低压轨迹，但主画布局部断线。
+2. 现有排查容易把 `native_seed_empty`、`input_without_dabs`、`极低 opacity` 混在一起讨论。
+
+应补齐的判因链路：
+
+1. 输入层：`accepted_points_count`（是否进入会话消费）
+2. 画笔层：`dabs_count` 与 `input_without_dabs`
+3. 渲染层：`renderable_size` / `renderable_dab_opacity`（是否因可见能量过低而“看起来没线”）
+
 ## 4. 重构目标
 
 ### 4.1 核心目标
@@ -178,6 +200,19 @@ flush 应该是“隔离 / 丢弃 / 诊断”的辅助动作，不应重新参�
    2. `normalized`：0..1 归一化值
    3. `derived`：仅用于展示/绘制的派生值
 4. 调试小画板与下方 live debug 数值都必须遵循同一份字段契约，避免“画板一套、文本一套”。
+
+### 4.4 低压体验分层目标（新增）
+
+对 `pressure_0_1 > 0 且 <= 0.08` 的低压输入包，重构后必须可判定：
+
+1. 是否进入会话 accepted path。
+2. 是否产出 dabs。
+3. 若 dabs 已产出，是否因渲染可见能量过低导致体感“没线”。
+
+并且：
+
+1. `session_drop` 与 `render_invisible` 必须分开计数。
+2. 回归报告中禁止只给一个笼统的“低压失败数”。
 
 ## 5. 新架构草案
 
@@ -260,6 +295,20 @@ flush 应该是“隔离 / 丢弃 / 诊断”的辅助动作，不应重新参�
 2. debug raw 小画板消费 `raw lane`（WinTab），而不是从 brush 主链反推。
 3. 任何 lane 间 fallback 都必须显式记录 trace 标签。
 
+### 5.6 会话决策标签最小集合（新增）
+
+`InputSessionCoordinator` 除了输出 queued points，还应输出最小决策标签（用于 trace/测试断言）：
+
+1. `session_owner`：`dom_seeded | native_fallback`
+2. `ingress_path`：`pointerdown_seed | native_tick | native_pump_debug`
+3. `seed_state`：`seed_bound | seed_empty | seed_rejected`
+4. `drop_reason`：仅在拒收时记录（如 `gesture_block | mixed_source | stale_tail`）
+
+约束：
+
+1. 标签用于观测与验收，不得改变 brush 参数计算。
+2. `native_pump_debug` 标签仅允许在 debug 模式出现，默认主链不应出现。
+
 ## 6. 文件拆分建议
 
 当前 [usePointerHandlers.ts](F:/CodeProjects/PaintBoard/src/components/Canvas/usePointerHandlers.ts) 已超 3000 行，必须拆。
@@ -333,6 +382,23 @@ flush 应该是“隔离 / 丢弃 / 诊断”的辅助动作，不应重新参�
 2. fallback 起笔有独立测试和独立 trace
 3. fallback 不得向 raw lane 回填或伪造 raw 值
 
+### Phase 2.5：低压判因闭环（新增）
+
+目标：
+
+1. 低压异常可在一次 trace 中归因到 `session_drop` 或 `render_invisible`，不再靠主观体感猜测。
+
+动作：
+
+1. 在 ingress consume 链记录低压 accepted 计数（按 `session_owner/ingress_path` 分桶）。
+2. 在 `frontend.canvas.dab_emit` 增加低压分桶统计（`dabs_count=0` 与 `dabs_count>0`）。
+3. 在可渲染 dab 参数处记录 `renderable_size` 与 `renderable_dab_opacity` 分桶（仅调试统计）。
+
+验收：
+
+1. 任一“轻压没线”样例都能落入且仅落入一个主因分类。
+2. `low_pressure_unclassified_count` 为 0。
+
 ### Phase 3：统一 teardown 与 discard
 
 目标：
@@ -386,6 +452,9 @@ flush 应该是“隔离 / 丢弃 / 诊断”的辅助动作，不应重新参�
 6. WinTab raw 缺失时，debug raw 视图不得回退 `pressure_0_1`
 7. synthetic up 事件不得携带 raw pressure
 8. debug 小画板与 live raw 数值在同一输入包上保持一致（字段来源一致）
+9. 低压首点（`pressure_0_1=0.01~0.08`）在 `dom_seed` 与 `native_fallback` 两路径下均可进入 accepted queue
+10. 低压样例中若 `dabs_count=0`，必须触发 `input_without_dabs` 且可关联到具体 session owner
+11. 低压样例中若 `dabs_count>0` 且主画布近似不可见，分类应为 `render_invisible` 而非 `session_drop`
 
 ### 8.2 trace 门禁
 
@@ -398,17 +467,36 @@ flush 应该是“隔离 / 丢弃 / 诊断”的辅助动作，不应重新参�
 5. `input_without_dabs`
 6. `wintab_raw_missing_fallback_count`（目标为 0）
 7. `synthetic_event_raw_leak_count`（目标为 0）
+8. `low_pressure_session_drop_count`（目标：持续下降，最终稳定接近 0）
+9. `low_pressure_input_without_dabs_count`（目标：可解释、可定位，不得无标签增长）
+10. `low_pressure_render_invisible_count`（目标：与渲染策略变化一致，避免误记到 session）
+11. `low_pressure_unclassified_count`（目标为 0）
 
 ### 8.3 人工验证
 
-人工只保留一轮：
+人工只保留一轮，但每步必须记录“会话是否接收 / 是否出 dab / 是否可见”三项结果：
 
-1. 轻压起笔
-2. 快速连续多笔
-3. 抬笔后重新点按
-4. 窗口移动后重新落笔
-5. 切换 PointerEvent / WinTab 对比
-6. WinTab 极低压下对照“主画布线条体感 vs raw 小画板 vs live raw ratio”三者一致性
+1. 准备：打开设置页 raw 小画板与主画布同屏，固定笔刷（关闭随机抖动类参数），清空画布与计数器。
+2. 轻压起笔（WinTab）：连续 10 笔极低压短线，预期：
+   - raw 小画板可见连续轨迹；
+   - 主画布每笔至少有可追踪的起笔（允许很细，不允许整笔消失）；
+   - 不出现未归类低压失败。
+3. 快速连续多笔：保持低压到中压交替，预期：
+   - 无明显串笔；
+   - `native_down_without_seed` 不持续上升；
+   - 不依赖 `native_pump` 才能维持连贯。
+4. 抬笔后重新点按：每次抬笔停顿 0.5~1 秒再落笔，预期：
+   - session 正常 teardown/restart；
+   - 无上一笔尾包串入下一笔。
+5. 窗口移动后重新落笔：拖动窗口后立即低压起笔，预期：
+   - 不进入长时间 focus isolation 卡死；
+   - 首笔可被正常接收。
+6. PointerEvent / WinTab 对比：同一手法各做一轮，预期：
+   - 两者在“是否起笔成功”层面一致；
+   - 差异主要体现在压力细节，不应体现在 owner 丢失。
+7. 三视图一致性核对（WinTab 极低压）：对照“主画布体感 / raw 小画板 / live raw ratio”，预期：
+   - 若 raw 与 live 一致但主画布弱可见，应归类为 `render_invisible`；
+   - 若 raw/live 有值但会话未接收，应归类为 `session_drop`。
 
 ## 9. 风险
 

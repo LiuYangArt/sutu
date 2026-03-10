@@ -370,6 +370,9 @@ type QueuedPoint = {
   hostTimeUs: number;
   deviceTimeUs: number;
   pointIndex: number;
+  sessionOwner?: 'dom_seeded' | 'native_fallback';
+  ingressPath?: 'pointerdown_seed' | 'native_tick' | 'native_pump_debug';
+  seedState?: 'seed_bound' | 'seed_empty' | 'seed_rejected';
 };
 
 const GPU_TILE_SIZE = 512;

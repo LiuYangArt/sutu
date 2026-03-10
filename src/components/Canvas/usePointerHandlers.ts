@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, type RefObject, type MutableRefObject } from 'react';
-import { clearPointBuffer, useTabletStore } from '@/stores/tablet';
+import { useTabletStore } from '@/stores/tablet';
 import type { BrushLineMode, ToolType } from '@/stores/tool';
 import { Layer } from '@/stores/document';
 import { useFileStore } from '@/stores/file';
@@ -8,7 +8,6 @@ import { LatencyProfiler } from '@/benchmark/LatencyProfiler';
 import { LayerRenderer } from '@/utils/layerRenderer';
 import { getCurrentWindow, isTauriRuntime } from '@/platform/adapter';
 import {
-  bindNativeSeedToDomPointerDown,
   isNativeTabletStreamingState,
   mapNativeWindowPxToCanvasPoint,
   parseNativeTabletSample,
@@ -19,6 +18,16 @@ import {
 import { clientToCanvasPoint } from './canvasGeometry';
 import { isTabletInputTraceEnabled, logTabletTrace } from '@/utils/tabletTrace';
 import { useUnifiedInputIngress, createIngressGateStateV3 } from './useUnifiedInputIngress';
+import { bindNativeSeedToDomPointerDown } from './inputSession/nativeSeedBinding';
+import { useNativeBufferControl } from './inputSession/nativeBufferControl';
+import { teardownSessionWithFinish } from './inputSession/nativeTeardown';
+import { useInputSessionCoordinator } from './inputSession/useInputSessionCoordinator';
+import type {
+  InputSessionDropReasonLabel,
+  InputSessionIngressPathLabel,
+  InputSessionOwnerLabel,
+  InputSessionSeedStateLabel,
+} from './inputSession/types';
 
 function pointerEventToCanvasPoint(
   canvas: HTMLCanvasElement,
@@ -41,6 +50,9 @@ interface QueuedPoint {
   hostTimeUs: number;
   deviceTimeUs: number;
   pointIndex: number;
+  sessionOwner?: InputSessionOwnerLabel;
+  ingressPath?: InputSessionIngressPathLabel;
+  seedState?: InputSessionSeedStateLabel;
 }
 
 interface UsePointerHandlersParams {
@@ -318,6 +330,10 @@ export function usePointerHandlers({
   const finishingStrokePromiseRef = useRef<Promise<void> | null>(null);
   const strokeBootstrapPromiseRef = useRef<Promise<void> | null>(null);
   const nativeMissingInputStreakRef = useRef(0);
+  const nativeConsumeCountersRef = useRef({
+    nativeTickConsumeCount: 0,
+    nativePumpConsumeCount: 0,
+  });
   const currentStrokeDownRef = useRef<{ x: number; y: number } | null>(null);
   const classicGestureRef = useRef<ClassicGestureState | null>(null);
   const classicShiftPressedRef = useRef(false);
@@ -333,6 +349,89 @@ export function usePointerHandlers({
   const eyedropperRafRef = useRef<number | null>(null);
   const eyedropperSamplingInFlightRef = useRef(false);
   const eyedropperLastPixelRef = useRef<{ x: number; y: number } | null>(null);
+  const {
+    clearSessionLaneMeta,
+    getDecisionLabels,
+    getSessionLaneMeta,
+    recordLowPressureAccepted,
+    recordLowPressureSessionDrop,
+    setDomSeededSession,
+    setNativeFallbackSession,
+  } = useInputSessionCoordinator();
+
+  const attachSessionMetaToQueuedPoint = useCallback(
+    (point: QueuedPoint): QueuedPoint => {
+      const laneMeta = getSessionLaneMeta();
+      return {
+        ...point,
+        sessionOwner: laneMeta.sessionOwner,
+        ingressPath: laneMeta.ingressPath,
+        seedState: laneMeta.seedState,
+      };
+    },
+    [getSessionLaneMeta]
+  );
+
+  const recordQueuedPointLowPressure = useCallback(
+    (point: QueuedPoint): void => {
+      recordLowPressureAccepted({
+        pointIndex: point.pointIndex,
+        source: point.source,
+        phase: point.phase,
+        pressure01: point.pressure,
+        hostTimeUs: point.hostTimeUs,
+        deviceTimeUs: point.deviceTimeUs,
+      });
+    },
+    [recordLowPressureAccepted]
+  );
+
+  const recordSessionDrop = useCallback(
+    (
+      dropReason: InputSessionDropReasonLabel,
+      payload: { pressure01: number; pointerId: number }
+    ) => {
+      recordLowPressureSessionDrop({
+        pressure01: payload.pressure01,
+        dropReason,
+        pointerId: payload.pointerId,
+      });
+    },
+    [recordLowPressureSessionDrop]
+  );
+
+  const recordNativePrimaryConsume = useCallback(
+    (ingressPath: 'native_tick' | 'native_pump', consumedCount: number): void => {
+      if (!Number.isFinite(consumedCount) || consumedCount <= 0) {
+        return;
+      }
+      const counters = nativeConsumeCountersRef.current;
+      if (ingressPath === 'native_pump') {
+        counters.nativePumpConsumeCount += consumedCount;
+      } else {
+        counters.nativeTickConsumeCount += consumedCount;
+      }
+      const total = counters.nativeTickConsumeCount + counters.nativePumpConsumeCount;
+      const pumpRate = total > 0 ? counters.nativePumpConsumeCount / total : 0;
+      logTabletTrace('frontend.metrics.native_pump_primary_consume_rate', {
+        ingress_path: ingressPath,
+        consumed_count: consumedCount,
+        native_tick_consume_count: counters.nativeTickConsumeCount,
+        native_pump_consume_count: counters.nativePumpConsumeCount,
+        native_pump_primary_consume_rate: pumpRate,
+      });
+    },
+    []
+  );
+
+  const finalizeQueuedPoint = useCallback(
+    (point: QueuedPoint): QueuedPoint => {
+      const pointWithSession = attachSessionMetaToQueuedPoint(point);
+      recordQueuedPointLowPressure(pointWithSession);
+      return pointWithSession;
+    },
+    [attachSessionMetaToQueuedPoint, recordQueuedPointLowPressure]
+  );
 
   useEffect(() => {
     isPanningRef.current = isPanning;
@@ -575,10 +674,16 @@ export function usePointerHandlers({
         classicGestureRef.current = null;
         activeSessionBackendRef.current = null;
         sessionStartedWithoutTrustedDownRef.current = false;
+        clearSessionLaneMeta();
         invalidateEyedropperSession();
       }
     },
-    [clearActivePointerId, invalidateEyedropperSession, tryReleasePointerCapture]
+    [
+      clearActivePointerId,
+      clearSessionLaneMeta,
+      invalidateEyedropperSession,
+      tryReleasePointerCapture,
+    ]
   );
 
   const requestFinishCurrentStroke = useCallback((): Promise<void> => {
@@ -639,6 +744,7 @@ export function usePointerHandlers({
 
   const {
     consumeNativeRoutedPoints,
+    discardNativeRoutedPoints,
     endUnifiedStroke,
     getCursorSnapshot: getIngressCursorSnapshot,
     resetUnifiedIngress: resetNativeSessionRouter,
@@ -654,17 +760,10 @@ export function usePointerHandlers({
     [endUnifiedStroke]
   );
 
-  const flushNativePointBuffer = useCallback(
-    (stage: string = 'flush') => {
-      return consumeNativeRoutedPoints(stage);
-    },
-    [consumeNativeRoutedPoints]
-  );
-
-  const resetNativeIngressState = useCallback(() => {
-    clearPointBuffer();
-    resetNativeSessionRouter();
-  }, [resetNativeSessionRouter]);
+  const { discardBufferedNativePoints, resetNativeIngressState } = useNativeBufferControl({
+    discardNativeRoutedPoints,
+    resetUnifiedIngress: resetNativeSessionRouter,
+  });
 
   const enterFocusIsolation = useCallback(
     (reason: string) => {
@@ -682,14 +781,14 @@ export function usePointerHandlers({
 
       usingRawInput.current = false;
       nativeMissingInputStreakRef.current = 0;
-      const dropped = flushNativePointBuffer('focus_isolation.flush');
+      teardownUnifiedIngressStroke(`focus_isolation.${reason}`);
+      const dropped = discardBufferedNativePoints('focus_isolation.discard');
       resetNativeIngressState();
       endPointerSession();
       void requestFinishCurrentStroke();
 
       logTabletTrace('frontend.focus_isolation.enter', {
         reason,
-        dropped_events: dropped.events.length,
         dropped_raw_points: dropped.rawPoints.length,
         read_cursor_seq: dropped.cursor.seq,
         buffer_epoch: dropped.bufferEpoch,
@@ -701,7 +800,8 @@ export function usePointerHandlers({
       isZoomingRef,
       zoomStartRef,
       usingRawInput,
-      flushNativePointBuffer,
+      teardownUnifiedIngressStroke,
+      discardBufferedNativePoints,
       resetNativeIngressState,
       endPointerSession,
       requestFinishCurrentStroke,
@@ -1242,6 +1342,12 @@ export function usePointerHandlers({
           nativeMissingInputStreakRef.current = hasPointerContact
             ? nativeMissingInputStreakRef.current + 1
             : 0;
+          if (hasPointerContact) {
+            recordSessionDrop('native_empty', {
+              pressure01: clampUnitPressure(nativeEvent.pressure),
+              pointerId: nativeEvent.pointerId,
+            });
+          }
           logTabletTrace('frontend.pointermove.native_empty', {
             pointer_id: nativeEvent.pointerId,
             active_pointer_id: activePointerId,
@@ -1254,6 +1360,7 @@ export function usePointerHandlers({
             mapped_canvas_y: mappedHoverPoint.y,
             pressure: nativeEvent.pressure,
             buttons: nativeEvent.buttons,
+            ...getDecisionLabels('native_empty'),
           });
           if (nativeMissingInputStreakRef.current >= 3) {
             logTabletTrace('frontend.anomaly.native_missing_with_pointer', {
@@ -1308,7 +1415,7 @@ export function usePointerHandlers({
           }
           const idx = pointIndexRef.current++;
           latencyProfilerRef.current.markInputReceived(idx, nativeEvent);
-          const queuedPoint: QueuedPoint = {
+          const queuedPoint = finalizeQueuedPoint({
             x: constrainedMapped.x,
             y: constrainedMapped.y,
             pressure: normalized.pressure,
@@ -1321,8 +1428,9 @@ export function usePointerHandlers({
             hostTimeUs: normalized.hostTimeUs,
             deviceTimeUs: normalized.deviceTimeUs,
             pointIndex: idx,
-          };
+          });
           lastInputPosRef.current = { x: queuedPoint.x, y: queuedPoint.y };
+          const decisionLabels = getDecisionLabels();
 
           logTabletTrace('frontend.pointermove.native_consume', {
             pointer_id: nativeEvent.pointerId,
@@ -1338,6 +1446,9 @@ export function usePointerHandlers({
             pressure_0_1: normalized.pressure,
             host_time_us: normalized.hostTimeUs,
             device_time_us: normalized.deviceTimeUs,
+            session_owner: decisionLabels.session_owner,
+            ingress_path: decisionLabels.ingress_path,
+            seed_state: decisionLabels.seed_state,
           });
           const consumed = {
             seq: nativePoint.seq,
@@ -1423,7 +1534,7 @@ export function usePointerHandlers({
         }
         const idx = pointIndexRef.current++;
         latencyProfilerRef.current.markInputReceived(idx, evt);
-        const queuedPoint: QueuedPoint = {
+        const queuedPoint = finalizeQueuedPoint({
           x: constrainedCanvas.x,
           y: constrainedCanvas.y,
           pressure: routedSample.pressure,
@@ -1436,8 +1547,9 @@ export function usePointerHandlers({
           hostTimeUs: routedSample.hostTimeUs,
           deviceTimeUs: routedSample.deviceTimeUs,
           pointIndex: idx,
-        };
+        });
         lastInputPosRef.current = { x: queuedPoint.x, y: queuedPoint.y };
+        const decisionLabels = getDecisionLabels();
 
         logTabletTrace('frontend.pointermove.pointerevent_consume', {
           pointer_id: evt.pointerId,
@@ -1450,6 +1562,9 @@ export function usePointerHandlers({
           pressure_0_1: routedSample.pressure,
           host_time_us: routedSample.hostTimeUs,
           device_time_us: routedSample.deviceTimeUs,
+          session_owner: decisionLabels.session_owner,
+          ingress_path: decisionLabels.ingress_path,
+          seed_state: decisionLabels.seed_state,
         });
 
         const state = strokeStateRef.current;
@@ -1493,6 +1608,9 @@ export function usePointerHandlers({
       strokeStateRef,
       pendingPointsRef,
       inputQueueRef,
+      finalizeQueuedPoint,
+      getDecisionLabels,
+      recordSessionDrop,
     ]
   );
 
@@ -1548,7 +1666,7 @@ export function usePointerHandlers({
         }
         const idx = pointIndexRef.current++;
         latencyProfilerRef.current.markInputReceived(idx, evt);
-        const queuedPoint: QueuedPoint = {
+        const queuedPoint = finalizeQueuedPoint({
           x: constrainedMapped.x,
           y: constrainedMapped.y,
           pressure: routedSample.pressure,
@@ -1561,7 +1679,7 @@ export function usePointerHandlers({
           hostTimeUs: routedSample.hostTimeUs,
           deviceTimeUs: routedSample.deviceTimeUs,
           pointIndex: idx,
-        };
+        });
         lastInputPosRef.current = { x: queuedPoint.x, y: queuedPoint.y };
 
         const strokeState = strokeStateRef.current;
@@ -1584,6 +1702,9 @@ export function usePointerHandlers({
           pressure_0_1: routedSample.pressure,
           host_time_us: routedSample.hostTimeUs,
           device_time_us: routedSample.deviceTimeUs,
+          session_owner: queuedPoint.sessionOwner ?? null,
+          ingress_path: queuedPoint.ingressPath ?? null,
+          seed_state: queuedPoint.seedState ?? null,
         });
       }
     },
@@ -1600,6 +1721,7 @@ export function usePointerHandlers({
       pendingPointsRef,
       inputQueueRef,
       lastInputPosRef,
+      finalizeQueuedPoint,
     ]
   );
 
@@ -1632,6 +1754,9 @@ export function usePointerHandlers({
         });
         return false;
       }
+      setNativeFallbackSession(
+        options.stage === 'native_tick' ? 'native_tick' : 'native_pump_debug'
+      );
 
       const shouldUseClassicGesture = lineMode === 'classic' && classicShiftPressedRef.current;
       const constrainedDown =
@@ -1710,7 +1835,7 @@ export function usePointerHandlers({
             rotation: normalized.rotation,
             timestampMs: startTimestampMs,
             source: normalized.source,
-            phase: 'down',
+            phase: 'down' as const,
             hostTimeUs: startHostTimeUs,
             deviceTimeUs: normalized.deviceTimeUs,
             pointIndex: pointIndexRef.current++,
@@ -1724,12 +1849,12 @@ export function usePointerHandlers({
             rotation: normalized.rotation,
             timestampMs: normalized.timestampMs,
             source: normalized.source,
-            phase: 'move',
+            phase: 'move' as const,
             hostTimeUs: normalized.hostTimeUs,
             deviceTimeUs: normalized.deviceTimeUs,
             pointIndex: pointIndexRef.current++,
           },
-        ];
+        ].map(finalizeQueuedPoint);
         logClassicShiftDiag(
           `${options.stage}.pointerdown.classic_initial_segment_built`,
           {
@@ -1758,7 +1883,7 @@ export function usePointerHandlers({
             deviceTimeUs: normalized.deviceTimeUs,
             pointIndex: idx,
           },
-        ];
+        ].map(finalizeQueuedPoint);
       }
       for (let i = 0; i < pendingPointsRef.current.length; i += 1) {
         window.__strokeDiagnostics?.onPointBuffered();
@@ -1774,6 +1899,7 @@ export function usePointerHandlers({
         mapped_canvas_y: constrainedDown.y,
         pressure_0_1: normalized.pressure,
         dom_inactive_ms: options.domInactiveMs ?? null,
+        ...getDecisionLabels(),
       });
 
       void runStrokeBootstrap(async () => {
@@ -1803,6 +1929,9 @@ export function usePointerHandlers({
       captureBeforeImage,
       initializeBrushStroke,
       resolveClassicLineEndPressure,
+      finalizeQueuedPoint,
+      getDecisionLabels,
+      setNativeFallbackSession,
     ]
   );
 
@@ -1825,14 +1954,14 @@ export function usePointerHandlers({
       }
       lastIngressTick = state.nativeIngressTick;
 
-      if (!isDrawingRef.current || !isStrokeTool(currentTool)) {
+      if (!isStrokeTool(currentTool)) {
         return;
       }
       if (!isNativeTabletStreamingState(state)) {
         return;
       }
       if (focusIsolationRef.current) {
-        flushNativePointBuffer('native_tick.focus_isolation');
+        discardBufferedNativePoints('native_tick.focus_isolation_discard');
         return;
       }
 
@@ -1857,9 +1986,11 @@ export function usePointerHandlers({
         return;
       }
 
+      let nativeTickConsumedCount = 0;
       for (const nativePoint of nativeBatch.events) {
         const normalized = parseNativeTabletSample(nativePoint);
         if (normalized.phase === 'hover') continue;
+        nativeTickConsumedCount += 1;
 
         const mapped = mapNativeWindowPxToCanvasPoint(
           canvas,
@@ -1891,7 +2022,7 @@ export function usePointerHandlers({
         latencyProfilerRef.current.markInputReceived(idx, {
           timeStamp: normalized.timestampMs,
         } as PointerEvent);
-        const queuedPoint: QueuedPoint = {
+        const queuedPoint = finalizeQueuedPoint({
           x: constrainedMapped.x,
           y: constrainedMapped.y,
           pressure: normalized.pressure,
@@ -1904,7 +2035,7 @@ export function usePointerHandlers({
           hostTimeUs: normalized.hostTimeUs,
           deviceTimeUs: normalized.deviceTimeUs,
           pointIndex: idx,
-        };
+        });
         lastInputPosRef.current = { x: queuedPoint.x, y: queuedPoint.y };
 
         const strokeState = strokeStateRef.current;
@@ -1924,6 +2055,9 @@ export function usePointerHandlers({
           mapped_canvas_x: constrainedMapped.x,
           mapped_canvas_y: constrainedMapped.y,
           pressure_0_1: normalized.pressure,
+          session_owner: queuedPoint.sessionOwner ?? null,
+          ingress_path: queuedPoint.ingressPath ?? null,
+          seed_state: queuedPoint.seedState ?? null,
         });
 
         if (normalized.phase === 'up') {
@@ -1939,11 +2073,16 @@ export function usePointerHandlers({
           );
           usingRawInput.current = false;
           nativeMissingInputStreakRef.current = 0;
-          teardownUnifiedIngressStroke('native_tick.pointerup');
-          endPointerSession(nativePoint.pointer_id);
-          void requestFinishCurrentStroke();
+          teardownSessionWithFinish({
+            stage: 'native_tick.pointerup',
+            pointerId: nativePoint.pointer_id,
+            teardownUnifiedIngressStroke,
+            endPointerSession,
+            requestFinishCurrentStroke,
+          });
         }
       }
+      recordNativePrimaryConsume('native_tick', nativeTickConsumedCount);
     });
 
     return () => unsubscribe();
@@ -1952,7 +2091,7 @@ export function usePointerHandlers({
     currentTool,
     getIngressGateState,
     consumeNativeRoutedPoints,
-    flushNativePointBuffer,
+    discardBufferedNativePoints,
     isDrawingRef,
     strokeStateRef,
     pendingPointsRef,
@@ -1968,17 +2107,25 @@ export function usePointerHandlers({
     teardownUnifiedIngressStroke,
     endPointerSession,
     requestFinishCurrentStroke,
+    finalizeQueuedPoint,
+    recordNativePrimaryConsume,
   ]);
 
   const processPointerUpNative = useCallback(
     (nativeEvent: PointerEvent) => {
+      const completionPrefix =
+        nativeEvent.type === 'pointercancel'
+          ? 'pointercancel'
+          : nativeEvent.type === 'lostpointercapture'
+            ? 'lostpointercapture'
+            : 'pointerup';
       if (useUiInteractionStore.getState().isCanvasInputLocked && !isDrawingRef.current) {
         return;
       }
       if (focusIsolationRef.current) {
         usingRawInput.current = false;
         nativeMissingInputStreakRef.current = 0;
-        teardownUnifiedIngressStroke('pointerup.focus_isolation');
+        teardownUnifiedIngressStroke(`${completionPrefix}.focus_isolation`);
         endPointerSession(nativeEvent.pointerId);
         return;
       }
@@ -2013,7 +2160,7 @@ export function usePointerHandlers({
       if (isPanningRef.current) {
         setIsPanning(false);
         panStartRef.current = null;
-        teardownUnifiedIngressStroke('pointerup.pan_end');
+        teardownUnifiedIngressStroke(`${completionPrefix}.pan_end`);
         endPointerSession(nativeEvent.pointerId);
         return;
       }
@@ -2021,21 +2168,21 @@ export function usePointerHandlers({
       if (isZoomingRef.current) {
         isZoomingRef.current = false;
         zoomStartRef.current = null;
-        teardownUnifiedIngressStroke('pointerup.zoom_end');
+        teardownUnifiedIngressStroke(`${completionPrefix}.zoom_end`);
         endPointerSession(nativeEvent.pointerId);
         return;
       }
 
       if (isSelectionToolActive) {
         withCanvasPoint((canvasX, canvasY) => handleSelectionPointerUp(canvasX, canvasY));
-        teardownUnifiedIngressStroke('pointerup.selection_end');
+        teardownUnifiedIngressStroke(`${completionPrefix}.selection_end`);
         endPointerSession(nativeEvent.pointerId);
         return;
       }
 
       if (currentTool === 'move') {
         withCanvasPoint((canvasX, canvasY) => handleMovePointerUp(canvasX, canvasY, nativeEvent));
-        teardownUnifiedIngressStroke('pointerup.move_tool_end');
+        teardownUnifiedIngressStroke(`${completionPrefix}.move_tool_end`);
         endPointerSession(nativeEvent.pointerId);
         return;
       }
@@ -2044,7 +2191,7 @@ export function usePointerHandlers({
         withCanvasPoint((canvasX, canvasY) =>
           handleGradientPointerUp?.(canvasX, canvasY, nativeEvent)
         );
-        teardownUnifiedIngressStroke('pointerup.gradient_end');
+        teardownUnifiedIngressStroke(`${completionPrefix}.gradient_end`);
         endPointerSession(nativeEvent.pointerId);
         return;
       }
@@ -2053,13 +2200,13 @@ export function usePointerHandlers({
         withCanvasPoint((canvasX, canvasY) =>
           handleTransformPointerUp?.(canvasX, canvasY, nativeEvent)
         );
-        teardownUnifiedIngressStroke('pointerup.transform_end');
+        teardownUnifiedIngressStroke(`${completionPrefix}.transform_end`);
         endPointerSession(nativeEvent.pointerId);
         return;
       }
 
       if (currentTool === 'eyedropper') {
-        teardownUnifiedIngressStroke('pointerup.eyedropper_end');
+        teardownUnifiedIngressStroke(`${completionPrefix}.eyedropper_end`);
         endPointerSession(nativeEvent.pointerId);
         return;
       }
@@ -2088,7 +2235,7 @@ export function usePointerHandlers({
               );
               const idx = pointIndexRef.current++;
               latencyProfilerRef.current.markInputReceived(idx, nativeEvent);
-              queuedTailPoints.push({
+              const queuedPoint = finalizeQueuedPoint({
                 x: mapped.x,
                 y: mapped.y,
                 pressure: normalized.pressure,
@@ -2102,6 +2249,7 @@ export function usePointerHandlers({
                 deviceTimeUs: normalized.deviceTimeUs,
                 pointIndex: idx,
               });
+              queuedTailPoints.push(queuedPoint);
               logTabletTrace('frontend.pointerup.native_consume', {
                 pointer_id: nativeEvent.pointerId,
                 native_pointer_id: nativePoint.pointer_id,
@@ -2116,11 +2264,14 @@ export function usePointerHandlers({
                 pressure_0_1: normalized.pressure,
                 host_time_us: normalized.hostTimeUs,
                 device_time_us: normalized.deviceTimeUs,
+                session_owner: queuedPoint.sessionOwner ?? null,
+                ingress_path: queuedPoint.ingressPath ?? null,
+                seed_state: queuedPoint.seedState ?? null,
               });
             }
           } else {
             const normalized = parsePointerEventSample(nativeEvent);
-            const ingressBatch = routePointerIngressPoints('pointerup.pointerevent', [
+            const ingressBatch = routePointerIngressPoints(`${completionPrefix}.pointerevent`, [
               {
                 seq: 0,
                 stroke_id: nativeEvent.pointerId,
@@ -2141,7 +2292,7 @@ export function usePointerHandlers({
             if (!routedEvent) {
               const idx = pointIndexRef.current++;
               latencyProfilerRef.current.markInputReceived(idx, nativeEvent);
-              queuedTailPoints.push({
+              const queuedPoint = finalizeQueuedPoint({
                 x: pointerUpCanvas.x,
                 y: pointerUpCanvas.y,
                 pressure: normalized.pressure,
@@ -2155,6 +2306,7 @@ export function usePointerHandlers({
                 deviceTimeUs: normalized.deviceTimeUs,
                 pointIndex: idx,
               });
+              queuedTailPoints.push(queuedPoint);
               logTabletTrace('frontend.pointerup.pointerevent_fallback', {
                 pointer_id: nativeEvent.pointerId,
                 phase: 'up',
@@ -2166,6 +2318,9 @@ export function usePointerHandlers({
                 pressure_0_1: normalized.pressure,
                 host_time_us: normalized.hostTimeUs,
                 device_time_us: normalized.deviceTimeUs,
+                session_owner: queuedPoint.sessionOwner ?? null,
+                ingress_path: queuedPoint.ingressPath ?? null,
+                seed_state: queuedPoint.seedState ?? null,
               });
             } else {
               const routedSample = parseNativeTabletSample(routedEvent);
@@ -2176,7 +2331,7 @@ export function usePointerHandlers({
               );
               const idx = pointIndexRef.current++;
               latencyProfilerRef.current.markInputReceived(idx, nativeEvent);
-              queuedTailPoints.push({
+              const queuedPoint = finalizeQueuedPoint({
                 x: mapped.x,
                 y: mapped.y,
                 pressure: routedSample.pressure,
@@ -2190,6 +2345,7 @@ export function usePointerHandlers({
                 deviceTimeUs: routedSample.deviceTimeUs,
                 pointIndex: idx,
               });
+              queuedTailPoints.push(queuedPoint);
               logTabletTrace('frontend.pointerup.pointerevent_consume', {
                 pointer_id: nativeEvent.pointerId,
                 phase: routedSample.phase,
@@ -2201,6 +2357,9 @@ export function usePointerHandlers({
                 pressure_0_1: routedSample.pressure,
                 host_time_us: routedSample.hostTimeUs,
                 device_time_us: routedSample.deviceTimeUs,
+                session_owner: queuedPoint.sessionOwner ?? null,
+                ingress_path: queuedPoint.ingressPath ?? null,
+                seed_state: queuedPoint.seedState ?? null,
               });
             }
           }
@@ -2297,7 +2456,7 @@ export function usePointerHandlers({
 
       usingRawInput.current = false;
       nativeMissingInputStreakRef.current = 0;
-      teardownUnifiedIngressStroke('pointerup.complete');
+      teardownUnifiedIngressStroke(`${completionPrefix}.complete`);
       endPointerSession(nativeEvent.pointerId);
       void requestFinishCurrentStroke();
     },
@@ -2329,6 +2488,7 @@ export function usePointerHandlers({
       hasClassicGestureExceededAxisLockThreshold,
       consumeNativeRoutedPoints,
       routePointerIngressPoints,
+      finalizeQueuedPoint,
     ]
   );
 
@@ -2358,6 +2518,10 @@ export function usePointerHandlers({
       if (!shouldHandleWindowFallbackEvent(event)) return;
       processPointerUpNative(event);
     };
+    const handleWindowLostPointerCapture = (event: PointerEvent): void => {
+      if (!shouldHandleWindowFallbackEvent(event)) return;
+      processPointerUpNative(event);
+    };
 
     window.addEventListener('pointermove', handleWindowPointerMove, {
       capture: true,
@@ -2371,12 +2535,19 @@ export function usePointerHandlers({
       capture: true,
       passive: true,
     });
+    window.addEventListener('lostpointercapture', handleWindowLostPointerCapture, {
+      capture: true,
+      passive: true,
+    });
     window.addEventListener('blur', resetPointerSessionOnBlur);
 
     return () => {
       window.removeEventListener('pointermove', handleWindowPointerMove, { capture: true });
       window.removeEventListener('pointerup', handleWindowPointerUp, { capture: true });
       window.removeEventListener('pointercancel', handleWindowPointerCancel, { capture: true });
+      window.removeEventListener('lostpointercapture', handleWindowLostPointerCapture, {
+        capture: true,
+      });
       window.removeEventListener('blur', resetPointerSessionOnBlur);
     };
   }, [containerRef, processPointerMoveNative, processPointerUpNative, resetPointerSessionOnBlur]);
@@ -2413,19 +2584,19 @@ export function usePointerHandlers({
       if (isInsideCanvasContainer(event.target)) return;
       acquireNonCanvasLock(event.pointerId);
       markDomPointerActivity();
-      flushNativePointBuffer();
+      discardBufferedNativePoints('global.pointerdown.discard');
     };
 
     const handleGlobalPointerEndCapture = (event: PointerEvent): void => {
       releaseNonCanvasLock(event.pointerId);
       markDomPointerActivity();
-      flushNativePointBuffer();
+      discardBufferedNativePoints('global.pointerend.discard');
     };
 
     const handleWindowBlur = (): void => {
       releaseAllNonCanvasLocks();
       markDomPointerActivity();
-      flushNativePointBuffer();
+      discardBufferedNativePoints('global.blur.discard');
     };
 
     window.addEventListener('pointerdown', handleGlobalPointerDownCapture, {
@@ -2455,7 +2626,7 @@ export function usePointerHandlers({
       window.removeEventListener('blur', handleWindowBlur);
       releaseAllNonCanvasLocks();
     };
-  }, [containerRef, markDomPointerActivity, flushNativePointBuffer]);
+  }, [containerRef, markDomPointerActivity, discardBufferedNativePoints]);
 
   const processPointerDownNative = useCallback(
     async (pe: PointerEvent) => {
@@ -2710,6 +2881,13 @@ export function usePointerHandlers({
             }
           );
           const acceptedSeedPoints = seedBinding.acceptedPoints;
+          const seedState: InputSessionSeedStateLabel =
+            acceptedSeedPoints.length > 0
+              ? 'seed_bound'
+              : seedBinding.rejectedReason
+                ? 'seed_rejected'
+                : 'seed_empty';
+          setDomSeededSession(seedState);
           if (seedBinding.rejectedReason) {
             logTabletTrace('frontend.pointerdown.native_seed_rejected', {
               pointer_id: pe.pointerId,
@@ -2724,6 +2902,7 @@ export function usePointerHandlers({
               skipped_time_check: seedBinding.skippedTimeCheck,
               dom_x_px: pe.clientX,
               dom_y_px: pe.clientY,
+              ...getDecisionLabels('seed_rejected'),
             });
           }
           for (const nativePoint of acceptedSeedPoints) {
@@ -2763,9 +2942,21 @@ export function usePointerHandlers({
               pressure_0_1: normalized.pressure,
               host_time_us: normalized.hostTimeUs,
               device_time_us: normalized.deviceTimeUs,
+              ...getDecisionLabels(),
             });
           }
           if (strokeSeedPoints.length === 0) {
+            if (seedBinding.rejectedReason) {
+              recordSessionDrop('seed_rejected', {
+                pressure01: clampUnitPressure(pe.pressure),
+                pointerId: pe.pointerId,
+              });
+            } else {
+              recordSessionDrop('seed_empty', {
+                pressure01: clampUnitPressure(pe.pressure),
+                pointerId: pe.pointerId,
+              });
+            }
             logTabletTrace('frontend.pointerdown.native_seed_empty', {
               pointer_id: pe.pointerId,
               read_cursor_seq: nativeBatch.cursor.seq,
@@ -2775,9 +2966,11 @@ export function usePointerHandlers({
               seed_time_delta_us: seedBinding.timeDeltaUs,
               seed_distance_px: seedBinding.distancePx,
               seed_skipped_time_check: seedBinding.skippedTimeCheck,
+              ...getDecisionLabels(seedBinding.rejectedReason ? 'seed_rejected' : 'seed_empty'),
             });
           }
         } else {
+          setDomSeededSession('seed_bound');
           const normalized = parsePointerEventSample(pe);
           const ingressBatch = routePointerIngressPoints('pointerdown.pointerevent_seed', [
             {
@@ -2824,6 +3017,7 @@ export function usePointerHandlers({
             pressure_0_1: normalized.pressure,
             host_time_us: normalized.hostTimeUs,
             device_time_us: normalized.deviceTimeUs,
+            ...getDecisionLabels(),
           });
         }
       }
@@ -2902,10 +3096,6 @@ export function usePointerHandlers({
         return;
       }
 
-      onBeforeCanvasMutation?.();
-
-      isDrawingRef.current = true;
-      useFileStore.getState().setWebDraftStrokeActive(true);
       const fallbackTimestampMs = Number.isFinite(pe.timeStamp) ? pe.timeStamp : performance.now();
       const shouldBuildClassicImmediateSegment =
         lineMode === 'classic' && shiftPressedAtPointerDown && classicShiftAnchor !== null;
@@ -3008,14 +3198,35 @@ export function usePointerHandlers({
                 },
               ];
 
+      if (shouldUseNativeBackend && constrainedSeedPoints.length === 0) {
+        isDrawingRef.current = false;
+        useFileStore.getState().setWebDraftStrokeActive(false);
+        strokeStateRef.current = 'idle';
+        pendingPointsRef.current = [];
+        pendingEndRef.current = false;
+        logTabletTrace('frontend.pointerdown.await_native_seed', {
+          pointer_id: pe.pointerId,
+          is_trusted: pe.isTrusted,
+          source: tabletStateSnapshot.currentPoint?.source ?? null,
+          read_cursor_seq: getIngressCursorSnapshot().seq,
+          ...getDecisionLabels('seed_empty'),
+        });
+        return;
+      }
+
+      onBeforeCanvasMutation?.();
+
+      isDrawingRef.current = true;
+      useFileStore.getState().setWebDraftStrokeActive(true);
+
       strokeStateRef.current = 'starting';
       pendingPointsRef.current = constrainedSeedPoints.map((point) => {
         const idx = pointIndexRef.current++;
         latencyProfilerRef.current.markInputReceived(idx, pe);
-        return {
+        return finalizeQueuedPoint({
           ...point,
           pointIndex: idx,
-        };
+        });
       });
       pendingEndRef.current = false;
       for (let i = 0; i < pendingPointsRef.current.length; i += 1) {
@@ -3064,6 +3275,7 @@ export function usePointerHandlers({
       beginPointerSession,
       consumeNativeRoutedPoints,
       routePointerIngressPoints,
+      getIngressCursorSnapshot,
       resetNativeSessionRouter,
       usingRawInput,
       onBeforeCanvasMutation,
@@ -3075,6 +3287,10 @@ export function usePointerHandlers({
       captureBeforeImage,
       initializeBrushStroke,
       endPointerSession,
+      finalizeQueuedPoint,
+      getDecisionLabels,
+      recordSessionDrop,
+      setDomSeededSession,
     ]
   );
 
@@ -3086,14 +3302,14 @@ export function usePointerHandlers({
       if (cancelled) return;
 
       if (focusIsolationRef.current) {
-        flushNativePointBuffer('native_pump.focus_isolation');
+        discardBufferedNativePoints('native_pump.focus_isolation_discard');
         rafId = requestAnimationFrame(tick);
         return;
       }
 
       const canvasInputLocked = useUiInteractionStore.getState().isCanvasInputLocked;
       if (canvasInputLocked && !isDrawingRef.current) {
-        flushNativePointBuffer();
+        discardBufferedNativePoints('native_pump.canvas_lock_discard');
         rafId = requestAnimationFrame(tick);
         return;
       }
@@ -3112,12 +3328,14 @@ export function usePointerHandlers({
         ).__forceNativePumpFallback === true;
       const shouldPumpNative =
         nativeBackendActive &&
+        allowPumpFallbackConsume &&
         !gestureOwnsPointer &&
         domInactiveForMs >= DOM_POINTER_ACTIVITY_TIMEOUT_MS;
 
       if (shouldPumpNative) {
         const nativeBatch = consumeNativeRoutedPoints('native_pump');
         if (nativeBatch.events.length > 0) {
+          recordNativePrimaryConsume('native_pump', nativeBatch.events.length);
           const canvas = canvasRef.current;
           if (canvas) {
             const rect = canvas.getBoundingClientRect();
@@ -3143,21 +3361,9 @@ export function usePointerHandlers({
                 continue;
               }
 
-              const fallbackMode = allowPumpFallbackConsume
-                ? 'forced'
-                : sessionStartedWithoutTrustedDownRef.current
-                  ? 'pump_only_session'
-                  : 'disabled';
-
-              if (fallbackMode === 'disabled') {
-                logTabletTrace('frontend.native_pump.fallback_skip', {
-                  pointer_id: nativePoint.pointer_id,
-                  stroke_id: nativePoint.stroke_id,
-                  seq: nativePoint.seq,
-                  phase: normalized.phase,
-                });
-                continue;
-              }
+              const fallbackMode = sessionStartedWithoutTrustedDownRef.current
+                ? 'pump_only_session'
+                : 'debug_forced';
 
               const idx = pointIndexRef.current++;
               const constrainedMapped = isClassicShiftConstraintActive(nativePoint.pointer_id)
@@ -3166,7 +3372,7 @@ export function usePointerHandlers({
               if (shouldSkipClassicGesturePoint(nativePoint.pointer_id)) {
                 continue;
               }
-              const queuedPoint: QueuedPoint = {
+              const queuedPoint = finalizeQueuedPoint({
                 x: constrainedMapped.x,
                 y: constrainedMapped.y,
                 pressure: normalized.pressure,
@@ -3179,7 +3385,7 @@ export function usePointerHandlers({
                 hostTimeUs: normalized.hostTimeUs,
                 deviceTimeUs: normalized.deviceTimeUs,
                 pointIndex: idx,
-              };
+              });
               lastInputPosRef.current = { x: queuedPoint.x, y: queuedPoint.y };
 
               const state = strokeStateRef.current;
@@ -3201,14 +3407,21 @@ export function usePointerHandlers({
                 pressure_0_1: normalized.pressure,
                 stroke_state: strokeStateRef.current,
                 fallback_mode: fallbackMode,
+                session_owner: queuedPoint.sessionOwner ?? null,
+                ingress_path: queuedPoint.ingressPath ?? null,
+                seed_state: queuedPoint.seedState ?? null,
               });
 
               if (normalized.phase === 'up') {
                 usingRawInput.current = false;
                 nativeMissingInputStreakRef.current = 0;
-                teardownUnifiedIngressStroke('native_pump.pointerup');
-                endPointerSession(nativePoint.pointer_id);
-                void requestFinishCurrentStroke();
+                teardownSessionWithFinish({
+                  stage: 'native_pump.pointerup',
+                  pointerId: nativePoint.pointer_id,
+                  teardownUnifiedIngressStroke,
+                  endPointerSession,
+                  requestFinishCurrentStroke,
+                });
               }
             }
           }
@@ -3257,8 +3470,10 @@ export function usePointerHandlers({
     runStrokeBootstrap,
     bootstrapNativeStrokeFromIngress,
     consumeNativeRoutedPoints,
-    flushNativePointBuffer,
+    discardBufferedNativePoints,
+    recordNativePrimaryConsume,
     isZoomingRef,
+    finalizeQueuedPoint,
   ]);
 
   const handlePointerDown = useCallback(

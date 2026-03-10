@@ -120,6 +120,51 @@ describe('useUnifiedInputIngress', () => {
     expect(batch?.events[1]?.seq).toBeGreaterThan(batch?.events[0]?.seq ?? 0);
   });
 
+  it('discards buffered native points without routing through gate', () => {
+    readPointBufferSinceMock
+      .mockReturnValueOnce({
+        points: [
+          {
+            ...makePoint({ seq: 1, phase: 'move', source: 'wintab' }),
+            device_id: 'd1',
+            x: 10,
+            y: 20,
+            pressure: 0.5,
+            tilt_x: 0,
+            tilt_y: 0,
+            rotation: 0,
+            timestamp_ms: 1,
+          },
+        ],
+        nextSeq: 1,
+        bufferEpoch: 0,
+      })
+      .mockReturnValueOnce({
+        points: [],
+        nextSeq: 1,
+        bufferEpoch: 0,
+      });
+
+    const { result } = renderHook(() =>
+      useUnifiedInputIngress({
+        getGateState: () =>
+          createIngressGateStateV3({
+            spacePressed: true,
+            isPanning: true,
+          }),
+      })
+    );
+
+    const discarded = result.current.discardNativeRoutedPoints('test.discard');
+    expect(discarded.rawPoints).toHaveLength(1);
+    expect(discarded.cursor.seq).toBe(1);
+
+    const nextBatch = result.current.consumeNativeRoutedPoints('test.after_discard');
+    expect(nextBatch.events).toHaveLength(0);
+    expect(readPointBufferSinceMock.mock.calls[0]?.[0]).toBe(0);
+    expect(readPointBufferSinceMock.mock.calls[1]?.[0]).toBe(1);
+  });
+
   it('ends active ingress stroke and rejects late native tail from the same stroke', () => {
     readPointBufferSinceMock
       .mockReturnValueOnce({

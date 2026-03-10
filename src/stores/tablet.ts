@@ -201,7 +201,7 @@ function createSyntheticNativeUpPoint(point: TabletInputPoint): TabletInputPoint
     phase: 'up',
     pressure_0_1: 0,
     raw_pressure: null,
-    raw_pressure_max: point.raw_pressure_max ?? null,
+    raw_pressure_max: null,
     pressure: 0,
     host_time_us: nextHostTimeUs,
     device_time_us: nextDeviceTimeUs,

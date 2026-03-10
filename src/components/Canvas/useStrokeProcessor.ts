@@ -32,6 +32,9 @@ interface QueuedPoint {
   hostTimeUs: number;
   deviceTimeUs: number;
   pointIndex: number;
+  sessionOwner?: 'dom_seeded' | 'native_fallback';
+  ingressPath?: 'pointerdown_seed' | 'native_tick' | 'native_pump_debug';
+  seedState?: 'seed_bound' | 'seed_empty' | 'seed_rejected';
 }
 
 interface DebugRect {
@@ -95,6 +98,9 @@ interface UseStrokeProcessorParams {
       phase?: 'down' | 'move' | 'up' | 'hover';
       hostTimeUs?: number;
       deviceTimeUs?: number;
+      sessionOwner?: 'dom_seeded' | 'native_fallback';
+      ingressPath?: 'pointerdown_seed' | 'native_tick' | 'native_pump_debug';
+      seedState?: 'seed_bound' | 'seed_empty' | 'seed_rejected';
     }
   ) => void;
   endBrushStroke: (ctx: CanvasRenderingContext2D) => Promise<void>;
@@ -328,6 +334,9 @@ export function useStrokeProcessor({
         phase?: 'down' | 'move' | 'up' | 'hover';
         hostTimeUs?: number;
         deviceTimeUs?: number;
+        sessionOwner?: 'dom_seeded' | 'native_fallback';
+        ingressPath?: 'pointerdown_seed' | 'native_tick' | 'native_pump_debug';
+        seedState?: 'seed_bound' | 'seed_empty' | 'seed_rejected';
       }
     ) => {
       const constrained = constrainShiftLinePoint(x, y);
@@ -379,6 +388,9 @@ export function useStrokeProcessor({
         phase?: 'down' | 'move' | 'up' | 'hover';
         hostTimeUs?: number;
         deviceTimeUs?: number;
+        sessionOwner?: 'dom_seeded' | 'native_fallback';
+        ingressPath?: 'pointerdown_seed' | 'native_tick' | 'native_pump_debug';
+        seedState?: 'seed_bound' | 'seed_empty' | 'seed_rejected';
       }
     ) => {
       processSinglePoint(x, y, pressure, pointIndex, dynamics, inputMeta);
@@ -448,6 +460,9 @@ export function useStrokeProcessor({
               device_time_us: p.deviceTimeUs,
               stroke_state: strokeStateRef.current,
               queue_depth: queue.length,
+              session_owner: p.sessionOwner ?? null,
+              ingress_path: p.ingressPath ?? null,
+              seed_state: p.seedState ?? null,
             });
             processSinglePoint(
               p.x,
@@ -465,6 +480,9 @@ export function useStrokeProcessor({
                 phase: p.phase,
                 hostTimeUs: p.hostTimeUs,
                 deviceTimeUs: p.deviceTimeUs,
+                sessionOwner: p.sessionOwner,
+                ingressPath: p.ingressPath,
+                seedState: p.seedState,
               }
             );
           }

@@ -7,6 +7,7 @@ import type { TabletInputPoint } from '@/stores/tablet';
 const readPointBufferSinceMock = vi.fn();
 const getTabletStateMock = vi.fn();
 const clearPointBufferMock = vi.fn();
+const subscribeHandlers: Array<(state: ReturnType<typeof getTabletStateMock>) => void> = [];
 let movedHandler: (() => void) | null = null;
 
 vi.mock('@/stores/tablet', () => ({
@@ -14,6 +15,15 @@ vi.mock('@/stores/tablet', () => ({
   clearPointBuffer: () => clearPointBufferMock(),
   useTabletStore: {
     getState: () => getTabletStateMock(),
+    subscribe: (listener: (state: ReturnType<typeof getTabletStateMock>) => void) => {
+      subscribeHandlers.push(listener);
+      return () => {
+        const index = subscribeHandlers.indexOf(listener);
+        if (index >= 0) {
+          subscribeHandlers.splice(index, 1);
+        }
+      };
+    },
   },
 }));
 
@@ -206,6 +216,7 @@ describe('usePointerHandlers native geometry path', () => {
     readPointBufferSinceMock.mockReset();
     getTabletStateMock.mockReset();
     clearPointBufferMock.mockReset();
+    subscribeHandlers.length = 0;
     movedHandler = null;
     delete (window as typeof window & { __forceNativePumpFallback?: boolean })
       .__forceNativePumpFallback;
@@ -429,10 +440,24 @@ describe('usePointerHandlers native geometry path', () => {
     const params = createHookParams(ctx, 'brush');
     renderHook(() => usePointerHandlers(params as any));
 
-    readPointBufferSinceMock.mockReturnValue({
-      points: [],
-      nextSeq: 0,
-      bufferEpoch: 0,
+    let seedSeq = 0;
+    readPointBufferSinceMock.mockImplementation(() => {
+      seedSeq += 1;
+      return {
+        points: [
+          createNativePoint({
+            seq: seedSeq,
+            stroke_id: seedSeq,
+            pointer_id: 1,
+            phase: 'down',
+            x_px: 100 + seedSeq * 4,
+            y_px: 120 + seedSeq * 4,
+            pressure_0_1: 0.02,
+          }),
+        ],
+        nextSeq: seedSeq,
+        bufferEpoch: 0,
+      };
     });
     readPointBufferSinceMock.mockClear();
 
@@ -647,7 +672,7 @@ describe('usePointerHandlers native geometry path', () => {
     }
   });
 
-  it('starts native pump fallback by default when DOM is inactive', async () => {
+  it('does not start native pump fallback by default when DOM is inactive', async () => {
     const ctx = createHookContext();
     const params = createHookParams(ctx, 'brush');
 
@@ -677,9 +702,9 @@ describe('usePointerHandlers native geometry path', () => {
         await Promise.resolve();
       });
 
-      expect(readPointBufferSinceMock).toHaveBeenCalled();
-      expect(params.captureBeforeImage).toHaveBeenCalledTimes(1);
-      expect(params.initializeBrushStroke).toHaveBeenCalledTimes(1);
+      expect(readPointBufferSinceMock).not.toHaveBeenCalled();
+      expect(params.captureBeforeImage).not.toHaveBeenCalled();
+      expect(params.initializeBrushStroke).not.toHaveBeenCalled();
     } finally {
       performanceNowSpy.mockRestore();
       rafSpy.mockRestore();
@@ -687,9 +712,14 @@ describe('usePointerHandlers native geometry path', () => {
     }
   });
 
-  it('continues consuming move and up packets for pump-only native strokes by default', async () => {
+  it('consumes native pump packets when debug fallback flag is enabled', async () => {
     const ctx = createHookContext();
     const params = createHookParams(ctx, 'brush');
+    (
+      window as typeof window & {
+        __forceNativePumpFallback?: boolean;
+      }
+    ).__forceNativePumpFallback = true;
 
     readPointBufferSinceMock.mockReturnValue({
       points: [
@@ -735,6 +765,8 @@ describe('usePointerHandlers native geometry path', () => {
       ).toEqual(['down', 'move', 'up']);
       expect(params.finishCurrentStroke).toHaveBeenCalledTimes(1);
     } finally {
+      delete (window as typeof window & { __forceNativePumpFallback?: boolean })
+        .__forceNativePumpFallback;
       performanceNowSpy.mockRestore();
       rafSpy.mockRestore();
       cancelSpy.mockRestore();
@@ -1055,13 +1087,13 @@ describe('usePointerHandlers native geometry path', () => {
   it('waits pending stroke bootstrap when previous stroke is still starting', async () => {
     const ctx = createHookContext();
     const params = createHookParams(ctx, 'brush');
-    const { result } = renderHook(() => usePointerHandlers(params as any));
-
-    readPointBufferSinceMock.mockReturnValue({
-      points: [],
-      nextSeq: 0,
-      bufferEpoch: 0,
+    getTabletStateMock.mockReturnValue({
+      isStreaming: false,
+      backend: 'pointerevent',
+      activeBackend: 'pointerevent',
+      currentPoint: null,
     });
+    const { result } = renderHook(() => usePointerHandlers(params as any));
 
     let resolveFirstBootstrap: (() => void) | null = null;
     const firstBootstrap = new Promise<undefined>((resolve) => {
@@ -1133,5 +1165,124 @@ describe('usePointerHandlers native geometry path', () => {
     });
 
     expect(params.captureBeforeImage).toHaveBeenCalledTimes(2);
+  });
+
+  it('bootstraps stroke from native_tick after pointerdown seed is empty', async () => {
+    const ctx = createHookContext();
+    const params = createHookParams(ctx, 'brush');
+    const { result } = renderHook(() => usePointerHandlers(params as any));
+
+    const nativeDown = createNativePoint({
+      seq: 2,
+      stroke_id: 10,
+      pointer_id: 1,
+      phase: 'down',
+      x_px: 180,
+      y_px: 200,
+      pressure_0_1: 0.02,
+    });
+
+    readPointBufferSinceMock
+      .mockReturnValueOnce({
+        points: [],
+        nextSeq: 0,
+        bufferEpoch: 0,
+      })
+      .mockReturnValueOnce({
+        points: [nativeDown],
+        nextSeq: 2,
+        bufferEpoch: 0,
+      });
+
+    await act(async () => {
+      result.current.handlePointerDown(
+        createReactPointerEvent(
+          createNativePointerEvent({
+            pointerId: 1,
+            clientX: 180,
+            clientY: 200,
+            type: 'pointerdown',
+            pressure: 0.01,
+          })
+        )
+      );
+      await Promise.resolve();
+    });
+
+    expect(params.captureBeforeImage).not.toHaveBeenCalled();
+    expect(params.isDrawingRef.current).toBe(false);
+    expect(params.strokeStateRef.current).toBe('idle');
+
+    const nextState = {
+      isStreaming: true,
+      backend: 'wintab',
+      activeBackend: 'wintab',
+      currentPoint: nativeDown,
+      nativeIngressTick: 1,
+    };
+
+    await act(async () => {
+      subscribeHandlers.forEach((listener) =>
+        listener(nextState as ReturnType<typeof getTabletStateMock>)
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(params.captureBeforeImage).toHaveBeenCalledTimes(1);
+    expect(params.initializeBrushStroke).toHaveBeenCalledTimes(1);
+    expect(params.isDrawingRef.current).toBe(true);
+    expect(params.pendingPointsRef.current.length).toBeGreaterThan(0);
+  });
+
+  it('accepts low-pressure dom seed point into queue when native seed is bound', async () => {
+    const ctx = createHookContext();
+    const params = createHookParams(ctx, 'brush');
+    const { result } = renderHook(() => usePointerHandlers(params as any));
+
+    const nativeSeed = createNativePoint({
+      seq: 4,
+      stroke_id: 20,
+      pointer_id: 1,
+      phase: 'down',
+      x_px: 120,
+      y_px: 140,
+      pressure_0_1: 0.03,
+    });
+
+    readPointBufferSinceMock.mockReturnValueOnce({
+      points: [nativeSeed],
+      nextSeq: 4,
+      bufferEpoch: 0,
+    });
+
+    await act(async () => {
+      result.current.handlePointerDown(
+        createReactPointerEvent(
+          createNativePointerEvent({
+            pointerId: 1,
+            clientX: 120,
+            clientY: 140,
+            type: 'pointerdown',
+            pressure: 0.02,
+          })
+        )
+      );
+      await Promise.resolve();
+    });
+
+    expect(params.pendingPointsRef.current.length).toBeGreaterThan(0);
+    const firstPoint = params.pendingPointsRef.current[0] as
+      | {
+          pressure?: number;
+          sessionOwner?: string;
+          ingressPath?: string;
+          seedState?: string;
+        }
+      | undefined;
+    expect(firstPoint?.pressure ?? 0).toBeGreaterThan(0);
+    expect(firstPoint?.sessionOwner).toBe('dom_seeded');
+    expect(firstPoint?.ingressPath).toBe('pointerdown_seed');
+    expect(firstPoint?.seedState).toBe('seed_bound');
   });
 });

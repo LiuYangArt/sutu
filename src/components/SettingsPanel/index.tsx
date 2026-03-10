@@ -720,8 +720,11 @@ function TabletSettings() {
       : t('settings.tablet.live.wintabTitle')
     : t('settings.tablet.live.pointerEventTitle');
   const rawPressureMax =
-    currentPoint?.raw_pressure_max ??
-    (info && Number.isFinite(info.pressure_range[1]) ? info.pressure_range[1] : null);
+    activeBackendLower === 'wintab'
+      ? (currentPoint?.raw_pressure_max ?? null)
+      : info && Number.isFinite(info.pressure_range[1])
+        ? info.pressure_range[1]
+        : null;
   const rawPressureRatio = resolveRawPressureRatio(currentPoint?.raw_pressure, rawPressureMax);
   const liveInputCard = (
     <div className="tablet-live-card">

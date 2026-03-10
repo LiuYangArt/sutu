@@ -76,12 +76,59 @@ import {
   type PaintInfo,
 } from '@/engine/kritaParityInput';
 import type { ToolSmoothingMode } from '@/engine/kritaParityInput/toolSmoothing/types';
+import { isLowPressureNormalizedPressure } from './inputSession/types';
 
 const MIN_ROUNDNESS = 0.01;
 const STROKE_PROGRESS_DISTANCE_PX = 1200;
 const STROKE_PROGRESS_TIME_MS = 1500;
 const STROKE_PROGRESS_DAB_COUNT = 180;
 const MAX_RAW_TIME_DELTA_US = 1_000_000;
+const LOW_PRESSURE_STARTER_MIN_DAB_OPACITY = 0.03;
+
+type LowPressureDabClassification = 'input_without_dabs' | 'render_invisible' | 'render_visible';
+
+interface LowPressureDabClassificationCounters {
+  inputWithoutDabsCount: number;
+  renderInvisibleCount: number;
+  renderVisibleCount: number;
+  unclassifiedCount: number;
+}
+
+interface RenderPipelineDab {
+  x: number;
+  y: number;
+  pressure: number;
+  timestampMs?: number;
+  normalizedSpeed?: number;
+  timeUs?: number;
+  forceLowPressureVisibility?: boolean;
+}
+
+function createLowPressureDabClassificationCounters(): LowPressureDabClassificationCounters {
+  return {
+    inputWithoutDabsCount: 0,
+    renderInvisibleCount: 0,
+    renderVisibleCount: 0,
+    unclassifiedCount: 0,
+  };
+}
+
+function resolveLowPressureDabClassification(
+  dabsCount: number,
+  renderableDabOpacity: number
+): LowPressureDabClassification {
+  if (dabsCount <= 0) {
+    return 'input_without_dabs';
+  }
+  return renderableDabOpacity <= 0.01 ? 'render_invisible' : 'render_visible';
+}
+
+function applyLowPressureStarterVisibility(dabOpacity: number, enabled: boolean): number {
+  if (!enabled) {
+    return dabOpacity;
+  }
+  return Math.max(dabOpacity, LOW_PRESSURE_STARTER_MIN_DAB_OPACITY);
+}
 
 function resolveStrokeProgress(metrics: {
   distancePx: number;
@@ -387,6 +434,9 @@ export interface UseBrushRendererResult {
       phase?: 'down' | 'move' | 'up' | 'hover';
       hostTimeUs?: number;
       deviceTimeUs?: number;
+      sessionOwner?: 'dom_seeded' | 'native_fallback';
+      ingressPath?: 'pointerdown_seed' | 'native_tick' | 'native_pump_debug';
+      seedState?: 'seed_bound' | 'seed_empty' | 'seed_rejected';
     }
   ) => void;
   endStroke: (layerCtx: CanvasRenderingContext2D) => Promise<void>;
@@ -501,6 +551,9 @@ export function useBrushRenderer({
   const strokeDistanceRef = useRef(0);
   const strokeStartTimestampMsRef = useRef<number | null>(null);
   const strokeCurrentTimestampMsRef = useRef<number | null>(null);
+  const lowPressureDabClassificationCountersRef = useRef<LowPressureDabClassificationCounters>(
+    createLowPressureDabClassificationCounters()
+  );
   const normalizedTimeRef = useRef<{
     lastTimestampMs: number | null;
     lastRawHostUs: number | null;
@@ -633,6 +686,8 @@ export function useBrushRenderer({
       strokeDistanceRef.current = 0;
       strokeStartTimestampMsRef.current = null;
       strokeCurrentTimestampMsRef.current = null;
+      lowPressureDabClassificationCountersRef.current =
+        createLowPressureDabClassificationCounters();
       normalizedTimeRef.current = {
         lastTimestampMs: null,
         lastRawHostUs: null,
@@ -805,14 +860,7 @@ export function useBrushRenderer({
 
   const renderPrimaryDabs = useCallback(
     (
-      dabs: Array<{
-        x: number;
-        y: number;
-        pressure: number;
-        timestampMs?: number;
-        normalizedSpeed?: number;
-        timeUs?: number;
-      }>,
+      dabs: RenderPipelineDab[],
       config: BrushRenderConfig,
       dynamics: { tiltX: number; tiltY: number; rotation: number }
     ): void => {
@@ -861,6 +909,8 @@ export function useBrushRenderer({
 
         lastDabPosRef.current = { x: dab.x, y: dab.y };
         strokeDabCountRef.current += 1;
+        const isLowPressureStarterDab =
+          strokeDabCountRef.current === 1 && isLowPressureNormalizedPressure(dab.pressure);
 
         const dabTimestampMs =
           typeof dab.timestampMs === 'number' && Number.isFinite(dab.timestampMs)
@@ -1010,6 +1060,10 @@ export function useBrushRenderer({
               : undefined;
 
           const renderDab = resolveRenderableDabSizeAndOpacity(dabSize, dabOpacity);
+          const renderableDabOpacity = applyLowPressureStarterVisibility(
+            renderDab.dabOpacity,
+            dab.forceLowPressureVisibility === true || isLowPressureStarterDab
+          );
           const dabParams: DabParams = {
             x: pos.x,
             y: pos.y,
@@ -1018,7 +1072,7 @@ export function useBrushRenderer({
             hardness: config.hardness / 100,
             maskType: config.maskType,
             color: dabColor,
-            dabOpacity: renderDab.dabOpacity,
+            dabOpacity: renderableDabOpacity,
             roundness: dabRoundness,
             angle: dabAngle,
             texture: config.texture ?? undefined,
@@ -1145,6 +1199,9 @@ export function useBrushRenderer({
         phase?: 'down' | 'move' | 'up' | 'hover';
         hostTimeUs?: number;
         deviceTimeUs?: number;
+        sessionOwner?: 'dom_seeded' | 'native_fallback';
+        ingressPath?: 'pointerdown_seed' | 'native_tick' | 'native_pump_debug';
+        seedState?: 'seed_bound' | 'seed_empty' | 'seed_rejected';
       }
     ): void => {
       if (strokeCancelledRef.current) {
@@ -1185,6 +1242,9 @@ export function useBrushRenderer({
         typeof inputMeta?.deviceTimeUs === 'number' && Number.isFinite(inputMeta.deviceTimeUs)
           ? Math.max(0, Math.round(inputMeta.deviceTimeUs))
           : rawHostTimeUs;
+      const sessionOwner = inputMeta?.sessionOwner ?? null;
+      const ingressPath = inputMeta?.ingressPath ?? null;
+      const seedState = inputMeta?.seedState ?? null;
 
       const timeState = normalizedTimeRef.current;
       const fallbackDeltaUs =
@@ -1289,7 +1349,7 @@ export function useBrushRenderer({
       };
 
       const pipelineResult = primaryPipelineRef.current.processSample(rawSample);
-      const dabs = pipelineResult.paint_infos.map((info) => ({
+      const pipelineDabs: RenderPipelineDab[] = pipelineResult.paint_infos.map((info) => ({
         x: info.x_px,
         y: info.y_px,
         pressure: info.pressure_01,
@@ -1297,6 +1357,29 @@ export function useBrushRenderer({
         normalizedSpeed: info.drawing_speed_01,
         timeUs: info.time_us,
       }));
+      const shouldInjectLowPressureStarterDab =
+        pipelineDabs.length === 0 &&
+        strokeDabCountRef.current === 0 &&
+        (normalizedPhase === 'down' || normalizedPhase === 'move') &&
+        isLowPressureNormalizedPressure(pressure);
+      const dabs: RenderPipelineDab[] = shouldInjectLowPressureStarterDab
+        ? [
+            {
+              x,
+              y,
+              pressure: adjustedPressure,
+              timestampMs: hostTimeUs / 1000,
+              normalizedSpeed: 0,
+              timeUs: hostTimeUs,
+              forceLowPressureVisibility: true,
+            },
+          ]
+        : pipelineDabs;
+      const lowPressureVisibilityFloorApplied =
+        shouldInjectLowPressureStarterDab ||
+        (strokeDabCountRef.current === 0 &&
+          dabs.length > 0 &&
+          isLowPressureNormalizedPressure(dabs[0]!.pressure));
       const firstDab = dabs[0] ?? null;
       const lastDab = dabs[dabs.length - 1] ?? null;
       logTabletTrace('frontend.canvas.dab_emit', {
@@ -1308,16 +1391,22 @@ export function useBrushRenderer({
         input_pressure_0_1: pressure,
         host_time_us: hostTimeUs,
         device_time_us: deviceTimeUs,
+        pipeline_dabs_count: pipelineDabs.length,
         dabs_count: dabs.length,
+        low_pressure_starter_injected: shouldInjectLowPressureStarterDab,
+        low_pressure_visibility_floor_applied: lowPressureVisibilityFloorApplied,
         first_dab_x: firstDab?.x ?? null,
         first_dab_y: firstDab?.y ?? null,
         first_dab_pressure_0_1: firstDab?.pressure ?? null,
         last_dab_x: lastDab?.x ?? null,
         last_dab_y: lastDab?.y ?? null,
         last_dab_pressure_0_1: lastDab?.pressure ?? null,
+        session_owner: sessionOwner,
+        ingress_path: ingressPath,
+        seed_state: seedState,
       });
       if (
-        dabs.length === 0 &&
+        pipelineDabs.length === 0 &&
         (normalizedPhase === 'down' || normalizedPhase === 'move') &&
         pressure > 0.001
       ) {
@@ -1330,6 +1419,52 @@ export function useBrushRenderer({
           input_pressure_0_1: pressure,
           host_time_us: hostTimeUs,
           device_time_us: deviceTimeUs,
+          recovered_by_low_pressure_starter: shouldInjectLowPressureStarterDab,
+          session_owner: sessionOwner,
+          ingress_path: ingressPath,
+          seed_state: seedState,
+        });
+      }
+
+      if (isLowPressureNormalizedPressure(pressure)) {
+        const renderablePreview = resolveRenderableDabSizeAndOpacity(size, effectiveConfig.opacity);
+        const renderableDabOpacity = applyLowPressureStarterVisibility(
+          renderablePreview.dabOpacity,
+          lowPressureVisibilityFloorApplied
+        );
+        const classification = resolveLowPressureDabClassification(
+          dabs.length,
+          renderableDabOpacity
+        );
+        const counters = lowPressureDabClassificationCountersRef.current;
+        if (classification === 'input_without_dabs') {
+          counters.inputWithoutDabsCount += 1;
+        } else if (classification === 'render_invisible') {
+          counters.renderInvisibleCount += 1;
+        } else if (classification === 'render_visible') {
+          counters.renderVisibleCount += 1;
+        } else {
+          counters.unclassifiedCount += 1;
+        }
+        logTabletTrace('frontend.low_pressure.dab_classification', {
+          point_index: typeof pointIndex === 'number' ? pointIndex : null,
+          source: normalizedSource,
+          phase: normalizedPhase,
+          input_pressure_0_1: pressure,
+          pipeline_dabs_count: pipelineDabs.length,
+          dabs_count: dabs.length,
+          classification,
+          renderable_size: renderablePreview.size,
+          renderable_dab_opacity: renderableDabOpacity,
+          low_pressure_starter_injected: shouldInjectLowPressureStarterDab,
+          low_pressure_visibility_floor_applied: lowPressureVisibilityFloorApplied,
+          session_owner: sessionOwner,
+          ingress_path: ingressPath,
+          seed_state: seedState,
+          low_pressure_input_without_dabs_count: counters.inputWithoutDabsCount,
+          low_pressure_render_invisible_count: counters.renderInvisibleCount,
+          low_pressure_render_visible_count: counters.renderVisibleCount,
+          low_pressure_unclassified_count: counters.unclassifiedCount,
         });
       }
 

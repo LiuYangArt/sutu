@@ -7,6 +7,7 @@ import type { BrushLineMode, ToolType } from '@/stores/tool';
 const ingressMocks = vi.hoisted(() => {
   return {
     consumeNativeRoutedPoints: vi.fn(),
+    discardNativeRoutedPoints: vi.fn(),
     endUnifiedStroke: vi.fn(),
     routePointerIngressPoints: vi.fn(),
     getCursorSnapshot: vi.fn(),
@@ -18,6 +19,7 @@ vi.mock('../useUnifiedInputIngress', () => {
   return {
     useUnifiedInputIngress: () => ({
       consumeNativeRoutedPoints: ingressMocks.consumeNativeRoutedPoints,
+      discardNativeRoutedPoints: ingressMocks.discardNativeRoutedPoints,
       endUnifiedStroke: ingressMocks.endUnifiedStroke,
       routePointerIngressPoints: ingressMocks.routePointerIngressPoints,
       getCursorSnapshot: ingressMocks.getCursorSnapshot,
@@ -77,6 +79,7 @@ function createNativePointerEvent(
     shiftKey: init.shiftKey ?? false,
     isPrimary: init.isPrimary ?? true,
     isTrusted: init.isTrusted ?? true,
+    type: init.type ?? 'pointermove',
     getCoalescedEvents: init.getCoalescedEvents ?? (() => []),
   } as unknown as PointerEvent;
 }
@@ -229,6 +232,7 @@ function makeNativePoint(
 describe('usePointerHandlers classic/native pointerup', () => {
   beforeEach(() => {
     ingressMocks.consumeNativeRoutedPoints.mockReset();
+    ingressMocks.discardNativeRoutedPoints.mockReset();
     ingressMocks.endUnifiedStroke.mockReset();
     ingressMocks.routePointerIngressPoints.mockReset();
     ingressMocks.getCursorSnapshot.mockReset();
@@ -239,6 +243,16 @@ describe('usePointerHandlers classic/native pointerup', () => {
       bufferEpoch: 0,
       activeStrokeId: null,
       activeSource: null,
+    });
+    ingressMocks.discardNativeRoutedPoints.mockReturnValue({
+      rawPoints: [],
+      cursor: {
+        seq: 0,
+        bufferEpoch: 0,
+        activeStrokeId: null,
+        activeSource: null,
+      },
+      bufferEpoch: 0,
     });
     ingressMocks.routePointerIngressPoints.mockImplementation(
       (_stage: string, points: unknown[]) => ({
@@ -383,5 +397,124 @@ describe('usePointerHandlers classic/native pointerup', () => {
     });
 
     expect(ingressMocks.endUnifiedStroke).toHaveBeenCalledWith('pointerup.complete');
+  });
+
+  it('tears down unified ingress stroke with pointercancel stage', async () => {
+    ingressMocks.consumeNativeRoutedPoints.mockImplementation((stage: string) => {
+      if (stage === 'pointerdown.seed') {
+        return {
+          ...makeEmptyNativeBatch(),
+          events: [makeNativePoint({ seq: 20, phase: 'down', x_px: 120, y_px: 160 })],
+        };
+      }
+      return makeEmptyNativeBatch();
+    });
+
+    const ctx = createHookContext();
+    const params = createHookParams(ctx, 'brush');
+
+    const { result } = renderHook(() =>
+      usePointerHandlers(params as unknown as Parameters<typeof usePointerHandlers>[0])
+    );
+
+    await act(async () => {
+      result.current.handlePointerDown(
+        createReactPointerEvent(
+          createNativePointerEvent({
+            pointerId: 4,
+            clientX: 120,
+            clientY: 160,
+            pressure: 0.4,
+          })
+        )
+      );
+      await Promise.resolve();
+    });
+
+    act(() => {
+      params.isDrawingRef.current = true;
+      params.strokeStateRef.current = 'active';
+      result.current.handlePointerCancel(
+        createReactPointerEvent(
+          createNativePointerEvent({
+            pointerId: 4,
+            clientX: 122,
+            clientY: 162,
+            pressure: 0,
+            buttons: 0,
+            type: 'pointercancel',
+          })
+        )
+      );
+    });
+
+    expect(ingressMocks.endUnifiedStroke).toHaveBeenCalledWith('pointercancel.complete');
+  });
+
+  it('tears down unified ingress stroke with lostpointercapture stage', async () => {
+    ingressMocks.consumeNativeRoutedPoints.mockImplementation((stage: string) => {
+      if (stage === 'pointerdown.seed') {
+        return {
+          ...makeEmptyNativeBatch(),
+          events: [makeNativePoint({ seq: 30, phase: 'down', x_px: 120, y_px: 160 })],
+        };
+      }
+      return makeEmptyNativeBatch();
+    });
+
+    const ctx = createHookContext();
+    const params = createHookParams(ctx, 'brush');
+
+    const { result } = renderHook(() =>
+      usePointerHandlers(params as unknown as Parameters<typeof usePointerHandlers>[0])
+    );
+
+    await act(async () => {
+      result.current.handlePointerDown(
+        createReactPointerEvent(
+          createNativePointerEvent({
+            pointerId: 5,
+            clientX: 120,
+            clientY: 160,
+            pressure: 0.4,
+          })
+        )
+      );
+      await Promise.resolve();
+    });
+
+    act(() => {
+      params.isDrawingRef.current = true;
+      params.strokeStateRef.current = 'active';
+      result.current.handlePointerCancel(
+        createReactPointerEvent(
+          createNativePointerEvent({
+            pointerId: 5,
+            clientX: 122,
+            clientY: 162,
+            pressure: 0,
+            buttons: 0,
+            type: 'lostpointercapture',
+          })
+        )
+      );
+    });
+
+    expect(ingressMocks.endUnifiedStroke).toHaveBeenCalledWith('lostpointercapture.complete');
+  });
+
+  it('routes window blur through focus isolation teardown stage', () => {
+    const ctx = createHookContext();
+    const params = createHookParams(ctx, 'brush');
+
+    renderHook(() =>
+      usePointerHandlers(params as unknown as Parameters<typeof usePointerHandlers>[0])
+    );
+
+    act(() => {
+      window.dispatchEvent(new Event('blur'));
+    });
+
+    expect(ingressMocks.endUnifiedStroke).toHaveBeenCalledWith('focus_isolation.window_blur');
   });
 });

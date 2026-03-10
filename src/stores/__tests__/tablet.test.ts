@@ -119,6 +119,8 @@ describe('tablet store proximity leave handling', () => {
           x_px: 100,
           y_px: 120,
           pressure_0_1: 0.02,
+          raw_pressure: 120,
+          raw_pressure_max: 8191,
           tilt_x_deg: 0,
           tilt_y_deg: 0,
           rotation_deg: 0,
@@ -139,6 +141,8 @@ describe('tablet store proximity leave handling', () => {
           x_px: 110,
           y_px: 130,
           pressure_0_1: 0.03,
+          raw_pressure: 200,
+          raw_pressure_max: 8191,
           tilt_x_deg: 0,
           tilt_y_deg: 0,
           rotation_deg: 0,
@@ -165,6 +169,8 @@ describe('tablet store proximity leave handling', () => {
       y_px: 130,
       pressure_0_1: 0,
       pressure: 0,
+      raw_pressure: null,
+      raw_pressure_max: null,
     });
     expect(tabletModule.getPointBufferEpoch()).toBe(epochBeforeLeave);
     expect(tabletModule.useTabletStore.getState().nativeIngressTick).toBe(tickBeforeLeave + 1);

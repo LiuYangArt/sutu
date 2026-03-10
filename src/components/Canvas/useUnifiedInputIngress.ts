@@ -22,6 +22,12 @@ export interface UnifiedNativeIngressBatch {
   diagnosticsDelta: UnifiedIngressDiagnosticsDeltaV3;
 }
 
+export interface UnifiedNativeDiscardBatch {
+  rawPoints: TabletInputPoint[];
+  cursor: IngressCursorV3;
+  bufferEpoch: number;
+}
+
 export interface UnifiedPointerIngressBatch {
   events: UnifiedIngressPointV3[];
   cursor: IngressCursorV3;
@@ -155,6 +161,31 @@ export function useUnifiedInputIngress({ getGateState }: UseUnifiedInputIngressP
     [getGateState]
   );
 
+  const discardNativeRoutedPoints = useCallback((_stage: string): UnifiedNativeDiscardBatch => {
+    const readCursor = cursorRef.current.seq;
+    const readResult = readPointBufferSince(readCursor);
+    const effectiveBufferEpoch =
+      typeof readResult.bufferEpoch === 'number' && Number.isFinite(readResult.bufferEpoch)
+        ? readResult.bufferEpoch
+        : cursorRef.current.bufferEpoch;
+    const nextCursor: IngressCursorV3 = {
+      ...cursorRef.current,
+      seq:
+        typeof readResult.nextSeq === 'number' && Number.isFinite(readResult.nextSeq)
+          ? Math.max(cursorRef.current.seq, readResult.nextSeq)
+          : cursorRef.current.seq,
+      bufferEpoch: effectiveBufferEpoch,
+    };
+    cursorRef.current = nextCursor;
+    syntheticSeqRef.current = Math.max(syntheticSeqRef.current, nextCursor.seq);
+
+    return {
+      rawPoints: readResult.points,
+      cursor: nextCursor,
+      bufferEpoch: effectiveBufferEpoch,
+    };
+  }, []);
+
   const routePointerIngressPoints = useCallback(
     (stage: string, points: UnifiedIngressPointV3[]): UnifiedPointerIngressBatch => {
       if (points.length <= 0) {
@@ -210,6 +241,7 @@ export function useUnifiedInputIngress({ getGateState }: UseUnifiedInputIngressP
 
   return {
     consumeNativeRoutedPoints,
+    discardNativeRoutedPoints,
     endUnifiedStroke,
     routePointerIngressPoints,
     getCursorSnapshot,
