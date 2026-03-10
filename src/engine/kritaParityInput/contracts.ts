@@ -42,6 +42,8 @@ export interface NativeTabletEventV3 {
   x_px: number;
   y_px: number;
   pressure_0_1: number;
+  raw_pressure?: number;
+  raw_pressure_max?: number;
   tilt_x_deg: number;
   tilt_y_deg: number;
   rotation_deg: number;

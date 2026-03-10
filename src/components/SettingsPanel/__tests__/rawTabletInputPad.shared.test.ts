@@ -1,17 +1,51 @@
 import { describe, expect, it } from 'vitest';
 import {
   RAW_INPUT_MAX_STROKE_WIDTH_PX,
-  RAW_INPUT_MIN_STROKE_WIDTH_PX,
+  getRawInputPressureRatio,
   getRawInputStrokeWidth,
   projectClientPointToRawPad,
   resolveRawInputClientPosition,
 } from '../rawTabletInputPad.shared';
 
 describe('rawTabletInputPad helpers', () => {
-  it('keeps the minimum stroke width at 1 px and still reacts to tiny pressure', () => {
-    expect(getRawInputStrokeWidth(0)).toBe(RAW_INPUT_MIN_STROKE_WIDTH_PX);
+  it('maps pressure to width without a synthetic minimum floor', () => {
+    expect(getRawInputStrokeWidth(0)).toBe(0);
     expect(getRawInputStrokeWidth(1)).toBe(RAW_INPUT_MAX_STROKE_WIDTH_PX);
-    expect(getRawInputStrokeWidth(0.001)).toBeGreaterThan(RAW_INPUT_MIN_STROKE_WIDTH_PX);
+    expect(getRawInputStrokeWidth(0.001)).toBeCloseTo(RAW_INPUT_MAX_STROKE_WIDTH_PX * 0.001);
+    expect(getRawInputStrokeWidth(1.5)).toBeCloseTo(RAW_INPUT_MAX_STROKE_WIDTH_PX * 1.5);
+  });
+
+  it('prefers raw pressure integers when they are available', () => {
+    expect(
+      getRawInputPressureRatio({
+        source: 'wintab',
+        raw_pressure: 64,
+        raw_pressure_max: 2047,
+        pressure_0_1: 0.5,
+      })
+    ).toBeCloseTo(64 / 2047);
+  });
+
+  it('does not fallback to pressure_0_1 when WinTab raw pressure is missing', () => {
+    expect(
+      getRawInputPressureRatio({
+        source: 'wintab',
+        raw_pressure: null,
+        raw_pressure_max: null,
+        pressure_0_1: 0.5,
+      })
+    ).toBeNull();
+  });
+
+  it('falls back to pressure_0_1 for non-WinTab sources when raw pressure is missing', () => {
+    expect(
+      getRawInputPressureRatio({
+        source: 'macnative',
+        raw_pressure: null,
+        raw_pressure_max: null,
+        pressure_0_1: 0.5,
+      })
+    ).toBe(0.5);
   });
 
   it('prefers native debug css coordinates when available', () => {

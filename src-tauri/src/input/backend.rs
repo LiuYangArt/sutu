@@ -375,6 +375,8 @@ mod tests {
             x_px: 100.0,
             y_px: 200.0,
             pressure_0_1: 0.5,
+            raw_pressure: None,
+            raw_pressure_max: None,
             tilt_x_deg: 0.0,
             tilt_y_deg: 0.0,
             rotation_deg: 0.0,

@@ -93,6 +93,8 @@ impl PointerEventBackend {
             x_px: x,
             y_px: y,
             pressure_0_1: adjusted_pressure,
+            raw_pressure: None,
+            raw_pressure_max: None,
             tilt_x_deg: tilt_x.clamp(-90.0, 90.0),
             tilt_y_deg: tilt_y.clamp(-90.0, 90.0),
             rotation_deg: rotation.rem_euclid(360.0),

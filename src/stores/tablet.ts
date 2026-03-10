@@ -101,6 +101,8 @@ export interface NativeTabletEventV3 {
   x_px: number;
   y_px: number;
   pressure_0_1: number;
+  raw_pressure?: number | null;
+  raw_pressure_max?: number | null;
   tilt_x_deg: number;
   tilt_y_deg: number;
   rotation_deg: number;
@@ -198,6 +200,8 @@ function createSyntheticNativeUpPoint(point: TabletInputPoint): TabletInputPoint
     seq: nextSeq,
     phase: 'up',
     pressure_0_1: 0,
+    raw_pressure: null,
+    raw_pressure_max: point.raw_pressure_max ?? null,
     pressure: 0,
     host_time_us: nextHostTimeUs,
     device_time_us: nextDeviceTimeUs,
@@ -446,6 +450,14 @@ function normalizeTabletInputPoint(payload: NativeTabletEventV3): TabletInputPoi
     x_px: xPx,
     y_px: yPx,
     pressure_0_1: pressure,
+    raw_pressure:
+      typeof payload.raw_pressure === 'number' && Number.isFinite(payload.raw_pressure)
+        ? Math.max(0, Math.round(payload.raw_pressure))
+        : null,
+    raw_pressure_max:
+      typeof payload.raw_pressure_max === 'number' && Number.isFinite(payload.raw_pressure_max)
+        ? Math.max(0, Math.round(payload.raw_pressure_max))
+        : null,
     tilt_x_deg: tiltXDeg,
     tilt_y_deg: tiltYDeg,
     rotation_deg: rotationDeg,
@@ -576,6 +588,8 @@ export const useTabletStore = create<TabletState>((set, get) => ({
               x_px: point.x_px,
               y_px: point.y_px,
               pressure_0_1: point.pressure_0_1,
+              raw_pressure: point.raw_pressure ?? null,
+              raw_pressure_max: point.raw_pressure_max ?? null,
               host_time_us: point.host_time_us,
               device_time_us: point.device_time_us,
               debug_coords: point.debug_coords ?? null,
@@ -590,6 +604,8 @@ export const useTabletStore = create<TabletState>((set, get) => ({
               x_px: point.x_px,
               y_px: point.y_px,
               pressure_0_1: point.pressure_0_1,
+              raw_pressure: point.raw_pressure ?? null,
+              raw_pressure_max: point.raw_pressure_max ?? null,
               host_time_us: point.host_time_us,
               device_time_us: point.device_time_us,
               debug_coords: point.debug_coords ?? null,
@@ -605,6 +621,8 @@ export const useTabletStore = create<TabletState>((set, get) => ({
                 x_px: point.x_px,
                 y_px: point.y_px,
                 pressure_0_1: point.pressure_0_1,
+                raw_pressure: point.raw_pressure ?? null,
+                raw_pressure_max: point.raw_pressure_max ?? null,
                 host_time_us: point.host_time_us,
                 device_time_us: point.device_time_us,
                 debug_coords: point.debug_coords ?? null,

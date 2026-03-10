@@ -145,6 +145,27 @@ function toDegreesString(rad: number | null): string {
   return ((rad * 180) / Math.PI).toFixed(1);
 }
 
+function formatRawPressureValue(value: number | null | undefined): string {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 'N/A';
+  return `${Math.max(0, Math.round(value))}`;
+}
+
+function resolveRawPressureRatio(
+  rawPressure: number | null | undefined,
+  rawPressureMax: number | null | undefined
+): number | null {
+  if (
+    typeof rawPressure !== 'number' ||
+    !Number.isFinite(rawPressure) ||
+    typeof rawPressureMax !== 'number' ||
+    !Number.isFinite(rawPressureMax) ||
+    rawPressureMax <= 0
+  ) {
+    return null;
+  }
+  return rawPressure / rawPressureMax;
+}
+
 function parsePixels(value: string): number {
   const parsed = Number.parseFloat(value);
   return Number.isFinite(parsed) ? parsed : 0;
@@ -698,6 +719,10 @@ function TabletSettings() {
       ? t('settings.tablet.live.macnativeTitle')
       : t('settings.tablet.live.wintabTitle')
     : t('settings.tablet.live.pointerEventTitle');
+  const rawPressureMax =
+    currentPoint?.raw_pressure_max ??
+    (info && Number.isFinite(info.pressure_range[1]) ? info.pressure_range[1] : null);
+  const rawPressureRatio = resolveRawPressureRatio(currentPoint?.raw_pressure, rawPressureMax);
   const liveInputCard = (
     <div className="tablet-live-card">
       {isNativeBackendActive ? (
@@ -717,27 +742,46 @@ function TabletSettings() {
               <span>{t('settings.tablet.live.phase')}</span>
               <span>{currentPoint.phase}</span>
             </div>
-            <div className="status-row">
-              <span>{t('settings.tablet.live.pressure')}</span>
-              <span>{toFixed(currentPoint.pressure, 4)}</span>
-            </div>
-            <div className="status-row">
-              <span>{t('settings.tablet.live.tiltRaw')}</span>
-              <span>
-                {toFixed(currentPoint.tilt_x, 1)} / {toFixed(currentPoint.tilt_y, 1)}
-              </span>
-            </div>
-            <div className="status-row">
-              <span>{t('settings.tablet.live.tiltNormalized')}</span>
-              <span>
-                {toFixed(normalizeTiltDegrees(currentPoint.tilt_x), 4)} /{' '}
-                {toFixed(normalizeTiltDegrees(currentPoint.tilt_y), 4)}
-              </span>
-            </div>
-            <div className="status-row">
-              <span>{t('settings.tablet.live.rotation')}</span>
-              <span>{toFixed(normalizeRotationDegrees(currentPoint.rotation), 1)}°</span>
-            </div>
+            {activeBackendLower === 'wintab' ? (
+              <>
+                <div className="status-row">
+                  <span>{t('settings.tablet.live.rawPressure')}</span>
+                  <span>{formatRawPressureValue(currentPoint.raw_pressure)}</span>
+                </div>
+                <div className="status-row">
+                  <span>{t('settings.tablet.live.rawPressureMax')}</span>
+                  <span>{formatRawPressureValue(rawPressureMax)}</span>
+                </div>
+                <div className="status-row">
+                  <span>{t('settings.tablet.live.rawPressureRatio')}</span>
+                  <span>{rawPressureRatio === null ? 'N/A' : toFixed(rawPressureRatio, 6)}</span>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="status-row">
+                  <span>{t('settings.tablet.live.pressure')}</span>
+                  <span>{toFixed(currentPoint.pressure, 4)}</span>
+                </div>
+                <div className="status-row">
+                  <span>{t('settings.tablet.live.tiltRaw')}</span>
+                  <span>
+                    {toFixed(currentPoint.tilt_x, 1)} / {toFixed(currentPoint.tilt_y, 1)}
+                  </span>
+                </div>
+                <div className="status-row">
+                  <span>{t('settings.tablet.live.tiltNormalized')}</span>
+                  <span>
+                    {toFixed(normalizeTiltDegrees(currentPoint.tilt_x), 4)} /{' '}
+                    {toFixed(normalizeTiltDegrees(currentPoint.tilt_y), 4)}
+                  </span>
+                </div>
+                <div className="status-row">
+                  <span>{t('settings.tablet.live.rotation')}</span>
+                  <span>{toFixed(normalizeRotationDegrees(currentPoint.rotation), 1)}°</span>
+                </div>
+              </>
+            )}
             <div className="status-row">
               <span>{t('settings.tablet.live.sourcePointerId')}</span>
               <span>

@@ -1,6 +1,5 @@
 import type { TabletInputPoint } from '@/stores/tablet';
 
-export const RAW_INPUT_MIN_STROKE_WIDTH_PX = 1;
 export const RAW_INPUT_MAX_STROKE_WIDTH_PX = 18;
 
 export interface RawInputPadRect {
@@ -25,11 +24,27 @@ function toFiniteNumber(value: number, fallback: number = 0): number {
 }
 
 export function getRawInputStrokeWidth(pressure: number): number {
-  const normalizedPressure = clamp(toFiniteNumber(pressure), 0, 1);
-  return (
-    RAW_INPUT_MIN_STROKE_WIDTH_PX +
-    normalizedPressure * (RAW_INPUT_MAX_STROKE_WIDTH_PX - RAW_INPUT_MIN_STROKE_WIDTH_PX)
-  );
+  const normalizedPressure = toFiniteNumber(pressure);
+  return Math.max(0, normalizedPressure) * RAW_INPUT_MAX_STROKE_WIDTH_PX;
+}
+
+export function getRawInputPressureRatio(
+  point: Pick<TabletInputPoint, 'source' | 'raw_pressure' | 'raw_pressure_max' | 'pressure_0_1'>
+): number | null {
+  const { raw_pressure: rawPressure, raw_pressure_max: rawPressureMax } = point;
+  if (
+    typeof rawPressure === 'number' &&
+    Number.isFinite(rawPressure) &&
+    typeof rawPressureMax === 'number' &&
+    Number.isFinite(rawPressureMax) &&
+    rawPressureMax > 0
+  ) {
+    return rawPressure / rawPressureMax;
+  }
+  if (point.source === 'wintab') {
+    return null;
+  }
+  return toFiniteNumber(point.pressure_0_1);
 }
 
 export function resolveRawInputClientPosition(

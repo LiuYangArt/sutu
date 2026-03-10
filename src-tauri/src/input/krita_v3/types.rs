@@ -51,6 +51,10 @@ pub struct NativeTabletEventV3 {
     pub x_px: f32,
     pub y_px: f32,
     pub pressure_0_1: f32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub raw_pressure: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub raw_pressure_max: Option<u32>,
     pub tilt_x_deg: f32,
     pub tilt_y_deg: f32,
     pub rotation_deg: f32,

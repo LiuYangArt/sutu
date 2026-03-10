@@ -7,6 +7,7 @@ import {
 import { useI18n } from '@/i18n';
 import { readPointBufferSince, useTabletStore } from '@/stores/tablet';
 import {
+  getRawInputPressureRatio,
   getRawInputStrokeWidth,
   projectClientPointToRawPad,
   resolveRawInputClientPosition,
@@ -285,11 +286,12 @@ export function RawTabletInputPad(): JSX.Element {
 
       const { clientX, clientY } = resolveRawInputClientPosition(point);
       const projected = projectClientPointToRawPad(clientX, clientY, rect);
+      const rawPressureRatio = getRawInputPressureRatio(point);
       processIncomingPointRef.current({
         key: `${point.source}:${point.pointer_id}`,
         x: projected.x,
         y: projected.y,
-        width: getRawInputStrokeWidth(point.phase === 'up' ? 0 : point.pressure_0_1),
+        width: getRawInputStrokeWidth(point.phase === 'up' ? 0 : (rawPressureRatio ?? 0)),
         phase: point.phase,
         isInside: projected.isInside,
       });
