@@ -16,7 +16,6 @@ const DEFAULT_REQUESTED_BACKEND: BackendType = resolveDefaultRequestedBackend();
 // Types matching Rust backend
 export type TabletStatus = 'Disconnected' | 'Connected' | 'Error';
 export type BackendType = 'wintab' | 'macnative' | 'pointerevent';
-export type InputBackpressureMode = 'lossless' | 'latency_capped';
 
 export interface TabletInfo {
   name: string;
@@ -54,7 +53,6 @@ export interface TabletStatusResponse {
   backend: string;
   requested_backend: string;
   active_backend: string;
-  backpressure_mode: InputBackpressureMode;
   queue_metrics: InputQueueMetrics;
   v3_diagnostics: TabletV3Diagnostics;
   info: TabletInfo | null;
@@ -65,7 +63,6 @@ interface TabletStatusStatePatch {
   backend: string;
   requestedBackend: string;
   activeBackend: string;
-  backpressureMode: InputBackpressureMode;
   queueMetrics: InputQueueMetrics;
   v3Diagnostics: TabletV3Diagnostics;
   info: TabletInfo | null;
@@ -337,7 +334,6 @@ function toTabletStatusStatePatch(response: TabletStatusResponse): TabletStatusS
     backend: response.backend,
     requestedBackend: response.requested_backend,
     activeBackend: response.active_backend,
-    backpressureMode: response.backpressure_mode,
     queueMetrics: response.queue_metrics,
     v3Diagnostics: response.v3_diagnostics,
     info: response.info,
@@ -349,7 +345,6 @@ interface TabletState {
   backend: string;
   requestedBackend: string;
   activeBackend: string;
-  backpressureMode: InputBackpressureMode;
   queueMetrics: InputQueueMetrics;
   v3Diagnostics: TabletV3Diagnostics;
   bufferEpoch: number;
@@ -366,14 +361,12 @@ interface TabletState {
     backend?: BackendType;
     pollingRate?: number;
     pressureCurve?: string;
-    backpressureMode?: InputBackpressureMode;
   }) => Promise<void>;
   switchBackend: (
     backend: BackendType,
     options?: {
       pollingRate?: number;
       pressureCurve?: string;
-      backpressureMode?: InputBackpressureMode;
     }
   ) => Promise<boolean>;
   start: () => Promise<void>;
@@ -471,7 +464,6 @@ export const useTabletStore = create<TabletState>((set, get) => ({
   backend: 'none',
   requestedBackend: DEFAULT_REQUESTED_BACKEND,
   activeBackend: 'none',
-  backpressureMode: 'lossless',
   queueMetrics: { ...EMPTY_QUEUE_METRICS },
   v3Diagnostics: { ...EMPTY_V3_DIAGNOSTICS },
   bufferEpoch: getPointBufferEpoch(),
@@ -489,7 +481,6 @@ export const useTabletStore = create<TabletState>((set, get) => ({
         backend: options.backend,
         pollingRate: options.pollingRate,
         pressureCurve: options.pressureCurve,
-        backpressureMode: options.backpressureMode,
       });
 
       set({
@@ -526,7 +517,6 @@ export const useTabletStore = create<TabletState>((set, get) => ({
         backend,
         pollingRate: options.pollingRate,
         pressureCurve: options.pressureCurve,
-        backpressureMode: options.backpressureMode,
       });
 
       set({

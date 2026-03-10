@@ -3,8 +3,8 @@
 use crate::brush::{BrushEngine, StrokeSegment};
 use crate::input::wintab_spike::SpikeResult;
 use crate::input::{
-    InputBackpressureMode, InputPhase, InputQueueMetrics, PressureCurve, RawInputPoint,
-    TabletBackend, TabletConfig, TabletEventV3, TabletInfo, TabletStatus, TabletV3Diagnostics,
+    InputPhase, InputQueueMetrics, PressureCurve, RawInputPoint, TabletBackend, TabletConfig,
+    TabletEventV3, TabletInfo, TabletStatus, TabletV3Diagnostics,
 };
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -176,13 +176,6 @@ fn parse_pressure_curve(curve: Option<&str>) -> PressureCurve {
     }
 }
 
-fn parse_backpressure_mode(mode: Option<&str>) -> InputBackpressureMode {
-    match mode {
-        Some("latency_capped") => InputBackpressureMode::LatencyCapped,
-        _ => InputBackpressureMode::Lossless,
-    }
-}
-
 fn backend_type_name(backend: BackendType) -> &'static str {
     match backend {
         BackendType::WinTab => "wintab",
@@ -240,18 +233,15 @@ fn apply_tablet_runtime_config(
     state: &mut TabletState,
     polling_rate: Option<u32>,
     pressure_curve: Option<&str>,
-    backpressure_mode: Option<&str>,
 ) {
     if let Some(rate) = polling_rate {
         state.config.polling_rate_hz = rate;
     }
     state.config.pressure_curve = parse_pressure_curve(pressure_curve);
-    state.config.backpressure_mode = parse_backpressure_mode(backpressure_mode);
 }
 
 fn current_tablet_status_response(state: &mut TabletState) -> TabletStatusResponse {
     let requested_backend = backend_type_name(state.requested_backend).to_string();
-    let backpressure_mode = state.config.backpressure_mode;
 
     if let Some(backend) = state.active_backend() {
         let backend_name = backend.name().to_string();
@@ -264,7 +254,6 @@ fn current_tablet_status_response(state: &mut TabletState) -> TabletStatusRespon
             backend: backend_name,
             requested_backend,
             active_backend: backend_type_name(state.backend_type).to_string(),
-            backpressure_mode,
             queue_metrics,
             v3_diagnostics,
             info,
@@ -275,7 +264,6 @@ fn current_tablet_status_response(state: &mut TabletState) -> TabletStatusRespon
             backend: "none".to_string(),
             requested_backend,
             active_backend: "none".to_string(),
-            backpressure_mode,
             queue_metrics: InputQueueMetrics::default(),
             v3_diagnostics: TabletV3Diagnostics::default(),
             info: None,
@@ -413,7 +401,6 @@ pub struct TabletStatusResponse {
     pub backend: String,
     pub requested_backend: String,
     pub active_backend: String,
-    pub backpressure_mode: InputBackpressureMode,
     pub queue_metrics: InputQueueMetrics,
     pub v3_diagnostics: TabletV3Diagnostics,
     pub info: Option<TabletInfo>,
@@ -514,7 +501,6 @@ pub fn init_tablet(
     backend: Option<BackendType>,
     polling_rate: Option<u32>,
     pressure_curve: Option<String>,
-    backpressure_mode: Option<String>,
 ) -> Result<TabletStatusResponse, String> {
     let state = get_tablet_state();
     let mut state = state.lock().map_err(|e| format!("Lock error: {}", e))?;
@@ -528,12 +514,7 @@ pub fn init_tablet(
 
     let main_hwnd = resolve_main_hwnd(&app);
     state.config.polling_rate_hz = polling_rate.unwrap_or(200);
-    apply_tablet_runtime_config(
-        &mut state,
-        None,
-        pressure_curve.as_deref(),
-        backpressure_mode.as_deref(),
-    );
+    apply_tablet_runtime_config(&mut state, None, pressure_curve.as_deref());
 
     let requested_backend = backend.unwrap_or(default_backend_for_platform());
     select_backend(&mut state, requested_backend, main_hwnd, &app)?;
@@ -547,19 +528,13 @@ pub fn switch_tablet_backend(
     backend: BackendType,
     polling_rate: Option<u32>,
     pressure_curve: Option<String>,
-    backpressure_mode: Option<String>,
 ) -> Result<TabletStatusResponse, String> {
     let state = get_tablet_state();
     let mut state = state.lock().map_err(|e| format!("Lock error: {}", e))?;
 
     state.app_handle = Some(app.clone());
 
-    apply_tablet_runtime_config(
-        &mut state,
-        polling_rate,
-        pressure_curve.as_deref(),
-        backpressure_mode.as_deref(),
-    );
+    apply_tablet_runtime_config(&mut state, polling_rate, pressure_curve.as_deref());
 
     let was_streaming = state.emitter_running;
     if let Some(active) = state.active_backend() {

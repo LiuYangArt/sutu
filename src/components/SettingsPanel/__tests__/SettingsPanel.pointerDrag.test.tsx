@@ -35,6 +35,25 @@ describe('SettingsPanel scrollbar pen drag', () => {
         configurable: true,
       });
     }
+
+    Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', {
+      configurable: true,
+      value: vi.fn(() => ({
+        setTransform: vi.fn(),
+        clearRect: vi.fn(),
+        beginPath: vi.fn(),
+        arc: vi.fn(),
+        fill: vi.fn(),
+        moveTo: vi.fn(),
+        lineTo: vi.fn(),
+        stroke: vi.fn(),
+        lineCap: 'round',
+        lineJoin: 'round',
+        strokeStyle: '#000',
+        fillStyle: '#000',
+        lineWidth: 1,
+      })),
+    });
   });
 
   beforeEach(() => {
@@ -168,6 +187,84 @@ describe('SettingsPanel scrollbar pen drag', () => {
 
     expect(main.setPointerCapture).not.toHaveBeenCalled();
     expect(main.scrollTop).toBe(0);
+  });
+
+  it('原始输入测试区不会触发 settings-main 的 pen 滚动接管', () => {
+    act(() => {
+      useSettingsStore.setState({ isOpen: true, activeTab: 'tablet' });
+    });
+
+    const { container } = render(<SettingsPanel />);
+    const main = container.querySelector('.settings-main') as HTMLDivElement;
+    expect(main).toBeTruthy();
+
+    setupScrollableMain(main);
+
+    const rawPadSurface = container.querySelector('.tablet-raw-pad__surface') as HTMLDivElement;
+    expect(rawPadSurface).toBeTruthy();
+
+    Object.defineProperty(rawPadSurface, 'getBoundingClientRect', {
+      configurable: true,
+      value: () => ({
+        left: 0,
+        top: 0,
+        right: 320,
+        bottom: 220,
+        width: 320,
+        height: 220,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      }),
+    });
+    Object.defineProperty(document, 'elementFromPoint', {
+      value: vi.fn(() => rawPadSurface),
+      configurable: true,
+    });
+    Object.defineProperty(main, 'setPointerCapture', { value: vi.fn(), configurable: true });
+    Object.defineProperty(main, 'releasePointerCapture', { value: vi.fn(), configurable: true });
+    Object.defineProperty(rawPadSurface, 'setPointerCapture', {
+      value: vi.fn(),
+      configurable: true,
+    });
+
+    fireEvent.pointerDown(rawPadSurface, {
+      pointerId: 31,
+      pointerType: 'pen',
+      button: 0,
+      buttons: 1,
+      clientX: 160,
+      clientY: 100,
+      pressure: 0.01,
+    });
+
+    fireEvent.pointerMove(main, {
+      pointerId: 31,
+      pointerType: 'pen',
+      buttons: 1,
+      clientX: 160,
+      clientY: 160,
+      pressure: 0.02,
+    });
+
+    expect(main.setPointerCapture).not.toHaveBeenCalled();
+    expect(main.scrollTop).toBe(0);
+  });
+
+  it('实时输入数值卡位于原始输入测试区下方', () => {
+    act(() => {
+      useSettingsStore.setState({ isOpen: true, activeTab: 'tablet' });
+    });
+
+    const { container } = render(<SettingsPanel />);
+    const rawPadSurface = container.querySelector('.tablet-raw-pad__surface');
+    const liveCard = container.querySelector('.tablet-live-card');
+    expect(rawPadSurface).toBeTruthy();
+    expect(liveCard).toBeTruthy();
+
+    expect(
+      rawPadSurface!.compareDocumentPosition(liveCard!) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
   });
 
   it('lostpointercapture 会终止滚动会话', () => {

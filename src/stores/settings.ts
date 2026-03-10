@@ -102,7 +102,6 @@ export interface TabletSettings {
   maxBrushSpeedPxPerMs: number;
   brushSpeedSmoothingSamples: number;
   lowPressureAdaptiveSmoothingEnabled: boolean;
-  backpressureMode: 'lossless' | 'latency_capped';
   autoStart: boolean;
 }
 
@@ -229,7 +228,6 @@ interface SettingsState extends PersistedSettings {
   setMaxBrushSpeedPxPerMs: (value: number) => void;
   setBrushSpeedSmoothingSamples: (value: number) => void;
   setLowPressureAdaptiveSmoothingEnabled: (enabled: boolean) => void;
-  setBackpressureMode: (mode: TabletSettings['backpressureMode']) => void;
   setAutoStart: (enabled: boolean) => void;
 
   // Brush/Renderer actions
@@ -977,7 +975,6 @@ const defaultSettings: PersistedSettings = {
     maxBrushSpeedPxPerMs: DEFAULT_MAX_BRUSH_SPEED_PX_PER_MS,
     brushSpeedSmoothingSamples: DEFAULT_BRUSH_SPEED_SMOOTHING_SAMPLES,
     lowPressureAdaptiveSmoothingEnabled: true,
-    backpressureMode: 'lossless',
     autoStart: true,
   },
   brush: {
@@ -1189,13 +1186,6 @@ export const useSettingsStore = create<SettingsState>()(
     setLowPressureAdaptiveSmoothingEnabled: (enabled) => {
       set((state) => {
         state.tablet.lowPressureAdaptiveSmoothingEnabled = enabled;
-      });
-      debouncedSave(() => get()._saveSettings());
-    },
-
-    setBackpressureMode: (mode) => {
-      set((state) => {
-        state.tablet.backpressureMode = mode;
       });
       debouncedSave(() => get()._saveSettings());
     },
@@ -1544,7 +1534,15 @@ export const useSettingsStore = create<SettingsState>()(
               state.appearance = { ...defaultSettings.appearance, ...loaded.appearance };
             }
             if (loaded.tablet) {
-              const mergedTablet = { ...defaultSettings.tablet, ...loaded.tablet };
+              const rawTablet = loaded.tablet as Partial<TabletSettings> & {
+                backpressureMode?: unknown;
+              };
+              const { backpressureMode: legacyBackpressureMode, ...loadedTabletWithoutLegacyKey } =
+                rawTablet;
+              const mergedTablet = {
+                ...defaultSettings.tablet,
+                ...loadedTabletWithoutLegacyKey,
+              };
               const rawBackend = (loaded.tablet as Partial<Record<'backend', unknown>>).backend;
               const hasLegacyAutoBackend = isLegacyAutoTabletBackend(rawBackend);
               const shouldMigrateToMacNative = shouldAutoMigrateMacBackend(loaded.tablet);
@@ -1564,6 +1562,9 @@ export const useSettingsStore = create<SettingsState>()(
                 mergedTablet.pressureCurvePoints,
                 normalizedPressureCurve
               );
+              if (legacyBackpressureMode !== undefined) {
+                needsSaveAfterMigration = true;
+              }
               state.tablet = {
                 ...mergedTablet,
                 backend: normalizedBackend,

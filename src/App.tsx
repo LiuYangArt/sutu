@@ -1122,7 +1122,6 @@ function App() {
         backend: tabletSettings.backend,
         pollingRate: tabletSettings.pollingRate,
         pressureCurve: tabletSettings.pressureCurve,
-        backpressureMode: tabletSettings.backpressureMode,
       });
 
       if (tabletSettings.autoStart) {

@@ -53,7 +53,6 @@ describe('settings store newFile persistence', () => {
         maxBrushSpeedPxPerMs: 30,
         brushSpeedSmoothingSamples: 3,
         lowPressureAdaptiveSmoothingEnabled: true,
-        backpressureMode: 'lossless',
         autoStart: true,
       },
       brush: {
@@ -837,5 +836,26 @@ describe('settings store newFile persistence', () => {
         configurable: true,
       });
     }
+  });
+
+  it('normalizes legacy latency-capped backpressure config back to lossless', async () => {
+    fsMocks.exists.mockResolvedValue(true);
+    fsMocks.readTextFile.mockResolvedValue(
+      JSON.stringify({
+        tablet: {
+          backend: 'wintab',
+          pollingRate: 200,
+          pressureCurve: 'linear',
+          backpressureMode: 'latency_capped',
+          autoStart: true,
+        },
+      })
+    );
+
+    await useSettingsStore.getState()._loadSettings();
+    expect(
+      'backpressureMode' in
+        (useSettingsStore.getState().tablet as unknown as Record<string, unknown>)
+    ).toBe(false);
   });
 });

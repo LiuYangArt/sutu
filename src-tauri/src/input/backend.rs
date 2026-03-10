@@ -51,34 +51,6 @@ pub enum TabletEventV3 {
     StatusChanged(TabletStatus),
 }
 
-/// Queue backpressure mode for tablet input.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum InputBackpressureMode {
-    /// Block producer when queue is full. No sample drop by policy.
-    Lossless,
-    /// Keep latency bounded by dropping oldest queued samples when full.
-    LatencyCapped,
-}
-
-impl InputBackpressureMode {
-    fn as_u8(self) -> u8 {
-        match self {
-            Self::Lossless => 0,
-            Self::LatencyCapped => 1,
-        }
-    }
-}
-
-impl From<u8> for InputBackpressureMode {
-    fn from(value: u8) -> Self {
-        match value {
-            1 => Self::LatencyCapped,
-            _ => Self::Lossless,
-        }
-    }
-}
-
 /// Public queue metrics for status response / telemetry.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct InputQueueMetrics {
@@ -153,24 +125,18 @@ impl InputQueueState {
 
 #[derive(Debug)]
 pub struct InputEventQueue {
-    mode: InputBackpressureMode,
     capacity: usize,
     inner: Mutex<InputQueueState>,
     wake: Condvar,
 }
 
 impl InputEventQueue {
-    pub fn new(mode: InputBackpressureMode, capacity: usize) -> Self {
+    pub fn new(capacity: usize) -> Self {
         Self {
-            mode,
             capacity: capacity.max(1),
             inner: Mutex::new(InputQueueState::new()),
             wake: Condvar::new(),
         }
-    }
-
-    pub fn mode(&self) -> InputBackpressureMode {
-        self.mode
     }
 
     pub fn reopen(&self) {
@@ -203,29 +169,17 @@ impl InputEventQueue {
             return false;
         }
 
-        if self.mode == InputBackpressureMode::Lossless {
-            while guard.events.len() >= self.capacity && !guard.closed {
-                let wait_result = self
-                    .wake
-                    .wait_timeout(guard, Duration::from_millis(LOSSLESS_WAIT_SLICE_MS));
-                guard = match wait_result {
-                    Ok((lock, _)) => lock,
-                    Err(poisoned) => poisoned.into_inner().0,
-                };
-            }
-            if guard.closed {
-                return false;
-            }
-        } else if guard.events.len() >= self.capacity {
-            let mut dropped_now = 0u64;
-            while guard.events.len() >= self.capacity {
-                if guard.events.pop_front().is_some() {
-                    dropped_now += 1;
-                } else {
-                    break;
-                }
-            }
-            guard.dropped += dropped_now;
+        while guard.events.len() >= self.capacity && !guard.closed {
+            let wait_result = self
+                .wake
+                .wait_timeout(guard, Duration::from_millis(LOSSLESS_WAIT_SLICE_MS));
+            guard = match wait_result {
+                Ok((lock, _)) => lock,
+                Err(poisoned) => poisoned.into_inner().0,
+            };
+        }
+        if guard.closed {
+            return false;
         }
 
         sample.seq = guard.next_seq;
@@ -314,10 +268,6 @@ impl InputEventQueue {
             latency_last_us: guard.latency_last_us,
         }
     }
-
-    pub fn backpressure_mode_id(&self) -> u8 {
-        self.mode.as_u8()
-    }
 }
 
 /// Configuration for tablet backend
@@ -329,8 +279,6 @@ pub struct TabletConfig {
     pub prediction_enabled: bool,
     /// Pressure curve type
     pub pressure_curve: PressureCurve,
-    /// Queue backpressure mode.
-    pub backpressure_mode: InputBackpressureMode,
 }
 
 impl Default for TabletConfig {
@@ -339,7 +287,6 @@ impl Default for TabletConfig {
             polling_rate_hz: 200,
             prediction_enabled: true,
             pressure_curve: PressureCurve::Linear,
-            backpressure_mode: InputBackpressureMode::Lossless,
         }
     }
 }
@@ -470,7 +417,7 @@ mod tests {
 
     #[test]
     fn test_lossless_queue_has_no_drops_under_concurrency() {
-        let queue = Arc::new(InputEventQueue::new(InputBackpressureMode::Lossless, 64));
+        let queue = Arc::new(InputEventQueue::new(64));
         queue.reopen();
 
         const PRODUCERS: usize = 4;
@@ -511,30 +458,6 @@ mod tests {
         assert_eq!(metrics.enqueued, TOTAL as u64);
         assert_eq!(metrics.dequeued, TOTAL as u64);
         assert_eq!(metrics.dropped, 0);
-    }
-
-    #[test]
-    fn test_latency_capped_queue_drops_oldest_and_keeps_monotonic_seq() {
-        let queue = InputEventQueue::new(InputBackpressureMode::LatencyCapped, 8);
-        queue.reopen();
-
-        for i in 0..128u64 {
-            assert!(queue.enqueue_sample(make_sample(i * 1000)));
-        }
-
-        let metrics = queue.metrics_snapshot();
-        assert!(metrics.dropped > 0);
-        assert!(metrics.current_depth <= 8);
-
-        let mut drained = Vec::new();
-        let _ = queue.drain_into(&mut drained, || 1_000_000);
-        let mut prev_seq = 0u64;
-        for event in drained {
-            if let TabletEventV3::Input(sample) = event {
-                assert!(sample.seq > prev_seq);
-                prev_seq = sample.seq;
-            }
-        }
     }
 
     #[test]

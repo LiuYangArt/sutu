@@ -165,10 +165,7 @@ impl WinTabBackend {
             #[cfg(target_os = "windows")]
             config: TabletConfig::default(),
             running: Arc::new(AtomicBool::new(false)),
-            events: Arc::new(InputEventQueue::new(
-                super::backend::InputBackpressureMode::Lossless,
-                default_event_queue_capacity(),
-            )),
+            events: Arc::new(InputEventQueue::new(default_event_queue_capacity())),
             poll_thread: None,
             #[cfg(target_os = "windows")]
             pressure_max: 32767.0,
@@ -296,10 +293,7 @@ impl TabletBackend for WinTabBackend {
     #[cfg(target_os = "windows")]
     fn init(&mut self, config: &TabletConfig) -> Result<(), String> {
         self.config = config.clone();
-        self.events = Arc::new(InputEventQueue::new(
-            config.backpressure_mode,
-            default_event_queue_capacity(),
-        ));
+        self.events = Arc::new(InputEventQueue::new(default_event_queue_capacity()));
 
         let (lib, wt_info, _wt_open, _wt_close, _wt_packets_get, _wt_enable, _wt_overlap) =
             Self::load_wintab_functions()?;

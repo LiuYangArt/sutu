@@ -9,9 +9,9 @@ pub mod wintab_backend;
 pub mod wintab_spike;
 
 pub use backend::{
-    InputBackpressureMode, InputEventQueue, InputPhase, InputQueueMetrics, InputSource,
-    NativeTabletEventV3, PressureCurve, TabletBackend, TabletConfig, TabletEventV3, TabletInfo,
-    TabletStatus, TabletV3Diagnostics,
+    InputEventQueue, InputPhase, InputQueueMetrics, InputSource, NativeTabletEventV3,
+    PressureCurve, TabletBackend, TabletConfig, TabletEventV3, TabletInfo, TabletStatus,
+    TabletV3Diagnostics,
 };
 #[cfg(target_os = "windows")]
 pub use krita_v3::WinTabAdapter;
