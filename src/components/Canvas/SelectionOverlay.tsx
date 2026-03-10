@@ -17,9 +17,6 @@ export interface SelectionOverlayLatchedFillPreview {
   startedAt: number;
 }
 
-const SELECTION_PREVIEW_ALPHA_TRANSLUCENT = 0.28;
-const SELECTION_PREVIEW_ALPHA_OPAQUE = 1;
-
 function toRgbaWithAlpha(hexColor: string, alpha: number): string {
   const normalized = normalizeHex(hexColor);
   if (!/^[0-9a-fA-F]{6}$/.test(normalized)) {
@@ -29,13 +26,6 @@ function toRgbaWithAlpha(hexColor: string, alpha: number): string {
   const g = Number.parseInt(normalized.slice(2, 4), 16);
   const b = Number.parseInt(normalized.slice(4, 6), 16);
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
-}
-
-function resolveSelectionPreviewAlpha(selectionPreviewTranslucent: boolean): number {
-  if (selectionPreviewTranslucent) {
-    return SELECTION_PREVIEW_ALPHA_TRANSLUCENT;
-  }
-  return SELECTION_PREVIEW_ALPHA_OPAQUE;
 }
 
 function clampFillOpacity(value: number): number {
@@ -56,9 +46,6 @@ export function SelectionOverlay({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [canvasSize, setCanvasSize] = useState({ width: 1920, height: 1080 });
   const selectionAutoFillEnabled = useSettingsStore((s) => s.general.selectionAutoFillEnabled);
-  const selectionPreviewTranslucent = useSettingsStore(
-    (s) => s.general.selectionPreviewTranslucent
-  );
   const selectionAutoFillOpacity = useSettingsStore((s) => s.general.selectionAutoFillOpacity);
   const brushColor = useToolStore((s) => s.brushColor);
   const {
@@ -86,9 +73,7 @@ export function SelectionOverlay({
     if (latchedFillPreview.path.length < 3) return null;
     return latchedFillPreview.path;
   }, [latchedFillPreview]);
-  const previewAlpha =
-    resolveSelectionPreviewAlpha(selectionPreviewTranslucent) *
-    clampFillOpacity(selectionAutoFillOpacity);
+  const previewAlpha = clampFillOpacity(selectionAutoFillOpacity);
   const creationFillStyle = useMemo(
     () => toRgbaWithAlpha(brushColor, previewAlpha),
     [brushColor, previewAlpha]

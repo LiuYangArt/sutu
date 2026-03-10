@@ -71,7 +71,6 @@ describe('settings store newFile persistence', () => {
         openLastFileOnStartup: true,
         recentFiles: [],
         selectionAutoFillEnabled: false,
-        selectionPreviewTranslucent: true,
         selectionAutoFillOpacity: 1,
       },
       newFile: {
@@ -144,7 +143,6 @@ describe('settings store newFile persistence', () => {
     expect(state.general.languageMode).toBe('auto');
     expect(state.general.recentFiles).toEqual([]);
     expect(state.general.selectionAutoFillEnabled).toBe(false);
-    expect(state.general.selectionPreviewTranslucent).toBe(true);
     expect(state.general.selectionAutoFillOpacity).toBe(1);
     expect(state.quickExport).toEqual(DEFAULT_QUICK_EXPORT_SETTINGS);
     expect(state.brushLibrary.selectedPresetByTool).toEqual({
@@ -368,7 +366,6 @@ describe('settings store newFile persistence', () => {
         openLastFileOnStartup?: boolean;
         recentFiles?: string[];
         selectionAutoFillEnabled?: boolean;
-        selectionPreviewTranslucent?: boolean;
         selectionAutoFillOpacity?: number;
       };
       quickExport?: {
@@ -401,7 +398,6 @@ describe('settings store newFile persistence', () => {
       'C:\\projects\\beta.ora',
     ]);
     expect(parsed.general?.selectionAutoFillEnabled).toBe(false);
-    expect(parsed.general?.selectionPreviewTranslucent).toBe(true);
     expect(parsed.general?.selectionAutoFillOpacity).toBe(1);
     expect(parsed.quickExport?.lastPath).toBe('D:\\exports\\sample.png');
     expect(parsed.quickExport?.lastFormat).toBe('png');
@@ -738,7 +734,6 @@ describe('settings store newFile persistence', () => {
           openLastFileOnStartup: true,
           recentFiles: [],
           selectionAutoFillEnabled: true,
-          selectionPreviewTranslucent: false,
           selectionAutoFillOpacity: 0.35,
         },
       })
@@ -751,11 +746,9 @@ describe('settings store newFile persistence', () => {
     expect(useSettingsStore.getState().general.languageMode).toBe('manual');
     expect(useSettingsStore.getState().general.enableContinuousWebDraftAutosave).toBe(false);
     expect(useSettingsStore.getState().general.selectionAutoFillEnabled).toBe(true);
-    expect(useSettingsStore.getState().general.selectionPreviewTranslucent).toBe(false);
     expect(useSettingsStore.getState().general.selectionAutoFillOpacity).toBe(0.35);
 
     useSettingsStore.getState().setSelectionAutoFillEnabled(false);
-    useSettingsStore.getState().setSelectionPreviewTranslucent(true);
     useSettingsStore.getState().setSelectionAutoFillOpacity(0.72);
     await new Promise((resolve) => setTimeout(resolve, 600));
 
@@ -767,7 +760,6 @@ describe('settings store newFile persistence', () => {
         languageMode?: string;
         enableContinuousWebDraftAutosave?: boolean;
         selectionAutoFillEnabled?: boolean;
-        selectionPreviewTranslucent?: boolean;
         selectionAutoFillOpacity?: number;
       };
     };
@@ -775,7 +767,6 @@ describe('settings store newFile persistence', () => {
     expect(parsed.general?.languageMode).toBe('manual');
     expect(parsed.general?.enableContinuousWebDraftAutosave).toBe(false);
     expect(parsed.general?.selectionAutoFillEnabled).toBe(false);
-    expect(parsed.general?.selectionPreviewTranslucent).toBe(true);
     expect(parsed.general?.selectionAutoFillOpacity).toBe(0.72);
   });
 

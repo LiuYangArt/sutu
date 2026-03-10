@@ -69,7 +69,6 @@ describe('SelectionOverlay', () => {
       general: {
         ...state.general,
         selectionAutoFillEnabled: false,
-        selectionPreviewTranslucent: true,
         selectionAutoFillOpacity: 1,
       },
     }));
@@ -122,13 +121,12 @@ describe('SelectionOverlay', () => {
     });
   });
 
-  it('uses translucent alpha for preview fill when enabled', async () => {
+  it('uses full preview alpha when auto fill opacity is 1', async () => {
     useSettingsStore.setState((state) => ({
       ...state,
       general: {
         ...state.general,
         selectionAutoFillEnabled: true,
-        selectionPreviewTranslucent: true,
       },
     }));
 
@@ -136,17 +134,16 @@ describe('SelectionOverlay', () => {
 
     await waitFor(() => {
       expect(ctx.fill).toHaveBeenCalled();
-      expect(ctx.fillStyle).toBe('rgba(0, 170, 51, 0.28)');
+      expect(ctx.fillStyle).toBe('rgba(0, 170, 51, 1)');
     });
   });
 
-  it('uses opaque alpha for preview fill when translucent option is off', async () => {
+  it('keeps preview alpha consistent at full opacity', async () => {
     useSettingsStore.setState((state) => ({
       ...state,
       general: {
         ...state.general,
         selectionAutoFillEnabled: true,
-        selectionPreviewTranslucent: false,
       },
     }));
 
@@ -164,7 +161,6 @@ describe('SelectionOverlay', () => {
       general: {
         ...state.general,
         selectionAutoFillEnabled: true,
-        selectionPreviewTranslucent: false,
         selectionAutoFillOpacity: 0.4,
       },
     }));
@@ -177,7 +173,7 @@ describe('SelectionOverlay', () => {
     });
   });
 
-  it('renders latched fill preview while selection creation is already finished', async () => {
+  it('renders latched fill preview with the configured auto fill opacity', async () => {
     const latchedPath = [
       { x: 16, y: 16, type: 'freehand' as const },
       { x: 80, y: 16, type: 'freehand' as const },
@@ -189,7 +185,6 @@ describe('SelectionOverlay', () => {
       general: {
         ...state.general,
         selectionAutoFillEnabled: true,
-        selectionPreviewTranslucent: true,
       },
     }));
     useSelectionStore.setState({
@@ -215,7 +210,7 @@ describe('SelectionOverlay', () => {
 
     await waitFor(() => {
       expect(ctx.fill).toHaveBeenCalled();
-      expect(ctx.fillStyle).toBe('rgba(17, 34, 51, 0.28)');
+      expect(ctx.fillStyle).toBe('rgba(17, 34, 51, 1)');
     });
   });
 });

@@ -11,7 +11,6 @@ function resetSelectionToolbarSettings(): void {
     general: {
       ...state.general,
       selectionAutoFillEnabled: false,
-      selectionPreviewTranslucent: true,
       selectionAutoFillOpacity: 1,
     },
   }));

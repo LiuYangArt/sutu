@@ -169,7 +169,6 @@ export interface GeneralSettings {
   openLastFileOnStartup: boolean;
   recentFiles: string[];
   selectionAutoFillEnabled: boolean;
-  selectionPreviewTranslucent: boolean;
   selectionAutoFillOpacity: number;
 }
 
@@ -253,7 +252,6 @@ interface SettingsState extends PersistedSettings {
   setWebDraftAutosaveIntervalSeconds: (seconds: number) => void;
   setOpenLastFileOnStartup: (enabled: boolean) => void;
   setSelectionAutoFillEnabled: (enabled: boolean) => void;
-  setSelectionPreviewTranslucent: (enabled: boolean) => void;
   setSelectionAutoFillOpacity: (opacity: number) => void;
   addRecentFile: (path: string) => void;
   setRecentFiles: (paths: string[]) => void;
@@ -998,7 +996,6 @@ const defaultSettings: PersistedSettings = {
     openLastFileOnStartup: true,
     recentFiles: [],
     selectionAutoFillEnabled: false,
-    selectionPreviewTranslucent: true,
     selectionAutoFillOpacity: 1,
   },
   quickExport: { ...DEFAULT_QUICK_EXPORT_SETTINGS },
@@ -1330,13 +1327,6 @@ export const useSettingsStore = create<SettingsState>()(
       debouncedSave(() => get()._saveSettings());
     },
 
-    setSelectionPreviewTranslucent: (enabled) => {
-      set((state) => {
-        state.general.selectionPreviewTranslucent = enabled;
-      });
-      debouncedSave(() => get()._saveSettings());
-    },
-
     setSelectionAutoFillOpacity: (opacity) => {
       const normalized = clampSelectionAutoFillOpacity(opacity);
       set((state) => {
@@ -1641,10 +1631,6 @@ export const useSettingsStore = create<SettingsState>()(
                 selectionAutoFillEnabled: normalizeBoolean(
                   loaded.general.selectionAutoFillEnabled,
                   defaultSettings.general.selectionAutoFillEnabled
-                ),
-                selectionPreviewTranslucent: normalizeBoolean(
-                  loaded.general.selectionPreviewTranslucent,
-                  defaultSettings.general.selectionPreviewTranslucent
                 ),
                 selectionAutoFillOpacity: clampSelectionAutoFillOpacity(
                   loaded.general.selectionAutoFillOpacity ??
