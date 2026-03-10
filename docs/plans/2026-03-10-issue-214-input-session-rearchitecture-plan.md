@@ -5,6 +5,8 @@
 **状态**：设计中，待按本方案进入实现  
 **置信度**：0.83
 
+> 2026-03-10 补充：已吸收本轮 WinTab raw debug 复盘经验（`docs/postmortem/2026-03-10-wintab-raw-debug-pad-fidelity.md`），本计划新增“debug 证据契约”与对应验收项，避免后续重构再次引入“伪 raw”。
+
 ## 1. 直接结论
 
 这次不应继续在现有 WinTab / PointerEvent 输入链上叠补丁。
@@ -69,9 +71,17 @@ Krita 的输入主链更接近：
 
 这些分支都在不同程度地参与“这笔是否开始 / 是否结束”的判定，所以手感不可能稳定接近 Krita。
 
+### 2.3 从 Krita / minimal 对照得到的新约束
+
+本轮对照后，需要明确三个事实：
+
+1. Krita Tablet Tester 的核心是“轨迹 + 事件日志分离”，不是用线宽表达 raw 压感。
+2. minimal 项目虽然低压容易出线，但包含最小线宽保底，不等于 raw 证据更纯。
+3. 我们的设置页 debug 小画板定位应是“证据面板”，优先保证值源可信，不为视觉连续性牺牲 raw 语义。
+
 ## 3. 当前结构性问题
 
-基于最新 trace 与代码交叉确认，当前至少有四类结构问题：
+基于最新 trace 与代码交叉确认，当前至少有五类结构问题：
 
 ### 3.1 seed 绑定窗口与 buffer 读取时序耦合
 
@@ -124,6 +134,18 @@ flush 应该是“隔离 / 丢弃 / 诊断”的辅助动作，不应重新参�
 
 这说明当前主链已经失守。
 
+### 3.5 debug 证据契约漂移（新增）
+
+这次排查暴露了一个和会话 owner 并列的重要结构问题：**调试视图的数据契约不够硬**。
+
+典型风险：
+
+1. WinTab raw 缺失时回退 `pressure_0_1`，会把 normalized 值伪装成 raw。
+2. synthetic `up` 若沿用上一包 raw 字段，会污染“最后一包 raw”观察。
+3. 调试显示若不区分 `raw / normalized / derived`，会让排查结论失真。
+
+这类问题不会直接导致“整笔丢失”，但会显著降低故障定位效率，必须在重构计划中一起约束。
+
 ## 4. 重构目标
 
 ### 4.1 核心目标
@@ -144,6 +166,18 @@ flush 应该是“隔离 / 丢弃 / 诊断”的辅助动作，不应重新参�
 2. 不重做 pressure curve。
 3. 不重写 Rust WinTab 后端。
 4. 不在本轮引入 native-only 绘制旁路。
+
+### 4.3 debug 证据硬约束（新增）
+
+作为 Issue 214 的并行硬约束，重构后必须保证：
+
+1. WinTab debug raw 仅来自 `raw_pressure/raw_pressure_max`，缺失时显示 `N/A` 或空值，不允许 silent fallback 到 `pressure_0_1`。
+2. synthetic 事件（如 synthetic up）默认不得携带 raw pressure 值。
+3. 所有调试字段必须标注来源层级：
+   1. `raw`：设备包原值
+   2. `normalized`：0..1 归一化值
+   3. `derived`：仅用于展示/绘制的派生值
+4. 调试小画板与下方 live debug 数值都必须遵循同一份字段契约，避免“画板一套、文本一套”。
 
 ## 5. 新架构草案
 
@@ -211,6 +245,21 @@ flush 应该是“隔离 / 丢弃 / 诊断”的辅助动作，不应重新参�
 3. `native_pump` 保留为 debug instrumentation
 4. 若保留运行时开关，也必须默认关闭，不参与正常主消费
 
+### 5.5 输入样本分层契约（新增）
+
+在 `InputSessionCoordinator` 落地时，同时冻结输入样本契约：
+
+1. `raw lane`：设备原始字段（如 WinTab `raw_pressure/raw_pressure_max`）。
+2. `normalized lane`：统一到 0..1 与标准角度范围后的输入。
+3. `session lane`：owner/phase/seed/fallback 等会话元数据。
+4. `derived lane`：仅供 debug 视图或可视化辅助，不得回写到 raw lane。
+
+约束：
+
+1. brush 主链消费 `normalized + session`。
+2. debug raw 小画板消费 `raw lane`（WinTab），而不是从 brush 主链反推。
+3. 任何 lane 间 fallback 都必须显式记录 trace 标签。
+
 ## 6. 文件拆分建议
 
 当前 [usePointerHandlers.ts](F:/CodeProjects/PaintBoard/src/components/Canvas/usePointerHandlers.ts) 已超 3000 行，必须拆。
@@ -246,6 +295,7 @@ flush 应该是“隔离 / 丢弃 / 诊断”的辅助动作，不应重新参�
 1. 先补重构方案文档
 2. 仅保留必要 trace
 3. 禁止继续沿当前会话逻辑叠补丁
+4. 冻结 debug 字段契约（raw/normalized/derived），禁止未标注来源的新调试字段进入设置页
 
 ### Phase 1：抽离 session owner
 
@@ -262,6 +312,7 @@ flush 应该是“隔离 / 丢弃 / 诊断”的辅助动作，不应重新参�
 验收：
 
 1. 没有 coordinator 之外的代码再直接决定起笔 owner
+2. 输入事件 contract 在类型层已可区分 raw lane 与 normalized lane
 
 ### Phase 2：重建 seed 与 fallback 契约
 
@@ -280,6 +331,7 @@ flush 应该是“隔离 / 丢弃 / 诊断”的辅助动作，不应重新参�
 
 1. `native_seed_empty` 不再等价于“这笔大概率要丢”
 2. fallback 起笔有独立测试和独立 trace
+3. fallback 不得向 raw lane 回填或伪造 raw 值
 
 ### Phase 3：统一 teardown 与 discard
 
@@ -331,6 +383,9 @@ flush 应该是“隔离 / 丢弃 / 诊断”的辅助动作，不应重新参�
 3. `up/cancel/blur/proximity_leave/window moved` 后不会串到下一笔
 4. flush 仅 discard，不得再把整笔记成 gesture drop
 5. 极低压首点在 normal seed / native fallback 两种路径下都能留下首个可消费点
+6. WinTab raw 缺失时，debug raw 视图不得回退 `pressure_0_1`
+7. synthetic up 事件不得携带 raw pressure
+8. debug 小画板与 live raw 数值在同一输入包上保持一致（字段来源一致）
 
 ### 8.2 trace 门禁
 
@@ -341,6 +396,8 @@ flush 应该是“隔离 / 丢弃 / 诊断”的辅助动作，不应重新参�
 3. `gesture_block_drop_count`
 4. `native_pump_primary_consume_rate`
 5. `input_without_dabs`
+6. `wintab_raw_missing_fallback_count`（目标为 0）
+7. `synthetic_event_raw_leak_count`（目标为 0）
 
 ### 8.3 人工验证
 
@@ -351,18 +408,21 @@ flush 应该是“隔离 / 丢弃 / 诊断”的辅助动作，不应重新参�
 3. 抬笔后重新点按
 4. 窗口移动后重新落笔
 5. 切换 PointerEvent / WinTab 对比
+6. WinTab 极低压下对照“主画布线条体感 vs raw 小画板 vs live raw ratio”三者一致性
 
 ## 9. 风险
 
 1. 拆 owner 过程中，短期可能让某些原先靠兜底存活的场景重新暴露。
 2. 如果一次性同时改 owner、flush、fallback，审阅成本会偏高。
 3. 当前工作区已有多轮补丁，需要避免把无关逻辑一起卷进来。
+4. debug raw 约束收紧后，WinTab raw 缺失场景会“看起来更细或不出线”，容易被误判成新回归。
 
 应对：
 
 1. 每个 phase 保持小提交
 2. 先建测试，再迁移 owner
 3. `native_pump` 不立即删除，先退成 debug-only 再观察
+4. 对“raw 缺失”的可见状态统一展示 `N/A` / 计数，不让用户靠猜测判断
 
 ## 10. 最终判断
 
