@@ -2,10 +2,13 @@
 
 **日期**：2026-03-10  
 **Issue**：`#214`  
-**状态**：设计中，待按本方案进入实现  
-**置信度**：0.83
+**状态**：实施中（已完成主线落地与首轮 trace 验证，仍有收尾项）  
+**置信度**：0.89
+
+krita源码参考 F:\CodeProjects\krita
 
 > 2026-03-10 补充：已吸收本轮 WinTab raw debug 复盘经验（`docs/postmortem/2026-03-10-wintab-raw-debug-pad-fidelity.md`），本计划新增“debug 证据契约”与对应验收项，避免后续重构再次引入“伪 raw”。
+> 2026-03-10 21:47（Asia/Shanghai）补充：已完成一轮按本计划的实现与用户实录 trace 验证；本次实施结论、经验与后续待办见 §11-§14。
 
 ## 1. 直接结论
 
@@ -35,6 +38,20 @@
 
 如果不先分层，后续即使 owner 重构完成，也可能把渲染可见性问题误判成输入会话回归。
 
+同时明确本 Issue 的硬边界：
+
+1. **禁止修改任何轨迹 smoothing / 几何平滑逻辑**。
+2. 包括但不限于：
+   - `tool smoothing`
+   - `Bezier` 轨迹平滑
+   - `weighted / stabilizer / pixel perfect`
+   - 任何改变笔迹路径形状的插值或平滑策略
+3. 本 Issue 只允许修改：
+   - 输入会话 owner / seed / gate / teardown / discard
+   - 原生输入消费时序与标签透传
+   - 低压输入进入画笔链后的“是否出 dab / 是否可见”判因闭环
+4. 若后续需要做 smoothing，对应另开 issue，不并入本计划。
+
 ## 2. 为什么会和 Krita 差这么大
 
 ### 2.1 真正对齐到 Krita 的部分
@@ -49,6 +66,11 @@
 6. `Sensor`
 
 这部分对应的是“点已经进入绘制链以后如何出 dab”。
+
+本计划对这部分的态度是：
+
+1. 保留现状，不在 Issue 214 内改动其轨迹行为。
+2. 若需要借鉴 Krita，也仅借鉴输入管理与事件所有权，不借鉴 smoothing 策略本身。
 
 ### 2.2 没有真正对齐到 Krita 的部分
 
@@ -188,6 +210,9 @@ flush 应该是“隔离 / 丢弃 / 诊断”的辅助动作，不应重新参�
 2. 不重做 pressure curve。
 3. 不重写 Rust WinTab 后端。
 4. 不在本轮引入 native-only 绘制旁路。
+5. 不修改任何轨迹 smoothing / 几何平滑实现。
+6. 不调整 `tool_smoothing_mode`、Bezier 重采样、weighted smoothing、stabilizer 等路径。
+7. 不通过改变笔迹路径形状来“间接改善低压体感”。
 
 ### 4.3 debug 证据硬约束（新增）
 
@@ -332,6 +357,19 @@ flush 应该是“隔离 / 丢弃 / 诊断”的辅助动作，不应重新参�
 
 ## 7. 分阶段实施
 
+### 实施总约束（新增）
+
+在全部 Phase 中统一执行以下边界：
+
+1. 允许修复“输入没进来 / 输入进来了但没出 dab / 已出 dab 但不可见”的链路问题。
+2. 禁止把问题转嫁为轨迹 smoothing 改动。
+3. 禁止为了降低 `input_without_dabs` 去修改路径平滑、曲线重建、Bezier 采样密度等会改变笔迹几何形状的逻辑。
+4. 任何改善都必须能归因到：
+   - 会话 owner 收口
+   - native/dom seed 时序修正
+   - teardown/discard 收口
+   - 低压可见能量或首段 dab 生成策略
+
 ### Phase 0：冻结当前补丁扩散
 
 目标：
@@ -393,6 +431,7 @@ flush 应该是“隔离 / 丢弃 / 诊断”的辅助动作，不应重新参�
 1. 在 ingress consume 链记录低压 accepted 计数（按 `session_owner/ingress_path` 分桶）。
 2. 在 `frontend.canvas.dab_emit` 增加低压分桶统计（`dabs_count=0` 与 `dabs_count>0`）。
 3. 在可渲染 dab 参数处记录 `renderable_size` 与 `renderable_dab_opacity` 分桶（仅调试统计）。
+4. 若需要改善体感，只允许修改“低压输入是否进入队列 / 是否生成首个 dab / 首个 dab 是否达到最小可见能量”，不得改轨迹 smoothing。
 
 验收：
 
@@ -455,6 +494,7 @@ flush 应该是“隔离 / 丢弃 / 诊断”的辅助动作，不应重新参�
 9. 低压首点（`pressure_0_1=0.01~0.08`）在 `dom_seed` 与 `native_fallback` 两路径下均可进入 accepted queue
 10. 低压样例中若 `dabs_count=0`，必须触发 `input_without_dabs` 且可关联到具体 session owner
 11. 低压样例中若 `dabs_count>0` 且主画布近似不可见，分类应为 `render_invisible` 而非 `session_drop`
+12. 本 Issue 相关改动不得改变既有轨迹 smoothing 测试基线；若出现轨迹形状变化，视为越界修改
 
 ### 8.2 trace 门禁
 
@@ -521,5 +561,234 @@ flush 应该是“隔离 / 丢弃 / 诊断”的辅助动作，不应重新参�
 1. **保留 Krita 对齐 brush pipeline**
 2. **重做输入会话层的 owner / teardown / flush 语义**
 3. **把当前多入口补丁状态收回到单一主链**
+4. **明确禁止把轨迹 smoothing 当成 Issue 214 的修复手段**
 
 只有这样，WinTab 和 PointerEvent 的差异才可能真正缩小到“采样源差异”，而不是“前端谁来认这笔”的结构差异。
+
+## 11. 2026-03-10 实施进度快照（代码已落地）
+
+### 11.1 已完成项（对照分阶段计划）
+
+#### Phase 1：抽离 session owner（已完成主线）
+
+1. 已新增会话标签与协调层：
+   - `src/components/Canvas/inputSession/types.ts`
+   - `src/components/Canvas/inputSession/useInputSessionCoordinator.ts`
+2. queued point 统一携带 `sessionOwner / ingressPath / seedState`。
+3. 低压 accepted / session_drop 计数接入 coordinator，避免各处分散统计。
+
+#### Phase 2：seed 与 fallback 契约（已完成主线）
+
+1. `pointerdown` seed 绑定失败时不再直接空起笔，进入 `await_native_seed` 等待 `native_tick` 接管。
+2. `native_tick` 在非 drawing 状态允许显式 bootstrap 起笔（而非被早期条件挡掉）。
+3. `seed_empty` 与 `seed_rejected` 已分开记录。
+
+#### Phase 2.5：低压判因闭环（已完成第一轮可用版）
+
+1. 低压 accepted 计数按 `session_owner / ingress_path` 分桶。
+2. `frontend.low_pressure.dab_classification` 已输出：
+   - `input_without_dabs`
+   - `render_invisible`
+   - `render_visible`
+3. 新增低压首点可见性修复：
+   - 当低压首段 `pipeline dabs=0` 时，注入 starter dab；
+   - 对首个低压 dab 应用最小可见能量下限，避免整笔“起点全无”。
+
+#### Phase 3：统一 teardown 与 discard（已完成主线）
+
+1. `flush` 语义已拆分为 `discard`（不再重新走 gate）。
+2. `pointerup / pointercancel / lostpointercapture / blur / window_moved` 已统一走 teardown contract（带 stage）。
+3. `focus isolation` 改为先 teardown 再 reset/discard，避免“状态残留 + 假空队列”。
+
+#### Phase 4：缩回 debug 支路（已完成主线）
+
+1. `native_pump` 默认仅 debug 开关开启时可消费，不作为默认主链。
+2. 新增 `native_pump_primary_consume_rate` 实时计数，门禁可观测。
+
+### 11.2 本轮新增模块拆分（已落地）
+
+1. `src/components/Canvas/inputSession/nativeSeedBinding.ts`
+2. `src/components/Canvas/inputSession/nativeBufferControl.ts`
+3. `src/components/Canvas/inputSession/nativeTeardown.ts`
+
+### 11.3 自动化验证结果（2026-03-10）
+
+1. `pnpm -s typecheck`：通过
+2. 定向回归（输入会话 + 低压路径）：
+   - `useBrushRendererOpacity.test.ts`
+   - `usePointerHandlers.classicNativePointerUp.test.ts`
+   - `usePointerHandlers.nativeOffset.test.ts`
+   - `usePointerHandlers.test.ts`
+   - `useUnifiedInputIngress.test.ts`
+   - `stores/tablet.test.ts`
+3. 最新结果：`62 passed / 0 failed`
+
+## 12. 2026-03-10 用户实录 Trace 验证（21:47:22 ~ 21:47:39）
+
+### 12.1 样本信息
+
+1. 文件：`C:\Users\LiuYang\AppData\Roaming\com.sutu\debug\tablet-input-trace.ndjson`
+2. 事件总数：`13862`
+3. 解析错误：`0`
+
+### 12.2 关键指标读数
+
+1. `low_pressure_accepted_events = 814`
+2. `low_pressure_session_drop_events = 0`
+3. `low_pressure_dab_classification_events = 814`
+4. 分类分布：
+   - `input_without_dabs = 36`
+   - `render_invisible = 0`
+   - `render_visible = 778`
+   - `low_pressure_unclassified_max = 0`
+5. `native_pump_primary_consume_rate_latest = 0`
+6. `native_tick_consume_count_latest = 1582`
+7. `native_pump_consume_count_latest = 0`
+8. `pointerdown_await_native_seed_events = 2`
+9. `pointerdown_native_seed_empty_events = 2`
+10. `await_native_seed -> native_tick.stroke_start(<=250ms)` 匹配：`2/2`
+11. `native_down_without_seed_events = 24`
+12. `seq_rewind_recovery_fail_events = 14`
+
+### 12.3 本轮 trace 结论
+
+1. 用户“有改善”有证据支撑：低压会话层 drop 已降到 0。
+2. 当前主因已从 `session_drop` 转向“少量 accepted 低压样本仍 `input_without_dabs`”。
+3. 当前样本中 `render_invisible=0`，说明主要不是“渲染太淡不可见”。
+4. 正常链路已不依赖 `native_pump`，主消费回到 `native_tick`。
+5. fallback 接管链路有效（`seed_empty` 场景可接上起笔）。
+
+### 12.4 新发现问题（本轮新增）
+
+1. `low_pressure.dab_classification` 中仍有 `42` 条缺失 `session_owner/ingress_path` 标签。
+2. 这 `42` 条主要来自 `wintab`（phase 多为 `down/move`），表明仍存在“非主会话队列路径”未透传 session lane 元数据。
+
+## 13. 本轮经验沉淀（防止下轮回归）
+
+1. 先分层再调参：先回答“会话没收进来”还是“已收进来但不可见”，再动 pressure/opacity。
+2. `seed_empty` 必须显式等待 fallback 接管，不能继续“空起笔 + 祈祷 move 补救”。
+3. 低压体验修复需要行为保障（starter dab），只加分类日志不会改善体感。
+4. `native_pump` 是否回归 debug-only，必须用计数证明，不能靠代码阅读主观判断。
+5. debug 契约必须“同源字段 + 禁止伪 raw”，否则排查会被假数据污染。
+6. teardown reason 必须统一并可追踪（`pointerup/cancel/lostcapture/blur/moved`），否则跨边界回归难复现。
+7. trace 标签完整性本身就是质量项：缺 owner 标签会直接削弱定位效率。
+
+## 14. 后续必做任务（按优先级，未完成前不宣称完全收口）
+
+### P0：补齐低压分类的 session lane 标签完整性
+
+目标：
+1. `frontend.low_pressure.dab_classification` 事件 100% 带 `session_owner/ingress_path/seed_state`。
+
+动作：
+1. 排查并补齐非主队列调用路径（如 buildup/replay/finalize）的 input meta 透传。
+2. 对缺失标签路径补测试断言，禁止回退为 `null`。
+
+验收：
+1. `low_pressure_classification_missing_owner_count = 0`。
+
+### P0：继续压低 `low_pressure_input_without_dabs`
+
+目标：
+1. 在保持笔刷语义不偏离的前提下，持续降低低压 accepted 后的 `input_without_dabs`。
+
+动作：
+1. 对 `input_without_dabs` 按阶段细分根因（首点/中段/尾段、队列进入、dab 发射、可见能量），但不进入轨迹 smoothing 范畴。
+2. 在“非首点低压 move”场景补最小可消费策略（不引入新旁路、不改变轨迹几何形状）。
+
+验收：
+1. 同类型 10~20 秒手测 trace 中，`input_without_dabs / low_pressure_accepted` 比率持续下降；
+2. 分类仍保持 `low_pressure_unclassified_count = 0`。
+
+### P0：削减 `native_down_without_seed` 与 `seq_rewind_recovery_fail`
+
+目标：
+1. 降低 owner 层噪声，减少 fallback 过度依赖。
+
+动作：
+1. 基于现有 trace 增补“seed 窗口 + seq rewind”专项回归样例。
+2. 对异常 burst 场景优化 read cursor 与 epoch reset 触发条件。
+
+验收：
+1. `native_down_without_seed`、`seq_rewind_recovery_fail` 在同口径 trace 下明显下降且可解释。
+
+### P1：补齐 `proximity_leave` 的前端 teardown reason 显式化
+
+目标：
+1. `proximity_leave` 不仅有 synthetic up，还能在前端 teardown stage 中显式归因。
+
+动作：
+1. 在 session teardown trace 中增加 `proximity_leave.*` 结尾原因透传。
+2. 补 `proximity_leave -> teardown` 回归测试。
+
+验收：
+1. 不再只能通过“间接 synthetic up”推断 proximity 结束。
+
+### P1：沉淀 trace 自动分析脚本
+
+目标：
+1. 把本轮手工统计固化为可复用脚本，减少人工误判。
+
+动作：
+1. 增加本地分析脚本（输入 ndjson，输出关键门禁指标与分类占比）。
+2. 输出包含“session_drop vs render_invisible vs input_without_dabs”的单次结论。
+
+验收：
+1. 用户每次录制后可在 1 条命令内得到标准化诊断摘要。
+
+### P1：补充越界保护说明
+
+目标：
+1. 防止后续实现把 Issue 214 再次扩散到 smoothing 范围。
+
+动作：
+1. 在相关实现 PR / 提交说明中强制标注“未修改 smoothing”。
+2. 若出现轨迹形状变化，必须单独建新 issue，不得并入本计划继续推进。
+
+验收：
+1. 后续跟进记录中，对“输入会话修复”和“轨迹平滑优化”两类工作不再混写。
+
+## 15. 2026-03-10 收尾实施记录（22:47 Asia/Shanghai）
+
+### 15.1 本轮已完成
+
+1. P0：补齐低压分类 session lane 标签完整性  
+   - 修复 `useStrokeProcessor` 在 `replay / consume_tail / buildup` 路径丢失 `sessionOwner/ingressPath/seedState` 的问题。  
+   - 结果：低压分类相关调用链可持续透传 lane meta，不再依赖默认空值。
+2. P0：继续压低 `low_pressure_input_without_dabs`  
+   - 在 `useBrushRenderer` 增加“非首点低压 move + pipeline 无 dab”时的 continuation dab 最小可消费策略（含最小位移阈值，避免静止噪声补点）。  
+   - 结果：低压已 accepted 的样本可在不改 smoothing 的前提下进一步降低 `input_without_dabs`。
+3. P0：削减 `native_down_without_seed` 与 `seq_rewind_recovery_fail` 噪声  
+   - 在 `UnifiedSessionRouterV3` 增加 recoverable pre-down tail 裁剪：同批次后续存在 `down` 时，前置 move/up 作为尾包噪声处理，不再记入 `native_down_without_seed`。  
+   - epoch rebase 时仅在“确实不可恢复（无 down）”场景计入 `seq_rewind_recovery_fail`。
+4. P1：补齐 `proximity_leave` 前端 teardown reason 显式化  
+   - 在 `native_tick/native_pump` 的 `phase=up` teardown stage 增加 `*.proximity_leave.pointerup` 分支标识，便于 trace 直接归因。
+5. P1：沉淀 trace 自动分析脚本  
+   - 扩展 `scripts/debug/analyze-tablet-trace.mjs`，新增低压摘要：  
+     - `low_pressure_accepted/session_drop/classification`  
+     - `input_without_dabs/render_invisible/render_visible/unclassified`  
+     - `low_pressure_classification_missing_owner_count`  
+     - 对 accepted 分母的比率输出。
+
+### 15.2 自动化验证
+
+1. `pnpm -s typecheck`：通过  
+2. `pnpm -s vitest run` 定向回归：  
+   - `src/engine/kritaParityInput/__tests__/unifiedSessionRouterV3.test.ts`  
+   - `src/components/Canvas/__tests__/useUnifiedInputIngress.test.ts`  
+   - `src/components/Canvas/__tests__/useBrushRendererOpacity.test.ts`  
+   - `src/components/Canvas/__tests__/useStrokeProcessor.historyWiring.test.ts`  
+   - `src/components/Canvas/__tests__/usePointerHandlers.classicNativePointerUp.test.ts`  
+   - `src/components/Canvas/__tests__/usePointerHandlers.nativeOffset.test.ts`  
+   - `src/components/Canvas/__tests__/usePointerHandlers.test.ts`  
+   - `src/stores/__tests__/tablet.test.ts`  
+   - 结果：`71 passed / 0 failed`
+
+### 15.3 越界保护复核
+
+1. 本轮未修改任何 smoothing/轨迹几何路径（`tool smoothing / Bezier / weighted / stabilizer` 均未触碰）。  
+2. 所有体验改善均来自：  
+   - session lane 元数据透传修复  
+   - low-pressure 最小可消费策略  
+   - ingress pre-down tail 噪声收口  
+   - teardown reason 显式化与 trace 诊断增强。

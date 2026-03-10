@@ -123,4 +123,53 @@ describe('UnifiedSessionRouterV3', () => {
     expect(nextStroke.acceptedEvents.map((event) => event.phase)).toEqual(['down']);
     expect(nextStroke.nextCursor.activeStrokeId).toBe(10);
   });
+
+  it('skips recoverable pre-down noise when a down appears later in same batch', () => {
+    const router = new UnifiedSessionRouterV3();
+    const cursor = createIngressCursorV3();
+
+    const result = router.route({
+      points: [
+        makePoint({ seq: 1, stroke_id: 12, phase: 'move', source: 'wintab' }),
+        makePoint({ seq: 2, stroke_id: 12, phase: 'down', source: 'wintab' }),
+        makePoint({ seq: 3, stroke_id: 12, phase: 'move', source: 'wintab' }),
+      ],
+      cursor,
+      bufferEpoch: 0,
+      gateState: createIngressGateStateV3(),
+    });
+
+    expect(result.acceptedEvents.map((event) => event.phase)).toEqual(['down', 'move']);
+    expect(result.diagnosticsDelta.native_down_without_seed_count).toBe(0);
+    expect(result.diagnosticsDelta.stroke_tail_drop_count).toBe(1);
+    expect(result.nextCursor.seq).toBe(3);
+    expect(result.nextCursor.activeStrokeId).toBe(12);
+  });
+
+  it('does not mark seq_rewind_recovery_fail when rebased batch has recoverable down', () => {
+    const router = new UnifiedSessionRouterV3();
+    const cursor = createIngressCursorV3({
+      seq: 57,
+      bufferEpoch: 1,
+      activeStrokeId: null,
+      activeSource: null,
+    });
+
+    const result = router.route({
+      points: [
+        makePoint({ seq: 1, stroke_id: 31, phase: 'move', source: 'wintab' }),
+        makePoint({ seq: 2, stroke_id: 31, phase: 'down', source: 'wintab' }),
+      ],
+      cursor,
+      bufferEpoch: 2,
+      gateState: createIngressGateStateV3(),
+    });
+
+    expect(result.acceptedEvents.map((event) => event.phase)).toEqual(['down']);
+    expect(result.diagnosticsDelta.seq_rewind_recovery_fail_count).toBe(0);
+    expect(result.diagnosticsDelta.native_down_without_seed_count).toBe(0);
+    expect(result.nextCursor.bufferEpoch).toBe(2);
+    expect(result.nextCursor.seq).toBe(2);
+    expect(result.nextCursor.activeStrokeId).toBe(31);
+  });
 });

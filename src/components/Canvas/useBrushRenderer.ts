@@ -1362,6 +1362,16 @@ export function useBrushRenderer({
         strokeDabCountRef.current === 0 &&
         (normalizedPhase === 'down' || normalizedPhase === 'move') &&
         isLowPressureNormalizedPressure(pressure);
+      const lowPressureContinuationGapPx =
+        lastDabPosRef.current === null
+          ? 0
+          : Math.hypot(x - lastDabPosRef.current.x, y - lastDabPosRef.current.y);
+      const shouldInjectLowPressureContinuationDab =
+        pipelineDabs.length === 0 &&
+        strokeDabCountRef.current > 0 &&
+        normalizedPhase === 'move' &&
+        lowPressureContinuationGapPx >= 0.35 &&
+        isLowPressureNormalizedPressure(pressure);
       const dabs: RenderPipelineDab[] = shouldInjectLowPressureStarterDab
         ? [
             {
@@ -1374,9 +1384,22 @@ export function useBrushRenderer({
               forceLowPressureVisibility: true,
             },
           ]
-        : pipelineDabs;
+        : shouldInjectLowPressureContinuationDab
+          ? [
+              {
+                x,
+                y,
+                pressure: adjustedPressure,
+                timestampMs: hostTimeUs / 1000,
+                normalizedSpeed: 0,
+                timeUs: hostTimeUs,
+                forceLowPressureVisibility: true,
+              },
+            ]
+          : pipelineDabs;
       const lowPressureVisibilityFloorApplied =
         shouldInjectLowPressureStarterDab ||
+        shouldInjectLowPressureContinuationDab ||
         (strokeDabCountRef.current === 0 &&
           dabs.length > 0 &&
           isLowPressureNormalizedPressure(dabs[0]!.pressure));
@@ -1394,6 +1417,8 @@ export function useBrushRenderer({
         pipeline_dabs_count: pipelineDabs.length,
         dabs_count: dabs.length,
         low_pressure_starter_injected: shouldInjectLowPressureStarterDab,
+        low_pressure_continuation_injected: shouldInjectLowPressureContinuationDab,
+        low_pressure_continuation_gap_px: lowPressureContinuationGapPx,
         low_pressure_visibility_floor_applied: lowPressureVisibilityFloorApplied,
         first_dab_x: firstDab?.x ?? null,
         first_dab_y: firstDab?.y ?? null,
@@ -1420,6 +1445,8 @@ export function useBrushRenderer({
           host_time_us: hostTimeUs,
           device_time_us: deviceTimeUs,
           recovered_by_low_pressure_starter: shouldInjectLowPressureStarterDab,
+          recovered_by_low_pressure_continuation: shouldInjectLowPressureContinuationDab,
+          low_pressure_continuation_gap_px: lowPressureContinuationGapPx,
           session_owner: sessionOwner,
           ingress_path: ingressPath,
           seed_state: seedState,
@@ -1457,6 +1484,8 @@ export function useBrushRenderer({
           renderable_size: renderablePreview.size,
           renderable_dab_opacity: renderableDabOpacity,
           low_pressure_starter_injected: shouldInjectLowPressureStarterDab,
+          low_pressure_continuation_injected: shouldInjectLowPressureContinuationDab,
+          low_pressure_continuation_gap_px: lowPressureContinuationGapPx,
           low_pressure_visibility_floor_applied: lowPressureVisibilityFloorApplied,
           session_owner: sessionOwner,
           ingress_path: ingressPath,

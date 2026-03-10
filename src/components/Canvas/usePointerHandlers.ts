@@ -2061,6 +2061,10 @@ export function usePointerHandlers({
         });
 
         if (normalized.phase === 'up') {
+          const isProximityLeaveTeardown = state.inProximity === false;
+          const teardownStage = isProximityLeaveTeardown
+            ? 'native_tick.proximity_leave.pointerup'
+            : 'native_tick.pointerup';
           logClassicShiftDiag(
             'native_tick.pointerup',
             {
@@ -2068,13 +2072,14 @@ export function usePointerHandlers({
               mapped_canvas_x: constrainedMapped.x,
               mapped_canvas_y: constrainedMapped.y,
               stroke_state: strokeStateRef.current,
+              proximity_leave_teardown: isProximityLeaveTeardown,
             },
             lineModeRef.current === 'classic' ? classicGestureRef.current : null
           );
           usingRawInput.current = false;
           nativeMissingInputStreakRef.current = 0;
           teardownSessionWithFinish({
-            stage: 'native_tick.pointerup',
+            stage: teardownStage,
             pointerId: nativePoint.pointer_id,
             teardownUnifiedIngressStroke,
             endPointerSession,
@@ -3413,10 +3418,14 @@ export function usePointerHandlers({
               });
 
               if (normalized.phase === 'up') {
+                const isProximityLeaveTeardown = tabletState.inProximity === false;
+                const teardownStage = isProximityLeaveTeardown
+                  ? 'native_pump.proximity_leave.pointerup'
+                  : 'native_pump.pointerup';
                 usingRawInput.current = false;
                 nativeMissingInputStreakRef.current = 0;
                 teardownSessionWithFinish({
-                  stage: 'native_pump.pointerup',
+                  stage: teardownStage,
                   pointerId: nativePoint.pointer_id,
                   teardownUnifiedIngressStroke,
                   endPointerSession,

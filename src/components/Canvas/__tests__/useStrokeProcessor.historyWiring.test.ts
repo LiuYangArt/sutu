@@ -7,4 +7,14 @@ describe('useStrokeProcessor history wiring', () => {
     expect(strokeProcessorSource).toContain('persistHistoryEntry = commitResult.committed;');
     expect(strokeProcessorSource).toContain('discardCapturedStrokeHistory();');
   });
+
+  it('passes session lane meta through replay/tail/buildup paths', () => {
+    expect(strokeProcessorSource).toContain('const sessionLaneMeta = rememberSessionLaneMeta({');
+    expect(strokeProcessorSource).toContain('sessionOwner: sessionLaneMeta.sessionOwner,');
+    expect(strokeProcessorSource).toContain('ingressPath: sessionLaneMeta.ingressPath,');
+    expect(strokeProcessorSource).toContain('seedState: sessionLaneMeta.seedState,');
+    expect(strokeProcessorSource).toContain(
+      'sessionOwner: lastSessionLaneMetaRef.current.sessionOwner,'
+    );
+  });
 });

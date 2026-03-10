@@ -131,6 +131,39 @@ export function normalizeTabletPointsToIngress(
   return points.map(toUnifiedIngressPoint);
 }
 
+function trimRecoverableLeadingTail(
+  points: UnifiedIngressPointV3[],
+  diagnosticsDelta: UnifiedIngressDiagnosticsDeltaV3,
+  reportSeqRewindFailure: boolean
+): UnifiedIngressPointV3[] {
+  const firstNonHoverIndex = points.findIndex((point) => point.phase !== 'hover');
+  if (firstNonHoverIndex < 0) {
+    return points;
+  }
+  if (points[firstNonHoverIndex]!.phase === 'down') {
+    return points;
+  }
+
+  const firstDownIndex = points.findIndex(
+    (point, index) => index > firstNonHoverIndex && point.phase === 'down'
+  );
+  if (firstDownIndex < 0) {
+    if (reportSeqRewindFailure) {
+      diagnosticsDelta.seq_rewind_recovery_fail_count += 1;
+    }
+    return points;
+  }
+
+  let droppedNonHoverCount = 0;
+  for (let i = firstNonHoverIndex; i < firstDownIndex; i += 1) {
+    if (points[i]!.phase !== 'hover') {
+      droppedNonHoverCount += 1;
+    }
+  }
+  diagnosticsDelta.stroke_tail_drop_count += droppedNonHoverCount;
+  return points.slice(firstDownIndex);
+}
+
 export class UnifiedSessionRouterV3 {
   private readonly strokeSource = new Map<number, UnifiedInputSourceV3>();
 
@@ -162,8 +195,10 @@ export class UnifiedSessionRouterV3 {
     const diagnosticsDelta: UnifiedIngressDiagnosticsDeltaV3 = { ...EMPTY_DIAGNOSTICS_DELTA };
     const acceptedEvents: UnifiedIngressPointV3[] = [];
     let nextCursor: IngressCursorV3 = { ...input.cursor };
+    let points = input.points;
+    const epochRebased = input.bufferEpoch !== input.cursor.bufferEpoch;
 
-    if (input.bufferEpoch !== input.cursor.bufferEpoch) {
+    if (epochRebased) {
       this.reset();
       nextCursor = createIngressCursorV3({
         seq: 0,
@@ -171,19 +206,22 @@ export class UnifiedSessionRouterV3 {
         activeStrokeId: null,
         activeSource: null,
       });
-      const firstNonHover = input.points.find((point) => point.phase !== 'hover');
-      if (firstNonHover && firstNonHover.phase !== 'down') {
-        diagnosticsDelta.seq_rewind_recovery_fail_count += 1;
-      }
     }
 
-    if (input.points.length === 0) {
+    if (points.length === 0) {
       return { acceptedEvents, nextCursor, diagnosticsDelta };
+    }
+
+    if (nextCursor.activeStrokeId === null) {
+      points = trimRecoverableLeadingTail(points, diagnosticsDelta, epochRebased);
+      if (points.length === 0) {
+        return { acceptedEvents, nextCursor, diagnosticsDelta };
+      }
     }
 
     const blockedByGate = shouldBlockByGate(input.gateState);
 
-    for (const point of input.points) {
+    for (const point of points) {
       if (point.phase === 'hover') {
         if (point.seq > nextCursor.seq) {
           nextCursor.seq = point.seq;

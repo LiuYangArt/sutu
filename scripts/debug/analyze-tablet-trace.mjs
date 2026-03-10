@@ -221,6 +221,12 @@ function main() {
   const firstDabPressureErrors = [];
   const emitterTransportLags = [];
   const ingressConsumeLags = [];
+  const lowPressureClassificationCounts = new Map();
+  let lowPressureAcceptedCount = 0;
+  let lowPressureSessionDropCount = 0;
+  let lowPressureClassificationTotal = 0;
+  let lowPressureMissingSessionLaneCount = 0;
+  let lowPressureLatestCounters = null;
   let nativePumpConsumeCount = 0;
   let spacePanDrawLeakCount = 0;
   let nativeEmptyWithContactCount = 0;
@@ -261,6 +267,32 @@ function main() {
     }
     if (scope === 'frontend.pointermove.native_empty' && row.pointer_contact) {
       nativeEmptyWithContactCount += 1;
+    }
+    if (scope === 'frontend.low_pressure.accepted') {
+      lowPressureAcceptedCount += 1;
+    }
+    if (scope === 'frontend.low_pressure.session_drop') {
+      lowPressureSessionDropCount += 1;
+    }
+    if (scope === 'frontend.low_pressure.dab_classification') {
+      lowPressureClassificationTotal += 1;
+      const classification =
+        typeof row.classification === 'string' && row.classification.length > 0
+          ? row.classification
+          : 'unknown';
+      inc(lowPressureClassificationCounts, classification);
+      const hasSessionOwner = typeof row.session_owner === 'string' && row.session_owner.length > 0;
+      const hasIngressPath = typeof row.ingress_path === 'string' && row.ingress_path.length > 0;
+      const hasSeedState = typeof row.seed_state === 'string' && row.seed_state.length > 0;
+      if (!hasSessionOwner || !hasIngressPath || !hasSeedState) {
+        lowPressureMissingSessionLaneCount += 1;
+      }
+      lowPressureLatestCounters = {
+        inputWithoutDabsCount: Number(row.low_pressure_input_without_dabs_count),
+        renderInvisibleCount: Number(row.low_pressure_render_invisible_count),
+        renderVisibleCount: Number(row.low_pressure_render_visible_count),
+        unclassifiedCount: Number(row.low_pressure_unclassified_count),
+      };
     }
     if (PRIMARY_NATIVE_CONSUME_SCOPES.has(scope)) {
       const lagMs = getMsLag(row.trace_epoch_ms, row.host_time_us);
@@ -371,6 +403,24 @@ function main() {
   const hostToIngressConsumeP95Ms = quantile(ingressConsumeSorted, 0.95);
   const nativePumpPrimaryConsumeRate =
     nativeConsumeCount > 0 ? nativePumpConsumeCount / nativeConsumeCount : null;
+  const lowPressureInputWithoutDabsCount =
+    lowPressureClassificationCounts.get('input_without_dabs') ?? 0;
+  const lowPressureRenderInvisibleCount =
+    lowPressureClassificationCounts.get('render_invisible') ?? 0;
+  const lowPressureRenderVisibleCount = lowPressureClassificationCounts.get('render_visible') ?? 0;
+  const lowPressureUnclassifiedCount =
+    lowPressureClassificationCounts.get('unknown') ??
+    (lowPressureLatestCounters &&
+    Number.isFinite(lowPressureLatestCounters.unclassifiedCount) &&
+    lowPressureLatestCounters.unclassifiedCount >= 0
+      ? lowPressureLatestCounters.unclassifiedCount
+      : 0);
+  const lowPressureInputWithoutDabsRate =
+    lowPressureAcceptedCount > 0 ? lowPressureInputWithoutDabsCount / lowPressureAcceptedCount : null;
+  const lowPressureSessionDropRate =
+    lowPressureAcceptedCount > 0 ? lowPressureSessionDropCount / lowPressureAcceptedCount : null;
+  const lowPressureRenderInvisibleRate =
+    lowPressureAcceptedCount > 0 ? lowPressureRenderInvisibleCount / lowPressureAcceptedCount : null;
   const pressureClampRate =
     latestV3Diagnostics &&
     Number.isFinite(latestV3Diagnostics.pressure_total_count) &&
@@ -403,6 +453,28 @@ function main() {
   if (!latestV3Diagnostics) {
     console.log('  [Hint] pressure_clamp_rate requires v3_diagnostics snapshot rows in trace.');
   }
+
+  console.log('');
+  console.log('[LowPressure] summary:');
+  console.log(`  low_pressure_accepted_events=${lowPressureAcceptedCount}`);
+  console.log(`  low_pressure_session_drop_events=${lowPressureSessionDropCount}`);
+  console.log(`  low_pressure_classification_events=${lowPressureClassificationTotal}`);
+  console.log(`  input_without_dabs=${lowPressureInputWithoutDabsCount}`);
+  console.log(`  render_invisible=${lowPressureRenderInvisibleCount}`);
+  console.log(`  render_visible=${lowPressureRenderVisibleCount}`);
+  console.log(`  low_pressure_unclassified_count=${lowPressureUnclassifiedCount}`);
+  console.log(
+    `  low_pressure_classification_missing_owner_count=${lowPressureMissingSessionLaneCount}`
+  );
+  console.log(
+    `  input_without_dabs_rate=${formatPercent(lowPressureInputWithoutDabsRate)} (accepted denominator)`
+  );
+  console.log(
+    `  session_drop_rate=${formatPercent(lowPressureSessionDropRate)} (accepted denominator)`
+  );
+  console.log(
+    `  render_invisible_rate=${formatPercent(lowPressureRenderInvisibleRate)} (accepted denominator)`
+  );
 }
 
 main();

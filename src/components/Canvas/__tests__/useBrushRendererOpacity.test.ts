@@ -379,7 +379,7 @@ describe('useBrushRenderer opacity pipeline', () => {
       result.current.processPoint(36, 0, 0.04, config, 2, undefined, {
         timestampMs: 17,
         source: 'wintab',
-        phase: 'move',
+        phase: 'down',
         hostTimeUs: 17_000,
         deviceTimeUs: 17_000,
         sessionOwner: 'dom_seeded',
@@ -406,6 +406,102 @@ describe('useBrushRenderer opacity pipeline', () => {
       | undefined;
     expect(payload?.classification).toBe('input_without_dabs');
     expect(payload?.dabs_count ?? -1).toBe(0);
+    expect(payload?.session_owner).toBe('dom_seeded');
+    expect(payload?.ingress_path).toBe('pointerdown_seed');
+    expect(payload?.low_pressure_unclassified_count ?? -1).toBe(0);
+  });
+
+  it('injects low-pressure continuation dab for non-first move when pipeline emits none', async () => {
+    const config: BrushRenderConfig = {
+      size: 24,
+      flow: 1,
+      opacity: 1,
+      hardness: 100,
+      maskType: 'gaussian',
+      spacing: 0.2,
+      roundness: 100,
+      angle: 0,
+      color: '#000000',
+      backgroundColor: '#ffffff',
+      pressureSizeEnabled: false,
+      pressureFlowEnabled: false,
+      pressureOpacityEnabled: false,
+      pressureCurve: 'linear',
+      texture: null,
+      shapeDynamicsEnabled: false,
+      scatterEnabled: false,
+      colorDynamicsEnabled: false,
+      wetEdgeEnabled: false,
+      wetEdge: 0,
+      buildupEnabled: false,
+      transferEnabled: false,
+      textureEnabled: false,
+      noiseEnabled: false,
+      dualBrushEnabled: false,
+      strokeCompositeMode: 'paint',
+    };
+
+    const { result } = renderHook(() =>
+      useBrushRenderer({ width: 192, height: 120, renderMode: 'cpu' })
+    );
+
+    await act(async () => {
+      await result.current.beginStroke(100, 0);
+    });
+
+    act(() => {
+      result.current.processPoint(0, 0, 1, config, 0, undefined, {
+        timestampMs: 0,
+        source: 'wintab',
+        phase: 'down',
+        hostTimeUs: 0,
+        deviceTimeUs: 0,
+        sessionOwner: 'dom_seeded',
+        ingressPath: 'pointerdown_seed',
+        seedState: 'seed_bound',
+      });
+      result.current.processPoint(36, 0, 1, config, 1, undefined, {
+        timestampMs: 16,
+        source: 'wintab',
+        phase: 'move',
+        hostTimeUs: 16_000,
+        deviceTimeUs: 16_000,
+        sessionOwner: 'dom_seeded',
+        ingressPath: 'pointerdown_seed',
+        seedState: 'seed_bound',
+      });
+      result.current.processPoint(37, 0, 0.04, config, 2, undefined, {
+        timestampMs: 17,
+        source: 'wintab',
+        phase: 'move',
+        hostTimeUs: 17_000,
+        deviceTimeUs: 17_000,
+        sessionOwner: 'dom_seeded',
+        ingressPath: 'pointerdown_seed',
+        seedState: 'seed_bound',
+      });
+    });
+
+    const traceSpy = consoleInfoSpy!;
+    const classificationCalls = traceSpy.mock.calls.filter(
+      (call) =>
+        typeof call[0] === 'string' &&
+        call[0].includes('[TabletTrace][frontend.low_pressure.dab_classification]')
+    );
+    expect(classificationCalls.length).toBeGreaterThan(0);
+    const payload = classificationCalls[classificationCalls.length - 1]?.[1] as
+      | {
+          classification?: string;
+          dabs_count?: number;
+          session_owner?: string;
+          ingress_path?: string;
+          low_pressure_continuation_injected?: boolean;
+          low_pressure_unclassified_count?: number;
+        }
+      | undefined;
+    expect(payload?.classification).not.toBe('input_without_dabs');
+    expect(payload?.dabs_count ?? 0).toBeGreaterThan(0);
+    expect(payload?.low_pressure_continuation_injected).toBe(true);
     expect(payload?.session_owner).toBe('dom_seeded');
     expect(payload?.ingress_path).toBe('pointerdown_seed');
     expect(payload?.low_pressure_unclassified_count ?? -1).toBe(0);
