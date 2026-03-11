@@ -24,6 +24,7 @@ import { patternManager, type PatternData } from './patternManager';
 import { calculateTextureInfluence } from './textureRendering';
 import { applyScatter } from './scatterDynamics';
 import { getNoisePattern, NOISE_PATTERN_ID } from './noiseTexture';
+import { useSelectionStore } from '@/stores/selection';
 
 export type MaskType = 'gaussian';
 
@@ -1046,6 +1047,40 @@ export class StrokeAccumulator {
       this.applyWetEdgeEffect(regionData);
     }
 
+    // Clip preview to current selection so in-stroke visualization matches final commit.
+    const selectionState = useSelectionStore.getState();
+    const selectionMask = selectionState.hasSelection ? selectionState.selectionMask : null;
+    const hasSelectionPathFallback = selectionState.hasSelection && !selectionMask;
+    if (selectionMask || hasSelectionPathFallback) {
+      const data = regionData.data;
+      for (let py = 0; py < height; py += 1) {
+        const globalY = top + py;
+        const rowStart = py * width * 4;
+        for (let px = 0; px < width; px += 1) {
+          const globalX = left + px;
+          const alphaIdx = rowStart + px * 4 + 3;
+          const previewAlpha = data[alphaIdx] ?? 0;
+          if (previewAlpha === 0) continue;
+
+          const selectionWeight = this.resolveSelectionWeightAt(
+            selectionState,
+            selectionMask,
+            hasSelectionPathFallback,
+            globalX,
+            globalY
+          );
+          if (selectionWeight <= 0) {
+            data[alphaIdx] = 0;
+            continue;
+          }
+
+          if (selectionWeight < 1) {
+            data[alphaIdx] = Math.round(previewAlpha * selectionWeight);
+          }
+        }
+      }
+    }
+
     this.ctx.putImageData(regionData, left, top);
 
     // Reset pending dirty rect
@@ -1193,6 +1228,33 @@ export class StrokeAccumulator {
     }
   }
 
+  private resolveSelectionWeightAt(
+    selectionState: ReturnType<typeof useSelectionStore.getState>,
+    selectionMask: ImageData | null,
+    hasSelectionPathFallback: boolean,
+    globalX: number,
+    globalY: number
+  ): number {
+    if (selectionMask) {
+      if (
+        globalX < 0 ||
+        globalX >= selectionMask.width ||
+        globalY < 0 ||
+        globalY >= selectionMask.height
+      ) {
+        return 0;
+      }
+      const maskIdx = (globalY * selectionMask.width + globalX) * 4 + 3;
+      return (selectionMask.data[maskIdx] ?? 0) / 255;
+    }
+
+    if (hasSelectionPathFallback) {
+      return selectionState.isPointInSelection(globalX + 0.5, globalY + 0.5) ? 1 : 0;
+    }
+
+    return 1;
+  }
+
   /**
    * End the stroke and composite to layer with opacity ceiling
    *
@@ -1244,14 +1306,33 @@ export class StrokeAccumulator {
     // Apply opacity multiplier (Post-Multiply)
     // The opacity controls the layer-level accumulation, not the dab-level clamping
     const opacityFloat = Math.max(0, Math.min(1, opacity));
+    const selectionState = useSelectionStore.getState();
+    const selectionMask = selectionState.hasSelection ? selectionState.selectionMask : null;
+    const hasSelectionPathFallback = selectionState.hasSelection && !selectionMask;
 
     for (let i = 0; i < strokeData.data.length; i += 4) {
       const strokeAlpha = strokeData.data[i + 3] ?? 0;
 
       if (strokeAlpha === 0) continue;
 
+      const pixelIndex = i / 4;
+      const localX = pixelIndex % rectWidth;
+      const localY = Math.floor(pixelIndex / rectWidth);
+      const globalX = rect.left + localX;
+      const globalY = rect.top + localY;
+
+      const selectionWeight = this.resolveSelectionWeightAt(
+        selectionState,
+        selectionMask,
+        hasSelectionPathFallback,
+        globalX,
+        globalY
+      );
+      if (selectionWeight <= 0) continue;
+
       // Apply opacity scaling
-      const scaledAlpha = strokeAlpha * opacityFloat;
+      const scaledAlpha = strokeAlpha * opacityFloat * selectionWeight;
+      if (scaledAlpha <= 0) continue;
       const srcAlpha = scaledAlpha / 255;
 
       // Get stroke color (unpremultiply if needed)

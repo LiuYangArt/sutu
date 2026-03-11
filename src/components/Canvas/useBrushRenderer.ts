@@ -903,6 +903,12 @@ export function useBrushRenderer({
 
       const selectionState = useSelectionStore.getState();
       const hasSelection = selectionState.hasSelection;
+      // Selection clipping is pixel-accurate only when the bitmap mask is ready.
+      // During async mask build, center-point checks can leak soft dab edges outside selection.
+      // Block stroke emission briefly to avoid writing out-of-selection pixels.
+      if (hasSelection && selectionState.selectionMaskPending) {
+        return;
+      }
       const skipCpuSelectionCheck = backend === 'gpu' && config.selectionHandledByGpu === true;
 
       for (const dab of dabs) {
