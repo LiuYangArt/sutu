@@ -4,6 +4,26 @@ export type InputSessionIngressPathLabel = 'pointerdown_seed' | 'native_tick' | 
 
 export type InputSessionSeedStateLabel = 'seed_bound' | 'seed_empty' | 'seed_rejected';
 
+export interface QueuedPoint {
+  x: number;
+  y: number;
+  pressure: number;
+  tiltX: number;
+  tiltY: number;
+  rotation: number;
+  timestampMs: number;
+  source: 'wintab' | 'macnative' | 'pointerevent';
+  phase: 'down' | 'move' | 'up' | 'hover';
+  hostTimeUs: number;
+  deviceTimeUs: number;
+  physicalXPx?: number;
+  physicalYPx?: number;
+  pointIndex: number;
+  sessionOwner?: InputSessionOwnerLabel;
+  ingressPath?: InputSessionIngressPathLabel;
+  seedState?: InputSessionSeedStateLabel;
+}
+
 export type InputSessionDropReasonLabel =
   | 'gesture_block'
   | 'mixed_source'

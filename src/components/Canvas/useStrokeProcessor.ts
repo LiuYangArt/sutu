@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, type RefObject, type MutableRefObject } from 'react';
 import { ToolType } from '@/stores/tool';
 import { useFileStore } from '@/stores/file';
-import { clearPointBuffer, useTabletStore } from '@/stores/tablet';
+import { useTabletStore } from '@/stores/tablet';
 import { LatencyProfiler } from '@/benchmark/LatencyProfiler';
 import { LagometerMonitor } from '@/benchmark/LagometerMonitor';
 import { FPSCounter } from '@/benchmark/FPSCounter';
@@ -10,6 +10,7 @@ import { LayerRenderer } from '@/utils/layerRenderer';
 import type { GpuStrokeCommitResult, RenderBackend, StrokeCompositeMode } from '@/gpu';
 import { isNativeTabletStreamingState } from './inputUtils';
 import { logTabletTrace } from '@/utils/tabletTrace';
+import type { InputBufferResetOptions } from './inputSession/createInputBufferReset';
 
 const MAX_POINTS_PER_FRAME = 80;
 // Photoshop Build-up (Airbrush) rate tuning:
@@ -130,6 +131,7 @@ interface UseStrokeProcessorParams {
   saveStrokeToHistory: () => void;
   discardCapturedStrokeHistory: () => void;
   updateThumbnail: (layerId: string) => void;
+  resetInputBuffers: (options?: InputBufferResetOptions) => void;
 }
 
 function drawDebugRects(
@@ -215,6 +217,7 @@ export function useStrokeProcessor({
   saveStrokeToHistory,
   discardCapturedStrokeHistory,
   updateThumbnail,
+  resetInputBuffers,
 }: UseStrokeProcessorParams) {
   // Get the active layer's context for drawing
   const getActiveLayerCtx = useCallback(() => {
@@ -632,8 +635,7 @@ export function useStrokeProcessor({
   // Internal stroke finishing logic (called after state machine validation)
   // Renamed to finalizeStroke for clarity
   const finalizeStroke = useCallback(async () => {
-    // Clear buffered native tablet samples between strokes.
-    clearPointBuffer();
+    resetInputBuffers({ clearNativePointBuffer: true });
 
     const isBrushStroke = isBrushStrokeState(strokeStateRef.current) || isStrokeActive();
     let persistHistoryEntry = true;
@@ -685,7 +687,7 @@ export function useStrokeProcessor({
             }
           );
         }
-        inputQueueRef.current = [];
+        resetInputBuffers({ clearQueuedPoints: true });
         processedTailQueue = true;
       }
 
@@ -741,16 +743,13 @@ export function useStrokeProcessor({
     isDrawingRef.current = false;
     useFileStore.getState().setWebDraftStrokeActive(false);
     strokeStateRef.current = 'idle';
-    pendingPointsRef.current = [];
-    inputQueueRef.current = [];
+    resetInputBuffers({ clearPendingPoints: true, clearQueuedPoints: true });
     pendingEndRef.current = false;
     lastRenderedPosRef.current = null;
     lastDynamicsRef.current = { tiltX: 0, tiltY: 0, rotation: 0 };
     lastSessionLaneMetaRef.current = DEFAULT_SESSION_LANE_META;
     window.__strokeDiagnostics?.onStrokeEnd();
   }, [
-    inputQueueRef,
-    pendingPointsRef,
     pendingEndRef,
     processSinglePoint,
     flushPending,
@@ -774,6 +773,8 @@ export function useStrokeProcessor({
     rememberSessionLaneMeta,
     isDrawingRef,
     strokeStateRef,
+    inputQueueRef,
+    resetInputBuffers,
   ]);
 
   // Finish the current stroke properly (used by PointerUp and Alt key)
@@ -810,7 +811,7 @@ export function useStrokeProcessor({
 
       // Check if cancelled or state changed during await
       if (strokeStateRef.current !== 'starting') {
-        pendingPointsRef.current = [];
+        resetInputBuffers({ clearPendingPoints: true });
         return;
       }
 
@@ -877,7 +878,7 @@ export function useStrokeProcessor({
         );
         window.__strokeDiagnostics?.onPointBuffered();
       }
-      pendingPointsRef.current = [];
+      resetInputBuffers({ clearPendingPoints: true });
 
       // If pendingEnd flag was set during 'starting' phase, finish immediately
       if (pendingEndRef.current) {
@@ -888,8 +889,7 @@ export function useStrokeProcessor({
       console.error('Failed to begin stroke:', err);
       // Reset state on error to avoid sticking in 'starting'
       strokeStateRef.current = 'idle';
-      pendingPointsRef.current = [];
-      inputQueueRef.current = [];
+      resetInputBuffers({ clearPendingPoints: true, clearQueuedPoints: true });
       pendingEndRef.current = false;
       isDrawingRef.current = false;
       useFileStore.getState().setWebDraftStrokeActive(false);
@@ -906,11 +906,11 @@ export function useStrokeProcessor({
     getBrushConfig,
     rememberSessionLaneMeta,
     strokeStateRef,
-    pendingPointsRef,
-    inputQueueRef,
     pendingEndRef,
     isDrawingRef,
+    pendingPointsRef,
     lastDynamicsRef,
+    resetInputBuffers,
   ]);
 
   return { finishCurrentStroke, initializeBrushStroke };

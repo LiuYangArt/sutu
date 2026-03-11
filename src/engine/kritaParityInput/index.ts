@@ -1,5 +1,6 @@
 export * from './bridge/disablePressureBridge';
 export * from './contracts';
+// Legacy-only export kept for compatibility with existing tests and older imports.
 export * from './inputRouterV3';
 export * from './macnativeSessionRouterV3';
 export * from './strokeStateMachineV3';

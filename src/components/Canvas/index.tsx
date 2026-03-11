@@ -14,9 +14,9 @@ import {
   hasFloatingSelectionSession as hasFloatingSelectionSessionStore,
   invalidateFloatingSelectionSession,
 } from '@/stores/floatingSelectionSession';
-import { createHistoryEntryId, type HistoryEntry, useHistoryStore } from '@/stores/history';
+import { createHistoryEntryId, useHistoryStore } from '@/stores/history';
 import { useSettingsStore } from '@/stores/settings';
-import { useTabletStore } from '@/stores/tablet';
+import { clearPointBuffer, useTabletStore } from '@/stores/tablet';
 import { usePanelStore } from '@/stores/panel';
 import { useToastStore } from '@/stores/toast';
 import { useI18n } from '@/i18n';
@@ -37,16 +37,26 @@ import { useKeyboardShortcuts } from './useKeyboardShortcuts';
 import { usePointerHandlers } from './usePointerHandlers';
 import { useCanvasTouchGestures, type TouchGesturePoint } from './useCanvasTouchGestures';
 import { useStrokeProcessor } from './useStrokeProcessor';
+import { createInputBufferReset } from './inputSession/createInputBufferReset';
 import { useGradientTool, type GradientPreviewPayload } from './useGradientTool';
-import { SelectionOverlay } from './SelectionOverlay';
-import { SelectionContextMenu } from './SelectionContextMenu';
-import { BrushQuickPanel } from './BrushQuickPanel';
 import {
   useFreeTransformTool,
   type FreeTransformGpuCommitPayload,
   type FreeTransformGpuPreviewPayload,
 } from './useFreeTransformTool';
-import { TransformOverlay } from './TransformOverlay';
+import { CanvasSurface } from './canvasUi/CanvasSurface';
+import { useCanvasUiInteractions } from './canvasUi/useCanvasUiInteractions';
+import {
+  useCurvesSessionController,
+  type CurvesSessionState,
+} from './canvasSession/useCurvesSessionController';
+import { useCanvasDebugBridge } from './canvasSession/useCanvasDebugBridge';
+import { useCanvasGpuHistoryBridge } from './canvasSession/useCanvasGpuHistoryBridge';
+import {
+  cloneCurvesSessionImageData,
+  createCurvesRuntimeError,
+  resolveSelectionDirtyRect,
+} from './canvasSession/curvesSessionUtils';
 import { clientToCanvasPoint, getDisplayScale, getSafeDevicePixelRatio } from './canvasGeometry';
 import { isNativeTabletStreamingBackend } from './inputUtils';
 import { LatencyProfiler } from '@/benchmark/LatencyProfiler';
@@ -69,7 +79,6 @@ import {
   GpuStrokeCommitCoordinator,
   GpuStrokeHistoryStore,
   evaluateGpuTilingPreviewSupport,
-  loadResidencyBudget,
   type GpuCurvesRenderParams,
   type GpuRenderableLayer,
   type GpuGradientRenderParams,
@@ -80,17 +89,11 @@ import {
 import type {
   CurvesCommitRequest,
   CurvesCommitResult,
-  CurvesHistogramByChannel,
   CurvesPreviewPayload,
   CurvesPreviewResult,
-  CurvesRuntimeError,
   CurvesSessionInfo,
 } from '@/types/curves';
-import {
-  applyCurvesToImageData,
-  computeHistogramsByChannel,
-  curvesPayloadToLuts,
-} from '@/utils/curvesRenderer';
+import { applyCurvesToImageData, curvesPayloadToLuts } from '@/utils/curvesRenderer';
 import {
   bumpLayerRevisions,
   isGpuCurvesPathAvailable,
@@ -101,11 +104,6 @@ import {
 import { collectTileCoordsForRect, runGpuMovePreviewFrame } from './movePreviewGpuSync';
 import { buildPressureCurveLut } from '@/utils/pressureCurve';
 import { drawTilingPreviewFrame, resizeTilingPreviewCanvas } from './tilingPreview';
-import type { TransformMode } from '@/types/transform';
-import {
-  dispatchGlobalContextMenuOpened,
-  subscribeGlobalContextMenuOpened,
-} from '@/utils/contextMenuBus';
 import { getNextAutoLayerName } from '@/utils/layerName';
 import {
   getGpuTransformDiagEvents,
@@ -122,29 +120,6 @@ import './Canvas.css';
 import './TransformOverlay.css';
 
 const MIN_GRADIENT_GUIDE_SCALE = 0.0001;
-const TRANSFORM_CONTEXT_MENU_MODES: TransformMode[] = ['auto', 'warp'];
-const TRANSFORM_CONTEXT_MENU_ACTIONS = [
-  { id: 'rotate180', labelKey: 'transform.context.rotate180' },
-  { id: 'rotate90Clockwise', labelKey: 'transform.context.rotate90Clockwise' },
-  { id: 'rotateNegative90Clockwise', labelKey: 'transform.context.rotateNegative90Clockwise' },
-  { id: 'flipHorizontal', labelKey: 'transform.context.flipHorizontal' },
-  { id: 'flipVertical', labelKey: 'transform.context.flipVertical' },
-] as const;
-type TransformContextMenuActionId = (typeof TRANSFORM_CONTEXT_MENU_ACTIONS)[number]['id'];
-const TRANSFORM_CONTEXT_MENU_PADDING = 8;
-const TRANSFORM_CONTEXT_MENU_WIDTH = 236;
-const TRANSFORM_CONTEXT_MENU_ITEM_HEIGHT = 30;
-const TRANSFORM_CONTEXT_MENU_DIVIDER_HEIGHT = 9;
-const TRANSFORM_CONTEXT_MENU_TOTAL_HEIGHT =
-  (TRANSFORM_CONTEXT_MENU_MODES.length + TRANSFORM_CONTEXT_MENU_ACTIONS.length) *
-    TRANSFORM_CONTEXT_MENU_ITEM_HEIGHT +
-  TRANSFORM_CONTEXT_MENU_PADDING * 2 +
-  TRANSFORM_CONTEXT_MENU_DIVIDER_HEIGHT;
-const SELECTION_CONTEXT_MENU_PADDING = 8;
-const SELECTION_CONTEXT_MENU_WIDTH = 240;
-const SELECTION_CONTEXT_MENU_ITEM_HEIGHT = 32;
-const SELECTION_CONTEXT_MENU_TOTAL_HEIGHT =
-  SELECTION_CONTEXT_MENU_ITEM_HEIGHT * 4 + SELECTION_CONTEXT_MENU_PADDING * 2;
 
 function isGpuResidencyLogEnabled(): boolean {
   if (!import.meta.env.DEV || import.meta.env.MODE === 'test') return false;
@@ -416,39 +391,6 @@ interface PendingSelectionAutoFillPreview {
   startedAt: number;
 }
 
-interface TransformContextMenuState {
-  open: boolean;
-  x: number;
-  y: number;
-}
-
-interface SelectionContextMenuState {
-  open: boolean;
-  x: number;
-  y: number;
-}
-
-interface CurvesSessionState {
-  sessionId: string;
-  layerId: string;
-  renderMode: 'gpu' | 'cpu';
-  baseImageData: ImageData;
-  selectionMask: ImageData | null;
-  selectionBounds: { x: number; y: number; width: number; height: number } | null;
-  histogram: number[];
-  histogramByChannel: CurvesHistogramByChannel;
-  previewCanvas: HTMLCanvasElement;
-  previewRafId: number | null;
-  pendingPayload: CurvesPreviewPayload | null;
-  gpuError: CurvesRuntimeError | null;
-  previewHalted: boolean;
-  lastPreviewResult: CurvesPreviewResult;
-}
-
-function cloneCurvesSessionImageData(imageData: ImageData): ImageData {
-  return new ImageData(new Uint8ClampedArray(imageData.data), imageData.width, imageData.height);
-}
-
 function isLineTool(tool: ToolType | null): boolean {
   return tool === 'brush' || tool === 'eraser';
 }
@@ -476,55 +418,6 @@ function resolveGpuHistoryBudgetBytes(residencyBudgetBytes: number): number {
   );
 }
 
-function errorDetailText(error: unknown): string | undefined {
-  if (error instanceof Error) return error.stack ?? error.message;
-  if (typeof error === 'string') return error;
-  try {
-    return JSON.stringify(error);
-  } catch {
-    return String(error);
-  }
-}
-
-function createCurvesRuntimeError(args: {
-  code: CurvesRuntimeError['code'];
-  stage: CurvesRuntimeError['stage'];
-  message: string;
-  error?: unknown;
-}): CurvesRuntimeError {
-  return {
-    code: args.code,
-    stage: args.stage,
-    message: args.message,
-    detail: args.error === undefined ? undefined : errorDetailText(args.error),
-  };
-}
-
-function createCurvesSessionInvalidPreviewResult(): CurvesPreviewResult {
-  return {
-    ok: false,
-    renderMode: 'cpu',
-    halted: true,
-    error: {
-      code: 'SESSION_INVALID',
-      stage: 'preview',
-      message: '曲线会话不存在或已失效。',
-    },
-  };
-}
-
-function createCurvesSessionInvalidCommitResult(): CurvesCommitResult {
-  return {
-    ok: false,
-    canForceCpuCommit: false,
-    error: {
-      code: 'SESSION_INVALID',
-      stage: 'commit',
-      message: '曲线会话不存在或已失效。',
-    },
-  };
-}
-
 function parseTrackedTileCoordKeys(tileKeys: Set<string>): Array<{ x: number; y: number }> {
   const tiles: Array<{ x: number; y: number }> = [];
   for (const key of tileKeys) {
@@ -546,24 +439,6 @@ function clampNumber(value: number, min: number, max: number): number {
   if (value < min) return min;
   if (value > max) return max;
   return value;
-}
-
-function resolveSelectionDirtyRect(
-  width: number,
-  height: number,
-  selectionBounds: { x: number; y: number; width: number; height: number } | null
-): Rect {
-  if (!selectionBounds) {
-    return { left: 0, top: 0, right: width, bottom: height };
-  }
-  const left = Math.max(0, Math.floor(selectionBounds.x));
-  const top = Math.max(0, Math.floor(selectionBounds.y));
-  const right = Math.min(width, Math.ceil(selectionBounds.x + selectionBounds.width));
-  const bottom = Math.min(height, Math.ceil(selectionBounds.y + selectionBounds.height));
-  if (right <= left || bottom <= top) {
-    return { left: 0, top: 0, right: width, bottom: height };
-  }
-  return { left, top, right, bottom };
 }
 
 function resolveTileCoordsForRectWithFallback(
@@ -644,8 +519,6 @@ export function Canvas() {
   const tilingPreviewUnsupportedToastSignatureRef = useRef<string | null>(null);
   const activeGpuTransformPreviewRef = useRef<FreeTransformGpuPreviewPayload | null>(null);
   const lastPointerClientPosRef = useRef<{ x: number; y: number } | null>(null);
-  const curvesSessionRef = useRef<CurvesSessionState | null>(null);
-  const disposeCurvesSessionOnUnmountRef = useRef<() => void>(() => {});
   const finalizeFloatingSelectionSessionRef = useRef<(reason?: string) => void>(() => undefined);
   const hasFloatingSelectionSessionRef = useRef<() => boolean>(() => false);
   const openFreeTransformRef = useRef<() => void>(() => undefined);
@@ -676,23 +549,8 @@ export function Canvas() {
   const [devicePixelRatio, setDevicePixelRatio] = useState(() =>
     getSafeDevicePixelRatio(typeof window === 'undefined' ? undefined : window)
   );
-  const [brushQuickPanelOpen, setBrushQuickPanelOpen] = useState(false);
-  const [brushQuickPanelAnchor, setBrushQuickPanelAnchor] = useState({ x: 0, y: 0 });
-  const [brushQuickPanelHovering, setBrushQuickPanelHovering] = useState(false);
-  const [transformContextMenu, setTransformContextMenu] = useState<TransformContextMenuState>({
-    open: false,
-    x: 0,
-    y: 0,
-  });
-  const [selectionContextMenu, setSelectionContextMenu] = useState<SelectionContextMenuState>({
-    open: false,
-    x: 0,
-    y: 0,
-  });
-  const transformContextMenuRef = useRef<HTMLDivElement>(null);
   const [pendingSelectionAutoFillPreview, setPendingSelectionAutoFillPreview] =
     useState<PendingSelectionAutoFillPreview | null>(null);
-
   // Input processing refs
   const strokeStateRef = useRef<string>('idle');
   const pendingPointsRef = useRef<QueuedPoint[]>([]);
@@ -700,10 +558,8 @@ export function Canvas() {
   const pointIndexRef = useRef(0);
   const usingRawInputRef = useRef(false);
   const rawPointerIngressHandlerRef = useRef<((events: PointerEvent[]) => void) | null>(null);
-
   // Profiling
   const latencyProfilerRef = useRef(new LatencyProfiler());
-
   // Store access
   const {
     currentTool,
@@ -1026,13 +882,6 @@ export function Canvas() {
     finalizeFloatingSessionIfNeeded('selection-mutation');
   }, [finalizeFloatingSessionIfNeeded]);
 
-  useEffect(() => {
-    window.__canvasBeforeSelectionMutation = onBeforeSelectionMutation;
-    return () => {
-      delete window.__canvasBeforeSelectionMutation;
-    };
-  }, [onBeforeSelectionMutation]);
-
   const clearPendingSelectionAutoFillPreview = useCallback(() => {
     setPendingSelectionAutoFillPreview(null);
   }, []);
@@ -1115,7 +964,7 @@ export function Canvas() {
         height,
         maxTextureDimension2D: GPUContext.getInstance().limits?.maxTextureDimension2D ?? null,
       }),
-    [gpuAvailable, height, width]
+    [height, width]
   );
   const gpuTilingPreviewRuntimeSupported = !gpuDisplayActive || gpuTilingPreviewSupport.supported;
 
@@ -1177,121 +1026,31 @@ export function Canvas() {
     pendingGpuHistoryEntryIdRef.current = null;
   }, []);
 
-  const collectLiveGpuHistoryEntries = useCallback(
-    (entries: HistoryEntry[], liveIds: Set<string>) => {
-      for (const entry of entries) {
-        if (entry.type !== 'stroke') continue;
-        if (entry.snapshotMode !== 'gpu') continue;
-        if (!entry.entryId) continue;
-        liveIds.add(entry.entryId);
-      }
-    },
-    []
-  );
-
-  const pruneGpuStrokeHistory = useCallback(() => {
-    const historyStore = gpuStrokeHistoryStoreRef.current;
-    if (!historyStore) return;
-
-    const { undoStack, redoStack } = useHistoryStore.getState();
-    const liveIds = new Set<string>();
-    collectLiveGpuHistoryEntries(undoStack, liveIds);
-    collectLiveGpuHistoryEntries(redoStack, liveIds);
-    historyStore.pruneExcept(liveIds);
-  }, [collectLiveGpuHistoryEntries]);
-
-  useEffect(() => {
-    if (!gpuAvailable) return;
-    const device = GPUContext.getInstance().device;
-    const gpuCanvas = gpuCanvasRef.current;
-    if (!device || !gpuCanvas) return;
-
-    if (!gpuRendererRef.current) {
-      gpuRendererRef.current = new GpuCanvasRenderer(device, gpuCanvas, {
-        tileSize: GPU_TILE_SIZE,
-        layerFormat: GPU_LAYER_FORMAT,
-      });
-    }
-
-    const budgetInfo = loadResidencyBudget();
-    gpuRendererRef.current.setResidencyBudgetBytes(budgetInfo.budgetBytes);
-    const historyBudgetBytes = resolveGpuHistoryBudgetBytes(budgetInfo.budgetBytes);
-    if (!gpuStrokeHistoryStoreRef.current) {
-      gpuStrokeHistoryStoreRef.current = new GpuStrokeHistoryStore({
-        device,
-        tileSize: GPU_TILE_SIZE,
-        layerFormat: GPU_LAYER_FORMAT,
-        budgetBytes: historyBudgetBytes,
-      });
-    } else {
-      gpuStrokeHistoryStoreRef.current.setBudgetBytes(historyBudgetBytes);
-    }
-    pruneGpuStrokeHistory();
-
-    if (!residencyBudgetLoggedRef.current) {
-      if (GPU_RESIDENCY_LOG_ENABLED) {
-        const budgetMb = (budgetInfo.budgetBytes / (1024 * 1024)).toFixed(0);
-        if (budgetInfo.source === 'probe') {
-          const maxProbeGb = ((budgetInfo.maxAllocationBytes ?? 0) / (1024 * 1024 * 1024)).toFixed(
-            2
-          );
-          // eslint-disable-next-line no-console
-          console.info(
-            `[GpuCanvasRenderer] Residency budget from probe: ${budgetMb} MB (probe max ${maxProbeGb} GiB)`
-          );
-        } else {
-          // eslint-disable-next-line no-console
-          console.info(`[GpuCanvasRenderer] Residency budget fallback: ${budgetMb} MB`);
-        }
-      }
-      residencyBudgetLoggedRef.current = true;
-    }
-
-    gpuRendererRef.current.resize(width, height);
-    const gpuTilingPreviewDisplayActive =
-      gpuDisplayActive && tilingEnabled && tilingPreviewEnabled && gpuTilingPreviewRuntimeSupported;
-    const presentationWidth = gpuTilingPreviewDisplayActive ? Math.max(1, width * 3) : width;
-    const presentationHeight = gpuTilingPreviewDisplayActive ? Math.max(1, height * 3) : height;
-    gpuRendererRef.current.setPresentationSize(presentationWidth, presentationHeight);
-  }, [
+  useCanvasGpuHistoryBridge({
     gpuAvailable,
     gpuDisplayActive,
     gpuTilingPreviewRuntimeSupported,
-    height,
-    pruneGpuStrokeHistory,
     tilingEnabled,
     tilingPreviewEnabled,
     width,
-  ]);
-
-  useEffect(() => {
-    const gpuRenderer = gpuRendererRef.current;
-    if (!gpuRenderer) return;
-
-    const coordinator = new GpuStrokeCommitCoordinator({
-      gpuRenderer,
-      prepareStrokeEndGpu,
-      clearScratchGpu,
-      getTargetLayer: (layerId: string) => {
-        const layer = layerRendererRef.current?.getLayer(layerId);
-        if (!layer) return null;
-        return { canvas: layer.canvas, ctx: layer.ctx };
-      },
-    });
-    coordinator.setReadbackMode('disabled');
-    gpuCommitCoordinatorRef.current = coordinator;
-  }, [prepareStrokeEndGpu, clearScratchGpu]);
+    height,
+    tileSize: GPU_TILE_SIZE,
+    layerFormat: GPU_LAYER_FORMAT,
+    gpuResidencyLogEnabled: GPU_RESIDENCY_LOG_ENABLED,
+    resolveGpuHistoryBudgetBytes,
+    gpuCanvasRef,
+    gpuRendererRef,
+    gpuCommitCoordinatorRef,
+    gpuStrokeHistoryStoreRef,
+    residencyBudgetLoggedRef,
+    layerRendererRef,
+    prepareStrokeEndGpu,
+    clearScratchGpu,
+  });
 
   useEffect(() => {
     setGpuPreviewReadbackEnabled(!gpuDisplayActive);
   }, [gpuDisplayActive, setGpuPreviewReadbackEnabled]);
-
-  useEffect(() => {
-    if (gpuRendererRef.current) {
-      if (curvesSessionRef.current) return;
-      gpuRendererRef.current.setSelectionMask(selectionMask ?? null);
-    }
-  }, [selectionMask]);
 
   useEffect(() => {
     if (selectionAutoFillEnabled) return;
@@ -1312,88 +1071,6 @@ export function Canvas() {
     isCreatingSelection,
     pendingSelectionAutoFillPreview,
   ]);
-
-  useEffect(() => {
-    window.__gpuSelectionPipelineV2 = () => gpuSelectionPipelineV2Enabled;
-    window.__gpuSelectionPipelineV2Set = (enabled: boolean) => {
-      if (typeof enabled !== 'boolean') return false;
-      setGpuSelectionPipelineV2Enabled(enabled);
-      return true;
-    };
-    return () => {
-      delete window.__gpuSelectionPipelineV2;
-      delete window.__gpuSelectionPipelineV2Set;
-    };
-  }, [gpuSelectionPipelineV2Enabled]);
-
-  useEffect(() => {
-    window.__gpuTransformPipelineV1 = () => gpuTransformPipelineV1Enabled;
-    window.__gpuTransformPipelineV1Set = (enabled: boolean) => {
-      if (typeof enabled !== 'boolean') return false;
-      setGpuTransformPipelineV1Enabled(enabled);
-      return true;
-    };
-    window.__gpuTransformWarpV1 = () => gpuTransformWarpV1Enabled;
-    window.__gpuTransformWarpV1Set = (enabled: boolean) => {
-      if (typeof enabled !== 'boolean') return false;
-      setGpuTransformWarpV1Enabled(enabled);
-      return true;
-    };
-    window.__gpuTransformPipelineV1Metrics = () => {
-      const metrics = gpuTransformMetricsRef.current;
-      return {
-        previewFrames: metrics.previewFrames,
-        avgPreviewMs:
-          metrics.previewFrames > 0 ? metrics.previewTotalMs / metrics.previewFrames : 0,
-        commitCount: metrics.commitCount,
-        avgCommitMs: metrics.commitCount > 0 ? metrics.commitTotalMs / metrics.commitCount : 0,
-        fallbackCount: metrics.fallbackCount,
-        lastFallbackReason: metrics.lastFallbackReason,
-      };
-    };
-    return () => {
-      delete window.__gpuTransformPipelineV1;
-      delete window.__gpuTransformPipelineV1Set;
-      delete window.__gpuTransformWarpV1;
-      delete window.__gpuTransformWarpV1Set;
-      delete window.__gpuTransformPipelineV1Metrics;
-    };
-  }, [gpuTransformPipelineV1Enabled, gpuTransformWarpV1Enabled]);
-
-  useEffect(() => {
-    window.__gpuTransformDiag = () => isGpuTransformDiagEnabled();
-    window.__gpuTransformDiagSet = (enabled: boolean) => {
-      if (typeof enabled !== 'boolean') return false;
-      return setGpuTransformDiagEnabled(enabled);
-    };
-    window.__gpuTransformDiagEvents = () => getGpuTransformDiagEvents();
-    window.__gpuTransformDiagSnapshot = () => getGpuTransformDiagSnapshot();
-    window.__gpuTransformDiagReset = () => resetGpuTransformDiagEvents();
-    return () => {
-      delete window.__gpuTransformDiag;
-      delete window.__gpuTransformDiagSet;
-      delete window.__gpuTransformDiagEvents;
-      delete window.__gpuTransformDiagSnapshot;
-      delete window.__gpuTransformDiagReset;
-    };
-  }, []);
-
-  useEffect(() => {
-    pruneGpuStrokeHistory();
-    const unsubscribe = useHistoryStore.subscribe(() => {
-      pruneGpuStrokeHistory();
-    });
-    return () => {
-      unsubscribe();
-    };
-  }, [pruneGpuStrokeHistory]);
-
-  useEffect(() => {
-    return () => {
-      gpuStrokeHistoryStoreRef.current?.clear();
-      gpuStrokeHistoryStoreRef.current = null;
-    };
-  }, []);
 
   useEffect(() => {
     if (!gpuHistoryEnabled && !isDrawingRef.current) {
@@ -2373,22 +2050,24 @@ export function Canvas() {
     setTransformToolbarHandlers,
   ]);
 
-  useEffect(() => {
-    window.__canvasOpenFreeTransform = () => freeTransform.openSession();
-    return () => {
-      delete window.__canvasOpenFreeTransform;
-    };
-  }, [freeTransform]);
-
-  useEffect(() => {
-    window.__canvasCommitTransformBeforeLayerSwitch = async (_nextLayerId: string) => {
-      if (!freeTransform.isActive) return true;
-      return freeTransform.commitSession({ restorePreviousTool: true });
-    };
-    return () => {
-      delete window.__canvasCommitTransformBeforeLayerSwitch;
-    };
-  }, [freeTransform, freeTransform.commitSession, freeTransform.isActive]);
+  useCanvasDebugBridge({
+    onBeforeSelectionMutation,
+    gpuSelectionPipelineV2Enabled,
+    setGpuSelectionPipelineV2Enabled,
+    gpuTransformPipelineV1Enabled,
+    setGpuTransformPipelineV1Enabled,
+    gpuTransformWarpV1Enabled,
+    setGpuTransformWarpV1Enabled,
+    gpuTransformMetricsRef,
+    isGpuTransformDiagEnabled,
+    setGpuTransformDiagEnabled,
+    getGpuTransformDiagEvents,
+    getGpuTransformDiagSnapshot,
+    resetGpuTransformDiagEvents,
+    openFreeTransform: freeTransform.openSession,
+    isFreeTransformActive: freeTransform.isActive,
+    commitFreeTransformSession: freeTransform.commitSession,
+  });
 
   useEffect(() => {
     setTransformToolbarSnapshot({
@@ -3542,8 +3221,12 @@ export function Canvas() {
     saveStrokeToHistory,
     discardCapturedStrokeHistory,
     updateThumbnail,
+    resetInputBuffers: createInputBufferReset({
+      clearNativePointBuffer: clearPointBuffer,
+      pendingPointsRef,
+      inputQueueRef,
+    }),
   });
-
   const previousLineToolRef = useRef<ToolType | null>(currentTool);
 
   useEffect(() => {
@@ -3889,76 +3572,16 @@ export function Canvas() {
     gpuRenderer.setSelectionMask(selectionMask ?? null);
   }, [selectionMask]);
 
+  const applyCurvesSessionSelectionMask = useCallback((mask: ImageData | null) => {
+    gpuRendererRef.current?.setSelectionMask(mask);
+  }, []);
+
   const clearCurvesPreviewVisual = useCallback(() => {
     clearGradientPreview();
     if (gpuDisplayActive) {
       compositeAndRender();
     }
   }, [clearGradientPreview, compositeAndRender, gpuDisplayActive]);
-
-  const runCurvesPreviewFrame = useCallback(() => {
-    const session = curvesSessionRef.current;
-    if (!session) return;
-    session.previewRafId = null;
-    const payload = session.pendingPayload;
-    if (!payload) return;
-    session.pendingPayload = null;
-
-    if (session.previewHalted) {
-      return;
-    }
-
-    if (session.renderMode === 'gpu') {
-      try {
-        renderCurvesPreviewGpu(session, payload);
-        session.gpuError = null;
-        session.lastPreviewResult = {
-          ok: true,
-          renderMode: 'gpu',
-          halted: false,
-        };
-      } catch (error) {
-        const runtimeError = createCurvesRuntimeError({
-          code: 'GPU_PREVIEW_FAILED',
-          stage: 'preview',
-          message: 'GPU 曲线预览失败，预览已停止。',
-          error,
-        });
-        session.gpuError = runtimeError;
-        session.previewHalted = true;
-        session.lastPreviewResult = {
-          ok: false,
-          renderMode: 'gpu',
-          halted: true,
-          error: runtimeError,
-        };
-        console.error('[CurvesGpuFailFast]', {
-          sessionId: session.sessionId,
-          layerId: session.layerId,
-          stage: 'preview',
-          code: runtimeError.code,
-          error,
-        });
-      }
-      return;
-    }
-    renderCurvesPreviewCpu(session, payload);
-    session.lastPreviewResult = {
-      ok: true,
-      renderMode: 'cpu',
-      halted: false,
-    };
-  }, [renderCurvesPreviewCpu, renderCurvesPreviewGpu]);
-
-  const cancelCurvesPreviewSchedule = useCallback(() => {
-    const session = curvesSessionRef.current;
-    if (!session) return;
-    if (session.previewRafId !== null) {
-      window.cancelAnimationFrame(session.previewRafId);
-      session.previewRafId = null;
-    }
-    session.pendingPayload = null;
-  }, []);
 
   const commitCurvesGpu = useCallback(
     async (
@@ -4113,182 +3736,11 @@ export function Canvas() {
     ]
   );
 
-  const disposeCurvesSession = useCallback(
-    (options?: { clearVisual?: boolean }) => {
-      const session = curvesSessionRef.current;
-      if (!session) return;
-      cancelCurvesPreviewSchedule();
-      if (options?.clearVisual !== false) {
-        clearCurvesPreviewVisual();
-      }
-      curvesSessionRef.current = null;
-      restoreGpuSelectionMaskFromStore();
-    },
-    [cancelCurvesPreviewSchedule, clearCurvesPreviewVisual, restoreGpuSelectionMaskFromStore]
-  );
-
-  const beginCurvesSession = useCallback((): CurvesSessionInfo | null => {
-    disposeCurvesSession();
-    const renderer = layerRendererRef.current;
-    if (!renderer || !activeLayerId) return null;
-
-    const layerState = layers.find((layer) => layer.id === activeLayerId);
-    if (!layerState || layerState.locked || !layerState.visible) return null;
-
-    const baseLayerImage = renderer.getLayerImageData(activeLayerId);
-    if (!baseLayerImage) return null;
-
-    const selectionState = useSelectionStore.getState();
-    if (selectionState.selectionMaskPending) return null;
-
-    let selectionMaskSnapshot: ImageData | null = null;
-    if (selectionState.hasSelection) {
-      if (!selectionState.selectionMask) return null;
-      selectionMaskSnapshot = new ImageData(
-        new Uint8ClampedArray(selectionState.selectionMask.data),
-        selectionState.selectionMask.width,
-        selectionState.selectionMask.height
-      );
-    }
-
-    const baseImageData = new ImageData(
-      new Uint8ClampedArray(baseLayerImage.data),
-      baseLayerImage.width,
-      baseLayerImage.height
-    );
-    const previewCanvas = document.createElement('canvas');
-    previewCanvas.width = width;
-    previewCanvas.height = height;
-    const renderMode: 'gpu' | 'cpu' = ENABLE_GPU_CURVES && gpuCurvesPathAvailable ? 'gpu' : 'cpu';
-    const sessionId = createHistoryEntryId('curves');
-    const histogramByChannel = computeHistogramsByChannel(baseImageData, selectionMaskSnapshot);
-    const histogram = histogramByChannel.rgb;
-
-    curvesSessionRef.current = {
-      sessionId,
-      layerId: activeLayerId,
-      renderMode,
-      baseImageData,
-      selectionMask: selectionMaskSnapshot,
-      selectionBounds: selectionState.bounds ? { ...selectionState.bounds } : null,
-      histogram,
-      histogramByChannel,
-      previewCanvas,
-      previewRafId: null,
-      pendingPayload: null,
-      gpuError: null,
-      previewHalted: false,
-      lastPreviewResult: {
-        ok: true,
-        renderMode,
-        halted: false,
-      },
-    };
-    if (renderMode === 'gpu') {
-      gpuRendererRef.current?.setSelectionMask(selectionMaskSnapshot);
-    }
-
-    return {
-      sessionId,
-      layerId: activeLayerId,
-      hasSelection: !!selectionMaskSnapshot,
-      histogram,
-      histogramByChannel,
-      renderMode,
-    };
-  }, [activeLayerId, disposeCurvesSession, gpuCurvesPathAvailable, height, layers, width]);
-
-  const previewCurvesSession = useCallback(
-    (sessionId: string, payload: CurvesPreviewPayload): CurvesPreviewResult => {
-      const session = curvesSessionRef.current;
-      if (!session || session.sessionId !== sessionId) {
-        console.error('[CurvesGpuFailFast]', {
-          stage: 'preview',
-          code: 'SESSION_INVALID',
-          requestedSessionId: sessionId,
-          activeSessionId: session?.sessionId ?? null,
-        });
-        return createCurvesSessionInvalidPreviewResult();
-      }
-
-      if (session.previewHalted) {
-        const haltedError =
-          session.gpuError ??
-          createCurvesRuntimeError({
-            code: 'GPU_PREVIEW_HALTED',
-            stage: 'preview',
-            message: 'GPU 曲线预览已停止，请先处理错误。',
-          });
-        session.lastPreviewResult = {
-          ok: false,
-          renderMode: session.renderMode,
-          halted: true,
-          error: haltedError,
-        };
-        return session.lastPreviewResult;
-      }
-
-      session.pendingPayload = payload;
-      runCurvesPreviewFrame();
-      return session.lastPreviewResult;
-    },
-    [runCurvesPreviewFrame]
-  );
-
-  const commitCurvesSession = useCallback(
+  const commitCurvesCpu = useCallback(
     async (
-      sessionId: string,
-      payload: CurvesPreviewPayload,
-      request?: CurvesCommitRequest
+      session: CurvesSessionState,
+      payload: CurvesPreviewPayload
     ): Promise<CurvesCommitResult> => {
-      const session = curvesSessionRef.current;
-      if (!session || session.sessionId !== sessionId) {
-        console.error('[CurvesGpuFailFast]', {
-          stage: 'commit',
-          code: 'SESSION_INVALID',
-          requestedSessionId: sessionId,
-          activeSessionId: session?.sessionId ?? null,
-        });
-        return createCurvesSessionInvalidCommitResult();
-      }
-
-      cancelCurvesPreviewSchedule();
-      clearCurvesPreviewVisual();
-      const forceCpu = request?.forceCpu === true;
-
-      if (session.renderMode === 'gpu' && !forceCpu) {
-        let gpuResult: CurvesCommitResult;
-        try {
-          gpuResult = await commitCurvesGpu(session, payload);
-        } catch (error) {
-          console.error('[CurvesGpuFailFast]', {
-            sessionId: session.sessionId,
-            layerId: session.layerId,
-            stage: 'commit',
-            code: 'GPU_COMMIT_FAILED',
-            error,
-          });
-          gpuResult = {
-            ok: false,
-            canForceCpuCommit: true,
-            error: createCurvesRuntimeError({
-              code: 'GPU_COMMIT_FAILED',
-              stage: 'commit',
-              message: 'GPU 曲线提交失败。',
-              error,
-            }),
-          };
-        }
-        if (gpuResult.ok) {
-          curvesSessionRef.current = null;
-          restoreGpuSelectionMaskFromStore();
-          return gpuResult;
-        }
-        session.gpuError = gpuResult.error ?? null;
-        session.previewHalted = true;
-        return gpuResult;
-      }
-
       const renderer = layerRendererRef.current;
       if (!renderer) {
         return {
@@ -4301,6 +3753,7 @@ export function Canvas() {
           }),
         };
       }
+
       const layerState = layers.find((layer) => layer.id === session.layerId);
       if (!layerState || layerState.locked || !layerState.visible) {
         return {
@@ -4353,8 +3806,6 @@ export function Canvas() {
         };
       }
 
-      curvesSessionRef.current = null;
-      restoreGpuSelectionMaskFromStore();
       return {
         ok: true,
         appliedMode: 'cpu',
@@ -4362,49 +3813,38 @@ export function Canvas() {
       };
     },
     [
-      cancelCurvesPreviewSchedule,
-      clearCurvesPreviewVisual,
-      commitCurvesGpu,
       compositeAndRender,
+      layerRendererRef,
       layers,
       markLayerDirty,
       onBeforeCanvasMutation,
-      restoreGpuSelectionMaskFromStore,
       updateThumbnail,
     ]
   );
 
-  const cancelCurvesSession = useCallback(
-    (sessionId: string): void => {
-      const session = curvesSessionRef.current;
-      if (!session || session.sessionId !== sessionId) return;
-      disposeCurvesSession();
-    },
-    [disposeCurvesSession]
-  );
+  const { hasActiveCurvesSession } = useCurvesSessionController({
+    activeLayerId,
+    layers,
+    width,
+    height,
+    layerRendererRef,
+    gpuCurvesPathAvailable,
+    enableGpuCurves: ENABLE_GPU_CURVES,
+    clearCurvesPreviewVisual,
+    restoreGpuSelectionMaskFromStore,
+    applySessionSelectionMask: applyCurvesSessionSelectionMask,
+    renderCurvesPreviewCpu,
+    renderCurvesPreviewGpu,
+    commitCurvesGpu,
+    commitCurvesCpu,
+  });
 
   useEffect(() => {
-    disposeCurvesSessionOnUnmountRef.current = disposeCurvesSession;
-  }, [disposeCurvesSession]);
-
-  useEffect(() => {
-    window.__canvasCurvesBeginSession = beginCurvesSession;
-    window.__canvasCurvesPreview = previewCurvesSession;
-    window.__canvasCurvesCommit = commitCurvesSession;
-    window.__canvasCurvesCancel = cancelCurvesSession;
-    return () => {
-      delete window.__canvasCurvesBeginSession;
-      delete window.__canvasCurvesPreview;
-      delete window.__canvasCurvesCommit;
-      delete window.__canvasCurvesCancel;
-    };
-  }, [beginCurvesSession, previewCurvesSession, commitCurvesSession, cancelCurvesSession]);
-
-  useEffect(() => {
-    return () => {
-      disposeCurvesSessionOnUnmountRef.current();
-    };
-  }, []);
+    if (gpuRendererRef.current) {
+      if (hasActiveCurvesSession()) return;
+      gpuRendererRef.current.setSelectionMask(selectionMask ?? null);
+    }
+  }, [hasActiveCurvesSession, selectionMask]);
 
   const {
     handleGradientPointerDown,
@@ -4502,7 +3942,6 @@ export function Canvas() {
     latencyProfilerRef,
     onBeforeCanvasMutation,
   });
-
   const cancelMainTouchPointerSession = useCallback(
     (touch: TouchGesturePoint) => {
       handlePointerCancel({
@@ -4555,232 +3994,39 @@ export function Canvas() {
     };
   }, [cancelGradientSession]);
 
-  const closeBrushQuickPanel = useCallback(() => {
-    setBrushQuickPanelOpen(false);
-    setBrushQuickPanelHovering(false);
-  }, []);
-
-  const closeTransformContextMenu = useCallback(() => {
-    setTransformContextMenu((prev) => (prev.open ? { ...prev, open: false } : prev));
-  }, []);
-
-  const closeSelectionContextMenu = useCallback(() => {
-    setSelectionContextMenu((prev) => (prev.open ? { ...prev, open: false } : prev));
-  }, []);
-
-  const runTransformContextAction = useCallback(
-    (actionId: TransformContextMenuActionId) => {
-      switch (actionId) {
-        case 'rotate180':
-          freeTransform.rotateByDegrees(180);
-          break;
-        case 'rotate90Clockwise':
-          freeTransform.rotateByDegrees(90);
-          break;
-        case 'rotateNegative90Clockwise':
-          freeTransform.rotateByDegrees(-90);
-          break;
-        case 'flipHorizontal':
-          freeTransform.flipHorizontal();
-          break;
-        case 'flipVertical':
-          freeTransform.flipVertical();
-          break;
-      }
-      closeTransformContextMenu();
-    },
-    [closeTransformContextMenu, freeTransform]
-  );
-
-  const openTransformContextMenu = useCallback((x: number, y: number) => {
-    const maxX = Math.max(
-      TRANSFORM_CONTEXT_MENU_PADDING,
-      window.innerWidth - TRANSFORM_CONTEXT_MENU_WIDTH - TRANSFORM_CONTEXT_MENU_PADDING
-    );
-    const maxY = Math.max(
-      TRANSFORM_CONTEXT_MENU_PADDING,
-      window.innerHeight - TRANSFORM_CONTEXT_MENU_TOTAL_HEIGHT - TRANSFORM_CONTEXT_MENU_PADDING
-    );
-    setTransformContextMenu({
-      open: true,
-      x: Math.min(Math.max(x, TRANSFORM_CONTEXT_MENU_PADDING), maxX),
-      y: Math.min(Math.max(y, TRANSFORM_CONTEXT_MENU_PADDING), maxY),
-    });
-    dispatchGlobalContextMenuOpened('canvas-transform');
-  }, []);
-
-  const openSelectionContextMenu = useCallback((x: number, y: number) => {
-    const maxX = Math.max(
-      SELECTION_CONTEXT_MENU_PADDING,
-      window.innerWidth - SELECTION_CONTEXT_MENU_WIDTH - SELECTION_CONTEXT_MENU_PADDING
-    );
-    const maxY = Math.max(
-      SELECTION_CONTEXT_MENU_PADDING,
-      window.innerHeight - SELECTION_CONTEXT_MENU_TOTAL_HEIGHT - SELECTION_CONTEXT_MENU_PADDING
-    );
-    setSelectionContextMenu({
-      open: true,
-      x: Math.min(Math.max(x, SELECTION_CONTEXT_MENU_PADDING), maxX),
-      y: Math.min(Math.max(y, SELECTION_CONTEXT_MENU_PADDING), maxY),
-    });
-    dispatchGlobalContextMenuOpened('canvas-selection');
-  }, []);
-
-  const openBrushQuickPanel = useCallback((x: number, y: number) => {
-    setBrushQuickPanelAnchor({ x, y });
-    setBrushQuickPanelOpen(true);
-  }, []);
-
-  useEffect(() => {
-    if (isBrushQuickPanelTool) return;
-    setBrushQuickPanelOpen(false);
-  }, [isBrushQuickPanelTool]);
-
-  useEffect(() => {
-    if (freeTransform.isActive) return;
-    closeTransformContextMenu();
-  }, [closeTransformContextMenu, freeTransform.isActive]);
-
-  useEffect(() => {
-    if (isSelectionContextMenuTool && !freeTransform.isActive) return;
-    closeSelectionContextMenu();
-  }, [closeSelectionContextMenu, freeTransform.isActive, isSelectionContextMenuTool]);
-
-  useEffect(() => {
-    if (!transformContextMenu.open) return;
-
-    const handleOutsidePointerDown = (event: PointerEvent) => {
-      const menu = transformContextMenuRef.current;
-      if (menu && event.target instanceof Node && menu.contains(event.target)) return;
-      closeTransformContextMenu();
-    };
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      closeTransformContextMenu();
-    };
-
-    window.addEventListener('pointerdown', handleOutsidePointerDown, true);
-    window.addEventListener('keydown', handleEscape);
-    return () => {
-      window.removeEventListener('pointerdown', handleOutsidePointerDown, true);
-      window.removeEventListener('keydown', handleEscape);
-    };
-  }, [closeTransformContextMenu, transformContextMenu.open]);
-
-  useEffect(() => {
-    return subscribeGlobalContextMenuOpened('canvas-transform', closeTransformContextMenu);
-  }, [closeTransformContextMenu]);
-
-  const handleCanvasPointerDown = useCallback(
-    (e: React.PointerEvent<HTMLDivElement>) => {
-      if (handleTouchGesturePointerDown(e)) {
-        return;
-      }
-
-      if (freeTransform.isActive && e.button === 2) {
-        e.preventDefault();
-        openTransformContextMenu(e.clientX, e.clientY);
-        return;
-      }
-
-      if (isSelectionContextMenuTool && e.button === 2) {
-        e.preventDefault();
-        openSelectionContextMenu(e.clientX, e.clientY);
-        return;
-      }
-
-      if (isBrushQuickPanelTool && e.button === 2) {
-        e.preventDefault();
-        openBrushQuickPanel(e.clientX, e.clientY);
-        return;
-      }
-
-      if (transformContextMenu.open && e.button === 0) {
-        closeTransformContextMenu();
-      }
-
-      if (selectionContextMenu.open && e.button === 0) {
-        closeSelectionContextMenu();
-      }
-
-      if (brushQuickPanelOpen && e.button === 0) {
-        closeBrushQuickPanel();
-      }
-
-      handlePointerDown(e);
-    },
-    [
-      freeTransform.isActive,
-      isSelectionContextMenuTool,
-      isBrushQuickPanelTool,
-      transformContextMenu.open,
-      selectionContextMenu.open,
-      brushQuickPanelOpen,
-      openTransformContextMenu,
-      openSelectionContextMenu,
-      closeTransformContextMenu,
-      closeSelectionContextMenu,
-      openBrushQuickPanel,
-      closeBrushQuickPanel,
-      handlePointerDown,
-      handleTouchGesturePointerDown,
-    ]
-  );
-
-  const handleCanvasPointerMove = useCallback(
-    (e: React.PointerEvent<HTMLDivElement>) => {
-      if (handleTouchGesturePointerMove(e)) {
-        return;
-      }
-      handlePointerMove(e);
-    },
-    [handlePointerMove, handleTouchGesturePointerMove]
-  );
-
-  const handleCanvasPointerUp = useCallback(
-    (e: React.PointerEvent<HTMLDivElement>) => {
-      if (handleTouchGesturePointerUp(e)) {
-        return;
-      }
-      handlePointerUp(e);
-    },
-    [handlePointerUp, handleTouchGesturePointerUp]
-  );
-
-  const handleCanvasPointerCancel = useCallback(
-    (e: React.PointerEvent<HTMLDivElement>) => {
-      if (handleTouchGesturePointerCancel(e)) {
-        return;
-      }
-      handlePointerCancel(e);
-    },
-    [handlePointerCancel, handleTouchGesturePointerCancel]
-  );
-
-  const handleCanvasLostPointerCapture = useCallback(
-    (e: React.PointerEvent<HTMLDivElement>) => {
-      if (handleTouchGestureLostPointerCapture(e)) {
-        return;
-      }
-      handlePointerCancel(e);
-    },
-    [handlePointerCancel, handleTouchGestureLostPointerCapture]
-  );
-
-  const handleCanvasContextMenu = useCallback(
-    (e: React.MouseEvent<HTMLDivElement>) => {
-      if (!isBrushQuickPanelTool && !isSelectionContextMenuTool && !freeTransform.isActive) {
-        return;
-      }
-      e.preventDefault();
-    },
-    [freeTransform.isActive, isBrushQuickPanelTool, isSelectionContextMenuTool]
-  );
-
-  const handleCanvasDoubleClick = useCallback(() => {
-    if (!freeTransform.isActive) return;
-    freeTransform.handleDoubleClick();
-  }, [freeTransform]);
+  const {
+    brushQuickPanelOpen,
+    brushQuickPanelAnchor,
+    brushQuickPanelHovering,
+    setBrushQuickPanelHovering,
+    transformContextMenu,
+    selectionContextMenu,
+    transformContextMenuRef,
+    closeBrushQuickPanel,
+    closeTransformContextMenu,
+    closeSelectionContextMenu,
+    runTransformContextAction,
+    handleCanvasPointerDown,
+    handleCanvasPointerMove,
+    handleCanvasPointerUp,
+    handleCanvasPointerCancel,
+    handleCanvasLostPointerCapture,
+    handleCanvasContextMenu,
+    handleCanvasDoubleClick,
+  } = useCanvasUiInteractions({
+    freeTransform,
+    isBrushQuickPanelTool,
+    isSelectionContextMenuTool,
+    handlePointerDown,
+    handlePointerMove,
+    handlePointerUp,
+    handlePointerCancel,
+    handleTouchGesturePointerDown,
+    handleTouchGesturePointerMove,
+    handleTouchGesturePointerUp,
+    handleTouchGesturePointerCancel,
+    handleTouchGestureLostPointerCapture,
+  });
 
   // 计算 viewport 变换样式
   const viewportStyle: React.CSSProperties = {
@@ -4803,269 +4049,62 @@ export function Canvas() {
   const clipPathKey = `polygon(${x}px ${y}px, ${x + w}px ${y}px, ${x + w}px ${y + h}px, ${x}px ${y + h}px)`;
 
   return (
-    <div
-      ref={containerRef}
-      className="canvas-container"
-      tabIndex={-1}
-      onPointerDown={handleCanvasPointerDown}
-      onPointerMove={handleCanvasPointerMove}
-      onPointerUp={handleCanvasPointerUp}
-      onPointerCancel={handleCanvasPointerCancel}
-      onLostPointerCapture={handleCanvasLostPointerCapture}
-      onContextMenu={handleCanvasContextMenu}
-      onDoubleClick={handleCanvasDoubleClick}
-      // Note: onPointerEnter cursor handling is done by native event listener
-      style={{ cursor: cursorStyle }}
-    >
-      <div className="canvas-checkerboard" style={{ clipPath: clipPathKey }} />
-      {!freeTransform.isActive ? (
-        <SelectionOverlay
-          scale={displayScale}
-          offsetX={offsetX}
-          offsetY={offsetY}
-          latchedFillPreview={pendingSelectionAutoFillPreview}
-        />
-      ) : null}
-      <TransformOverlay
-        session={freeTransform.session}
-        scale={displayScale}
-        offsetX={offsetX}
-        offsetY={offsetY}
-        previewSelectionPaths={freeTransform.previewSelectionPaths}
-      />
-      <div className="canvas-viewport" style={viewportStyle}>
-        <canvas
-          ref={tilingPreviewCanvasRef}
-          width={Math.max(1, width * 3)}
-          height={Math.max(1, height * 3)}
-          className="tiling-preview-canvas"
-          data-testid="tiling-preview-canvas"
-          style={{
-            display: tilingPreviewActive && !gpuDisplayActive ? 'block' : 'none',
-            left: -width,
-            top: -height,
-          }}
-        />
-        <canvas
-          ref={gpuCanvasRef}
-          width={gpuCanvasDisplayWidth}
-          height={gpuCanvasDisplayHeight}
-          className="gpu-canvas"
-          data-testid="gpu-canvas"
-          style={{
-            display: showGpuCanvas ? 'block' : 'none',
-            left: gpuTilingPreviewDisplayActive ? -width : 0,
-            top: gpuTilingPreviewDisplayActive ? -height : 0,
-          }}
-        />
-        <canvas
-          ref={canvasRef}
-          width={width}
-          height={height}
-          className="main-canvas"
-          data-testid="main-canvas"
-        />
-        <canvas
-          ref={gradientPreviewCanvasRef}
-          width={width}
-          height={height}
-          className="gradient-preview-canvas"
-          data-testid="gradient-preview-canvas"
-        />
-        {tilingPreviewActive ? (
-          <div
-            className="tiling-center-frame"
-            data-testid="tiling-center-frame"
-            style={tilingCenterFrameStyle}
-          />
-        ) : null}
-      </div>
-      {showDomCursor && !brushQuickPanelHovering && (
-        <div
-          ref={brushCursorRef}
-          className={`brush-cursor ${resolvedDomCursorPath ? 'brush-cursor--texture' : ''}`}
-          style={{
-            width: currentSize * displayScale,
-            height: currentSize * displayScale * (brushRoundness / 100),
-            // Note: position transform is set by useCursor via JS
-            // rotation is applied to inner content, not the container
-          }}
-        >
-          {resolvedDomCursorPath ? (
-            <svg
-              key={resolvedDomCursorPath.slice(0, 50)}
-              width="100%"
-              height="100%"
-              viewBox="-0.5 -0.5 1 1"
-              preserveAspectRatio="none"
-              style={{
-                position: 'absolute',
-                top: 0,
-                left: 0,
-                overflow: 'visible',
-                transform: `rotate(${brushAngle}deg)`,
-              }}
-            >
-              {/* Use vector-effect to keep stroke width constant regardless of viewBox scale */}
-              <path
-                d={resolvedDomCursorPath}
-                fill="none"
-                stroke="rgba(255,255,255,0.9)"
-                strokeWidth={1.5}
-                vectorEffect="non-scaling-stroke"
-              />
-              <path
-                d={resolvedDomCursorPath}
-                fill="none"
-                stroke="rgba(0,0,0,0.8)"
-                strokeWidth={1}
-                vectorEffect="non-scaling-stroke"
-              />
-            </svg>
-          ) : (
-            // For non-texture brushes, apply rotation via pseudo-element in CSS
-            <div
-              className="brush-cursor__ellipse"
-              style={{
-                width: '100%',
-                height: '100%',
-                borderRadius: '50%',
-                border: '1px solid var(--border-strong)',
-                boxShadow: '0 0 0 1px rgba(0, 0, 0, 0.5)',
-                transform: `rotate(${brushAngle}deg)`,
-              }}
-            />
-          )}
-        </div>
-      )}
-      {showEyedropperDomCursor && !brushQuickPanelHovering && (
-        <div
-          ref={eyedropperCursorRef}
-          className="eyedropper-cursor"
-          style={{
-            position: 'fixed',
-            left: 0,
-            top: 0,
-            pointerEvents: 'none',
-            zIndex: 'var(--z-overlay)',
-            width: 24,
-            height: 24,
-          }}
-        >
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
-            <path
-              d="m2 22 1-1h3l9-9"
-              stroke="black"
-              strokeWidth="2.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-            <path
-              d="m2 22 1-1h3l9-9"
-              stroke="white"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-            <path
-              d="M3 21v-3l9-9"
-              stroke="black"
-              strokeWidth="2.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-            <path
-              d="M3 21v-3l9-9"
-              stroke="white"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-            <path
-              d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z"
-              stroke="black"
-              strokeWidth="2.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-            <path
-              d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z"
-              fill="white"
-              stroke="white"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
-        </div>
-      )}
-      {transformContextMenu.open && freeTransform.isActive && (
-        <div
-          ref={transformContextMenuRef}
-          className="layer-context-menu"
-          style={{
-            position: 'fixed',
-            left: transformContextMenu.x,
-            top: transformContextMenu.y,
-          }}
-          onPointerDown={(e) => {
-            e.stopPropagation();
-          }}
-          onContextMenu={(e) => {
-            e.preventDefault();
-          }}
-        >
-          {TRANSFORM_CONTEXT_MENU_MODES.map((mode) => {
-            const isActive = freeTransform.session?.modeLock === mode;
-            return (
-              <button
-                key={mode}
-                type="button"
-                className="context-menu-item"
-                onClick={() => {
-                  freeTransform.setModeLock(mode);
-                  closeTransformContextMenu();
-                }}
-                aria-current={isActive}
-              >
-                {t(`transform.mode.${mode}`)}
-              </button>
-            );
-          })}
-          <div
-            aria-hidden="true"
-            style={{ height: 1, margin: '4px 8px', background: 'rgba(255, 255, 255, 0.18)' }}
-          />
-          {TRANSFORM_CONTEXT_MENU_ACTIONS.map((action) => (
-            <button
-              key={action.id}
-              type="button"
-              className="context-menu-item"
-              onClick={() => {
-                runTransformContextAction(action.id);
-              }}
-            >
-              {t(action.labelKey)}
-            </button>
-          ))}
-        </div>
-      )}
-      <SelectionContextMenu
-        open={selectionContextMenu.open && isSelectionContextMenuTool && !freeTransform.isActive}
-        x={selectionContextMenu.x}
-        y={selectionContextMenu.y}
-        canFreeTransform={hasSelection}
-        canDeselect={hasSelection}
-        canCancel={hasSelection || isSelectionMoving || isCreatingSelection || selectionMaskPending}
-        onClose={closeSelectionContextMenu}
-      />
-      <BrushQuickPanel
-        isOpen={brushQuickPanelOpen}
-        anchorX={brushQuickPanelAnchor.x}
-        anchorY={brushQuickPanelAnchor.y}
-        onRequestClose={closeBrushQuickPanel}
-        onHoveringChange={setBrushQuickPanelHovering}
-      />
-    </div>
+    <CanvasSurface
+      containerRef={containerRef}
+      canvasRef={canvasRef}
+      gpuCanvasRef={gpuCanvasRef}
+      tilingPreviewCanvasRef={tilingPreviewCanvasRef}
+      gradientPreviewCanvasRef={gradientPreviewCanvasRef}
+      brushCursorRef={brushCursorRef}
+      eyedropperCursorRef={eyedropperCursorRef}
+      transformContextMenuRef={transformContextMenuRef}
+      width={width}
+      height={height}
+      offsetX={offsetX}
+      offsetY={offsetY}
+      displayScale={displayScale}
+      clipPathKey={clipPathKey}
+      cursorStyle={cursorStyle}
+      viewportStyle={viewportStyle}
+      tilingCenterFrameStyle={tilingCenterFrameStyle}
+      tilingPreviewActive={tilingPreviewActive}
+      gpuDisplayActive={gpuDisplayActive}
+      gpuCanvasDisplayWidth={gpuCanvasDisplayWidth}
+      gpuCanvasDisplayHeight={gpuCanvasDisplayHeight}
+      showGpuCanvas={showGpuCanvas}
+      gpuTilingPreviewDisplayActive={gpuTilingPreviewDisplayActive}
+      showDomCursor={showDomCursor}
+      showEyedropperDomCursor={showEyedropperDomCursor}
+      resolvedDomCursorPath={resolvedDomCursorPath}
+      currentSize={currentSize}
+      brushRoundness={brushRoundness}
+      brushAngle={brushAngle}
+      brushQuickPanelOpen={brushQuickPanelOpen}
+      brushQuickPanelAnchor={brushQuickPanelAnchor}
+      brushQuickPanelHovering={brushQuickPanelHovering}
+      transformContextMenu={transformContextMenu}
+      selectionContextMenu={selectionContextMenu}
+      freeTransform={freeTransform}
+      pendingSelectionAutoFillPreview={pendingSelectionAutoFillPreview}
+      hasSelection={hasSelection}
+      isSelectionMoving={isSelectionMoving}
+      isCreatingSelection={isCreatingSelection}
+      selectionMaskPending={selectionMaskPending}
+      isSelectionContextMenuTool={isSelectionContextMenuTool}
+      onCanvasPointerDown={handleCanvasPointerDown}
+      onCanvasPointerMove={handleCanvasPointerMove}
+      onCanvasPointerUp={handleCanvasPointerUp}
+      onCanvasPointerCancel={handleCanvasPointerCancel}
+      onCanvasLostPointerCapture={handleCanvasLostPointerCapture}
+      onCanvasContextMenu={handleCanvasContextMenu}
+      onCanvasDoubleClick={handleCanvasDoubleClick}
+      onCloseBrushQuickPanel={closeBrushQuickPanel}
+      onBrushQuickPanelHoveringChange={setBrushQuickPanelHovering}
+      onCloseTransformContextMenu={closeTransformContextMenu}
+      onCloseSelectionContextMenu={closeSelectionContextMenu}
+      onRunTransformContextAction={runTransformContextAction}
+      onSetTransformModeLock={freeTransform.setModeLock}
+      t={t}
+    />
   );
 }

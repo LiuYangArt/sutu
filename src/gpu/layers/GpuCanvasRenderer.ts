@@ -7,29 +7,75 @@ import tileTransformCompositeShader from '../shaders/tileTransformComposite.wgsl
 import { GpuLayerStore, type TileCoord, type TileRect } from './GpuLayerStore';
 import { TileResidencyManager } from './TileResidencyManager';
 import { SelectionMaskGpu } from './SelectionMaskGpu';
-import { GradientRampLut, type GradientRampLutUpdateInput } from './GradientRampLut';
+import { GradientRampLut } from './GradientRampLut';
 import { CurvesLut } from './CurvesLut';
-import type { GpuStrokeHistoryStore, GpuStrokeHistoryTileApplyItem } from './GpuStrokeHistoryStore';
+import {
+  commitCurvesEffect,
+  commitGradientEffect,
+  commitSelectionFillEffect,
+  renderCurvesCompositePass,
+  renderGradientCompositePass,
+  type CommitCurvesParams,
+  type CommitGradientParams,
+  type CommitSelectionFillParams,
+  type CommitStrokeHistoryCapture,
+  type GpuCanvasRendererColorEffectContext,
+} from './gpuCanvasRendererColorEffects';
+import type { GpuStrokeHistoryTileApplyItem } from './GpuStrokeHistoryStore';
 import { buildBelowCacheSignature } from './layerStackCache';
 import { computeTileDrawRegion, type TileDrawRegion } from './dirtyTileClip';
 import { computeClampedDisplayViewport } from './displayViewport';
 import {
-  buildExportChunkRects,
-  computeReadbackBytesPerRow,
-  copyMappedRowsToImageData,
-  normalizeExportChunkSize,
-} from './exportReadback';
+  readbackFlattenedExport,
+  readbackLayerExport,
+  readbackTilesToLayer,
+  type GpuCanvasRendererReadbackContext,
+  type ReadbackFlattenedExportParams,
+  type ReadbackLayerExportParams,
+  type ReadbackTarget,
+} from './gpuCanvasRendererReadback';
+import {
+  bucketTransformCellsByTiles,
+  renderTransformCompositePass,
+  resolveTransformSourceView,
+  type TransformSourceTextureCache,
+} from './gpuCanvasRendererTransform';
+import {
+  blendLayerIntoCurrent,
+  drawDisplayTileInstances,
+  renderCompositePass,
+  resolveBelowCompositeTile,
+  resolveLayerTileRef,
+  type GpuCanvasRendererCompositeContext,
+} from './gpuCanvasRendererComposite';
+import {
+  createRendererUniformBuffer,
+  encodeGradientShape,
+  resolveSelectionFillColor,
+  toGradientLutInput,
+  writeCurvesUniform,
+  writeGradientUniform,
+  writeSelectionFillUniform,
+  writeTileCompositeUniform,
+  writeTransformUniform,
+} from './gpuCanvasRendererUniforms';
 import { alignTo } from '../utils/textureCopyRect';
 import type { Rect } from '@/utils/strokeBuffer';
-import { TRANSPARENT_BACKDROP_EPS } from '@/utils/layerBlendMath';
 import type {
   GpuCurvesRenderParams,
   GpuGradientRenderParams,
   GpuRenderableLayer,
-  GpuSelectionFillRenderParams,
   GpuTransformRenderParams,
   StrokeCompositeMode,
 } from '../types';
+import {
+  createSolidMaskTexture1x1,
+  createSolidTexture1x1Float,
+  createSolidTextureUnorm,
+  pointInQuad,
+  projectPointByHomography,
+  sampleBilinearMaskAlpha,
+} from './gpuCanvasRendererUtils';
 
 interface GpuCanvasRendererOptions {
   tileSize: number;
@@ -57,11 +103,6 @@ interface CommitStrokeParams {
   historyCapture?: CommitStrokeHistoryCapture;
 }
 
-interface CommitStrokeHistoryCapture {
-  entryId: string;
-  store: GpuStrokeHistoryStore;
-}
-
 interface RenderLayerStackFrameParams {
   layers: GpuRenderableLayer[];
   activeLayerId: string | null;
@@ -73,24 +114,6 @@ interface RenderLayerStackFrameParams {
   curvesPreview?: GpuCurvesRenderParams | null;
   transformPreview?: GpuTransformRenderParams | null;
   tilingPreview?: RenderLayerStackTilingPreviewParams | null;
-}
-
-interface ReadbackTarget {
-  layerId: string;
-  tiles: TileCoord[];
-  targetCtx: CanvasRenderingContext2D;
-}
-
-interface ReadbackLayerExportParams {
-  layerId: string;
-  chunkSize?: number;
-  targetCtx?: CanvasRenderingContext2D;
-}
-
-interface ReadbackFlattenedExportParams {
-  layers: GpuRenderableLayer[];
-  chunkSize?: number;
-  targetCtx?: CanvasRenderingContext2D;
 }
 
 interface RenderLayerStackGradientPreviewFrameParams {
@@ -111,47 +134,12 @@ interface RenderLayerStackTilingPreviewParams {
   enabled: boolean;
 }
 
-interface CommitGradientParams {
-  layerId: string;
-  gradient: GpuGradientRenderParams;
-  baseLayerCanvas?: HTMLCanvasElement | null;
-  historyCapture?: CommitStrokeHistoryCapture;
-}
-
-interface CommitCurvesParams {
-  layerId: string;
-  curves: GpuCurvesRenderParams;
-  baseLayerCanvas?: HTMLCanvasElement | null;
-  historyCapture?: CommitStrokeHistoryCapture;
-}
-
-interface CommitSelectionFillParams {
-  layerId: string;
-  fill: GpuSelectionFillRenderParams;
-  baseLayerCanvas?: HTMLCanvasElement | null;
-  historyCapture?: CommitStrokeHistoryCapture;
-}
-
 export interface GpuLayerStackCacheStats {
   enabled: boolean;
   belowCacheHits: number;
   belowCacheMisses: number;
   belowCacheTileCount: number;
   lastInvalidationReason: string | null;
-}
-
-type TileSourceKind =
-  | 'transparent'
-  | 'layer'
-  | 'below-cache'
-  | 'work-a'
-  | 'work-b'
-  | 'active-preview';
-
-interface TileSourceRef {
-  texture: GPUTexture;
-  view: GPUTextureView;
-  source: TileSourceKind;
 }
 
 const DEFAULT_DITHER_STRENGTH = 1.0;
@@ -167,7 +155,6 @@ const SELECTION_FILL_UNIFORM_BYTES = 32;
 const INITIAL_SELECTION_FILL_UNIFORM_SLOTS = 1024;
 const TRANSFORM_UNIFORM_BYTES = 128;
 const INITIAL_TRANSFORM_UNIFORM_SLOTS = 1024;
-const TRANSFORM_CELL_EPSILON = 1e-3;
 const TILING_PREVIEW_CELL_OFFSETS: ReadonlyArray<{ x: number; y: number }> = Object.freeze([
   { x: 0, y: 0 },
   { x: -1, y: -1 },
@@ -179,147 +166,6 @@ const TILING_PREVIEW_CELL_OFFSETS: ReadonlyArray<{ x: number; y: number }> = Obj
   { x: 0, y: 1 },
   { x: 1, y: 1 },
 ]);
-
-type TransformQuadTuple = readonly [number, number, number, number, number, number, number, number];
-
-function orient2d(ax: number, ay: number, bx: number, by: number, px: number, py: number): number {
-  return (px - ax) * (by - ay) - (py - ay) * (bx - ax);
-}
-
-function pointInTriangle(
-  px: number,
-  py: number,
-  ax: number,
-  ay: number,
-  bx: number,
-  by: number,
-  cx: number,
-  cy: number
-): boolean {
-  const e0 = orient2d(ax, ay, bx, by, px, py);
-  const e1 = orient2d(bx, by, cx, cy, px, py);
-  const e2 = orient2d(cx, cy, ax, ay, px, py);
-  const hasNeg =
-    e0 < -TRANSFORM_CELL_EPSILON || e1 < -TRANSFORM_CELL_EPSILON || e2 < -TRANSFORM_CELL_EPSILON;
-  const hasPos =
-    e0 > TRANSFORM_CELL_EPSILON || e1 > TRANSFORM_CELL_EPSILON || e2 > TRANSFORM_CELL_EPSILON;
-  return !(hasNeg && hasPos);
-}
-
-function pointInQuad(px: number, py: number, quad: TransformQuadTuple): boolean {
-  const x0 = quad[0] ?? 0;
-  const y0 = quad[1] ?? 0;
-  const x1 = quad[2] ?? 0;
-  const y1 = quad[3] ?? 0;
-  const x2 = quad[4] ?? 0;
-  const y2 = quad[5] ?? 0;
-  const x3 = quad[6] ?? 0;
-  const y3 = quad[7] ?? 0;
-  return (
-    pointInTriangle(px, py, x0, y0, x1, y1, x3, y3) ||
-    pointInTriangle(px, py, x1, y1, x2, y2, x3, y3)
-  );
-}
-
-function projectPointByHomography(
-  matrix: readonly [number, number, number, number, number, number, number, number, number],
-  x: number,
-  y: number
-): { x: number; y: number } | null {
-  const wx = (matrix[0] ?? 1) * x + (matrix[1] ?? 0) * y + (matrix[2] ?? 0);
-  const wy = (matrix[3] ?? 0) * x + (matrix[4] ?? 1) * y + (matrix[5] ?? 0);
-  const wz = (matrix[6] ?? 0) * x + (matrix[7] ?? 0) * y + (matrix[8] ?? 1);
-  if (Math.abs(wz) <= 1e-6) return null;
-  return { x: wx / wz, y: wy / wz };
-}
-
-function sampleBilinearMaskAlpha(mask: ImageData, x: number, y: number): number {
-  const width = mask.width;
-  const height = mask.height;
-  if (width <= 0 || height <= 0) return 0;
-
-  const maxX = Math.max(0, width - 1);
-  const maxY = Math.max(0, height - 1);
-  const sampleX = Math.max(0, Math.min(maxX, x));
-  const sampleY = Math.max(0, Math.min(maxY, y));
-  const x0 = Math.floor(sampleX);
-  const y0 = Math.floor(sampleY);
-  const x1 = Math.min(maxX, x0 + 1);
-  const y1 = Math.min(maxY, y0 + 1);
-  const tx = sampleX - x0;
-  const ty = sampleY - y0;
-  const idx = (xx: number, yy: number) => (yy * width + xx) * 4 + 3;
-
-  const a00 = mask.data[idx(x0, y0)] ?? 0;
-  const a10 = mask.data[idx(x1, y0)] ?? 0;
-  const a01 = mask.data[idx(x0, y1)] ?? 0;
-  const a11 = mask.data[idx(x1, y1)] ?? 0;
-  const a0 = a00 + (a10 - a00) * tx;
-  const a1 = a01 + (a11 - a01) * tx;
-  return a0 + (a1 - a0) * ty;
-}
-
-function createSolidMaskTexture1x1(device: GPUDevice, label: string, value: number): GPUTexture {
-  const texture = device.createTexture({
-    label,
-    size: [1, 1],
-    format: 'r8unorm',
-    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
-  });
-  device.queue.writeTexture({ texture }, new Uint8Array([value]), { bytesPerRow: 1 }, [1, 1]);
-  return texture;
-}
-
-function createSolidTextureUnorm(
-  device: GPUDevice,
-  label: string,
-  size: number,
-  rgba: [number, number, number, number],
-  extraUsage: GPUTextureUsageFlags = 0
-): GPUTexture {
-  const texture = device.createTexture({
-    label,
-    size: [size, size],
-    format: 'rgba8unorm',
-    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT | extraUsage,
-  });
-
-  const encoder = device.createCommandEncoder();
-  const pass = encoder.beginRenderPass({
-    colorAttachments: [
-      {
-        view: texture.createView(),
-        clearValue: {
-          r: rgba[0] / 255,
-          g: rgba[1] / 255,
-          b: rgba[2] / 255,
-          a: rgba[3] / 255,
-        },
-        loadOp: 'clear',
-        storeOp: 'store',
-      },
-    ],
-  });
-  pass.end();
-  device.queue.submit([encoder.finish()]);
-  return texture;
-}
-
-function createSolidTexture1x1Float(
-  device: GPUDevice,
-  label: string,
-  rgba: [number, number, number, number]
-): GPUTexture {
-  const texture = device.createTexture({
-    label,
-    size: [1, 1],
-    format: 'rgba32float',
-    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
-  });
-  device.queue.writeTexture({ texture }, new Float32Array(rgba), { bytesPerRow: 16 }, [1, 1]);
-  return texture;
-}
-
 export class GpuCanvasRenderer {
   private device: GPUDevice;
   private canvas: HTMLCanvasElement;
@@ -376,15 +222,7 @@ export class GpuCanvasRenderer {
   private transformUniformWriteIndex = 0;
   private retiredTransformUniformBuffers: GPUBuffer[] = [];
   private transformUniformRetireScheduled = false;
-  private transformSourceTextures: Map<
-    string,
-    {
-      texture: GPUTexture;
-      view: GPUTextureView;
-      width: number;
-      height: number;
-    }
-  > = new Map();
+  private transformSourceTextures: TransformSourceTextureCache = new Map();
 
   private whiteMaskTexture: GPUTexture;
   private whiteMaskView: GPUTextureView;
@@ -456,7 +294,12 @@ export class GpuCanvasRenderer {
       device.limits.minUniformBufferOffsetAlignment
     );
     this.uniformSlots = INITIAL_UNIFORM_SLOTS;
-    this.uniformBuffer = this.createUniformBuffer(this.uniformSlots);
+    this.uniformBuffer = createRendererUniformBuffer({
+      device,
+      label: 'Tile Composite Uniforms',
+      stride: this.uniformStride,
+      slots: this.uniformSlots,
+    });
 
     this.bindGroupLayout = device.createBindGroupLayout({
       entries: [
@@ -546,7 +389,12 @@ export class GpuCanvasRenderer {
       device.limits.minUniformBufferOffsetAlignment
     );
     this.layerBlendUniformSlots = INITIAL_LAYER_BLEND_UNIFORM_SLOTS;
-    this.layerBlendUniformBuffer = this.createLayerBlendUniformBuffer(this.layerBlendUniformSlots);
+    this.layerBlendUniformBuffer = createRendererUniformBuffer({
+      device,
+      label: 'Tile Layer Blend Uniforms',
+      stride: this.layerBlendUniformStride,
+      slots: this.layerBlendUniformSlots,
+    });
 
     const gradientShaderModule = device.createShaderModule({
       label: 'Tile Gradient Composite Shader',
@@ -588,7 +436,12 @@ export class GpuCanvasRenderer {
       device.limits.minUniformBufferOffsetAlignment
     );
     this.gradientUniformSlots = INITIAL_GRADIENT_UNIFORM_SLOTS;
-    this.gradientUniformBuffer = this.createGradientUniformBuffer(this.gradientUniformSlots);
+    this.gradientUniformBuffer = createRendererUniformBuffer({
+      device,
+      label: 'Tile Gradient Composite Uniforms',
+      stride: this.gradientUniformStride,
+      slots: this.gradientUniformSlots,
+    });
     this.gradientRampLut = new GradientRampLut(device);
 
     const curvesShaderModule = device.createShaderModule({
@@ -633,7 +486,12 @@ export class GpuCanvasRenderer {
       device.limits.minUniformBufferOffsetAlignment
     );
     this.curvesUniformSlots = INITIAL_CURVES_UNIFORM_SLOTS;
-    this.curvesUniformBuffer = this.createCurvesUniformBuffer(this.curvesUniformSlots);
+    this.curvesUniformBuffer = createRendererUniformBuffer({
+      device,
+      label: 'Tile Curves Composite Uniforms',
+      stride: this.curvesUniformStride,
+      slots: this.curvesUniformSlots,
+    });
     this.curvesLut = new CurvesLut(device);
 
     const selectionFillShaderModule = device.createShaderModule({
@@ -674,9 +532,12 @@ export class GpuCanvasRenderer {
       device.limits.minUniformBufferOffsetAlignment
     );
     this.selectionFillUniformSlots = INITIAL_SELECTION_FILL_UNIFORM_SLOTS;
-    this.selectionFillUniformBuffer = this.createSelectionFillUniformBuffer(
-      this.selectionFillUniformSlots
-    );
+    this.selectionFillUniformBuffer = createRendererUniformBuffer({
+      device,
+      label: 'Tile Selection Fill Composite Uniforms',
+      stride: this.selectionFillUniformStride,
+      slots: this.selectionFillUniformSlots,
+    });
     const transformShaderModule = device.createShaderModule({
       label: 'Tile Transform Composite Shader',
       code: tileTransformCompositeShader,
@@ -716,7 +577,12 @@ export class GpuCanvasRenderer {
       device.limits.minUniformBufferOffsetAlignment
     );
     this.transformUniformSlots = INITIAL_TRANSFORM_UNIFORM_SLOTS;
-    this.transformUniformBuffer = this.createTransformUniformBuffer(this.transformUniformSlots);
+    this.transformUniformBuffer = createRendererUniformBuffer({
+      device,
+      label: 'Tile Transform Composite Uniforms',
+      stride: this.transformUniformStride,
+      slots: this.transformUniformSlots,
+    });
 
     this.whiteMaskTexture = createSolidMaskTexture1x1(device, 'Selection Mask Fallback', 255);
     this.whiteMaskView = this.whiteMaskTexture.createView();
@@ -862,18 +728,25 @@ export class GpuCanvasRenderer {
       const tile = this.layerStore.getTile(layerId, coord);
       const tileView = tile ? tile.view : this.transparentLayerView;
 
-      const uniformOffset = this.writeUniforms(drawIndex, {
-        canvasWidth: this.width,
-        canvasHeight: this.height,
-        tileOriginX: rect.originX,
-        tileOriginY: rect.originY,
-        positionOriginX: 0,
-        positionOriginY: 0,
-        strokeOpacity: clampedOpacity,
-        compositeMode,
-        applyDither: false,
-        ditherStrength: DEFAULT_DITHER_STRENGTH,
-        renderScale,
+      const uniformOffset = writeTileCompositeUniform({
+        device: this.device,
+        buffer: this.uniformBuffer,
+        uniformData: this.uniformData,
+        uniformStride: this.uniformStride,
+        index: drawIndex,
+        data: {
+          canvasWidth: this.width,
+          canvasHeight: this.height,
+          tileOriginX: rect.originX,
+          tileOriginY: rect.originY,
+          positionOriginX: 0,
+          positionOriginY: 0,
+          strokeOpacity: clampedOpacity,
+          compositeMode,
+          applyDither: false,
+          ditherStrength: DEFAULT_DITHER_STRENGTH,
+          renderScale,
+        },
       });
 
       const bindGroup = this.device.createBindGroup({
@@ -946,7 +819,7 @@ export class GpuCanvasRenderer {
     this.ensureLayerBlendUniformCapacity(estimatedBlendPasses);
     if (gradientPreview) {
       this.ensureGradientUniformBufferCapacity(this.visibleTiles.length);
-      this.gradientRampLut.update(this.toGradientLutInput(gradientPreview));
+      this.gradientRampLut.update(toGradientLutInput(gradientPreview));
     }
     if (curvesPreview) {
       this.ensureCurvesUniformBufferCapacity(this.visibleTiles.length);
@@ -959,7 +832,11 @@ export class GpuCanvasRenderer {
     }
     const transformCellBuckets =
       transformPreview && transformPreview.layerId === activeLayer?.id
-        ? this.bucketTransformCellsByTiles(transformPreview, this.visibleTiles)
+        ? bucketTransformCellsByTiles({
+            transform: transformPreview,
+            tiles: this.visibleTiles,
+            tileSize: this.tileSize,
+          })
         : null;
     this.layerBlendUniformWriteIndex = 0;
     this.gradientUniformWriteIndex = 0;
@@ -968,6 +845,8 @@ export class GpuCanvasRenderer {
     const selectionView = this.selectionMask.getTextureView() ?? this.whiteMaskView;
     const scratchView = scratchTexture ? scratchTexture.createView() : null;
     const clampedStrokeOpacity = Math.max(0, Math.min(1, strokeOpacity));
+    const colorEffectContext = this.createColorEffectContext();
+    const compositeContext = this.createCompositeContext();
 
     const encoder = this.device.createCommandEncoder();
     const canvasView = this.context.getCurrentTexture().createView();
@@ -978,7 +857,7 @@ export class GpuCanvasRenderer {
       const rect = this.layerStore.getTileRect(coord);
       if (rect.width <= 0 || rect.height <= 0) continue;
 
-      let current = this.resolveBelowCompositeTile({
+      let current = resolveBelowCompositeTile(compositeContext, {
         encoder,
         coord,
         tileRect: rect,
@@ -986,7 +865,7 @@ export class GpuCanvasRenderer {
       });
 
       if (activeLayer) {
-        let activeSource = this.resolveLayerTileRef(activeLayer.id, coord);
+        let activeSource = resolveLayerTileRef(compositeContext, activeLayer.id, coord);
         if (gradientPreview) {
           const previewDrawRegion = gradientPreview.dirtyRect
             ? computeTileDrawRegion(rect, gradientPreview.dirtyRect)
@@ -1000,7 +879,7 @@ export class GpuCanvasRenderer {
                 [this.tileSize, this.tileSize, 1]
               );
             }
-            this.renderGradientCompositePass({
+            renderGradientCompositePass(colorEffectContext, {
               encoder,
               targetView: this.activePreviewView,
               tileView: activeSource.view,
@@ -1029,7 +908,7 @@ export class GpuCanvasRenderer {
                 [this.tileSize, this.tileSize, 1]
               );
             }
-            this.renderCurvesCompositePass({
+            renderCurvesCompositePass(colorEffectContext, {
               encoder,
               targetView: this.activePreviewView,
               tileView: activeSource.view,
@@ -1054,7 +933,12 @@ export class GpuCanvasRenderer {
               ? computeTileDrawRegion(rect, transformPreview.dirtyRect)
               : { x: 0, y: 0, width: rect.width, height: rect.height };
             if (previewDrawRegion) {
-              const transformSourceView = this.resolveTransformSourceView(transformPreview);
+              const transformSourceView = resolveTransformSourceView({
+                device: this.device,
+                layerFormat: this.layerFormat,
+                transform: transformPreview,
+                transformSourceTextures: this.transformSourceTextures,
+              });
               if (transformSourceView) {
                 // Prime the target with the current tile content before drawing clipped transform cells.
                 // A tile may have drawRegion=full while cell coverage is sparse, so clear+partial draw
@@ -1064,7 +948,27 @@ export class GpuCanvasRenderer {
                   { texture: this.activePreviewTexture },
                   [this.tileSize, this.tileSize, 1]
                 );
-                const didRenderTransformPreview = this.renderTransformCompositePass({
+                const didRenderTransformPreview = renderTransformCompositePass({
+                  device: this.device,
+                  width: this.width,
+                  height: this.height,
+                  tileSize: this.tileSize,
+                  transformUniformByteSize: TRANSFORM_UNIFORM_BYTES,
+                  transformBindGroupLayout: this.transformBindGroupLayout,
+                  transformUniformBuffer: this.transformUniformBuffer,
+                  transformPipeline: this.transformPipeline,
+                  transformCellPingTexture: this.transformCellPingTexture,
+                  transformCellPingView: this.transformCellPingView,
+                  writeTransformUniforms: (args) => {
+                    const offset = this.nextTransformUniformOffset();
+                    return writeTransformUniform({
+                      device: this.device,
+                      buffer: this.transformUniformBuffer,
+                      offset,
+                      data: args,
+                      uniformBytes: TRANSFORM_UNIFORM_BYTES,
+                    });
+                  },
                   encoder,
                   targetTexture: this.activePreviewTexture,
                   targetView: this.activePreviewView,
@@ -1090,7 +994,7 @@ export class GpuCanvasRenderer {
             }
           }
         } else if (scratchView) {
-          this.renderCompositePass({
+          renderCompositePass(compositeContext, {
             encoder,
             targetView: this.activePreviewView,
             tileView: activeSource.view,
@@ -1112,7 +1016,7 @@ export class GpuCanvasRenderer {
           };
         }
 
-        current = this.blendLayerIntoCurrent({
+        current = blendLayerIntoCurrent(compositeContext, {
           encoder,
           current,
           layer: activeLayer,
@@ -1122,8 +1026,8 @@ export class GpuCanvasRenderer {
       }
 
       for (const layer of aboveLayers) {
-        const source = this.resolveLayerTileRef(layer.id, coord);
-        current = this.blendLayerIntoCurrent({
+        const source = resolveLayerTileRef(compositeContext, layer.id, coord);
+        current = blendLayerIntoCurrent(compositeContext, {
           encoder,
           current,
           layer,
@@ -1143,12 +1047,13 @@ export class GpuCanvasRenderer {
         ],
       });
       displayPass.setPipeline(this.displayPipeline);
-      const drawCount = this.drawDisplayTileInstances({
+      const drawCount = drawDisplayTileInstances(compositeContext, {
         pass: displayPass,
         tileView: current.view,
         tileRect: rect,
         uniformIndex,
         tilingPreviewEnabled,
+        tilingPreviewCellOffsets: TILING_PREVIEW_CELL_OFFSETS,
       });
       displayPass.end();
       if (drawCount > 0) {
@@ -1253,7 +1158,12 @@ export class GpuCanvasRenderer {
     const tiles = this.getTilesForRect(dirtyRect);
     if (tiles.length === 0) return [];
 
-    const sourceView = this.resolveTransformSourceView(transform);
+    const sourceView = resolveTransformSourceView({
+      device: this.device,
+      layerFormat: this.layerFormat,
+      transform,
+      transformSourceTextures: this.transformSourceTextures,
+    });
     if (!sourceView) return [];
 
     this.ensureTransformUniformBufferCapacity(
@@ -1263,7 +1173,11 @@ export class GpuCanvasRenderer {
     const selectionView = transform.useSelectionMask
       ? (this.selectionMask.getTextureView() ?? this.whiteMaskView)
       : this.whiteMaskView;
-    const transformCellBuckets = this.bucketTransformCellsByTiles(transform, tiles);
+    const transformCellBuckets = bucketTransformCellsByTiles({
+      transform,
+      tiles,
+      tileSize: this.tileSize,
+    });
 
     const encoder = this.device.createCommandEncoder();
     let activeLayerTmpTexture: GPUTexture | null = null;
@@ -1305,7 +1219,27 @@ export class GpuCanvasRenderer {
           [this.tileSize, this.tileSize, 1]
         );
 
-        const didRenderTransform = this.renderTransformCompositePass({
+        const didRenderTransform = renderTransformCompositePass({
+          device: this.device,
+          width: this.width,
+          height: this.height,
+          tileSize: this.tileSize,
+          transformUniformByteSize: TRANSFORM_UNIFORM_BYTES,
+          transformBindGroupLayout: this.transformBindGroupLayout,
+          transformUniformBuffer: this.transformUniformBuffer,
+          transformPipeline: this.transformPipeline,
+          transformCellPingTexture: this.transformCellPingTexture,
+          transformCellPingView: this.transformCellPingView,
+          writeTransformUniforms: (args) => {
+            const offset = this.nextTransformUniformOffset();
+            return writeTransformUniform({
+              device: this.device,
+              buffer: this.transformUniformBuffer,
+              offset,
+              data: args,
+              uniformBytes: TRANSFORM_UNIFORM_BYTES,
+            });
+          },
           encoder,
           targetTexture: activeLayerTmpTexture,
           targetView: activeLayerTmpView,
@@ -1334,7 +1268,27 @@ export class GpuCanvasRenderer {
         );
       } else {
         const newTile = this.layerStore.getOrCreateTile(layerId, coord);
-        this.renderTransformCompositePass({
+        renderTransformCompositePass({
+          device: this.device,
+          width: this.width,
+          height: this.height,
+          tileSize: this.tileSize,
+          transformUniformByteSize: TRANSFORM_UNIFORM_BYTES,
+          transformBindGroupLayout: this.transformBindGroupLayout,
+          transformUniformBuffer: this.transformUniformBuffer,
+          transformPipeline: this.transformPipeline,
+          transformCellPingTexture: this.transformCellPingTexture,
+          transformCellPingView: this.transformCellPingView,
+          writeTransformUniforms: (args) => {
+            const offset = this.nextTransformUniformOffset();
+            return writeTransformUniform({
+              device: this.device,
+              buffer: this.transformUniformBuffer,
+              offset,
+              data: args,
+              uniformBytes: TRANSFORM_UNIFORM_BYTES,
+            });
+          },
           encoder,
           targetTexture: newTile.texture,
           targetView: newTile.view,
@@ -1453,6 +1407,7 @@ export class GpuCanvasRenderer {
     const selectionView = this.selectionMask.getTextureView() ?? this.whiteMaskView;
 
     const encoder = this.device.createCommandEncoder();
+    const compositeContext = this.createCompositeContext();
     let activeLayerTmpTexture: GPUTexture | null = null;
     let activeLayerTmpView: GPUTextureView | null = null;
     const committedTiles: TileCoord[] = [];
@@ -1495,7 +1450,7 @@ export class GpuCanvasRenderer {
           );
         }
 
-        this.renderCompositePass({
+        renderCompositePass(compositeContext, {
           encoder,
           targetView: activeLayerTmpView,
           tileView: existingTile.view,
@@ -1526,7 +1481,7 @@ export class GpuCanvasRenderer {
         );
       } else {
         const newTile = this.layerStore.getOrCreateTile(layerId, coord);
-        this.renderCompositePass({
+        renderCompositePass(compositeContext, {
           encoder,
           targetView: newTile.view,
           tileView: this.transparentLayerView,
@@ -1564,342 +1519,153 @@ export class GpuCanvasRenderer {
   }
 
   commitGradient(params: CommitGradientParams): TileCoord[] {
-    const { layerId, gradient, baseLayerCanvas, historyCapture } = params;
-    const gradientDirtyRect = gradient.dirtyRect ?? {
-      left: 0,
-      top: 0,
-      right: this.width,
-      bottom: this.height,
-    };
-    const tiles = this.getTilesForRect(gradientDirtyRect);
-    if (tiles.length === 0) return [];
-
-    this.ensureGradientUniformBufferCapacity(tiles.length);
-    this.gradientUniformWriteIndex = 0;
-    this.gradientRampLut.update(this.toGradientLutInput(gradient));
-    const selectionView = this.selectionMask.getTextureView() ?? this.whiteMaskView;
-
-    const encoder = this.device.createCommandEncoder();
-    let activeLayerTmpTexture: GPUTexture | null = null;
-    let activeLayerTmpView: GPUTextureView | null = null;
-    const committedTiles: TileCoord[] = [];
-
-    for (const coord of tiles) {
-      const rect = this.layerStore.getTileRect(coord);
-      if (rect.width <= 0 || rect.height <= 0) continue;
-      const drawRegion = computeTileDrawRegion(rect, gradientDirtyRect);
-      if (!drawRegion) continue;
-
-      let existingTile = this.layerStore.getTile(layerId, coord);
-      if (!existingTile && baseLayerCanvas) {
-        this.layerStore.uploadTilesFromCanvas(layerId, baseLayerCanvas, [coord], {
-          onlyMissing: true,
-        });
-        existingTile = this.layerStore.getTile(layerId, coord);
-      }
-
-      historyCapture?.store.captureBeforeTile(
-        historyCapture.entryId,
-        encoder,
-        layerId,
-        coord,
-        existingTile?.texture ?? this.transparentLayerTexture
-      );
-
-      if (existingTile) {
-        if (!activeLayerTmpTexture || !activeLayerTmpView) {
-          activeLayerTmpTexture = this.createTempTileTexture();
-          activeLayerTmpView = activeLayerTmpTexture.createView();
-        }
-        const preserveOutsideDirtyRegion = !this.isFullTileDraw(drawRegion, rect);
-        if (preserveOutsideDirtyRegion) {
-          encoder.copyTextureToTexture(
-            { texture: existingTile.texture },
-            { texture: activeLayerTmpTexture },
-            [this.tileSize, this.tileSize, 1]
-          );
-        }
-
-        this.renderGradientCompositePass({
-          encoder,
-          targetView: activeLayerTmpView,
-          tileView: existingTile.view,
-          selectionView,
-          tileRect: rect,
-          drawRegion,
-          gradient,
-          loadExistingTarget: preserveOutsideDirtyRegion,
-        });
-
-        encoder.copyTextureToTexture(
-          { texture: activeLayerTmpTexture },
-          { texture: existingTile.texture },
-          [this.tileSize, this.tileSize, 1]
-        );
-        historyCapture?.store.captureAfterTile(
-          historyCapture.entryId,
-          encoder,
-          layerId,
-          coord,
-          existingTile.texture
-        );
-      } else {
-        const newTile = this.layerStore.getOrCreateTile(layerId, coord);
-        this.renderGradientCompositePass({
-          encoder,
-          targetView: newTile.view,
-          tileView: this.transparentLayerView,
-          selectionView,
-          tileRect: rect,
-          drawRegion,
-          gradient,
-        });
-        historyCapture?.store.captureAfterTile(
-          historyCapture.entryId,
-          encoder,
-          layerId,
-          coord,
-          newTile.texture
-        );
-      }
-
-      committedTiles.push(coord);
-    }
-
-    this.device.queue.submit([encoder.finish()]);
-    if (activeLayerTmpTexture) {
-      activeLayerTmpTexture.destroy();
-    }
-    if (committedTiles.length > 0) {
-      this.bumpLayerContentGeneration(layerId);
-    }
-    return committedTiles;
+    return commitGradientEffect(this.createColorEffectContext(), params);
   }
 
   commitCurves(params: CommitCurvesParams): TileCoord[] {
-    const { layerId, curves, baseLayerCanvas, historyCapture } = params;
-    const curvesDirtyRect = curves.dirtyRect ?? {
-      left: 0,
-      top: 0,
-      right: this.width,
-      bottom: this.height,
-    };
-    const tiles = this.getTilesForRect(curvesDirtyRect);
-    if (tiles.length === 0) return [];
-
-    this.ensureCurvesUniformBufferCapacity(tiles.length);
-    this.curvesUniformWriteIndex = 0;
-    this.curvesLut.update(curves);
-    const selectionView = this.selectionMask.getTextureView() ?? this.whiteMaskView;
-
-    const encoder = this.device.createCommandEncoder();
-    let activeLayerTmpTexture: GPUTexture | null = null;
-    let activeLayerTmpView: GPUTextureView | null = null;
-    const committedTiles: TileCoord[] = [];
-
-    for (const coord of tiles) {
-      const rect = this.layerStore.getTileRect(coord);
-      if (rect.width <= 0 || rect.height <= 0) continue;
-      const drawRegion = computeTileDrawRegion(rect, curvesDirtyRect);
-      if (!drawRegion) continue;
-
-      let existingTile = this.layerStore.getTile(layerId, coord);
-      if (!existingTile && baseLayerCanvas) {
-        this.layerStore.uploadTilesFromCanvas(layerId, baseLayerCanvas, [coord], {
-          onlyMissing: true,
-        });
-        existingTile = this.layerStore.getTile(layerId, coord);
-      }
-
-      historyCapture?.store.captureBeforeTile(
-        historyCapture.entryId,
-        encoder,
-        layerId,
-        coord,
-        existingTile?.texture ?? this.transparentLayerTexture
-      );
-
-      if (existingTile) {
-        if (!activeLayerTmpTexture || !activeLayerTmpView) {
-          activeLayerTmpTexture = this.createTempTileTexture();
-          activeLayerTmpView = activeLayerTmpTexture.createView();
-        }
-        const preserveOutsideDirtyRegion = !this.isFullTileDraw(drawRegion, rect);
-        if (preserveOutsideDirtyRegion) {
-          encoder.copyTextureToTexture(
-            { texture: existingTile.texture },
-            { texture: activeLayerTmpTexture },
-            [this.tileSize, this.tileSize, 1]
-          );
-        }
-
-        this.renderCurvesCompositePass({
-          encoder,
-          targetView: activeLayerTmpView,
-          tileView: existingTile.view,
-          selectionView,
-          tileRect: rect,
-          drawRegion,
-          curves,
-          loadExistingTarget: preserveOutsideDirtyRegion,
-        });
-
-        encoder.copyTextureToTexture(
-          { texture: activeLayerTmpTexture },
-          { texture: existingTile.texture },
-          [this.tileSize, this.tileSize, 1]
-        );
-        historyCapture?.store.captureAfterTile(
-          historyCapture.entryId,
-          encoder,
-          layerId,
-          coord,
-          existingTile.texture
-        );
-      } else {
-        const newTile = this.layerStore.getOrCreateTile(layerId, coord);
-        this.renderCurvesCompositePass({
-          encoder,
-          targetView: newTile.view,
-          tileView: this.transparentLayerView,
-          selectionView,
-          tileRect: rect,
-          drawRegion,
-          curves,
-        });
-        historyCapture?.store.captureAfterTile(
-          historyCapture.entryId,
-          encoder,
-          layerId,
-          coord,
-          newTile.texture
-        );
-      }
-
-      committedTiles.push(coord);
-    }
-
-    this.device.queue.submit([encoder.finish()]);
-    if (activeLayerTmpTexture) {
-      activeLayerTmpTexture.destroy();
-    }
-    if (committedTiles.length > 0) {
-      this.bumpLayerContentGeneration(layerId);
-    }
-    return committedTiles;
+    return commitCurvesEffect(this.createColorEffectContext(), params);
   }
 
   commitSelectionFill(params: CommitSelectionFillParams): TileCoord[] {
-    const { layerId, fill, baseLayerCanvas, historyCapture } = params;
-    const fillDirtyRect = fill.dirtyRect ?? {
-      left: 0,
-      top: 0,
-      right: this.width,
-      bottom: this.height,
+    return commitSelectionFillEffect(this.createColorEffectContext(), params);
+  }
+
+  private createColorEffectContext(): GpuCanvasRendererColorEffectContext {
+    return {
+      device: this.device,
+      width: this.width,
+      height: this.height,
+      tileSize: this.tileSize,
+      defaultDitherStrength: DEFAULT_DITHER_STRENGTH,
+      layerStore: this.layerStore,
+      selectionMask: this.selectionMask,
+      whiteMaskView: this.whiteMaskView,
+      transparentLayerTexture: this.transparentLayerTexture,
+      transparentLayerView: this.transparentLayerView,
+      gradientBindGroupLayout: this.gradientBindGroupLayout,
+      gradientPipeline: this.gradientPipeline,
+      gradientUniformBuffer: this.gradientUniformBuffer,
+      gradientRampLut: this.gradientRampLut,
+      curvesBindGroupLayout: this.curvesBindGroupLayout,
+      curvesPipeline: this.curvesPipeline,
+      curvesUniformBuffer: this.curvesUniformBuffer,
+      curvesLut: this.curvesLut,
+      selectionFillBindGroupLayout: this.selectionFillBindGroupLayout,
+      selectionFillPipeline: this.selectionFillPipeline,
+      selectionFillUniformBuffer: this.selectionFillUniformBuffer,
+      ensureGradientUniformBufferCapacity: this.ensureGradientUniformBufferCapacity.bind(this),
+      ensureCurvesUniformBufferCapacity: this.ensureCurvesUniformBufferCapacity.bind(this),
+      ensureSelectionFillUniformBufferCapacity:
+        this.ensureSelectionFillUniformBufferCapacity.bind(this),
+      writeGradientUniforms: (args) => {
+        const offset = this.nextGradientUniformOffset();
+        return writeGradientUniform({
+          device: this.device,
+          buffer: this.gradientUniformBuffer,
+          offset,
+          data: args,
+          uniformBytes: GRADIENT_UNIFORM_BYTES,
+        });
+      },
+      writeCurvesUniforms: (args) => {
+        const offset = this.nextCurvesUniformOffset();
+        return writeCurvesUniform({
+          device: this.device,
+          buffer: this.curvesUniformBuffer,
+          offset,
+          data: args,
+          uniformBytes: CURVES_UNIFORM_BYTES,
+        });
+      },
+      writeSelectionFillUniforms: (args) => {
+        const offset = this.nextSelectionFillUniformOffset();
+        return writeSelectionFillUniform({
+          device: this.device,
+          buffer: this.selectionFillUniformBuffer,
+          offset,
+          data: args,
+          uniformBytes: SELECTION_FILL_UNIFORM_BYTES,
+        });
+      },
+      encodeBlendMode: this.encodeBlendMode.bind(this),
+      encodeGradientShape,
+      getTilesForRect: this.getTilesForRect.bind(this),
+      createTempTileTexture: this.createTempTileTexture.bind(this),
+      isFullTileDraw: this.isFullTileDraw.bind(this),
+      bumpLayerContentGeneration: this.bumpLayerContentGeneration.bind(this),
+      resolveSelectionFillColor,
+      toGradientLutInput,
+      resetGradientUniformWriteIndex: () => {
+        this.gradientUniformWriteIndex = 0;
+      },
+      resetCurvesUniformWriteIndex: () => {
+        this.curvesUniformWriteIndex = 0;
+      },
+      resetSelectionFillUniformWriteIndex: () => {
+        this.selectionFillUniformWriteIndex = 0;
+      },
     };
-    const tiles = this.getTilesForRect(fillDirtyRect);
-    if (tiles.length === 0) return [];
+  }
 
-    this.ensureSelectionFillUniformBufferCapacity(tiles.length);
-    this.selectionFillUniformWriteIndex = 0;
-    const selectionView = this.selectionMask.getTextureView() ?? this.whiteMaskView;
-    const fillColor = this.resolveSelectionFillColor(fill.color, fill.opacity);
+  private createCompositeContext(): GpuCanvasRendererCompositeContext {
+    return {
+      device: this.device,
+      width: this.width,
+      height: this.height,
+      presentationWidth: this.presentationWidth,
+      presentationHeight: this.presentationHeight,
+      tileSize: this.tileSize,
+      layerStore: this.layerStore,
+      uniformBuffer: this.uniformBuffer,
+      uniformData: this.uniformData,
+      uniformStride: this.uniformStride,
+      uniformStructBytes: UNIFORM_STRUCT_BYTES,
+      defaultDitherStrength: DEFAULT_DITHER_STRENGTH,
+      bindGroupLayout: this.bindGroupLayout,
+      commitPipeline: this.commitPipeline,
+      transparentLayerTexture: this.transparentLayerTexture,
+      transparentLayerView: this.transparentLayerView,
+      transparentScratchView: this.transparentScratchView,
+      whiteMaskView: this.whiteMaskView,
+      workTileTextureA: this.workTileTextureA,
+      workTileViewA: this.workTileViewA,
+      workTileTextureB: this.workTileTextureB,
+      workTileViewB: this.workTileViewB,
+      layerBlendBindGroupLayout: this.layerBlendBindGroupLayout,
+      layerBlendPipeline: this.layerBlendPipeline,
+      layerBlendUniformBuffer: this.layerBlendUniformBuffer,
+      layerBlendUniformBytes: LAYER_BLEND_UNIFORM_BYTES,
+      nextLayerBlendUniformOffset: this.nextLayerBlendUniformOffset.bind(this),
+      normalizeBlendMode: this.normalizeBlendMode.bind(this),
+      encodeBlendMode: this.encodeBlendMode.bind(this),
+      createTileRenderTexture: this.createTileRenderTexture.bind(this),
+      belowCacheTiles: this.belowCacheTiles,
+      getTileKey: this.getTileKey.bind(this),
+      recordBelowCacheHit: () => {
+        this.belowCacheHits += 1;
+      },
+      recordBelowCacheMiss: () => {
+        this.belowCacheMisses += 1;
+      },
+    };
+  }
 
-    const encoder = this.device.createCommandEncoder();
-    let activeLayerTmpTexture: GPUTexture | null = null;
-    let activeLayerTmpView: GPUTextureView | null = null;
-    const committedTiles: TileCoord[] = [];
-
-    for (const coord of tiles) {
-      const rect = this.layerStore.getTileRect(coord);
-      if (rect.width <= 0 || rect.height <= 0) continue;
-      const drawRegion = computeTileDrawRegion(rect, fillDirtyRect);
-      if (!drawRegion) continue;
-
-      let existingTile = this.layerStore.getTile(layerId, coord);
-      if (!existingTile && baseLayerCanvas) {
-        this.layerStore.uploadTilesFromCanvas(layerId, baseLayerCanvas, [coord], {
-          onlyMissing: true,
-        });
-        existingTile = this.layerStore.getTile(layerId, coord);
-      }
-
-      historyCapture?.store.captureBeforeTile(
-        historyCapture.entryId,
-        encoder,
-        layerId,
-        coord,
-        existingTile?.texture ?? this.transparentLayerTexture
-      );
-
-      if (existingTile) {
-        if (!activeLayerTmpTexture || !activeLayerTmpView) {
-          activeLayerTmpTexture = this.createTempTileTexture();
-          activeLayerTmpView = activeLayerTmpTexture.createView();
-        }
-        const preserveOutsideDirtyRegion = !this.isFullTileDraw(drawRegion, rect);
-        if (preserveOutsideDirtyRegion) {
-          encoder.copyTextureToTexture(
-            { texture: existingTile.texture },
-            { texture: activeLayerTmpTexture },
-            [this.tileSize, this.tileSize, 1]
-          );
-        }
-
-        this.renderSelectionFillCompositePass({
-          encoder,
-          targetView: activeLayerTmpView,
-          tileView: existingTile.view,
-          selectionView,
-          tileRect: rect,
-          drawRegion,
-          fillColor,
-          loadExistingTarget: preserveOutsideDirtyRegion,
-        });
-
-        encoder.copyTextureToTexture(
-          { texture: activeLayerTmpTexture },
-          { texture: existingTile.texture },
-          [this.tileSize, this.tileSize, 1]
-        );
-        historyCapture?.store.captureAfterTile(
-          historyCapture.entryId,
-          encoder,
-          layerId,
-          coord,
-          existingTile.texture
-        );
-      } else {
-        const newTile = this.layerStore.getOrCreateTile(layerId, coord);
-        this.renderSelectionFillCompositePass({
-          encoder,
-          targetView: newTile.view,
-          tileView: this.transparentLayerView,
-          selectionView,
-          tileRect: rect,
-          drawRegion,
-          fillColor,
-        });
-        historyCapture?.store.captureAfterTile(
-          historyCapture.entryId,
-          encoder,
-          layerId,
-          coord,
-          newTile.texture
-        );
-      }
-
-      committedTiles.push(coord);
-    }
-
-    this.device.queue.submit([encoder.finish()]);
-    if (activeLayerTmpTexture) {
-      activeLayerTmpTexture.destroy();
-    }
-    if (committedTiles.length > 0) {
-      this.bumpLayerContentGeneration(layerId);
-    }
-    return committedTiles;
+  private createReadbackContext(): GpuCanvasRendererReadbackContext {
+    const compositeContext = this.createCompositeContext();
+    return {
+      device: this.device,
+      width: this.width,
+      height: this.height,
+      tileSize: this.tileSize,
+      layerStore: this.layerStore,
+      transparentLayerTexture: this.transparentLayerTexture,
+      transparentLayerView: this.transparentLayerView,
+      getTilesForRect: this.getTilesForRect.bind(this),
+      createTempTileTexture: this.createTempTileTexture.bind(this),
+      resolveLayerTileRef: (layerId, coord) =>
+        resolveLayerTileRef(compositeContext, layerId, coord),
+      blendLayerIntoCurrent: (args) => blendLayerIntoCurrent(compositeContext, args),
+    };
   }
 
   applyHistoryTiles(params: {
@@ -1934,129 +1700,16 @@ export class GpuCanvasRenderer {
   }
 
   async readbackTilesToLayer(params: ReadbackTarget): Promise<void> {
-    const { layerId, tiles, targetCtx } = params;
-    if (tiles.length === 0) return;
-
-    await this.device.queue.onSubmittedWorkDone();
-
-    for (const coord of tiles) {
-      const tile = this.layerStore.getTile(layerId, coord);
-      if (!tile) continue;
-
-      const rect = this.layerStore.getTileRect(coord);
-      if (rect.width <= 0 || rect.height <= 0) continue;
-
-      const bytesPerRow = alignTo(rect.width * 4, 256);
-      const bufferSize = bytesPerRow * rect.height;
-      const readbackBuffer = this.device.createBuffer({
-        label: 'Tile Readback',
-        size: bufferSize,
-        usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
-      });
-
-      const encoder = this.device.createCommandEncoder();
-      encoder.copyTextureToBuffer(
-        { texture: tile.texture, origin: { x: 0, y: 0 } },
-        { buffer: readbackBuffer, bytesPerRow },
-        [rect.width, rect.height]
-      );
-      this.device.queue.submit([encoder.finish()]);
-
-      await readbackBuffer.mapAsync(GPUMapMode.READ);
-      const mapped = readbackBuffer.getMappedRange();
-      const src = new Uint8Array(mapped);
-      const data = new Uint8ClampedArray(rect.width * rect.height * 4);
-
-      for (let y = 0; y < rect.height; y += 1) {
-        const rowStart = y * bytesPerRow;
-        const dstStart = y * rect.width * 4;
-        data.set(src.subarray(rowStart, rowStart + rect.width * 4), dstStart);
-      }
-
-      readbackBuffer.unmap();
-      readbackBuffer.destroy();
-
-      const imageData = new ImageData(data, rect.width, rect.height);
-      targetCtx.putImageData(imageData, rect.originX, rect.originY);
-    }
+    await readbackTilesToLayer(this.createReadbackContext(), params);
   }
 
   async readbackLayerExport(params: ReadbackLayerExportParams): Promise<ImageData> {
-    const { layerId, targetCtx } = params;
-    const chunkSize = normalizeExportChunkSize(params.chunkSize, this.tileSize);
-    const out = new Uint8ClampedArray(this.width * this.height * 4);
-    const chunks = buildExportChunkRects(this.width, this.height, chunkSize);
-
-    for (const chunk of chunks) {
-      const tiles = this.getTilesForRect({
-        left: chunk.x,
-        top: chunk.y,
-        right: chunk.x + chunk.width,
-        bottom: chunk.y + chunk.height,
-      });
-
-      for (const coord of tiles) {
-        const rect = this.layerStore.getTileRect(coord);
-        if (rect.width <= 0 || rect.height <= 0) continue;
-        const tile = this.layerStore.getTile(layerId, coord);
-        const sourceTexture = tile?.texture ?? this.transparentLayerTexture;
-        await this.readbackTextureRectToImageData({
-          texture: sourceTexture,
-          rect,
-          out,
-          destroyTextureAfterReadback: false,
-        });
-      }
-    }
-
-    const image = new ImageData(out, this.width, this.height);
-    targetCtx?.putImageData(image, 0, 0);
-    return image;
+    return readbackLayerExport(this.createReadbackContext(), params);
   }
 
   async readbackFlattenedExport(params: ReadbackFlattenedExportParams): Promise<ImageData> {
-    const { targetCtx } = params;
-    const visibleLayers = params.layers.filter((layer) => layer.visible);
-    const chunkSize = normalizeExportChunkSize(params.chunkSize, this.tileSize);
-    const out = new Uint8ClampedArray(this.width * this.height * 4);
-
-    if (visibleLayers.length === 0) {
-      const image = new ImageData(out, this.width, this.height);
-      targetCtx?.putImageData(image, 0, 0);
-      return image;
-    }
-
     this.layerBlendUniformWriteIndex = 0;
-
-    const chunks = buildExportChunkRects(this.width, this.height, chunkSize);
-    for (const chunk of chunks) {
-      const tiles = this.getTilesForRect({
-        left: chunk.x,
-        top: chunk.y,
-        right: chunk.x + chunk.width,
-        bottom: chunk.y + chunk.height,
-      });
-
-      for (const coord of tiles) {
-        const rect = this.layerStore.getTileRect(coord);
-        if (rect.width <= 0 || rect.height <= 0) continue;
-        const sourceTexture = await this.composeFlattenedTileTexture({
-          coord,
-          tileRect: rect,
-          layers: visibleLayers,
-        });
-        await this.readbackTextureRectToImageData({
-          texture: sourceTexture,
-          rect,
-          out,
-          destroyTextureAfterReadback: true,
-        });
-      }
-    }
-
-    const image = new ImageData(out, this.width, this.height);
-    targetCtx?.putImageData(image, 0, 0);
-    return image;
+    return readbackFlattenedExport(this.createReadbackContext(), params);
   }
 
   async sampleLayerPixel(
@@ -2111,435 +1764,6 @@ export class GpuCanvasRenderer {
       }
       readbackBuffer.destroy();
     }
-  }
-
-  private resolveBelowCompositeTile(args: {
-    encoder: GPUCommandEncoder;
-    coord: TileCoord;
-    tileRect: TileRect;
-    belowLayers: GpuRenderableLayer[];
-  }): TileSourceRef {
-    const { encoder, coord, tileRect, belowLayers } = args;
-    if (belowLayers.length === 0) {
-      return {
-        texture: this.transparentLayerTexture,
-        view: this.transparentLayerView,
-        source: 'transparent',
-      };
-    }
-
-    const key = this.getTileKey(coord);
-    const cached = this.belowCacheTiles.get(key);
-    if (cached) {
-      this.belowCacheHits += 1;
-      return {
-        texture: cached.texture,
-        view: cached.view,
-        source: 'below-cache',
-      };
-    }
-
-    this.belowCacheMisses += 1;
-    const belowTarget = this.createTileRenderTexture(`Below Cache ${key}`);
-    const belowTargetView = belowTarget.createView();
-    this.belowCacheTiles.set(key, { texture: belowTarget, view: belowTargetView });
-
-    let current: TileSourceRef = {
-      texture: this.transparentLayerTexture,
-      view: this.transparentLayerView,
-      source: 'transparent',
-    };
-    for (const layer of belowLayers) {
-      const source = this.resolveLayerTileRef(layer.id, coord);
-      current = this.blendLayerIntoCurrent({
-        encoder,
-        current,
-        layer,
-        source,
-        tileRect,
-      });
-    }
-
-    encoder.copyTextureToTexture({ texture: current.texture }, { texture: belowTarget }, [
-      this.tileSize,
-      this.tileSize,
-      1,
-    ]);
-    return {
-      texture: belowTarget,
-      view: belowTargetView,
-      source: 'below-cache',
-    };
-  }
-
-  private resolveLayerTileRef(layerId: string, coord: TileCoord): TileSourceRef {
-    const tile = this.layerStore.getTile(layerId, coord);
-    if (tile) {
-      return {
-        texture: tile.texture,
-        view: tile.view,
-        source: 'layer',
-      };
-    }
-    return {
-      texture: this.transparentLayerTexture,
-      view: this.transparentLayerView,
-      source: 'transparent',
-    };
-  }
-
-  private resolveTransformSourceView(transform: GpuTransformRenderParams): GPUTextureView | null {
-    const sourceCanvas = transform.sourceCanvas;
-    if (!sourceCanvas || sourceCanvas.width <= 0 || sourceCanvas.height <= 0) {
-      return null;
-    }
-
-    const cached = this.transformSourceTextures.get(transform.sourceId);
-    if (cached && cached.width === sourceCanvas.width && cached.height === sourceCanvas.height) {
-      return cached.view;
-    }
-
-    if (cached) {
-      cached.texture.destroy();
-      this.transformSourceTextures.delete(transform.sourceId);
-    }
-
-    const texture = this.device.createTexture({
-      label: `Transform Source ${transform.sourceId}`,
-      size: [sourceCanvas.width, sourceCanvas.height],
-      format: this.layerFormat,
-      usage:
-        GPUTextureUsage.TEXTURE_BINDING |
-        GPUTextureUsage.COPY_DST |
-        GPUTextureUsage.RENDER_ATTACHMENT,
-    });
-    if (!this.uploadCanvasToTexture(texture, sourceCanvas)) {
-      texture.destroy();
-      return null;
-    }
-    const view = texture.createView();
-    this.transformSourceTextures.set(transform.sourceId, {
-      texture,
-      view,
-      width: sourceCanvas.width,
-      height: sourceCanvas.height,
-    });
-    return view;
-  }
-
-  private uploadCanvasToTexture(texture: GPUTexture, canvas: HTMLCanvasElement): boolean {
-    const width = canvas.width;
-    const height = canvas.height;
-    if (width <= 0 || height <= 0) {
-      return false;
-    }
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    if (!ctx) {
-      return false;
-    }
-    const image = ctx.getImageData(0, 0, width, height);
-    const rowBytes = width * 4;
-    const bytesPerRow = alignTo(rowBytes, 256);
-    let upload: Uint8Array<ArrayBuffer>;
-
-    if (bytesPerRow === rowBytes) {
-      upload = new Uint8Array(new ArrayBuffer(image.data.length));
-      upload.set(image.data);
-    } else {
-      upload = new Uint8Array(new ArrayBuffer(bytesPerRow * height));
-      for (let y = 0; y < height; y += 1) {
-        const srcStart = y * rowBytes;
-        const dstStart = y * bytesPerRow;
-        upload.set(image.data.subarray(srcStart, srcStart + rowBytes), dstStart);
-      }
-    }
-
-    this.device.queue.writeTexture(
-      { texture },
-      upload,
-      { bytesPerRow, rowsPerImage: height },
-      { width, height }
-    );
-    return true;
-  }
-
-  private blendLayerIntoCurrent(args: {
-    encoder: GPUCommandEncoder;
-    current: TileSourceRef;
-    layer: GpuRenderableLayer;
-    source: TileSourceRef;
-    tileRect: TileRect;
-  }): TileSourceRef {
-    const { encoder, current, layer, source, tileRect } = args;
-    const opacity = Math.max(0, Math.min(1, layer.opacity / 100));
-    if (opacity <= 0) {
-      return current;
-    }
-
-    const target =
-      current.source === 'work-a'
-        ? {
-            texture: this.workTileTextureB,
-            view: this.workTileViewB,
-            source: 'work-b' as const,
-          }
-        : {
-            texture: this.workTileTextureA,
-            view: this.workTileViewA,
-            source: 'work-a' as const,
-          };
-
-    this.renderLayerBlendPass({
-      encoder,
-      targetView: target.view,
-      baseView: current.view,
-      sourceView: source.view,
-      tileRect,
-      layerOpacity: opacity,
-      blendMode: this.normalizeBlendMode(layer.blendMode),
-    });
-
-    return target;
-  }
-
-  private drawDisplayTileInstances(args: {
-    pass: GPURenderPassEncoder;
-    tileView: GPUTextureView;
-    tileRect: TileRect;
-    uniformIndex: number;
-    tilingPreviewEnabled: boolean;
-  }): number {
-    const { pass, tileView, tileRect, uniformIndex, tilingPreviewEnabled } = args;
-    if (!tilingPreviewEnabled) {
-      return this.drawDisplayTile({
-        pass,
-        tileView,
-        tileRect,
-        uniformIndex,
-        canvasWidth: this.presentationWidth,
-        canvasHeight: this.presentationHeight,
-      })
-        ? 1
-        : 0;
-    }
-
-    let drawCount = 0;
-    for (const offset of TILING_PREVIEW_CELL_OFFSETS) {
-      const drawOffsetX = (offset.x + 1) * this.width;
-      const drawOffsetY = (offset.y + 1) * this.height;
-      const drawn = this.drawDisplayTile({
-        pass,
-        tileView,
-        tileRect,
-        uniformIndex: uniformIndex + drawCount,
-        canvasWidth: this.presentationWidth,
-        canvasHeight: this.presentationHeight,
-        drawOffsetX,
-        drawOffsetY,
-      });
-      if (drawn) {
-        drawCount += 1;
-      }
-    }
-    return drawCount;
-  }
-
-  private drawDisplayTile(args: {
-    pass: GPURenderPassEncoder;
-    tileView: GPUTextureView;
-    tileRect: TileRect;
-    uniformIndex: number;
-    canvasWidth: number;
-    canvasHeight: number;
-    drawOffsetX?: number;
-    drawOffsetY?: number;
-  }): boolean {
-    const {
-      pass,
-      tileView,
-      tileRect,
-      uniformIndex,
-      canvasWidth,
-      canvasHeight,
-      drawOffsetX = 0,
-      drawOffsetY = 0,
-    } = args;
-    const displayRect: TileRect = {
-      originX: tileRect.originX + drawOffsetX,
-      originY: tileRect.originY + drawOffsetY,
-      width: tileRect.width,
-      height: tileRect.height,
-    };
-    const viewport = computeClampedDisplayViewport(displayRect, canvasWidth, canvasHeight);
-    if (!viewport) return false;
-    const uniformOffset = this.writeUniforms(uniformIndex, {
-      canvasWidth,
-      canvasHeight,
-      tileOriginX: displayRect.originX,
-      tileOriginY: displayRect.originY,
-      positionOriginX: 0,
-      positionOriginY: 0,
-      strokeOpacity: 0,
-      compositeMode: 'paint',
-      applyDither: false,
-      ditherStrength: DEFAULT_DITHER_STRENGTH,
-      renderScale: 1,
-    });
-
-    const bindGroup = this.device.createBindGroup({
-      layout: this.bindGroupLayout,
-      entries: [
-        { binding: 0, resource: { buffer: this.uniformBuffer, size: UNIFORM_STRUCT_BYTES } },
-        { binding: 1, resource: tileView },
-        { binding: 2, resource: this.transparentScratchView },
-        { binding: 3, resource: this.whiteMaskView },
-      ],
-    });
-
-    pass.setViewport(viewport.x, viewport.y, viewport.width, viewport.height, 0, 1);
-    pass.setScissorRect(viewport.x, viewport.y, viewport.width, viewport.height);
-    pass.setBindGroup(0, bindGroup, [uniformOffset]);
-    pass.draw(6, 1, 0, 0);
-    return true;
-  }
-
-  private async composeFlattenedTileTexture(args: {
-    coord: TileCoord;
-    tileRect: TileRect;
-    layers: GpuRenderableLayer[];
-  }): Promise<GPUTexture> {
-    const { coord, tileRect, layers } = args;
-    const encoder = this.device.createCommandEncoder();
-
-    let current: TileSourceRef = {
-      texture: this.transparentLayerTexture,
-      view: this.transparentLayerView,
-      source: 'transparent',
-    };
-
-    for (const layer of layers) {
-      const source = this.resolveLayerTileRef(layer.id, coord);
-      current = this.blendLayerIntoCurrent({
-        encoder,
-        current,
-        layer,
-        source,
-        tileRect,
-      });
-    }
-
-    const copyTarget = this.createTempTileTexture();
-    encoder.copyTextureToTexture({ texture: current.texture }, { texture: copyTarget }, [
-      this.tileSize,
-      this.tileSize,
-      1,
-    ]);
-    this.device.queue.submit([encoder.finish()]);
-    await this.device.queue.onSubmittedWorkDone();
-    return copyTarget;
-  }
-
-  private async readbackTextureRectToImageData(args: {
-    texture: GPUTexture;
-    rect: TileRect;
-    out: Uint8ClampedArray;
-    destroyTextureAfterReadback: boolean;
-  }): Promise<void> {
-    const { texture, rect, out, destroyTextureAfterReadback } = args;
-    const bytesPerRow = computeReadbackBytesPerRow(rect.width);
-    const bufferSize = bytesPerRow * rect.height;
-    const readbackBuffer = this.device.createBuffer({
-      label: 'Export Tile Readback',
-      size: bufferSize,
-      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
-    });
-
-    try {
-      const encoder = this.device.createCommandEncoder();
-      encoder.copyTextureToBuffer(
-        { texture, origin: { x: 0, y: 0 } },
-        { buffer: readbackBuffer, bytesPerRow },
-        [rect.width, rect.height]
-      );
-      this.device.queue.submit([encoder.finish()]);
-      await readbackBuffer.mapAsync(GPUMapMode.READ);
-      const mapped = new Uint8Array(readbackBuffer.getMappedRange());
-      copyMappedRowsToImageData({
-        mapped,
-        bytesPerRow,
-        width: rect.width,
-        height: rect.height,
-        dest: out,
-        destWidth: this.width,
-        destX: rect.originX,
-        destY: rect.originY,
-      });
-    } finally {
-      if (readbackBuffer.mapState === 'mapped') {
-        readbackBuffer.unmap();
-      }
-      readbackBuffer.destroy();
-      if (destroyTextureAfterReadback) {
-        texture.destroy();
-      }
-    }
-  }
-
-  private renderLayerBlendPass(args: {
-    encoder: GPUCommandEncoder;
-    targetView: GPUTextureView;
-    baseView: GPUTextureView;
-    sourceView: GPUTextureView;
-    tileRect: TileRect;
-    layerOpacity: number;
-    blendMode: GpuRenderableLayer['blendMode'];
-  }): void {
-    const { encoder, targetView, baseView, sourceView, tileRect, layerOpacity, blendMode } = args;
-    const uniformOffset = this.nextLayerBlendUniformOffset();
-    const blendData = new ArrayBuffer(LAYER_BLEND_UNIFORM_BYTES);
-    const blendView = new DataView(blendData);
-    blendView.setUint32(0, this.encodeBlendMode(blendMode), true);
-    blendView.setFloat32(4, layerOpacity, true);
-    blendView.setFloat32(8, TRANSPARENT_BACKDROP_EPS, true);
-    blendView.setUint32(12, 0, true);
-    blendView.setUint32(16, tileRect.originX >>> 0, true);
-    blendView.setUint32(20, tileRect.originY >>> 0, true);
-    blendView.setUint32(24, 0, true);
-    blendView.setUint32(28, 0, true);
-    this.device.queue.writeBuffer(this.layerBlendUniformBuffer, uniformOffset, blendData);
-
-    const bindGroup = this.device.createBindGroup({
-      layout: this.layerBlendBindGroupLayout,
-      entries: [
-        {
-          binding: 0,
-          resource: {
-            buffer: this.layerBlendUniformBuffer,
-            offset: uniformOffset,
-            size: LAYER_BLEND_UNIFORM_BYTES,
-          },
-        },
-        { binding: 1, resource: baseView },
-        { binding: 2, resource: sourceView },
-      ],
-    });
-
-    const pass = encoder.beginRenderPass({
-      colorAttachments: [
-        {
-          view: targetView,
-          clearValue: { r: 0, g: 0, b: 0, a: 0 },
-          loadOp: 'clear',
-          storeOp: 'store',
-        },
-      ],
-    });
-    pass.setPipeline(this.layerBlendPipeline);
-    pass.setBindGroup(0, bindGroup);
-    pass.setViewport(0, 0, tileRect.width, tileRect.height, 0, 1);
-    pass.setScissorRect(0, 0, tileRect.width, tileRect.height);
-    pass.draw(6, 1, 0, 0);
-    pass.end();
   }
 
   private normalizeBlendMode(
@@ -2664,549 +1888,6 @@ export class GpuCanvasRenderer {
     );
   }
 
-  private renderCompositePass(args: {
-    encoder: GPUCommandEncoder;
-    targetView: GPUTextureView;
-    tileView: GPUTextureView;
-    scratchView: GPUTextureView;
-    selectionView: GPUTextureView;
-    tileRect: TileRect;
-    drawRegion?: TileDrawRegion;
-    strokeOpacity: number;
-    compositeMode: StrokeCompositeMode;
-    renderScale: number;
-    applyDither: boolean;
-    ditherStrength: number;
-    loadExistingTarget?: boolean;
-    uniformIndex: number;
-  }): void {
-    const {
-      encoder,
-      targetView,
-      tileView,
-      scratchView,
-      selectionView,
-      tileRect,
-      drawRegion,
-      strokeOpacity,
-      compositeMode,
-      renderScale,
-      applyDither,
-      ditherStrength,
-      loadExistingTarget,
-      uniformIndex,
-    } = args;
-
-    const uniformOffset = this.writeUniforms(uniformIndex, {
-      canvasWidth: this.width,
-      canvasHeight: this.height,
-      tileOriginX: tileRect.originX,
-      tileOriginY: tileRect.originY,
-      positionOriginX: tileRect.originX,
-      positionOriginY: tileRect.originY,
-      strokeOpacity,
-      compositeMode,
-      applyDither,
-      ditherStrength,
-      renderScale,
-    });
-
-    const bindGroup = this.device.createBindGroup({
-      layout: this.bindGroupLayout,
-      entries: [
-        { binding: 0, resource: { buffer: this.uniformBuffer, size: UNIFORM_STRUCT_BYTES } },
-        { binding: 1, resource: tileView },
-        { binding: 2, resource: scratchView },
-        { binding: 3, resource: selectionView },
-      ],
-    });
-
-    const pass = encoder.beginRenderPass({
-      colorAttachments: [
-        {
-          view: targetView,
-          clearValue: { r: 0, g: 0, b: 0, a: 0 },
-          loadOp: loadExistingTarget ? 'load' : 'clear',
-          storeOp: 'store',
-        },
-      ],
-    });
-
-    pass.setPipeline(this.commitPipeline);
-    pass.setBindGroup(0, bindGroup, [uniformOffset]);
-    const viewport = drawRegion ?? { x: 0, y: 0, width: tileRect.width, height: tileRect.height };
-    pass.setViewport(viewport.x, viewport.y, viewport.width, viewport.height, 0, 1);
-    pass.setScissorRect(viewport.x, viewport.y, viewport.width, viewport.height);
-    pass.draw(6, 1, 0, 0);
-    pass.end();
-  }
-
-  private renderGradientCompositePass(args: {
-    encoder: GPUCommandEncoder;
-    targetView: GPUTextureView;
-    tileView: GPUTextureView;
-    selectionView: GPUTextureView;
-    tileRect: TileRect;
-    drawRegion?: TileDrawRegion;
-    gradient: GpuGradientRenderParams;
-    loadExistingTarget?: boolean;
-  }): void {
-    const {
-      encoder,
-      targetView,
-      tileView,
-      selectionView,
-      tileRect,
-      drawRegion,
-      gradient,
-      loadExistingTarget,
-    } = args;
-    const uniformOffset = this.writeGradientUniforms({
-      canvasWidth: this.width,
-      canvasHeight: this.height,
-      tileOriginX: tileRect.originX,
-      tileOriginY: tileRect.originY,
-      startX: gradient.start.x,
-      startY: gradient.start.y,
-      endX: gradient.end.x,
-      endY: gradient.end.y,
-      opacity: Math.max(0, Math.min(1, gradient.opacity)),
-      ditherEnabled: gradient.dither,
-      ditherStrength: DEFAULT_DITHER_STRENGTH,
-      shape: this.encodeGradientShape(gradient.shape),
-      blendMode: this.encodeBlendMode(gradient.blendMode),
-      transparentBackdropEps: TRANSPARENT_BACKDROP_EPS,
-    });
-
-    const bindGroup = this.device.createBindGroup({
-      layout: this.gradientBindGroupLayout,
-      entries: [
-        {
-          binding: 0,
-          resource: {
-            buffer: this.gradientUniformBuffer,
-            size: GRADIENT_UNIFORM_BYTES,
-          },
-        },
-        { binding: 1, resource: tileView },
-        { binding: 2, resource: selectionView },
-        { binding: 3, resource: this.gradientRampLut.getTextureView() },
-        { binding: 4, resource: this.gradientRampLut.getSampler() },
-      ],
-    });
-
-    const pass = encoder.beginRenderPass({
-      colorAttachments: [
-        {
-          view: targetView,
-          clearValue: { r: 0, g: 0, b: 0, a: 0 },
-          loadOp: loadExistingTarget ? 'load' : 'clear',
-          storeOp: 'store',
-        },
-      ],
-    });
-    pass.setPipeline(this.gradientPipeline);
-    pass.setBindGroup(0, bindGroup, [uniformOffset]);
-    const viewport = drawRegion ?? { x: 0, y: 0, width: tileRect.width, height: tileRect.height };
-    pass.setViewport(viewport.x, viewport.y, viewport.width, viewport.height, 0, 1);
-    pass.setScissorRect(viewport.x, viewport.y, viewport.width, viewport.height);
-    pass.draw(6, 1, 0, 0);
-    pass.end();
-  }
-
-  private renderCurvesCompositePass(args: {
-    encoder: GPUCommandEncoder;
-    targetView: GPUTextureView;
-    tileView: GPUTextureView;
-    selectionView: GPUTextureView;
-    tileRect: TileRect;
-    drawRegion?: TileDrawRegion;
-    curves: GpuCurvesRenderParams;
-    loadExistingTarget?: boolean;
-  }): void {
-    const {
-      encoder,
-      targetView,
-      tileView,
-      selectionView,
-      tileRect,
-      drawRegion,
-      loadExistingTarget,
-    } = args;
-    const uniformOffset = this.writeCurvesUniforms({
-      canvasWidth: this.width,
-      canvasHeight: this.height,
-      tileOriginX: tileRect.originX,
-      tileOriginY: tileRect.originY,
-    });
-
-    const bindGroup = this.device.createBindGroup({
-      layout: this.curvesBindGroupLayout,
-      entries: [
-        {
-          binding: 0,
-          resource: {
-            buffer: this.curvesUniformBuffer,
-            size: CURVES_UNIFORM_BYTES,
-          },
-        },
-        { binding: 1, resource: tileView },
-        { binding: 2, resource: selectionView },
-        { binding: 3, resource: this.curvesLut.getTextureView('rgb') },
-        { binding: 4, resource: this.curvesLut.getTextureView('red') },
-        { binding: 5, resource: this.curvesLut.getTextureView('green') },
-        { binding: 6, resource: this.curvesLut.getTextureView('blue') },
-      ],
-    });
-
-    const pass = encoder.beginRenderPass({
-      colorAttachments: [
-        {
-          view: targetView,
-          clearValue: { r: 0, g: 0, b: 0, a: 0 },
-          loadOp: loadExistingTarget ? 'load' : 'clear',
-          storeOp: 'store',
-        },
-      ],
-    });
-    pass.setPipeline(this.curvesPipeline);
-    pass.setBindGroup(0, bindGroup, [uniformOffset]);
-    const viewport = drawRegion ?? { x: 0, y: 0, width: tileRect.width, height: tileRect.height };
-    pass.setViewport(viewport.x, viewport.y, viewport.width, viewport.height, 0, 1);
-    pass.setScissorRect(viewport.x, viewport.y, viewport.width, viewport.height);
-    pass.draw(6, 1, 0, 0);
-    pass.end();
-  }
-
-  private renderSelectionFillCompositePass(args: {
-    encoder: GPUCommandEncoder;
-    targetView: GPUTextureView;
-    tileView: GPUTextureView;
-    selectionView: GPUTextureView;
-    tileRect: TileRect;
-    drawRegion?: TileDrawRegion;
-    fillColor: [number, number, number, number];
-    loadExistingTarget?: boolean;
-  }): void {
-    const {
-      encoder,
-      targetView,
-      tileView,
-      selectionView,
-      tileRect,
-      drawRegion,
-      fillColor,
-      loadExistingTarget,
-    } = args;
-    const uniformOffset = this.writeSelectionFillUniforms({
-      canvasWidth: this.width,
-      canvasHeight: this.height,
-      tileOriginX: tileRect.originX,
-      tileOriginY: tileRect.originY,
-      fillColor,
-    });
-
-    const bindGroup = this.device.createBindGroup({
-      layout: this.selectionFillBindGroupLayout,
-      entries: [
-        {
-          binding: 0,
-          resource: {
-            buffer: this.selectionFillUniformBuffer,
-            size: SELECTION_FILL_UNIFORM_BYTES,
-          },
-        },
-        { binding: 1, resource: tileView },
-        { binding: 2, resource: selectionView },
-      ],
-    });
-
-    const pass = encoder.beginRenderPass({
-      colorAttachments: [
-        {
-          view: targetView,
-          clearValue: { r: 0, g: 0, b: 0, a: 0 },
-          loadOp: loadExistingTarget ? 'load' : 'clear',
-          storeOp: 'store',
-        },
-      ],
-    });
-    pass.setPipeline(this.selectionFillPipeline);
-    pass.setBindGroup(0, bindGroup, [uniformOffset]);
-    const viewport = drawRegion ?? { x: 0, y: 0, width: tileRect.width, height: tileRect.height };
-    pass.setViewport(viewport.x, viewport.y, viewport.width, viewport.height, 0, 1);
-    pass.setScissorRect(viewport.x, viewport.y, viewport.width, viewport.height);
-    pass.draw(6, 1, 0, 0);
-    pass.end();
-  }
-
-  private renderTransformCompositePass(args: {
-    encoder: GPUCommandEncoder;
-    targetTexture: GPUTexture;
-    targetView: GPUTextureView;
-    tileView: GPUTextureView;
-    sourceView: GPUTextureView;
-    selectionView: GPUTextureView;
-    tileRect: TileRect;
-    drawRegion?: TileDrawRegion;
-    transform: GpuTransformRenderParams;
-    candidateCells?: readonly GpuTransformRenderParams['cells'][number][];
-    loadExistingTarget?: boolean;
-  }): boolean {
-    const {
-      encoder,
-      targetTexture,
-      targetView,
-      tileView,
-      sourceView,
-      selectionView,
-      tileRect,
-      drawRegion,
-      transform,
-      candidateCells,
-      loadExistingTarget,
-    } = args;
-    const cells =
-      candidateCells && candidateCells.length > 0
-        ? candidateCells
-        : transform.cells.length > 0
-          ? transform.cells
-          : [
-              {
-                row: 0,
-                col: 0,
-                inverseMatrix: [1, 0, 0, 0, 1, 0, 0, 0, 1] as const,
-                destinationQuad: transform.quad,
-              },
-            ];
-    if (candidateCells && candidateCells.length <= 0) return false;
-
-    let hasRenderedAnyCell = false;
-    let baseSourceView = tileView;
-    const cellRenderQueue: Array<{
-      cell: (typeof cells)[number];
-      viewport: TileDrawRegion;
-    }> = [];
-    for (const cell of cells) {
-      const cellDrawRegion = this.resolveTransformCellDrawRegion({
-        tileRect,
-        baseDrawRegion: drawRegion,
-        destinationQuad: cell.destinationQuad,
-      });
-      if (!cellDrawRegion) continue;
-      cellRenderQueue.push({ cell, viewport: cellDrawRegion });
-    }
-    if (cellRenderQueue.length <= 0) return false;
-
-    const renderCell = (
-      cell: (typeof cells)[number],
-      viewport: TileDrawRegion,
-      loadOp: GPULoadOp
-    ): void => {
-      const uniformOffset = this.writeTransformUniforms({
-        canvasWidth: this.width,
-        canvasHeight: this.height,
-        tileOriginX: tileRect.originX,
-        tileOriginY: tileRect.originY,
-        sourceBounds: transform.sourceBounds,
-        sourceEdgePaddingPx: transform.sourceEdgePaddingPx,
-        clampSourceSamplingToBounds: transform.clampSourceSamplingToBounds,
-        inverseMatrix: cell.inverseMatrix,
-        destinationQuad: cell.destinationQuad,
-        quality: transform.quality,
-        clipToCell: true,
-      });
-
-      const bindGroup = this.device.createBindGroup({
-        layout: this.transformBindGroupLayout,
-        entries: [
-          {
-            binding: 0,
-            resource: {
-              buffer: this.transformUniformBuffer,
-              size: TRANSFORM_UNIFORM_BYTES,
-            },
-          },
-          { binding: 1, resource: baseSourceView },
-          { binding: 2, resource: sourceView },
-          { binding: 3, resource: selectionView },
-        ],
-      });
-
-      const pass = encoder.beginRenderPass({
-        colorAttachments: [
-          {
-            view: targetView,
-            clearValue: { r: 0, g: 0, b: 0, a: 0 },
-            loadOp,
-            storeOp: 'store',
-          },
-        ],
-      });
-      pass.setPipeline(this.transformPipeline);
-      pass.setBindGroup(0, bindGroup, [uniformOffset]);
-      pass.setViewport(viewport.x, viewport.y, viewport.width, viewport.height, 0, 1);
-      pass.setScissorRect(viewport.x, viewport.y, viewport.width, viewport.height);
-      pass.draw(3, 1, 0, 0);
-      pass.end();
-      hasRenderedAnyCell = true;
-    };
-
-    const firstEntry = cellRenderQueue[0];
-    if (!firstEntry) return false;
-    renderCell(firstEntry.cell, firstEntry.viewport, loadExistingTarget ? 'load' : 'clear');
-    if (hasRenderedAnyCell && cellRenderQueue.length > 1) {
-      encoder.copyTextureToTexture(
-        { texture: targetTexture },
-        { texture: this.transformCellPingTexture },
-        [this.tileSize, this.tileSize, 1]
-      );
-      baseSourceView = this.transformCellPingView;
-    }
-
-    for (let i = 1; i < cellRenderQueue.length; i += 1) {
-      const entry = cellRenderQueue[i];
-      if (!entry) continue;
-      renderCell(entry.cell, entry.viewport, 'load');
-      if (hasRenderedAnyCell && i < cellRenderQueue.length - 1) {
-        encoder.copyTextureToTexture(
-          { texture: targetTexture },
-          { texture: this.transformCellPingTexture },
-          [this.tileSize, this.tileSize, 1]
-        );
-        baseSourceView = this.transformCellPingView;
-      }
-    }
-    return hasRenderedAnyCell;
-  }
-
-  private resolveTransformCellDrawRegion(args: {
-    tileRect: TileRect;
-    baseDrawRegion?: TileDrawRegion;
-    destinationQuad: readonly [number, number, number, number, number, number, number, number];
-  }): TileDrawRegion | null {
-    const { tileRect, baseDrawRegion, destinationQuad } = args;
-    const minX = Math.min(
-      destinationQuad[0] ?? 0,
-      destinationQuad[2] ?? 0,
-      destinationQuad[4] ?? 0,
-      destinationQuad[6] ?? 0
-    );
-    const maxX = Math.max(
-      destinationQuad[0] ?? 0,
-      destinationQuad[2] ?? 0,
-      destinationQuad[4] ?? 0,
-      destinationQuad[6] ?? 0
-    );
-    const minY = Math.min(
-      destinationQuad[1] ?? 0,
-      destinationQuad[3] ?? 0,
-      destinationQuad[5] ?? 0,
-      destinationQuad[7] ?? 0
-    );
-    const maxY = Math.max(
-      destinationQuad[1] ?? 0,
-      destinationQuad[3] ?? 0,
-      destinationQuad[5] ?? 0,
-      destinationQuad[7] ?? 0
-    );
-
-    let left = Math.floor(minX - TRANSFORM_CELL_EPSILON) - tileRect.originX;
-    let top = Math.floor(minY - TRANSFORM_CELL_EPSILON) - tileRect.originY;
-    let right = Math.ceil(maxX + TRANSFORM_CELL_EPSILON) - tileRect.originX;
-    let bottom = Math.ceil(maxY + TRANSFORM_CELL_EPSILON) - tileRect.originY;
-
-    left = Math.max(0, left);
-    top = Math.max(0, top);
-    right = Math.min(tileRect.width, right);
-    bottom = Math.min(tileRect.height, bottom);
-
-    if (baseDrawRegion) {
-      left = Math.max(left, baseDrawRegion.x);
-      top = Math.max(top, baseDrawRegion.y);
-      right = Math.min(right, baseDrawRegion.x + baseDrawRegion.width);
-      bottom = Math.min(bottom, baseDrawRegion.y + baseDrawRegion.height);
-    }
-    if (right <= left || bottom <= top) return null;
-    return {
-      x: left,
-      y: top,
-      width: right - left,
-      height: bottom - top,
-    };
-  }
-
-  private bucketTransformCellsByTiles(
-    transform: GpuTransformRenderParams,
-    tiles: readonly TileCoord[]
-  ): Map<string, GpuTransformRenderParams['cells']> {
-    const buckets = new Map<string, GpuTransformRenderParams['cells']>();
-    if (tiles.length <= 0) return buckets;
-
-    let minTileX = Number.POSITIVE_INFINITY;
-    let minTileY = Number.POSITIVE_INFINITY;
-    let maxTileX = Number.NEGATIVE_INFINITY;
-    let maxTileY = Number.NEGATIVE_INFINITY;
-    for (const tile of tiles) {
-      minTileX = Math.min(minTileX, tile.x);
-      minTileY = Math.min(minTileY, tile.y);
-      maxTileX = Math.max(maxTileX, tile.x);
-      maxTileY = Math.max(maxTileY, tile.y);
-    }
-    if (
-      !Number.isFinite(minTileX) ||
-      !Number.isFinite(minTileY) ||
-      !Number.isFinite(maxTileX) ||
-      !Number.isFinite(maxTileY)
-    ) {
-      return buckets;
-    }
-
-    const cells =
-      transform.cells.length > 0
-        ? transform.cells
-        : [
-            {
-              row: 0,
-              col: 0,
-              inverseMatrix: [1, 0, 0, 0, 1, 0, 0, 0, 1] as const,
-              destinationQuad: transform.quad,
-            },
-          ];
-    for (const cell of cells) {
-      const quad = cell.destinationQuad;
-      const minX = Math.min(quad[0] ?? 0, quad[2] ?? 0, quad[4] ?? 0, quad[6] ?? 0);
-      const maxX = Math.max(quad[0] ?? 0, quad[2] ?? 0, quad[4] ?? 0, quad[6] ?? 0);
-      const minY = Math.min(quad[1] ?? 0, quad[3] ?? 0, quad[5] ?? 0, quad[7] ?? 0);
-      const maxY = Math.max(quad[1] ?? 0, quad[3] ?? 0, quad[5] ?? 0, quad[7] ?? 0);
-
-      let startTileX = Math.floor((minX - TRANSFORM_CELL_EPSILON) / this.tileSize);
-      let endTileXExclusive = Math.ceil((maxX + TRANSFORM_CELL_EPSILON) / this.tileSize);
-      let startTileY = Math.floor((minY - TRANSFORM_CELL_EPSILON) / this.tileSize);
-      let endTileYExclusive = Math.ceil((maxY + TRANSFORM_CELL_EPSILON) / this.tileSize);
-
-      startTileX = Math.max(minTileX, startTileX);
-      startTileY = Math.max(minTileY, startTileY);
-      endTileXExclusive = Math.min(maxTileX + 1, endTileXExclusive);
-      endTileYExclusive = Math.min(maxTileY + 1, endTileYExclusive);
-
-      if (endTileXExclusive <= startTileX || endTileYExclusive <= startTileY) continue;
-      for (let tileY = startTileY; tileY < endTileYExclusive; tileY += 1) {
-        for (let tileX = startTileX; tileX < endTileXExclusive; tileX += 1) {
-          const key = `${tileX}_${tileY}`;
-          let bucket = buckets.get(key);
-          if (!bucket) {
-            bucket = [];
-            buckets.set(key, bucket);
-          }
-          bucket.push(cell);
-        }
-      }
-    }
-
-    return buckets;
-  }
-
   private syncCanvasDimensionsIfNeeded(): void {
     const canvasWidth = this.canvas.width;
     const canvasHeight = this.canvas.height;
@@ -3220,248 +1901,6 @@ export class GpuCanvasRenderer {
     });
   }
 
-  private writeGradientUniforms(args: {
-    canvasWidth: number;
-    canvasHeight: number;
-    tileOriginX: number;
-    tileOriginY: number;
-    startX: number;
-    startY: number;
-    endX: number;
-    endY: number;
-    opacity: number;
-    ditherEnabled: boolean;
-    ditherStrength: number;
-    shape: number;
-    blendMode: number;
-    transparentBackdropEps: number;
-  }): number {
-    const offset = this.nextGradientUniformOffset();
-    const data = new ArrayBuffer(GRADIENT_UNIFORM_BYTES);
-    const view = new DataView(data);
-    view.setUint32(0, args.canvasWidth >>> 0, true);
-    view.setUint32(4, args.canvasHeight >>> 0, true);
-    view.setUint32(8, args.tileOriginX >>> 0, true);
-    view.setUint32(12, args.tileOriginY >>> 0, true);
-    view.setFloat32(16, args.startX, true);
-    view.setFloat32(20, args.startY, true);
-    view.setFloat32(24, args.endX, true);
-    view.setFloat32(28, args.endY, true);
-    view.setFloat32(32, args.opacity, true);
-    view.setUint32(36, args.ditherEnabled ? 1 : 0, true);
-    view.setFloat32(40, args.ditherStrength, true);
-    view.setUint32(44, args.shape >>> 0, true);
-    view.setUint32(48, args.blendMode >>> 0, true);
-    view.setFloat32(52, args.transparentBackdropEps, true);
-    view.setUint32(56, 0, true);
-    view.setUint32(60, 0, true);
-    this.device.queue.writeBuffer(this.gradientUniformBuffer, offset, data);
-    return offset;
-  }
-
-  private writeCurvesUniforms(args: {
-    canvasWidth: number;
-    canvasHeight: number;
-    tileOriginX: number;
-    tileOriginY: number;
-  }): number {
-    const offset = this.nextCurvesUniformOffset();
-    const data = new ArrayBuffer(CURVES_UNIFORM_BYTES);
-    const view = new DataView(data);
-    view.setUint32(0, args.canvasWidth >>> 0, true);
-    view.setUint32(4, args.canvasHeight >>> 0, true);
-    view.setUint32(8, args.tileOriginX >>> 0, true);
-    view.setUint32(12, args.tileOriginY >>> 0, true);
-    view.setUint32(16, 0, true);
-    view.setUint32(20, 0, true);
-    view.setUint32(24, 0, true);
-    view.setUint32(28, 0, true);
-    this.device.queue.writeBuffer(this.curvesUniformBuffer, offset, data);
-    return offset;
-  }
-
-  private writeSelectionFillUniforms(args: {
-    canvasWidth: number;
-    canvasHeight: number;
-    tileOriginX: number;
-    tileOriginY: number;
-    fillColor: [number, number, number, number];
-  }): number {
-    const offset = this.nextSelectionFillUniformOffset();
-    const data = new ArrayBuffer(SELECTION_FILL_UNIFORM_BYTES);
-    const view = new DataView(data);
-    view.setUint32(0, args.canvasWidth >>> 0, true);
-    view.setUint32(4, args.canvasHeight >>> 0, true);
-    view.setUint32(8, args.tileOriginX >>> 0, true);
-    view.setUint32(12, args.tileOriginY >>> 0, true);
-    view.setFloat32(16, args.fillColor[0], true);
-    view.setFloat32(20, args.fillColor[1], true);
-    view.setFloat32(24, args.fillColor[2], true);
-    view.setFloat32(28, args.fillColor[3], true);
-    this.device.queue.writeBuffer(this.selectionFillUniformBuffer, offset, data);
-    return offset;
-  }
-
-  private writeTransformUniforms(args: {
-    canvasWidth: number;
-    canvasHeight: number;
-    tileOriginX: number;
-    tileOriginY: number;
-    sourceBounds: Rect | null;
-    sourceEdgePaddingPx: number;
-    clampSourceSamplingToBounds: boolean;
-    inverseMatrix:
-      | readonly [number, number, number, number, number, number, number, number, number]
-      | undefined;
-    destinationQuad: readonly [number, number, number, number, number, number, number, number];
-    quality: GpuTransformRenderParams['quality'];
-    clipToCell: boolean;
-  }): number {
-    const offset = this.nextTransformUniformOffset();
-    const data = new ArrayBuffer(TRANSFORM_UNIFORM_BYTES);
-    const view = new DataView(data);
-    const matrix = args.inverseMatrix ?? ([1, 0, 0, 0, 1, 0, 0, 0, 1] as const);
-    const sourceBounds = args.sourceBounds ?? {
-      left: 0,
-      top: 0,
-      right: args.canvasWidth,
-      bottom: args.canvasHeight,
-    };
-
-    view.setUint32(0, args.tileOriginX >>> 0, true);
-    view.setUint32(4, args.tileOriginY >>> 0, true);
-    view.setUint32(8, args.canvasWidth >>> 0, true);
-    view.setUint32(12, args.canvasHeight >>> 0, true);
-
-    view.setFloat32(16, matrix[0] ?? 1, true);
-    view.setFloat32(20, matrix[1] ?? 0, true);
-    view.setFloat32(24, matrix[2] ?? 0, true);
-    view.setFloat32(28, 0, true);
-
-    view.setFloat32(32, matrix[3] ?? 0, true);
-    view.setFloat32(36, matrix[4] ?? 1, true);
-    view.setFloat32(40, matrix[5] ?? 0, true);
-    view.setFloat32(44, 0, true);
-
-    view.setFloat32(48, matrix[6] ?? 0, true);
-    view.setFloat32(52, matrix[7] ?? 0, true);
-    view.setFloat32(56, matrix[8] ?? 1, true);
-    view.setFloat32(60, 0, true);
-
-    view.setFloat32(64, sourceBounds.left, true);
-    view.setFloat32(68, sourceBounds.top, true);
-    view.setFloat32(72, sourceBounds.right, true);
-    view.setFloat32(76, sourceBounds.bottom, true);
-
-    view.setFloat32(80, args.destinationQuad[0] ?? 0, true);
-    view.setFloat32(84, args.destinationQuad[1] ?? 0, true);
-    view.setFloat32(88, args.destinationQuad[2] ?? 0, true);
-    view.setFloat32(92, args.destinationQuad[3] ?? 0, true);
-
-    view.setFloat32(96, args.destinationQuad[4] ?? 0, true);
-    view.setFloat32(100, args.destinationQuad[5] ?? 0, true);
-    view.setFloat32(104, args.destinationQuad[6] ?? 0, true);
-    view.setFloat32(108, args.destinationQuad[7] ?? 0, true);
-
-    view.setUint32(112, args.quality === 'commit' ? 1 : 0, true);
-    view.setUint32(116, args.clipToCell ? 1 : 0, true);
-    view.setFloat32(120, Math.max(0, args.sourceEdgePaddingPx), true);
-    view.setUint32(124, args.clampSourceSamplingToBounds ? 1 : 0, true);
-    this.device.queue.writeBuffer(this.transformUniformBuffer, offset, data);
-    return offset;
-  }
-
-  private resolveSelectionFillColor(
-    color: string,
-    opacity: number
-  ): [number, number, number, number] {
-    const alpha = Number.isFinite(opacity) ? Math.max(0, Math.min(1, opacity)) : 1;
-    const normalized = color.trim().startsWith('#') ? color.trim().slice(1) : color.trim();
-    const expanded =
-      normalized.length === 3
-        ? normalized
-            .split('')
-            .map((segment) => `${segment}${segment}`)
-            .join('')
-        : normalized;
-    if (!/^[0-9a-fA-F]{6}$/.test(expanded)) {
-      return [0, 0, 0, alpha];
-    }
-    const r = Number.parseInt(expanded.slice(0, 2), 16) / 255;
-    const g = Number.parseInt(expanded.slice(2, 4), 16) / 255;
-    const b = Number.parseInt(expanded.slice(4, 6), 16) / 255;
-    return [r, g, b, alpha];
-  }
-
-  private toGradientLutInput(gradient: GpuGradientRenderParams): GradientRampLutUpdateInput {
-    return {
-      colorStops: gradient.colorStops,
-      opacityStops: gradient.opacityStops,
-      reverse: gradient.reverse,
-      transparency: gradient.transparency,
-      foregroundColor: gradient.foregroundColor,
-      backgroundColor: gradient.backgroundColor,
-    };
-  }
-
-  private encodeGradientShape(shape: GpuGradientRenderParams['shape']): number {
-    switch (shape) {
-      case 'radial':
-        return 1;
-      case 'angle':
-        return 2;
-      case 'reflected':
-        return 3;
-      case 'diamond':
-        return 4;
-      case 'linear':
-      default:
-        return 0;
-    }
-  }
-
-  private writeUniforms(
-    index: number,
-    args: {
-      canvasWidth: number;
-      canvasHeight: number;
-      tileOriginX: number;
-      tileOriginY: number;
-      positionOriginX: number;
-      positionOriginY: number;
-      strokeOpacity: number;
-      compositeMode: StrokeCompositeMode;
-      applyDither: boolean;
-      ditherStrength: number;
-      renderScale: number;
-    }
-  ): number {
-    const offset = index * this.uniformStride;
-    const view = new DataView(this.uniformData);
-    view.setUint32(0, args.canvasWidth, true);
-    view.setUint32(4, args.canvasHeight, true);
-    view.setUint32(8, args.tileOriginX, true);
-    view.setUint32(12, args.tileOriginY, true);
-    view.setUint32(16, args.positionOriginX, true);
-    view.setUint32(20, args.positionOriginY, true);
-    view.setFloat32(24, args.strokeOpacity, true);
-    view.setUint32(28, args.applyDither ? 1 : 0, true);
-    view.setFloat32(32, args.ditherStrength, true);
-    view.setFloat32(36, args.renderScale, true);
-    view.setUint32(40, args.compositeMode === 'erase' ? 1 : 0, true);
-    this.device.queue.writeBuffer(this.uniformBuffer, offset, this.uniformData);
-    return offset;
-  }
-
-  private createUniformBuffer(slots: number): GPUBuffer {
-    const size = Math.max(this.uniformStride, this.uniformStride * slots);
-    return this.device.createBuffer({
-      label: 'Tile Composite Uniforms',
-      size,
-      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-    });
-  }
-
   private ensureUniformBufferCapacity(drawCount: number): void {
     if (drawCount <= this.uniformSlots) return;
     let nextSlots = this.uniformSlots;
@@ -3470,15 +1909,11 @@ export class GpuCanvasRenderer {
     }
     this.uniformBuffer.destroy();
     this.uniformSlots = nextSlots;
-    this.uniformBuffer = this.createUniformBuffer(this.uniformSlots);
-  }
-
-  private createLayerBlendUniformBuffer(slots: number): GPUBuffer {
-    const size = Math.max(this.layerBlendUniformStride, this.layerBlendUniformStride * slots);
-    return this.device.createBuffer({
-      label: 'Tile Layer Blend Uniforms',
-      size,
-      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    this.uniformBuffer = createRendererUniformBuffer({
+      device: this.device,
+      label: 'Tile Composite Uniforms',
+      stride: this.uniformStride,
+      slots: this.uniformSlots,
     });
   }
 
@@ -3490,15 +1925,11 @@ export class GpuCanvasRenderer {
     }
     this.layerBlendUniformBuffer.destroy();
     this.layerBlendUniformSlots = nextSlots;
-    this.layerBlendUniformBuffer = this.createLayerBlendUniformBuffer(this.layerBlendUniformSlots);
-  }
-
-  private createGradientUniformBuffer(slots: number): GPUBuffer {
-    const size = Math.max(this.gradientUniformStride, this.gradientUniformStride * slots);
-    return this.device.createBuffer({
-      label: 'Tile Gradient Composite Uniforms',
-      size,
-      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    this.layerBlendUniformBuffer = createRendererUniformBuffer({
+      device: this.device,
+      label: 'Tile Layer Blend Uniforms',
+      stride: this.layerBlendUniformStride,
+      slots: this.layerBlendUniformSlots,
     });
   }
 
@@ -3510,15 +1941,11 @@ export class GpuCanvasRenderer {
     }
     this.gradientUniformBuffer.destroy();
     this.gradientUniformSlots = nextSlots;
-    this.gradientUniformBuffer = this.createGradientUniformBuffer(this.gradientUniformSlots);
-  }
-
-  private createCurvesUniformBuffer(slots: number): GPUBuffer {
-    const size = Math.max(this.curvesUniformStride, this.curvesUniformStride * slots);
-    return this.device.createBuffer({
-      label: 'Tile Curves Composite Uniforms',
-      size,
-      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    this.gradientUniformBuffer = createRendererUniformBuffer({
+      device: this.device,
+      label: 'Tile Gradient Composite Uniforms',
+      stride: this.gradientUniformStride,
+      slots: this.gradientUniformSlots,
     });
   }
 
@@ -3530,15 +1957,11 @@ export class GpuCanvasRenderer {
     }
     this.curvesUniformBuffer.destroy();
     this.curvesUniformSlots = nextSlots;
-    this.curvesUniformBuffer = this.createCurvesUniformBuffer(this.curvesUniformSlots);
-  }
-
-  private createSelectionFillUniformBuffer(slots: number): GPUBuffer {
-    const size = Math.max(this.selectionFillUniformStride, this.selectionFillUniformStride * slots);
-    return this.device.createBuffer({
-      label: 'Tile Selection Fill Composite Uniforms',
-      size,
-      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    this.curvesUniformBuffer = createRendererUniformBuffer({
+      device: this.device,
+      label: 'Tile Curves Composite Uniforms',
+      stride: this.curvesUniformStride,
+      slots: this.curvesUniformSlots,
     });
   }
 
@@ -3550,17 +1973,11 @@ export class GpuCanvasRenderer {
     }
     this.selectionFillUniformBuffer.destroy();
     this.selectionFillUniformSlots = nextSlots;
-    this.selectionFillUniformBuffer = this.createSelectionFillUniformBuffer(
-      this.selectionFillUniformSlots
-    );
-  }
-
-  private createTransformUniformBuffer(slots: number): GPUBuffer {
-    const size = Math.max(this.transformUniformStride, this.transformUniformStride * slots);
-    return this.device.createBuffer({
-      label: 'Tile Transform Composite Uniforms',
-      size,
-      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    this.selectionFillUniformBuffer = createRendererUniformBuffer({
+      device: this.device,
+      label: 'Tile Selection Fill Composite Uniforms',
+      stride: this.selectionFillUniformStride,
+      slots: this.selectionFillUniformSlots,
     });
   }
 
@@ -3572,7 +1989,12 @@ export class GpuCanvasRenderer {
     }
     this.retireTransformUniformBuffer(this.transformUniformBuffer);
     this.transformUniformSlots = nextSlots;
-    this.transformUniformBuffer = this.createTransformUniformBuffer(this.transformUniformSlots);
+    this.transformUniformBuffer = createRendererUniformBuffer({
+      device: this.device,
+      label: 'Tile Transform Composite Uniforms',
+      stride: this.transformUniformStride,
+      slots: this.transformUniformSlots,
+    });
   }
 
   private estimateTransformUniformSlotsForTiles(
