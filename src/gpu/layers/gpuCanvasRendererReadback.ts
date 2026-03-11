@@ -8,10 +8,18 @@ import {
 import { GpuLayerStore, type TileCoord, type TileRect } from './GpuLayerStore';
 import type { GpuRenderableLayer } from '../types';
 
+type FlattenedTileSourceKind =
+  | 'transparent'
+  | 'layer'
+  | 'below-cache'
+  | 'work-a'
+  | 'work-b'
+  | 'active-preview';
+
 interface FlattenedTileSourceRef {
   texture: GPUTexture;
   view: GPUTextureView;
-  source: 'transparent' | 'layer' | 'below-cache' | 'work-a' | 'work-b' | 'active-preview';
+  source: FlattenedTileSourceKind;
 }
 
 export interface ReadbackTarget {

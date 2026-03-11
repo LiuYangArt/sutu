@@ -11,6 +11,10 @@ import { GpuLayerStore, type TileCoord, type TileRect } from './GpuLayerStore';
 import type { GpuStrokeHistoryStore } from './GpuStrokeHistoryStore';
 import { SelectionMaskGpu } from './SelectionMaskGpu';
 
+const GRADIENT_UNIFORM_BYTES = 64;
+const CURVES_UNIFORM_BYTES = 32;
+const SELECTION_FILL_UNIFORM_BYTES = 32;
+
 export interface CommitStrokeHistoryCapture {
   entryId: string;
   store: GpuStrokeHistoryStore;
@@ -522,7 +526,7 @@ export function renderGradientCompositePass(
         binding: 0,
         resource: {
           buffer: ctx.gradientUniformBuffer,
-          size: 64,
+          size: GRADIENT_UNIFORM_BYTES,
         },
       },
       { binding: 1, resource: tileView },
@@ -570,7 +574,7 @@ export function renderCurvesCompositePass(
         binding: 0,
         resource: {
           buffer: ctx.curvesUniformBuffer,
-          size: 32,
+          size: CURVES_UNIFORM_BYTES,
         },
       },
       { binding: 1, resource: tileView },
@@ -621,7 +625,7 @@ export function renderSelectionFillCompositePass(
         binding: 0,
         resource: {
           buffer: ctx.selectionFillUniformBuffer,
-          size: 32,
+          size: SELECTION_FILL_UNIFORM_BYTES,
         },
       },
       { binding: 1, resource: tileView },

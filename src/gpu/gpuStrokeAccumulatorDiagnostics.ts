@@ -1,5 +1,15 @@
 import type { Rect } from '@/utils/strokeBuffer';
 
+const DEFAULT_DIAGNOSTIC_COPY_BYTES_THRESHOLD = 64 * 1024 * 1024;
+const DEFAULT_DIAGNOSTIC_PENDING_THRESHOLD_MS = 300;
+
+function readPositiveWindowNumber(value: number | undefined, fallback: number): number {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+    return value;
+  }
+  return fallback;
+}
+
 export interface DebugRect {
   rect: Rect;
   label: string;
@@ -34,26 +44,20 @@ export function shouldLogStrokeAccumulatorDiagnostics(): boolean {
 
 export function getStrokeAccumulatorDiagnosticCopyBytesThreshold(): number {
   if (typeof window === 'undefined') {
-    return 64 * 1024 * 1024;
+    return DEFAULT_DIAGNOSTIC_COPY_BYTES_THRESHOLD;
   }
   const value = (window as unknown as { __gpuBrushDiagCopyBytesThreshold?: number })
     .__gpuBrushDiagCopyBytesThreshold;
-  if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
-    return value;
-  }
-  return 64 * 1024 * 1024;
+  return readPositiveWindowNumber(value, DEFAULT_DIAGNOSTIC_COPY_BYTES_THRESHOLD);
 }
 
 export function getStrokeAccumulatorDiagnosticPendingThresholdMs(): number {
   if (typeof window === 'undefined') {
-    return 300;
+    return DEFAULT_DIAGNOSTIC_PENDING_THRESHOLD_MS;
   }
   const value = (window as unknown as { __gpuBrushDiagPendingMsThreshold?: number })
     .__gpuBrushDiagPendingMsThreshold;
-  if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
-    return value;
-  }
-  return 300;
+  return readPositiveWindowNumber(value, DEFAULT_DIAGNOSTIC_PENDING_THRESHOLD_MS);
 }
 
 export function getStrokeAccumulatorRectArea(rect: Rect | null): number {

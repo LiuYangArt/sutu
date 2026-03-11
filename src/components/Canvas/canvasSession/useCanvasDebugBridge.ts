@@ -2,6 +2,33 @@ import { useEffect } from 'react';
 import type { MutableRefObject } from 'react';
 import type { GpuTransformDiagEvent, GpuTransformDiagSnapshot } from '../transformGpuDiag';
 
+interface GpuTransformMetricsSnapshot {
+  previewFrames: number;
+  previewTotalMs: number;
+  commitCount: number;
+  commitTotalMs: number;
+  fallbackCount: number;
+  lastFallbackReason: string | null;
+}
+
+function buildGpuTransformMetricsSnapshot(metrics: GpuTransformMetricsSnapshot): {
+  previewFrames: number;
+  avgPreviewMs: number;
+  commitCount: number;
+  avgCommitMs: number;
+  fallbackCount: number;
+  lastFallbackReason: string | null;
+} {
+  return {
+    previewFrames: metrics.previewFrames,
+    avgPreviewMs: metrics.previewFrames > 0 ? metrics.previewTotalMs / metrics.previewFrames : 0,
+    commitCount: metrics.commitCount,
+    avgCommitMs: metrics.commitCount > 0 ? metrics.commitTotalMs / metrics.commitCount : 0,
+    fallbackCount: metrics.fallbackCount,
+    lastFallbackReason: metrics.lastFallbackReason,
+  };
+}
+
 interface UseCanvasDebugBridgeParams {
   onBeforeSelectionMutation: () => void;
   gpuSelectionPipelineV2Enabled: boolean;
@@ -10,14 +37,7 @@ interface UseCanvasDebugBridgeParams {
   setGpuTransformPipelineV1Enabled: (enabled: boolean) => void;
   gpuTransformWarpV1Enabled: boolean;
   setGpuTransformWarpV1Enabled: (enabled: boolean) => void;
-  gpuTransformMetricsRef: MutableRefObject<{
-    previewFrames: number;
-    previewTotalMs: number;
-    commitCount: number;
-    commitTotalMs: number;
-    fallbackCount: number;
-    lastFallbackReason: string | null;
-  }>;
+  gpuTransformMetricsRef: MutableRefObject<GpuTransformMetricsSnapshot>;
   isGpuTransformDiagEnabled: () => boolean;
   setGpuTransformDiagEnabled: (enabled: boolean) => boolean;
   getGpuTransformDiagEvents: () => GpuTransformDiagEvent[];
@@ -80,16 +100,7 @@ export function useCanvasDebugBridge({
       return true;
     };
     window.__gpuTransformPipelineV1Metrics = () => {
-      const metrics = gpuTransformMetricsRef.current;
-      return {
-        previewFrames: metrics.previewFrames,
-        avgPreviewMs:
-          metrics.previewFrames > 0 ? metrics.previewTotalMs / metrics.previewFrames : 0,
-        commitCount: metrics.commitCount,
-        avgCommitMs: metrics.commitCount > 0 ? metrics.commitTotalMs / metrics.commitCount : 0,
-        fallbackCount: metrics.fallbackCount,
-        lastFallbackReason: metrics.lastFallbackReason,
-      };
+      return buildGpuTransformMetricsSnapshot(gpuTransformMetricsRef.current);
     };
     return () => {
       delete window.__gpuTransformPipelineV1;

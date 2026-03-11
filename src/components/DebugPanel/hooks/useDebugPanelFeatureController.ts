@@ -1,6 +1,16 @@
 import { useCallback, useEffect } from 'react';
 import { readTabletInputTraceFlag } from '../debugPanelUtils';
 
+interface TabletTraceToggleResult {
+  frontendEnabled: boolean;
+  backendEnabled: boolean;
+  traceFile: { baseDir: 'AppConfig'; relativePath: string };
+}
+
+function readBooleanGetterValue(getter: (() => boolean) | undefined, fallback: boolean): boolean {
+  return typeof getter === 'function' ? Boolean(getter()) : fallback;
+}
+
 interface UseDebugPanelFeatureControllerParams {
   debugRectsEnabled: boolean;
   batchUnionEnabled: boolean;
@@ -77,7 +87,7 @@ export function useDebugPanelFeatureController({
 
   const refreshNoReadbackPilotState = useCallback(() => {
     const getter = window.__gpuBrushNoReadbackPilot;
-    setNoReadbackPilotEnabled(typeof getter === 'function' ? Boolean(getter()) : false);
+    setNoReadbackPilotEnabled(readBooleanGetterValue(getter, false));
   }, [setNoReadbackPilotEnabled]);
 
   useEffect(() => {
@@ -86,7 +96,7 @@ export function useDebugPanelFeatureController({
 
   const refreshGpuSelectionPipelineV2State = useCallback(() => {
     const getter = window.__gpuSelectionPipelineV2;
-    setGpuSelectionPipelineV2Enabled(typeof getter === 'function' ? Boolean(getter()) : false);
+    setGpuSelectionPipelineV2Enabled(readBooleanGetterValue(getter, false));
   }, [setGpuSelectionPipelineV2Enabled]);
 
   useEffect(() => {
@@ -100,11 +110,7 @@ export function useDebugPanelFeatureController({
   const toggleTabletInputTrace = useCallback(async () => {
     const debugWindow = window as Window & {
       __tabletInputTraceGet?: () => boolean;
-      __tabletInputTraceSet?: (enabled: boolean) => Promise<{
-        frontendEnabled: boolean;
-        backendEnabled: boolean;
-        traceFile: { baseDir: 'AppConfig'; relativePath: string };
-      }>;
+      __tabletInputTraceSet?: (enabled: boolean) => Promise<TabletTraceToggleResult>;
     };
     const getter = debugWindow.__tabletInputTraceGet;
     const setter = debugWindow.__tabletInputTraceSet;
@@ -113,21 +119,18 @@ export function useDebugPanelFeatureController({
       return;
     }
 
-    const next = typeof getter === 'function' ? !getter() : !tabletInputTraceEnabled;
+    const next = !readBooleanGetterValue(getter, tabletInputTraceEnabled);
     setTabletInputTraceBusy(true);
     try {
       const result = await setter(next);
-      const current =
-        typeof getter === 'function' ? Boolean(getter()) : Boolean(result.frontendEnabled);
+      const current = readBooleanGetterValue(getter, Boolean(result.frontendEnabled));
       setTabletInputTraceEnabled(current);
       setTabletInputTraceMessage(
         `Tablet Trace ${current ? 'ON' : 'OFF'} | backend=${result.backendEnabled ? 'ON' : 'OFF'} | ${result.traceFile.baseDir}/${result.traceFile.relativePath}`
       );
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      setTabletInputTraceEnabled(
-        typeof getter === 'function' ? Boolean(getter()) : tabletInputTraceEnabled
-      );
+      setTabletInputTraceEnabled(readBooleanGetterValue(getter, tabletInputTraceEnabled));
       setTabletInputTraceMessage(`Tablet Trace toggle failed: ${message}`);
     } finally {
       setTabletInputTraceBusy(false);

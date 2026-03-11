@@ -23,6 +23,13 @@ import {
 import { copyTextToClipboard } from '../debugPanelUtils';
 import type { ManualGateChecklist, TestResult, TestStatus } from '../types';
 
+const MAX_RESULT_HISTORY = 10;
+const MAX_PREVIOUS_RESULTS = MAX_RESULT_HISTORY - 1;
+
+function formatResultReportEntry(result: TestResult): string {
+  return `[${result.timestamp.toISOString()}] ${result.name}: ${result.status}\n${result.report || ''}`;
+}
+
 interface UseDebugPanelActionControllerParams {
   canvas: HTMLCanvasElement | null;
   diagnosticsRef: MutableRefObject<DiagnosticHooks | null>;
@@ -58,7 +65,7 @@ export function useDebugPanelActionController({
           const withoutSameRunning = prev.filter(
             (entry) => !(entry.name === name && entry.status === 'running')
           );
-          return [next, ...withoutSameRunning.slice(0, 9)];
+          return [next, ...withoutSameRunning.slice(0, MAX_PREVIOUS_RESULTS)];
         }
 
         const runningIndex = prev.findIndex(
@@ -67,10 +74,10 @@ export function useDebugPanelActionController({
         if (runningIndex >= 0) {
           const updated = [...prev];
           updated[runningIndex] = next;
-          return updated.slice(0, 10);
+          return updated.slice(0, MAX_RESULT_HISTORY);
         }
 
-        return [next, ...prev.slice(0, 9)];
+        return [next, ...prev.slice(0, MAX_PREVIOUS_RESULTS)];
       });
     },
     [setResults]
@@ -222,9 +229,7 @@ export function useDebugPanelActionController({
     }
     if (results.length <= 0) return;
 
-    const content = results
-      .map((r) => `[${r.timestamp.toISOString()}] ${r.name}: ${r.status}\n${r.report || ''}`)
-      .join('\n\n---\n\n');
+    const content = results.map(formatResultReportEntry).join('\n\n---\n\n');
     const blob = new Blob([content], { type: 'text/plain' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -238,7 +243,7 @@ export function useDebugPanelActionController({
     async (event: React.MouseEvent<HTMLButtonElement>, index: number, result: TestResult) => {
       event.stopPropagation();
       if (!result.report) return;
-      const content = `[${result.timestamp.toISOString()}] ${result.name}: ${result.status}\n${result.report}`;
+      const content = formatResultReportEntry(result);
       const copied = await copyTextToClipboard(content);
       if (!copied) return;
       setCopiedResultIndex(index);
