@@ -50,6 +50,7 @@ import {
   useCurvesSessionController,
   type CurvesSessionState,
 } from './canvasSession/useCurvesSessionController';
+import { useCanvasDebugBridge } from './canvasSession/useCanvasDebugBridge';
 import {
   cloneCurvesSessionImageData,
   createCurvesRuntimeError,
@@ -881,13 +882,6 @@ export function Canvas() {
     finalizeFloatingSessionIfNeeded('selection-mutation');
   }, [finalizeFloatingSessionIfNeeded]);
 
-  useEffect(() => {
-    window.__canvasBeforeSelectionMutation = onBeforeSelectionMutation;
-    return () => {
-      delete window.__canvasBeforeSelectionMutation;
-    };
-  }, [onBeforeSelectionMutation]);
-
   const clearPendingSelectionAutoFillPreview = useCallback(() => {
     setPendingSelectionAutoFillPreview(null);
   }, []);
@@ -1160,71 +1154,6 @@ export function Canvas() {
     isCreatingSelection,
     pendingSelectionAutoFillPreview,
   ]);
-
-  useEffect(() => {
-    window.__gpuSelectionPipelineV2 = () => gpuSelectionPipelineV2Enabled;
-    window.__gpuSelectionPipelineV2Set = (enabled: boolean) => {
-      if (typeof enabled !== 'boolean') return false;
-      setGpuSelectionPipelineV2Enabled(enabled);
-      return true;
-    };
-    return () => {
-      delete window.__gpuSelectionPipelineV2;
-      delete window.__gpuSelectionPipelineV2Set;
-    };
-  }, [gpuSelectionPipelineV2Enabled]);
-
-  useEffect(() => {
-    window.__gpuTransformPipelineV1 = () => gpuTransformPipelineV1Enabled;
-    window.__gpuTransformPipelineV1Set = (enabled: boolean) => {
-      if (typeof enabled !== 'boolean') return false;
-      setGpuTransformPipelineV1Enabled(enabled);
-      return true;
-    };
-    window.__gpuTransformWarpV1 = () => gpuTransformWarpV1Enabled;
-    window.__gpuTransformWarpV1Set = (enabled: boolean) => {
-      if (typeof enabled !== 'boolean') return false;
-      setGpuTransformWarpV1Enabled(enabled);
-      return true;
-    };
-    window.__gpuTransformPipelineV1Metrics = () => {
-      const metrics = gpuTransformMetricsRef.current;
-      return {
-        previewFrames: metrics.previewFrames,
-        avgPreviewMs:
-          metrics.previewFrames > 0 ? metrics.previewTotalMs / metrics.previewFrames : 0,
-        commitCount: metrics.commitCount,
-        avgCommitMs: metrics.commitCount > 0 ? metrics.commitTotalMs / metrics.commitCount : 0,
-        fallbackCount: metrics.fallbackCount,
-        lastFallbackReason: metrics.lastFallbackReason,
-      };
-    };
-    return () => {
-      delete window.__gpuTransformPipelineV1;
-      delete window.__gpuTransformPipelineV1Set;
-      delete window.__gpuTransformWarpV1;
-      delete window.__gpuTransformWarpV1Set;
-      delete window.__gpuTransformPipelineV1Metrics;
-    };
-  }, [gpuTransformPipelineV1Enabled, gpuTransformWarpV1Enabled]);
-
-  useEffect(() => {
-    window.__gpuTransformDiag = () => isGpuTransformDiagEnabled();
-    window.__gpuTransformDiagSet = (enabled: boolean) => {
-      if (typeof enabled !== 'boolean') return false;
-      return setGpuTransformDiagEnabled(enabled);
-    };
-    window.__gpuTransformDiagEvents = () => getGpuTransformDiagEvents();
-    window.__gpuTransformDiagSnapshot = () => getGpuTransformDiagSnapshot();
-    window.__gpuTransformDiagReset = () => resetGpuTransformDiagEvents();
-    return () => {
-      delete window.__gpuTransformDiag;
-      delete window.__gpuTransformDiagSet;
-      delete window.__gpuTransformDiagEvents;
-      delete window.__gpuTransformDiagSnapshot;
-      delete window.__gpuTransformDiagReset;
-    };
-  }, []);
 
   useEffect(() => {
     pruneGpuStrokeHistory();
@@ -2221,22 +2150,24 @@ export function Canvas() {
     setTransformToolbarHandlers,
   ]);
 
-  useEffect(() => {
-    window.__canvasOpenFreeTransform = () => freeTransform.openSession();
-    return () => {
-      delete window.__canvasOpenFreeTransform;
-    };
-  }, [freeTransform]);
-
-  useEffect(() => {
-    window.__canvasCommitTransformBeforeLayerSwitch = async (_nextLayerId: string) => {
-      if (!freeTransform.isActive) return true;
-      return freeTransform.commitSession({ restorePreviousTool: true });
-    };
-    return () => {
-      delete window.__canvasCommitTransformBeforeLayerSwitch;
-    };
-  }, [freeTransform, freeTransform.commitSession, freeTransform.isActive]);
+  useCanvasDebugBridge({
+    onBeforeSelectionMutation,
+    gpuSelectionPipelineV2Enabled,
+    setGpuSelectionPipelineV2Enabled,
+    gpuTransformPipelineV1Enabled,
+    setGpuTransformPipelineV1Enabled,
+    gpuTransformWarpV1Enabled,
+    setGpuTransformWarpV1Enabled,
+    gpuTransformMetricsRef,
+    isGpuTransformDiagEnabled,
+    setGpuTransformDiagEnabled,
+    getGpuTransformDiagEvents,
+    getGpuTransformDiagSnapshot,
+    resetGpuTransformDiagEvents,
+    openFreeTransform: freeTransform.openSession,
+    isFreeTransformActive: freeTransform.isActive,
+    commitFreeTransformSession: freeTransform.commitSession,
+  });
 
   useEffect(() => {
     setTransformToolbarSnapshot({
