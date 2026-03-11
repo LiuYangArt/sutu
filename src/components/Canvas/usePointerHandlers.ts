@@ -13,7 +13,7 @@ import { useUiInteractionStore } from '@/stores/uiInteraction';
 import { LatencyProfiler } from '@/benchmark/LatencyProfiler';
 import { LayerRenderer } from '@/utils/layerRenderer';
 import { getCurrentWindow, isTauriRuntime } from '@/platform/adapter';
-import { isNativeTabletStreamingState, parseNativeTabletSample } from './inputUtils';
+import { parseNativeTabletSample } from './inputUtils';
 import { clientToCanvasPoint } from './canvasGeometry';
 import { getMostRecentTabletTrace, logTabletTrace } from '@/utils/tabletTrace';
 import { useUnifiedInputIngress, createIngressGateStateV3 } from './useUnifiedInputIngress';
@@ -34,11 +34,9 @@ import {
   type EyedropperSessionState,
 } from './inputSession/eyedropperSession';
 import { useClassicShiftSession } from './inputSession/classicShiftSession';
-import {
-  bootstrapNativeStrokeFromIngress as bootstrapNativeStrokeFromIngressImpl,
-  consumeNativePumpBatch,
-  consumeNativeTickBatch,
-} from './inputSession/nativeIngressHandlers';
+import { bootstrapNativeStrokeFromIngress as bootstrapNativeStrokeFromIngressImpl } from './inputSession/nativeIngressHandlers';
+import { startNativePumpLoop } from './inputSession/nativePumpLoop';
+import { subscribeNativeTick } from './inputSession/nativeTickSubscription';
 import {
   handlePointerDownCanvasToolDispatch,
   handlePointerDownViewportGesture,
@@ -1263,113 +1261,41 @@ export function usePointerHandlers({
   );
 
   useEffect(() => {
-    const subscribeStore = (
-      useTabletStore as unknown as {
-        subscribe?: (
-          listener: (state: ReturnType<typeof useTabletStore.getState>) => void
-        ) => () => void;
-      }
-    ).subscribe;
-    if (typeof subscribeStore !== 'function') {
-      return undefined;
-    }
-
-    const initialState = useTabletStore.getState();
-    let lastIngressTick = initialState.nativeIngressTick;
-    let lastInProximity = initialState.inProximity;
-    const unsubscribe = subscribeStore((state) => {
-      const proximityChanged = state.inProximity !== lastInProximity;
-      const exitedProximity = lastInProximity === true && state.inProximity === false;
-      const enteredProximity = lastInProximity === false && state.inProximity === true;
-      lastInProximity = state.inProximity;
-      if (enteredProximity) {
-        cancelPendingNativeTailGrace('proximity_reenter');
-      }
-      if (exitedProximity) {
-        armStaleTailIsolation('proximity_leave');
-      }
-      if (!proximityChanged && state.nativeIngressTick === lastIngressTick) {
-        return;
-      }
-      if (
-        state.nativeIngressTick !== lastIngressTick &&
-        pendingNativeTailGraceRef.current.timeoutId !== null &&
-        state.currentPoint &&
-        (state.currentPoint.source === 'wintab' || state.currentPoint.source === 'macnative') &&
-        state.currentPoint.phase !== 'up' &&
-        state.currentPoint.pressure_0_1 > 0
-      ) {
-        cancelPendingNativeTailGrace('native_tick_state_continuation');
-      }
-      lastIngressTick = state.nativeIngressTick;
-
-      if (!isStrokeTool(currentTool)) {
-        return;
-      }
-      if (!isNativeTabletStreamingState(state)) {
-        return;
-      }
-      if (focusIsolationRef.current) {
-        discardBufferedNativePoints('native_tick.focus_isolation_discard');
-        return;
-      }
-
-      const gateState = getIngressGateState();
-      const blockedByGesture =
-        gateState.isCanvasInputLocked ||
-        gateState.spacePressed ||
-        gateState.isPanning ||
-        gateState.isZooming ||
-        gateState.currentTool === 'move';
-      if (blockedByGesture) {
-        return;
-      }
-
-      const canvas = canvasRef.current;
-      if (!canvas) {
-        return;
-      }
-      const rect = canvas.getBoundingClientRect();
-      const nativeBatch = consumeNativeRoutedPoints('native_tick');
-      if (nativeBatch.events.length <= 0) {
-        return;
-      }
-      const nativeTickConsumedCount = consumeNativeTickBatch({
-        state,
-        canvas,
-        rect,
-        nativeBatchEvents: nativeBatch.events,
-        activePointerIdRef,
-        isDrawingRef,
-        bootstrapNativeStrokeFromIngress: (nativePoint, normalized, mapped, options) =>
-          bootstrapNativeStrokeFromIngress(nativePoint, normalized, mapped, options),
-        lineMode,
-        classicGestureRef,
-        logClassicShiftDiag,
-        latencyProfilerRef,
-        pointIndexRef,
-        strokeStateRef,
-        lastInputPosRef,
-        finalizeQueuedPoint,
-        queuedPointSink,
-        recordAcceptedNativeTailEvidence,
-        isClassicShiftConstraintActive,
-        resolveClassicGesturePoint,
-        shouldSkipClassicGesturePoint,
-        usingRawInput,
-        cancelPendingNativeTailGrace,
-        maybeHoldNativeTailTeardown,
-        resetNativeWaitRecoveryState,
-        armStaleTailIsolation,
-        buildNativeTeardownTracePayload,
-        teardownUnifiedIngressStroke,
-        endPointerSession,
-        requestFinishCurrentStroke,
-      });
-      recordNativePrimaryConsume('native_tick', nativeTickConsumedCount);
+    return subscribeNativeTick({
+      canvasRef,
+      pendingNativeTailGraceRef,
+      activePointerIdRef,
+      focusIsolationRef,
+      isDrawingRef,
+      strokeStateRef,
+      pointIndexRef,
+      latencyProfilerRef,
+      lastInputPosRef,
+      classicGestureRef,
+      usingRawInput,
+      currentTool,
+      lineMode,
+      getIngressGateState,
+      consumeNativeRoutedPoints,
+      discardBufferedNativePoints,
+      bootstrapNativeStrokeFromIngress,
+      finalizeQueuedPoint,
+      queuedPointSink,
+      recordAcceptedNativeTailEvidence,
+      isClassicShiftConstraintActive,
+      resolveClassicGesturePoint,
+      shouldSkipClassicGesturePoint,
+      cancelPendingNativeTailGrace,
+      maybeHoldNativeTailTeardown,
+      resetNativeWaitRecoveryState,
+      armStaleTailIsolation,
+      buildNativeTeardownTracePayload,
+      teardownUnifiedIngressStroke,
+      endPointerSession,
+      requestFinishCurrentStroke,
+      recordNativePrimaryConsume,
+      logClassicShiftDiag,
     });
-
-    return () => unsubscribe();
   }, [
     buildNativeTeardownTracePayload,
     canvasRef,
@@ -1824,93 +1750,41 @@ export function usePointerHandlers({
   );
 
   useEffect(() => {
-    let rafId = 0;
-    let cancelled = false;
-
-    const tick = () => {
-      if (cancelled) return;
-
-      if (focusIsolationRef.current) {
-        discardBufferedNativePoints('native_pump.focus_isolation_discard');
-        rafId = requestAnimationFrame(tick);
-        return;
-      }
-
-      const canvasInputLocked = useUiInteractionStore.getState().isCanvasInputLocked;
-      if (canvasInputLocked && !isDrawingRef.current) {
-        discardBufferedNativePoints('native_pump.canvas_lock_discard');
-        rafId = requestAnimationFrame(tick);
-        return;
-      }
-
-      const tabletState = useTabletStore.getState();
-      const nativeBackendActive =
-        isStrokeTool(currentTool) && isNativeTabletStreamingState(tabletState);
-      const domInactiveForMs = getNowMs() - lastDomPointerActivityMsRef.current;
-      const gestureOwnsPointer =
-        spacePressed || isPanningRef.current || isZoomingRef.current || currentTool === 'move';
-      const allowPumpFallbackConsume =
-        (
-          window as typeof window & {
-            __forceNativePumpFallback?: boolean;
-          }
-        ).__forceNativePumpFallback === true;
-      const shouldPumpNative =
-        nativeBackendActive &&
-        allowPumpFallbackConsume &&
-        !gestureOwnsPointer &&
-        domInactiveForMs >= DOM_POINTER_ACTIVITY_TIMEOUT_MS;
-
-      if (shouldPumpNative) {
-        const nativeBatch = consumeNativeRoutedPoints('native_pump');
-        if (nativeBatch.events.length > 0) {
-          recordNativePrimaryConsume('native_pump', nativeBatch.events.length);
-          const canvas = canvasRef.current;
-          if (canvas) {
-            const rect = canvas.getBoundingClientRect();
-            consumeNativePumpBatch({
-              tabletState,
-              canvas,
-              rect,
-              nativeBatchEvents: nativeBatch.events,
-              domInactiveForMs,
-              sessionStartedWithoutTrustedDownRef,
-              isDrawingRef,
-              bootstrapNativeStrokeFromIngress: (nativePoint, normalized, mapped, options) =>
-                bootstrapNativeStrokeFromIngress(nativePoint, normalized, mapped, options),
-              pointIndexRef,
-              strokeStateRef,
-              lastInputPosRef,
-              finalizeQueuedPoint,
-              queuedPointSink,
-              recordAcceptedNativeTailEvidence,
-              isClassicShiftConstraintActive,
-              resolveClassicGesturePoint,
-              shouldSkipClassicGesturePoint,
-              usingRawInput,
-              maybeHoldNativeTailTeardown,
-              cancelPendingNativeTailGrace,
-              resetNativeWaitRecoveryState,
-              armStaleTailIsolation,
-              buildNativeTeardownTracePayload,
-              teardownUnifiedIngressStroke,
-              endPointerSession,
-              requestFinishCurrentStroke,
-            });
-          }
-        }
-      }
-
-      rafId = requestAnimationFrame(tick);
-    };
-
-    rafId = requestAnimationFrame(tick);
-    return () => {
-      cancelled = true;
-      if (rafId) {
-        cancelAnimationFrame(rafId);
-      }
-    };
+    return startNativePumpLoop({
+      domPointerActivityTimeoutMs: DOM_POINTER_ACTIVITY_TIMEOUT_MS,
+      focusIsolationRef,
+      isDrawingRef,
+      isPanningRef,
+      isZoomingRef,
+      lastDomPointerActivityMsRef,
+      sessionStartedWithoutTrustedDownRef,
+      usingRawInput,
+      strokeStateRef,
+      pointIndexRef,
+      lastInputPosRef,
+      currentTool,
+      spacePressed,
+      getNowMs,
+      canvasRef,
+      consumeNativeRoutedPoints,
+      bootstrapNativeStrokeFromIngress,
+      finalizeQueuedPoint,
+      queuedPointSink,
+      recordAcceptedNativeTailEvidence,
+      isClassicShiftConstraintActive,
+      resolveClassicGesturePoint,
+      shouldSkipClassicGesturePoint,
+      maybeHoldNativeTailTeardown,
+      cancelPendingNativeTailGrace,
+      resetNativeWaitRecoveryState,
+      armStaleTailIsolation,
+      buildNativeTeardownTracePayload,
+      teardownUnifiedIngressStroke,
+      endPointerSession,
+      requestFinishCurrentStroke,
+      recordNativePrimaryConsume,
+      discardBufferedNativePoints,
+    });
   }, [
     buildNativeTeardownTracePayload,
     cancelPendingNativeTailGrace,
