@@ -2,77 +2,41 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import { useDocumentStore, type Layer } from '@/stores/document';
 import type { ToolType } from '@/stores/tool';
-import { useSelectionStore, type SelectionSnapshot, type SelectionPoint } from '@/stores/selection';
-import { useHistoryStore, createHistoryEntryId } from '@/stores/history';
 import { useToastStore } from '@/stores/toast';
-import {
-  bindFloatingSelectionSession,
-  clearFloatingSelectionSession,
-  hasFloatingSelectionSession as hasFloatingSelectionSessionStore,
-  upsertFloatingSelectionSession,
-} from '@/stores/floatingSelectionSession';
-import { traceMaskToPaths } from '@/utils/selectionAlgorithms';
 import { useI18n } from '@/i18n';
 import type { GpuTransformRenderParams } from '@/gpu';
-import type {
-  TransformBounds,
-  TransformMode,
-  TransformPoint,
-  TransformSelectionProfile,
-  TransformSessionState,
-  WarpCornerId,
-  WarpState,
-} from '@/types/transform';
+import type { TransformPoint, TransformSessionState, WarpState } from '@/types/transform';
 import { LayerRenderer } from '@/utils/layerRenderer';
 import {
   appendWarpSoftDeformation,
   cloneWarpState,
-  clampBoundsToCanvas,
   clonePoint,
   clonePoints,
   computeQuadBounds,
-  computeQuadCenter,
-  createDefaultWarpStateFromQuad,
-  createQuadFromBounds,
-  createTransformSnapshot,
-  ensureWarpSoftFieldState,
   getTopEdgeAngleRadians,
+  ensureWarpSoftFieldState,
   mapWarpByHomography,
   projectPointToWarpUv,
   removeWarpSoftDeformation,
-  resolveAspectLocked,
   resolveGestureMode,
+  resolveAspectLocked,
   rotatePointsAroundPivot,
   scaleQuadFromBounds,
   translatePoints,
   type TransformHandleKind,
   updateWarpSoftDeformationDelta,
   getWarpCornerIdFromAnchorIndex,
-  getWarpCornerAnchorIndex,
   warpStateToQuad,
   updateWarpCornerFromAnchor,
 } from './transformMath';
-import { transformSelectionMaskWarp } from './warpRasterizer';
 import { hitTestTransformOverlay } from './transformHitTest';
 import { logGpuTransformDiag } from './transformGpuDiag';
-import {
-  cloneImageData,
-  computeAlphaBounds,
-  hasAnyPixelDifference,
-  maskBounds,
-  offsetImageData,
-  splitImageBySelectionMask,
-  transformSelectionMaskProjective,
-  unionBounds,
-} from './freeTransform/freeTransformImageUtils';
 import {
   isBottomHandle,
   isCornerHandle,
   isEdgeHandle,
   isHorizontalEdgeHandle,
-  isIdentityQuadForBounds,
   isLeftHandle,
-  isNoOpTransformSession,
   isRightHandle,
   isTopHandle,
   isVerticalEdgeHandle,
@@ -84,14 +48,8 @@ import {
   resolveInitialProportionalScaleAxis,
   resolvePivotSnapTarget,
   resolveSelectionPreviewPaths,
-  resolveTransformSelectionMask,
-  resolveTransformSelectionProfile,
-  shouldUseWarpRender,
 } from './freeTransform/freeTransformSessionUtils';
-import {
-  buildGpuTransformSessionDiagPayload,
-  cloneSelectionSnapshot,
-} from './freeTransform/freeTransformSessionStateUtils';
+import { buildGpuTransformSessionDiagPayload } from './freeTransform/freeTransformSessionStateUtils';
 import {
   resolveEditableTargets,
   type EditableTarget,
@@ -101,10 +59,11 @@ import type {
   DragState,
   FreeTransformGpuCommitPayload,
   FreeTransformGpuPreviewPayload,
-  OpenSessionOptions,
   TransformLayerSource,
 } from './freeTransform/types';
+import { useFreeTransformHistoryController } from './freeTransform/useFreeTransformHistoryController';
 import { useFreeTransformPreviewController } from './freeTransform/useFreeTransformPreviewController';
+import { useFreeTransformSessionController } from './freeTransform/useFreeTransformSessionController';
 export type {
   FreeTransformGpuCommitPayload,
   FreeTransformGpuPreviewPayload,
@@ -169,7 +128,6 @@ export function useFreeTransformTool({
   const { t } = useI18n();
   const pushToast = useToastStore((s) => s.pushToast);
   const markDocumentDirty = useDocumentStore((s) => s.markDirty);
-  const pushTransform = useHistoryStore((s) => s.pushTransform);
 
   const [session, setSession] = useState<TransformSessionState | null>(null);
   const [dragState, setDragState] = useState<DragState | null>(null);
@@ -258,685 +216,58 @@ export function useFreeTransformTool({
     });
   }, [activeLayerId, layerRendererRef, layers, selectedLayerIds]);
 
-  const openSession = useCallback(
-    (options?: OpenSessionOptions): boolean => {
-      logGpuTransformDiag('FreeTransform', 'openSession:start', {
-        currentTool,
-        activeLayerId,
-        selectedLayerCount: selectedLayerIds.length,
-        skipSetTool: options?.skipSetTool ?? false,
-        gpuDisplayActive,
-      });
-      if (!gpuDisplayActive) {
-        pushToast(t('transform.toast.gpuUnavailable'), { variant: 'error' });
-        logGpuTransformDiag('FreeTransform', 'openSession:fail', {
-          reason: 'gpu-display-inactive',
-        });
-        return false;
-      }
-      if (sessionRef.current) return true;
+  const { openSession, commitSession, cancelSession } = useFreeTransformSessionController({
+    currentTool,
+    setTool,
+    activeLayerId,
+    selectedLayerIds,
+    layers,
+    width,
+    height,
+    gpuDisplayActive,
+    layerRendererRef,
+    sourceMapRef,
+    sessionRef,
+    prevToolRef,
+    onBeforeCanvasMutation,
+    pushToast,
+    t,
+    setSession,
+    markLayerDirty,
+    compositeAndRender,
+    markDocumentDirty,
+    updateThumbnail,
+    applyPreview,
+    applyPreviewCpu,
+    canUseGpuProjectivePath,
+    cancelScheduledGpuPreview,
+    clearSession,
+    notifyGpuFallback,
+    restoreSource,
+    resolveGpuTransformLayerPayload,
+    commitGpuTransform,
+    transformGpuSelectionMask,
+    resolveTargets,
+  });
 
-      const targets = resolveTargets();
-      if (targets.length <= 0) {
-        pushToast(t('transform.toast.noEditableTarget'), { variant: 'error' });
-        logGpuTransformDiag('FreeTransform', 'openSession:fail', { reason: 'no-editable-target' });
-        return false;
-      }
-
-      const selectionState = useSelectionStore.getState();
-      if (selectionState.selectionMaskPending) {
-        pushToast(t('transform.toast.emptyContent'), { variant: 'error' });
-        logGpuTransformDiag('FreeTransform', 'openSession:fail', {
-          reason: 'selection-mask-pending',
-        });
-        return false;
-      }
-      const transformSelectionMask = resolveTransformSelectionMask(selectionState);
-      const selectionProfile: TransformSelectionProfile = selectionState.hasSelection
-        ? resolveTransformSelectionProfile(selectionState.selectionPath)
-        : 'hard-rect';
-
-      let sourceBounds: TransformBounds | null = null;
-      if (selectionState.hasSelection && transformSelectionMask) {
-        const maskDrivenBounds = computeAlphaBounds(transformSelectionMask);
-        if (maskDrivenBounds) {
-          sourceBounds = clampBoundsToCanvas(maskDrivenBounds, width, height);
-        } else if (selectionState.bounds) {
-          sourceBounds = clampBoundsToCanvas(
-            {
-              x: selectionState.bounds.x,
-              y: selectionState.bounds.y,
-              width: selectionState.bounds.width,
-              height: selectionState.bounds.height,
-            },
-            width,
-            height
-          );
-        }
-      } else {
-        for (const target of targets) {
-          sourceBounds = unionBounds(sourceBounds, computeAlphaBounds(target.beforeImage));
-        }
-      }
-
-      if (!sourceBounds || sourceBounds.width <= 0 || sourceBounds.height <= 0) {
-        pushToast(t('transform.toast.emptyContent'), { variant: 'error' });
-        logGpuTransformDiag('FreeTransform', 'openSession:fail', { reason: 'empty-source-bounds' });
-        return false;
-      }
-
-      let reusableFloatingSession: ReturnType<typeof bindFloatingSelectionSession> = null;
-      const canReuseSingleLayerSession =
-        targets.length === 1 && !!transformSelectionMask && selectionState.hasSelection;
-      if (canReuseSingleLayerSession) {
-        const targetLayerId = targets[0]?.id;
-        if (targetLayerId && transformSelectionMask) {
-          reusableFloatingSession = bindFloatingSelectionSession(
-            targetLayerId,
-            transformSelectionMask
-          );
-          if (!reusableFloatingSession && hasFloatingSelectionSessionStore()) {
-            onBeforeCanvasMutation?.();
-          }
-        }
-      } else if (hasFloatingSelectionSessionStore()) {
-        onBeforeCanvasMutation?.();
-      }
-
-      sourceMapRef.current = new Map(
-        targets.map((target) => {
-          const sourceEntry: TransformLayerSource = {
-            beforeImage: target.beforeImage,
-            baseImage: null,
-            floatingImage: null,
-            gpuSourceCanvas: null,
-            gpuBaseCanvas: null,
-            gpuBaseImage: null,
-          };
-          if (selectionState.hasSelection && transformSelectionMask) {
-            if (reusableFloatingSession && reusableFloatingSession.layerId === target.id) {
-              sourceEntry.baseImage = cloneImageData(reusableFloatingSession.baseImage);
-              sourceEntry.floatingImage = offsetImageData(
-                reusableFloatingSession.floatingImage,
-                reusableFloatingSession.offsetX,
-                reusableFloatingSession.offsetY
-              );
-            } else {
-              const split = splitImageBySelectionMask(target.beforeImage, transformSelectionMask);
-              sourceEntry.baseImage = split.baseImage;
-              sourceEntry.floatingImage = split.floatingImage;
-            }
-          }
-          return [target.id, sourceEntry];
-        })
-      );
-
-      const quad = createQuadFromBounds(sourceBounds);
-      const warp = createDefaultWarpStateFromQuad(quad);
-      const pivot = computeQuadCenter(quad);
-      const snapshot = createTransformSnapshot({
-        quad,
-        warp,
-        warpControlPoints: warp.anchors,
-        pivot,
-        modeLock: 'auto',
-      });
-      const entryTool =
-        currentTool === 'transform' ? (prevToolRef.current ?? 'brush') : currentTool;
-      prevToolRef.current = entryTool;
-
-      const nextSession: TransformSessionState = {
-        sessionId: createHistoryEntryId('transform-session'),
-        targetLayerIds: targets.map((target) => target.id),
-        sourceBounds,
-        quad,
-        warp,
-        warpControlPoints: warp.anchors,
-        pivot,
-        modeLock: 'auto',
-        linkEnabled: true,
-        undoStack: [snapshot],
-        redoStack: [],
-        selectionProfile,
-        selectionBefore: selectionState.hasSelection
-          ? {
-              hasSelection: selectionState.hasSelection,
-              selectionMask: transformSelectionMask,
-              selectionMaskPending: false,
-              selectionPath: selectionState.selectionPath,
-              bounds: selectionState.bounds,
-            }
-          : null,
-        entryTool: entryTool ?? 'brush',
-      };
-
-      sessionRef.current = nextSession;
-      setSession(nextSession);
-      logGpuTransformDiag('FreeTransform', 'openSession:created', {
-        ...buildGpuTransformSessionDiagPayload(nextSession),
-        sourceBounds: nextSession.sourceBounds,
-      });
-      applyPreview(nextSession);
-
-      if (!options?.skipSetTool && currentTool !== 'transform') {
-        setTool('transform');
-      }
-      return true;
-    },
-    [
-      applyPreview,
-      currentTool,
-      gpuDisplayActive,
-      height,
-      onBeforeCanvasMutation,
-      pushToast,
-      resolveTargets,
-      setTool,
-      t,
-      width,
-    ]
-  );
-
-  const commitSession = useCallback(
-    async (options?: { restorePreviousTool?: boolean }): Promise<boolean> => {
-      const current = sessionRef.current;
-      const renderer = layerRendererRef.current;
-      if (!current || !renderer) {
-        logGpuTransformDiag('FreeTransform', 'commitSession:fail', {
-          reason: 'session-or-renderer-missing',
-        });
-        return false;
-      }
-      cancelScheduledGpuPreview();
-      const useWarp = shouldUseWarpRender(current);
-      const isNoOpCommit = isNoOpTransformSession(current);
-      const canUseGpuCommit = canUseGpuProjectivePath(current, true);
-      let committedGpuTransform: GpuTransformRenderParams | null = null;
-      logGpuTransformDiag('FreeTransform', 'commitSession:start', {
-        useWarp,
-        isNoOpCommit,
-        canUseGpuCommit,
-        ...buildGpuTransformSessionDiagPayload(current),
-      });
-
-      if (isNoOpCommit) {
-        const selectionBefore = current.selectionBefore;
-        if (selectionBefore) {
-          useSelectionStore.getState().applySnapshot(cloneSelectionSnapshot(selectionBefore));
-        }
-        let wroteSharedSession = false;
-        if (
-          selectionBefore?.hasSelection &&
-          selectionBefore.selectionMask &&
-          current.targetLayerIds.length === 1
-        ) {
-          const layerId = current.targetLayerIds[0];
-          const sourceEntry = layerId ? sourceMapRef.current.get(layerId) : null;
-          if (layerId && sourceEntry?.baseImage && sourceEntry.floatingImage) {
-            upsertFloatingSelectionSession({
-              layerId,
-              selectionMask: cloneImageData(selectionBefore.selectionMask),
-              baseImage: cloneImageData(sourceEntry.baseImage),
-              floatingImage: cloneImageData(sourceEntry.floatingImage),
-              offsetX: 0,
-              offsetY: 0,
-              ownerTool: 'transform',
-              canvasWidth: sourceEntry.beforeImage.width,
-              canvasHeight: sourceEntry.beforeImage.height,
-            });
-            wroteSharedSession = true;
-          }
-        }
-        if (!wroteSharedSession) {
-          clearFloatingSelectionSession();
-        }
-        const restorePreviousTool = options?.restorePreviousTool ?? true;
-        const entryTool = (current.entryTool as ToolType | null) ?? prevToolRef.current;
-        clearSession();
-        markLayerDirty(current.targetLayerIds);
-        compositeAndRender();
-        if (restorePreviousTool && currentTool === 'transform' && entryTool) {
-          setTool(entryTool);
-        }
-        logGpuTransformDiag('FreeTransform', 'commitSession:success-noop-short-circuit', {
-          restorePreviousTool,
-          restoredTool: restorePreviousTool && currentTool === 'transform' ? entryTool : null,
-          ...buildGpuTransformSessionDiagPayload(current),
-        });
-        return true;
-      }
-
-      if (canUseGpuCommit && commitGpuTransform) {
-        const layerId = current.targetLayerIds[0];
-        if (layerId) {
-          const payload = resolveGpuTransformLayerPayload(current, layerId, 'commit');
-          const committed =
-            payload &&
-            (await commitGpuTransform({
-              layerId,
-              transform: payload.transform,
-              baseLayerCanvas: payload.baseLayerCanvas,
-            }));
-          if (committed && payload) {
-            committedGpuTransform = payload.transform;
-          }
-          if (!committed) {
-            notifyGpuFallback('gpu-transform-commit-fallback');
-            logGpuTransformDiag('FreeTransform', 'commitSession:gpu-fallback-to-cpu', {
-              layerId,
-              ...buildGpuTransformSessionDiagPayload(current),
-            });
-            applyPreviewCpu(current, 'commit');
-          }
-        } else {
-          logGpuTransformDiag('FreeTransform', 'commitSession:cpu-commit', {
-            reason: 'missing-layer-id',
-            ...buildGpuTransformSessionDiagPayload(current),
-          });
-          applyPreviewCpu(current, 'commit');
-        }
-      } else {
-        logGpuTransformDiag('FreeTransform', 'commitSession:cpu-commit', {
-          reason: canUseGpuCommit ? 'missing-gpu-commit-callback' : 'gpu-commit-unavailable',
-          ...buildGpuTransformSessionDiagPayload(current),
-        });
-        applyPreviewCpu(current, 'commit');
-      }
-
-      const collectHistoryLayers = (): Array<{
-        layerId: string;
-        beforeImage: ImageData;
-        afterImage?: ImageData;
-      }> => {
-        const layersSnapshot: Array<{
-          layerId: string;
-          beforeImage: ImageData;
-          afterImage?: ImageData;
-        }> = [];
-        for (const layerId of current.targetLayerIds) {
-          const sourceEntry = sourceMapRef.current.get(layerId);
-          const beforeImage = sourceEntry?.beforeImage;
-          const afterImage = renderer.getLayerImageData(layerId);
-          if (!beforeImage || !afterImage) continue;
-          layersSnapshot.push({ layerId, beforeImage, afterImage: cloneImageData(afterImage) });
-        }
-        return layersSnapshot;
-      };
-
-      let historyLayers = collectHistoryLayers();
-      const expectPixelMutation =
-        useWarp || !isIdentityQuadForBounds(current.quad, current.sourceBounds);
-      if (committedGpuTransform && expectPixelMutation && current.targetLayerIds.length === 1) {
-        const layerId = current.targetLayerIds[0];
-        const sourceEntry = layerId ? sourceMapRef.current.get(layerId) : null;
-        const committedLayer = layerId
-          ? historyLayers.find((entry) => entry.layerId === layerId)?.afterImage
-          : null;
-        const beforeImage = sourceEntry?.beforeImage;
-        if (beforeImage && committedLayer && !hasAnyPixelDifference(beforeImage, committedLayer)) {
-          notifyGpuFallback('gpu-transform-commit-noop-fallback');
-          logGpuTransformDiag('FreeTransform', 'commitSession:gpu-noop-fallback-to-cpu', {
-            layerId,
-            ...buildGpuTransformSessionDiagPayload(current),
-          });
-          applyPreviewCpu(current, 'commit');
-          committedGpuTransform = null;
-          historyLayers = collectHistoryLayers();
-        }
-      }
-      if (historyLayers.length <= 0) {
-        logGpuTransformDiag('FreeTransform', 'commitSession:fail', {
-          reason: 'no-history-layers',
-          ...buildGpuTransformSessionDiagPayload(current),
-        });
-        return false;
-      }
-
-      let selectionAfter: SelectionSnapshot | undefined;
-      if (current.selectionBefore?.hasSelection && current.selectionBefore.selectionMask) {
-        let transformedMask: ImageData | null = null;
-        if (committedGpuTransform && transformGpuSelectionMask) {
-          try {
-            transformedMask = transformGpuSelectionMask({
-              selectionMask: current.selectionBefore.selectionMask,
-              transform: committedGpuTransform,
-            });
-          } catch (error) {
-            notifyGpuFallback('gpu-transform-selection-mask', error);
-          }
-        }
-        if (!transformedMask) {
-          transformedMask = useWarp
-            ? transformSelectionMaskWarp({
-                selectionMask: current.selectionBefore.selectionMask,
-                sourceBounds: current.sourceBounds,
-                warp: current.warp,
-                subdivisionsX: 48,
-                subdivisionsY: 48,
-              })
-            : transformSelectionMaskProjective({
-                selectionMask: current.selectionBefore.selectionMask,
-                sourceBounds: current.sourceBounds,
-                quad: current.quad,
-              });
-        }
-        const nextPath = traceMaskToPaths(transformedMask);
-        const nextBounds = maskBounds(transformedMask);
-        const hasSelection = nextPath.length > 0 && !!nextBounds;
-        const snapshot: SelectionSnapshot = {
-          hasSelection,
-          selectionMask: hasSelection ? transformedMask : null,
-          selectionMaskPending: false,
-          selectionPath: hasSelection ? (nextPath as SelectionPoint[][]) : [],
-          bounds: hasSelection ? nextBounds : null,
-        };
-        useSelectionStore.getState().applySnapshot(snapshot);
-        selectionAfter = snapshot;
-      }
-
-      if (
-        selectionAfter?.hasSelection &&
-        selectionAfter.selectionMask &&
-        current.targetLayerIds.length === 1
-      ) {
-        const layerId = current.targetLayerIds[0]!;
-        const committedLayer = historyLayers.find((entry) => entry.layerId === layerId)?.afterImage;
-        if (committedLayer) {
-          const split = splitImageBySelectionMask(committedLayer, selectionAfter.selectionMask);
-          upsertFloatingSelectionSession({
-            layerId,
-            selectionMask: selectionAfter.selectionMask,
-            baseImage: split.baseImage,
-            floatingImage: split.floatingImage,
-            offsetX: 0,
-            offsetY: 0,
-            ownerTool: 'transform',
-            canvasWidth: committedLayer.width,
-            canvasHeight: committedLayer.height,
-          });
-        } else {
-          clearFloatingSelectionSession();
-        }
-      } else {
-        clearFloatingSelectionSession();
-      }
-
-      pushTransform({
-        entryId: createHistoryEntryId('transform'),
-        layers: historyLayers,
-        selectionBefore: current.selectionBefore ?? undefined,
-        selectionAfter,
-      });
-      markDocumentDirty();
-
-      for (const layerId of current.targetLayerIds) {
-        updateThumbnail(layerId);
-      }
-
-      const restorePreviousTool = options?.restorePreviousTool ?? true;
-      const entryTool = (current.entryTool as ToolType | null) ?? prevToolRef.current;
-      clearSession();
-      if (restorePreviousTool && currentTool === 'transform' && entryTool) {
-        setTool(entryTool);
-      }
-      logGpuTransformDiag('FreeTransform', 'commitSession:success', {
-        restorePreviousTool,
-        restoredTool: restorePreviousTool && currentTool === 'transform' ? entryTool : null,
-        historyLayerCount: historyLayers.length,
-        ...buildGpuTransformSessionDiagPayload(current),
-      });
-      return true;
-    },
-    [
-      applyPreviewCpu,
-      canUseGpuProjectivePath,
-      cancelScheduledGpuPreview,
-      clearSession,
-      compositeAndRender,
-      commitGpuTransform,
-      currentTool,
-      layerRendererRef,
-      markDocumentDirty,
-      markLayerDirty,
-      notifyGpuFallback,
-      pushTransform,
-      resolveGpuTransformLayerPayload,
-      setTool,
-      transformGpuSelectionMask,
-      updateThumbnail,
-    ]
-  );
-
-  const cancelSession = useCallback(
-    (options?: { restorePreviousTool?: boolean }): boolean => {
-      const current = sessionRef.current;
-      if (!current) return false;
-      logGpuTransformDiag('FreeTransform', 'cancelSession:start', {
-        restorePreviousTool: options?.restorePreviousTool ?? true,
-        ...buildGpuTransformSessionDiagPayload(current),
-      });
-      restoreSource();
-      const entryTool = (current.entryTool as ToolType | null) ?? prevToolRef.current;
-      clearSession();
-      if ((options?.restorePreviousTool ?? true) && currentTool === 'transform' && entryTool) {
-        setTool(entryTool);
-      }
-      logGpuTransformDiag('FreeTransform', 'cancelSession:success', {
-        restoredTool:
-          (options?.restorePreviousTool ?? true) && currentTool === 'transform' ? entryTool : null,
-      });
-      return true;
-    },
-    [clearSession, currentTool, restoreSource, setTool]
-  );
-
-  const applySnapshot = useCallback(
-    (
-      quad: TransformPoint[],
-      pivot: TransformPoint,
-      pushUndo: boolean,
-      warp?: WarpState,
-      options?: { warpAlreadyCloned?: boolean }
-    ) => {
-      const current = sessionRef.current;
-      if (!current) return;
-
-      let nextWarp: WarpState;
-      if (warp) {
-        nextWarp = options?.warpAlreadyCloned ? warp : cloneWarpState(warp);
-      } else {
-        nextWarp = mapWarpByHomography({
-          warp: current.warp,
-          sourceQuad: current.quad,
-          destinationQuad: quad,
-        });
-      }
-
-      const cornerIds: WarpCornerId[] = ['tl', 'tr', 'br', 'bl'];
-      for (const cornerId of cornerIds) {
-        const cornerIndex = getWarpCornerAnchorIndex(cornerId);
-        nextWarp.anchors[cornerIndex] = clonePoint(nextWarp.corners[cornerId].anchor);
-      }
-
-      const nextWarpControlPoints = clonePoints(nextWarp.anchors);
-      const undoStack = [...current.undoStack];
-      if (pushUndo) {
-        undoStack.push(
-          createTransformSnapshot({
-            quad,
-            warp: nextWarp,
-            warpControlPoints: nextWarpControlPoints,
-            pivot,
-            modeLock: current.modeLock,
-          })
-        );
-        while (undoStack.length > LOCAL_HISTORY_LIMIT) undoStack.shift();
-      }
-      const nextSession: TransformSessionState = {
-        ...current,
-        quad: clonePoints(quad),
-        warp: nextWarp,
-        warpControlPoints: nextWarpControlPoints,
-        pivot: clonePoint(pivot),
-        undoStack,
-        redoStack: pushUndo ? [] : current.redoStack,
-      };
-      sessionRef.current = nextSession;
-      setSession(nextSession);
-      logGpuTransformDiag('FreeTransform', 'applySnapshot', {
-        pushUndo,
-        undoDepth: nextSession.undoStack.length,
-        redoDepth: nextSession.redoStack.length,
-        ...buildGpuTransformSessionDiagPayload(nextSession),
-      });
-      if (!pushUndo && canUseGpuProjectivePath(nextSession, false)) {
-        logGpuTransformDiag('FreeTransform', 'applySnapshot:schedule-gpu-preview', {
-          ...buildGpuTransformSessionDiagPayload(nextSession),
-        });
-        scheduleGpuPreview(nextSession);
-      } else {
-        logGpuTransformDiag('FreeTransform', 'applySnapshot:apply-preview-immediate', {
-          pushUndo,
-          ...buildGpuTransformSessionDiagPayload(nextSession),
-        });
-        applyPreview(nextSession);
-      }
-    },
-    [applyPreview, canUseGpuProjectivePath, scheduleGpuPreview]
-  );
-
-  const handleLocalUndo = useCallback((): boolean => {
-    const current = sessionRef.current;
-    if (!current || current.undoStack.length <= 1) return false;
-    const undoStack = [...current.undoStack];
-    const prev = undoStack[undoStack.length - 2];
-    if (!prev) return false;
-    const redoStack = [
-      ...current.redoStack,
-      createTransformSnapshot({
-        quad: current.quad,
-        warp: current.warp,
-        warpControlPoints: current.warp.anchors,
-        pivot: current.pivot,
-        modeLock: current.modeLock,
-      }),
-    ];
-    undoStack.pop();
-    const nextSession: TransformSessionState = {
-      ...current,
-      quad: clonePoints(prev.quad),
-      warp: cloneWarpState(prev.warp),
-      warpControlPoints: clonePoints(prev.warpControlPoints ?? prev.warp.anchors),
-      pivot: clonePoint(prev.pivot),
-      modeLock: prev.modeLock,
-      undoStack,
-      redoStack,
-    };
-    sessionRef.current = nextSession;
-    setSession(nextSession);
-    applyPreview(nextSession);
-    return true;
-  }, [applyPreview]);
-
-  const handleLocalRedo = useCallback((): boolean => {
-    const current = sessionRef.current;
-    if (!current || current.redoStack.length <= 0) return false;
-    const redoStack = [...current.redoStack];
-    const next = redoStack.pop();
-    if (!next) return false;
-    const undoStack = [...current.undoStack, next];
-    const nextSession: TransformSessionState = {
-      ...current,
-      quad: clonePoints(next.quad),
-      warp: cloneWarpState(next.warp),
-      warpControlPoints: clonePoints(next.warpControlPoints ?? next.warp.anchors),
-      pivot: clonePoint(next.pivot),
-      modeLock: next.modeLock,
-      undoStack,
-      redoStack,
-    };
-    sessionRef.current = nextSession;
-    setSession(nextSession);
-    applyPreview(nextSession);
-    return true;
-  }, [applyPreview]);
-
-  const setModeLock = useCallback((mode: TransformMode) => {
-    const current = sessionRef.current;
-    if (!current) return;
-    const nextSession: TransformSessionState = { ...current, modeLock: mode };
-    sessionRef.current = nextSession;
-    setSession(nextSession);
-  }, []);
-
-  const setLinkEnabled = useCallback((enabled: boolean) => {
-    const current = sessionRef.current;
-    if (!current) return;
-    const nextSession: TransformSessionState = { ...current, linkEnabled: enabled };
-    sessionRef.current = nextSession;
-    setSession(nextSession);
-  }, []);
-
-  const updateProperties = useCallback(
-    (next: { x?: number; y?: number; width?: number; height?: number; angleDeg?: number }) => {
-      const current = sessionRef.current;
-      if (!current) return;
-      const currentBounds = computeQuadBounds(current.quad);
-      const nextBounds = {
-        x: next.x ?? currentBounds.x,
-        y: next.y ?? currentBounds.y,
-        width: Math.max(1, next.width ?? currentBounds.width),
-        height: Math.max(1, next.height ?? currentBounds.height),
-      };
-
-      let nextQuad = scaleQuadFromBounds({
-        quad: current.quad,
-        nextBounds,
-        preserveAspect: resolveAspectLocked(current.linkEnabled, false),
-      });
-      if (typeof next.angleDeg === 'number' && Number.isFinite(next.angleDeg)) {
-        const currentDeg = (getTopEdgeAngleRadians(nextQuad) * 180) / Math.PI;
-        const delta = ((next.angleDeg - currentDeg) * Math.PI) / 180;
-        nextQuad = rotatePointsAroundPivot(nextQuad, current.pivot, delta);
-      }
-      applySnapshot(nextQuad, current.pivot, true);
-    },
-    [applySnapshot]
-  );
-
-  const rotateByDegrees = useCallback(
-    (deltaDeg: number) => {
-      if (!Number.isFinite(deltaDeg)) return;
-      const current = sessionRef.current;
-      if (!current) return;
-      const delta = (deltaDeg * Math.PI) / 180;
-      const nextQuad = rotatePointsAroundPivot(current.quad, current.pivot, delta);
-      applySnapshot(nextQuad, current.pivot, true);
-    },
-    [applySnapshot]
-  );
-
-  const flipHorizontal = useCallback(() => {
-    const current = sessionRef.current;
-    if (!current) return;
-    const pivotX = current.pivot.x;
-    const nextQuad = current.quad.map((point) => ({
-      x: pivotX * 2 - point.x,
-      y: point.y,
-    }));
-    applySnapshot(nextQuad, current.pivot, true);
-  }, [applySnapshot]);
-
-  const flipVertical = useCallback(() => {
-    const current = sessionRef.current;
-    if (!current) return;
-    const pivotY = current.pivot.y;
-    const nextQuad = current.quad.map((point) => ({
-      x: point.x,
-      y: pivotY * 2 - point.y,
-    }));
-    applySnapshot(nextQuad, current.pivot, true);
-  }, [applySnapshot]);
+  const {
+    applySnapshot,
+    handleLocalUndo,
+    handleLocalRedo,
+    setModeLock,
+    setLinkEnabled,
+    updateProperties,
+    rotateByDegrees,
+    flipHorizontal,
+    flipVertical,
+  } = useFreeTransformHistoryController({
+    sessionRef,
+    setSession,
+    applyPreview,
+    canUseGpuProjectivePath,
+    scheduleGpuPreview,
+    historyLimit: LOCAL_HISTORY_LIMIT,
+  });
 
   const handlePointerDown = useCallback(
     (
