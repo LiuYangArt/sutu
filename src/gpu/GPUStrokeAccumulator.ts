@@ -62,6 +62,11 @@ import {
   ensureStrokeAccumulatorPreviewReadbackBufferCapacity,
   prewarmStrokeAccumulatorDualReadback,
 } from './gpuStrokeAccumulatorReadback';
+import {
+  mergeStrokeAccumulatorPendingPreviewRect,
+  resolveStrokeAccumulatorPreviewUpdateRect,
+  shouldUseBatchUnionRectForStrokeAccumulatorPreview,
+} from './gpuStrokeAccumulatorPreview';
 
 const FLOAT16_TO_FLOAT32_LUT = new Float32Array(65536);
 let float16LutReady = false;
@@ -1581,13 +1586,7 @@ export class GPUStrokeAccumulator {
   }
 
   private shouldUseBatchUnionRectForPreview(): boolean {
-    if (typeof window === 'undefined') return false;
-    const flag = (window as unknown as { __gpuBrushUseBatchUnionRect?: boolean })
-      .__gpuBrushUseBatchUnionRect;
-    if (typeof flag === 'boolean') {
-      return flag;
-    }
-    return true;
+    return shouldUseBatchUnionRectForStrokeAccumulatorPreview();
   }
 
   private shouldLogUploadDebug(): boolean {
@@ -1598,17 +1597,17 @@ export class GPUStrokeAccumulator {
   }
 
   private getPreviewUpdateRect(): { rect: Rect; source: 'combined-dirty' | 'batch-union' } {
-    const combined = this.getCombinedDirtyRect();
-    if (!this.shouldUseBatchUnionRectForPreview()) {
-      return { rect: combined, source: 'combined-dirty' };
-    }
-
-    const pending = this.consumePendingPreviewRect();
-    if (pending && this.hasDirtyRect(pending)) {
-      return { rect: pending, source: 'batch-union' };
-    }
-
-    return { rect: combined, source: 'combined-dirty' };
+    const result = resolveStrokeAccumulatorPreviewUpdateRect({
+      combinedDirtyRect: this.getCombinedDirtyRect(),
+      pendingPreviewRect: this.pendingPreviewRect,
+      useBatchUnionRect: this.shouldUseBatchUnionRectForPreview(),
+      hasDirtyRect: (rect) => this.hasDirtyRect(rect),
+    });
+    this.pendingPreviewRect = result.pendingPreviewRect;
+    return {
+      rect: result.rect,
+      source: result.source,
+    };
   }
 
   private nowMs(): number {
@@ -1668,24 +1667,11 @@ export class GPUStrokeAccumulator {
   }
 
   private addPendingPreviewRect(rect: Rect | null): void {
-    if (!rect || !this.hasDirtyRect(rect)) return;
-    if (!this.pendingPreviewRect) {
-      this.pendingPreviewRect = { ...rect };
-      return;
-    }
-    this.pendingPreviewRect = {
-      left: Math.min(this.pendingPreviewRect.left, rect.left),
-      top: Math.min(this.pendingPreviewRect.top, rect.top),
-      right: Math.max(this.pendingPreviewRect.right, rect.right),
-      bottom: Math.max(this.pendingPreviewRect.bottom, rect.bottom),
-    };
-  }
-
-  private consumePendingPreviewRect(): Rect | null {
-    if (!this.pendingPreviewRect) return null;
-    const rect = { ...this.pendingPreviewRect };
-    this.pendingPreviewRect = null;
-    return rect;
+    this.pendingPreviewRect = mergeStrokeAccumulatorPendingPreviewRect({
+      currentRect: this.pendingPreviewRect,
+      nextRect: rect,
+      hasDirtyRect: (candidate) => this.hasDirtyRect(candidate),
+    });
   }
 
   private requestPreviewUpdate(rect: Rect | null): void {

@@ -14,7 +14,7 @@ import {
   hasFloatingSelectionSession as hasFloatingSelectionSessionStore,
   invalidateFloatingSelectionSession,
 } from '@/stores/floatingSelectionSession';
-import { createHistoryEntryId, type HistoryEntry, useHistoryStore } from '@/stores/history';
+import { createHistoryEntryId, useHistoryStore } from '@/stores/history';
 import { useSettingsStore } from '@/stores/settings';
 import { clearPointBuffer, useTabletStore } from '@/stores/tablet';
 import { usePanelStore } from '@/stores/panel';
@@ -51,6 +51,7 @@ import {
   type CurvesSessionState,
 } from './canvasSession/useCurvesSessionController';
 import { useCanvasDebugBridge } from './canvasSession/useCanvasDebugBridge';
+import { useCanvasGpuHistoryBridge } from './canvasSession/useCanvasGpuHistoryBridge';
 import {
   cloneCurvesSessionImageData,
   createCurvesRuntimeError,
@@ -78,7 +79,6 @@ import {
   GpuStrokeCommitCoordinator,
   GpuStrokeHistoryStore,
   evaluateGpuTilingPreviewSupport,
-  loadResidencyBudget,
   type GpuCurvesRenderParams,
   type GpuRenderableLayer,
   type GpuGradientRenderParams,
@@ -1026,110 +1026,27 @@ export function Canvas() {
     pendingGpuHistoryEntryIdRef.current = null;
   }, []);
 
-  const collectLiveGpuHistoryEntries = useCallback(
-    (entries: HistoryEntry[], liveIds: Set<string>) => {
-      for (const entry of entries) {
-        if (entry.type !== 'stroke') continue;
-        if (entry.snapshotMode !== 'gpu') continue;
-        if (!entry.entryId) continue;
-        liveIds.add(entry.entryId);
-      }
-    },
-    []
-  );
-
-  const pruneGpuStrokeHistory = useCallback(() => {
-    const historyStore = gpuStrokeHistoryStoreRef.current;
-    if (!historyStore) return;
-
-    const { undoStack, redoStack } = useHistoryStore.getState();
-    const liveIds = new Set<string>();
-    collectLiveGpuHistoryEntries(undoStack, liveIds);
-    collectLiveGpuHistoryEntries(redoStack, liveIds);
-    historyStore.pruneExcept(liveIds);
-  }, [collectLiveGpuHistoryEntries]);
-
-  useEffect(() => {
-    if (!gpuAvailable) return;
-    const device = GPUContext.getInstance().device;
-    const gpuCanvas = gpuCanvasRef.current;
-    if (!device || !gpuCanvas) return;
-
-    if (!gpuRendererRef.current) {
-      gpuRendererRef.current = new GpuCanvasRenderer(device, gpuCanvas, {
-        tileSize: GPU_TILE_SIZE,
-        layerFormat: GPU_LAYER_FORMAT,
-      });
-    }
-
-    const budgetInfo = loadResidencyBudget();
-    gpuRendererRef.current.setResidencyBudgetBytes(budgetInfo.budgetBytes);
-    const historyBudgetBytes = resolveGpuHistoryBudgetBytes(budgetInfo.budgetBytes);
-    if (!gpuStrokeHistoryStoreRef.current) {
-      gpuStrokeHistoryStoreRef.current = new GpuStrokeHistoryStore({
-        device,
-        tileSize: GPU_TILE_SIZE,
-        layerFormat: GPU_LAYER_FORMAT,
-        budgetBytes: historyBudgetBytes,
-      });
-    } else {
-      gpuStrokeHistoryStoreRef.current.setBudgetBytes(historyBudgetBytes);
-    }
-    pruneGpuStrokeHistory();
-
-    if (!residencyBudgetLoggedRef.current) {
-      if (GPU_RESIDENCY_LOG_ENABLED) {
-        const budgetMb = (budgetInfo.budgetBytes / (1024 * 1024)).toFixed(0);
-        if (budgetInfo.source === 'probe') {
-          const maxProbeGb = ((budgetInfo.maxAllocationBytes ?? 0) / (1024 * 1024 * 1024)).toFixed(
-            2
-          );
-          // eslint-disable-next-line no-console
-          console.info(
-            `[GpuCanvasRenderer] Residency budget from probe: ${budgetMb} MB (probe max ${maxProbeGb} GiB)`
-          );
-        } else {
-          // eslint-disable-next-line no-console
-          console.info(`[GpuCanvasRenderer] Residency budget fallback: ${budgetMb} MB`);
-        }
-      }
-      residencyBudgetLoggedRef.current = true;
-    }
-
-    gpuRendererRef.current.resize(width, height);
-    const gpuTilingPreviewDisplayActive =
-      gpuDisplayActive && tilingEnabled && tilingPreviewEnabled && gpuTilingPreviewRuntimeSupported;
-    const presentationWidth = gpuTilingPreviewDisplayActive ? Math.max(1, width * 3) : width;
-    const presentationHeight = gpuTilingPreviewDisplayActive ? Math.max(1, height * 3) : height;
-    gpuRendererRef.current.setPresentationSize(presentationWidth, presentationHeight);
-  }, [
+  useCanvasGpuHistoryBridge({
     gpuAvailable,
     gpuDisplayActive,
     gpuTilingPreviewRuntimeSupported,
-    height,
-    pruneGpuStrokeHistory,
     tilingEnabled,
     tilingPreviewEnabled,
     width,
-  ]);
-
-  useEffect(() => {
-    const gpuRenderer = gpuRendererRef.current;
-    if (!gpuRenderer) return;
-
-    const coordinator = new GpuStrokeCommitCoordinator({
-      gpuRenderer,
-      prepareStrokeEndGpu,
-      clearScratchGpu,
-      getTargetLayer: (layerId: string) => {
-        const layer = layerRendererRef.current?.getLayer(layerId);
-        if (!layer) return null;
-        return { canvas: layer.canvas, ctx: layer.ctx };
-      },
-    });
-    coordinator.setReadbackMode('disabled');
-    gpuCommitCoordinatorRef.current = coordinator;
-  }, [prepareStrokeEndGpu, clearScratchGpu]);
+    height,
+    tileSize: GPU_TILE_SIZE,
+    layerFormat: GPU_LAYER_FORMAT,
+    gpuResidencyLogEnabled: GPU_RESIDENCY_LOG_ENABLED,
+    resolveGpuHistoryBudgetBytes,
+    gpuCanvasRef,
+    gpuRendererRef,
+    gpuCommitCoordinatorRef,
+    gpuStrokeHistoryStoreRef,
+    residencyBudgetLoggedRef,
+    layerRendererRef,
+    prepareStrokeEndGpu,
+    clearScratchGpu,
+  });
 
   useEffect(() => {
     setGpuPreviewReadbackEnabled(!gpuDisplayActive);
@@ -1154,23 +1071,6 @@ export function Canvas() {
     isCreatingSelection,
     pendingSelectionAutoFillPreview,
   ]);
-
-  useEffect(() => {
-    pruneGpuStrokeHistory();
-    const unsubscribe = useHistoryStore.subscribe(() => {
-      pruneGpuStrokeHistory();
-    });
-    return () => {
-      unsubscribe();
-    };
-  }, [pruneGpuStrokeHistory]);
-
-  useEffect(() => {
-    return () => {
-      gpuStrokeHistoryStoreRef.current?.clear();
-      gpuStrokeHistoryStoreRef.current = null;
-    };
-  }, []);
 
   useEffect(() => {
     if (!gpuHistoryEnabled && !isDrawingRef.current) {
