@@ -1,0 +1,320 @@
+import type { GradientRampLutUpdateInput } from './GradientRampLut';
+import type { TileRect } from './GpuLayerStore';
+import { TRANSPARENT_BACKDROP_EPS } from '@/utils/layerBlendMath';
+import type {
+  GpuGradientRenderParams,
+  GpuTransformRenderParams,
+  StrokeCompositeMode,
+} from '../types';
+import type { Rect } from '@/utils/strokeBuffer';
+
+export interface TileCompositeUniformWriteArgs {
+  canvasWidth: number;
+  canvasHeight: number;
+  tileOriginX: number;
+  tileOriginY: number;
+  positionOriginX: number;
+  positionOriginY: number;
+  strokeOpacity: number;
+  compositeMode: StrokeCompositeMode;
+  applyDither: boolean;
+  ditherStrength: number;
+  renderScale: number;
+}
+
+export interface GradientUniformWriteArgs {
+  canvasWidth: number;
+  canvasHeight: number;
+  tileOriginX: number;
+  tileOriginY: number;
+  startX: number;
+  startY: number;
+  endX: number;
+  endY: number;
+  opacity: number;
+  ditherEnabled: boolean;
+  ditherStrength: number;
+  shape: number;
+  blendMode: number;
+}
+
+export interface CurvesUniformWriteArgs {
+  canvasWidth: number;
+  canvasHeight: number;
+  tileOriginX: number;
+  tileOriginY: number;
+}
+
+export interface SelectionFillUniformWriteArgs {
+  canvasWidth: number;
+  canvasHeight: number;
+  tileOriginX: number;
+  tileOriginY: number;
+  fillColor: [number, number, number, number];
+}
+
+export interface TransformUniformWriteArgs {
+  canvasWidth: number;
+  canvasHeight: number;
+  tileOriginX: number;
+  tileOriginY: number;
+  sourceBounds: Rect | null;
+  sourceEdgePaddingPx: number;
+  clampSourceSamplingToBounds: boolean;
+  inverseMatrix:
+    | readonly [number, number, number, number, number, number, number, number, number]
+    | undefined;
+  destinationQuad: readonly [number, number, number, number, number, number, number, number];
+  quality: GpuTransformRenderParams['quality'];
+  clipToCell: boolean;
+}
+
+const IDENTITY_TRANSFORM_MATRIX = [1, 0, 0, 0, 1, 0, 0, 0, 1] as const;
+
+export function createRendererUniformBuffer(args: {
+  device: GPUDevice;
+  label: string;
+  stride: number;
+  slots: number;
+}): GPUBuffer {
+  const { device, label, stride, slots } = args;
+  const size = Math.max(stride, stride * slots);
+  return device.createBuffer({
+    label,
+    size,
+    usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+  });
+}
+
+export function writeTileCompositeUniform(args: {
+  device: GPUDevice;
+  buffer: GPUBuffer;
+  uniformData: ArrayBuffer;
+  uniformStride: number;
+  index: number;
+  data: TileCompositeUniformWriteArgs;
+}): number {
+  const { device, buffer, uniformData, uniformStride, index, data } = args;
+  const offset = index * uniformStride;
+  const view = new DataView(uniformData);
+  view.setUint32(0, data.canvasWidth, true);
+  view.setUint32(4, data.canvasHeight, true);
+  view.setUint32(8, data.tileOriginX, true);
+  view.setUint32(12, data.tileOriginY, true);
+  view.setUint32(16, data.positionOriginX, true);
+  view.setUint32(20, data.positionOriginY, true);
+  view.setFloat32(24, data.strokeOpacity, true);
+  view.setUint32(28, data.applyDither ? 1 : 0, true);
+  view.setFloat32(32, data.ditherStrength, true);
+  view.setFloat32(36, data.renderScale, true);
+  view.setUint32(40, data.compositeMode === 'erase' ? 1 : 0, true);
+  device.queue.writeBuffer(buffer, offset, uniformData);
+  return offset;
+}
+
+export function writeLayerBlendUniform(args: {
+  device: GPUDevice;
+  buffer: GPUBuffer;
+  offset: number;
+  tileRect: TileRect;
+  layerOpacity: number;
+  blendMode: number;
+  uniformBytes: number;
+}): void {
+  const { device, buffer, offset, tileRect, layerOpacity, blendMode, uniformBytes } = args;
+  const blendData = new ArrayBuffer(uniformBytes);
+  const blendView = new DataView(blendData);
+  blendView.setUint32(0, blendMode, true);
+  blendView.setFloat32(4, layerOpacity, true);
+  blendView.setFloat32(8, TRANSPARENT_BACKDROP_EPS, true);
+  blendView.setUint32(12, 0, true);
+  blendView.setUint32(16, tileRect.originX >>> 0, true);
+  blendView.setUint32(20, tileRect.originY >>> 0, true);
+  blendView.setUint32(24, 0, true);
+  blendView.setUint32(28, 0, true);
+  device.queue.writeBuffer(buffer, offset, blendData);
+}
+
+export function writeGradientUniform(args: {
+  device: GPUDevice;
+  buffer: GPUBuffer;
+  offset: number;
+  data: GradientUniformWriteArgs;
+  uniformBytes: number;
+}): number {
+  const { device, buffer, offset, data, uniformBytes } = args;
+  const gradientData = new ArrayBuffer(uniformBytes);
+  const view = new DataView(gradientData);
+  view.setUint32(0, data.canvasWidth >>> 0, true);
+  view.setUint32(4, data.canvasHeight >>> 0, true);
+  view.setUint32(8, data.tileOriginX >>> 0, true);
+  view.setUint32(12, data.tileOriginY >>> 0, true);
+  view.setFloat32(16, data.startX, true);
+  view.setFloat32(20, data.startY, true);
+  view.setFloat32(24, data.endX, true);
+  view.setFloat32(28, data.endY, true);
+  view.setFloat32(32, data.opacity, true);
+  view.setUint32(36, data.ditherEnabled ? 1 : 0, true);
+  view.setFloat32(40, data.ditherStrength, true);
+  view.setUint32(44, data.shape >>> 0, true);
+  view.setUint32(48, data.blendMode >>> 0, true);
+  view.setFloat32(52, TRANSPARENT_BACKDROP_EPS, true);
+  view.setUint32(56, 0, true);
+  view.setUint32(60, 0, true);
+  device.queue.writeBuffer(buffer, offset, gradientData);
+  return offset;
+}
+
+export function writeCurvesUniform(args: {
+  device: GPUDevice;
+  buffer: GPUBuffer;
+  offset: number;
+  data: CurvesUniformWriteArgs;
+  uniformBytes: number;
+}): number {
+  const { device, buffer, offset, data, uniformBytes } = args;
+  const curvesData = new ArrayBuffer(uniformBytes);
+  const view = new DataView(curvesData);
+  view.setUint32(0, data.canvasWidth >>> 0, true);
+  view.setUint32(4, data.canvasHeight >>> 0, true);
+  view.setUint32(8, data.tileOriginX >>> 0, true);
+  view.setUint32(12, data.tileOriginY >>> 0, true);
+  view.setUint32(16, 0, true);
+  view.setUint32(20, 0, true);
+  view.setUint32(24, 0, true);
+  view.setUint32(28, 0, true);
+  device.queue.writeBuffer(buffer, offset, curvesData);
+  return offset;
+}
+
+export function writeSelectionFillUniform(args: {
+  device: GPUDevice;
+  buffer: GPUBuffer;
+  offset: number;
+  data: SelectionFillUniformWriteArgs;
+  uniformBytes: number;
+}): number {
+  const { device, buffer, offset, data, uniformBytes } = args;
+  const selectionData = new ArrayBuffer(uniformBytes);
+  const view = new DataView(selectionData);
+  view.setUint32(0, data.canvasWidth >>> 0, true);
+  view.setUint32(4, data.canvasHeight >>> 0, true);
+  view.setUint32(8, data.tileOriginX >>> 0, true);
+  view.setUint32(12, data.tileOriginY >>> 0, true);
+  view.setFloat32(16, data.fillColor[0], true);
+  view.setFloat32(20, data.fillColor[1], true);
+  view.setFloat32(24, data.fillColor[2], true);
+  view.setFloat32(28, data.fillColor[3], true);
+  device.queue.writeBuffer(buffer, offset, selectionData);
+  return offset;
+}
+
+export function writeTransformUniform(args: {
+  device: GPUDevice;
+  buffer: GPUBuffer;
+  offset: number;
+  data: TransformUniformWriteArgs;
+  uniformBytes: number;
+}): number {
+  const { device, buffer, offset, data, uniformBytes } = args;
+  const transformData = new ArrayBuffer(uniformBytes);
+  const view = new DataView(transformData);
+  const matrix = data.inverseMatrix ?? IDENTITY_TRANSFORM_MATRIX;
+  const sourceBounds = data.sourceBounds ?? {
+    left: 0,
+    top: 0,
+    right: data.canvasWidth,
+    bottom: data.canvasHeight,
+  };
+
+  view.setUint32(0, data.tileOriginX >>> 0, true);
+  view.setUint32(4, data.tileOriginY >>> 0, true);
+  view.setUint32(8, data.canvasWidth >>> 0, true);
+  view.setUint32(12, data.canvasHeight >>> 0, true);
+
+  view.setFloat32(16, matrix[0] ?? 1, true);
+  view.setFloat32(20, matrix[1] ?? 0, true);
+  view.setFloat32(24, matrix[2] ?? 0, true);
+  view.setFloat32(28, 0, true);
+
+  view.setFloat32(32, matrix[3] ?? 0, true);
+  view.setFloat32(36, matrix[4] ?? 1, true);
+  view.setFloat32(40, matrix[5] ?? 0, true);
+  view.setFloat32(44, 0, true);
+
+  view.setFloat32(48, matrix[6] ?? 0, true);
+  view.setFloat32(52, matrix[7] ?? 0, true);
+  view.setFloat32(56, matrix[8] ?? 1, true);
+  view.setFloat32(60, 0, true);
+
+  view.setFloat32(64, sourceBounds.left, true);
+  view.setFloat32(68, sourceBounds.top, true);
+  view.setFloat32(72, sourceBounds.right, true);
+  view.setFloat32(76, sourceBounds.bottom, true);
+
+  view.setFloat32(80, data.destinationQuad[0] ?? 0, true);
+  view.setFloat32(84, data.destinationQuad[1] ?? 0, true);
+  view.setFloat32(88, data.destinationQuad[2] ?? 0, true);
+  view.setFloat32(92, data.destinationQuad[3] ?? 0, true);
+  view.setFloat32(96, data.destinationQuad[4] ?? 0, true);
+  view.setFloat32(100, data.destinationQuad[5] ?? 0, true);
+  view.setFloat32(104, data.destinationQuad[6] ?? 0, true);
+  view.setFloat32(108, data.destinationQuad[7] ?? 0, true);
+
+  view.setUint32(112, data.quality === 'commit' ? 1 : 0, true);
+  view.setUint32(116, data.clipToCell ? 1 : 0, true);
+  view.setFloat32(120, Math.max(0, data.sourceEdgePaddingPx), true);
+  view.setUint32(124, data.clampSourceSamplingToBounds ? 1 : 0, true);
+  device.queue.writeBuffer(buffer, offset, transformData);
+  return offset;
+}
+
+export function resolveSelectionFillColor(
+  color: string,
+  opacity: number
+): [number, number, number, number] {
+  const alpha = Number.isFinite(opacity) ? Math.max(0, Math.min(1, opacity)) : 1;
+  const normalized = color.trim().startsWith('#') ? color.trim().slice(1) : color.trim();
+  const expanded =
+    normalized.length === 3
+      ? normalized
+          .split('')
+          .map((segment) => `${segment}${segment}`)
+          .join('')
+      : normalized;
+  if (!/^[0-9a-fA-F]{6}$/.test(expanded)) {
+    return [0, 0, 0, alpha];
+  }
+
+  const r = Number.parseInt(expanded.slice(0, 2), 16) / 255;
+  const g = Number.parseInt(expanded.slice(2, 4), 16) / 255;
+  const b = Number.parseInt(expanded.slice(4, 6), 16) / 255;
+  return [r, g, b, alpha];
+}
+
+export function toGradientLutInput(gradient: GpuGradientRenderParams): GradientRampLutUpdateInput {
+  return {
+    colorStops: gradient.colorStops,
+    opacityStops: gradient.opacityStops,
+    reverse: gradient.reverse,
+    transparency: gradient.transparency,
+    foregroundColor: gradient.foregroundColor,
+    backgroundColor: gradient.backgroundColor,
+  };
+}
+
+export function encodeGradientShape(shape: GpuGradientRenderParams['shape']): number {
+  switch (shape) {
+    case 'radial':
+      return 1;
+    case 'angle':
+      return 2;
+    case 'reflected':
+      return 3;
+    case 'diamond':
+      return 4;
+    case 'linear':
+    default:
+      return 0;
+  }
+}
