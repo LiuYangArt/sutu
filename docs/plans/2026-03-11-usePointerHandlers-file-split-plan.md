@@ -2,281 +2,381 @@
 
 ## 直接结论
 
-可以拆，而且应该拆。
+可以拆，而且应该按“架构收口优先”来拆。
 
-`src/components/Canvas/usePointerHandlers.ts` 当前约 4326 行，已经远超项目里“超过 500 行开始考虑拆分、超过 1000 行必须拆分”的约束。  
-这不是单纯“代码有点长”的问题，而是职责已经明显混合：
+`src/components/Canvas/usePointerHandlers.ts` 当前约 4326 行，已经远超项目里“超过 500 行开始考虑拆分、超过 1000 行必须拆分”的约束。
 
-1. DOM pointer 事件分发
-2. native ingress 消费
-3. session 生命周期管理
-4. tail grace / teardown 诊断
-5. classic shift/ruler 手势
-6. eyedropper 采样
-7. window fallback / blur / 非画布锁
-8. 各类 trace、recovery、state bookkeeping
+这次拆分的目标不能只是“把大文件切成几个小文件”，而要顺手解决前面 review 里已经确认的三个结构问题：
 
-继续只做“压缩写法”意义不大。可以做少量收口，但压缩本身最多只会让文件短一点，不会让职责边界变清晰。
+1. `UnifiedSessionRouterV3 + useUnifiedInputIngress` 已经存在，但还没有成为唯一入队边界。
+2. `usePointerHandlers.ts` 仍在多个分支直接写 `pendingPointsRef/inputQueueRef`，导致统一入口层只是“被调用”，不是“被收口”。
+3. `useStrokeProcessor.ts` 仍通过 `clearPointBuffer()` 反向控制 ingress buffer 生命周期，入口层和渲染层边界还不够清晰。
+
+所以这份计划的优化目标是：
+
+1. 先冻结输入主链硬边界。
+2. 再按边界拆文件。
+3. 最后才追求行数下降。
 
 ---
 
-## 现状判断
+## 架构判断
 
-### 1. 这个文件是否还能只靠“压缩”解决
+### 1. 当前实现已经具备的正确方向
 
-不能。
+当前并不是“没有 Krita 风格结构”，而是“核心骨架已经有了，但 orchestrator 还太重”。
 
-原因：
+已具备的部分：
 
-1. 主要问题不是重复代码过多，而是职责过多。
-2. 当前很多 `useCallback/useEffect` 彼此共享大量 `ref` 和 session 状态，阅读成本高于单段代码长度本身。
-3. 即使继续抽 5 到 10 个 helper，文件很可能仍然在 3000 行以上，仍不符合仓库约束。
+1. Rust 侧已经先把原生输入规整成带 `stroke_id / phase / seq / host_time_us / device_time_us` 的统一事件。
+2. 前端已经有 `useUnifiedInputIngress` 和 `UnifiedSessionRouterV3` 负责 session / gate / stale tail 过滤。
+3. 笔刷数学主链已经有 `KritaPressurePipeline`，包含 builder / smoothing / sampling / mix 的 Krita-like 结构。
+
+这说明目标不是重写架构，而是把已经存在的分层真正落实到文件和调用边界。
+
+### 2. 当前实现最不符合原始设计的地方
+
+问题不在“有没有统一入口”，而在“统一入口之后谁还能直接动主队列”。
+
+当前 `usePointerHandlers.ts` 里仍有多处直接写：
+
+1. `pendingPointsRef.current.push(...)`
+2. `inputQueueRef.current.push(...)`
+3. `pendingPointsRef.current = [...]`
+4. `inputQueueRef.current = []`
+
+这意味着：
+
+1. session 路由已经集中，但 queue sink 仍然分散。
+2. trace / tail grace / classic shift / native tick / pointerevent 各分支都保留了自己的入队细节。
+3. 后续任何功能修复都还会继续把逻辑堆回 `usePointerHandlers.ts`。
 
 结论：
 
-1. 可以做小范围 simplifier。
-2. 但 simplifier 只能作为拆分前的整理动作，不能替代拆分本身。
-
-### 2. 是否适合直接大拆
-
-适合，但要按“先切职责边界，再搬代码”做渐进式拆分，不能一次性重写。
-
-风险点：
-
-1. 这个文件处于输入主链路，回归风险高。
-2. `native_tick / native_pump / pointerdown/move/up` 多条路径之间共享状态较多。
-3. 盲拆最容易把 trace、teardown、tail grace、classic shift 的隐性耦合拆断。
-
-所以本次建议不是“一次拆完”，而是分 3 到 5 个阶段逐步拆。
+1. 本次拆分必须把“唯一 queue sink”作为第一优先级。
+2. 否则只是把大文件拆散，结构问题不会真正消失。
 
 ---
 
-## usePointerHandlers 当前可拆边界
+## 本次拆分的硬约束
 
-基于当前文件结构，优先建议按下面顺序拆：
+本轮计划执行时，建议明确冻结以下规则：
 
-### A. 低风险先拆：纯输入会话工具与 trace 证据
+1. `wintab / macnative / pointerevent` 必须继续先经过 `useUnifiedInputIngress`，不能新增旁路。
+2. `pendingPointsRef / inputQueueRef` 只允许由一个 queue sink 模块写入，禁止在 `usePointerHandlers.ts` 各分支继续直接 push。
+3. `native_pump` 继续只允许 debug 兜底，不能在拆分过程中“顺手变成正式主链”。
+4. `clearPointBuffer()` 不应继续由 `useStrokeProcessor.ts` 在 finalize 阶段直接控制；入口 buffer 的 epoch / reset 应回到 ingress/session 层。
+5. 旧的 `InputRouterV3` 不能继续作为新逻辑扩展点；要么标注 legacy-only，要么在拆分末期移除导出。
+
+这五条比“拆成几个文件”更重要。
+
+---
+
+## 拆分目标
+
+最终目标不是产生更多 helper，而是形成接近 Krita 的层次：
+
+1. 输入适配层
+   - Rust adapter / pointerevent sample
+   - 只负责把平台事件转成统一输入事件
+2. 入口会话层
+   - `useUnifiedInputIngress`
+   - 负责 gate、seq rewind、stale tail、active stroke cursor
+3. 入队桥接层
+   - 唯一 queue sink
+   - 负责把“已通过入口的事件”转换成 `QueuedPoint`
+4. 绘制消费层
+   - `useStrokeProcessor`
+   - 只消费 `QueuedPoint` 队列，不再反控 ingress buffer
+5. 笔刷渲染层
+   - `useBrushRenderer`
+   - Krita-like pipeline + dab stamping
+
+对应到 `usePointerHandlers.ts`，它最终只应保留：
+
+1. DOM 事件入口
+2. 工具分支总调度
+3. 各子模块拼装
+
+它不应继续充当：
+
+1. native tail evidence 存储中心
+2. queue sink 实现
+3. session teardown 细节中心
+4. classic shift 规则全集
+5. eyedropper 采样状态机
+
+---
+
+## 优化后的可拆边界
+
+### A. 第一优先级：唯一 queue sink
 
 目标模块：
 
-1. `inputSession/nativeTailEvidence.ts`
-2. `inputSession/pointerSessionLifecycle.ts`
+1. `inputSession/queuedPointSink.ts`
 
-可迁移内容：
+职责：
+
+1. 接收已经通过 unified ingress 的 sample。
+2. 统一执行 `finalizeQueuedPoint`、stationary jitter filter、session meta 附着。
+3. 统一决定写入 `pendingPointsRef` 还是 `inputQueueRef`。
+4. 统一记录 `window.__strokeDiagnostics?.onPointBuffered()`。
+
+建议收口的内容：
+
+1. 所有 `pendingPointsRef.current.push(...)`
+2. 所有 `inputQueueRef.current.push(...)`
+3. 所有 `pendingPointsRef.current = [...]` 的 seed/replay 初始化逻辑
+4. 和入队直接相邻的 `finalizeQueuedPoint()` 调用
+
+理由：
+
+1. 这是目前最重要的结构缺口。
+2. 先收口这一层，后续再拆 native tick / pointerevent / tail grace 才不会继续复制入队代码。
+3. 这是最接近“统一入口真正成为唯一边界”的一步。
+
+### B. 第二优先级：pointer session lifecycle
+
+目标模块：
+
+1. `inputSession/pointerSessionLifecycle.ts`
+
+职责：
+
+1. pointer capture / release
+2. active pointer id 生命周期
+3. begin / end pointer session
+4. focus isolation / backend switch reset
+5. teardown glue
+
+建议收口的内容：
+
+1. `beginPointerSession`
+2. `endPointerSession`
+3. `teardownUnifiedIngressStroke`
+4. `resetNativeSessionRouter` 周边的 session reset glue
+
+理由：
+
+1. 这块边界清晰。
+2. 和 queue sink 拆开后，主文件会先失去一层最重的状态管理噪音。
+
+### C. 第三优先级：native tail evidence / teardown hold
+
+目标模块：
+
+1. `inputSession/nativeTailController.ts`
+
+职责：
+
+1. native tail evidence 聚合
+2. pending tail grace timer 管理
+3. hold / cancel / resolve 决策
+4. teardown trace payload 构建
+
+建议收口的内容：
 
 1. `getNativeTailEvidenceSnapshot`
 2. `noteAcceptedNativeEvidence`
 3. `cancelPendingNativeTailGrace`
-4. `buildNativeTeardownTracePayload`
+4. `resolvePendingNativeTailGrace`
 5. `maybeHoldNativeTailTeardown`
-6. `maybeCancelPendingNativeTailGraceFromNativeEvidence`
-7. `beginPointerSession`
-8. `endPointerSession`
-9. `teardownUnifiedIngressStroke`
+6. `buildNativeTeardownTracePayload`
 
 理由：
 
-1. 这部分逻辑虽然关键，但边界相对清楚。
-2. 已经存在 `inputSession/` 目录，语义上自然。
-3. 本轮修复刚好把这块逻辑补全，现在正适合收口。
+1. 这块最近刚修过，逻辑相对集中。
+2. 已经天然位于 `inputSession/` 语义下。
+3. 拆出后可以显著降低 `usePointerHandlers.ts` 的认知负担。
 
-### B. 第二优先级：classic shift / ruler 手势
+### D. 第四优先级：classic shift / ruler
 
 目标模块：
 
 1. `inputSession/classicShiftSession.ts`
 
-可迁移内容：
+职责：
 
-1. classic gesture diagnostics
-2. axis lock threshold
-3. classic point constrain / skip
-4. line-end pressure resolve
+1. classic anchor / constrain / skip
+2. classic initial segment build
+3. classic line end pressure resolve
+4. classic diagnostics
 
 理由：
 
-1. 这是独立度很高的一组行为。
-2. 目前混在主输入链里，拉高了阅读噪音。
-3. 这块拆出去后，主文件会立即清爽很多。
+1. 它独立度高。
+2. 但和 queue sink 有交集，所以要在 queue sink 之后拆。
 
-### C. 第三优先级：eyedropper 会话
+### E. 第五优先级：eyedropper session
 
 目标模块：
 
 1. `inputSession/eyedropperSession.ts`
 
-可迁移内容：
+职责：
 
-1. `startEyedropperSession`
-2. `commitEyedropperSample`
-3. `sampleLatestEyedropperPoint`
-4. `scheduleEyedropperSampling`
-5. `queueEyedropperSample`
-6. 对应 refs 与 cleanup
+1. eyedropper sampling scheduling
+2. latest sample queue / commit
+3. sampling cleanup
 
 理由：
 
-1. eyedropper 不是主绘制链核心逻辑。
-2. 但现在在同一文件里占了明显篇幅。
-3. 拆出去几乎不会改变 `brush` / `move` / `selection` 主路径语义。
+1. 不是输入主链核心。
+2. 适合作为中后期降噪拆分。
 
-### D. 最后再拆：native ingress 主消费路径
+### F. 最后再拆：native ingress handlers
 
 目标模块：
 
 1. `inputSession/nativeIngressHandlers.ts`
-2. 或按职责再拆成：
-   - `nativeTickSubscription.ts`
-   - `pointerNativeHandlers.ts`
 
-可迁移内容：
+必要时再细分：
 
-1. `processPointerMoveNative`
-2. `bootstrapNativeStrokeFromIngress`
-3. `processPointerUpNative`
-4. `processPointerDownNative`
-5. `useTabletStore.subscribe(...)` 中的 `native_tick` 消费逻辑
-6. `native_pump` fallback 路径
+1. `nativeTickHandler.ts`
+2. `nativePumpHandler.ts`
+3. `pointerNativeBridge.ts`
+
+职责：
+
+1. `consumeNativeRoutedPoints('native_tick')`
+2. `consumeNativeRoutedPoints('native_pump')`
+3. `consumeNativeRoutedPoints('pointermove'/'pointerup'/'pointerdown.seed')`
+4. `bootstrapNativeStrokeFromIngress`
 
 理由：
 
-1. 这是体量最大、风险最高的一块。
-2. 它和 `tail grace`、session 生命周期、selection/move/gradient/transform 分支耦合最深。
-3. 应该放在前面几个边界收干净之后再做。
+1. 这块风险最高。
+2. 只有在 queue sink、session lifecycle、tail controller 都已经独立后，才能安全抽离。
 
 ---
 
-## 拆分后的目标结构
+## 不建议的拆法
 
-建议目标不是把所有逻辑都塞进更多 hook，而是形成“主 orchestrator + 小模块”的结构：
+下面几种拆法看起来省事，但不推荐：
+
+1. 只把一些纯函数挪到 `helpers.ts`
+2. 先拆 classic shift / eyedropper，却保留分散入队
+3. 先拆 `native_pump` 和 `native_tick`，但 queue sink 仍在主文件
+4. 只追求把 `usePointerHandlers.ts` 降到 3000 行以内
+
+原因：
+
+1. 这样会让文件变短一点，但主风险仍在。
+2. 以后修输入 bug 时，逻辑还是会继续回流到 orchestrator。
+
+---
+
+## 优化后的目标结构
+
+建议目标结构如下：
 
 1. `usePointerHandlers.ts`
-   - 保留为 orchestration 层
-   - 只负责拼接各子模块、输出 `handlePointerDown/Move/Up/Cancel`
-2. `inputSession/pointerSessionLifecycle.ts`
-   - pointer capture、session begin/end、finish、focus isolation
-3. `inputSession/nativeTailEvidence.ts`
-   - tail grace evidence、teardown trace payload、hold/cancel 决策
-4. `inputSession/classicShiftSession.ts`
-   - classic shift/ruler 相关逻辑
-5. `inputSession/eyedropperSession.ts`
-   - eyedropper 独立状态机
-6. `inputSession/nativeIngressHandlers.ts`
-   - native tick / native pump / native pointer path 消费
+   - orchestration only
+   - 负责组装模块并对外暴露 DOM handlers
+2. `inputSession/queuedPointSink.ts`
+   - 唯一 `QueuedPoint` 入队入口
+3. `inputSession/pointerSessionLifecycle.ts`
+   - pointer session begin/end/capture/reset
+4. `inputSession/nativeTailController.ts`
+   - native tail evidence + hold/cancel/resolve
+5. `inputSession/classicShiftSession.ts`
+   - classic shift/ruler
+6. `inputSession/eyedropperSession.ts`
+   - eyedropper 状态机
+7. `inputSession/nativeIngressHandlers.ts`
+   - native tick / native pump / native bootstrap
 
-目标不是“一个 concern 一个文件”到极致，而是先把最明显的 4 到 6 组职责拆开。
+同时建议补一个轻量接口层，避免模块之间继续互相拿一堆 `ref`：
 
----
+1. `InputSessionSharedRefs`
+2. `QueuedPointSinkApi`
+3. `NativeTailControllerApi`
+4. `PointerSessionLifecycleApi`
 
-## 当前项目中的超长文件
-
-以下只统计仓库内真实源码/文档，已排除 `target/`、`node_modules/`、`dist/` 等生成物。
-
-### 代码文件（最值得优先治理）
-
-1. `src/components/Canvas/index.tsx`：5071 行
-2. `src/components/Canvas/usePointerHandlers.ts`：4326 行
-3. `src/gpu/layers/GpuCanvasRenderer.ts`：3710 行
-4. `src/gpu/GPUStrokeAccumulator.ts`：3162 行
-5. `src/components/Canvas/useFreeTransformTool.ts`：2995 行
-6. `src-tauri/src/abr/parser.rs`：2899 行
-7. `src/components/DebugPanel/index.tsx`：2597 行
-8. `src/components/Canvas/useLayerOperations.ts`：2456 行
-9. `src/components/Canvas/useBrushRenderer.ts`：1937 行
-10. `src/stores/settings.ts`：1714 行
-11. `src/App.tsx`：1580 行
-12. `src/components/Canvas/useGlobalExports.ts`：1545 行
-13. `src-tauri/src/abr/cursor.rs`：1534 行
-14. `src-tauri/src/bridge/runtime.rs`：1534 行
-15. `src/stores/tool.ts`：1518 行
-16. `src/components/SettingsPanel/index.tsx`：1449 行
-17. `src-tauri/src/commands.rs`：1432 行
-18. `src/utils/strokeBuffer.ts`：1393 行
-19. `src/components/LayerPanel/index.tsx`：1332 行
-20. `src/stores/brushLibrary.ts`：1191 行
-21. `src/stores/file.ts`：1154 行
-22. `src/engine/kritaParityInput/testing/gateRunner.ts`：1108 行
-23. `src/components/Canvas/useMoveTool.ts`：1089 行
-
-### 测试文件（也偏长，但优先级低于运行时代码）
-
-1. `src/components/Canvas/__tests__/useFreeTransformTool.test.ts`：2235 行
-2. `src/components/Canvas/__tests__/usePointerHandlers.nativeOffset.test.ts`：1695 行
-3. `src/components/Canvas/__tests__/useBrushRendererOpacity.test.ts`：1333 行
-4. `src/components/Canvas/__tests__/usePointerHandlers.test.ts`：1230 行
-5. `src/components/Canvas/__tests__/useMoveTool.test.ts`：1079 行
-
-### 文档文件（长，但不影响运行时维护成本）
-
-1. `docs/research/ps_brush_deepresearch.md`：10012 行
-
-结论：
-
-1. `usePointerHandlers.ts` 不是唯一超长文件，但它是当前最值得优先处理的一个。
-2. 原因不是它最长，而是它处在输入主链核心位置，且多职责耦合最重。
-
----
-
-## 拆分优先级建议
-
-如果只排一个治理顺序，我建议是：
-
-1. `src/components/Canvas/usePointerHandlers.ts`
-2. `src/components/Canvas/index.tsx`
-3. `src/gpu/layers/GpuCanvasRenderer.ts`
-4. `src/gpu/GPUStrokeAccumulator.ts`
-5. `src/components/Canvas/useFreeTransformTool.ts`
-
-理由：
-
-1. 前两者是前端主交互入口，阅读和回归成本最高。
-2. 中间两者属于 GPU 主链路核心，但更适合单独做专题拆分。
-3. `useFreeTransformTool.ts` 也很长，但局部性比 `usePointerHandlers.ts` 更强。
+重点不是接口抽象漂亮，而是把参数面收窄，避免“拆了文件但每个函数还是 20 个参数”。
 
 ---
 
 ## Implementation Plan
 
-### Phase 1：先做无行为变更的边界整理
+### Phase 0：先冻结边界，不搬代码
 
 目标：
 
-1. 不改变逻辑，只把重复的数据结构、参数对象、trace helper 整理出来。
-2. 为后续搬模块减少函数签名噪音。
+1. 明确唯一 queue sink 规则。
+2. 明确 ingress buffer 生命周期归属。
+3. 明确旧 `InputRouterV3` 的处理策略。
 
 动作：
 
-1. 收口 native tail evidence 相关类型和 helper。
-2. 收口 classic shift 相关 helper。
-3. 收口 pointer session lifecycle helper。
+1. 在计划和实现备注里写死“只有 queue sink 能写 `pendingPointsRef/inputQueueRef`”。
+2. 盘点 `useStrokeProcessor.ts` 中哪些逻辑在反控 ingress buffer。
+3. 标记 `InputRouterV3` 为 legacy-only，禁止继续扩展。
+4. 输出 `usePointerHandlers.ts` 职责地图，给每段逻辑打标签。
 
 验收：
 
-1. 行为零变化。
-2. `usePointerHandlers.ts` 先从 4300+ 降到 3500 左右。
+1. 拆分边界先于代码迁移达成一致。
+2. 后续拆分不会再以“顺手搬一点 helper”为单位推进。
 
-### Phase 2：拆出 `nativeTailEvidence + pointerSessionLifecycle`
+### Phase 1：先落 `queuedPointSink`
 
 目标：
 
-1. 把这轮刚补强的 session/tail grace 逻辑搬出主文件。
+1. 先把“统一入口后如何入队”收成唯一出口。
 
 动作：
 
-1. 新增 `inputSession/nativeTailEvidence.ts`
-2. 新增 `inputSession/pointerSessionLifecycle.ts`
-3. 主文件改为 orchestration 调用
+1. 新增 `inputSession/queuedPointSink.ts`
+2. 把 `finalizeQueuedPoint + shouldAcceptQueuedPoint + queue write` 集中进去
+3. 主文件所有直接 push/ref 赋值改为调用 sink API
 
 验收：
 
-1. tail grace 相关测试全部不变通过。
-2. `usePointerHandlers.ts` 再降到 2800~3200 行区间。
+1. `usePointerHandlers.ts` 不再直接写 `pendingPointsRef/inputQueueRef`
+2. trace 与当前保持一致
+3. 输入回归测试不变通过
 
-### Phase 3：拆出 classic shift / eyedropper
+### Phase 2：拆 `pointerSessionLifecycle + nativeTailController`
 
 目标：
 
-1. 去掉和主绘制链弱耦合但篇幅大的功能块。
+1. 把 session begin/end/reset 与 native tail hold 独立出去。
+
+动作：
+
+1. 新增 `inputSession/pointerSessionLifecycle.ts`
+2. 新增 `inputSession/nativeTailController.ts`
+3. 主文件只保留 orchestrator glue
+
+验收：
+
+1. tail grace 相关测试全部不变通过
+2. backend switch / pointer capture / teardown 行为不回退
+
+### Phase 3：调整 `useStrokeProcessor` 边界
+
+目标：
+
+1. 停止让渲染消费层反向控制 ingress buffer。
+
+动作：
+
+1. 把 `clearPointBuffer()` 的责任从 `useStrokeProcessor.ts` 挪回 session/ingress reset 流程
+2. 明确 finalize 只处理 render queue 和 history，不直接清 ingress source
+3. 对 `pendingPointsRef/inputQueueRef` 的清空规则做一次归属梳理
+
+验收：
+
+1. `useStrokeProcessor.ts` 不再直接承担 ingress buffer 生命周期控制
+2. seq rewind / stale tail / stroke end 行为保持一致
+
+### Phase 4：拆 `classicShiftSession + eyedropperSession`
+
+目标：
+
+1. 去掉主文件里与输入主链弱耦合但篇幅大的行为块。
 
 动作：
 
@@ -285,60 +385,107 @@
 
 验收：
 
-1. classic shift、eyedropper 相关测试通过。
-2. 主文件进一步降到 2200~2600 行。
+1. classic shift 和 eyedropper 相关测试通过
+2. 主文件主要保留 orchestration + tool dispatch
 
-### Phase 4：拆 native ingress handlers
+### Phase 5：最后拆 `nativeIngressHandlers`
 
 目标：
 
-1. 把 `native_tick / native_pump / pointer native` 处理收成单独模块。
+1. 把 `native_tick / native_pump / pointer native bridge` 从 orchestrator 剥离。
 
 动作：
 
 1. 新增 `inputSession/nativeIngressHandlers.ts`
-2. 仅让主文件保留对工具分支的最终分发
+2. 让它依赖 unified ingress + queuedPointSink + session lifecycle API
+3. 主文件只保留事件绑定与工具路由
 
 验收：
 
-1. 输入链 trace 与既有回归测试保持一致。
-2. `usePointerHandlers.ts` 最终压到 1000~1600 行以内。
+1. `native_pump` 仍是 debug-only
+2. `usePointerHandlers.ts` 最终压到 1000~1600 行区间
+3. 输入主链结构与设计文档一致
 
-### Phase 5：连带治理后续超长文件
+### Phase 6：清理遗留和命名收口
 
 目标：
 
-1. 把这次拆分形成的方法复用到其他超长文件。
+1. 清理拆分后遗留的旧 router / 重复 helper / 参数噪音。
 
-优先候选：
+动作：
 
-1. `src/components/Canvas/index.tsx`
-2. `src/gpu/layers/GpuCanvasRenderer.ts`
-3. `src/gpu/GPUStrokeAccumulator.ts`
+1. 处理 `InputRouterV3`
+2. 去掉重复 trace helper
+3. 确保新模块没有生成新的 1000+ 行文件
+
+验收：
+
+1. 不保留误导性的旧扩展入口
+2. 模块命名和职责对齐
+
+---
+
+## 验证策略
+
+### 必跑测试
+
+1. `src/engine/kritaParityInput/__tests__/unifiedSessionRouterV3.test.ts`
+2. `src/components/Canvas/__tests__/useUnifiedInputIngress.test.ts`
+3. `src/components/Canvas/__tests__/nativeTailGrace.test.ts`
+4. `src/components/Canvas/__tests__/usePointerHandlers.classicNativePointerUp.test.ts`
+5. `src/components/Canvas/__tests__/usePointerHandlers.nativeOffset.test.ts`
+
+### 每阶段额外检查
+
+1. 检查 `usePointerHandlers.ts` 内是否还存在新增的直接 queue write
+2. 检查 `native_pump_primary_consume_rate` 没有异常升高
+3. 检查关键 trace 口径是否还在
+
+关键 trace：
+
+1. `frontend.ingress.session_teardown`
+2. `frontend.ingress.native_tick_consume`
+3. `frontend.native_pump.consume`
+4. `frontend.pointerup.dom`
+5. `frontend.anomaly.native_stroke_tail_drop`
+6. `frontend.buffer.seq_rewind_reset`
+
+### 手工验证重点
+
+1. WinTab 低压起笔不丢首 dab
+2. proximity leave 不连笔
+3. classic shift 直线起笔和收尾压力保持
+4. pointerevent 与 native 混合场景不串 session
 
 ---
 
 ## Task List
 
-1. 先为 `usePointerHandlers.ts` 输出职责地图，确认每段代码归属的 concern。
-2. 先拆 session lifecycle 与 tail evidence，这两块风险最低、收益最高。
-3. 再拆 classic shift 和 eyedropper，减少主文件噪音。
-4. 最后才拆 `native_tick / native_pump` 主路径，避免一次搬太多状态。
-5. 每拆一阶段都必须保留 trace 口径与现有输入回归测试。
+1. 输出 `usePointerHandlers.ts` 职责地图，并标记所有 queue write 点。
+2. 先实现 `queuedPointSink`，把唯一入队边界收口。
+3. 再拆 `pointerSessionLifecycle` 与 `nativeTailController`。
+4. 把 `useStrokeProcessor.ts` 对 ingress buffer 的反向控制移走。
+5. 再拆 classic shift、eyedropper、native ingress handlers。
+6. 末期处理 `InputRouterV3` 和重复 helper。
+7. 每一阶段都执行输入链回归测试与 trace 口径检查。
 
 ---
 
 ## 验收标准
 
-1. `usePointerHandlers.ts` 不再超过 2000 行，最终目标低于 1600 行。
-2. 新增模块按职责命名，不制造新的“超长 helper 文件”。
-3. 输入链主测试、tail grace 测试、native offset 测试、classic pointerup 测试保持通过。
-4. trace 口径不回退，尤其不能丢 `session_teardown / pointerup.dom / native_tick_consume / proximity_leave` 这几组关键证据。
+1. `usePointerHandlers.ts` 不再直接写 `pendingPointsRef/inputQueueRef`。
+2. `useStrokeProcessor.ts` 不再直接承担 ingress buffer 生命周期控制。
+3. `native_pump` 保持 debug-only，不变成默认主消费路径。
+4. `InputRouterV3` 不再是可误用的活跃入口。
+5. `usePointerHandlers.ts` 最终低于 1600 行，阶段性可接受上限 2000 行。
+6. 新增模块单文件不超过 1000 行，超过 500 行就继续考虑二次拆分。
+7. 输入链主测试、tail grace 测试、native offset 测试、classic pointerup 测试保持通过。
+8. trace 口径不回退，尤其不能丢 `session_teardown / native_tick_consume / native_pump.consume / seq_rewind_reset / pointerup.dom`。
 
 ---
 
 ## Thought
 
-1. 这类文件不适合只做“压缩”，因为真正的维护成本来自职责耦合，不是字符数。
-2. 当前最好的策略不是豪赌一次性大拆，而是先把本轮刚稳定的 session/tail grace 逻辑独立出去，逐步把主文件降回 orchestration 层。
-3. 从治理收益看，`usePointerHandlers.ts` 的优先级高于仓库里其他超长文件，因为它既长、又热、又在高风险输入链中央。
+1. 这次治理的核心不是“把 4326 行拆成几份”，而是把统一入口之后的边界真正钉死。
+2. 当前最值得优先治理的不是 classic shift 或 eyedropper，而是 queue sink，因为它决定统一入口是不是名副其实。
+3. 从 Krita-like 结构看，你们已经有不错的 brush core；这次拆分应该补的是 orchestration 层的边界，而不是再去改笔刷数学本身。
