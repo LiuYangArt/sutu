@@ -7,6 +7,9 @@ import type { BrushLineMode, ToolType } from '@/stores/tool';
 const ingressMocks = vi.hoisted(() => {
   return {
     consumeNativeRoutedPoints: vi.fn(),
+    discardNativeRoutedPoints: vi.fn(),
+    endUnifiedStroke: vi.fn(),
+    armStaleTailIsolation: vi.fn(),
     routePointerIngressPoints: vi.fn(),
     getCursorSnapshot: vi.fn(),
     resetUnifiedIngress: vi.fn(),
@@ -17,6 +20,9 @@ vi.mock('../useUnifiedInputIngress', () => {
   return {
     useUnifiedInputIngress: () => ({
       consumeNativeRoutedPoints: ingressMocks.consumeNativeRoutedPoints,
+      discardNativeRoutedPoints: ingressMocks.discardNativeRoutedPoints,
+      endUnifiedStroke: ingressMocks.endUnifiedStroke,
+      armStaleTailIsolation: ingressMocks.armStaleTailIsolation,
       routePointerIngressPoints: ingressMocks.routePointerIngressPoints,
       getCursorSnapshot: ingressMocks.getCursorSnapshot,
       resetUnifiedIngress: ingressMocks.resetUnifiedIngress,
@@ -75,6 +81,7 @@ function createNativePointerEvent(
     shiftKey: init.shiftKey ?? false,
     isPrimary: init.isPrimary ?? true,
     isTrusted: init.isTrusted ?? true,
+    type: init.type ?? 'pointermove',
     getCoalescedEvents: init.getCoalescedEvents ?? (() => []),
   } as unknown as PointerEvent;
 }
@@ -227,6 +234,9 @@ function makeNativePoint(
 describe('usePointerHandlers classic/native pointerup', () => {
   beforeEach(() => {
     ingressMocks.consumeNativeRoutedPoints.mockReset();
+    ingressMocks.discardNativeRoutedPoints.mockReset();
+    ingressMocks.endUnifiedStroke.mockReset();
+    ingressMocks.armStaleTailIsolation.mockReset();
     ingressMocks.routePointerIngressPoints.mockReset();
     ingressMocks.getCursorSnapshot.mockReset();
     ingressMocks.resetUnifiedIngress.mockReset();
@@ -236,6 +246,16 @@ describe('usePointerHandlers classic/native pointerup', () => {
       bufferEpoch: 0,
       activeStrokeId: null,
       activeSource: null,
+    });
+    ingressMocks.discardNativeRoutedPoints.mockReturnValue({
+      rawPoints: [],
+      cursor: {
+        seq: 0,
+        bufferEpoch: 0,
+        activeStrokeId: null,
+        activeSource: null,
+      },
+      bufferEpoch: 0,
     });
     ingressMocks.routePointerIngressPoints.mockImplementation(
       (_stage: string, points: unknown[]) => ({
@@ -328,5 +348,390 @@ describe('usePointerHandlers classic/native pointerup', () => {
     expect(first.y).toBe(30);
     expect(second.x).toBe(120);
     expect(second.y).toBe(160);
+  });
+
+  it('tears down unified ingress stroke on pointerup even when native up is absent', async () => {
+    ingressMocks.consumeNativeRoutedPoints.mockImplementation((stage: string) => {
+      if (stage === 'pointerdown.seed') {
+        return {
+          ...makeEmptyNativeBatch(),
+          events: [makeNativePoint({ seq: 10, phase: 'down', x_px: 120, y_px: 160 })],
+        };
+      }
+      return makeEmptyNativeBatch();
+    });
+
+    const ctx = createHookContext();
+    const params = createHookParams(ctx, 'brush');
+
+    const { result } = renderHook(() =>
+      usePointerHandlers(params as unknown as Parameters<typeof usePointerHandlers>[0])
+    );
+
+    await act(async () => {
+      result.current.handlePointerDown(
+        createReactPointerEvent(
+          createNativePointerEvent({
+            pointerId: 3,
+            clientX: 120,
+            clientY: 160,
+            pressure: 0.4,
+          })
+        )
+      );
+      await Promise.resolve();
+    });
+
+    act(() => {
+      params.isDrawingRef.current = true;
+      params.strokeStateRef.current = 'active';
+      result.current.handlePointerUp(
+        createReactPointerEvent(
+          createNativePointerEvent({
+            pointerId: 3,
+            clientX: 122,
+            clientY: 162,
+            pressure: 0,
+            buttons: 0,
+            type: 'pointerup',
+          })
+        )
+      );
+    });
+
+    expect(ingressMocks.endUnifiedStroke).toHaveBeenCalledWith(
+      'pointerup.complete',
+      expect.objectContaining({
+        teardown_reason: 'pointerup_complete',
+        teardown_trigger: 'pointerup',
+      })
+    );
+  });
+
+  it('tears down unified ingress stroke with pointercancel stage', async () => {
+    ingressMocks.consumeNativeRoutedPoints.mockImplementation((stage: string) => {
+      if (stage === 'pointerdown.seed') {
+        return {
+          ...makeEmptyNativeBatch(),
+          events: [makeNativePoint({ seq: 20, phase: 'down', x_px: 120, y_px: 160 })],
+        };
+      }
+      return makeEmptyNativeBatch();
+    });
+
+    const ctx = createHookContext();
+    const params = createHookParams(ctx, 'brush');
+
+    const { result } = renderHook(() =>
+      usePointerHandlers(params as unknown as Parameters<typeof usePointerHandlers>[0])
+    );
+
+    await act(async () => {
+      result.current.handlePointerDown(
+        createReactPointerEvent(
+          createNativePointerEvent({
+            pointerId: 4,
+            clientX: 120,
+            clientY: 160,
+            pressure: 0.4,
+          })
+        )
+      );
+      await Promise.resolve();
+    });
+
+    act(() => {
+      params.isDrawingRef.current = true;
+      params.strokeStateRef.current = 'active';
+      result.current.handlePointerCancel(
+        createReactPointerEvent(
+          createNativePointerEvent({
+            pointerId: 4,
+            clientX: 122,
+            clientY: 162,
+            pressure: 0,
+            buttons: 0,
+            type: 'pointercancel',
+          })
+        )
+      );
+    });
+
+    expect(ingressMocks.endUnifiedStroke).toHaveBeenCalledWith(
+      'pointercancel.complete',
+      expect.objectContaining({
+        teardown_reason: 'pointercancel_complete',
+        teardown_trigger: 'pointercancel',
+      })
+    );
+  });
+
+  it('tears down unified ingress stroke with lostpointercapture stage', async () => {
+    ingressMocks.consumeNativeRoutedPoints.mockImplementation((stage: string) => {
+      if (stage === 'pointerdown.seed') {
+        return {
+          ...makeEmptyNativeBatch(),
+          events: [makeNativePoint({ seq: 30, phase: 'down', x_px: 120, y_px: 160 })],
+        };
+      }
+      return makeEmptyNativeBatch();
+    });
+
+    const ctx = createHookContext();
+    const params = createHookParams(ctx, 'brush');
+
+    const { result } = renderHook(() =>
+      usePointerHandlers(params as unknown as Parameters<typeof usePointerHandlers>[0])
+    );
+
+    await act(async () => {
+      result.current.handlePointerDown(
+        createReactPointerEvent(
+          createNativePointerEvent({
+            pointerId: 5,
+            clientX: 120,
+            clientY: 160,
+            pressure: 0.4,
+          })
+        )
+      );
+      await Promise.resolve();
+    });
+
+    act(() => {
+      params.isDrawingRef.current = true;
+      params.strokeStateRef.current = 'active';
+      result.current.handlePointerCancel(
+        createReactPointerEvent(
+          createNativePointerEvent({
+            pointerId: 5,
+            clientX: 122,
+            clientY: 162,
+            pressure: 0,
+            buttons: 0,
+            type: 'lostpointercapture',
+          })
+        )
+      );
+    });
+
+    expect(ingressMocks.endUnifiedStroke).toHaveBeenCalledWith(
+      'lostpointercapture.complete',
+      expect.objectContaining({
+        teardown_reason: 'lostpointercapture_complete',
+        teardown_trigger: 'lostpointercapture',
+      })
+    );
+  });
+
+  it('does not run rebase when contact move repeatedly has no new native seq', async () => {
+    const seedPoint = makeNativePoint({ seq: 300, phase: 'down', x_px: 120, y_px: 160 });
+    ingressMocks.consumeNativeRoutedPoints.mockImplementation((stage: string) => {
+      if (stage === 'pointerdown.seed') {
+        return {
+          ...makeEmptyNativeBatch(),
+          events: [seedPoint],
+        };
+      }
+      return makeEmptyNativeBatch();
+    });
+    ingressMocks.getCursorSnapshot.mockReturnValue({
+      seq: 300,
+      bufferEpoch: 0,
+      activeStrokeId: seedPoint.stroke_id,
+      activeSource: seedPoint.source,
+    });
+
+    useTabletStore.setState({
+      currentPoint: {
+        seq: 300,
+        stroke_id: seedPoint.stroke_id,
+        pointer_id: seedPoint.pointer_id,
+        device_id: 'd1',
+        source: 'wintab',
+        phase: 'move',
+        x_px: 120,
+        y_px: 160,
+        pressure_0_1: 0.5,
+        tilt_x_deg: 0,
+        tilt_y_deg: 0,
+        rotation_deg: 0,
+        host_time_us: 300_000,
+        device_time_us: 300_000,
+        x: 120,
+        y: 160,
+        pressure: 0.5,
+        tilt_x: 0,
+        tilt_y: 0,
+        rotation: 0,
+        timestamp_ms: 300,
+      },
+    });
+
+    const ctx = createHookContext();
+    const params = createHookParams(ctx, 'brush');
+    const { result } = renderHook(() =>
+      usePointerHandlers(params as unknown as Parameters<typeof usePointerHandlers>[0])
+    );
+
+    await act(async () => {
+      result.current.handlePointerDown(
+        createReactPointerEvent(
+          createNativePointerEvent({
+            pointerId: seedPoint.pointer_id,
+            clientX: 120,
+            clientY: 160,
+            pressure: 0.6,
+          })
+        )
+      );
+      await Promise.resolve();
+    });
+
+    act(() => {
+      params.isDrawingRef.current = true;
+      params.strokeStateRef.current = 'active';
+    });
+
+    for (let i = 0; i < 6; i += 1) {
+      act(() => {
+        result.current.handlePointerMove(
+          createReactPointerEvent(
+            createNativePointerEvent({
+              pointerId: seedPoint.pointer_id,
+              clientX: 120 + i,
+              clientY: 160,
+              pressure: 0.7,
+              buttons: 1,
+            })
+          )
+        );
+      });
+    }
+
+    expect(ingressMocks.endUnifiedStroke).not.toHaveBeenCalledWith(
+      'pointermove.native_wait.rebase'
+    );
+    expect(ingressMocks.discardNativeRoutedPoints).not.toHaveBeenCalledWith(
+      'pointermove.native_wait.rebase_discard'
+    );
+  });
+
+  it('respects native wait rebase cooldown and avoids repeated rebase storms', async () => {
+    const seedPoint = makeNativePoint({ seq: 700, phase: 'down', x_px: 150, y_px: 190 });
+    ingressMocks.consumeNativeRoutedPoints.mockImplementation((stage: string) => {
+      if (stage === 'pointerdown.seed') {
+        return {
+          ...makeEmptyNativeBatch(),
+          events: [seedPoint],
+        };
+      }
+      return makeEmptyNativeBatch();
+    });
+    ingressMocks.getCursorSnapshot.mockReturnValue({
+      seq: 0,
+      bufferEpoch: 0,
+      activeStrokeId: seedPoint.stroke_id,
+      activeSource: seedPoint.source,
+    });
+
+    useTabletStore.setState({
+      currentPoint: {
+        seq: 800,
+        stroke_id: seedPoint.stroke_id,
+        pointer_id: seedPoint.pointer_id,
+        device_id: 'd1',
+        source: 'wintab',
+        phase: 'move',
+        x_px: 150,
+        y_px: 190,
+        pressure_0_1: 0.5,
+        tilt_x_deg: 0,
+        tilt_y_deg: 0,
+        rotation_deg: 0,
+        host_time_us: 300_000,
+        device_time_us: 300_000,
+        x: 150,
+        y: 190,
+        pressure: 0.5,
+        tilt_x: 0,
+        tilt_y: 0,
+        rotation: 0,
+        timestamp_ms: 300,
+      },
+    });
+
+    const perfNowSpy = vi.spyOn(performance, 'now').mockReturnValue(0);
+    try {
+      const ctx = createHookContext();
+      const params = createHookParams(ctx, 'brush');
+      const { result } = renderHook(() =>
+        usePointerHandlers(params as unknown as Parameters<typeof usePointerHandlers>[0])
+      );
+
+      await act(async () => {
+        result.current.handlePointerDown(
+          createReactPointerEvent(
+            createNativePointerEvent({
+              pointerId: seedPoint.pointer_id,
+              clientX: 150,
+              clientY: 190,
+              pressure: 0.6,
+            })
+          )
+        );
+        await Promise.resolve();
+      });
+
+      act(() => {
+        params.isDrawingRef.current = true;
+        params.strokeStateRef.current = 'active';
+      });
+
+      for (let i = 0; i < 12; i += 1) {
+        act(() => {
+          result.current.handlePointerMove(
+            createReactPointerEvent(
+              createNativePointerEvent({
+                pointerId: seedPoint.pointer_id,
+                clientX: 150 + i,
+                clientY: 190,
+                pressure: 0.7,
+                buttons: 1,
+              })
+            )
+          );
+        });
+      }
+    } finally {
+      perfNowSpy.mockRestore();
+    }
+
+    const rebaseCalls = ingressMocks.endUnifiedStroke.mock.calls.filter(
+      (call) => call[0] === 'pointermove.native_empty.rebase'
+    );
+    expect(rebaseCalls).toHaveLength(1);
+    const rebaseDiscardCalls = ingressMocks.discardNativeRoutedPoints.mock.calls.filter(
+      (call) => call[0] === 'pointermove.native_empty.rebase_discard'
+    );
+    expect(rebaseDiscardCalls).toHaveLength(1);
+  });
+
+  it('routes window blur through focus isolation teardown stage', () => {
+    const ctx = createHookContext();
+    const params = createHookParams(ctx, 'brush');
+
+    renderHook(() =>
+      usePointerHandlers(params as unknown as Parameters<typeof usePointerHandlers>[0])
+    );
+
+    act(() => {
+      window.dispatchEvent(new Event('blur'));
+    });
+
+    expect(ingressMocks.endUnifiedStroke).toHaveBeenCalledWith(
+      'focus_isolation.window_blur',
+      undefined
+    );
   });
 });

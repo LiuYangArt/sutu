@@ -14,6 +14,17 @@ describe('PanelStore', () => {
   };
 
   beforeEach(() => {
+    Object.defineProperty(window, 'innerWidth', {
+      value: 1280,
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(window, 'innerHeight', {
+      value: 900,
+      configurable: true,
+      writable: true,
+    });
+
     // Reset store before each test
     usePanelStore.setState({
       configs: {},
@@ -90,6 +101,32 @@ describe('PanelStore', () => {
       const panel = usePanelStore.getState().panels['test-panel'];
       expect(panel?.x).toBe(200);
       expect(panel?.y).toBe(200);
+    });
+
+    it('should clamp persisted geometry so the title bar stays visible', () => {
+      usePanelStore.setState({
+        configs: {},
+        panels: {
+          'test-panel': {
+            id: 'test-panel',
+            x: 5000,
+            y: -300,
+            width: 300,
+            height: 400,
+            isOpen: true,
+            isCollapsed: false,
+            zIndex: 101,
+          },
+        },
+        activeId: null,
+        maxZIndex: 101,
+      });
+
+      usePanelStore.getState().registerPanel(testPanelConfig);
+
+      const panel = usePanelStore.getState().panels['test-panel'];
+      expect(panel?.x).toBe(1120);
+      expect(panel?.y).toBe(0);
     });
 
     it('should restore collapsed panel to expanded when minimization is disabled', () => {
@@ -177,6 +214,19 @@ describe('PanelStore', () => {
 
       expect(usePanelStore.getState().panels['test-panel']?.isOpen).toBe(true);
     });
+
+    it('should clamp geometry when reopening a panel through toggle', () => {
+      const store = usePanelStore.getState();
+      store.updateGeometry('test-panel', { x: 9000, y: -999 });
+      store.closePanel('test-panel');
+
+      store.togglePanel('test-panel');
+
+      const panel = usePanelStore.getState().panels['test-panel'];
+      expect(panel?.isOpen).toBe(true);
+      expect(panel?.x).toBe(1120);
+      expect(panel?.y).toBe(0);
+    });
   });
 
   describe('minimizePanel', () => {
@@ -238,6 +288,16 @@ describe('PanelStore', () => {
       const panel = usePanelStore.getState().panels['test-panel'];
       expect(panel?.x).toBe(200);
       expect(panel?.y).toBe(100); // unchanged
+    });
+
+    it('should keep the title bar reachable when geometry updates move the panel offscreen', () => {
+      const store = usePanelStore.getState();
+
+      store.updateGeometry('test-panel', { x: -1000, y: 2000 });
+
+      const panel = usePanelStore.getState().panels['test-panel'];
+      expect(panel?.x).toBe(-140);
+      expect(panel?.y).toBe(852);
     });
   });
 

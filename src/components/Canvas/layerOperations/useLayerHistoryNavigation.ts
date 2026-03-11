@@ -1,0 +1,606 @@
+import { useCallback } from 'react';
+import type React from 'react';
+import { useSelectionStore } from '@/stores/selection';
+import { useDocumentStore, type Layer } from '@/stores/document';
+import { useHistoryStore } from '@/stores/history';
+import type { LayerRenderer } from '@/utils/layerRenderer';
+import { cloneImageData, snapshotLayers } from './shared';
+
+interface UseLayerHistoryNavigationParams {
+  undo: ReturnType<typeof useHistoryStore.getState>['undo'];
+  redo: ReturnType<typeof useHistoryStore.getState>['redo'];
+  layers: Layer[];
+  onBeforeCanvasMutation?: () => void;
+  layerRendererRef: React.RefObject<LayerRenderer | null>;
+  applyGpuStrokeHistory?: (
+    entryId: string,
+    direction: 'undo' | 'redo',
+    layerId: string
+  ) => Promise<boolean>;
+  markLayerDirty: (layerIds?: string | string[]) => void;
+  compositeAndRender: (options?: { forceCpu?: boolean }) => void;
+  updateThumbnail: (layerId: string) => void;
+  updateThumbnailWithSize: (layerId: string, docWidth: number, docHeight: number) => void;
+  syncGpuLayerForHistory?: (layerId: string) => Promise<boolean>;
+}
+
+export function useLayerHistoryNavigation({
+  undo,
+  redo,
+  layers,
+  onBeforeCanvasMutation,
+  layerRendererRef,
+  applyGpuStrokeHistory,
+  markLayerDirty,
+  compositeAndRender,
+  updateThumbnail,
+  updateThumbnailWithSize,
+  syncGpuLayerForHistory,
+}: UseLayerHistoryNavigationParams) {
+  const applyUndoStep = useCallback(async (): Promise<boolean> => {
+    let entry = undo();
+    while (entry) {
+      while (entry && (entry.type === 'stroke' || entry.type === 'transform')) {
+        const currentEntry = entry;
+        const hasValidLayer =
+          currentEntry.type === 'stroke'
+            ? layers.some((l) => l.id === currentEntry.layerId)
+            : currentEntry.layers.some((layer) =>
+                layers.some((candidate) => candidate.id === layer.layerId)
+              );
+        if (hasValidLayer) {
+          break;
+        }
+        entry = undo();
+        if (!entry) return false;
+      }
+
+      onBeforeCanvasMutation?.();
+
+      if (entry.type === 'selection') {
+        entry.after = useSelectionStore.getState().createSnapshot();
+        useSelectionStore.getState().applySnapshot(entry.before);
+        return true;
+      }
+
+      const renderer = layerRendererRef.current;
+      if (!renderer) return false;
+      let skippedBrokenEntry = false;
+
+      switch (entry.type) {
+        case 'stroke': {
+          const gpuApplied =
+            entry.snapshotMode === 'gpu' &&
+            (await applyGpuStrokeHistory?.(entry.entryId, 'undo', entry.layerId));
+          if (gpuApplied) {
+            if (entry.selectionBefore) {
+              entry.selectionAfter = useSelectionStore.getState().createSnapshot();
+              useSelectionStore.getState().applySnapshot(entry.selectionBefore);
+            }
+            markLayerDirty(entry.layerId);
+            compositeAndRender();
+            updateThumbnail(entry.layerId);
+            break;
+          }
+
+          await syncGpuLayerForHistory?.(entry.layerId);
+          const currentImageData = renderer.getLayerImageData(entry.layerId);
+          if (currentImageData) {
+            entry.afterImage = currentImageData;
+          }
+          if (!entry.beforeImage) {
+            console.warn('[History] Missing CPU beforeImage for undo fallback', {
+              layerId: entry.layerId,
+              entryId: entry.entryId,
+              snapshotMode: entry.snapshotMode,
+            });
+            skippedBrokenEntry = true;
+            break;
+          }
+          renderer.setLayerImageData(entry.layerId, entry.beforeImage);
+          if (entry.selectionBefore) {
+            entry.selectionAfter = useSelectionStore.getState().createSnapshot();
+            useSelectionStore.getState().applySnapshot(entry.selectionBefore);
+          }
+          markLayerDirty(entry.layerId);
+          compositeAndRender();
+          updateThumbnail(entry.layerId);
+          break;
+        }
+        case 'transform': {
+          const restoredLayerIds: string[] = [];
+          for (const layer of entry.layers) {
+            if (!layers.some((candidate) => candidate.id === layer.layerId)) continue;
+            const currentImageData = renderer.getLayerImageData(layer.layerId);
+            if (currentImageData && !layer.afterImage) {
+              layer.afterImage = cloneImageData(currentImageData);
+            }
+            renderer.setLayerImageData(layer.layerId, layer.beforeImage);
+            restoredLayerIds.push(layer.layerId);
+          }
+
+          if (entry.selectionBefore) {
+            entry.selectionAfter = useSelectionStore.getState().createSnapshot();
+            useSelectionStore.getState().applySnapshot(entry.selectionBefore);
+          }
+
+          if (restoredLayerIds.length <= 0) {
+            skippedBrokenEntry = true;
+            break;
+          }
+
+          markLayerDirty(restoredLayerIds);
+          compositeAndRender();
+          for (const layerId of restoredLayerIds) {
+            updateThumbnail(layerId);
+          }
+          break;
+        }
+        case 'layerProps': {
+          const changeMap = new Map(entry.changes.map((change) => [change.layerId, change]));
+          useDocumentStore.setState((state) => ({
+            layers: state.layers.map((layer) => {
+              const change = changeMap.get(layer.id);
+              if (!change) return layer;
+              return {
+                ...layer,
+                opacity: change.beforeOpacity,
+                blendMode: change.beforeBlendMode,
+              };
+            }),
+            isDirty: true,
+          }));
+          for (const change of entry.changes) {
+            renderer.updateLayer(change.layerId, {
+              opacity: change.beforeOpacity,
+              blendMode: change.beforeBlendMode,
+            });
+          }
+          compositeAndRender();
+          markLayerDirty(entry.changes.map((change) => change.layerId));
+          break;
+        }
+        case 'resizeCanvas': {
+          const docState = useDocumentStore.getState();
+          const afterLayers = snapshotLayers(renderer, docState.layers);
+          if (!afterLayers) return false;
+
+          entry.after = { width: docState.width, height: docState.height, layers: afterLayers };
+          renderer.resize(entry.beforeWidth, entry.beforeHeight);
+          for (const layer of entry.beforeLayers) {
+            renderer.setLayerImageData(layer.layerId, layer.imageData);
+          }
+
+          useDocumentStore.setState({ width: entry.beforeWidth, height: entry.beforeHeight });
+          useSelectionStore.getState().deselectAll();
+          compositeAndRender();
+          markLayerDirty(docState.layers.map((layer) => layer.id));
+          for (const layer of docState.layers) {
+            updateThumbnailWithSize(layer.id, entry.beforeWidth, entry.beforeHeight);
+          }
+          break;
+        }
+        case 'addLayer': {
+          const { removeLayer } = useDocumentStore.getState();
+          renderer.removeLayer(entry.layerId);
+          removeLayer(entry.layerId);
+          compositeAndRender();
+          markLayerDirty(entry.layerId);
+          break;
+        }
+        case 'removeLayer': {
+          const removeLayerEntry = entry;
+          useDocumentStore.setState((state) => {
+            const newLayers = [...state.layers];
+            newLayers.splice(removeLayerEntry.layerIndex, 0, removeLayerEntry.layerMeta);
+            return {
+              layers: newLayers,
+              activeLayerId: removeLayerEntry.layerId,
+              selectedLayerIds: [removeLayerEntry.layerId],
+              layerSelectionAnchorId: removeLayerEntry.layerId,
+            };
+          });
+          renderer.createLayer(removeLayerEntry.layerId, {
+            visible: removeLayerEntry.layerMeta.visible,
+            opacity: removeLayerEntry.layerMeta.opacity,
+            blendMode: removeLayerEntry.layerMeta.blendMode,
+            isBackground: removeLayerEntry.layerMeta.isBackground,
+          });
+          renderer.setLayerImageData(removeLayerEntry.layerId, removeLayerEntry.imageData);
+          renderer.setLayerOrder(useDocumentStore.getState().layers.map((l) => l.id));
+          compositeAndRender();
+          markLayerDirty(removeLayerEntry.layerId);
+          updateThumbnail(removeLayerEntry.layerId);
+          break;
+        }
+        case 'removeLayers': {
+          const removeLayersEntry = entry;
+          const restored = [...removeLayersEntry.layers].sort(
+            (a, b) => a.layerIndex - b.layerIndex
+          );
+          useDocumentStore.setState((state) => {
+            const newLayers = [...state.layers];
+            for (const layer of restored) {
+              newLayers.splice(layer.layerIndex, 0, layer.layerMeta);
+            }
+            return {
+              layers: newLayers,
+              activeLayerId: removeLayersEntry.beforeSelection.activeLayerId,
+              selectedLayerIds: [...removeLayersEntry.beforeSelection.selectedLayerIds],
+              layerSelectionAnchorId: removeLayersEntry.beforeSelection.layerSelectionAnchorId,
+            };
+          });
+
+          for (const layer of restored) {
+            renderer.createLayer(layer.layerId, {
+              visible: layer.layerMeta.visible,
+              opacity: layer.layerMeta.opacity,
+              blendMode: layer.layerMeta.blendMode,
+              isBackground: layer.layerMeta.isBackground,
+            });
+            renderer.setLayerImageData(layer.layerId, layer.imageData);
+          }
+
+          renderer.setLayerOrder(useDocumentStore.getState().layers.map((l) => l.id));
+          compositeAndRender();
+          markLayerDirty(restored.map((layer) => layer.layerId));
+          for (const layer of restored) {
+            updateThumbnail(layer.layerId);
+          }
+          break;
+        }
+        case 'mergeLayers': {
+          const mergeLayersEntry = entry;
+          const restored = [...mergeLayersEntry.removedLayers].sort(
+            (a, b) => a.layerIndex - b.layerIndex
+          );
+          useDocumentStore.setState((state) => {
+            const mergedTargetRestored = state.layers.map((layer) =>
+              layer.id === mergeLayersEntry.targetLayerId
+                ? { ...mergeLayersEntry.targetBeforeMeta }
+                : layer
+            );
+            const newLayers = [...mergedTargetRestored];
+            for (const layer of restored) {
+              newLayers.splice(layer.layerIndex, 0, layer.layerMeta);
+            }
+            return {
+              layers: newLayers,
+              activeLayerId: mergeLayersEntry.beforeSelection.activeLayerId,
+              selectedLayerIds: [...mergeLayersEntry.beforeSelection.selectedLayerIds],
+              layerSelectionAnchorId: mergeLayersEntry.beforeSelection.layerSelectionAnchorId,
+            };
+          });
+
+          const targetLayer = renderer.getLayer(mergeLayersEntry.targetLayerId);
+          if (targetLayer) {
+            renderer.updateLayer(mergeLayersEntry.targetLayerId, {
+              visible: mergeLayersEntry.targetBeforeMeta.visible,
+              opacity: mergeLayersEntry.targetBeforeMeta.opacity,
+              blendMode: mergeLayersEntry.targetBeforeMeta.blendMode,
+              isBackground: mergeLayersEntry.targetBeforeMeta.isBackground,
+            });
+            renderer.setLayerImageData(
+              mergeLayersEntry.targetLayerId,
+              mergeLayersEntry.targetBeforeImage
+            );
+          } else {
+            renderer.createLayer(mergeLayersEntry.targetLayerId, {
+              visible: mergeLayersEntry.targetBeforeMeta.visible,
+              opacity: mergeLayersEntry.targetBeforeMeta.opacity,
+              blendMode: mergeLayersEntry.targetBeforeMeta.blendMode,
+              isBackground: mergeLayersEntry.targetBeforeMeta.isBackground,
+            });
+            renderer.setLayerImageData(
+              mergeLayersEntry.targetLayerId,
+              mergeLayersEntry.targetBeforeImage
+            );
+          }
+
+          for (const layer of restored) {
+            renderer.createLayer(layer.layerId, {
+              visible: layer.layerMeta.visible,
+              opacity: layer.layerMeta.opacity,
+              blendMode: layer.layerMeta.blendMode,
+              isBackground: layer.layerMeta.isBackground,
+            });
+            renderer.setLayerImageData(layer.layerId, layer.imageData);
+          }
+
+          renderer.setLayerOrder(mergeLayersEntry.beforeOrder);
+          compositeAndRender();
+          markLayerDirty([
+            mergeLayersEntry.targetLayerId,
+            ...restored.map((layer) => layer.layerId),
+          ]);
+          updateThumbnail(mergeLayersEntry.targetLayerId);
+          for (const layer of restored) {
+            updateThumbnail(layer.layerId);
+          }
+          break;
+        }
+      }
+
+      if (skippedBrokenEntry) {
+        entry = undo();
+        continue;
+      }
+      return true;
+    }
+    return false;
+  }, [
+    undo,
+    layers,
+    onBeforeCanvasMutation,
+    layerRendererRef,
+    applyGpuStrokeHistory,
+    markLayerDirty,
+    compositeAndRender,
+    updateThumbnail,
+    syncGpuLayerForHistory,
+    updateThumbnailWithSize,
+  ]);
+
+  const applyRedoStep = useCallback(async (): Promise<boolean> => {
+    const entry = redo();
+    if (!entry) return false;
+
+    onBeforeCanvasMutation?.();
+
+    if (entry.type === 'selection') {
+      if (entry.after) {
+        useSelectionStore.getState().applySnapshot(entry.after);
+      }
+      return true;
+    }
+
+    const renderer = layerRendererRef.current;
+    if (!renderer) return false;
+
+    switch (entry.type) {
+      case 'stroke': {
+        const gpuApplied =
+          entry.snapshotMode === 'gpu' &&
+          (await applyGpuStrokeHistory?.(entry.entryId, 'redo', entry.layerId));
+        if (gpuApplied) {
+          if (entry.selectionAfter) {
+            useSelectionStore.getState().applySnapshot(entry.selectionAfter);
+          }
+          markLayerDirty(entry.layerId);
+          compositeAndRender();
+          updateThumbnail(entry.layerId);
+          break;
+        }
+
+        if (entry.afterImage) {
+          renderer.setLayerImageData(entry.layerId, entry.afterImage);
+        }
+        if (entry.selectionAfter) {
+          useSelectionStore.getState().applySnapshot(entry.selectionAfter);
+        }
+        markLayerDirty(entry.layerId);
+        compositeAndRender();
+        updateThumbnail(entry.layerId);
+        break;
+      }
+      case 'transform': {
+        const appliedLayerIds: string[] = [];
+        for (const layer of entry.layers) {
+          if (!layers.some((candidate) => candidate.id === layer.layerId)) continue;
+          if (!layer.afterImage) continue;
+          renderer.setLayerImageData(layer.layerId, layer.afterImage);
+          appliedLayerIds.push(layer.layerId);
+        }
+        if (entry.selectionAfter) {
+          useSelectionStore.getState().applySnapshot(entry.selectionAfter);
+        }
+        if (appliedLayerIds.length > 0) {
+          markLayerDirty(appliedLayerIds);
+          compositeAndRender();
+          for (const layerId of appliedLayerIds) {
+            updateThumbnail(layerId);
+          }
+        }
+        break;
+      }
+      case 'layerProps': {
+        const changeMap = new Map(entry.changes.map((change) => [change.layerId, change]));
+        useDocumentStore.setState((state) => ({
+          layers: state.layers.map((layer) => {
+            const change = changeMap.get(layer.id);
+            if (!change) return layer;
+            return {
+              ...layer,
+              opacity: change.afterOpacity,
+              blendMode: change.afterBlendMode,
+            };
+          }),
+          isDirty: true,
+        }));
+        for (const change of entry.changes) {
+          renderer.updateLayer(change.layerId, {
+            opacity: change.afterOpacity,
+            blendMode: change.afterBlendMode,
+          });
+        }
+        compositeAndRender();
+        markLayerDirty(entry.changes.map((change) => change.layerId));
+        break;
+      }
+      case 'resizeCanvas': {
+        if (!entry.after) return false;
+        renderer.resize(entry.after.width, entry.after.height);
+        for (const layer of entry.after.layers) {
+          renderer.setLayerImageData(layer.layerId, layer.imageData);
+        }
+
+        useDocumentStore.setState({ width: entry.after.width, height: entry.after.height });
+        useSelectionStore.getState().deselectAll();
+
+        const docState = useDocumentStore.getState();
+        compositeAndRender();
+        markLayerDirty(docState.layers.map((layer) => layer.id));
+        for (const layer of docState.layers) {
+          updateThumbnailWithSize(layer.id, entry.after.width, entry.after.height);
+        }
+        break;
+      }
+      case 'addLayer': {
+        const addLayerEntry = entry;
+        useDocumentStore.setState((state) => {
+          const newLayers = [...state.layers];
+          newLayers.splice(addLayerEntry.layerIndex, 0, addLayerEntry.layerMeta);
+          return {
+            layers: newLayers,
+            activeLayerId: addLayerEntry.layerId,
+            selectedLayerIds: [addLayerEntry.layerId],
+            layerSelectionAnchorId: addLayerEntry.layerId,
+          };
+        });
+        renderer.createLayer(addLayerEntry.layerId, {
+          visible: addLayerEntry.layerMeta.visible,
+          opacity: addLayerEntry.layerMeta.opacity,
+          blendMode: addLayerEntry.layerMeta.blendMode,
+          isBackground: addLayerEntry.layerMeta.isBackground,
+        });
+        if (addLayerEntry.imageData) {
+          renderer.setLayerImageData(addLayerEntry.layerId, addLayerEntry.imageData);
+        }
+        renderer.setLayerOrder(useDocumentStore.getState().layers.map((l) => l.id));
+        compositeAndRender();
+        markLayerDirty(addLayerEntry.layerId);
+        updateThumbnail(addLayerEntry.layerId);
+        break;
+      }
+      case 'removeLayer': {
+        const { removeLayer } = useDocumentStore.getState();
+        renderer.removeLayer(entry.layerId);
+        removeLayer(entry.layerId);
+        compositeAndRender();
+        markLayerDirty(entry.layerId);
+        break;
+      }
+      case 'removeLayers': {
+        const removeLayersEntry = entry;
+        const removeIds = new Set(removeLayersEntry.layers.map((layer) => layer.layerId));
+        useDocumentStore.setState((state) => ({
+          layers: state.layers.filter((layer) => !removeIds.has(layer.id)),
+          activeLayerId: removeLayersEntry.afterSelection.activeLayerId,
+          selectedLayerIds: [...removeLayersEntry.afterSelection.selectedLayerIds],
+          layerSelectionAnchorId: removeLayersEntry.afterSelection.layerSelectionAnchorId,
+        }));
+        for (const layer of removeLayersEntry.layers) {
+          renderer.removeLayer(layer.layerId);
+        }
+        renderer.setLayerOrder(useDocumentStore.getState().layers.map((l) => l.id));
+        compositeAndRender();
+        markLayerDirty(removeLayersEntry.layers.map((layer) => layer.layerId));
+        break;
+      }
+      case 'mergeLayers': {
+        const mergeLayersEntry = entry;
+        const removeIds = new Set(mergeLayersEntry.removedLayers.map((layer) => layer.layerId));
+        useDocumentStore.setState((state) => {
+          const mergedLayers = state.layers
+            .filter((layer) => !removeIds.has(layer.id))
+            .map((layer) =>
+              layer.id === mergeLayersEntry.targetLayerId
+                ? { ...mergeLayersEntry.targetAfterMeta }
+                : layer
+            );
+          return {
+            layers: mergedLayers,
+            activeLayerId: mergeLayersEntry.afterSelection.activeLayerId,
+            selectedLayerIds: [...mergeLayersEntry.afterSelection.selectedLayerIds],
+            layerSelectionAnchorId: mergeLayersEntry.afterSelection.layerSelectionAnchorId,
+          };
+        });
+
+        for (const layer of mergeLayersEntry.removedLayers) {
+          renderer.removeLayer(layer.layerId);
+        }
+        renderer.updateLayer(mergeLayersEntry.targetLayerId, {
+          visible: mergeLayersEntry.targetAfterMeta.visible,
+          opacity: mergeLayersEntry.targetAfterMeta.opacity,
+          blendMode: mergeLayersEntry.targetAfterMeta.blendMode,
+          isBackground: mergeLayersEntry.targetAfterMeta.isBackground,
+        });
+        renderer.setLayerImageData(
+          mergeLayersEntry.targetLayerId,
+          mergeLayersEntry.targetAfterImage
+        );
+        renderer.setLayerOrder(mergeLayersEntry.afterOrder);
+        compositeAndRender();
+        markLayerDirty([
+          mergeLayersEntry.targetLayerId,
+          ...mergeLayersEntry.removedLayers.map((layer) => layer.layerId),
+        ]);
+        updateThumbnail(mergeLayersEntry.targetLayerId);
+        break;
+      }
+    }
+
+    return true;
+  }, [
+    redo,
+    onBeforeCanvasMutation,
+    layerRendererRef,
+    applyGpuStrokeHistory,
+    layers,
+    markLayerDirty,
+    compositeAndRender,
+    updateThumbnail,
+    updateThumbnailWithSize,
+  ]);
+
+  const handleUndo = useCallback(() => {
+    void applyUndoStep();
+  }, [applyUndoStep]);
+
+  const handleRedo = useCallback(() => {
+    void applyRedoStep();
+  }, [applyRedoStep]);
+
+  const jumpToHistoryIndex = useCallback(
+    async (targetIndex: number): Promise<boolean> => {
+      if (!Number.isInteger(targetIndex)) return false;
+
+      const getCurrentIndex = (): number => useHistoryStore.getState().undoStack.length - 1;
+      const getMaxIndex = (): number => {
+        const state = useHistoryStore.getState();
+        return state.undoStack.length + state.redoStack.length - 1;
+      };
+
+      const clampedTarget = Math.max(-1, Math.min(targetIndex, getMaxIndex()));
+      let currentIndex = getCurrentIndex();
+      if (clampedTarget === currentIndex) return true;
+
+      if (clampedTarget < currentIndex) {
+        while (currentIndex > clampedTarget) {
+          const applied = await applyUndoStep();
+          if (!applied) return false;
+          const nextIndex = getCurrentIndex();
+          if (nextIndex === currentIndex) return false;
+          currentIndex = nextIndex;
+        }
+        return true;
+      }
+
+      while (currentIndex < clampedTarget) {
+        const applied = await applyRedoStep();
+        if (!applied) return false;
+        const nextIndex = getCurrentIndex();
+        if (nextIndex === currentIndex) return false;
+        currentIndex = nextIndex;
+      }
+      return true;
+    },
+    [applyRedoStep, applyUndoStep]
+  );
+
+  return {
+    handleUndo,
+    handleRedo,
+    jumpToHistoryIndex,
+  };
+}

@@ -4,6 +4,11 @@ type TabletTraceWindow = Window & {
   __tabletInputTraceEnabled?: boolean;
 };
 
+export interface TabletTraceSnapshot {
+  scope: string;
+  record: Record<string, unknown>;
+}
+
 export const TABLET_TRACE_FILE_RELATIVE_PATH = 'debug/tablet-input-trace.ndjson';
 const TABLET_TRACE_FILE_DIR = 'debug';
 const TRACE_FLUSH_DELAY_MS = 120;
@@ -14,6 +19,7 @@ let traceFlushTimer: ReturnType<typeof setTimeout> | null = null;
 let traceWriteInFlight = false;
 let traceFileInitPromise: Promise<void> | null = null;
 let traceFileInitFailed = false;
+const latestTraceByScope = new Map<string, Record<string, unknown>>();
 
 function getTraceWindow(): TabletTraceWindow | null {
   if (typeof window === 'undefined') return null;
@@ -26,6 +32,22 @@ function getPerfNowMs(): number | null {
   }
   const now = performance.now();
   return Number.isFinite(now) ? now : null;
+}
+
+function clearLatestTraceCache(): void {
+  latestTraceByScope.clear();
+}
+
+function resolveTraceSortValue(record: Record<string, unknown>): number {
+  const perfMs = record.trace_perf_ms;
+  if (typeof perfMs === 'number' && Number.isFinite(perfMs)) {
+    return perfMs;
+  }
+  const epochMs = record.trace_epoch_ms;
+  if (typeof epochMs === 'number' && Number.isFinite(epochMs)) {
+    return epochMs;
+  }
+  return Number.NEGATIVE_INFINITY;
 }
 
 async function ensureTraceFileReady(): Promise<boolean> {
@@ -120,12 +142,42 @@ export function setTabletInputTraceEnabled(enabled: boolean): void {
     traceWriteQueue = [];
     traceFileInitPromise = null;
     traceFileInitFailed = false;
+    clearLatestTraceCache();
     void ensureTraceFileReady();
     return;
   }
   if (!enabled && wasEnabled) {
+    clearLatestTraceCache();
     queueTraceFlush(true);
   }
+}
+
+export function getLatestTabletTrace(scope: string): TabletTraceSnapshot | null {
+  const record = latestTraceByScope.get(scope);
+  if (!record) {
+    return null;
+  }
+  return {
+    scope,
+    record: { ...record },
+  };
+}
+
+export function getMostRecentTabletTrace(scopes: string[]): TabletTraceSnapshot | null {
+  let best: TabletTraceSnapshot | null = null;
+  let bestSortValue = Number.NEGATIVE_INFINITY;
+  for (const scope of scopes) {
+    const snapshot = getLatestTabletTrace(scope);
+    if (!snapshot) {
+      continue;
+    }
+    const sortValue = resolveTraceSortValue(snapshot.record);
+    if (sortValue >= bestSortValue) {
+      best = snapshot;
+      bestSortValue = sortValue;
+    }
+  }
+  return best;
 }
 
 export function logTabletTrace(scope: string, payload: Record<string, unknown>): void {
@@ -139,6 +191,7 @@ export function logTabletTrace(scope: string, payload: Record<string, unknown>):
     trace_perf_ms: perfMs,
     ...payload,
   };
+  latestTraceByScope.set(scope, stampedPayload);
 
   // eslint-disable-next-line no-console
   console.info(`[TabletTrace][${scope}]`, stampedPayload);

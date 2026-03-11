@@ -42,26 +42,31 @@ import { forEachScatter } from '@/utils/scatterDynamics';
 import { getNoisePattern } from '@/utils/noiseTexture';
 import { alignTo, computeTextureCopyRectFromLogicalRect } from './utils/textureCopyRect';
 import { decideDualStartupPrewarmPolicy } from './utils/startupPrewarmPolicy';
-
-interface DebugRect {
-  rect: Rect;
-  label: string;
-  color: string;
-}
-
-interface GpuDiagnosticEvent {
-  kind: string;
-  atMs: number;
-  payload: Record<string, unknown>;
-}
-
-interface GpuUncapturedErrorSnapshot {
-  atMs: number;
-  message: string;
-  name: string;
-  constructorName: string;
-  recentSubmitLabel: string | null;
-}
+import {
+  buildStrokeAccumulatorDebugRects,
+  buildStrokeAccumulatorDiagnosticSnapshot,
+  getStrokeAccumulatorDiagnosticCopyBytesThreshold,
+  getStrokeAccumulatorDiagnosticPendingThresholdMs,
+  getStrokeAccumulatorNowMs,
+  getStrokeAccumulatorRectArea,
+  pushStrokeAccumulatorDiagnosticEvent,
+  recordStrokeAccumulatorSubmit,
+  serializeStrokeAccumulatorError,
+  shouldLogStrokeAccumulatorDiagnostics,
+  type DebugRect,
+  type GpuDiagnosticEvent,
+  type GpuUncapturedErrorSnapshot,
+} from './gpuStrokeAccumulatorDiagnostics';
+import {
+  createStrokeAccumulatorPreviewReadbackBuffer,
+  ensureStrokeAccumulatorPreviewReadbackBufferCapacity,
+  prewarmStrokeAccumulatorDualReadback,
+} from './gpuStrokeAccumulatorReadback';
+import {
+  mergeStrokeAccumulatorPendingPreviewRect,
+  resolveStrokeAccumulatorPreviewUpdateRect,
+  shouldUseBatchUnionRectForStrokeAccumulatorPreview,
+} from './gpuStrokeAccumulatorPreview';
 
 const FLOAT16_TO_FLOAT32_LUT = new Float32Array(65536);
 let float16LutReady = false;
@@ -656,61 +661,18 @@ export class GPUStrokeAccumulator {
   }
 
   private prewarmDualReadback(): void {
-    try {
-      const texW = this.pingPongBuffer.textureWidth;
-      const texH = this.pingPongBuffer.textureHeight;
-      if (texW <= 0 || texH <= 0) {
-        return;
-      }
-
-      // Only read back a tiny region to warm driver paths without allocating huge buffers.
-      const copyWidth = Math.max(1, Math.min(16, texW));
-      const copyHeight = Math.max(1, Math.min(1, texH));
-      const bytesPerRow = 256; // >= 16px * 8B, and 256-byte aligned
-      const size = bytesPerRow * copyHeight;
-
-      const buffer = this.device.createBuffer({
-        label: 'Prewarm Dual Readback Buffer',
-        size,
-        usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
-      });
-
-      const encoder = this.device.createCommandEncoder({
-        label: 'Prewarm Dual Readback Encoder',
-      });
-      encoder.copyTextureToBuffer(
-        { texture: this.dualBlendTexture, origin: { x: 0, y: 0 } },
-        { buffer, bytesPerRow },
-        [copyWidth, copyHeight]
-      );
-
-      this.device.queue.submit([encoder.finish()]);
-
-      void (async () => {
-        try {
-          await buffer.mapAsync(GPUMapMode.READ);
-          buffer.unmap();
-        } catch (error) {
-          console.warn('[GPUStrokeAccumulator] Dual readback prewarm failed:', error);
-        } finally {
-          buffer.destroy();
-        }
-      })();
-    } catch (error) {
-      console.warn('[GPUStrokeAccumulator] Dual readback prewarm failed:', error);
-    }
+    prewarmStrokeAccumulatorDualReadback({
+      device: this.device,
+      dualBlendTexture: this.dualBlendTexture,
+      textureWidth: this.pingPongBuffer.textureWidth,
+      textureHeight: this.pingPongBuffer.textureHeight,
+    });
   }
 
   private createReadbackBuffer(): void {
-    // Start with a tiny buffer and grow on demand based on dirty-rect readback size.
-    // This avoids allocating huge MAP_READ buffers for large canvases (e.g. 5000x3000).
-    const initialSize = 256;
-    this.previewReadbackBufferSizeBytes = initialSize;
-    this.previewReadbackBuffer = this.device.createBuffer({
-      label: 'Preview Readback Buffer',
-      size: initialSize,
-      usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
-    });
+    const { buffer, size } = createStrokeAccumulatorPreviewReadbackBuffer(this.device);
+    this.previewReadbackBuffer = buffer;
+    this.previewReadbackBufferSizeBytes = size;
   }
 
   private recreateReadbackBuffersNow(): void {
@@ -721,18 +683,17 @@ export class GPUStrokeAccumulator {
   }
 
   private ensurePreviewReadbackBufferCapacity(minBytes: number): void {
-    const required = Math.max(256, alignTo(minBytes, 256));
-    if (this.previewReadbackBuffer && required <= this.previewReadbackBufferSizeBytes) {
+    const next = ensureStrokeAccumulatorPreviewReadbackBufferCapacity({
+      device: this.device,
+      currentBuffer: this.previewReadbackBuffer,
+      currentSize: this.previewReadbackBufferSizeBytes,
+      minBytes,
+    });
+    if (!next) {
       return;
     }
-
-    this.previewReadbackBuffer?.destroy();
-    this.previewReadbackBuffer = this.device.createBuffer({
-      label: 'Preview Readback Buffer',
-      size: required,
-      usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
-    });
-    this.previewReadbackBufferSizeBytes = required;
+    this.previewReadbackBuffer = next.buffer;
+    this.previewReadbackBufferSizeBytes = next.size;
   }
 
   /** Destroy and recreate readback buffers (after texture resize) */
@@ -1625,13 +1586,7 @@ export class GPUStrokeAccumulator {
   }
 
   private shouldUseBatchUnionRectForPreview(): boolean {
-    if (typeof window === 'undefined') return false;
-    const flag = (window as unknown as { __gpuBrushUseBatchUnionRect?: boolean })
-      .__gpuBrushUseBatchUnionRect;
-    if (typeof flag === 'boolean') {
-      return flag;
-    }
-    return true;
+    return shouldUseBatchUnionRectForStrokeAccumulatorPreview();
   }
 
   private shouldLogUploadDebug(): boolean {
@@ -1642,58 +1597,37 @@ export class GPUStrokeAccumulator {
   }
 
   private getPreviewUpdateRect(): { rect: Rect; source: 'combined-dirty' | 'batch-union' } {
-    const combined = this.getCombinedDirtyRect();
-    if (!this.shouldUseBatchUnionRectForPreview()) {
-      return { rect: combined, source: 'combined-dirty' };
-    }
-
-    const pending = this.consumePendingPreviewRect();
-    if (pending && this.hasDirtyRect(pending)) {
-      return { rect: pending, source: 'batch-union' };
-    }
-
-    return { rect: combined, source: 'combined-dirty' };
+    const result = resolveStrokeAccumulatorPreviewUpdateRect({
+      combinedDirtyRect: this.getCombinedDirtyRect(),
+      pendingPreviewRect: this.pendingPreviewRect,
+      useBatchUnionRect: this.shouldUseBatchUnionRectForPreview(),
+      hasDirtyRect: (rect) => this.hasDirtyRect(rect),
+    });
+    this.pendingPreviewRect = result.pendingPreviewRect;
+    return {
+      rect: result.rect,
+      source: result.source,
+    };
   }
 
   private nowMs(): number {
-    if (typeof performance !== 'undefined' && typeof performance.now === 'function') {
-      return performance.now();
-    }
-    return Date.now();
+    return getStrokeAccumulatorNowMs();
   }
 
   private shouldLogDiagnostics(): boolean {
-    if (typeof window === 'undefined') return false;
-    return Boolean((window as unknown as { __gpuBrushDiag?: boolean }).__gpuBrushDiag);
+    return shouldLogStrokeAccumulatorDiagnostics();
   }
 
   private getDiagnosticCopyBytesThreshold(): number {
-    if (typeof window === 'undefined') {
-      return 64 * 1024 * 1024;
-    }
-    const value = (window as unknown as { __gpuBrushDiagCopyBytesThreshold?: number })
-      .__gpuBrushDiagCopyBytesThreshold;
-    if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
-      return value;
-    }
-    return 64 * 1024 * 1024;
+    return getStrokeAccumulatorDiagnosticCopyBytesThreshold();
   }
 
   private getDiagnosticPendingThresholdMs(): number {
-    if (typeof window === 'undefined') {
-      return 300;
-    }
-    const value = (window as unknown as { __gpuBrushDiagPendingMsThreshold?: number })
-      .__gpuBrushDiagPendingMsThreshold;
-    if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
-      return value;
-    }
-    return 300;
+    return getStrokeAccumulatorDiagnosticPendingThresholdMs();
   }
 
   private rectArea(rect: Rect | null): number {
-    if (!rect) return 0;
-    return Math.max(0, rect.right - rect.left) * Math.max(0, rect.bottom - rect.top);
+    return getStrokeAccumulatorRectArea(rect);
   }
 
   private serializeError(error: unknown): {
@@ -1701,30 +1635,7 @@ export class GPUStrokeAccumulator {
     message: string;
     constructorName: string;
   } {
-    if (error instanceof Error) {
-      return {
-        name: error.name,
-        message: error.message,
-        constructorName: error.constructor?.name ?? 'Error',
-      };
-    }
-    if (typeof error === 'object' && error !== null) {
-      const maybeObj = error as {
-        name?: unknown;
-        message?: unknown;
-        constructor?: { name?: string };
-      };
-      return {
-        name: typeof maybeObj.name === 'string' ? maybeObj.name : 'UnknownError',
-        message: typeof maybeObj.message === 'string' ? maybeObj.message : String(error),
-        constructorName: maybeObj.constructor?.name ?? 'Object',
-      };
-    }
-    return {
-      name: 'UnknownError',
-      message: String(error),
-      constructorName: typeof error,
-    };
+    return serializeStrokeAccumulatorError(error);
   }
 
   private pushDiagnosticEvent(
@@ -1732,26 +1643,21 @@ export class GPUStrokeAccumulator {
     payload: Record<string, unknown>,
     forceLog: boolean = false
   ): void {
-    const event: GpuDiagnosticEvent = { kind, atMs: this.nowMs(), payload };
-    this.diagnosticEvents.push(event);
-    if (this.diagnosticEvents.length > 40) {
-      this.diagnosticEvents.shift();
-    }
-
-    if (forceLog || this.shouldLogDiagnostics()) {
-      const logFn = forceLog ? console.error : console.warn;
-      logFn(`[GPUStrokeAccumulator][Diag] ${kind}`, payload);
-    }
+    pushStrokeAccumulatorDiagnosticEvent({
+      events: this.diagnosticEvents,
+      kind,
+      atMs: this.nowMs(),
+      payload,
+      forceLog,
+      logDiagnostics: this.shouldLogDiagnostics(),
+    });
   }
 
   private recordSubmit(label: string): void {
     const atMs = this.nowMs();
     this.lastSubmitLabel = label;
     this.lastSubmitAtMs = atMs;
-    this.submitHistory.push({ label, atMs });
-    if (this.submitHistory.length > 20) {
-      this.submitHistory.shift();
-    }
+    recordStrokeAccumulatorSubmit({ submitHistory: this.submitHistory, label, atMs });
   }
 
   private submitEncoder(encoder: GPUCommandEncoder, label: string): void {
@@ -1761,24 +1667,11 @@ export class GPUStrokeAccumulator {
   }
 
   private addPendingPreviewRect(rect: Rect | null): void {
-    if (!rect || !this.hasDirtyRect(rect)) return;
-    if (!this.pendingPreviewRect) {
-      this.pendingPreviewRect = { ...rect };
-      return;
-    }
-    this.pendingPreviewRect = {
-      left: Math.min(this.pendingPreviewRect.left, rect.left),
-      top: Math.min(this.pendingPreviewRect.top, rect.top),
-      right: Math.max(this.pendingPreviewRect.right, rect.right),
-      bottom: Math.max(this.pendingPreviewRect.bottom, rect.bottom),
-    };
-  }
-
-  private consumePendingPreviewRect(): Rect | null {
-    if (!this.pendingPreviewRect) return null;
-    const rect = { ...this.pendingPreviewRect };
-    this.pendingPreviewRect = null;
-    return rect;
+    this.pendingPreviewRect = mergeStrokeAccumulatorPendingPreviewRect({
+      currentRect: this.pendingPreviewRect,
+      nextRect: rect,
+      hasDirtyRect: (candidate) => this.hasDirtyRect(candidate),
+    });
   }
 
   private requestPreviewUpdate(rect: Rect | null): void {
@@ -2913,51 +2806,20 @@ export class GPUStrokeAccumulator {
   }
 
   getDebugRects(): DebugRect[] {
-    const rects: DebugRect[] = [];
-
     const combined = this.getCombinedDirtyRect();
-    if (this.hasDirtyRect(combined)) {
-      rects.push({ rect: combined, label: 'combined-dirty', color: '#34c759' });
-    }
-
-    if (this.lastPreviewUpdateRect) {
-      const parts: string[] = ['preview-update'];
-      if (this.lastPreviewUpdateSource) {
-        parts.push(`(${this.lastPreviewUpdateSource})`);
-      }
-      if (this.previewUpdateCount > 0) {
-        parts.push(`#${this.previewUpdateCount}`);
-      }
-      if (this.lastPreviewUpdateMs !== null) {
-        parts.push(`${Math.round(this.lastPreviewUpdateMs)}ms`);
-      }
-      if (this.previewUpdateSkipCount > 0) {
-        parts.push(`skip:${this.previewUpdateSkipCount}`);
-      }
-      rects.push({
-        rect: this.lastPreviewUpdateRect,
-        label: parts.join(' '),
-        color: '#ffd60a',
-      });
-    }
-
-    if (this.lastPrimaryBatchRect) {
-      rects.push({
-        rect: this.lastPrimaryBatchRect,
-        label: this.lastPrimaryBatchLabel ?? 'primary-batch',
-        color: '#ff3b30',
-      });
-    }
-
-    if (this.lastDualBatchRect) {
-      rects.push({
-        rect: this.lastDualBatchRect,
-        label: this.lastDualBatchLabel ?? 'dual-batch',
-        color: '#0a84ff',
-      });
-    }
-
-    return rects;
+    return buildStrokeAccumulatorDebugRects({
+      combined,
+      hasCombined: this.hasDirtyRect(combined),
+      lastPreviewUpdateRect: this.lastPreviewUpdateRect,
+      lastPreviewUpdateSource: this.lastPreviewUpdateSource,
+      previewUpdateCount: this.previewUpdateCount,
+      lastPreviewUpdateMs: this.lastPreviewUpdateMs,
+      previewUpdateSkipCount: this.previewUpdateSkipCount,
+      lastPrimaryBatchRect: this.lastPrimaryBatchRect,
+      lastPrimaryBatchLabel: this.lastPrimaryBatchLabel,
+      lastDualBatchRect: this.lastDualBatchRect,
+      lastDualBatchLabel: this.lastDualBatchLabel,
+    });
   }
 
   /**
@@ -2997,46 +2859,38 @@ export class GPUStrokeAccumulator {
   }
 
   getDiagnosticSnapshot(): Record<string, unknown> {
-    return {
+    return buildStrokeAccumulatorDiagnosticSnapshot({
       diagnosticsSessionId: this.diagnosticsSessionId,
       resetAtMs: this.diagnosticsResetAtMs,
-      canvas: {
-        width: this.width,
-        height: this.height,
-        renderScale: this.currentRenderScale,
-        previewReadbackEnabled: this.previewReadbackEnabled,
-      },
-      preview: {
-        strokeUpdateCount: this.previewUpdateCount,
-        strokeSkipCount: this.previewUpdateSkipCount,
-        totalUpdateCount: this.diagPreviewUpdateCount,
-        totalSkipCount: this.diagPreviewSkipCount,
-        lastSource: this.lastPreviewUpdateSource,
-        lastMs: this.lastPreviewUpdateMs,
-        strokeMaxCopyBytes: this.previewMaxCopyBytes,
-        totalMaxCopyBytes: this.diagPreviewMaxCopyBytes,
-        pending: this.previewUpdatePending,
-        pendingMs:
-          this.previewPendingSinceMs === null ? 0 : this.nowMs() - this.previewPendingSinceMs,
-      },
-      dual: {
-        strokeMaskCopyCount: this.dualMaskCopyCount,
-        strokeMaskCopyPixels: this.dualMaskCopyPixels,
-        totalMaskCopyCount: this.diagDualMaskCopyCount,
-        totalMaskCopyPixels: this.diagDualMaskCopyPixels,
-        lastPrimaryBatchLabel: this.lastPrimaryBatchLabel,
-        lastDualBatchLabel: this.lastDualBatchLabel,
-      },
-      submit: {
-        lastLabel: this.lastSubmitLabel,
-        lastAtMs: this.lastSubmitAtMs,
-        recent: this.submitHistory.slice(-8),
-      },
-      uncapturedErrors: this.uncapturedErrors.slice(-8),
-      events: this.diagnosticEvents.slice(-20),
+      width: this.width,
+      height: this.height,
+      currentRenderScale: this.currentRenderScale,
+      previewReadbackEnabled: this.previewReadbackEnabled,
+      previewUpdateCount: this.previewUpdateCount,
+      previewUpdateSkipCount: this.previewUpdateSkipCount,
+      diagPreviewUpdateCount: this.diagPreviewUpdateCount,
+      diagPreviewSkipCount: this.diagPreviewSkipCount,
+      lastPreviewUpdateSource: this.lastPreviewUpdateSource,
+      lastPreviewUpdateMs: this.lastPreviewUpdateMs,
+      previewMaxCopyBytes: this.previewMaxCopyBytes,
+      diagPreviewMaxCopyBytes: this.diagPreviewMaxCopyBytes,
+      previewUpdatePending: this.previewUpdatePending,
+      previewPendingSinceMs: this.previewPendingSinceMs,
+      nowMs: this.nowMs(),
+      dualMaskCopyCount: this.dualMaskCopyCount,
+      dualMaskCopyPixels: this.dualMaskCopyPixels,
+      diagDualMaskCopyCount: this.diagDualMaskCopyCount,
+      diagDualMaskCopyPixels: this.diagDualMaskCopyPixels,
+      lastPrimaryBatchLabel: this.lastPrimaryBatchLabel,
+      lastDualBatchLabel: this.lastDualBatchLabel,
+      lastSubmitLabel: this.lastSubmitLabel,
+      lastSubmitAtMs: this.lastSubmitAtMs,
+      submitHistory: this.submitHistory,
+      uncapturedErrors: this.uncapturedErrors,
+      events: this.diagnosticEvents,
       fallbackRequest: this.fallbackRequest,
       deviceLost: this.deviceLost,
-    };
+    });
   }
 
   /**

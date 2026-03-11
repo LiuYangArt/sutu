@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import canvasSource from '../index.tsx?raw';
+import canvasSurfaceSource from '../canvasUi/CanvasSurface.tsx?raw';
 
 describe('Canvas tiling preview GPU wiring', () => {
   it('renders GPU tiling preview via composite pass instead of 2D drawImage copy', () => {
@@ -23,7 +24,7 @@ describe('Canvas tiling preview GPU wiring', () => {
   });
 
   it('keeps cpu preview canvas as fallback and moves gpu canvas to centered 3x presentation', () => {
-    expect(canvasSource).toContain(
+    expect(canvasSurfaceSource).toContain(
       "display: tilingPreviewActive && !gpuDisplayActive ? 'block' : 'none'"
     );
     expect(canvasSource).toContain(
@@ -32,7 +33,7 @@ describe('Canvas tiling preview GPU wiring', () => {
     expect(canvasSource).toContain(
       'const gpuCanvasDisplayHeight = gpuTilingPreviewDisplayActive ? Math.max(1, height * 3) : height;'
     );
-    expect(canvasSource).toContain('left: gpuTilingPreviewDisplayActive ? -width : 0');
-    expect(canvasSource).toContain('top: gpuTilingPreviewDisplayActive ? -height : 0');
+    expect(canvasSurfaceSource).toContain('left: gpuTilingPreviewDisplayActive ? -width : 0');
+    expect(canvasSurfaceSource).toContain('top: gpuTilingPreviewDisplayActive ? -height : 0');
   });
 });

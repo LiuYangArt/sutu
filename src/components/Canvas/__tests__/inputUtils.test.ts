@@ -37,6 +37,7 @@ function createNativePoint(partial: Partial<TabletInputPoint> = {}): TabletInput
     tilt_y: partial.tilt_y ?? -20,
     rotation: partial.rotation ?? 135,
     timestamp_ms: partial.timestamp_ms ?? 20,
+    debug_coords: partial.debug_coords ?? null,
   };
 }
 
@@ -77,6 +78,8 @@ describe('inputUtils', () => {
       timestampMs: 12,
       hostTimeUs: 12_000,
       deviceTimeUs: 0,
+      physicalXPx: 0,
+      physicalYPx: 0,
     });
   });
 
@@ -97,6 +100,23 @@ describe('inputUtils', () => {
         tilt_x_deg: 18,
         tilt_y_deg: -9,
         rotation_deg: 725,
+        debug_coords: {
+          raw_x: 0,
+          raw_y: 0,
+          screen_x_px: 0,
+          screen_y_px: 0,
+          client_x_physical_px: 640,
+          client_y_physical_px: 480,
+          client_x_css_px: 320,
+          client_y_css_px: 240,
+          client_width_physical_px: 1000,
+          client_height_physical_px: 1000,
+          dpi: 96,
+          sys_org_x: 0,
+          sys_org_y: 0,
+          sys_ext_x: 1000,
+          sys_ext_y: 1000,
+        },
       })
     );
     expect(sample).toMatchObject({
@@ -108,6 +128,8 @@ describe('inputUtils', () => {
       rotation: 5,
       source: 'wintab',
       phase: 'move',
+      physicalXPx: 640,
+      physicalYPx: 480,
     });
   });
 

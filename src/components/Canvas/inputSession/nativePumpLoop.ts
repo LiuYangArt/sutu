@@ -1,0 +1,215 @@
+import type { MutableRefObject, RefObject } from 'react';
+import { useTabletStore } from '@/stores/tablet';
+import type { ToolType } from '@/stores/tool';
+import { useUiInteractionStore } from '@/stores/uiInteraction';
+import { isNativeTabletStreamingState, parseNativeTabletSample } from '../inputUtils';
+import { consumeNativePumpBatch } from './nativeIngressHandlers';
+import type { QueuedPoint } from './types';
+
+type NativePointRecord = Parameters<typeof parseNativeTabletSample>[0] & {
+  pointer_id: number;
+  stroke_id: number;
+  seq: number;
+};
+
+interface StartNativePumpLoopParams {
+  domPointerActivityTimeoutMs: number;
+  focusIsolationRef: MutableRefObject<boolean>;
+  isDrawingRef: MutableRefObject<boolean>;
+  isPanningRef: MutableRefObject<boolean>;
+  isZoomingRef: MutableRefObject<boolean>;
+  lastDomPointerActivityMsRef: MutableRefObject<number>;
+  sessionStartedWithoutTrustedDownRef: MutableRefObject<boolean>;
+  usingRawInput: MutableRefObject<boolean>;
+  strokeStateRef: MutableRefObject<string>;
+  pointIndexRef: MutableRefObject<number>;
+  lastInputPosRef: MutableRefObject<{ x: number; y: number } | null>;
+  currentTool: ToolType;
+  spacePressed: boolean;
+  getNowMs: () => number;
+  canvasRef: RefObject<HTMLCanvasElement | null>;
+  consumeNativeRoutedPoints: (stage: 'native_pump') => { events: NativePointRecord[] };
+  bootstrapNativeStrokeFromIngress: (
+    nativePoint: NativePointRecord,
+    normalized: ReturnType<typeof parseNativeTabletSample>,
+    mapped: { x: number; y: number },
+    options: {
+      stage: 'native_pump' | 'native_tick';
+      tabletStateSnapshot?: ReturnType<typeof useTabletStore.getState>;
+      domInactiveMs?: number;
+    }
+  ) => boolean;
+  finalizeQueuedPoint: (point: QueuedPoint) => QueuedPoint | null;
+  queuedPointSink: {
+    pushByStrokeState: (
+      point: QueuedPoint,
+      strokeState: string,
+      options?: { includeFinishing?: boolean }
+    ) => boolean;
+    replacePendingPoints: (points: QueuedPoint[]) => void;
+  };
+  recordAcceptedNativeTailEvidence: (input: {
+    source: 'wintab' | 'macnative' | 'pointerevent';
+    phase: 'down' | 'move' | 'up' | 'hover';
+    pressure: number;
+    hostTimeUs: number;
+    deviceTimeUs: number;
+    physicalXPx?: number;
+    physicalYPx?: number;
+    mappedCanvasX: number;
+    mappedCanvasY: number;
+    pointerId: number;
+    strokeId: number;
+    fallbackXPx: number;
+    fallbackYPx: number;
+  }) => void;
+  isClassicShiftConstraintActive: (pointerId: number) => boolean;
+  resolveClassicGesturePoint: (pointerId: number, x: number, y: number) => { x: number; y: number };
+  shouldSkipClassicGesturePoint: (pointerId: number) => boolean;
+  maybeHoldNativeTailTeardown: (params: {
+    trigger: 'proximity_leave' | 'dom_pointerup';
+    stage: string;
+    pointerId?: number;
+  }) => boolean;
+  cancelPendingNativeTailGrace: (reason: string) => boolean;
+  resetNativeWaitRecoveryState: () => void;
+  armStaleTailIsolation: (stage: string) => void;
+  buildNativeTeardownTracePayload: (
+    teardownReason: string,
+    teardownTrigger: string
+  ) => Record<string, unknown>;
+  teardownUnifiedIngressStroke: (stage: string, payload?: Record<string, unknown>) => void;
+  endPointerSession: (pointerId?: number) => void;
+  requestFinishCurrentStroke: () => Promise<void>;
+  recordNativePrimaryConsume: (stage: 'native_tick' | 'native_pump', count: number) => void;
+  discardBufferedNativePoints: (reason: string) => void;
+}
+
+function isStrokeTool(tool: ToolType): boolean {
+  return tool === 'brush' || tool === 'eraser';
+}
+
+export function startNativePumpLoop(params: StartNativePumpLoopParams): () => void {
+  const {
+    domPointerActivityTimeoutMs,
+    focusIsolationRef,
+    isDrawingRef,
+    isPanningRef,
+    isZoomingRef,
+    lastDomPointerActivityMsRef,
+    sessionStartedWithoutTrustedDownRef,
+    usingRawInput,
+    strokeStateRef,
+    pointIndexRef,
+    lastInputPosRef,
+    currentTool,
+    spacePressed,
+    getNowMs,
+    canvasRef,
+    consumeNativeRoutedPoints,
+    bootstrapNativeStrokeFromIngress,
+    finalizeQueuedPoint,
+    queuedPointSink,
+    recordAcceptedNativeTailEvidence,
+    isClassicShiftConstraintActive,
+    resolveClassicGesturePoint,
+    shouldSkipClassicGesturePoint,
+    maybeHoldNativeTailTeardown,
+    cancelPendingNativeTailGrace,
+    resetNativeWaitRecoveryState,
+    armStaleTailIsolation,
+    buildNativeTeardownTracePayload,
+    teardownUnifiedIngressStroke,
+    endPointerSession,
+    requestFinishCurrentStroke,
+    recordNativePrimaryConsume,
+    discardBufferedNativePoints,
+  } = params;
+
+  let rafId = 0;
+  let cancelled = false;
+
+  const tick = () => {
+    if (cancelled) return;
+
+    if (focusIsolationRef.current) {
+      discardBufferedNativePoints('native_pump.focus_isolation_discard');
+      rafId = requestAnimationFrame(tick);
+      return;
+    }
+
+    const canvasInputLocked = useUiInteractionStore.getState().isCanvasInputLocked;
+    if (canvasInputLocked && !isDrawingRef.current) {
+      discardBufferedNativePoints('native_pump.canvas_lock_discard');
+      rafId = requestAnimationFrame(tick);
+      return;
+    }
+
+    const tabletState = useTabletStore.getState();
+    const nativeBackendActive =
+      isStrokeTool(currentTool) && isNativeTabletStreamingState(tabletState);
+    const domInactiveForMs = getNowMs() - lastDomPointerActivityMsRef.current;
+    const gestureOwnsPointer =
+      spacePressed || isPanningRef.current || isZoomingRef.current || currentTool === 'move';
+    const allowPumpFallbackConsume =
+      (
+        window as typeof window & {
+          __forceNativePumpFallback?: boolean;
+        }
+      ).__forceNativePumpFallback === true;
+    const shouldPumpNative =
+      nativeBackendActive &&
+      allowPumpFallbackConsume &&
+      !gestureOwnsPointer &&
+      domInactiveForMs >= domPointerActivityTimeoutMs;
+
+    if (shouldPumpNative) {
+      const nativeBatch = consumeNativeRoutedPoints('native_pump');
+      if (nativeBatch.events.length > 0) {
+        recordNativePrimaryConsume('native_pump', nativeBatch.events.length);
+        const canvas = canvasRef.current;
+        if (canvas) {
+          const rect = canvas.getBoundingClientRect();
+          consumeNativePumpBatch({
+            tabletState,
+            canvas,
+            rect,
+            nativeBatchEvents: nativeBatch.events,
+            domInactiveForMs,
+            sessionStartedWithoutTrustedDownRef,
+            isDrawingRef,
+            bootstrapNativeStrokeFromIngress,
+            pointIndexRef,
+            strokeStateRef,
+            lastInputPosRef,
+            finalizeQueuedPoint,
+            queuedPointSink,
+            recordAcceptedNativeTailEvidence,
+            isClassicShiftConstraintActive,
+            resolveClassicGesturePoint,
+            shouldSkipClassicGesturePoint,
+            usingRawInput,
+            maybeHoldNativeTailTeardown,
+            cancelPendingNativeTailGrace,
+            resetNativeWaitRecoveryState,
+            armStaleTailIsolation,
+            buildNativeTeardownTracePayload,
+            teardownUnifiedIngressStroke,
+            endPointerSession,
+            requestFinishCurrentStroke,
+          });
+        }
+      }
+    }
+
+    rafId = requestAnimationFrame(tick);
+  };
+
+  rafId = requestAnimationFrame(tick);
+  return () => {
+    cancelled = true;
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+    }
+  };
+}

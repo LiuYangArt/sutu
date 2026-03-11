@@ -1,0 +1,422 @@
+import { alignTo } from '../utils/textureCopyRect';
+import type { Rect } from '@/utils/strokeBuffer';
+import type { GpuTransformCell, GpuTransformRenderParams } from '../types';
+import { TRANSFORM_CELL_EPSILON } from './gpuCanvasRendererUtils';
+import type { TileDrawRegion } from './dirtyTileClip';
+import type { TileCoord, TileRect } from './GpuLayerStore';
+
+const IDENTITY_TRANSFORM_MATRIX = [1, 0, 0, 0, 1, 0, 0, 0, 1] as const;
+
+export interface TransformSourceTextureEntry {
+  texture: GPUTexture;
+  view: GPUTextureView;
+  width: number;
+  height: number;
+}
+
+export type TransformSourceTextureCache = Map<string, TransformSourceTextureEntry>;
+
+export interface TransformUniformWriteArgs {
+  canvasWidth: number;
+  canvasHeight: number;
+  tileOriginX: number;
+  tileOriginY: number;
+  sourceBounds: Rect | null;
+  sourceEdgePaddingPx: number;
+  clampSourceSamplingToBounds: boolean;
+  inverseMatrix:
+    | readonly [number, number, number, number, number, number, number, number, number]
+    | undefined;
+  destinationQuad: readonly [number, number, number, number, number, number, number, number];
+  quality: GpuTransformRenderParams['quality'];
+  clipToCell: boolean;
+}
+
+function getTransformCells(args: {
+  transform: GpuTransformRenderParams;
+  candidateCells?: readonly GpuTransformCell[];
+}): readonly GpuTransformCell[] {
+  const { transform, candidateCells } = args;
+  if (candidateCells && candidateCells.length > 0) {
+    return candidateCells;
+  }
+  if (transform.cells.length > 0) {
+    return transform.cells;
+  }
+  return [
+    {
+      row: 0,
+      col: 0,
+      inverseMatrix: IDENTITY_TRANSFORM_MATRIX,
+      destinationQuad: transform.quad,
+    },
+  ];
+}
+
+function getQuadBounds(
+  quad: readonly [number, number, number, number, number, number, number, number]
+): { minX: number; maxX: number; minY: number; maxY: number } {
+  return {
+    minX: Math.min(quad[0] ?? 0, quad[2] ?? 0, quad[4] ?? 0, quad[6] ?? 0),
+    maxX: Math.max(quad[0] ?? 0, quad[2] ?? 0, quad[4] ?? 0, quad[6] ?? 0),
+    minY: Math.min(quad[1] ?? 0, quad[3] ?? 0, quad[5] ?? 0, quad[7] ?? 0),
+    maxY: Math.max(quad[1] ?? 0, quad[3] ?? 0, quad[5] ?? 0, quad[7] ?? 0),
+  };
+}
+
+export function uploadCanvasToTexture(args: {
+  device: GPUDevice;
+  texture: GPUTexture;
+  canvas: HTMLCanvasElement;
+}): boolean {
+  const { device, texture, canvas } = args;
+  const width = canvas.width;
+  const height = canvas.height;
+  if (width <= 0 || height <= 0) {
+    return false;
+  }
+
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) {
+    return false;
+  }
+
+  const image = ctx.getImageData(0, 0, width, height);
+  const rowBytes = width * 4;
+  const bytesPerRow = alignTo(rowBytes, 256);
+  let upload: Uint8Array<ArrayBuffer>;
+
+  if (bytesPerRow === rowBytes) {
+    const uploadBuffer = new ArrayBuffer(image.data.length);
+    upload = new Uint8Array(uploadBuffer);
+    upload.set(image.data);
+  } else {
+    const uploadBuffer = new ArrayBuffer(bytesPerRow * height);
+    upload = new Uint8Array(uploadBuffer);
+    for (let y = 0; y < height; y += 1) {
+      const srcStart = y * rowBytes;
+      const dstStart = y * bytesPerRow;
+      upload.set(image.data.subarray(srcStart, srcStart + rowBytes), dstStart);
+    }
+  }
+
+  device.queue.writeTexture(
+    { texture },
+    upload,
+    { bytesPerRow, rowsPerImage: height },
+    { width, height }
+  );
+  return true;
+}
+
+export function resolveTransformSourceView(args: {
+  device: GPUDevice;
+  layerFormat: GPUTextureFormat;
+  transform: GpuTransformRenderParams;
+  transformSourceTextures: TransformSourceTextureCache;
+}): GPUTextureView | null {
+  const { device, layerFormat, transform, transformSourceTextures } = args;
+  const sourceCanvas = transform.sourceCanvas;
+  if (!sourceCanvas || sourceCanvas.width <= 0 || sourceCanvas.height <= 0) {
+    return null;
+  }
+
+  const cached = transformSourceTextures.get(transform.sourceId);
+  if (cached && cached.width === sourceCanvas.width && cached.height === sourceCanvas.height) {
+    return cached.view;
+  }
+
+  if (cached) {
+    cached.texture.destroy();
+    transformSourceTextures.delete(transform.sourceId);
+  }
+
+  const texture = device.createTexture({
+    label: `Transform Source ${transform.sourceId}`,
+    size: [sourceCanvas.width, sourceCanvas.height],
+    format: layerFormat,
+    usage:
+      GPUTextureUsage.TEXTURE_BINDING |
+      GPUTextureUsage.COPY_DST |
+      GPUTextureUsage.RENDER_ATTACHMENT,
+  });
+
+  if (!uploadCanvasToTexture({ device, texture, canvas: sourceCanvas })) {
+    texture.destroy();
+    return null;
+  }
+
+  const view = texture.createView();
+  transformSourceTextures.set(transform.sourceId, {
+    texture,
+    view,
+    width: sourceCanvas.width,
+    height: sourceCanvas.height,
+  });
+  return view;
+}
+
+export function resolveTransformCellDrawRegion(args: {
+  tileRect: TileRect;
+  baseDrawRegion?: TileDrawRegion;
+  destinationQuad: readonly [number, number, number, number, number, number, number, number];
+}): TileDrawRegion | null {
+  const { tileRect, baseDrawRegion, destinationQuad } = args;
+  const { minX, maxX, minY, maxY } = getQuadBounds(destinationQuad);
+
+  let left = Math.floor(minX - TRANSFORM_CELL_EPSILON) - tileRect.originX;
+  let top = Math.floor(minY - TRANSFORM_CELL_EPSILON) - tileRect.originY;
+  let right = Math.ceil(maxX + TRANSFORM_CELL_EPSILON) - tileRect.originX;
+  let bottom = Math.ceil(maxY + TRANSFORM_CELL_EPSILON) - tileRect.originY;
+
+  left = Math.max(0, left);
+  top = Math.max(0, top);
+  right = Math.min(tileRect.width, right);
+  bottom = Math.min(tileRect.height, bottom);
+
+  if (baseDrawRegion) {
+    left = Math.max(left, baseDrawRegion.x);
+    top = Math.max(top, baseDrawRegion.y);
+    right = Math.min(right, baseDrawRegion.x + baseDrawRegion.width);
+    bottom = Math.min(bottom, baseDrawRegion.y + baseDrawRegion.height);
+  }
+
+  if (right <= left || bottom <= top) {
+    return null;
+  }
+
+  return {
+    x: left,
+    y: top,
+    width: right - left,
+    height: bottom - top,
+  };
+}
+
+export function bucketTransformCellsByTiles(args: {
+  transform: GpuTransformRenderParams;
+  tiles: readonly TileCoord[];
+  tileSize: number;
+}): Map<string, GpuTransformCell[]> {
+  const { transform, tiles, tileSize } = args;
+  const buckets = new Map<string, GpuTransformCell[]>();
+  if (tiles.length <= 0) {
+    return buckets;
+  }
+
+  let minTileX = Number.POSITIVE_INFINITY;
+  let minTileY = Number.POSITIVE_INFINITY;
+  let maxTileX = Number.NEGATIVE_INFINITY;
+  let maxTileY = Number.NEGATIVE_INFINITY;
+  for (const tile of tiles) {
+    minTileX = Math.min(minTileX, tile.x);
+    minTileY = Math.min(minTileY, tile.y);
+    maxTileX = Math.max(maxTileX, tile.x);
+    maxTileY = Math.max(maxTileY, tile.y);
+  }
+
+  if (
+    !Number.isFinite(minTileX) ||
+    !Number.isFinite(minTileY) ||
+    !Number.isFinite(maxTileX) ||
+    !Number.isFinite(maxTileY)
+  ) {
+    return buckets;
+  }
+
+  for (const cell of getTransformCells({ transform })) {
+    const { minX, maxX, minY, maxY } = getQuadBounds(cell.destinationQuad);
+
+    let startTileX = Math.floor((minX - TRANSFORM_CELL_EPSILON) / tileSize);
+    let endTileXExclusive = Math.ceil((maxX + TRANSFORM_CELL_EPSILON) / tileSize);
+    let startTileY = Math.floor((minY - TRANSFORM_CELL_EPSILON) / tileSize);
+    let endTileYExclusive = Math.ceil((maxY + TRANSFORM_CELL_EPSILON) / tileSize);
+
+    startTileX = Math.max(minTileX, startTileX);
+    startTileY = Math.max(minTileY, startTileY);
+    endTileXExclusive = Math.min(maxTileX + 1, endTileXExclusive);
+    endTileYExclusive = Math.min(maxTileY + 1, endTileYExclusive);
+
+    if (endTileXExclusive <= startTileX || endTileYExclusive <= startTileY) {
+      continue;
+    }
+
+    for (let tileY = startTileY; tileY < endTileYExclusive; tileY += 1) {
+      for (let tileX = startTileX; tileX < endTileXExclusive; tileX += 1) {
+        const key = `${tileX}_${tileY}`;
+        let bucket = buckets.get(key);
+        if (!bucket) {
+          bucket = [];
+          buckets.set(key, bucket);
+        }
+        bucket.push(cell);
+      }
+    }
+  }
+
+  return buckets;
+}
+
+export function renderTransformCompositePass(args: {
+  device: GPUDevice;
+  width: number;
+  height: number;
+  tileSize: number;
+  transformUniformByteSize: number;
+  transformBindGroupLayout: GPUBindGroupLayout;
+  transformUniformBuffer: GPUBuffer;
+  transformPipeline: GPURenderPipeline;
+  transformCellPingTexture: GPUTexture;
+  transformCellPingView: GPUTextureView;
+  writeTransformUniforms: (args: TransformUniformWriteArgs) => number;
+  encoder: GPUCommandEncoder;
+  targetTexture: GPUTexture;
+  targetView: GPUTextureView;
+  tileView: GPUTextureView;
+  sourceView: GPUTextureView;
+  selectionView: GPUTextureView;
+  tileRect: TileRect;
+  drawRegion?: TileDrawRegion;
+  transform: GpuTransformRenderParams;
+  candidateCells?: readonly GpuTransformCell[];
+  loadExistingTarget?: boolean;
+}): boolean {
+  const {
+    device,
+    width,
+    height,
+    tileSize,
+    transformUniformByteSize,
+    transformBindGroupLayout,
+    transformUniformBuffer,
+    transformPipeline,
+    transformCellPingTexture,
+    transformCellPingView,
+    writeTransformUniforms,
+    encoder,
+    targetTexture,
+    targetView,
+    tileView,
+    sourceView,
+    selectionView,
+    tileRect,
+    drawRegion,
+    transform,
+    candidateCells,
+    loadExistingTarget,
+  } = args;
+
+  if (candidateCells && candidateCells.length <= 0) {
+    return false;
+  }
+
+  const cellRenderQueue: Array<{
+    cell: GpuTransformCell;
+    viewport: TileDrawRegion;
+  }> = [];
+  for (const cell of getTransformCells({ transform, candidateCells })) {
+    const viewport = resolveTransformCellDrawRegion({
+      tileRect,
+      baseDrawRegion: drawRegion,
+      destinationQuad: cell.destinationQuad,
+    });
+    if (!viewport) {
+      continue;
+    }
+    cellRenderQueue.push({ cell, viewport });
+  }
+
+  if (cellRenderQueue.length <= 0) {
+    return false;
+  }
+
+  let hasRenderedAnyCell = false;
+  let baseSourceView = tileView;
+
+  const renderCell = (
+    cell: GpuTransformCell,
+    viewport: TileDrawRegion,
+    loadOp: GPULoadOp
+  ): void => {
+    const uniformOffset = writeTransformUniforms({
+      canvasWidth: width,
+      canvasHeight: height,
+      tileOriginX: tileRect.originX,
+      tileOriginY: tileRect.originY,
+      sourceBounds: transform.sourceBounds,
+      sourceEdgePaddingPx: transform.sourceEdgePaddingPx,
+      clampSourceSamplingToBounds: transform.clampSourceSamplingToBounds,
+      inverseMatrix: cell.inverseMatrix,
+      destinationQuad: cell.destinationQuad,
+      quality: transform.quality,
+      clipToCell: true,
+    });
+
+    const bindGroup = device.createBindGroup({
+      layout: transformBindGroupLayout,
+      entries: [
+        {
+          binding: 0,
+          resource: {
+            buffer: transformUniformBuffer,
+            size: transformUniformByteSize,
+          },
+        },
+        { binding: 1, resource: baseSourceView },
+        { binding: 2, resource: sourceView },
+        { binding: 3, resource: selectionView },
+      ],
+    });
+
+    const pass = encoder.beginRenderPass({
+      colorAttachments: [
+        {
+          view: targetView,
+          clearValue: { r: 0, g: 0, b: 0, a: 0 },
+          loadOp,
+          storeOp: 'store',
+        },
+      ],
+    });
+    pass.setPipeline(transformPipeline);
+    pass.setBindGroup(0, bindGroup, [uniformOffset]);
+    pass.setViewport(viewport.x, viewport.y, viewport.width, viewport.height, 0, 1);
+    pass.setScissorRect(viewport.x, viewport.y, viewport.width, viewport.height);
+    pass.draw(3, 1, 0, 0);
+    pass.end();
+    hasRenderedAnyCell = true;
+  };
+
+  const firstEntry = cellRenderQueue[0];
+  if (!firstEntry) {
+    return false;
+  }
+
+  renderCell(firstEntry.cell, firstEntry.viewport, loadExistingTarget ? 'load' : 'clear');
+  if (hasRenderedAnyCell && cellRenderQueue.length > 1) {
+    encoder.copyTextureToTexture(
+      { texture: targetTexture },
+      { texture: transformCellPingTexture },
+      [tileSize, tileSize, 1]
+    );
+    baseSourceView = transformCellPingView;
+  }
+
+  for (let i = 1; i < cellRenderQueue.length; i += 1) {
+    const entry = cellRenderQueue[i];
+    if (!entry) {
+      continue;
+    }
+    renderCell(entry.cell, entry.viewport, 'load');
+    if (hasRenderedAnyCell && i < cellRenderQueue.length - 1) {
+      encoder.copyTextureToTexture(
+        { texture: targetTexture },
+        { texture: transformCellPingTexture },
+        [tileSize, tileSize, 1]
+      );
+      baseSourceView = transformCellPingView;
+    }
+  }
+
+  return hasRenderedAnyCell;
+}

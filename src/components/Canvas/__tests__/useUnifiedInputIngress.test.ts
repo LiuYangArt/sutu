@@ -119,4 +119,191 @@ describe('useUnifiedInputIngress', () => {
     expect(batch?.events[0]?.seq).toBeGreaterThan(0);
     expect(batch?.events[1]?.seq).toBeGreaterThan(batch?.events[0]?.seq ?? 0);
   });
+
+  it('discards buffered native points without routing through gate', () => {
+    readPointBufferSinceMock
+      .mockReturnValueOnce({
+        points: [
+          {
+            ...makePoint({ seq: 1, phase: 'move', source: 'wintab' }),
+            device_id: 'd1',
+            x: 10,
+            y: 20,
+            pressure: 0.5,
+            tilt_x: 0,
+            tilt_y: 0,
+            rotation: 0,
+            timestamp_ms: 1,
+          },
+        ],
+        nextSeq: 1,
+        bufferEpoch: 0,
+      })
+      .mockReturnValueOnce({
+        points: [],
+        nextSeq: 1,
+        bufferEpoch: 0,
+      });
+
+    const { result } = renderHook(() =>
+      useUnifiedInputIngress({
+        getGateState: () =>
+          createIngressGateStateV3({
+            spacePressed: true,
+            isPanning: true,
+          }),
+      })
+    );
+
+    const discarded = result.current.discardNativeRoutedPoints('test.discard');
+    expect(discarded.rawPoints).toHaveLength(1);
+    expect(discarded.cursor.seq).toBe(1);
+
+    const nextBatch = result.current.consumeNativeRoutedPoints('test.after_discard');
+    expect(nextBatch.events).toHaveLength(0);
+    expect(readPointBufferSinceMock.mock.calls[0]?.[0]).toBe(0);
+    expect(readPointBufferSinceMock.mock.calls[1]?.[0]).toBe(1);
+  });
+
+  it('ends active ingress stroke and rejects late native tail from the same stroke', () => {
+    readPointBufferSinceMock
+      .mockReturnValueOnce({
+        points: [
+          {
+            ...makePoint({ seq: 1, stroke_id: 5, phase: 'down', source: 'wintab' }),
+            device_id: 'd1',
+            x: 10,
+            y: 20,
+            pressure: 0.5,
+            tilt_x: 0,
+            tilt_y: 0,
+            rotation: 0,
+            timestamp_ms: 1,
+          },
+        ],
+        nextSeq: 1,
+        bufferEpoch: 0,
+      })
+      .mockReturnValueOnce({
+        points: [
+          {
+            ...makePoint({ seq: 2, stroke_id: 5, phase: 'move', source: 'wintab' }),
+            device_id: 'd1',
+            x: 11,
+            y: 21,
+            pressure: 0.5,
+            tilt_x: 0,
+            tilt_y: 0,
+            rotation: 0,
+            timestamp_ms: 2,
+          },
+          {
+            ...makePoint({ seq: 3, stroke_id: 5, phase: 'up', source: 'wintab' }),
+            device_id: 'd1',
+            x: 12,
+            y: 22,
+            pressure: 0,
+            tilt_x: 0,
+            tilt_y: 0,
+            rotation: 0,
+            timestamp_ms: 3,
+          },
+        ],
+        nextSeq: 3,
+        bufferEpoch: 0,
+      });
+
+    const { result } = renderHook(() =>
+      useUnifiedInputIngress({
+        getGateState: () => createIngressGateStateV3(),
+      })
+    );
+
+    const firstBatch = result.current.consumeNativeRoutedPoints('test.native.start');
+    expect(firstBatch.events.map((event) => event.phase)).toEqual(['down']);
+
+    const teardown = result.current.endUnifiedStroke('test.native.end');
+    expect(teardown.endedStrokeId).toBe(5);
+
+    const lateTailBatch = result.current.consumeNativeRoutedPoints('test.native.late_tail');
+    expect(lateTailBatch.events).toHaveLength(0);
+    expect(lateTailBatch.diagnosticsDelta.native_down_without_seed_count).toBe(2);
+  });
+
+  it('arms stale-tail isolation so proximity tail is dropped until the next down', () => {
+    readPointBufferSinceMock
+      .mockReturnValueOnce({
+        points: [
+          {
+            ...makePoint({ seq: 1, stroke_id: 7, phase: 'down', source: 'wintab' }),
+            device_id: 'd1',
+            x: 10,
+            y: 20,
+            pressure: 0.5,
+            tilt_x: 0,
+            tilt_y: 0,
+            rotation: 0,
+            timestamp_ms: 1,
+          },
+        ],
+        nextSeq: 1,
+        bufferEpoch: 0,
+      })
+      .mockReturnValueOnce({
+        points: [
+          {
+            ...makePoint({ seq: 2, stroke_id: 7, phase: 'move', source: 'wintab' }),
+            device_id: 'd1',
+            x: 11,
+            y: 21,
+            pressure: 0.4,
+            tilt_x: 0,
+            tilt_y: 0,
+            rotation: 0,
+            timestamp_ms: 2,
+          },
+          {
+            ...makePoint({ seq: 3, stroke_id: 7, phase: 'up', source: 'wintab' }),
+            device_id: 'd1',
+            x: 12,
+            y: 22,
+            pressure: 0,
+            tilt_x: 0,
+            tilt_y: 0,
+            rotation: 0,
+            timestamp_ms: 3,
+          },
+          {
+            ...makePoint({ seq: 4, stroke_id: 8, phase: 'down', source: 'wintab' }),
+            device_id: 'd1',
+            x: 13,
+            y: 23,
+            pressure: 0.6,
+            tilt_x: 0,
+            tilt_y: 0,
+            rotation: 0,
+            timestamp_ms: 4,
+          },
+        ],
+        nextSeq: 4,
+        bufferEpoch: 0,
+      });
+
+    const { result } = renderHook(() =>
+      useUnifiedInputIngress({
+        getGateState: () => createIngressGateStateV3(),
+      })
+    );
+
+    const started = result.current.consumeNativeRoutedPoints('test.proximity.start');
+    expect(started.events.map((event) => event.phase)).toEqual(['down']);
+
+    result.current.endUnifiedStroke('test.proximity.end');
+    result.current.armStaleTailIsolation('test.proximity.arm');
+
+    const batch = result.current.consumeNativeRoutedPoints('test.proximity.tail');
+    expect(batch.events.map((event) => event.phase)).toEqual(['down']);
+    expect(batch.diagnosticsDelta.stroke_tail_drop_count).toBe(2);
+    expect(batch.diagnosticsDelta.native_down_without_seed_count).toBe(0);
+  });
 });

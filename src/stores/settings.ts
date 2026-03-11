@@ -101,8 +101,7 @@ export interface TabletSettings {
   pressureCurvePoints: PressureCurveControlPoint[];
   maxBrushSpeedPxPerMs: number;
   brushSpeedSmoothingSamples: number;
-  lowPressureAdaptiveSmoothingEnabled: boolean;
-  backpressureMode: 'lossless' | 'latency_capped';
+  pressureInputGuaranteesDab: boolean;
   autoStart: boolean;
 }
 
@@ -169,7 +168,6 @@ export interface GeneralSettings {
   openLastFileOnStartup: boolean;
   recentFiles: string[];
   selectionAutoFillEnabled: boolean;
-  selectionPreviewTranslucent: boolean;
   selectionAutoFillOpacity: number;
 }
 
@@ -229,8 +227,7 @@ interface SettingsState extends PersistedSettings {
   setPressureCurvePoints: (points: PressureCurveControlPoint[]) => void;
   setMaxBrushSpeedPxPerMs: (value: number) => void;
   setBrushSpeedSmoothingSamples: (value: number) => void;
-  setLowPressureAdaptiveSmoothingEnabled: (enabled: boolean) => void;
-  setBackpressureMode: (mode: TabletSettings['backpressureMode']) => void;
+  setPressureInputGuaranteesDab: (enabled: boolean) => void;
   setAutoStart: (enabled: boolean) => void;
 
   // Brush/Renderer actions
@@ -253,7 +250,6 @@ interface SettingsState extends PersistedSettings {
   setWebDraftAutosaveIntervalSeconds: (seconds: number) => void;
   setOpenLastFileOnStartup: (enabled: boolean) => void;
   setSelectionAutoFillEnabled: (enabled: boolean) => void;
-  setSelectionPreviewTranslucent: (enabled: boolean) => void;
   setSelectionAutoFillOpacity: (opacity: number) => void;
   addRecentFile: (path: string) => void;
   setRecentFiles: (paths: string[]) => void;
@@ -978,8 +974,7 @@ const defaultSettings: PersistedSettings = {
     pressureCurvePoints: getPressureCurvePresetPoints('linear'),
     maxBrushSpeedPxPerMs: DEFAULT_MAX_BRUSH_SPEED_PX_PER_MS,
     brushSpeedSmoothingSamples: DEFAULT_BRUSH_SPEED_SMOOTHING_SAMPLES,
-    lowPressureAdaptiveSmoothingEnabled: true,
-    backpressureMode: 'lossless',
+    pressureInputGuaranteesDab: false,
     autoStart: true,
   },
   brush: {
@@ -998,7 +993,6 @@ const defaultSettings: PersistedSettings = {
     openLastFileOnStartup: true,
     recentFiles: [],
     selectionAutoFillEnabled: false,
-    selectionPreviewTranslucent: true,
     selectionAutoFillOpacity: 1,
   },
   quickExport: { ...DEFAULT_QUICK_EXPORT_SETTINGS },
@@ -1189,16 +1183,9 @@ export const useSettingsStore = create<SettingsState>()(
       debouncedSave(() => get()._saveSettings());
     },
 
-    setLowPressureAdaptiveSmoothingEnabled: (enabled) => {
+    setPressureInputGuaranteesDab: (enabled) => {
       set((state) => {
-        state.tablet.lowPressureAdaptiveSmoothingEnabled = enabled;
-      });
-      debouncedSave(() => get()._saveSettings());
-    },
-
-    setBackpressureMode: (mode) => {
-      set((state) => {
-        state.tablet.backpressureMode = mode;
+        state.tablet.pressureInputGuaranteesDab = enabled;
       });
       debouncedSave(() => get()._saveSettings());
     },
@@ -1326,13 +1313,6 @@ export const useSettingsStore = create<SettingsState>()(
     setSelectionAutoFillEnabled: (enabled) => {
       set((state) => {
         state.general.selectionAutoFillEnabled = enabled;
-      });
-      debouncedSave(() => get()._saveSettings());
-    },
-
-    setSelectionPreviewTranslucent: (enabled) => {
-      set((state) => {
-        state.general.selectionPreviewTranslucent = enabled;
       });
       debouncedSave(() => get()._saveSettings());
     },
@@ -1554,7 +1534,15 @@ export const useSettingsStore = create<SettingsState>()(
               state.appearance = { ...defaultSettings.appearance, ...loaded.appearance };
             }
             if (loaded.tablet) {
-              const mergedTablet = { ...defaultSettings.tablet, ...loaded.tablet };
+              const rawTablet = loaded.tablet as Partial<TabletSettings> & {
+                backpressureMode?: unknown;
+              };
+              const { backpressureMode: legacyBackpressureMode, ...loadedTabletWithoutLegacyKey } =
+                rawTablet;
+              const mergedTablet = {
+                ...defaultSettings.tablet,
+                ...loadedTabletWithoutLegacyKey,
+              };
               const rawBackend = (loaded.tablet as Partial<Record<'backend', unknown>>).backend;
               const hasLegacyAutoBackend = isLegacyAutoTabletBackend(rawBackend);
               const shouldMigrateToMacNative = shouldAutoMigrateMacBackend(loaded.tablet);
@@ -1574,6 +1562,9 @@ export const useSettingsStore = create<SettingsState>()(
                 mergedTablet.pressureCurvePoints,
                 normalizedPressureCurve
               );
+              if (legacyBackpressureMode !== undefined) {
+                needsSaveAfterMigration = true;
+              }
               state.tablet = {
                 ...mergedTablet,
                 backend: normalizedBackend,
@@ -1586,9 +1577,9 @@ export const useSettingsStore = create<SettingsState>()(
                 brushSpeedSmoothingSamples: clampTabletBrushSpeedSmoothingSamples(
                   mergedTablet.brushSpeedSmoothingSamples
                 ),
-                lowPressureAdaptiveSmoothingEnabled: normalizeBoolean(
-                  mergedTablet.lowPressureAdaptiveSmoothingEnabled,
-                  defaultSettings.tablet.lowPressureAdaptiveSmoothingEnabled
+                pressureInputGuaranteesDab: normalizeBoolean(
+                  mergedTablet.pressureInputGuaranteesDab,
+                  defaultSettings.tablet.pressureInputGuaranteesDab
                 ),
               };
             }
@@ -1641,10 +1632,6 @@ export const useSettingsStore = create<SettingsState>()(
                 selectionAutoFillEnabled: normalizeBoolean(
                   loaded.general.selectionAutoFillEnabled,
                   defaultSettings.general.selectionAutoFillEnabled
-                ),
-                selectionPreviewTranslucent: normalizeBoolean(
-                  loaded.general.selectionPreviewTranslucent,
-                  defaultSettings.general.selectionPreviewTranslucent
                 ),
                 selectionAutoFillOpacity: clampSelectionAutoFillOpacity(
                   loaded.general.selectionAutoFillOpacity ??

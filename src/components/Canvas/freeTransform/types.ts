@@ -1,0 +1,44 @@
+import type { GpuTransformRenderParams } from '@/gpu';
+import type { TransformMode, TransformPoint, WarpState } from '@/types/transform';
+import type { TransformHandleKind } from '../transformMath';
+import type { PreviewSelectionPaths } from './freeTransformSessionUtils';
+
+export interface TransformLayerSource {
+  beforeImage: ImageData;
+  baseImage: ImageData | null;
+  floatingImage: ImageData | null;
+  gpuSourceCanvas: HTMLCanvasElement | null;
+  gpuBaseCanvas: HTMLCanvasElement | null;
+  gpuBaseImage: ImageData | null;
+}
+
+export interface DragState {
+  pointerId: number;
+  handle: TransformHandleKind;
+  mode: TransformMode;
+  startPoint: TransformPoint;
+  startQuad: TransformPoint[];
+  startWarp: WarpState;
+  startPivot: TransformPoint;
+  startSelectionPreviewPaths: PreviewSelectionPaths | null;
+  shiftKey: boolean;
+  altKey: boolean;
+  constrainedSkew: boolean;
+  softWarpDeformationIndex: number | null;
+  proportionalScaleAxis: 'x' | 'y' | null;
+}
+
+export interface OpenSessionOptions {
+  skipSetTool?: boolean;
+}
+
+export interface FreeTransformGpuPreviewPayload {
+  activeLayerId: string | null;
+  transforms: GpuTransformRenderParams[];
+}
+
+export interface FreeTransformGpuCommitPayload {
+  layerId: string;
+  transform: GpuTransformRenderParams;
+  baseLayerCanvas: HTMLCanvasElement;
+}

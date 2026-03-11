@@ -5,6 +5,7 @@ import {
   createIngressCursorV3,
   createIngressGateStateV3,
   normalizeTabletPointsToIngress,
+  type EndActiveStrokeResultV3,
   type IngressCursorV3,
   type IngressGateStateV3,
   type UnifiedIngressDiagnosticsDeltaV3,
@@ -21,10 +22,22 @@ export interface UnifiedNativeIngressBatch {
   diagnosticsDelta: UnifiedIngressDiagnosticsDeltaV3;
 }
 
+export interface UnifiedNativeDiscardBatch {
+  rawPoints: TabletInputPoint[];
+  cursor: IngressCursorV3;
+  bufferEpoch: number;
+}
+
 export interface UnifiedPointerIngressBatch {
   events: UnifiedIngressPointV3[];
   cursor: IngressCursorV3;
   diagnosticsDelta: UnifiedIngressDiagnosticsDeltaV3;
+}
+
+export interface UnifiedIngressEndResult {
+  cursor: IngressCursorV3;
+  endedStrokeId: number | null;
+  endedSource: UnifiedIngressPointV3['source'] | null;
 }
 
 interface UseUnifiedInputIngressParams {
@@ -91,6 +104,34 @@ export function useUnifiedInputIngress({ getGateState }: UseUnifiedInputIngressP
     syntheticSeqRef.current = 0;
   }, []);
 
+  const endUnifiedStroke = useCallback(
+    (stage: string, tracePayload?: Record<string, unknown>): UnifiedIngressEndResult => {
+      const endResult: EndActiveStrokeResultV3 = routerRef.current.endActiveStroke(
+        cursorRef.current
+      );
+      cursorRef.current = endResult.nextCursor;
+      syntheticSeqRef.current = Math.max(syntheticSeqRef.current, endResult.nextCursor.seq);
+
+      if (endResult.endedStrokeId !== null) {
+        logTabletTrace('frontend.ingress.session_teardown', {
+          stage,
+          stroke_id: endResult.endedStrokeId,
+          source: endResult.endedSource,
+          read_cursor_seq: endResult.nextCursor.seq,
+          buffer_epoch: endResult.nextCursor.bufferEpoch,
+          ...(tracePayload ?? {}),
+        });
+      }
+
+      return {
+        cursor: endResult.nextCursor,
+        endedStrokeId: endResult.endedStrokeId,
+        endedSource: endResult.endedSource,
+      };
+    },
+    []
+  );
+
   const consumeNativeRoutedPoints = useCallback(
     (stage: string): UnifiedNativeIngressBatch => {
       const readCursor = cursorRef.current.seq;
@@ -125,6 +166,31 @@ export function useUnifiedInputIngress({ getGateState }: UseUnifiedInputIngressP
     },
     [getGateState]
   );
+
+  const discardNativeRoutedPoints = useCallback((_stage: string): UnifiedNativeDiscardBatch => {
+    const readCursor = cursorRef.current.seq;
+    const readResult = readPointBufferSince(readCursor);
+    const effectiveBufferEpoch =
+      typeof readResult.bufferEpoch === 'number' && Number.isFinite(readResult.bufferEpoch)
+        ? readResult.bufferEpoch
+        : cursorRef.current.bufferEpoch;
+    const nextCursor: IngressCursorV3 = {
+      ...cursorRef.current,
+      seq:
+        typeof readResult.nextSeq === 'number' && Number.isFinite(readResult.nextSeq)
+          ? Math.max(cursorRef.current.seq, readResult.nextSeq)
+          : cursorRef.current.seq,
+      bufferEpoch: effectiveBufferEpoch,
+    };
+    cursorRef.current = nextCursor;
+    syntheticSeqRef.current = Math.max(syntheticSeqRef.current, nextCursor.seq);
+
+    return {
+      rawPoints: readResult.points,
+      cursor: nextCursor,
+      bufferEpoch: effectiveBufferEpoch,
+    };
+  }, []);
 
   const routePointerIngressPoints = useCallback(
     (stage: string, points: UnifiedIngressPointV3[]): UnifiedPointerIngressBatch => {
@@ -179,8 +245,22 @@ export function useUnifiedInputIngress({ getGateState }: UseUnifiedInputIngressP
     return { ...cursorRef.current };
   }, []);
 
+  const armStaleTailIsolation = useCallback((stage: string): void => {
+    routerRef.current.armStaleTailIsolation();
+    logTabletTrace('frontend.ingress.stale_tail_arm', {
+      stage,
+      read_cursor_seq: cursorRef.current.seq,
+      buffer_epoch: cursorRef.current.bufferEpoch,
+      active_stroke_id: cursorRef.current.activeStrokeId,
+      active_source: cursorRef.current.activeSource,
+    });
+  }, []);
+
   return {
     consumeNativeRoutedPoints,
+    discardNativeRoutedPoints,
+    endUnifiedStroke,
+    armStaleTailIsolation,
     routePointerIngressPoints,
     getCursorSnapshot,
     resetUnifiedIngress,

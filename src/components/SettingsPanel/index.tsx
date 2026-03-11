@@ -20,7 +20,7 @@ import {
   GPURenderScaleMode,
 } from '@/stores/settings';
 import { useI18n } from '@/i18n';
-import { useTabletStore, BackendType, InputBackpressureMode, TabletStatus } from '@/stores/tablet';
+import { useTabletStore, BackendType, TabletStatus } from '@/stores/tablet';
 import { detectPlatformKind } from '@/utils/platform';
 import { applyLanguageSelection } from '@/i18n/startup';
 import { PressureCurveEditor } from './PressureCurveEditor';
@@ -28,6 +28,7 @@ import { useStableScrollbarDrag } from '@/hooks/useStableScrollbarDrag';
 import { ShortcutKeysSettings } from './ShortcutKeysSettings';
 import { BridgeSettings } from './BridgeSettings';
 import { AboutSettings } from './AboutSettings';
+import { RawTabletInputPad } from './RawTabletInputPad';
 import { getPressureCurvePresetPoints } from '@/utils/pressureCurve';
 import './SettingsPanel.css';
 
@@ -81,28 +82,11 @@ function getTabletStatusLabel(status: TabletStatus, t: (key: string) => string):
   return t('settings.tablet.status.value.disconnected');
 }
 
-function getBackpressureModeLabel(mode: InputBackpressureMode, t: (key: string) => string): string {
-  if (mode === 'latency_capped') {
-    return t('settings.tablet.inputPipeline.latencyCapped');
-  }
-  return t('settings.tablet.inputPipeline.lossless');
-}
-
 function getPollingRateLabel(
   rate: number,
   t: (key: string, params?: Record<string, number>) => string
 ): string {
   return t('settings.tablet.configuration.pollingRateHz', { rate });
-}
-
-function normalizeBackendType(
-  value: string | null | undefined,
-  preferredBackend: BackendType
-): BackendType {
-  if (value === 'wintab') return 'wintab';
-  if (value === 'macnative') return 'macnative';
-  if (value === 'pointerevent') return 'pointerevent';
-  return preferredBackend;
 }
 
 function isTauriRuntime(): boolean {
@@ -156,14 +140,30 @@ function toFixed(value: number, digits: number = 3): string {
   return value.toFixed(digits);
 }
 
-function formatLatencyUs(value: number): string {
-  if (!Number.isFinite(value) || value < 0) return '-';
-  return `${(value / 1000).toFixed(2)} ms`;
-}
-
 function toDegreesString(rad: number | null): string {
   if (rad === null || !Number.isFinite(rad)) return '-';
   return ((rad * 180) / Math.PI).toFixed(1);
+}
+
+function formatRawPressureValue(value: number | null | undefined): string {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 'N/A';
+  return `${Math.max(0, Math.round(value))}`;
+}
+
+function resolveRawPressureRatio(
+  rawPressure: number | null | undefined,
+  rawPressureMax: number | null | undefined
+): number | null {
+  if (
+    typeof rawPressure !== 'number' ||
+    !Number.isFinite(rawPressure) ||
+    typeof rawPressureMax !== 'number' ||
+    !Number.isFinite(rawPressureMax) ||
+    rawPressureMax <= 0
+  ) {
+    return null;
+  }
+  return rawPressure / rawPressureMax;
 }
 
 function parsePixels(value: string): number {
@@ -529,8 +529,7 @@ function TabletSettings() {
     setAutoStart,
     setPressureCurve,
     setPressureCurvePoints,
-    setLowPressureAdaptiveSmoothingEnabled,
-    setBackpressureMode,
+    setPressureInputGuaranteesDab,
   } = useSettingsStore();
 
   const {
@@ -538,8 +537,6 @@ function TabletSettings() {
     backend,
     requestedBackend,
     activeBackend,
-    backpressureMode,
-    queueMetrics,
     info,
     isInitialized,
     isStreaming,
@@ -554,9 +551,7 @@ function TabletSettings() {
 
   const statusColor = getTabletStatusColor(status);
   const statusLabel = getTabletStatusLabel(status, t);
-  const backpressureModeLabel = getBackpressureModeLabel(backpressureMode, t);
   const [pointerDiag, setPointerDiag] = useState<PointerEventDiagnosticsSnapshot | null>(null);
-  const [isApplyingPipelineConfig, setIsApplyingPipelineConfig] = useState(false);
   const platformKind = detectPlatformKind();
   const preferredNativeBackend: BackendType =
     platformKind === 'macos' ? 'macnative' : platformKind === 'windows' ? 'wintab' : 'pointerevent';
@@ -572,10 +567,6 @@ function TabletSettings() {
   const requestedBackendDisplay = isRunningInTauri ? requestedBackend : 'pointerevent';
   const activeBackendDisplay =
     isRunningInTauri || activeBackendLower !== 'none' ? activeBackend : 'pointerevent';
-  const requestedBackendType = normalizeBackendType(
-    requestedBackend || tablet.backend,
-    preferredNativeBackend
-  );
   const isNativeBackendActive =
     activeBackendLower === 'wintab' || activeBackendLower === 'macnative';
   const toggleTargetBackend: BackendType = isNativeBackendActive
@@ -591,7 +582,6 @@ function TabletSettings() {
   const backendSwitchOptions = {
     pollingRate: tablet.pollingRate,
     pressureCurve: tablet.pressureCurve,
-    backpressureMode: tablet.backpressureMode,
   };
 
   const handleResetPressureCurve = (): void => {
@@ -622,20 +612,6 @@ function TabletSettings() {
     const switched = await switchBackend(toggleTargetBackend, backendSwitchOptions);
     if (switched) {
       setTabletBackend(toggleTargetBackend);
-    }
-  };
-
-  const handleApplyPipelineConfig = async () => {
-    if (!isInitialized) return;
-    setIsApplyingPipelineConfig(true);
-    try {
-      const switched = await switchBackend(requestedBackendType, backendSwitchOptions);
-      if (switched) {
-        setTabletBackend(requestedBackendType);
-      }
-      await refresh();
-    } finally {
-      setIsApplyingPipelineConfig(false);
     }
   };
 
@@ -738,6 +714,164 @@ function TabletSettings() {
     pointerDiag.pointerType === 'mouse' &&
     pointerDiag.pressure <= 0 &&
     (pointerDiag.webkitForce === null || pointerDiag.webkitForce <= 0);
+  const liveInputCardTitle = isNativeBackendActive
+    ? activeBackendLower === 'macnative'
+      ? t('settings.tablet.live.macnativeTitle')
+      : t('settings.tablet.live.wintabTitle')
+    : t('settings.tablet.live.pointerEventTitle');
+  const rawPressureMax =
+    activeBackendLower === 'wintab'
+      ? (currentPoint?.raw_pressure_max ?? null)
+      : info && Number.isFinite(info.pressure_range[1])
+        ? info.pressure_range[1]
+        : null;
+  const rawPressureRatio = resolveRawPressureRatio(currentPoint?.raw_pressure, rawPressureMax);
+  const liveInputCard = (
+    <div className="tablet-live-card">
+      {isNativeBackendActive ? (
+        currentPoint ? (
+          <>
+            <div className="status-row">
+              <span>{t('settings.tablet.live.inProximity')}</span>
+              <span>{inProximity ? t('common.true') : t('common.false')}</span>
+            </div>
+            <div className="status-row">
+              <span>{t('settings.tablet.live.sampleSeqStream')}</span>
+              <span>
+                {currentPoint.seq} / {currentPoint.stroke_id}
+              </span>
+            </div>
+            <div className="status-row">
+              <span>{t('settings.tablet.live.phase')}</span>
+              <span>{currentPoint.phase}</span>
+            </div>
+            {activeBackendLower === 'wintab' ? (
+              <>
+                <div className="status-row">
+                  <span>{t('settings.tablet.live.rawPressure')}</span>
+                  <span>{formatRawPressureValue(currentPoint.raw_pressure)}</span>
+                </div>
+                <div className="status-row">
+                  <span>{t('settings.tablet.live.rawPressureMax')}</span>
+                  <span>{formatRawPressureValue(rawPressureMax)}</span>
+                </div>
+                <div className="status-row">
+                  <span>{t('settings.tablet.live.rawPressureRatio')}</span>
+                  <span>{rawPressureRatio === null ? 'N/A' : toFixed(rawPressureRatio, 6)}</span>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="status-row">
+                  <span>{t('settings.tablet.live.pressure')}</span>
+                  <span>{toFixed(currentPoint.pressure, 4)}</span>
+                </div>
+                <div className="status-row">
+                  <span>{t('settings.tablet.live.tiltRaw')}</span>
+                  <span>
+                    {toFixed(currentPoint.tilt_x, 1)} / {toFixed(currentPoint.tilt_y, 1)}
+                  </span>
+                </div>
+                <div className="status-row">
+                  <span>{t('settings.tablet.live.tiltNormalized')}</span>
+                  <span>
+                    {toFixed(normalizeTiltDegrees(currentPoint.tilt_x), 4)} /{' '}
+                    {toFixed(normalizeTiltDegrees(currentPoint.tilt_y), 4)}
+                  </span>
+                </div>
+                <div className="status-row">
+                  <span>{t('settings.tablet.live.rotation')}</span>
+                  <span>{toFixed(normalizeRotationDegrees(currentPoint.rotation), 1)}°</span>
+                </div>
+              </>
+            )}
+            <div className="status-row">
+              <span>{t('settings.tablet.live.sourcePointerId')}</span>
+              <span>
+                {currentPoint.source} / {currentPoint.pointer_id}
+              </span>
+            </div>
+            <div className="status-row">
+              <span>{t('settings.tablet.live.hostDeviceTime')}</span>
+              <span>
+                {toFixed(currentPoint.host_time_us / 1000, 3)} ms /{' '}
+                {toFixed((currentPoint.device_time_us ?? currentPoint.host_time_us) / 1000, 3)} ms
+              </span>
+            </div>
+          </>
+        ) : (
+          <div className="tablet-live-empty">{t('settings.tablet.live.noNativeSample')}</div>
+        )
+      ) : pointerDiag ? (
+        <>
+          <div className="status-row">
+            <span>{t('settings.tablet.live.lastEvent')}</span>
+            <span>{pointerDiag.eventType}</span>
+          </div>
+          <div className="status-row">
+            <span>{t('settings.tablet.live.pointerType')}</span>
+            <span>{pointerDiag.pointerType}</span>
+          </div>
+          <div className="status-row">
+            <span>{t('settings.tablet.live.pointerId')}</span>
+            <span>{pointerDiag.pointerId}</span>
+          </div>
+          <div className="status-row">
+            <span>{t('settings.tablet.live.pressure')}</span>
+            <span>{toFixed(pointerDiag.pressure, 4)}</span>
+          </div>
+          <div className="status-row">
+            <span>{t('settings.tablet.live.webkitForce')}</span>
+            <span>{toFixed(pointerDiag.webkitForce ?? Number.NaN, 4)}</span>
+          </div>
+          <div className="status-row">
+            <span>{t('settings.tablet.live.tiltRaw')}</span>
+            <span>
+              {toFixed(pointerDiag.tiltX, 1)} / {toFixed(pointerDiag.tiltY, 1)}
+            </span>
+          </div>
+          <div className="status-row">
+            <span>{t('settings.tablet.live.tiltNormalized')}</span>
+            <span>
+              {toFixed(pointerDiag.normalizedTiltX, 4)} / {toFixed(pointerDiag.normalizedTiltY, 4)}
+            </span>
+          </div>
+          <div className="status-row">
+            <span>{t('settings.tablet.live.twistRotation')}</span>
+            <span>{toFixed(pointerDiag.twist, 1)}°</span>
+          </div>
+          <div className="status-row">
+            <span>{t('settings.tablet.live.altitudeAzimuth')}</span>
+            <span>
+              {toFixed(pointerDiag.altitudeAngleRad ?? Number.NaN, 4)} rad (
+              {toDegreesString(pointerDiag.altitudeAngleRad)}°) /{' '}
+              {toFixed(pointerDiag.azimuthAngleRad ?? Number.NaN, 4)} rad (
+              {toDegreesString(pointerDiag.azimuthAngleRad)}°)
+            </span>
+          </div>
+          <div className="status-row">
+            <span>{t('settings.tablet.live.buttonsPrimary')}</span>
+            <span>
+              {pointerDiag.buttons} / {pointerDiag.isPrimary ? t('common.true') : t('common.false')}
+            </span>
+          </div>
+          <div className="status-row">
+            <span>{t('settings.tablet.live.eventTimestamp')}</span>
+            <span>{toFixed(pointerDiag.timeStamp, 1)} ms</span>
+          </div>
+          {pointerEventLooksMouseOnly && (
+            <div className="status-row status-row-warning">
+              <span>{t('settings.tablet.live.warning')}</span>
+              <span>{t('settings.tablet.live.mouseOnlyWarning')}</span>
+            </div>
+          )}
+        </>
+      ) : (
+        <div className="tablet-live-empty">{t('settings.tablet.live.noPointerEvent')}</div>
+      )}
+      <div className="tablet-live-hint">{liveInputSourceHint}</div>
+    </div>
+  );
 
   return (
     <div className="settings-content">
@@ -783,19 +917,32 @@ function TabletSettings() {
         </div>
       </div>
 
+      <div className="settings-section">
+        <label className="settings-label">{t('settings.tablet.rawPad.title')}</label>
+        <div className="tablet-raw-debug-stack">
+          <RawTabletInputPad />
+          <div className="tablet-raw-debug-values">
+            <label className="settings-label tablet-raw-debug-values__label">
+              {liveInputCardTitle}
+            </label>
+            {liveInputCard}
+          </div>
+        </div>
+      </div>
+
       {/* Speed controls are hidden while pressure-tail parity mode is active. */}
 
       <div className="settings-section">
         <label className="settings-label">{t('settings.tablet.dynamics.title')}</label>
         <div className="settings-row">
           <span className="settings-description">
-            {t('settings.tablet.dynamics.lowPressureAdaptiveSmoothing')}
+            {t('settings.tablet.dynamics.pressureInputGuaranteesDab')}
           </span>
           <label className="toggle-switch">
             <input
               type="checkbox"
-              checked={tablet.lowPressureAdaptiveSmoothingEnabled}
-              onChange={(e) => setLowPressureAdaptiveSmoothingEnabled(e.target.checked)}
+              checked={tablet.pressureInputGuaranteesDab}
+              onChange={(e) => setPressureInputGuaranteesDab(e.target.checked)}
             />
             <span className="toggle-slider" />
           </label>
@@ -818,12 +965,6 @@ function TabletSettings() {
             <span>{t('settings.tablet.status.activeBackend')}</span>
             <span>{activeBackendDisplay}</span>
           </div>
-          {isRunningInTauri && (
-            <div className="status-row">
-              <span>{t('settings.tablet.status.backpressure')}</span>
-              <span>{backpressureModeLabel}</span>
-            </div>
-          )}
           {info && (
             <>
               <div className="status-row">
@@ -842,207 +983,6 @@ function TabletSettings() {
               </div>
             </>
           )}
-        </div>
-      </div>
-
-      {isRunningInTauri && (
-        <div className="settings-section">
-          <label className="settings-label">{t('settings.tablet.inputPipeline.title')}</label>
-          <div className="settings-row">
-            <span>{t('settings.tablet.inputPipeline.backpressureMode')}</span>
-            <select
-              className="settings-select"
-              value={tablet.backpressureMode}
-              onChange={(e) => setBackpressureMode(e.target.value as InputBackpressureMode)}
-            >
-              <option value="lossless">{t('settings.tablet.inputPipeline.lossless')}</option>
-              <option value="latency_capped">
-                {t('settings.tablet.inputPipeline.latencyCapped')}
-              </option>
-            </select>
-          </div>
-          <div className="settings-row">
-            <span>{t('settings.tablet.inputPipeline.queueEnqueuedDequeued')}</span>
-            <span>
-              {queueMetrics.enqueued} / {queueMetrics.dequeued}
-            </span>
-          </div>
-          <div className="settings-row">
-            <span>{t('settings.tablet.inputPipeline.queueDropped')}</span>
-            <span>{queueMetrics.dropped}</span>
-          </div>
-          <div className="settings-row">
-            <span>{t('settings.tablet.inputPipeline.queueDepth')}</span>
-            <span>
-              {queueMetrics.current_depth} / {queueMetrics.max_depth}
-            </span>
-          </div>
-          <div className="settings-row">
-            <span>{t('settings.tablet.inputPipeline.queueLatencyPercentiles')}</span>
-            <span>
-              {formatLatencyUs(queueMetrics.latency_p50_us)} /{' '}
-              {formatLatencyUs(queueMetrics.latency_p95_us)} /{' '}
-              {formatLatencyUs(queueMetrics.latency_p99_us)}
-            </span>
-          </div>
-          <div className="settings-row">
-            <span>{t('settings.tablet.inputPipeline.queueLatencyLast')}</span>
-            <span>{formatLatencyUs(queueMetrics.latency_last_us)}</span>
-          </div>
-          {isInitialized && (
-            <>
-              <div className="settings-actions">
-                <button
-                  className="settings-btn"
-                  disabled={isApplyingPipelineConfig}
-                  onClick={handleApplyPipelineConfig}
-                >
-                  {isApplyingPipelineConfig
-                    ? t('settings.tablet.inputPipeline.applying')
-                    : t('settings.tablet.inputPipeline.applyConfig')}
-                </button>
-              </div>
-              <div className="tablet-live-hint">{t('settings.tablet.inputPipeline.applyHint')}</div>
-            </>
-          )}
-        </div>
-      )}
-
-      <div className="settings-section">
-        <label className="settings-label">
-          {isNativeBackendActive
-            ? activeBackendLower === 'macnative'
-              ? t('settings.tablet.live.macnativeTitle')
-              : t('settings.tablet.live.wintabTitle')
-            : t('settings.tablet.live.pointerEventTitle')}
-        </label>
-        <div className="tablet-live-card">
-          {isNativeBackendActive ? (
-            currentPoint ? (
-              <>
-                <div className="status-row">
-                  <span>{t('settings.tablet.live.inProximity')}</span>
-                  <span>{inProximity ? t('common.true') : t('common.false')}</span>
-                </div>
-                <div className="status-row">
-                  <span>{t('settings.tablet.live.sampleSeqStream')}</span>
-                  <span>
-                    {currentPoint.seq} / {currentPoint.stroke_id}
-                  </span>
-                </div>
-                <div className="status-row">
-                  <span>{t('settings.tablet.live.phase')}</span>
-                  <span>{currentPoint.phase}</span>
-                </div>
-                <div className="status-row">
-                  <span>{t('settings.tablet.live.pressure')}</span>
-                  <span>{toFixed(currentPoint.pressure, 4)}</span>
-                </div>
-                <div className="status-row">
-                  <span>{t('settings.tablet.live.tiltRaw')}</span>
-                  <span>
-                    {toFixed(currentPoint.tilt_x, 1)} / {toFixed(currentPoint.tilt_y, 1)}
-                  </span>
-                </div>
-                <div className="status-row">
-                  <span>{t('settings.tablet.live.tiltNormalized')}</span>
-                  <span>
-                    {toFixed(normalizeTiltDegrees(currentPoint.tilt_x), 4)} /{' '}
-                    {toFixed(normalizeTiltDegrees(currentPoint.tilt_y), 4)}
-                  </span>
-                </div>
-                <div className="status-row">
-                  <span>{t('settings.tablet.live.rotation')}</span>
-                  <span>{toFixed(normalizeRotationDegrees(currentPoint.rotation), 1)}°</span>
-                </div>
-                <div className="status-row">
-                  <span>{t('settings.tablet.live.sourcePointerId')}</span>
-                  <span>
-                    {currentPoint.source} / {currentPoint.pointer_id}
-                  </span>
-                </div>
-                <div className="status-row">
-                  <span>{t('settings.tablet.live.hostDeviceTime')}</span>
-                  <span>
-                    {toFixed(currentPoint.host_time_us / 1000, 3)} ms /{' '}
-                    {toFixed((currentPoint.device_time_us ?? currentPoint.host_time_us) / 1000, 3)}{' '}
-                    ms
-                  </span>
-                </div>
-              </>
-            ) : (
-              <div className="tablet-live-empty">{t('settings.tablet.live.noNativeSample')}</div>
-            )
-          ) : pointerDiag ? (
-            <>
-              <div className="status-row">
-                <span>{t('settings.tablet.live.lastEvent')}</span>
-                <span>{pointerDiag.eventType}</span>
-              </div>
-              <div className="status-row">
-                <span>{t('settings.tablet.live.pointerType')}</span>
-                <span>{pointerDiag.pointerType}</span>
-              </div>
-              <div className="status-row">
-                <span>{t('settings.tablet.live.pointerId')}</span>
-                <span>{pointerDiag.pointerId}</span>
-              </div>
-              <div className="status-row">
-                <span>{t('settings.tablet.live.pressure')}</span>
-                <span>{toFixed(pointerDiag.pressure, 4)}</span>
-              </div>
-              <div className="status-row">
-                <span>{t('settings.tablet.live.webkitForce')}</span>
-                <span>{toFixed(pointerDiag.webkitForce ?? Number.NaN, 4)}</span>
-              </div>
-              <div className="status-row">
-                <span>{t('settings.tablet.live.tiltRaw')}</span>
-                <span>
-                  {toFixed(pointerDiag.tiltX, 1)} / {toFixed(pointerDiag.tiltY, 1)}
-                </span>
-              </div>
-              <div className="status-row">
-                <span>{t('settings.tablet.live.tiltNormalized')}</span>
-                <span>
-                  {toFixed(pointerDiag.normalizedTiltX, 4)} /{' '}
-                  {toFixed(pointerDiag.normalizedTiltY, 4)}
-                </span>
-              </div>
-              <div className="status-row">
-                <span>{t('settings.tablet.live.twistRotation')}</span>
-                <span>{toFixed(pointerDiag.twist, 1)}°</span>
-              </div>
-              <div className="status-row">
-                <span>{t('settings.tablet.live.altitudeAzimuth')}</span>
-                <span>
-                  {toFixed(pointerDiag.altitudeAngleRad ?? Number.NaN, 4)} rad (
-                  {toDegreesString(pointerDiag.altitudeAngleRad)}°) /{' '}
-                  {toFixed(pointerDiag.azimuthAngleRad ?? Number.NaN, 4)} rad (
-                  {toDegreesString(pointerDiag.azimuthAngleRad)}°)
-                </span>
-              </div>
-              <div className="status-row">
-                <span>{t('settings.tablet.live.buttonsPrimary')}</span>
-                <span>
-                  {pointerDiag.buttons} /{' '}
-                  {pointerDiag.isPrimary ? t('common.true') : t('common.false')}
-                </span>
-              </div>
-              <div className="status-row">
-                <span>{t('settings.tablet.live.eventTimestamp')}</span>
-                <span>{toFixed(pointerDiag.timeStamp, 1)} ms</span>
-              </div>
-              {pointerEventLooksMouseOnly && (
-                <div className="status-row status-row-warning">
-                  <span>{t('settings.tablet.live.warning')}</span>
-                  <span>{t('settings.tablet.live.mouseOnlyWarning')}</span>
-                </div>
-              )}
-            </>
-          ) : (
-            <div className="tablet-live-empty">{t('settings.tablet.live.noPointerEvent')}</div>
-          )}
-          <div className="tablet-live-hint">{liveInputSourceHint}</div>
         </div>
       </div>
 

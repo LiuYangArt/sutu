@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, type RefObject, type MutableRefObject } from 'react';
 import { ToolType } from '@/stores/tool';
 import { useFileStore } from '@/stores/file';
-import { clearPointBuffer, useTabletStore } from '@/stores/tablet';
+import { useTabletStore } from '@/stores/tablet';
 import { LatencyProfiler } from '@/benchmark/LatencyProfiler';
 import { LagometerMonitor } from '@/benchmark/LagometerMonitor';
 import { FPSCounter } from '@/benchmark/FPSCounter';
@@ -10,6 +10,7 @@ import { LayerRenderer } from '@/utils/layerRenderer';
 import type { GpuStrokeCommitResult, RenderBackend, StrokeCompositeMode } from '@/gpu';
 import { isNativeTabletStreamingState } from './inputUtils';
 import { logTabletTrace } from '@/utils/tabletTrace';
+import type { InputBufferResetOptions } from './inputSession/createInputBufferReset';
 
 const MAX_POINTS_PER_FRAME = 80;
 // Photoshop Build-up (Airbrush) rate tuning:
@@ -31,8 +32,25 @@ interface QueuedPoint {
   phase: 'down' | 'move' | 'up' | 'hover';
   hostTimeUs: number;
   deviceTimeUs: number;
+  physicalXPx?: number;
+  physicalYPx?: number;
   pointIndex: number;
+  sessionOwner?: 'dom_seeded' | 'native_fallback';
+  ingressPath?: 'pointerdown_seed' | 'native_tick' | 'native_pump_debug';
+  seedState?: 'seed_bound' | 'seed_empty' | 'seed_rejected';
 }
+
+interface SessionLaneMeta {
+  sessionOwner: 'dom_seeded' | 'native_fallback';
+  ingressPath: 'pointerdown_seed' | 'native_tick' | 'native_pump_debug';
+  seedState: 'seed_bound' | 'seed_empty' | 'seed_rejected';
+}
+
+const DEFAULT_SESSION_LANE_META: SessionLaneMeta = {
+  sessionOwner: 'dom_seeded',
+  ingressPath: 'pointerdown_seed',
+  seedState: 'seed_bound',
+};
 
 interface DebugRect {
   rect: { left: number; top: number; right: number; bottom: number };
@@ -95,6 +113,9 @@ interface UseStrokeProcessorParams {
       phase?: 'down' | 'move' | 'up' | 'hover';
       hostTimeUs?: number;
       deviceTimeUs?: number;
+      sessionOwner?: 'dom_seeded' | 'native_fallback';
+      ingressPath?: 'pointerdown_seed' | 'native_tick' | 'native_pump_debug';
+      seedState?: 'seed_bound' | 'seed_empty' | 'seed_rejected';
     }
   ) => void;
   endBrushStroke: (ctx: CanvasRenderingContext2D) => Promise<void>;
@@ -110,6 +131,7 @@ interface UseStrokeProcessorParams {
   saveStrokeToHistory: () => void;
   discardCapturedStrokeHistory: () => void;
   updateThumbnail: (layerId: string) => void;
+  resetInputBuffers: (options?: InputBufferResetOptions) => void;
 }
 
 function drawDebugRects(
@@ -195,6 +217,7 @@ export function useStrokeProcessor({
   saveStrokeToHistory,
   discardCapturedStrokeHistory,
   updateThumbnail,
+  resetInputBuffers,
 }: UseStrokeProcessorParams) {
   // Get the active layer's context for drawing
   const getActiveLayerCtx = useCallback(() => {
@@ -209,8 +232,26 @@ export function useStrokeProcessor({
     tiltY: 0,
     rotation: 0,
   });
+  const lastSessionLaneMetaRef = useRef<SessionLaneMeta>(DEFAULT_SESSION_LANE_META);
   const buildupAccMsRef = useRef(0);
   const rafPrevTimeRef = useRef<number | null>(null);
+
+  const rememberSessionLaneMeta = useCallback(
+    (input: {
+      sessionOwner?: 'dom_seeded' | 'native_fallback';
+      ingressPath?: 'pointerdown_seed' | 'native_tick' | 'native_pump_debug';
+      seedState?: 'seed_bound' | 'seed_empty' | 'seed_rejected';
+    }): SessionLaneMeta => {
+      const resolved: SessionLaneMeta = {
+        sessionOwner: input.sessionOwner ?? lastSessionLaneMetaRef.current.sessionOwner,
+        ingressPath: input.ingressPath ?? lastSessionLaneMetaRef.current.ingressPath,
+        seedState: input.seedState ?? lastSessionLaneMetaRef.current.seedState,
+      };
+      lastSessionLaneMetaRef.current = resolved;
+      return resolved;
+    },
+    []
+  );
 
   // Composite with stroke buffer preview overlay at correct layer position
   const renderGuideLine = useCallback(
@@ -328,6 +369,9 @@ export function useStrokeProcessor({
         phase?: 'down' | 'move' | 'up' | 'hover';
         hostTimeUs?: number;
         deviceTimeUs?: number;
+        sessionOwner?: 'dom_seeded' | 'native_fallback';
+        ingressPath?: 'pointerdown_seed' | 'native_tick' | 'native_pump_debug';
+        seedState?: 'seed_bound' | 'seed_empty' | 'seed_rejected';
       }
     ) => {
       const constrained = constrainShiftLinePoint(x, y);
@@ -379,6 +423,9 @@ export function useStrokeProcessor({
         phase?: 'down' | 'move' | 'up' | 'hover';
         hostTimeUs?: number;
         deviceTimeUs?: number;
+        sessionOwner?: 'dom_seeded' | 'native_fallback';
+        ingressPath?: 'pointerdown_seed' | 'native_tick' | 'native_pump_debug';
+        seedState?: 'seed_bound' | 'seed_empty' | 'seed_rejected';
       }
     ) => {
       processSinglePoint(x, y, pressure, pointIndex, dynamics, inputMeta);
@@ -437,6 +484,11 @@ export function useStrokeProcessor({
           // Drain and process points
           for (let i = 0; i < count; i++) {
             const p = queue[i]!;
+            const sessionLaneMeta = rememberSessionLaneMeta({
+              sessionOwner: p.sessionOwner,
+              ingressPath: p.ingressPath,
+              seedState: p.seedState,
+            });
             logTabletTrace('frontend.canvas.consume_point', {
               point_index: p.pointIndex,
               source: p.source,
@@ -448,6 +500,9 @@ export function useStrokeProcessor({
               device_time_us: p.deviceTimeUs,
               stroke_state: strokeStateRef.current,
               queue_depth: queue.length,
+              session_owner: p.sessionOwner ?? null,
+              ingress_path: p.ingressPath ?? null,
+              seed_state: p.seedState ?? null,
             });
             processSinglePoint(
               p.x,
@@ -465,6 +520,9 @@ export function useStrokeProcessor({
                 phase: p.phase,
                 hostTimeUs: p.hostTimeUs,
                 deviceTimeUs: p.deviceTimeUs,
+                sessionOwner: sessionLaneMeta.sessionOwner,
+                ingressPath: sessionLaneMeta.ingressPath,
+                seedState: sessionLaneMeta.seedState,
               }
             );
           }
@@ -519,6 +577,9 @@ export function useStrokeProcessor({
                 phase: 'move',
                 hostTimeUs: Math.round(time * 1000),
                 deviceTimeUs: 0,
+                sessionOwner: lastSessionLaneMetaRef.current.sessionOwner,
+                ingressPath: lastSessionLaneMetaRef.current.ingressPath,
+                seedState: lastSessionLaneMetaRef.current.seedState,
               }
             );
             steps++;
@@ -563,6 +624,7 @@ export function useStrokeProcessor({
     currentTool,
     getBrushConfig,
     lagometerRef,
+    rememberSessionLaneMeta,
     needsRenderRef,
     fpsCounterRef,
     latencyProfilerRef,
@@ -573,8 +635,7 @@ export function useStrokeProcessor({
   // Internal stroke finishing logic (called after state machine validation)
   // Renamed to finalizeStroke for clarity
   const finalizeStroke = useCallback(async () => {
-    // Clear buffered native tablet samples between strokes.
-    clearPointBuffer();
+    resetInputBuffers({ clearNativePointBuffer: true });
 
     const isBrushStroke = isBrushStrokeState(strokeStateRef.current) || isStrokeActive();
     let persistHistoryEntry = true;
@@ -585,6 +646,11 @@ export function useStrokeProcessor({
       let processedTailQueue = false;
       if (remainingQueue.length > 0) {
         for (const p of remainingQueue) {
+          const sessionLaneMeta = rememberSessionLaneMeta({
+            sessionOwner: p.sessionOwner,
+            ingressPath: p.ingressPath,
+            seedState: p.seedState,
+          });
           logTabletTrace('frontend.canvas.consume_tail_point', {
             point_index: p.pointIndex,
             source: p.source,
@@ -595,6 +661,9 @@ export function useStrokeProcessor({
             host_time_us: p.hostTimeUs,
             device_time_us: p.deviceTimeUs,
             stroke_state: strokeStateRef.current,
+            session_owner: sessionLaneMeta.sessionOwner,
+            ingress_path: sessionLaneMeta.ingressPath,
+            seed_state: sessionLaneMeta.seedState,
           });
           processSinglePoint(
             p.x,
@@ -612,10 +681,13 @@ export function useStrokeProcessor({
               phase: p.phase,
               hostTimeUs: p.hostTimeUs,
               deviceTimeUs: p.deviceTimeUs,
+              sessionOwner: sessionLaneMeta.sessionOwner,
+              ingressPath: sessionLaneMeta.ingressPath,
+              seedState: sessionLaneMeta.seedState,
             }
           );
         }
-        inputQueueRef.current = [];
+        resetInputBuffers({ clearQueuedPoints: true });
         processedTailQueue = true;
       }
 
@@ -671,15 +743,13 @@ export function useStrokeProcessor({
     isDrawingRef.current = false;
     useFileStore.getState().setWebDraftStrokeActive(false);
     strokeStateRef.current = 'idle';
-    pendingPointsRef.current = [];
-    inputQueueRef.current = [];
+    resetInputBuffers({ clearPendingPoints: true, clearQueuedPoints: true });
     pendingEndRef.current = false;
     lastRenderedPosRef.current = null;
     lastDynamicsRef.current = { tiltX: 0, tiltY: 0, rotation: 0 };
+    lastSessionLaneMetaRef.current = DEFAULT_SESSION_LANE_META;
     window.__strokeDiagnostics?.onStrokeEnd();
   }, [
-    inputQueueRef,
-    pendingPointsRef,
     pendingEndRef,
     processSinglePoint,
     flushPending,
@@ -700,8 +770,11 @@ export function useStrokeProcessor({
     lastRenderedPosRef,
     lastInputPosRef,
     lastDynamicsRef,
+    rememberSessionLaneMeta,
     isDrawingRef,
     strokeStateRef,
+    inputQueueRef,
+    resetInputBuffers,
   ]);
 
   // Finish the current stroke properly (used by PointerUp and Alt key)
@@ -738,7 +811,7 @@ export function useStrokeProcessor({
 
       // Check if cancelled or state changed during await
       if (strokeStateRef.current !== 'starting') {
-        pendingPointsRef.current = [];
+        resetInputBuffers({ clearPendingPoints: true });
         return;
       }
 
@@ -777,6 +850,11 @@ export function useStrokeProcessor({
       }
 
       for (const p of replayPoints) {
+        const sessionLaneMeta = rememberSessionLaneMeta({
+          sessionOwner: p.sessionOwner,
+          ingressPath: p.ingressPath,
+          seedState: p.seedState,
+        });
         processBrushPointWithConfig(
           p.x,
           p.y,
@@ -793,11 +871,14 @@ export function useStrokeProcessor({
             phase: p.phase,
             hostTimeUs: p.hostTimeUs,
             deviceTimeUs: p.deviceTimeUs,
+            sessionOwner: sessionLaneMeta.sessionOwner,
+            ingressPath: sessionLaneMeta.ingressPath,
+            seedState: sessionLaneMeta.seedState,
           }
         );
         window.__strokeDiagnostics?.onPointBuffered();
       }
-      pendingPointsRef.current = [];
+      resetInputBuffers({ clearPendingPoints: true });
 
       // If pendingEnd flag was set during 'starting' phase, finish immediately
       if (pendingEndRef.current) {
@@ -808,12 +889,12 @@ export function useStrokeProcessor({
       console.error('Failed to begin stroke:', err);
       // Reset state on error to avoid sticking in 'starting'
       strokeStateRef.current = 'idle';
-      pendingPointsRef.current = [];
-      inputQueueRef.current = [];
+      resetInputBuffers({ clearPendingPoints: true, clearQueuedPoints: true });
       pendingEndRef.current = false;
       isDrawingRef.current = false;
       useFileStore.getState().setWebDraftStrokeActive(false);
       lastDynamicsRef.current = { tiltX: 0, tiltY: 0, rotation: 0 };
+      lastSessionLaneMetaRef.current = DEFAULT_SESSION_LANE_META;
     }
   }, [
     beginBrushStroke,
@@ -823,12 +904,13 @@ export function useStrokeProcessor({
     finalizeStroke,
     processBrushPointWithConfig,
     getBrushConfig,
+    rememberSessionLaneMeta,
     strokeStateRef,
-    pendingPointsRef,
-    inputQueueRef,
     pendingEndRef,
     isDrawingRef,
+    pendingPointsRef,
     lastDynamicsRef,
+    resetInputBuffers,
   ]);
 
   return { finishCurrentStroke, initializeBrushStroke };

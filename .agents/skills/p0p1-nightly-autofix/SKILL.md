@@ -152,3 +152,11 @@ For each run, output:
 2. Per-issue result row with status and link.
 3. Blockers requiring human input.
 4. Suggested first test order for next morning (P0 -> P1).
+
+Recommended machine-readable fields:
+
+- `status`: `success | partial | failed | no-op`
+- `summary`: one-line run outcome
+- `artifacts`: created PR URLs
+- `next_action`: reviewer/tester next step
+- `retry_command`: command to rerun the same scope

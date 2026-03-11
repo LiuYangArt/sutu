@@ -1,7 +1,11 @@
 import { create } from 'zustand';
 import { invoke, isTauriRuntime, listen, type UnlistenFn } from '@/platform/adapter';
 import { detectPlatformKind } from '@/utils/platform';
-import { isTabletInputTraceEnabled, logTabletTrace } from '@/utils/tabletTrace';
+import {
+  getMostRecentTabletTrace,
+  isTabletInputTraceEnabled,
+  logTabletTrace,
+} from '@/utils/tabletTrace';
 
 function resolveDefaultRequestedBackend(): BackendType {
   if (!isTauriRuntime()) return 'pointerevent';
@@ -16,7 +20,6 @@ const DEFAULT_REQUESTED_BACKEND: BackendType = resolveDefaultRequestedBackend();
 // Types matching Rust backend
 export type TabletStatus = 'Disconnected' | 'Connected' | 'Error';
 export type BackendType = 'wintab' | 'macnative' | 'pointerevent';
-export type InputBackpressureMode = 'lossless' | 'latency_capped';
 
 export interface TabletInfo {
   name: string;
@@ -54,7 +57,6 @@ export interface TabletStatusResponse {
   backend: string;
   requested_backend: string;
   active_backend: string;
-  backpressure_mode: InputBackpressureMode;
   queue_metrics: InputQueueMetrics;
   v3_diagnostics: TabletV3Diagnostics;
   info: TabletInfo | null;
@@ -65,7 +67,6 @@ interface TabletStatusStatePatch {
   backend: string;
   requestedBackend: string;
   activeBackend: string;
-  backpressureMode: InputBackpressureMode;
   queueMetrics: InputQueueMetrics;
   v3Diagnostics: TabletV3Diagnostics;
   info: TabletInfo | null;
@@ -104,6 +105,8 @@ export interface NativeTabletEventV3 {
   x_px: number;
   y_px: number;
   pressure_0_1: number;
+  raw_pressure?: number | null;
+  raw_pressure_max?: number | null;
   tilt_x_deg: number;
   tilt_y_deg: number;
   rotation_deg: number;
@@ -179,6 +182,132 @@ function bumpPointBufferEpoch(): number {
 
 function sliceTailPoints<T>(points: T[], limit: number): T[] {
   return limit > 0 ? points.slice(-limit) : [];
+}
+
+function getPerfNowMs(): number | null {
+  if (typeof performance === 'undefined' || typeof performance.now !== 'function') {
+    return null;
+  }
+  const now = performance.now();
+  return Number.isFinite(now) ? now : null;
+}
+
+function resolveTraceFieldNumber(
+  record: Record<string, unknown> | null | undefined,
+  key: string
+): number | null {
+  if (!record) {
+    return null;
+  }
+  const value = record[key];
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function resolveTraceAgeMs(
+  nowMs: number | null,
+  record: Record<string, unknown> | null | undefined
+): number | null {
+  if (nowMs === null || !record) {
+    return null;
+  }
+  const tracePerfMs = resolveTraceFieldNumber(record, 'trace_perf_ms');
+  if (tracePerfMs === null) {
+    return null;
+  }
+  return Math.max(0, nowMs - tracePerfMs);
+}
+
+function buildProximityLeaveTraceFields(
+  latestPoint: TabletInputPoint | null
+): Record<string, unknown> {
+  const nowMs = getPerfNowMs();
+  const lastNativeConsume = getMostRecentTabletTrace([
+    'frontend.ingress.native_tick_consume',
+    'frontend.native_pump.consume',
+    'frontend.pointermove.native_consume',
+    'frontend.pointerup.native_consume',
+  ]);
+  const lastDabEmit = getMostRecentTabletTrace(['frontend.canvas.dab_emit']);
+  const latestHostTimeUs =
+    latestPoint && Number.isFinite(latestPoint.host_time_us) ? latestPoint.host_time_us : null;
+  const lastNativeConsumeHostTimeUs = resolveTraceFieldNumber(
+    lastNativeConsume?.record,
+    'host_time_us'
+  );
+  const lastDabEmitHostTimeUs = resolveTraceFieldNumber(lastDabEmit?.record, 'host_time_us');
+
+  return {
+    latest_point_phase: latestPoint?.phase ?? null,
+    latest_point_pressure_0_1: latestPoint?.pressure_0_1 ?? null,
+    latest_point_host_time_us: latestHostTimeUs,
+    latest_point_device_time_us:
+      latestPoint && Number.isFinite(latestPoint.device_time_us)
+        ? latestPoint.device_time_us
+        : null,
+    last_native_consume_scope: lastNativeConsume?.scope ?? null,
+    last_native_consume_trace_age_ms: resolveTraceAgeMs(nowMs, lastNativeConsume?.record),
+    last_native_consume_host_gap_us:
+      latestHostTimeUs !== null && lastNativeConsumeHostTimeUs !== null
+        ? latestHostTimeUs - lastNativeConsumeHostTimeUs
+        : null,
+    last_dab_emit_scope: lastDabEmit?.scope ?? null,
+    last_dab_emit_trace_age_ms: resolveTraceAgeMs(nowMs, lastDabEmit?.record),
+    last_dab_emit_host_gap_us:
+      latestHostTimeUs !== null && lastDabEmitHostTimeUs !== null
+        ? latestHostTimeUs - lastDabEmitHostTimeUs
+        : null,
+  };
+}
+
+function createSyntheticNativeUpPoint(point: TabletInputPoint): TabletInputPoint | null {
+  const isNativePoint = point.source === 'wintab' || point.source === 'macnative';
+  if (!isNativePoint || point.phase === 'hover' || point.phase === 'up') {
+    return null;
+  }
+
+  const nextSeq = Number.isFinite(point.seq) ? point.seq + 1 : point.seq;
+  const nextHostTimeUs = Number.isFinite(point.host_time_us) ? point.host_time_us + 1 : 0;
+  const nextDeviceTimeUs = Number.isFinite(point.device_time_us)
+    ? point.device_time_us + 1
+    : nextHostTimeUs;
+  const nextTimestampMs = Number.isFinite(point.timestamp_ms)
+    ? point.timestamp_ms + 0.001
+    : nextHostTimeUs / 1000;
+
+  return {
+    ...point,
+    seq: nextSeq,
+    phase: 'up',
+    pressure_0_1: 0,
+    raw_pressure: null,
+    raw_pressure_max: null,
+    pressure: 0,
+    host_time_us: nextHostTimeUs,
+    device_time_us: nextDeviceTimeUs,
+    timestamp_ms: nextTimestampMs,
+  };
+}
+
+function publishSyntheticNativeUp(
+  setState: typeof useTabletStore.setState,
+  point: TabletInputPoint
+): void {
+  const addResult = addPointToBuffer(point);
+  if (addResult.seqRewindReset) {
+    setState({ bufferEpoch: addResult.bufferEpoch });
+  }
+  setState((state) => ({
+    currentPoint: point,
+    nativeIngressTick: state.nativeIngressTick + 1,
+  }));
+  logTabletTrace('frontend.recv.synthetic_native_up', {
+    seq: point.seq,
+    stroke_id: point.stroke_id,
+    pointer_id: point.pointer_id,
+    source: point.source,
+    x_px: point.x_px,
+    y_px: point.y_px,
+  });
 }
 
 function shouldResetBufferForSeqRewind(
@@ -288,7 +417,6 @@ function toTabletStatusStatePatch(response: TabletStatusResponse): TabletStatusS
     backend: response.backend,
     requestedBackend: response.requested_backend,
     activeBackend: response.active_backend,
-    backpressureMode: response.backpressure_mode,
     queueMetrics: response.queue_metrics,
     v3Diagnostics: response.v3_diagnostics,
     info: response.info,
@@ -300,7 +428,6 @@ interface TabletState {
   backend: string;
   requestedBackend: string;
   activeBackend: string;
-  backpressureMode: InputBackpressureMode;
   queueMetrics: InputQueueMetrics;
   v3Diagnostics: TabletV3Diagnostics;
   bufferEpoch: number;
@@ -317,14 +444,12 @@ interface TabletState {
     backend?: BackendType;
     pollingRate?: number;
     pressureCurve?: string;
-    backpressureMode?: InputBackpressureMode;
   }) => Promise<void>;
   switchBackend: (
     backend: BackendType,
     options?: {
       pollingRate?: number;
       pressureCurve?: string;
-      backpressureMode?: InputBackpressureMode;
     }
   ) => Promise<boolean>;
   start: () => Promise<void>;
@@ -404,6 +529,14 @@ function normalizeTabletInputPoint(payload: NativeTabletEventV3): TabletInputPoi
     x_px: xPx,
     y_px: yPx,
     pressure_0_1: pressure,
+    raw_pressure:
+      typeof payload.raw_pressure === 'number' && Number.isFinite(payload.raw_pressure)
+        ? Math.max(0, Math.round(payload.raw_pressure))
+        : null,
+    raw_pressure_max:
+      typeof payload.raw_pressure_max === 'number' && Number.isFinite(payload.raw_pressure_max)
+        ? Math.max(0, Math.round(payload.raw_pressure_max))
+        : null,
     tilt_x_deg: tiltXDeg,
     tilt_y_deg: tiltYDeg,
     rotation_deg: rotationDeg,
@@ -422,7 +555,6 @@ export const useTabletStore = create<TabletState>((set, get) => ({
   backend: 'none',
   requestedBackend: DEFAULT_REQUESTED_BACKEND,
   activeBackend: 'none',
-  backpressureMode: 'lossless',
   queueMetrics: { ...EMPTY_QUEUE_METRICS },
   v3Diagnostics: { ...EMPTY_V3_DIAGNOSTICS },
   bufferEpoch: getPointBufferEpoch(),
@@ -440,7 +572,6 @@ export const useTabletStore = create<TabletState>((set, get) => ({
         backend: options.backend,
         pollingRate: options.pollingRate,
         pressureCurve: options.pressureCurve,
-        backpressureMode: options.backpressureMode,
       });
 
       set({
@@ -477,7 +608,6 @@ export const useTabletStore = create<TabletState>((set, get) => ({
         backend,
         pollingRate: options.pollingRate,
         pressureCurve: options.pressureCurve,
-        backpressureMode: options.backpressureMode,
       });
 
       set({
@@ -537,6 +667,8 @@ export const useTabletStore = create<TabletState>((set, get) => ({
               x_px: point.x_px,
               y_px: point.y_px,
               pressure_0_1: point.pressure_0_1,
+              raw_pressure: point.raw_pressure ?? null,
+              raw_pressure_max: point.raw_pressure_max ?? null,
               host_time_us: point.host_time_us,
               device_time_us: point.device_time_us,
               debug_coords: point.debug_coords ?? null,
@@ -551,6 +683,8 @@ export const useTabletStore = create<TabletState>((set, get) => ({
               x_px: point.x_px,
               y_px: point.y_px,
               pressure_0_1: point.pressure_0_1,
+              raw_pressure: point.raw_pressure ?? null,
+              raw_pressure_max: point.raw_pressure_max ?? null,
               host_time_us: point.host_time_us,
               device_time_us: point.device_time_us,
               debug_coords: point.debug_coords ?? null,
@@ -566,6 +700,8 @@ export const useTabletStore = create<TabletState>((set, get) => ({
                 x_px: point.x_px,
                 y_px: point.y_px,
                 pressure_0_1: point.pressure_0_1,
+                raw_pressure: point.raw_pressure ?? null,
+                raw_pressure_max: point.raw_pressure_max ?? null,
                 host_time_us: point.host_time_us,
                 device_time_us: point.device_time_us,
                 debug_coords: point.debug_coords ?? null,
@@ -605,11 +741,22 @@ export const useTabletStore = create<TabletState>((set, get) => ({
           logTabletTrace('frontend.recv.proximity_enter', {});
           get()._setProximity(true);
         } else if (payload === 'ProximityLeave') {
-          logTabletTrace('frontend.recv.proximity_leave', {});
+          const latestPoint = getLatestPoint();
+          const syntheticUpPoint = latestPoint ? createSyntheticNativeUpPoint(latestPoint) : null;
+          logTabletTrace('frontend.recv.proximity_leave', {
+            buffered_points: pointBuffer.length,
+            buffer_epoch: pointBufferEpoch,
+            synthesized_up: syntheticUpPoint !== null,
+            stroke_id: syntheticUpPoint?.stroke_id ?? null,
+            seq: syntheticUpPoint?.seq ?? null,
+            ...buildProximityLeaveTraceFields(latestPoint),
+          });
           nativeTraceStrokeActive = false;
           get()._setProximity(false);
-          clearPointBuffer();
-          set({ currentPoint: null, bufferEpoch: getPointBufferEpoch() });
+          if (syntheticUpPoint) {
+            publishSyntheticNativeUp(set, syntheticUpPoint);
+          }
+          set({ currentPoint: null });
         } else if (typeof payload === 'object' && payload !== null && 'StatusChanged' in payload) {
           logTabletTrace('frontend.recv.status_changed', {
             status: payload.StatusChanged,

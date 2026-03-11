@@ -148,6 +148,8 @@ impl MacNativeAdapterV3 {
             x_px: mapped.x_px,
             y_px: mapped.y_px,
             pressure_0_1,
+            raw_pressure: None,
+            raw_pressure_max: None,
             tilt_x_deg: clamp_tilt_deg(raw.tilt_x_deg),
             tilt_y_deg: clamp_tilt_deg(raw.tilt_y_deg),
             rotation_deg: normalize_rotation_deg(raw.rotation_deg),

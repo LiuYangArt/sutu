@@ -238,10 +238,7 @@ pub struct MacNativeBackend {
 #[cfg(target_os = "macos")]
 impl MacNativeBackend {
     pub fn new(app_handle: tauri::AppHandle) -> Self {
-        let events = Arc::new(InputEventQueue::new(
-            super::backend::InputBackpressureMode::Lossless,
-            default_event_queue_capacity(),
-        ));
+        let events = Arc::new(InputEventQueue::new(default_event_queue_capacity()));
         let runtime = Arc::new(MonitorRuntime::new(events.clone()));
         Self {
             status: TabletStatus::Disconnected,
@@ -256,10 +253,7 @@ impl MacNativeBackend {
     }
 
     fn rebuild_queue_from_config(&mut self) {
-        self.events = Arc::new(InputEventQueue::new(
-            self.config.backpressure_mode,
-            default_event_queue_capacity(),
-        ));
+        self.events = Arc::new(InputEventQueue::new(default_event_queue_capacity()));
         self.runtime = Arc::new(MonitorRuntime::new(self.events.clone()));
     }
 

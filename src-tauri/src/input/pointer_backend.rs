@@ -32,10 +32,7 @@ impl PointerEventBackend {
             status: TabletStatus::Disconnected,
             info: None,
             config: TabletConfig::default(),
-            events: Arc::new(InputEventQueue::new(
-                super::backend::InputBackpressureMode::Lossless,
-                default_event_queue_capacity(),
-            )),
+            events: Arc::new(InputEventQueue::new(default_event_queue_capacity())),
             pressure_curve: PressureCurve::Linear,
             next_stroke_id: AtomicU64::new(1),
             active_strokes: Mutex::new(HashMap::new()),
@@ -96,6 +93,8 @@ impl PointerEventBackend {
             x_px: x,
             y_px: y,
             pressure_0_1: adjusted_pressure,
+            raw_pressure: None,
+            raw_pressure_max: None,
             tilt_x_deg: tilt_x.clamp(-90.0, 90.0),
             tilt_y_deg: tilt_y.clamp(-90.0, 90.0),
             rotation_deg: rotation.rem_euclid(360.0),
@@ -128,10 +127,7 @@ impl TabletBackend for PointerEventBackend {
     fn init(&mut self, config: &TabletConfig) -> Result<(), String> {
         self.config = config.clone();
         self.pressure_curve = config.pressure_curve;
-        self.events = Arc::new(InputEventQueue::new(
-            config.backpressure_mode,
-            default_event_queue_capacity(),
-        ));
+        self.events = Arc::new(InputEventQueue::new(default_event_queue_capacity()));
 
         self.info = Some(TabletInfo {
             name: "PointerEvent".to_string(),

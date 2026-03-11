@@ -19,7 +19,12 @@ type QueuedPoint = {
   phase: 'down' | 'move' | 'up' | 'hover';
   hostTimeUs: number;
   deviceTimeUs: number;
+  physicalXPx?: number;
+  physicalYPx?: number;
   pointIndex: number;
+  sessionOwner?: 'dom_seeded' | 'native_fallback';
+  ingressPath?: 'pointerdown_seed' | 'native_tick' | 'native_pump_debug';
+  seedState?: 'seed_bound' | 'seed_empty' | 'seed_rejected';
 };
 
 interface RawPointerInputConfig {
@@ -136,7 +141,12 @@ export function useRawPointerInput({
           phase: normalized.phase,
           hostTimeUs: normalized.hostTimeUs,
           deviceTimeUs: normalized.deviceTimeUs,
+          physicalXPx: normalized.physicalXPx,
+          physicalYPx: normalized.physicalYPx,
           pointIndex: idx,
+          sessionOwner: 'dom_seeded',
+          ingressPath: 'pointerdown_seed',
+          seedState: 'seed_bound',
         };
 
         if (state === 'starting') {

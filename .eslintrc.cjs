@@ -57,6 +57,7 @@ module.exports = {
         'src/components/Canvas/useRawPointerInput.ts',
         'src/components/Canvas/useStrokeProcessor.ts',
         'src/components/Canvas/useUnifiedInputIngress.ts',
+        'src/components/Canvas/inputSession/queuedPointSink.ts',
         'src/components/Canvas/__tests__/**/*.{ts,tsx}',
       ],
       rules: {

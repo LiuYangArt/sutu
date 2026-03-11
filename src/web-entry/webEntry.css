@@ -333,6 +333,15 @@
   display: flex;
   flex-wrap: wrap;
   gap: 16px;
+  align-items: flex-start;
+}
+
+.web-entry__action-stack {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: 4px;
+  width: 236px;
 }
 
 .web-entry__action {
@@ -371,7 +380,7 @@
 }
 
 .web-entry__action-note {
-  width: 236px;
+  width: 100%;
   color: var(--web-entry-accent);
   font-size: 16px;
   font-weight: 500;
@@ -539,6 +548,7 @@
     grid-template-columns: 1fr;
   }
 
+  .web-entry__action-stack,
   .web-entry__action,
   .web-entry__action--secondary,
   .web-entry__action-note {

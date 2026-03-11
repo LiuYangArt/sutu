@@ -107,7 +107,7 @@ function createConfig(): BrushRenderConfig {
     pressureOpacityEnabled: true,
     maxBrushSpeedPxPerMs: 30,
     brushSpeedSmoothingSamples: 3,
-    lowPressureAdaptiveSmoothingEnabled: true,
+    pressureInputGuaranteesDab: false,
     pressureCurve: 'linear',
     texture: null,
     shapeDynamicsEnabled: false,

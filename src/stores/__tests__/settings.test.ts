@@ -52,8 +52,7 @@ describe('settings store newFile persistence', () => {
         ],
         maxBrushSpeedPxPerMs: 30,
         brushSpeedSmoothingSamples: 3,
-        lowPressureAdaptiveSmoothingEnabled: true,
-        backpressureMode: 'lossless',
+        pressureInputGuaranteesDab: false,
         autoStart: true,
       },
       brush: {
@@ -71,7 +70,6 @@ describe('settings store newFile persistence', () => {
         openLastFileOnStartup: true,
         recentFiles: [],
         selectionAutoFillEnabled: false,
-        selectionPreviewTranslucent: true,
         selectionAutoFillOpacity: 1,
       },
       newFile: {
@@ -144,7 +142,6 @@ describe('settings store newFile persistence', () => {
     expect(state.general.languageMode).toBe('auto');
     expect(state.general.recentFiles).toEqual([]);
     expect(state.general.selectionAutoFillEnabled).toBe(false);
-    expect(state.general.selectionPreviewTranslucent).toBe(true);
     expect(state.general.selectionAutoFillOpacity).toBe(1);
     expect(state.quickExport).toEqual(DEFAULT_QUICK_EXPORT_SETTINGS);
     expect(state.brushLibrary.selectedPresetByTool).toEqual({
@@ -164,7 +161,7 @@ describe('settings store newFile persistence', () => {
     expect(state.tablet.pressureCurvePoints.length).toBeGreaterThanOrEqual(2);
     expect(state.tablet.maxBrushSpeedPxPerMs).toBe(30);
     expect(state.tablet.brushSpeedSmoothingSamples).toBe(3);
-    expect(state.tablet.lowPressureAdaptiveSmoothingEnabled).toBe(true);
+    expect(state.tablet.pressureInputGuaranteesDab).toBe(false);
   });
 
   it('clamps tablet speed config and normalizes pressure curve points when loading', async () => {
@@ -181,7 +178,7 @@ describe('settings store newFile persistence', () => {
           ],
           maxBrushSpeedPxPerMs: 999,
           brushSpeedSmoothingSamples: 1,
-          lowPressureAdaptiveSmoothingEnabled: false,
+          pressureInputGuaranteesDab: true,
         },
       })
     );
@@ -191,7 +188,7 @@ describe('settings store newFile persistence', () => {
 
     expect(state.tablet.maxBrushSpeedPxPerMs).toBe(100);
     expect(state.tablet.brushSpeedSmoothingSamples).toBe(3);
-    expect(state.tablet.lowPressureAdaptiveSmoothingEnabled).toBe(false);
+    expect(state.tablet.pressureInputGuaranteesDab).toBe(true);
     expect(state.tablet.pressureCurvePoints[0]?.x).toBe(0);
     expect(state.tablet.pressureCurvePoints[state.tablet.pressureCurvePoints.length - 1]?.x).toBe(
       1
@@ -368,7 +365,6 @@ describe('settings store newFile persistence', () => {
         openLastFileOnStartup?: boolean;
         recentFiles?: string[];
         selectionAutoFillEnabled?: boolean;
-        selectionPreviewTranslucent?: boolean;
         selectionAutoFillOpacity?: number;
       };
       quickExport?: {
@@ -401,7 +397,6 @@ describe('settings store newFile persistence', () => {
       'C:\\projects\\beta.ora',
     ]);
     expect(parsed.general?.selectionAutoFillEnabled).toBe(false);
-    expect(parsed.general?.selectionPreviewTranslucent).toBe(true);
     expect(parsed.general?.selectionAutoFillOpacity).toBe(1);
     expect(parsed.quickExport?.lastPath).toBe('D:\\exports\\sample.png');
     expect(parsed.quickExport?.lastFormat).toBe('png');
@@ -738,7 +733,6 @@ describe('settings store newFile persistence', () => {
           openLastFileOnStartup: true,
           recentFiles: [],
           selectionAutoFillEnabled: true,
-          selectionPreviewTranslucent: false,
           selectionAutoFillOpacity: 0.35,
         },
       })
@@ -751,11 +745,9 @@ describe('settings store newFile persistence', () => {
     expect(useSettingsStore.getState().general.languageMode).toBe('manual');
     expect(useSettingsStore.getState().general.enableContinuousWebDraftAutosave).toBe(false);
     expect(useSettingsStore.getState().general.selectionAutoFillEnabled).toBe(true);
-    expect(useSettingsStore.getState().general.selectionPreviewTranslucent).toBe(false);
     expect(useSettingsStore.getState().general.selectionAutoFillOpacity).toBe(0.35);
 
     useSettingsStore.getState().setSelectionAutoFillEnabled(false);
-    useSettingsStore.getState().setSelectionPreviewTranslucent(true);
     useSettingsStore.getState().setSelectionAutoFillOpacity(0.72);
     await new Promise((resolve) => setTimeout(resolve, 600));
 
@@ -767,7 +759,6 @@ describe('settings store newFile persistence', () => {
         languageMode?: string;
         enableContinuousWebDraftAutosave?: boolean;
         selectionAutoFillEnabled?: boolean;
-        selectionPreviewTranslucent?: boolean;
         selectionAutoFillOpacity?: number;
       };
     };
@@ -775,7 +766,6 @@ describe('settings store newFile persistence', () => {
     expect(parsed.general?.languageMode).toBe('manual');
     expect(parsed.general?.enableContinuousWebDraftAutosave).toBe(false);
     expect(parsed.general?.selectionAutoFillEnabled).toBe(false);
-    expect(parsed.general?.selectionPreviewTranslucent).toBe(true);
     expect(parsed.general?.selectionAutoFillOpacity).toBe(0.72);
   });
 
@@ -846,5 +836,26 @@ describe('settings store newFile persistence', () => {
         configurable: true,
       });
     }
+  });
+
+  it('normalizes legacy latency-capped backpressure config back to lossless', async () => {
+    fsMocks.exists.mockResolvedValue(true);
+    fsMocks.readTextFile.mockResolvedValue(
+      JSON.stringify({
+        tablet: {
+          backend: 'wintab',
+          pollingRate: 200,
+          pressureCurve: 'linear',
+          backpressureMode: 'latency_capped',
+          autoStart: true,
+        },
+      })
+    );
+
+    await useSettingsStore.getState()._loadSettings();
+    expect(
+      'backpressureMode' in
+        (useSettingsStore.getState().tablet as unknown as Record<string, unknown>)
+    ).toBe(false);
   });
 });

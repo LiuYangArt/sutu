@@ -152,6 +152,8 @@ impl WinTabAdapter {
             x_px,
             y_px,
             pressure_0_1,
+            raw_pressure: Some(packet.pkNormalPressure),
+            raw_pressure_max: Some(self.pressure_max.round().max(1.0) as u32),
             tilt_x_deg,
             tilt_y_deg,
             rotation_deg: normalize_rotation_deg(
