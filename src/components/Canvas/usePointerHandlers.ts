@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useRef, type RefObject, type MutableRefObject } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  type RefObject,
+  type MutableRefObject,
+} from 'react';
 import { useTabletStore } from '@/stores/tablet';
 import type { BrushLineMode, ToolType } from '@/stores/tool';
 import { Layer } from '@/stores/document';
@@ -27,22 +34,27 @@ import { useNativeBufferControl } from './inputSession/nativeBufferControl';
 import { teardownSessionWithFinish } from './inputSession/nativeTeardown';
 import {
   buildNativeTailTraceFields,
-  NATIVE_TAIL_GRACE_WINDOW_MS,
-  shouldHoldNativeTailGrace,
   type NativeTailEvidenceSnapshot,
-  type NativeTailGracePhase,
-  type NativeTailGraceSource,
   type NativeTailMovementEvidence,
   type NativeTailPointEvidence,
-  type NativeTailGraceTrigger,
 } from './inputSession/nativeTailGrace';
+import {
+  createDefaultPendingNativeTailGraceState,
+  createNativeTailController,
+  type PendingNativeTailGraceState,
+} from './inputSession/nativeTailController';
+import {
+  createEyedropperSessionController,
+  type EyedropperSessionState,
+} from './inputSession/eyedropperSession';
+import { createPointerSessionLifecycle } from './inputSession/pointerSessionLifecycle';
 import { useInputSessionCoordinator } from './inputSession/useInputSessionCoordinator';
 import { StationaryJitterFilter } from './inputSession/StationaryJitterFilter';
+import { createQueuedPointSink } from './inputSession/queuedPointSink';
 import type {
   InputSessionDropReasonLabel,
-  InputSessionIngressPathLabel,
-  InputSessionOwnerLabel,
   InputSessionSeedStateLabel,
+  QueuedPoint,
 } from './inputSession/types';
 
 function pointerEventToCanvasPoint(
@@ -67,46 +79,6 @@ function normalizedPointerDownPhysicalX(event: Pick<PointerEvent, 'clientX'>): n
 function normalizedPointerDownPhysicalY(event: Pick<PointerEvent, 'clientY'>): number {
   const clientY = Number.isFinite(event.clientY) ? event.clientY : 0;
   return clientY * getDevicePixelRatio();
-}
-
-interface QueuedPoint {
-  x: number;
-  y: number;
-  pressure: number;
-  tiltX: number;
-  tiltY: number;
-  rotation: number;
-  timestampMs: number;
-  source: 'wintab' | 'macnative' | 'pointerevent';
-  phase: 'down' | 'move' | 'up' | 'hover';
-  hostTimeUs: number;
-  deviceTimeUs: number;
-  physicalXPx?: number;
-  physicalYPx?: number;
-  pointIndex: number;
-  sessionOwner?: InputSessionOwnerLabel;
-  ingressPath?: InputSessionIngressPathLabel;
-  seedState?: InputSessionSeedStateLabel;
-}
-
-interface PendingNativeTailGraceState {
-  timeoutId: ReturnType<typeof setTimeout> | null;
-  pointerId: number | null;
-  stage: string;
-  trigger: NativeTailGraceTrigger;
-  scheduledAtMs: number;
-  deadlineAtMs: number;
-}
-
-function createDefaultPendingNativeTailGraceState(): PendingNativeTailGraceState {
-  return {
-    timeoutId: null,
-    pointerId: null,
-    stage: '',
-    trigger: 'dom_pointerup',
-    scheduledAtMs: 0,
-    deadlineAtMs: 0,
-  };
 }
 
 interface UsePointerHandlersParams {
@@ -205,12 +177,6 @@ interface UsePointerHandlersParams {
   lastInputPosRef: MutableRefObject<{ x: number; y: number } | null>;
   latencyProfilerRef: MutableRefObject<LatencyProfiler>;
   onBeforeCanvasMutation?: () => void;
-}
-
-interface EyedropperSessionState {
-  active: boolean;
-  pointerId: number | null;
-  token: number;
 }
 
 type ClassicAxis = 'horizontal' | 'vertical';
@@ -436,20 +402,6 @@ export function usePointerHandlers({
       lastMovement: null,
     };
   }, []);
-
-  const attachSessionMetaToQueuedPoint = useCallback(
-    (point: QueuedPoint): QueuedPoint => {
-      const laneMeta = getSessionLaneMeta();
-      return {
-        ...point,
-        sessionOwner: laneMeta.sessionOwner,
-        ingressPath: laneMeta.ingressPath,
-        seedState: laneMeta.seedState,
-      };
-    },
-    [getSessionLaneMeta]
-  );
-
   const recordQueuedPointLowPressure = useCallback(
     (point: QueuedPoint): void => {
       recordLowPressureAccepted({
@@ -464,7 +416,7 @@ export function usePointerHandlers({
     [recordLowPressureAccepted]
   );
 
-  const shouldAcceptQueuedPoint = useCallback((point: QueuedPoint): boolean => {
+  const evaluateQueuedPoint = useCallback((point: QueuedPoint) => {
     const decision = stationaryJitterFilterRef.current.evaluate(point);
     if (decision.event) {
       const payload = {
@@ -484,7 +436,7 @@ export function usePointerHandlers({
         payload
       );
     }
-    return decision.accepted;
+    return decision;
   }, []);
 
   const recordSessionDrop = useCallback(
@@ -525,16 +477,27 @@ export function usePointerHandlers({
     []
   );
 
+  const queuedPointSink = useMemo(
+    () =>
+      createQueuedPointSink({
+        pendingPointsRef,
+        inputQueueRef,
+        getSessionLaneMeta,
+        evaluateQueuedPoint,
+        recordQueuedPointAccepted: recordQueuedPointLowPressure,
+      }),
+    [
+      pendingPointsRef,
+      inputQueueRef,
+      getSessionLaneMeta,
+      evaluateQueuedPoint,
+      recordQueuedPointLowPressure,
+    ]
+  );
+
   const finalizeQueuedPoint = useCallback(
-    (point: QueuedPoint): QueuedPoint | null => {
-      const pointWithSession = attachSessionMetaToQueuedPoint(point);
-      if (!shouldAcceptQueuedPoint(pointWithSession)) {
-        return null;
-      }
-      recordQueuedPointLowPressure(pointWithSession);
-      return pointWithSession;
-    },
-    [attachSessionMetaToQueuedPoint, recordQueuedPointLowPressure, shouldAcceptQueuedPoint]
+    (point: QueuedPoint): QueuedPoint | null => queuedPointSink.finalizePoint(point),
+    [queuedPointSink]
   );
 
   useEffect(() => {
@@ -679,138 +642,11 @@ export function usePointerHandlers({
     };
   }, [getClassicThresholdsCanvasPx, getShiftLineAnchor, isDrawingRef, lastInputPosRef]);
 
-  const setActivePointerId = useCallback((pointerId: number) => {
-    activePointerIdRef.current = pointerId;
-  }, []);
-
-  const clearActivePointerId = useCallback((pointerId?: number) => {
-    if (typeof pointerId === 'number' && activePointerIdRef.current !== pointerId) {
-      return false;
-    }
-    activePointerIdRef.current = null;
-    return true;
-  }, []);
-
-  const trySetPointerCapture = useCallback(
-    (pointerId: number, isTrusted: boolean) => {
-      if (!isTrusted) return;
-      const container = containerRef.current;
-      if (!container) return;
-      try {
-        container.setPointerCapture(pointerId);
-      } catch {
-        // Ignore invalid pointer capture on platform/browser edge cases.
-      }
-    },
-    [containerRef]
-  );
-
-  const tryReleasePointerCapture = useCallback(
-    (pointerId: number | null) => {
-      const container = containerRef.current;
-      if (!container || pointerId === null) return;
-      try {
-        container.releasePointerCapture(pointerId);
-      } catch {
-        // Ignore invalid pointer release on platform/browser edge cases.
-      }
-    },
-    [containerRef]
-  );
-
   const resetNativeWaitRecoveryState = useCallback(() => {
     nativeMissingInputStreakRef.current = 0;
     nativeWaitInputStreakRef.current = 0;
     nativeWaitRebaseCooldownUntilMsRef.current = 0;
   }, []);
-
-  const beginPointerSession = useCallback(
-    (pointerId: number, isTrusted: boolean) => {
-      const tabletState = useTabletStore.getState();
-      activeSessionBackendRef.current = normalizeBackendSessionKey(
-        resolveStreamingBackendName(tabletState.activeBackend, tabletState.backend)
-      );
-      if (isTrusted) {
-        lastTrustedPointerDownAtMsRef.current =
-          typeof performance !== 'undefined' && typeof performance.now === 'function'
-            ? performance.now()
-            : Date.now();
-      }
-      sessionStartedWithoutTrustedDownRef.current = !isTrusted;
-      setActivePointerId(pointerId);
-      trySetPointerCapture(pointerId, isTrusted);
-      resetNativeWaitRecoveryState();
-      resetNativeTailEvidence();
-    },
-    [
-      resetNativeTailEvidence,
-      resetNativeWaitRecoveryState,
-      setActivePointerId,
-      trySetPointerCapture,
-    ]
-  );
-
-  const resetEyedropperSamplingState = useCallback(() => {
-    if (eyedropperRafRef.current !== null) {
-      cancelAnimationFrame(eyedropperRafRef.current);
-      eyedropperRafRef.current = null;
-    }
-    eyedropperLatestPointRef.current = null;
-    eyedropperSamplingInFlightRef.current = false;
-    eyedropperLastPixelRef.current = null;
-  }, []);
-
-  const invalidateEyedropperSession = useCallback(
-    (pointerId?: number) => {
-      const session = eyedropperSessionRef.current;
-      if (
-        typeof pointerId === 'number' &&
-        session.pointerId !== null &&
-        session.pointerId !== pointerId
-      ) {
-        return;
-      }
-      eyedropperSessionRef.current = {
-        active: false,
-        pointerId: null,
-        token: session.token + 1,
-      };
-      resetEyedropperSamplingState();
-    },
-    [resetEyedropperSamplingState]
-  );
-
-  const endPointerSession = useCallback(
-    (pointerId?: number) => {
-      const pendingTailGrace = pendingNativeTailGraceRef.current;
-      if (pendingTailGrace.timeoutId !== null) {
-        clearTimeout(pendingTailGrace.timeoutId);
-        pendingNativeTailGraceRef.current = createDefaultPendingNativeTailGraceState();
-      }
-      const releaseId =
-        typeof pointerId === 'number' ? pointerId : (activePointerIdRef.current ?? null);
-      tryReleasePointerCapture(releaseId);
-      const didClear = clearActivePointerId(pointerId);
-      if (didClear) {
-        currentStrokeDownRef.current = null;
-        classicGestureRef.current = null;
-        activeSessionBackendRef.current = null;
-        sessionStartedWithoutTrustedDownRef.current = false;
-        clearSessionLaneMeta();
-        invalidateEyedropperSession();
-        resetNativeWaitRecoveryState();
-        resetNativeTailEvidence();
-      }
-    },
-    [
-      clearActivePointerId,
-      clearSessionLaneMeta,
-      invalidateEyedropperSession,
-      resetNativeTailEvidence,
-      resetNativeWaitRecoveryState,
-      tryReleasePointerCapture,
-    ]
-  );
 
   const requestFinishCurrentStroke = useCallback((): Promise<void> => {
     if (finishingStrokePromiseRef.current) {
@@ -926,114 +762,105 @@ export function usePointerHandlers({
     };
   }, [getIngressCursorSnapshot, resolveLatestDabEmitTrace]);
 
-  const noteAcceptedNativeEvidence = useCallback(
-    (input: {
-      source: 'wintab' | 'macnative' | 'pointerevent';
-      phase: 'down' | 'move' | 'up' | 'hover';
-      pressure: number;
-      hostTimeUs: number;
-      deviceTimeUs: number;
-      physicalXPx?: number;
-      physicalYPx?: number;
-      mappedCanvasX: number;
-      mappedCanvasY: number;
-      pointerId: number;
-      strokeId: number;
-      fallbackXPx: number;
-      fallbackYPx: number;
-    }) => {
-      if (input.source !== 'wintab' && input.source !== 'macnative') {
-        return;
-      }
-      if (input.phase !== 'down' && input.phase !== 'move' && input.phase !== 'up') {
-        return;
-      }
-
-      const observedAtMs = getNowMs();
-      const physicalXPx =
-        typeof input.physicalXPx === 'number' && Number.isFinite(input.physicalXPx)
-          ? input.physicalXPx
-          : input.fallbackXPx;
-      const physicalYPx =
-        typeof input.physicalYPx === 'number' && Number.isFinite(input.physicalYPx)
-          ? input.physicalYPx
-          : input.fallbackYPx;
-      const nextEvidence: NativeTailPointEvidence = {
-        source: input.source as NativeTailGraceSource,
-        pointerId: input.pointerId,
-        strokeId: input.strokeId,
-        phase: input.phase as NativeTailGracePhase,
-        pressure: input.pressure,
-        hostTimeUs: input.hostTimeUs,
-        deviceTimeUs: input.deviceTimeUs,
-        observedAtMs,
-        physicalXPx,
-        physicalYPx,
-        mappedCanvasX: input.mappedCanvasX,
-        mappedCanvasY: input.mappedCanvasY,
-      };
-
-      const previousEvidence = nativeTailEvidenceRef.current.lastNativeConsume;
-      if (
-        previousEvidence &&
-        previousEvidence.pointerId === nextEvidence.pointerId &&
-        previousEvidence.strokeId === nextEvidence.strokeId &&
-        nextEvidence.phase !== 'up'
-      ) {
-        const dx = nextEvidence.physicalXPx - previousEvidence.physicalXPx;
-        const dy = nextEvidence.physicalYPx - previousEvidence.physicalYPx;
-        const displacementPhysicalPx = Math.hypot(dx, dy);
-        if (Number.isFinite(displacementPhysicalPx) && displacementPhysicalPx > 0) {
-          nativeTailEvidenceRef.current.lastMovement = {
-            pointerId: nextEvidence.pointerId,
-            strokeId: nextEvidence.strokeId,
-            hostTimeUs: nextEvidence.hostTimeUs,
-            observedAtMs,
-            displacementPhysicalPx,
+  const pointerSessionLifecycle = useMemo(
+    () =>
+      createPointerSessionLifecycle({
+        containerRef,
+        activePointerIdRef,
+        pendingNativeTailGraceRef,
+        createDefaultPendingNativeTailGraceState,
+        onSessionBegin: (_pointerId, isTrusted, activeBackendKey) => {
+          activeSessionBackendRef.current = activeBackendKey;
+          if (isTrusted) {
+            lastTrustedPointerDownAtMsRef.current =
+              typeof performance !== 'undefined' && typeof performance.now === 'function'
+                ? performance.now()
+                : Date.now();
+          }
+          sessionStartedWithoutTrustedDownRef.current = !isTrusted;
+        },
+        onSessionEnd: () => {
+          currentStrokeDownRef.current = null;
+          classicGestureRef.current = null;
+          activeSessionBackendRef.current = null;
+          sessionStartedWithoutTrustedDownRef.current = false;
+          clearSessionLaneMeta();
+          const session = eyedropperSessionRef.current;
+          eyedropperSessionRef.current = {
+            active: false,
+            pointerId: null,
+            token: session.token + 1,
           };
-        }
-      }
+          if (eyedropperRafRef.current !== null) {
+            cancelAnimationFrame(eyedropperRafRef.current);
+            eyedropperRafRef.current = null;
+          }
+          eyedropperLatestPointRef.current = null;
+          eyedropperSamplingInFlightRef.current = false;
+          eyedropperLastPixelRef.current = null;
+        },
+        resetNativeWaitRecoveryState,
+        resetNativeTailEvidence,
+      }),
+    [
+      containerRef,
+      activePointerIdRef,
+      pendingNativeTailGraceRef,
+      clearSessionLaneMeta,
+      resetNativeWaitRecoveryState,
+      resetNativeTailEvidence,
+    ]
+  );
 
-      nativeTailEvidenceRef.current.lastNativeConsume = nextEvidence;
-      if (nextEvidence.phase !== 'up' && nextEvidence.pressure > 0) {
-        nativeTailEvidenceRef.current.lastPositivePressure = nextEvidence;
-      }
+  const beginPointerSession = useCallback(
+    (pointerId: number, isTrusted: boolean) => {
+      pointerSessionLifecycle.beginPointerSession(pointerId, isTrusted);
     },
-    [getNowMs]
+    [pointerSessionLifecycle]
+  );
+
+  const endPointerSession = useCallback(
+    (pointerId?: number) => {
+      pointerSessionLifecycle.endPointerSession(pointerId);
+    },
+    [pointerSessionLifecycle]
+  );
+
+  const nativeTailController = useMemo(
+    () =>
+      createNativeTailController({
+        pendingNativeTailGraceRef,
+        activePointerIdRef,
+        nativeTailEvidenceRef,
+        getNowMs,
+        getNativeTailEvidenceSnapshot,
+        armStaleTailIsolation,
+        teardownUnifiedIngressStroke,
+        endPointerSession,
+        requestFinishCurrentStroke,
+      }),
+    [
+      pendingNativeTailGraceRef,
+      activePointerIdRef,
+      nativeTailEvidenceRef,
+      getNowMs,
+      getNativeTailEvidenceSnapshot,
+      armStaleTailIsolation,
+      teardownUnifiedIngressStroke,
+      endPointerSession,
+      requestFinishCurrentStroke,
+    ]
   );
 
   const cancelPendingNativeTailGrace = useCallback(
-    (reason: string) => {
-      const pending = pendingNativeTailGraceRef.current;
-      if (pending.timeoutId === null) {
-        return false;
-      }
-      clearTimeout(pending.timeoutId);
-      const nowMs = getNowMs();
-      logTabletTrace('frontend.ingress.native_tail_grace_cancel', {
-        reason,
-        stage: pending.stage,
-        pointer_id: pending.pointerId,
-        trigger: pending.trigger,
-        remaining_ms: Math.max(0, pending.deadlineAtMs - nowMs),
-        ...buildNativeTailTraceFields(nowMs, getNativeTailEvidenceSnapshot()),
-      });
-      pendingNativeTailGraceRef.current = createDefaultPendingNativeTailGraceState();
-      return true;
-    },
-    [getNowMs, getNativeTailEvidenceSnapshot]
+    (reason: string) => nativeTailController.cancelPendingGrace(reason),
+    [nativeTailController]
   );
 
   const buildNativeTeardownTracePayload = useCallback(
-    (teardownReason: string, teardownTrigger: string): Record<string, unknown> => {
-      const nowMs = getNowMs();
-      return {
-        teardown_reason: teardownReason,
-        teardown_trigger: teardownTrigger,
-        ...buildNativeTailTraceFields(nowMs, getNativeTailEvidenceSnapshot()),
-      };
-    },
-    [getNowMs, getNativeTailEvidenceSnapshot]
+    (teardownReason: string, teardownTrigger: string): Record<string, unknown> =>
+      nativeTailController.buildTeardownTracePayload(teardownReason, teardownTrigger),
+    [nativeTailController]
   );
 
   const resolvePendingNativeTailGrace = useCallback(
@@ -1041,137 +868,14 @@ export function usePointerHandlers({
       resolution: 'timeout' | 'pointerdown_restart';
       stage: string;
       pointerId?: number;
-    }) => {
-      const pending = pendingNativeTailGraceRef.current;
-      if (pending.timeoutId === null) {
-        return false;
-      }
-      clearTimeout(pending.timeoutId);
-      pendingNativeTailGraceRef.current = createDefaultPendingNativeTailGraceState();
-      const nowMs = getNowMs();
-      const tracePayload = buildNativeTeardownTracePayload(
-        `tail_grace_${params.resolution}`,
-        pending.trigger
-      );
-      logTabletTrace(
-        params.resolution === 'timeout'
-          ? 'frontend.ingress.native_tail_grace_timeout'
-          : 'frontend.ingress.native_tail_grace_flush',
-        {
-          stage: params.stage,
-          pointer_id: params.pointerId ?? pending.pointerId,
-          trigger: pending.trigger,
-          scheduled_stage: pending.stage,
-          held_for_ms: Math.max(0, nowMs - pending.scheduledAtMs),
-          ...tracePayload,
-        }
-      );
-      if (params.resolution === 'timeout') {
-        armStaleTailIsolation(`${params.stage}.tail_grace_timeout`);
-      }
-      teardownSessionWithFinish({
-        stage: params.stage,
-        pointerId: params.pointerId ?? pending.pointerId ?? undefined,
-        teardownPayload: tracePayload,
-        teardownUnifiedIngressStroke,
-        endPointerSession,
-        requestFinishCurrentStroke,
-      });
-      return true;
-    },
-    [
-      armStaleTailIsolation,
-      buildNativeTeardownTracePayload,
-      endPointerSession,
-      getNowMs,
-      requestFinishCurrentStroke,
-      teardownUnifiedIngressStroke,
-    ]
-  );
-
-  const scheduleNativeTailGraceTeardown = useCallback(
-    (params: {
-      stage: string;
-      pointerId?: number;
-      trigger: NativeTailGraceTrigger;
-      reason: string;
-    }) => {
-      cancelPendingNativeTailGrace('rearm');
-      const nowMs = getNowMs();
-      const deadlineAtMs = nowMs + NATIVE_TAIL_GRACE_WINDOW_MS;
-      logTabletTrace('frontend.ingress.native_tail_grace_arm', {
-        stage: params.stage,
-        pointer_id: params.pointerId ?? activePointerIdRef.current,
-        trigger: params.trigger,
-        hold_reason: params.reason,
-        ...buildNativeTailTraceFields(nowMs, getNativeTailEvidenceSnapshot()),
-      });
-      const timeoutId = setTimeout(() => {
-        resolvePendingNativeTailGrace({
-          resolution: 'timeout',
-          stage: `${params.stage}.tail_grace_timeout`,
-          pointerId: params.pointerId,
-        });
-      }, NATIVE_TAIL_GRACE_WINDOW_MS);
-      pendingNativeTailGraceRef.current = {
-        timeoutId,
-        pointerId: params.pointerId ?? activePointerIdRef.current,
-        stage: params.stage,
-        trigger: params.trigger,
-        scheduledAtMs: nowMs,
-        deadlineAtMs,
-      };
-    },
-    [
-      cancelPendingNativeTailGrace,
-      getNativeTailEvidenceSnapshot,
-      getNowMs,
-      resolvePendingNativeTailGrace,
-    ]
+    }) => nativeTailController.resolvePendingGrace(params),
+    [nativeTailController]
   );
 
   const maybeHoldNativeTailTeardown = useCallback(
-    (params: { trigger: NativeTailGraceTrigger; stage: string; pointerId?: number }): boolean => {
-      const nowMs = getNowMs();
-      const evidence = getNativeTailEvidenceSnapshot();
-      const decision = shouldHoldNativeTailGrace(params.trigger, nowMs, evidence);
-      const fallbackRecentNativeContact =
-        params.trigger === 'dom_pointerup' &&
-        evidence.lastNativeConsume !== null &&
-        nowMs - evidence.lastNativeConsume.observedAtMs <= NATIVE_TAIL_GRACE_WINDOW_MS &&
-        evidence.lastNativeConsume.phase !== 'up';
-      if (!decision.hold && !fallbackRecentNativeContact) {
-        return false;
-      }
-      scheduleNativeTailGraceTeardown({
-        stage: params.stage,
-        pointerId: params.pointerId,
-        trigger: params.trigger,
-        reason: decision.hold ? decision.reason : 'recent_native_contact_after_dom_pointerup',
-      });
-      return true;
-    },
-    [getNativeTailEvidenceSnapshot, getNowMs, scheduleNativeTailGraceTeardown]
-  );
-
-  const maybeCancelPendingNativeTailGraceFromNativeEvidence = useCallback(
-    (input: {
-      source: 'wintab' | 'macnative' | 'pointerevent';
-      phase: 'down' | 'move' | 'up' | 'hover';
-      pressure: number;
-    }): boolean => {
-      if (pendingNativeTailGraceRef.current.timeoutId === null) {
-        return false;
-      }
-      if (input.source !== 'wintab' && input.source !== 'macnative') {
-        return false;
-      }
-      if ((input.phase !== 'down' && input.phase !== 'move') || input.pressure <= 0) {
-        return false;
-      }
-      return cancelPendingNativeTailGrace('native_continuation');
-    },
-    [cancelPendingNativeTailGrace]
+    (params: { trigger: 'dom_pointerup' | 'proximity_leave'; stage: string; pointerId?: number }) =>
+      nativeTailController.maybeHoldTeardown(params),
+    [nativeTailController]
   );
 
   const recordAcceptedNativeTailEvidence = useCallback(
@@ -1190,14 +894,9 @@ export function usePointerHandlers({
       fallbackXPx: number;
       fallbackYPx: number;
     }): void => {
-      noteAcceptedNativeEvidence(input);
-      maybeCancelPendingNativeTailGraceFromNativeEvidence({
-        source: input.source,
-        phase: input.phase,
-        pressure: input.pressure,
-      });
+      nativeTailController.recordAcceptedEvidence(input);
     },
-    [maybeCancelPendingNativeTailGraceFromNativeEvidence, noteAcceptedNativeEvidence]
+    [nativeTailController]
   );
 
   const { discardBufferedNativePoints, resetNativeIngressState } = useNativeBufferControl({
@@ -1404,6 +1103,29 @@ export function usePointerHandlers({
     [width, height, useGpuDisplay, sampleGpuPixelColor, layerRendererRef, canvasRef]
   );
 
+  const eyedropperSessionController = useMemo(
+    () =>
+      createEyedropperSessionController({
+        sessionRef: eyedropperSessionRef,
+        latestPointRef: eyedropperLatestPointRef,
+        rafRef: eyedropperRafRef,
+        samplingInFlightRef: eyedropperSamplingInFlightRef,
+        lastPixelRef: eyedropperLastPixelRef,
+        width,
+        height,
+        readColorAt,
+        setBrushColor,
+      }),
+    [height, readColorAt, setBrushColor, width]
+  );
+
+  const invalidateEyedropperSession = useCallback(
+    (pointerId?: number) => {
+      eyedropperSessionController.invalidateSession(pointerId);
+    },
+    [eyedropperSessionController]
+  );
+
   const startEyedropperSession = useCallback(
     (pointerId: number, isTrusted: boolean): void => {
       beginPointerSession(pointerId, isTrusted);
@@ -1413,105 +1135,16 @@ export function usePointerHandlers({
         pointerId,
         token,
       };
-      resetEyedropperSamplingState();
+      eyedropperSessionController.resetSamplingState();
     },
-    [beginPointerSession, resetEyedropperSamplingState]
+    [beginPointerSession, eyedropperSessionController]
   );
-
-  const commitEyedropperSample = useCallback(
-    async (canvasX: number, canvasY: number, pointerId: number, token: number): Promise<void> => {
-      const x = Math.floor(canvasX);
-      const y = Math.floor(canvasY);
-      if (x < 0 || x >= width || y < 0 || y >= height) {
-        return;
-      }
-
-      const lastPixel = eyedropperLastPixelRef.current;
-      if (lastPixel && lastPixel.x === x && lastPixel.y === y) {
-        return;
-      }
-
-      const color = await readColorAt(x, y);
-      const session = eyedropperSessionRef.current;
-      if (!session.active || session.token !== token || session.pointerId !== pointerId) {
-        return;
-      }
-
-      eyedropperLastPixelRef.current = { x, y };
-      if (!color) {
-        return;
-      }
-      setBrushColor(color);
-    },
-    [height, readColorAt, setBrushColor, width]
-  );
-
-  const sampleLatestEyedropperPoint = useCallback(async (): Promise<void> => {
-    if (eyedropperSamplingInFlightRef.current) {
-      return;
-    }
-    const session = eyedropperSessionRef.current;
-    if (!session.active || session.pointerId === null) {
-      return;
-    }
-    const latestPoint = eyedropperLatestPointRef.current;
-    if (!latestPoint || latestPoint.pointerId !== session.pointerId) {
-      return;
-    }
-
-    eyedropperSamplingInFlightRef.current = true;
-    eyedropperLatestPointRef.current = null;
-    const token = session.token;
-    const pointerId = latestPoint.pointerId;
-
-    try {
-      await commitEyedropperSample(latestPoint.x, latestPoint.y, pointerId, token);
-    } finally {
-      eyedropperSamplingInFlightRef.current = false;
-    }
-
-    const nextSession = eyedropperSessionRef.current;
-    if (!nextSession.active || nextSession.token !== token || nextSession.pointerId !== pointerId) {
-      return;
-    }
-    if (!eyedropperLatestPointRef.current || eyedropperRafRef.current !== null) {
-      return;
-    }
-
-    eyedropperRafRef.current = requestAnimationFrame(() => {
-      eyedropperRafRef.current = null;
-      void sampleLatestEyedropperPoint();
-    });
-  }, [commitEyedropperSample]);
-
-  const scheduleEyedropperSampling = useCallback(() => {
-    if (eyedropperRafRef.current !== null) {
-      return;
-    }
-    eyedropperRafRef.current = requestAnimationFrame(() => {
-      eyedropperRafRef.current = null;
-      void sampleLatestEyedropperPoint();
-    });
-  }, [sampleLatestEyedropperPoint]);
 
   const queueEyedropperSample = useCallback(
     (pointerId: number, canvasX: number, canvasY: number, mode: 'immediate' | 'raf' = 'raf') => {
-      const session = eyedropperSessionRef.current;
-      if (!session.active || session.pointerId !== pointerId) {
-        return;
-      }
-      eyedropperLatestPointRef.current = {
-        x: canvasX,
-        y: canvasY,
-        pointerId,
-      };
-      if (mode === 'immediate') {
-        void sampleLatestEyedropperPoint();
-        return;
-      }
-      scheduleEyedropperSampling();
+      eyedropperSessionController.queueSample(pointerId, canvasX, canvasY, mode);
     },
-    [sampleLatestEyedropperPoint, scheduleEyedropperSampling]
+    [eyedropperSessionController]
   );
 
   useEffect(() => {
@@ -2023,14 +1656,7 @@ export function usePointerHandlers({
           }
           lastNativeConsumed = consumed;
 
-          const state = strokeStateRef.current;
-          if (state === 'starting') {
-            pendingPointsRef.current.push(queuedPoint);
-            window.__strokeDiagnostics?.onPointBuffered();
-          } else if (state === 'active') {
-            inputQueueRef.current.push(queuedPoint);
-            window.__strokeDiagnostics?.onPointBuffered();
-          }
+          queuedPointSink.pushByStrokeState(queuedPoint, strokeStateRef.current);
         }
         if (firstNativeConsumed && lastNativeConsumed) {
           logTabletTrace('frontend.pointermove.compare', {
@@ -2133,14 +1759,7 @@ export function usePointerHandlers({
           seed_state: decisionLabels.seed_state,
         });
 
-        const state = strokeStateRef.current;
-        if (state === 'starting') {
-          pendingPointsRef.current.push(queuedPoint);
-          window.__strokeDiagnostics?.onPointBuffered();
-        } else if (state === 'active') {
-          inputQueueRef.current.push(queuedPoint);
-          window.__strokeDiagnostics?.onPointBuffered();
-        }
+        queuedPointSink.pushByStrokeState(queuedPoint, strokeStateRef.current);
       }
     },
     [
@@ -2172,10 +1791,10 @@ export function usePointerHandlers({
       pointIndexRef,
       latencyProfilerRef,
       strokeStateRef,
-      pendingPointsRef,
-      inputQueueRef,
       finalizeQueuedPoint,
+      queuedPointSink,
       getDecisionLabels,
+      recordAcceptedNativeTailEvidence,
       recordSessionDrop,
       recoverFromNativeWaitStall,
       resetNativeWaitRecoveryState,
@@ -2257,14 +1876,9 @@ export function usePointerHandlers({
         }
         lastInputPosRef.current = { x: queuedPoint.x, y: queuedPoint.y };
 
-        const strokeState = strokeStateRef.current;
-        if (strokeState === 'starting') {
-          pendingPointsRef.current.push(queuedPoint);
-          window.__strokeDiagnostics?.onPointBuffered();
-        } else if (strokeState === 'active' || strokeState === 'finishing') {
-          inputQueueRef.current.push(queuedPoint);
-          window.__strokeDiagnostics?.onPointBuffered();
-        }
+        queuedPointSink.pushByStrokeState(queuedPoint, strokeStateRef.current, {
+          includeFinishing: true,
+        });
 
         logTabletTrace('frontend.pointerrawupdate.pointerevent_consume', {
           pointer_id: evt.pointerId,
@@ -2293,10 +1907,9 @@ export function usePointerHandlers({
       pointIndexRef,
       latencyProfilerRef,
       strokeStateRef,
-      pendingPointsRef,
-      inputQueueRef,
       lastInputPosRef,
       finalizeQueuedPoint,
+      queuedPointSink,
     ]
   );
 
@@ -2400,42 +2013,44 @@ export function usePointerHandlers({
           options.tabletStateSnapshot ?? useTabletStore.getState(),
           startPressure
         );
-        pendingPointsRef.current = [
-          {
-            x: anchorPoint.x,
-            y: anchorPoint.y,
-            pressure: startPressure,
-            tiltX: normalized.tiltX,
-            tiltY: normalized.tiltY,
-            rotation: normalized.rotation,
-            timestampMs: startTimestampMs,
-            source: normalized.source,
-            phase: 'down' as const,
-            hostTimeUs: startHostTimeUs,
-            deviceTimeUs: normalized.deviceTimeUs,
-            physicalXPx: normalized.physicalXPx,
-            physicalYPx: normalized.physicalYPx,
-            pointIndex: pointIndexRef.current++,
-          },
-          {
-            x: constrainedDown.x,
-            y: constrainedDown.y,
-            pressure: endPressure,
-            tiltX: normalized.tiltX,
-            tiltY: normalized.tiltY,
-            rotation: normalized.rotation,
-            timestampMs: normalized.timestampMs,
-            source: normalized.source,
-            phase: 'move' as const,
-            hostTimeUs: normalized.hostTimeUs,
-            deviceTimeUs: normalized.deviceTimeUs,
-            physicalXPx: normalized.physicalXPx,
-            physicalYPx: normalized.physicalYPx,
-            pointIndex: pointIndexRef.current++,
-          },
-        ]
-          .map(finalizeQueuedPoint)
-          .filter((point): point is QueuedPoint => point !== null);
+        queuedPointSink.replacePendingPoints(
+          [
+            {
+              x: anchorPoint.x,
+              y: anchorPoint.y,
+              pressure: startPressure,
+              tiltX: normalized.tiltX,
+              tiltY: normalized.tiltY,
+              rotation: normalized.rotation,
+              timestampMs: startTimestampMs,
+              source: normalized.source,
+              phase: 'down' as const,
+              hostTimeUs: startHostTimeUs,
+              deviceTimeUs: normalized.deviceTimeUs,
+              physicalXPx: normalized.physicalXPx,
+              physicalYPx: normalized.physicalYPx,
+              pointIndex: pointIndexRef.current++,
+            },
+            {
+              x: constrainedDown.x,
+              y: constrainedDown.y,
+              pressure: endPressure,
+              tiltX: normalized.tiltX,
+              tiltY: normalized.tiltY,
+              rotation: normalized.rotation,
+              timestampMs: normalized.timestampMs,
+              source: normalized.source,
+              phase: 'move' as const,
+              hostTimeUs: normalized.hostTimeUs,
+              deviceTimeUs: normalized.deviceTimeUs,
+              physicalXPx: normalized.physicalXPx,
+              physicalYPx: normalized.physicalYPx,
+              pointIndex: pointIndexRef.current++,
+            },
+          ]
+            .map(finalizeQueuedPoint)
+            .filter((point): point is QueuedPoint => point !== null)
+        );
         logClassicShiftDiag(
           `${options.stage}.pointerdown.classic_initial_segment_built`,
           {
@@ -2449,26 +2064,28 @@ export function usePointerHandlers({
         );
       } else {
         const idx = pointIndexRef.current++;
-        pendingPointsRef.current = [
-          {
-            x: constrainedDown.x,
-            y: constrainedDown.y,
-            pressure: normalized.pressure,
-            tiltX: normalized.tiltX,
-            tiltY: normalized.tiltY,
-            rotation: normalized.rotation,
-            timestampMs: normalized.timestampMs,
-            source: normalized.source,
-            phase: normalized.phase,
-            hostTimeUs: normalized.hostTimeUs,
-            deviceTimeUs: normalized.deviceTimeUs,
-            physicalXPx: normalized.physicalXPx,
-            physicalYPx: normalized.physicalYPx,
-            pointIndex: idx,
-          },
-        ]
-          .map(finalizeQueuedPoint)
-          .filter((point): point is QueuedPoint => point !== null);
+        queuedPointSink.replacePendingPoints(
+          [
+            {
+              x: constrainedDown.x,
+              y: constrainedDown.y,
+              pressure: normalized.pressure,
+              tiltX: normalized.tiltX,
+              tiltY: normalized.tiltY,
+              rotation: normalized.rotation,
+              timestampMs: normalized.timestampMs,
+              source: normalized.source,
+              phase: normalized.phase,
+              hostTimeUs: normalized.hostTimeUs,
+              deviceTimeUs: normalized.deviceTimeUs,
+              physicalXPx: normalized.physicalXPx,
+              physicalYPx: normalized.physicalYPx,
+              pointIndex: idx,
+            },
+          ]
+            .map(finalizeQueuedPoint)
+            .filter((point): point is QueuedPoint => point !== null)
+        );
       }
       if (pendingPointsRef.current.length > 0) {
         recordAcceptedNativeTailEvidence({
@@ -2486,9 +2103,6 @@ export function usePointerHandlers({
           fallbackXPx: normalized.xPx,
           fallbackYPx: normalized.yPx,
         });
-      }
-      for (let i = 0; i < pendingPointsRef.current.length; i += 1) {
-        window.__strokeDiagnostics?.onPointBuffered();
       }
       window.__strokeDiagnostics?.onStrokeStart();
 
@@ -2532,6 +2146,7 @@ export function usePointerHandlers({
       initializeBrushStroke,
       resolveClassicLineEndPressure,
       finalizeQueuedPoint,
+      queuedPointSink,
       getDecisionLabels,
       recordAcceptedNativeTailEvidence,
       setNativeFallbackSession,
@@ -2683,14 +2298,9 @@ export function usePointerHandlers({
         });
         lastInputPosRef.current = { x: queuedPoint.x, y: queuedPoint.y };
 
-        const strokeState = strokeStateRef.current;
-        if (strokeState === 'starting') {
-          pendingPointsRef.current.push(queuedPoint);
-          window.__strokeDiagnostics?.onPointBuffered();
-        } else if (strokeState === 'active' || strokeState === 'finishing') {
-          inputQueueRef.current.push(queuedPoint);
-          window.__strokeDiagnostics?.onPointBuffered();
-        }
+        queuedPointSink.pushByStrokeState(queuedPoint, strokeStateRef.current, {
+          includeFinishing: true,
+        });
 
         logTabletTrace('frontend.ingress.native_tick_consume', {
           pointer_id: nativePoint.pointer_id,
@@ -2781,6 +2391,7 @@ export function usePointerHandlers({
     endPointerSession,
     requestFinishCurrentStroke,
     finalizeQueuedPoint,
+    queuedPointSink,
     recordNativePrimaryConsume,
     resetNativeWaitRecoveryState,
   ]);
@@ -3162,18 +2773,9 @@ export function usePointerHandlers({
             }
           }
 
-          const state = strokeStateRef.current;
-          if (state === 'starting') {
-            pendingPointsRef.current.push(...queuedTailPoints);
-            for (let i = 0; i < queuedTailPoints.length; i += 1) {
-              window.__strokeDiagnostics?.onPointBuffered();
-            }
-          } else if (state === 'active' || state === 'finishing') {
-            inputQueueRef.current.push(...queuedTailPoints);
-            for (let i = 0; i < queuedTailPoints.length; i += 1) {
-              window.__strokeDiagnostics?.onPointBuffered();
-            }
-          }
+          queuedPointSink.pushManyByStrokeState(queuedTailPoints, strokeStateRef.current, {
+            includeFinishing: true,
+          });
         }
       }
 
@@ -3214,8 +2816,6 @@ export function usePointerHandlers({
       resetNativeWaitRecoveryState,
       isDrawingRef,
       strokeStateRef,
-      pendingPointsRef,
-      inputQueueRef,
       pointIndexRef,
       latencyProfilerRef,
       resolveClassicGesturePoint,
@@ -3223,6 +2823,7 @@ export function usePointerHandlers({
       consumeNativeRoutedPoints,
       routePointerIngressPoints,
       finalizeQueuedPoint,
+      queuedPointSink,
     ]
   );
 
@@ -3957,7 +3558,7 @@ export function usePointerHandlers({
         isDrawingRef.current = false;
         useFileStore.getState().setWebDraftStrokeActive(false);
         strokeStateRef.current = 'idle';
-        pendingPointsRef.current = [];
+        queuedPointSink.clearPendingPoints();
         pendingEndRef.current = false;
         logTabletTrace('frontend.pointerdown.await_native_seed', {
           pointer_id: pe.pointerId,
@@ -3975,20 +3576,19 @@ export function usePointerHandlers({
       useFileStore.getState().setWebDraftStrokeActive(true);
 
       strokeStateRef.current = 'starting';
-      pendingPointsRef.current = constrainedSeedPoints
-        .map((point) => {
-          const idx = pointIndexRef.current++;
-          latencyProfilerRef.current.markInputReceived(idx, pe);
-          return finalizeQueuedPoint({
-            ...point,
-            pointIndex: idx,
-          });
-        })
-        .filter((point): point is QueuedPoint => point !== null);
+      queuedPointSink.replacePendingPoints(
+        constrainedSeedPoints
+          .map((point) => {
+            const idx = pointIndexRef.current++;
+            latencyProfilerRef.current.markInputReceived(idx, pe);
+            return finalizeQueuedPoint({
+              ...point,
+              pointIndex: idx,
+            });
+          })
+          .filter((point): point is QueuedPoint => point !== null)
+      );
       pendingEndRef.current = false;
-      for (let i = 0; i < pendingPointsRef.current.length; i += 1) {
-        window.__strokeDiagnostics?.onPointBuffered();
-      }
 
       window.__strokeDiagnostics?.onStrokeStart();
       await runStrokeBootstrap(async () => {
@@ -4040,13 +3640,13 @@ export function usePointerHandlers({
       onBeforeCanvasMutation,
       pointIndexRef,
       latencyProfilerRef,
-      pendingPointsRef,
       pendingEndRef,
       runStrokeBootstrap,
       captureBeforeImage,
       initializeBrushStroke,
       endPointerSession,
       finalizeQueuedPoint,
+      queuedPointSink,
       getDecisionLabels,
       recordSessionDrop,
       setDomSeededSession,
@@ -4167,14 +3767,9 @@ export function usePointerHandlers({
               });
               lastInputPosRef.current = { x: queuedPoint.x, y: queuedPoint.y };
 
-              const state = strokeStateRef.current;
-              if (state === 'starting') {
-                pendingPointsRef.current.push(queuedPoint);
-                window.__strokeDiagnostics?.onPointBuffered();
-              } else if (state === 'active' || state === 'finishing') {
-                inputQueueRef.current.push(queuedPoint);
-                window.__strokeDiagnostics?.onPointBuffered();
-              }
+              queuedPointSink.pushByStrokeState(queuedPoint, strokeStateRef.current, {
+                includeFinishing: true,
+              });
 
               logTabletTrace('frontend.native_pump.consume', {
                 pointer_id: nativePoint.pointer_id,
@@ -4282,6 +3877,7 @@ export function usePointerHandlers({
     armStaleTailIsolation,
     isZoomingRef,
     finalizeQueuedPoint,
+    queuedPointSink,
     resetNativeWaitRecoveryState,
   ]);
 

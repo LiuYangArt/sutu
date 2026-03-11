@@ -16,7 +16,7 @@ import {
 } from '@/stores/floatingSelectionSession';
 import { createHistoryEntryId, type HistoryEntry, useHistoryStore } from '@/stores/history';
 import { useSettingsStore } from '@/stores/settings';
-import { useTabletStore } from '@/stores/tablet';
+import { clearPointBuffer, useTabletStore } from '@/stores/tablet';
 import { usePanelStore } from '@/stores/panel';
 import { useToastStore } from '@/stores/toast';
 import { useI18n } from '@/i18n';
@@ -37,6 +37,7 @@ import { useKeyboardShortcuts } from './useKeyboardShortcuts';
 import { usePointerHandlers } from './usePointerHandlers';
 import { useCanvasTouchGestures, type TouchGesturePoint } from './useCanvasTouchGestures';
 import { useStrokeProcessor } from './useStrokeProcessor';
+import { createInputBufferReset } from './inputSession/createInputBufferReset';
 import { useGradientTool, type GradientPreviewPayload } from './useGradientTool';
 import { SelectionOverlay } from './SelectionOverlay';
 import { SelectionContextMenu } from './SelectionContextMenu';
@@ -692,7 +693,6 @@ export function Canvas() {
   const transformContextMenuRef = useRef<HTMLDivElement>(null);
   const [pendingSelectionAutoFillPreview, setPendingSelectionAutoFillPreview] =
     useState<PendingSelectionAutoFillPreview | null>(null);
-
   // Input processing refs
   const strokeStateRef = useRef<string>('idle');
   const pendingPointsRef = useRef<QueuedPoint[]>([]);
@@ -700,10 +700,8 @@ export function Canvas() {
   const pointIndexRef = useRef(0);
   const usingRawInputRef = useRef(false);
   const rawPointerIngressHandlerRef = useRef<((events: PointerEvent[]) => void) | null>(null);
-
   // Profiling
   const latencyProfilerRef = useRef(new LatencyProfiler());
-
   // Store access
   const {
     currentTool,
@@ -1115,7 +1113,7 @@ export function Canvas() {
         height,
         maxTextureDimension2D: GPUContext.getInstance().limits?.maxTextureDimension2D ?? null,
       }),
-    [gpuAvailable, height, width]
+    [height, width]
   );
   const gpuTilingPreviewRuntimeSupported = !gpuDisplayActive || gpuTilingPreviewSupport.supported;
 
@@ -3542,8 +3540,12 @@ export function Canvas() {
     saveStrokeToHistory,
     discardCapturedStrokeHistory,
     updateThumbnail,
+    resetInputBuffers: createInputBufferReset({
+      clearNativePointBuffer: clearPointBuffer,
+      pendingPointsRef,
+      inputQueueRef,
+    }),
   });
-
   const previousLineToolRef = useRef<ToolType | null>(currentTool);
 
   useEffect(() => {
@@ -4502,7 +4504,6 @@ export function Canvas() {
     latencyProfilerRef,
     onBeforeCanvasMutation,
   });
-
   const cancelMainTouchPointerSession = useCallback(
     (touch: TouchGesturePoint) => {
       handlePointerCancel({
