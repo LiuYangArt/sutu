@@ -618,6 +618,12 @@ export function usePointerHandlers({
     [containerRef]
   );
 
+  const resetNativeWaitRecoveryState = useCallback(() => {
+    nativeMissingInputStreakRef.current = 0;
+    nativeWaitInputStreakRef.current = 0;
+    nativeWaitRebaseCooldownUntilMsRef.current = 0;
+  }, []);
+
   const beginPointerSession = useCallback(
     (pointerId: number, isTrusted: boolean) => {
       const tabletState = useTabletStore.getState();
@@ -633,11 +639,9 @@ export function usePointerHandlers({
       sessionStartedWithoutTrustedDownRef.current = !isTrusted;
       setActivePointerId(pointerId);
       trySetPointerCapture(pointerId, isTrusted);
-      nativeMissingInputStreakRef.current = 0;
-      nativeWaitInputStreakRef.current = 0;
-      nativeWaitRebaseCooldownUntilMsRef.current = 0;
+      resetNativeWaitRecoveryState();
     },
-    [setActivePointerId, trySetPointerCapture]
+    [resetNativeWaitRecoveryState, setActivePointerId, trySetPointerCapture]
   );
 
   const resetEyedropperSamplingState = useCallback(() => {
@@ -683,15 +687,14 @@ export function usePointerHandlers({
         sessionStartedWithoutTrustedDownRef.current = false;
         clearSessionLaneMeta();
         invalidateEyedropperSession();
-        nativeMissingInputStreakRef.current = 0;
-        nativeWaitInputStreakRef.current = 0;
-        nativeWaitRebaseCooldownUntilMsRef.current = 0;
+        resetNativeWaitRecoveryState();
       }
     },
     [
       clearActivePointerId,
       clearSessionLaneMeta,
       invalidateEyedropperSession,
+      resetNativeWaitRecoveryState,
       tryReleasePointerCapture,
     ]
   );
@@ -775,12 +778,6 @@ export function usePointerHandlers({
     discardNativeRoutedPoints,
     resetUnifiedIngress: resetNativeSessionRouter,
   });
-
-  const resetNativeWaitRecoveryState = useCallback(() => {
-    nativeMissingInputStreakRef.current = 0;
-    nativeWaitInputStreakRef.current = 0;
-    nativeWaitRebaseCooldownUntilMsRef.current = 0;
-  }, []);
 
   const recoverFromNativeWaitStall = useCallback(
     (params: {
