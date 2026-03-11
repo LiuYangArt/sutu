@@ -3,11 +3,38 @@ import type { Rect } from '@/utils/strokeBuffer';
 const DEFAULT_DIAGNOSTIC_COPY_BYTES_THRESHOLD = 64 * 1024 * 1024;
 const DEFAULT_DIAGNOSTIC_PENDING_THRESHOLD_MS = 300;
 
+interface StrokeAccumulatorDiagnosticsWindow {
+  __gpuBrushDiag?: boolean;
+  __gpuBrushDiagCopyBytesThreshold?: number;
+  __gpuBrushDiagPendingMsThreshold?: number;
+}
+
 function readPositiveWindowNumber(value: number | undefined, fallback: number): number {
   if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
     return value;
   }
   return fallback;
+}
+
+function getStrokeAccumulatorDiagnosticsWindow(): StrokeAccumulatorDiagnosticsWindow | null {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  return window as unknown as StrokeAccumulatorDiagnosticsWindow;
+}
+
+function pushBoundedEntry<T>(entries: T[], entry: T, limit: number): void {
+  entries.push(entry);
+  if (entries.length > limit) {
+    entries.shift();
+  }
+}
+
+function resolvePendingDurationMs(nowMs: number, pendingSinceMs: number | null): number {
+  if (pendingSinceMs === null) {
+    return 0;
+  }
+  return nowMs - pendingSinceMs;
 }
 
 export interface DebugRect {
@@ -38,25 +65,16 @@ export function getStrokeAccumulatorNowMs(): number {
 }
 
 export function shouldLogStrokeAccumulatorDiagnostics(): boolean {
-  if (typeof window === 'undefined') return false;
-  return Boolean((window as unknown as { __gpuBrushDiag?: boolean }).__gpuBrushDiag);
+  return Boolean(getStrokeAccumulatorDiagnosticsWindow()?.__gpuBrushDiag);
 }
 
 export function getStrokeAccumulatorDiagnosticCopyBytesThreshold(): number {
-  if (typeof window === 'undefined') {
-    return DEFAULT_DIAGNOSTIC_COPY_BYTES_THRESHOLD;
-  }
-  const value = (window as unknown as { __gpuBrushDiagCopyBytesThreshold?: number })
-    .__gpuBrushDiagCopyBytesThreshold;
+  const value = getStrokeAccumulatorDiagnosticsWindow()?.__gpuBrushDiagCopyBytesThreshold;
   return readPositiveWindowNumber(value, DEFAULT_DIAGNOSTIC_COPY_BYTES_THRESHOLD);
 }
 
 export function getStrokeAccumulatorDiagnosticPendingThresholdMs(): number {
-  if (typeof window === 'undefined') {
-    return DEFAULT_DIAGNOSTIC_PENDING_THRESHOLD_MS;
-  }
-  const value = (window as unknown as { __gpuBrushDiagPendingMsThreshold?: number })
-    .__gpuBrushDiagPendingMsThreshold;
+  const value = getStrokeAccumulatorDiagnosticsWindow()?.__gpuBrushDiagPendingMsThreshold;
   return readPositiveWindowNumber(value, DEFAULT_DIAGNOSTIC_PENDING_THRESHOLD_MS);
 }
 
@@ -105,10 +123,7 @@ export function pushStrokeAccumulatorDiagnosticEvent(args: {
   logDiagnostics: boolean;
 }): void {
   const { events, kind, atMs, payload, forceLog = false, logDiagnostics } = args;
-  events.push({ kind, atMs, payload });
-  if (events.length > 40) {
-    events.shift();
-  }
+  pushBoundedEntry(events, { kind, atMs, payload }, 40);
 
   if (forceLog || logDiagnostics) {
     const logFn = forceLog ? console.error : console.warn;
@@ -122,10 +137,7 @@ export function recordStrokeAccumulatorSubmit(args: {
   atMs: number;
 }): void {
   const { submitHistory, label, atMs } = args;
-  submitHistory.push({ label, atMs });
-  if (submitHistory.length > 20) {
-    submitHistory.shift();
-  }
+  pushBoundedEntry(submitHistory, { label, atMs }, 20);
 }
 
 export function buildStrokeAccumulatorDebugRects(args: {
@@ -238,7 +250,7 @@ export function buildStrokeAccumulatorDiagnosticSnapshot(args: {
       strokeMaxCopyBytes: args.previewMaxCopyBytes,
       totalMaxCopyBytes: args.diagPreviewMaxCopyBytes,
       pending: args.previewUpdatePending,
-      pendingMs: args.previewPendingSinceMs === null ? 0 : args.nowMs - args.previewPendingSinceMs,
+      pendingMs: resolvePendingDurationMs(args.nowMs, args.previewPendingSinceMs),
     },
     dual: {
       strokeMaskCopyCount: args.dualMaskCopyCount,

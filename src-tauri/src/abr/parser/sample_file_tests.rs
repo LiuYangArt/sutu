@@ -1,17 +1,27 @@
 use super::AbrParser;
 
-pub(super) fn assert_parse_tahraart_abr() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+fn resolve_test_file_path(name: &str) -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()
-        .join("abr/tahraart.abr");
+        .join("abr")
+        .join(name)
+}
 
+fn read_test_file_or_skip(name: &str) -> Option<Vec<u8>> {
+    let path = resolve_test_file_path(name);
     if !path.exists() {
         eprintln!("Test file not found: {:?}, skipping test", path);
-        return;
+        return None;
     }
 
-    let data = std::fs::read(&path).expect("Failed to read test file");
+    Some(std::fs::read(&path).expect("Failed to read test file"))
+}
+
+pub(super) fn assert_parse_tahraart_abr() {
+    let Some(data) = read_test_file_or_skip("tahraart.abr") else {
+        return;
+    };
     let result = AbrParser::parse(&data);
 
     match result {
@@ -42,17 +52,9 @@ pub(super) fn assert_parse_tahraart_abr() {
 }
 
 pub(super) fn assert_parse_lingybrush_abr() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .join("abr/lingybrush.abr");
-
-    if !path.exists() {
-        eprintln!("Test file not found: {:?}, skipping test", path);
+    let Some(data) = read_test_file_or_skip("lingybrush.abr") else {
         return;
-    }
-
-    let data = std::fs::read(&path).expect("Failed to read test file");
+    };
     let result = AbrParser::parse(&data);
 
     match result {
@@ -71,17 +73,9 @@ pub(super) fn assert_parse_lingybrush_abr() {
 }
 
 pub(super) fn assert_parse_liuyang_shape_minimum_and_scatter_fallback() {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .join("abr/liuyang_paintbrushes.abr");
-
-    if !path.exists() {
-        eprintln!("Test file not found: {:?}, skipping test", path);
+    let Some(data) = read_test_file_or_skip("liuyang_paintbrushes.abr") else {
         return;
-    }
-
-    let data = std::fs::read(&path).expect("Failed to read test file");
+    };
     let abr_file = AbrParser::parse(&data).expect("Failed to parse ABR file");
 
     let minimum_probe = abr_file

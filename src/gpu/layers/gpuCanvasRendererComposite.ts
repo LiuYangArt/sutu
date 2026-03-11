@@ -57,6 +57,36 @@ export interface GpuCanvasRendererCompositeContext {
   recordBelowCacheMiss: () => void;
 }
 
+function resolveLayerCompositeTarget(
+  ctx: GpuCanvasRendererCompositeContext,
+  current: TileSourceRef
+): TileSourceRef {
+  if (current.source === 'work-a') {
+    return {
+      texture: ctx.workTileTextureB,
+      view: ctx.workTileViewB,
+      source: 'work-b',
+    };
+  }
+
+  return {
+    texture: ctx.workTileTextureA,
+    view: ctx.workTileViewA,
+    source: 'work-a',
+  };
+}
+
+function resolveTileViewport(
+  drawRegion: TileDrawRegion | undefined,
+  tileRect: TileRect
+): TileDrawRegion {
+  return drawRegion ?? { x: 0, y: 0, width: tileRect.width, height: tileRect.height };
+}
+
+function resolvePassLoadOp(loadExistingTarget: boolean | undefined): GPULoadOp {
+  return loadExistingTarget ? 'load' : 'clear';
+}
+
 export function resolveLayerTileRef(
   ctx: GpuCanvasRendererCompositeContext,
   layerId: string,
@@ -94,20 +124,7 @@ export function blendLayerIntoCurrent(
     return current;
   }
 
-  let target: TileSourceRef;
-  if (current.source === 'work-a') {
-    target = {
-      texture: ctx.workTileTextureB,
-      view: ctx.workTileViewB,
-      source: 'work-b',
-    };
-  } else {
-    target = {
-      texture: ctx.workTileTextureA,
-      view: ctx.workTileViewA,
-      source: 'work-a',
-    };
-  }
+  const target = resolveLayerCompositeTarget(ctx, current);
 
   renderLayerBlendPass(ctx, {
     encoder,
@@ -305,7 +322,7 @@ export function renderCompositePass(
       {
         view: targetView,
         clearValue: { r: 0, g: 0, b: 0, a: 0 },
-        loadOp: loadExistingTarget ? 'load' : 'clear',
+        loadOp: resolvePassLoadOp(loadExistingTarget),
         storeOp: 'store',
       },
     ],
@@ -313,7 +330,7 @@ export function renderCompositePass(
 
   pass.setPipeline(ctx.commitPipeline);
   pass.setBindGroup(0, bindGroup, [uniformOffset]);
-  const viewport = drawRegion ?? { x: 0, y: 0, width: tileRect.width, height: tileRect.height };
+  const viewport = resolveTileViewport(drawRegion, tileRect);
   pass.setViewport(viewport.x, viewport.y, viewport.width, viewport.height, 0, 1);
   pass.setScissorRect(viewport.x, viewport.y, viewport.width, viewport.height);
   pass.draw(6, 1, 0, 0);

@@ -23,6 +23,40 @@ function collectLiveGpuHistoryEntries(
   }
 }
 
+function resolveRendererPresentationSize(args: {
+  gpuDisplayActive: boolean;
+  gpuTilingPreviewRuntimeSupported: boolean;
+  tilingEnabled: boolean;
+  tilingPreviewEnabled: boolean;
+  width: number;
+  height: number;
+}): {
+  presentationWidth: number;
+  presentationHeight: number;
+} {
+  const {
+    gpuDisplayActive,
+    gpuTilingPreviewRuntimeSupported,
+    tilingEnabled,
+    tilingPreviewEnabled,
+    width,
+    height,
+  } = args;
+  const tilingPreviewDisplayActive =
+    gpuDisplayActive && tilingEnabled && tilingPreviewEnabled && gpuTilingPreviewRuntimeSupported;
+  if (!tilingPreviewDisplayActive) {
+    return {
+      presentationWidth: width,
+      presentationHeight: height,
+    };
+  }
+
+  return {
+    presentationWidth: Math.max(1, width * 3),
+    presentationHeight: Math.max(1, height * 3),
+  };
+}
+
 interface UseCanvasGpuHistoryBridgeParams {
   gpuAvailable: boolean;
   gpuDisplayActive: boolean;
@@ -126,10 +160,14 @@ export function useCanvasGpuHistoryBridge({
     }
 
     gpuRendererRef.current.resize(width, height);
-    const gpuTilingPreviewDisplayActive =
-      gpuDisplayActive && tilingEnabled && tilingPreviewEnabled && gpuTilingPreviewRuntimeSupported;
-    const presentationWidth = gpuTilingPreviewDisplayActive ? Math.max(1, width * 3) : width;
-    const presentationHeight = gpuTilingPreviewDisplayActive ? Math.max(1, height * 3) : height;
+    const { presentationWidth, presentationHeight } = resolveRendererPresentationSize({
+      gpuDisplayActive,
+      gpuTilingPreviewRuntimeSupported,
+      tilingEnabled,
+      tilingPreviewEnabled,
+      width,
+      height,
+    });
     gpuRendererRef.current.setPresentationSize(presentationWidth, presentationHeight);
   }, [
     gpuAvailable,

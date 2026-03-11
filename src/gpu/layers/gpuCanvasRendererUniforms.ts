@@ -71,6 +71,30 @@ export interface TransformUniformWriteArgs {
 
 const IDENTITY_TRANSFORM_MATRIX = [1, 0, 0, 0, 1, 0, 0, 0, 1] as const;
 
+function toUintFlag(value: boolean): number {
+  return value ? 1 : 0;
+}
+
+function clampUnitInterval(value: number): number {
+  if (!Number.isFinite(value)) {
+    return 1;
+  }
+  return Math.max(0, Math.min(1, value));
+}
+
+function normalizeHexColorInput(color: string): string {
+  const trimmed = color.trim();
+  const normalized = trimmed.startsWith('#') ? trimmed.slice(1) : trimmed;
+  if (normalized.length !== 3) {
+    return normalized;
+  }
+
+  return normalized
+    .split('')
+    .map((segment) => `${segment}${segment}`)
+    .join('');
+}
+
 export function createRendererUniformBuffer(args: {
   device: GPUDevice;
   label: string;
@@ -104,10 +128,10 @@ export function writeTileCompositeUniform(args: {
   view.setUint32(16, data.positionOriginX, true);
   view.setUint32(20, data.positionOriginY, true);
   view.setFloat32(24, data.strokeOpacity, true);
-  view.setUint32(28, data.applyDither ? 1 : 0, true);
+  view.setUint32(28, toUintFlag(data.applyDither), true);
   view.setFloat32(32, data.ditherStrength, true);
   view.setFloat32(36, data.renderScale, true);
-  view.setUint32(40, data.compositeMode === 'erase' ? 1 : 0, true);
+  view.setUint32(40, toUintFlag(data.compositeMode === 'erase'), true);
   device.queue.writeBuffer(buffer, offset, uniformData);
   return offset;
 }
@@ -154,7 +178,7 @@ export function writeGradientUniform(args: {
   view.setFloat32(24, data.endX, true);
   view.setFloat32(28, data.endY, true);
   view.setFloat32(32, data.opacity, true);
-  view.setUint32(36, data.ditherEnabled ? 1 : 0, true);
+  view.setUint32(36, toUintFlag(data.ditherEnabled), true);
   view.setFloat32(40, data.ditherStrength, true);
   view.setUint32(44, data.shape >>> 0, true);
   view.setUint32(48, data.blendMode >>> 0, true);
@@ -261,10 +285,10 @@ export function writeTransformUniform(args: {
   view.setFloat32(104, data.destinationQuad[6] ?? 0, true);
   view.setFloat32(108, data.destinationQuad[7] ?? 0, true);
 
-  view.setUint32(112, data.quality === 'commit' ? 1 : 0, true);
-  view.setUint32(116, data.clipToCell ? 1 : 0, true);
+  view.setUint32(112, toUintFlag(data.quality === 'commit'), true);
+  view.setUint32(116, toUintFlag(data.clipToCell), true);
   view.setFloat32(120, Math.max(0, data.sourceEdgePaddingPx), true);
-  view.setUint32(124, data.clampSourceSamplingToBounds ? 1 : 0, true);
+  view.setUint32(124, toUintFlag(data.clampSourceSamplingToBounds), true);
   device.queue.writeBuffer(buffer, offset, transformData);
   return offset;
 }
@@ -273,15 +297,8 @@ export function resolveSelectionFillColor(
   color: string,
   opacity: number
 ): [number, number, number, number] {
-  const alpha = Number.isFinite(opacity) ? Math.max(0, Math.min(1, opacity)) : 1;
-  const normalized = color.trim().startsWith('#') ? color.trim().slice(1) : color.trim();
-  const expanded =
-    normalized.length === 3
-      ? normalized
-          .split('')
-          .map((segment) => `${segment}${segment}`)
-          .join('')
-      : normalized;
+  const alpha = clampUnitInterval(opacity);
+  const expanded = normalizeHexColorInput(color);
   if (!/^[0-9a-fA-F]{6}$/.test(expanded)) {
     return [0, 0, 0, alpha];
   }

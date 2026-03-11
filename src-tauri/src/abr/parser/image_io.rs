@@ -4,6 +4,14 @@ use byteorder::{BigEndian, ReadBytesExt};
 
 use crate::abr::error::AbrError;
 
+fn skip_padded_section(cursor: &mut Cursor<&[u8]>, section_size: usize) -> Option<()> {
+    cursor.seek(SeekFrom::Current(section_size as i64)).ok()?;
+    if section_size % 2 != 0 {
+        cursor.seek(SeekFrom::Current(1)).ok()?;
+    }
+    Some(())
+}
+
 pub(super) fn read_raw_image(
     cursor: &mut Cursor<&[u8]>,
     width: u32,
@@ -86,19 +94,15 @@ pub(super) fn find_desc_section(data: &[u8]) -> Option<Vec<u8>> {
 
         let mut tag = [0u8; 4];
         cursor.read_exact(&mut tag).ok()?;
-        let tag_str = std::str::from_utf8(&tag).unwrap_or("????");
         let section_size = cursor.read_u32::<BigEndian>().ok()? as usize;
 
-        if tag_str == "desc" {
+        if &tag == b"desc" {
             let mut section = vec![0u8; section_size];
             cursor.read_exact(&mut section).ok()?;
             return Some(section);
         }
 
-        cursor.seek(SeekFrom::Current(section_size as i64)).ok()?;
-        if section_size % 2 != 0 {
-            cursor.seek(SeekFrom::Current(1)).ok()?;
-        }
+        skip_padded_section(&mut cursor, section_size)?;
     }
 
     None
