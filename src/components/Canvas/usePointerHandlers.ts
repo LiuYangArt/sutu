@@ -12,7 +12,6 @@ import { Layer } from '@/stores/document';
 import { useUiInteractionStore } from '@/stores/uiInteraction';
 import { LatencyProfiler } from '@/benchmark/LatencyProfiler';
 import { LayerRenderer } from '@/utils/layerRenderer';
-import { getCurrentWindow, isTauriRuntime } from '@/platform/adapter';
 import { parseNativeTabletSample } from './inputUtils';
 import { clientToCanvasPoint } from './canvasGeometry';
 import { getMostRecentTabletTrace, logTabletTrace } from '@/utils/tabletTrace';
@@ -46,6 +45,10 @@ import { processPointerDownCanvasEntry } from './inputSession/pointerDownCanvasE
 import { createPointerSessionLifecycle } from './inputSession/pointerSessionLifecycle';
 import { bindWindowPointerFallback } from './inputSession/windowPointerFallback';
 import { bindNonCanvasPointerLock } from './inputSession/nonCanvasPointerLock';
+import {
+  createFocusIsolationController,
+  subscribeWindowMoveIsolation,
+} from './inputSession/focusIsolationController';
 import { handlePointerUpFocusIsolation } from './inputSession/pointerUpFocusIsolation';
 import { processPointerUpOrchestrator } from './inputSession/pointerUpOrchestrator';
 import { createStrokeAsyncControl, getNowMs } from './inputSession/strokeAsyncControl';
@@ -667,90 +670,28 @@ export function usePointerHandlers({
     resetUnifiedIngress: resetNativeSessionRouter,
   });
 
-  const recoverFromNativeWaitStall = useCallback(
-    (params: {
-      reason: 'native_empty';
-      nativeEvent: PointerEvent;
-      mappedCanvas: { x: number; y: number };
-      readCursorSeq: number;
-      latestNativeSeq: number | null;
-      waitStreak: number;
-      missingStreak: number;
-    }): boolean => {
-      const nowMs = getNowMs();
-      if (nowMs < nativeWaitRebaseCooldownUntilMsRef.current) {
-        return false;
-      }
-      const cooldownUntilMs = nowMs + NATIVE_WAIT_REBASE_COOLDOWN_MS;
-      nativeWaitRebaseCooldownUntilMsRef.current = cooldownUntilMs;
-
-      usingRawInput.current = false;
-      nativeMissingInputStreakRef.current = 0;
-      nativeWaitInputStreakRef.current = 0;
-
-      teardownUnifiedIngressStroke(`pointermove.${params.reason}.rebase`);
-      const dropped = discardBufferedNativePoints(`pointermove.${params.reason}.rebase_discard`);
-      resetNativeIngressState();
-      endPointerSession(params.nativeEvent.pointerId);
-      // endPointerSession resets native wait counters; restore cooldown to prevent rebase storms.
-      nativeWaitRebaseCooldownUntilMsRef.current = cooldownUntilMs;
-      void requestFinishCurrentStroke();
-
-      logTabletTrace('frontend.pointermove.native_wait_rebase', {
-        reason: params.reason,
-        pointer_id: params.nativeEvent.pointerId,
-        mapped_canvas_x: params.mappedCanvas.x,
-        mapped_canvas_y: params.mappedCanvas.y,
-        read_cursor_seq: params.readCursorSeq,
-        latest_native_seq: params.latestNativeSeq,
-        wait_streak: params.waitStreak,
-        missing_streak: params.missingStreak,
-        dropped_raw_points: dropped.rawPoints.length,
-        dropped_read_cursor_seq: dropped.cursor.seq,
-        dropped_buffer_epoch: dropped.bufferEpoch,
-        cooldown_ms: NATIVE_WAIT_REBASE_COOLDOWN_MS,
-      });
-      return true;
-    },
-    [
-      usingRawInput,
-      teardownUnifiedIngressStroke,
-      discardBufferedNativePoints,
-      resetNativeIngressState,
-      endPointerSession,
-      requestFinishCurrentStroke,
-    ]
-  );
-
-  const enterFocusIsolation = useCallback(
-    (reason: string) => {
-      focusIsolationRef.current = true;
-
-      if (isPanningRef.current) {
-        setIsPanning(false);
-        panStartRef.current = null;
-      }
-
-      if (isZoomingRef.current) {
-        isZoomingRef.current = false;
-        zoomStartRef.current = null;
-      }
-
-      usingRawInput.current = false;
-      resetNativeWaitRecoveryState();
-      teardownUnifiedIngressStroke(`focus_isolation.${reason}`);
-      const dropped = discardBufferedNativePoints('focus_isolation.discard');
-      resetNativeIngressState();
-      endPointerSession();
-      void requestFinishCurrentStroke();
-
-      logTabletTrace('frontend.focus_isolation.enter', {
-        reason,
-        dropped_raw_points: dropped.rawPoints.length,
-        read_cursor_seq: dropped.cursor.seq,
-        buffer_epoch: dropped.bufferEpoch,
-      });
-    },
+  const { recoverFromNativeWaitStall, enterFocusIsolation, leaveFocusIsolation } = useMemo(
+    () =>
+      createFocusIsolationController({
+        focusIsolationRef,
+        isPanningRef,
+        setIsPanning,
+        panStartRef,
+        isZoomingRef,
+        zoomStartRef,
+        usingRawInput,
+        nativeMissingInputStreakRef,
+        nativeWaitInputStreakRef,
+        nativeWaitRebaseCooldownUntilMsRef,
+        nativeWaitRebaseCooldownMs: NATIVE_WAIT_REBASE_COOLDOWN_MS,
+        getNowMs,
+        teardownUnifiedIngressStroke,
+        discardBufferedNativePoints,
+        resetNativeIngressState,
+        endPointerSession,
+        requestFinishCurrentStroke,
+        resetNativeWaitRecoveryState,
+      }),
     [
       setIsPanning,
       panStartRef,
@@ -766,71 +707,7 @@ export function usePointerHandlers({
     ]
   );
 
-  const leaveFocusIsolation = useCallback(
-    (nativeEvent: PointerEvent): boolean => {
-      if (!focusIsolationRef.current) {
-        return true;
-      }
-      if (!nativeEvent.isTrusted) {
-        logTabletTrace('frontend.focus_isolation.block_untrusted_pointerdown', {
-          pointer_id: nativeEvent.pointerId,
-          client_x: nativeEvent.clientX,
-          client_y: nativeEvent.clientY,
-          event_type: nativeEvent.type,
-        });
-        return false;
-      }
-
-      focusIsolationRef.current = false;
-      resetNativeIngressState();
-      logTabletTrace('frontend.focus_isolation.exit', {
-        pointer_id: nativeEvent.pointerId,
-        client_x: nativeEvent.clientX,
-        client_y: nativeEvent.clientY,
-      });
-      return true;
-    },
-    [resetNativeIngressState]
-  );
-
-  useEffect(() => {
-    if (!isTauriRuntime()) {
-      return;
-    }
-
-    let disposed = false;
-    let unlisten: (() => void) | null = null;
-
-    const registerWindowMoveIsolation = async () => {
-      try {
-        const appWindow = getCurrentWindow();
-        const teardown = await appWindow.onMoved(() => {
-          if (focusIsolationRef.current) {
-            return;
-          }
-          enterFocusIsolation('window_moved');
-        });
-
-        if (disposed) {
-          teardown();
-          return;
-        }
-
-        unlisten = teardown;
-      } catch (error) {
-        console.warn('[Pointer] Failed to register window move isolation', error);
-      }
-    };
-
-    void registerWindowMoveIsolation();
-
-    return () => {
-      disposed = true;
-      if (unlisten) {
-        unlisten();
-      }
-    };
-  }, [enterFocusIsolation]);
+  useEffect(() => subscribeWindowMoveIsolation(enterFocusIsolation), [enterFocusIsolation]);
 
   const readColorAt = useCallback(
     async (canvasX: number, canvasY: number): Promise<string | null> => {
