@@ -1,0 +1,4 @@
+interface:
+  display_name: "Code Change Verification"
+  short_description: "Run deterministic verification checks for code changes"
+  default_prompt: "Use $code-change-verification to verify the current code changes, choose the smallest safe profile, and report the structured result."

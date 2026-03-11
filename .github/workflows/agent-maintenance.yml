@@ -1,0 +1,63 @@
+name: Agent Maintenance
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Agent maintenance mode'
+        required: true
+        default: verify
+        type: choice
+        options:
+          - verify
+          - task-report
+          - playbook-audit
+          - playbook-scaffold
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+
+concurrency:
+  group: agent-maintenance-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  run-agent-maintenance:
+    name: Run agent maintenance
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'pnpm'
+
+      - name: Enable Corepack
+        run: corepack enable
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run verification profile
+        if: ${{ inputs.mode == 'verify' }}
+        run: node .agents/skills/code-change-verification/scripts/verify_code_change.mjs --profile standard --json
+
+      - name: Run task report
+        if: ${{ inputs.mode == 'task-report' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/local-daily-priority.mjs
+
+      - name: Run playbook audit
+        if: ${{ inputs.mode == 'playbook-audit' }}
+        run: node .agents/skills/agent-workflow-playbook/scripts/audit_agent_workflow.mjs --mode audit-only --format markdown
+
+      - name: Run playbook scaffold
+        if: ${{ inputs.mode == 'playbook-scaffold' }}
+        run: node .agents/skills/agent-workflow-playbook/scripts/audit_agent_workflow.mjs --mode scaffold --format markdown

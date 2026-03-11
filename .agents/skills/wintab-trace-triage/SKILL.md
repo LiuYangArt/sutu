@@ -57,3 +57,13 @@ node scripts/debug/analyze-tablet-trace.mjs --file "C:\Users\LiuYang\AppData\Roa
 - Not tagging test action count (cannot map strokes to failures).
 - Making fixes before proving which boundary fails.
 - Mixing old and new traces in one file without tail filtering.
+
+## Output Contract
+
+Return these fields for stable handoff:
+
+- `status`: `success | partial | failed`
+- `summary`: one-line boundary diagnosis
+- `artifacts`: trace file path and analyzer output location
+- `next_action`: precise fix direction (backend emit / frontend consume / dab emit)
+- `retry_command`: analyzer command with concrete file path

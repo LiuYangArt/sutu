@@ -28,6 +28,12 @@ Dry run:
 node .agents/skills/web-preview-deploy/scripts/deploy_web_preview.mjs --dry-run
 ```
 
+Machine-readable output:
+
+```bash
+node .agents/skills/web-preview-deploy/scripts/deploy_web_preview.mjs --json
+```
+
 ## Workflow
 
 1. Resolve current Git branch automatically when `--branch` is omitted.
@@ -35,6 +41,16 @@ node .agents/skills/web-preview-deploy/scripts/deploy_web_preview.mjs --dry-run
 3. Otherwise set `CF_PAGES_BRANCH` to the branch name for preview deployment.
 4. Invoke `dev/dev.bat deploy-web` (Windows) or `dev/dev.sh deploy-web` (macOS/Linux).
 5. Return deployment output and URL to the user.
+
+## Output Contract
+
+Return or print these fields whenever possible:
+
+- `status`: `success | failed`
+- `summary`: one-line result
+- `artifacts`: preview or production URL when available
+- `next_action`: what the caller should do next
+- `retry_command`: exact rerun command
 
 ## Safety Rules
 

@@ -5,15 +5,35 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 
+let JSON_MODE = false;
+
 function logStep(message) {
+  if (JSON_MODE) return;
   console.log(`[web-preview-cleanup] ${message}`);
 }
 
 function warnStep(message) {
+  if (JSON_MODE) return;
   console.warn(`[web-preview-cleanup] WARN: ${message}`);
 }
 
 function fail(message) {
+  if (JSON_MODE) {
+    console.log(
+      JSON.stringify(
+        {
+          status: "failed",
+          summary: message,
+          artifacts: [],
+          next_action: "Fix credentials or command arguments and retry.",
+          retry_command: "",
+        },
+        null,
+        2,
+      ),
+    );
+    process.exit(1);
+  }
   console.error(`[web-preview-cleanup] ERROR: ${message}`);
   process.exit(1);
 }
@@ -24,12 +44,17 @@ function parseArgs(argv) {
     branch: "",
     repoRoot: "",
     dryRun: false,
+    json: false,
   };
 
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === "--dry-run") {
       options.dryRun = true;
+      continue;
+    }
+    if (arg === "--json") {
+      options.json = true;
       continue;
     }
     if (arg === "--project-name") {
@@ -58,6 +83,7 @@ function parseArgs(argv) {
           "  --branch <name>         Branch to clean (default: current git branch)",
           "  --repo-root <path>      Repo root path (default: auto-detect)",
           "  --dry-run               Print planned deletions only",
+          "  --json                  Print machine-readable output",
         ].join("\n")
       );
       process.exit(0);
@@ -287,9 +313,11 @@ function getWhoAmI(repoRoot) {
 
 async function main() {
   const options = parseArgs(process.argv.slice(2));
+  JSON_MODE = options.json;
   const repoRoot = resolveRepoRoot(options.repoRoot);
   const branch = resolveBranch(options.branch, repoRoot);
   const whoami = getWhoAmI(repoRoot);
+  const retryCommand = `node .agents/skills/web-preview-cleanup/scripts/cleanup_web_preview.mjs --project-name ${options.projectName} --branch ${branch}`;
 
   logStep(`Repo root: ${repoRoot}`);
   logStep(`Project: ${options.projectName}`);
@@ -300,6 +328,22 @@ async function main() {
   const targets = allPreviewDeployments.filter((item) => item.branch === branch && item.id);
 
   if (targets.length === 0) {
+    if (options.json) {
+      console.log(
+        JSON.stringify(
+          {
+            status: "success",
+            summary: `No preview deployments found for branch '${branch}'.`,
+            artifacts: [],
+            next_action: "No cleanup action required.",
+            retry_command: retryCommand,
+          },
+          null,
+          2,
+        ),
+      );
+      return;
+    }
     logStep(`No preview deployments found for branch '${branch}'.`);
     return;
   }
@@ -310,6 +354,22 @@ async function main() {
   }
 
   if (options.dryRun) {
+    if (options.json) {
+      console.log(
+        JSON.stringify(
+          {
+            status: "success",
+            summary: `Dry run completed for ${targets.length} deployment(s).`,
+            artifacts: targets.map((item) => item.id),
+            next_action: "Run the same command without --dry-run to execute deletion.",
+            retry_command: `${retryCommand} --dry-run`,
+          },
+          null,
+          2,
+        ),
+      );
+      return;
+    }
     logStep("Dry run enabled. No deployment was deleted.");
     return;
   }
@@ -378,7 +438,38 @@ async function main() {
   }
 
   if (failureCount > 0 || remaining.length > 0) {
+    if (options.json) {
+      console.log(
+        JSON.stringify(
+          {
+            status: "partial",
+            summary: `Cleanup completed with failures=${failureCount}, remaining=${remaining.length}.`,
+            artifacts: remaining.map((item) => ({ id: item.id, url: item.url })),
+            next_action: "Inspect warnings, verify token/auth, then rerun cleanup.",
+            retry_command: retryCommand,
+          },
+          null,
+          2,
+        ),
+      );
+    }
     process.exit(1);
+  }
+
+  if (options.json) {
+    console.log(
+      JSON.stringify(
+        {
+          status: "success",
+          summary: `Branch '${branch}' preview deployments cleaned.`,
+          artifacts: targets.map((item) => item.id),
+          next_action: "Optional: verify Cloudflare Pages dashboard has no stale preview links.",
+          retry_command: retryCommand,
+        },
+        null,
+        2,
+      ),
+    );
   }
 }
 
