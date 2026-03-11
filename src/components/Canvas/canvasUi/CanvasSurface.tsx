@@ -1,0 +1,402 @@
+import React from 'react';
+import { SelectionOverlay } from '../SelectionOverlay';
+import { SelectionContextMenu } from '../SelectionContextMenu';
+import { BrushQuickPanel } from '../BrushQuickPanel';
+import { TransformOverlay } from '../TransformOverlay';
+import {
+  TRANSFORM_CONTEXT_MENU_ACTIONS,
+  TRANSFORM_CONTEXT_MENU_MODES,
+  type TransformContextMenuActionId,
+} from './contextMenuConfig';
+
+interface MenuState {
+  open: boolean;
+  x: number;
+  y: number;
+}
+
+interface FreeTransformSurfaceState {
+  isActive: boolean;
+  session: React.ComponentProps<typeof TransformOverlay>['session'];
+  previewSelectionPaths: React.ComponentProps<typeof TransformOverlay>['previewSelectionPaths'];
+}
+
+interface CanvasSurfaceProps {
+  containerRef: React.RefObject<HTMLDivElement>;
+  canvasRef: React.RefObject<HTMLCanvasElement>;
+  gpuCanvasRef: React.RefObject<HTMLCanvasElement>;
+  tilingPreviewCanvasRef: React.RefObject<HTMLCanvasElement>;
+  gradientPreviewCanvasRef: React.RefObject<HTMLCanvasElement>;
+  brushCursorRef: React.RefObject<HTMLDivElement>;
+  eyedropperCursorRef: React.RefObject<HTMLDivElement>;
+  transformContextMenuRef: React.RefObject<HTMLDivElement>;
+  width: number;
+  height: number;
+  offsetX: number;
+  offsetY: number;
+  displayScale: number;
+  clipPathKey: string;
+  cursorStyle: React.CSSProperties['cursor'];
+  viewportStyle: React.CSSProperties;
+  tilingCenterFrameStyle: React.CSSProperties;
+  tilingPreviewActive: boolean;
+  gpuDisplayActive: boolean;
+  gpuCanvasDisplayWidth: number;
+  gpuCanvasDisplayHeight: number;
+  showGpuCanvas: boolean;
+  gpuTilingPreviewDisplayActive: boolean;
+  showDomCursor: boolean;
+  showEyedropperDomCursor: boolean;
+  resolvedDomCursorPath: string | null;
+  currentSize: number;
+  brushRoundness: number;
+  brushAngle: number;
+  brushQuickPanelOpen: boolean;
+  brushQuickPanelAnchor: { x: number; y: number };
+  brushQuickPanelHovering: boolean;
+  transformContextMenu: MenuState;
+  selectionContextMenu: MenuState;
+  freeTransform: FreeTransformSurfaceState;
+  pendingSelectionAutoFillPreview: React.ComponentProps<
+    typeof SelectionOverlay
+  >['latchedFillPreview'];
+  hasSelection: boolean;
+  isSelectionMoving: boolean;
+  isCreatingSelection: boolean;
+  selectionMaskPending: boolean;
+  isSelectionContextMenuTool: boolean;
+  onCanvasPointerDown: React.PointerEventHandler<HTMLDivElement>;
+  onCanvasPointerMove: React.PointerEventHandler<HTMLDivElement>;
+  onCanvasPointerUp: React.PointerEventHandler<HTMLDivElement>;
+  onCanvasPointerCancel: React.PointerEventHandler<HTMLDivElement>;
+  onCanvasLostPointerCapture: React.PointerEventHandler<HTMLDivElement>;
+  onCanvasContextMenu: React.MouseEventHandler<HTMLDivElement>;
+  onCanvasDoubleClick: React.MouseEventHandler<HTMLDivElement>;
+  onCloseBrushQuickPanel: () => void;
+  onBrushQuickPanelHoveringChange: (hovering: boolean) => void;
+  onCloseTransformContextMenu: () => void;
+  onCloseSelectionContextMenu: () => void;
+  onRunTransformContextAction: (actionId: TransformContextMenuActionId) => void;
+  onSetTransformModeLock: (mode: (typeof TRANSFORM_CONTEXT_MENU_MODES)[number]) => void;
+  t: (key: string) => string;
+}
+
+export function CanvasSurface({
+  containerRef,
+  canvasRef,
+  gpuCanvasRef,
+  tilingPreviewCanvasRef,
+  gradientPreviewCanvasRef,
+  brushCursorRef,
+  eyedropperCursorRef,
+  transformContextMenuRef,
+  width,
+  height,
+  offsetX,
+  offsetY,
+  displayScale,
+  clipPathKey,
+  cursorStyle,
+  viewportStyle,
+  tilingCenterFrameStyle,
+  tilingPreviewActive,
+  gpuDisplayActive,
+  gpuCanvasDisplayWidth,
+  gpuCanvasDisplayHeight,
+  showGpuCanvas,
+  gpuTilingPreviewDisplayActive,
+  showDomCursor,
+  showEyedropperDomCursor,
+  resolvedDomCursorPath,
+  currentSize,
+  brushRoundness,
+  brushAngle,
+  brushQuickPanelOpen,
+  brushQuickPanelAnchor,
+  brushQuickPanelHovering,
+  transformContextMenu,
+  selectionContextMenu,
+  freeTransform,
+  pendingSelectionAutoFillPreview,
+  hasSelection,
+  isSelectionMoving,
+  isCreatingSelection,
+  selectionMaskPending,
+  isSelectionContextMenuTool,
+  onCanvasPointerDown,
+  onCanvasPointerMove,
+  onCanvasPointerUp,
+  onCanvasPointerCancel,
+  onCanvasLostPointerCapture,
+  onCanvasContextMenu,
+  onCanvasDoubleClick,
+  onCloseBrushQuickPanel,
+  onBrushQuickPanelHoveringChange,
+  onCloseTransformContextMenu,
+  onCloseSelectionContextMenu,
+  onRunTransformContextAction,
+  onSetTransformModeLock,
+  t,
+}: CanvasSurfaceProps) {
+  return (
+    <div
+      ref={containerRef}
+      className="canvas-container"
+      tabIndex={-1}
+      onPointerDown={onCanvasPointerDown}
+      onPointerMove={onCanvasPointerMove}
+      onPointerUp={onCanvasPointerUp}
+      onPointerCancel={onCanvasPointerCancel}
+      onLostPointerCapture={onCanvasLostPointerCapture}
+      onContextMenu={onCanvasContextMenu}
+      onDoubleClick={onCanvasDoubleClick}
+      style={{ cursor: cursorStyle }}
+    >
+      <div className="canvas-checkerboard" style={{ clipPath: clipPathKey }} />
+      {!freeTransform.isActive ? (
+        <SelectionOverlay
+          scale={displayScale}
+          offsetX={offsetX}
+          offsetY={offsetY}
+          latchedFillPreview={pendingSelectionAutoFillPreview}
+        />
+      ) : null}
+      <TransformOverlay
+        session={freeTransform.session}
+        scale={displayScale}
+        offsetX={offsetX}
+        offsetY={offsetY}
+        previewSelectionPaths={freeTransform.previewSelectionPaths}
+      />
+      <div className="canvas-viewport" style={viewportStyle}>
+        <canvas
+          ref={tilingPreviewCanvasRef}
+          width={Math.max(1, width * 3)}
+          height={Math.max(1, height * 3)}
+          className="tiling-preview-canvas"
+          data-testid="tiling-preview-canvas"
+          style={{
+            display: tilingPreviewActive && !gpuDisplayActive ? 'block' : 'none',
+            left: -width,
+            top: -height,
+          }}
+        />
+        <canvas
+          ref={gpuCanvasRef}
+          width={gpuCanvasDisplayWidth}
+          height={gpuCanvasDisplayHeight}
+          className="gpu-canvas"
+          data-testid="gpu-canvas"
+          style={{
+            display: showGpuCanvas ? 'block' : 'none',
+            left: gpuTilingPreviewDisplayActive ? -width : 0,
+            top: gpuTilingPreviewDisplayActive ? -height : 0,
+          }}
+        />
+        <canvas
+          ref={canvasRef}
+          width={width}
+          height={height}
+          className="main-canvas"
+          data-testid="main-canvas"
+        />
+        <canvas
+          ref={gradientPreviewCanvasRef}
+          width={width}
+          height={height}
+          className="gradient-preview-canvas"
+          data-testid="gradient-preview-canvas"
+        />
+        {tilingPreviewActive ? (
+          <div
+            className="tiling-center-frame"
+            data-testid="tiling-center-frame"
+            style={tilingCenterFrameStyle}
+          />
+        ) : null}
+      </div>
+      {showDomCursor && !brushQuickPanelHovering && (
+        <div
+          ref={brushCursorRef}
+          className={`brush-cursor ${resolvedDomCursorPath ? 'brush-cursor--texture' : ''}`}
+          style={{
+            width: currentSize * displayScale,
+            height: currentSize * displayScale * (brushRoundness / 100),
+          }}
+        >
+          {resolvedDomCursorPath ? (
+            <svg
+              key={resolvedDomCursorPath.slice(0, 50)}
+              width="100%"
+              height="100%"
+              viewBox="-0.5 -0.5 1 1"
+              preserveAspectRatio="none"
+              style={{
+                position: 'absolute',
+                top: 0,
+                left: 0,
+                overflow: 'visible',
+                transform: `rotate(${brushAngle}deg)`,
+              }}
+            >
+              <path
+                d={resolvedDomCursorPath}
+                fill="none"
+                stroke="rgba(255,255,255,0.9)"
+                strokeWidth={1.5}
+                vectorEffect="non-scaling-stroke"
+              />
+              <path
+                d={resolvedDomCursorPath}
+                fill="none"
+                stroke="rgba(0,0,0,0.8)"
+                strokeWidth={1}
+                vectorEffect="non-scaling-stroke"
+              />
+            </svg>
+          ) : (
+            <div
+              className="brush-cursor__ellipse"
+              style={{
+                width: '100%',
+                height: '100%',
+                borderRadius: '50%',
+                border: '1px solid var(--border-strong)',
+                boxShadow: '0 0 0 1px rgba(0, 0, 0, 0.5)',
+                transform: `rotate(${brushAngle}deg)`,
+              }}
+            />
+          )}
+        </div>
+      )}
+      {showEyedropperDomCursor && !brushQuickPanelHovering && (
+        <div
+          ref={eyedropperCursorRef}
+          className="eyedropper-cursor"
+          style={{
+            position: 'fixed',
+            left: 0,
+            top: 0,
+            pointerEvents: 'none',
+            zIndex: 'var(--z-overlay)',
+            width: 24,
+            height: 24,
+          }}
+        >
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+            <path
+              d="m2 22 1-1h3l9-9"
+              stroke="black"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            <path
+              d="m2 22 1-1h3l9-9"
+              stroke="white"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            <path
+              d="M3 21v-3l9-9"
+              stroke="black"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            <path
+              d="M3 21v-3l9-9"
+              stroke="white"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            <path
+              d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z"
+              stroke="black"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            <path
+              d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z"
+              fill="white"
+              stroke="white"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+        </div>
+      )}
+      {transformContextMenu.open && freeTransform.isActive && (
+        <div
+          ref={transformContextMenuRef}
+          className="layer-context-menu"
+          style={{
+            position: 'fixed',
+            left: transformContextMenu.x,
+            top: transformContextMenu.y,
+          }}
+          onPointerDown={(event) => {
+            event.stopPropagation();
+          }}
+          onContextMenu={(event) => {
+            event.preventDefault();
+          }}
+        >
+          {TRANSFORM_CONTEXT_MENU_MODES.map((mode) => {
+            const isActive = freeTransform.session?.modeLock === mode;
+            return (
+              <button
+                key={mode}
+                type="button"
+                className="context-menu-item"
+                onClick={() => {
+                  onSetTransformModeLock(mode);
+                  onCloseTransformContextMenu();
+                }}
+                aria-current={isActive}
+              >
+                {t(`transform.mode.${mode}`)}
+              </button>
+            );
+          })}
+          <div
+            aria-hidden="true"
+            style={{ height: 1, margin: '4px 8px', background: 'rgba(255, 255, 255, 0.18)' }}
+          />
+          {TRANSFORM_CONTEXT_MENU_ACTIONS.map((action) => (
+            <button
+              key={action.id}
+              type="button"
+              className="context-menu-item"
+              onClick={() => {
+                onRunTransformContextAction(action.id);
+              }}
+            >
+              {t(action.labelKey)}
+            </button>
+          ))}
+        </div>
+      )}
+      <SelectionContextMenu
+        open={selectionContextMenu.open && isSelectionContextMenuTool && !freeTransform.isActive}
+        x={selectionContextMenu.x}
+        y={selectionContextMenu.y}
+        canFreeTransform={hasSelection}
+        canDeselect={hasSelection}
+        canCancel={hasSelection || isSelectionMoving || isCreatingSelection || selectionMaskPending}
+        onClose={onCloseSelectionContextMenu}
+      />
+      <BrushQuickPanel
+        isOpen={brushQuickPanelOpen}
+        anchorX={brushQuickPanelAnchor.x}
+        anchorY={brushQuickPanelAnchor.y}
+        onRequestClose={onCloseBrushQuickPanel}
+        onHoveringChange={onBrushQuickPanelHoveringChange}
+      />
+    </div>
+  );
+}
