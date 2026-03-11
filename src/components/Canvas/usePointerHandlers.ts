@@ -319,6 +319,8 @@ export function usePointerHandlers({
   const DUPLICATE_POINTERDOWN_IGNORE_WINDOW_MS = 120;
   const NATIVE_SEED_MAX_TIME_DELTA_US = 300_000;
   const NATIVE_SEED_MAX_DISTANCE_PX = 180;
+  const NATIVE_WAIT_REBASE_STREAK_THRESHOLD = 6;
+  const NATIVE_WAIT_REBASE_COOLDOWN_MS = 120;
   const activePointerIdRef = useRef<number | null>(null);
   const activeSessionBackendRef = useRef<string | null>(null);
   const sessionStartedWithoutTrustedDownRef = useRef<boolean>(false);
@@ -330,6 +332,8 @@ export function usePointerHandlers({
   const finishingStrokePromiseRef = useRef<Promise<void> | null>(null);
   const strokeBootstrapPromiseRef = useRef<Promise<void> | null>(null);
   const nativeMissingInputStreakRef = useRef(0);
+  const nativeWaitInputStreakRef = useRef(0);
+  const nativeWaitRebaseCooldownUntilMsRef = useRef(0);
   const nativeConsumeCountersRef = useRef({
     nativeTickConsumeCount: 0,
     nativePumpConsumeCount: 0,
@@ -629,6 +633,9 @@ export function usePointerHandlers({
       sessionStartedWithoutTrustedDownRef.current = !isTrusted;
       setActivePointerId(pointerId);
       trySetPointerCapture(pointerId, isTrusted);
+      nativeMissingInputStreakRef.current = 0;
+      nativeWaitInputStreakRef.current = 0;
+      nativeWaitRebaseCooldownUntilMsRef.current = 0;
     },
     [setActivePointerId, trySetPointerCapture]
   );
@@ -676,6 +683,9 @@ export function usePointerHandlers({
         sessionStartedWithoutTrustedDownRef.current = false;
         clearSessionLaneMeta();
         invalidateEyedropperSession();
+        nativeMissingInputStreakRef.current = 0;
+        nativeWaitInputStreakRef.current = 0;
+        nativeWaitRebaseCooldownUntilMsRef.current = 0;
       }
     },
     [
@@ -746,6 +756,7 @@ export function usePointerHandlers({
     consumeNativeRoutedPoints,
     discardNativeRoutedPoints,
     endUnifiedStroke,
+    armStaleTailIsolation,
     getCursorSnapshot: getIngressCursorSnapshot,
     resetUnifiedIngress: resetNativeSessionRouter,
     routePointerIngressPoints,
@@ -765,6 +776,66 @@ export function usePointerHandlers({
     resetUnifiedIngress: resetNativeSessionRouter,
   });
 
+  const resetNativeWaitRecoveryState = useCallback(() => {
+    nativeMissingInputStreakRef.current = 0;
+    nativeWaitInputStreakRef.current = 0;
+    nativeWaitRebaseCooldownUntilMsRef.current = 0;
+  }, []);
+
+  const recoverFromNativeWaitStall = useCallback(
+    (params: {
+      reason: 'native_empty';
+      nativeEvent: PointerEvent;
+      mappedCanvas: { x: number; y: number };
+      readCursorSeq: number;
+      latestNativeSeq: number | null;
+      waitStreak: number;
+      missingStreak: number;
+    }): boolean => {
+      const nowMs = getNowMs();
+      if (nowMs < nativeWaitRebaseCooldownUntilMsRef.current) {
+        return false;
+      }
+      nativeWaitRebaseCooldownUntilMsRef.current = nowMs + NATIVE_WAIT_REBASE_COOLDOWN_MS;
+
+      usingRawInput.current = false;
+      nativeMissingInputStreakRef.current = 0;
+      nativeWaitInputStreakRef.current = 0;
+
+      teardownUnifiedIngressStroke(`pointermove.${params.reason}.rebase`);
+      const dropped = discardBufferedNativePoints(`pointermove.${params.reason}.rebase_discard`);
+      resetNativeIngressState();
+      endPointerSession(params.nativeEvent.pointerId);
+      void requestFinishCurrentStroke();
+
+      logTabletTrace('frontend.pointermove.native_wait_rebase', {
+        reason: params.reason,
+        pointer_id: params.nativeEvent.pointerId,
+        mapped_canvas_x: params.mappedCanvas.x,
+        mapped_canvas_y: params.mappedCanvas.y,
+        read_cursor_seq: params.readCursorSeq,
+        latest_native_seq: params.latestNativeSeq,
+        wait_streak: params.waitStreak,
+        missing_streak: params.missingStreak,
+        dropped_raw_points: dropped.rawPoints.length,
+        dropped_read_cursor_seq: dropped.cursor.seq,
+        dropped_buffer_epoch: dropped.bufferEpoch,
+        cooldown_ms: NATIVE_WAIT_REBASE_COOLDOWN_MS,
+      });
+      return true;
+    },
+    [
+      getNowMs,
+      usingRawInput,
+      teardownUnifiedIngressStroke,
+      discardBufferedNativePoints,
+      resetNativeIngressState,
+      endPointerSession,
+      requestFinishCurrentStroke,
+      resetNativeWaitRecoveryState,
+    ]
+  );
+
   const enterFocusIsolation = useCallback(
     (reason: string) => {
       focusIsolationRef.current = true;
@@ -780,7 +851,7 @@ export function usePointerHandlers({
       }
 
       usingRawInput.current = false;
-      nativeMissingInputStreakRef.current = 0;
+      resetNativeWaitRecoveryState();
       teardownUnifiedIngressStroke(`focus_isolation.${reason}`);
       const dropped = discardBufferedNativePoints('focus_isolation.discard');
       resetNativeIngressState();
@@ -1315,18 +1386,28 @@ export function usePointerHandlers({
             ? latestNativePoint.seq
             : null;
         const readCursorSeq = getIngressCursorSnapshot().seq;
+        const nativeCursorAheadOfBuffer =
+          typeof latestNativeSeq === 'number' &&
+          Number.isFinite(latestNativeSeq) &&
+          latestNativeSeq < readCursorSeq;
         const hasNewNativeSample =
           typeof latestNativeSeq !== 'number' || !Number.isFinite(latestNativeSeq)
             ? true
             : latestNativeSeq > readCursorSeq;
-        if (!hasNewNativeSample) {
+        if (!hasNewNativeSample && !nativeCursorAheadOfBuffer) {
+          // latest_native_seq == read_cursor_seq is a valid steady state between packets.
+          // Rebase here can split an in-progress stroke, so keep observing only.
           nativeMissingInputStreakRef.current = 0;
+          nativeWaitInputStreakRef.current = hasPointerContact
+            ? nativeWaitInputStreakRef.current + 1
+            : 0;
           if (hasPointerContact) {
             logTabletTrace('frontend.pointermove.native_wait', {
               pointer_id: nativeEvent.pointerId,
               active_pointer_id: activePointerId,
               read_cursor_seq: readCursorSeq,
               latest_native_seq: latestNativeSeq,
+              wait_streak: nativeWaitInputStreakRef.current,
               pointer_contact: hasPointerContact,
               mapped_canvas_x: mappedHoverPoint.x,
               mapped_canvas_y: mappedHoverPoint.y,
@@ -1336,9 +1417,25 @@ export function usePointerHandlers({
           }
           return;
         }
+        if (nativeCursorAheadOfBuffer) {
+          logTabletTrace('frontend.pointermove.native_cursor_rewind_rebase', {
+            pointer_id: nativeEvent.pointerId,
+            active_pointer_id: activePointerId,
+            read_cursor_seq: readCursorSeq,
+            latest_native_seq: latestNativeSeq,
+            pointer_contact: hasPointerContact,
+            mapped_canvas_x: mappedHoverPoint.x,
+            mapped_canvas_y: mappedHoverPoint.y,
+            pressure: nativeEvent.pressure,
+            buttons: nativeEvent.buttons,
+          });
+        }
         const nativeBatch = consumeNativeRoutedPoints('pointermove');
         const resolvedNativePoints = nativeBatch.events;
         if (resolvedNativePoints.length === 0) {
+          nativeWaitInputStreakRef.current = hasPointerContact
+            ? nativeWaitInputStreakRef.current + 1
+            : 0;
           nativeMissingInputStreakRef.current = hasPointerContact
             ? nativeMissingInputStreakRef.current + 1
             : 0;
@@ -1354,6 +1451,7 @@ export function usePointerHandlers({
             read_cursor_seq: nativeBatch.cursor.seq,
             buffer_epoch: nativeBatch.bufferEpoch,
             buffered_native_points: nativeBatch.rawPoints.length,
+            wait_streak: nativeWaitInputStreakRef.current,
             missing_streak: nativeMissingInputStreakRef.current,
             pointer_contact: hasPointerContact,
             mapped_canvas_x: mappedHoverPoint.x,
@@ -1373,9 +1471,24 @@ export function usePointerHandlers({
               buttons: nativeEvent.buttons,
             });
           }
+          if (
+            hasPointerContact &&
+            nativeWaitInputStreakRef.current >= NATIVE_WAIT_REBASE_STREAK_THRESHOLD &&
+            recoverFromNativeWaitStall({
+              reason: 'native_empty',
+              nativeEvent,
+              mappedCanvas: mappedHoverPoint,
+              readCursorSeq: nativeBatch.cursor.seq,
+              latestNativeSeq,
+              waitStreak: nativeWaitInputStreakRef.current,
+              missingStreak: nativeMissingInputStreakRef.current,
+            })
+          ) {
+            return;
+          }
           return;
         }
-        nativeMissingInputStreakRef.current = 0;
+        resetNativeWaitRecoveryState();
 
         let firstNativeConsumed: {
           seq: number;
@@ -1611,6 +1724,8 @@ export function usePointerHandlers({
       finalizeQueuedPoint,
       getDecisionLabels,
       recordSessionDrop,
+      recoverFromNativeWaitStall,
+      resetNativeWaitRecoveryState,
     ]
   );
 
@@ -1947,9 +2062,17 @@ export function usePointerHandlers({
       return undefined;
     }
 
-    let lastIngressTick = useTabletStore.getState().nativeIngressTick;
+    const initialState = useTabletStore.getState();
+    let lastIngressTick = initialState.nativeIngressTick;
+    let lastInProximity = initialState.inProximity;
     const unsubscribe = subscribeStore((state) => {
-      if (state.nativeIngressTick === lastIngressTick) {
+      const proximityChanged = state.inProximity !== lastInProximity;
+      const exitedProximity = lastInProximity === true && state.inProximity === false;
+      lastInProximity = state.inProximity;
+      if (exitedProximity) {
+        armStaleTailIsolation('proximity_leave');
+      }
+      if (!proximityChanged && state.nativeIngressTick === lastIngressTick) {
         return;
       }
       lastIngressTick = state.nativeIngressTick;
@@ -2077,7 +2200,10 @@ export function usePointerHandlers({
             lineModeRef.current === 'classic' ? classicGestureRef.current : null
           );
           usingRawInput.current = false;
-          nativeMissingInputStreakRef.current = 0;
+          resetNativeWaitRecoveryState();
+          if (isProximityLeaveTeardown) {
+            armStaleTailIsolation('native_tick.proximity_leave.pointerup');
+          }
           teardownSessionWithFinish({
             stage: teardownStage,
             pointerId: nativePoint.pointer_id,
@@ -2093,6 +2219,7 @@ export function usePointerHandlers({
     return () => unsubscribe();
   }, [
     canvasRef,
+    armStaleTailIsolation,
     currentTool,
     getIngressGateState,
     consumeNativeRoutedPoints,
@@ -2114,6 +2241,7 @@ export function usePointerHandlers({
     requestFinishCurrentStroke,
     finalizeQueuedPoint,
     recordNativePrimaryConsume,
+    resetNativeWaitRecoveryState,
   ]);
 
   const processPointerUpNative = useCallback(
@@ -2129,7 +2257,7 @@ export function usePointerHandlers({
       }
       if (focusIsolationRef.current) {
         usingRawInput.current = false;
-        nativeMissingInputStreakRef.current = 0;
+        resetNativeWaitRecoveryState();
         teardownUnifiedIngressStroke(`${completionPrefix}.focus_isolation`);
         endPointerSession(nativeEvent.pointerId);
         return;
@@ -2460,7 +2588,7 @@ export function usePointerHandlers({
       }
 
       usingRawInput.current = false;
-      nativeMissingInputStreakRef.current = 0;
+      resetNativeWaitRecoveryState();
       teardownUnifiedIngressStroke(`${completionPrefix}.complete`);
       endPointerSession(nativeEvent.pointerId);
       void requestFinishCurrentStroke();
@@ -2483,6 +2611,7 @@ export function usePointerHandlers({
       requestFinishCurrentStroke,
       teardownUnifiedIngressStroke,
       endPointerSession,
+      resetNativeWaitRecoveryState,
       isDrawingRef,
       strokeStateRef,
       pendingPointsRef,
@@ -2650,7 +2779,7 @@ export function usePointerHandlers({
       if (!leaveFocusIsolation(pe)) {
         return;
       }
-      nativeMissingInputStreakRef.current = 0;
+      resetNativeWaitRecoveryState();
       const wantsStrokeInput = isStrokeTool(currentTool);
       const tabletStateSnapshot = useTabletStore.getState();
       const currentBackendSessionKey = normalizeBackendSessionKey(
@@ -2748,7 +2877,7 @@ export function usePointerHandlers({
           current_backend: currentBackendSessionKey,
         });
         usingRawInput.current = false;
-        nativeMissingInputStreakRef.current = 0;
+        resetNativeWaitRecoveryState();
         sessionStartedWithoutTrustedDownRef.current = false;
         resetNativeSessionRouter();
         endPointerSession(activePointerId);
@@ -3282,6 +3411,7 @@ export function usePointerHandlers({
       routePointerIngressPoints,
       getIngressCursorSnapshot,
       resetNativeSessionRouter,
+      resetNativeWaitRecoveryState,
       usingRawInput,
       onBeforeCanvasMutation,
       pointIndexRef,
@@ -3423,7 +3553,10 @@ export function usePointerHandlers({
                   ? 'native_pump.proximity_leave.pointerup'
                   : 'native_pump.pointerup';
                 usingRawInput.current = false;
-                nativeMissingInputStreakRef.current = 0;
+                resetNativeWaitRecoveryState();
+                if (isProximityLeaveTeardown) {
+                  armStaleTailIsolation('native_pump.proximity_leave.pointerup');
+                }
                 teardownSessionWithFinish({
                   stage: teardownStage,
                   pointerId: nativePoint.pointer_id,
@@ -3481,8 +3614,10 @@ export function usePointerHandlers({
     consumeNativeRoutedPoints,
     discardBufferedNativePoints,
     recordNativePrimaryConsume,
+    armStaleTailIsolation,
     isZoomingRef,
     finalizeQueuedPoint,
+    resetNativeWaitRecoveryState,
   ]);
 
   const handlePointerDown = useCallback(

@@ -9,6 +9,7 @@ const ingressMocks = vi.hoisted(() => {
     consumeNativeRoutedPoints: vi.fn(),
     discardNativeRoutedPoints: vi.fn(),
     endUnifiedStroke: vi.fn(),
+    armStaleTailIsolation: vi.fn(),
     routePointerIngressPoints: vi.fn(),
     getCursorSnapshot: vi.fn(),
     resetUnifiedIngress: vi.fn(),
@@ -21,6 +22,7 @@ vi.mock('../useUnifiedInputIngress', () => {
       consumeNativeRoutedPoints: ingressMocks.consumeNativeRoutedPoints,
       discardNativeRoutedPoints: ingressMocks.discardNativeRoutedPoints,
       endUnifiedStroke: ingressMocks.endUnifiedStroke,
+      armStaleTailIsolation: ingressMocks.armStaleTailIsolation,
       routePointerIngressPoints: ingressMocks.routePointerIngressPoints,
       getCursorSnapshot: ingressMocks.getCursorSnapshot,
       resetUnifiedIngress: ingressMocks.resetUnifiedIngress,
@@ -234,6 +236,7 @@ describe('usePointerHandlers classic/native pointerup', () => {
     ingressMocks.consumeNativeRoutedPoints.mockReset();
     ingressMocks.discardNativeRoutedPoints.mockReset();
     ingressMocks.endUnifiedStroke.mockReset();
+    ingressMocks.armStaleTailIsolation.mockReset();
     ingressMocks.routePointerIngressPoints.mockReset();
     ingressMocks.getCursorSnapshot.mockReset();
     ingressMocks.resetUnifiedIngress.mockReset();
@@ -501,6 +504,99 @@ describe('usePointerHandlers classic/native pointerup', () => {
     });
 
     expect(ingressMocks.endUnifiedStroke).toHaveBeenCalledWith('lostpointercapture.complete');
+  });
+
+  it('does not run rebase when contact move repeatedly has no new native seq', async () => {
+    const seedPoint = makeNativePoint({ seq: 300, phase: 'down', x_px: 120, y_px: 160 });
+    ingressMocks.consumeNativeRoutedPoints.mockImplementation((stage: string) => {
+      if (stage === 'pointerdown.seed') {
+        return {
+          ...makeEmptyNativeBatch(),
+          events: [seedPoint],
+        };
+      }
+      return makeEmptyNativeBatch();
+    });
+    ingressMocks.getCursorSnapshot.mockReturnValue({
+      seq: 300,
+      bufferEpoch: 0,
+      activeStrokeId: seedPoint.stroke_id,
+      activeSource: seedPoint.source,
+    });
+
+    useTabletStore.setState({
+      currentPoint: {
+        seq: 300,
+        stroke_id: seedPoint.stroke_id,
+        pointer_id: seedPoint.pointer_id,
+        device_id: 'd1',
+        source: 'wintab',
+        phase: 'move',
+        x_px: 120,
+        y_px: 160,
+        pressure_0_1: 0.5,
+        tilt_x_deg: 0,
+        tilt_y_deg: 0,
+        rotation_deg: 0,
+        host_time_us: 300_000,
+        device_time_us: 300_000,
+        x: 120,
+        y: 160,
+        pressure: 0.5,
+        tilt_x: 0,
+        tilt_y: 0,
+        rotation: 0,
+        timestamp_ms: 300,
+      },
+    });
+
+    const ctx = createHookContext();
+    const params = createHookParams(ctx, 'brush');
+    const { result } = renderHook(() =>
+      usePointerHandlers(params as unknown as Parameters<typeof usePointerHandlers>[0])
+    );
+
+    await act(async () => {
+      result.current.handlePointerDown(
+        createReactPointerEvent(
+          createNativePointerEvent({
+            pointerId: seedPoint.pointer_id,
+            clientX: 120,
+            clientY: 160,
+            pressure: 0.6,
+          })
+        )
+      );
+      await Promise.resolve();
+    });
+
+    act(() => {
+      params.isDrawingRef.current = true;
+      params.strokeStateRef.current = 'active';
+    });
+
+    for (let i = 0; i < 6; i += 1) {
+      act(() => {
+        result.current.handlePointerMove(
+          createReactPointerEvent(
+            createNativePointerEvent({
+              pointerId: seedPoint.pointer_id,
+              clientX: 120 + i,
+              clientY: 160,
+              pressure: 0.7,
+              buttons: 1,
+            })
+          )
+        );
+      });
+    }
+
+    expect(ingressMocks.endUnifiedStroke).not.toHaveBeenCalledWith(
+      'pointermove.native_wait.rebase'
+    );
+    expect(ingressMocks.discardNativeRoutedPoints).not.toHaveBeenCalledWith(
+      'pointermove.native_wait.rebase_discard'
+    );
   });
 
   it('routes window blur through focus isolation teardown stage', () => {

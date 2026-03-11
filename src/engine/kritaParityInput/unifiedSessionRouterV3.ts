@@ -166,9 +166,15 @@ function trimRecoverableLeadingTail(
 
 export class UnifiedSessionRouterV3 {
   private readonly strokeSource = new Map<number, UnifiedInputSourceV3>();
+  private staleTailIsolationArmed = false;
 
   reset(): void {
     this.strokeSource.clear();
+    this.staleTailIsolationArmed = false;
+  }
+
+  armStaleTailIsolation(): void {
+    this.staleTailIsolationArmed = true;
   }
 
   endActiveStroke(cursor: IngressCursorV3): EndActiveStrokeResultV3 {
@@ -253,6 +259,9 @@ export class UnifiedSessionRouterV3 {
       }
 
       if (point.phase === 'down') {
+        if (this.staleTailIsolationArmed) {
+          this.staleTailIsolationArmed = false;
+        }
         if (nextCursor.activeStrokeId !== null && nextCursor.activeStrokeId !== point.stroke_id) {
           diagnosticsDelta.stroke_tail_drop_count += 1;
         }
@@ -263,6 +272,10 @@ export class UnifiedSessionRouterV3 {
       }
 
       if (nextCursor.activeStrokeId === null) {
+        if (this.staleTailIsolationArmed && point.source !== 'pointerevent') {
+          diagnosticsDelta.stroke_tail_drop_count += 1;
+          continue;
+        }
         diagnosticsDelta.native_down_without_seed_count += 1;
         if (point.phase === 'up') {
           this.strokeSource.delete(point.stroke_id);

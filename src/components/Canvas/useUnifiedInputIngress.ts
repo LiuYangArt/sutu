@@ -239,10 +239,22 @@ export function useUnifiedInputIngress({ getGateState }: UseUnifiedInputIngressP
     return { ...cursorRef.current };
   }, []);
 
+  const armStaleTailIsolation = useCallback((stage: string): void => {
+    routerRef.current.armStaleTailIsolation();
+    logTabletTrace('frontend.ingress.stale_tail_arm', {
+      stage,
+      read_cursor_seq: cursorRef.current.seq,
+      buffer_epoch: cursorRef.current.bufferEpoch,
+      active_stroke_id: cursorRef.current.activeStrokeId,
+      active_source: cursorRef.current.activeSource,
+    });
+  }, []);
+
   return {
     consumeNativeRoutedPoints,
     discardNativeRoutedPoints,
     endUnifiedStroke,
+    armStaleTailIsolation,
     routePointerIngressPoints,
     getCursorSnapshot,
     resetUnifiedIngress,

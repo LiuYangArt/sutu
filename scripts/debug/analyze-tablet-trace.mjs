@@ -97,6 +97,39 @@ function formatMs(value) {
   return `${value.toFixed(2)}ms`;
 }
 
+const LOW_PRESSURE_MAX = 0.08;
+const MID_PRESSURE_MAX = 0.2;
+const PROXIMITY_NEIGHBORHOOD_MS = 250;
+
+function resolveTraceEpochMs(row) {
+  const direct = Number(row.trace_epoch_ms);
+  if (Number.isFinite(direct)) return direct;
+  if (typeof row.trace_iso_time === 'string') {
+    const parsed = Date.parse(row.trace_iso_time);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return null;
+}
+
+function classifyPressureBand(pressure) {
+  if (!Number.isFinite(pressure) || pressure <= 0) return 'unknown';
+  if (pressure <= LOW_PRESSURE_MAX) return '(0,0.08]';
+  if (pressure <= MID_PRESSURE_MAX) return '(0.08,0.2]';
+  return '(0.2,+inf)';
+}
+
+function countNearEvents(targets, anchors, windowMs) {
+  if (targets.length === 0 || anchors.length === 0) return 0;
+  let count = 0;
+  for (const target of targets) {
+    const near = anchors.some((anchor) => Math.abs(anchor - target) <= windowMs);
+    if (near) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
 function getStrokeCounter(map, strokeId) {
   const id = Number(strokeId);
   if (!Number.isFinite(id)) return null;
@@ -105,6 +138,8 @@ function getStrokeCounter(map, strokeId) {
       strokeId: id,
       firstIso: null,
       lastIso: null,
+      firstEpochMs: null,
+      lastEpochMs: null,
       recvNative: 0,
       domDown: 0,
       domMove: 0,
@@ -121,9 +156,19 @@ function getStrokeCounter(map, strokeId) {
 
 function updateStrokeTime(counter, row) {
   const iso = typeof row.trace_iso_time === 'string' ? row.trace_iso_time : null;
-  if (!iso) return;
-  if (!counter.firstIso || iso < counter.firstIso) counter.firstIso = iso;
-  if (!counter.lastIso || iso > counter.lastIso) counter.lastIso = iso;
+  const epochMs = resolveTraceEpochMs(row);
+  if (iso) {
+    if (!counter.firstIso || iso < counter.firstIso) counter.firstIso = iso;
+    if (!counter.lastIso || iso > counter.lastIso) counter.lastIso = iso;
+  }
+  if (Number.isFinite(epochMs)) {
+    if (!Number.isFinite(counter.firstEpochMs) || epochMs < counter.firstEpochMs) {
+      counter.firstEpochMs = epochMs;
+    }
+    if (!Number.isFinite(counter.lastEpochMs) || epochMs > counter.lastEpochMs) {
+      counter.lastEpochMs = epochMs;
+    }
+  }
 }
 
 function classifyStroke(counter) {
@@ -222,6 +267,11 @@ function main() {
   const emitterTransportLags = [];
   const ingressConsumeLags = [];
   const lowPressureClassificationCounts = new Map();
+  const inputWithoutDabsByPressureBand = new Map();
+  const inputWithoutDabsBySessionLane = new Map();
+  const inputWithoutDabsRecoveryCounts = new Map();
+  const proximityEventEpochs = [];
+  const nativeMissingWithPointerEpochs = [];
   let lowPressureAcceptedCount = 0;
   let lowPressureSessionDropCount = 0;
   let lowPressureClassificationTotal = 0;
@@ -231,6 +281,8 @@ function main() {
   let spacePanDrawLeakCount = 0;
   let nativeEmptyWithContactCount = 0;
   let nativeConsumeCount = 0;
+  let inputWithoutDabsTotal = 0;
+  let inputWithoutDabsUnrecoveredCount = 0;
   let latestV3Diagnostics = null;
 
   let parsedRows = 0;
@@ -246,13 +298,52 @@ function main() {
 
     const scope = typeof row.scope === 'string' ? row.scope : '(no-scope)';
     inc(scopeCounts, scope);
+    const traceEpochMs = resolveTraceEpochMs(row);
 
     if (scope.startsWith('frontend.anomaly.') || scope === 'frontend.canvas.queue_drop') {
       inc(anomalyCounts, scope);
     }
+    if (
+      (scope === 'frontend.recv.proximity_leave' || scope === 'frontend.recv.synthetic_native_up') &&
+      Number.isFinite(traceEpochMs)
+    ) {
+      proximityEventEpochs.push(traceEpochMs);
+    }
+    if (scope === 'frontend.anomaly.native_missing_with_pointer' && Number.isFinite(traceEpochMs)) {
+      nativeMissingWithPointerEpochs.push(traceEpochMs);
+    }
     if (scope === 'frontend.anomaly.space_pan_draw_leak') {
       const count = Number(row.count);
       spacePanDrawLeakCount += Number.isFinite(count) ? Math.max(1, Math.floor(count)) : 1;
+    }
+    if (scope === 'frontend.anomaly.input_without_dabs') {
+      inputWithoutDabsTotal += 1;
+      const pressureBand = classifyPressureBand(Number(row.input_pressure_0_1));
+      const sessionOwner =
+        typeof row.session_owner === 'string' && row.session_owner.length > 0
+          ? row.session_owner
+          : 'unknown_owner';
+      const ingressPath =
+        typeof row.ingress_path === 'string' && row.ingress_path.length > 0
+          ? row.ingress_path
+          : 'unknown_ingress';
+      const recoveredByStarter =
+        row.recovered_by_starter === true || row.recovered_by_low_pressure_starter === true;
+      const recoveredByContinuation =
+        row.recovered_by_continuation === true ||
+        row.recovered_by_low_pressure_continuation === true ||
+        row.recovered_by_native_fallback_min_dab === true;
+      const recoveryType = recoveredByStarter
+        ? 'recovered_by_starter'
+        : recoveredByContinuation
+          ? 'recovered_by_continuation'
+          : 'unrecovered';
+      if (recoveryType === 'unrecovered') {
+        inputWithoutDabsUnrecoveredCount += 1;
+      }
+      inc(inputWithoutDabsByPressureBand, pressureBand);
+      inc(inputWithoutDabsRecoveryCounts, recoveryType);
+      inc(inputWithoutDabsBySessionLane, `${sessionOwner}/${ingressPath}/${pressureBand}/${recoveryType}`);
     }
 
     if (row.v3_diagnostics && typeof row.v3_diagnostics === 'object') {
@@ -428,6 +519,45 @@ function main() {
     Number.isFinite(latestV3Diagnostics.pressure_clamp_count)
       ? latestV3Diagnostics.pressure_clamp_count / latestV3Diagnostics.pressure_total_count
       : null;
+  const inputWithoutDabsBandEntries = [...inputWithoutDabsByPressureBand.entries()].sort(
+    (a, b) => b[1] - a[1]
+  );
+  const inputWithoutDabsRecoveryEntries = [...inputWithoutDabsRecoveryCounts.entries()].sort(
+    (a, b) => b[1] - a[1]
+  );
+  const inputWithoutDabsSessionLaneTop = [...inputWithoutDabsBySessionLane.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 12);
+  const dropBeforeConsumeEpochs = [...strokeCounters.values()]
+    .filter((counter) => classifyStroke(counter) === 'DROP_BEFORE_CONSUME')
+    .map((counter) =>
+      Number.isFinite(counter.firstEpochMs)
+        ? counter.firstEpochMs
+        : Number.isFinite(counter.lastEpochMs)
+          ? counter.lastEpochMs
+          : null
+    )
+    .filter((value) => Number.isFinite(value));
+  const nativeMissingNearProximityCount = countNearEvents(
+    nativeMissingWithPointerEpochs,
+    proximityEventEpochs,
+    PROXIMITY_NEIGHBORHOOD_MS
+  );
+  const dropBeforeConsumeNearProximityCount = countNearEvents(
+    dropBeforeConsumeEpochs,
+    proximityEventEpochs,
+    PROXIMITY_NEIGHBORHOOD_MS
+  );
+  const stageAResidualCount =
+    (anomalyCounts.get('frontend.anomaly.native_missing_with_pointer') ?? 0) +
+    dropBeforeConsumeEpochs.length;
+  const stageBResidualCount = inputWithoutDabsUnrecoveredCount;
+  const dominantStage =
+    stageAResidualCount <= 0 && stageBResidualCount <= 0
+      ? 'none'
+      : stageAResidualCount >= stageBResidualCount
+        ? 'stageA.consume_before'
+        : 'stageB.emit_before_render';
 
   console.log('');
   console.log('[Blocking] metrics:');
@@ -475,6 +605,45 @@ function main() {
   console.log(
     `  render_invisible_rate=${formatPercent(lowPressureRenderInvisibleRate)} (accepted denominator)`
   );
+  console.log('');
+  console.log('[InputWithoutDabs] summary:');
+  console.log(`  total=${inputWithoutDabsTotal}`);
+  console.log(`  unrecovered=${inputWithoutDabsUnrecoveredCount}`);
+  console.log('  by_pressure_band:');
+  if (inputWithoutDabsBandEntries.length === 0) {
+    console.log('    (none)');
+  } else {
+    for (const [band, count] of inputWithoutDabsBandEntries) {
+      console.log(`    ${band}: ${count}`);
+    }
+  }
+  console.log('  by_recovery:');
+  if (inputWithoutDabsRecoveryEntries.length === 0) {
+    console.log('    (none)');
+  } else {
+    for (const [bucket, count] of inputWithoutDabsRecoveryEntries) {
+      console.log(`    ${bucket}: ${count}`);
+    }
+  }
+  console.log('  top_session_lane_buckets:');
+  if (inputWithoutDabsSessionLaneTop.length === 0) {
+    console.log('    (none)');
+  } else {
+    for (const [bucket, count] of inputWithoutDabsSessionLaneTop) {
+      console.log(`    ${bucket}: ${count}`);
+    }
+  }
+  console.log('');
+  console.log('[Proximity] correlation:');
+  console.log(`  proximity_event_count=${proximityEventEpochs.length}`);
+  console.log(`  native_missing_with_pointer_near_proximity=${nativeMissingNearProximityCount}`);
+  console.log(`  drop_before_consume_near_proximity=${dropBeforeConsumeNearProximityCount}`);
+  console.log(`  proximity_window_ms=${PROXIMITY_NEIGHBORHOOD_MS}`);
+  console.log('');
+  console.log('[Conclusion] stage_split:');
+  console.log(`  dominant_stage=${dominantStage}`);
+  console.log(`  stageA_residual_count=${stageAResidualCount}`);
+  console.log(`  stageB_unrecovered_input_without_dabs=${stageBResidualCount}`);
 }
 
 main();
