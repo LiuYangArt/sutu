@@ -13,11 +13,7 @@ import { useUiInteractionStore } from '@/stores/uiInteraction';
 import { LatencyProfiler } from '@/benchmark/LatencyProfiler';
 import { LayerRenderer } from '@/utils/layerRenderer';
 import { getCurrentWindow, isTauriRuntime } from '@/platform/adapter';
-import {
-  isNativeTabletStreamingState,
-  parseNativeTabletSample,
-  resolveStreamingBackendName,
-} from './inputUtils';
+import { isNativeTabletStreamingState, parseNativeTabletSample } from './inputUtils';
 import { clientToCanvasPoint } from './canvasGeometry';
 import { getMostRecentTabletTrace, logTabletTrace } from '@/utils/tabletTrace';
 import { useUnifiedInputIngress, createIngressGateStateV3 } from './useUnifiedInputIngress';
@@ -55,7 +51,10 @@ import {
   processRawPointerIngress,
 } from './inputSession/pointerStrokeMove';
 import { processPointerStrokeCompletion } from './inputSession/pointerStrokeCompletion';
+import { preparePointerDownSession } from './inputSession/pointerDownSessionPrep';
 import { createPointerSessionLifecycle } from './inputSession/pointerSessionLifecycle';
+import { bindWindowPointerFallback } from './inputSession/windowPointerFallback';
+import { bindNonCanvasPointerLock } from './inputSession/nonCanvasPointerLock';
 import { useInputSessionCoordinator } from './inputSession/useInputSessionCoordinator';
 import { StationaryJitterFilter } from './inputSession/StationaryJitterFilter';
 import { createQueuedPointSink } from './inputSession/queuedPointSink';
@@ -185,19 +184,6 @@ interface UsePointerHandlersParams {
 
 function isStrokeTool(tool: ToolType): boolean {
   return tool === 'brush' || tool === 'eraser';
-}
-
-function isEventInsideContainer(container: HTMLDivElement | null, event: PointerEvent): boolean {
-  if (!container) return false;
-  const target = event.target;
-  return target instanceof Node ? container.contains(target) : false;
-}
-
-function normalizeBackendSessionKey(backendName: string | null): string {
-  if (typeof backendName !== 'string' || backendName.length <= 0) {
-    return 'none';
-  }
-  return backendName.toLowerCase();
 }
 
 function resolvePointerEventHostTimeUsForSeed(evt: Pick<PointerEvent, 'timeStamp'>): number {
@@ -1582,227 +1568,57 @@ export function usePointerHandlers({
   }, [cancelPendingNativeTailGrace]);
 
   useEffect(() => {
-    const shouldHandleWindowFallbackEvent = (event: PointerEvent): boolean => {
-      const activePointerId = activePointerIdRef.current;
-      if (activePointerId === null || event.pointerId !== activePointerId) return false;
-      if (isEventInsideContainer(containerRef.current, event)) return false;
-      return true;
-    };
-
-    const handleWindowPointerMove = (event: PointerEvent): void => {
-      if (!shouldHandleWindowFallbackEvent(event)) return;
-      processPointerMoveNative(event);
-    };
-
-    const handleWindowPointerUp = (event: PointerEvent): void => {
-      if (!shouldHandleWindowFallbackEvent(event)) return;
-      processPointerUpNative(event);
-    };
-
-    const handleWindowPointerCancel = (event: PointerEvent): void => {
-      if (!shouldHandleWindowFallbackEvent(event)) return;
-      processPointerUpNative(event);
-    };
-    const handleWindowLostPointerCapture = (event: PointerEvent): void => {
-      if (!shouldHandleWindowFallbackEvent(event)) return;
-      processPointerUpNative(event);
-    };
-
-    window.addEventListener('pointermove', handleWindowPointerMove, {
-      capture: true,
-      passive: true,
+    return bindWindowPointerFallback({
+      containerRef,
+      activePointerIdRef,
+      processPointerMoveNative,
+      processPointerUpNative,
+      resetPointerSessionOnBlur,
     });
-    window.addEventListener('pointerup', handleWindowPointerUp, {
-      capture: true,
-      passive: true,
-    });
-    window.addEventListener('pointercancel', handleWindowPointerCancel, {
-      capture: true,
-      passive: true,
-    });
-    window.addEventListener('lostpointercapture', handleWindowLostPointerCapture, {
-      capture: true,
-      passive: true,
-    });
-    window.addEventListener('blur', resetPointerSessionOnBlur);
-
-    return () => {
-      window.removeEventListener('pointermove', handleWindowPointerMove, { capture: true });
-      window.removeEventListener('pointerup', handleWindowPointerUp, { capture: true });
-      window.removeEventListener('pointercancel', handleWindowPointerCancel, { capture: true });
-      window.removeEventListener('lostpointercapture', handleWindowLostPointerCapture, {
-        capture: true,
-      });
-      window.removeEventListener('blur', resetPointerSessionOnBlur);
-    };
   }, [containerRef, processPointerMoveNative, processPointerUpNative, resetPointerSessionOnBlur]);
 
   useEffect(() => {
-    const isInsideCanvasContainer = (target: EventTarget | null): boolean => {
-      const container = containerRef.current;
-      if (!container) return false;
-      return target instanceof Node ? container.contains(target) : false;
-    };
-
-    const acquireNonCanvasLock = (pointerId: number): void => {
-      if (nonCanvasPointerIdsRef.current.has(pointerId)) return;
-      nonCanvasPointerIdsRef.current.add(pointerId);
-      useUiInteractionStore.getState().acquireCanvasInputLock();
-    };
-
-    const releaseNonCanvasLock = (pointerId: number): void => {
-      if (!nonCanvasPointerIdsRef.current.delete(pointerId)) return;
-      useUiInteractionStore.getState().releaseCanvasInputLock();
-    };
-
-    const releaseAllNonCanvasLocks = (): void => {
-      const lockCount = nonCanvasPointerIdsRef.current.size;
-      if (lockCount <= 0) return;
-      nonCanvasPointerIdsRef.current.clear();
-      const store = useUiInteractionStore.getState();
-      for (let i = 0; i < lockCount; i += 1) {
-        store.releaseCanvasInputLock();
-      }
-    };
-
-    const handleGlobalPointerDownCapture = (event: PointerEvent): void => {
-      if (isInsideCanvasContainer(event.target)) return;
-      acquireNonCanvasLock(event.pointerId);
-      markDomPointerActivity();
-      discardBufferedNativePoints('global.pointerdown.discard');
-    };
-
-    const handleGlobalPointerEndCapture = (event: PointerEvent): void => {
-      releaseNonCanvasLock(event.pointerId);
-      markDomPointerActivity();
-      discardBufferedNativePoints('global.pointerend.discard');
-    };
-
-    const handleWindowBlur = (): void => {
-      releaseAllNonCanvasLocks();
-      markDomPointerActivity();
-      discardBufferedNativePoints('global.blur.discard');
-    };
-
-    window.addEventListener('pointerdown', handleGlobalPointerDownCapture, {
-      capture: true,
-      passive: true,
+    return bindNonCanvasPointerLock({
+      containerRef,
+      nonCanvasPointerIdsRef,
+      markDomPointerActivity,
+      discardBufferedNativePoints,
     });
-    window.addEventListener('pointerup', handleGlobalPointerEndCapture, {
-      capture: true,
-      passive: true,
-    });
-    window.addEventListener('pointercancel', handleGlobalPointerEndCapture, {
-      capture: true,
-      passive: true,
-    });
-    window.addEventListener('blur', handleWindowBlur);
-
-    return () => {
-      window.removeEventListener('pointerdown', handleGlobalPointerDownCapture, {
-        capture: true,
-      });
-      window.removeEventListener('pointerup', handleGlobalPointerEndCapture, {
-        capture: true,
-      });
-      window.removeEventListener('pointercancel', handleGlobalPointerEndCapture, {
-        capture: true,
-      });
-      window.removeEventListener('blur', handleWindowBlur);
-      releaseAllNonCanvasLocks();
-    };
   }, [containerRef, markDomPointerActivity, discardBufferedNativePoints]);
 
   const processPointerDownNative = useCallback(
     async (pe: PointerEvent) => {
-      markDomPointerActivity();
-      if (useUiInteractionStore.getState().isCanvasInputLocked) {
-        logTabletTrace('frontend.pointerdown.blocked_input_lock', {
-          pointer_id: pe.pointerId,
-          client_x: pe.clientX,
-          client_y: pe.clientY,
-          is_trusted: pe.isTrusted,
-          stroke_state: strokeStateRef.current,
-          is_drawing: isDrawingRef.current,
-        });
+      const pointerDownSessionResult = preparePointerDownSession({
+        pe,
+        currentTool,
+        isDrawingRef,
+        strokeStateRef,
+        activePointerIdRef,
+        activeSessionBackendRef,
+        sessionStartedWithoutTrustedDownRef,
+        lastTrustedPointerDownAtMsRef,
+        pendingNativeTailGraceRef,
+        finishingStrokePromiseRef,
+        usingRawInput,
+        markDomPointerActivity,
+        leaveFocusIsolation,
+        resetNativeWaitRecoveryState,
+        resolvePendingNativeTailGrace,
+        getNowMs,
+        requestFinishCurrentStroke,
+        beginPointerSession,
+        resetNativeSessionRouter,
+        endPointerSession,
+        duplicatePointerDownIgnoreWindowMs: DUPLICATE_POINTERDOWN_IGNORE_WINDOW_MS,
+      });
+      const pointerDownSession =
+        pointerDownSessionResult instanceof Promise
+          ? await pointerDownSessionResult
+          : pointerDownSessionResult;
+      if (!pointerDownSession.proceed) {
         return;
       }
-      if (!leaveFocusIsolation(pe)) {
-        return;
-      }
-      resetNativeWaitRecoveryState();
-      const wantsStrokeInput = isStrokeTool(currentTool);
-      if (wantsStrokeInput && pendingNativeTailGraceRef.current.timeoutId !== null) {
-        resolvePendingNativeTailGrace({
-          resolution: 'pointerdown_restart',
-          stage: 'pointerdown.restart_previous_tail_grace',
-          pointerId: pe.pointerId,
-        });
-      }
-      const tabletStateSnapshot = useTabletStore.getState();
-      const currentBackendSessionKey = normalizeBackendSessionKey(
-        resolveStreamingBackendName(tabletStateSnapshot.activeBackend, tabletStateSnapshot.backend)
-      );
-      const activeSessionBackend = activeSessionBackendRef.current;
-      const sameBackendDuplicateSession =
-        activeSessionBackend !== null && activeSessionBackend === currentBackendSessionKey;
-      const duplicatePointerDownAgeMs = getNowMs() - lastTrustedPointerDownAtMsRef.current;
-      const isActiveDuplicatePointerDown =
-        wantsStrokeInput &&
-        pe.isTrusted &&
-        isDrawingRef.current &&
-        activePointerIdRef.current === pe.pointerId &&
-        isNativeTabletStreamingState(tabletStateSnapshot);
-      const shouldAdoptLateTrustedPointerDown =
-        isActiveDuplicatePointerDown &&
-        sameBackendDuplicateSession &&
-        sessionStartedWithoutTrustedDownRef.current;
-      const shouldIgnoreDuplicatePointerDown =
-        sameBackendDuplicateSession &&
-        duplicatePointerDownAgeMs <= DUPLICATE_POINTERDOWN_IGNORE_WINDOW_MS;
-      if (isActiveDuplicatePointerDown) {
-        if (shouldAdoptLateTrustedPointerDown) {
-          logTabletTrace('frontend.pointerdown.duplicate_adopted', {
-            pointer_id: pe.pointerId,
-            stroke_state: strokeStateRef.current,
-            duplicate_age_ms: duplicatePointerDownAgeMs,
-            duplicate_ignore_window_ms: DUPLICATE_POINTERDOWN_IGNORE_WINDOW_MS,
-            session_backend: activeSessionBackend,
-            current_backend: currentBackendSessionKey,
-          });
-          beginPointerSession(pe.pointerId, true);
-          return;
-        }
-        if (shouldIgnoreDuplicatePointerDown) {
-          logTabletTrace('frontend.pointerdown.duplicate_ignored', {
-            pointer_id: pe.pointerId,
-            stroke_state: strokeStateRef.current,
-            duplicate_age_ms: duplicatePointerDownAgeMs,
-            duplicate_ignore_window_ms: DUPLICATE_POINTERDOWN_IGNORE_WINDOW_MS,
-            session_backend: activeSessionBackend,
-            current_backend: currentBackendSessionKey,
-            session_started_without_trusted_down: sessionStartedWithoutTrustedDownRef.current,
-          });
-          return;
-        }
-        logTabletTrace('frontend.pointerdown.duplicate_force_restart', {
-          pointer_id: pe.pointerId,
-          stroke_state: strokeStateRef.current,
-          duplicate_age_ms: duplicatePointerDownAgeMs,
-          duplicate_ignore_window_ms: DUPLICATE_POINTERDOWN_IGNORE_WINDOW_MS,
-          session_backend: activeSessionBackend,
-          current_backend: currentBackendSessionKey,
-          session_started_without_trusted_down: sessionStartedWithoutTrustedDownRef.current,
-        });
-      }
-      if (wantsStrokeInput) {
-        if (finishingStrokePromiseRef.current) {
-          await finishingStrokePromiseRef.current;
-        }
-        if (isDrawingRef.current || strokeStateRef.current === 'finishing') {
-          await requestFinishCurrentStroke();
-        }
-      }
+      const { tabletStateSnapshot } = pointerDownSession;
 
       const container = containerRef.current;
       if (!container) {
@@ -1811,34 +1627,6 @@ export function usePointerHandlers({
           is_trusted: pe.isTrusted,
         });
         return;
-      }
-
-      const activePointerId = activePointerIdRef.current;
-      if (activePointerId !== null && activePointerId !== pe.pointerId) {
-        const shouldResetSessionForBackendSwitch =
-          activeSessionBackend !== null && activeSessionBackend !== currentBackendSessionKey;
-        if (!shouldResetSessionForBackendSwitch) {
-          logTabletTrace('frontend.pointerdown.blocked_active_pointer_mismatch', {
-            pointer_id: pe.pointerId,
-            active_pointer_id: activePointerId,
-            previous_backend: activeSessionBackend,
-            current_backend: currentBackendSessionKey,
-            stroke_state: strokeStateRef.current,
-            is_drawing: isDrawingRef.current,
-          });
-          return;
-        }
-        logTabletTrace('frontend.pointerdown.backend_switch_session_reset', {
-          stale_pointer_id: activePointerId,
-          incoming_pointer_id: pe.pointerId,
-          previous_backend: activeSessionBackend,
-          current_backend: currentBackendSessionKey,
-        });
-        usingRawInput.current = false;
-        resetNativeWaitRecoveryState();
-        sessionStartedWithoutTrustedDownRef.current = false;
-        resetNativeSessionRouter();
-        endPointerSession(activePointerId);
       }
 
       if (!container.contains(document.activeElement)) {
