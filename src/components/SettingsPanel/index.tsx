@@ -529,7 +529,7 @@ function TabletSettings() {
     setAutoStart,
     setPressureCurve,
     setPressureCurvePoints,
-    setLowPressureAdaptiveSmoothingEnabled,
+    setPressureInputGuaranteesDab,
   } = useSettingsStore();
 
   const {
@@ -936,13 +936,13 @@ function TabletSettings() {
         <label className="settings-label">{t('settings.tablet.dynamics.title')}</label>
         <div className="settings-row">
           <span className="settings-description">
-            {t('settings.tablet.dynamics.lowPressureAdaptiveSmoothing')}
+            {t('settings.tablet.dynamics.pressureInputGuaranteesDab')}
           </span>
           <label className="toggle-switch">
             <input
               type="checkbox"
-              checked={tablet.lowPressureAdaptiveSmoothingEnabled}
-              onChange={(e) => setLowPressureAdaptiveSmoothingEnabled(e.target.checked)}
+              checked={tablet.pressureInputGuaranteesDab}
+              onChange={(e) => setPressureInputGuaranteesDab(e.target.checked)}
             />
             <span className="toggle-slider" />
           </label>

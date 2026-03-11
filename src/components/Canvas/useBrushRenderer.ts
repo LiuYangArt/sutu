@@ -84,6 +84,9 @@ const STROKE_PROGRESS_TIME_MS = 1500;
 const STROKE_PROGRESS_DAB_COUNT = 180;
 const MAX_RAW_TIME_DELTA_US = 1_000_000;
 const LOW_PRESSURE_STARTER_MIN_DAB_OPACITY = 0.03;
+const NATIVE_FALLBACK_MIN_DAB_PRESSURE_MAX = 0.2;
+const LOW_PRESSURE_CONTINUATION_MIN_GAP_PX = 0.2;
+const NATIVE_FALLBACK_MIN_DAB_GAP_PX = 0.2;
 
 type LowPressureDabClassification = 'input_without_dabs' | 'render_invisible' | 'render_visible';
 
@@ -128,6 +131,10 @@ function applyLowPressureStarterVisibility(dabOpacity: number, enabled: boolean)
     return dabOpacity;
   }
   return Math.max(dabOpacity, LOW_PRESSURE_STARTER_MIN_DAB_OPACITY);
+}
+
+function isNativeFallbackMinDabPressure(value: number): boolean {
+  return Number.isFinite(value) && value > 0.08 && value <= NATIVE_FALLBACK_MIN_DAB_PRESSURE_MAX;
 }
 
 function resolveStrokeProgress(metrics: {
@@ -371,7 +378,7 @@ export interface BrushRenderConfig {
   globalPressureLut?: Float32Array;
   maxBrushSpeedPxPerMs?: number;
   brushSpeedSmoothingSamples?: number;
-  lowPressureAdaptiveSmoothingEnabled?: boolean;
+  pressureInputGuaranteesDab?: boolean;
   toolSmoothingMode?: ToolSmoothingMode;
   pressureCurve: PressureCurve;
   texture?: BrushTexture | null; // Texture for sampled brushes (from ABR import)
@@ -910,7 +917,9 @@ export function useBrushRenderer({
         lastDabPosRef.current = { x: dab.x, y: dab.y };
         strokeDabCountRef.current += 1;
         const isLowPressureStarterDab =
-          strokeDabCountRef.current === 1 && isLowPressureNormalizedPressure(dab.pressure);
+          config.pressureInputGuaranteesDab !== true &&
+          strokeDabCountRef.current === 1 &&
+          isLowPressureNormalizedPressure(dab.pressure);
 
         const dabTimestampMs =
           typeof dab.timestampMs === 'number' && Number.isFinite(dab.timestampMs)
@@ -1357,8 +1366,10 @@ export function useBrushRenderer({
         normalizedSpeed: info.drawing_speed_01,
         timeUs: info.time_us,
       }));
+      const pressureInputGuaranteesDabEnabled = effectiveConfig.pressureInputGuaranteesDab === true;
       const shouldInjectLowPressureStarterDab =
         pipelineDabs.length === 0 &&
+        !pressureInputGuaranteesDabEnabled &&
         strokeDabCountRef.current === 0 &&
         (normalizedPhase === 'down' || normalizedPhase === 'move') &&
         isLowPressureNormalizedPressure(pressure);
@@ -1366,13 +1377,35 @@ export function useBrushRenderer({
         lastDabPosRef.current === null
           ? 0
           : Math.hypot(x - lastDabPosRef.current.x, y - lastDabPosRef.current.y);
+      const shouldInjectNativeFallbackStarterDab =
+        pipelineDabs.length === 0 &&
+        !pressureInputGuaranteesDabEnabled &&
+        strokeDabCountRef.current === 0 &&
+        normalizedPhase === 'down' &&
+        sessionOwner === 'native_fallback' &&
+        isNativeFallbackMinDabPressure(pressure);
+      const shouldInjectNativeFallbackContinuationDab =
+        pipelineDabs.length === 0 &&
+        !pressureInputGuaranteesDabEnabled &&
+        strokeDabCountRef.current > 0 &&
+        (normalizedPhase === 'down' ||
+          (normalizedPhase === 'move' &&
+            lowPressureContinuationGapPx >= NATIVE_FALLBACK_MIN_DAB_GAP_PX)) &&
+        sessionOwner === 'native_fallback' &&
+        isNativeFallbackMinDabPressure(pressure);
       const shouldInjectLowPressureContinuationDab =
         pipelineDabs.length === 0 &&
+        !pressureInputGuaranteesDabEnabled &&
         strokeDabCountRef.current > 0 &&
         normalizedPhase === 'move' &&
-        lowPressureContinuationGapPx >= 0.35 &&
+        lowPressureContinuationGapPx >= LOW_PRESSURE_CONTINUATION_MIN_GAP_PX &&
         isLowPressureNormalizedPressure(pressure);
-      const dabs: RenderPipelineDab[] = shouldInjectLowPressureStarterDab
+      const shouldInjectPressureInputGuaranteedDab =
+        pipelineDabs.length === 0 &&
+        pressureInputGuaranteesDabEnabled &&
+        (normalizedPhase === 'down' || normalizedPhase === 'move') &&
+        pressure > 0;
+      const dabs: RenderPipelineDab[] = shouldInjectPressureInputGuaranteedDab
         ? [
             {
               x,
@@ -1381,10 +1414,9 @@ export function useBrushRenderer({
               timestampMs: hostTimeUs / 1000,
               normalizedSpeed: 0,
               timeUs: hostTimeUs,
-              forceLowPressureVisibility: true,
             },
           ]
-        : shouldInjectLowPressureContinuationDab
+        : shouldInjectLowPressureStarterDab
           ? [
               {
                 x,
@@ -1396,13 +1428,56 @@ export function useBrushRenderer({
                 forceLowPressureVisibility: true,
               },
             ]
-          : pipelineDabs;
+          : shouldInjectNativeFallbackStarterDab
+            ? [
+                {
+                  x,
+                  y,
+                  pressure: adjustedPressure,
+                  timestampMs: hostTimeUs / 1000,
+                  normalizedSpeed: 0,
+                  timeUs: hostTimeUs,
+                  forceLowPressureVisibility: true,
+                },
+              ]
+            : shouldInjectLowPressureContinuationDab
+              ? [
+                  {
+                    x,
+                    y,
+                    pressure: adjustedPressure,
+                    timestampMs: hostTimeUs / 1000,
+                    normalizedSpeed: 0,
+                    timeUs: hostTimeUs,
+                    forceLowPressureVisibility: true,
+                  },
+                ]
+              : shouldInjectNativeFallbackContinuationDab
+                ? [
+                    {
+                      x,
+                      y,
+                      pressure: adjustedPressure,
+                      timestampMs: hostTimeUs / 1000,
+                      normalizedSpeed: 0,
+                      timeUs: hostTimeUs,
+                      forceLowPressureVisibility: true,
+                    },
+                  ]
+                : pipelineDabs;
       const lowPressureVisibilityFloorApplied =
         shouldInjectLowPressureStarterDab ||
+        shouldInjectNativeFallbackStarterDab ||
         shouldInjectLowPressureContinuationDab ||
-        (strokeDabCountRef.current === 0 &&
+        shouldInjectNativeFallbackContinuationDab ||
+        (!pressureInputGuaranteesDabEnabled &&
+          strokeDabCountRef.current === 0 &&
           dabs.length > 0 &&
           isLowPressureNormalizedPressure(dabs[0]!.pressure));
+      const recoveredByStarter =
+        shouldInjectLowPressureStarterDab || shouldInjectNativeFallbackStarterDab;
+      const recoveredByContinuation =
+        shouldInjectLowPressureContinuationDab || shouldInjectNativeFallbackContinuationDab;
       const firstDab = dabs[0] ?? null;
       const lastDab = dabs[dabs.length - 1] ?? null;
       logTabletTrace('frontend.canvas.dab_emit', {
@@ -1417,7 +1492,12 @@ export function useBrushRenderer({
         pipeline_dabs_count: pipelineDabs.length,
         dabs_count: dabs.length,
         low_pressure_starter_injected: shouldInjectLowPressureStarterDab,
+        pressure_input_guarantees_dab_injected: shouldInjectPressureInputGuaranteedDab,
+        native_fallback_starter_min_dab_injected: shouldInjectNativeFallbackStarterDab,
         low_pressure_continuation_injected: shouldInjectLowPressureContinuationDab,
+        native_fallback_min_dab_injected: shouldInjectNativeFallbackContinuationDab,
+        recovered_by_starter: recoveredByStarter,
+        recovered_by_continuation: recoveredByContinuation,
         low_pressure_continuation_gap_px: lowPressureContinuationGapPx,
         low_pressure_visibility_floor_applied: lowPressureVisibilityFloorApplied,
         first_dab_x: firstDab?.x ?? null,
@@ -1445,7 +1525,12 @@ export function useBrushRenderer({
           host_time_us: hostTimeUs,
           device_time_us: deviceTimeUs,
           recovered_by_low_pressure_starter: shouldInjectLowPressureStarterDab,
+          recovered_by_pressure_input_guarantees_dab: shouldInjectPressureInputGuaranteedDab,
+          recovered_by_native_fallback_starter_min_dab: shouldInjectNativeFallbackStarterDab,
           recovered_by_low_pressure_continuation: shouldInjectLowPressureContinuationDab,
+          recovered_by_native_fallback_min_dab: shouldInjectNativeFallbackContinuationDab,
+          recovered_by_starter: recoveredByStarter,
+          recovered_by_continuation: recoveredByContinuation,
           low_pressure_continuation_gap_px: lowPressureContinuationGapPx,
           session_owner: sessionOwner,
           ingress_path: ingressPath,
@@ -1484,6 +1569,8 @@ export function useBrushRenderer({
           renderable_size: renderablePreview.size,
           renderable_dab_opacity: renderableDabOpacity,
           low_pressure_starter_injected: shouldInjectLowPressureStarterDab,
+          pressure_input_guarantees_dab_injected: shouldInjectPressureInputGuaranteedDab,
+          native_fallback_starter_min_dab_injected: shouldInjectNativeFallbackStarterDab,
           low_pressure_continuation_injected: shouldInjectLowPressureContinuationDab,
           low_pressure_continuation_gap_px: lowPressureContinuationGapPx,
           low_pressure_visibility_floor_applied: lowPressureVisibilityFloorApplied,

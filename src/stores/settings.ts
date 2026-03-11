@@ -101,7 +101,7 @@ export interface TabletSettings {
   pressureCurvePoints: PressureCurveControlPoint[];
   maxBrushSpeedPxPerMs: number;
   brushSpeedSmoothingSamples: number;
-  lowPressureAdaptiveSmoothingEnabled: boolean;
+  pressureInputGuaranteesDab: boolean;
   autoStart: boolean;
 }
 
@@ -227,7 +227,7 @@ interface SettingsState extends PersistedSettings {
   setPressureCurvePoints: (points: PressureCurveControlPoint[]) => void;
   setMaxBrushSpeedPxPerMs: (value: number) => void;
   setBrushSpeedSmoothingSamples: (value: number) => void;
-  setLowPressureAdaptiveSmoothingEnabled: (enabled: boolean) => void;
+  setPressureInputGuaranteesDab: (enabled: boolean) => void;
   setAutoStart: (enabled: boolean) => void;
 
   // Brush/Renderer actions
@@ -974,7 +974,7 @@ const defaultSettings: PersistedSettings = {
     pressureCurvePoints: getPressureCurvePresetPoints('linear'),
     maxBrushSpeedPxPerMs: DEFAULT_MAX_BRUSH_SPEED_PX_PER_MS,
     brushSpeedSmoothingSamples: DEFAULT_BRUSH_SPEED_SMOOTHING_SAMPLES,
-    lowPressureAdaptiveSmoothingEnabled: true,
+    pressureInputGuaranteesDab: false,
     autoStart: true,
   },
   brush: {
@@ -1183,9 +1183,9 @@ export const useSettingsStore = create<SettingsState>()(
       debouncedSave(() => get()._saveSettings());
     },
 
-    setLowPressureAdaptiveSmoothingEnabled: (enabled) => {
+    setPressureInputGuaranteesDab: (enabled) => {
       set((state) => {
-        state.tablet.lowPressureAdaptiveSmoothingEnabled = enabled;
+        state.tablet.pressureInputGuaranteesDab = enabled;
       });
       debouncedSave(() => get()._saveSettings());
     },
@@ -1577,9 +1577,9 @@ export const useSettingsStore = create<SettingsState>()(
                 brushSpeedSmoothingSamples: clampTabletBrushSpeedSmoothingSamples(
                   mergedTablet.brushSpeedSmoothingSamples
                 ),
-                lowPressureAdaptiveSmoothingEnabled: normalizeBoolean(
-                  mergedTablet.lowPressureAdaptiveSmoothingEnabled,
-                  defaultSettings.tablet.lowPressureAdaptiveSmoothingEnabled
+                pressureInputGuaranteesDab: normalizeBoolean(
+                  mergedTablet.pressureInputGuaranteesDab,
+                  defaultSettings.tablet.pressureInputGuaranteesDab
                 ),
               };
             }

@@ -474,7 +474,7 @@
     "settings.tablet.brushSpeed.max": "Maximum brush speed: {{value}} px/ms",
     "settings.tablet.brushSpeed.smoothing": "Brush speed smoothing: {{value}} samples",
     "settings.tablet.brushSpeed.title": "Brush Speed",
-    "settings.tablet.dynamics.lowPressureAdaptiveSmoothing": "Low pressure adaptive smoothing",
+    "settings.tablet.dynamics.pressureInputGuaranteesDab": "Emit dab whenever pressure is present",
     "settings.tablet.dynamics.title": "Stroke Dynamics",
     "settings.tablet.pressureCurve.curve": "Curve",
     "settings.tablet.pressureCurve.hard": "Hard",

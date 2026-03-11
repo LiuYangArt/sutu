@@ -763,7 +763,7 @@ export function Canvas() {
       pressureCurvePoints,
       maxBrushSpeedPxPerMs,
       brushSpeedSmoothingSamples,
-      lowPressureAdaptiveSmoothingEnabled,
+      pressureInputGuaranteesDab,
     },
   } = useSettingsStore();
   const globalPressureLut = useMemo(
@@ -3414,7 +3414,7 @@ export function Canvas() {
       globalPressureLut,
       maxBrushSpeedPxPerMs,
       brushSpeedSmoothingSamples,
-      lowPressureAdaptiveSmoothingEnabled,
+      pressureInputGuaranteesDab,
       toolSmoothingMode,
       pressureCurve,
       texture: brushTexture,
@@ -3467,7 +3467,7 @@ export function Canvas() {
     globalPressureLut,
     maxBrushSpeedPxPerMs,
     brushSpeedSmoothingSamples,
-    lowPressureAdaptiveSmoothingEnabled,
+    pressureInputGuaranteesDab,
     toolSmoothingMode,
     pressureCurve,
     brushTexture,
