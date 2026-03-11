@@ -130,6 +130,27 @@ function countNearEvents(targets, anchors, windowMs) {
   return count;
 }
 
+function resolveInputWithoutDabsRecoveryType(row) {
+  const recoveredByStarter =
+    row.recovered_by_starter === true ||
+    row.recovered_by_low_pressure_starter === true ||
+    row.recovered_by_native_fallback_starter_min_dab === true;
+  if (recoveredByStarter) {
+    return 'recovered_by_starter';
+  }
+
+  const recoveredByContinuation =
+    row.recovered_by_continuation === true ||
+    row.recovered_by_low_pressure_continuation === true ||
+    row.recovered_by_native_fallback_min_dab === true ||
+    row.recovered_by_pressure_input_guarantees_dab === true;
+  if (recoveredByContinuation) {
+    return 'recovered_by_continuation';
+  }
+
+  return 'unrecovered';
+}
+
 function getStrokeCounter(map, strokeId) {
   const id = Number(strokeId);
   if (!Number.isFinite(id)) return null;
@@ -327,17 +348,7 @@ function main() {
         typeof row.ingress_path === 'string' && row.ingress_path.length > 0
           ? row.ingress_path
           : 'unknown_ingress';
-      const recoveredByStarter =
-        row.recovered_by_starter === true || row.recovered_by_low_pressure_starter === true;
-      const recoveredByContinuation =
-        row.recovered_by_continuation === true ||
-        row.recovered_by_low_pressure_continuation === true ||
-        row.recovered_by_native_fallback_min_dab === true;
-      const recoveryType = recoveredByStarter
-        ? 'recovered_by_starter'
-        : recoveredByContinuation
-          ? 'recovered_by_continuation'
-          : 'unrecovered';
+      const recoveryType = resolveInputWithoutDabsRecoveryType(row);
       if (recoveryType === 'unrecovered') {
         inputWithoutDabsUnrecoveredCount += 1;
       }

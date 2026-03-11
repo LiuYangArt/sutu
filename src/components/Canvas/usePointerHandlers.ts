@@ -799,8 +799,7 @@ export function usePointerHandlers({
       nativeWaitRebaseCooldownUntilMsRef.current = nowMs + NATIVE_WAIT_REBASE_COOLDOWN_MS;
 
       usingRawInput.current = false;
-      nativeMissingInputStreakRef.current = 0;
-      nativeWaitInputStreakRef.current = 0;
+      resetNativeWaitRecoveryState();
 
       teardownUnifiedIngressStroke(`pointermove.${params.reason}.rebase`);
       const dropped = discardBufferedNativePoints(`pointermove.${params.reason}.rebase_discard`);
@@ -876,6 +875,7 @@ export function usePointerHandlers({
       resetNativeIngressState,
       endPointerSession,
       requestFinishCurrentStroke,
+      resetNativeWaitRecoveryState,
     ]
   );
 
