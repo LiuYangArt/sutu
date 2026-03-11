@@ -22,6 +22,7 @@ import { bindNativeSeedToDomPointerDown } from './inputSession/nativeSeedBinding
 import { useNativeBufferControl } from './inputSession/nativeBufferControl';
 import { teardownSessionWithFinish } from './inputSession/nativeTeardown';
 import { useInputSessionCoordinator } from './inputSession/useInputSessionCoordinator';
+import { StationaryJitterFilter } from './inputSession/StationaryJitterFilter';
 import type {
   InputSessionDropReasonLabel,
   InputSessionIngressPathLabel,
@@ -37,6 +38,22 @@ function pointerEventToCanvasPoint(
   return clientToCanvasPoint(canvas, event.clientX, event.clientY, rect);
 }
 
+function getDevicePixelRatio(): number {
+  if (typeof window === 'undefined') return 1;
+  const dpr = window.devicePixelRatio;
+  return Number.isFinite(dpr) && dpr > 0 ? dpr : 1;
+}
+
+function normalizedPointerDownPhysicalX(event: Pick<PointerEvent, 'clientX'>): number {
+  const clientX = Number.isFinite(event.clientX) ? event.clientX : 0;
+  return clientX * getDevicePixelRatio();
+}
+
+function normalizedPointerDownPhysicalY(event: Pick<PointerEvent, 'clientY'>): number {
+  const clientY = Number.isFinite(event.clientY) ? event.clientY : 0;
+  return clientY * getDevicePixelRatio();
+}
+
 interface QueuedPoint {
   x: number;
   y: number;
@@ -49,6 +66,8 @@ interface QueuedPoint {
   phase: 'down' | 'move' | 'up' | 'hover';
   hostTimeUs: number;
   deviceTimeUs: number;
+  physicalXPx?: number;
+  physicalYPx?: number;
   pointIndex: number;
   sessionOwner?: InputSessionOwnerLabel;
   ingressPath?: InputSessionIngressPathLabel;
@@ -353,6 +372,7 @@ export function usePointerHandlers({
   const eyedropperRafRef = useRef<number | null>(null);
   const eyedropperSamplingInFlightRef = useRef(false);
   const eyedropperLastPixelRef = useRef<{ x: number; y: number } | null>(null);
+  const stationaryJitterFilterRef = useRef(new StationaryJitterFilter());
   const {
     clearSessionLaneMeta,
     getDecisionLabels,
@@ -389,6 +409,29 @@ export function usePointerHandlers({
     },
     [recordLowPressureAccepted]
   );
+
+  const shouldAcceptQueuedPoint = useCallback((point: QueuedPoint): boolean => {
+    const decision = stationaryJitterFilterRef.current.evaluate(point);
+    if (decision.event) {
+      const payload = {
+        source: point.source,
+        phase: point.phase,
+        pressure_0_1: point.pressure,
+        displacement_physical_px: decision.event.displacementPhysicalPx,
+        threshold: decision.event.threshold,
+        session_owner: point.sessionOwner ?? null,
+        ingress_path: point.ingressPath ?? null,
+        seed_state: point.seedState ?? null,
+      };
+      logTabletTrace(
+        decision.event.type === 'drop'
+          ? 'frontend.ingress.stationary_jitter_drop'
+          : 'frontend.ingress.stationary_jitter_release',
+        payload
+      );
+    }
+    return decision.accepted;
+  }, []);
 
   const recordSessionDrop = useCallback(
     (
@@ -429,12 +472,15 @@ export function usePointerHandlers({
   );
 
   const finalizeQueuedPoint = useCallback(
-    (point: QueuedPoint): QueuedPoint => {
+    (point: QueuedPoint): QueuedPoint | null => {
       const pointWithSession = attachSessionMetaToQueuedPoint(point);
+      if (!shouldAcceptQueuedPoint(pointWithSession)) {
+        return null;
+      }
       recordQueuedPointLowPressure(pointWithSession);
       return pointWithSession;
     },
-    [attachSessionMetaToQueuedPoint, recordQueuedPointLowPressure]
+    [attachSessionMetaToQueuedPoint, recordQueuedPointLowPressure, shouldAcceptQueuedPoint]
   );
 
   useEffect(() => {
@@ -1540,8 +1586,13 @@ export function usePointerHandlers({
             phase: normalized.phase,
             hostTimeUs: normalized.hostTimeUs,
             deviceTimeUs: normalized.deviceTimeUs,
+            physicalXPx: normalized.physicalXPx,
+            physicalYPx: normalized.physicalYPx,
             pointIndex: idx,
           });
+          if (!queuedPoint) {
+            continue;
+          }
           lastInputPosRef.current = { x: queuedPoint.x, y: queuedPoint.y };
           const decisionLabels = getDecisionLabels();
 
@@ -1626,6 +1677,8 @@ export function usePointerHandlers({
             rotation_deg: normalized.rotation,
             host_time_us: normalized.hostTimeUs,
             device_time_us: normalized.deviceTimeUs,
+            physical_x_px: normalized.physicalXPx,
+            physical_y_px: normalized.physicalYPx,
           },
         ]);
         const routedEvent = ingressBatch.events[0];
@@ -1659,8 +1712,13 @@ export function usePointerHandlers({
           phase: routedSample.phase,
           hostTimeUs: routedSample.hostTimeUs,
           deviceTimeUs: routedSample.deviceTimeUs,
+          physicalXPx: routedSample.physicalXPx,
+          physicalYPx: routedSample.physicalYPx,
           pointIndex: idx,
         });
+        if (!queuedPoint) {
+          continue;
+        }
         lastInputPosRef.current = { x: queuedPoint.x, y: queuedPoint.y };
         const decisionLabels = getDecisionLabels();
 
@@ -1760,6 +1818,8 @@ export function usePointerHandlers({
             rotation_deg: normalized.rotation,
             host_time_us: normalized.hostTimeUs,
             device_time_us: normalized.deviceTimeUs,
+            physical_x_px: normalized.physicalXPx,
+            physical_y_px: normalized.physicalYPx,
           },
         ]);
         const routedEvent = ingressBatch.events[0];
@@ -1793,8 +1853,13 @@ export function usePointerHandlers({
           phase: routedSample.phase,
           hostTimeUs: routedSample.hostTimeUs,
           deviceTimeUs: routedSample.deviceTimeUs,
+          physicalXPx: routedSample.physicalXPx,
+          physicalYPx: routedSample.physicalYPx,
           pointIndex: idx,
         });
+        if (!queuedPoint) {
+          continue;
+        }
         lastInputPosRef.current = { x: queuedPoint.x, y: queuedPoint.y };
 
         const strokeState = strokeStateRef.current;
@@ -1953,6 +2018,8 @@ export function usePointerHandlers({
             phase: 'down' as const,
             hostTimeUs: startHostTimeUs,
             deviceTimeUs: normalized.deviceTimeUs,
+            physicalXPx: normalized.physicalXPx,
+            physicalYPx: normalized.physicalYPx,
             pointIndex: pointIndexRef.current++,
           },
           {
@@ -1967,9 +2034,13 @@ export function usePointerHandlers({
             phase: 'move' as const,
             hostTimeUs: normalized.hostTimeUs,
             deviceTimeUs: normalized.deviceTimeUs,
+            physicalXPx: normalized.physicalXPx,
+            physicalYPx: normalized.physicalYPx,
             pointIndex: pointIndexRef.current++,
           },
-        ].map(finalizeQueuedPoint);
+        ]
+          .map(finalizeQueuedPoint)
+          .filter((point): point is QueuedPoint => point !== null);
         logClassicShiftDiag(
           `${options.stage}.pointerdown.classic_initial_segment_built`,
           {
@@ -1996,9 +2067,13 @@ export function usePointerHandlers({
             phase: normalized.phase,
             hostTimeUs: normalized.hostTimeUs,
             deviceTimeUs: normalized.deviceTimeUs,
+            physicalXPx: normalized.physicalXPx,
+            physicalYPx: normalized.physicalYPx,
             pointIndex: idx,
           },
-        ].map(finalizeQueuedPoint);
+        ]
+          .map(finalizeQueuedPoint)
+          .filter((point): point is QueuedPoint => point !== null);
       }
       for (let i = 0; i < pendingPointsRef.current.length; i += 1) {
         window.__strokeDiagnostics?.onPointBuffered();
@@ -2157,8 +2232,13 @@ export function usePointerHandlers({
           phase: normalized.phase,
           hostTimeUs: normalized.hostTimeUs,
           deviceTimeUs: normalized.deviceTimeUs,
+          physicalXPx: normalized.physicalXPx,
+          physicalYPx: normalized.physicalYPx,
           pointIndex: idx,
         });
+        if (!queuedPoint) {
+          continue;
+        }
         lastInputPosRef.current = { x: queuedPoint.x, y: queuedPoint.y };
 
         const strokeState = strokeStateRef.current;
@@ -2380,8 +2460,13 @@ export function usePointerHandlers({
                 phase: normalized.phase,
                 hostTimeUs: normalized.hostTimeUs,
                 deviceTimeUs: normalized.deviceTimeUs,
+                physicalXPx: normalized.physicalXPx,
+                physicalYPx: normalized.physicalYPx,
                 pointIndex: idx,
               });
+              if (!queuedPoint) {
+                continue;
+              }
               queuedTailPoints.push(queuedPoint);
               logTabletTrace('frontend.pointerup.native_consume', {
                 pointer_id: nativeEvent.pointerId,
@@ -2419,6 +2504,8 @@ export function usePointerHandlers({
                 rotation_deg: normalized.rotation,
                 host_time_us: normalized.hostTimeUs,
                 device_time_us: normalized.deviceTimeUs,
+                physical_x_px: normalized.physicalXPx,
+                physical_y_px: normalized.physicalYPx,
               },
             ]);
             const routedEvent = ingressBatch.events[0];
@@ -2437,9 +2524,13 @@ export function usePointerHandlers({
                 phase: 'up',
                 hostTimeUs: normalized.hostTimeUs,
                 deviceTimeUs: normalized.deviceTimeUs,
+                physicalXPx: normalized.physicalXPx,
+                physicalYPx: normalized.physicalYPx,
                 pointIndex: idx,
               });
-              queuedTailPoints.push(queuedPoint);
+              if (queuedPoint) {
+                queuedTailPoints.push(queuedPoint);
+              }
               logTabletTrace('frontend.pointerup.pointerevent_fallback', {
                 pointer_id: nativeEvent.pointerId,
                 phase: 'up',
@@ -2451,9 +2542,9 @@ export function usePointerHandlers({
                 pressure_0_1: normalized.pressure,
                 host_time_us: normalized.hostTimeUs,
                 device_time_us: normalized.deviceTimeUs,
-                session_owner: queuedPoint.sessionOwner ?? null,
-                ingress_path: queuedPoint.ingressPath ?? null,
-                seed_state: queuedPoint.seedState ?? null,
+                session_owner: queuedPoint?.sessionOwner ?? null,
+                ingress_path: queuedPoint?.ingressPath ?? null,
+                seed_state: queuedPoint?.seedState ?? null,
               });
             } else {
               const routedSample = parseNativeTabletSample(routedEvent);
@@ -2476,9 +2567,13 @@ export function usePointerHandlers({
                 phase: routedSample.phase,
                 hostTimeUs: routedSample.hostTimeUs,
                 deviceTimeUs: routedSample.deviceTimeUs,
+                physicalXPx: routedSample.physicalXPx,
+                physicalYPx: routedSample.physicalYPx,
                 pointIndex: idx,
               });
-              queuedTailPoints.push(queuedPoint);
+              if (queuedPoint) {
+                queuedTailPoints.push(queuedPoint);
+              }
               logTabletTrace('frontend.pointerup.pointerevent_consume', {
                 pointer_id: nativeEvent.pointerId,
                 phase: routedSample.phase,
@@ -2490,9 +2585,9 @@ export function usePointerHandlers({
                 pressure_0_1: routedSample.pressure,
                 host_time_us: routedSample.hostTimeUs,
                 device_time_us: routedSample.deviceTimeUs,
-                session_owner: queuedPoint.sessionOwner ?? null,
-                ingress_path: queuedPoint.ingressPath ?? null,
-                seed_state: queuedPoint.seedState ?? null,
+                session_owner: queuedPoint?.sessionOwner ?? null,
+                ingress_path: queuedPoint?.ingressPath ?? null,
+                seed_state: queuedPoint?.seedState ?? null,
               });
             }
           }
@@ -3061,6 +3156,8 @@ export function usePointerHandlers({
               phase: normalized.phase,
               hostTimeUs: normalized.hostTimeUs,
               deviceTimeUs: normalized.deviceTimeUs,
+              physicalXPx: normalized.physicalXPx,
+              physicalYPx: normalized.physicalYPx,
             });
             logTabletTrace('frontend.pointerdown.native_seed', {
               pointer_id: pe.pointerId,
@@ -3121,6 +3218,8 @@ export function usePointerHandlers({
               rotation_deg: normalized.rotation,
               host_time_us: normalized.hostTimeUs,
               device_time_us: normalized.deviceTimeUs,
+              physical_x_px: normalized.physicalXPx,
+              physical_y_px: normalized.physicalYPx,
             },
           ]);
           const routedSeed = ingressBatch.events[0];
@@ -3138,6 +3237,8 @@ export function usePointerHandlers({
               phase: routedSample.phase,
               hostTimeUs: routedSample.hostTimeUs,
               deviceTimeUs: routedSample.deviceTimeUs,
+              physicalXPx: routedSample.physicalXPx,
+              physicalYPx: routedSample.physicalYPx,
             });
           }
           logTabletTrace('frontend.pointerdown.pointerevent_seed', {
@@ -3329,6 +3430,8 @@ export function usePointerHandlers({
                   phase: 'down' as const,
                   hostTimeUs: Math.max(0, Math.round(fallbackTimestampMs * 1000)),
                   deviceTimeUs: 0,
+                  physicalXPx: normalizedPointerDownPhysicalX(pe),
+                  physicalYPx: normalizedPointerDownPhysicalY(pe),
                 },
               ];
 
@@ -3354,14 +3457,16 @@ export function usePointerHandlers({
       useFileStore.getState().setWebDraftStrokeActive(true);
 
       strokeStateRef.current = 'starting';
-      pendingPointsRef.current = constrainedSeedPoints.map((point) => {
-        const idx = pointIndexRef.current++;
-        latencyProfilerRef.current.markInputReceived(idx, pe);
-        return finalizeQueuedPoint({
-          ...point,
-          pointIndex: idx,
-        });
-      });
+      pendingPointsRef.current = constrainedSeedPoints
+        .map((point) => {
+          const idx = pointIndexRef.current++;
+          latencyProfilerRef.current.markInputReceived(idx, pe);
+          return finalizeQueuedPoint({
+            ...point,
+            pointIndex: idx,
+          });
+        })
+        .filter((point): point is QueuedPoint => point !== null);
       pendingEndRef.current = false;
       for (let i = 0; i < pendingPointsRef.current.length; i += 1) {
         window.__strokeDiagnostics?.onPointBuffered();
@@ -3519,8 +3624,13 @@ export function usePointerHandlers({
                 phase: normalized.phase,
                 hostTimeUs: normalized.hostTimeUs,
                 deviceTimeUs: normalized.deviceTimeUs,
+                physicalXPx: normalized.physicalXPx,
+                physicalYPx: normalized.physicalYPx,
                 pointIndex: idx,
               });
+              if (!queuedPoint) {
+                continue;
+              }
               lastInputPosRef.current = { x: queuedPoint.x, y: queuedPoint.y };
 
               const state = strokeStateRef.current;

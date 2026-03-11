@@ -1175,4 +1175,56 @@ describe('usePointerHandlers', () => {
     });
     expect(useUiInteractionStore.getState().isCanvasInputLocked).toBe(false);
   });
+
+  it('drops tiny stationary pointerevent moves until displacement crosses release threshold', async () => {
+    const ctx = createHookContext();
+    const params = createHookParams(ctx, 'brush');
+    const { result } = renderPointerHandlers(params);
+
+    await act(async () => {
+      result.current.handlePointerDown(
+        createReactPointerEvent(
+          createNativePointerEvent({
+            pointerId: 9,
+            clientX: 100,
+            clientY: 100,
+            pressure: 0.2,
+            type: 'pointerdown',
+          })
+        )
+      );
+      await Promise.resolve();
+    });
+
+    act(() => {
+      result.current.handlePointerMove(
+        createReactPointerEvent(
+          createNativePointerEvent({
+            pointerId: 9,
+            clientX: 100.1,
+            clientY: 100,
+            pressure: 0.2,
+            buttons: 1,
+            type: 'pointermove',
+          })
+        )
+      );
+      result.current.handlePointerMove(
+        createReactPointerEvent(
+          createNativePointerEvent({
+            pointerId: 9,
+            clientX: 100.36,
+            clientY: 100,
+            pressure: 0.2,
+            buttons: 1,
+            type: 'pointermove',
+          })
+        )
+      );
+    });
+
+    expect(params.pendingPointsRef.current).toHaveLength(2);
+    const releasedPoint = params.pendingPointsRef.current[1]!;
+    expect(releasedPoint.x).toBe(100.36);
+  });
 });

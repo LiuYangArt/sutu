@@ -85,8 +85,6 @@ const STROKE_PROGRESS_DAB_COUNT = 180;
 const MAX_RAW_TIME_DELTA_US = 1_000_000;
 const LOW_PRESSURE_STARTER_MIN_DAB_OPACITY = 0.03;
 const NATIVE_FALLBACK_MIN_DAB_PRESSURE_MAX = 0.2;
-const LOW_PRESSURE_CONTINUATION_MIN_GAP_PX = 0.2;
-const NATIVE_FALLBACK_MIN_DAB_GAP_PX = 0.2;
 
 type LowPressureDabClassification = 'input_without_dabs' | 'render_invisible' | 'render_visible';
 
@@ -558,6 +556,7 @@ export function useBrushRenderer({
   const strokeDistanceRef = useRef(0);
   const strokeStartTimestampMsRef = useRef<number | null>(null);
   const strokeCurrentTimestampMsRef = useRef<number | null>(null);
+  const nativeFallbackMinDabRecoveredPointIndexRef = useRef<number | null>(null);
   const lowPressureDabClassificationCountersRef = useRef<LowPressureDabClassificationCounters>(
     createLowPressureDabClassificationCounters()
   );
@@ -693,6 +692,7 @@ export function useBrushRenderer({
       strokeDistanceRef.current = 0;
       strokeStartTimestampMsRef.current = null;
       strokeCurrentTimestampMsRef.current = null;
+      nativeFallbackMinDabRecoveredPointIndexRef.current = null;
       lowPressureDabClassificationCountersRef.current =
         createLowPressureDabClassificationCounters();
       normalizedTimeRef.current = {
@@ -1387,24 +1387,25 @@ export function useBrushRenderer({
         pipelineDabs.length === 0 &&
         !pressureInputGuaranteesDabEnabled &&
         strokeDabCountRef.current === 0 &&
-        normalizedPhase === 'down' &&
+        (normalizedPhase === 'down' || normalizedPhase === 'move') &&
         sessionOwner === 'native_fallback' &&
+        (pointIndex === undefined ||
+          nativeFallbackMinDabRecoveredPointIndexRef.current !== pointIndex) &&
         isNativeFallbackMinDabPressure(pressure);
       const shouldInjectNativeFallbackContinuationDab =
         pipelineDabs.length === 0 &&
         !pressureInputGuaranteesDabEnabled &&
         strokeDabCountRef.current > 0 &&
-        (normalizedPhase === 'down' ||
-          (normalizedPhase === 'move' &&
-            lowPressureContinuationGapPx >= NATIVE_FALLBACK_MIN_DAB_GAP_PX)) &&
+        (normalizedPhase === 'down' || normalizedPhase === 'move') &&
         sessionOwner === 'native_fallback' &&
+        (pointIndex === undefined ||
+          nativeFallbackMinDabRecoveredPointIndexRef.current !== pointIndex) &&
         isNativeFallbackMinDabPressure(pressure);
       const shouldInjectLowPressureContinuationDab =
         pipelineDabs.length === 0 &&
         !pressureInputGuaranteesDabEnabled &&
         strokeDabCountRef.current > 0 &&
         normalizedPhase === 'move' &&
-        lowPressureContinuationGapPx >= LOW_PRESSURE_CONTINUATION_MIN_GAP_PX &&
         isLowPressureNormalizedPressure(pressure);
       const shouldInjectPressureInputGuaranteedDab =
         pipelineDabs.length === 0 &&
@@ -1484,6 +1485,12 @@ export function useBrushRenderer({
         shouldInjectLowPressureStarterDab || shouldInjectNativeFallbackStarterDab;
       const recoveredByContinuation =
         shouldInjectLowPressureContinuationDab || shouldInjectNativeFallbackContinuationDab;
+      if (
+        (shouldInjectNativeFallbackStarterDab || shouldInjectNativeFallbackContinuationDab) &&
+        pointIndex !== undefined
+      ) {
+        nativeFallbackMinDabRecoveredPointIndexRef.current = pointIndex;
+      }
       const firstDab = dabs[0] ?? null;
       const lastDab = dabs[dabs.length - 1] ?? null;
       logTabletTrace('frontend.canvas.dab_emit', {

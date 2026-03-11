@@ -17,6 +17,8 @@ export interface UnifiedIngressPointV3 {
   rotation_deg: number;
   host_time_us: number;
   device_time_us: number;
+  physical_x_px?: number;
+  physical_y_px?: number;
 }
 
 export interface IngressCursorV3 {
@@ -98,6 +100,8 @@ function toUnifiedIngressPoint(point: TabletInputPoint): UnifiedIngressPointV3 {
     rotation_deg: point.rotation_deg,
     host_time_us: point.host_time_us,
     device_time_us: point.device_time_us,
+    physical_x_px: point.debug_coords?.client_x_physical_px ?? point.x_px,
+    physical_y_px: point.debug_coords?.client_y_physical_px ?? point.y_px,
   };
 }
 

@@ -13,6 +13,8 @@ export interface PointerInputSample {
   hostTimeUs: number;
   deviceTimeUs: number;
   phase: 'hover' | 'down' | 'move' | 'up';
+  physicalXPx: number;
+  physicalYPx: number;
 }
 
 export interface NativeInputSample {
@@ -27,6 +29,8 @@ export interface NativeInputSample {
   hostTimeUs: number;
   deviceTimeUs: number;
   phase: 'hover' | 'down' | 'move' | 'up';
+  physicalXPx?: number;
+  physicalYPx?: number;
 }
 
 export interface NativeCoordinateDiagnostics {
@@ -78,6 +82,12 @@ function resolvePointerTimestampMs(evt: PointerEvent): number {
   return Date.now();
 }
 
+function resolveDevicePixelRatio(): number {
+  if (typeof window === 'undefined') return 1;
+  const dpr = window.devicePixelRatio;
+  return Number.isFinite(dpr) && dpr > 0 ? dpr : 1;
+}
+
 function resolveNativeSource(source: string): StrictInputSource {
   if (source === 'wintab' || source === 'win_tab') return 'wintab';
   if (source === 'macnative' || source === 'mac_native') return 'macnative';
@@ -111,8 +121,8 @@ export type NativeTabletPointLike = Pick<
   | 'host_time_us'
   | 'device_time_us'
 > &
-  Partial<Pick<TabletInputPoint, 'timestamp_ms'>> &
-  Partial<UnifiedPointerEventV3>;
+  Partial<Pick<TabletInputPoint, 'timestamp_ms' | 'debug_coords'>> &
+  Partial<Pick<UnifiedPointerEventV3, 'physical_x_px' | 'physical_y_px'>>;
 
 export type NativeStrokePointLike = Pick<
   TabletInputPoint,
@@ -282,6 +292,9 @@ export function parsePointerEventSample(evt: PointerEvent): PointerInputSample {
   const timestampMs = resolvePointerTimestampMs(evt);
   const { tiltX, tiltY } = getNormalizedTiltFromPointerEvent(evt);
   const phase = toPointerPhase(evt.type);
+  const dpr = resolveDevicePixelRatio();
+  const clientX = Number.isFinite(evt.clientX) ? evt.clientX : 0;
+  const clientY = Number.isFinite(evt.clientY) ? evt.clientY : 0;
   return {
     pressure: phase === 'up' ? 0 : clampUnit(evt.pressure),
     tiltX,
@@ -292,6 +305,8 @@ export function parsePointerEventSample(evt: PointerEvent): PointerInputSample {
     hostTimeUs: Math.max(0, Math.round(timestampMs * 1000)),
     deviceTimeUs: 0,
     phase,
+    physicalXPx: clientX * dpr,
+    physicalYPx: clientY * dpr,
   };
 }
 
@@ -314,6 +329,12 @@ export function parseNativeTabletSample(point: NativeTabletPointLike): NativeInp
     hostTimeUs,
     deviceTimeUs,
     phase,
+    physicalXPx:
+      point.debug_coords?.client_x_physical_px ??
+      (Number.isFinite(point.physical_x_px) ? point.physical_x_px : point.x_px),
+    physicalYPx:
+      point.debug_coords?.client_y_physical_px ??
+      (Number.isFinite(point.physical_y_px) ? point.physical_y_px : point.y_px),
   };
 }
 

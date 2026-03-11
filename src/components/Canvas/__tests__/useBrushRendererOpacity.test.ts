@@ -954,7 +954,7 @@ describe('useBrushRenderer opacity pipeline', () => {
     expect(anomalyPayload?.ingress_path).toBe('native_tick');
   });
 
-  it('injects native-fallback continuation dab for short move gap below legacy threshold', async () => {
+  it('injects native-fallback continuation dab even when move gap is tiny', async () => {
     const config: BrushRenderConfig = {
       size: 24,
       flow: 1,
@@ -1043,6 +1043,77 @@ describe('useBrushRenderer opacity pipeline', () => {
     expect(payload?.dabs_count ?? 0).toBeGreaterThan(0);
     expect(payload?.session_owner).toBe('native_fallback');
     expect(payload?.ingress_path).toBe('native_tick');
+  });
+
+  it('injects native-fallback starter min dab when the first accepted point is move', async () => {
+    const config: BrushRenderConfig = {
+      size: 24,
+      flow: 1,
+      opacity: 1,
+      hardness: 100,
+      maskType: 'gaussian',
+      spacing: 0.2,
+      roundness: 100,
+      angle: 0,
+      color: '#000000',
+      backgroundColor: '#ffffff',
+      pressureSizeEnabled: false,
+      pressureFlowEnabled: false,
+      pressureOpacityEnabled: false,
+      pressureCurve: 'linear',
+      texture: null,
+      shapeDynamicsEnabled: false,
+      scatterEnabled: false,
+      colorDynamicsEnabled: false,
+      wetEdgeEnabled: false,
+      wetEdge: 0,
+      buildupEnabled: false,
+      transferEnabled: false,
+      textureEnabled: false,
+      noiseEnabled: false,
+      dualBrushEnabled: false,
+      strokeCompositeMode: 'paint',
+    };
+
+    const { result } = renderHook(() =>
+      useBrushRenderer({ width: 192, height: 120, renderMode: 'cpu' })
+    );
+
+    await act(async () => {
+      await result.current.beginStroke(100, 0);
+    });
+
+    act(() => {
+      result.current.processPoint(20, 16, 0.12, config, 0, undefined, {
+        timestampMs: 16,
+        source: 'wintab',
+        phase: 'move',
+        hostTimeUs: 16_000,
+        deviceTimeUs: 16_000,
+        sessionOwner: 'native_fallback',
+        ingressPath: 'native_tick',
+        seedState: 'seed_bound',
+      });
+    });
+
+    const traceSpy = consoleInfoSpy!;
+    const emitCalls = traceSpy.mock.calls.filter(
+      (call) =>
+        typeof call[0] === 'string' && call[0].includes('[TabletTrace][frontend.canvas.dab_emit]')
+    );
+    expect(emitCalls.length).toBeGreaterThan(0);
+    const payload = emitCalls[emitCalls.length - 1]?.[1] as
+      | {
+          native_fallback_starter_min_dab_injected?: boolean;
+          dabs_count?: number;
+          phase?: string;
+          session_owner?: string;
+        }
+      | undefined;
+    expect(payload?.native_fallback_starter_min_dab_injected).toBe(true);
+    expect(payload?.dabs_count ?? 0).toBeGreaterThan(0);
+    expect(payload?.phase).toBe('move');
+    expect(payload?.session_owner).toBe('native_fallback');
   });
 
   it('injects native-fallback starter min dab for mid-low down when pipeline emits none', async () => {

@@ -909,7 +909,8 @@ describe('usePointerHandlers native geometry path', () => {
     vi.mocked(params.finishCurrentStroke).mockClear();
     readPointBufferSinceMock.mockClear();
 
-    const performanceNowSpy = vi.spyOn(performance, 'now').mockReturnValue(10_000);
+    const restartNow = performance.now() + 1_000;
+    const performanceNowSpy = vi.spyOn(performance, 'now').mockReturnValue(restartNow);
     try {
       await act(async () => {
         result.current.handlePointerDown(

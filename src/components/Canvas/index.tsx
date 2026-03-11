@@ -369,6 +369,8 @@ type QueuedPoint = {
   phase: 'down' | 'move' | 'up' | 'hover';
   hostTimeUs: number;
   deviceTimeUs: number;
+  physicalXPx?: number;
+  physicalYPx?: number;
   pointIndex: number;
   sessionOwner?: 'dom_seeded' | 'native_fallback';
   ingressPath?: 'pointerdown_seed' | 'native_tick' | 'native_pump_debug';
