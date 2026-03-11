@@ -66,7 +66,6 @@ import {
   unionBounds,
 } from './freeTransform/freeTransformImageUtils';
 import {
-  type PreviewSelectionPaths,
   isBottomHandle,
   isCornerHandle,
   isEdgeHandle,
@@ -98,8 +97,18 @@ import {
   type EditableTarget,
 } from './freeTransform/freeTransformTargetUtils';
 import { isEditableDomTarget } from './freeTransform/domUtils';
-import type { TransformLayerSource } from './freeTransform/types';
+import type {
+  DragState,
+  FreeTransformGpuCommitPayload,
+  FreeTransformGpuPreviewPayload,
+  OpenSessionOptions,
+  TransformLayerSource,
+} from './freeTransform/types';
 import { useFreeTransformPreviewController } from './freeTransform/useFreeTransformPreviewController';
+export type {
+  FreeTransformGpuCommitPayload,
+  FreeTransformGpuPreviewPayload,
+} from './freeTransform/types';
 
 const LOCAL_HISTORY_LIMIT = 200;
 const WARP_SOFT_UV_PROJECT_SUBDIVISIONS = 28;
@@ -134,36 +143,6 @@ interface UseFreeTransformToolParams {
   onGpuTransformFallback?: (reason: string, error?: unknown) => void;
 }
 
-interface DragState {
-  pointerId: number;
-  handle: TransformHandleKind;
-  mode: TransformMode;
-  startPoint: TransformPoint;
-  startQuad: TransformPoint[];
-  startWarp: WarpState;
-  startPivot: TransformPoint;
-  startSelectionPreviewPaths: PreviewSelectionPaths | null;
-  shiftKey: boolean;
-  altKey: boolean;
-  constrainedSkew: boolean;
-  softWarpDeformationIndex: number | null;
-  proportionalScaleAxis: 'x' | 'y' | null;
-}
-
-interface OpenSessionOptions {
-  skipSetTool?: boolean;
-}
-
-export interface FreeTransformGpuPreviewPayload {
-  activeLayerId: string | null;
-  transforms: GpuTransformRenderParams[];
-}
-
-export interface FreeTransformGpuCommitPayload {
-  layerId: string;
-  transform: GpuTransformRenderParams;
-  baseLayerCanvas: HTMLCanvasElement;
-}
 export function useFreeTransformTool({
   currentTool,
   setTool,
