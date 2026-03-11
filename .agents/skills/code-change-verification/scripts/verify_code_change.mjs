@@ -1,7 +1,13 @@
 #!/usr/bin/env node
 
 import { spawnSync } from 'node:child_process';
-import path from 'node:path';
+import fs from 'node:fs';
+import {
+  dedupePaths,
+  normalizePath,
+  parseGitStatusPaths,
+  resolveFileSizeGuardScriptPath,
+} from './file_size_guard.mjs';
 
 function parseArgs(argv) {
   const options = {
@@ -80,7 +86,31 @@ function runCommand(command, repoRoot) {
   };
 }
 
+function runNodeScript(scriptPath, args, repoRoot) {
+  const startedAt = Date.now();
+  const result = spawnSync(process.execPath, [scriptPath, ...args], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+    stdio: 'pipe',
+  });
+  return {
+    ok: result.status === 0,
+    status: result.status ?? 1,
+    stdout: result.stdout || '',
+    stderr: result.stderr || '',
+    durationMs: Date.now() - startedAt,
+  };
+}
+
 function getChangedFiles(repoRoot) {
+  const statusResult = runCommand('git status --porcelain', repoRoot);
+  if (statusResult.ok) {
+    const files = parseGitStatusPaths(statusResult.stdout);
+    if (files.length > 0) {
+      return files;
+    }
+  }
+
   const attempts = [
     ['git diff --name-only HEAD'],
     ['git diff --name-only --cached'],
@@ -94,10 +124,10 @@ function getChangedFiles(repoRoot) {
     }
     const files = String(result.stdout || '')
       .split(/\r?\n/)
-      .map((item) => item.trim().replace(/\\/g, '/'))
+      .map((item) => normalizePath(item))
       .filter(Boolean);
     if (files.length > 0) {
-      return files;
+      return dedupePaths(files);
     }
   }
   return [];
@@ -164,9 +194,34 @@ function renderHumanSummary(result, changedFiles) {
     );
   }
   process.stdout.write(`[verify] summary=${result.summary}\n`);
+  if (result.warnings.length > 0) {
+    process.stdout.write(`[verify] warnings=${result.warnings.join(',')}\n`);
+  }
   if (result.retry_command) {
     process.stdout.write(`[verify] retry_command=${result.retry_command}\n`);
   }
+}
+
+function runFileSizeGuard(repoRoot, changedFiles) {
+  if (String(process.env.VERIFY_SKIP_FILE_SIZE_CHECK || '').trim() === 'true') {
+    return null;
+  }
+
+  const explicitCommand = String(process.env.VERIFY_FILE_SIZE_COMMAND || '').trim();
+  if (explicitCommand) {
+    return runCommand(explicitCommand, repoRoot);
+  }
+
+  const scriptPath = resolveFileSizeGuardScriptPath(repoRoot);
+  if (!fs.existsSync(scriptPath)) {
+    return null;
+  }
+
+  return runNodeScript(
+    scriptPath,
+    ['--repo-root', repoRoot, '--paths', changedFiles.join(','), '--json'],
+    repoRoot,
+  );
 }
 
 function main() {
@@ -180,6 +235,8 @@ function main() {
     profile: options.profile,
     checks: [],
     failed_checks: [],
+    warnings: [],
+    guardrails: {},
     next_action: '',
     retry_command: '',
   };
@@ -194,6 +251,75 @@ function main() {
     }
     renderHumanSummary(result, changedFiles);
     return;
+  }
+
+  const fileSizeGuard = runFileSizeGuard(repoRoot, changedFiles);
+  if (fileSizeGuard) {
+    let payload = null;
+    try {
+      payload = JSON.parse(String(fileSizeGuard.stdout || '{}'));
+    } catch {
+      payload = null;
+    }
+
+    if (!payload) {
+      result.status = 'failed';
+      result.failed_checks.push('file-size-limits');
+      result.summary = 'Verification failed because the file-size guard returned invalid JSON.';
+      result.next_action = 'Inspect the file-size guard output and fix the script before rerunning verification.';
+      result.retry_command = `node .agents/skills/code-change-verification/scripts/verify_code_change.mjs --profile ${options.profile}`;
+      if (options.json) {
+        process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+      } else {
+        process.stderr.write(fileSizeGuard.stdout);
+        process.stderr.write(fileSizeGuard.stderr);
+        renderHumanSummary(result, changedFiles);
+      }
+      process.exit(1);
+    }
+
+    result.guardrails.file_size = payload;
+    const checkStatus =
+      payload.status === 'failed'
+        ? 'failed'
+        : payload.status === 'warning'
+          ? 'warning'
+          : payload.status === 'skipped'
+            ? 'skipped'
+            : 'passed';
+    result.checks.push({
+      name: 'file-size-limits',
+      command: explicitFileSizeCommand(repoRoot, changedFiles),
+      status: checkStatus,
+      duration_ms: fileSizeGuard.durationMs,
+    });
+
+    if (payload.status === 'failed' || !fileSizeGuard.ok) {
+      result.status = 'failed';
+      result.failed_checks.push('file-size-limits');
+      result.summary = payload.summary || 'File-size guard failed.';
+      result.next_action = payload.next_action || 'Split the affected files before rerunning verification.';
+      result.retry_command = payload.retry_command || `node .agents/skills/code-change-verification/scripts/verify_code_change.mjs --profile ${options.profile}`;
+      if (!options.json) {
+        process.stdout.write(fileSizeGuard.stdout);
+        process.stderr.write(fileSizeGuard.stderr);
+      }
+      if (options.json) {
+        process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+      } else {
+        renderHumanSummary(result, changedFiles);
+      }
+      process.exit(1);
+    }
+
+    if (payload.status === 'warning') {
+      result.warnings.push('file-size-limits');
+    }
+
+    if (!options.json && fileSizeGuard.stdout) {
+      process.stdout.write(fileSizeGuard.stdout);
+      process.stderr.write(fileSizeGuard.stderr);
+    }
   }
 
   const checks = buildChecks(options.profile, changedFiles);
@@ -227,8 +353,14 @@ function main() {
   }
 
   if (result.status === 'success') {
-    result.summary = 'All required verification checks passed.';
-    result.next_action = 'Proceed with wrap-up or PR update.';
+    if (result.warnings.length > 0) {
+      result.summary = 'All required verification checks passed, with guardrail warnings.';
+      result.next_action =
+        result.guardrails.file_size?.next_action || 'Resolve guardrail warnings before future growth pushes files past the limit.';
+    } else {
+      result.summary = 'All required verification checks passed.';
+      result.next_action = 'Proceed with wrap-up or PR update.';
+    }
   }
 
   if (options.json) {
@@ -240,6 +372,15 @@ function main() {
   if (result.status === 'failed') {
     process.exit(1);
   }
+}
+
+function explicitFileSizeCommand(repoRoot, changedFiles) {
+  const explicitCommand = String(process.env.VERIFY_FILE_SIZE_COMMAND || '').trim();
+  if (explicitCommand) {
+    return explicitCommand;
+  }
+  const scriptPath = resolveFileSizeGuardScriptPath(repoRoot);
+  return `${process.execPath} ${JSON.stringify(scriptPath)} --repo-root ${JSON.stringify(repoRoot)} --paths ${JSON.stringify(changedFiles.join(','))} --json`;
 }
 
 try {

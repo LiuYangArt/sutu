@@ -12,7 +12,8 @@ This skill provides:
 
 1. Profile-based checks (`quick`, `standard`, `strict`)
 2. Auto-skip on docs-only changes
-3. A stable output contract for both humans and automations
+3. File-size guardrails for touched source files
+4. A stable output contract for both humans and automations
 
 ## When To Use
 
@@ -36,6 +37,7 @@ Examples:
 node .agents/skills/code-change-verification/scripts/verify_code_change.mjs --profile quick
 node .agents/skills/code-change-verification/scripts/verify_code_change.mjs --profile strict --json
 node .agents/skills/code-change-verification/scripts/verify_code_change.mjs --paths "src/foo.ts,scripts/bar.mjs" --json
+node .agents/skills/code-change-verification/scripts/check_file_size_limits.mjs --json
 ```
 
 ## Profiles
@@ -57,6 +59,28 @@ Extra guard:
 - `VERIFY_STANDARD_COMMANDS` (split by `;`)
 - `VERIFY_STRICT_COMMAND`
 - `VERIFY_INPUT_RUST_CHECK_COMMAND`
+- `VERIFY_SKIP_FILE_SIZE_CHECK=true`
+- `VERIFY_FILE_SIZE_COMMAND="<cmd>"`
+
+File-size guard defaults:
+
+- include paths: `src/**`, `src-tauri/**`, `scripts/**`, `.agents/skills/**`
+- exclude paths: `docs/**`, `dist/**`, `target/**`, `node_modules/**`, tests
+- thresholds:
+  - warn: `500`
+  - action: `800`
+  - soft limit: `1000`
+  - hard limit: `1500`
+
+Threshold env overrides:
+
+- `FILE_SIZE_GUARD_WARN_LINES`
+- `FILE_SIZE_GUARD_ACTION_LINES`
+- `FILE_SIZE_GUARD_SOFT_LIMIT_LINES`
+- `FILE_SIZE_GUARD_HARD_LIMIT_LINES`
+- `FILE_SIZE_GUARD_INCLUDE_REGEX`
+- `FILE_SIZE_GUARD_EXCLUDE_REGEX`
+- `FILE_SIZE_GUARD_EXTENSIONS`
 
 ## Output Contract
 
@@ -71,11 +95,19 @@ When `--json` is enabled, output JSON:
     {
       "name": "typecheck",
       "command": "pnpm typecheck",
-      "status": "passed|failed|skipped",
+      "status": "passed|failed|skipped|warning",
       "duration_ms": 1234
     }
   ],
   "failed_checks": ["typecheck"],
+  "warnings": ["file-size-limits"],
+  "guardrails": {
+    "file_size": {
+      "status": "success|warning|failed|skipped",
+      "summary": "string",
+      "over_limit_files": []
+    }
+  },
   "next_action": "string",
   "retry_command": "string"
 }
@@ -83,5 +115,6 @@ When `--json` is enabled, output JSON:
 
 `status` semantics:
 - `success`: all required checks passed
+- `success` may still include non-blocking guardrail warnings in `warnings`
 - `failed`: at least one required check failed
 - `skipped`: docs-only or no relevant source changes
