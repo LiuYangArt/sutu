@@ -48,6 +48,12 @@ import {
   consumeNativePumpBatch,
   consumeNativeTickBatch,
 } from './inputSession/nativeIngressHandlers';
+import {
+  handlePointerDownCanvasToolDispatch,
+  handlePointerDownViewportGesture,
+  handlePointerMoveToolDispatch,
+  handlePointerUpToolDispatch,
+} from './inputSession/pointerToolDispatch';
 import { createPointerSessionLifecycle } from './inputSession/pointerSessionLifecycle';
 import { useInputSessionCoordinator } from './inputSession/useInputSessionCoordinator';
 import { StationaryJitterFilter } from './inputSession/StationaryJitterFilter';
@@ -1017,76 +1023,33 @@ export function usePointerHandlers({
       const coalescedEvents =
         sampledEvents && sampledEvents.length > 0 ? sampledEvents : [nativeEvent];
 
-      if (isPanningRef.current && panStartRef.current) {
-        const lastEvent = coalescedEvents[coalescedEvents.length - 1] ?? nativeEvent;
-        const deltaX = lastEvent.clientX - panStartRef.current.x;
-        const deltaY = lastEvent.clientY - panStartRef.current.y;
-        pan(deltaX, deltaY);
-        panStartRef.current = { x: lastEvent.clientX, y: lastEvent.clientY };
+      const moveToolDispatch = handlePointerMoveToolDispatch({
+        nativeEvent,
+        coalescedEvents,
+        canvasRef,
+        containerRef,
+        currentTool,
+        isPanningRef,
+        panStartRef,
+        pan,
+        isZoomingRef,
+        zoomStartRef,
+        setScale,
+        isSelectionToolActive,
+        handleSelectionPointerMove,
+        handleMovePointerMove,
+        handleGradientPointerMove,
+        handleTransformPointerMove,
+        updateShiftLineCursor,
+        eyedropperSessionRef,
+        queueEyedropperSample,
+        eventToCanvasPoint: pointerEventToCanvasPoint,
+      });
+      if (moveToolDispatch.handled) {
         return;
       }
-
-      if (isZoomingRef.current && zoomStartRef.current) {
-        const lastEvent = coalescedEvents[coalescedEvents.length - 1] ?? nativeEvent;
-        const deltaX = lastEvent.clientX - zoomStartRef.current.x;
-        const zoomFactor = 1 + deltaX * 0.01;
-        const newScale = zoomStartRef.current.startScale * zoomFactor;
-
-        const container = containerRef.current;
-        if (container) {
-          const rect = container.getBoundingClientRect();
-          const initialClickX = zoomStartRef.current.x - rect.left;
-          const initialClickY = zoomStartRef.current.y - rect.top;
-          setScale(newScale, initialClickX, initialClickY);
-        }
-        return;
-      }
-
-      if (isSelectionToolActive) {
-        const lastEvent = coalescedEvents[coalescedEvents.length - 1] ?? nativeEvent;
-        const canvas = canvasRef.current;
-        if (canvas) {
-          const { x: canvasX, y: canvasY } = pointerEventToCanvasPoint(canvas, lastEvent);
-          handleSelectionPointerMove(canvasX, canvasY, lastEvent);
-        }
-        return;
-      }
-
-      if (currentTool === 'move') {
-        const lastEvent = coalescedEvents[coalescedEvents.length - 1] ?? nativeEvent;
-        const canvas = canvasRef.current;
-        if (canvas) {
-          const { x: canvasX, y: canvasY } = pointerEventToCanvasPoint(canvas, lastEvent);
-          if (handleMovePointerMove(canvasX, canvasY, lastEvent)) {
-            return;
-          }
-        }
-        return;
-      }
-
-      if (currentTool === 'gradient') {
-        const canvas = canvasRef.current;
-        if (!canvas) return;
-        const lastEvent = coalescedEvents[coalescedEvents.length - 1] ?? nativeEvent;
-        const { x: canvasX, y: canvasY } = pointerEventToCanvasPoint(canvas, lastEvent);
-        handleGradientPointerMove?.(canvasX, canvasY, lastEvent);
-        return;
-      }
-
-      if (currentTool === 'transform') {
-        const canvas = canvasRef.current;
-        if (!canvas) return;
-        const lastEvent = coalescedEvents[coalescedEvents.length - 1] ?? nativeEvent;
-        const { x: canvasX, y: canvasY } = pointerEventToCanvasPoint(canvas, lastEvent);
-        handleTransformPointerMove?.(canvasX, canvasY, lastEvent);
-        return;
-      }
-
-      const canvas = canvasRef.current;
-      if (!canvas) return;
-      const rect = canvas.getBoundingClientRect();
-      const lastEvent = coalescedEvents[coalescedEvents.length - 1] ?? nativeEvent;
-      const mappedHoverPoint = pointerEventToCanvasPoint(canvas, lastEvent, rect);
+      const { canvas, rect, lastEvent, mappedHoverPoint } = moveToolDispatch;
+      if (!canvas || !rect || !mappedHoverPoint) return;
       if (activePointerId !== null || isDrawingRef.current) {
         logTabletTrace('frontend.pointermove.dom_canvas', {
           pointer_id: nativeEvent.pointerId,
@@ -1097,22 +1060,6 @@ export function usePointerHandlers({
           buttons: lastEvent.buttons,
           pointer_type: lastEvent.pointerType,
         });
-      }
-      updateShiftLineCursor(mappedHoverPoint.x, mappedHoverPoint.y);
-
-      if (currentTool === 'eyedropper') {
-        const eyedropperSession = eyedropperSessionRef.current;
-        if (!eyedropperSession.active || eyedropperSession.pointerId !== nativeEvent.pointerId) {
-          return;
-        }
-        const hasPointerContact =
-          (typeof lastEvent.pressure === 'number' && lastEvent.pressure > 0) ||
-          lastEvent.buttons !== 0;
-        if (!hasPointerContact) {
-          return;
-        }
-        queueEyedropperSample(nativeEvent.pointerId, mappedHoverPoint.x, mappedHoverPoint.y);
-        return;
       }
 
       if (!isDrawingRef.current) return;
@@ -1869,64 +1816,27 @@ export function usePointerHandlers({
         ...buildNativeTailTraceFields(pointerUpDomNowMs, getNativeTailEvidenceSnapshot()),
       });
 
-      const withCanvasPoint = (handler: (canvasX: number, canvasY: number) => void): void => {
-        const canvas = canvasRef.current;
-        if (!canvas) return;
-        const { x: canvasX, y: canvasY } = pointerEventToCanvasPoint(canvas, nativeEvent);
-        handler(canvasX, canvasY);
-      };
-
-      if (isPanningRef.current) {
-        setIsPanning(false);
-        panStartRef.current = null;
-        teardownUnifiedIngressStroke(`${completionPrefix}.pan_end`);
-        endPointerSession(nativeEvent.pointerId);
-        return;
-      }
-
-      if (isZoomingRef.current) {
-        isZoomingRef.current = false;
-        zoomStartRef.current = null;
-        teardownUnifiedIngressStroke(`${completionPrefix}.zoom_end`);
-        endPointerSession(nativeEvent.pointerId);
-        return;
-      }
-
-      if (isSelectionToolActive) {
-        withCanvasPoint((canvasX, canvasY) => handleSelectionPointerUp(canvasX, canvasY));
-        teardownUnifiedIngressStroke(`${completionPrefix}.selection_end`);
-        endPointerSession(nativeEvent.pointerId);
-        return;
-      }
-
-      if (currentTool === 'move') {
-        withCanvasPoint((canvasX, canvasY) => handleMovePointerUp(canvasX, canvasY, nativeEvent));
-        teardownUnifiedIngressStroke(`${completionPrefix}.move_tool_end`);
-        endPointerSession(nativeEvent.pointerId);
-        return;
-      }
-
-      if (currentTool === 'gradient') {
-        withCanvasPoint((canvasX, canvasY) =>
-          handleGradientPointerUp?.(canvasX, canvasY, nativeEvent)
-        );
-        teardownUnifiedIngressStroke(`${completionPrefix}.gradient_end`);
-        endPointerSession(nativeEvent.pointerId);
-        return;
-      }
-
-      if (currentTool === 'transform') {
-        withCanvasPoint((canvasX, canvasY) =>
-          handleTransformPointerUp?.(canvasX, canvasY, nativeEvent)
-        );
-        teardownUnifiedIngressStroke(`${completionPrefix}.transform_end`);
-        endPointerSession(nativeEvent.pointerId);
-        return;
-      }
-
-      if (currentTool === 'eyedropper') {
-        teardownUnifiedIngressStroke(`${completionPrefix}.eyedropper_end`);
-        endPointerSession(nativeEvent.pointerId);
+      if (
+        handlePointerUpToolDispatch({
+          nativeEvent,
+          completionPrefix,
+          canvasRef,
+          currentTool,
+          isPanningRef,
+          setIsPanning,
+          panStartRef,
+          isZoomingRef,
+          zoomStartRef,
+          isSelectionToolActive,
+          handleSelectionPointerUp,
+          handleMovePointerUp,
+          handleGradientPointerUp,
+          handleTransformPointerUp,
+          teardownUnifiedIngressStroke,
+          endPointerSession,
+          eventToCanvasPoint: pointerEventToCanvasPoint,
+        })
+      ) {
         return;
       }
 
@@ -2535,25 +2445,24 @@ export function usePointerHandlers({
         container.focus({ preventScroll: true });
       }
 
-      if (spacePressed) {
-        beginPointerSession(pe.pointerId, pe.isTrusted);
-        setIsPanning(true);
-        panStartRef.current = { x: pe.clientX, y: pe.clientY };
-        return;
-      }
-
-      if (currentTool === 'zoom') {
-        if (isDrawingRef.current) {
-          await requestFinishCurrentStroke();
+      if (spacePressed || currentTool === 'zoom') {
+        if (
+          await handlePointerDownViewportGesture({
+            pe,
+            currentTool,
+            spacePressed,
+            isDrawingRef,
+            requestFinishCurrentStroke,
+            beginPointerSession,
+            setIsPanning,
+            panStartRef,
+            isZoomingRef,
+            zoomStartRef,
+            scale,
+          })
+        ) {
+          return;
         }
-        isZoomingRef.current = true;
-        zoomStartRef.current = {
-          x: pe.clientX,
-          y: pe.clientY,
-          startScale: scale,
-        };
-        beginPointerSession(pe.pointerId, pe.isTrusted);
-        return;
       }
 
       const canvas = canvasRef.current;
@@ -2590,41 +2499,22 @@ export function usePointerHandlers({
 
       updateShiftLineCursor(canvasX, canvasY);
 
-      if (currentTool === 'eyedropper') {
-        startEyedropperSession(pe.pointerId, pe.isTrusted);
-        queueEyedropperSample(pe.pointerId, canvasX, canvasY, 'immediate');
-        return;
-      }
-
-      if (isSelectionToolActive) {
-        const handled = handleSelectionPointerDown(canvasX, canvasY, pe);
-        if (handled) {
-          beginPointerSession(pe.pointerId, pe.isTrusted);
-          return;
-        }
-      }
-
-      if (currentTool === 'move') {
-        const handled = handleMovePointerDown(canvasX, canvasY, pe);
-        if (handled) {
-          beginPointerSession(pe.pointerId, pe.isTrusted);
-          return;
-        }
-      }
-
-      if (currentTool === 'gradient') {
-        const handled = handleGradientPointerDown?.(canvasX, canvasY, pe) ?? false;
-        if (handled) {
-          beginPointerSession(pe.pointerId, pe.isTrusted);
-        }
-        return;
-      }
-
-      if (currentTool === 'transform') {
-        const handled = handleTransformPointerDown?.(canvasX, canvasY, pe) ?? false;
-        if (handled) {
-          beginPointerSession(pe.pointerId, pe.isTrusted);
-        }
+      if (
+        handlePointerDownCanvasToolDispatch({
+          pe,
+          currentTool,
+          canvasX,
+          canvasY,
+          isSelectionToolActive,
+          handleSelectionPointerDown,
+          handleMovePointerDown,
+          handleGradientPointerDown,
+          handleTransformPointerDown,
+          startEyedropperSession,
+          queueEyedropperSample,
+          beginPointerSession,
+        })
+      ) {
         return;
       }
 
