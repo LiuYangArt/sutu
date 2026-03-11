@@ -6,13 +6,14 @@
 - 运行类型：增量巡检
 - 上次运行时间（调度器）：2026-03-11T08:46:50.844Z
 - 扫描范围：上次运行时间之后的 git 提交、变更文件、合并提交标题、关闭 issue 线索；并复核现有知识库
-- 结果：未发现新增、变更或废弃的用户可感知功能，知识库正文无需改写
+- 结果：发现 3 个新增提交，但均为文档/工程治理/模块重构，未引入可感知功能增减，知识库正文无需改写
 
 ## 本次证据
 
-- `git log --since='2026-03-11T08:46:50Z' --pretty=format:'%h %ad %s' --date=iso --reverse`：无输出（无新提交）
-- `git log --since='2026-03-11T08:46:50Z' --name-only --pretty=format:'--- %h %s'`：无输出（无变更文件）
-- `git log --since='2026-03-11T08:46:50Z' --merges`：无输出（无合并提交）
+- `git log --since='2026-03-11T08:46:50Z' --pretty=format:'%h %ad %s' --date=iso --reverse`：新增 `4cd2701`（docs plan）、`8253d13`（code verification guardrail）、`4cfd11c`（Canvas/GPU/ABR 模块边界治理）
+- `git show --stat --oneline 4cfd11c`：主要为 `Canvas / GPU / ABR` 模块拆分与测试补齐，属于重构治理
+- `git diff --name-only 8253d13..4cfd11c | rg 'src/locales|SettingsPanel|Toolbar|stores|README.md'`：无命中，未发现用户入口、设置项、i18n 或对外说明层改动
+- `git log --since='2026-03-11T08:46:50Z' --merges`：仅本地同步产生的合并提交 `f886258`（无额外功能变更）
 - `git log --since='2026-03-11T08:46:50Z' --grep='(close|closes|closed|fix|fixes|resolve|resolves) #[0-9]+' -i`：无输出（无关闭 issue 线索）
 - 现有知识库复核：`docs/knowledge/index.md` 与 `docs/knowledge/features/*.md` 无需更新
 
