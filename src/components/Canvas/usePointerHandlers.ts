@@ -15,9 +15,7 @@ import { LayerRenderer } from '@/utils/layerRenderer';
 import { getCurrentWindow, isTauriRuntime } from '@/platform/adapter';
 import {
   isNativeTabletStreamingState,
-  mapNativeWindowPxToCanvasPoint,
   parseNativeTabletSample,
-  parsePointerEventSample,
   resolveStreamingBackendName,
 } from './inputUtils';
 import { clientToCanvasPoint } from './canvasGeometry';
@@ -56,6 +54,7 @@ import {
   processPointerStrokeMove,
   processRawPointerIngress,
 } from './inputSession/pointerStrokeMove';
+import { processPointerStrokeCompletion } from './inputSession/pointerStrokeCompletion';
 import { createPointerSessionLifecycle } from './inputSession/pointerSessionLifecycle';
 import { useInputSessionCoordinator } from './inputSession/useInputSessionCoordinator';
 import { StationaryJitterFilter } from './inputSession/StationaryJitterFilter';
@@ -1488,281 +1487,37 @@ export function usePointerHandlers({
       if (isStrokeTool(currentTool) && isDrawingRef.current) {
         const canvas = canvasRef.current;
         if (canvas) {
-          const rect = canvas.getBoundingClientRect();
-          const pointerUpCanvas = pointerEventToCanvasPoint(canvas, nativeEvent, rect);
-          const tabletState = useTabletStore.getState();
-          const isNativeBackendActive = isNativeTabletStreamingState(tabletState);
-          const shouldUseNativeBackend = isNativeBackendActive && nativeEvent.isTrusted;
-          let queuedTailPoints: QueuedPoint[] = [];
-          let nativeBatchHasExplicitUp = false;
-          if (shouldUseNativeBackend) {
-            const nativeBatch = consumeNativeRoutedPoints('pointerup');
-            const resolvedNativePoints = nativeBatch.events;
-            for (const nativePoint of resolvedNativePoints) {
-              const normalized = parseNativeTabletSample(nativePoint);
-              if (normalized.phase === 'hover') continue;
-              if (normalized.phase === 'up') {
-                nativeBatchHasExplicitUp = true;
-              }
-              const mapped = mapNativeWindowPxToCanvasPoint(
-                canvas,
-                rect,
-                normalized.xPx,
-                normalized.yPx,
-                normalized.source
-              );
-              const idx = pointIndexRef.current++;
-              latencyProfilerRef.current.markInputReceived(idx, nativeEvent);
-              const queuedPoint = finalizeQueuedPoint({
-                x: mapped.x,
-                y: mapped.y,
-                pressure: normalized.pressure,
-                tiltX: normalized.tiltX,
-                tiltY: normalized.tiltY,
-                rotation: normalized.rotation,
-                timestampMs: normalized.timestampMs,
-                source: normalized.source,
-                phase: normalized.phase,
-                hostTimeUs: normalized.hostTimeUs,
-                deviceTimeUs: normalized.deviceTimeUs,
-                physicalXPx: normalized.physicalXPx,
-                physicalYPx: normalized.physicalYPx,
-                pointIndex: idx,
-              });
-              if (!queuedPoint) {
-                continue;
-              }
-              recordAcceptedNativeTailEvidence({
-                source: normalized.source,
-                phase: normalized.phase,
-                pressure: normalized.pressure,
-                hostTimeUs: normalized.hostTimeUs,
-                deviceTimeUs: normalized.deviceTimeUs,
-                physicalXPx: normalized.physicalXPx,
-                physicalYPx: normalized.physicalYPx,
-                mappedCanvasX: mapped.x,
-                mappedCanvasY: mapped.y,
-                pointerId: nativePoint.pointer_id,
-                strokeId: nativePoint.stroke_id,
-                fallbackXPx: normalized.xPx,
-                fallbackYPx: normalized.yPx,
-              });
-              queuedTailPoints.push(queuedPoint);
-              logTabletTrace('frontend.pointerup.native_consume', {
-                pointer_id: nativeEvent.pointerId,
-                native_pointer_id: nativePoint.pointer_id,
-                seq: nativePoint.seq,
-                stroke_id: nativePoint.stroke_id,
-                phase: normalized.phase,
-                source: normalized.source,
-                x_px: normalized.xPx,
-                y_px: normalized.yPx,
-                mapped_canvas_x: mapped.x,
-                mapped_canvas_y: mapped.y,
-                pressure_0_1: normalized.pressure,
-                host_time_us: normalized.hostTimeUs,
-                device_time_us: normalized.deviceTimeUs,
-                session_owner: queuedPoint.sessionOwner ?? null,
-                ingress_path: queuedPoint.ingressPath ?? null,
-                seed_state: queuedPoint.seedState ?? null,
-              });
-            }
-          } else {
-            const normalized = parsePointerEventSample(nativeEvent);
-            const ingressBatch = routePointerIngressPoints(`${completionPrefix}.pointerevent`, [
-              {
-                seq: 0,
-                stroke_id: nativeEvent.pointerId,
-                pointer_id: nativeEvent.pointerId,
-                source: normalized.source,
-                phase: 'up',
-                x_px: nativeEvent.clientX,
-                y_px: nativeEvent.clientY,
-                pressure_0_1: normalized.pressure,
-                tilt_x_deg: normalized.tiltX * 90,
-                tilt_y_deg: normalized.tiltY * 90,
-                rotation_deg: normalized.rotation,
-                host_time_us: normalized.hostTimeUs,
-                device_time_us: normalized.deviceTimeUs,
-                physical_x_px: normalized.physicalXPx,
-                physical_y_px: normalized.physicalYPx,
-              },
-            ]);
-            const routedEvent = ingressBatch.events[0];
-            if (!routedEvent) {
-              const idx = pointIndexRef.current++;
-              latencyProfilerRef.current.markInputReceived(idx, nativeEvent);
-              const queuedPoint = finalizeQueuedPoint({
-                x: pointerUpCanvas.x,
-                y: pointerUpCanvas.y,
-                pressure: normalized.pressure,
-                tiltX: normalized.tiltX,
-                tiltY: normalized.tiltY,
-                rotation: normalized.rotation,
-                timestampMs: normalized.timestampMs,
-                source: normalized.source,
-                phase: 'up',
-                hostTimeUs: normalized.hostTimeUs,
-                deviceTimeUs: normalized.deviceTimeUs,
-                physicalXPx: normalized.physicalXPx,
-                physicalYPx: normalized.physicalYPx,
-                pointIndex: idx,
-              });
-              if (queuedPoint) {
-                queuedTailPoints.push(queuedPoint);
-              }
-              logTabletTrace('frontend.pointerup.pointerevent_fallback', {
-                pointer_id: nativeEvent.pointerId,
-                phase: 'up',
-                source: normalized.source,
-                client_x: nativeEvent.clientX,
-                client_y: nativeEvent.clientY,
-                mapped_canvas_x: pointerUpCanvas.x,
-                mapped_canvas_y: pointerUpCanvas.y,
-                pressure_0_1: normalized.pressure,
-                host_time_us: normalized.hostTimeUs,
-                device_time_us: normalized.deviceTimeUs,
-                session_owner: queuedPoint?.sessionOwner ?? null,
-                ingress_path: queuedPoint?.ingressPath ?? null,
-                seed_state: queuedPoint?.seedState ?? null,
-              });
-            } else {
-              const routedSample = parseNativeTabletSample(routedEvent);
-              const mapped = pointerEventToCanvasPoint(
-                canvas,
-                { clientX: routedSample.xPx, clientY: routedSample.yPx },
-                rect
-              );
-              const idx = pointIndexRef.current++;
-              latencyProfilerRef.current.markInputReceived(idx, nativeEvent);
-              const queuedPoint = finalizeQueuedPoint({
-                x: mapped.x,
-                y: mapped.y,
-                pressure: routedSample.pressure,
-                tiltX: routedSample.tiltX,
-                tiltY: routedSample.tiltY,
-                rotation: routedSample.rotation,
-                timestampMs: routedSample.timestampMs,
-                source: routedSample.source,
-                phase: routedSample.phase,
-                hostTimeUs: routedSample.hostTimeUs,
-                deviceTimeUs: routedSample.deviceTimeUs,
-                physicalXPx: routedSample.physicalXPx,
-                physicalYPx: routedSample.physicalYPx,
-                pointIndex: idx,
-              });
-              if (queuedPoint) {
-                queuedTailPoints.push(queuedPoint);
-              }
-              logTabletTrace('frontend.pointerup.pointerevent_consume', {
-                pointer_id: nativeEvent.pointerId,
-                phase: routedSample.phase,
-                source: routedSample.source,
-                client_x: routedSample.xPx,
-                client_y: routedSample.yPx,
-                mapped_canvas_x: mapped.x,
-                mapped_canvas_y: mapped.y,
-                pressure_0_1: routedSample.pressure,
-                host_time_us: routedSample.hostTimeUs,
-                device_time_us: routedSample.deviceTimeUs,
-                session_owner: queuedPoint?.sessionOwner ?? null,
-                ingress_path: queuedPoint?.ingressPath ?? null,
-                seed_state: queuedPoint?.seedState ?? null,
-              });
-            }
-          }
-
-          if (
-            shouldUseNativeBackend &&
-            completionPrefix === 'pointerup' &&
-            !nativeBatchHasExplicitUp &&
-            maybeHoldNativeTailTeardown({
-              trigger: 'dom_pointerup',
-              stage: 'pointerup.dom_tail_grace',
-              pointerId: nativeEvent.pointerId,
-            })
-          ) {
+          const completionResult = processPointerStrokeCompletion({
+            nativeEvent,
+            completionPrefix,
+            canvas,
+            lineMode,
+            pointIndexRef,
+            latencyProfilerRef: latencyProfilerRef as MutableRefObject<{
+              markInputReceived: (idx: number, evt: PointerEvent) => void;
+            }>,
+            strokeStateRef,
+            consumeNativeRoutedPoints,
+            routePointerIngressPoints: routePointerIngressPoints as unknown as (
+              stage:
+                | 'pointerup.pointerevent'
+                | 'pointercancel.pointerevent'
+                | 'lostpointercapture.pointerevent',
+              points: Array<Record<string, unknown>>
+            ) => { events: Array<Parameters<typeof parseNativeTabletSample>[0]> },
+            finalizeQueuedPoint,
+            queuedPointSink,
+            recordAcceptedNativeTailEvidence,
+            resolveClassicGesturePoint,
+            hasClassicGestureExceededAxisLockThreshold,
+            logClassicShiftDiag,
+            classicGestureRef,
+            maybeHoldNativeTailTeardown,
+            eventToCanvasPoint: pointerEventToCanvasPoint,
+          });
+          if (completionResult.heldByNativeTailGrace) {
             return;
           }
-
-          let classicPointerUpCanvas = pointerUpCanvas;
-          if (queuedTailPoints.length > 0) {
-            const tailPoint = queuedTailPoints[queuedTailPoints.length - 1]!;
-            classicPointerUpCanvas = { x: tailPoint.x, y: tailPoint.y };
-          }
-
-          const classicGesture = lineMode === 'classic' ? classicGestureRef.current : null;
-          if (classicGesture && classicGesture.pointerId === nativeEvent.pointerId) {
-            const movedBeforePointerUp = classicGesture.moved;
-            if (
-              hasClassicGestureExceededAxisLockThreshold(
-                classicGesture,
-                classicPointerUpCanvas.x,
-                classicPointerUpCanvas.y
-              )
-            ) {
-              classicGesture.moved = true;
-            }
-            logClassicShiftDiag(
-              'pointerup.classic_finalize',
-              {
-                pointer_id: nativeEvent.pointerId,
-                pointerup_canvas_x: classicPointerUpCanvas.x,
-                pointerup_canvas_y: classicPointerUpCanvas.y,
-                pointerup_dom_canvas_x: pointerUpCanvas.x,
-                pointerup_dom_canvas_y: pointerUpCanvas.y,
-                queued_tail_points_before: queuedTailPoints.length,
-                moved_before_pointerup: movedBeforePointerUp,
-                moved_after_pointerup: classicGesture.moved,
-              },
-              classicGesture
-            );
-            if (classicGesture.moved) {
-              queuedTailPoints = queuedTailPoints.map((point) => {
-                const constrained = resolveClassicGesturePoint(
-                  nativeEvent.pointerId,
-                  point.x,
-                  point.y
-                );
-                return {
-                  ...point,
-                  x: constrained.x,
-                  y: constrained.y,
-                };
-              });
-              logClassicShiftDiag(
-                'pointerup.classic_drag_tail_constrained',
-                {
-                  pointer_id: nativeEvent.pointerId,
-                  queued_tail_points_after: queuedTailPoints.length,
-                },
-                classicGesture
-              );
-            } else if (classicGesture.anchor !== null) {
-              queuedTailPoints = [];
-              logClassicShiftDiag(
-                'pointerup.classic_click_tail_dropped',
-                {
-                  pointer_id: nativeEvent.pointerId,
-                  queued_tail_points_after: queuedTailPoints.length,
-                },
-                classicGesture
-              );
-            } else {
-              logClassicShiftDiag(
-                'pointerup.classic_no_drag',
-                {
-                  pointer_id: nativeEvent.pointerId,
-                  queued_tail_points_after: queuedTailPoints.length,
-                },
-                classicGesture
-              );
-            }
-          }
-
-          queuedPointSink.pushManyByStrokeState(queuedTailPoints, strokeStateRef.current, {
-            includeFinishing: true,
-          });
         }
       }
 
