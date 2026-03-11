@@ -194,4 +194,24 @@ describe('UnifiedSessionRouterV3', () => {
     expect(result.diagnosticsDelta.native_down_without_seed_count).toBe(0);
     expect(result.nextCursor.activeStrokeId).toBe(41);
   });
+
+  it('does not stale-drop pointerevent tail when stale-tail isolation is armed', () => {
+    const router = new UnifiedSessionRouterV3();
+    const cursor = createIngressCursorV3();
+    router.armStaleTailIsolation();
+
+    const tailOnly = router.route({
+      points: [
+        makePoint({ seq: 1, stroke_id: 50, phase: 'move', source: 'pointerevent' }),
+        makePoint({ seq: 2, stroke_id: 50, phase: 'up', source: 'pointerevent' }),
+      ],
+      cursor,
+      bufferEpoch: 0,
+      gateState: createIngressGateStateV3(),
+    });
+
+    expect(tailOnly.acceptedEvents).toHaveLength(0);
+    expect(tailOnly.diagnosticsDelta.stroke_tail_drop_count).toBe(0);
+    expect(tailOnly.diagnosticsDelta.native_down_without_seed_count).toBe(2);
+  });
 });

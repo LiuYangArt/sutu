@@ -493,11 +493,19 @@ describe('useBrushRenderer opacity pipeline', () => {
       | {
           dabs_count?: number;
           pressure_input_guarantees_dab_injected?: boolean;
+          low_pressure_starter_injected?: boolean;
+          low_pressure_continuation_injected?: boolean;
+          native_fallback_starter_min_dab_injected?: boolean;
+          native_fallback_min_dab_injected?: boolean;
           session_owner?: string;
           ingress_path?: string;
         }
       | undefined;
     expect(payload?.pressure_input_guarantees_dab_injected).toBe(true);
+    expect(payload?.low_pressure_starter_injected).toBe(false);
+    expect(payload?.low_pressure_continuation_injected).toBe(false);
+    expect(payload?.native_fallback_starter_min_dab_injected).toBe(false);
+    expect(payload?.native_fallback_min_dab_injected).toBe(false);
     expect(payload?.dabs_count ?? 0).toBeGreaterThan(0);
     expect(payload?.session_owner).toBe('dom_seeded');
     expect(payload?.ingress_path).toBe('pointerdown_seed');
@@ -602,6 +610,142 @@ describe('useBrushRenderer opacity pipeline', () => {
       | undefined;
     expect(payload?.pressure_input_guarantees_dab_injected).toBe(false);
     expect(payload?.dabs_count ?? -1).toBe(0);
+  });
+
+  it('does not inject pressure-guaranteed dab when pressure is zero', async () => {
+    const config: BrushRenderConfig = {
+      size: 24,
+      flow: 1,
+      opacity: 1,
+      hardness: 100,
+      maskType: 'gaussian',
+      spacing: 0.2,
+      roundness: 100,
+      angle: 0,
+      color: '#000000',
+      backgroundColor: '#ffffff',
+      pressureSizeEnabled: false,
+      pressureFlowEnabled: false,
+      pressureOpacityEnabled: false,
+      pressureInputGuaranteesDab: true,
+      pressureCurve: 'linear',
+      texture: null,
+      shapeDynamicsEnabled: false,
+      scatterEnabled: false,
+      colorDynamicsEnabled: false,
+      wetEdgeEnabled: false,
+      wetEdge: 0,
+      buildupEnabled: false,
+      transferEnabled: false,
+      textureEnabled: false,
+      noiseEnabled: false,
+      dualBrushEnabled: false,
+      strokeCompositeMode: 'paint',
+    };
+
+    const { result } = renderHook(() =>
+      useBrushRenderer({ width: 192, height: 120, renderMode: 'cpu' })
+    );
+
+    await act(async () => {
+      await result.current.beginStroke(100, 0);
+    });
+
+    act(() => {
+      result.current.processPoint(20, 20, 0, config, 0, undefined, {
+        timestampMs: 0,
+        source: 'wintab',
+        phase: 'move',
+        hostTimeUs: 0,
+        deviceTimeUs: 0,
+        sessionOwner: 'dom_seeded',
+        ingressPath: 'pointerdown_seed',
+        seedState: 'seed_bound',
+      });
+    });
+
+    const traceSpy = consoleInfoSpy!;
+    const emitCalls = traceSpy.mock.calls.filter(
+      (call) =>
+        typeof call[0] === 'string' && call[0].includes('[TabletTrace][frontend.canvas.dab_emit]')
+    );
+    expect(emitCalls.length).toBeGreaterThan(0);
+    const payload = emitCalls[emitCalls.length - 1]?.[1] as
+      | {
+          input_pressure_0_1?: number;
+          pressure_input_guarantees_dab_injected?: boolean;
+        }
+      | undefined;
+    expect(payload?.input_pressure_0_1).toBe(0);
+    expect(payload?.pressure_input_guarantees_dab_injected).toBe(false);
+  });
+
+  it('does not inject pressure-guaranteed dab on up phase', async () => {
+    const config: BrushRenderConfig = {
+      size: 24,
+      flow: 1,
+      opacity: 1,
+      hardness: 100,
+      maskType: 'gaussian',
+      spacing: 0.2,
+      roundness: 100,
+      angle: 0,
+      color: '#000000',
+      backgroundColor: '#ffffff',
+      pressureSizeEnabled: false,
+      pressureFlowEnabled: false,
+      pressureOpacityEnabled: false,
+      pressureInputGuaranteesDab: true,
+      pressureCurve: 'linear',
+      texture: null,
+      shapeDynamicsEnabled: false,
+      scatterEnabled: false,
+      colorDynamicsEnabled: false,
+      wetEdgeEnabled: false,
+      wetEdge: 0,
+      buildupEnabled: false,
+      transferEnabled: false,
+      textureEnabled: false,
+      noiseEnabled: false,
+      dualBrushEnabled: false,
+      strokeCompositeMode: 'paint',
+    };
+
+    const { result } = renderHook(() =>
+      useBrushRenderer({ width: 192, height: 120, renderMode: 'cpu' })
+    );
+
+    await act(async () => {
+      await result.current.beginStroke(100, 0);
+    });
+
+    act(() => {
+      result.current.processPoint(20, 20, 0.3, config, 0, undefined, {
+        timestampMs: 0,
+        source: 'wintab',
+        phase: 'up',
+        hostTimeUs: 0,
+        deviceTimeUs: 0,
+        sessionOwner: 'dom_seeded',
+        ingressPath: 'pointerdown_seed',
+        seedState: 'seed_bound',
+      });
+    });
+
+    const traceSpy = consoleInfoSpy!;
+    const emitCalls = traceSpy.mock.calls.filter(
+      (call) =>
+        typeof call[0] === 'string' && call[0].includes('[TabletTrace][frontend.canvas.dab_emit]')
+    );
+    expect(emitCalls.length).toBeGreaterThan(0);
+    const payload = emitCalls[emitCalls.length - 1]?.[1] as
+      | {
+          phase?: string;
+          pressure_input_guarantees_dab_injected?: boolean;
+        }
+      | undefined;
+    expect(payload?.phase).toBe('up');
+    expect(payload?.pressure_input_guarantees_dab_injected).toBe(false);
   });
 
   it('injects low-pressure continuation dab for non-first move when pipeline emits none', async () => {

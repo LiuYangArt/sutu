@@ -793,15 +793,19 @@ export function usePointerHandlers({
       if (nowMs < nativeWaitRebaseCooldownUntilMsRef.current) {
         return false;
       }
-      nativeWaitRebaseCooldownUntilMsRef.current = nowMs + NATIVE_WAIT_REBASE_COOLDOWN_MS;
+      const cooldownUntilMs = nowMs + NATIVE_WAIT_REBASE_COOLDOWN_MS;
+      nativeWaitRebaseCooldownUntilMsRef.current = cooldownUntilMs;
 
       usingRawInput.current = false;
-      resetNativeWaitRecoveryState();
+      nativeMissingInputStreakRef.current = 0;
+      nativeWaitInputStreakRef.current = 0;
 
       teardownUnifiedIngressStroke(`pointermove.${params.reason}.rebase`);
       const dropped = discardBufferedNativePoints(`pointermove.${params.reason}.rebase_discard`);
       resetNativeIngressState();
       endPointerSession(params.nativeEvent.pointerId);
+      // endPointerSession resets native wait counters; restore cooldown to prevent rebase storms.
+      nativeWaitRebaseCooldownUntilMsRef.current = cooldownUntilMs;
       void requestFinishCurrentStroke();
 
       logTabletTrace('frontend.pointermove.native_wait_rebase', {
@@ -828,7 +832,6 @@ export function usePointerHandlers({
       resetNativeIngressState,
       endPointerSession,
       requestFinishCurrentStroke,
-      resetNativeWaitRecoveryState,
     ]
   );
 
