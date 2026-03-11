@@ -33,7 +33,7 @@ import {
   type EyedropperSessionState,
 } from './inputSession/eyedropperSession';
 import { useClassicShiftSession } from './inputSession/classicShiftSession';
-import { bootstrapNativeStrokeFromIngress as bootstrapNativeStrokeFromIngressImpl } from './inputSession/nativeIngressHandlers';
+import { createNativeStrokeBootstrapBridge } from './inputSession/nativeStrokeBootstrapBridge';
 import { startNativePumpLoop } from './inputSession/nativePumpLoop';
 import { subscribeNativeTick } from './inputSession/nativeTickSubscription';
 import { handlePointerMoveToolDispatch } from './inputSession/pointerToolDispatch';
@@ -46,7 +46,9 @@ import { processPointerDownCanvasEntry } from './inputSession/pointerDownCanvasE
 import { createPointerSessionLifecycle } from './inputSession/pointerSessionLifecycle';
 import { bindWindowPointerFallback } from './inputSession/windowPointerFallback';
 import { bindNonCanvasPointerLock } from './inputSession/nonCanvasPointerLock';
+import { handlePointerUpFocusIsolation } from './inputSession/pointerUpFocusIsolation';
 import { processPointerUpOrchestrator } from './inputSession/pointerUpOrchestrator';
+import { createStrokeAsyncControl, getNowMs } from './inputSession/strokeAsyncControl';
 import { useInputSessionCoordinator } from './inputSession/useInputSessionCoordinator';
 import { StationaryJitterFilter } from './inputSession/StationaryJitterFilter';
 import { createQueuedPointSink } from './inputSession/queuedPointSink';
@@ -442,52 +444,19 @@ export function usePointerHandlers({
     nativeWaitRebaseCooldownUntilMsRef.current = 0;
   }, []);
 
-  const requestFinishCurrentStroke = useCallback((): Promise<void> => {
-    if (finishingStrokePromiseRef.current) {
-      return finishingStrokePromiseRef.current;
-    }
-    const pending = (async () => {
-      try {
-        await finishCurrentStroke();
-        const bootstrapPromise = strokeBootstrapPromiseRef.current;
-        if (bootstrapPromise) {
-          await bootstrapPromise;
-        }
-      } catch (error) {
-        // eslint-disable-next-line no-console
-        console.error('[Pointer] finishCurrentStroke failed', error);
-      }
-    })().finally(() => {
-      if (finishingStrokePromiseRef.current === pending) {
-        finishingStrokePromiseRef.current = null;
-      }
-    });
-    finishingStrokePromiseRef.current = pending;
-    return pending;
-  }, [finishCurrentStroke]);
-
-  const runStrokeBootstrap = useCallback((task: () => Promise<void>): Promise<void> => {
-    const pending = (async () => {
-      await task();
-    })().finally(() => {
-      if (strokeBootstrapPromiseRef.current === pending) {
-        strokeBootstrapPromiseRef.current = null;
-      }
-    });
-    strokeBootstrapPromiseRef.current = pending;
-    return pending;
-  }, []);
-
-  const getNowMs = useCallback((): number => {
-    if (typeof performance !== 'undefined' && typeof performance.now === 'function') {
-      return performance.now();
-    }
-    return Date.now();
-  }, []);
+  const { requestFinishCurrentStroke, runStrokeBootstrap } = useMemo(
+    () =>
+      createStrokeAsyncControl({
+        finishingStrokePromiseRef,
+        strokeBootstrapPromiseRef,
+        finishCurrentStroke,
+      }),
+    [finishCurrentStroke]
+  );
 
   const markDomPointerActivity = useCallback(() => {
     lastDomPointerActivityMsRef.current = getNowMs();
-  }, [getNowMs]);
+  }, []);
   const getIngressGateState = useCallback(() => {
     return createIngressGateStateV3({
       spacePressed,
@@ -638,7 +607,6 @@ export function usePointerHandlers({
       pendingNativeTailGraceRef,
       activePointerIdRef,
       nativeTailEvidenceRef,
-      getNowMs,
       getNativeTailEvidenceSnapshot,
       armStaleTailIsolation,
       teardownUnifiedIngressStroke,
@@ -745,7 +713,6 @@ export function usePointerHandlers({
       return true;
     },
     [
-      getNowMs,
       usingRawInput,
       teardownUnifiedIngressStroke,
       discardBufferedNativePoints,
@@ -1170,26 +1137,9 @@ export function usePointerHandlers({
     ]
   );
 
-  const bootstrapNativeStrokeFromIngress = useCallback(
-    (
-      nativePoint: Parameters<typeof parseNativeTabletSample>[0] & {
-        pointer_id: number;
-        stroke_id: number;
-        seq: number;
-      },
-      normalized: ReturnType<typeof parseNativeTabletSample>,
-      mapped: { x: number; y: number },
-      options: {
-        stage: 'native_pump' | 'native_tick';
-        tabletStateSnapshot?: ReturnType<typeof useTabletStore.getState>;
-        domInactiveMs?: number;
-      }
-    ): boolean => {
-      return bootstrapNativeStrokeFromIngressImpl({
-        nativePoint,
-        normalized,
-        mapped,
-        options,
+  const bootstrapNativeStrokeFromIngress = useMemo(
+    () =>
+      createNativeStrokeBootstrapBridge({
         activeLayerId,
         layers,
         lineMode,
@@ -1219,8 +1169,7 @@ export function usePointerHandlers({
         recordAcceptedNativeTailEvidence,
         setNativeFallbackSession,
         logClassicShiftDiag,
-      });
-    },
+      }),
     [
       activeLayerId,
       layers,
@@ -1331,16 +1280,13 @@ export function usePointerHandlers({
         return;
       }
       if (focusIsolationRef.current) {
-        usingRawInput.current = false;
-        resetNativeWaitRecoveryState();
-        const completionPrefix =
-          nativeEvent.type === 'pointercancel'
-            ? 'pointercancel'
-            : nativeEvent.type === 'lostpointercapture'
-              ? 'lostpointercapture'
-              : 'pointerup';
-        teardownUnifiedIngressStroke(`${completionPrefix}.focus_isolation`);
-        endPointerSession(nativeEvent.pointerId);
+        handlePointerUpFocusIsolation({
+          nativeEvent,
+          usingRawInput,
+          resetNativeWaitRecoveryState,
+          teardownUnifiedIngressStroke,
+          endPointerSession,
+        });
         return;
       }
       processPointerUpOrchestrator({
@@ -1398,7 +1344,6 @@ export function usePointerHandlers({
       buildNativeTeardownTracePayload,
       cancelPendingNativeTailGrace,
       getNativeTailEvidenceSnapshot,
-      getNowMs,
       markDomPointerActivity,
       maybeHoldNativeTailTeardown,
       recordAcceptedNativeTailEvidence,
@@ -1434,9 +1379,10 @@ export function usePointerHandlers({
     ]
   );
 
-  const resetPointerSessionOnBlur = useCallback(() => {
-    enterFocusIsolation('window_blur');
-  }, [enterFocusIsolation]);
+  const resetPointerSessionOnBlur = useCallback(
+    () => enterFocusIsolation('window_blur'),
+    [enterFocusIsolation]
+  );
 
   useEffect(() => {
     return () => {
@@ -1571,7 +1517,6 @@ export function usePointerHandlers({
       currentTool,
       isDrawingRef,
       strokeStateRef,
-      getNowMs,
       requestFinishCurrentStroke,
       isZoomingRef,
       zoomStartRef,
@@ -1663,7 +1608,6 @@ export function usePointerHandlers({
     cancelPendingNativeTailGrace,
     currentTool,
     spacePressed,
-    getNowMs,
     canvasRef,
     layers,
     activeLayerId,
