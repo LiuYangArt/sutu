@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import rendererSource from './GpuCanvasRenderer.ts?raw';
+import helperSource from './gpuCanvasRendererUtils.ts?raw';
 
 describe('GpuCanvasRenderer transform path', () => {
   it('routes transform preview through transform composite pass', () => {
@@ -48,9 +49,10 @@ describe('GpuCanvasRenderer transform path', () => {
   });
 
   it('keeps quad clipping diagonal aligned with warp mesh triangulation', () => {
-    expect(rendererSource).toContain('pointInTriangle(px, py, x0, y0, x1, y1, x3, y3)');
-    expect(rendererSource).toContain('pointInTriangle(px, py, x1, y1, x2, y2, x3, y3)');
-    expect(rendererSource).not.toContain('pointInTriangle(px, py, x0, y0, x1, y1, x2, y2)');
+    expect(rendererSource).toContain("from './gpuCanvasRendererUtils'");
+    expect(helperSource).toContain('pointInTriangle(px, py, x0, y0, x1, y1, x3, y3)');
+    expect(helperSource).toContain('pointInTriangle(px, py, x1, y1, x2, y2, x3, y3)');
+    expect(helperSource).not.toContain('pointInTriangle(px, py, x0, y0, x1, y1, x2, y2)');
   });
 
   it('avoids destroying transform uniform buffer before queued work is submitted', () => {
