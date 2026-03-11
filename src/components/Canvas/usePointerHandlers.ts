@@ -35,11 +35,9 @@ import { useClassicShiftSession } from './inputSession/classicShiftSession';
 import { createNativeStrokeBootstrapBridge } from './inputSession/nativeStrokeBootstrapBridge';
 import { startNativePumpLoop } from './inputSession/nativePumpLoop';
 import { subscribeNativeTick } from './inputSession/nativeTickSubscription';
+import { processPointerRawIngressBridge } from './inputSession/pointerRawIngressBridge';
 import { handlePointerMoveToolDispatch } from './inputSession/pointerToolDispatch';
-import {
-  processPointerStrokeMove,
-  processRawPointerIngress,
-} from './inputSession/pointerStrokeMove';
+import { processPointerStrokeMove } from './inputSession/pointerStrokeMove';
 import { preparePointerDownSession } from './inputSession/pointerDownSessionPrep';
 import { processPointerDownCanvasEntry } from './inputSession/pointerDownCanvasEntry';
 import { createPointerSessionLifecycle } from './inputSession/pointerSessionLifecycle';
@@ -49,8 +47,7 @@ import {
   createFocusIsolationController,
   subscribeWindowMoveIsolation,
 } from './inputSession/focusIsolationController';
-import { handlePointerUpFocusIsolation } from './inputSession/pointerUpFocusIsolation';
-import { processPointerUpOrchestrator } from './inputSession/pointerUpOrchestrator';
+import { processPointerUpNativeEntry } from './inputSession/pointerUpNativeEntry';
 import { createStrokeAsyncControl, getNowMs } from './inputSession/strokeAsyncControl';
 import { useInputSessionCoordinator } from './inputSession/useInputSessionCoordinator';
 import { StationaryJitterFilter } from './inputSession/StationaryJitterFilter';
@@ -964,21 +961,11 @@ export function usePointerHandlers({
 
   const handleRawPointerIngressEvents = useCallback(
     (events: PointerEvent[]) => {
-      if (focusIsolationRef.current) {
-        return;
-      }
-      if (!isStrokeTool(currentTool)) {
-        return;
-      }
-      const canvas = canvasRef.current;
-      if (!canvas || events.length <= 0) {
-        return;
-      }
-      const rect = canvas.getBoundingClientRect();
-      processRawPointerIngress({
+      processPointerRawIngressBridge({
         events,
-        canvas,
-        rect,
+        focusIsolationRef,
+        currentTool,
+        canvasRef,
         activePointerIdRef,
         pointIndexRef,
         latencyProfilerRef: latencyProfilerRef as MutableRefObject<{
@@ -1153,26 +1140,14 @@ export function usePointerHandlers({
 
   const processPointerUpNative = useCallback(
     (nativeEvent: PointerEvent) => {
-      if (useUiInteractionStore.getState().isCanvasInputLocked && !isDrawingRef.current) {
-        return;
-      }
-      if (focusIsolationRef.current) {
-        handlePointerUpFocusIsolation({
-          nativeEvent,
-          usingRawInput,
-          resetNativeWaitRecoveryState,
-          teardownUnifiedIngressStroke,
-          endPointerSession,
-        });
-        return;
-      }
-      processPointerUpOrchestrator({
+      processPointerUpNativeEntry({
         nativeEvent,
         canvasRef,
         currentTool,
         lineMode,
         isSelectionToolActive,
         isDrawingRef,
+        focusIsolationRef,
         usingRawInput,
         strokeStateRef,
         pointIndexRef,
