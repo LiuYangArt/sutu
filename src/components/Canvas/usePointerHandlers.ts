@@ -16,11 +16,26 @@ import {
   resolveNativeStrokePoints,
 } from './inputUtils';
 import { clientToCanvasPoint } from './canvasGeometry';
-import { isTabletInputTraceEnabled, logTabletTrace } from '@/utils/tabletTrace';
+import {
+  getMostRecentTabletTrace,
+  isTabletInputTraceEnabled,
+  logTabletTrace,
+} from '@/utils/tabletTrace';
 import { useUnifiedInputIngress, createIngressGateStateV3 } from './useUnifiedInputIngress';
 import { bindNativeSeedToDomPointerDown } from './inputSession/nativeSeedBinding';
 import { useNativeBufferControl } from './inputSession/nativeBufferControl';
 import { teardownSessionWithFinish } from './inputSession/nativeTeardown';
+import {
+  buildNativeTailTraceFields,
+  NATIVE_TAIL_GRACE_WINDOW_MS,
+  shouldHoldNativeTailGrace,
+  type NativeTailEvidenceSnapshot,
+  type NativeTailGracePhase,
+  type NativeTailGraceSource,
+  type NativeTailMovementEvidence,
+  type NativeTailPointEvidence,
+  type NativeTailGraceTrigger,
+} from './inputSession/nativeTailGrace';
 import { useInputSessionCoordinator } from './inputSession/useInputSessionCoordinator';
 import { StationaryJitterFilter } from './inputSession/StationaryJitterFilter';
 import type {
@@ -72,6 +87,26 @@ interface QueuedPoint {
   sessionOwner?: InputSessionOwnerLabel;
   ingressPath?: InputSessionIngressPathLabel;
   seedState?: InputSessionSeedStateLabel;
+}
+
+interface PendingNativeTailGraceState {
+  timeoutId: ReturnType<typeof setTimeout> | null;
+  pointerId: number | null;
+  stage: string;
+  trigger: NativeTailGraceTrigger;
+  scheduledAtMs: number;
+  deadlineAtMs: number;
+}
+
+function createDefaultPendingNativeTailGraceState(): PendingNativeTailGraceState {
+  return {
+    timeoutId: null,
+    pointerId: null,
+    stage: '',
+    trigger: 'dom_pointerup',
+    scheduledAtMs: 0,
+    deadlineAtMs: 0,
+  };
 }
 
 interface UsePointerHandlersParams {
@@ -373,6 +408,18 @@ export function usePointerHandlers({
   const eyedropperSamplingInFlightRef = useRef(false);
   const eyedropperLastPixelRef = useRef<{ x: number; y: number } | null>(null);
   const stationaryJitterFilterRef = useRef(new StationaryJitterFilter());
+  const nativeTailEvidenceRef = useRef<{
+    lastNativeConsume: NativeTailPointEvidence | null;
+    lastPositivePressure: NativeTailPointEvidence | null;
+    lastMovement: NativeTailMovementEvidence | null;
+  }>({
+    lastNativeConsume: null,
+    lastPositivePressure: null,
+    lastMovement: null,
+  });
+  const pendingNativeTailGraceRef = useRef<PendingNativeTailGraceState>(
+    createDefaultPendingNativeTailGraceState()
+  );
   const {
     clearSessionLaneMeta,
     getDecisionLabels,
@@ -382,6 +429,13 @@ export function usePointerHandlers({
     setDomSeededSession,
     setNativeFallbackSession,
   } = useInputSessionCoordinator();
+  const resetNativeTailEvidence = useCallback(() => {
+    nativeTailEvidenceRef.current = {
+      lastNativeConsume: null,
+      lastPositivePressure: null,
+      lastMovement: null,
+    };
+  }, []);
 
   const attachSessionMetaToQueuedPoint = useCallback(
     (point: QueuedPoint): QueuedPoint => {
@@ -686,8 +740,14 @@ export function usePointerHandlers({
       setActivePointerId(pointerId);
       trySetPointerCapture(pointerId, isTrusted);
       resetNativeWaitRecoveryState();
+      resetNativeTailEvidence();
     },
-    [resetNativeWaitRecoveryState, setActivePointerId, trySetPointerCapture]
+    [
+      resetNativeTailEvidence,
+      resetNativeWaitRecoveryState,
+      setActivePointerId,
+      trySetPointerCapture,
+    ]
   );
 
   const resetEyedropperSamplingState = useCallback(() => {
@@ -722,6 +782,11 @@ export function usePointerHandlers({
 
   const endPointerSession = useCallback(
     (pointerId?: number) => {
+      const pendingTailGrace = pendingNativeTailGraceRef.current;
+      if (pendingTailGrace.timeoutId !== null) {
+        clearTimeout(pendingTailGrace.timeoutId);
+        pendingNativeTailGraceRef.current = createDefaultPendingNativeTailGraceState();
+      }
       const releaseId =
         typeof pointerId === 'number' ? pointerId : (activePointerIdRef.current ?? null);
       tryReleasePointerCapture(releaseId);
@@ -734,12 +799,14 @@ export function usePointerHandlers({
         clearSessionLaneMeta();
         invalidateEyedropperSession();
         resetNativeWaitRecoveryState();
+        resetNativeTailEvidence();
       }
     },
     [
       clearActivePointerId,
       clearSessionLaneMeta,
       invalidateEyedropperSession,
+      resetNativeTailEvidence,
       resetNativeWaitRecoveryState,
       tryReleasePointerCapture,
     ]
@@ -814,10 +881,323 @@ export function usePointerHandlers({
   });
 
   const teardownUnifiedIngressStroke = useCallback(
-    (stage: string) => {
-      endUnifiedStroke(stage);
+    (stage: string, payload?: Record<string, unknown>) => {
+      endUnifiedStroke(stage, payload);
     },
     [endUnifiedStroke]
+  );
+
+  const resolveLatestDabEmitTrace = useCallback((): {
+    hostTimeUs: number | null;
+    tracePerfMs: number | null;
+  } => {
+    const snapshot = getMostRecentTabletTrace(['frontend.canvas.dab_emit']);
+    const record = snapshot?.record;
+    const hostTimeUs =
+      record && typeof record.host_time_us === 'number' && Number.isFinite(record.host_time_us)
+        ? record.host_time_us
+        : null;
+    const tracePerfMs =
+      record && typeof record.trace_perf_ms === 'number' && Number.isFinite(record.trace_perf_ms)
+        ? record.trace_perf_ms
+        : null;
+    return { hostTimeUs, tracePerfMs };
+  }, []);
+
+  const getNativeTailEvidenceSnapshot = useCallback((): NativeTailEvidenceSnapshot => {
+    const cursor = getIngressCursorSnapshot();
+    const tabletState = useTabletStore.getState();
+    const latestDabEmit = resolveLatestDabEmitTrace();
+    const fallbackActiveSource =
+      activeSessionBackendRef.current === 'wintab' ||
+      activeSessionBackendRef.current === 'macnative'
+        ? activeSessionBackendRef.current
+        : null;
+    return {
+      activeStrokeId: cursor.activeStrokeId,
+      activeSource: cursor.activeSource ?? fallbackActiveSource,
+      activePointerId: activePointerIdRef.current,
+      inProximity: typeof tabletState.inProximity === 'boolean' ? tabletState.inProximity : null,
+      lastNativeConsume: nativeTailEvidenceRef.current.lastNativeConsume,
+      lastPositivePressure: nativeTailEvidenceRef.current.lastPositivePressure,
+      lastMovement: nativeTailEvidenceRef.current.lastMovement,
+      lastDabEmitHostTimeUs: latestDabEmit.hostTimeUs,
+      lastDabEmitTracePerfMs: latestDabEmit.tracePerfMs,
+    };
+  }, [getIngressCursorSnapshot, resolveLatestDabEmitTrace]);
+
+  const noteAcceptedNativeEvidence = useCallback(
+    (input: {
+      source: 'wintab' | 'macnative' | 'pointerevent';
+      phase: 'down' | 'move' | 'up' | 'hover';
+      pressure: number;
+      hostTimeUs: number;
+      deviceTimeUs: number;
+      physicalXPx?: number;
+      physicalYPx?: number;
+      mappedCanvasX: number;
+      mappedCanvasY: number;
+      pointerId: number;
+      strokeId: number;
+      fallbackXPx: number;
+      fallbackYPx: number;
+    }) => {
+      if (input.source !== 'wintab' && input.source !== 'macnative') {
+        return;
+      }
+      if (input.phase !== 'down' && input.phase !== 'move' && input.phase !== 'up') {
+        return;
+      }
+
+      const observedAtMs = getNowMs();
+      const physicalXPx =
+        typeof input.physicalXPx === 'number' && Number.isFinite(input.physicalXPx)
+          ? input.physicalXPx
+          : input.fallbackXPx;
+      const physicalYPx =
+        typeof input.physicalYPx === 'number' && Number.isFinite(input.physicalYPx)
+          ? input.physicalYPx
+          : input.fallbackYPx;
+      const nextEvidence: NativeTailPointEvidence = {
+        source: input.source as NativeTailGraceSource,
+        pointerId: input.pointerId,
+        strokeId: input.strokeId,
+        phase: input.phase as NativeTailGracePhase,
+        pressure: input.pressure,
+        hostTimeUs: input.hostTimeUs,
+        deviceTimeUs: input.deviceTimeUs,
+        observedAtMs,
+        physicalXPx,
+        physicalYPx,
+        mappedCanvasX: input.mappedCanvasX,
+        mappedCanvasY: input.mappedCanvasY,
+      };
+
+      const previousEvidence = nativeTailEvidenceRef.current.lastNativeConsume;
+      if (
+        previousEvidence &&
+        previousEvidence.pointerId === nextEvidence.pointerId &&
+        previousEvidence.strokeId === nextEvidence.strokeId &&
+        nextEvidence.phase !== 'up'
+      ) {
+        const dx = nextEvidence.physicalXPx - previousEvidence.physicalXPx;
+        const dy = nextEvidence.physicalYPx - previousEvidence.physicalYPx;
+        const displacementPhysicalPx = Math.hypot(dx, dy);
+        if (Number.isFinite(displacementPhysicalPx) && displacementPhysicalPx > 0) {
+          nativeTailEvidenceRef.current.lastMovement = {
+            pointerId: nextEvidence.pointerId,
+            strokeId: nextEvidence.strokeId,
+            hostTimeUs: nextEvidence.hostTimeUs,
+            observedAtMs,
+            displacementPhysicalPx,
+          };
+        }
+      }
+
+      nativeTailEvidenceRef.current.lastNativeConsume = nextEvidence;
+      if (nextEvidence.phase !== 'up' && nextEvidence.pressure > 0) {
+        nativeTailEvidenceRef.current.lastPositivePressure = nextEvidence;
+      }
+    },
+    [getNowMs]
+  );
+
+  const cancelPendingNativeTailGrace = useCallback(
+    (reason: string) => {
+      const pending = pendingNativeTailGraceRef.current;
+      if (pending.timeoutId === null) {
+        return false;
+      }
+      clearTimeout(pending.timeoutId);
+      const nowMs = getNowMs();
+      logTabletTrace('frontend.ingress.native_tail_grace_cancel', {
+        reason,
+        stage: pending.stage,
+        pointer_id: pending.pointerId,
+        trigger: pending.trigger,
+        remaining_ms: Math.max(0, pending.deadlineAtMs - nowMs),
+        ...buildNativeTailTraceFields(nowMs, getNativeTailEvidenceSnapshot()),
+      });
+      pendingNativeTailGraceRef.current = createDefaultPendingNativeTailGraceState();
+      return true;
+    },
+    [getNowMs, getNativeTailEvidenceSnapshot]
+  );
+
+  const buildNativeTeardownTracePayload = useCallback(
+    (teardownReason: string, teardownTrigger: string): Record<string, unknown> => {
+      const nowMs = getNowMs();
+      return {
+        teardown_reason: teardownReason,
+        teardown_trigger: teardownTrigger,
+        ...buildNativeTailTraceFields(nowMs, getNativeTailEvidenceSnapshot()),
+      };
+    },
+    [getNowMs, getNativeTailEvidenceSnapshot]
+  );
+
+  const resolvePendingNativeTailGrace = useCallback(
+    (params: {
+      resolution: 'timeout' | 'pointerdown_restart';
+      stage: string;
+      pointerId?: number;
+    }) => {
+      const pending = pendingNativeTailGraceRef.current;
+      if (pending.timeoutId === null) {
+        return false;
+      }
+      clearTimeout(pending.timeoutId);
+      pendingNativeTailGraceRef.current = createDefaultPendingNativeTailGraceState();
+      const nowMs = getNowMs();
+      const tracePayload = buildNativeTeardownTracePayload(
+        `tail_grace_${params.resolution}`,
+        pending.trigger
+      );
+      logTabletTrace(
+        params.resolution === 'timeout'
+          ? 'frontend.ingress.native_tail_grace_timeout'
+          : 'frontend.ingress.native_tail_grace_flush',
+        {
+          stage: params.stage,
+          pointer_id: params.pointerId ?? pending.pointerId,
+          trigger: pending.trigger,
+          scheduled_stage: pending.stage,
+          held_for_ms: Math.max(0, nowMs - pending.scheduledAtMs),
+          ...tracePayload,
+        }
+      );
+      if (params.resolution === 'timeout') {
+        armStaleTailIsolation(`${params.stage}.tail_grace_timeout`);
+      }
+      teardownSessionWithFinish({
+        stage: params.stage,
+        pointerId: params.pointerId ?? pending.pointerId ?? undefined,
+        teardownPayload: tracePayload,
+        teardownUnifiedIngressStroke,
+        endPointerSession,
+        requestFinishCurrentStroke,
+      });
+      return true;
+    },
+    [
+      armStaleTailIsolation,
+      buildNativeTeardownTracePayload,
+      endPointerSession,
+      getNowMs,
+      requestFinishCurrentStroke,
+      teardownUnifiedIngressStroke,
+    ]
+  );
+
+  const scheduleNativeTailGraceTeardown = useCallback(
+    (params: {
+      stage: string;
+      pointerId?: number;
+      trigger: NativeTailGraceTrigger;
+      reason: string;
+    }) => {
+      cancelPendingNativeTailGrace('rearm');
+      const nowMs = getNowMs();
+      const deadlineAtMs = nowMs + NATIVE_TAIL_GRACE_WINDOW_MS;
+      logTabletTrace('frontend.ingress.native_tail_grace_arm', {
+        stage: params.stage,
+        pointer_id: params.pointerId ?? activePointerIdRef.current,
+        trigger: params.trigger,
+        hold_reason: params.reason,
+        ...buildNativeTailTraceFields(nowMs, getNativeTailEvidenceSnapshot()),
+      });
+      const timeoutId = setTimeout(() => {
+        resolvePendingNativeTailGrace({
+          resolution: 'timeout',
+          stage: `${params.stage}.tail_grace_timeout`,
+          pointerId: params.pointerId,
+        });
+      }, NATIVE_TAIL_GRACE_WINDOW_MS);
+      pendingNativeTailGraceRef.current = {
+        timeoutId,
+        pointerId: params.pointerId ?? activePointerIdRef.current,
+        stage: params.stage,
+        trigger: params.trigger,
+        scheduledAtMs: nowMs,
+        deadlineAtMs,
+      };
+    },
+    [
+      cancelPendingNativeTailGrace,
+      getNativeTailEvidenceSnapshot,
+      getNowMs,
+      resolvePendingNativeTailGrace,
+    ]
+  );
+
+  const maybeHoldNativeTailTeardown = useCallback(
+    (params: { trigger: NativeTailGraceTrigger; stage: string; pointerId?: number }): boolean => {
+      const nowMs = getNowMs();
+      const evidence = getNativeTailEvidenceSnapshot();
+      const decision = shouldHoldNativeTailGrace(params.trigger, nowMs, evidence);
+      const fallbackRecentNativeContact =
+        params.trigger === 'dom_pointerup' &&
+        evidence.lastNativeConsume !== null &&
+        nowMs - evidence.lastNativeConsume.observedAtMs <= NATIVE_TAIL_GRACE_WINDOW_MS &&
+        evidence.lastNativeConsume.phase !== 'up';
+      if (!decision.hold && !fallbackRecentNativeContact) {
+        return false;
+      }
+      scheduleNativeTailGraceTeardown({
+        stage: params.stage,
+        pointerId: params.pointerId,
+        trigger: params.trigger,
+        reason: decision.hold ? decision.reason : 'recent_native_contact_after_dom_pointerup',
+      });
+      return true;
+    },
+    [getNativeTailEvidenceSnapshot, getNowMs, scheduleNativeTailGraceTeardown]
+  );
+
+  const maybeCancelPendingNativeTailGraceFromNativeEvidence = useCallback(
+    (input: {
+      source: 'wintab' | 'macnative' | 'pointerevent';
+      phase: 'down' | 'move' | 'up' | 'hover';
+      pressure: number;
+    }): boolean => {
+      if (pendingNativeTailGraceRef.current.timeoutId === null) {
+        return false;
+      }
+      if (input.source !== 'wintab' && input.source !== 'macnative') {
+        return false;
+      }
+      if ((input.phase !== 'down' && input.phase !== 'move') || input.pressure <= 0) {
+        return false;
+      }
+      return cancelPendingNativeTailGrace('native_continuation');
+    },
+    [cancelPendingNativeTailGrace]
+  );
+
+  const recordAcceptedNativeTailEvidence = useCallback(
+    (input: {
+      source: 'wintab' | 'macnative' | 'pointerevent';
+      phase: 'down' | 'move' | 'up' | 'hover';
+      pressure: number;
+      hostTimeUs: number;
+      deviceTimeUs: number;
+      physicalXPx?: number;
+      physicalYPx?: number;
+      mappedCanvasX: number;
+      mappedCanvasY: number;
+      pointerId: number;
+      strokeId: number;
+      fallbackXPx: number;
+      fallbackYPx: number;
+    }): void => {
+      noteAcceptedNativeEvidence(input);
+      maybeCancelPendingNativeTailGraceFromNativeEvidence({
+        source: input.source,
+        phase: input.phase,
+        pressure: input.pressure,
+      });
+    },
+    [maybeCancelPendingNativeTailGraceFromNativeEvidence, noteAcceptedNativeEvidence]
   );
 
   const { discardBufferedNativePoints, resetNativeIngressState } = useNativeBufferControl({
@@ -1593,6 +1973,21 @@ export function usePointerHandlers({
           if (!queuedPoint) {
             continue;
           }
+          recordAcceptedNativeTailEvidence({
+            source: normalized.source,
+            phase: normalized.phase,
+            pressure: normalized.pressure,
+            hostTimeUs: normalized.hostTimeUs,
+            deviceTimeUs: normalized.deviceTimeUs,
+            physicalXPx: normalized.physicalXPx,
+            physicalYPx: normalized.physicalYPx,
+            mappedCanvasX: constrainedMapped.x,
+            mappedCanvasY: constrainedMapped.y,
+            pointerId: nativePoint.pointer_id,
+            strokeId: nativePoint.stroke_id,
+            fallbackXPx: normalized.xPx,
+            fallbackYPx: normalized.yPx,
+          });
           lastInputPosRef.current = { x: queuedPoint.x, y: queuedPoint.y };
           const decisionLabels = getDecisionLabels();
 
@@ -2075,6 +2470,23 @@ export function usePointerHandlers({
           .map(finalizeQueuedPoint)
           .filter((point): point is QueuedPoint => point !== null);
       }
+      if (pendingPointsRef.current.length > 0) {
+        recordAcceptedNativeTailEvidence({
+          source: normalized.source,
+          phase: normalized.phase,
+          pressure: normalized.pressure,
+          hostTimeUs: normalized.hostTimeUs,
+          deviceTimeUs: normalized.deviceTimeUs,
+          physicalXPx: normalized.physicalXPx,
+          physicalYPx: normalized.physicalYPx,
+          mappedCanvasX: constrainedDown.x,
+          mappedCanvasY: constrainedDown.y,
+          pointerId: nativePoint.pointer_id,
+          strokeId: nativePoint.stroke_id,
+          fallbackXPx: normalized.xPx,
+          fallbackYPx: normalized.yPx,
+        });
+      }
       for (let i = 0; i < pendingPointsRef.current.length; i += 1) {
         window.__strokeDiagnostics?.onPointBuffered();
       }
@@ -2121,6 +2533,7 @@ export function usePointerHandlers({
       resolveClassicLineEndPressure,
       finalizeQueuedPoint,
       getDecisionLabels,
+      recordAcceptedNativeTailEvidence,
       setNativeFallbackSession,
     ]
   );
@@ -2143,12 +2556,26 @@ export function usePointerHandlers({
     const unsubscribe = subscribeStore((state) => {
       const proximityChanged = state.inProximity !== lastInProximity;
       const exitedProximity = lastInProximity === true && state.inProximity === false;
+      const enteredProximity = lastInProximity === false && state.inProximity === true;
       lastInProximity = state.inProximity;
+      if (enteredProximity) {
+        cancelPendingNativeTailGrace('proximity_reenter');
+      }
       if (exitedProximity) {
         armStaleTailIsolation('proximity_leave');
       }
       if (!proximityChanged && state.nativeIngressTick === lastIngressTick) {
         return;
+      }
+      if (
+        state.nativeIngressTick !== lastIngressTick &&
+        pendingNativeTailGraceRef.current.timeoutId !== null &&
+        state.currentPoint &&
+        (state.currentPoint.source === 'wintab' || state.currentPoint.source === 'macnative') &&
+        state.currentPoint.phase !== 'up' &&
+        state.currentPoint.pressure_0_1 > 0
+      ) {
+        cancelPendingNativeTailGrace('native_tick_state_continuation');
       }
       lastIngressTick = state.nativeIngressTick;
 
@@ -2239,6 +2666,21 @@ export function usePointerHandlers({
         if (!queuedPoint) {
           continue;
         }
+        recordAcceptedNativeTailEvidence({
+          source: normalized.source,
+          phase: normalized.phase,
+          pressure: normalized.pressure,
+          hostTimeUs: normalized.hostTimeUs,
+          deviceTimeUs: normalized.deviceTimeUs,
+          physicalXPx: normalized.physicalXPx,
+          physicalYPx: normalized.physicalYPx,
+          mappedCanvasX: constrainedMapped.x,
+          mappedCanvasY: constrainedMapped.y,
+          pointerId: nativePoint.pointer_id,
+          strokeId: nativePoint.stroke_id,
+          fallbackXPx: normalized.xPx,
+          fallbackYPx: normalized.yPx,
+        });
         lastInputPosRef.current = { x: queuedPoint.x, y: queuedPoint.y };
 
         const strokeState = strokeStateRef.current;
@@ -2279,6 +2721,17 @@ export function usePointerHandlers({
             },
             lineModeRef.current === 'classic' ? classicGestureRef.current : null
           );
+          if (
+            isProximityLeaveTeardown &&
+            maybeHoldNativeTailTeardown({
+              trigger: 'proximity_leave',
+              stage: teardownStage,
+              pointerId: nativePoint.pointer_id,
+            })
+          ) {
+            continue;
+          }
+          cancelPendingNativeTailGrace('native_tick_pointerup');
           usingRawInput.current = false;
           resetNativeWaitRecoveryState();
           if (isProximityLeaveTeardown) {
@@ -2287,6 +2740,10 @@ export function usePointerHandlers({
           teardownSessionWithFinish({
             stage: teardownStage,
             pointerId: nativePoint.pointer_id,
+            teardownPayload: buildNativeTeardownTracePayload(
+              isProximityLeaveTeardown ? 'native_tick_proximity_leave' : 'native_tick_pointerup',
+              'native_tick'
+            ),
             teardownUnifiedIngressStroke,
             endPointerSession,
             requestFinishCurrentStroke,
@@ -2298,8 +2755,10 @@ export function usePointerHandlers({
 
     return () => unsubscribe();
   }, [
+    buildNativeTeardownTracePayload,
     canvasRef,
     armStaleTailIsolation,
+    cancelPendingNativeTailGrace,
     currentTool,
     getIngressGateState,
     consumeNativeRoutedPoints,
@@ -2315,6 +2774,8 @@ export function usePointerHandlers({
     shouldSkipClassicGesturePoint,
     bootstrapNativeStrokeFromIngress,
     lastInputPosRef,
+    recordAcceptedNativeTailEvidence,
+    maybeHoldNativeTailTeardown,
     usingRawInput,
     teardownUnifiedIngressStroke,
     endPointerSession,
@@ -2347,6 +2808,7 @@ export function usePointerHandlers({
       if (activePointerId !== null && nativeEvent.pointerId !== activePointerId) {
         return;
       }
+      const pointerUpDomNowMs = getNowMs();
 
       logTabletTrace('frontend.pointerup.dom', {
         pointer_id: nativeEvent.pointerId,
@@ -2361,6 +2823,7 @@ export function usePointerHandlers({
         twist_deg: nativeEvent.twist,
         event_type: nativeEvent.type,
         is_trusted: nativeEvent.isTrusted,
+        ...buildNativeTailTraceFields(pointerUpDomNowMs, getNativeTailEvidenceSnapshot()),
       });
 
       const withCanvasPoint = (handler: (canvasX: number, canvasY: number) => void): void => {
@@ -2433,12 +2896,16 @@ export function usePointerHandlers({
           const isNativeBackendActive = isNativeTabletStreamingState(tabletState);
           const shouldUseNativeBackend = isNativeBackendActive && nativeEvent.isTrusted;
           let queuedTailPoints: QueuedPoint[] = [];
+          let nativeBatchHasExplicitUp = false;
           if (shouldUseNativeBackend) {
             const nativeBatch = consumeNativeRoutedPoints('pointerup');
             const resolvedNativePoints = nativeBatch.events;
             for (const nativePoint of resolvedNativePoints) {
               const normalized = parseNativeTabletSample(nativePoint);
               if (normalized.phase === 'hover') continue;
+              if (normalized.phase === 'up') {
+                nativeBatchHasExplicitUp = true;
+              }
               const mapped = mapNativeWindowPxToCanvasPoint(
                 canvas,
                 rect,
@@ -2467,6 +2934,21 @@ export function usePointerHandlers({
               if (!queuedPoint) {
                 continue;
               }
+              recordAcceptedNativeTailEvidence({
+                source: normalized.source,
+                phase: normalized.phase,
+                pressure: normalized.pressure,
+                hostTimeUs: normalized.hostTimeUs,
+                deviceTimeUs: normalized.deviceTimeUs,
+                physicalXPx: normalized.physicalXPx,
+                physicalYPx: normalized.physicalYPx,
+                mappedCanvasX: mapped.x,
+                mappedCanvasY: mapped.y,
+                pointerId: nativePoint.pointer_id,
+                strokeId: nativePoint.stroke_id,
+                fallbackXPx: normalized.xPx,
+                fallbackYPx: normalized.yPx,
+              });
               queuedTailPoints.push(queuedPoint);
               logTabletTrace('frontend.pointerup.native_consume', {
                 pointer_id: nativeEvent.pointerId,
@@ -2592,6 +3074,19 @@ export function usePointerHandlers({
             }
           }
 
+          if (
+            shouldUseNativeBackend &&
+            completionPrefix === 'pointerup' &&
+            !nativeBatchHasExplicitUp &&
+            maybeHoldNativeTailTeardown({
+              trigger: 'dom_pointerup',
+              stage: 'pointerup.dom_tail_grace',
+              pointerId: nativeEvent.pointerId,
+            })
+          ) {
+            return;
+          }
+
           let classicPointerUpCanvas = pointerUpCanvas;
           if (queuedTailPoints.length > 0) {
             const tailPoint = queuedTailPoints[queuedTailPoints.length - 1]!;
@@ -2682,14 +3177,24 @@ export function usePointerHandlers({
         }
       }
 
+      cancelPendingNativeTailGrace('dom_pointerup_complete');
       usingRawInput.current = false;
       resetNativeWaitRecoveryState();
-      teardownUnifiedIngressStroke(`${completionPrefix}.complete`);
+      teardownUnifiedIngressStroke(
+        `${completionPrefix}.complete`,
+        buildNativeTeardownTracePayload(`${completionPrefix}_complete`, completionPrefix)
+      );
       endPointerSession(nativeEvent.pointerId);
       void requestFinishCurrentStroke();
     },
     [
+      buildNativeTeardownTracePayload,
+      cancelPendingNativeTailGrace,
+      getNativeTailEvidenceSnapshot,
+      getNowMs,
       markDomPointerActivity,
+      maybeHoldNativeTailTeardown,
+      recordAcceptedNativeTailEvidence,
       setIsPanning,
       panStartRef,
       isZoomingRef,
@@ -2724,6 +3229,12 @@ export function usePointerHandlers({
   const resetPointerSessionOnBlur = useCallback(() => {
     enterFocusIsolation('window_blur');
   }, [enterFocusIsolation]);
+
+  useEffect(() => {
+    return () => {
+      cancelPendingNativeTailGrace('hook_unmount');
+    };
+  }, [cancelPendingNativeTailGrace]);
 
   useEffect(() => {
     const shouldHandleWindowFallbackEvent = (event: PointerEvent): boolean => {
@@ -2876,6 +3387,13 @@ export function usePointerHandlers({
       }
       resetNativeWaitRecoveryState();
       const wantsStrokeInput = isStrokeTool(currentTool);
+      if (wantsStrokeInput && pendingNativeTailGraceRef.current.timeoutId !== null) {
+        resolvePendingNativeTailGrace({
+          resolution: 'pointerdown_restart',
+          stage: 'pointerdown.restart_previous_tail_grace',
+          pointerId: pe.pointerId,
+        });
+      }
       const tabletStateSnapshot = useTabletStore.getState();
       const currentBackendSessionKey = normalizeBackendSessionKey(
         resolveStreamingBackendName(tabletStateSnapshot.activeBackend, tabletStateSnapshot.backend)
@@ -3511,6 +4029,7 @@ export function usePointerHandlers({
       lastInputPosRef,
       resolveClassicGesturePoint,
       resolveClassicLineEndPressure,
+      resolvePendingNativeTailGrace,
       beginPointerSession,
       consumeNativeRoutedPoints,
       routePointerIngressPoints,
@@ -3631,6 +4150,21 @@ export function usePointerHandlers({
               if (!queuedPoint) {
                 continue;
               }
+              recordAcceptedNativeTailEvidence({
+                source: normalized.source,
+                phase: normalized.phase,
+                pressure: normalized.pressure,
+                hostTimeUs: normalized.hostTimeUs,
+                deviceTimeUs: normalized.deviceTimeUs,
+                physicalXPx: normalized.physicalXPx,
+                physicalYPx: normalized.physicalYPx,
+                mappedCanvasX: constrainedMapped.x,
+                mappedCanvasY: constrainedMapped.y,
+                pointerId: nativePoint.pointer_id,
+                strokeId: nativePoint.stroke_id,
+                fallbackXPx: normalized.xPx,
+                fallbackYPx: normalized.yPx,
+              });
               lastInputPosRef.current = { x: queuedPoint.x, y: queuedPoint.y };
 
               const state = strokeStateRef.current;
@@ -3662,6 +4196,17 @@ export function usePointerHandlers({
                 const teardownStage = isProximityLeaveTeardown
                   ? 'native_pump.proximity_leave.pointerup'
                   : 'native_pump.pointerup';
+                if (
+                  isProximityLeaveTeardown &&
+                  maybeHoldNativeTailTeardown({
+                    trigger: 'proximity_leave',
+                    stage: teardownStage,
+                    pointerId: nativePoint.pointer_id,
+                  })
+                ) {
+                  continue;
+                }
+                cancelPendingNativeTailGrace('native_pump_pointerup');
                 usingRawInput.current = false;
                 resetNativeWaitRecoveryState();
                 if (isProximityLeaveTeardown) {
@@ -3670,6 +4215,12 @@ export function usePointerHandlers({
                 teardownSessionWithFinish({
                   stage: teardownStage,
                   pointerId: nativePoint.pointer_id,
+                  teardownPayload: buildNativeTeardownTracePayload(
+                    isProximityLeaveTeardown
+                      ? 'native_pump_proximity_leave'
+                      : 'native_pump_pointerup',
+                    'native_pump'
+                  ),
                   teardownUnifiedIngressStroke,
                   endPointerSession,
                   requestFinishCurrentStroke,
@@ -3691,6 +4242,8 @@ export function usePointerHandlers({
       }
     };
   }, [
+    buildNativeTeardownTracePayload,
+    cancelPendingNativeTailGrace,
     currentTool,
     spacePressed,
     getNowMs,
@@ -3721,6 +4274,8 @@ export function usePointerHandlers({
     initializeBrushStroke,
     runStrokeBootstrap,
     bootstrapNativeStrokeFromIngress,
+    recordAcceptedNativeTailEvidence,
+    maybeHoldNativeTailTeardown,
     consumeNativeRoutedPoints,
     discardBufferedNativePoints,
     recordNativePrimaryConsume,

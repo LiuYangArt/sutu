@@ -1,7 +1,11 @@
 import { create } from 'zustand';
 import { invoke, isTauriRuntime, listen, type UnlistenFn } from '@/platform/adapter';
 import { detectPlatformKind } from '@/utils/platform';
-import { isTabletInputTraceEnabled, logTabletTrace } from '@/utils/tabletTrace';
+import {
+  getMostRecentTabletTrace,
+  isTabletInputTraceEnabled,
+  logTabletTrace,
+} from '@/utils/tabletTrace';
 
 function resolveDefaultRequestedBackend(): BackendType {
   if (!isTauriRuntime()) return 'pointerevent';
@@ -178,6 +182,81 @@ function bumpPointBufferEpoch(): number {
 
 function sliceTailPoints<T>(points: T[], limit: number): T[] {
   return limit > 0 ? points.slice(-limit) : [];
+}
+
+function getPerfNowMs(): number | null {
+  if (typeof performance === 'undefined' || typeof performance.now !== 'function') {
+    return null;
+  }
+  const now = performance.now();
+  return Number.isFinite(now) ? now : null;
+}
+
+function resolveTraceFieldNumber(
+  record: Record<string, unknown> | null | undefined,
+  key: string
+): number | null {
+  if (!record) {
+    return null;
+  }
+  const value = record[key];
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function resolveTraceAgeMs(
+  nowMs: number | null,
+  record: Record<string, unknown> | null | undefined
+): number | null {
+  if (nowMs === null || !record) {
+    return null;
+  }
+  const tracePerfMs = resolveTraceFieldNumber(record, 'trace_perf_ms');
+  if (tracePerfMs === null) {
+    return null;
+  }
+  return Math.max(0, nowMs - tracePerfMs);
+}
+
+function buildProximityLeaveTraceFields(
+  latestPoint: TabletInputPoint | null
+): Record<string, unknown> {
+  const nowMs = getPerfNowMs();
+  const lastNativeConsume = getMostRecentTabletTrace([
+    'frontend.ingress.native_tick_consume',
+    'frontend.native_pump.consume',
+    'frontend.pointermove.native_consume',
+    'frontend.pointerup.native_consume',
+  ]);
+  const lastDabEmit = getMostRecentTabletTrace(['frontend.canvas.dab_emit']);
+  const latestHostTimeUs =
+    latestPoint && Number.isFinite(latestPoint.host_time_us) ? latestPoint.host_time_us : null;
+  const lastNativeConsumeHostTimeUs = resolveTraceFieldNumber(
+    lastNativeConsume?.record,
+    'host_time_us'
+  );
+  const lastDabEmitHostTimeUs = resolveTraceFieldNumber(lastDabEmit?.record, 'host_time_us');
+
+  return {
+    latest_point_phase: latestPoint?.phase ?? null,
+    latest_point_pressure_0_1: latestPoint?.pressure_0_1 ?? null,
+    latest_point_host_time_us: latestHostTimeUs,
+    latest_point_device_time_us:
+      latestPoint && Number.isFinite(latestPoint.device_time_us)
+        ? latestPoint.device_time_us
+        : null,
+    last_native_consume_scope: lastNativeConsume?.scope ?? null,
+    last_native_consume_trace_age_ms: resolveTraceAgeMs(nowMs, lastNativeConsume?.record),
+    last_native_consume_host_gap_us:
+      latestHostTimeUs !== null && lastNativeConsumeHostTimeUs !== null
+        ? latestHostTimeUs - lastNativeConsumeHostTimeUs
+        : null,
+    last_dab_emit_scope: lastDabEmit?.scope ?? null,
+    last_dab_emit_trace_age_ms: resolveTraceAgeMs(nowMs, lastDabEmit?.record),
+    last_dab_emit_host_gap_us:
+      latestHostTimeUs !== null && lastDabEmitHostTimeUs !== null
+        ? latestHostTimeUs - lastDabEmitHostTimeUs
+        : null,
+  };
 }
 
 function createSyntheticNativeUpPoint(point: TabletInputPoint): TabletInputPoint | null {
@@ -670,6 +749,7 @@ export const useTabletStore = create<TabletState>((set, get) => ({
             synthesized_up: syntheticUpPoint !== null,
             stroke_id: syntheticUpPoint?.stroke_id ?? null,
             seq: syntheticUpPoint?.seq ?? null,
+            ...buildProximityLeaveTraceFields(latestPoint),
           });
           nativeTraceStrokeActive = false;
           get()._setProximity(false);

@@ -104,27 +104,33 @@ export function useUnifiedInputIngress({ getGateState }: UseUnifiedInputIngressP
     syntheticSeqRef.current = 0;
   }, []);
 
-  const endUnifiedStroke = useCallback((stage: string): UnifiedIngressEndResult => {
-    const endResult: EndActiveStrokeResultV3 = routerRef.current.endActiveStroke(cursorRef.current);
-    cursorRef.current = endResult.nextCursor;
-    syntheticSeqRef.current = Math.max(syntheticSeqRef.current, endResult.nextCursor.seq);
+  const endUnifiedStroke = useCallback(
+    (stage: string, tracePayload?: Record<string, unknown>): UnifiedIngressEndResult => {
+      const endResult: EndActiveStrokeResultV3 = routerRef.current.endActiveStroke(
+        cursorRef.current
+      );
+      cursorRef.current = endResult.nextCursor;
+      syntheticSeqRef.current = Math.max(syntheticSeqRef.current, endResult.nextCursor.seq);
 
-    if (endResult.endedStrokeId !== null) {
-      logTabletTrace('frontend.ingress.session_teardown', {
-        stage,
-        stroke_id: endResult.endedStrokeId,
-        source: endResult.endedSource,
-        read_cursor_seq: endResult.nextCursor.seq,
-        buffer_epoch: endResult.nextCursor.bufferEpoch,
-      });
-    }
+      if (endResult.endedStrokeId !== null) {
+        logTabletTrace('frontend.ingress.session_teardown', {
+          stage,
+          stroke_id: endResult.endedStrokeId,
+          source: endResult.endedSource,
+          read_cursor_seq: endResult.nextCursor.seq,
+          buffer_epoch: endResult.nextCursor.bufferEpoch,
+          ...(tracePayload ?? {}),
+        });
+      }
 
-    return {
-      cursor: endResult.nextCursor,
-      endedStrokeId: endResult.endedStrokeId,
-      endedSource: endResult.endedSource,
-    };
-  }, []);
+      return {
+        cursor: endResult.nextCursor,
+        endedStrokeId: endResult.endedStrokeId,
+        endedSource: endResult.endedSource,
+      };
+    },
+    []
+  );
 
   const consumeNativeRoutedPoints = useCallback(
     (stage: string): UnifiedNativeIngressBatch => {

@@ -76,6 +76,7 @@ describe('tablet store proximity leave handling', () => {
     }));
     vi.doMock('@/utils/tabletTrace', () => ({
       isTabletInputTraceEnabled: () => false,
+      getMostRecentTabletTrace: () => null,
       logTabletTrace: logTabletTraceMock,
     }));
 

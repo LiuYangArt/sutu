@@ -399,7 +399,13 @@ describe('usePointerHandlers classic/native pointerup', () => {
       );
     });
 
-    expect(ingressMocks.endUnifiedStroke).toHaveBeenCalledWith('pointerup.complete');
+    expect(ingressMocks.endUnifiedStroke).toHaveBeenCalledWith(
+      'pointerup.complete',
+      expect.objectContaining({
+        teardown_reason: 'pointerup_complete',
+        teardown_trigger: 'pointerup',
+      })
+    );
   });
 
   it('tears down unified ingress stroke with pointercancel stage', async () => {
@@ -451,7 +457,13 @@ describe('usePointerHandlers classic/native pointerup', () => {
       );
     });
 
-    expect(ingressMocks.endUnifiedStroke).toHaveBeenCalledWith('pointercancel.complete');
+    expect(ingressMocks.endUnifiedStroke).toHaveBeenCalledWith(
+      'pointercancel.complete',
+      expect.objectContaining({
+        teardown_reason: 'pointercancel_complete',
+        teardown_trigger: 'pointercancel',
+      })
+    );
   });
 
   it('tears down unified ingress stroke with lostpointercapture stage', async () => {
@@ -503,7 +515,13 @@ describe('usePointerHandlers classic/native pointerup', () => {
       );
     });
 
-    expect(ingressMocks.endUnifiedStroke).toHaveBeenCalledWith('lostpointercapture.complete');
+    expect(ingressMocks.endUnifiedStroke).toHaveBeenCalledWith(
+      'lostpointercapture.complete',
+      expect.objectContaining({
+        teardown_reason: 'lostpointercapture_complete',
+        teardown_trigger: 'lostpointercapture',
+      })
+    );
   });
 
   it('does not run rebase when contact move repeatedly has no new native seq', async () => {
@@ -711,6 +729,9 @@ describe('usePointerHandlers classic/native pointerup', () => {
       window.dispatchEvent(new Event('blur'));
     });
 
-    expect(ingressMocks.endUnifiedStroke).toHaveBeenCalledWith('focus_isolation.window_blur');
+    expect(ingressMocks.endUnifiedStroke).toHaveBeenCalledWith(
+      'focus_isolation.window_blur',
+      undefined
+    );
   });
 });

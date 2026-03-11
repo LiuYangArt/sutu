@@ -1,7 +1,8 @@
 interface TeardownSessionWithFinishParams {
   stage: string;
   pointerId?: number;
-  teardownUnifiedIngressStroke: (stage: string) => void;
+  teardownPayload?: Record<string, unknown>;
+  teardownUnifiedIngressStroke: (stage: string, payload?: Record<string, unknown>) => void;
   endPointerSession: (pointerId?: number) => void;
   requestFinishCurrentStroke: () => Promise<void>;
 }
@@ -9,11 +10,12 @@ interface TeardownSessionWithFinishParams {
 export function teardownSessionWithFinish({
   stage,
   pointerId,
+  teardownPayload,
   teardownUnifiedIngressStroke,
   endPointerSession,
   requestFinishCurrentStroke,
 }: TeardownSessionWithFinishParams): void {
-  teardownUnifiedIngressStroke(stage);
+  teardownUnifiedIngressStroke(stage, teardownPayload);
   endPointerSession(pointerId);
   void requestFinishCurrentStroke();
 }
