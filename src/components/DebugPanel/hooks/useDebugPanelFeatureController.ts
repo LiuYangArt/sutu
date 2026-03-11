@@ -1,0 +1,244 @@
+import { useCallback, useEffect } from 'react';
+import { readTabletInputTraceFlag } from '../debugPanelUtils';
+
+interface UseDebugPanelFeatureControllerParams {
+  debugRectsEnabled: boolean;
+  batchUnionEnabled: boolean;
+  tabletInputTraceEnabled: boolean;
+  setDebugRectsEnabled: (value: boolean) => void;
+  setBatchUnionEnabled: (value: boolean) => void;
+  setTabletInputTraceEnabled: (value: boolean) => void;
+  setTabletInputTraceBusy: (value: boolean) => void;
+  setTabletInputTraceMessage: (value: string) => void;
+  setGpuDiagResetMessage: (value: string) => void;
+  setNoReadbackPilotEnabled: (value: boolean) => void;
+  setNoReadbackPilotMessage: (value: string) => void;
+  setGpuSelectionPipelineV2Enabled: (value: boolean) => void;
+  setGpuSelectionPipelineV2Message: (value: string) => void;
+  setPhase6GateCaptureName: (value: string) => void;
+  setCaptureSourceLabel: (value: string) => void;
+  setCapturePathLabel: (value: string) => void;
+  setRecordingActive: (value: boolean) => void;
+  setRecordingMessage: (value: string) => void;
+}
+
+export function useDebugPanelFeatureController({
+  debugRectsEnabled,
+  batchUnionEnabled,
+  tabletInputTraceEnabled,
+  setDebugRectsEnabled,
+  setBatchUnionEnabled,
+  setTabletInputTraceEnabled,
+  setTabletInputTraceBusy,
+  setTabletInputTraceMessage,
+  setGpuDiagResetMessage,
+  setNoReadbackPilotEnabled,
+  setNoReadbackPilotMessage,
+  setGpuSelectionPipelineV2Enabled,
+  setGpuSelectionPipelineV2Message,
+  setPhase6GateCaptureName,
+  setCaptureSourceLabel,
+  setCapturePathLabel,
+  setRecordingActive,
+  setRecordingMessage,
+}: UseDebugPanelFeatureControllerParams) {
+  const toggleDebugRects = useCallback(() => {
+    const next = !debugRectsEnabled;
+    window.__gpuBrushDebugRects = next;
+    setDebugRectsEnabled(next);
+  }, [debugRectsEnabled, setDebugRectsEnabled]);
+
+  const toggleBatchUnion = useCallback(() => {
+    const next = !batchUnionEnabled;
+    window.__gpuBrushUseBatchUnionRect = next;
+    setBatchUnionEnabled(next);
+  }, [batchUnionEnabled, setBatchUnionEnabled]);
+
+  const resetGpuDiagnostics = useCallback(() => {
+    const reset = window.__gpuBrushDiagnosticsReset;
+    if (typeof reset !== 'function') {
+      setGpuDiagResetMessage('Reset API unavailable');
+      return;
+    }
+
+    const didReset = reset();
+    const snapshot = window.__gpuBrushDiagnostics?.();
+    const sessionId =
+      snapshot && typeof snapshot === 'object' && 'diagnosticsSessionId' in snapshot
+        ? String((snapshot as { diagnosticsSessionId?: unknown }).diagnosticsSessionId ?? '?')
+        : '?';
+
+    setGpuDiagResetMessage(
+      didReset
+        ? `Diagnostics reset OK (session ${sessionId})`
+        : 'GPU not ready, diagnostics not reset'
+    );
+  }, [setGpuDiagResetMessage]);
+
+  const refreshNoReadbackPilotState = useCallback(() => {
+    const getter = window.__gpuBrushNoReadbackPilot;
+    setNoReadbackPilotEnabled(typeof getter === 'function' ? Boolean(getter()) : false);
+  }, [setNoReadbackPilotEnabled]);
+
+  useEffect(() => {
+    refreshNoReadbackPilotState();
+  }, [refreshNoReadbackPilotState]);
+
+  const refreshGpuSelectionPipelineV2State = useCallback(() => {
+    const getter = window.__gpuSelectionPipelineV2;
+    setGpuSelectionPipelineV2Enabled(typeof getter === 'function' ? Boolean(getter()) : false);
+  }, [setGpuSelectionPipelineV2Enabled]);
+
+  useEffect(() => {
+    refreshGpuSelectionPipelineV2State();
+  }, [refreshGpuSelectionPipelineV2State]);
+
+  useEffect(() => {
+    setTabletInputTraceEnabled(readTabletInputTraceFlag());
+  }, [setTabletInputTraceEnabled]);
+
+  const toggleTabletInputTrace = useCallback(async () => {
+    const debugWindow = window as Window & {
+      __tabletInputTraceGet?: () => boolean;
+      __tabletInputTraceSet?: (enabled: boolean) => Promise<{
+        frontendEnabled: boolean;
+        backendEnabled: boolean;
+        traceFile: { baseDir: 'AppConfig'; relativePath: string };
+      }>;
+    };
+    const getter = debugWindow.__tabletInputTraceGet;
+    const setter = debugWindow.__tabletInputTraceSet;
+    if (typeof setter !== 'function') {
+      setTabletInputTraceMessage('Tablet trace API unavailable');
+      return;
+    }
+
+    const next = typeof getter === 'function' ? !getter() : !tabletInputTraceEnabled;
+    setTabletInputTraceBusy(true);
+    try {
+      const result = await setter(next);
+      const current =
+        typeof getter === 'function' ? Boolean(getter()) : Boolean(result.frontendEnabled);
+      setTabletInputTraceEnabled(current);
+      setTabletInputTraceMessage(
+        `Tablet Trace ${current ? 'ON' : 'OFF'} | backend=${result.backendEnabled ? 'ON' : 'OFF'} | ${result.traceFile.baseDir}/${result.traceFile.relativePath}`
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      setTabletInputTraceEnabled(
+        typeof getter === 'function' ? Boolean(getter()) : tabletInputTraceEnabled
+      );
+      setTabletInputTraceMessage(`Tablet Trace toggle failed: ${message}`);
+    } finally {
+      setTabletInputTraceBusy(false);
+    }
+  }, [
+    setTabletInputTraceBusy,
+    setTabletInputTraceEnabled,
+    setTabletInputTraceMessage,
+    tabletInputTraceEnabled,
+  ]);
+
+  const toggleNoReadbackPilot = useCallback(() => {
+    const getter = window.__gpuBrushNoReadbackPilot;
+    const setter = window.__gpuBrushNoReadbackPilotSet;
+    if (typeof getter !== 'function' || typeof setter !== 'function') {
+      setNoReadbackPilotMessage('No-Readback Pilot API unavailable');
+      return;
+    }
+
+    const next = !getter();
+    const ok = setter(next);
+    if (!ok) {
+      setNoReadbackPilotMessage(`No-Readback Pilot ${next ? 'ON' : 'OFF'} failed`);
+      return;
+    }
+
+    const current = Boolean(getter());
+    setNoReadbackPilotEnabled(current);
+    setNoReadbackPilotMessage(`No-Readback Pilot ${current ? 'ON' : 'OFF'}`);
+  }, [setNoReadbackPilotEnabled, setNoReadbackPilotMessage]);
+
+  const toggleGpuSelectionPipelineV2 = useCallback(() => {
+    const getter = window.__gpuSelectionPipelineV2;
+    const setter = window.__gpuSelectionPipelineV2Set;
+    if (typeof getter !== 'function' || typeof setter !== 'function') {
+      setGpuSelectionPipelineV2Message('GPU Selection Pipeline API unavailable');
+      return;
+    }
+
+    const next = !getter();
+    const ok = setter(next);
+    if (!ok) {
+      setGpuSelectionPipelineV2Message(`GPU Selection Pipeline ${next ? 'ON' : 'OFF'} failed`);
+      return;
+    }
+
+    const current = Boolean(getter());
+    setGpuSelectionPipelineV2Enabled(current);
+    setGpuSelectionPipelineV2Message(`GPU Selection Pipeline ${current ? 'ON' : 'OFF'}`);
+  }, [setGpuSelectionPipelineV2Enabled, setGpuSelectionPipelineV2Message]);
+
+  const applyCaptureMeta = useCallback(
+    (captureResult: { name: string; source: string; path: string }) => {
+      setPhase6GateCaptureName(captureResult.name);
+      setCaptureSourceLabel(captureResult.source);
+      setCapturePathLabel(captureResult.path);
+    },
+    [setCapturePathLabel, setCaptureSourceLabel, setPhase6GateCaptureName]
+  );
+
+  const startFixedRecording = useCallback(() => {
+    const start = window.__strokeCaptureStart;
+    if (typeof start !== 'function') {
+      setRecordingMessage('Stroke capture API unavailable');
+      return;
+    }
+    const started = start();
+    if (!started) {
+      setRecordingMessage('Recording did not start (canvas unavailable or already recording)');
+      return;
+    }
+    setRecordingActive(true);
+    setRecordingMessage('Recording started');
+  }, [setRecordingActive, setRecordingMessage]);
+
+  const stopAndSaveFixedRecording = useCallback(async () => {
+    const stop = window.__strokeCaptureStop;
+    const saveFixed = window.__strokeCaptureSaveFixed;
+    if (typeof stop !== 'function' || typeof saveFixed !== 'function') {
+      setRecordingMessage('Fixed capture save API unavailable');
+      return;
+    }
+
+    const capture = stop();
+    setRecordingActive(false);
+    if (!capture) {
+      setRecordingMessage('No capture data to save');
+      return;
+    }
+
+    const saved = await saveFixed(capture);
+    if (!saved.ok) {
+      setRecordingMessage(`Save failed: ${saved.error ?? 'unknown error'}`);
+      return;
+    }
+
+    applyCaptureMeta(saved);
+    setRecordingMessage(`Saved fixed capture: ${saved.path}`);
+  }, [applyCaptureMeta, setRecordingActive, setRecordingMessage]);
+
+  return {
+    applyCaptureMeta,
+    refreshGpuSelectionPipelineV2State,
+    refreshNoReadbackPilotState,
+    resetGpuDiagnostics,
+    startFixedRecording,
+    stopAndSaveFixedRecording,
+    toggleBatchUnion,
+    toggleDebugRects,
+    toggleGpuSelectionPipelineV2,
+    toggleNoReadbackPilot,
+    toggleTabletInputTrace,
+  };
+}

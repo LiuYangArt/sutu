@@ -1,27 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useStableScrollbarDrag } from '@/hooks/useStableScrollbarDrag';
-import {
-  BenchmarkRunner,
-  DEFAULT_SCENARIOS,
-  downloadBenchmarkReport,
-  type BenchmarkReport,
-  type FPSCounter,
-  type LagometerMonitor,
-  type LatencyProfiler,
-} from '@/benchmark';
+import { type BenchmarkReport } from '@/benchmark';
 import { useShortcutLabel } from '@/shortcuts/store';
-import { runLatencyBenchmark } from '@/utils/LatencyTest';
-import {
-  InputSimulator,
-  chaosMixed,
-  formatChaosReport,
-  formatVerificationReport,
-  getTestReport,
-  installDiagnosticHooks,
-  verifyGrid,
-  type ChaosTestResult,
-  type DiagnosticHooks,
-} from '../../../test';
+import { installDiagnosticHooks, type DiagnosticHooks } from '../../../test';
 import { DEFAULT_DEBUG_PANEL_SIZE, useDraggable, useResizable } from './useFloatingPanel';
 import {
   FIXED_CAPTURE_MISSING_MESSAGE,
@@ -36,7 +17,6 @@ import {
   asGpuLayerStackCacheStatsSnapshot,
   asKritaPressureGateResult,
   asM4ParityGateResult,
-  copyTextToClipboard,
   isGpuBrushCommitReadbackMode,
   loadFixedCaptureFromGlobalApi,
   mergeRafFrameSlices,
@@ -47,17 +27,17 @@ import {
   startRafFrameSampler,
   waitForAnimationFrame,
 } from '../debugPanelUtils';
+import { useDebugPanelActionController } from './useDebugPanelActionController';
+import { useDebugPanelFeatureController } from './useDebugPanelFeatureController';
 import type {
   BenchmarkStatsData,
   DebugPanelProps,
   DebugPanelSharedState,
   ManualGateChecklist,
-  Phase6B3CaptureResult,
   Phase6B3RoundResult,
   RAfFrameSamplingSummary,
   RAfFrameSlice,
   TestResult,
-  TestStatus,
 } from '../types';
 import type { GpuLayerStackCacheStatsSnapshot } from '../types';
 
@@ -143,215 +123,59 @@ export function useDebugPanelController({ canvas }: Pick<DebugPanelProps, 'canva
     return () => diagnosticsRef.current?.cleanup();
   }, []);
 
-  const toggleDebugRects = useCallback(() => {
-    const next = !debugRectsEnabled;
-    window.__gpuBrushDebugRects = next;
-    setDebugRectsEnabled(next);
-  }, [debugRectsEnabled]);
+  const {
+    toggleDebugRects,
+    toggleBatchUnion,
+    resetGpuDiagnostics,
+    refreshNoReadbackPilotState,
+    toggleTabletInputTrace,
+    toggleNoReadbackPilot,
+    toggleGpuSelectionPipelineV2,
+    applyCaptureMeta,
+    startFixedRecording,
+    stopAndSaveFixedRecording,
+  } = useDebugPanelFeatureController({
+    debugRectsEnabled,
+    batchUnionEnabled,
+    tabletInputTraceEnabled,
+    setDebugRectsEnabled,
+    setBatchUnionEnabled,
+    setTabletInputTraceEnabled,
+    setTabletInputTraceBusy,
+    setTabletInputTraceMessage,
+    setGpuDiagResetMessage,
+    setNoReadbackPilotEnabled,
+    setNoReadbackPilotMessage,
+    setGpuSelectionPipelineV2Enabled,
+    setGpuSelectionPipelineV2Message,
+    setPhase6GateCaptureName,
+    setCaptureSourceLabel,
+    setCapturePathLabel,
+    setRecordingActive,
+    setRecordingMessage,
+  });
 
-  const toggleBatchUnion = useCallback(() => {
-    const next = !batchUnionEnabled;
-    window.__gpuBrushUseBatchUnionRect = next;
-    setBatchUnionEnabled(next);
-  }, [batchUnionEnabled]);
-
-  const resetGpuDiagnostics = useCallback(() => {
-    const reset = window.__gpuBrushDiagnosticsReset;
-    if (typeof reset !== 'function') {
-      setGpuDiagResetMessage('Reset API unavailable');
-      return;
-    }
-
-    const didReset = reset();
-    const snapshot = window.__gpuBrushDiagnostics?.();
-    const sessionId =
-      snapshot && typeof snapshot === 'object' && 'diagnosticsSessionId' in snapshot
-        ? String((snapshot as { diagnosticsSessionId?: unknown }).diagnosticsSessionId ?? '?')
-        : '?';
-
-    setGpuDiagResetMessage(
-      didReset
-        ? `Diagnostics reset OK (session ${sessionId})`
-        : 'GPU not ready, diagnostics not reset'
-    );
-  }, []);
-
-  const refreshNoReadbackPilotState = useCallback(() => {
-    const getter = window.__gpuBrushNoReadbackPilot;
-    setNoReadbackPilotEnabled(typeof getter === 'function' ? Boolean(getter()) : false);
-  }, []);
-
-  useEffect(() => {
-    refreshNoReadbackPilotState();
-  }, [refreshNoReadbackPilotState]);
-
-  const refreshGpuSelectionPipelineV2State = useCallback(() => {
-    const getter = window.__gpuSelectionPipelineV2;
-    setGpuSelectionPipelineV2Enabled(typeof getter === 'function' ? Boolean(getter()) : false);
-  }, []);
-
-  useEffect(() => {
-    refreshGpuSelectionPipelineV2State();
-  }, [refreshGpuSelectionPipelineV2State]);
-
-  useEffect(() => {
-    setTabletInputTraceEnabled(readTabletInputTraceFlag());
-  }, []);
-
-  const toggleTabletInputTrace = useCallback(async () => {
-    const debugWindow = window as Window & {
-      __tabletInputTraceGet?: () => boolean;
-      __tabletInputTraceSet?: (enabled: boolean) => Promise<{
-        frontendEnabled: boolean;
-        backendEnabled: boolean;
-        traceFile: { baseDir: 'AppConfig'; relativePath: string };
-      }>;
-    };
-    const getter = debugWindow.__tabletInputTraceGet;
-    const setter = debugWindow.__tabletInputTraceSet;
-    if (typeof setter !== 'function') {
-      setTabletInputTraceMessage('Tablet trace API unavailable');
-      return;
-    }
-
-    const next = typeof getter === 'function' ? !getter() : !tabletInputTraceEnabled;
-    setTabletInputTraceBusy(true);
-    try {
-      const result = await setter(next);
-      const current =
-        typeof getter === 'function' ? Boolean(getter()) : Boolean(result.frontendEnabled);
-      setTabletInputTraceEnabled(current);
-      setTabletInputTraceMessage(
-        `Tablet Trace ${current ? 'ON' : 'OFF'} | backend=${result.backendEnabled ? 'ON' : 'OFF'} | ${result.traceFile.baseDir}/${result.traceFile.relativePath}`
-      );
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      setTabletInputTraceEnabled(
-        typeof getter === 'function' ? Boolean(getter()) : tabletInputTraceEnabled
-      );
-      setTabletInputTraceMessage(`Tablet Trace toggle failed: ${message}`);
-    } finally {
-      setTabletInputTraceBusy(false);
-    }
-  }, [tabletInputTraceEnabled]);
-
-  const toggleNoReadbackPilot = useCallback(() => {
-    const getter = window.__gpuBrushNoReadbackPilot;
-    const setter = window.__gpuBrushNoReadbackPilotSet;
-    if (typeof getter !== 'function' || typeof setter !== 'function') {
-      setNoReadbackPilotMessage('No-Readback Pilot API unavailable');
-      return;
-    }
-
-    const next = !getter();
-    const ok = setter(next);
-    if (!ok) {
-      setNoReadbackPilotMessage(`No-Readback Pilot ${next ? 'ON' : 'OFF'} failed`);
-      return;
-    }
-
-    const current = Boolean(getter());
-    setNoReadbackPilotEnabled(current);
-    setNoReadbackPilotMessage(`No-Readback Pilot ${current ? 'ON' : 'OFF'}`);
-  }, []);
-
-  const toggleGpuSelectionPipelineV2 = useCallback(() => {
-    const getter = window.__gpuSelectionPipelineV2;
-    const setter = window.__gpuSelectionPipelineV2Set;
-    if (typeof getter !== 'function' || typeof setter !== 'function') {
-      setGpuSelectionPipelineV2Message('GPU Selection Pipeline API unavailable');
-      return;
-    }
-
-    const next = !getter();
-    const ok = setter(next);
-    if (!ok) {
-      setGpuSelectionPipelineV2Message(`GPU Selection Pipeline ${next ? 'ON' : 'OFF'} failed`);
-      return;
-    }
-
-    const current = Boolean(getter());
-    setGpuSelectionPipelineV2Enabled(current);
-    setGpuSelectionPipelineV2Message(`GPU Selection Pipeline ${current ? 'ON' : 'OFF'}`);
-  }, []);
-
-  const applyCaptureMeta = useCallback((captureResult: Phase6B3CaptureResult) => {
-    setPhase6GateCaptureName(captureResult.name);
-    setCaptureSourceLabel(captureResult.source);
-    setCapturePathLabel(captureResult.path);
-  }, []);
-
-  const startFixedRecording = useCallback(() => {
-    const start = window.__strokeCaptureStart;
-    if (typeof start !== 'function') {
-      setRecordingMessage('Stroke capture API unavailable');
-      return;
-    }
-    const started = start();
-    if (!started) {
-      setRecordingMessage('Recording did not start (canvas unavailable or already recording)');
-      return;
-    }
-    setRecordingActive(true);
-    setRecordingMessage('Recording started');
-  }, []);
-
-  const stopAndSaveFixedRecording = useCallback(async () => {
-    const stop = window.__strokeCaptureStop;
-    const saveFixed = window.__strokeCaptureSaveFixed;
-    if (typeof stop !== 'function' || typeof saveFixed !== 'function') {
-      setRecordingMessage('Fixed capture save API unavailable');
-      return;
-    }
-
-    const capture = stop();
-    setRecordingActive(false);
-    if (!capture) {
-      setRecordingMessage('No capture data to save');
-      return;
-    }
-
-    const saved = await saveFixed(capture);
-    if (!saved.ok) {
-      setRecordingMessage(`Save failed: ${saved.error ?? 'unknown error'}`);
-      return;
-    }
-
-    setPhase6GateCaptureName(saved.name);
-    setCaptureSourceLabel(saved.source);
-    setCapturePathLabel(saved.path);
-    setRecordingMessage(`Saved fixed capture: ${saved.path}`);
-  }, []);
-
-  const addResult = useCallback((name: string, status: TestStatus, report?: string) => {
-    const next = { name, status, report, timestamp: new Date() };
-    setResults((prev) => {
-      if (status === 'running') {
-        const withoutSameRunning = prev.filter(
-          (entry) => !(entry.name === name && entry.status === 'running')
-        );
-        return [next, ...withoutSameRunning.slice(0, 9)];
-      }
-
-      const runningIndex = prev.findIndex(
-        (entry) => entry.name === name && entry.status === 'running'
-      );
-      if (runningIndex >= 0) {
-        const updated = [...prev];
-        updated[runningIndex] = next;
-        return updated.slice(0, 10);
-      }
-
-      return [next, ...prev.slice(0, 9)];
-    });
-  }, []);
-
-  const updateManualGateChecklist = useCallback(
-    (key: keyof ManualGateChecklist, checked: boolean) => {
-      setManualGateChecklist((prev) => ({ ...prev, [key]: checked }));
-    },
-    []
-  );
+  const {
+    addResult,
+    updateManualGateChecklist,
+    handleRunTest,
+    runFullBenchmark,
+    clearCanvas,
+    exportReport,
+    copyResultReport,
+  } = useDebugPanelActionController({
+    canvas,
+    diagnosticsRef,
+    runningTest,
+    results,
+    lastReport,
+    setRunningTest,
+    setProgress,
+    setResults,
+    setLastReport,
+    setCopiedResultIndex,
+    setManualGateChecklist,
+  });
 
   const runPhase6AutoGate = useCallback(async () => {
     if (runningTest) return;
@@ -990,172 +814,6 @@ export function useDebugPanelController({ canvas }: Pick<DebugPanelProps, 'canva
       ].join('\n')
     );
   }, [addResult, phase6GateCaptureName, manualGateChecklist]);
-
-  const runTestWrapper = useCallback(
-    async (
-      testId: string,
-      testName: string,
-      testFn: () => Promise<{ passed: boolean; report: string }>
-    ) => {
-      if (!canvas || runningTest) return;
-      setRunningTest(testId);
-      setProgress(0);
-      addResult(testName, 'running');
-      diagnosticsRef.current?.reset();
-
-      try {
-        const { passed, report } = await testFn();
-        const telemetry = diagnosticsRef.current ? getTestReport(diagnosticsRef.current) : '';
-        addResult(
-          testName,
-          passed ? 'passed' : 'failed',
-          report + (telemetry ? `\n\n${telemetry}` : '')
-        );
-      } catch (e) {
-        addResult(testName, 'failed', String(e));
-      } finally {
-        setRunningTest(null);
-        setProgress(0);
-      }
-    },
-    [canvas, runningTest, addResult]
-  );
-
-  const handleRunTest = useCallback(
-    (id: string) => {
-      switch (id) {
-        case 'grid':
-          runTestWrapper('grid', 'Grid Test (10x10)', async () => {
-            const simulator = new InputSimulator(canvas!);
-            const points = await simulator.drawGrid(10, 10, 30, {
-              startX: 50,
-              startY: 50,
-              intervalMs: 20,
-            });
-            await new Promise((r) => setTimeout(r, 500));
-            const result = await verifyGrid(canvas!, points);
-            return { passed: result.passed, report: formatVerificationReport(result) };
-          });
-          break;
-        case 'rapid':
-          runTestWrapper('rapid', 'Rapid Taps (100x)', async () => {
-            const simulator = new InputSimulator(canvas!);
-            const points = await simulator.rapidTaps(
-              100,
-              { x: 50, y: 50, width: canvas!.width - 100, height: canvas!.height - 100 },
-              5
-            );
-            await new Promise((r) => setTimeout(r, 500));
-            const result = await verifyGrid(canvas!, points, { sampleRadius: 5 });
-            return {
-              passed: result.passed,
-              report: `Taps: ${points.length}\n${formatVerificationReport(result)}`,
-            };
-          });
-          break;
-        case 'chaos':
-          runTestWrapper('chaos', 'Chaos Test (5s)', async () => {
-            const result: ChaosTestResult = await chaosMixed(canvas!, {
-              duration: 5000,
-              strokeProbability: 0.3,
-              onProgress: setProgress,
-            });
-            return { passed: result.errors === 0, report: formatChaosReport(result) };
-          });
-          break;
-        case 'latency':
-          runTestWrapper('latency', 'Rust Channel Latency (2s)', async () => {
-            const result = await runLatencyBenchmark(240, 2000);
-            return {
-              passed: result.avgJitter < 1.0,
-              report: `Freq: 240Hz, Duration: ${result.duration}ms\nMsgs Recv: ${result.msgCount}\nAvg Jitter: ${result.avgJitter.toFixed(3)}ms\nMax Jitter: ${result.maxJitter.toFixed(3)}ms\nStatus: ${result.avgJitter < 1.0 ? 'PASS' : 'FAIL(<1.0ms)'}`,
-            };
-          });
-          break;
-      }
-    },
-    [canvas, runTestWrapper]
-  );
-
-  const runFullBenchmark = useCallback(async () => {
-    if (!canvas || runningTest) return;
-    setRunningTest('benchmark');
-    setProgress(0);
-    addResult('Benchmark Suite', 'running');
-
-    const bench = window.__benchmark;
-    if (!bench) {
-      addResult('Benchmark Suite', 'failed', 'Benchmark not initialized');
-      setRunningTest(null);
-      return;
-    }
-
-    try {
-      const runner = new BenchmarkRunner(canvas);
-      runner.setProgressCallback((p, name) => {
-        setProgress(p);
-        if (name !== 'Complete') setRunningTest(`benchmark: ${name}`);
-      });
-      const report = await runner.runScenarios(DEFAULT_SCENARIOS, {
-        latencyProfiler: bench.latencyProfiler as LatencyProfiler,
-        fpsCounter: bench.fpsCounter as FPSCounter,
-        lagometer: bench.lagometer as LagometerMonitor,
-      });
-      setLastReport(report);
-      addResult(
-        'Benchmark Suite',
-        'passed',
-        `Avg FPS: ${report.summary.avgFps.toFixed(1)}\nAvg Latency: ${report.summary.avgRenderLatency.toFixed(2)}ms\nMax Lag: ${report.summary.maxVisualLag.toFixed(1)}px`
-      );
-    } catch (e) {
-      addResult('Benchmark Suite', 'failed', String(e));
-    } finally {
-      setRunningTest(null);
-      setProgress(0);
-    }
-  }, [canvas, runningTest, addResult]);
-
-  const clearCanvas = useCallback(() => {
-    if (!canvas) return;
-    canvas.getContext('2d')?.clearRect(0, 0, canvas.width, canvas.height);
-    diagnosticsRef.current?.reset();
-    window.__benchmark?.latencyProfiler.reset();
-    window.__benchmark?.lagometer.reset();
-  }, [canvas]);
-
-  const exportReport = useCallback(() => {
-    if (lastReport) {
-      downloadBenchmarkReport(lastReport);
-      return;
-    }
-    if (results.length <= 0) return;
-
-    const content = results
-      .map((r) => `[${r.timestamp.toISOString()}] ${r.name}: ${r.status}\n${r.report || ''}`)
-      .join('\n\n---\n\n');
-    const blob = new Blob([content], { type: 'text/plain' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `debug-report-${Date.now()}.txt`;
-    a.click();
-    URL.revokeObjectURL(url);
-  }, [lastReport, results]);
-
-  const copyResultReport = useCallback(
-    async (event: React.MouseEvent<HTMLButtonElement>, index: number, result: TestResult) => {
-      event.stopPropagation();
-      if (!result.report) return;
-      const content = `[${result.timestamp.toISOString()}] ${result.name}: ${result.status}\n${result.report}`;
-      const copied = await copyTextToClipboard(content);
-      if (!copied) return;
-      setCopiedResultIndex(index);
-      window.setTimeout(() => {
-        setCopiedResultIndex((current) => (current === index ? null : current));
-      }, 2000);
-    },
-    []
-  );
 
   const hasResults = results.length > 0;
   const hasExportableData = Boolean(lastReport) || hasResults;
