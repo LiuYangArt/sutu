@@ -54,6 +54,10 @@ import { StationaryJitterFilter } from './inputSession/StationaryJitterFilter';
 import { createQueuedPointSink } from './inputSession/queuedPointSink';
 import type { InputSessionDropReasonLabel, QueuedPoint } from './inputSession/types';
 
+type PointerInputLatencyProfilerRef = MutableRefObject<{
+  markInputReceived: (idx: number, evt: PointerEvent) => void;
+}>;
+
 function pointerEventToCanvasPoint(
   canvas: HTMLCanvasElement,
   event: Pick<PointerEvent, 'clientX' | 'clientY'>,
@@ -457,6 +461,7 @@ export function usePointerHandlers({
   const markDomPointerActivity = useCallback(() => {
     lastDomPointerActivityMsRef.current = getNowMs();
   }, []);
+  const pointerInputLatencyProfilerRef = latencyProfilerRef as PointerInputLatencyProfilerRef;
   const getIngressGateState = useCallback(() => {
     return createIngressGateStateV3({
       spacePressed,
@@ -704,7 +709,10 @@ export function usePointerHandlers({
     ]
   );
 
-  useEffect(() => subscribeWindowMoveIsolation(enterFocusIsolation), [enterFocusIsolation]);
+  useEffect(
+    () => subscribeWindowMoveIsolation(() => focusIsolationRef.current, enterFocusIsolation),
+    [enterFocusIsolation]
+  );
 
   const readColorAt = useCallback(
     async (canvasX: number, canvasY: number): Promise<string | null> => {
@@ -892,9 +900,7 @@ export function usePointerHandlers({
         nativeWaitInputStreakRef,
         strokeStateRef,
         pointIndexRef,
-        latencyProfilerRef: latencyProfilerRef as MutableRefObject<{
-          markInputReceived: (idx: number, evt: PointerEvent) => void;
-        }>,
+        latencyProfilerRef: pointerInputLatencyProfilerRef,
         lastInputPosRef,
         activePointerIdRef,
         routePointerIngressPoints: routePointerIngressPoints as unknown as (
@@ -946,7 +952,7 @@ export function usePointerHandlers({
       consumeNativeRoutedPoints,
       routePointerIngressPoints,
       pointIndexRef,
-      latencyProfilerRef,
+      pointerInputLatencyProfilerRef,
       strokeStateRef,
       finalizeQueuedPoint,
       queuedPointSink,
@@ -968,9 +974,7 @@ export function usePointerHandlers({
         canvasRef,
         activePointerIdRef,
         pointIndexRef,
-        latencyProfilerRef: latencyProfilerRef as MutableRefObject<{
-          markInputReceived: (idx: number, evt: PointerEvent) => void;
-        }>,
+        latencyProfilerRef: pointerInputLatencyProfilerRef,
         strokeStateRef,
         lastInputPosRef,
         routePointerIngressPoints: routePointerIngressPoints as unknown as (
@@ -993,7 +997,7 @@ export function usePointerHandlers({
       resolveClassicGesturePoint,
       shouldSkipClassicGesturePoint,
       pointIndexRef,
-      latencyProfilerRef,
+      pointerInputLatencyProfilerRef,
       strokeStateRef,
       lastInputPosRef,
       finalizeQueuedPoint,
@@ -1151,9 +1155,7 @@ export function usePointerHandlers({
         usingRawInput,
         strokeStateRef,
         pointIndexRef,
-        latencyProfilerRef: latencyProfilerRef as MutableRefObject<{
-          markInputReceived: (idx: number, evt: PointerEvent) => void;
-        }>,
+        latencyProfilerRef: pointerInputLatencyProfilerRef,
         classicGestureRef,
         isPanningRef,
         panStartRef,
@@ -1219,7 +1221,7 @@ export function usePointerHandlers({
       isDrawingRef,
       strokeStateRef,
       pointIndexRef,
-      latencyProfilerRef,
+      pointerInputLatencyProfilerRef,
       resolveClassicGesturePoint,
       hasClassicGestureExceededAxisLockThreshold,
       consumeNativeRoutedPoints,

@@ -39,6 +39,12 @@ interface RecoverFromNativeWaitStallParams {
   missingStreak: number;
 }
 
+interface FocusIsolationController {
+  recoverFromNativeWaitStall: (params: RecoverFromNativeWaitStallParams) => boolean;
+  enterFocusIsolation: (reason: string) => void;
+  leaveFocusIsolation: (nativeEvent: PointerEvent) => boolean;
+}
+
 export function createFocusIsolationController({
   focusIsolationRef,
   isPanningRef,
@@ -58,7 +64,19 @@ export function createFocusIsolationController({
   endPointerSession,
   requestFinishCurrentStroke,
   resetNativeWaitRecoveryState,
-}: CreateFocusIsolationControllerParams) {
+}: CreateFocusIsolationControllerParams): FocusIsolationController {
+  function resetGestureOwnership(): void {
+    if (isPanningRef.current) {
+      setIsPanning(false);
+      panStartRef.current = null;
+    }
+
+    if (isZoomingRef.current) {
+      isZoomingRef.current = false;
+      zoomStartRef.current = null;
+    }
+  }
+
   const recoverFromNativeWaitStall = ({
     reason,
     nativeEvent,
@@ -105,17 +123,7 @@ export function createFocusIsolationController({
 
   const enterFocusIsolation = (reason: string): void => {
     focusIsolationRef.current = true;
-
-    if (isPanningRef.current) {
-      setIsPanning(false);
-      panStartRef.current = null;
-    }
-
-    if (isZoomingRef.current) {
-      isZoomingRef.current = false;
-      zoomStartRef.current = null;
-    }
-
+    resetGestureOwnership();
     usingRawInput.current = false;
     resetNativeWaitRecoveryState();
     teardownUnifiedIngressStroke(`focus_isolation.${reason}`);
@@ -164,6 +172,7 @@ export function createFocusIsolationController({
 }
 
 export function subscribeWindowMoveIsolation(
+  isFocusIsolationActive: () => boolean,
   enterFocusIsolation: (reason: string) => void
 ): (() => void) | void {
   if (!isTauriRuntime()) {
@@ -178,6 +187,9 @@ export function subscribeWindowMoveIsolation(
       const appWindow = getCurrentWindow();
       const teardown = await appWindow.onMoved(() => {
         if (disposed) {
+          return;
+        }
+        if (isFocusIsolationActive()) {
           return;
         }
         enterFocusIsolation('window_moved');

@@ -7,6 +7,10 @@ import type { ClassicGestureState } from './classicShiftSession';
 import type { NativeTailEvidenceSnapshot } from './nativeTailGrace';
 import type { QueuedPoint } from './types';
 
+function isCanvasInputBlocked(isDrawing: boolean): boolean {
+  return useUiInteractionStore.getState().isCanvasInputLocked && !isDrawing;
+}
+
 interface ProcessPointerUpNativeEntryParams {
   nativeEvent: PointerEvent;
   canvasRef: RefObject<HTMLCanvasElement | null>;
@@ -163,7 +167,7 @@ export function processPointerUpNativeEntry(params: ProcessPointerUpNativeEntryP
     eventToCanvasPoint,
   } = params;
 
-  if (useUiInteractionStore.getState().isCanvasInputLocked && !isDrawingRef.current) {
+  if (isCanvasInputBlocked(isDrawingRef.current)) {
     return;
   }
   if (focusIsolationRef.current) {

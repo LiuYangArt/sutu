@@ -6,6 +6,11 @@ interface CreateStrokeAsyncControlParams {
   finishCurrentStroke: () => Promise<void>;
 }
 
+interface StrokeAsyncControl {
+  requestFinishCurrentStroke: () => Promise<void>;
+  runStrokeBootstrap: (task: () => Promise<void>) => Promise<void>;
+}
+
 export function getNowMs(): number {
   if (typeof performance !== 'undefined' && typeof performance.now === 'function') {
     return performance.now();
@@ -17,7 +22,7 @@ export function createStrokeAsyncControl({
   finishingStrokePromiseRef,
   strokeBootstrapPromiseRef,
   finishCurrentStroke,
-}: CreateStrokeAsyncControlParams) {
+}: CreateStrokeAsyncControlParams): StrokeAsyncControl {
   const requestFinishCurrentStroke = (): Promise<void> => {
     if (finishingStrokePromiseRef.current) {
       return finishingStrokePromiseRef.current;

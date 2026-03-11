@@ -3,6 +3,8 @@ import type { ToolType } from '@/stores/tool';
 import { processRawPointerIngress } from './pointerStrokeMove';
 import type { QueuedPoint } from './types';
 
+type PointerIngressEvent = Parameters<typeof import('../inputUtils').parseNativeTabletSample>[0];
+
 function isStrokeTool(tool: ToolType): boolean {
   return tool === 'brush' || tool === 'eraser';
 }
@@ -22,7 +24,7 @@ interface ProcessPointerRawIngressBridgeParams {
   routePointerIngressPoints: (
     stage: 'pointerrawupdate.pointerevent',
     points: Array<Record<string, unknown>>
-  ) => { events: Array<Parameters<typeof import('../inputUtils').parseNativeTabletSample>[0]> };
+  ) => { events: PointerIngressEvent[] };
   isClassicShiftConstraintActive: (pointerId: number) => boolean;
   resolveClassicGesturePoint: (pointerId: number, x: number, y: number) => { x: number; y: number };
   shouldSkipClassicGesturePoint: (pointerId: number) => boolean;
