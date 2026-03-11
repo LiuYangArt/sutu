@@ -23,15 +23,10 @@ import {
   resolveNativeStrokePoints,
 } from './inputUtils';
 import { clientToCanvasPoint } from './canvasGeometry';
-import {
-  getMostRecentTabletTrace,
-  isTabletInputTraceEnabled,
-  logTabletTrace,
-} from '@/utils/tabletTrace';
+import { getMostRecentTabletTrace, logTabletTrace } from '@/utils/tabletTrace';
 import { useUnifiedInputIngress, createIngressGateStateV3 } from './useUnifiedInputIngress';
 import { bindNativeSeedToDomPointerDown } from './inputSession/nativeSeedBinding';
 import { useNativeBufferControl } from './inputSession/nativeBufferControl';
-import { teardownSessionWithFinish } from './inputSession/nativeTeardown';
 import {
   buildNativeTailTraceFields,
   type NativeTailEvidenceSnapshot,
@@ -47,6 +42,12 @@ import {
   createEyedropperSessionController,
   type EyedropperSessionState,
 } from './inputSession/eyedropperSession';
+import { useClassicShiftSession } from './inputSession/classicShiftSession';
+import {
+  bootstrapNativeStrokeFromIngress as bootstrapNativeStrokeFromIngressImpl,
+  consumeNativePumpBatch,
+  consumeNativeTickBatch,
+} from './inputSession/nativeIngressHandlers';
 import { createPointerSessionLifecycle } from './inputSession/pointerSessionLifecycle';
 import { useInputSessionCoordinator } from './inputSession/useInputSessionCoordinator';
 import { StationaryJitterFilter } from './inputSession/StationaryJitterFilter';
@@ -179,19 +180,6 @@ interface UsePointerHandlersParams {
   onBeforeCanvasMutation?: () => void;
 }
 
-type ClassicAxis = 'horizontal' | 'vertical';
-
-interface ClassicGestureState {
-  pointerId: number;
-  down: { x: number; y: number };
-  anchor: { x: number; y: number; pressure: number } | null;
-  deferClickCandidate: boolean;
-  downPressure: number | null;
-  moved: boolean;
-  axis: ClassicAxis | null;
-  constraintActive: boolean;
-}
-
 function isStrokeTool(tool: ToolType): boolean {
   return tool === 'brush' || tool === 'eraser';
 }
@@ -222,62 +210,6 @@ function resolvePointerEventHostTimeUsForSeed(evt: Pick<PointerEvent, 'timeStamp
     return Math.max(0, Math.round(evt.timeStamp * 1000));
   }
   return Math.max(0, Math.round(Date.now() * 1000));
-}
-
-function clampUnitPressure(value: unknown, fallback = 0): number {
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
-    return Math.max(0, Math.min(1, fallback));
-  }
-  return Math.max(0, Math.min(1, value));
-}
-
-type ClassicShiftDiagWindow = Window & {
-  __classicShiftDiag?: boolean;
-};
-
-function isClassicShiftDiagEnabled(): boolean {
-  if (typeof window === 'undefined') {
-    return false;
-  }
-  return (window as ClassicShiftDiagWindow).__classicShiftDiag === true;
-}
-
-function serializeClassicGestureForDiag(
-  gesture: ClassicGestureState | null
-): Record<string, unknown> {
-  if (!gesture) {
-    return { gesture: null };
-  }
-  return {
-    gesture_pointer_id: gesture.pointerId,
-    gesture_down_x: gesture.down.x,
-    gesture_down_y: gesture.down.y,
-    gesture_anchor_x: gesture.anchor?.x ?? null,
-    gesture_anchor_y: gesture.anchor?.y ?? null,
-    gesture_anchor_pressure: gesture.anchor?.pressure ?? null,
-    gesture_defer_click_candidate: gesture.deferClickCandidate,
-    gesture_down_pressure: gesture.downPressure,
-    gesture_moved: gesture.moved,
-    gesture_axis: gesture.axis ?? null,
-    gesture_constraint_active: gesture.constraintActive,
-  };
-}
-
-function logClassicShiftDiag(
-  scope: string,
-  payload: Record<string, unknown>,
-  gesture?: ClassicGestureState | null
-): void {
-  if (!isClassicShiftDiagEnabled()) {
-    return;
-  }
-  const record =
-    gesture === undefined ? payload : { ...payload, ...serializeClassicGestureForDiag(gesture) };
-  logTabletTrace(`frontend.classic_shift.${scope}`, record);
-  if (!isTabletInputTraceEnabled()) {
-    // eslint-disable-next-line no-console
-    console.info(`[ClassicShiftDiag][${scope}]`, record);
-  }
 }
 
 export function usePointerHandlers({
@@ -334,8 +266,6 @@ export function usePointerHandlers({
   onBeforeCanvasMutation,
 }: UsePointerHandlersParams) {
   const DOM_POINTER_ACTIVITY_TIMEOUT_MS = 24;
-  const CLASSIC_SHIFT_AXIS_LOCK_THRESHOLD_SCREEN_PX = 4;
-  const CLASSIC_SHIFT_CLICK_CANCEL_THRESHOLD_SCREEN_PX = 18;
   const DUPLICATE_POINTERDOWN_IGNORE_WINDOW_MS = 120;
   const NATIVE_SEED_MAX_TIME_DELTA_US = 300_000;
   const NATIVE_SEED_MAX_DISTANCE_PX = 180;
@@ -348,7 +278,6 @@ export function usePointerHandlers({
   const nonCanvasPointerIdsRef = useRef<Set<number>>(new Set());
   const isPanningRef = useRef(isPanning);
   const currentToolRef = useRef(currentTool);
-  const lineModeRef = useRef(lineMode);
   const finishingStrokePromiseRef = useRef<Promise<void> | null>(null);
   const strokeBootstrapPromiseRef = useRef<Promise<void> | null>(null);
   const nativeMissingInputStreakRef = useRef(0);
@@ -359,8 +288,6 @@ export function usePointerHandlers({
     nativePumpConsumeCount: 0,
   });
   const currentStrokeDownRef = useRef<{ x: number; y: number } | null>(null);
-  const classicGestureRef = useRef<ClassicGestureState | null>(null);
-  const classicShiftPressedRef = useRef(false);
   const focusIsolationRef = useRef<boolean>(false);
   // Only track DOM contact-session activity; hover moves must not suppress native pump.
   const lastDomPointerActivityMsRef = useRef(0);
@@ -508,139 +435,26 @@ export function usePointerHandlers({
     currentToolRef.current = currentTool;
   }, [currentTool]);
 
-  useEffect(() => {
-    lineModeRef.current = lineMode;
-  }, [lineMode]);
-
-  const getClassicThresholdsCanvasPx = useCallback(() => {
-    const safeScale = Number.isFinite(scale) && scale > 0 ? scale : 1;
-    return {
-      axisLock: CLASSIC_SHIFT_AXIS_LOCK_THRESHOLD_SCREEN_PX / safeScale,
-      clickCancel: CLASSIC_SHIFT_CLICK_CANCEL_THRESHOLD_SCREEN_PX / safeScale,
-    };
-  }, [scale]);
-
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Shift') {
-        return;
-      }
-      classicShiftPressedRef.current = true;
-      if (lineModeRef.current !== 'classic') {
-        logClassicShiftDiag('keydown.skip_non_classic_mode', {
-          line_mode: lineModeRef.current,
-          drawing_active: isDrawingRef.current,
-          active_pointer_id: activePointerIdRef.current,
-        });
-        return;
-      }
-      if (!isStrokeTool(currentToolRef.current) || !isDrawingRef.current) {
-        logClassicShiftDiag('keydown.skip_not_active_stroke', {
-          line_mode: lineModeRef.current,
-          current_tool: currentToolRef.current,
-          drawing_active: isDrawingRef.current,
-          active_pointer_id: activePointerIdRef.current,
-        });
-        return;
-      }
-      const pointerId = activePointerIdRef.current;
-      const latestPoint = lastInputPosRef.current;
-      if (pointerId === null || latestPoint === null) {
-        logClassicShiftDiag('keydown.skip_missing_pointer_state', {
-          pointer_id: pointerId,
-          has_latest_point: latestPoint !== null,
-          current_stroke_down_exists: currentStrokeDownRef.current !== null,
-        });
-        return;
-      }
-      const existing = classicGestureRef.current;
-      if (existing && existing.pointerId === pointerId && existing.constraintActive) {
-        logClassicShiftDiag(
-          'keydown.skip_constraint_already_active',
-          {
-            pointer_id: pointerId,
-          },
-          existing
-        );
-        return;
-      }
-      const tabletState = useTabletStore.getState();
-      const livePressure = tabletState.currentPoint?.pressure;
-      const downPressure =
-        typeof livePressure === 'number' && Number.isFinite(livePressure) ? livePressure : null;
-      const strokeDown = currentStrokeDownRef.current ?? latestPoint;
-      const dx = latestPoint.x - strokeDown.x;
-      const dy = latestPoint.y - strokeDown.y;
-      const { clickCancel } = getClassicThresholdsCanvasPx();
-      const movedSinceStrokeStart = dx * dx + dy * dy >= clickCancel * clickCancel;
-      const anchorCandidate = !movedSinceStrokeStart ? getShiftLineAnchor() : null;
-      classicGestureRef.current = {
-        pointerId,
-        down: { x: latestPoint.x, y: latestPoint.y },
-        anchor: anchorCandidate,
-        deferClickCandidate: false,
-        downPressure,
-        moved: false,
-        axis: null,
-        constraintActive: true,
-      };
-      logClassicShiftDiag(
-        'keydown.activate_constraint',
-        {
-          pointer_id: pointerId,
-          latest_x: latestPoint.x,
-          latest_y: latestPoint.y,
-          stroke_down_x: strokeDown.x,
-          stroke_down_y: strokeDown.y,
-          moved_since_stroke_start: movedSinceStrokeStart,
-          click_cancel_threshold_canvas_px: clickCancel,
-          anchor_exists: anchorCandidate !== null,
-        },
-        classicGestureRef.current
-      );
-    };
-
-    const handleKeyUp = (event: KeyboardEvent) => {
-      if (event.key !== 'Shift') {
-        return;
-      }
-      const gestureBeforeRelease = classicGestureRef.current;
-      classicShiftPressedRef.current = false;
-      if (classicGestureRef.current) {
-        classicGestureRef.current.constraintActive = false;
-        classicGestureRef.current.axis = null;
-      }
-      logClassicShiftDiag(
-        'keyup.release_constraint',
-        {
-          had_gesture_before_release: gestureBeforeRelease !== null,
-          active_pointer_id: activePointerIdRef.current,
-        },
-        classicGestureRef.current
-      );
-    };
-
-    const handleBlur = () => {
-      logClassicShiftDiag(
-        'window.blur_reset',
-        {
-          active_pointer_id: activePointerIdRef.current,
-        },
-        classicGestureRef.current
-      );
-      classicShiftPressedRef.current = false;
-      classicGestureRef.current = null;
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    window.addEventListener('keyup', handleKeyUp);
-    window.addEventListener('blur', handleBlur);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-      window.removeEventListener('keyup', handleKeyUp);
-      window.removeEventListener('blur', handleBlur);
-    };
-  }, [getClassicThresholdsCanvasPx, getShiftLineAnchor, isDrawingRef, lastInputPosRef]);
+  const {
+    classicGestureRef,
+    classicShiftPressedRef,
+    logClassicShiftDiag,
+    resolveClassicGesturePoint,
+    resolveClassicLineEndPressure,
+    shouldSkipClassicGesturePoint,
+    isClassicShiftConstraintActive,
+    clampUnitPressure,
+    hasClassicGestureExceededAxisLockThreshold,
+  } = useClassicShiftSession({
+    scale,
+    lineMode,
+    currentToolRef,
+    isDrawingRef,
+    activePointerIdRef,
+    lastInputPosRef,
+    currentStrokeDownRef,
+    getShiftLineAnchor,
+  });
 
   const resetNativeWaitRecoveryState = useCallback(() => {
     nativeMissingInputStreakRef.current = 0;
@@ -806,6 +620,7 @@ export function usePointerHandlers({
       containerRef,
       activePointerIdRef,
       pendingNativeTailGraceRef,
+      classicGestureRef,
       clearSessionLaneMeta,
       resetNativeWaitRecoveryState,
       resetNativeTailEvidence,
@@ -1163,134 +978,6 @@ export function usePointerHandlers({
       invalidateEyedropperSession();
     };
   }, [invalidateEyedropperSession]);
-
-  const resolveClassicLineEndPressure = useCallback(
-    (
-      preferredEndPressure: number | undefined,
-      tabletStateSnapshot: ReturnType<typeof useTabletStore.getState>,
-      startPressure: number
-    ): number => {
-      if (typeof preferredEndPressure === 'number' && Number.isFinite(preferredEndPressure)) {
-        return clampUnitPressure(preferredEndPressure, startPressure);
-      }
-      const currentTipPressure = tabletStateSnapshot.currentPoint?.pressure;
-      if (typeof currentTipPressure === 'number' && Number.isFinite(currentTipPressure)) {
-        return clampUnitPressure(currentTipPressure, startPressure);
-      }
-      return clampUnitPressure(startPressure, startPressure);
-    },
-    []
-  );
-
-  const hasClassicGestureExceededAxisLockThreshold = useCallback(
-    (gesture: ClassicGestureState, x: number, y: number): boolean => {
-      const dx = x - gesture.down.x;
-      const dy = y - gesture.down.y;
-      const { axisLock } = getClassicThresholdsCanvasPx();
-      const distSq = dx * dx + dy * dy;
-      return distSq >= axisLock * axisLock;
-    },
-    [getClassicThresholdsCanvasPx]
-  );
-
-  const isClassicShiftConstraintActive = useCallback(
-    (pointerId: number): boolean => {
-      if (lineMode !== 'classic') {
-        return false;
-      }
-      const gesture = classicGestureRef.current;
-      if (!gesture || gesture.pointerId !== pointerId || !gesture.constraintActive) {
-        return false;
-      }
-      return true;
-    },
-    [lineMode]
-  );
-
-  const resolveClassicGesturePoint = useCallback(
-    (pointerId: number, x: number, y: number): { x: number; y: number } => {
-      if (!isClassicShiftConstraintActive(pointerId)) {
-        return { x, y };
-      }
-      const gesture = classicGestureRef.current;
-      if (!gesture || gesture.pointerId !== pointerId) {
-        return { x, y };
-      }
-
-      const previousMoved = gesture.moved;
-      const previousAxis = gesture.axis;
-      const dx = x - gesture.down.x;
-      const dy = y - gesture.down.y;
-      if (hasClassicGestureExceededAxisLockThreshold(gesture, x, y)) {
-        gesture.moved = true;
-      }
-      if (!previousMoved && gesture.moved) {
-        logClassicShiftDiag(
-          'move.threshold_crossed',
-          {
-            pointer_id: pointerId,
-            input_x: x,
-            input_y: y,
-            dx,
-            dy,
-          },
-          gesture
-        );
-      }
-
-      if (gesture.axis === null && gesture.moved) {
-        const absDx = Math.abs(dx);
-        const absDy = Math.abs(dy);
-        gesture.axis = absDx >= absDy ? 'horizontal' : 'vertical';
-      }
-      if (previousAxis === null && gesture.axis !== null) {
-        logClassicShiftDiag(
-          'move.axis_selected',
-          {
-            pointer_id: pointerId,
-            input_x: x,
-            input_y: y,
-            dx,
-            dy,
-          },
-          gesture
-        );
-      }
-
-      if (gesture.axis === 'horizontal') {
-        return { x, y: gesture.down.y };
-      }
-      if (gesture.axis === 'vertical') {
-        return { x: gesture.down.x, y };
-      }
-      return { x, y };
-    },
-    [hasClassicGestureExceededAxisLockThreshold, isClassicShiftConstraintActive]
-  );
-
-  const shouldSkipClassicGesturePoint = useCallback(
-    (pointerId: number): boolean => {
-      if (!isClassicShiftConstraintActive(pointerId)) {
-        return false;
-      }
-      const gesture = classicGestureRef.current;
-      if (!gesture || gesture.pointerId !== pointerId) {
-        return false;
-      }
-      const shouldSkipPoint = !gesture.moved;
-      if (shouldSkipPoint) {
-        logClassicShiftDiag(
-          'move.skip_until_drag_threshold',
-          {
-            pointer_id: pointerId,
-          },
-          gesture
-        );
-      }
-      return shouldSkipPoint;
-    },
-    [isClassicShiftConstraintActive]
-  );
 
   const processPointerMoveNative = useCallback(
     (nativeEvent: PointerEvent) => {
@@ -1798,6 +1485,7 @@ export function usePointerHandlers({
       recordSessionDrop,
       recoverFromNativeWaitStall,
       resetNativeWaitRecoveryState,
+      clampUnitPressure,
     ]
   );
 
@@ -1915,7 +1603,7 @@ export function usePointerHandlers({
 
   const bootstrapNativeStrokeFromIngress = useCallback(
     (
-      nativePoint: {
+      nativePoint: Parameters<typeof parseNativeTabletSample>[0] & {
         pointer_id: number;
         stroke_id: number;
         seq: number;
@@ -1928,201 +1616,41 @@ export function usePointerHandlers({
         domInactiveMs?: number;
       }
     ): boolean => {
-      if (isDrawingRef.current || normalized.phase !== 'down') {
-        return false;
-      }
-
-      const activeLayer = layers.find((layer) => layer.id === activeLayerId);
-      if (!activeLayerId || !activeLayer?.visible) {
-        logTabletTrace(`frontend.${options.stage}.stroke_skip`, {
-          reason: 'active_layer_unavailable',
-          pointer_id: nativePoint.pointer_id,
-          stroke_id: nativePoint.stroke_id,
-          phase: normalized.phase,
-        });
-        return false;
-      }
-      setNativeFallbackSession(
-        options.stage === 'native_tick' ? 'native_tick' : 'native_pump_debug'
-      );
-
-      const shouldUseClassicGesture = lineMode === 'classic' && classicShiftPressedRef.current;
-      const constrainedDown =
-        lineMode === 'classic'
-          ? { x: mapped.x, y: mapped.y }
-          : constrainShiftLinePoint(mapped.x, mapped.y);
-      if (!shouldUseClassicGesture) {
-        logClassicShiftDiag(`${options.stage}.pointerdown.classic_disabled`, {
-          pointer_id: nativePoint.pointer_id,
-          line_mode: lineMode,
-          shift_pressed_ref: classicShiftPressedRef.current,
-          mapped_x: mapped.x,
-          mapped_y: mapped.y,
-        });
-        classicGestureRef.current = null;
-      } else {
-        const anchorSample = getShiftLineAnchor();
-        classicGestureRef.current = {
-          pointerId: nativePoint.pointer_id,
-          down: { x: constrainedDown.x, y: constrainedDown.y },
-          anchor: anchorSample,
-          deferClickCandidate: false,
-          downPressure: normalized.pressure,
-          moved: false,
-          axis: null,
-          constraintActive: true,
-        };
-        logClassicShiftDiag(
-          `${options.stage}.pointerdown.classic_arm`,
-          {
-            pointer_id: nativePoint.pointer_id,
-            line_mode: lineMode,
-            shift_pressed_ref: classicShiftPressedRef.current,
-            mapped_x: mapped.x,
-            mapped_y: mapped.y,
-            anchor_exists: anchorSample !== null,
-          },
-          classicGestureRef.current
-        );
-      }
-      if (lineMode !== 'classic') {
-        lockShiftLine({ x: constrainedDown.x, y: constrainedDown.y });
-      }
-
-      lastInputPosRef.current = { x: constrainedDown.x, y: constrainedDown.y };
-      currentStrokeDownRef.current = { x: constrainedDown.x, y: constrainedDown.y };
-
-      beginPointerSession(nativePoint.pointer_id, false);
-      usingRawInput.current = false;
-      onBeforeCanvasMutation?.();
-
-      isDrawingRef.current = true;
-      useFileStore.getState().setWebDraftStrokeActive(true);
-      strokeStateRef.current = 'starting';
-      pendingEndRef.current = false;
-
-      const shouldBuildClassicInitialSegment =
-        shouldUseClassicGesture && classicGestureRef.current?.anchor !== null;
-      if (shouldBuildClassicInitialSegment) {
-        const anchorPoint = classicGestureRef.current!.anchor!;
-        const startTimestampMs = Math.max(0, normalized.timestampMs - 1);
-        const startHostTimeUs = Math.max(0, Math.round(startTimestampMs * 1000));
-        const startPressure = clampUnitPressure(anchorPoint.pressure, normalized.pressure);
-        const endPressure = resolveClassicLineEndPressure(
-          normalized.pressure,
-          options.tabletStateSnapshot ?? useTabletStore.getState(),
-          startPressure
-        );
-        queuedPointSink.replacePendingPoints(
-          [
-            {
-              x: anchorPoint.x,
-              y: anchorPoint.y,
-              pressure: startPressure,
-              tiltX: normalized.tiltX,
-              tiltY: normalized.tiltY,
-              rotation: normalized.rotation,
-              timestampMs: startTimestampMs,
-              source: normalized.source,
-              phase: 'down' as const,
-              hostTimeUs: startHostTimeUs,
-              deviceTimeUs: normalized.deviceTimeUs,
-              physicalXPx: normalized.physicalXPx,
-              physicalYPx: normalized.physicalYPx,
-              pointIndex: pointIndexRef.current++,
-            },
-            {
-              x: constrainedDown.x,
-              y: constrainedDown.y,
-              pressure: endPressure,
-              tiltX: normalized.tiltX,
-              tiltY: normalized.tiltY,
-              rotation: normalized.rotation,
-              timestampMs: normalized.timestampMs,
-              source: normalized.source,
-              phase: 'move' as const,
-              hostTimeUs: normalized.hostTimeUs,
-              deviceTimeUs: normalized.deviceTimeUs,
-              physicalXPx: normalized.physicalXPx,
-              physicalYPx: normalized.physicalYPx,
-              pointIndex: pointIndexRef.current++,
-            },
-          ]
-            .map(finalizeQueuedPoint)
-            .filter((point): point is QueuedPoint => point !== null)
-        );
-        logClassicShiftDiag(
-          `${options.stage}.pointerdown.classic_initial_segment_built`,
-          {
-            pointer_id: nativePoint.pointer_id,
-            segment_start_x: anchorPoint.x,
-            segment_start_y: anchorPoint.y,
-            segment_end_x: constrainedDown.x,
-            segment_end_y: constrainedDown.y,
-          },
-          classicGestureRef.current
-        );
-      } else {
-        const idx = pointIndexRef.current++;
-        queuedPointSink.replacePendingPoints(
-          [
-            {
-              x: constrainedDown.x,
-              y: constrainedDown.y,
-              pressure: normalized.pressure,
-              tiltX: normalized.tiltX,
-              tiltY: normalized.tiltY,
-              rotation: normalized.rotation,
-              timestampMs: normalized.timestampMs,
-              source: normalized.source,
-              phase: normalized.phase,
-              hostTimeUs: normalized.hostTimeUs,
-              deviceTimeUs: normalized.deviceTimeUs,
-              physicalXPx: normalized.physicalXPx,
-              physicalYPx: normalized.physicalYPx,
-              pointIndex: idx,
-            },
-          ]
-            .map(finalizeQueuedPoint)
-            .filter((point): point is QueuedPoint => point !== null)
-        );
-      }
-      if (pendingPointsRef.current.length > 0) {
-        recordAcceptedNativeTailEvidence({
-          source: normalized.source,
-          phase: normalized.phase,
-          pressure: normalized.pressure,
-          hostTimeUs: normalized.hostTimeUs,
-          deviceTimeUs: normalized.deviceTimeUs,
-          physicalXPx: normalized.physicalXPx,
-          physicalYPx: normalized.physicalYPx,
-          mappedCanvasX: constrainedDown.x,
-          mappedCanvasY: constrainedDown.y,
-          pointerId: nativePoint.pointer_id,
-          strokeId: nativePoint.stroke_id,
-          fallbackXPx: normalized.xPx,
-          fallbackYPx: normalized.yPx,
-        });
-      }
-      window.__strokeDiagnostics?.onStrokeStart();
-
-      logTabletTrace(`frontend.${options.stage}.stroke_start`, {
-        pointer_id: nativePoint.pointer_id,
-        stroke_id: nativePoint.stroke_id,
-        seq: nativePoint.seq,
-        phase: normalized.phase,
-        mapped_canvas_x: constrainedDown.x,
-        mapped_canvas_y: constrainedDown.y,
-        pressure_0_1: normalized.pressure,
-        dom_inactive_ms: options.domInactiveMs ?? null,
-        ...getDecisionLabels(),
+      return bootstrapNativeStrokeFromIngressImpl({
+        nativePoint,
+        normalized,
+        mapped,
+        options,
+        activeLayerId,
+        layers,
+        lineMode,
+        classicGestureRef,
+        classicShiftPressedRef,
+        constrainShiftLinePoint,
+        getShiftLineAnchor,
+        lockShiftLine,
+        lastInputPosRef,
+        currentStrokeDownRef,
+        beginPointerSession,
+        usingRawInput,
+        onBeforeCanvasMutation,
+        isDrawingRef,
+        strokeStateRef,
+        pendingEndRef,
+        hasPendingPoints: () => pendingPointsRef.current.length > 0,
+        pointIndexRef,
+        queuedPointSink,
+        runStrokeBootstrap,
+        captureBeforeImage,
+        initializeBrushStroke,
+        resolveClassicLineEndPressure,
+        clampUnitPressure,
+        finalizeQueuedPoint,
+        getDecisionLabels,
+        recordAcceptedNativeTailEvidence,
+        setNativeFallbackSession,
+        logClassicShiftDiag,
       });
-
-      void runStrokeBootstrap(async () => {
-        await captureBeforeImage();
-        await initializeBrushStroke();
-      });
-      return true;
     },
     [
       activeLayerId,
@@ -2150,6 +1678,10 @@ export function usePointerHandlers({
       getDecisionLabels,
       recordAcceptedNativeTailEvidence,
       setNativeFallbackSession,
+      clampUnitPressure,
+      classicGestureRef,
+      classicShiftPressedRef,
+      logClassicShiftDiag,
     ]
   );
 
@@ -2225,141 +1757,38 @@ export function usePointerHandlers({
       if (nativeBatch.events.length <= 0) {
         return;
       }
-
-      let nativeTickConsumedCount = 0;
-      for (const nativePoint of nativeBatch.events) {
-        const normalized = parseNativeTabletSample(nativePoint);
-        if (normalized.phase === 'hover') continue;
-        nativeTickConsumedCount += 1;
-
-        const mapped = mapNativeWindowPxToCanvasPoint(
-          canvas,
-          rect,
-          normalized.xPx,
-          normalized.yPx,
-          normalized.source
-        );
-        if (!isDrawingRef.current) {
-          const started = bootstrapNativeStrokeFromIngress(nativePoint, normalized, mapped, {
-            stage: 'native_tick',
-            tabletStateSnapshot: state,
-          });
-          if (!started) {
-            continue;
-          }
-          continue;
-        }
-        const classicConstraintPointerId = activePointerIdRef.current ?? nativePoint.pointer_id;
-        const constrainedMapped = isClassicShiftConstraintActive(classicConstraintPointerId)
-          ? resolveClassicGesturePoint(classicConstraintPointerId, mapped.x, mapped.y)
-          : mapped;
-        const shouldSkipQueuedPoint =
-          normalized.phase !== 'up' && shouldSkipClassicGesturePoint(classicConstraintPointerId);
-        if (shouldSkipQueuedPoint) {
-          continue;
-        }
-        const idx = pointIndexRef.current++;
-        latencyProfilerRef.current.markInputReceived(idx, {
-          timeStamp: normalized.timestampMs,
-        } as PointerEvent);
-        const queuedPoint = finalizeQueuedPoint({
-          x: constrainedMapped.x,
-          y: constrainedMapped.y,
-          pressure: normalized.pressure,
-          tiltX: normalized.tiltX,
-          tiltY: normalized.tiltY,
-          rotation: normalized.rotation,
-          timestampMs: normalized.timestampMs,
-          source: normalized.source,
-          phase: normalized.phase,
-          hostTimeUs: normalized.hostTimeUs,
-          deviceTimeUs: normalized.deviceTimeUs,
-          physicalXPx: normalized.physicalXPx,
-          physicalYPx: normalized.physicalYPx,
-          pointIndex: idx,
-        });
-        if (!queuedPoint) {
-          continue;
-        }
-        recordAcceptedNativeTailEvidence({
-          source: normalized.source,
-          phase: normalized.phase,
-          pressure: normalized.pressure,
-          hostTimeUs: normalized.hostTimeUs,
-          deviceTimeUs: normalized.deviceTimeUs,
-          physicalXPx: normalized.physicalXPx,
-          physicalYPx: normalized.physicalYPx,
-          mappedCanvasX: constrainedMapped.x,
-          mappedCanvasY: constrainedMapped.y,
-          pointerId: nativePoint.pointer_id,
-          strokeId: nativePoint.stroke_id,
-          fallbackXPx: normalized.xPx,
-          fallbackYPx: normalized.yPx,
-        });
-        lastInputPosRef.current = { x: queuedPoint.x, y: queuedPoint.y };
-
-        queuedPointSink.pushByStrokeState(queuedPoint, strokeStateRef.current, {
-          includeFinishing: true,
-        });
-
-        logTabletTrace('frontend.ingress.native_tick_consume', {
-          pointer_id: nativePoint.pointer_id,
-          stroke_id: nativePoint.stroke_id,
-          seq: nativePoint.seq,
-          phase: normalized.phase,
-          mapped_canvas_x: constrainedMapped.x,
-          mapped_canvas_y: constrainedMapped.y,
-          pressure_0_1: normalized.pressure,
-          session_owner: queuedPoint.sessionOwner ?? null,
-          ingress_path: queuedPoint.ingressPath ?? null,
-          seed_state: queuedPoint.seedState ?? null,
-        });
-
-        if (normalized.phase === 'up') {
-          const isProximityLeaveTeardown = state.inProximity === false;
-          const teardownStage = isProximityLeaveTeardown
-            ? 'native_tick.proximity_leave.pointerup'
-            : 'native_tick.pointerup';
-          logClassicShiftDiag(
-            'native_tick.pointerup',
-            {
-              pointer_id: nativePoint.pointer_id,
-              mapped_canvas_x: constrainedMapped.x,
-              mapped_canvas_y: constrainedMapped.y,
-              stroke_state: strokeStateRef.current,
-              proximity_leave_teardown: isProximityLeaveTeardown,
-            },
-            lineModeRef.current === 'classic' ? classicGestureRef.current : null
-          );
-          if (
-            isProximityLeaveTeardown &&
-            maybeHoldNativeTailTeardown({
-              trigger: 'proximity_leave',
-              stage: teardownStage,
-              pointerId: nativePoint.pointer_id,
-            })
-          ) {
-            continue;
-          }
-          cancelPendingNativeTailGrace('native_tick_pointerup');
-          usingRawInput.current = false;
-          resetNativeWaitRecoveryState();
-          if (isProximityLeaveTeardown) {
-            armStaleTailIsolation('native_tick.proximity_leave.pointerup');
-          }
-          teardownSessionWithFinish({
-            stage: teardownStage,
-            pointerId: nativePoint.pointer_id,
-            teardownPayload: buildNativeTeardownTracePayload(
-              isProximityLeaveTeardown ? 'native_tick_proximity_leave' : 'native_tick_pointerup',
-              'native_tick'
-            ),
-            teardownUnifiedIngressStroke,
-            endPointerSession,
-            requestFinishCurrentStroke,
-          });
-        }
-      }
+      const nativeTickConsumedCount = consumeNativeTickBatch({
+        state,
+        canvas,
+        rect,
+        nativeBatchEvents: nativeBatch.events,
+        activePointerIdRef,
+        isDrawingRef,
+        bootstrapNativeStrokeFromIngress: (nativePoint, normalized, mapped, options) =>
+          bootstrapNativeStrokeFromIngress(nativePoint, normalized, mapped, options),
+        lineMode,
+        classicGestureRef,
+        logClassicShiftDiag,
+        latencyProfilerRef,
+        pointIndexRef,
+        strokeStateRef,
+        lastInputPosRef,
+        finalizeQueuedPoint,
+        queuedPointSink,
+        recordAcceptedNativeTailEvidence,
+        isClassicShiftConstraintActive,
+        resolveClassicGesturePoint,
+        shouldSkipClassicGesturePoint,
+        usingRawInput,
+        cancelPendingNativeTailGrace,
+        maybeHoldNativeTailTeardown,
+        resetNativeWaitRecoveryState,
+        armStaleTailIsolation,
+        buildNativeTeardownTracePayload,
+        teardownUnifiedIngressStroke,
+        endPointerSession,
+        requestFinishCurrentStroke,
+      });
       recordNativePrimaryConsume('native_tick', nativeTickConsumedCount);
     });
 
@@ -2394,6 +1823,9 @@ export function usePointerHandlers({
     queuedPointSink,
     recordNativePrimaryConsume,
     resetNativeWaitRecoveryState,
+    classicGestureRef,
+    lineMode,
+    logClassicShiftDiag,
   ]);
 
   const processPointerUpNative = useCallback(
@@ -2824,6 +2256,8 @@ export function usePointerHandlers({
       routePointerIngressPoints,
       finalizeQueuedPoint,
       queuedPointSink,
+      classicGestureRef,
+      logClassicShiftDiag,
     ]
   );
 
@@ -3650,6 +3084,10 @@ export function usePointerHandlers({
       getDecisionLabels,
       recordSessionDrop,
       setDomSeededSession,
+      clampUnitPressure,
+      classicGestureRef,
+      classicShiftPressedRef,
+      logClassicShiftDiag,
     ]
   );
 
@@ -3698,130 +3136,35 @@ export function usePointerHandlers({
           const canvas = canvasRef.current;
           if (canvas) {
             const rect = canvas.getBoundingClientRect();
-            const resolvedNativePoints = nativeBatch.events;
-            for (const nativePoint of resolvedNativePoints) {
-              const normalized = parseNativeTabletSample(nativePoint);
-              if (normalized.phase === 'hover') continue;
-
-              const mapped = mapNativeWindowPxToCanvasPoint(
-                canvas,
-                rect,
-                normalized.xPx,
-                normalized.yPx,
-                normalized.source
-              );
-
-              if (!isDrawingRef.current) {
-                bootstrapNativeStrokeFromIngress(nativePoint, normalized, mapped, {
-                  stage: 'native_pump',
-                  tabletStateSnapshot: tabletState,
-                  domInactiveMs: domInactiveForMs,
-                });
-                continue;
-              }
-
-              const fallbackMode = sessionStartedWithoutTrustedDownRef.current
-                ? 'pump_only_session'
-                : 'debug_forced';
-
-              const idx = pointIndexRef.current++;
-              const constrainedMapped = isClassicShiftConstraintActive(nativePoint.pointer_id)
-                ? resolveClassicGesturePoint(nativePoint.pointer_id, mapped.x, mapped.y)
-                : mapped;
-              if (shouldSkipClassicGesturePoint(nativePoint.pointer_id)) {
-                continue;
-              }
-              const queuedPoint = finalizeQueuedPoint({
-                x: constrainedMapped.x,
-                y: constrainedMapped.y,
-                pressure: normalized.pressure,
-                tiltX: normalized.tiltX,
-                tiltY: normalized.tiltY,
-                rotation: normalized.rotation,
-                timestampMs: normalized.timestampMs,
-                source: normalized.source,
-                phase: normalized.phase,
-                hostTimeUs: normalized.hostTimeUs,
-                deviceTimeUs: normalized.deviceTimeUs,
-                physicalXPx: normalized.physicalXPx,
-                physicalYPx: normalized.physicalYPx,
-                pointIndex: idx,
-              });
-              if (!queuedPoint) {
-                continue;
-              }
-              recordAcceptedNativeTailEvidence({
-                source: normalized.source,
-                phase: normalized.phase,
-                pressure: normalized.pressure,
-                hostTimeUs: normalized.hostTimeUs,
-                deviceTimeUs: normalized.deviceTimeUs,
-                physicalXPx: normalized.physicalXPx,
-                physicalYPx: normalized.physicalYPx,
-                mappedCanvasX: constrainedMapped.x,
-                mappedCanvasY: constrainedMapped.y,
-                pointerId: nativePoint.pointer_id,
-                strokeId: nativePoint.stroke_id,
-                fallbackXPx: normalized.xPx,
-                fallbackYPx: normalized.yPx,
-              });
-              lastInputPosRef.current = { x: queuedPoint.x, y: queuedPoint.y };
-
-              queuedPointSink.pushByStrokeState(queuedPoint, strokeStateRef.current, {
-                includeFinishing: true,
-              });
-
-              logTabletTrace('frontend.native_pump.consume', {
-                pointer_id: nativePoint.pointer_id,
-                stroke_id: nativePoint.stroke_id,
-                seq: nativePoint.seq,
-                phase: normalized.phase,
-                mapped_canvas_x: constrainedMapped.x,
-                mapped_canvas_y: constrainedMapped.y,
-                pressure_0_1: normalized.pressure,
-                stroke_state: strokeStateRef.current,
-                fallback_mode: fallbackMode,
-                session_owner: queuedPoint.sessionOwner ?? null,
-                ingress_path: queuedPoint.ingressPath ?? null,
-                seed_state: queuedPoint.seedState ?? null,
-              });
-
-              if (normalized.phase === 'up') {
-                const isProximityLeaveTeardown = tabletState.inProximity === false;
-                const teardownStage = isProximityLeaveTeardown
-                  ? 'native_pump.proximity_leave.pointerup'
-                  : 'native_pump.pointerup';
-                if (
-                  isProximityLeaveTeardown &&
-                  maybeHoldNativeTailTeardown({
-                    trigger: 'proximity_leave',
-                    stage: teardownStage,
-                    pointerId: nativePoint.pointer_id,
-                  })
-                ) {
-                  continue;
-                }
-                cancelPendingNativeTailGrace('native_pump_pointerup');
-                usingRawInput.current = false;
-                resetNativeWaitRecoveryState();
-                if (isProximityLeaveTeardown) {
-                  armStaleTailIsolation('native_pump.proximity_leave.pointerup');
-                }
-                teardownSessionWithFinish({
-                  stage: teardownStage,
-                  pointerId: nativePoint.pointer_id,
-                  teardownPayload: buildNativeTeardownTracePayload(
-                    isProximityLeaveTeardown
-                      ? 'native_pump_proximity_leave'
-                      : 'native_pump_pointerup',
-                    'native_pump'
-                  ),
-                  teardownUnifiedIngressStroke,
-                  endPointerSession,
-                  requestFinishCurrentStroke,
-                });
-              }
-            }
+            consumeNativePumpBatch({
+              tabletState,
+              canvas,
+              rect,
+              nativeBatchEvents: nativeBatch.events,
+              domInactiveForMs,
+              sessionStartedWithoutTrustedDownRef,
+              isDrawingRef,
+              bootstrapNativeStrokeFromIngress: (nativePoint, normalized, mapped, options) =>
+                bootstrapNativeStrokeFromIngress(nativePoint, normalized, mapped, options),
+              pointIndexRef,
+              strokeStateRef,
+              lastInputPosRef,
+              finalizeQueuedPoint,
+              queuedPointSink,
+              recordAcceptedNativeTailEvidence,
+              isClassicShiftConstraintActive,
+              resolveClassicGesturePoint,
+              shouldSkipClassicGesturePoint,
+              usingRawInput,
+              maybeHoldNativeTailTeardown,
+              cancelPendingNativeTailGrace,
+              resetNativeWaitRecoveryState,
+              armStaleTailIsolation,
+              buildNativeTeardownTracePayload,
+              teardownUnifiedIngressStroke,
+              endPointerSession,
+              requestFinishCurrentStroke,
+            });
           }
         }
       }

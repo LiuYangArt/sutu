@@ -4,6 +4,9 @@ export type RoutedInputEventV3 = NativeTabletEventV3;
 
 /**
  * Lock one stroke to one source, and reject mixed-source tails.
+ *
+ * @deprecated Legacy-only compatibility helper. New input ingress work must use
+ * `useUnifiedInputIngress` + `UnifiedSessionRouterV3` instead of extending this router.
  */
 export class InputRouterV3 {
   private readonly strokeSource = new Map<number, RoutedInputEventV3['source']>();
