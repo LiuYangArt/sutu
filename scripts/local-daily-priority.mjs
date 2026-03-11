@@ -5,7 +5,17 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { callJsonWithAi, hasAiProvider, resolveAiProviderConfig } from './lib/ai-provider-client.mjs';
 import { parseTodoMarkdown, SECTION_KEYS } from './lib/todo-parser.mjs';
 
+if (process.stdout && typeof process.stdout.on === 'function') {
+  process.stdout.on('error', (error) => {
+    if (error && error.code === 'EPIPE') {
+      process.exit(0);
+    }
+    throw error;
+  });
+}
+
 const TODO_FILE_PATH = process.env.ISSUE_TODO_FILE_PATH || 'docs/todo/issues.md';
+const TODO_PATH_CANDIDATES = resolveTodoPathCandidates(process.env);
 const TOP_LIMIT = Number.parseInt(process.env.TODAY_TOP_LIMIT || '3', 10);
 const SECONDARY_LIMIT = Number.parseInt(process.env.TODAY_SECONDARY_LIMIT || '5', 10);
 
@@ -52,6 +62,31 @@ function encodeRepoPath(path) {
     .split('/')
     .map((segment) => encodeURIComponent(segment))
     .join('/');
+}
+
+function resolveTodoPathCandidates(env = process.env) {
+  const candidates = [];
+  const seen = new Set();
+  const rawConfigured = String(env.ISSUE_TODO_CANDIDATES || '')
+    .split(/[;,]/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+  const defaults = ['docs/todo/issues.md', 'docs/issues.md', 'issues.md', 'todo/issues.md'];
+
+  for (const path of [env.ISSUE_TODO_FILE_PATH || TODO_FILE_PATH, ...rawConfigured, ...defaults]) {
+    const normalized = String(path || '').trim().replace(/\\/g, '/');
+    if (!normalized || seen.has(normalized)) {
+      continue;
+    }
+    seen.add(normalized);
+    candidates.push(normalized);
+  }
+  return candidates;
+}
+
+function isGhNotFoundError(error) {
+  const message = error instanceof Error ? error.message : String(error);
+  return /404|not found|http .*404/i.test(message);
 }
 
 function normalizeText(text) {
@@ -138,6 +173,21 @@ async function fetchTodoFromGitHub(nameWithOwner, branch, filePath) {
     throw new Error(`No file content from ${filePath}`);
   }
   return Buffer.from(content, 'base64').toString('utf-8');
+}
+
+async function fetchTodoWithFallback(nameWithOwner, branch, candidates) {
+  for (const candidatePath of candidates) {
+    try {
+      const markdown = await fetchTodoFromGitHub(nameWithOwner, branch, candidatePath);
+      return { markdown, path: candidatePath };
+    } catch (error) {
+      if (isGhNotFoundError(error)) {
+        continue;
+      }
+      throw error;
+    }
+  }
+  return null;
 }
 
 async function rankWithAi(aiConfig, sectionKey, items) {
@@ -229,13 +279,24 @@ async function main() {
     throw new Error('Unable to resolve repository from gh.');
   }
 
-  const markdown = await fetchTodoFromGitHub(nameWithOwner, branch, TODO_FILE_PATH);
-  const parsed = parseTodoMarkdown(markdown);
   const aiConfig = resolveAiProviderConfig(process.env);
-  const parsedTaskCount = SECTION_KEYS.reduce((acc, key) => acc + (parsed.sections[key] || []).length, 0);
-  const sourceSections = parsedTaskCount > 0 ? parsed.sections : await fallbackFromOpenIssues();
-  if (parsedTaskCount === 0) {
-    log('GitHub 上的 docs/todo/issues.md 还没切到新模板，已直接按 open issues 生成优先级。');
+  const todo = await fetchTodoWithFallback(nameWithOwner, branch, TODO_PATH_CANDIDATES);
+
+  let sourceSections = null;
+  let sourceLabel = `${nameWithOwner}/open-issues`;
+  if (todo) {
+    const parsed = parseTodoMarkdown(todo.markdown);
+    const parsedTaskCount = SECTION_KEYS.reduce((acc, key) => acc + (parsed.sections[key] || []).length, 0);
+    sourceSections = parsedTaskCount > 0 ? parsed.sections : await fallbackFromOpenIssues();
+    sourceLabel = `${nameWithOwner}/${todo.path}@${branch}`;
+    if (parsedTaskCount === 0) {
+      log(`已找到 ${todo.path}，但内容为空或未匹配新模板，自动回退到 open issues 排期。`);
+    }
+  } else {
+    log(
+      `未找到 todo markdown（候选: ${TODO_PATH_CANDIDATES.join(', ')}），自动回退到 open issues 排期。`,
+    );
+    sourceSections = await fallbackFromOpenIssues();
   }
 
   const rankedSections = { p0: [], p1: [], p2: [], p3: [] };
@@ -255,7 +316,7 @@ async function main() {
   const deferred = rankedSections.p3.slice(0, SECONDARY_LIMIT).map((item) => ({ ...item, section: 'p3' }));
 
   process.stdout.write(`# 今日工作建议\n`);
-  process.stdout.write(`- Source: ${nameWithOwner}/${TODO_FILE_PATH}@${branch}\n`);
+  process.stdout.write(`- Source: ${sourceLabel}\n`);
   process.stdout.write(`- Generated at (UTC): ${new Date().toISOString()}\n`);
 
   printTaskList('## 今日 Top 3（必须做）', topTasks);

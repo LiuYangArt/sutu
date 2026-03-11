@@ -17,6 +17,7 @@
     "lint": "eslint src --ext .ts,.tsx --fix",
     "lint:rust": "cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings",
     "typecheck": "tsc --noEmit",
+    "verify:code-change": "node .agents/skills/code-change-verification/scripts/verify_code_change.mjs --profile standard",
     "check:tauri-imports": "node scripts/check-tauri-imports.mjs",
     "check:all": "pnpm typecheck && pnpm check:tauri-imports && pnpm lint && pnpm lint:rust && pnpm test",
     "test": "vitest run",

@@ -201,3 +201,20 @@ dev/dev.bat cleanup-web-preview # 清理分支 preview 部署
 
 - 提出计划时检查计划的置信度，如果不够高，尝试通过修改计划提高。当置信度无法再提高时，把疑虑明确告知用户。
 - 禁止引用deprecated下的任何内容
+
+## Mandatory Skill Usage (Workflow Guardrails)
+
+以下规则用于把 AI 协作流程从“建议”升级为“可执行默认路径”。
+
+1. 触发 `code-change-verification`（强制）：
+   - 当本次改动包含 `src/**`、`src-tauri/**`、`scripts/**`、`.github/workflows/**` 任意路径时，必须执行验证 skill。
+   - 当本次改动仅包含 `docs/**` 或纯文档时，可降级为快速验证或跳过重型检查，但要明确标注原因。
+2. 触发 `wintab-trace-triage`（条件强制）：
+   - 当问题描述包含“丢笔、连笔、偏移、WinTab/MacNative 与 PointerEvent 不一致”等输入链路异常时，必须先走 trace 取证，再修改代码。
+3. 触发 `web-preview-deploy / web-preview-cleanup`（条件强制）：
+   - 用户提到“部署网页预览、更新预览地址、清理预览链接”时，必须优先使用对应 skill 的脚本入口，不走临时手工命令。
+4. 触发 `p0p1-nightly-autofix`（条件强制）：
+   - 当目标是批处理高优缺陷（`priority:p0/p1` 或 `severity:P0/P1`）并产出“每个 issue 一个 PR”时，必须按该 skill 的 guardrails 执行。
+5. 输出契约要求（强制）：
+   - 高价值 workflow skill（至少包含 deploy/cleanup/autofix/triage）需提供统一结果字段：`status`、`summary`、`next_action`、`retry_command`（如适用）。
+   - 输出契约变更时，同步更新 skill 文档与相关脚本说明，避免“文档与行为不一致”。

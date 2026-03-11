@@ -9,7 +9,7 @@ import { renderTodoMarkdown } from './lib/todo-parser.mjs';
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = dirname(SCRIPT_DIR);
-const TODO_FILE_PATH = process.env.ISSUE_TODO_FILE_PATH || 'docs/todo/issues.md';
+const TODO_FILE_PATH = resolveTodoFilePath(process.env.ISSUE_TODO_FILE_PATH);
 const LOOKBACK_HOURS = Number.parseInt(process.env.ISSUE_LOOKBACK_HOURS || '8', 10);
 const DUPLICATE_CONFIDENCE = Number.parseFloat(process.env.ISSUE_DUPLICATE_CONFIDENCE || '0.92');
 const DUPLICATE_SIMILARITY = Number.parseFloat(process.env.ISSUE_DUPLICATE_SIMILARITY || '0.78');
@@ -35,6 +35,11 @@ const REQUIRED_LABELS = [
 
 function log(message) {
   process.stdout.write(`[issue-triage] ${message}\n`);
+}
+
+function resolveTodoFilePath(rawPath) {
+  const normalized = String(rawPath || '').trim().replace(/\\/g, '/');
+  return normalized || 'docs/todo/issues.md';
 }
 
 function runCommand(bin, args, { allowFailure = false, cwd = PROJECT_ROOT } = {}) {
@@ -565,8 +570,9 @@ function writeTodoFile(markdown) {
 }
 
 function commitAndPushTodo(defaultBranch) {
+  const commitMessage = `chore(issue-bot): update ${TODO_FILE_PATH}`;
   runGit(['add', TODO_FILE_PATH]);
-  const commitResult = runGit(['commit', '-m', 'chore(issue-bot): update docs/todo/issues.md'], { allowFailure: true });
+  const commitResult = runGit(['commit', '-m', commitMessage], { allowFailure: true });
   if (commitResult.status !== 0) {
     log('No git commit created for todo update.');
     return;
@@ -582,7 +588,7 @@ function commitAndPushTodo(defaultBranch) {
   const fallbackBranch = `bot/issue-todo-${timestamp}`;
   runGit(['checkout', '-b', fallbackBranch]);
   runGit(['push', '-u', 'origin', fallbackBranch]);
-  const prTitle = 'chore(issue-bot): update docs/todo/issues.md';
+  const prTitle = commitMessage;
   const prBody = [
     'Auto-generated fallback PR because direct push was blocked.',
     '',
@@ -628,6 +634,9 @@ async function main() {
     log(`Skip ${TODO_FILE_PATH} update in retry mode to reduce write frequency.`);
   } else if (SKIP_TODO_SYNC) {
     log(`Skip ${TODO_FILE_PATH} update because ISSUE_TRIAGE_SKIP_TODO_SYNC is enabled.`);
+    if (!existsSync(join(PROJECT_ROOT, TODO_FILE_PATH))) {
+      log(`Warning: ${TODO_FILE_PATH} is missing and sync is disabled; downstream ranking will fallback to open issues.`);
+    }
   } else {
     const refreshedOpenIssues = listOpenIssues();
     const closedDuplicates = listClosedDuplicateIssues();

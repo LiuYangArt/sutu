@@ -30,6 +30,12 @@ Dry run:
 node .agents/skills/web-preview-cleanup/scripts/cleanup_web_preview.mjs --dry-run
 ```
 
+Machine-readable output:
+
+```bash
+node .agents/skills/web-preview-cleanup/scripts/cleanup_web_preview.mjs --json
+```
+
 ## Workflow
 
 1. Resolve repository root and target branch (`--branch` or current branch).
@@ -39,6 +45,16 @@ node .agents/skills/web-preview-cleanup/scripts/cleanup_web_preview.mjs --dry-ru
 5. Try `wrangler pages deployment delete <id> --force` for each deployment.
 6. If deletion fails with alias error (`8000035` / aliased deployment), call Cloudflare API `DELETE .../deployments/<id>/?force=true`.
 7. Print deleted ids and remaining preview URLs for quick verification.
+
+## Output Contract
+
+Return or print these fields whenever possible:
+
+- `status`: `success | partial | failed`
+- `summary`: one-line cleanup outcome
+- `artifacts`: deleted ids and remaining URLs
+- `next_action`: required follow-up (if any)
+- `retry_command`: exact rerun command
 
 ## Safety Rules
 

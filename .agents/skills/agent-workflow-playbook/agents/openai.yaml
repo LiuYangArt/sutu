@@ -1,0 +1,4 @@
+interface:
+  display_name: "Agent Workflow Playbook"
+  short_description: "Audit and improve AI-native workflow maturity"
+  default_prompt: "Use $agent-workflow-playbook in audit-only mode to evaluate this repository's AI workflow maturity and produce a phased upgrade plan."

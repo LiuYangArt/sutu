@@ -4,11 +4,30 @@ import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { existsSync } from "node:fs";
 
+let JSON_MODE = false;
+
 function logStep(message) {
+  if (JSON_MODE) return;
   console.log(`[web-preview-deploy] ${message}`);
 }
 
 function fail(message) {
+  if (JSON_MODE) {
+    console.log(
+      JSON.stringify(
+        {
+          status: "failed",
+          summary: message,
+          artifacts: [],
+          next_action: "Fix input or environment and rerun.",
+          retry_command: "",
+        },
+        null,
+        2,
+      ),
+    );
+    process.exit(1);
+  }
   console.error(`[web-preview-deploy] ERROR: ${message}`);
   process.exit(1);
 }
@@ -19,12 +38,17 @@ function parseArgs(argv) {
     branch: "",
     repoRoot: "",
     dryRun: false,
+    json: false,
   };
 
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === "--dry-run") {
       options.dryRun = true;
+      continue;
+    }
+    if (arg === "--json") {
+      options.json = true;
       continue;
     }
     if (arg === "--project-name") {
@@ -122,6 +146,7 @@ function shouldDeployProduction(branch) {
 
 function main() {
   const options = parseArgs(process.argv.slice(2));
+  JSON_MODE = options.json;
   const repoRoot = resolveRepoRoot(options.repoRoot);
   const resolvedBranch = resolveBranch(options.branch, repoRoot);
   const deployProduction = shouldDeployProduction(resolvedBranch);
@@ -139,8 +164,20 @@ function main() {
     CF_PAGES_PROJECT: options.projectName,
     CF_PAGES_BRANCH: branch,
   };
+  const retryCommand = `node .agents/skills/web-preview-deploy/scripts/deploy_web_preview.mjs --project-name ${options.projectName} --branch ${resolvedBranch}`;
 
   if (options.dryRun) {
+    const payload = {
+      status: "success",
+      summary: `Dry run prepared for ${deployProduction ? "production" : "preview"} deploy.`,
+      artifacts: [],
+      next_action: "Run the same command without --dry-run.",
+      retry_command: `${retryCommand} --dry-run`,
+    };
+    if (options.json) {
+      console.log(JSON.stringify(payload, null, 2));
+      return;
+    }
     logStep("Dry run enabled. Command preview:");
     console.log(`  CF_PAGES_PROJECT=${env.CF_PAGES_PROJECT}`);
     console.log(`  CF_PAGES_BRANCH=${env.CF_PAGES_BRANCH || "<empty -> production>"}`);
@@ -156,7 +193,39 @@ function main() {
   });
 
   if (result.status !== 0) {
+    if (options.json) {
+      console.log(
+        JSON.stringify(
+          {
+            status: "failed",
+            summary: "Deployment command failed.",
+            artifacts: [],
+            next_action: "Inspect deploy command output and retry after fixing credentials or build issues.",
+            retry_command: retryCommand,
+          },
+          null,
+          2,
+        ),
+      );
+    }
     process.exit(result.status ?? 1);
+  }
+
+  if (options.json) {
+    console.log(
+      JSON.stringify(
+        {
+          status: "success",
+          summary: `Deployment command completed for ${deployProduction ? "production" : "preview"} mode.`,
+          artifacts: [],
+          next_action: "Verify the deployed site URL from the command output or Cloudflare dashboard.",
+          retry_command: retryCommand,
+        },
+        null,
+        2,
+      ),
+    );
+    return;
   }
 
   logStep("Deployment command completed.");
