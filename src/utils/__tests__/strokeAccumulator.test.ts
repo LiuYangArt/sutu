@@ -331,4 +331,87 @@ describe('StrokeAccumulator preview sync', () => {
     const preview = mockCtx.putCalls[0]!.imageData.data;
     expect(Array.from(preview)).toEqual([255, 0, 0, 255, 0, 255, 0, 0]);
   });
+
+  it('applies selection mask alpha weight during CPU preview sync', () => {
+    const buffer = new StrokeAccumulator(2, 1);
+    buffer.beginStroke(1, 0);
+
+    const internal = buffer as unknown as {
+      bufferData: Uint8ClampedArray;
+      pendingDirtyRect: { left: number; top: number; right: number; bottom: number };
+      syncPendingToCanvas: () => void;
+    };
+
+    internal.bufferData.fill(0);
+    internal.bufferData[0] = 255;
+    internal.bufferData[3] = 255;
+    internal.pendingDirtyRect = { left: 0, top: 0, right: 1, bottom: 1 };
+
+    const selectionMask = new ImageData(2, 1);
+    selectionMask.data.set([0, 0, 0, 128, 0, 0, 0, 0]);
+    useSelectionStore.setState({
+      hasSelection: true,
+      selectionMask,
+      selectionMaskPending: false,
+      selectionPath: [],
+      bounds: { x: 0, y: 0, width: 1, height: 1 },
+    } as Partial<ReturnType<typeof useSelectionStore.getState>>);
+
+    internal.syncPendingToCanvas();
+
+    expect(mockCtx.putCalls).toHaveLength(1);
+    const preview = mockCtx.putCalls[0]!.imageData.data;
+    expect(preview[3]).toBe(128);
+  });
+
+  it('falls back to selectionPath when selectionMask is unavailable during endStroke', () => {
+    const buffer = new StrokeAccumulator(2, 1);
+    buffer.beginStroke(1, 0);
+
+    const internal = buffer as unknown as {
+      active: boolean;
+      dirtyRect: { left: number; top: number; right: number; bottom: number };
+      ctx: MockContext;
+    };
+
+    const strokeImage = new ImageData(2, 1);
+    strokeImage.data.set([255, 0, 0, 255, 0, 255, 0, 255]);
+    internal.ctx.getImageData = vi.fn((_x, _y, width, height) => {
+      if (width === 2 && height === 1) {
+        return new ImageData(new Uint8ClampedArray(strokeImage.data), 2, 1);
+      }
+      return new ImageData(width, height);
+    });
+    internal.dirtyRect = { left: 0, top: 0, right: 2, bottom: 1 };
+    internal.active = true;
+
+    const layerData = new ImageData(2, 1);
+    const layerCtx = {
+      getImageData: vi.fn(() => new ImageData(new Uint8ClampedArray(layerData.data), 2, 1)),
+      putImageData: vi.fn(),
+    } as unknown as CanvasRenderingContext2D;
+
+    useSelectionStore.setState({
+      hasSelection: true,
+      selectionMask: null,
+      selectionMaskPending: false,
+      selectionPath: [
+        [
+          { x: 0, y: 0, type: 'polygonal' },
+          { x: 1, y: 0, type: 'polygonal' },
+          { x: 1, y: 1, type: 'polygonal' },
+          { x: 0, y: 1, type: 'polygonal' },
+          { x: 0, y: 0, type: 'polygonal' },
+        ],
+      ],
+      bounds: { x: 0, y: 0, width: 1, height: 1 },
+    } as Partial<ReturnType<typeof useSelectionStore.getState>>);
+
+    buffer.endStroke(layerCtx, 1, 'paint');
+
+    expect(layerCtx.putImageData).toHaveBeenCalledTimes(1);
+    const committed = (layerCtx.putImageData as ReturnType<typeof vi.fn>).mock
+      .calls[0]?.[0] as ImageData;
+    expect(Array.from(committed.data)).toEqual([255, 0, 0, 255, 0, 0, 0, 0]);
+  });
 });
