@@ -2,22 +2,24 @@
 
 ## 运行摘要
 
-- 运行时间：2026-03-10 08:46 CST
+- 运行时间：2026-03-12 04:23 CST
 - 运行类型：增量巡检
-- 对比基线：上次成功运行对应提交 `da3019f`（2026-03-10T00:28:33Z）
-- 扫描范围：自 `da3019f..HEAD` 的 git 提交、变更文件、合并提交标题、关闭 issue 线索；并复核现有知识库
-- 结果：未发现新增、变更或废弃的用户可感知功能，功能文档与目录均无需改写
+- 上次运行时间（调度器）：2026-03-11T08:46:50.844Z
+- 扫描范围：上次运行时间之后的 git 提交、变更文件、合并提交标题、关闭 issue 线索；并复核现有知识库
+- 结果：未发现新增、变更或废弃的用户可感知功能，知识库正文无需改写
 
 ## 本次证据
 
-- `git log da3019f..HEAD --oneline`：无新提交
-- `git log --merges da3019f..HEAD`：无合并提交
-- `git log --grep='(close|closes|closed|fix|fixes|resolve|resolves) #[0-9]+' da3019f..HEAD`：无关闭 issue 线索
-- 现有知识库复核：`docs/knowledge/index.md` 与 `docs/knowledge/features/*.md` 未出现需要随代码更新的内容
+- `git log --since='2026-03-11T08:46:50Z' --pretty=format:'%h %ad %s' --date=iso --reverse`：无输出（无新提交）
+- `git log --since='2026-03-11T08:46:50Z' --name-only --pretty=format:'--- %h %s'`：无输出（无变更文件）
+- `git log --since='2026-03-11T08:46:50Z' --merges`：无输出（无合并提交）
+- `git log --since='2026-03-11T08:46:50Z' --grep='(close|closes|closed|fix|fixes|resolve|resolves) #[0-9]+' -i`：无输出（无关闭 issue 线索）
+- 现有知识库复核：`docs/knowledge/index.md` 与 `docs/knowledge/features/*.md` 无需更新
 
 ## 本次变更
 
-- 无功能知识库正文变更（`docs/knowledge/index.md` 与 `docs/knowledge/features/*.md` 保持不变）
+- 未改动 `docs/knowledge/index.md`
+- 未改动 `docs/knowledge/features/*.md`
 - 仅更新本文件，记录本轮“无需更新知识库”
 
 ## Needs Human Review
