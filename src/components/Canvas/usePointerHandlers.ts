@@ -19,7 +19,6 @@ import { getMostRecentTabletTrace, logTabletTrace } from '@/utils/tabletTrace';
 import { useUnifiedInputIngress, createIngressGateStateV3 } from './useUnifiedInputIngress';
 import { useNativeBufferControl } from './inputSession/nativeBufferControl';
 import {
-  buildNativeTailTraceFields,
   type NativeTailEvidenceSnapshot,
   type NativeTailMovementEvidence,
   type NativeTailPointEvidence,
@@ -37,22 +36,17 @@ import { useClassicShiftSession } from './inputSession/classicShiftSession';
 import { bootstrapNativeStrokeFromIngress as bootstrapNativeStrokeFromIngressImpl } from './inputSession/nativeIngressHandlers';
 import { startNativePumpLoop } from './inputSession/nativePumpLoop';
 import { subscribeNativeTick } from './inputSession/nativeTickSubscription';
-import {
-  handlePointerDownCanvasToolDispatch,
-  handlePointerDownViewportGesture,
-  handlePointerMoveToolDispatch,
-  handlePointerUpToolDispatch,
-} from './inputSession/pointerToolDispatch';
-import { processPointerStrokeStart } from './inputSession/pointerStrokeStart';
+import { handlePointerMoveToolDispatch } from './inputSession/pointerToolDispatch';
 import {
   processPointerStrokeMove,
   processRawPointerIngress,
 } from './inputSession/pointerStrokeMove';
-import { processPointerStrokeCompletion } from './inputSession/pointerStrokeCompletion';
 import { preparePointerDownSession } from './inputSession/pointerDownSessionPrep';
+import { processPointerDownCanvasEntry } from './inputSession/pointerDownCanvasEntry';
 import { createPointerSessionLifecycle } from './inputSession/pointerSessionLifecycle';
 import { bindWindowPointerFallback } from './inputSession/windowPointerFallback';
 import { bindNonCanvasPointerLock } from './inputSession/nonCanvasPointerLock';
+import { processPointerUpOrchestrator } from './inputSession/pointerUpOrchestrator';
 import { useInputSessionCoordinator } from './inputSession/useInputSessionCoordinator';
 import { StationaryJitterFilter } from './inputSession/StationaryJitterFilter';
 import { createQueuedPointSink } from './inputSession/queuedPointSink';
@@ -1333,115 +1327,72 @@ export function usePointerHandlers({
 
   const processPointerUpNative = useCallback(
     (nativeEvent: PointerEvent) => {
-      const completionPrefix =
-        nativeEvent.type === 'pointercancel'
-          ? 'pointercancel'
-          : nativeEvent.type === 'lostpointercapture'
-            ? 'lostpointercapture'
-            : 'pointerup';
       if (useUiInteractionStore.getState().isCanvasInputLocked && !isDrawingRef.current) {
         return;
       }
       if (focusIsolationRef.current) {
         usingRawInput.current = false;
         resetNativeWaitRecoveryState();
+        const completionPrefix =
+          nativeEvent.type === 'pointercancel'
+            ? 'pointercancel'
+            : nativeEvent.type === 'lostpointercapture'
+              ? 'lostpointercapture'
+              : 'pointerup';
         teardownUnifiedIngressStroke(`${completionPrefix}.focus_isolation`);
         endPointerSession(nativeEvent.pointerId);
         return;
       }
-      markDomPointerActivity();
-      const activePointerId = activePointerIdRef.current;
-      if (activePointerId !== null && nativeEvent.pointerId !== activePointerId) {
-        return;
-      }
-      const pointerUpDomNowMs = getNowMs();
-
-      logTabletTrace('frontend.pointerup.dom', {
-        pointer_id: nativeEvent.pointerId,
-        active_pointer_id: activePointerId,
-        client_x: nativeEvent.clientX,
-        client_y: nativeEvent.clientY,
-        screen_x: nativeEvent.screenX,
-        screen_y: nativeEvent.screenY,
-        pressure: nativeEvent.pressure,
-        tilt_x_deg: nativeEvent.tiltX,
-        tilt_y_deg: nativeEvent.tiltY,
-        twist_deg: nativeEvent.twist,
-        event_type: nativeEvent.type,
-        is_trusted: nativeEvent.isTrusted,
-        ...buildNativeTailTraceFields(pointerUpDomNowMs, getNativeTailEvidenceSnapshot()),
+      processPointerUpOrchestrator({
+        nativeEvent,
+        canvasRef,
+        currentTool,
+        lineMode,
+        isSelectionToolActive,
+        isDrawingRef,
+        usingRawInput,
+        strokeStateRef,
+        pointIndexRef,
+        latencyProfilerRef: latencyProfilerRef as MutableRefObject<{
+          markInputReceived: (idx: number, evt: PointerEvent) => void;
+        }>,
+        classicGestureRef,
+        isPanningRef,
+        panStartRef,
+        isZoomingRef,
+        zoomStartRef,
+        activePointerIdRef,
+        setIsPanning,
+        getNowMs,
+        markDomPointerActivity,
+        getNativeTailEvidenceSnapshot,
+        handleSelectionPointerUp,
+        handleMovePointerUp,
+        handleGradientPointerUp,
+        handleTransformPointerUp,
+        resetNativeWaitRecoveryState,
+        cancelPendingNativeTailGrace,
+        maybeHoldNativeTailTeardown,
+        buildNativeTeardownTracePayload,
+        teardownUnifiedIngressStroke,
+        endPointerSession,
+        requestFinishCurrentStroke,
+        consumeNativeRoutedPoints,
+        routePointerIngressPoints: routePointerIngressPoints as unknown as (
+          stage:
+            | 'pointerup.pointerevent'
+            | 'pointercancel.pointerevent'
+            | 'lostpointercapture.pointerevent',
+          points: Array<Record<string, unknown>>
+        ) => { events: Array<Parameters<typeof parseNativeTabletSample>[0]> },
+        finalizeQueuedPoint,
+        queuedPointSink,
+        recordAcceptedNativeTailEvidence,
+        resolveClassicGesturePoint,
+        hasClassicGestureExceededAxisLockThreshold,
+        logClassicShiftDiag,
+        eventToCanvasPoint: pointerEventToCanvasPoint,
       });
-
-      if (
-        handlePointerUpToolDispatch({
-          nativeEvent,
-          completionPrefix,
-          canvasRef,
-          currentTool,
-          isPanningRef,
-          setIsPanning,
-          panStartRef,
-          isZoomingRef,
-          zoomStartRef,
-          isSelectionToolActive,
-          handleSelectionPointerUp,
-          handleMovePointerUp,
-          handleGradientPointerUp,
-          handleTransformPointerUp,
-          teardownUnifiedIngressStroke,
-          endPointerSession,
-          eventToCanvasPoint: pointerEventToCanvasPoint,
-        })
-      ) {
-        return;
-      }
-
-      if (isStrokeTool(currentTool) && isDrawingRef.current) {
-        const canvas = canvasRef.current;
-        if (canvas) {
-          const completionResult = processPointerStrokeCompletion({
-            nativeEvent,
-            completionPrefix,
-            canvas,
-            lineMode,
-            pointIndexRef,
-            latencyProfilerRef: latencyProfilerRef as MutableRefObject<{
-              markInputReceived: (idx: number, evt: PointerEvent) => void;
-            }>,
-            strokeStateRef,
-            consumeNativeRoutedPoints,
-            routePointerIngressPoints: routePointerIngressPoints as unknown as (
-              stage:
-                | 'pointerup.pointerevent'
-                | 'pointercancel.pointerevent'
-                | 'lostpointercapture.pointerevent',
-              points: Array<Record<string, unknown>>
-            ) => { events: Array<Parameters<typeof parseNativeTabletSample>[0]> },
-            finalizeQueuedPoint,
-            queuedPointSink,
-            recordAcceptedNativeTailEvidence,
-            resolveClassicGesturePoint,
-            hasClassicGestureExceededAxisLockThreshold,
-            logClassicShiftDiag,
-            classicGestureRef,
-            maybeHoldNativeTailTeardown,
-            eventToCanvasPoint: pointerEventToCanvasPoint,
-          });
-          if (completionResult.heldByNativeTailGrace) {
-            return;
-          }
-        }
-      }
-
-      cancelPendingNativeTailGrace('dom_pointerup_complete');
-      usingRawInput.current = false;
-      resetNativeWaitRecoveryState();
-      teardownUnifiedIngressStroke(
-        `${completionPrefix}.complete`,
-        buildNativeTeardownTracePayload(`${completionPrefix}_complete`, completionPrefix)
-      );
-      endPointerSession(nativeEvent.pointerId);
-      void requestFinishCurrentStroke();
     },
     [
       buildNativeTeardownTracePayload,
@@ -1545,148 +1496,70 @@ export function usePointerHandlers({
         return;
       }
       const { tabletStateSnapshot } = pointerDownSession;
-
-      const container = containerRef.current;
-      if (!container) {
-        logTabletTrace('frontend.pointerdown.blocked_no_container', {
-          pointer_id: pe.pointerId,
-          is_trusted: pe.isTrusted,
-        });
-        return;
-      }
-
-      if (!container.contains(document.activeElement)) {
-        container.focus({ preventScroll: true });
-      }
-
-      if (spacePressed || currentTool === 'zoom') {
-        if (
-          await handlePointerDownViewportGesture({
-            pe,
-            currentTool,
-            spacePressed,
-            isDrawingRef,
-            requestFinishCurrentStroke,
-            beginPointerSession,
-            setIsPanning,
-            panStartRef,
-            isZoomingRef,
-            zoomStartRef,
-            scale,
-          })
-        ) {
-          return;
-        }
-      }
-
-      const canvas = canvasRef.current;
-      if (!canvas) {
-        logTabletTrace('frontend.pointerdown.blocked_no_canvas', {
-          pointer_id: pe.pointerId,
-          is_trusted: pe.isTrusted,
-          stroke_state: strokeStateRef.current,
-        });
-        return;
-      }
-      const rect = canvas.getBoundingClientRect();
-      const pointerCanvasPoint = pointerEventToCanvasPoint(canvas, pe, rect);
-
-      const { x: canvasX, y: canvasY } = pointerCanvasPoint;
-      logTabletTrace('frontend.pointerdown.dom', {
-        pointer_id: pe.pointerId,
-        client_x: pe.clientX,
-        client_y: pe.clientY,
-        screen_x: pe.screenX,
-        screen_y: pe.screenY,
-        mapped_canvas_x: canvasX,
-        mapped_canvas_y: canvasY,
-        pressure: pe.pressure,
-        tilt_x_deg: pe.tiltX,
-        tilt_y_deg: pe.tiltY,
-        twist_deg: pe.twist,
-        event_type: pe.type,
-        is_trusted: pe.isTrusted,
-        backend: tabletStateSnapshot.backend,
-        active_backend: tabletStateSnapshot.activeBackend,
-        is_streaming: tabletStateSnapshot.isStreaming,
+      await processPointerDownCanvasEntry({
+        pe,
+        containerRef,
+        canvasRef,
+        currentTool,
+        spacePressed,
+        scale,
+        layers,
+        activeLayerId,
+        lineMode,
+        tabletStateSnapshot,
+        isDrawingRef,
+        strokeStateRef,
+        pendingEndRef,
+        usingRawInput,
+        pointIndexRef,
+        latencyProfilerRef,
+        lastInputPosRef,
+        currentStrokeDownRef,
+        classicGestureRef,
+        classicShiftPressedRef,
+        panStartRef,
+        isZoomingRef,
+        zoomStartRef,
+        isSelectionToolActive,
+        setIsPanning,
+        updateShiftLineCursor,
+        requestFinishCurrentStroke,
+        beginPointerSession,
+        handleSelectionPointerDown,
+        handleMovePointerDown,
+        handleGradientPointerDown,
+        handleTransformPointerDown,
+        startEyedropperSession,
+        queueEyedropperSample,
+        consumeNativeRoutedPoints,
+        routePointerIngressPoints: routePointerIngressPoints as unknown as (
+          stage: 'pointerdown.pointerevent_seed',
+          points: Array<Record<string, unknown>>
+        ) => { events: Array<Parameters<typeof parseNativeTabletSample>[0]> },
+        getIngressCursorSnapshot,
+        setDomSeededSession,
+        recordSessionDrop,
+        getDecisionLabels,
+        clampUnitPressure,
+        resolveClassicLineEndPressure,
+        resolveClassicGesturePoint,
+        getShiftLineAnchor,
+        lockShiftLine,
+        constrainShiftLinePoint,
+        logClassicShiftDiag,
+        finalizeQueuedPoint,
+        queuedPointSink,
+        onBeforeCanvasMutation,
+        runStrokeBootstrap,
+        captureBeforeImage,
+        initializeBrushStroke,
+        normalizedPointerDownPhysicalX,
+        normalizedPointerDownPhysicalY,
+        resolvePointerEventHostTimeUsForSeed,
+        nativeSeedMaxTimeDeltaUs: NATIVE_SEED_MAX_TIME_DELTA_US,
+        nativeSeedMaxDistancePx: NATIVE_SEED_MAX_DISTANCE_PX,
+        eventToCanvasPoint: pointerEventToCanvasPoint,
       });
-
-      updateShiftLineCursor(canvasX, canvasY);
-
-      if (
-        handlePointerDownCanvasToolDispatch({
-          pe,
-          currentTool,
-          canvasX,
-          canvasY,
-          isSelectionToolActive,
-          handleSelectionPointerDown,
-          handleMovePointerDown,
-          handleGradientPointerDown,
-          handleTransformPointerDown,
-          startEyedropperSession,
-          queueEyedropperSample,
-          beginPointerSession,
-        })
-      ) {
-        return;
-      }
-
-      if (
-        await processPointerStrokeStart({
-          pe,
-          canvas,
-          rect,
-          pointerCanvasPoint,
-          currentTool,
-          layers,
-          activeLayerId,
-          tabletStateSnapshot,
-          lineMode,
-          classicGestureRef,
-          classicShiftPressedRef,
-          lastInputPosRef,
-          currentStrokeDownRef,
-          isDrawingRef,
-          strokeStateRef,
-          pendingEndRef,
-          usingRawInput,
-          pointIndexRef,
-          latencyProfilerRef: latencyProfilerRef as MutableRefObject<{
-            markInputReceived: (idx: number, evt: PointerEvent) => void;
-          }>,
-          queuedPointSink,
-          beginPointerSession,
-          consumeNativeRoutedPoints,
-          routePointerIngressPoints: routePointerIngressPoints as unknown as (
-            stage: 'pointerdown.pointerevent_seed',
-            points: Array<Record<string, unknown>>
-          ) => { events: Array<Parameters<typeof parseNativeTabletSample>[0]> },
-          getIngressCursorSnapshot,
-          setDomSeededSession,
-          recordSessionDrop,
-          getDecisionLabels,
-          clampUnitPressure,
-          resolveClassicLineEndPressure,
-          resolveClassicGesturePoint,
-          getShiftLineAnchor,
-          lockShiftLine,
-          constrainShiftLinePoint,
-          logClassicShiftDiag,
-          finalizeQueuedPoint,
-          onBeforeCanvasMutation,
-          runStrokeBootstrap,
-          captureBeforeImage,
-          initializeBrushStroke,
-          normalizedPointerDownPhysicalX,
-          normalizedPointerDownPhysicalY,
-          resolvePointerEventHostTimeUsForSeed,
-          nativeSeedMaxTimeDeltaUs: NATIVE_SEED_MAX_TIME_DELTA_US,
-          nativeSeedMaxDistancePx: NATIVE_SEED_MAX_DISTANCE_PX,
-        })
-      ) {
-        return;
-      }
     },
     [
       markDomPointerActivity,
