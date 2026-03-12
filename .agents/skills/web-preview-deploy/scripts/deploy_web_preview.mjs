@@ -120,10 +120,14 @@ function resolveBranch(explicitBranch, repoRoot) {
 
 function buildDeployCommand(repoRoot) {
   if (process.platform === "win32") {
+    const devPs1 = path.join(repoRoot, "dev", "dev.ps1");
+    if (!existsSync(devPs1)) {
+      fail("Missing deploy entrypoint: dev/dev.ps1");
+    }
     return {
-      command: "cmd",
-      args: ["/c", "dev\\dev.bat deploy-web"],
-      label: "cmd /c dev\\dev.bat deploy-web",
+      command: "powershell",
+      args: ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ".\\dev\\dev.ps1"],
+      label: "powershell -NoProfile -ExecutionPolicy Bypass -File .\\dev\\dev.ps1",
     };
   }
 
@@ -134,8 +138,8 @@ function buildDeployCommand(repoRoot) {
 
   return {
     command: "bash",
-    args: ["-lc", "./dev/dev.sh deploy-web"],
-    label: "bash -lc ./dev/dev.sh deploy-web",
+    args: ["-lc"],
+    label: "bash -lc ./dev/dev.sh",
   };
 }
 
@@ -150,8 +154,8 @@ function main() {
   const repoRoot = resolveRepoRoot(options.repoRoot);
   const resolvedBranch = resolveBranch(options.branch, repoRoot);
   const deployProduction = shouldDeployProduction(resolvedBranch);
-  const branch = deployProduction ? "" : resolvedBranch;
   const deploy = buildDeployCommand(repoRoot);
+  const deployCommand = deployProduction ? "deploy-web-production" : "deploy-web";
 
   logStep(`Repo root: ${repoRoot}`);
   logStep(`Project: ${options.projectName}`);
@@ -162,8 +166,10 @@ function main() {
   const env = {
     ...process.env,
     CF_PAGES_PROJECT: options.projectName,
-    CF_PAGES_BRANCH: branch,
   };
+  if (!deployProduction) {
+    env.CF_PAGES_BRANCH = resolvedBranch;
+  }
   const retryCommand = `node .agents/skills/web-preview-deploy/scripts/deploy_web_preview.mjs --project-name ${options.projectName} --branch ${resolvedBranch}`;
 
   if (options.dryRun) {
@@ -180,12 +186,19 @@ function main() {
     }
     logStep("Dry run enabled. Command preview:");
     console.log(`  CF_PAGES_PROJECT=${env.CF_PAGES_PROJECT}`);
-    console.log(`  CF_PAGES_BRANCH=${env.CF_PAGES_BRANCH || "<empty -> production>"}`);
-    console.log(`  ${deploy.label}`);
+    console.log(`  CF_PAGES_BRANCH=${env.CF_PAGES_BRANCH || "<not set>"}`);
+    console.log(
+      `  ${process.platform === "win32" ? deploy.label + " " + deployCommand : `${deploy.label} ./dev/dev.sh ${deployCommand}`}`,
+    );
     return;
   }
 
-  const result = spawnSync(deploy.command, deploy.args, {
+  const commandArgs =
+    process.platform === "win32"
+      ? [...deploy.args, deployCommand]
+      : [...deploy.args, `./dev/dev.sh ${deployCommand}`];
+
+  const result = spawnSync(deploy.command, commandArgs, {
     cwd: repoRoot,
     env,
     stdio: "inherit",
@@ -200,7 +213,8 @@ function main() {
             status: "failed",
             summary: "Deployment command failed.",
             artifacts: [],
-            next_action: "Inspect deploy command output and retry after fixing credentials or build issues.",
+            next_action:
+              "Inspect deploy output. If Cloudflare shows a production deployment stuck in queued state, delete it and rerun the retry command.",
             retry_command: retryCommand,
           },
           null,
@@ -217,8 +231,10 @@ function main() {
         {
           status: "success",
           summary: `Deployment command completed for ${deployProduction ? "production" : "preview"} mode.`,
-          artifacts: [],
-          next_action: "Verify the deployed site URL from the command output or Cloudflare dashboard.",
+          artifacts: deployProduction ? [`https://${options.projectName}.pages.dev`] : [],
+          next_action: deployProduction
+            ? "Open the production URL and confirm it serves the new bundle, not just HTTP 200."
+            : "Open the preview URL from deploy output or Cloudflare dashboard and verify the page.",
           retry_command: retryCommand,
         },
         null,

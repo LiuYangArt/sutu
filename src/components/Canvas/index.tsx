@@ -955,16 +955,16 @@ export function Canvas() {
       }),
     [gpuAvailable, layers]
   );
-
   const gpuDisplayActive = gpuLayerStackPathAvailable;
+  const gpuMaxTextureDimension2D = GPUContext.getInstance().limits?.maxTextureDimension2D;
   const gpuTilingPreviewSupport = useMemo(
     () =>
       evaluateGpuTilingPreviewSupport({
         width,
         height,
-        maxTextureDimension2D: GPUContext.getInstance().limits?.maxTextureDimension2D ?? null,
+        maxTextureDimension2D: gpuMaxTextureDimension2D,
       }),
-    [height, width]
+    [gpuMaxTextureDimension2D, height, width]
   );
   const gpuTilingPreviewRuntimeSupported = !gpuDisplayActive || gpuTilingPreviewSupport.supported;
 

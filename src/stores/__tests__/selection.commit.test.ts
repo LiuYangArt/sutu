@@ -9,7 +9,7 @@ describe('SelectionStore commitSelection', () => {
     store.setLassoMode('freehand');
     store.setSelectionShape('rect');
 
-    vi.spyOn(HTMLCanvasElement.prototype as any, 'getContext').mockImplementation(function (
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (
       this: HTMLCanvasElement
     ) {
       const canvas = this as HTMLCanvasElement;
@@ -28,7 +28,7 @@ describe('SelectionStore commitSelection', () => {
           return new ImageData(new Uint8ClampedArray(width * height * 4), width, height);
         }),
       } as unknown as CanvasRenderingContext2D;
-    } as any);
+    } as unknown as typeof HTMLCanvasElement.prototype.getContext);
   });
 
   afterEach(() => {
@@ -180,5 +180,80 @@ describe('SelectionStore commitSelection', () => {
     expect(doneState.hasSelection).toBe(true);
     expect(doneState.selectionMask).not.toBeNull();
     expect(doneState.selectionPath.length).toBeGreaterThan(0);
+  });
+
+  it('lasso 贴边时会补入文档边界交点而不是逐点硬截断', () => {
+    const store = useSelectionStore.getState();
+    store.beginSelection({ x: 12, y: 32, type: 'freehand' });
+    store.addCreationPoint({ x: 12, y: 32, type: 'freehand' });
+    store.addCreationPoint({ x: -24, y: 60, type: 'freehand' });
+    store.addCreationPoint({ x: -18, y: 128, type: 'freehand' });
+    store.addCreationPoint({ x: 36, y: 180, type: 'freehand' });
+    store.addCreationPoint({ x: 92, y: 140, type: 'freehand' });
+
+    store.commitSelection(128, 192);
+
+    const state = useSelectionStore.getState();
+    expect(state.hasSelection).toBe(true);
+    expect(state.selectionPath).toHaveLength(1);
+    const contour = state.selectionPath[0] ?? [];
+    expect(contour.some((point) => point.x === 0)).toBe(true);
+    expect(contour.every((point) => point.x >= 0 && point.x <= 128)).toBe(true);
+    expect(state.bounds?.x).toBe(0);
+  });
+
+  it('椭圆选区提交时允许越界创建，但最终 path 会裁到文档范围', () => {
+    const store = useSelectionStore.getState();
+    store.setSelectionShape('circle');
+    store.beginSelection({ x: 96, y: 48, type: 'polygonal' });
+    store.updateCreationRect(
+      { x: 96, y: 48, type: 'polygonal' },
+      { x: 180, y: 210, type: 'polygonal' }
+    );
+
+    const creatingState = useSelectionStore.getState();
+    expect(creatingState.creationPoints.some((point) => point.x > 128 || point.y > 192)).toBe(true);
+
+    store.commitSelection(128, 192);
+
+    const state = useSelectionStore.getState();
+    expect(state.hasSelection).toBe(true);
+    const contour = state.selectionPath[0] ?? [];
+    expect(contour.every((point) => point.x >= 0 && point.x <= 128)).toBe(true);
+    expect(contour.every((point) => point.y >= 0 && point.y <= 192)).toBe(true);
+    expect((state.bounds?.x ?? 0) + (state.bounds?.width ?? 0)).toBeLessThanOrEqual(128);
+    expect((state.bounds?.y ?? 0) + (state.bounds?.height ?? 0)).toBeLessThanOrEqual(192);
+  });
+
+  it('移动选区时允许越过文档边界，并在提交后统一裁剪', () => {
+    useSelectionStore.setState({
+      hasSelection: true,
+      selectionMask: new ImageData(128, 128),
+      selectionPath: [
+        [
+          { x: 24, y: 24, type: 'polygonal' },
+          { x: 72, y: 24, type: 'polygonal' },
+          { x: 72, y: 72, type: 'polygonal' },
+          { x: 24, y: 72, type: 'polygonal' },
+          { x: 24, y: 24, type: 'polygonal' },
+        ],
+      ],
+      bounds: { x: 24, y: 24, width: 48, height: 48 },
+    } as Partial<ReturnType<typeof useSelectionStore.getState>>);
+
+    const store = useSelectionStore.getState();
+    store.beginMove({ x: 40, y: 40, type: 'freehand' });
+    store.updateMove({ x: -20, y: 16, type: 'freehand' }, 128, 128);
+
+    const movingState = useSelectionStore.getState();
+    expect(movingState.selectionPath[0]?.some((point) => point.x < 0)).toBe(true);
+
+    store.commitMove(128, 128);
+
+    const state = useSelectionStore.getState();
+    expect(state.hasSelection).toBe(true);
+    expect(state.selectionPath[0]?.every((point) => point.x >= 0 && point.x <= 128)).toBe(true);
+    expect(state.selectionPath[0]?.every((point) => point.y >= 0 && point.y <= 128)).toBe(true);
+    expect(state.bounds?.x).toBe(0);
   });
 });

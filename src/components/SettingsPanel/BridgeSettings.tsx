@@ -70,6 +70,7 @@ export function BridgeSettings(): JSX.Element {
   const pushToast = useToastStore((s) => s.pushToast);
   const bridge = useSettingsStore((s) => s.bridge);
   const setBridge = useSettingsStore((s) => s.setBridge);
+  const isDesktopRuntime = isTauriRuntime();
 
   const [portInput, setPortInput] = useState(String(bridge.port));
   const [enableConnection, setEnableConnection] = useState(bridge.enableConnection);
@@ -89,13 +90,17 @@ export function BridgeSettings(): JSX.Element {
     setStatus(runtime.getStatus());
   }
 
+  function disableWebBridgeRuntime(): void {
+    syncWebSocketRuntime(bridge.websocketUrl, false);
+  }
+
   useEffect(() => {
     setPortInput(String(bridge.port));
     setEnableConnection(bridge.enableConnection);
   }, [bridge.port, bridge.enableConnection]);
 
   useEffect(() => {
-    if (isTauriRuntime()) {
+    if (isDesktopRuntime) {
       const loadStatus = async () => {
         try {
           const nextStatus = await invoke<BridgeRuntimeStatus>('bridge_get_status');
@@ -109,16 +114,17 @@ export function BridgeSettings(): JSX.Element {
       return;
     }
 
-    syncWebSocketRuntime(bridge.websocketUrl, bridge.enableConnection);
-    return getWebSocketBridgeRuntime().subscribeStatus((nextStatus) => {
-      setStatus(nextStatus);
-    });
-  }, [bridge.enableConnection, bridge.websocketUrl]);
+    if (bridge.enableConnection) {
+      setBridge({ enableConnection: false });
+    }
+    disableWebBridgeRuntime();
+    return;
+  }, [bridge.enableConnection, bridge.websocketUrl, isDesktopRuntime, setBridge]);
 
   async function applyConfig(nextConfig: BridgeConfigPayload): Promise<void> {
     setBridge(nextConfig);
-    if (!isTauriRuntime()) {
-      syncWebSocketRuntime(nextConfig.websocketUrl, nextConfig.enableConnection);
+    if (!isDesktopRuntime) {
+      syncWebSocketRuntime(nextConfig.websocketUrl, false);
       return;
     }
     try {
@@ -140,7 +146,7 @@ export function BridgeSettings(): JSX.Element {
   }
 
   const commitPort = async () => {
-    if (!isTauriRuntime()) return;
+    if (!isDesktopRuntime) return;
     const parsed = parsePort(portInput);
     if (parsed === null) {
       pushToast(
@@ -162,6 +168,12 @@ export function BridgeSettings(): JSX.Element {
   };
 
   const handleEnableChange = async (checked: boolean) => {
+    if (!isDesktopRuntime) {
+      setEnableConnection(false);
+      setBridge({ enableConnection: false });
+      disableWebBridgeRuntime();
+      return;
+    }
     setIsMutating(true);
     setEnableConnection(checked);
     const nextConfig: BridgeConfigPayload = {
@@ -171,11 +183,6 @@ export function BridgeSettings(): JSX.Element {
     };
 
     setBridge(nextConfig);
-    if (!isTauriRuntime()) {
-      syncWebSocketRuntime(nextConfig.websocketUrl, checked);
-      setIsMutating(false);
-      return;
-    }
     try {
       const nextStatus = await invoke<BridgeRuntimeStatus>('bridge_set_config', {
         config: {
@@ -215,7 +222,7 @@ export function BridgeSettings(): JSX.Element {
     <div className="settings-content">
       <h3 className="settings-section-title">{t('settings.tab.blenderBridge')}</h3>
 
-      {isTauriRuntime() ? (
+      {isDesktopRuntime ? (
         <div className="settings-section">
           <label className="settings-label">{t('bridge.port')}</label>
           <div className="settings-row bridge-settings-input-row">
@@ -240,44 +247,33 @@ export function BridgeSettings(): JSX.Element {
         </div>
       ) : (
         <div className="settings-section">
-          <label className="settings-label">{t('bridge.websocketUrl')}</label>
-          <div className="settings-row bridge-settings-input-row">
-            <input
-              className="settings-number-input bridge-settings-port-input"
-              type="text"
-              aria-label={t('bridge.websocketUrl')}
-              value={bridge.websocketUrl}
-              onChange={(event) => {
-                const websocketUrl = event.target.value;
-                setBridge({ websocketUrl });
-                syncWebSocketRuntime(websocketUrl, enableConnection);
-              }}
-              onBlur={() => {
-                syncWebSocketRuntime(bridge.websocketUrl, enableConnection);
-              }}
-            />
+          <label className="settings-label">{t('bridge.webUnsupported.title')}</label>
+          <div className="bridge-settings-runtime">
+            <p className="settings-description">{t('bridge.webUnsupported.description')}</p>
           </div>
         </div>
       )}
 
-      <div className="settings-section">
-        <label className="settings-label">{t('bridge.enableConnection')}</label>
-        <div className="settings-row">
-          <span className="settings-description">{t('bridge.enableConnection')}</span>
-          <label className="toggle-switch" title={t('bridge.enableConnection')}>
-            <input
-              type="checkbox"
-              aria-label={t('bridge.enableConnection')}
-              checked={enableConnection}
-              disabled={isMutating}
-              onChange={(event) => {
-                void handleEnableChange(event.target.checked);
-              }}
-            />
-            <span className="toggle-slider" />
-          </label>
+      {isDesktopRuntime ? (
+        <div className="settings-section">
+          <label className="settings-label">{t('bridge.enableConnection')}</label>
+          <div className="settings-row">
+            <span className="settings-description">{t('bridge.enableConnection')}</span>
+            <label className="toggle-switch" title={t('bridge.enableConnection')}>
+              <input
+                type="checkbox"
+                aria-label={t('bridge.enableConnection')}
+                checked={enableConnection}
+                disabled={isMutating}
+                onChange={(event) => {
+                  void handleEnableChange(event.target.checked);
+                }}
+              />
+              <span className="toggle-slider" />
+            </label>
+          </div>
         </div>
-      </div>
+      ) : null}
 
       <div className="settings-section">
         <label className="settings-label">{t('bridge.status.label')}</label>
@@ -285,14 +281,16 @@ export function BridgeSettings(): JSX.Element {
           <div className="bridge-settings-runtime-row">
             <span>{t('bridge.status.label')}</span>
             <span className={`bridge-settings-status-pill ${statusToneClass}`}>
-              {t(statusLabelKey)}
+              {isDesktopRuntime ? t(statusLabelKey) : t('bridge.webUnsupported.badge')}
             </span>
           </div>
-          <div className="bridge-settings-runtime-row">
-            <span>{t('bridge.transport.label')}</span>
-            <span className="bridge-settings-meta-value">{transportLabel}</span>
-          </div>
-          {status?.lastError?.message ? (
+          {isDesktopRuntime ? (
+            <div className="bridge-settings-runtime-row">
+              <span>{t('bridge.transport.label')}</span>
+              <span className="bridge-settings-meta-value">{transportLabel}</span>
+            </div>
+          ) : null}
+          {isDesktopRuntime && status?.lastError?.message ? (
             <p className="bridge-settings-error-message">{status.lastError.message}</p>
           ) : null}
         </div>

@@ -212,32 +212,44 @@ if /i not "!confirm!"=="Y" (
 )
 
 echo.
-echo Pushing...
-git push origin "!release_branch!" "!release_tag!"
+echo Pushing release branch...
+git push origin "!release_branch!"
 if not !errorlevel! equ 0 (
     echo.
-    echo [ERROR] Push failed. Check network and git config.
+    echo [ERROR] Branch push failed. Check network and git config.
     echo Retry with:
-    echo   git push origin !release_branch! !release_tag!
+    echo   git push origin !release_branch!
     call :maybe_pause
     goto :eof
 )
 
 set "remote_branch_ref="
-set "remote_tag_ref="
 for /f %%i in ('git ls-remote --heads origin "refs/heads/!release_branch!" 2^>nul') do set "remote_branch_ref=%%i"
-for /f %%i in ('git ls-remote --tags origin "refs/tags/!release_tag!" 2^>nul') do set "remote_tag_ref=%%i"
 
 if not defined remote_branch_ref (
-    echo [ERROR] Push command returned success, but remote branch !release_branch! was not found.
+    echo [ERROR] Branch push returned success, but remote branch !release_branch! was not found.
     echo Please verify remote state before continuing.
     call :maybe_pause
     set "vtype="
     goto menu
 )
 
+echo Pushing release tag...
+git push origin "refs/tags/!release_tag!:refs/tags/!release_tag!"
+if not !errorlevel! equ 0 (
+    echo.
+    echo [ERROR] Tag push failed. GitHub release workflow is triggered by the tag push.
+    echo Retry with:
+    echo   git push origin refs/tags/!release_tag!:refs/tags/!release_tag!
+    call :maybe_pause
+    goto :eof
+)
+
+set "remote_tag_ref="
+for /f %%i in ('git ls-remote --tags origin "refs/tags/!release_tag!" 2^>nul') do set "remote_tag_ref=%%i"
+
 if not defined remote_tag_ref (
-    echo [ERROR] Push command returned success, but remote tag !release_tag! was not found.
+    echo [ERROR] Tag push returned success, but remote tag !release_tag! was not found.
     echo Please verify remote state before continuing.
     call :maybe_pause
     set "vtype="
@@ -269,7 +281,7 @@ if "!WEB_DEPLOY_OK!"=="1" (
 )
 
 if "!WEB_DEPLOY_OK!"=="1" (
-    echo Building web bundle (VITE_RUNTIME_TARGET=web)...
+    echo Building web bundle ^(VITE_RUNTIME_TARGET=web^)...
     set "VITE_RUNTIME_TARGET=web"
     call pnpm run build:dev
     if errorlevel 1 (
@@ -290,17 +302,11 @@ if "!WEB_DEPLOY_OK!"=="1" (
 
 if "!WEB_DEPLOY_OK!"=="1" (
     set "WEB_DEPLOY_COMMIT_HASH="
-    set "WEB_DEPLOY_COMMIT_MESSAGE="
     for /f %%i in ('git rev-parse HEAD 2^>nul') do set "WEB_DEPLOY_COMMIT_HASH=%%i"
-    for /f "delims=" %%i in ('git log -1 --pretty^=%%s 2^>nul') do set "WEB_DEPLOY_COMMIT_MESSAGE=%%i"
 
-    echo Deploying to Cloudflare Pages project: !CF_PAGES_PROJECT! (branch: !CF_PAGES_PRODUCTION_BRANCH!)
+    echo Deploying to Cloudflare Pages project: !CF_PAGES_PROJECT! ^(branch: !CF_PAGES_PRODUCTION_BRANCH!^)
     if defined WEB_DEPLOY_COMMIT_HASH (
-        if defined WEB_DEPLOY_COMMIT_MESSAGE (
-            call wrangler pages deploy dist --project-name "!CF_PAGES_PROJECT!" --branch "!CF_PAGES_PRODUCTION_BRANCH!" --commit-hash "!WEB_DEPLOY_COMMIT_HASH!" --commit-message "!WEB_DEPLOY_COMMIT_MESSAGE!" --commit-dirty=true
-        ) else (
-            call wrangler pages deploy dist --project-name "!CF_PAGES_PROJECT!" --branch "!CF_PAGES_PRODUCTION_BRANCH!" --commit-hash "!WEB_DEPLOY_COMMIT_HASH!" --commit-dirty=true
-        )
+        call wrangler pages deploy dist --project-name "!CF_PAGES_PROJECT!" --branch "!CF_PAGES_PRODUCTION_BRANCH!" --commit-hash "!WEB_DEPLOY_COMMIT_HASH!" --commit-dirty=true
     ) else (
         call wrangler pages deploy dist --project-name "!CF_PAGES_PROJECT!" --branch "!CF_PAGES_PRODUCTION_BRANCH!" --commit-dirty=true
     )

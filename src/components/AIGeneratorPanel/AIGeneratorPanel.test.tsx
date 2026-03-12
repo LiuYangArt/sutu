@@ -12,6 +12,12 @@ import {
   type AiGenerationSettings,
 } from '@/types/ai';
 
+type TestWindow = Window & {
+  __loadLayerImages?: (layersData: unknown[]) => Promise<void>;
+  __getFlattenedImage?: unknown;
+  __canvasResize?: unknown;
+};
+
 const aiClientMocks = vi.hoisted(() => ({
   generate: vi.fn(),
   testConnection: vi.fn(),
@@ -65,6 +71,12 @@ function createDeferred<T>() {
     reject = rejectPromise;
   });
   return { promise, resolve, reject };
+}
+
+function attachLoadLayerImagesMock() {
+  const loadLayerImages = vi.fn().mockResolvedValue(undefined);
+  (window as TestWindow).__loadLayerImages = loadLayerImages as TestWindow['__loadLayerImages'];
+  return loadLayerImages;
 }
 
 function buildAiSettings(): AiGenerationSettings {
@@ -184,6 +196,7 @@ function seedI18n(): void {
 
 describe('AIGeneratorPanel', () => {
   beforeEach(() => {
+    const testWindow = window as TestWindow;
     aiClientMocks.generate.mockReset();
     aiClientMocks.testConnection.mockReset();
     seedI18n();
@@ -209,9 +222,9 @@ describe('AIGeneratorPanel', () => {
       ...state,
       toasts: [],
     }));
-    (window as Window & { __loadLayerImages?: unknown }).__loadLayerImages = undefined;
-    (window as Window & { __getFlattenedImage?: unknown }).__getFlattenedImage = undefined;
-    (window as Window & { __canvasResize?: unknown }).__canvasResize = undefined;
+    testWindow.__loadLayerImages = undefined;
+    testWindow.__getFlattenedImage = undefined;
+    testWindow.__canvasResize = undefined;
   });
 
   it('calls canvas resize when Smart Ratio is clicked', () => {
@@ -278,9 +291,7 @@ describe('AIGeneratorPanel', () => {
 
   it('generates text2img with auto ratio from canvas', async () => {
     aiClientMocks.generate.mockResolvedValue(ONE_PIXEL_PNG_DATA_URL);
-    const loadLayerImages = vi.fn().mockResolvedValue(undefined);
-    (window as Window & { __loadLayerImages?: typeof loadLayerImages }).__loadLayerImages =
-      loadLayerImages;
+    const loadLayerImages = attachLoadLayerImagesMock();
 
     render(<AIGeneratorPanel />);
 
@@ -296,11 +307,25 @@ describe('AIGeneratorPanel', () => {
     await waitFor(() => expect(loadLayerImages).toHaveBeenCalledTimes(1));
   });
 
+  it('triggers generate with Ctrl+Enter in prompt textarea', async () => {
+    aiClientMocks.generate.mockResolvedValue(ONE_PIXEL_PNG_DATA_URL);
+    const loadLayerImages = attachLoadLayerImagesMock();
+
+    render(<AIGeneratorPanel />);
+
+    fireEvent.keyDown(screen.getByRole('textbox'), {
+      key: 'Enter',
+      code: 'Enter',
+      ctrlKey: true,
+    });
+
+    await waitFor(() => expect(aiClientMocks.generate).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(loadLayerImages).toHaveBeenCalledTimes(1));
+  });
+
   it('applies PS-style selection region placement for text2img import', async () => {
     aiClientMocks.generate.mockResolvedValue(ONE_PIXEL_PNG_DATA_URL);
-    const loadLayerImages = vi.fn().mockResolvedValue(undefined);
-    (window as Window & { __loadLayerImages?: typeof loadLayerImages }).__loadLayerImages =
-      loadLayerImages;
+    const loadLayerImages = attachLoadLayerImagesMock();
 
     useSelectionStore.setState((state) => ({
       ...state,
@@ -360,9 +385,7 @@ describe('AIGeneratorPanel', () => {
     aiClientMocks.generate
       .mockImplementationOnce(() => firstTask.promise)
       .mockImplementationOnce(() => secondTask.promise);
-    const loadLayerImages = vi.fn().mockResolvedValue(undefined);
-    (window as Window & { __loadLayerImages?: typeof loadLayerImages }).__loadLayerImages =
-      loadLayerImages;
+    const loadLayerImages = attachLoadLayerImagesMock();
 
     render(<AIGeneratorPanel />);
 
@@ -371,6 +394,8 @@ describe('AIGeneratorPanel', () => {
     fireEvent.click(generateButton);
 
     expect(generateButton).not.toBeDisabled();
+    expect(generateButton).toHaveClass('ai-generator-btn--generate');
+    expect(generateButton).toHaveClass('ai-generator-btn--busy');
     await waitFor(() => expect(screen.getByText('Generating 2 images')).toBeInTheDocument());
 
     secondTask.resolve(ONE_PIXEL_PNG_DATA_URL);
@@ -382,6 +407,7 @@ describe('AIGeneratorPanel', () => {
     await waitFor(() =>
       expect(screen.getByTestId('ai-generate-action')).toHaveTextContent('Generate')
     );
+    expect(screen.getByTestId('ai-generate-action')).not.toHaveClass('ai-generator-btn--busy');
 
     const firstImportedLayerId = (loadLayerImages.mock.calls[0]?.[0]?.[0]?.id ?? '') as string;
     const secondImportedLayerId = (loadLayerImages.mock.calls[1]?.[0]?.[0]?.id ?? '') as string;
@@ -395,9 +421,7 @@ describe('AIGeneratorPanel', () => {
     const pendingTasks = Array.from({ length: 10 }, () => createDeferred<string>());
     let callIndex = 0;
     aiClientMocks.generate.mockImplementation(() => pendingTasks[callIndex++]!.promise);
-    const loadLayerImages = vi.fn().mockResolvedValue(undefined);
-    (window as Window & { __loadLayerImages?: typeof loadLayerImages }).__loadLayerImages =
-      loadLayerImages;
+    const loadLayerImages = attachLoadLayerImagesMock();
 
     render(<AIGeneratorPanel />);
     const generateButton = screen.getByTestId('ai-generate-action');

@@ -1,22 +1,17 @@
 #!/usr/bin/env node
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { callJsonWithAi, hasAiProvider, resolveAiProviderConfig } from './lib/ai-provider-client.mjs';
-import { renderTodoMarkdown } from './lib/todo-parser.mjs';
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = dirname(SCRIPT_DIR);
-const TODO_FILE_PATH = resolveTodoFilePath(process.env.ISSUE_TODO_FILE_PATH);
 const LOOKBACK_HOURS = Number.parseInt(process.env.ISSUE_LOOKBACK_HOURS || '8', 10);
 const DUPLICATE_CONFIDENCE = Number.parseFloat(process.env.ISSUE_DUPLICATE_CONFIDENCE || '0.92');
 const DUPLICATE_SIMILARITY = Number.parseFloat(process.env.ISSUE_DUPLICATE_SIMILARITY || '0.78');
 const TRIAGE_MODE = (process.env.ISSUE_TRIAGE_MODE || 'incremental').trim().toLowerCase();
 const DRY_RUN_CLOSE = /^(1|true|yes)$/i.test(process.env.ISSUE_TRIAGE_DRY_RUN_CLOSE || 'true');
-const SKIP_GIT_WRITE = /^(1|true|yes)$/i.test(process.env.ISSUE_TRIAGE_SKIP_GIT || 'false');
-const SKIP_TODO_SYNC = /^(1|true|yes)$/i.test(process.env.ISSUE_TRIAGE_SKIP_TODO_SYNC || 'false');
 const READ_ONLY = /^(1|true|yes)$/i.test(process.env.ISSUE_TRIAGE_READONLY || 'false');
 
 const PRIORITY_LABELS = ['priority:p0', 'priority:p1', 'priority:p2', 'priority:p3'];
@@ -37,11 +32,6 @@ function log(message) {
   process.stdout.write(`[issue-triage] ${message}\n`);
 }
 
-function resolveTodoFilePath(rawPath) {
-  const normalized = String(rawPath || '').trim().replace(/\\/g, '/');
-  return normalized || 'docs/todo/issues.md';
-}
-
 function runCommand(bin, args, { allowFailure = false, cwd = PROJECT_ROOT } = {}) {
   const result = spawnSync(bin, args, {
     cwd,
@@ -58,10 +48,6 @@ function runCommand(bin, args, { allowFailure = false, cwd = PROJECT_ROOT } = {}
 
 function runGh(args, options = {}) {
   return runCommand('gh', args, options);
-}
-
-function runGit(args, options = {}) {
-  return runCommand('git', args, options);
 }
 
 function readJsonFromGh(args) {
@@ -289,16 +275,6 @@ async function aiDuplicateDecision(config, sourceIssue, candidateIssue) {
   });
 }
 
-function issuePriorityFromLabels(issue, fallbackPriorityLabel) {
-  const labels = getIssueLabelNames(issue);
-  for (const item of PRIORITY_LABELS) {
-    if (labels.includes(item)) {
-      return item;
-    }
-  }
-  return fallbackPriorityLabel;
-}
-
 function ensureLabelSet() {
   const current = readJsonFromGh(['label', 'list', '--limit', '200', '--json', 'name']);
   const existing = new Set((current || []).map((item) => item.name));
@@ -325,21 +301,6 @@ function listOpenIssues() {
     '500',
     '--json',
     'number,title,body,labels,createdAt,updatedAt,url',
-  ]);
-}
-
-function listClosedDuplicateIssues() {
-  return readJsonFromGh([
-    'issue',
-    'list',
-    '--state',
-    'closed',
-    '--label',
-    'duplicate',
-    '--limit',
-    '40',
-    '--json',
-    'number,title,url,closedAt',
   ]);
 }
 
@@ -512,105 +473,11 @@ async function runDuplicateDetection({ aiConfig, allOpenIssues, targetIssues }) 
   return { closed, candidates, aiFailures };
 }
 
-function sortIssuesForTodo(issues) {
-  return [...issues].sort((left, right) => {
-    const leftTime = new Date(left.updatedAt || left.createdAt || 0).getTime();
-    const rightTime = new Date(right.updatedAt || right.createdAt || 0).getTime();
-    return rightTime - leftTime;
-  });
-}
-
-function buildTodoPayload(allOpenIssues, closedDuplicates) {
-  const sections = { p0: [], p1: [], p2: [], p3: [] };
-
-  for (const issue of allOpenIssues) {
-    const issueType = parseIssueType(issue);
-    const priority = computePriority(issue, issueType);
-    const priorityLabel = issuePriorityFromLabels(issue, priority.label);
-    const key = priorityLabel.replace('priority:', '');
-
-    const labels = getIssueLabelNames(issue);
-    sections[key].push({
-      number: issue.number,
-      title: issue.title,
-      url: issue.url,
-      labels,
-      reason: priority.reason,
-      updatedAt: issue.updatedAt || issue.createdAt || '',
-    });
-  }
-
-  for (const key of Object.keys(sections)) {
-    sections[key] = sortIssuesForTodo(sections[key]);
-  }
-
-  const duplicates = (closedDuplicates || []).map((item) => ({
-    number: item.number,
-    title: item.title,
-    url: item.url,
-    canonicalNumber: null,
-  }));
-
-  return { sections, duplicates };
-}
-
-function writeTodoFile(markdown) {
-  const fullPath = join(PROJECT_ROOT, TODO_FILE_PATH);
-  const dir = dirname(fullPath);
-  if (!existsSync(dir)) {
-    mkdirSync(dir, { recursive: true });
-  }
-
-  const previous = existsSync(fullPath) ? readFileSync(fullPath, 'utf-8') : '';
-  if (previous === markdown) {
-    return { changed: false, fullPath };
-  }
-  writeFileSync(fullPath, markdown, 'utf-8');
-  return { changed: true, fullPath };
-}
-
-function commitAndPushTodo(defaultBranch) {
-  const commitMessage = `chore(issue-bot): update ${TODO_FILE_PATH}`;
-  runGit(['add', TODO_FILE_PATH]);
-  const commitResult = runGit(['commit', '-m', commitMessage], { allowFailure: true });
-  if (commitResult.status !== 0) {
-    log('No git commit created for todo update.');
-    return;
-  }
-
-  const directPush = runGit(['push', 'origin', `HEAD:${defaultBranch}`], { allowFailure: true });
-  if (directPush.status === 0) {
-    log(`Pushed todo update directly to ${defaultBranch}.`);
-    return;
-  }
-
-  const timestamp = new Date().toISOString().replace(/[-:TZ.]/g, '').slice(0, 14);
-  const fallbackBranch = `bot/issue-todo-${timestamp}`;
-  runGit(['checkout', '-b', fallbackBranch]);
-  runGit(['push', '-u', 'origin', fallbackBranch]);
-  const prTitle = commitMessage;
-  const prBody = [
-    'Auto-generated fallback PR because direct push was blocked.',
-    '',
-    '- Source: issue-triage workflow',
-    `- Generated at: ${new Date().toISOString()}`,
-  ].join('\n');
-  runGh(
-    ['pr', 'create', '--base', defaultBranch, '--head', fallbackBranch, '--title', prTitle, '--body', prBody],
-    { allowFailure: true },
-  );
-  log(`Direct push blocked. Opened fallback branch ${fallbackBranch}.`);
-}
-
 async function main() {
   log(`Mode: ${TRIAGE_MODE}`);
   if (READ_ONLY) {
     log('Running in read-only mode. No issue/comment/label mutations will be applied.');
   }
-
-  const repoInfo = readJsonFromGh(['repo', 'view', '--json', 'nameWithOwner,defaultBranchRef']);
-  const repository = repoInfo?.nameWithOwner || '';
-  const defaultBranch = repoInfo?.defaultBranchRef?.name || 'master';
 
   ensureLabelSet();
   const allOpenIssues = listOpenIssues();
@@ -629,37 +496,6 @@ async function main() {
   }
 
   const duplicateStats = await runDuplicateDetection({ aiConfig, allOpenIssues, targetIssues });
-
-  if (TRIAGE_MODE === 'retry') {
-    log(`Skip ${TODO_FILE_PATH} update in retry mode to reduce write frequency.`);
-  } else if (SKIP_TODO_SYNC) {
-    log(`Skip ${TODO_FILE_PATH} update because ISSUE_TRIAGE_SKIP_TODO_SYNC is enabled.`);
-    if (!existsSync(join(PROJECT_ROOT, TODO_FILE_PATH))) {
-      log(`Warning: ${TODO_FILE_PATH} is missing and sync is disabled; downstream ranking will fallback to open issues.`);
-    }
-  } else {
-    const refreshedOpenIssues = listOpenIssues();
-    const closedDuplicates = listClosedDuplicateIssues();
-    const todoPayload = buildTodoPayload(refreshedOpenIssues, closedDuplicates);
-    const markdown = renderTodoMarkdown({
-      generatedAt: new Date().toISOString(),
-      repository,
-      sections: todoPayload.sections,
-      duplicates: todoPayload.duplicates,
-    });
-
-    const writeResult = writeTodoFile(markdown);
-    if (writeResult.changed) {
-      log(`Updated ${TODO_FILE_PATH}`);
-      if (!SKIP_GIT_WRITE && !READ_ONLY) {
-        commitAndPushTodo(defaultBranch);
-      } else {
-        log('Skip git write or read-only mode is enabled; not committing todo changes.');
-      }
-    } else {
-      log(`${TODO_FILE_PATH} unchanged.`);
-    }
-  }
 
   log(
     `Summary: classified=${classifiedCount}, duplicate_closed=${duplicateStats.closed}, duplicate_candidates=${duplicateStats.candidates}, ai_failures=${duplicateStats.aiFailures}`,

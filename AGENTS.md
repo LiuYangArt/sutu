@@ -187,7 +187,7 @@ dev/dev.bat cleanup-web-preview # 清理分支 preview 部署
 - **快捷键规范**: [unified-shortcuts.md](/docs/standards/unified-shortcuts.md)
 - **开发环境搭建**: [development-setup.md](/docs/development-setup.md)
 - **Web 部署运行手册**: [cloudflare-pages-web-deploy-runbook.md](/docs/development/cloudflare-pages-web-deploy-runbook.md)
-- **任务列表**: [issues.md](/docs/todo/issues.md)
+- **任务列表**: [development-roadmap.md](/docs/todo/development-roadmap.md)
 - **GPU 画笔系统归档**: [2026-02-05-gpu-first-brush-design.md](/docs/design/done/2026-02-05-gpu-first-brush-design.md)
 - **项目灵感**: [project_idea.md](file:///f:/CodeProjects/PaintBoard/docs/project_idea.md)
 - **DEBUG经验**: @docs/postmortem/

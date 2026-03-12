@@ -67,7 +67,7 @@ export const AI_PROVIDER_TEMPLATE_MAP: Record<ProviderKind, { baseUrl: string; m
   },
   gptgod: {
     baseUrl: 'https://api.gptgod.online',
-    model: 'gpt-image-1',
+    model: DEFAULT_GEMINI_IMAGE_PREVIEW_MODEL,
   },
 };
 

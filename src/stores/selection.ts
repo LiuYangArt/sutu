@@ -1,6 +1,11 @@
 import { create } from 'zustand';
 import { combineMasks, traceMaskToPaths } from '@/utils/selectionAlgorithms';
-import { simplifyPath, drawSmoothMaskPath } from '@/utils/pathSmoothing';
+import {
+  calculateBounds,
+  pathToMask,
+  resolveSelectionGeometryFromContours,
+  resolveSelectionGeometryFromMask,
+} from './selectionGeometry';
 
 /**
  * Selection mode for boolean operations
@@ -344,136 +349,6 @@ interface SelectionState {
 }
 
 /**
- * Convert a closed path to a bitmap mask using Canvas 2D fill
- */
-function pathToMask(path: SelectionPoint[], width: number, height: number): ImageData {
-  if (path.length === 0) {
-    return new ImageData(width, height);
-  }
-
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  for (const pt of path) {
-    minX = Math.min(minX, pt.x);
-    minY = Math.min(minY, pt.y);
-    maxX = Math.max(maxX, pt.x);
-    maxY = Math.max(maxY, pt.y);
-  }
-
-  const originX = Math.max(0, Math.floor(minX) - 1);
-  const originY = Math.max(0, Math.floor(minY) - 1);
-  const endX = Math.min(width, Math.ceil(maxX) + 2);
-  const endY = Math.min(height, Math.ceil(maxY) + 2);
-  const localWidth = Math.max(1, endX - originX);
-  const localHeight = Math.max(1, endY - originY);
-
-  const canvas = document.createElement('canvas');
-  canvas.width = localWidth;
-  canvas.height = localHeight;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) {
-    return new ImageData(width, height);
-  }
-
-  // Fill the path
-  ctx.fillStyle = 'white';
-  ctx.beginPath();
-
-  if (path.length > 0) {
-    const start = path[0];
-    if (start) {
-      ctx.moveTo(start.x - originX, start.y - originY);
-      let buffer: SelectionPoint[] = [
-        {
-          ...start,
-          x: start.x - originX,
-          y: start.y - originY,
-        },
-      ];
-
-      for (let i = 1; i < path.length; i++) {
-        const p = path[i];
-        if (p) {
-          const localPoint: SelectionPoint = {
-            ...p,
-            x: p.x - originX,
-            y: p.y - originY,
-          };
-          if (p.type === 'polygonal') {
-            if (buffer.length > 1) {
-              const simplified = simplifyPath(buffer, 1.5);
-              drawSmoothMaskPath(ctx, simplified, false);
-            }
-            ctx.lineTo(localPoint.x, localPoint.y);
-            buffer = [localPoint];
-          } else {
-            buffer.push(localPoint);
-          }
-        }
-      }
-
-      if (buffer.length > 1) {
-        const simplified = simplifyPath(buffer, 1.5);
-        drawSmoothMaskPath(ctx, simplified, false);
-      }
-
-      ctx.closePath();
-      ctx.fill();
-    }
-  }
-
-  const localMask = ctx.getImageData(0, 0, localWidth, localHeight);
-  if (originX === 0 && originY === 0 && localWidth === width && localHeight === height) {
-    return localMask;
-  }
-
-  const fullMask = new ImageData(width, height);
-  const fullData = fullMask.data;
-  const localData = localMask.data;
-  for (let y = 0; y < localHeight; y += 1) {
-    const srcStart = y * localWidth * 4;
-    const srcEnd = srcStart + localWidth * 4;
-    const dstStart = ((y + originY) * width + originX) * 4;
-    fullData.set(localData.subarray(srcStart, srcEnd), dstStart);
-  }
-  return fullMask;
-}
-
-/**
- * Calculate bounding box from path points (multiple contours)
- */
-function calculateBounds(paths: SelectionPoint[][]): SelectionBounds | null {
-  if (paths.length === 0) return null;
-
-  let minX = Infinity,
-    minY = Infinity,
-    maxX = -Infinity,
-    maxY = -Infinity;
-  let hasPoints = false;
-
-  for (const path of paths) {
-    for (const pt of path) {
-      minX = Math.min(minX, pt.x);
-      minY = Math.min(minY, pt.y);
-      maxX = Math.max(maxX, pt.x);
-      maxY = Math.max(maxY, pt.y);
-      hasPoints = true;
-    }
-  }
-
-  if (!hasPoints) return null;
-
-  return {
-    x: minX,
-    y: minY,
-    width: maxX - minX,
-    height: maxY - minY,
-  };
-}
-
-/**
  * Create rectangle path from two corner points
  */
 function createRectPath(start: SelectionPoint, end: SelectionPoint): SelectionPoint[] {
@@ -491,39 +366,6 @@ function createRectPath(start: SelectionPoint, end: SelectionPoint): SelectionPo
   ];
 
   return points.map((p) => ({ ...p, type: 'polygonal' }));
-}
-
-function clampCoordinate(value: number, max: number): number {
-  const safeMax = Number.isFinite(max) ? Math.max(0, max) : 0;
-  return Math.min(Math.max(value, 0), safeMax);
-}
-
-function clampPointToDocument(
-  point: SelectionPoint,
-  docWidth: number,
-  docHeight: number
-): SelectionPoint {
-  return {
-    ...point,
-    x: clampCoordinate(point.x, docWidth),
-    y: clampCoordinate(point.y, docHeight),
-  };
-}
-
-function clampPathToDocument(
-  path: SelectionPoint[],
-  docWidth: number,
-  docHeight: number
-): SelectionPoint[] {
-  return path.map((point) => clampPointToDocument(point, docWidth, docHeight));
-}
-
-function clampContoursToDocument(
-  contours: SelectionPoint[][],
-  docWidth: number,
-  docHeight: number
-): SelectionPoint[][] {
-  return contours.map((path) => clampPathToDocument(path, docWidth, docHeight));
 }
 
 /**
@@ -626,7 +468,7 @@ export const useSelectionStore = create<SelectionState>()((set, get) => ({
 
   commitSelection: (documentWidth, documentHeight) => {
     const state = get();
-    const path = clampPathToDocument(state.creationPoints, documentWidth, documentHeight);
+    const path = state.creationPoints.map((point) => ({ ...point }));
 
     // Need at least 3 points to form a valid selection
     if (path.length < 3) {
@@ -644,29 +486,31 @@ export const useSelectionStore = create<SelectionState>()((set, get) => ({
       state.selectionMode === 'new' || !state.hasSelection || !state.selectionMask;
 
     if (isNewSelection) {
-      const finalPath: SelectionPoint[][] = [path.map((p) => ({ ...p }))];
-      const bounds = calculateBounds(finalPath);
-      const hasSelection = finalPath.length > 0 && !!bounds;
+      const resolvedGeometry = resolveSelectionGeometryFromContours(
+        [path],
+        documentWidth,
+        documentHeight
+      );
       const buildId = state.selectionMaskBuildId + 1;
 
       set({
-        hasSelection,
+        hasSelection: resolvedGeometry.hasSelection,
         selectionMask: null,
-        selectionMaskPending: hasSelection,
+        selectionMaskPending: resolvedGeometry.hasSelection,
         selectionMaskBuildId: buildId,
-        selectionPath: hasSelection ? finalPath : [],
-        bounds: hasSelection ? bounds : null,
+        selectionPath: resolvedGeometry.selectionPath,
+        bounds: resolvedGeometry.bounds,
         isCreating: false,
         creationPoints: [],
         previewPoint: null,
         creationStart: null,
       });
 
-      if (!hasSelection) {
+      if (!resolvedGeometry.hasSelection) {
         return;
       }
 
-      const pathForMask = finalPath[0]!.map((p) => ({ ...p }));
+      const pathForMask = resolvedGeometry.selectionPath[0]!.map((p) => ({ ...p }));
       void (async () => {
         let mask = await rasterizeSelectionMaskInWorker(pathForMask, documentWidth, documentHeight);
         if (!mask) {
@@ -678,13 +522,18 @@ export const useSelectionStore = create<SelectionState>()((set, get) => ({
           mask = pathToMask(pathForMask, documentWidth, documentHeight);
         }
 
+        const resolvedMaskGeometry = resolveSelectionGeometryFromMask(mask);
+
         set((current) => {
           if (current.selectionMaskBuildId !== buildId || !current.hasSelection) {
             return current;
           }
           return {
-            selectionMask: mask,
+            hasSelection: resolvedMaskGeometry.hasSelection,
+            selectionMask: resolvedMaskGeometry.selectionMask,
             selectionMaskPending: false,
+            selectionPath: resolvedMaskGeometry.selectionPath,
+            bounds: resolvedMaskGeometry.bounds,
           };
         });
       })();
@@ -735,15 +584,13 @@ export const useSelectionStore = create<SelectionState>()((set, get) => ({
         if (current.selectionMaskBuildId !== buildId) {
           return current;
         }
-        const clampedPath = clampContoursToDocument(result.path, documentWidth, documentHeight);
-        const bounds = calculateBounds(clampedPath);
-        const hasSelection = clampedPath.length > 0 && !!bounds;
+        const resolvedGeometry = resolveSelectionGeometryFromMask(result.mask, result.path);
         return {
-          hasSelection,
-          selectionMask: hasSelection ? result.mask : null,
+          hasSelection: resolvedGeometry.hasSelection,
+          selectionMask: resolvedGeometry.selectionMask,
           selectionMaskPending: false,
-          selectionPath: hasSelection ? clampedPath : [],
-          bounds: hasSelection ? bounds : null,
+          selectionPath: resolvedGeometry.selectionPath,
+          bounds: resolvedGeometry.bounds,
         };
       });
     })();
@@ -863,24 +710,13 @@ export const useSelectionStore = create<SelectionState>()((set, get) => ({
     });
   },
 
-  updateMove: (currentPoint, docWidth, docHeight) => {
+  updateMove: (currentPoint, _docWidth, _docHeight) => {
     const state = get();
     if (!state.isMoving || !state.moveStartPoint || !state.originalBounds) return;
 
     // Calculate offset
-    let deltaX = currentPoint.x - state.moveStartPoint.x;
-    let deltaY = currentPoint.y - state.moveStartPoint.y;
-
-    // Constrain to canvas bounds
-    const newX = state.originalBounds.x + deltaX;
-    const newY = state.originalBounds.y + deltaY;
-    const w = state.originalBounds.width;
-    const h = state.originalBounds.height;
-
-    if (newX < 0) deltaX -= newX;
-    if (newY < 0) deltaY -= newY;
-    if (newX + w > docWidth) deltaX -= newX + w - docWidth;
-    if (newY + h > docHeight) deltaY -= newY + h - docHeight;
+    const deltaX = currentPoint.x - state.moveStartPoint.x;
+    const deltaY = currentPoint.y - state.moveStartPoint.y;
 
     // Translate path points (handle multiple contours)
     const newPath = state.originalPath.map((contour) =>
@@ -899,47 +735,19 @@ export const useSelectionStore = create<SelectionState>()((set, get) => ({
   commitMove: (docWidth, docHeight) => {
     const state = get();
     if (!state.isMoving) return;
-
-    // Regenerate mask from new path
-    // Need to handle multiple contours for mask generation if we supported holes in pathToMask,
-    // but pathToMask currently only takes SelectionPoint[].
-    // Since we just translated the mask, we should ideally translate the bitmap or re-render.
-    // For now, let's re-render all contours.
-    // Optimization: composite multiple paths.
-
-    // Create new mask
-    const canvas = document.createElement('canvas');
-    canvas.width = docWidth;
-    canvas.height = docHeight;
-    const ctx = canvas.getContext('2d')!;
-    ctx.fillStyle = 'white';
-
-    // Draw all contours
-    ctx.beginPath();
-    for (const contour of state.selectionPath) {
-      if (contour.length > 0 && contour[0]) {
-        ctx.moveTo(contour[0].x, contour[0].y);
-        for (let i = 1; i < contour.length; i++) {
-          const pt = contour[i];
-          if (pt) {
-            ctx.lineTo(pt.x, pt.y);
-          }
-        }
-        ctx.closePath();
-      }
-    }
-    // "evenodd" fill rule handles holes correctly if paths are oriented correctly,
-    // or just filling them all if they are separate islands.
-    // traceMaskToPaths usually returns islands. Holes might be tricky.
-    // For now assume standard fill.
-    ctx.fill('evenodd');
-
-    const mask = ctx.getImageData(0, 0, docWidth, docHeight);
+    const resolvedGeometry = resolveSelectionGeometryFromContours(
+      state.selectionPath,
+      docWidth,
+      docHeight
+    );
 
     set({
-      selectionMask: mask,
+      hasSelection: resolvedGeometry.hasSelection,
+      selectionMask: resolvedGeometry.selectionMask,
       selectionMaskPending: false,
       selectionMaskBuildId: state.selectionMaskBuildId + 1,
+      selectionPath: resolvedGeometry.selectionPath,
+      bounds: resolvedGeometry.bounds,
       isMoving: false,
       moveStartPoint: null,
       originalPath: [],

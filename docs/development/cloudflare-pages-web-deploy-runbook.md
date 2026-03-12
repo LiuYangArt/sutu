@@ -59,10 +59,20 @@ set CF_PAGES_PROJECT=sutu-web-mvp
 dev\dev.bat deploy-web-production
 ```
 
+PowerShell automation / non-interactive 推荐入口：
+
+```powershell
+$env:CF_PAGES_PROJECT = "sutu-web-mvp"
+powershell -NoProfile -ExecutionPolicy Bypass -File .\dev\dev.ps1 deploy-web-production
+```
+
 行为说明：
 
 - `deploy-web-production` 会先构建 Web 包，再显式以 `master` 作为 `--branch` 执行 Pages 部署。
 - 命令要求当前 Git 分支必须是 production branch（默认 `master`），否则直接失败，避免误发。
+- 部署完成后应同时验证：
+  - 单次 deployment URL 可访问
+  - `https://sutu-web-mvp.pages.dev` 已切到新 bundle，而不是只返回 `200`
 - 生产地址固定为：
   - `https://sutu-web-mvp.pages.dev`
 
@@ -108,6 +118,13 @@ dev\publish_release.bat
   - `wrangler login`
 - 项目名错误：
   - `wrangler pages project list --json`
+- Dashboard 显示 `Queued / Waiting for other builds to finish`，但 deployment URL 不可访问：
+  - 先列出 production deployments：
+    - `wrangler pages deployment list --project-name sutu-web-mvp --environment production --json`
+  - 删除卡住的 deployment：
+    - `wrangler pages deployment delete <deployment-id> --project-name sutu-web-mvp --force`
+  - 重新发布 production：
+    - `powershell -NoProfile -ExecutionPolicy Bypass -File .\dev\dev.ps1 deploy-web-production`
 - 生产部署失败但 release 已推送：
   - 修复后手动执行：
     - `set CF_PAGES_PROJECT=sutu-web-mvp`

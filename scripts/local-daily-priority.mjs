@@ -3,7 +3,6 @@
 import { spawnSync } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { callJsonWithAi, hasAiProvider, resolveAiProviderConfig } from './lib/ai-provider-client.mjs';
-import { parseTodoMarkdown, SECTION_KEYS } from './lib/todo-parser.mjs';
 
 if (process.stdout && typeof process.stdout.on === 'function') {
   process.stdout.on('error', (error) => {
@@ -14,10 +13,9 @@ if (process.stdout && typeof process.stdout.on === 'function') {
   });
 }
 
-const TODO_FILE_PATH = process.env.ISSUE_TODO_FILE_PATH || 'docs/todo/issues.md';
-const TODO_PATH_CANDIDATES = resolveTodoPathCandidates(process.env);
 const TOP_LIMIT = Number.parseInt(process.env.TODAY_TOP_LIMIT || '3', 10);
 const SECONDARY_LIMIT = Number.parseInt(process.env.TODAY_SECONDARY_LIMIT || '5', 10);
+const SECTION_KEYS = ['p0', 'p1', 'p2', 'p3'];
 
 function log(message) {
   process.stdout.write(`[task-today] ${message}\n`);
@@ -55,38 +53,6 @@ async function runGh(args, options = {}) {
 async function fetchRepoInfo() {
   const { stdout } = await runGh(['repo', 'view', '--json', 'nameWithOwner,defaultBranchRef']);
   return JSON.parse(stdout || '{}');
-}
-
-function encodeRepoPath(path) {
-  return String(path || '')
-    .split('/')
-    .map((segment) => encodeURIComponent(segment))
-    .join('/');
-}
-
-function resolveTodoPathCandidates(env = process.env) {
-  const candidates = [];
-  const seen = new Set();
-  const rawConfigured = String(env.ISSUE_TODO_CANDIDATES || '')
-    .split(/[;,]/)
-    .map((item) => item.trim())
-    .filter(Boolean);
-  const defaults = ['docs/todo/issues.md', 'docs/issues.md', 'issues.md', 'todo/issues.md'];
-
-  for (const path of [env.ISSUE_TODO_FILE_PATH || TODO_FILE_PATH, ...rawConfigured, ...defaults]) {
-    const normalized = String(path || '').trim().replace(/\\/g, '/');
-    if (!normalized || seen.has(normalized)) {
-      continue;
-    }
-    seen.add(normalized);
-    candidates.push(normalized);
-  }
-  return candidates;
-}
-
-function isGhNotFoundError(error) {
-  const message = error instanceof Error ? error.message : String(error);
-  return /404|not found|http .*404/i.test(message);
 }
 
 function normalizeText(text) {
@@ -162,32 +128,6 @@ async function fallbackFromOpenIssues() {
     });
   }
   return sections;
-}
-
-async function fetchTodoFromGitHub(nameWithOwner, branch, filePath) {
-  const endpoint = `repos/${nameWithOwner}/contents/${encodeRepoPath(filePath)}?ref=${encodeURIComponent(branch)}`;
-  const { stdout } = await runGh(['api', endpoint]);
-  const payload = JSON.parse(stdout || '{}');
-  const content = String(payload.content || '').replace(/\n/g, '');
-  if (!content) {
-    throw new Error(`No file content from ${filePath}`);
-  }
-  return Buffer.from(content, 'base64').toString('utf-8');
-}
-
-async function fetchTodoWithFallback(nameWithOwner, branch, candidates) {
-  for (const candidatePath of candidates) {
-    try {
-      const markdown = await fetchTodoFromGitHub(nameWithOwner, branch, candidatePath);
-      return { markdown, path: candidatePath };
-    } catch (error) {
-      if (isGhNotFoundError(error)) {
-        continue;
-      }
-      throw error;
-    }
-  }
-  return null;
 }
 
 async function rankWithAi(aiConfig, sectionKey, items) {
@@ -274,30 +214,13 @@ function printTaskList(title, tasks) {
 async function main() {
   const repoInfo = await fetchRepoInfo();
   const nameWithOwner = repoInfo?.nameWithOwner;
-  const branch = repoInfo?.defaultBranchRef?.name || 'master';
   if (!nameWithOwner) {
     throw new Error('Unable to resolve repository from gh.');
   }
 
   const aiConfig = resolveAiProviderConfig(process.env);
-  const todo = await fetchTodoWithFallback(nameWithOwner, branch, TODO_PATH_CANDIDATES);
-
-  let sourceSections = null;
-  let sourceLabel = `${nameWithOwner}/open-issues`;
-  if (todo) {
-    const parsed = parseTodoMarkdown(todo.markdown);
-    const parsedTaskCount = SECTION_KEYS.reduce((acc, key) => acc + (parsed.sections[key] || []).length, 0);
-    sourceSections = parsedTaskCount > 0 ? parsed.sections : await fallbackFromOpenIssues();
-    sourceLabel = `${nameWithOwner}/${todo.path}@${branch}`;
-    if (parsedTaskCount === 0) {
-      log(`已找到 ${todo.path}，但内容为空或未匹配新模板，自动回退到 open issues 排期。`);
-    }
-  } else {
-    log(
-      `未找到 todo markdown（候选: ${TODO_PATH_CANDIDATES.join(', ')}），自动回退到 open issues 排期。`,
-    );
-    sourceSections = await fallbackFromOpenIssues();
-  }
+  const sourceSections = await fallbackFromOpenIssues();
+  const sourceLabel = `${nameWithOwner}/open-issues`;
 
   const rankedSections = { p0: [], p1: [], p2: [], p3: [] };
   for (const key of SECTION_KEYS) {
