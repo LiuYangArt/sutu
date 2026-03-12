@@ -23,6 +23,14 @@ describe('Canvas tiling preview GPU wiring', () => {
     expect(canvasSource).toContain('tilingPreviewEnabled: resolveGpuTilingPreviewEnabled()');
   });
 
+  it('recomputes tiling preview support after GPU limits become available', () => {
+    expect(canvasSource).toContain(
+      'const gpuMaxTextureDimension2D = GPUContext.getInstance().limits?.maxTextureDimension2D;'
+    );
+    expect(canvasSource).toContain('maxTextureDimension2D: gpuMaxTextureDimension2D');
+    expect(canvasSource).toContain('[gpuMaxTextureDimension2D, height, width]');
+  });
+
   it('keeps cpu preview canvas as fallback and moves gpu canvas to centered 3x presentation', () => {
     expect(canvasSurfaceSource).toContain(
       "display: tilingPreviewActive && !gpuDisplayActive ? 'block' : 'none'"
