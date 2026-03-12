@@ -114,7 +114,7 @@ Content-Type: application/json
 1. 用 `gh issue list --limit N --json number,title,labels,updatedAt,body` 拉取 issue
 2. 调用 Provider 生成 JSON 摘要
 3. 校验 JSON 结构
-4. 生成 markdown 报告（例如输出到 `docs/todo/issues-summary.md`）
+4. 生成 markdown 报告（例如输出到 `docs/issues-summary.md`）
 5. AI 失败时退化为规则排序（按标签/更新时间）
 
 ## 7. 本地调试命令示例

@@ -67,8 +67,6 @@ jobs:
           ISSUE_DUPLICATE_CONFIDENCE: ${{ vars.ISSUE_DUPLICATE_CONFIDENCE || '0.92' }}
           ISSUE_DUPLICATE_SIMILARITY: ${{ vars.ISSUE_DUPLICATE_SIMILARITY || '0.78' }}
           ISSUE_TRIAGE_DRY_RUN_CLOSE: ${{ vars.ISSUE_TRIAGE_DRY_RUN_CLOSE || 'true' }}
-          ISSUE_TODO_FILE_PATH: ${{ vars.ISSUE_TODO_FILE_PATH || 'docs/todo/issues.md' }}
-          ISSUE_TRIAGE_SKIP_TODO_SYNC: ${{ vars.ISSUE_TRIAGE_SKIP_TODO_SYNC || 'false' }}
           RELEASE_NOTES_API_KEY: ${{ secrets.RELEASE_NOTES_API_KEY || secrets.OPENAI_API_KEY }}
           RELEASE_NOTES_MODEL: ${{ vars.RELEASE_NOTES_MODEL || 'gpt-4.1-mini' }}
           RELEASE_NOTES_API_BASE_URL: ${{ vars.RELEASE_NOTES_API_BASE_URL || 'https://api.openai.com' }}

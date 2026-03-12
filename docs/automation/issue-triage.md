@@ -7,7 +7,6 @@
 - Workflow: `.github/workflows/issue-triage.yml`
 - 主脚本: `scripts/issue-triage.mjs`
 - AI Provider 客户端: `scripts/lib/ai-provider-client.mjs`
-- Todo 解析/生成: `scripts/lib/todo-parser.mjs`
 - 每日优先级脚本: `scripts/local-daily-priority.mjs`
 
 ## 2. 调度策略
@@ -56,27 +55,7 @@ AI 请求重试策略默认：
 
 仍失败会给对应 issue 打上 `triage:needs-ai-retry`，可通过 `workflow_dispatch` 手动选择 `retry` 模式回补。
 
-## 7. Todo 文件格式
-
-自动维护文件：`docs/todo/issues.md`（仅 `incremental/full` 模式更新）
-
-固定区块：
-
-- `P0 Blockers`
-- `P1 Important Bugs`
-- `P2 Features`
-- `P3 Backlog`
-- `Recently Closed as Duplicate`
-
-每条待办包含：
-
-- Issue 编号
-- 标题
-- 标签
-- 排序理由
-- Issue 链接
-
-## 8. 本地每日优先级
+## 7. 本地每日优先级
 
 命令：
 
@@ -92,10 +71,9 @@ pnpm task:today
 
 行为：
 
-1. 通过 GitHub API 拉取远端最新 `docs/todo/issues.md`
+1. 通过 GitHub API 拉取远端 open issues
 2. 按 `p0 > p1 > p2 > p3` 输出今日建议
 3. 同级内若 AI 可用，会做二次排序；AI 失败自动降级规则排序
-4. 若远端 `docs/todo/issues.md` 仍是旧版草稿格式，会自动回退为“按 open issues 直接排序”，不中断流程
 
 输出结构：
 
@@ -103,7 +81,7 @@ pnpm task:today
 - 次优先级候选（有余力再做）
 - 建议延后项
 
-## 8.1 本地安全演练（不改线上 Issue）
+## 7.1 本地安全演练（不改线上 Issue）
 
 可用以下命令做只读演练：
 
@@ -122,12 +100,12 @@ node scripts/issue-triage.mjs
 
 效果：
 
-1. 会读取线上 issue 并生成本地 `docs/todo/issues.md`
+1. 会读取线上 issue 并执行只读分拣
 2. 不会创建标签
 3. 不会评论/关闭 issue
 4. 不会提交和推送 git
 
-## 9. 变量说明（Actions Variables/Secrets）
+## 8. 变量说明（Actions Variables/Secrets）
 
 复用已有 Provider 变量：
 
