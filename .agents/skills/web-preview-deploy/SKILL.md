@@ -5,8 +5,8 @@ description: Deploy the current Git branch web preview to Cloudflare Pages by in
 
 # Web Preview Deploy
 
-Deploy web builds through repository-standard commands. Branch previews remain the default, while `main/master` auto-target production.
-On Windows, invoke `dev/dev.bat deploy-web`; on macOS/Linux, invoke `dev/dev.sh deploy-web`.
+Deploy web builds through repository-standard commands. Branch previews remain the default, while `main/master` switch to the explicit production command.
+On Windows automation, prefer `dev/dev.ps1`; on macOS/Linux, invoke `dev/dev.sh`.
 
 ## Quick Start
 
@@ -37,10 +37,11 @@ node .agents/skills/web-preview-deploy/scripts/deploy_web_preview.mjs --json
 ## Workflow
 
 1. Resolve current Git branch automatically when `--branch` is omitted.
-2. If resolved branch is `main` or `master`, deploy production by leaving `CF_PAGES_BRANCH` empty.
-3. Otherwise set `CF_PAGES_BRANCH` to the branch name for preview deployment.
-4. Invoke `dev/dev.bat deploy-web` (Windows) or `dev/dev.sh deploy-web` (macOS/Linux).
-5. Return deployment output and URL to the user.
+2. If resolved branch is `main` or `master`, run `deploy-web-production`; otherwise run `deploy-web`.
+3. For preview mode, set `CF_PAGES_BRANCH` to the resolved branch. For production mode, do not set `CF_PAGES_BRANCH`.
+4. On Windows, invoke `powershell -NoProfile -ExecutionPolicy Bypass -File .\dev\dev.ps1 <command>`.
+5. On macOS/Linux, invoke `./dev/dev.sh <command>`.
+6. For production deploys, verify both the single-use deployment URL and `https://<project>.pages.dev` serve the new bundle before claiming success.
 
 ## Output Contract
 
@@ -55,15 +56,21 @@ Return or print these fields whenever possible:
 ## Safety Rules
 
 - Default to preview deployment for non-`main/master` branches.
-- Auto-deploy to production when branch is `main` or `master`.
-- Do not bypass `dev/dev.bat` / `dev/dev.sh`; keep repository entry points.
+- Auto-deploy to production when branch is `main` or `master`, but use the explicit `deploy-web-production` command.
+- On Windows non-interactive automation, prefer `dev/dev.ps1` over `dev/dev.bat`.
+- Do not bypass repository entry points; keep deploys inside `dev/dev.ps1` / `dev/dev.sh`.
 
 ## Failure Handling
 
 - If `wrangler` is missing: ask user to install `npm i -g wrangler`.
 - If auth is missing: ask user to run `wrangler login`.
 - If branch resolution fails: ask user to pass `-Branch`.
-- If both `dev/dev.bat` and `dev/dev.sh` are missing: stop and report repository mismatch.
+- If Cloudflare reports success but the deployment URL is unavailable or production still serves the old bundle:
+  - treat the deploy as failed
+  - check Cloudflare dashboard for a stuck `Queued` production deployment
+  - delete it with `wrangler pages deployment delete <deployment-id> --project-name <project> --force`
+  - rerun the same deploy command
+- If both `dev/dev.ps1` and `dev/dev.sh` are missing: stop and report repository mismatch.
 
 ### scripts/
 Use `scripts/deploy_web_preview.mjs` as the deterministic entrypoint.

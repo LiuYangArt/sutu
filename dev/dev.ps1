@@ -64,6 +64,103 @@ function Build-WebBundle() {
     }
 }
 
+function Get-EntryAssetPathFromHtml([string]$html) {
+    if (-not $html) { return "" }
+    $match = [regex]::Match($html, '<script[^>]+src="/(?<path>assets/[^"]+\.js)"')
+    if ($match.Success) {
+        return $match.Groups["path"].Value
+    }
+    return ""
+}
+
+function Get-BuiltEntryAssetPath() {
+    $html = Get-Content "dist/index.html" -Raw
+    $entryAsset = Get-EntryAssetPathFromHtml $html
+    if (-not $entryAsset) {
+        throw "Unable to resolve built entry asset from dist/index.html"
+    }
+    return $entryAsset
+}
+
+function Invoke-WebPageWithRetry([string]$url, [int]$attempts = 6, [int]$sleepSeconds = 5) {
+    $lastError = ""
+    for ($attempt = 1; $attempt -le $attempts; $attempt++) {
+        try {
+            $response = Invoke-WebRequest -Uri $url -UseBasicParsing -Headers @{
+                "Cache-Control" = "no-cache"
+                "Pragma"        = "no-cache"
+            }
+            if ($response.StatusCode -eq 200 -and $response.Content) {
+                return $response
+            }
+            $lastError = "Unexpected status code: $($response.StatusCode)"
+        }
+        catch {
+            $lastError = $_.Exception.Message
+        }
+
+        if ($attempt -lt $attempts) {
+            Start-Sleep -Seconds $sleepSeconds
+        }
+    }
+
+    throw "Request to '$url' did not succeed after $attempts attempts. Last error: $lastError"
+}
+
+function Get-DeploymentUrlFromOutput([object[]]$deployOutput, [string]$project) {
+    $text = ($deployOutput | Out-String)
+    $pattern = "https://[a-z0-9-]+\." + [regex]::Escape($project) + "\.pages\.dev"
+    $matches = [regex]::Matches($text, $pattern)
+    if ($matches.Count -eq 0) {
+        return ""
+    }
+    return $matches[$matches.Count - 1].Value
+}
+
+function Get-LatestProductionDeployment([string]$project, [string]$sourcePrefix, [int]$attempts = 6, [int]$sleepSeconds = 5) {
+    for ($attempt = 1; $attempt -le $attempts; $attempt++) {
+        $json = wrangler pages deployment list --project-name $project --environment production --json 2>$null
+        if ($LASTEXITCODE -ne 0) {
+            throw "Failed to list Cloudflare production deployments"
+        }
+
+        $deployments = $json | ConvertFrom-Json
+        $latest = $deployments | Select-Object -First 1
+        if ($latest -and (-not $sourcePrefix -or "$($latest.Source)".StartsWith($sourcePrefix))) {
+            return $latest
+        }
+
+        if ($attempt -lt $attempts) {
+            Start-Sleep -Seconds $sleepSeconds
+        }
+    }
+
+    throw "Unable to find the latest production deployment for source '$sourcePrefix'"
+}
+
+function Assert-ProductionDeploymentReady([string]$project, [string]$expectedEntryAsset, [string]$deploymentUrl, [string]$deploymentId) {
+    if (-not $deploymentUrl) {
+        throw "Unable to determine deployment URL from wrangler output or deployment list"
+    }
+
+    $deploymentResponse = Invoke-WebPageWithRetry $deploymentUrl
+    $deploymentEntryAsset = Get-EntryAssetPathFromHtml $deploymentResponse.Content
+    if ($deploymentEntryAsset -ne $expectedEntryAsset) {
+        throw "Deployment URL '$deploymentUrl' returned '$deploymentEntryAsset' instead of expected '$expectedEntryAsset'"
+    }
+
+    $productionUrl = "https://$project.pages.dev"
+    $productionResponse = Invoke-WebPageWithRetry $productionUrl
+    $productionEntryAsset = Get-EntryAssetPathFromHtml $productionResponse.Content
+    if ($productionEntryAsset -ne $expectedEntryAsset) {
+        $deleteHint = ""
+        if ($deploymentId) {
+            $deleteHint = " If Cloudflare still shows this deployment queued, delete it with: wrangler pages deployment delete $deploymentId --project-name $project --force"
+        }
+        throw "Production alias '$productionUrl' still points to '$productionEntryAsset' instead of '$expectedEntryAsset'.$deleteHint"
+    }
+}
+
 Push-Location $ProjectDir
 
 try {
@@ -216,25 +313,41 @@ try {
             }
 
             Build-WebBundle
+            $expectedEntryAsset = Get-BuiltEntryAssetPath
 
             $commitHash = git rev-parse HEAD 2>$null
             $commitMessage = git log -1 --pretty=%s 2>$null
+            $sourcePrefix = if ($commitHash) { "$commitHash".Substring(0, [Math]::Min(7, "$commitHash".Length)) } else { "" }
 
             Write-Step "Deploying production to project '$project' (branch: $productionBranch)..."
+            $deployOutput = @()
             if ($commitHash) {
                 if ($commitMessage) {
-                    wrangler pages deploy dist --project-name $project --branch $productionBranch --commit-hash $commitHash --commit-message $commitMessage --commit-dirty=true
+                    $deployOutput = @(wrangler pages deploy dist --project-name $project --branch $productionBranch --commit-hash $commitHash --commit-message $commitMessage --commit-dirty=true 2>&1)
                 }
                 else {
-                    wrangler pages deploy dist --project-name $project --branch $productionBranch --commit-hash $commitHash --commit-dirty=true
+                    $deployOutput = @(wrangler pages deploy dist --project-name $project --branch $productionBranch --commit-hash $commitHash --commit-dirty=true 2>&1)
                 }
             }
             else {
-                wrangler pages deploy dist --project-name $project --branch $productionBranch --commit-dirty=true
+                $deployOutput = @(wrangler pages deploy dist --project-name $project --branch $productionBranch --commit-dirty=true 2>&1)
             }
+            $deployOutput | ForEach-Object { Write-Host $_ }
             if ($LASTEXITCODE -ne 0) { throw "Cloudflare production deploy failed" }
 
+            $deploymentUrl = Get-DeploymentUrlFromOutput $deployOutput $project
+            $latestDeployment = Get-LatestProductionDeployment $project $sourcePrefix
+            if (-not $deploymentUrl -and $latestDeployment -and $latestDeployment.Deployment) {
+                $deploymentUrl = "$($latestDeployment.Deployment)"
+            }
+
+            Write-Step "Verifying deployment URL and production alias..."
+            Assert-ProductionDeploymentReady $project $expectedEntryAsset $deploymentUrl "$($latestDeployment.Id)"
+
             Write-Success "Production web deploy completed!"
+            if ($deploymentUrl) {
+                Write-Host "Deployment URL: $deploymentUrl" -ForegroundColor Yellow
+            }
             Write-Host "Production URL: https://$project.pages.dev" -ForegroundColor Yellow
         }
 
