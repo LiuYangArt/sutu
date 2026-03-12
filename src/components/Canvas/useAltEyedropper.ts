@@ -1,6 +1,14 @@
 import { useEffect } from 'react';
 import { useToolStore, type ToolType } from '@/stores/tool';
 
+function isAltKeyEvent(e: KeyboardEvent): boolean {
+  return e.code === 'AltLeft' || e.code === 'AltRight' || e.key === 'Alt' || e.key === 'AltGraph';
+}
+
+function isBrushLikeTool(tool: ToolType): boolean {
+  return tool === 'brush' || tool === 'eraser';
+}
+
 /**
  * Hook to handle Alt+Eyedropper temporary tool switching.
  *
@@ -20,34 +28,34 @@ export function useAltEyedropper(
   onBeforeSwitch?: () => void | Promise<void>
 ): void {
   useEffect(() => {
+    const mutablePreviousToolRef = previousToolRef as React.MutableRefObject<ToolType | null>;
+    const listenerOptions: AddEventListenerOptions = { capture: true };
+
     const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.code === 'AltLeft' || e.code === 'AltRight') && !e.repeat) {
-        const store = useToolStore.getState();
-        if (store.currentTool === 'brush' || store.currentTool === 'eraser') {
-          e.preventDefault();
-          // Finish current stroke before switching (fire-and-forget for async)
-          onBeforeSwitch?.();
-          (previousToolRef as React.MutableRefObject<ToolType | null>).current = store.currentTool;
-          store.setTool('eyedropper');
-        }
-      }
+      if (!isAltKeyEvent(e) || e.repeat) return;
+      const store = useToolStore.getState();
+      if (!isBrushLikeTool(store.currentTool)) return;
+      e.preventDefault();
+      // Finish current stroke before switching (fire-and-forget for async)
+      onBeforeSwitch?.();
+      mutablePreviousToolRef.current = store.currentTool;
+      store.setTool('eyedropper');
     };
 
     const handleKeyUp = (e: KeyboardEvent) => {
-      if (e.code === 'AltLeft' || e.code === 'AltRight') {
-        const store = useToolStore.getState();
-        if (previousToolRef.current && store.currentTool === 'eyedropper') {
-          store.setTool(previousToolRef.current);
-          (previousToolRef as React.MutableRefObject<ToolType | null>).current = null;
-        }
-      }
+      if (!isAltKeyEvent(e)) return;
+      const store = useToolStore.getState();
+      const previousTool = mutablePreviousToolRef.current;
+      if (!previousTool || store.currentTool !== 'eyedropper') return;
+      store.setTool(previousTool);
+      mutablePreviousToolRef.current = null;
     };
 
-    window.addEventListener('keydown', handleKeyDown);
-    window.addEventListener('keyup', handleKeyUp);
+    window.addEventListener('keydown', handleKeyDown, listenerOptions);
+    window.addEventListener('keyup', handleKeyUp, listenerOptions);
     return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-      window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('keydown', handleKeyDown, listenerOptions);
+      window.removeEventListener('keyup', handleKeyUp, listenerOptions);
     };
   }, [previousToolRef, onBeforeSwitch]);
 }
@@ -55,11 +63,11 @@ export function useAltEyedropper(
 // Export for testing - allows creating mock keyboard events
 export function createAltKeyEvent(
   type: 'keydown' | 'keyup',
-  options: { repeat?: boolean; code?: 'AltLeft' | 'AltRight' } = {}
+  options: { repeat?: boolean; code?: 'AltLeft' | 'AltRight' | ''; key?: 'Alt' | 'AltGraph' } = {}
 ): KeyboardEvent {
   return new KeyboardEvent(type, {
     code: options.code ?? 'AltLeft',
-    key: 'Alt',
+    key: options.key ?? 'Alt',
     repeat: options.repeat ?? false,
     bubbles: true,
     cancelable: true,

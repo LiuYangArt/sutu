@@ -96,6 +96,41 @@ describe('useAltEyedropper', () => {
     expect(previousToolRef.current).toBe('brush');
   });
 
+  it('should switch to eyedropper when key is Alt but code is unavailable', () => {
+    useToolStore.setState({ currentTool: 'brush' });
+
+    renderHook(() => useAltEyedropper(previousToolRef as React.RefObject<ToolType | null>));
+
+    window.dispatchEvent(createAltKeyEvent('keydown', { code: '', key: 'Alt' }));
+
+    expect(useToolStore.getState().currentTool).toBe('eyedropper');
+    expect(previousToolRef.current).toBe('brush');
+  });
+
+  it('should switch to eyedropper when key is AltGraph but code is unavailable', () => {
+    useToolStore.setState({ currentTool: 'brush' });
+
+    renderHook(() => useAltEyedropper(previousToolRef as React.RefObject<ToolType | null>));
+
+    window.dispatchEvent(createAltKeyEvent('keydown', { code: '', key: 'AltGraph' }));
+
+    expect(useToolStore.getState().currentTool).toBe('eyedropper');
+    expect(previousToolRef.current).toBe('brush');
+  });
+
+  it('should restore previous tool when keyup key is Alt but code is unavailable', () => {
+    useToolStore.setState({ currentTool: 'brush' });
+
+    renderHook(() => useAltEyedropper(previousToolRef as React.RefObject<ToolType | null>));
+
+    window.dispatchEvent(createAltKeyEvent('keydown'));
+    expect(useToolStore.getState().currentTool).toBe('eyedropper');
+
+    window.dispatchEvent(createAltKeyEvent('keyup', { code: '', key: 'Alt' }));
+    expect(useToolStore.getState().currentTool).toBe('brush');
+    expect(previousToolRef.current).toBeNull();
+  });
+
   it('should only restore if current tool is still eyedropper', () => {
     useToolStore.setState({ currentTool: 'brush' });
 
@@ -123,8 +158,16 @@ describe('useAltEyedropper', () => {
 
     unmount();
 
-    expect(removeEventListenerSpy).toHaveBeenCalledWith('keydown', expect.any(Function));
-    expect(removeEventListenerSpy).toHaveBeenCalledWith('keyup', expect.any(Function));
+    expect(removeEventListenerSpy).toHaveBeenCalledWith(
+      'keydown',
+      expect.any(Function),
+      expect.objectContaining({ capture: true })
+    );
+    expect(removeEventListenerSpy).toHaveBeenCalledWith(
+      'keyup',
+      expect.any(Function),
+      expect.objectContaining({ capture: true })
+    );
   });
 
   it('should call onBeforeSwitch before switching to eyedropper', () => {
