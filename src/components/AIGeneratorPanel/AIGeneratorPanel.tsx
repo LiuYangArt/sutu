@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { Plus, RefreshCw, Save, Sparkles, Trash2 } from 'lucide-react';
 import { useI18n } from '@/i18n';
 import {
@@ -55,6 +55,7 @@ type PanelTab = 'generate' | 'settings';
 type ConnectionStatus = 'idle' | 'testing' | 'success' | 'error';
 type ImageSize = { width: number; height: number };
 const MAX_CONCURRENT_GENERATIONS = 10;
+const GENERATE_SHORTCUT_KEY = 'Enter';
 
 function parsePositiveInt(value: string): number | null {
   const parsed = Number.parseInt(value, 10);
@@ -64,6 +65,19 @@ function parsePositiveInt(value: string): number | null {
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
+}
+
+function isGenerateShortcutPressed(event: KeyboardEvent<HTMLTextAreaElement>): boolean {
+  if (event.nativeEvent.isComposing) return false;
+  if (event.key !== GENERATE_SHORTCUT_KEY) return false;
+  return event.ctrlKey || event.metaKey;
+}
+
+function getGenerateButtonClassName(isGenerating: boolean): string {
+  if (!isGenerating) {
+    return 'ai-generator-btn ai-generator-btn--generate';
+  }
+  return 'ai-generator-btn ai-generator-btn--generate primary ai-generator-btn--busy';
 }
 
 function nowTimeToken(): string {
@@ -231,6 +245,10 @@ export function AIGeneratorPanel(): JSX.Element {
     [activeProviderConfig.apiKey, providerDraft.apiKey]
   );
   const isGenerating = activeGenerationCount > 0;
+  const generateButtonClassName = getGenerateButtonClassName(isGenerating);
+  const generateButtonLabel = isGenerating
+    ? t('aiGenerator.action.generatingCount', { count: activeGenerationCount })
+    : t('aiGenerator.action.generate');
 
   const applyProviderDraftPatch = (patch: Partial<AiProviderConfig>) => {
     setProviderDraft((prev) => ({
@@ -585,6 +603,12 @@ export function AIGeneratorPanel(): JSX.Element {
     }
   };
 
+  const handlePromptKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (!isGenerateShortcutPressed(event)) return;
+    event.preventDefault();
+    void handleGenerate();
+  };
+
   return (
     <div className="ai-generator-panel" ref={panelScroll.containerRef} {...panelScroll.events}>
       <div className="ai-generator-tabs">
@@ -656,6 +680,7 @@ export function AIGeneratorPanel(): JSX.Element {
               <textarea
                 value={aiGeneration.lastPrompt}
                 onChange={(event) => setAiLastPrompt(event.target.value)}
+                onKeyDown={handlePromptKeyDown}
                 placeholder={t('aiGenerator.promptPlaceholder')}
                 rows={5}
               />
@@ -690,15 +715,11 @@ export function AIGeneratorPanel(): JSX.Element {
             <button
               type="button"
               data-testid="ai-generate-action"
-              className={`ai-generator-btn${isGenerating ? ' primary' : ''}`}
+              className={generateButtonClassName}
               onClick={() => void handleGenerate()}
             >
               <Sparkles size={14} />
-              <span>
-                {isGenerating
-                  ? t('aiGenerator.action.generatingCount', { count: activeGenerationCount })
-                  : t('aiGenerator.action.generate')}
-              </span>
+              <span>{generateButtonLabel}</span>
             </button>
           </section>
 
