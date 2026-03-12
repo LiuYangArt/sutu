@@ -36,6 +36,15 @@ function seedI18nState(): void {
             'Desktop: reopen the last file or autosave temp when available.',
           'settings.general.openLastFileOnStartupWebDesc':
             'Web: restore the last browser draft saved for this site.',
+          'bridge.webUnsupported.title': 'Web version not supported',
+          'bridge.webUnsupported.description':
+            'Blender Bridge is temporarily unavailable on the web version. Use Sutu Desktop to connect the Blender plugin.',
+          'bridge.webUnsupported.badge': 'Unsupported',
+          'bridge.status.label': 'Status',
+          'bridge.plugin.title': 'Blender Plugin',
+          'bridge.plugin.description':
+            'Download or update the Blender plugin from the GitHub repository.',
+          'bridge.plugin.linkLabel': 'Open Plugin Repository',
         },
       },
       'zh-CN': {
@@ -66,6 +75,14 @@ function seedI18nState(): void {
             '桌面端：启动时尽量重新打开上次文件或自动保存临时文件。',
           'settings.general.openLastFileOnStartupWebDesc':
             'Web 端：启动时恢复当前站点上次保存的浏览器草稿。',
+          'bridge.webUnsupported.title': '网页版不支持',
+          'bridge.webUnsupported.description':
+            '网页版暂不支持 Blender Bridge。请使用 Sutu 桌面版连接 Blender 插件。',
+          'bridge.webUnsupported.badge': '暂不支持',
+          'bridge.status.label': '状态',
+          'bridge.plugin.title': 'Blender 插件',
+          'bridge.plugin.description': '从 GitHub 仓库下载或更新 Blender 插件。',
+          'bridge.plugin.linkLabel': '打开插件仓库',
         },
       },
       'ja-JP': {
@@ -219,5 +236,28 @@ describe('SettingsPanel language selector', () => {
 
     expect(useSettingsStore.getState().general.enableContinuousWebDraftAutosave).toBe(false);
     expect(useSettingsStore.getState().general.webDraftAutosaveIntervalSeconds).toBe(12);
+  });
+
+  it('shows blender bridge as unsupported in browser runtime', () => {
+    useSettingsStore.setState((state) => ({
+      ...state,
+      activeTab: 'blenderBridge',
+      bridge: {
+        ...state.bridge,
+        enableConnection: true,
+      },
+    }));
+
+    render(<SettingsPanel />);
+
+    expect(screen.getByText('Web version not supported')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'Blender Bridge is temporarily unavailable on the web version. Use Sutu Desktop to connect the Blender plugin.'
+      )
+    ).toBeInTheDocument();
+    expect(screen.getByText('Unsupported')).toBeInTheDocument();
+    expect(screen.queryByLabelText('WebSocket URL')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Enable Connection')).not.toBeInTheDocument();
   });
 });

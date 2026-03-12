@@ -1,5 +1,5 @@
 /**
- * @description 功能测试: [Feature]: Web 端支持 Blender Bridge WebSocket 模式
+ * @description 功能测试: [Feature]: Web 端 Blender Bridge 已停用
  * @issue #193
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -53,7 +53,10 @@ function seedI18n(): void {
           'bridge.plugin.description':
             'Download or update the Blender plugin from the GitHub repository.',
           'bridge.plugin.linkLabel': 'Open Plugin Repository',
-          'bridge.websocketUrl': 'WebSocket URL',
+          'bridge.webUnsupported.title': 'Web version not supported',
+          'bridge.webUnsupported.description':
+            'Blender Bridge is temporarily unavailable on the web version. Use Sutu Desktop to connect the Blender plugin.',
+          'bridge.webUnsupported.badge': 'Unsupported',
         },
       },
     },
@@ -96,10 +99,18 @@ describe('[Feature]: Web Blender Bridge WebSocket', () => {
     }));
   });
 
-  it('web runtime renders websocket url instead of desktop port', async () => {
+  it('web runtime renders unsupported notice instead of bridge controls', async () => {
     render(React.createElement(BridgeSettings));
 
-    expect(screen.getByLabelText('WebSocket URL')).toBeInTheDocument();
+    expect(screen.getByText('Web version not supported')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'Blender Bridge is temporarily unavailable on the web version. Use Sutu Desktop to connect the Blender plugin.'
+      )
+    ).toBeInTheDocument();
+    expect(screen.getByText('Unsupported')).toBeInTheDocument();
+    expect(screen.queryByLabelText('WebSocket URL')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Enable Connection')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Port')).not.toBeInTheDocument();
     await waitFor(() => {
       expect(mocks.configure).toHaveBeenCalledWith({
@@ -109,32 +120,30 @@ describe('[Feature]: Web Blender Bridge WebSocket', () => {
     });
   });
 
-  it('editing websocket url updates settings and websocket runtime config', async () => {
-    render(React.createElement(BridgeSettings));
-    const input = screen.getByLabelText('WebSocket URL');
+  it('forces persisted web bridge enable flag back to disabled', async () => {
+    useSettingsStore.setState((state) => ({
+      ...state,
+      bridge: {
+        ...state.bridge,
+        enableConnection: true,
+      },
+    }));
 
-    fireEvent.change(input, { target: { value: 'ws://127.0.0.1:40122' } });
+    render(React.createElement(BridgeSettings));
 
     await waitFor(() => {
-      expect(useSettingsStore.getState().bridge.websocketUrl).toBe('ws://127.0.0.1:40122');
+      expect(useSettingsStore.getState().bridge.enableConnection).toBe(false);
     });
     expect(mocks.configure).toHaveBeenLastCalledWith({
-      url: 'ws://127.0.0.1:40122',
+      url: 'ws://127.0.0.1:30122',
       enableConnection: false,
     });
   });
 
-  it('toggling enable updates websocket runtime config without desktop invoke', async () => {
+  it('keeps plugin repository call-to-action visible on web', () => {
     render(React.createElement(BridgeSettings));
 
-    fireEvent.click(screen.getByLabelText('Enable Connection'));
-
-    await waitFor(() => {
-      expect(useSettingsStore.getState().bridge.enableConnection).toBe(true);
-    });
-    expect(mocks.configure).toHaveBeenLastCalledWith({
-      url: 'ws://127.0.0.1:30122',
-      enableConnection: true,
-    });
+    expect(screen.getByText('Blender Plugin')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Open Plugin Repository' })).toBeInTheDocument();
   });
 });

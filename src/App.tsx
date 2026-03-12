@@ -961,7 +961,6 @@ function App() {
     let disposed = false;
     const bridgeFrameQueue = bridgeFrameQueueRef.current;
     const runtime = getWebSocketBridgeRuntime();
-    let unsubscribeFrames: (() => void) | null = null;
 
     const setupDesktopListener = async () => {
       try {
@@ -998,24 +997,13 @@ function App() {
       const bridgeSettings = useSettingsStore.getState().bridge;
       runtime.configure({
         url: bridgeSettings.websocketUrl,
-        enableConnection: bridgeSettings.enableConnection,
-      });
-      unsubscribeFrames = runtime.subscribeFrames((frame) => {
-        if (disposed) return;
-        bridgeFrameQueue.push({
-          source: 'websocket',
-          payload: frame,
-          frontendEventEpochMs: Date.now(),
-          frontendEventPerfMs: performance.now(),
-        });
-        void drainBridgeFrameQueue();
+        enableConnection: false,
       });
     }
     return () => {
       disposed = true;
       bridgeFrameQueue.length = 0;
       if (unlisten) unlisten();
-      if (unsubscribeFrames) unsubscribeFrames();
       bridgeTrace('bridge-frame-ready listener disposed');
     };
   }, [drainBridgeFrameQueue]);
@@ -1025,7 +1013,7 @@ function App() {
     if (isTauri()) return;
     getWebSocketBridgeRuntime().configure({
       url: bridgeSettings.websocketUrl,
-      enableConnection: bridgeSettings.enableConnection,
+      enableConnection: false,
     });
   }, [settingsLoaded, bridgeSettings.enableConnection, bridgeSettings.websocketUrl]);
 
