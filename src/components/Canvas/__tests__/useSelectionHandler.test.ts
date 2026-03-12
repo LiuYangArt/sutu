@@ -22,6 +22,27 @@ function resetSelectionState(): void {
   useSelectionStore.getState().setSelectionShape('rect');
 }
 
+function createSpaceEvent(type: 'keydown' | 'keyup'): KeyboardEvent {
+  return new KeyboardEvent(type, {
+    code: 'Space',
+    key: ' ',
+    bubbles: true,
+    cancelable: true,
+  });
+}
+
+function getCreationBounds(): { minX: number; minY: number; maxX: number; maxY: number } {
+  const points = useSelectionStore.getState().creationPoints;
+  const xs = points.map((point) => point.x);
+  const ys = points.map((point) => point.y);
+  return {
+    minX: Math.min(...xs),
+    minY: Math.min(...ys),
+    maxX: Math.max(...xs),
+    maxY: Math.max(...ys),
+  };
+}
+
 describe('useSelectionHandler', () => {
   beforeEach(() => {
     useDocumentStore.getState().reset();
@@ -217,7 +238,7 @@ describe('useSelectionHandler', () => {
     expect(payload?.mode).toBe('new');
   });
 
-  it('clamps marquee rect to document bounds when dragging outside canvas', () => {
+  it('allows marquee preview outside canvas and clips final selection on commit', () => {
     const { result } = renderHook(() => useSelectionHandler({ currentTool: 'select', scale: 1 }));
 
     act(() => {
@@ -227,6 +248,12 @@ describe('useSelectionHandler', () => {
         ctrlKey: false,
       } as PointerEvent);
       result.current.handleSelectionPointerMove(420, -30, {} as PointerEvent);
+    });
+
+    const creatingState = useSelectionStore.getState();
+    expect(creatingState.creationPoints.some((point) => point.x > 256 || point.y < 0)).toBe(true);
+
+    act(() => {
       result.current.handleSelectionPointerUp(420, -30);
     });
 
@@ -242,6 +269,91 @@ describe('useSelectionHandler', () => {
       y: 0,
       width: 156,
       height: 120,
+    });
+  });
+
+  it('矩形选区在拖拽中按住 Space 会整体移动，松开后继续调整大小', () => {
+    const { result } = renderHook(() => useSelectionHandler({ currentTool: 'select', scale: 1 }));
+
+    act(() => {
+      result.current.handleSelectionPointerDown(10, 20, {
+        altKey: false,
+        shiftKey: false,
+        ctrlKey: false,
+      } as PointerEvent);
+      result.current.handleSelectionPointerMove(50, 70, {} as PointerEvent);
+    });
+
+    expect(getCreationBounds()).toEqual({
+      minX: 10,
+      minY: 20,
+      maxX: 50,
+      maxY: 70,
+    });
+
+    act(() => {
+      window.dispatchEvent(createSpaceEvent('keydown'));
+      result.current.handleSelectionPointerMove(60, 90, {} as PointerEvent);
+    });
+
+    expect(getCreationBounds()).toEqual({
+      minX: 20,
+      minY: 40,
+      maxX: 60,
+      maxY: 90,
+    });
+
+    act(() => {
+      window.dispatchEvent(createSpaceEvent('keyup'));
+      result.current.handleSelectionPointerMove(80, 110, {} as PointerEvent);
+      result.current.handleSelectionPointerUp(80, 110);
+    });
+
+    const state = useSelectionStore.getState();
+    expect(state.hasSelection).toBe(true);
+    expect(state.bounds).toEqual({
+      x: 20,
+      y: 40,
+      width: 60,
+      height: 70,
+    });
+  });
+
+  it('圆形选区复用相同的 Space 平移交互', () => {
+    useSelectionStore.getState().setSelectionShape('circle');
+    const { result } = renderHook(() => useSelectionHandler({ currentTool: 'select', scale: 1 }));
+
+    act(() => {
+      result.current.handleSelectionPointerDown(20, 30, {
+        altKey: false,
+        shiftKey: false,
+        ctrlKey: false,
+      } as PointerEvent);
+      result.current.handleSelectionPointerMove(70, 90, {} as PointerEvent);
+      window.dispatchEvent(createSpaceEvent('keydown'));
+      result.current.handleSelectionPointerMove(90, 120, {} as PointerEvent);
+    });
+
+    expect(getCreationBounds()).toEqual({
+      minX: 40,
+      minY: 60,
+      maxX: 90,
+      maxY: 120,
+    });
+
+    act(() => {
+      window.dispatchEvent(createSpaceEvent('keyup'));
+      result.current.handleSelectionPointerMove(100, 140, {} as PointerEvent);
+      result.current.handleSelectionPointerUp(100, 140);
+    });
+
+    const state = useSelectionStore.getState();
+    expect(state.hasSelection).toBe(true);
+    expect(state.bounds).toEqual({
+      x: 40,
+      y: 60,
+      width: 60,
+      height: 80,
     });
   });
 

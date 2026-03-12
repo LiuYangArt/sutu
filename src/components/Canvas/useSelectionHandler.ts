@@ -9,6 +9,11 @@ import {
 import { useHistoryStore } from '@/stores/history';
 import { useDocumentStore } from '@/stores/document';
 import { ToolType } from '@/stores/tool';
+import {
+  createSelectionPoint,
+  deriveSelectionMode,
+  shiftMarqueePreview,
+} from './selectionMarqueeUtils';
 
 interface UseSelectionHandlerProps {
   currentTool: ToolType;
@@ -28,11 +33,6 @@ function isSelectionTool(tool: ToolType): boolean {
 
 function isAltKey(code: string): boolean {
   return code === 'AltLeft' || code === 'AltRight';
-}
-
-function clampToDocumentRange(value: number, max: number): number {
-  const safeMax = Number.isFinite(max) ? Math.max(0, max) : 0;
-  return Math.min(Math.max(value, 0), safeMax);
 }
 
 interface SelectionHandlerResult {
@@ -131,23 +131,16 @@ export function useSelectionHandler({
   const altPressedRef = useRef(false);
   const shiftPressedRef = useRef(false);
   const ctrlPressedRef = useRef(false);
+  const spacePressedRef = useRef(false);
 
   // Track if the current selection is purely polygonal (no freehand dragging)
   const isPurePolygonalRef = useRef(true);
+  const marqueeResizePointRef = useRef<SelectionPoint | null>(null);
 
   // Use ref to avoid stale closure in event handlers
   const currentToolRef = useRef(currentTool);
   currentToolRef.current = currentTool;
   const previousToolRef = useRef(currentTool);
-
-  const clampPointToDocument = useCallback((point: SelectionPoint): SelectionPoint => {
-    const { width, height } = useDocumentStore.getState();
-    return {
-      ...point,
-      x: clampToDocumentRange(point.x, width),
-      y: clampToDocumentRange(point.y, height),
-    };
-  }, []);
 
   const resetGestureRefs = useCallback(function resetGestureRefs(): void {
     selectionHistoryBeforeRef.current = null;
@@ -159,6 +152,7 @@ export function useSelectionHandler({
     isMouseDownRef.current = false;
     hasDraggedRef.current = false;
     startedOnSelectionRef.current = false;
+    marqueeResizePointRef.current = null;
   }, []);
 
   const captureBeforeIfNeeded = useCallback(
@@ -292,6 +286,7 @@ export function useSelectionHandler({
     setAltPressed(false);
     shiftPressedRef.current = false;
     ctrlPressedRef.current = false;
+    spacePressedRef.current = false;
   }, []);
 
   // Listen for Alt key changes globally
@@ -331,6 +326,14 @@ export function useSelectionHandler({
       if (e.key === 'Control') {
         ctrlPressedRef.current = true;
       }
+
+      if (e.code === 'Space') {
+        const tool = currentToolRef.current;
+        if (tool === 'select' && isSelectingRef.current) {
+          e.preventDefault();
+          spacePressedRef.current = true;
+        }
+      }
     };
 
     const handleKeyUp = (e: KeyboardEvent) => {
@@ -355,6 +358,14 @@ export function useSelectionHandler({
 
       if (e.key === 'Control') {
         ctrlPressedRef.current = false;
+      }
+
+      if (e.code === 'Space') {
+        const tool = currentToolRef.current;
+        if (tool === 'select' && isSelectingRef.current) {
+          e.preventDefault();
+        }
+        spacePressedRef.current = false;
       }
     };
 
@@ -396,11 +407,7 @@ export function useSelectionHandler({
       // Track mouse down state for Alt release handling
       isMouseDownRef.current = true;
       const isAltPressed = e.altKey;
-      const point = clampPointToDocument({
-        x: canvasX,
-        y: canvasY,
-        type: isAltPressed ? 'polygonal' : 'freehand',
-      });
+      const point = createSelectionPoint(canvasX, canvasY, isAltPressed ? 'polygonal' : 'freehand');
 
       // Reset drag tracking
       hasDraggedRef.current = false;
@@ -455,6 +462,7 @@ export function useSelectionHandler({
       captureBeforeIfNeeded();
       startPointRef.current = point;
       lastPointRef.current = point;
+      marqueeResizePointRef.current = point;
       isSelectingRef.current = true;
 
       // Initialize pure polygonal tracking for new selection
@@ -463,10 +471,7 @@ export function useSelectionHandler({
       isPurePolygonalRef.current = isAltPressed;
 
       // Determine selection mode
-      let mode: 'new' | 'add' | 'subtract' | 'intersect' = 'new';
-      if (isShift && isCtrl) mode = 'intersect';
-      else if (isShift) mode = 'add';
-      else if (isCtrl) mode = 'subtract';
+      const mode = deriveSelectionMode(isShift, isCtrl);
 
       setSelectionMode(mode);
       beginSelection(point);
@@ -479,7 +484,6 @@ export function useSelectionHandler({
       currentTool,
       isCreating,
       hasSelection,
-      clampPointToDocument,
       beginSelection,
       isPointInSelection,
       beginMove,
@@ -492,7 +496,7 @@ export function useSelectionHandler({
   const handleSelectionPointerMove = useCallback(
     (canvasX: number, canvasY: number, _e: PointerEvent | React.PointerEvent): void => {
       // Default type to freehand if not specified, but we'll override it below
-      const point = clampPointToDocument({ x: canvasX, y: canvasY, type: 'freehand' });
+      const point = createSelectionPoint(canvasX, canvasY);
 
       // Handle move mode
       if (isMoving) {
@@ -505,11 +509,29 @@ export function useSelectionHandler({
       if (!isSelectingRef.current || !startPointRef.current) return;
 
       // Always update lastPointRef for tracking current mouse position
+      const previousPoint = lastPointRef.current;
       lastPointRef.current = point;
 
       if (currentTool === 'select') {
-        // Rectangular selection: update rect from start to current
-        updateCreationRect(startPointRef.current, point);
+        const startPoint = startPointRef.current;
+        if (!startPoint) return;
+
+        if (spacePressedRef.current && previousPoint && marqueeResizePointRef.current) {
+          const shiftedPreview = shiftMarqueePreview({
+            startPoint,
+            resizePoint: marqueeResizePointRef.current,
+            previousPoint,
+            currentPoint: point,
+          });
+
+          startPointRef.current = shiftedPreview.startPoint;
+          marqueeResizePointRef.current = shiftedPreview.resizePoint;
+          updateCreationRect(shiftedPreview.startPoint, shiftedPreview.resizePoint);
+          return;
+        }
+
+        marqueeResizePointRef.current = point;
+        updateCreationRect(startPoint, point);
       } else if (currentTool === 'lasso') {
         // Lasso tool: mode depends on Alt key state
         // Use ref for immediate access (React state updates are async)
@@ -561,15 +583,7 @@ export function useSelectionHandler({
         }
       }
     },
-    [
-      clampPointToDocument,
-      currentTool,
-      isMoving,
-      updateMove,
-      updateCreationRect,
-      addCreationPoint,
-      updatePreviewPoint,
-    ]
+    [currentTool, isMoving, updateMove, updateCreationRect, addCreationPoint, updatePreviewPoint]
   );
 
   const handleSelectionPointerUp = useCallback(
@@ -607,7 +621,8 @@ export function useSelectionHandler({
 
       if (!isSelectingRef.current) return;
 
-      const point = clampPointToDocument({ x: canvasX, y: canvasY, type: 'freehand' });
+      const point = createSelectionPoint(canvasX, canvasY);
+      marqueeResizePointRef.current = point;
 
       // For lasso tool in polygonal mode (Alt pressed), don't commit yet
       // User needs to release Alt to finish (handled in handleKeyUp)
@@ -627,7 +642,6 @@ export function useSelectionHandler({
       currentTool,
       altPressed,
       isMoving,
-      clampPointToDocument,
       addCreationPoint,
       commitMove,
       deselectAll,
