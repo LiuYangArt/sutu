@@ -53,7 +53,8 @@ pub(super) fn read_rle_image(cursor: &mut Cursor<&[u8]>, height: u32) -> Result<
             } else if n > -128 {
                 let count = (-n as usize) + 1;
                 let byte = cursor.read_u8()?;
-                data.extend(std::iter::repeat_n(byte, count));
+                let new_len = data.len() + count;
+                data.resize(new_len, byte);
             }
         }
     }
