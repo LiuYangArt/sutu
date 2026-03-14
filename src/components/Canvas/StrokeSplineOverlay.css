@@ -1,0 +1,106 @@
+.stroke-spline-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 16;
+  pointer-events: auto;
+}
+
+.stroke-spline-overlay__svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.stroke-spline-overlay__path {
+  fill: none;
+  stroke: rgba(95, 171, 255, 0.96);
+  stroke-width: 2;
+}
+
+.stroke-spline-overlay__handle-link {
+  stroke: rgba(128, 176, 240, 0.75);
+  stroke-width: 1;
+  pointer-events: none;
+}
+
+.stroke-spline-overlay__handle-point {
+  fill: rgba(233, 245, 255, 0.95);
+  stroke: rgba(81, 138, 218, 0.95);
+  stroke-width: 1;
+  pointer-events: auto;
+  cursor: grab;
+}
+
+.stroke-spline-overlay__handle-point:active {
+  cursor: grabbing;
+}
+
+.stroke-spline-overlay__anchor-point {
+  fill: rgba(198, 227, 255, 0.96);
+  stroke: rgba(66, 127, 217, 0.98);
+  stroke-width: 1;
+  pointer-events: auto;
+  cursor: move;
+}
+
+.stroke-spline-overlay__anchor-point--turn {
+  fill: rgba(226, 242, 255, 0.98);
+  stroke: rgba(66, 127, 217, 0.98);
+}
+
+.stroke-spline-overlay__anchor-point--support {
+  fill: rgba(198, 227, 255, 0.42);
+  stroke: rgba(66, 127, 217, 0.58);
+}
+
+.stroke-spline-overlay__anchor-point--endpoint {
+  fill: rgba(207, 229, 255, 0.72);
+  stroke: rgba(66, 127, 217, 0.74);
+}
+
+.stroke-spline-overlay__toolbar {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(26, 30, 38, 0.82);
+  border: 1px solid rgba(116, 152, 200, 0.55);
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.28);
+  pointer-events: auto;
+}
+
+.stroke-spline-overlay__closed-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: rgba(234, 244, 255, 0.95);
+  font-size: 12px;
+}
+
+.stroke-spline-overlay__button {
+  border: 0;
+  border-radius: 6px;
+  padding: 6px 10px;
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.stroke-spline-overlay__button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.stroke-spline-overlay__button--commit {
+  color: #f4fbff;
+  background: linear-gradient(180deg, #3f7ed6 0%, #2d66b3 100%);
+}
+
+.stroke-spline-overlay__button--cancel {
+  color: #dce3ee;
+  background: rgba(76, 83, 97, 0.86);
+}

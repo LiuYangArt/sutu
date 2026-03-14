@@ -17,4 +17,13 @@ describe('useStrokeProcessor history wiring', () => {
       'sessionOwner: lastSessionLaneMetaRef.current.sessionOwner,'
     );
   });
+
+  it('exposes synthetic preview/apply and abort wiring', () => {
+    expect(strokeProcessorSource).toContain('const abortCurrentStroke = useCallback(async () => {');
+    expect(strokeProcessorSource).toContain('const renderSyntheticStrokePreview = useCallback(');
+    expect(strokeProcessorSource).toContain('const applySyntheticStroke = useCallback(');
+    expect(strokeProcessorSource).toContain('await captureBeforeImage();');
+    expect(strokeProcessorSource).toContain('saveStrokeToHistory();');
+    expect(strokeProcessorSource).toContain('discardCapturedStrokeHistory();');
+  });
 });

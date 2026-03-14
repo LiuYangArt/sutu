@@ -65,6 +65,7 @@ interface CanvasSurfaceProps {
   isCreatingSelection: boolean;
   selectionMaskPending: boolean;
   isSelectionContextMenuTool: boolean;
+  strokeSplineOverlay?: React.ReactNode;
   onCanvasPointerDown: React.PointerEventHandler<HTMLDivElement>;
   onCanvasPointerMove: React.PointerEventHandler<HTMLDivElement>;
   onCanvasPointerUp: React.PointerEventHandler<HTMLDivElement>;
@@ -123,6 +124,7 @@ export function CanvasSurface({
   isCreatingSelection,
   selectionMaskPending,
   isSelectionContextMenuTool,
+  strokeSplineOverlay,
   onCanvasPointerDown,
   onCanvasPointerMove,
   onCanvasPointerUp,
@@ -168,6 +170,7 @@ export function CanvasSurface({
         offsetY={offsetY}
         previewSelectionPaths={freeTransform.previewSelectionPaths}
       />
+      {strokeSplineOverlay ?? null}
       <div className="canvas-viewport" style={viewportStyle}>
         <canvas
           ref={tilingPreviewCanvasRef}

@@ -1,0 +1,576 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ToolType } from '@/stores/tool';
+import type { BrushRenderConfig } from '../useBrushRenderer';
+import { fitStrokeToCubicSpline, DEFAULT_CLOSE_THRESHOLD_PX } from './fitStrokeToCubicSpline';
+import { sampleSplineStroke } from './sampleSplineStroke';
+import { buildSplinePressureCurve } from './splinePressureCurve';
+import type {
+  LastStrokeCapture,
+  SplineAnchor,
+  SplinePathModel,
+  SplinePressureCurve,
+  SyntheticStrokePoint,
+} from './types';
+
+type SessionStatus = 'idle' | 'editing' | 'applying';
+
+const LOCAL_HISTORY_LIMIT = 200;
+
+export interface LastStrokeSplineSessionState {
+  status: SessionStatus;
+  capture: LastStrokeCapture | null;
+  spline: SplinePathModel | null;
+  pressureCurve: SplinePressureCurve | null;
+  sampledPreviewPoints: SyntheticStrokePoint[];
+}
+
+export interface UseLastStrokeSplineSessionParams {
+  activeLayerId: string | null;
+  currentTool: ToolType;
+  abortCurrentStroke: () => Promise<void>;
+  renderSyntheticStrokePreview: (
+    points: SyntheticStrokePoint[],
+    brushSnapshot: BrushRenderConfig
+  ) => Promise<void>;
+  applySyntheticStroke: (
+    points: SyntheticStrokePoint[],
+    brushSnapshot: BrushRenderConfig
+  ) => Promise<void>;
+  onApplyFailed?: (error: unknown) => void;
+  closeThresholdPx?: number;
+}
+
+const IDLE_STATE: LastStrokeSplineSessionState = {
+  status: 'idle',
+  capture: null,
+  spline: null,
+  pressureCurve: null,
+  sampledPreviewPoints: [],
+};
+
+function cloneCapture(capture: LastStrokeCapture): LastStrokeCapture {
+  return {
+    pointerId: capture.pointerId,
+    layerId: capture.layerId,
+    tool: capture.tool,
+    brushSnapshot: {
+      ...capture.brushSnapshot,
+    },
+    points: capture.points.map((point) => ({ ...point })),
+  };
+}
+
+function isEditingStatus(status: SessionStatus): boolean {
+  return status === 'editing' || status === 'applying';
+}
+
+function cloneSplinePath(path: SplinePathModel): SplinePathModel {
+  return {
+    closed: path.closed,
+    anchors: path.anchors.map((anchor) => ({
+      ...anchor,
+      handleIn: { ...anchor.handleIn },
+      handleOut: { ...anchor.handleOut },
+    })),
+  };
+}
+
+function areAnchorsEqual(left: SplineAnchor, right: SplineAnchor): boolean {
+  return (
+    left.id === right.id &&
+    left.x === right.x &&
+    left.y === right.y &&
+    left.handleIn.x === right.handleIn.x &&
+    left.handleIn.y === right.handleIn.y &&
+    left.handleOut.x === right.handleOut.x &&
+    left.handleOut.y === right.handleOut.y &&
+    left.kind === right.kind &&
+    left.role === right.role
+  );
+}
+
+function areSplinePathsEqual(left: SplinePathModel | null, right: SplinePathModel | null): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  if (left.closed !== right.closed || left.anchors.length !== right.anchors.length) {
+    return false;
+  }
+  return left.anchors.every((anchor, index) => areAnchorsEqual(anchor, right.anchors[index]!));
+}
+
+export function useLastStrokeSplineSession({
+  activeLayerId,
+  currentTool,
+  abortCurrentStroke,
+  renderSyntheticStrokePreview,
+  applySyntheticStroke,
+  onApplyFailed,
+  closeThresholdPx = DEFAULT_CLOSE_THRESHOLD_PX,
+}: UseLastStrokeSplineSessionParams) {
+  const [state, setState] = useState<LastStrokeSplineSessionState>(IDLE_STATE);
+  const [historyVersion, setHistoryVersion] = useState(0);
+
+  const stateRef = useRef<LastStrokeSplineSessionState>(IDLE_STATE);
+  const previewRafRef = useRef<number | null>(null);
+  const previewDirtyRef = useRef(false);
+  const previewRunningRef = useRef(false);
+  const cancelingRef = useRef(false);
+  const undoStackRef = useRef<SplinePathModel[]>([]);
+  const redoStackRef = useRef<SplinePathModel[]>([]);
+
+  const commitState = useCallback((nextState: LastStrokeSplineSessionState) => {
+    stateRef.current = nextState;
+    setState(nextState);
+  }, []);
+
+  const updateState = useCallback(
+    (updater: (prev: LastStrokeSplineSessionState) => LastStrokeSplineSessionState) => {
+      setState((prev) => {
+        const next = updater(prev);
+        stateRef.current = next;
+        return next;
+      });
+    },
+    []
+  );
+
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
+
+  const syncHistoryVersion = useCallback(() => {
+    setHistoryVersion((version) => version + 1);
+  }, []);
+
+  const clearLocalHistory = useCallback(() => {
+    undoStackRef.current = [];
+    redoStackRef.current = [];
+    syncHistoryVersion();
+  }, [syncHistoryVersion]);
+
+  const primeLocalHistory = useCallback(
+    (path: SplinePathModel) => {
+      undoStackRef.current = [cloneSplinePath(path)];
+      redoStackRef.current = [];
+      syncHistoryVersion();
+    },
+    [syncHistoryVersion]
+  );
+
+  const pushLocalSnapshot = useCallback(
+    (path: SplinePathModel | null): boolean => {
+      if (!path) return false;
+      const snapshot = cloneSplinePath(path);
+      const last = undoStackRef.current[undoStackRef.current.length - 1] ?? null;
+      if (areSplinePathsEqual(last, snapshot)) {
+        return false;
+      }
+
+      undoStackRef.current = [...undoStackRef.current, snapshot];
+      if (undoStackRef.current.length > LOCAL_HISTORY_LIMIT) {
+        undoStackRef.current = undoStackRef.current.slice(
+          undoStackRef.current.length - LOCAL_HISTORY_LIMIT
+        );
+      }
+      redoStackRef.current = [];
+      syncHistoryVersion();
+      return true;
+    },
+    [syncHistoryVersion]
+  );
+
+  const clearSessionState = useCallback(() => {
+    clearLocalHistory();
+    commitState(IDLE_STATE);
+  }, [clearLocalHistory, commitState]);
+
+  const rebuildPreviewNow = useCallback(async (): Promise<void> => {
+    const session = stateRef.current;
+    if (
+      session.status === 'idle' ||
+      !session.capture ||
+      !session.spline ||
+      !session.pressureCurve
+    ) {
+      return;
+    }
+
+    const sampled = sampleSplineStroke({
+      path: session.spline,
+      pressureCurve: session.pressureCurve,
+      brushSnapshot: session.capture.brushSnapshot,
+    });
+
+    updateState((prev) => {
+      if (prev.status === 'idle') return prev;
+      return {
+        ...prev,
+        sampledPreviewPoints: sampled,
+      };
+    });
+    await renderSyntheticStrokePreview(sampled, session.capture.brushSnapshot);
+  }, [renderSyntheticStrokePreview, updateState]);
+
+  const flushPreviewRebuild = useCallback(() => {
+    if (previewRunningRef.current) return;
+    previewRunningRef.current = true;
+
+    const run = () => {
+      previewRafRef.current = requestAnimationFrame(() => {
+        previewRafRef.current = null;
+        if (!previewDirtyRef.current) {
+          previewRunningRef.current = false;
+          return;
+        }
+        previewDirtyRef.current = false;
+        void rebuildPreviewNow()
+          .catch((error) => {
+            console.warn('[SplineStroke] Failed to rebuild preview', error);
+          })
+          .finally(() => {
+            if (previewDirtyRef.current) {
+              run();
+              return;
+            }
+            previewRunningRef.current = false;
+          });
+      });
+    };
+
+    run();
+  }, [rebuildPreviewNow]);
+
+  const schedulePreviewRebuild = useCallback(() => {
+    previewDirtyRef.current = true;
+    flushPreviewRebuild();
+  }, [flushPreviewRebuild]);
+
+  const cancelSession = useCallback(
+    async (_reason: string = 'manual'): Promise<void> => {
+      if (cancelingRef.current) return;
+      const current = stateRef.current;
+      if (!isEditingStatus(current.status)) {
+        return;
+      }
+      cancelingRef.current = true;
+      previewDirtyRef.current = false;
+      if (previewRafRef.current !== null) {
+        cancelAnimationFrame(previewRafRef.current);
+        previewRafRef.current = null;
+      }
+      try {
+        await abortCurrentStroke();
+      } finally {
+        clearSessionState();
+        cancelingRef.current = false;
+      }
+    },
+    [abortCurrentStroke, clearSessionState]
+  );
+
+  const commitSession = useCallback(async (): Promise<boolean> => {
+    const current = stateRef.current;
+    if (
+      current.status !== 'editing' ||
+      !current.capture ||
+      !current.spline ||
+      !current.pressureCurve
+    ) {
+      return false;
+    }
+
+    const sampled =
+      current.sampledPreviewPoints.length > 0
+        ? current.sampledPreviewPoints
+        : sampleSplineStroke({
+            path: current.spline,
+            pressureCurve: current.pressureCurve,
+            brushSnapshot: current.capture.brushSnapshot,
+          });
+
+    updateState((prev) => {
+      if (prev.status !== 'editing') return prev;
+      return {
+        ...prev,
+        status: 'applying',
+        sampledPreviewPoints: sampled,
+      };
+    });
+
+    try {
+      await applySyntheticStroke(sampled, current.capture.brushSnapshot);
+      clearSessionState();
+      return true;
+    } catch (error) {
+      updateState((prev) => {
+        if (prev.status === 'idle') return prev;
+        return {
+          ...prev,
+          status: 'editing',
+        };
+      });
+      onApplyFailed?.(error);
+      schedulePreviewRebuild();
+      return false;
+    }
+  }, [applySyntheticStroke, clearSessionState, onApplyFailed, schedulePreviewRebuild, updateState]);
+
+  const startSessionFromCapture = useCallback(
+    async (capture: LastStrokeCapture): Promise<boolean> => {
+      const captureSnapshot = cloneCapture(capture);
+      const fit = fitStrokeToCubicSpline(captureSnapshot.points, {
+        closeThresholdPx,
+      });
+      if (fit.path.anchors.length < 2) {
+        return false;
+      }
+
+      const pressureCurve = buildSplinePressureCurve(captureSnapshot.points);
+      const nextState: LastStrokeSplineSessionState = {
+        status: 'editing',
+        capture: captureSnapshot,
+        spline: fit.path,
+        pressureCurve,
+        sampledPreviewPoints: [],
+      };
+      primeLocalHistory(fit.path);
+      commitState(nextState);
+      schedulePreviewRebuild();
+      return true;
+    },
+    [closeThresholdPx, commitState, primeLocalHistory, schedulePreviewRebuild]
+  );
+
+  const applySplinePath = useCallback(
+    (mutator: (path: SplinePathModel) => SplinePathModel): SplinePathModel | null => {
+      let nextPath: SplinePathModel | null = null;
+      updateState((prev) => {
+        if (prev.status === 'idle' || !prev.spline) {
+          return prev;
+        }
+        const draft = cloneSplinePath(prev.spline);
+        const produced = mutator(draft);
+        if (areSplinePathsEqual(prev.spline, produced)) {
+          return prev;
+        }
+        nextPath = produced;
+        return {
+          ...prev,
+          spline: produced,
+        };
+      });
+      if (nextPath) {
+        schedulePreviewRebuild();
+      }
+      return nextPath;
+    },
+    [schedulePreviewRebuild, updateState]
+  );
+
+  const moveAnchor = useCallback(
+    (anchorId: string, x: number, y: number) => {
+      applySplinePath((path) => {
+        const index = path.anchors.findIndex((anchor) => anchor.id === anchorId);
+        if (index < 0) return path;
+        const anchor = path.anchors[index]!;
+        const deltaX = x - anchor.x;
+        const deltaY = y - anchor.y;
+        path.anchors[index] = {
+          ...anchor,
+          x,
+          y,
+          handleIn: {
+            x: anchor.handleIn.x + deltaX,
+            y: anchor.handleIn.y + deltaY,
+          },
+          handleOut: {
+            x: anchor.handleOut.x + deltaX,
+            y: anchor.handleOut.y + deltaY,
+          },
+        };
+        return path;
+      });
+    },
+    [applySplinePath]
+  );
+
+  const moveHandle = useCallback(
+    (anchorId: string, side: 'in' | 'out', x: number, y: number) => {
+      applySplinePath((path) => {
+        const index = path.anchors.findIndex((anchor) => anchor.id === anchorId);
+        if (index < 0) return path;
+        const anchor = path.anchors[index]!;
+        const nextAnchor = {
+          ...anchor,
+          handleIn: { ...anchor.handleIn },
+          handleOut: { ...anchor.handleOut },
+        };
+        if (side === 'in') {
+          nextAnchor.handleIn = { x, y };
+          if (anchor.kind === 'smooth') {
+            nextAnchor.handleOut = {
+              x: anchor.x + (anchor.x - x),
+              y: anchor.y + (anchor.y - y),
+            };
+          }
+        } else {
+          nextAnchor.handleOut = { x, y };
+          if (anchor.kind === 'smooth') {
+            nextAnchor.handleIn = {
+              x: anchor.x + (anchor.x - x),
+              y: anchor.y + (anchor.y - y),
+            };
+          }
+        }
+        path.anchors[index] = nextAnchor;
+        return path;
+      });
+    },
+    [applySplinePath]
+  );
+
+  const setClosed = useCallback(
+    (closed: boolean) => {
+      const current = stateRef.current;
+      if (current.status === 'idle' || !current.spline || current.spline.closed === closed) {
+        return;
+      }
+      const nextPath = {
+        ...cloneSplinePath(current.spline),
+        closed,
+      };
+      updateState((prev) => {
+        if (prev.status === 'idle') {
+          return prev;
+        }
+        return {
+          ...prev,
+          spline: nextPath,
+        };
+      });
+      schedulePreviewRebuild();
+      pushLocalSnapshot(nextPath);
+    },
+    [pushLocalSnapshot, schedulePreviewRebuild, updateState]
+  );
+
+  const finalizePendingEdit = useCallback((): boolean => {
+    const current = stateRef.current;
+    if (current.status !== 'editing' || !current.spline) {
+      return false;
+    }
+    return pushLocalSnapshot(current.spline);
+  }, [pushLocalSnapshot]);
+
+  const undoLocal = useCallback((): boolean => {
+    const current = stateRef.current;
+    if (current.status !== 'editing' || !current.spline || undoStackRef.current.length <= 1) {
+      return false;
+    }
+
+    const latest = undoStackRef.current[undoStackRef.current.length - 1]!;
+    const previous = undoStackRef.current[undoStackRef.current.length - 2]!;
+    undoStackRef.current = undoStackRef.current.slice(0, -1);
+    redoStackRef.current = [...redoStackRef.current, cloneSplinePath(latest)];
+    syncHistoryVersion();
+
+    updateState((prev) => {
+      if (prev.status !== 'editing') {
+        return prev;
+      }
+      return {
+        ...prev,
+        spline: cloneSplinePath(previous),
+      };
+    });
+    schedulePreviewRebuild();
+    return true;
+  }, [schedulePreviewRebuild, syncHistoryVersion, updateState]);
+
+  const redoLocal = useCallback((): boolean => {
+    const current = stateRef.current;
+    if (current.status !== 'editing' || !current.spline || redoStackRef.current.length <= 0) {
+      return false;
+    }
+
+    const next = redoStackRef.current[redoStackRef.current.length - 1]!;
+    redoStackRef.current = redoStackRef.current.slice(0, -1);
+    undoStackRef.current = [...undoStackRef.current, cloneSplinePath(next)];
+    syncHistoryVersion();
+
+    updateState((prev) => {
+      if (prev.status !== 'editing') {
+        return prev;
+      }
+      return {
+        ...prev,
+        spline: cloneSplinePath(next),
+      };
+    });
+    schedulePreviewRebuild();
+    return true;
+  }, [schedulePreviewRebuild, syncHistoryVersion, updateState]);
+
+  const isEditingActive = useCallback(() => {
+    return isEditingStatus(stateRef.current.status);
+  }, []);
+
+  useEffect(() => {
+    const current = stateRef.current;
+    if (!isEditingStatus(current.status) || !current.capture) {
+      return;
+    }
+    if (activeLayerId !== current.capture.layerId || currentTool !== current.capture.tool) {
+      void cancelSession('context-changed');
+    }
+  }, [activeLayerId, cancelSession, currentTool]);
+
+  useEffect(() => {
+    return () => {
+      previewDirtyRef.current = false;
+      if (previewRafRef.current !== null) {
+        cancelAnimationFrame(previewRafRef.current);
+        previewRafRef.current = null;
+      }
+    };
+  }, []);
+
+  const canLocalUndo = (undoStackRef.current.length ?? 0) > 1;
+  const canLocalRedo = (redoStackRef.current.length ?? 0) > 0;
+
+  const result = useMemo(
+    () => ({
+      state,
+      canLocalUndo,
+      canLocalRedo,
+      startSessionFromCapture,
+      cancelSession,
+      commitSession,
+      moveAnchor,
+      moveHandle,
+      setClosed,
+      finalizePendingEdit,
+      undoLocal,
+      redoLocal,
+      isEditingActive,
+    }),
+    [
+      canLocalRedo,
+      canLocalUndo,
+      cancelSession,
+      commitSession,
+      finalizePendingEdit,
+      historyVersion,
+      isEditingActive,
+      moveAnchor,
+      moveHandle,
+      redoLocal,
+      setClosed,
+      startSessionFromCapture,
+      state,
+      undoLocal,
+    ]
+  );
+
+  return result;
+}

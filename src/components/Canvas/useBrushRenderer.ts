@@ -8,7 +8,6 @@
  * - WebGPU (GPU acceleration for large brushes)
  * - Canvas 2D (fallback for unsupported environments)
  */
-
 import { useRef, useCallback, useEffect, useState } from 'react';
 import {
   StrokeAccumulator,
@@ -77,7 +76,6 @@ import {
 } from '@/engine/kritaParityInput';
 import type { ToolSmoothingMode } from '@/engine/kritaParityInput/toolSmoothing/types';
 import { isLowPressureNormalizedPressure } from './inputSession/types';
-
 const MIN_ROUNDNESS = 0.01;
 const STROKE_PROGRESS_DISTANCE_PX = 1200;
 const STROKE_PROGRESS_TIME_MS = 1500;
@@ -85,16 +83,13 @@ const STROKE_PROGRESS_DAB_COUNT = 180;
 const MAX_RAW_TIME_DELTA_US = 1_000_000;
 const LOW_PRESSURE_STARTER_MIN_DAB_OPACITY = 0.03;
 const NATIVE_FALLBACK_MIN_DAB_PRESSURE_MAX = 0.2;
-
 type LowPressureDabClassification = 'input_without_dabs' | 'render_invisible' | 'render_visible';
-
 interface LowPressureDabClassificationCounters {
   inputWithoutDabsCount: number;
   renderInvisibleCount: number;
   renderVisibleCount: number;
   unclassifiedCount: number;
 }
-
 interface RenderPipelineDab {
   x: number;
   y: number;
@@ -104,7 +99,6 @@ interface RenderPipelineDab {
   timeUs?: number;
   forceLowPressureVisibility?: boolean;
 }
-
 function createLowPressureDabClassificationCounters(): LowPressureDabClassificationCounters {
   return {
     inputWithoutDabsCount: 0,
@@ -113,7 +107,6 @@ function createLowPressureDabClassificationCounters(): LowPressureDabClassificat
     unclassifiedCount: 0,
   };
 }
-
 function resolveLowPressureDabClassification(
   dabsCount: number,
   renderableDabOpacity: number
@@ -123,18 +116,15 @@ function resolveLowPressureDabClassification(
   }
   return renderableDabOpacity <= 0.01 ? 'render_invisible' : 'render_visible';
 }
-
 function applyLowPressureStarterVisibility(dabOpacity: number, enabled: boolean): number {
   if (!enabled) {
     return dabOpacity;
   }
   return Math.max(dabOpacity, LOW_PRESSURE_STARTER_MIN_DAB_OPACITY);
 }
-
 function isNativeFallbackMinDabPressure(value: number): boolean {
   return Number.isFinite(value) && value > 0.08 && value <= NATIVE_FALLBACK_MIN_DAB_PRESSURE_MAX;
 }
-
 function resolveStrokeProgress(metrics: {
   distancePx: number;
   dabCount: number;
@@ -164,21 +154,17 @@ function resolveStrokeProgress(metrics: {
     strokeProgress,
   };
 }
-
 function clampRoundness(roundness: number): number {
   return Math.max(MIN_ROUNDNESS, Math.min(1, roundness));
 }
-
 function clampFiniteDeltaUs(deltaUs: number): number {
   if (!Number.isFinite(deltaUs) || deltaUs <= 0) return 0;
   return Math.min(MAX_RAW_TIME_DELTA_US, Math.round(deltaUs));
 }
-
 function resolveTilingRadius(size: number): number {
   if (!Number.isFinite(size)) return 0;
   return Math.max(0, size * 0.5);
 }
-
 function computeTipDimensions(
   size: number,
   roundness: number,
@@ -186,12 +172,10 @@ function computeTipDimensions(
 ): { width: number; height: number } {
   const safeSize = Math.max(1, size);
   const roundnessScale = clampRoundness(roundness);
-
   if (texture?.width && texture?.height) {
     const aspect = texture.width / texture.height;
     let baseW = safeSize;
     let baseH = safeSize;
-
     if (aspect >= 1) {
       baseW = safeSize;
       baseH = safeSize / aspect;
@@ -199,19 +183,16 @@ function computeTipDimensions(
       baseH = safeSize;
       baseW = safeSize * aspect;
     }
-
     return {
       width: baseW,
       height: baseH * roundnessScale,
     };
   }
-
   return {
     width: safeSize,
     height: safeSize * roundnessScale,
   };
 }
-
 function computeSpacingBasePx(
   size: number,
   roundness: number,
@@ -220,7 +201,6 @@ function computeSpacingBasePx(
   const { width, height } = computeTipDimensions(size, roundness, texture);
   return Math.min(width, height);
 }
-
 function cloneDualBrushSettings(
   settings: DualBrushSettings | null | undefined
 ): DualBrushSettings | null {
@@ -239,7 +219,6 @@ function cloneDualBrushSettings(
       : undefined,
   };
 }
-
 function createPipelineConfig(params: {
   pressureLut: Float32Array;
   speedPxPerMs: number;
@@ -261,19 +240,16 @@ function createPipelineConfig(params: {
     tool_smoothing_mode: params.toolSmoothingMode ?? 'none',
   };
 }
-
 interface PipelineTimingConfig {
   timedSpacingEnabled: boolean;
   maxIntervalMs: number;
 }
-
 function resolvePipelineTimingConfig(buildupEnabled: boolean): PipelineTimingConfig {
   return {
     timedSpacingEnabled: buildupEnabled,
     maxIntervalMs: PIPELINE_TIMED_INTERVAL_MS,
   };
 }
-
 function createInitialPipelineConfig(): KritaPressurePipelineConfig {
   const timingConfig = resolvePipelineTimingConfig(false);
   return createPipelineConfig({
@@ -286,12 +262,10 @@ function createInitialPipelineConfig(): KritaPressurePipelineConfig {
     toolSmoothingMode: 'none',
   });
 }
-
 interface EffectiveDynamicsConfig {
   shapeDynamics: ShapeDynamicsSettings | null;
   transfer: TransferSettings | null;
 }
-
 function resolveEffectiveDynamicsConfig(config: BrushRenderConfig): EffectiveDynamicsConfig {
   let shapeDynamics: ShapeDynamicsSettings | null = null;
   const baseShape = config.shapeDynamics ?? DEFAULT_SHAPE_DYNAMICS;
@@ -306,7 +280,6 @@ function resolveEffectiveDynamicsConfig(config: BrushRenderConfig): EffectiveDyn
       minimumDiameter: 0,
     };
   }
-
   const baseTransfer = config.transfer ?? DEFAULT_TRANSFER_SETTINGS;
   let transfer: TransferSettings | null = null;
   if (config.transferEnabled) {
@@ -314,7 +287,6 @@ function resolveEffectiveDynamicsConfig(config: BrushRenderConfig): EffectiveDyn
   } else if (config.pressureFlowEnabled || config.pressureOpacityEnabled) {
     transfer = DEFAULT_TRANSFER_SETTINGS;
   }
-
   if (transfer) {
     const forcedTransfer: TransferSettings = {
       ...transfer,
@@ -323,13 +295,11 @@ function resolveEffectiveDynamicsConfig(config: BrushRenderConfig): EffectiveDyn
     };
     transfer = isTransferActive(forcedTransfer) ? forcedTransfer : null;
   }
-
   return {
     shapeDynamics,
     transfer,
   };
 }
-
 function resolveRenderableDabSizeAndOpacity(
   rawSize: number,
   baseDabOpacity: number
@@ -339,7 +309,6 @@ function resolveRenderableDabSizeAndOpacity(
   if (safeSize >= 1) {
     return { size: safeSize, dabOpacity: safeOpacity };
   }
-
   // Keep sub-pixel width information via alpha coverage while rendering a 1px footprint.
   const clampedSubPixelSize = Math.max(0.01, safeSize);
   const coverage = Math.min(1, clampedSubPixelSize * clampedSubPixelSize);
@@ -348,9 +317,7 @@ function resolveRenderableDabSizeAndOpacity(
     dabOpacity: safeOpacity * coverage,
   };
 }
-
 const PIPELINE_TIMED_INTERVAL_MS = 200;
-
 const LINEAR_PRESSURE_SENSOR_LUT = createLinearSensorLut();
 const LINEAR_PRESSURE_SENSOR_CONFIG = Object.freeze({
   enabled: true,
@@ -358,7 +325,6 @@ const LINEAR_PRESSURE_SENSOR_CONFIG = Object.freeze({
   domain: 'scaling' as const,
   curve_lut: LINEAR_PRESSURE_SENSOR_LUT,
 });
-
 export interface BrushRenderConfig {
   size: number;
   flow: number;
@@ -414,7 +380,6 @@ export interface BrushRenderConfig {
   selectionHandledByGpu?: boolean;
   strokeCompositeMode: StrokeCompositeMode;
 }
-
 export interface UseBrushRendererProps {
   width: number;
   height: number;
@@ -423,7 +388,6 @@ export interface UseBrushRendererProps {
   /** Optional LatencyProfiler for benchmarking */
   benchmarkProfiler?: LatencyProfiler;
 }
-
 export interface UseBrushRendererResult {
   beginStroke: (hardness?: number, wetEdge?: number) => Promise<void>;
   processPoint: (
@@ -445,6 +409,7 @@ export interface UseBrushRendererResult {
     }
   ) => void;
   endStroke: (layerCtx: CanvasRenderingContext2D) => Promise<void>;
+  abortStroke: () => void;
   getPreviewCanvas: () => HTMLCanvasElement | null;
   getPreviewOpacity: () => number;
   getPreviewCompositeMode: () => StrokeCompositeMode;
@@ -476,15 +441,12 @@ export interface UseBrushRendererResult {
   resetGpuDiagnostics: () => boolean;
   getStrokeFinalizeDebugSnapshot: () => StrokeFinalizeDebugSnapshot | null;
 }
-
 type StrokeFinalizeTrigger = 'end-stroke' | 'prepare-gpu';
-
 interface StrokeDualBrushLockState {
   locked: boolean;
   enabled: boolean;
   dualBrush: DualBrushSettings | null;
 }
-
 export function useBrushRenderer({
   width,
   height,
@@ -495,20 +457,16 @@ export function useBrushRenderer({
   const [forceCpu, setForceCpu] = useState(false);
   const pushToast = useToastStore((s) => s.pushToast);
   const dualBrush = useToolStore((s) => s.dualBrush);
-
   // CPU backend (Canvas 2D)
   const cpuBufferRef = useRef<StrokeAccumulator | null>(null);
-
   // GPU backend (WebGPU)
   const gpuBufferRef = useRef<GPUStrokeAccumulator | null>(null);
-
   const primaryPipelineRef = useRef<KritaPressurePipeline>(
     new KritaPressurePipeline(createInitialPipelineConfig())
   );
   const secondaryPipelineRef = useRef<DualBrushSecondaryPipeline>(
     new DualBrushSecondaryPipeline(createInitialPipelineConfig())
   );
-
   // Optimization 7: Finishing lock to prevent "tailgating" race condition
   // When stroke 2 starts during stroke 1's await prepareEndStroke(),
   // stroke 2's clear() would wipe stroke 1's previewCanvas before composite.
@@ -530,7 +488,6 @@ export function useBrushRenderer({
   });
   const strokeFinalizeDebugSnapshotRef = useRef<StrokeFinalizeDebugSnapshot | null>(null);
   const dualBrushTextureIdRef = useRef<string | null>(null);
-
   // Shape Dynamics: Track previous dab position for direction calculation
   const prevDabPosRef = useRef<{ x: number; y: number } | null>(null);
   const prevSecondaryDabPosRef = useRef<{ x: number; y: number } | null>(null);
@@ -538,7 +495,6 @@ export function useBrushRenderer({
   const initialDirectionRef = useRef<number | null>(null);
   const lastDabPosRef = useRef<{ x: number; y: number } | null>(null);
   const lastDabSampleRef = useRef<{ x: number; y: number; pressure: number } | null>(null);
-
   // Stroke Opacity (Photoshop-like): applied when compositing stroke buffer to layer.
   // We store it in a ref because endStroke() does not receive config.
   const strokeOpacityRef = useRef<number>(1.0);
@@ -573,19 +529,16 @@ export function useBrushRenderer({
     hostUs: 0,
     deviceUs: 0,
   });
-
   // Initialize WebGPU backend
   useEffect(() => {
     if (!shouldUseGPU()) {
       reportGPUFallback('WebGPU not available or disabled');
       return;
     }
-
     const initGPU = async () => {
       try {
         const ctx = GPUContext.getInstance();
         const supported = await ctx.initialize();
-
         if (supported && ctx.device) {
           gpuBufferRef.current = new GPUStrokeAccumulator(ctx.device, width, height);
           const initialDualBrush = useToolStore.getState().dualBrush;
@@ -600,46 +553,37 @@ export function useBrushRenderer({
         reportGPUFallback('WebGPU initialization threw error');
       }
     };
-
     void initGPU();
-
     return () => {
       gpuBufferRef.current?.destroy();
       gpuBufferRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- Intentionally run once; resize handled in separate effect
   }, []);
-
   // Handle resize for GPU buffer
   useEffect(() => {
     if (gpuAvailable && gpuBufferRef.current) {
       gpuBufferRef.current.resize(width, height);
     }
   }, [width, height, gpuAvailable]);
-
   useEffect(() => {
     if (!gpuAvailable || !gpuBufferRef.current) {
       return;
     }
-
     if (!dualBrush?.texture) {
       dualBrushTextureIdRef.current = null;
       return;
     }
-
     const textureId = dualBrush.texture.id;
     if (dualBrushTextureIdRef.current === textureId) {
       return;
     }
-
     dualBrushTextureIdRef.current = textureId;
     gpuBufferRef.current.prewarmDualBrushTexture(dualBrush.texture);
   }, [gpuAvailable, dualBrush?.texture]);
-
   // Determine actual backend based on renderMode and GPU availability
   const backend: RenderBackend =
     gpuAvailable && gpuBufferRef.current && renderMode === 'gpu' && !forceCpu ? 'gpu' : 'canvas2d';
-
   // Ensure CPU buffer exists (for fallback or canvas2d mode)
   const ensureCPUBuffer = useCallback(() => {
     if (!cpuBufferRef.current) {
@@ -652,7 +596,6 @@ export function useBrushRenderer({
     }
     return cpuBufferRef.current;
   }, [width, height]);
-
   /**
    * Begin a new brush stroke
    * Optimization 7: Wait for previous stroke to finish before starting new one
@@ -664,7 +607,6 @@ export function useBrushRenderer({
       if (finishingPromiseRef.current) {
         await finishingPromiseRef.current;
       }
-
       strokeCancelledRef.current = false;
       primaryPipelineRef.current.reset();
       secondaryPipelineRef.current.reset();
@@ -674,7 +616,6 @@ export function useBrushRenderer({
         dualBrush: null,
       };
       strokeFinalizeDebugSnapshotRef.current = null;
-
       // Shape Dynamics: Reset direction tracking for new stroke
       prevDabPosRef.current = null;
       prevSecondaryDabPosRef.current = null;
@@ -706,7 +647,6 @@ export function useBrushRenderer({
         finalized: false,
         trigger: null,
       };
-
       if (backend === 'gpu' && gpuBufferRef.current) {
         gpuBufferRef.current.beginStroke();
       } else {
@@ -716,7 +656,6 @@ export function useBrushRenderer({
     },
     [backend, ensureCPUBuffer]
   );
-
   const mapStamperPressureToBrush = useCallback(
     (_config: BrushRenderConfig, stamperPressure: number): number => {
       if (!Number.isFinite(stamperPressure)) return 0;
@@ -724,7 +663,6 @@ export function useBrushRenderer({
     },
     []
   );
-
   const resolveDabFlowAndOpacity = useCallback(
     (
       config: BrushRenderConfig,
@@ -752,7 +690,6 @@ export function useBrushRenderer({
     },
     []
   );
-
   const stampDabToBackend = useCallback(
     (dabParams: DabParams): void => {
       if (backend === 'gpu' && gpuBufferRef.current) {
@@ -768,7 +705,6 @@ export function useBrushRenderer({
     },
     [backend]
   );
-
   const stampDabWithTiling = useCallback(
     (dabParams: DabParams, tilingEnabled: boolean): void => {
       const targets = computeTilingReplicaPositions({
@@ -789,7 +725,6 @@ export function useBrushRenderer({
     },
     [height, stampDabToBackend, width]
   );
-
   const stampSecondaryDabs = useCallback(
     (
       dabs: Array<{ x: number; y: number }>,
@@ -817,7 +752,6 @@ export function useBrushRenderer({
           enabled: tilingEnabled,
         });
         const secondaryDirectionRad = (secondaryDirection * Math.PI) / 180;
-
         for (const target of targets) {
           if (backend === 'gpu' && gpuBufferRef.current) {
             gpuBufferRef.current.stampSecondaryDab(
@@ -845,7 +779,6 @@ export function useBrushRenderer({
     },
     [backend, ensureCPUBuffer, height, width]
   );
-
   const resolveStrokeLockedConfig = useCallback((config: BrushRenderConfig): BrushRenderConfig => {
     const dualBrushLock = strokeDualBrushLockRef.current;
     if (!dualBrushLock.locked) {
@@ -857,14 +790,11 @@ export function useBrushRenderer({
       dualBrushLock.enabled = Boolean(initialDualBrush);
       dualBrushLock.dualBrush = initialDualBrush;
     }
-
     if (dualBrushLock.enabled && dualBrushLock.dualBrush) {
       return { ...config, dualBrushEnabled: true, dualBrush: dualBrushLock.dualBrush };
     }
-
     return { ...config, dualBrushEnabled: false, dualBrush: undefined };
   }, []);
-
   const renderPrimaryDabs = useCallback(
     (
       dabs: RenderPipelineDab[],
@@ -874,14 +804,12 @@ export function useBrushRenderer({
       if (dabs.length === 0) {
         return;
       }
-
       const effectiveDynamics = resolveEffectiveDynamicsConfig(config);
       const effectiveShapeDynamics = effectiveDynamics.shapeDynamics;
       const effectiveTransfer = effectiveDynamics.transfer;
       const tiltX = dynamics.tiltX;
       const tiltY = dynamics.tiltY;
       const rotation = dynamics.rotation;
-
       const useShapeDynamics =
         effectiveShapeDynamics !== null && isShapeDynamicsActive(effectiveShapeDynamics);
       const delayFirstDabForInitialDirection =
@@ -900,7 +828,6 @@ export function useBrushRenderer({
         }
         strokeColorJitterSample = strokeColorJitterSampleRef.current;
       }
-
       const selectionState = useSelectionStore.getState();
       const hasSelection = selectionState.hasSelection;
       // Selection clipping is pixel-accurate only when the bitmap mask is ready.
@@ -910,7 +837,6 @@ export function useBrushRenderer({
         return;
       }
       const skipCpuSelectionCheck = backend === 'gpu' && config.selectionHandledByGpu === true;
-
       for (const dab of dabs) {
         if (
           !skipCpuSelectionCheck &&
@@ -919,14 +845,12 @@ export function useBrushRenderer({
         ) {
           continue;
         }
-
         lastDabPosRef.current = { x: dab.x, y: dab.y };
         strokeDabCountRef.current += 1;
         const isLowPressureStarterDab =
           config.pressureInputGuaranteesDab !== true &&
           strokeDabCountRef.current === 1 &&
           isLowPressureNormalizedPressure(dab.pressure);
-
         const dabTimestampMs =
           typeof dab.timestampMs === 'number' && Number.isFinite(dab.timestampMs)
             ? dab.timestampMs
@@ -937,7 +861,6 @@ export function useBrushRenderer({
           }
           strokeCurrentTimestampMsRef.current = dabTimestampMs;
         }
-
         const basePressure = mapStamperPressureToBrush(config, dab.pressure);
         const sensorInfo: PaintInfo = {
           x_px: dab.x,
@@ -966,7 +889,6 @@ export function useBrushRenderer({
         let dabAngle = config.angle;
         let dabFlipX = false;
         let dabFlipY = false;
-
         let direction = 0;
         if (prevDabPosRef.current) {
           strokeDistanceRef.current += Math.hypot(
@@ -983,7 +905,6 @@ export function useBrushRenderer({
             initialDirectionRef.current = direction;
           }
         }
-
         if (
           delayFirstDabForInitialDirection &&
           initialDirectionRef.current === null &&
@@ -992,7 +913,6 @@ export function useBrushRenderer({
           prevDabPosRef.current = { x: dab.x, y: dab.y };
           continue;
         }
-
         const dynamicsInput: DynamicsInput = {
           pressure: dabPressure,
           tiltX,
@@ -1007,13 +927,11 @@ export function useBrushRenderer({
             currentTimestampMs: strokeCurrentTimestampMsRef.current,
           }),
         };
-
         const { flow: dabFlow, dabOpacity } = resolveDabFlowAndOpacity(
           config,
           dynamicsInput,
           effectiveTransfer
         );
-
         if (useShapeDynamics && effectiveShapeDynamics) {
           const shape = computeDabShape(
             dabSize,
@@ -1022,16 +940,13 @@ export function useBrushRenderer({
             effectiveShapeDynamics,
             dynamicsInput
           );
-
           dabSize = shape.size;
           dabAngle = shape.angle;
           dabRoundness = shape.roundness;
           dabFlipX = shape.flipX;
           dabFlipY = shape.flipY;
         }
-
         prevDabPosRef.current = { x: dab.x, y: dab.y };
-
         let dabColor = config.color;
         if (useColorDynamics && config.colorDynamics) {
           const colorResult = computeDabColor(
@@ -1044,7 +959,6 @@ export function useBrushRenderer({
           );
           dabColor = colorResult.color;
         }
-
         const scatteredPositions = useScatter
           ? applyScatter(
               {
@@ -1057,7 +971,6 @@ export function useBrushRenderer({
               config.scatter!
             )
           : [{ x: dab.x, y: dab.y }];
-
         for (const pos of scatteredPositions) {
           const effectiveTextureSettings =
             config.textureEnabled && config.textureSettings
@@ -1073,7 +986,6 @@ export function useBrushRenderer({
                   };
                 })()
               : undefined;
-
           const renderDab = resolveRenderableDabSizeAndOpacity(dabSize, dabOpacity);
           const renderableDabOpacity = applyLowPressureStarterVisibility(
             renderDab.dabOpacity,
@@ -1110,14 +1022,12 @@ export function useBrushRenderer({
             baseSize: config.size,
             spacing: config.spacing,
           };
-
           stampDabWithTiling(dabParams, tilingEnabled);
         }
       }
     },
     [backend, mapStamperPressureToBrush, resolveDabFlowAndOpacity, stampDabWithTiling]
   );
-
   const setFinalizeDebugSnapshot = useCallback(
     (
       reason: 'no_active_stroke' | 'no_pending_segment' | 'emitted_segment',
@@ -1135,7 +1045,6 @@ export function useBrushRenderer({
     },
     []
   );
-
   const finalizeStrokeOnce = useCallback(
     (trigger: StrokeFinalizeTrigger): void => {
       if (strokeFinalizeRef.current.finalized) {
@@ -1150,20 +1059,17 @@ export function useBrushRenderer({
         secondaryPipelineRef.current.finalize();
         setFinalizeDebugSnapshot('no_active_stroke', 0);
       };
-
       if (strokeCancelledRef.current) {
         finalizeWithoutActiveStroke();
         lastConfigRef.current = null;
         strokeCancelledRef.current = false;
         return;
       }
-
       const config = lastConfigRef.current;
       if (!config) {
         finalizeWithoutActiveStroke();
         return;
       }
-
       const finalizeInfos = primaryPipelineRef.current.finalize();
       const finalizeDabs = finalizeInfos.map((info) => ({
         x: info.x_px,
@@ -1191,12 +1097,10 @@ export function useBrushRenderer({
         emittedDabCount > 0 ? 'emitted_segment' : 'no_pending_segment',
         emittedDabCount
       );
-
       lastConfigRef.current = null;
     },
     [renderPrimaryDabs, setFinalizeDebugSnapshot, stampSecondaryDabs]
   );
-
   /**
    * Process a point and render dabs to stroke buffer
    */
@@ -1224,17 +1128,14 @@ export function useBrushRenderer({
       }
       const effectiveConfig = resolveStrokeLockedConfig(config);
       lastConfigRef.current = effectiveConfig;
-
       // Start CPU encode timing
       if (pointIndex !== undefined) {
         benchmarkProfiler?.markCpuEncodeStart();
       }
-
       if (!strokeCompositeModeLockedRef.current) {
         strokeCompositeModeRef.current = effectiveConfig.strokeCompositeMode;
         strokeCompositeModeLockedRef.current = true;
       }
-
       const effectiveDynamics = resolveEffectiveDynamicsConfig(effectiveConfig);
       const effectiveShapeDynamics = effectiveDynamics.shapeDynamics;
       const tiltX = dynamics?.tiltX ?? 0;
@@ -1260,13 +1161,11 @@ export function useBrushRenderer({
       const sessionOwner = inputMeta?.sessionOwner ?? null;
       const ingressPath = inputMeta?.ingressPath ?? null;
       const seedState = inputMeta?.seedState ?? null;
-
       const timeState = normalizedTimeRef.current;
       const fallbackDeltaUs =
         timeState.lastTimestampMs === null
           ? 0
           : clampFiniteDeltaUs((timestampMs - timeState.lastTimestampMs) * 1000);
-
       const nextHostDeltaUs =
         timeState.lastRawHostUs === null
           ? 0
@@ -1277,7 +1176,6 @@ export function useBrushRenderer({
           : nextHostDeltaUs;
       timeState.hostUs += hostDeltaUs;
       timeState.lastRawHostUs = rawHostTimeUs;
-
       const nextDeviceDeltaUs =
         timeState.lastRawDeviceUs === null
           ? 0
@@ -1289,7 +1187,6 @@ export function useBrushRenderer({
       timeState.deviceUs += deviceDeltaUs;
       timeState.lastRawDeviceUs = rawDeviceTimeUs;
       timeState.lastTimestampMs = timestampMs;
-
       const hostTimeUs = timeState.hostUs;
       const deviceTimeUs = timeState.deviceUs;
       const pressureLut = effectiveConfig.globalPressureLut ?? createDefaultGlobalPressureLut();
@@ -1297,15 +1194,12 @@ export function useBrushRenderer({
       const adjustedPressure = mapStamperPressureToBrush(effectiveConfig, globalPressureInput);
       const hasShapeSizeControl =
         effectiveShapeDynamics !== null && effectiveShapeDynamics.sizeControl !== 'off';
-
       // Store stroke-level opacity (applied at endStroke/compositeToLayer)
       const strokeOpacity = Math.max(0, Math.min(1, effectiveConfig.opacity));
       strokeOpacityRef.current = strokeOpacity;
-
       // Toolbar pressure-size acts as a force override for size control.
       // Effective shape dynamics converts sizeControl to penPressure when forced.
       const size = effectiveConfig.size;
-
       // Shape Dynamics size control should affect spacing (jitter does not)
       let spacingSize = size;
       if (hasShapeSizeControl) {
@@ -1329,7 +1223,6 @@ export function useBrushRenderer({
         };
         spacingSize = computeControlledSize(size, effectiveShapeDynamics!, spacingInput);
       }
-
       const spacingBase = computeSpacingBasePx(
         spacingSize,
         effectiveConfig.roundness / 100,
@@ -1349,7 +1242,6 @@ export function useBrushRenderer({
           toolSmoothingMode: effectiveConfig.toolSmoothingMode,
         })
       );
-
       const rawSample = {
         x_px: x,
         y_px: y,
@@ -1362,7 +1254,6 @@ export function useBrushRenderer({
         source: normalizedSource,
         phase: normalizedPhase,
       };
-
       const pipelineResult = primaryPipelineRef.current.processSample(rawSample);
       const pipelineDabs: RenderPipelineDab[] = pipelineResult.paint_infos.map((info) => ({
         x: info.x_px,
@@ -1550,7 +1441,6 @@ export function useBrushRenderer({
           seed_state: seedState,
         });
       }
-
       if (isLowPressureNormalizedPressure(pressure)) {
         const renderablePreview = resolveRenderableDabSizeAndOpacity(size, effectiveConfig.opacity);
         const renderableDabOpacity = applyLowPressureStarterVisibility(
@@ -1596,12 +1486,10 @@ export function useBrushRenderer({
           low_pressure_unclassified_count: counters.unclassifiedCount,
         });
       }
-
       // ===== Dual Brush: Generate secondary dabs independently =====
       // Secondary brush has its own spacing and path, separate from primary brush
       const dualBrushSettings = effectiveConfig.dualBrush ?? null;
       const dualEnabled = effectiveConfig.dualBrushEnabled && Boolean(dualBrushSettings);
-
       if (backend === 'gpu' && gpuBufferRef.current) {
         gpuBufferRef.current.setDualBrushState(
           dualEnabled,
@@ -1609,11 +1497,9 @@ export function useBrushRenderer({
           dualBrushSettings?.texture ?? null
         );
       }
-
       if (dualEnabled && dualBrushSettings) {
         // Secondary size is maintained by the store (Photoshop-like ratio behavior).
         const secondarySize = dualBrushSettings.size;
-
         // Use secondary brush's own spacing (this was the missing part!)
         const secondarySpacing = dualBrushSettings.spacing ?? 0.1;
         const secondaryRoundness = (dualBrushSettings.roundness ?? 100) / 100;
@@ -1634,7 +1520,6 @@ export function useBrushRenderer({
             toolSmoothingMode: effectiveConfig.toolSmoothingMode,
           })
         );
-
         const secondaryResult = secondaryPipelineRef.current.processSample(rawSample);
         stampSecondaryDabs(
           secondaryResult.paint_infos,
@@ -1643,11 +1528,8 @@ export function useBrushRenderer({
           effectiveConfig.tilingEnabled === true
         );
       }
-
       lastPointerDynamicsRef.current = { tiltX, tiltY, rotation };
-
       renderPrimaryDabs(dabs, effectiveConfig, lastPointerDynamicsRef.current);
-
       // End CPU encode timing and trigger GPU sample if needed
       // NOTE: Disabled during active painting to avoid breaking batch processing
       // The RAF loop will handle flushing at the end of each frame
@@ -1674,7 +1556,6 @@ export function useBrushRenderer({
       stampSecondaryDabs,
     ]
   );
-
   /**
    * End stroke and composite to layer
    * Returns a Promise that resolves when compositing is complete
@@ -1691,19 +1572,15 @@ export function useBrushRenderer({
         finalizeStrokeOnce('end-stroke');
         return;
       }
-
       finalizeStrokeOnce('end-stroke');
-
       if (backend === 'gpu' && gpuBufferRef.current) {
         const gpuBuffer = gpuBufferRef.current;
-
         // Optimization 7: Create finishing lock promise
         // This prevents new stroke from starting (and calling clear()) during our async work
         finishingPromiseRef.current = (async () => {
           try {
             // 1. Async: wait for GPU and preview to be ready
             await gpuBuffer.prepareEndStroke();
-
             // 2. Sync atomic transaction: composite + clear in same JS task
             // This prevents browser paint between composite and clear (no flicker)
             gpuBuffer.compositeToLayer(
@@ -1716,7 +1593,6 @@ export function useBrushRenderer({
             finishingPromiseRef.current = null;
           }
         })();
-
         await finishingPromiseRef.current;
       } else if (cpuBufferRef.current) {
         cpuBufferRef.current.endStroke(
@@ -1728,7 +1604,6 @@ export function useBrushRenderer({
     },
     [backend, finalizeStrokeOnce]
   );
-
   /**
    * Get preview canvas for stroke visualization
    */
@@ -1738,13 +1613,11 @@ export function useBrushRenderer({
     }
     return cpuBufferRef.current?.getCanvas() ?? null;
   }, [backend]);
-
   /**
    * Get preview opacity (stroke-level opacity applied during compositing)
    */
   const getPreviewOpacity = useCallback(() => strokeOpacityRef.current, []);
   const getPreviewCompositeMode = useCallback(() => strokeCompositeModeRef.current, []);
-
   /**
    * Check if stroke is active
    */
@@ -1754,21 +1627,17 @@ export function useBrushRenderer({
     }
     return cpuBufferRef.current?.isActive() ?? false;
   }, [backend]);
-
   const getLastDabPosition = useCallback(() => lastDabPosRef.current, []);
   const getLastDabSample = useCallback(() => lastDabSampleRef.current, []);
-
   const getDebugRects = useCallback(() => {
     if (backend === 'gpu' && gpuBufferRef.current) {
       return gpuBufferRef.current.getDebugRects();
     }
     return null;
   }, [backend]);
-
   const setGpuPreviewReadbackEnabled = useCallback((enabled: boolean) => {
     gpuBufferRef.current?.setPreviewReadbackEnabled(enabled);
   }, []);
-
   const getScratchHandle = useCallback((): GpuScratchHandle | null => {
     if (backend === 'gpu' && gpuBufferRef.current) {
       const texture = gpuBufferRef.current.getScratchTexture();
@@ -1780,7 +1649,6 @@ export function useBrushRenderer({
     }
     return null;
   }, [backend]);
-
   const releaseGpuCommitLock = useCallback(() => {
     if (!gpuCommitLockActiveRef.current) return;
     gpuCommitLockActiveRef.current = false;
@@ -1789,11 +1657,9 @@ export function useBrushRenderer({
     resolve?.();
     finishingPromiseRef.current = null;
   }, []);
-
   const prepareStrokeEndGpu = useCallback(async (): Promise<GpuStrokePrepareResult> => {
     if (backend === 'gpu' && gpuBufferRef.current) {
       finalizeStrokeOnce('prepare-gpu');
-
       // Align GPU commit path with legacy endStroke lock to prevent tailgating.
       if (!gpuCommitLockActiveRef.current && !finishingPromiseRef.current) {
         gpuCommitLockActiveRef.current = true;
@@ -1801,7 +1667,6 @@ export function useBrushRenderer({
           gpuCommitLockResolveRef.current = resolve;
         });
       }
-
       try {
         await gpuBufferRef.current.prepareEndStroke();
         const texture = gpuBufferRef.current.getScratchTexture();
@@ -1828,7 +1693,6 @@ export function useBrushRenderer({
       scratch: null,
     };
   }, [backend, finalizeStrokeOnce, releaseGpuCommitLock]);
-
   const clearScratchGpu = useCallback(() => {
     try {
       if (backend === 'gpu' && gpuBufferRef.current) {
@@ -1838,38 +1702,57 @@ export function useBrushRenderer({
       releaseGpuCommitLock();
     }
   }, [backend, releaseGpuCommitLock]);
-
+  const abortStroke = useCallback(() => {
+    strokeCancelledRef.current = true;
+    strokeFinalizeRef.current = {
+      finalized: true,
+      trigger: null,
+    };
+    lastConfigRef.current = null;
+    prevDabPosRef.current = null;
+    prevSecondaryDabPosRef.current = null;
+    initialDirectionRef.current = null;
+    lastDabPosRef.current = null;
+    lastDabSampleRef.current = null;
+    strokeDualBrushLockRef.current = {
+      locked: false,
+      enabled: false,
+      dualBrush: null,
+    };
+    primaryPipelineRef.current.reset();
+    secondaryPipelineRef.current.reset();
+    if (backend === 'gpu' && gpuBufferRef.current) {
+      gpuBufferRef.current.abortStroke();
+    } else {
+      cpuBufferRef.current?.clear();
+    }
+    releaseGpuCommitLock();
+  }, [backend, releaseGpuCommitLock]);
   // Backward-compatible aliases during API transition.
   const getGpuScratchTexture = useCallback(() => {
     return getScratchHandle()?.texture ?? null;
   }, [getScratchHandle]);
-
   const prepareEndStrokeGpu = useCallback(async () => {
     await prepareStrokeEndGpu();
   }, [prepareStrokeEndGpu]);
-
   const clearGpuScratch = useCallback(() => {
     clearScratchGpu();
   }, [clearScratchGpu]);
-
   const getGpuDirtyRect = useCallback(() => {
     if (backend === 'gpu' && gpuBufferRef.current) {
       return gpuBufferRef.current.getDirtyRect();
     }
     return null;
   }, [backend]);
-
   const getGpuRenderScale = useCallback(() => {
     if (backend === 'gpu' && gpuBufferRef.current) {
       return gpuBufferRef.current.getRenderScale();
     }
     return 1.0;
   }, [backend]);
-
   const getGpuDiagnosticsSnapshot = useCallback(() => {
     return gpuBufferRef.current?.getDiagnosticSnapshot() ?? null;
   }, []);
-
   const resetGpuDiagnostics = useCallback(() => {
     const gpu = gpuBufferRef.current;
     if (!gpu) {
@@ -1878,13 +1761,11 @@ export function useBrushRenderer({
     gpu.resetDiagnostics();
     return true;
   }, []);
-
   const getStrokeFinalizeDebugSnapshot = useCallback((): StrokeFinalizeDebugSnapshot | null => {
     const snapshot = strokeFinalizeDebugSnapshotRef.current;
     if (!snapshot) return null;
     return { ...snapshot };
   }, []);
-
   /**
    * Flush pending dabs to GPU (called once per frame by RAF loop)
    * This ensures all dabs accumulated during the frame are rendered together
@@ -1892,7 +1773,6 @@ export function useBrushRenderer({
   const flushPending = useCallback(() => {
     if (backend === 'gpu' && gpuBufferRef.current) {
       gpuBufferRef.current.flush();
-
       const fallbackReason = gpuBufferRef.current.consumeFallbackRequest();
       if (fallbackReason && !forceCpu) {
         setForceCpu(true);
@@ -1906,11 +1786,11 @@ export function useBrushRenderer({
     }
     // CPU path doesn't need explicit flush - it renders immediately
   }, [backend, forceCpu, pushToast]);
-
   return {
     beginStroke,
     processPoint,
     endStroke,
+    abortStroke,
     getPreviewCanvas,
     getPreviewOpacity,
     getPreviewCompositeMode,
