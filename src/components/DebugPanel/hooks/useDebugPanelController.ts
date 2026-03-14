@@ -137,6 +137,7 @@ export function useDebugPanelController({ canvas }: Pick<DebugPanelProps, 'canva
     startFixedRecording,
     stopAndSaveFixedRecording,
     stopAndSaveSplineLabRecording,
+    replayLatestSplineLabAsSession,
   } = useDebugPanelFeatureController({
     debugRectsEnabled,
     batchUnionEnabled,
@@ -889,6 +890,7 @@ export function useDebugPanelController({ canvas }: Pick<DebugPanelProps, 'canva
       startFixedRecording,
       stopAndSaveFixedRecording,
       stopAndSaveSplineLabRecording,
+      replayLatestSplineLabAsSession,
       handleRunTest,
       runFullBenchmark,
       clearCanvas,

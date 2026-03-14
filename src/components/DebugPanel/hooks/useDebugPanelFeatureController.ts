@@ -8,6 +8,14 @@ interface TabletTraceToggleResult {
   traceFile: { baseDir: 'AppConfig'; relativePath: string };
 }
 
+interface ReplayLatestSplineResult {
+  ok: boolean;
+  path?: string;
+  anchorCount?: number;
+  selectedStrokeIndex?: number;
+  error?: string;
+}
+
 function readBooleanGetterValue(getter: (() => boolean) | undefined, fallback: boolean): boolean {
   return typeof getter === 'function' ? Boolean(getter()) : fallback;
 }
@@ -310,6 +318,35 @@ export function useDebugPanelFeatureController({
     setRecordingMessage(capture ? savedMessage : savedMessage.replace('Saved', 'Saved last'));
   }, [applySplineLabMeta, setRecordingActive, setRecordingMessage]);
 
+  const replayLatestSplineLabAsSession = useCallback(async () => {
+    const replayLatest = window.__splineLabReplayLatestAsSession;
+    if (typeof replayLatest !== 'function') {
+      setRecordingMessage('Spline Lab replay API unavailable');
+      return;
+    }
+
+    const result = (await replayLatest()) as ReplayLatestSplineResult;
+    if (!result?.ok) {
+      setRecordingMessage(`Spline Lab replay failed: ${result?.error ?? 'unknown error'}`);
+      return;
+    }
+
+    if (typeof result.path === 'string' && result.path.length > 0) {
+      setSplineLabLatestPathLabel(result.path);
+    }
+    setRecordingMessage(
+      [
+        `Spline session loaded from latest`,
+        typeof result.selectedStrokeIndex === 'number'
+          ? `stroke=#${result.selectedStrokeIndex}`
+          : null,
+        typeof result.anchorCount === 'number' ? `anchors=${result.anchorCount}` : null,
+      ]
+        .filter(Boolean)
+        .join(' | ')
+    );
+  }, [setRecordingMessage, setSplineLabLatestPathLabel]);
+
   return {
     applyCaptureMeta,
     applySplineLabMeta,
@@ -319,6 +356,7 @@ export function useDebugPanelFeatureController({
     startFixedRecording,
     stopAndSaveFixedRecording,
     stopAndSaveSplineLabRecording,
+    replayLatestSplineLabAsSession,
     toggleBatchUnion,
     toggleDebugRects,
     toggleGpuSelectionPipelineV2,

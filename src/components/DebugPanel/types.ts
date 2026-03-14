@@ -188,6 +188,7 @@ export type DebugPanelActions = {
   startFixedRecording: () => void;
   stopAndSaveFixedRecording: () => Promise<void>;
   stopAndSaveSplineLabRecording: () => Promise<void>;
+  replayLatestSplineLabAsSession: () => Promise<void>;
   handleRunTest: (id: string) => void;
   runFullBenchmark: () => Promise<void>;
   clearCanvas: () => void;

@@ -28,6 +28,7 @@ export function GpuTestsTab({
     | 'startFixedRecording'
     | 'stopAndSaveFixedRecording'
     | 'stopAndSaveSplineLabRecording'
+    | 'replayLatestSplineLabAsSession'
     | 'toggleDebugRects'
     | 'toggleBatchUnion'
     | 'toggleTabletInputTrace'
@@ -73,6 +74,15 @@ export function GpuTestsTab({
           title="window.__strokeCaptureStop() + window.__strokeCaptureLast() + window.__splineLabSaveCase()"
         >
           <span>Stop & Save Spline Lab Case</span>
+        </button>
+        <button
+          className="debug-btn secondary"
+          onClick={() => {
+            void actions.replayLatestSplineLabAsSession();
+          }}
+          title="window.__splineLabReplayLatestAsSession()"
+        >
+          <span>Load Latest As Spline</span>
         </button>
       </div>
       {state.recordingMessage && <div className="debug-note">{state.recordingMessage}</div>}

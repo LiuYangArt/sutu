@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ToolType } from '@/stores/tool';
+import { LOCKED_NOISE_SETTINGS, useToolStore, type ToolType } from '@/stores/tool';
 import type { BrushRenderConfig } from '../useBrushRenderer';
 import { fitStrokeToCubicSpline, DEFAULT_CLOSE_THRESHOLD_PX } from './fitStrokeToCubicSpline';
 import { sampleSplineStroke } from './sampleSplineStroke';
 import { buildSplinePressureCurve } from './splinePressureCurve';
+import type { SplineLabBrushSnapshot } from './splineLabArtifact';
 import type {
   LastStrokeCapture,
   SplineAnchor,
@@ -17,6 +18,14 @@ type SessionStatus = 'idle' | 'editing' | 'applying';
 const LOCAL_HISTORY_LIMIT = 200;
 const PREVIEW_MAX_FPS = 30;
 const PREVIEW_MIN_INTERVAL_MS = 1000 / PREVIEW_MAX_FPS;
+
+interface ReplayLatestSplineResult {
+  ok: boolean;
+  path?: string;
+  anchorCount?: number;
+  selectedStrokeIndex?: number;
+  error?: string;
+}
 
 export interface LastStrokeSplineSessionState {
   status: SessionStatus;
@@ -98,6 +107,56 @@ function areSplinePathsEqual(left: SplinePathModel | null, right: SplinePathMode
     return false;
   }
   return left.anchors.every((anchor, index) => areAnchorsEqual(anchor, right.anchors[index]!));
+}
+
+function buildReplayBrushSnapshot(
+  tool: LastStrokeCapture['tool'],
+  recorded: SplineLabBrushSnapshot
+): BrushRenderConfig {
+  const state = useToolStore.getState();
+  return {
+    size: recorded.size,
+    flow: recorded.flow,
+    opacity: recorded.opacity,
+    hardness: recorded.hardness,
+    maskType: state.brushMaskType,
+    spacing: recorded.spacing,
+    roundness: state.brushRoundness,
+    angle: state.brushAngle,
+    color:
+      typeof recorded.color === 'string' && recorded.color.length > 0
+        ? recorded.color
+        : state.brushColor,
+    backgroundColor: state.backgroundColor,
+    pressureSizeEnabled: recorded.pressureSizeEnabled,
+    pressureFlowEnabled: recorded.pressureFlowEnabled,
+    pressureOpacityEnabled: recorded.pressureOpacityEnabled,
+    toolSmoothingMode: state.toolSmoothingMode,
+    pressureCurve: state.pressureCurve,
+    texture: state.brushTexture,
+    shapeDynamicsEnabled: state.shapeDynamicsEnabled,
+    shapeDynamics: state.shapeDynamics,
+    scatterEnabled: state.scatterEnabled,
+    scatter: state.scatter,
+    colorDynamicsEnabled: state.colorDynamicsEnabled,
+    colorDynamics: state.colorDynamics,
+    wetEdgeEnabled: state.wetEdgeEnabled,
+    wetEdge: state.wetEdge,
+    buildupEnabled: state.buildupEnabled,
+    transferEnabled: state.transferEnabled,
+    transfer: state.transfer,
+    textureEnabled: state.textureEnabled,
+    textureSettings: state.textureSettings,
+    noiseEnabled: state.noiseEnabled,
+    noiseSize: LOCKED_NOISE_SETTINGS.size,
+    noiseSizeJitter: LOCKED_NOISE_SETTINGS.sizeJitter,
+    noiseDensityJitter: LOCKED_NOISE_SETTINGS.densityJitter,
+    dualBrushEnabled: state.dualBrushEnabled,
+    dualBrush: state.dualBrush,
+    tilingEnabled: state.tilingEnabled,
+    selectionHandledByGpu: false,
+    strokeCompositeMode: tool === 'eraser' ? 'erase' : 'paint',
+  };
 }
 
 export function useLastStrokeSplineSession({
@@ -538,6 +597,92 @@ export function useLastStrokeSplineSession({
   const isEditingActive = useCallback(() => {
     return isEditingStatus(stateRef.current.status);
   }, []);
+
+  useEffect(() => {
+    window.__splineLabReplayLatestAsSession = async (): Promise<ReplayLatestSplineResult> => {
+      try {
+        const loadLatest = window.__splineLabLoadLatest;
+        if (typeof loadLatest !== 'function') {
+          return {
+            ok: false,
+            error: 'Spline Lab load API unavailable',
+          };
+        }
+        if (!activeLayerId) {
+          return {
+            ok: false,
+            error: 'No active layer selected',
+          };
+        }
+        if (currentTool !== 'brush' && currentTool !== 'eraser') {
+          return {
+            ok: false,
+            error: 'Current tool must be brush or eraser',
+          };
+        }
+        if (isEditingActive()) {
+          return {
+            ok: false,
+            error: 'A spline session is already active',
+          };
+        }
+
+        const loaded = await loadLatest();
+        if (!loaded?.artifact) {
+          return {
+            ok: false,
+            error: 'Spline Lab latest artifact not found',
+          };
+        }
+        const selectedStroke = loaded.artifact.selectedStroke;
+        const selectedPoints = selectedStroke?.points ?? [];
+        if (selectedPoints.length < 2) {
+          return {
+            ok: false,
+            error: 'Selected stroke in latest artifact is invalid',
+          };
+        }
+
+        const pointerId =
+          typeof selectedStroke.pointerId === 'number' && Number.isInteger(selectedStroke.pointerId)
+            ? selectedStroke.pointerId
+            : 0;
+        const brushSnapshot = buildReplayBrushSnapshot(currentTool, loaded.artifact.brushSnapshot);
+        const started = await Promise.resolve(
+          startSessionFromCapture({
+            pointerId,
+            layerId: activeLayerId,
+            tool: currentTool,
+            brushSnapshot,
+            points: selectedPoints.map((point) => ({ ...point })),
+          })
+        );
+
+        if (!started) {
+          return {
+            ok: false,
+            error: 'Failed to start spline session from latest artifact',
+          };
+        }
+
+        return {
+          ok: true,
+          path: loaded.path,
+          anchorCount: loaded.artifact.fit.path.anchors.length,
+          selectedStrokeIndex: loaded.artifact.selectedStroke.index,
+        };
+      } catch (error) {
+        return {
+          ok: false,
+          error: error instanceof Error ? error.message : String(error),
+        };
+      }
+    };
+
+    return () => {
+      delete window.__splineLabReplayLatestAsSession;
+    };
+  }, [activeLayerId, currentTool, isEditingActive, startSessionFromCapture]);
 
   useEffect(() => {
     const current = stateRef.current;

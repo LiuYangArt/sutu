@@ -41,6 +41,13 @@ type TestWindow = Window & {
     };
   }>;
   __splineLabLoadLatest?: () => Promise<unknown>;
+  __splineLabReplayLatestAsSession?: () => Promise<{
+    ok: boolean;
+    path?: string;
+    anchorCount?: number;
+    selectedStrokeIndex?: number;
+    error?: string;
+  }>;
   __strokeCaptureReplay?: (capture?: unknown) => Promise<unknown>;
   __canvasClearLayer?: () => void;
   __gpuM4ParityGate?: () => Promise<{
@@ -180,6 +187,12 @@ describe('DebugPanel', () => {
       },
     }));
     (window as TestWindow).__splineLabLoadLatest = vi.fn(async () => null);
+    (window as TestWindow).__splineLabReplayLatestAsSession = vi.fn(async () => ({
+      ok: true,
+      path: 'AppConfig/debug-data/spline-lab/latest.json',
+      anchorCount: 4,
+      selectedStrokeIndex: 1,
+    }));
     (window as TestWindow).__gpuM4ParityGate = vi.fn(async () => ({
       passed: true,
       report: 'M4 Gate: PASS',
@@ -223,6 +236,7 @@ describe('DebugPanel', () => {
     delete (window as TestWindow).__strokeCaptureLoadFixed;
     delete (window as TestWindow).__splineLabSaveCase;
     delete (window as TestWindow).__splineLabLoadLatest;
+    delete (window as TestWindow).__splineLabReplayLatestAsSession;
     delete (window as TestWindow).__strokeCaptureReplay;
     delete (window as TestWindow).__canvasClearLayer;
     delete (window as TestWindow).__gpuM4ParityGate;
@@ -320,6 +334,28 @@ describe('DebugPanel', () => {
       expect(
         screen.getByText('Spline Lab history: AppConfig/debug-data/spline-lab/case-2026.json')
       ).toBeInTheDocument();
+    });
+  });
+
+  it('可从 latest.json 直接加载 Spline 会话', async () => {
+    const user = userEvent.setup();
+    const replaySpy = vi.fn(async () => ({
+      ok: true,
+      path: 'AppConfig/debug-data/spline-lab/latest.json',
+      anchorCount: 5,
+      selectedStrokeIndex: 2,
+    }));
+    (window as TestWindow).__splineLabReplayLatestAsSession = replaySpy;
+
+    render(<DebugPanel canvas={document.createElement('canvas')} onClose={() => undefined} />);
+
+    await user.click(screen.getByRole('button', { name: 'Load Latest As Spline' }));
+
+    await waitFor(() => {
+      expect(replaySpy).toHaveBeenCalledTimes(1);
+      expect(screen.getByText(/Spline session loaded from latest/)).toBeInTheDocument();
+      expect(screen.getByText(/stroke=#2/)).toBeInTheDocument();
+      expect(screen.getByText(/anchors=5/)).toBeInTheDocument();
     });
   });
 
