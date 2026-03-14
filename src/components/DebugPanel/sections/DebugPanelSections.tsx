@@ -61,8 +61,7 @@ export function GpuTestsTab({
           onClick={() => {
             void actions.stopAndSaveFixedRecording();
           }}
-          disabled={!state.recordingActive}
-          title="window.__strokeCaptureStop() + window.__strokeCaptureSaveFixed()"
+          title="window.__strokeCaptureStop() + window.__strokeCaptureLast() + window.__strokeCaptureSaveFixed()"
         >
           <span>Stop & Save Fixed Case</span>
         </button>
@@ -71,8 +70,7 @@ export function GpuTestsTab({
           onClick={() => {
             void actions.stopAndSaveSplineLabRecording();
           }}
-          disabled={!state.recordingActive}
-          title="window.__strokeCaptureStop() + window.__splineLabSaveCase()"
+          title="window.__strokeCaptureStop() + window.__strokeCaptureLast() + window.__splineLabSaveCase()"
         >
           <span>Stop & Save Spline Lab Case</span>
         </button>

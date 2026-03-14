@@ -235,6 +235,7 @@ export function useDebugPanelFeatureController({
 
   const stopAndSaveFixedRecording = useCallback(async () => {
     const stop = window.__strokeCaptureStop;
+    const getLast = window.__strokeCaptureLast;
     const saveFixed = window.__strokeCaptureSaveFixed;
     if (typeof stop !== 'function' || typeof saveFixed !== 'function') {
       setRecordingMessage('Fixed capture save API unavailable');
@@ -242,24 +243,29 @@ export function useDebugPanelFeatureController({
     }
 
     const capture = stop();
+    const fallbackCapture = typeof getLast === 'function' ? getLast() : null;
+    const resolvedCapture = capture ?? fallbackCapture;
     setRecordingActive(false);
-    if (!capture) {
+    if (!resolvedCapture) {
       setRecordingMessage('No capture data to save');
       return;
     }
 
-    const saved = await saveFixed(capture);
+    const saved = await saveFixed(resolvedCapture);
     if (!saved.ok) {
       setRecordingMessage(`Save failed: ${saved.error ?? 'unknown error'}`);
       return;
     }
 
     applyCaptureMeta(saved);
-    setRecordingMessage(`Saved fixed capture: ${saved.path}`);
+    setRecordingMessage(
+      capture ? `Saved fixed capture: ${saved.path}` : `Saved last fixed capture: ${saved.path}`
+    );
   }, [applyCaptureMeta, setRecordingActive, setRecordingMessage]);
 
   const stopAndSaveSplineLabRecording = useCallback(async () => {
     const stop = window.__strokeCaptureStop;
+    const getLast = window.__strokeCaptureLast;
     const saveSplineLab = window.__splineLabSaveCase;
     if (typeof stop !== 'function' || typeof saveSplineLab !== 'function') {
       setRecordingMessage('Spline Lab save API unavailable');
@@ -267,20 +273,23 @@ export function useDebugPanelFeatureController({
     }
 
     const capture = stop();
+    const fallbackCapture = typeof getLast === 'function' ? getLast() : null;
+    const resolvedCapture = capture ?? fallbackCapture;
     setRecordingActive(false);
-    if (!capture) {
+    if (!resolvedCapture) {
       setRecordingMessage('No capture data to save');
       return;
     }
 
-    const saved = await saveSplineLab(capture);
+    const saved = await saveSplineLab(resolvedCapture);
     if (!saved.ok) {
       setRecordingMessage(`Spline Lab save failed: ${saved.error ?? 'unknown error'}`);
       return;
     }
 
     applySplineLabMeta(saved);
-    setRecordingMessage(buildSplineLabSaveMessage(saved));
+    const savedMessage = buildSplineLabSaveMessage(saved);
+    setRecordingMessage(capture ? savedMessage : savedMessage.replace('Saved', 'Saved last'));
   }, [applySplineLabMeta, setRecordingActive, setRecordingMessage]);
 
   return {
