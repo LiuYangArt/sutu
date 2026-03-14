@@ -13,7 +13,8 @@
 
 import type { BrushTexture } from '@/stores/tool';
 import { loadBrushTexture } from '@/utils/brushLoader';
-import { decodeBase64ToImageData } from '@/utils/imageUtils';
+import { decodeBase64ToImageData, decodeBase64ToImageDataSync } from '@/utils/imageUtils';
+import { hasProjectProtocolTransport } from '@/utils/projectProtocolUrl';
 
 export interface GPUBrushTexture {
   texture: GPUTexture;
@@ -28,6 +29,7 @@ export class TextureAtlas {
   private textureCache: Map<string, GPUBrushTexture> = new Map();
   private currentTextureId: string | null = null;
   private currentTexture: GPUBrushTexture | null = null;
+  private failedTextureIds: Set<string> = new Set();
 
   // Default sampler for texture brushes (linear filtering for smooth scaling)
   private defaultSampler: GPUSampler;
@@ -43,6 +45,29 @@ export class TextureAtlas {
       addressModeU: 'clamp-to-edge',
       addressModeV: 'clamp-to-edge',
     });
+  }
+
+  private activateTexture(textureId: string, texture: GPUBrushTexture): void {
+    this.currentTextureId = textureId;
+    this.currentTexture = texture;
+    this.failedTextureIds.delete(textureId);
+  }
+
+  private cacheAndActivateTexture(textureId: string, texture: GPUBrushTexture): void {
+    this.textureCache.set(textureId, texture);
+    this.activateTexture(textureId, texture);
+  }
+
+  private shouldSkipStartupFailureLog(texture: BrushTexture): boolean {
+    return !hasProjectProtocolTransport() && !texture.data;
+  }
+
+  private logTextureLoadFailureOnce(textureId: string): void {
+    if (this.failedTextureIds.has(textureId)) {
+      return;
+    }
+    this.failedTextureIds.add(textureId);
+    console.error(`[TextureAtlas] Failed to load texture: ${textureId}`);
   }
 
   /**
@@ -62,8 +87,7 @@ export class TextureAtlas {
     // Check cache
     const cached = this.textureCache.get(textureId);
     if (cached) {
-      this.currentTextureId = textureId;
-      this.currentTexture = cached;
+      this.activateTexture(textureId, cached);
       return true;
     }
 
@@ -79,7 +103,12 @@ export class TextureAtlas {
       }
 
       if (!imageData) {
-        console.error(`[TextureAtlas] Failed to load texture: ${textureId}`);
+        // During startup the project protocol transport may not be ready yet.
+        // This is a transient state and should not spam error logs.
+        if (this.shouldSkipStartupFailureLog(texture)) {
+          return false;
+        }
+        this.logTextureLoadFailureOnce(textureId);
         return false;
       }
 
@@ -90,9 +119,7 @@ export class TextureAtlas {
     const gpuTexture = this.uploadTexture(imageData, texture.width, texture.height, textureId);
 
     // Cache and set as current
-    this.textureCache.set(textureId, gpuTexture);
-    this.currentTextureId = textureId;
-    this.currentTexture = gpuTexture;
+    this.cacheAndActivateTexture(textureId, gpuTexture);
 
     return true;
   }
@@ -111,8 +138,7 @@ export class TextureAtlas {
     // Check cache
     const cached = this.textureCache.get(textureId);
     if (cached) {
-      this.currentTextureId = textureId;
-      this.currentTexture = cached;
+      this.activateTexture(textureId, cached);
       return true;
     }
 
@@ -124,10 +150,18 @@ export class TextureAtlas {
         texture.height,
         textureId
       );
-      this.textureCache.set(textureId, gpuTexture);
-      this.currentTextureId = textureId;
-      this.currentTexture = gpuTexture;
+      this.cacheAndActivateTexture(textureId, gpuTexture);
       return true;
+    }
+
+    if (texture.data) {
+      const imageData = decodeBase64ToImageDataSync(texture.data, texture.width, texture.height);
+      if (imageData) {
+        texture.imageData = imageData;
+        const gpuTexture = this.uploadTexture(imageData, texture.width, texture.height, textureId);
+        this.cacheAndActivateTexture(textureId, gpuTexture);
+        return true;
+      }
     }
 
     // Need async loading - trigger it in background
@@ -202,6 +236,7 @@ export class TextureAtlas {
         this.currentTexture = null;
       }
     }
+    this.failedTextureIds.delete(textureId);
   }
 
   /**
@@ -214,6 +249,7 @@ export class TextureAtlas {
     this.textureCache.clear();
     this.currentTextureId = null;
     this.currentTexture = null;
+    this.failedTextureIds.clear();
   }
 
   /**

@@ -42,6 +42,19 @@ describe('brushLoader cache behavior', () => {
     vi.clearAllMocks();
     vi.useRealTimers();
     restoreTauriInternals(initialTauriInternals);
+    setTauriConvertFileSrcMock(createPlatformConvertFileSrcMock('windows'));
+  });
+
+  it('skips protocol fetch when Tauri runtime is unavailable', async () => {
+    const mockWindow = window as Window & { __TAURI_INTERNALS__?: unknown };
+    delete mockWindow.__TAURI_INTERNALS__;
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    const loaded = await loadBrushTexture('tip-web-runtime', 2, 2);
+
+    expect(loaded).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('reuses cache for repeated requests of the same texture id', async () => {

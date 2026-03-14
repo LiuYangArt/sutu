@@ -43,6 +43,10 @@ export function getProjectProtocolBaseUrl(): string {
   return resolveProjectBaseUrlFromTauri() ?? PROJECT_PROTOCOL_FALLBACK_BASE_URL;
 }
 
+export function hasProjectProtocolTransport(): boolean {
+  return resolveProjectBaseUrlFromTauri() !== null;
+}
+
 function normalizeResourcePath(path: string): string {
   return path.trim().replace(/^\/+/, '');
 }
