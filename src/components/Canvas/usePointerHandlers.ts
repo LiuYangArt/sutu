@@ -179,6 +179,7 @@ interface UsePointerHandlersParams {
   lastInputPosRef: MutableRefObject<{ x: number; y: number } | null>;
   latencyProfilerRef: MutableRefObject<LatencyProfiler>;
   onBeforeCanvasMutation?: () => void;
+  splineHoldDurationMs?: number;
 }
 function isStrokeTool(tool: ToolType): boolean {
   return tool === 'brush' || tool === 'eraser';
@@ -253,12 +254,13 @@ export function usePointerHandlers({
   lastInputPosRef,
   latencyProfilerRef,
   onBeforeCanvasMutation,
+  splineHoldDurationMs,
 }: UsePointerHandlersParams) {
-  const DOM_POINTER_ACTIVITY_TIMEOUT_MS = 24;
-  const DUPLICATE_POINTERDOWN_IGNORE_WINDOW_MS = 120;
-  const NATIVE_SEED_MAX_TIME_DELTA_US = 300_000;
-  const NATIVE_SEED_MAX_DISTANCE_PX = 180;
-  const NATIVE_WAIT_REBASE_COOLDOWN_MS = 120;
+  const DOM_POINTER_ACTIVITY_TIMEOUT_MS = 24,
+    DUPLICATE_POINTERDOWN_IGNORE_WINDOW_MS = 120,
+    NATIVE_SEED_MAX_TIME_DELTA_US = 300_000,
+    NATIVE_SEED_MAX_DISTANCE_PX = 180,
+    NATIVE_WAIT_REBASE_COOLDOWN_MS = 120;
   const activePointerIdRef = useRef<number | null>(null);
   const activeSessionBackendRef = useRef<string | null>(null);
   const sessionStartedWithoutTrustedDownRef = useRef<boolean>(false);
@@ -707,6 +709,7 @@ export function usePointerHandlers({
     discardBufferedNativePoints,
     resetNativeIngressState,
     endPointerSession,
+    holdDurationMs: splineHoldDurationMs,
   });
   const finalizeQueuedPoint = useCallback(
     (point: QueuedPoint): QueuedPoint | null => {

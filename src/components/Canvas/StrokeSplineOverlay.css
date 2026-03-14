@@ -92,6 +92,10 @@
   accent-color: var(--accent);
 }
 
+.stroke-spline-overlay__closed-toggle--disabled {
+  opacity: 0.55;
+}
+
 .stroke-spline-overlay__button {
   min-width: 56px;
   height: 28px;
@@ -134,4 +138,19 @@
 
 .stroke-spline-overlay__button--cancel:hover:not(:disabled) {
   background: var(--bg-elevated);
+}
+
+.stroke-spline-overlay__button--circle {
+  min-width: 28px;
+  width: 28px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.stroke-spline-overlay__button--circle-active {
+  background: var(--accent);
+  border-color: var(--primary-border);
+  color: #fff;
 }

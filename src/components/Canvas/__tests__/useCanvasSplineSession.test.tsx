@@ -113,6 +113,7 @@ describe('useCanvasSplineSession', () => {
           commitLabel: 'Commit',
           cancelLabel: 'Cancel',
           closedLabel: 'Closed',
+          circleLabel: 'Circle',
           brushConfigCommitRevision: 0,
           liveBrushSyncToken,
           getBrushConfig: () => brushSnapshot,

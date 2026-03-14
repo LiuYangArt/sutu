@@ -1,4 +1,4 @@
-import { useCallback, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import type { MutableRefObject } from 'react';
 import type { ToolType } from '@/stores/tool';
 import { logTabletTrace } from '@/utils/tabletTrace';
@@ -199,6 +199,27 @@ export function useLastStrokeHoldBridge({
       triggerLastStrokeHoldConversion,
     ]
   );
+
+  useEffect(() => {
+    lastStrokeHoldDetectorRef.current = createHoldDetector({
+      holdDurationMs,
+      stationaryRadiusPx: HOLD_STATIONARY_RADIUS_PHYSICAL_PX,
+      nowMs: getNowMs,
+    });
+    if (lastStrokeHoldTimeoutRef.current !== null) {
+      clearTimeout(lastStrokeHoldTimeoutRef.current);
+      lastStrokeHoldTimeoutRef.current = null;
+    }
+    const pendingCapture = lastStrokeCaptureRef.current;
+    if (
+      pendingCapture &&
+      pendingCapture.points.length > 0 &&
+      !lastStrokeHoldTriggeringRef.current &&
+      !isLastStrokeSplineEditing()
+    ) {
+      scheduleLastStrokeHoldTimeout(pendingCapture);
+    }
+  }, [getNowMs, holdDurationMs, isLastStrokeSplineEditing, scheduleLastStrokeHoldTimeout]);
 
   const appendAcceptedPointToLastStrokeCapture = useCallback(
     (point: QueuedPoint): void => {

@@ -28,6 +28,7 @@ interface UseCanvasSplineSessionParams {
   commitLabel: string;
   cancelLabel: string;
   closedLabel: string;
+  circleLabel: string;
   suspendAutoCommitForTemporaryEyedropper?: boolean;
   brushConfigCommitRevision: number;
   liveBrushSyncToken: string;
@@ -81,6 +82,7 @@ export function useCanvasSplineSession({
   commitLabel,
   cancelLabel,
   closedLabel,
+  circleLabel,
   suspendAutoCommitForTemporaryEyedropper = false,
   brushConfigCommitRevision,
   liveBrushSyncToken,
@@ -108,10 +110,13 @@ export function useCanvasSplineSession({
     moveAnchor,
     moveHandle,
     setClosed,
+    toggleCircleMode,
     finalizePendingEdit,
     undoLocal,
     redoLocal,
     isEditingActive,
+    isCircleMode,
+    canConvertToCircle,
   } = useLastStrokeSplineSession({
     activeLayerId,
     currentTool,
@@ -180,6 +185,9 @@ export function useCanvasSplineSession({
         commitLabel={commitLabel}
         cancelLabel={cancelLabel}
         closedLabel={closedLabel}
+        circleLabel={circleLabel}
+        isCircleMode={isCircleMode}
+        canConvertToCircle={canConvertToCircle}
         onCommit={() => {
           void commitSession();
         }}
@@ -187,6 +195,9 @@ export function useCanvasSplineSession({
           void cancelSession('manual');
         }}
         onClosedChange={setClosed}
+        onCircleModeChange={(next) => {
+          toggleCircleMode(next);
+        }}
         onBeginTransformDrag={beginTransformDrag}
         onUpdateTransformDrag={updateTransformDrag}
         onFinishTransformDrag={finishTransformDrag}
@@ -201,11 +212,14 @@ export function useCanvasSplineSession({
     cancelLabel,
     cancelSession,
     closedLabel,
+    circleLabel,
+    canConvertToCircle,
     commitLabel,
     commitSession,
     displayScale,
     finalizePendingEdit,
     finishTransformDrag,
+    isCircleMode,
     moveAnchor,
     moveHandle,
     offsetX,
@@ -213,6 +227,7 @@ export function useCanvasSplineSession({
     setHoverHandle,
     setClosed,
     state,
+    toggleCircleMode,
     updateTransformDrag,
   ]);
 

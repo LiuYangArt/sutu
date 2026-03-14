@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Circle } from 'lucide-react';
 import type { TransformPoint } from '@/types/transform';
 import { hitTestTransformOverlay } from './transformHitTest';
 import type { TransformHandleKind } from './transformMath';
@@ -18,9 +19,13 @@ interface StrokeSplineOverlayProps {
   commitLabel: string;
   cancelLabel: string;
   closedLabel: string;
+  circleLabel: string;
+  isCircleMode: boolean;
+  canConvertToCircle: boolean;
   onCommit: () => void;
   onCancel: () => void;
   onClosedChange: (closed: boolean) => void;
+  onCircleModeChange: (isCircleMode: boolean) => void;
   onBeginTransformDrag:
     | ((
         params:
@@ -220,9 +225,13 @@ export function StrokeSplineOverlay({
   commitLabel,
   cancelLabel,
   closedLabel,
+  circleLabel,
+  isCircleMode,
+  canConvertToCircle,
   onCommit,
   onCancel,
   onClosedChange,
+  onCircleModeChange,
   onBeginTransformDrag,
   onUpdateTransformDrag,
   onFinishTransformDrag,
@@ -780,17 +789,38 @@ export function StrokeSplineOverlay({
           visibility: toolbarPosition.visible ? 'visible' : 'hidden',
         }}
       >
-        <label className="stroke-spline-overlay__closed-toggle">
+        <label
+          className={[
+            'stroke-spline-overlay__closed-toggle',
+            isCircleMode ? 'stroke-spline-overlay__closed-toggle--disabled' : '',
+          ].join(' ')}
+        >
           <input
             type="checkbox"
             checked={spline.closed}
             onChange={(event) => {
               onClosedChange(event.currentTarget.checked);
             }}
-            disabled={disabled}
+            disabled={disabled || isCircleMode}
           />
           <span>{closedLabel}</span>
         </label>
+        {canConvertToCircle ? (
+          <button
+            type="button"
+            className={[
+              'stroke-spline-overlay__button',
+              'stroke-spline-overlay__button--circle',
+              isCircleMode ? 'stroke-spline-overlay__button--circle-active' : '',
+            ].join(' ')}
+            title={circleLabel}
+            aria-label={circleLabel}
+            onClick={() => onCircleModeChange(!isCircleMode)}
+            disabled={disabled}
+          >
+            <Circle size={16} />
+          </button>
+        ) : null}
         <button
           type="button"
           className="stroke-spline-overlay__button stroke-spline-overlay__button--commit"

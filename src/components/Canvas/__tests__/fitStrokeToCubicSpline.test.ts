@@ -173,6 +173,8 @@ describe('fitStrokeToCubicSpline', () => {
     });
 
     expect(result.autoClosed).toBe(true);
+    expect(result.canConvertToCircle).toBe(false);
+    expect(result.convertedToCircle).toBe(false);
     expect(result.path.closed).toBe(true);
     expect(result.path.anchors.length).toBeGreaterThanOrEqual(3);
     for (const anchor of result.path.anchors) {
@@ -202,6 +204,8 @@ describe('fitStrokeToCubicSpline', () => {
 
     expect(result.path.closed).toBe(true);
     expect(result.autoClosed).toBe(true);
+    expect(result.canConvertToCircle).toBe(true);
+    expect(result.convertedToCircle).toBe(true);
     expect(result.path.anchors.length).toBe(4);
     expect(result.path.anchors.every((anchor) => anchor.role === 'turn')).toBe(true);
     for (const anchor of result.path.anchors) {
@@ -231,5 +235,29 @@ describe('fitStrokeToCubicSpline', () => {
     expect(result.path.anchors.length).toBeLessThanOrEqual(9);
     const turnCount = result.path.anchors.filter((anchor) => anchor.role === 'turn').length;
     expect(turnCount).toBeGreaterThanOrEqual(5);
+  });
+
+  it('keeps near-loop stroke as normal spline when ellipse preference is disabled', () => {
+    const points: StrokeCapturePoint[] = [];
+    const count = 160;
+    const start = 0.08;
+    const end = Math.PI * 2 - 0.08;
+    for (let index = 0; index < count; index += 1) {
+      const t = start + ((end - start) * index) / (count - 1);
+      const x = 220 + Math.cos(t) * 86;
+      const y = 180 + Math.sin(t) * 134;
+      points.push(createPoint(x, y));
+    }
+
+    const result = fitStrokeToCubicSpline(points, {
+      closeThresholdPx: 4,
+      maxAnchors: 8,
+      preferNearLoopEllipse: false,
+    });
+
+    expect(result.canConvertToCircle).toBe(true);
+    expect(result.convertedToCircle).toBe(false);
+    expect(result.path.closed).toBe(false);
+    expect(result.path.anchors.length).toBeGreaterThanOrEqual(3);
   });
 });

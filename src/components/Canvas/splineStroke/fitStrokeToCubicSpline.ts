@@ -17,6 +17,7 @@ interface FitStrokeToCubicSplineOptions {
   minAnchorSpacingPx?: number;
   smoothingPasses?: number;
   closed?: boolean;
+  preferNearLoopEllipse?: boolean;
 }
 
 const DEFAULT_RDP_TOLERANCE_PX = 4.2;
@@ -695,6 +696,7 @@ export function fitStrokeToCubicSpline(
     minAnchorSpacingPx = DEFAULT_MIN_ANCHOR_SPACING_PX,
     smoothingPasses = DEFAULT_SMOOTHING_PASSES,
     closed,
+    preferNearLoopEllipse = true,
   }: FitStrokeToCubicSplineOptions = {}
 ): SplineFitResult {
   const sanitized = deduplicatePoints(sanitizePoints(points));
@@ -705,6 +707,8 @@ export function fitStrokeToCubicSpline(
         closed: false,
       },
       autoClosed: false,
+      canConvertToCircle: false,
+      convertedToCircle: false,
       originalPointCount: 0,
       simplifiedPointCount: 0,
     };
@@ -729,17 +733,20 @@ export function fitStrokeToCubicSpline(
   const safeMaxAnchors = Math.max(2, maxAnchors);
   const openProfile =
     !resolvedClosed && smoothed.length > 3 ? buildOpenStrokeTurnProfile(smoothed) : null;
-  const forcedCloseNearLoop = openProfile ? shouldForceCloseNearLoop(openProfile) : false;
-  const outputClosed = resolvedClosed || forcedCloseNearLoop;
+  const canConvertToCircle = openProfile ? shouldForceCloseNearLoop(openProfile) : false;
+  const convertedToCircle = canConvertToCircle && preferNearLoopEllipse;
+  const outputClosed = resolvedClosed || convertedToCircle;
 
-  if (forcedCloseNearLoop) {
+  if (convertedToCircle) {
     const path: SplinePathModel = {
       anchors: buildClosedEllipseAnchors(smoothed),
       closed: true,
     };
     return {
       path,
-      autoClosed: autoClosed || forcedCloseNearLoop,
+      autoClosed: autoClosed || convertedToCircle,
+      canConvertToCircle,
+      convertedToCircle,
       originalPointCount: sanitized.length,
       simplifiedPointCount: simplified.length,
     };
@@ -773,7 +780,9 @@ export function fitStrokeToCubicSpline(
 
   return {
     path,
-    autoClosed: autoClosed || forcedCloseNearLoop,
+    autoClosed: autoClosed || convertedToCircle,
+    canConvertToCircle,
+    convertedToCircle,
     originalPointCount: sanitized.length,
     simplifiedPointCount: simplified.length,
   };

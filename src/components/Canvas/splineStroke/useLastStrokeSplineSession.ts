@@ -42,6 +42,10 @@ export interface LastStrokeSplineSessionState {
   status: SessionStatus;
   capture: LastStrokeCapture | null;
   spline: SplinePathModel | null;
+  regularSplinePath: SplinePathModel | null;
+  circleSplinePath: SplinePathModel | null;
+  isCircleMode: boolean;
+  canConvertToCircle: boolean;
   pressureCurve: SplinePressureCurve | null;
   renderBrushSnapshot: BrushRenderConfig | null;
   frameBounds: SplineFrameBounds | null;
@@ -93,11 +97,20 @@ const IDLE_STATE: LastStrokeSplineSessionState = {
   status: 'idle',
   capture: null,
   spline: null,
+  regularSplinePath: null,
+  circleSplinePath: null,
+  isCircleMode: false,
+  canConvertToCircle: false,
   pressureCurve: null,
   renderBrushSnapshot: null,
   frameBounds: null,
   sampledPreviewPoints: [],
 };
+
+const ENDPOINT_HANDLE_EPSILON = 1e-3;
+const ENDPOINT_HANDLE_LENGTH_RATIO = 0.32;
+const ENDPOINT_HANDLE_MIN_LENGTH = 6;
+const ENDPOINT_HANDLE_MAX_LENGTH = 96;
 
 function cloneCapture(capture: LastStrokeCapture): LastStrokeCapture {
   return {
@@ -165,6 +178,156 @@ function areSplinePathsEqual(left: SplinePathModel | null, right: SplinePathMode
     return false;
   }
   return left.anchors.every((anchor, index) => areAnchorsEqual(anchor, right.anchors[index]!));
+}
+
+function distanceBetweenPoints(
+  left: { x: number; y: number },
+  right: { x: number; y: number }
+): number {
+  return Math.hypot(right.x - left.x, right.y - left.y);
+}
+
+function normalizeDirection(
+  from: { x: number; y: number },
+  to: { x: number; y: number }
+): { x: number; y: number } | null {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const length = Math.hypot(dx, dy);
+  if (length <= 1e-6) {
+    return null;
+  }
+  return {
+    x: dx / length,
+    y: dy / length,
+  };
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value));
+}
+
+function hasVisibleEndpointHandle(anchor: SplineAnchor): boolean {
+  const inDistance = distanceBetweenPoints(anchor, anchor.handleIn);
+  const outDistance = distanceBetweenPoints(anchor, anchor.handleOut);
+  return inDistance > ENDPOINT_HANDLE_EPSILON || outDistance > ENDPOINT_HANDLE_EPSILON;
+}
+
+function synthesizeEndpointHandles(
+  anchor: SplineAnchor,
+  previousAnchor: SplineAnchor,
+  nextAnchor: SplineAnchor
+): Pick<SplineAnchor, 'handleIn' | 'handleOut'> {
+  const toPrevious = normalizeDirection(anchor, previousAnchor);
+  const toNext = normalizeDirection(anchor, nextAnchor);
+  const fallback = toNext ?? toPrevious ?? { x: 1, y: 0 };
+  const inDirection = toPrevious ?? { x: -fallback.x, y: -fallback.y };
+  const outDirection = toNext ?? fallback;
+  const inSegmentLength = distanceBetweenPoints(anchor, previousAnchor);
+  const outSegmentLength = distanceBetweenPoints(anchor, nextAnchor);
+  const inHandleLength = clamp(
+    inSegmentLength * ENDPOINT_HANDLE_LENGTH_RATIO,
+    ENDPOINT_HANDLE_MIN_LENGTH,
+    ENDPOINT_HANDLE_MAX_LENGTH
+  );
+  const outHandleLength = clamp(
+    outSegmentLength * ENDPOINT_HANDLE_LENGTH_RATIO,
+    ENDPOINT_HANDLE_MIN_LENGTH,
+    ENDPOINT_HANDLE_MAX_LENGTH
+  );
+  return {
+    handleIn: {
+      x: anchor.x + inDirection.x * inHandleLength,
+      y: anchor.y + inDirection.y * inHandleLength,
+    },
+    handleOut: {
+      x: anchor.x + outDirection.x * outHandleLength,
+      y: anchor.y + outDirection.y * outHandleLength,
+    },
+  };
+}
+
+function applyClosedStateToEndpoints(path: SplinePathModel, closed: boolean): SplinePathModel {
+  const nextPath = cloneSplinePath(path);
+  nextPath.closed = closed;
+  const anchorCount = nextPath.anchors.length;
+  if (anchorCount <= 0) {
+    return nextPath;
+  }
+
+  const firstIndex = 0;
+  const lastIndex = anchorCount - 1;
+
+  if (!closed) {
+    const first = nextPath.anchors[firstIndex]!;
+    const last = nextPath.anchors[lastIndex]!;
+    nextPath.anchors[firstIndex] = {
+      ...first,
+      role: 'endpoint',
+      handleIn: { x: first.x, y: first.y },
+      handleOut: { x: first.x, y: first.y },
+    };
+    if (lastIndex !== firstIndex) {
+      nextPath.anchors[lastIndex] = {
+        ...last,
+        role: 'endpoint',
+        handleIn: { x: last.x, y: last.y },
+        handleOut: { x: last.x, y: last.y },
+      };
+    }
+    return nextPath;
+  }
+
+  const updateEndpoint = (endpointIndex: number, previousIndex: number, nextIndex: number) => {
+    const endpoint = nextPath.anchors[endpointIndex]!;
+    if (!hasVisibleEndpointHandle(endpoint)) {
+      const resolvedHandles = synthesizeEndpointHandles(
+        endpoint,
+        nextPath.anchors[previousIndex]!,
+        nextPath.anchors[nextIndex]!
+      );
+      nextPath.anchors[endpointIndex] = {
+        ...endpoint,
+        role: 'turn',
+        ...resolvedHandles,
+      };
+      return;
+    }
+    nextPath.anchors[endpointIndex] = {
+      ...endpoint,
+      role: 'turn',
+    };
+  };
+
+  const firstPreviousIndex = lastIndex;
+  const firstNextIndex = anchorCount > 1 ? 1 : 0;
+  updateEndpoint(firstIndex, firstPreviousIndex, firstNextIndex);
+
+  if (lastIndex !== firstIndex) {
+    const lastPreviousIndex = anchorCount > 1 ? anchorCount - 2 : 0;
+    const lastNextIndex = firstIndex;
+    updateEndpoint(lastIndex, lastPreviousIndex, lastNextIndex);
+  }
+
+  return nextPath;
+}
+
+function syncActiveSplineCaches(
+  session: LastStrokeSplineSessionState,
+  nextSpline: SplinePathModel
+): LastStrokeSplineSessionState {
+  if (session.isCircleMode) {
+    return {
+      ...session,
+      spline: nextSpline,
+      circleSplinePath: cloneSplinePath(nextSpline),
+    };
+  }
+  return {
+    ...session,
+    spline: nextSpline,
+    regularSplinePath: cloneSplinePath(nextSpline),
+  };
 }
 
 function arePressureLutsEqual(
@@ -536,18 +699,37 @@ export function useLastStrokeSplineSession({
   const startSessionFromCapture = useCallback(
     async (capture: LastStrokeCapture): Promise<boolean> => {
       const captureSnapshot = cloneCapture(capture);
-      const fit = fitStrokeToCubicSpline(captureSnapshot.points, {
+      const regularFit = fitStrokeToCubicSpline(captureSnapshot.points, {
         closeThresholdPx,
+        preferNearLoopEllipse: false,
       });
-      if (fit.path.anchors.length < 2) {
+      if (regularFit.path.anchors.length < 2) {
         return false;
+      }
+      const regularSplinePath = cloneSplinePath(regularFit.path);
+      let circleSplinePath: SplinePathModel | null = null;
+      let canConvertToCircle = regularFit.canConvertToCircle;
+      if (canConvertToCircle) {
+        const circleFit = fitStrokeToCubicSpline(captureSnapshot.points, {
+          closeThresholdPx,
+          preferNearLoopEllipse: true,
+        });
+        if (circleFit.convertedToCircle && circleFit.path.anchors.length >= 2) {
+          circleSplinePath = applyClosedStateToEndpoints(circleFit.path, true);
+        } else {
+          canConvertToCircle = false;
+        }
       }
 
       const pressureCurve = buildSplinePressureCurve(captureSnapshot.points);
       const nextState: LastStrokeSplineSessionState = {
         status: 'editing',
         capture: captureSnapshot,
-        spline: fit.path,
+        spline: regularSplinePath,
+        regularSplinePath,
+        circleSplinePath,
+        isCircleMode: false,
+        canConvertToCircle,
         pressureCurve,
         renderBrushSnapshot: {
           ...captureSnapshot.brushSnapshot,
@@ -556,7 +738,7 @@ export function useLastStrokeSplineSession({
         sampledPreviewPoints: [],
       };
       previewLastBuildAtRef.current = 0;
-      primeLocalHistory(fit.path);
+      primeLocalHistory(regularSplinePath);
       commitState(nextState);
       schedulePreviewRebuild();
       return true;
@@ -577,10 +759,7 @@ export function useLastStrokeSplineSession({
         return false;
       }
 
-      commitState({
-        ...current,
-        spline: produced,
-      });
+      commitState(syncActiveSplineCaches(current, produced));
       schedulePreviewRebuild();
       return true;
     },
@@ -748,10 +927,7 @@ export function useLastStrokeSplineSession({
       if (current.status !== 'editing') {
         return false;
       }
-      commitState({
-        ...current,
-        spline: nextSpline,
-      });
+      commitState(syncActiveSplineCaches(current, nextSpline));
       schedulePreviewRebuild();
       return true;
     },
@@ -800,26 +976,70 @@ export function useLastStrokeSplineSession({
   const setClosed = useCallback(
     (closed: boolean) => {
       const current = stateRef.current;
-      if (current.status === 'idle' || !current.spline || current.spline.closed === closed) {
+      if (
+        current.status !== 'editing' ||
+        !current.spline ||
+        current.isCircleMode ||
+        current.spline.closed === closed
+      ) {
         return;
       }
-      const nextPath = {
-        ...cloneSplinePath(current.spline),
-        closed,
-      };
+      const nextPath = applyClosedStateToEndpoints(current.spline, closed);
       updateState((prev) => {
-        if (prev.status === 'idle') {
+        if (prev.status !== 'editing' || prev.isCircleMode) {
           return prev;
         }
-        return {
-          ...prev,
-          spline: nextPath,
-        };
+        return syncActiveSplineCaches(prev, nextPath);
       });
       schedulePreviewRebuild();
       pushLocalSnapshot(nextPath);
     },
     [pushLocalSnapshot, schedulePreviewRebuild, updateState]
+  );
+
+  const toggleCircleMode = useCallback(
+    (nextCircleMode: boolean): boolean => {
+      const current = stateRef.current;
+      if (
+        current.status !== 'editing' ||
+        !current.spline ||
+        !current.canConvertToCircle ||
+        nextCircleMode === current.isCircleMode
+      ) {
+        return false;
+      }
+
+      if (nextCircleMode) {
+        if (!current.circleSplinePath) {
+          return false;
+        }
+        const nextSpline = applyClosedStateToEndpoints(current.circleSplinePath, true);
+        commitState({
+          ...current,
+          spline: nextSpline,
+          regularSplinePath: cloneSplinePath(current.spline),
+          circleSplinePath: cloneSplinePath(nextSpline),
+          isCircleMode: true,
+        });
+        primeLocalHistory(nextSpline);
+        schedulePreviewRebuild();
+        return true;
+      }
+
+      const fallbackRegularSpline = current.regularSplinePath ?? cloneSplinePath(current.spline);
+      const nextSpline = cloneSplinePath(fallbackRegularSpline);
+      commitState({
+        ...current,
+        spline: nextSpline,
+        regularSplinePath: cloneSplinePath(nextSpline),
+        circleSplinePath: cloneSplinePath(current.spline),
+        isCircleMode: false,
+      });
+      primeLocalHistory(nextSpline);
+      schedulePreviewRebuild();
+      return true;
+    },
+    [commitState, primeLocalHistory, schedulePreviewRebuild]
   );
 
   const finalizePendingEdit = useCallback((): boolean => {
@@ -846,10 +1066,7 @@ export function useLastStrokeSplineSession({
       if (prev.status !== 'editing') {
         return prev;
       }
-      return {
-        ...prev,
-        spline: cloneSplinePath(previous),
-      };
+      return syncActiveSplineCaches(prev, cloneSplinePath(previous));
     });
     schedulePreviewRebuild();
     return true;
@@ -870,10 +1087,7 @@ export function useLastStrokeSplineSession({
       if (prev.status !== 'editing') {
         return prev;
       }
-      return {
-        ...prev,
-        spline: cloneSplinePath(next),
-      };
+      return syncActiveSplineCaches(prev, cloneSplinePath(next));
     });
     schedulePreviewRebuild();
     return true;
@@ -1026,10 +1240,13 @@ export function useLastStrokeSplineSession({
       moveAnchor,
       moveHandle,
       setClosed,
+      toggleCircleMode,
       finalizePendingEdit,
       undoLocal,
       redoLocal,
       isEditingActive,
+      isCircleMode: state.isCircleMode,
+      canConvertToCircle: state.canConvertToCircle,
     }),
     [
       canLocalRedo,
@@ -1044,6 +1261,7 @@ export function useLastStrokeSplineSession({
       moveHandle,
       redoLocal,
       setClosed,
+      toggleCircleMode,
       syncRenderBrushSnapshot,
       startSessionFromCapture,
       state,

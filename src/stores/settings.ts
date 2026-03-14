@@ -36,10 +36,8 @@ import {
   type AiResolution,
   type ProviderKind,
 } from '@/types/ai';
-
 // Settings file path (relative to app config directory)
 const SETTINGS_FILE = 'settings.json';
-
 // Accent color presets - add more colors here as needed
 export const ACCENT_COLORS = [
   { id: 'blue', value: '#137fec', label: 'Blue' },
@@ -60,7 +58,6 @@ export const ACCENT_COLORS = [
   { id: 'cyan', value: '#06b6d4', label: 'Cyan' },
   { id: 'sky', value: '#0ea5e9', label: 'Sky' },
 ] as const;
-
 // Panel background color presets - add more colors here as needed
 export const PANEL_BG_COLORS = [
   { id: 'dark', value: 'rgba(20, 20, 25, 0.8)', solid: '#14141a', label: 'Dark' },
@@ -73,7 +70,6 @@ export const PANEL_BG_COLORS = [
   { id: 'neutral', value: 'rgba(45, 45, 50, 0.8)', solid: '#2d2d32', label: 'Neutral' },
   { id: 'warm', value: 'rgba(40, 35, 30, 0.8)', solid: '#28231e', label: 'Warm' },
 ] as const;
-
 // Canvas background color presets
 export const CANVAS_BG_COLORS = [
   { id: 'black', value: '#000000', label: 'Black' },
@@ -81,18 +77,15 @@ export const CANVAS_BG_COLORS = [
   { id: 'gray', value: '#808080', label: 'Gray' }, // 50% gray
   { id: 'white', value: '#ffffff', label: 'White' },
 ] as const;
-
 export type AccentColorId = (typeof ACCENT_COLORS)[number]['id'];
 export type PanelBgColorId = (typeof PANEL_BG_COLORS)[number]['id'];
 export type CanvasBgColorId = (typeof CANVAS_BG_COLORS)[number]['id'];
-
 export interface AppearanceSettings {
   accentColor: AccentColorId;
   panelBgColor: PanelBgColorId;
   canvasBgColor: CanvasBgColorId;
   enableBlur: boolean;
 }
-
 export interface TabletSettings {
   backend: 'wintab' | 'macnative' | 'pointerevent';
   backendMigratedToMacNativeAt: string | null;
@@ -104,48 +97,40 @@ export interface TabletSettings {
   pressureInputGuaranteesDab: boolean;
   autoStart: boolean;
 }
-
 /**
  * Render mode - controls which backend to use for brush rendering
  */
 export type RenderMode = 'gpu' | 'cpu';
-
 /**
  * GPU render scale mode - controls dynamic downsampling
  */
 export type GPURenderScaleMode = 'auto' | 'off';
-
 export interface CursorLodDebugSettings {
   lod0PathLenSoftLimit: number;
   lod1PathLenLimit: number;
   lod2PathLenLimit: number;
 }
-
 export type CursorLodPathLenLimitKey = keyof CursorLodDebugSettings;
-
 export const DEFAULT_CURSOR_LOD_DEBUG_SETTINGS: CursorLodDebugSettings = {
   lod0PathLenSoftLimit: 160000,
   lod1PathLenLimit: 60000,
   lod2PathLenLimit: 8000,
 };
-
 export interface BrushSettings {
   renderMode: RenderMode;
   gpuRenderScaleMode: GPURenderScaleMode;
   forceDomCursorDebug: boolean;
   cursorLodDebug: CursorLodDebugSettings;
+  splineHoldToEditDurationSec: number;
 }
-
 export type NewFileBackgroundPreset = 'transparent' | 'white' | 'black' | 'current-bg';
 export type NewFileOrientation = 'portrait' | 'landscape';
-
 export interface CustomSizePreset {
   id: string;
   name: string;
   width: number;
   height: number;
 }
-
 export interface NewFileLastUsedSettings {
   width: number;
   height: number;
@@ -153,12 +138,10 @@ export interface NewFileLastUsedSettings {
   presetId: string | null;
   orientation: NewFileOrientation;
 }
-
 export interface NewFileSettings {
   customSizePresets: CustomSizePreset[];
   lastUsed: NewFileLastUsedSettings;
 }
-
 export interface GeneralSettings {
   language: string;
   languageMode: LanguageMode;
@@ -170,24 +153,19 @@ export interface GeneralSettings {
   selectionAutoFillEnabled: boolean;
   selectionAutoFillOpacity: number;
 }
-
 export type BrushPresetSelectionTool = 'brush' | 'eraser';
-
 export interface BrushPresetSelectionByTool {
   brush: string | null;
   eraser: string | null;
 }
-
 export interface BrushLibrarySettings {
   selectedPresetByTool: BrushPresetSelectionByTool;
 }
-
 export interface BridgeSettings {
   port: number;
   enableConnection: boolean;
   websocketUrl: string;
 }
-
 interface PersistedSettings {
   appearance: AppearanceSettings;
   tablet: TabletSettings;
@@ -199,27 +177,22 @@ interface PersistedSettings {
   bridge: BridgeSettings;
   aiGeneration: AiGenerationSettings;
 }
-
 interface SettingsState extends PersistedSettings {
   // Settings panel visibility
   isOpen: boolean;
   activeTab: string;
-
   // Loading state
   isLoaded: boolean;
-
   // Actions
   openSettings: () => void;
   closeSettings: () => void;
   syncSettingsPanelOpen: (open: boolean) => void;
   setActiveTab: (tab: string) => void;
-
   // Appearance actions
   setAccentColor: (color: AccentColorId) => void;
   setPanelBgColor: (color: PanelBgColorId) => void;
   setCanvasBgColor: (color: CanvasBgColorId) => void;
   setEnableBlur: (enabled: boolean) => void;
-
   // Tablet actions
   setTabletBackend: (backend: TabletSettings['backend']) => void;
   setPollingRate: (rate: number) => void;
@@ -229,19 +202,17 @@ interface SettingsState extends PersistedSettings {
   setBrushSpeedSmoothingSamples: (value: number) => void;
   setPressureInputGuaranteesDab: (enabled: boolean) => void;
   setAutoStart: (enabled: boolean) => void;
-
   // Brush/Renderer actions
   setRenderMode: (mode: RenderMode) => void;
   setGpuRenderScaleMode: (mode: GPURenderScaleMode) => void;
   setForceDomCursorDebug: (enabled: boolean) => void;
   setCursorLodPathLenLimit: (key: CursorLodPathLenLimitKey, value: number) => void;
   resetCursorLodDebugDefaults: () => void;
-
+  setSplineHoldToEditDurationSec: (seconds: number) => void;
   // New file preset actions
   addCustomSizePreset: (preset: { name: string; width: number; height: number }) => string;
   removeCustomSizePreset: (id: string) => void;
   setNewFileLastUsed: (lastUsed: NewFileLastUsedSettings) => void;
-
   // General actions
   setLanguage: (language: string) => void;
   setLanguageMode: (mode: LanguageMode) => void;
@@ -254,7 +225,6 @@ interface SettingsState extends PersistedSettings {
   addRecentFile: (path: string) => void;
   setRecentFiles: (paths: string[]) => void;
   removeRecentFile: (path: string) => void;
-
   // Quick export actions
   setQuickExport: (patch: Partial<QuickExportSettings>) => void;
   setBrushLibrarySelectedPreset: (tool: BrushPresetSelectionTool, id: string | null) => void;
@@ -925,6 +895,9 @@ function buildRecentFilesWithout(path: string, current: string[]): string[] {
 
 const MIN_CURSOR_LOD_PATH_LEN_LIMIT = 512;
 const MAX_CURSOR_LOD_PATH_LEN_LIMIT = 2_000_000;
+const MIN_SPLINE_HOLD_TO_EDIT_DURATION_SEC = 0.1;
+const MAX_SPLINE_HOLD_TO_EDIT_DURATION_SEC = 2;
+const DEFAULT_SPLINE_HOLD_TO_EDIT_DURATION_SEC = 1;
 
 function clampCursorLodPathLenLimit(value: number, fallback: number): number {
   if (!Number.isFinite(value)) return fallback;
@@ -958,6 +931,18 @@ function normalizeCursorLodDebugSettings(
   };
 }
 
+function clampSplineHoldToEditDurationSec(
+  value: number,
+  fallback: number = DEFAULT_SPLINE_HOLD_TO_EDIT_DURATION_SEC
+): number {
+  if (!Number.isFinite(value)) return fallback;
+  const stepped = Math.round(value * 10) / 10;
+  return Math.max(
+    MIN_SPLINE_HOLD_TO_EDIT_DURATION_SEC,
+    Math.min(MAX_SPLINE_HOLD_TO_EDIT_DURATION_SEC, stepped)
+  );
+}
+
 // Default settings
 const defaultSettings: PersistedSettings = {
   appearance: {
@@ -982,6 +967,7 @@ const defaultSettings: PersistedSettings = {
     gpuRenderScaleMode: 'off',
     forceDomCursorDebug: false,
     cursorLodDebug: { ...DEFAULT_CURSOR_LOD_DEBUG_SETTINGS },
+    splineHoldToEditDurationSec: DEFAULT_SPLINE_HOLD_TO_EDIT_DURATION_SEC,
   },
   newFile: cloneDefaultNewFileSettings(),
   general: {
@@ -1230,6 +1216,16 @@ export const useSettingsStore = create<SettingsState>()(
     resetCursorLodDebugDefaults: () => {
       set((state) => {
         state.brush.cursorLodDebug = { ...DEFAULT_CURSOR_LOD_DEBUG_SETTINGS };
+      });
+      debouncedSave(() => get()._saveSettings());
+    },
+
+    setSplineHoldToEditDurationSec: (seconds) => {
+      set((state) => {
+        state.brush.splineHoldToEditDurationSec = clampSplineHoldToEditDurationSec(
+          seconds,
+          state.brush.splineHoldToEditDurationSec
+        );
       });
       debouncedSave(() => get()._saveSettings());
     },
@@ -1595,6 +1591,10 @@ export const useSettingsStore = create<SettingsState>()(
                 cursorLodDebug: normalizeCursorLodDebugSettings(
                   loaded.brush.cursorLodDebug,
                   defaultSettings.brush.cursorLodDebug
+                ),
+                splineHoldToEditDurationSec: clampSplineHoldToEditDurationSec(
+                  Number(loaded.brush.splineHoldToEditDurationSec),
+                  defaultSettings.brush.splineHoldToEditDurationSec
                 ),
               };
             }

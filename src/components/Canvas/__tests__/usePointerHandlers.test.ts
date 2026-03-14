@@ -194,6 +194,7 @@ function createHookParams(ctx: HookContext, tool: ToolType = 'brush') {
     lastInputPosRef: { current: null },
     latencyProfilerRef: { current: { markInputReceived: vi.fn() } },
     onBeforeCanvasMutation: vi.fn(),
+    splineHoldDurationMs: undefined as number | undefined,
   };
 }
 
@@ -337,6 +338,44 @@ describe('usePointerHandlers', () => {
         await Promise.resolve();
       });
 
+      expect(params.abortCurrentStroke).toHaveBeenCalledTimes(1);
+      expect(params.startLastStrokeSplineSession).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('uses configured spline hold duration when provided by settings', async () => {
+    vi.useFakeTimers();
+    try {
+      const ctx = createHookContext();
+      const params = createHookParams(ctx, 'brush');
+      params.splineHoldDurationMs = 1600;
+      const { result } = renderPointerHandlers(params);
+
+      act(() => {
+        result.current.handlePointerDown(
+          createReactPointerEvent(
+            createNativePointerEvent({
+              pointerId: 209,
+              clientX: 120,
+              clientY: 140,
+              timeStamp: 0,
+            })
+          )
+        );
+      });
+
+      await act(async () => {
+        vi.advanceTimersByTime(1050);
+        await Promise.resolve();
+      });
+      expect(params.startLastStrokeSplineSession).not.toHaveBeenCalled();
+
+      await act(async () => {
+        vi.advanceTimersByTime(700);
+        await Promise.resolve();
+      });
       expect(params.abortCurrentStroke).toHaveBeenCalledTimes(1);
       expect(params.startLastStrokeSplineSession).toHaveBeenCalledTimes(1);
     } finally {

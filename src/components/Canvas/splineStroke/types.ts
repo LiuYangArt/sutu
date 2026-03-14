@@ -61,6 +61,8 @@ export interface SplineFrameBounds {
 export interface SplineFitResult {
   path: SplinePathModel;
   autoClosed: boolean;
+  canConvertToCircle: boolean;
+  convertedToCircle: boolean;
   originalPointCount: number;
   simplifiedPointCount: number;
 }

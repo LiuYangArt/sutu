@@ -587,7 +587,7 @@ export function Canvas() {
   const isBrushQuickPanelTool = currentTool === 'brush' || currentTool === 'eraser';
   const isSelectionContextMenuTool = currentTool === 'select' || currentTool === 'lasso';
   const {
-    brush: { renderMode, forceDomCursorDebug },
+    brush: { renderMode, forceDomCursorDebug, splineHoldToEditDurationSec },
     general: { selectionAutoFillEnabled, selectionAutoFillOpacity },
     tablet: {
       pressureCurvePoints,
@@ -3058,6 +3058,7 @@ export function Canvas() {
     commitLabel: t('splineStroke.action.commit'),
     cancelLabel: t('splineStroke.action.cancel'),
     closedLabel: t('splineStroke.action.closed'),
+    circleLabel: t('splineStroke.action.circle'),
     suspendAutoCommitForTemporaryEyedropper: isTemporaryAltEyedropperActive,
     brushConfigCommitRevision,
     liveBrushSyncToken: splineLiveBrushSyncToken,
@@ -3743,6 +3744,7 @@ export function Canvas() {
     lastInputPosRef,
     latencyProfilerRef,
     onBeforeCanvasMutation,
+    splineHoldDurationMs: Math.round(splineHoldToEditDurationSec * 1000),
   });
   const cancelMainTouchPointerSession = useCallback(
     (touch: TouchGesturePoint) => {

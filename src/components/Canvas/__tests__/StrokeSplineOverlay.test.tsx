@@ -111,9 +111,13 @@ describe('StrokeSplineOverlay', () => {
           commitLabel="Commit"
           cancelLabel="Cancel"
           closedLabel="Closed"
+          circleLabel="Circle"
+          isCircleMode={false}
+          canConvertToCircle={false}
           onCommit={vi.fn()}
           onCancel={vi.fn()}
           onClosedChange={vi.fn()}
+          onCircleModeChange={vi.fn()}
           onBeginTransformDrag={vi.fn(() => true)}
           onUpdateTransformDrag={vi.fn(() => true)}
           onFinishTransformDrag={vi.fn(() => true)}
@@ -161,9 +165,13 @@ describe('StrokeSplineOverlay', () => {
           commitLabel="Commit"
           cancelLabel="Cancel"
           closedLabel="Closed"
+          circleLabel="Circle"
+          isCircleMode={false}
+          canConvertToCircle={false}
           onCommit={vi.fn()}
           onCancel={vi.fn()}
           onClosedChange={vi.fn()}
+          onCircleModeChange={vi.fn()}
           onBeginTransformDrag={vi.fn(() => true)}
           onUpdateTransformDrag={vi.fn(() => true)}
           onFinishTransformDrag={vi.fn(() => true)}
@@ -203,9 +211,13 @@ describe('StrokeSplineOverlay', () => {
         commitLabel="Commit"
         cancelLabel="Cancel"
         closedLabel="Closed"
+        circleLabel="Circle"
+        isCircleMode={false}
+        canConvertToCircle={false}
         onCommit={vi.fn()}
         onCancel={vi.fn()}
         onClosedChange={vi.fn()}
+        onCircleModeChange={vi.fn()}
         onBeginTransformDrag={vi.fn(() => true)}
         onUpdateTransformDrag={vi.fn(() => true)}
         onFinishTransformDrag={vi.fn(() => true)}
@@ -257,9 +269,13 @@ describe('StrokeSplineOverlay', () => {
         commitLabel="Commit"
         cancelLabel="Cancel"
         closedLabel="Closed"
+        circleLabel="Circle"
+        isCircleMode={false}
+        canConvertToCircle={false}
         onCommit={vi.fn()}
         onCancel={vi.fn()}
         onClosedChange={vi.fn()}
+        onCircleModeChange={vi.fn()}
         onBeginTransformDrag={onBeginTransformDrag}
         onUpdateTransformDrag={onUpdateTransformDrag}
         onFinishTransformDrag={vi.fn(() => true)}
@@ -310,9 +326,13 @@ describe('StrokeSplineOverlay', () => {
         commitLabel="Commit"
         cancelLabel="Cancel"
         closedLabel="Closed"
+        circleLabel="Circle"
+        isCircleMode={false}
+        canConvertToCircle={false}
         onCommit={vi.fn()}
         onCancel={vi.fn()}
         onClosedChange={vi.fn()}
+        onCircleModeChange={vi.fn()}
         onBeginTransformDrag={vi.fn(() => true)}
         onUpdateTransformDrag={vi.fn(() => true)}
         onFinishTransformDrag={vi.fn(() => true)}
@@ -333,9 +353,13 @@ describe('StrokeSplineOverlay', () => {
           commitLabel="Commit"
           cancelLabel="Cancel"
           closedLabel="Closed"
+          circleLabel="Circle"
+          isCircleMode={false}
+          canConvertToCircle={false}
           onCommit={vi.fn()}
           onCancel={vi.fn()}
           onClosedChange={vi.fn()}
+          onCircleModeChange={vi.fn()}
           onBeginTransformDrag={vi.fn(() => true)}
           onUpdateTransformDrag={vi.fn(() => true)}
           onFinishTransformDrag={vi.fn(() => true)}
@@ -352,5 +376,75 @@ describe('StrokeSplineOverlay', () => {
       )
     ).toBe(false);
     consoleError.mockRestore();
+  });
+
+  it('shows circle toggle only when convertible and disables closed checkbox in circle mode', () => {
+    const onCircleModeChange = vi.fn();
+    const { container, rerender } = render(
+      <StrokeSplineOverlay
+        spline={spline}
+        frameBounds={frameBounds}
+        status="editing"
+        scale={2}
+        offsetX={10}
+        offsetY={20}
+        commitLabel="Commit"
+        cancelLabel="Cancel"
+        closedLabel="Closed"
+        circleLabel="Circle"
+        isCircleMode={false}
+        canConvertToCircle={false}
+        onCommit={vi.fn()}
+        onCancel={vi.fn()}
+        onClosedChange={vi.fn()}
+        onCircleModeChange={onCircleModeChange}
+        onBeginTransformDrag={vi.fn(() => true)}
+        onUpdateTransformDrag={vi.fn(() => true)}
+        onFinishTransformDrag={vi.fn(() => true)}
+        onMoveAnchor={vi.fn()}
+        onMoveHandle={vi.fn()}
+      />
+    );
+
+    expect(container.querySelector('.stroke-spline-overlay__button--circle')).toBeNull();
+
+    rerender(
+      <StrokeSplineOverlay
+        spline={spline}
+        frameBounds={frameBounds}
+        status="editing"
+        scale={2}
+        offsetX={10}
+        offsetY={20}
+        commitLabel="Commit"
+        cancelLabel="Cancel"
+        closedLabel="Closed"
+        circleLabel="Circle"
+        isCircleMode={true}
+        canConvertToCircle={true}
+        onCommit={vi.fn()}
+        onCancel={vi.fn()}
+        onClosedChange={vi.fn()}
+        onCircleModeChange={onCircleModeChange}
+        onBeginTransformDrag={vi.fn(() => true)}
+        onUpdateTransformDrag={vi.fn(() => true)}
+        onFinishTransformDrag={vi.fn(() => true)}
+        onMoveAnchor={vi.fn()}
+        onMoveHandle={vi.fn()}
+      />
+    );
+
+    const circleButton = container.querySelector(
+      '.stroke-spline-overlay__button--circle'
+    ) as HTMLButtonElement | null;
+    expect(circleButton).not.toBeNull();
+    fireEvent.click(circleButton!);
+    expect(onCircleModeChange).toHaveBeenCalledWith(false);
+
+    const closedInput = container.querySelector(
+      '.stroke-spline-overlay__closed-toggle input'
+    ) as HTMLInputElement | null;
+    expect(closedInput).not.toBeNull();
+    expect(closedInput?.disabled).toBe(true);
   });
 });
