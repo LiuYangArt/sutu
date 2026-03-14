@@ -359,6 +359,7 @@
 1. Debug Panel 中 Spline Lab 的标准操作步骤
 2. JSON artifact 的存储位置与关键字段含义
 3. 指标分析口径（`anchorCount / collapsedHandleNonEndpointCount / maxDistancePx / rmsDistancePx` 等）
+4. 多笔同录的批量分析方法（`strokes[]` + `summary`）
 
 ### 9.1 圆弧类
 

@@ -12,6 +12,9 @@ const SUPPORT_HANDLE_LENGTH_RATIO = 0.3;
 const MIN_HANDLE_LENGTH = 0.01;
 const TURN_BALANCE_RATIO_BASE = 0.8;
 const TURN_BALANCE_RATIO_SCALE = 0.2;
+const INTERIOR_HANDLE_MIN_PX = 3.5;
+const INTERIOR_HANDLE_MIN_RATIO = 0.16;
+const HANDLE_LENGTH_MAX_RATIO = 0.9;
 
 function distance(a: SplineSourcePoint, b: SplineSourcePoint): number {
   return Math.hypot(a.x - b.x, a.y - b.y);
@@ -121,7 +124,12 @@ function buildMirroredHandles(
   const longSegment = Math.max(shortSegment, Math.max(previousDistance, nextDistance));
   const balance = shortSegment / longSegment;
   const adjustedRatio = ratio * (TURN_BALANCE_RATIO_BASE + balance * TURN_BALANCE_RATIO_SCALE);
-  const handleLength = Math.max(MIN_HANDLE_LENGTH, shortSegment * adjustedRatio);
+  const maxAllowedLength = Math.max(MIN_HANDLE_LENGTH, shortSegment * HANDLE_LENGTH_MAX_RATIO);
+  const minVisibleLength = Math.min(
+    maxAllowedLength,
+    Math.max(MIN_HANDLE_LENGTH, INTERIOR_HANDLE_MIN_PX, shortSegment * INTERIOR_HANDLE_MIN_RATIO)
+  );
+  const handleLength = clamp(shortSegment * adjustedRatio, minVisibleLength, maxAllowedLength);
   return {
     handleIn: {
       x: point.x - tangent.x * handleLength,

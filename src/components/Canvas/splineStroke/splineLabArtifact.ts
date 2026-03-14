@@ -45,6 +45,7 @@ export interface SplineLabBrushSnapshot {
 export interface SplineLabDiagnostics {
   captureSampleCount: number;
   strokeCountInCapture: number;
+  analyzedStrokeCount?: number;
   selectedStrokeIndex: number;
   selectedPointerId: number | null;
   selectedStrokeSampleCount: number;
@@ -60,6 +61,10 @@ export interface SplineLabDiagnostics {
   maxDistancePx: number;
   meanDistancePx: number;
   rmsDistancePx: number;
+  totalCollapsedHandleNonEndpointCount?: number;
+  worstStrokeIndex?: number | null;
+  worstMaxDistancePx?: number;
+  meanRmsDistancePx?: number;
 }
 
 export interface SplineLabArtifact {
@@ -102,7 +107,17 @@ export interface SplineLabSaveResult {
     | 'collapsedHandleNonEndpointCount'
     | 'maxDistancePx'
     | 'rmsDistancePx'
-  >;
+  > &
+    Partial<
+      Pick<
+        SplineLabDiagnostics,
+        | 'strokeCountInCapture'
+        | 'totalCollapsedHandleNonEndpointCount'
+        | 'worstStrokeIndex'
+        | 'worstMaxDistancePx'
+        | 'meanRmsDistancePx'
+      > & { analyzedStrokeCount: number }
+    >;
 }
 
 export interface SplineLabLoadResult {
@@ -340,6 +355,7 @@ function summarizeDiagnostics(
   return {
     captureSampleCount: capture.samples.length,
     strokeCountInCapture: extractStrokeSequences(capture.samples).length,
+    analyzedStrokeCount: 1,
     selectedStrokeIndex: sequence.index,
     selectedPointerId: sequence.pointerId,
     selectedStrokeSampleCount: sequence.samples.length,
@@ -357,6 +373,12 @@ function summarizeDiagnostics(
     maxDistancePx: distanceMetrics.maxDistancePx,
     meanDistancePx: distanceMetrics.meanDistancePx,
     rmsDistancePx: distanceMetrics.rmsDistancePx,
+    totalCollapsedHandleNonEndpointCount: collapsedHandleAnchors.filter(
+      (anchor) => anchor.role !== 'endpoint'
+    ).length,
+    worstStrokeIndex: sequence.index,
+    worstMaxDistancePx: distanceMetrics.maxDistancePx,
+    meanRmsDistancePx: distanceMetrics.rmsDistancePx,
   };
 }
 

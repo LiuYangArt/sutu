@@ -36,6 +36,8 @@ const SAME_DIRECTION_CLUSTER_PATH_RATIO_SWITCHED = 0.28;
 const SAME_DIRECTION_CLUSTER_PATH_RATIO_SINGLE = 0.5;
 const ENDPOINT_GUARD_FACTOR_BY_MIN_SPACING = 1.05;
 const ENDPOINT_GUARD_FACTOR_BY_PATH_LENGTH = 0.08;
+const NEAR_LOOP_ENDPOINT_RATIO_MAX = 0.14;
+const NEAR_LOOP_TOTAL_TURN_MIN_RAD = Math.PI * 1.35;
 
 type Point2D = SplineSourcePoint;
 
@@ -48,6 +50,14 @@ interface ExtremumCandidate {
   index: number;
   score: number;
   signedTurn: number;
+}
+
+interface OpenStrokeTurnProfile {
+  totalAbsTurnRad: number;
+  dominantSignRatio: number;
+  signSwitchCount: number;
+  pathLength: number;
+  endpointRatio: number;
 }
 
 function distance(a: Point2D, b: Point2D): number {
@@ -284,6 +294,113 @@ function isSameTurnDirection(left: ExtremumCandidate, right: ExtremumCandidate):
   return leftSign !== 0 && leftSign === rightSign;
 }
 
+function buildOpenStrokeTurnProfile(points: Point2D[]): OpenStrokeTurnProfile {
+  const pathLength = computePathLength(points, false);
+  const endpointDistance = distance(points[0]!, points[points.length - 1]!);
+  const endpointRatio = pathLength > 1e-6 ? endpointDistance / pathLength : 1;
+
+  let totalAbsTurnRad = 0;
+  let positive = 0;
+  let negative = 0;
+  let signSwitchCount = 0;
+  let previousSign = 0;
+  for (let index = 1; index < points.length - 1; index += 1) {
+    const turn = computeSignedTurn(points[index - 1]!, points[index]!, points[index + 1]!);
+    const absTurn = Math.abs(turn);
+    totalAbsTurnRad += absTurn;
+    if (absTurn < MIN_TURN_ANGLE_RAD * 0.9) {
+      continue;
+    }
+    const sign = Math.sign(turn);
+    if (sign > 0) {
+      positive += 1;
+    } else if (sign < 0) {
+      negative += 1;
+    }
+    if (previousSign !== 0 && sign !== 0 && previousSign !== sign) {
+      signSwitchCount += 1;
+    }
+    if (sign !== 0) {
+      previousSign = sign;
+    }
+  }
+  const directionalCount = positive + negative;
+  const dominantSignRatio =
+    directionalCount > 0 ? Math.max(positive, negative) / directionalCount : 0;
+
+  return {
+    totalAbsTurnRad,
+    dominantSignRatio,
+    signSwitchCount,
+    pathLength,
+    endpointRatio,
+  };
+}
+
+function selectNearLoopArcIndices(
+  points: Point2D[],
+  maxAnchors: number,
+  minAnchorSpacingPx: number
+): number[] {
+  const pathLength = computePathLength(points, false);
+  const arcInfo = buildArcLengthInfo(points, false);
+  const interiorLimit = Math.max(1, Math.min(maxAnchors - 2, 4));
+  const interiorCount = Math.min(interiorLimit, pathLength > 900 ? 4 : 3);
+  const picked: number[] = [];
+  const minSpacing = Math.max(minAnchorSpacingPx * 0.75, pathLength * 0.12);
+  const endpointGuardDistance = Math.max(minAnchorSpacingPx * 0.9, pathLength * 0.08);
+  const start = points[0]!;
+  const end = points[points.length - 1]!;
+  const marginByIndex = Math.max(2, Math.floor(points.length * 0.06));
+  for (let slot = 1; slot <= interiorCount; slot += 1) {
+    const arcTarget = (pathLength * slot) / (interiorCount + 1);
+    let bestIndex = -1;
+    let bestArcDiff = Number.POSITIVE_INFINITY;
+    for (let index = marginByIndex; index <= points.length - 1 - marginByIndex; index += 1) {
+      if (index <= 0 || index >= points.length - 1) {
+        continue;
+      }
+      const point = points[index]!;
+      const toEndpoint = Math.min(distance(start, point), distance(end, point));
+      if (toEndpoint < endpointGuardDistance) {
+        continue;
+      }
+      const conflict = picked.some(
+        (existingIndex) => distance(points[existingIndex]!, point) < minSpacing
+      );
+      if (conflict) {
+        continue;
+      }
+      const arcDiff = Math.abs((arcInfo.cumulative[index] ?? 0) - arcTarget);
+      if (arcDiff < bestArcDiff) {
+        bestArcDiff = arcDiff;
+        bestIndex = index;
+      }
+    }
+    if (bestIndex >= 1 && bestIndex < points.length - 1) {
+      picked.push(bestIndex);
+    }
+  }
+  return picked.sort((left, right) => left - right);
+}
+
+function selectOpenTurnIndices(
+  points: Point2D[],
+  maxAnchors: number,
+  minAnchorSpacingPx: number
+): number[] {
+  const profile = buildOpenStrokeTurnProfile(points);
+  const isNearLoopArc =
+    profile.endpointRatio <= NEAR_LOOP_ENDPOINT_RATIO_MAX &&
+    profile.totalAbsTurnRad >= NEAR_LOOP_TOTAL_TURN_MIN_RAD;
+
+  if (isNearLoopArc) {
+    return selectNearLoopArcIndices(points, maxAnchors, minAnchorSpacingPx);
+  }
+
+  return selectTurnIndices(points, maxAnchors, minAnchorSpacingPx);
+}
+
 function selectTurnIndices(
   points: Point2D[],
   maxAnchors: number,
@@ -307,7 +424,7 @@ function selectTurnIndices(
   const hasReliableDirectionSwitch =
     weakerDirectionScore >= dominantDirectionScore * DIRECTION_SWITCH_RELIABILITY_RATIO &&
     dominantDirectionScore > 0;
-  const dynamicTurnLimit = hasReliableDirectionSwitch ? maxTurnCount : Math.min(maxTurnCount, 1);
+  const dynamicTurnLimit = hasReliableDirectionSwitch ? maxTurnCount : Math.min(maxTurnCount, 2);
   const spacingThreshold = Math.max(
     minAnchorSpacingPx * SPACING_FACTOR_BY_MIN_SPACING,
     pathLength * SPACING_FACTOR_BY_PATH_LENGTH
@@ -339,7 +456,17 @@ function selectTurnIndices(
     const arcFromStart = arcInfo.cumulative[candidate.index] ?? 0;
     const arcToEnd = Math.max(0, pathLength - arcFromStart);
     if (arcFromStart < endpointGuardDistance || arcToEnd < endpointGuardDistance) {
-      continue;
+      const candidatePoint = points[candidate.index]!;
+      const endpointDistance = Math.min(
+        distance(points[0]!, candidatePoint),
+        distance(points[points.length - 1]!, candidatePoint)
+      );
+      const allowNearEndpoint =
+        candidate.score >= strongestScore * 0.9 &&
+        endpointDistance >= Math.max(minAnchorSpacingPx * 0.8, 10);
+      if (!allowNearEndpoint) {
+        continue;
+      }
     }
     const overlapsCluster = selected.some((existingCandidate) => {
       const arcDistance = arcDistanceBetween(
@@ -439,7 +566,7 @@ export function fitStrokeToCubicSpline(
     fitPoints = smoothed.slice();
     roles = buildOpenPathRoles(fitPoints.length);
   } else {
-    const turnIndices = selectTurnIndices(
+    const turnIndices = selectOpenTurnIndices(
       smoothed,
       safeMaxAnchors,
       Math.max(0, minAnchorSpacingPx)

@@ -39,14 +39,32 @@ function buildSplineLabSaveMessage(saved: SplineLabSaveResult): string {
   if (!saved.diagnostics) {
     return `Saved spline lab case: ${saved.latestPath}`;
   }
-  return [
+  const baseParts = [
     `Saved spline lab case: ${saved.latestPath}`,
-    `stroke=${saved.diagnostics.selectedStrokeSampleCount}`,
-    `anchors=${saved.diagnostics.anchorCount}`,
-    `collapsed=${saved.diagnostics.collapsedHandleNonEndpointCount}`,
-    `maxDist=${saved.diagnostics.maxDistancePx.toFixed(2)}px`,
-    `rms=${saved.diagnostics.rmsDistancePx.toFixed(2)}px`,
-  ].join(' | ');
+    `selectedStroke=${saved.diagnostics.selectedStrokeSampleCount}`,
+    `selectedAnchors=${saved.diagnostics.anchorCount}`,
+    `selectedCollapsed=${saved.diagnostics.collapsedHandleNonEndpointCount}`,
+    `selectedMaxDist=${saved.diagnostics.maxDistancePx.toFixed(2)}px`,
+    `selectedRms=${saved.diagnostics.rmsDistancePx.toFixed(2)}px`,
+  ];
+  if (
+    typeof saved.diagnostics.strokeCountInCapture === 'number' &&
+    typeof saved.diagnostics.analyzedStrokeCount === 'number' &&
+    typeof saved.diagnostics.totalCollapsedHandleNonEndpointCount === 'number' &&
+    typeof saved.diagnostics.worstMaxDistancePx === 'number'
+  ) {
+    baseParts.push(`strokes=${saved.diagnostics.strokeCountInCapture}`);
+    baseParts.push(`analyzed=${saved.diagnostics.analyzedStrokeCount}`);
+    baseParts.push(`collapsedTotal=${saved.diagnostics.totalCollapsedHandleNonEndpointCount}`);
+    if (typeof saved.diagnostics.worstStrokeIndex === 'number') {
+      baseParts.push(`worstStroke=#${saved.diagnostics.worstStrokeIndex}`);
+    }
+    baseParts.push(`worstMaxDist=${saved.diagnostics.worstMaxDistancePx.toFixed(2)}px`);
+    if (typeof saved.diagnostics.meanRmsDistancePx === 'number') {
+      baseParts.push(`meanRms=${saved.diagnostics.meanRmsDistancePx.toFixed(2)}px`);
+    }
+  }
+  return baseParts.join(' | ');
 }
 
 export function useDebugPanelFeatureController({

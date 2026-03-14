@@ -127,6 +127,36 @@ describe('fitStrokeToCubicSpline', () => {
     expect(last.handleOut.y).toBeCloseTo(last.y, 5);
   });
 
+  it('keeps non-endpoint handles non-collapsed', () => {
+    const points: StrokeCapturePoint[] = [];
+    for (let index = 0; index <= 220; index += 1) {
+      const t = index / 220;
+      const x = 28 + t * 340;
+      const y = 160 + Math.sin(t * Math.PI * 2) * 68;
+      points.push(createPoint(x, y));
+    }
+
+    const result = fitStrokeToCubicSpline(points, {
+      maxAnchors: 8,
+      minAnchorSpacingPx: 24,
+    });
+
+    const middleAnchors = result.path.anchors.slice(1, -1);
+    expect(middleAnchors.length).toBeGreaterThan(0);
+    for (const anchor of middleAnchors) {
+      const handleInDistance = Math.hypot(
+        anchor.handleIn.x - anchor.x,
+        anchor.handleIn.y - anchor.y
+      );
+      const handleOutDistance = Math.hypot(
+        anchor.handleOut.x - anchor.x,
+        anchor.handleOut.y - anchor.y
+      );
+      expect(handleInDistance).toBeGreaterThan(0.5);
+      expect(handleOutDistance).toBeGreaterThan(0.5);
+    }
+  });
+
   it('auto-closes near-loop strokes and keeps handles finite', () => {
     const points: StrokeCapturePoint[] = [];
     const count = 42;
