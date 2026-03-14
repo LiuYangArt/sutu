@@ -1,4 +1,5 @@
 import type {
+  SplineAnchor,
   SplineAnchorRole,
   SplineFitResult,
   SplinePathModel,
@@ -38,6 +39,11 @@ const ENDPOINT_GUARD_FACTOR_BY_MIN_SPACING = 1.05;
 const ENDPOINT_GUARD_FACTOR_BY_PATH_LENGTH = 0.08;
 const NEAR_LOOP_ENDPOINT_RATIO_MAX = 0.14;
 const NEAR_LOOP_TOTAL_TURN_MIN_RAD = Math.PI * 1.35;
+const FORCE_CLOSE_NEAR_LOOP_ENDPOINT_RATIO_MAX = 0.08;
+const FORCE_CLOSE_NEAR_LOOP_TOTAL_TURN_MIN_RAD = Math.PI * 1.1;
+const FORCE_CLOSE_NEAR_LOOP_MIN_PATH_LENGTH_PX = 80;
+const ELLIPSE_ARC_KAPPA = (4 / 3) * Math.tan(Math.PI / 8);
+const ELLIPSE_MIN_RADIUS_PX = 4;
 
 type Point2D = SplineSourcePoint;
 
@@ -58,6 +64,11 @@ interface OpenStrokeTurnProfile {
   signSwitchCount: number;
   pathLength: number;
   endpointRatio: number;
+}
+
+interface Vec2 {
+  x: number;
+  y: number;
 }
 
 function distance(a: Point2D, b: Point2D): number {
@@ -210,6 +221,18 @@ function smoothPoints(points: Point2D[], closed: boolean, passes: number): Point
   return current;
 }
 
+function dot(a: Vec2, b: Vec2): number {
+  return a.x * b.x + a.y * b.y;
+}
+
+function add(a: Vec2, b: Vec2): Vec2 {
+  return { x: a.x + b.x, y: a.y + b.y };
+}
+
+function scale(vector: Vec2, scalar: number): Vec2 {
+  return { x: vector.x * scalar, y: vector.y * scalar };
+}
+
 function buildTurnCandidates(points: Point2D[], minTurnAngleRad: number): ExtremumCandidate[] {
   if (points.length <= 2) {
     return [];
@@ -335,6 +358,122 @@ function buildOpenStrokeTurnProfile(points: Point2D[]): OpenStrokeTurnProfile {
     pathLength,
     endpointRatio,
   };
+}
+
+function shouldForceCloseNearLoop(profile: OpenStrokeTurnProfile): boolean {
+  return (
+    profile.pathLength >= FORCE_CLOSE_NEAR_LOOP_MIN_PATH_LENGTH_PX &&
+    profile.endpointRatio <= FORCE_CLOSE_NEAR_LOOP_ENDPOINT_RATIO_MAX &&
+    profile.totalAbsTurnRad >= FORCE_CLOSE_NEAR_LOOP_TOTAL_TURN_MIN_RAD
+  );
+}
+
+function buildClosedEllipseAnchors(points: Point2D[]): SplineAnchor[] {
+  const mean = points.reduce((acc, point) => ({ x: acc.x + point.x, y: acc.y + point.y }), {
+    x: 0,
+    y: 0,
+  });
+  mean.x /= points.length;
+  mean.y /= points.length;
+
+  let covXX = 0;
+  let covXY = 0;
+  let covYY = 0;
+  for (const point of points) {
+    const dx = point.x - mean.x;
+    const dy = point.y - mean.y;
+    covXX += dx * dx;
+    covXY += dx * dy;
+    covYY += dy * dy;
+  }
+  covXX /= points.length;
+  covXY /= points.length;
+  covYY /= points.length;
+
+  const angle = 0.5 * Math.atan2(2 * covXY, covXX - covYY);
+  let axisU: Vec2 = { x: Math.cos(angle), y: Math.sin(angle) };
+  let axisV: Vec2 = { x: -axisU.y, y: axisU.x };
+
+  let minU = Number.POSITIVE_INFINITY;
+  let maxU = Number.NEGATIVE_INFINITY;
+  let minV = Number.POSITIVE_INFINITY;
+  let maxV = Number.NEGATIVE_INFINITY;
+  for (const point of points) {
+    const centered = { x: point.x - mean.x, y: point.y - mean.y };
+    const pu = dot(centered, axisU);
+    const pv = dot(centered, axisV);
+    minU = Math.min(minU, pu);
+    maxU = Math.max(maxU, pu);
+    minV = Math.min(minV, pv);
+    maxV = Math.max(maxV, pv);
+  }
+
+  if (
+    !Number.isFinite(minU) ||
+    !Number.isFinite(minV) ||
+    !Number.isFinite(maxU) ||
+    !Number.isFinite(maxV)
+  ) {
+    axisU = { x: 1, y: 0 };
+    axisV = { x: 0, y: 1 };
+    minU = Math.min(...points.map((point) => point.x));
+    maxU = Math.max(...points.map((point) => point.x));
+    minV = Math.min(...points.map((point) => point.y));
+    maxV = Math.max(...points.map((point) => point.y));
+  }
+
+  const radiusU = Math.max(ELLIPSE_MIN_RADIUS_PX, (maxU - minU) * 0.5);
+  const radiusV = Math.max(ELLIPSE_MIN_RADIUS_PX, (maxV - minV) * 0.5);
+  const centerU = (maxU + minU) * 0.5;
+  const centerV = (maxV + minV) * 0.5;
+  const center = add(add(mean, scale(axisU, centerU)), scale(axisV, centerV));
+
+  const p0 = add(center, scale(axisU, radiusU));
+  const p1 = add(center, scale(axisV, radiusV));
+  const p2 = add(center, scale(axisU, -radiusU));
+  const p3 = add(center, scale(axisV, -radiusV));
+
+  const hu = ELLIPSE_ARC_KAPPA * radiusU;
+  const hv = ELLIPSE_ARC_KAPPA * radiusV;
+
+  return [
+    {
+      id: 'anchor-0',
+      x: p0.x,
+      y: p0.y,
+      handleIn: add(p0, scale(axisV, -hv)),
+      handleOut: add(p0, scale(axisV, hv)),
+      kind: 'smooth',
+      role: 'turn',
+    },
+    {
+      id: 'anchor-1',
+      x: p1.x,
+      y: p1.y,
+      handleIn: add(p1, scale(axisU, hu)),
+      handleOut: add(p1, scale(axisU, -hu)),
+      kind: 'smooth',
+      role: 'turn',
+    },
+    {
+      id: 'anchor-2',
+      x: p2.x,
+      y: p2.y,
+      handleIn: add(p2, scale(axisV, hv)),
+      handleOut: add(p2, scale(axisV, -hv)),
+      kind: 'smooth',
+      role: 'turn',
+    },
+    {
+      id: 'anchor-3',
+      x: p3.x,
+      y: p3.y,
+      handleIn: add(p3, scale(axisU, -hu)),
+      handleOut: add(p3, scale(axisU, hu)),
+      kind: 'smooth',
+      role: 'turn',
+    },
+  ];
 }
 
 function selectNearLoopArcIndices(
@@ -555,6 +694,23 @@ export function fitStrokeToCubicSpline(
   const smoothed = smoothPoints(basePoints, resolvedClosed, Math.max(0, smoothingPasses));
   const simplified = simplifyRdp(smoothed, Math.max(0, rdpTolerancePx));
   const safeMaxAnchors = Math.max(2, maxAnchors);
+  const openProfile =
+    !resolvedClosed && smoothed.length > 3 ? buildOpenStrokeTurnProfile(smoothed) : null;
+  const forcedCloseNearLoop = openProfile ? shouldForceCloseNearLoop(openProfile) : false;
+  const outputClosed = resolvedClosed || forcedCloseNearLoop;
+
+  if (forcedCloseNearLoop) {
+    const path: SplinePathModel = {
+      anchors: buildClosedEllipseAnchors(smoothed),
+      closed: true,
+    };
+    return {
+      path,
+      autoClosed: autoClosed || forcedCloseNearLoop,
+      originalPointCount: sanitized.length,
+      simplifiedPointCount: simplified.length,
+    };
+  }
 
   let fitPoints: Point2D[] = [];
   let roles: SplineAnchorRole[] = [];
@@ -576,15 +732,15 @@ export function fitStrokeToCubicSpline(
     roles = buildOpenPathRoles(fitPoints.length);
   }
 
-  const anchors = buildSplineAnchorsFromSourcePoints(fitPoints, roles, resolvedClosed);
+  const anchors = buildSplineAnchorsFromSourcePoints(fitPoints, roles, outputClosed);
   const path: SplinePathModel = {
     anchors,
-    closed: resolvedClosed,
+    closed: outputClosed,
   };
 
   return {
     path,
-    autoClosed,
+    autoClosed: autoClosed || forcedCloseNearLoop,
     originalPointCount: sanitized.length,
     simplifiedPointCount: simplified.length,
   };
