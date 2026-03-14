@@ -37,7 +37,7 @@ import { useKeyboardShortcuts } from './useKeyboardShortcuts';
 import { usePointerHandlers } from './usePointerHandlers';
 import { useCanvasTouchGestures, type TouchGesturePoint } from './useCanvasTouchGestures';
 import { useStrokeProcessor } from './useStrokeProcessor';
-import { useLastStrokeSplineSession } from './splineStroke/useLastStrokeSplineSession';
+import { useCanvasSplineSession } from './splineStroke/useCanvasSplineSession';
 import { createInputBufferReset } from './inputSession/createInputBufferReset';
 import { useGradientTool, type GradientPreviewPayload } from './useGradientTool';
 import {
@@ -46,7 +46,6 @@ import {
   type FreeTransformGpuPreviewPayload,
 } from './useFreeTransformTool';
 import { CanvasSurface } from './canvasUi/CanvasSurface';
-import { StrokeSplineOverlay } from './StrokeSplineOverlay';
 import { useCanvasUiInteractions } from './canvasUi/useCanvasUiInteractions';
 import {
   useCurvesSessionController,
@@ -581,6 +580,7 @@ export function Canvas() {
   const setGpuTilingPreviewRuntimeSupport = useToolStore(
     (s) => s.setGpuTilingPreviewRuntimeSupport
   );
+  const brushConfigCommitRevision = useToolStore((s) => s.brushConfigCommitRevision);
   const { eraserSize } = useToolStore();
   const brushSize = useToolStore((s) => s.brushSize);
   const currentSize = currentTool === 'eraser' ? eraserSize : brushSize;
@@ -857,11 +857,13 @@ export function Canvas() {
     beginStroke: beginBrushStroke,
     processPoint: processBrushPoint,
     endStroke: endBrushStroke,
+    finishPreviewStroke: finishPreviewBrushStroke,
     abortStroke: abortBrushStroke,
     getPreviewCanvas,
     getPreviewOpacity,
     getPreviewCompositeMode,
     isStrokeActive,
+    hasPreviewStroke,
     getLastDabPosition,
     getLastDabSample,
     getDebugRects,
@@ -2975,11 +2977,13 @@ export function Canvas() {
     beginBrushStroke,
     processBrushPoint,
     endBrushStroke,
+    finishPreviewBrushStroke,
     abortBrushStroke,
     getPreviewCanvas,
     getPreviewOpacity,
     getPreviewCompositeMode,
     isStrokeActive,
+    hasPreviewStroke,
     getLastDabPosition,
     getLastDabSample,
     getDebugRects,
@@ -3005,20 +3009,15 @@ export function Canvas() {
   // Alt eyedropper switching - must be after finishCurrentStroke to avoid TDZ
   useAltEyedropper(previousToolRef, finishCurrentStroke);
   const {
-    state: lastStrokeSplineSessionState,
+    overlay: strokeSplineOverlay,
     canLocalUndo: canUndoLastStrokeSplineSession,
     canLocalRedo: canRedoLastStrokeSplineSession,
+    hoverHandle: strokeSplineHoverHandle,
     startSessionFromCapture: startLastStrokeSplineSession,
-    cancelSession: cancelLastStrokeSplineSession,
-    commitSession: commitLastStrokeSplineSession,
-    moveAnchor: moveLastStrokeSplineAnchor,
-    moveHandle: moveLastStrokeSplineHandle,
-    setClosed: setLastStrokeSplineClosed,
-    finalizePendingEdit: finalizeLastStrokeSplineEdit,
     undoLocal: undoLastStrokeSplineSession,
     redoLocal: redoLastStrokeSplineSession,
     isEditingActive: isLastStrokeSplineEditingActive,
-  } = useLastStrokeSplineSession({
+  } = useCanvasSplineSession({
     activeLayerId,
     currentTool,
     abortCurrentStroke,
@@ -3030,46 +3029,15 @@ export function Canvas() {
         variant: 'error',
       });
     },
-  });
-  const strokeSplineOverlay = useMemo(() => {
-    if (lastStrokeSplineSessionState.status === 'idle' || !lastStrokeSplineSessionState.spline) {
-      return null;
-    }
-    return (
-      <StrokeSplineOverlay
-        spline={lastStrokeSplineSessionState.spline}
-        status={lastStrokeSplineSessionState.status}
-        scale={displayScale}
-        offsetX={offsetX}
-        offsetY={offsetY}
-        commitLabel={t('splineStroke.action.commit')}
-        cancelLabel={t('splineStroke.action.cancel')}
-        closedLabel={t('splineStroke.action.closed')}
-        onCommit={() => {
-          void commitLastStrokeSplineSession();
-        }}
-        onCancel={() => {
-          void cancelLastStrokeSplineSession('manual');
-        }}
-        onClosedChange={setLastStrokeSplineClosed}
-        onMoveAnchor={moveLastStrokeSplineAnchor}
-        onMoveHandle={moveLastStrokeSplineHandle}
-        onEditComplete={finalizeLastStrokeSplineEdit}
-      />
-    );
-  }, [
-    finalizeLastStrokeSplineEdit,
-    lastStrokeSplineSessionState,
     displayScale,
     offsetX,
     offsetY,
-    t,
-    commitLastStrokeSplineSession,
-    cancelLastStrokeSplineSession,
-    setLastStrokeSplineClosed,
-    moveLastStrokeSplineAnchor,
-    moveLastStrokeSplineHandle,
-  ]);
+    commitLabel: t('splineStroke.action.commit'),
+    cancelLabel: t('splineStroke.action.cancel'),
+    closedLabel: t('splineStroke.action.closed'),
+    brushConfigCommitRevision,
+    getBrushConfig,
+  });
   useEffect(() => {
     localUndoRef.current = () => {
       if (isLastStrokeSplineEditingActive() && canUndoLastStrokeSplineSession) {
@@ -3240,6 +3208,8 @@ export function Canvas() {
     canvasRef,
     transformHoverHandle: freeTransform.hoverHandle,
     transformModeLock: freeTransform.session?.modeLock ?? null,
+    splineEditActive: isLastStrokeSplineEditingActive(),
+    splineHoverHandle: strokeSplineHoverHandle,
   });
   const clearGradientPreview = useCallback(() => {
     const overlay = gradientPreviewCanvasRef.current;

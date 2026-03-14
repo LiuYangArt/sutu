@@ -20,6 +20,15 @@ const MAX_POINTS_PER_FRAME = 80;
 const TARGET_BUILDUP_DABS_PER_SEC = 5;
 const BUILDUP_INTERVAL_MS = 1000 / TARGET_BUILDUP_DABS_PER_SEC;
 const MAX_BUILDUP_DABS_PER_FRAME = 1;
+
+function buildSyntheticReplaySeed(point: SyntheticStrokePoint, index: number): number {
+  const timestampPart =
+    typeof point.timestampMs === 'number' && Number.isFinite(point.timestampMs)
+      ? Math.round(point.timestampMs * 1000)
+      : index * 9973;
+  return (timestampPart ^ Math.imul(index + 1, 0x9e3779b1)) >>> 0;
+}
+
 interface QueuedPoint {
   x: number;
   y: number;
@@ -111,14 +120,17 @@ interface UseStrokeProcessorParams {
       sessionOwner?: 'dom_seeded' | 'native_fallback';
       ingressPath?: 'pointerdown_seed' | 'native_tick' | 'native_pump_debug';
       seedState?: 'seed_bound' | 'seed_empty' | 'seed_rejected';
+      randomSeed?: number;
     }
   ) => void;
   endBrushStroke: (ctx: CanvasRenderingContext2D) => Promise<void>;
+  finishPreviewBrushStroke?: () => Promise<void>;
   abortBrushStroke: () => void;
   getPreviewCanvas: () => HTMLCanvasElement | null;
   getPreviewOpacity: () => number;
   getPreviewCompositeMode: () => StrokeCompositeMode;
   isStrokeActive: () => boolean;
+  hasPreviewStroke?: () => boolean;
   getLastDabPosition: () => { x: number; y: number } | null;
   getLastDabSample: () => { x: number; y: number; pressure: number } | null;
   getDebugRects: () => DebugRect[] | null;
@@ -194,11 +206,13 @@ export function useStrokeProcessor({
   beginBrushStroke,
   processBrushPoint,
   endBrushStroke,
+  finishPreviewBrushStroke,
   abortBrushStroke,
   getPreviewCanvas,
   getPreviewOpacity,
   getPreviewCompositeMode,
   isStrokeActive,
+  hasPreviewStroke,
   getLastDabPosition,
   getLastDabSample,
   getDebugRects,
@@ -264,9 +278,22 @@ export function useStrokeProcessor({
     },
     [getShiftLineGuide, scale, isDrawingRef]
   );
+  const resolveHasPreviewStroke = useCallback(() => {
+    if (typeof hasPreviewStroke === 'function') {
+      return hasPreviewStroke();
+    }
+    return isStrokeActive();
+  }, [hasPreviewStroke, isStrokeActive]);
+  const finishPreviewStrokeCompat = useCallback(async (): Promise<void> => {
+    if (typeof finishPreviewBrushStroke !== 'function') {
+      return;
+    }
+    await finishPreviewBrushStroke();
+  }, [finishPreviewBrushStroke]);
   const compositeAndRenderWithPreview = useCallback(() => {
+    const showPreview = resolveHasPreviewStroke();
     if (useGpuDisplay) {
-      renderGpuFrame(isStrokeActive());
+      renderGpuFrame(showPreview);
       const canvas = canvasRef.current;
       const ctx = canvas?.getContext('2d');
       if (!canvas || !ctx) return;
@@ -285,7 +312,7 @@ export function useStrokeProcessor({
     const renderer = layerRendererRef.current;
     if (!canvas || !ctx || !renderer) return;
     let preview: Parameters<LayerRenderer['composite']>[0];
-    if (isStrokeActive() && activeLayerId) {
+    if (showPreview && activeLayerId) {
       const previewCanvas = getPreviewCanvas();
       if (previewCanvas) {
         preview = {
@@ -311,7 +338,7 @@ export function useStrokeProcessor({
     renderGpuFrame,
     width,
     height,
-    isStrokeActive,
+    resolveHasPreviewStroke,
     getPreviewCanvas,
     getPreviewOpacity,
     getPreviewCompositeMode,
@@ -338,6 +365,7 @@ export function useStrokeProcessor({
         sessionOwner?: 'dom_seeded' | 'native_fallback';
         ingressPath?: 'pointerdown_seed' | 'native_tick' | 'native_pump_debug';
         seedState?: 'seed_bound' | 'seed_empty' | 'seed_rejected';
+        randomSeed?: number;
       }
     ) => {
       const constrained = constrainShiftLinePoint(x, y);
@@ -379,6 +407,7 @@ export function useStrokeProcessor({
         sessionOwner?: 'dom_seeded' | 'native_fallback';
         ingressPath?: 'pointerdown_seed' | 'native_tick' | 'native_pump_debug';
         seedState?: 'seed_bound' | 'seed_empty' | 'seed_rejected';
+        randomSeed?: number;
       }
     ) => {
       processSinglePointWithConfig(
@@ -409,6 +438,7 @@ export function useStrokeProcessor({
         sessionOwner?: 'dom_seeded' | 'native_fallback';
         ingressPath?: 'pointerdown_seed' | 'native_tick' | 'native_pump_debug';
         seedState?: 'seed_bound' | 'seed_empty' | 'seed_rejected';
+        randomSeed?: number;
       }
     ) => {
       processSinglePoint(x, y, pressure, pointIndex, dynamics, inputMeta);
@@ -746,6 +776,7 @@ export function useStrokeProcessor({
         beginBrushStroke,
         processPoint: (point, index, config) => {
           const timestampMs = point.timestampMs;
+          const randomSeed = buildSyntheticReplaySeed(point, index);
           processSinglePointWithConfig(
             point.x,
             point.y,
@@ -766,6 +797,7 @@ export function useStrokeProcessor({
               sessionOwner: 'dom_seeded',
               ingressPath: 'pointerdown_seed',
               seedState: 'seed_bound',
+              randomSeed,
             }
           );
         },
@@ -795,12 +827,14 @@ export function useStrokeProcessor({
         return;
       }
       await replaySyntheticPointsWithInputMeta(normalizedPoints, brushSnapshot);
+      await finishPreviewStrokeCompat();
       compositeAndRenderWithPreview();
     },
     [
       clearStrokeWithoutHistoryMutation,
       compositeAndRender,
       compositeAndRenderWithPreview,
+      finishPreviewStrokeCompat,
       replaySyntheticPointsWithInputMeta,
     ]
   );

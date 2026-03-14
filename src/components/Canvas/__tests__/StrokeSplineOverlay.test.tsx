@@ -1,7 +1,7 @@
 import { fireEvent, render } from '@testing-library/react';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { StrokeSplineOverlay } from '../StrokeSplineOverlay';
-import type { SplinePathModel } from '../splineStroke/types';
+import type { SplineFrameBounds, SplinePathModel } from '../splineStroke/types';
 
 beforeAll(() => {
   if (!Element.prototype.setPointerCapture) {
@@ -48,6 +48,14 @@ const spline: SplinePathModel = {
   ],
 };
 
+const frameBounds: SplineFrameBounds = {
+  x: 12,
+  y: 12,
+  width: 72,
+  height: 44,
+  inflateBy: 9,
+};
+
 function createDomRect(left: number, top: number, width: number, height: number): DOMRect {
   return {
     left,
@@ -73,6 +81,7 @@ describe('StrokeSplineOverlay', () => {
       <div onPointerDown={onParentPointerDown}>
         <StrokeSplineOverlay
           spline={spline}
+          frameBounds={frameBounds}
           status="editing"
           scale={2}
           offsetX={10}
@@ -83,6 +92,9 @@ describe('StrokeSplineOverlay', () => {
           onCommit={vi.fn()}
           onCancel={vi.fn()}
           onClosedChange={vi.fn()}
+          onBeginTransformDrag={vi.fn(() => true)}
+          onUpdateTransformDrag={vi.fn(() => true)}
+          onFinishTransformDrag={vi.fn(() => true)}
           onMoveAnchor={onMoveAnchor}
           onMoveHandle={onMoveHandle}
           onEditComplete={onEditComplete}
@@ -112,5 +124,91 @@ describe('StrokeSplineOverlay', () => {
     expect(lastCall[1]).toBe('in');
     expect(Number.isFinite(lastCall[2])).toBe(true);
     expect(Number.isFinite(lastCall[3])).toBe(true);
+  });
+
+  it('lets secondary-button pointerdown bubble so canvas can open the brush quick panel', () => {
+    const { container } = render(
+      <div>
+        <StrokeSplineOverlay
+          spline={spline}
+          frameBounds={frameBounds}
+          status="editing"
+          scale={2}
+          offsetX={10}
+          offsetY={20}
+          commitLabel="Commit"
+          cancelLabel="Cancel"
+          closedLabel="Closed"
+          onCommit={vi.fn()}
+          onCancel={vi.fn()}
+          onClosedChange={vi.fn()}
+          onBeginTransformDrag={vi.fn(() => true)}
+          onUpdateTransformDrag={vi.fn(() => true)}
+          onFinishTransformDrag={vi.fn(() => true)}
+          onMoveAnchor={vi.fn()}
+          onMoveHandle={vi.fn()}
+        />
+      </div>
+    );
+
+    const overlayRoot = container.querySelector('div.stroke-spline-overlay') as HTMLDivElement;
+    const nativePointerDown = vi.fn();
+    overlayRoot.parentElement!.addEventListener('pointerdown', nativePointerDown);
+
+    const event = new MouseEvent('pointerdown', {
+      bubbles: true,
+      button: 2,
+      clientX: 140,
+      clientY: 220,
+    });
+    Object.defineProperty(event, 'buttons', { value: 2 });
+    overlayRoot.dispatchEvent(event);
+
+    expect(nativePointerDown).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports hover handle semantics for spline controls and rotate zone', () => {
+    const onHoverHandleChange = vi.fn();
+
+    const { container } = render(
+      <StrokeSplineOverlay
+        spline={spline}
+        frameBounds={frameBounds}
+        status="editing"
+        scale={2}
+        offsetX={10}
+        offsetY={20}
+        commitLabel="Commit"
+        cancelLabel="Cancel"
+        closedLabel="Closed"
+        onCommit={vi.fn()}
+        onCancel={vi.fn()}
+        onClosedChange={vi.fn()}
+        onBeginTransformDrag={vi.fn(() => true)}
+        onUpdateTransformDrag={vi.fn(() => true)}
+        onFinishTransformDrag={vi.fn(() => true)}
+        onMoveAnchor={vi.fn()}
+        onMoveHandle={vi.fn()}
+        onHoverHandleChange={onHoverHandleChange}
+      />
+    );
+
+    const svg = container.querySelector('svg.stroke-spline-overlay__svg') as SVGSVGElement;
+    vi.spyOn(svg, 'getBoundingClientRect').mockReturnValue(createDomRect(100, 200, 800, 600));
+
+    const handle = container.querySelector(
+      'circle.stroke-spline-overlay__handle-point'
+    ) as SVGCircleElement;
+    const frameHandle = container.querySelector(
+      'rect.stroke-spline-overlay__frame-handle'
+    ) as SVGRectElement;
+    fireEvent.pointerMove(handle, { pointerId: 8, clientX: 132, clientY: 226, buttons: 0 });
+    expect(onHoverHandleChange).toHaveBeenLastCalledWith('pivot');
+
+    fireEvent.pointerMove(frameHandle, { pointerId: 8, clientX: 134, clientY: 244, buttons: 0 });
+    expect(onHoverHandleChange).toHaveBeenLastCalledWith('corner-tl');
+
+    fireEvent.pointerMove(svg, { pointerId: 8, clientX: 100, clientY: 200, buttons: 0 });
+    expect(onHoverHandleChange).toHaveBeenLastCalledWith('outside-rotate');
   });
 });

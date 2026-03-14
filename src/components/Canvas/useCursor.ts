@@ -455,6 +455,9 @@ interface UseCursorProps {
   transformHoverHandle?: string | null;
   /** Free transform mode lock (warp keeps existing cursor behavior) */
   transformModeLock?: TransformMode | null;
+  /** Last-stroke spline edit mode reuses free-transform cursor semantics for actionable controls */
+  splineEditActive?: boolean;
+  splineHoverHandle?: string | null;
 }
 
 export function useCursor({
@@ -474,6 +477,8 @@ export function useCursor({
   canvasRef,
   transformHoverHandle,
   transformModeLock,
+  splineEditActive = false,
+  splineHoverHandle,
 }: UseCursorProps) {
   const lastMousePosRef = useRef<{ x: number; y: number } | null>(null);
 
@@ -490,6 +495,7 @@ export function useCursor({
   const isInteracting = spacePressed || isPanning;
   const screenBrushSize = currentSize * scale;
   const isBrushTool = currentTool === 'brush' || currentTool === 'eraser';
+  const isTransformCursorMode = currentTool === 'transform' && transformModeLock !== 'warp';
   const domResolvedCursorPath = useMemo(
     () => resolveCursorPathByOrder(brushTexture, ['lod0', 'lod1', 'lod2', 'legacy']),
     [brushTexture]
@@ -740,11 +746,13 @@ export function useCursor({
     };
   }, [containerRef, brushCursorRef, eyedropperCursorRef, checkSelectionHover]);
 
-  const showDomCursor = isBrushTool && !isInteracting && !shouldUseHardwareCursor;
+  const showDomCursor =
+    isBrushTool && !splineEditActive && !isInteracting && !shouldUseHardwareCursor;
 
   // Show DOM eyedropper cursor when eyedropper tool is active
   // This is needed because Windows overrides CSS cursor when Alt key is held
-  const showEyedropperDomCursor = currentTool === 'eyedropper' && !isInteracting;
+  const showEyedropperDomCursor =
+    currentTool === 'eyedropper' && !splineEditActive && !isInteracting;
 
   // Initialize DOM cursor position when it becomes visible
   // Handles: brush size change via keyboard, Alt key switching to eyedropper, Mode changes
@@ -763,7 +771,15 @@ export function useCursor({
   let cursorStyle = TOOL_CURSORS[currentTool];
   if (isInteracting) {
     cursorStyle = 'grab';
-  } else if (currentTool === 'transform' && transformModeLock !== 'warp') {
+  } else if (splineEditActive) {
+    if (splineHoverHandle === 'outside-rotate') {
+      cursorStyle = TRANSFORM_ROTATE_CURSOR;
+    } else if (isTransformControlHoverHandle(splineHoverHandle)) {
+      cursorStyle = SELECTION_MOVE_CURSOR;
+    } else {
+      cursorStyle = 'default';
+    }
+  } else if (isTransformCursorMode) {
     if (transformHoverHandle === 'outside-rotate') {
       cursorStyle = TRANSFORM_ROTATE_CURSOR;
     } else if (isTransformControlHoverHandle(transformHoverHandle)) {

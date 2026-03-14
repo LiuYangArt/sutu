@@ -1048,7 +1048,8 @@ export class GPUStrokeAccumulator {
     y: number,
     size: number,
     dualBrush: DualBrushSettings,
-    strokeAngle: number = 0
+    strokeAngle: number = 0,
+    random: () => number = Math.random
   ): void {
     if (!this.active) return;
 
@@ -1115,80 +1116,85 @@ export class GPUStrokeAccumulator {
     }
 
     let aborted = false;
-    forEachScatter(scatterInput, scatterSettings, (pos) => {
-      if (aborted || this.fallbackRequest) {
-        return;
-      }
+    forEachScatter(
+      scatterInput,
+      scatterSettings,
+      (pos) => {
+        if (aborted || this.fallbackRequest) {
+          return;
+        }
 
-      const randomAngle = Math.random() * 360;
-      const angleRad = (randomAngle * Math.PI) / 180;
+        const randomAngle = random() * 360;
+        const angleRad = (randomAngle * Math.PI) / 180;
 
-      if (useTexture && dualBrush.texture) {
-        const textureDab: TextureDabInstanceData = {
-          x: pos.x * scale,
-          y: pos.y * scale,
-          size: effectiveSize * scale,
-          roundness,
-          angle: angleRad,
-          r: 1,
-          g: 1,
-          b: 1,
-          dabOpacity: 1,
-          flow: 1,
-          texWidth: dualBrush.texture.width,
-          texHeight: dualBrush.texture.height,
-        };
-        this.secondaryTextureInstanceBuffer.push(textureDab);
-        this.dualMaskActive = true;
+        if (useTexture && dualBrush.texture) {
+          const textureDab: TextureDabInstanceData = {
+            x: pos.x * scale,
+            y: pos.y * scale,
+            size: effectiveSize * scale,
+            roundness,
+            angle: angleRad,
+            r: 1,
+            g: 1,
+            b: 1,
+            dabOpacity: 1,
+            flow: 1,
+            texWidth: dualBrush.texture.width,
+            texHeight: dualBrush.texture.height,
+          };
+          this.secondaryTextureInstanceBuffer.push(textureDab);
+          this.dualMaskActive = true;
 
-        if (
-          this.secondaryTextureInstanceBuffer.count >=
-          GPUStrokeAccumulator.MAX_SAFE_SECONDARY_BATCH_SIZE
-        ) {
-          const didFlush = this.flushSecondaryBatches();
-          if (didFlush) {
-            this.dualPostPending = true;
+          if (
+            this.secondaryTextureInstanceBuffer.count >=
+            GPUStrokeAccumulator.MAX_SAFE_SECONDARY_BATCH_SIZE
+          ) {
+            const didFlush = this.flushSecondaryBatches();
+            if (didFlush) {
+              this.dualPostPending = true;
+            }
+            if (this.fallbackRequest) {
+              aborted = true;
+              return;
+            }
           }
-          if (this.fallbackRequest) {
-            aborted = true;
-            return;
+        } else {
+          const radius = effectiveSize / 2;
+          const dabData: DabInstanceData = {
+            x: pos.x * scale,
+            y: pos.y * scale,
+            size: radius * scale,
+            hardness: isSquashedRoundness ? 0.98 : 1.0,
+            r: 1,
+            g: 1,
+            b: 1,
+            dabOpacity: 1,
+            flow: 1,
+            roundness,
+            angleCos: Math.cos(angleRad),
+            angleSin: Math.sin(angleRad),
+          };
+          this.secondaryInstanceBuffer.push(dabData);
+          this.dualMaskActive = true;
+
+          if (
+            this.secondaryInstanceBuffer.count >= GPUStrokeAccumulator.MAX_SAFE_SECONDARY_BATCH_SIZE
+          ) {
+            const didFlush = this.flushSecondaryBatches();
+            if (didFlush) {
+              this.dualPostPending = true;
+            }
+            if (this.fallbackRequest) {
+              aborted = true;
+              return;
+            }
           }
         }
-      } else {
-        const radius = effectiveSize / 2;
-        const dabData: DabInstanceData = {
-          x: pos.x * scale,
-          y: pos.y * scale,
-          size: radius * scale,
-          hardness: isSquashedRoundness ? 0.98 : 1.0,
-          r: 1,
-          g: 1,
-          b: 1,
-          dabOpacity: 1,
-          flow: 1,
-          roundness,
-          angleCos: Math.cos(angleRad),
-          angleSin: Math.sin(angleRad),
-        };
-        this.secondaryInstanceBuffer.push(dabData);
-        this.dualMaskActive = true;
 
-        if (
-          this.secondaryInstanceBuffer.count >= GPUStrokeAccumulator.MAX_SAFE_SECONDARY_BATCH_SIZE
-        ) {
-          const didFlush = this.flushSecondaryBatches();
-          if (didFlush) {
-            this.dualPostPending = true;
-          }
-          if (this.fallbackRequest) {
-            aborted = true;
-            return;
-          }
-        }
-      }
-
-      this.expandDualDirtyRect(pos.x, pos.y, dualEffectiveRadius);
-    });
+        this.expandDualDirtyRect(pos.x, pos.y, dualEffectiveRadius);
+      },
+      random
+    );
   }
 
   stampDab(params: GPUDabParams): void {
@@ -2582,6 +2588,21 @@ export class GPUStrokeAccumulator {
   ): Promise<Rect> {
     await this.prepareEndStroke();
     return this.compositeToLayer(layerCtx, opacity, compositeMode);
+  }
+
+  /**
+   * Finish a preview-only stroke without compositing into the layer.
+   * Keeps the scratch texture and preview canvas intact for continued display.
+   */
+  async finishPreviewStroke(): Promise<Rect> {
+    await this.prepareEndStroke();
+    this.active = false;
+    return {
+      left: Math.max(0, this.dirtyRect.left),
+      top: Math.max(0, this.dirtyRect.top),
+      right: Math.min(this.width, this.dirtyRect.right),
+      bottom: Math.min(this.height, this.dirtyRect.bottom),
+    };
   }
 
   /**

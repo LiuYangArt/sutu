@@ -1,8 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react';
-import type { SplinePathModel } from './splineStroke/types';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { TransformPoint } from '@/types/transform';
+import { hitTestTransformOverlay } from './transformHitTest';
+import type { TransformHandleKind } from './transformMath';
+import type {
+  SplineFrameBounds,
+  SplinePathModel,
+  SplineTransformCorner,
+} from './splineStroke/types';
 
 interface StrokeSplineOverlayProps {
   spline: SplinePathModel | null;
+  frameBounds: SplineFrameBounds | null;
   status: 'editing' | 'applying';
   scale: number;
   offsetX: number;
@@ -13,12 +21,37 @@ interface StrokeSplineOverlayProps {
   onCommit: () => void;
   onCancel: () => void;
   onClosedChange: (closed: boolean) => void;
+  onBeginTransformDrag:
+    | ((
+        params:
+          | {
+              type: 'corner-scale';
+              pointerId: number;
+              corner: SplineTransformCorner;
+              preserveAspect: boolean;
+            }
+          | {
+              type: 'rotate';
+              pointerId: number;
+              startPoint: { x: number; y: number };
+            }
+      ) => boolean)
+    | undefined;
+  onUpdateTransformDrag:
+    | ((params: {
+        pointerId: number;
+        point: { x: number; y: number };
+        preserveAspect?: boolean;
+      }) => boolean)
+    | undefined;
+  onFinishTransformDrag: ((pointerId: number) => boolean) | undefined;
   onMoveAnchor: (anchorId: string, x: number, y: number) => void;
   onMoveHandle: (anchorId: string, side: 'in' | 'out', x: number, y: number) => void;
   onEditComplete?: () => void;
+  onHoverHandleChange?: (handle: TransformHandleKind) => void;
 }
 
-type DragTarget =
+type AnchorDragTarget =
   | {
       type: 'anchor';
       anchorId: string;
@@ -31,7 +64,7 @@ type DragTarget =
       pointerId: number;
     };
 
-type DragTargetPayload =
+type AnchorDragTargetPayload =
   | {
       type: 'anchor';
       anchorId: string;
@@ -42,11 +75,33 @@ type DragTargetPayload =
       side: 'in' | 'out';
     };
 
+type ToolbarPosition = {
+  left: number;
+  top: number;
+  visible: boolean;
+};
+
+const SECONDARY_POINTER_BUTTON = 2;
 const HANDLE_HIT_RADIUS = 6;
 const ANCHOR_HIT_SIZE = 14;
 const ANCHOR_HIT_HALF = ANCHOR_HIT_SIZE / 2;
+const FRAME_HANDLE_SIZE = 8;
+const FRAME_HANDLE_HALF = FRAME_HANDLE_SIZE / 2;
+const TOOLBAR_GAP_PX = 14;
+const TOOLBAR_PADDING_PX = 12;
 
 function stopPointerPropagation(event: React.PointerEvent<HTMLElement>): void {
+  event.stopPropagation();
+}
+
+function isSecondaryPointerEvent(event: React.PointerEvent<HTMLElement | SVGElement>): boolean {
+  return event.button === SECONDARY_POINTER_BUTTON || event.buttons === SECONDARY_POINTER_BUTTON;
+}
+
+function stopPrimaryPointerPropagation(event: React.PointerEvent<HTMLElement>): void {
+  if (isSecondaryPointerEvent(event)) {
+    return;
+  }
   event.stopPropagation();
 }
 
@@ -70,12 +125,20 @@ function toScreenY(canvasY: number, scale: number, offsetY: number): number {
   return offsetY + canvasY * scale;
 }
 
-function toCanvasX(localX: number, scale: number, offsetX: number): number {
-  return (localX - offsetX) / scale;
-}
-
-function toCanvasY(localY: number, scale: number, offsetY: number): number {
-  return (localY - offsetY) / scale;
+function toCanvasPoint(
+  clientX: number,
+  clientY: number,
+  rect: DOMRect,
+  scale: number,
+  offsetX: number,
+  offsetY: number
+): { x: number; y: number } {
+  const localX = clientX - rect.left;
+  const localY = clientY - rect.top;
+  return {
+    x: (localX - offsetX) / scale,
+    y: (localY - offsetY) / scale,
+  };
 }
 
 function buildSplinePathD(
@@ -105,8 +168,46 @@ function buildSplinePathD(
   return d;
 }
 
+function buildFrameQuad(frameBounds: SplineFrameBounds): TransformPoint[] {
+  return [
+    { x: frameBounds.x, y: frameBounds.y },
+    { x: frameBounds.x + frameBounds.width, y: frameBounds.y },
+    { x: frameBounds.x + frameBounds.width, y: frameBounds.y + frameBounds.height },
+    { x: frameBounds.x, y: frameBounds.y + frameBounds.height },
+  ];
+}
+
+function resolveTransformCorner(kind: TransformHandleKind): SplineTransformCorner | null {
+  switch (kind) {
+    case 'corner-tl':
+      return 'tl';
+    case 'corner-tr':
+      return 'tr';
+    case 'corner-br':
+      return 'br';
+    case 'corner-bl':
+      return 'bl';
+    default:
+      return null;
+  }
+}
+
+function normalizeSplineTransformHover(kind: TransformHandleKind): TransformHandleKind {
+  if (kind === 'outside-rotate') {
+    return kind;
+  }
+  if (kind === 'pivot') {
+    return kind;
+  }
+  if (resolveTransformCorner(kind)) {
+    return kind;
+  }
+  return 'none';
+}
+
 export function StrokeSplineOverlay({
   spline,
+  frameBounds,
   status,
   scale,
   offsetX,
@@ -117,11 +218,24 @@ export function StrokeSplineOverlay({
   onCommit,
   onCancel,
   onClosedChange,
+  onBeginTransformDrag,
+  onUpdateTransformDrag,
+  onFinishTransformDrag,
   onMoveAnchor,
   onMoveHandle,
   onEditComplete,
+  onHoverHandleChange,
 }: StrokeSplineOverlayProps) {
-  const dragTargetRef = useRef<DragTarget | null>(null);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const toolbarRef = useRef<HTMLDivElement | null>(null);
+  const anchorDragTargetRef = useRef<AnchorDragTarget | null>(null);
+  const transformPointerIdRef = useRef<number | null>(null);
+  const hoverHandleRef = useRef<TransformHandleKind>('none');
+  const [toolbarPosition, setToolbarPosition] = useState<ToolbarPosition>({
+    left: TOOLBAR_PADDING_PX,
+    top: TOOLBAR_PADDING_PX,
+    visible: false,
+  });
   const disabled = status === 'applying';
 
   const pathD = useMemo(() => {
@@ -131,59 +245,319 @@ export function StrokeSplineOverlay({
     return buildSplinePathD(spline, scale, offsetX, offsetY);
   }, [offsetX, offsetY, scale, spline]);
 
-  const handleDragMove = useCallback(
+  const screenFrameBounds = useMemo(() => {
+    if (!frameBounds) {
+      return null;
+    }
+    return {
+      left: toScreenX(frameBounds.x, scale, offsetX),
+      top: toScreenY(frameBounds.y, scale, offsetY),
+      width: frameBounds.width * scale,
+      height: frameBounds.height * scale,
+    };
+  }, [frameBounds, offsetX, offsetY, scale]);
+
+  const frameQuad = useMemo(() => {
+    if (!frameBounds) {
+      return null;
+    }
+    return buildFrameQuad(frameBounds);
+  }, [frameBounds]);
+
+  const frameHandlePositions = useMemo(() => {
+    if (!screenFrameBounds) {
+      return null;
+    }
+    const { left, top, width, height } = screenFrameBounds;
+    return {
+      tl: { x: left, y: top },
+      tr: { x: left + width, y: top },
+      br: { x: left + width, y: top + height },
+      bl: { x: left, y: top + height },
+    } satisfies Record<SplineTransformCorner, { x: number; y: number }>;
+  }, [screenFrameBounds]);
+
+  const recomputeToolbarPosition = useCallback(() => {
+    const root = rootRef.current;
+    const toolbar = toolbarRef.current;
+    if (!root || !toolbar || !screenFrameBounds) {
+      setToolbarPosition((prev) => (prev.visible ? { ...prev, visible: false } : prev));
+      return;
+    }
+
+    const rootWidth = root.clientWidth;
+    const rootHeight = root.clientHeight;
+    const toolbarWidth = toolbar.offsetWidth;
+    const toolbarHeight = toolbar.offsetHeight;
+    const frameCenterX = screenFrameBounds.left + screenFrameBounds.width * 0.5;
+
+    let left = frameCenterX - toolbarWidth * 0.5;
+    let top = screenFrameBounds.top + screenFrameBounds.height + TOOLBAR_GAP_PX;
+    if (top + toolbarHeight > rootHeight - TOOLBAR_PADDING_PX) {
+      top = screenFrameBounds.top - toolbarHeight - TOOLBAR_GAP_PX;
+    }
+
+    left = Math.min(
+      Math.max(TOOLBAR_PADDING_PX, left),
+      Math.max(TOOLBAR_PADDING_PX, rootWidth - toolbarWidth - TOOLBAR_PADDING_PX)
+    );
+    top = Math.min(
+      Math.max(TOOLBAR_PADDING_PX, top),
+      Math.max(TOOLBAR_PADDING_PX, rootHeight - toolbarHeight - TOOLBAR_PADDING_PX)
+    );
+
+    setToolbarPosition({
+      left,
+      top,
+      visible: true,
+    });
+  }, [screenFrameBounds]);
+
+  useEffect(() => {
+    recomputeToolbarPosition();
+    window.addEventListener('resize', recomputeToolbarPosition);
+    return () => {
+      window.removeEventListener('resize', recomputeToolbarPosition);
+    };
+  }, [recomputeToolbarPosition]);
+
+  const updateHoverHandle = useCallback(
+    (kind: TransformHandleKind) => {
+      if (hoverHandleRef.current === kind) {
+        return;
+      }
+      hoverHandleRef.current = kind;
+      onHoverHandleChange?.(kind);
+    },
+    [onHoverHandleChange]
+  );
+
+  useEffect(() => {
+    return () => {
+      updateHoverHandle('none');
+    };
+  }, [updateHoverHandle]);
+
+  const handleAnchorDragMove = useCallback(
     (event: React.PointerEvent<SVGElement>) => {
-      const target = dragTargetRef.current;
+      const target = anchorDragTargetRef.current;
       if (!target || target.pointerId !== event.pointerId) {
         return;
       }
       const svgRoot = event.currentTarget.ownerSVGElement ?? event.currentTarget;
       const rect = svgRoot.getBoundingClientRect();
-      const rectLeft = Number.isFinite(rect.left) ? rect.left : 0;
-      const rectTop = Number.isFinite(rect.top) ? rect.top : 0;
-      const clientX = Number.isFinite(event.clientX) ? event.clientX : rectLeft;
-      const clientY = Number.isFinite(event.clientY) ? event.clientY : rectTop;
-      const localX = clientX - rectLeft;
-      const localY = clientY - rectTop;
-      const canvasX = toCanvasX(localX, scale, offsetX);
-      const canvasY = toCanvasY(localY, scale, offsetY);
+      const clientX = Number.isFinite(event.clientX) ? event.clientX : rect.left;
+      const clientY = Number.isFinite(event.clientY) ? event.clientY : rect.top;
+      const canvasPoint = toCanvasPoint(clientX, clientY, rect, scale, offsetX, offsetY);
+      updateHoverHandle('pivot');
       if (target.type === 'anchor') {
-        onMoveAnchor(target.anchorId, canvasX, canvasY);
+        onMoveAnchor(target.anchorId, canvasPoint.x, canvasPoint.y);
         return;
       }
-      onMoveHandle(target.anchorId, target.side, canvasX, canvasY);
+      onMoveHandle(target.anchorId, target.side, canvasPoint.x, canvasPoint.y);
     },
-    [offsetX, offsetY, onMoveAnchor, onMoveHandle, scale]
+    [offsetX, offsetY, onMoveAnchor, onMoveHandle, scale, updateHoverHandle]
   );
 
-  const handleDragStart = useCallback(
-    (event: React.PointerEvent<SVGElement>, target: DragTargetPayload) => {
+  const handleAnchorDragStart = useCallback(
+    (event: React.PointerEvent<SVGElement>, target: AnchorDragTargetPayload) => {
+      if (isSecondaryPointerEvent(event)) {
+        return;
+      }
       event.preventDefault();
       event.stopPropagation();
       event.currentTarget.setPointerCapture(event.pointerId);
-      dragTargetRef.current = {
+      anchorDragTargetRef.current = {
         ...target,
         pointerId: event.pointerId,
-      } as DragTarget;
-      handleDragMove(event);
+      } as AnchorDragTarget;
+      updateHoverHandle('pivot');
+      handleAnchorDragMove(event);
     },
-    [handleDragMove]
+    [handleAnchorDragMove, updateHoverHandle]
   );
 
-  const handleDragEnd = useCallback(
+  const handleAnchorDragEnd = useCallback(
     (event: React.PointerEvent<SVGElement>) => {
-      const hadDragTarget = dragTargetRef.current !== null;
+      const hadDragTarget = anchorDragTargetRef.current !== null;
       event.preventDefault();
       event.stopPropagation();
       if (event.currentTarget.hasPointerCapture(event.pointerId)) {
         event.currentTarget.releasePointerCapture(event.pointerId);
       }
-      dragTargetRef.current = null;
+      anchorDragTargetRef.current = null;
+      updateHoverHandle('none');
       if (hadDragTarget) {
         onEditComplete?.();
       }
     },
-    [onEditComplete]
+    [onEditComplete, updateHoverHandle]
+  );
+
+  const handleControlPointerMove = useCallback(
+    (event: React.PointerEvent<SVGElement>) => {
+      updateHoverHandle('pivot');
+      handleAnchorDragMove(event);
+    },
+    [handleAnchorDragMove, updateHoverHandle]
+  );
+
+  const handleSvgPointerMove = useCallback(
+    (event: React.PointerEvent<SVGSVGElement>) => {
+      if (transformPointerIdRef.current === event.pointerId && onUpdateTransformDrag) {
+        const rect = event.currentTarget.getBoundingClientRect();
+        const canvasPoint = toCanvasPoint(
+          event.clientX,
+          event.clientY,
+          rect,
+          scale,
+          offsetX,
+          offsetY
+        );
+        onUpdateTransformDrag({
+          pointerId: event.pointerId,
+          point: canvasPoint,
+          preserveAspect: !event.shiftKey,
+        });
+        return;
+      }
+
+      const rawHover = (() => {
+        const target = event.target;
+        if (target instanceof Element) {
+          const taggedHover = target.getAttribute('data-spline-hover');
+          if (taggedHover === 'control') {
+            return 'pivot';
+          }
+          if (
+            taggedHover === 'corner-tl' ||
+            taggedHover === 'corner-tr' ||
+            taggedHover === 'corner-br' ||
+            taggedHover === 'corner-bl'
+          ) {
+            return taggedHover;
+          }
+        }
+        if (!frameQuad) {
+          return 'none';
+        }
+        const rect = event.currentTarget.getBoundingClientRect();
+        const canvasPoint = toCanvasPoint(
+          event.clientX,
+          event.clientY,
+          rect,
+          scale,
+          offsetX,
+          offsetY
+        );
+        return hitTestTransformOverlay({
+          point: canvasPoint,
+          quad: frameQuad,
+          pivot: {
+            x: frameBounds!.x + frameBounds!.width * 0.5,
+            y: frameBounds!.y + frameBounds!.height * 0.5,
+          },
+          warp: null,
+          enableWarpPoints: false,
+          scale,
+        }).kind;
+      })();
+      updateHoverHandle(normalizeSplineTransformHover(rawHover));
+    },
+    [frameBounds, frameQuad, offsetX, offsetY, onUpdateTransformDrag, scale, updateHoverHandle]
+  );
+
+  const finishTransformDrag = useCallback(
+    (event: React.PointerEvent<SVGSVGElement>) => {
+      if (transformPointerIdRef.current !== event.pointerId) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+        event.currentTarget.releasePointerCapture(event.pointerId);
+      }
+      transformPointerIdRef.current = null;
+      updateHoverHandle('none');
+      const committed = onFinishTransformDrag?.(event.pointerId) ?? false;
+      if (committed) {
+        onEditComplete?.();
+      }
+    },
+    [onEditComplete, onFinishTransformDrag, updateHoverHandle]
+  );
+
+  const handleSvgPointerLeave = useCallback(() => {
+    if (transformPointerIdRef.current !== null || anchorDragTargetRef.current !== null) {
+      return;
+    }
+    updateHoverHandle('none');
+  }, [updateHoverHandle]);
+
+  const handleOverlayPointerDown = useCallback(
+    (event: React.PointerEvent<SVGSVGElement>) => {
+      if (isSecondaryPointerEvent(event)) {
+        return;
+      }
+      if (disabled || !onBeginTransformDrag || !frameQuad || !frameBounds) {
+        return;
+      }
+      const rect = event.currentTarget.getBoundingClientRect();
+      const canvasPoint = toCanvasPoint(
+        event.clientX,
+        event.clientY,
+        rect,
+        scale,
+        offsetX,
+        offsetY
+      );
+      const hit = hitTestTransformOverlay({
+        point: canvasPoint,
+        quad: frameQuad,
+        pivot: {
+          x: frameBounds.x + frameBounds.width * 0.5,
+          y: frameBounds.y + frameBounds.height * 0.5,
+        },
+        warp: null,
+        enableWarpPoints: false,
+        scale,
+      }).kind;
+      const corner = resolveTransformCorner(hit);
+      if (!corner && hit !== 'outside-rotate') {
+        return;
+      }
+
+      event.preventDefault();
+      event.stopPropagation();
+      const started = corner
+        ? onBeginTransformDrag({
+            type: 'corner-scale',
+            pointerId: event.pointerId,
+            corner,
+            preserveAspect: !event.shiftKey,
+          })
+        : onBeginTransformDrag({
+            type: 'rotate',
+            pointerId: event.pointerId,
+            startPoint: canvasPoint,
+          });
+      if (!started) {
+        return;
+      }
+      updateHoverHandle(corner ? hit : 'outside-rotate');
+      transformPointerIdRef.current = event.pointerId;
+      event.currentTarget.setPointerCapture(event.pointerId);
+    },
+    [
+      disabled,
+      frameBounds,
+      frameQuad,
+      offsetX,
+      offsetY,
+      onBeginTransformDrag,
+      scale,
+      updateHoverHandle,
+    ]
   );
 
   useEffect(() => {
@@ -222,14 +596,50 @@ export function StrokeSplineOverlay({
 
   return (
     <div
+      ref={rootRef}
       className="stroke-spline-overlay"
-      onPointerDown={stopPointerPropagation}
+      onPointerDown={stopPrimaryPointerPropagation}
       onPointerMove={stopPointerPropagation}
       onPointerUp={stopPointerPropagation}
       onPointerCancel={stopPointerPropagation}
     >
-      <svg className="stroke-spline-overlay__svg" aria-hidden="true">
+      <svg
+        className="stroke-spline-overlay__svg"
+        aria-hidden="true"
+        onPointerDown={handleOverlayPointerDown}
+        onPointerMove={handleSvgPointerMove}
+        onPointerUp={finishTransformDrag}
+        onPointerCancel={finishTransformDrag}
+        onLostPointerCapture={finishTransformDrag}
+        onPointerLeave={handleSvgPointerLeave}
+      >
+        {screenFrameBounds ? (
+          <rect
+            className="stroke-spline-overlay__frame"
+            x={screenFrameBounds.left}
+            y={screenFrameBounds.top}
+            width={Math.max(1, screenFrameBounds.width)}
+            height={Math.max(1, screenFrameBounds.height)}
+          />
+        ) : null}
         <path className="stroke-spline-overlay__path" d={pathD} />
+        {frameHandlePositions
+          ? (
+              Object.entries(frameHandlePositions) as Array<
+                [SplineTransformCorner, { x: number; y: number }]
+              >
+            ).map(([corner, point]) => (
+              <rect
+                key={corner}
+                className="stroke-spline-overlay__frame-handle"
+                data-spline-hover={`corner-${corner}`}
+                x={point.x - FRAME_HANDLE_HALF}
+                y={point.y - FRAME_HANDLE_HALF}
+                width={FRAME_HANDLE_SIZE}
+                height={FRAME_HANDLE_SIZE}
+              />
+            ))
+          : null}
         {spline.anchors.map((anchor, index) => {
           const anchorX = toScreenX(anchor.x, scale, offsetX);
           const anchorY = toScreenY(anchor.y, scale, offsetY);
@@ -271,54 +681,73 @@ export function StrokeSplineOverlay({
                   />
                   <circle
                     className="stroke-spline-overlay__handle-point"
+                    data-spline-hover="control"
                     cx={inX}
                     cy={inY}
                     r={HANDLE_HIT_RADIUS}
                     onPointerDown={(event) => {
                       if (disabled) return;
-                      handleDragStart(event, { type: 'handle', anchorId: anchor.id, side: 'in' });
+                      handleAnchorDragStart(event, {
+                        type: 'handle',
+                        anchorId: anchor.id,
+                        side: 'in',
+                      });
                     }}
-                    onPointerMove={disabled ? undefined : handleDragMove}
-                    onPointerUp={handleDragEnd}
-                    onPointerCancel={handleDragEnd}
-                    onLostPointerCapture={handleDragEnd}
+                    onPointerMove={handleControlPointerMove}
+                    onPointerUp={handleAnchorDragEnd}
+                    onPointerCancel={handleAnchorDragEnd}
+                    onLostPointerCapture={handleAnchorDragEnd}
                   />
                   <circle
                     className="stroke-spline-overlay__handle-point"
+                    data-spline-hover="control"
                     cx={outX}
                     cy={outY}
                     r={HANDLE_HIT_RADIUS}
                     onPointerDown={(event) => {
                       if (disabled) return;
-                      handleDragStart(event, { type: 'handle', anchorId: anchor.id, side: 'out' });
+                      handleAnchorDragStart(event, {
+                        type: 'handle',
+                        anchorId: anchor.id,
+                        side: 'out',
+                      });
                     }}
-                    onPointerMove={disabled ? undefined : handleDragMove}
-                    onPointerUp={handleDragEnd}
-                    onPointerCancel={handleDragEnd}
-                    onLostPointerCapture={handleDragEnd}
+                    onPointerMove={handleControlPointerMove}
+                    onPointerUp={handleAnchorDragEnd}
+                    onPointerCancel={handleAnchorDragEnd}
+                    onLostPointerCapture={handleAnchorDragEnd}
                   />
                 </>
               ) : null}
               <rect
                 className={anchorClassName}
+                data-spline-hover="control"
                 x={anchorX - ANCHOR_HIT_HALF}
                 y={anchorY - ANCHOR_HIT_HALF}
                 width={ANCHOR_HIT_SIZE}
                 height={ANCHOR_HIT_SIZE}
                 onPointerDown={(event) => {
                   if (disabled) return;
-                  handleDragStart(event, { type: 'anchor', anchorId: anchor.id });
+                  handleAnchorDragStart(event, { type: 'anchor', anchorId: anchor.id });
                 }}
-                onPointerMove={disabled ? undefined : handleDragMove}
-                onPointerUp={handleDragEnd}
-                onPointerCancel={handleDragEnd}
-                onLostPointerCapture={handleDragEnd}
+                onPointerMove={handleControlPointerMove}
+                onPointerUp={handleAnchorDragEnd}
+                onPointerCancel={handleAnchorDragEnd}
+                onLostPointerCapture={handleAnchorDragEnd}
               />
             </g>
           );
         })}
       </svg>
-      <div className="stroke-spline-overlay__toolbar">
+      <div
+        ref={toolbarRef}
+        className="stroke-spline-overlay__toolbar mica-panel"
+        style={{
+          left: toolbarPosition.left,
+          top: toolbarPosition.top,
+          visibility: toolbarPosition.visible ? 'visible' : 'hidden',
+        }}
+      >
         <label className="stroke-spline-overlay__closed-toggle">
           <input
             type="checkbox"

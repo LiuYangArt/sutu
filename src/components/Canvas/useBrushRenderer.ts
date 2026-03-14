@@ -47,6 +47,7 @@ import {
   isShapeDynamicsActive,
   computeControlledSize,
   type DynamicsInput,
+  type RandomFn,
 } from '@/utils/shapeDynamics';
 import { applyScatter, isScatterActive } from '@/utils/scatterDynamics';
 import {
@@ -250,6 +251,17 @@ function resolvePipelineTimingConfig(buildupEnabled: boolean): PipelineTimingCon
     maxIntervalMs: PIPELINE_TIMED_INTERVAL_MS,
   };
 }
+
+function createSeededRandom(seed: number): RandomFn {
+  let state = Math.round(seed) >>> 0 || 0x6d2b79f5;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t ^= t + Math.imul(t ^ (t >>> 7), 61 | t);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
 function createInitialPipelineConfig(): KritaPressurePipelineConfig {
   const timingConfig = resolvePipelineTimingConfig(false);
   return createPipelineConfig({
@@ -406,14 +418,17 @@ export interface UseBrushRendererResult {
       sessionOwner?: 'dom_seeded' | 'native_fallback';
       ingressPath?: 'pointerdown_seed' | 'native_tick' | 'native_pump_debug';
       seedState?: 'seed_bound' | 'seed_empty' | 'seed_rejected';
+      randomSeed?: number;
     }
   ) => void;
   endStroke: (layerCtx: CanvasRenderingContext2D) => Promise<void>;
+  finishPreviewStroke: () => Promise<void>;
   abortStroke: () => void;
   getPreviewCanvas: () => HTMLCanvasElement | null;
   getPreviewOpacity: () => number;
   getPreviewCompositeMode: () => StrokeCompositeMode;
   isStrokeActive: () => boolean;
+  hasPreviewStroke: () => boolean;
   getLastDabPosition: () => { x: number; y: number } | null;
   getLastDabSample: () => { x: number; y: number; pressure: number } | null;
   /** Flush pending dabs to GPU (call once per frame) */
@@ -441,7 +456,7 @@ export interface UseBrushRendererResult {
   resetGpuDiagnostics: () => boolean;
   getStrokeFinalizeDebugSnapshot: () => StrokeFinalizeDebugSnapshot | null;
 }
-type StrokeFinalizeTrigger = 'end-stroke' | 'prepare-gpu';
+type StrokeFinalizeTrigger = 'end-stroke' | 'prepare-gpu' | 'finish-preview';
 interface StrokeDualBrushLockState {
   locked: boolean;
   enabled: boolean;
@@ -481,6 +496,7 @@ export function useBrushRenderer({
     trigger: null,
   });
   const strokeCancelledRef = useRef(false);
+  const previewVisibleRef = useRef(false);
   const strokeDualBrushLockRef = useRef<StrokeDualBrushLockState>({
     locked: false,
     enabled: false,
@@ -647,6 +663,7 @@ export function useBrushRenderer({
         finalized: false,
         trigger: null,
       };
+      previewVisibleRef.current = true;
       if (backend === 'gpu' && gpuBufferRef.current) {
         gpuBufferRef.current.beginStroke();
       } else {
@@ -730,7 +747,8 @@ export function useBrushRenderer({
       dabs: Array<{ x: number; y: number }>,
       secondarySize: number,
       dualBrushSettings: DualBrushSettings,
-      tilingEnabled: boolean
+      tilingEnabled: boolean,
+      random: RandomFn
     ): void => {
       for (const secDab of dabs) {
         let secondaryDirection = 0;
@@ -759,7 +777,8 @@ export function useBrushRenderer({
               target.y,
               secondarySize,
               dualBrushSettings,
-              secondaryDirectionRad
+              secondaryDirectionRad,
+              random
             );
           } else {
             const cpuBuffer = ensureCPUBuffer();
@@ -771,7 +790,8 @@ export function useBrushRenderer({
                 ...dualBrushSettings,
                 brushTexture: dualBrushSettings.texture,
               },
-              secondaryDirectionRad
+              secondaryDirectionRad,
+              random
             );
           }
         }
@@ -799,7 +819,8 @@ export function useBrushRenderer({
     (
       dabs: RenderPipelineDab[],
       config: BrushRenderConfig,
-      dynamics: { tiltX: number; tiltY: number; rotation: number }
+      dynamics: { tiltX: number; tiltY: number; rotation: number },
+      random: RandomFn
     ): void => {
       if (dabs.length === 0) {
         return;
@@ -824,7 +845,7 @@ export function useBrushRenderer({
       let strokeColorJitterSample: ColorJitterSample | undefined;
       if (useColorDynamics && !colorDynamicsApplyPerTip) {
         if (!strokeColorJitterSampleRef.current) {
-          strokeColorJitterSampleRef.current = createColorJitterSample();
+          strokeColorJitterSampleRef.current = createColorJitterSample(random);
         }
         strokeColorJitterSample = strokeColorJitterSampleRef.current;
       }
@@ -938,7 +959,8 @@ export function useBrushRenderer({
             config.angle,
             config.roundness,
             effectiveShapeDynamics,
-            dynamicsInput
+            dynamicsInput,
+            random
           );
           dabSize = shape.size;
           dabAngle = shape.angle;
@@ -954,7 +976,7 @@ export function useBrushRenderer({
             config.backgroundColor,
             config.colorDynamics,
             dynamicsInput,
-            Math.random,
+            random,
             strokeColorJitterSample
           );
           dabColor = colorResult.color;
@@ -968,7 +990,8 @@ export function useBrushRenderer({
                 diameter: dabSize,
                 dynamics: dynamicsInput,
               },
-              config.scatter!
+              config.scatter!,
+              random
             )
           : [{ x: dab.x, y: dab.y }];
         for (const pos of scatteredPositions) {
@@ -1086,11 +1109,12 @@ export function useBrushRenderer({
           secondaryFinalizeDabs,
           dualBrushLock.dualBrush.size,
           dualBrushLock.dualBrush,
-          config.tilingEnabled === true
+          config.tilingEnabled === true,
+          Math.random
         );
       }
       if (finalizeDabs.length > 0) {
-        renderPrimaryDabs(finalizeDabs, config, lastPointerDynamicsRef.current);
+        renderPrimaryDabs(finalizeDabs, config, lastPointerDynamicsRef.current, Math.random);
       }
       const emittedDabCount = finalizeDabs.length + secondaryFinalizeDabs.length;
       setFinalizeDebugSnapshot(
@@ -1121,6 +1145,7 @@ export function useBrushRenderer({
         sessionOwner?: 'dom_seeded' | 'native_fallback';
         ingressPath?: 'pointerdown_seed' | 'native_tick' | 'native_pump_debug';
         seedState?: 'seed_bound' | 'seed_empty' | 'seed_rejected';
+        randomSeed?: number;
       }
     ): void => {
       if (strokeCancelledRef.current) {
@@ -1161,6 +1186,10 @@ export function useBrushRenderer({
       const sessionOwner = inputMeta?.sessionOwner ?? null;
       const ingressPath = inputMeta?.ingressPath ?? null;
       const seedState = inputMeta?.seedState ?? null;
+      const random =
+        typeof inputMeta?.randomSeed === 'number' && Number.isFinite(inputMeta.randomSeed)
+          ? createSeededRandom(inputMeta.randomSeed)
+          : Math.random;
       const timeState = normalizedTimeRef.current;
       const fallbackDeltaUs =
         timeState.lastTimestampMs === null
@@ -1525,11 +1554,12 @@ export function useBrushRenderer({
           secondaryResult.paint_infos,
           secondarySize,
           dualBrushSettings,
-          effectiveConfig.tilingEnabled === true
+          effectiveConfig.tilingEnabled === true,
+          random
         );
       }
       lastPointerDynamicsRef.current = { tiltX, tiltY, rotation };
-      renderPrimaryDabs(dabs, effectiveConfig, lastPointerDynamicsRef.current);
+      renderPrimaryDabs(dabs, effectiveConfig, lastPointerDynamicsRef.current, random);
       // End CPU encode timing and trigger GPU sample if needed
       // NOTE: Disabled during active painting to avoid breaking batch processing
       // The RAF loop will handle flushing at the end of each frame
@@ -1570,6 +1600,7 @@ export function useBrushRenderer({
     async (layerCtx: CanvasRenderingContext2D): Promise<void> => {
       if (strokeCancelledRef.current) {
         finalizeStrokeOnce('end-stroke');
+        previewVisibleRef.current = false;
         return;
       }
       finalizeStrokeOnce('end-stroke');
@@ -1601,9 +1632,34 @@ export function useBrushRenderer({
           strokeCompositeModeRef.current
         );
       }
+      previewVisibleRef.current = false;
     },
     [backend, finalizeStrokeOnce]
   );
+  const finishPreviewStroke = useCallback(async (): Promise<void> => {
+    if (strokeCancelledRef.current) {
+      finalizeStrokeOnce('finish-preview');
+      previewVisibleRef.current = false;
+      return;
+    }
+
+    finalizeStrokeOnce('finish-preview');
+    if (backend === 'gpu' && gpuBufferRef.current) {
+      const gpuBuffer = gpuBufferRef.current;
+      finishingPromiseRef.current = (async () => {
+        try {
+          await gpuBuffer.finishPreviewStroke();
+        } finally {
+          finishingPromiseRef.current = null;
+        }
+      })();
+      await finishingPromiseRef.current;
+    } else {
+      cpuBufferRef.current?.finishPreviewStroke();
+    }
+
+    previewVisibleRef.current = true;
+  }, [backend, finalizeStrokeOnce]);
   /**
    * Get preview canvas for stroke visualization
    */
@@ -1627,6 +1683,7 @@ export function useBrushRenderer({
     }
     return cpuBufferRef.current?.isActive() ?? false;
   }, [backend]);
+  const hasPreviewStroke = useCallback(() => previewVisibleRef.current, []);
   const getLastDabPosition = useCallback(() => lastDabPosRef.current, []);
   const getLastDabSample = useCallback(() => lastDabSampleRef.current, []);
   const getDebugRects = useCallback(() => {
@@ -1699,6 +1756,7 @@ export function useBrushRenderer({
         gpuBufferRef.current.clear();
       }
     } finally {
+      previewVisibleRef.current = false;
       releaseGpuCommitLock();
     }
   }, [backend, releaseGpuCommitLock]);
@@ -1719,6 +1777,7 @@ export function useBrushRenderer({
       enabled: false,
       dualBrush: null,
     };
+    previewVisibleRef.current = false;
     primaryPipelineRef.current.reset();
     secondaryPipelineRef.current.reset();
     if (backend === 'gpu' && gpuBufferRef.current) {
@@ -1790,11 +1849,13 @@ export function useBrushRenderer({
     beginStroke,
     processPoint,
     endStroke,
+    finishPreviewStroke,
     abortStroke,
     getPreviewCanvas,
     getPreviewOpacity,
     getPreviewCompositeMode,
     isStrokeActive,
+    hasPreviewStroke,
     getLastDabPosition,
     getLastDabSample,
     getDebugRects,

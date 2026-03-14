@@ -8,10 +8,9 @@ import {
 import { patternManager } from '@/utils/patternManager';
 import { appHyphenStorageKey } from '@/constants/appMeta';
 import { normalizeHex } from '@/utils/colorUtils';
-import { detectPlatformKind } from '@/utils/platform';
-import { getRuntimeKind, type RuntimeKind } from '@/platform/runtime';
-import type { PlatformKind } from '@/utils/platform';
 import type { ToolSmoothingMode } from '@/engine/kritaParityInput/toolSmoothing/types';
+import { getDefaultToolSmoothingMode, normalizeToolSmoothingMode } from './toolSmoothingDefaults';
+export { resolveDefaultToolSmoothingMode } from './toolSmoothingDefaults';
 
 export type ToolType =
   | 'brush'
@@ -30,21 +29,6 @@ export type BrushLineMode = 'classic' | 'ruler';
 export type BrushMaskType = 'gaussian';
 const FORCED_BRUSH_MASK_TYPE: BrushMaskType = 'gaussian';
 export const RECENT_SWATCH_LIMIT = 6;
-
-function normalizeToolSmoothingMode(value: unknown): ToolSmoothingMode | null {
-  return value === 'basic' || value === 'none' ? value : null;
-}
-
-export function resolveDefaultToolSmoothingMode(
-  platform: PlatformKind,
-  runtime: RuntimeKind
-): ToolSmoothingMode {
-  return runtime === 'web' && platform === 'macos' ? 'basic' : 'none';
-}
-
-function getDefaultToolSmoothingMode(): ToolSmoothingMode {
-  return resolveDefaultToolSmoothingMode(detectPlatformKind(), getRuntimeKind());
-}
 
 /**
  * Control source for dynamic brush parameters (Photoshop-compatible)
@@ -643,10 +627,12 @@ interface ToolState {
 
   // Patterns
   patterns: PatternInfo[];
+  brushConfigCommitRevision: number;
 
   // Actions
   setPatterns: (patterns: PatternInfo[]) => void;
   appendPatterns: (patterns: PatternInfo[]) => void;
+  commitBrushConfigRevision: () => void;
 
   setTool: (tool: ToolType) => void;
   setBrushSize: (size: number) => void;
@@ -986,11 +972,14 @@ export const useToolStore = create<ToolState>()(
 
         // Patterns
         patterns: [],
+        brushConfigCommitRevision: 0,
 
         // Actions
         setPatterns: (patterns) => set({ patterns }),
         appendPatterns: (newPatterns) =>
           set((state) => ({ patterns: [...state.patterns, ...newPatterns] })),
+        commitBrushConfigRevision: () =>
+          set((state) => ({ brushConfigCommitRevision: state.brushConfigCommitRevision + 1 })),
 
         setTool: (tool) =>
           set((state) => {

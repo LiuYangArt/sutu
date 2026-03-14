@@ -202,6 +202,27 @@ describe('useCursor', () => {
     expect(result.current.cursorStyle).toContain(', move');
   });
 
+  it('hides brush DOM cursor and uses transform control cursor during spline edit', () => {
+    const props = createProps({
+      splineEditActive: true,
+      splineHoverHandle: 'corner-br',
+    });
+
+    const { result } = renderHook(() => useCursor(props));
+    expect(result.current.showDomCursor).toBe(false);
+    expect(result.current.cursorStyle).toContain(', default');
+  });
+
+  it('uses rotate cursor during spline edit outside-rotate hover', () => {
+    const props = createProps({
+      splineEditActive: true,
+      splineHoverHandle: 'outside-rotate',
+    });
+
+    const { result } = renderHook(() => useCursor(props));
+    expect(result.current.cursorStyle).toContain(', grab');
+  });
+
   it('reuses cached hardware cursor URL for identical key', () => {
     const btoaSpy = vi.spyOn(globalThis, 'btoa');
     const props = createProps({

@@ -4,12 +4,22 @@ import type { BrushRenderConfig } from '../useBrushRenderer';
 import { fitStrokeToCubicSpline, DEFAULT_CLOSE_THRESHOLD_PX } from './fitStrokeToCubicSpline';
 import { sampleSplineStroke } from './sampleSplineStroke';
 import { buildSplinePressureCurve } from './splinePressureCurve';
+import {
+  cloneSplinePath,
+  getFrameCenter,
+  resolveScaledFrameBounds,
+  resolveSplineFrameBounds,
+  rotateSplinePath,
+  transformSplinePathFromFrame,
+} from './splineTransformUtils';
 import type { SplineLabBrushSnapshot } from './splineLabArtifact';
 import type {
   LastStrokeCapture,
   SplineAnchor,
+  SplineFrameBounds,
   SplinePathModel,
   SplinePressureCurve,
+  SplineTransformCorner,
   SyntheticStrokePoint,
 } from './types';
 
@@ -32,8 +42,28 @@ export interface LastStrokeSplineSessionState {
   capture: LastStrokeCapture | null;
   spline: SplinePathModel | null;
   pressureCurve: SplinePressureCurve | null;
+  renderBrushSnapshot: BrushRenderConfig | null;
+  frameBounds: SplineFrameBounds | null;
   sampledPreviewPoints: SyntheticStrokePoint[];
 }
+
+type TransformDragState =
+  | {
+      type: 'corner-scale';
+      pointerId: number;
+      corner: SplineTransformCorner;
+      startSpline: SplinePathModel;
+      startFrame: SplineFrameBounds;
+      preserveAspect: boolean;
+    }
+  | {
+      type: 'rotate';
+      pointerId: number;
+      startSpline: SplinePathModel;
+      startFrame: SplineFrameBounds;
+      center: { x: number; y: number };
+      startAngle: number;
+    };
 
 export interface UseLastStrokeSplineSessionParams {
   activeLayerId: string | null;
@@ -56,6 +86,8 @@ const IDLE_STATE: LastStrokeSplineSessionState = {
   capture: null,
   spline: null,
   pressureCurve: null,
+  renderBrushSnapshot: null,
+  frameBounds: null,
   sampledPreviewPoints: [],
 };
 
@@ -75,17 +107,6 @@ function isEditingStatus(status: SessionStatus): boolean {
   return status === 'editing' || status === 'applying';
 }
 
-function cloneSplinePath(path: SplinePathModel): SplinePathModel {
-  return {
-    closed: path.closed,
-    anchors: path.anchors.map((anchor) => ({
-      ...anchor,
-      handleIn: { ...anchor.handleIn },
-      handleOut: { ...anchor.handleOut },
-    })),
-  };
-}
-
 function areAnchorsEqual(left: SplineAnchor, right: SplineAnchor): boolean {
   return (
     left.id === right.id &&
@@ -98,6 +119,28 @@ function areAnchorsEqual(left: SplineAnchor, right: SplineAnchor): boolean {
     left.kind === right.kind &&
     left.role === right.role
   );
+}
+
+function deriveSessionState(nextState: LastStrokeSplineSessionState): LastStrokeSplineSessionState {
+  if (nextState.status === 'idle' || !nextState.spline) {
+    if (nextState.renderBrushSnapshot === null && nextState.frameBounds === null) {
+      return nextState;
+    }
+    return {
+      ...nextState,
+      renderBrushSnapshot: nextState.renderBrushSnapshot ?? null,
+      frameBounds: null,
+    };
+  }
+
+  const renderBrushSnapshot =
+    nextState.renderBrushSnapshot ?? nextState.capture?.brushSnapshot ?? null;
+  const frameBounds = resolveSplineFrameBounds(nextState.spline, renderBrushSnapshot?.size ?? 0);
+  return {
+    ...nextState,
+    renderBrushSnapshot,
+    frameBounds,
+  };
 }
 
 function areSplinePathsEqual(left: SplinePathModel | null, right: SplinePathModel | null): boolean {
@@ -178,19 +221,19 @@ export function useLastStrokeSplineSession({
   const previewRunningRef = useRef(false);
   const previewLastBuildAtRef = useRef(0);
   const cancelingRef = useRef(false);
+  const transformDragRef = useRef<TransformDragState | null>(null);
   const undoStackRef = useRef<SplinePathModel[]>([]);
   const redoStackRef = useRef<SplinePathModel[]>([]);
-  const lastPreviewSplineRef = useRef<SplinePathModel | null>(null);
-
   const commitState = useCallback((nextState: LastStrokeSplineSessionState) => {
-    stateRef.current = nextState;
-    setState(nextState);
+    const derivedState = deriveSessionState(nextState);
+    stateRef.current = derivedState;
+    setState(derivedState);
   }, []);
 
   const updateState = useCallback(
     (updater: (prev: LastStrokeSplineSessionState) => LastStrokeSplineSessionState) => {
       setState((prev) => {
-        const next = updater(prev);
+        const next = deriveSessionState(updater(prev));
         stateRef.current = next;
         return next;
       });
@@ -245,6 +288,7 @@ export function useLastStrokeSplineSession({
 
   const clearSessionState = useCallback(() => {
     previewLastBuildAtRef.current = 0;
+    transformDragRef.current = null;
     clearLocalHistory();
     commitState(IDLE_STATE);
   }, [clearLocalHistory, commitState]);
@@ -255,7 +299,8 @@ export function useLastStrokeSplineSession({
       session.status === 'idle' ||
       !session.capture ||
       !session.spline ||
-      !session.pressureCurve
+      !session.pressureCurve ||
+      !session.renderBrushSnapshot
     ) {
       return;
     }
@@ -263,7 +308,7 @@ export function useLastStrokeSplineSession({
     const sampled = sampleSplineStroke({
       path: session.spline,
       pressureCurve: session.pressureCurve,
-      brushSnapshot: session.capture.brushSnapshot,
+      brushSnapshot: session.renderBrushSnapshot,
     });
 
     updateState((prev) => {
@@ -273,7 +318,7 @@ export function useLastStrokeSplineSession({
         sampledPreviewPoints: sampled,
       };
     });
-    await renderSyntheticStrokePreview(sampled, session.capture.brushSnapshot);
+    await renderSyntheticStrokePreview(sampled, session.renderBrushSnapshot);
   }, [renderSyntheticStrokePreview, updateState]);
 
   const flushPreviewRebuild = useCallback(() => {
@@ -362,7 +407,8 @@ export function useLastStrokeSplineSession({
       current.status !== 'editing' ||
       !current.capture ||
       !current.spline ||
-      !current.pressureCurve
+      !current.pressureCurve ||
+      !current.renderBrushSnapshot
     ) {
       return false;
     }
@@ -373,7 +419,7 @@ export function useLastStrokeSplineSession({
         : sampleSplineStroke({
             path: current.spline,
             pressureCurve: current.pressureCurve,
-            brushSnapshot: current.capture.brushSnapshot,
+            brushSnapshot: current.renderBrushSnapshot,
           });
 
     updateState((prev) => {
@@ -386,7 +432,7 @@ export function useLastStrokeSplineSession({
     });
 
     try {
-      await applySyntheticStroke(sampled, current.capture.brushSnapshot);
+      await applySyntheticStroke(sampled, current.renderBrushSnapshot);
       clearSessionState();
       return true;
     } catch (error) {
@@ -419,6 +465,10 @@ export function useLastStrokeSplineSession({
         capture: captureSnapshot,
         spline: fit.path,
         pressureCurve,
+        renderBrushSnapshot: {
+          ...captureSnapshot.brushSnapshot,
+        },
+        frameBounds: null,
         sampledPreviewPoints: [],
       };
       previewLastBuildAtRef.current = 0;
@@ -448,9 +498,12 @@ export function useLastStrokeSplineSession({
           spline: produced,
         };
       });
+      if (changed) {
+        schedulePreviewRebuild();
+      }
       return changed;
     },
-    [updateState]
+    [schedulePreviewRebuild, updateState]
   );
 
   const moveAnchor = useCallback(
@@ -515,6 +568,134 @@ export function useLastStrokeSplineSession({
     [applySplinePath]
   );
 
+  const beginTransformDrag = useCallback(
+    (
+      params:
+        | {
+            type: 'corner-scale';
+            pointerId: number;
+            corner: SplineTransformCorner;
+            preserveAspect: boolean;
+          }
+        | {
+            type: 'rotate';
+            pointerId: number;
+            startPoint: { x: number; y: number };
+          }
+    ): boolean => {
+      const current = stateRef.current;
+      if (current.status !== 'editing' || !current.spline || !current.frameBounds) {
+        return false;
+      }
+
+      if (params.type === 'corner-scale') {
+        transformDragRef.current = {
+          type: 'corner-scale',
+          pointerId: params.pointerId,
+          corner: params.corner,
+          startSpline: cloneSplinePath(current.spline),
+          startFrame: { ...current.frameBounds },
+          preserveAspect: params.preserveAspect,
+        };
+        return true;
+      }
+
+      const center = getFrameCenter(current.frameBounds);
+      transformDragRef.current = {
+        type: 'rotate',
+        pointerId: params.pointerId,
+        startSpline: cloneSplinePath(current.spline),
+        startFrame: { ...current.frameBounds },
+        center,
+        startAngle: Math.atan2(params.startPoint.y - center.y, params.startPoint.x - center.x),
+      };
+      return true;
+    },
+    []
+  );
+
+  const updateTransformDrag = useCallback(
+    (params: {
+      pointerId: number;
+      point: { x: number; y: number };
+      preserveAspect?: boolean;
+    }): boolean => {
+      const drag = transformDragRef.current;
+      if (!drag || drag.pointerId !== params.pointerId) {
+        return false;
+      }
+
+      let nextSpline: SplinePathModel;
+      if (drag.type === 'corner-scale') {
+        const nextFrame = resolveScaledFrameBounds({
+          frame: drag.startFrame,
+          corner: drag.corner,
+          nextPoint: params.point,
+          preserveAspect: params.preserveAspect ?? drag.preserveAspect,
+        });
+        nextSpline = transformSplinePathFromFrame(drag.startSpline, drag.startFrame, nextFrame);
+      } else {
+        const nextAngle = Math.atan2(
+          params.point.y - drag.center.y,
+          params.point.x - drag.center.x
+        );
+        nextSpline = rotateSplinePath(drag.startSpline, drag.center, nextAngle - drag.startAngle);
+      }
+
+      const current = stateRef.current;
+      if (current.status !== 'editing') {
+        return false;
+      }
+      commitState({
+        ...current,
+        spline: nextSpline,
+      });
+      schedulePreviewRebuild();
+      return true;
+    },
+    [commitState, schedulePreviewRebuild]
+  );
+
+  const finishTransformDrag = useCallback(
+    (pointerId: number): boolean => {
+      const drag = transformDragRef.current;
+      if (!drag || drag.pointerId !== pointerId) {
+        return false;
+      }
+      transformDragRef.current = null;
+      const current = stateRef.current;
+      if (current.status !== 'editing' || !current.spline) {
+        return false;
+      }
+      return pushLocalSnapshot(current.spline);
+    },
+    [pushLocalSnapshot]
+  );
+
+  const syncRenderBrushSnapshot = useCallback(
+    (brushSnapshot: BrushRenderConfig | null | undefined): boolean => {
+      if (!brushSnapshot) return false;
+      const current = stateRef.current;
+      if (current.status !== 'editing') {
+        return false;
+      }
+
+      updateState((prev) => {
+        if (prev.status !== 'editing') return prev;
+        return {
+          ...prev,
+          renderBrushSnapshot: {
+            ...brushSnapshot,
+          },
+          sampledPreviewPoints: [],
+        };
+      });
+      schedulePreviewRebuild();
+      return true;
+    },
+    [schedulePreviewRebuild, updateState]
+  );
+
   const setClosed = useCallback(
     (closed: boolean) => {
       const current = stateRef.current;
@@ -534,9 +715,10 @@ export function useLastStrokeSplineSession({
           spline: nextPath,
         };
       });
+      schedulePreviewRebuild();
       pushLocalSnapshot(nextPath);
     },
-    [pushLocalSnapshot, updateState]
+    [pushLocalSnapshot, schedulePreviewRebuild, updateState]
   );
 
   const finalizePendingEdit = useCallback((): boolean => {
@@ -568,8 +750,9 @@ export function useLastStrokeSplineSession({
         spline: cloneSplinePath(previous),
       };
     });
+    schedulePreviewRebuild();
     return true;
-  }, [syncHistoryVersion, updateState]);
+  }, [schedulePreviewRebuild, syncHistoryVersion, updateState]);
 
   const redoLocal = useCallback((): boolean => {
     const current = stateRef.current;
@@ -591,8 +774,9 @@ export function useLastStrokeSplineSession({
         spline: cloneSplinePath(next),
       };
     });
+    schedulePreviewRebuild();
     return true;
-  }, [syncHistoryVersion, updateState]);
+  }, [schedulePreviewRebuild, syncHistoryVersion, updateState]);
 
   const isEditingActive = useCallback(() => {
     return isEditingStatus(stateRef.current.status);
@@ -695,22 +879,6 @@ export function useLastStrokeSplineSession({
   }, [activeLayerId, cancelSession, currentTool]);
 
   useEffect(() => {
-    const current = stateRef.current;
-    if (current.status === 'idle' || !current.spline) {
-      lastPreviewSplineRef.current = null;
-      return;
-    }
-    if (
-      lastPreviewSplineRef.current &&
-      areSplinePathsEqual(lastPreviewSplineRef.current, current.spline)
-    ) {
-      return;
-    }
-    lastPreviewSplineRef.current = cloneSplinePath(current.spline);
-    schedulePreviewRebuild();
-  }, [schedulePreviewRebuild, state.spline, state.status]);
-
-  useEffect(() => {
     return () => {
       previewDirtyRef.current = false;
       if (previewRafRef.current !== null) {
@@ -735,6 +903,10 @@ export function useLastStrokeSplineSession({
       startSessionFromCapture,
       cancelSession,
       commitSession,
+      beginTransformDrag,
+      updateTransformDrag,
+      finishTransformDrag,
+      syncRenderBrushSnapshot,
       moveAnchor,
       moveHandle,
       setClosed,
@@ -748,15 +920,19 @@ export function useLastStrokeSplineSession({
       canLocalUndo,
       cancelSession,
       commitSession,
+      beginTransformDrag,
       finalizePendingEdit,
+      finishTransformDrag,
       isEditingActive,
       moveAnchor,
       moveHandle,
       redoLocal,
       setClosed,
+      syncRenderBrushSnapshot,
       startSessionFromCapture,
       state,
       undoLocal,
+      updateTransformDrag,
     ]
   );
 

@@ -1,7 +1,7 @@
 .stroke-spline-overlay {
   position: absolute;
   inset: 0;
-  z-index: 16;
+  z-index: var(--z-overlay);
   pointer-events: auto;
 }
 
@@ -11,10 +11,25 @@
   display: block;
 }
 
+.stroke-spline-overlay__frame {
+  fill: none;
+  stroke: #558ef0;
+  stroke-width: 2;
+  pointer-events: none;
+}
+
+.stroke-spline-overlay__frame-handle {
+  fill: rgba(214, 233, 255, 0.96);
+  stroke: rgba(90, 149, 231, 0.95);
+  stroke-width: 1;
+  pointer-events: none;
+}
+
 .stroke-spline-overlay__path {
   fill: none;
-  stroke: rgba(95, 171, 255, 0.96);
-  stroke-width: 2;
+  stroke: rgba(85, 142, 240, 0.92);
+  stroke-width: 1.5;
+  pointer-events: none;
 }
 
 .stroke-spline-overlay__handle-link {
@@ -28,11 +43,6 @@
   stroke: rgba(81, 138, 218, 0.95);
   stroke-width: 1;
   pointer-events: auto;
-  cursor: grab;
-}
-
-.stroke-spline-overlay__handle-point:active {
-  cursor: grabbing;
 }
 
 .stroke-spline-overlay__anchor-point {
@@ -40,7 +50,6 @@
   stroke: rgba(66, 127, 217, 0.98);
   stroke-width: 1;
   pointer-events: auto;
-  cursor: move;
 }
 
 .stroke-spline-overlay__anchor-point--turn {
@@ -60,47 +69,68 @@
 
 .stroke-spline-overlay__toolbar {
   position: absolute;
-  top: 14px;
-  left: 14px;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: rgba(26, 30, 38, 0.82);
-  border: 1px solid rgba(116, 152, 200, 0.55);
-  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.28);
+  gap: 10px;
+  padding: 10px 12px;
+  min-height: 40px;
   pointer-events: auto;
+  z-index: var(--z-overlay);
 }
 
 .stroke-spline-overlay__closed-toggle {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  color: rgba(234, 244, 255, 0.95);
+  color: var(--text-primary);
   font-size: 12px;
+  white-space: nowrap;
+}
+
+.stroke-spline-overlay__closed-toggle input {
+  accent-color: var(--accent);
 }
 
 .stroke-spline-overlay__button {
-  border: 0;
-  border-radius: 6px;
-  padding: 6px 10px;
+  min-width: 56px;
+  height: 28px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 0 14px;
   font-size: 12px;
+  font-weight: 600;
   line-height: 1;
+  color: var(--text-primary);
+  background: var(--bg-tertiary);
   cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
 }
 
 .stroke-spline-overlay__button:disabled {
-  opacity: 0.6;
+  opacity: 0.55;
   cursor: default;
 }
 
 .stroke-spline-overlay__button--commit {
-  color: #f4fbff;
-  background: linear-gradient(180deg, #3f7ed6 0%, #2d66b3 100%);
+  background: var(--accent);
+  border-color: var(--primary-border);
+}
+
+.stroke-spline-overlay__button--commit:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.stroke-spline-overlay__button--commit:active:not(:disabled) {
+  background: var(--primary-active);
 }
 
 .stroke-spline-overlay__button--cancel {
-  color: #dce3ee;
-  background: rgba(76, 83, 97, 0.86);
+  background: var(--bg-secondary);
+}
+
+.stroke-spline-overlay__button--cancel:hover:not(:disabled) {
+  background: var(--bg-elevated);
 }

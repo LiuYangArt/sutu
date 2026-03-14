@@ -9,6 +9,7 @@ interface RangeHarnessProps {
   step?: number;
   initialValue?: number;
   disabled?: boolean;
+  onValueCommit?: (value: number) => void;
 }
 
 function RangeHarness({
@@ -17,6 +18,7 @@ function RangeHarness({
   step = 1,
   initialValue = 50,
   disabled = false,
+  onValueCommit,
 }: RangeHarnessProps): JSX.Element {
   const [value, setValue] = useState(initialValue);
   const { inputRef, events } = useStableRangeInput({
@@ -25,6 +27,7 @@ function RangeHarness({
     step,
     disabled,
     onValueChange: setValue,
+    onValueCommit,
   });
 
   return (
@@ -164,5 +167,33 @@ describe('useStableRangeInput', () => {
     });
 
     expect(input.value).toBe('25');
+  });
+
+  it('pointerup 时触发一次提交回调', () => {
+    const handleValueCommit = vi.fn();
+    render(<RangeHarness initialValue={20} onValueCommit={handleValueCommit} />);
+    const input = screen.getByTestId('stable-range') as HTMLInputElement;
+    mockRect(input);
+    Object.defineProperty(input, 'setPointerCapture', { value: vi.fn(), configurable: true });
+    Object.defineProperty(input, 'releasePointerCapture', { value: vi.fn(), configurable: true });
+
+    fireEvent.pointerDown(input, {
+      pointerId: 8,
+      button: 0,
+      buttons: 1,
+      clientX: 70,
+    });
+    fireEvent.pointerMove(window, {
+      pointerId: 8,
+      buttons: 1,
+      clientX: 90,
+    });
+    fireEvent.pointerUp(window, {
+      pointerId: 8,
+      clientX: 90,
+    });
+
+    expect(handleValueCommit).toHaveBeenCalledTimes(1);
+    expect(handleValueCommit).toHaveBeenCalledWith(Number(input.value));
   });
 });

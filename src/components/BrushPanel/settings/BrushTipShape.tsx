@@ -42,7 +42,6 @@ export function BrushTipShape(): JSX.Element {
     brushSpacing,
     setBrushSpacing,
     brushTexture,
-    clearBrushTexture,
   } = useToolStore();
 
   const tips = useBrushLibraryStore((state) => state.tips);
@@ -58,7 +57,7 @@ export function BrushTipShape(): JSX.Element {
       return (
         <button
           className={`abr-preset-item ${activeTipId === null ? 'selected' : ''}`}
-          onClick={() => clearBrushTexture()}
+          onClick={() => applyMainTip(null)}
           title={t('brushPanel.tipShape.defaultRound')}
         >
           <div className="abr-preset-round-icon" style={{ width: '24px', height: '24px' }} />

@@ -50,6 +50,14 @@ export interface SplinePathModel {
   closed: boolean;
 }
 
+export interface SplineFrameBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  inflateBy: number;
+}
+
 export interface SplineFitResult {
   path: SplinePathModel;
   autoClosed: boolean;
@@ -80,3 +88,5 @@ export interface SyntheticStrokePoint {
 }
 
 export type SplineDragHandleSide = 'in' | 'out';
+
+export type SplineTransformCorner = 'tl' | 'tr' | 'br' | 'bl';

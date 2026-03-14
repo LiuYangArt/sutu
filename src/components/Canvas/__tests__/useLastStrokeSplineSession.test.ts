@@ -1,4 +1,4 @@
-import { act, renderHook } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useLastStrokeSplineSession } from '../splineStroke/useLastStrokeSplineSession';
 import type { LastStrokeCapture, StrokeCapturePoint } from '../splineStroke/types';
@@ -163,5 +163,99 @@ describe('useLastStrokeSplineSession', () => {
     expect(result.current.state.status).toBe('idle');
     expect(result.current.canLocalUndo).toBe(false);
     expect(result.current.canLocalRedo).toBe(false);
+  });
+
+  it('scales spline geometry without changing render brush size', async () => {
+    const renderSyntheticStrokePreview = vi.fn(async () => {});
+    const { result } = renderHook(() =>
+      useLastStrokeSplineSession({
+        activeLayerId: 'layer-1',
+        currentTool: 'brush',
+        abortCurrentStroke: vi.fn(async () => {}),
+        renderSyntheticStrokePreview,
+        applySyntheticStroke: vi.fn(async () => {}),
+      })
+    );
+
+    await act(async () => {
+      await result.current.startSessionFromCapture(createCapture());
+    });
+
+    const initialFrame = result.current.state.frameBounds!;
+    const initialBrushSize = result.current.state.renderBrushSnapshot!.size;
+    const initialAnchorX = result.current.state.spline!.anchors[2]!.x;
+
+    act(() => {
+      expect(
+        result.current.beginTransformDrag({
+          type: 'corner-scale',
+          pointerId: 11,
+          corner: 'br',
+          preserveAspect: true,
+        })
+      ).toBe(true);
+      expect(
+        result.current.updateTransformDrag({
+          pointerId: 11,
+          point: {
+            x: initialFrame.x + initialFrame.width + 36,
+            y: initialFrame.y + initialFrame.height + 36,
+          },
+          preserveAspect: true,
+        })
+      ).toBe(true);
+      expect(result.current.finishTransformDrag(11)).toBe(true);
+    });
+
+    expect(result.current.state.renderBrushSnapshot!.size).toBe(initialBrushSize);
+    expect(result.current.state.frameBounds!.width).toBeGreaterThan(initialFrame.width);
+    expect(result.current.state.spline!.anchors[2]!.x).toBeGreaterThan(initialAnchorX);
+    expect(result.current.canLocalUndo).toBe(true);
+    expect(renderSyntheticStrokePreview).toHaveBeenCalled();
+  });
+
+  it('syncs render brush snapshot only when explicitly committed', async () => {
+    const renderSyntheticStrokePreview = vi.fn(async () => {});
+    const { result } = renderHook(() =>
+      useLastStrokeSplineSession({
+        activeLayerId: 'layer-1',
+        currentTool: 'brush',
+        abortCurrentStroke: vi.fn(async () => {}),
+        renderSyntheticStrokePreview,
+        applySyntheticStroke: vi.fn(async () => {}),
+      })
+    );
+
+    await act(async () => {
+      await result.current.startSessionFromCapture(createCapture());
+    });
+
+    const nextBrushSnapshot: BrushRenderConfig = {
+      ...createBrushSnapshot(),
+      size: 42,
+      flow: 0.62,
+      opacity: 0.48,
+    };
+
+    await act(async () => {
+      expect(result.current.syncRenderBrushSnapshot(nextBrushSnapshot)).toBe(true);
+    });
+
+    expect(result.current.state.renderBrushSnapshot).toMatchObject({
+      size: 42,
+      flow: 0.62,
+      opacity: 0.48,
+    });
+    expect(result.current.state.frameBounds!.inflateBy).toBe(21);
+    await waitFor(() => {
+      expect(renderSyntheticStrokePreview).toHaveBeenLastCalledWith(
+        expect.any(Array),
+        expect.objectContaining({
+          size: 42,
+          flow: 0.62,
+          opacity: 0.48,
+        })
+      );
+    });
   });
 });

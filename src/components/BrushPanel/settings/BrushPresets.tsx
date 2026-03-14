@@ -89,6 +89,7 @@ function preloadDualTextureIfNeeded(texture: BrushTexture | undefined): void {
 }
 
 export function applyPresetToToolStore(preset: BrushPreset, importedTips: BrushPreset[]): void {
+  const toolStore = useToolStore.getState();
   const {
     setBrushSize,
     setBrushHardness,
@@ -121,7 +122,7 @@ export function applyPresetToToolStore(preset: BrushPreset, importedTips: BrushP
     resetDualBrush,
     setDualBrushEnabled,
     setDualBrush,
-  } = useToolStore.getState();
+  } = toolStore;
 
   // Reset Dual Brush first to prevent preset-to-preset leakage
   resetDualBrush();
@@ -253,6 +254,8 @@ export function applyPresetToToolStore(preset: BrushPreset, importedTips: BrushP
     // Preload secondary texture to avoid "first stroke black" issue
     preloadDualTextureIfNeeded(texture);
   }
+
+  toolStore.commitBrushConfigRevision();
 }
 
 export function BrushPresets({
