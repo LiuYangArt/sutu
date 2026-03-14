@@ -15,6 +15,8 @@ import type {
 type SessionStatus = 'idle' | 'editing' | 'applying';
 
 const LOCAL_HISTORY_LIMIT = 200;
+const PREVIEW_MAX_FPS = 30;
+const PREVIEW_MIN_INTERVAL_MS = 1000 / PREVIEW_MAX_FPS;
 
 export interface LastStrokeSplineSessionState {
   status: SessionStatus;
@@ -112,8 +114,10 @@ export function useLastStrokeSplineSession({
 
   const stateRef = useRef<LastStrokeSplineSessionState>(IDLE_STATE);
   const previewRafRef = useRef<number | null>(null);
+  const previewTimerRef = useRef<number | null>(null);
   const previewDirtyRef = useRef(false);
   const previewRunningRef = useRef(false);
+  const previewLastBuildAtRef = useRef(0);
   const cancelingRef = useRef(false);
   const undoStackRef = useRef<SplinePathModel[]>([]);
   const redoStackRef = useRef<SplinePathModel[]>([]);
@@ -181,6 +185,7 @@ export function useLastStrokeSplineSession({
   );
 
   const clearSessionState = useCallback(() => {
+    previewLastBuildAtRef.current = 0;
     clearLocalHistory();
     commitState(IDLE_STATE);
   }, [clearLocalHistory, commitState]);
@@ -223,7 +228,26 @@ export function useLastStrokeSplineSession({
           previewRunningRef.current = false;
           return;
         }
+        const now = performance.now();
+        const elapsed = now - previewLastBuildAtRef.current;
+        if (
+          previewLastBuildAtRef.current > 0 &&
+          Number.isFinite(elapsed) &&
+          elapsed < PREVIEW_MIN_INTERVAL_MS
+        ) {
+          const waitMs = Math.max(0, PREVIEW_MIN_INTERVAL_MS - elapsed);
+          if (previewTimerRef.current !== null) {
+            clearTimeout(previewTimerRef.current);
+          }
+          previewTimerRef.current = window.setTimeout(() => {
+            previewTimerRef.current = null;
+            run();
+          }, waitMs);
+          return;
+        }
+
         previewDirtyRef.current = false;
+        previewLastBuildAtRef.current = now;
         void rebuildPreviewNow()
           .catch((error) => {
             console.warn('[SplineStroke] Failed to rebuild preview', error);
@@ -258,6 +282,10 @@ export function useLastStrokeSplineSession({
       if (previewRafRef.current !== null) {
         cancelAnimationFrame(previewRafRef.current);
         previewRafRef.current = null;
+      }
+      if (previewTimerRef.current !== null) {
+        clearTimeout(previewTimerRef.current);
+        previewTimerRef.current = null;
       }
       try {
         await abortCurrentStroke();
@@ -334,6 +362,7 @@ export function useLastStrokeSplineSession({
         pressureCurve,
         sampledPreviewPoints: [],
       };
+      previewLastBuildAtRef.current = 0;
       primeLocalHistory(fit.path);
       commitState(nextState);
       schedulePreviewRebuild();
@@ -542,6 +571,10 @@ export function useLastStrokeSplineSession({
       if (previewRafRef.current !== null) {
         cancelAnimationFrame(previewRafRef.current);
         previewRafRef.current = null;
+      }
+      if (previewTimerRef.current !== null) {
+        clearTimeout(previewTimerRef.current);
+        previewTimerRef.current = null;
       }
     };
   }, []);

@@ -146,6 +146,8 @@ export type DebugPanelSharedState = {
   phase6GateCaptureName: string;
   captureSourceLabel: string;
   capturePathLabel: string;
+  splineLabLatestPathLabel: string;
+  splineLabHistoryPathLabel: string;
   debugRectsEnabled: boolean;
   batchUnionEnabled: boolean;
   tabletInputTraceEnabled: boolean;
@@ -185,6 +187,7 @@ export type DebugPanelActions = {
   updateManualGateChecklist: (key: keyof ManualGateChecklist, checked: boolean) => void;
   startFixedRecording: () => void;
   stopAndSaveFixedRecording: () => Promise<void>;
+  stopAndSaveSplineLabRecording: () => Promise<void>;
   handleRunTest: (id: string) => void;
   runFullBenchmark: () => Promise<void>;
   clearCanvas: () => void;

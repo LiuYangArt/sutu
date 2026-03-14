@@ -27,6 +27,7 @@ export function GpuTestsTab({
     DebugPanelActions,
     | 'startFixedRecording'
     | 'stopAndSaveFixedRecording'
+    | 'stopAndSaveSplineLabRecording'
     | 'toggleDebugRects'
     | 'toggleBatchUnion'
     | 'toggleTabletInputTrace'
@@ -65,6 +66,16 @@ export function GpuTestsTab({
         >
           <span>Stop & Save Fixed Case</span>
         </button>
+        <button
+          className="debug-btn secondary"
+          onClick={() => {
+            void actions.stopAndSaveSplineLabRecording();
+          }}
+          disabled={!state.recordingActive}
+          title="window.__strokeCaptureStop() + window.__splineLabSaveCase()"
+        >
+          <span>Stop & Save Spline Lab Case</span>
+        </button>
       </div>
       {state.recordingMessage && <div className="debug-note">{state.recordingMessage}</div>}
       {state.phase6GateCaptureName && (
@@ -77,6 +88,12 @@ export function GpuTestsTab({
             <div className="debug-note">Capture path: {state.capturePathLabel}</div>
           )}
         </>
+      )}
+      {state.splineLabLatestPathLabel && (
+        <div className="debug-note">Spline Lab latest: {state.splineLabLatestPathLabel}</div>
+      )}
+      {state.splineLabHistoryPathLabel && (
+        <div className="debug-note">Spline Lab history: {state.splineLabHistoryPathLabel}</div>
       )}
       <div className="debug-button-row" style={{ marginTop: '8px' }}>
         <button

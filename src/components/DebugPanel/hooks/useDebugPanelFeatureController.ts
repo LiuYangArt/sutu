@@ -1,5 +1,6 @@
 import { useCallback, useEffect } from 'react';
 import { readTabletInputTraceFlag } from '../debugPanelUtils';
+import type { SplineLabSaveResult } from '../../Canvas/splineStroke/splineLabArtifact';
 
 interface TabletTraceToggleResult {
   frontendEnabled: boolean;
@@ -28,8 +29,24 @@ interface UseDebugPanelFeatureControllerParams {
   setPhase6GateCaptureName: (value: string) => void;
   setCaptureSourceLabel: (value: string) => void;
   setCapturePathLabel: (value: string) => void;
+  setSplineLabLatestPathLabel: (value: string) => void;
+  setSplineLabHistoryPathLabel: (value: string) => void;
   setRecordingActive: (value: boolean) => void;
   setRecordingMessage: (value: string) => void;
+}
+
+function buildSplineLabSaveMessage(saved: SplineLabSaveResult): string {
+  if (!saved.diagnostics) {
+    return `Saved spline lab case: ${saved.latestPath}`;
+  }
+  return [
+    `Saved spline lab case: ${saved.latestPath}`,
+    `stroke=${saved.diagnostics.selectedStrokeSampleCount}`,
+    `anchors=${saved.diagnostics.anchorCount}`,
+    `collapsed=${saved.diagnostics.collapsedHandleNonEndpointCount}`,
+    `maxDist=${saved.diagnostics.maxDistancePx.toFixed(2)}px`,
+    `rms=${saved.diagnostics.rmsDistancePx.toFixed(2)}px`,
+  ].join(' | ');
 }
 
 export function useDebugPanelFeatureController({
@@ -49,6 +66,8 @@ export function useDebugPanelFeatureController({
   setPhase6GateCaptureName,
   setCaptureSourceLabel,
   setCapturePathLabel,
+  setSplineLabLatestPathLabel,
+  setSplineLabHistoryPathLabel,
   setRecordingActive,
   setRecordingMessage,
 }: UseDebugPanelFeatureControllerParams) {
@@ -191,6 +210,14 @@ export function useDebugPanelFeatureController({
     [setCapturePathLabel, setCaptureSourceLabel, setPhase6GateCaptureName]
   );
 
+  const applySplineLabMeta = useCallback(
+    (saved: Pick<SplineLabSaveResult, 'latestPath' | 'historyPath'>) => {
+      setSplineLabLatestPathLabel(saved.latestPath);
+      setSplineLabHistoryPathLabel(saved.historyPath ?? '');
+    },
+    [setSplineLabHistoryPathLabel, setSplineLabLatestPathLabel]
+  );
+
   const startFixedRecording = useCallback(() => {
     const start = window.__strokeCaptureStart;
     if (typeof start !== 'function') {
@@ -231,13 +258,40 @@ export function useDebugPanelFeatureController({
     setRecordingMessage(`Saved fixed capture: ${saved.path}`);
   }, [applyCaptureMeta, setRecordingActive, setRecordingMessage]);
 
+  const stopAndSaveSplineLabRecording = useCallback(async () => {
+    const stop = window.__strokeCaptureStop;
+    const saveSplineLab = window.__splineLabSaveCase;
+    if (typeof stop !== 'function' || typeof saveSplineLab !== 'function') {
+      setRecordingMessage('Spline Lab save API unavailable');
+      return;
+    }
+
+    const capture = stop();
+    setRecordingActive(false);
+    if (!capture) {
+      setRecordingMessage('No capture data to save');
+      return;
+    }
+
+    const saved = await saveSplineLab(capture);
+    if (!saved.ok) {
+      setRecordingMessage(`Spline Lab save failed: ${saved.error ?? 'unknown error'}`);
+      return;
+    }
+
+    applySplineLabMeta(saved);
+    setRecordingMessage(buildSplineLabSaveMessage(saved));
+  }, [applySplineLabMeta, setRecordingActive, setRecordingMessage]);
+
   return {
     applyCaptureMeta,
+    applySplineLabMeta,
     refreshGpuSelectionPipelineV2State,
     refreshNoReadbackPilotState,
     resetGpuDiagnostics,
     startFixedRecording,
     stopAndSaveFixedRecording,
+    stopAndSaveSplineLabRecording,
     toggleBatchUnion,
     toggleDebugRects,
     toggleGpuSelectionPipelineV2,

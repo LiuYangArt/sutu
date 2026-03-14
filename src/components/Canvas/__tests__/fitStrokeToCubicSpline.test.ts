@@ -83,6 +83,32 @@ describe('fitStrokeToCubicSpline', () => {
     expect(result.path.anchors.every((anchor) => anchor.role !== 'support')).toBe(true);
   });
 
+  it('filters tiny endpoint-near turn candidates in long arcs', () => {
+    const points: StrokeCapturePoint[] = [];
+    for (let index = 0; index <= 260; index += 1) {
+      const t = index / 260;
+      const x = 16 + t * 420;
+      const baseY = 220 - Math.sin(t * Math.PI) * 102;
+      const headNoise = t < 0.08 ? Math.sin(t * 68) * 7 : 0;
+      const y = baseY + headNoise;
+      points.push(createPoint(x, y));
+    }
+
+    const result = fitStrokeToCubicSpline(points, {
+      maxAnchors: 8,
+      minAnchorSpacingPx: 24,
+    });
+
+    expect(result.path.anchors.length).toBeLessThanOrEqual(3);
+    if (result.path.anchors.length === 3) {
+      const head = result.path.anchors[0]!;
+      const mid = result.path.anchors[1]!;
+      const tail = result.path.anchors[2]!;
+      expect(Math.hypot(mid.x - head.x, mid.y - head.y)).toBeGreaterThan(40);
+      expect(Math.hypot(tail.x - mid.x, tail.y - mid.y)).toBeGreaterThan(40);
+    }
+  });
+
   it('collapses endpoint handles to the anchor position', () => {
     const points: StrokeCapturePoint[] = [];
     for (let index = 0; index < 120; index += 1) {

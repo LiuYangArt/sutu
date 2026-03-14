@@ -34,6 +34,8 @@ const HARD_CLUSTER_MIN_PX = 12;
 const HARD_CLUSTER_FACTOR = 0.68;
 const SAME_DIRECTION_CLUSTER_PATH_RATIO_SWITCHED = 0.28;
 const SAME_DIRECTION_CLUSTER_PATH_RATIO_SINGLE = 0.5;
+const ENDPOINT_GUARD_FACTOR_BY_MIN_SPACING = 1.05;
+const ENDPOINT_GUARD_FACTOR_BY_PATH_LENGTH = 0.08;
 
 type Point2D = SplineSourcePoint;
 
@@ -314,6 +316,10 @@ function selectTurnIndices(
     HARD_CLUSTER_MIN_PX,
     spacingThreshold * HARD_CLUSTER_FACTOR
   );
+  const endpointGuardDistance = Math.max(
+    minAnchorSpacingPx * ENDPOINT_GUARD_FACTOR_BY_MIN_SPACING,
+    pathLength * ENDPOINT_GUARD_FACTOR_BY_PATH_LENGTH
+  );
   const sameDirectionClusterThreshold = Math.max(
     spacingThreshold,
     pathLength *
@@ -329,6 +335,11 @@ function selectTurnIndices(
     }
     if (selected.length >= dynamicTurnLimit) {
       break;
+    }
+    const arcFromStart = arcInfo.cumulative[candidate.index] ?? 0;
+    const arcToEnd = Math.max(0, pathLength - arcFromStart);
+    if (arcFromStart < endpointGuardDistance || arcToEnd < endpointGuardDistance) {
+      continue;
     }
     const overlapsCluster = selected.some((existingCandidate) => {
       const arcDistance = arcDistanceBetween(

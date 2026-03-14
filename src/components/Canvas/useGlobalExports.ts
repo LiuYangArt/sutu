@@ -1,15 +1,12 @@
 import { useEffect, useRef, type RefObject } from 'react';
 import {
   BaseDirectory,
-  exists,
   invoke,
   isTauriRuntime,
   join,
   mkdir,
-  readTextFile,
   tempDir,
   writeFile,
-  writeTextFile,
 } from '@/platform/adapter';
 import { useDocumentStore, type BlendMode, type ResizeCanvasOptions } from '@/stores/document';
 import { useViewportStore } from '@/stores/viewport';
@@ -27,12 +24,11 @@ import {
 import { type M4ParityGateOptions, type M4ParityGateResult } from '@/test/m4FeatureParityGate';
 import type { KritaPressureGateResult } from '@/engine/kritaParityInput/testing/gateRunner';
 import type {
-  FixedCaptureSource,
   FixedStrokeCaptureLoadResult,
   FixedStrokeCaptureSaveResult,
 } from '@/test/strokeCaptureFixedFile';
 import type { StrokeCaptureData, StrokeReplayOptions } from '@/test/StrokeCapture';
-import { appDotStorageKey, appHyphenStorageKey } from '@/constants/appMeta';
+import { appHyphenStorageKey } from '@/constants/appMeta';
 import { toUint8Array } from '@/platform/formats/types';
 import { encodeCanvasToPngBytes, encodeImageDataToPngBytes } from '@/utils/pngEncode';
 import type { StrokeFinalizeDebugSnapshot } from '@/utils/strokeBuffer';
@@ -48,6 +44,17 @@ import {
   persistResidencyBudgetFromProbe,
   type GpuBrushCommitMetricsSnapshot,
 } from '@/gpu';
+import {
+  type SplineLabLoadResult,
+  type SplineLabSaveResult,
+} from './splineStroke/splineLabArtifact';
+import {
+  loadFixedStrokeCapture,
+  loadSplineLabLatest,
+  parseStrokeCaptureInput,
+  saveFixedStrokeCapture,
+  saveSplineLabCase,
+} from './strokeCaptureDebugPersistence';
 
 type M4ParityGateModule = typeof import('@/test/m4FeatureParityGate');
 type KritaPressureGateModule = typeof import('@/engine/kritaParityInput/testing/gateRunner');
@@ -112,11 +119,6 @@ const TOOL_TYPES = new Set<ToolType>([
 
 const PRESSURE_CURVES = new Set<PressureCurve>(['linear', 'soft', 'hard', 'sCurve']);
 const BRUSH_MASK_TYPES = new Set<BrushMaskType>(['gaussian']);
-const DEBUG_CAPTURE_DIR = 'debug-data';
-const DEBUG_CAPTURE_FILE_NAME = 'debug-stroke-capture.json';
-const DEBUG_CAPTURE_RELATIVE_PATH = `${DEBUG_CAPTURE_DIR}/${DEBUG_CAPTURE_FILE_NAME}`;
-const DEBUG_CAPTURE_LOCAL_KEY = appDotStorageKey('debug-data.debug-stroke-capture');
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object';
 }
@@ -142,30 +144,6 @@ function isCssColor(value: unknown): value is string {
   const hex = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
   const rgb = /^rgba?\([^)]+\)$/i;
   return hex.test(s) || rgb.test(s);
-}
-
-function parseStrokeCaptureInput(
-  capture: StrokeCaptureData | string | undefined,
-  fallback: StrokeCaptureData | null
-): StrokeCaptureData | null {
-  if (!capture) return fallback;
-  if (typeof capture === 'string') {
-    try {
-      const parsed = JSON.parse(capture) as unknown;
-      if (
-        isRecord(parsed) &&
-        parsed.version === 1 &&
-        Array.isArray(parsed.samples) &&
-        isRecord(parsed.metadata)
-      ) {
-        return parsed as unknown as StrokeCaptureData;
-      }
-    } catch {
-      return null;
-    }
-    return null;
-  }
-  return capture;
 }
 
 function waitForAnimationFrame(): Promise<void> {
@@ -324,6 +302,8 @@ export function useGlobalExports({
         capture?: StrokeCaptureData | string
       ) => Promise<FixedStrokeCaptureSaveResult>;
       __strokeCaptureLoadFixed?: () => Promise<FixedStrokeCaptureLoadResult | null>;
+      __splineLabSaveCase?: (capture?: StrokeCaptureData | string) => Promise<SplineLabSaveResult>;
+      __splineLabLoadLatest?: () => Promise<SplineLabLoadResult | null>;
       __gpuM4ParityGate?: (options?: M4ParityGateOptions) => Promise<M4ParityGateResult>;
       __kritaPressureFullGate?: (options?: {
         capture?: StrokeCaptureData | string;
@@ -340,14 +320,8 @@ export function useGlobalExports({
     };
 
     const tauriRuntime = isTauriRuntime();
-    const appConfigPath = `AppConfig/${DEBUG_CAPTURE_RELATIVE_PATH}`;
-    const localStoragePath = `localStorage:${DEBUG_CAPTURE_LOCAL_KEY}`;
     let m4ParityGateModulePromise: Promise<M4ParityGateModule> | null = null;
     let kritaPressureGateModulePromise: Promise<KritaPressureGateModule> | null = null;
-
-    const getFallbackPath = (source: FixedCaptureSource): string => {
-      return source === 'appconfig' ? appConfigPath : localStoragePath;
-    };
 
     const loadM4ParityGateModule = async (): Promise<M4ParityGateModule> => {
       if (!m4ParityGateModulePromise) {
@@ -780,107 +754,24 @@ export function useGlobalExports({
       return downloadStrokeCapture?.(fileName, capture) ?? false;
     };
     win.__strokeCaptureSaveFixed = async (capture): Promise<FixedStrokeCaptureSaveResult> => {
-      const fallbackCapture = getLastStrokeCapture?.() ?? null;
-      const resolvedCapture = parseStrokeCaptureInput(capture, fallbackCapture);
-      const fallbackSource: FixedCaptureSource = tauriRuntime ? 'appconfig' : 'localstorage';
-      const fallbackPath = getFallbackPath(fallbackSource);
-
-      if (!resolvedCapture) {
-        return {
-          ok: false,
-          path: fallbackPath,
-          name: DEBUG_CAPTURE_FILE_NAME,
-          source: fallbackSource,
-          error: 'invalid capture input',
-        };
-      }
-
-      const serialized = JSON.stringify(resolvedCapture, null, 2);
-
-      if (tauriRuntime) {
-        try {
-          await mkdir(DEBUG_CAPTURE_DIR, { baseDir: BaseDirectory.AppConfig, recursive: true });
-          await writeTextFile(DEBUG_CAPTURE_RELATIVE_PATH, serialized, {
-            baseDir: BaseDirectory.AppConfig,
-          });
-          return {
-            ok: true,
-            path: appConfigPath,
-            name: DEBUG_CAPTURE_FILE_NAME,
-            source: 'appconfig',
-          };
-        } catch (error) {
-          return {
-            ok: false,
-            path: appConfigPath,
-            name: DEBUG_CAPTURE_FILE_NAME,
-            source: 'appconfig',
-            error: String(error),
-          };
-        }
-      }
-
-      try {
-        window.localStorage.setItem(DEBUG_CAPTURE_LOCAL_KEY, serialized);
-        return {
-          ok: true,
-          path: localStoragePath,
-          name: DEBUG_CAPTURE_FILE_NAME,
-          source: 'localstorage',
-        };
-      } catch (error) {
-        return {
-          ok: false,
-          path: localStoragePath,
-          name: DEBUG_CAPTURE_FILE_NAME,
-          source: 'localstorage',
-          error: String(error),
-        };
-      }
+      return saveFixedStrokeCapture({
+        capture,
+        fallbackCapture: getLastStrokeCapture?.() ?? null,
+        tauriRuntime,
+      });
     };
     win.__strokeCaptureLoadFixed = async (): Promise<FixedStrokeCaptureLoadResult | null> => {
-      if (tauriRuntime) {
-        try {
-          const hasFile = await exists(DEBUG_CAPTURE_RELATIVE_PATH, {
-            baseDir: BaseDirectory.AppConfig,
-          });
-          if (!hasFile) {
-            return null;
-          }
-
-          const serialized = await readTextFile(DEBUG_CAPTURE_RELATIVE_PATH, {
-            baseDir: BaseDirectory.AppConfig,
-          });
-          const capture = parseStrokeCaptureInput(serialized, null);
-          if (!capture) {
-            return null;
-          }
-
-          return {
-            capture,
-            path: appConfigPath,
-            name: DEBUG_CAPTURE_FILE_NAME,
-            source: 'appconfig',
-          };
-        } catch {
-          return null;
-        }
-      }
-
-      try {
-        const serialized = window.localStorage.getItem(DEBUG_CAPTURE_LOCAL_KEY);
-        if (!serialized) return null;
-        const capture = parseStrokeCaptureInput(serialized, null);
-        if (!capture) return null;
-        return {
-          capture,
-          path: localStoragePath,
-          name: DEBUG_CAPTURE_FILE_NAME,
-          source: 'localstorage',
-        };
-      } catch {
-        return null;
-      }
+      return loadFixedStrokeCapture(tauriRuntime);
+    };
+    win.__splineLabSaveCase = async (capture): Promise<SplineLabSaveResult> => {
+      return saveSplineLabCase({
+        capture,
+        fallbackCapture: getLastStrokeCapture?.() ?? null,
+        tauriRuntime,
+      });
+    };
+    win.__splineLabLoadLatest = async (): Promise<SplineLabLoadResult | null> => {
+      return loadSplineLabLatest(tauriRuntime);
     };
 
     let m4ParityGate: ((options?: M4ParityGateOptions) => Promise<M4ParityGateResult>) | null =
@@ -1495,6 +1386,8 @@ export function useGlobalExports({
       delete win.__strokeCaptureDownload;
       delete win.__strokeCaptureSaveFixed;
       delete win.__strokeCaptureLoadFixed;
+      delete win.__splineLabSaveCase;
+      delete win.__splineLabLoadLatest;
       delete win.__gpuM4ParityGate;
       delete win.__kritaPressureFullGate;
       delete win.__tabletInputTraceGet;
