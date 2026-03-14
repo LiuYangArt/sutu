@@ -757,23 +757,16 @@ export function useLastStrokeSplineSession({
         return false;
       }
 
-      updateState((prev) => {
-        if (prev.status !== 'editing') return prev;
-        if (areBrushSnapshotsEqual(prev.renderBrushSnapshot, brushSnapshot)) {
-          return prev;
-        }
-        return {
-          ...prev,
-          renderBrushSnapshot: {
-            ...brushSnapshot,
-          },
-          sampledPreviewPoints: [],
-        };
+      const nextBrushSnapshot: BrushRenderConfig = { ...brushSnapshot };
+      commitState({
+        ...current,
+        renderBrushSnapshot: nextBrushSnapshot,
+        sampledPreviewPoints: [],
       });
       schedulePreviewRebuild();
       return true;
     },
-    [schedulePreviewRebuild, updateState]
+    [commitState, schedulePreviewRebuild]
   );
 
   const setClosed = useCallback(

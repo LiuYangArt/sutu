@@ -1,7 +1,11 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useLastStrokeSplineSession } from '../splineStroke/useLastStrokeSplineSession';
-import type { LastStrokeCapture, StrokeCapturePoint } from '../splineStroke/types';
+import type {
+  LastStrokeCapture,
+  StrokeCapturePoint,
+  SyntheticStrokePoint,
+} from '../splineStroke/types';
 import type { BrushRenderConfig } from '../useBrushRenderer';
 import type { ToolType } from '@/stores/tool';
 
@@ -258,6 +262,49 @@ describe('useLastStrokeSplineSession', () => {
         })
       );
     });
+  });
+
+  it('uses the newly committed brush snapshot in the first rebuilt preview frame', async () => {
+    const renderSyntheticStrokePreview = vi.fn(async () => {});
+    const { result } = renderHook(() =>
+      useLastStrokeSplineSession({
+        activeLayerId: 'layer-1',
+        currentTool: 'brush',
+        abortCurrentStroke: vi.fn(async () => {}),
+        renderSyntheticStrokePreview,
+        applySyntheticStroke: vi.fn(async () => {}),
+      })
+    );
+
+    await act(async () => {
+      await result.current.startSessionFromCapture(createCapture());
+    });
+
+    const callsBeforeSync = renderSyntheticStrokePreview.mock.calls.length;
+    const nextBrushSnapshot: BrushRenderConfig = {
+      ...createBrushSnapshot(),
+      texture: {
+        id: 'tip-next',
+        data: '',
+        width: 4,
+        height: 4,
+      },
+    };
+
+    await act(async () => {
+      expect(result.current.syncRenderBrushSnapshot(nextBrushSnapshot)).toBe(true);
+    });
+
+    await waitFor(() => {
+      expect(renderSyntheticStrokePreview.mock.calls.length).toBeGreaterThan(callsBeforeSync);
+    });
+
+    const firstPreviewCallAfterSync = renderSyntheticStrokePreview.mock.calls[callsBeforeSync] as
+      | [SyntheticStrokePoint[], BrushRenderConfig]
+      | undefined;
+    expect(firstPreviewCallAfterSync).toBeDefined();
+    const [, brushSnapshotUsed] = firstPreviewCallAfterSync!;
+    expect(brushSnapshotUsed.texture?.id).toBe('tip-next');
   });
 
   it('skips brush sync when the committed snapshot is value-equivalent', async () => {
