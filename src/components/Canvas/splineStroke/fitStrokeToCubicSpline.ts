@@ -266,15 +266,32 @@ function selectTurnIndices(
   const maxTurnCount = Math.max(0, Math.min(maxAnchors - 2, 4));
   const strongestScore = candidates[0]?.score ?? 0;
   const minAcceptedScore = strongestScore * 0.33;
-  const spacingThreshold = Math.max(minAnchorSpacingPx * 1.1, pathLength * 0.14);
-  const hardClusterThreshold = Math.max(10, spacingThreshold * 0.6);
+  const strongestPositiveScore = candidates.reduce((best, candidate) => {
+    if (candidate.signedTurn <= 0) return best;
+    return Math.max(best, candidate.score);
+  }, 0);
+  const strongestNegativeScore = candidates.reduce((best, candidate) => {
+    if (candidate.signedTurn >= 0) return best;
+    return Math.max(best, candidate.score);
+  }, 0);
+  const dominantDirectionScore = Math.max(strongestPositiveScore, strongestNegativeScore);
+  const weakerDirectionScore = Math.min(strongestPositiveScore, strongestNegativeScore);
+  const hasReliableDirectionSwitch =
+    weakerDirectionScore >= dominantDirectionScore * 0.62 && dominantDirectionScore > 0;
+  const dynamicTurnLimit = hasReliableDirectionSwitch ? maxTurnCount : Math.min(maxTurnCount, 1);
+  const spacingThreshold = Math.max(minAnchorSpacingPx * 1.15, pathLength * 0.17);
+  const hardClusterThreshold = Math.max(12, spacingThreshold * 0.68);
+  const sameDirectionClusterThreshold = Math.max(
+    spacingThreshold,
+    pathLength * (hasReliableDirectionSwitch ? 0.28 : 0.5)
+  );
   const selected: ExtremumCandidate[] = [];
 
   for (const candidate of candidates) {
     if (candidate.score < minAcceptedScore) {
       break;
     }
-    if (selected.length >= maxTurnCount) {
+    if (selected.length >= dynamicTurnLimit) {
       break;
     }
     const overlapsCluster = selected.some((existingCandidate) => {
@@ -290,7 +307,7 @@ function selectTurnIndices(
       const sameDirection =
         Math.sign(existingCandidate.signedTurn) !== 0 &&
         Math.sign(existingCandidate.signedTurn) === Math.sign(candidate.signedTurn);
-      return sameDirection && arcDistance < spacingThreshold;
+      return sameDirection && arcDistance < sameDirectionClusterThreshold;
     });
     if (overlapsCluster) {
       continue;

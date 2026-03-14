@@ -6,8 +6,8 @@ export interface SplineSourcePoint {
 }
 
 const TURN_ROLE_MIN_ANGLE = 0.34;
-const TURN_HANDLE_RATIO_MAX = 0.62;
-const TURN_HANDLE_RATIO_MIN = 0.22;
+const TURN_HANDLE_RATIO_MAX = 0.68;
+const TURN_HANDLE_RATIO_MIN = 0.26;
 const SUPPORT_HANDLE_LENGTH_RATIO = 0.3;
 
 function distance(a: SplineSourcePoint, b: SplineSourcePoint): number {
@@ -112,7 +112,7 @@ function buildMirroredHandles(
   const shortSegment = Math.max(0.01, Math.min(previousDistance, nextDistance));
   const longSegment = Math.max(shortSegment, Math.max(previousDistance, nextDistance));
   const balance = shortSegment / longSegment;
-  const adjustedRatio = ratio * (0.72 + balance * 0.28);
+  const adjustedRatio = ratio * (0.8 + balance * 0.2);
   const handleLength = Math.max(0.01, shortSegment * adjustedRatio);
   return {
     handleIn: {

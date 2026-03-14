@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { SplinePathModel } from './splineStroke/types';
 
 interface StrokeSplineOverlayProps {
@@ -45,6 +45,12 @@ type DragTargetPayload =
 const HANDLE_HIT_RADIUS = 6;
 const ANCHOR_HIT_SIZE = 14;
 const ANCHOR_HIT_HALF = ANCHOR_HIT_SIZE / 2;
+
+function isTextInputTarget(target: EventTarget | null): boolean {
+  if (target instanceof HTMLTextAreaElement) return true;
+  if (target instanceof HTMLInputElement) return true;
+  return target instanceof HTMLElement && target.isContentEditable;
+}
 
 function toScreenX(canvasX: number, scale: number, offsetX: number): number {
   return offsetX + canvasX * scale;
@@ -106,6 +112,7 @@ export function StrokeSplineOverlay({
   onEditComplete,
 }: StrokeSplineOverlayProps) {
   const dragTargetRef = useRef<DragTarget | null>(null);
+  const disabled = status === 'applying';
 
   const pathD = useMemo(() => {
     if (!spline || spline.anchors.length < 2) {
@@ -169,11 +176,45 @@ export function StrokeSplineOverlay({
     [onEditComplete]
   );
 
+  useEffect(() => {
+    if (disabled) {
+      return;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.repeat) {
+        return;
+      }
+      if (isTextInputTarget(event.target)) {
+        return;
+      }
+      if (event.code === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        onCancel();
+        return;
+      }
+      if (
+        event.code === 'Enter' &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey &&
+        !event.shiftKey
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        onCommit();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown, true);
+    };
+  }, [disabled, onCancel, onCommit]);
+
   if (!spline || spline.anchors.length < 2) {
     return null;
   }
-
-  const disabled = status === 'applying';
 
   return (
     <div
