@@ -468,7 +468,7 @@ export function Canvas() {
   const panStartRef = useRef<{ x: number; y: number } | null>(null);
   const zoomStartRef = useRef<{ x: number; y: number; startScale: number } | null>(null);
   const isZoomingRef = useRef(false);
-  const previousToolRef = useRef<ToolType | null>('brush');
+  const previousToolRef = useRef<ToolType | null>(null);
   const historyInitializedRef = useRef(false);
   const strokeCaptureRef = useRef<StrokeCaptureController | null>(null);
   const pendingGpuCpuSyncTilesRef = useRef<Map<string, Set<string>>>(new Map());
@@ -2937,6 +2937,27 @@ export function Canvas() {
     selectionMask,
     selectionMaskPending,
   ]);
+  const splineLiveBrushSyncToken = useMemo(
+    () =>
+      JSON.stringify({
+        size: currentSize,
+        flow: brushFlow,
+        opacity: brushOpacity,
+        color: brushColor,
+        tool: currentTool,
+        eraserMode: eraserBackgroundMode,
+        bgFill: backgroundFillColor,
+      }),
+    [
+      currentSize,
+      brushFlow,
+      brushOpacity,
+      brushColor,
+      currentTool,
+      eraserBackgroundMode,
+      backgroundFillColor,
+    ]
+  );
   const {
     finishCurrentStroke,
     initializeBrushStroke,
@@ -3008,6 +3029,8 @@ export function Canvas() {
   }, [currentTool, finishCurrentStroke]);
   // Alt eyedropper switching - must be after finishCurrentStroke to avoid TDZ
   useAltEyedropper(previousToolRef, finishCurrentStroke);
+  const isTemporaryAltEyedropperActive =
+    currentTool === 'eyedropper' && previousToolRef.current !== null;
   const {
     overlay: strokeSplineOverlay,
     canLocalUndo: canUndoLastStrokeSplineSession,
@@ -3035,7 +3058,9 @@ export function Canvas() {
     commitLabel: t('splineStroke.action.commit'),
     cancelLabel: t('splineStroke.action.cancel'),
     closedLabel: t('splineStroke.action.closed'),
+    suspendAutoCommitForTemporaryEyedropper: isTemporaryAltEyedropperActive,
     brushConfigCommitRevision,
+    liveBrushSyncToken: splineLiveBrushSyncToken,
     getBrushConfig,
   });
   useEffect(() => {

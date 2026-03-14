@@ -68,6 +68,7 @@ type TransformDragState =
 export interface UseLastStrokeSplineSessionParams {
   activeLayerId: string | null;
   currentTool: ToolType;
+  suspendAutoCommitForTemporaryEyedropper?: boolean;
   abortCurrentStroke: () => Promise<void>;
   renderSyntheticStrokePreview: (
     points: SyntheticStrokePoint[],
@@ -105,6 +106,13 @@ function cloneCapture(capture: LastStrokeCapture): LastStrokeCapture {
 
 function isEditingStatus(status: SessionStatus): boolean {
   return status === 'editing' || status === 'applying';
+}
+
+function shouldSuspendAutoCommitForToolSwitch(
+  currentTool: ToolType,
+  suspendAutoCommitForTemporaryEyedropper: boolean
+): boolean {
+  return suspendAutoCommitForTemporaryEyedropper && currentTool === 'eyedropper';
 }
 
 function areAnchorsEqual(left: SplineAnchor, right: SplineAnchor): boolean {
@@ -273,6 +281,7 @@ function buildReplayBrushSnapshot(
 export function useLastStrokeSplineSession({
   activeLayerId,
   currentTool,
+  suspendAutoCommitForTemporaryEyedropper = false,
   abortCurrentStroke,
   renderSyntheticStrokePreview,
   applySyntheticStroke,
@@ -944,10 +953,25 @@ export function useLastStrokeSplineSession({
     if (!isEditingStatus(current.status) || !current.capture) {
       return;
     }
-    if (activeLayerId !== current.capture.layerId || currentTool !== current.capture.tool) {
+    if (activeLayerId !== current.capture.layerId) {
       void cancelSession('context-changed');
+      return;
     }
-  }, [activeLayerId, cancelSession, currentTool]);
+    if (currentTool !== current.capture.tool) {
+      if (
+        shouldSuspendAutoCommitForToolSwitch(currentTool, suspendAutoCommitForTemporaryEyedropper)
+      ) {
+        return;
+      }
+      void commitSession();
+    }
+  }, [
+    activeLayerId,
+    cancelSession,
+    commitSession,
+    currentTool,
+    suspendAutoCommitForTemporaryEyedropper,
+  ]);
 
   useEffect(() => {
     return () => {

@@ -1,0 +1,156 @@
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { useCanvasSplineSession } from '../splineStroke/useCanvasSplineSession';
+import type { BrushRenderConfig } from '../useBrushRenderer';
+import type { LastStrokeCapture, StrokeCapturePoint } from '../splineStroke/types';
+import type { ToolType } from '@/stores/tool';
+
+function createStrokePoint(
+  x: number,
+  y: number,
+  timestampMs: number,
+  pressure = 0.5
+): StrokeCapturePoint {
+  return {
+    x,
+    y,
+    pressure,
+    tiltX: 0,
+    tiltY: 0,
+    rotation: 0,
+    timestampMs,
+    source: 'pointerevent',
+    phase: 'move',
+  };
+}
+
+function createBrushSnapshot(overrides: Partial<BrushRenderConfig> = {}): BrushRenderConfig {
+  return {
+    size: 18,
+    flow: 0.42,
+    opacity: 0.38,
+    hardness: 1,
+    maskType: 'gaussian',
+    spacing: 0.12,
+    roundness: 100,
+    angle: 0,
+    color: '#000000',
+    backgroundColor: '#ffffff',
+    pressureSizeEnabled: true,
+    pressureFlowEnabled: false,
+    pressureOpacityEnabled: false,
+    pressureCurve: 'linear',
+    shapeDynamicsEnabled: false,
+    scatterEnabled: false,
+    colorDynamicsEnabled: false,
+    wetEdgeEnabled: false,
+    wetEdge: 0,
+    buildupEnabled: false,
+    transferEnabled: false,
+    textureEnabled: false,
+    noiseEnabled: false,
+    dualBrushEnabled: false,
+    strokeCompositeMode: 'paint',
+    ...overrides,
+  };
+}
+
+function createCapture(brushSnapshot: BrushRenderConfig): LastStrokeCapture {
+  return {
+    pointerId: 17,
+    layerId: 'layer-1',
+    tool: 'brush',
+    brushSnapshot,
+    points: [
+      createStrokePoint(0, 0, 0),
+      createStrokePoint(16, 7, 8),
+      createStrokePoint(32, 19, 16),
+      createStrokePoint(48, 41, 24),
+      createStrokePoint(64, 70, 32),
+      createStrokePoint(84, 106, 40),
+    ],
+  };
+}
+
+describe('useCanvasSplineSession', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(
+      (callback: FrameRequestCallback) => {
+        callback(16);
+        return 1;
+      }
+    );
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+  });
+
+  it('keeps spline commit brush snapshot stable when tool switch auto-commits', async () => {
+    const applySyntheticStroke = vi.fn(
+      async (_points: Array<{ x: number; y: number }>, _brushSnapshot: BrushRenderConfig) => {}
+    );
+    let brushSnapshot = createBrushSnapshot({
+      flow: 0.34,
+      opacity: 0.29,
+    });
+
+    const { result, rerender } = renderHook(
+      ({
+        currentTool,
+        liveBrushSyncToken,
+      }: {
+        currentTool: ToolType;
+        liveBrushSyncToken: string;
+      }) =>
+        useCanvasSplineSession({
+          activeLayerId: 'layer-1',
+          currentTool,
+          abortCurrentStroke: vi.fn(async () => {}),
+          renderSyntheticStrokePreview: vi.fn(async () => {}),
+          applySyntheticStroke,
+          displayScale: 1,
+          offsetX: 0,
+          offsetY: 0,
+          commitLabel: 'Commit',
+          cancelLabel: 'Cancel',
+          closedLabel: 'Closed',
+          brushConfigCommitRevision: 0,
+          liveBrushSyncToken,
+          getBrushConfig: () => brushSnapshot,
+        }),
+      {
+        initialProps: {
+          currentTool: 'brush' as ToolType,
+          liveBrushSyncToken: 'brush',
+        },
+      }
+    );
+
+    await act(async () => {
+      await result.current.startSessionFromCapture(createCapture(brushSnapshot));
+    });
+    expect(result.current.state.status).toBe('editing');
+
+    brushSnapshot = createBrushSnapshot({
+      flow: 1,
+      opacity: 1,
+    });
+
+    await act(async () => {
+      rerender({
+        currentTool: 'lasso' as ToolType,
+        liveBrushSyncToken: 'lasso',
+      });
+    });
+
+    await waitFor(() => {
+      expect(applySyntheticStroke).toHaveBeenCalledTimes(1);
+    });
+
+    const committedBrushSnapshot = applySyntheticStroke.mock.calls[0]?.[1] as
+      | BrushRenderConfig
+      | undefined;
+    expect(committedBrushSnapshot).toBeDefined();
+    expect(committedBrushSnapshot?.flow).toBeCloseTo(0.34, 5);
+    expect(committedBrushSnapshot?.opacity).toBeCloseTo(0.29, 5);
+  });
+});

@@ -46,8 +46,10 @@ export function useAltEyedropper(
       if (!isAltKeyEvent(e)) return;
       const store = useToolStore.getState();
       const previousTool = mutablePreviousToolRef.current;
-      if (!previousTool || store.currentTool !== 'eyedropper') return;
-      store.setTool(previousTool);
+      if (!previousTool) return;
+      if (store.currentTool === 'eyedropper') {
+        store.setTool(previousTool);
+      }
       mutablePreviousToolRef.current = null;
     };
 

@@ -146,6 +146,7 @@ describe('useAltEyedropper', () => {
     // Release Alt - should NOT restore because tool was changed manually
     window.dispatchEvent(createAltKeyEvent('keyup'));
     expect(useToolStore.getState().currentTool).toBe('lasso');
+    expect(previousToolRef.current).toBeNull();
   });
 
   it('should clean up event listeners on unmount', () => {

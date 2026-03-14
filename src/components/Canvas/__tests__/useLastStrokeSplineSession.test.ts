@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useLastStrokeSplineSession } from '../splineStroke/useLastStrokeSplineSession';
 import type { LastStrokeCapture, StrokeCapturePoint } from '../splineStroke/types';
 import type { BrushRenderConfig } from '../useBrushRenderer';
+import type { ToolType } from '@/stores/tool';
 
 function createStrokePoint(
   x: number,
@@ -315,5 +316,72 @@ describe('useLastStrokeSplineSession', () => {
     await waitFor(() => {
       expect(renderSyntheticStrokePreview.mock.calls.length).toBeGreaterThan(before);
     });
+  });
+
+  it('auto-commits spline session when switching to another tool', async () => {
+    const applySyntheticStroke = vi.fn(async () => {});
+    const { result, rerender } = renderHook(
+      ({ tool }) =>
+        useLastStrokeSplineSession({
+          activeLayerId: 'layer-1',
+          currentTool: tool,
+          abortCurrentStroke: vi.fn(async () => {}),
+          renderSyntheticStrokePreview: vi.fn(async () => {}),
+          applySyntheticStroke,
+        }),
+      {
+        initialProps: { tool: 'brush' as ToolType },
+      }
+    );
+
+    await act(async () => {
+      await result.current.startSessionFromCapture(createCapture());
+    });
+    expect(result.current.state.status).toBe('editing');
+
+    await act(async () => {
+      rerender({ tool: 'lasso' as ToolType });
+    });
+
+    await waitFor(() => {
+      expect(applySyntheticStroke).toHaveBeenCalledTimes(1);
+      expect(result.current.state.status).toBe('idle');
+    });
+  });
+
+  it('keeps spline session while temporary Alt eyedropper is active', async () => {
+    const applySyntheticStroke = vi.fn(async () => {});
+    const { result, rerender } = renderHook(
+      ({ tool, suspendAutoCommitForTemporaryEyedropper }) =>
+        useLastStrokeSplineSession({
+          activeLayerId: 'layer-1',
+          currentTool: tool,
+          suspendAutoCommitForTemporaryEyedropper,
+          abortCurrentStroke: vi.fn(async () => {}),
+          renderSyntheticStrokePreview: vi.fn(async () => {}),
+          applySyntheticStroke,
+        }),
+      {
+        initialProps: {
+          tool: 'brush' as ToolType,
+          suspendAutoCommitForTemporaryEyedropper: false,
+        },
+      }
+    );
+
+    await act(async () => {
+      await result.current.startSessionFromCapture(createCapture());
+    });
+    expect(result.current.state.status).toBe('editing');
+
+    await act(async () => {
+      rerender({
+        tool: 'eyedropper' as ToolType,
+        suspendAutoCommitForTemporaryEyedropper: true,
+      });
+    });
+
+    expect(applySyntheticStroke).not.toHaveBeenCalled();
+    expect(result.current.state.status).toBe('editing');
   });
 });

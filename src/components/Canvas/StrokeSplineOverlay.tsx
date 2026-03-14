@@ -98,13 +98,6 @@ function isSecondaryPointerEvent(event: React.PointerEvent<HTMLElement | SVGElem
   return event.button === SECONDARY_POINTER_BUTTON || event.buttons === SECONDARY_POINTER_BUTTON;
 }
 
-function stopPrimaryPointerPropagation(event: React.PointerEvent<HTMLElement>): void {
-  if (isSecondaryPointerEvent(event)) {
-    return;
-  }
-  event.stopPropagation();
-}
-
 function isTextInputTarget(target: EventTarget | null): boolean {
   if (target instanceof HTMLTextAreaElement) return true;
   if (target instanceof HTMLInputElement) return true;
@@ -516,6 +509,7 @@ export function StrokeSplineOverlay({
       if (isSecondaryPointerEvent(event)) {
         return;
       }
+      event.stopPropagation();
       if (disabled || !onBeginTransformDrag || !frameQuad || !frameBounds) {
         return;
       }
@@ -612,14 +606,7 @@ export function StrokeSplineOverlay({
   }
 
   return (
-    <div
-      ref={rootRef}
-      className="stroke-spline-overlay"
-      onPointerDown={stopPrimaryPointerPropagation}
-      onPointerMove={stopPointerPropagation}
-      onPointerUp={stopPointerPropagation}
-      onPointerCancel={stopPointerPropagation}
-    >
+    <div ref={rootRef} className="stroke-spline-overlay">
       <svg
         className="stroke-spline-overlay__svg"
         aria-hidden="true"
@@ -759,6 +746,10 @@ export function StrokeSplineOverlay({
       <div
         ref={toolbarRef}
         className="stroke-spline-overlay__toolbar mica-panel"
+        onPointerDown={stopPointerPropagation}
+        onPointerUp={stopPointerPropagation}
+        onPointerMove={stopPointerPropagation}
+        onPointerCancel={stopPointerPropagation}
         style={{
           left: toolbarPosition.left,
           top: toolbarPosition.top,

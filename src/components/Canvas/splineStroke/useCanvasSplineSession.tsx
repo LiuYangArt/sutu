@@ -28,7 +28,9 @@ interface UseCanvasSplineSessionParams {
   commitLabel: string;
   cancelLabel: string;
   closedLabel: string;
+  suspendAutoCommitForTemporaryEyedropper?: boolean;
   brushConfigCommitRevision: number;
+  liveBrushSyncToken: string;
   getBrushConfig: () => BrushRenderConfig;
 }
 
@@ -44,6 +46,28 @@ interface UseCanvasSplineSessionResult {
   isEditingActive: () => boolean;
 }
 
+interface EditingSessionBrushSyncState {
+  lastAppliedRevision: number | null;
+  lastAppliedLiveToken: string | null;
+  wasEditing: boolean;
+}
+
+function createEditingSessionBrushSyncState(): EditingSessionBrushSyncState {
+  return {
+    lastAppliedRevision: null,
+    lastAppliedLiveToken: null,
+    wasEditing: false,
+  };
+}
+
+function resetEditingSessionBrushSyncState(
+  state: EditingSessionBrushSyncState
+): EditingSessionBrushSyncState {
+  state.lastAppliedRevision = null;
+  state.lastAppliedLiveToken = null;
+  return state;
+}
+
 export function useCanvasSplineSession({
   activeLayerId,
   currentTool,
@@ -57,7 +81,9 @@ export function useCanvasSplineSession({
   commitLabel,
   cancelLabel,
   closedLabel,
+  suspendAutoCommitForTemporaryEyedropper = false,
   brushConfigCommitRevision,
+  liveBrushSyncToken,
   getBrushConfig,
 }: UseCanvasSplineSessionParams): UseCanvasSplineSessionResult {
   const [hoverHandle, setHoverHandle] = useState<TransformHandleKind>('none');
@@ -65,15 +91,9 @@ export function useCanvasSplineSession({
   const syncRenderBrushSnapshotRef = useRef<
     ReturnType<typeof useLastStrokeSplineSession>['syncRenderBrushSnapshot']
   >(() => false);
-  const editingSessionRevisionRef = useRef<{
-    sessionId: number;
-    lastAppliedRevision: number | null;
-    wasEditing: boolean;
-  }>({
-    sessionId: 0,
-    lastAppliedRevision: null,
-    wasEditing: false,
-  });
+  const editingSessionSyncRef = useRef<EditingSessionBrushSyncState>(
+    createEditingSessionBrushSyncState()
+  );
   const {
     state,
     canLocalUndo,
@@ -95,6 +115,7 @@ export function useCanvasSplineSession({
   } = useLastStrokeSplineSession({
     activeLayerId,
     currentTool,
+    suspendAutoCommitForTemporaryEyedropper,
     abortCurrentStroke,
     renderSyntheticStrokePreview,
     applySyntheticStroke,
@@ -110,6 +131,8 @@ export function useCanvasSplineSession({
   }, [syncRenderBrushSnapshot]);
 
   const editingActive = state.status === 'editing' || state.status === 'applying';
+  const canSyncBrushConfigToSplineSession =
+    editingActive && !!state.capture && currentTool === state.capture.tool;
 
   useEffect(() => {
     if (!editingActive) {
@@ -118,27 +141,29 @@ export function useCanvasSplineSession({
   }, [editingActive]);
 
   useEffect(() => {
-    const revisionState = editingSessionRevisionRef.current;
-    if (editingActive && !revisionState.wasEditing) {
-      revisionState.sessionId += 1;
-      revisionState.lastAppliedRevision = null;
+    const syncState = editingSessionSyncRef.current;
+    if (editingActive && !syncState.wasEditing) {
+      resetEditingSessionBrushSyncState(syncState);
     } else if (!editingActive) {
-      revisionState.lastAppliedRevision = null;
+      resetEditingSessionBrushSyncState(syncState);
     }
-    revisionState.wasEditing = editingActive;
+    syncState.wasEditing = editingActive;
   }, [editingActive]);
 
   useEffect(() => {
-    if (!editingActive) {
+    if (!canSyncBrushConfigToSplineSession) {
       return;
     }
-    const revisionState = editingSessionRevisionRef.current;
-    if (revisionState.lastAppliedRevision === brushConfigCommitRevision) {
+    const syncState = editingSessionSyncRef.current;
+    const revisionChanged = syncState.lastAppliedRevision !== brushConfigCommitRevision;
+    const liveTokenChanged = syncState.lastAppliedLiveToken !== liveBrushSyncToken;
+    if (!revisionChanged && !liveTokenChanged) {
       return;
     }
-    revisionState.lastAppliedRevision = brushConfigCommitRevision;
+    syncState.lastAppliedRevision = brushConfigCommitRevision;
+    syncState.lastAppliedLiveToken = liveBrushSyncToken;
     syncRenderBrushSnapshotRef.current(getBrushConfigRef.current());
-  }, [brushConfigCommitRevision, editingActive]);
+  }, [brushConfigCommitRevision, canSyncBrushConfigToSplineSession, liveBrushSyncToken]);
 
   const overlay = useMemo(() => {
     if (state.status === 'idle' || !state.spline) {
