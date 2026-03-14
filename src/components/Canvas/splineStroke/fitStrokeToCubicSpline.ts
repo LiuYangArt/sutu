@@ -35,6 +35,7 @@ interface ArcLengthInfo {
 interface ExtremumCandidate {
   index: number;
   score: number;
+  signedTurn: number;
 }
 
 function distance(a: Point2D, b: Point2D): number {
@@ -45,19 +46,19 @@ function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }
 
-function dot(a: Point2D, b: Point2D): number {
-  return a.x * b.x + a.y * b.y;
-}
-
-function normalizeVector(x: number, y: number): Point2D | null {
-  const length = Math.hypot(x, y);
-  if (length <= 1e-6) {
-    return null;
+function computeSignedTurn(previous: Point2D, point: Point2D, next: Point2D): number {
+  const inDx = point.x - previous.x;
+  const inDy = point.y - previous.y;
+  const outDx = next.x - point.x;
+  const outDy = next.y - point.y;
+  const inLength = Math.hypot(inDx, inDy);
+  const outLength = Math.hypot(outDx, outDy);
+  if (inLength <= 1e-6 || outLength <= 1e-6) {
+    return 0;
   }
-  return {
-    x: x / length,
-    y: y / length,
-  };
+  const cross = inDx * outDy - inDy * outDx;
+  const dot = inDx * outDx + inDy * outDy;
+  return Math.atan2(cross, dot);
 }
 
 function perpendicularDistance(point: Point2D, lineStart: Point2D, lineEnd: Point2D): number {
@@ -187,125 +188,59 @@ function smoothPoints(points: Point2D[], closed: boolean, passes: number): Point
   return current;
 }
 
-function resolveOpenStrokeAxis(points: Point2D[]): Point2D {
-  const start = points[0]!;
-  const end = points[points.length - 1]!;
-  const direct = normalizeVector(end.x - start.x, end.y - start.y);
-  if (direct) {
-    return direct;
-  }
-
-  for (let index = points.length - 1; index > 0; index -= 1) {
-    const candidate = normalizeVector(points[index]!.x - start.x, points[index]!.y - start.y);
-    if (candidate) {
-      return candidate;
-    }
-  }
-
-  return { x: 1, y: 0 };
-}
-
-function buildNormalValues(points: Point2D[]): number[] {
-  const origin = points[0]!;
-  const axis = resolveOpenStrokeAxis(points);
-  const normal = { x: -axis.y, y: axis.x };
-  return points.map((point) => dot({ x: point.x - origin.x, y: point.y - origin.y }, normal));
-}
-
-function resolveSlopeSign(value: number, epsilon: number): number {
-  if (value > epsilon) return 1;
-  if (value < -epsilon) return -1;
-  return 0;
-}
-
-function buildExtremaCandidates(values: number[], minProminencePx: number): ExtremumCandidate[] {
-  if (values.length <= 2) {
+function buildTurnCandidates(points: Point2D[], minTurnAngleRad: number): ExtremumCandidate[] {
+  if (points.length <= 2) {
     return [];
   }
 
-  const maxAbsValue = values.reduce((best, value) => Math.max(best, Math.abs(value)), 0);
-  if (maxAbsValue < minProminencePx) {
-    return [];
+  const absTurns = new Array<number>(points.length).fill(0);
+  const signedTurns = new Array<number>(points.length).fill(0);
+  const baseScores = new Array<number>(points.length).fill(0);
+  for (let index = 1; index < points.length - 1; index += 1) {
+    const previous = points[index - 1]!;
+    const point = points[index]!;
+    const next = points[index + 1]!;
+    const signedTurn = computeSignedTurn(previous, point, next);
+    const absTurn = Math.abs(signedTurn);
+    absTurns[index] = absTurn;
+    signedTurns[index] = signedTurn;
+    const inLength = distance(previous, point);
+    const outLength = distance(point, next);
+    const bend = perpendicularDistance(point, previous, next);
+    baseScores[index] = absTurn * Math.min(inLength, outLength) + bend * 0.42;
   }
 
-  const slopeEpsilon = Math.max(0.4, maxAbsValue * 0.015);
-  const prominenceThreshold = Math.max(minProminencePx, maxAbsValue * 0.22);
-  const candidates: ExtremumCandidate[] = [];
-  const deltas = values.slice(1).map((value, index) => value - values[index]!);
-
-  const findPreviousTrend = (pivot: number): number => {
-    for (let index = pivot - 1; index >= 0; index -= 1) {
-      const sign = resolveSlopeSign(deltas[index]!, slopeEpsilon);
-      if (sign !== 0) {
-        return sign;
-      }
-    }
-    return 0;
-  };
-
-  const findNextTrend = (pivot: number): number => {
-    for (let index = pivot; index < deltas.length; index += 1) {
-      const sign = resolveSlopeSign(deltas[index]!, slopeEpsilon);
-      if (sign !== 0) {
-        return sign;
-      }
-    }
-    return 0;
-  };
-
-  for (let index = 1; index < values.length - 1; index += 1) {
-    const before = findPreviousTrend(index);
-    const after = findNextTrend(index);
-    if (before === 0 || after === 0 || before === after) {
+  const output: ExtremumCandidate[] = [];
+  for (let index = 1; index < points.length - 1; index += 1) {
+    const absTurn = absTurns[index]!;
+    if (absTurn < minTurnAngleRad) {
       continue;
     }
-    const score = Math.abs(values[index]!);
-    if (score < prominenceThreshold) {
-      continue;
-    }
-    candidates.push({
+    output.push({
       index,
-      score,
+      score: baseScores[index]!,
+      signedTurn: signedTurns[index]!,
     });
   }
 
-  if (candidates.length > 0) {
-    const merged: ExtremumCandidate[] = [];
-    let currentCluster: ExtremumCandidate[] = [candidates[0]!];
-
-    for (let index = 1; index < candidates.length; index += 1) {
-      const candidate = candidates[index]!;
-      const previous = currentCluster[currentCluster.length - 1]!;
-      const previousSign = Math.sign(values[previous.index]!);
-      const nextSign = Math.sign(values[candidate.index]!);
-      if (previousSign !== 0 && previousSign === nextSign) {
-        currentCluster.push(candidate);
-        continue;
-      }
-      currentCluster.sort((left, right) => right.score - left.score);
-      merged.push(currentCluster[0]!);
-      currentCluster = [candidate];
-    }
-
-    currentCluster.sort((left, right) => right.score - left.score);
-    merged.push(currentCluster[0]!);
-    return merged;
+  if (output.length > 0) {
+    return output;
   }
 
   let bestIndex = -1;
   let bestScore = 0;
-  for (let index = 1; index < values.length - 1; index += 1) {
-    const score = Math.abs(values[index]!);
-    if (score > bestScore) {
-      bestScore = score;
+  for (let index = 1; index < points.length - 1; index += 1) {
+    if (baseScores[index]! > bestScore) {
+      bestScore = baseScores[index]!;
       bestIndex = index;
     }
   }
-  if (bestIndex >= 0 && bestScore >= prominenceThreshold) {
+  if (bestIndex >= 0 && absTurns[bestIndex]! >= minTurnAngleRad * 0.75) {
     return [
       {
         index: bestIndex,
-        score: bestScore,
+        score: baseScores[bestIndex]!,
+        signedTurn: signedTurns[bestIndex]!,
       },
     ];
   }
@@ -324,31 +259,46 @@ function selectTurnIndices(
 
   const pathLength = computePathLength(points, false);
   const arcInfo = buildArcLengthInfo(points, false);
-  const values = buildNormalValues(points);
-  const minProminencePx = Math.max(8, minAnchorSpacingPx * 0.35, pathLength * 0.015);
-  const candidates = buildExtremaCandidates(values, minProminencePx).sort(
+  const minTurnAngleRad = 0.03;
+  const candidates = buildTurnCandidates(points, minTurnAngleRad).sort(
     (left, right) => right.score - left.score
   );
-  const maxTurnCount = Math.max(0, maxAnchors - 2);
-  const spacingThreshold = Math.max(minAnchorSpacingPx, pathLength * 0.12);
-  const selected: number[] = [];
+  const maxTurnCount = Math.max(0, Math.min(maxAnchors - 2, 4));
+  const strongestScore = candidates[0]?.score ?? 0;
+  const minAcceptedScore = strongestScore * 0.33;
+  const spacingThreshold = Math.max(minAnchorSpacingPx * 1.1, pathLength * 0.14);
+  const hardClusterThreshold = Math.max(10, spacingThreshold * 0.6);
+  const selected: ExtremumCandidate[] = [];
 
   for (const candidate of candidates) {
+    if (candidate.score < minAcceptedScore) {
+      break;
+    }
     if (selected.length >= maxTurnCount) {
       break;
     }
-    if (
-      selected.some(
-        (existingIndex) =>
-          arcDistanceBetween(existingIndex, candidate.index, arcInfo, false) < spacingThreshold
-      )
-    ) {
+    const overlapsCluster = selected.some((existingCandidate) => {
+      const arcDistance = arcDistanceBetween(
+        existingCandidate.index,
+        candidate.index,
+        arcInfo,
+        false
+      );
+      if (arcDistance < hardClusterThreshold) {
+        return true;
+      }
+      const sameDirection =
+        Math.sign(existingCandidate.signedTurn) !== 0 &&
+        Math.sign(existingCandidate.signedTurn) === Math.sign(candidate.signedTurn);
+      return sameDirection && arcDistance < spacingThreshold;
+    });
+    if (overlapsCluster) {
       continue;
     }
-    selected.push(candidate.index);
+    selected.push(candidate);
   }
 
-  return selected.sort((left, right) => left - right);
+  return selected.map((candidate) => candidate.index).sort((left, right) => left - right);
 }
 
 function buildOpenPathRoles(anchorCount: number): SplineAnchorRole[] {

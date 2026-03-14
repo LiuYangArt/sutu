@@ -117,6 +117,7 @@ export function useLastStrokeSplineSession({
   const cancelingRef = useRef(false);
   const undoStackRef = useRef<SplinePathModel[]>([]);
   const redoStackRef = useRef<SplinePathModel[]>([]);
+  const lastPreviewSplineRef = useRef<SplinePathModel | null>(null);
 
   const commitState = useCallback((nextState: LastStrokeSplineSessionState) => {
     stateRef.current = nextState;
@@ -342,8 +343,8 @@ export function useLastStrokeSplineSession({
   );
 
   const applySplinePath = useCallback(
-    (mutator: (path: SplinePathModel) => SplinePathModel): SplinePathModel | null => {
-      let nextPath: SplinePathModel | null = null;
+    (mutator: (path: SplinePathModel) => SplinePathModel): boolean => {
+      let changed = false;
       updateState((prev) => {
         if (prev.status === 'idle' || !prev.spline) {
           return prev;
@@ -353,18 +354,15 @@ export function useLastStrokeSplineSession({
         if (areSplinePathsEqual(prev.spline, produced)) {
           return prev;
         }
-        nextPath = produced;
+        changed = true;
         return {
           ...prev,
           spline: produced,
         };
       });
-      if (nextPath) {
-        schedulePreviewRebuild();
-      }
-      return nextPath;
+      return changed;
     },
-    [schedulePreviewRebuild, updateState]
+    [updateState]
   );
 
   const moveAnchor = useCallback(
@@ -448,10 +446,9 @@ export function useLastStrokeSplineSession({
           spline: nextPath,
         };
       });
-      schedulePreviewRebuild();
       pushLocalSnapshot(nextPath);
     },
-    [pushLocalSnapshot, schedulePreviewRebuild, updateState]
+    [pushLocalSnapshot, updateState]
   );
 
   const finalizePendingEdit = useCallback((): boolean => {
@@ -483,9 +480,8 @@ export function useLastStrokeSplineSession({
         spline: cloneSplinePath(previous),
       };
     });
-    schedulePreviewRebuild();
     return true;
-  }, [schedulePreviewRebuild, syncHistoryVersion, updateState]);
+  }, [syncHistoryVersion, updateState]);
 
   const redoLocal = useCallback((): boolean => {
     const current = stateRef.current;
@@ -507,9 +503,8 @@ export function useLastStrokeSplineSession({
         spline: cloneSplinePath(next),
       };
     });
-    schedulePreviewRebuild();
     return true;
-  }, [schedulePreviewRebuild, syncHistoryVersion, updateState]);
+  }, [syncHistoryVersion, updateState]);
 
   const isEditingActive = useCallback(() => {
     return isEditingStatus(stateRef.current.status);
@@ -524,6 +519,22 @@ export function useLastStrokeSplineSession({
       void cancelSession('context-changed');
     }
   }, [activeLayerId, cancelSession, currentTool]);
+
+  useEffect(() => {
+    const current = stateRef.current;
+    if (current.status === 'idle' || !current.spline) {
+      lastPreviewSplineRef.current = null;
+      return;
+    }
+    if (
+      lastPreviewSplineRef.current &&
+      areSplinePathsEqual(lastPreviewSplineRef.current, current.spline)
+    ) {
+      return;
+    }
+    lastPreviewSplineRef.current = cloneSplinePath(current.spline);
+    schedulePreviewRebuild();
+  }, [schedulePreviewRebuild, state.spline, state.status]);
 
   useEffect(() => {
     return () => {

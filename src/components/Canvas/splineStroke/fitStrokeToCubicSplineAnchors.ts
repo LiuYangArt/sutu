@@ -6,8 +6,9 @@ export interface SplineSourcePoint {
 }
 
 const TURN_ROLE_MIN_ANGLE = 0.34;
-const TURN_HANDLE_LENGTH_RATIO = 0.88;
-const SUPPORT_HANDLE_LENGTH_RATIO = 0.36;
+const TURN_HANDLE_RATIO_MAX = 0.62;
+const TURN_HANDLE_RATIO_MIN = 0.22;
+const SUPPORT_HANDLE_LENGTH_RATIO = 0.3;
 
 function distance(a: SplineSourcePoint, b: SplineSourcePoint): number {
   return Math.hypot(a.x - b.x, a.y - b.y);
@@ -108,7 +109,11 @@ function buildMirroredHandles(
     normalizeVector(point.x - previous.x, point.y - previous.y) ?? { x: 1, y: 0 };
   const previousDistance = distance(previous, point);
   const nextDistance = distance(point, next);
-  const handleLength = Math.max(0.01, Math.min(previousDistance, nextDistance) * ratio);
+  const shortSegment = Math.max(0.01, Math.min(previousDistance, nextDistance));
+  const longSegment = Math.max(shortSegment, Math.max(previousDistance, nextDistance));
+  const balance = shortSegment / longSegment;
+  const adjustedRatio = ratio * (0.72 + balance * 0.28);
+  const handleLength = Math.max(0.01, shortSegment * adjustedRatio);
   return {
     handleIn: {
       x: point.x - tangent.x * handleLength,
@@ -139,7 +144,9 @@ function buildAnchorHandles(
 
   if (role === 'turn') {
     const turnAngle = computeTurnAngle(previous, point, next);
-    const lengthRatio = clamp(TURN_HANDLE_LENGTH_RATIO - (turnAngle / Math.PI) * 0.14, 0.7, 0.92);
+    const turnSeverity = clamp(turnAngle / Math.PI, 0, 1);
+    const lengthRatio =
+      TURN_HANDLE_RATIO_MAX * (1 - turnSeverity) + TURN_HANDLE_RATIO_MIN * turnSeverity;
     return {
       ...buildMirroredHandles(previous, point, next, lengthRatio),
       kind: 'smooth',
