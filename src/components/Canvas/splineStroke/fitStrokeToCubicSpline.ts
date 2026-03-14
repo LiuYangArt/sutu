@@ -24,6 +24,16 @@ export const DEFAULT_CLOSE_THRESHOLD_PX = 6;
 const DEFAULT_MIN_ANCHOR_SPACING_PX = 28;
 const DEFAULT_SMOOTHING_PASSES = 3;
 const DUPLICATE_EPSILON_PX = 0.35;
+const MIN_TURN_ANGLE_RAD = 0.03;
+const TURN_SCORE_ACCEPT_RATIO = 0.33;
+const MAX_OPEN_STROKE_TURN_COUNT = 4;
+const DIRECTION_SWITCH_RELIABILITY_RATIO = 0.62;
+const SPACING_FACTOR_BY_MIN_SPACING = 1.15;
+const SPACING_FACTOR_BY_PATH_LENGTH = 0.17;
+const HARD_CLUSTER_MIN_PX = 12;
+const HARD_CLUSTER_FACTOR = 0.68;
+const SAME_DIRECTION_CLUSTER_PATH_RATIO_SWITCHED = 0.28;
+const SAME_DIRECTION_CLUSTER_PATH_RATIO_SINGLE = 0.5;
 
 type Point2D = SplineSourcePoint;
 
@@ -248,6 +258,30 @@ function buildTurnCandidates(points: Point2D[], minTurnAngleRad: number): Extrem
   return [];
 }
 
+function getDirectionalStrongestScores(candidates: ExtremumCandidate[]): {
+  positive: number;
+  negative: number;
+} {
+  let positive = 0;
+  let negative = 0;
+  for (const candidate of candidates) {
+    if (candidate.signedTurn > 0) {
+      positive = Math.max(positive, candidate.score);
+      continue;
+    }
+    if (candidate.signedTurn < 0) {
+      negative = Math.max(negative, candidate.score);
+    }
+  }
+  return { positive, negative };
+}
+
+function isSameTurnDirection(left: ExtremumCandidate, right: ExtremumCandidate): boolean {
+  const leftSign = Math.sign(left.signedTurn);
+  const rightSign = Math.sign(right.signedTurn);
+  return leftSign !== 0 && leftSign === rightSign;
+}
+
 function selectTurnIndices(
   points: Point2D[],
   maxAnchors: number,
@@ -259,31 +293,33 @@ function selectTurnIndices(
 
   const pathLength = computePathLength(points, false);
   const arcInfo = buildArcLengthInfo(points, false);
-  const minTurnAngleRad = 0.03;
-  const candidates = buildTurnCandidates(points, minTurnAngleRad).sort(
+  const candidates = buildTurnCandidates(points, MIN_TURN_ANGLE_RAD).sort(
     (left, right) => right.score - left.score
   );
-  const maxTurnCount = Math.max(0, Math.min(maxAnchors - 2, 4));
+  const maxTurnCount = Math.max(0, Math.min(maxAnchors - 2, MAX_OPEN_STROKE_TURN_COUNT));
   const strongestScore = candidates[0]?.score ?? 0;
-  const minAcceptedScore = strongestScore * 0.33;
-  const strongestPositiveScore = candidates.reduce((best, candidate) => {
-    if (candidate.signedTurn <= 0) return best;
-    return Math.max(best, candidate.score);
-  }, 0);
-  const strongestNegativeScore = candidates.reduce((best, candidate) => {
-    if (candidate.signedTurn >= 0) return best;
-    return Math.max(best, candidate.score);
-  }, 0);
-  const dominantDirectionScore = Math.max(strongestPositiveScore, strongestNegativeScore);
-  const weakerDirectionScore = Math.min(strongestPositiveScore, strongestNegativeScore);
+  const minAcceptedScore = strongestScore * TURN_SCORE_ACCEPT_RATIO;
+  const directionalScores = getDirectionalStrongestScores(candidates);
+  const dominantDirectionScore = Math.max(directionalScores.positive, directionalScores.negative);
+  const weakerDirectionScore = Math.min(directionalScores.positive, directionalScores.negative);
   const hasReliableDirectionSwitch =
-    weakerDirectionScore >= dominantDirectionScore * 0.62 && dominantDirectionScore > 0;
+    weakerDirectionScore >= dominantDirectionScore * DIRECTION_SWITCH_RELIABILITY_RATIO &&
+    dominantDirectionScore > 0;
   const dynamicTurnLimit = hasReliableDirectionSwitch ? maxTurnCount : Math.min(maxTurnCount, 1);
-  const spacingThreshold = Math.max(minAnchorSpacingPx * 1.15, pathLength * 0.17);
-  const hardClusterThreshold = Math.max(12, spacingThreshold * 0.68);
+  const spacingThreshold = Math.max(
+    minAnchorSpacingPx * SPACING_FACTOR_BY_MIN_SPACING,
+    pathLength * SPACING_FACTOR_BY_PATH_LENGTH
+  );
+  const hardClusterThreshold = Math.max(
+    HARD_CLUSTER_MIN_PX,
+    spacingThreshold * HARD_CLUSTER_FACTOR
+  );
   const sameDirectionClusterThreshold = Math.max(
     spacingThreshold,
-    pathLength * (hasReliableDirectionSwitch ? 0.28 : 0.5)
+    pathLength *
+      (hasReliableDirectionSwitch
+        ? SAME_DIRECTION_CLUSTER_PATH_RATIO_SWITCHED
+        : SAME_DIRECTION_CLUSTER_PATH_RATIO_SINGLE)
   );
   const selected: ExtremumCandidate[] = [];
 
@@ -304,10 +340,10 @@ function selectTurnIndices(
       if (arcDistance < hardClusterThreshold) {
         return true;
       }
-      const sameDirection =
-        Math.sign(existingCandidate.signedTurn) !== 0 &&
-        Math.sign(existingCandidate.signedTurn) === Math.sign(candidate.signedTurn);
-      return sameDirection && arcDistance < sameDirectionClusterThreshold;
+      return (
+        isSameTurnDirection(existingCandidate, candidate) &&
+        arcDistance < sameDirectionClusterThreshold
+      );
     });
     if (overlapsCluster) {
       continue;

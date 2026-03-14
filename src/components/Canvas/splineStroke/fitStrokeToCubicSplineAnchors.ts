@@ -9,6 +9,9 @@ const TURN_ROLE_MIN_ANGLE = 0.34;
 const TURN_HANDLE_RATIO_MAX = 0.68;
 const TURN_HANDLE_RATIO_MIN = 0.26;
 const SUPPORT_HANDLE_LENGTH_RATIO = 0.3;
+const MIN_HANDLE_LENGTH = 0.01;
+const TURN_BALANCE_RATIO_BASE = 0.8;
+const TURN_BALANCE_RATIO_SCALE = 0.2;
 
 function distance(a: SplineSourcePoint, b: SplineSourcePoint): number {
   return Math.hypot(a.x - b.x, a.y - b.y);
@@ -54,6 +57,11 @@ function computeTurnAngle(
   next: SplineSourcePoint
 ): number {
   return Math.abs(computeSignedTurn(previous, point, next));
+}
+
+function resolveTurnHandleRatio(turnAngle: number): number {
+  const turnSeverity = clamp(turnAngle / Math.PI, 0, 1);
+  return TURN_HANDLE_RATIO_MAX * (1 - turnSeverity) + TURN_HANDLE_RATIO_MIN * turnSeverity;
 }
 
 function normalizeOpenBlueprint(
@@ -109,11 +117,11 @@ function buildMirroredHandles(
     normalizeVector(point.x - previous.x, point.y - previous.y) ?? { x: 1, y: 0 };
   const previousDistance = distance(previous, point);
   const nextDistance = distance(point, next);
-  const shortSegment = Math.max(0.01, Math.min(previousDistance, nextDistance));
+  const shortSegment = Math.max(MIN_HANDLE_LENGTH, Math.min(previousDistance, nextDistance));
   const longSegment = Math.max(shortSegment, Math.max(previousDistance, nextDistance));
   const balance = shortSegment / longSegment;
-  const adjustedRatio = ratio * (0.8 + balance * 0.2);
-  const handleLength = Math.max(0.01, shortSegment * adjustedRatio);
+  const adjustedRatio = ratio * (TURN_BALANCE_RATIO_BASE + balance * TURN_BALANCE_RATIO_SCALE);
+  const handleLength = Math.max(MIN_HANDLE_LENGTH, shortSegment * adjustedRatio);
   return {
     handleIn: {
       x: point.x - tangent.x * handleLength,
@@ -144,9 +152,7 @@ function buildAnchorHandles(
 
   if (role === 'turn') {
     const turnAngle = computeTurnAngle(previous, point, next);
-    const turnSeverity = clamp(turnAngle / Math.PI, 0, 1);
-    const lengthRatio =
-      TURN_HANDLE_RATIO_MAX * (1 - turnSeverity) + TURN_HANDLE_RATIO_MIN * turnSeverity;
+    const lengthRatio = resolveTurnHandleRatio(turnAngle);
     return {
       ...buildMirroredHandles(previous, point, next, lengthRatio),
       kind: 'smooth',

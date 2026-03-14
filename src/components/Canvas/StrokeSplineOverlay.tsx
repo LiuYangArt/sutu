@@ -46,10 +46,20 @@ const HANDLE_HIT_RADIUS = 6;
 const ANCHOR_HIT_SIZE = 14;
 const ANCHOR_HIT_HALF = ANCHOR_HIT_SIZE / 2;
 
+function stopPointerPropagation(event: React.PointerEvent<HTMLElement>): void {
+  event.stopPropagation();
+}
+
 function isTextInputTarget(target: EventTarget | null): boolean {
   if (target instanceof HTMLTextAreaElement) return true;
   if (target instanceof HTMLInputElement) return true;
   return target instanceof HTMLElement && target.isContentEditable;
+}
+
+function isPlainEnter(event: KeyboardEvent): boolean {
+  return (
+    event.code === 'Enter' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey
+  );
 }
 
 function toScreenX(canvasX: number, scale: number, offsetX: number): number {
@@ -193,13 +203,7 @@ export function StrokeSplineOverlay({
         onCancel();
         return;
       }
-      if (
-        event.code === 'Enter' &&
-        !event.ctrlKey &&
-        !event.metaKey &&
-        !event.altKey &&
-        !event.shiftKey
-      ) {
+      if (isPlainEnter(event)) {
         event.preventDefault();
         event.stopPropagation();
         onCommit();
@@ -219,18 +223,10 @@ export function StrokeSplineOverlay({
   return (
     <div
       className="stroke-spline-overlay"
-      onPointerDown={(event) => {
-        event.stopPropagation();
-      }}
-      onPointerMove={(event) => {
-        event.stopPropagation();
-      }}
-      onPointerUp={(event) => {
-        event.stopPropagation();
-      }}
-      onPointerCancel={(event) => {
-        event.stopPropagation();
-      }}
+      onPointerDown={stopPointerPropagation}
+      onPointerMove={stopPointerPropagation}
+      onPointerUp={stopPointerPropagation}
+      onPointerCancel={stopPointerPropagation}
     >
       <svg className="stroke-spline-overlay__svg" aria-hidden="true">
         <path className="stroke-spline-overlay__path" d={pathD} />
