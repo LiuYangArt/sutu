@@ -169,7 +169,7 @@ export function useLastStrokeSplineSession({
   closeThresholdPx = DEFAULT_CLOSE_THRESHOLD_PX,
 }: UseLastStrokeSplineSessionParams) {
   const [state, setState] = useState<LastStrokeSplineSessionState>(IDLE_STATE);
-  const [historyVersion, setHistoryVersion] = useState(0);
+  const [, setHistoryVersion] = useState(0);
 
   const stateRef = useRef<LastStrokeSplineSessionState>(IDLE_STATE);
   const previewRafRef = useRef<number | null>(null);
@@ -749,7 +749,6 @@ export function useLastStrokeSplineSession({
       cancelSession,
       commitSession,
       finalizePendingEdit,
-      historyVersion,
       isEditingActive,
       moveAnchor,
       moveHandle,

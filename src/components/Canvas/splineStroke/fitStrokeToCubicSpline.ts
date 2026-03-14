@@ -27,7 +27,7 @@ const DEFAULT_SMOOTHING_PASSES = 3;
 const DUPLICATE_EPSILON_PX = 0.35;
 const MIN_TURN_ANGLE_RAD = 0.03;
 const TURN_SCORE_ACCEPT_RATIO = 0.33;
-const MAX_OPEN_STROKE_TURN_COUNT = 4;
+const MAX_OPEN_STROKE_TURN_COUNT = 6;
 const DIRECTION_SWITCH_RELIABILITY_RATIO = 0.62;
 const SPACING_FACTOR_BY_MIN_SPACING = 1.15;
 const SPACING_FACTOR_BY_PATH_LENGTH = 0.17;
@@ -44,6 +44,11 @@ const FORCE_CLOSE_NEAR_LOOP_TOTAL_TURN_MIN_RAD = Math.PI * 1.1;
 const FORCE_CLOSE_NEAR_LOOP_MIN_PATH_LENGTH_PX = 80;
 const ELLIPSE_ARC_KAPPA = (4 / 3) * Math.tan(Math.PI / 8);
 const ELLIPSE_MIN_RADIUS_PX = 4;
+const DENSE_TURN_CANDIDATE_COUNT_MIN = 7;
+const DENSE_TURN_SPACING_FACTOR_BY_MIN_SPACING = 0.88;
+const DENSE_TURN_SPACING_FACTOR_BY_PATH_LENGTH = 0.11;
+const DENSE_TURN_HARD_CLUSTER_FACTOR = 0.52;
+const ALTERNATING_TURN_SCORE_FACTOR = 0.78;
 
 type Point2D = SplineSourcePoint;
 
@@ -60,8 +65,6 @@ interface ExtremumCandidate {
 
 interface OpenStrokeTurnProfile {
   totalAbsTurnRad: number;
-  dominantSignRatio: number;
-  signSwitchCount: number;
   pathLength: number;
   endpointRatio: number;
 }
@@ -69,6 +72,17 @@ interface OpenStrokeTurnProfile {
 interface Vec2 {
   x: number;
   y: number;
+}
+
+interface ScalarBounds {
+  min: number;
+  max: number;
+}
+
+interface TurnSpacingPolicy {
+  spacingByMinAnchor: number;
+  spacingByPathLength: number;
+  hardClusterFactor: number;
 }
 
 function distance(a: Point2D, b: Point2D): number {
@@ -233,6 +247,21 @@ function scale(vector: Vec2, scalar: number): Vec2 {
   return { x: vector.x * scalar, y: vector.y * scalar };
 }
 
+function isFiniteBounds(bounds: ScalarBounds): boolean {
+  return Number.isFinite(bounds.min) && Number.isFinite(bounds.max);
+}
+
+function computeProjectedBounds(points: Point2D[], center: Vec2, axis: Vec2): ScalarBounds {
+  let min = Number.POSITIVE_INFINITY;
+  let max = Number.NEGATIVE_INFINITY;
+  for (const point of points) {
+    const projection = dot({ x: point.x - center.x, y: point.y - center.y }, axis);
+    min = Math.min(min, projection);
+    max = Math.max(max, projection);
+  }
+  return { min, max };
+}
+
 function buildTurnCandidates(points: Point2D[], minTurnAngleRad: number): ExtremumCandidate[] {
   if (points.length <= 2) {
     return [];
@@ -311,6 +340,46 @@ function getDirectionalStrongestScores(candidates: ExtremumCandidate[]): {
   return { positive, negative };
 }
 
+function getDirectionalCandidateCounts(
+  candidates: ExtremumCandidate[],
+  minScore: number
+): { positive: number; negative: number } {
+  let positive = 0;
+  let negative = 0;
+  for (const candidate of candidates) {
+    if (candidate.score < minScore) {
+      continue;
+    }
+    if (candidate.signedTurn > 0) {
+      positive += 1;
+      continue;
+    }
+    if (candidate.signedTurn < 0) {
+      negative += 1;
+    }
+  }
+  return { positive, negative };
+}
+
+function resolveTurnSpacingPolicy(
+  hasAlternatingTurns: boolean,
+  candidateCount: number
+): TurnSpacingPolicy {
+  const useDensePolicy = hasAlternatingTurns && candidateCount >= DENSE_TURN_CANDIDATE_COUNT_MIN;
+  if (!useDensePolicy) {
+    return {
+      spacingByMinAnchor: SPACING_FACTOR_BY_MIN_SPACING,
+      spacingByPathLength: SPACING_FACTOR_BY_PATH_LENGTH,
+      hardClusterFactor: HARD_CLUSTER_FACTOR,
+    };
+  }
+  return {
+    spacingByMinAnchor: DENSE_TURN_SPACING_FACTOR_BY_MIN_SPACING,
+    spacingByPathLength: DENSE_TURN_SPACING_FACTOR_BY_PATH_LENGTH,
+    hardClusterFactor: DENSE_TURN_HARD_CLUSTER_FACTOR,
+  };
+}
+
 function isSameTurnDirection(left: ExtremumCandidate, right: ExtremumCandidate): boolean {
   const leftSign = Math.sign(left.signedTurn);
   const rightSign = Math.sign(right.signedTurn);
@@ -323,38 +392,14 @@ function buildOpenStrokeTurnProfile(points: Point2D[]): OpenStrokeTurnProfile {
   const endpointRatio = pathLength > 1e-6 ? endpointDistance / pathLength : 1;
 
   let totalAbsTurnRad = 0;
-  let positive = 0;
-  let negative = 0;
-  let signSwitchCount = 0;
-  let previousSign = 0;
   for (let index = 1; index < points.length - 1; index += 1) {
     const turn = computeSignedTurn(points[index - 1]!, points[index]!, points[index + 1]!);
     const absTurn = Math.abs(turn);
     totalAbsTurnRad += absTurn;
-    if (absTurn < MIN_TURN_ANGLE_RAD * 0.9) {
-      continue;
-    }
-    const sign = Math.sign(turn);
-    if (sign > 0) {
-      positive += 1;
-    } else if (sign < 0) {
-      negative += 1;
-    }
-    if (previousSign !== 0 && sign !== 0 && previousSign !== sign) {
-      signSwitchCount += 1;
-    }
-    if (sign !== 0) {
-      previousSign = sign;
-    }
   }
-  const directionalCount = positive + negative;
-  const dominantSignRatio =
-    directionalCount > 0 ? Math.max(positive, negative) / directionalCount : 0;
 
   return {
     totalAbsTurnRad,
-    dominantSignRatio,
-    signSwitchCount,
     pathLength,
     endpointRatio,
   };
@@ -394,38 +439,19 @@ function buildClosedEllipseAnchors(points: Point2D[]): SplineAnchor[] {
   let axisU: Vec2 = { x: Math.cos(angle), y: Math.sin(angle) };
   let axisV: Vec2 = { x: -axisU.y, y: axisU.x };
 
-  let minU = Number.POSITIVE_INFINITY;
-  let maxU = Number.NEGATIVE_INFINITY;
-  let minV = Number.POSITIVE_INFINITY;
-  let maxV = Number.NEGATIVE_INFINITY;
-  for (const point of points) {
-    const centered = { x: point.x - mean.x, y: point.y - mean.y };
-    const pu = dot(centered, axisU);
-    const pv = dot(centered, axisV);
-    minU = Math.min(minU, pu);
-    maxU = Math.max(maxU, pu);
-    minV = Math.min(minV, pv);
-    maxV = Math.max(maxV, pv);
-  }
-
-  if (
-    !Number.isFinite(minU) ||
-    !Number.isFinite(minV) ||
-    !Number.isFinite(maxU) ||
-    !Number.isFinite(maxV)
-  ) {
+  let boundsU = computeProjectedBounds(points, mean, axisU);
+  let boundsV = computeProjectedBounds(points, mean, axisV);
+  if (!isFiniteBounds(boundsU) || !isFiniteBounds(boundsV)) {
     axisU = { x: 1, y: 0 };
     axisV = { x: 0, y: 1 };
-    minU = Math.min(...points.map((point) => point.x));
-    maxU = Math.max(...points.map((point) => point.x));
-    minV = Math.min(...points.map((point) => point.y));
-    maxV = Math.max(...points.map((point) => point.y));
+    boundsU = computeProjectedBounds(points, mean, axisU);
+    boundsV = computeProjectedBounds(points, mean, axisV);
   }
 
-  const radiusU = Math.max(ELLIPSE_MIN_RADIUS_PX, (maxU - minU) * 0.5);
-  const radiusV = Math.max(ELLIPSE_MIN_RADIUS_PX, (maxV - minV) * 0.5);
-  const centerU = (maxU + minU) * 0.5;
-  const centerV = (maxV + minV) * 0.5;
+  const radiusU = Math.max(ELLIPSE_MIN_RADIUS_PX, (boundsU.max - boundsU.min) * 0.5);
+  const radiusV = Math.max(ELLIPSE_MIN_RADIUS_PX, (boundsV.max - boundsV.min) * 0.5);
+  const centerU = (boundsU.max + boundsU.min) * 0.5;
+  const centerV = (boundsV.max + boundsV.min) * 0.5;
   const center = add(add(mean, scale(axisU, centerU)), scale(axisV, centerV));
 
   const p0 = add(center, scale(axisU, radiusU));
@@ -560,17 +586,24 @@ function selectTurnIndices(
   const directionalScores = getDirectionalStrongestScores(candidates);
   const dominantDirectionScore = Math.max(directionalScores.positive, directionalScores.negative);
   const weakerDirectionScore = Math.min(directionalScores.positive, directionalScores.negative);
+  const alternatingCounts = getDirectionalCandidateCounts(
+    candidates,
+    strongestScore * ALTERNATING_TURN_SCORE_FACTOR
+  );
+  const hasAlternatingTurns = alternatingCounts.positive >= 2 && alternatingCounts.negative >= 2;
   const hasReliableDirectionSwitch =
-    weakerDirectionScore >= dominantDirectionScore * DIRECTION_SWITCH_RELIABILITY_RATIO &&
-    dominantDirectionScore > 0;
+    (weakerDirectionScore >= dominantDirectionScore * DIRECTION_SWITCH_RELIABILITY_RATIO &&
+      dominantDirectionScore > 0) ||
+    hasAlternatingTurns;
   const dynamicTurnLimit = hasReliableDirectionSwitch ? maxTurnCount : Math.min(maxTurnCount, 2);
+  const spacingPolicy = resolveTurnSpacingPolicy(hasAlternatingTurns, candidates.length);
   const spacingThreshold = Math.max(
-    minAnchorSpacingPx * SPACING_FACTOR_BY_MIN_SPACING,
-    pathLength * SPACING_FACTOR_BY_PATH_LENGTH
+    minAnchorSpacingPx * spacingPolicy.spacingByMinAnchor,
+    pathLength * spacingPolicy.spacingByPathLength
   );
   const hardClusterThreshold = Math.max(
     HARD_CLUSTER_MIN_PX,
-    spacingThreshold * HARD_CLUSTER_FACTOR
+    spacingThreshold * spacingPolicy.hardClusterFactor
   );
   const endpointGuardDistance = Math.max(
     minAnchorSpacingPx * ENDPOINT_GUARD_FACTOR_BY_MIN_SPACING,

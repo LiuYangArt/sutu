@@ -211,4 +211,25 @@ describe('fitStrokeToCubicSpline', () => {
       expect(Number.isFinite(anchor.handleOut.y)).toBe(true);
     }
   });
+
+  it('keeps more turning anchors for dense zigzag skeleton strokes', () => {
+    const points: StrokeCapturePoint[] = [];
+    for (let index = 0; index <= 360; index += 1) {
+      const t = index / 360;
+      const x = 18 + t * 520;
+      const y = 160 + Math.sin(t * Math.PI * 6.2) * 92;
+      points.push(createPoint(x, y));
+    }
+
+    const result = fitStrokeToCubicSpline(points, {
+      maxAnchors: 9,
+      minAnchorSpacingPx: 24,
+    });
+
+    expect(result.path.closed).toBe(false);
+    expect(result.path.anchors.length).toBeGreaterThanOrEqual(7);
+    expect(result.path.anchors.length).toBeLessThanOrEqual(9);
+    const turnCount = result.path.anchors.filter((anchor) => anchor.role === 'turn').length;
+    expect(turnCount).toBeGreaterThanOrEqual(5);
+  });
 });
