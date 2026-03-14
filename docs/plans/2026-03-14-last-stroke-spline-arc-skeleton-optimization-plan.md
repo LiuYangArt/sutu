@@ -348,6 +348,18 @@
 
 当前样例明显不够，需要补一组结构化回归基线。
 
+### 9.0 调试操作文档引用（执行本方案前先统一）
+
+为避免后续“每个人按自己的方式录制/分析”导致结论不可比，执行本方案时统一参考：
+
+1. `docs/debug/spline-lab-debug-workflow.md`
+
+该文档定义了：
+
+1. Debug Panel 中 Spline Lab 的标准操作步骤
+2. JSON artifact 的存储位置与关键字段含义
+3. 指标分析口径（`anchorCount / collapsedHandleNonEndpointCount / maxDistancePx / rmsDistancePx` 等）
+
 ### 9.1 圆弧类
 
 1. 长 `C` 弧
@@ -449,6 +461,7 @@
 
 ## 13. Implementation Plan（中文）
 
+0. 先按 `docs/debug/spline-lab-debug-workflow.md` 统一录制、保存和分析口径，确保后续优化实验可复现可对比。
 1. 先在 `fitStrokeToCubicSpline` 之前增加 rule-based archetype classifier，并输出 `arc / near_loop_arc / multi_turn / generic` 诊断。
 2. 为 `arc / near_loop_arc` 新增 primitive fit 路径，采用圆/椭圆拟合 + 虚拟闭合 + 按扫角分段生成锚点。
 3. 将圆弧类 handle 改为解析解，不再沿用通用 turn handle 经验公式。
