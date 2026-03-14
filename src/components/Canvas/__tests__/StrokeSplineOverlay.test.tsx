@@ -211,4 +211,62 @@ describe('StrokeSplineOverlay', () => {
     fireEvent.pointerMove(svg, { pointerId: 8, clientX: 100, clientY: 200, buttons: 0 });
     expect(onHoverHandleChange).toHaveBeenLastCalledWith('outside-rotate');
   });
+
+  it('does not warn when rerendered with equivalent frame bounds objects', () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const { rerender } = render(
+      <StrokeSplineOverlay
+        spline={spline}
+        frameBounds={{ ...frameBounds }}
+        status="editing"
+        scale={2}
+        offsetX={10}
+        offsetY={20}
+        commitLabel="Commit"
+        cancelLabel="Cancel"
+        closedLabel="Closed"
+        onCommit={vi.fn()}
+        onCancel={vi.fn()}
+        onClosedChange={vi.fn()}
+        onBeginTransformDrag={vi.fn(() => true)}
+        onUpdateTransformDrag={vi.fn(() => true)}
+        onFinishTransformDrag={vi.fn(() => true)}
+        onMoveAnchor={vi.fn()}
+        onMoveHandle={vi.fn()}
+      />
+    );
+
+    for (let index = 0; index < 5; index += 1) {
+      rerender(
+        <StrokeSplineOverlay
+          spline={spline}
+          frameBounds={{ ...frameBounds }}
+          status="editing"
+          scale={2}
+          offsetX={10}
+          offsetY={20}
+          commitLabel="Commit"
+          cancelLabel="Cancel"
+          closedLabel="Closed"
+          onCommit={vi.fn()}
+          onCancel={vi.fn()}
+          onClosedChange={vi.fn()}
+          onBeginTransformDrag={vi.fn(() => true)}
+          onUpdateTransformDrag={vi.fn(() => true)}
+          onFinishTransformDrag={vi.fn(() => true)}
+          onMoveAnchor={vi.fn()}
+          onMoveHandle={vi.fn()}
+        />
+      );
+    }
+
+    expect(
+      consoleError.mock.calls.some(
+        ([firstArg]) =>
+          typeof firstArg === 'string' && firstArg.includes('Maximum update depth exceeded')
+      )
+    ).toBe(false);
+    consoleError.mockRestore();
+  });
 });

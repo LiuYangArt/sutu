@@ -205,6 +205,10 @@ function normalizeSplineTransformHover(kind: TransformHandleKind): TransformHand
   return 'none';
 }
 
+function hasSameToolbarPosition(current: ToolbarPosition, next: ToolbarPosition): boolean {
+  return current.left === next.left && current.top === next.top && current.visible === next.visible;
+}
+
 export function StrokeSplineOverlay({
   spline,
   frameBounds,
@@ -237,6 +241,10 @@ export function StrokeSplineOverlay({
     visible: false,
   });
   const disabled = status === 'applying';
+  const frameX = frameBounds?.x ?? null;
+  const frameY = frameBounds?.y ?? null;
+  const frameWidth = frameBounds?.width ?? null;
+  const frameHeight = frameBounds?.height ?? null;
 
   const pathD = useMemo(() => {
     if (!spline || spline.anchors.length < 2) {
@@ -246,23 +254,29 @@ export function StrokeSplineOverlay({
   }, [offsetX, offsetY, scale, spline]);
 
   const screenFrameBounds = useMemo(() => {
-    if (!frameBounds) {
+    if (frameX === null || frameY === null || frameWidth === null || frameHeight === null) {
       return null;
     }
     return {
-      left: toScreenX(frameBounds.x, scale, offsetX),
-      top: toScreenY(frameBounds.y, scale, offsetY),
-      width: frameBounds.width * scale,
-      height: frameBounds.height * scale,
+      left: toScreenX(frameX, scale, offsetX),
+      top: toScreenY(frameY, scale, offsetY),
+      width: frameWidth * scale,
+      height: frameHeight * scale,
     };
-  }, [frameBounds, offsetX, offsetY, scale]);
+  }, [frameHeight, frameWidth, frameX, frameY, offsetX, offsetY, scale]);
 
   const frameQuad = useMemo(() => {
-    if (!frameBounds) {
+    if (frameX === null || frameY === null || frameWidth === null || frameHeight === null) {
       return null;
     }
-    return buildFrameQuad(frameBounds);
-  }, [frameBounds]);
+    return buildFrameQuad({
+      x: frameX,
+      y: frameY,
+      width: frameWidth,
+      height: frameHeight,
+      inflateBy: frameBounds?.inflateBy ?? 0,
+    });
+  }, [frameBounds?.inflateBy, frameHeight, frameWidth, frameX, frameY]);
 
   const frameHandlePositions = useMemo(() => {
     if (!screenFrameBounds) {
@@ -306,10 +320,13 @@ export function StrokeSplineOverlay({
       Math.max(TOOLBAR_PADDING_PX, rootHeight - toolbarHeight - TOOLBAR_PADDING_PX)
     );
 
-    setToolbarPosition({
-      left,
-      top,
-      visible: true,
+    setToolbarPosition((prev) => {
+      const next = {
+        left,
+        top,
+        visible: true,
+      };
+      return hasSameToolbarPosition(prev, next) ? prev : next;
     });
   }, [screenFrameBounds]);
 

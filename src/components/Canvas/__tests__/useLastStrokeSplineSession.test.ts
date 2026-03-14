@@ -258,4 +258,62 @@ describe('useLastStrokeSplineSession', () => {
       );
     });
   });
+
+  it('skips brush sync when the committed snapshot is value-equivalent', async () => {
+    const renderSyntheticStrokePreview = vi.fn(async () => {});
+    const { result } = renderHook(() =>
+      useLastStrokeSplineSession({
+        activeLayerId: 'layer-1',
+        currentTool: 'brush',
+        abortCurrentStroke: vi.fn(async () => {}),
+        renderSyntheticStrokePreview,
+        applySyntheticStroke: vi.fn(async () => {}),
+      })
+    );
+
+    await act(async () => {
+      await result.current.startSessionFromCapture(createCapture());
+    });
+
+    const previewCallCountBefore = renderSyntheticStrokePreview.mock.calls.length;
+
+    const equivalentSnapshot: BrushRenderConfig = {
+      ...result.current.state.renderBrushSnapshot!,
+    };
+
+    await act(async () => {
+      expect(result.current.syncRenderBrushSnapshot(equivalentSnapshot)).toBe(false);
+    });
+
+    expect(renderSyntheticStrokePreview).toHaveBeenCalledTimes(previewCallCountBefore);
+  });
+
+  it('rebuilds preview while moving spline handle', async () => {
+    const renderSyntheticStrokePreview = vi.fn(async () => {});
+    const { result } = renderHook(() =>
+      useLastStrokeSplineSession({
+        activeLayerId: 'layer-1',
+        currentTool: 'brush',
+        abortCurrentStroke: vi.fn(async () => {}),
+        renderSyntheticStrokePreview,
+        applySyntheticStroke: vi.fn(async () => {}),
+      })
+    );
+
+    await act(async () => {
+      await result.current.startSessionFromCapture(createCapture());
+    });
+
+    const anchor = result.current.state.spline!.anchors[1]!;
+    const before = renderSyntheticStrokePreview.mock.calls.length;
+
+    act(() => {
+      result.current.moveHandle(anchor.id, 'in', anchor.handleIn.x + 16, anchor.handleIn.y + 8);
+      result.current.moveHandle(anchor.id, 'in', anchor.handleIn.x + 26, anchor.handleIn.y + 16);
+    });
+
+    await waitFor(() => {
+      expect(renderSyntheticStrokePreview.mock.calls.length).toBeGreaterThan(before);
+    });
+  });
 });

@@ -62,6 +62,18 @@ export function useCanvasSplineSession({
 }: UseCanvasSplineSessionParams): UseCanvasSplineSessionResult {
   const [hoverHandle, setHoverHandle] = useState<TransformHandleKind>('none');
   const getBrushConfigRef = useRef(getBrushConfig);
+  const syncRenderBrushSnapshotRef = useRef<
+    ReturnType<typeof useLastStrokeSplineSession>['syncRenderBrushSnapshot']
+  >(() => false);
+  const editingSessionRevisionRef = useRef<{
+    sessionId: number;
+    lastAppliedRevision: number | null;
+    wasEditing: boolean;
+  }>({
+    sessionId: 0,
+    lastAppliedRevision: null,
+    wasEditing: false,
+  });
   const {
     state,
     canLocalUndo,
@@ -93,6 +105,10 @@ export function useCanvasSplineSession({
     getBrushConfigRef.current = getBrushConfig;
   }, [getBrushConfig]);
 
+  useEffect(() => {
+    syncRenderBrushSnapshotRef.current = syncRenderBrushSnapshot;
+  }, [syncRenderBrushSnapshot]);
+
   const editingActive = state.status === 'editing' || state.status === 'applying';
 
   useEffect(() => {
@@ -102,11 +118,27 @@ export function useCanvasSplineSession({
   }, [editingActive]);
 
   useEffect(() => {
+    const revisionState = editingSessionRevisionRef.current;
+    if (editingActive && !revisionState.wasEditing) {
+      revisionState.sessionId += 1;
+      revisionState.lastAppliedRevision = null;
+    } else if (!editingActive) {
+      revisionState.lastAppliedRevision = null;
+    }
+    revisionState.wasEditing = editingActive;
+  }, [editingActive]);
+
+  useEffect(() => {
     if (!editingActive) {
       return;
     }
-    syncRenderBrushSnapshot(getBrushConfigRef.current());
-  }, [brushConfigCommitRevision, editingActive, syncRenderBrushSnapshot]);
+    const revisionState = editingSessionRevisionRef.current;
+    if (revisionState.lastAppliedRevision === brushConfigCommitRevision) {
+      return;
+    }
+    revisionState.lastAppliedRevision = brushConfigCommitRevision;
+    syncRenderBrushSnapshotRef.current(getBrushConfigRef.current());
+  }, [brushConfigCommitRevision, editingActive]);
 
   const overlay = useMemo(() => {
     if (state.status === 'idle' || !state.spline) {

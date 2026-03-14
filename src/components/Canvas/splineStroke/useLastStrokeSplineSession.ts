@@ -152,6 +152,74 @@ function areSplinePathsEqual(left: SplinePathModel | null, right: SplinePathMode
   return left.anchors.every((anchor, index) => areAnchorsEqual(anchor, right.anchors[index]!));
 }
 
+function arePressureLutsEqual(
+  left: Float32Array | undefined,
+  right: Float32Array | undefined
+): boolean {
+  if (left === right) return true;
+  if (!left || !right || left.length !== right.length) {
+    return false;
+  }
+  for (let index = 0; index < left.length; index += 1) {
+    if (left[index] !== right[index]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function areBrushSnapshotsEqual(
+  left: BrushRenderConfig | null,
+  right: BrushRenderConfig | null
+): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  return (
+    left.size === right.size &&
+    left.flow === right.flow &&
+    left.opacity === right.opacity &&
+    left.hardness === right.hardness &&
+    left.maskType === right.maskType &&
+    left.spacing === right.spacing &&
+    left.roundness === right.roundness &&
+    left.angle === right.angle &&
+    left.color === right.color &&
+    left.backgroundColor === right.backgroundColor &&
+    left.pressureSizeEnabled === right.pressureSizeEnabled &&
+    left.pressureFlowEnabled === right.pressureFlowEnabled &&
+    left.pressureOpacityEnabled === right.pressureOpacityEnabled &&
+    arePressureLutsEqual(left.globalPressureLut, right.globalPressureLut) &&
+    left.maxBrushSpeedPxPerMs === right.maxBrushSpeedPxPerMs &&
+    left.brushSpeedSmoothingSamples === right.brushSpeedSmoothingSamples &&
+    left.pressureInputGuaranteesDab === right.pressureInputGuaranteesDab &&
+    left.toolSmoothingMode === right.toolSmoothingMode &&
+    left.pressureCurve === right.pressureCurve &&
+    left.texture === right.texture &&
+    left.shapeDynamicsEnabled === right.shapeDynamicsEnabled &&
+    left.shapeDynamics === right.shapeDynamics &&
+    left.scatterEnabled === right.scatterEnabled &&
+    left.scatter === right.scatter &&
+    left.colorDynamicsEnabled === right.colorDynamicsEnabled &&
+    left.colorDynamics === right.colorDynamics &&
+    left.wetEdgeEnabled === right.wetEdgeEnabled &&
+    left.wetEdge === right.wetEdge &&
+    left.buildupEnabled === right.buildupEnabled &&
+    left.transferEnabled === right.transferEnabled &&
+    left.transfer === right.transfer &&
+    left.textureEnabled === right.textureEnabled &&
+    left.textureSettings === right.textureSettings &&
+    left.noiseEnabled === right.noiseEnabled &&
+    left.noiseSize === right.noiseSize &&
+    left.noiseSizeJitter === right.noiseSizeJitter &&
+    left.noiseDensityJitter === right.noiseDensityJitter &&
+    left.dualBrushEnabled === right.dualBrushEnabled &&
+    left.dualBrush === right.dualBrush &&
+    left.tilingEnabled === right.tilingEnabled &&
+    left.selectionHandledByGpu === right.selectionHandledByGpu &&
+    left.strokeCompositeMode === right.strokeCompositeMode
+  );
+}
+
 function buildReplayBrushSnapshot(
   tool: LastStrokeCapture['tool'],
   recorded: SplineLabBrushSnapshot
@@ -482,28 +550,25 @@ export function useLastStrokeSplineSession({
 
   const applySplinePath = useCallback(
     (mutator: (path: SplinePathModel) => SplinePathModel): boolean => {
-      let changed = false;
-      updateState((prev) => {
-        if (prev.status === 'idle' || !prev.spline) {
-          return prev;
-        }
-        const draft = cloneSplinePath(prev.spline);
-        const produced = mutator(draft);
-        if (areSplinePathsEqual(prev.spline, produced)) {
-          return prev;
-        }
-        changed = true;
-        return {
-          ...prev,
-          spline: produced,
-        };
-      });
-      if (changed) {
-        schedulePreviewRebuild();
+      const current = stateRef.current;
+      if (current.status !== 'editing' || !current.spline) {
+        return false;
       }
-      return changed;
+
+      const draft = cloneSplinePath(current.spline);
+      const produced = mutator(draft);
+      if (areSplinePathsEqual(current.spline, produced)) {
+        return false;
+      }
+
+      commitState({
+        ...current,
+        spline: produced,
+      });
+      schedulePreviewRebuild();
+      return true;
     },
-    [schedulePreviewRebuild, updateState]
+    [commitState, schedulePreviewRebuild]
   );
 
   const moveAnchor = useCallback(
@@ -679,9 +744,15 @@ export function useLastStrokeSplineSession({
       if (current.status !== 'editing') {
         return false;
       }
+      if (areBrushSnapshotsEqual(current.renderBrushSnapshot, brushSnapshot)) {
+        return false;
+      }
 
       updateState((prev) => {
         if (prev.status !== 'editing') return prev;
+        if (areBrushSnapshotsEqual(prev.renderBrushSnapshot, brushSnapshot)) {
+          return prev;
+        }
         return {
           ...prev,
           renderBrushSnapshot: {
