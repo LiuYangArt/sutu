@@ -1,10 +1,19 @@
 import { useCallback, useEffect } from 'react';
 import { readTabletInputTraceFlag } from '../debugPanelUtils';
+import type { SplineLabSaveResult } from '../../Canvas/splineStroke/splineLabArtifact';
 
 interface TabletTraceToggleResult {
   frontendEnabled: boolean;
   backendEnabled: boolean;
   traceFile: { baseDir: 'AppConfig'; relativePath: string };
+}
+
+interface ReplayLatestSplineResult {
+  ok: boolean;
+  path?: string;
+  anchorCount?: number;
+  selectedStrokeIndex?: number;
+  error?: string;
 }
 
 function readBooleanGetterValue(getter: (() => boolean) | undefined, fallback: boolean): boolean {
@@ -28,8 +37,42 @@ interface UseDebugPanelFeatureControllerParams {
   setPhase6GateCaptureName: (value: string) => void;
   setCaptureSourceLabel: (value: string) => void;
   setCapturePathLabel: (value: string) => void;
+  setSplineLabLatestPathLabel: (value: string) => void;
+  setSplineLabHistoryPathLabel: (value: string) => void;
   setRecordingActive: (value: boolean) => void;
   setRecordingMessage: (value: string) => void;
+}
+
+function buildSplineLabSaveMessage(saved: SplineLabSaveResult): string {
+  if (!saved.diagnostics) {
+    return `Saved spline lab case: ${saved.latestPath}`;
+  }
+  const baseParts = [
+    `Saved spline lab case: ${saved.latestPath}`,
+    `selectedStroke=${saved.diagnostics.selectedStrokeSampleCount}`,
+    `selectedAnchors=${saved.diagnostics.anchorCount}`,
+    `selectedCollapsed=${saved.diagnostics.collapsedHandleNonEndpointCount}`,
+    `selectedMaxDist=${saved.diagnostics.maxDistancePx.toFixed(2)}px`,
+    `selectedRms=${saved.diagnostics.rmsDistancePx.toFixed(2)}px`,
+  ];
+  if (
+    typeof saved.diagnostics.strokeCountInCapture === 'number' &&
+    typeof saved.diagnostics.analyzedStrokeCount === 'number' &&
+    typeof saved.diagnostics.totalCollapsedHandleNonEndpointCount === 'number' &&
+    typeof saved.diagnostics.worstMaxDistancePx === 'number'
+  ) {
+    baseParts.push(`strokes=${saved.diagnostics.strokeCountInCapture}`);
+    baseParts.push(`analyzed=${saved.diagnostics.analyzedStrokeCount}`);
+    baseParts.push(`collapsedTotal=${saved.diagnostics.totalCollapsedHandleNonEndpointCount}`);
+    if (typeof saved.diagnostics.worstStrokeIndex === 'number') {
+      baseParts.push(`worstStroke=#${saved.diagnostics.worstStrokeIndex}`);
+    }
+    baseParts.push(`worstMaxDist=${saved.diagnostics.worstMaxDistancePx.toFixed(2)}px`);
+    if (typeof saved.diagnostics.meanRmsDistancePx === 'number') {
+      baseParts.push(`meanRms=${saved.diagnostics.meanRmsDistancePx.toFixed(2)}px`);
+    }
+  }
+  return baseParts.join(' | ');
 }
 
 export function useDebugPanelFeatureController({
@@ -49,6 +92,8 @@ export function useDebugPanelFeatureController({
   setPhase6GateCaptureName,
   setCaptureSourceLabel,
   setCapturePathLabel,
+  setSplineLabLatestPathLabel,
+  setSplineLabHistoryPathLabel,
   setRecordingActive,
   setRecordingMessage,
 }: UseDebugPanelFeatureControllerParams) {
@@ -191,6 +236,14 @@ export function useDebugPanelFeatureController({
     [setCapturePathLabel, setCaptureSourceLabel, setPhase6GateCaptureName]
   );
 
+  const applySplineLabMeta = useCallback(
+    (saved: Pick<SplineLabSaveResult, 'latestPath' | 'historyPath'>) => {
+      setSplineLabLatestPathLabel(saved.latestPath);
+      setSplineLabHistoryPathLabel(saved.historyPath ?? '');
+    },
+    [setSplineLabHistoryPathLabel, setSplineLabLatestPathLabel]
+  );
+
   const startFixedRecording = useCallback(() => {
     const start = window.__strokeCaptureStart;
     if (typeof start !== 'function') {
@@ -208,6 +261,7 @@ export function useDebugPanelFeatureController({
 
   const stopAndSaveFixedRecording = useCallback(async () => {
     const stop = window.__strokeCaptureStop;
+    const getLast = window.__strokeCaptureLast;
     const saveFixed = window.__strokeCaptureSaveFixed;
     if (typeof stop !== 'function' || typeof saveFixed !== 'function') {
       setRecordingMessage('Fixed capture save API unavailable');
@@ -215,29 +269,94 @@ export function useDebugPanelFeatureController({
     }
 
     const capture = stop();
+    const fallbackCapture = typeof getLast === 'function' ? getLast() : null;
+    const resolvedCapture = capture ?? fallbackCapture;
     setRecordingActive(false);
-    if (!capture) {
+    if (!resolvedCapture) {
       setRecordingMessage('No capture data to save');
       return;
     }
 
-    const saved = await saveFixed(capture);
+    const saved = await saveFixed(resolvedCapture);
     if (!saved.ok) {
       setRecordingMessage(`Save failed: ${saved.error ?? 'unknown error'}`);
       return;
     }
 
     applyCaptureMeta(saved);
-    setRecordingMessage(`Saved fixed capture: ${saved.path}`);
+    setRecordingMessage(
+      capture ? `Saved fixed capture: ${saved.path}` : `Saved last fixed capture: ${saved.path}`
+    );
   }, [applyCaptureMeta, setRecordingActive, setRecordingMessage]);
+
+  const stopAndSaveSplineLabRecording = useCallback(async () => {
+    const stop = window.__strokeCaptureStop;
+    const getLast = window.__strokeCaptureLast;
+    const saveSplineLab = window.__splineLabSaveCase;
+    if (typeof stop !== 'function' || typeof saveSplineLab !== 'function') {
+      setRecordingMessage('Spline Lab save API unavailable');
+      return;
+    }
+
+    const capture = stop();
+    const fallbackCapture = typeof getLast === 'function' ? getLast() : null;
+    const resolvedCapture = capture ?? fallbackCapture;
+    setRecordingActive(false);
+    if (!resolvedCapture) {
+      setRecordingMessage('No capture data to save');
+      return;
+    }
+
+    const saved = await saveSplineLab(resolvedCapture);
+    if (!saved.ok) {
+      setRecordingMessage(`Spline Lab save failed: ${saved.error ?? 'unknown error'}`);
+      return;
+    }
+
+    applySplineLabMeta(saved);
+    const savedMessage = buildSplineLabSaveMessage(saved);
+    setRecordingMessage(capture ? savedMessage : savedMessage.replace('Saved', 'Saved last'));
+  }, [applySplineLabMeta, setRecordingActive, setRecordingMessage]);
+
+  const replayLatestSplineLabAsSession = useCallback(async () => {
+    const replayLatest = window.__splineLabReplayLatestAsSession;
+    if (typeof replayLatest !== 'function') {
+      setRecordingMessage('Spline Lab replay API unavailable');
+      return;
+    }
+
+    const result = (await replayLatest()) as ReplayLatestSplineResult;
+    if (!result?.ok) {
+      setRecordingMessage(`Spline Lab replay failed: ${result?.error ?? 'unknown error'}`);
+      return;
+    }
+
+    if (typeof result.path === 'string' && result.path.length > 0) {
+      setSplineLabLatestPathLabel(result.path);
+    }
+    setRecordingMessage(
+      [
+        `Spline session loaded from latest`,
+        typeof result.selectedStrokeIndex === 'number'
+          ? `stroke=#${result.selectedStrokeIndex}`
+          : null,
+        typeof result.anchorCount === 'number' ? `anchors=${result.anchorCount}` : null,
+      ]
+        .filter(Boolean)
+        .join(' | ')
+    );
+  }, [setRecordingMessage, setSplineLabLatestPathLabel]);
 
   return {
     applyCaptureMeta,
+    applySplineLabMeta,
     refreshGpuSelectionPipelineV2State,
     refreshNoReadbackPilotState,
     resetGpuDiagnostics,
     startFixedRecording,
     stopAndSaveFixedRecording,
+    stopAndSaveSplineLabRecording,
+    replayLatestSplineLabAsSession,
     toggleBatchUnion,
     toggleDebugRects,
     toggleGpuSelectionPipelineV2,

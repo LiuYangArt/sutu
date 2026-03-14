@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { NonLinearSliderConfig } from '@/utils/sliderScales';
 import { useNonLinearSlider } from '@/hooks/useNonLinearSlider';
 import { useStableRangeInput } from '@/hooks/useStableRangeInput';
+import { useToolStore } from '@/stores/tool';
 /** Pressure toggle button component */
 interface PressureToggleProps {
   enabled: boolean;
@@ -84,9 +85,18 @@ interface EditableValueProps {
   max: number;
   disabled: boolean;
   onChange: (value: number) => void;
+  onCommit?: () => void;
 }
 
-function EditableValue({ value, displayValue, min, max, disabled, onChange }: EditableValueProps) {
+function EditableValue({
+  value,
+  displayValue,
+  min,
+  max,
+  disabled,
+  onChange,
+  onCommit,
+}: EditableValueProps) {
   const [isEditing, setIsEditing] = useState(false);
   const [inputValue, setInputValue] = useState(value.toString());
 
@@ -102,6 +112,7 @@ function EditableValue({ value, displayValue, min, max, disabled, onChange }: Ed
       num = Math.max(min, Math.min(max, num));
     }
     onChange(num);
+    onCommit?.();
     setIsEditing(false);
   };
 
@@ -199,7 +210,14 @@ export function SliderRow({
     step: 1,
     disabled,
     onValueChange: (nextValue) => emitChange(calculateValue(nextValue)),
+    onValueCommit: () => {
+      const state = useToolStore.getState();
+      state.commitBrushConfigRevision();
+    },
   });
+  const handleCommit = useCallback(() => {
+    useToolStore.getState().commitBrushConfigRevision();
+  }, []);
 
   return (
     <div className={`brush-setting-row ${disabled ? 'disabled' : ''}`}>
@@ -229,6 +247,7 @@ export function SliderRow({
         max={max}
         disabled={disabled}
         onChange={emitChange}
+        onCommit={handleCommit}
       />
     </div>
   );

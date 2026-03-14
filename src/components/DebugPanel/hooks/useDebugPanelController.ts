@@ -68,6 +68,8 @@ export function useDebugPanelController({ canvas }: Pick<DebugPanelProps, 'canva
   const [phase6GateCaptureName, setPhase6GateCaptureName] = useState('');
   const [captureSourceLabel, setCaptureSourceLabel] = useState('');
   const [capturePathLabel, setCapturePathLabel] = useState('');
+  const [splineLabLatestPathLabel, setSplineLabLatestPathLabel] = useState('');
+  const [splineLabHistoryPathLabel, setSplineLabHistoryPathLabel] = useState('');
   const [recordingActive, setRecordingActive] = useState(false);
   const [recordingMessage, setRecordingMessage] = useState('');
   const [manualGateChecklist, setManualGateChecklist] = useState<ManualGateChecklist>({
@@ -134,6 +136,8 @@ export function useDebugPanelController({ canvas }: Pick<DebugPanelProps, 'canva
     applyCaptureMeta,
     startFixedRecording,
     stopAndSaveFixedRecording,
+    stopAndSaveSplineLabRecording,
+    replayLatestSplineLabAsSession,
   } = useDebugPanelFeatureController({
     debugRectsEnabled,
     batchUnionEnabled,
@@ -151,6 +155,8 @@ export function useDebugPanelController({ canvas }: Pick<DebugPanelProps, 'canva
     setPhase6GateCaptureName,
     setCaptureSourceLabel,
     setCapturePathLabel,
+    setSplineLabLatestPathLabel,
+    setSplineLabHistoryPathLabel,
     setRecordingActive,
     setRecordingMessage,
   });
@@ -838,6 +844,8 @@ export function useDebugPanelController({ canvas }: Pick<DebugPanelProps, 'canva
     phase6GateCaptureName,
     captureSourceLabel,
     capturePathLabel,
+    splineLabLatestPathLabel,
+    splineLabHistoryPathLabel,
     debugRectsEnabled,
     batchUnionEnabled,
     tabletInputTraceEnabled,
@@ -881,6 +889,8 @@ export function useDebugPanelController({ canvas }: Pick<DebugPanelProps, 'canva
       updateManualGateChecklist,
       startFixedRecording,
       stopAndSaveFixedRecording,
+      stopAndSaveSplineLabRecording,
+      replayLatestSplineLabAsSession,
       handleRunTest,
       runFullBenchmark,
       clearCanvas,

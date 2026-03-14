@@ -53,11 +53,12 @@ import { useInputSessionCoordinator } from './inputSession/useInputSessionCoordi
 import { StationaryJitterFilter } from './inputSession/StationaryJitterFilter';
 import { createQueuedPointSink } from './inputSession/queuedPointSink';
 import type { InputSessionDropReasonLabel, QueuedPoint } from './inputSession/types';
-
+import { useLastStrokeHoldBridge } from './splineStroke/useLastStrokeHoldBridge';
+import type { BrushRenderConfig } from './useBrushRenderer';
+import type { LastStrokeCapture } from './splineStroke/types';
 type PointerInputLatencyProfilerRef = MutableRefObject<{
   markInputReceived: (idx: number, evt: PointerEvent) => void;
 }>;
-
 function pointerEventToCanvasPoint(
   canvas: HTMLCanvasElement,
   event: Pick<PointerEvent, 'clientX' | 'clientY'>,
@@ -65,23 +66,19 @@ function pointerEventToCanvasPoint(
 ): { x: number; y: number } {
   return clientToCanvasPoint(canvas, event.clientX, event.clientY, rect);
 }
-
 function getDevicePixelRatio(): number {
   if (typeof window === 'undefined') return 1;
   const dpr = window.devicePixelRatio;
   return Number.isFinite(dpr) && dpr > 0 ? dpr : 1;
 }
-
 function normalizedPointerDownPhysicalX(event: Pick<PointerEvent, 'clientX'>): number {
   const clientX = Number.isFinite(event.clientX) ? event.clientX : 0;
   return clientX * getDevicePixelRatio();
 }
-
 function normalizedPointerDownPhysicalY(event: Pick<PointerEvent, 'clientY'>): number {
   const clientY = Number.isFinite(event.clientY) ? event.clientY : 0;
   return clientY * getDevicePixelRatio();
 }
-
 interface UsePointerHandlersParams {
   containerRef: RefObject<HTMLDivElement | null>;
   canvasRef: RefObject<HTMLCanvasElement | null>;
@@ -106,6 +103,10 @@ interface UsePointerHandlersParams {
   captureBeforeImage: () => Promise<void>;
   initializeBrushStroke: () => Promise<void>;
   finishCurrentStroke: () => Promise<void>;
+  abortCurrentStroke?: () => Promise<void>;
+  getLastStrokeSplineBrushSnapshot?: () => BrushRenderConfig | null;
+  startLastStrokeSplineSession?: (capture: LastStrokeCapture) => Promise<boolean> | boolean;
+  isLastStrokeSplineEditingActive?: () => boolean;
   isSelectionToolActive: boolean;
   handleSelectionPointerDown: (
     canvasX: number,
@@ -178,12 +179,11 @@ interface UsePointerHandlersParams {
   lastInputPosRef: MutableRefObject<{ x: number; y: number } | null>;
   latencyProfilerRef: MutableRefObject<LatencyProfiler>;
   onBeforeCanvasMutation?: () => void;
+  splineHoldDurationMs?: number;
 }
-
 function isStrokeTool(tool: ToolType): boolean {
   return tool === 'brush' || tool === 'eraser';
 }
-
 function resolvePointerEventHostTimeUsForSeed(evt: Pick<PointerEvent, 'timeStamp'>): number {
   if (typeof evt.timeStamp === 'number' && Number.isFinite(evt.timeStamp) && evt.timeStamp >= 0) {
     const perf = typeof performance !== 'undefined' ? performance : null;
@@ -198,7 +198,6 @@ function resolvePointerEventHostTimeUsForSeed(evt: Pick<PointerEvent, 'timeStamp
   }
   return Math.max(0, Math.round(Date.now() * 1000));
 }
-
 export function usePointerHandlers({
   containerRef,
   canvasRef,
@@ -223,6 +222,10 @@ export function usePointerHandlers({
   captureBeforeImage,
   initializeBrushStroke,
   finishCurrentStroke,
+  abortCurrentStroke,
+  getLastStrokeSplineBrushSnapshot,
+  startLastStrokeSplineSession,
+  isLastStrokeSplineEditingActive,
   isSelectionToolActive,
   handleSelectionPointerDown,
   handleSelectionPointerMove,
@@ -251,12 +254,13 @@ export function usePointerHandlers({
   lastInputPosRef,
   latencyProfilerRef,
   onBeforeCanvasMutation,
+  splineHoldDurationMs,
 }: UsePointerHandlersParams) {
-  const DOM_POINTER_ACTIVITY_TIMEOUT_MS = 24;
-  const DUPLICATE_POINTERDOWN_IGNORE_WINDOW_MS = 120;
-  const NATIVE_SEED_MAX_TIME_DELTA_US = 300_000;
-  const NATIVE_SEED_MAX_DISTANCE_PX = 180;
-  const NATIVE_WAIT_REBASE_COOLDOWN_MS = 120;
+  const DOM_POINTER_ACTIVITY_TIMEOUT_MS = 24,
+    DUPLICATE_POINTERDOWN_IGNORE_WINDOW_MS = 120,
+    NATIVE_SEED_MAX_TIME_DELTA_US = 300_000,
+    NATIVE_SEED_MAX_DISTANCE_PX = 180,
+    NATIVE_WAIT_REBASE_COOLDOWN_MS = 120;
   const activePointerIdRef = useRef<number | null>(null);
   const activeSessionBackendRef = useRef<string | null>(null);
   const sessionStartedWithoutTrustedDownRef = useRef<boolean>(false);
@@ -328,7 +332,10 @@ export function usePointerHandlers({
     },
     [recordLowPressureAccepted]
   );
-
+  const isLastStrokeSplineEditing = useCallback(
+    () => isLastStrokeSplineEditingActive?.() ?? false,
+    [isLastStrokeSplineEditingActive]
+  );
   const evaluateQueuedPoint = useCallback((point: QueuedPoint) => {
     const decision = stationaryJitterFilterRef.current.evaluate(point);
     if (decision.event) {
@@ -351,7 +358,6 @@ export function usePointerHandlers({
     }
     return decision;
   }, []);
-
   const recordSessionDrop = useCallback(
     (
       dropReason: InputSessionDropReasonLabel,
@@ -365,7 +371,6 @@ export function usePointerHandlers({
     },
     [recordLowPressureSessionDrop]
   );
-
   const recordNativePrimaryConsume = useCallback(
     (ingressPath: 'native_tick' | 'native_pump', consumedCount: number): void => {
       if (!Number.isFinite(consumedCount) || consumedCount <= 0) {
@@ -389,7 +394,6 @@ export function usePointerHandlers({
     },
     []
   );
-
   const queuedPointSink = useMemo(
     () =>
       createQueuedPointSink({
@@ -407,20 +411,12 @@ export function usePointerHandlers({
       recordQueuedPointLowPressure,
     ]
   );
-
-  const finalizeQueuedPoint = useCallback(
-    (point: QueuedPoint): QueuedPoint | null => queuedPointSink.finalizePoint(point),
-    [queuedPointSink]
-  );
-
   useEffect(() => {
     isPanningRef.current = isPanning;
   }, [isPanning]);
-
   useEffect(() => {
     currentToolRef.current = currentTool;
   }, [currentTool]);
-
   const {
     classicGestureRef,
     classicShiftPressedRef,
@@ -441,13 +437,11 @@ export function usePointerHandlers({
     currentStrokeDownRef,
     getShiftLineAnchor,
   });
-
   const resetNativeWaitRecoveryState = useCallback(() => {
     nativeMissingInputStreakRef.current = 0;
     nativeWaitInputStreakRef.current = 0;
     nativeWaitRebaseCooldownUntilMsRef.current = 0;
   }, []);
-
   const { requestFinishCurrentStroke, runStrokeBootstrap } = useMemo(
     () =>
       createStrokeAsyncControl({
@@ -457,7 +451,6 @@ export function usePointerHandlers({
       }),
     [finishCurrentStroke]
   );
-
   const markDomPointerActivity = useCallback(() => {
     lastDomPointerActivityMsRef.current = getNowMs();
   }, []);
@@ -468,10 +461,10 @@ export function usePointerHandlers({
       isPanning: isPanningRef.current,
       isZooming: isZoomingRef.current,
       currentTool,
-      isCanvasInputLocked: useUiInteractionStore.getState().isCanvasInputLocked,
+      isCanvasInputLocked:
+        useUiInteractionStore.getState().isCanvasInputLocked || isLastStrokeSplineEditing(),
     });
-  }, [currentTool, spacePressed, isZoomingRef]);
-
+  }, [currentTool, isLastStrokeSplineEditing, spacePressed, isZoomingRef]);
   const {
     consumeNativeRoutedPoints,
     discardNativeRoutedPoints,
@@ -483,14 +476,12 @@ export function usePointerHandlers({
   } = useUnifiedInputIngress({
     getGateState: getIngressGateState,
   });
-
   const teardownUnifiedIngressStroke = useCallback(
     (stage: string, payload?: Record<string, unknown>) => {
       endUnifiedStroke(stage, payload);
     },
     [endUnifiedStroke]
   );
-
   const resolveLatestDabEmitTrace = useCallback((): {
     hostTimeUs: number | null;
     tracePerfMs: number | null;
@@ -507,7 +498,6 @@ export function usePointerHandlers({
         : null;
     return { hostTimeUs, tracePerfMs };
   }, []);
-
   const getNativeTailEvidenceSnapshot = useCallback((): NativeTailEvidenceSnapshot => {
     const cursor = getIngressCursorSnapshot();
     const tabletState = useTabletStore.getState();
@@ -529,7 +519,6 @@ export function usePointerHandlers({
       lastDabEmitTracePerfMs: latestDabEmit.tracePerfMs,
     };
   }, [getIngressCursorSnapshot, resolveLatestDabEmitTrace]);
-
   const pointerSessionLifecycle = useMemo(
     () =>
       createPointerSessionLifecycle({
@@ -580,21 +569,18 @@ export function usePointerHandlers({
       resetNativeTailEvidence,
     ]
   );
-
   const beginPointerSession = useCallback(
     (pointerId: number, isTrusted: boolean) => {
       pointerSessionLifecycle.beginPointerSession(pointerId, isTrusted);
     },
     [pointerSessionLifecycle]
   );
-
   const endPointerSession = useCallback(
     (pointerId?: number) => {
       pointerSessionLifecycle.endPointerSession(pointerId);
     },
     [pointerSessionLifecycle]
   );
-
   const nativeTailController = useMemo(
     () =>
       createNativeTailController({
@@ -619,18 +605,15 @@ export function usePointerHandlers({
       requestFinishCurrentStroke,
     ]
   );
-
   const cancelPendingNativeTailGrace = useCallback(
     (reason: string) => nativeTailController.cancelPendingGrace(reason),
     [nativeTailController]
   );
-
   const buildNativeTeardownTracePayload = useCallback(
     (teardownReason: string, teardownTrigger: string): Record<string, unknown> =>
       nativeTailController.buildTeardownTracePayload(teardownReason, teardownTrigger),
     [nativeTailController]
   );
-
   const resolvePendingNativeTailGrace = useCallback(
     (params: {
       resolution: 'timeout' | 'pointerdown_restart';
@@ -639,13 +622,11 @@ export function usePointerHandlers({
     }) => nativeTailController.resolvePendingGrace(params),
     [nativeTailController]
   );
-
   const maybeHoldNativeTailTeardown = useCallback(
     (params: { trigger: 'dom_pointerup' | 'proximity_leave'; stage: string; pointerId?: number }) =>
       nativeTailController.maybeHoldTeardown(params),
     [nativeTailController]
   );
-
   const recordAcceptedNativeTailEvidence = useCallback(
     (input: {
       source: 'wintab' | 'macnative' | 'pointerevent';
@@ -666,12 +647,10 @@ export function usePointerHandlers({
     },
     [nativeTailController]
   );
-
   const { discardBufferedNativePoints, resetNativeIngressState } = useNativeBufferControl({
     discardNativeRoutedPoints,
     resetUnifiedIngress: resetNativeSessionRouter,
   });
-
   const { recoverFromNativeWaitStall, enterFocusIsolation, leaveFocusIsolation } = useMemo(
     () =>
       createFocusIsolationController({
@@ -708,45 +687,72 @@ export function usePointerHandlers({
       resetNativeWaitRecoveryState,
     ]
   );
-
+  const {
+    appendAcceptedPointToLastStrokeCapture,
+    resetLastStrokeCapture,
+    isHoldTransitioning: isLastStrokeHoldTransitioning,
+  } = useLastStrokeHoldBridge({
+    activeLayerId,
+    currentToolRef,
+    activePointerIdRef,
+    usingRawInputRef: usingRawInput,
+    getNowMs,
+    isLastStrokeSplineEditing,
+    getLastStrokeSplineBrushSnapshot,
+    startLastStrokeSplineSession,
+    abortCurrentStroke,
+    requestFinishCurrentStroke,
+    resetNativeWaitRecoveryState,
+    cancelPendingNativeTailGrace,
+    buildNativeTeardownTracePayload,
+    teardownUnifiedIngressStroke,
+    discardBufferedNativePoints,
+    resetNativeIngressState,
+    endPointerSession,
+    holdDurationMs: splineHoldDurationMs,
+  });
+  const finalizeQueuedPoint = useCallback(
+    (point: QueuedPoint): QueuedPoint | null => {
+      const finalized = queuedPointSink.finalizePoint(point);
+      if (finalized) {
+        appendAcceptedPointToLastStrokeCapture(finalized);
+      }
+      return finalized;
+    },
+    [appendAcceptedPointToLastStrokeCapture, queuedPointSink]
+  );
   useEffect(
     () => subscribeWindowMoveIsolation(() => focusIsolationRef.current, enterFocusIsolation),
     [enterFocusIsolation]
   );
-
   const readColorAt = useCallback(
     async (canvasX: number, canvasY: number): Promise<string | null> => {
       const x = Math.floor(canvasX);
       const y = Math.floor(canvasY);
       if (x < 0 || x >= width || y < 0 || y >= height) return null;
-
       if (useGpuDisplay && sampleGpuPixelColor) {
         const gpuHex = await sampleGpuPixelColor(x, y);
         if (gpuHex) {
           return gpuHex;
         }
       }
-
       const compositeCanvas = layerRendererRef.current?.composite();
       const fallbackCanvas = canvasRef.current;
       const sourceCanvas = compositeCanvas ?? fallbackCanvas;
       const ctx = sourceCanvas?.getContext('2d', { willReadFrequently: true });
       if (!sourceCanvas || !ctx) return null;
-
       const pixel = ctx.getImageData(x, y, 1, 1).data;
       const alpha = pixel[3] ?? 0;
       if (alpha <= 0) return null;
       const r = pixel[0] ?? 0;
       const g = pixel[1] ?? 0;
       const b = pixel[2] ?? 0;
-
       return `#${r.toString(16).padStart(2, '0')}${g
         .toString(16)
         .padStart(2, '0')}${b.toString(16).padStart(2, '0')}`;
     },
     [width, height, useGpuDisplay, sampleGpuPixelColor, layerRendererRef, canvasRef]
   );
-
   const eyedropperSessionController = useMemo(
     () =>
       createEyedropperSessionController({
@@ -762,14 +768,12 @@ export function usePointerHandlers({
       }),
     [height, readColorAt, setBrushColor, width]
   );
-
   const invalidateEyedropperSession = useCallback(
     (pointerId?: number) => {
       eyedropperSessionController.invalidateSession(pointerId);
     },
     [eyedropperSessionController]
   );
-
   const startEyedropperSession = useCallback(
     (pointerId: number, isTrusted: boolean): void => {
       beginPointerSession(pointerId, isTrusted);
@@ -783,14 +787,12 @@ export function usePointerHandlers({
     },
     [beginPointerSession, eyedropperSessionController]
   );
-
   const queueEyedropperSample = useCallback(
     (pointerId: number, canvasX: number, canvasY: number, mode: 'immediate' | 'raf' = 'raf') => {
       eyedropperSessionController.queueSample(pointerId, canvasX, canvasY, mode);
     },
     [eyedropperSessionController]
   );
-
   useEffect(() => {
     if (currentTool === 'eyedropper') {
       return;
@@ -801,15 +803,16 @@ export function usePointerHandlers({
     }
     invalidateEyedropperSession(activeEyedropperSession.pointerId ?? undefined);
   }, [currentTool, invalidateEyedropperSession]);
-
   useEffect(() => {
     return () => {
       invalidateEyedropperSession();
     };
   }, [invalidateEyedropperSession]);
-
   const processPointerMoveNative = useCallback(
     (nativeEvent: PointerEvent) => {
+      if (isLastStrokeSplineEditing() || isLastStrokeHoldTransitioning()) {
+        return;
+      }
       if (useUiInteractionStore.getState().isCanvasInputLocked && !isDrawingRef.current) {
         return;
       }
@@ -824,7 +827,6 @@ export function usePointerHandlers({
       if (hasKnownDomStrokeSession) {
         markDomPointerActivity();
       }
-
       if (hasKnownDomStrokeSession) {
         logTabletTrace('frontend.pointermove.dom', {
           pointer_id: nativeEvent.pointerId,
@@ -841,11 +843,9 @@ export function usePointerHandlers({
           is_trusted: nativeEvent.isTrusted,
         });
       }
-
       const sampledEvents = nativeEvent.getCoalescedEvents?.();
       const coalescedEvents =
         sampledEvents && sampledEvents.length > 0 ? sampledEvents : [nativeEvent];
-
       const moveToolDispatch = handlePointerMoveToolDispatch({
         nativeEvent,
         coalescedEvents,
@@ -884,7 +884,6 @@ export function usePointerHandlers({
           pointer_type: lastEvent.pointerType,
         });
       }
-
       if (!isDrawingRef.current) return;
       if (!isStrokeTool(currentTool)) return;
       processPointerStrokeMove({
@@ -962,11 +961,15 @@ export function usePointerHandlers({
       recoverFromNativeWaitStall,
       resetNativeWaitRecoveryState,
       clampUnitPressure,
+      isLastStrokeHoldTransitioning,
+      isLastStrokeSplineEditing,
     ]
   );
-
   const handleRawPointerIngressEvents = useCallback(
     (events: PointerEvent[]) => {
+      if (isLastStrokeSplineEditing() || isLastStrokeHoldTransitioning()) {
+        return;
+      }
       processPointerRawIngressBridge({
         events,
         focusIsolationRef,
@@ -1002,9 +1005,10 @@ export function usePointerHandlers({
       lastInputPosRef,
       finalizeQueuedPoint,
       queuedPointSink,
+      isLastStrokeHoldTransitioning,
+      isLastStrokeSplineEditing,
     ]
   );
-
   const bootstrapNativeStrokeFromIngress = useMemo(
     () =>
       createNativeStrokeBootstrapBridge({
@@ -1070,7 +1074,6 @@ export function usePointerHandlers({
       logClassicShiftDiag,
     ]
   );
-
   useEffect(() => {
     return subscribeNativeTick({
       canvasRef,
@@ -1141,9 +1144,11 @@ export function usePointerHandlers({
     lineMode,
     logClassicShiftDiag,
   ]);
-
   const processPointerUpNative = useCallback(
     (nativeEvent: PointerEvent) => {
+      if (isLastStrokeSplineEditing() || isLastStrokeHoldTransitioning()) {
+        return;
+      }
       processPointerUpNativeEntry({
         nativeEvent,
         canvasRef,
@@ -1230,20 +1235,20 @@ export function usePointerHandlers({
       queuedPointSink,
       classicGestureRef,
       logClassicShiftDiag,
+      isLastStrokeHoldTransitioning,
+      isLastStrokeSplineEditing,
     ]
   );
-
   const resetPointerSessionOnBlur = useCallback(
     () => enterFocusIsolation('window_blur'),
     [enterFocusIsolation]
   );
-
   useEffect(() => {
     return () => {
       cancelPendingNativeTailGrace('hook_unmount');
+      resetLastStrokeCapture('hook-unmount');
     };
-  }, [cancelPendingNativeTailGrace]);
-
+  }, [cancelPendingNativeTailGrace, resetLastStrokeCapture]);
   useEffect(() => {
     return bindWindowPointerFallback({
       containerRef,
@@ -1253,7 +1258,6 @@ export function usePointerHandlers({
       resetPointerSessionOnBlur,
     });
   }, [containerRef, processPointerMoveNative, processPointerUpNative, resetPointerSessionOnBlur]);
-
   useEffect(() => {
     return bindNonCanvasPointerLock({
       containerRef,
@@ -1262,9 +1266,11 @@ export function usePointerHandlers({
       discardBufferedNativePoints,
     });
   }, [containerRef, markDomPointerActivity, discardBufferedNativePoints]);
-
   const processPointerDownNative = useCallback(
     async (pe: PointerEvent) => {
+      if (isLastStrokeSplineEditing() || isLastStrokeHoldTransitioning()) {
+        return;
+      }
       const pointerDownSessionResult = preparePointerDownSession({
         pe,
         currentTool,
@@ -1418,9 +1424,10 @@ export function usePointerHandlers({
       classicGestureRef,
       classicShiftPressedRef,
       logClassicShiftDiag,
+      isLastStrokeHoldTransitioning,
+      isLastStrokeSplineEditing,
     ]
   );
-
   useEffect(() => {
     return startNativePumpLoop({
       domPointerActivityTimeoutMs: DOM_POINTER_ACTIVITY_TIMEOUT_MS,
@@ -1500,7 +1507,6 @@ export function usePointerHandlers({
     queuedPointSink,
     resetNativeWaitRecoveryState,
   ]);
-
   const handlePointerDown = useCallback(
     (e: React.PointerEvent) => {
       void processPointerDownNative(e.nativeEvent as PointerEvent).catch((error) => {
@@ -1510,28 +1516,24 @@ export function usePointerHandlers({
     },
     [processPointerDownNative]
   );
-
   const handlePointerMove = useCallback(
     (e: React.PointerEvent) => {
       processPointerMoveNative(e.nativeEvent as PointerEvent);
     },
     [processPointerMoveNative]
   );
-
   const handlePointerUp = useCallback(
     (e: React.PointerEvent) => {
       processPointerUpNative(e.nativeEvent as PointerEvent);
     },
     [processPointerUpNative]
   );
-
   const handlePointerCancel = useCallback(
     (e: React.PointerEvent) => {
       processPointerUpNative(e.nativeEvent as PointerEvent);
     },
     [processPointerUpNative]
   );
-
   return {
     handlePointerDown,
     handlePointerMove,

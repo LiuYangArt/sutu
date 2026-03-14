@@ -60,6 +60,7 @@ describe('settings store newFile persistence', () => {
         gpuRenderScaleMode: 'off',
         forceDomCursorDebug: false,
         cursorLodDebug: { ...DEFAULT_CURSOR_LOD_DEBUG_SETTINGS },
+        splineHoldToEditDurationSec: 1,
       },
       general: {
         language: 'en-US',
@@ -133,6 +134,7 @@ describe('settings store newFile persistence', () => {
     expect(state.brush.gpuRenderScaleMode).toBe('auto');
     expect(state.brush.forceDomCursorDebug).toBe(false);
     expect(state.brush.cursorLodDebug).toEqual(DEFAULT_CURSOR_LOD_DEBUG_SETTINGS);
+    expect(state.brush.splineHoldToEditDurationSec).toBe(1);
     expect('colorBlendMode' in (state.brush as unknown as Record<string, unknown>)).toBe(false);
     expect(state.general.autosaveIntervalMinutes).toBe(10);
     expect(state.general.enableContinuousWebDraftAutosave).toBe(true);
@@ -464,6 +466,7 @@ describe('settings store newFile persistence', () => {
     expect(useSettingsStore.getState().brush.cursorLodDebug).toEqual(
       DEFAULT_CURSOR_LOD_DEBUG_SETTINGS
     );
+    expect(useSettingsStore.getState().brush.splineHoldToEditDurationSec).toBe(1);
   });
 
   it('persists updated cursor LOD debug limits', async () => {
@@ -519,6 +522,29 @@ describe('settings store newFile persistence', () => {
       };
     };
     expect(parsed.brush?.cursorLodDebug).toEqual(DEFAULT_CURSOR_LOD_DEBUG_SETTINGS);
+  });
+
+  it('clamps and persists spline hold-to-edit duration', async () => {
+    fsMocks.exists.mockResolvedValue(false);
+    fsMocks.mkdir.mockResolvedValue(undefined);
+    fsMocks.writeTextFile.mockResolvedValue(undefined);
+
+    await useSettingsStore.getState()._loadSettings();
+    useSettingsStore.getState().setSplineHoldToEditDurationSec(2.72);
+    useSettingsStore.getState().setSplineHoldToEditDurationSec(0.04);
+    await new Promise((resolve) => setTimeout(resolve, 600));
+
+    const state = useSettingsStore.getState();
+    expect(state.brush.splineHoldToEditDurationSec).toBe(0.1);
+
+    const lastCall = fsMocks.writeTextFile.mock.calls[fsMocks.writeTextFile.mock.calls.length - 1];
+    const content = String(lastCall?.[1] ?? '{}');
+    const parsed = JSON.parse(content) as {
+      brush?: {
+        splineHoldToEditDurationSec?: number;
+      };
+    };
+    expect(parsed.brush?.splineHoldToEditDurationSec).toBe(0.1);
   });
 
   it('clamps and persists tablet speed settings via actions', async () => {

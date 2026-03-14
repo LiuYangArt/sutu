@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { buildProjectProtocolUrl, getProjectProtocolBaseUrl } from '@/utils/projectProtocolUrl';
+import {
+  buildProjectProtocolUrl,
+  getProjectProtocolBaseUrl,
+  hasProjectProtocolTransport,
+} from '@/utils/projectProtocolUrl';
 import {
   createPlatformConvertFileSrcMock,
   getTauriInternalsSnapshot,
@@ -20,6 +24,7 @@ describe('projectProtocolUrl', () => {
     delete mockWindow.__TAURI_INTERNALS__;
 
     expect(getProjectProtocolBaseUrl()).toBe('http://project.localhost');
+    expect(hasProjectProtocolTransport()).toBe(false);
     expect(buildProjectProtocolUrl('/brush/abc')).toBe('http://project.localhost/brush/abc');
   });
 
@@ -28,6 +33,7 @@ describe('projectProtocolUrl', () => {
     setTauriConvertFileSrcMock(convertFileSrc);
 
     expect(getProjectProtocolBaseUrl()).toBe('http://project.localhost');
+    expect(hasProjectProtocolTransport()).toBe(true);
     expect(buildProjectProtocolUrl('/pattern/p1?thumb=48')).toBe(
       'http://project.localhost/pattern/p1?thumb=48'
     );
@@ -39,6 +45,7 @@ describe('projectProtocolUrl', () => {
     setTauriConvertFileSrcMock(convertFileSrc);
 
     expect(getProjectProtocolBaseUrl()).toBe('project://localhost');
+    expect(hasProjectProtocolTransport()).toBe(true);
     expect(buildProjectProtocolUrl('/layer/layer-1')).toBe('project://localhost/layer/layer-1');
     expect(convertFileSrc).toHaveBeenCalledWith('', 'project');
   });
@@ -50,6 +57,7 @@ describe('projectProtocolUrl', () => {
     setTauriConvertFileSrcMock(convertFileSrc);
 
     expect(getProjectProtocolBaseUrl()).toBe('http://project.localhost');
+    expect(hasProjectProtocolTransport()).toBe(false);
     expect(buildProjectProtocolUrl('/layer/l1')).toBe('http://project.localhost/layer/l1');
   });
 });

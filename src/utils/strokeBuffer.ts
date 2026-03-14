@@ -657,7 +657,8 @@ export class StrokeAccumulator {
     y: number,
     size: number,
     dualBrush: DualBrushSettings & { brushTexture?: BrushTexture },
-    strokeAngle: number = 0
+    strokeAngle: number = 0,
+    random: () => number = Math.random
   ): void {
     // Lazy initialize accumulator to canvas size
     const accumulatorSize = this.width * this.height;
@@ -708,7 +709,8 @@ export class StrokeAccumulator {
           fadeProgress: 0,
         },
       },
-      scatterSettings
+      scatterSettings,
+      random
     );
 
     // Setup secondary cache
@@ -729,7 +731,7 @@ export class StrokeAccumulator {
       const stampY = pos.y;
 
       // Apply angle jitter (PS behavior: each secondary tip has random rotation)
-      const randomAngle = Math.random() * 360;
+      const randomAngle = random() * 360;
 
       // Stamp to accumulator with rotation
       if (useTexture) {
@@ -1368,6 +1370,31 @@ export class StrokeAccumulator {
     layerCtx.putImageData(layerData, rect.left, rect.top);
 
     return rect;
+  }
+
+  /**
+   * Finish a preview-only stroke without compositing into the layer.
+   * Keeps the preview canvas content intact so callers can continue displaying it.
+   */
+  finishPreviewStroke(): Rect {
+    if (!this.active) {
+      return { left: 0, top: 0, right: 0, bottom: 0 };
+    }
+
+    this.syncPendingToCanvas();
+
+    if (this.useRustPath) {
+      this.syncBufferToCanvas();
+    }
+
+    this.active = false;
+
+    return {
+      left: Math.max(0, this.dirtyRect.left),
+      top: Math.max(0, this.dirtyRect.top),
+      right: Math.min(this.width, this.dirtyRect.right),
+      bottom: Math.min(this.height, this.dirtyRect.bottom),
+    };
   }
 
   /**

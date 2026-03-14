@@ -1110,12 +1110,22 @@ function BrushSettings() {
   const setForceDomCursorDebug = useSettingsStore((s) => s.setForceDomCursorDebug);
   const setCursorLodPathLenLimit = useSettingsStore((s) => s.setCursorLodPathLenLimit);
   const resetCursorLodDebugDefaults = useSettingsStore((s) => s.resetCursorLodDebugDefaults);
+  const setSplineHoldToEditDurationSec = useSettingsStore((s) => s.setSplineHoldToEditDurationSec);
   const { t } = useI18n();
-  const { renderMode, gpuRenderScaleMode, forceDomCursorDebug, cursorLodDebug } = brush;
+  const {
+    renderMode,
+    gpuRenderScaleMode,
+    forceDomCursorDebug,
+    cursorLodDebug,
+    splineHoldToEditDurationSec,
+  } = brush;
   const forceDomCursorDebugDescription = t('settings.brush.cursor.forceDomDebug.description');
   const [lod0Input, setLod0Input] = useState(String(cursorLodDebug.lod0PathLenSoftLimit));
   const [lod1Input, setLod1Input] = useState(String(cursorLodDebug.lod1PathLenLimit));
   const [lod2Input, setLod2Input] = useState(String(cursorLodDebug.lod2PathLenLimit));
+  const [splineHoldDurationInput, setSplineHoldDurationInput] = useState(
+    String(splineHoldToEditDurationSec)
+  );
 
   useEffect(() => {
     setLod0Input(String(cursorLodDebug.lod0PathLenSoftLimit));
@@ -1126,6 +1136,10 @@ function BrushSettings() {
     cursorLodDebug.lod1PathLenLimit,
     cursorLodDebug.lod2PathLenLimit,
   ]);
+
+  useEffect(() => {
+    setSplineHoldDurationInput(String(splineHoldToEditDurationSec));
+  }, [splineHoldToEditDurationSec]);
 
   const commitCursorLodLimit = (
     key: 'lod0PathLenSoftLimit' | 'lod1PathLenLimit' | 'lod2PathLenLimit',
@@ -1140,6 +1154,17 @@ function BrushSettings() {
     setCursorLodPathLenLimit(key, parsed);
     const normalized = useSettingsStore.getState().brush.cursorLodDebug[key];
     setInput(String(normalized));
+  };
+
+  const commitSplineHoldDuration = () => {
+    const parsed = Number.parseFloat(splineHoldDurationInput);
+    if (!Number.isFinite(parsed)) {
+      setSplineHoldDurationInput(String(splineHoldToEditDurationSec));
+      return;
+    }
+    setSplineHoldToEditDurationSec(parsed);
+    const normalized = useSettingsStore.getState().brush.splineHoldToEditDurationSec;
+    setSplineHoldDurationInput(String(normalized));
   };
 
   return (
@@ -1189,6 +1214,27 @@ function BrushSettings() {
             </select>
           </div>
         )}
+
+        <div className="settings-row">
+          <span title={t('settings.brush.splineHoldToEditDuration.description')}>
+            {t('settings.brush.splineHoldToEditDuration.label')}
+          </span>
+          <input
+            type="number"
+            min={0.1}
+            max={2}
+            step={0.1}
+            className="settings-number-input"
+            value={splineHoldDurationInput}
+            onChange={(e) => setSplineHoldDurationInput(e.target.value)}
+            onBlur={commitSplineHoldDuration}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                commitSplineHoldDuration();
+              }
+            }}
+          />
+        </div>
 
         {isDevBuild && (
           <div className="settings-row">

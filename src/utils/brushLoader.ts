@@ -1,5 +1,5 @@
 import { decompressLz4PrependSize } from '@/utils/lz4';
-import { buildProjectProtocolUrl } from '@/utils/projectProtocolUrl';
+import { buildProjectProtocolUrl, hasProjectProtocolTransport } from '@/utils/projectProtocolUrl';
 
 const TEXTURE_CACHE_LIMIT = 128;
 const textureCache = new Map<string, ImageData>();
@@ -103,6 +103,10 @@ export async function loadBrushTexture(
 
   const loadPromise = (async () => {
     try {
+      if (!hasProjectProtocolTransport()) {
+        return null;
+      }
+
       const response = await fetch(buildProjectProtocolUrl(`/brush/${textureId}`));
 
       if (!response.ok) {

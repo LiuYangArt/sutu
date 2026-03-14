@@ -30,6 +30,7 @@ function createTextureModePreset(
 
 describe('applyPresetToToolStore', () => {
   it('重置并禁用动态面板，避免 preset 泄漏', () => {
+    const initialRevision = useToolStore.getState().brushConfigCommitRevision;
     useToolStore.setState({
       brushOpacity: 0.3,
       brushFlow: 0.4,
@@ -73,6 +74,7 @@ describe('applyPresetToToolStore', () => {
 
     expect(s.dualBrushEnabled).toBe(false);
     expect(s.dualBrush).toEqual(DEFAULT_DUAL_BRUSH);
+    expect(s.brushConfigCommitRevision).toBe(initialRevision + 1);
   });
 
   it('应用 ABR preset 的基础值与动态面板参数', () => {

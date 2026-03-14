@@ -1032,6 +1032,7 @@ export const useBrushLibraryStore = create<BrushLibraryState>((set, get) => {
 
       if (!tip) {
         tool.clearBrushTexture();
+        tool.commitBrushConfigRevision();
         return;
       }
 
@@ -1056,10 +1057,12 @@ export const useBrushLibraryStore = create<BrushLibraryState>((set, get) => {
           cursorComplexityLod1: tip.cursorComplexityLod1 ?? undefined,
           cursorComplexityLod2: tip.cursorComplexityLod2 ?? undefined,
         });
+        tool.commitBrushConfigRevision();
         return;
       }
 
       tool.clearBrushTexture();
+      tool.commitBrushConfigRevision();
     },
 
     setSelectedPresetId: (id: string | null) => {

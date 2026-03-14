@@ -25,6 +25,29 @@ type TestWindow = Window & {
     name: string;
     source: 'appconfig' | 'localstorage';
   } | null>;
+  __splineLabSaveCase?: (capture?: unknown) => Promise<{
+    ok: boolean;
+    path: string;
+    latestPath: string;
+    historyPath?: string;
+    name: string;
+    source: 'appconfig' | 'localstorage';
+    diagnostics?: {
+      selectedStrokeSampleCount: number;
+      anchorCount: number;
+      collapsedHandleNonEndpointCount: number;
+      maxDistancePx: number;
+      rmsDistancePx: number;
+    };
+  }>;
+  __splineLabLoadLatest?: () => Promise<unknown>;
+  __splineLabReplayLatestAsSession?: () => Promise<{
+    ok: boolean;
+    path?: string;
+    anchorCount?: number;
+    selectedStrokeIndex?: number;
+    error?: string;
+  }>;
   __strokeCaptureReplay?: (capture?: unknown) => Promise<unknown>;
   __canvasClearLayer?: () => void;
   __gpuM4ParityGate?: () => Promise<{
@@ -148,6 +171,28 @@ describe('DebugPanel', () => {
       name: 'debug-stroke-capture.json',
       source: 'appconfig' as const,
     }));
+    (window as TestWindow).__splineLabSaveCase = vi.fn(async () => ({
+      ok: true,
+      path: 'AppConfig/debug-data/spline-lab/latest.json',
+      latestPath: 'AppConfig/debug-data/spline-lab/latest.json',
+      historyPath: 'AppConfig/debug-data/spline-lab/case-000.json',
+      name: 'latest.json',
+      source: 'appconfig' as const,
+      diagnostics: {
+        selectedStrokeSampleCount: 24,
+        anchorCount: 4,
+        collapsedHandleNonEndpointCount: 0,
+        maxDistancePx: 3.25,
+        rmsDistancePx: 1.5,
+      },
+    }));
+    (window as TestWindow).__splineLabLoadLatest = vi.fn(async () => null);
+    (window as TestWindow).__splineLabReplayLatestAsSession = vi.fn(async () => ({
+      ok: true,
+      path: 'AppConfig/debug-data/spline-lab/latest.json',
+      anchorCount: 4,
+      selectedStrokeIndex: 1,
+    }));
     (window as TestWindow).__gpuM4ParityGate = vi.fn(async () => ({
       passed: true,
       report: 'M4 Gate: PASS',
@@ -189,6 +234,9 @@ describe('DebugPanel', () => {
     delete (window as TestWindow).__strokeCaptureStop;
     delete (window as TestWindow).__strokeCaptureSaveFixed;
     delete (window as TestWindow).__strokeCaptureLoadFixed;
+    delete (window as TestWindow).__splineLabSaveCase;
+    delete (window as TestWindow).__splineLabLoadLatest;
+    delete (window as TestWindow).__splineLabReplayLatestAsSession;
     delete (window as TestWindow).__strokeCaptureReplay;
     delete (window as TestWindow).__canvasClearLayer;
     delete (window as TestWindow).__gpuM4ParityGate;
@@ -244,6 +292,70 @@ describe('DebugPanel', () => {
       expect(stopSpy).toHaveBeenCalledTimes(1);
       expect(saveSpy).toHaveBeenCalledTimes(1);
       expect(screen.getByText(/Saved fixed capture:/)).toBeInTheDocument();
+    });
+  });
+
+  it('可通过 Start/Stop 按钮录制并保存 Spline Lab artifact', async () => {
+    const user = userEvent.setup();
+    const startSpy = vi.fn(() => true);
+    const stopSpy = vi.fn(() => createFixedCapture());
+    const saveSpy = vi.fn(async () => ({
+      ok: true,
+      path: 'AppConfig/debug-data/spline-lab/latest.json',
+      latestPath: 'AppConfig/debug-data/spline-lab/latest.json',
+      historyPath: 'AppConfig/debug-data/spline-lab/case-2026.json',
+      name: 'latest.json',
+      source: 'appconfig' as const,
+      diagnostics: {
+        selectedStrokeSampleCount: 18,
+        anchorCount: 3,
+        collapsedHandleNonEndpointCount: 0,
+        maxDistancePx: 2.4,
+        rmsDistancePx: 1.2,
+      },
+    }));
+    (window as TestWindow).__strokeCaptureStart = startSpy;
+    (window as TestWindow).__strokeCaptureStop = stopSpy;
+    (window as TestWindow).__splineLabSaveCase = saveSpy;
+
+    render(<DebugPanel canvas={document.createElement('canvas')} onClose={() => undefined} />);
+
+    await user.click(screen.getByRole('button', { name: 'Start Recording' }));
+    await user.click(screen.getByRole('button', { name: 'Stop & Save Spline Lab Case' }));
+
+    await waitFor(() => {
+      expect(startSpy).toHaveBeenCalledTimes(1);
+      expect(stopSpy).toHaveBeenCalledTimes(1);
+      expect(saveSpy).toHaveBeenCalledTimes(1);
+      expect(screen.getByText(/Saved spline lab case:/)).toBeInTheDocument();
+      expect(
+        screen.getByText('Spline Lab latest: AppConfig/debug-data/spline-lab/latest.json')
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText('Spline Lab history: AppConfig/debug-data/spline-lab/case-2026.json')
+      ).toBeInTheDocument();
+    });
+  });
+
+  it('可从 latest.json 直接加载 Spline 会话', async () => {
+    const user = userEvent.setup();
+    const replaySpy = vi.fn(async () => ({
+      ok: true,
+      path: 'AppConfig/debug-data/spline-lab/latest.json',
+      anchorCount: 5,
+      selectedStrokeIndex: 2,
+    }));
+    (window as TestWindow).__splineLabReplayLatestAsSession = replaySpy;
+
+    render(<DebugPanel canvas={document.createElement('canvas')} onClose={() => undefined} />);
+
+    await user.click(screen.getByRole('button', { name: 'Load Latest As Spline' }));
+
+    await waitFor(() => {
+      expect(replaySpy).toHaveBeenCalledTimes(1);
+      expect(screen.getByText(/Spline session loaded from latest/)).toBeInTheDocument();
+      expect(screen.getByText(/stroke=#2/)).toBeInTheDocument();
+      expect(screen.getByText(/anchors=5/)).toBeInTheDocument();
     });
   });
 

@@ -27,6 +27,8 @@ export function GpuTestsTab({
     DebugPanelActions,
     | 'startFixedRecording'
     | 'stopAndSaveFixedRecording'
+    | 'stopAndSaveSplineLabRecording'
+    | 'replayLatestSplineLabAsSession'
     | 'toggleDebugRects'
     | 'toggleBatchUnion'
     | 'toggleTabletInputTrace'
@@ -60,10 +62,27 @@ export function GpuTestsTab({
           onClick={() => {
             void actions.stopAndSaveFixedRecording();
           }}
-          disabled={!state.recordingActive}
-          title="window.__strokeCaptureStop() + window.__strokeCaptureSaveFixed()"
+          title="window.__strokeCaptureStop() + window.__strokeCaptureLast() + window.__strokeCaptureSaveFixed()"
         >
           <span>Stop & Save Fixed Case</span>
+        </button>
+        <button
+          className="debug-btn secondary"
+          onClick={() => {
+            void actions.stopAndSaveSplineLabRecording();
+          }}
+          title="window.__strokeCaptureStop() + window.__strokeCaptureLast() + window.__splineLabSaveCase()"
+        >
+          <span>Stop & Save Spline Lab Case</span>
+        </button>
+        <button
+          className="debug-btn secondary"
+          onClick={() => {
+            void actions.replayLatestSplineLabAsSession();
+          }}
+          title="window.__splineLabReplayLatestAsSession()"
+        >
+          <span>Load Latest As Spline</span>
         </button>
       </div>
       {state.recordingMessage && <div className="debug-note">{state.recordingMessage}</div>}
@@ -77,6 +96,12 @@ export function GpuTestsTab({
             <div className="debug-note">Capture path: {state.capturePathLabel}</div>
           )}
         </>
+      )}
+      {state.splineLabLatestPathLabel && (
+        <div className="debug-note">Spline Lab latest: {state.splineLabLatestPathLabel}</div>
+      )}
+      {state.splineLabHistoryPathLabel && (
+        <div className="debug-note">Spline Lab history: {state.splineLabHistoryPathLabel}</div>
       )}
       <div className="debug-button-row" style={{ marginTop: '8px' }}>
         <button

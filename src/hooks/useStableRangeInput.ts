@@ -6,6 +6,7 @@ interface UseStableRangeInputOptions {
   step?: number;
   disabled?: boolean;
   onValueChange: (value: number) => void;
+  onValueCommit?: (value: number) => void;
 }
 
 type RangeDragMode = 'thumb' | 'track';
@@ -50,6 +51,7 @@ export function useStableRangeInput({
   step,
   disabled,
   onValueChange,
+  onValueCommit,
 }: UseStableRangeInputOptions): {
   inputRef: React.RefObject<HTMLInputElement>;
   events: {
@@ -61,11 +63,11 @@ export function useStableRangeInput({
 } {
   const inputRef = useRef<HTMLInputElement>(null);
   const activeSessionRef = useRef<ActiveRangeDragSession | null>(null);
-  const configRef = useRef({ min, max, step, disabled, onValueChange });
+  const configRef = useRef({ min, max, step, disabled, onValueChange, onValueCommit });
 
   useEffect(() => {
-    configRef.current = { min, max, step, disabled, onValueChange };
-  }, [disabled, max, min, onValueChange, step]);
+    configRef.current = { min, max, step, disabled, onValueChange, onValueCommit };
+  }, [disabled, max, min, onValueChange, onValueCommit, step]);
 
   const emitValueFromClientX = useCallback((clientX: number) => {
     const input = inputRef.current;
@@ -107,6 +109,11 @@ export function useStableRangeInput({
       input.releasePointerCapture(session.pointerId);
     } catch {
       // Ignore pointer release failures on platform/browser edge cases.
+    }
+
+    const committedValue = Number(input.value);
+    if (Number.isFinite(committedValue)) {
+      configRef.current.onValueCommit?.(committedValue);
     }
   }, []);
 

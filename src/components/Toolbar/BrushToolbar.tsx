@@ -72,6 +72,7 @@ export function BrushToolbar(): JSX.Element {
     brushSize,
     eraserSize,
     setCurrentSize,
+    commitBrushConfigRevision,
     brushFlow,
     setBrushFlow,
     brushOpacity,
@@ -134,18 +135,21 @@ export function BrushToolbar(): JSX.Element {
     max: sizeSliderMax,
     step: 1,
     onValueChange: (nextValue) => setCurrentSize(calculateSizeValue(nextValue)),
+    onValueCommit: () => commitBrushConfigRevision(),
   });
   const flowRangeInput = useStableRangeInput({
     min: UNIT_VALUE_MIN,
     max: UNIT_VALUE_MAX,
     step: UNIT_VALUE_STEP,
     onValueChange: setBrushFlow,
+    onValueCommit: () => commitBrushConfigRevision(),
   });
   const opacityRangeInput = useStableRangeInput({
     min: UNIT_VALUE_MIN,
     max: UNIT_VALUE_MAX,
     step: UNIT_VALUE_STEP,
     onValueChange: setBrushOpacity,
+    onValueCommit: () => commitBrushConfigRevision(),
   });
 
   const roundedCurrentSize = Math.round(currentSize);
@@ -205,7 +209,10 @@ export function BrushToolbar(): JSX.Element {
           max={BRUSH_SIZE_MAX}
           editTitle={t('common.clickToEditValue')}
           inputAriaLabel={t('toolbar.brush.size')}
-          onCommit={(nextValue) => setCurrentSize(Math.round(nextValue))}
+          onCommit={(nextValue) => {
+            setCurrentSize(Math.round(nextValue));
+            commitBrushConfigRevision();
+          }}
         />
       </div>
 
@@ -233,7 +240,10 @@ export function BrushToolbar(): JSX.Element {
           max={UNIT_PERCENT_MAX}
           editTitle={t('common.clickToEditValue')}
           inputAriaLabel={t('toolbar.brush.flow')}
-          onCommit={(nextValue) => setBrushFlow(percentToUnit(nextValue))}
+          onCommit={(nextValue) => {
+            setBrushFlow(percentToUnit(nextValue));
+            commitBrushConfigRevision();
+          }}
         />
       </div>
 
@@ -261,7 +271,10 @@ export function BrushToolbar(): JSX.Element {
           max={UNIT_PERCENT_MAX}
           editTitle={t('common.clickToEditValue')}
           inputAriaLabel={t('toolbar.brush.opacity')}
-          onCommit={(nextValue) => setBrushOpacity(percentToUnit(nextValue))}
+          onCommit={(nextValue) => {
+            setBrushOpacity(percentToUnit(nextValue));
+            commitBrushConfigRevision();
+          }}
         />
       </div>
 

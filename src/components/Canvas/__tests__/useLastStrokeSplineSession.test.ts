@@ -1,0 +1,567 @@
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { useLastStrokeSplineSession } from '../splineStroke/useLastStrokeSplineSession';
+import type {
+  LastStrokeCapture,
+  StrokeCapturePoint,
+  SyntheticStrokePoint,
+} from '../splineStroke/types';
+import type { BrushRenderConfig } from '../useBrushRenderer';
+import type { ToolType } from '@/stores/tool';
+
+function createStrokePoint(
+  x: number,
+  y: number,
+  timestampMs: number,
+  pressure = 0.5
+): StrokeCapturePoint {
+  return {
+    x,
+    y,
+    pressure,
+    tiltX: 0,
+    tiltY: 0,
+    rotation: 0,
+    timestampMs,
+    source: 'pointerevent',
+    phase: 'move',
+  };
+}
+
+function createCapture(): LastStrokeCapture {
+  return {
+    pointerId: 7,
+    layerId: 'layer-1',
+    tool: 'brush',
+    brushSnapshot: createBrushSnapshot(),
+    points: [
+      createStrokePoint(0, 0, 0),
+      createStrokePoint(18, 8, 10),
+      createStrokePoint(36, 20, 20),
+      createStrokePoint(52, 42, 30),
+      createStrokePoint(70, 78, 40),
+      createStrokePoint(90, 118, 50),
+    ],
+  };
+}
+
+function createNearLoopCapture(): LastStrokeCapture {
+  const points: StrokeCapturePoint[] = [];
+  const count = 140;
+  const start = 0.1;
+  const end = Math.PI * 2 - 0.1;
+  for (let index = 0; index < count; index += 1) {
+    const t = start + ((end - start) * index) / (count - 1);
+    points.push(createStrokePoint(220 + Math.cos(t) * 84, 180 + Math.sin(t) * 122, index * 8, 0.5));
+  }
+  return {
+    pointerId: 11,
+    layerId: 'layer-1',
+    tool: 'brush',
+    brushSnapshot: createBrushSnapshot(),
+    points,
+  };
+}
+
+function createBrushSnapshot(): BrushRenderConfig {
+  return {
+    size: 18,
+    flow: 1,
+    opacity: 1,
+    hardness: 1,
+    maskType: 'gaussian',
+    spacing: 0.12,
+    roundness: 100,
+    angle: 0,
+    color: '#000000',
+    backgroundColor: '#ffffff',
+    pressureSizeEnabled: true,
+    pressureFlowEnabled: false,
+    pressureOpacityEnabled: false,
+    pressureCurve: 'linear',
+    shapeDynamicsEnabled: false,
+    scatterEnabled: false,
+    colorDynamicsEnabled: false,
+    wetEdgeEnabled: false,
+    wetEdge: 0,
+    buildupEnabled: false,
+    transferEnabled: false,
+    textureEnabled: false,
+    noiseEnabled: false,
+    dualBrushEnabled: false,
+    strokeCompositeMode: 'paint',
+  };
+}
+
+describe('useLastStrokeSplineSession', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(
+      (callback: FrameRequestCallback) => {
+        callback(16);
+        return 1;
+      }
+    );
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+  });
+
+  it('records one local snapshot per completed edit and supports undo/redo', async () => {
+    const { result } = renderHook(() =>
+      useLastStrokeSplineSession({
+        activeLayerId: 'layer-1',
+        currentTool: 'brush',
+        abortCurrentStroke: vi.fn(async () => {}),
+        renderSyntheticStrokePreview: vi.fn(async () => {}),
+        applySyntheticStroke: vi.fn(async () => {}),
+      })
+    );
+
+    await act(async () => {
+      expect(await result.current.startSessionFromCapture(createCapture())).toBe(true);
+    });
+
+    expect(result.current.state.status).toBe('editing');
+    expect(result.current.canLocalUndo).toBe(false);
+
+    const anchor = result.current.state.spline!.anchors[1]!;
+    act(() => {
+      result.current.moveAnchor(anchor.id, anchor.x + 20, anchor.y + 16);
+      result.current.moveAnchor(anchor.id, anchor.x + 26, anchor.y + 24);
+    });
+
+    expect(result.current.canLocalUndo).toBe(false);
+    act(() => {
+      expect(result.current.finalizePendingEdit()).toBe(true);
+    });
+
+    const movedAnchor = result.current.state.spline!.anchors[1]!;
+    expect(movedAnchor.x).toBeCloseTo(anchor.x + 26, 5);
+    expect(result.current.canLocalUndo).toBe(true);
+    expect(result.current.canLocalRedo).toBe(false);
+
+    act(() => {
+      expect(result.current.undoLocal()).toBe(true);
+    });
+
+    const undoneAnchor = result.current.state.spline!.anchors[1]!;
+    expect(undoneAnchor.x).toBeCloseTo(anchor.x, 5);
+    expect(result.current.canLocalRedo).toBe(true);
+
+    act(() => {
+      expect(result.current.redoLocal()).toBe(true);
+    });
+
+    const redoneAnchor = result.current.state.spline!.anchors[1]!;
+    expect(redoneAnchor.x).toBeCloseTo(anchor.x + 26, 5);
+  });
+
+  it('pushes closed toggle into local history and clears history on cancel', async () => {
+    const abortCurrentStroke = vi.fn(async () => {});
+    const { result } = renderHook(() =>
+      useLastStrokeSplineSession({
+        activeLayerId: 'layer-1',
+        currentTool: 'brush',
+        abortCurrentStroke,
+        renderSyntheticStrokePreview: vi.fn(async () => {}),
+        applySyntheticStroke: vi.fn(async () => {}),
+      })
+    );
+
+    await act(async () => {
+      await result.current.startSessionFromCapture(createCapture());
+    });
+
+    act(() => {
+      result.current.setClosed(true);
+    });
+
+    expect(result.current.state.spline!.closed).toBe(true);
+    const closedFirstAnchor = result.current.state.spline!.anchors[0]!;
+    const closedLastAnchor =
+      result.current.state.spline!.anchors[result.current.state.spline!.anchors.length - 1]!;
+    expect(closedFirstAnchor.role).toBe('turn');
+    expect(closedLastAnchor.role).toBe('turn');
+    expect(closedFirstAnchor.handleIn.x).not.toBeCloseTo(closedFirstAnchor.x, 6);
+    expect(closedLastAnchor.handleOut.y).not.toBeCloseTo(closedLastAnchor.y, 6);
+
+    act(() => {
+      result.current.setClosed(false);
+    });
+    const reopenedFirstAnchor = result.current.state.spline!.anchors[0]!;
+    const reopenedLastAnchor =
+      result.current.state.spline!.anchors[result.current.state.spline!.anchors.length - 1]!;
+    expect(reopenedFirstAnchor.role).toBe('endpoint');
+    expect(reopenedLastAnchor.role).toBe('endpoint');
+    expect(reopenedFirstAnchor.handleIn.x).toBeCloseTo(reopenedFirstAnchor.x, 6);
+    expect(reopenedFirstAnchor.handleOut.y).toBeCloseTo(reopenedFirstAnchor.y, 6);
+    expect(reopenedLastAnchor.handleIn.x).toBeCloseTo(reopenedLastAnchor.x, 6);
+    expect(reopenedLastAnchor.handleOut.y).toBeCloseTo(reopenedLastAnchor.y, 6);
+    expect(result.current.canLocalUndo).toBe(true);
+
+    await act(async () => {
+      await result.current.cancelSession('manual');
+    });
+
+    expect(abortCurrentStroke).toHaveBeenCalledTimes(1);
+    expect(result.current.state.status).toBe('idle');
+    expect(result.current.canLocalUndo).toBe(false);
+    expect(result.current.canLocalRedo).toBe(false);
+  });
+
+  it('scales spline geometry without changing render brush size', async () => {
+    const renderSyntheticStrokePreview = vi.fn(async () => {});
+    const { result } = renderHook(() =>
+      useLastStrokeSplineSession({
+        activeLayerId: 'layer-1',
+        currentTool: 'brush',
+        abortCurrentStroke: vi.fn(async () => {}),
+        renderSyntheticStrokePreview,
+        applySyntheticStroke: vi.fn(async () => {}),
+      })
+    );
+
+    await act(async () => {
+      await result.current.startSessionFromCapture(createCapture());
+    });
+
+    const initialFrame = result.current.state.frameBounds!;
+    const initialBrushSize = result.current.state.renderBrushSnapshot!.size;
+    const initialAnchorX = result.current.state.spline!.anchors[2]!.x;
+
+    act(() => {
+      expect(
+        result.current.beginTransformDrag({
+          type: 'corner-scale',
+          pointerId: 11,
+          corner: 'br',
+          preserveAspect: true,
+        })
+      ).toBe(true);
+      expect(
+        result.current.updateTransformDrag({
+          pointerId: 11,
+          point: {
+            x: initialFrame.x + initialFrame.width + 36,
+            y: initialFrame.y + initialFrame.height + 36,
+          },
+          preserveAspect: true,
+        })
+      ).toBe(true);
+      expect(result.current.finishTransformDrag(11)).toBe(true);
+    });
+
+    expect(result.current.state.renderBrushSnapshot!.size).toBe(initialBrushSize);
+    expect(result.current.state.frameBounds!.width).toBeGreaterThan(initialFrame.width);
+    expect(result.current.state.spline!.anchors[2]!.x).toBeGreaterThan(initialAnchorX);
+    expect(result.current.canLocalUndo).toBe(true);
+    expect(renderSyntheticStrokePreview).toHaveBeenCalled();
+  });
+
+  it('moves whole spline geometry when dragging frame body', async () => {
+    const renderSyntheticStrokePreview = vi.fn(async () => {});
+    const { result } = renderHook(() =>
+      useLastStrokeSplineSession({
+        activeLayerId: 'layer-1',
+        currentTool: 'brush',
+        abortCurrentStroke: vi.fn(async () => {}),
+        renderSyntheticStrokePreview,
+        applySyntheticStroke: vi.fn(async () => {}),
+      })
+    );
+
+    await act(async () => {
+      await result.current.startSessionFromCapture(createCapture());
+    });
+
+    const beforeAnchor = result.current.state.spline!.anchors[1]!;
+    const startPoint = {
+      x: result.current.state.frameBounds!.x + 8,
+      y: result.current.state.frameBounds!.y + 6,
+    };
+    const deltaX = 24;
+    const deltaY = -12;
+
+    act(() => {
+      expect(
+        result.current.beginTransformDrag({
+          type: 'move',
+          pointerId: 23,
+          startPoint,
+        })
+      ).toBe(true);
+      expect(
+        result.current.updateTransformDrag({
+          pointerId: 23,
+          point: {
+            x: startPoint.x + deltaX,
+            y: startPoint.y + deltaY,
+          },
+        })
+      ).toBe(true);
+      expect(result.current.finishTransformDrag(23)).toBe(true);
+    });
+
+    const movedAnchor = result.current.state.spline!.anchors[1]!;
+    expect(movedAnchor.x).toBeCloseTo(beforeAnchor.x + deltaX, 5);
+    expect(movedAnchor.y).toBeCloseTo(beforeAnchor.y + deltaY, 5);
+    expect(result.current.canLocalUndo).toBe(true);
+    expect(renderSyntheticStrokePreview).toHaveBeenCalled();
+  });
+
+  it('syncs render brush snapshot only when explicitly committed', async () => {
+    const renderSyntheticStrokePreview = vi.fn(async () => {});
+    const { result } = renderHook(() =>
+      useLastStrokeSplineSession({
+        activeLayerId: 'layer-1',
+        currentTool: 'brush',
+        abortCurrentStroke: vi.fn(async () => {}),
+        renderSyntheticStrokePreview,
+        applySyntheticStroke: vi.fn(async () => {}),
+      })
+    );
+
+    await act(async () => {
+      await result.current.startSessionFromCapture(createCapture());
+    });
+
+    const nextBrushSnapshot: BrushRenderConfig = {
+      ...createBrushSnapshot(),
+      size: 42,
+      flow: 0.62,
+      opacity: 0.48,
+    };
+
+    await act(async () => {
+      expect(result.current.syncRenderBrushSnapshot(nextBrushSnapshot)).toBe(true);
+    });
+
+    expect(result.current.state.renderBrushSnapshot).toMatchObject({
+      size: 42,
+      flow: 0.62,
+      opacity: 0.48,
+    });
+    expect(result.current.state.frameBounds!.inflateBy).toBe(21);
+    await waitFor(() => {
+      expect(renderSyntheticStrokePreview).toHaveBeenLastCalledWith(
+        expect.any(Array),
+        expect.objectContaining({
+          size: 42,
+          flow: 0.62,
+          opacity: 0.48,
+        })
+      );
+    });
+  });
+
+  it('uses the newly committed brush snapshot in the first rebuilt preview frame', async () => {
+    const renderSyntheticStrokePreview = vi.fn(async () => {});
+    const { result } = renderHook(() =>
+      useLastStrokeSplineSession({
+        activeLayerId: 'layer-1',
+        currentTool: 'brush',
+        abortCurrentStroke: vi.fn(async () => {}),
+        renderSyntheticStrokePreview,
+        applySyntheticStroke: vi.fn(async () => {}),
+      })
+    );
+
+    await act(async () => {
+      await result.current.startSessionFromCapture(createCapture());
+    });
+
+    const callsBeforeSync = renderSyntheticStrokePreview.mock.calls.length;
+    const nextBrushSnapshot: BrushRenderConfig = {
+      ...createBrushSnapshot(),
+      texture: {
+        id: 'tip-next',
+        data: '',
+        width: 4,
+        height: 4,
+      },
+    };
+
+    await act(async () => {
+      expect(result.current.syncRenderBrushSnapshot(nextBrushSnapshot)).toBe(true);
+    });
+
+    await waitFor(() => {
+      expect(renderSyntheticStrokePreview.mock.calls.length).toBeGreaterThan(callsBeforeSync);
+    });
+
+    const firstPreviewCallAfterSync = renderSyntheticStrokePreview.mock.calls[callsBeforeSync] as
+      | [SyntheticStrokePoint[], BrushRenderConfig]
+      | undefined;
+    expect(firstPreviewCallAfterSync).toBeDefined();
+    const [, brushSnapshotUsed] = firstPreviewCallAfterSync!;
+    expect(brushSnapshotUsed.texture?.id).toBe('tip-next');
+  });
+
+  it('skips brush sync when the committed snapshot is value-equivalent', async () => {
+    const renderSyntheticStrokePreview = vi.fn(async () => {});
+    const { result } = renderHook(() =>
+      useLastStrokeSplineSession({
+        activeLayerId: 'layer-1',
+        currentTool: 'brush',
+        abortCurrentStroke: vi.fn(async () => {}),
+        renderSyntheticStrokePreview,
+        applySyntheticStroke: vi.fn(async () => {}),
+      })
+    );
+
+    await act(async () => {
+      await result.current.startSessionFromCapture(createCapture());
+    });
+
+    const previewCallCountBefore = renderSyntheticStrokePreview.mock.calls.length;
+
+    const equivalentSnapshot: BrushRenderConfig = {
+      ...result.current.state.renderBrushSnapshot!,
+    };
+
+    await act(async () => {
+      expect(result.current.syncRenderBrushSnapshot(equivalentSnapshot)).toBe(false);
+    });
+
+    expect(renderSyntheticStrokePreview).toHaveBeenCalledTimes(previewCallCountBefore);
+  });
+
+  it('rebuilds preview while moving spline handle', async () => {
+    const renderSyntheticStrokePreview = vi.fn(async () => {});
+    const { result } = renderHook(() =>
+      useLastStrokeSplineSession({
+        activeLayerId: 'layer-1',
+        currentTool: 'brush',
+        abortCurrentStroke: vi.fn(async () => {}),
+        renderSyntheticStrokePreview,
+        applySyntheticStroke: vi.fn(async () => {}),
+      })
+    );
+
+    await act(async () => {
+      await result.current.startSessionFromCapture(createCapture());
+    });
+
+    const anchor = result.current.state.spline!.anchors[1]!;
+    const before = renderSyntheticStrokePreview.mock.calls.length;
+
+    act(() => {
+      result.current.moveHandle(anchor.id, 'in', anchor.handleIn.x + 16, anchor.handleIn.y + 8);
+      result.current.moveHandle(anchor.id, 'in', anchor.handleIn.x + 26, anchor.handleIn.y + 16);
+    });
+
+    await waitFor(() => {
+      expect(renderSyntheticStrokePreview.mock.calls.length).toBeGreaterThan(before);
+    });
+  });
+
+  it('auto-commits spline session when switching to another tool', async () => {
+    const applySyntheticStroke = vi.fn(async () => {});
+    const { result, rerender } = renderHook(
+      ({ tool }) =>
+        useLastStrokeSplineSession({
+          activeLayerId: 'layer-1',
+          currentTool: tool,
+          abortCurrentStroke: vi.fn(async () => {}),
+          renderSyntheticStrokePreview: vi.fn(async () => {}),
+          applySyntheticStroke,
+        }),
+      {
+        initialProps: { tool: 'brush' as ToolType },
+      }
+    );
+
+    await act(async () => {
+      await result.current.startSessionFromCapture(createCapture());
+    });
+    expect(result.current.state.status).toBe('editing');
+
+    await act(async () => {
+      rerender({ tool: 'lasso' as ToolType });
+    });
+
+    await waitFor(() => {
+      expect(applySyntheticStroke).toHaveBeenCalledTimes(1);
+      expect(result.current.state.status).toBe('idle');
+    });
+  });
+
+  it('keeps spline session while temporary Alt eyedropper is active', async () => {
+    const applySyntheticStroke = vi.fn(async () => {});
+    const { result, rerender } = renderHook(
+      ({ tool, suspendAutoCommitForTemporaryEyedropper }) =>
+        useLastStrokeSplineSession({
+          activeLayerId: 'layer-1',
+          currentTool: tool,
+          suspendAutoCommitForTemporaryEyedropper,
+          abortCurrentStroke: vi.fn(async () => {}),
+          renderSyntheticStrokePreview: vi.fn(async () => {}),
+          applySyntheticStroke,
+        }),
+      {
+        initialProps: {
+          tool: 'brush' as ToolType,
+          suspendAutoCommitForTemporaryEyedropper: false,
+        },
+      }
+    );
+
+    await act(async () => {
+      await result.current.startSessionFromCapture(createCapture());
+    });
+    expect(result.current.state.status).toBe('editing');
+
+    await act(async () => {
+      rerender({
+        tool: 'eyedropper' as ToolType,
+        suspendAutoCommitForTemporaryEyedropper: true,
+      });
+    });
+
+    expect(applySyntheticStroke).not.toHaveBeenCalled();
+    expect(result.current.state.status).toBe('editing');
+  });
+
+  it('toggles between regular spline and circle while keeping regular edits', async () => {
+    const { result } = renderHook(() =>
+      useLastStrokeSplineSession({
+        activeLayerId: 'layer-1',
+        currentTool: 'brush',
+        abortCurrentStroke: vi.fn(async () => {}),
+        renderSyntheticStrokePreview: vi.fn(async () => {}),
+        applySyntheticStroke: vi.fn(async () => {}),
+      })
+    );
+
+    await act(async () => {
+      await result.current.startSessionFromCapture(createNearLoopCapture());
+    });
+
+    expect(result.current.canConvertToCircle).toBe(true);
+    expect(result.current.isCircleMode).toBe(false);
+    const firstAnchorBefore = result.current.state.spline!.anchors[0]!;
+
+    act(() => {
+      result.current.moveAnchor(
+        firstAnchorBefore.id,
+        firstAnchorBefore.x + 12,
+        firstAnchorBefore.y + 8
+      );
+      result.current.finalizePendingEdit();
+    });
+    const regularEditedAnchor = result.current.state.spline!.anchors[0]!;
+
+    act(() => {
+      expect(result.current.toggleCircleMode(true)).toBe(true);
+    });
+    expect(result.current.isCircleMode).toBe(true);
+    expect(result.current.state.spline!.closed).toBe(true);
+
+    act(() => {
+      expect(result.current.toggleCircleMode(false)).toBe(true);
+    });
+    expect(result.current.isCircleMode).toBe(false);
+    const restoredAnchor = result.current.state.spline!.anchors[0]!;
+    expect(restoredAnchor.x).toBeCloseTo(regularEditedAnchor.x, 5);
+    expect(restoredAnchor.y).toBeCloseTo(regularEditedAnchor.y, 5);
+  });
+});

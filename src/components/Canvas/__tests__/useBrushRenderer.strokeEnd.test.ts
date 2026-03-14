@@ -5,7 +5,11 @@ import type { DynamicsInput } from '@/utils/shapeDynamics';
 import { useBrushRenderer, type BrushRenderConfig } from '../useBrushRenderer';
 
 const gpuState = vi.hoisted(() => ({
-  instances: [] as Array<{ stampDabCalls: unknown[]; stampSecondaryDabCalls: unknown[] }>,
+  instances: [] as Array<{
+    stampDabCalls: unknown[];
+    stampSecondaryDabCalls: unknown[];
+    finishPreviewStrokeCalls: number;
+  }>,
 }));
 
 vi.mock('@/gpu', () => {
@@ -25,6 +29,7 @@ vi.mock('@/gpu', () => {
   class MockGPUStrokeAccumulator {
     readonly stampDabCalls: unknown[] = [];
     readonly stampSecondaryDabCalls: unknown[] = [];
+    finishPreviewStrokeCalls = 0;
     private active = false;
     private readonly canvas: HTMLCanvasElement;
 
@@ -51,6 +56,10 @@ vi.mock('@/gpu', () => {
       return null;
     }
     async prepareEndStroke(): Promise<void> {}
+    async finishPreviewStroke(): Promise<void> {
+      this.finishPreviewStrokeCalls += 1;
+      this.active = false;
+    }
     compositeToLayer(): void {}
     clear(): void {
       this.active = false;
@@ -78,7 +87,9 @@ vi.mock('@/gpu', () => {
       return null;
     }
     resetDiagnostics(): void {}
-    abortStroke(): void {}
+    abortStroke(): void {
+      this.active = false;
+    }
     destroy(): void {}
   }
 
@@ -326,6 +337,137 @@ describe('useBrushRenderer stroke finalize path', () => {
       await result.current.prepareStrokeEndGpu();
     });
     expect(gpu.stampSecondaryDabCalls.length).toBe(secondaryCountAfterPrepare);
+  });
+
+  it('retains preview visibility after preview finish while stopping active stroke state', async () => {
+    const config = createConfig();
+
+    const { result } = renderHook(() =>
+      useBrushRenderer({
+        width: 256,
+        height: 256,
+        renderMode: 'gpu',
+      })
+    );
+
+    await waitFor(() => {
+      expect(result.current.backend).toBe('gpu');
+    });
+
+    await act(async () => {
+      await result.current.beginStroke(100, 0);
+    });
+
+    act(() => {
+      result.current.processPoint(0, 0, 0.5, config, 0, undefined, {
+        timestampMs: 0,
+      });
+      result.current.processPoint(12, 0, 0.5, config, 1, undefined, {
+        timestampMs: 4,
+      });
+    });
+
+    expect(result.current.isStrokeActive()).toBe(true);
+    expect(result.current.hasPreviewStroke()).toBe(true);
+
+    await act(async () => {
+      await result.current.finishPreviewStroke();
+    });
+
+    const gpu = gpuState.instances[0];
+    if (!gpu) {
+      throw new Error('expected gpu instance to exist');
+    }
+
+    expect(gpu.finishPreviewStrokeCalls).toBe(1);
+    expect(result.current.isStrokeActive()).toBe(false);
+    expect(result.current.hasPreviewStroke()).toBe(true);
+
+    act(() => {
+      result.current.abortStroke();
+    });
+
+    expect(result.current.hasPreviewStroke()).toBe(false);
+  });
+
+  it('replays seeded random dynamics deterministically for synthetic preview strokes', async () => {
+    async function captureSeededReplay(
+      seed: number
+    ): Promise<Array<{ x: number; y: number; size: number; angle: number; roundness: number }>> {
+      gpuState.instances.length = 0;
+      const config = createConfig();
+      config.shapeDynamicsEnabled = true;
+      config.shapeDynamics = {
+        sizeJitter: 18,
+        sizeControl: 'off',
+        minimumDiameter: 0,
+        angleJitter: 35,
+        angleControl: 'off',
+        roundnessJitter: 22,
+        roundnessControl: 'off',
+        minimumRoundness: 25,
+        flipXJitter: false,
+        flipYJitter: false,
+      };
+      config.scatterEnabled = true;
+      config.scatter = {
+        scatter: 0.55,
+        scatterControl: 'off',
+        bothAxes: true,
+        count: 2,
+        countControl: 'off',
+        countJitter: 25,
+      };
+
+      const { result, unmount } = renderHook(() =>
+        useBrushRenderer({
+          width: 256,
+          height: 256,
+          renderMode: 'gpu',
+        })
+      );
+
+      await waitFor(() => {
+        expect(result.current.backend).toBe('gpu');
+      });
+
+      await act(async () => {
+        await result.current.beginStroke(100, 0);
+      });
+
+      act(() => {
+        result.current.processPoint(20, 20, 0.5, config, 0, undefined, {
+          timestampMs: 10,
+          randomSeed: seed,
+        });
+        result.current.processPoint(40, 36, 0.5, config, 1, undefined, {
+          timestampMs: 20,
+          randomSeed: seed + 1,
+        });
+      });
+
+      const gpu = gpuState.instances[0];
+      if (!gpu) {
+        throw new Error('expected gpu instance to exist');
+      }
+
+      const calls = (gpu.stampDabCalls as Array<Record<string, unknown>>).map((call) => ({
+        x: Number(call.x ?? 0),
+        y: Number(call.y ?? 0),
+        size: Number(call.size ?? 0),
+        angle: Number(call.angle ?? 0),
+        roundness: Number(call.roundness ?? 0),
+      }));
+
+      unmount();
+      return calls;
+    }
+
+    const first = await captureSeededReplay(123456);
+    const second = await captureSeededReplay(123456);
+
+    expect(first.length).toBeGreaterThan(0);
+    expect(second).toEqual(first);
   });
 
   it('feeds non-constant fadeProgress on main chain and does not inject finalize smoothing calls', async () => {

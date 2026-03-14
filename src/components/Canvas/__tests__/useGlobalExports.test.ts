@@ -57,6 +57,8 @@ function cleanupGlobals(): void {
   delete win.__strokeCaptureDownload;
   delete win.__strokeCaptureSaveFixed;
   delete win.__strokeCaptureLoadFixed;
+  delete win.__splineLabSaveCase;
+  delete win.__splineLabLoadLatest;
   delete win.__gpuM4ParityGate;
 }
 
@@ -170,7 +172,44 @@ describe('useGlobalExports', () => {
         viewportScale: 1,
         tool: {},
       },
-      samples: [],
+      samples: [
+        {
+          type: 'pointerdown' as const,
+          timeMs: 0,
+          x: 10,
+          y: 10,
+          pressure: 0.4,
+          tiltX: 0,
+          tiltY: 0,
+          pointerType: 'pen',
+          pointerId: 1,
+          buttons: 1,
+        },
+        {
+          type: 'pointermove' as const,
+          timeMs: 8,
+          x: 30,
+          y: 18,
+          pressure: 0.6,
+          tiltX: 0,
+          tiltY: 0,
+          pointerType: 'pen',
+          pointerId: 1,
+          buttons: 1,
+        },
+        {
+          type: 'pointerup' as const,
+          timeMs: 16,
+          x: 52,
+          y: 34,
+          pressure: 0,
+          tiltX: 0,
+          tiltY: 0,
+          pointerType: 'pen',
+          pointerId: 1,
+          buttons: 0,
+        },
+      ],
     };
     const startStrokeCapture = vi.fn(() => true);
     const stopStrokeCapture = vi.fn(() => capture);
@@ -279,6 +318,8 @@ describe('useGlobalExports', () => {
     expect(typeof win.__strokeCaptureDownload).toBe('function');
     expect(typeof win.__strokeCaptureSaveFixed).toBe('function');
     expect(typeof win.__strokeCaptureLoadFixed).toBe('function');
+    expect(typeof win.__splineLabSaveCase).toBe('function');
+    expect(typeof win.__splineLabLoadLatest).toBe('function');
     expect(typeof win.__gpuM4ParityGate).toBe('function');
 
     act(() => {
@@ -322,6 +363,8 @@ describe('useGlobalExports', () => {
     await win.__strokeCaptureReplay(capture);
     const fixedSave = await win.__strokeCaptureSaveFixed(capture);
     const fixedLoad = await win.__strokeCaptureLoadFixed();
+    const splineSave = await win.__splineLabSaveCase(capture);
+    const splineLoad = await win.__splineLabLoadLatest();
 
     expect(fillActiveLayer).toHaveBeenCalledWith('#ffffff');
     expect(handleClearSelection).toHaveBeenCalledTimes(1);
@@ -341,7 +384,7 @@ describe('useGlobalExports', () => {
     expect(handleResizeCanvas).toHaveBeenCalledTimes(1);
     expect(startStrokeCapture).toHaveBeenCalledTimes(1);
     expect(stopStrokeCapture).toHaveBeenCalledTimes(1);
-    expect(getLastStrokeCapture).toHaveBeenCalledTimes(3);
+    expect(getLastStrokeCapture).toHaveBeenCalledTimes(4);
     expect(replayStrokeCapture).toHaveBeenCalledTimes(1);
     expect(downloadStrokeCapture).toHaveBeenCalledWith('case.json', undefined);
     expect(getGpuDiagnosticsSnapshot).toHaveBeenCalledTimes(1);
@@ -359,6 +402,15 @@ describe('useGlobalExports', () => {
     expect(fixedLoad?.name).toBe('debug-stroke-capture.json');
     expect(fixedLoad?.source).toBe('localstorage');
     expect(fixedLoad?.capture).toEqual(capture);
+    expect(splineSave.ok).toBe(true);
+    expect(splineSave.name).toBe('latest.json');
+    expect(splineSave.source).toBe('localstorage');
+    expect(splineSave.diagnostics?.anchorCount).toBeGreaterThanOrEqual(2);
+    expect(splineLoad?.name).toBe('latest.json');
+    expect(splineLoad?.source).toBe('localstorage');
+    expect(splineLoad?.artifact.version).toBe(1);
+    expect(splineLoad?.artifact.capture).toEqual(capture);
+    expect(splineLoad?.artifact.fit.path.anchors.length).toBeGreaterThanOrEqual(2);
 
     await expect(win.__getLayerImageData('layerA')).resolves.toMatch(/^data:/);
     await expect(win.__getFlattenedImage()).resolves.toMatch(/^data:/);
@@ -419,6 +471,8 @@ describe('useGlobalExports', () => {
     expect(win.__strokeCaptureDownload).toBeUndefined();
     expect(win.__strokeCaptureSaveFixed).toBeUndefined();
     expect(win.__strokeCaptureLoadFixed).toBeUndefined();
+    expect(win.__splineLabSaveCase).toBeUndefined();
+    expect(win.__splineLabLoadLatest).toBeUndefined();
     expect(win.__gpuM4ParityGate).toBeUndefined();
   });
 
