@@ -194,6 +194,32 @@ export function rotateSplinePath(
   };
 }
 
+export function translateSplinePath(
+  path: SplinePathModel,
+  deltaX: number,
+  deltaY: number
+): SplinePathModel {
+  return {
+    closed: path.closed,
+    anchors: path.anchors.map((anchor) => {
+      const nextAnchor = cloneAnchor(anchor);
+      return {
+        ...nextAnchor,
+        x: nextAnchor.x + deltaX,
+        y: nextAnchor.y + deltaY,
+        handleIn: {
+          x: nextAnchor.handleIn.x + deltaX,
+          y: nextAnchor.handleIn.y + deltaY,
+        },
+        handleOut: {
+          x: nextAnchor.handleOut.x + deltaX,
+          y: nextAnchor.handleOut.y + deltaY,
+        },
+      };
+    }),
+  };
+}
+
 export function getFrameCenter(frame: SplineFrameBounds): Point2D {
   return {
     x: frame.x + frame.width * 0.5,

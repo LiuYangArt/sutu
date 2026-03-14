@@ -70,6 +70,28 @@ function createDomRect(left: number, top: number, width: number, height: number)
   } as DOMRect;
 }
 
+function dispatchPointerEvent(
+  target: Element,
+  type: 'pointermove' | 'pointerdown' | 'pointerup',
+  params: {
+    pointerId: number;
+    clientX: number;
+    clientY: number;
+    button?: number;
+    buttons?: number;
+  }
+): void {
+  const event = new MouseEvent(type, {
+    bubbles: true,
+    button: params.button ?? 0,
+    clientX: params.clientX,
+    clientY: params.clientY,
+  });
+  Object.defineProperty(event, 'pointerId', { value: params.pointerId });
+  Object.defineProperty(event, 'buttons', { value: params.buttons ?? 0 });
+  target.dispatchEvent(event);
+}
+
 describe('StrokeSplineOverlay', () => {
   it('only exposes handles for key turn anchors and keeps events from bubbling to parent canvas', () => {
     const onParentPointerDown = vi.fn();
@@ -208,8 +230,70 @@ describe('StrokeSplineOverlay', () => {
     fireEvent.pointerMove(frameHandle, { pointerId: 8, clientX: 134, clientY: 244, buttons: 0 });
     expect(onHoverHandleChange).toHaveBeenLastCalledWith('corner-tl');
 
+    dispatchPointerEvent(svg, 'pointermove', {
+      pointerId: 8,
+      clientX: 220,
+      clientY: 280,
+      buttons: 0,
+    });
+    expect(onHoverHandleChange).toHaveBeenLastCalledWith('body');
+
     fireEvent.pointerMove(svg, { pointerId: 8, clientX: 100, clientY: 200, buttons: 0 });
     expect(onHoverHandleChange).toHaveBeenLastCalledWith('outside-rotate');
+  });
+
+  it('starts move transform drag when pointerdown happens inside frame body', () => {
+    const onBeginTransformDrag = vi.fn(() => true);
+    const onUpdateTransformDrag = vi.fn(() => true);
+
+    const { container } = render(
+      <StrokeSplineOverlay
+        spline={spline}
+        frameBounds={frameBounds}
+        status="editing"
+        scale={2}
+        offsetX={10}
+        offsetY={20}
+        commitLabel="Commit"
+        cancelLabel="Cancel"
+        closedLabel="Closed"
+        onCommit={vi.fn()}
+        onCancel={vi.fn()}
+        onClosedChange={vi.fn()}
+        onBeginTransformDrag={onBeginTransformDrag}
+        onUpdateTransformDrag={onUpdateTransformDrag}
+        onFinishTransformDrag={vi.fn(() => true)}
+        onMoveAnchor={vi.fn()}
+        onMoveHandle={vi.fn()}
+      />
+    );
+
+    const svg = container.querySelector('svg.stroke-spline-overlay__svg') as SVGSVGElement;
+    vi.spyOn(svg, 'getBoundingClientRect').mockReturnValue(createDomRect(100, 200, 800, 600));
+
+    dispatchPointerEvent(svg, 'pointerdown', {
+      pointerId: 18,
+      clientX: 220,
+      clientY: 280,
+      buttons: 1,
+    });
+    expect(onBeginTransformDrag).toHaveBeenCalledTimes(1);
+    expect(onBeginTransformDrag).toHaveBeenLastCalledWith({
+      type: 'move',
+      pointerId: 18,
+      startPoint: {
+        x: 55,
+        y: 30,
+      },
+    });
+
+    dispatchPointerEvent(svg, 'pointermove', {
+      pointerId: 18,
+      clientX: 228,
+      clientY: 284,
+      buttons: 1,
+    });
+    expect(onUpdateTransformDrag).toHaveBeenCalled();
   });
 
   it('does not warn when rerendered with equivalent frame bounds objects', () => {

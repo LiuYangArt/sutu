@@ -219,6 +219,57 @@ describe('useLastStrokeSplineSession', () => {
     expect(renderSyntheticStrokePreview).toHaveBeenCalled();
   });
 
+  it('moves whole spline geometry when dragging frame body', async () => {
+    const renderSyntheticStrokePreview = vi.fn(async () => {});
+    const { result } = renderHook(() =>
+      useLastStrokeSplineSession({
+        activeLayerId: 'layer-1',
+        currentTool: 'brush',
+        abortCurrentStroke: vi.fn(async () => {}),
+        renderSyntheticStrokePreview,
+        applySyntheticStroke: vi.fn(async () => {}),
+      })
+    );
+
+    await act(async () => {
+      await result.current.startSessionFromCapture(createCapture());
+    });
+
+    const beforeAnchor = result.current.state.spline!.anchors[1]!;
+    const startPoint = {
+      x: result.current.state.frameBounds!.x + 8,
+      y: result.current.state.frameBounds!.y + 6,
+    };
+    const deltaX = 24;
+    const deltaY = -12;
+
+    act(() => {
+      expect(
+        result.current.beginTransformDrag({
+          type: 'move',
+          pointerId: 23,
+          startPoint,
+        })
+      ).toBe(true);
+      expect(
+        result.current.updateTransformDrag({
+          pointerId: 23,
+          point: {
+            x: startPoint.x + deltaX,
+            y: startPoint.y + deltaY,
+          },
+        })
+      ).toBe(true);
+      expect(result.current.finishTransformDrag(23)).toBe(true);
+    });
+
+    const movedAnchor = result.current.state.spline!.anchors[1]!;
+    expect(movedAnchor.x).toBeCloseTo(beforeAnchor.x + deltaX, 5);
+    expect(movedAnchor.y).toBeCloseTo(beforeAnchor.y + deltaY, 5);
+    expect(result.current.canLocalUndo).toBe(true);
+    expect(renderSyntheticStrokePreview).toHaveBeenCalled();
+  });
+
   it('syncs render brush snapshot only when explicitly committed', async () => {
     const renderSyntheticStrokePreview = vi.fn(async () => {});
     const { result } = renderHook(() =>

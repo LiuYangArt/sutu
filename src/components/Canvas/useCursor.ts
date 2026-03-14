@@ -774,6 +774,8 @@ export function useCursor({
   } else if (splineEditActive) {
     if (splineHoverHandle === 'outside-rotate') {
       cursorStyle = TRANSFORM_ROTATE_CURSOR;
+    } else if (splineHoverHandle === 'body') {
+      cursorStyle = MOVE_TOOL_CURSOR;
     } else if (isTransformControlHoverHandle(splineHoverHandle)) {
       cursorStyle = SELECTION_MOVE_CURSOR;
     } else {

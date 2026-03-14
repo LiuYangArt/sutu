@@ -35,6 +35,11 @@ interface StrokeSplineOverlayProps {
               pointerId: number;
               startPoint: { x: number; y: number };
             }
+          | {
+              type: 'move';
+              pointerId: number;
+              startPoint: { x: number; y: number };
+            }
       ) => boolean)
     | undefined;
   onUpdateTransformDrag:
@@ -186,6 +191,9 @@ function resolveTransformCorner(kind: TransformHandleKind): SplineTransformCorne
 }
 
 function normalizeSplineTransformHover(kind: TransformHandleKind): TransformHandleKind {
+  if (kind === 'body') {
+    return kind;
+  }
   if (kind === 'outside-rotate') {
     return kind;
   }
@@ -534,28 +542,44 @@ export function StrokeSplineOverlay({
         scale,
       }).kind;
       const corner = resolveTransformCorner(hit);
-      if (!corner && hit !== 'outside-rotate') {
+      const canStartMove = hit === 'body';
+      if (!corner && hit !== 'outside-rotate' && !canStartMove) {
         return;
       }
 
       event.preventDefault();
       event.stopPropagation();
-      const started = corner
-        ? onBeginTransformDrag({
-            type: 'corner-scale',
-            pointerId: event.pointerId,
-            corner,
-            preserveAspect: !event.shiftKey,
-          })
-        : onBeginTransformDrag({
-            type: 'rotate',
-            pointerId: event.pointerId,
-            startPoint: canvasPoint,
-          });
+      let started = false;
+      if (corner) {
+        started = onBeginTransformDrag({
+          type: 'corner-scale',
+          pointerId: event.pointerId,
+          corner,
+          preserveAspect: !event.shiftKey,
+        });
+      } else if (canStartMove) {
+        started = onBeginTransformDrag({
+          type: 'move',
+          pointerId: event.pointerId,
+          startPoint: canvasPoint,
+        });
+      } else {
+        started = onBeginTransformDrag({
+          type: 'rotate',
+          pointerId: event.pointerId,
+          startPoint: canvasPoint,
+        });
+      }
       if (!started) {
         return;
       }
-      updateHoverHandle(corner ? hit : 'outside-rotate');
+      if (corner) {
+        updateHoverHandle(hit);
+      } else if (canStartMove) {
+        updateHoverHandle('body');
+      } else {
+        updateHoverHandle('outside-rotate');
+      }
       transformPointerIdRef.current = event.pointerId;
       event.currentTarget.setPointerCapture(event.pointerId);
     },

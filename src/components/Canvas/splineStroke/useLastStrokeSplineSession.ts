@@ -10,6 +10,7 @@ import {
   resolveScaledFrameBounds,
   resolveSplineFrameBounds,
   rotateSplinePath,
+  translateSplinePath,
   transformSplinePathFromFrame,
 } from './splineTransformUtils';
 import type { SplineLabBrushSnapshot } from './splineLabArtifact';
@@ -63,6 +64,12 @@ type TransformDragState =
       startFrame: SplineFrameBounds;
       center: { x: number; y: number };
       startAngle: number;
+    }
+  | {
+      type: 'move';
+      pointerId: number;
+      startSpline: SplinePathModel;
+      startPoint: { x: number; y: number };
     };
 
 export interface UseLastStrokeSplineSessionParams {
@@ -656,6 +663,11 @@ export function useLastStrokeSplineSession({
             pointerId: number;
             startPoint: { x: number; y: number };
           }
+        | {
+            type: 'move';
+            pointerId: number;
+            startPoint: { x: number; y: number };
+          }
     ): boolean => {
       const current = stateRef.current;
       if (current.status !== 'editing' || !current.spline || !current.frameBounds) {
@@ -670,6 +682,16 @@ export function useLastStrokeSplineSession({
           startSpline: cloneSplinePath(current.spline),
           startFrame: { ...current.frameBounds },
           preserveAspect: params.preserveAspect,
+        };
+        return true;
+      }
+
+      if (params.type === 'move') {
+        transformDragRef.current = {
+          type: 'move',
+          pointerId: params.pointerId,
+          startSpline: cloneSplinePath(current.spline),
+          startPoint: params.startPoint,
         };
         return true;
       }
@@ -708,6 +730,12 @@ export function useLastStrokeSplineSession({
           preserveAspect: params.preserveAspect ?? drag.preserveAspect,
         });
         nextSpline = transformSplinePathFromFrame(drag.startSpline, drag.startFrame, nextFrame);
+      } else if (drag.type === 'move') {
+        nextSpline = translateSplinePath(
+          drag.startSpline,
+          params.point.x - drag.startPoint.x,
+          params.point.y - drag.startPoint.y
+        );
       } else {
         const nextAngle = Math.atan2(
           params.point.y - drag.center.y,

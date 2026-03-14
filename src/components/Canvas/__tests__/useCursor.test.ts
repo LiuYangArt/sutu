@@ -223,6 +223,16 @@ describe('useCursor', () => {
     expect(result.current.cursorStyle).toContain(', grab');
   });
 
+  it('uses move cursor during spline edit body hover', () => {
+    const props = createProps({
+      splineEditActive: true,
+      splineHoverHandle: 'body',
+    });
+
+    const { result } = renderHook(() => useCursor(props));
+    expect(result.current.cursorStyle).toContain(', move');
+  });
+
   it('reuses cached hardware cursor URL for identical key', () => {
     const btoaSpy = vi.spyOn(globalThis, 'btoa');
     const props = createProps({
