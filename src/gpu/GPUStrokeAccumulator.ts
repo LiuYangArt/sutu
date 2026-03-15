@@ -38,10 +38,7 @@ import { useToolStore } from '@/stores/tool';
 import type { BrushTexture, DualBlendMode, DualBrushSettings } from '@/stores/tool';
 import { useSettingsStore, type GPURenderScaleMode } from '@/stores/settings';
 import { patternManager } from '@/utils/patternManager';
-import { forEachScatter } from '@/utils/scatterDynamics';
-import { getNoisePattern } from '@/utils/noiseTexture';
-import { alignTo, computeTextureCopyRectFromLogicalRect } from './utils/textureCopyRect';
-import { decideDualStartupPrewarmPolicy } from './utils/startupPrewarmPolicy';
+import { computeTextureCopyRectFromLogicalRect } from './utils/textureCopyRect';
 import {
   buildStrokeAccumulatorDebugRects,
   buildStrokeAccumulatorDiagnosticSnapshot,
@@ -67,12 +64,41 @@ import {
   resolveStrokeAccumulatorPreviewUpdateRect,
   shouldUseBatchUnionRectForStrokeAccumulatorPreview,
 } from './gpuStrokeAccumulatorPreview';
-import {
-  decodeFloat16,
-  computeAutoDownsampleDecision,
-  compositeStrokePixel,
-} from './strokeAccumulator/shared';
+import { computeAutoDownsampleDecision } from './strokeAccumulator/shared';
 export { computeAutoDownsampleDecision } from './strokeAccumulator/shared';
+import {
+  compositePreviewToLayer,
+  computeDabsBoundingBox,
+  computeTextureDabsBoundingBox,
+  computeTextureEffectiveRadius,
+  extractPatternSettings,
+  hasPatternSettingsChanged,
+  hexToRgb,
+  mapDualBlendMode,
+  normalizeNoiseJitter,
+  normalizeNoiseSize,
+  rectFromBbox,
+} from './strokeAccumulator/utils';
+import {
+  isLargePreviewReadback,
+  runPreviewReadbackUpdate,
+} from './strokeAccumulator/previewReadback';
+import {
+  computeSecondaryDispatchMetrics,
+  dispatchSecondaryMaskBatches,
+  resolveCopyRectFromDirtyRect,
+  resolvePaddedCopyRectFromDirtyRect,
+  shouldLogSecondaryUploadDebug,
+} from './strokeAccumulator/submit';
+import { resolveDualStampConfig, runDualScatterStamp } from './strokeAccumulator/dualStamp';
+import {
+  clearStrokeAccumulatorTexture,
+  createStrokeAccumulatorDualBlendTexture,
+  createStrokeAccumulatorNoiseTexture,
+  initializeStrokeAccumulatorPresentableTextures,
+  prewarmStrokeAccumulatorDualMaskCompute,
+  prewarmStrokeAccumulatorPipelines,
+} from './strokeAccumulator/startup';
 
 export class GPUStrokeAccumulator {
   private device: GPUDevice;
@@ -297,54 +323,23 @@ export class GPUStrokeAccumulator {
   }
 
   private createDualBlendTexture(): GPUTexture {
-    return this.device.createTexture({
-      label: 'Dual Blend Texture',
-      size: [this.pingPongBuffer.textureWidth, this.pingPongBuffer.textureHeight],
+    return createStrokeAccumulatorDualBlendTexture({
+      device: this.device,
       format: this.pingPongBuffer.format,
-      usage:
-        GPUTextureUsage.TEXTURE_BINDING |
-        GPUTextureUsage.STORAGE_BINDING |
-        GPUTextureUsage.RENDER_ATTACHMENT |
-        GPUTextureUsage.COPY_SRC,
+      textureWidth: this.pingPongBuffer.textureWidth,
+      textureHeight: this.pingPongBuffer.textureHeight,
     });
   }
 
   private clearDualBlendTexture(): void {
-    const encoder = this.device.createCommandEncoder({
-      label: 'Clear Dual Blend Texture',
+    clearStrokeAccumulatorTexture({
+      device: this.device,
+      texture: this.dualBlendTexture,
     });
-    const pass = encoder.beginRenderPass({
-      colorAttachments: [
-        {
-          view: this.dualBlendTexture.createView(),
-          clearValue: { r: 0, g: 0, b: 0, a: 0 },
-          loadOp: 'clear',
-          storeOp: 'store',
-        },
-      ],
-    });
-    pass.end();
-    this.device.queue.submit([encoder.finish()]);
   }
 
   private createNoiseTexture(): GPUTexture {
-    const noise = getNoisePattern();
-
-    const texture = this.device.createTexture({
-      label: 'Noise Pattern Texture',
-      size: { width: noise.width, height: noise.height },
-      format: 'rgba8unorm',
-      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
-    });
-
-    this.device.queue.writeTexture(
-      { texture },
-      noise.data as unknown as BufferSource,
-      { bytesPerRow: noise.width * 4 },
-      { width: noise.width, height: noise.height }
-    );
-
-    return texture;
+    return createStrokeAccumulatorNoiseTexture(this.device);
   }
 
   private recreateDualBlendTexture(): void {
@@ -353,226 +348,40 @@ export class GPUStrokeAccumulator {
   }
 
   private prewarmPipelines(): void {
-    try {
-      // Allocate display texture early to avoid first-stroke hitch when Wet Edge is enabled.
-      this.pingPongBuffer.ensureDisplayTexture();
-
-      const dummyInput = this.device.createTexture({
-        label: 'Prewarm Input',
-        size: [1, 1],
-        format: this.pingPongBuffer.format,
-        usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
-      });
-
-      const dummyOutput = this.device.createTexture({
-        label: 'Prewarm Output',
-        size: [1, 1],
-        format: this.pingPongBuffer.format,
-        usage:
-          GPUTextureUsage.TEXTURE_BINDING |
-          GPUTextureUsage.STORAGE_BINDING |
-          GPUTextureUsage.COPY_DST,
-      });
-
-      const dummyDual = this.device.createTexture({
-        label: 'Prewarm Dual',
-        size: [1, 1],
-        format: this.pingPongBuffer.format,
-        usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
-      });
-
-      const dummyBrushTexture = this.device.createTexture({
-        label: 'Prewarm Brush',
-        size: [1, 1],
-        format: 'rgba8unorm',
-        usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
-      });
-
-      this.device.queue.writeTexture(
-        { texture: dummyBrushTexture },
-        new Uint8Array([255, 255, 255, 255]),
-        { bytesPerRow: 4 },
-        { width: 1, height: 1 }
-      );
-
-      const dummyDab: DabInstanceData = {
-        x: 0.5,
-        y: 0.5,
-        size: 1,
-        hardness: 1,
-        r: 1,
-        g: 1,
-        b: 1,
-        dabOpacity: 1,
-        flow: 1,
-        roundness: 1,
-        angleCos: 1,
-        angleSin: 0,
-      };
-
-      const dummyTextureDab: TextureDabInstanceData = {
-        x: 0.5,
-        y: 0.5,
-        size: 1,
-        roundness: 1,
-        angle: 0,
-        r: 1,
-        g: 1,
-        b: 1,
-        dabOpacity: 1,
-        flow: 1,
-        texWidth: 1,
-        texHeight: 1,
-      };
-
-      const encoder = this.device.createCommandEncoder({
-        label: 'GPU Prewarm Encoder',
-      });
-
-      this.computeDualMaskPipeline.dispatch(encoder, dummyInput, dummyOutput, [dummyDab]);
-      this.computeDualTextureMaskPipeline.dispatch(
-        encoder,
-        dummyInput,
-        dummyOutput,
-        dummyBrushTexture,
-        [dummyTextureDab]
-      );
-      this.computeDualBlendPipeline.dispatch(
-        encoder,
-        dummyInput,
-        dummyDual,
-        dummyOutput,
-        { left: 0, top: 0, right: 1, bottom: 1 },
-        0,
-        1.0
-      );
-      this.wetEdgePipeline.dispatch(
-        encoder,
-        dummyInput,
-        dummyOutput,
-        { left: 0, top: 0, right: 1, bottom: 1 },
-        0,
-        0,
-        1.0
-      );
-
-      this.device.queue.submit([encoder.finish()]);
-
-      dummyInput.destroy();
-      dummyOutput.destroy();
-      dummyDual.destroy();
-      dummyBrushTexture.destroy();
-    } catch (error) {
-      console.warn('[GPUStrokeAccumulator] Prewarm failed:', error);
-    }
+    this.pingPongBuffer.ensureDisplayTexture();
+    prewarmStrokeAccumulatorPipelines({
+      device: this.device,
+      format: this.pingPongBuffer.format,
+      computeDualMaskPipeline: this.computeDualMaskPipeline,
+      computeDualTextureMaskPipeline: this.computeDualTextureMaskPipeline,
+      computeDualBlendPipeline: this.computeDualBlendPipeline,
+      wetEdgePipeline: this.wetEdgePipeline,
+    });
   }
 
   private initializePresentableTextures(): void {
-    try {
-      // Ensure display texture exists so we can write into it.
-      this.pingPongBuffer.ensureDisplayTexture();
-
-      // Clear raw buffers to defined zero state before using them as inputs.
-      this.pingPongBuffer.clear(this.device);
-      this.dualMaskBuffer.clear(this.device);
-
-      const fullRect: Rect = {
-        left: 0,
-        top: 0,
-        right: this.width,
-        bottom: this.height,
-      };
-
-      const encoder = this.device.createCommandEncoder({
-        label: 'GPU Startup Init Encoder',
-      });
-
-      const dualPrewarm = decideDualStartupPrewarmPolicy({
-        width: this.width,
-        height: this.height,
-        maxBufferSize: this.device.limits.maxBufferSize,
-      });
-      if (!dualPrewarm.skip) {
-        // Initialize dual blend output (avoid first-read implicit clear cost).
-        this.computeDualBlendPipeline.dispatch(
-          encoder,
-          this.pingPongBuffer.source,
-          this.dualMaskBuffer.source,
-          this.dualBlendTexture,
-          fullRect,
-          0,
-          this.currentRenderScale
-        );
-      }
-
-      // Initialize wet edge display output.
-      this.wetEdgePipeline.dispatch(
-        encoder,
-        this.pingPongBuffer.source,
-        this.pingPongBuffer.display,
-        fullRect,
-        0,
-        0,
-        this.currentRenderScale
-      );
-
-      this.device.queue.submit([encoder.finish()]);
-      if (!dualPrewarm.skip) {
-        this.prewarmDualMaskCompute();
-        this.prewarmDualReadback();
-      } else {
-        this.pushDiagnosticEvent('startup-dual-prewarm-skipped', {
-          width: this.width,
-          height: this.height,
-          maxBufferSize: this.device.limits.maxBufferSize,
-          reasons: dualPrewarm.reasons,
-        });
-      }
-    } catch (error) {
-      console.warn('[GPUStrokeAccumulator] Startup init failed:', error);
-    }
+    initializeStrokeAccumulatorPresentableTextures({
+      device: this.device,
+      width: this.width,
+      height: this.height,
+      currentRenderScale: this.currentRenderScale,
+      pingPongBuffer: this.pingPongBuffer,
+      dualMaskBuffer: this.dualMaskBuffer,
+      dualBlendTexture: this.dualBlendTexture,
+      computeDualBlendPipeline: this.computeDualBlendPipeline,
+      wetEdgePipeline: this.wetEdgePipeline,
+      prewarmDualMaskCompute: () => this.prewarmDualMaskCompute(),
+      prewarmDualReadback: () => this.prewarmDualReadback(),
+      pushDiagnosticEvent: (kind, payload) => this.pushDiagnosticEvent(kind, payload),
+    });
   }
 
   private prewarmDualMaskCompute(): void {
-    try {
-      const texW = this.dualMaskBuffer.textureWidth;
-      const texH = this.dualMaskBuffer.textureHeight;
-      if (texW <= 0 || texH <= 0) {
-        return;
-      }
-
-      const dummyDab: DabInstanceData = {
-        x: 1,
-        y: 1,
-        size: 1,
-        hardness: 1,
-        r: 1,
-        g: 1,
-        b: 1,
-        dabOpacity: 1,
-        flow: 1,
-        roundness: 1,
-        angleCos: 1,
-        angleSin: 0,
-      };
-
-      const encoder = this.device.createCommandEncoder({
-        label: 'Prewarm Dual Mask Encoder',
-      });
-
-      // Match the real dual-mask path to warm driver/pipeline on actual-sized textures.
-      this.dualMaskBuffer.copySourceToDest(encoder);
-      this.computeDualMaskPipeline.dispatch(
-        encoder,
-        this.dualMaskBuffer.source,
-        this.dualMaskBuffer.dest,
-        [dummyDab]
-      );
-
-      this.device.queue.submit([encoder.finish()]);
-    } catch (error) {
-      console.warn('[GPUStrokeAccumulator] Dual mask prewarm failed:', error);
-    }
+    prewarmStrokeAccumulatorDualMaskCompute({
+      device: this.device,
+      dualMaskBuffer: this.dualMaskBuffer,
+      computeDualMaskPipeline: this.computeDualMaskPipeline,
+    });
   }
 
   private prewarmDualReadback(): void {
@@ -696,11 +505,9 @@ export class GPUStrokeAccumulator {
 
     // Sync noise state from store (used as compute shader uniform)
     this.currentNoiseEnabled = Boolean(toolState.noiseEnabled);
-    this.currentNoiseSize = this.normalizeNoiseSize(toolState.noiseSettings?.size);
-    this.currentNoiseSizeJitter = this.normalizeNoiseJitter(toolState.noiseSettings?.sizeJitter);
-    this.currentNoiseDensityJitter = this.normalizeNoiseJitter(
-      toolState.noiseSettings?.densityJitter
-    );
+    this.currentNoiseSize = normalizeNoiseSize(toolState.noiseSettings?.size);
+    this.currentNoiseSizeJitter = normalizeNoiseJitter(toolState.noiseSettings?.sizeJitter);
+    this.currentNoiseDensityJitter = normalizeNoiseJitter(toolState.noiseSettings?.densityJitter);
 
     // Pre-warm display texture if wet edge is enabled
     // This moves the lazy initialization cost from the first flushBatch to beginStroke
@@ -971,55 +778,20 @@ export class GPUStrokeAccumulator {
     this.dualBrushEnabled = true;
     this.dualBrushMode = dualBrush.mode;
 
-    const effectiveSize = Math.max(1, size);
-    const roundness = Math.max(0.01, Math.min(1, (dualBrush.roundness ?? 100) / 100));
-    const isSquashedRoundness = roundness < 0.999;
-
-    let scatterVal = dualBrush.scatter ?? 0;
-    if (typeof scatterVal !== 'number') {
-      const parsed = parseFloat(String(scatterVal));
-      scatterVal = Number.isNaN(parsed) ? 0 : parsed;
-    }
-
-    const count = Math.max(1, dualBrush.count || 1);
-    const scatterSettings = {
-      scatter: scatterVal,
-      scatterControl: 'off' as const,
-      bothAxes: dualBrush.bothAxes,
-      count,
-      countControl: 'off' as const,
-      countJitter: 0,
-    };
-
-    const scatterInput = {
-      x,
-      y,
-      strokeAngle,
-      diameter: effectiveSize,
-      dynamics: {
-        pressure: 1,
-        tiltX: 0,
-        tiltY: 0,
-        rotation: 0,
-        direction: 0,
-        initialDirection: 0,
-        fadeProgress: 0,
-      },
-    };
-
+    const config = resolveDualStampConfig(size, dualBrush);
     const scale = this.currentRenderScale;
     const useTexture = Boolean(dualBrush.texture);
-    let dualEffectiveRadius = effectiveSize / 2;
+    let dualEffectiveRadius = config.effectiveSize / 2;
     if (useTexture && dualBrush.texture) {
-      dualEffectiveRadius = this.computeTextureEffectiveRadius(
-        effectiveSize,
-        roundness,
+      dualEffectiveRadius = computeTextureEffectiveRadius(
+        config.effectiveSize,
+        config.roundness,
         dualBrush.texture.width,
         dualBrush.texture.height
       );
     } else {
-      const radius = effectiveSize / 2;
-      const hardness = isSquashedRoundness ? 0.98 : 1.0;
+      const radius = config.effectiveSize / 2;
+      const hardness = config.isSquashedRoundness ? 0.98 : 1.0;
       dualEffectiveRadius = calculateEffectiveRadius(radius, hardness);
     }
 
@@ -1030,101 +802,68 @@ export class GPUStrokeAccumulator {
       }
     }
 
-    let aborted = false;
-    forEachScatter(
-      scatterInput,
-      scatterSettings,
-      (pos) => {
-        if (aborted || this.fallbackRequest) {
-          return;
+    runDualScatterStamp({
+      x,
+      y,
+      strokeAngle,
+      effectiveSize: config.effectiveSize,
+      roundness: config.roundness,
+      isSquashedRoundness: config.isSquashedRoundness,
+      useTexture,
+      textureMeta: dualBrush.texture
+        ? {
+            width: dualBrush.texture.width,
+            height: dualBrush.texture.height,
+          }
+        : null,
+      scale,
+      scatterSettings: config.scatterSettings,
+      random,
+      shouldAbort: () => Boolean(this.fallbackRequest),
+      onTextureDab: (dab) => {
+        this.secondaryTextureInstanceBuffer.push(dab);
+        this.dualMaskActive = true;
+
+        if (
+          this.secondaryTextureInstanceBuffer.count <
+          GPUStrokeAccumulator.MAX_SAFE_SECONDARY_BATCH_SIZE
+        ) {
+          return true;
         }
 
-        const randomAngle = random() * 360;
-        const angleRad = (randomAngle * Math.PI) / 180;
-
-        if (useTexture && dualBrush.texture) {
-          const textureDab: TextureDabInstanceData = {
-            x: pos.x * scale,
-            y: pos.y * scale,
-            size: effectiveSize * scale,
-            roundness,
-            angle: angleRad,
-            r: 1,
-            g: 1,
-            b: 1,
-            dabOpacity: 1,
-            flow: 1,
-            texWidth: dualBrush.texture.width,
-            texHeight: dualBrush.texture.height,
-          };
-          this.secondaryTextureInstanceBuffer.push(textureDab);
-          this.dualMaskActive = true;
-
-          if (
-            this.secondaryTextureInstanceBuffer.count >=
-            GPUStrokeAccumulator.MAX_SAFE_SECONDARY_BATCH_SIZE
-          ) {
-            const didFlush = this.flushSecondaryBatches();
-            if (didFlush) {
-              this.dualPostPending = true;
-            }
-            if (this.fallbackRequest) {
-              aborted = true;
-              return;
-            }
-          }
-        } else {
-          const radius = effectiveSize / 2;
-          const dabData: DabInstanceData = {
-            x: pos.x * scale,
-            y: pos.y * scale,
-            size: radius * scale,
-            hardness: isSquashedRoundness ? 0.98 : 1.0,
-            r: 1,
-            g: 1,
-            b: 1,
-            dabOpacity: 1,
-            flow: 1,
-            roundness,
-            angleCos: Math.cos(angleRad),
-            angleSin: Math.sin(angleRad),
-          };
-          this.secondaryInstanceBuffer.push(dabData);
-          this.dualMaskActive = true;
-
-          if (
-            this.secondaryInstanceBuffer.count >= GPUStrokeAccumulator.MAX_SAFE_SECONDARY_BATCH_SIZE
-          ) {
-            const didFlush = this.flushSecondaryBatches();
-            if (didFlush) {
-              this.dualPostPending = true;
-            }
-            if (this.fallbackRequest) {
-              aborted = true;
-              return;
-            }
-          }
+        const didFlush = this.flushSecondaryBatches();
+        if (didFlush) {
+          this.dualPostPending = true;
         }
-
-        this.expandDualDirtyRect(pos.x, pos.y, dualEffectiveRadius);
+        return !this.fallbackRequest;
       },
-      random
-    );
+      onParametricDab: (dab) => {
+        this.secondaryInstanceBuffer.push(dab);
+        this.dualMaskActive = true;
+
+        if (
+          this.secondaryInstanceBuffer.count < GPUStrokeAccumulator.MAX_SAFE_SECONDARY_BATCH_SIZE
+        ) {
+          return true;
+        }
+
+        const didFlush = this.flushSecondaryBatches();
+        if (didFlush) {
+          this.dualPostPending = true;
+        }
+        return !this.fallbackRequest;
+      },
+      onScatterPoint: (scatterX, scatterY) => {
+        this.expandDualDirtyRect(scatterX, scatterY, dualEffectiveRadius);
+      },
+    });
   }
 
   stampDab(params: GPUDabParams): void {
     if (!this.active) return;
 
-    const rgb = this.hexToRgb(params.color);
+    const rgb = hexToRgb(params.color);
     const scale = this.currentRenderScale;
-    const nextNoiseEnabled = Boolean(params.noiseEnabled);
-    const nextNoiseSize = this.normalizeNoiseSize(params.noiseSize);
-    const nextNoiseSizeJitter = this.normalizeNoiseJitter(params.noiseSizeJitter);
-    const nextNoiseDensityJitter = this.normalizeNoiseJitter(params.noiseDensityJitter);
-    const noiseSettingsChanged =
-      nextNoiseSize !== this.currentNoiseSize ||
-      nextNoiseSizeJitter !== this.currentNoiseSizeJitter ||
-      nextNoiseDensityJitter !== this.currentNoiseDensityJitter;
 
     // Texture brush path - completely separate from parametric brush
     if (params.texture) {
@@ -1140,42 +879,15 @@ export class GPUStrokeAccumulator {
         return;
       }
 
-      // Pattern Handling
-      // If texture settings changed (e.g. depth, scale, id), we must flush current batch
-      // because these are passed as Uniforms to the compute shader.
-      if (
-        this.dabsSinceLastFlush > 0 &&
-        (nextNoiseEnabled !== this.currentNoiseEnabled || noiseSettingsChanged)
-      ) {
-        this.flushTextureBatch(this.dualMaskActive);
-        this.flushBatch(this.dualMaskActive);
-        this.dabsSinceLastFlush = 0; // Reset counter after flush
-      }
-      this.currentNoiseEnabled = nextNoiseEnabled;
-      this.currentNoiseSize = nextNoiseSize;
-      this.currentNoiseSizeJitter = nextNoiseSizeJitter;
-      this.currentNoiseDensityJitter = nextNoiseDensityJitter;
-
-      const newPatternSettings = this.extractPatternSettings(params.textureSettings);
-
-      if (this.hasPatternSettingsChanged(newPatternSettings)) {
-        this.flushTextureBatch(this.dualMaskActive);
-        this.dabsSinceLastFlush = 0; // Reset counter after flush
-      }
-
-      this.currentPatternSettings = newPatternSettings;
-      if (!this.shouldUseStrokeLevelPatternPass()) {
-        this.strokeLevelPatternPreviewActive = false;
-      }
-      if (this.currentPatternSettings && this.currentPatternSettings.patternId) {
-        // Trigger async load if pattern not yet in cache
-        if (!patternManager.hasPattern(this.currentPatternSettings.patternId)) {
-          void patternManager.loadPattern(this.currentPatternSettings.patternId);
-        }
-        this.patternCache.update(this.currentPatternSettings.patternId);
-      } else {
-        this.patternCache.update(null);
-      }
+      this.syncDabNoiseAndPatternState(params, {
+        flushOnNoiseChange: () => {
+          this.flushTextureBatch(this.dualMaskActive);
+          this.flushBatch(this.dualMaskActive);
+        },
+        flushOnPatternChange: () => {
+          this.flushTextureBatch(this.dualMaskActive);
+        },
+      });
 
       const textureDabData: TextureDabInstanceData = {
         x: params.x * scale,
@@ -1194,7 +906,7 @@ export class GPUStrokeAccumulator {
 
       this.textureInstanceBuffer.push(textureDabData);
       // Dirty rect calculation for texture brush
-      const effectiveRadius = this.computeTextureEffectiveRadius(
+      const effectiveRadius = computeTextureEffectiveRadius(
         params.size,
         params.roundness ?? 1.0,
         params.texture.width,
@@ -1213,42 +925,16 @@ export class GPUStrokeAccumulator {
     }
 
     // Parametric brush path
-    // Pattern Handling for Parametric Brush
-    if (
-      this.dabsSinceLastFlush > 0 &&
-      (nextNoiseEnabled !== this.currentNoiseEnabled || noiseSettingsChanged)
-    ) {
-      this.flushTextureBatch(this.dualMaskActive); // Flush texture batch too to be safe (shared state)
-      this.flushBatch(this.dualMaskActive);
-      this.dabsSinceLastFlush = 0;
-    }
-    this.currentNoiseEnabled = nextNoiseEnabled;
-    this.currentNoiseSize = nextNoiseSize;
-    this.currentNoiseSizeJitter = nextNoiseSizeJitter;
-    this.currentNoiseDensityJitter = nextNoiseDensityJitter;
-
-    const newPatternSettings = this.extractPatternSettings(params.textureSettings);
-
-    if (this.hasPatternSettingsChanged(newPatternSettings)) {
-      this.flushTextureBatch(this.dualMaskActive); // Flush texture batch too to be safe (shared state)
-      this.flushBatch(this.dualMaskActive);
-      this.dabsSinceLastFlush = 0;
-    }
-
-    this.currentPatternSettings = newPatternSettings;
-    if (!this.shouldUseStrokeLevelPatternPass()) {
-      this.strokeLevelPatternPreviewActive = false;
-    }
-    if (this.currentPatternSettings?.patternId) {
-      // Trigger async load if pattern not yet in cache
-      const patternId = this.currentPatternSettings.patternId;
-      if (!patternManager.hasPattern(patternId)) {
-        void patternManager.loadPattern(patternId);
-      }
-      this.patternCache.update(patternId);
-    } else {
-      this.patternCache.update(null);
-    }
+    this.syncDabNoiseAndPatternState(params, {
+      flushOnNoiseChange: () => {
+        this.flushTextureBatch(this.dualMaskActive); // Flush texture batch too to be safe (shared state)
+        this.flushBatch(this.dualMaskActive);
+      },
+      flushOnPatternChange: () => {
+        this.flushTextureBatch(this.dualMaskActive); // Flush texture batch too to be safe (shared state)
+        this.flushBatch(this.dualMaskActive);
+      },
+    });
 
     const radius = params.size / 2;
     // Precompute angle trigonometry and clamp roundness on CPU
@@ -1280,6 +966,61 @@ export class GPUStrokeAccumulator {
     if (this.instanceBuffer.count >= GPUStrokeAccumulator.MAX_SAFE_BATCH_SIZE) {
       this.flushBatch(this.dualMaskActive);
     }
+  }
+
+  private syncDabNoiseAndPatternState(
+    params: GPUDabParams,
+    actions: {
+      flushOnNoiseChange: () => void;
+      flushOnPatternChange: () => void;
+    }
+  ): void {
+    const nextNoiseEnabled = Boolean(params.noiseEnabled);
+    const nextNoiseSize = normalizeNoiseSize(params.noiseSize);
+    const nextNoiseSizeJitter = normalizeNoiseJitter(params.noiseSizeJitter);
+    const nextNoiseDensityJitter = normalizeNoiseJitter(params.noiseDensityJitter);
+    const noiseSettingsChanged =
+      nextNoiseSize !== this.currentNoiseSize ||
+      nextNoiseSizeJitter !== this.currentNoiseSizeJitter ||
+      nextNoiseDensityJitter !== this.currentNoiseDensityJitter;
+
+    if (
+      this.dabsSinceLastFlush > 0 &&
+      (nextNoiseEnabled !== this.currentNoiseEnabled || noiseSettingsChanged)
+    ) {
+      actions.flushOnNoiseChange();
+      this.dabsSinceLastFlush = 0;
+    }
+
+    this.currentNoiseEnabled = nextNoiseEnabled;
+    this.currentNoiseSize = nextNoiseSize;
+    this.currentNoiseSizeJitter = nextNoiseSizeJitter;
+    this.currentNoiseDensityJitter = nextNoiseDensityJitter;
+
+    const nextPatternSettings = extractPatternSettings(params.textureSettings);
+    if (hasPatternSettingsChanged(this.currentPatternSettings, nextPatternSettings)) {
+      actions.flushOnPatternChange();
+      this.dabsSinceLastFlush = 0;
+    }
+
+    this.currentPatternSettings = nextPatternSettings;
+    if (!this.shouldUseStrokeLevelPatternPass()) {
+      this.strokeLevelPatternPreviewActive = false;
+    }
+    this.syncPatternCache();
+  }
+
+  private syncPatternCache(): void {
+    const patternId = this.currentPatternSettings?.patternId;
+    if (!patternId) {
+      this.patternCache.update(null);
+      return;
+    }
+
+    if (!patternManager.hasPattern(patternId)) {
+      void patternManager.loadPattern(patternId);
+    }
+    this.patternCache.update(patternId);
   }
 
   /**
@@ -1620,122 +1361,6 @@ export class GPUStrokeAccumulator {
     }
   }
 
-  private rectFromBbox(
-    bbox: { x: number; y: number; width: number; height: number },
-    scale: number
-  ): Rect {
-    const invScale = scale > 0 ? 1 / scale : 1;
-    return {
-      left: bbox.x * invScale,
-      top: bbox.y * invScale,
-      right: (bbox.x + bbox.width) * invScale,
-      bottom: (bbox.y + bbox.height) * invScale,
-    };
-  }
-
-  private computeDabsBoundingBox(
-    dabs: DabInstanceData[],
-    canvasWidth: number,
-    canvasHeight: number
-  ): { x: number; y: number; width: number; height: number } {
-    let minX = Infinity;
-    let minY = Infinity;
-    let maxX = -Infinity;
-    let maxY = -Infinity;
-
-    for (const dab of dabs) {
-      const effectiveRadius = calculateEffectiveRadius(dab.size, dab.hardness);
-      minX = Math.min(minX, dab.x - effectiveRadius);
-      minY = Math.min(minY, dab.y - effectiveRadius);
-      maxX = Math.max(maxX, dab.x + effectiveRadius);
-      maxY = Math.max(maxY, dab.y + effectiveRadius);
-    }
-
-    const margin = 2;
-    const x = Math.max(0, Math.floor(minX) - margin);
-    const y = Math.max(0, Math.floor(minY) - margin);
-    const right = Math.min(canvasWidth, Math.ceil(maxX) + margin);
-    const bottom = Math.min(canvasHeight, Math.ceil(maxY) + margin);
-
-    return {
-      x,
-      y,
-      width: Math.max(0, right - x),
-      height: Math.max(0, bottom - y),
-    };
-  }
-
-  private computeTextureDabsBoundingBox(
-    dabs: TextureDabInstanceData[],
-    canvasWidth: number,
-    canvasHeight: number
-  ): { x: number; y: number; width: number; height: number } {
-    let minX = Infinity;
-    let minY = Infinity;
-    let maxX = -Infinity;
-    let maxY = -Infinity;
-
-    for (const dab of dabs) {
-      const texAspect = dab.texWidth / dab.texHeight;
-      let halfWidth: number;
-      let halfHeight: number;
-
-      if (texAspect >= 1.0) {
-        halfWidth = dab.size / 2;
-        halfHeight = halfWidth / texAspect;
-      } else {
-        halfHeight = dab.size / 2;
-        halfWidth = halfHeight * texAspect;
-      }
-
-      halfHeight = halfHeight * dab.roundness;
-
-      const effectiveRadius = Math.sqrt(halfWidth * halfWidth + halfHeight * halfHeight);
-      minX = Math.min(minX, dab.x - effectiveRadius);
-      minY = Math.min(minY, dab.y - effectiveRadius);
-      maxX = Math.max(maxX, dab.x + effectiveRadius);
-      maxY = Math.max(maxY, dab.y + effectiveRadius);
-    }
-
-    const margin = 2;
-    const x = Math.max(0, Math.floor(minX) - margin);
-    const y = Math.max(0, Math.floor(minY) - margin);
-    const right = Math.min(canvasWidth, Math.ceil(maxX) + margin);
-    const bottom = Math.min(canvasHeight, Math.ceil(maxY) + margin);
-
-    return {
-      x,
-      y,
-      width: Math.max(0, right - x),
-      height: Math.max(0, bottom - y),
-    };
-  }
-
-  private computeTextureEffectiveRadius(
-    diameter: number,
-    roundness: number,
-    texWidth: number,
-    texHeight: number
-  ): number {
-    const safeDiameter = Math.max(1, diameter);
-    const safeRoundness = Math.max(0.01, Math.min(1, roundness));
-    const texAspect = texHeight > 0 ? texWidth / texHeight : 1.0;
-
-    let halfWidth: number;
-    let halfHeight: number;
-
-    if (texAspect >= 1.0) {
-      halfWidth = safeDiameter / 2;
-      halfHeight = halfWidth / texAspect;
-    } else {
-      halfHeight = safeDiameter / 2;
-      halfWidth = halfHeight * texAspect;
-    }
-
-    halfHeight = halfHeight * safeRoundness;
-    return Math.sqrt(halfWidth * halfWidth + halfHeight * halfHeight);
-  }
-
   /**
    * Force flush pending dabs to GPU (used for benchmarking)
    */
@@ -1782,7 +1407,7 @@ export class GPUStrokeAccumulator {
     // 1. Get data and upload to GPU
     const dabs = this.instanceBuffer.getDabsData();
     const bbox = this.instanceBuffer.getBoundingBox();
-    this.lastPrimaryBatchRect = this.rectFromBbox(bbox, this.currentRenderScale);
+    this.lastPrimaryBatchRect = rectFromBbox(bbox, this.currentRenderScale);
     this.lastPrimaryBatchLabel = 'primary-batch';
 
     // Flush uploads to GPU and resets the pending/bbox counters
@@ -1795,16 +1420,20 @@ export class GPUStrokeAccumulator {
     // Compute shader: batch all dabs in single dispatch
     // IMPORTANT: Copy source -> dest for the accumulated dirty region before dispatch.
     // This preserves results from previous flushes without paying full-canvas bandwidth.
-    const dr = this.dirtyRect;
-    const pad = 4;
-    const copyLeft = Math.floor(Math.max(0, dr.left - pad));
-    const copyTop = Math.floor(Math.max(0, dr.top - pad));
-    const copyRight = Math.ceil(Math.min(this.width, dr.right + pad));
-    const copyBottom = Math.ceil(Math.min(this.height, dr.bottom + pad));
-    const copyW = copyRight - copyLeft;
-    const copyH = copyBottom - copyTop;
-    if (copyW > 0 && copyH > 0) {
-      this.pingPongBuffer.copyRect(encoder, copyLeft, copyTop, copyW, copyH);
+    const copyRect = resolvePaddedCopyRectFromDirtyRect({
+      dirtyRect: this.dirtyRect,
+      width: this.width,
+      height: this.height,
+      pad: 4,
+    });
+    if (copyRect) {
+      this.pingPongBuffer.copyRect(
+        encoder,
+        copyRect.left,
+        copyRect.top,
+        copyRect.width,
+        copyRect.height
+      );
     }
 
     // Single dispatch for all dabs
@@ -1904,12 +1533,12 @@ export class GPUStrokeAccumulator {
 
     // 1. Get data and upload to GPU
     const dabs = this.textureInstanceBuffer.getDabsData();
-    const textureBbox = this.computeTextureDabsBoundingBox(
+    const textureBbox = computeTextureDabsBoundingBox(
       dabs,
       this.pingPongBuffer.textureWidth,
       this.pingPongBuffer.textureHeight
     );
-    this.lastPrimaryBatchRect = this.rectFromBbox(textureBbox, this.currentRenderScale);
+    this.lastPrimaryBatchRect = rectFromBbox(textureBbox, this.currentRenderScale);
     this.lastPrimaryBatchLabel = 'primary-texture-batch';
     this.textureInstanceBuffer.flush();
 
@@ -1917,14 +1546,17 @@ export class GPUStrokeAccumulator {
       label: 'Texture Brush Batch Encoder',
     });
 
-    const dr = this.dirtyRect;
-
     // Copy source to dest to preserve previous strokes
     // NOTE: dirtyRect is in logical coordinates, copyRect will scale them
-    const copyW = dr.right - dr.left;
-    const copyH = dr.bottom - dr.top;
-    if (copyW > 0 && copyH > 0) {
-      this.pingPongBuffer.copyRect(encoder, dr.left, dr.top, copyW, copyH);
+    const copyRect = resolveCopyRectFromDirtyRect(this.dirtyRect);
+    if (copyRect) {
+      this.pingPongBuffer.copyRect(
+        encoder,
+        copyRect.left,
+        copyRect.top,
+        copyRect.width,
+        copyRect.height
+      );
     }
 
     // Single dispatch for all dabs
@@ -2009,19 +1641,22 @@ export class GPUStrokeAccumulator {
 
     if (this.secondaryInstanceBuffer.count > 0) {
       const allDabs = this.secondaryInstanceBuffer.getDabsData();
-      const dualBbox = this.computeDabsBoundingBox(
+      const dualBbox = computeDabsBoundingBox(
         allDabs,
         this.dualMaskBuffer.textureWidth,
         this.dualMaskBuffer.textureHeight
       );
-      const dispatchCount = Math.ceil(allDabs.length / maxDabsPerDispatch);
-      this.dualMaskCopyCount += dispatchCount;
-      this.dualMaskCopyPixels +=
-        dispatchCount * this.dualMaskBuffer.textureWidth * this.dualMaskBuffer.textureHeight;
-      this.diagDualMaskCopyCount += dispatchCount;
-      this.diagDualMaskCopyPixels +=
-        dispatchCount * this.dualMaskBuffer.textureWidth * this.dualMaskBuffer.textureHeight;
-      this.lastDualBatchRect = this.rectFromBbox(dualBbox, this.currentRenderScale);
+      const metrics = computeSecondaryDispatchMetrics({
+        dabCount: allDabs.length,
+        maxDabsPerDispatch,
+        textureWidth: this.dualMaskBuffer.textureWidth,
+        textureHeight: this.dualMaskBuffer.textureHeight,
+      });
+      this.dualMaskCopyCount += metrics.dispatchCount;
+      this.dualMaskCopyPixels += metrics.copiedPixels;
+      this.diagDualMaskCopyCount += metrics.dispatchCount;
+      this.diagDualMaskCopyPixels += metrics.copiedPixels;
+      this.lastDualBatchRect = rectFromBbox(dualBbox, this.currentRenderScale);
       this.lastDualBatchLabel = 'dual-batch';
       this.addPendingPreviewRect(this.lastDualBatchRect);
       this.secondaryInstanceBuffer.clear();
@@ -2029,7 +1664,7 @@ export class GPUStrokeAccumulator {
       this.pushDiagnosticEvent('dual-secondary-flush', {
         kind: 'parametric',
         dabs: allDabs.length,
-        dispatchCount,
+        dispatchCount: metrics.dispatchCount,
         bbox: dualBbox,
         textureWidth: this.dualMaskBuffer.textureWidth,
         textureHeight: this.dualMaskBuffer.textureHeight,
@@ -2038,7 +1673,12 @@ export class GPUStrokeAccumulator {
 
       if (this.shouldLogUploadDebug()) {
         const estimatedUploadBytes = allDabs.length * 48;
-        if (estimatedUploadBytes > 64 * 1024 * 1024 || allDabs.length > 10_000) {
+        if (
+          shouldLogSecondaryUploadDebug({
+            dabCount: allDabs.length,
+            estimatedUploadBytes,
+          })
+        ) {
           console.warn('[GPUStrokeAccumulator] Dual secondary upload stats', {
             dabs: allDabs.length,
             estimatedUploadBytes,
@@ -2047,32 +1687,31 @@ export class GPUStrokeAccumulator {
         }
       }
 
-      for (let start = 0; start < allDabs.length; start += maxDabsPerDispatch) {
-        const dabs = allDabs.slice(start, start + maxDabsPerDispatch);
-
-        const encoder = this.device.createCommandEncoder({
-          label: 'Dual Mask Batch Encoder',
-        });
-
-        // Preserve previous mask data
-        this.dualMaskBuffer.copySourceToDest(encoder);
-
-        const success = this.computeDualMaskPipeline.dispatch(
-          encoder,
-          this.dualMaskBuffer.source,
-          this.dualMaskBuffer.dest,
-          dabs
-        );
-
-        if (!success) {
+      const secondaryDidFlush = dispatchSecondaryMaskBatches({
+        allDabs,
+        maxDabsPerDispatch,
+        createEncoder: () =>
+          this.device.createCommandEncoder({
+            label: 'Dual Mask Batch Encoder',
+          }),
+        copySourceToDest: (encoder) => this.dualMaskBuffer.copySourceToDest(encoder),
+        dispatchBatch: (encoder, dabs) =>
+          this.computeDualMaskPipeline.dispatch(
+            encoder,
+            this.dualMaskBuffer.source,
+            this.dualMaskBuffer.dest,
+            dabs
+          ),
+        onDispatchFailed: () => {
           this.requestCpuFallback('GPU dual mask compute failed');
-          return false;
-        }
-
-        this.dualMaskBuffer.swap();
-        this.submitEncoder(encoder, 'Dual Mask Batch Encoder');
-        didFlush = true;
+        },
+        swap: () => this.dualMaskBuffer.swap(),
+        submit: (encoder) => this.submitEncoder(encoder, 'Dual Mask Batch Encoder'),
+      });
+      if (this.fallbackRequest) {
+        return false;
       }
+      didFlush = didFlush || secondaryDidFlush;
     }
 
     if (this.secondaryTextureInstanceBuffer.count > 0) {
@@ -2084,19 +1723,22 @@ export class GPUStrokeAccumulator {
       }
 
       const allDabs = this.secondaryTextureInstanceBuffer.getDabsData();
-      const dualTextureBbox = this.computeTextureDabsBoundingBox(
+      const dualTextureBbox = computeTextureDabsBoundingBox(
         allDabs,
         this.dualMaskBuffer.textureWidth,
         this.dualMaskBuffer.textureHeight
       );
-      const dispatchCount = Math.ceil(allDabs.length / maxDabsPerDispatch);
-      this.dualMaskCopyCount += dispatchCount;
-      this.dualMaskCopyPixels +=
-        dispatchCount * this.dualMaskBuffer.textureWidth * this.dualMaskBuffer.textureHeight;
-      this.diagDualMaskCopyCount += dispatchCount;
-      this.diagDualMaskCopyPixels +=
-        dispatchCount * this.dualMaskBuffer.textureWidth * this.dualMaskBuffer.textureHeight;
-      this.lastDualBatchRect = this.rectFromBbox(dualTextureBbox, this.currentRenderScale);
+      const metrics = computeSecondaryDispatchMetrics({
+        dabCount: allDabs.length,
+        maxDabsPerDispatch,
+        textureWidth: this.dualMaskBuffer.textureWidth,
+        textureHeight: this.dualMaskBuffer.textureHeight,
+      });
+      this.dualMaskCopyCount += metrics.dispatchCount;
+      this.dualMaskCopyPixels += metrics.copiedPixels;
+      this.diagDualMaskCopyCount += metrics.dispatchCount;
+      this.diagDualMaskCopyPixels += metrics.copiedPixels;
+      this.lastDualBatchRect = rectFromBbox(dualTextureBbox, this.currentRenderScale);
       this.lastDualBatchLabel = 'dual-texture-batch';
       this.addPendingPreviewRect(this.lastDualBatchRect);
       this.secondaryTextureInstanceBuffer.clear();
@@ -2104,7 +1746,7 @@ export class GPUStrokeAccumulator {
       this.pushDiagnosticEvent('dual-secondary-flush', {
         kind: 'texture',
         dabs: allDabs.length,
-        dispatchCount,
+        dispatchCount: metrics.dispatchCount,
         bbox: dualTextureBbox,
         textureWidth: this.dualMaskBuffer.textureWidth,
         textureHeight: this.dualMaskBuffer.textureHeight,
@@ -2113,7 +1755,12 @@ export class GPUStrokeAccumulator {
 
       if (this.shouldLogUploadDebug()) {
         const estimatedUploadBytes = allDabs.length * 48;
-        if (estimatedUploadBytes > 64 * 1024 * 1024 || allDabs.length > 10_000) {
+        if (
+          shouldLogSecondaryUploadDebug({
+            dabCount: allDabs.length,
+            estimatedUploadBytes,
+          })
+        ) {
           console.warn('[GPUStrokeAccumulator] Dual texture secondary upload stats', {
             dabs: allDabs.length,
             estimatedUploadBytes,
@@ -2122,32 +1769,32 @@ export class GPUStrokeAccumulator {
         }
       }
 
-      for (let start = 0; start < allDabs.length; start += maxDabsPerDispatch) {
-        const dabs = allDabs.slice(start, start + maxDabsPerDispatch);
-
-        const encoder = this.device.createCommandEncoder({
-          label: 'Dual Texture Mask Batch Encoder',
-        });
-
-        this.dualMaskBuffer.copySourceToDest(encoder);
-
-        const success = this.computeDualTextureMaskPipeline.dispatch(
-          encoder,
-          this.dualMaskBuffer.source,
-          this.dualMaskBuffer.dest,
-          currentTexture.texture,
-          dabs
-        );
-
-        if (!success) {
+      const secondaryTextureDidFlush = dispatchSecondaryMaskBatches({
+        allDabs,
+        maxDabsPerDispatch,
+        createEncoder: () =>
+          this.device.createCommandEncoder({
+            label: 'Dual Texture Mask Batch Encoder',
+          }),
+        copySourceToDest: (encoder) => this.dualMaskBuffer.copySourceToDest(encoder),
+        dispatchBatch: (encoder, dabs) =>
+          this.computeDualTextureMaskPipeline.dispatch(
+            encoder,
+            this.dualMaskBuffer.source,
+            this.dualMaskBuffer.dest,
+            currentTexture.texture,
+            dabs
+          ),
+        onDispatchFailed: () => {
           this.requestCpuFallback('GPU dual texture mask compute failed');
-          return false;
-        }
-
-        this.dualMaskBuffer.swap();
-        this.submitEncoder(encoder, 'Dual Texture Mask Batch Encoder');
-        didFlush = true;
+        },
+        swap: () => this.dualMaskBuffer.swap(),
+        submit: (encoder) => this.submitEncoder(encoder, 'Dual Texture Mask Batch Encoder'),
+      });
+      if (this.fallbackRequest) {
+        return false;
       }
+      didFlush = didFlush || secondaryTextureDidFlush;
     }
 
     return didFlush;
@@ -2190,7 +1837,7 @@ export class GPUStrokeAccumulator {
       this.dualMaskBuffer.source,
       this.dualBlendTexture,
       rect,
-      this.mapDualBlendMode(this.dualBrushMode),
+      mapDualBlendMode(this.dualBrushMode),
       this.currentRenderScale
     );
 
@@ -2212,29 +1859,6 @@ export class GPUStrokeAccumulator {
     this.submitEncoder(encoder, 'Dual Blend Encoder');
 
     this.requestPreviewUpdate(null);
-  }
-
-  private mapDualBlendMode(mode: DualBlendMode): number {
-    switch (mode) {
-      case 'multiply':
-        return 0;
-      case 'darken':
-        return 1;
-      case 'overlay':
-        return 2;
-      case 'colorDodge':
-        return 3;
-      case 'colorBurn':
-        return 4;
-      case 'linearBurn':
-        return 5;
-      case 'hardMix':
-        return 6;
-      case 'linearHeight':
-        return 7;
-      default:
-        return 0;
-    }
   }
 
   private requestCpuFallback(reason: string): void {
@@ -2303,163 +1927,61 @@ export class GPUStrokeAccumulator {
       const updateStart = this.nowMs();
       let previewDiagContext: Record<string, unknown> = {};
       try {
-        // Get dirty rect bounds (in logical/canvas coordinates) - use integers
         const preferred = this.getPreviewUpdateRect();
-        const rect = {
-          left: Math.floor(Math.max(0, preferred.rect.left)),
-          top: Math.floor(Math.max(0, preferred.rect.top)),
-          right: Math.ceil(Math.min(this.width, preferred.rect.right)),
-          bottom: Math.ceil(Math.min(this.height, preferred.rect.bottom)),
-        };
-
-        const rectWidth = rect.right - rect.left;
-        const rectHeight = rect.bottom - rect.top;
         const scale = this.currentRenderScale;
+        const maxBufferSize = this.device.limits.maxBufferSize;
+        const selectionState = useSelectionStore.getState();
+        const result = await runPreviewReadbackUpdate({
+          preferredRect: preferred.rect,
+          source: preferred.source,
+          width: this.width,
+          height: this.height,
+          scale,
+          textureWidth: this.pingPongBuffer.textureWidth,
+          textureHeight: this.pingPongBuffer.textureHeight,
+          maxBufferSize,
+          ensureReadbackBufferCapacity: (minBytes) =>
+            this.ensurePreviewReadbackBufferCapacity(minBytes),
+          getReadbackBuffer: () => this.previewReadbackBuffer,
+          device: this.device,
+          presentableTexture: this.getPresentableTexture(),
+          previewCtx: this.previewCtx,
+          selectionMask: selectionState.hasSelection ? selectionState.selectionMask : null,
+          submitEncoder: (encoder, label) => this.submitEncoder(encoder, label),
+          nowMs: () => this.nowMs(),
+        });
+        if (!result) {
+          return;
+        }
+        const { plan, mapMs, diagContext } = result;
 
-        if (rectWidth > 0 && rectHeight > 0) {
-          const texW = this.pingPongBuffer.textureWidth;
-          const texH = this.pingPongBuffer.textureHeight;
-          const copyRect = computeTextureCopyRectFromLogicalRect(rect, scale, texW, texH, 1);
-          if (copyRect.width <= 0 || copyRect.height <= 0) {
-            return;
-          }
+        this.previewMaxCopyBytes = Math.max(this.previewMaxCopyBytes, plan.copyBytes);
+        this.diagPreviewMaxCopyBytes = Math.max(this.diagPreviewMaxCopyBytes, plan.copyBytes);
+        previewDiagContext = diagContext;
+        if (
+          isLargePreviewReadback({
+            plan,
+            copyBytesThreshold: this.getDiagnosticCopyBytesThreshold(),
+          })
+        ) {
+          this.pushDiagnosticEvent('preview-copy-large', previewDiagContext);
+        }
 
-          // rgba16float = 8 bytes/pixel. bytesPerRow must be 256-byte aligned.
-          const bytesPerRow = alignTo(copyRect.width * 8, 256);
-          const copyBytes = bytesPerRow * copyRect.height;
-          this.previewMaxCopyBytes = Math.max(this.previewMaxCopyBytes, copyBytes);
-          this.diagPreviewMaxCopyBytes = Math.max(this.diagPreviewMaxCopyBytes, copyBytes);
-          const maxBufferSize = this.device.limits.maxBufferSize;
-          const copyRatio = maxBufferSize > 0 ? copyBytes / maxBufferSize : 0;
-          previewDiagContext = {
-            source: preferred.source,
-            rectWidth,
-            rectHeight,
-            copyOriginX: copyRect.originX,
-            copyOriginY: copyRect.originY,
-            copyWidth: copyRect.width,
-            copyHeight: copyRect.height,
-            bytesPerRow,
-            copyBytes,
-            maxBufferSize,
-            copyRatio,
-            renderScale: scale,
-          };
-          if (
-            copyBytes >= this.getDiagnosticCopyBytesThreshold() ||
-            copyRatio >= 0.8 ||
-            rectWidth * rectHeight >= 2_000_000
-          ) {
-            this.pushDiagnosticEvent('preview-copy-large', previewDiagContext);
-          }
-          this.ensurePreviewReadbackBufferCapacity(copyBytes);
-          const readbackBuffer = this.previewReadbackBuffer;
-          if (!readbackBuffer) {
-            return;
-          }
-
-          // Copy just the region we need from the presentable texture (raw / wet-edge / dual blend).
-          const encoder = this.device.createCommandEncoder();
-          encoder.copyTextureToBuffer(
-            {
-              texture: this.getPresentableTexture(),
-              origin: { x: copyRect.originX, y: copyRect.originY },
-            },
-            { buffer: readbackBuffer, bytesPerRow },
-            [copyRect.width, copyRect.height]
-          );
-          this.submitEncoder(encoder, 'Preview Readback Encoder');
-
-          let mapped = false;
-          const mapStart = this.nowMs();
-          try {
-            await readbackBuffer.mapAsync(GPUMapMode.READ, 0, copyBytes);
-            mapped = true;
-            const gpuData = new Uint16Array(readbackBuffer.getMappedRange(0, copyBytes));
-            const componentsPerRow = bytesPerRow / 2;
-
-            // Create ImageData for the dirty region (full resolution preview)
-            const imageData = this.previewCtx.createImageData(rectWidth, rectHeight);
-
-            // Get selection mask for real-time clipping during preview
-            const selectionState = useSelectionStore.getState();
-            const selectionMask = selectionState.hasSelection ? selectionState.selectionMask : null;
-
-            // Sample from scaled texture with bilinear-ish nearest neighbor
-            for (let py = 0; py < rectHeight; py++) {
-              for (let px = 0; px < rectWidth; px++) {
-                // Global canvas coordinates for this pixel
-                const globalX = rect.left + px;
-                const globalY = rect.top + py;
-
-                // Get selection mask alpha for anti-aliased blending
-                let maskBlend = 1.0;
-                if (selectionMask) {
-                  if (
-                    globalX >= 0 &&
-                    globalX < selectionMask.width &&
-                    globalY >= 0 &&
-                    globalY < selectionMask.height
-                  ) {
-                    const maskIdx = (globalY * selectionMask.width + globalX) * 4 + 3;
-                    const maskAlpha = selectionMask.data[maskIdx] ?? 0;
-                    if (maskAlpha === 0) continue; // Skip fully outside pixels
-                    maskBlend = maskAlpha / 255; // Use as blend factor for AA
-                  } else {
-                    continue; // Skip pixels outside mask bounds
-                  }
-                }
-
-                // Map preview pixel to texture pixel (nearest neighbor)
-                const texX = Math.floor(globalX * scale) - copyRect.originX;
-                const texY = Math.floor(globalY * scale) - copyRect.originY;
-                if (texX < 0 || texY < 0 || texX >= copyRect.width || texY >= copyRect.height) {
-                  continue;
-                }
-
-                const srcIdx = texY * componentsPerRow + texX * 4;
-                const dstIdx = (py * rectWidth + px) * 4;
-
-                const srcR = decodeFloat16(gpuData[srcIdx] ?? 0);
-                const srcG = decodeFloat16(gpuData[srcIdx + 1] ?? 0);
-                const srcB = decodeFloat16(gpuData[srcIdx + 2] ?? 0);
-                const srcA = decodeFloat16(gpuData[srcIdx + 3] ?? 0);
-
-                // Convert float (0-1) to uint8 (0-255), applying mask blend for AA
-                imageData.data[dstIdx] = Math.round(srcR * 255);
-                imageData.data[dstIdx + 1] = Math.round(srcG * 255);
-                imageData.data[dstIdx + 2] = Math.round(srcB * 255);
-                imageData.data[dstIdx + 3] = Math.round(srcA * 255 * maskBlend);
-              }
-            }
-
-            this.previewCtx.putImageData(imageData, rect.left, rect.top);
-            this.lastPreviewUpdateRect = rect;
-            this.lastPreviewUpdateSource = preferred.source;
-            this.previewUpdateCount += 1;
-            this.diagPreviewUpdateCount += 1;
-            this.lastPreviewUpdateMs = this.nowMs() - updateStart;
-            const mapMs = this.nowMs() - mapStart;
-            if (
-              this.lastPreviewUpdateMs >= this.getDiagnosticPendingThresholdMs() ||
-              copyBytes >= this.getDiagnosticCopyBytesThreshold()
-            ) {
-              this.pushDiagnosticEvent('preview-update-timing', {
-                ...previewDiagContext,
-                mapMs,
-                totalMs: this.lastPreviewUpdateMs,
-                pendingRectArea: this.rectArea(this.pendingPreviewRect),
-              });
-            }
-          } finally {
-            if (mapped) {
-              try {
-                readbackBuffer.unmap();
-              } catch {
-                // Ignore unmap errors
-              }
-            }
-          }
+        this.lastPreviewUpdateRect = plan.rect;
+        this.lastPreviewUpdateSource = preferred.source;
+        this.previewUpdateCount += 1;
+        this.diagPreviewUpdateCount += 1;
+        this.lastPreviewUpdateMs = this.nowMs() - updateStart;
+        if (
+          this.lastPreviewUpdateMs >= this.getDiagnosticPendingThresholdMs() ||
+          plan.copyBytes >= this.getDiagnosticCopyBytesThreshold()
+        ) {
+          this.pushDiagnosticEvent('preview-update-timing', {
+            ...previewDiagContext,
+            mapMs,
+            totalMs: this.lastPreviewUpdateMs,
+            pendingRectArea: this.rectArea(this.pendingPreviewRect),
+          });
         }
       } catch (e) {
         this.previewNeedsUpdate = true;
@@ -2575,8 +2097,18 @@ export class GPUStrokeAccumulator {
     // this is called immediately after prepareEndStroke() in same sync block.
     // The old check caused stroke loss when user started new stroke during await.
 
-    // Composite from previewCanvas (not GPU texture) to ensure WYSIWYG
-    this.compositeFromPreview(layerCtx, opacity, compositeMode);
+    const selectionState = useSelectionStore.getState();
+    compositePreviewToLayer({
+      previewCanvas: this.previewCanvas,
+      previewCtx: this.previewCtx,
+      layerCtx,
+      dirtyRect: this.dirtyRect,
+      width: this.width,
+      height: this.height,
+      opacity,
+      compositeMode,
+      selectionMask: selectionState.hasSelection ? selectionState.selectionMask : null,
+    });
 
     this.active = false;
 
@@ -2587,127 +2119,6 @@ export class GPUStrokeAccumulator {
       right: Math.min(this.width, this.dirtyRect.right),
       bottom: Math.min(this.height, this.dirtyRect.bottom),
     };
-  }
-
-  /**
-   * Composite from previewCanvas to layer (WYSIWYG approach)
-   * Uses the same data that was displayed as preview
-   * Applies selection mask clipping if active
-   */
-  private compositeFromPreview(
-    layerCtx: CanvasRenderingContext2D,
-    opacity: number,
-    compositeMode: StrokeCompositeMode
-  ): void {
-    // Use integer coordinates for consistent mask lookup
-    const rect = {
-      left: Math.floor(Math.max(0, this.dirtyRect.left)),
-      top: Math.floor(Math.max(0, this.dirtyRect.top)),
-      right: Math.ceil(Math.min(this.width, this.dirtyRect.right)),
-      bottom: Math.ceil(Math.min(this.height, this.dirtyRect.bottom)),
-    };
-
-    const rectWidth = rect.right - rect.left;
-    const rectHeight = rect.bottom - rect.top;
-
-    if (rectWidth <= 0 || rectHeight <= 0) return;
-
-    // Get selection mask for clipping (selection path remains pixel-accurate)
-    const selectionState = useSelectionStore.getState();
-    const selectionMask = selectionState.hasSelection ? selectionState.selectionMask : null;
-
-    // Fast path: no selection => let the browser composite
-    if (!selectionMask) {
-      const clampedOpacity = Math.max(0, Math.min(1, opacity));
-      if (clampedOpacity <= 0) return;
-
-      layerCtx.save();
-      layerCtx.globalCompositeOperation =
-        compositeMode === 'erase' ? 'destination-out' : 'source-over';
-      layerCtx.globalAlpha = clampedOpacity;
-      layerCtx.drawImage(
-        this.previewCanvas,
-        rect.left,
-        rect.top,
-        rectWidth,
-        rectHeight,
-        rect.left,
-        rect.top,
-        rectWidth,
-        rectHeight
-      );
-      layerCtx.restore();
-      return;
-    }
-
-    // Read stroke data from previewCanvas (same as what user saw)
-    const strokeData = this.previewCtx.getImageData(rect.left, rect.top, rectWidth, rectHeight);
-
-    // Get layer data for compositing
-    const layerData = layerCtx.getImageData(rect.left, rect.top, rectWidth, rectHeight);
-
-    // Composite using Porter-Duff over
-    for (let i = 0; i < strokeData.data.length; i += 4) {
-      const strokeR = strokeData.data[i]!;
-      const strokeG = strokeData.data[i + 1]!;
-      const strokeB = strokeData.data[i + 2]!;
-      const strokeA = strokeData.data[i + 3]! / 255;
-
-      if (strokeA < 0.001) continue;
-
-      // Selection mask clipping: get mask blend factor for anti-aliased edges
-      let maskBlend = 1.0;
-      if (selectionMask) {
-        const pixelIndex = i / 4;
-        const localX = pixelIndex % rectWidth;
-        const localY = Math.floor(pixelIndex / rectWidth);
-        const globalX = rect.left + localX;
-        const globalY = rect.top + localY;
-
-        // Check if pixel is within selection mask
-        if (
-          globalX >= 0 &&
-          globalX < selectionMask.width &&
-          globalY >= 0 &&
-          globalY < selectionMask.height
-        ) {
-          const maskIdx = (globalY * selectionMask.width + globalX) * 4 + 3;
-          const maskAlpha = selectionMask.data[maskIdx] ?? 0;
-          if (maskAlpha === 0) continue; // Skip fully outside pixels
-          maskBlend = maskAlpha / 255; // Use as blend factor for AA
-        } else {
-          continue; // Skip pixels outside mask bounds
-        }
-      }
-
-      // Apply opacity scaling with mask blend for anti-aliased edges
-      const srcAlpha = strokeA * opacity * maskBlend;
-
-      const dstR = layerData.data[i]!;
-      const dstG = layerData.data[i + 1]!;
-      const dstB = layerData.data[i + 2]!;
-      const dstAlpha = layerData.data[i + 3]! / 255;
-
-      const out = compositeStrokePixel({
-        dstR,
-        dstG,
-        dstB,
-        dstAlpha,
-        srcR: strokeR,
-        srcG: strokeG,
-        srcB: strokeB,
-        srcAlpha,
-        mode: compositeMode,
-      });
-
-      layerData.data[i] = Math.round(Math.max(0, Math.min(255, out.r)));
-      layerData.data[i + 1] = Math.round(Math.max(0, Math.min(255, out.g)));
-      layerData.data[i + 2] = Math.round(Math.max(0, Math.min(255, out.b)));
-      layerData.data[i + 3] = Math.round(Math.max(0, Math.min(255, out.alpha * 255)));
-    }
-
-    // Write back to layer
-    layerCtx.putImageData(layerData, rect.left, rect.top);
   }
 
   /**
@@ -2848,35 +2259,6 @@ export class GPUStrokeAccumulator {
   }
 
   /**
-   * Parse hex color to RGB
-   */
-  private hexToRgb(hex: string): { r: number; g: number; b: number } {
-    const result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
-    if (!result) {
-      return { r: 0, g: 0, b: 0 };
-    }
-    return {
-      r: parseInt(result[1]!, 16),
-      g: parseInt(result[2]!, 16),
-      b: parseInt(result[3]!, 16),
-    };
-  }
-
-  private normalizeNoiseSize(value: number | undefined): number {
-    if (!Number.isFinite(value)) return 80;
-    const clampedPercent = Math.max(1, Math.min(100, value as number));
-    // Mapping aligned with CPU noise path:
-    // - UI 100 -> previous 80
-    // - UI 1 -> previous 0.8
-    return (clampedPercent / 100) * 80;
-  }
-
-  private normalizeNoiseJitter(value: number | undefined): number {
-    if (!Number.isFinite(value)) return 0;
-    return Math.max(0, Math.min(1, (value as number) / 100));
-  }
-
-  /**
    * Release all GPU resources
    */
   destroy(): void {
@@ -2902,51 +2284,5 @@ export class GPUStrokeAccumulator {
     this.noiseTexture.destroy();
     this.previewReadbackBuffer?.destroy();
     this.profiler.destroy();
-  }
-  /**
-   * Extract GPU-compatible pattern settings from generic settings
-   */
-  private extractPatternSettings(
-    settings?: import('@/components/BrushPanel/types').TextureSettings | null
-  ): GPUPatternSettings | null {
-    // The caller (useBrushRenderer) gates with config.textureEnabled,
-    // so we only need to check for valid patternId here.
-    if (!settings || !settings.patternId) {
-      return null;
-    }
-    return {
-      patternId: settings.patternId,
-      scale: settings.scale,
-      brightness: settings.brightness,
-      contrast: settings.contrast,
-      depth: settings.depth, // Note: Pressure control not yet supported on CPU/GPU
-      invert: settings.invert,
-      mode: settings.mode,
-      textureEachTip: settings.textureEachTip,
-    };
-  }
-
-  /**
-   * Check if pattern settings have changed
-   */
-  private hasPatternSettingsChanged(newSettings: GPUPatternSettings | null): boolean {
-    const current = this.currentPatternSettings;
-
-    // Both null
-    if (!current && !newSettings) return false;
-    // One null
-    if (!current || !newSettings) return true;
-
-    // Compare fields
-    return (
-      current.patternId !== newSettings.patternId ||
-      current.scale !== newSettings.scale ||
-      current.brightness !== newSettings.brightness ||
-      current.contrast !== newSettings.contrast ||
-      current.depth !== newSettings.depth ||
-      current.invert !== newSettings.invert ||
-      current.mode !== newSettings.mode ||
-      current.textureEachTip !== newSettings.textureEachTip
-    );
   }
 }
