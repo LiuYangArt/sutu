@@ -48,6 +48,18 @@ interface QueuedPoint {
   ingressPath?: 'pointerdown_seed' | 'native_tick' | 'native_pump_debug';
   seedState?: 'seed_bound' | 'seed_empty' | 'seed_rejected';
 }
+type StrokePointDynamics = { tiltX?: number; tiltY?: number; rotation?: number };
+interface StrokePointInputMeta {
+  timestampMs?: number;
+  source?: 'wintab' | 'macnative' | 'pointerevent';
+  phase?: 'down' | 'move' | 'up' | 'hover';
+  hostTimeUs?: number;
+  deviceTimeUs?: number;
+  sessionOwner?: 'dom_seeded' | 'native_fallback';
+  ingressPath?: 'pointerdown_seed' | 'native_tick' | 'native_pump_debug';
+  seedState?: 'seed_bound' | 'seed_empty' | 'seed_rejected';
+  randomSeed?: number;
+}
 interface SessionLaneMeta {
   sessionOwner: 'dom_seeded' | 'native_fallback';
   ingressPath: 'pointerdown_seed' | 'native_tick' | 'native_pump_debug';
@@ -110,18 +122,8 @@ interface UseStrokeProcessorParams {
     pressure: number,
     config: BrushRenderConfig,
     pointIndex?: number,
-    dynamics?: { tiltX?: number; tiltY?: number; rotation?: number },
-    inputMeta?: {
-      timestampMs?: number;
-      source?: 'wintab' | 'macnative' | 'pointerevent';
-      phase?: 'down' | 'move' | 'up' | 'hover';
-      hostTimeUs?: number;
-      deviceTimeUs?: number;
-      sessionOwner?: 'dom_seeded' | 'native_fallback';
-      ingressPath?: 'pointerdown_seed' | 'native_tick' | 'native_pump_debug';
-      seedState?: 'seed_bound' | 'seed_empty' | 'seed_rejected';
-      randomSeed?: number;
-    }
+    dynamics?: StrokePointDynamics,
+    inputMeta?: StrokePointInputMeta
   ) => void;
   endBrushStroke: (ctx: CanvasRenderingContext2D) => Promise<void>;
   finishPreviewBrushStroke?: () => Promise<void>;
@@ -355,18 +357,8 @@ export function useStrokeProcessor({
       pressure: number,
       config: BrushRenderConfig,
       pointIndex?: number,
-      dynamics?: { tiltX?: number; tiltY?: number; rotation?: number },
-      inputMeta?: {
-        timestampMs?: number;
-        source?: 'wintab' | 'macnative' | 'pointerevent';
-        phase?: 'down' | 'move' | 'up' | 'hover';
-        hostTimeUs?: number;
-        deviceTimeUs?: number;
-        sessionOwner?: 'dom_seeded' | 'native_fallback';
-        ingressPath?: 'pointerdown_seed' | 'native_tick' | 'native_pump_debug';
-        seedState?: 'seed_bound' | 'seed_empty' | 'seed_rejected';
-        randomSeed?: number;
-      }
+      dynamics?: StrokePointDynamics,
+      inputMeta?: StrokePointInputMeta
     ) => {
       const constrained = constrainShiftLinePoint(x, y);
       lagometerRef.current.setBrushRadius(config.size / 2);
@@ -397,18 +389,8 @@ export function useStrokeProcessor({
       y: number,
       pressure: number,
       pointIndex?: number,
-      dynamics?: { tiltX?: number; tiltY?: number; rotation?: number },
-      inputMeta?: {
-        timestampMs?: number;
-        source?: 'wintab' | 'macnative' | 'pointerevent';
-        phase?: 'down' | 'move' | 'up' | 'hover';
-        hostTimeUs?: number;
-        deviceTimeUs?: number;
-        sessionOwner?: 'dom_seeded' | 'native_fallback';
-        ingressPath?: 'pointerdown_seed' | 'native_tick' | 'native_pump_debug';
-        seedState?: 'seed_bound' | 'seed_empty' | 'seed_rejected';
-        randomSeed?: number;
-      }
+      dynamics?: StrokePointDynamics,
+      inputMeta?: StrokePointInputMeta
     ) => {
       processSinglePointWithConfig(
         x,
@@ -428,18 +410,8 @@ export function useStrokeProcessor({
       y: number,
       pressure: number,
       pointIndex?: number,
-      dynamics?: { tiltX?: number; tiltY?: number; rotation?: number },
-      inputMeta?: {
-        timestampMs?: number;
-        source?: 'wintab' | 'macnative' | 'pointerevent';
-        phase?: 'down' | 'move' | 'up' | 'hover';
-        hostTimeUs?: number;
-        deviceTimeUs?: number;
-        sessionOwner?: 'dom_seeded' | 'native_fallback';
-        ingressPath?: 'pointerdown_seed' | 'native_tick' | 'native_pump_debug';
-        seedState?: 'seed_bound' | 'seed_empty' | 'seed_rejected';
-        randomSeed?: number;
-      }
+      dynamics?: StrokePointDynamics,
+      inputMeta?: StrokePointInputMeta
     ) => {
       processSinglePoint(x, y, pressure, pointIndex, dynamics, inputMeta);
       needsRenderRef.current = true;
