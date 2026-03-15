@@ -67,97 +67,12 @@ import {
   resolveStrokeAccumulatorPreviewUpdateRect,
   shouldUseBatchUnionRectForStrokeAccumulatorPreview,
 } from './gpuStrokeAccumulatorPreview';
-
-const FLOAT16_TO_FLOAT32_LUT = new Float32Array(65536);
-let float16LutReady = false;
-
-function initializeFloat16Lut(): void {
-  for (let i = 0; i < 65536; i += 1) {
-    const sign = (i & 0x8000) !== 0 ? -1 : 1;
-    const exponent = (i >> 10) & 0x1f;
-    const mantissa = i & 0x03ff;
-
-    let out = 0;
-    if (exponent === 0) {
-      out = mantissa === 0 ? 0 : sign * 2 ** -14 * (mantissa / 1024);
-    } else if (exponent === 0x1f) {
-      out = mantissa === 0 ? sign * Infinity : Number.NaN;
-    } else {
-      out = sign * 2 ** (exponent - 15) * (1 + mantissa / 1024);
-    }
-    FLOAT16_TO_FLOAT32_LUT[i] = out;
-  }
-}
-
-function decodeFloat16(value: number): number {
-  if (!float16LutReady) {
-    initializeFloat16Lut();
-    float16LutReady = true;
-  }
-  return FLOAT16_TO_FLOAT32_LUT[value & 0xffff] ?? 0;
-}
-
-export interface AutoDownsampleDecisionInput {
-  mode: GPURenderScaleMode;
-  brushSize: number;
-  brushHardness: number;
-  hasTextureMainTip: boolean;
-}
-
-export function computeAutoDownsampleDecision({
-  mode,
-  brushSize,
-  brushHardness,
-  hasTextureMainTip,
-}: AutoDownsampleDecisionInput): boolean {
-  if (mode !== 'auto') {
-    return false;
-  }
-  const isLargeBrush = brushSize > 300;
-  if (!isLargeBrush) {
-    return false;
-  }
-  if (hasTextureMainTip) {
-    return true;
-  }
-  const isSoftProceduralBrush = brushHardness < 70;
-  return isSoftProceduralBrush;
-}
-
-function compositeStrokePixel(args: {
-  dstR: number;
-  dstG: number;
-  dstB: number;
-  dstAlpha: number;
-  srcR: number;
-  srcG: number;
-  srcB: number;
-  srcAlpha: number;
-  mode: StrokeCompositeMode;
-}): { r: number; g: number; b: number; alpha: number } {
-  const { dstR, dstG, dstB, dstAlpha, srcR, srcG, srcB, srcAlpha, mode } = args;
-
-  if (mode === 'erase') {
-    return {
-      r: dstR,
-      g: dstG,
-      b: dstB,
-      alpha: dstAlpha * (1 - srcAlpha),
-    };
-  }
-
-  const outAlpha = srcAlpha + dstAlpha * (1 - srcAlpha);
-  if (outAlpha <= 0) {
-    return { r: 0, g: 0, b: 0, alpha: 0 };
-  }
-
-  return {
-    r: (srcR * srcAlpha + dstR * dstAlpha * (1 - srcAlpha)) / outAlpha,
-    g: (srcG * srcAlpha + dstG * dstAlpha * (1 - srcAlpha)) / outAlpha,
-    b: (srcB * srcAlpha + dstB * dstAlpha * (1 - srcAlpha)) / outAlpha,
-    alpha: outAlpha,
-  };
-}
+import {
+  decodeFloat16,
+  computeAutoDownsampleDecision,
+  compositeStrokePixel,
+} from './strokeAccumulator/shared';
+export { computeAutoDownsampleDecision } from './strokeAccumulator/shared';
 
 export class GPUStrokeAccumulator {
   private device: GPUDevice;
