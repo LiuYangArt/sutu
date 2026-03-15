@@ -99,6 +99,7 @@ import {
   prewarmStrokeAccumulatorDualMaskCompute,
   prewarmStrokeAccumulatorPipelines,
 } from './strokeAccumulator/startup';
+import { updateStrokeAccumulatorPipelineCanvasSizes } from './strokeAccumulator/scale';
 
 export class GPUStrokeAccumulator {
   private device: GPUDevice;
@@ -451,31 +452,17 @@ export class GPUStrokeAccumulator {
 
     // Resize with current render scale
     this.pingPongBuffer.resize(width, height, this.currentRenderScale);
-    this.computeBrushPipeline.updateCanvasSize(
-      this.pingPongBuffer.textureWidth,
-      this.pingPongBuffer.textureHeight
-    );
-    this.computeTextureBrushPipeline.updateCanvasSize(
-      this.pingPongBuffer.textureWidth,
-      this.pingPongBuffer.textureHeight
-    );
-    this.wetEdgePipeline.updateCanvasSize(
-      this.pingPongBuffer.textureWidth,
-      this.pingPongBuffer.textureHeight
-    );
     this.dualMaskBuffer.resize(width, height, this.currentRenderScale);
-    this.computeDualMaskPipeline.updateCanvasSize(
-      this.dualMaskBuffer.textureWidth,
-      this.dualMaskBuffer.textureHeight
-    );
-    this.computeDualTextureMaskPipeline.updateCanvasSize(
-      this.dualMaskBuffer.textureWidth,
-      this.dualMaskBuffer.textureHeight
-    );
-    this.computeDualBlendPipeline.updateCanvasSize(
-      this.pingPongBuffer.textureWidth,
-      this.pingPongBuffer.textureHeight
-    );
+    updateStrokeAccumulatorPipelineCanvasSizes({
+      pingPongBuffer: this.pingPongBuffer,
+      dualMaskBuffer: this.dualMaskBuffer,
+      computeBrushPipeline: this.computeBrushPipeline,
+      computeTextureBrushPipeline: this.computeTextureBrushPipeline,
+      wetEdgePipeline: this.wetEdgePipeline,
+      computeDualMaskPipeline: this.computeDualMaskPipeline,
+      computeDualTextureMaskPipeline: this.computeDualTextureMaskPipeline,
+      computeDualBlendPipeline: this.computeDualBlendPipeline,
+    });
     this.recreateDualBlendTexture();
 
     this.previewCanvas.width = width;
@@ -569,31 +556,17 @@ export class GPUStrokeAccumulator {
       this.currentRenderScale = targetScale;
 
       this.pingPongBuffer.setRenderScale(targetScale);
-      this.computeBrushPipeline.updateCanvasSize(
-        this.pingPongBuffer.textureWidth,
-        this.pingPongBuffer.textureHeight
-      );
-      this.computeTextureBrushPipeline.updateCanvasSize(
-        this.pingPongBuffer.textureWidth,
-        this.pingPongBuffer.textureHeight
-      );
-      this.wetEdgePipeline.updateCanvasSize(
-        this.pingPongBuffer.textureWidth,
-        this.pingPongBuffer.textureHeight
-      );
       this.dualMaskBuffer.setRenderScale(targetScale);
-      this.computeDualMaskPipeline.updateCanvasSize(
-        this.dualMaskBuffer.textureWidth,
-        this.dualMaskBuffer.textureHeight
-      );
-      this.computeDualTextureMaskPipeline.updateCanvasSize(
-        this.dualMaskBuffer.textureWidth,
-        this.dualMaskBuffer.textureHeight
-      );
-      this.computeDualBlendPipeline.updateCanvasSize(
-        this.pingPongBuffer.textureWidth,
-        this.pingPongBuffer.textureHeight
-      );
+      updateStrokeAccumulatorPipelineCanvasSizes({
+        pingPongBuffer: this.pingPongBuffer,
+        dualMaskBuffer: this.dualMaskBuffer,
+        computeBrushPipeline: this.computeBrushPipeline,
+        computeTextureBrushPipeline: this.computeTextureBrushPipeline,
+        wetEdgePipeline: this.wetEdgePipeline,
+        computeDualMaskPipeline: this.computeDualMaskPipeline,
+        computeDualTextureMaskPipeline: this.computeDualTextureMaskPipeline,
+        computeDualBlendPipeline: this.computeDualBlendPipeline,
+      });
       this.recreateDualBlendTexture();
       this.recreateReadbackBuffers();
     }
