@@ -1,0 +1,151 @@
+import { Suspense, lazy } from 'react';
+import type { ResizeCanvasOptions } from '@/stores/document';
+import type { NewFileOrientation } from '@/stores/settings';
+import type { BackgroundPreset } from './NewFilePanel';
+
+const DebugPanel = lazy(() => import('./DebugPanel'));
+const PatternLibraryPanel = lazy(async () => {
+  const module = await import('./PatternLibrary');
+  return { default: module.PatternLibraryPanel };
+});
+const BrushLibraryPanel = lazy(async () => {
+  const module = await import('./BrushLibrary');
+  return { default: module.BrushLibraryPanel };
+});
+const CanvasSizePanel = lazy(async () => {
+  const module = await import('./CanvasSizePanel');
+  return { default: module.CanvasSizePanel };
+});
+const QuickExportPanel = lazy(async () => {
+  const module = await import('./QuickExportPanel');
+  return { default: module.QuickExportPanel };
+});
+const ConfirmUnsavedChangesDialog = lazy(async () => {
+  const module = await import('./ConfirmUnsavedChangesDialog');
+  return { default: module.ConfirmUnsavedChangesDialog };
+});
+const NewFilePanel = lazy(async () => {
+  const module = await import('./NewFilePanel');
+  return { default: module.NewFilePanel };
+});
+
+interface AppDeferredPanelsProps {
+  showPatternLibrary: boolean;
+  setShowPatternLibrary: (value: boolean | ((previous: boolean) => boolean)) => void;
+  showBrushLibrary: boolean;
+  setShowBrushLibrary: (value: boolean | ((previous: boolean) => boolean)) => void;
+  showCanvasSizePanel: boolean;
+  setShowCanvasSizePanel: (value: boolean | ((previous: boolean) => boolean)) => void;
+  showQuickExportPanel: boolean;
+  setShowQuickExportPanel: (value: boolean | ((previous: boolean) => boolean)) => void;
+  showUnsavedChangesDialog: boolean;
+  setShowUnsavedChangesDialog: (value: boolean | ((previous: boolean) => boolean)) => void;
+  showNewFilePanel: boolean;
+  setShowNewFilePanel: (value: boolean | ((previous: boolean) => boolean)) => void;
+  showDebugPanel: boolean;
+  setShowDebugPanel: (value: boolean | ((previous: boolean) => boolean)) => void;
+  resizeCanvas: (options: ResizeCanvasOptions) => void;
+  saveCurrentDocument: () => Promise<boolean>;
+  docDefaults: { width: number; height: number };
+  onCreateNewDocument: (v: {
+    width: number;
+    height: number;
+    backgroundPreset: BackgroundPreset;
+    presetId: string | null;
+    orientation: NewFileOrientation;
+  }) => void;
+  canvas: HTMLCanvasElement | null;
+}
+
+export function AppDeferredPanels({
+  showPatternLibrary,
+  setShowPatternLibrary,
+  showBrushLibrary,
+  setShowBrushLibrary,
+  showCanvasSizePanel,
+  setShowCanvasSizePanel,
+  showQuickExportPanel,
+  setShowQuickExportPanel,
+  showUnsavedChangesDialog,
+  setShowUnsavedChangesDialog,
+  showNewFilePanel,
+  setShowNewFilePanel,
+  showDebugPanel,
+  setShowDebugPanel,
+  resizeCanvas,
+  saveCurrentDocument,
+  docDefaults,
+  onCreateNewDocument,
+  canvas,
+}: AppDeferredPanelsProps): JSX.Element {
+  return (
+    <>
+      {showPatternLibrary && (
+        <Suspense fallback={null}>
+          <PatternLibraryPanel
+            isOpen={showPatternLibrary}
+            onClose={() => setShowPatternLibrary(false)}
+          />
+        </Suspense>
+      )}
+      {showBrushLibrary && (
+        <Suspense fallback={null}>
+          <BrushLibraryPanel isOpen={showBrushLibrary} onClose={() => setShowBrushLibrary(false)} />
+        </Suspense>
+      )}
+      {showCanvasSizePanel && (
+        <Suspense fallback={null}>
+          <CanvasSizePanel
+            isOpen={showCanvasSizePanel}
+            onClose={() => setShowCanvasSizePanel(false)}
+            onApply={(options) => {
+              resizeCanvas(options);
+              setShowCanvasSizePanel(false);
+            }}
+          />
+        </Suspense>
+      )}
+      {showQuickExportPanel && (
+        <Suspense fallback={null}>
+          <QuickExportPanel
+            isOpen={showQuickExportPanel}
+            onClose={() => setShowQuickExportPanel(false)}
+          />
+        </Suspense>
+      )}
+      {showUnsavedChangesDialog && (
+        <Suspense fallback={null}>
+          <ConfirmUnsavedChangesDialog
+            isOpen={showUnsavedChangesDialog}
+            onCancel={() => setShowUnsavedChangesDialog(false)}
+            onDontSave={() => {
+              setShowUnsavedChangesDialog(false);
+              setShowNewFilePanel(true);
+            }}
+            onSave={async () => {
+              const ok = await saveCurrentDocument();
+              if (!ok) return;
+              setShowUnsavedChangesDialog(false);
+              setShowNewFilePanel(true);
+            }}
+          />
+        </Suspense>
+      )}
+      {showNewFilePanel && (
+        <Suspense fallback={null}>
+          <NewFilePanel
+            isOpen={showNewFilePanel}
+            onClose={() => setShowNewFilePanel(false)}
+            defaultValues={docDefaults}
+            onCreate={onCreateNewDocument}
+          />
+        </Suspense>
+      )}
+      {showDebugPanel && (
+        <Suspense fallback={null}>
+          <DebugPanel canvas={canvas} onClose={() => setShowDebugPanel(false)} />
+        </Suspense>
+      )}
+    </>
+  );
+}

@@ -1,15 +1,11 @@
-import { useEffect, useState, useRef, useCallback, lazy, Suspense } from 'react';
+import { useEffect, useState, useRef, useCallback } from 'react';
 import { getCurrentWindow, invoke, isTauriRuntime, listen } from '@/platform/adapter';
 import { Canvas } from './components/Canvas';
 import { Toolbar } from './components/Toolbar';
-import { PatternLibraryPanel } from './components/PatternLibrary';
-import { BrushLibraryPanel } from './components/BrushLibrary';
-import { CanvasSizePanel } from './components/CanvasSizePanel';
-import { QuickExportPanel } from './components/QuickExportPanel';
-import { NewFilePanel, type BackgroundPreset } from './components/NewFilePanel';
-import { ConfirmUnsavedChangesDialog } from './components/ConfirmUnsavedChangesDialog';
+import type { BackgroundPreset } from './components/NewFilePanel';
 import { GradientEditorModal } from './components/GradientEditor/GradientEditorModal';
 import { CommandPalette } from './components/CommandPalette';
+import { AppDeferredPanels } from './components/AppDeferredPanels';
 import { useDocumentStore, type ResizeCanvasOptions } from './stores/document';
 import { useSelectionStore } from './stores/selection';
 import { useTabletStore } from './stores/tablet';
@@ -36,9 +32,6 @@ import { useI18n } from './i18n';
 import { initializeLocaleFromSettings } from './i18n/startup';
 import { getWebSocketBridgeRuntime } from '@/bridge/websocketBridgeRuntime';
 import type { BridgeTransport, WebSocketBridgeFrame } from '@/bridge/types';
-
-// Lazy load DebugPanel (only used in dev mode)
-const DebugPanel = lazy(() => import('./components/DebugPanel'));
 
 // Extend Window interface for global functions
 declare global {
@@ -1516,51 +1509,27 @@ function App() {
       <CommandPalette />
       {/* Toast notifications */}
       <ToastLayer />
-      {/* Pattern Library Panel */}
-      <PatternLibraryPanel
-        isOpen={showPatternLibrary}
-        onClose={() => setShowPatternLibrary(false)}
+      <AppDeferredPanels
+        showPatternLibrary={showPatternLibrary}
+        setShowPatternLibrary={setShowPatternLibrary}
+        showBrushLibrary={showBrushLibrary}
+        setShowBrushLibrary={setShowBrushLibrary}
+        showCanvasSizePanel={showCanvasSizePanel}
+        setShowCanvasSizePanel={setShowCanvasSizePanel}
+        showQuickExportPanel={showQuickExportPanel}
+        setShowQuickExportPanel={setShowQuickExportPanel}
+        showUnsavedChangesDialog={showUnsavedChangesDialog}
+        setShowUnsavedChangesDialog={setShowUnsavedChangesDialog}
+        showNewFilePanel={showNewFilePanel}
+        setShowNewFilePanel={setShowNewFilePanel}
+        showDebugPanel={showDebugPanel}
+        setShowDebugPanel={setShowDebugPanel}
+        resizeCanvas={(options) => useDocumentStore.getState().resizeCanvas(options)}
+        saveCurrentDocument={() => useFileStore.getState().save(false)}
+        docDefaults={docDefaults}
+        onCreateNewDocument={handleCreateNewDocument}
+        canvas={getCanvasElement()}
       />
-      <BrushLibraryPanel isOpen={showBrushLibrary} onClose={() => setShowBrushLibrary(false)} />
-      {/* Canvas Size Panel */}
-      <CanvasSizePanel
-        isOpen={showCanvasSizePanel}
-        onClose={() => setShowCanvasSizePanel(false)}
-        onApply={(options) => {
-          useDocumentStore.getState().resizeCanvas(options);
-          setShowCanvasSizePanel(false);
-        }}
-      />
-      <QuickExportPanel
-        isOpen={showQuickExportPanel}
-        onClose={() => setShowQuickExportPanel(false)}
-      />
-      <ConfirmUnsavedChangesDialog
-        isOpen={showUnsavedChangesDialog}
-        onCancel={() => setShowUnsavedChangesDialog(false)}
-        onDontSave={() => {
-          setShowUnsavedChangesDialog(false);
-          setShowNewFilePanel(true);
-        }}
-        onSave={async () => {
-          const ok = await useFileStore.getState().save(false);
-          if (!ok) return;
-          setShowUnsavedChangesDialog(false);
-          setShowNewFilePanel(true);
-        }}
-      />
-      <NewFilePanel
-        isOpen={showNewFilePanel}
-        onClose={() => setShowNewFilePanel(false)}
-        defaultValues={docDefaults}
-        onCreate={handleCreateNewDocument}
-      />
-      {/* Debug Panel - dev mode only */}
-      {showDebugPanel && (
-        <Suspense fallback={null}>
-          <DebugPanel canvas={getCanvasElement()} onClose={() => setShowDebugPanel(false)} />
-        </Suspense>
-      )}
     </div>
   );
 }

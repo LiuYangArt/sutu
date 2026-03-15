@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import App from '@/App';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { useI18n } from '@/i18n';
 import { APP_DISPLAY_NAME } from '@/constants/appMeta';
 import { initializeWebEntryBootstrap } from '@/web-entry/bootstrap';
@@ -11,6 +10,8 @@ import {
 } from '@/web-entry/runtime';
 import { WebLandingPage } from '@/web-entry/WebLandingPage';
 import './webEntry.css';
+
+const App = lazy(() => import('@/App'));
 
 function toggleWebEntryMode(enabled: boolean): void {
   if (typeof document === 'undefined') return;
@@ -81,7 +82,17 @@ export function WebEntryShell() {
   }, []);
 
   if (currentView === 'app') {
-    return <App />;
+    return (
+      <Suspense
+        fallback={
+          <div className="loading">
+            <span>{t('app.loading', { appName: APP_DISPLAY_NAME })}</span>
+          </div>
+        }
+      >
+        <App />
+      </Suspense>
+    );
   }
 
   if (!landingReady) {

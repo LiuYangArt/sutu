@@ -44,6 +44,7 @@ export default defineConfig({
   build: {
     // Tauri 使用 Chromium，支持最新 ES 特性
     target: ['es2021', 'chrome100', 'safari13'],
+    chunkSizeWarningLimit: 600,
     minify: !process.env.TAURI_DEBUG ? 'esbuild' : false,
     sourcemap: !!process.env.TAURI_DEBUG,
     rollupOptions: {
