@@ -11,8 +11,8 @@ import {
   createLinearSensorLut,
   type KritaPressurePipelineConfig,
 } from '@/engine/kritaParityInput';
-import type { RandomFn } from '@/utils/shapeDynamics';
-import { isTransferActive } from '@/utils/transferDynamics';
+import type { RandomFn, DynamicsInput } from '@/utils/shapeDynamics';
+import { computeDabTransfer, isTransferActive } from '@/utils/transferDynamics';
 import type { ToolSmoothingMode } from '@/engine/kritaParityInput/toolSmoothing/types';
 import type {
   BrushRenderConfig,
@@ -202,6 +202,39 @@ export function createInitialPipelineConfig(): KritaPressurePipelineConfig {
     maxIntervalMs: timingConfig.maxIntervalMs,
     toolSmoothingMode: 'none',
   });
+}
+
+export function mapStamperPressureToBrush(
+  _config: BrushRenderConfig,
+  stamperPressure: number
+): number {
+  if (!Number.isFinite(stamperPressure)) return 0;
+  return Math.max(0, Math.min(1, stamperPressure));
+}
+
+export function resolveDabFlowAndOpacity(
+  config: BrushRenderConfig,
+  dynamicsInput: DynamicsInput,
+  effectiveTransfer: TransferSettings | null,
+  strokeOpacity: number
+): { flow: number; dabOpacity: number } {
+  const hasStrokeOpacity = strokeOpacity > 1e-6;
+  if (effectiveTransfer) {
+    const transfer = computeDabTransfer(
+      strokeOpacity,
+      config.flow,
+      effectiveTransfer,
+      dynamicsInput
+    );
+    return {
+      flow: transfer.flow,
+      dabOpacity: hasStrokeOpacity ? transfer.opacity / strokeOpacity : 0,
+    };
+  }
+  return {
+    flow: config.flow,
+    dabOpacity: hasStrokeOpacity ? 1 : 0,
+  };
 }
 
 export function resolveEffectiveDynamicsConfig(config: BrushRenderConfig): EffectiveDynamicsConfig {

@@ -5,7 +5,7 @@ import {
   DabParams,
   type StrokeFinalizeDebugSnapshot,
 } from '@/utils/strokeBuffer';
-import { TransferSettings, DualBrushSettings, useToolStore } from '@/stores/tool';
+import { DualBrushSettings, useToolStore } from '@/stores/tool';
 import {
   GPUContext,
   GPUStrokeAccumulator,
@@ -20,7 +20,6 @@ import {
   computeDabShape,
   calculateDirection,
   isShapeDynamicsActive,
-  computeControlledSize,
   type DynamicsInput,
   type RandomFn,
 } from '@/utils/shapeDynamics';
@@ -31,42 +30,37 @@ import {
   isColorDynamicsActive,
   type ColorJitterSample,
 } from '@/utils/colorDynamics';
-import { computeDabTransfer } from '@/utils/transferDynamics';
 import { computeTextureDepth } from '@/utils/textureDynamics';
 import { useSelectionStore } from '@/stores/selection';
 import { useToastStore } from '@/stores/toast';
-import { logTabletTrace } from '@/utils/tabletTrace';
 import { computeTilingReplicaPositions } from './tilingDab';
 import {
   DualBrushSecondaryPipeline,
   KritaPressurePipeline,
   combineCurveOption,
-  createDefaultGlobalPressureLut,
   evaluateDynamicSensor,
-  sampleGlobalPressureCurve,
-  normalizeInputPhase,
-  normalizeInputSource,
   type PaintInfo,
 } from '@/engine/kritaParityInput';
 import { isLowPressureNormalizedPressure } from './inputSession/types';
 import {
   LINEAR_PRESSURE_SENSOR_CONFIG,
   applyLowPressureStarterVisibility,
-  clampFiniteDeltaUs,
   cloneDualBrushSettings,
-  computeSpacingBasePx,
   createInitialPipelineConfig,
   createLowPressureDabClassificationCounters,
-  createPipelineConfig,
-  createSeededRandom,
-  isNativeFallbackMinDabPressure,
+  mapStamperPressureToBrush,
   resolveEffectiveDynamicsConfig,
-  resolveLowPressureDabClassification,
-  resolvePipelineTimingConfig,
+  resolveDabFlowAndOpacity,
   resolveRenderableDabSizeAndOpacity,
   resolveStrokeProgress,
   resolveTilingRadius,
 } from './brushRenderer/helpers';
+import { finalizeStrokeOnce as finalizeStrokeOnceHelper } from './brushRenderer/finalizeStroke';
+import {
+  processBrushPoint,
+  type BrushPointDynamics,
+  type BrushPointInputMeta,
+} from './brushRenderer/processPoint';
 import type {
   BrushRenderConfig,
   LowPressureDabClassificationCounters,
@@ -274,40 +268,6 @@ export function useBrushRenderer({
       }
     },
     [backend, ensureCPUBuffer]
-  );
-  const mapStamperPressureToBrush = useCallback(
-    (_config: BrushRenderConfig, stamperPressure: number): number => {
-      if (!Number.isFinite(stamperPressure)) return 0;
-      return Math.max(0, Math.min(1, stamperPressure));
-    },
-    []
-  );
-  const resolveDabFlowAndOpacity = useCallback(
-    (
-      config: BrushRenderConfig,
-      dynamicsInput: DynamicsInput,
-      effectiveTransfer: TransferSettings | null
-    ) => {
-      const strokeOpacity = strokeOpacityRef.current;
-      const hasStrokeOpacity = strokeOpacity > 1e-6;
-      if (effectiveTransfer) {
-        const transferResult = computeDabTransfer(
-          strokeOpacity,
-          config.flow,
-          effectiveTransfer,
-          dynamicsInput
-        );
-        return {
-          flow: transferResult.flow,
-          dabOpacity: hasStrokeOpacity ? transferResult.opacity / strokeOpacity : 0,
-        };
-      }
-      return {
-        flow: config.flow,
-        dabOpacity: hasStrokeOpacity ? 1 : 0,
-      };
-    },
-    []
   );
   const stampDabToBackend = useCallback(
     (dabParams: DabParams): void => {
@@ -553,7 +513,8 @@ export function useBrushRenderer({
         const { flow: dabFlow, dabOpacity } = resolveDabFlowAndOpacity(
           config,
           dynamicsInput,
-          effectiveTransfer
+          effectiveTransfer,
+          strokeOpacityRef.current
         );
         if (useShapeDynamics && effectiveShapeDynamics) {
           const shape = computeDabShape(
@@ -653,79 +614,23 @@ export function useBrushRenderer({
     },
     [backend, mapStamperPressureToBrush, resolveDabFlowAndOpacity, stampDabWithTiling]
   );
-  const setFinalizeDebugSnapshot = useCallback(
-    (
-      reason: 'no_active_stroke' | 'no_pending_segment' | 'emitted_segment',
-      emittedDabCount: number
-    ) => {
-      strokeFinalizeDebugSnapshotRef.current = {
-        reason,
-        speedPxPerMs: 0,
-        normalizedSpeed: 0,
-        finalSegmentDistance: 0,
-        emittedDabCount,
-        remainingDistancePx: 0,
-        remainingTimeMs: 0,
-      };
-    },
-    []
-  );
   const finalizeStrokeOnce = useCallback(
     (trigger: StrokeFinalizeTrigger): void => {
-      if (strokeFinalizeRef.current.finalized) {
-        return;
-      }
-      strokeFinalizeRef.current = {
-        finalized: true,
+      finalizeStrokeOnceHelper({
         trigger,
-      };
-      const finalizeWithoutActiveStroke = (): void => {
-        primaryPipelineRef.current.finalize();
-        secondaryPipelineRef.current.finalize();
-        setFinalizeDebugSnapshot('no_active_stroke', 0);
-      };
-      if (strokeCancelledRef.current) {
-        finalizeWithoutActiveStroke();
-        lastConfigRef.current = null;
-        strokeCancelledRef.current = false;
-        return;
-      }
-      const config = lastConfigRef.current;
-      if (!config) {
-        finalizeWithoutActiveStroke();
-        return;
-      }
-      const finalizeInfos = primaryPipelineRef.current.finalize();
-      const finalizeDabs = finalizeInfos.map((info) => ({
-        x: info.x_px,
-        y: info.y_px,
-        pressure: info.pressure_01,
-        timestampMs: info.time_us / 1000,
-        normalizedSpeed: info.drawing_speed_01,
-        timeUs: info.time_us,
-      }));
-      const dualBrushLock = strokeDualBrushLockRef.current;
-      const secondaryFinalizeDabs = secondaryPipelineRef.current.finalize();
-      if (dualBrushLock.enabled && dualBrushLock.dualBrush && secondaryFinalizeDabs.length > 0) {
-        stampSecondaryDabs(
-          secondaryFinalizeDabs,
-          dualBrushLock.dualBrush.size,
-          dualBrushLock.dualBrush,
-          config.tilingEnabled === true,
-          Math.random
-        );
-      }
-      if (finalizeDabs.length > 0) {
-        renderPrimaryDabs(finalizeDabs, config, lastPointerDynamicsRef.current, Math.random);
-      }
-      const emittedDabCount = finalizeDabs.length + secondaryFinalizeDabs.length;
-      setFinalizeDebugSnapshot(
-        emittedDabCount > 0 ? 'emitted_segment' : 'no_pending_segment',
-        emittedDabCount
-      );
-      lastConfigRef.current = null;
+        strokeFinalizeRef,
+        strokeCancelledRef,
+        lastConfigRef,
+        lastPointerDynamicsRef,
+        strokeDualBrushLockRef,
+        primaryPipelineRef,
+        secondaryPipelineRef,
+        strokeFinalizeDebugSnapshotRef,
+        stampSecondaryDabs,
+        renderPrimaryDabs,
+      });
     },
-    [renderPrimaryDabs, setFinalizeDebugSnapshot, stampSecondaryDabs]
+    [renderPrimaryDabs, stampSecondaryDabs]
   );
   /**
    * Process a point and render dabs to stroke buffer
@@ -737,447 +642,42 @@ export function useBrushRenderer({
       pressure: number,
       config: BrushRenderConfig,
       pointIndex?: number,
-      dynamics?: { tiltX?: number; tiltY?: number; rotation?: number },
-      inputMeta?: {
-        timestampMs?: number;
-        source?: 'wintab' | 'macnative' | 'pointerevent';
-        phase?: 'down' | 'move' | 'up' | 'hover';
-        hostTimeUs?: number;
-        deviceTimeUs?: number;
-        sessionOwner?: 'dom_seeded' | 'native_fallback';
-        ingressPath?: 'pointerdown_seed' | 'native_tick' | 'native_pump_debug';
-        seedState?: 'seed_bound' | 'seed_empty' | 'seed_rejected';
-        randomSeed?: number;
-      }
+      dynamics?: BrushPointDynamics,
+      inputMeta?: BrushPointInputMeta
     ): void => {
-      if (strokeCancelledRef.current) {
-        return;
-      }
-      const effectiveConfig = resolveStrokeLockedConfig(config);
-      lastConfigRef.current = effectiveConfig;
-      // Start CPU encode timing
-      if (pointIndex !== undefined) {
-        benchmarkProfiler?.markCpuEncodeStart();
-      }
-      if (!strokeCompositeModeLockedRef.current) {
-        strokeCompositeModeRef.current = effectiveConfig.strokeCompositeMode;
-        strokeCompositeModeLockedRef.current = true;
-      }
-      const effectiveDynamics = resolveEffectiveDynamicsConfig(effectiveConfig);
-      const effectiveShapeDynamics = effectiveDynamics.shapeDynamics;
-      const tiltX = dynamics?.tiltX ?? 0;
-      const tiltY = dynamics?.tiltY ?? 0;
-      const rotation = dynamics?.rotation ?? 0;
-      const timestampMs =
-        typeof inputMeta?.timestampMs === 'number' && Number.isFinite(inputMeta.timestampMs)
-          ? inputMeta.timestampMs
-          : typeof performance !== 'undefined' && typeof performance.now === 'function'
-            ? performance.now()
-            : Date.now();
-      const normalizedSource =
-        normalizeInputSource(inputMeta?.source ?? 'pointerevent') ?? 'pointerevent';
-      const normalizedPhase = normalizeInputPhase(inputMeta?.phase ?? 'move');
-      const rawHostTimeUs =
-        typeof inputMeta?.hostTimeUs === 'number' && Number.isFinite(inputMeta.hostTimeUs)
-          ? Math.max(0, Math.round(inputMeta.hostTimeUs))
-          : Math.max(0, Math.round(timestampMs * 1000));
-      const rawDeviceTimeUs =
-        typeof inputMeta?.deviceTimeUs === 'number' && Number.isFinite(inputMeta.deviceTimeUs)
-          ? Math.max(0, Math.round(inputMeta.deviceTimeUs))
-          : rawHostTimeUs;
-      const sessionOwner = inputMeta?.sessionOwner ?? null;
-      const ingressPath = inputMeta?.ingressPath ?? null;
-      const seedState = inputMeta?.seedState ?? null;
-      const random =
-        typeof inputMeta?.randomSeed === 'number' && Number.isFinite(inputMeta.randomSeed)
-          ? createSeededRandom(inputMeta.randomSeed)
-          : Math.random;
-      const timeState = normalizedTimeRef.current;
-      const fallbackDeltaUs =
-        timeState.lastTimestampMs === null
-          ? 0
-          : clampFiniteDeltaUs((timestampMs - timeState.lastTimestampMs) * 1000);
-      const nextHostDeltaUs =
-        timeState.lastRawHostUs === null
-          ? 0
-          : clampFiniteDeltaUs(rawHostTimeUs - timeState.lastRawHostUs);
-      const hostDeltaUs =
-        nextHostDeltaUs === 0 && timeState.lastRawHostUs !== null
-          ? fallbackDeltaUs
-          : nextHostDeltaUs;
-      timeState.hostUs += hostDeltaUs;
-      timeState.lastRawHostUs = rawHostTimeUs;
-      const nextDeviceDeltaUs =
-        timeState.lastRawDeviceUs === null
-          ? 0
-          : clampFiniteDeltaUs(rawDeviceTimeUs - timeState.lastRawDeviceUs);
-      const deviceDeltaUs =
-        nextDeviceDeltaUs === 0 && timeState.lastRawDeviceUs !== null
-          ? hostDeltaUs
-          : nextDeviceDeltaUs;
-      timeState.deviceUs += deviceDeltaUs;
-      timeState.lastRawDeviceUs = rawDeviceTimeUs;
-      timeState.lastTimestampMs = timestampMs;
-      const hostTimeUs = timeState.hostUs;
-      const deviceTimeUs = timeState.deviceUs;
-      const pressureLut = effectiveConfig.globalPressureLut ?? createDefaultGlobalPressureLut();
-      const globalPressureInput = sampleGlobalPressureCurve(pressureLut, pressure);
-      const adjustedPressure = mapStamperPressureToBrush(effectiveConfig, globalPressureInput);
-      const hasShapeSizeControl =
-        effectiveShapeDynamics !== null && effectiveShapeDynamics.sizeControl !== 'off';
-      // Store stroke-level opacity (applied at endStroke/compositeToLayer)
-      const strokeOpacity = Math.max(0, Math.min(1, effectiveConfig.opacity));
-      strokeOpacityRef.current = strokeOpacity;
-      // Toolbar pressure-size acts as a force override for size control.
-      // Effective shape dynamics converts sizeControl to penPressure when forced.
-      const size = effectiveConfig.size;
-      // Shape Dynamics size control should affect spacing (jitter does not)
-      let spacingSize = size;
-      if (hasShapeSizeControl) {
-        const spacingProgress = resolveStrokeProgress({
-          distancePx: strokeDistanceRef.current,
-          dabCount: strokeDabCountRef.current,
-          startTimestampMs: strokeStartTimestampMsRef.current,
-          currentTimestampMs:
-            typeof inputMeta?.timestampMs === 'number' && Number.isFinite(inputMeta.timestampMs)
-              ? inputMeta.timestampMs
-              : strokeCurrentTimestampMsRef.current,
-        });
-        const spacingInput: DynamicsInput = {
-          pressure: adjustedPressure,
-          tiltX,
-          tiltY,
-          rotation,
-          direction: 0,
-          initialDirection: 0,
-          ...spacingProgress,
-        };
-        spacingSize = computeControlledSize(size, effectiveShapeDynamics!, spacingInput);
-      }
-      const spacingBase = computeSpacingBasePx(
-        spacingSize,
-        effectiveConfig.roundness / 100,
-        effectiveConfig.texture
-      );
-      const spacingPx = spacingBase * effectiveConfig.spacing;
-      lastSpacingPxRef.current = Math.max(0.5, spacingPx);
-      const timingConfig = resolvePipelineTimingConfig(effectiveConfig.buildupEnabled);
-      primaryPipelineRef.current.updateConfig(
-        createPipelineConfig({
-          pressureLut,
-          speedPxPerMs: effectiveConfig.maxBrushSpeedPxPerMs ?? 30,
-          smoothingSamples: effectiveConfig.brushSpeedSmoothingSamples ?? 3,
-          spacingPx: lastSpacingPxRef.current,
-          timedSpacingEnabled: timingConfig.timedSpacingEnabled,
-          maxIntervalMs: timingConfig.maxIntervalMs,
-          toolSmoothingMode: effectiveConfig.toolSmoothingMode,
-        })
-      );
-      const rawSample = {
-        x_px: x,
-        y_px: y,
-        pressure_01: pressure,
-        tilt_x_deg: tiltX * 90,
-        tilt_y_deg: tiltY * 90,
-        rotation_deg: rotation,
-        device_time_us: deviceTimeUs,
-        host_time_us: hostTimeUs,
-        source: normalizedSource,
-        phase: normalizedPhase,
-      };
-      const pipelineResult = primaryPipelineRef.current.processSample(rawSample);
-      const pipelineDabs: RenderPipelineDab[] = pipelineResult.paint_infos.map((info) => ({
-        x: info.x_px,
-        y: info.y_px,
-        pressure: info.pressure_01,
-        timestampMs: info.time_us / 1000,
-        normalizedSpeed: info.drawing_speed_01,
-        timeUs: info.time_us,
-      }));
-      const pressureInputGuaranteesDabEnabled = effectiveConfig.pressureInputGuaranteesDab === true;
-      const shouldInjectLowPressureStarterDab =
-        pipelineDabs.length === 0 &&
-        !pressureInputGuaranteesDabEnabled &&
-        strokeDabCountRef.current === 0 &&
-        (normalizedPhase === 'down' || normalizedPhase === 'move') &&
-        isLowPressureNormalizedPressure(pressure);
-      const lowPressureContinuationGapPx =
-        lastDabPosRef.current === null
-          ? 0
-          : Math.hypot(x - lastDabPosRef.current.x, y - lastDabPosRef.current.y);
-      const shouldInjectNativeFallbackStarterDab =
-        pipelineDabs.length === 0 &&
-        !pressureInputGuaranteesDabEnabled &&
-        strokeDabCountRef.current === 0 &&
-        (normalizedPhase === 'down' || normalizedPhase === 'move') &&
-        sessionOwner === 'native_fallback' &&
-        (pointIndex === undefined ||
-          nativeFallbackMinDabRecoveredPointIndexRef.current !== pointIndex) &&
-        isNativeFallbackMinDabPressure(pressure);
-      const shouldInjectNativeFallbackContinuationDab =
-        pipelineDabs.length === 0 &&
-        !pressureInputGuaranteesDabEnabled &&
-        strokeDabCountRef.current > 0 &&
-        (normalizedPhase === 'down' || normalizedPhase === 'move') &&
-        sessionOwner === 'native_fallback' &&
-        (pointIndex === undefined ||
-          nativeFallbackMinDabRecoveredPointIndexRef.current !== pointIndex) &&
-        isNativeFallbackMinDabPressure(pressure);
-      const shouldInjectLowPressureContinuationDab =
-        pipelineDabs.length === 0 &&
-        !pressureInputGuaranteesDabEnabled &&
-        strokeDabCountRef.current > 0 &&
-        normalizedPhase === 'move' &&
-        isLowPressureNormalizedPressure(pressure);
-      const shouldInjectPressureInputGuaranteedDab =
-        pipelineDabs.length === 0 &&
-        pressureInputGuaranteesDabEnabled &&
-        (normalizedPhase === 'down' || normalizedPhase === 'move') &&
-        pressure > 0;
-      const dabs: RenderPipelineDab[] = shouldInjectPressureInputGuaranteedDab
-        ? [
-            {
-              x,
-              y,
-              pressure: adjustedPressure,
-              timestampMs: hostTimeUs / 1000,
-              normalizedSpeed: 0,
-              timeUs: hostTimeUs,
-            },
-          ]
-        : shouldInjectLowPressureStarterDab
-          ? [
-              {
-                x,
-                y,
-                pressure: adjustedPressure,
-                timestampMs: hostTimeUs / 1000,
-                normalizedSpeed: 0,
-                timeUs: hostTimeUs,
-                forceLowPressureVisibility: true,
-              },
-            ]
-          : shouldInjectNativeFallbackStarterDab
-            ? [
-                {
-                  x,
-                  y,
-                  pressure: adjustedPressure,
-                  timestampMs: hostTimeUs / 1000,
-                  normalizedSpeed: 0,
-                  timeUs: hostTimeUs,
-                  forceLowPressureVisibility: true,
-                },
-              ]
-            : shouldInjectLowPressureContinuationDab
-              ? [
-                  {
-                    x,
-                    y,
-                    pressure: adjustedPressure,
-                    timestampMs: hostTimeUs / 1000,
-                    normalizedSpeed: 0,
-                    timeUs: hostTimeUs,
-                    forceLowPressureVisibility: true,
-                  },
-                ]
-              : shouldInjectNativeFallbackContinuationDab
-                ? [
-                    {
-                      x,
-                      y,
-                      pressure: adjustedPressure,
-                      timestampMs: hostTimeUs / 1000,
-                      normalizedSpeed: 0,
-                      timeUs: hostTimeUs,
-                      forceLowPressureVisibility: true,
-                    },
-                  ]
-                : pipelineDabs;
-      const lowPressureVisibilityFloorApplied =
-        shouldInjectLowPressureStarterDab ||
-        shouldInjectNativeFallbackStarterDab ||
-        shouldInjectLowPressureContinuationDab ||
-        shouldInjectNativeFallbackContinuationDab ||
-        (!pressureInputGuaranteesDabEnabled &&
-          strokeDabCountRef.current === 0 &&
-          dabs.length > 0 &&
-          isLowPressureNormalizedPressure(dabs[0]!.pressure));
-      const recoveredByStarter =
-        shouldInjectLowPressureStarterDab || shouldInjectNativeFallbackStarterDab;
-      const recoveredByContinuation =
-        shouldInjectLowPressureContinuationDab || shouldInjectNativeFallbackContinuationDab;
-      if (
-        (shouldInjectNativeFallbackStarterDab || shouldInjectNativeFallbackContinuationDab) &&
-        pointIndex !== undefined
-      ) {
-        nativeFallbackMinDabRecoveredPointIndexRef.current = pointIndex;
-      }
-      const firstDab = dabs[0] ?? null;
-      const lastDab = dabs[dabs.length - 1] ?? null;
-      logTabletTrace('frontend.canvas.dab_emit', {
-        point_index: typeof pointIndex === 'number' ? pointIndex : null,
-        source: normalizedSource,
-        phase: normalizedPhase,
-        input_x_canvas: x,
-        input_y_canvas: y,
-        input_pressure_0_1: pressure,
-        host_time_us: hostTimeUs,
-        device_time_us: deviceTimeUs,
-        pipeline_dabs_count: pipelineDabs.length,
-        dabs_count: dabs.length,
-        low_pressure_starter_injected: shouldInjectLowPressureStarterDab,
-        pressure_input_guarantees_dab_injected: shouldInjectPressureInputGuaranteedDab,
-        native_fallback_starter_min_dab_injected: shouldInjectNativeFallbackStarterDab,
-        low_pressure_continuation_injected: shouldInjectLowPressureContinuationDab,
-        native_fallback_min_dab_injected: shouldInjectNativeFallbackContinuationDab,
-        recovered_by_starter: recoveredByStarter,
-        recovered_by_continuation: recoveredByContinuation,
-        low_pressure_continuation_gap_px: lowPressureContinuationGapPx,
-        low_pressure_visibility_floor_applied: lowPressureVisibilityFloorApplied,
-        first_dab_x: firstDab?.x ?? null,
-        first_dab_y: firstDab?.y ?? null,
-        first_dab_pressure_0_1: firstDab?.pressure ?? null,
-        last_dab_x: lastDab?.x ?? null,
-        last_dab_y: lastDab?.y ?? null,
-        last_dab_pressure_0_1: lastDab?.pressure ?? null,
-        session_owner: sessionOwner,
-        ingress_path: ingressPath,
-        seed_state: seedState,
+      processBrushPoint({
+        x,
+        y,
+        pressure,
+        config,
+        pointIndex,
+        dynamics,
+        inputMeta,
+        backend,
+        benchmarkProfiler,
+        gpuBufferRef,
+        primaryPipelineRef,
+        secondaryPipelineRef,
+        strokeCancelledRef,
+        strokeCompositeModeLockedRef,
+        strokeCompositeModeRef,
+        strokeOpacityRef,
+        lastConfigRef,
+        lastPointerDynamicsRef,
+        lastSpacingPxRef,
+        strokeDabCountRef,
+        strokeDistanceRef,
+        strokeStartTimestampMsRef,
+        strokeCurrentTimestampMsRef,
+        nativeFallbackMinDabRecoveredPointIndexRef,
+        lowPressureDabClassificationCountersRef,
+        normalizedTimeRef,
+        lastDabPosRef,
+        resolveStrokeLockedConfig,
+        mapStamperPressureToBrush,
+        renderPrimaryDabs,
+        stampSecondaryDabs,
       });
-      if (
-        pipelineDabs.length === 0 &&
-        (normalizedPhase === 'down' || normalizedPhase === 'move') &&
-        pressure > 0.001
-      ) {
-        logTabletTrace('frontend.anomaly.input_without_dabs', {
-          point_index: typeof pointIndex === 'number' ? pointIndex : null,
-          source: normalizedSource,
-          phase: normalizedPhase,
-          input_x_canvas: x,
-          input_y_canvas: y,
-          input_pressure_0_1: pressure,
-          host_time_us: hostTimeUs,
-          device_time_us: deviceTimeUs,
-          recovered_by_low_pressure_starter: shouldInjectLowPressureStarterDab,
-          recovered_by_pressure_input_guarantees_dab: shouldInjectPressureInputGuaranteedDab,
-          recovered_by_native_fallback_starter_min_dab: shouldInjectNativeFallbackStarterDab,
-          recovered_by_low_pressure_continuation: shouldInjectLowPressureContinuationDab,
-          recovered_by_native_fallback_min_dab: shouldInjectNativeFallbackContinuationDab,
-          recovered_by_starter: recoveredByStarter,
-          recovered_by_continuation: recoveredByContinuation,
-          low_pressure_continuation_gap_px: lowPressureContinuationGapPx,
-          session_owner: sessionOwner,
-          ingress_path: ingressPath,
-          seed_state: seedState,
-        });
-      }
-      if (isLowPressureNormalizedPressure(pressure)) {
-        const renderablePreview = resolveRenderableDabSizeAndOpacity(size, effectiveConfig.opacity);
-        const renderableDabOpacity = applyLowPressureStarterVisibility(
-          renderablePreview.dabOpacity,
-          lowPressureVisibilityFloorApplied
-        );
-        const classification = resolveLowPressureDabClassification(
-          dabs.length,
-          renderableDabOpacity
-        );
-        const counters = lowPressureDabClassificationCountersRef.current;
-        if (classification === 'input_without_dabs') {
-          counters.inputWithoutDabsCount += 1;
-        } else if (classification === 'render_invisible') {
-          counters.renderInvisibleCount += 1;
-        } else if (classification === 'render_visible') {
-          counters.renderVisibleCount += 1;
-        } else {
-          counters.unclassifiedCount += 1;
-        }
-        logTabletTrace('frontend.low_pressure.dab_classification', {
-          point_index: typeof pointIndex === 'number' ? pointIndex : null,
-          source: normalizedSource,
-          phase: normalizedPhase,
-          input_pressure_0_1: pressure,
-          pipeline_dabs_count: pipelineDabs.length,
-          dabs_count: dabs.length,
-          classification,
-          renderable_size: renderablePreview.size,
-          renderable_dab_opacity: renderableDabOpacity,
-          low_pressure_starter_injected: shouldInjectLowPressureStarterDab,
-          pressure_input_guarantees_dab_injected: shouldInjectPressureInputGuaranteedDab,
-          native_fallback_starter_min_dab_injected: shouldInjectNativeFallbackStarterDab,
-          low_pressure_continuation_injected: shouldInjectLowPressureContinuationDab,
-          low_pressure_continuation_gap_px: lowPressureContinuationGapPx,
-          low_pressure_visibility_floor_applied: lowPressureVisibilityFloorApplied,
-          session_owner: sessionOwner,
-          ingress_path: ingressPath,
-          seed_state: seedState,
-          low_pressure_input_without_dabs_count: counters.inputWithoutDabsCount,
-          low_pressure_render_invisible_count: counters.renderInvisibleCount,
-          low_pressure_render_visible_count: counters.renderVisibleCount,
-          low_pressure_unclassified_count: counters.unclassifiedCount,
-        });
-      }
-      // ===== Dual Brush: Generate secondary dabs independently =====
-      // Secondary brush has its own spacing and path, separate from primary brush
-      const dualBrushSettings = effectiveConfig.dualBrush ?? null;
-      const dualEnabled = effectiveConfig.dualBrushEnabled && Boolean(dualBrushSettings);
-      if (backend === 'gpu' && gpuBufferRef.current) {
-        gpuBufferRef.current.setDualBrushState(
-          dualEnabled,
-          dualBrushSettings?.mode ?? null,
-          dualBrushSettings?.texture ?? null
-        );
-      }
-      if (dualEnabled && dualBrushSettings) {
-        // Secondary size is maintained by the store (Photoshop-like ratio behavior).
-        const secondarySize = dualBrushSettings.size;
-        // Use secondary brush's own spacing (this was the missing part!)
-        const secondarySpacing = dualBrushSettings.spacing ?? 0.1;
-        const secondaryRoundness = (dualBrushSettings.roundness ?? 100) / 100;
-        const secondarySpacingBase = computeSpacingBasePx(
-          secondarySize,
-          secondaryRoundness,
-          dualBrushSettings.texture
-        );
-        const secondarySpacingPx = secondarySpacingBase * secondarySpacing;
-        secondaryPipelineRef.current.updateConfig(
-          createPipelineConfig({
-            pressureLut,
-            speedPxPerMs: effectiveConfig.maxBrushSpeedPxPerMs ?? 30,
-            smoothingSamples: effectiveConfig.brushSpeedSmoothingSamples ?? 3,
-            spacingPx: Math.max(0.5, secondarySpacingPx),
-            timedSpacingEnabled: timingConfig.timedSpacingEnabled,
-            maxIntervalMs: timingConfig.maxIntervalMs,
-            toolSmoothingMode: effectiveConfig.toolSmoothingMode,
-          })
-        );
-        const secondaryResult = secondaryPipelineRef.current.processSample(rawSample);
-        stampSecondaryDabs(
-          secondaryResult.paint_infos,
-          secondarySize,
-          dualBrushSettings,
-          effectiveConfig.tilingEnabled === true,
-          random
-        );
-      }
-      lastPointerDynamicsRef.current = { tiltX, tiltY, rotation };
-      renderPrimaryDabs(dabs, effectiveConfig, lastPointerDynamicsRef.current, random);
-      // End CPU encode timing and trigger GPU sample if needed
-      // NOTE: Disabled during active painting to avoid breaking batch processing
-      // The RAF loop will handle flushing at the end of each frame
-      if (pointIndex !== undefined && benchmarkProfiler) {
-        // Force flush if this is a sample point to ensure accurate GPU timing
-        // IMPORTANT: Only flush if NOT using GPU batch rendering
-        // GPU batch rendering requires all dabs to be processed together before flush
-        if (
-          backend !== 'gpu' && // Only flush for CPU backend
-          gpuBufferRef.current &&
-          benchmarkProfiler.shouldSampleGpu(pointIndex)
-        ) {
-          gpuBufferRef.current.flush();
-        }
-        void benchmarkProfiler.markRenderSubmit(pointIndex);
-      }
     },
     [
       backend,
