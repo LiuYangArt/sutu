@@ -1,6 +1,3 @@
-/**
- * File operations store for save/load/autosave/startup-restore functionality
- */
 import { create } from 'zustand';
 import {
   BaseDirectory,
@@ -39,6 +36,22 @@ import {
 } from './webCanvasDraftPersistence';
 import { enqueueWebDraftSave, resetWebDraftSaveQueue } from './webDraftSaveQueue';
 import { useViewportStore } from './viewport';
+import {
+  detectFileFormatFromPath,
+  ensureRequiredBytes,
+  getDisplayNameFromPath,
+  getReusableWebDraftRasterBytes,
+  getWebDraftRestoreIssueMessageKey,
+  getWebDraftSaveIssueMessageKey,
+  hasSamePathOrder,
+  layerDataV2ToLayer,
+  layerToLayerDataV2,
+  layerV2ToLoadImagePayload,
+  normalizeOpenPathOptions,
+  parseSessionData,
+  resolveSaveTarget,
+  resolveWebDraftFormatHint,
+} from './fileStoreUtils';
 
 const SESSION_FILE = 'autosave-session.json';
 const TEMP_AUTOSAVE_FILE_NAME = `${appHyphenStorageKey('autosave')}.ora`;
@@ -127,8 +140,6 @@ interface FileState {
   isLoading: boolean;
   error: string | null;
   webDraftStrokeActive: boolean;
-
-  // Actions
   save: (saveAs?: boolean) => Promise<boolean>;
   open: () => Promise<boolean>;
   openPath: (path: string, options?: OpenPathOptions) => Promise<boolean>;
@@ -236,61 +247,6 @@ export function resolveWebDraftAutosaveDelayMs(args: {
   return Math.min(idleEligibleDelayMs, remainingDirtyWindowMs);
 }
 
-function detectFileFormatFromPath(path: string): FileFormat | null {
-  const lowerPath = path.toLowerCase();
-  if (lowerPath.endsWith('.psd')) return 'psd';
-  if (lowerPath.endsWith('.ora')) return 'ora';
-  return null;
-}
-
-function toProjectFormatHint(format: FileFormat | null | undefined): ProjectFormat | null {
-  if (format === 'ora' || format === 'psd') {
-    return format;
-  }
-  return null;
-}
-
-function getDisplayNameFromPath(path: string | null | undefined): string | null {
-  if (!path) return null;
-  const normalized = path.replace(/\\/g, '/').trim();
-  if (!normalized) return null;
-  const parts = normalized.split('/').filter(Boolean);
-  return parts[parts.length - 1] ?? null;
-}
-
-function resolveWebDraftFormatHint(
-  filePath: string | null,
-  fileFormat: FileFormat | null
-): ProjectFormat | null {
-  if (fileFormat) {
-    return toProjectFormatHint(fileFormat);
-  }
-  if (!filePath) {
-    return null;
-  }
-  return toProjectFormatHint(detectFileFormatFromPath(filePath));
-}
-
-function getWebDraftSaveIssueMessageKey(code: WebCanvasDraftRepositoryErrorCode): string {
-  if (code === 'quota-exceeded') {
-    return 'fileStore.webDraft.toast.saveQuotaExceeded';
-  }
-  return 'fileStore.webDraft.toast.saveFailed';
-}
-
-function getWebDraftRestoreIssueMessageKey(code: WebCanvasDraftRepositoryErrorCode): string {
-  if (code === 'origin-mismatch') {
-    return 'fileStore.webDraft.toast.originMismatch';
-  }
-  if (code === 'corrupt-data') {
-    return 'fileStore.webDraft.toast.corruptData';
-  }
-  if (code === 'quota-exceeded') {
-    return 'fileStore.webDraft.toast.saveQuotaExceeded';
-  }
-  return 'fileStore.webDraft.toast.restoreFailed';
-}
-
 function shouldShowWebDraftToast(code: string): boolean {
   const now = Date.now();
   if (
@@ -335,52 +291,6 @@ function notifyWebDraftRestored(sourceName: string | null): void {
   useToastStore.getState().pushToast(message, { variant: 'info' });
 }
 
-function resolveSaveTarget(path: string): { path: string; format: FileFormat } {
-  const detectedFormat = detectFileFormatFromPath(path);
-  if (detectedFormat) {
-    return { path, format: detectedFormat };
-  }
-
-  // Default to PSD if no recognized extension
-  return { path: `${path}.psd`, format: 'psd' };
-}
-
-function normalizeImageDataToDataUrl(imageData?: string): string | undefined {
-  if (!imageData) return undefined;
-  if (imageData.startsWith('data:')) return imageData;
-  return `data:image/png;base64,${imageData}`;
-}
-
-function normalizeOpenPathOptions(options?: OpenPathOptions): OpenPathOptions {
-  return {
-    asUntitled: false,
-    rememberAsLastSaved: false,
-    clearUnsavedTemp: false,
-    suppressErrorLog: false,
-    trackRecent: true,
-    ...options,
-  };
-}
-
-function hasSamePathOrder(left: string[], right: string[]): boolean {
-  if (left.length !== right.length) {
-    return false;
-  }
-  return left.every((value, index) => value === right[index]);
-}
-
-function parseSessionData(raw: string): AutosaveSessionData {
-  try {
-    const parsed = JSON.parse(raw) as Partial<AutosaveSessionData>;
-    return {
-      lastSavedPath: typeof parsed.lastSavedPath === 'string' ? parsed.lastSavedPath : null,
-      hasUnsavedTemp: parsed.hasUnsavedTemp === true,
-    };
-  } catch {
-    return { ...DEFAULT_SESSION };
-  }
-}
-
 async function ensureAppConfigDir(): Promise<void> {
   await mkdir('', { baseDir: BaseDirectory.AppConfig, recursive: true });
 }
@@ -390,7 +300,7 @@ async function readSessionData(): Promise<AutosaveSessionData> {
     const sessionExists = await exists(SESSION_FILE, { baseDir: BaseDirectory.AppConfig });
     if (!sessionExists) return { ...DEFAULT_SESSION };
     const raw = await readTextFile(SESSION_FILE, { baseDir: BaseDirectory.AppConfig });
-    return parseSessionData(raw);
+    return parseSessionData(raw, DEFAULT_SESSION);
   } catch {
     return { ...DEFAULT_SESSION };
   }
@@ -421,77 +331,10 @@ async function getTempAutosavePath(): Promise<string> {
   return join(tempRoot, TEMP_AUTOSAVE_FILE_NAME);
 }
 
-function layerToLayerDataV2(layer: Layer, layerPngBytes?: number[]): LayerDataV2 {
-  return {
-    id: layer.id,
-    name: layer.name,
-    type: layer.type,
-    visible: layer.visible,
-    locked: layer.locked,
-    opacity: layer.opacity / 100,
-    blendMode: layer.blendMode,
-    isBackground: layer.isBackground,
-    offsetX: 0,
-    offsetY: 0,
-    layerPngBytes,
-  };
-}
-
-function layerDataV2ToLayer(data: LayerDataV2): Layer {
-  return {
-    id: data.id,
-    name: data.name,
-    type: data.type as 'raster' | 'group' | 'adjustment',
-    visible: data.visible,
-    locked: data.locked,
-    opacity: Math.round(data.opacity * 100),
-    blendMode: data.blendMode as Layer['blendMode'],
-    isBackground: data.isBackground,
-    thumbnail: normalizeImageDataToDataUrl(data.legacyImageDataBase64),
-  };
-}
-
-function layerV2ToLoadImagePayload(layer: LayerDataV2): LayerImageLoadPayload {
-  return {
-    id: layer.id,
-    imageData: normalizeImageDataToDataUrl(layer.legacyImageDataBase64),
-    pngBytes: layer.layerPngBytes,
-    offsetX: layer.offsetX,
-    offsetY: layer.offsetY,
-  };
-}
-
 interface ProjectSnapshotOptions {
   includeThumbnail: boolean;
   includeFlattenedImage: boolean;
   forceRasterLayerExport?: boolean;
-}
-
-function ensureRequiredBytes(
-  bytes: number[] | undefined,
-  message: string
-): asserts bytes is number[] {
-  if (!bytes) {
-    throw new Error(message);
-  }
-}
-
-function getReusableWebDraftRasterBytes(args: {
-  forceRasterLayerExport?: boolean;
-  bitmapRevision: number | null;
-  cachedEntry?: WebDraftLayerExportCacheEntry;
-}): number[] | null {
-  const { forceRasterLayerExport, bitmapRevision, cachedEntry } = args;
-  if (
-    forceRasterLayerExport !== true &&
-    bitmapRevision !== null &&
-    cachedEntry &&
-    cachedEntry.bitmapRevision === bitmapRevision &&
-    cachedEntry.pngBytes.length > 0
-  ) {
-    return cachedEntry.pngBytes;
-  }
-  return null;
 }
 
 async function buildLayerSnapshotData(
