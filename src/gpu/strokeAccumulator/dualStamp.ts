@@ -1,6 +1,8 @@
 import { forEachScatter } from '@/utils/scatterDynamics';
 import type { DualBrushSettings } from '@/stores/tool';
 import type { DabInstanceData, TextureDabInstanceData } from '@/gpu/types';
+import { calculateEffectiveRadius } from '@/gpu/types';
+import { computeTextureEffectiveRadius } from './utils';
 
 export interface DualStampConfig {
   effectiveSize: number;
@@ -128,4 +130,126 @@ export function runDualScatterStamp(args: {
     },
     args.random
   );
+}
+
+interface SecondaryStampHost {
+  active: boolean;
+  dualBrushEnabled: boolean;
+  dualBrushMode: DualBrushSettings['mode'] | null;
+  dualTextureAtlas: {
+    setTextureSync: (texture: NonNullable<DualBrushSettings['texture']>) => boolean;
+    setTexture: (texture: NonNullable<DualBrushSettings['texture']>) => Promise<void>;
+  };
+  currentRenderScale: number;
+  fallbackRequest: string | null;
+  dualMaskActive: boolean;
+  dualPostPending: boolean;
+  secondaryTextureInstanceBuffer: {
+    push: (dab: TextureDabInstanceData) => void;
+    count: number;
+  };
+  secondaryInstanceBuffer: {
+    push: (dab: DabInstanceData) => void;
+    count: number;
+  };
+  flushSecondaryBatches: () => boolean;
+  expandDualDirtyRect: (x: number, y: number, radius: number) => void;
+}
+
+const MAX_SAFE_SECONDARY_BATCH_SIZE = 256;
+
+export function stampStrokeAccumulatorSecondaryDab(
+  hostInput: unknown,
+  args: {
+    x: number;
+    y: number;
+    size: number;
+    dualBrush: DualBrushSettings;
+    strokeAngle?: number;
+    random?: () => number;
+  }
+): void {
+  const host = hostInput as SecondaryStampHost;
+  if (!host.active) return;
+
+  const random = args.random ?? Math.random;
+  const strokeAngle = args.strokeAngle ?? 0;
+
+  host.dualBrushEnabled = true;
+  host.dualBrushMode = args.dualBrush.mode;
+
+  const config = resolveDualStampConfig(args.size, args.dualBrush);
+  const scale = host.currentRenderScale;
+  const useTexture = Boolean(args.dualBrush.texture);
+  let dualEffectiveRadius = config.effectiveSize / 2;
+  if (useTexture && args.dualBrush.texture) {
+    dualEffectiveRadius = computeTextureEffectiveRadius(
+      config.effectiveSize,
+      config.roundness,
+      args.dualBrush.texture.width,
+      args.dualBrush.texture.height
+    );
+  } else {
+    const radius = config.effectiveSize / 2;
+    const hardness = config.isSquashedRoundness ? 0.98 : 1.0;
+    dualEffectiveRadius = calculateEffectiveRadius(radius, hardness);
+  }
+
+  if (useTexture && args.dualBrush.texture) {
+    if (!host.dualTextureAtlas.setTextureSync(args.dualBrush.texture)) {
+      void host.dualTextureAtlas.setTexture(args.dualBrush.texture);
+      return;
+    }
+  }
+
+  runDualScatterStamp({
+    x: args.x,
+    y: args.y,
+    strokeAngle,
+    effectiveSize: config.effectiveSize,
+    roundness: config.roundness,
+    isSquashedRoundness: config.isSquashedRoundness,
+    useTexture,
+    textureMeta: args.dualBrush.texture
+      ? {
+          width: args.dualBrush.texture.width,
+          height: args.dualBrush.texture.height,
+        }
+      : null,
+    scale,
+    scatterSettings: config.scatterSettings,
+    random,
+    shouldAbort: () => Boolean(host.fallbackRequest),
+    onTextureDab: (dab) => {
+      host.secondaryTextureInstanceBuffer.push(dab);
+      host.dualMaskActive = true;
+
+      if (host.secondaryTextureInstanceBuffer.count < MAX_SAFE_SECONDARY_BATCH_SIZE) {
+        return true;
+      }
+
+      const didFlush = host.flushSecondaryBatches();
+      if (didFlush) {
+        host.dualPostPending = true;
+      }
+      return !host.fallbackRequest;
+    },
+    onParametricDab: (dab) => {
+      host.secondaryInstanceBuffer.push(dab);
+      host.dualMaskActive = true;
+
+      if (host.secondaryInstanceBuffer.count < MAX_SAFE_SECONDARY_BATCH_SIZE) {
+        return true;
+      }
+
+      const didFlush = host.flushSecondaryBatches();
+      if (didFlush) {
+        host.dualPostPending = true;
+      }
+      return !host.fallbackRequest;
+    },
+    onScatterPoint: (scatterX, scatterY) => {
+      host.expandDualDirtyRect(scatterX, scatterY, dualEffectiveRadius);
+    },
+  });
 }
