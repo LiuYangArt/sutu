@@ -2,194 +2,223 @@
 
 ## 1. 直接结论
 
-可行，且建议做。
+可行，且建议做为复用型改造。
 
-当前代码已经有一套可复用的 Spline 编辑能力（控制点、Bezier handle、外框缩放/旋转/平移、提交/取消、局部撤销重做），主要在：
+当前仓库已有可复用的 spline 能力与选区链路边界：
 
-- `src/components/Canvas/StrokeSplineOverlay.tsx`
-- `src/components/Canvas/splineStroke/useLastStrokeSplineSession.ts`
-- `src/components/Canvas/splineStroke/splineTransformUtils.ts`
-- `src/components/Canvas/splineStroke/holdDetector.ts`
+1. spline 编辑能力：`StrokeSplineOverlay.tsx`、`useLastStrokeSplineSession.ts`、`splineTransformUtils.ts`、`holdDetector.ts`。
+2. lasso 选区链路：`useSelectionHandler.ts`、`selection.ts`、`selectionGeometry.ts`。
 
-Lasso 选区链路也具备明确的创建与提交边界，主要在：
-
-- `src/components/Canvas/useSelectionHandler.ts`
-- `src/stores/selection.ts`
-- `src/stores/selectionGeometry.ts`
-
-因此这件事不是“从零做一个新系统”，而是“把 stroke spline 编辑内核抽出一层，并接入 lasso 的创建提交链路”。
+因此目标不是新建第二套系统，而是抽取共享会话能力并做 `lasso` 适配。
 
 ## 2. 目标与边界
 
 ### 2.1 本次目标
 
-- 当工具为 `lasso` 且用户在收尾阶段触发长按时，进入 `Spline 编辑选区` 模式。
-- 在该模式中支持以下能力：
-1. 控制点与 handle 编辑。
-2. 与现有画笔 Spline 一致的外框控制（缩放、旋转、平移）。
-3. 提交/取消。
-- 最终提交后写回选区（`selectionPath + selectionMask + bounds`）。
+1. 当工具为 `lasso` 且满足长按条件时，进入 `Lasso Spline` 编辑模式。
+2. 编辑模式支持控制点/handle 编辑与外框缩放、旋转、平移。
+3. 编辑模式提供浮动面板，按钮能力如下：
+1. `Commit`
+2. `Cancel`
+3. `Circle`（始终可见）
+4. `To Stroke Spline`（新增）
+4. 提交后回写选区：`selectionPath + selectionMask + bounds`。
 
-### 2.2 非目标（本轮不做）
+### 2.2 新增硬约束（本次补充）
 
-- 不处理多轮廓同时编辑（先支持单轮廓 lasso 创建路径）。
-- 不改动 `UnifiedSessionRouterV3 + Gate` 输入主链不变量。
-- 不引入 legacy/hybrid 快捷键或新并行键盘分发路径。
+1. `lasso` 天然闭合，不提供 `Closed` 选项，内部路径始终 `closed=true`。
+2. `Circle` 按钮复用现有 stroke spline 的按钮样式与图标。
+3. `Shift + 点击 Circle` 时，生成正圆 spline。
+4. 新增 `To Stroke Spline` 按钮，一键转入 stroke spline 编辑会话。
+5. 转入 stroke spline 时，强制套用当前画笔配置（`brush/color/size/flow/opacity` 及当前可用 brush snapshot 字段）。
+6. lasso/selection 现有自动填充能力在 `Lasso Spline` 编辑阶段必须同步刷新，不可只在最终提交时刷新。
+7. `Lasso Spline` 编辑阶段的自动填充刷新率上限为 30Hz（与 stroke spline 预览节流策略一致）。
+8. lasso 长按进入 spline 的时长参数必须与 brush spline 共用同一设置项（同一个 settings 面板参数，单一数据源）。
+
+### 2.3 非目标（本轮不做）
+
+1. 不处理多轮廓并行编辑（先支持单轮廓 lasso）。
+2. 不改动 `UnifiedSessionRouterV3 + Gate` 输入主链不变量。
+3. 不引入 legacy/hybrid 快捷键分发路径。
 
 ## 3. 方案对比
 
-### 方案 A：Lasso 独立实现一套 Spline（不推荐）
+### 方案 A：Lasso 单独实现一套 Spline（不推荐）
 
-效果/用途：
-- 开发初期看起来快，不需要改动现有 stroke spline 会话。
+1. 效果：可较快交付初版。
+2. 问题：控制点、命中、外框、按钮、状态机重复实现，维护成本高。
 
-优点：
-- 对现有 stroke 功能影响面小。
+### 方案 B：共享 Spline 内核 + 双适配（推荐）
 
-缺点：
-- 控制点、外框、命中测试、拖拽状态机会重复实现。
-- 后续两套行为很容易漂移，维护成本高。
+1. 效果：lasso 与 stroke spline 交互一致，复用率高。
+2. 优点：一次抽象，后续演进与跨端复用收益高。
+3. 代价：初期需要做会话层解耦与迁移接口。
 
-### 方案 B：抽取共享 Spline 编辑内核，stroke/lasso 双适配（推荐）
+### 方案 C：先做外框变换，控制点后补（不推荐）
 
-效果/用途：
-- 用户体验保持一致，逻辑复用最大化。
+1. 效果：短期可见。
+2. 问题：与目标不匹配，后续补齐会返工。
 
-优点：
-- 复用 `StrokeSplineOverlay` 和 `splineTransformUtils`，避免重复代码。
-- 后续 iPad/跨端时共享能力更容易沉淀。
-
-缺点：
-- 首次改造要做一次会话层解耦，设计与测试投入高于方案 A。
-
-### 方案 C：先只做 lasso 长按切换 + transform 外框，控制点编辑二期补（不推荐）
-
-效果/用途：
-- 先交付一个“可移动/缩放/旋转选区轮廓”的过渡版本。
-
-优点：
-- 交付速度快。
-
-缺点：
-- 与需求“上面会有一些控制点”不完全匹配。
-- 后续补控制点会涉及二次重构，返工概率高。
-
-## 4. 推荐落地架构（方案 B）
+## 4. 推荐架构（方案 B）
 
 ### 4.1 总体思路
 
-把当前 “last-stroke spline session” 拆成：
-
-- 共享编辑内核（几何编辑 + 外框变换 + 本地 undo/redo + overlay 交互）。
-- 业务适配层：
-1. `StrokeAdapter`：编辑结果采样为 synthetic stroke 并回写笔触。
-2. `LassoAdapter`：编辑结果采样为 selection contour 并回写选区。
+1. 抽取共享 spline 编辑内核（几何编辑、外框变换、局部撤销重做、overlay 交互）。
+2. 提供两套适配器：
+1. `StrokeAdapter`：输出 synthetic stroke。
+2. `LassoAdapter`：输出 selection contour。
+3. 增加会话桥接器，支持 `lasso spline -> stroke spline` 的无损迁移。
 
 ### 4.2 关键数据流
 
 1. `lasso` 正常创建路径（`creationPoints`）。
-2. 满足长按阈值后，冻结当前创建路径快照，进入 `LassoSplineSession`。
-3. `StrokeSplineOverlay` 渲染曲线、控制点和变换外框。
-4. 用户编辑时仅更新会话内 spline/path，不立即写 `selectionMask`。
-5. 用户点击提交：
-1. 将 spline 采样为闭合 contour（`SelectionPoint[]`）。
-2. 调用 `resolveSelectionGeometryFromContours` 生成 `selectionMask/selectionPath/bounds`。
-3. 保持现有 `selectionMode` 语义，完成一次选区提交与历史记录。
-6. 用户点击取消：
-1. 退出会话并恢复到进入 Spline 前的 lasso 创建态（不丢已有路径）。
+2. 长按触发后冻结路径快照，进入 `LassoSplineSession`。
+3. `StrokeSplineOverlay` 以 lasso 能力集渲染（无 closed，有 circle 和 to-stroke）。
+4. 编辑过程更新向量预览，并驱动自动填充预览同步刷新（节流到 <=30Hz）。
+5. 点击 `Commit`：
+1. spline 采样为闭合 contour。
+2. `resolveSelectionGeometryFromContours` 生成 mask/path/bounds。
+3. 按现有协议写一次 selection 历史。
+6. 点击 `To Stroke Spline`：
+1. 导出当前 spline 几何。
+2. 读取当前 `getBrushConfig()` 快照。
+3. 关闭 lasso 会话并打开 stroke spline 会话（不直接 apply）。
 
 ### 4.3 模块拆分建议
 
 新增文件（建议）：
 
-- `src/components/Canvas/splineStroke/useLassoSplineSession.ts`
-- `src/components/Canvas/splineStroke/lassoSplineAdapter.ts`
-- `src/components/Canvas/splineStroke/lassoSplineSampling.ts`
-- `src/components/Canvas/splineStroke/useLassoHoldBridge.ts`
+1. `src/components/Canvas/splineStroke/useLassoSplineSession.ts`
+2. `src/components/Canvas/splineStroke/lassoSplineAdapter.ts`
+3. `src/components/Canvas/splineStroke/lassoSplineSampling.ts`
+4. `src/components/Canvas/splineStroke/useLassoHoldBridge.ts`
+5. `src/components/Canvas/splineStroke/splineSessionBridge.ts`
 
 修改文件（建议）：
 
-- `src/components/Canvas/useSelectionHandler.ts`
-- `src/components/Canvas/usePointerHandlers.ts`
-- `src/components/Canvas/splineStroke/useCanvasSplineSession.tsx`（可选：升级为通用入口）
-- `src/components/Canvas/index.tsx`
-- `src/components/Canvas/SelectionOverlay.tsx`（编辑态可选降噪）
-- `src/components/Canvas/__tests__/useSelectionHandler.test.ts`
-- `src/components/Canvas/__tests__/usePointerHandlers.test.ts`
-- 新增 `lasso spline` 对应测试文件
+1. `src/components/Canvas/StrokeSplineOverlay.tsx`（能力裁剪：隐藏 closed，增加 to-stroke 按钮与 shift-circle 事件）
+2. `src/components/Canvas/useSelectionHandler.ts`
+3. `src/components/Canvas/usePointerHandlers.ts`
+4. `src/components/Canvas/splineStroke/useCanvasSplineSession.tsx`（通用化接入）
+5. `src/components/Canvas/index.tsx`
+6. `src/components/Canvas/SelectionOverlay.tsx`（编辑态显示策略可选优化）
+7. `src/components/Canvas/__tests__/useSelectionHandler.test.ts`
+8. `src/components/Canvas/__tests__/usePointerHandlers.test.ts`
+9. 新增 lasso spline 与 session bridge 测试文件
 
 ## 5. 交互与状态机约束
 
-- 仅在 `currentTool === 'lasso'` 且 `creationPoints.length >= 3` 时允许触发长按转 Spline。
-- 进入 Spline 后，常规 lasso pointer 写点暂停，避免双写路径。
-- Spline 编辑态优先级高于普通 pointer 消费（与现有 last-stroke spline 一致）。
-- 工具切换时行为：
-1. 切走 lasso 时默认自动提交（与当前 spline 会话“切工具自动提交”保持一致）。
-2. 若处于临时吸管等短暂态，沿用现有“可挂起自动提交”的规则。
-- 提交只产生一次 selection 历史记录，拖拽编辑过程不写历史。
+1. 仅在 `currentTool === 'lasso' && creationPoints.length >= 3` 时允许长按转 spline。
+2. lasso spline 编辑态下，普通 lasso 写点通道暂停。
+3. lasso spline 强制闭合，不显示 `Closed`。
+4. `Circle` 按钮行为：
+1. 普通点击：复用当前圆/椭圆转换逻辑。
+2. `Shift + 点击`：强制正圆。
+5. `To Stroke Spline` 行为：
+1. 仅在 lasso spline 编辑态可点。
+2. 点击后切入 stroke spline 编辑态。
+3. 迁移后使用当前 brush snapshot（brush/color/size/flow/opacity 等）。
+6. 自动填充刷新行为：
+1. 每次 spline 形变后触发选区自动填充预览刷新。
+2. 刷新频率上限 30Hz，超过频率的输入按最新状态合并。
+3. 会话结束（commit/cancel/切换）时清理刷新调度器，避免残留任务。
+6. 工具切换策略：
+1. 切出 lasso 默认自动提交（遵循现有 spline 约定）。
+2. 临时吸管等短暂态沿用已有挂起规则。
+7. 长按触发时长策略：
+1. lasso 与 brush spline 读取同一个 hold duration 配置值。
+2. settings 改动后两者实时生效，不允许出现双参数漂移。
+8. 历史策略：拖拽编辑不落历史，提交时落一次。
 
 ## 6. 分阶段任务清单
 
 ### Phase 0：设计冻结（0.5 天）
 
-- 冻结 `LassoSplineSession` 状态机与提交/取消语义。
-- 冻结 “进入条件、退出条件、历史写入时机”。
+1. 冻结 lasso spline 状态机与提交/取消语义。
+2. 冻结 overlay 能力矩阵（无 closed，含 circle/to-stroke）。
+3. 冻结 `Shift + circle` 与 `To Stroke Spline` 的交互定义。
 
 ### Phase 1：最小可运行链路（1 天）
 
-- 增加 lasso 长按检测桥（复用 `holdDetector`）。
-- 路径 `SelectionPoint[] -> SplinePathModel` 转换。
-- 复用 `StrokeSplineOverlay` 跑通控制点与外框变换。
+1. 接入 lasso 长按检测桥（复用 `holdDetector`）。
+2. 打通 `SelectionPoint[] -> SplinePathModel`。
+3. 跑通控制点/外框编辑与 lasso 浮动面板（去 closed）。
+4. 接通 lasso spline 编辑态自动填充刷新调度（先打通链路，再做 30Hz 节流）。
 
-### Phase 2：提交写回与历史一致性（1 天）
+### Phase 2：提交写回与 circle 增强（1 天）
 
-- `SplinePathModel -> SelectionPoint[]` 采样。
-- 调用 `resolveSelectionGeometryFromContours` 回写选区。
-- 校准 `onSelectionCommitStart/onSelectionCommitted` 协议，确保只记一次历史。
+1. 打通 `SplinePathModel -> SelectionPoint[]` 提交回写。
+2. 校准 selection 历史只写一次。
+3. 实现并验证 `Shift + circle => perfect circle`。
+4. 完成自动填充刷新 30Hz 节流与末帧合并策略。
 
-### Phase 3：稳定性与体验打磨（0.5-1 天）
+### Phase 3：会话迁移与收尾（0.5-1 天）
 
-- 光标、hover handle、快捷键（Enter 提交 / Esc 取消）一致性。
-- 取消路径恢复、工具切换自动提交、Alt/Shift 组合键兼容。
+1. 新增 `To Stroke Spline` 按钮。
+2. 打通 lasso->stroke 会话迁移。
+3. 校验迁移后 brush 属性继承与编辑连续性。
+4. 校验 lasso/brush 共用同一 hold duration 设置项（含设置页回写与热更新）。
 
 ## 7. 验证计划
 
 ### 7.1 自动化测试
 
-- `useSelectionHandler`：
-1. 长按触发进入 Spline。
-2. 取消后恢复原 lasso 创建路径。
-3. 提交后 `selectionPath/selectionMask/bounds` 正确。
-- `usePointerHandlers`：
-1. lasso spline 编辑态下阻断普通选区写点。
-2. 与现有 stroke spline 编辑态互斥。
-- 新增 `useLassoSplineSession.test.ts`：
-1. 控制点拖拽、handle 拖拽、外框缩放/旋转/平移、本地 undo/redo。
+1. `useSelectionHandler`：
+1. 长按触发进入 spline。
+2. 取消后恢复 lasso 创建路径。
+3. 提交后 path/mask/bounds 正确。
+2. `usePointerHandlers`：
+1. lasso spline 编辑态阻断普通写点。
+2. 与 stroke spline 编辑态互斥。
+3. `StrokeSplineOverlay` / 会话测试：
+1. lasso 模式不渲染 `Closed` 控件。
+2. lasso 模式渲染 `Circle` 与 `To Stroke Spline` 按钮。
+3. `Shift + circle` 传入 perfect circle 参数。
+4. `splineSessionBridge`：
+1. lasso -> stroke 会话迁移成功。
+2. 迁移后 brush snapshot 来自当前工具状态。
+5. 自动填充刷新：
+1. spline 编辑过程中自动填充预览会连续刷新。
+2. 统计窗口内刷新频率不超过 30Hz。
+3. 高频拖拽时末帧状态不丢失（停止后预览与几何一致）。
+6. 长按参数一致性：
+1. lasso 与 brush 读取同一设置键。
+2. 调整设置后两条链路触发时长一致。
 
 ### 7.2 手动回归
 
-- Wacom + 鼠标各跑一轮：
-1. 自由 lasso 收尾长按 -> 进入 Spline -> 调整控制点 -> 提交。
-2. 进入后做缩放/旋转/平移 -> 提交，观察选区边界与蒙版一致。
-3. 编辑中切工具、Esc、Enter、Alt/Shift 组合。
+1. lasso 长按进入 spline，拖控制点、拖外框后提交。
+2. 点击 `Circle` 与 `Shift + Circle`，验证椭圆/正圆差异。
+3. 点击 `To Stroke Spline`，验证进入 stroke spline 且笔刷属性继承正确。
+4. 验证 Esc、Enter、切工具、Alt/Shift 组合键。
+5. Wacom 与鼠标各跑一轮。
+6. 拖拽控制点连续修改时，观察自动填充预览同步刷新且无明显超频抖动。
+7. 修改设置面板中的 spline 长按时长后，分别验证 brush 与 lasso 的进入时长一致。
 
 ## 8. 风险与应对
 
-- 风险 1：`selectionMask` 重建开销过高导致卡顿。
-- 应对：编辑阶段仅更新向量预览，提交时一次性重建 mask。
-
-- 风险 2：历史记录重复写入。
-- 应对：复用 `onSelectionCommitted` 现有协议，提交点单点写历史。
-
-- 风险 3：与当前 lasso Alt 多段模式冲突。
-- 应对：进入 Spline 时冻结 Alt 多段逻辑，退出后再恢复。
-
-- 风险 4：会话并存冲突（stroke spline / lasso spline / free transform）。
-- 应对：统一“单活动编辑会话”门禁，优先级明确：`freeTransform` 与 `spline` 互斥。
+1. `selectionMask` 提交重建开销高。
+1. 应对：编辑时仅向量预览，提交时一次性重建。
+2. 历史重复写入。
+1. 应对：继续走 `onSelectionCommitted` 单点提交协议。
+3. lasso Alt 多段模式与 spline 编辑冲突。
+1. 应对：进入 spline 后冻结 Alt 多段写点路径。
+4. 会话并存冲突（stroke spline / lasso spline / free transform）。
+1. 应对：统一单活动编辑会话门禁。
+5. lasso->stroke 迁移时拿到旧 brush 快照。
+1. 应对：迁移瞬间读取 `getBrushConfig()` 最新值。
+6. 自动填充刷新过于频繁导致卡顿。
+1. 应对：固定 30Hz 上限 + 最新帧合并 + 会话结束清理调度器。
+7. lasso/brush 长按参数出现双写或漂移。
+1. 应对：统一 settings key，移除 lasso 独立配置入口。
 
 ## 9. 里程碑验收标准
 
-- 用户可以在 lasso 收尾长按后稳定进入 Spline 编辑。
-- 控制点 + 外框变换行为与画笔 Spline 观感一致。
-- 提交后选区几何正确，且只有一条 selection 历史记录。
-- 不破坏现有 last-stroke spline 与 free transform 主链路。
+1. lasso 长按可稳定进入 spline 编辑。
+2. lasso spline 面板不含 `Closed`，且始终包含 `Circle` 与 `To Stroke Spline`。
+3. `Shift + Circle` 可稳定生成正圆 spline。
+4. `To Stroke Spline` 能进入 stroke spline 编辑态并继承当前笔刷属性。
+5. 提交后选区几何正确，且只有一条 selection 历史。
+6. 不破坏现有 last-stroke spline 与 free transform 主链路。
+7. spline 编辑时自动填充预览同步刷新，且刷新率不超过 30Hz。
+8. lasso 与 brush 的长按进入时长始终一致，且来自同一设置项。
