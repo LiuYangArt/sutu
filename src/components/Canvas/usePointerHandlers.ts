@@ -1,9 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useTabletStore } from '@/stores/tablet';
-import type { ToolType } from '@/stores/tool';
 import { useUiInteractionStore } from '@/stores/uiInteraction';
 import { parseNativeTabletSample } from './inputUtils';
-import { clientToCanvasPoint } from './canvasGeometry';
 import { getMostRecentTabletTrace, logTabletTrace } from '@/utils/tabletTrace';
 import { useUnifiedInputIngress, createIngressGateStateV3 } from './useUnifiedInputIngress';
 import { useNativeBufferControl } from './inputSession/nativeBufferControl';
@@ -44,47 +42,17 @@ import { StationaryJitterFilter } from './inputSession/StationaryJitterFilter';
 import { createQueuedPointSink } from './inputSession/queuedPointSink';
 import type { InputSessionDropReasonLabel, QueuedPoint } from './inputSession/types';
 import { useLastStrokeHoldBridge } from './splineStroke/useLastStrokeHoldBridge';
+import {
+  isStrokeTool,
+  normalizedPointerDownPhysicalX,
+  normalizedPointerDownPhysicalY,
+  pointerEventToCanvasPoint,
+  resolvePointerEventHostTimeUsForSeed,
+} from './inputSession/pointerEventUtils';
 import type {
   PointerInputLatencyProfilerRef,
   UsePointerHandlersParams,
 } from './inputSession/usePointerHandlersTypes';
-function pointerEventToCanvasPoint(
-  canvas: HTMLCanvasElement,
-  event: Pick<PointerEvent, 'clientX' | 'clientY'>,
-  rect?: DOMRect
-): { x: number; y: number } {
-  return clientToCanvasPoint(canvas, event.clientX, event.clientY, rect);
-}
-function getDevicePixelRatio(): number {
-  if (typeof window === 'undefined') return 1;
-  const dpr = window.devicePixelRatio;
-  return Number.isFinite(dpr) && dpr > 0 ? dpr : 1;
-}
-function normalizedPointerDownPhysicalX(event: Pick<PointerEvent, 'clientX'>): number {
-  const clientX = Number.isFinite(event.clientX) ? event.clientX : 0;
-  return clientX * getDevicePixelRatio();
-}
-function normalizedPointerDownPhysicalY(event: Pick<PointerEvent, 'clientY'>): number {
-  const clientY = Number.isFinite(event.clientY) ? event.clientY : 0;
-  return clientY * getDevicePixelRatio();
-}
-function isStrokeTool(tool: ToolType): boolean {
-  return tool === 'brush' || tool === 'eraser';
-}
-function resolvePointerEventHostTimeUsForSeed(evt: Pick<PointerEvent, 'timeStamp'>): number {
-  if (typeof evt.timeStamp === 'number' && Number.isFinite(evt.timeStamp) && evt.timeStamp >= 0) {
-    const perf = typeof performance !== 'undefined' ? performance : null;
-    const timeOrigin =
-      perf && typeof perf.timeOrigin === 'number' && Number.isFinite(perf.timeOrigin)
-        ? perf.timeOrigin
-        : null;
-    if (typeof timeOrigin === 'number' && timeOrigin > 0) {
-      return Math.max(0, Math.round((timeOrigin + evt.timeStamp) * 1000));
-    }
-    return Math.max(0, Math.round(evt.timeStamp * 1000));
-  }
-  return Math.max(0, Math.round(Date.now() * 1000));
-}
 export function usePointerHandlers({
   containerRef,
   canvasRef,
