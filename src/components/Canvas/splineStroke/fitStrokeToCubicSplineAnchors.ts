@@ -15,6 +15,10 @@ const TURN_BALANCE_RATIO_SCALE = 0.2;
 const INTERIOR_HANDLE_MIN_PX = 3.5;
 const INTERIOR_HANDLE_MIN_RATIO = 0.16;
 const HANDLE_LENGTH_MAX_RATIO = 0.9;
+const TURN_HANDLE_CURVATURE_DAMPING = 7.5;
+const TURN_HANDLE_CURVATURE_MIN_SCALE = 0.58;
+const TURN_HANDLE_BALANCE_BASE = 0.9;
+const TURN_HANDLE_BALANCE_SCALE = 0.18;
 
 function distance(a: SplineSourcePoint, b: SplineSourcePoint): number {
   return Math.hypot(a.x - b.x, a.y - b.y);
@@ -62,9 +66,30 @@ function computeTurnAngle(
   return Math.abs(computeSignedTurn(previous, point, next));
 }
 
-function resolveTurnHandleRatio(turnAngle: number): number {
+function resolveTurnHandleRatio(
+  turnAngle: number,
+  previousDistance: number,
+  nextDistance: number
+): number {
   const turnSeverity = clamp(turnAngle / Math.PI, 0, 1);
-  return TURN_HANDLE_RATIO_MAX * (1 - turnSeverity) + TURN_HANDLE_RATIO_MIN * turnSeverity;
+  const baseRatio =
+    TURN_HANDLE_RATIO_MAX * (1 - turnSeverity) + TURN_HANDLE_RATIO_MIN * turnSeverity;
+  const avgSegment = Math.max(MIN_HANDLE_LENGTH, (previousDistance + nextDistance) * 0.5);
+  const curvatureDensity = turnAngle / avgSegment;
+  const curvatureScale = clamp(
+    1 / (1 + curvatureDensity * TURN_HANDLE_CURVATURE_DAMPING),
+    TURN_HANDLE_CURVATURE_MIN_SCALE,
+    1
+  );
+  const shortSegment = Math.max(MIN_HANDLE_LENGTH, Math.min(previousDistance, nextDistance));
+  const longSegment = Math.max(shortSegment, Math.max(previousDistance, nextDistance));
+  const balance = shortSegment / longSegment;
+  const balanceScale = TURN_HANDLE_BALANCE_BASE + balance * TURN_HANDLE_BALANCE_SCALE;
+  return clamp(
+    baseRatio * curvatureScale * balanceScale,
+    TURN_HANDLE_RATIO_MIN * 0.72,
+    TURN_HANDLE_RATIO_MAX
+  );
 }
 
 function normalizeOpenBlueprint(
@@ -160,7 +185,11 @@ function buildAnchorHandles(
 
   if (role === 'turn') {
     const turnAngle = computeTurnAngle(previous, point, next);
-    const lengthRatio = resolveTurnHandleRatio(turnAngle);
+    const lengthRatio = resolveTurnHandleRatio(
+      turnAngle,
+      distance(previous, point),
+      distance(point, next)
+    );
     return {
       ...buildMirroredHandles(previous, point, next, lengthRatio),
       kind: 'smooth',
