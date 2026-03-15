@@ -125,6 +125,15 @@ function synthesizeEndpointHandles(
   };
 }
 
+function collapseEndpointHandles(anchor: SplineAnchor): SplineAnchor {
+  return {
+    ...anchor,
+    role: 'endpoint',
+    handleIn: { x: anchor.x, y: anchor.y },
+    handleOut: { x: anchor.x, y: anchor.y },
+  };
+}
+
 export function applyClosedStateToEndpoints(
   path: SplinePathModel,
   closed: boolean
@@ -142,24 +151,18 @@ export function applyClosedStateToEndpoints(
   if (!closed) {
     const first = nextPath.anchors[firstIndex]!;
     const last = nextPath.anchors[lastIndex]!;
-    nextPath.anchors[firstIndex] = {
-      ...first,
-      role: 'endpoint',
-      handleIn: { x: first.x, y: first.y },
-      handleOut: { x: first.x, y: first.y },
-    };
+    nextPath.anchors[firstIndex] = collapseEndpointHandles(first);
     if (lastIndex !== firstIndex) {
-      nextPath.anchors[lastIndex] = {
-        ...last,
-        role: 'endpoint',
-        handleIn: { x: last.x, y: last.y },
-        handleOut: { x: last.x, y: last.y },
-      };
+      nextPath.anchors[lastIndex] = collapseEndpointHandles(last);
     }
     return nextPath;
   }
 
-  const updateEndpoint = (endpointIndex: number, previousIndex: number, nextIndex: number) => {
+  const updateEndpoint = (
+    endpointIndex: number,
+    previousIndex: number,
+    nextIndex: number
+  ): void => {
     const endpoint = nextPath.anchors[endpointIndex]!;
     if (!hasVisibleEndpointHandle(endpoint)) {
       const resolvedHandles = synthesizeEndpointHandles(
