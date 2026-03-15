@@ -86,6 +86,7 @@ import {
 import {
   computeSecondaryDispatchMetrics,
   dispatchSecondaryMaskBatches,
+  finalizePrimaryFlush,
   resolveCopyRectFromDirtyRect,
   resolvePaddedCopyRectFromDirtyRect,
   shouldLogSecondaryUploadDebug,
@@ -1438,58 +1439,36 @@ export class GPUStrokeAccumulator {
     // Swap so next flushBatch reads from the updated texture
     this.pingPongBuffer.swap();
 
-    let runPostProcessPass = false;
-    let wetEdgeActive = false;
-    if (!deferPost) {
-      wetEdgeActive = this.wetEdgeEnabled && this.wetEdgeStrength > 0.01;
-      runPostProcessPass = this.shouldUseStrokeLevelPatternPass();
-
-      // If no stroke-level pattern pass is needed, wet edge can run in the main encoder.
-      if (!runPostProcessPass && wetEdgeActive) {
-        this.applyWetEdgeToDisplay(
-          encoder,
-          this.pingPongBuffer.source,
-          'primary',
-          this.wetEdgeHardness
-        );
-      }
-    } else {
-      this.dualPostPending = true;
-    }
-
-    void this.profiler.resolveTimestamps(encoder);
-    this.submitEncoder(encoder, 'Brush Batch Encoder');
-
-    // IMPORTANT:
-    // Stroke-level pattern pass reuses the same pipeline uniform buffer as primary pass.
-    // Run it in a separate submit to prevent queue.writeBuffer from overwriting uniforms
-    // before primary dispatch is consumed by GPU.
-    if (
-      !deferPost &&
-      !this.submitStrokeLevelPostProcess({
-        runPostProcessPass,
-        wetEdgeActive,
+    return finalizePrimaryFlush(
+      {
+        wetEdgeEnabled: this.wetEdgeEnabled,
+        wetEdgeStrength: this.wetEdgeStrength,
+        pingPongBuffer: this.pingPongBuffer,
+        setDualPostPending: (pending) => {
+          this.dualPostPending = pending;
+        },
+        profiler: this.profiler,
+        cpuTimer: this.cpuTimer,
+        lastPrimaryBatchRect: this.lastPrimaryBatchRect,
+        shouldUseStrokeLevelPatternPass: () => this.shouldUseStrokeLevelPatternPass(),
+        applyWetEdgeToDisplay: (passEncoder, texture, context, hardness) => {
+          this.applyWetEdgeToDisplay(passEncoder, texture, context, hardness);
+        },
+        submitEncoder: (submitEncoder, label) => this.submitEncoder(submitEncoder, label),
+        submitStrokeLevelPostProcess: (postArgs) => this.submitStrokeLevelPostProcess(postArgs),
+        requestPreviewUpdate: (rect) => this.requestPreviewUpdate(rect),
+        addPendingPreviewRect: (rect) => this.addPendingPreviewRect(rect),
+      },
+      {
+        deferPost,
+        encoder,
+        dabsLength: dabs.length,
         context: 'primary',
         wetEdgeHardness: this.wetEdgeHardness,
+        submitLabel: 'Brush Batch Encoder',
         postEncoderLabel: 'Brush Batch Post Encoder',
-        submitLabel: 'Brush Batch Post Encoder',
-      })
-    ) {
-      return false;
-    }
-
-    const cpuTime = this.cpuTimer.stop();
-    this.profiler.recordFrame({
-      dabCount: dabs.length,
-      cpuTimeMs: cpuTime,
-    });
-
-    if (!deferPost) {
-      this.requestPreviewUpdate(this.lastPrimaryBatchRect);
-    } else {
-      this.addPendingPreviewRect(this.lastPrimaryBatchRect);
-    }
-    return true;
+      }
+    );
   }
 
   /**
@@ -1562,54 +1541,37 @@ export class GPUStrokeAccumulator {
     // Swap so next flushBatch reads from the updated texture
     this.pingPongBuffer.swap();
 
-    let runPostProcessPass = false;
-    let wetEdgeActive = false;
-    if (!deferPost) {
-      wetEdgeActive = this.wetEdgeEnabled && this.wetEdgeStrength > 0.01;
-      runPostProcessPass = this.shouldUseStrokeLevelPatternPass();
-
-      // If no stroke-level pattern pass is needed, wet edge can run in the main encoder.
-      if (!runPostProcessPass && wetEdgeActive) {
-        this.applyWetEdgeToDisplay(encoder, this.pingPongBuffer.source, 'primary-texture', 0.0);
-      }
-    } else {
-      this.dualPostPending = true;
-    }
-
-    void this.profiler.resolveTimestamps(encoder);
-    this.submitEncoder(encoder, 'Texture Brush Batch Encoder');
-
-    // IMPORTANT:
-    // Stroke-level pattern pass reuses the same pipeline uniform buffer as primary pass.
-    // Run it in a separate submit to prevent queue.writeBuffer from overwriting uniforms
-    // before primary dispatch is consumed by GPU.
-    if (
-      !deferPost &&
-      !this.submitStrokeLevelPostProcess({
-        runPostProcessPass,
-        wetEdgeActive,
+    return finalizePrimaryFlush(
+      {
+        wetEdgeEnabled: this.wetEdgeEnabled,
+        wetEdgeStrength: this.wetEdgeStrength,
+        pingPongBuffer: this.pingPongBuffer,
+        setDualPostPending: (pending) => {
+          this.dualPostPending = pending;
+        },
+        profiler: this.profiler,
+        cpuTimer: this.cpuTimer,
+        lastPrimaryBatchRect: this.lastPrimaryBatchRect,
+        shouldUseStrokeLevelPatternPass: () => this.shouldUseStrokeLevelPatternPass(),
+        applyWetEdgeToDisplay: (passEncoder, texture, context, hardness) => {
+          this.applyWetEdgeToDisplay(passEncoder, texture, context, hardness);
+        },
+        submitEncoder: (submitEncoder, label) => this.submitEncoder(submitEncoder, label),
+        submitStrokeLevelPostProcess: (postArgs) => this.submitStrokeLevelPostProcess(postArgs),
+        requestPreviewUpdate: (rect) => this.requestPreviewUpdate(rect),
+        addPendingPreviewRect: (rect) => this.addPendingPreviewRect(rect),
+      },
+      {
+        deferPost,
+        encoder,
+        dabsLength: dabs.length,
         context: 'primary-texture',
         wetEdgeHardness: 0.0,
+        submitLabel: 'Texture Brush Batch Encoder',
         postEncoderLabel: 'Texture Brush Batch Post Encoder',
-        submitLabel: 'Texture Brush Batch Post Encoder',
         brushTexture: currentTexture,
-      })
-    ) {
-      return false;
-    }
-
-    const cpuTime = this.cpuTimer.stop();
-    this.profiler.recordFrame({
-      dabCount: dabs.length,
-      cpuTimeMs: cpuTime,
-    });
-
-    if (!deferPost) {
-      this.requestPreviewUpdate(this.lastPrimaryBatchRect);
-    } else {
-      this.addPendingPreviewRect(this.lastPrimaryBatchRect);
-    }
-    return true;
+      }
+    );
   }
 
   private flushSecondaryBatches(): boolean {

@@ -1,4 +1,5 @@
 import type { Rect } from '@/utils/strokeBuffer';
+import type { GPUBrushTexture } from '@/gpu/resources/TextureAtlas';
 
 export interface CopyRect {
   left: number;
@@ -95,4 +96,98 @@ export function dispatchSecondaryMaskBatches<T>(args: {
   }
 
   return didFlush;
+}
+
+export interface PrimaryFlushFinalizeHost {
+  wetEdgeEnabled: boolean;
+  wetEdgeStrength: number;
+  pingPongBuffer: { source: GPUTexture };
+  setDualPostPending: (pending: boolean) => void;
+  profiler: {
+    resolveTimestamps: (encoder: GPUCommandEncoder) => Promise<unknown>;
+    recordFrame: (args: { dabCount: number; cpuTimeMs: number }) => void;
+  };
+  cpuTimer: { stop: () => number };
+  lastPrimaryBatchRect: Rect | null;
+  shouldUseStrokeLevelPatternPass: () => boolean;
+  applyWetEdgeToDisplay: (
+    encoder: GPUCommandEncoder,
+    inputTexture: GPUTexture,
+    context: 'primary' | 'primary-texture',
+    hardness: number
+  ) => void;
+  submitEncoder: (encoder: GPUCommandEncoder, label: string) => void;
+  submitStrokeLevelPostProcess: (args: {
+    runPostProcessPass: boolean;
+    wetEdgeActive: boolean;
+    context: 'primary' | 'primary-texture';
+    wetEdgeHardness: number;
+    postEncoderLabel: string;
+    submitLabel: string;
+    brushTexture?: GPUBrushTexture | null;
+  }) => boolean;
+  requestPreviewUpdate: (rect: Rect | null) => void;
+  addPendingPreviewRect: (rect: Rect | null) => void;
+}
+
+export function finalizePrimaryFlush(
+  host: PrimaryFlushFinalizeHost,
+  args: {
+    deferPost: boolean;
+    encoder: GPUCommandEncoder;
+    dabsLength: number;
+    context: 'primary' | 'primary-texture';
+    wetEdgeHardness: number;
+    submitLabel: string;
+    postEncoderLabel: string;
+    brushTexture?: GPUBrushTexture | null;
+  }
+): boolean {
+  let runPostProcessPass = false;
+  let wetEdgeActive = false;
+  if (!args.deferPost) {
+    wetEdgeActive = host.wetEdgeEnabled && host.wetEdgeStrength > 0.01;
+    runPostProcessPass = host.shouldUseStrokeLevelPatternPass();
+
+    if (!runPostProcessPass && wetEdgeActive) {
+      host.applyWetEdgeToDisplay(
+        args.encoder,
+        host.pingPongBuffer.source,
+        args.context,
+        args.wetEdgeHardness
+      );
+    }
+  } else {
+    host.setDualPostPending(true);
+  }
+
+  void host.profiler.resolveTimestamps(args.encoder);
+  host.submitEncoder(args.encoder, args.submitLabel);
+  if (
+    !args.deferPost &&
+    !host.submitStrokeLevelPostProcess({
+      runPostProcessPass,
+      wetEdgeActive,
+      context: args.context,
+      wetEdgeHardness: args.wetEdgeHardness,
+      postEncoderLabel: args.postEncoderLabel,
+      submitLabel: args.postEncoderLabel,
+      brushTexture: args.brushTexture ?? null,
+    })
+  ) {
+    return false;
+  }
+
+  const cpuTime = host.cpuTimer.stop();
+  host.profiler.recordFrame({
+    dabCount: args.dabsLength,
+    cpuTimeMs: cpuTime,
+  });
+
+  if (!args.deferPost) {
+    host.requestPreviewUpdate(host.lastPrimaryBatchRect);
+  } else {
+    host.addPendingPreviewRect(host.lastPrimaryBatchRect);
+  }
+  return true;
 }
