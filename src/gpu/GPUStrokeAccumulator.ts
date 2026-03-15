@@ -99,6 +99,10 @@ import {
   prewarmStrokeAccumulatorDualMaskCompute,
   prewarmStrokeAccumulatorPipelines,
 } from './strokeAccumulator/startup';
+import {
+  clampStrokeAccumulatorDirtyRect,
+  prepareStrokeAccumulatorEnd,
+} from './strokeAccumulator/finalize';
 import { updateStrokeAccumulatorPipelineCanvasSizes } from './strokeAccumulator/scale';
 
 export class GPUStrokeAccumulator {
@@ -2007,12 +2011,7 @@ export class GPUStrokeAccumulator {
   async finishPreviewStroke(): Promise<Rect> {
     await this.prepareEndStroke();
     this.active = false;
-    return {
-      left: Math.max(0, this.dirtyRect.left),
-      top: Math.max(0, this.dirtyRect.top),
-      right: Math.min(this.width, this.dirtyRect.right),
-      bottom: Math.min(this.height, this.dirtyRect.bottom),
-    };
+    return clampStrokeAccumulatorDirtyRect(this.dirtyRect, this.width, this.height);
   }
 
   /**
@@ -2022,36 +2021,19 @@ export class GPUStrokeAccumulator {
    * Optimization 6: Always execute updatePreview to ensure data completeness
    */
   async prepareEndStroke(): Promise<void> {
-    if (!this.active) {
-      return;
-    }
-
-    if (this.fallbackRequest) {
-      return;
-    }
-
-    // Optimization 3: Context Lost defense
-    if (this.deviceLost) {
-      console.warn('[GPUStrokeAccumulator] GPU device lost during prepareEndStroke');
-      return;
-    }
-
-    // Flush any remaining dabs (including dual brush if active)
-    this.flush();
-
-    // Wait for GPU to complete all submitted work
-    await this.device.queue.onSubmittedWorkDone();
-
-    // Wait for any in-progress preview update to complete (using Promise, not polling)
-    if (this.currentPreviewPromise) {
-      await this.currentPreviewPromise;
-    }
-
-    // Optimization 6: Always execute updatePreview to ensure final batch is readback
-    // Even if previewNeedsUpdate is false, we need to guarantee data completeness
-    if (this.previewReadbackEnabled) {
-      await this.updatePreview();
-    }
+    await prepareStrokeAccumulatorEnd({
+      isActive: () => this.active,
+      hasFallbackRequest: () => Boolean(this.fallbackRequest),
+      isDeviceLost: () => this.deviceLost,
+      onDeviceLost: () => {
+        console.warn('[GPUStrokeAccumulator] GPU device lost during prepareEndStroke');
+      },
+      flush: () => this.flush(),
+      waitForSubmittedWork: () => this.device.queue.onSubmittedWorkDone(),
+      getCurrentPreviewPromise: () => this.currentPreviewPromise,
+      isPreviewReadbackEnabled: () => this.previewReadbackEnabled,
+      updatePreview: () => this.updatePreview(),
+    });
   }
 
   /**
@@ -2086,12 +2068,7 @@ export class GPUStrokeAccumulator {
     this.active = false;
 
     // Return clamped dirty rect
-    return {
-      left: Math.max(0, this.dirtyRect.left),
-      top: Math.max(0, this.dirtyRect.top),
-      right: Math.min(this.width, this.dirtyRect.right),
-      bottom: Math.min(this.height, this.dirtyRect.bottom),
-    };
+    return clampStrokeAccumulatorDirtyRect(this.dirtyRect, this.width, this.height);
   }
 
   /**
