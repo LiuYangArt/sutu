@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { fitStrokeToCubicSpline } from '../splineStroke/fitStrokeToCubicSpline';
 import type { StrokeCapturePoint } from '../splineStroke/types';
+import { ARC_CASE_20260314 } from './fixtures/splineArcCase20260314';
 
 function createPoint(x: number, y: number, pressure = 0.5): StrokeCapturePoint {
   return {
@@ -237,6 +238,40 @@ describe('fitStrokeToCubicSpline', () => {
     expect(turnCount).toBeGreaterThanOrEqual(5);
   });
 
+  it('compresses noisy monotonic arc into a single interior turn anchor', () => {
+    const points: StrokeCapturePoint[] = [];
+    const count = 260;
+    const start = -Math.PI * 0.48;
+    const end = Math.PI * 0.5;
+    for (let index = 0; index < count; index += 1) {
+      const t = start + ((end - start) * index) / (count - 1);
+      const radiusX = 140;
+      const radiusY = 220;
+      const baseX = 320 + Math.cos(t) * radiusX;
+      const baseY = 260 + Math.sin(t) * radiusY;
+      const nx = Math.cos(t);
+      const ny = Math.sin(t);
+      const jitter =
+        Math.sin((index / (count - 1)) * Math.PI * 3.6) * 4 +
+        Math.sin((index / (count - 1)) * Math.PI * 8.2) * 1.5;
+      points.push(createPoint(baseX + nx * jitter, baseY + ny * jitter));
+    }
+
+    const result = fitStrokeToCubicSpline(points, {
+      maxAnchors: 8,
+      minAnchorSpacingPx: 22,
+      smoothingPasses: 3,
+    });
+
+    expect(result.path.closed).toBe(false);
+    expect(result.path.anchors.length).toBeLessThanOrEqual(3);
+    expect(result.path.anchors.map((anchor) => anchor.role)).toEqual([
+      'endpoint',
+      'turn',
+      'endpoint',
+    ]);
+  });
+
   it('keeps near-loop stroke as normal spline when ellipse preference is disabled', () => {
     const points: StrokeCapturePoint[] = [];
     const count = 160;
@@ -259,5 +294,23 @@ describe('fitStrokeToCubicSpline', () => {
     expect(result.convertedToCircle).toBe(false);
     expect(result.path.closed).toBe(false);
     expect(result.path.anchors.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('reduces real captured monotonic arc from 2026-03-14 to minimal anchors', () => {
+    const points = ARC_CASE_20260314.map(([x, y], index) => createPoint(x, y, 0.5 + index * 1e-4));
+
+    const result = fitStrokeToCubicSpline(points, {
+      maxAnchors: 8,
+      minAnchorSpacingPx: 22,
+      smoothingPasses: 3,
+      preferNearLoopEllipse: false,
+    });
+
+    expect(result.path.closed).toBe(false);
+    expect(result.path.anchors.map((anchor) => anchor.role)).toEqual([
+      'endpoint',
+      'turn',
+      'endpoint',
+    ]);
   });
 });

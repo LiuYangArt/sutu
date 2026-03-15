@@ -50,6 +50,14 @@ const DENSE_TURN_SPACING_FACTOR_BY_MIN_SPACING = 0.88;
 const DENSE_TURN_SPACING_FACTOR_BY_PATH_LENGTH = 0.11;
 const DENSE_TURN_HARD_CLUSTER_FACTOR = 0.52;
 const ALTERNATING_TURN_SCORE_FACTOR = 0.78;
+const SIMPLE_ARC_ENDPOINT_RATIO_MIN = 0.24;
+const SIMPLE_ARC_OPPOSING_CHORD_SIDE_RATIO_MAX = 0.34;
+const SIMPLE_ARC_DEVIATION_FACTOR_BY_MIN_SPACING = 0.52;
+const SIMPLE_ARC_DEVIATION_FACTOR_BY_PATH_LENGTH = 0.045;
+const SIMPLE_ARC_MIN_DEVIATION_PX = 6;
+const SIMPLE_ARC_ENDPOINT_GUARD_FACTOR = 0.9;
+const SIMPLE_ARC_TOTAL_TURN_MIN_RAD = 0.32;
+const SIMPLE_ARC_TOTAL_TURN_MAX_RAD = Math.PI * 2.4;
 
 type Point2D = SplineSourcePoint;
 
@@ -68,6 +76,13 @@ interface OpenStrokeTurnProfile {
   totalAbsTurnRad: number;
   pathLength: number;
   endpointRatio: number;
+}
+
+interface OpenStrokeChordProfile {
+  dominantDeviationIndex: number;
+  dominantDeviationPx: number;
+  opposingSideRatio: number;
+  dominantDistanceToClosestEndpointPx: number;
 }
 
 interface Vec2 {
@@ -406,6 +421,107 @@ function buildOpenStrokeTurnProfile(points: Point2D[]): OpenStrokeTurnProfile {
   };
 }
 
+function computeSignedChordDistance(
+  point: Point2D,
+  lineStart: Point2D,
+  lineEnd: Point2D,
+  chordLength: number
+): number {
+  if (chordLength <= 1e-6) {
+    return 0;
+  }
+  const chordDx = lineEnd.x - lineStart.x;
+  const chordDy = lineEnd.y - lineStart.y;
+  const relX = point.x - lineStart.x;
+  const relY = point.y - lineStart.y;
+  const cross = chordDx * relY - chordDy * relX;
+  return cross / chordLength;
+}
+
+function buildOpenStrokeChordProfile(points: Point2D[]): OpenStrokeChordProfile | null {
+  if (points.length <= 2) {
+    return null;
+  }
+  const start = points[0]!;
+  const end = points[points.length - 1]!;
+  const chordLength = distance(start, end);
+  if (chordLength <= 1e-6) {
+    return null;
+  }
+
+  let dominantDeviationIndex = -1;
+  let dominantDeviationPx = 0;
+  let positiveDeviationEnergy = 0;
+  let negativeDeviationEnergy = 0;
+  let dominantDistanceToClosestEndpointPx = 0;
+
+  for (let index = 1; index < points.length - 1; index += 1) {
+    const point = points[index]!;
+    const signedDeviation = computeSignedChordDistance(point, start, end, chordLength);
+    const absDeviation = Math.abs(signedDeviation);
+    if (absDeviation > dominantDeviationPx) {
+      dominantDeviationPx = absDeviation;
+      dominantDeviationIndex = index;
+      dominantDistanceToClosestEndpointPx = Math.min(distance(start, point), distance(end, point));
+    }
+    if (signedDeviation > 0) {
+      positiveDeviationEnergy += absDeviation;
+      continue;
+    }
+    if (signedDeviation < 0) {
+      negativeDeviationEnergy += absDeviation;
+    }
+  }
+
+  if (dominantDeviationIndex < 1 || dominantDeviationIndex >= points.length - 1) {
+    return null;
+  }
+  const dominantSideEnergy = Math.max(positiveDeviationEnergy, negativeDeviationEnergy);
+  const opposingSideEnergy = Math.min(positiveDeviationEnergy, negativeDeviationEnergy);
+  const opposingSideRatio = dominantSideEnergy > 1e-6 ? opposingSideEnergy / dominantSideEnergy : 0;
+
+  return {
+    dominantDeviationIndex,
+    dominantDeviationPx,
+    opposingSideRatio,
+    dominantDistanceToClosestEndpointPx,
+  };
+}
+
+function shouldUseSingleBendArcAnchor(
+  profile: OpenStrokeTurnProfile,
+  chordProfile: OpenStrokeChordProfile,
+  minAnchorSpacingPx: number
+): boolean {
+  const totalAbsTurnRad = profile.totalAbsTurnRad;
+  if (profile.endpointRatio <= SIMPLE_ARC_ENDPOINT_RATIO_MIN) {
+    return false;
+  }
+  if (
+    totalAbsTurnRad < SIMPLE_ARC_TOTAL_TURN_MIN_RAD ||
+    totalAbsTurnRad > SIMPLE_ARC_TOTAL_TURN_MAX_RAD
+  ) {
+    return false;
+  }
+  if (chordProfile.opposingSideRatio > SIMPLE_ARC_OPPOSING_CHORD_SIDE_RATIO_MAX) {
+    return false;
+  }
+
+  const requiredDeviationPx = Math.max(
+    SIMPLE_ARC_MIN_DEVIATION_PX,
+    minAnchorSpacingPx * SIMPLE_ARC_DEVIATION_FACTOR_BY_MIN_SPACING,
+    profile.pathLength * SIMPLE_ARC_DEVIATION_FACTOR_BY_PATH_LENGTH
+  );
+  if (chordProfile.dominantDeviationPx < requiredDeviationPx) {
+    return false;
+  }
+
+  return (
+    chordProfile.dominantDistanceToClosestEndpointPx >=
+    Math.max(SIMPLE_ARC_MIN_DEVIATION_PX, minAnchorSpacingPx * SIMPLE_ARC_ENDPOINT_GUARD_FACTOR)
+  );
+}
+
 function shouldForceCloseNearLoop(profile: OpenStrokeTurnProfile): boolean {
   return (
     profile.pathLength >= FORCE_CLOSE_NEAR_LOOP_MIN_PATH_LENGTH_PX &&
@@ -555,16 +671,22 @@ function selectOpenTurnIndices(
   maxAnchors: number,
   minAnchorSpacingPx: number
 ): number[] {
+  const safeMinAnchorSpacingPx = Math.max(0, minAnchorSpacingPx);
   const profile = buildOpenStrokeTurnProfile(points);
   const isNearLoopArc =
     profile.endpointRatio <= NEAR_LOOP_ENDPOINT_RATIO_MAX &&
     profile.totalAbsTurnRad >= NEAR_LOOP_TOTAL_TURN_MIN_RAD;
 
   if (isNearLoopArc) {
-    return selectNearLoopArcIndices(points, maxAnchors, minAnchorSpacingPx);
+    return selectNearLoopArcIndices(points, maxAnchors, safeMinAnchorSpacingPx);
   }
 
-  return selectTurnIndices(points, maxAnchors, minAnchorSpacingPx);
+  const chordProfile = buildOpenStrokeChordProfile(points);
+  if (chordProfile && shouldUseSingleBendArcAnchor(profile, chordProfile, safeMinAnchorSpacingPx)) {
+    return [chordProfile.dominantDeviationIndex];
+  }
+
+  return selectTurnIndices(points, maxAnchors, safeMinAnchorSpacingPx);
 }
 
 function selectTurnIndices(
