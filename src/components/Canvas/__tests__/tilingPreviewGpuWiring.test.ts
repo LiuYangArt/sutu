@@ -4,12 +4,18 @@ import canvasSurfaceSource from '../canvasUi/CanvasSurface.tsx?raw';
 import tilingPreviewRuntimeSource from '../canvasRuntime/useCanvasTilingPreviewRuntime.ts?raw';
 import gradientRuntimeSource from '../canvasRuntime/useCanvasGradientRuntime.ts?raw';
 import transformPipelineSource from '../canvasRuntime/useCanvasGpuTransformPipeline.ts?raw';
+import gpuDisplayHelpersSource from '../canvasRuntime/useCanvasGpuDisplayAndExportHelpers.ts?raw';
+import gpuSyncRuntimeSource from '../canvasRuntime/useCanvasGpuSyncRuntime.ts?raw';
+import gpuStrokeRuntimeSource from '../canvasRuntime/useCanvasGpuStrokeRuntime.ts?raw';
 
 const canvasRuntimeCompositeSource = [
   canvasSource,
   tilingPreviewRuntimeSource,
   gradientRuntimeSource,
   transformPipelineSource,
+  gpuDisplayHelpersSource,
+  gpuSyncRuntimeSource,
+  gpuStrokeRuntimeSource,
 ].join('\n');
 
 describe('Canvas tiling preview GPU wiring', () => {
@@ -26,10 +32,10 @@ describe('Canvas tiling preview GPU wiring', () => {
   });
 
   it('routes gpu layer stack render calls with tiling preview flags', () => {
-    expect(canvasSource).toContain(
+    expect(canvasRuntimeCompositeSource).toContain(
       'tilingPreview: gpuTilingPreviewEnabled ? { enabled: true } : null'
     );
-    expect(canvasSource).toContain('tilingPreviewEnabled: gpuTilingPreviewEnabled');
+    expect(canvasRuntimeCompositeSource).toContain('tilingPreviewEnabled: gpuTilingPreviewEnabled');
     expect(canvasRuntimeCompositeSource).toContain(
       'tilingPreviewEnabled: resolveGpuTilingPreviewEnabled()'
     );
@@ -47,10 +53,10 @@ describe('Canvas tiling preview GPU wiring', () => {
     expect(canvasSurfaceSource).toContain(
       "display: tilingPreviewActive && !gpuDisplayActive ? 'block' : 'none'"
     );
-    expect(canvasSource).toContain(
+    expect(canvasRuntimeCompositeSource).toContain(
       'const gpuCanvasDisplayWidth = gpuTilingPreviewDisplayActive ? Math.max(1, width * 3) : width;'
     );
-    expect(canvasSource).toContain(
+    expect(canvasRuntimeCompositeSource).toContain(
       'const gpuCanvasDisplayHeight = gpuTilingPreviewDisplayActive ? Math.max(1, height * 3) : height;'
     );
     expect(canvasSurfaceSource).toContain('left: gpuTilingPreviewDisplayActive ? -width : 0');

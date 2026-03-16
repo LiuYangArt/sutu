@@ -1,0 +1,644 @@
+import { useCallback, useEffect, type MutableRefObject, type RefObject } from 'react';
+import { createHistoryEntryId } from '@/stores/history';
+import { useDocumentStore, type Layer } from '@/stores/document';
+import type { LayerRenderer, LayerMovePreview } from '@/utils/layerRenderer';
+import type {
+  GpuBrushCommitReadbackMode,
+  GpuCanvasRenderer,
+  GpuRenderableLayer,
+  GpuStrokeCommitCoordinator,
+  GpuStrokeHistoryStore,
+} from '@/gpu';
+import type { FreeTransformGpuPreviewPayload } from '../useFreeTransformTool';
+import { runGpuMovePreviewFrame } from '../movePreviewGpuSync';
+import { bumpLayerRevisions, reconcileLayerRevisionMap } from '../gpuLayerStackPolicy';
+import { isGpuTransformDiagEnabled, logGpuTransformDiag } from '../transformGpuDiag';
+import {
+  type CompositeClipRect,
+  type CompositeRenderOptions,
+  GPU_TILE_SIZE,
+  parseTrackedTileCoordKeys,
+  resolveTileCoordsForRectWithFallback,
+  tileCoordKey,
+} from './shared';
+
+interface UseCanvasGpuSyncRuntimeParams {
+  layers: Layer[];
+  activeLayerId: string | null;
+  gpuDisplayActive: boolean;
+  tilingEnabled: boolean;
+  tilingPreviewEnabled: boolean;
+  gpuTilingPreviewRuntimeSupported: boolean;
+  gpuHistoryEnabled: boolean;
+  needsRenderRef: MutableRefObject<boolean>;
+  layerRevisionMapRef: MutableRefObject<Map<string, number>>;
+  pendingGpuCpuSyncTilesRef: MutableRefObject<Map<string, Set<string>>>;
+  pendingGpuCpuSyncLayerRef: MutableRefObject<string | null>;
+  pendingGpuCpuSyncRafRef: MutableRefObject<number | null>;
+  syncPendingGpuCpuPromiseRef: MutableRefObject<Promise<number> | null>;
+  isDrawingRef: MutableRefObject<boolean>;
+  tilingPreviewStrokeEndOnlyRef: MutableRefObject<boolean>;
+  canvasRef: RefObject<HTMLCanvasElement | null>;
+  gpuCanvasRef: RefObject<HTMLCanvasElement | null>;
+  layerRendererRef: RefObject<LayerRenderer | null>;
+  gpuRendererRef: RefObject<GpuCanvasRenderer | null>;
+  gpuCommitCoordinatorRef: RefObject<GpuStrokeCommitCoordinator | null>;
+  gpuStrokeHistoryStoreRef: RefObject<GpuStrokeHistoryStore | null>;
+  pendingGpuHistoryEntryIdRef: MutableRefObject<string | null>;
+  pendingMovePreviewRestoreRef: MutableRefObject<{
+    layerId: string;
+    dirtyRect: CompositeClipRect | null;
+  } | null>;
+  activeGpuTransformPreviewRef: MutableRefObject<FreeTransformGpuPreviewPayload | null>;
+  gpuCanvasClearedForCpuRef: MutableRefObject<boolean>;
+  requestTilingPreviewRefreshRef: MutableRefObject<(mode?: 'normal' | 'force') => void>;
+  getGpuRenderScale: () => number;
+  clearPendingGpuHistoryEntry: () => void;
+}
+
+export function useCanvasGpuSyncRuntime({
+  layers,
+  activeLayerId,
+  gpuDisplayActive,
+  tilingEnabled,
+  tilingPreviewEnabled,
+  gpuTilingPreviewRuntimeSupported,
+  gpuHistoryEnabled,
+  needsRenderRef,
+  layerRevisionMapRef,
+  pendingGpuCpuSyncTilesRef,
+  pendingGpuCpuSyncLayerRef,
+  pendingGpuCpuSyncRafRef,
+  syncPendingGpuCpuPromiseRef,
+  isDrawingRef,
+  tilingPreviewStrokeEndOnlyRef,
+  canvasRef,
+  gpuCanvasRef,
+  layerRendererRef,
+  gpuRendererRef,
+  gpuCommitCoordinatorRef,
+  gpuStrokeHistoryStoreRef,
+  pendingGpuHistoryEntryIdRef,
+  pendingMovePreviewRestoreRef,
+  activeGpuTransformPreviewRef,
+  gpuCanvasClearedForCpuRef,
+  requestTilingPreviewRefreshRef,
+  getGpuRenderScale,
+  clearPendingGpuHistoryEntry,
+}: UseCanvasGpuSyncRuntimeParams) {
+  const requestRender = useCallback(() => {
+    needsRenderRef.current = true;
+  }, [needsRenderRef]);
+
+  useEffect(() => {
+    layerRevisionMapRef.current = reconcileLayerRevisionMap(
+      layerRevisionMapRef.current,
+      layers.map((layer) => layer.id)
+    );
+  }, [layerRevisionMapRef, layers]);
+
+  const markLayerDirty = useCallback(
+    (dirtyLayerIds?: string | string[]) => {
+      const allLayerIds = layers.map((layer) => layer.id);
+      const normalizedDirtyLayerIds =
+        typeof dirtyLayerIds === 'string'
+          ? [dirtyLayerIds]
+          : Array.isArray(dirtyLayerIds)
+            ? dirtyLayerIds
+            : undefined;
+      layerRevisionMapRef.current = bumpLayerRevisions({
+        current: layerRevisionMapRef.current,
+        allLayerIds,
+        dirtyLayerIds: normalizedDirtyLayerIds,
+      });
+    },
+    [layerRevisionMapRef, layers]
+  );
+
+  const getLayerRevision = useCallback(
+    (layerId: string): number => {
+      return layerRevisionMapRef.current.get(layerId) ?? 0;
+    },
+    [layerRevisionMapRef]
+  );
+
+  const getVisibleGpuRenderableLayers = useCallback((): GpuRenderableLayer[] => {
+    return layers
+      .filter((layer) => layer.visible)
+      .map((layer) => ({
+        id: layer.id,
+        visible: layer.visible,
+        opacity: layer.opacity,
+        blendMode: layer.blendMode,
+        revision: getLayerRevision(layer.id),
+      }));
+  }, [getLayerRevision, layers]);
+
+  const trackPendingGpuCpuSyncTiles = useCallback(
+    (layerId: string, tiles: Array<{ x: number; y: number }>) => {
+      if (tiles.length === 0) return;
+      let layerTiles = pendingGpuCpuSyncTilesRef.current.get(layerId);
+      if (!layerTiles) {
+        layerTiles = new Set<string>();
+        pendingGpuCpuSyncTilesRef.current.set(layerId, layerTiles);
+      }
+      for (const tile of tiles) {
+        layerTiles.add(tileCoordKey(tile.x, tile.y));
+      }
+    },
+    [pendingGpuCpuSyncTilesRef]
+  );
+
+  const syncGpuLayerTilesToCpu = useCallback(
+    async (layerId: string, tiles: Array<{ x: number; y: number }>): Promise<boolean> => {
+      if (tiles.length === 0) return false;
+      const gpuRenderer = gpuRendererRef.current;
+      const renderer = layerRendererRef.current;
+      if (!gpuRenderer || !renderer) return false;
+      const layer = renderer.getLayer(layerId);
+      if (!layer) return false;
+      try {
+        await gpuRenderer.readbackTilesToLayer({
+          layerId,
+          tiles,
+          targetCtx: layer.ctx,
+        });
+        const trackedTileKeys = pendingGpuCpuSyncTilesRef.current.get(layerId);
+        if (trackedTileKeys) {
+          for (const tile of tiles) {
+            trackedTileKeys.delete(tileCoordKey(tile.x, tile.y));
+          }
+          if (trackedTileKeys.size === 0) {
+            pendingGpuCpuSyncTilesRef.current.delete(layerId);
+          }
+        }
+        return true;
+      } catch (error) {
+        console.warn('[NoReadback] Failed to sync GPU tiles to CPU layer', { layerId, error });
+        return false;
+      }
+    },
+    [gpuRendererRef, layerRendererRef, pendingGpuCpuSyncTilesRef]
+  );
+
+  const syncGpuLayerToCpu = useCallback(
+    async (layerId: string): Promise<boolean> => {
+      const gpuRenderer = gpuRendererRef.current;
+      const renderer = layerRendererRef.current;
+      if (!gpuRenderer || !renderer) return false;
+      const layer = renderer.getLayer(layerId);
+      if (!layer) return false;
+      const trackedTileKeys = pendingGpuCpuSyncTilesRef.current.get(layerId);
+      if (!trackedTileKeys || trackedTileKeys.size === 0) return false;
+      const tiles = parseTrackedTileCoordKeys(trackedTileKeys);
+      if (tiles.length === 0) {
+        pendingGpuCpuSyncTilesRef.current.delete(layerId);
+        return false;
+      }
+      return syncGpuLayerTilesToCpu(layerId, tiles);
+    },
+    [gpuRendererRef, layerRendererRef, pendingGpuCpuSyncTilesRef, syncGpuLayerTilesToCpu]
+  );
+
+  const syncAllPendingGpuLayersToCpu = useCallback(async (): Promise<number> => {
+    if (syncPendingGpuCpuPromiseRef.current) {
+      return syncPendingGpuCpuPromiseRef.current;
+    }
+    const pending = (async (): Promise<number> => {
+      const layerIds = Array.from(pendingGpuCpuSyncTilesRef.current.keys());
+      if (layerIds.length === 0) return 0;
+      let synced = 0;
+      for (const layerId of layerIds) {
+        if (await syncGpuLayerToCpu(layerId)) {
+          synced += 1;
+        }
+      }
+      return synced;
+    })().finally(() => {
+      if (syncPendingGpuCpuPromiseRef.current === pending) {
+        syncPendingGpuCpuPromiseRef.current = null;
+      }
+    });
+    syncPendingGpuCpuPromiseRef.current = pending;
+    return pending;
+  }, [pendingGpuCpuSyncTilesRef, syncPendingGpuCpuPromiseRef, syncGpuLayerToCpu]);
+
+  const schedulePendingGpuCpuSync = useCallback(
+    (layerId: string) => {
+      pendingGpuCpuSyncLayerRef.current = layerId;
+      if (pendingGpuCpuSyncRafRef.current !== null) return;
+      const run = async () => {
+        pendingGpuCpuSyncRafRef.current = null;
+        const targetLayerId = pendingGpuCpuSyncLayerRef.current;
+        if (!targetLayerId) return;
+        if (isDrawingRef.current) {
+          pendingGpuCpuSyncRafRef.current = requestAnimationFrame(() => {
+            void run();
+          });
+          return;
+        }
+        await syncGpuLayerToCpu(targetLayerId);
+        const stillPending = pendingGpuCpuSyncTilesRef.current.get(targetLayerId);
+        if (stillPending && stillPending.size > 0) {
+          pendingGpuCpuSyncRafRef.current = requestAnimationFrame(() => {
+            void run();
+          });
+        }
+      };
+      pendingGpuCpuSyncRafRef.current = requestAnimationFrame(() => {
+        void run();
+      });
+    },
+    [
+      isDrawingRef,
+      pendingGpuCpuSyncLayerRef,
+      pendingGpuCpuSyncRafRef,
+      pendingGpuCpuSyncTilesRef,
+      syncGpuLayerToCpu,
+    ]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (pendingGpuCpuSyncRafRef.current !== null) {
+        cancelAnimationFrame(pendingGpuCpuSyncRafRef.current);
+        pendingGpuCpuSyncRafRef.current = null;
+      }
+    };
+  }, [pendingGpuCpuSyncRafRef]);
+
+  const getGpuBrushNoReadbackPilot = useCallback((): boolean => {
+    return gpuCommitCoordinatorRef.current?.getReadbackMode() === 'disabled';
+  }, [gpuCommitCoordinatorRef]);
+
+  const setGpuCommitReadbackMode = useCallback(
+    (mode: GpuBrushCommitReadbackMode): boolean => {
+      const coordinator = gpuCommitCoordinatorRef.current;
+      if (!coordinator) {
+        return false;
+      }
+      coordinator.setReadbackMode(mode);
+      if (mode === 'enabled') {
+        void syncAllPendingGpuLayersToCpu();
+      }
+      return true;
+    },
+    [gpuCommitCoordinatorRef, syncAllPendingGpuLayersToCpu]
+  );
+
+  const setGpuBrushNoReadbackPilot = useCallback(
+    (enabled: boolean): boolean => {
+      return setGpuCommitReadbackMode(enabled ? 'disabled' : 'enabled');
+    },
+    [setGpuCommitReadbackMode]
+  );
+
+  const resolveGpuTilingPreviewEnabled = useCallback(
+    (mode?: 'normal' | 'force'): boolean => {
+      if (!gpuDisplayActive || !tilingEnabled || !tilingPreviewEnabled) return false;
+      if (!gpuTilingPreviewRuntimeSupported) return false;
+      if (mode === 'force') return true;
+      const drawing = isDrawingRef.current;
+      if (!drawing) return true;
+      const effectiveMode = mode ?? 'normal';
+      if (effectiveMode !== 'normal') return false;
+      return !tilingPreviewStrokeEndOnlyRef.current;
+    },
+    [
+      gpuDisplayActive,
+      gpuTilingPreviewRuntimeSupported,
+      isDrawingRef,
+      tilingEnabled,
+      tilingPreviewEnabled,
+      tilingPreviewStrokeEndOnlyRef,
+    ]
+  );
+
+  const compositeAndRender = useCallback(
+    (options?: CompositeRenderOptions) => {
+      const canvas = canvasRef.current;
+      const renderer = layerRendererRef.current;
+      if (!canvas || !renderer) return;
+      try {
+        const { width: docWidth, height: docHeight } = useDocumentStore.getState();
+        if (canvas.width !== docWidth) canvas.width = docWidth;
+        if (canvas.height !== docHeight) canvas.height = docHeight;
+        const gpuTilingPreviewDisplayActive =
+          gpuDisplayActive &&
+          tilingEnabled &&
+          tilingPreviewEnabled &&
+          gpuTilingPreviewRuntimeSupported;
+        const gpuCanvasTargetWidth = gpuTilingPreviewDisplayActive
+          ? Math.max(1, docWidth * 3)
+          : docWidth;
+        const gpuCanvasTargetHeight = gpuTilingPreviewDisplayActive
+          ? Math.max(1, docHeight * 3)
+          : docHeight;
+        const gpuCanvas = gpuCanvasRef.current;
+        if (gpuCanvas) {
+          if (gpuCanvas.width !== gpuCanvasTargetWidth) gpuCanvas.width = gpuCanvasTargetWidth;
+          if (gpuCanvas.height !== gpuCanvasTargetHeight) gpuCanvas.height = gpuCanvasTargetHeight;
+        }
+        gpuRendererRef.current?.setPresentationSize(gpuCanvasTargetWidth, gpuCanvasTargetHeight);
+        const clipRect = options?.clipRect ?? null;
+        const movePreview = options?.movePreview ?? null;
+        const normalizedRegion = clipRect
+          ? (() => {
+              const x = Math.max(0, Math.floor(clipRect.left));
+              const y = Math.max(0, Math.floor(clipRect.top));
+              const right = Math.min(docWidth, Math.ceil(clipRect.right));
+              const bottom = Math.min(docHeight, Math.ceil(clipRect.bottom));
+              const width = right - x;
+              const height = bottom - y;
+              if (width <= 0 || height <= 0) return null;
+              return { x, y, width, height };
+            })()
+          : null;
+        const normalizedMovePreviewRect = movePreview?.dirtyRect
+          ? (() => {
+              const x = Math.max(0, Math.floor(movePreview.dirtyRect.left));
+              const y = Math.max(0, Math.floor(movePreview.dirtyRect.top));
+              const right = Math.min(docWidth, Math.ceil(movePreview.dirtyRect.right));
+              const bottom = Math.min(docHeight, Math.ceil(movePreview.dirtyRect.bottom));
+              if (right <= x || bottom <= y) return null;
+              return { left: x, top: y, right, bottom };
+            })()
+          : null;
+        const useGpuPath =
+          gpuDisplayActive &&
+          !!gpuRendererRef.current &&
+          !options?.forceCpu &&
+          (normalizedRegion === null || !!movePreview);
+        if (isGpuTransformDiagEnabled()) {
+          logGpuTransformDiag('Canvas', 'compositeAndRender:decision', {
+            useGpuPath,
+            gpuDisplayActive,
+            hasGpuRenderer: !!gpuRendererRef.current,
+            forceCpu: options?.forceCpu === true,
+            hasNormalizedRegion: normalizedRegion !== null,
+            hasMovePreview: !!movePreview,
+            hasTransformPreview: !!activeGpuTransformPreviewRef.current,
+          });
+        }
+        const gpuTilingPreviewEnabled = resolveGpuTilingPreviewEnabled(options?.tilingPreviewMode);
+        if (useGpuPath) {
+          const gpuRenderer = gpuRendererRef.current;
+          if (!gpuRenderer) return;
+          const visibleGpuLayers = getVisibleGpuRenderableLayers();
+          const activeTransformPreview = movePreview ? null : activeGpuTransformPreviewRef.current;
+          const transformPreviewCandidate = activeTransformPreview?.transforms[0] ?? null;
+          const canRenderTransformPreview =
+            !!activeTransformPreview &&
+            activeTransformPreview.transforms.length === 1 &&
+            !!activeTransformPreview.activeLayerId &&
+            !!transformPreviewCandidate &&
+            transformPreviewCandidate.layerId === activeTransformPreview.activeLayerId &&
+            !!transformPreviewCandidate.baseLayerCanvas;
+          if (activeTransformPreview && !canRenderTransformPreview) {
+            logGpuTransformDiag('Canvas', 'compositeAndRender:transform-preview-skip', {
+              activeLayerId: activeTransformPreview.activeLayerId,
+              transformCount: activeTransformPreview.transforms.length,
+              hasTransform: !!transformPreviewCandidate,
+              transformLayerId: transformPreviewCandidate?.layerId ?? null,
+              hasBaseLayerCanvas: !!transformPreviewCandidate?.baseLayerCanvas,
+            });
+          }
+          if (canRenderTransformPreview && transformPreviewCandidate) {
+            const transform = transformPreviewCandidate;
+            logGpuTransformDiag('Canvas', 'compositeAndRender:transform-preview-hit', {
+              layerId: transform.layerId,
+              quality: transform.quality,
+              dirtyRect: transform.dirtyRect,
+            });
+            for (const visibleLayer of visibleGpuLayers) {
+              if (visibleLayer.id === transform.layerId) {
+                gpuRenderer.syncLayerTilesFromCanvas(
+                  visibleLayer.id,
+                  transform.baseLayerCanvas!,
+                  resolveTileCoordsForRectWithFallback(
+                    transform.dirtyRect,
+                    docWidth,
+                    docHeight,
+                    GPU_TILE_SIZE
+                  )
+                );
+                continue;
+              }
+              const sourceLayer = renderer.getLayer(visibleLayer.id);
+              if (!sourceLayer) continue;
+              gpuRenderer.syncLayerFromCanvas(
+                visibleLayer.id,
+                sourceLayer.canvas,
+                visibleLayer.revision
+              );
+            }
+            pendingMovePreviewRestoreRef.current = null;
+            gpuRenderer.renderLayerStackFrameWithTransformPreview({
+              layers: visibleGpuLayers,
+              activeLayerId: transform.layerId,
+              transforms: activeTransformPreview.transforms,
+              tilingPreviewEnabled: gpuTilingPreviewEnabled,
+            });
+            const ctx = canvas.getContext('2d');
+            if (ctx) ctx.clearRect(0, 0, docWidth, docHeight);
+            gpuCanvasClearedForCpuRef.current = false;
+            logGpuTransformDiag('Canvas', 'compositeAndRender:transform-preview-rendered', {
+              layerId: transform.layerId,
+            });
+            return;
+          }
+          logGpuTransformDiag('Canvas', 'compositeAndRender:move-preview-path', {
+            hasMovePreview: !!movePreview,
+            pendingRestoreLayerId: pendingMovePreviewRestoreRef.current?.layerId ?? null,
+          });
+          pendingMovePreviewRestoreRef.current = runGpuMovePreviewFrame({
+            gpuRenderer,
+            visibleLayers: visibleGpuLayers,
+            movePreview: movePreview
+              ? {
+                  layerId: movePreview.layerId,
+                  canvas: movePreview.canvas,
+                  dirtyRect: normalizedMovePreviewRect,
+                }
+              : null,
+            pendingRestore: pendingMovePreviewRestoreRef.current,
+            getLayerCanvas: (layerId: string) => renderer.getLayer(layerId)?.canvas ?? null,
+            width: docWidth,
+            height: docHeight,
+            tileSize: GPU_TILE_SIZE,
+            onRender: (visibleLayers) => {
+              gpuRenderer.renderLayerStackFrame({
+                layers: visibleLayers,
+                activeLayerId,
+                scratchTexture: null,
+                strokeOpacity: 1,
+                compositeMode: 'paint',
+                renderScale: getGpuRenderScale(),
+                tilingPreview: gpuTilingPreviewEnabled ? { enabled: true } : null,
+              });
+            },
+          });
+          const ctx = canvas.getContext('2d');
+          if (ctx) ctx.clearRect(0, 0, docWidth, docHeight);
+          gpuCanvasClearedForCpuRef.current = false;
+          logGpuTransformDiag('Canvas', 'compositeAndRender:move-preview-rendered', {
+            restoreLayerId: pendingMovePreviewRestoreRef.current?.layerId ?? null,
+          });
+          return;
+        }
+        if (activeGpuTransformPreviewRef.current) {
+          logGpuTransformDiag('Canvas', 'compositeAndRender:cpu-path-with-transform-preview', {
+            gpuDisplayActive,
+            forceCpu: options?.forceCpu === true,
+            hasNormalizedRegion: normalizedRegion !== null,
+            hasMovePreview: !!movePreview,
+          });
+        }
+        if (gpuDisplayActive && gpuRendererRef.current && !gpuCanvasClearedForCpuRef.current) {
+          gpuRendererRef.current.renderLayerStackFrame({
+            layers: [],
+            activeLayerId: null,
+            scratchTexture: null,
+            strokeOpacity: 1,
+            compositeMode: 'paint',
+            renderScale: 1,
+            tilingPreview: null,
+          });
+          gpuCanvasClearedForCpuRef.current = true;
+        }
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        const movePreviewSource: LayerMovePreview | undefined = movePreview
+          ? {
+              activeLayerId: movePreview.layerId,
+              canvas: movePreview.canvas,
+            }
+          : undefined;
+        const compositeCanvas = renderer.composite(
+          undefined,
+          normalizedRegion ?? undefined,
+          movePreviewSource
+        );
+        if (normalizedRegion) {
+          logGpuTransformDiag('Canvas', 'compositeAndRender:cpu-region', normalizedRegion);
+          ctx.clearRect(
+            normalizedRegion.x,
+            normalizedRegion.y,
+            normalizedRegion.width,
+            normalizedRegion.height
+          );
+          ctx.drawImage(
+            compositeCanvas,
+            normalizedRegion.x,
+            normalizedRegion.y,
+            normalizedRegion.width,
+            normalizedRegion.height,
+            normalizedRegion.x,
+            normalizedRegion.y,
+            normalizedRegion.width,
+            normalizedRegion.height
+          );
+          return;
+        }
+        logGpuTransformDiag('Canvas', 'compositeAndRender:cpu-full');
+        ctx.clearRect(0, 0, docWidth, docHeight);
+        ctx.drawImage(compositeCanvas, 0, 0);
+      } finally {
+        if (!gpuDisplayActive && options?.skipTilingPreviewRefresh !== true) {
+          requestTilingPreviewRefreshRef.current('normal');
+        }
+      }
+    },
+    [
+      activeGpuTransformPreviewRef,
+      activeLayerId,
+      canvasRef,
+      getGpuRenderScale,
+      getVisibleGpuRenderableLayers,
+      gpuCanvasClearedForCpuRef,
+      gpuCanvasRef,
+      gpuDisplayActive,
+      gpuRendererRef,
+      gpuTilingPreviewRuntimeSupported,
+      layerRendererRef,
+      pendingMovePreviewRestoreRef,
+      requestTilingPreviewRefreshRef,
+      resolveGpuTilingPreviewEnabled,
+      tilingEnabled,
+      tilingPreviewEnabled,
+    ]
+  );
+
+  const beginGpuStrokeHistory = useCallback(
+    (layerId: string): { entryId: string; snapshotMode: 'cpu' | 'gpu' } | null => {
+      if (!gpuHistoryEnabled) {
+        clearPendingGpuHistoryEntry();
+        return null;
+      }
+      const historyStore = gpuStrokeHistoryStoreRef.current;
+      if (!historyStore) {
+        clearPendingGpuHistoryEntry();
+        return null;
+      }
+      const entryId = createHistoryEntryId();
+      const snapshotMode = historyStore.beginStroke(entryId, layerId);
+      pendingGpuHistoryEntryIdRef.current = snapshotMode === 'gpu' ? entryId : null;
+      return { entryId, snapshotMode };
+    },
+    [
+      clearPendingGpuHistoryEntry,
+      gpuHistoryEnabled,
+      gpuStrokeHistoryStoreRef,
+      pendingGpuHistoryEntryIdRef,
+    ]
+  );
+
+  const applyGpuStrokeHistory = useCallback(
+    async (entryId: string, direction: 'undo' | 'redo', layerId: string): Promise<boolean> => {
+      const historyStore = gpuStrokeHistoryStoreRef.current;
+      const gpuRenderer = gpuRendererRef.current;
+      if (!historyStore || !gpuRenderer) return false;
+      const applyPayload = historyStore.apply(entryId, direction);
+      if (!applyPayload || applyPayload.layerId !== layerId) {
+        return false;
+      }
+      try {
+        const appliedTiles = gpuRenderer.applyHistoryTiles({
+          layerId: applyPayload.layerId,
+          tiles: applyPayload.tiles,
+        });
+        if (appliedTiles.length === 0) return false;
+        await syncGpuLayerTilesToCpu(applyPayload.layerId, appliedTiles);
+        return true;
+      } catch (error) {
+        console.warn('[GpuStrokeHistory] Failed to apply history snapshot', {
+          entryId,
+          direction,
+          layerId,
+          error,
+        });
+        return false;
+      }
+    },
+    [gpuRendererRef, gpuStrokeHistoryStoreRef, syncGpuLayerTilesToCpu]
+  );
+
+  return {
+    requestRender,
+    markLayerDirty,
+    getLayerRevision,
+    getVisibleGpuRenderableLayers,
+    trackPendingGpuCpuSyncTiles,
+    syncGpuLayerTilesToCpu,
+    syncGpuLayerToCpu,
+    syncAllPendingGpuLayersToCpu,
+    schedulePendingGpuCpuSync,
+    getGpuBrushNoReadbackPilot,
+    setGpuCommitReadbackMode,
+    setGpuBrushNoReadbackPilot,
+    resolveGpuTilingPreviewEnabled,
+    compositeAndRender,
+    beginGpuStrokeHistory,
+    applyGpuStrokeHistory,
+  };
+}
