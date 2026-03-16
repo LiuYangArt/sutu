@@ -1,0 +1,131 @@
+import { useEffect, useRef, type MutableRefObject, type RefObject } from 'react';
+import {
+  hasFloatingSelectionSession as hasFloatingSelectionSessionStore,
+  invalidateFloatingSelectionSession,
+} from '@/stores/floatingSelectionSession';
+import type { Layer } from '@/stores/document';
+import type { ToolType } from '@/stores/tool';
+import type { SelectionSnapshot } from '@/stores/selection';
+import type { LayerRenderer } from '@/utils/layerRenderer';
+import { useMoveTool } from '../useMoveTool';
+
+interface UseCanvasMoveRuntimeParams {
+  layerRendererRef: RefObject<LayerRenderer | null>;
+  currentTool: ToolType;
+  layers: Layer[];
+  activeLayerId: string | null;
+  width: number;
+  height: number;
+  displayScale: number;
+  offsetX: number;
+  offsetY: number;
+  containerRef: RefObject<HTMLDivElement | null>;
+  setActiveLayer: (layerId: string) => void;
+  syncAllPendingGpuLayersToCpu: () => Promise<number>;
+  captureBeforeImage: (
+    preferGpuHistory?: boolean,
+    captureCpuBackupForGpu?: boolean,
+    cpuEntryIdPrefix?: string
+  ) => Promise<void>;
+  saveStrokeToHistory: (options?: {
+    selectionBefore?: SelectionSnapshot;
+    selectionAfter?: SelectionSnapshot;
+  }) => void;
+  markLayerDirty: (dirtyLayerIds?: string | string[]) => void;
+  compositeAndRender: (options?: { forceCpu?: boolean }) => void;
+  updateThumbnail: (layerId: string) => void;
+  finalizeFloatingSelectionSessionRef: MutableRefObject<(reason?: string) => void>;
+  hasFloatingSelectionSessionRef: MutableRefObject<() => boolean>;
+}
+
+export function useCanvasMoveRuntime({
+  layerRendererRef,
+  currentTool,
+  layers,
+  activeLayerId,
+  width,
+  height,
+  displayScale,
+  offsetX,
+  offsetY,
+  containerRef,
+  setActiveLayer,
+  syncAllPendingGpuLayersToCpu,
+  captureBeforeImage,
+  saveStrokeToHistory,
+  markLayerDirty,
+  compositeAndRender,
+  updateThumbnail,
+  finalizeFloatingSelectionSessionRef,
+  hasFloatingSelectionSessionRef,
+}: UseCanvasMoveRuntimeParams) {
+  const {
+    handleMovePointerDown,
+    handleMovePointerMove,
+    handleMovePointerUp,
+    finalizeFloatingSelectionSession,
+    hasFloatingSelectionSession,
+  } = useMoveTool({
+    layerRendererRef,
+    currentTool,
+    layers,
+    activeLayerId,
+    width,
+    height,
+    setActiveLayer,
+    syncAllPendingGpuLayersToCpu,
+    captureBeforeImage,
+    saveStrokeToHistory,
+    markLayerDirty,
+    compositeAndRender,
+    updateThumbnail,
+    getVisibleCanvasRect: () => {
+      const container = containerRef.current;
+      if (!container || displayScale <= 0) return null;
+      const rect = container.getBoundingClientRect();
+      const left = Math.max(0, -offsetX / displayScale);
+      const top = Math.max(0, -offsetY / displayScale);
+      const right = Math.min(width, (rect.width - offsetX) / displayScale);
+      const bottom = Math.min(height, (rect.height - offsetY) / displayScale);
+      if (left >= right || top >= bottom) return null;
+      return { left, top, right, bottom };
+    },
+  });
+
+  finalizeFloatingSelectionSessionRef.current = finalizeFloatingSelectionSession;
+  hasFloatingSelectionSessionRef.current = hasFloatingSelectionSession;
+
+  const observedFloatingSessionLayerRef = useRef<string | null>(null);
+  const observedFloatingSessionSizeRef = useRef<{ width: number; height: number } | null>(null);
+
+  useEffect(() => {
+    const previousLayerId = observedFloatingSessionLayerRef.current;
+    if (previousLayerId === null) {
+      observedFloatingSessionLayerRef.current = activeLayerId;
+      return;
+    }
+    if (previousLayerId !== activeLayerId && hasFloatingSelectionSessionRef.current()) {
+      finalizeFloatingSelectionSessionRef.current('active-layer-changed');
+    }
+    observedFloatingSessionLayerRef.current = activeLayerId;
+  }, [activeLayerId, finalizeFloatingSelectionSessionRef, hasFloatingSelectionSessionRef]);
+
+  useEffect(() => {
+    const previousSize = observedFloatingSessionSizeRef.current;
+    if (!previousSize) {
+      observedFloatingSessionSizeRef.current = { width, height };
+      return;
+    }
+    const didSizeChange = previousSize.width !== width || previousSize.height !== height;
+    if (didSizeChange && hasFloatingSelectionSessionStore()) {
+      invalidateFloatingSelectionSession('canvas-size-changed');
+    }
+    observedFloatingSessionSizeRef.current = { width, height };
+  }, [height, width]);
+
+  return {
+    handleMovePointerDown,
+    handleMovePointerMove,
+    handleMovePointerUp,
+  };
+}

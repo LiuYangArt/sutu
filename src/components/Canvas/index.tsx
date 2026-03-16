@@ -1,19 +1,9 @@
 import React, { useEffect, useRef, useCallback, useMemo, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { LOCKED_NOISE_SETTINGS, useToolStore, ToolType } from '@/stores/tool';
-import {
-  useSelectionStore,
-  type SelectionMode,
-  type SelectionPoint,
-  type SelectionSnapshot,
-} from '@/stores/selection';
+import { useSelectionStore, type SelectionMode, type SelectionSnapshot } from '@/stores/selection';
 import { useDocumentStore } from '@/stores/document';
 import { shouldZoomToFit, useViewportStore } from '@/stores/viewport';
-import { useTransformToolbarStore } from '@/stores/transformToolbar';
-import {
-  hasFloatingSelectionSession as hasFloatingSelectionSessionStore,
-  invalidateFloatingSelectionSession,
-} from '@/stores/floatingSelectionSession';
 import { createHistoryEntryId, useHistoryStore } from '@/stores/history';
 import { useSettingsStore } from '@/stores/settings';
 import { clearPointBuffer, useTabletStore } from '@/stores/tablet';
@@ -22,16 +12,14 @@ import { useToastStore } from '@/stores/toast';
 import { useI18n } from '@/i18n';
 import { useSelectionHandler } from './useSelectionHandler';
 import { useCursor } from './useCursor';
-import { useBrushRenderer, BrushRenderConfig } from './useBrushRenderer';
+import { useBrushRenderer } from './useBrushRenderer';
 import { useRawPointerInput } from './useRawPointerInput';
 import { useAltEyedropper } from './useAltEyedropper';
 import { useShiftLineMode } from './useShiftLineMode';
 import {
   useLayerOperations,
   type ApplyGpuSelectionFillToActiveLayerParams,
-  type ApplyGradientToActiveLayerParams,
 } from './useLayerOperations';
-import { useMoveTool } from './useMoveTool';
 import { useGlobalExports } from './useGlobalExports';
 import { useKeyboardShortcuts } from './useKeyboardShortcuts';
 import { usePointerHandlers } from './usePointerHandlers';
@@ -39,62 +27,33 @@ import { useCanvasTouchGestures, type TouchGesturePoint } from './useCanvasTouch
 import { useStrokeProcessor } from './useStrokeProcessor';
 import { useCanvasSplineSession } from './splineStroke/useCanvasSplineSession';
 import { createInputBufferReset } from './inputSession/createInputBufferReset';
-import { useGradientTool, type GradientPreviewPayload } from './useGradientTool';
-import {
-  useFreeTransformTool,
-  type FreeTransformGpuCommitPayload,
-  type FreeTransformGpuPreviewPayload,
-} from './useFreeTransformTool';
+import { useGradientTool } from './useGradientTool';
+import type { FreeTransformGpuPreviewPayload } from './useFreeTransformTool';
 import { CanvasSurface } from './canvasUi/CanvasSurface';
 import { useCanvasUiInteractions } from './canvasUi/useCanvasUiInteractions';
-import {
-  useCurvesSessionController,
-  type CurvesSessionState,
-} from './canvasSession/useCurvesSessionController';
-import { useCanvasDebugBridge } from './canvasSession/useCanvasDebugBridge';
 import { useCanvasGpuHistoryBridge } from './canvasSession/useCanvasGpuHistoryBridge';
-import {
-  cloneCurvesSessionImageData,
-  createCurvesRuntimeError,
-  resolveSelectionDirtyRect,
-} from './canvasSession/curvesSessionUtils';
-import { clientToCanvasPoint, getDisplayScale, getSafeDevicePixelRatio } from './canvasGeometry';
+import { getDisplayScale, getSafeDevicePixelRatio } from './canvasGeometry';
 import { isNativeTabletStreamingBackend } from './inputUtils';
 import { LatencyProfiler } from '@/benchmark/LatencyProfiler';
 import { LagometerMonitor } from '@/benchmark/LagometerMonitor';
 import { FPSCounter } from '@/benchmark/FPSCounter';
 import { LayerRenderer, type LayerMovePreview } from '@/utils/layerRenderer';
-import type { Rect, StrokeFinalizeDebugSnapshot } from '@/utils/strokeBuffer';
 import type {
   StrokeCaptureController,
   StrokeCaptureData,
   StrokeReplayOptions,
 } from '@/test/StrokeCapture';
-import type {
-  FixedStrokeCaptureLoadResult,
-  FixedStrokeCaptureSaveResult,
-} from '@/test/strokeCaptureFixedFile';
 import {
   GPUContext,
   GpuCanvasRenderer,
   GpuStrokeCommitCoordinator,
   GpuStrokeHistoryStore,
   evaluateGpuTilingPreviewSupport,
-  type GpuCurvesRenderParams,
   type GpuRenderableLayer,
-  type GpuGradientRenderParams,
   type GpuBrushCommitReadbackMode,
   type GpuBrushCommitMetricsSnapshot,
   type GpuStrokeCommitResult,
 } from '@/gpu';
-import type {
-  CurvesCommitRequest,
-  CurvesCommitResult,
-  CurvesPreviewPayload,
-  CurvesPreviewResult,
-  CurvesSessionInfo,
-} from '@/types/curves';
-import { applyCurvesToImageData, curvesPayloadToLuts } from '@/utils/curvesRenderer';
 import {
   bumpLayerRevisions,
   isGpuCurvesPathAvailable,
@@ -102,9 +61,8 @@ import {
   isGpuLayerStackPathAvailable,
   reconcileLayerRevisionMap,
 } from './gpuLayerStackPolicy';
-import { collectTileCoordsForRect, runGpuMovePreviewFrame } from './movePreviewGpuSync';
+import { runGpuMovePreviewFrame } from './movePreviewGpuSync';
 import { buildPressureCurveLut } from '@/utils/pressureCurve';
-import { drawTilingPreviewFrame, resizeTilingPreviewCanvas } from './tilingPreview';
 import { getNextAutoLayerName } from '@/utils/layerName';
 import {
   getGpuTransformDiagEvents,
@@ -113,334 +71,37 @@ import {
   logGpuTransformDiag,
   resetGpuTransformDiagEvents,
   setGpuTransformDiagEnabled,
-  type GpuTransformDiagEvent,
-  type GpuTransformDiagSnapshot,
 } from './transformGpuDiag';
+import {
+  type CompositeClipRect,
+  type CompositeRenderOptions,
+  ENABLE_GPU_CURVES,
+  GPU_LAYER_FORMAT,
+  GPU_RESIDENCY_LOG_ENABLED,
+  GPU_TILE_SIZE,
+  isLineTool,
+  MIN_GRADIENT_GUIDE_SCALE,
+  parseTrackedTileCoordKeys,
+  type PendingSelectionAutoFillPreview,
+  resolveGpuHistoryBudgetBytes,
+  resolveTileCoordsForRectWithFallback,
+  TILING_PREVIEW_FRAME_BUDGET_MS,
+  TILING_PREVIEW_OVER_BUDGET_STREAK_LIMIT,
+  tileCoordKey,
+  type QueuedPoint,
+} from './canvasRuntime/shared';
+import { useCanvasBrushConfig } from './canvasRuntime/useCanvasBrushConfig';
+import { useCanvasImportIngress } from './canvasRuntime/useCanvasImportIngress';
+import { useCanvasCurvesRuntime } from './canvasRuntime/useCanvasCurvesRuntime';
+import { useCanvasGpuTransformPipeline } from './canvasRuntime/useCanvasGpuTransformPipeline';
+import { useCanvasFreeTransformRuntime } from './canvasRuntime/useCanvasFreeTransformRuntime';
+import { useCanvasMoveRuntime } from './canvasRuntime/useCanvasMoveRuntime';
+import { useCanvasTilingPreviewRuntime } from './canvasRuntime/useCanvasTilingPreviewRuntime';
+import { useCanvasGradientRuntime } from './canvasRuntime/useCanvasGradientRuntime';
+import { useCanvasGpuFillAndGradientCommit } from './canvasRuntime/useCanvasGpuFillAndGradientCommit';
 import './Canvas.css';
 import './TransformOverlay.css';
 import './StrokeSplineOverlay.css';
-const MIN_GRADIENT_GUIDE_SCALE = 0.0001;
-function isGpuResidencyLogEnabled(): boolean {
-  if (!import.meta.env.DEV || import.meta.env.MODE === 'test') return false;
-  if (typeof window === 'undefined') return false;
-  try {
-    const raw = window.localStorage.getItem('sutu.gpu.logResidency');
-    if (!raw) return false;
-    const normalized = raw.trim().toLowerCase();
-    return normalized === '1' || normalized === 'true' || normalized === 'on';
-  } catch {
-    return false;
-  }
-}
-const GPU_RESIDENCY_LOG_ENABLED = isGpuResidencyLogEnabled();
-function strokeGradientGuideLine(
-  ctx: CanvasRenderingContext2D,
-  start: { x: number; y: number },
-  end: { x: number; y: number },
-  color: string,
-  width: number
-): void {
-  ctx.strokeStyle = color;
-  ctx.lineWidth = width;
-  ctx.beginPath();
-  ctx.moveTo(start.x, start.y);
-  ctx.lineTo(end.x, end.y);
-  ctx.stroke();
-}
-function strokeGradientGuideCircle(
-  ctx: CanvasRenderingContext2D,
-  center: { x: number; y: number },
-  radius: number,
-  color: string,
-  width: number
-): void {
-  ctx.strokeStyle = color;
-  ctx.lineWidth = width;
-  ctx.beginPath();
-  ctx.arc(center.x, center.y, radius, 0, Math.PI * 2);
-  ctx.stroke();
-}
-function drawGradientGuideOverlay(
-  ctx: CanvasRenderingContext2D,
-  guide: NonNullable<GradientPreviewPayload['guide']>,
-  displayScale: number
-): void {
-  const safeScale = Math.max(displayScale, MIN_GRADIENT_GUIDE_SCALE);
-  const lineOuterWidth = 3 / safeScale;
-  const lineInnerWidth = 1.5 / safeScale;
-  const anchorRadius = 4.5 / safeScale;
-  const anchorCoreRadius = 1.6 / safeScale;
-  ctx.save();
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  strokeGradientGuideLine(ctx, guide.start, guide.end, 'rgba(255, 255, 255, 0.95)', lineOuterWidth);
-  strokeGradientGuideLine(ctx, guide.start, guide.end, 'rgba(0, 0, 0, 0.9)', lineInnerWidth);
-  if (guide.showAnchor) {
-    strokeGradientGuideCircle(
-      ctx,
-      guide.start,
-      anchorRadius,
-      'rgba(255, 255, 255, 0.95)',
-      lineOuterWidth
-    );
-    strokeGradientGuideCircle(ctx, guide.start, anchorRadius, 'rgba(0, 0, 0, 0.9)', lineInnerWidth);
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.9)';
-    ctx.beginPath();
-    ctx.arc(guide.start.x, guide.start.y, anchorCoreRadius, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.restore();
-}
-declare global {
-  interface Window {
-    __canvasFillLayer?: (color: string) => void;
-    __canvasClearSelection?: () => void;
-    __canvasCopyImage?: () => void | Promise<void>;
-    __canvasBeforeSelectionMutation?: () => void;
-    __canvasClearLayer?: () => void;
-    __getLayerImageData?: (layerId: string) => Promise<string | undefined>;
-    __getLayerImageBytes?: (layerId: string) => Promise<number[] | undefined>;
-    __getFlattenedImage?: () => Promise<string | undefined>;
-    __getFlattenedImageBytes?: () => Promise<number[] | undefined>;
-    __getThumbnail?: () => Promise<string | undefined>;
-    __getThumbnailBytes?: () => Promise<number[] | undefined>;
-    __loadLayerImages?: (
-      layersData: Array<{
-        id: string;
-        imageData?: string;
-        pngBytes?: Uint8Array | number[] | ArrayBuffer;
-        offsetX?: number;
-        offsetY?: number;
-        drawWidth?: number;
-        drawHeight?: number;
-        skipThumbnail?: boolean;
-        traceBridgePerf?: boolean;
-      }>,
-      benchmarkSessionId?: string
-    ) => Promise<void>;
-    __gpuBrushDebugRects?: boolean;
-    __gpuBrushUseBatchUnionRect?: boolean;
-    __gpuBrushDiag?: boolean;
-    __gpuBrushDiagCopyBytesThreshold?: number;
-    __gpuBrushDiagPendingMsThreshold?: number;
-    __gpuBrushDiagnostics?: () => unknown;
-    __gpuBrushDiagnosticsReset?: () => boolean;
-    __gpuLayerStackCacheStats?: () => unknown;
-    __gpuBrushCommitMetrics?: () => GpuBrushCommitMetricsSnapshot | null;
-    __gpuBrushCommitMetricsReset?: () => boolean;
-    __gpuBrushCommitReadbackMode?: () => GpuBrushCommitReadbackMode;
-    __gpuBrushCommitReadbackModeSet?: (mode: GpuBrushCommitReadbackMode) => boolean;
-    __gpuBrushNoReadbackPilot?: () => boolean;
-    __gpuBrushNoReadbackPilotSet?: (enabled: boolean) => boolean;
-    __gpuM0Baseline?: () => Promise<void>;
-    __strokeCaptureStart?: () => boolean;
-    __strokeCaptureStop?: () => StrokeCaptureData | null;
-    __strokeCaptureLast?: () => StrokeCaptureData | null;
-    __strokeCaptureReplay?: (
-      capture?: StrokeCaptureData | string,
-      options?: StrokeReplayOptions
-    ) => Promise<{ events: number; durationMs: number } | null>;
-    __strokeCaptureDownload?: (fileName?: string, capture?: StrokeCaptureData | string) => boolean;
-    __strokeCaptureSaveFixed?: (
-      capture?: StrokeCaptureData | string
-    ) => Promise<FixedStrokeCaptureSaveResult>;
-    __strokeCaptureLoadFixed?: () => Promise<FixedStrokeCaptureLoadResult | null>;
-    __gpuM4ParityGate?: (options?: {
-      seed?: number;
-      capture?: StrokeCaptureData | string;
-    }) => Promise<{
-      passed: boolean;
-      report: string;
-      cases: Array<{
-        caseId: string;
-        passed: boolean;
-        meanAbsDiff: number;
-        mismatchRatio: number;
-      }>;
-    }>;
-    __kritaPressureFullGate?: (options?: {
-      capture?: StrokeCaptureData | string;
-      baselineVersion?: string;
-      thresholdVersion?: string;
-    }) => Promise<{
-      overall: 'pass' | 'fail';
-      stage_gate: 'pass' | 'fail';
-      final_gate: 'pass' | 'fail';
-      fast_gate: 'pass' | 'fail';
-      blocking_failures: string[];
-      run_meta: { run_id: string };
-    }>;
-    __tabletInputTraceGet?: () => boolean;
-    __tabletInputTraceSet?: (enabled: boolean) => Promise<{
-      frontendEnabled: boolean;
-      backendEnabled: boolean;
-      traceFile: { baseDir: 'AppConfig'; relativePath: string };
-    }>;
-    __tabletInputTraceEnabled?: boolean;
-    __gpuSelectionPipelineV2?: () => boolean;
-    __gpuSelectionPipelineV2Set?: (enabled: boolean) => boolean;
-    __gpuTransformPipelineV1?: () => boolean;
-    __gpuTransformPipelineV1Set?: (enabled: boolean) => boolean;
-    __gpuTransformWarpV1?: () => boolean;
-    __gpuTransformWarpV1Set?: (enabled: boolean) => boolean;
-    __gpuTransformPipelineV1Metrics?: () => {
-      previewFrames: number;
-      avgPreviewMs: number;
-      commitCount: number;
-      avgCommitMs: number;
-      fallbackCount: number;
-      lastFallbackReason: string | null;
-    };
-    __gpuTransformDiag?: () => boolean;
-    __gpuTransformDiagSet?: (enabled: boolean) => boolean;
-    __gpuTransformDiagEvents?: () => GpuTransformDiagEvent[];
-    __gpuTransformDiagSnapshot?: () => GpuTransformDiagSnapshot;
-    __gpuTransformDiagReset?: () => boolean;
-    __brushTailTaperDebug?: () => StrokeFinalizeDebugSnapshot | null;
-    __brushStrokeFinalizeDebug?: () => StrokeFinalizeDebugSnapshot | null;
-    __canvasCurvesBeginSession?: () => CurvesSessionInfo | null;
-    __canvasCurvesPreview?: (
-      sessionId: string,
-      payload: CurvesPreviewPayload
-    ) => CurvesPreviewResult;
-    __canvasCurvesCommit?: (
-      sessionId: string,
-      payload: CurvesPreviewPayload,
-      request?: CurvesCommitRequest
-    ) => Promise<CurvesCommitResult>;
-    __canvasCurvesCancel?: (sessionId: string) => void;
-    __canvasOpenFreeTransform?: () => boolean;
-    __canvasCommitTransformBeforeLayerSwitch?: (nextLayerId: string) => Promise<boolean>;
-    __strokeDiagnostics?: {
-      onPointBuffered: () => void;
-      onStrokeStart: () => void;
-      onStrokeEnd: () => void;
-      onStateChange: (state: string) => void;
-    };
-    __classicShiftDiag?: boolean;
-  }
-}
-type QueuedPoint = {
-  x: number;
-  y: number;
-  pressure: number;
-  tiltX: number;
-  tiltY: number;
-  rotation: number;
-  timestampMs: number;
-  source: 'wintab' | 'macnative' | 'pointerevent';
-  phase: 'down' | 'move' | 'up' | 'hover';
-  hostTimeUs: number;
-  deviceTimeUs: number;
-  physicalXPx?: number;
-  physicalYPx?: number;
-  pointIndex: number;
-  sessionOwner?: 'dom_seeded' | 'native_fallback';
-  ingressPath?: 'pointerdown_seed' | 'native_tick' | 'native_pump_debug';
-  seedState?: 'seed_bound' | 'seed_empty' | 'seed_rejected';
-};
-const GPU_TILE_SIZE = 512;
-const GPU_LAYER_FORMAT: GPUTextureFormat = 'rgba8unorm';
-const TRANSFORM_DIRTY_TILE_GUARD_PX = 2;
-const MIN_GPU_HISTORY_BUDGET_BYTES = 256 * 1024 * 1024;
-const MAX_GPU_HISTORY_BUDGET_BYTES = 1024 * 1024 * 1024;
-const GPU_HISTORY_BUDGET_RATIO = 0.2;
-const ENABLE_GPU_CURVES = true;
-const TILING_PREVIEW_ACTIVE_FPS = 12;
-const TILING_PREVIEW_ACTIVE_INTERVAL_MS = 1000 / TILING_PREVIEW_ACTIVE_FPS;
-const TILING_PREVIEW_FRAME_BUDGET_MS = 6;
-const TILING_PREVIEW_OVER_BUDGET_STREAK_LIMIT = 6;
-interface CompositeClipRect {
-  left: number;
-  top: number;
-  right: number;
-  bottom: number;
-}
-interface CompositeRenderOptions {
-  clipRect?: CompositeClipRect | null;
-  forceCpu?: boolean;
-  movePreview?: CompositeMovePreview | null;
-  tilingPreviewMode?: 'normal' | 'force';
-  skipTilingPreviewRefresh?: boolean;
-}
-interface CompositeMovePreview {
-  layerId: string;
-  canvas: HTMLCanvasElement;
-  dirtyRect?: CompositeClipRect | null;
-}
-interface PendingSelectionAutoFillPreview {
-  path: SelectionPoint[];
-  color: string;
-  startedAt: number;
-}
-function isLineTool(tool: ToolType | null): boolean {
-  return tool === 'brush' || tool === 'eraser';
-}
-function tileCoordKey(x: number, y: number): string {
-  return `${x},${y}`;
-}
-function parseTileCoordKey(key: string): { x: number; y: number } | null {
-  const [xStr, yStr] = key.split(',');
-  if (xStr === undefined || yStr === undefined) return null;
-  const x = Number.parseInt(xStr, 10);
-  const y = Number.parseInt(yStr, 10);
-  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
-  return { x, y };
-}
-function resolveGpuHistoryBudgetBytes(residencyBudgetBytes: number): number {
-  return Math.min(
-    MAX_GPU_HISTORY_BUDGET_BYTES,
-    Math.max(
-      MIN_GPU_HISTORY_BUDGET_BYTES,
-      Math.floor(residencyBudgetBytes * GPU_HISTORY_BUDGET_RATIO)
-    )
-  );
-}
-function parseTrackedTileCoordKeys(tileKeys: Set<string>): Array<{ x: number; y: number }> {
-  const tiles: Array<{ x: number; y: number }> = [];
-  for (const key of tileKeys) {
-    const coord = parseTileCoordKey(key);
-    if (coord) {
-      tiles.push(coord);
-    }
-  }
-  return tiles;
-}
-function isEditableTarget(target: EventTarget | null): boolean {
-  if (!target) return false;
-  if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) return true;
-  return target instanceof HTMLElement && target.isContentEditable;
-}
-function clampNumber(value: number, min: number, max: number): number {
-  if (value < min) return min;
-  if (value > max) return max;
-  return value;
-}
-function resolveTileCoordsForRectWithFallback(
-  rect: { left: number; top: number; right: number; bottom: number } | null | undefined,
-  width: number,
-  height: number,
-  tileSize: number
-) {
-  const tiles = collectTileCoordsForRect(rect ?? null, width, height, tileSize);
-  if (tiles.length > 0) return tiles;
-  return collectTileCoordsForRect(null, width, height, tileSize);
-}
-function inflateTransformDirtyRect(
-  rect: Rect | null | undefined,
-  sourceEdgePaddingPx: number | undefined
-): Rect | null {
-  if (!rect) return null;
-  const rawPadding = sourceEdgePaddingPx ?? 0;
-  const safePadding = Number.isFinite(rawPadding) ? Math.max(0, rawPadding) : 0;
-  const inflatePx = Math.max(TRANSFORM_DIRTY_TILE_GUARD_PX, safePadding + 1);
-  return {
-    left: rect.left - inflatePx,
-    top: rect.top - inflatePx,
-    right: rect.right + inflatePx,
-    bottom: rect.bottom + inflatePx,
-  };
-}
 export function Canvas() {
   const { t } = useI18n();
   const pushToast = useToastStore((s) => s.pushToast);
@@ -491,7 +152,6 @@ export function Canvas() {
   const requestTilingPreviewRefreshRef = useRef<(mode?: 'normal' | 'force') => void>(() => {});
   const tilingPreviewUnsupportedToastSignatureRef = useRef<string | null>(null);
   const activeGpuTransformPreviewRef = useRef<FreeTransformGpuPreviewPayload | null>(null);
-  const lastPointerClientPosRef = useRef<{ x: number; y: number } | null>(null);
   const finalizeFloatingSelectionSessionRef = useRef<(reason?: string) => void>(() => undefined);
   const hasFloatingSelectionSessionRef = useRef<() => boolean>(() => false);
   const openFreeTransformRef = useRef<() => void>(() => undefined);
@@ -1606,251 +1266,30 @@ export function Canvas() {
     if (localRedoRef.current()) return;
     handleRedo();
   }, [handleRedo]);
-  const handleGpuTransformFallback = useCallback((reason: string, error?: unknown): void => {
-    logGpuTransformDiag('Canvas', 'handleGpuTransformFallback', {
-      reason,
-      hasError: error !== undefined,
-      errorName: error instanceof Error ? error.name : undefined,
-      errorMessage: error instanceof Error ? error.message : undefined,
-    });
-    activeGpuTransformPreviewRef.current = null;
-    const metrics = gpuTransformMetricsRef.current;
-    metrics.fallbackCount += 1;
-    metrics.lastFallbackReason = reason;
-    if (error !== undefined) {
-      console.warn('[TransformGpuFallback]', { reason, error });
-    } else {
-      console.warn('[TransformGpuFallback]', { reason });
-    }
-  }, []);
-  const resolveTransformDirtyTiles = useCallback(
-    (dirtyRect: Rect | null | undefined, sourceEdgePaddingPx?: number) => {
-      return resolveTileCoordsForRectWithFallback(
-        inflateTransformDirtyRect(dirtyRect, sourceEdgePaddingPx),
-        width,
-        height,
-        GPU_TILE_SIZE
-      );
-    },
-    [height, width]
-  );
-  const renderGpuTransformPreview = useCallback(
-    (payload: FreeTransformGpuPreviewPayload): boolean => {
-      const fail = (reason: string): false => {
-        logGpuTransformDiag('Canvas', 'renderGpuTransformPreview:fail', {
-          reason,
-          activeLayerId: payload.activeLayerId,
-          transformCount: payload.transforms.length,
-        });
-        return false;
-      };
-      logGpuTransformDiag('Canvas', 'renderGpuTransformPreview:start', {
-        activeLayerId: payload.activeLayerId,
-        transformCount: payload.transforms.length,
-      });
-      if (!gpuDisplayActive || !gpuTransformPipelineV1Enabled) {
-        return fail('pipeline-gate-disabled');
-      }
-      const gpuRenderer = gpuRendererRef.current;
-      const renderer = layerRendererRef.current;
-      if (!gpuRenderer || !renderer) return fail('renderer-unavailable');
-      if (payload.transforms.length !== 1) return fail('unsupported-transform-count');
-      const transform = payload.transforms[0];
-      if (!transform) return fail('missing-transform');
-      if (!transform.baseLayerCanvas) return fail('missing-base-layer-canvas');
-      if (payload.activeLayerId !== transform.layerId) return fail('active-layer-mismatch');
-      const startMs = performance.now();
-      try {
-        const visibleGpuLayers = getVisibleGpuRenderableLayers();
-        for (const visibleLayer of visibleGpuLayers) {
-          if (visibleLayer.id === transform.layerId) {
-            gpuRenderer.syncLayerTilesFromCanvas(
-              visibleLayer.id,
-              transform.baseLayerCanvas,
-              resolveTransformDirtyTiles(transform.dirtyRect, transform.sourceEdgePaddingPx)
-            );
-            continue;
-          }
-          const sourceLayer = renderer.getLayer(visibleLayer.id);
-          if (!sourceLayer) continue;
-          gpuRenderer.syncLayerFromCanvas(
-            visibleLayer.id,
-            sourceLayer.canvas,
-            visibleLayer.revision
-          );
-        }
-        gpuRenderer.renderLayerStackFrameWithTransformPreview({
-          layers: visibleGpuLayers,
-          activeLayerId: transform.layerId,
-          transforms: payload.transforms,
-          tilingPreviewEnabled: resolveGpuTilingPreviewEnabled(),
-        });
-        activeGpuTransformPreviewRef.current = payload;
-        const ctx = canvasRef.current?.getContext('2d');
-        ctx?.clearRect(0, 0, width, height);
-        gpuCanvasClearedForCpuRef.current = false;
-        const metrics = gpuTransformMetricsRef.current;
-        metrics.previewFrames += 1;
-        metrics.previewTotalMs += performance.now() - startMs;
-        logGpuTransformDiag('Canvas', 'renderGpuTransformPreview:success', {
-          layerId: transform.layerId,
-          quality: transform.quality,
-          dirtyRect: transform.dirtyRect,
-          durationMs: performance.now() - startMs,
-        });
-        return true;
-      } catch (error) {
-        console.warn('[TransformGpuPreview] Failed to render preview', error);
-        logGpuTransformDiag('Canvas', 'renderGpuTransformPreview:exception', {
-          layerId: transform.layerId,
-          errorName: error instanceof Error ? error.name : undefined,
-          errorMessage: error instanceof Error ? error.message : String(error),
-        });
-        return false;
-      }
-    },
-    [
-      getVisibleGpuRenderableLayers,
-      gpuDisplayActive,
-      gpuTransformPipelineV1Enabled,
-      height,
-      resolveGpuTilingPreviewEnabled,
-      resolveTransformDirtyTiles,
-      width,
-    ]
-  );
-  const clearGpuTransformPreview = useCallback(
-    (sourceIds?: readonly string[], reason: string = 'unspecified') => {
-      logGpuTransformDiag('Canvas', 'clearGpuTransformPreview', {
-        reason,
-        sourceIdCount: sourceIds?.length ?? 0,
-        hadActivePreview: !!activeGpuTransformPreviewRef.current,
-      });
-      const gpuRenderer = gpuRendererRef.current;
-      if (gpuRenderer) {
-        gpuRenderer.releaseTransformSources(sourceIds);
-      }
-      activeGpuTransformPreviewRef.current = null;
-    },
-    []
-  );
-  const commitGpuTransformWithReadback = useCallback(
-    async (params: FreeTransformGpuCommitPayload): Promise<boolean> => {
-      const fail = (reason: string): false => {
-        logGpuTransformDiag('Canvas', 'commitGpuTransformWithReadback:fail', {
-          reason,
-          layerId: params.layerId,
-        });
-        return false;
-      };
-      logGpuTransformDiag('Canvas', 'commitGpuTransformWithReadback:start', {
-        layerId: params.layerId,
-        dirtyRect: params.transform.dirtyRect,
-      });
-      if (!gpuDisplayActive || !gpuTransformPipelineV1Enabled) {
-        return fail('pipeline-gate-disabled');
-      }
-      const gpuRenderer = gpuRendererRef.current;
-      const renderer = layerRendererRef.current;
-      if (!gpuRenderer || !renderer) return fail('renderer-unavailable');
-      const layerState = layers.find((layer) => layer.id === params.layerId);
-      if (!layerState || layerState.locked || !layerState.visible) {
-        return fail('target-layer-not-editable');
-      }
-      const layer = renderer.getLayer(params.layerId);
-      if (!layer) return fail('layer-missing-in-renderer');
-      const startMs = performance.now();
-      try {
-        const visibleGpuLayers = getVisibleGpuRenderableLayers();
-        for (const visibleLayer of visibleGpuLayers) {
-          if (visibleLayer.id === params.layerId) {
-            gpuRenderer.syncLayerTilesFromCanvas(
-              visibleLayer.id,
-              params.baseLayerCanvas,
-              resolveTransformDirtyTiles(
-                params.transform.dirtyRect,
-                params.transform.sourceEdgePaddingPx
-              )
-            );
-            continue;
-          }
-          const sourceLayer = renderer.getLayer(visibleLayer.id);
-          if (!sourceLayer) continue;
-          gpuRenderer.syncLayerFromCanvas(
-            visibleLayer.id,
-            sourceLayer.canvas,
-            visibleLayer.revision
-          );
-        }
-        const committedTiles = gpuRenderer.commitTransform({
-          layerId: params.layerId,
-          transform: params.transform,
-          baseLayerCanvas: params.baseLayerCanvas,
-        });
-        if (committedTiles.length <= 0) return fail('no-tiles-committed');
-        await gpuRenderer.readbackTilesToLayer({
-          layerId: params.layerId,
-          tiles: committedTiles,
-          targetCtx: layer.ctx,
-        });
-        markLayerDirty(params.layerId);
-        compositeAndRender();
-        const metrics = gpuTransformMetricsRef.current;
-        metrics.commitCount += 1;
-        metrics.commitTotalMs += performance.now() - startMs;
-        logGpuTransformDiag('Canvas', 'commitGpuTransformWithReadback:success', {
-          layerId: params.layerId,
-          committedTiles: committedTiles.length,
-          durationMs: performance.now() - startMs,
-        });
-        return true;
-      } catch (error) {
-        console.warn('[TransformGpuCommit] Failed to commit transform', {
-          layerId: params.layerId,
-          error,
-        });
-        logGpuTransformDiag('Canvas', 'commitGpuTransformWithReadback:exception', {
-          layerId: params.layerId,
-          errorName: error instanceof Error ? error.name : undefined,
-          errorMessage: error instanceof Error ? error.message : String(error),
-        });
-        return false;
-      }
-    },
-    [
-      compositeAndRender,
-      getVisibleGpuRenderableLayers,
-      gpuDisplayActive,
-      gpuTransformPipelineV1Enabled,
-      layers,
-      markLayerDirty,
-      resolveTransformDirtyTiles,
-    ]
-  );
-  const transformGpuSelectionMask = useCallback(
-    (params: {
-      selectionMask: ImageData;
-      transform: FreeTransformGpuCommitPayload['transform'];
-    }): ImageData | null => {
-      if (!gpuDisplayActive || !gpuTransformPipelineV1Enabled) return null;
-      const gpuRenderer = gpuRendererRef.current;
-      if (!gpuRenderer) return null;
-      try {
-        return gpuRenderer.transformSelectionMask(params);
-      } catch (error) {
-        logGpuTransformDiag('Canvas', 'transformGpuSelectionMask:exception', {
-          errorName: error instanceof Error ? error.name : undefined,
-          errorMessage: error instanceof Error ? error.message : String(error),
-        });
-        return null;
-      }
-    },
-    [gpuDisplayActive, gpuTransformPipelineV1Enabled]
-  );
-  const setTransformToolbarSnapshot = useTransformToolbarStore((s) => s.setSnapshot);
-  const setTransformToolbarHandlers = useTransformToolbarStore((s) => s.setHandlers);
-  const resetTransformToolbar = useTransformToolbarStore((s) => s.reset);
-  const freeTransform = useFreeTransformTool({
+  const {
+    handleGpuTransformFallback,
+    renderGpuTransformPreview,
+    clearGpuTransformPreview,
+    commitGpuTransformWithReadback,
+    transformGpuSelectionMask,
+  } = useCanvasGpuTransformPipeline({
+    width,
+    height,
+    layers,
+    gpuDisplayActive,
+    gpuTransformPipelineV1Enabled,
+    canvasRef,
+    layerRendererRef,
+    gpuRendererRef,
+    activeGpuTransformPreviewRef,
+    gpuCanvasClearedForCpuRef,
+    gpuTransformMetricsRef,
+    getVisibleGpuRenderableLayers,
+    resolveGpuTilingPreviewEnabled,
+    markLayerDirty,
+    compositeAndRender,
+  });
+  const freeTransform = useCanvasFreeTransformRuntime({
     currentTool,
     setTool,
     activeLayerId,
@@ -1858,7 +1297,7 @@ export function Canvas() {
     layers,
     width,
     height,
-    scale: displayScale,
+    displayScale,
     layerRendererRef,
     gpuDisplayActive,
     onBeforeCanvasMutation,
@@ -1872,44 +1311,12 @@ export function Canvas() {
     clearGpuTransformPreview,
     transformGpuSelectionMask,
     onGpuTransformFallback: handleGpuTransformFallback,
-  });
-  useEffect(() => {
-    openFreeTransformRef.current = () => {
-      freeTransform.openSession();
-    };
-  }, [freeTransform]);
-  useEffect(() => {
-    setTransformToolbarHandlers({
-      onUndoLocal: freeTransform.handleLocalUndo,
-      onRedoLocal: freeTransform.handleLocalRedo,
-      onSetModeLock: freeTransform.setModeLock,
-      onSetLinkEnabled: freeTransform.setLinkEnabled,
-      onUpdateProperties: freeTransform.updateProperties,
-      onCommit: () => {
-        void freeTransform.commitSession({ restorePreviousTool: true });
-      },
-      onCancel: () => {
-        freeTransform.cancelSession({ restorePreviousTool: true });
-      },
-    });
-  }, [
-    freeTransform,
-    freeTransform.cancelSession,
-    freeTransform.commitSession,
-    freeTransform.handleLocalRedo,
-    freeTransform.handleLocalUndo,
-    freeTransform.setLinkEnabled,
-    freeTransform.setModeLock,
-    freeTransform.updateProperties,
-    setTransformToolbarHandlers,
-  ]);
-  useCanvasDebugBridge({
+    openFreeTransformRef,
+    activeGpuTransformPreviewRef,
     onBeforeSelectionMutation,
     gpuSelectionPipelineV2Enabled,
     setGpuSelectionPipelineV2Enabled,
-    gpuTransformPipelineV1Enabled,
     setGpuTransformPipelineV1Enabled,
-    gpuTransformWarpV1Enabled,
     setGpuTransformWarpV1Enabled,
     gpuTransformMetricsRef,
     isGpuTransformDiagEnabled,
@@ -1917,108 +1324,29 @@ export function Canvas() {
     getGpuTransformDiagEvents,
     getGpuTransformDiagSnapshot,
     resetGpuTransformDiagEvents,
-    openFreeTransform: freeTransform.openSession,
-    isFreeTransformActive: freeTransform.isActive,
-    commitFreeTransformSession: freeTransform.commitSession,
   });
-  useEffect(() => {
-    setTransformToolbarSnapshot({
-      isActive: freeTransform.isActive,
-      modeLock: freeTransform.session?.modeLock ?? 'auto',
-      linkEnabled: freeTransform.session?.linkEnabled ?? true,
-      displayBounds: freeTransform.displayBounds
-        ? {
-            x: freeTransform.displayBounds.x,
-            y: freeTransform.displayBounds.y,
-            width: freeTransform.displayBounds.width,
-            height: freeTransform.displayBounds.height,
-          }
-        : null,
-      displayAngleDeg: freeTransform.displayAngleDeg,
-      canLocalUndo: freeTransform.canLocalUndo,
-      canLocalRedo: freeTransform.canLocalRedo,
+  const { handleMovePointerDown, handleMovePointerMove, handleMovePointerUp } =
+    useCanvasMoveRuntime({
+      layerRendererRef,
+      currentTool,
+      layers,
+      activeLayerId,
+      width,
+      height,
+      displayScale,
+      offsetX,
+      offsetY,
+      containerRef,
+      setActiveLayer,
+      syncAllPendingGpuLayersToCpu,
+      captureBeforeImage,
+      saveStrokeToHistory,
+      markLayerDirty,
+      compositeAndRender,
+      updateThumbnail,
+      finalizeFloatingSelectionSessionRef,
+      hasFloatingSelectionSessionRef,
     });
-  }, [
-    freeTransform.canLocalRedo,
-    freeTransform.canLocalUndo,
-    freeTransform.displayAngleDeg,
-    freeTransform.displayBounds,
-    freeTransform.isActive,
-    freeTransform.session,
-    setTransformToolbarSnapshot,
-  ]);
-  useEffect(() => {
-    if (!freeTransform.isActive) {
-      if (activeGpuTransformPreviewRef.current) {
-        logGpuTransformDiag('Canvas', 'clear-active-transform-preview:on-transform-inactive');
-      }
-      activeGpuTransformPreviewRef.current = null;
-    }
-  }, [freeTransform.isActive]);
-  useEffect(() => {
-    return () => {
-      resetTransformToolbar();
-    };
-  }, [resetTransformToolbar]);
-  const {
-    handleMovePointerDown,
-    handleMovePointerMove,
-    handleMovePointerUp,
-    finalizeFloatingSelectionSession,
-    hasFloatingSelectionSession,
-  } = useMoveTool({
-    layerRendererRef,
-    currentTool,
-    layers,
-    activeLayerId,
-    width,
-    height,
-    setActiveLayer,
-    syncAllPendingGpuLayersToCpu,
-    captureBeforeImage,
-    saveStrokeToHistory,
-    markLayerDirty,
-    compositeAndRender,
-    updateThumbnail,
-    getVisibleCanvasRect: () => {
-      const container = containerRef.current;
-      if (!container || displayScale <= 0) return null;
-      const rect = container.getBoundingClientRect();
-      const left = Math.max(0, -offsetX / displayScale);
-      const top = Math.max(0, -offsetY / displayScale);
-      const right = Math.min(width, (rect.width - offsetX) / displayScale);
-      const bottom = Math.min(height, (rect.height - offsetY) / displayScale);
-      if (left >= right || top >= bottom) return null;
-      return { left, top, right, bottom };
-    },
-  });
-  finalizeFloatingSelectionSessionRef.current = finalizeFloatingSelectionSession;
-  hasFloatingSelectionSessionRef.current = hasFloatingSelectionSession;
-  const observedFloatingSessionLayerRef = useRef<string | null>(null);
-  const observedFloatingSessionSizeRef = useRef<{ width: number; height: number } | null>(null);
-  useEffect(() => {
-    const previousLayerId = observedFloatingSessionLayerRef.current;
-    if (previousLayerId === null) {
-      observedFloatingSessionLayerRef.current = activeLayerId;
-      return;
-    }
-    if (previousLayerId !== activeLayerId && hasFloatingSelectionSessionRef.current()) {
-      finalizeFloatingSelectionSessionRef.current('active-layer-changed');
-    }
-    observedFloatingSessionLayerRef.current = activeLayerId;
-  }, [activeLayerId]);
-  useEffect(() => {
-    const previousSize = observedFloatingSessionSizeRef.current;
-    if (!previousSize) {
-      observedFloatingSessionSizeRef.current = { width, height };
-      return;
-    }
-    const didSizeChange = previousSize.width !== width || previousSize.height !== height;
-    if (didSizeChange && hasFloatingSelectionSessionStore()) {
-      invalidateFloatingSelectionSession('canvas-size-changed');
-    }
-    observedFloatingSessionSizeRef.current = { width, height };
-  }, [height, width]);
   const handleSelectionCommitted = useCallback(
     async ({
       before,
@@ -2187,223 +1515,26 @@ export function Canvas() {
     trackPendingGpuCpuSyncTiles,
     schedulePendingGpuCpuSync,
   ]);
-  const commitSelectionFillGpu = useCallback(
-    async (params: ApplyGpuSelectionFillToActiveLayerParams): Promise<boolean> => {
-      const gpuRenderer = gpuRendererRef.current;
-      const renderer = layerRendererRef.current;
-      const fail = (message: string, extra?: Record<string, unknown>): false => {
-        if (extra) {
-          console.warn(`[SelectionAutoFillGpu] ${message}`, extra);
-        } else {
-          console.warn(`[SelectionAutoFillGpu] ${message}`);
-        }
-        return false;
-      };
-      if (!gpuRenderer || !renderer) return fail('GPU renderer unavailable');
-      const layerState = layers.find((layer) => layer.id === params.layerId);
-      if (!layerState || layerState.locked || !layerState.visible) {
-        return fail('target layer is not editable', {
-          layerId: params.layerId,
-          layerLocked: layerState?.locked ?? null,
-          layerVisible: layerState?.visible ?? null,
-        });
-      }
-      const selectionState = useSelectionStore.getState();
-      if (selectionState.selectionMaskPending) {
-        return fail('selection mask is still pending', {
-          layerId: params.layerId,
-        });
-      }
-      if (!selectionState.hasSelection || !selectionState.selectionMask) {
-        return fail('selection mask is missing', {
-          layerId: params.layerId,
-          hasSelection: selectionState.hasSelection,
-        });
-      }
-      const layer = renderer.getLayer(params.layerId);
-      if (!layer) {
-        return fail('target layer missing in renderer', {
-          layerId: params.layerId,
-        });
-      }
-      const historyStore = gpuStrokeHistoryStoreRef.current;
-      const historyEntryId =
-        params.historyMeta?.snapshotMode === 'gpu' ? params.historyMeta.entryId : null;
-      const finalizeHistory = () => {
-        if (historyStore && historyEntryId) {
-          historyStore.finalizeStroke(historyEntryId);
-        }
-      };
-      try {
-        // Ensure this commit uses the exact selection snapshot passed from commit workflow.
-        gpuRenderer.setSelectionMask(params.selectionMask);
-        const visibleGpuLayers = getVisibleGpuRenderableLayers();
-        for (const visibleLayer of visibleGpuLayers) {
-          const sourceLayer = renderer.getLayer(visibleLayer.id);
-          if (!sourceLayer) continue;
-          gpuRenderer.syncLayerFromCanvas(
-            visibleLayer.id,
-            sourceLayer.canvas,
-            visibleLayer.revision
-          );
-        }
-        const committedTiles = gpuRenderer.commitSelectionFill({
-          layerId: params.layerId,
-          fill: {
-            color: params.color,
-            opacity: params.opacity,
-            dirtyRect: params.dirtyRect,
-          },
-          baseLayerCanvas: layer.canvas,
-          historyCapture:
-            historyStore && historyEntryId
-              ? {
-                  entryId: historyEntryId,
-                  store: historyStore,
-                }
-              : undefined,
-        });
-        if (committedTiles.length === 0) {
-          return fail('no tiles committed', {
-            layerId: params.layerId,
-            dirtyRect: params.dirtyRect,
-          });
-        }
-        // Selection auto-fill needs immediate CPU canvas coherence for composite/thumbnail/history UX.
-        // Always read back committed tiles here to avoid stale CPU data clobbering GPU results.
-        const synced = await syncGpuLayerTilesToCpu(params.layerId, committedTiles);
-        if (!synced) {
-          return fail('readback sync failed after commit', {
-            layerId: params.layerId,
-            committedTileCount: committedTiles.length,
-          });
-        }
-        return true;
-      } catch (error) {
-        return fail('Failed to commit GPU selection fill', {
-          layerId: params.layerId,
-          error,
-        });
-      } finally {
-        finalizeHistory();
-      }
-    },
-    [getVisibleGpuRenderableLayers, layers, syncGpuLayerTilesToCpu]
-  );
+  const { commitSelectionFillGpu, commitGradientGpu } = useCanvasGpuFillAndGradientCommit({
+    layers,
+    gpuRendererRef,
+    layerRendererRef,
+    gpuStrokeHistoryStoreRef,
+    gpuCommitCoordinatorRef,
+    getVisibleGpuRenderableLayers,
+    syncGpuLayerTilesToCpu,
+    trackPendingGpuCpuSyncTiles,
+    schedulePendingGpuCpuSync,
+    onBeforeCanvasMutation,
+    captureBeforeImage,
+    getCapturedStrokeHistoryMeta,
+    discardCapturedStrokeHistory,
+    saveStrokeToHistory,
+    updateThumbnail,
+    compositeAndRender,
+    clearPendingGpuHistoryEntry,
+  });
   commitSelectionFillGpuRef.current = commitSelectionFillGpu;
-  const commitGradientGpu = useCallback(
-    async (
-      params: ApplyGradientToActiveLayerParams & { layerId: string; dirtyRect: Rect | null }
-    ): Promise<boolean> => {
-      const gpuRenderer = gpuRendererRef.current;
-      const renderer = layerRendererRef.current;
-      if (!gpuRenderer || !renderer) return false;
-      const layerState = layers.find((layer) => layer.id === params.layerId);
-      if (!layerState || layerState.locked || !layerState.visible) return false;
-      const selectionState = useSelectionStore.getState();
-      if (selectionState.selectionMaskPending) return false;
-      if (selectionState.hasSelection && !selectionState.selectionMask) return false;
-      const layer = renderer.getLayer(params.layerId);
-      if (!layer) return false;
-      onBeforeCanvasMutation?.();
-      await captureBeforeImage(true, true);
-      const historyStore = gpuStrokeHistoryStoreRef.current;
-      const capturedHistoryMeta = getCapturedStrokeHistoryMeta();
-      if (!capturedHistoryMeta || capturedHistoryMeta.layerId !== params.layerId) {
-        discardCapturedStrokeHistory();
-        return false;
-      }
-      const historyEntryId =
-        capturedHistoryMeta.snapshotMode === 'gpu' ? capturedHistoryMeta.entryId : null;
-      const readbackMode = gpuCommitCoordinatorRef.current?.getReadbackMode() ?? 'enabled';
-      const finalizeHistory = () => {
-        if (historyStore && historyEntryId) {
-          historyStore.finalizeStroke(historyEntryId);
-        }
-      };
-      try {
-        const visibleGpuLayers = getVisibleGpuRenderableLayers();
-        for (const visibleLayer of visibleGpuLayers) {
-          const sourceLayer = renderer.getLayer(visibleLayer.id);
-          if (!sourceLayer) continue;
-          gpuRenderer.syncLayerFromCanvas(
-            visibleLayer.id,
-            sourceLayer.canvas,
-            visibleLayer.revision
-          );
-        }
-        const gradientParams: GpuGradientRenderParams = {
-          shape: params.shape,
-          colorStops: params.colorStops,
-          opacityStops: params.opacityStops,
-          blendMode: params.blendMode,
-          opacity: params.opacity,
-          reverse: params.reverse,
-          dither: params.dither,
-          transparency: params.transparency,
-          foregroundColor: params.foregroundColor,
-          backgroundColor: params.backgroundColor,
-          start: params.start,
-          end: params.end,
-          dirtyRect: params.dirtyRect,
-        };
-        const committedTiles = gpuRenderer.commitGradient({
-          layerId: params.layerId,
-          gradient: gradientParams,
-          baseLayerCanvas: layer.canvas,
-          historyCapture:
-            historyStore && historyEntryId
-              ? {
-                  entryId: historyEntryId,
-                  store: historyStore,
-                }
-              : undefined,
-        });
-        if (committedTiles.length === 0) {
-          discardCapturedStrokeHistory();
-          return false;
-        }
-        if (readbackMode === 'enabled') {
-          await gpuRenderer.readbackTilesToLayer({
-            layerId: params.layerId,
-            tiles: committedTiles,
-            targetCtx: layer.ctx,
-          });
-        } else {
-          trackPendingGpuCpuSyncTiles(params.layerId, committedTiles);
-          schedulePendingGpuCpuSync(params.layerId);
-        }
-        saveStrokeToHistory();
-        updateThumbnail(params.layerId);
-        compositeAndRender();
-        return true;
-      } catch (error) {
-        discardCapturedStrokeHistory();
-        console.warn('[GradientGpu] Failed to commit GPU gradient', {
-          layerId: params.layerId,
-          error,
-        });
-        return false;
-      } finally {
-        finalizeHistory();
-        clearPendingGpuHistoryEntry();
-      }
-    },
-    [
-      captureBeforeImage,
-      clearPendingGpuHistoryEntry,
-      compositeAndRender,
-      discardCapturedStrokeHistory,
-      getCapturedStrokeHistoryMeta,
-      getVisibleGpuRenderableLayers,
-      layers,
-      onBeforeCanvasMutation,
-      saveStrokeToHistory,
-      schedulePendingGpuCpuSync,
-      trackPendingGpuCpuSyncTiles,
-      updateThumbnail,
-    ]
-  );
   const getGpuBrushCommitMetricsSnapshot = useCallback((): GpuBrushCommitMetricsSnapshot | null => {
     return gpuCommitCoordinatorRef.current?.getCommitMetricsSnapshot() ?? null;
   }, []);
@@ -2485,170 +1616,24 @@ export function Canvas() {
     gpuDisplayActive && tilingPreviewActive && gpuTilingPreviewRuntimeSupported;
   const gpuCanvasDisplayWidth = gpuTilingPreviewDisplayActive ? Math.max(1, width * 3) : width;
   const gpuCanvasDisplayHeight = gpuTilingPreviewDisplayActive ? Math.max(1, height * 3) : height;
-  const clearTilingPreviewCanvas = useCallback((): void => {
-    const previewCanvas = tilingPreviewCanvasRef.current;
-    if (!previewCanvas) return;
-    const ctx = previewCanvas.getContext('2d');
-    if (!ctx) return;
-    ctx.clearRect(0, 0, previewCanvas.width, previewCanvas.height);
-  }, []);
-  const drawTilingPreview = useCallback(
-    (mode: 'normal' | 'force'): boolean => {
-      if (!tilingPreviewActive) {
-        clearTilingPreviewCanvas();
-        return false;
-      }
-      const drawing = isDrawingRef.current;
-      if (gpuDisplayActive) {
-        // During active stroke, GPU preview is produced by renderGpuFrame(showScratch=true).
-        // Avoid forcing a non-scratch composite frame here, which can hide in-flight stroke preview.
-        if (drawing && mode !== 'force') {
-          return false;
-        }
-        const shouldRenderGpuPreview = resolveGpuTilingPreviewEnabled(mode);
-        if (!shouldRenderGpuPreview) {
-          return false;
-        }
-        const startMs = performance.now();
-        compositeAndRender({
-          tilingPreviewMode: mode,
-          skipTilingPreviewRefresh: true,
-        });
-        const elapsedMs = performance.now() - startMs;
-        if (mode === 'normal' && drawing) {
-          if (elapsedMs > TILING_PREVIEW_FRAME_BUDGET_MS) {
-            tilingPreviewOverBudgetStreakRef.current += 1;
-          } else {
-            tilingPreviewOverBudgetStreakRef.current = 0;
-          }
-          if (tilingPreviewOverBudgetStreakRef.current >= TILING_PREVIEW_OVER_BUDGET_STREAK_LIMIT) {
-            tilingPreviewStrokeEndOnlyRef.current = true;
-          }
-        } else if (!drawing) {
-          tilingPreviewOverBudgetStreakRef.current = 0;
-        }
-        return true;
-      }
-      const previewCanvas = tilingPreviewCanvasRef.current;
-      if (!previewCanvas) return false;
-      const sourceCanvas = canvasRef.current;
-      if (!sourceCanvas || width <= 0 || height <= 0) {
-        clearTilingPreviewCanvas();
-        return false;
-      }
-      const ctx = previewCanvas.getContext('2d');
-      if (!ctx) return false;
-      resizeTilingPreviewCanvas(previewCanvas, width, height);
-      const startMs = performance.now();
-      drawTilingPreviewFrame({
-        ctx,
-        source: sourceCanvas,
-        width,
-        height,
-      });
-      const elapsedMs = performance.now() - startMs;
-      if (mode === 'normal' && drawing) {
-        if (elapsedMs > TILING_PREVIEW_FRAME_BUDGET_MS) {
-          tilingPreviewOverBudgetStreakRef.current += 1;
-        } else {
-          tilingPreviewOverBudgetStreakRef.current = 0;
-        }
-        if (tilingPreviewOverBudgetStreakRef.current >= TILING_PREVIEW_OVER_BUDGET_STREAK_LIMIT) {
-          tilingPreviewStrokeEndOnlyRef.current = true;
-        }
-      } else if (!drawing) {
-        tilingPreviewOverBudgetStreakRef.current = 0;
-      }
-      return true;
-    },
-    [
-      clearTilingPreviewCanvas,
-      compositeAndRender,
-      gpuDisplayActive,
-      height,
-      resolveGpuTilingPreviewEnabled,
-      tilingPreviewActive,
-      width,
-    ]
-  );
-  const requestTilingPreviewRefresh = useCallback(
-    (mode: 'normal' | 'force' = 'normal'): void => {
-      if (!tilingPreviewActive) {
-        clearTilingPreviewCanvas();
-        return;
-      }
-      if (mode === 'force') {
-        drawTilingPreview('force');
-        return;
-      }
-      if (tilingPreviewRefreshRafRef.current !== null) {
-        return;
-      }
-      tilingPreviewRefreshRafRef.current = requestAnimationFrame(() => {
-        tilingPreviewRefreshRafRef.current = null;
-        drawTilingPreview('normal');
-      });
-    },
-    [clearTilingPreviewCanvas, drawTilingPreview, tilingPreviewActive]
-  );
-  useEffect(() => {
-    requestTilingPreviewRefreshRef.current = requestTilingPreviewRefresh;
-  }, [requestTilingPreviewRefresh]);
-  const cancelTilingPreviewRafs = useCallback(() => {
-    if (tilingPreviewLoopRafRef.current !== null) {
-      cancelAnimationFrame(tilingPreviewLoopRafRef.current);
-      tilingPreviewLoopRafRef.current = null;
-    }
-    if (tilingPreviewRefreshRafRef.current !== null) {
-      cancelAnimationFrame(tilingPreviewRefreshRafRef.current);
-      tilingPreviewRefreshRafRef.current = null;
-    }
-  }, []);
-  const resetTilingPreviewRuntimeState = useCallback(() => {
-    tilingPreviewStrokeEndOnlyRef.current = false;
-    tilingPreviewOverBudgetStreakRef.current = 0;
-    tilingPreviewLastDrawingRef.current = false;
-    tilingPreviewLastFrameMsRef.current = 0;
-  }, []);
-  useEffect(() => {
-    if (!tilingPreviewActive) {
-      resetTilingPreviewRuntimeState();
-      cancelTilingPreviewRafs();
-      clearTilingPreviewCanvas();
-      return;
-    }
-    requestTilingPreviewRefresh('force');
-    const loop = (now: number) => {
-      const drawing = isDrawingRef.current;
-      if (drawing) {
-        if (!tilingPreviewStrokeEndOnlyRef.current) {
-          const lastFrameMs = tilingPreviewLastFrameMsRef.current;
-          if (lastFrameMs === 0 || now - lastFrameMs >= TILING_PREVIEW_ACTIVE_INTERVAL_MS) {
-            tilingPreviewLastFrameMsRef.current = now;
-            drawTilingPreview('normal');
-          }
-        }
-      } else {
-        if (tilingPreviewLastDrawingRef.current) {
-          resetTilingPreviewRuntimeState();
-          drawTilingPreview('force');
-        }
-      }
-      tilingPreviewLastDrawingRef.current = drawing;
-      tilingPreviewLoopRafRef.current = requestAnimationFrame(loop);
-    };
-    tilingPreviewLoopRafRef.current = requestAnimationFrame(loop);
-    return () => {
-      cancelTilingPreviewRafs();
-    };
-  }, [
-    cancelTilingPreviewRafs,
-    clearTilingPreviewCanvas,
-    drawTilingPreview,
-    requestTilingPreviewRefresh,
-    resetTilingPreviewRuntimeState,
+  useCanvasTilingPreviewRuntime({
     tilingPreviewActive,
-  ]);
+    gpuDisplayActive,
+    width,
+    height,
+    canvasRef,
+    tilingPreviewCanvasRef,
+    isDrawingRef,
+    tilingPreviewLoopRafRef,
+    tilingPreviewRefreshRafRef,
+    tilingPreviewLastFrameMsRef,
+    tilingPreviewOverBudgetStreakRef,
+    tilingPreviewStrokeEndOnlyRef,
+    tilingPreviewLastDrawingRef,
+    requestTilingPreviewRefreshRef,
+    resolveGpuTilingPreviewEnabled,
+    compositeAndRender,
+  });
   const exportGpuLayerImageData = useCallback(
     async (layerId: string): Promise<ImageData | null> => {
       const gpuRenderer = gpuRendererRef.current;
@@ -2827,68 +1812,14 @@ export function Canvas() {
       container.removeEventListener('wheel', handleWheel);
     };
   }, [handleWheel]);
-  // Build brush render config for the three-level pipeline
-  const getBrushConfig = useCallback((): BrushRenderConfig => {
-    const activeLayer = activeLayerId ? layers.find((layer) => layer.id === activeLayerId) : null;
-    const isBackgroundLayer = activeLayer?.isBackground === true;
-    const isEraser = currentTool === 'eraser';
-    const shouldPaintBackgroundColor =
-      isEraser && isBackgroundLayer && eraserBackgroundMode === 'background-color';
-    let strokeCompositeMode: 'paint' | 'erase' = 'paint';
-    let strokeColor = brushColor;
-    if (isEraser) {
-      strokeCompositeMode = shouldPaintBackgroundColor ? 'paint' : 'erase';
-      strokeColor = shouldPaintBackgroundColor ? backgroundFillColor : brushColor;
-    }
-    return {
-      size: currentSize,
-      flow: brushFlow,
-      opacity: brushOpacity,
-      hardness: brushHardness,
-      maskType: brushMaskType,
-      spacing: brushSpacing,
-      roundness: brushRoundness,
-      angle: brushAngle,
-      color: strokeColor,
-      backgroundColor,
-      pressureSizeEnabled,
-      pressureFlowEnabled,
-      pressureOpacityEnabled,
-      globalPressureLut,
-      maxBrushSpeedPxPerMs,
-      brushSpeedSmoothingSamples,
-      pressureInputGuaranteesDab,
-      toolSmoothingMode,
-      pressureCurve,
-      texture: brushTexture,
-      shapeDynamicsEnabled,
-      shapeDynamics,
-      scatterEnabled,
-      scatter,
-      colorDynamicsEnabled,
-      colorDynamics,
-      wetEdgeEnabled,
-      wetEdge,
-      buildupEnabled,
-      transferEnabled,
-      transfer,
-      textureEnabled,
-      textureSettings,
-      noiseEnabled,
-      noiseSize: LOCKED_NOISE_SETTINGS.size,
-      noiseSizeJitter: LOCKED_NOISE_SETTINGS.sizeJitter,
-      noiseDensityJitter: LOCKED_NOISE_SETTINGS.densityJitter,
-      dualBrushEnabled,
-      dualBrush,
-      tilingEnabled,
-      strokeCompositeMode,
-      selectionHandledByGpu:
-        gpuDisplayActive &&
-        gpuSelectionPipelineV2Enabled &&
-        !selectionMaskPending &&
-        (!hasSelection || !!selectionMask),
-    };
-  }, [
+  const { getBrushConfig, splineLiveBrushSyncToken } = useCanvasBrushConfig({
+    activeLayerId,
+    layers,
+    currentTool,
+    eraserBackgroundMode,
+    brushColor,
+    backgroundFillColor,
+    backgroundColor,
     currentSize,
     brushFlow,
     brushOpacity,
@@ -2897,13 +1828,6 @@ export function Canvas() {
     brushSpacing,
     brushRoundness,
     brushAngle,
-    brushColor,
-    backgroundFillColor,
-    backgroundColor,
-    currentTool,
-    eraserBackgroundMode,
-    activeLayerId,
-    layers,
     pressureSizeEnabled,
     pressureFlowEnabled,
     pressureOpacityEnabled,
@@ -2936,28 +1860,7 @@ export function Canvas() {
     hasSelection,
     selectionMask,
     selectionMaskPending,
-  ]);
-  const splineLiveBrushSyncToken = useMemo(
-    () =>
-      JSON.stringify({
-        size: currentSize,
-        flow: brushFlow,
-        opacity: brushOpacity,
-        color: brushColor,
-        tool: currentTool,
-        eraserMode: eraserBackgroundMode,
-        bgFill: backgroundFillColor,
-      }),
-    [
-      currentSize,
-      brushFlow,
-      brushOpacity,
-      brushColor,
-      currentTool,
-      eraserBackgroundMode,
-      backgroundFillColor,
-    ]
-  );
+  });
   const {
     finishCurrentStroke,
     initializeBrushStroke,
@@ -3126,80 +2029,13 @@ export function Canvas() {
       openFreeTransformRef.current();
     },
   });
-  const resolveImportAnchorPoint = useCallback(
-    (clientX: number, clientY: number): { x: number; y: number } | null => {
-      const canvas = canvasRef.current;
-      if (!canvas) return null;
-      const rect = canvas.getBoundingClientRect();
-      if (
-        clientX < rect.left ||
-        clientX > rect.right ||
-        clientY < rect.top ||
-        clientY > rect.bottom
-      ) {
-        return null;
-      }
-      const point = clientToCanvasPoint(canvas, clientX, clientY);
-      const maxX = Math.max(0, width - 1);
-      const maxY = Math.max(0, height - 1);
-      return {
-        x: clampNumber(Math.round(point.x), 0, maxX),
-        y: clampNumber(Math.round(point.y), 0, maxY),
-      };
-    },
-    [height, width]
-  );
-  useEffect(() => {
-    const handlePointerTracking = (event: PointerEvent): void => {
-      lastPointerClientPosRef.current = { x: event.clientX, y: event.clientY };
-    };
-    window.addEventListener('pointermove', handlePointerTracking, { passive: true });
-    window.addEventListener('pointerdown', handlePointerTracking, { passive: true });
-    return () => {
-      window.removeEventListener('pointermove', handlePointerTracking);
-      window.removeEventListener('pointerdown', handlePointerTracking);
-    };
-  }, []);
-  useEffect(() => {
-    const hasFilePayload = (event: DragEvent): boolean => {
-      const types = event.dataTransfer?.types;
-      if (!types) return false;
-      return Array.from(types).includes('Files');
-    };
-    const handleWindowDragOver = (event: DragEvent): void => {
-      if (!hasFilePayload(event)) return;
-      event.preventDefault();
-    };
-    const handleWindowDrop = (event: DragEvent): void => {
-      if (!hasFilePayload(event)) return;
-      event.preventDefault();
-      const droppedFiles = Array.from(event.dataTransfer?.files ?? []);
-      if (droppedFiles.length === 0) return;
-      const anchorPoint = resolveImportAnchorPoint(event.clientX, event.clientY);
-      void handleImportImageFiles(droppedFiles, { anchorPoint });
-    };
-    const handleWindowPaste = (event: ClipboardEvent): void => {
-      if (isEditableTarget(event.target)) return;
-      event.preventDefault();
-      const lastPointer = lastPointerClientPosRef.current;
-      const anchorPoint = lastPointer
-        ? resolveImportAnchorPoint(lastPointer.x, lastPointer.y)
-        : null;
-      void handlePasteImageAsNewLayer({
-        clipboardData: event.clipboardData,
-        anchorPoint,
-        allowSystemClipboardRead: false,
-      });
-    };
-    window.addEventListener('dragover', handleWindowDragOver);
-    window.addEventListener('drop', handleWindowDrop);
-    window.addEventListener('paste', handleWindowPaste);
-    return () => {
-      window.removeEventListener('dragover', handleWindowDragOver);
-      window.removeEventListener('drop', handleWindowDrop);
-      window.removeEventListener('paste', handleWindowPaste);
-    };
-  }, [handleImportImageFiles, handlePasteImageAsNewLayer, resolveImportAnchorPoint]);
+  useCanvasImportIngress({
+    canvasRef,
+    width,
+    height,
+    handleImportImageFiles,
+    handlePasteImageAsNewLayer,
+  });
   const cursorBrushTexture = useMemo(
     () =>
       brushTexture
@@ -3237,415 +2073,48 @@ export function Canvas() {
     splineEditActive: isLastStrokeSplineEditingActive(),
     splineHoverHandle: strokeSplineHoverHandle,
   });
-  const clearGradientPreview = useCallback(() => {
-    const overlay = gradientPreviewCanvasRef.current;
-    if (!overlay) return;
-    const ctx = overlay.getContext('2d');
-    if (!ctx) return;
-    ctx.clearRect(0, 0, width, height);
-  }, [height, width]);
-  const renderGradientPreview = useCallback(
-    (payload: GradientPreviewPayload) => {
-      const overlay = gradientPreviewCanvasRef.current;
-      if (!overlay) return;
-      const ctx = overlay.getContext('2d');
-      if (!ctx) return;
-      ctx.clearRect(0, 0, width, height);
-      if (payload.previewLayerCanvas) {
-        const renderer = layerRendererRef.current;
-        if (renderer) {
-          const compositePreview = renderer.composite(undefined, undefined, {
-            activeLayerId: payload.layerId,
-            canvas: payload.previewLayerCanvas,
-          });
-          ctx.drawImage(compositePreview, 0, 0);
-        }
-      }
-      const guide = payload.guide;
-      if (!guide) return;
-      drawGradientGuideOverlay(ctx, guide, displayScale);
-    },
-    [displayScale, height, width]
-  );
-  const renderGpuGradientPreview = useCallback(
-    (payload: {
-      layerId: string;
-      gradientParams: ApplyGradientToActiveLayerParams;
-      dirtyRect: Rect | null;
-    }) => {
-      if (!gpuDisplayActive) return;
-      const gpuRenderer = gpuRendererRef.current;
-      const renderer = layerRendererRef.current;
-      if (!gpuRenderer || !renderer) return;
-      const visibleGpuLayers = getVisibleGpuRenderableLayers();
-      for (const visibleLayer of visibleGpuLayers) {
-        const layer = renderer.getLayer(visibleLayer.id);
-        if (!layer) continue;
-        gpuRenderer.syncLayerFromCanvas(visibleLayer.id, layer.canvas, visibleLayer.revision);
-      }
-      gpuRenderer.renderLayerStackFrameWithGradientPreview({
-        layers: visibleGpuLayers,
-        activeLayerId: payload.layerId,
-        tilingPreviewEnabled: resolveGpuTilingPreviewEnabled(),
-        gradient: {
-          shape: payload.gradientParams.shape,
-          colorStops: payload.gradientParams.colorStops,
-          opacityStops: payload.gradientParams.opacityStops,
-          blendMode: payload.gradientParams.blendMode,
-          opacity: payload.gradientParams.opacity,
-          reverse: payload.gradientParams.reverse,
-          dither: payload.gradientParams.dither,
-          transparency: payload.gradientParams.transparency,
-          foregroundColor: payload.gradientParams.foregroundColor,
-          backgroundColor: payload.gradientParams.backgroundColor,
-          start: payload.gradientParams.start,
-          end: payload.gradientParams.end,
-          dirtyRect: payload.dirtyRect,
-        },
-      });
-    },
-    [getVisibleGpuRenderableLayers, gpuDisplayActive, resolveGpuTilingPreviewEnabled]
-  );
-  const clearGpuGradientPreview = useCallback(() => {
-    if (!gpuDisplayActive) return;
-    compositeAndRender();
-  }, [compositeAndRender, gpuDisplayActive]);
-  const renderCurvesPreviewCpu = useCallback(
-    (session: CurvesSessionState, payload: CurvesPreviewPayload) => {
-      const renderer = layerRendererRef.current;
-      if (!renderer) return;
-      if (!payload.previewEnabled) {
-        clearGradientPreview();
-        return;
-      }
-      const luts = curvesPayloadToLuts(payload);
-      const previewImage = applyCurvesToImageData({
-        baseImageData: session.baseImageData,
-        luts,
-        selectionMask: session.selectionMask,
-      });
-      const previewCtx = session.previewCanvas.getContext('2d');
-      if (!previewCtx) return;
-      previewCtx.putImageData(previewImage, 0, 0);
-      const overlay = gradientPreviewCanvasRef.current;
-      if (!overlay) return;
-      const overlayCtx = overlay.getContext('2d');
-      if (!overlayCtx) return;
-      overlayCtx.clearRect(0, 0, width, height);
-      const composed = renderer.composite(undefined, undefined, {
-        activeLayerId: session.layerId,
-        canvas: session.previewCanvas,
-      });
-      overlayCtx.drawImage(composed, 0, 0);
-    },
-    [clearGradientPreview, height, width]
-  );
-  const renderCurvesPreviewGpu = useCallback(
-    (session: CurvesSessionState, payload: CurvesPreviewPayload) => {
-      if (!payload.previewEnabled) {
-        compositeAndRender();
-        return;
-      }
-      if (!gpuDisplayActive) {
-        throw new Error('GPU display path inactive');
-      }
-      const gpuRenderer = gpuRendererRef.current;
-      const renderer = layerRendererRef.current;
-      if (!gpuRenderer || !renderer) {
-        throw new Error('GPU renderer unavailable');
-      }
-      const visibleGpuLayers = getVisibleGpuRenderableLayers();
-      for (const visibleLayer of visibleGpuLayers) {
-        const layer = renderer.getLayer(visibleLayer.id);
-        if (!layer) continue;
-        gpuRenderer.syncLayerFromCanvas(visibleLayer.id, layer.canvas, visibleLayer.revision);
-      }
-      const dirtyRect = resolveSelectionDirtyRect(width, height, session.selectionBounds);
-      const luts = curvesPayloadToLuts(payload);
-      const curvesParams: GpuCurvesRenderParams = {
-        rgbLut: luts.rgb,
-        redLut: luts.red,
-        greenLut: luts.green,
-        blueLut: luts.blue,
-        dirtyRect,
-      };
-      gpuRenderer.renderLayerStackFrameWithCurvesPreview({
-        layers: visibleGpuLayers,
-        activeLayerId: session.layerId,
-        curves: curvesParams,
-        tilingPreviewEnabled: resolveGpuTilingPreviewEnabled(),
-      });
-    },
-    [
-      compositeAndRender,
-      getVisibleGpuRenderableLayers,
-      gpuDisplayActive,
-      height,
-      resolveGpuTilingPreviewEnabled,
-      width,
-    ]
-  );
-  const restoreGpuSelectionMaskFromStore = useCallback(() => {
-    const gpuRenderer = gpuRendererRef.current;
-    if (!gpuRenderer) return;
-    gpuRenderer.setSelectionMask(selectionMask ?? null);
-  }, [selectionMask]);
-  const applyCurvesSessionSelectionMask = useCallback((mask: ImageData | null) => {
-    gpuRendererRef.current?.setSelectionMask(mask);
-  }, []);
-  const clearCurvesPreviewVisual = useCallback(() => {
-    clearGradientPreview();
-    if (gpuDisplayActive) {
-      compositeAndRender();
-    }
-  }, [clearGradientPreview, compositeAndRender, gpuDisplayActive]);
-  const commitCurvesGpu = useCallback(
-    async (
-      session: CurvesSessionState,
-      payload: CurvesPreviewPayload
-    ): Promise<CurvesCommitResult> => {
-      const gpuRenderer = gpuRendererRef.current;
-      const renderer = layerRendererRef.current;
-      if (!gpuRenderer || !renderer) {
-        return {
-          ok: false,
-          canForceCpuCommit: true,
-          error: createCurvesRuntimeError({
-            code: 'GPU_COMMIT_FAILED',
-            stage: 'commit',
-            message: 'GPU 提交前置条件不满足。',
-          }),
-        };
-      }
-      const layerState = layers.find((layer) => layer.id === session.layerId);
-      if (!layerState || layerState.locked || !layerState.visible) {
-        return {
-          ok: false,
-          canForceCpuCommit: false,
-          error: createCurvesRuntimeError({
-            code: 'GPU_COMMIT_FAILED',
-            stage: 'commit',
-            message: '当前图层不可提交（锁定或不可见）。',
-          }),
-        };
-      }
-      const layer = renderer.getLayer(session.layerId);
-      if (!layer) {
-        return {
-          ok: false,
-          canForceCpuCommit: false,
-          error: createCurvesRuntimeError({
-            code: 'GPU_COMMIT_FAILED',
-            stage: 'commit',
-            message: '目标图层不存在。',
-          }),
-        };
-      }
-      onBeforeCanvasMutation?.();
-      const readbackMode = gpuCommitCoordinatorRef.current?.getReadbackMode() ?? 'enabled';
-      try {
-        const visibleGpuLayers = getVisibleGpuRenderableLayers();
-        for (const visibleLayer of visibleGpuLayers) {
-          const sourceLayer = renderer.getLayer(visibleLayer.id);
-          if (!sourceLayer) continue;
-          gpuRenderer.syncLayerFromCanvas(
-            visibleLayer.id,
-            sourceLayer.canvas,
-            visibleLayer.revision
-          );
-        }
-        const dirtyRect = resolveSelectionDirtyRect(width, height, session.selectionBounds);
-        const luts = curvesPayloadToLuts(payload);
-        const curvesParams: GpuCurvesRenderParams = {
-          rgbLut: luts.rgb,
-          redLut: luts.red,
-          greenLut: luts.green,
-          blueLut: luts.blue,
-          dirtyRect,
-        };
-        const committedTiles = gpuRenderer.commitCurves({
-          layerId: session.layerId,
-          curves: curvesParams,
-          baseLayerCanvas: layer.canvas,
-        });
-        if (committedTiles.length === 0) {
-          discardCapturedStrokeHistory();
-          return {
-            ok: false,
-            canForceCpuCommit: true,
-            error: createCurvesRuntimeError({
-              code: 'GPU_COMMIT_FAILED',
-              stage: 'commit',
-              message: 'GPU 曲线提交未生成有效 tile。',
-            }),
-          };
-        }
-        if (readbackMode === 'enabled') {
-          await gpuRenderer.readbackTilesToLayer({
-            layerId: session.layerId,
-            tiles: committedTiles,
-            targetCtx: layer.ctx,
-          });
-        } else {
-          trackPendingGpuCpuSyncTiles(session.layerId, committedTiles);
-          schedulePendingGpuCpuSync(session.layerId);
-        }
-        useHistoryStore.getState().pushStroke({
-          layerId: session.layerId,
-          entryId: session.sessionId,
-          snapshotMode: 'cpu',
-          beforeImage: cloneCurvesSessionImageData(session.baseImageData),
-        });
-        useDocumentStore.getState().markDirty();
-        updateThumbnail(session.layerId);
-        compositeAndRender();
-        return {
-          ok: true,
-          appliedMode: 'gpu',
-          canForceCpuCommit: false,
-        };
-      } catch (error) {
-        console.error('[CurvesGpuFailFast]', {
-          sessionId: session.sessionId,
-          layerId: session.layerId,
-          stage: 'commit',
-          code: 'GPU_COMMIT_FAILED',
-          error,
-        });
-        return {
-          ok: false,
-          canForceCpuCommit: true,
-          error: createCurvesRuntimeError({
-            code: 'GPU_COMMIT_FAILED',
-            stage: 'commit',
-            message: 'GPU 曲线提交失败。',
-            error,
-          }),
-        };
-      } finally {
-        clearPendingGpuHistoryEntry();
-        restoreGpuSelectionMaskFromStore();
-      }
-    },
-    [
-      clearPendingGpuHistoryEntry,
-      compositeAndRender,
-      discardCapturedStrokeHistory,
-      getVisibleGpuRenderableLayers,
-      height,
-      layers,
-      onBeforeCanvasMutation,
-      restoreGpuSelectionMaskFromStore,
-      schedulePendingGpuCpuSync,
-      trackPendingGpuCpuSyncTiles,
-      updateThumbnail,
-      width,
-    ]
-  );
-  const commitCurvesCpu = useCallback(
-    async (
-      session: CurvesSessionState,
-      payload: CurvesPreviewPayload
-    ): Promise<CurvesCommitResult> => {
-      const renderer = layerRendererRef.current;
-      if (!renderer) {
-        return {
-          ok: false,
-          canForceCpuCommit: false,
-          error: createCurvesRuntimeError({
-            code: 'CPU_COMMIT_FAILED',
-            stage: 'commit',
-            message: 'CPU 提交前置条件不满足。',
-          }),
-        };
-      }
-      const layerState = layers.find((layer) => layer.id === session.layerId);
-      if (!layerState || layerState.locked || !layerState.visible) {
-        return {
-          ok: false,
-          canForceCpuCommit: false,
-          error: createCurvesRuntimeError({
-            code: 'CPU_COMMIT_FAILED',
-            stage: 'commit',
-            message: '当前图层不可提交（锁定或不可见）。',
-          }),
-        };
-      }
-      try {
-        onBeforeCanvasMutation?.();
-        const luts = curvesPayloadToLuts(payload);
-        const nextImage = applyCurvesToImageData({
-          baseImageData: session.baseImageData,
-          luts,
-          selectionMask: session.selectionMask,
-        });
-        renderer.setLayerImageData(session.layerId, nextImage);
-        useHistoryStore.getState().pushStroke({
-          layerId: session.layerId,
-          entryId: session.sessionId,
-          snapshotMode: 'cpu',
-          beforeImage: cloneCurvesSessionImageData(session.baseImageData),
-        });
-        useDocumentStore.getState().markDirty();
-        markLayerDirty(session.layerId);
-        updateThumbnail(session.layerId);
-        compositeAndRender();
-      } catch (error) {
-        console.error('[CurvesGpuFailFast]', {
-          sessionId: session.sessionId,
-          layerId: session.layerId,
-          stage: 'commit',
-          code: 'CPU_COMMIT_FAILED',
-          error,
-        });
-        return {
-          ok: false,
-          canForceCpuCommit: false,
-          error: createCurvesRuntimeError({
-            code: 'CPU_COMMIT_FAILED',
-            stage: 'commit',
-            message: 'CPU 曲线提交失败。',
-            error,
-          }),
-        };
-      }
-      return {
-        ok: true,
-        appliedMode: 'cpu',
-        canForceCpuCommit: false,
-      };
-    },
-    [
-      compositeAndRender,
-      layerRendererRef,
-      layers,
-      markLayerDirty,
-      onBeforeCanvasMutation,
-      updateThumbnail,
-    ]
-  );
-  const { hasActiveCurvesSession } = useCurvesSessionController({
+  const {
+    clearGradientPreview,
+    renderGradientPreview,
+    renderGpuGradientPreview,
+    clearGpuGradientPreview,
+  } = useCanvasGradientRuntime({
+    width,
+    height,
+    displayScale,
+    gpuDisplayActive,
+    gradientPreviewCanvasRef,
+    layerRendererRef,
+    gpuRendererRef,
+    getVisibleGpuRenderableLayers,
+    resolveGpuTilingPreviewEnabled,
+    compositeAndRender,
+  });
+  useCanvasCurvesRuntime({
     activeLayerId,
     layers,
     width,
     height,
+    selectionMask,
     layerRendererRef,
+    gradientPreviewCanvasRef,
+    gpuRendererRef,
+    gpuCommitCoordinatorRef,
+    gpuDisplayActive,
     gpuCurvesPathAvailable,
     enableGpuCurves: ENABLE_GPU_CURVES,
-    clearCurvesPreviewVisual,
-    restoreGpuSelectionMaskFromStore,
-    applySessionSelectionMask: applyCurvesSessionSelectionMask,
-    renderCurvesPreviewCpu,
-    renderCurvesPreviewGpu,
-    commitCurvesGpu,
-    commitCurvesCpu,
+    onBeforeCanvasMutation,
+    clearGradientPreview,
+    compositeAndRender,
+    markLayerDirty,
+    updateThumbnail,
+    getVisibleGpuRenderableLayers,
+    resolveGpuTilingPreviewEnabled,
+    trackPendingGpuCpuSyncTiles,
+    schedulePendingGpuCpuSync,
+    discardCapturedStrokeHistory,
+    clearPendingGpuHistoryEntry,
   });
-  useEffect(() => {
-    if (gpuRendererRef.current) {
-      if (hasActiveCurvesSession()) return;
-      gpuRendererRef.current.setSelectionMask(selectionMask ?? null);
-    }
-  }, [hasActiveCurvesSession, selectionMask]);
   const {
     handleGradientPointerDown,
     handleGradientPointerMove,
