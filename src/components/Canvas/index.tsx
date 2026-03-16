@@ -782,8 +782,18 @@ export function Canvas() {
     redoLastStrokeSplineSession,
     undoLastStrokeSplineSession,
   ]);
+  const handleCreateLayerFromShortcut = useCallback(() => {
+    const documentState = useDocumentStore.getState();
+    documentState.addLayer({
+      name: getNextAutoLayerName(documentState.layers, t('layerPanel.defaultLayerName')),
+      type: 'raster',
+    });
+  }, [t]);
+  const handleMergeSelectedLayersFromShortcut = useCallback(() => {
+    handleMergeSelectedLayers(useDocumentStore.getState().selectedLayerIds);
+  }, [handleMergeSelectedLayers]);
   // prettier-ignore
-  const { spacePressed } = useKeyboardShortcuts({ currentTool, currentSize, setTool, setCurrentSize, handleUndo: handleUndoWithTransform, handleRedo: handleRedoWithTransform, selectAll, deselectAll, cancelSelection, width, height, setIsPanning, panStartRef, onBeforeSelectionMutation, handleDuplicateActiveLayer, handleCopyImage: handleCopyActiveLayerImage, handleCreateLayer: () => useDocumentStore.getState().addLayer({ name: getNextAutoLayerName(useDocumentStore.getState().layers, t('layerPanel.defaultLayerName')), type: 'raster' }), handleMergeSelectedLayers: () => handleMergeSelectedLayers(useDocumentStore.getState().selectedLayerIds), handleMergeAllLayers, handleOpenCurvesPanel: () => openPanel('curves-panel'), handleToggleHistoryPanel: () => togglePanel('history-panel'), handleOpenFreeTransform: () => openFreeTransformRef.current() });
+  const { spacePressed } = useKeyboardShortcuts({ currentTool, currentSize, setTool, setCurrentSize, handleUndo: handleUndoWithTransform, handleRedo: handleRedoWithTransform, selectAll, deselectAll, cancelSelection, width, height, setIsPanning, panStartRef, onBeforeSelectionMutation, handleDuplicateActiveLayer, handleCopyImage: handleCopyActiveLayerImage, handleCreateLayer: handleCreateLayerFromShortcut, handleMergeSelectedLayers: handleMergeSelectedLayersFromShortcut, handleMergeAllLayers, handleOpenCurvesPanel: () => openPanel('curves-panel'), handleToggleHistoryPanel: () => togglePanel('history-panel'), handleOpenFreeTransform: () => openFreeTransformRef.current() });
   // prettier-ignore
   useCanvasImportIngress({ canvasRef, width, height, handleImportImageFiles, handlePasteImageAsNewLayer });
   const cursorBrushTexture = useMemo(

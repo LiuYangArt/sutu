@@ -58,14 +58,12 @@ export function useCanvasStoreViewportRuntime({
     tilingEnabled,
     tilingPreviewEnabled,
     eraserBackgroundMode,
+    setTilingPreviewEnabled,
+    setGpuTilingPreviewRuntimeSupport,
+    brushConfigCommitRevision,
+    eraserSize,
+    brushSize,
   } = useToolStore();
-  const setTilingPreviewEnabled = useToolStore((s) => s.setTilingPreviewEnabled);
-  const setGpuTilingPreviewRuntimeSupport = useToolStore(
-    (s) => s.setGpuTilingPreviewRuntimeSupport
-  );
-  const brushConfigCommitRevision = useToolStore((s) => s.brushConfigCommitRevision);
-  const { eraserSize } = useToolStore();
-  const brushSize = useToolStore((s) => s.brushSize);
   const currentSize = currentTool === 'eraser' ? eraserSize : brushSize;
   const isBrushQuickPanelTool = currentTool === 'brush' || currentTool === 'eraser';
   const isSelectionContextMenuTool = currentTool === 'select' || currentTool === 'lasso';

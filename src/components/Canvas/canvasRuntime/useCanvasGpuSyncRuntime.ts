@@ -22,6 +22,50 @@ import {
   tileCoordKey,
 } from './shared';
 
+interface NormalizedCompositeRegion {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+interface NormalizedMovePreviewRect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+function normalizeCompositeRegion(
+  clipRect: CompositeClipRect | null | undefined,
+  docWidth: number,
+  docHeight: number
+): NormalizedCompositeRegion | null {
+  if (!clipRect) return null;
+  const x = Math.max(0, Math.floor(clipRect.left));
+  const y = Math.max(0, Math.floor(clipRect.top));
+  const right = Math.min(docWidth, Math.ceil(clipRect.right));
+  const bottom = Math.min(docHeight, Math.ceil(clipRect.bottom));
+  const width = right - x;
+  const height = bottom - y;
+  if (width <= 0 || height <= 0) return null;
+  return { x, y, width, height };
+}
+
+function normalizeMovePreviewRect(
+  dirtyRect: CompositeClipRect | null | undefined,
+  docWidth: number,
+  docHeight: number
+): NormalizedMovePreviewRect | null {
+  if (!dirtyRect) return null;
+  const left = Math.max(0, Math.floor(dirtyRect.left));
+  const top = Math.max(0, Math.floor(dirtyRect.top));
+  const right = Math.min(docWidth, Math.ceil(dirtyRect.right));
+  const bottom = Math.min(docHeight, Math.ceil(dirtyRect.bottom));
+  if (right <= left || bottom <= top) return null;
+  return { left, top, right, bottom };
+}
+
 interface UseCanvasGpuSyncRuntimeParams {
   layers: Layer[];
   activeLayerId: string | null;
@@ -342,28 +386,12 @@ export function useCanvasGpuSyncRuntime({
         gpuRendererRef.current?.setPresentationSize(gpuCanvasTargetWidth, gpuCanvasTargetHeight);
         const clipRect = options?.clipRect ?? null;
         const movePreview = options?.movePreview ?? null;
-        const normalizedRegion = clipRect
-          ? (() => {
-              const x = Math.max(0, Math.floor(clipRect.left));
-              const y = Math.max(0, Math.floor(clipRect.top));
-              const right = Math.min(docWidth, Math.ceil(clipRect.right));
-              const bottom = Math.min(docHeight, Math.ceil(clipRect.bottom));
-              const width = right - x;
-              const height = bottom - y;
-              if (width <= 0 || height <= 0) return null;
-              return { x, y, width, height };
-            })()
-          : null;
-        const normalizedMovePreviewRect = movePreview?.dirtyRect
-          ? (() => {
-              const x = Math.max(0, Math.floor(movePreview.dirtyRect.left));
-              const y = Math.max(0, Math.floor(movePreview.dirtyRect.top));
-              const right = Math.min(docWidth, Math.ceil(movePreview.dirtyRect.right));
-              const bottom = Math.min(docHeight, Math.ceil(movePreview.dirtyRect.bottom));
-              if (right <= x || bottom <= y) return null;
-              return { left: x, top: y, right, bottom };
-            })()
-          : null;
+        const normalizedRegion = normalizeCompositeRegion(clipRect, docWidth, docHeight);
+        const normalizedMovePreviewRect = normalizeMovePreviewRect(
+          movePreview?.dirtyRect,
+          docWidth,
+          docHeight
+        );
         const useGpuPath =
           gpuDisplayActive &&
           !!gpuRendererRef.current &&
