@@ -168,92 +168,10 @@ export function Canvas() {
   const rawPointerIngressHandlerRef = useRef<((events: PointerEvent[]) => void) | null>(null);
   // Profiling
   const latencyProfilerRef = useRef(new LatencyProfiler());
-  const {
-    currentTool,
-    brushRoundness,
-    brushAngle,
-    brushTexture,
-    brushColor,
-    backgroundColor,
-    lineMode,
-    brushOpacity,
-    brushFlow,
-    brushHardness,
-    brushMaskType,
-    brushSpacing,
-    shapeDynamics,
-    scatter,
-    colorDynamics,
-    transfer,
-    wetEdge,
-    wetEdgeEnabled,
-    buildupEnabled,
-    shapeDynamicsEnabled,
-    scatterEnabled,
-    colorDynamicsEnabled,
-    transferEnabled,
-    textureEnabled,
-    textureSettings,
-    noiseEnabled,
-    dualBrush,
-    dualBrushEnabled,
-    showCrosshair,
-    setTool,
-    setCurrentSize,
-    setBrushColor,
-    pressureCurve,
-    pressureFlowEnabled,
-    pressureOpacityEnabled,
-    pressureSizeEnabled,
-    toolSmoothingMode,
-    tilingEnabled,
-    tilingPreviewEnabled,
-    eraserBackgroundMode,
-    setTilingPreviewEnabled,
-    setGpuTilingPreviewRuntimeSupport,
-    brushConfigCommitRevision,
-    currentSize,
-    isBrushQuickPanelTool,
-    isSelectionContextMenuTool,
-    renderMode,
-    forceDomCursorDebug,
-    splineHoldToEditDurationSec,
-    selectionAutoFillEnabled,
-    selectionAutoFillOpacity,
-    maxBrushSpeedPxPerMs,
-    brushSpeedSmoothingSamples,
-    pressureInputGuaranteesDab,
-    globalPressureLut,
-    width,
-    height,
-    activeLayerId,
-    selectedLayerIds,
-    setActiveLayer,
-    layers,
-    initDocument,
-    backgroundFillColor,
-    consumePendingHistoryLayerAdd,
-    pushAddLayer,
-    openPanel,
-    togglePanel,
-    isPanning,
-    scale,
-    setScale,
-    setIsPanning,
-    pan,
-    zoomIn,
-    zoomOut,
-    offsetX,
-    offsetY,
-    displayScale,
-  } = useCanvasStoreViewportRuntime({ devicePixelRatio, containerRef });
-  const {
-    startStrokeCapture,
-    stopStrokeCapture,
-    getLastStrokeCapture,
-    replayStrokeCapture,
-    downloadStrokeCapture,
-  } = useCanvasStrokeCapture({ canvasRef, containerRef });
+  // prettier-ignore
+  const { currentTool, brushRoundness, brushAngle, brushTexture, brushColor, backgroundColor, lineMode, brushOpacity, brushFlow, brushHardness, brushMaskType, brushSpacing, shapeDynamics, scatter, colorDynamics, transfer, wetEdge, wetEdgeEnabled, buildupEnabled, shapeDynamicsEnabled, scatterEnabled, colorDynamicsEnabled, transferEnabled, textureEnabled, textureSettings, noiseEnabled, dualBrush, dualBrushEnabled, showCrosshair, setTool, setCurrentSize, setBrushColor, pressureCurve, pressureFlowEnabled, pressureOpacityEnabled, pressureSizeEnabled, toolSmoothingMode, tilingEnabled, tilingPreviewEnabled, eraserBackgroundMode, setTilingPreviewEnabled, setGpuTilingPreviewRuntimeSupport, brushConfigCommitRevision, currentSize, isBrushQuickPanelTool, isSelectionContextMenuTool, renderMode, forceDomCursorDebug, splineHoldToEditDurationSec, selectionAutoFillEnabled, selectionAutoFillOpacity, maxBrushSpeedPxPerMs, brushSpeedSmoothingSamples, pressureInputGuaranteesDab, globalPressureLut, width, height, activeLayerId, selectedLayerIds, setActiveLayer, layers, initDocument, backgroundFillColor, consumePendingHistoryLayerAdd, pushAddLayer, openPanel, togglePanel, isPanning, scale, setScale, setIsPanning, pan, zoomIn, zoomOut, offsetX, offsetY, displayScale } = useCanvasStoreViewportRuntime({ devicePixelRatio, containerRef });
+  // prettier-ignore
+  const { startStrokeCapture, stopStrokeCapture, getLastStrokeCapture, replayStrokeCapture, downloadStrokeCapture } = useCanvasStrokeCapture({ canvasRef, containerRef });
   const {
     pendingSelectionAutoFillPreview,
     onBeforeCanvasMutation,
@@ -707,25 +625,8 @@ export function Canvas() {
     trackPendingGpuCpuSyncTiles,
     schedulePendingGpuCpuSync,
   });
-  const { commitSelectionFillGpu, commitGradientGpu } = useCanvasGpuFillAndGradientCommit({
-    layers,
-    gpuRendererRef,
-    layerRendererRef,
-    gpuStrokeHistoryStoreRef,
-    gpuCommitCoordinatorRef,
-    getVisibleGpuRenderableLayers,
-    syncGpuLayerTilesToCpu,
-    trackPendingGpuCpuSyncTiles,
-    schedulePendingGpuCpuSync,
-    onBeforeCanvasMutation,
-    captureBeforeImage,
-    getCapturedStrokeHistoryMeta,
-    discardCapturedStrokeHistory,
-    saveStrokeToHistory,
-    updateThumbnail,
-    compositeAndRender,
-    clearPendingGpuHistoryEntry,
-  });
+  // prettier-ignore
+  const { commitSelectionFillGpu, commitGradientGpu } = useCanvasGpuFillAndGradientCommit({ layers, gpuRendererRef, layerRendererRef, gpuStrokeHistoryStoreRef, gpuCommitCoordinatorRef, getVisibleGpuRenderableLayers, syncGpuLayerTilesToCpu, trackPendingGpuCpuSyncTiles, schedulePendingGpuCpuSync, onBeforeCanvasMutation, captureBeforeImage, getCapturedStrokeHistoryMeta, discardCapturedStrokeHistory, saveStrokeToHistory, updateThumbnail, compositeAndRender, clearPendingGpuHistoryEntry });
   commitSelectionFillGpuRef.current = commitSelectionFillGpu;
   const {
     getGpuBrushCommitMetricsSnapshot,
@@ -741,6 +642,7 @@ export function Canvas() {
     gpuCanvasDisplayHeight,
     exportGpuLayerImageData,
     exportGpuFlattenedImageData,
+    // prettier-ignore
   } = useCanvasGpuDisplayAndExportHelpers({
     width,
     height,
@@ -774,124 +676,20 @@ export function Canvas() {
     syncAllPendingGpuLayersToCpu,
     compositeAndRender,
   });
-  useGlobalExports({
-    layerRendererRef,
-    compositeAndRender,
-    fillActiveLayer,
-    handleClearSelection,
-    handleUndo: handleUndoWithTransform,
-    handleRedo: handleRedoWithTransform,
-    jumpToHistoryIndex,
-    handleClearLayer,
-    handleDuplicateLayer,
-    handleCopyImage: handleCopyActiveLayerImage,
-    handlePreviewLayerBlendMode,
-    handleClearLayerBlendModePreview,
-    handleSetLayerOpacity,
-    handleSetLayerBlendMode,
-    handleRemoveLayer,
-    handleRemoveLayers,
-    handleMergeSelectedLayers: (ids?: string[]) => {
-      const selectedIds =
-        ids && ids.length > 0 ? ids : useDocumentStore.getState().selectedLayerIds;
-      return handleMergeSelectedLayers(selectedIds);
-    },
-    handleMergeAllLayers,
-    handleResizeCanvas,
-    getGpuDiagnosticsSnapshot,
-    resetGpuDiagnostics,
-    getGpuLayerStackCacheStats,
-    getGpuBrushCommitMetricsSnapshot,
-    resetGpuBrushCommitMetrics,
-    getGpuBrushCommitReadbackMode,
-    setGpuBrushCommitReadbackMode,
-    getGpuBrushNoReadbackPilot,
-    setGpuBrushNoReadbackPilot,
-    getStrokeFinalizeDebugSnapshot,
-    markGpuLayerDirty: markLayerDirty,
-    getLayerRevision,
-    exportGpuLayerImageData,
-    exportGpuFlattenedImageData,
-    syncGpuLayerToCpu,
-    syncAllGpuLayersToCpu: syncAllPendingGpuLayersToCpu,
-    startStrokeCapture,
-    stopStrokeCapture,
-    getLastStrokeCapture,
-    replayStrokeCapture,
-    downloadStrokeCapture,
-  });
-  useCanvasLayerLifecycle({
-    layers,
-    width,
-    height,
-    activeLayerId,
-    gpuDisplayActive,
-    backgroundFillColor,
-    initDocument,
-    consumePendingHistoryLayerAdd,
-    pushAddLayer,
-    canvasRef,
-    layerRendererRef,
-    historyInitializedRef,
-    compositeAndRender,
-    updateThumbnail,
-  });
+  // prettier-ignore
+  useGlobalExports({ layerRendererRef, compositeAndRender, fillActiveLayer, handleClearSelection, handleUndo: handleUndoWithTransform, handleRedo: handleRedoWithTransform, jumpToHistoryIndex, handleClearLayer, handleDuplicateLayer, handleCopyImage: handleCopyActiveLayerImage, handlePreviewLayerBlendMode, handleClearLayerBlendModePreview, handleSetLayerOpacity, handleSetLayerBlendMode, handleRemoveLayer, handleRemoveLayers, handleMergeSelectedLayers: (ids?: string[]) => { const selectedIds = ids && ids.length > 0 ? ids : useDocumentStore.getState().selectedLayerIds; return handleMergeSelectedLayers(selectedIds); }, handleMergeAllLayers, handleResizeCanvas, getGpuDiagnosticsSnapshot, resetGpuDiagnostics, getGpuLayerStackCacheStats, getGpuBrushCommitMetricsSnapshot, resetGpuBrushCommitMetrics, getGpuBrushCommitReadbackMode, setGpuBrushCommitReadbackMode, getGpuBrushNoReadbackPilot, setGpuBrushNoReadbackPilot, getStrokeFinalizeDebugSnapshot, markGpuLayerDirty: markLayerDirty, getLayerRevision, exportGpuLayerImageData, exportGpuFlattenedImageData, syncGpuLayerToCpu, syncAllGpuLayersToCpu: syncAllPendingGpuLayersToCpu, startStrokeCapture, stopStrokeCapture, getLastStrokeCapture, replayStrokeCapture, downloadStrokeCapture });
+  // prettier-ignore
+  useCanvasLayerLifecycle({ layers, width, height, activeLayerId, gpuDisplayActive, backgroundFillColor, initDocument, consumePendingHistoryLayerAdd, pushAddLayer, canvasRef, layerRendererRef, historyInitializedRef, compositeAndRender, updateThumbnail });
   useCanvasWheelZoom({ containerRef, zoomIn, zoomOut });
-  const { getBrushConfig, splineLiveBrushSyncToken } = useCanvasBrushConfig({
-    activeLayerId,
-    layers,
-    currentTool,
-    eraserBackgroundMode,
-    brushColor,
-    backgroundFillColor,
-    backgroundColor,
-    currentSize,
-    brushFlow,
-    brushOpacity,
-    brushHardness,
-    brushMaskType,
-    brushSpacing,
-    brushRoundness,
-    brushAngle,
-    pressureSizeEnabled,
-    pressureFlowEnabled,
-    pressureOpacityEnabled,
-    globalPressureLut,
-    maxBrushSpeedPxPerMs,
-    brushSpeedSmoothingSamples,
-    pressureInputGuaranteesDab,
-    toolSmoothingMode,
-    pressureCurve,
-    brushTexture,
-    shapeDynamicsEnabled,
-    shapeDynamics,
-    scatterEnabled,
-    scatter,
-    colorDynamicsEnabled,
-    colorDynamics,
-    wetEdgeEnabled,
-    wetEdge,
-    buildupEnabled,
-    transferEnabled,
-    transfer,
-    textureEnabled,
-    textureSettings,
-    noiseEnabled,
-    dualBrushEnabled,
-    dualBrush,
-    tilingEnabled,
-    gpuDisplayActive,
-    gpuSelectionPipelineV2Enabled,
-    hasSelection,
-    selectionMask,
-    selectionMaskPending,
-  });
+  // prettier-ignore
+  const { getBrushConfig, splineLiveBrushSyncToken } = useCanvasBrushConfig({ activeLayerId, layers, currentTool, eraserBackgroundMode, brushColor, backgroundFillColor, backgroundColor, currentSize, brushFlow, brushOpacity, brushHardness, brushMaskType, brushSpacing, brushRoundness, brushAngle, pressureSizeEnabled, pressureFlowEnabled, pressureOpacityEnabled, globalPressureLut, maxBrushSpeedPxPerMs, brushSpeedSmoothingSamples, pressureInputGuaranteesDab, toolSmoothingMode, pressureCurve, brushTexture, shapeDynamicsEnabled, shapeDynamics, scatterEnabled, scatter, colorDynamicsEnabled, colorDynamics, wetEdgeEnabled, wetEdge, buildupEnabled, transferEnabled, transfer, textureEnabled, textureSettings, noiseEnabled, dualBrushEnabled, dualBrush, tilingEnabled, gpuDisplayActive, gpuSelectionPipelineV2Enabled, hasSelection, selectionMask, selectionMaskPending });
   const {
     finishCurrentStroke,
     initializeBrushStroke,
     abortCurrentStroke,
     renderSyntheticStrokePreview,
     applySyntheticStroke,
+    // prettier-ignore
   } = useStrokeProcessor({
     canvasRef,
     layerRendererRef,
@@ -959,37 +757,8 @@ export function Canvas() {
   useAltEyedropper(previousToolRef, finishCurrentStroke);
   const isTemporaryAltEyedropperActive =
     currentTool === 'eyedropper' && previousToolRef.current !== null;
-  const {
-    overlay: strokeSplineOverlay,
-    canLocalUndo: canUndoLastStrokeSplineSession,
-    canLocalRedo: canRedoLastStrokeSplineSession,
-    hoverHandle: strokeSplineHoverHandle,
-    startSessionFromCapture: startLastStrokeSplineSession,
-    undoLocal: undoLastStrokeSplineSession,
-    redoLocal: redoLastStrokeSplineSession,
-    isEditingActive: isLastStrokeSplineEditingActive,
-  } = useCanvasSplineSession({
-    activeLayerId,
-    currentTool,
-    abortCurrentStroke,
-    renderSyntheticStrokePreview,
-    applySyntheticStroke,
-    onApplyFailed: (error) => {
-      console.warn('[SplineStroke] apply failed', error);
-      pushToast(t('splineStroke.toast.applyFailed'), { variant: 'error' });
-    },
-    displayScale,
-    offsetX,
-    offsetY,
-    commitLabel: t('splineStroke.action.commit'),
-    cancelLabel: t('splineStroke.action.cancel'),
-    closedLabel: t('splineStroke.action.closed'),
-    circleLabel: t('splineStroke.action.circle'),
-    suspendAutoCommitForTemporaryEyedropper: isTemporaryAltEyedropperActive,
-    brushConfigCommitRevision,
-    liveBrushSyncToken: splineLiveBrushSyncToken,
-    getBrushConfig,
-  });
+  // prettier-ignore
+  const { overlay: strokeSplineOverlay, canLocalUndo: canUndoLastStrokeSplineSession, canLocalRedo: canRedoLastStrokeSplineSession, hoverHandle: strokeSplineHoverHandle, startSessionFromCapture: startLastStrokeSplineSession, undoLocal: undoLastStrokeSplineSession, redoLocal: redoLastStrokeSplineSession, isEditingActive: isLastStrokeSplineEditingActive } = useCanvasSplineSession({ activeLayerId, currentTool, abortCurrentStroke, renderSyntheticStrokePreview, applySyntheticStroke, onApplyFailed: (error) => { console.warn('[SplineStroke] apply failed', error); pushToast(t('splineStroke.toast.applyFailed'), { variant: 'error' }); }, displayScale, offsetX, offsetY, commitLabel: t('splineStroke.action.commit'), cancelLabel: t('splineStroke.action.cancel'), closedLabel: t('splineStroke.action.closed'), circleLabel: t('splineStroke.action.circle'), suspendAutoCommitForTemporaryEyedropper: isTemporaryAltEyedropperActive, brushConfigCommitRevision, liveBrushSyncToken: splineLiveBrushSyncToken, getBrushConfig });
   useEffect(() => {
     localUndoRef.current = () => {
       if (isLastStrokeSplineEditingActive() && canUndoLastStrokeSplineSession) {
@@ -1013,45 +782,10 @@ export function Canvas() {
     redoLastStrokeSplineSession,
     undoLastStrokeSplineSession,
   ]);
-  const { spacePressed } = useKeyboardShortcuts({
-    currentTool,
-    currentSize,
-    setTool,
-    setCurrentSize,
-    handleUndo: handleUndoWithTransform,
-    handleRedo: handleRedoWithTransform,
-    selectAll,
-    deselectAll,
-    cancelSelection,
-    width,
-    height,
-    setIsPanning,
-    panStartRef,
-    onBeforeSelectionMutation,
-    handleDuplicateActiveLayer,
-    handleCopyImage: handleCopyActiveLayerImage,
-    handleCreateLayer: () =>
-      useDocumentStore.getState().addLayer({
-        name: getNextAutoLayerName(
-          useDocumentStore.getState().layers,
-          t('layerPanel.defaultLayerName')
-        ),
-        type: 'raster',
-      }),
-    handleMergeSelectedLayers: () =>
-      handleMergeSelectedLayers(useDocumentStore.getState().selectedLayerIds),
-    handleMergeAllLayers,
-    handleOpenCurvesPanel: () => openPanel('curves-panel'),
-    handleToggleHistoryPanel: () => togglePanel('history-panel'),
-    handleOpenFreeTransform: () => openFreeTransformRef.current(),
-  });
-  useCanvasImportIngress({
-    canvasRef,
-    width,
-    height,
-    handleImportImageFiles,
-    handlePasteImageAsNewLayer,
-  });
+  // prettier-ignore
+  const { spacePressed } = useKeyboardShortcuts({ currentTool, currentSize, setTool, setCurrentSize, handleUndo: handleUndoWithTransform, handleRedo: handleRedoWithTransform, selectAll, deselectAll, cancelSelection, width, height, setIsPanning, panStartRef, onBeforeSelectionMutation, handleDuplicateActiveLayer, handleCopyImage: handleCopyActiveLayerImage, handleCreateLayer: () => useDocumentStore.getState().addLayer({ name: getNextAutoLayerName(useDocumentStore.getState().layers, t('layerPanel.defaultLayerName')), type: 'raster' }), handleMergeSelectedLayers: () => handleMergeSelectedLayers(useDocumentStore.getState().selectedLayerIds), handleMergeAllLayers, handleOpenCurvesPanel: () => openPanel('curves-panel'), handleToggleHistoryPanel: () => togglePanel('history-panel'), handleOpenFreeTransform: () => openFreeTransformRef.current() });
+  // prettier-ignore
+  useCanvasImportIngress({ canvasRef, width, height, handleImportImageFiles, handlePasteImageAsNewLayer });
   const cursorBrushTexture = useMemo(
     () =>
       brushTexture
@@ -1089,74 +823,19 @@ export function Canvas() {
     splineEditActive: isLastStrokeSplineEditingActive(),
     splineHoverHandle: strokeSplineHoverHandle,
   });
-  const {
-    clearGradientPreview,
-    renderGradientPreview,
-    renderGpuGradientPreview,
-    clearGpuGradientPreview,
-  } = useCanvasGradientRuntime({
-    width,
-    height,
-    displayScale,
-    gpuDisplayActive,
-    gradientPreviewCanvasRef,
-    layerRendererRef,
-    gpuRendererRef,
-    getVisibleGpuRenderableLayers,
-    resolveGpuTilingPreviewEnabled,
-    compositeAndRender,
-  });
-  useCanvasCurvesRuntime({
-    activeLayerId,
-    layers,
-    width,
-    height,
-    selectionMask,
-    layerRendererRef,
-    gradientPreviewCanvasRef,
-    gpuRendererRef,
-    gpuCommitCoordinatorRef,
-    gpuDisplayActive,
-    gpuCurvesPathAvailable,
-    enableGpuCurves: ENABLE_GPU_CURVES,
-    onBeforeCanvasMutation,
-    clearGradientPreview,
-    compositeAndRender,
-    markLayerDirty,
-    updateThumbnail,
-    getVisibleGpuRenderableLayers,
-    resolveGpuTilingPreviewEnabled,
-    trackPendingGpuCpuSyncTiles,
-    schedulePendingGpuCpuSync,
-    discardCapturedStrokeHistory,
-    clearPendingGpuHistoryEntry,
-  });
-  const {
-    handleGradientPointerDown,
-    handleGradientPointerMove,
-    handleGradientPointerUp,
-    cancelGradientSession,
-  } = useGradientTool({
-    currentTool,
-    activeLayerId,
-    layers,
-    width,
-    height,
-    layerRendererRef,
-    applyGradientToActiveLayer,
-    applyGpuGradientToActiveLayer: commitGradientGpu,
-    useGpuGradientPath: gpuDisplayActive,
-    renderGpuPreview: renderGpuGradientPreview,
-    clearGpuPreview: clearGpuGradientPreview,
-    renderPreview: renderGradientPreview,
-    clearPreview: clearGradientPreview,
-  });
+  // prettier-ignore
+  const { clearGradientPreview, renderGradientPreview, renderGpuGradientPreview, clearGpuGradientPreview } = useCanvasGradientRuntime({ width, height, displayScale, gpuDisplayActive, gradientPreviewCanvasRef, layerRendererRef, gpuRendererRef, getVisibleGpuRenderableLayers, resolveGpuTilingPreviewEnabled, compositeAndRender });
+  // prettier-ignore
+  useCanvasCurvesRuntime({ activeLayerId, layers, width, height, selectionMask, layerRendererRef, gradientPreviewCanvasRef, gpuRendererRef, gpuCommitCoordinatorRef, gpuDisplayActive, gpuCurvesPathAvailable, enableGpuCurves: ENABLE_GPU_CURVES, onBeforeCanvasMutation, clearGradientPreview, compositeAndRender, markLayerDirty, updateThumbnail, getVisibleGpuRenderableLayers, resolveGpuTilingPreviewEnabled, trackPendingGpuCpuSyncTiles, schedulePendingGpuCpuSync, discardCapturedStrokeHistory, clearPendingGpuHistoryEntry });
+  // prettier-ignore
+  const { handleGradientPointerDown, handleGradientPointerMove, handleGradientPointerUp, cancelGradientSession } = useGradientTool({ currentTool, activeLayerId, layers, width, height, layerRendererRef, applyGradientToActiveLayer, applyGpuGradientToActiveLayer: commitGradientGpu, useGpuGradientPath: gpuDisplayActive, renderGpuPreview: renderGpuGradientPreview, clearGpuPreview: clearGpuGradientPreview, renderPreview: renderGradientPreview, clearPreview: clearGradientPreview });
   const {
     handlePointerDown,
     handlePointerMove,
     handlePointerUp,
     handlePointerCancel,
     handleRawPointerIngressEvents,
+    // prettier-ignore
   } = usePointerHandlers({
     containerRef,
     canvasRef,
@@ -1246,6 +925,7 @@ export function Canvas() {
     handleCanvasLostPointerCapture,
     handleCanvasContextMenu,
     handleCanvasDoubleClick,
+    // prettier-ignore
   } = useCanvasPointerUiRuntime({
     containerRef,
     pan,
@@ -1277,63 +957,7 @@ export function Canvas() {
     w = width * displayScale,
     h = height * displayScale;
   const clipPathKey = `polygon(${x}px ${y}px, ${x + w}px ${y}px, ${x + w}px ${y + h}px, ${x}px ${y + h}px)`;
-  const canvasSurfaceProps = {
-    containerRef,
-    canvasRef,
-    gpuCanvasRef,
-    tilingPreviewCanvasRef,
-    gradientPreviewCanvasRef,
-    brushCursorRef,
-    eyedropperCursorRef,
-    transformContextMenuRef,
-    width,
-    height,
-    offsetX,
-    offsetY,
-    displayScale,
-    clipPathKey,
-    cursorStyle,
-    viewportStyle,
-    tilingCenterFrameStyle,
-    tilingPreviewActive,
-    gpuDisplayActive,
-    gpuCanvasDisplayWidth,
-    gpuCanvasDisplayHeight,
-    showGpuCanvas,
-    gpuTilingPreviewDisplayActive,
-    showDomCursor,
-    showEyedropperDomCursor,
-    resolvedDomCursorPath,
-    currentSize,
-    brushRoundness,
-    brushAngle,
-    brushQuickPanelOpen,
-    brushQuickPanelAnchor,
-    brushQuickPanelHovering,
-    transformContextMenu,
-    selectionContextMenu,
-    freeTransform,
-    pendingSelectionAutoFillPreview,
-    hasSelection,
-    isSelectionMoving,
-    isCreatingSelection,
-    selectionMaskPending,
-    isSelectionContextMenuTool,
-    strokeSplineOverlay,
-    onCanvasPointerDown: handleCanvasPointerDown,
-    onCanvasPointerMove: handleCanvasPointerMove,
-    onCanvasPointerUp: handleCanvasPointerUp,
-    onCanvasPointerCancel: handleCanvasPointerCancel,
-    onCanvasLostPointerCapture: handleCanvasLostPointerCapture,
-    onCanvasContextMenu: handleCanvasContextMenu,
-    onCanvasDoubleClick: handleCanvasDoubleClick,
-    onCloseBrushQuickPanel: closeBrushQuickPanel,
-    onBrushQuickPanelHoveringChange: setBrushQuickPanelHovering,
-    onCloseTransformContextMenu: closeTransformContextMenu,
-    onCloseSelectionContextMenu: closeSelectionContextMenu,
-    onRunTransformContextAction: runTransformContextAction,
-    onSetTransformModeLock: freeTransform.setModeLock,
-    t,
-  } satisfies React.ComponentProps<typeof CanvasSurface>;
+  // prettier-ignore
+  const canvasSurfaceProps = { containerRef, canvasRef, gpuCanvasRef, tilingPreviewCanvasRef, gradientPreviewCanvasRef, brushCursorRef, eyedropperCursorRef, transformContextMenuRef, width, height, offsetX, offsetY, displayScale, clipPathKey, cursorStyle, viewportStyle, tilingCenterFrameStyle, tilingPreviewActive, gpuDisplayActive, gpuCanvasDisplayWidth, gpuCanvasDisplayHeight, showGpuCanvas, gpuTilingPreviewDisplayActive, showDomCursor, showEyedropperDomCursor, resolvedDomCursorPath, currentSize, brushRoundness, brushAngle, brushQuickPanelOpen, brushQuickPanelAnchor, brushQuickPanelHovering, transformContextMenu, selectionContextMenu, freeTransform, pendingSelectionAutoFillPreview, hasSelection, isSelectionMoving, isCreatingSelection, selectionMaskPending, isSelectionContextMenuTool, strokeSplineOverlay, onCanvasPointerDown: handleCanvasPointerDown, onCanvasPointerMove: handleCanvasPointerMove, onCanvasPointerUp: handleCanvasPointerUp, onCanvasPointerCancel: handleCanvasPointerCancel, onCanvasLostPointerCapture: handleCanvasLostPointerCapture, onCanvasContextMenu: handleCanvasContextMenu, onCanvasDoubleClick: handleCanvasDoubleClick, onCloseBrushQuickPanel: closeBrushQuickPanel, onBrushQuickPanelHoveringChange: setBrushQuickPanelHovering, onCloseTransformContextMenu: closeTransformContextMenu, onCloseSelectionContextMenu: closeSelectionContextMenu, onRunTransformContextAction: runTransformContextAction, onSetTransformModeLock: freeTransform.setModeLock, t } satisfies React.ComponentProps<typeof CanvasSurface>;
   return <CanvasSurface {...canvasSurfaceProps} />;
 }
