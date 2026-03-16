@@ -18,15 +18,26 @@
 import { invoke } from '@/platform/adapter';
 import { MaskCache, type MaskCacheParams } from './maskCache';
 import { TextureMaskCache } from './textureMaskCache';
-import type { BrushTexture, DualBrushSettings, DualBlendMode } from '@/stores/tool';
+import type { BrushTexture, DualBrushSettings } from '@/stores/tool';
 import type { TextureSettings } from '@/components/BrushPanel/types';
 import { patternManager, type PatternData } from './patternManager';
-import { calculateTextureInfluence } from './textureRendering';
-import { applyScatter } from './scatterDynamics';
-import { getNoisePattern, NOISE_PATTERN_ID } from './noiseTexture';
+import { getNoisePattern } from './noiseTexture';
 import { useSelectionStore } from '@/stores/selection';
+import {
+  applyDualBrushBlend,
+  applyTextureBlendStrokeLevel,
+  applyWetEdgeEffect,
+  compositeStrokeRegionToLayer,
+  createNoiseTextureSettings,
+  hexToRgb,
+  resolveSelectionWeightAt,
+  stampSecondaryDabToDualAccumulator,
+} from './strokeBufferHelpers';
+import type { StrokeCompositeMode } from './strokeBufferHelpers';
 
 export type MaskType = 'gaussian';
+export { compositeStrokePixel } from './strokeBufferHelpers';
+export type { StrokeCompositeMode } from './strokeBufferHelpers';
 
 export interface DabParams {
   x: number;
@@ -82,140 +93,9 @@ export interface StrokeFinalizeDebugSnapshot {
   remainingTimeMs: number;
 }
 
-export type StrokeCompositeMode = 'paint' | 'erase';
-
-export function compositeStrokePixel(args: {
-  dstR: number;
-  dstG: number;
-  dstB: number;
-  dstAlpha: number;
-  srcR: number;
-  srcG: number;
-  srcB: number;
-  srcAlpha: number;
-  mode: StrokeCompositeMode;
-}): { r: number; g: number; b: number; alpha: number } {
-  const { dstR, dstG, dstB, dstAlpha, srcR, srcG, srcB, srcAlpha, mode } = args;
-
-  if (mode === 'erase') {
-    return {
-      r: dstR,
-      g: dstG,
-      b: dstB,
-      alpha: dstAlpha * (1 - srcAlpha),
-    };
-  }
-
-  const outAlpha = srcAlpha + dstAlpha * (1 - srcAlpha);
-  if (outAlpha <= 0) {
-    return { r: 0, g: 0, b: 0, alpha: 0 };
-  }
-
-  return {
-    r: (srcR * srcAlpha + dstR * dstAlpha * (1 - srcAlpha)) / outAlpha,
-    g: (srcG * srcAlpha + dstG * dstAlpha * (1 - srcAlpha)) / outAlpha,
-    b: (srcB * srcAlpha + dstB * dstAlpha * (1 - srcAlpha)) / outAlpha,
-    alpha: outAlpha,
-  };
-}
-
 const HARD_BRUSH_THRESHOLD = 0.99;
 const ROUNDNESS_HARD_PATH_THRESHOLD = 0.999;
 const ROUNDNESS_AA_HARDNESS_CLAMP = 0.98;
-
-function clampNoiseScalePercent(scale: number): number {
-  if (!Number.isFinite(scale)) return 100;
-  return Math.max(1, Math.min(100, scale));
-}
-
-function mapNoiseScalePercentToLegacyScale(percent: number): number {
-  // Requested mapping:
-  // - UI 100 -> previous 80
-  // - UI 1 -> previous 0.8 (smaller than previous minimum 1)
-  return (percent / 100) * 80;
-}
-
-function clampNoiseJitter(value: number): number {
-  if (!Number.isFinite(value)) return 0;
-  return Math.max(0, Math.min(100, value));
-}
-
-function hash01(x: number, y: number, salt: number): number {
-  const v = Math.sin(x * 12.9898 + y * 78.233 + salt * 37.719) * 43758.5453123;
-  return v - Math.floor(v);
-}
-
-function createNoiseTextureSettings(params: DabParams): TextureSettings {
-  const baseScalePercent = clampNoiseScalePercent(params.noiseSize ?? 100);
-  const baseScale = mapNoiseScalePercentToLegacyScale(baseScalePercent);
-  const sizeJitter = clampNoiseJitter(params.noiseSizeJitter ?? 0) / 100;
-  const densityJitter = clampNoiseJitter(params.noiseDensityJitter ?? 0) / 100;
-
-  const sizeSigned = hash01(params.x, params.y, 0.37) * 2 - 1;
-  const densitySigned = hash01(params.x, params.y, 1.73) * 2 - 1;
-
-  const jitteredScale = Math.max(0.1, Math.min(1000, baseScale * (1 + sizeSigned * sizeJitter)));
-  const jitteredContrast = densitySigned * densityJitter * 50;
-
-  return {
-    patternId: NOISE_PATTERN_ID,
-    scale: jitteredScale,
-    brightness: 0,
-    contrast: jitteredContrast,
-    textureEachTip: false,
-    mode: 'overlay',
-    depth: 100, // Keep strength parity with existing Noise behavior
-    minimumDepth: 0,
-    depthJitter: 0,
-    invert: false,
-    depthControl: 0,
-  };
-}
-
-/**
- * Parse hex color to RGB components (0-255)
- */
-function hexToRgb(hex: string): { r: number; g: number; b: number } {
-  const result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(hex);
-  if (!result) {
-    return { r: 0, g: 0, b: 0 };
-  }
-  return {
-    r: parseInt(result[1]!, 16),
-    g: parseInt(result[2]!, 16),
-    b: parseInt(result[3]!, 16),
-  };
-}
-
-/**
- * Blend function for Dual Brush (Photoshop Dual Brush panel compatible)
- * 8 modes supported: Multiply, Darken, Overlay, Color Dodge, Color Burn, Linear Burn, Hard Mix, Linear Height
- */
-function blendDual(primary: number, secondary: number, mode: DualBlendMode): number {
-  const s = Math.max(0, Math.min(1, secondary));
-  const p = Math.max(0, Math.min(1, primary));
-
-  switch (mode) {
-    case 'multiply':
-      return p * s;
-    case 'darken':
-      return Math.min(p, s);
-    case 'overlay':
-      return p < 0.5 ? 2.0 * p * s : 1.0 - 2.0 * (1.0 - p) * (1.0 - s);
-    case 'colorDodge':
-      return s >= 1.0 ? 1.0 : Math.min(1.0, p / (1.0 - s));
-    case 'colorBurn':
-      return s <= 0 ? 0 : Math.max(0, 1.0 - (1.0 - p) / s);
-    case 'linearBurn':
-      return Math.max(0, p + s - 1.0);
-    case 'hardMix':
-      return Math.max(0, Math.min(1, 3.0 * p - 2.0 * (1.0 - s)));
-    case 'linearHeight':
-      return Math.max(0, Math.min(1, Math.max((1.0 - s) * 10.0 * p, 10.0 * p - s)));
-    default:
-      return p * s;
-  }
-}
 
 /**
  * StrokeAccumulator class for accumulating dabs within a single stroke
@@ -528,16 +408,6 @@ export class StrokeAccumulator {
    * - flow: per-dab accumulation rate
    * - dabOpacity: per-dab transparency multiplier
    */
-  /**
-   * Stamp an elliptical dab onto the buffer with anti-aliasing
-   * Uses cached mask for performance (Krita-style optimization)
-   * Hard brushes (hardness >= 0.99) use a fast path that skips mask caching
-   *
-   * Krita-style unified formula: dabAlpha = maskShape * flow * dabOpacity
-   * - maskShape: pure geometric gradient (0-1), center always = 1.0
-   * - flow: per-dab accumulation rate
-   * - dabOpacity: per-dab transparency multiplier
-   */
   stampDab(params: DabParams): void {
     if (params.size < 1) return;
     if (!this.bufferData) return;
@@ -660,138 +530,24 @@ export class StrokeAccumulator {
     strokeAngle: number = 0,
     random: () => number = Math.random
   ): void {
-    // Lazy initialize accumulator to canvas size
-    const accumulatorSize = this.width * this.height;
-    if (!this.dualMaskAccumulator) {
-      this.dualMaskAccumulator = new Float32Array(accumulatorSize);
-      this.dualMaskAccumulatorDirty = {
-        left: this.width,
-        top: this.height,
-        right: 0,
-        bottom: 0,
-      };
-    }
-
-    // Calculate effective size and scatter
-    const effectiveSize = Math.max(1, size);
-    const roundness = Math.max(0.01, Math.min(1, (dualBrush.roundness ?? 100) / 100));
-    const isSquashedRoundness = roundness < ROUNDNESS_HARD_PATH_THRESHOLD;
-
-    // Handle potential string values for scatter
-    let scatterVal = dualBrush.scatter ?? 0;
-    if (typeof scatterVal !== 'number') {
-      const parsed = parseFloat(String(scatterVal));
-      scatterVal = isNaN(parsed) ? 0 : parsed;
-    }
-
-    const count = Math.max(1, dualBrush.count || 1);
-    const scatterSettings = {
-      scatter: scatterVal,
-      scatterControl: 'off' as const,
-      bothAxes: dualBrush.bothAxes,
-      count,
-      countControl: 'off' as const,
-      countJitter: 0,
-    };
-    const scatteredPositions = applyScatter(
-      {
-        x,
-        y,
-        strokeAngle,
-        diameter: effectiveSize,
-        dynamics: {
-          pressure: 1,
-          tiltX: 0,
-          tiltY: 0,
-          rotation: 0,
-          direction: 0,
-          initialDirection: 0,
-          fadeProgress: 0,
-        },
-      },
-      scatterSettings,
-      random
-    );
-
-    // Setup secondary cache
-    let useTexture = false;
-    if (dualBrush.brushTexture) {
-      useTexture = true;
-      if (!this.secondaryTextureMaskCache.setTextureSync(dualBrush.brushTexture)) {
-        void this.secondaryTextureMaskCache.setTexture(dualBrush.brushTexture);
-        return; // Texture not ready yet
-      }
-      // Note: mask generation moved inside loop for per-dab angle jitter
-    }
-    // Note: for non-texture brushes, mask generation is also inside loop
-
-    // Stamp loop (for count > 1)
-    for (const pos of scatteredPositions) {
-      const stampX = pos.x;
-      const stampY = pos.y;
-
-      // Apply angle jitter (PS behavior: each secondary tip has random rotation)
-      const randomAngle = random() * 360;
-
-      // Stamp to accumulator with rotation
-      if (useTexture) {
-        // Update mask with new angle for this dab
-        const texParams = {
-          size: effectiveSize,
-          roundness,
-          angle: randomAngle,
-        };
-        if (this.secondaryTextureMaskCache.needsUpdate(texParams)) {
-          this.secondaryTextureMaskCache.generateMask(texParams);
-        }
-        this.secondaryTextureMaskCache.stampToMask(
-          this.dualMaskAccumulator,
-          this.width,
-          this.height,
-          stampX,
-          stampY,
-          1.0
-        );
-      } else {
-        // Update mask with new angle for this dab
-        const maskParams = {
-          size: effectiveSize,
-          hardness: isSquashedRoundness ? ROUNDNESS_AA_HARDNESS_CLAMP : 1.0,
-          roundness,
-          angle: randomAngle,
-        };
-        if (this.secondaryMaskCache.needsUpdate(maskParams)) {
-          this.secondaryMaskCache.generateMask(maskParams);
-        }
-        this.secondaryMaskCache.stampToMask(
-          this.dualMaskAccumulator,
-          this.width,
-          this.height,
-          stampX,
-          stampY,
-          1.0
-        );
-      }
-
-      // Expand dirty rect
-      const radius = effectiveSize / 2;
-      this.dualMaskAccumulatorDirty.left = Math.min(
-        this.dualMaskAccumulatorDirty.left,
-        Math.floor(stampX - radius)
-      );
-      this.dualMaskAccumulatorDirty.top = Math.min(
-        this.dualMaskAccumulatorDirty.top,
-        Math.floor(stampY - radius)
-      );
-      this.dualMaskAccumulatorDirty.right = Math.max(
-        this.dualMaskAccumulatorDirty.right,
-        Math.ceil(stampX + radius)
-      );
-      this.dualMaskAccumulatorDirty.bottom = Math.max(
-        this.dualMaskAccumulatorDirty.bottom,
-        Math.ceil(stampY + radius)
-      );
-    }
+    const result = stampSecondaryDabToDualAccumulator({
+      x,
+      y,
+      size,
+      dualBrush,
+      strokeAngle,
+      random,
+      width: this.width,
+      height: this.height,
+      dualMaskAccumulator: this.dualMaskAccumulator,
+      dualMaskAccumulatorDirty: this.dualMaskAccumulatorDirty,
+      secondaryMaskCache: this.secondaryMaskCache,
+      secondaryTextureMaskCache: this.secondaryTextureMaskCache,
+      roundnessHardPathThreshold: ROUNDNESS_HARD_PATH_THRESHOLD,
+      roundnessAaHardnessClamp: ROUNDNESS_AA_HARDNESS_CLAMP,
+    });
+    this.dualMaskAccumulator = result.dualMaskAccumulator;
+    this.dualMaskAccumulatorDirty = result.dualMaskAccumulatorDirty;
   }
 
   /**
@@ -1036,17 +792,38 @@ export class StrokeAccumulator {
       regionData.data.set(this.bufferData.subarray(srcStart, srcStart + width * 4), dstStart);
     }
 
-    // Apply texture blend at stroke level when Texture Each Tip is OFF.
-    this.applyTextureBlendStrokeLevel(regionData, left, top, width, height);
+    applyTextureBlendStrokeLevel({
+      regionData,
+      left,
+      top,
+      width,
+      height,
+      settings: this.strokeTextureSettings,
+      pattern: this.strokeTexturePattern,
+    });
 
     // Apply dual brush blend on the preview region (do not mutate bufferData)
     if (this.dualBrushEnabled) {
-      this.applyDualBrushBlend(regionData, left, top, width, height);
+      applyDualBrushBlend({
+        regionData,
+        left,
+        top,
+        width,
+        height,
+        canvasWidth: this.width,
+        primaryMaskAccumulator: this.primaryMaskAccumulator,
+        dualMaskAccumulator: this.dualMaskAccumulator,
+        dualBrushMode: this.dualBrushMode,
+      });
     }
 
     // Apply wet edge effect after dual blend (preview-only)
     if (this.wetEdgeEnabled) {
-      this.applyWetEdgeEffect(regionData);
+      applyWetEdgeEffect({
+        regionData,
+        wetEdgeLut: this.wetEdgeLut,
+        wetEdgeLutValid: this.wetEdgeLutValid,
+      });
     }
 
     // Clip preview to current selection so in-stroke visualization matches final commit.
@@ -1064,13 +841,13 @@ export class StrokeAccumulator {
           const previewAlpha = data[alphaIdx] ?? 0;
           if (previewAlpha === 0) continue;
 
-          const selectionWeight = this.resolveSelectionWeightAt(
+          const selectionWeight = resolveSelectionWeightAt({
             selectionState,
             selectionMask,
             hasSelectionPathFallback,
             globalX,
-            globalY
-          );
+            globalY,
+          });
           if (selectionWeight <= 0) {
             data[alphaIdx] = 0;
             continue;
@@ -1101,160 +878,6 @@ export class StrokeAccumulator {
         bottom: 0,
       };
     }
-  }
-
-  private applyTextureBlendStrokeLevel(
-    regionData: ImageData,
-    left: number,
-    top: number,
-    width: number,
-    height: number
-  ): void {
-    const settings = this.strokeTextureSettings;
-    const pattern = this.strokeTexturePattern;
-    if (!settings || !pattern || settings.textureEachTip) return;
-
-    const depth = Math.max(0, Math.min(1, settings.depth / 100));
-    if (depth <= 0.001) return;
-
-    const data = regionData.data;
-    for (let py = 0; py < height; py++) {
-      const y = top + py;
-      const rowStart = py * width * 4;
-      for (let px = 0; px < width; px++) {
-        const x = left + px;
-        const alphaIdx = rowStart + px * 4 + 3;
-        const baseAlpha = (data[alphaIdx] ?? 0) / 255;
-        if (baseAlpha <= 0.001) continue;
-        const multiplier = calculateTextureInfluence(
-          x,
-          y,
-          settings,
-          pattern,
-          depth,
-          baseAlpha,
-          baseAlpha
-        );
-        data[alphaIdx] = Math.round(Math.max(0, Math.min(255, baseAlpha * multiplier * 255)));
-      }
-    }
-  }
-
-  /**
-   * Apply Dual Brush blend at stroke-level (PS-compatible layer blending)
-   *
-   * This method blends primaryMaskAccumulator with dualMaskAccumulator using the
-   * selected blend mode, then modulates preview alpha only.
-   *
-   * Key insight: This is called PER-SYNC, not per-dab, allowing secondary brush
-   * patterns to extend beyond primary brush boundaries (fixing the clipping issue).
-   */
-  private applyDualBrushBlend(
-    regionData: ImageData,
-    left: number,
-    top: number,
-    width: number,
-    height: number
-  ): void {
-    if (!this.primaryMaskAccumulator || !this.dualMaskAccumulator || !this.dualBrushMode) {
-      return;
-    }
-
-    const mode = this.dualBrushMode;
-
-    const data = regionData.data;
-
-    for (let py = 0; py < height; py++) {
-      const y = top + py;
-      const rowStart = y * this.width + left;
-      const dataRowStart = py * width * 4;
-      for (let px = 0; px < width; px++) {
-        const idx = rowStart + px;
-        const alphaIdx = dataRowStart + px * 4 + 3;
-
-        const primaryVal = this.primaryMaskAccumulator[idx] ?? 0;
-        const secondaryVal = this.dualMaskAccumulator[idx] ?? 0;
-
-        // Skip if neither brush has coverage here
-        if (primaryVal < 0.001 && secondaryVal < 0.001) continue;
-
-        // Apply blend mode
-        const blendedAlpha = blendDual(primaryVal, secondaryVal, mode);
-
-        // Modulate preview alpha with the blended result
-        // The key fix: we scale the existing alpha (which includes primary brush shape)
-        // by the ratio of (blended / primary) to preserve color but change opacity
-        if (primaryVal > 0.001) {
-          const scale = blendedAlpha / primaryVal;
-          const currentAlpha = data[alphaIdx]!;
-          data[alphaIdx] = Math.round(Math.min(255, currentAlpha * scale));
-        } else if (secondaryVal > 0.001) {
-          // Primary is zero but secondary is not - this shouldn't happen in normal blending
-          // since we're blending primary's shapes with secondary, not adding secondary alone
-        }
-      }
-    }
-  }
-
-  /**
-   * Apply wet edge effect using LUT-based alpha mapping (v4 optimization)
-   *
-   * Key improvements over v3:
-   * 1. Hardness-adaptive edgeBoost: Hard brushes get reduced/no edge enhancement
-   * 2. LUT-based: O(1) lookup instead of per-pixel float math
-   * 3. Gamma correction: Smoother soft-edge transitions
-   *
-   * This eliminates the "black halo" aliasing on hard brushes while
-   * preserving the wet edge effect on soft brushes.
-   */
-  private applyWetEdgeEffect(regionData: ImageData): void {
-    if (!this.wetEdgeLutValid) return;
-
-    const lut = this.wetEdgeLut;
-    const data = regionData.data;
-
-    for (let i = 0; i < data.length; i += 4) {
-      const originalAlpha = data[i + 3]!;
-
-      if (originalAlpha < 1) {
-        // Fully transparent
-        data[i] = 0;
-        data[i + 1] = 0;
-        data[i + 2] = 0;
-        data[i + 3] = 0;
-        continue;
-      }
-
-      // LUT lookup: precomputed alpha mapping with hardness-adaptive edgeBoost
-      data[i + 3] = lut[originalAlpha]!;
-    }
-  }
-
-  private resolveSelectionWeightAt(
-    selectionState: ReturnType<typeof useSelectionStore.getState>,
-    selectionMask: ImageData | null,
-    hasSelectionPathFallback: boolean,
-    globalX: number,
-    globalY: number
-  ): number {
-    if (selectionMask) {
-      if (
-        globalX < 0 ||
-        globalX >= selectionMask.width ||
-        globalY < 0 ||
-        globalY >= selectionMask.height
-      ) {
-        return 0;
-      }
-      const maskIdx = (globalY * selectionMask.width + globalX) * 4 + 3;
-      return (selectionMask.data[maskIdx] ?? 0) / 255;
-    }
-
-    if (hasSelectionPathFallback) {
-      return selectionState.isPointInSelection(globalX + 0.5, globalY + 0.5) ? 1 : 0;
-    }
-
-    return 1;
   }
 
   /**
@@ -1305,66 +928,22 @@ export class StrokeAccumulator {
     // Get layer data
     const layerData = layerCtx.getImageData(rect.left, rect.top, rectWidth, rectHeight);
 
-    // Apply opacity multiplier (Post-Multiply)
-    // The opacity controls the layer-level accumulation, not the dab-level clamping
-    const opacityFloat = Math.max(0, Math.min(1, opacity));
     const selectionState = useSelectionStore.getState();
     const selectionMask = selectionState.hasSelection ? selectionState.selectionMask : null;
     const hasSelectionPathFallback = selectionState.hasSelection && !selectionMask;
 
-    for (let i = 0; i < strokeData.data.length; i += 4) {
-      const strokeAlpha = strokeData.data[i + 3] ?? 0;
-
-      if (strokeAlpha === 0) continue;
-
-      const pixelIndex = i / 4;
-      const localX = pixelIndex % rectWidth;
-      const localY = Math.floor(pixelIndex / rectWidth);
-      const globalX = rect.left + localX;
-      const globalY = rect.top + localY;
-
-      const selectionWeight = this.resolveSelectionWeightAt(
-        selectionState,
-        selectionMask,
-        hasSelectionPathFallback,
-        globalX,
-        globalY
-      );
-      if (selectionWeight <= 0) continue;
-
-      // Apply opacity scaling
-      const scaledAlpha = strokeAlpha * opacityFloat * selectionWeight;
-      if (scaledAlpha <= 0) continue;
-      const srcAlpha = scaledAlpha / 255;
-
-      // Get stroke color (unpremultiply if needed)
-      const srcR = strokeData.data[i] ?? 0;
-      const srcG = strokeData.data[i + 1] ?? 0;
-      const srcB = strokeData.data[i + 2] ?? 0;
-
-      // Get layer color
-      const dstR = layerData.data[i] ?? 0;
-      const dstG = layerData.data[i + 1] ?? 0;
-      const dstB = layerData.data[i + 2] ?? 0;
-      const dstAlpha = (layerData.data[i + 3] ?? 0) / 255;
-
-      const out = compositeStrokePixel({
-        dstR,
-        dstG,
-        dstB,
-        dstAlpha,
-        srcR,
-        srcG,
-        srcB,
-        srcAlpha,
-        mode: compositeMode,
-      });
-
-      layerData.data[i] = Math.round(Math.max(0, Math.min(255, out.r)));
-      layerData.data[i + 1] = Math.round(Math.max(0, Math.min(255, out.g)));
-      layerData.data[i + 2] = Math.round(Math.max(0, Math.min(255, out.b)));
-      layerData.data[i + 3] = Math.round(Math.max(0, Math.min(255, out.alpha * 255)));
-    }
+    compositeStrokeRegionToLayer({
+      strokeData,
+      layerData,
+      rectLeft: rect.left,
+      rectTop: rect.top,
+      rectWidth,
+      opacity,
+      compositeMode,
+      selectionState,
+      selectionMask,
+      hasSelectionPathFallback,
+    });
 
     // Write back to layer
     layerCtx.putImageData(layerData, rect.left, rect.top);

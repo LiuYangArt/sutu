@@ -1,21 +1,5 @@
-import { useState, useEffect, useCallback, memo, useMemo, useRef } from 'react';
-import { createPortal } from 'react-dom';
-import {
-  Eye,
-  EyeOff,
-  Plus,
-  Trash2,
-  Lock,
-  Unlock,
-  GripVertical,
-  Eraser,
-  Copy,
-  FolderPlus,
-  Pencil,
-  SlidersHorizontal,
-  Layers,
-  Move,
-} from 'lucide-react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { Plus, Trash2, Lock, Unlock, Eraser } from 'lucide-react';
 import { useDocumentStore, type BlendMode } from '@/stores/document';
 import { useToastStore } from '@/stores/toast';
 import { useI18n } from '@/i18n';
@@ -29,24 +13,13 @@ import {
   dispatchGlobalContextMenuOpened,
   subscribeGlobalContextMenuOpened,
 } from '@/utils/contextMenuBus';
+import {
+  LayerPanelPortals,
+  type ContextMenuState,
+  type RenameDialogState,
+} from './LayerPanelPortals';
+import { LayerItem, calculateThumbnailDimensions } from './LayerPanelItem';
 import './LayerPanel.css';
-const CONTEXT_MENU_ESTIMATED_WIDTH = 240;
-const CONTEXT_MENU_ESTIMATED_HEIGHT = 404;
-const CONTEXT_MENU_GUTTER = 8;
-
-interface ContextMenuState {
-  visible: boolean;
-  x: number;
-  y: number;
-  layerId: string | null;
-}
-
-interface RenameDialogState {
-  visible: boolean;
-  mode: 'single' | 'batch';
-  targetIds: string[];
-  value: string;
-}
 
 function resolveContextMenuLayerId(
   selectedLayerIds: string[],
@@ -76,7 +49,7 @@ export function LayerPanel(): JSX.Element {
     value: '',
   });
   const blendMenuRef = useRef<HTMLDivElement | null>(null);
-  const renameInputRef = useRef<HTMLInputElement | null>(null);
+  const renameInputRef = useRef<HTMLInputElement>(null);
 
   const {
     layers,
@@ -792,19 +765,6 @@ export function LayerPanel(): JSX.Element {
   const contextHasLayer = contextMenu.layerId !== null;
   const canMergeContextSelection = contextSelectionCount > 1;
   const canDeleteContextSelection = contextSelectionCount > 0 && layers.length > 1;
-  const contextDeleteLabel =
-    contextSelectionCount > 1
-      ? t('layerPanel.contextMenu.deleteLayers', { count: contextSelectionCount })
-      : t('layerPanel.contextMenu.deleteLayer');
-  const renameDialogTitle =
-    renameDialog.mode === 'batch'
-      ? t('layerPanel.renameDialog.batchTitle')
-      : t('layerPanel.renameDialog.title');
-  const renameDialogInputLabel =
-    renameDialog.mode === 'batch'
-      ? t('layerPanel.renameDialog.baseName')
-      : t('layerPanel.renameDialog.layerName');
-  const contextMenuPosition = clampContextMenuPosition(contextMenu.x, contextMenu.y);
   const shortcutCreateLayer = useShortcutLabel('layer.create', 'N');
   const shortcutRenameLayer = useShortcutLabel('layer.rename', 'F2');
   const shortcutOpenCurves = useShortcutLabel('panel.curves.open', 'Ctrl+M');
@@ -971,160 +931,36 @@ export function LayerPanel(): JSX.Element {
         </div>
       </footer>
 
-      {/* Context Menu */}
-      {contextMenu.visible &&
-        createPortal(
-          <div
-            className="layer-context-menu"
-            style={{
-              position: 'fixed',
-              left: contextMenuPosition.left,
-              top: contextMenuPosition.top,
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <button className="context-menu-item" onClick={handleCreateLayerFromContextMenu}>
-              <Plus size={14} />
-              <span>{t('layerPanel.contextMenu.newLayer')}</span>
-              <span className="context-menu-shortcut">{shortcutCreateLayer}</span>
-            </button>
-            <button
-              className="context-menu-item"
-              onClick={handleOpenRenameFromContextMenu}
-              disabled={contextSelectionCount === 0}
-            >
-              <Pencil size={14} />
-              <span>
-                {contextSelectionCount > 1
-                  ? t('layerPanel.contextMenu.batchRename')
-                  : t('layerPanel.contextMenu.rename')}
-              </span>
-              <span className="context-menu-shortcut">{shortcutRenameLayer}</span>
-            </button>
-            <button
-              className="context-menu-item"
-              onClick={handleOpenCurvesFromContextMenu}
-              disabled={!contextHasLayer}
-            >
-              <SlidersHorizontal size={14} />
-              <span>{t('layerPanel.contextMenu.curvesAdjustment')}</span>
-              <span className="context-menu-shortcut">{shortcutOpenCurves}</span>
-            </button>
-            <button
-              className="context-menu-item"
-              onClick={handleOpenFreeTransformFromContextMenu}
-              disabled={!contextHasLayer}
-            >
-              <Move size={14} />
-              <span>{t('layerPanel.contextMenu.freeTransform')}</span>
-              <span className="context-menu-shortcut">{shortcutFreeTransform}</span>
-            </button>
-            <button
-              className="context-menu-item"
-              onClick={handleCopyLayerImageFromContextMenu}
-              disabled={!contextHasLayer}
-            >
-              <Copy size={14} />
-              <span>{t('commands.edit.copyLayerImage')}</span>
-              <span className="context-menu-shortcut">{shortcutCopyLayerImage}</span>
-            </button>
-            <div className="context-menu-divider" />
-            <button
-              className="context-menu-item"
-              onClick={handleDuplicateLayer}
-              disabled={!contextHasLayer}
-            >
-              <Copy size={14} />
-              <span>{t('layerPanel.contextMenu.duplicateLayer')}</span>
-            </button>
-            <button
-              className="context-menu-item"
-              onClick={handleMergeLayerSelection}
-              disabled={!canMergeContextSelection}
-            >
-              <FolderPlus size={14} />
-              <span>{t('layerPanel.contextMenu.mergeSelectedLayers')}</span>
-              <span className="context-menu-shortcut">{shortcutMergeSelected}</span>
-            </button>
-            <button
-              className="context-menu-item"
-              onClick={handleMergeAllLayersFromContextMenu}
-              disabled={layers.length < 2}
-            >
-              <Layers size={14} />
-              <span>{t('layerPanel.contextMenu.mergeAllLayers')}</span>
-              <span className="context-menu-shortcut">{shortcutMergeAll}</span>
-            </button>
-            <div className="context-menu-divider" />
-            <button
-              className="context-menu-item danger"
-              onClick={handleDeleteLayer}
-              disabled={!canDeleteContextSelection}
-            >
-              <Trash2 size={14} />
-              <span>{contextDeleteLabel}</span>
-              <span className="context-menu-shortcut">{shortcutDelete}</span>
-            </button>
-          </div>,
-          document.body
-        )}
-
-      {renameDialog.visible &&
-        createPortal(
-          <div className="layer-rename-overlay" onMouseDown={closeRenameDialog}>
-            <div
-              className="layer-rename-panel mica-panel"
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="layer-rename-title"
-              onMouseDown={(e) => e.stopPropagation()}
-            >
-              <div className="mica-panel-header layer-rename-header">
-                <h2 id="layer-rename-title">{renameDialogTitle}</h2>
-              </div>
-              <div className="layer-rename-body">
-                <label className="layer-rename-label" htmlFor="layer-rename-input">
-                  {renameDialogInputLabel}
-                </label>
-                <input
-                  id="layer-rename-input"
-                  ref={renameInputRef}
-                  className="layer-rename-input"
-                  type="text"
-                  value={renameDialog.value}
-                  data-testid="layer-rename-input"
-                  onChange={(e) => handleRenameDialogChange(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      applyRenameDialog();
-                    } else if (e.key === 'Escape') {
-                      e.preventDefault();
-                      closeRenameDialog();
-                    }
-                  }}
-                />
-                {renameDialog.mode === 'batch' && (
-                  <p className="layer-rename-tip">{t('layerPanel.renameDialog.batchTip')}</p>
-                )}
-                <div className="layer-rename-actions">
-                  <button type="button" className="layer-rename-btn" onClick={closeRenameDialog}>
-                    {t('common.cancel')}
-                  </button>
-                  <button
-                    type="button"
-                    className="layer-rename-btn primary"
-                    onClick={applyRenameDialog}
-                    disabled={!renameDialog.value.trim()}
-                  >
-                    {t('common.apply')}
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>,
-          document.body
-        )}
+      <LayerPanelPortals
+        contextMenu={contextMenu}
+        contextSelectionCount={contextSelectionCount}
+        contextHasLayer={contextHasLayer}
+        canMergeContextSelection={canMergeContextSelection}
+        canDeleteContextSelection={canDeleteContextSelection}
+        layersLength={layers.length}
+        shortcutCreateLayer={shortcutCreateLayer}
+        shortcutRenameLayer={shortcutRenameLayer}
+        shortcutOpenCurves={shortcutOpenCurves}
+        shortcutFreeTransform={shortcutFreeTransform}
+        shortcutCopyLayerImage={shortcutCopyLayerImage}
+        shortcutMergeSelected={shortcutMergeSelected}
+        shortcutMergeAll={shortcutMergeAll}
+        shortcutDelete={shortcutDelete}
+        onCreateLayer={handleCreateLayerFromContextMenu}
+        onOpenRename={handleOpenRenameFromContextMenu}
+        onOpenCurves={handleOpenCurvesFromContextMenu}
+        onOpenFreeTransform={handleOpenFreeTransformFromContextMenu}
+        onCopyLayerImage={handleCopyLayerImageFromContextMenu}
+        onDuplicateLayer={handleDuplicateLayer}
+        onMergeLayerSelection={handleMergeLayerSelection}
+        onMergeAllLayers={handleMergeAllLayersFromContextMenu}
+        onDeleteLayer={handleDeleteLayer}
+        renameDialog={renameDialog}
+        renameInputRef={renameInputRef}
+        onCloseRenameDialog={closeRenameDialog}
+        onRenameDialogChange={handleRenameDialogChange}
+        onApplyRenameDialog={applyRenameDialog}
+      />
     </aside>
   );
 }
@@ -1137,196 +973,4 @@ function isEditableTarget(target: EventTarget | null): boolean {
     target.tagName === 'TEXTAREA' ||
     target.tagName === 'SELECT'
   );
-}
-
-function clampContextMenuPosition(x: number, y: number): { left: number; top: number } {
-  const maxLeft = Math.max(
-    CONTEXT_MENU_GUTTER,
-    window.innerWidth - CONTEXT_MENU_ESTIMATED_WIDTH - CONTEXT_MENU_GUTTER
-  );
-  const maxTop = Math.max(
-    CONTEXT_MENU_GUTTER,
-    window.innerHeight - CONTEXT_MENU_ESTIMATED_HEIGHT - CONTEXT_MENU_GUTTER
-  );
-  return {
-    left: Math.min(Math.max(x, CONTEXT_MENU_GUTTER), maxLeft),
-    top: Math.min(Math.max(y, CONTEXT_MENU_GUTTER), maxTop),
-  };
-}
-
-interface LayerItemProps {
-  layer: {
-    id: string;
-    name: string;
-    visible: boolean;
-    locked: boolean;
-    thumbnail?: string;
-  };
-  isActive: boolean;
-  isSelected: boolean;
-  isEditing: boolean;
-  isDragging: boolean;
-  isDropTarget: boolean;
-  thumbDimensions: { width: number; height: number };
-  onActivate: (id: string, e: React.MouseEvent) => void;
-  onToggleVisibility: (id: string) => void;
-  onContextMenu: (e: React.MouseEvent, id: string) => void;
-  onDragStart: (e: React.DragEvent, id: string) => void;
-  onDragOver: (e: React.DragEvent, id: string) => void;
-  onDrop: (e: React.DragEvent, id: string) => void;
-  onDragLeave: () => void;
-  onDragEnd: () => void;
-  onRenameComplete: (id: string, newName: string) => void;
-  onRenameCancel: () => void;
-  onStartEditing: (id: string) => void;
-}
-
-const LayerItem = memo(function LayerItem({
-  layer,
-  isActive,
-  isSelected,
-  isEditing,
-  isDragging,
-  isDropTarget,
-  thumbDimensions,
-  onActivate,
-  onToggleVisibility,
-  onContextMenu,
-  onDragStart,
-  onDragOver,
-  onDrop,
-  onDragLeave,
-  onDragEnd,
-  onRenameComplete,
-  onRenameCancel,
-  onStartEditing,
-}: LayerItemProps) {
-  const { t } = useI18n();
-  // Track if drag started from handle
-  const dragFromHandleRef = useRef(false);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const [editValue, setEditValue] = useState(layer.name);
-
-  // Focus input when editing starts
-  useEffect(() => {
-    if (isEditing && inputRef.current) {
-      setEditValue(layer.name);
-      inputRef.current.focus();
-      inputRef.current.select();
-    }
-  }, [isEditing, layer.name]);
-
-  const handleInputKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      onRenameComplete(layer.id, editValue);
-    } else if (e.key === 'Escape') {
-      e.preventDefault();
-      onRenameCancel();
-    }
-  };
-
-  const handleInputBlur = () => {
-    onRenameComplete(layer.id, editValue);
-  };
-
-  return (
-    <div
-      className={`layer-item ${isActive ? 'active' : ''} ${isSelected ? 'selected' : ''} ${
-        isDragging ? 'dragging' : ''
-      } ${isDropTarget ? 'drop-target' : ''} ${layer.locked ? 'locked' : ''}`}
-      data-testid="layer-item"
-      draggable
-      onMouseDown={(e) => {
-        // Record if mousedown happened on the drag handle
-        const target = e.target as HTMLElement;
-        dragFromHandleRef.current = !!target.closest('.drag-handle');
-      }}
-      onDragStart={(e) => {
-        // Only allow drag if mousedown was on the handle
-        if (!dragFromHandleRef.current) {
-          e.preventDefault();
-          return;
-        }
-        onDragStart(e, layer.id);
-      }}
-      onDragOver={(e) => onDragOver(e, layer.id)}
-      onDragLeave={onDragLeave}
-      onDrop={(e) => onDrop(e, layer.id)}
-      onDragEnd={onDragEnd}
-      onClick={(e) => onActivate(layer.id, e)}
-      onDoubleClick={(e) => {
-        e.stopPropagation();
-        onStartEditing(layer.id);
-      }}
-      onContextMenu={(e) => onContextMenu(e, layer.id)}
-    >
-      <div className="drag-handle">
-        <GripVertical size={14} />
-      </div>
-
-      <button
-        className={`visibility-toggle ${layer.visible ? 'visible' : 'hidden'}`}
-        data-testid="layer-visibility-toggle"
-        draggable={false}
-        onClick={(e) => {
-          e.stopPropagation();
-          onToggleVisibility(layer.id);
-        }}
-        title={
-          layer.visible ? t('layerPanel.layerItem.hideLayer') : t('layerPanel.layerItem.showLayer')
-        }
-      >
-        {layer.visible ? <Eye size={14} /> : <EyeOff size={14} />}
-      </button>
-
-      <div
-        className="layer-thumbnail"
-        draggable={false}
-        style={{
-          width: thumbDimensions.width,
-          height: thumbDimensions.height,
-        }}
-      >
-        {layer.thumbnail && <img src={layer.thumbnail} alt={layer.name} draggable={false} />}
-      </div>
-
-      {isEditing ? (
-        <input
-          ref={inputRef}
-          className="layer-name-input"
-          type="text"
-          value={editValue}
-          onChange={(e) => setEditValue(e.target.value)}
-          onKeyDown={handleInputKeyDown}
-          onBlur={handleInputBlur}
-          onClick={(e) => e.stopPropagation()}
-          draggable={false}
-        />
-      ) : (
-        <span className="layer-name" data-testid="layer-name" draggable={false}>
-          {layer.name}
-        </span>
-      )}
-
-      {layer.locked && <Lock size={12} className="lock-indicator" />}
-    </div>
-  );
-});
-
-const MAX_THUMB_HEIGHT = 32;
-const MAX_THUMB_WIDTH = 80;
-
-function calculateThumbnailDimensions(
-  width: number,
-  height: number
-): { width: number; height: number } {
-  const aspectRatio = width / height;
-  const thumbHeight = MAX_THUMB_HEIGHT;
-  const thumbWidth = Math.max(
-    MAX_THUMB_HEIGHT,
-    Math.min(MAX_THUMB_HEIGHT * aspectRatio, MAX_THUMB_WIDTH)
-  );
-
-  return { width: thumbWidth, height: thumbHeight };
 }

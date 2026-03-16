@@ -8,19 +8,9 @@ import {
   tempDir,
   writeFile,
 } from '@/platform/adapter';
-import { useDocumentStore, type BlendMode, type ResizeCanvasOptions } from '@/stores/document';
-import { useViewportStore } from '@/stores/viewport';
+import { type BlendMode, type ResizeCanvasOptions } from '@/stores/document';
 import { useSettingsStore } from '@/stores/settings';
-import { useToolStore, type ToolType, type PressureCurve, type BrushMaskType } from '@/stores/tool';
 import { LayerRenderer } from '@/utils/layerRenderer';
-import { decompressLz4PrependSize } from '@/utils/lz4';
-import { renderLayerThumbnail } from '@/utils/layerThumbnail';
-import { buildProjectProtocolUrl } from '@/utils/projectProtocolUrl';
-import {
-  parseDualBrushSettings,
-  parseScatterSettings,
-  parseTextureSettings,
-} from './replayContextParsers';
 import { type M4ParityGateOptions, type M4ParityGateResult } from '@/test/m4FeatureParityGate';
 import type { KritaPressureGateResult } from '@/engine/kritaParityInput/testing/gateRunner';
 import type {
@@ -29,7 +19,6 @@ import type {
 } from '@/test/strokeCaptureFixedFile';
 import type { StrokeCaptureData, StrokeReplayOptions } from '@/test/StrokeCapture';
 import { appHyphenStorageKey } from '@/constants/appMeta';
-import { toUint8Array } from '@/platform/formats/types';
 import { encodeCanvasToPngBytes, encodeImageDataToPngBytes } from '@/utils/pngEncode';
 import type { StrokeFinalizeDebugSnapshot } from '@/utils/strokeBuffer';
 import {
@@ -55,6 +44,11 @@ import {
   saveFixedStrokeCapture,
   saveSplineLabCase,
 } from './strokeCaptureDebugPersistence';
+import {
+  createLoadLayerImagesHandler,
+  type LoadLayerImagesFn,
+} from './useGlobalExportsLayerLoader';
+import { applyStrokeCaptureReplayContext } from './useGlobalExportsReplayContext';
 
 type M4ParityGateModule = typeof import('@/test/m4FeatureParityGate');
 type KritaPressureGateModule = typeof import('@/engine/kritaParityInput/testing/gateRunner');
@@ -103,47 +97,6 @@ interface UseGlobalExportsParams {
     options?: StrokeReplayOptions
   ) => Promise<{ events: number; durationMs: number } | null>;
   downloadStrokeCapture?: (fileName?: string, capture?: StrokeCaptureData | string) => boolean;
-}
-
-const TOOL_TYPES = new Set<ToolType>([
-  'brush',
-  'eraser',
-  'eyedropper',
-  'gradient',
-  'transform',
-  'move',
-  'select',
-  'lasso',
-  'zoom',
-]);
-
-const PRESSURE_CURVES = new Set<PressureCurve>(['linear', 'soft', 'hard', 'sCurve']);
-const BRUSH_MASK_TYPES = new Set<BrushMaskType>(['gaussian']);
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return !!value && typeof value === 'object';
-}
-
-function asFiniteNumber(value: unknown): number | null {
-  return typeof value === 'number' && Number.isFinite(value) ? value : null;
-}
-
-function asBoolean(value: unknown): boolean | null {
-  return typeof value === 'boolean' ? value : null;
-}
-
-function asBrushMaskType(value: unknown): BrushMaskType | null {
-  if (typeof value !== 'string') return null;
-  if (!BRUSH_MASK_TYPES.has(value as BrushMaskType)) return null;
-  return value as BrushMaskType;
-}
-
-function isCssColor(value: unknown): value is string {
-  if (typeof value !== 'string') return false;
-  const s = value.trim();
-  if (!s) return false;
-  const hex = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
-  const rgb = /^rgba?\([^)]+\)$/i;
-  return hex.test(s) || rgb.test(s);
 }
 
 function waitForAnimationFrame(): Promise<void> {
@@ -234,20 +187,7 @@ export function useGlobalExports({
       __getFlattenedImageBytes?: () => Promise<number[] | undefined>;
       __getThumbnail?: () => Promise<string | undefined>;
       __getThumbnailBytes?: () => Promise<number[] | undefined>;
-      __loadLayerImages?: (
-        layersData: Array<{
-          id: string;
-          imageData?: string;
-          pngBytes?: Uint8Array | number[] | ArrayBuffer;
-          offsetX?: number;
-          offsetY?: number;
-          drawWidth?: number;
-          drawHeight?: number;
-          skipThumbnail?: boolean;
-          traceBridgePerf?: boolean;
-        }>,
-        benchmarkSessionId?: string
-      ) => Promise<void>;
+      __loadLayerImages?: LoadLayerImagesFn;
       __canvasUndo?: () => void;
       __canvasRedo?: () => void;
       __canvasHistoryJumpTo?: (targetIndex: number) => Promise<boolean>;
@@ -508,210 +448,6 @@ export function useGlobalExports({
       return getStrokeFinalizeDebugSnapshot?.() ?? null;
     };
 
-    const applyReplayContext = async (capture: StrokeCaptureData): Promise<void> => {
-      const applied: string[] = [];
-      const warnings: string[] = [];
-      const metadata = capture.metadata;
-
-      const targetWidth = asFiniteNumber(metadata.canvasWidth);
-      const targetHeight = asFiniteNumber(metadata.canvasHeight);
-      if (targetWidth !== null && targetHeight !== null && targetWidth > 0 && targetHeight > 0) {
-        const doc = useDocumentStore.getState();
-        const roundedWidth = Math.round(targetWidth);
-        const roundedHeight = Math.round(targetHeight);
-        if (doc.width !== targetWidth || doc.height !== targetHeight) {
-          handleResizeCanvas({
-            width: roundedWidth,
-            height: roundedHeight,
-            anchor: 'top-left',
-            scaleContent: false,
-            extensionColor: 'transparent',
-            resampleMode: 'nearest',
-          });
-          await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-        }
-        applied.push(`canvas ${roundedWidth}x${roundedHeight}`);
-      } else {
-        warnings.push('capture metadata missing valid canvas size');
-      }
-
-      if (typeof metadata.activeLayerId === 'string' && metadata.activeLayerId.length > 0) {
-        const doc = useDocumentStore.getState();
-        const exists = doc.layers.some((layer) => layer.id === metadata.activeLayerId);
-        if (exists) {
-          doc.setActiveLayer(metadata.activeLayerId);
-          applied.push(`activeLayer ${metadata.activeLayerId}`);
-        } else {
-          warnings.push(`capture activeLayerId not found: ${metadata.activeLayerId}`);
-        }
-      }
-
-      {
-        const doc = useDocumentStore.getState();
-        if (!doc.activeLayerId) {
-          const fallbackLayer = doc.layers.find((layer) => layer.visible) ?? doc.layers[0];
-          if (fallbackLayer) {
-            doc.setActiveLayer(fallbackLayer.id);
-            applied.push(`activeLayer ${fallbackLayer.id}`);
-          } else {
-            warnings.push('document has no available layer for replay');
-          }
-        }
-      }
-
-      const viewport = useViewportStore.getState();
-      const targetScale = asFiniteNumber(metadata.viewportScale);
-      if (targetScale !== null && targetScale > 0) {
-        viewport.setScale(targetScale);
-        applied.push(`zoom ${targetScale.toFixed(3)}`);
-      } else {
-        warnings.push('capture metadata missing valid viewportScale');
-      }
-
-      const targetOffsetX = asFiniteNumber(metadata.viewportOffsetX);
-      const targetOffsetY = asFiniteNumber(metadata.viewportOffsetY);
-      if (targetOffsetX !== null && targetOffsetY !== null) {
-        viewport.setOffset(targetOffsetX, targetOffsetY);
-        applied.push(`offset (${targetOffsetX.toFixed(1)}, ${targetOffsetY.toFixed(1)})`);
-      }
-
-      const toolStore = useToolStore.getState();
-      const toolMeta = isRecord(metadata.tool) ? metadata.tool : {};
-
-      const capturedTool = toolMeta.currentTool;
-      if (typeof capturedTool === 'string' && TOOL_TYPES.has(capturedTool as ToolType)) {
-        toolStore.setTool(capturedTool as ToolType);
-        applied.push(`tool ${capturedTool}`);
-      } else {
-        warnings.push('capture metadata missing valid tool.currentTool');
-      }
-
-      const brushColor = toolMeta.brushColor;
-      if (isCssColor(brushColor)) {
-        toolStore.setBrushColor(brushColor);
-      }
-
-      const brushSize = asFiniteNumber(toolMeta.brushSize);
-      if (brushSize !== null && brushSize > 0) {
-        toolStore.setCurrentSize(brushSize);
-      }
-      const brushFlow = asFiniteNumber(toolMeta.brushFlow);
-      if (brushFlow !== null) {
-        toolStore.setBrushFlow(brushFlow);
-      }
-      const brushOpacity = asFiniteNumber(toolMeta.brushOpacity);
-      if (brushOpacity !== null) {
-        toolStore.setBrushOpacity(brushOpacity);
-      }
-      const brushHardness = asFiniteNumber(toolMeta.brushHardness);
-      if (brushHardness !== null) {
-        toolStore.setBrushHardness(brushHardness);
-      }
-      const brushSpacing = asFiniteNumber(toolMeta.brushSpacing);
-      if (brushSpacing !== null) {
-        toolStore.setBrushSpacing(brushSpacing);
-      }
-      const brushRoundness = asFiniteNumber(toolMeta.brushRoundness);
-      if (brushRoundness !== null) {
-        toolStore.setBrushRoundness(brushRoundness);
-      }
-      const brushAngle = asFiniteNumber(toolMeta.brushAngle);
-      if (brushAngle !== null) {
-        toolStore.setBrushAngle(brushAngle);
-      }
-      const capturedMaskType =
-        asBrushMaskType(toolMeta.brushMaskType) ?? asBrushMaskType(toolMeta.maskType);
-      if (capturedMaskType) {
-        toolStore.setBrushMaskType(capturedMaskType);
-      }
-
-      const pressureCurve = toolMeta.pressureCurve;
-      if (
-        typeof pressureCurve === 'string' &&
-        PRESSURE_CURVES.has(pressureCurve as PressureCurve)
-      ) {
-        toolStore.setPressureCurve(pressureCurve as PressureCurve);
-      }
-
-      const pressureSizeEnabled = asBoolean(toolMeta.pressureSizeEnabled);
-      const pressureFlowEnabled = asBoolean(toolMeta.pressureFlowEnabled);
-      const pressureOpacityEnabled = asBoolean(toolMeta.pressureOpacityEnabled);
-      useToolStore.setState((state) => ({
-        pressureSizeEnabled:
-          pressureSizeEnabled === null ? state.pressureSizeEnabled : pressureSizeEnabled,
-        pressureFlowEnabled:
-          pressureFlowEnabled === null ? state.pressureFlowEnabled : pressureFlowEnabled,
-        pressureOpacityEnabled:
-          pressureOpacityEnabled === null ? state.pressureOpacityEnabled : pressureOpacityEnabled,
-      }));
-
-      const scatterEnabled = asBoolean(toolMeta.scatterEnabled);
-      if (scatterEnabled !== null) {
-        toolStore.setScatterEnabled(scatterEnabled);
-      }
-      const scatterPatch = parseScatterSettings(toolMeta.scatter);
-      if (scatterPatch) {
-        toolStore.setScatter(scatterPatch as Parameters<typeof toolStore.setScatter>[0]);
-      }
-
-      const textureEnabled = asBoolean(toolMeta.textureEnabled);
-      if (textureEnabled !== null) {
-        toolStore.setTextureEnabled(textureEnabled);
-      }
-      const texturePatch = parseTextureSettings(toolMeta.textureSettings);
-      if (texturePatch) {
-        toolStore.setTextureSettings(
-          texturePatch as Parameters<typeof toolStore.setTextureSettings>[0]
-        );
-      }
-
-      const dualBrushEnabled = asBoolean(toolMeta.dualBrushEnabled);
-      if (dualBrushEnabled !== null) {
-        toolStore.setDualBrushEnabled(dualBrushEnabled);
-      }
-      const dualBrushPatch = parseDualBrushSettings(toolMeta.dualBrush);
-      if (dualBrushPatch) {
-        toolStore.setDualBrush(dualBrushPatch as Parameters<typeof toolStore.setDualBrush>[0]);
-      }
-
-      const wetEdgeEnabled = asBoolean(toolMeta.wetEdgeEnabled);
-      if (wetEdgeEnabled !== null) {
-        toolStore.setWetEdgeEnabled(wetEdgeEnabled);
-      }
-      const wetEdge = asFiniteNumber(toolMeta.wetEdge);
-      if (wetEdge !== null) {
-        toolStore.setWetEdge(wetEdge);
-      }
-
-      const noiseEnabled = asBoolean(toolMeta.noiseEnabled);
-      if (noiseEnabled !== null) {
-        toolStore.setNoiseEnabled(noiseEnabled);
-      }
-      if (isRecord(toolMeta.noiseSettings)) {
-        const noiseSize = asFiniteNumber(toolMeta.noiseSettings.size);
-        const noiseSizeJitter = asFiniteNumber(toolMeta.noiseSettings.sizeJitter);
-        const noiseDensityJitter = asFiniteNumber(toolMeta.noiseSettings.densityJitter);
-        toolStore.setNoiseSettings({
-          ...(noiseSize !== null ? { size: noiseSize } : {}),
-          ...(noiseSizeJitter !== null ? { sizeJitter: noiseSizeJitter } : {}),
-          ...(noiseDensityJitter !== null ? { densityJitter: noiseDensityJitter } : {}),
-        });
-      }
-      const buildupEnabled = asBoolean(toolMeta.buildupEnabled);
-      if (buildupEnabled !== null) {
-        toolStore.setBuildupEnabled(buildupEnabled);
-      }
-
-      if (applied.length > 0) {
-        // eslint-disable-next-line no-console
-        console.info('[StrokeCapture] replay context applied', applied);
-      }
-      if (warnings.length > 0) {
-        // eslint-disable-next-line no-console
-        console.warn('[StrokeCapture] replay context warnings', warnings);
-      }
-    };
-
     win.__strokeCaptureStart = () => {
       const started = startStrokeCapture?.() ?? false;
       if (started) {
@@ -741,7 +477,10 @@ export function useGlobalExports({
         return null;
       }
 
-      await applyReplayContext(resolvedCapture);
+      await applyStrokeCaptureReplayContext({
+        capture: resolvedCapture,
+        handleResizeCanvas,
+      });
       // Let React commit zoom/offset/tool updates before converting replay points to client coords.
       await waitForAnimationFrame();
       await waitForAnimationFrame();
@@ -1004,340 +743,13 @@ export function useGlobalExports({
       return bytes ? Array.from(bytes) : undefined;
     };
 
-    // Load layer images when opening a file
-    // Uses project:// custom protocol for zero-copy binary transfer
-    // Supports both encoded images (PNG/WebP) and raw RGBA data (with optional LZ4 compression)
-    win.__loadLayerImages = async (
-      layersData: Array<{
-        id: string;
-        imageData?: string;
-        pngBytes?: Uint8Array | number[] | ArrayBuffer;
-        offsetX?: number;
-        offsetY?: number;
-        drawWidth?: number;
-        drawHeight?: number;
-        skipThumbnail?: boolean;
-        traceBridgePerf?: boolean;
-      }>,
-      benchmarkSessionId?: string
-    ): Promise<void> => {
-      if (!layerRendererRef.current) return;
-
-      const docState = useDocumentStore.getState();
-      const docWidth = docState.width;
-      const docHeight = docState.height;
-      const updateLayerThumbnail = docState.updateLayerThumbnail;
-
-      function updateThumbnailForLayer(layerId: string, layerCanvas: HTMLCanvasElement): void {
-        const thumb = renderLayerThumbnail(layerCanvas, docWidth, docHeight);
-        if (thumb) updateLayerThumbnail(layerId, thumb);
-      }
-
-      function drawImageSourceWithPlacement(
-        ctx: CanvasRenderingContext2D,
-        source: CanvasImageSource,
-        offsetX: number,
-        offsetY: number,
-        drawWidth: number | null,
-        drawHeight: number | null
-      ): void {
-        if (drawWidth !== null && drawHeight !== null) {
-          ctx.drawImage(source, offsetX, offsetY, drawWidth, drawHeight);
-          return;
-        }
-        ctx.drawImage(source, offsetX, offsetY);
-      }
-
-      function drawImageDataWithPlacement(
-        ctx: CanvasRenderingContext2D,
-        imageData: ImageData,
-        imgWidth: number,
-        imgHeight: number,
-        offsetX: number,
-        offsetY: number,
-        drawWidth: number | null,
-        drawHeight: number | null
-      ): void {
-        const needsScale =
-          drawWidth !== null &&
-          drawHeight !== null &&
-          (drawWidth !== imgWidth || drawHeight !== imgHeight);
-        if (!needsScale) {
-          ctx.putImageData(imageData, offsetX, offsetY);
-          return;
-        }
-
-        let staging = bridgeScaleStagingRef.current;
-        if (!staging || staging.canvas.width !== imgWidth || staging.canvas.height !== imgHeight) {
-          const canvas = document.createElement('canvas');
-          canvas.width = imgWidth;
-          canvas.height = imgHeight;
-          const stagingCtx = canvas.getContext('2d');
-          if (!stagingCtx) {
-            ctx.putImageData(imageData, offsetX, offsetY);
-            return;
-          }
-          staging = { canvas, ctx: stagingCtx };
-          bridgeScaleStagingRef.current = staging;
-        }
-        const stagingCtx = staging.ctx;
-        if (!stagingCtx) {
-          ctx.putImageData(imageData, offsetX, offsetY);
-          return;
-        }
-        stagingCtx.putImageData(imageData, 0, 0);
-        ctx.drawImage(staging.canvas, offsetX, offsetY, drawWidth, drawHeight);
-      }
-
-      let fetchTotal = 0;
-      let decompressTotal = 0;
-      let renderTotal = 0;
-      let thumbnailTotal = 0;
-      let markDirtyTotal = 0;
-      let compositeTotal = 0;
-      const loadStartTotal = performance.now();
-      const shouldTraceBridgePerf = layersData.some((layer) => layer.traceBridgePerf);
-      const loadedLayerIds: string[] = [];
-      const missingImageTargetLayerIds: string[] = [];
-      const WAIT_FOR_LAYER_MAX_FRAMES = 12;
-
-      async function waitForRendererLayer(
-        layerId: string
-      ): Promise<ReturnType<LayerRenderer['getLayer']>> {
-        for (let frame = 0; frame < WAIT_FOR_LAYER_MAX_FRAMES; frame += 1) {
-          const found = layerRendererRef.current?.getLayer(layerId);
-          if (found) return found;
-          await waitForAnimationFrame();
-        }
-        return undefined;
-      }
-
-      for (const layerData of layersData) {
-        let layer = layerRendererRef.current.getLayer(layerData.id);
-        if (!layer && (layerData.imageData || layerData.pngBytes)) {
-          layer = await waitForRendererLayer(layerData.id);
-        }
-        if (!layer) {
-          if (layerData.imageData || layerData.pngBytes) {
-            missingImageTargetLayerIds.push(layerData.id);
-          }
-          continue;
-        }
-        loadedLayerIds.push(layerData.id);
-
-        // Get offset for layer positioning
-        const offsetX = layerData.offsetX ?? 0;
-        const offsetY = layerData.offsetY ?? 0;
-        const drawWidth =
-          typeof layerData.drawWidth === 'number' && Number.isFinite(layerData.drawWidth)
-            ? Math.max(1, Math.round(layerData.drawWidth))
-            : null;
-        const drawHeight =
-          typeof layerData.drawHeight === 'number' && Number.isFinite(layerData.drawHeight)
-            ? Math.max(1, Math.round(layerData.drawHeight))
-            : null;
-
-        // Determine image source: project:// protocol or legacy base64
-        if (layerData.pngBytes) {
-          const pngBytes = toUint8Array(layerData.pngBytes);
-          if (!pngBytes) {
-            throw new Error(`Missing PNG bytes for layer ${layerData.id}.`);
-          }
-          const renderStart = performance.now();
-          const bitmap = await createImageBitmap(
-            new Blob([Uint8Array.from(pngBytes).buffer], { type: 'image/png' })
-          );
-          layer.ctx.clearRect(0, 0, layer.canvas.width, layer.canvas.height);
-          drawImageSourceWithPlacement(layer.ctx, bitmap, offsetX, offsetY, drawWidth, drawHeight);
-          if (!layerData.skipThumbnail) {
-            const thumbnailStart = performance.now();
-            updateThumbnailForLayer(layerData.id, layer.canvas);
-            thumbnailTotal += performance.now() - thumbnailStart;
-          }
-          renderTotal += performance.now() - renderStart;
-        } else if (layerData.imageData) {
-          // Legacy: base64 data provided (for backward compatibility)
-          const imgSrc = layerData.imageData.startsWith('data:')
-            ? layerData.imageData
-            : `data:image/png;base64,${layerData.imageData}`;
-          const isDataUrl = imgSrc.startsWith('data:');
-
-          const img = new Image();
-          if (!isDataUrl) {
-            img.crossOrigin = 'anonymous';
-          }
-          await new Promise<void>((resolve, reject) => {
-            img.onload = () => {
-              layer.ctx.clearRect(0, 0, layer.canvas.width, layer.canvas.height);
-              drawImageSourceWithPlacement(layer.ctx, img, offsetX, offsetY, drawWidth, drawHeight);
-              if (!layerData.skipThumbnail) {
-                const thumbnailStart = performance.now();
-                updateThumbnailForLayer(layerData.id, layer.canvas);
-                thumbnailTotal += performance.now() - thumbnailStart;
-              }
-              resolve();
-            };
-            img.onerror = () => {
-              reject(new Error(`Failed to decode layer image for layer ${layerData.id}.`));
-            };
-            img.src = imgSrc;
-          });
-        } else {
-          // New: use project:// custom protocol
-          const url = buildProjectProtocolUrl(`/layer/${layerData.id}`);
-          try {
-            const fetchStart = performance.now();
-            const response = await fetch(url);
-            const buffer = await response.arrayBuffer();
-            fetchTotal += performance.now() - fetchStart;
-
-            const contentType = response.headers.get('Content-Type') || '';
-            const imgWidth = parseInt(response.headers.get('X-Image-Width') || '0');
-            const imgHeight = parseInt(response.headers.get('X-Image-Height') || '0');
-
-            if (contentType === 'image/x-rgba-lz4') {
-              // LZ4-compressed RGBA data - decompress first
-              const decompressStart = performance.now();
-              const decompressed = decompressLz4PrependSize(new Uint8Array(buffer));
-              decompressTotal += performance.now() - decompressStart;
-
-              if (imgWidth > 0 && imgHeight > 0) {
-                const renderStart = performance.now();
-                const imageData = new ImageData(
-                  new Uint8ClampedArray(decompressed),
-                  imgWidth,
-                  imgHeight
-                );
-                layer.ctx.clearRect(0, 0, layer.canvas.width, layer.canvas.height);
-                drawImageDataWithPlacement(
-                  layer.ctx,
-                  imageData,
-                  imgWidth,
-                  imgHeight,
-                  offsetX,
-                  offsetY,
-                  drawWidth,
-                  drawHeight
-                );
-                if (!layerData.skipThumbnail) {
-                  const thumbnailStart = performance.now();
-                  updateThumbnailForLayer(layerData.id, layer.canvas);
-                  thumbnailTotal += performance.now() - thumbnailStart;
-                }
-                renderTotal += performance.now() - renderStart;
-              }
-            } else if (contentType === 'image/x-rgba') {
-              // Raw RGBA data (uncompressed) - use ImageData for fast rendering
-              if (imgWidth > 0 && imgHeight > 0) {
-                const renderStart = performance.now();
-                const imageData = new ImageData(new Uint8ClampedArray(buffer), imgWidth, imgHeight);
-                layer.ctx.clearRect(0, 0, layer.canvas.width, layer.canvas.height);
-                drawImageDataWithPlacement(
-                  layer.ctx,
-                  imageData,
-                  imgWidth,
-                  imgHeight,
-                  offsetX,
-                  offsetY,
-                  drawWidth,
-                  drawHeight
-                );
-                if (!layerData.skipThumbnail) {
-                  const thumbnailStart = performance.now();
-                  updateThumbnailForLayer(layerData.id, layer.canvas);
-                  thumbnailTotal += performance.now() - thumbnailStart;
-                }
-                renderTotal += performance.now() - renderStart;
-              }
-            } else {
-              // Encoded image (PNG/WebP) - use Image element
-              const renderStart = performance.now();
-              // Create blob from already-fetched buffer (response body was consumed by arrayBuffer())
-              const blob = new Blob([buffer], { type: contentType });
-              const bitmap = await createImageBitmap(blob);
-              layer.ctx.clearRect(0, 0, layer.canvas.width, layer.canvas.height);
-              drawImageSourceWithPlacement(
-                layer.ctx,
-                bitmap,
-                offsetX,
-                offsetY,
-                drawWidth,
-                drawHeight
-              );
-              if (!layerData.skipThumbnail) {
-                const thumbnailStart = performance.now();
-                updateThumbnailForLayer(layerData.id, layer.canvas);
-                thumbnailTotal += performance.now() - thumbnailStart;
-              }
-              renderTotal += performance.now() - renderStart;
-            }
-          } catch (e) {
-            console.warn(`Failed to load layer image: ${layerData.id}`, e);
-          }
-        }
-      }
-
-      if (missingImageTargetLayerIds.length > 0) {
-        throw new Error(
-          `Layer renderer missing target layers: ${missingImageTargetLayerIds.join(', ')}`
-        );
-      }
-
-      if (loadedLayerIds.length > 0) {
-        const markDirtyStart = performance.now();
-        markGpuLayerDirty?.(loadedLayerIds);
-        markDirtyTotal += performance.now() - markDirtyStart;
-      }
-
-      // Report benchmark phases to backend if session ID is provided
-      if (benchmarkSessionId) {
-        await invoke('report_benchmark', {
-          sessionId: benchmarkSessionId,
-          phase: 'fetch',
-          durationMs: fetchTotal,
-        });
-        await invoke('report_benchmark', {
-          sessionId: benchmarkSessionId,
-          phase: 'decompress',
-          durationMs: decompressTotal,
-        });
-        await invoke('report_benchmark', {
-          sessionId: benchmarkSessionId,
-          phase: 'render',
-          durationMs: renderTotal,
-        });
-        // Signal completion to trigger final report
-        const report = await invoke<string | null>('report_benchmark', {
-          sessionId: benchmarkSessionId,
-          phase: 'complete',
-          durationMs: 0,
-        });
-        // Output benchmark report to browser console
-        if (report) {
-          // console.log(report);
-        }
-      }
-
-      // Trigger re-render
-      const compositeStart = performance.now();
-      compositeAndRender();
-      compositeTotal += performance.now() - compositeStart;
-
-      if (shouldTraceBridgePerf) {
-        const totalMs = performance.now() - loadStartTotal;
-        // eslint-disable-next-line no-console
-        console.info(
-          `[BridgeLoadBreakdown] layers=${loadedLayerIds.length} ` +
-            `fetch=${fetchTotal.toFixed(2)}ms ` +
-            `decompress=${decompressTotal.toFixed(2)}ms ` +
-            `render=${renderTotal.toFixed(2)}ms ` +
-            `thumbnail=${thumbnailTotal.toFixed(2)}ms ` +
-            `markDirty=${markDirtyTotal.toFixed(2)}ms ` +
-            `composite=${compositeTotal.toFixed(2)}ms ` +
-            `total=${totalMs.toFixed(2)}ms`
-        );
-      }
-    };
+    win.__loadLayerImages = createLoadLayerImagesHandler({
+      layerRendererRef,
+      bridgeScaleStagingRef,
+      markGpuLayerDirty,
+      compositeAndRender,
+      waitForAnimationFrame,
+    });
 
     return () => {
       delete win.__canvasFillLayer;

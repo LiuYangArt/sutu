@@ -1,19 +1,7 @@
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  type RefObject,
-  type MutableRefObject,
-} from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useTabletStore } from '@/stores/tablet';
-import type { BrushLineMode, ToolType } from '@/stores/tool';
-import { Layer } from '@/stores/document';
 import { useUiInteractionStore } from '@/stores/uiInteraction';
-import { LatencyProfiler } from '@/benchmark/LatencyProfiler';
-import { LayerRenderer } from '@/utils/layerRenderer';
 import { parseNativeTabletSample } from './inputUtils';
-import { clientToCanvasPoint } from './canvasGeometry';
 import { getMostRecentTabletTrace, logTabletTrace } from '@/utils/tabletTrace';
 import { useUnifiedInputIngress, createIngressGateStateV3 } from './useUnifiedInputIngress';
 import { useNativeBufferControl } from './inputSession/nativeBufferControl';
@@ -54,150 +42,17 @@ import { StationaryJitterFilter } from './inputSession/StationaryJitterFilter';
 import { createQueuedPointSink } from './inputSession/queuedPointSink';
 import type { InputSessionDropReasonLabel, QueuedPoint } from './inputSession/types';
 import { useLastStrokeHoldBridge } from './splineStroke/useLastStrokeHoldBridge';
-import type { BrushRenderConfig } from './useBrushRenderer';
-import type { LastStrokeCapture } from './splineStroke/types';
-type PointerInputLatencyProfilerRef = MutableRefObject<{
-  markInputReceived: (idx: number, evt: PointerEvent) => void;
-}>;
-function pointerEventToCanvasPoint(
-  canvas: HTMLCanvasElement,
-  event: Pick<PointerEvent, 'clientX' | 'clientY'>,
-  rect?: DOMRect
-): { x: number; y: number } {
-  return clientToCanvasPoint(canvas, event.clientX, event.clientY, rect);
-}
-function getDevicePixelRatio(): number {
-  if (typeof window === 'undefined') return 1;
-  const dpr = window.devicePixelRatio;
-  return Number.isFinite(dpr) && dpr > 0 ? dpr : 1;
-}
-function normalizedPointerDownPhysicalX(event: Pick<PointerEvent, 'clientX'>): number {
-  const clientX = Number.isFinite(event.clientX) ? event.clientX : 0;
-  return clientX * getDevicePixelRatio();
-}
-function normalizedPointerDownPhysicalY(event: Pick<PointerEvent, 'clientY'>): number {
-  const clientY = Number.isFinite(event.clientY) ? event.clientY : 0;
-  return clientY * getDevicePixelRatio();
-}
-interface UsePointerHandlersParams {
-  containerRef: RefObject<HTMLDivElement | null>;
-  canvasRef: RefObject<HTMLCanvasElement | null>;
-  layerRendererRef: RefObject<LayerRenderer | null>;
-  useGpuDisplay: boolean;
-  sampleGpuPixelColor?: (canvasX: number, canvasY: number) => Promise<string | null>;
-  currentTool: ToolType;
-  scale: number;
-  spacePressed: boolean;
-  isPanning: boolean;
-  setIsPanning: (isPanning: boolean) => void;
-  panStartRef: MutableRefObject<{ x: number; y: number } | null>;
-  pan: (deltaX: number, deltaY: number) => void;
-  isZoomingRef: MutableRefObject<boolean>;
-  zoomStartRef: MutableRefObject<{ x: number; y: number; startScale: number } | null>;
-  setScale: (scale: number, centerX?: number, centerY?: number) => void;
-  setBrushColor: (color: string) => void;
-  width: number;
-  height: number;
-  layers: Layer[];
-  activeLayerId: string | null;
-  captureBeforeImage: () => Promise<void>;
-  initializeBrushStroke: () => Promise<void>;
-  finishCurrentStroke: () => Promise<void>;
-  abortCurrentStroke?: () => Promise<void>;
-  getLastStrokeSplineBrushSnapshot?: () => BrushRenderConfig | null;
-  startLastStrokeSplineSession?: (capture: LastStrokeCapture) => Promise<boolean> | boolean;
-  isLastStrokeSplineEditingActive?: () => boolean;
-  isSelectionToolActive: boolean;
-  handleSelectionPointerDown: (
-    canvasX: number,
-    canvasY: number,
-    e: PointerEvent | React.PointerEvent
-  ) => boolean;
-  handleSelectionPointerMove: (
-    canvasX: number,
-    canvasY: number,
-    e: PointerEvent | React.PointerEvent
-  ) => void;
-  handleSelectionPointerUp: (canvasX: number, canvasY: number) => void;
-  handleMovePointerDown: (
-    canvasX: number,
-    canvasY: number,
-    e: PointerEvent | React.PointerEvent
-  ) => boolean;
-  handleMovePointerMove: (
-    canvasX: number,
-    canvasY: number,
-    e: PointerEvent | React.PointerEvent
-  ) => boolean;
-  handleMovePointerUp: (
-    canvasX: number,
-    canvasY: number,
-    e: PointerEvent | React.PointerEvent
-  ) => boolean;
-  handleGradientPointerDown?: (
-    canvasX: number,
-    canvasY: number,
-    e: PointerEvent | React.PointerEvent
-  ) => boolean;
-  handleGradientPointerMove?: (
-    canvasX: number,
-    canvasY: number,
-    e: PointerEvent | React.PointerEvent
-  ) => void;
-  handleGradientPointerUp?: (
-    canvasX: number,
-    canvasY: number,
-    e: PointerEvent | React.PointerEvent
-  ) => void;
-  handleTransformPointerDown?: (
-    canvasX: number,
-    canvasY: number,
-    e: PointerEvent | React.PointerEvent
-  ) => boolean;
-  handleTransformPointerMove?: (
-    canvasX: number,
-    canvasY: number,
-    e: PointerEvent | React.PointerEvent
-  ) => void;
-  handleTransformPointerUp?: (
-    canvasX: number,
-    canvasY: number,
-    e: PointerEvent | React.PointerEvent
-  ) => void;
-  updateShiftLineCursor: (x: number, y: number) => void;
-  lockShiftLine: (point: { x: number; y: number }) => void;
-  constrainShiftLinePoint: (x: number, y: number) => { x: number; y: number };
-  getShiftLineAnchor: () => { x: number; y: number; pressure: number } | null;
-  lineMode: BrushLineMode;
-  usingRawInput: MutableRefObject<boolean>;
-  isDrawingRef: MutableRefObject<boolean>;
-  strokeStateRef: MutableRefObject<string>;
-  pendingPointsRef: MutableRefObject<QueuedPoint[]>;
-  inputQueueRef: MutableRefObject<QueuedPoint[]>;
-  pointIndexRef: MutableRefObject<number>;
-  pendingEndRef: MutableRefObject<boolean>;
-  lastInputPosRef: MutableRefObject<{ x: number; y: number } | null>;
-  latencyProfilerRef: MutableRefObject<LatencyProfiler>;
-  onBeforeCanvasMutation?: () => void;
-  splineHoldDurationMs?: number;
-}
-function isStrokeTool(tool: ToolType): boolean {
-  return tool === 'brush' || tool === 'eraser';
-}
-function resolvePointerEventHostTimeUsForSeed(evt: Pick<PointerEvent, 'timeStamp'>): number {
-  if (typeof evt.timeStamp === 'number' && Number.isFinite(evt.timeStamp) && evt.timeStamp >= 0) {
-    const perf = typeof performance !== 'undefined' ? performance : null;
-    const timeOrigin =
-      perf && typeof perf.timeOrigin === 'number' && Number.isFinite(perf.timeOrigin)
-        ? perf.timeOrigin
-        : null;
-    if (typeof timeOrigin === 'number' && timeOrigin > 0) {
-      return Math.max(0, Math.round((timeOrigin + evt.timeStamp) * 1000));
-    }
-    return Math.max(0, Math.round(evt.timeStamp * 1000));
-  }
-  return Math.max(0, Math.round(Date.now() * 1000));
-}
+import {
+  isStrokeTool,
+  normalizedPointerDownPhysicalX,
+  normalizedPointerDownPhysicalY,
+  pointerEventToCanvasPoint,
+  resolvePointerEventHostTimeUsForSeed,
+} from './inputSession/pointerEventUtils';
+import type {
+  PointerInputLatencyProfilerRef,
+  UsePointerHandlersParams,
+} from './inputSession/usePointerHandlersTypes';
 export function usePointerHandlers({
   containerRef,
   canvasRef,
