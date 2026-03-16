@@ -2,47 +2,44 @@
 
 ## 运行摘要
 
-- 运行时间：2026-03-16 03:24 CST（本地自动化运行）
-- 运行类型：增量巡检 + 小范围知识库更新
-- 上次成功运行时间（调度器）：2026-03-14T20:22:00.958Z
-- 结论：本轮提交以重构为主；仅识别到“最近笔触样条编辑”存在用户可感知的行为优化，已做增量更新
+- 运行时间：2026-03-17 00:16 CST（本地自动化运行）
+- 运行类型：增量巡检（基于上次成功运行后的提交）
+- 上次成功运行时间（调度器）：2026-03-15T19:22:19.044Z
+- 结论：本轮未识别到新增、变更或废弃的用户可感知功能，知识库功能文档无需改写
 
 ## 本次取证范围与结果
 
-1. Git 变更与提交主题（`git log --since='2026-03-14T20:22:00.958Z'`）
-- 大多数提交为 `refactor`，涉及 Canvas、GPU、stores、Tauri 模块拆分
-- 命中 1 条与用户体验直接相关提交：`a066d57 优化笔触转 spline 简单弧线收敛并补充回归 (#223)`
+1. Git 提交与变更文件（`git log --since='2026-03-15T19:22:19Z'`）
+- 提交主体为 Canvas 运行时拆分与可读性重构：`47d1140`、`2155d6d`、`9c99cfe`、`ef3cab4`
+- 变更集中在 `src/components/Canvas/index.tsx` 与 `src/components/Canvas/canvasRuntime/*`
+- 同步更新的是 wiring 类测试，主要把断言目标从 `index.tsx` 拆分到新 runtime 模块，未出现新的 artist 操作路径
 
-2. UI / 设置 / i18n 复核
-- `src/components/SettingsPanel/**` 本轮为结构拆分，未发现新增 artist 可操作入口
-- 本轮未命中 `src/locales/en-US.json`、`src/locales/zh-CN.json` 的新增功能文案
-- 工具栏、浮层按钮集合未发现新增或下线项
+2. UI 入口 / 文案 / 状态管理核对
+- 本轮未命中工具栏、设置页、浮动面板新增入口文件
+- 未命中 `src/locales/en-US.json`、`src/locales/zh-CN.json`，无新增用户可见文案
+- `index.tsx` 差异包含快捷键回调提取（创建图层、合并图层），属于等价重构，不改变功能语义
 
-3. 状态管理与行为代码复核
-- 样条拟合逻辑新增“单向弧线收敛”判定，倾向使用更少中间锚点
-- 同步补充样条拟合与锚点手柄回归测试，验证“弧线 -> 精简锚点”行为稳定
-
-4. README 复核
-- `README.md` 未提供与本轮新增功能入口冲突的信息
+3. 测试与 README 线索
+- 相关测试改动聚焦“模块拆分后 wiring 仍成立”的源码断言迁移，不体现新功能开放
+- `README.md` 在本轮时间窗内无与功能入口相关更新
 
 ## 本次文档变更
 
-- 更新 [`docs/knowledge/features/last-stroke-spline-edit.md`](/Users/apple/CodeProjects/sutu/docs/knowledge/features/last-stroke-spline-edit.md)
-  - 新增 FAQ：解释为何部分弧线会出现“3 锚点（起点/中点/终点）”
-- 更新 [`docs/knowledge/index.md`](/Users/apple/CodeProjects/sutu/docs/knowledge/index.md)
-  - 同步 `last-stroke-spline-edit` 目录描述与当前状态说明
-- 更新本文件 [`docs/knowledge/_automation/last-run.md`](/Users/apple/CodeProjects/sutu/docs/knowledge/_automation/last-run.md)
+- 仅更新 [`docs/knowledge/_automation/last-run.md`](/Users/apple/CodeProjects/sutu/docs/knowledge/_automation/last-run.md)
+- 未改动 `docs/knowledge/index.md`
+- 未改动 `docs/knowledge/features/*.md`
 
-## 未改写项
+## 未改写项（原因）
 
-- 未新增功能文档文件
-- 其余功能文档保持不变（证据显示本轮多为内部重构或工程拆分，用户操作路径无变化）
+- 证据显示本轮改动为内部重构、模块拆分、测试 wiring 调整
+- 未发现 artist 可感知的新增功能、交互路径变化、功能下线或文案变更
 
 ## 验证
 
-- 变更范围：仅 `docs/knowledge/**`
-- 本次未改动 `src/**`、`src-tauri/**`、`scripts/**`、`.github/workflows/**`，按约定跳过重型代码验证
+- 变更范围：`docs/knowledge/_automation/last-run.md`
+- 本轮未改动 `src/**`、`src-tauri/**`、`scripts/**`、`.github/workflows/**`
+- 依据仓库规则：可跳过重型代码验证（仅文档变更）
 
 ## Needs Human Review
 
-- 当前“合并 PR 标题 / 关闭 issue”仍主要依赖本地 git 线索；如需客服报表级追溯，建议后续补充 `gh` API 取证。
+- `gh` 在当前运行环境无法连接 `api.github.com`，暂无法补充“合并 PR 标题 / 关闭 issue”远端证据；本轮结论基于本地 git 提交与变更文件。
