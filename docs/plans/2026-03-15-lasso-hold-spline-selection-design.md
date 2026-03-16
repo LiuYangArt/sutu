@@ -39,6 +39,8 @@
 10. 按住 `Polygon` 按钮并左右拖拽时，可实时调整当前选区 spline 的多边形边数。
 11. 多边形边数范围固定为 `3..32`。
 12. `Polygon` 普通点击使用“当前多边形边数”进行转换；若无历史值则默认 6 边。
+13. `To Stroke Spline` 按钮图标固定使用 Lucide `Spline`：`https://lucide.dev/icons/spline`。
+14. `Polygon` 按钮图标固定使用 Lucide `Hexagon`：`https://lucide.dev/icons/hexagon`。
 
 ### 2.3 非目标（本轮不做）
 
@@ -106,7 +108,7 @@
 
 修改文件（建议）：
 
-1. `src/components/Canvas/StrokeSplineOverlay.tsx`（能力裁剪：隐藏 closed，增加 polygon/to-stroke 按钮与 shift-click 事件）
+1. `src/components/Canvas/StrokeSplineOverlay.tsx`（能力裁剪：隐藏 closed，增加 polygon/to-stroke 按钮与 shift-click 事件；`To Stroke Spline` 使用 Lucide `Spline`，`Polygon` 使用 Lucide `Hexagon`）
 2. `src/components/Canvas/useSelectionHandler.ts`
 3. `src/components/Canvas/usePointerHandlers.ts`
 4. `src/components/Canvas/splineStroke/useCanvasSplineSession.tsx`（通用化接入）
