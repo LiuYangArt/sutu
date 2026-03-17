@@ -16,12 +16,20 @@ import {
   createEllipseSplineFromSelectionPath,
   createPolygonSplineFromSelectionPath,
   createStrokeCaptureFromSelectionSpline,
-  fitClosedSelectionPathToSpline,
   sampleSelectionPathFromSpline,
 } from './lassoSplineUtils';
 import {
+  fitClosedSelectionPathToSemanticSpline,
+  updateSplineAnchorKind,
+} from './lassoSplineAnchorSemantics';
+import {
+  cloneSelectionPath,
+  deriveLassoSplineSessionState,
+  IDLE_LASSO_SPLINE_SESSION_STATE,
+  type LassoSplineSessionState,
+} from './lassoSplineSessionState';
+import {
   cloneSplinePath,
-  computeSplineGeometryBounds,
   getFrameCenter,
   resolveScaledFrameBounds,
   rotateSplinePath,
@@ -38,18 +46,6 @@ import type {
   SplinePathModel,
   SplineTransformCorner,
 } from './types';
-
-type SessionStatus = 'idle' | 'editing' | 'applying';
-
-interface LassoSplineSessionState {
-  status: SessionStatus;
-  sourcePath: SelectionPoint[] | null;
-  previewPath: SelectionPoint[];
-  spline: SplinePathModel | null;
-  frameBounds: SplineFrameBounds | null;
-  polygonSides: number;
-  polygonRegular: boolean;
-}
 
 type TransformDragState =
   | {
@@ -118,33 +114,6 @@ const PREVIEW_MIN_INTERVAL_MS = 1000 / PREVIEW_MAX_FPS;
 const LOCAL_HISTORY_LIMIT = 200;
 const POLYGON_DRAG_STEP_PX = 18;
 
-const IDLE_STATE: LassoSplineSessionState = {
-  status: 'idle',
-  sourcePath: null,
-  previewPath: [],
-  spline: null,
-  frameBounds: null,
-  polygonSides: 6,
-  polygonRegular: false,
-};
-
-function cloneSelectionPath(path: SelectionPoint[]): SelectionPoint[] {
-  return path.map((point) => ({ ...point }));
-}
-
-function deriveSessionState(nextState: LassoSplineSessionState): LassoSplineSessionState {
-  if (nextState.status === 'idle' || !nextState.spline) {
-    return {
-      ...nextState,
-      frameBounds: null,
-    };
-  }
-  return {
-    ...nextState,
-    frameBounds: computeSplineGeometryBounds(nextState.spline),
-  };
-}
-
 export function useCanvasLassoSplineSession({
   activeLayerId,
   currentTool,
@@ -164,11 +133,11 @@ export function useCanvasLassoSplineSession({
   switchToBrushTool,
   startStrokeSplineSession,
 }: UseCanvasLassoSplineSessionParams): UseCanvasLassoSplineSessionResult {
-  const [state, setState] = useState<LassoSplineSessionState>(IDLE_STATE);
+  const [state, setState] = useState<LassoSplineSessionState>(IDLE_LASSO_SPLINE_SESSION_STATE);
   const [, setHistoryVersion] = useState(0);
   const [hoverHandle, setHoverHandle] = useState<TransformHandleKind>('none');
 
-  const stateRef = useRef<LassoSplineSessionState>(IDLE_STATE);
+  const stateRef = useRef<LassoSplineSessionState>(IDLE_LASSO_SPLINE_SESSION_STATE);
   const previewRafRef = useRef<number | null>(null);
   const previewTimerRef = useRef<number | null>(null);
   const previewDirtyRef = useRef(false);
@@ -180,7 +149,7 @@ export function useCanvasLassoSplineSession({
   const redoStackRef = useRef<SplinePathModel[]>([]);
 
   const commitState = useCallback((nextState: LassoSplineSessionState) => {
-    const derivedState = deriveSessionState(nextState);
+    const derivedState = deriveLassoSplineSessionState(nextState);
     stateRef.current = derivedState;
     setState(derivedState);
   }, []);
@@ -188,7 +157,7 @@ export function useCanvasLassoSplineSession({
   const updateState = useCallback(
     (updater: (prev: LassoSplineSessionState) => LassoSplineSessionState) => {
       setState((prev) => {
-        const next = deriveSessionState(updater(prev));
+        const next = deriveLassoSplineSessionState(updater(prev));
         stateRef.current = next;
         return next;
       });
@@ -246,7 +215,7 @@ export function useCanvasLassoSplineSession({
     transformDragRef.current = null;
     polygonDragRef.current = null;
     clearLocalHistory();
-    commitState(IDLE_STATE);
+    commitState(IDLE_LASSO_SPLINE_SESSION_STATE);
   }, [clearLocalHistory, commitState]);
 
   const rebuildPreviewNow = useCallback(() => {
@@ -382,6 +351,9 @@ export function useCanvasLassoSplineSession({
         const index = path.anchors.findIndex((anchor) => anchor.id === anchorId);
         if (index < 0) return path;
         const anchor = path.anchors[index]!;
+        if (anchor.kind !== 'smooth') {
+          return path;
+        }
         const nextAnchor = {
           ...anchor,
           handleIn: { ...anchor.handleIn },
@@ -409,6 +381,26 @@ export function useCanvasLassoSplineSession({
       });
     },
     [applySplinePath]
+  );
+
+  const setAnchorKind = useCallback(
+    (anchorId: string, kind: 'smooth' | 'corner') => {
+      const current = stateRef.current;
+      if (current.status !== 'editing' || !current.spline) {
+        return false;
+      }
+      const nextSpline = updateSplineAnchorKind(current.spline, anchorId, kind);
+      if (areSplinePathsEqual(current.spline, nextSpline)) {
+        return false;
+      }
+      commitState({
+        ...current,
+        spline: nextSpline,
+      });
+      schedulePreviewRebuild();
+      return pushLocalSnapshot(nextSpline);
+    },
+    [commitState, pushLocalSnapshot, schedulePreviewRebuild]
   );
 
   const beginTransformDrag = useCallback(
@@ -777,7 +769,7 @@ export function useCanvasLassoSplineSession({
         last_y: last?.y ?? null,
         endpoint_distance_px: first && last ? Math.hypot(last.x - first.x, last.y - first.y) : null,
       });
-      const spline = fitClosedSelectionPathToSpline(path);
+      const spline = fitClosedSelectionPathToSemanticSpline(path);
       if (!spline) {
         logLassoSplineSessionRejected({
           reason: 'fit-failed',
@@ -951,6 +943,7 @@ export function useCanvasLassoSplineSession({
         onFinishTransformDrag={finishTransformDrag}
         onMoveAnchor={moveAnchor}
         onMoveHandle={moveHandle}
+        onSetAnchorKind={setAnchorKind}
         onEditComplete={finalizePendingEdit}
         onHoverHandleChange={setHoverHandle}
       />
@@ -975,6 +968,7 @@ export function useCanvasLassoSplineSession({
     offsetX,
     offsetY,
     polygonLabel,
+    setAnchorKind,
     state,
     toStrokeLabel,
     updatePolygonDrag,

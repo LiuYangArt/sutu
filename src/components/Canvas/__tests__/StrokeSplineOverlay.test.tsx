@@ -287,11 +287,13 @@ describe('StrokeSplineOverlay', () => {
     const svg = container.querySelector('svg.stroke-spline-overlay__svg') as SVGSVGElement;
     vi.spyOn(svg, 'getBoundingClientRect').mockReturnValue(createDomRect(100, 200, 800, 600));
 
-    dispatchPointerEvent(svg, 'pointerdown', {
-      pointerId: 18,
-      clientX: 220,
-      clientY: 280,
-      buttons: 1,
+    act(() => {
+      dispatchPointerEvent(svg, 'pointerdown', {
+        pointerId: 18,
+        clientX: 220,
+        clientY: 280,
+        buttons: 1,
+      });
     });
     expect(onBeginTransformDrag).toHaveBeenCalledTimes(1);
     expect(onBeginTransformDrag).toHaveBeenLastCalledWith({
@@ -303,11 +305,13 @@ describe('StrokeSplineOverlay', () => {
       },
     });
 
-    dispatchPointerEvent(svg, 'pointermove', {
-      pointerId: 18,
-      clientX: 228,
-      clientY: 284,
-      buttons: 1,
+    act(() => {
+      dispatchPointerEvent(svg, 'pointermove', {
+        pointerId: 18,
+        clientX: 228,
+        clientY: 284,
+        buttons: 1,
+      });
     });
     expect(onUpdateTransformDrag).toHaveBeenCalled();
   });

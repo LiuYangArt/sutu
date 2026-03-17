@@ -475,6 +475,58 @@ describe('useSelectionHandler', () => {
     vi.useRealTimers();
   });
 
+  it('Alt + polygonal lasso 长按也能进入 spline 会话', () => {
+    vi.useFakeTimers();
+    let splineEditingActive = false;
+    const startLassoSplineSession = vi.fn(async () => {
+      splineEditingActive = true;
+      return true;
+    });
+
+    const { result } = renderHook(() =>
+      useSelectionHandler({
+        currentTool: 'lasso',
+        scale: 1,
+        splineHoldDurationMs: 200,
+        startLassoSplineSession,
+        isLassoSplineEditingActive: () => splineEditingActive,
+      })
+    );
+
+    act(() => {
+      result.current.handleSelectionPointerDown(10, 10, {
+        altKey: false,
+        shiftKey: false,
+        ctrlKey: false,
+      } as PointerEvent);
+    });
+
+    act(() => {
+      useSelectionStore.setState((state) => ({
+        ...state,
+        isCreating: true,
+        creationStart: { x: 10, y: 10, type: 'polygonal' },
+        creationPoints: [
+          { x: 10, y: 10, type: 'polygonal' },
+          { x: 60, y: 10, type: 'polygonal' },
+          { x: 60, y: 60, type: 'polygonal' },
+        ],
+        previewPoint: null,
+      }));
+      window.dispatchEvent(createAltEvent('keydown'));
+      result.current.handleSelectionPointerDown(10, 10, {
+        altKey: true,
+        shiftKey: false,
+        ctrlKey: false,
+      } as PointerEvent);
+      vi.advanceTimersByTime(220);
+    });
+
+    expect(startLassoSplineSession).toHaveBeenCalledTimes(1);
+    expect(useSelectionStore.getState().isCreating).toBe(true);
+    vi.useRealTimers();
+  });
+
   it('lasso 长按计时不会因外部 spline 回调 identity 变化而被重置', () => {
     vi.useFakeTimers();
     let splineEditingActive = false;
@@ -559,8 +611,9 @@ describe('useSelectionHandler', () => {
       result.current.handleSelectionPointerMove(72, 72, {} as PointerEvent);
     });
 
+    let committed = false;
     await act(async () => {
-      await result.current.commitSelectionCreationPath([
+      committed = await result.current.commitSelectionCreationPath([
         { x: 12, y: 12, type: 'freehand' },
         { x: 72, y: 12, type: 'freehand' },
         { x: 72, y: 72, type: 'freehand' },
@@ -569,9 +622,10 @@ describe('useSelectionHandler', () => {
       ]);
     });
 
+    expect(committed).toBe(true);
     const state = useSelectionStore.getState();
-    expect(state.hasSelection).toBe(true);
     expect(state.isCreating).toBe(false);
     expect(state.selectionPath.length).toBeGreaterThan(0);
+    expect(state.selectionMaskBuildId).toBeGreaterThan(0);
   });
 });

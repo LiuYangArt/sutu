@@ -721,6 +721,7 @@ export function useSelectionHandler({
         lastPointRef.current = point;
         polygonalDragStartRef.current = point;
         isAltDragFreehandRef.current = false;
+        trackLassoHoldPoint(point, 'down', e);
         return true;
       }
 

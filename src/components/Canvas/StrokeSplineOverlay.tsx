@@ -1,9 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Circle, Hexagon, Spline } from 'lucide-react';
-import type { TransformPoint } from '@/types/transform';
+import { LassoSplineAnchorContextMenu } from './LassoSplineAnchorContextMenu';
+import {
+  buildFrameQuad,
+  buildSplinePathD,
+  isPlainEnter,
+  isSecondaryPointerEvent,
+  isTextInputTarget,
+  normalizeSplineTransformHover,
+  resolveTransformCorner,
+  stopPointerPropagation,
+  toCanvasPoint,
+  toScreenX,
+  toScreenY,
+} from './strokeSplineOverlayUtils';
 import { hitTestTransformOverlay } from './transformHitTest';
 import type { TransformHandleKind } from './transformMath';
 import type {
+  SplineAnchorKind,
   SplineFrameBounds,
   SplinePathModel,
   SplineTransformCorner,
@@ -66,6 +80,7 @@ interface StrokeSplineOverlayProps {
   onFinishTransformDrag: ((pointerId: number) => boolean) | undefined;
   onMoveAnchor: (anchorId: string, x: number, y: number) => void;
   onMoveHandle: (anchorId: string, side: 'in' | 'out', x: number, y: number) => void;
+  onSetAnchorKind?: (anchorId: string, kind: SplineAnchorKind) => boolean;
   onEditComplete?: () => void;
   onHoverHandleChange?: (handle: TransformHandleKind) => void;
 }
@@ -100,7 +115,14 @@ type ToolbarPosition = {
   visible: boolean;
 };
 
-const SECONDARY_POINTER_BUTTON = 2;
+type AnchorContextMenuState = {
+  open: boolean;
+  x: number;
+  y: number;
+  anchorId: string | null;
+  anchorKind: SplineAnchorKind;
+};
+
 const HANDLE_HIT_RADIUS = 6;
 const ANCHOR_HIT_SIZE = 14;
 const ANCHOR_HIT_HALF = ANCHOR_HIT_SIZE / 2;
@@ -109,117 +131,13 @@ const FRAME_HANDLE_HALF = FRAME_HANDLE_SIZE / 2;
 const TOOLBAR_GAP_PX = 14;
 const TOOLBAR_PADDING_PX = 12;
 const POLYGON_DRAG_THRESHOLD_PX = 8;
-
-function stopPointerPropagation(event: React.PointerEvent<HTMLElement>): void {
-  event.stopPropagation();
-}
-
-function isSecondaryPointerEvent(event: React.PointerEvent<HTMLElement | SVGElement>): boolean {
-  return event.button === SECONDARY_POINTER_BUTTON || event.buttons === SECONDARY_POINTER_BUTTON;
-}
-
-function isTextInputTarget(target: EventTarget | null): boolean {
-  if (target instanceof HTMLTextAreaElement) return true;
-  if (target instanceof HTMLInputElement) return true;
-  return target instanceof HTMLElement && target.isContentEditable;
-}
-
-function isPlainEnter(event: KeyboardEvent): boolean {
-  return (
-    event.code === 'Enter' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey
-  );
-}
-
-function toScreenX(canvasX: number, scale: number, offsetX: number): number {
-  return offsetX + canvasX * scale;
-}
-
-function toScreenY(canvasY: number, scale: number, offsetY: number): number {
-  return offsetY + canvasY * scale;
-}
-
-function toCanvasPoint(
-  clientX: number,
-  clientY: number,
-  rect: DOMRect,
-  scale: number,
-  offsetX: number,
-  offsetY: number
-): { x: number; y: number } {
-  const localX = clientX - rect.left;
-  const localY = clientY - rect.top;
-  return {
-    x: (localX - offsetX) / scale,
-    y: (localY - offsetY) / scale,
-  };
-}
-
-function buildSplinePathD(
-  path: SplinePathModel,
-  scale: number,
-  offsetX: number,
-  offsetY: number
-): string {
-  const anchors = path.anchors;
-  if (anchors.length < 2) {
-    return '';
-  }
-
-  const start = anchors[0]!;
-  const segments = path.closed ? anchors.length : anchors.length - 1;
-  let d = `M ${toScreenX(start.x, scale, offsetX)} ${toScreenY(start.y, scale, offsetY)}`;
-  for (let index = 0; index < segments; index += 1) {
-    const current = anchors[index]!;
-    const next = anchors[(index + 1) % anchors.length]!;
-    d += ` C ${toScreenX(current.handleOut.x, scale, offsetX)} ${toScreenY(current.handleOut.y, scale, offsetY)}`;
-    d += ` ${toScreenX(next.handleIn.x, scale, offsetX)} ${toScreenY(next.handleIn.y, scale, offsetY)}`;
-    d += ` ${toScreenX(next.x, scale, offsetX)} ${toScreenY(next.y, scale, offsetY)}`;
-  }
-  if (path.closed) {
-    d += ' Z';
-  }
-  return d;
-}
-
-function buildFrameQuad(frameBounds: SplineFrameBounds): TransformPoint[] {
-  return [
-    { x: frameBounds.x, y: frameBounds.y },
-    { x: frameBounds.x + frameBounds.width, y: frameBounds.y },
-    { x: frameBounds.x + frameBounds.width, y: frameBounds.y + frameBounds.height },
-    { x: frameBounds.x, y: frameBounds.y + frameBounds.height },
-  ];
-}
-
-function resolveTransformCorner(kind: TransformHandleKind): SplineTransformCorner | null {
-  switch (kind) {
-    case 'corner-tl':
-      return 'tl';
-    case 'corner-tr':
-      return 'tr';
-    case 'corner-br':
-      return 'br';
-    case 'corner-bl':
-      return 'bl';
-    default:
-      return null;
-  }
-}
-
-function normalizeSplineTransformHover(kind: TransformHandleKind): TransformHandleKind {
-  if (kind === 'body') {
-    return kind;
-  }
-  if (kind === 'outside-rotate') {
-    return kind;
-  }
-  if (kind === 'pivot') {
-    return kind;
-  }
-  if (resolveTransformCorner(kind)) {
-    return kind;
-  }
-  return 'none';
-}
+const IDLE_ANCHOR_CONTEXT_MENU: AnchorContextMenuState = {
+  open: false,
+  x: 0,
+  y: 0,
+  anchorId: null,
+  anchorKind: 'smooth',
+};
 
 function hasSameToolbarPosition(current: ToolbarPosition, next: ToolbarPosition): boolean {
   return current.left === next.left && current.top === next.top && current.visible === next.visible;
@@ -256,6 +174,7 @@ export function StrokeSplineOverlay({
   onFinishTransformDrag,
   onMoveAnchor,
   onMoveHandle,
+  onSetAnchorKind,
   onEditComplete,
   onHoverHandleChange,
 }: StrokeSplineOverlayProps) {
@@ -275,6 +194,8 @@ export function StrokeSplineOverlay({
     top: TOOLBAR_PADDING_PX,
     visible: false,
   });
+  const [anchorContextMenu, setAnchorContextMenu] =
+    useState<AnchorContextMenuState>(IDLE_ANCHOR_CONTEXT_MENU);
   const disabled = status === 'applying';
   const frameX = frameBounds?.x ?? null;
   const frameY = frameBounds?.y ?? null;
@@ -509,6 +430,8 @@ export function StrokeSplineOverlay({
   const handleAnchorDragStart = useCallback(
     (event: React.PointerEvent<SVGElement>, target: AnchorDragTargetPayload) => {
       if (isSecondaryPointerEvent(event)) {
+        event.preventDefault();
+        event.stopPropagation();
         return;
       }
       event.preventDefault();
@@ -522,6 +445,38 @@ export function StrokeSplineOverlay({
       handleAnchorDragMove(event);
     },
     [handleAnchorDragMove, updateHoverHandle]
+  );
+
+  const closeAnchorContextMenu = useCallback(() => {
+    setAnchorContextMenu((prev) => (prev.open ? IDLE_ANCHOR_CONTEXT_MENU : prev));
+  }, []);
+
+  const openAnchorContextMenu = useCallback(
+    (
+      event: React.MouseEvent<SVGElement>,
+      payload: { anchorId: string; anchorKind: SplineAnchorKind }
+    ) => {
+      event.preventDefault();
+      event.stopPropagation();
+      setAnchorContextMenu({
+        open: true,
+        x: event.clientX,
+        y: event.clientY,
+        anchorId: payload.anchorId,
+        anchorKind: payload.anchorKind,
+      });
+    },
+    []
+  );
+
+  const runAnchorKindAction = useCallback(
+    (kind: SplineAnchorKind) => {
+      if (!anchorContextMenu.anchorId || !onSetAnchorKind) {
+        return;
+      }
+      onSetAnchorKind(anchorContextMenu.anchorId, kind);
+    },
+    [anchorContextMenu.anchorId, onSetAnchorKind]
   );
 
   const handleAnchorDragEnd = useCallback(
@@ -619,6 +574,7 @@ export function StrokeSplineOverlay({
       if (transformPointerIdRef.current !== event.pointerId) {
         return;
       }
+      closeAnchorContextMenu();
       event.preventDefault();
       event.stopPropagation();
       if (event.currentTarget.hasPointerCapture(event.pointerId)) {
@@ -631,7 +587,7 @@ export function StrokeSplineOverlay({
         onEditComplete?.();
       }
     },
-    [onEditComplete, onFinishTransformDrag, updateHoverHandle]
+    [closeAnchorContextMenu, onEditComplete, onFinishTransformDrag, updateHoverHandle]
   );
 
   const handleSvgPointerLeave = useCallback(() => {
@@ -646,6 +602,7 @@ export function StrokeSplineOverlay({
       if (isSecondaryPointerEvent(event)) {
         return;
       }
+      closeAnchorContextMenu();
       event.stopPropagation();
       if (disabled || !onBeginTransformDrag || !frameQuad || !frameBounds) {
         return;
@@ -719,6 +676,7 @@ export function StrokeSplineOverlay({
       offsetX,
       offsetY,
       onBeginTransformDrag,
+      closeAnchorContextMenu,
       scale,
       updateHoverHandle,
     ]
@@ -806,7 +764,7 @@ export function StrokeSplineOverlay({
           const outY = toScreenY(anchor.handleOut.y, scale, offsetY);
           const isOpenEndpoint =
             !spline.closed && (index === 0 || index === spline.anchors.length - 1);
-          const showHandles = !isOpenEndpoint && anchor.role === 'turn';
+          const showHandles = !isOpenEndpoint && anchor.role === 'turn' && anchor.kind === 'smooth';
           const anchorClassName = [
             'stroke-spline-overlay__anchor-point',
             `stroke-spline-overlay__anchor-point--${anchor.role}`,
@@ -886,6 +844,13 @@ export function StrokeSplineOverlay({
                 onPointerDown={(event) => {
                   if (disabled) return;
                   handleAnchorDragStart(event, { type: 'anchor', anchorId: anchor.id });
+                }}
+                onContextMenu={(event) => {
+                  if (disabled) return;
+                  openAnchorContextMenu(event, {
+                    anchorId: anchor.id,
+                    anchorKind: anchor.kind,
+                  });
                 }}
                 onPointerMove={handleControlPointerMove}
                 onPointerUp={handleAnchorDragEnd}
@@ -988,6 +953,19 @@ export function StrokeSplineOverlay({
           {cancelLabel}
         </button>
       </div>
+      <LassoSplineAnchorContextMenu
+        open={anchorContextMenu.open}
+        x={anchorContextMenu.x}
+        y={anchorContextMenu.y}
+        anchorKind={anchorContextMenu.anchorKind}
+        onClose={closeAnchorContextMenu}
+        onConvertToCorner={() => {
+          runAnchorKindAction('corner');
+        }}
+        onConvertToSmooth={() => {
+          runAnchorKindAction('smooth');
+        }}
+      />
     </div>
   );
 }

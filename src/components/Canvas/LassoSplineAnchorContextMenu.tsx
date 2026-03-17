@@ -1,0 +1,104 @@
+import { useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
+import { CornerDownRight, Spline } from 'lucide-react';
+import { useI18n } from '@/i18n';
+import {
+  dispatchGlobalContextMenuOpened,
+  subscribeGlobalContextMenuOpened,
+} from '@/utils/contextMenuBus';
+import type { SplineAnchorKind } from './splineStroke/types';
+
+interface LassoSplineAnchorContextMenuProps {
+  open: boolean;
+  x: number;
+  y: number;
+  anchorKind: SplineAnchorKind;
+  onClose: () => void;
+  onConvertToCorner: () => void;
+  onConvertToSmooth: () => void;
+}
+
+function LassoSplineAnchorContextMenuContent({
+  x,
+  y,
+  anchorKind,
+  onClose,
+  onConvertToCorner,
+  onConvertToSmooth,
+}: Omit<LassoSplineAnchorContextMenuProps, 'open'>): JSX.Element {
+  const { t } = useI18n();
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const handleOutsidePointerDown = (event: PointerEvent): void => {
+      const menu = menuRef.current;
+      if (menu && event.target instanceof Node && menu.contains(event.target)) return;
+      onClose();
+    };
+    const handleEscape = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('pointerdown', handleOutsidePointerDown, true);
+    window.addEventListener('keydown', handleEscape);
+    return () => {
+      window.removeEventListener('pointerdown', handleOutsidePointerDown, true);
+      window.removeEventListener('keydown', handleEscape);
+    };
+  }, [onClose]);
+
+  useEffect(() => subscribeGlobalContextMenuOpened('canvas-spline-anchor', onClose), [onClose]);
+
+  useEffect(() => {
+    dispatchGlobalContextMenuOpened('canvas-spline-anchor');
+  }, []);
+
+  const run = (action: () => void): void => {
+    action();
+    onClose();
+  };
+
+  return createPortal(
+    <div
+      ref={menuRef}
+      className="layer-context-menu"
+      style={{ position: 'fixed', left: x, top: y }}
+      onPointerDown={(event) => {
+        event.stopPropagation();
+      }}
+      onContextMenu={(event) => {
+        event.preventDefault();
+      }}
+    >
+      <button
+        type="button"
+        className="context-menu-item"
+        onClick={() => run(onConvertToSmooth)}
+        disabled={anchorKind === 'smooth'}
+      >
+        <Spline size={14} />
+        <span>{t('splineStroke.anchorMenu.toSmooth')}</span>
+      </button>
+      <button
+        type="button"
+        className="context-menu-item"
+        onClick={() => run(onConvertToCorner)}
+        disabled={anchorKind === 'corner'}
+      >
+        <CornerDownRight size={14} />
+        <span>{t('splineStroke.anchorMenu.toCorner')}</span>
+      </button>
+    </div>,
+    document.body
+  );
+}
+
+export function LassoSplineAnchorContextMenu(
+  props: LassoSplineAnchorContextMenuProps
+): JSX.Element | null {
+  if (!props.open) {
+    return null;
+  }
+  return <LassoSplineAnchorContextMenuContent {...props} />;
+}

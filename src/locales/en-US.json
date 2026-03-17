@@ -131,6 +131,8 @@
     "splineStroke.action.circle": "Convert to Circle",
     "splineStroke.action.polygon": "Polygon",
     "splineStroke.action.toStrokeSpline": "To Stroke Spline",
+    "splineStroke.anchorMenu.toCorner": "Convert to Corner",
+    "splineStroke.anchorMenu.toSmooth": "Convert to Smooth",
     "splineStroke.toast.applyFailed": "Failed to apply spline stroke.",
     "confirmUnsaved.dontSave": "Don't Save",
     "confirmUnsaved.message": "You have unsaved changes. Save before creating a new file?",

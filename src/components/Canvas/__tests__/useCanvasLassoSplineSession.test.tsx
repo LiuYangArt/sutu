@@ -1,4 +1,4 @@
-import { act, render, renderHook } from '@testing-library/react';
+import { act, fireEvent, render, renderHook } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { forwardRef, useImperativeHandle } from 'react';
 import { useSelectionStore } from '@/stores/selection';
@@ -11,6 +11,14 @@ const OPEN_LASSO_PATH: SelectionPoint[] = [
   { x: 88, y: 20, type: 'freehand' },
   { x: 118, y: 74, type: 'freehand' },
   { x: 40, y: 112, type: 'freehand' },
+];
+
+const POLYGON_SQUARE_PATH: SelectionPoint[] = [
+  { x: 24, y: 24, type: 'polygonal' },
+  { x: 104, y: 24, type: 'polygonal' },
+  { x: 104, y: 96, type: 'polygonal' },
+  { x: 24, y: 96, type: 'polygonal' },
+  { x: 24, y: 24, type: 'polygonal' },
 ];
 
 const BRUSH_CONFIG: BrushRenderConfig = {
@@ -47,8 +55,12 @@ interface LassoSessionHarnessHandle {
   isEditingActive: () => boolean;
 }
 
-const LassoSessionHarness = forwardRef<LassoSessionHarnessHandle>(
-  function LassoSessionHarness(_props, ref) {
+interface LassoSessionHarnessProps {
+  commitSelectionPath?: (path: SelectionPoint[]) => Promise<boolean> | boolean;
+}
+
+const LassoSessionHarness = forwardRef<LassoSessionHarnessHandle, LassoSessionHarnessProps>(
+  function LassoSessionHarness({ commitSelectionPath }, ref) {
     const session = useCanvasLassoSplineSession({
       activeLayerId: 'layer-1',
       currentTool: 'lasso',
@@ -61,7 +73,7 @@ const LassoSessionHarness = forwardRef<LassoSessionHarnessHandle>(
       polygonLabel: 'Polygon',
       toStrokeLabel: 'To Stroke',
       getBrushConfig: () => BRUSH_CONFIG,
-      commitSelectionPath: vi.fn(async () => true),
+      commitSelectionPath: commitSelectionPath ?? (async () => true),
       restoreCreationPath: vi.fn(),
       cancelCreationPath: vi.fn(),
       switchToBrushTool: vi.fn(),
@@ -136,6 +148,14 @@ function getRadiusSpreadRatio(points: Array<{ x: number; y: number }>): number {
   const maxRadius = Math.max(...radii);
   const minRadius = Math.min(...radii);
   return (maxRadius - minRadius) / Math.max(1, maxRadius);
+}
+
+function pointLiesOnSquareEdge(point: SelectionPoint): boolean {
+  const onHorizontal = Math.abs(point.y - 24) < 0.01 || Math.abs(point.y - 96) < 0.01;
+  const onVertical = Math.abs(point.x - 24) < 0.01 || Math.abs(point.x - 104) < 0.01;
+  const withinX = point.x >= 24 - 0.01 && point.x <= 104 + 0.01;
+  const withinY = point.y >= 24 - 0.01 && point.y <= 96 + 0.01;
+  return (onHorizontal && withinX) || (onVertical && withinY);
 }
 
 describe('useCanvasLassoSplineSession', () => {
@@ -329,5 +349,79 @@ describe('useCanvasLassoSplineSession', () => {
     const polygonNine = getOverlayAnchorCenters(container);
     expect(polygonNine).toHaveLength(9);
     expect(getRadiusSpreadRatio(polygonNine)).toBeLessThan(0.03);
+  });
+
+  it('polygonal 顶点进入 session 后保留 corner 语义，右键可在 corner 和 smooth 间切换', async () => {
+    const harnessRef: { current: LassoSessionHarnessHandle | null } = { current: null };
+    const { container, getByRole } = render(
+      <LassoSessionHarness ref={(value) => void (harnessRef.current = value)} />
+    );
+
+    await act(async () => {
+      await harnessRef.current!.startSessionFromCreation(POLYGON_SQUARE_PATH);
+    });
+
+    expect(container.querySelectorAll('circle.stroke-spline-overlay__handle-point')).toHaveLength(
+      0
+    );
+
+    const firstAnchor = container.querySelector(
+      'rect.stroke-spline-overlay__anchor-point'
+    ) as SVGRectElement | null;
+    expect(firstAnchor).not.toBeNull();
+
+    fireEvent.contextMenu(firstAnchor!, {
+      clientX: 160,
+      clientY: 180,
+    });
+
+    await act(async () => {
+      fireEvent.click(getByRole('button', { name: 'Convert to Smooth' }));
+    });
+
+    expect(container.querySelectorAll('circle.stroke-spline-overlay__handle-point')).toHaveLength(
+      2
+    );
+
+    fireEvent.contextMenu(firstAnchor!, {
+      clientX: 160,
+      clientY: 180,
+    });
+
+    await act(async () => {
+      fireEvent.click(getByRole('button', { name: 'Convert to Corner' }));
+    });
+
+    expect(container.querySelectorAll('circle.stroke-spline-overlay__handle-point')).toHaveLength(
+      0
+    );
+  });
+
+  it('polygonal session commit 使用直边 contour，不会把方形边导出成弧线', async () => {
+    const commitSelectionPath = vi.fn(async (_path: SelectionPoint[]) => true);
+    const harnessRef: { current: LassoSessionHarnessHandle | null } = { current: null };
+    const { container, getByRole } = render(
+      <LassoSessionHarness
+        ref={(value) => void (harnessRef.current = value)}
+        commitSelectionPath={commitSelectionPath}
+      />
+    );
+
+    await act(async () => {
+      await harnessRef.current!.startSessionFromCreation(POLYGON_SQUARE_PATH);
+    });
+
+    const previewPath = useSelectionStore.getState().creationPoints.map((point) => ({ ...point }));
+
+    await act(async () => {
+      fireEvent.click(getByRole('button', { name: 'Commit' }));
+    });
+
+    expect(commitSelectionPath).toHaveBeenCalledTimes(1);
+    const committedPath = commitSelectionPath.mock.calls[0]![0] as SelectionPoint[];
+    expect(committedPath).toEqual(previewPath);
+    expect(committedPath.some((point) => point.type === 'polygonal')).toBe(true);
+    expect(committedPath.every(pointLiesOnSquareEdge)).toBe(true);
+    expect(container.querySelector('svg.stroke-spline-overlay__svg')).toBeNull();
   });
 });
