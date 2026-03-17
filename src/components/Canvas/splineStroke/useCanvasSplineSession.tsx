@@ -114,6 +114,7 @@ export function useCanvasSplineSession({
     moveAnchor,
     moveHandle,
     setAnchorKind,
+    deleteAnchor,
     setClosed,
     convertToCircle,
     convertToPolygon,
@@ -240,6 +241,7 @@ export function useCanvasSplineSession({
         onMoveAnchor={moveAnchor}
         onMoveHandle={moveHandle}
         onSetAnchorKind={setAnchorKind}
+        onDeleteAnchor={deleteAnchor}
         onEditComplete={finalizePendingEdit}
         onHoverHandleChange={setHoverHandle}
       />
@@ -265,6 +267,7 @@ export function useCanvasSplineSession({
     moveAnchor,
     moveHandle,
     setAnchorKind,
+    deleteAnchor,
     offsetX,
     offsetY,
     polygonLabel,

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { CornerDownRight, Spline } from 'lucide-react';
+import { CornerDownRight, Spline, Trash2 } from 'lucide-react';
 import { useI18n } from '@/i18n';
 import {
   dispatchGlobalContextMenuOpened,
@@ -13,18 +13,22 @@ interface LassoSplineAnchorContextMenuProps {
   x: number;
   y: number;
   anchorKind: SplineAnchorKind;
+  canDelete: boolean;
   onClose: () => void;
   onConvertToCorner: () => void;
   onConvertToSmooth: () => void;
+  onDelete: () => void;
 }
 
 function LassoSplineAnchorContextMenuContent({
   x,
   y,
   anchorKind,
+  canDelete,
   onClose,
   onConvertToCorner,
   onConvertToSmooth,
+  onDelete,
 }: Omit<LassoSplineAnchorContextMenuProps, 'open'>): JSX.Element {
   const { t } = useI18n();
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -88,6 +92,15 @@ function LassoSplineAnchorContextMenuContent({
       >
         <CornerDownRight size={14} />
         <span>{t('splineStroke.anchorMenu.toCorner')}</span>
+      </button>
+      <button
+        type="button"
+        className="context-menu-item"
+        onClick={() => run(onDelete)}
+        disabled={!canDelete}
+      >
+        <Trash2 size={14} />
+        <span>{t('splineStroke.anchorMenu.delete')}</span>
       </button>
     </div>,
     document.body

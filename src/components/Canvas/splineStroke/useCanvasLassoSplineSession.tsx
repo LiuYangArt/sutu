@@ -22,6 +22,7 @@ import {
   fitClosedSelectionPathToSemanticSpline,
   updateSplineAnchorKind,
 } from './lassoSplineAnchorSemantics';
+import { deleteSplineAnchor } from './splineAnchorEditing';
 import {
   cloneSelectionPath,
   deriveLassoSplineSessionState,
@@ -383,24 +384,30 @@ export function useCanvasLassoSplineSession({
     [applySplinePath]
   );
 
-  const setAnchorKind = useCallback(
-    (anchorId: string, kind: 'smooth' | 'corner') => {
+  const commitAnchorMutation = useCallback(
+    (mutator: (spline: SplinePathModel) => SplinePathModel | null): boolean => {
       const current = stateRef.current;
       if (current.status !== 'editing' || !current.spline) {
         return false;
       }
-      const nextSpline = updateSplineAnchorKind(current.spline, anchorId, kind);
-      if (areSplinePathsEqual(current.spline, nextSpline)) {
+      const nextSpline = mutator(current.spline);
+      if (!nextSpline || areSplinePathsEqual(current.spline, nextSpline)) {
         return false;
       }
-      commitState({
-        ...current,
-        spline: nextSpline,
-      });
+      commitState({ ...current, spline: nextSpline });
       schedulePreviewRebuild();
       return pushLocalSnapshot(nextSpline);
     },
     [commitState, pushLocalSnapshot, schedulePreviewRebuild]
+  );
+  const setAnchorKind = useCallback(
+    (anchorId: string, kind: 'smooth' | 'corner') =>
+      commitAnchorMutation((spline) => updateSplineAnchorKind(spline, anchorId, kind)),
+    [commitAnchorMutation]
+  );
+  const deleteAnchor = useCallback(
+    (anchorId: string) => commitAnchorMutation((spline) => deleteSplineAnchor(spline, anchorId)),
+    [commitAnchorMutation]
   );
 
   const beginTransformDrag = useCallback(
@@ -944,6 +951,7 @@ export function useCanvasLassoSplineSession({
         onMoveAnchor={moveAnchor}
         onMoveHandle={moveHandle}
         onSetAnchorKind={setAnchorKind}
+        onDeleteAnchor={deleteAnchor}
         onEditComplete={finalizePendingEdit}
         onHoverHandleChange={setHoverHandle}
       />
@@ -968,6 +976,7 @@ export function useCanvasLassoSplineSession({
     offsetX,
     offsetY,
     polygonLabel,
+    deleteAnchor,
     setAnchorKind,
     state,
     toStrokeLabel,

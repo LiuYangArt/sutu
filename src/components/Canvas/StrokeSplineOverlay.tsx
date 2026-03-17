@@ -16,6 +16,7 @@ import {
 } from './strokeSplineOverlayUtils';
 import { hitTestTransformOverlay } from './transformHitTest';
 import type { TransformHandleKind } from './transformMath';
+import { canDeleteSplineAnchor } from './splineStroke/splineAnchorEditing';
 import type {
   SplineAnchorKind,
   SplineFrameBounds,
@@ -83,6 +84,7 @@ interface StrokeSplineOverlayProps {
   onMoveAnchor: (anchorId: string, x: number, y: number) => void;
   onMoveHandle: (anchorId: string, side: 'in' | 'out', x: number, y: number) => void;
   onSetAnchorKind?: (anchorId: string, kind: SplineAnchorKind) => boolean;
+  onDeleteAnchor?: (anchorId: string) => boolean;
   onEditComplete?: () => void;
   onHoverHandleChange?: (handle: TransformHandleKind) => void;
 }
@@ -123,6 +125,7 @@ type AnchorContextMenuState = {
   y: number;
   anchorId: string | null;
   anchorKind: SplineAnchorKind;
+  canDelete: boolean;
 };
 
 const HANDLE_HIT_RADIUS = 6;
@@ -139,6 +142,7 @@ const IDLE_ANCHOR_CONTEXT_MENU: AnchorContextMenuState = {
   y: 0,
   anchorId: null,
   anchorKind: 'smooth',
+  canDelete: false,
 };
 
 function hasSameToolbarPosition(current: ToolbarPosition, next: ToolbarPosition): boolean {
@@ -179,6 +183,7 @@ export function StrokeSplineOverlay({
   onMoveAnchor,
   onMoveHandle,
   onSetAnchorKind,
+  onDeleteAnchor,
   onEditComplete,
   onHoverHandleChange,
 }: StrokeSplineOverlayProps) {
@@ -458,7 +463,7 @@ export function StrokeSplineOverlay({
   const openAnchorContextMenu = useCallback(
     (
       event: React.MouseEvent<SVGElement>,
-      payload: { anchorId: string; anchorKind: SplineAnchorKind }
+      payload: { anchorId: string; anchorKind: SplineAnchorKind; canDelete: boolean }
     ) => {
       event.preventDefault();
       event.stopPropagation();
@@ -468,6 +473,7 @@ export function StrokeSplineOverlay({
         y: event.clientY,
         anchorId: payload.anchorId,
         anchorKind: payload.anchorKind,
+        canDelete: payload.canDelete,
       });
     },
     []
@@ -482,6 +488,13 @@ export function StrokeSplineOverlay({
     },
     [anchorContextMenu.anchorId, onSetAnchorKind]
   );
+
+  const runAnchorDeleteAction = useCallback(() => {
+    if (!anchorContextMenu.anchorId || !onDeleteAnchor || !anchorContextMenu.canDelete) {
+      return;
+    }
+    onDeleteAnchor(anchorContextMenu.anchorId);
+  }, [anchorContextMenu.anchorId, anchorContextMenu.canDelete, onDeleteAnchor]);
 
   const handleAnchorDragEnd = useCallback(
     (event: React.PointerEvent<SVGElement>) => {
@@ -854,6 +867,7 @@ export function StrokeSplineOverlay({
                   openAnchorContextMenu(event, {
                     anchorId: anchor.id,
                     anchorKind: anchor.kind,
+                    canDelete: canDeleteSplineAnchor(spline),
                   });
                 }}
                 onPointerMove={handleControlPointerMove}
@@ -966,6 +980,7 @@ export function StrokeSplineOverlay({
         x={anchorContextMenu.x}
         y={anchorContextMenu.y}
         anchorKind={anchorContextMenu.anchorKind}
+        canDelete={anchorContextMenu.canDelete}
         onClose={closeAnchorContextMenu}
         onConvertToCorner={() => {
           runAnchorKindAction('corner');
@@ -973,6 +988,7 @@ export function StrokeSplineOverlay({
         onConvertToSmooth={() => {
           runAnchorKindAction('smooth');
         }}
+        onDelete={runAnchorDeleteAction}
       />
     </div>
   );

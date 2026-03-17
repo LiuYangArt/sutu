@@ -131,10 +131,54 @@ function createSeedPath(): SplinePathModel {
   };
 }
 
-function createSplineSeed(): LastStrokeSplineSeed {
+function createDeletableSeedPath(): SplinePathModel {
+  return {
+    closed: true,
+    anchors: [
+      {
+        id: 'seed-0',
+        x: 24,
+        y: 24,
+        handleIn: { x: 24, y: 24 },
+        handleOut: { x: 24, y: 24 },
+        kind: 'corner',
+        role: 'turn',
+      },
+      {
+        id: 'seed-1',
+        x: 112,
+        y: 24,
+        handleIn: { x: 112, y: 24 },
+        handleOut: { x: 112, y: 24 },
+        kind: 'corner',
+        role: 'turn',
+      },
+      {
+        id: 'seed-2',
+        x: 112,
+        y: 112,
+        handleIn: { x: 112, y: 112 },
+        handleOut: { x: 112, y: 112 },
+        kind: 'corner',
+        role: 'turn',
+      },
+      {
+        id: 'seed-3',
+        x: 24,
+        y: 112,
+        handleIn: { x: 24, y: 112 },
+        handleOut: { x: 24, y: 112 },
+        kind: 'corner',
+        role: 'turn',
+      },
+    ],
+  };
+}
+
+function createSplineSeed(path = createSeedPath()): LastStrokeSplineSeed {
   return {
     capture: createCapture(createBrushSnapshot()),
-    regularSplinePath: createSeedPath(),
+    regularSplinePath: path,
     circleSplinePath: null,
     canConvertToCircle: false,
     initialCircleMode: false,
@@ -360,5 +404,70 @@ describe('useCanvasSplineSession', () => {
     expect(container.querySelectorAll('circle.stroke-spline-overlay__handle-point')).toHaveLength(
       2
     );
+  });
+
+  it('deletes stroke spline anchors via the shared context menu and disables deletion at minimum closed count', async () => {
+    const seed = createSplineSeed(createDeletableSeedPath());
+
+    const Harness = () => {
+      const session = useCanvasSplineSession({
+        activeLayerId: 'layer-1',
+        currentTool: 'brush',
+        abortCurrentStroke: vi.fn(async () => {}),
+        renderSyntheticStrokePreview: vi.fn(async () => {}),
+        applySyntheticStroke: vi.fn(async () => {}),
+        displayScale: 1,
+        offsetX: 0,
+        offsetY: 0,
+        commitLabel: 'Commit',
+        cancelLabel: 'Cancel',
+        closedLabel: 'Closed',
+        circleLabel: 'Circle',
+        polygonLabel: 'Polygon',
+        brushConfigCommitRevision: 0,
+        liveBrushSyncToken: 'brush',
+        getBrushConfig: () => createBrushSnapshot(),
+      });
+
+      useEffect(() => {
+        void session.startSessionFromSplineSeed(seed);
+      }, []);
+
+      return <>{session.overlay}</>;
+    };
+
+    const { container, getByRole } = render(<Harness />);
+
+    await waitFor(() => {
+      expect(container.querySelectorAll('rect.stroke-spline-overlay__anchor-point')).toHaveLength(
+        4
+      );
+    });
+
+    const firstAnchor = container.querySelector(
+      'rect.stroke-spline-overlay__anchor-point'
+    ) as SVGRectElement | null;
+    expect(firstAnchor).not.toBeNull();
+
+    fireEvent.contextMenu(firstAnchor!, {
+      clientX: 160,
+      clientY: 180,
+    });
+
+    await act(async () => {
+      fireEvent.click(getByRole('button', { name: 'Delete Point' }));
+    });
+
+    expect(container.querySelectorAll('rect.stroke-spline-overlay__anchor-point')).toHaveLength(3);
+
+    const nextAnchor = container.querySelector(
+      'rect.stroke-spline-overlay__anchor-point'
+    ) as SVGRectElement | null;
+    fireEvent.contextMenu(nextAnchor!, {
+      clientX: 180,
+      clientY: 200,
+    });
+
+    expect(getByRole('button', { name: 'Delete Point' })).toBeDisabled();
   });
 });

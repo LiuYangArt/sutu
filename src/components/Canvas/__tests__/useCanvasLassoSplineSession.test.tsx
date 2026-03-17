@@ -410,6 +410,45 @@ describe('useCanvasLassoSplineSession', () => {
     );
   });
 
+  it('supports deleting lasso spline anchors and disables deletion at the minimum closed contour count', async () => {
+    const harnessRef: { current: LassoSessionHarnessHandle | null } = { current: null };
+    const { container, getByRole } = render(
+      <LassoSessionHarness ref={(value) => void (harnessRef.current = value)} />
+    );
+
+    await act(async () => {
+      await harnessRef.current!.startSessionFromCreation(POLYGON_SQUARE_PATH);
+    });
+
+    expect(container.querySelectorAll('rect.stroke-spline-overlay__anchor-point')).toHaveLength(4);
+
+    const firstAnchor = container.querySelector(
+      'rect.stroke-spline-overlay__anchor-point'
+    ) as SVGRectElement | null;
+    expect(firstAnchor).not.toBeNull();
+
+    fireEvent.contextMenu(firstAnchor!, {
+      clientX: 160,
+      clientY: 180,
+    });
+
+    await act(async () => {
+      fireEvent.click(getByRole('button', { name: 'Delete Point' }));
+    });
+
+    expect(container.querySelectorAll('rect.stroke-spline-overlay__anchor-point')).toHaveLength(3);
+
+    const nextAnchor = container.querySelector(
+      'rect.stroke-spline-overlay__anchor-point'
+    ) as SVGRectElement | null;
+    fireEvent.contextMenu(nextAnchor!, {
+      clientX: 180,
+      clientY: 200,
+    });
+
+    expect(getByRole('button', { name: 'Delete Point' })).toBeDisabled();
+  });
+
   it('polygonal session commit 使用直边 contour，不会把方形边导出成弧线', async () => {
     const commitSelectionPath = vi.fn(async (_path: SelectionPoint[]) => true);
     const harnessRef: { current: LassoSessionHarnessHandle | null } = { current: null };
