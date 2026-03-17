@@ -1,9 +1,14 @@
 import { useEffect } from 'react';
-import { act, render, renderHook, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useCanvasSplineSession } from '../splineStroke/useCanvasSplineSession';
 import type { BrushRenderConfig } from '../useBrushRenderer';
-import type { LastStrokeCapture, StrokeCapturePoint } from '../splineStroke/types';
+import type {
+  LastStrokeCapture,
+  LastStrokeSplineSeed,
+  SplinePathModel,
+  StrokeCapturePoint,
+} from '../splineStroke/types';
 import type { ToolType } from '@/stores/tool';
 
 function createStrokePoint(
@@ -88,6 +93,51 @@ function createNearLoopCapture(brushSnapshot: BrushRenderConfig): LastStrokeCapt
     tool: 'brush',
     brushSnapshot,
     points,
+  };
+}
+
+function createSeedPath(): SplinePathModel {
+  return {
+    closed: true,
+    anchors: [
+      {
+        id: 'seed-0',
+        x: 24,
+        y: 24,
+        handleIn: { x: 8, y: 24 },
+        handleOut: { x: 40, y: 24 },
+        kind: 'smooth',
+        role: 'turn',
+      },
+      {
+        id: 'seed-1',
+        x: 112,
+        y: 36,
+        handleIn: { x: 96, y: 12 },
+        handleOut: { x: 128, y: 60 },
+        kind: 'corner',
+        role: 'turn',
+      },
+      {
+        id: 'seed-2',
+        x: 84,
+        y: 128,
+        handleIn: { x: 92, y: 112 },
+        handleOut: { x: 76, y: 144 },
+        kind: 'smooth',
+        role: 'turn',
+      },
+    ],
+  };
+}
+
+function createSplineSeed(): LastStrokeSplineSeed {
+  return {
+    capture: createCapture(createBrushSnapshot()),
+    regularSplinePath: createSeedPath(),
+    circleSplinePath: null,
+    canConvertToCircle: false,
+    initialCircleMode: false,
   };
 }
 
@@ -251,5 +301,64 @@ describe('useCanvasSplineSession', () => {
 
     expect(queryByRole('button', { name: 'Circle' })).not.toBeNull();
     expect(queryByRole('button', { name: 'Polygon' })).not.toBeNull();
+  });
+
+  it('applies anchor kind changes from the shared context menu in stroke spline session', async () => {
+    const seed = createSplineSeed();
+
+    const Harness = () => {
+      const session = useCanvasSplineSession({
+        activeLayerId: 'layer-1',
+        currentTool: 'brush',
+        abortCurrentStroke: vi.fn(async () => {}),
+        renderSyntheticStrokePreview: vi.fn(async () => {}),
+        applySyntheticStroke: vi.fn(async () => {}),
+        displayScale: 1,
+        offsetX: 0,
+        offsetY: 0,
+        commitLabel: 'Commit',
+        cancelLabel: 'Cancel',
+        closedLabel: 'Closed',
+        circleLabel: 'Circle',
+        polygonLabel: 'Polygon',
+        brushConfigCommitRevision: 0,
+        liveBrushSyncToken: 'brush',
+        getBrushConfig: () => createBrushSnapshot(),
+      });
+
+      useEffect(() => {
+        void session.startSessionFromSplineSeed(seed);
+      }, []);
+
+      return <>{session.overlay}</>;
+    };
+
+    const { container, getByRole } = render(<Harness />);
+
+    await waitFor(() => {
+      expect(container.querySelector('svg.stroke-spline-overlay__svg')).toBeInTheDocument();
+    });
+
+    expect(container.querySelectorAll('circle.stroke-spline-overlay__handle-point')).toHaveLength(
+      4
+    );
+
+    const firstAnchor = container.querySelector(
+      'rect.stroke-spline-overlay__anchor-point'
+    ) as SVGRectElement | null;
+    expect(firstAnchor).not.toBeNull();
+
+    fireEvent.contextMenu(firstAnchor!, {
+      clientX: 160,
+      clientY: 180,
+    });
+
+    await act(async () => {
+      fireEvent.click(getByRole('button', { name: 'Convert to Corner' }));
+    });
+
+    expect(container.querySelectorAll('circle.stroke-spline-overlay__handle-point')).toHaveLength(
+      2
+    );
   });
 });

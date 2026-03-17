@@ -113,6 +113,7 @@ export function useCanvasSplineSession({
     syncRenderBrushSnapshot,
     moveAnchor,
     moveHandle,
+    setAnchorKind,
     setClosed,
     convertToCircle,
     convertToPolygon,
@@ -238,6 +239,7 @@ export function useCanvasSplineSession({
         onFinishTransformDrag={finishTransformDrag}
         onMoveAnchor={moveAnchor}
         onMoveHandle={moveHandle}
+        onSetAnchorKind={setAnchorKind}
         onEditComplete={finalizePendingEdit}
         onHoverHandleChange={setHoverHandle}
       />
@@ -262,6 +264,7 @@ export function useCanvasSplineSession({
     isPolygonMode,
     moveAnchor,
     moveHandle,
+    setAnchorKind,
     offsetX,
     offsetY,
     polygonLabel,

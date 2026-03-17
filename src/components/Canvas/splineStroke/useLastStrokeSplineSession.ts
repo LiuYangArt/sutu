@@ -28,6 +28,7 @@ import {
   translateSplinePath,
   transformSplinePathFromFrame,
 } from './splineTransformUtils';
+import { updateSplineAnchorKind } from './lassoSplineAnchorSemantics';
 import type {
   LastStrokeCapture,
   LastStrokeSplineSeed,
@@ -509,6 +510,23 @@ export function useLastStrokeSplineSession({
     [applySplinePath]
   );
 
+  const setAnchorKind = useCallback(
+    (anchorId: string, kind: 'smooth' | 'corner') => {
+      const current = stateRef.current;
+      if (current.status !== 'editing' || !current.spline) {
+        return false;
+      }
+      const nextSpline = updateSplineAnchorKind(current.spline, anchorId, kind);
+      if (areSplinePathsEqual(current.spline, nextSpline)) {
+        return false;
+      }
+      commitState(syncLastStrokeActiveSplineCaches(current, nextSpline));
+      schedulePreviewRebuild();
+      return pushLocalSnapshot(createLastStrokeHistorySnapshot(nextSpline, current));
+    },
+    [commitState, pushLocalSnapshot, schedulePreviewRebuild]
+  );
+
   const beginTransformDrag = useCallback(
     (
       params:
@@ -917,6 +935,7 @@ export function useLastStrokeSplineSession({
       syncRenderBrushSnapshot,
       moveAnchor,
       moveHandle,
+      setAnchorKind,
       setClosed,
       convertToCircle,
       convertToPolygon,
@@ -946,6 +965,7 @@ export function useLastStrokeSplineSession({
       isEditingActive,
       moveAnchor,
       moveHandle,
+      setAnchorKind,
       redoLocal,
       setClosed,
       updatePolygonDrag,
