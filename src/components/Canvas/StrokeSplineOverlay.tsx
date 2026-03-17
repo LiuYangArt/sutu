@@ -1,9 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Circle } from 'lucide-react';
-import type { TransformPoint } from '@/types/transform';
+import { Circle, Hexagon, Spline } from 'lucide-react';
+import { LassoSplineAnchorContextMenu } from './LassoSplineAnchorContextMenu';
+import {
+  buildFrameQuad,
+  buildSplinePathD,
+  isPlainEnter,
+  isSecondaryPointerEvent,
+  isTextInputTarget,
+  normalizeSplineTransformHover,
+  resolveTransformCorner,
+  stopPointerPropagation,
+  toCanvasPoint,
+  toScreenX,
+  toScreenY,
+} from './strokeSplineOverlayUtils';
 import { hitTestTransformOverlay } from './transformHitTest';
 import type { TransformHandleKind } from './transformMath';
 import type {
+  SplineAnchorKind,
   SplineFrameBounds,
   SplinePathModel,
   SplineTransformCorner,
@@ -22,10 +36,19 @@ interface StrokeSplineOverlayProps {
   circleLabel: string;
   isCircleMode: boolean;
   canConvertToCircle: boolean;
+  showClosedToggle?: boolean;
   onCommit: () => void;
   onCancel: () => void;
   onClosedChange: (closed: boolean) => void;
   onCircleModeChange: (isCircleMode: boolean) => void;
+  onCircleAction?: (perfectCircle: boolean) => void;
+  polygonLabel?: string;
+  onPolygonAction?: (regular: boolean) => void;
+  onBeginPolygonDrag?: () => void;
+  onUpdatePolygonDrag?: (deltaX: number, regular: boolean) => void;
+  onFinishPolygonDrag?: () => void;
+  toStrokeLabel?: string;
+  onToStroke?: () => void;
   onBeginTransformDrag:
     | ((
         params:
@@ -57,6 +80,7 @@ interface StrokeSplineOverlayProps {
   onFinishTransformDrag: ((pointerId: number) => boolean) | undefined;
   onMoveAnchor: (anchorId: string, x: number, y: number) => void;
   onMoveHandle: (anchorId: string, side: 'in' | 'out', x: number, y: number) => void;
+  onSetAnchorKind?: (anchorId: string, kind: SplineAnchorKind) => boolean;
   onEditComplete?: () => void;
   onHoverHandleChange?: (handle: TransformHandleKind) => void;
 }
@@ -91,7 +115,14 @@ type ToolbarPosition = {
   visible: boolean;
 };
 
-const SECONDARY_POINTER_BUTTON = 2;
+type AnchorContextMenuState = {
+  open: boolean;
+  x: number;
+  y: number;
+  anchorId: string | null;
+  anchorKind: SplineAnchorKind;
+};
+
 const HANDLE_HIT_RADIUS = 6;
 const ANCHOR_HIT_SIZE = 14;
 const ANCHOR_HIT_HALF = ANCHOR_HIT_SIZE / 2;
@@ -99,117 +130,14 @@ const FRAME_HANDLE_SIZE = 8;
 const FRAME_HANDLE_HALF = FRAME_HANDLE_SIZE / 2;
 const TOOLBAR_GAP_PX = 14;
 const TOOLBAR_PADDING_PX = 12;
-
-function stopPointerPropagation(event: React.PointerEvent<HTMLElement>): void {
-  event.stopPropagation();
-}
-
-function isSecondaryPointerEvent(event: React.PointerEvent<HTMLElement | SVGElement>): boolean {
-  return event.button === SECONDARY_POINTER_BUTTON || event.buttons === SECONDARY_POINTER_BUTTON;
-}
-
-function isTextInputTarget(target: EventTarget | null): boolean {
-  if (target instanceof HTMLTextAreaElement) return true;
-  if (target instanceof HTMLInputElement) return true;
-  return target instanceof HTMLElement && target.isContentEditable;
-}
-
-function isPlainEnter(event: KeyboardEvent): boolean {
-  return (
-    event.code === 'Enter' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey
-  );
-}
-
-function toScreenX(canvasX: number, scale: number, offsetX: number): number {
-  return offsetX + canvasX * scale;
-}
-
-function toScreenY(canvasY: number, scale: number, offsetY: number): number {
-  return offsetY + canvasY * scale;
-}
-
-function toCanvasPoint(
-  clientX: number,
-  clientY: number,
-  rect: DOMRect,
-  scale: number,
-  offsetX: number,
-  offsetY: number
-): { x: number; y: number } {
-  const localX = clientX - rect.left;
-  const localY = clientY - rect.top;
-  return {
-    x: (localX - offsetX) / scale,
-    y: (localY - offsetY) / scale,
-  };
-}
-
-function buildSplinePathD(
-  path: SplinePathModel,
-  scale: number,
-  offsetX: number,
-  offsetY: number
-): string {
-  const anchors = path.anchors;
-  if (anchors.length < 2) {
-    return '';
-  }
-
-  const start = anchors[0]!;
-  const segments = path.closed ? anchors.length : anchors.length - 1;
-  let d = `M ${toScreenX(start.x, scale, offsetX)} ${toScreenY(start.y, scale, offsetY)}`;
-  for (let index = 0; index < segments; index += 1) {
-    const current = anchors[index]!;
-    const next = anchors[(index + 1) % anchors.length]!;
-    d += ` C ${toScreenX(current.handleOut.x, scale, offsetX)} ${toScreenY(current.handleOut.y, scale, offsetY)}`;
-    d += ` ${toScreenX(next.handleIn.x, scale, offsetX)} ${toScreenY(next.handleIn.y, scale, offsetY)}`;
-    d += ` ${toScreenX(next.x, scale, offsetX)} ${toScreenY(next.y, scale, offsetY)}`;
-  }
-  if (path.closed) {
-    d += ' Z';
-  }
-  return d;
-}
-
-function buildFrameQuad(frameBounds: SplineFrameBounds): TransformPoint[] {
-  return [
-    { x: frameBounds.x, y: frameBounds.y },
-    { x: frameBounds.x + frameBounds.width, y: frameBounds.y },
-    { x: frameBounds.x + frameBounds.width, y: frameBounds.y + frameBounds.height },
-    { x: frameBounds.x, y: frameBounds.y + frameBounds.height },
-  ];
-}
-
-function resolveTransformCorner(kind: TransformHandleKind): SplineTransformCorner | null {
-  switch (kind) {
-    case 'corner-tl':
-      return 'tl';
-    case 'corner-tr':
-      return 'tr';
-    case 'corner-br':
-      return 'br';
-    case 'corner-bl':
-      return 'bl';
-    default:
-      return null;
-  }
-}
-
-function normalizeSplineTransformHover(kind: TransformHandleKind): TransformHandleKind {
-  if (kind === 'body') {
-    return kind;
-  }
-  if (kind === 'outside-rotate') {
-    return kind;
-  }
-  if (kind === 'pivot') {
-    return kind;
-  }
-  if (resolveTransformCorner(kind)) {
-    return kind;
-  }
-  return 'none';
-}
+const POLYGON_DRAG_THRESHOLD_PX = 8;
+const IDLE_ANCHOR_CONTEXT_MENU: AnchorContextMenuState = {
+  open: false,
+  x: 0,
+  y: 0,
+  anchorId: null,
+  anchorKind: 'smooth',
+};
 
 function hasSameToolbarPosition(current: ToolbarPosition, next: ToolbarPosition): boolean {
   return current.left === next.left && current.top === next.top && current.visible === next.visible;
@@ -228,15 +156,25 @@ export function StrokeSplineOverlay({
   circleLabel,
   isCircleMode,
   canConvertToCircle,
+  showClosedToggle = true,
   onCommit,
   onCancel,
   onClosedChange,
   onCircleModeChange,
+  onCircleAction,
+  polygonLabel,
+  onPolygonAction,
+  onBeginPolygonDrag,
+  onUpdatePolygonDrag,
+  onFinishPolygonDrag,
+  toStrokeLabel,
+  onToStroke,
   onBeginTransformDrag,
   onUpdateTransformDrag,
   onFinishTransformDrag,
   onMoveAnchor,
   onMoveHandle,
+  onSetAnchorKind,
   onEditComplete,
   onHoverHandleChange,
 }: StrokeSplineOverlayProps) {
@@ -244,12 +182,20 @@ export function StrokeSplineOverlay({
   const toolbarRef = useRef<HTMLDivElement | null>(null);
   const anchorDragTargetRef = useRef<AnchorDragTarget | null>(null);
   const transformPointerIdRef = useRef<number | null>(null);
+  const polygonDragRef = useRef<{
+    pointerId: number;
+    startClientX: number;
+    dragging: boolean;
+  } | null>(null);
+  const toolbarPositionLockRef = useRef<ToolbarPosition | null>(null);
   const hoverHandleRef = useRef<TransformHandleKind>('none');
   const [toolbarPosition, setToolbarPosition] = useState<ToolbarPosition>({
     left: TOOLBAR_PADDING_PX,
     top: TOOLBAR_PADDING_PX,
     visible: false,
   });
+  const [anchorContextMenu, setAnchorContextMenu] =
+    useState<AnchorContextMenuState>(IDLE_ANCHOR_CONTEXT_MENU);
   const disabled = status === 'applying';
   const frameX = frameBounds?.x ?? null;
   const frameY = frameBounds?.y ?? null;
@@ -301,50 +247,64 @@ export function StrokeSplineOverlay({
     } satisfies Record<SplineTransformCorner, { x: number; y: number }>;
   }, [screenFrameBounds]);
 
-  const recomputeToolbarPosition = useCallback(() => {
-    const root = rootRef.current;
-    const toolbar = toolbarRef.current;
-    if (!root || !toolbar || !screenFrameBounds) {
-      setToolbarPosition((prev) => (prev.visible ? { ...prev, visible: false } : prev));
-      return;
-    }
+  const recomputeToolbarPosition = useCallback(
+    (force = false) => {
+      const root = rootRef.current;
+      const toolbar = toolbarRef.current;
+      if (!root || !toolbar || !screenFrameBounds) {
+        setToolbarPosition((prev) => (prev.visible ? { ...prev, visible: false } : prev));
+        return;
+      }
 
-    const rootWidth = root.clientWidth;
-    const rootHeight = root.clientHeight;
-    const toolbarWidth = toolbar.offsetWidth;
-    const toolbarHeight = toolbar.offsetHeight;
-    const frameCenterX = screenFrameBounds.left + screenFrameBounds.width * 0.5;
+      const lockedToolbarPosition = toolbarPositionLockRef.current;
+      if (!force && lockedToolbarPosition) {
+        setToolbarPosition((prev) =>
+          hasSameToolbarPosition(prev, lockedToolbarPosition) ? prev : lockedToolbarPosition
+        );
+        return;
+      }
 
-    let left = frameCenterX - toolbarWidth * 0.5;
-    let top = screenFrameBounds.top + screenFrameBounds.height + TOOLBAR_GAP_PX;
-    if (top + toolbarHeight > rootHeight - TOOLBAR_PADDING_PX) {
-      top = screenFrameBounds.top - toolbarHeight - TOOLBAR_GAP_PX;
-    }
+      const rootWidth = root.clientWidth;
+      const rootHeight = root.clientHeight;
+      const toolbarWidth = toolbar.offsetWidth;
+      const toolbarHeight = toolbar.offsetHeight;
+      const frameCenterX = screenFrameBounds.left + screenFrameBounds.width * 0.5;
 
-    left = Math.min(
-      Math.max(TOOLBAR_PADDING_PX, left),
-      Math.max(TOOLBAR_PADDING_PX, rootWidth - toolbarWidth - TOOLBAR_PADDING_PX)
-    );
-    top = Math.min(
-      Math.max(TOOLBAR_PADDING_PX, top),
-      Math.max(TOOLBAR_PADDING_PX, rootHeight - toolbarHeight - TOOLBAR_PADDING_PX)
-    );
+      let left = frameCenterX - toolbarWidth * 0.5;
+      let top = screenFrameBounds.top + screenFrameBounds.height + TOOLBAR_GAP_PX;
+      if (top + toolbarHeight > rootHeight - TOOLBAR_PADDING_PX) {
+        top = screenFrameBounds.top - toolbarHeight - TOOLBAR_GAP_PX;
+      }
 
-    setToolbarPosition((prev) => {
-      const next = {
-        left,
-        top,
-        visible: true,
-      };
-      return hasSameToolbarPosition(prev, next) ? prev : next;
-    });
-  }, [screenFrameBounds]);
+      left = Math.min(
+        Math.max(TOOLBAR_PADDING_PX, left),
+        Math.max(TOOLBAR_PADDING_PX, rootWidth - toolbarWidth - TOOLBAR_PADDING_PX)
+      );
+      top = Math.min(
+        Math.max(TOOLBAR_PADDING_PX, top),
+        Math.max(TOOLBAR_PADDING_PX, rootHeight - toolbarHeight - TOOLBAR_PADDING_PX)
+      );
+
+      setToolbarPosition((prev) => {
+        const next = {
+          left,
+          top,
+          visible: true,
+        };
+        return hasSameToolbarPosition(prev, next) ? prev : next;
+      });
+    },
+    [screenFrameBounds]
+  );
 
   useEffect(() => {
     recomputeToolbarPosition();
-    window.addEventListener('resize', recomputeToolbarPosition);
+    const handleResize = () => {
+      recomputeToolbarPosition();
+    };
+    window.addEventListener('resize', handleResize);
     return () => {
-      window.removeEventListener('resize', recomputeToolbarPosition);
+      window.removeEventListener('resize', handleResize);
     };
   }, [recomputeToolbarPosition]);
 
@@ -357,6 +317,87 @@ export function StrokeSplineOverlay({
       onHoverHandleChange?.(kind);
     },
     [onHoverHandleChange]
+  );
+
+  const handleCircleClick = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      if (onCircleAction) {
+        onCircleAction(event.shiftKey);
+        return;
+      }
+      onCircleModeChange(!isCircleMode);
+    },
+    [isCircleMode, onCircleAction, onCircleModeChange]
+  );
+
+  const handlePolygonPointerDown = useCallback(
+    (event: React.PointerEvent<HTMLButtonElement>) => {
+      if (!onPolygonAction && !onUpdatePolygonDrag) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      event.currentTarget.setPointerCapture(event.pointerId);
+      polygonDragRef.current = {
+        pointerId: event.pointerId,
+        startClientX: event.clientX,
+        dragging: false,
+      };
+      toolbarPositionLockRef.current =
+        toolbarPosition.visible || toolbarPositionLockRef.current
+          ? {
+              left: toolbarPosition.left,
+              top: toolbarPosition.top,
+              visible: toolbarPosition.visible,
+            }
+          : null;
+      onBeginPolygonDrag?.();
+    },
+    [onBeginPolygonDrag, onPolygonAction, onUpdatePolygonDrag, toolbarPosition]
+  );
+
+  const finishPolygonDrag = useCallback(
+    (event: React.PointerEvent<HTMLButtonElement>) => {
+      const drag = polygonDragRef.current;
+      if (!drag || drag.pointerId !== event.pointerId) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+        event.currentTarget.releasePointerCapture(event.pointerId);
+      }
+      polygonDragRef.current = null;
+      toolbarPositionLockRef.current = null;
+      if (drag.dragging) {
+        onFinishPolygonDrag?.();
+        recomputeToolbarPosition(true);
+        return;
+      }
+      onPolygonAction?.(!!event.shiftKey);
+      recomputeToolbarPosition(true);
+    },
+    [onFinishPolygonDrag, onPolygonAction, recomputeToolbarPosition]
+  );
+
+  const handlePolygonPointerMove = useCallback(
+    (event: React.PointerEvent<HTMLButtonElement>) => {
+      const drag = polygonDragRef.current;
+      if (!drag || drag.pointerId !== event.pointerId) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      const deltaX = event.clientX - drag.startClientX;
+      if (!drag.dragging && Math.abs(deltaX) >= POLYGON_DRAG_THRESHOLD_PX) {
+        drag.dragging = true;
+      }
+      if (!drag.dragging) {
+        return;
+      }
+      onUpdatePolygonDrag?.(deltaX, !!event.shiftKey);
+    },
+    [onUpdatePolygonDrag]
   );
 
   useEffect(() => {
@@ -389,6 +430,8 @@ export function StrokeSplineOverlay({
   const handleAnchorDragStart = useCallback(
     (event: React.PointerEvent<SVGElement>, target: AnchorDragTargetPayload) => {
       if (isSecondaryPointerEvent(event)) {
+        event.preventDefault();
+        event.stopPropagation();
         return;
       }
       event.preventDefault();
@@ -402,6 +445,38 @@ export function StrokeSplineOverlay({
       handleAnchorDragMove(event);
     },
     [handleAnchorDragMove, updateHoverHandle]
+  );
+
+  const closeAnchorContextMenu = useCallback(() => {
+    setAnchorContextMenu((prev) => (prev.open ? IDLE_ANCHOR_CONTEXT_MENU : prev));
+  }, []);
+
+  const openAnchorContextMenu = useCallback(
+    (
+      event: React.MouseEvent<SVGElement>,
+      payload: { anchorId: string; anchorKind: SplineAnchorKind }
+    ) => {
+      event.preventDefault();
+      event.stopPropagation();
+      setAnchorContextMenu({
+        open: true,
+        x: event.clientX,
+        y: event.clientY,
+        anchorId: payload.anchorId,
+        anchorKind: payload.anchorKind,
+      });
+    },
+    []
+  );
+
+  const runAnchorKindAction = useCallback(
+    (kind: SplineAnchorKind) => {
+      if (!anchorContextMenu.anchorId || !onSetAnchorKind) {
+        return;
+      }
+      onSetAnchorKind(anchorContextMenu.anchorId, kind);
+    },
+    [anchorContextMenu.anchorId, onSetAnchorKind]
   );
 
   const handleAnchorDragEnd = useCallback(
@@ -499,6 +574,7 @@ export function StrokeSplineOverlay({
       if (transformPointerIdRef.current !== event.pointerId) {
         return;
       }
+      closeAnchorContextMenu();
       event.preventDefault();
       event.stopPropagation();
       if (event.currentTarget.hasPointerCapture(event.pointerId)) {
@@ -511,7 +587,7 @@ export function StrokeSplineOverlay({
         onEditComplete?.();
       }
     },
-    [onEditComplete, onFinishTransformDrag, updateHoverHandle]
+    [closeAnchorContextMenu, onEditComplete, onFinishTransformDrag, updateHoverHandle]
   );
 
   const handleSvgPointerLeave = useCallback(() => {
@@ -526,6 +602,7 @@ export function StrokeSplineOverlay({
       if (isSecondaryPointerEvent(event)) {
         return;
       }
+      closeAnchorContextMenu();
       event.stopPropagation();
       if (disabled || !onBeginTransformDrag || !frameQuad || !frameBounds) {
         return;
@@ -599,6 +676,7 @@ export function StrokeSplineOverlay({
       offsetX,
       offsetY,
       onBeginTransformDrag,
+      closeAnchorContextMenu,
       scale,
       updateHoverHandle,
     ]
@@ -686,7 +764,7 @@ export function StrokeSplineOverlay({
           const outY = toScreenY(anchor.handleOut.y, scale, offsetY);
           const isOpenEndpoint =
             !spline.closed && (index === 0 || index === spline.anchors.length - 1);
-          const showHandles = !isOpenEndpoint && anchor.role === 'turn';
+          const showHandles = !isOpenEndpoint && anchor.role === 'turn' && anchor.kind === 'smooth';
           const anchorClassName = [
             'stroke-spline-overlay__anchor-point',
             `stroke-spline-overlay__anchor-point--${anchor.role}`,
@@ -767,6 +845,13 @@ export function StrokeSplineOverlay({
                   if (disabled) return;
                   handleAnchorDragStart(event, { type: 'anchor', anchorId: anchor.id });
                 }}
+                onContextMenu={(event) => {
+                  if (disabled) return;
+                  openAnchorContextMenu(event, {
+                    anchorId: anchor.id,
+                    anchorKind: anchor.kind,
+                  });
+                }}
                 onPointerMove={handleControlPointerMove}
                 onPointerUp={handleAnchorDragEnd}
                 onPointerCancel={handleAnchorDragEnd}
@@ -789,36 +874,66 @@ export function StrokeSplineOverlay({
           visibility: toolbarPosition.visible ? 'visible' : 'hidden',
         }}
       >
-        <label
-          className={[
-            'stroke-spline-overlay__closed-toggle',
-            isCircleMode ? 'stroke-spline-overlay__closed-toggle--disabled' : '',
-          ].join(' ')}
-        >
-          <input
-            type="checkbox"
-            checked={spline.closed}
-            onChange={(event) => {
-              onClosedChange(event.currentTarget.checked);
-            }}
-            disabled={disabled || isCircleMode}
-          />
-          <span>{closedLabel}</span>
-        </label>
-        {canConvertToCircle ? (
+        {showClosedToggle ? (
+          <label
+            className={[
+              'stroke-spline-overlay__closed-toggle',
+              isCircleMode ? 'stroke-spline-overlay__closed-toggle--disabled' : '',
+            ].join(' ')}
+          >
+            <input
+              type="checkbox"
+              checked={spline.closed}
+              onChange={(event) => {
+                onClosedChange(event.currentTarget.checked);
+              }}
+              disabled={disabled || isCircleMode}
+            />
+            <span>{closedLabel}</span>
+          </label>
+        ) : null}
+        {canConvertToCircle || onCircleAction ? (
           <button
             type="button"
             className={[
               'stroke-spline-overlay__button',
               'stroke-spline-overlay__button--circle',
-              isCircleMode ? 'stroke-spline-overlay__button--circle-active' : '',
+              !onCircleAction && isCircleMode ? 'stroke-spline-overlay__button--circle-active' : '',
             ].join(' ')}
             title={circleLabel}
             aria-label={circleLabel}
-            onClick={() => onCircleModeChange(!isCircleMode)}
+            onClick={handleCircleClick}
             disabled={disabled}
           >
             <Circle size={16} />
+          </button>
+        ) : null}
+        {polygonLabel && (onPolygonAction || onUpdatePolygonDrag) ? (
+          <button
+            type="button"
+            className="stroke-spline-overlay__button stroke-spline-overlay__button--icon"
+            title={polygonLabel}
+            aria-label={polygonLabel}
+            onPointerDown={handlePolygonPointerDown}
+            onPointerMove={handlePolygonPointerMove}
+            onPointerUp={finishPolygonDrag}
+            onPointerCancel={finishPolygonDrag}
+            onLostPointerCapture={finishPolygonDrag}
+            disabled={disabled}
+          >
+            <Hexagon size={16} />
+          </button>
+        ) : null}
+        {toStrokeLabel && onToStroke ? (
+          <button
+            type="button"
+            className="stroke-spline-overlay__button stroke-spline-overlay__button--icon"
+            title={toStrokeLabel}
+            aria-label={toStrokeLabel}
+            onClick={onToStroke}
+            disabled={disabled}
+          >
+            <Spline size={16} />
           </button>
         ) : null}
         <button
@@ -838,6 +953,19 @@ export function StrokeSplineOverlay({
           {cancelLabel}
         </button>
       </div>
+      <LassoSplineAnchorContextMenu
+        open={anchorContextMenu.open}
+        x={anchorContextMenu.x}
+        y={anchorContextMenu.y}
+        anchorKind={anchorContextMenu.anchorKind}
+        onClose={closeAnchorContextMenu}
+        onConvertToCorner={() => {
+          runAnchorKindAction('corner');
+        }}
+        onConvertToSmooth={() => {
+          runAnchorKindAction('smooth');
+        }}
+      />
     </div>
   );
 }

@@ -1,16 +1,32 @@
-import { useCallback } from 'react';
+import { useCallback, useRef } from 'react';
 import { flushSync } from 'react-dom';
 import type { SelectionMode, SelectionSnapshot, SelectionPoint } from '@/stores/selection';
 import type { ToolType } from '@/stores/tool';
 import { useSelectionHandler } from '../useSelectionHandler';
+import type { BrushRenderConfig } from '../useBrushRenderer';
+import type { LastStrokeCapture } from '../splineStroke/types';
+import { useCanvasLassoSplineSession } from '../splineStroke/useCanvasLassoSplineSession';
 
 interface UseCanvasSelectionToolRuntimeParams {
   activeLayerId: string | null;
   currentTool: ToolType;
   scale: number;
+  displayScale: number;
+  offsetX: number;
+  offsetY: number;
+  splineHoldDurationMs: number;
+  lassoCommitLabel: string;
+  lassoCancelLabel: string;
+  lassoCircleLabel: string;
+  lassoPolygonLabel: string;
+  lassoToStrokeLabel: string;
+  suspendAutoCommitForTemporaryEyedropper?: boolean;
   selectionAutoFillEnabled: boolean;
   selectionAutoFillOpacity: number;
   brushColor: string;
+  getBrushConfig: () => BrushRenderConfig;
+  switchToBrushTool: () => void;
+  startStrokeSplineSession?: (capture: LastStrokeCapture) => Promise<boolean> | boolean;
   applySelectionAutoFillToActiveLayer: (params: {
     color: string;
     opacity: number;
@@ -19,6 +35,7 @@ interface UseCanvasSelectionToolRuntimeParams {
     beforeComposite?: () => void;
   }) => Promise<boolean>;
   onBeforeSelectionMutation: () => void;
+  cancelSelectionCreation: () => void;
   clearPendingSelectionAutoFillPreview: () => void;
   latchPendingSelectionAutoFillPreview: (path: SelectionPoint[]) => void;
 }
@@ -27,14 +44,33 @@ export function useCanvasSelectionToolRuntime({
   activeLayerId,
   currentTool,
   scale,
+  displayScale,
+  offsetX,
+  offsetY,
+  splineHoldDurationMs,
+  lassoCommitLabel,
+  lassoCancelLabel,
+  lassoCircleLabel,
+  lassoPolygonLabel,
+  lassoToStrokeLabel,
+  suspendAutoCommitForTemporaryEyedropper = false,
   selectionAutoFillEnabled,
   selectionAutoFillOpacity,
   brushColor,
+  getBrushConfig,
+  switchToBrushTool,
+  startStrokeSplineSession,
   applySelectionAutoFillToActiveLayer,
   onBeforeSelectionMutation,
+  cancelSelectionCreation,
   clearPendingSelectionAutoFillPreview,
   latchPendingSelectionAutoFillPreview,
 }: UseCanvasSelectionToolRuntimeParams) {
+  const lassoSplineSessionStartRef = useRef<(path: SelectionPoint[]) => Promise<boolean>>(
+    async () => false
+  );
+  const lassoSplineEditingActiveRef = useRef<() => boolean>(() => false);
+
   const handleSelectionCommitted = useCallback(
     async ({
       before,
@@ -79,9 +115,12 @@ export function useCanvasSelectionToolRuntime({
     ]
   );
 
-  return useSelectionHandler({
+  const selectionHandler = useSelectionHandler({
     currentTool,
     scale,
+    splineHoldDurationMs,
+    startLassoSplineSession: (path) => lassoSplineSessionStartRef.current(path),
+    isLassoSplineEditingActive: () => lassoSplineEditingActiveRef.current(),
     onBeforeSelectionMutation,
     onSelectionCommitStart: selectionAutoFillEnabled
       ? ({ path }) => {
@@ -90,4 +129,41 @@ export function useCanvasSelectionToolRuntime({
       : undefined,
     onSelectionCommitted: selectionAutoFillEnabled ? handleSelectionCommitted : undefined,
   });
+
+  const lassoSplineSession = useCanvasLassoSplineSession({
+    activeLayerId,
+    currentTool,
+    displayScale,
+    offsetX,
+    offsetY,
+    commitLabel: lassoCommitLabel,
+    cancelLabel: lassoCancelLabel,
+    circleLabel: lassoCircleLabel,
+    polygonLabel: lassoPolygonLabel,
+    toStrokeLabel: lassoToStrokeLabel,
+    suspendAutoCommitForTemporaryEyedropper,
+    getBrushConfig,
+    commitSelectionPath: selectionHandler.commitSelectionCreationPath,
+    restoreCreationPath: selectionHandler.restoreSelectionCreationPath,
+    cancelCreationPath: () => {
+      clearPendingSelectionAutoFillPreview();
+      cancelSelectionCreation();
+    },
+    switchToBrushTool,
+    startStrokeSplineSession,
+  });
+
+  lassoSplineSessionStartRef.current = lassoSplineSession.startSessionFromCreation;
+  lassoSplineEditingActiveRef.current = lassoSplineSession.isEditingActive;
+
+  return {
+    ...selectionHandler,
+    lassoSplineOverlay: lassoSplineSession.overlay,
+    canUndoLassoSplineSession: lassoSplineSession.canLocalUndo,
+    canRedoLassoSplineSession: lassoSplineSession.canLocalRedo,
+    lassoSplineHoverHandle: lassoSplineSession.hoverHandle,
+    undoLassoSplineSession: lassoSplineSession.undoLocal,
+    redoLassoSplineSession: lassoSplineSession.redoLocal,
+    isLassoSplineEditingActive: lassoSplineSession.isEditingActive,
+  };
 }

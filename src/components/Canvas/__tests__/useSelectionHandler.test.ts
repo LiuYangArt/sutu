@@ -4,6 +4,7 @@ import { useSelectionHandler } from '../useSelectionHandler';
 import { useDocumentStore } from '@/stores/document';
 import { useHistoryStore } from '@/stores/history';
 import { useSelectionStore } from '@/stores/selection';
+import type { SelectionPoint } from '@/stores/selection';
 import type { ToolType } from '@/stores/tool';
 
 function createAltEvent(type: 'keydown' | 'keyup'): KeyboardEvent {
@@ -385,5 +386,256 @@ describe('useSelectionHandler', () => {
     const undoStack = useHistoryStore.getState().undoStack;
     const lastEntry = undoStack[undoStack.length - 1];
     expect(lastEntry?.type).toBe('selection');
+  });
+
+  it('lasso 长按达到阈值后会触发 spline 会话，而 pointerup 不再直接提交选区', () => {
+    vi.useFakeTimers();
+    let splineEditingActive = false;
+    const startLassoSplineSession = vi.fn(async () => {
+      splineEditingActive = true;
+      return true;
+    });
+
+    const { result } = renderHook(() =>
+      useSelectionHandler({
+        currentTool: 'lasso',
+        scale: 1,
+        splineHoldDurationMs: 200,
+        startLassoSplineSession,
+        isLassoSplineEditingActive: () => splineEditingActive,
+      })
+    );
+
+    act(() => {
+      result.current.handleSelectionPointerDown(10, 10, {
+        altKey: false,
+        shiftKey: false,
+        ctrlKey: false,
+      } as PointerEvent);
+      result.current.handleSelectionPointerMove(50, 10, {} as PointerEvent);
+      result.current.handleSelectionPointerMove(50, 50, {} as PointerEvent);
+      result.current.handleSelectionPointerMove(10, 50, {} as PointerEvent);
+      vi.advanceTimersByTime(220);
+    });
+
+    expect(startLassoSplineSession).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      result.current.handleSelectionPointerUp(10, 50);
+    });
+
+    const state = useSelectionStore.getState();
+    expect(state.hasSelection).toBe(false);
+    expect(state.isCreating).toBe(true);
+    vi.useRealTimers();
+  });
+
+  it('lasso 长按静止优先按物理屏幕坐标判定，避免缩放下被画布坐标抖动重置', () => {
+    vi.useFakeTimers();
+    let splineEditingActive = false;
+    const startLassoSplineSession = vi.fn(async () => {
+      splineEditingActive = true;
+      return true;
+    });
+
+    const { result } = renderHook(() =>
+      useSelectionHandler({
+        currentTool: 'lasso',
+        scale: 4,
+        splineHoldDurationMs: 200,
+        startLassoSplineSession,
+        isLassoSplineEditingActive: () => splineEditingActive,
+      })
+    );
+
+    act(() => {
+      result.current.handleSelectionPointerDown(10, 10, {
+        altKey: false,
+        shiftKey: false,
+        ctrlKey: false,
+        clientX: 100,
+        clientY: 100,
+      } as PointerEvent);
+      result.current.handleSelectionPointerMove(50, 10, {
+        clientX: 120,
+        clientY: 100,
+      } as PointerEvent);
+      result.current.handleSelectionPointerMove(50, 50, {
+        clientX: 120,
+        clientY: 120,
+      } as PointerEvent);
+      result.current.handleSelectionPointerMove(57, 50, {
+        clientX: 122,
+        clientY: 120,
+      } as PointerEvent);
+      vi.advanceTimersByTime(220);
+    });
+
+    expect(startLassoSplineSession).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
+  });
+
+  it('Alt + polygonal lasso 长按也能进入 spline 会话', () => {
+    vi.useFakeTimers();
+    let splineEditingActive = false;
+    const startLassoSplineSession = vi.fn(async () => {
+      splineEditingActive = true;
+      return true;
+    });
+
+    const { result } = renderHook(() =>
+      useSelectionHandler({
+        currentTool: 'lasso',
+        scale: 1,
+        splineHoldDurationMs: 200,
+        startLassoSplineSession,
+        isLassoSplineEditingActive: () => splineEditingActive,
+      })
+    );
+
+    act(() => {
+      result.current.handleSelectionPointerDown(10, 10, {
+        altKey: false,
+        shiftKey: false,
+        ctrlKey: false,
+      } as PointerEvent);
+    });
+
+    act(() => {
+      useSelectionStore.setState((state) => ({
+        ...state,
+        isCreating: true,
+        creationStart: { x: 10, y: 10, type: 'polygonal' },
+        creationPoints: [
+          { x: 10, y: 10, type: 'polygonal' },
+          { x: 60, y: 10, type: 'polygonal' },
+          { x: 60, y: 60, type: 'polygonal' },
+        ],
+        previewPoint: null,
+      }));
+      window.dispatchEvent(createAltEvent('keydown'));
+      result.current.handleSelectionPointerDown(10, 10, {
+        altKey: true,
+        shiftKey: false,
+        ctrlKey: false,
+      } as PointerEvent);
+      vi.advanceTimersByTime(220);
+    });
+
+    expect(startLassoSplineSession).toHaveBeenCalledTimes(1);
+    const splineSessionCalls = startLassoSplineSession.mock.calls as unknown as Array<
+      [SelectionPoint[]]
+    >;
+    const conversionPath = splineSessionCalls[0]?.[0];
+    expect(conversionPath).toEqual([
+      { x: 10, y: 10, type: 'polygonal' },
+      { x: 60, y: 10, type: 'polygonal' },
+      { x: 60, y: 60, type: 'polygonal' },
+      { x: 10, y: 10, type: 'polygonal' },
+    ]);
+    expect(useSelectionStore.getState().isCreating).toBe(true);
+    vi.useRealTimers();
+  });
+
+  it('lasso 长按计时不会因外部 spline 回调 identity 变化而被重置', () => {
+    vi.useFakeTimers();
+    let splineEditingActive = false;
+    const startLassoSplineSessionA = vi.fn(async () => {
+      splineEditingActive = true;
+      return true;
+    });
+    const startLassoSplineSessionB = vi.fn(async () => {
+      splineEditingActive = true;
+      return true;
+    });
+
+    const { result, rerender } = renderHook(
+      ({
+        startLassoSplineSession,
+        isLassoSplineEditingActive,
+      }: {
+        startLassoSplineSession: (path: SelectionPoint[]) => Promise<boolean>;
+        isLassoSplineEditingActive: () => boolean;
+      }) =>
+        useSelectionHandler({
+          currentTool: 'lasso',
+          scale: 1,
+          splineHoldDurationMs: 200,
+          startLassoSplineSession,
+          isLassoSplineEditingActive,
+        }),
+      {
+        initialProps: {
+          startLassoSplineSession: startLassoSplineSessionA,
+          isLassoSplineEditingActive: () => splineEditingActive,
+        },
+      }
+    );
+
+    act(() => {
+      result.current.handleSelectionPointerDown(10, 10, {
+        altKey: false,
+        shiftKey: false,
+        ctrlKey: false,
+      } as PointerEvent);
+      result.current.handleSelectionPointerMove(50, 10, {} as PointerEvent);
+      result.current.handleSelectionPointerMove(50, 50, {} as PointerEvent);
+      result.current.handleSelectionPointerMove(10, 50, {} as PointerEvent);
+      vi.advanceTimersByTime(150);
+      rerender({
+        startLassoSplineSession: startLassoSplineSessionB,
+        isLassoSplineEditingActive: () => splineEditingActive,
+      });
+      vi.advanceTimersByTime(70);
+    });
+
+    const totalCallsAfterThreshold =
+      startLassoSplineSessionA.mock.calls.length + startLassoSplineSessionB.mock.calls.length;
+    expect(totalCallsAfterThreshold).toBe(1);
+
+    act(() => {
+      vi.advanceTimersByTime(220);
+    });
+
+    const totalCallsAfterExtraWait =
+      startLassoSplineSessionA.mock.calls.length + startLassoSplineSessionB.mock.calls.length;
+    expect(totalCallsAfterExtraWait).toBe(1);
+    vi.useRealTimers();
+  });
+
+  it('允许 lasso spline 会话通过 commitSelectionCreationPath 走统一提交协议', async () => {
+    const { result } = renderHook(() =>
+      useSelectionHandler({
+        currentTool: 'lasso',
+        scale: 1,
+      })
+    );
+
+    act(() => {
+      result.current.handleSelectionPointerDown(12, 12, {
+        altKey: false,
+        shiftKey: false,
+        ctrlKey: false,
+      } as PointerEvent);
+      result.current.handleSelectionPointerMove(72, 12, {} as PointerEvent);
+      result.current.handleSelectionPointerMove(72, 72, {} as PointerEvent);
+    });
+
+    let committed = false;
+    await act(async () => {
+      committed = await result.current.commitSelectionCreationPath([
+        { x: 12, y: 12, type: 'freehand' },
+        { x: 72, y: 12, type: 'freehand' },
+        { x: 72, y: 72, type: 'freehand' },
+        { x: 12, y: 72, type: 'freehand' },
+        { x: 12, y: 12, type: 'freehand' },
+      ]);
+    });
+
+    expect(committed).toBe(true);
+    const state = useSelectionStore.getState();
+    expect(state.isCreating).toBe(false);
+    expect(state.selectionPath.length).toBeGreaterThan(0);
+    expect(state.selectionMaskBuildId).toBeGreaterThan(0);
   });
 });
