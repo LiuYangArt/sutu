@@ -523,6 +523,16 @@ describe('useSelectionHandler', () => {
     });
 
     expect(startLassoSplineSession).toHaveBeenCalledTimes(1);
+    const splineSessionCalls = startLassoSplineSession.mock.calls as unknown as Array<
+      [SelectionPoint[]]
+    >;
+    const conversionPath = splineSessionCalls[0]?.[0];
+    expect(conversionPath).toEqual([
+      { x: 10, y: 10, type: 'polygonal' },
+      { x: 60, y: 10, type: 'polygonal' },
+      { x: 60, y: 60, type: 'polygonal' },
+      { x: 10, y: 10, type: 'polygonal' },
+    ]);
     expect(useSelectionStore.getState().isCreating).toBe(true);
     vi.useRealTimers();
   });

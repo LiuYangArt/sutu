@@ -27,6 +27,7 @@ import {
   summarizeSelectionPath,
   type PointerPositionEventLike,
 } from './selectionLassoHoldTrace';
+import { buildActiveLassoHoldConversionPath } from './selectionLassoHoldPath';
 import { createHoldDetector } from './splineStroke/holdDetector';
 
 interface UseSelectionHandlerProps {
@@ -423,7 +424,14 @@ export function useSelectionHandler({
       });
       return;
     }
-    const path = selectionState.creationPoints.map((point) => ({ ...point }));
+    const path = buildActiveLassoHoldConversionPath({
+      creationPoints: selectionState.creationPoints,
+      altPressed: altPressedRef.current,
+      isMouseDown: isMouseDownRef.current,
+      isAltDragFreehand: isAltDragFreehandRef.current,
+      polygonalDragStartPoint: polygonalDragStartRef.current,
+      lastPoint: lastPointRef.current,
+    });
     if (path.length < 3) {
       logLassoHoldConvertSkipped({
         reason: 'insufficient-points',
@@ -473,22 +481,26 @@ export function useSelectionHandler({
       return;
     }
     const selectionState = useSelectionStore.getState();
-    if (
-      !selectionState.isCreating ||
-      selectionState.creationPoints.length < 3 ||
-      !isSelectingRef.current
-    ) {
+    const path = buildActiveLassoHoldConversionPath({
+      creationPoints: selectionState.creationPoints,
+      altPressed: altPressedRef.current,
+      isMouseDown: isMouseDownRef.current,
+      isAltDragFreehand: isAltDragFreehandRef.current,
+      polygonalDragStartPoint: polygonalDragStartRef.current,
+      lastPoint: lastPointRef.current,
+    });
+    if (!selectionState.isCreating || path.length < 3 || !isSelectingRef.current) {
       logLassoHoldTimeoutSkipped({
         reason: 'selection-not-ready',
         is_creating: selectionState.isCreating,
-        point_count: selectionState.creationPoints.length,
+        point_count: path.length,
         is_selecting_ref: isSelectingRef.current,
       });
       return;
     }
     logLassoHoldTimeoutArm({
       hold_duration_ms: splineHoldDurationMs,
-      point_count: selectionState.creationPoints.length,
+      point_count: path.length,
     });
     lassoHoldTimeoutRef.current = window.setTimeout(() => {
       lassoHoldTimeoutRef.current = null;

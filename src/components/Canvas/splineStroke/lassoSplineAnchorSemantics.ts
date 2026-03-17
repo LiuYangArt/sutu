@@ -12,6 +12,16 @@ function isSamePoint(
   return Math.hypot(left.x - right.x, left.y - right.y) <= DUPLICATE_EPSILON_PX;
 }
 
+function mergePointSemantics(base: SelectionPoint, incoming: SelectionPoint): SelectionPoint {
+  if (base.type === 'polygonal' || incoming.type !== 'polygonal') {
+    return base;
+  }
+  return {
+    ...base,
+    type: 'polygonal',
+  };
+}
+
 function cloneAnchor(anchor: SplineAnchor): SplineAnchor {
   return {
     ...anchor,
@@ -32,12 +42,14 @@ function normalizeClosedSelectionPath(path: SelectionPoint[]): SelectionPoint[] 
   for (let index = 1; index < sanitized.length; index += 1) {
     const current = sanitized[index]!;
     if (isSamePoint(current, deduped[deduped.length - 1]!)) {
+      deduped[deduped.length - 1] = mergePointSemantics(deduped[deduped.length - 1]!, current);
       continue;
     }
     deduped.push(current);
   }
 
   if (deduped.length >= 2 && isSamePoint(deduped[0]!, deduped[deduped.length - 1]!)) {
+    deduped[0] = mergePointSemantics(deduped[0]!, deduped[deduped.length - 1]!);
     deduped.pop();
   }
   return deduped;
