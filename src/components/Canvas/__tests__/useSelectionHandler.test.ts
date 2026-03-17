@@ -4,6 +4,7 @@ import { useSelectionHandler } from '../useSelectionHandler';
 import { useDocumentStore } from '@/stores/document';
 import { useHistoryStore } from '@/stores/history';
 import { useSelectionStore } from '@/stores/selection';
+import type { SelectionPoint } from '@/stores/selection';
 import type { ToolType } from '@/stores/tool';
 
 function createAltEvent(type: 'keydown' | 'keyup'): KeyboardEvent {
@@ -426,6 +427,117 @@ describe('useSelectionHandler', () => {
     const state = useSelectionStore.getState();
     expect(state.hasSelection).toBe(false);
     expect(state.isCreating).toBe(true);
+    vi.useRealTimers();
+  });
+
+  it('lasso 长按静止优先按物理屏幕坐标判定，避免缩放下被画布坐标抖动重置', () => {
+    vi.useFakeTimers();
+    let splineEditingActive = false;
+    const startLassoSplineSession = vi.fn(async () => {
+      splineEditingActive = true;
+      return true;
+    });
+
+    const { result } = renderHook(() =>
+      useSelectionHandler({
+        currentTool: 'lasso',
+        scale: 4,
+        splineHoldDurationMs: 200,
+        startLassoSplineSession,
+        isLassoSplineEditingActive: () => splineEditingActive,
+      })
+    );
+
+    act(() => {
+      result.current.handleSelectionPointerDown(10, 10, {
+        altKey: false,
+        shiftKey: false,
+        ctrlKey: false,
+        clientX: 100,
+        clientY: 100,
+      } as PointerEvent);
+      result.current.handleSelectionPointerMove(50, 10, {
+        clientX: 120,
+        clientY: 100,
+      } as PointerEvent);
+      result.current.handleSelectionPointerMove(50, 50, {
+        clientX: 120,
+        clientY: 120,
+      } as PointerEvent);
+      result.current.handleSelectionPointerMove(57, 50, {
+        clientX: 122,
+        clientY: 120,
+      } as PointerEvent);
+      vi.advanceTimersByTime(220);
+    });
+
+    expect(startLassoSplineSession).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
+  });
+
+  it('lasso 长按计时不会因外部 spline 回调 identity 变化而被重置', () => {
+    vi.useFakeTimers();
+    let splineEditingActive = false;
+    const startLassoSplineSessionA = vi.fn(async () => {
+      splineEditingActive = true;
+      return true;
+    });
+    const startLassoSplineSessionB = vi.fn(async () => {
+      splineEditingActive = true;
+      return true;
+    });
+
+    const { result, rerender } = renderHook(
+      ({
+        startLassoSplineSession,
+        isLassoSplineEditingActive,
+      }: {
+        startLassoSplineSession: (path: SelectionPoint[]) => Promise<boolean>;
+        isLassoSplineEditingActive: () => boolean;
+      }) =>
+        useSelectionHandler({
+          currentTool: 'lasso',
+          scale: 1,
+          splineHoldDurationMs: 200,
+          startLassoSplineSession,
+          isLassoSplineEditingActive,
+        }),
+      {
+        initialProps: {
+          startLassoSplineSession: startLassoSplineSessionA,
+          isLassoSplineEditingActive: () => splineEditingActive,
+        },
+      }
+    );
+
+    act(() => {
+      result.current.handleSelectionPointerDown(10, 10, {
+        altKey: false,
+        shiftKey: false,
+        ctrlKey: false,
+      } as PointerEvent);
+      result.current.handleSelectionPointerMove(50, 10, {} as PointerEvent);
+      result.current.handleSelectionPointerMove(50, 50, {} as PointerEvent);
+      result.current.handleSelectionPointerMove(10, 50, {} as PointerEvent);
+      vi.advanceTimersByTime(150);
+      rerender({
+        startLassoSplineSession: startLassoSplineSessionB,
+        isLassoSplineEditingActive: () => splineEditingActive,
+      });
+      vi.advanceTimersByTime(70);
+    });
+
+    const totalCallsAfterThreshold =
+      startLassoSplineSessionA.mock.calls.length + startLassoSplineSessionB.mock.calls.length;
+    expect(totalCallsAfterThreshold).toBe(1);
+
+    act(() => {
+      vi.advanceTimersByTime(220);
+    });
+
+    const totalCallsAfterExtraWait =
+      startLassoSplineSessionA.mock.calls.length + startLassoSplineSessionB.mock.calls.length;
+    expect(totalCallsAfterExtraWait).toBe(1);
     vi.useRealTimers();
   });
 

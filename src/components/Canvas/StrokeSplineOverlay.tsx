@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Circle } from 'lucide-react';
+import { Circle, Hexagon, Spline } from 'lucide-react';
 import type { TransformPoint } from '@/types/transform';
 import { hitTestTransformOverlay } from './transformHitTest';
 import type { TransformHandleKind } from './transformMath';
@@ -268,6 +268,7 @@ export function StrokeSplineOverlay({
     startClientX: number;
     dragging: boolean;
   } | null>(null);
+  const toolbarPositionLockRef = useRef<ToolbarPosition | null>(null);
   const hoverHandleRef = useRef<TransformHandleKind>('none');
   const [toolbarPosition, setToolbarPosition] = useState<ToolbarPosition>({
     left: TOOLBAR_PADDING_PX,
@@ -325,50 +326,64 @@ export function StrokeSplineOverlay({
     } satisfies Record<SplineTransformCorner, { x: number; y: number }>;
   }, [screenFrameBounds]);
 
-  const recomputeToolbarPosition = useCallback(() => {
-    const root = rootRef.current;
-    const toolbar = toolbarRef.current;
-    if (!root || !toolbar || !screenFrameBounds) {
-      setToolbarPosition((prev) => (prev.visible ? { ...prev, visible: false } : prev));
-      return;
-    }
+  const recomputeToolbarPosition = useCallback(
+    (force = false) => {
+      const root = rootRef.current;
+      const toolbar = toolbarRef.current;
+      if (!root || !toolbar || !screenFrameBounds) {
+        setToolbarPosition((prev) => (prev.visible ? { ...prev, visible: false } : prev));
+        return;
+      }
 
-    const rootWidth = root.clientWidth;
-    const rootHeight = root.clientHeight;
-    const toolbarWidth = toolbar.offsetWidth;
-    const toolbarHeight = toolbar.offsetHeight;
-    const frameCenterX = screenFrameBounds.left + screenFrameBounds.width * 0.5;
+      const lockedToolbarPosition = toolbarPositionLockRef.current;
+      if (!force && lockedToolbarPosition) {
+        setToolbarPosition((prev) =>
+          hasSameToolbarPosition(prev, lockedToolbarPosition) ? prev : lockedToolbarPosition
+        );
+        return;
+      }
 
-    let left = frameCenterX - toolbarWidth * 0.5;
-    let top = screenFrameBounds.top + screenFrameBounds.height + TOOLBAR_GAP_PX;
-    if (top + toolbarHeight > rootHeight - TOOLBAR_PADDING_PX) {
-      top = screenFrameBounds.top - toolbarHeight - TOOLBAR_GAP_PX;
-    }
+      const rootWidth = root.clientWidth;
+      const rootHeight = root.clientHeight;
+      const toolbarWidth = toolbar.offsetWidth;
+      const toolbarHeight = toolbar.offsetHeight;
+      const frameCenterX = screenFrameBounds.left + screenFrameBounds.width * 0.5;
 
-    left = Math.min(
-      Math.max(TOOLBAR_PADDING_PX, left),
-      Math.max(TOOLBAR_PADDING_PX, rootWidth - toolbarWidth - TOOLBAR_PADDING_PX)
-    );
-    top = Math.min(
-      Math.max(TOOLBAR_PADDING_PX, top),
-      Math.max(TOOLBAR_PADDING_PX, rootHeight - toolbarHeight - TOOLBAR_PADDING_PX)
-    );
+      let left = frameCenterX - toolbarWidth * 0.5;
+      let top = screenFrameBounds.top + screenFrameBounds.height + TOOLBAR_GAP_PX;
+      if (top + toolbarHeight > rootHeight - TOOLBAR_PADDING_PX) {
+        top = screenFrameBounds.top - toolbarHeight - TOOLBAR_GAP_PX;
+      }
 
-    setToolbarPosition((prev) => {
-      const next = {
-        left,
-        top,
-        visible: true,
-      };
-      return hasSameToolbarPosition(prev, next) ? prev : next;
-    });
-  }, [screenFrameBounds]);
+      left = Math.min(
+        Math.max(TOOLBAR_PADDING_PX, left),
+        Math.max(TOOLBAR_PADDING_PX, rootWidth - toolbarWidth - TOOLBAR_PADDING_PX)
+      );
+      top = Math.min(
+        Math.max(TOOLBAR_PADDING_PX, top),
+        Math.max(TOOLBAR_PADDING_PX, rootHeight - toolbarHeight - TOOLBAR_PADDING_PX)
+      );
+
+      setToolbarPosition((prev) => {
+        const next = {
+          left,
+          top,
+          visible: true,
+        };
+        return hasSameToolbarPosition(prev, next) ? prev : next;
+      });
+    },
+    [screenFrameBounds]
+  );
 
   useEffect(() => {
     recomputeToolbarPosition();
-    window.addEventListener('resize', recomputeToolbarPosition);
+    const handleResize = () => {
+      recomputeToolbarPosition();
+    };
+    window.addEventListener('resize', handleResize);
     return () => {
-      window.removeEventListener('resize', recomputeToolbarPosition);
+      window.removeEventListener('resize', handleResize);
     };
   }, [recomputeToolbarPosition]);
 
@@ -407,9 +422,17 @@ export function StrokeSplineOverlay({
         startClientX: event.clientX,
         dragging: false,
       };
+      toolbarPositionLockRef.current =
+        toolbarPosition.visible || toolbarPositionLockRef.current
+          ? {
+              left: toolbarPosition.left,
+              top: toolbarPosition.top,
+              visible: toolbarPosition.visible,
+            }
+          : null;
       onBeginPolygonDrag?.();
     },
-    [onBeginPolygonDrag, onPolygonAction, onUpdatePolygonDrag]
+    [onBeginPolygonDrag, onPolygonAction, onUpdatePolygonDrag, toolbarPosition]
   );
 
   const finishPolygonDrag = useCallback(
@@ -424,13 +447,16 @@ export function StrokeSplineOverlay({
         event.currentTarget.releasePointerCapture(event.pointerId);
       }
       polygonDragRef.current = null;
+      toolbarPositionLockRef.current = null;
       if (drag.dragging) {
         onFinishPolygonDrag?.();
+        recomputeToolbarPosition(true);
         return;
       }
       onPolygonAction?.(!!event.shiftKey);
+      recomputeToolbarPosition(true);
     },
-    [onFinishPolygonDrag, onPolygonAction]
+    [onFinishPolygonDrag, onPolygonAction, recomputeToolbarPosition]
   );
 
   const handlePolygonPointerMove = useCallback(
@@ -920,7 +946,7 @@ export function StrokeSplineOverlay({
         {polygonLabel && (onPolygonAction || onUpdatePolygonDrag) ? (
           <button
             type="button"
-            className="stroke-spline-overlay__button"
+            className="stroke-spline-overlay__button stroke-spline-overlay__button--icon"
             title={polygonLabel}
             aria-label={polygonLabel}
             onPointerDown={handlePolygonPointerDown}
@@ -930,17 +956,19 @@ export function StrokeSplineOverlay({
             onLostPointerCapture={finishPolygonDrag}
             disabled={disabled}
           >
-            {polygonLabel}
+            <Hexagon size={16} />
           </button>
         ) : null}
         {toStrokeLabel && onToStroke ? (
           <button
             type="button"
-            className="stroke-spline-overlay__button"
+            className="stroke-spline-overlay__button stroke-spline-overlay__button--icon"
+            title={toStrokeLabel}
+            aria-label={toStrokeLabel}
             onClick={onToStroke}
             disabled={disabled}
           >
-            {toStrokeLabel}
+            <Spline size={16} />
           </button>
         ) : null}
         <button

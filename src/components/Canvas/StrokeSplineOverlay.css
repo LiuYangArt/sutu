@@ -149,6 +149,15 @@
   justify-content: center;
 }
 
+.stroke-spline-overlay__button--icon {
+  min-width: 28px;
+  width: 28px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
 .stroke-spline-overlay__button--circle-active {
   background: var(--accent);
   border-color: var(--primary-border);

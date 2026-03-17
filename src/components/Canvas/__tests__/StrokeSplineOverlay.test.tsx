@@ -1,4 +1,4 @@
-import { fireEvent, render } from '@testing-library/react';
+import { act, fireEvent, render } from '@testing-library/react';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { StrokeSplineOverlay } from '../StrokeSplineOverlay';
 import type { SplineFrameBounds, SplinePathModel } from '../splineStroke/types';
@@ -552,34 +552,151 @@ describe('StrokeSplineOverlay', () => {
     );
 
     const polygonButton = getByRole('button', { name: 'Polygon' });
-    dispatchPointerEvent(polygonButton, 'pointerdown', {
-      pointerId: 21,
-      clientX: 100,
-      clientY: 120,
-      buttons: 1,
+    act(() => {
+      dispatchPointerEvent(polygonButton, 'pointerdown', {
+        pointerId: 21,
+        clientX: 100,
+        clientY: 120,
+        buttons: 1,
+      });
+      const polygonMoveEvent = new MouseEvent('pointermove', {
+        bubbles: true,
+        clientX: 128,
+        clientY: 120,
+        shiftKey: true,
+      });
+      Object.defineProperty(polygonMoveEvent, 'pointerId', { value: 21 });
+      Object.defineProperty(polygonMoveEvent, 'buttons', { value: 1 });
+      polygonButton.dispatchEvent(polygonMoveEvent);
+      const polygonUpEvent = new MouseEvent('pointerup', {
+        bubbles: true,
+        clientX: 128,
+        clientY: 120,
+        shiftKey: true,
+      });
+      Object.defineProperty(polygonUpEvent, 'pointerId', { value: 21 });
+      Object.defineProperty(polygonUpEvent, 'buttons', { value: 0 });
+      polygonButton.dispatchEvent(polygonUpEvent);
     });
-    const polygonMoveEvent = new MouseEvent('pointermove', {
-      bubbles: true,
-      clientX: 128,
-      clientY: 120,
-      shiftKey: true,
-    });
-    Object.defineProperty(polygonMoveEvent, 'pointerId', { value: 21 });
-    Object.defineProperty(polygonMoveEvent, 'buttons', { value: 1 });
-    polygonButton.dispatchEvent(polygonMoveEvent);
-    const polygonUpEvent = new MouseEvent('pointerup', {
-      bubbles: true,
-      clientX: 128,
-      clientY: 120,
-      shiftKey: true,
-    });
-    Object.defineProperty(polygonUpEvent, 'pointerId', { value: 21 });
-    Object.defineProperty(polygonUpEvent, 'buttons', { value: 0 });
-    polygonButton.dispatchEvent(polygonUpEvent);
 
     expect(onBeginPolygonDrag).toHaveBeenCalledTimes(1);
     expect(onUpdatePolygonDrag).toHaveBeenCalledWith(28, true);
     expect(onFinishPolygonDrag).toHaveBeenCalledTimes(1);
     expect(onPolygonAction).not.toHaveBeenCalled();
+  });
+
+  it('keeps toolbar position stable while polygon drag is active even if frame bounds change', () => {
+    const baseProps = {
+      spline,
+      status: 'editing' as const,
+      scale: 2,
+      offsetX: 10,
+      offsetY: 20,
+      commitLabel: 'Commit',
+      cancelLabel: 'Cancel',
+      closedLabel: 'Closed',
+      circleLabel: 'Circle',
+      isCircleMode: false,
+      canConvertToCircle: false,
+      showClosedToggle: false,
+      onCommit: vi.fn(),
+      onCancel: vi.fn(),
+      onClosedChange: vi.fn(),
+      onCircleModeChange: vi.fn(),
+      polygonLabel: 'Polygon',
+      onPolygonAction: vi.fn(),
+      onBeginPolygonDrag: vi.fn(),
+      onUpdatePolygonDrag: vi.fn(),
+      onFinishPolygonDrag: vi.fn(),
+      onBeginTransformDrag: vi.fn(() => true),
+      onUpdateTransformDrag: vi.fn(() => true),
+      onFinishTransformDrag: vi.fn(() => true),
+      onMoveAnchor: vi.fn(),
+      onMoveHandle: vi.fn(),
+    };
+
+    const { container, getByRole, rerender } = render(
+      <StrokeSplineOverlay {...baseProps} frameBounds={frameBounds} />
+    );
+
+    const overlayRoot = container.querySelector('.stroke-spline-overlay') as HTMLDivElement | null;
+    const toolbar = container.querySelector(
+      '.stroke-spline-overlay__toolbar'
+    ) as HTMLDivElement | null;
+    expect(overlayRoot).not.toBeNull();
+    expect(toolbar).not.toBeNull();
+
+    Object.defineProperty(overlayRoot!, 'clientWidth', {
+      configurable: true,
+      value: 800,
+    });
+    Object.defineProperty(overlayRoot!, 'clientHeight', {
+      configurable: true,
+      value: 600,
+    });
+    Object.defineProperty(toolbar!, 'offsetWidth', {
+      configurable: true,
+      value: 120,
+    });
+    Object.defineProperty(toolbar!, 'offsetHeight', {
+      configurable: true,
+      value: 40,
+    });
+
+    act(() => {
+      fireEvent(window, new Event('resize'));
+    });
+
+    const initialLeft = toolbar!.style.left;
+    const initialTop = toolbar!.style.top;
+    expect(initialLeft).not.toBe('');
+    expect(initialTop).not.toBe('');
+
+    const polygonButton = getByRole('button', { name: 'Polygon' });
+    act(() => {
+      dispatchPointerEvent(polygonButton, 'pointerdown', {
+        pointerId: 31,
+        clientX: 100,
+        clientY: 120,
+        buttons: 1,
+      });
+      dispatchPointerEvent(polygonButton, 'pointermove', {
+        pointerId: 31,
+        clientX: 132,
+        clientY: 120,
+        buttons: 1,
+      });
+    });
+
+    act(() => {
+      rerender(
+        <StrokeSplineOverlay
+          {...baseProps}
+          frameBounds={{
+            x: 20,
+            y: 18,
+            width: 120,
+            height: 76,
+            inflateBy: 9,
+          }}
+        />
+      );
+    });
+
+    expect(toolbar!.style.left).toBe(initialLeft);
+    expect(toolbar!.style.top).toBe(initialTop);
+
+    act(() => {
+      dispatchPointerEvent(polygonButton, 'pointerup', {
+        pointerId: 31,
+        clientX: 132,
+        clientY: 120,
+        buttons: 0,
+      });
+      fireEvent(window, new Event('resize'));
+    });
+
+    expect(toolbar!.style.left).not.toBe(initialLeft);
+    expect(toolbar!.style.top).not.toBe(initialTop);
   });
 });

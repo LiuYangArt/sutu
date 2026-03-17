@@ -386,7 +386,13 @@ export function clampPolygonSides(value: number): number {
 }
 
 export function fitClosedSelectionPathToSpline(path: SelectionPoint[]): SplinePathModel | null {
-  const fit = fitStrokeToCubicSpline(toStrokeLikePoints(path), {
+  const first = path[0];
+  const last = path[path.length - 1];
+  const normalizedPath =
+    first && last && (Math.abs(first.x - last.x) > 0.001 || Math.abs(first.y - last.y) > 0.001)
+      ? [...path, { ...first }]
+      : path;
+  const fit = fitStrokeToCubicSpline(toStrokeLikePoints(normalizedPath), {
     closed: true,
     preferNearLoopEllipse: false,
   });

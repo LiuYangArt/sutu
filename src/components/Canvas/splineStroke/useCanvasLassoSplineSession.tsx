@@ -7,6 +7,11 @@ import type { TransformHandleKind } from '../transformMath';
 import type { BrushRenderConfig } from '../useBrushRenderer';
 import { StrokeSplineOverlay } from '../StrokeSplineOverlay';
 import {
+  logLassoSplineSessionReady,
+  logLassoSplineSessionRejected,
+  logLassoSplineSessionStart,
+} from '../selectionLassoHoldTrace';
+import {
   clampPolygonSides,
   createEllipseSplineFromSelectionPath,
   createPolygonSplineFromSelectionPath,
@@ -43,6 +48,7 @@ interface LassoSplineSessionState {
   spline: SplinePathModel | null;
   frameBounds: SplineFrameBounds | null;
   polygonSides: number;
+  polygonRegular: boolean;
 }
 
 type TransformDragState =
@@ -71,6 +77,8 @@ type TransformDragState =
 
 interface PolygonDragState {
   baseSides: number;
+  sourcePath: SelectionPoint[];
+  regular: boolean;
   changed: boolean;
 }
 
@@ -117,6 +125,7 @@ const IDLE_STATE: LassoSplineSessionState = {
   spline: null,
   frameBounds: null,
   polygonSides: 6,
+  polygonRegular: false,
 };
 
 function cloneSelectionPath(path: SelectionPoint[]): SelectionPoint[] {
@@ -538,16 +547,22 @@ export function useCanvasLassoSplineSession({
   const applyDerivedSpline = useCallback(
     (
       deriveSpline: (path: SelectionPoint[]) => SplinePathModel | null,
-      options?: { pushHistory?: boolean; polygonSides?: number }
+      options?: {
+        pushHistory?: boolean;
+        polygonSides?: number;
+        polygonRegular?: boolean;
+        sourcePath?: SelectionPoint[];
+      }
     ): boolean => {
       const current = stateRef.current;
       if (current.status !== 'editing') {
         return false;
       }
       const sourcePath =
-        current.previewPath.length >= 3
+        options?.sourcePath ??
+        (current.previewPath.length >= 3
           ? current.previewPath
-          : (current.sourcePath ?? sampleSelectionPathFromSpline(current.spline!));
+          : (current.sourcePath ?? sampleSelectionPathFromSpline(current.spline!)));
       const nextSpline = deriveSpline(sourcePath);
       if (!nextSpline) {
         return false;
@@ -557,6 +572,7 @@ export function useCanvasLassoSplineSession({
         ...current,
         spline: nextSpline,
         polygonSides: options?.polygonSides ?? current.polygonSides,
+        polygonRegular: options?.polygonRegular ?? current.polygonRegular,
       });
       schedulePreviewRebuild();
       if (options?.pushHistory !== false) {
@@ -569,21 +585,31 @@ export function useCanvasLassoSplineSession({
 
   const convertToCircle = useCallback(
     (perfectCircle: boolean): boolean => {
-      return applyDerivedSpline((path) =>
-        createEllipseSplineFromSelectionPath(path, perfectCircle)
+      return applyDerivedSpline(
+        (path) => createEllipseSplineFromSelectionPath(path, perfectCircle),
+        {
+          polygonRegular: false,
+        }
       );
     },
     [applyDerivedSpline]
   );
 
   const convertToPolygon = useCallback(
-    (sides: number, regular: boolean, pushHistory = true): boolean => {
+    (
+      sides: number,
+      regular: boolean,
+      pushHistory = true,
+      sourcePath?: SelectionPoint[]
+    ): boolean => {
       const safeSides = clampPolygonSides(sides);
       return applyDerivedSpline(
         (path) => createPolygonSplineFromSelectionPath(path, safeSides, regular),
         {
           pushHistory,
           polygonSides: safeSides,
+          polygonRegular: regular,
+          sourcePath,
         }
       );
     },
@@ -591,8 +617,15 @@ export function useCanvasLassoSplineSession({
   );
 
   const beginPolygonDrag = useCallback(() => {
+    const current = stateRef.current;
+    const sourcePath =
+      current.previewPath.length >= 3
+        ? cloneSelectionPath(current.previewPath)
+        : cloneSelectionPath(current.sourcePath ?? sampleSelectionPathFromSpline(current.spline!));
     polygonDragRef.current = {
-      baseSides: stateRef.current.polygonSides,
+      baseSides: current.polygonSides,
+      sourcePath,
+      regular: current.polygonRegular,
       changed: false,
     };
   }, []);
@@ -606,7 +639,9 @@ export function useCanvasLassoSplineSession({
       const nextSides = clampPolygonSides(
         drag.baseSides + Math.round(deltaX / POLYGON_DRAG_STEP_PX)
       );
-      const changed = convertToPolygon(nextSides, regular, false);
+      const nextRegular = drag.regular || regular;
+      const changed = convertToPolygon(nextSides, nextRegular, false, drag.sourcePath);
+      drag.regular = nextRegular;
       drag.changed = drag.changed || changed;
       return changed;
     },
@@ -732,23 +767,55 @@ export function useCanvasLassoSplineSession({
 
   const startSessionFromCreation = useCallback(
     async (path: SelectionPoint[]): Promise<boolean> => {
+      const first = path[0] ?? null;
+      const last = path[path.length - 1] ?? null;
+      logLassoSplineSessionStart({
+        point_count: path.length,
+        first_x: first?.x ?? null,
+        first_y: first?.y ?? null,
+        last_x: last?.x ?? null,
+        last_y: last?.y ?? null,
+        endpoint_distance_px: first && last ? Math.hypot(last.x - first.x, last.y - first.y) : null,
+      });
       const spline = fitClosedSelectionPathToSpline(path);
       if (!spline) {
+        logLassoSplineSessionRejected({
+          reason: 'fit-failed',
+          point_count: path.length,
+        });
         return false;
       }
 
       const sourcePath = cloneSelectionPath(path);
+      const previewPath = sampleSelectionPathFromSpline(spline);
       const nextState: LassoSplineSessionState = {
         status: 'editing',
         sourcePath,
-        previewPath: sourcePath,
+        previewPath,
         spline,
         frameBounds: null,
         polygonSides: 6,
+        polygonRegular: false,
       };
       previewLastBuildAtRef.current = 0;
       primeLocalHistory(spline);
       commitState(nextState);
+      useSelectionStore.setState((selectionState) => {
+        if (!selectionState.isCreating) {
+          return selectionState;
+        }
+        return {
+          ...selectionState,
+          creationPoints: cloneSelectionPath(previewPath),
+          previewPoint: null,
+        };
+      });
+      logLassoSplineSessionReady({
+        source_point_count: sourcePath.length,
+        preview_point_count: previewPath.length,
+        anchor_count: spline.anchors.length,
+        closed: spline.closed,
+      });
       schedulePreviewRebuild();
       return true;
     },
