@@ -5,6 +5,7 @@ import { useSelectionStore } from '@/stores/selection';
 import { useCanvasLassoSplineSession } from '../splineStroke/useCanvasLassoSplineSession';
 import type { SelectionPoint } from '@/stores/selection';
 import type { BrushRenderConfig } from '../useBrushRenderer';
+import type { LastStrokeSplineSeed } from '../splineStroke/types';
 
 const OPEN_LASSO_PATH: SelectionPoint[] = [
   { x: 24, y: 28, type: 'freehand' },
@@ -57,10 +58,21 @@ interface LassoSessionHarnessHandle {
 
 interface LassoSessionHarnessProps {
   commitSelectionPath?: (path: SelectionPoint[]) => Promise<boolean> | boolean;
+  cancelCreationPath?: () => void;
+  switchToBrushTool?: () => void;
+  startStrokeSplineSessionFromSeed?: (seed: LastStrokeSplineSeed) => Promise<boolean> | boolean;
 }
 
 const LassoSessionHarness = forwardRef<LassoSessionHarnessHandle, LassoSessionHarnessProps>(
-  function LassoSessionHarness({ commitSelectionPath }, ref) {
+  function LassoSessionHarness(
+    {
+      commitSelectionPath,
+      cancelCreationPath,
+      switchToBrushTool,
+      startStrokeSplineSessionFromSeed,
+    },
+    ref
+  ) {
     const session = useCanvasLassoSplineSession({
       activeLayerId: 'layer-1',
       currentTool: 'lasso',
@@ -75,8 +87,9 @@ const LassoSessionHarness = forwardRef<LassoSessionHarnessHandle, LassoSessionHa
       getBrushConfig: () => BRUSH_CONFIG,
       commitSelectionPath: commitSelectionPath ?? (async () => true),
       restoreCreationPath: vi.fn(),
-      cancelCreationPath: vi.fn(),
-      switchToBrushTool: vi.fn(),
+      cancelCreationPath: cancelCreationPath ?? vi.fn(),
+      switchToBrushTool: switchToBrushTool ?? vi.fn(),
+      startStrokeSplineSessionFromSeed,
     });
 
     useImperativeHandle(
@@ -423,5 +436,51 @@ describe('useCanvasLassoSplineSession', () => {
     expect(committedPath.some((point) => point.type === 'polygonal')).toBe(true);
     expect(committedPath.every(pointLiesOnSquareEdge)).toBe(true);
     expect(container.querySelector('svg.stroke-spline-overlay__svg')).toBeNull();
+  });
+
+  it('转为描边时直接传递当前 lasso spline seed，不再重建 capture spline', async () => {
+    const startStrokeSplineSessionFromSeed = vi.fn<[LastStrokeSplineSeed], Promise<boolean>>(
+      async () => true
+    );
+    const cancelCreationPath = vi.fn();
+    const switchToBrushTool = vi.fn();
+    const harnessRef: { current: LassoSessionHarnessHandle | null } = { current: null };
+    const { getByRole } = render(
+      <LassoSessionHarness
+        ref={(value) => void (harnessRef.current = value)}
+        cancelCreationPath={cancelCreationPath}
+        switchToBrushTool={switchToBrushTool}
+        startStrokeSplineSessionFromSeed={startStrokeSplineSessionFromSeed}
+      />
+    );
+
+    await act(async () => {
+      await harnessRef.current!.startSessionFromCreation(POLYGON_SQUARE_PATH);
+    });
+
+    await act(async () => {
+      fireEvent.click(getByRole('button', { name: 'To Stroke' }));
+    });
+
+    expect(startStrokeSplineSessionFromSeed).toHaveBeenCalledTimes(1);
+    const firstSeedCall = startStrokeSplineSessionFromSeed.mock.calls[0];
+    expect(firstSeedCall).toBeDefined();
+    const seed = firstSeedCall![0];
+    expect(seed.regularSplinePath.closed).toBe(true);
+    expect(seed.regularSplinePath.anchors).toHaveLength(4);
+    expect(seed.regularSplinePath.anchors.every((anchor) => anchor.kind === 'corner')).toBe(true);
+    expect(
+      seed.regularSplinePath.anchors.map((anchor) => ({
+        x: anchor.x,
+        y: anchor.y,
+      }))
+    ).toEqual([
+      { x: 24, y: 24 },
+      { x: 104, y: 24 },
+      { x: 104, y: 96 },
+      { x: 24, y: 96 },
+    ]);
+    expect(cancelCreationPath).toHaveBeenCalledTimes(1);
+    expect(switchToBrushTool).toHaveBeenCalledTimes(1);
   });
 });

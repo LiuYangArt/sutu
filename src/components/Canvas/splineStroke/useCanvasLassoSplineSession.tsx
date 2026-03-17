@@ -15,7 +15,7 @@ import {
   clampPolygonSides,
   createEllipseSplineFromSelectionPath,
   createPolygonSplineFromSelectionPath,
-  createStrokeCaptureFromSelectionSpline,
+  createStrokeSplineSeedFromSelectionSpline,
   sampleSelectionPathFromSpline,
 } from './lassoSplineUtils';
 import {
@@ -41,7 +41,7 @@ import {
   shouldSuspendAutoCommitForToolSwitch,
 } from './useLastStrokeSplineSessionHelpers';
 import type {
-  LastStrokeCapture,
+  LastStrokeSplineSeed,
   SplineFrameBounds,
   SplinePathModel,
   SplineTransformCorner,
@@ -95,7 +95,7 @@ interface UseCanvasLassoSplineSessionParams {
   restoreCreationPath: (path: SelectionPoint[]) => void;
   cancelCreationPath: () => void;
   switchToBrushTool: () => void;
-  startStrokeSplineSession?: (capture: LastStrokeCapture) => Promise<boolean> | boolean;
+  startStrokeSplineSessionFromSeed?: (seed: LastStrokeSplineSeed) => Promise<boolean> | boolean;
 }
 
 interface UseCanvasLassoSplineSessionResult {
@@ -131,7 +131,7 @@ export function useCanvasLassoSplineSession({
   restoreCreationPath,
   cancelCreationPath,
   switchToBrushTool,
-  startStrokeSplineSession,
+  startStrokeSplineSessionFromSeed,
 }: UseCanvasLassoSplineSessionParams): UseCanvasLassoSplineSessionResult {
   const [state, setState] = useState<LassoSplineSessionState>(IDLE_LASSO_SPLINE_SESSION_STATE);
   const [, setHistoryVersion] = useState(0);
@@ -703,12 +703,12 @@ export function useCanvasLassoSplineSession({
       current.status !== 'editing' ||
       !current.spline ||
       !activeLayerId ||
-      !startStrokeSplineSession
+      !startStrokeSplineSessionFromSeed
     ) {
       return false;
     }
 
-    const capture = createStrokeCaptureFromSelectionSpline({
+    const seed = createStrokeSplineSeedFromSelectionSpline({
       spline: current.spline,
       brushSnapshot: getBrushConfig(),
       layerId: activeLayerId,
@@ -724,7 +724,7 @@ export function useCanvasLassoSplineSession({
 
     cancelCreationPath();
     switchToBrushTool();
-    const started = await Promise.resolve(startStrokeSplineSession(capture));
+    const started = await Promise.resolve(startStrokeSplineSessionFromSeed(seed));
     if (started) {
       clearSessionState();
       return true;
@@ -752,7 +752,7 @@ export function useCanvasLassoSplineSession({
     getBrushConfig,
     restoreCreationPath,
     schedulePreviewRebuild,
-    startStrokeSplineSession,
+    startStrokeSplineSessionFromSeed,
     switchToBrushTool,
     updateState,
   ]);

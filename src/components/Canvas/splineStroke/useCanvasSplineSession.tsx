@@ -5,7 +5,7 @@ import type { TransformHandleKind } from '../transformMath';
 import type { BrushRenderConfig } from '../useBrushRenderer';
 import { StrokeSplineOverlay } from '../StrokeSplineOverlay';
 import { useLastStrokeSplineSession } from './useLastStrokeSplineSession';
-import type { LastStrokeCapture } from './types';
+import type { LastStrokeCapture, LastStrokeSplineSeed } from './types';
 
 interface UseCanvasSplineSessionParams {
   activeLayerId: string | null;
@@ -42,6 +42,7 @@ interface UseCanvasSplineSessionResult {
   canLocalRedo: boolean;
   hoverHandle: TransformHandleKind;
   startSessionFromCapture: (capture: LastStrokeCapture) => Promise<boolean>;
+  startSessionFromSplineSeed: (seed: LastStrokeSplineSeed) => Promise<boolean>;
   undoLocal: () => boolean;
   redoLocal: () => boolean;
   isEditingActive: () => boolean;
@@ -101,6 +102,7 @@ export function useCanvasSplineSession({
     canLocalUndo,
     canLocalRedo,
     startSessionFromCapture,
+    startSessionFromSplineSeed,
     cancelSession,
     commitSession,
     beginTransformDrag,
@@ -238,6 +240,7 @@ export function useCanvasSplineSession({
     canLocalRedo,
     hoverHandle,
     startSessionFromCapture,
+    startSessionFromSplineSeed,
     undoLocal,
     redoLocal,
     isEditingActive,

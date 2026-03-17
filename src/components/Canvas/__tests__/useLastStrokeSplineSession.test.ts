@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useLastStrokeSplineSession } from '../splineStroke/useLastStrokeSplineSession';
 import type {
   LastStrokeCapture,
+  LastStrokeSplineSeed,
+  SplinePathModel,
   StrokeCapturePoint,
   SyntheticStrokePoint,
 } from '../splineStroke/types';
@@ -93,6 +95,51 @@ function createBrushSnapshot(): BrushRenderConfig {
   };
 }
 
+function createSeedPath(): SplinePathModel {
+  return {
+    closed: true,
+    anchors: [
+      {
+        id: 'seed-0',
+        x: 24,
+        y: 24,
+        handleIn: { x: 8, y: 24 },
+        handleOut: { x: 40, y: 24 },
+        kind: 'smooth',
+        role: 'turn',
+      },
+      {
+        id: 'seed-1',
+        x: 112,
+        y: 36,
+        handleIn: { x: 96, y: 12 },
+        handleOut: { x: 128, y: 60 },
+        kind: 'corner',
+        role: 'turn',
+      },
+      {
+        id: 'seed-2',
+        x: 84,
+        y: 128,
+        handleIn: { x: 92, y: 112 },
+        handleOut: { x: 76, y: 144 },
+        kind: 'smooth',
+        role: 'turn',
+      },
+    ],
+  };
+}
+
+function createSplineSeed(): LastStrokeSplineSeed {
+  return {
+    capture: createCapture(),
+    regularSplinePath: createSeedPath(),
+    circleSplinePath: null,
+    canConvertToCircle: false,
+    initialCircleMode: false,
+  };
+}
+
 describe('useLastStrokeSplineSession', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
@@ -153,6 +200,28 @@ describe('useLastStrokeSplineSession', () => {
 
     const redoneAnchor = result.current.state.spline!.anchors[1]!;
     expect(redoneAnchor.x).toBeCloseTo(anchor.x + 26, 5);
+  });
+
+  it('uses provided spline seed path directly instead of refitting capture points', async () => {
+    const seed = createSplineSeed();
+    const { result } = renderHook(() =>
+      useLastStrokeSplineSession({
+        activeLayerId: 'layer-1',
+        currentTool: 'brush',
+        abortCurrentStroke: vi.fn(async () => {}),
+        renderSyntheticStrokePreview: vi.fn(async () => {}),
+        applySyntheticStroke: vi.fn(async () => {}),
+      })
+    );
+
+    await act(async () => {
+      expect(await result.current.startSessionFromSplineSeed(seed)).toBe(true);
+    });
+
+    expect(result.current.state.status).toBe('editing');
+    expect(result.current.state.spline).toEqual(seed.regularSplinePath);
+    expect(result.current.state.regularSplinePath).toEqual(seed.regularSplinePath);
+    expect(result.current.canConvertToCircle).toBe(false);
   });
 
   it('treats first local undo as cancel when no spline edit snapshot exists yet', async () => {

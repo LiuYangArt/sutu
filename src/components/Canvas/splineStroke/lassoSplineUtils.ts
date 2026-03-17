@@ -2,7 +2,14 @@ import type { BrushRenderConfig } from '../useBrushRenderer';
 import type { SelectionPoint } from '@/stores/selection';
 import { fitStrokeToCubicSpline } from './fitStrokeToCubicSpline';
 import { applyClosedStateToEndpoints } from './useLastStrokeSplineSessionHelpers';
-import type { LastStrokeCapture, SplineAnchor, SplinePathModel, StrokeCapturePoint } from './types';
+import { cloneSplinePath } from './splineTransformUtils';
+import type {
+  LastStrokeCapture,
+  LastStrokeSplineSeed,
+  SplineAnchor,
+  SplinePathModel,
+  StrokeCapturePoint,
+} from './types';
 import { exportSelectionPathFromSpline } from './lassoSplineContourExporter';
 
 interface Vec2 {
@@ -311,5 +318,20 @@ export function createStrokeCaptureFromSelectionSpline(args: {
       ...args.brushSnapshot,
     },
     points: createCapturePointsFromSelectionPath(sampledPath, 12),
+  };
+}
+
+export function createStrokeSplineSeedFromSelectionSpline(args: {
+  spline: SplinePathModel;
+  brushSnapshot: BrushRenderConfig;
+  layerId: string;
+  pointerId?: number;
+}): LastStrokeSplineSeed {
+  return {
+    capture: createStrokeCaptureFromSelectionSpline(args),
+    regularSplinePath: cloneSplinePath(args.spline),
+    circleSplinePath: null,
+    canConvertToCircle: false,
+    initialCircleMode: false,
   };
 }

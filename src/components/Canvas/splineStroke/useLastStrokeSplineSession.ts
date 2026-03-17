@@ -15,6 +15,7 @@ import {
 } from './splineTransformUtils';
 import type {
   LastStrokeCapture,
+  LastStrokeSplineSeed,
   SplineFrameBounds,
   SplinePathModel,
   SplinePressureCurve,
@@ -30,6 +31,7 @@ import {
   isEditingStatus,
   shouldSuspendAutoCommitForToolSwitch,
 } from './useLastStrokeSplineSessionHelpers';
+import { prepareStrokeSplineSeed } from './useLastStrokeSplineSessionSeedUtils';
 
 type SessionStatus = 'idle' | 'editing' | 'applying';
 
@@ -216,7 +218,6 @@ export function useLastStrokeSplineSession({
     },
     [syncHistoryVersion]
   );
-
   const pushLocalSnapshot = useCallback(
     (path: SplinePathModel | null): boolean => {
       if (!path) return false;
@@ -225,7 +226,6 @@ export function useLastStrokeSplineSession({
       if (areSplinePathsEqual(last, snapshot)) {
         return false;
       }
-
       undoStackRef.current = [...undoStackRef.current, snapshot];
       if (undoStackRef.current.length > LOCAL_HISTORY_LIMIT) {
         undoStackRef.current = undoStackRef.current.slice(
@@ -238,14 +238,12 @@ export function useLastStrokeSplineSession({
     },
     [syncHistoryVersion]
   );
-
   const clearSessionState = useCallback(() => {
     previewLastBuildAtRef.current = 0;
     transformDragRef.current = null;
     clearLocalHistory();
     commitState(IDLE_STATE);
   }, [clearLocalHistory, commitState]);
-
   const rebuildPreviewNow = useCallback(async (): Promise<void> => {
     const session = stateRef.current;
     if (
@@ -257,13 +255,11 @@ export function useLastStrokeSplineSession({
     ) {
       return;
     }
-
     const sampled = sampleSplineStroke({
       path: session.spline,
       pressureCurve: session.pressureCurve,
       brushSnapshot: session.renderBrushSnapshot,
     });
-
     updateState((prev) => {
       if (prev.status === 'idle') return prev;
       return {
@@ -273,7 +269,6 @@ export function useLastStrokeSplineSession({
     });
     await renderSyntheticStrokePreview(sampled, session.renderBrushSnapshot);
   }, [renderSyntheticStrokePreview, updateState]);
-
   const flushPreviewRebuild = useCallback(() => {
     if (previewRunningRef.current) return;
     previewRunningRef.current = true;
@@ -402,6 +397,37 @@ export function useLastStrokeSplineSession({
     }
   }, [applySyntheticStroke, clearSessionState, onApplyFailed, schedulePreviewRebuild, updateState]);
 
+  const startSessionFromSplineSeed = useCallback(
+    async (seed: LastStrokeSplineSeed): Promise<boolean> => {
+      const preparedSeed = prepareStrokeSplineSeed(seed);
+      if (!preparedSeed) {
+        return false;
+      }
+      const pressureCurve = buildSplinePressureCurve(preparedSeed.capture.points);
+      const nextState: LastStrokeSplineSessionState = {
+        status: 'editing',
+        capture: preparedSeed.capture,
+        spline: cloneSplinePath(preparedSeed.activeSpline),
+        regularSplinePath: preparedSeed.regularSplinePath,
+        circleSplinePath: preparedSeed.circleSplinePath,
+        isCircleMode: preparedSeed.isCircleMode,
+        canConvertToCircle: preparedSeed.canConvertToCircle,
+        pressureCurve,
+        renderBrushSnapshot: {
+          ...preparedSeed.capture.brushSnapshot,
+        },
+        frameBounds: null,
+        sampledPreviewPoints: [],
+      };
+      previewLastBuildAtRef.current = 0;
+      primeLocalHistory(preparedSeed.activeSpline);
+      commitState(nextState);
+      schedulePreviewRebuild();
+      return true;
+    },
+    [commitState, primeLocalHistory, schedulePreviewRebuild]
+  );
+
   const startSessionFromCapture = useCallback(
     async (capture: LastStrokeCapture): Promise<boolean> => {
       const captureSnapshot = cloneCapture(capture);
@@ -427,29 +453,15 @@ export function useLastStrokeSplineSession({
         }
       }
 
-      const pressureCurve = buildSplinePressureCurve(captureSnapshot.points);
-      const nextState: LastStrokeSplineSessionState = {
-        status: 'editing',
+      return startSessionFromSplineSeed({
         capture: captureSnapshot,
-        spline: regularSplinePath,
         regularSplinePath,
         circleSplinePath,
-        isCircleMode: false,
         canConvertToCircle,
-        pressureCurve,
-        renderBrushSnapshot: {
-          ...captureSnapshot.brushSnapshot,
-        },
-        frameBounds: null,
-        sampledPreviewPoints: [],
-      };
-      previewLastBuildAtRef.current = 0;
-      primeLocalHistory(regularSplinePath);
-      commitState(nextState);
-      schedulePreviewRebuild();
-      return true;
+        initialCircleMode: false,
+      });
     },
-    [closeThresholdPx, commitState, primeLocalHistory, schedulePreviewRebuild]
+    [closeThresholdPx, startSessionFromSplineSeed]
   );
 
   const applySplinePath = useCallback(
@@ -941,6 +953,7 @@ export function useLastStrokeSplineSession({
       canLocalUndo,
       canLocalRedo,
       startSessionFromCapture,
+      startSessionFromSplineSeed,
       cancelSession,
       commitSession,
       beginTransformDrag,
@@ -974,6 +987,7 @@ export function useLastStrokeSplineSession({
       toggleCircleMode,
       syncRenderBrushSnapshot,
       startSessionFromCapture,
+      startSessionFromSplineSeed,
       state,
       undoLocal,
       updateTransformDrag,

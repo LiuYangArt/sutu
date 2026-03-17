@@ -4,7 +4,7 @@ import type { SelectionMode, SelectionSnapshot, SelectionPoint } from '@/stores/
 import type { ToolType } from '@/stores/tool';
 import { useSelectionHandler } from '../useSelectionHandler';
 import type { BrushRenderConfig } from '../useBrushRenderer';
-import type { LastStrokeCapture } from '../splineStroke/types';
+import type { LastStrokeSplineSeed } from '../splineStroke/types';
 import { useCanvasLassoSplineSession } from '../splineStroke/useCanvasLassoSplineSession';
 
 interface UseCanvasSelectionToolRuntimeParams {
@@ -26,7 +26,7 @@ interface UseCanvasSelectionToolRuntimeParams {
   brushColor: string;
   getBrushConfig: () => BrushRenderConfig;
   switchToBrushTool: () => void;
-  startStrokeSplineSession?: (capture: LastStrokeCapture) => Promise<boolean> | boolean;
+  startStrokeSplineSessionFromSeed?: (seed: LastStrokeSplineSeed) => Promise<boolean> | boolean;
   applySelectionAutoFillToActiveLayer: (params: {
     color: string;
     opacity: number;
@@ -59,7 +59,7 @@ export function useCanvasSelectionToolRuntime({
   brushColor,
   getBrushConfig,
   switchToBrushTool,
-  startStrokeSplineSession,
+  startStrokeSplineSessionFromSeed,
   applySelectionAutoFillToActiveLayer,
   onBeforeSelectionMutation,
   cancelSelectionCreation,
@@ -150,7 +150,7 @@ export function useCanvasSelectionToolRuntime({
       cancelSelectionCreation();
     },
     switchToBrushTool,
-    startStrokeSplineSession,
+    startStrokeSplineSessionFromSeed,
   });
 
   lassoSplineSessionStartRef.current = lassoSplineSession.startSessionFromCreation;

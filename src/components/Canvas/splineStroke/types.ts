@@ -27,6 +27,14 @@ export interface LastStrokeCapture {
   points: StrokeCapturePoint[];
 }
 
+export interface LastStrokeSplineSeed {
+  capture: LastStrokeCapture;
+  regularSplinePath: SplinePathModel;
+  circleSplinePath?: SplinePathModel | null;
+  canConvertToCircle?: boolean;
+  initialCircleMode?: boolean;
+}
+
 export interface SplineHandlePoint {
   x: number;
   y: number;
