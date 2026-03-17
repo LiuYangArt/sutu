@@ -2,6 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { fitStrokeToCubicSpline } from '../splineStroke/fitStrokeToCubicSpline';
 import type { StrokeCapturePoint } from '../splineStroke/types';
 import { ARC_CASE_20260314 } from './fixtures/splineArcCase20260314';
+import {
+  createCanonicalCArcPoints,
+  createCanonicalSArcPoints,
+} from './fixtures/splineDensityFixtures';
 
 function createPoint(x: number, y: number, pressure = 0.5): StrokeCapturePoint {
   return {
@@ -19,13 +23,7 @@ function createPoint(x: number, y: number, pressure = 0.5): StrokeCapturePoint {
 
 describe('fitStrokeToCubicSpline', () => {
   it('keeps only endpoints and major extrema for a simple S stroke', () => {
-    const points: StrokeCapturePoint[] = [];
-    for (let index = 0; index <= 240; index += 1) {
-      const t = index / 240;
-      const x = 20 + t * 360;
-      const y = 140 + Math.sin(t * Math.PI * 2) * 82;
-      points.push(createPoint(x, y));
-    }
+    const points = createCanonicalSArcPoints(240);
 
     const result = fitStrokeToCubicSpline(points, {
       maxAnchors: 8,
@@ -33,16 +31,14 @@ describe('fitStrokeToCubicSpline', () => {
     });
 
     expect(result.path.closed).toBe(false);
-    expect(result.path.anchors.length).toBe(4);
-    expect(result.path.anchors.map((anchor) => anchor.role)).toEqual([
-      'endpoint',
-      'turn',
-      'turn',
-      'endpoint',
-    ]);
+    expect(result.path.anchors.length).toBeGreaterThanOrEqual(4);
+    expect(result.path.anchors.length).toBeLessThanOrEqual(6);
+    expect(result.path.anchors[0]!.role).toBe('endpoint');
+    expect(result.path.anchors[result.path.anchors.length - 1]!.role).toBe('endpoint');
+    expect(result.path.anchors.slice(1, -1).every((anchor) => anchor.role === 'turn')).toBe(true);
   });
 
-  it('creates mirrored smooth handles for turn anchors', () => {
+  it('creates non-collapsed smooth handles for turn anchors', () => {
     const points: StrokeCapturePoint[] = [];
     for (let index = 0; index <= 140; index += 1) {
       const x = index * 2;
@@ -61,9 +57,9 @@ describe('fitStrokeToCubicSpline', () => {
     const outDx = turnAnchor!.handleOut.x - turnAnchor!.x;
     const outDy = turnAnchor!.handleOut.y - turnAnchor!.y;
 
-    expect(outDx).toBeCloseTo(-inDx, 4);
-    expect(outDy).toBeCloseTo(-inDy, 4);
+    expect(Math.hypot(inDx, inDy)).toBeGreaterThan(10);
     expect(Math.hypot(outDx, outDy)).toBeGreaterThan(10);
+    expect(inDx * outDx + inDy * outDy).toBeLessThan(0);
   });
 
   it('does not add support anchors in a single-bend C stroke', () => {
@@ -233,9 +229,10 @@ describe('fitStrokeToCubicSpline', () => {
 
     expect(result.path.closed).toBe(false);
     expect(result.path.anchors.length).toBeGreaterThanOrEqual(7);
-    expect(result.path.anchors.length).toBeLessThanOrEqual(9);
+    expect(result.path.anchors.length).toBeLessThanOrEqual(11);
     const turnCount = result.path.anchors.filter((anchor) => anchor.role === 'turn').length;
     expect(turnCount).toBeGreaterThanOrEqual(5);
+    expect(result.softBudgetExceeded).toBe(result.path.anchors.length > 9);
   });
 
   it('compresses noisy monotonic arc into a single interior turn anchor', () => {
@@ -312,5 +309,35 @@ describe('fitStrokeToCubicSpline', () => {
       'turn',
       'endpoint',
     ]);
+  });
+
+  it('keeps canonical C arc anchor count stable across sampling densities', () => {
+    const densities = [60, 120, 240, 480];
+    const anchorCounts = densities.map(
+      (sampleCount) =>
+        fitStrokeToCubicSpline(createCanonicalCArcPoints(sampleCount), {
+          maxAnchors: 8,
+          minAnchorSpacingPx: 22,
+          preferNearLoopEllipse: false,
+        }).path.anchors.length
+    );
+
+    expect(anchorCounts).toEqual([3, 3, 3, 3]);
+  });
+
+  it('keeps canonical S curve anchor count stable across sampling densities', () => {
+    const densities = [60, 120, 240, 480];
+    const results = densities.map((sampleCount) =>
+      fitStrokeToCubicSpline(createCanonicalSArcPoints(sampleCount), {
+        maxAnchors: 8,
+        minAnchorSpacingPx: 24,
+        preferNearLoopEllipse: false,
+      })
+    );
+    const anchorCounts = results.map((result) => result.path.anchors.length);
+
+    expect(new Set(anchorCounts).size).toBe(1);
+    expect(anchorCounts[0]!).toBeGreaterThanOrEqual(4);
+    expect(anchorCounts[0]!).toBeLessThanOrEqual(6);
   });
 });

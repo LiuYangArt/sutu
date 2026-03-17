@@ -35,6 +35,9 @@ type TestWindow = Window & {
     diagnostics?: {
       selectedStrokeSampleCount: number;
       anchorCount: number;
+      resampledPointCount: number;
+      maxFitErrorPx: number;
+      meanFitErrorPx: number;
       collapsedHandleNonEndpointCount: number;
       maxDistancePx: number;
       rmsDistancePx: number;
@@ -181,6 +184,9 @@ describe('DebugPanel', () => {
       diagnostics: {
         selectedStrokeSampleCount: 24,
         anchorCount: 4,
+        resampledPointCount: 32,
+        maxFitErrorPx: 1.1,
+        meanFitErrorPx: 0.6,
         collapsedHandleNonEndpointCount: 0,
         maxDistancePx: 3.25,
         rmsDistancePx: 1.5,
@@ -309,6 +315,9 @@ describe('DebugPanel', () => {
       diagnostics: {
         selectedStrokeSampleCount: 18,
         anchorCount: 3,
+        resampledPointCount: 21,
+        maxFitErrorPx: 0.9,
+        meanFitErrorPx: 0.45,
         collapsedHandleNonEndpointCount: 0,
         maxDistancePx: 2.4,
         rmsDistancePx: 1.2,

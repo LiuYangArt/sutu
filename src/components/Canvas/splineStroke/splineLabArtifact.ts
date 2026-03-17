@@ -58,6 +58,11 @@ export interface SplineLabDiagnostics {
   collapsedHandleNonEndpointCount: number;
   collapsedHandleAnchorIds: string[];
   autoClosed: boolean;
+  resampledPointCount: number;
+  smoothedPointCount: number;
+  maxFitErrorPx: number;
+  meanFitErrorPx: number;
+  softBudgetExceeded: boolean;
   maxDistancePx: number;
   meanDistancePx: number;
   rmsDistancePx: number;
@@ -104,6 +109,9 @@ export interface SplineLabSaveResult {
     SplineLabDiagnostics,
     | 'selectedStrokeSampleCount'
     | 'anchorCount'
+    | 'resampledPointCount'
+    | 'maxFitErrorPx'
+    | 'meanFitErrorPx'
     | 'collapsedHandleNonEndpointCount'
     | 'maxDistancePx'
     | 'rmsDistancePx'
@@ -370,6 +378,11 @@ function summarizeDiagnostics(
     ).length,
     collapsedHandleAnchorIds: collapsedHandleAnchors.map((anchor) => anchor.id),
     autoClosed: fit.autoClosed,
+    resampledPointCount: fit.resampledPointCount,
+    smoothedPointCount: fit.smoothedPointCount,
+    maxFitErrorPx: fit.maxFitErrorPx,
+    meanFitErrorPx: fit.meanFitErrorPx,
+    softBudgetExceeded: fit.softBudgetExceeded,
     maxDistancePx: distanceMetrics.maxDistancePx,
     meanDistancePx: distanceMetrics.meanDistancePx,
     rmsDistancePx: distanceMetrics.rmsDistancePx,

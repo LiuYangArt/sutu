@@ -249,6 +249,9 @@ export async function saveSplineLabCase({
   const diagnostics = {
     selectedStrokeSampleCount: artifact.diagnostics.selectedStrokeSampleCount,
     anchorCount: artifact.diagnostics.anchorCount,
+    resampledPointCount: artifact.diagnostics.resampledPointCount,
+    maxFitErrorPx: artifact.diagnostics.maxFitErrorPx,
+    meanFitErrorPx: artifact.diagnostics.meanFitErrorPx,
     collapsedHandleNonEndpointCount: artifact.diagnostics.collapsedHandleNonEndpointCount,
     maxDistancePx: artifact.diagnostics.maxDistancePx,
     rmsDistancePx: artifact.diagnostics.rmsDistancePx,

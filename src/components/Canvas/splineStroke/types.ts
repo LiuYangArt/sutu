@@ -73,6 +73,12 @@ export interface SplineFitResult {
   convertedToCircle: boolean;
   originalPointCount: number;
   simplifiedPointCount: number;
+  resampledPointCount: number;
+  smoothedPointCount: number;
+  anchorCount: number;
+  maxFitErrorPx: number;
+  meanFitErrorPx: number;
+  softBudgetExceeded: boolean;
 }
 
 export interface SplinePressureSample {
