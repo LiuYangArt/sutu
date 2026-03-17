@@ -1,21 +1,29 @@
 import { describe, expect, it } from 'vitest';
-import canvasSource from '../index.tsx?raw';
+import gpuFillGradientSource from '../canvasRuntime/useCanvasGpuFillAndGradientCommit.ts?raw';
 
 function getSelectionAutoFillGpuCommitBlock(source: string): string {
   const match = source.match(
     /const commitSelectionFillGpu = useCallback\([\s\S]*?\n\s*commitSelectionFillGpuRef\.current = commitSelectionFillGpu;/
   );
+  if (!match) {
+    const runtimeMatch = source.match(
+      /const commitSelectionFillGpu = useCallback\([\s\S]*?\n\s*const commitGradientGpu = useCallback\(/
+    );
+    if (runtimeMatch) {
+      return runtimeMatch[0];
+    }
+  }
   return match?.[0] ?? '';
 }
 
 describe('selection auto-fill gpu wiring', () => {
   it('uses committed selection snapshot mask before gpu fill commit', () => {
-    const block = getSelectionAutoFillGpuCommitBlock(canvasSource);
+    const block = getSelectionAutoFillGpuCommitBlock(gpuFillGradientSource);
     expect(block).toContain('gpuRenderer.setSelectionMask(params.selectionMask);');
   });
 
   it('forces immediate gpu->cpu tile sync after selection fill commit', () => {
-    const block = getSelectionAutoFillGpuCommitBlock(canvasSource);
+    const block = getSelectionAutoFillGpuCommitBlock(gpuFillGradientSource);
     expect(block).toContain(
       'const synced = await syncGpuLayerTilesToCpu(params.layerId, committedTiles);'
     );
@@ -23,7 +31,7 @@ describe('selection auto-fill gpu wiring', () => {
   });
 
   it('does not defer selection fill sync via pending tile scheduler', () => {
-    const block = getSelectionAutoFillGpuCommitBlock(canvasSource);
+    const block = getSelectionAutoFillGpuCommitBlock(gpuFillGradientSource);
     expect(block).not.toContain('trackPendingGpuCpuSyncTiles(params.layerId, committedTiles)');
     expect(block).not.toContain('schedulePendingGpuCpuSync(params.layerId)');
   });

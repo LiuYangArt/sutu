@@ -1,0 +1,234 @@
+import { useCallback, useEffect, type MutableRefObject, type RefObject } from 'react';
+import type { Dispatch, SetStateAction } from 'react';
+import type {
+  GpuBrushCommitMetricsSnapshot,
+  GpuBrushCommitReadbackMode,
+  GpuCanvasRenderer,
+  GpuRenderableLayer,
+  GpuStrokeCommitCoordinator,
+} from '@/gpu';
+import type { LayerRenderer } from '@/utils/layerRenderer';
+import type { CompositeRenderOptions } from './shared';
+import { useCanvasTilingPreviewRuntime } from './useCanvasTilingPreviewRuntime';
+
+type TilingPreviewMode = 'normal' | 'force';
+
+interface UseCanvasGpuDisplayAndExportHelpersParams {
+  width: number;
+  height: number;
+  activeLayerId: string | null;
+  gpuDisplayActive: boolean;
+  tilingEnabled: boolean;
+  tilingPreviewEnabled: boolean;
+  gpuTilingPreviewRuntimeSupported: boolean;
+  keepGpuCanvasVisible: boolean;
+  setKeepGpuCanvasVisible: Dispatch<SetStateAction<boolean>>;
+  layerRendererRef: RefObject<LayerRenderer | null>;
+  gpuRendererRef: RefObject<GpuCanvasRenderer | null>;
+  gpuCommitCoordinatorRef: RefObject<GpuStrokeCommitCoordinator | null>;
+  pendingGpuCpuSyncTilesRef: MutableRefObject<Map<string, Set<string>>>;
+  prevGpuDisplayActiveRef: MutableRefObject<boolean>;
+  prevGpuDisplayLayerIdRef: MutableRefObject<string | null>;
+  canvasRef: RefObject<HTMLCanvasElement | null>;
+  tilingPreviewCanvasRef: RefObject<HTMLCanvasElement | null>;
+  isDrawingRef: MutableRefObject<boolean>;
+  tilingPreviewLoopRafRef: MutableRefObject<number | null>;
+  tilingPreviewRefreshRafRef: MutableRefObject<number | null>;
+  tilingPreviewLastFrameMsRef: MutableRefObject<number>;
+  tilingPreviewOverBudgetStreakRef: MutableRefObject<number>;
+  tilingPreviewStrokeEndOnlyRef: MutableRefObject<boolean>;
+  tilingPreviewLastDrawingRef: MutableRefObject<boolean>;
+  requestTilingPreviewRefreshRef: MutableRefObject<(mode?: TilingPreviewMode) => void>;
+  getVisibleGpuRenderableLayers: () => GpuRenderableLayer[];
+  resolveGpuTilingPreviewEnabled: (mode?: TilingPreviewMode) => boolean;
+  setGpuCommitReadbackMode: (mode: GpuBrushCommitReadbackMode) => boolean;
+  syncGpuLayerToCpu: (layerId: string) => Promise<boolean>;
+  syncAllPendingGpuLayersToCpu: () => Promise<number>;
+  compositeAndRender: (options?: CompositeRenderOptions) => void;
+}
+
+export function useCanvasGpuDisplayAndExportHelpers({
+  width,
+  height,
+  activeLayerId,
+  gpuDisplayActive,
+  tilingEnabled,
+  tilingPreviewEnabled,
+  gpuTilingPreviewRuntimeSupported,
+  keepGpuCanvasVisible,
+  setKeepGpuCanvasVisible,
+  layerRendererRef,
+  gpuRendererRef,
+  gpuCommitCoordinatorRef,
+  pendingGpuCpuSyncTilesRef,
+  prevGpuDisplayActiveRef,
+  prevGpuDisplayLayerIdRef,
+  canvasRef,
+  tilingPreviewCanvasRef,
+  isDrawingRef,
+  tilingPreviewLoopRafRef,
+  tilingPreviewRefreshRafRef,
+  tilingPreviewLastFrameMsRef,
+  tilingPreviewOverBudgetStreakRef,
+  tilingPreviewStrokeEndOnlyRef,
+  tilingPreviewLastDrawingRef,
+  requestTilingPreviewRefreshRef,
+  getVisibleGpuRenderableLayers,
+  resolveGpuTilingPreviewEnabled,
+  setGpuCommitReadbackMode,
+  syncGpuLayerToCpu,
+  syncAllPendingGpuLayersToCpu,
+  compositeAndRender,
+}: UseCanvasGpuDisplayAndExportHelpersParams) {
+  const getGpuBrushCommitMetricsSnapshot = useCallback((): GpuBrushCommitMetricsSnapshot | null => {
+    return gpuCommitCoordinatorRef.current?.getCommitMetricsSnapshot() ?? null;
+  }, [gpuCommitCoordinatorRef]);
+
+  const resetGpuBrushCommitMetrics = useCallback((): boolean => {
+    const coordinator = gpuCommitCoordinatorRef.current;
+    if (!coordinator) {
+      return false;
+    }
+    coordinator.resetCommitMetrics();
+    return true;
+  }, [gpuCommitCoordinatorRef]);
+
+  const getGpuLayerStackCacheStats = useCallback(() => {
+    return gpuRendererRef.current?.getLayerStackCacheStats() ?? null;
+  }, [gpuRendererRef]);
+
+  const getGpuBrushCommitReadbackMode = useCallback((): GpuBrushCommitReadbackMode => {
+    return gpuCommitCoordinatorRef.current?.getReadbackMode() ?? 'enabled';
+  }, [gpuCommitCoordinatorRef]);
+
+  const setGpuBrushCommitReadbackMode = useCallback(
+    (mode: GpuBrushCommitReadbackMode): boolean => {
+      return setGpuCommitReadbackMode(mode);
+    },
+    [setGpuCommitReadbackMode]
+  );
+
+  const sampleGpuPixelColor = useCallback(
+    async (canvasX: number, canvasY: number): Promise<string | null> => {
+      const renderer = layerRendererRef.current;
+      if (!renderer) return null;
+      if (pendingGpuCpuSyncTilesRef.current.size > 0) {
+        await syncAllPendingGpuLayersToCpu();
+      }
+      const x = Math.floor(canvasX);
+      const y = Math.floor(canvasY);
+      if (x < 0 || x >= width || y < 0 || y >= height) return null;
+      const compositeCanvas = renderer.composite();
+      const ctx = compositeCanvas.getContext('2d', { willReadFrequently: true });
+      if (!ctx) return null;
+      const pixel = ctx.getImageData(x, y, 1, 1).data;
+      const alpha = pixel[3] ?? 0;
+      if (alpha <= 0) return null;
+      const r = pixel[0] ?? 0;
+      const g = pixel[1] ?? 0;
+      const b = pixel[2] ?? 0;
+      return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b
+        .toString(16)
+        .padStart(2, '0')}`;
+    },
+    [height, layerRendererRef, pendingGpuCpuSyncTilesRef, syncAllPendingGpuLayersToCpu, width]
+  );
+
+  useEffect(() => {
+    const prevActive = prevGpuDisplayActiveRef.current;
+    const prevLayerId = prevGpuDisplayLayerIdRef.current;
+    if (prevActive && prevLayerId && (!gpuDisplayActive || prevLayerId !== activeLayerId)) {
+      if (!gpuDisplayActive) {
+        setKeepGpuCanvasVisible(true);
+      }
+      void (async () => {
+        try {
+          const synced = await syncGpuLayerToCpu(prevLayerId);
+          if (synced && !gpuDisplayActive) {
+            compositeAndRender();
+          }
+        } finally {
+          if (!gpuDisplayActive) {
+            setKeepGpuCanvasVisible(false);
+          }
+        }
+      })();
+    }
+    if (gpuDisplayActive) {
+      setKeepGpuCanvasVisible(false);
+    }
+    prevGpuDisplayActiveRef.current = gpuDisplayActive;
+    prevGpuDisplayLayerIdRef.current = activeLayerId;
+  }, [
+    activeLayerId,
+    compositeAndRender,
+    gpuDisplayActive,
+    prevGpuDisplayActiveRef,
+    prevGpuDisplayLayerIdRef,
+    setKeepGpuCanvasVisible,
+    syncGpuLayerToCpu,
+  ]);
+
+  const showGpuCanvas = gpuDisplayActive || keepGpuCanvasVisible;
+  const tilingPreviewActive = tilingEnabled && tilingPreviewEnabled;
+  const gpuTilingPreviewDisplayActive =
+    gpuDisplayActive && tilingPreviewActive && gpuTilingPreviewRuntimeSupported;
+  const gpuCanvasDisplayWidth = gpuTilingPreviewDisplayActive ? Math.max(1, width * 3) : width;
+  const gpuCanvasDisplayHeight = gpuTilingPreviewDisplayActive ? Math.max(1, height * 3) : height;
+
+  useCanvasTilingPreviewRuntime({
+    tilingPreviewActive,
+    gpuDisplayActive,
+    width,
+    height,
+    canvasRef,
+    tilingPreviewCanvasRef,
+    isDrawingRef,
+    tilingPreviewLoopRafRef,
+    tilingPreviewRefreshRafRef,
+    tilingPreviewLastFrameMsRef,
+    tilingPreviewOverBudgetStreakRef,
+    tilingPreviewStrokeEndOnlyRef,
+    tilingPreviewLastDrawingRef,
+    requestTilingPreviewRefreshRef,
+    resolveGpuTilingPreviewEnabled,
+    compositeAndRender,
+  });
+
+  const exportGpuLayerImageData = useCallback(
+    async (layerId: string): Promise<ImageData | null> => {
+      const gpuRenderer = gpuRendererRef.current;
+      if (!gpuRenderer || !gpuDisplayActive) return null;
+      return gpuRenderer.readbackLayerExport({
+        layerId,
+        chunkSize: 2048,
+      });
+    },
+    [gpuDisplayActive, gpuRendererRef]
+  );
+
+  const exportGpuFlattenedImageData = useCallback(async (): Promise<ImageData | null> => {
+    const gpuRenderer = gpuRendererRef.current;
+    if (!gpuRenderer || !gpuDisplayActive) return null;
+    return gpuRenderer.readbackFlattenedExport({
+      layers: getVisibleGpuRenderableLayers(),
+      chunkSize: 2048,
+    });
+  }, [getVisibleGpuRenderableLayers, gpuDisplayActive, gpuRendererRef]);
+
+  return {
+    getGpuBrushCommitMetricsSnapshot,
+    resetGpuBrushCommitMetrics,
+    getGpuLayerStackCacheStats,
+    getGpuBrushCommitReadbackMode,
+    setGpuBrushCommitReadbackMode,
+    sampleGpuPixelColor,
+    showGpuCanvas,
+    tilingPreviewActive,
+    gpuTilingPreviewDisplayActive,
+    gpuCanvasDisplayWidth,
+    gpuCanvasDisplayHeight,
+    exportGpuLayerImageData,
+    exportGpuFlattenedImageData,
+  };
+}

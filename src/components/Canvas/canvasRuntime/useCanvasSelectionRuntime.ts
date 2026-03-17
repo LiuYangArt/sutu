@@ -1,0 +1,75 @@
+import { useCallback, useState, type MutableRefObject } from 'react';
+import { useSelectionStore, type SelectionPoint } from '@/stores/selection';
+import type { PendingSelectionAutoFillPreview } from './shared';
+
+interface UseCanvasSelectionRuntimeParams {
+  hasFloatingSelectionSessionRef: MutableRefObject<() => boolean>;
+  finalizeFloatingSelectionSessionRef: MutableRefObject<(reason?: string) => void>;
+  selectionAutoFillEnabled: boolean;
+  brushColor: string;
+}
+
+export function useCanvasSelectionRuntime({
+  hasFloatingSelectionSessionRef,
+  finalizeFloatingSelectionSessionRef,
+  selectionAutoFillEnabled,
+  brushColor,
+}: UseCanvasSelectionRuntimeParams) {
+  const [pendingSelectionAutoFillPreview, setPendingSelectionAutoFillPreview] =
+    useState<PendingSelectionAutoFillPreview | null>(null);
+
+  const finalizeFloatingSessionIfNeeded = useCallback(
+    (reason: string): void => {
+      if (!hasFloatingSelectionSessionRef.current()) return;
+      finalizeFloatingSelectionSessionRef.current(reason);
+    },
+    [finalizeFloatingSelectionSessionRef, hasFloatingSelectionSessionRef]
+  );
+
+  const onBeforeCanvasMutation = useCallback(() => {
+    finalizeFloatingSessionIfNeeded('canvas-mutation');
+  }, [finalizeFloatingSessionIfNeeded]);
+
+  const onBeforeSelectionMutation = useCallback(() => {
+    finalizeFloatingSessionIfNeeded('selection-mutation');
+  }, [finalizeFloatingSessionIfNeeded]);
+
+  const clearPendingSelectionAutoFillPreview = useCallback(() => {
+    setPendingSelectionAutoFillPreview(null);
+  }, []);
+
+  const latchPendingSelectionAutoFillPreview = useCallback(
+    (path: SelectionPoint[]): void => {
+      if (!selectionAutoFillEnabled) return;
+      setPendingSelectionAutoFillPreview({
+        path: path.map((point) => ({ ...point })),
+        color: brushColor,
+        startedAt: performance.now(),
+      });
+    },
+    [brushColor, selectionAutoFillEnabled]
+  );
+
+  const { selectAll, deselectAll, cancelSelection } = useSelectionStore();
+  const hasSelection = useSelectionStore((state) => state.hasSelection);
+  const isCreatingSelection = useSelectionStore((state) => state.isCreating);
+  const isSelectionMoving = useSelectionStore((state) => state.isMoving);
+  const selectionMask = useSelectionStore((state) => state.selectionMask);
+  const selectionMaskPending = useSelectionStore((state) => state.selectionMaskPending);
+
+  return {
+    pendingSelectionAutoFillPreview,
+    onBeforeCanvasMutation,
+    onBeforeSelectionMutation,
+    clearPendingSelectionAutoFillPreview,
+    latchPendingSelectionAutoFillPreview,
+    selectAll,
+    deselectAll,
+    cancelSelection,
+    hasSelection,
+    isCreatingSelection,
+    isSelectionMoving,
+    selectionMask,
+    selectionMaskPending,
+  };
+}
