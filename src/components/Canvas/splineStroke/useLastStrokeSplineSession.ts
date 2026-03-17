@@ -758,8 +758,12 @@ export function useLastStrokeSplineSession({
 
   const undoLocal = useCallback((): boolean => {
     const current = stateRef.current;
-    if (current.status !== 'editing' || !current.spline || undoStackRef.current.length <= 1) {
+    if (current.status !== 'editing' || !current.spline) {
       return false;
+    }
+    if (undoStackRef.current.length <= 1) {
+      void cancelSession('undo-cancel-session');
+      return true;
     }
 
     const latest = undoStackRef.current[undoStackRef.current.length - 1]!;
@@ -776,7 +780,7 @@ export function useLastStrokeSplineSession({
     });
     schedulePreviewRebuild();
     return true;
-  }, [schedulePreviewRebuild, syncHistoryVersion, updateState]);
+  }, [cancelSession, schedulePreviewRebuild, syncHistoryVersion, updateState]);
 
   const redoLocal = useCallback((): boolean => {
     const current = stateRef.current;

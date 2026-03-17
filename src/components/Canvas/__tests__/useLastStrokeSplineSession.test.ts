@@ -155,6 +155,34 @@ describe('useLastStrokeSplineSession', () => {
     expect(redoneAnchor.x).toBeCloseTo(anchor.x + 26, 5);
   });
 
+  it('treats first local undo as cancel when no spline edit snapshot exists yet', async () => {
+    const abortCurrentStroke = vi.fn(async () => {});
+    const { result } = renderHook(() =>
+      useLastStrokeSplineSession({
+        activeLayerId: 'layer-1',
+        currentTool: 'brush',
+        abortCurrentStroke,
+        renderSyntheticStrokePreview: vi.fn(async () => {}),
+        applySyntheticStroke: vi.fn(async () => {}),
+      })
+    );
+
+    await act(async () => {
+      expect(await result.current.startSessionFromCapture(createCapture())).toBe(true);
+    });
+
+    expect(result.current.state.status).toBe('editing');
+
+    act(() => {
+      expect(result.current.undoLocal()).toBe(true);
+    });
+
+    await waitFor(() => {
+      expect(abortCurrentStroke).toHaveBeenCalledTimes(1);
+      expect(result.current.state.status).toBe('idle');
+    });
+  });
+
   it('pushes closed toggle into local history and clears history on cancel', async () => {
     const abortCurrentStroke = vi.fn(async () => {});
     const { result } = renderHook(() =>

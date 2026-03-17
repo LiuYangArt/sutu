@@ -29,6 +29,7 @@ function cleanupGlobals(): void {
   delete win.__canvasHistoryJumpTo;
   delete win.__canvasClearLayer;
   delete win.__canvasDuplicateLayer;
+  delete win.__canvasDuplicateActiveLayer;
   delete win.__canvasPreviewLayerBlendMode;
   delete win.__canvasClearLayerBlendModePreview;
   delete win.__canvasSetLayerOpacity;
@@ -154,6 +155,7 @@ describe('useGlobalExports', () => {
     const jumpToHistoryIndex = vi.fn(async () => true);
     const handleClearLayer = vi.fn();
     const handleDuplicateLayer = vi.fn();
+    const handleDuplicateActiveLayer = vi.fn();
     const handlePreviewLayerBlendMode = vi.fn(() => 1);
     const handleClearLayerBlendModePreview = vi.fn(() => 1);
     const handleSetLayerOpacity = vi.fn(() => 1);
@@ -251,6 +253,7 @@ describe('useGlobalExports', () => {
         jumpToHistoryIndex,
         handleClearLayer,
         handleDuplicateLayer,
+        handleDuplicateActiveLayer,
         handlePreviewLayerBlendMode,
         handleClearLayerBlendModePreview,
         handleSetLayerOpacity,
@@ -286,6 +289,7 @@ describe('useGlobalExports', () => {
     expect(typeof win.__canvasHistoryJumpTo).toBe('function');
     expect(typeof win.__canvasClearLayer).toBe('function');
     expect(typeof win.__canvasDuplicateLayer).toBe('function');
+    expect(typeof win.__canvasDuplicateActiveLayer).toBe('function');
     expect(typeof win.__canvasPreviewLayerBlendMode).toBe('function');
     expect(typeof win.__canvasClearLayerBlendModePreview).toBe('function');
     expect(typeof win.__canvasSetLayerOpacity).toBe('function');
@@ -329,6 +333,7 @@ describe('useGlobalExports', () => {
       win.__canvasRedo();
       win.__canvasClearLayer();
       win.__canvasDuplicateLayer('from', 'to');
+      win.__canvasDuplicateActiveLayer();
       win.__canvasPreviewLayerBlendMode(['id'], 'screen');
       win.__canvasClearLayerBlendModePreview();
       win.__canvasSetLayerOpacity(['id'], 66);
@@ -373,6 +378,7 @@ describe('useGlobalExports', () => {
     expect(jumpToHistoryIndex).toHaveBeenCalledWith(2);
     expect(handleClearLayer).toHaveBeenCalledTimes(1);
     expect(handleDuplicateLayer).toHaveBeenCalledWith('from', 'to');
+    expect(handleDuplicateActiveLayer).toHaveBeenCalledTimes(1);
     expect(handlePreviewLayerBlendMode).toHaveBeenCalledWith(['id'], 'screen');
     expect(handleClearLayerBlendModePreview).toHaveBeenCalledTimes(1);
     expect(handleSetLayerOpacity).toHaveBeenCalledWith(['id'], 66);
@@ -446,6 +452,7 @@ describe('useGlobalExports', () => {
     expect(win.__canvasHistoryJumpTo).toBeUndefined();
     expect(win.__canvasClearLayer).toBeUndefined();
     expect(win.__canvasDuplicateLayer).toBeUndefined();
+    expect(win.__canvasDuplicateActiveLayer).toBeUndefined();
     expect(win.__canvasPreviewLayerBlendMode).toBeUndefined();
     expect(win.__canvasClearLayerBlendModePreview).toBeUndefined();
     expect(win.__canvasSetLayerOpacity).toBeUndefined();

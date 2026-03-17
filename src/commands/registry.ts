@@ -23,6 +23,7 @@ type CommandWindow = Window & {
   __canvasRemoveLayer?: (id: string) => void;
   __canvasRemoveLayers?: (ids: string[]) => void;
   __canvasDuplicateLayer?: (from: string, to: string) => void;
+  __canvasDuplicateActiveLayer?: () => void;
   __canvasMergeSelectedLayers?: (ids?: string[]) => number;
   __canvasMergeAllLayers?: () => number;
   __canvasUndo?: () => void;
@@ -366,12 +367,7 @@ const commandDefinitions: CommandDefinition[] = [
     visibility: 'user',
     defaultBindings: { windows: ['Ctrl+J', 'Ctrl+Alt+D'], mac: ['Meta+J'] },
     run: () => {
-      const win = getCommandWindow();
-      const { activeLayerId, duplicateLayer } = useDocumentStore.getState();
-      if (!activeLayerId) return;
-      const newLayerId = duplicateLayer(activeLayerId);
-      if (!newLayerId) return;
-      win.__canvasDuplicateLayer?.(activeLayerId, newLayerId);
+      getCommandWindow().__canvasDuplicateActiveLayer?.();
     },
   },
   {

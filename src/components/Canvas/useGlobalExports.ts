@@ -63,6 +63,7 @@ interface UseGlobalExportsParams {
   jumpToHistoryIndex?: (targetIndex: number) => Promise<boolean>;
   handleClearLayer: () => void;
   handleDuplicateLayer: (from: string, to: string) => void;
+  handleDuplicateActiveLayer?: () => void;
   handleCopyImage?: () => void | Promise<void>;
   handlePreviewLayerBlendMode?: (ids: string[], blendMode: BlendMode) => number;
   handleClearLayerBlendModePreview?: () => number;
@@ -139,6 +140,7 @@ export function useGlobalExports({
   jumpToHistoryIndex,
   handleClearLayer,
   handleDuplicateLayer,
+  handleDuplicateActiveLayer,
   handleCopyImage,
   handlePreviewLayerBlendMode,
   handleClearLayerBlendModePreview,
@@ -193,6 +195,7 @@ export function useGlobalExports({
       __canvasHistoryJumpTo?: (targetIndex: number) => Promise<boolean>;
       __canvasClearLayer?: () => void;
       __canvasDuplicateLayer?: (from: string, to: string) => void;
+      __canvasDuplicateActiveLayer?: () => void;
       __canvasCopyImage?: () => void | Promise<void>;
       __canvasPreviewLayerBlendMode?: (ids: string[], blendMode: BlendMode) => number;
       __canvasClearLayerBlendModePreview?: () => number;
@@ -287,6 +290,9 @@ export function useGlobalExports({
     };
     win.__canvasClearLayer = handleClearLayer;
     win.__canvasDuplicateLayer = handleDuplicateLayer;
+    if (handleDuplicateActiveLayer) {
+      win.__canvasDuplicateActiveLayer = handleDuplicateActiveLayer;
+    }
     if (handleCopyImage) {
       win.__canvasCopyImage = handleCopyImage;
     }
@@ -767,6 +773,7 @@ export function useGlobalExports({
       delete win.__canvasHistoryJumpTo;
       delete win.__canvasClearLayer;
       delete win.__canvasDuplicateLayer;
+      delete win.__canvasDuplicateActiveLayer;
       delete win.__canvasCopyImage;
       delete win.__canvasPreviewLayerBlendMode;
       delete win.__canvasClearLayerBlendModePreview;
@@ -815,6 +822,7 @@ export function useGlobalExports({
     jumpToHistoryIndex,
     handleClearLayer,
     handleDuplicateLayer,
+    handleDuplicateActiveLayer,
     handleCopyImage,
     handlePreviewLayerBlendMode,
     handleClearLayerBlendModePreview,
