@@ -1,4 +1,5 @@
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { useEffect } from 'react';
+import { act, render, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useCanvasSplineSession } from '../splineStroke/useCanvasSplineSession';
 import type { BrushRenderConfig } from '../useBrushRenderer';
@@ -72,6 +73,24 @@ function createCapture(brushSnapshot: BrushRenderConfig): LastStrokeCapture {
   };
 }
 
+function createNearLoopCapture(brushSnapshot: BrushRenderConfig): LastStrokeCapture {
+  const points: StrokeCapturePoint[] = [];
+  const count = 140;
+  const start = 0.1;
+  const end = Math.PI * 2 - 0.1;
+  for (let index = 0; index < count; index += 1) {
+    const t = start + ((end - start) * index) / (count - 1);
+    points.push(createStrokePoint(220 + Math.cos(t) * 84, 180 + Math.sin(t) * 122, index * 8, 0.5));
+  }
+  return {
+    pointerId: 23,
+    layerId: 'layer-1',
+    tool: 'brush',
+    brushSnapshot,
+    points,
+  };
+}
+
 describe('useCanvasSplineSession', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
@@ -114,6 +133,7 @@ describe('useCanvasSplineSession', () => {
           cancelLabel: 'Cancel',
           closedLabel: 'Closed',
           circleLabel: 'Circle',
+          polygonLabel: 'Polygon',
           brushConfigCommitRevision: 0,
           liveBrushSyncToken,
           getBrushConfig: () => brushSnapshot,
@@ -153,5 +173,83 @@ describe('useCanvasSplineSession', () => {
     expect(committedBrushSnapshot).toBeDefined();
     expect(committedBrushSnapshot?.flow).toBeCloseTo(0.34, 5);
     expect(committedBrushSnapshot?.opacity).toBeCloseTo(0.29, 5);
+  });
+
+  it('hides circle and polygon actions when stroke does not satisfy conversion preconditions', async () => {
+    const Harness = () => {
+      const session = useCanvasSplineSession({
+        activeLayerId: 'layer-1',
+        currentTool: 'brush',
+        abortCurrentStroke: vi.fn(async () => {}),
+        renderSyntheticStrokePreview: vi.fn(async () => {}),
+        applySyntheticStroke: vi.fn(async () => {}),
+        displayScale: 1,
+        offsetX: 0,
+        offsetY: 0,
+        commitLabel: 'Commit',
+        cancelLabel: 'Cancel',
+        closedLabel: 'Closed',
+        circleLabel: 'Circle',
+        polygonLabel: 'Polygon',
+        brushConfigCommitRevision: 0,
+        liveBrushSyncToken: 'brush',
+        getBrushConfig: () => createBrushSnapshot(),
+      });
+
+      useEffect(() => {
+        void session.startSessionFromCapture(createCapture(createBrushSnapshot()));
+      }, []);
+
+      return <>{session.overlay}</>;
+    };
+
+    const { queryByRole } = render(<Harness />);
+
+    await waitFor(() => {
+      expect(queryByRole('button', { name: 'Commit' })).toBeInTheDocument();
+    });
+
+    expect(queryByRole('button', { name: 'Circle' })).toBeNull();
+    expect(queryByRole('button', { name: 'Polygon' })).toBeNull();
+  });
+
+  it('shows circle and polygon actions when stroke satisfies conversion preconditions', async () => {
+    const brushSnapshot = createBrushSnapshot();
+
+    const Harness = () => {
+      const session = useCanvasSplineSession({
+        activeLayerId: 'layer-1',
+        currentTool: 'brush',
+        abortCurrentStroke: vi.fn(async () => {}),
+        renderSyntheticStrokePreview: vi.fn(async () => {}),
+        applySyntheticStroke: vi.fn(async () => {}),
+        displayScale: 1,
+        offsetX: 0,
+        offsetY: 0,
+        commitLabel: 'Commit',
+        cancelLabel: 'Cancel',
+        closedLabel: 'Closed',
+        circleLabel: 'Circle',
+        polygonLabel: 'Polygon',
+        brushConfigCommitRevision: 0,
+        liveBrushSyncToken: 'brush',
+        getBrushConfig: () => brushSnapshot,
+      });
+
+      useEffect(() => {
+        void session.startSessionFromCapture(createNearLoopCapture(brushSnapshot));
+      }, []);
+
+      return <>{session.overlay}</>;
+    };
+
+    const { queryByRole } = render(<Harness />);
+
+    await waitFor(() => {
+      expect(queryByRole('button', { name: 'Commit' })).toBeInTheDocument();
+    });
+
+    expect(queryByRole('button', { name: 'Circle' })).not.toBeNull();
+    expect(queryByRole('button', { name: 'Polygon' })).not.toBeNull();
   });
 });

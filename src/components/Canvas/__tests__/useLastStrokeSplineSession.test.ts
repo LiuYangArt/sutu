@@ -130,6 +130,22 @@ function createSeedPath(): SplinePathModel {
   };
 }
 
+function getAnchorRadiusSpreadRatio(path: SplinePathModel): number {
+  const center = path.anchors.reduce(
+    (acc, anchor) => ({
+      x: acc.x + anchor.x,
+      y: acc.y + anchor.y,
+    }),
+    { x: 0, y: 0 }
+  );
+  center.x /= path.anchors.length;
+  center.y /= path.anchors.length;
+  const radii = path.anchors.map((anchor) => Math.hypot(anchor.x - center.x, anchor.y - center.y));
+  const minRadius = Math.min(...radii);
+  const maxRadius = Math.max(...radii);
+  return minRadius <= 1e-6 ? 0 : (maxRadius - minRadius) / minRadius;
+}
+
 function createSplineSeed(): LastStrokeSplineSeed {
   return {
     capture: createCapture(),
@@ -618,7 +634,7 @@ describe('useLastStrokeSplineSession', () => {
     expect(result.current.state.status).toBe('editing');
   });
 
-  it('toggles between regular spline and circle while keeping regular edits', async () => {
+  it('converts near-loop stroke to ellipse or perfect circle without toggling back to regular mode', async () => {
     const { result } = renderHook(() =>
       useLastStrokeSplineSession({
         activeLayerId: 'layer-1',
@@ -635,30 +651,51 @@ describe('useLastStrokeSplineSession', () => {
 
     expect(result.current.canConvertToCircle).toBe(true);
     expect(result.current.isCircleMode).toBe(false);
-    const firstAnchorBefore = result.current.state.spline!.anchors[0]!;
 
     act(() => {
-      result.current.moveAnchor(
-        firstAnchorBefore.id,
-        firstAnchorBefore.x + 12,
-        firstAnchorBefore.y + 8
-      );
-      result.current.finalizePendingEdit();
-    });
-    const regularEditedAnchor = result.current.state.spline!.anchors[0]!;
-
-    act(() => {
-      expect(result.current.toggleCircleMode(true)).toBe(true);
+      expect(result.current.convertToCircle(false)).toBe(true);
     });
     expect(result.current.isCircleMode).toBe(true);
     expect(result.current.state.spline!.closed).toBe(true);
+    expect(getAnchorRadiusSpreadRatio(result.current.state.spline!)).toBeGreaterThan(0.08);
 
     act(() => {
-      expect(result.current.toggleCircleMode(false)).toBe(true);
+      expect(result.current.convertToCircle(true)).toBe(true);
     });
-    expect(result.current.isCircleMode).toBe(false);
-    const restoredAnchor = result.current.state.spline!.anchors[0]!;
-    expect(restoredAnchor.x).toBeCloseTo(regularEditedAnchor.x, 5);
-    expect(restoredAnchor.y).toBeCloseTo(regularEditedAnchor.y, 5);
+    expect(result.current.isCircleMode).toBe(true);
+    expect(getAnchorRadiusSpreadRatio(result.current.state.spline!)).toBeLessThan(0.03);
+  });
+
+  it('converts near-loop stroke to regular polygon and keeps Shift polygon drag as regular polygon', async () => {
+    const { result } = renderHook(() =>
+      useLastStrokeSplineSession({
+        activeLayerId: 'layer-1',
+        currentTool: 'brush',
+        abortCurrentStroke: vi.fn(async () => {}),
+        renderSyntheticStrokePreview: vi.fn(async () => {}),
+        applySyntheticStroke: vi.fn(async () => {}),
+      })
+    );
+
+    await act(async () => {
+      await result.current.startSessionFromCapture(createNearLoopCapture());
+    });
+
+    act(() => {
+      expect(result.current.convertToPolygon(6, false, true)).toBe(true);
+    });
+    expect(result.current.isPolygonMode).toBe(true);
+    expect(result.current.state.spline?.anchors).toHaveLength(6);
+
+    act(() => {
+      result.current.beginPolygonDrag();
+      expect(result.current.updatePolygonDrag(54, true)).toBe(true);
+      result.current.finishPolygonDrag();
+    });
+
+    expect(result.current.isPolygonMode).toBe(true);
+    expect(result.current.state.polygonRegular).toBe(true);
+    expect(result.current.state.spline?.anchors).toHaveLength(9);
+    expect(getAnchorRadiusSpreadRatio(result.current.state.spline!)).toBeLessThan(0.03);
   });
 });

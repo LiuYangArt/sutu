@@ -35,7 +35,9 @@ interface StrokeSplineOverlayProps {
   closedLabel: string;
   circleLabel: string;
   isCircleMode: boolean;
+  isPolygonMode?: boolean;
   canConvertToCircle: boolean;
+  lockClosedToggle?: boolean;
   showClosedToggle?: boolean;
   onCommit: () => void;
   onCancel: () => void;
@@ -155,7 +157,9 @@ export function StrokeSplineOverlay({
   closedLabel,
   circleLabel,
   isCircleMode,
+  isPolygonMode = false,
   canConvertToCircle,
+  lockClosedToggle = isCircleMode,
   showClosedToggle = true,
   onCommit,
   onCancel,
@@ -878,7 +882,7 @@ export function StrokeSplineOverlay({
           <label
             className={[
               'stroke-spline-overlay__closed-toggle',
-              isCircleMode ? 'stroke-spline-overlay__closed-toggle--disabled' : '',
+              lockClosedToggle ? 'stroke-spline-overlay__closed-toggle--disabled' : '',
             ].join(' ')}
           >
             <input
@@ -887,7 +891,7 @@ export function StrokeSplineOverlay({
               onChange={(event) => {
                 onClosedChange(event.currentTarget.checked);
               }}
-              disabled={disabled || isCircleMode}
+              disabled={disabled || lockClosedToggle}
             />
             <span>{closedLabel}</span>
           </label>
@@ -898,7 +902,7 @@ export function StrokeSplineOverlay({
             className={[
               'stroke-spline-overlay__button',
               'stroke-spline-overlay__button--circle',
-              !onCircleAction && isCircleMode ? 'stroke-spline-overlay__button--circle-active' : '',
+              isCircleMode ? 'stroke-spline-overlay__button--circle-active' : '',
             ].join(' ')}
             title={circleLabel}
             aria-label={circleLabel}
@@ -911,7 +915,11 @@ export function StrokeSplineOverlay({
         {polygonLabel && (onPolygonAction || onUpdatePolygonDrag) ? (
           <button
             type="button"
-            className="stroke-spline-overlay__button stroke-spline-overlay__button--icon"
+            className={[
+              'stroke-spline-overlay__button',
+              'stroke-spline-overlay__button--icon',
+              isPolygonMode ? 'stroke-spline-overlay__button--circle-active' : '',
+            ].join(' ')}
             title={polygonLabel}
             aria-label={polygonLabel}
             onPointerDown={handlePolygonPointerDown}

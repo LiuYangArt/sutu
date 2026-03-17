@@ -2,13 +2,28 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { type ToolType } from '@/stores/tool';
 import type { BrushRenderConfig } from '../useBrushRenderer';
 import { fitStrokeToCubicSpline, DEFAULT_CLOSE_THRESHOLD_PX } from './fitStrokeToCubicSpline';
+import {
+  createCircleSplineFromStrokeSource,
+  createPolygonSplineFromStrokeSource,
+  DEFAULT_STROKE_POLYGON_SIDES,
+  type StrokeSplineMode,
+} from './lastStrokeDerivedShapeUtils';
+import {
+  createLastStrokeHistorySnapshot,
+  deriveLastStrokeShapeSourcePath,
+  deriveLastStrokeSplineSessionState,
+  IDLE_LAST_STROKE_SPLINE_SESSION_STATE,
+  restoreLastStrokeHistorySnapshot,
+  syncLastStrokeActiveSplineCaches,
+  type LastStrokeSplineHistorySnapshot,
+  type LastStrokeSplineSessionState,
+} from './lastStrokeSplineSessionState';
 import { sampleSplineStroke } from './sampleSplineStroke';
 import { buildSplinePressureCurve } from './splinePressureCurve';
 import {
   cloneSplinePath,
   getFrameCenter,
   resolveScaledFrameBounds,
-  resolveSplineFrameBounds,
   rotateSplinePath,
   translateSplinePath,
   transformSplinePathFromFrame,
@@ -18,7 +33,6 @@ import type {
   LastStrokeSplineSeed,
   SplineFrameBounds,
   SplinePathModel,
-  SplinePressureCurve,
   SplineTransformCorner,
   SyntheticStrokePoint,
 } from './types';
@@ -26,40 +40,17 @@ import {
   applyClosedStateToEndpoints,
   areBrushSnapshotsEqual,
   areSplinePathsEqual,
-  buildReplayBrushSnapshot,
   cloneCapture,
   isEditingStatus,
   shouldSuspendAutoCommitForToolSwitch,
 } from './useLastStrokeSplineSessionHelpers';
 import { prepareStrokeSplineSeed } from './useLastStrokeSplineSessionSeedUtils';
-
-type SessionStatus = 'idle' | 'editing' | 'applying';
+import { useSplineLabReplayBridge } from './useSplineLabReplayBridge';
 
 const LOCAL_HISTORY_LIMIT = 200;
+const POLYGON_DRAG_STEP_PX = 18;
 const PREVIEW_MAX_FPS = 30;
 const PREVIEW_MIN_INTERVAL_MS = 1000 / PREVIEW_MAX_FPS;
-
-interface ReplayLatestSplineResult {
-  ok: boolean;
-  path?: string;
-  anchorCount?: number;
-  selectedStrokeIndex?: number;
-  error?: string;
-}
-
-export interface LastStrokeSplineSessionState {
-  status: SessionStatus;
-  capture: LastStrokeCapture | null;
-  spline: SplinePathModel | null;
-  regularSplinePath: SplinePathModel | null;
-  circleSplinePath: SplinePathModel | null;
-  isCircleMode: boolean;
-  canConvertToCircle: boolean;
-  pressureCurve: SplinePressureCurve | null;
-  renderBrushSnapshot: BrushRenderConfig | null;
-  frameBounds: SplineFrameBounds | null;
-  sampledPreviewPoints: SyntheticStrokePoint[];
-}
 
 type TransformDragState =
   | {
@@ -102,60 +93,6 @@ export interface UseLastStrokeSplineSessionParams {
   closeThresholdPx?: number;
 }
 
-const IDLE_STATE: LastStrokeSplineSessionState = {
-  status: 'idle',
-  capture: null,
-  spline: null,
-  regularSplinePath: null,
-  circleSplinePath: null,
-  isCircleMode: false,
-  canConvertToCircle: false,
-  pressureCurve: null,
-  renderBrushSnapshot: null,
-  frameBounds: null,
-  sampledPreviewPoints: [],
-};
-
-function deriveSessionState(nextState: LastStrokeSplineSessionState): LastStrokeSplineSessionState {
-  if (nextState.status === 'idle' || !nextState.spline) {
-    if (nextState.renderBrushSnapshot === null && nextState.frameBounds === null) {
-      return nextState;
-    }
-    return {
-      ...nextState,
-      renderBrushSnapshot: nextState.renderBrushSnapshot ?? null,
-      frameBounds: null,
-    };
-  }
-
-  const renderBrushSnapshot =
-    nextState.renderBrushSnapshot ?? nextState.capture?.brushSnapshot ?? null;
-  const frameBounds = resolveSplineFrameBounds(nextState.spline, renderBrushSnapshot?.size ?? 0);
-  return {
-    ...nextState,
-    renderBrushSnapshot,
-    frameBounds,
-  };
-}
-
-function syncActiveSplineCaches(
-  session: LastStrokeSplineSessionState,
-  nextSpline: SplinePathModel
-): LastStrokeSplineSessionState {
-  if (session.isCircleMode) {
-    return {
-      ...session,
-      spline: nextSpline,
-      circleSplinePath: cloneSplinePath(nextSpline),
-    };
-  }
-  return {
-    ...session,
-    spline: nextSpline,
-    regularSplinePath: cloneSplinePath(nextSpline),
-  };
-}
-
 export function useLastStrokeSplineSession({
   activeLayerId,
   currentTool,
@@ -166,10 +103,12 @@ export function useLastStrokeSplineSession({
   onApplyFailed,
   closeThresholdPx = DEFAULT_CLOSE_THRESHOLD_PX,
 }: UseLastStrokeSplineSessionParams) {
-  const [state, setState] = useState<LastStrokeSplineSessionState>(IDLE_STATE);
+  const [state, setState] = useState<LastStrokeSplineSessionState>(
+    IDLE_LAST_STROKE_SPLINE_SESSION_STATE
+  );
   const [, setHistoryVersion] = useState(0);
 
-  const stateRef = useRef<LastStrokeSplineSessionState>(IDLE_STATE);
+  const stateRef = useRef<LastStrokeSplineSessionState>(IDLE_LAST_STROKE_SPLINE_SESSION_STATE);
   const previewRafRef = useRef<number | null>(null);
   const previewTimerRef = useRef<number | null>(null);
   const previewDirtyRef = useRef(false);
@@ -177,10 +116,17 @@ export function useLastStrokeSplineSession({
   const previewLastBuildAtRef = useRef(0);
   const cancelingRef = useRef(false);
   const transformDragRef = useRef<TransformDragState | null>(null);
-  const undoStackRef = useRef<SplinePathModel[]>([]);
-  const redoStackRef = useRef<SplinePathModel[]>([]);
+  const polygonDragRef = useRef<{
+    baseSides: number;
+    sourcePath: ReturnType<typeof deriveLastStrokeShapeSourcePath>;
+    regular: boolean;
+    changed: boolean;
+    modeAtStart: StrokeSplineMode;
+  } | null>(null);
+  const undoStackRef = useRef<LastStrokeSplineHistorySnapshot[]>([]);
+  const redoStackRef = useRef<LastStrokeSplineHistorySnapshot[]>([]);
   const commitState = useCallback((nextState: LastStrokeSplineSessionState) => {
-    const derivedState = deriveSessionState(nextState);
+    const derivedState = deriveLastStrokeSplineSessionState(nextState);
     stateRef.current = derivedState;
     setState(derivedState);
   }, []);
@@ -188,7 +134,7 @@ export function useLastStrokeSplineSession({
   const updateState = useCallback(
     (updater: (prev: LastStrokeSplineSessionState) => LastStrokeSplineSessionState) => {
       setState((prev) => {
-        const next = deriveSessionState(updater(prev));
+        const next = deriveLastStrokeSplineSessionState(updater(prev));
         stateRef.current = next;
         return next;
       });
@@ -211,19 +157,24 @@ export function useLastStrokeSplineSession({
   }, [syncHistoryVersion]);
 
   const primeLocalHistory = useCallback(
-    (path: SplinePathModel) => {
-      undoStackRef.current = [cloneSplinePath(path)];
+    (snapshot: LastStrokeSplineHistorySnapshot) => {
+      undoStackRef.current = [snapshot];
       redoStackRef.current = [];
       syncHistoryVersion();
     },
     [syncHistoryVersion]
   );
   const pushLocalSnapshot = useCallback(
-    (path: SplinePathModel | null): boolean => {
-      if (!path) return false;
-      const snapshot = cloneSplinePath(path);
+    (snapshot: LastStrokeSplineHistorySnapshot | null): boolean => {
+      if (!snapshot) return false;
       const last = undoStackRef.current[undoStackRef.current.length - 1] ?? null;
-      if (areSplinePathsEqual(last, snapshot)) {
+      if (
+        last &&
+        last.splineMode === snapshot.splineMode &&
+        last.polygonSides === snapshot.polygonSides &&
+        last.polygonRegular === snapshot.polygonRegular &&
+        areSplinePathsEqual(last.spline, snapshot.spline)
+      ) {
         return false;
       }
       undoStackRef.current = [...undoStackRef.current, snapshot];
@@ -241,8 +192,9 @@ export function useLastStrokeSplineSession({
   const clearSessionState = useCallback(() => {
     previewLastBuildAtRef.current = 0;
     transformDragRef.current = null;
+    polygonDragRef.current = null;
     clearLocalHistory();
-    commitState(IDLE_STATE);
+    commitState(IDLE_LAST_STROKE_SPLINE_SESSION_STATE);
   }, [clearLocalHistory, commitState]);
   const rebuildPreviewNow = useCallback(async (): Promise<void> => {
     const session = stateRef.current;
@@ -408,10 +360,15 @@ export function useLastStrokeSplineSession({
         status: 'editing',
         capture: preparedSeed.capture,
         spline: cloneSplinePath(preparedSeed.activeSpline),
+        splineMode: preparedSeed.isCircleMode ? 'circle' : 'regular',
         regularSplinePath: preparedSeed.regularSplinePath,
         circleSplinePath: preparedSeed.circleSplinePath,
+        polygonSplinePath: null,
         isCircleMode: preparedSeed.isCircleMode,
+        isPolygonMode: false,
         canConvertToCircle: preparedSeed.canConvertToCircle,
+        polygonSides: DEFAULT_STROKE_POLYGON_SIDES,
+        polygonRegular: false,
         pressureCurve,
         renderBrushSnapshot: {
           ...preparedSeed.capture.brushSnapshot,
@@ -420,7 +377,13 @@ export function useLastStrokeSplineSession({
         sampledPreviewPoints: [],
       };
       previewLastBuildAtRef.current = 0;
-      primeLocalHistory(preparedSeed.activeSpline);
+      primeLocalHistory(
+        createLastStrokeHistorySnapshot(preparedSeed.activeSpline, {
+          splineMode: preparedSeed.isCircleMode ? 'circle' : 'regular',
+          polygonSides: DEFAULT_STROKE_POLYGON_SIDES,
+          polygonRegular: false,
+        })
+      );
       commitState(nextState);
       schedulePreviewRebuild();
       return true;
@@ -443,7 +406,7 @@ export function useLastStrokeSplineSession({
       let canConvertToCircle = regularFit.canConvertToCircle;
       if (canConvertToCircle) {
         const circleFit = fitStrokeToCubicSpline(captureSnapshot.points, {
-          closeThresholdPx,
+          closeThresholdPx: closeThresholdPx + 2,
           preferNearLoopEllipse: true,
         });
         if (circleFit.convertedToCircle && circleFit.path.anchors.length >= 2) {
@@ -477,7 +440,7 @@ export function useLastStrokeSplineSession({
         return false;
       }
 
-      commitState(syncActiveSplineCaches(current, produced));
+      commitState(syncLastStrokeActiveSplineCaches(current, produced));
       schedulePreviewRebuild();
       return true;
     },
@@ -645,7 +608,7 @@ export function useLastStrokeSplineSession({
       if (current.status !== 'editing') {
         return false;
       }
-      commitState(syncActiveSplineCaches(current, nextSpline));
+      commitState(syncLastStrokeActiveSplineCaches(current, nextSpline));
       schedulePreviewRebuild();
       return true;
     },
@@ -663,7 +626,7 @@ export function useLastStrokeSplineSession({
       if (current.status !== 'editing' || !current.spline) {
         return false;
       }
-      return pushLocalSnapshot(current.spline);
+      return pushLocalSnapshot(createLastStrokeHistorySnapshot(current.spline, current));
     },
     [pushLocalSnapshot]
   );
@@ -697,67 +660,130 @@ export function useLastStrokeSplineSession({
       if (
         current.status !== 'editing' ||
         !current.spline ||
-        current.isCircleMode ||
+        current.splineMode !== 'regular' ||
         current.spline.closed === closed
       ) {
         return;
       }
       const nextPath = applyClosedStateToEndpoints(current.spline, closed);
       updateState((prev) => {
-        if (prev.status !== 'editing' || prev.isCircleMode) {
+        if (prev.status !== 'editing' || prev.splineMode !== 'regular') {
           return prev;
         }
-        return syncActiveSplineCaches(prev, nextPath);
+        return syncLastStrokeActiveSplineCaches(prev, nextPath);
       });
       schedulePreviewRebuild();
-      pushLocalSnapshot(nextPath);
+      pushLocalSnapshot(createLastStrokeHistorySnapshot(nextPath, current));
     },
     [pushLocalSnapshot, schedulePreviewRebuild, updateState]
   );
 
-  const toggleCircleMode = useCallback(
-    (nextCircleMode: boolean): boolean => {
+  const convertToCircle = useCallback(
+    (perfectCircle: boolean): boolean => {
       const current = stateRef.current;
-      if (
-        current.status !== 'editing' ||
-        !current.spline ||
-        !current.canConvertToCircle ||
-        nextCircleMode === current.isCircleMode
-      ) {
+      if (current.status !== 'editing' || !current.canConvertToCircle) {
         return false;
       }
-
-      if (nextCircleMode) {
-        if (!current.circleSplinePath) {
-          return false;
-        }
-        const nextSpline = applyClosedStateToEndpoints(current.circleSplinePath, true);
-        commitState({
-          ...current,
-          spline: nextSpline,
-          regularSplinePath: cloneSplinePath(current.spline),
-          circleSplinePath: cloneSplinePath(nextSpline),
-          isCircleMode: true,
-        });
-        primeLocalHistory(nextSpline);
-        schedulePreviewRebuild();
-        return true;
+      const sourcePath = deriveLastStrokeShapeSourcePath(current);
+      const nextSpline = createCircleSplineFromStrokeSource(sourcePath, perfectCircle);
+      if (!nextSpline) {
+        return false;
       }
-
-      const fallbackRegularSpline = current.regularSplinePath ?? cloneSplinePath(current.spline);
-      const nextSpline = cloneSplinePath(fallbackRegularSpline);
       commitState({
         ...current,
         spline: nextSpline,
-        regularSplinePath: cloneSplinePath(nextSpline),
-        circleSplinePath: cloneSplinePath(current.spline),
-        isCircleMode: false,
+        splineMode: 'circle',
+        circleSplinePath: cloneSplinePath(nextSpline),
+        isCircleMode: true,
+        isPolygonMode: false,
       });
-      primeLocalHistory(nextSpline);
+      primeLocalHistory(
+        createLastStrokeHistorySnapshot(nextSpline, {
+          splineMode: 'circle',
+          polygonSides: current.polygonSides,
+          polygonRegular: current.polygonRegular,
+        })
+      );
       schedulePreviewRebuild();
       return true;
     },
     [commitState, primeLocalHistory, schedulePreviewRebuild]
+  );
+
+  const convertToPolygon = useCallback(
+    (
+      sides: number,
+      regular: boolean,
+      resetHistory: boolean,
+      sourcePath = deriveLastStrokeShapeSourcePath(stateRef.current)
+    ): boolean => {
+      const current = stateRef.current;
+      if (current.status !== 'editing' || !current.canConvertToCircle) {
+        return false;
+      }
+      const nextSpline = createPolygonSplineFromStrokeSource(sourcePath, sides, regular);
+      if (!nextSpline) {
+        return false;
+      }
+      const nextPolygonSides = Math.max(3, Math.min(32, Math.round(sides)));
+      commitState({
+        ...current,
+        spline: nextSpline,
+        splineMode: 'polygon',
+        polygonSplinePath: cloneSplinePath(nextSpline),
+        isCircleMode: false,
+        isPolygonMode: true,
+        polygonSides: nextPolygonSides,
+        polygonRegular: regular,
+      });
+      if (resetHistory) {
+        primeLocalHistory(
+          createLastStrokeHistorySnapshot(nextSpline, {
+            splineMode: 'polygon',
+            polygonSides: nextPolygonSides,
+            polygonRegular: regular,
+          })
+        );
+      }
+      schedulePreviewRebuild();
+      return true;
+    },
+    [commitState, primeLocalHistory, schedulePreviewRebuild]
+  );
+
+  const beginPolygonDrag = useCallback(() => {
+    const current = stateRef.current;
+    if (current.status !== 'editing' || !current.canConvertToCircle) {
+      polygonDragRef.current = null;
+      return;
+    }
+    polygonDragRef.current = {
+      baseSides: current.polygonSides,
+      sourcePath: deriveLastStrokeShapeSourcePath(current),
+      regular: current.polygonRegular,
+      changed: false,
+      modeAtStart: current.splineMode,
+    };
+  }, []);
+
+  const updatePolygonDrag = useCallback(
+    (deltaX: number, regular: boolean) => {
+      const drag = polygonDragRef.current;
+      if (!drag) {
+        return false;
+      }
+      const nextSides = Math.max(
+        3,
+        Math.min(32, drag.baseSides + Math.round(deltaX / POLYGON_DRAG_STEP_PX))
+      );
+      const nextRegular = drag.regular || regular;
+      const shouldResetHistory = !drag.changed && drag.modeAtStart !== 'polygon';
+      const changed = convertToPolygon(nextSides, nextRegular, shouldResetHistory, drag.sourcePath);
+      drag.regular = nextRegular;
+      drag.changed = drag.changed || changed;
+      return changed;
+    },
+    [convertToPolygon]
   );
 
   const finalizePendingEdit = useCallback((): boolean => {
@@ -765,8 +791,16 @@ export function useLastStrokeSplineSession({
     if (current.status !== 'editing' || !current.spline) {
       return false;
     }
-    return pushLocalSnapshot(current.spline);
+    return pushLocalSnapshot(createLastStrokeHistorySnapshot(current.spline, current));
   }, [pushLocalSnapshot]);
+
+  const finishPolygonDrag = useCallback(() => {
+    const drag = polygonDragRef.current;
+    polygonDragRef.current = null;
+    if (drag?.changed) {
+      finalizePendingEdit();
+    }
+  }, [finalizePendingEdit]);
 
   const undoLocal = useCallback((): boolean => {
     const current = stateRef.current;
@@ -781,14 +815,14 @@ export function useLastStrokeSplineSession({
     const latest = undoStackRef.current[undoStackRef.current.length - 1]!;
     const previous = undoStackRef.current[undoStackRef.current.length - 2]!;
     undoStackRef.current = undoStackRef.current.slice(0, -1);
-    redoStackRef.current = [...redoStackRef.current, cloneSplinePath(latest)];
+    redoStackRef.current = [...redoStackRef.current, latest];
     syncHistoryVersion();
 
     updateState((prev) => {
       if (prev.status !== 'editing') {
         return prev;
       }
-      return syncActiveSplineCaches(prev, cloneSplinePath(previous));
+      return restoreLastStrokeHistorySnapshot(prev, previous);
     });
     schedulePreviewRebuild();
     return true;
@@ -802,14 +836,14 @@ export function useLastStrokeSplineSession({
 
     const next = redoStackRef.current[redoStackRef.current.length - 1]!;
     redoStackRef.current = redoStackRef.current.slice(0, -1);
-    undoStackRef.current = [...undoStackRef.current, cloneSplinePath(next)];
+    undoStackRef.current = [...undoStackRef.current, next];
     syncHistoryVersion();
 
     updateState((prev) => {
       if (prev.status !== 'editing') {
         return prev;
       }
-      return syncActiveSplineCaches(prev, cloneSplinePath(next));
+      return restoreLastStrokeHistorySnapshot(prev, next);
     });
     schedulePreviewRebuild();
     return true;
@@ -819,91 +853,12 @@ export function useLastStrokeSplineSession({
     return isEditingStatus(stateRef.current.status);
   }, []);
 
-  useEffect(() => {
-    window.__splineLabReplayLatestAsSession = async (): Promise<ReplayLatestSplineResult> => {
-      try {
-        const loadLatest = window.__splineLabLoadLatest;
-        if (typeof loadLatest !== 'function') {
-          return {
-            ok: false,
-            error: 'Spline Lab load API unavailable',
-          };
-        }
-        if (!activeLayerId) {
-          return {
-            ok: false,
-            error: 'No active layer selected',
-          };
-        }
-        if (currentTool !== 'brush' && currentTool !== 'eraser') {
-          return {
-            ok: false,
-            error: 'Current tool must be brush or eraser',
-          };
-        }
-        if (isEditingActive()) {
-          return {
-            ok: false,
-            error: 'A spline session is already active',
-          };
-        }
-
-        const loaded = await loadLatest();
-        if (!loaded?.artifact) {
-          return {
-            ok: false,
-            error: 'Spline Lab latest artifact not found',
-          };
-        }
-        const selectedStroke = loaded.artifact.selectedStroke;
-        const selectedPoints = selectedStroke?.points ?? [];
-        if (selectedPoints.length < 2) {
-          return {
-            ok: false,
-            error: 'Selected stroke in latest artifact is invalid',
-          };
-        }
-
-        const pointerId =
-          typeof selectedStroke.pointerId === 'number' && Number.isInteger(selectedStroke.pointerId)
-            ? selectedStroke.pointerId
-            : 0;
-        const brushSnapshot = buildReplayBrushSnapshot(currentTool, loaded.artifact.brushSnapshot);
-        const started = await Promise.resolve(
-          startSessionFromCapture({
-            pointerId,
-            layerId: activeLayerId,
-            tool: currentTool,
-            brushSnapshot,
-            points: selectedPoints.map((point) => ({ ...point })),
-          })
-        );
-
-        if (!started) {
-          return {
-            ok: false,
-            error: 'Failed to start spline session from latest artifact',
-          };
-        }
-
-        return {
-          ok: true,
-          path: loaded.path,
-          anchorCount: loaded.artifact.fit.path.anchors.length,
-          selectedStrokeIndex: loaded.artifact.selectedStroke.index,
-        };
-      } catch (error) {
-        return {
-          ok: false,
-          error: error instanceof Error ? error.message : String(error),
-        };
-      }
-    };
-
-    return () => {
-      delete window.__splineLabReplayLatestAsSession;
-    };
-  }, [activeLayerId, currentTool, isEditingActive, startSessionFromCapture]);
+  useSplineLabReplayBridge({
+    activeLayerId,
+    currentTool,
+    isEditingActive,
+    startSessionFromCapture,
+  });
 
   useEffect(() => {
     const current = stateRef.current;
@@ -963,28 +918,37 @@ export function useLastStrokeSplineSession({
       moveAnchor,
       moveHandle,
       setClosed,
-      toggleCircleMode,
+      convertToCircle,
+      convertToPolygon,
+      beginPolygonDrag,
+      updatePolygonDrag,
+      finishPolygonDrag,
       finalizePendingEdit,
       undoLocal,
       redoLocal,
       isEditingActive,
       isCircleMode: state.isCircleMode,
+      isPolygonMode: state.isPolygonMode,
       canConvertToCircle: state.canConvertToCircle,
     }),
     [
       canLocalRedo,
       canLocalUndo,
+      convertToCircle,
+      convertToPolygon,
       cancelSession,
       commitSession,
+      beginPolygonDrag,
       beginTransformDrag,
       finalizePendingEdit,
+      finishPolygonDrag,
       finishTransformDrag,
       isEditingActive,
       moveAnchor,
       moveHandle,
       redoLocal,
       setClosed,
-      toggleCircleMode,
+      updatePolygonDrag,
       syncRenderBrushSnapshot,
       startSessionFromCapture,
       startSessionFromSplineSeed,

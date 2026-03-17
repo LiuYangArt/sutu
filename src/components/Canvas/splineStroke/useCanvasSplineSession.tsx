@@ -29,6 +29,7 @@ interface UseCanvasSplineSessionParams {
   cancelLabel: string;
   closedLabel: string;
   circleLabel: string;
+  polygonLabel: string;
   suspendAutoCommitForTemporaryEyedropper?: boolean;
   brushConfigCommitRevision: number;
   liveBrushSyncToken: string;
@@ -84,6 +85,7 @@ export function useCanvasSplineSession({
   cancelLabel,
   closedLabel,
   circleLabel,
+  polygonLabel,
   suspendAutoCommitForTemporaryEyedropper = false,
   brushConfigCommitRevision,
   liveBrushSyncToken,
@@ -112,12 +114,17 @@ export function useCanvasSplineSession({
     moveAnchor,
     moveHandle,
     setClosed,
-    toggleCircleMode,
+    convertToCircle,
+    convertToPolygon,
+    beginPolygonDrag,
+    updatePolygonDrag,
+    finishPolygonDrag,
     finalizePendingEdit,
     undoLocal,
     redoLocal,
     isEditingActive,
     isCircleMode,
+    isPolygonMode,
     canConvertToCircle,
   } = useLastStrokeSplineSession({
     activeLayerId,
@@ -176,6 +183,26 @@ export function useCanvasSplineSession({
     if (state.status === 'idle' || !state.spline) {
       return null;
     }
+
+    const circleAction = canConvertToCircle
+      ? (perfectCircle: boolean) => {
+          convertToCircle(perfectCircle);
+        }
+      : undefined;
+    const resolvedPolygonLabel = canConvertToCircle ? polygonLabel : undefined;
+    const polygonAction = canConvertToCircle
+      ? (regular: boolean) => {
+          convertToPolygon(state.polygonSides, regular, true);
+        }
+      : undefined;
+    const polygonDragStart = canConvertToCircle ? beginPolygonDrag : undefined;
+    const polygonDragUpdate = canConvertToCircle
+      ? (deltaX: number, regular: boolean) => {
+          updatePolygonDrag(deltaX, regular);
+        }
+      : undefined;
+    const polygonDragFinish = canConvertToCircle ? finishPolygonDrag : undefined;
+
     return (
       <StrokeSplineOverlay
         spline={state.spline}
@@ -189,7 +216,9 @@ export function useCanvasSplineSession({
         closedLabel={closedLabel}
         circleLabel={circleLabel}
         isCircleMode={isCircleMode}
+        isPolygonMode={isPolygonMode}
         canConvertToCircle={canConvertToCircle}
+        lockClosedToggle={isCircleMode || isPolygonMode}
         onCommit={() => {
           void commitSession();
         }}
@@ -197,9 +226,13 @@ export function useCanvasSplineSession({
           void cancelSession('manual');
         }}
         onClosedChange={setClosed}
-        onCircleModeChange={(next) => {
-          toggleCircleMode(next);
-        }}
+        onCircleModeChange={() => {}}
+        onCircleAction={circleAction}
+        polygonLabel={resolvedPolygonLabel}
+        onPolygonAction={polygonAction}
+        onBeginPolygonDrag={polygonDragStart}
+        onUpdatePolygonDrag={polygonDragUpdate}
+        onFinishPolygonDrag={polygonDragFinish}
         onBeginTransformDrag={beginTransformDrag}
         onUpdateTransformDrag={updateTransformDrag}
         onFinishTransformDrag={finishTransformDrag}
@@ -216,20 +249,26 @@ export function useCanvasSplineSession({
     closedLabel,
     circleLabel,
     canConvertToCircle,
+    beginPolygonDrag,
     commitLabel,
     commitSession,
+    convertToCircle,
+    convertToPolygon,
     displayScale,
     finalizePendingEdit,
+    finishPolygonDrag,
     finishTransformDrag,
     isCircleMode,
+    isPolygonMode,
     moveAnchor,
     moveHandle,
     offsetX,
     offsetY,
+    polygonLabel,
     setHoverHandle,
     setClosed,
     state,
-    toggleCircleMode,
+    updatePolygonDrag,
     updateTransformDrag,
   ]);
 
