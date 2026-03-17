@@ -14,10 +14,14 @@ import {
   deriveSelectionMode,
   shiftMarqueePreview,
 } from './selectionMarqueeUtils';
+import { createHoldDetector } from './splineStroke/holdDetector';
 
 interface UseSelectionHandlerProps {
   currentTool: ToolType;
   scale: number;
+  splineHoldDurationMs?: number;
+  startLassoSplineSession?: (path: SelectionPoint[]) => Promise<boolean> | boolean;
+  isLassoSplineEditingActive?: () => boolean;
   onBeforeSelectionMutation?: () => void;
   onSelectionCommitStart?: (payload: { path: SelectionPoint[]; mode: SelectionMode }) => void;
   onSelectionCommitted?: (payload: {
@@ -34,6 +38,9 @@ function isSelectionTool(tool: ToolType): boolean {
 function isAltKey(code: string): boolean {
   return code === 'AltLeft' || code === 'AltRight';
 }
+
+const DEFAULT_SPLINE_HOLD_DURATION_MS = 1000;
+const LASSO_HOLD_STATIONARY_RADIUS_PX = 6;
 
 interface SelectionHandlerResult {
   /** Handle pointer down for selection tools. Returns true if handled. */
@@ -67,6 +74,9 @@ interface SelectionHandlerResult {
 
   /** Current effective lasso mode (considering Alt key) */
   effectiveLassoMode: 'freehand' | 'polygonal';
+
+  commitSelectionCreationPath: (path: SelectionPoint[]) => Promise<boolean>;
+  restoreSelectionCreationPath: (path: SelectionPoint[]) => void;
 }
 
 /**
@@ -81,6 +91,9 @@ interface SelectionHandlerResult {
  */
 export function useSelectionHandler({
   currentTool,
+  splineHoldDurationMs = DEFAULT_SPLINE_HOLD_DURATION_MS,
+  startLassoSplineSession,
+  isLassoSplineEditingActive,
   onBeforeSelectionMutation,
   onSelectionCommitStart,
   onSelectionCommitted,
@@ -120,6 +133,14 @@ export function useSelectionHandler({
 
   // Track if mouse is currently pressed (for Alt release handling)
   const isMouseDownRef = useRef(false);
+  const lassoHoldDetectorRef = useRef(
+    createHoldDetector({
+      holdDurationMs: splineHoldDurationMs,
+      stationaryRadiusPx: LASSO_HOLD_STATIONARY_RADIUS_PX,
+    })
+  );
+  const lassoHoldTimeoutRef = useRef<number | null>(null);
+  const lassoHoldTransitioningRef = useRef(false);
 
   // Track Alt key state for real-time mode switching during selection
   const [altPressed, setAltPressed] = useState(false);
@@ -141,19 +162,40 @@ export function useSelectionHandler({
   const currentToolRef = useRef(currentTool);
   currentToolRef.current = currentTool;
   const previousToolRef = useRef(currentTool);
+  const isLassoSplineEditing = useCallback(
+    () => isLassoSplineEditingActive?.() ?? false,
+    [isLassoSplineEditingActive]
+  );
 
-  const resetGestureRefs = useCallback(function resetGestureRefs(): void {
-    selectionHistoryBeforeRef.current = null;
-    isSelectingRef.current = false;
-    startPointRef.current = null;
-    lastPointRef.current = null;
-    polygonalDragStartRef.current = null;
-    isAltDragFreehandRef.current = false;
-    isMouseDownRef.current = false;
-    hasDraggedRef.current = false;
-    startedOnSelectionRef.current = false;
-    marqueeResizePointRef.current = null;
+  const clearLassoHoldTimeout = useCallback((): void => {
+    if (lassoHoldTimeoutRef.current !== null) {
+      clearTimeout(lassoHoldTimeoutRef.current);
+      lassoHoldTimeoutRef.current = null;
+    }
   }, []);
+
+  const resetLassoHoldTracking = useCallback((): void => {
+    clearLassoHoldTimeout();
+    lassoHoldDetectorRef.current.reset();
+    lassoHoldTransitioningRef.current = false;
+  }, [clearLassoHoldTimeout]);
+
+  const resetGestureRefs = useCallback(
+    function resetGestureRefs(): void {
+      resetLassoHoldTracking();
+      selectionHistoryBeforeRef.current = null;
+      isSelectingRef.current = false;
+      startPointRef.current = null;
+      lastPointRef.current = null;
+      polygonalDragStartRef.current = null;
+      isAltDragFreehandRef.current = false;
+      isMouseDownRef.current = false;
+      hasDraggedRef.current = false;
+      startedOnSelectionRef.current = false;
+      marqueeResizePointRef.current = null;
+    },
+    [resetLassoHoldTracking]
+  );
 
   const captureBeforeIfNeeded = useCallback(
     function captureBeforeIfNeeded(): void {
@@ -246,15 +288,25 @@ export function useSelectionHandler({
     [onSelectionCommitted, waitForSelectionCommitSettled]
   );
 
-  const commitCreationIfNeeded = useCallback(
-    function commitCreationIfNeeded(): void {
+  const commitSelectionCreationPath = useCallback(
+    async (path: SelectionPoint[]): Promise<boolean> => {
+      if (isLassoSplineEditing()) {
+        resetLassoHoldTracking();
+      }
+
       const state = useSelectionStore.getState();
       const isCreatingSelection = isSelectingRef.current || state.isCreating;
-      if (!isCreatingSelection) return;
+      if (!isCreatingSelection) return false;
+
+      const pathSnapshot = path.map((point) => ({ ...point }));
+      useSelectionStore.setState((selectionState) => ({
+        ...selectionState,
+        creationPoints: pathSnapshot,
+        previewPoint: null,
+      }));
 
       const before = selectionHistoryBeforeRef.current;
       const mode = state.selectionMode;
-      const pathSnapshot = state.creationPoints.map((point) => ({ ...point }));
       const { width, height } = useDocumentStore.getState();
       if (pathSnapshot.length >= 3) {
         onSelectionCommitStart?.({
@@ -270,14 +322,51 @@ export function useSelectionHandler({
         void finalizeCommittedCreationMutation(before, mode, selectionMaskBuildId);
       }
       resetGestureRefs();
+      return true;
     },
     [
       commitSelection,
       finalizeCommittedCreationMutation,
+      isLassoSplineEditing,
       onSelectionCommitStart,
       resetGestureRefs,
+      resetLassoHoldTracking,
       setLassoMode,
     ]
+  );
+
+  const commitCreationIfNeeded = useCallback(
+    function commitCreationIfNeeded(): void {
+      const state = useSelectionStore.getState();
+      const isCreatingSelection = isSelectingRef.current || state.isCreating;
+      if (!isCreatingSelection || isLassoSplineEditing()) return;
+      void commitSelectionCreationPath(state.creationPoints);
+    },
+    [commitSelectionCreationPath, isLassoSplineEditing]
+  );
+
+  const restoreSelectionCreationPath = useCallback(
+    (path: SelectionPoint[]): void => {
+      const restoredPath = path.map((point) => ({ ...point }));
+      useSelectionStore.setState((selectionState) => ({
+        ...selectionState,
+        isCreating: true,
+        creationPoints: restoredPath,
+        previewPoint: null,
+        creationStart: restoredPath[0] ?? null,
+      }));
+      isSelectingRef.current = true;
+      startPointRef.current = restoredPath[0] ?? null;
+      lastPointRef.current = restoredPath[restoredPath.length - 1] ?? null;
+      polygonalDragStartRef.current = null;
+      isAltDragFreehandRef.current = false;
+      isMouseDownRef.current = false;
+      hasDraggedRef.current = false;
+      startedOnSelectionRef.current = false;
+      marqueeResizePointRef.current = restoredPath[restoredPath.length - 1] ?? null;
+      resetLassoHoldTracking();
+    },
+    [resetLassoHoldTracking]
   );
 
   const resetModifierState = useCallback(function resetModifierState(): void {
@@ -289,9 +378,128 @@ export function useSelectionHandler({
     spacePressedRef.current = false;
   }, []);
 
+  const triggerLassoHoldConversion = useCallback((): void => {
+    if (!startLassoSplineSession || lassoHoldTransitioningRef.current || isLassoSplineEditing()) {
+      return;
+    }
+
+    const selectionState = useSelectionStore.getState();
+    if (
+      currentToolRef.current !== 'lasso' ||
+      !selectionState.isCreating ||
+      !isSelectingRef.current
+    ) {
+      return;
+    }
+    const path = selectionState.creationPoints.map((point) => ({ ...point }));
+    if (path.length < 3) {
+      return;
+    }
+
+    lassoHoldTransitioningRef.current = true;
+    void Promise.resolve(startLassoSplineSession(path))
+      .catch((error) => {
+        console.error('[LassoSpline] failed to start lasso spline session', error);
+      })
+      .finally(() => {
+        clearLassoHoldTimeout();
+        lassoHoldDetectorRef.current.reset();
+        lassoHoldTransitioningRef.current = false;
+      });
+  }, [clearLassoHoldTimeout, isLassoSplineEditing, startLassoSplineSession]);
+
+  const scheduleLassoHoldTimeout = useCallback((): void => {
+    clearLassoHoldTimeout();
+    if (!startLassoSplineSession || currentToolRef.current !== 'lasso' || isLassoSplineEditing()) {
+      return;
+    }
+    const selectionState = useSelectionStore.getState();
+    if (
+      !selectionState.isCreating ||
+      selectionState.creationPoints.length < 3 ||
+      !isSelectingRef.current
+    ) {
+      return;
+    }
+    lassoHoldTimeoutRef.current = window.setTimeout(() => {
+      lassoHoldTimeoutRef.current = null;
+      triggerLassoHoldConversion();
+    }, splineHoldDurationMs);
+  }, [
+    clearLassoHoldTimeout,
+    isLassoSplineEditing,
+    splineHoldDurationMs,
+    startLassoSplineSession,
+    triggerLassoHoldConversion,
+  ]);
+
+  const trackLassoHoldPoint = useCallback(
+    (point: SelectionPoint, phase: 'down' | 'move' | 'up') => {
+      if (
+        !startLassoSplineSession ||
+        currentToolRef.current !== 'lasso' ||
+        isLassoSplineEditing()
+      ) {
+        return;
+      }
+      const decision = lassoHoldDetectorRef.current.push({
+        phase,
+        x: point.x,
+        y: point.y,
+      });
+      if (decision.triggered) {
+        triggerLassoHoldConversion();
+        return;
+      }
+      if (phase === 'up') {
+        resetLassoHoldTracking();
+        return;
+      }
+      const shouldRestartTimeout =
+        phase === 'down' || (phase === 'move' && decision.heldDurationMs === 0);
+      if (shouldRestartTimeout) {
+        scheduleLassoHoldTimeout();
+      }
+    },
+    [
+      isLassoSplineEditing,
+      resetLassoHoldTracking,
+      scheduleLassoHoldTimeout,
+      startLassoSplineSession,
+      triggerLassoHoldConversion,
+    ]
+  );
+
+  useEffect(() => {
+    lassoHoldDetectorRef.current = createHoldDetector({
+      holdDurationMs: splineHoldDurationMs,
+      stationaryRadiusPx: LASSO_HOLD_STATIONARY_RADIUS_PX,
+    });
+    clearLassoHoldTimeout();
+    const selectionState = useSelectionStore.getState();
+    if (
+      currentTool === 'lasso' &&
+      selectionState.isCreating &&
+      selectionState.creationPoints.length >= 3 &&
+      isSelectingRef.current &&
+      !isLassoSplineEditing()
+    ) {
+      scheduleLassoHoldTimeout();
+    }
+  }, [
+    clearLassoHoldTimeout,
+    currentTool,
+    isLassoSplineEditing,
+    scheduleLassoHoldTimeout,
+    splineHoldDurationMs,
+  ]);
+
   // Listen for Alt key changes globally
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (isLassoSplineEditing()) {
+        return;
+      }
       if (e.code === 'Escape') {
         resetGestureRefs();
         return;
@@ -337,6 +545,9 @@ export function useSelectionHandler({
     };
 
     const handleKeyUp = (e: KeyboardEvent) => {
+      if (isLassoSplineEditing()) {
+        return;
+      }
       if (isAltKey(e.code)) {
         const tool = currentToolRef.current;
         if (isSelectionTool(tool)) {
@@ -383,7 +594,13 @@ export function useSelectionHandler({
       window.removeEventListener('keyup', handleKeyUp);
       window.removeEventListener('blur', handleBlur);
     };
-  }, [addCreationPoint, commitCreationIfNeeded, resetGestureRefs, resetModifierState]);
+  }, [
+    addCreationPoint,
+    commitCreationIfNeeded,
+    isLassoSplineEditing,
+    resetGestureRefs,
+    resetModifierState,
+  ]);
 
   const isSelectionToolActive = isSelectionTool(currentTool);
 
@@ -391,11 +608,15 @@ export function useSelectionHandler({
     const prevTool = previousToolRef.current;
     const wasSelectionTool = isSelectionTool(prevTool);
     const isSelectionToolNow = isSelectionTool(currentTool);
+    if (isLassoSplineEditing()) {
+      previousToolRef.current = currentTool;
+      return;
+    }
     if (wasSelectionTool && !isSelectionToolNow) {
       commitCreationIfNeeded();
     }
     previousToolRef.current = currentTool;
-  }, [commitCreationIfNeeded, currentTool]);
+  }, [commitCreationIfNeeded, currentTool, isLassoSplineEditing]);
 
   // Effective lasso mode: Alt pressed = polygonal, otherwise freehand
   const effectiveLassoMode = altPressed ? 'polygonal' : 'freehand';
@@ -403,6 +624,7 @@ export function useSelectionHandler({
   const handleSelectionPointerDown = useCallback(
     (canvasX: number, canvasY: number, e: PointerEvent | React.PointerEvent): boolean => {
       if (!isSelectionToolActive) return false;
+      if (isLassoSplineEditing()) return true;
 
       // Track mouse down state for Alt release handling
       isMouseDownRef.current = true;
@@ -476,6 +698,9 @@ export function useSelectionHandler({
       setSelectionMode(mode);
       beginSelection(point);
       isAltDragFreehandRef.current = false;
+      if (currentTool === 'lasso') {
+        trackLassoHoldPoint(point, 'down');
+      }
 
       return true;
     },
@@ -486,15 +711,20 @@ export function useSelectionHandler({
       hasSelection,
       beginSelection,
       isPointInSelection,
+      isLassoSplineEditing,
       beginMove,
       deselectAll,
       captureBeforeIfNeeded,
       setSelectionMode,
+      trackLassoHoldPoint,
     ]
   );
 
   const handleSelectionPointerMove = useCallback(
     (canvasX: number, canvasY: number, _e: PointerEvent | React.PointerEvent): void => {
+      if (isLassoSplineEditing()) {
+        return;
+      }
       // Default type to freehand if not specified, but we'll override it below
       const point = createSelectionPoint(canvasX, canvasY);
 
@@ -541,6 +771,7 @@ export function useSelectionHandler({
           if (isMouseDownRef.current) {
             if (isAltDragFreehandRef.current) {
               addCreationPoint({ ...point, type: 'freehand' });
+              trackLassoHoldPoint(point, 'move');
               isPurePolygonalRef.current = false;
               return;
             }
@@ -558,6 +789,7 @@ export function useSelectionHandler({
                   addCreationPoint({ ...polygonalDragStartRef.current, type: 'polygonal' });
                 }
                 addCreationPoint({ ...point, type: 'freehand' });
+                trackLassoHoldPoint(point, 'move');
                 polygonalDragStartRef.current = null;
                 isAltDragFreehandRef.current = true;
 
@@ -577,13 +809,23 @@ export function useSelectionHandler({
           isAltDragFreehandRef.current = false;
           updatePreviewPoint(null); // Clear preview point
           addCreationPoint({ ...point, type: 'freehand' });
+          trackLassoHoldPoint(point, 'move');
 
           // User is freehand drawing, so it's not purely polygonal
           isPurePolygonalRef.current = false;
         }
       }
     },
-    [currentTool, isMoving, updateMove, updateCreationRect, addCreationPoint, updatePreviewPoint]
+    [
+      currentTool,
+      isLassoSplineEditing,
+      isMoving,
+      updateMove,
+      updateCreationRect,
+      addCreationPoint,
+      updatePreviewPoint,
+      trackLassoHoldPoint,
+    ]
   );
 
   const handleSelectionPointerUp = useCallback(
@@ -591,6 +833,9 @@ export function useSelectionHandler({
       // Always reset mouse down state
       isMouseDownRef.current = false;
       isAltDragFreehandRef.current = false;
+      if (isLassoSplineEditing()) {
+        return;
+      }
 
       // Handle move mode completion
       if (isMoving) {
@@ -622,6 +867,9 @@ export function useSelectionHandler({
       if (!isSelectingRef.current) return;
 
       const point = createSelectionPoint(canvasX, canvasY);
+      if (currentTool === 'lasso') {
+        trackLassoHoldPoint(point, 'up');
+      }
       marqueeResizePointRef.current = point;
 
       // For lasso tool in polygonal mode (Alt pressed), don't commit yet
@@ -641,6 +889,7 @@ export function useSelectionHandler({
     [
       currentTool,
       altPressed,
+      isLassoSplineEditing,
       isMoving,
       addCreationPoint,
       commitMove,
@@ -648,17 +897,21 @@ export function useSelectionHandler({
       captureBeforeIfNeeded,
       finalizeHistoryIfChanged,
       commitCreationIfNeeded,
+      trackLassoHoldPoint,
     ]
   );
 
   const handleSelectionDoubleClick = useCallback(
     (_canvasX: number, _canvasY: number): void => {
+      if (isLassoSplineEditing()) {
+        return;
+      }
       // Double-click completes lasso selection (works in both modes)
       if (currentTool === 'lasso' && isCreating) {
         commitCreationIfNeeded();
       }
     },
-    [commitCreationIfNeeded, currentTool, isCreating]
+    [commitCreationIfNeeded, currentTool, isCreating, isLassoSplineEditing]
   );
 
   return {
@@ -670,5 +923,7 @@ export function useSelectionHandler({
     isCreatingSelection: isCreating,
     isMovingSelection: isMoving,
     effectiveLassoMode,
+    commitSelectionCreationPath,
+    restoreSelectionCreationPath,
   };
 }

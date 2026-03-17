@@ -582,24 +582,6 @@ export function Canvas() {
       finalizeFloatingSelectionSessionRef,
       hasFloatingSelectionSessionRef,
     });
-  const {
-    handleSelectionPointerDown,
-    handleSelectionPointerMove,
-    handleSelectionPointerUp,
-    handleSelectionDoubleClick: _handleSelectionDoubleClick,
-    isSelectionToolActive,
-  } = useCanvasSelectionToolRuntime({
-    activeLayerId,
-    currentTool,
-    scale,
-    selectionAutoFillEnabled,
-    selectionAutoFillOpacity,
-    brushColor,
-    applySelectionAutoFillToActiveLayer,
-    onBeforeSelectionMutation,
-    clearPendingSelectionAutoFillPreview,
-    latchPendingSelectionAutoFillPreview,
-  });
   const { renderGpuFrame, commitStrokeGpu } = useCanvasGpuStrokeRuntime({
     activeLayerId,
     gpuDisplayActive,
@@ -759,8 +741,13 @@ export function Canvas() {
     currentTool === 'eyedropper' && previousToolRef.current !== null;
   // prettier-ignore
   const { overlay: strokeSplineOverlay, canLocalUndo: canUndoLastStrokeSplineSession, canLocalRedo: canRedoLastStrokeSplineSession, hoverHandle: strokeSplineHoverHandle, startSessionFromCapture: startLastStrokeSplineSession, undoLocal: undoLastStrokeSplineSession, redoLocal: redoLastStrokeSplineSession, isEditingActive: isLastStrokeSplineEditingActive } = useCanvasSplineSession({ activeLayerId, currentTool, abortCurrentStroke, renderSyntheticStrokePreview, applySyntheticStroke, onApplyFailed: (error) => { console.warn('[SplineStroke] apply failed', error); pushToast(t('splineStroke.toast.applyFailed'), { variant: 'error' }); }, displayScale, offsetX, offsetY, commitLabel: t('splineStroke.action.commit'), cancelLabel: t('splineStroke.action.cancel'), closedLabel: t('splineStroke.action.closed'), circleLabel: t('splineStroke.action.circle'), suspendAutoCommitForTemporaryEyedropper: isTemporaryAltEyedropperActive, brushConfigCommitRevision, liveBrushSyncToken: splineLiveBrushSyncToken, getBrushConfig });
+  // prettier-ignore
+  const { handleSelectionPointerDown, handleSelectionPointerMove, handleSelectionPointerUp, handleSelectionDoubleClick: _handleSelectionDoubleClick, isSelectionToolActive, lassoSplineOverlay, canUndoLassoSplineSession, canRedoLassoSplineSession, lassoSplineHoverHandle, undoLassoSplineSession, redoLassoSplineSession, isLassoSplineEditingActive } = useCanvasSelectionToolRuntime({ activeLayerId, currentTool, scale, displayScale, offsetX, offsetY, splineHoldDurationMs: Math.round(splineHoldToEditDurationSec * 1000), lassoCommitLabel: t('splineStroke.action.commit'), lassoCancelLabel: t('splineStroke.action.cancel'), lassoCircleLabel: t('splineStroke.action.circle'), lassoPolygonLabel: t('splineStroke.action.polygon'), lassoToStrokeLabel: t('splineStroke.action.toStrokeSpline'), suspendAutoCommitForTemporaryEyedropper: isTemporaryAltEyedropperActive, selectionAutoFillEnabled, selectionAutoFillOpacity, brushColor, getBrushConfig, switchToBrushTool: () => setTool('brush'), startStrokeSplineSession: startLastStrokeSplineSession, applySelectionAutoFillToActiveLayer, onBeforeSelectionMutation, cancelSelectionCreation: cancelSelection, clearPendingSelectionAutoFillPreview, latchPendingSelectionAutoFillPreview });
   useEffect(() => {
     localUndoRef.current = () => {
+      if (isLassoSplineEditingActive() && canUndoLassoSplineSession) {
+        return undoLassoSplineSession();
+      }
       if (isLastStrokeSplineEditingActive() && canUndoLastStrokeSplineSession) {
         return undoLastStrokeSplineSession();
       }
@@ -768,6 +755,9 @@ export function Canvas() {
       return freeTransform.handleLocalUndo();
     };
     localRedoRef.current = () => {
+      if (isLassoSplineEditingActive() && canRedoLassoSplineSession) {
+        return redoLassoSplineSession();
+      }
       if (isLastStrokeSplineEditingActive() && canRedoLastStrokeSplineSession) {
         return redoLastStrokeSplineSession();
       }
@@ -775,11 +765,16 @@ export function Canvas() {
       return freeTransform.handleLocalRedo();
     };
   }, [
+    canRedoLassoSplineSession,
     canRedoLastStrokeSplineSession,
+    canUndoLassoSplineSession,
     canUndoLastStrokeSplineSession,
     freeTransform,
+    isLassoSplineEditingActive,
     isLastStrokeSplineEditingActive,
+    redoLassoSplineSession,
     redoLastStrokeSplineSession,
+    undoLassoSplineSession,
     undoLastStrokeSplineSession,
   ]);
   const handleCreateLayerFromShortcut = useCallback(() => {
@@ -813,6 +808,11 @@ export function Canvas() {
         : null,
     [brushTexture]
   );
+  const activeSplineOverlay = lassoSplineOverlay ?? strokeSplineOverlay;
+  const splineEditActive = isLassoSplineEditingActive() || isLastStrokeSplineEditingActive();
+  const splineHoverHandle = isLassoSplineEditingActive()
+    ? lassoSplineHoverHandle
+    : strokeSplineHoverHandle;
   const { cursorStyle, showDomCursor, showEyedropperDomCursor, resolvedDomCursorPath } = useCursor({
     currentTool,
     currentSize,
@@ -830,8 +830,8 @@ export function Canvas() {
     canvasRef,
     transformHoverHandle: freeTransform.hoverHandle,
     transformModeLock: freeTransform.session?.modeLock ?? null,
-    splineEditActive: isLastStrokeSplineEditingActive(),
-    splineHoverHandle: strokeSplineHoverHandle,
+    splineEditActive,
+    splineHoverHandle,
   });
   // prettier-ignore
   const { clearGradientPreview, renderGradientPreview, renderGpuGradientPreview, clearGpuGradientPreview } = useCanvasGradientRuntime({ width, height, displayScale, gpuDisplayActive, gradientPreviewCanvasRef, layerRendererRef, gpuRendererRef, getVisibleGpuRenderableLayers, resolveGpuTilingPreviewEnabled, compositeAndRender });
@@ -968,6 +968,6 @@ export function Canvas() {
     h = height * displayScale;
   const clipPathKey = `polygon(${x}px ${y}px, ${x + w}px ${y}px, ${x + w}px ${y + h}px, ${x}px ${y + h}px)`;
   // prettier-ignore
-  const canvasSurfaceProps = { containerRef, canvasRef, gpuCanvasRef, tilingPreviewCanvasRef, gradientPreviewCanvasRef, brushCursorRef, eyedropperCursorRef, transformContextMenuRef, width, height, offsetX, offsetY, displayScale, clipPathKey, cursorStyle, viewportStyle, tilingCenterFrameStyle, tilingPreviewActive, gpuDisplayActive, gpuCanvasDisplayWidth, gpuCanvasDisplayHeight, showGpuCanvas, gpuTilingPreviewDisplayActive, showDomCursor, showEyedropperDomCursor, resolvedDomCursorPath, currentSize, brushRoundness, brushAngle, brushQuickPanelOpen, brushQuickPanelAnchor, brushQuickPanelHovering, transformContextMenu, selectionContextMenu, freeTransform, pendingSelectionAutoFillPreview, hasSelection, isSelectionMoving, isCreatingSelection, selectionMaskPending, isSelectionContextMenuTool, strokeSplineOverlay, onCanvasPointerDown: handleCanvasPointerDown, onCanvasPointerMove: handleCanvasPointerMove, onCanvasPointerUp: handleCanvasPointerUp, onCanvasPointerCancel: handleCanvasPointerCancel, onCanvasLostPointerCapture: handleCanvasLostPointerCapture, onCanvasContextMenu: handleCanvasContextMenu, onCanvasDoubleClick: handleCanvasDoubleClick, onCloseBrushQuickPanel: closeBrushQuickPanel, onBrushQuickPanelHoveringChange: setBrushQuickPanelHovering, onCloseTransformContextMenu: closeTransformContextMenu, onCloseSelectionContextMenu: closeSelectionContextMenu, onRunTransformContextAction: runTransformContextAction, onSetTransformModeLock: freeTransform.setModeLock, t } satisfies React.ComponentProps<typeof CanvasSurface>;
+  const canvasSurfaceProps = { containerRef, canvasRef, gpuCanvasRef, tilingPreviewCanvasRef, gradientPreviewCanvasRef, brushCursorRef, eyedropperCursorRef, transformContextMenuRef, width, height, offsetX, offsetY, displayScale, clipPathKey, cursorStyle, viewportStyle, tilingCenterFrameStyle, tilingPreviewActive, gpuDisplayActive, gpuCanvasDisplayWidth, gpuCanvasDisplayHeight, showGpuCanvas, gpuTilingPreviewDisplayActive, showDomCursor, showEyedropperDomCursor, resolvedDomCursorPath, currentSize, brushRoundness, brushAngle, brushQuickPanelOpen, brushQuickPanelAnchor, brushQuickPanelHovering, transformContextMenu, selectionContextMenu, freeTransform, pendingSelectionAutoFillPreview, hasSelection, isSelectionMoving, isCreatingSelection, selectionMaskPending, isSelectionContextMenuTool, strokeSplineOverlay: activeSplineOverlay, onCanvasPointerDown: handleCanvasPointerDown, onCanvasPointerMove: handleCanvasPointerMove, onCanvasPointerUp: handleCanvasPointerUp, onCanvasPointerCancel: handleCanvasPointerCancel, onCanvasLostPointerCapture: handleCanvasLostPointerCapture, onCanvasContextMenu: handleCanvasContextMenu, onCanvasDoubleClick: handleCanvasDoubleClick, onCloseBrushQuickPanel: closeBrushQuickPanel, onBrushQuickPanelHoveringChange: setBrushQuickPanelHovering, onCloseTransformContextMenu: closeTransformContextMenu, onCloseSelectionContextMenu: closeSelectionContextMenu, onRunTransformContextAction: runTransformContextAction, onSetTransformModeLock: freeTransform.setModeLock, t } satisfies React.ComponentProps<typeof CanvasSurface>;
   return <CanvasSurface {...canvasSurfaceProps} />;
 }

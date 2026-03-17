@@ -22,10 +22,19 @@ interface StrokeSplineOverlayProps {
   circleLabel: string;
   isCircleMode: boolean;
   canConvertToCircle: boolean;
+  showClosedToggle?: boolean;
   onCommit: () => void;
   onCancel: () => void;
   onClosedChange: (closed: boolean) => void;
   onCircleModeChange: (isCircleMode: boolean) => void;
+  onCircleAction?: (perfectCircle: boolean) => void;
+  polygonLabel?: string;
+  onPolygonAction?: (regular: boolean) => void;
+  onBeginPolygonDrag?: () => void;
+  onUpdatePolygonDrag?: (deltaX: number, regular: boolean) => void;
+  onFinishPolygonDrag?: () => void;
+  toStrokeLabel?: string;
+  onToStroke?: () => void;
   onBeginTransformDrag:
     | ((
         params:
@@ -99,6 +108,7 @@ const FRAME_HANDLE_SIZE = 8;
 const FRAME_HANDLE_HALF = FRAME_HANDLE_SIZE / 2;
 const TOOLBAR_GAP_PX = 14;
 const TOOLBAR_PADDING_PX = 12;
+const POLYGON_DRAG_THRESHOLD_PX = 8;
 
 function stopPointerPropagation(event: React.PointerEvent<HTMLElement>): void {
   event.stopPropagation();
@@ -228,10 +238,19 @@ export function StrokeSplineOverlay({
   circleLabel,
   isCircleMode,
   canConvertToCircle,
+  showClosedToggle = true,
   onCommit,
   onCancel,
   onClosedChange,
   onCircleModeChange,
+  onCircleAction,
+  polygonLabel,
+  onPolygonAction,
+  onBeginPolygonDrag,
+  onUpdatePolygonDrag,
+  onFinishPolygonDrag,
+  toStrokeLabel,
+  onToStroke,
   onBeginTransformDrag,
   onUpdateTransformDrag,
   onFinishTransformDrag,
@@ -244,6 +263,11 @@ export function StrokeSplineOverlay({
   const toolbarRef = useRef<HTMLDivElement | null>(null);
   const anchorDragTargetRef = useRef<AnchorDragTarget | null>(null);
   const transformPointerIdRef = useRef<number | null>(null);
+  const polygonDragRef = useRef<{
+    pointerId: number;
+    startClientX: number;
+    dragging: boolean;
+  } | null>(null);
   const hoverHandleRef = useRef<TransformHandleKind>('none');
   const [toolbarPosition, setToolbarPosition] = useState<ToolbarPosition>({
     left: TOOLBAR_PADDING_PX,
@@ -357,6 +381,76 @@ export function StrokeSplineOverlay({
       onHoverHandleChange?.(kind);
     },
     [onHoverHandleChange]
+  );
+
+  const handleCircleClick = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      if (onCircleAction) {
+        onCircleAction(event.shiftKey);
+        return;
+      }
+      onCircleModeChange(!isCircleMode);
+    },
+    [isCircleMode, onCircleAction, onCircleModeChange]
+  );
+
+  const handlePolygonPointerDown = useCallback(
+    (event: React.PointerEvent<HTMLButtonElement>) => {
+      if (!onPolygonAction && !onUpdatePolygonDrag) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      event.currentTarget.setPointerCapture(event.pointerId);
+      polygonDragRef.current = {
+        pointerId: event.pointerId,
+        startClientX: event.clientX,
+        dragging: false,
+      };
+      onBeginPolygonDrag?.();
+    },
+    [onBeginPolygonDrag, onPolygonAction, onUpdatePolygonDrag]
+  );
+
+  const finishPolygonDrag = useCallback(
+    (event: React.PointerEvent<HTMLButtonElement>) => {
+      const drag = polygonDragRef.current;
+      if (!drag || drag.pointerId !== event.pointerId) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+        event.currentTarget.releasePointerCapture(event.pointerId);
+      }
+      polygonDragRef.current = null;
+      if (drag.dragging) {
+        onFinishPolygonDrag?.();
+        return;
+      }
+      onPolygonAction?.(!!event.shiftKey);
+    },
+    [onFinishPolygonDrag, onPolygonAction]
+  );
+
+  const handlePolygonPointerMove = useCallback(
+    (event: React.PointerEvent<HTMLButtonElement>) => {
+      const drag = polygonDragRef.current;
+      if (!drag || drag.pointerId !== event.pointerId) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      const deltaX = event.clientX - drag.startClientX;
+      if (!drag.dragging && Math.abs(deltaX) >= POLYGON_DRAG_THRESHOLD_PX) {
+        drag.dragging = true;
+      }
+      if (!drag.dragging) {
+        return;
+      }
+      onUpdatePolygonDrag?.(deltaX, !!event.shiftKey);
+    },
+    [onUpdatePolygonDrag]
   );
 
   useEffect(() => {
@@ -789,36 +883,64 @@ export function StrokeSplineOverlay({
           visibility: toolbarPosition.visible ? 'visible' : 'hidden',
         }}
       >
-        <label
-          className={[
-            'stroke-spline-overlay__closed-toggle',
-            isCircleMode ? 'stroke-spline-overlay__closed-toggle--disabled' : '',
-          ].join(' ')}
-        >
-          <input
-            type="checkbox"
-            checked={spline.closed}
-            onChange={(event) => {
-              onClosedChange(event.currentTarget.checked);
-            }}
-            disabled={disabled || isCircleMode}
-          />
-          <span>{closedLabel}</span>
-        </label>
-        {canConvertToCircle ? (
+        {showClosedToggle ? (
+          <label
+            className={[
+              'stroke-spline-overlay__closed-toggle',
+              isCircleMode ? 'stroke-spline-overlay__closed-toggle--disabled' : '',
+            ].join(' ')}
+          >
+            <input
+              type="checkbox"
+              checked={spline.closed}
+              onChange={(event) => {
+                onClosedChange(event.currentTarget.checked);
+              }}
+              disabled={disabled || isCircleMode}
+            />
+            <span>{closedLabel}</span>
+          </label>
+        ) : null}
+        {canConvertToCircle || onCircleAction ? (
           <button
             type="button"
             className={[
               'stroke-spline-overlay__button',
               'stroke-spline-overlay__button--circle',
-              isCircleMode ? 'stroke-spline-overlay__button--circle-active' : '',
+              !onCircleAction && isCircleMode ? 'stroke-spline-overlay__button--circle-active' : '',
             ].join(' ')}
             title={circleLabel}
             aria-label={circleLabel}
-            onClick={() => onCircleModeChange(!isCircleMode)}
+            onClick={handleCircleClick}
             disabled={disabled}
           >
             <Circle size={16} />
+          </button>
+        ) : null}
+        {polygonLabel && (onPolygonAction || onUpdatePolygonDrag) ? (
+          <button
+            type="button"
+            className="stroke-spline-overlay__button"
+            title={polygonLabel}
+            aria-label={polygonLabel}
+            onPointerDown={handlePolygonPointerDown}
+            onPointerMove={handlePolygonPointerMove}
+            onPointerUp={finishPolygonDrag}
+            onPointerCancel={finishPolygonDrag}
+            onLostPointerCapture={finishPolygonDrag}
+            disabled={disabled}
+          >
+            {polygonLabel}
+          </button>
+        ) : null}
+        {toStrokeLabel && onToStroke ? (
+          <button
+            type="button"
+            className="stroke-spline-overlay__button"
+            onClick={onToStroke}
+            disabled={disabled}
+          >
+            {toStrokeLabel}
           </button>
         ) : null}
         <button

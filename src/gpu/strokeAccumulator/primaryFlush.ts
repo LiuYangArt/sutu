@@ -137,6 +137,23 @@ interface PrimaryFlushHost {
   requestCpuFallback: (reason: string) => void;
 }
 
+function createPrimaryFlushFinalizeCallbacks(host: PrimaryFlushHost): {
+  applyWetEdgeToDisplay: PrimaryFlushHost['applyWetEdgeToDisplay'];
+  submitEncoder: PrimaryFlushHost['submitEncoder'];
+  submitStrokeLevelPostProcess: PrimaryFlushHost['submitStrokeLevelPostProcess'];
+  requestPreviewUpdate: PrimaryFlushHost['requestPreviewUpdate'];
+  addPendingPreviewRect: PrimaryFlushHost['addPendingPreviewRect'];
+} {
+  return {
+    applyWetEdgeToDisplay: (encoder, inputTexture, context, hardness) =>
+      host.applyWetEdgeToDisplay(encoder, inputTexture, context, hardness),
+    submitEncoder: (encoder, label) => host.submitEncoder(encoder, label),
+    submitStrokeLevelPostProcess: (args) => host.submitStrokeLevelPostProcess(args),
+    requestPreviewUpdate: (rect) => host.requestPreviewUpdate(rect),
+    addPendingPreviewRect: (rect) => host.addPendingPreviewRect(rect),
+  };
+}
+
 export function flushStrokeAccumulatorPrimaryBatch(
   hostInput: unknown,
   deferPost: boolean
@@ -205,11 +222,7 @@ export function flushStrokeAccumulatorPrimaryBatch(
       cpuTimer: host.cpuTimer,
       lastPrimaryBatchRect: host.lastPrimaryBatchRect,
       shouldUseStrokeLevelPatternPass: host.shouldUseStrokeLevelPatternPass,
-      applyWetEdgeToDisplay: host.applyWetEdgeToDisplay,
-      submitEncoder: host.submitEncoder,
-      submitStrokeLevelPostProcess: host.submitStrokeLevelPostProcess,
-      requestPreviewUpdate: host.requestPreviewUpdate,
-      addPendingPreviewRect: host.addPendingPreviewRect,
+      ...createPrimaryFlushFinalizeCallbacks(host),
     }),
     {
       deferPost,
@@ -299,11 +312,7 @@ export function flushStrokeAccumulatorTextureBatch(
       cpuTimer: host.cpuTimer,
       lastPrimaryBatchRect: host.lastPrimaryBatchRect,
       shouldUseStrokeLevelPatternPass: host.shouldUseStrokeLevelPatternPass,
-      applyWetEdgeToDisplay: host.applyWetEdgeToDisplay,
-      submitEncoder: host.submitEncoder,
-      submitStrokeLevelPostProcess: host.submitStrokeLevelPostProcess,
-      requestPreviewUpdate: host.requestPreviewUpdate,
-      addPendingPreviewRect: host.addPendingPreviewRect,
+      ...createPrimaryFlushFinalizeCallbacks(host),
     }),
     {
       deferPost,

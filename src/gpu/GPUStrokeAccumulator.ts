@@ -64,6 +64,7 @@ import {
   prepareStrokeAccumulatorEnd,
 } from './strokeAccumulator/finalize';
 import {
+  applyStrokeAccumulatorPatternPass,
   applyStrokeAccumulatorWetEdgeDisplay,
   getStrokeAccumulatorCombinedDirtyRect,
   getStrokeAccumulatorPreviewUpdateRect,
@@ -565,6 +566,20 @@ export class GPUStrokeAccumulator {
     return shouldUseStrokeAccumulatorPatternPass(this.currentPatternSettings);
   }
 
+  protected applyStrokeLevelPatternPass(
+    encoder: GPUCommandEncoder,
+    inputTexture: GPUTexture,
+    outputTexture: GPUTexture,
+    logicalRect: Rect
+  ): GPUTexture | null {
+    return applyStrokeAccumulatorPatternPass(this, {
+      encoder,
+      inputTexture,
+      outputTexture,
+      logicalRect,
+    });
+  }
+
   protected applyWetEdgeToDisplay(
     encoder: GPUCommandEncoder,
     inputTexture: GPUTexture,
@@ -639,6 +654,15 @@ export class GPUStrokeAccumulator {
   private rectArea(rect: Rect | null): number {
     return getStrokeAccumulatorRectArea(rect);
   }
+
+  protected beginWetEdgeDebug(_context: string): { start: number; label: string | null } {
+    return {
+      start: this.nowMs(),
+      label: null,
+    };
+  }
+
+  protected endWetEdgeDebug(_context: string, _start: number, _label: string | null): void {}
 
   private serializeError(error: unknown): {
     name: string;

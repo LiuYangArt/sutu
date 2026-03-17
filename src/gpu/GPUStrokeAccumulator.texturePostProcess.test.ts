@@ -50,7 +50,139 @@ function createBaseMock(): AnyRecord {
   };
 }
 
+function createDualBlendMock(args: {
+  wetEdgeEnabled: boolean;
+  wetEdgeStrength: number;
+}): AnyRecord {
+  const mock = Object.create(GPUStrokeAccumulator.prototype) as AnyRecord;
+  mock.dualBrushMode = 'multiply';
+  mock.dualMaskActive = true;
+  mock.currentRenderScale = 1;
+  mock.wetEdgeEnabled = args.wetEdgeEnabled;
+  mock.wetEdgeStrength = args.wetEdgeStrength;
+  mock.strokeMode = 'parametric';
+  mock.currentPatternSettings = null;
+  mock.strokeLevelPatternPreviewActive = false;
+  mock.patternCache = {
+    getTexture: vi.fn(() => null),
+  };
+  mock.pingPongBuffer = {
+    textureWidth: 512,
+    textureHeight: 512,
+    source: { label: 'pp-src' } as GPUTexture,
+    display: { label: 'pp-display' } as GPUTexture,
+  };
+  mock.dualMaskBuffer = {
+    source: { label: 'dual-src' } as GPUTexture,
+  };
+  mock.dualBlendTexture = { label: 'dual-blend' } as GPUTexture;
+  mock.computeDualBlendPipeline = {
+    dispatch: vi.fn(),
+  };
+  mock.wetEdgePipeline = {
+    dispatch: vi.fn(),
+  };
+  mock.wetEdgeHardness = 0.5;
+  mock.device = {
+    createCommandEncoder: vi.fn((encoderArgs: { label: string }) => ({
+      label: encoderArgs.label,
+      finish: () => ({ label: encoderArgs.label }),
+    })),
+    queue: {
+      submit: vi.fn(),
+    },
+  };
+  mock.dirtyRect = { left: 10, top: 12, right: 80, bottom: 96 };
+  mock.dualDirtyRect = { left: 0, top: 0, right: 0, bottom: 0 };
+  mock.submitHistory = [];
+  mock.diagnosticEvents = [];
+  mock.lastSubmitLabel = null;
+  mock.lastSubmitAtMs = null;
+  mock.requestPreviewUpdate = vi.fn();
+  mock.profiler = {
+    resolveTimestamps: vi.fn(() => Promise.resolve()),
+    recordFrame: vi.fn(),
+  };
+  return mock;
+}
+
 describe('GPUStrokeAccumulator texture post-process scheduling regression', () => {
+  it('applyDualBlend: should use prototype pattern-pass host contract without throwing', () => {
+    const mock = createDualBlendMock({
+      wetEdgeEnabled: false,
+      wetEdgeStrength: 0,
+    });
+
+    expect(() => {
+      (
+        GPUStrokeAccumulator.prototype as unknown as {
+          applyDualBlend: () => void;
+        }
+      ).applyDualBlend.call(mock);
+    }).not.toThrow();
+    expect(
+      (mock.computeDualBlendPipeline as { dispatch: ReturnType<typeof vi.fn> }).dispatch
+    ).toHaveBeenCalledTimes(1);
+    expect(mock.requestPreviewUpdate).toHaveBeenCalledWith(null);
+    expect(mock.lastSubmitLabel).toBe('Dual Blend Encoder');
+  });
+
+  it('applyDualBlend: wet edge path should not require missing debug hooks', () => {
+    const mock = createDualBlendMock({
+      wetEdgeEnabled: true,
+      wetEdgeStrength: 0.8,
+    });
+
+    expect(() => {
+      (
+        GPUStrokeAccumulator.prototype as unknown as {
+          applyDualBlend: () => void;
+        }
+      ).applyDualBlend.call(mock);
+    }).not.toThrow();
+    expect(
+      (mock.wetEdgePipeline as { dispatch: ReturnType<typeof vi.fn> }).dispatch
+    ).toHaveBeenCalledTimes(1);
+    expect(mock.lastSubmitLabel).toBe('Dual Blend Encoder');
+  });
+
+  it('flushBatch: should preserve host this binding for finalize callbacks', () => {
+    const mock = createBaseMock();
+    const events: string[] = [];
+    mock.boundSubmitLog = [];
+    mock.boundPreviewLog = [];
+    mock.instanceBuffer = {
+      count: 1,
+      getDabsData: vi.fn(() => [{ id: 1 }]),
+      getBoundingBox: vi.fn(() => ({ left: 10, top: 12, right: 80, bottom: 96 })),
+      flush: vi.fn(),
+    };
+    mock.computeBrushPipeline = {
+      dispatch: vi.fn(() => true),
+    };
+    mock.submitStrokeLevelPostProcess = vi.fn(() => true);
+    mock.submitEncoder = function submitEncoder(
+      this: AnyRecord,
+      encoder: { label: string },
+      label: string
+    ) {
+      (this.boundSubmitLog as string[]).push(label);
+      events.push(`submit-${encoder.label}`);
+    };
+    mock.requestPreviewUpdate = function requestPreviewUpdate(this: AnyRecord, rect: unknown) {
+      (this.boundPreviewLog as unknown[]).push(rect);
+    };
+
+    const ok = (
+      GPUStrokeAccumulator.prototype as unknown as { flushBatch: (deferPost?: boolean) => boolean }
+    ).flushBatch.call(mock, false);
+
+    expect(ok).toBe(true);
+    expect(mock.boundSubmitLog).toEqual(['Brush Batch Encoder']);
+    expect(mock.boundPreviewLog).toEqual([mock.lastPrimaryBatchRect]);
+    expect(events).toEqual(['submit-Brush Batch Encoder']);
+  });
+
   it('flushBatch: dual off + stroke-level texture should submit main pass then post pass', () => {
     const mock = createBaseMock();
     const dabs = [{ id: 1 }];
@@ -192,5 +324,56 @@ describe('GPUStrokeAccumulator texture post-process scheduling regression', () =
     expect(mock.submitStrokeLevelPostProcess).not.toHaveBeenCalled();
     expect(mock.dualPostPending).toBe(true);
     expect(mock.addPendingPreviewRect).toHaveBeenCalledTimes(1);
+  });
+
+  it('flushTextureBatch: should preserve host this binding for finalize callbacks', () => {
+    const mock = createBaseMock();
+    const brushTexture = {
+      texture: { label: 'brush-tex' } as GPUTexture,
+      view: {} as GPUTextureView,
+      width: 64,
+      height: 64,
+    };
+    mock.boundSubmitLog = [];
+    mock.boundPendingRectLog = [];
+    mock.textureInstanceBuffer = {
+      count: 1,
+      getDabsData: vi.fn(() => [{ id: 1 }]),
+      flush: vi.fn(),
+      clear: vi.fn(),
+    };
+    mock.textureAtlas = {
+      getCurrentTexture: vi.fn(() => brushTexture),
+    };
+    mock.computeTextureDabsBoundingBox = vi.fn(() => ({
+      left: 10,
+      top: 12,
+      right: 80,
+      bottom: 96,
+    }));
+    mock.computeTextureBrushPipeline = {
+      dispatch: vi.fn(() => true),
+    };
+    mock.submitStrokeLevelPostProcess = vi.fn(() => true);
+    mock.submitEncoder = function submitEncoder(
+      this: AnyRecord,
+      _encoder: { label: string },
+      label: string
+    ) {
+      (this.boundSubmitLog as string[]).push(label);
+    };
+    mock.addPendingPreviewRect = function addPendingPreviewRect(this: AnyRecord, rect: unknown) {
+      (this.boundPendingRectLog as unknown[]).push(rect);
+    };
+
+    const ok = (
+      GPUStrokeAccumulator.prototype as unknown as {
+        flushTextureBatch: (deferPost?: boolean) => boolean;
+      }
+    ).flushTextureBatch.call(mock, true);
+
+    expect(ok).toBe(true);
+    expect(mock.boundSubmitLog).toEqual(['Texture Brush Batch Encoder']);
+    expect(mock.boundPendingRectLog).toEqual([mock.lastPrimaryBatchRect]);
   });
 });

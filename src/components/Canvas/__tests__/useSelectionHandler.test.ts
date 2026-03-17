@@ -386,4 +386,80 @@ describe('useSelectionHandler', () => {
     const lastEntry = undoStack[undoStack.length - 1];
     expect(lastEntry?.type).toBe('selection');
   });
+
+  it('lasso 长按达到阈值后会触发 spline 会话，而 pointerup 不再直接提交选区', () => {
+    vi.useFakeTimers();
+    let splineEditingActive = false;
+    const startLassoSplineSession = vi.fn(async () => {
+      splineEditingActive = true;
+      return true;
+    });
+
+    const { result } = renderHook(() =>
+      useSelectionHandler({
+        currentTool: 'lasso',
+        scale: 1,
+        splineHoldDurationMs: 200,
+        startLassoSplineSession,
+        isLassoSplineEditingActive: () => splineEditingActive,
+      })
+    );
+
+    act(() => {
+      result.current.handleSelectionPointerDown(10, 10, {
+        altKey: false,
+        shiftKey: false,
+        ctrlKey: false,
+      } as PointerEvent);
+      result.current.handleSelectionPointerMove(50, 10, {} as PointerEvent);
+      result.current.handleSelectionPointerMove(50, 50, {} as PointerEvent);
+      result.current.handleSelectionPointerMove(10, 50, {} as PointerEvent);
+      vi.advanceTimersByTime(220);
+    });
+
+    expect(startLassoSplineSession).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      result.current.handleSelectionPointerUp(10, 50);
+    });
+
+    const state = useSelectionStore.getState();
+    expect(state.hasSelection).toBe(false);
+    expect(state.isCreating).toBe(true);
+    vi.useRealTimers();
+  });
+
+  it('允许 lasso spline 会话通过 commitSelectionCreationPath 走统一提交协议', async () => {
+    const { result } = renderHook(() =>
+      useSelectionHandler({
+        currentTool: 'lasso',
+        scale: 1,
+      })
+    );
+
+    act(() => {
+      result.current.handleSelectionPointerDown(12, 12, {
+        altKey: false,
+        shiftKey: false,
+        ctrlKey: false,
+      } as PointerEvent);
+      result.current.handleSelectionPointerMove(72, 12, {} as PointerEvent);
+      result.current.handleSelectionPointerMove(72, 72, {} as PointerEvent);
+    });
+
+    await act(async () => {
+      await result.current.commitSelectionCreationPath([
+        { x: 12, y: 12, type: 'freehand' },
+        { x: 72, y: 12, type: 'freehand' },
+        { x: 72, y: 72, type: 'freehand' },
+        { x: 12, y: 72, type: 'freehand' },
+        { x: 12, y: 12, type: 'freehand' },
+      ]);
+    });
+
+    const state = useSelectionStore.getState();
+    expect(state.hasSelection).toBe(true);
+    expect(state.isCreating).toBe(false);
+    expect(state.selectionPath.length).toBeGreaterThan(0);
+  });
 });

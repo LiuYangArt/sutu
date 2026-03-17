@@ -447,4 +447,139 @@ describe('StrokeSplineOverlay', () => {
     expect(closedInput).not.toBeNull();
     expect(closedInput?.disabled).toBe(true);
   });
+
+  it('renders lasso spline actions, hides closed toggle, and forwards shift-click circle conversion', () => {
+    const onCircleAction = vi.fn();
+    const onPolygonAction = vi.fn();
+    const onToStroke = vi.fn();
+
+    const { container, getByRole } = render(
+      <StrokeSplineOverlay
+        spline={spline}
+        frameBounds={frameBounds}
+        status="editing"
+        scale={2}
+        offsetX={10}
+        offsetY={20}
+        commitLabel="Commit"
+        cancelLabel="Cancel"
+        closedLabel="Closed"
+        circleLabel="Circle"
+        isCircleMode={false}
+        canConvertToCircle={false}
+        showClosedToggle={false}
+        onCommit={vi.fn()}
+        onCancel={vi.fn()}
+        onClosedChange={vi.fn()}
+        onCircleModeChange={vi.fn()}
+        onCircleAction={onCircleAction}
+        polygonLabel="Polygon"
+        onPolygonAction={onPolygonAction}
+        toStrokeLabel="To Stroke Spline"
+        onToStroke={onToStroke}
+        onBeginTransformDrag={vi.fn(() => true)}
+        onUpdateTransformDrag={vi.fn(() => true)}
+        onFinishTransformDrag={vi.fn(() => true)}
+        onMoveAnchor={vi.fn()}
+        onMoveHandle={vi.fn()}
+      />
+    );
+
+    expect(container.querySelector('.stroke-spline-overlay__closed-toggle')).toBeNull();
+
+    const circleButton = container.querySelector(
+      '.stroke-spline-overlay__button--circle'
+    ) as HTMLButtonElement | null;
+    expect(circleButton).not.toBeNull();
+    fireEvent.click(circleButton!, { shiftKey: true });
+    expect(onCircleAction).toHaveBeenCalledWith(true);
+
+    const polygonButton = getByRole('button', { name: 'Polygon' });
+    fireEvent.pointerDown(polygonButton, {
+      pointerId: 11,
+      clientX: 100,
+      clientY: 100,
+      buttons: 1,
+    });
+    fireEvent.pointerUp(polygonButton, {
+      pointerId: 11,
+      clientX: 100,
+      clientY: 100,
+      buttons: 0,
+    });
+    expect(onPolygonAction).toHaveBeenCalledWith(false);
+
+    fireEvent.click(getByRole('button', { name: 'To Stroke Spline' }));
+    expect(onToStroke).toHaveBeenCalledTimes(1);
+  });
+
+  it('supports polygon drag adjustments without firing plain click conversion', () => {
+    const onPolygonAction = vi.fn();
+    const onBeginPolygonDrag = vi.fn();
+    const onUpdatePolygonDrag = vi.fn();
+    const onFinishPolygonDrag = vi.fn();
+
+    const { getByRole } = render(
+      <StrokeSplineOverlay
+        spline={spline}
+        frameBounds={frameBounds}
+        status="editing"
+        scale={2}
+        offsetX={10}
+        offsetY={20}
+        commitLabel="Commit"
+        cancelLabel="Cancel"
+        closedLabel="Closed"
+        circleLabel="Circle"
+        isCircleMode={false}
+        canConvertToCircle={false}
+        showClosedToggle={false}
+        onCommit={vi.fn()}
+        onCancel={vi.fn()}
+        onClosedChange={vi.fn()}
+        onCircleModeChange={vi.fn()}
+        polygonLabel="Polygon"
+        onPolygonAction={onPolygonAction}
+        onBeginPolygonDrag={onBeginPolygonDrag}
+        onUpdatePolygonDrag={onUpdatePolygonDrag}
+        onFinishPolygonDrag={onFinishPolygonDrag}
+        onBeginTransformDrag={vi.fn(() => true)}
+        onUpdateTransformDrag={vi.fn(() => true)}
+        onFinishTransformDrag={vi.fn(() => true)}
+        onMoveAnchor={vi.fn()}
+        onMoveHandle={vi.fn()}
+      />
+    );
+
+    const polygonButton = getByRole('button', { name: 'Polygon' });
+    dispatchPointerEvent(polygonButton, 'pointerdown', {
+      pointerId: 21,
+      clientX: 100,
+      clientY: 120,
+      buttons: 1,
+    });
+    const polygonMoveEvent = new MouseEvent('pointermove', {
+      bubbles: true,
+      clientX: 128,
+      clientY: 120,
+      shiftKey: true,
+    });
+    Object.defineProperty(polygonMoveEvent, 'pointerId', { value: 21 });
+    Object.defineProperty(polygonMoveEvent, 'buttons', { value: 1 });
+    polygonButton.dispatchEvent(polygonMoveEvent);
+    const polygonUpEvent = new MouseEvent('pointerup', {
+      bubbles: true,
+      clientX: 128,
+      clientY: 120,
+      shiftKey: true,
+    });
+    Object.defineProperty(polygonUpEvent, 'pointerId', { value: 21 });
+    Object.defineProperty(polygonUpEvent, 'buttons', { value: 0 });
+    polygonButton.dispatchEvent(polygonUpEvent);
+
+    expect(onBeginPolygonDrag).toHaveBeenCalledTimes(1);
+    expect(onUpdatePolygonDrag).toHaveBeenCalledWith(28, true);
+    expect(onFinishPolygonDrag).toHaveBeenCalledTimes(1);
+    expect(onPolygonAction).not.toHaveBeenCalled();
+  });
 });
