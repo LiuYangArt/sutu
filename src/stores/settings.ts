@@ -19,6 +19,7 @@ import {
   buildRecentFilesWith,
   buildRecentFilesWithout,
   clampAutosaveIntervalMinutes,
+  clampDesktopWorkspaceCheckpointLimit,
   clampSelectionAutoFillOpacity,
   clampSplineHoldToEditDurationSec,
   clampTabletBrushSpeedSmoothingSamples,
@@ -304,6 +305,14 @@ export const useSettingsStore = create<SettingsState>()(
       const normalized = clampAutosaveIntervalMinutes(minutes);
       set((state) => {
         state.general.autosaveIntervalMinutes = normalized;
+      });
+      debouncedSave(() => get()._saveSettings());
+    },
+
+    setDesktopWorkspaceCheckpointLimit: (count) => {
+      const normalized = clampDesktopWorkspaceCheckpointLimit(count);
+      set((state) => {
+        state.general.desktopWorkspaceCheckpointLimit = normalized;
       });
       debouncedSave(() => get()._saveSettings());
     },

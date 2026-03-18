@@ -115,6 +115,7 @@ export function createDefaultPersistedSettings(): PersistedSettings {
       language: 'en-US',
       languageMode: 'auto',
       autosaveIntervalMinutes: 10,
+      desktopWorkspaceCheckpointLimit: 3,
       enableContinuousWebDraftAutosave: true,
       webDraftAutosaveIntervalSeconds: 10,
       openLastFileOnStartup: true,

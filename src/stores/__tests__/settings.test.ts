@@ -66,6 +66,7 @@ describe('settings store newFile persistence', () => {
         language: 'en-US',
         languageMode: 'auto',
         autosaveIntervalMinutes: 10,
+        desktopWorkspaceCheckpointLimit: 3,
         enableContinuousWebDraftAutosave: true,
         webDraftAutosaveIntervalSeconds: 10,
         openLastFileOnStartup: true,
@@ -137,6 +138,7 @@ describe('settings store newFile persistence', () => {
     expect(state.brush.splineHoldToEditDurationSec).toBe(1);
     expect('colorBlendMode' in (state.brush as unknown as Record<string, unknown>)).toBe(false);
     expect(state.general.autosaveIntervalMinutes).toBe(10);
+    expect(state.general.desktopWorkspaceCheckpointLimit).toBe(3);
     expect(state.general.enableContinuousWebDraftAutosave).toBe(true);
     expect(state.general.webDraftAutosaveIntervalSeconds).toBe(10);
     expect(state.general.openLastFileOnStartup).toBe(true);
@@ -303,6 +305,7 @@ describe('settings store newFile persistence', () => {
     expect(state.general.language).toBe('en-US');
     expect(state.general.languageMode).toBe('auto');
     expect(state.general.autosaveIntervalMinutes).toBe(6);
+    expect(state.general.desktopWorkspaceCheckpointLimit).toBe(3);
     expect(state.general.enableContinuousWebDraftAutosave).toBe(true);
     expect(state.general.webDraftAutosaveIntervalSeconds).toBe(10);
     expect(state.general.openLastFileOnStartup).toBe(false);
@@ -326,6 +329,7 @@ describe('settings store newFile persistence', () => {
     expect(state.general.language).toBe('zh-CN');
     expect(state.general.languageMode).toBe('manual');
     expect(state.general.autosaveIntervalMinutes).toBe(7);
+    expect(state.general.desktopWorkspaceCheckpointLimit).toBe(3);
   });
 
   it('persists general settings fields', async () => {
@@ -362,6 +366,7 @@ describe('settings store newFile persistence', () => {
         language?: string;
         languageMode?: string;
         autosaveIntervalMinutes?: number;
+        desktopWorkspaceCheckpointLimit?: number;
         enableContinuousWebDraftAutosave?: boolean;
         webDraftAutosaveIntervalSeconds?: number;
         openLastFileOnStartup?: boolean;
@@ -389,6 +394,7 @@ describe('settings store newFile persistence', () => {
       };
     };
     expect(parsed.general?.autosaveIntervalMinutes).toBe(15);
+    expect(parsed.general?.desktopWorkspaceCheckpointLimit).toBe(3);
     expect(parsed.general?.enableContinuousWebDraftAutosave).toBe(false);
     expect(parsed.general?.webDraftAutosaveIntervalSeconds).toBe(12);
     expect(parsed.general?.openLastFileOnStartup).toBe(false);

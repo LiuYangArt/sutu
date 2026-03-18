@@ -28,17 +28,20 @@ import { useFileStore } from '@/stores/file';
 import { useDocumentStore } from '@/stores/document';
 import { useI18n } from '@/i18n';
 import { useShortcutLabel } from '@/shortcuts/store';
+import { isTauriRuntime } from '@/platform/runtime';
+import type { WorkspaceCheckpointSummary } from '@/platform/workspace/types';
 import { GradientToolIcon } from '@/components/common/GradientToolIcon';
 import { BrushToolbar } from './BrushToolbar';
 import { GradientToolbar } from './GradientToolbar';
 import { SelectionToolbar } from './SelectionToolbar';
 import { ZoomToolOptions } from './ZoomToolOptions';
 import { TransformToolbar } from './TransformToolbar';
+import { WorkspaceCheckpointSubmenu } from './WorkspaceCheckpointSubmenu';
 import './Toolbar.css';
 
 /** Common icon props for toolbar icons */
 const ICON_PROPS = { size: 18, strokeWidth: 1.5 } as const;
-type AppMenuSubmenu = 'none' | 'openRecent' | 'panels';
+type AppMenuSubmenu = 'none' | 'openRecent' | 'restoreCheckpoint' | 'panels';
 
 function getFileNameFromPath(path: string): string {
   const fileName = path.split(/[\\/]/).pop()?.trim();
@@ -47,10 +50,15 @@ function getFileNameFromPath(path: string): string {
 
 /** App Menu component */
 function AppMenu(): JSX.Element {
-  const { t } = useI18n();
+  const { t, currentLocale } = useI18n();
   const [isOpen, setIsOpen] = useState(false);
   const [activeSubmenu, setActiveSubmenu] = useState<AppMenuSubmenu>('none');
+  const [workspaceCheckpoints, setWorkspaceCheckpoints] = useState<WorkspaceCheckpointSummary[]>(
+    []
+  );
+  const [workspaceCheckpointLoading, setWorkspaceCheckpointLoading] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+  const isDesktopRuntime = isTauriRuntime();
 
   // Floating panels shown in menu.
   const brushPanel = usePanelStore((s) => s.panels['brush-panel']);
@@ -68,6 +76,8 @@ function AppMenu(): JSX.Element {
   const fileSave = useFileStore((s) => s.save);
   const fileOpen = useFileStore((s) => s.open);
   const fileOpenPath = useFileStore((s) => s.openPath);
+  const listWorkspaceCheckpoints = useFileStore((s) => s.listDesktopWorkspaceCheckpoints);
+  const openWorkspaceCheckpoint = useFileStore((s) => s.openDesktopWorkspaceCheckpoint);
   const isSaving = useFileStore((s) => s.isSaving);
   const isLoading = useFileStore((s) => s.isLoading);
   const isDirty = useDocumentStore((s) => s.isDirty);
@@ -146,6 +156,27 @@ function AppMenu(): JSX.Element {
       rememberAsLastSaved: true,
       clearUnsavedTemp: true,
     });
+  };
+
+  const handleOpenCheckpointSubmenu = async () => {
+    setActiveSubmenu('restoreCheckpoint');
+    if (!isDesktopRuntime) {
+      setWorkspaceCheckpoints([]);
+      return;
+    }
+    setWorkspaceCheckpointLoading(true);
+    try {
+      const checkpoints = await listWorkspaceCheckpoints();
+      setWorkspaceCheckpoints(checkpoints);
+    } finally {
+      setWorkspaceCheckpointLoading(false);
+    }
+  };
+
+  const handleOpenWorkspaceCheckpoint = async (checkpointId: string) => {
+    setIsOpen(false);
+    setActiveSubmenu('none');
+    await openWorkspaceCheckpoint(checkpointId);
   };
 
   function handleNew(): void {
@@ -231,6 +262,23 @@ function AppMenu(): JSX.Element {
               </div>
             )}
           </div>
+
+          {isDesktopRuntime ? (
+            <WorkspaceCheckpointSubmenu
+              checkpoints={workspaceCheckpoints}
+              currentLocale={currentLocale}
+              emptyLabel={t('toolbar.menu.noCheckpoints')}
+              isLoading={isLoading}
+              isMenuLoading={workspaceCheckpointLoading}
+              isOpen={activeSubmenu === 'restoreCheckpoint'}
+              loadingLabel={t('toolbar.menu.loadingCheckpoints')}
+              menuLabel={t('toolbar.menu.restoreCheckpoint')}
+              onClose={() => setActiveSubmenu('none')}
+              onOpen={() => void handleOpenCheckpointSubmenu()}
+              onRestore={(checkpointId) => void handleOpenWorkspaceCheckpoint(checkpointId)}
+              untitledLabel={t('toolbar.menu.checkpointUntitled')}
+            />
+          ) : null}
 
           <button className="menu-item" onClick={handleSave} disabled={isSaving}>
             <Save size={16} />

@@ -26,6 +26,7 @@ import { ShortcutKeysSettings } from './ShortcutKeysSettings';
 import { BridgeSettings } from './BridgeSettings';
 import { AboutSettings } from './AboutSettings';
 import { TabletSettings } from './SettingsPanelTabletSettings';
+import { SettingsNumberInputRow } from './SettingsNumberInputRow';
 import './SettingsPanel.css';
 
 // Tab configuration
@@ -81,6 +82,14 @@ interface SettingsScrollDragState {
 function parsePixels(value: string): number {
   const parsed = Number.parseFloat(value);
   return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function parsePositiveIntegerInput(value: string): number | null {
+  const parsed = Number.parseInt(value, 10);
+  if (!Number.isFinite(parsed) || parsed < 1) {
+    return null;
+  }
+  return Math.max(1, parsed);
 }
 
 function isPointerOnElementScrollbar(
@@ -270,6 +279,9 @@ function AppearanceSettings() {
 function GeneralSettings() {
   const general = useSettingsStore((s) => s.general);
   const setAutosaveIntervalMinutes = useSettingsStore((s) => s.setAutosaveIntervalMinutes);
+  const setDesktopWorkspaceCheckpointLimit = useSettingsStore(
+    (s) => s.setDesktopWorkspaceCheckpointLimit
+  );
   const setEnableContinuousWebDraftAutosave = useSettingsStore(
     (s) => s.setEnableContinuousWebDraftAutosave
   );
@@ -280,6 +292,9 @@ function GeneralSettings() {
   const { t, availableLocales } = useI18n();
   const isWebRuntime = !isTauriRuntime();
   const [intervalInput, setIntervalInput] = useState(String(general.autosaveIntervalMinutes));
+  const [desktopCheckpointLimitInput, setDesktopCheckpointLimitInput] = useState(
+    String(general.desktopWorkspaceCheckpointLimit)
+  );
   const [webDraftIntervalInput, setWebDraftIntervalInput] = useState(
     String(general.webDraftAutosaveIntervalSeconds)
   );
@@ -292,29 +307,43 @@ function GeneralSettings() {
   }, [general.autosaveIntervalMinutes]);
 
   useEffect(() => {
+    setDesktopCheckpointLimitInput(String(general.desktopWorkspaceCheckpointLimit));
+  }, [general.desktopWorkspaceCheckpointLimit]);
+
+  useEffect(() => {
     setWebDraftIntervalInput(String(general.webDraftAutosaveIntervalSeconds));
   }, [general.webDraftAutosaveIntervalSeconds]);
 
   const commitInterval = () => {
-    const parsed = Number.parseInt(intervalInput, 10);
-    if (!Number.isFinite(parsed) || parsed < 1) {
+    const parsed = parsePositiveIntegerInput(intervalInput);
+    if (parsed === null) {
       setIntervalInput(String(general.autosaveIntervalMinutes));
       return;
     }
-    const normalized = Math.max(1, parsed);
-    setAutosaveIntervalMinutes(normalized);
-    setIntervalInput(String(normalized));
+    setAutosaveIntervalMinutes(parsed);
+    setIntervalInput(String(parsed));
+  };
+
+  const commitDesktopWorkspaceCheckpointLimit = () => {
+    const parsed = parsePositiveIntegerInput(desktopCheckpointLimitInput);
+    if (parsed === null) {
+      setDesktopCheckpointLimitInput(String(general.desktopWorkspaceCheckpointLimit));
+      return;
+    }
+    setDesktopWorkspaceCheckpointLimit(parsed);
+    setDesktopCheckpointLimitInput(
+      String(useSettingsStore.getState().general.desktopWorkspaceCheckpointLimit)
+    );
   };
 
   const commitWebDraftInterval = () => {
-    const parsed = Number.parseInt(webDraftIntervalInput, 10);
-    if (!Number.isFinite(parsed) || parsed < 1) {
+    const parsed = parsePositiveIntegerInput(webDraftIntervalInput);
+    if (parsed === null) {
       setWebDraftIntervalInput(String(general.webDraftAutosaveIntervalSeconds));
       return;
     }
-    const normalized = Math.max(1, parsed);
-    setWebDraftAutosaveIntervalSeconds(normalized);
-    setWebDraftIntervalInput(String(normalized));
+    setWebDraftAutosaveIntervalSeconds(parsed);
+    setWebDraftIntervalInput(String(parsed));
   };
 
   return (
@@ -345,23 +374,24 @@ function GeneralSettings() {
       <div className="settings-section">
         <label className="settings-label">{t('settings.general.autoSave')}</label>
         {!isWebRuntime ? (
-          <div className="settings-row">
-            <span className="settings-description">{t('settings.general.autoSaveDesc')}</span>
-            <input
-              type="number"
+          <>
+            <SettingsNumberInputRow
+              description={t('settings.general.autoSaveDesc')}
               min={1}
-              step={1}
-              className="settings-number-input"
+              onCommit={commitInterval}
+              onValueChange={setIntervalInput}
               value={intervalInput}
-              onChange={(e) => setIntervalInput(e.target.value)}
-              onBlur={commitInterval}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  commitInterval();
-                }
-              }}
             />
-          </div>
+            <SettingsNumberInputRow
+              ariaLabel={t('settings.general.desktopWorkspaceCheckpointLimit')}
+              description={t('settings.general.desktopWorkspaceCheckpointLimitDesc')}
+              max={10}
+              min={1}
+              onCommit={commitDesktopWorkspaceCheckpointLimit}
+              onValueChange={setDesktopCheckpointLimitInput}
+              value={desktopCheckpointLimitInput}
+            />
+          </>
         ) : null}
         {isWebRuntime ? (
           <>
@@ -384,26 +414,14 @@ function GeneralSettings() {
                 {t('settings.general.continuousWebDraftAutosaveDesc')}
               </span>
             </div>
-            <div className="settings-row">
-              <span className="settings-description">
-                {t('settings.general.webDraftAutosaveIntervalSecondsDesc')}
-              </span>
-              <input
-                type="number"
-                min={1}
-                step={1}
-                className="settings-number-input"
-                value={webDraftIntervalInput}
-                onChange={(e) => setWebDraftIntervalInput(e.target.value)}
-                onBlur={commitWebDraftInterval}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    commitWebDraftInterval();
-                  }
-                }}
-                aria-label={t('settings.general.webDraftAutosaveIntervalSeconds')}
-              />
-            </div>
+            <SettingsNumberInputRow
+              ariaLabel={t('settings.general.webDraftAutosaveIntervalSeconds')}
+              description={t('settings.general.webDraftAutosaveIntervalSecondsDesc')}
+              min={1}
+              onCommit={commitWebDraftInterval}
+              onValueChange={setWebDraftIntervalInput}
+              value={webDraftIntervalInput}
+            />
           </>
         ) : null}
       </div>

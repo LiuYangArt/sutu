@@ -248,6 +248,11 @@ export function clampAutosaveIntervalMinutes(value: number): number {
   return Math.max(1, Math.floor(value));
 }
 
+export function clampDesktopWorkspaceCheckpointLimit(value: number): number {
+  if (!Number.isFinite(value)) return 3;
+  return Math.max(1, Math.min(10, Math.floor(value)));
+}
+
 export function clampWebDraftAutosaveIntervalSeconds(value: number): number {
   if (!Number.isFinite(value)) return 10;
   return Math.max(1, Math.floor(value));
@@ -440,6 +445,10 @@ export function mergeLoadedSettings(loaded: Partial<PersistedSettings>): {
       ),
       autosaveIntervalMinutes: clampAutosaveIntervalMinutes(
         loaded.general.autosaveIntervalMinutes ?? defaults.general.autosaveIntervalMinutes
+      ),
+      desktopWorkspaceCheckpointLimit: clampDesktopWorkspaceCheckpointLimit(
+        loaded.general.desktopWorkspaceCheckpointLimit ??
+          defaults.general.desktopWorkspaceCheckpointLimit
       ),
       enableContinuousWebDraftAutosave: normalizeBoolean(
         loaded.general.enableContinuousWebDraftAutosave,

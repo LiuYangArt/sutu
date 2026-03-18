@@ -11,7 +11,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 use tauri::{AppHandle, Emitter};
 
 mod commands_brush_and_io;
+mod commands_workspace;
 pub use commands_brush_and_io::*;
+pub use commands_workspace::*;
 
 #[cfg(test)]
 use crate::abr::import_shared::build_preset_with_id;
