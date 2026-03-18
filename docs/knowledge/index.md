@@ -39,6 +39,7 @@
 
 ## 当前功能目录
 
+- `desktop-workspace-checkpoint-recovery`：桌面端查看并恢复自动保存 Checkpoint，支持启动时优先恢复最近进度
 - `blender-bridge`：接收 Blender 插件画面并自动更新到专用图层
 - `nano-banana-ai`：通过外部 AI Provider 生成图片并导入新图层
 - `tiling-painting`：做无缝平铺绘制，并可打开 3×3 平铺预览
@@ -56,5 +57,5 @@
 ## 当前状态
 
 - 知识库目录已初始化
-- 13 个高频功能已按当前实现建立基线（最近一次增量：样条编辑的简单弧线锚点收敛行为）
+- 14 个高频功能已按当前实现建立基线（最近一次增量：桌面 Workspace Checkpoint 恢复）
 - 后续可继续补：移动、新建文件、快捷键设置等功能
