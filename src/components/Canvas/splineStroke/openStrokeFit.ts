@@ -5,6 +5,7 @@ import {
   type OpenStrokeArcLengthInfo,
   type OpenStrokePoint,
 } from './openStrokeResample';
+import { seedDominantWaveTurnGroupAnchors } from './openStrokeWaveSeed';
 import type { SplineAnchor, SplineAnchorRole } from './types';
 
 interface SegmentPointError {
@@ -22,6 +23,12 @@ interface SplineSegmentError {
   pointErrors: SegmentPointError[];
 }
 
+interface TurnCandidate {
+  index: number;
+  score: number;
+  signedTurn: number;
+}
+
 export interface OpenStrokeFitMetrics {
   maxFitErrorPx: number;
   meanFitErrorPx: number;
@@ -33,8 +40,14 @@ export interface OpenStrokeFitMetrics {
 export interface OpenStrokeFitResult {
   anchorIndices: number[];
   fitPoints: OpenStrokePoint[];
+  roles: SplineAnchorRole[];
   metrics: OpenStrokeFitMetrics;
   softBudgetExceeded: boolean;
+}
+
+interface OpenFitThresholds {
+  maxErrorPx: number;
+  meanErrorPx: number;
 }
 
 const SEGMENT_SAMPLE_COUNT = 24;
@@ -44,6 +57,9 @@ const SIMPLE_ARC_OPPOSING_CHORD_SIDE_RATIO_MAX = 0.18;
 const SIMPLE_ARC_MIN_DEVIATION_PX = 6;
 const SIMPLE_ARC_TOTAL_TURN_MIN_RAD = 0.28;
 const SIMPLE_ARC_TOTAL_TURN_MAX_RAD = Math.PI * 2.35;
+const TURN_CANDIDATE_MIN_ANGLE_RAD = 0.08;
+const TURN_CANDIDATE_SELECTION_RATIO = 0.72;
+const SIMPLE_WAVE_SIDE_RATIO_MIN = 0.32;
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
@@ -99,6 +115,102 @@ function computeSignedTurn(
     return 0;
   }
   return Math.atan2(inDx * outDy - inDy * outDx, inDx * outDx + inDy * outDy);
+}
+
+function buildTurnCandidates(points: readonly OpenStrokePoint[]): TurnCandidate[] {
+  if (points.length <= 2) {
+    return [];
+  }
+
+  const candidates: TurnCandidate[] = [];
+  for (let index = 1; index < points.length - 1; index += 1) {
+    const previous = points[index - 1]!;
+    const point = points[index]!;
+    const next = points[index + 1]!;
+    const signedTurn = computeSignedTurn(previous, point, next);
+    const absTurn = Math.abs(signedTurn);
+    if (absTurn < TURN_CANDIDATE_MIN_ANGLE_RAD) {
+      continue;
+    }
+    const previousDistance = distanceBetweenOpenStrokePoints(previous, point);
+    const nextDistance = distanceBetweenOpenStrokePoints(point, next);
+    const bendDistance = perpendicularDistanceToChord(point, previous, next);
+    candidates.push({
+      index,
+      signedTurn,
+      score: absTurn * Math.min(previousDistance, nextDistance) + bendDistance * 0.45,
+    });
+  }
+
+  return candidates.sort((left, right) => right.score - left.score);
+}
+
+function seedDominantWaveAnchors(
+  points: readonly OpenStrokePoint[],
+  minAnchorSpacingPx: number,
+  arcInfo: OpenStrokeArcLengthInfo,
+  maxInteriorAnchors: number
+): number[] | null {
+  const waveAnchorIndices = seedDominantWaveTurnGroupAnchors(
+    points,
+    arcInfo,
+    minAnchorSpacingPx,
+    maxInteriorAnchors,
+    (anchorIndices, roles) => measureSplineFitError(points, anchorIndices, roles)
+  );
+  if (waveAnchorIndices) {
+    return waveAnchorIndices;
+  }
+
+  const start = points[0]!;
+  const end = points[points.length - 1]!;
+  let positiveIndex = -1;
+  let positiveDeviation = 0;
+  let negativeIndex = -1;
+  let negativeDeviation = 0;
+
+  for (let index = 1; index < points.length - 1; index += 1) {
+    const signedDeviation = computeSignedChordDistance(points[index]!, start, end);
+    if (signedDeviation > positiveDeviation) {
+      positiveDeviation = signedDeviation;
+      positiveIndex = index;
+    }
+    if (-signedDeviation > negativeDeviation) {
+      negativeDeviation = -signedDeviation;
+      negativeIndex = index;
+    }
+  }
+
+  if (positiveIndex < 0 || negativeIndex < 0) {
+    return null;
+  }
+
+  const dominantDeviation = Math.max(positiveDeviation, negativeDeviation);
+  const secondaryDeviation = Math.min(positiveDeviation, negativeDeviation);
+  if (
+    dominantDeviation < Math.max(SIMPLE_ARC_MIN_DEVIATION_PX, minAnchorSpacingPx * 0.55) ||
+    secondaryDeviation <
+      Math.max(SIMPLE_ARC_MIN_DEVIATION_PX, dominantDeviation * SIMPLE_WAVE_SIDE_RATIO_MIN)
+  ) {
+    return null;
+  }
+
+  const leftIndex = Math.min(positiveIndex, negativeIndex);
+  const rightIndex = Math.max(positiveIndex, negativeIndex);
+  const leftArcDistance = arcInfo.cumulative[leftIndex] ?? 0;
+  const rightArcDistance = arcInfo.cumulative[rightIndex] ?? 0;
+  const midArcDistance = rightArcDistance - leftArcDistance;
+  const startGap = leftArcDistance;
+  const endGap = (arcInfo.total ?? 0) - rightArcDistance;
+  if (
+    startGap < Math.max(8, minAnchorSpacingPx * 0.8) ||
+    endGap < Math.max(8, minAnchorSpacingPx * 0.8) ||
+    midArcDistance < Math.max(8, minAnchorSpacingPx * 1.1)
+  ) {
+    return null;
+  }
+
+  return ensureUniqueSortedAnchorIndices([0, leftIndex, rightIndex, points.length - 1]);
 }
 
 function shouldKeepMinimalThreeAnchorModel(
@@ -160,15 +272,22 @@ function shouldKeepMinimalThreeAnchorModel(
 
 function resolveErrorThresholds(
   rdpTolerancePx: number,
-  minAnchorSpacingPx: number
+  minAnchorSpacingPx: number,
+  favorMinimalWaveModel: boolean
 ): {
   maxErrorPx: number;
   meanErrorPx: number;
 } {
-  const maxErrorPx = Math.max(rdpTolerancePx, minAnchorSpacingPx * 0.65);
+  const maxErrorPx = Math.max(
+    rdpTolerancePx,
+    minAnchorSpacingPx * (favorMinimalWaveModel ? 0.8 : 0.65)
+  );
   return {
     maxErrorPx,
-    meanErrorPx: Math.max(rdpTolerancePx * 0.45, maxErrorPx * 0.34),
+    meanErrorPx: Math.max(
+      rdpTolerancePx * 0.45,
+      maxErrorPx * (favorMinimalWaveModel ? 0.42 : 0.34)
+    ),
   };
 }
 
@@ -213,29 +332,135 @@ function distanceToPolyline(point: OpenStrokePoint, polyline: readonly OpenStrok
   return bestDistance;
 }
 
-function createOpenPathRoles(anchorCount: number): SplineAnchorRole[] {
-  if (anchorCount <= 0) {
+function createOpenPathRoles(
+  anchorIndices: readonly number[],
+  roleByIndex: ReadonlyMap<number, SplineAnchorRole>
+): SplineAnchorRole[] {
+  if (anchorIndices.length <= 0) {
     return [];
   }
-  return new Array<SplineAnchorRole>(anchorCount)
-    .fill('turn')
-    .map((role, index) => (index === 0 || index === anchorCount - 1 ? 'endpoint' : role));
+  return anchorIndices.map((pointIndex, index) => {
+    if (index === 0 || index === anchorIndices.length - 1) {
+      return 'endpoint';
+    }
+    return roleByIndex.get(pointIndex) ?? 'support';
+  });
+}
+
+function createTurnOnlyRoles(anchorIndices: readonly number[]): SplineAnchorRole[] {
+  return anchorIndices.map((_, index) =>
+    index === 0 || index === anchorIndices.length - 1 ? 'endpoint' : 'turn'
+  );
+}
+
+function mapFitPoints(
+  points: readonly OpenStrokePoint[],
+  anchorIndices: readonly number[]
+): OpenStrokePoint[] {
+  return anchorIndices.map((index) => ({ ...points[index]! }));
+}
+
+function buildOpenFitResult(
+  points: readonly OpenStrokePoint[],
+  anchorIndices: number[],
+  roles: SplineAnchorRole[],
+  metrics: OpenStrokeFitMetrics,
+  softBudgetExceeded: boolean
+): OpenStrokeFitResult {
+  return {
+    anchorIndices,
+    fitPoints: mapFitPoints(points, anchorIndices),
+    roles,
+    metrics,
+    softBudgetExceeded,
+  };
+}
+
+function isWithinThresholds(metrics: OpenStrokeFitMetrics, thresholds: OpenFitThresholds): boolean {
+  return (
+    metrics.maxFitErrorPx <= thresholds.maxErrorPx &&
+    metrics.meanFitErrorPx <= thresholds.meanErrorPx
+  );
 }
 
 function buildAnchorsForOpenStroke(
   points: readonly OpenStrokePoint[],
-  anchorIndices: readonly number[]
+  anchorIndices: readonly number[],
+  roles: readonly SplineAnchorRole[]
 ): SplineAnchor[] {
   const fitPoints = anchorIndices.map((index) => points[index]!);
-  return buildSplineAnchorsFromSourcePoints(
-    fitPoints,
-    createOpenPathRoles(fitPoints.length),
-    false,
-    {
-      sourcePoints: points.map((point) => ({ x: point.x, y: point.y })),
-      sourcePointIndices: [...anchorIndices],
+  return buildSplineAnchorsFromSourcePoints(fitPoints, [...roles], false, {
+    sourcePoints: points.map((point) => ({ x: point.x, y: point.y })),
+    sourcePointIndices: [...anchorIndices],
+  });
+}
+
+export function pruneRedundantSupportAnchors(
+  points: readonly OpenStrokePoint[],
+  anchorIndices: readonly number[],
+  roles: readonly SplineAnchorRole[],
+  thresholds: OpenFitThresholds
+): {
+  anchorIndices: number[];
+  roles: SplineAnchorRole[];
+  metrics: OpenStrokeFitMetrics;
+} {
+  let nextAnchorIndices = [...anchorIndices];
+  let nextRoles = [...roles];
+  let nextMetrics = measureSplineFitError(points, nextAnchorIndices, nextRoles);
+  let changed = true;
+
+  while (changed) {
+    changed = false;
+    for (let index = 1; index < nextAnchorIndices.length - 1; index += 1) {
+      const currentRole = nextRoles[index];
+      const previousPoint = points[nextAnchorIndices[index - 1]!]!;
+      const currentPoint = points[nextAnchorIndices[index]!]!;
+      const nextPoint = points[nextAnchorIndices[index + 1]!]!;
+      const turnAngle = Math.abs(computeSignedTurn(previousPoint, currentPoint, nextPoint));
+      const lowTurnInterior = currentRole === 'turn' && turnAngle < 0.22;
+      if (currentRole !== 'support' && !lowTurnInterior) {
+        continue;
+      }
+
+      const prunedAnchorIndices = nextAnchorIndices.filter(
+        (_, candidateIndex) => candidateIndex !== index
+      );
+      const prunedRoles = nextRoles.filter((_, candidateIndex) => candidateIndex !== index);
+      prunedRoles[0] = 'endpoint';
+      prunedRoles[prunedRoles.length - 1] = 'endpoint';
+
+      const prunedMetrics = measureSplineFitError(points, prunedAnchorIndices, prunedRoles);
+      const prunedWithinThreshold = isWithinThresholds(prunedMetrics, thresholds);
+      const isSupport = currentRole === 'support';
+      const nearEndpoint = index === 1 || index === nextAnchorIndices.length - 2;
+      const pruneDeltaMaxAllowance = isSupport
+        ? Math.max(3.2, thresholds.maxErrorPx * (nearEndpoint ? 0.42 : 0.34))
+        : Math.max(1.2, thresholds.maxErrorPx * 0.12);
+      const pruneDeltaMeanAllowance = isSupport
+        ? Math.max(1.1, thresholds.meanErrorPx * (nearEndpoint ? 0.34 : 0.24))
+        : Math.max(0.35, thresholds.meanErrorPx * 0.14);
+      const prunedNotMateriallyWorse =
+        prunedMetrics.maxFitErrorPx <= nextMetrics.maxFitErrorPx + pruneDeltaMaxAllowance &&
+        prunedMetrics.meanFitErrorPx <= nextMetrics.meanFitErrorPx + pruneDeltaMeanAllowance;
+      if (
+        prunedWithinThreshold ||
+        ((currentRole === 'support' || lowTurnInterior) && prunedNotMateriallyWorse)
+      ) {
+        nextAnchorIndices = prunedAnchorIndices;
+        nextRoles = prunedRoles;
+        nextMetrics = prunedMetrics;
+        changed = true;
+        break;
+      }
     }
-  );
+  }
+
+  return {
+    anchorIndices: nextAnchorIndices,
+    roles: nextRoles,
+    metrics: nextMetrics,
+  };
 }
 
 function buildSegmentPolyline(
@@ -280,22 +505,22 @@ export function seedMinimalOpenAnchors(points: readonly OpenStrokePoint[]): numb
 
 export function fitOpenSplineWithAnchorIndices(
   points: readonly OpenStrokePoint[],
-  anchorIndices: readonly number[]
+  anchorIndices: readonly number[],
+  roles?: readonly SplineAnchorRole[]
 ): OpenStrokeFitResult {
   const resolvedAnchorIndices = ensureUniqueSortedAnchorIndices(anchorIndices);
-  const fitPoints = resolvedAnchorIndices.map((index) => ({ ...points[index]! }));
-  const metrics = measureSplineFitError(points, resolvedAnchorIndices);
-  return {
-    anchorIndices: resolvedAnchorIndices,
-    fitPoints,
-    metrics,
-    softBudgetExceeded: false,
-  };
+  const resolvedRoles =
+    roles && roles.length === resolvedAnchorIndices.length
+      ? [...roles]
+      : createTurnOnlyRoles(resolvedAnchorIndices);
+  const metrics = measureSplineFitError(points, resolvedAnchorIndices, resolvedRoles);
+  return buildOpenFitResult(points, resolvedAnchorIndices, resolvedRoles, metrics, false);
 }
 
 export function measureSplineFitError(
   points: readonly OpenStrokePoint[],
-  anchorIndices: readonly number[]
+  anchorIndices: readonly number[],
+  roles: readonly SplineAnchorRole[]
 ): OpenStrokeFitMetrics {
   if (points.length <= 0 || anchorIndices.length <= 1) {
     return {
@@ -307,7 +532,7 @@ export function measureSplineFitError(
     };
   }
 
-  const anchors = buildAnchorsForOpenStroke(points, anchorIndices);
+  const anchors = buildAnchorsForOpenStroke(points, anchorIndices, roles);
   const segmentErrors: SplineSegmentError[] = [];
   let totalDistance = 0;
   let totalCount = 0;
@@ -365,7 +590,8 @@ export function refineAnchorIndicesByMaxError(
   anchorIndices: readonly number[],
   metrics: OpenStrokeFitMetrics,
   minAnchorSpacingPx: number,
-  arcInfo: OpenStrokeArcLengthInfo
+  arcInfo: OpenStrokeArcLengthInfo,
+  turnCandidates: readonly TurnCandidate[]
 ): number[] | null {
   if (metrics.worstSegmentIndex < 0) {
     return null;
@@ -378,6 +604,29 @@ export function refineAnchorIndicesByMaxError(
   const sortedPointErrors = segment.pointErrors
     .slice()
     .sort((left, right) => right.distancePx - left.distancePx);
+  const bestTurnCandidate = turnCandidates.find((candidate) => {
+    if (candidate.index <= segment.startSourceIndex || candidate.index >= segment.endSourceIndex) {
+      return false;
+    }
+    const leftArcDistance =
+      (arcInfo.cumulative[candidate.index] ?? 0) -
+      (arcInfo.cumulative[segment.startSourceIndex] ?? 0);
+    const rightArcDistance =
+      (arcInfo.cumulative[segment.endSourceIndex] ?? 0) -
+      (arcInfo.cumulative[candidate.index] ?? 0);
+    return (
+      leftArcDistance >= Math.max(1, minAnchorSpacingPx) &&
+      rightArcDistance >= Math.max(1, minAnchorSpacingPx)
+    );
+  });
+  const bestPointError = sortedPointErrors[0];
+  if (
+    bestTurnCandidate &&
+    bestPointError &&
+    bestTurnCandidate.score >= bestPointError.distancePx * TURN_CANDIDATE_SELECTION_RATIO
+  ) {
+    return ensureUniqueSortedAnchorIndices([...anchorIndices, bestTurnCandidate.index]);
+  }
   for (const pointError of sortedPointErrors) {
     const pointIndex = pointError.pointIndex;
     if (pointIndex <= segment.startSourceIndex || pointIndex >= segment.endSourceIndex) {
@@ -416,22 +665,57 @@ export function fitOpenStrokeWithMinimalAnchors(
   const safeMaxAnchors = Math.max(2, maxAnchors);
   const hardBudget = safeMaxAnchors + MAX_SOFT_BUDGET_OVERFLOW;
   const arcInfo = buildOpenStrokeArcLengthInfo(points);
-  let anchorIndices = seedMinimalOpenAnchors(points);
+  const turnCandidates = buildTurnCandidates(points);
+  const seededWaveIndices = seedDominantWaveAnchors(
+    points,
+    minAnchorSpacingPx,
+    arcInfo,
+    Math.max(1, hardBudget - 2)
+  );
+  const favorMinimalWaveModel = Array.isArray(seededWaveIndices) && seededWaveIndices.length <= 5;
+  if (Array.isArray(seededWaveIndices) && seededWaveIndices.length >= 4) {
+    const roles = createTurnOnlyRoles(seededWaveIndices);
+    const metrics = measureSplineFitError(points, seededWaveIndices, roles);
+    return buildOpenFitResult(
+      points,
+      seededWaveIndices,
+      roles,
+      metrics,
+      seededWaveIndices.length > safeMaxAnchors
+    );
+  }
+  let anchorIndices = seededWaveIndices ?? seedMinimalOpenAnchors(points);
+  const roleByIndex = new Map<number, SplineAnchorRole>();
+  for (let index = 0; index < anchorIndices.length; index += 1) {
+    const pointIndex = anchorIndices[index]!;
+    if (index === 0 || index === anchorIndices.length - 1) {
+      roleByIndex.set(pointIndex, 'endpoint');
+      continue;
+    }
+    roleByIndex.set(pointIndex, 'turn');
+  }
+  const buildRoles = () => createOpenPathRoles(anchorIndices, roleByIndex);
+  if (favorMinimalWaveModel) {
+    const roles = createTurnOnlyRoles(anchorIndices);
+    const metrics = measureSplineFitError(points, anchorIndices, roles);
+    return buildOpenFitResult(points, anchorIndices, roles, metrics, false);
+  }
   if (
     anchorIndices.length === 3 &&
     shouldKeepMinimalThreeAnchorModel(points, anchorIndices[1]!, minAnchorSpacingPx)
   ) {
-    const metrics = measureSplineFitError(points, anchorIndices);
-    return {
-      anchorIndices,
-      fitPoints: anchorIndices.map((index) => ({ ...points[index]! })),
-      metrics,
-      softBudgetExceeded: false,
-    };
+    const roles = buildRoles();
+    const metrics = measureSplineFitError(points, anchorIndices, roles);
+    return buildOpenFitResult(points, anchorIndices, roles, metrics, false);
   }
 
-  const thresholds = resolveErrorThresholds(rdpTolerancePx, minAnchorSpacingPx);
-  let metrics = measureSplineFitError(points, anchorIndices);
+  const thresholds = resolveErrorThresholds(
+    rdpTolerancePx,
+    minAnchorSpacingPx,
+    favorMinimalWaveModel
+  );
+  let roles = buildRoles();
+  let metrics = measureSplineFitError(points, anchorIndices, roles);
 
   while (
     anchorIndices.length < hardBudget &&
@@ -442,19 +726,32 @@ export function fitOpenStrokeWithMinimalAnchors(
       anchorIndices,
       metrics,
       minAnchorSpacingPx,
-      arcInfo
+      arcInfo,
+      turnCandidates
     );
     if (!refined || refined.length === anchorIndices.length) {
       break;
     }
+    const addedIndex = refined.find((index) => !anchorIndices.includes(index));
+    if (typeof addedIndex === 'number') {
+      const addedAsTurn = turnCandidates.some((candidate) => candidate.index === addedIndex);
+      roleByIndex.set(addedIndex, addedAsTurn ? 'turn' : 'support');
+    }
     anchorIndices = refined;
-    metrics = measureSplineFitError(points, anchorIndices);
+    roles = buildRoles();
+    metrics = measureSplineFitError(points, anchorIndices, roles);
   }
 
-  return {
+  const pruned = pruneRedundantSupportAnchors(points, anchorIndices, roles, thresholds);
+  anchorIndices = pruned.anchorIndices;
+  roles = pruned.roles;
+  metrics = pruned.metrics;
+
+  return buildOpenFitResult(
+    points,
     anchorIndices,
-    fitPoints: anchorIndices.map((index) => ({ ...points[index]! })),
+    roles,
     metrics,
-    softBudgetExceeded: anchorIndices.length > safeMaxAnchors,
-  };
+    anchorIndices.length > safeMaxAnchors
+  );
 }

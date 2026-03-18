@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { fitStrokeToCubicSpline } from '../splineStroke/fitStrokeToCubicSpline';
+import { pruneRedundantSupportAnchors } from '../splineStroke/openStrokeFit';
+import { resampleStrokeByArcLength } from '../splineStroke/openStrokeResample';
 import type { StrokeCapturePoint } from '../splineStroke/types';
 import { ARC_CASE_20260314 } from './fixtures/splineArcCase20260314';
 import {
   createCanonicalCArcPoints,
   createCanonicalSArcPoints,
+  createCanonicalTripleWavePoints,
 } from './fixtures/splineDensityFixtures';
 
 function createPoint(x: number, y: number, pressure = 0.5): StrokeCapturePoint {
@@ -21,6 +24,30 @@ function createPoint(x: number, y: number, pressure = 0.5): StrokeCapturePoint {
   };
 }
 
+function smoothOpenPoints(
+  points: Array<{ x: number; y: number }>,
+  passes: number
+): Array<{ x: number; y: number }> {
+  if (passes <= 0 || points.length <= 2) {
+    return points.slice();
+  }
+  let current = points.slice();
+  for (let pass = 0; pass < passes; pass += 1) {
+    current = current.map((point, index) => {
+      if (index === 0 || index === current.length - 1) {
+        return { ...point };
+      }
+      const previous = current[index - 1]!;
+      const next = current[index + 1]!;
+      return {
+        x: previous.x * 0.25 + point.x * 0.5 + next.x * 0.25,
+        y: previous.y * 0.25 + point.y * 0.5 + next.y * 0.25,
+      };
+    });
+  }
+  return current;
+}
+
 describe('fitStrokeToCubicSpline', () => {
   it('keeps only endpoints and major extrema for a simple S stroke', () => {
     const points = createCanonicalSArcPoints(240);
@@ -31,8 +58,7 @@ describe('fitStrokeToCubicSpline', () => {
     });
 
     expect(result.path.closed).toBe(false);
-    expect(result.path.anchors.length).toBeGreaterThanOrEqual(4);
-    expect(result.path.anchors.length).toBeLessThanOrEqual(6);
+    expect(result.path.anchors.length).toBe(4);
     expect(result.path.anchors[0]!.role).toBe('endpoint');
     expect(result.path.anchors[result.path.anchors.length - 1]!.role).toBe('endpoint');
     expect(result.path.anchors.slice(1, -1).every((anchor) => anchor.role === 'turn')).toBe(true);
@@ -337,7 +363,53 @@ describe('fitStrokeToCubicSpline', () => {
     const anchorCounts = results.map((result) => result.path.anchors.length);
 
     expect(new Set(anchorCounts).size).toBe(1);
-    expect(anchorCounts[0]!).toBeGreaterThanOrEqual(4);
-    expect(anchorCounts[0]!).toBeLessThanOrEqual(6);
+    expect(anchorCounts[0]!).toBe(4);
+  });
+
+  it('keeps three-bend open wave anchor count stable across sampling densities', () => {
+    const densities = [60, 120, 240, 480];
+    const results = densities.map((sampleCount) =>
+      fitStrokeToCubicSpline(createCanonicalTripleWavePoints(sampleCount), {
+        maxAnchors: 9,
+        minAnchorSpacingPx: 24,
+        preferNearLoopEllipse: false,
+      })
+    );
+    const anchorCounts = results.map((result) => result.path.anchors.length);
+
+    expect(new Set(anchorCounts).size).toBe(1);
+    expect(anchorCounts[0]!).toBe(5);
+    for (const result of results) {
+      expect(result.path.anchors.map((anchor) => anchor.role)).toEqual([
+        'endpoint',
+        'turn',
+        'turn',
+        'turn',
+        'endpoint',
+      ]);
+    }
+  });
+
+  it('prunes redundant support anchors after fit settles', () => {
+    const smoothed = smoothOpenPoints(
+      resampleStrokeByArcLength(
+        createCanonicalSArcPoints(240).map((point) => ({ x: point.x, y: point.y })),
+        3
+      ),
+      3
+    );
+
+    const pruned = pruneRedundantSupportAnchors(
+      smoothed,
+      [0, 42, 59, 84, 126, 150, 168],
+      ['endpoint', 'turn', 'support', 'turn', 'turn', 'support', 'endpoint'],
+      {
+        maxErrorPx: 19.2,
+        meanErrorPx: 8.1,
+      }
+    );
+
+    expect(pruned.anchorIndices).toEqual([0, 42, 126, 168]);
+    expect(pruned.roles).toEqual(['endpoint', 'turn', 'turn', 'endpoint']);
   });
 });

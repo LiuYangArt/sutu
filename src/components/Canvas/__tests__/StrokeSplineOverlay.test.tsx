@@ -93,7 +93,7 @@ function dispatchPointerEvent(
 }
 
 describe('StrokeSplineOverlay', () => {
-  it('only exposes handles for key turn anchors and keeps events from bubbling to parent canvas', () => {
+  it('exposes handles for all non-endpoint smooth anchors and keeps events from bubbling to parent canvas', () => {
     const onParentPointerDown = vi.fn();
     const onMoveAnchor = vi.fn();
     const onMoveHandle = vi.fn();
@@ -133,7 +133,7 @@ describe('StrokeSplineOverlay', () => {
     vi.spyOn(svg!, 'getBoundingClientRect').mockReturnValue(createDomRect(100, 200, 800, 600));
 
     const handles = container.querySelectorAll('circle.stroke-spline-overlay__handle-point');
-    expect(handles).toHaveLength(2);
+    expect(handles).toHaveLength(4);
 
     const firstHandle = handles[0] as SVGCircleElement;
     fireEvent.pointerDown(firstHandle, { pointerId: 7, clientX: 132, clientY: 226, buttons: 1 });

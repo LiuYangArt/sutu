@@ -781,7 +781,7 @@ export function StrokeSplineOverlay({
           const outY = toScreenY(anchor.handleOut.y, scale, offsetY);
           const isOpenEndpoint =
             !spline.closed && (index === 0 || index === spline.anchors.length - 1);
-          const showHandles = !isOpenEndpoint && anchor.role === 'turn' && anchor.kind === 'smooth';
+          const showHandles = !isOpenEndpoint && anchor.kind === 'smooth';
           const anchorClassName = [
             'stroke-spline-overlay__anchor-point',
             `stroke-spline-overlay__anchor-point--${anchor.role}`,

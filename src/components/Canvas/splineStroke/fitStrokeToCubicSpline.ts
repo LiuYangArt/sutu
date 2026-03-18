@@ -469,9 +469,7 @@ export function fitStrokeToCubicSpline(
   });
   const anchors = buildSplineAnchorsFromSourcePoints(
     openFit.fitPoints.map((point) => ({ x: point.x, y: point.y })),
-    openFit.fitPoints.map((_, index) =>
-      index === 0 || index === openFit.fitPoints.length - 1 ? 'endpoint' : 'turn'
-    ),
+    openFit.roles,
     false,
     {
       sourcePoints: smoothed,

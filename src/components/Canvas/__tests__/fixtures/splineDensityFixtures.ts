@@ -41,3 +41,17 @@ export function createCanonicalSArcPoints(sampleCount: number): StrokeCapturePoi
   points[points.length - 1]!.phase = 'up';
   return points;
 }
+
+export function createCanonicalTripleWavePoints(sampleCount: number): StrokeCapturePoint[] {
+  const count = Math.max(24, sampleCount);
+  const points: StrokeCapturePoint[] = [];
+  for (let index = 0; index <= count; index += 1) {
+    const t = index / count;
+    const x = 20 + t * 420;
+    const y = 180 + Math.sin(t * Math.PI * 3) * 86;
+    points.push(createPoint(x, y, index * 8));
+  }
+  points[0]!.phase = 'down';
+  points[points.length - 1]!.phase = 'up';
+  return points;
+}

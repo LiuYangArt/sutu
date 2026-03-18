@@ -16,8 +16,6 @@ const MIN_HANDLE_LENGTH = 0.01;
 const INTERIOR_HANDLE_MIN_PX = 3.5;
 const INTERIOR_HANDLE_MIN_RATIO = 0.16;
 const HANDLE_LENGTH_MAX_RATIO = 0.9;
-const OPEN_TANGENT_SOURCE_BLEND = 0.65;
-const OPEN_TANGENT_CHORD_BLEND = 0.35;
 const OPEN_CURVATURE_WINDOW_PX = 12;
 const OPEN_CURVATURE_DAMPING = 8;
 const OPEN_CURVATURE_MIN_SCALE = 0.18;
@@ -33,6 +31,22 @@ interface ArcLengthInfo {
 interface HandleLengths {
   handleInLength: number;
   handleOutLength: number;
+}
+
+interface HandleLengthBounds {
+  min: number;
+  max: number;
+}
+
+interface OpenHandleBuildOptions {
+  sourcePoints?: readonly SplineSourcePoint[];
+  sourceIndex?: number;
+}
+
+interface SourceArcContext {
+  arcInfo: ArcLengthInfo;
+  clampedIndex: number;
+  centerArc: number;
 }
 
 function distance(a: SplineSourcePoint, b: SplineSourcePoint): number {
@@ -106,6 +120,19 @@ function buildArcLengthInfo(points: readonly SplineSourcePoint[]): ArcLengthInfo
   return { cumulative, total };
 }
 
+function createSourceArcContext(
+  sourcePoints: readonly SplineSourcePoint[],
+  sourceIndex: number
+): SourceArcContext {
+  const arcInfo = buildArcLengthInfo(sourcePoints);
+  const clampedIndex = clamp(sourceIndex, 0, sourcePoints.length - 1);
+  return {
+    arcInfo,
+    clampedIndex,
+    centerArc: arcInfo.cumulative[clampedIndex] ?? 0,
+  };
+}
+
 function findNearestIndexByArcTarget(
   arcInfo: ArcLengthInfo,
   targetArcLength: number,
@@ -121,6 +148,29 @@ function findNearestIndexByArcTarget(
     }
   }
   return bestIndex;
+}
+
+function resolveHandleLengthBounds(segmentLength: number, maxRatio: number): HandleLengthBounds {
+  const max = Math.max(MIN_HANDLE_LENGTH, segmentLength * maxRatio);
+  return {
+    max,
+    min: Math.min(
+      max,
+      Math.max(MIN_HANDLE_LENGTH, INTERIOR_HANDLE_MIN_PX, segmentLength * INTERIOR_HANDLE_MIN_RATIO)
+    ),
+  };
+}
+
+function createPointAlongTangent(
+  origin: SplineSourcePoint,
+  tangent: SplineSourcePoint,
+  length: number,
+  direction: -1 | 1
+): SplineSourcePoint {
+  return {
+    x: origin.x + tangent.x * length * direction,
+    y: origin.y + tangent.y * length * direction,
+  };
 }
 
 function resolveTurnHandleRatio(
@@ -241,20 +291,22 @@ function evaluateCubicPoint(
 function buildLocalTangent(
   sourcePoints: readonly SplineSourcePoint[],
   sourceIndex: number,
+  point: SplineSourcePoint,
   previousAnchor: SplineSourcePoint,
   nextAnchor: SplineSourcePoint
 ): SplineSourcePoint {
+  const chordTangent = normalizeVector(
+    nextAnchor.x - previousAnchor.x,
+    nextAnchor.y - previousAnchor.y
+  ) ??
+    normalizeVector(nextAnchor.x - point.x, nextAnchor.y - point.y) ??
+    normalizeVector(point.x - previousAnchor.x, point.y - previousAnchor.y) ?? { x: 1, y: 0 };
+
   if (sourcePoints.length <= 2) {
-    return (
-      normalizeVector(nextAnchor.x - previousAnchor.x, nextAnchor.y - previousAnchor.y) ?? {
-        x: 1,
-        y: 0,
-      }
-    );
+    return chordTangent;
   }
 
-  const arcInfo = buildArcLengthInfo(sourcePoints);
-  const centerArc = arcInfo.cumulative[clamp(sourceIndex, 0, sourcePoints.length - 1)] ?? 0;
+  const { arcInfo, centerArc } = createSourceArcContext(sourcePoints, sourceIndex);
   const leftIndex = findNearestIndexByArcTarget(
     arcInfo,
     Math.max(0, centerArc - OPEN_CURVATURE_WINDOW_PX),
@@ -269,25 +321,20 @@ function buildLocalTangent(
     normalizeVector(
       sourcePoints[rightIndex]!.x - sourcePoints[leftIndex]!.x,
       sourcePoints[rightIndex]!.y - sourcePoints[leftIndex]!.y
-    ) ?? normalizeVector(nextAnchor.x - previousAnchor.x, nextAnchor.y - previousAnchor.y);
-  const chordTangent = normalizeVector(
-    nextAnchor.x - previousAnchor.x,
-    nextAnchor.y - previousAnchor.y
-  );
-  if (!localTangent && !chordTangent) {
-    return { x: 1, y: 0 };
-  }
-  if (!chordTangent) {
-    return localTangent ?? { x: 1, y: 0 };
-  }
+    ) ?? chordTangent;
   if (!localTangent) {
     return chordTangent;
   }
+
+  const alignedLocal =
+    dot(localTangent, chordTangent) >= 0
+      ? localTangent
+      : { x: -localTangent.x, y: -localTangent.y };
   return (
     normalizeVector(
-      localTangent.x * OPEN_TANGENT_SOURCE_BLEND + chordTangent.x * OPEN_TANGENT_CHORD_BLEND,
-      localTangent.y * OPEN_TANGENT_SOURCE_BLEND + chordTangent.y * OPEN_TANGENT_CHORD_BLEND
-    ) ?? chordTangent
+      alignedLocal.x * 0.65 + chordTangent.x * 0.35,
+      alignedLocal.y * 0.65 + chordTangent.y * 0.35
+    ) ?? alignedLocal
   );
 }
 
@@ -299,8 +346,7 @@ function computeSideCurvatureDensity(
   if (sourcePoints.length <= 2) {
     return 0;
   }
-  const arcInfo = buildArcLengthInfo(sourcePoints);
-  const centerArc = arcInfo.cumulative[clamp(sourceIndex, 0, sourcePoints.length - 1)] ?? 0;
+  const { arcInfo, centerArc } = createSourceArcContext(sourcePoints, sourceIndex);
   const targetArc =
     side === 'left'
       ? Math.max(0, centerArc - OPEN_CURVATURE_WINDOW_PX)
@@ -331,6 +377,36 @@ function computeSideCurvatureDensity(
   return totalTurn / arcLength;
 }
 
+function computeLocalSourceTurnAngle(
+  sourcePoints: readonly SplineSourcePoint[],
+  sourceIndex: number
+): number {
+  if (sourcePoints.length <= 2) {
+    return 0;
+  }
+  const { arcInfo, clampedIndex, centerArc } = createSourceArcContext(sourcePoints, sourceIndex);
+  const leftIndex = findNearestIndexByArcTarget(
+    arcInfo,
+    Math.max(0, centerArc - OPEN_CURVATURE_WINDOW_PX),
+    Math.max(0, clampedIndex - 1)
+  );
+  const rightIndex = findNearestIndexByArcTarget(
+    arcInfo,
+    Math.min(arcInfo.total, centerArc + OPEN_CURVATURE_WINDOW_PX),
+    Math.min(sourcePoints.length - 1, clampedIndex + 1)
+  );
+  if (leftIndex >= clampedIndex || rightIndex <= clampedIndex || leftIndex === rightIndex) {
+    return 0;
+  }
+  return Math.abs(
+    computeSignedTurn(
+      sourcePoints[leftIndex]!,
+      sourcePoints[clampedIndex]!,
+      sourcePoints[rightIndex]!
+    )
+  );
+}
+
 function resolveHandleLengths(
   previous: SplineSourcePoint,
   point: SplineSourcePoint,
@@ -340,20 +416,8 @@ function resolveHandleLengths(
 ): HandleLengths {
   const previousDistance = distance(previous, point);
   const nextDistance = distance(point, next);
-  const previousMaxLength = Math.max(MIN_HANDLE_LENGTH, previousDistance * HANDLE_LENGTH_MAX_RATIO);
-  const nextMaxLength = Math.max(MIN_HANDLE_LENGTH, nextDistance * HANDLE_LENGTH_MAX_RATIO);
-  const previousMinLength = Math.min(
-    previousMaxLength,
-    Math.max(
-      MIN_HANDLE_LENGTH,
-      INTERIOR_HANDLE_MIN_PX,
-      previousDistance * INTERIOR_HANDLE_MIN_RATIO
-    )
-  );
-  const nextMinLength = Math.min(
-    nextMaxLength,
-    Math.max(MIN_HANDLE_LENGTH, INTERIOR_HANDLE_MIN_PX, nextDistance * INTERIOR_HANDLE_MIN_RATIO)
-  );
+  const previousBounds = resolveHandleLengthBounds(previousDistance, HANDLE_LENGTH_MAX_RATIO);
+  const nextBounds = resolveHandleLengthBounds(nextDistance, HANDLE_LENGTH_MAX_RATIO);
 
   if (!sourcePoints || sourceIndex === undefined) {
     const baseRatio = resolveTurnHandleRatio(
@@ -362,11 +426,18 @@ function resolveHandleLengths(
       nextDistance
     );
     return {
-      handleInLength: clamp(previousDistance * baseRatio, previousMinLength, previousMaxLength),
-      handleOutLength: clamp(nextDistance * baseRatio, nextMinLength, nextMaxLength),
+      handleInLength: clamp(previousDistance * baseRatio, previousBounds.min, previousBounds.max),
+      handleOutLength: clamp(nextDistance * baseRatio, nextBounds.min, nextBounds.max),
     };
   }
 
+  const anchorTurnAngle = computeTurnAngle(previous, point, next);
+  const sourceTurnAngle = computeLocalSourceTurnAngle(sourcePoints, sourceIndex);
+  const baseRatio = resolveTurnHandleRatio(
+    Math.max(anchorTurnAngle, sourceTurnAngle),
+    previousDistance,
+    nextDistance
+  );
   const leftDensity = computeSideCurvatureDensity(sourcePoints, sourceIndex, 'left');
   const rightDensity = computeSideCurvatureDensity(sourcePoints, sourceIndex, 'right');
   const leftScale = clamp(
@@ -380,8 +451,12 @@ function resolveHandleLengths(
     OPEN_CURVATURE_MAX_SCALE
   );
   return {
-    handleInLength: clamp(previousDistance * leftScale, previousMinLength, previousMaxLength),
-    handleOutLength: clamp(nextDistance * rightScale, nextMinLength, nextMaxLength),
+    handleInLength: clamp(
+      previousDistance * baseRatio * leftScale,
+      previousBounds.min,
+      previousBounds.max
+    ),
+    handleOutLength: clamp(nextDistance * baseRatio * rightScale, nextBounds.min, nextBounds.max),
   };
 }
 
@@ -395,6 +470,7 @@ function buildOpenTurnHandles(
   const tangent = buildLocalTangent(
     sourcePoints && sourcePoints.length > 1 ? sourcePoints : [previous, point, next],
     sourceIndex ?? 1,
+    point,
     previous,
     next
   );
@@ -411,14 +487,8 @@ function buildOpenTurnHandles(
     handleOutLength *= OPEN_FOLD_SHRINK_RATIO;
   }
 
-  let handleIn = {
-    x: point.x - tangent.x * handleInLength,
-    y: point.y - tangent.y * handleInLength,
-  };
-  let handleOut = {
-    x: point.x + tangent.x * handleOutLength,
-    y: point.y + tangent.y * handleOutLength,
-  };
+  let handleIn = createPointAlongTangent(point, tangent, handleInLength, -1);
+  let handleOut = createPointAlongTangent(point, tangent, handleOutLength, 1);
 
   const minHandleInLength = Math.max(
     MIN_HANDLE_LENGTH,
@@ -437,24 +507,48 @@ function buildOpenTurnHandles(
     }
     if (handleInLength >= handleOutLength && handleInLength > minHandleInLength) {
       handleInLength = Math.max(minHandleInLength, handleInLength * OPEN_FOLD_SHRINK_RATIO);
-      handleIn = {
-        x: point.x - tangent.x * handleInLength,
-        y: point.y - tangent.y * handleInLength,
-      };
+      handleIn = createPointAlongTangent(point, tangent, handleInLength, -1);
       continue;
     }
     if (handleOutLength > minHandleOutLength) {
       handleOutLength = Math.max(minHandleOutLength, handleOutLength * OPEN_FOLD_SHRINK_RATIO);
-      handleOut = {
-        x: point.x + tangent.x * handleOutLength,
-        y: point.y + tangent.y * handleOutLength,
-      };
+      handleOut = createPointAlongTangent(point, tangent, handleOutLength, 1);
       continue;
     }
     break;
   }
 
   return { handleIn, handleOut };
+}
+
+function buildOpenSupportHandles(
+  previous: SplineSourcePoint,
+  point: SplineSourcePoint,
+  next: SplineSourcePoint
+): { handleIn: SplineSourcePoint; handleOut: SplineSourcePoint } {
+  const tangent = normalizeVector(next.x - previous.x, next.y - previous.y) ??
+    normalizeVector(next.x - point.x, next.y - point.y) ??
+    normalizeVector(point.x - previous.x, point.y - previous.y) ?? { x: 1, y: 0 };
+  const previousDistance = distance(previous, point);
+  const nextDistance = distance(point, next);
+  const previousBounds = resolveHandleLengthBounds(previousDistance, 0.42);
+  const nextBounds = resolveHandleLengthBounds(nextDistance, 0.42);
+  let previousLength = clamp(previousDistance * 0.18, previousBounds.min, previousBounds.max);
+  let nextLength = clamp(nextDistance * 0.18, nextBounds.min, nextBounds.max);
+
+  const prevChord = normalizeVector(point.x - previous.x, point.y - previous.y);
+  const nextChord = normalizeVector(next.x - point.x, next.y - point.y);
+  if (prevChord && dot(scaleVector(tangent, -1), prevChord) < 0) {
+    previousLength = Math.max(previousBounds.min, previousLength * OPEN_FOLD_SHRINK_RATIO);
+  }
+  if (nextChord && dot(tangent, nextChord) < 0) {
+    nextLength = Math.max(nextBounds.min, nextLength * OPEN_FOLD_SHRINK_RATIO);
+  }
+
+  return {
+    handleIn: createPointAlongTangent(point, tangent, previousLength, -1),
+    handleOut: createPointAlongTangent(point, tangent, nextLength, 1),
+  };
 }
 
 function hasMonotonicityFold(
@@ -492,10 +586,7 @@ function buildAnchorHandles(
   role: SplineAnchorRole,
   closed: boolean,
   isEndpoint: boolean,
-  options: {
-    sourcePoints?: readonly SplineSourcePoint[];
-    sourceIndex?: number;
-  }
+  options: OpenHandleBuildOptions
 ): { handleIn: SplineSourcePoint; handleOut: SplineSourcePoint; kind: SplineAnchorKind } {
   if (!closed && isEndpoint) {
     return {
@@ -506,6 +597,12 @@ function buildAnchorHandles(
   }
 
   if (!closed) {
+    if (role === 'support') {
+      return {
+        ...buildOpenSupportHandles(previous, point, next),
+        kind: 'smooth',
+      };
+    }
     return {
       ...buildOpenTurnHandles(previous, point, next, options.sourcePoints, options.sourceIndex),
       kind: 'smooth',
