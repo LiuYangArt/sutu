@@ -63,6 +63,7 @@ dirs = "5"
 sha2 = "0.10"
 hex = "0.4"
 shared_memory = "0.12"
+rusqlite = { version = "0.31", features = ["bundled"] }
 
 # Windows-only tablet/input dependencies
 [target.'cfg(windows)'.dependencies]

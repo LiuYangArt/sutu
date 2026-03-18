@@ -1,22 +1,8 @@
 import { create } from 'zustand';
-import {
-  BaseDirectory,
-  exists,
-  getRuntimeAdapterKind,
-  invoke,
-  join,
-  mkdir,
-  readTextFile,
-  save,
-  open,
-  tempDir,
-  writeFile,
-  writeTextFile,
-} from '@/platform/adapter';
+import { exists, getRuntimeAdapterKind, invoke, save, open, writeFile } from '@/platform/adapter';
 import { useDocumentStore, FileFormat, Layer } from './document';
 import { useSettingsStore } from './settings';
 import { useToastStore } from './toast';
-import { appHyphenStorageKey } from '@/constants/appMeta';
 import { t } from '@/i18n';
 import {
   loadProjectFromFile,
@@ -29,6 +15,12 @@ import type {
   ProjectDataV2,
   ProjectFormat,
 } from '@/platform/formats/types';
+import {
+  getCanvasFlattenedImageBytes,
+  getCanvasLayerBitmapRevision,
+  getCanvasLayerImageBytes,
+  getCanvasThumbnailBytes,
+} from './fileCanvasExport';
 import {
   loadPersistedWebCanvasDraft,
   persistWebCanvasDraft,
@@ -48,23 +40,29 @@ import {
   layerToLayerDataV2,
   layerV2ToLoadImagePayload,
   normalizeOpenPathOptions,
-  parseSessionData,
   resolveSaveTarget,
   resolveWebDraftFormatHint,
 } from './fileStoreUtils';
-
-const SESSION_FILE = 'autosave-session.json';
-const TEMP_AUTOSAVE_FILE_NAME = `${appHyphenStorageKey('autosave')}.ora`;
+import {
+  listDesktopWorkspaceCheckpoints,
+  loadDesktopWorkspaceCheckpoint,
+  loadDesktopWorkspaceRecovery,
+} from './desktopWorkspacePersistence';
+import type { WorkspaceCheckpointSummary } from '@/platform/workspace/types';
+import {
+  createWorkspaceDocumentDescriptor,
+  persistDesktopWorkspaceSnapshot,
+} from './fileDesktopWorkspace';
+import {
+  getLegacyTempAutosavePath,
+  readAutosaveSessionData,
+  updateAutosaveSessionData,
+} from './fileSessionPersistence';
 
 interface FileOperationResult {
   success: boolean;
   path?: string;
   error?: string;
-}
-
-interface AutosaveSessionData {
-  lastSavedPath: string | null;
-  hasUnsavedTemp: boolean;
 }
 
 interface SaveTargetResult {
@@ -78,6 +76,9 @@ interface OpenPathOptions {
   clearUnsavedTemp?: boolean;
   suppressErrorLog?: boolean;
   trackRecent?: boolean;
+  markDocumentDirty?: boolean;
+  filePathOverride?: string | null;
+  fileFormatOverride?: FileFormat | null;
 }
 
 interface SaveTargetOptions {
@@ -86,26 +87,6 @@ interface SaveTargetOptions {
   includeThumbnail?: boolean;
   includeFlattenedImage?: boolean;
 }
-
-const AUTOSAVE_PRIMARY_TARGET_OPTIONS: SaveTargetOptions = {
-  updateDocumentPath: false,
-  markDocumentClean: true,
-  includeThumbnail: false,
-};
-
-const AUTOSAVE_TEMP_TARGET_OPTIONS: SaveTargetOptions = {
-  updateDocumentPath: false,
-  markDocumentClean: true,
-  includeThumbnail: false,
-  includeFlattenedImage: false,
-};
-
-type CanvasExportWindow = Window & {
-  __getThumbnailBytes?: () => Promise<number[] | undefined>;
-  __getFlattenedImageBytes?: () => Promise<number[] | undefined>;
-  __getLayerImageBytes?: (layerId: string) => Promise<number[] | undefined>;
-  __getLayerBitmapRevision?: (layerId: string) => number | undefined;
-};
 
 export type WebDraftSaveTrigger =
   | 'idle'
@@ -147,43 +128,38 @@ interface FileState {
   runAutoSaveTick: (trigger?: WebDraftSaveTrigger) => Promise<boolean>;
   flushWebDraftNow: (trigger?: WebDraftSaveTrigger) => Promise<boolean>;
   restoreOnStartup: () => Promise<boolean>;
+  listDesktopWorkspaceCheckpoints: () => Promise<WorkspaceCheckpointSummary[]>;
+  openDesktopWorkspaceCheckpoint: (checkpointId: string) => Promise<boolean>;
   setWebDraftStrokeActive: (active: boolean) => void;
   invalidateWebDraftLayerExportCache: (layerIds?: string | string[]) => void;
   reset: () => void;
 }
 
-const DEFAULT_SESSION: AutosaveSessionData = {
-  lastSavedPath: null,
-  hasUnsavedTemp: false,
-};
-
-function getCanvasExportWindow(): CanvasExportWindow {
-  return window as CanvasExportWindow;
-}
-
-async function getLayerImageBytes(layerId: string): Promise<number[] | undefined> {
-  const win = getCanvasExportWindow();
-  return win.__getLayerImageBytes?.(layerId);
-}
-
-async function getThumbnailBytes(): Promise<number[] | undefined> {
-  const win = getCanvasExportWindow();
-  return win.__getThumbnailBytes?.();
-}
-
-async function getFlattenedImageBytes(): Promise<number[] | undefined> {
-  const win = getCanvasExportWindow();
-  return win.__getFlattenedImageBytes?.();
-}
-
-function getLayerBitmapRevision(layerId: string): number | null {
-  const win = getCanvasExportWindow();
-  const revision = win.__getLayerBitmapRevision?.(layerId);
-  return typeof revision === 'number' && Number.isFinite(revision) ? revision : null;
-}
-
 function clearWebDraftLayerExportCache(): void {
   webDraftLayerExportCache.clear();
+}
+
+function resolveLoadedDocumentFilePath(filePath: string, options: OpenPathOptions): string | null {
+  if (options.filePathOverride !== undefined) {
+    return options.filePathOverride;
+  }
+  if (options.asUntitled) {
+    return null;
+  }
+  return filePath;
+}
+
+function resolveLoadedDocumentFileFormat(
+  filePath: string,
+  options: OpenPathOptions
+): FileFormat | null {
+  if (options.fileFormatOverride !== undefined) {
+    return options.fileFormatOverride;
+  }
+  if (options.asUntitled) {
+    return null;
+  }
+  return detectFileFormatFromPath(filePath) ?? 'ora';
 }
 
 function toWebDraftLayerIdList(layerIds?: string | string[]): string[] | null {
@@ -291,46 +267,6 @@ function notifyWebDraftRestored(sourceName: string | null): void {
   useToastStore.getState().pushToast(message, { variant: 'info' });
 }
 
-async function ensureAppConfigDir(): Promise<void> {
-  await mkdir('', { baseDir: BaseDirectory.AppConfig, recursive: true });
-}
-
-async function readSessionData(): Promise<AutosaveSessionData> {
-  try {
-    const sessionExists = await exists(SESSION_FILE, { baseDir: BaseDirectory.AppConfig });
-    if (!sessionExists) return { ...DEFAULT_SESSION };
-    const raw = await readTextFile(SESSION_FILE, { baseDir: BaseDirectory.AppConfig });
-    return parseSessionData(raw, DEFAULT_SESSION);
-  } catch {
-    return { ...DEFAULT_SESSION };
-  }
-}
-
-async function writeSessionData(data: AutosaveSessionData): Promise<void> {
-  try {
-    await ensureAppConfigDir();
-    await writeTextFile(SESSION_FILE, JSON.stringify(data, null, 2), {
-      baseDir: BaseDirectory.AppConfig,
-    });
-  } catch {
-    // Session persistence is best-effort.
-  }
-}
-
-async function updateSessionData(
-  updater: (prev: AutosaveSessionData) => AutosaveSessionData
-): Promise<AutosaveSessionData> {
-  const prev = await readSessionData();
-  const next = updater(prev);
-  await writeSessionData(next);
-  return next;
-}
-
-async function getTempAutosavePath(): Promise<string> {
-  const tempRoot = await tempDir();
-  return join(tempRoot, TEMP_AUTOSAVE_FILE_NAME);
-}
-
 interface ProjectSnapshotOptions {
   includeThumbnail: boolean;
   includeFlattenedImage: boolean;
@@ -346,7 +282,7 @@ async function buildLayerSnapshotData(
     return layerToLayerDataV2(layer, undefined);
   }
 
-  const bitmapRevision = getLayerBitmapRevision(layer.id);
+  const bitmapRevision = getCanvasLayerBitmapRevision(layer.id);
   const cachedEntry = webDraftLayerExportCache.get(layer.id);
   const reusablePngBytes = getReusableWebDraftRasterBytes({
     forceRasterLayerExport: options.forceRasterLayerExport,
@@ -359,7 +295,7 @@ async function buildLayerSnapshotData(
     return layerToLayerDataV2(layer, reusablePngBytes);
   }
 
-  const layerPngBytes = await getLayerImageBytes(layer.id);
+  const layerPngBytes = await getCanvasLayerImageBytes(layer.id);
   ensureRequiredBytes(layerPngBytes, `[file] Missing layer bytes for raster layer: ${layer.id}`);
 
   if (bitmapRevision === null) {
@@ -390,8 +326,8 @@ async function buildProjectDataSnapshotV2(
   );
 
   const [thumbnailPngBytes, flattenedPngBytes] = await Promise.all([
-    options.includeThumbnail ? getThumbnailBytes() : Promise.resolve(undefined),
-    options.includeFlattenedImage ? getFlattenedImageBytes() : Promise.resolve(undefined),
+    options.includeThumbnail ? getCanvasThumbnailBytes() : Promise.resolve(undefined),
+    options.includeFlattenedImage ? getCanvasFlattenedImageBytes() : Promise.resolve(undefined),
   ]);
 
   if (options.includeThumbnail) {
@@ -424,7 +360,8 @@ async function loadProjectDataIntoDocument(
   clearWebDraftLayerExportCache();
   const loadedLayers = projectData.layers.map(layerDataV2ToLayer);
   const activeLayerId = loadedLayers[loadedLayers.length - 1]?.id ?? null;
-  const detectedFormat = detectFileFormatFromPath(filePath) ?? 'ora';
+  const resolvedFilePath = resolveLoadedDocumentFilePath(filePath, options);
+  const resolvedFileFormat = resolveLoadedDocumentFileFormat(filePath, options);
 
   useDocumentStore.setState({
     width: projectData.width,
@@ -434,9 +371,9 @@ async function loadProjectDataIntoDocument(
     activeLayerId,
     selectedLayerIds: activeLayerId ? [activeLayerId] : [],
     layerSelectionAnchorId: activeLayerId,
-    filePath: options.asUntitled ? null : filePath,
-    fileFormat: options.asUntitled ? null : detectedFormat,
-    isDirty: false,
+    filePath: resolvedFilePath,
+    fileFormat: resolvedFileFormat,
+    isDirty: options.markDocumentDirty,
   });
 
   set({ isLoading: false });
@@ -463,13 +400,13 @@ async function loadProjectDataIntoDocument(
 
   if (runtime === 'tauri') {
     if (options.rememberAsLastSaved) {
-      await updateSessionData((prev) => ({
+      await updateAutosaveSessionData((prev) => ({
         ...prev,
         lastSavedPath: filePath,
         hasUnsavedTemp: options.clearUnsavedTemp ? false : prev.hasUnsavedTemp,
       }));
     } else if (options.clearUnsavedTemp) {
-      await updateSessionData((prev) => ({ ...prev, hasUnsavedTemp: false }));
+      await updateAutosaveSessionData((prev) => ({ ...prev, hasUnsavedTemp: false }));
     }
 
     if (!options.asUntitled && options.trackRecent) {
@@ -595,6 +532,33 @@ async function loadProjectIntoDocument(
   }
 }
 
+async function loadWorkspacePayloadIntoDocument(
+  payload: {
+    sourceFilePath: string | null;
+    sourceFormatHint: ProjectFormat | null;
+    project: ProjectDataV2;
+  },
+  set: (partial: Partial<FileState>) => void
+): Promise<boolean> {
+  const descriptor = createWorkspaceDocumentDescriptor(payload);
+  return await loadProjectDataIntoDocument(
+    descriptor.filePath,
+    payload.project,
+    {
+      asUntitled: descriptor.isUntitled,
+      rememberAsLastSaved: false,
+      clearUnsavedTemp: false,
+      suppressErrorLog: true,
+      trackRecent: false,
+      markDocumentDirty: true,
+      filePathOverride: descriptor.filePathOverride,
+      fileFormatOverride: descriptor.fileFormat,
+    },
+    'tauri',
+    set
+  );
+}
+
 async function saveProjectToTarget(
   targetPath: string,
   targetFormat: FileFormat,
@@ -633,6 +597,17 @@ async function saveProjectToTarget(
         const message = v2Result.error || t('fileStore.error.unknownSaveError');
         set({ isSaving: false, error: message });
         return { success: false, error: message };
+      }
+
+      try {
+        await persistDesktopWorkspaceSnapshot(projectDataV2, 'manual-save-sync', {
+          sourceFilePath: targetPath,
+          sourceFormatHint: resolveWebDraftFormatHint(targetPath, targetFormat),
+          clearRecoverable: true,
+          keepAutosaveCount: useSettingsStore.getState().general.desktopWorkspaceCheckpointLimit,
+        });
+      } catch (workspaceError) {
+        console.warn('[file] Failed to sync desktop workspace after manual save', workspaceError);
       }
     } else {
       const bytes = await saveProjectToBytes(targetFormat as ProjectFormat, projectDataV2);
@@ -700,7 +675,7 @@ export const useFileStore = create<FileState>((set, get) => ({
     }
 
     if (runtime === 'tauri') {
-      await updateSessionData((prev) => ({
+      await updateAutosaveSessionData((prev) => ({
         ...prev,
         lastSavedPath: targetPath,
         hasUnsavedTemp: false,
@@ -708,7 +683,7 @@ export const useFileStore = create<FileState>((set, get) => ({
 
       if (!hadExistingPath) {
         try {
-          const tempAutosavePath = await getTempAutosavePath();
+          const tempAutosavePath = await getLegacyTempAutosavePath();
           await invoke('delete_file_if_exists', { path: tempAutosavePath });
         } catch {
           // Temp file cleanup is best-effort.
@@ -820,59 +795,30 @@ export const useFileStore = create<FileState>((set, get) => ({
 
     const docStore = useDocumentStore.getState();
     if (!docStore.isDirty) return false;
-
-    const tempAutosavePath = await getTempAutosavePath();
-
-    if (docStore.filePath) {
-      const targetFormat =
-        docStore.fileFormat ?? detectFileFormatFromPath(docStore.filePath) ?? 'ora';
-      const primarySave = await saveProjectToTarget(
-        docStore.filePath,
-        targetFormat,
-        AUTOSAVE_PRIMARY_TARGET_OPTIONS,
-        set
-      );
-
-      if (primarySave.success) {
-        await updateSessionData((prev) => ({
-          ...prev,
-          lastSavedPath: docStore.filePath,
-          hasUnsavedTemp: false,
-        }));
-        return true;
-      }
-
-      const fallbackSave = await saveProjectToTarget(
-        tempAutosavePath,
-        'ora',
-        AUTOSAVE_TEMP_TARGET_OPTIONS,
-        set
-      );
-      if (fallbackSave.success) {
-        await updateSessionData((prev) => ({
-          ...prev,
-          hasUnsavedTemp: true,
-          lastSavedPath: docStore.filePath,
-        }));
-        return true;
-      }
+    try {
+      const { snapshot } = await buildProjectDataSnapshotV2({
+        includeThumbnail: false,
+        includeFlattenedImage: false,
+      });
+      await persistDesktopWorkspaceSnapshot(snapshot, 'autosave', {
+        sourceFilePath: docStore.filePath,
+        sourceFormatHint: resolveWebDraftFormatHint(docStore.filePath, docStore.fileFormat),
+        clearRecoverable: false,
+        keepAutosaveCount: useSettingsStore.getState().general.desktopWorkspaceCheckpointLimit,
+      });
+      await updateAutosaveSessionData((prev) => ({
+        ...prev,
+        lastSavedPath: docStore.filePath ?? prev.lastSavedPath,
+        hasUnsavedTemp: false,
+      }));
+      set({ error: null });
+      return true;
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      set({ error: errorMessage });
+      console.error('[file] Desktop workspace autosave failed:', error);
       return false;
     }
-
-    const tempSave = await saveProjectToTarget(
-      tempAutosavePath,
-      'ora',
-      AUTOSAVE_TEMP_TARGET_OPTIONS,
-      set
-    );
-    if (tempSave.success) {
-      await updateSessionData((prev) => ({
-        ...prev,
-        hasUnsavedTemp: true,
-      }));
-      return true;
-    }
-    return false;
   },
 
   flushWebDraftNow: async (trigger = 'flush') => {
@@ -940,10 +886,19 @@ export const useFileStore = create<FileState>((set, get) => ({
       return false;
     }
 
-    const session = await readSessionData();
+    try {
+      const workspaceRecovery = await loadDesktopWorkspaceRecovery();
+      if (workspaceRecovery) {
+        return await loadWorkspacePayloadIntoDocument(workspaceRecovery, set);
+      }
+    } catch (error) {
+      console.error('[file] Failed to restore desktop workspace recovery', error);
+    }
+
+    const session = await readAutosaveSessionData();
 
     if (session.hasUnsavedTemp) {
-      const tempAutosavePath = await getTempAutosavePath();
+      const tempAutosavePath = await getLegacyTempAutosavePath();
       const restoredTemp = await get().openPath(tempAutosavePath, {
         asUntitled: true,
         rememberAsLastSaved: false,
@@ -951,7 +906,7 @@ export const useFileStore = create<FileState>((set, get) => ({
         suppressErrorLog: true,
       });
       if (restoredTemp) return true;
-      await updateSessionData((prev) => ({ ...prev, hasUnsavedTemp: false }));
+      await updateAutosaveSessionData((prev) => ({ ...prev, hasUnsavedTemp: false }));
       try {
         await invoke('delete_file_if_exists', { path: tempAutosavePath });
       } catch {
@@ -970,6 +925,34 @@ export const useFileStore = create<FileState>((set, get) => ({
     }
 
     return false;
+  },
+
+  listDesktopWorkspaceCheckpoints: async () => {
+    if (getRuntimeAdapterKind() !== 'tauri') {
+      return [];
+    }
+    return await listDesktopWorkspaceCheckpoints();
+  },
+
+  openDesktopWorkspaceCheckpoint: async (checkpointId) => {
+    if (getRuntimeAdapterKind() !== 'tauri') {
+      return false;
+    }
+
+    set({ isLoading: true, error: null });
+    try {
+      const payload = await loadDesktopWorkspaceCheckpoint(checkpointId);
+      if (!payload) {
+        set({ isLoading: false, error: '[file] Workspace checkpoint not found' });
+        return false;
+      }
+      return await loadWorkspacePayloadIntoDocument(payload, set);
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      set({ isLoading: false, error: errorMessage });
+      console.error('[file] Failed to open workspace checkpoint', error);
+      return false;
+    }
   },
 
   setWebDraftStrokeActive: (active) => {

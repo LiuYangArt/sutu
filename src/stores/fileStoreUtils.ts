@@ -37,6 +37,15 @@ export function resolveWebDraftFormatHint(
   return toProjectFormatHint(detectFileFormatFromPath(filePath));
 }
 
+export function projectFormatHintToFileFormat(
+  format: ProjectFormat | null | undefined
+): FileFormat | null {
+  if (format === 'ora' || format === 'psd') {
+    return format;
+  }
+  return null;
+}
+
 export function getWebDraftSaveIssueMessageKey(code: WebCanvasDraftRepositoryErrorCode): string {
   if (code === 'quota-exceeded') {
     return 'fileStore.webDraft.toast.saveQuotaExceeded';
@@ -77,12 +86,18 @@ export function normalizeOpenPathOptions(options?: {
   clearUnsavedTemp?: boolean;
   suppressErrorLog?: boolean;
   trackRecent?: boolean;
+  markDocumentDirty?: boolean;
+  filePathOverride?: string | null;
+  fileFormatOverride?: FileFormat | null;
 }): {
   asUntitled: boolean;
   rememberAsLastSaved: boolean;
   clearUnsavedTemp: boolean;
   suppressErrorLog: boolean;
   trackRecent: boolean;
+  markDocumentDirty: boolean;
+  filePathOverride?: string | null;
+  fileFormatOverride?: FileFormat | null;
 } {
   return {
     asUntitled: false,
@@ -90,6 +105,7 @@ export function normalizeOpenPathOptions(options?: {
     clearUnsavedTemp: false,
     suppressErrorLog: false,
     trackRecent: true,
+    markDocumentDirty: false,
     ...options,
   };
 }
@@ -99,24 +115,6 @@ export function hasSamePathOrder(left: string[], right: string[]): boolean {
     return false;
   }
   return left.every((value, index) => value === right[index]);
-}
-
-export function parseSessionData(
-  raw: string,
-  fallback: { lastSavedPath: string | null; hasUnsavedTemp: boolean }
-): { lastSavedPath: string | null; hasUnsavedTemp: boolean } {
-  try {
-    const parsed = JSON.parse(raw) as Partial<{
-      lastSavedPath: string | null;
-      hasUnsavedTemp: boolean;
-    }>;
-    return {
-      lastSavedPath: typeof parsed.lastSavedPath === 'string' ? parsed.lastSavedPath : null,
-      hasUnsavedTemp: parsed.hasUnsavedTemp === true,
-    };
-  } catch {
-    return { ...fallback };
-  }
 }
 
 export function layerToLayerDataV2(layer: Layer, layerPngBytes?: number[]): LayerDataV2 {

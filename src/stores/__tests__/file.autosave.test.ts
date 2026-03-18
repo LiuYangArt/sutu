@@ -171,6 +171,24 @@ describe('file store autosave and startup restore', () => {
       if (cmd === 'save_project_v2') {
         return { success: true, path: payload?.path };
       }
+      if (cmd === 'save_workspace_checkpoint') {
+        return {
+          checkpointId: 'ws_checkpoint_1',
+          workspaceDbPath: 'C:/Users/test/AppData/Roaming/com.sutu/workspaces/current/workspace.db',
+          recoverable: payload?.request
+            ? (payload.request as { clearRecoverable?: boolean }).clearRecoverable !== true
+            : true,
+        };
+      }
+      if (cmd === 'load_workspace_recovery') {
+        return null;
+      }
+      if (cmd === 'list_workspace_checkpoints') {
+        return [];
+      }
+      if (cmd === 'load_workspace_checkpoint') {
+        return null;
+      }
       if (cmd === 'load_project_v2') {
         return createLoadedProject();
       }
@@ -220,6 +238,7 @@ describe('file store autosave and startup restore', () => {
         language: 'en-US',
         languageMode: 'manual',
         autosaveIntervalMinutes: 10,
+        desktopWorkspaceCheckpointLimit: 3,
         enableContinuousWebDraftAutosave: true,
         webDraftAutosaveIntervalSeconds: 10,
         openLastFileOnStartup: true,
@@ -426,16 +445,21 @@ describe('file store autosave and startup restore', () => {
     expect(useToastStore.getState().toasts.length).toBeGreaterThan(0);
   });
 
-  it('autosaves unsaved dirty document to temp ORA', async () => {
+  it('autosaves unsaved dirty document into desktop workspace recovery and keeps it dirty', async () => {
     useDocumentStore.setState({ isDirty: true, filePath: null, fileFormat: null });
 
     await useFileStore.getState().runAutoSaveTick();
 
-    const saveCalls = getInvokeCalls('save_project_v2');
+    const saveCalls = getInvokeCalls('save_workspace_checkpoint');
     expect(saveCalls.length).toBe(1);
     expect(saveCalls[0]?.[1]).toMatchObject({
-      path: 'C:/temp/sutu-autosave.ora',
-      format: 'ora',
+      request: {
+        reason: 'autosave',
+        sourceFilePath: null,
+        sourceFormatHint: null,
+        clearRecoverable: false,
+        keepAutosaveCount: 3,
+      },
     });
     expect(getThumbnailBytesMock).not.toHaveBeenCalled();
     expect(getFlattenedImageBytesMock).not.toHaveBeenCalled();
@@ -447,11 +471,11 @@ describe('file store autosave and startup restore', () => {
     const persisted = JSON.parse(String(sessionWrite?.[1] ?? '{}')) as {
       hasUnsavedTemp?: boolean;
     };
-    expect(persisted.hasUnsavedTemp).toBe(true);
-    expect(useDocumentStore.getState().isDirty).toBe(false);
+    expect(persisted.hasUnsavedTemp).toBe(false);
+    expect(useDocumentStore.getState().isDirty).toBe(true);
   });
 
-  it('autosaves dirty saved document to current path', async () => {
+  it('autosaves dirty saved document into desktop workspace recovery instead of overwriting the file', async () => {
     useDocumentStore.setState({
       isDirty: true,
       filePath: 'C:/work/project.psd',
@@ -460,14 +484,19 @@ describe('file store autosave and startup restore', () => {
 
     await useFileStore.getState().runAutoSaveTick();
 
-    const saveCalls = getInvokeCalls('save_project_v2');
+    const saveCalls = getInvokeCalls('save_workspace_checkpoint');
     expect(saveCalls.length).toBe(1);
     expect(saveCalls[0]?.[1]).toMatchObject({
-      path: 'C:/work/project.psd',
-      format: 'psd',
+      request: {
+        reason: 'autosave',
+        sourceFilePath: 'C:/work/project.psd',
+        sourceFormatHint: 'psd',
+        clearRecoverable: false,
+        keepAutosaveCount: 3,
+      },
     });
     expect(getThumbnailBytesMock).not.toHaveBeenCalled();
-    expect(getFlattenedImageBytesMock).toHaveBeenCalledTimes(1);
+    expect(getFlattenedImageBytesMock).not.toHaveBeenCalled();
 
     const persisted = getLastPersistedSession<{
       hasUnsavedTemp?: boolean;
@@ -475,9 +504,10 @@ describe('file store autosave and startup restore', () => {
     }>();
     expect(persisted.hasUnsavedTemp).toBe(false);
     expect(persisted.lastSavedPath).toBe('C:/work/project.psd');
+    expect(useDocumentStore.getState().isDirty).toBe(true);
   });
 
-  it('falls back to temp autosave when saving current file fails', async () => {
+  it('surfaces desktop workspace autosave failures without falling back to file overwrite', async () => {
     useDocumentStore.setState({
       isDirty: true,
       filePath: 'C:/work/project.psd',
@@ -485,15 +515,14 @@ describe('file store autosave and startup restore', () => {
     });
 
     coreMocks.invoke.mockImplementation(async (cmd: string, payload?: Record<string, unknown>) => {
+      if (cmd === 'save_workspace_checkpoint') {
+        throw new Error('workspace db locked');
+      }
       if (cmd === 'load_project_v2') {
         return createLoadedProject();
       }
       if (cmd === 'save_project_v2') {
-        const path = String(payload?.path ?? '');
-        if (path === 'C:/work/project.psd') {
-          return { success: false, error: 'disk error' };
-        }
-        return { success: true, path };
+        return { success: true, path: payload?.path };
       }
       if (cmd === 'delete_file_if_exists') {
         return null;
@@ -506,20 +535,105 @@ describe('file store autosave and startup restore', () => {
 
     await useFileStore.getState().runAutoSaveTick();
 
-    const saveV2Calls = getInvokeCalls('save_project_v2');
-    expect(saveV2Calls.length).toBe(2);
-    expect(saveV2Calls[0]?.[1]).toMatchObject({ path: 'C:/work/project.psd', format: 'psd' });
-    expect(saveV2Calls[1]?.[1]).toMatchObject({
-      path: 'C:/temp/sutu-autosave.ora',
-      format: 'ora',
-    });
+    const workspaceCalls = getInvokeCalls('save_workspace_checkpoint');
+    expect(workspaceCalls.length).toBe(1);
+    expect(getInvokeCalls('save_project_v2').length).toBe(0);
 
     const persisted = getLastPersistedSession<{
       hasUnsavedTemp?: boolean;
       lastSavedPath?: string | null;
     }>();
-    expect(persisted.hasUnsavedTemp).toBe(true);
-    expect(persisted.lastSavedPath).toBe('C:/work/project.psd');
+    expect(persisted.hasUnsavedTemp).toBeUndefined();
+    expect(persisted.lastSavedPath).toBeUndefined();
+    expect(useFileStore.getState().error).toContain('workspace db locked');
+  });
+
+  it('restores desktop workspace recovery first and keeps unsynced edits dirty', async () => {
+    coreMocks.invoke.mockImplementation(async (cmd: string, payload?: Record<string, unknown>) => {
+      if (cmd === 'load_workspace_recovery') {
+        return {
+          checkpointId: 'ws_checkpoint_restore',
+          reason: 'autosave',
+          createdAtMs: 1234,
+          sourceFilePath: 'C:/work/recovered.psd',
+          sourceFormatHint: 'psd',
+          project: createLoadedProject(),
+        };
+      }
+      if (cmd === 'list_workspace_checkpoints') {
+        return [];
+      }
+      if (cmd === 'load_workspace_checkpoint') {
+        return null;
+      }
+      if (cmd === 'load_project_v2') {
+        return createLoadedProject();
+      }
+      if (cmd === 'save_project_v2') {
+        return { success: true, path: payload?.path };
+      }
+      if (cmd === 'delete_file_if_exists') {
+        return null;
+      }
+      if (cmd === 'report_benchmark') {
+        return null;
+      }
+      return null;
+    });
+
+    const restored = await useFileStore.getState().restoreOnStartup();
+
+    expect(restored).toBe(true);
+    expect(getInvokeCalls('load_workspace_recovery').length).toBe(1);
+    expect(getInvokeCalls('load_project_v2').length).toBe(0);
+    expect(useDocumentStore.getState().filePath).toBe('C:/work/recovered.psd');
+    expect(useDocumentStore.getState().fileFormat).toBe('psd');
+    expect(useDocumentStore.getState().isDirty).toBe(true);
+  });
+
+  it('lists and opens a chosen desktop workspace checkpoint', async () => {
+    coreMocks.invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'list_workspace_checkpoints') {
+        return [
+          {
+            checkpointId: 'ws_checkpoint_listed',
+            reason: 'autosave',
+            createdAtMs: 1234,
+            sourceFilePath: 'C:/work/listed.ora',
+            sourceFormatHint: 'ora',
+            isRecoverableHead: true,
+            isActiveHead: true,
+            isLastManualSyncHead: false,
+          },
+        ];
+      }
+      if (cmd === 'load_workspace_checkpoint') {
+        return {
+          checkpointId: 'ws_checkpoint_listed',
+          reason: 'autosave',
+          createdAtMs: 1234,
+          sourceFilePath: 'C:/work/listed.ora',
+          sourceFormatHint: 'ora',
+          project: createLoadedProject(),
+        };
+      }
+      if (cmd === 'load_workspace_recovery') {
+        return null;
+      }
+      return null;
+    });
+
+    const listed = await useFileStore.getState().listDesktopWorkspaceCheckpoints();
+    expect(listed).toHaveLength(1);
+    expect(listed[0]?.checkpointId).toBe('ws_checkpoint_listed');
+
+    const opened = await useFileStore
+      .getState()
+      .openDesktopWorkspaceCheckpoint('ws_checkpoint_listed');
+    expect(opened).toBe(true);
+    expect(useDocumentStore.getState().filePath).toBe('C:/work/listed.ora');
+    expect(useDocumentStore.getState().fileFormat).toBe('ora');
+    expect(useDocumentStore.getState().isDirty).toBe(true);
   });
 
   it('restores temp autosave first and keeps document untitled', async () => {
@@ -657,5 +771,16 @@ describe('file store autosave and startup restore', () => {
     const deleteCalls = getInvokeCalls('delete_file_if_exists');
     expect(deleteCalls.length).toBe(1);
     expect(deleteCalls[0]?.[1]).toMatchObject({ path: 'C:/temp/sutu-autosave.ora' });
+    const workspaceCalls = getInvokeCalls('save_workspace_checkpoint');
+    expect(workspaceCalls.length).toBe(1);
+    expect(workspaceCalls[0]?.[1]).toMatchObject({
+      request: {
+        reason: 'manual-save-sync',
+        sourceFilePath: 'C:/work/newdoc.ora',
+        sourceFormatHint: 'ora',
+        clearRecoverable: true,
+        keepAutosaveCount: 3,
+      },
+    });
   });
 });
