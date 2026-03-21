@@ -2,20 +2,21 @@
 
 ## 运行摘要
 
-- 运行时间：2026-03-21 CST（本地自动化运行）
+- 运行时间：2026-03-22 CST（本地自动化运行）
 - 运行类型：增量巡检（基于上次成功运行后的提交）
-- 上次成功运行时间（调度器）：2026-03-19T19:22:23.001Z
+- 上次成功运行时间（调度器）：2026-03-20T19:22:12.194Z
 - 结论：本轮没有识别到新的用户可感知功能变化；功能知识库正文无需更新
 
 ## 本次取证范围与结果
 
-1. Git 提交与变更文件（`git log --since='2026-03-19T19:22:23.001Z'`）
-- `26a5f6d docs(knowledge): 更新 2026-03-20 增量巡检记录`
+1. Git 提交与变更文件（`git log --since='2026-03-20T19:22:12.194Z'`）
+- `46db487 docs(knowledge): 更新 2026-03-21 增量巡检记录`
   - 变更文件：`docs/knowledge/_automation/last-run.md`
   - 判断：仅自动化巡检记录更新，不是 artist 可感知功能变更
 
 2. 合并 PR 与关闭 Issue 对账
-- 由于当前运行环境无法连接 GitHub API（`error connecting to api.github.com`），未能拉取本时间窗的 merged PR / closed issue 列表。
+- 已尝试使用 GitHub CLI 查询 merged PR / closed issue。
+- 当前运行环境无法连接 GitHub API（`error connecting to api.github.com`），本轮未拿到在线对账结果。
 - 结合本地提交窗口结果，未发现指向新用户功能的代码变更。
 
 3. 现有知识库回读
@@ -35,10 +36,10 @@
 
 ## 验证
 
-- 变更范围：`docs/knowledge/**`
+- 变更范围：`docs/knowledge/**` 与自动化记忆文件
 - 本轮未改动 `src/**`、`src-tauri/**`、`scripts/**`、`.github/workflows/**`
 - 按仓库规则可跳过重型代码验证；已完成提交窗口与知识库全量回读
 
 ## Needs Human Review
 
-- 建议人工在网络恢复后补做一次 GitHub 对账（merged PR / closed issue），确认时间窗内无漏检。
+- 网络恢复后补查 2026-03-20 之后 merged PR/closed issue，确认无遗漏的用户可见功能项。
