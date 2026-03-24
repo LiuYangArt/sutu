@@ -2,25 +2,25 @@
 
 ## 运行摘要
 
-- 运行时间：2026-03-24 CST（本地自动化运行）
+- 运行时间：2026-03-25 CST（本地自动化运行）
 - 运行类型：增量巡检（基于上次成功运行后的提交）
-- 上次成功运行时间（调度器）：2026-03-22T19:22:13.310Z
+- 上次成功运行时间（调度器）：2026-03-23T19:22:01.935Z
 - 结论：本轮未识别到新的用户可感知功能变化；功能知识库正文无需更新
 
 ## 本次取证范围与结果
 
-1. Git 提交与变更文件（`git log --since='2026-03-22T19:22:13Z'`）
-- `e1f06595d002be831b655a4cf8d455d84a0070b0 docs: refresh codebase index check date (2026-03-23)`
+1. Git 提交与变更文件（`git log --since='2026-03-23T19:22:01.935Z'`）
+- `7f6e6725df6a49b2dbc5d2753b6136a1dab4c4d4 docs: refresh codebase index check date (2026-03-24)`
   - 变更文件：`.codebase_index.md`
   - 判断：仅代码库索引检查日期更新，不是 artist 可感知功能变更
-- `aed2178cce5989359474fbe116de7cf7955c82f5 docs(knowledge): 更新 2026-03-23 增量巡检记录`
+- `4e2e11eb5d242063bfd512ea4d31b73a37e64c80 docs(knowledge): 更新 2026-03-24 增量巡检记录`
   - 变更文件：`docs/knowledge/_automation/last-run.md`
   - 判断：仅自动化巡检记录更新，不是 artist 可感知功能变更
 
 2. 合并 PR 与关闭 Issue 对账
 - 已通过 GitHub CLI 查询：
-  - `gh pr list --state merged --search 'merged:>=2026-03-22' --limit 20`
-  - `gh issue list --state closed --search 'closed:>=2026-03-22' --limit 20`
+  - `gh pr list --state merged --search 'merged:>=2026-03-23' --limit 30`
+  - `gh issue list --state closed --search 'closed:>=2026-03-23' --limit 30`
 - 返回结果均为空（`[]`），本轮未识别到可映射到新用户功能的 PR / Issue 事件。
 
 3. 现有知识库回读
