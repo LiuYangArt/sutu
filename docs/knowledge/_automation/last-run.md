@@ -18,10 +18,10 @@
   - 判断：仅自动化巡检记录更新，不是 artist 可感知功能变更
 
 2. 合并 PR 与关闭 Issue 对账
-- 已尝试通过 GitHub CLI 查询：
+- 已通过 GitHub CLI 查询：
   - `gh pr list --state merged --search 'merged:>=2026-03-24' --limit 50`
   - `gh issue list --state closed --search 'closed:>=2026-03-24' --limit 50`
-- 当前执行环境网络不可达 `api.github.com`，无法获取 PR/Issue 远端事件。
+- 返回结果均为空（`[]`），本轮未识别到可映射到新用户功能的 PR / Issue 事件。
 - 本地补充证据：提交窗口内无 merge commit（`git log --merges --since='2026-03-24T19:22:19.098Z'` 为空）。
 
 3. 现有知识库回读
@@ -43,8 +43,8 @@
 
 - 变更范围：`docs/knowledge/**` 与自动化记忆文件
 - 本轮未改动 `src/**`、`src-tauri/**`、`scripts/**`、`.github/workflows/**`
-- 按仓库规则可跳过重型代码验证；已完成提交窗口巡检与知识库回读
+- 按仓库规则可跳过重型代码验证；已完成提交窗口巡检、知识库回读、PR/Issue 对账
 
 ## Needs Human Review
 
-- 需人工补充一次远端 PR/Issue 对账（网络恢复后），以完成完整外部事件取证闭环。
+- 无（本轮证据链完整且未发现功能变化）。
