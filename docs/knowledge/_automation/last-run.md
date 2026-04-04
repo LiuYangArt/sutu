@@ -2,24 +2,23 @@
 
 ## 运行摘要
 
-- 运行时间：2026-04-04 03:23 CST（本地自动化运行）
+- 运行时间：2026-04-05 03:22 CST（本地自动化运行）
 - 运行类型：增量巡检（基于上次成功运行后的提交）
-- 上次成功运行时间（调度器）：2026-04-02T19:22:12.693Z
+- 上次成功运行时间（调度器）：2026-04-03T19:22:04.435Z
 - 结论：本轮未识别到新的用户可感知功能变化；功能知识库正文无需更新
 
 ## 本次取证范围与结果
 
-1. Git 提交与变更文件（`git log --since='2026-04-02T19:22:12.693Z' --all`）
-- 提交 1：`7e90ac4`，仅修改 `.codebase_index.md`（索引巡检日期）。
-- 提交 2：`bf33c98`，仅修改 `docs/knowledge/_automation/last-run.md`（上次自动化记录）。
+1. Git 提交与变更文件（`git log --since='2026-04-03T19:22:04Z' --all`）
+- 提交 1：`764707b`，仅修改 `.codebase_index.md`（索引巡检日期）。
+- 提交 2：`5a94b63`，仅修改 `docs/knowledge/_automation/last-run.md`（上次自动化记录）。
 - 判断：增量变更均为索引/自动化记录维护，无 UI、状态管理、功能行为、功能测试层面的用户可见变化。
 
 2. 合并 PR 与关闭 Issue 对账
 - 已执行：
-  - `gh pr list --state merged --search 'merged:>=2026-04-02' --limit 20 --json number,title,mergedAt,author,baseRefName,headRefName,url`
-  - `gh issue list --state closed --search 'closed:>=2026-04-02' --limit 30 --json number,title,closedAt,stateReason,url,labels`
+  - `gh pr list --state merged --search 'merged:>=2026-04-03' --limit 30 --json number,title,mergedAt,url,baseRefName,headRefName`
+  - `gh issue list --state closed --search 'closed:>=2026-04-03' --limit 50 --json number,title,closedAt,url,stateReason,labels`
 - 两项返回均为空（`[]`）。
-- 本地补充证据：增量提交仅 2 条且均为文档维护提交。
 
 3. 现有知识库回读
 - 已回读 `docs/knowledge/index.md`、`docs/knowledge/features/README.md` 与上一版 `docs/knowledge/_automation/last-run.md`。
