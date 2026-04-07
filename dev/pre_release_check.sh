@@ -32,6 +32,48 @@ assert_command() {
   fi
 }
 
+repair_stale_cargo_build_cache() {
+  local project_root="$1"
+  local manifest_path="$2"
+  local build_dir="$project_root/src-tauri/target/debug/build"
+  local stale_count=0
+  local sample_limit=5
+  local stale_samples=()
+
+  [[ -d "$build_dir" ]] || return 0
+
+  while IFS= read -r -d '' root_output_file; do
+    local output_root
+    output_root="$(head -n 1 "$root_output_file" 2>/dev/null | tr -d '\r')"
+    [[ -n "$output_root" ]] || continue
+
+    case "$output_root" in
+      "$project_root"/*) ;;
+      *)
+        stale_count=$((stale_count + 1))
+        if [[ ${#stale_samples[@]} -lt $sample_limit ]]; then
+          stale_samples+=("$root_output_file -> $output_root")
+        fi
+        ;;
+    esac
+  done < <(find "$build_dir" -type f -name root-output -print0 2>/dev/null)
+
+  if [[ $stale_count -eq 0 ]]; then
+    return 0
+  fi
+
+  printf '[WARN] Detected stale Cargo/Tauri build cache that points outside the current repo:\n'
+  for sample in "${stale_samples[@]}"; do
+    printf '  %s\n' "$sample"
+  done
+  if [[ $stale_count -gt ${#stale_samples[@]} ]]; then
+    printf '  ... and %d more stale entries\n' "$((stale_count - ${#stale_samples[@]}))"
+  fi
+
+  printf '[INFO] Running cargo clean to regenerate build outputs for the current repo path.\n'
+  cargo clean --manifest-path "$manifest_path"
+}
+
 assert_mac_tree_missing_windows_deps() {
   local tree_path="$1"
   local blocked_deps=("wintab_lite" "libloading")
@@ -80,6 +122,7 @@ main() {
   trap cleanup EXIT
 
   assert_command cargo || return 1
+  repair_stale_cargo_build_cache "$PROJECT_DIR" "src-tauri/Cargo.toml" || return 1
 
   run_step "[1/4] Cargo host check" \
     cargo check --manifest-path src-tauri/Cargo.toml || return 1

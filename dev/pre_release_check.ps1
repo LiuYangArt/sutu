@@ -30,6 +30,60 @@ function Assert-Command {
     }
 }
 
+function Repair-StaleCargoBuildCache {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$ProjectRoot,
+        [Parameter(Mandatory = $true)]
+        [string]$ManifestPath
+    )
+
+    $buildDir = Join-Path $ProjectRoot "src-tauri\target\debug\build"
+    if (-not (Test-Path $buildDir)) {
+        return
+    }
+
+    $normalizedProjectRoot = [System.IO.Path]::GetFullPath($ProjectRoot).TrimEnd('\')
+    $rootOutputFiles = Get-ChildItem -Path $buildDir -Recurse -Filter root-output -File -ErrorAction SilentlyContinue
+    if (-not $rootOutputFiles) {
+        return
+    }
+
+    $staleEntries = @()
+    foreach ($rootOutputFile in $rootOutputFiles) {
+        $outputRoot = (Get-Content $rootOutputFile.FullName -TotalCount 1 -ErrorAction SilentlyContinue).Trim()
+        if ([string]::IsNullOrWhiteSpace($outputRoot)) {
+            continue
+        }
+
+        $normalizedOutputRoot = [System.IO.Path]::GetFullPath($outputRoot).TrimEnd('\')
+        if (-not $normalizedOutputRoot.StartsWith($normalizedProjectRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+            $staleEntries += [PSCustomObject]@{
+                CacheFile   = $rootOutputFile.FullName
+                OutputRoot  = $normalizedOutputRoot
+            }
+        }
+    }
+
+    if ($staleEntries.Count -eq 0) {
+        return
+    }
+
+    Write-Host "[WARN] Detected stale Cargo/Tauri build cache that points outside the current repo:"
+    $staleEntries | Select-Object -First 5 | ForEach-Object {
+        Write-Host ("  {0} -> {1}" -f $_.CacheFile, $_.OutputRoot)
+    }
+    if ($staleEntries.Count -gt 5) {
+        Write-Host ("  ... and {0} more stale entries" -f ($staleEntries.Count - 5))
+    }
+
+    Write-Host "[INFO] Running cargo clean to regenerate build outputs for the current repo path."
+    cargo clean --manifest-path $ManifestPath
+    if ($LASTEXITCODE -ne 0) {
+        throw "Failed to clean stale Cargo/Tauri build cache."
+    }
+}
+
 function Assert-MacTreeMissingWindowsDeps {
     param(
         [Parameter(Mandatory = $true)]
@@ -77,6 +131,7 @@ function Assert-MacTreeHasRequiredCommonDeps {
 
 try {
     Assert-Command cargo
+    Repair-StaleCargoBuildCache -ProjectRoot (Resolve-Path (Join-Path $PSScriptRoot "..")).Path -ManifestPath "src-tauri/Cargo.toml"
 
     Invoke-Step -Title "[1/4] Cargo host check" -Action {
         cargo check --manifest-path src-tauri/Cargo.toml
