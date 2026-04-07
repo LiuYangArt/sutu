@@ -145,6 +145,13 @@ if /i not "!release_branch!"=="!CF_PAGES_PRODUCTION_BRANCH!" (
     goto menu
 )
 
+call :ensure_remote_branch_ready "!release_branch!"
+if errorlevel 1 (
+    set "vtype="
+    call :maybe_pause
+    goto menu
+)
+
 call :ensure_clean_git_worktree
 if errorlevel 1 (
     set "vtype="
@@ -343,6 +350,50 @@ echo ========================================================
 
 call :maybe_pause
 goto :eof
+
+:ensure_remote_branch_ready
+set "target_branch=%~1"
+if not defined target_branch (
+    echo.
+    echo [ERROR] Missing target branch for remote sync check.
+    exit /b 1
+)
+
+echo.
+echo [INFO] Fetching origin/!target_branch! before release...
+git fetch origin "!target_branch!" >nul 2>nul
+if errorlevel 1 (
+    echo.
+    echo [ERROR] Failed to fetch origin/!target_branch!.
+    echo Release aborted before version bump.
+    exit /b 1
+)
+
+set "ahead_count="
+set "behind_count="
+for /f "tokens=1,2" %%A in ('git rev-list --left-right --count "!target_branch!...origin/!target_branch!" 2^>nul') do (
+    set "ahead_count=%%A"
+    set "behind_count=%%B"
+)
+
+if not defined ahead_count (
+    echo.
+    echo [ERROR] Failed to compare local and remote branches.
+    echo Release aborted before version bump.
+    exit /b 1
+)
+
+if not "!behind_count!"=="0" (
+    echo.
+    echo [ERROR] Local branch is behind origin/!target_branch!.
+    echo Local ahead : !ahead_count!
+    echo Local behind: !behind_count!
+    echo Release aborted before version bump to avoid creating a local-only tag/commit.
+    echo Please pull or rebase onto origin/!target_branch! first.
+    exit /b 1
+)
+
+exit /b 0
 
 :ensure_clean_git_worktree
 set "git_status_file=%TEMP%\sutu-release-git-status-%RANDOM%-%RANDOM%.txt"

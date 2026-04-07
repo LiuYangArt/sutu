@@ -69,6 +69,43 @@ assert_clean_git_worktree() {
   fi
 }
 
+assert_remote_branch_ready() {
+  local target_branch="$1"
+  local counts ahead behind
+
+  if [[ -z "$target_branch" ]]; then
+    log_err "Missing target branch for remote sync check."
+    return 1
+  fi
+
+  log_step "Fetching origin/${target_branch} before release..."
+  git fetch origin "$target_branch" >/dev/null 2>&1 || {
+    log_err "Failed to fetch origin/${target_branch}. Release aborted before version bump."
+    return 1
+  }
+
+  counts="$(git rev-list --left-right --count "${target_branch}...origin/${target_branch}" 2>/dev/null)" || {
+    log_err "Failed to compare local and remote branches."
+    return 1
+  }
+
+  read -r ahead behind <<<"$counts"
+  if [[ -z "${ahead:-}" || -z "${behind:-}" ]]; then
+    log_err "Failed to parse local/remote branch divergence."
+    return 1
+  fi
+
+  if [[ "$behind" != "0" ]]; then
+    printf "\n"
+    log_err "Local branch is behind origin/${target_branch}."
+    printf 'Local ahead : %s\n' "$ahead"
+    printf 'Local behind: %s\n' "$behind"
+    printf '%s\n' "Release aborted before version bump to avoid creating a local-only tag/commit."
+    printf 'Please pull or rebase onto origin/%s first.\n' "$target_branch"
+    return 1
+  fi
+}
+
 resolve_repo_url() {
   local remote_url
   remote_url="$(git remote get-url origin 2>/dev/null || true)"
@@ -173,6 +210,19 @@ run_release_flow() {
     return 1
   fi
 
+  local release_branch
+  release_branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
+  if [[ -z "$release_branch" || "$release_branch" == "HEAD" ]]; then
+    log_err "Detached HEAD is not allowed for release."
+    pause_if_interactive
+    return 1
+  fi
+
+  if ! assert_remote_branch_ready "$release_branch"; then
+    pause_if_interactive
+    return 1
+  fi
+
   if ! npm version "$vtype"; then
     printf "\n"
     log_err "Version update failed. Please check local git status."
@@ -233,6 +283,11 @@ preview_build() {
   current_branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
   if [[ -z "$current_branch" || "$current_branch" == "HEAD" ]]; then
     current_branch="$DEFAULT_RELEASE_BRANCH"
+  fi
+
+  if ! assert_remote_branch_ready "$current_branch"; then
+    pause_if_interactive
+    return 0
   fi
 
   printf 'Current branch: %s\n' "$current_branch"
