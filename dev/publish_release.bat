@@ -145,6 +145,13 @@ if /i not "!release_branch!"=="!CF_PAGES_PRODUCTION_BRANCH!" (
     goto menu
 )
 
+call :ensure_clean_git_worktree
+if errorlevel 1 (
+    set "vtype="
+    call :maybe_pause
+    goto menu
+)
+
 echo.
 echo --------------------------------------------------------
 echo [1/2] Running npm version !vtype! ...
@@ -336,6 +343,34 @@ echo ========================================================
 
 call :maybe_pause
 goto :eof
+
+:ensure_clean_git_worktree
+set "git_status_file=%TEMP%\sutu-release-git-status-%RANDOM%-%RANDOM%.txt"
+git status --short --untracked-files=normal > "%git_status_file%" 2>nul
+if errorlevel 1 (
+    echo.
+    echo [ERROR] Failed to inspect git working tree.
+    if exist "%git_status_file%" del "%git_status_file%" >nul 2>nul
+    exit /b 1
+)
+
+set "git_status_size=0"
+for %%A in ("%git_status_file%") do set "git_status_size=%%~zA"
+
+if not "%git_status_size%"=="0" (
+    echo.
+    echo [ERROR] Git working directory is not clean.
+    echo Release versioning uses npm version and requires a clean worktree.
+    echo Commit, stash, or discard pending changes before publishing.
+    echo.
+    echo Pending changes:
+    type "%git_status_file%"
+    del "%git_status_file%" >nul 2>nul
+    exit /b 1
+)
+
+del "%git_status_file%" >nul 2>nul
+exit /b 0
 
 :preview_build
 echo.

@@ -49,6 +49,25 @@ assert_command() {
   fi
 }
 
+assert_clean_git_worktree() {
+  local git_status
+  git_status="$(git status --short --untracked-files=normal 2>/dev/null)" || {
+    log_err "Failed to inspect git working tree."
+    return 1
+  }
+
+  if [[ -n "$git_status" ]]; then
+    printf "\n"
+    log_err "Git working directory is not clean."
+    printf '%s\n' "Release versioning uses npm version and requires a clean worktree."
+    printf '%s\n' "Commit, stash, or discard pending changes before publishing."
+    printf "\n"
+    printf '%s\n' "Pending changes:"
+    printf '%s\n' "$git_status"
+    return 1
+  fi
+}
+
 resolve_repo_url() {
   local remote_url
   remote_url="$(git remote get-url origin 2>/dev/null || true)"
@@ -147,6 +166,11 @@ run_release_flow() {
   printf '%s\n' "    2. Sync tauri.conf.json and Cargo.toml"
   printf '%s\n' "    3. Create git commit and tag"
   printf "\n"
+
+  if ! assert_clean_git_worktree; then
+    pause_if_interactive
+    return 1
+  fi
 
   if ! npm version "$vtype"; then
     printf "\n"
