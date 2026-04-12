@@ -33,6 +33,13 @@ interface LoadDocumentOptions {
   centerOnLoad?: boolean;
 }
 
+type WindowLayerImageLoader = (
+  layers: LayerImageLoadPayload[],
+  benchmarkSessionId?: string
+) => Promise<void>;
+
+const WAIT_FOR_LAYER_IMAGE_LOADER_MAX_FRAMES = 24;
+
 function mapLayersToSelection(layers: Layer[]): {
   activeLayerId: string | null;
   selectedLayerIds: string[];
@@ -114,12 +121,23 @@ export async function loadProjectSnapshotIntoDocument(
   await new Promise<void>((resolve) => setTimeout(resolve, 60));
 
   const win = window as Window & {
-    __loadLayerImages?: (
-      layers: LayerImageLoadPayload[],
-      benchmarkSessionId?: string
-    ) => Promise<void>;
+    __loadLayerImages?: WindowLayerImageLoader;
   };
-  await win.__loadLayerImages?.(
+  let loadLayerImages = win.__loadLayerImages;
+  for (
+    let frame = 0;
+    !loadLayerImages && frame < WAIT_FOR_LAYER_IMAGE_LOADER_MAX_FRAMES;
+    frame += 1
+  ) {
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    loadLayerImages = win.__loadLayerImages;
+  }
+
+  if (!loadLayerImages) {
+    throw new Error('[artboard] Canvas layer loader unavailable while restoring project snapshot');
+  }
+
+  await loadLayerImages(
     projectData.layers.map(layerV2ToLoadImagePayload),
     projectData.benchmark?.sessionId
   );

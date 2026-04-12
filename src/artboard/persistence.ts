@@ -1,5 +1,6 @@
 import {
   appConfigDir,
+  exists,
   getRuntimeAdapterKind,
   join,
   mkdir,
@@ -20,6 +21,7 @@ import type {
   ArtboardRuntimePreviewEntry,
   PersistedArtboardLinkedSessionV1,
   PersistedArtboardSessionV1,
+  SaveDesktopBoardRuntimeOptions,
 } from '@/artboard/types';
 import { createEmptyBoard, resolvePreviewDataUrl } from '@/artboard/utils';
 
@@ -87,6 +89,10 @@ function resolveManagedPath(boardPath: string, persistedPath: string): string {
     return persistedPath;
   }
   return joinPath(pathDirname(boardPath), persistedPath);
+}
+
+function resolvePreviewFilePath(layout: ArtboardDesktopPathLayout, itemId: string): string {
+  return joinPath(layout.previewDir, `${itemId}.txt`);
 }
 
 function requestToPromise<T>(request: IDBRequest<T>): Promise<T> {
@@ -226,10 +232,15 @@ export async function createTemporaryDesktopBoardPath(boardId: string): Promise<
 export async function saveDesktopBoardRuntime(
   state: ArtboardRuntimeBoardState,
   targetPath: string,
-  isTempPath: boolean
+  isTempPath: boolean,
+  options?: SaveDesktopBoardRuntimeOptions
 ): Promise<ArtboardRuntimeBoardState> {
   const layout = computeDesktopBoardPathLayout(targetPath);
   await ensureDesktopBoardDirectories(layout);
+  const dirtyItemIds = new Set(options?.dirtyItemIds ?? []);
+  const dirtyPreviewItemIds = new Set(options?.dirtyPreviewItemIds ?? []);
+  const managedSnapshotWriteMode = options?.managedSnapshotWriteMode ?? 'all';
+  const previewWriteMode = options?.previewWriteMode ?? 'all';
 
   const boardForWrite: ArtboardDocumentV1 = {
     ...state.board,
@@ -258,6 +269,10 @@ export async function saveDesktopBoardRuntime(
     if (item.source.ownership !== 'managed') continue;
     const snapshot = state.managedSnapshots[item.id];
     if (!snapshot) continue;
+    const shouldWriteSnapshot =
+      managedSnapshotWriteMode === 'all' ||
+      (managedSnapshotWriteMode === 'dirty' && dirtyItemIds.has(item.id));
+    if (!shouldWriteSnapshot) continue;
     const absoluteCanvasPath = resolveManagedPath(targetPath, item.source.path ?? '');
     await saveProjectSnapshotToTarget({
       targetPath: absoluteCanvasPath,
@@ -266,6 +281,16 @@ export async function saveDesktopBoardRuntime(
       updateDocumentPath: false,
       markDocumentClean: false,
     });
+  }
+
+  for (const item of boardForWrite.items) {
+    const dataUrl = state.previews[item.id]?.dataUrl;
+    if (!dataUrl) continue;
+    const shouldWritePreview =
+      previewWriteMode === 'all' ||
+      (previewWriteMode === 'dirty' && dirtyPreviewItemIds.has(item.id));
+    if (!shouldWritePreview) continue;
+    await writeTextFile(resolvePreviewFilePath(layout, item.id), dataUrl, { create: true });
   }
 
   await writeTextFile(targetPath, JSON.stringify({ board: boardForWrite }, null, 2), {
@@ -300,6 +325,7 @@ export async function loadDesktopBoardRuntime(
   const raw = await readTextFile(boardPath);
   const parsed = JSON.parse(raw) as ParsedBoardFile;
   const board = parsed.board ?? createEmptyBoard('desktop-file');
+  const layout = computeDesktopBoardPathLayout(boardPath);
   const managedSnapshots: Record<string, ProjectDataV2> = {};
   const previews: Record<string, ArtboardRuntimePreviewEntry> = {};
 
@@ -311,14 +337,20 @@ export async function loadDesktopBoardRuntime(
       const absolutePath = resolveManagedPath(boardPath, item.source.path);
       const snapshot = await loadProjectSnapshotFromDesktopPath(absolutePath);
       managedSnapshots[item.id] = cloneProjectSnapshot(snapshot);
+      const previewPath = resolvePreviewFilePath(layout, item.id);
+      const persistedPreviewDataUrl = (await exists(previewPath))
+        ? await readTextFile(previewPath).catch(() => '')
+        : '';
       previews[item.id] = {
         itemId: item.id,
-        dataUrl: resolvePreviewDataUrl({
-          snapshot,
-          fallbackTitle: item.name,
-          width: item.documentSize.width,
-          height: item.documentSize.height,
-        }),
+        dataUrl:
+          persistedPreviewDataUrl.trim() ||
+          resolvePreviewDataUrl({
+            snapshot,
+            fallbackTitle: item.name,
+            width: item.documentSize.width,
+            height: item.documentSize.height,
+          }),
       };
       return {
         ...item,

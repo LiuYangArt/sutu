@@ -556,10 +556,10 @@ pub fn load_ora(path: &Path) -> Result<ProjectData, FileError> {
         Ok(mut thumb_file) => {
             let mut thumb_data = Vec::new();
             thumb_file.read_to_end(&mut thumb_data)?;
+            let data_url = format!("data:image/png;base64,{}", BASE64.encode(&thumb_data));
             // Store in cache for project://thumbnail
             cache_thumbnail(thumb_data, "image/png");
-            // Return None - frontend will use project://thumbnail
-            None
+            Some(data_url)
         }
         Err(_) => None,
     };

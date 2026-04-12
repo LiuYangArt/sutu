@@ -7,6 +7,7 @@ import { useToolStore } from '@/stores/tool';
 import type {
   AppMode,
   ArtboardDocumentV1,
+  ArtboardDesktopSnapshotWriteMode,
   ArtboardItemV1,
   ArtboardLinkedSessionState,
   ArtboardResizeSyncState,
@@ -33,6 +34,7 @@ import {
   loadProjectSnapshotIntoDocument,
   saveProjectSnapshotToTarget,
 } from '@/artboard/projectBridge';
+import type { ProjectDataV2 } from '@/platform/formats/types';
 import {
   clampBoardScale,
   clampItemScale,
@@ -50,6 +52,7 @@ const DEFAULT_BOARD_FILE_NAME = 'untitled-artboard.sutuboard';
 const BOARD_FILE_FILTERS = [{ name: 'Sutu Artboard', extensions: ['sutuboard'] }];
 
 let autosaveTimer: number | null = null;
+let pendingAutosaveWriteMode: ArtboardDesktopSnapshotWriteMode = 'none';
 
 interface WorkspaceSize {
   width: number;
@@ -64,6 +67,8 @@ interface ArtboardState {
   selectedItemId: string | null;
   previewUrls: Record<string, string>;
   managedSnapshots: Record<string, ReturnType<typeof cloneProjectSnapshot>>;
+  dirtyManagedItemIds: Record<string, true>;
+  dirtyPreviewItemIds: Record<string, true>;
   linkedSession: ArtboardLinkedSessionState | null;
   pendingResizeSync: ArtboardResizeSyncState | null;
   workspaceSize: WorkspaceSize;
@@ -72,7 +77,10 @@ interface ArtboardState {
   setAppMode: (mode: AppMode) => void;
   setWorkspaceSize: (size: WorkspaceSize) => void;
   createNewArtboard: () => Promise<boolean>;
-  saveCurrentBoard: (saveAs?: boolean) => Promise<boolean>;
+  saveCurrentBoard: (
+    saveAs?: boolean,
+    writeMode?: ArtboardDesktopSnapshotWriteMode
+  ) => Promise<boolean>;
   openBoardFromPath: (path: string) => Promise<boolean>;
   openBoardFromFilePayload: (fileName: string, rawText: string) => Promise<boolean>;
   restoreOnStartup: () => Promise<boolean>;
@@ -95,10 +103,13 @@ interface ArtboardState {
   clearLinkedSession: () => Promise<void>;
 }
 
-function clearAutosaveTimer(): void {
+function clearAutosaveTimer(resetWriteMode = true): void {
   if (autosaveTimer !== null) {
     window.clearTimeout(autosaveTimer);
     autosaveTimer = null;
+  }
+  if (resetWriteMode) {
+    pendingAutosaveWriteMode = 'none';
   }
 }
 
@@ -113,11 +124,38 @@ function getBoardScreenCenter(state: ArtboardState): { x: number; y: number } {
   };
 }
 
-function scheduleAutosave(get: () => ArtboardState): void {
-  clearAutosaveTimer();
+function scheduleAutosave(
+  get: () => ArtboardState,
+  writeMode: ArtboardDesktopSnapshotWriteMode
+): void {
+  const nextWriteMode = pendingAutosaveWriteMode === 'all' || writeMode === 'all' ? 'all' : 'none';
+  clearAutosaveTimer(false);
+  pendingAutosaveWriteMode = nextWriteMode;
   autosaveTimer = window.setTimeout(() => {
-    void get().saveCurrentBoard(false);
+    const autosaveWriteMode = pendingAutosaveWriteMode;
+    pendingAutosaveWriteMode = 'none';
+    void get().saveCurrentBoard(false, autosaveWriteMode);
   }, AUTOSAVE_DELAY_MS);
+}
+
+function mergeDirtyRecord(current: Record<string, true>, itemIds: string[]): Record<string, true> {
+  if (itemIds.length === 0) return current;
+  const next = { ...current };
+  for (const itemId of itemIds) {
+    next[itemId] = true;
+  }
+  return next;
+}
+
+function omitDirtyRecord(
+  current: Record<string, true>,
+  itemIds: Iterable<string>
+): Record<string, true> {
+  const next = { ...current };
+  for (const itemId of itemIds) {
+    delete next[itemId];
+  }
+  return next;
 }
 
 function getSelectedItem(state: ArtboardState): ArtboardItemV1 | null {
@@ -148,6 +186,8 @@ function materializeRuntimeBoard(
         cloneProjectSnapshot(snapshot),
       ])
     ),
+    dirtyManagedItemIds: {},
+    dirtyPreviewItemIds: {},
     appMode: 'artboard-browse',
     pendingResizeSync: null,
   });
@@ -156,7 +196,8 @@ function materializeRuntimeBoard(
 async function persistCurrentBoardState(
   get: () => ArtboardState,
   set: (partial: Partial<ArtboardState>) => void,
-  saveAs: boolean
+  saveAs: boolean,
+  writeMode: ArtboardDesktopSnapshotWriteMode = 'all'
 ): Promise<boolean> {
   const state = get();
   if (!state.currentBoard) return false;
@@ -165,6 +206,7 @@ async function persistCurrentBoardState(
   try {
     if (runtime === 'tauri') {
       let targetPath = state.currentBoardPath;
+      const previousTargetPath = state.currentBoardPath;
       const shouldPrompt = saveAs || !targetPath || state.isBoardTempPath;
       if (shouldPrompt) {
         targetPath = await save({
@@ -177,6 +219,21 @@ async function persistCurrentBoardState(
         set({ isSaving: false });
         return false;
       }
+      const shouldWriteAllManaged =
+        writeMode === 'all' &&
+        (!!saveAs || !previousTargetPath || previousTargetPath !== targetPath);
+      const previewWriteMode = shouldWriteAllManaged
+        ? 'all'
+        : writeMode === 'all'
+          ? 'dirty'
+          : 'none';
+      const managedSnapshotWriteMode = shouldWriteAllManaged
+        ? 'all'
+        : writeMode === 'all'
+          ? 'dirty'
+          : 'none';
+      const dirtyManagedIds = Object.keys(state.dirtyManagedItemIds);
+      const dirtyPreviewIds = Object.keys(state.dirtyPreviewItemIds);
       const runtimeBoard = await saveDesktopBoardRuntime(
         {
           board: state.currentBoard,
@@ -191,7 +248,13 @@ async function persistCurrentBoardState(
           managedSnapshots: state.managedSnapshots,
         },
         targetPath,
-        false
+        false,
+        {
+          managedSnapshotWriteMode,
+          previewWriteMode,
+          dirtyItemIds: dirtyManagedIds,
+          dirtyPreviewItemIds: dirtyPreviewIds,
+        }
       );
       materializeRuntimeBoard(set, runtimeBoard);
       await persistRecentBoardReference({
@@ -200,7 +263,21 @@ async function persistCurrentBoardState(
         boardId: runtimeBoard.board.boardId,
         linkedSession: get().linkedSession,
       });
-      set({ isSaving: false });
+      set({
+        isSaving: false,
+        dirtyManagedItemIds:
+          shouldWriteAllManaged || managedSnapshotWriteMode === 'all'
+            ? {}
+            : managedSnapshotWriteMode === 'dirty'
+              ? omitDirtyRecord(state.dirtyManagedItemIds, dirtyManagedIds)
+              : state.dirtyManagedItemIds,
+        dirtyPreviewItemIds:
+          shouldWriteAllManaged || previewWriteMode === 'all'
+            ? {}
+            : previewWriteMode === 'dirty'
+              ? omitDirtyRecord(state.dirtyPreviewItemIds, dirtyPreviewIds)
+              : state.dirtyPreviewItemIds,
+      });
       return true;
     }
 
@@ -251,6 +328,8 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
   selectedItemId: null,
   previewUrls: {},
   managedSnapshots: {},
+  dirtyManagedItemIds: {},
+  dirtyPreviewItemIds: {},
   linkedSession: null,
   pendingResizeSync: null,
   workspaceSize: { width: 0, height: 0 },
@@ -286,19 +365,21 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
       selectedItemId: null,
       previewUrls: {},
       managedSnapshots: {},
+      dirtyManagedItemIds: {},
+      dirtyPreviewItemIds: {},
       linkedSession: null,
       pendingResizeSync: null,
     });
-    const saved = await persistCurrentBoardState(get, set, false);
+    const saved = await persistCurrentBoardState(get, set, false, 'none');
     if (!saved) {
-      scheduleAutosave(get);
+      scheduleAutosave(get, 'none');
     }
     return true;
   },
 
-  saveCurrentBoard: async (saveAs = false) => {
+  saveCurrentBoard: async (saveAs = false, writeMode = 'all') => {
     clearAutosaveTimer();
-    return await persistCurrentBoardState(get, set, saveAs);
+    return await persistCurrentBoardState(get, set, saveAs, writeMode);
   },
 
   openBoardFromPath: async (path) => {
@@ -326,14 +407,26 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
     try {
       const parsed = JSON.parse(rawText) as { board?: ArtboardDocumentV1 };
       const board = parsed.board ?? createEmptyBoard('web-managed');
+      const previewUrls = Object.fromEntries(
+        board.items.map((item) => [
+          item.id,
+          resolvePreviewDataUrl({
+            fallbackTitle: item.name,
+            width: item.documentSize.width,
+            height: item.documentSize.height,
+          }),
+        ])
+      );
       set({
         appMode: 'artboard-browse',
         currentBoard: { ...board, title: board.title || fileName },
         currentBoardPath: null,
         isBoardTempPath: false,
         selectedItemId: board.lastOpenedItemId,
-        previewUrls: {},
+        previewUrls,
         managedSnapshots: {},
+        dirtyManagedItemIds: {},
+        dirtyPreviewItemIds: {},
         linkedSession: null,
         pendingResizeSync: null,
         isLoading: false,
@@ -356,25 +449,23 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
         const linked = session.linkedSession;
         if (linked.sourcePath) {
           const snapshot = await loadProjectSnapshotFromDesktopPath(linked.sourcePath);
+          const linkedSession: ArtboardLinkedSessionState = {
+            boardId: linked.boardId,
+            boardPath: linked.boardPath,
+            itemId: linked.itemId,
+            viewport: linked.viewport,
+            selectedItemId: linked.selectedItemId,
+            storageKind: linked.storageKind,
+            sourcePath: linked.sourcePath,
+            sourceWebObjectId: linked.sourceWebObjectId,
+            sourceFormat: linked.sourceFormat,
+            isBoardTempPath: linked.isBoardTempPath,
+          };
+          set({ appMode: 'canvas-edit', linkedSession });
           await loadProjectSnapshotIntoDocument(snapshot, {
             filePath: linked.sourcePath,
             fileFormat: linked.sourceFormat,
             markDirty: false,
-          });
-          set({
-            appMode: 'canvas-edit',
-            linkedSession: {
-              boardId: linked.boardId,
-              boardPath: linked.boardPath,
-              itemId: linked.itemId,
-              viewport: linked.viewport,
-              selectedItemId: linked.selectedItemId,
-              storageKind: linked.storageKind,
-              sourcePath: linked.sourcePath,
-              sourceWebObjectId: linked.sourceWebObjectId,
-              sourceFormat: linked.sourceFormat,
-              isBoardTempPath: linked.isBoardTempPath,
-            },
           });
           return true;
         }
@@ -386,25 +477,23 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
         const linked = session.linkedSession;
         const snapshot = runtimeBoard.managedSnapshots[linked.itemId];
         if (snapshot) {
+          const linkedSession: ArtboardLinkedSessionState = {
+            boardId: linked.boardId,
+            boardPath: linked.boardPath,
+            itemId: linked.itemId,
+            viewport: linked.viewport,
+            selectedItemId: linked.selectedItemId,
+            storageKind: linked.storageKind,
+            sourcePath: linked.sourcePath,
+            sourceWebObjectId: linked.sourceWebObjectId,
+            sourceFormat: linked.sourceFormat,
+            isBoardTempPath: linked.isBoardTempPath,
+          };
+          set({ appMode: 'canvas-edit', linkedSession });
           await loadProjectSnapshotIntoDocument(snapshot, {
             filePath: null,
             fileFormat: linked.sourceFormat,
             markDirty: false,
-          });
-          set({
-            appMode: 'canvas-edit',
-            linkedSession: {
-              boardId: linked.boardId,
-              boardPath: linked.boardPath,
-              itemId: linked.itemId,
-              viewport: linked.viewport,
-              selectedItemId: linked.selectedItemId,
-              storageKind: linked.storageKind,
-              sourcePath: linked.sourcePath,
-              sourceWebObjectId: linked.sourceWebObjectId,
-              sourceFormat: linked.sourceFormat,
-              isBoardTempPath: linked.isBoardTempPath,
-            },
           });
           return true;
         }
@@ -420,6 +509,12 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
       }
       return false;
     } catch (error) {
+      if (get().currentBoard) {
+        set({
+          appMode: 'artboard-browse',
+          linkedSession: null,
+        });
+      }
       console.error('[artboard] startup restore failed', error);
       return false;
     }
@@ -434,7 +529,7 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
       offsetY: roundBoardValue(viewport.offsetY),
     };
     set({ currentBoard: { ...state.currentBoard, viewport: nextViewport } });
-    scheduleAutosave(get);
+    scheduleAutosave(get, 'none');
   },
 
   panViewport: (deltaX, deltaY) => {
@@ -518,9 +613,11 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
         ...state.managedSnapshots,
         [item.id]: cloneProjectSnapshot(snapshot),
       },
+      dirtyManagedItemIds: mergeDirtyRecord(state.dirtyManagedItemIds, [item.id]),
+      dirtyPreviewItemIds: mergeDirtyRecord(state.dirtyPreviewItemIds, [item.id]),
     });
 
-    scheduleAutosave(get);
+    scheduleAutosave(get, 'all');
     return true;
   },
 
@@ -549,21 +646,21 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
         items: replaceItem(board.items, nextItem),
       },
     });
-    scheduleAutosave(get);
+    scheduleAutosave(get, 'none');
   },
 
   toggleSnap: () => {
     const state = get();
     if (!state.currentBoard) return;
     set({ currentBoard: { ...state.currentBoard, snapEnabled: !state.currentBoard.snapEnabled } });
-    scheduleAutosave(get);
+    scheduleAutosave(get, 'none');
   },
 
   toggleGrid: () => {
     const state = get();
     if (!state.currentBoard) return;
     set({ currentBoard: { ...state.currentBoard, gridEnabled: !state.currentBoard.gridEnabled } });
-    scheduleAutosave(get);
+    scheduleAutosave(get, 'none');
   },
 
   deleteSelected: async () => {
@@ -589,8 +686,10 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
       selectedItemId: nextSelectedItemId,
       previewUrls: nextPreviewUrls,
       managedSnapshots: nextManagedSnapshots,
+      dirtyManagedItemIds: omitDirtyRecord(state.dirtyManagedItemIds, [selectedItem.id]),
+      dirtyPreviewItemIds: omitDirtyRecord(state.dirtyPreviewItemIds, [selectedItem.id]),
     });
-    scheduleAutosave(get);
+    scheduleAutosave(get, 'none');
     return true;
   },
 
@@ -602,7 +701,11 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
     if (selectedItem.source.ownership !== 'managed') return false;
 
     if (getCurrentRuntimeKind() === 'tauri') {
-      await persistCurrentBoardState(get, set, false);
+      const shouldWriteManagedSnapshot =
+        state.isBoardTempPath ||
+        !selectedItem.source.path ||
+        Boolean(state.dirtyManagedItemIds[selectedItem.id]);
+      await persistCurrentBoardState(get, set, false, shouldWriteManagedSnapshot ? 'all' : 'none');
       state = get();
     }
 
@@ -611,19 +714,13 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
     const sourcePath = refreshedItem.source.path ?? null;
     const sourceWebObjectId = refreshedItem.source.webObjectId ?? null;
     const snapshot = state.managedSnapshots[refreshedItem.id];
+    let projectData: ProjectDataV2 | null = null;
+    let projectFilePath: string | null = null;
     if (getCurrentRuntimeKind() === 'tauri' && sourcePath) {
-      const projectData = await loadProjectSnapshotFromDesktopPath(sourcePath);
-      await loadProjectSnapshotIntoDocument(projectData, {
-        filePath: sourcePath,
-        fileFormat: refreshedItem.source.format,
-        markDirty: false,
-      });
+      projectData = await loadProjectSnapshotFromDesktopPath(sourcePath);
+      projectFilePath = sourcePath;
     } else if (snapshot) {
-      await loadProjectSnapshotIntoDocument(snapshot, {
-        filePath: null,
-        fileFormat: refreshedItem.source.format,
-        markDirty: false,
-      });
+      projectData = snapshot;
     } else {
       return false;
     }
@@ -646,6 +743,22 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
       linkedSession,
       pendingResizeSync: null,
     });
+
+    try {
+      await loadProjectSnapshotIntoDocument(projectData, {
+        filePath: projectFilePath,
+        fileFormat: refreshedItem.source.format,
+        markDirty: false,
+      });
+    } catch (error) {
+      set({
+        appMode: 'artboard-browse',
+        linkedSession: null,
+      });
+      console.error('[artboard] enter canvas failed', error);
+      return false;
+    }
+
     await persistRecentBoardReference({
       runtime: getCurrentRuntimeKind(),
       boardPath: get().currentBoardPath,
@@ -722,6 +835,8 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
       lastOpenedItemId: item.id,
       items: replaceItem(board.items, nextItem),
     };
+    const shouldRewriteManagedSnapshot =
+      getCurrentRuntimeKind() !== 'tauri' || !linkedSession.sourcePath;
 
     set({
       appMode: 'artboard-browse',
@@ -740,13 +855,17 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
         ...state.managedSnapshots,
         [item.id]: cloneProjectSnapshot(snapshot),
       },
+      dirtyManagedItemIds: shouldRewriteManagedSnapshot
+        ? mergeDirtyRecord(state.dirtyManagedItemIds, [item.id])
+        : omitDirtyRecord(state.dirtyManagedItemIds, [item.id]),
+      dirtyPreviewItemIds: mergeDirtyRecord(state.dirtyPreviewItemIds, [item.id]),
       linkedSession: null,
       pendingResizeSync: null,
     });
 
-    const saved = await persistCurrentBoardState(get, set, false);
+    const saved = await persistCurrentBoardState(get, set, false, 'all');
     if (!saved) {
-      scheduleAutosave(get);
+      scheduleAutosave(get, 'all');
     }
     await persistRecentBoardReference({
       runtime: getCurrentRuntimeKind(),

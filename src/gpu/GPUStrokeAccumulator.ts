@@ -47,6 +47,7 @@ import {
 } from './strokeAccumulator/dualPost';
 import { stampStrokeAccumulatorSecondaryDab } from './strokeAccumulator/dualStamp';
 import { stampStrokeAccumulatorDab } from './strokeAccumulator/stamp';
+import { destroyStrokeAccumulatorResources } from './strokeAccumulator/destroy';
 import {
   flushStrokeAccumulatorPrimaryBatch,
   flushStrokeAccumulatorTextureBatch,
@@ -76,6 +77,7 @@ import {
   clearStrokeAccumulator,
   resizeStrokeAccumulator,
 } from './strokeAccumulator/runtimeLifecycle';
+import { deferGpuResourceDestroy } from './utils/deferGpuResourceDestroy';
 
 export class GPUStrokeAccumulator {
   private device: GPUDevice;
@@ -293,8 +295,9 @@ export class GPUStrokeAccumulator {
   }
 
   protected recreateDualBlendTexture(): void {
-    this.dualBlendTexture.destroy();
+    const previousTexture = this.dualBlendTexture;
     this.dualBlendTexture = this.createDualBlendTexture();
+    deferGpuResourceDestroy(this.device, previousTexture);
   }
 
   private prewarmPipelines(): void {
@@ -350,10 +353,11 @@ export class GPUStrokeAccumulator {
   }
 
   private recreateReadbackBuffersNow(): void {
-    this.previewReadbackBuffer?.destroy();
+    const previousReadbackBuffer = this.previewReadbackBuffer;
     this.previewReadbackBuffer = null;
     this.previewReadbackBufferSizeBytes = 0;
     this.createReadbackBuffer();
+    deferGpuResourceDestroy(this.device, previousReadbackBuffer);
   }
 
   protected ensurePreviewReadbackBufferCapacity(minBytes: number): void {
@@ -961,27 +965,14 @@ export class GPUStrokeAccumulator {
   }
 
   destroy(): void {
-    if (this.uncapturedErrorHandler) {
-      this.device.removeEventListener('uncapturederror', this.uncapturedErrorHandler);
-      this.uncapturedErrorHandler = null;
-    }
-    this.pingPongBuffer.destroy();
-    this.instanceBuffer.destroy();
-    this.computeBrushPipeline.destroy();
-    this.textureInstanceBuffer.destroy();
-    this.computeTextureBrushPipeline.destroy();
-    this.textureAtlas.destroy();
-    this.secondaryInstanceBuffer.destroy();
-    this.secondaryTextureInstanceBuffer.destroy();
-    this.dualMaskBuffer.destroy();
-    this.dualBlendTexture.destroy();
-    this.dualTextureAtlas.destroy();
-    this.computeDualMaskPipeline.destroy();
-    this.computeDualTextureMaskPipeline.destroy();
-    this.computeDualBlendPipeline.destroy();
-    this.wetEdgePipeline.destroy();
-    this.noiseTexture.destroy();
-    this.previewReadbackBuffer?.destroy();
-    this.profiler.destroy();
+    void [
+      this.instanceBuffer,
+      this.textureInstanceBuffer,
+      this.textureAtlas,
+      this.secondaryInstanceBuffer,
+      this.secondaryTextureInstanceBuffer,
+      this.noiseTexture,
+    ];
+    destroyStrokeAccumulatorResources(this);
   }
 }

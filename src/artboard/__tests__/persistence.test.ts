@@ -1,0 +1,220 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ProjectDataV2 } from '@/platform/formats/types';
+import type { ArtboardRuntimeBoardState } from '@/artboard/types';
+
+const textFiles = new Map<string, string>();
+const savedSnapshots: Array<{ targetPath: string; projectData: ProjectDataV2 }> = [];
+const desktopSnapshots = new Map<string, ProjectDataV2>();
+
+vi.mock('@/platform/adapter', () => ({
+  appConfigDir: vi.fn(async () => 'C:\\Users\\tester\\AppData\\Roaming\\com.sutu'),
+  exists: vi.fn(async (path: string) => textFiles.has(path)),
+  getRuntimeAdapterKind: vi.fn(() => 'tauri'),
+  join: vi.fn(async (...parts: string[]) => parts.join('\\')),
+  mkdir: vi.fn(async () => {}),
+  readTextFile: vi.fn(async (path: string) => {
+    const value = textFiles.get(path);
+    if (value === undefined) {
+      throw new Error(`Missing file: ${path}`);
+    }
+    return value;
+  }),
+  writeTextFile: vi.fn(async (path: string, contents: string) => {
+    textFiles.set(path, contents);
+  }),
+}));
+
+vi.mock('@/artboard/projectBridge', () => ({
+  cloneProjectSnapshot: vi.fn((snapshot: ProjectDataV2) => structuredClone(snapshot)),
+  loadProjectSnapshotFromDesktopPath: vi.fn(async (path: string) => {
+    const snapshot = desktopSnapshots.get(path);
+    if (!snapshot) {
+      throw new Error(`Missing snapshot: ${path}`);
+    }
+    return structuredClone(snapshot);
+  }),
+  saveProjectSnapshotToTarget: vi.fn(
+    async (args: { targetPath: string; projectData: ProjectDataV2 }) => {
+      savedSnapshots.push({
+        targetPath: args.targetPath,
+        projectData: structuredClone(args.projectData),
+      });
+      desktopSnapshots.set(args.targetPath, structuredClone(args.projectData));
+    }
+  ),
+}));
+
+import {
+  computeDesktopBoardPathLayout,
+  loadDesktopBoardRuntime,
+  saveDesktopBoardRuntime,
+} from '@/artboard/persistence';
+
+function normalizePath(path: string): string {
+  return path.replace(/\\/g, '/');
+}
+
+function createSnapshot(overrides?: Partial<ProjectDataV2>): ProjectDataV2 {
+  return {
+    width: 640,
+    height: 360,
+    dpi: 72,
+    layers: [],
+    ...overrides,
+  };
+}
+
+function createRuntimeBoardState(): ArtboardRuntimeBoardState {
+  return {
+    board: {
+      version: 1,
+      boardId: 'board_test',
+      title: 'Board Test',
+      viewport: {
+        scale: 1,
+        offsetX: 0,
+        offsetY: 0,
+      },
+      storageKind: 'desktop-file',
+      items: [
+        {
+          id: 'item_a',
+          kind: 'canvas',
+          name: 'Canvas A',
+          source: {
+            ownership: 'managed',
+            runtime: 'desktop-file',
+            format: 'ora',
+          },
+          documentSize: {
+            width: 640,
+            height: 360,
+            dpi: 72,
+          },
+          transform: {
+            x: 10,
+            y: 20,
+            scale: 1,
+          },
+          preview: {
+            cacheKey: 'preview_a',
+            width: 640,
+            height: 360,
+            updatedAtMs: 1,
+            sourceVersion: null,
+          },
+        },
+        {
+          id: 'item_b',
+          kind: 'canvas',
+          name: 'Canvas B',
+          source: {
+            ownership: 'managed',
+            runtime: 'desktop-file',
+            format: 'ora',
+          },
+          documentSize: {
+            width: 640,
+            height: 360,
+            dpi: 72,
+          },
+          transform: {
+            x: 30,
+            y: 40,
+            scale: 1,
+          },
+          preview: {
+            cacheKey: 'preview_b',
+            width: 640,
+            height: 360,
+            updatedAtMs: 1,
+            sourceVersion: null,
+          },
+        },
+      ],
+      lastOpenedItemId: 'item_a',
+      snapEnabled: true,
+      gridEnabled: true,
+      createdAtMs: 1,
+      updatedAtMs: 1,
+    },
+    boardPath: 'C:\\boards\\board_test.sutuboard',
+    isBoardTempPath: false,
+    previews: {
+      item_a: { itemId: 'item_a', dataUrl: 'data:image/png;base64,AAA=' },
+      item_b: { itemId: 'item_b', dataUrl: 'data:image/png;base64,BBB=' },
+    },
+    managedSnapshots: {
+      item_a: createSnapshot({ width: 640 }),
+      item_b: createSnapshot({ width: 800 }),
+    },
+  };
+}
+
+describe('artboard desktop persistence', () => {
+  beforeEach(() => {
+    textFiles.clear();
+    savedSnapshots.length = 0;
+    desktopSnapshots.clear();
+  });
+
+  it('skips managed canvas rewrites during metadata-only save', async () => {
+    const targetPath = 'C:\\boards\\board_test.sutuboard';
+    const layout = computeDesktopBoardPathLayout(targetPath);
+
+    await saveDesktopBoardRuntime(createRuntimeBoardState(), targetPath, false, {
+      managedSnapshotWriteMode: 'none',
+      previewWriteMode: 'none',
+    });
+
+    expect(savedSnapshots).toHaveLength(0);
+    expect(textFiles.has(targetPath)).toBe(true);
+    expect(textFiles.has(`${normalizePath(layout.previewDir)}/item_a.txt`)).toBe(false);
+  });
+
+  it('writes only dirty managed canvases and previews when requested', async () => {
+    const targetPath = 'C:\\boards\\board_test.sutuboard';
+    const layout = computeDesktopBoardPathLayout(targetPath);
+
+    await saveDesktopBoardRuntime(createRuntimeBoardState(), targetPath, false, {
+      managedSnapshotWriteMode: 'dirty',
+      previewWriteMode: 'dirty',
+      dirtyItemIds: ['item_b'],
+      dirtyPreviewItemIds: ['item_b'],
+    });
+
+    expect(savedSnapshots).toHaveLength(1);
+    expect(normalizePath(savedSnapshots[0]?.targetPath ?? '')).toBe(
+      `${normalizePath(layout.managedCanvasDir)}/item_b.ora`
+    );
+    expect(textFiles.get(`${normalizePath(layout.previewDir)}/item_b.txt`)).toBe(
+      'data:image/png;base64,BBB='
+    );
+    expect(textFiles.has(`${normalizePath(layout.previewDir)}/item_a.txt`)).toBe(false);
+  });
+
+  it('restores persisted preview data before falling back to placeholder', async () => {
+    const targetPath = 'C:\\boards\\board_test.sutuboard';
+    const layout = computeDesktopBoardPathLayout(targetPath);
+    const previewDataUrl = 'data:image/png;base64,RESTORED=';
+    const boardState = createRuntimeBoardState();
+    const boardForDisk = {
+      ...boardState.board,
+      items: boardState.board.items.slice(0, 1).map((item) => ({
+        ...item,
+        source: {
+          ...item.source,
+          path: `${layout.managedRootRelative}/${item.id}.ora`,
+        },
+      })),
+    };
+
+    textFiles.set(targetPath, JSON.stringify({ board: boardForDisk }, null, 2));
+    textFiles.set(`${normalizePath(layout.previewDir)}/item_a.txt`, previewDataUrl);
+    desktopSnapshots.set(`${normalizePath(layout.managedCanvasDir)}/item_a.ora`, createSnapshot());
+
+    const runtimeBoard = await loadDesktopBoardRuntime(targetPath);
+
+    expect(runtimeBoard.previews.item_a?.dataUrl).toBe(previewDataUrl);
+  });
+});

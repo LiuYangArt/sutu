@@ -123,6 +123,15 @@ export interface ArtboardRuntimeBoardState {
   managedSnapshots: Record<string, ProjectDataV2>;
 }
 
+export type ArtboardDesktopSnapshotWriteMode = 'none' | 'dirty' | 'all';
+
+export interface SaveDesktopBoardRuntimeOptions {
+  managedSnapshotWriteMode?: ArtboardDesktopSnapshotWriteMode;
+  previewWriteMode?: ArtboardDesktopSnapshotWriteMode;
+  dirtyItemIds?: string[];
+  dirtyPreviewItemIds?: string[];
+}
+
 export interface ArtboardDesktopPathLayout {
   boardPath: string;
   boardDir: string;

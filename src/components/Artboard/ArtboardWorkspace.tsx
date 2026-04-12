@@ -4,7 +4,6 @@ import {
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
-  type WheelEvent as ReactWheelEvent,
 } from 'react';
 import { Grid3x3, Magnet, PencilLine, Plus, Trash2 } from 'lucide-react';
 import { AppMenu } from '@/components/Toolbar';
@@ -197,7 +196,20 @@ export function ArtboardWorkspace(): JSX.Element {
   const canvasBackground = useSettingsStore((s) => s.appearance.canvasBgColor);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const interactionRef = useRef<InteractionState | null>(null);
+  const boardRef = useRef(board);
+  const zoomViewportRef = useRef(zoomViewport);
+  const wheelFrameRef = useRef<number | null>(null);
+  const wheelDeltaRef = useRef(0);
+  const wheelCursorRef = useRef({ clientX: 0, clientY: 0 });
   const [guides, setGuides] = useState<GuideLine[]>([]);
+
+  useEffect(() => {
+    boardRef.current = board;
+  }, [board]);
+
+  useEffect(() => {
+    zoomViewportRef.current = zoomViewport;
+  }, [zoomViewport]);
 
   const backgroundColor = useMemo(() => {
     switch (canvasBackground) {
@@ -304,16 +316,54 @@ export function ArtboardWorkspace(): JSX.Element {
     };
   }, [board, setViewport, updateItemTransform, zoomViewport]);
 
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!board || !container) return;
+
+    const flushWheelZoom = () => {
+      wheelFrameRef.current = null;
+      const currentBoard = boardRef.current;
+      const pendingDeltaY = wheelDeltaRef.current;
+      if (!currentBoard || pendingDeltaY === 0) {
+        wheelDeltaRef.current = 0;
+        return;
+      }
+
+      wheelDeltaRef.current = 0;
+      const rect = container.getBoundingClientRect();
+      const { clientX, clientY } = wheelCursorRef.current;
+      const pointerX = clientX - rect.left;
+      const pointerY = clientY - rect.top;
+      const scaleFactor = Math.exp(-pendingDeltaY * 0.0015);
+      zoomViewportRef.current(currentBoard.viewport.scale * scaleFactor, pointerX, pointerY);
+    };
+
+    const handleWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      wheelDeltaRef.current += event.deltaY;
+      wheelCursorRef.current = {
+        clientX: event.clientX,
+        clientY: event.clientY,
+      };
+      if (wheelFrameRef.current === null) {
+        wheelFrameRef.current = window.requestAnimationFrame(flushWheelZoom);
+      }
+    };
+
+    container.addEventListener('wheel', handleWheel, { passive: false });
+    return () => {
+      container.removeEventListener('wheel', handleWheel);
+      if (wheelFrameRef.current !== null) {
+        window.cancelAnimationFrame(wheelFrameRef.current);
+        wheelFrameRef.current = null;
+      }
+      wheelDeltaRef.current = 0;
+    };
+  }, [Boolean(board)]);
+
   if (!board) {
     return <div className="artboard-empty">{t('artboard.empty')}</div>;
   }
-
-  const handleWheel = (event: ReactWheelEvent<HTMLDivElement>) => {
-    event.preventDefault();
-    const rect = event.currentTarget.getBoundingClientRect();
-    const nextScale = board.viewport.scale * (event.deltaY < 0 ? 1.1 : 1 / 1.1);
-    zoomViewport(nextScale, event.clientX - rect.left, event.clientY - rect.top);
-  };
 
   const startPan = (event: ReactPointerEvent<HTMLDivElement>, mode: 'pan' | 'zoom-drag') => {
     if (!board) return;
@@ -409,7 +459,6 @@ export function ArtboardWorkspace(): JSX.Element {
         ref={containerRef}
         className="artboard-canvas"
         style={{ backgroundColor }}
-        onWheel={handleWheel}
         onContextMenu={(event) => event.preventDefault()}
         onPointerDown={handleCanvasPointerDown}
       >

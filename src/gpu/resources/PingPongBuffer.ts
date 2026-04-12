@@ -1,3 +1,5 @@
+import { deferGpuResourceDestroy } from '@/gpu/utils/deferGpuResourceDestroy';
+
 /**
  * PingPongBuffer - Double buffering for WebGPU stroke accumulation
  *
@@ -225,13 +227,11 @@ export class PingPongBuffer {
       return;
     }
 
-    this.textureA.destroy();
-    this.textureB.destroy();
-    // Destroy display texture if it was created (lazy init)
-    if (this.displayTexture) {
-      this.displayTexture.destroy();
-      this.displayTexture = null;
-    }
+    const previousTextureA = this.textureA;
+    const previousTextureB = this.textureB;
+    const previousDisplayTexture = this.displayTexture;
+
+    this.displayTexture = null;
 
     this.textureA = this.device.createTexture(
       this.createTextureDescriptor(newTextureW, newTextureH, 'A')
@@ -247,6 +247,13 @@ export class PingPongBuffer {
     this._renderScale = newScale;
     this._textureWidth = newTextureW;
     this._textureHeight = newTextureH;
+
+    deferGpuResourceDestroy(
+      this.device,
+      previousTextureA,
+      previousTextureB,
+      previousDisplayTexture
+    );
   }
 
   /**
@@ -260,12 +267,15 @@ export class PingPongBuffer {
    * Release GPU resources
    */
   destroy(): void {
-    this.textureA.destroy();
-    this.textureB.destroy();
-    // Destroy display texture if it was created (lazy init)
-    if (this.displayTexture) {
-      this.displayTexture.destroy();
-      this.displayTexture = null;
-    }
+    const previousTextureA = this.textureA;
+    const previousTextureB = this.textureB;
+    const previousDisplayTexture = this.displayTexture;
+    this.displayTexture = null;
+    deferGpuResourceDestroy(
+      this.device,
+      previousTextureA,
+      previousTextureB,
+      previousDisplayTexture
+    );
   }
 }
