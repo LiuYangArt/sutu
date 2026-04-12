@@ -250,6 +250,21 @@
     "bridge.transport.shm": "共享内存",
     "bridge.transport.tcpLz4": "TCP + LZ4",
     "bridge.transport.websocket": "WebSocket",
+    "artboard.empty": "创建一个画板后开始编排多个画布。",
+    "artboard.item.scale": "缩放画布项",
+    "artboard.returnToBoard": "返回画板",
+    "artboard.toolbar.delete": "删除",
+    "artboard.toolbar.editCanvas": "编辑画布",
+    "artboard.toolbar.grid": "网格",
+    "artboard.toolbar.newCanvas": "新建画布",
+    "artboard.toolbar.snap": "吸附",
+    "commands.artboard.deleteSelected": "删除当前画板项",
+    "commands.artboard.editSelected": "编辑选中画布",
+    "commands.artboard.newCanvas": "在画板中新建画布",
+    "commands.artboard.returnToBoard": "返回画板",
+    "commands.artboard.toggleGrid": "切换画板网格",
+    "commands.artboard.toggleSnap": "切换画板吸附",
+    "toolbar.menu.newArtboard": "新建画板",
     "bridge.webUnsupported.badge": "暂不支持",
     "bridge.webUnsupported.description": "网页版暂不支持 Blender Bridge。请使用 Sutu 桌面版连接 Blender 插件。",
     "bridge.webUnsupported.title": "网页版不支持",
@@ -831,3 +846,4 @@
     "webEntry.language.menuLabel": "选择语言"
   }
 }
+

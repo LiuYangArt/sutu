@@ -124,7 +124,7 @@ function ensureFormatsWorker(): Worker {
   return formatsWorker;
 }
 
-export async function pickWebProjectFiles(): Promise<File[]> {
+export async function pickWebProjectFiles(accept = '.ora,.psd'): Promise<File[]> {
   if (typeof document === 'undefined') {
     return [];
   }
@@ -132,7 +132,7 @@ export async function pickWebProjectFiles(): Promise<File[]> {
   return new Promise<File[]>((resolve) => {
     const input = document.createElement('input');
     input.type = 'file';
-    input.accept = '.ora,.psd';
+    input.accept = accept;
     input.multiple = false;
     input.style.display = 'none';
 

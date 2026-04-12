@@ -1,6 +1,7 @@
 import { useEffect, useState, useRef, useCallback } from 'react';
 import { getCurrentWindow, isTauriRuntime } from '@/platform/adapter';
 import { Canvas } from './components/Canvas';
+import { ArtboardWorkspace } from './components/Artboard/ArtboardWorkspace';
 import { Toolbar } from './components/Toolbar';
 import type { BackgroundPreset } from './components/NewFilePanel';
 import { GradientEditorModal } from './components/GradientEditor/GradientEditorModal';
@@ -30,6 +31,7 @@ import { initializeShortcuts, useShortcutStore } from './shortcuts/store';
 import { APP_DISPLAY_NAME } from './constants/appMeta';
 import { useI18n } from './i18n';
 import { initializeLocaleFromSettings } from './i18n/startup';
+import { useArtboardStore } from './stores/artboard';
 import { useBridgeFrameRuntime } from './hooks/useBridgeFrameRuntime';
 import { getWebSocketBridgeRuntime } from '@/bridge/websocketBridgeRuntime';
 import {
@@ -94,6 +96,7 @@ function App() {
   const settingsLoaded = useSettingsStore((s) => s.isLoaded);
   const bridgeSettings = useSettingsStore((s) => s.bridge);
   const isDocumentDirty = useDocumentStore((s) => s.isDirty);
+  const appMode = useArtboardStore((s) => s.appMode);
   const autosaveIntervalMinutes = useSettingsStore((s) => s.general.autosaveIntervalMinutes);
   const enableContinuousWebDraftAutosave = useSettingsStore(
     (s) => s.general.enableContinuousWebDraftAutosave
@@ -145,6 +148,8 @@ function App() {
   const flushWebDraftNow = useFileStore((s) => s.flushWebDraftNow);
   const webDraftStrokeActive = useFileStore((s) => s.webDraftStrokeActive);
   const restoreOnStartup = useFileStore((s) => s.restoreOnStartup);
+  const restoreArtboardOnStartup = useArtboardStore((s) => s.restoreOnStartup);
+  const saveCurrentBoard = useArtboardStore((s) => s.saveCurrentBoard);
   const webDraftDirtySinceRef = useRef<number | null>(null);
   const handleDrawingShortcuts = useCallback(
     (e: KeyboardEvent) => {
@@ -471,14 +476,18 @@ function App() {
       await new Promise<void>((resolve) =>
         requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
       );
+      const restoredArtboard = await restoreArtboardOnStartup();
+      if (restoredArtboard) {
+        return;
+      }
       await restoreOnStartup();
     };
 
     void restore();
-  }, [isReady, settingsLoaded, restoreOnStartup]);
+  }, [isReady, settingsLoaded, restoreArtboardOnStartup, restoreOnStartup]);
 
   useEffect(() => {
-    if (!isReady || !settingsLoaded) return;
+    if (!isReady || !settingsLoaded || appMode !== 'canvas-edit') return;
     if (!isTauri()) return;
     const intervalMs = Math.max(1, autosaveIntervalMinutes) * 60 * 1000;
     const timer = window.setInterval(() => {
@@ -488,10 +497,11 @@ function App() {
     return () => {
       window.clearInterval(timer);
     };
-  }, [isReady, settingsLoaded, autosaveIntervalMinutes, runAutoSaveTick]);
+  }, [appMode, isReady, settingsLoaded, autosaveIntervalMinutes, runAutoSaveTick]);
 
   useEffect(() => {
-    if (isTauri()) {
+    if (isTauri() || appMode !== 'canvas-edit') {
+      webDraftDirtySinceRef.current = null;
       return;
     }
     if (!isDocumentDirty) {
@@ -501,10 +511,11 @@ function App() {
     if (webDraftDirtySinceRef.current === null) {
       webDraftDirtySinceRef.current = Date.now();
     }
-  }, [isDocumentDirty]);
+  }, [appMode, isDocumentDirty]);
 
   useEffect(() => {
     if (
+      appMode !== 'canvas-edit' ||
       !isReady ||
       !settingsLoaded ||
       isTauri() ||
@@ -561,6 +572,7 @@ function App() {
       }
     };
   }, [
+    appMode,
     isReady,
     settingsLoaded,
     isDocumentDirty,
@@ -590,7 +602,11 @@ function App() {
     }
 
     try {
-      await runAutoSaveTick();
+      if (appMode === 'artboard-browse') {
+        await saveCurrentBoard(false);
+      } else {
+        await runAutoSaveTick();
+      }
     } catch (error) {
       console.warn('[App] Autosave on close failed', error);
     }
@@ -615,7 +631,7 @@ function App() {
       console.warn('[App] Failed to destroy window after autosave', error);
       return false;
     }
-  }, [runAutoSaveTick]);
+  }, [appMode, runAutoSaveTick, saveCurrentBoard]);
 
   useEffect(() => {
     window.__requestAppExit = () => {
@@ -629,13 +645,17 @@ function App() {
   useEffect(() => {
     const handleBeforeUnload = () => {
       if (appExitInProgressRef.current) return;
+      if (appMode === 'artboard-browse') {
+        void saveCurrentBoard(false);
+        return;
+      }
       void flushWebDraftNow('beforeunload');
     };
     window.addEventListener('beforeunload', handleBeforeUnload);
     return () => {
       window.removeEventListener('beforeunload', handleBeforeUnload);
     };
-  }, [flushWebDraftNow]);
+  }, [appMode, flushWebDraftNow, saveCurrentBoard]);
 
   useEffect(() => {
     if (isTauri()) {
@@ -643,10 +663,18 @@ function App() {
     }
 
     const handlePageHide = () => {
+      if (appMode === 'artboard-browse') {
+        void saveCurrentBoard(false);
+        return;
+      }
       void flushWebDraftNow('pagehide');
     };
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
+        if (appMode === 'artboard-browse') {
+          void saveCurrentBoard(false);
+          return;
+        }
         void flushWebDraftNow('visibilitychange');
       }
     };
@@ -657,7 +685,7 @@ function App() {
       window.removeEventListener('pagehide', handlePageHide);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [flushWebDraftNow]);
+  }, [appMode, flushWebDraftNow, saveCurrentBoard]);
 
   useEffect(() => {
     let unlisten: (() => void) | null = null;
@@ -789,6 +817,8 @@ function App() {
     useSelectionStore.getState().deselectAll();
     useDocumentStore.getState().reset();
     useViewportStore.getState().resetZoom();
+    useArtboardStore.getState().setAppMode('canvas-edit');
+    void useArtboardStore.getState().clearLinkedSession();
 
     useDocumentStore.getState().initDocument({
       width: v.width,
@@ -811,13 +841,19 @@ function App() {
 
   return (
     <div className="app">
-      <Toolbar />
-      <main className="workspace">
-        <Canvas />
-      </main>
-      {/* Fixed side panels */}
-      <LeftToolbar />
-      <RightPanel />
+      {appMode === 'artboard-browse' ? (
+        <ArtboardWorkspace />
+      ) : (
+        <>
+          <Toolbar />
+          <main className="workspace">
+            <Canvas />
+          </main>
+          {/* Fixed side panels */}
+          <LeftToolbar />
+          <RightPanel />
+        </>
+      )}
       {/* Floating panels */}
       <PanelLayer />
       <GradientEditorModal />
@@ -839,7 +875,11 @@ function App() {
         setShowNewFilePanel={setShowNewFilePanel}
         showDebugPanel={showDebugPanel}
         setShowDebugPanel={setShowDebugPanel}
-        resizeCanvas={(options) => useDocumentStore.getState().resizeCanvas(options)}
+        resizeCanvas={(options) => {
+          const docState = useDocumentStore.getState();
+          useArtboardStore.getState().recordResizeSync(options, docState.width, docState.height);
+          docState.resizeCanvas(options);
+        }}
         saveCurrentDocument={() => useFileStore.getState().save(false)}
         docDefaults={docDefaults}
         onCreateNewDocument={handleCreateNewDocument}

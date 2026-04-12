@@ -1,4 +1,4 @@
-export type CommandContext = 'global' | 'tool' | 'panel' | 'modal' | 'palette';
+export type CommandContext = 'global' | 'tool' | 'panel' | 'modal' | 'palette' | 'artboard';
 
 export type RepeatPolicy = 'allow' | 'blockOnRepeat';
 export type EditablePolicy = 'blockInEditable' | 'allowInEditable' | 'onlyInEditable';

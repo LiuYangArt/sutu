@@ -1,0 +1,134 @@
+import type { CanvasAnchor, FileFormat } from '@/stores/document';
+import type { ProjectDataV2 } from '@/platform/formats/types';
+
+export type AppMode = 'canvas-edit' | 'artboard-browse';
+
+export type ArtboardRuntimeStorageKind = 'desktop-file' | 'web-managed';
+export type ArtboardItemRuntimeKind = 'desktop-file' | 'web-managed' | 'web-imported-file';
+export type ArtboardItemOwnership = 'managed' | 'external';
+
+export interface ArtboardViewportState {
+  scale: number;
+  offsetX: number;
+  offsetY: number;
+}
+
+export interface ArtboardPreviewState {
+  cacheKey: string;
+  width: number;
+  height: number;
+  updatedAtMs: number;
+  sourceVersion: string | null;
+}
+
+export interface ArtboardItemDocumentSize {
+  width: number;
+  height: number;
+  dpi: number;
+}
+
+export interface ArtboardItemTransform {
+  x: number;
+  y: number;
+  scale: number;
+}
+
+export interface ArtboardItemSource {
+  ownership: ArtboardItemOwnership;
+  runtime: ArtboardItemRuntimeKind;
+  path?: string;
+  webObjectId?: string;
+  format: Extract<FileFormat, 'ora' | 'psd'>;
+}
+
+export interface ArtboardItemV1 {
+  id: string;
+  kind: 'canvas';
+  name: string;
+  source: ArtboardItemSource;
+  documentSize: ArtboardItemDocumentSize;
+  transform: ArtboardItemTransform;
+  preview: ArtboardPreviewState;
+}
+
+export interface ArtboardDocumentV1 {
+  version: 1;
+  boardId: string;
+  title: string;
+  viewport: ArtboardViewportState;
+  storageKind: ArtboardRuntimeStorageKind;
+  managedCanvasRoot?: string;
+  previewRoot?: string;
+  items: ArtboardItemV1[];
+  lastOpenedItemId: string | null;
+  snapEnabled: boolean;
+  gridEnabled: boolean;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export interface ArtboardLinkedSessionState {
+  boardId: string;
+  boardPath: string | null;
+  itemId: string;
+  viewport: ArtboardViewportState;
+  selectedItemId: string | null;
+  storageKind: ArtboardRuntimeStorageKind;
+  sourcePath: string | null;
+  sourceWebObjectId: string | null;
+  sourceFormat: Extract<FileFormat, 'ora' | 'psd'>;
+  isBoardTempPath: boolean;
+}
+
+export interface ArtboardResizeSyncState {
+  itemId: string;
+  previousWidth: number;
+  previousHeight: number;
+  nextWidth: number;
+  nextHeight: number;
+  anchor: CanvasAnchor;
+}
+
+export interface PersistedArtboardLinkedSessionV1 {
+  version: 1;
+  boardId: string;
+  boardPath: string | null;
+  itemId: string;
+  viewport: ArtboardViewportState;
+  selectedItemId: string | null;
+  storageKind: ArtboardRuntimeStorageKind;
+  sourcePath: string | null;
+  sourceWebObjectId: string | null;
+  sourceFormat: Extract<FileFormat, 'ora' | 'psd'>;
+  isBoardTempPath: boolean;
+}
+
+export interface PersistedArtboardSessionV1 {
+  version: 1;
+  recentDesktopBoardPath: string | null;
+  recentWebBoardId: string | null;
+  linkedSession: PersistedArtboardLinkedSessionV1 | null;
+}
+
+export interface ArtboardRuntimePreviewEntry {
+  itemId: string;
+  dataUrl: string;
+}
+
+export interface ArtboardRuntimeBoardState {
+  board: ArtboardDocumentV1;
+  boardPath: string | null;
+  isBoardTempPath: boolean;
+  previews: Record<string, ArtboardRuntimePreviewEntry>;
+  managedSnapshots: Record<string, ProjectDataV2>;
+}
+
+export interface ArtboardDesktopPathLayout {
+  boardPath: string;
+  boardDir: string;
+  boardStem: string;
+  managedRootRelative: string;
+  previewRootRelative: string;
+  managedCanvasDir: string;
+  previewDir: string;
+}

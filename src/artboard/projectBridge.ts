@@ -1,0 +1,298 @@
+import { invoke, getRuntimeAdapterKind, writeFile } from '@/platform/adapter';
+import { saveProjectToBytes } from '@/platform/formats/service';
+import type {
+  LayerDataV2,
+  LayerImageLoadPayload,
+  ProjectDataV2,
+  ProjectFormat,
+} from '@/platform/formats/types';
+import { toUint8Array } from '@/platform/formats/types';
+import { useDocumentStore, type FileFormat, type Layer } from '@/stores/document';
+import { useViewportStore } from '@/stores/viewport';
+import {
+  ensureRequiredBytes,
+  layerDataV2ToLayer,
+  layerToLayerDataV2,
+  layerV2ToLoadImagePayload,
+} from '@/stores/fileStoreUtils';
+import {
+  getCanvasFlattenedImageBytes,
+  getCanvasLayerImageBytes,
+  getCanvasThumbnailBytes,
+} from '@/stores/fileCanvasExport';
+
+interface SaveProjectResult {
+  success: boolean;
+  error?: string;
+}
+
+interface LoadDocumentOptions {
+  filePath: string | null;
+  fileFormat: FileFormat | null;
+  markDirty?: boolean;
+  centerOnLoad?: boolean;
+}
+
+function mapLayersToSelection(layers: Layer[]): {
+  activeLayerId: string | null;
+  selectedLayerIds: string[];
+  layerSelectionAnchorId: string | null;
+} {
+  const activeLayerId = layers[layers.length - 1]?.id ?? null;
+  return {
+    activeLayerId,
+    selectedLayerIds: activeLayerId ? [activeLayerId] : [],
+    layerSelectionAnchorId: activeLayerId,
+  };
+}
+
+export async function buildCurrentProjectSnapshot(options?: {
+  includeThumbnail?: boolean;
+  includeFlattenedImage?: boolean;
+}): Promise<ProjectDataV2> {
+  const docStore = useDocumentStore.getState();
+  const layers = await Promise.all(
+    docStore.layers.map(async (layer) => {
+      if (layer.type !== 'raster') {
+        return layerToLayerDataV2(layer, undefined);
+      }
+      const layerBytes = await getCanvasLayerImageBytes(layer.id);
+      return layerToLayerDataV2(layer, layerBytes);
+    })
+  );
+
+  const includeThumbnail = options?.includeThumbnail ?? true;
+  const includeFlattenedImage = options?.includeFlattenedImage ?? false;
+  const [thumbnailPngBytes, flattenedPngBytes] = await Promise.all([
+    includeThumbnail ? getCanvasThumbnailBytes() : Promise.resolve(undefined),
+    includeFlattenedImage ? getCanvasFlattenedImageBytes() : Promise.resolve(undefined),
+  ]);
+
+  if (includeThumbnail) {
+    ensureRequiredBytes(thumbnailPngBytes, '[artboard] Missing thumbnail bytes');
+  }
+  if (includeFlattenedImage) {
+    ensureRequiredBytes(flattenedPngBytes, '[artboard] Missing flattened image bytes');
+  }
+
+  return {
+    width: docStore.width,
+    height: docStore.height,
+    dpi: docStore.dpi,
+    layers,
+    thumbnailPngBytes,
+    flattenedPngBytes,
+  };
+}
+
+export async function loadProjectSnapshotIntoDocument(
+  projectData: ProjectDataV2,
+  options: LoadDocumentOptions
+): Promise<void> {
+  const loadedLayers = projectData.layers.map(layerDataV2ToLayer);
+  const selectionState = mapLayersToSelection(loadedLayers);
+  useDocumentStore.setState({
+    width: projectData.width,
+    height: projectData.height,
+    dpi: projectData.dpi,
+    layers: loadedLayers,
+    activeLayerId: selectionState.activeLayerId,
+    selectedLayerIds: selectionState.selectedLayerIds,
+    layerSelectionAnchorId: selectionState.layerSelectionAnchorId,
+    filePath: options.filePath,
+    fileFormat: options.fileFormat,
+    isDirty: options.markDirty ?? false,
+  });
+
+  if (options.centerOnLoad !== false) {
+    useViewportStore.getState().requestCenterOnNextLayout(projectData.width, projectData.height);
+  }
+
+  await new Promise<void>((resolve) =>
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+  );
+  await new Promise<void>((resolve) => setTimeout(resolve, 60));
+
+  const win = window as Window & {
+    __loadLayerImages?: (
+      layers: LayerImageLoadPayload[],
+      benchmarkSessionId?: string
+    ) => Promise<void>;
+  };
+  await win.__loadLayerImages?.(
+    projectData.layers.map(layerV2ToLoadImagePayload),
+    projectData.benchmark?.sessionId
+  );
+}
+
+export async function loadProjectSnapshotFromDesktopPath(path: string): Promise<ProjectDataV2> {
+  return await invoke<ProjectDataV2>('load_project_v2', { path });
+}
+
+export async function saveProjectSnapshotToTarget(args: {
+  targetPath: string;
+  targetFormat: Extract<FileFormat, 'ora' | 'psd'>;
+  projectData?: ProjectDataV2;
+  updateDocumentPath?: boolean;
+  markDocumentClean?: boolean;
+}): Promise<void> {
+  const runtime = getRuntimeAdapterKind();
+  const payload =
+    args.projectData ??
+    (await buildCurrentProjectSnapshot({
+      includeThumbnail: args.targetFormat === 'ora',
+      includeFlattenedImage: args.targetFormat === 'psd',
+    }));
+
+  if (runtime === 'tauri') {
+    const result = await invoke<SaveProjectResult>('save_project_v2', {
+      path: args.targetPath,
+      format: args.targetFormat,
+      project: payload,
+    });
+    if (!result.success) {
+      throw new Error(result.error ?? '[artboard] Failed to save project');
+    }
+  } else {
+    const bytes = await saveProjectToBytes(args.targetFormat as ProjectFormat, payload);
+    await writeFile(args.targetPath, bytes);
+  }
+
+  if (args.updateDocumentPath || args.markDocumentClean) {
+    const documentState = useDocumentStore.getState();
+    if (args.updateDocumentPath) {
+      documentState.setFilePath(args.targetPath, args.targetFormat);
+    }
+    if (args.markDocumentClean) {
+      documentState.setDirty(false);
+    }
+  }
+}
+
+function generateLayerId(): string {
+  return `layer_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 9)}`;
+}
+
+async function canvasToPngBytes(canvas: HTMLCanvasElement): Promise<number[]> {
+  const blob = await new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob((value) => {
+      if (value) {
+        resolve(value);
+        return;
+      }
+      reject(new Error('[artboard] Failed to encode PNG blob'));
+    }, 'image/png');
+  });
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  return Array.from(bytes);
+}
+
+function createCanvasElement(width: number, height: number): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(width));
+  canvas.height = Math.max(1, Math.round(height));
+  return canvas;
+}
+
+async function createThumbnailBytes(sourceCanvas: HTMLCanvasElement): Promise<number[]> {
+  const maxSize = 256;
+  const ratio = Math.min(maxSize / sourceCanvas.width, maxSize / sourceCanvas.height, 1);
+  const canvas = createCanvasElement(
+    Math.max(1, Math.round(sourceCanvas.width * ratio)),
+    Math.max(1, Math.round(sourceCanvas.height * ratio))
+  );
+  const context = canvas.getContext('2d');
+  if (!context) {
+    throw new Error('[artboard] Failed to create thumbnail context');
+  }
+  context.drawImage(sourceCanvas, 0, 0, canvas.width, canvas.height);
+  return await canvasToPngBytes(canvas);
+}
+
+function applyBackground(
+  context: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  fillColor?: string
+): void {
+  context.clearRect(0, 0, width, height);
+  if (!fillColor) {
+    return;
+  }
+  context.fillStyle = fillColor;
+  context.fillRect(0, 0, width, height);
+}
+
+export async function createBlankProjectSnapshot(args: {
+  width: number;
+  height: number;
+  dpi: number;
+  fillColor?: string;
+}): Promise<ProjectDataV2> {
+  const width = Math.max(1, Math.round(args.width));
+  const height = Math.max(1, Math.round(args.height));
+  const canvas = createCanvasElement(width, height);
+  const context = canvas.getContext('2d');
+  if (!context) {
+    throw new Error('[artboard] Failed to create canvas context');
+  }
+  applyBackground(context, width, height, args.fillColor);
+  const layerPngBytes = await canvasToPngBytes(canvas);
+  const thumbnailPngBytes = await createThumbnailBytes(canvas);
+  const rasterLayer: LayerDataV2 = {
+    id: generateLayerId(),
+    name: args.fillColor ? 'Background' : 'Layer 1',
+    type: 'raster',
+    visible: true,
+    locked: false,
+    opacity: 1,
+    blendMode: 'normal',
+    isBackground: !!args.fillColor,
+    offsetX: 0,
+    offsetY: 0,
+    layerPngBytes,
+  };
+
+  return {
+    width,
+    height,
+    dpi: Math.max(1, Math.round(args.dpi)),
+    layers: [rasterLayer],
+    thumbnailPngBytes,
+  };
+}
+
+export function getSnapshotDimensions(snapshot: ProjectDataV2): {
+  width: number;
+  height: number;
+  dpi: number;
+} {
+  return {
+    width: Math.max(1, Math.round(snapshot.width)),
+    height: Math.max(1, Math.round(snapshot.height)),
+    dpi: Math.max(1, Math.round(snapshot.dpi)),
+  };
+}
+
+export function cloneProjectSnapshot(snapshot: ProjectDataV2): ProjectDataV2 {
+  return {
+    width: snapshot.width,
+    height: snapshot.height,
+    dpi: snapshot.dpi,
+    layers: snapshot.layers.map((layer) => ({
+      ...layer,
+      layerPngBytes: layer.layerPngBytes
+        ? Array.from(toUint8Array(layer.layerPngBytes) ?? [])
+        : undefined,
+    })),
+    thumbnailPngBytes: snapshot.thumbnailPngBytes
+      ? Array.from(toUint8Array(snapshot.thumbnailPngBytes) ?? [])
+      : undefined,
+    flattenedPngBytes: snapshot.flattenedPngBytes
+      ? Array.from(toUint8Array(snapshot.flattenedPngBytes) ?? [])
+      : undefined,
+    legacyFlattenedImageBase64: snapshot.legacyFlattenedImageBase64,
+    legacyThumbnailBase64: snapshot.legacyThumbnailBase64,
+    benchmark: snapshot.benchmark ? { ...snapshot.benchmark } : undefined,
+  };
+}

@@ -28,6 +28,7 @@ import {
 } from './webCanvasDraftPersistence';
 import { enqueueWebDraftSave, resetWebDraftSaveQueue } from './webDraftSaveQueue';
 import { useViewportStore } from './viewport';
+import { useArtboardStore } from './artboard';
 import {
   detectFileFormatFromPath,
   ensureRequiredBytes,
@@ -631,26 +632,28 @@ export const useFileStore = create<FileState>((set, get) => ({
   webDraftStrokeActive,
 
   save: async (saveAs = false) => {
+    if (useArtboardStore.getState().appMode === 'artboard-browse') {
+      return await useArtboardStore.getState().saveCurrentBoard(saveAs);
+    }
+
     const runtime = getRuntimeAdapterKind();
     const docStore = useDocumentStore.getState();
     const hadExistingPath = !!docStore.filePath;
     let targetPath = docStore.filePath;
     let targetFormat = docStore.fileFormat;
 
-    // If no path or saveAs requested, show save dialog
     if (!targetPath || saveAs) {
       const result = await save({
         title: t('fileStore.dialog.saveProject.title'),
         filters: [
           { name: t('fileStore.dialog.filter.photoshop'), extensions: ['psd'] },
           { name: t('fileStore.dialog.filter.openRaster'), extensions: ['ora'] },
-          // TIFF layer support disabled - see docs/postmortem/tiff-layer-support.md
         ],
         defaultPath: targetPath || t('fileStore.dialog.saveProject.defaultPath'),
       });
 
       if (!result) {
-        return false; // User cancelled
+        return false;
       }
 
       const resolvedTarget = resolveSaveTarget(result);
@@ -697,9 +700,15 @@ export const useFileStore = create<FileState>((set, get) => ({
   open: async () => {
     const runtime = getRuntimeAdapterKind();
     if (runtime === 'web') {
-      const files = await pickWebProjectFiles();
+      const files = await pickWebProjectFiles('.ora,.psd,.sutuboard');
       const file = files[0];
       if (!file) return false;
+
+      if (file.name.toLowerCase().endsWith('.sutuboard')) {
+        return await useArtboardStore
+          .getState()
+          .openBoardFromFilePayload(file.name, await file.text());
+      }
 
       const openOptions = normalizeOpenPathOptions({
         asUntitled: false,
@@ -724,7 +733,11 @@ export const useFileStore = create<FileState>((set, get) => ({
     const result = await open({
       title: t('fileStore.dialog.openProject.title'),
       filters: [
-        { name: t('fileStore.dialog.filter.allSupported'), extensions: ['ora', 'psd'] },
+        {
+          name: t('fileStore.dialog.filter.allSupported'),
+          extensions: ['ora', 'psd', 'sutuboard'],
+        },
+        { name: 'Sutu Artboard', extensions: ['sutuboard'] },
         { name: t('fileStore.dialog.filter.openRaster'), extensions: ['ora'] },
         { name: t('fileStore.dialog.filter.photoshop'), extensions: ['psd'] },
       ],
@@ -734,13 +747,15 @@ export const useFileStore = create<FileState>((set, get) => ({
 
     const filePath = Array.isArray(result) ? result[0] : result;
     if (!filePath) return false;
+    if (filePath.toLowerCase().endsWith('.sutuboard')) {
+      return await useArtboardStore.getState().openBoardFromPath(filePath);
+    }
     return get().openPath(filePath, {
       asUntitled: false,
       rememberAsLastSaved: true,
       clearUnsavedTemp: true,
     });
   },
-
   openPath: async (path: string, options?: OpenPathOptions) => {
     const openOptions = normalizeOpenPathOptions(options);
     return loadProjectIntoDocument(path, openOptions, set);

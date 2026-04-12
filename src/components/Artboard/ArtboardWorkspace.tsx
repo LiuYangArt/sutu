@@ -1,0 +1,521 @@
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+  type WheelEvent as ReactWheelEvent,
+} from 'react';
+import { Grid3x3, Magnet, PencilLine, Plus, Trash2 } from 'lucide-react';
+import { AppMenu } from '@/components/Toolbar';
+import { useArtboardStore } from '@/stores/artboard';
+import { useI18n } from '@/i18n';
+import { getDefaultGridSize, getDisplayedHeight, getDisplayedWidth } from '@/artboard/utils';
+import type { ArtboardItemV1 } from '@/artboard/types';
+import { useSettingsStore } from '@/stores/settings';
+import './ArtboardWorkspace.css';
+
+type InteractionState =
+  | {
+      kind: 'pan';
+      pointerId: number;
+      originX: number;
+      originY: number;
+      viewportOffsetX: number;
+      viewportOffsetY: number;
+    }
+  | {
+      kind: 'move-item';
+      pointerId: number;
+      itemId: string;
+      originX: number;
+      originY: number;
+      startX: number;
+      startY: number;
+    }
+  | {
+      kind: 'scale-item';
+      pointerId: number;
+      itemId: string;
+      originX: number;
+      originY: number;
+      startScale: number;
+      documentWidth: number;
+      documentHeight: number;
+    }
+  | {
+      kind: 'zoom-drag';
+      pointerId: number;
+      originY: number;
+      startScale: number;
+      centerX: number;
+      centerY: number;
+    };
+
+interface GuideLine {
+  axis: 'x' | 'y';
+  value: number;
+}
+
+function toBoardPoint(
+  clientX: number,
+  clientY: number,
+  rect: DOMRect,
+  scale: number,
+  offsetX: number,
+  offsetY: number
+): { x: number; y: number } {
+  return {
+    x: (clientX - rect.left - offsetX) / scale,
+    y: (clientY - rect.top - offsetY) / scale,
+  };
+}
+
+function snapValue(value: number, gridSize: number): number {
+  return Math.round(value / gridSize) * gridSize;
+}
+
+function collectMoveSnap(args: {
+  item: ArtboardItemV1;
+  items: ArtboardItemV1[];
+  proposedX: number;
+  proposedY: number;
+  gridEnabled: boolean;
+  snapEnabled: boolean;
+}): { x: number; y: number; guides: GuideLine[] } {
+  if (!args.snapEnabled) {
+    return { x: args.proposedX, y: args.proposedY, guides: [] };
+  }
+
+  const guides: GuideLine[] = [];
+  let nextX = args.proposedX;
+  let nextY = args.proposedY;
+  const threshold = 12;
+  const gridSize = getDefaultGridSize();
+
+  if (args.gridEnabled) {
+    const snappedX = snapValue(nextX, gridSize);
+    const snappedY = snapValue(nextY, gridSize);
+    if (Math.abs(snappedX - nextX) <= threshold) {
+      nextX = snappedX;
+      guides.push({ axis: 'x', value: snappedX });
+    }
+    if (Math.abs(snappedY - nextY) <= threshold) {
+      nextY = snappedY;
+      guides.push({ axis: 'y', value: snappedY });
+    }
+  }
+
+  const itemWidth = getDisplayedWidth(args.item);
+  const itemHeight = getDisplayedHeight(args.item);
+  const candidateXs = [nextX, nextX + itemWidth * 0.5, nextX + itemWidth];
+  const candidateYs = [nextY, nextY + itemHeight * 0.5, nextY + itemHeight];
+
+  for (const other of args.items) {
+    if (other.id === args.item.id) continue;
+    const otherWidth = getDisplayedWidth(other);
+    const otherHeight = getDisplayedHeight(other);
+    const targetXs = [
+      other.transform.x,
+      other.transform.x + otherWidth * 0.5,
+      other.transform.x + otherWidth,
+    ];
+    const targetYs = [
+      other.transform.y,
+      other.transform.y + otherHeight * 0.5,
+      other.transform.y + otherHeight,
+    ];
+
+    for (let index = 0; index < candidateXs.length; index += 1) {
+      const candidate = candidateXs[index]!;
+      const match = targetXs.find((target) => Math.abs(target - candidate) <= threshold);
+      if (match !== undefined) {
+        nextX += match - candidate;
+        guides.push({ axis: 'x', value: match });
+        break;
+      }
+    }
+
+    for (let index = 0; index < candidateYs.length; index += 1) {
+      const candidate = candidateYs[index]!;
+      const match = targetYs.find((target) => Math.abs(target - candidate) <= threshold);
+      if (match !== undefined) {
+        nextY += match - candidate;
+        guides.push({ axis: 'y', value: match });
+        break;
+      }
+    }
+  }
+
+  return { x: nextX, y: nextY, guides };
+}
+
+function collectScaleSnap(args: {
+  item: ArtboardItemV1;
+  items: ArtboardItemV1[];
+  nextScale: number;
+  snapEnabled: boolean;
+}): number {
+  if (!args.snapEnabled) {
+    return args.nextScale;
+  }
+  const threshold = 12;
+  let bestScale = args.nextScale;
+  const nextWidth = args.item.documentSize.width * args.nextScale;
+  const nextHeight = args.item.documentSize.height * args.nextScale;
+
+  for (const other of args.items) {
+    if (other.id === args.item.id) continue;
+    const otherWidth = getDisplayedWidth(other);
+    const otherHeight = getDisplayedHeight(other);
+    if (Math.abs(otherWidth - nextWidth) <= threshold) {
+      bestScale = otherWidth / args.item.documentSize.width;
+    }
+    if (Math.abs(otherHeight - nextHeight) <= threshold) {
+      bestScale = otherHeight / args.item.documentSize.height;
+    }
+  }
+
+  return bestScale;
+}
+
+export function ArtboardWorkspace(): JSX.Element {
+  const { t } = useI18n();
+  const board = useArtboardStore((s) => s.currentBoard);
+  const selectedItemId = useArtboardStore((s) => s.selectedItemId);
+  const previewUrls = useArtboardStore((s) => s.previewUrls);
+  const setWorkspaceSize = useArtboardStore((s) => s.setWorkspaceSize);
+  const setViewport = useArtboardStore((s) => s.setViewport);
+  const zoomViewport = useArtboardStore((s) => s.zoomViewport);
+  const selectItem = useArtboardStore((s) => s.selectItem);
+  const updateItemTransform = useArtboardStore((s) => s.updateItemTransform);
+  const createCanvasFromBoard = useArtboardStore((s) => s.createCanvasFromBoard);
+  const deleteSelected = useArtboardStore((s) => s.deleteSelected);
+  const enterSelectedCanvas = useArtboardStore((s) => s.enterSelectedCanvas);
+  const toggleSnap = useArtboardStore((s) => s.toggleSnap);
+  const toggleGrid = useArtboardStore((s) => s.toggleGrid);
+  const canvasBackground = useSettingsStore((s) => s.appearance.canvasBgColor);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const interactionRef = useRef<InteractionState | null>(null);
+  const [guides, setGuides] = useState<GuideLine[]>([]);
+
+  const backgroundColor = useMemo(() => {
+    switch (canvasBackground) {
+      case 'black':
+        return '#000000';
+      case 'gray':
+        return '#7c7c7c';
+      case 'white':
+        return '#ffffff';
+      default:
+        return '#2e2e2e';
+    }
+  }, [canvasBackground]);
+
+  useEffect(() => {
+    const handleResize = () => {
+      if (!containerRef.current) return;
+      const rect = containerRef.current.getBoundingClientRect();
+      setWorkspaceSize({ width: rect.width, height: rect.height });
+    };
+    handleResize();
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, [setWorkspaceSize]);
+
+  useEffect(() => {
+    const handlePointerMove = (event: PointerEvent) => {
+      const interaction = interactionRef.current;
+      if (!interaction || !board || !containerRef.current) return;
+      const rect = containerRef.current.getBoundingClientRect();
+      const boardPoint = toBoardPoint(
+        event.clientX,
+        event.clientY,
+        rect,
+        board.viewport.scale,
+        board.viewport.offsetX,
+        board.viewport.offsetY
+      );
+
+      if (interaction.kind === 'pan') {
+        setViewport({
+          scale: board.viewport.scale,
+          offsetX: interaction.viewportOffsetX + (event.clientX - interaction.originX),
+          offsetY: interaction.viewportOffsetY + (event.clientY - interaction.originY),
+        });
+        return;
+      }
+
+      if (interaction.kind === 'zoom-drag') {
+        const delta = (interaction.originY - event.clientY) * 0.01;
+        zoomViewport(
+          interaction.startScale * (1 + delta),
+          interaction.centerX,
+          interaction.centerY
+        );
+        return;
+      }
+
+      const item = board.items.find((candidate) => candidate.id === interaction.itemId);
+      if (!item) return;
+
+      if (interaction.kind === 'move-item') {
+        const deltaX = boardPoint.x - interaction.originX;
+        const deltaY = boardPoint.y - interaction.originY;
+        const snapped = collectMoveSnap({
+          item,
+          items: board.items,
+          proposedX: interaction.startX + deltaX,
+          proposedY: interaction.startY + deltaY,
+          gridEnabled: board.gridEnabled,
+          snapEnabled: board.snapEnabled,
+        });
+        updateItemTransform(item.id, { x: snapped.x, y: snapped.y });
+        setGuides(snapped.guides);
+        return;
+      }
+
+      const deltaX = boardPoint.x - interaction.originX;
+      const deltaY = boardPoint.y - interaction.originY;
+      const dominantDelta = Math.max(
+        deltaX / interaction.documentWidth,
+        deltaY / interaction.documentHeight
+      );
+      const snappedScale = collectScaleSnap({
+        item,
+        items: board.items,
+        nextScale: Math.max(0.1, interaction.startScale + dominantDelta),
+        snapEnabled: board.snapEnabled,
+      });
+      updateItemTransform(item.id, { scale: snappedScale });
+      setGuides([]);
+    };
+
+    const handlePointerUp = () => {
+      interactionRef.current = null;
+      setGuides([]);
+    };
+
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+    return () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+    };
+  }, [board, setViewport, updateItemTransform, zoomViewport]);
+
+  if (!board) {
+    return <div className="artboard-empty">{t('artboard.empty')}</div>;
+  }
+
+  const handleWheel = (event: ReactWheelEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    const rect = event.currentTarget.getBoundingClientRect();
+    const nextScale = board.viewport.scale * (event.deltaY < 0 ? 1.1 : 1 / 1.1);
+    zoomViewport(nextScale, event.clientX - rect.left, event.clientY - rect.top);
+  };
+
+  const startPan = (event: ReactPointerEvent<HTMLDivElement>, mode: 'pan' | 'zoom-drag') => {
+    if (!board) return;
+    if (mode === 'pan') {
+      interactionRef.current = {
+        kind: 'pan',
+        pointerId: event.pointerId,
+        originX: event.clientX,
+        originY: event.clientY,
+        viewportOffsetX: board.viewport.offsetX,
+        viewportOffsetY: board.viewport.offsetY,
+      };
+      return;
+    }
+    interactionRef.current = {
+      kind: 'zoom-drag',
+      pointerId: event.pointerId,
+      originY: event.clientY,
+      startScale: board.viewport.scale,
+      centerX: event.clientX - event.currentTarget.getBoundingClientRect().left,
+      centerY: event.clientY - event.currentTarget.getBoundingClientRect().top,
+    };
+  };
+
+  const handleCanvasPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button === 2 || (event.button === 0 && event.altKey && event.shiftKey)) {
+      event.preventDefault();
+      selectItem(null);
+      startPan(event, 'pan');
+      return;
+    }
+    if (event.button === 0 && event.ctrlKey && event.altKey) {
+      event.preventDefault();
+      startPan(event, 'zoom-drag');
+      return;
+    }
+    if (event.target === event.currentTarget) {
+      selectItem(null);
+    }
+  };
+
+  return (
+    <div className="artboard-shell">
+      <header className="artboard-toolbar">
+        <div className="artboard-toolbar__left">
+          <AppMenu />
+          <button
+            onClick={() => void createCanvasFromBoard()}
+            title={t('artboard.toolbar.newCanvas')}
+          >
+            <Plus size={16} />
+            <span>{t('artboard.toolbar.newCanvas')}</span>
+          </button>
+          <button
+            onClick={() => void deleteSelected()}
+            disabled={!selectedItemId}
+            title={t('artboard.toolbar.delete')}
+          >
+            <Trash2 size={16} />
+            <span>{t('artboard.toolbar.delete')}</span>
+          </button>
+          <button
+            onClick={() => void enterSelectedCanvas()}
+            disabled={!selectedItemId}
+            title={t('artboard.toolbar.editCanvas')}
+          >
+            <PencilLine size={16} />
+            <span>{t('artboard.toolbar.editCanvas')}</span>
+          </button>
+        </div>
+        <div className="artboard-toolbar__right">
+          <button
+            className={board.snapEnabled ? 'is-active' : ''}
+            onClick={toggleSnap}
+            title={t('artboard.toolbar.snap')}
+          >
+            <Magnet size={16} />
+            <span>{t('artboard.toolbar.snap')}</span>
+          </button>
+          <button
+            className={board.gridEnabled ? 'is-active' : ''}
+            onClick={toggleGrid}
+            title={t('artboard.toolbar.grid')}
+          >
+            <Grid3x3 size={16} />
+            <span>{t('artboard.toolbar.grid')}</span>
+          </button>
+          <div className="artboard-toolbar__zoom">{Math.round(board.viewport.scale * 100)}%</div>
+        </div>
+      </header>
+
+      <div
+        ref={containerRef}
+        className="artboard-canvas"
+        style={{ backgroundColor }}
+        onWheel={handleWheel}
+        onContextMenu={(event) => event.preventDefault()}
+        onPointerDown={handleCanvasPointerDown}
+      >
+        {board.gridEnabled ? (
+          <div
+            className="artboard-grid"
+            style={{
+              backgroundSize: `${getDefaultGridSize() * board.viewport.scale}px ${getDefaultGridSize() * board.viewport.scale}px`,
+              backgroundPosition: `${board.viewport.offsetX}px ${board.viewport.offsetY}px`,
+            }}
+          />
+        ) : null}
+
+        <div
+          className="artboard-world"
+          style={{
+            transform: `translate(${board.viewport.offsetX}px, ${board.viewport.offsetY}px) scale(${board.viewport.scale})`,
+          }}
+        >
+          {guides.map((guide, index) => (
+            <div
+              key={`${guide.axis}-${guide.value}-${index}`}
+              className={`artboard-guide artboard-guide--${guide.axis}`}
+              style={
+                guide.axis === 'x' ? { left: `${guide.value}px` } : { top: `${guide.value}px` }
+              }
+            />
+          ))}
+
+          {board.items.map((item) => {
+            const selected = item.id === selectedItemId;
+            const previewUrl = previewUrls[item.id];
+            return (
+              <div
+                key={item.id}
+                className={`artboard-item ${selected ? 'is-selected' : ''}`}
+                style={{
+                  transform: `translate(${item.transform.x}px, ${item.transform.y}px)`,
+                  width: `${getDisplayedWidth(item)}px`,
+                  height: `${getDisplayedHeight(item)}px`,
+                }}
+                onDoubleClick={() => {
+                  selectItem(item.id);
+                  void enterSelectedCanvas();
+                }}
+                onPointerDown={(event) => {
+                  if (event.button !== 0) return;
+                  event.stopPropagation();
+                  selectItem(item.id);
+                  const rect = containerRef.current?.getBoundingClientRect();
+                  if (!rect) return;
+                  const point = toBoardPoint(
+                    event.clientX,
+                    event.clientY,
+                    rect,
+                    board.viewport.scale,
+                    board.viewport.offsetX,
+                    board.viewport.offsetY
+                  );
+                  interactionRef.current = {
+                    kind: 'move-item',
+                    pointerId: event.pointerId,
+                    itemId: item.id,
+                    originX: point.x,
+                    originY: point.y,
+                    startX: item.transform.x,
+                    startY: item.transform.y,
+                  };
+                }}
+              >
+                {previewUrl ? <img src={previewUrl} alt={item.name} draggable={false} /> : null}
+                <div className="artboard-item__label">{item.name}</div>
+                {selected ? (
+                  <button
+                    className="artboard-item__scale-handle"
+                    onPointerDown={(event) => {
+                      event.stopPropagation();
+                      const rect = containerRef.current?.getBoundingClientRect();
+                      if (!rect) return;
+                      const point = toBoardPoint(
+                        event.clientX,
+                        event.clientY,
+                        rect,
+                        board.viewport.scale,
+                        board.viewport.offsetX,
+                        board.viewport.offsetY
+                      );
+                      interactionRef.current = {
+                        kind: 'scale-item',
+                        pointerId: event.pointerId,
+                        itemId: item.id,
+                        originX: point.x,
+                        originY: point.y,
+                        startScale: item.transform.scale,
+                        documentWidth: item.documentSize.width,
+                        documentHeight: item.documentSize.height,
+                      };
+                    }}
+                    aria-label={t('artboard.item.scale')}
+                  />
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}

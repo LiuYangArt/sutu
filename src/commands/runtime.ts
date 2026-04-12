@@ -13,6 +13,7 @@ import { keyboardEventToBinding } from '@/shortcuts/binding';
 import { useShortcutStore } from '@/shortcuts/store';
 import { usePanelStore } from '@/stores/panel';
 import { useSettingsStore } from '@/stores/settings';
+import { useArtboardStore } from '@/stores/artboard';
 
 const EVENT_CONSUMED_COMMAND_KEY = Symbol('sutu.shortcutConsumedCommand');
 const EVENT_CONSUMED_MARK_KEY = Symbol('sutu.shortcutConsumedMark');
@@ -26,6 +27,7 @@ const CONTEXT_PRIORITY: Record<CommandContext, number> = {
   modal: 5,
   palette: 4,
   panel: 3,
+  artboard: 2,
   tool: 2,
   global: 1,
 };
@@ -75,10 +77,13 @@ function resolveActiveContexts(
   modalActive: boolean,
   panelActive: boolean
 ): CommandContext[] {
+  const isArtboardMode = useArtboardStore.getState().appMode === 'artboard-browse';
   if (paletteActive) return ['palette'];
   if (modalActive) return ['modal'];
-  if (panelActive) return ['panel', 'tool', 'global'];
-  return ['tool', 'global'];
+  if (panelActive) {
+    return isArtboardMode ? ['panel', 'artboard', 'global'] : ['panel', 'tool', 'global'];
+  }
+  return isArtboardMode ? ['artboard', 'global'] : ['tool', 'global'];
 }
 
 function buildRuntimeState(event: KeyboardEvent | null): CommandRuntimeState {

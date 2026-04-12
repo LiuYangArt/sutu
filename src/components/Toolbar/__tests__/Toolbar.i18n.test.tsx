@@ -18,6 +18,7 @@ function seedI18n(): void {
         messages: {
           'toolbar.menu.title': 'Menu',
           'toolbar.menu.new': 'New',
+          'toolbar.menu.newArtboard': 'New Artboard',
           'toolbar.menu.open': 'Open',
           'toolbar.menu.openRecent': 'Open Recent',
           'toolbar.menu.noRecentFiles': 'No recent files',
@@ -49,6 +50,7 @@ function seedI18n(): void {
           'toolbar.brush.pressureAffectsFlow': 'Pressure affects flow',
           'toolbar.brush.pressureAffectsOpacity': 'Pressure affects opacity',
           'toolbar.brush.basicSmoothing': 'Basic Smoothing',
+          'common.clickToEditValue': 'Click to edit value',
           'toolbar.brush.lineMode': 'Line Mode',
           'toolbar.brush.lineMode.classic': 'Classic',
           'toolbar.brush.lineMode.ruler': 'Ruler',

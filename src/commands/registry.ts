@@ -1,5 +1,6 @@
 import type { CommandDefinition } from '@/commands/types';
 import { useDocumentStore } from '@/stores/document';
+import { useArtboardStore } from '@/stores/artboard';
 import { useFileStore } from '@/stores/file';
 import { useHistoryStore } from '@/stores/history';
 import { usePanelStore } from '@/stores/panel';
@@ -93,6 +94,85 @@ const commandDefinitions: CommandDefinition[] = [
     defaultBindings: { windows: ['Ctrl+N'], mac: ['Meta+N'] },
     run: () => {
       getCommandWindow().__requestNewFile?.();
+    },
+  },
+  {
+    id: 'file.newArtboard',
+    titleKey: 'toolbar.menu.newArtboard',
+    category: 'file',
+    contexts: ['global'],
+    visibility: 'user',
+    editablePolicy: 'allowInEditable',
+    defaultBindings: { windows: ['Ctrl+Alt+N'], mac: ['Meta+Alt+N'] },
+    run: () => {
+      void useArtboardStore.getState().createNewArtboard();
+    },
+  },
+  {
+    id: 'artboard.newCanvas',
+    titleKey: 'commands.artboard.newCanvas',
+    category: 'file',
+    contexts: ['artboard'],
+    visibility: 'user',
+    defaultBindings: { windows: ['N'], mac: ['N'] },
+    run: () => {
+      void useArtboardStore.getState().createCanvasFromBoard();
+    },
+  },
+  {
+    id: 'artboard.deleteSelected',
+    titleKey: 'commands.artboard.deleteSelected',
+    category: 'edit',
+    contexts: ['artboard'],
+    visibility: 'user',
+    defaultBindings: { windows: ['Delete'], mac: ['Backspace'] },
+    run: () => {
+      void useArtboardStore.getState().deleteSelected();
+    },
+  },
+  {
+    id: 'artboard.editSelected',
+    titleKey: 'commands.artboard.editSelected',
+    category: 'view',
+    contexts: ['artboard'],
+    visibility: 'user',
+    defaultBindings: { windows: ['Enter'], mac: ['Enter'] },
+    run: () => {
+      void useArtboardStore.getState().enterSelectedCanvas();
+    },
+  },
+  {
+    id: 'artboard.returnToBoard',
+    titleKey: 'commands.artboard.returnToBoard',
+    category: 'view',
+    contexts: ['global'],
+    visibility: 'user',
+    defaultBindings: { windows: ['Escape'], mac: ['Escape'] },
+    when: () => useArtboardStore.getState().linkedSession !== null,
+    run: () => {
+      void useArtboardStore.getState().returnToBoard();
+    },
+  },
+  {
+    id: 'artboard.toggleSnap',
+    titleKey: 'commands.artboard.toggleSnap',
+    category: 'view',
+    contexts: ['artboard'],
+    visibility: 'user',
+    defaultBindings: { windows: ['Shift+S'], mac: ['Shift+S'] },
+    run: () => {
+      useArtboardStore.getState().toggleSnap();
+    },
+  },
+  {
+    id: 'artboard.toggleGrid',
+    titleKey: 'commands.artboard.toggleGrid',
+    category: 'view',
+    contexts: ['artboard'],
+    visibility: 'user',
+    defaultBindings: { windows: ['Shift+G'], mac: ['Shift+G'] },
+    run: () => {
+      useArtboardStore.getState().toggleGrid();
     },
   },
   {

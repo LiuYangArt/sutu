@@ -18,6 +18,7 @@ import {
   ImageUpscale,
   Share,
   Banana,
+  CornerUpLeft,
 } from 'lucide-react';
 import { useToolStore } from '@/stores/tool';
 import { useViewportStore } from '@/stores/viewport';
@@ -25,6 +26,7 @@ import { useHistoryStore } from '@/stores/history';
 import { usePanelStore } from '@/stores/panel';
 import { useSettingsStore } from '@/stores/settings';
 import { useFileStore } from '@/stores/file';
+import { useArtboardStore } from '@/stores/artboard';
 import { useDocumentStore } from '@/stores/document';
 import { useI18n } from '@/i18n';
 import { useShortcutLabel } from '@/shortcuts/store';
@@ -49,7 +51,7 @@ function getFileNameFromPath(path: string): string {
 }
 
 /** App Menu component */
-function AppMenu(): JSX.Element {
+export function AppMenu(): JSX.Element {
   const { t, currentLocale } = useI18n();
   const [isOpen, setIsOpen] = useState(false);
   const [activeSubmenu, setActiveSubmenu] = useState<AppMenuSubmenu>('none');
@@ -71,6 +73,8 @@ function AppMenu(): JSX.Element {
   const openSettings = useSettingsStore((s) => s.openSettings);
   const setSettingsTab = useSettingsStore((s) => s.setActiveTab);
   const recentFiles = useSettingsStore((s) => s.general.recentFiles);
+  const appMode = useArtboardStore((s) => s.appMode);
+  const createNewArtboard = useArtboardStore((s) => s.createNewArtboard);
 
   // File operations
   const fileSave = useFileStore((s) => s.save);
@@ -82,8 +86,9 @@ function AppMenu(): JSX.Element {
   const isLoading = useFileStore((s) => s.isLoading);
   const isDirty = useDocumentStore((s) => s.isDirty);
   const filePath = useDocumentStore((s) => s.filePath);
-  const showUnsavedIndicator = isDirty || !filePath;
+  const showUnsavedIndicator = appMode === 'artboard-browse' ? false : isDirty || !filePath;
   const shortcutNew = useShortcutLabel('file.new', 'Ctrl+N');
+  const shortcutNewArtboard = useShortcutLabel('file.newArtboard', 'Ctrl+Alt+N');
   const shortcutOpen = useShortcutLabel('file.open', 'Ctrl+O');
   const shortcutSave = useShortcutLabel('file.save', 'Ctrl+S');
   const shortcutSaveAs = useShortcutLabel('file.saveAs', 'Ctrl+Shift+S');
@@ -185,6 +190,12 @@ function AppMenu(): JSX.Element {
     win.__requestNewFile?.();
   }
 
+  const handleNewArtboard = async () => {
+    setIsOpen(false);
+    setActiveSubmenu('none');
+    await createNewArtboard();
+  };
+
   const handleSave = async () => {
     setIsOpen(false);
     await fileSave(false);
@@ -224,6 +235,12 @@ function AppMenu(): JSX.Element {
             <FilePlus size={16} />
             <span>{t('toolbar.menu.new')}</span>
             <span className="shortcut">{shortcutNew}</span>
+          </button>
+
+          <button className="menu-item" onClick={() => void handleNewArtboard()}>
+            <LayoutGrid size={16} />
+            <span>{t('toolbar.menu.newArtboard')}</span>
+            <span className="shortcut">{shortcutNewArtboard}</span>
           </button>
 
           <button className="menu-item" onClick={handleOpen} disabled={isLoading}>
@@ -383,6 +400,8 @@ export function Toolbar(): JSX.Element {
   const { t } = useI18n();
   const currentTool = useToolStore((s) => s.currentTool);
   const openPanel = usePanelStore((s) => s.openPanel);
+  const linkedSession = useArtboardStore((s) => s.linkedSession);
+  const returnToBoard = useArtboardStore((s) => s.returnToBoard);
 
   const { scale, zoomIn, zoomOut, resetZoom } = useViewportStore();
 
@@ -432,6 +451,11 @@ export function Toolbar(): JSX.Element {
       <div className="toolbar-spacer" />
 
       <div className="toolbar-section canvas-actions">
+        {linkedSession ? (
+          <button onClick={() => void returnToBoard()} title={t('artboard.returnToBoard')}>
+            <CornerUpLeft {...ICON_PROPS} />
+          </button>
+        ) : null}
         <button onClick={handleOpenCanvasSizePanel} title={t('toolbar.canvasSize')}>
           <ImageUpscale {...ICON_PROPS} />
         </button>
