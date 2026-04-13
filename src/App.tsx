@@ -1,12 +1,7 @@
-import { useEffect, useState, useRef, useCallback } from 'react';
+import { Suspense, useEffect, useState, useRef, useCallback } from 'react';
 import { getCurrentWindow, isTauriRuntime } from '@/platform/adapter';
-import { Canvas } from './components/Canvas';
 import { ArtboardWorkspace } from './components/Artboard/ArtboardWorkspace';
-import { Toolbar } from './components/Toolbar';
 import type { BackgroundPreset } from './components/NewFilePanel';
-import { GradientEditorModal } from './components/GradientEditor/GradientEditorModal';
-import { CommandPalette } from './components/CommandPalette';
-import { AppDeferredPanels } from './components/AppDeferredPanels';
 import { useDocumentStore, type ResizeCanvasOptions } from './stores/document';
 import { useSelectionStore } from './stores/selection';
 import { useTabletStore } from './stores/tablet';
@@ -20,9 +15,6 @@ import {
 } from './stores/file';
 import { attachShortcutRuntime, isShortcutEventConsumed } from './commands/runtime';
 import { restoreStartupBrushPresetSelection } from './stores/startupBrushPreset';
-import { LeftToolbar, RightPanel } from './components/SidePanel';
-import { PanelLayer } from './components/UI/PanelLayer';
-import { ToastLayer } from './components/UI/ToastLayer';
 import { usePanelStore } from './stores/panel';
 import { useHistoryStore } from './stores/history';
 import { useViewportStore } from './stores/viewport';
@@ -33,6 +25,10 @@ import { useI18n } from './i18n';
 import { initializeLocaleFromSettings } from './i18n/startup';
 import { useArtboardStore } from './stores/artboard';
 import { useBridgeFrameRuntime } from './hooks/useBridgeFrameRuntime';
+import { dismissStartupShell } from './utils/startupShell';
+import { logStartupTrace, startStartupTrace } from './utils/startupTrace';
+import { AppOverlays } from './AppOverlays';
+import { LazyCanvas, LazyLeftToolbar, LazyRightPanel, LazyToolbar } from './appLazyComponents';
 import { getWebSocketBridgeRuntime } from '@/bridge/websocketBridgeRuntime';
 import { startArtboardPerf } from '@/artboard/perf';
 import {
@@ -123,6 +119,10 @@ function App() {
     settingsLoaded,
     bridgeSettings,
   });
+
+  useEffect(() => {
+    logStartupTrace('app mounted');
+  }, []);
 
   // Get tablet store actions (stable references)
   const initTablet = useTabletStore((s) => s.init);
@@ -384,15 +384,26 @@ function App() {
   // Initialize tablet at App level (runs once)
   useEffect(() => {
     const initialize = async () => {
+      const finishAppInitPerf = startStartupTrace('app initialize effect');
       // Initialize settings first (load from file, apply CSS variables)
+      const finishSettingsPerf = startStartupTrace('app initialize settings');
       await initializeSettings();
+      finishSettingsPerf();
+      const finishShortcutsPerf = startStartupTrace('app initialize shortcuts');
       await initializeShortcuts();
+      finishShortcutsPerf();
+      const finishLocalePerf = startStartupTrace('app initialize locale');
       await initializeLocaleFromSettings();
+      finishLocalePerf();
+      const finishGradientPerf = startStartupTrace('app initialize gradient store');
       await initializeGradientStore();
+      finishGradientPerf();
 
       // Restore brush preset selection metadata from settings file.
       // Runtime brush params come from useToolStore persistence and should not be overridden here.
+      const finishBrushPresetPerf = startStartupTrace('app initialize startup brush preset');
       await restoreStartupBrushPresetSelection();
+      finishBrushPresetPerf();
 
       // Use ref to prevent double initialization in StrictMode
       if (tabletInitializedRef.current) return;
@@ -402,6 +413,7 @@ function App() {
       const tauriReady = await waitForTauri();
       if (!tauriReady) {
         console.warn('[App] Tauri not available, tablet features disabled');
+        finishAppInitPerf({ tauri_ready: false });
         return;
       }
 
@@ -434,6 +446,7 @@ function App() {
       if (tabletSettings.autoStart) {
         await startTablet();
       }
+      finishAppInitPerf({ tauri_ready: true });
     };
 
     initialize();
@@ -469,18 +482,25 @@ function App() {
 
     const restore = async () => {
       const finishStartupPerf = startArtboardPerf('app startup ready gate');
+      const finishRestoreTrace = startStartupTrace('app startup restore');
+      logStartupTrace('app startup restore scheduled', {
+        app_mode: useArtboardStore.getState().appMode,
+      });
       await new Promise<void>((resolve) =>
         requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
       );
+      logStartupTrace('app startup restore after double raf');
       const restoredArtboard = await restoreArtboardOnStartup();
       if (restoredArtboard) {
         finishStartupPerf({ restored: 'artboard' });
+        finishRestoreTrace({ restored: 'artboard' });
         setIsReady(true);
         return;
       }
       const restoredDocument = await restoreOnStartup();
       if (restoredDocument) {
         finishStartupPerf({ restored: 'document' });
+        finishRestoreTrace({ restored: 'document' });
         setIsReady(true);
         return;
       }
@@ -491,6 +511,7 @@ function App() {
       });
       useViewportStore.getState().requestFitOnNextLayoutIfNeeded(1920, 1080);
       finishStartupPerf({ restored: 'new-document' });
+      finishRestoreTrace({ restored: 'new-document' });
       setIsReady(true);
     };
 
@@ -808,6 +829,28 @@ function App() {
 
   const hasStartupShell = currentBoard !== null;
 
+  useEffect(() => {
+    if (!hasStartupShell) return;
+    logStartupTrace('app startup shell available', {
+      app_mode: appMode,
+      board_id: currentBoard?.boardId ?? null,
+      item_count: currentBoard?.items.length ?? 0,
+    });
+  }, [appMode, currentBoard, hasStartupShell]);
+
+  useEffect(() => {
+    if (!isReady) return;
+    logStartupTrace('app ready gate opened', {
+      app_mode: appMode,
+      has_startup_shell: hasStartupShell,
+    });
+  }, [appMode, hasStartupShell, isReady]);
+
+  useEffect(() => {
+    if (!hasStartupShell && !isReady) return;
+    dismissStartupShell();
+  }, [hasStartupShell, isReady]);
+
   if (!isReady && !hasStartupShell) {
     return (
       <div className="loading">
@@ -852,22 +895,37 @@ function App() {
     setShowNewFilePanel(false);
   }
 
+  const canvasLoadingFallback = (
+    <div className="canvas-entry-overlay">
+      <div className="canvas-entry-overlay__card">
+        <div className="canvas-entry-overlay__title">{t('artboard.canvasLoading.title')}</div>
+        <div className="canvas-entry-overlay__message">{t('artboard.canvasLoading.preparing')}</div>
+      </div>
+    </div>
+  );
+
   return (
     <div className="app">
       {appMode === 'artboard-browse' ? (
         <>
           <ArtboardWorkspace />
           {returnCommitState !== 'idle' ? (
-            <main className="workspace workspace--background-canvas" aria-hidden="true">
-              <Canvas />
-            </main>
+            <Suspense fallback={null}>
+              <main className="workspace workspace--background-canvas" aria-hidden="true">
+                <LazyCanvas />
+              </main>
+            </Suspense>
           ) : null}
         </>
       ) : (
         <>
-          <Toolbar />
+          <Suspense fallback={null}>
+            <LazyToolbar />
+          </Suspense>
           <main className="workspace">
-            <Canvas />
+            <Suspense fallback={canvasLoadingFallback}>
+              <LazyCanvas />
+            </Suspense>
             {linkedSession && canvasEntryState !== 'ready' ? (
               <div
                 className={`canvas-entry-overlay ${canvasEntryState === 'failed' ? 'is-error' : ''}`}
@@ -890,17 +948,15 @@ function App() {
             ) : null}
           </main>
           {/* Fixed side panels */}
-          <LeftToolbar />
-          <RightPanel />
+          <Suspense fallback={null}>
+            <LazyLeftToolbar />
+          </Suspense>
+          <Suspense fallback={null}>
+            <LazyRightPanel />
+          </Suspense>
         </>
       )}
-      {/* Floating panels */}
-      <PanelLayer />
-      <GradientEditorModal />
-      <CommandPalette />
-      {/* Toast notifications */}
-      <ToastLayer />
-      <AppDeferredPanels
+      <AppOverlays
         showPatternLibrary={showPatternLibrary}
         setShowPatternLibrary={setShowPatternLibrary}
         showBrushLibrary={showBrushLibrary}

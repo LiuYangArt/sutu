@@ -41,6 +41,7 @@ pub fn init() {
     brush::library::init_library();
 
     tracing::info!("{} initializing...", app_meta::APP_DISPLAY_NAME);
+    tracing::info!(target: app_meta::APP_LOG_TARGET, "[startup] backend init complete");
 }
 
 /// Build HTTP response for custom protocol
@@ -110,6 +111,16 @@ fn build_not_found() -> Response<Vec<u8>> {
         .expect("failed to build response")
 }
 
+fn should_open_devtools_on_startup() -> bool {
+    match std::env::var("SUTU_OPEN_DEVTOOLS") {
+        Ok(value) => {
+            let normalized = value.trim().to_ascii_lowercase();
+            normalized == "1" || normalized == "true" || normalized == "yes"
+        }
+        Err(_) => false,
+    }
+}
+
 /// Run the Tauri application
 ///
 /// # Panics
@@ -118,8 +129,12 @@ fn build_not_found() -> Response<Vec<u8>> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     init();
+    tracing::info!(
+        target: app_meta::APP_LOG_TARGET,
+        "[startup] tauri builder setup start"
+    );
 
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init())
@@ -267,16 +282,75 @@ pub fn run() {
             bridge::commands::bridge_cache_latest_frame_for_layer,
         ])
         .setup(|_app| {
+            tracing::info!(
+                target: app_meta::APP_LOG_TARGET,
+                "[startup] tauri setup entered"
+            );
             bridge::runtime::set_bridge_app_handle(_app.handle().clone());
             #[cfg(debug_assertions)]
             {
                 use tauri::Manager;
                 if let Some(window) = _app.get_webview_window("main") {
-                    window.open_devtools();
+                    if let Err(error) =
+                        window.set_background_color(Some(tauri::window::Color(18, 24, 31, 255)))
+                    {
+                        tracing::warn!(
+                            target: app_meta::APP_LOG_TARGET,
+                            "[startup] failed to set startup background color: {}",
+                            error
+                        );
+                    }
+                    tracing::info!(
+                        target: app_meta::APP_LOG_TARGET,
+                        "[startup] main window resolved in setup"
+                    );
+                    if should_open_devtools_on_startup() {
+                        tracing::info!(
+                            target: app_meta::APP_LOG_TARGET,
+                            "[startup] opening devtools because SUTU_OPEN_DEVTOOLS is enabled"
+                        );
+                        window.open_devtools();
+                    } else {
+                        tracing::info!(
+                            target: app_meta::APP_LOG_TARGET,
+                            "[startup] skipping devtools auto-open"
+                        );
+                    }
                 }
             }
+            tracing::info!(
+                target: app_meta::APP_LOG_TARGET,
+                "[startup] tauri setup finished"
+            );
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .on_page_load(|window, payload| {
+            let phase = match payload.event() {
+                tauri::webview::PageLoadEvent::Started => "started",
+                tauri::webview::PageLoadEvent::Finished => "finished",
+            };
+            tracing::info!(
+                target: app_meta::APP_LOG_TARGET,
+                "[startup] page load event window={} phase={} url={}",
+                window.label(),
+                phase,
+                payload.url()
+            );
+        })
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application");
+
+    tracing::info!(
+        target: app_meta::APP_LOG_TARGET,
+        "[startup] tauri builder build complete"
+    );
+
+    app.run(|_app_handle, event| {
+        if let tauri::RunEvent::Ready = event {
+            tracing::info!(
+                target: app_meta::APP_LOG_TARGET,
+                "[startup] tauri run ready event"
+            );
+        }
+    });
 }

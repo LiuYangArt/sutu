@@ -1,0 +1,69 @@
+import { Suspense, type ReactNode } from 'react';
+import type { NewFileOrientation } from '@/stores/settings';
+import type { ResizeCanvasOptions } from '@/stores/document';
+import type { BackgroundPreset } from '@/components/NewFilePanel';
+import {
+  LazyAppDeferredPanels,
+  LazyCommandPalette,
+  LazyGradientEditorModal,
+  LazyPanelLayer,
+  LazyToastLayer,
+} from './appLazyComponents';
+
+interface AppOverlaysProps {
+  showPatternLibrary: boolean;
+  setShowPatternLibrary: (value: boolean | ((previous: boolean) => boolean)) => void;
+  showBrushLibrary: boolean;
+  setShowBrushLibrary: (value: boolean | ((previous: boolean) => boolean)) => void;
+  showCanvasSizePanel: boolean;
+  setShowCanvasSizePanel: (value: boolean | ((previous: boolean) => boolean)) => void;
+  showQuickExportPanel: boolean;
+  setShowQuickExportPanel: (value: boolean | ((previous: boolean) => boolean)) => void;
+  showUnsavedChangesDialog: boolean;
+  setShowUnsavedChangesDialog: (value: boolean | ((previous: boolean) => boolean)) => void;
+  showNewFilePanel: boolean;
+  setShowNewFilePanel: (value: boolean | ((previous: boolean) => boolean)) => void;
+  showDebugPanel: boolean;
+  setShowDebugPanel: (value: boolean | ((previous: boolean) => boolean)) => void;
+  resizeCanvas: (options: ResizeCanvasOptions) => void;
+  saveCurrentDocument: () => Promise<boolean>;
+  docDefaults: { width: number; height: number };
+  onCreateNewDocument: (v: {
+    width: number;
+    height: number;
+    backgroundPreset: BackgroundPreset;
+    presetId: string | null;
+    orientation: NewFileOrientation;
+  }) => void;
+  canvas: HTMLCanvasElement | null;
+}
+
+interface LazyOverlaySlotProps {
+  children: ReactNode;
+}
+
+function LazyOverlaySlot({ children }: LazyOverlaySlotProps): JSX.Element {
+  return <Suspense fallback={null}>{children}</Suspense>;
+}
+
+export function AppOverlays(props: AppOverlaysProps): JSX.Element {
+  return (
+    <>
+      <LazyOverlaySlot>
+        <LazyPanelLayer />
+      </LazyOverlaySlot>
+      <LazyOverlaySlot>
+        <LazyGradientEditorModal />
+      </LazyOverlaySlot>
+      <LazyOverlaySlot>
+        <LazyCommandPalette />
+      </LazyOverlaySlot>
+      <LazyOverlaySlot>
+        <LazyToastLayer />
+      </LazyOverlaySlot>
+      <LazyOverlaySlot>
+        <LazyAppDeferredPanels {...props} />
+      </LazyOverlaySlot>
+    </>
+  );
+}

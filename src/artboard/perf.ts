@@ -3,7 +3,17 @@ interface ArtboardPerfPayload {
 }
 
 function shouldLogArtboardPerf(): boolean {
-  return typeof window !== 'undefined' && import.meta.env.DEV;
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  try {
+    return (
+      (window as Window & { __SUTU_ARTBOARD_PERF__?: boolean }).__SUTU_ARTBOARD_PERF__ === true ||
+      window.localStorage.getItem('sutu.artboardPerf') === '1'
+    );
+  } catch {
+    return false;
+  }
 }
 
 export function startArtboardPerf(

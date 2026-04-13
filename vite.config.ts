@@ -1,13 +1,47 @@
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
 
 const tauriDevHost = process.env.TAURI_DEV_HOST;
 const isMobileTauriDev = typeof tauriDevHost === 'string' && tauriDevHost.length > 0;
+const shouldTraceViteStartup =
+  process.env.SUTU_TRACE_VITE_STARTUP === '1' ||
+  process.env.SUTU_TRACE_VITE_STARTUP?.toLowerCase() === 'true';
+
+function startupTracePlugin(): Plugin {
+  return {
+    name: 'sutu-startup-trace',
+    apply: 'serve',
+    configureServer(server) {
+      if (!shouldTraceViteStartup) {
+        return;
+      }
+
+      const startedAt = Date.now();
+      const relativeMs = () => Date.now() - startedAt;
+      console.info('[vite-startup] trace enabled');
+
+      server.middlewares.use((req, res, next) => {
+        const requestStartedAt = Date.now();
+        const url = req.url ?? '';
+        const method = req.method ?? 'GET';
+
+        res.on('finish', () => {
+          const durationMs = Date.now() - requestStartedAt;
+          console.info(
+            `[vite-startup] +${relativeMs()}ms ${method} ${url} status=${res.statusCode} duration=${durationMs}ms`
+          );
+        });
+
+        next();
+      });
+    },
+  };
+}
 
 // https://vitejs.dev/config/
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), startupTracePlugin()],
 
   resolve: {
     alias: {
@@ -37,7 +71,30 @@ export default defineConfig({
 
   // Force pre-bundle CommonJS dependencies
   optimizeDeps: {
-    include: ['lz4js'],
+    // Make startup-critical deps available before the first navigation finishes.
+    // In Tauri dev this reduces the chance of a cold-start full reload caused by
+    // late dependency discovery / re-optimization after the first page load.
+    noDiscovery: true,
+    include: [
+      'react',
+      'react-dom',
+      'react-dom/client',
+      'react/jsx-runtime',
+      'react/jsx-dev-runtime',
+      '@tauri-apps/api/core',
+      '@tauri-apps/api/event',
+      '@tauri-apps/api/path',
+      '@tauri-apps/api/window',
+      '@tauri-apps/plugin-dialog',
+      '@tauri-apps/plugin-fs',
+      '@tauri-apps/plugin-opener',
+      'lucide-react',
+      'lz4js',
+      'zustand',
+      'zustand/middleware',
+      'zustand/middleware/immer',
+      'zustand/react/shallow',
+    ],
     entries: ['index.html'],
   },
 

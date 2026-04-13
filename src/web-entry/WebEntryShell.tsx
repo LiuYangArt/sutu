@@ -10,6 +10,8 @@ import {
   resolveWebEntryView,
 } from '@/web-entry/runtime';
 import { WebLandingPage } from '@/web-entry/WebLandingPage';
+import { dismissStartupShell } from '@/utils/startupShell';
+import { logStartupTrace, startStartupTrace } from '@/utils/startupTrace';
 import './webEntry.css';
 
 function toggleWebEntryMode(enabled: boolean): void {
@@ -30,6 +32,14 @@ export function WebEntryShell() {
   const { t } = useI18n();
 
   const currentView = resolveWebEntryView({ runtime, pathname });
+
+  useEffect(() => {
+    logStartupTrace('web-entry shell mounted', {
+      runtime,
+      pathname: getWebEntryPathname(),
+      current_view: currentView,
+    });
+  }, [currentView, runtime]);
 
   useEffect(() => {
     if (runtime !== 'web') return;
@@ -61,11 +71,16 @@ export function WebEntryShell() {
     let cancelled = false;
     setLandingReady(false);
 
+    const finishLandingPerf = startStartupTrace('web-entry landing bootstrap', {
+      runtime,
+      pathname,
+    });
     void initializeWebEntryBootstrap()
       .catch((error) => {
         console.warn('[WebEntry] Failed to initialize landing prerequisites', error);
       })
       .finally(() => {
+        finishLandingPerf({ cancelled });
         if (!cancelled) {
           setLandingReady(true);
         }
@@ -75,6 +90,12 @@ export function WebEntryShell() {
       cancelled = true;
     };
   }, [currentView, runtime]);
+
+  useEffect(() => {
+    if (currentView === 'app') return;
+    if (!landingReady) return;
+    dismissStartupShell();
+  }, [currentView, landingReady]);
 
   const handleOpenWebApp = useCallback(() => {
     setPathname(navigateToWebApp());
