@@ -44,8 +44,14 @@ function getCreationBounds(): { minX: number; minY: number; maxX: number; maxY: 
   };
 }
 
+function resetTestTimers(): void {
+  vi.clearAllTimers();
+  vi.useRealTimers();
+}
+
 describe('useSelectionHandler', () => {
   beforeEach(() => {
+    resetTestTimers();
     useDocumentStore.getState().reset();
     useDocumentStore.setState({ width: 256, height: 256 });
     useHistoryStore.getState().clear();
@@ -76,6 +82,7 @@ describe('useSelectionHandler', () => {
     act(() => {
       useSelectionStore.getState().deselectAll();
     });
+    resetTestTimers();
     vi.restoreAllMocks();
   });
 
