@@ -442,17 +442,6 @@ function App() {
   }, [initTablet, startTablet, cleanupTablet, syncBridgeStreamTargetSizeIfNeeded]); // Run once on mount (deps are stable)
 
   useEffect(() => {
-    // 初始化默认文档
-    initDocument({
-      width: 1920,
-      height: 1080,
-      dpi: 72,
-    });
-    setIsReady(true);
-    useViewportStore.getState().requestFitOnNextLayoutIfNeeded(1920, 1080);
-  }, [initDocument]);
-
-  useEffect(() => {
     if (!isReady || !settingsLoaded || !isTauri()) return;
 
     const targetWidth = docDefaults.width > 0 ? docDefaults.width : null;
@@ -469,7 +458,7 @@ function App() {
   ]);
 
   useEffect(() => {
-    if (!isReady || !settingsLoaded || startupRestoreTriggeredRef.current) return;
+    if (!settingsLoaded || startupRestoreTriggeredRef.current) return;
     startupRestoreTriggeredRef.current = true;
 
     const restore = async () => {
@@ -478,13 +467,25 @@ function App() {
       );
       const restoredArtboard = await restoreArtboardOnStartup();
       if (restoredArtboard) {
+        setIsReady(true);
         return;
       }
-      await restoreOnStartup();
+      const restoredDocument = await restoreOnStartup();
+      if (restoredDocument) {
+        setIsReady(true);
+        return;
+      }
+      initDocument({
+        width: 1920,
+        height: 1080,
+        dpi: 72,
+      });
+      useViewportStore.getState().requestFitOnNextLayoutIfNeeded(1920, 1080);
+      setIsReady(true);
     };
 
     void restore();
-  }, [isReady, settingsLoaded, restoreArtboardOnStartup, restoreOnStartup]);
+  }, [initDocument, restoreArtboardOnStartup, restoreOnStartup, settingsLoaded]);
 
   useEffect(() => {
     if (!isReady || !settingsLoaded || appMode !== 'canvas-edit') return;

@@ -1,0 +1,15 @@
+import type { AppMode, PersistedArtboardSessionV1 } from '@/artboard/types';
+
+export function hasPersistedArtboardStartupTarget(session: PersistedArtboardSessionV1): boolean {
+  return !!session.linkedSession || !!session.recentDesktopBoardPath || !!session.recentWebBoardId;
+}
+
+export function resolveStartupArtboardAppMode(session: PersistedArtboardSessionV1): AppMode {
+  if (session.linkedSession) {
+    return 'canvas-edit';
+  }
+  if (session.recentDesktopBoardPath || session.recentWebBoardId) {
+    return 'artboard-browse';
+  }
+  return 'canvas-edit';
+}

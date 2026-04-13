@@ -35,6 +35,7 @@ import {
   saveProjectSnapshotToTarget,
 } from '@/artboard/projectBridge';
 import type { ProjectDataV2 } from '@/platform/formats/types';
+import { resolveStartupArtboardAppMode } from '@/artboard/startup';
 import {
   clampBoardScale,
   clampItemScale,
@@ -320,8 +321,10 @@ async function persistCurrentBoardState(
   }
 }
 
+const initialPersistedArtboardSession = loadPersistedArtboardSession();
+
 export const useArtboardStore = create<ArtboardState>((set, get) => ({
-  appMode: 'canvas-edit',
+  appMode: resolveStartupArtboardAppMode(initialPersistedArtboardSession),
   currentBoard: null,
   currentBoardPath: null,
   isBoardTempPath: false,

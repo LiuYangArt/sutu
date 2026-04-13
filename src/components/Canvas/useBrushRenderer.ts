@@ -7,9 +7,7 @@ import {
 } from '@/utils/strokeBuffer';
 import { DualBrushSettings, useToolStore } from '@/stores/tool';
 import {
-  GPUContext,
   GPUStrokeAccumulator,
-  shouldUseGPU,
   reportGPUFallback,
   type RenderBackend,
   type StrokeCompositeMode,
@@ -56,6 +54,7 @@ import {
   resolveTilingRadius,
 } from './brushRenderer/helpers';
 import { finalizeStrokeOnce as finalizeStrokeOnceHelper } from './brushRenderer/finalizeStroke';
+import { initializeBrushRendererGpu } from './brushRenderer/gpuInit';
 import {
   processBrushPoint,
   type BrushPointDynamics,
@@ -152,33 +151,13 @@ export function useBrushRenderer({
     deviceUs: 0,
   });
   useEffect(() => {
-    if (!shouldUseGPU()) {
-      reportGPUFallback('WebGPU not available or disabled');
-      return;
-    }
-    const initGPU = async () => {
-      try {
-        const ctx = GPUContext.getInstance();
-        const supported = await ctx.initialize();
-        if (supported && ctx.device) {
-          gpuBufferRef.current = new GPUStrokeAccumulator(ctx.device, width, height);
-          const initialDualBrush = useToolStore.getState().dualBrush;
-          await gpuBufferRef.current.prewarmDualStroke(initialDualBrush);
-          setGpuAvailable(true);
-          benchmarkProfiler?.setDevice(ctx.device);
-        } else {
-          reportGPUFallback('WebGPU initialization failed');
-        }
-      } catch (error) {
-        console.error('[useBrushRenderer] GPU init error:', error);
-        reportGPUFallback('WebGPU initialization threw error');
-      }
-    };
-    void initGPU();
-    return () => {
-      gpuBufferRef.current?.destroy();
-      gpuBufferRef.current = null;
-    };
+    return initializeBrushRendererGpu({
+      width,
+      height,
+      gpuBufferRef,
+      setGpuAvailable,
+      benchmarkProfiler,
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- Intentionally run once; resize handled in separate effect
   }, []);
   useEffect(() => {
