@@ -253,6 +253,11 @@
     "artboard.empty": "Create an artboard to start arranging canvases.",
     "artboard.item.scale": "Scale canvas item",
     "artboard.returnToBoard": "Return to Artboard",
+    "artboard.canvasLoading.title": "Loading canvas",
+    "artboard.canvasLoading.preparing": "Preparing the canvas shell...",
+    "artboard.canvasLoading.hydrating": "Restoring layer pixels in the background...",
+    "artboard.canvasLoading.failedTitle": "Canvas load failed",
+    "artboard.canvasLoading.failedMessage": "The canvas shell opened, but layer restore did not finish.",
     "artboard.toolbar.delete": "Delete",
     "artboard.toolbar.editCanvas": "Edit Canvas",
     "artboard.toolbar.grid": "Grid",
@@ -847,4 +852,3 @@
     "webEntry.language.menuLabel": "Choose language"
   }
 }
-

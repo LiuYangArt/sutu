@@ -34,6 +34,7 @@ import { initializeLocaleFromSettings } from './i18n/startup';
 import { useArtboardStore } from './stores/artboard';
 import { useBridgeFrameRuntime } from './hooks/useBridgeFrameRuntime';
 import { getWebSocketBridgeRuntime } from '@/bridge/websocketBridgeRuntime';
+import { startArtboardPerf } from '@/artboard/perf';
 import {
   resolveBackgroundFillColor,
   syncBridgeRuntimeConfig,
@@ -97,6 +98,9 @@ function App() {
   const bridgeSettings = useSettingsStore((s) => s.bridge);
   const isDocumentDirty = useDocumentStore((s) => s.isDirty);
   const appMode = useArtboardStore((s) => s.appMode);
+  const linkedSession = useArtboardStore((s) => s.linkedSession);
+  const canvasEntryState = useArtboardStore((s) => s.canvasEntryState);
+  const canvasHydrationError = useArtboardStore((s) => s.canvasHydrationError);
   const autosaveIntervalMinutes = useSettingsStore((s) => s.general.autosaveIntervalMinutes);
   const enableContinuousWebDraftAutosave = useSettingsStore(
     (s) => s.general.enableContinuousWebDraftAutosave
@@ -462,16 +466,19 @@ function App() {
     startupRestoreTriggeredRef.current = true;
 
     const restore = async () => {
+      const finishStartupPerf = startArtboardPerf('app startup ready gate');
       await new Promise<void>((resolve) =>
         requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
       );
       const restoredArtboard = await restoreArtboardOnStartup();
       if (restoredArtboard) {
+        finishStartupPerf({ restored: 'artboard' });
         setIsReady(true);
         return;
       }
       const restoredDocument = await restoreOnStartup();
       if (restoredDocument) {
+        finishStartupPerf({ restored: 'document' });
         setIsReady(true);
         return;
       }
@@ -481,6 +488,7 @@ function App() {
         dpi: 72,
       });
       useViewportStore.getState().requestFitOnNextLayoutIfNeeded(1920, 1080);
+      finishStartupPerf({ restored: 'new-document' });
       setIsReady(true);
     };
 
@@ -849,6 +857,26 @@ function App() {
           <Toolbar />
           <main className="workspace">
             <Canvas />
+            {linkedSession && canvasEntryState !== 'ready' ? (
+              <div
+                className={`canvas-entry-overlay ${canvasEntryState === 'failed' ? 'is-error' : ''}`}
+              >
+                <div className="canvas-entry-overlay__card">
+                  <div className="canvas-entry-overlay__title">
+                    {canvasEntryState === 'failed'
+                      ? t('artboard.canvasLoading.failedTitle')
+                      : t('artboard.canvasLoading.title')}
+                  </div>
+                  <div className="canvas-entry-overlay__message">
+                    {canvasEntryState === 'failed'
+                      ? canvasHydrationError || t('artboard.canvasLoading.failedMessage')
+                      : canvasEntryState === 'hydrating-layers'
+                        ? t('artboard.canvasLoading.hydrating')
+                        : t('artboard.canvasLoading.preparing')}
+                  </div>
+                </div>
+              </div>
+            ) : null}
           </main>
           {/* Fixed side panels */}
           <LeftToolbar />

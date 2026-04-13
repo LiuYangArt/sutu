@@ -253,6 +253,11 @@
     "artboard.empty": "创建一个画板后开始编排多个画布。",
     "artboard.item.scale": "缩放画布项",
     "artboard.returnToBoard": "返回画板",
+    "artboard.canvasLoading.title": "正在加载画布",
+    "artboard.canvasLoading.preparing": "正在准备画布壳层...",
+    "artboard.canvasLoading.hydrating": "正在后台恢复图层像素...",
+    "artboard.canvasLoading.failedTitle": "画布加载失败",
+    "artboard.canvasLoading.failedMessage": "画布壳层已经打开，但图层恢复没有完成。",
     "artboard.toolbar.delete": "删除",
     "artboard.toolbar.editCanvas": "编辑画布",
     "artboard.toolbar.grid": "网格",
@@ -846,4 +851,3 @@
     "webEntry.language.menuLabel": "选择语言"
   }
 }
-

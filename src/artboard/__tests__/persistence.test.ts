@@ -193,6 +193,31 @@ describe('artboard desktop persistence', () => {
     expect(textFiles.has(`${normalizePath(layout.previewDir)}/item_a.txt`)).toBe(false);
   });
 
+  it('loads desktop boards in lightweight mode by default', async () => {
+    const targetPath = 'C:\\boards\\board_test.sutuboard';
+    const layout = computeDesktopBoardPathLayout(targetPath);
+    const boardState = createRuntimeBoardState();
+    const boardForDisk = {
+      ...boardState.board,
+      items: boardState.board.items.slice(0, 1).map((item) => ({
+        ...item,
+        source: {
+          ...item.source,
+          path: `${layout.managedRootRelative}/${item.id}.ora`,
+        },
+      })),
+    };
+
+    textFiles.set(targetPath, JSON.stringify({ board: boardForDisk }, null, 2));
+
+    const runtimeBoard = await loadDesktopBoardRuntime(targetPath);
+
+    expect(runtimeBoard.managedSnapshots).toEqual({});
+    expect(runtimeBoard.previews.item_a?.dataUrl.startsWith('data:image/svg+xml;base64,')).toBe(
+      true
+    );
+  });
+
   it('restores persisted preview data before falling back to placeholder', async () => {
     const targetPath = 'C:\\boards\\board_test.sutuboard';
     const layout = computeDesktopBoardPathLayout(targetPath);

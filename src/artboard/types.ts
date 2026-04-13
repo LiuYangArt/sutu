@@ -123,6 +123,17 @@ export interface ArtboardRuntimeBoardState {
   managedSnapshots: Record<string, ProjectDataV2>;
 }
 
+export interface LoadDesktopBoardRuntimeOptions {
+  hydrateManagedSnapshots?: boolean;
+}
+
+export type ArtboardCanvasEntryState =
+  | 'idle'
+  | 'shell-ready'
+  | 'hydrating-layers'
+  | 'ready'
+  | 'failed';
+
 export type ArtboardDesktopSnapshotWriteMode = 'none' | 'dirty' | 'all';
 
 export interface SaveDesktopBoardRuntimeOptions {

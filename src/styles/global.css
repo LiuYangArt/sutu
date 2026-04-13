@@ -139,9 +139,48 @@ body {
 }
 
 .workspace {
+  position: relative;
   display: flex;
   flex: 1;
   overflow: hidden;
+}
+
+.canvas-entry-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 12;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(10, 16, 24, 0.36);
+  backdrop-filter: blur(10px);
+}
+
+.canvas-entry-overlay__card {
+  min-width: 320px;
+  max-width: min(420px, calc(100vw - 48px));
+  padding: 18px 20px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 14px;
+  background: rgba(14, 18, 24, 0.88);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.28);
+}
+
+.canvas-entry-overlay.is-error .canvas-entry-overlay__card {
+  border-color: rgba(239, 68, 68, 0.35);
+}
+
+.canvas-entry-overlay__title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.canvas-entry-overlay__message {
+  margin-top: 8px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-secondary);
 }
 
 /* Loading Screen */

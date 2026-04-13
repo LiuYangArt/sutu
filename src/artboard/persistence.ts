@@ -22,7 +22,9 @@ import type {
   PersistedArtboardLinkedSessionV1,
   PersistedArtboardSessionV1,
   SaveDesktopBoardRuntimeOptions,
+  LoadDesktopBoardRuntimeOptions,
 } from '@/artboard/types';
+import { startArtboardPerf } from '@/artboard/perf';
 import { createEmptyBoard, resolvePreviewDataUrl } from '@/artboard/utils';
 
 const ARTBOARD_DB_NAME = 'sutu-artboards';
@@ -320,14 +322,20 @@ export async function saveDesktopBoardRuntime(
 }
 
 export async function loadDesktopBoardRuntime(
-  boardPath: string
+  boardPath: string,
+  options?: LoadDesktopBoardRuntimeOptions
 ): Promise<ArtboardRuntimeBoardState> {
+  const finishLoadBoardPerf = startArtboardPerf('open board shell', {
+    board_path: boardPath,
+    hydrate_managed_snapshots: options?.hydrateManagedSnapshots === true,
+  });
   const raw = await readTextFile(boardPath);
   const parsed = JSON.parse(raw) as ParsedBoardFile;
   const board = parsed.board ?? createEmptyBoard('desktop-file');
   const layout = computeDesktopBoardPathLayout(boardPath);
   const managedSnapshots: Record<string, ProjectDataV2> = {};
   const previews: Record<string, ArtboardRuntimePreviewEntry> = {};
+  const hydrateManagedSnapshots = options?.hydrateManagedSnapshots === true;
 
   const resolvedItems = await Promise.all(
     board.items.map(async (item) => {
@@ -335,23 +343,38 @@ export async function loadDesktopBoardRuntime(
         return item;
       }
       const absolutePath = resolveManagedPath(boardPath, item.source.path);
-      const snapshot = await loadProjectSnapshotFromDesktopPath(absolutePath);
-      managedSnapshots[item.id] = cloneProjectSnapshot(snapshot);
       const previewPath = resolvePreviewFilePath(layout, item.id);
       const persistedPreviewDataUrl = (await exists(previewPath))
         ? await readTextFile(previewPath).catch(() => '')
         : '';
-      previews[item.id] = {
-        itemId: item.id,
-        dataUrl:
-          persistedPreviewDataUrl.trim() ||
-          resolvePreviewDataUrl({
-            snapshot,
-            fallbackTitle: item.name,
-            width: item.documentSize.width,
-            height: item.documentSize.height,
-          }),
-      };
+
+      if (hydrateManagedSnapshots) {
+        const snapshot = await loadProjectSnapshotFromDesktopPath(absolutePath);
+        managedSnapshots[item.id] = cloneProjectSnapshot(snapshot);
+        previews[item.id] = {
+          itemId: item.id,
+          dataUrl:
+            persistedPreviewDataUrl.trim() ||
+            resolvePreviewDataUrl({
+              snapshot,
+              fallbackTitle: item.name,
+              width: item.documentSize.width,
+              height: item.documentSize.height,
+            }),
+        };
+      } else {
+        previews[item.id] = {
+          itemId: item.id,
+          dataUrl:
+            persistedPreviewDataUrl.trim() ||
+            resolvePreviewDataUrl({
+              fallbackTitle: item.name,
+              width: item.documentSize.width,
+              height: item.documentSize.height,
+            }),
+        };
+      }
+
       return {
         ...item,
         source: {
@@ -362,7 +385,7 @@ export async function loadDesktopBoardRuntime(
     })
   );
 
-  return {
+  const runtimeBoard: ArtboardRuntimeBoardState = {
     board: {
       ...board,
       storageKind: 'desktop-file',
@@ -374,6 +397,13 @@ export async function loadDesktopBoardRuntime(
     previews,
     managedSnapshots,
   };
+
+  finishLoadBoardPerf({
+    item_count: runtimeBoard.board.items.length,
+    preview_count: Object.keys(previews).length,
+    managed_snapshot_count: Object.keys(managedSnapshots).length,
+  });
+  return runtimeBoard;
 }
 
 export async function saveWebBoardRuntime(

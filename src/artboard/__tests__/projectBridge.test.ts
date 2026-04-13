@@ -1,3 +1,5 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
 vi.mock('@/platform/adapter', () => ({
   invoke: vi.fn(),
   getRuntimeAdapterKind: vi.fn(() => 'web'),
@@ -14,7 +16,11 @@ vi.mock('@/stores/fileCanvasExport', () => ({
   getCanvasThumbnailBytes: vi.fn(),
 }));
 
-import { loadProjectSnapshotIntoDocument } from '@/artboard/projectBridge';
+import {
+  hydrateProjectLayerImages,
+  loadProjectSnapshotIntoDocument,
+  mountCanvasLoadingShellIntoDocument,
+} from '@/artboard/projectBridge';
 import type { ProjectDataV2 } from '@/platform/formats/types';
 import { useDocumentStore } from '@/stores/document';
 
@@ -69,6 +75,22 @@ describe('projectBridge loadProjectSnapshotIntoDocument', () => {
     useDocumentStore.getState().reset();
   });
 
+  it('mounts a loading shell before project data arrives', () => {
+    mountCanvasLoadingShellIntoDocument({
+      width: 800,
+      height: 600,
+      dpi: 72,
+      filePath: 'C:/boards/canvas.ora',
+      fileFormat: 'ora',
+    });
+
+    const state = useDocumentStore.getState();
+    expect(state.width).toBe(800);
+    expect(state.height).toBe(600);
+    expect(state.filePath).toBe('C:/boards/canvas.ora');
+    expect(state.layers.map((layer) => layer.id)).toEqual(['__artboard_loading_shell__']);
+  });
+
   it('waits for deferred layer loader before drawing restored layers', async () => {
     const snapshot = createSnapshot();
     const loadLayerImages = vi.fn(async () => {});
@@ -109,5 +131,16 @@ describe('projectBridge loadProjectSnapshotIntoDocument', () => {
       undefined
     );
     expect(useDocumentStore.getState().filePath).toBe('C:/boards/canvas.ora');
+  });
+
+  it('skips hydration when the session is cancelled before loader work starts', async () => {
+    const snapshot = createSnapshot();
+
+    const result = await hydrateProjectLayerImages(snapshot, {
+      shouldContinue: () => false,
+    });
+
+    expect(result).toBe('skipped');
+    expect(rafQueue).toHaveLength(0);
   });
 });

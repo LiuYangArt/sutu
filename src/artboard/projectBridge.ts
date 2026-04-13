@@ -33,12 +33,28 @@ interface LoadDocumentOptions {
   centerOnLoad?: boolean;
 }
 
+interface CanvasLoadingShellOptions {
+  width: number;
+  height: number;
+  dpi: number;
+  filePath: string | null;
+  fileFormat: FileFormat | null;
+  centerOnLoad?: boolean;
+}
+
+interface HydrateProjectLayerImagesOptions {
+  shouldContinue?: () => boolean;
+}
+
+type HydrateProjectLayerImagesResult = 'loaded' | 'skipped';
+
 type WindowLayerImageLoader = (
   layers: LayerImageLoadPayload[],
   benchmarkSessionId?: string
 ) => Promise<void>;
 
 const WAIT_FOR_LAYER_IMAGE_LOADER_MAX_FRAMES = 24;
+const LOADING_SHELL_LAYER_ID = '__artboard_loading_shell__';
 
 function mapLayersToSelection(layers: Layer[]): {
   activeLayerId: string | null;
@@ -51,6 +67,29 @@ function mapLayersToSelection(layers: Layer[]): {
     selectedLayerIds: activeLayerId ? [activeLayerId] : [],
     layerSelectionAnchorId: activeLayerId,
   };
+}
+
+function createLoadingShellLayer(): Layer {
+  return {
+    id: LOADING_SHELL_LAYER_ID,
+    name: 'Loading',
+    type: 'raster',
+    visible: true,
+    locked: true,
+    opacity: 100,
+    blendMode: 'normal',
+  };
+}
+
+function requestCenterOnLoad(width: number, height: number, centerOnLoad?: boolean): void {
+  if (centerOnLoad === false) {
+    return;
+  }
+  useViewportStore.getState().requestCenterOnNextLayout(width, height);
+}
+
+function shouldContinueHydration(options?: HydrateProjectLayerImagesOptions): boolean {
+  return options?.shouldContinue ? options.shouldContinue() : true;
 }
 
 export async function buildCurrentProjectSnapshot(options?: {
@@ -92,10 +131,28 @@ export async function buildCurrentProjectSnapshot(options?: {
   };
 }
 
-export async function loadProjectSnapshotIntoDocument(
+export function mountCanvasLoadingShellIntoDocument(options: CanvasLoadingShellOptions): void {
+  const shellLayer = createLoadingShellLayer();
+  useDocumentStore.setState({
+    width: options.width,
+    height: options.height,
+    dpi: options.dpi,
+    layers: [shellLayer],
+    activeLayerId: shellLayer.id,
+    selectedLayerIds: [shellLayer.id],
+    layerSelectionAnchorId: shellLayer.id,
+    filePath: options.filePath,
+    fileFormat: options.fileFormat,
+    isDirty: false,
+  });
+
+  requestCenterOnLoad(options.width, options.height, options.centerOnLoad);
+}
+
+export function mountProjectShellIntoDocument(
   projectData: ProjectDataV2,
   options: LoadDocumentOptions
-): Promise<void> {
+): void {
   const loadedLayers = projectData.layers.map(layerDataV2ToLayer);
   const selectionState = mapLayersToSelection(loadedLayers);
   useDocumentStore.setState({
@@ -111,14 +168,28 @@ export async function loadProjectSnapshotIntoDocument(
     isDirty: options.markDirty ?? false,
   });
 
-  if (options.centerOnLoad !== false) {
-    useViewportStore.getState().requestCenterOnNextLayout(projectData.width, projectData.height);
+  requestCenterOnLoad(projectData.width, projectData.height, options.centerOnLoad);
+}
+
+export async function hydrateProjectLayerImages(
+  projectData: ProjectDataV2,
+  options?: HydrateProjectLayerImagesOptions
+): Promise<HydrateProjectLayerImagesResult> {
+  if (!shouldContinueHydration(options)) {
+    return 'skipped';
   }
 
   await new Promise<void>((resolve) =>
     requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
   );
+  if (!shouldContinueHydration(options)) {
+    return 'skipped';
+  }
+
   await new Promise<void>((resolve) => setTimeout(resolve, 60));
+  if (!shouldContinueHydration(options)) {
+    return 'skipped';
+  }
 
   const win = window as Window & {
     __loadLayerImages?: WindowLayerImageLoader;
@@ -130,6 +201,9 @@ export async function loadProjectSnapshotIntoDocument(
     frame += 1
   ) {
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    if (!shouldContinueHydration(options)) {
+      return 'skipped';
+    }
     loadLayerImages = win.__loadLayerImages;
   }
 
@@ -137,10 +211,23 @@ export async function loadProjectSnapshotIntoDocument(
     throw new Error('[artboard] Canvas layer loader unavailable while restoring project snapshot');
   }
 
+  if (!shouldContinueHydration(options)) {
+    return 'skipped';
+  }
+
   await loadLayerImages(
     projectData.layers.map(layerV2ToLoadImagePayload),
     projectData.benchmark?.sessionId
   );
+  return shouldContinueHydration(options) ? 'loaded' : 'skipped';
+}
+
+export async function loadProjectSnapshotIntoDocument(
+  projectData: ProjectDataV2,
+  options: LoadDocumentOptions
+): Promise<void> {
+  mountProjectShellIntoDocument(projectData, options);
+  await hydrateProjectLayerImages(projectData);
 }
 
 export async function loadProjectSnapshotFromDesktopPath(path: string): Promise<ProjectDataV2> {
