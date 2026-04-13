@@ -183,6 +183,13 @@ body {
   color: var(--text-secondary);
 }
 
+.workspace--background-canvas {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
 /* Loading Screen */
 .loading {
   display: flex;

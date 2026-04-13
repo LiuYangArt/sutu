@@ -101,6 +101,7 @@ function App() {
   const linkedSession = useArtboardStore((s) => s.linkedSession);
   const canvasEntryState = useArtboardStore((s) => s.canvasEntryState);
   const canvasHydrationError = useArtboardStore((s) => s.canvasHydrationError);
+  const returnCommitState = useArtboardStore((s) => s.returnCommitState);
   const autosaveIntervalMinutes = useSettingsStore((s) => s.general.autosaveIntervalMinutes);
   const enableContinuousWebDraftAutosave = useSettingsStore(
     (s) => s.general.enableContinuousWebDraftAutosave
@@ -851,7 +852,14 @@ function App() {
   return (
     <div className="app">
       {appMode === 'artboard-browse' ? (
-        <ArtboardWorkspace />
+        <>
+          <ArtboardWorkspace />
+          {returnCommitState !== 'idle' ? (
+            <main className="workspace workspace--background-canvas" aria-hidden="true">
+              <Canvas />
+            </main>
+          ) : null}
+        </>
       ) : (
         <>
           <Toolbar />

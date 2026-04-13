@@ -134,6 +134,13 @@ export type ArtboardCanvasEntryState =
   | 'ready'
   | 'failed';
 
+export type ArtboardReturnCommitState =
+  | 'idle'
+  | 'building-snapshot'
+  | 'writing-project'
+  | 'saving-board'
+  | 'failed';
+
 export type ArtboardDesktopSnapshotWriteMode = 'none' | 'dirty' | 'all';
 
 export interface SaveDesktopBoardRuntimeOptions {

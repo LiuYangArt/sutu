@@ -192,6 +192,7 @@ export function ArtboardWorkspace(): JSX.Element {
   const createCanvasFromBoard = useArtboardStore((s) => s.createCanvasFromBoard);
   const deleteSelected = useArtboardStore((s) => s.deleteSelected);
   const enterSelectedCanvas = useArtboardStore((s) => s.enterSelectedCanvas);
+  const returnCommitState = useArtboardStore((s) => s.returnCommitState);
   const toggleSnap = useArtboardStore((s) => s.toggleSnap);
   const toggleGrid = useArtboardStore((s) => s.toggleGrid);
   const canvasBackground = useSettingsStore((s) => s.appearance.canvasBgColor);
@@ -203,6 +204,7 @@ export function ArtboardWorkspace(): JSX.Element {
   const wheelDeltaRef = useRef(0);
   const wheelCursorRef = useRef({ clientX: 0, clientY: 0 });
   const [guides, setGuides] = useState<GuideLine[]>([]);
+  const canvasEntryBlocked = returnCommitState !== 'idle';
 
   useEffect(() => {
     boardRef.current = board;
@@ -428,7 +430,7 @@ export function ArtboardWorkspace(): JSX.Element {
           <button
             className="tool-option-btn tool-option-btn--with-icon"
             onClick={() => void deleteSelected()}
-            disabled={!selectedItemId}
+            disabled={!selectedItemId || canvasEntryBlocked}
             title={t('artboard.toolbar.delete')}
           >
             <Trash2 size={16} />
@@ -437,7 +439,7 @@ export function ArtboardWorkspace(): JSX.Element {
           <button
             className="tool-option-btn tool-option-btn--with-icon"
             onClick={() => void enterSelectedCanvas()}
-            disabled={!selectedItemId}
+            disabled={!selectedItemId || canvasEntryBlocked}
             title={t('artboard.toolbar.editCanvas')}
           >
             <PencilLine size={16} />
@@ -523,6 +525,7 @@ export function ArtboardWorkspace(): JSX.Element {
                 className={`artboard-item ${selected ? 'is-selected' : ''}`}
                 style={itemStyle}
                 onDoubleClick={() => {
+                  if (canvasEntryBlocked) return;
                   selectItem(item.id);
                   void enterSelectedCanvas();
                 }}
