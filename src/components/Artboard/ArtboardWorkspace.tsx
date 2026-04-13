@@ -10,7 +10,12 @@ import { Grid3x3, Magnet, PencilLine, Plus, Trash2 } from 'lucide-react';
 import { AppMenu } from '@/components/Toolbar';
 import { useArtboardStore } from '@/stores/artboard';
 import { useI18n } from '@/i18n';
-import { getDefaultGridSize, getDisplayedHeight, getDisplayedWidth } from '@/artboard/utils';
+import {
+  computeViewportForItemBounds,
+  getDefaultGridSize,
+  getDisplayedHeight,
+  getDisplayedWidth,
+} from '@/artboard/utils';
 import type { ArtboardItemV1 } from '@/artboard/types';
 import { useSettingsStore } from '@/stores/settings';
 import './ArtboardWorkspace.css';
@@ -201,6 +206,10 @@ export function ArtboardWorkspace(): JSX.Element {
   const interactionRef = useRef<InteractionState | null>(null);
   const boardRef = useRef(board);
   const zoomViewportRef = useRef(zoomViewport);
+  const previousBoardSnapshotRef = useRef<{ boardId: string | null; itemCount: number }>({
+    boardId: null,
+    itemCount: 0,
+  });
   const wheelFrameRef = useRef<number | null>(null);
   const wheelDeltaRef = useRef(0);
   const wheelCursorRef = useRef({ clientX: 0, clientY: 0 });
@@ -238,6 +247,43 @@ export function ArtboardWorkspace(): JSX.Element {
     window.addEventListener('resize', handleResize);
     return () => window.removeEventListener('resize', handleResize);
   }, [setWorkspaceSize]);
+
+  useEffect(() => {
+    if (!board) {
+      previousBoardSnapshotRef.current = { boardId: null, itemCount: 0 };
+      return;
+    }
+
+    const previous = previousBoardSnapshotRef.current;
+    const sameBoard = previous.boardId === board.boardId;
+    const previousItemCount = sameBoard ? previous.itemCount : board.items.length;
+
+    previousBoardSnapshotRef.current = {
+      boardId: board.boardId,
+      itemCount: board.items.length,
+    };
+
+    if (previousItemCount !== 0 || board.items.length !== 1 || !containerRef.current) {
+      return;
+    }
+
+    if (
+      board.viewport.scale !== 1 ||
+      board.viewport.offsetX !== 0 ||
+      board.viewport.offsetY !== 0
+    ) {
+      return;
+    }
+
+    const rect = containerRef.current.getBoundingClientRect();
+    setViewport(
+      computeViewportForItemBounds({
+        items: board.items,
+        workspaceWidth: rect.width,
+        workspaceHeight: rect.height,
+      })
+    );
+  }, [board, setViewport]);
 
   useEffect(() => {
     const handlePointerMove = (event: PointerEvent) => {

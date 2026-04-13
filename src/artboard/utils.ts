@@ -16,6 +16,7 @@ const MIN_BOARD_SCALE = 0.1;
 const MAX_BOARD_SCALE = 8;
 const MIN_ITEM_SCALE = 0.1;
 const MAX_ITEM_SCALE = 8;
+const ARTBOARD_FIT_PADDING = 40;
 
 export function createId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
@@ -113,6 +114,46 @@ export function getDisplayedHeight(
   item: Pick<ArtboardItemV1, 'documentSize' | 'transform'>
 ): number {
   return item.documentSize.height * item.transform.scale;
+}
+
+export function computeViewportForItemBounds(args: {
+  items: Pick<ArtboardItemV1, 'documentSize' | 'transform'>[];
+  workspaceWidth: number;
+  workspaceHeight: number;
+}): ArtboardViewportState {
+  if (args.items.length === 0) {
+    return createDefaultViewport();
+  }
+
+  const workspaceWidth = Math.max(1, args.workspaceWidth || 1280);
+  const workspaceHeight = Math.max(1, args.workspaceHeight || 720);
+
+  let minX = Number.POSITIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+
+  for (const item of args.items) {
+    const width = getDisplayedWidth(item);
+    const height = getDisplayedHeight(item);
+    minX = Math.min(minX, item.transform.x);
+    minY = Math.min(minY, item.transform.y);
+    maxX = Math.max(maxX, item.transform.x + width);
+    maxY = Math.max(maxY, item.transform.y + height);
+  }
+
+  const boundsWidth = Math.max(1, maxX - minX);
+  const boundsHeight = Math.max(1, maxY - minY);
+  const availableWidth = Math.max(1, workspaceWidth - ARTBOARD_FIT_PADDING * 2);
+  const availableHeight = Math.max(1, workspaceHeight - ARTBOARD_FIT_PADDING * 2);
+  const fitScale = Math.min(availableWidth / boundsWidth, availableHeight / boundsHeight, 1);
+  const scale = clampBoardScale(fitScale);
+
+  return {
+    scale,
+    offsetX: roundBoardValue((workspaceWidth - boundsWidth * scale) * 0.5 - minX * scale),
+    offsetY: roundBoardValue((workspaceHeight - boundsHeight * scale) * 0.5 - minY * scale),
+  };
 }
 
 function encodeBase64FromBytes(array: Uint8Array): string {

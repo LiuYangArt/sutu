@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { syncTransformForResize } from '@/artboard/utils';
+import { computeViewportForItemBounds, syncTransformForResize } from '@/artboard/utils';
 
 describe('artboard resize sync', () => {
   it('keeps the top-left anchor fixed when document size changes', () => {
@@ -30,5 +30,39 @@ describe('artboard resize sync', () => {
       y: 10,
       scale: 2,
     });
+  });
+
+  it('keeps a small first canvas at 100% and centers it in the workspace', () => {
+    const viewport = computeViewportForItemBounds({
+      items: [
+        {
+          documentSize: { width: 400, height: 300, dpi: 72 },
+          transform: { x: 0, y: 0, scale: 1 },
+        },
+      ],
+      workspaceWidth: 1200,
+      workspaceHeight: 900,
+    });
+
+    expect(viewport.scale).toBe(1);
+    expect(viewport.offsetX).toBe(400);
+    expect(viewport.offsetY).toBe(300);
+  });
+
+  it('fits a large first canvas fully into the workspace with padding', () => {
+    const viewport = computeViewportForItemBounds({
+      items: [
+        {
+          documentSize: { width: 2000, height: 1000, dpi: 72 },
+          transform: { x: 0, y: 0, scale: 1 },
+        },
+      ],
+      workspaceWidth: 1000,
+      workspaceHeight: 700,
+    });
+
+    expect(viewport.scale).toBeCloseTo(0.46);
+    expect(viewport.offsetX).toBeCloseTo(40);
+    expect(viewport.offsetY).toBeCloseTo(120);
   });
 });

@@ -43,6 +43,7 @@ import { canUseReturnFastPath, startBackgroundReturnCommit } from '@/artboard/re
 import {
   clampBoardScale,
   clampItemScale,
+  computeViewportForItemBounds,
   createEmptyBoard,
   createId,
   createManagedItem,
@@ -666,9 +667,18 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
       runtime: getCurrentRuntimeKind() === 'tauri' ? 'desktop-file' : 'web-managed',
       webObjectId: getCurrentRuntimeKind() === 'web' ? createId('canvasObject') : undefined,
     });
+    const nextViewport =
+      board.items.length === 0
+        ? computeViewportForItemBounds({
+            items: [item],
+            workspaceWidth: state.workspaceSize.width,
+            workspaceHeight: state.workspaceSize.height,
+          })
+        : board.viewport;
     set({
       currentBoard: {
         ...board,
+        viewport: nextViewport,
         items: [...board.items, item],
         lastOpenedItemId: item.id,
       },
