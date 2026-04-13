@@ -98,6 +98,7 @@ function App() {
   const bridgeSettings = useSettingsStore((s) => s.bridge);
   const isDocumentDirty = useDocumentStore((s) => s.isDirty);
   const appMode = useArtboardStore((s) => s.appMode);
+  const currentBoard = useArtboardStore((s) => s.currentBoard);
   const linkedSession = useArtboardStore((s) => s.linkedSession);
   const canvasEntryState = useArtboardStore((s) => s.canvasEntryState);
   const canvasHydrationError = useArtboardStore((s) => s.canvasHydrationError);
@@ -805,7 +806,9 @@ function App() {
     }
   }, [registerPanel, openPanel, closePanel, currentLocale, t]);
 
-  if (!isReady) {
+  const hasStartupShell = currentBoard !== null;
+
+  if (!isReady && !hasStartupShell) {
     return (
       <div className="loading">
         <span>{t('app.loading', { appName: APP_DISPLAY_NAME })}</span>

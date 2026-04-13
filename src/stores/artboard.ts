@@ -20,7 +20,7 @@ import {
   createTemporaryDesktopBoardPath,
   deleteWebManagedObject,
   getCurrentRuntimeKind,
-  loadDesktopBoardRuntime,
+  loadDesktopBoardRuntimeShell,
   loadPersistedArtboardSession,
   loadWebBoardRuntime,
   persistRecentBoardReference,
@@ -40,6 +40,7 @@ import {
 } from '@/artboard/linkedCanvasSession';
 import { startArtboardPerf } from '@/artboard/perf';
 import { enterSelectedCanvasAction, returnToBoardAction } from '@/artboard/storeCanvasNavigation';
+import { materializeDesktopBoardShell } from '@/artboard/storeDesktopShell';
 import {
   clampBoardScale,
   clampItemScale,
@@ -418,8 +419,8 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
   openBoardFromPath: async (path) => {
     set({ isLoading: true });
     try {
-      const runtimeBoard = await loadDesktopBoardRuntime(path);
-      materializeRuntimeBoard(set, runtimeBoard, get());
+      const runtimeBoard = await loadDesktopBoardRuntimeShell(path);
+      materializeDesktopBoardShell({ get, set, runtimeBoard });
       await persistRecentBoardReference({
         runtime: 'tauri',
         boardPath: runtimeBoard.boardPath,
@@ -482,8 +483,8 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
     const finishStartupRestorePerf = startArtboardPerf('startup restore total', { runtime });
     try {
       if (runtime === 'tauri' && session.linkedSession?.boardPath) {
-        const runtimeBoard = await loadDesktopBoardRuntime(session.linkedSession.boardPath);
-        materializeRuntimeBoard(set, runtimeBoard, get());
+        const runtimeBoard = await loadDesktopBoardRuntimeShell(session.linkedSession.boardPath);
+        materializeDesktopBoardShell({ get, set, runtimeBoard });
         const linked = session.linkedSession;
         const item = runtimeBoard.board.items.find((candidate) => candidate.id === linked.itemId);
         const linkedSourcePath = linked.sourcePath;
@@ -573,9 +574,16 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
         return true;
       }
       if (runtime === 'tauri' && session.recentDesktopBoardPath) {
-        const restored = await get().openBoardFromPath(session.recentDesktopBoardPath);
-        finishStartupRestorePerf({ status: restored ? 'success' : 'miss', mode: 'recent-board' });
-        return restored;
+        const runtimeBoard = await loadDesktopBoardRuntimeShell(session.recentDesktopBoardPath);
+        materializeDesktopBoardShell({ get, set, runtimeBoard });
+        await persistRecentBoardReference({
+          runtime: 'tauri',
+          boardPath: runtimeBoard.boardPath,
+          boardId: runtimeBoard.board.boardId,
+          linkedSession: null,
+        });
+        finishStartupRestorePerf({ status: 'success', mode: 'recent-board' });
+        return true;
       }
       if (runtime === 'web' && session.recentWebBoardId) {
         const runtimeBoard = await loadWebBoardRuntime(session.recentWebBoardId);

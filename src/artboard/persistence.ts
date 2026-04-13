@@ -97,6 +97,63 @@ function resolvePreviewFilePath(layout: ArtboardDesktopPathLayout, itemId: strin
   return joinPath(layout.previewDir, `${itemId}.txt`);
 }
 
+function createPreviewPlaceholderEntry(
+  item: ArtboardDocumentV1['items'][number]
+): ArtboardRuntimePreviewEntry {
+  return {
+    itemId: item.id,
+    dataUrl: resolvePreviewDataUrl({
+      fallbackTitle: item.name,
+      width: item.documentSize.width,
+      height: item.documentSize.height,
+    }),
+  };
+}
+
+async function readPersistedDesktopPreviewDataUrl(
+  layout: ArtboardDesktopPathLayout,
+  itemId: string
+): Promise<string> {
+  const previewPath = resolvePreviewFilePath(layout, itemId);
+  if (!(await exists(previewPath))) {
+    return '';
+  }
+  return await readTextFile(previewPath).catch(() => '');
+}
+
+function resolveDesktopRuntimeBoardShell(
+  boardPath: string,
+  board: ArtboardDocumentV1
+): ArtboardRuntimeBoardState {
+  const resolvedItems = board.items.map((item) => {
+    if (item.source.ownership !== 'managed' || !item.source.path) {
+      return item;
+    }
+    return {
+      ...item,
+      source: {
+        ...item.source,
+        path: resolveManagedPath(boardPath, item.source.path),
+      },
+    };
+  });
+
+  return {
+    board: {
+      ...board,
+      storageKind: 'desktop-file',
+      items: resolvedItems,
+    },
+    boardPath,
+    isBoardTempPath:
+      boardPath.toLowerCase().includes('artboards') && boardPath.toLowerCase().includes('sessions'),
+    previews: Object.fromEntries(
+      resolvedItems.map((item) => [item.id, createPreviewPlaceholderEntry(item)])
+    ),
+    managedSnapshots: {},
+  };
+}
+
 function requestToPromise<T>(request: IDBRequest<T>): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     request.onsuccess = () => resolve(request.result);
@@ -332,29 +389,23 @@ export async function loadDesktopBoardRuntime(
   const raw = await readTextFile(boardPath);
   const parsed = JSON.parse(raw) as ParsedBoardFile;
   const board = parsed.board ?? createEmptyBoard('desktop-file');
-  const layout = computeDesktopBoardPathLayout(boardPath);
-  const managedSnapshots: Record<string, ProjectDataV2> = {};
-  const previews: Record<string, ArtboardRuntimePreviewEntry> = {};
+  const runtimeBoard = resolveDesktopRuntimeBoardShell(boardPath, board);
   const hydrateManagedSnapshots = options?.hydrateManagedSnapshots === true;
+  const previews = await hydrateDesktopBoardPreviews(boardPath, runtimeBoard.board);
+  const managedSnapshots: Record<string, ProjectDataV2> = {};
 
-  const resolvedItems = await Promise.all(
-    board.items.map(async (item) => {
-      if (item.source.ownership !== 'managed' || !item.source.path) {
-        return item;
-      }
-      const absolutePath = resolveManagedPath(boardPath, item.source.path);
-      const previewPath = resolvePreviewFilePath(layout, item.id);
-      const persistedPreviewDataUrl = (await exists(previewPath))
-        ? await readTextFile(previewPath).catch(() => '')
-        : '';
-
-      if (hydrateManagedSnapshots) {
-        const snapshot = await loadProjectSnapshotFromDesktopPath(absolutePath);
+  if (hydrateManagedSnapshots) {
+    await Promise.all(
+      runtimeBoard.board.items.map(async (item) => {
+        if (item.source.ownership !== 'managed' || !item.source.path) {
+          return;
+        }
+        const snapshot = await loadProjectSnapshotFromDesktopPath(item.source.path);
         managedSnapshots[item.id] = cloneProjectSnapshot(snapshot);
         previews[item.id] = {
           itemId: item.id,
           dataUrl:
-            persistedPreviewDataUrl.trim() ||
+            previews[item.id]?.dataUrl.trim() ||
             resolvePreviewDataUrl({
               snapshot,
               fallbackTitle: item.name,
@@ -362,48 +413,57 @@ export async function loadDesktopBoardRuntime(
               height: item.documentSize.height,
             }),
         };
-      } else {
-        previews[item.id] = {
-          itemId: item.id,
-          dataUrl:
-            persistedPreviewDataUrl.trim() ||
-            resolvePreviewDataUrl({
-              fallbackTitle: item.name,
-              width: item.documentSize.width,
-              height: item.documentSize.height,
-            }),
-        };
-      }
+      })
+    );
+  }
 
-      return {
-        ...item,
-        source: {
-          ...item.source,
-          path: absolutePath,
-        },
-      };
-    })
-  );
-
-  const runtimeBoard: ArtboardRuntimeBoardState = {
-    board: {
-      ...board,
-      storageKind: 'desktop-file',
-      items: resolvedItems,
-    },
-    boardPath,
-    isBoardTempPath:
-      boardPath.toLowerCase().includes('artboards') && boardPath.toLowerCase().includes('sessions'),
-    previews,
-    managedSnapshots,
-  };
+  runtimeBoard.previews = previews;
+  runtimeBoard.managedSnapshots = managedSnapshots;
 
   finishLoadBoardPerf({
     item_count: runtimeBoard.board.items.length,
-    preview_count: Object.keys(previews).length,
-    managed_snapshot_count: Object.keys(managedSnapshots).length,
+    preview_count: Object.keys(runtimeBoard.previews).length,
+    managed_snapshot_count: Object.keys(runtimeBoard.managedSnapshots).length,
   });
   return runtimeBoard;
+}
+
+export async function loadDesktopBoardRuntimeShell(
+  boardPath: string
+): Promise<ArtboardRuntimeBoardState> {
+  const finishLoadBoardPerf = startArtboardPerf('open board shell fast-path', {
+    board_path: boardPath,
+  });
+  const raw = await readTextFile(boardPath);
+  const parsed = JSON.parse(raw) as ParsedBoardFile;
+  const board = parsed.board ?? createEmptyBoard('desktop-file');
+  const runtimeBoard = resolveDesktopRuntimeBoardShell(boardPath, board);
+  finishLoadBoardPerf({
+    item_count: runtimeBoard.board.items.length,
+    preview_count: Object.keys(runtimeBoard.previews).length,
+    managed_snapshot_count: 0,
+  });
+  return runtimeBoard;
+}
+
+export async function hydrateDesktopBoardPreviews(
+  boardPath: string,
+  board: ArtboardDocumentV1
+): Promise<Record<string, ArtboardRuntimePreviewEntry>> {
+  const layout = computeDesktopBoardPathLayout(boardPath);
+  const entries = await Promise.all(
+    board.items.map(async (item) => {
+      const persistedPreviewDataUrl = await readPersistedDesktopPreviewDataUrl(layout, item.id);
+      return [
+        item.id,
+        {
+          itemId: item.id,
+          dataUrl: persistedPreviewDataUrl.trim() || createPreviewPlaceholderEntry(item).dataUrl,
+        },
+      ] as const;
+    })
+  );
+  return Object.fromEntries(entries);
 }
 
 export async function saveWebBoardRuntime(

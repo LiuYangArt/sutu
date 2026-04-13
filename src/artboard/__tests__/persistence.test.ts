@@ -46,7 +46,9 @@ vi.mock('@/artboard/projectBridge', () => ({
 
 import {
   computeDesktopBoardPathLayout,
+  hydrateDesktopBoardPreviews,
   loadDesktopBoardRuntime,
+  loadDesktopBoardRuntimeShell,
   saveDesktopBoardRuntime,
 } from '@/artboard/persistence';
 
@@ -218,6 +220,34 @@ describe('artboard desktop persistence', () => {
     );
   });
 
+  it('loads desktop board shell without waiting for persisted previews', async () => {
+    const targetPath = 'C:\\boards\\board_test.sutuboard';
+    const layout = computeDesktopBoardPathLayout(targetPath);
+    const previewDataUrl = 'data:image/png;base64,RESTORED=';
+    const boardState = createRuntimeBoardState();
+    const boardForDisk = {
+      ...boardState.board,
+      items: boardState.board.items.slice(0, 1).map((item) => ({
+        ...item,
+        source: {
+          ...item.source,
+          path: `${layout.managedRootRelative}/${item.id}.ora`,
+        },
+      })),
+    };
+
+    textFiles.set(targetPath, JSON.stringify({ board: boardForDisk }, null, 2));
+    textFiles.set(`${normalizePath(layout.previewDir)}/item_a.txt`, previewDataUrl);
+
+    const runtimeBoard = await loadDesktopBoardRuntimeShell(targetPath);
+
+    expect(runtimeBoard.previews.item_a?.dataUrl).not.toBe(previewDataUrl);
+    expect(runtimeBoard.previews.item_a?.dataUrl.startsWith('data:image/svg+xml;base64,')).toBe(
+      true
+    );
+    expect(runtimeBoard.managedSnapshots).toEqual({});
+  });
+
   it('restores persisted preview data before falling back to placeholder', async () => {
     const targetPath = 'C:\\boards\\board_test.sutuboard';
     const layout = computeDesktopBoardPathLayout(targetPath);
@@ -241,5 +271,30 @@ describe('artboard desktop persistence', () => {
     const runtimeBoard = await loadDesktopBoardRuntime(targetPath);
 
     expect(runtimeBoard.previews.item_a?.dataUrl).toBe(previewDataUrl);
+  });
+
+  it('hydrates desktop preview data separately after shell load', async () => {
+    const targetPath = 'C:\\boards\\board_test.sutuboard';
+    const layout = computeDesktopBoardPathLayout(targetPath);
+    const previewDataUrl = 'data:image/png;base64,RESTORED=';
+    const boardState = createRuntimeBoardState();
+    const boardForDisk = {
+      ...boardState.board,
+      items: boardState.board.items.slice(0, 1).map((item) => ({
+        ...item,
+        source: {
+          ...item.source,
+          path: `${layout.managedRootRelative}/${item.id}.ora`,
+        },
+      })),
+    };
+
+    textFiles.set(targetPath, JSON.stringify({ board: boardForDisk }, null, 2));
+    textFiles.set(`${normalizePath(layout.previewDir)}/item_a.txt`, previewDataUrl);
+
+    const runtimeBoard = await loadDesktopBoardRuntimeShell(targetPath);
+    const previews = await hydrateDesktopBoardPreviews(targetPath, runtimeBoard.board);
+
+    expect(previews.item_a?.dataUrl).toBe(previewDataUrl);
   });
 });
