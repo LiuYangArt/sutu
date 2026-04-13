@@ -193,6 +193,7 @@ export function ArtboardWorkspace(): JSX.Element {
   const deleteSelected = useArtboardStore((s) => s.deleteSelected);
   const enterSelectedCanvas = useArtboardStore((s) => s.enterSelectedCanvas);
   const returnCommitState = useArtboardStore((s) => s.returnCommitState);
+  const returnCommitItemId = useArtboardStore((s) => s.returnCommitItemId);
   const toggleSnap = useArtboardStore((s) => s.toggleSnap);
   const toggleGrid = useArtboardStore((s) => s.toggleGrid);
   const canvasBackground = useSettingsStore((s) => s.appearance.canvasBgColor);
@@ -513,6 +514,7 @@ export function ArtboardWorkspace(): JSX.Element {
           {board.items.map((item) => {
             const selected = item.id === selectedItemId;
             const previewUrl = previewUrls[item.id];
+            const isSavingItem = returnCommitState !== 'idle' && returnCommitItemId === item.id;
             const itemStyle = {
               transform: `translate(${item.transform.x}px, ${item.transform.y}px)`,
               width: `${getDisplayedWidth(item)}px`,
@@ -522,7 +524,7 @@ export function ArtboardWorkspace(): JSX.Element {
             return (
               <div
                 key={item.id}
-                className={`artboard-item ${selected ? 'is-selected' : ''}`}
+                className={`artboard-item ${selected ? 'is-selected' : ''} ${isSavingItem ? 'is-saving' : ''}`}
                 style={itemStyle}
                 onDoubleClick={() => {
                   if (canvasEntryBlocked) return;
@@ -555,6 +557,11 @@ export function ArtboardWorkspace(): JSX.Element {
                 }}
               >
                 {previewUrl ? <img src={previewUrl} alt={item.name} draggable={false} /> : null}
+                {isSavingItem ? (
+                  <div className="artboard-item__saving-indicator" aria-live="polite">
+                    {t('artboard.item.saving')}
+                  </div>
+                ) : null}
                 <div className="artboard-item__label">{item.name}</div>
                 {selected ? (
                   <button

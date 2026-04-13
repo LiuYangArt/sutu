@@ -252,6 +252,7 @@
     "bridge.transport.websocket": "WebSocket",
     "artboard.empty": "创建一个画板后开始编排多个画布。",
     "artboard.item.scale": "缩放画布项",
+    "artboard.item.saving": "保存中",
     "artboard.returnToBoard": "返回画板",
     "artboard.canvasLoading.title": "正在加载画布",
     "artboard.canvasLoading.preparing": "正在准备画布壳层...",

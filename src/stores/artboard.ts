@@ -59,6 +59,9 @@ interface WorkspaceSize {
   width: number;
   height: number;
 }
+
+type ArtboardSaveTrigger = 'explicit' | 'internal';
+
 interface ArtboardState {
   appMode: AppMode;
   currentBoard: ArtboardDocumentV1 | null;
@@ -85,7 +88,8 @@ interface ArtboardState {
   createNewArtboard: () => Promise<boolean>;
   saveCurrentBoard: (
     saveAs?: boolean,
-    writeMode?: ArtboardDesktopSnapshotWriteMode
+    writeMode?: ArtboardDesktopSnapshotWriteMode,
+    trigger?: ArtboardSaveTrigger
   ) => Promise<boolean>;
   openBoardFromPath: (path: string) => Promise<boolean>;
   openBoardFromFilePayload: (fileName: string, rawText: string) => Promise<boolean>;
@@ -166,6 +170,18 @@ function getNextCanvasName(board: ArtboardDocumentV1 | null): string {
   const count = board?.items.length ?? 0;
   return `Canvas ${count + 1}`;
 }
+
+function shouldPromptForDesktopBoardSave(args: {
+  saveAs: boolean;
+  targetPath: string | null;
+  isBoardTempPath: boolean;
+  trigger: ArtboardSaveTrigger;
+}): boolean {
+  if (args.saveAs) return true;
+  if (!args.targetPath) return true;
+  return args.isBoardTempPath && args.trigger === 'explicit';
+}
+
 function materializeRuntimeBoard(
   set: (partial: Partial<ArtboardState>) => void,
   runtimeBoard: ArtboardRuntimeBoardState
@@ -200,7 +216,8 @@ async function persistCurrentBoardState(
   get: () => ArtboardState,
   set: (partial: Partial<ArtboardState>) => void,
   saveAs: boolean,
-  writeMode: ArtboardDesktopSnapshotWriteMode = 'all'
+  writeMode: ArtboardDesktopSnapshotWriteMode = 'all',
+  trigger: ArtboardSaveTrigger = 'explicit'
 ): Promise<boolean> {
   const state = get();
   if (!state.currentBoard) return false;
@@ -210,7 +227,12 @@ async function persistCurrentBoardState(
     if (runtime === 'tauri') {
       let targetPath = state.currentBoardPath;
       const previousTargetPath = state.currentBoardPath;
-      const shouldPrompt = saveAs || !targetPath || state.isBoardTempPath;
+      const shouldPrompt = shouldPromptForDesktopBoardSave({
+        saveAs,
+        targetPath,
+        isBoardTempPath: state.isBoardTempPath,
+        trigger,
+      });
       if (shouldPrompt) {
         targetPath = await save({
           title: 'Save Artboard',
@@ -379,15 +401,15 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
       returnCommitItemId: null,
       returnCommitError: null,
     });
-    const saved = await persistCurrentBoardState(get, set, false, 'none');
+    const saved = await persistCurrentBoardState(get, set, false, 'none', 'internal');
     if (!saved) {
       scheduleAutosave(get, 'none');
     }
     return true;
   },
-  saveCurrentBoard: async (saveAs = false, writeMode = 'all') => {
+  saveCurrentBoard: async (saveAs = false, writeMode = 'all', trigger = 'internal') => {
     clearAutosaveTimer();
-    return await persistCurrentBoardState(get, set, saveAs, writeMode);
+    return await persistCurrentBoardState(get, set, saveAs, writeMode, trigger);
   },
   openBoardFromPath: async (path) => {
     set({ isLoading: true });
@@ -751,7 +773,13 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
         state.isBoardTempPath ||
         !selectedItem.source.path ||
         Boolean(state.dirtyManagedItemIds[selectedItem.id]);
-      await persistCurrentBoardState(get, set, false, shouldWriteManagedSnapshot ? 'all' : 'none');
+      await persistCurrentBoardState(
+        get,
+        set,
+        false,
+        shouldWriteManagedSnapshot ? 'all' : 'none',
+        'internal'
+      );
       state = get();
     }
     const refreshedItem =
@@ -887,7 +915,7 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
       linkedSession,
       pendingResizeSync: state.pendingResizeSync,
       persistBoard: async () => ({
-        saved: await persistCurrentBoardState(get, set, false, 'all'),
+        saved: await persistCurrentBoardState(get, set, false, 'all', 'internal'),
       }),
       schedulePersistRetry: () => scheduleAutosave(get, 'all'),
     });

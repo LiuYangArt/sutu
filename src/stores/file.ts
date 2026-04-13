@@ -633,7 +633,7 @@ export const useFileStore = create<FileState>((set, get) => ({
 
   save: async (saveAs = false) => {
     if (useArtboardStore.getState().appMode === 'artboard-browse') {
-      return await useArtboardStore.getState().saveCurrentBoard(saveAs);
+      return await useArtboardStore.getState().saveCurrentBoard(saveAs, 'all', 'explicit');
     }
 
     const runtime = getRuntimeAdapterKind();

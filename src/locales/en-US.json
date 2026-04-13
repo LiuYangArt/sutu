@@ -252,6 +252,7 @@
     "bridge.transport.websocket": "WebSocket",
     "artboard.empty": "Create an artboard to start arranging canvases.",
     "artboard.item.scale": "Scale canvas item",
+    "artboard.item.saving": "Saving",
     "artboard.returnToBoard": "Return to Artboard",
     "artboard.canvasLoading.title": "Loading canvas",
     "artboard.canvasLoading.preparing": "Preparing the canvas shell...",
