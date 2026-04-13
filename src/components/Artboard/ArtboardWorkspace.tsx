@@ -3,6 +3,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { Grid3x3, Magnet, PencilLine, Plus, Trash2 } from 'lucide-react';
@@ -405,12 +406,19 @@ export function ArtboardWorkspace(): JSX.Element {
     }
   };
 
+  const selectionZoomScale = Math.max(board.viewport.scale, 0.1);
+  const selectionRingWidth = 4 / selectionZoomScale;
+
   return (
     <div className="artboard-shell">
-      <header className="artboard-toolbar">
-        <div className="artboard-toolbar__left">
-          <AppMenu />
+      <header className="toolbar">
+        <AppMenu />
+
+        <div className="toolbar-divider" />
+
+        <div className="toolbar-section">
           <button
+            className="tool-option-btn tool-option-btn--with-icon"
             onClick={() => void createCanvasFromBoard()}
             title={t('artboard.toolbar.newCanvas')}
           >
@@ -418,6 +426,7 @@ export function ArtboardWorkspace(): JSX.Element {
             <span>{t('artboard.toolbar.newCanvas')}</span>
           </button>
           <button
+            className="tool-option-btn tool-option-btn--with-icon"
             onClick={() => void deleteSelected()}
             disabled={!selectedItemId}
             title={t('artboard.toolbar.delete')}
@@ -426,6 +435,7 @@ export function ArtboardWorkspace(): JSX.Element {
             <span>{t('artboard.toolbar.delete')}</span>
           </button>
           <button
+            className="tool-option-btn tool-option-btn--with-icon"
             onClick={() => void enterSelectedCanvas()}
             disabled={!selectedItemId}
             title={t('artboard.toolbar.editCanvas')}
@@ -434,9 +444,12 @@ export function ArtboardWorkspace(): JSX.Element {
             <span>{t('artboard.toolbar.editCanvas')}</span>
           </button>
         </div>
-        <div className="artboard-toolbar__right">
+
+        <div className="toolbar-spacer" />
+
+        <div className="toolbar-section">
           <button
-            className={board.snapEnabled ? 'is-active' : ''}
+            className={`tool-option-btn tool-option-btn--with-icon ${board.snapEnabled ? 'active' : ''}`}
             onClick={toggleSnap}
             title={t('artboard.toolbar.snap')}
           >
@@ -444,14 +457,21 @@ export function ArtboardWorkspace(): JSX.Element {
             <span>{t('artboard.toolbar.snap')}</span>
           </button>
           <button
-            className={board.gridEnabled ? 'is-active' : ''}
+            className={`tool-option-btn tool-option-btn--with-icon ${board.gridEnabled ? 'active' : ''}`}
             onClick={toggleGrid}
             title={t('artboard.toolbar.grid')}
           >
             <Grid3x3 size={16} />
             <span>{t('artboard.toolbar.grid')}</span>
           </button>
-          <div className="artboard-toolbar__zoom">{Math.round(board.viewport.scale * 100)}%</div>
+        </div>
+
+        <div className="toolbar-divider" />
+
+        <div className="toolbar-section">
+          <div className="toolbar-zoom-readout artboard-toolbar__zoom">
+            {Math.round(board.viewport.scale * 100)}%
+          </div>
         </div>
       </header>
 
@@ -491,15 +511,17 @@ export function ArtboardWorkspace(): JSX.Element {
           {board.items.map((item) => {
             const selected = item.id === selectedItemId;
             const previewUrl = previewUrls[item.id];
+            const itemStyle = {
+              transform: `translate(${item.transform.x}px, ${item.transform.y}px)`,
+              width: `${getDisplayedWidth(item)}px`,
+              height: `${getDisplayedHeight(item)}px`,
+              '--artboard-selection-ring-width': `${selectionRingWidth}px`,
+            } as CSSProperties;
             return (
               <div
                 key={item.id}
                 className={`artboard-item ${selected ? 'is-selected' : ''}`}
-                style={{
-                  transform: `translate(${item.transform.x}px, ${item.transform.y}px)`,
-                  width: `${getDisplayedWidth(item)}px`,
-                  height: `${getDisplayedHeight(item)}px`,
-                }}
+                style={itemStyle}
                 onDoubleClick={() => {
                   selectItem(item.id);
                   void enterSelectedCanvas();
