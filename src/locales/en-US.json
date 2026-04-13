@@ -267,7 +267,6 @@
     "commands.artboard.deleteSelected": "Delete Selected Artboard Item",
     "commands.artboard.editSelected": "Edit Selected Canvas",
     "commands.artboard.newCanvas": "Create New Canvas in Artboard",
-    "commands.artboard.returnToBoard": "Return to Artboard",
     "commands.artboard.toggleGrid": "Toggle Artboard Grid",
     "commands.artboard.toggleSnap": "Toggle Artboard Snap",
     "toolbar.menu.newArtboard": "New Artboard",

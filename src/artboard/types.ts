@@ -129,6 +129,7 @@ export interface LoadDesktopBoardRuntimeOptions {
 
 export type ArtboardCanvasEntryState =
   | 'idle'
+  | 'persisting-board'
   | 'shell-ready'
   | 'hydrating-layers'
   | 'ready'

@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { save, writeTextFile } from '@/platform/adapter';
 import { resolveBackgroundFillColor } from '@/appBridgeShared';
-import { useDocumentStore, type ResizeCanvasOptions } from '@/stores/document';
+import type { ResizeCanvasOptions } from '@/stores/document';
 import { useSettingsStore } from '@/stores/settings';
 import { useToolStore } from '@/stores/tool';
 import type {
@@ -39,7 +39,7 @@ import {
   createArtboardLinkedSession,
 } from '@/artboard/linkedCanvasSession';
 import { startArtboardPerf } from '@/artboard/perf';
-import { canUseReturnFastPath, startBackgroundReturnCommit } from '@/artboard/returnCommit';
+import { enterSelectedCanvasAction, returnToBoardAction } from '@/artboard/storeCanvasNavigation';
 import {
   clampBoardScale,
   clampItemScale,
@@ -50,6 +50,7 @@ import {
   resolvePreviewDataUrl,
   roundBoardValue,
 } from '@/artboard/utils';
+import { buildMaterializedRuntimeBoardPatch } from '@/artboard/storeMaterialize';
 const AUTOSAVE_DELAY_MS = 400;
 const DEFAULT_BOARD_FILE_NAME = 'untitled-artboard.sutuboard';
 const BOARD_FILE_FILTERS = [{ name: 'Sutu Artboard', extensions: ['sutuboard'] }];
@@ -184,34 +185,33 @@ function shouldPromptForDesktopBoardSave(args: {
 
 function materializeRuntimeBoard(
   set: (partial: Partial<ArtboardState>) => void,
-  runtimeBoard: ArtboardRuntimeBoardState
+  runtimeBoard: ArtboardRuntimeBoardState,
+  state: Pick<
+    ArtboardState,
+    | 'linkedSession'
+    | 'pendingResizeSync'
+    | 'canvasEntryState'
+    | 'canvasHydrationSessionId'
+    | 'canvasHydrationError'
+    | 'returnCommitState'
+    | 'returnCommitItemId'
+    | 'returnCommitError'
+  >,
+  options?: { preserveNavigationState?: boolean }
 ): void {
-  set({
-    currentBoard: runtimeBoard.board,
-    currentBoardPath: runtimeBoard.boardPath,
-    isBoardTempPath: runtimeBoard.isBoardTempPath,
-    selectedItemId: runtimeBoard.board.lastOpenedItemId,
-    previewUrls: Object.fromEntries(
-      Object.entries(runtimeBoard.previews).map(([itemId, entry]) => [itemId, entry.dataUrl])
-    ),
-    managedSnapshots: Object.fromEntries(
-      Object.entries(runtimeBoard.managedSnapshots).map(([itemId, snapshot]) => [
-        itemId,
-        cloneProjectSnapshot(snapshot),
-      ])
-    ),
-    dirtyManagedItemIds: {},
-    dirtyPreviewItemIds: {},
-    appMode: 'artboard-browse',
-    pendingResizeSync: null,
-    canvasEntryState: 'idle',
-    canvasHydrationSessionId: null,
-    canvasHydrationError: null,
-    returnCommitState: 'idle',
-    returnCommitItemId: null,
-    returnCommitError: null,
-  });
+  set(buildMaterializedRuntimeBoardPatch(runtimeBoard, state, options));
 }
+
+function shouldPreserveNavigationState(
+  state: Pick<ArtboardState, 'linkedSession' | 'appMode' | 'returnCommitState'>
+): boolean {
+  return (
+    state.linkedSession !== null ||
+    state.appMode === 'canvas-edit' ||
+    state.returnCommitState !== 'idle'
+  );
+}
+
 async function persistCurrentBoardState(
   get: () => ArtboardState,
   set: (partial: Partial<ArtboardState>) => void,
@@ -281,7 +281,9 @@ async function persistCurrentBoardState(
           dirtyPreviewItemIds: dirtyPreviewIds,
         }
       );
-      materializeRuntimeBoard(set, runtimeBoard);
+      materializeRuntimeBoard(set, runtimeBoard, state, {
+        preserveNavigationState: shouldPreserveNavigationState(state),
+      });
       await persistRecentBoardReference({
         runtime,
         boardPath: runtimeBoard.boardPath,
@@ -314,7 +316,9 @@ async function persistCurrentBoardState(
       ),
       managedSnapshots: state.managedSnapshots,
     });
-    materializeRuntimeBoard(set, runtimeBoard);
+    materializeRuntimeBoard(set, runtimeBoard, state, {
+      preserveNavigationState: shouldPreserveNavigationState(state),
+    });
     await persistRecentBoardReference({
       runtime,
       boardPath: null,
@@ -415,7 +419,7 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
     set({ isLoading: true });
     try {
       const runtimeBoard = await loadDesktopBoardRuntime(path);
-      materializeRuntimeBoard(set, runtimeBoard);
+      materializeRuntimeBoard(set, runtimeBoard, get());
       await persistRecentBoardReference({
         runtime: 'tauri',
         boardPath: runtimeBoard.boardPath,
@@ -479,7 +483,7 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
     try {
       if (runtime === 'tauri' && session.linkedSession?.boardPath) {
         const runtimeBoard = await loadDesktopBoardRuntime(session.linkedSession.boardPath);
-        materializeRuntimeBoard(set, runtimeBoard);
+        materializeRuntimeBoard(set, runtimeBoard, get());
         const linked = session.linkedSession;
         const item = runtimeBoard.board.items.find((candidate) => candidate.id === linked.itemId);
         const linkedSourcePath = linked.sourcePath;
@@ -527,7 +531,7 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
       }
       if (runtime === 'web' && session.linkedSession?.boardId) {
         const runtimeBoard = await loadWebBoardRuntime(session.linkedSession.boardId);
-        materializeRuntimeBoard(set, runtimeBoard);
+        materializeRuntimeBoard(set, runtimeBoard, get());
         const linked = session.linkedSession;
         const item = runtimeBoard.board.items.find((candidate) => candidate.id === linked.itemId);
         if (item) {
@@ -575,7 +579,7 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
       }
       if (runtime === 'web' && session.recentWebBoardId) {
         const runtimeBoard = await loadWebBoardRuntime(session.recentWebBoardId);
-        materializeRuntimeBoard(set, runtimeBoard);
+        materializeRuntimeBoard(set, runtimeBoard, get());
         finishStartupRestorePerf({ status: 'success', mode: 'recent-board' });
         return true;
       }
@@ -712,6 +716,13 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
             : currentItem.transform.scale,
       },
     };
+    if (
+      nextItem.transform.x === currentItem.transform.x &&
+      nextItem.transform.y === currentItem.transform.y &&
+      nextItem.transform.scale === currentItem.transform.scale
+    ) {
+      return;
+    }
     set({
       currentBoard: {
         ...board,
@@ -761,166 +772,23 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
     scheduleAutosave(get, 'none');
     return true;
   },
-  enterSelectedCanvas: async () => {
-    let state = get();
-    const board = state.currentBoard;
-    const selectedItem = getSelectedItem(state);
-    if (!board || !selectedItem) return false;
-    if (selectedItem.source.ownership !== 'managed') return false;
-    if (state.returnCommitState !== 'idle') return false;
-    if (getCurrentRuntimeKind() === 'tauri') {
-      const shouldWriteManagedSnapshot =
-        state.isBoardTempPath ||
-        !selectedItem.source.path ||
-        Boolean(state.dirtyManagedItemIds[selectedItem.id]);
-      await persistCurrentBoardState(
-        get,
-        set,
-        false,
-        shouldWriteManagedSnapshot ? 'all' : 'none',
-        'internal'
-      );
-      state = get();
-    }
-    const refreshedItem =
-      state.currentBoard?.items.find((item) => item.id === selectedItem.id) ?? selectedItem;
-    const sourcePath = refreshedItem.source.path ?? null;
-    const sourceWebObjectId = refreshedItem.source.webObjectId ?? null;
-    const linkedSession = createArtboardLinkedSession({
-      boardId: board.boardId,
-      boardPath: get().currentBoardPath,
-      itemId: refreshedItem.id,
-      viewport: get().currentBoard?.viewport ?? board.viewport,
-      selectedItemId: refreshedItem.id,
-      storageKind: board.storageKind,
-      sourcePath,
-      sourceWebObjectId,
-      sourceFormat: refreshedItem.source.format,
-      isBoardTempPath: get().isBoardTempPath,
-    });
-    activateLinkedCanvasEntry({
+  enterSelectedCanvas: async () =>
+    await enterSelectedCanvasAction({
       get,
       set,
-      item: refreshedItem,
-      linkedSession,
-      sourcePath,
-      resolveProjectData: async () => {
-        const cachedSnapshot = get().managedSnapshots[refreshedItem.id];
-        if (cachedSnapshot) {
-          return {
-            projectData: cloneProjectSnapshot(cachedSnapshot),
-            projectFilePath: sourcePath,
-            sourceKind: 'memory',
-          };
-        }
-        if (getCurrentRuntimeKind() === 'tauri' && sourcePath) {
-          const projectData = await loadProjectSnapshotFromDesktopPath(sourcePath);
-          return {
-            projectData,
-            projectFilePath: sourcePath,
-            sourceKind: 'disk',
-          };
-        }
-        return null;
-      },
-    });
-    void persistRecentBoardReference({
-      runtime: getCurrentRuntimeKind(),
-      boardPath: get().currentBoardPath,
-      boardId: get().currentBoard?.boardId ?? null,
-      linkedSession,
-    });
-    return true;
-  },
-  returnToBoard: async () => {
-    const state = get();
-    const board = state.currentBoard;
-    const linkedSession = state.linkedSession;
-    if (!board || !linkedSession) return false;
-    const item = board.items.find((candidate) => candidate.id === linkedSession.itemId);
-    if (!item) return false;
-    const runtime = getCurrentRuntimeKind();
-    const documentState = useDocumentStore.getState();
-    const finishFastReturnPerf = startArtboardPerf('return to board total', {
-      item_id: item.id,
-    });
-    if (
-      canUseReturnFastPath({
-        isDirty: documentState.isDirty,
-        pendingResizeSync: state.pendingResizeSync,
-        documentWidth: documentState.width,
-        documentHeight: documentState.height,
-        documentDpi: documentState.dpi,
-        item,
-      })
-    ) {
-      set({
-        appMode: 'artboard-browse',
-        currentBoard: {
-          ...board,
-          viewport: linkedSession.viewport,
-          lastOpenedItemId: item.id,
-        },
-        selectedItemId: item.id,
-        linkedSession: null,
-        pendingResizeSync: null,
-        canvasEntryState: 'idle',
-        canvasHydrationSessionId: null,
-        canvasHydrationError: null,
-        returnCommitState: 'idle',
-        returnCommitItemId: null,
-        returnCommitError: null,
-      });
-      void persistRecentBoardReference({
-        runtime,
-        boardPath: get().currentBoardPath,
-        boardId: get().currentBoard?.boardId ?? null,
-        linkedSession: null,
-      });
-      finishFastReturnPerf({ status: 'success', path: 'fast' });
-      return true;
-    }
-
-    set({
-      appMode: 'artboard-browse',
-      currentBoard: {
-        ...board,
-        viewport: linkedSession.viewport,
-        lastOpenedItemId: item.id,
-      },
-      selectedItemId: item.id,
-      linkedSession: null,
-      pendingResizeSync: null,
-      canvasEntryState: 'idle',
-      canvasHydrationSessionId: null,
-      canvasHydrationError: null,
-      returnCommitState: 'building-snapshot',
-      returnCommitItemId: item.id,
-      returnCommitError: null,
-    });
-
-    void persistRecentBoardReference({
-      runtime,
-      boardPath: get().currentBoardPath,
-      boardId: get().currentBoard?.boardId ?? null,
-      linkedSession: null,
-    });
-
-    void startBackgroundReturnCommit({
+      selectedItem: getSelectedItem(get()),
+      persistCurrentBoardState: async (writeMode, trigger) =>
+        await persistCurrentBoardState(get, set, false, writeMode, trigger),
+      cancelPendingAutosave: () => clearAutosaveTimer(),
+    }),
+  returnToBoard: async () =>
+    await returnToBoardAction({
       get,
       set,
-      runtime,
-      boardId: board.boardId,
-      itemId: item.id,
-      linkedSession,
-      pendingResizeSync: state.pendingResizeSync,
-      persistBoard: async () => ({
-        saved: await persistCurrentBoardState(get, set, false, 'all', 'internal'),
-      }),
+      persistCurrentBoardState: async (writeMode, trigger) =>
+        await persistCurrentBoardState(get, set, false, writeMode, trigger),
       schedulePersistRetry: () => scheduleAutosave(get, 'all'),
-    });
-    return true;
-  },
+    }),
   recordResizeSync: (options, previousWidth, previousHeight) => {
     const state = get();
     if (!state.linkedSession) return;

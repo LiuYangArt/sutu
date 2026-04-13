@@ -267,7 +267,6 @@
     "commands.artboard.deleteSelected": "删除当前画板项",
     "commands.artboard.editSelected": "编辑选中画布",
     "commands.artboard.newCanvas": "在画板中新建画布",
-    "commands.artboard.returnToBoard": "返回画板",
     "commands.artboard.toggleGrid": "切换画板网格",
     "commands.artboard.toggleSnap": "切换画板吸附",
     "toolbar.menu.newArtboard": "新建画板",

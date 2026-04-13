@@ -142,18 +142,6 @@ const commandDefinitions: CommandDefinition[] = [
     },
   },
   {
-    id: 'artboard.returnToBoard',
-    titleKey: 'commands.artboard.returnToBoard',
-    category: 'view',
-    contexts: ['global'],
-    visibility: 'user',
-    defaultBindings: { windows: ['Escape'], mac: ['Escape'] },
-    when: () => useArtboardStore.getState().linkedSession !== null,
-    run: () => {
-      void useArtboardStore.getState().returnToBoard();
-    },
-  },
-  {
     id: 'artboard.toggleSnap',
     titleKey: 'commands.artboard.toggleSnap',
     category: 'view',

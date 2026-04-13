@@ -16,6 +16,7 @@ import {
   getDisplayedHeight,
   getDisplayedWidth,
 } from '@/artboard/utils';
+import { hasExceededArtboardItemDragThreshold } from '@/components/Artboard/interactionUtils';
 import type { ArtboardItemV1 } from '@/artboard/types';
 import { useSettingsStore } from '@/stores/settings';
 import './ArtboardWorkspace.css';
@@ -35,8 +36,11 @@ type InteractionState =
       itemId: string;
       originX: number;
       originY: number;
+      originClientX: number;
+      originClientY: number;
       startX: number;
       startY: number;
+      dragActivated: boolean;
     }
   | {
       kind: 'scale-item';
@@ -197,6 +201,7 @@ export function ArtboardWorkspace(): JSX.Element {
   const createCanvasFromBoard = useArtboardStore((s) => s.createCanvasFromBoard);
   const deleteSelected = useArtboardStore((s) => s.deleteSelected);
   const enterSelectedCanvas = useArtboardStore((s) => s.enterSelectedCanvas);
+  const canvasEntryState = useArtboardStore((s) => s.canvasEntryState);
   const returnCommitState = useArtboardStore((s) => s.returnCommitState);
   const returnCommitItemId = useArtboardStore((s) => s.returnCommitItemId);
   const toggleSnap = useArtboardStore((s) => s.toggleSnap);
@@ -214,7 +219,7 @@ export function ArtboardWorkspace(): JSX.Element {
   const wheelDeltaRef = useRef(0);
   const wheelCursorRef = useRef({ clientX: 0, clientY: 0 });
   const [guides, setGuides] = useState<GuideLine[]>([]);
-  const canvasEntryBlocked = returnCommitState !== 'idle';
+  const canvasEntryBlocked = returnCommitState !== 'idle' || canvasEntryState !== 'idle';
 
   useEffect(() => {
     boardRef.current = board;
@@ -289,6 +294,7 @@ export function ArtboardWorkspace(): JSX.Element {
     const handlePointerMove = (event: PointerEvent) => {
       const interaction = interactionRef.current;
       if (!interaction || !board || !containerRef.current) return;
+      if (event.pointerId !== interaction.pointerId) return;
       const rect = containerRef.current.getBoundingClientRect();
       const boardPoint = toBoardPoint(
         event.clientX,
@@ -322,6 +328,19 @@ export function ArtboardWorkspace(): JSX.Element {
       if (!item) return;
 
       if (interaction.kind === 'move-item') {
+        if (!interaction.dragActivated) {
+          if (
+            !hasExceededArtboardItemDragThreshold({
+              originClientX: interaction.originClientX,
+              originClientY: interaction.originClientY,
+              nextClientX: event.clientX,
+              nextClientY: event.clientY,
+            })
+          ) {
+            return;
+          }
+          interaction.dragActivated = true;
+        }
         const deltaX = boardPoint.x - interaction.originX;
         const deltaY = boardPoint.y - interaction.originY;
         const snapped = collectMoveSnap({
@@ -353,7 +372,9 @@ export function ArtboardWorkspace(): JSX.Element {
       setGuides([]);
     };
 
-    const handlePointerUp = () => {
+    const handlePointerUp = (event: PointerEvent) => {
+      const interaction = interactionRef.current;
+      if (interaction && event.pointerId !== interaction.pointerId) return;
       interactionRef.current = null;
       setGuides([]);
     };
@@ -439,6 +460,7 @@ export function ArtboardWorkspace(): JSX.Element {
   };
 
   const handleCanvasPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (canvasEntryBlocked) return;
     if (event.button === 2 || (event.button === 0 && event.altKey && event.shiftKey)) {
       event.preventDefault();
       selectItem(null);
@@ -469,6 +491,7 @@ export function ArtboardWorkspace(): JSX.Element {
           <button
             className="tool-option-btn tool-option-btn--with-icon"
             onClick={() => void createCanvasFromBoard()}
+            disabled={canvasEntryBlocked}
             title={t('artboard.toolbar.newCanvas')}
           >
             <Plus size={16} />
@@ -500,6 +523,7 @@ export function ArtboardWorkspace(): JSX.Element {
           <button
             className={`tool-option-btn tool-option-btn--with-icon ${board.snapEnabled ? 'active' : ''}`}
             onClick={toggleSnap}
+            disabled={canvasEntryBlocked}
             title={t('artboard.toolbar.snap')}
           >
             <Magnet size={16} />
@@ -508,6 +532,7 @@ export function ArtboardWorkspace(): JSX.Element {
           <button
             className={`tool-option-btn tool-option-btn--with-icon ${board.gridEnabled ? 'active' : ''}`}
             onClick={toggleGrid}
+            disabled={canvasEntryBlocked}
             title={t('artboard.toolbar.grid')}
           >
             <Grid3x3 size={16} />
@@ -574,11 +599,12 @@ export function ArtboardWorkspace(): JSX.Element {
                 style={itemStyle}
                 onDoubleClick={() => {
                   if (canvasEntryBlocked) return;
+                  interactionRef.current = null;
                   selectItem(item.id);
                   void enterSelectedCanvas();
                 }}
                 onPointerDown={(event) => {
-                  if (event.button !== 0) return;
+                  if (event.button !== 0 || canvasEntryBlocked) return;
                   event.stopPropagation();
                   selectItem(item.id);
                   const rect = containerRef.current?.getBoundingClientRect();
@@ -597,8 +623,11 @@ export function ArtboardWorkspace(): JSX.Element {
                     itemId: item.id,
                     originX: point.x,
                     originY: point.y,
+                    originClientX: event.clientX,
+                    originClientY: event.clientY,
                     startX: item.transform.x,
                     startY: item.transform.y,
+                    dragActivated: false,
                   };
                 }}
               >
@@ -613,6 +642,7 @@ export function ArtboardWorkspace(): JSX.Element {
                   <button
                     className="artboard-item__scale-handle"
                     onPointerDown={(event) => {
+                      if (canvasEntryBlocked) return;
                       event.stopPropagation();
                       const rect = containerRef.current?.getBoundingClientRect();
                       if (!rect) return;
