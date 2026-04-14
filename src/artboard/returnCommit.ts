@@ -7,6 +7,7 @@ import {
 import { startArtboardPerf } from '@/artboard/perf';
 import type {
   ArtboardDocumentV1,
+  ArtboardItemSyncStatusMap,
   ArtboardItemV1,
   ArtboardLinkedSessionState,
   ArtboardManagedDirtyTileSnapshot,
@@ -34,6 +35,7 @@ interface ReturnCommitStoreState {
   dirtyManagedItemIds: Record<string, true>;
   dirtyPreviewItemIds: Record<string, true>;
   pendingDirtyTilesByItem: Record<string, ArtboardManagedDirtyTileSnapshot>;
+  itemSyncStatuses: ArtboardItemSyncStatusMap;
   returnCommitState: ArtboardReturnCommitState;
   returnCommitItemId: string | null;
   returnCommitError: string | null;
@@ -43,6 +45,7 @@ interface ReturnCommitStorePatch extends Partial<ReturnCommitStoreState> {}
 
 interface PersistBoardResult {
   saved: boolean;
+  error?: string | null;
 }
 
 function mergeDirtyRecord(current: Record<string, true>, itemIds: string[]): Record<string, true> {
@@ -98,6 +101,21 @@ function mergeDirtyTileSnapshotForItem(
   };
 }
 
+function setItemSyncStatus(
+  current: ArtboardItemSyncStatusMap,
+  itemId: string,
+  state: 'saving' | 'retrying' | 'unsynced',
+  error: string | null
+): ArtboardItemSyncStatusMap {
+  return {
+    ...current,
+    [itemId]: {
+      state,
+      error,
+      updatedAtMs: Date.now(),
+    },
+  };
+}
 function isReturnCommitActive(
   get: () => ReturnCommitStoreState,
   boardId: string,
@@ -323,6 +341,12 @@ export async function startBackgroundReturnCommit(args: {
         args.itemId,
         args.dirtyTileSnapshot
       ),
+      itemSyncStatuses: setItemSyncStatus(
+        latestState.itemSyncStatuses,
+        args.itemId,
+        'saving',
+        null
+      ),
       returnCommitState: 'saving-board',
       returnCommitError: null,
     });
@@ -330,6 +354,15 @@ export async function startBackgroundReturnCommit(args: {
     const persistResult = await args.persistBoard();
     if (!persistResult.saved) {
       args.schedulePersistRetry();
+      const latestAfterPersist = args.get();
+      args.set({
+        itemSyncStatuses: setItemSyncStatus(
+          latestAfterPersist.itemSyncStatuses,
+          args.itemId,
+          'retrying',
+          persistResult.error ?? null
+        ),
+      });
     }
 
     if (!isReturnCommitActive(args.get, args.boardId, args.itemId)) {
@@ -349,6 +382,12 @@ export async function startBackgroundReturnCommit(args: {
         ? error.message
         : '[artboard] Background return commit failed';
     args.set({
+      itemSyncStatuses: setItemSyncStatus(
+        args.get().itemSyncStatuses,
+        args.itemId,
+        'unsynced',
+        message
+      ),
       returnCommitState: 'idle',
       returnCommitItemId: null,
       returnCommitError: message,

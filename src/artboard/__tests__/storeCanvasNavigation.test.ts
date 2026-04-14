@@ -4,6 +4,7 @@ import type {
   AppMode,
   ArtboardCanvasEntryState,
   ArtboardDocumentV1,
+  ArtboardItemSyncStatusMap,
   ArtboardLinkedSessionState,
   ArtboardResizeSyncState,
   ArtboardReturnCommitState,
@@ -11,8 +12,12 @@ import type {
 
 const mocks = vi.hoisted(() => ({
   buildCurrentProjectSnapshot: vi.fn(),
+  canUseReturnFastPath: vi.fn(() => false),
   startBackgroundReturnCommit: vi.fn(),
   persistRecentBoardReference: vi.fn(),
+  loadManagedSnapshotFromSutuBoard: vi.fn(),
+  activateLinkedCanvasEntry: vi.fn(),
+  createArtboardLinkedSession: vi.fn(),
   getCanvasDirtyTileSnapshot: vi.fn(),
   useDocumentStoreGetState: vi.fn(),
 }));
@@ -25,12 +30,14 @@ vi.mock('@/artboard/projectBridge', () => ({
 
 vi.mock('@/artboard/persistence', () => ({
   getCurrentRuntimeKind: vi.fn(() => 'tauri'),
+  isSutuBoardPath: vi.fn((path: string) => path.toLowerCase().endsWith('.sutu')),
+  loadManagedSnapshotFromSutuBoard: mocks.loadManagedSnapshotFromSutuBoard,
   persistRecentBoardReference: mocks.persistRecentBoardReference,
 }));
 
 vi.mock('@/artboard/linkedCanvasSession', () => ({
-  activateLinkedCanvasEntry: vi.fn(),
-  createArtboardLinkedSession: vi.fn(),
+  activateLinkedCanvasEntry: mocks.activateLinkedCanvasEntry,
+  createArtboardLinkedSession: mocks.createArtboardLinkedSession,
 }));
 
 vi.mock('@/artboard/perf', () => ({
@@ -38,7 +45,7 @@ vi.mock('@/artboard/perf', () => ({
 }));
 
 vi.mock('@/artboard/returnCommit', () => ({
-  canUseReturnFastPath: vi.fn(() => false),
+  canUseReturnFastPath: mocks.canUseReturnFastPath,
   startBackgroundReturnCommit: mocks.startBackgroundReturnCommit,
 }));
 
@@ -52,7 +59,7 @@ vi.mock('@/stores/canvasDirtyTiles', () => ({
   getCanvasDirtyTileSnapshot: mocks.getCanvasDirtyTileSnapshot,
 }));
 
-import { returnToBoardAction } from '@/artboard/storeCanvasNavigation';
+import { enterSelectedCanvasAction, returnToBoardAction } from '@/artboard/storeCanvasNavigation';
 
 type TestCanvasState = {
   appMode: AppMode;
@@ -64,6 +71,7 @@ type TestCanvasState = {
   dirtyManagedItemIds: Record<string, true>;
   dirtyPreviewItemIds: Record<string, true>;
   pendingDirtyTilesByItem: Record<string, Record<string, Array<{ x: number; y: number }>>>;
+  itemSyncStatuses: ArtboardItemSyncStatusMap;
   linkedSession: ArtboardLinkedSessionState | null;
   pendingResizeSync: ArtboardResizeSyncState | null;
   canvasEntryState: ArtboardCanvasEntryState;
@@ -163,6 +171,7 @@ function createState(): TestCanvasState {
     dirtyManagedItemIds: {},
     dirtyPreviewItemIds: {},
     pendingDirtyTilesByItem: {},
+    itemSyncStatuses: {},
     linkedSession: createLinkedSession(),
     pendingResizeSync: null,
     canvasEntryState: 'ready',
@@ -176,9 +185,59 @@ function createState(): TestCanvasState {
   };
 }
 
+describe('storeCanvasNavigation enterSelectedCanvasAction', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.persistRecentBoardReference.mockResolvedValue(undefined);
+    mocks.loadManagedSnapshotFromSutuBoard.mockResolvedValue(createSnapshot());
+    mocks.createArtboardLinkedSession.mockImplementation((value) => value);
+    mocks.activateLinkedCanvasEntry.mockImplementation(
+      (args: { resolveProjectData: () => Promise<unknown> }) => {
+        void args.resolveProjectData();
+        return 'session_test';
+      }
+    );
+  });
+
+  it('loads missing managed snapshots from the current sutu head on demand', async () => {
+    const state = createState();
+    const sutuBoard = createBoard();
+    const firstItem = sutuBoard.items[0]!;
+    sutuBoard.items = [
+      {
+        ...firstItem,
+        source: {
+          ownership: 'managed',
+          runtime: 'desktop-file',
+          format: 'ora',
+        },
+      },
+    ];
+    state.currentBoard = sutuBoard;
+    state.currentBoardPath = 'C:/artboards/board.sutu';
+    state.selectedItemId = 'item-1';
+
+    const returned = await enterSelectedCanvasAction({
+      get: () => state,
+      set: (partial: Partial<TestCanvasState>) => {
+        Object.assign(state, partial);
+      },
+      selectedItem: state.currentBoard.items[0] ?? null,
+      persistCurrentBoardState: vi.fn(async () => true),
+      cancelPendingAutosave: vi.fn(),
+    });
+
+    expect(returned).toBe(true);
+    expect(mocks.loadManagedSnapshotFromSutuBoard).toHaveBeenCalledWith(
+      'C:/artboards/board.sutu',
+      'item-1'
+    );
+  });
+});
 describe('storeCanvasNavigation returnToBoardAction', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.canUseReturnFastPath.mockReturnValue(false);
     mocks.useDocumentStoreGetState.mockReturnValue({
       isDirty: true,
       width: 640,
@@ -192,6 +251,25 @@ describe('storeCanvasNavigation returnToBoardAction', () => {
     });
   });
 
+  it('uses the zero-change fast path without starting a background commit', async () => {
+    mocks.canUseReturnFastPath.mockReturnValue(true);
+    const state = createState();
+
+    const returned = await returnToBoardAction({
+      get: () => state,
+      set: (partial: Partial<TestCanvasState>) => {
+        Object.assign(state, partial);
+      },
+      persistCurrentBoardState: vi.fn(async () => true),
+      schedulePersistRetry: vi.fn(),
+    });
+
+    expect(returned).toBe(true);
+    expect(state.appMode).toBe('artboard-browse');
+    expect(state.linkedSession).toBeNull();
+    expect(mocks.startBackgroundReturnCommit).not.toHaveBeenCalled();
+    expect(mocks.buildCurrentProjectSnapshot).not.toHaveBeenCalled();
+  });
   it('prepares snapshot before switching app mode and forwards it to background commit', async () => {
     const state = createState();
     const snapshot = createSnapshot();

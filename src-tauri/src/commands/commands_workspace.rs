@@ -1,7 +1,9 @@
+use crate::core::contracts::ProjectDataCore;
 use crate::workspace::{
     close_sutu_session as close_sutu_session_impl,
     list_workspace_checkpoints as list_workspace_checkpoints_impl,
     load_sutu_board as load_sutu_board_impl,
+    load_sutu_canvas_snapshot as load_sutu_canvas_snapshot_impl,
     load_workspace_checkpoint as load_workspace_checkpoint_impl,
     load_workspace_recovery as load_workspace_recovery_impl,
     save_sutu_board as save_sutu_board_impl,
@@ -50,6 +52,13 @@ pub async fn load_sutu_board(
     load_sutu_board_impl(&path, include_managed_snapshots, acquire_session)
 }
 
+#[tauri::command]
+pub async fn load_sutu_canvas_snapshot(
+    path: String,
+    item_id: String,
+) -> Result<Option<ProjectDataCore>, String> {
+    load_sutu_canvas_snapshot_impl(&path, &item_id)
+}
 #[tauri::command]
 pub async fn touch_sutu_session(path: String, session_id: String) -> Result<bool, String> {
     touch_sutu_session_impl(&path, &session_id, unix_timestamp_ms())

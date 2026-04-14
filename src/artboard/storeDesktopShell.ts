@@ -1,8 +1,9 @@
-import { hydrateDesktopBoardPreviews } from '@/artboard/persistence';
+import { hydrateDesktopBoardPreviews, isSutuBoardPath } from '@/artboard/persistence';
 import { buildMaterializedRuntimeBoardPatch } from '@/artboard/storeMaterialize';
 import type {
   ArtboardCanvasEntryState,
   ArtboardDocumentV1,
+  ArtboardItemSyncStatusMap,
   ArtboardLinkedSessionState,
   ArtboardManagedDirtyTileSnapshot,
   ArtboardResizeSyncState,
@@ -15,6 +16,7 @@ interface DesktopShellStoreState {
   currentBoard: ArtboardDocumentV1 | null;
   currentBoardPath: string | null;
   previewUrls: Record<string, string>;
+  itemSyncStatuses: ArtboardItemSyncStatusMap;
   linkedSession: ArtboardLinkedSessionState | null;
   pendingDirtyTilesByItem: Record<string, ArtboardManagedDirtyTileSnapshot>;
   pendingResizeSync: ArtboardResizeSyncState | null;
@@ -61,7 +63,7 @@ export function materializeDesktopBoardShell(args: {
   runtimeBoard: ArtboardRuntimeBoardState;
 }): void {
   args.set(buildMaterializedRuntimeBoardPatch(args.runtimeBoard, args.get()));
-  if (!args.runtimeBoard.boardPath) {
+  if (!args.runtimeBoard.boardPath || isSutuBoardPath(args.runtimeBoard.boardPath)) {
     return;
   }
   void hydrateDesktopBoardPreviewsInBackground({

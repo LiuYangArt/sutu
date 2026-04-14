@@ -30,6 +30,9 @@ describe('buildMaterializedRuntimeBoardPatch', () => {
     const patch = buildMaterializedRuntimeBoardPatch(createRuntimeBoardState(), {
       linkedSession: null,
       pendingDirtyTilesByItem: {},
+      itemSyncStatuses: {
+        item_a: { state: 'retrying', error: 'boom', updatedAtMs: 1 },
+      },
       pendingResizeSync: {
         itemId: 'item_a',
         previousWidth: 100,
@@ -51,6 +54,7 @@ describe('buildMaterializedRuntimeBoardPatch', () => {
     expect(patch.canvasEntryState).toBe('idle');
     expect(patch.returnCommitState).toBe('idle');
     expect(patch.pendingResizeSync).toBeNull();
+    expect(patch.itemSyncStatuses).toEqual({});
   });
 
   it('preserves canvas navigation state during in-session saves', () => {
@@ -78,6 +82,9 @@ describe('buildMaterializedRuntimeBoardPatch', () => {
           isBoardTempPath: false,
         },
         pendingDirtyTilesByItem: {},
+        itemSyncStatuses: {
+          item_a: { state: 'retrying', error: null, updatedAtMs: 1 },
+        },
         pendingResizeSync: resizeSync,
         canvasEntryState: 'hydrating-layers',
         canvasHydrationSessionId: 'session_a',
@@ -94,5 +101,8 @@ describe('buildMaterializedRuntimeBoardPatch', () => {
     expect(patch.canvasEntryState).toBe('hydrating-layers');
     expect(patch.canvasHydrationSessionId).toBe('session_a');
     expect(patch.pendingResizeSync).toEqual(resizeSync);
+    expect(patch.itemSyncStatuses).toEqual({
+      item_a: { state: 'retrying', error: null, updatedAtMs: 1 },
+    });
   });
 });

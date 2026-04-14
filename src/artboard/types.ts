@@ -122,6 +122,16 @@ export interface ArtboardSutuSessionState {
   staleTimeoutMs: number;
 }
 
+export type ArtboardItemSyncState = 'saving' | 'retrying' | 'unsynced';
+
+export interface ArtboardItemSyncStatus {
+  state: ArtboardItemSyncState;
+  error: string | null;
+  updatedAtMs: number;
+}
+
+export type ArtboardItemSyncStatusMap = Record<string, ArtboardItemSyncStatus>;
+
 export interface ArtboardRuntimePreviewEntry {
   itemId: string;
   dataUrl: string;

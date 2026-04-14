@@ -1,6 +1,7 @@
 pub mod schema;
 pub mod sqlite_adapter;
 pub mod sutu_file;
+mod sutu_file_load;
 pub mod sutu_sessions;
 pub mod sutu_tiles;
 
@@ -13,8 +14,8 @@ pub use sqlite_adapter::{
     save_workspace_checkpoint,
 };
 pub use sutu_file::{
-    load_sutu_board, save_sutu_board, SutuBoardLoadResult, SutuBoardSaveRequest,
-    SutuBoardSaveResult,
+    load_sutu_board, load_sutu_canvas_snapshot, save_sutu_board, SutuBoardLoadResult,
+    SutuBoardSaveRequest, SutuBoardSaveResult,
 };
 pub use sutu_sessions::{
     close_sutu_session, touch_sutu_session, SutuAccessMode, SutuSessionState,

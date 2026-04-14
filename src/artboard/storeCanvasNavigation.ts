@@ -7,11 +7,17 @@ import type {
   ArtboardItemV1,
   ArtboardLinkedSessionState,
   ArtboardManagedDirtyTileSnapshot,
+  ArtboardItemSyncStatusMap,
   ArtboardResizeSyncState,
   ArtboardReturnCommitState,
 } from '@/artboard/types';
 import type { ProjectDataV2 } from '@/platform/formats/types';
-import { getCurrentRuntimeKind, persistRecentBoardReference } from '@/artboard/persistence';
+import {
+  getCurrentRuntimeKind,
+  isSutuBoardPath,
+  loadManagedSnapshotFromSutuBoard,
+  persistRecentBoardReference,
+} from '@/artboard/persistence';
 import {
   buildCurrentProjectSnapshot,
   cloneProjectSnapshot,
@@ -34,6 +40,7 @@ interface ArtboardStoreCanvasState {
   dirtyManagedItemIds: Record<string, true>;
   dirtyPreviewItemIds: Record<string, true>;
   pendingDirtyTilesByItem: Record<string, ArtboardManagedDirtyTileSnapshot>;
+  itemSyncStatuses: ArtboardItemSyncStatusMap;
   linkedSession: ArtboardLinkedSessionState | null;
   pendingResizeSync: ArtboardResizeSyncState | null;
   canvasEntryState: ArtboardCanvasEntryState;
@@ -122,7 +129,28 @@ export async function enterSelectedCanvasAction(args: {
           sourceKind: 'memory' as const,
         };
       }
-      if (getCurrentRuntimeKind() === 'tauri' && sourcePath) {
+
+      const runtime = getCurrentRuntimeKind();
+      const boardPath = args.get().currentBoardPath;
+      if (runtime === 'tauri' && boardPath && isSutuBoardPath(boardPath)) {
+        const projectData = await loadManagedSnapshotFromSutuBoard(boardPath, refreshedItem.id);
+        if (projectData) {
+          const latestState = args.get();
+          args.set({
+            managedSnapshots: {
+              ...latestState.managedSnapshots,
+              [refreshedItem.id]: cloneProjectSnapshot(projectData),
+            },
+          });
+          return {
+            projectData,
+            projectFilePath: sourcePath,
+            sourceKind: 'disk' as const,
+          };
+        }
+      }
+
+      if (runtime === 'tauri' && sourcePath) {
         const projectData = await loadProjectSnapshotFromDesktopPath(sourcePath);
         return {
           projectData,

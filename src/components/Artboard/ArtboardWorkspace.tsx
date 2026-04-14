@@ -17,7 +17,7 @@ import {
   getDisplayedWidth,
 } from '@/artboard/utils';
 import { hasExceededArtboardItemDragThreshold } from '@/components/Artboard/interactionUtils';
-import type { ArtboardItemV1 } from '@/artboard/types';
+import type { ArtboardItemSyncStatus, ArtboardItemV1 } from '@/artboard/types';
 import { useSettingsStore } from '@/stores/settings';
 import './ArtboardWorkspace.css';
 
@@ -188,11 +188,33 @@ function collectScaleSnap(args: {
   return bestScale;
 }
 
+function buildItemClassName(args: {
+  selected: boolean;
+  isSavingItem: boolean;
+  syncStatus: ArtboardItemSyncStatus | null;
+}): string {
+  const classNames = ['artboard-item'];
+  if (args.selected) {
+    classNames.push('is-selected');
+  }
+  if (args.isSavingItem) {
+    classNames.push('is-saving');
+  }
+  if (args.syncStatus?.state === 'retrying') {
+    classNames.push('is-retrying');
+  }
+  if (args.syncStatus?.state === 'unsynced') {
+    classNames.push('is-unsynced');
+  }
+  return classNames.join(' ');
+}
+
 export function ArtboardWorkspace(): JSX.Element {
   const { t } = useI18n();
   const board = useArtboardStore((s) => s.currentBoard);
   const selectedItemId = useArtboardStore((s) => s.selectedItemId);
   const previewUrls = useArtboardStore((s) => s.previewUrls);
+  const itemSyncStatuses = useArtboardStore((s) => s.itemSyncStatuses);
   const setWorkspaceSize = useArtboardStore((s) => s.setWorkspaceSize);
   const setViewport = useArtboardStore((s) => s.setViewport);
   const zoomViewport = useArtboardStore((s) => s.zoomViewport);
@@ -585,6 +607,7 @@ export function ArtboardWorkspace(): JSX.Element {
           {board.items.map((item) => {
             const selected = item.id === selectedItemId;
             const previewUrl = previewUrls[item.id];
+            const syncStatus = itemSyncStatuses[item.id] ?? null;
             const isSavingItem = returnCommitState !== 'idle' && returnCommitItemId === item.id;
             const itemStyle = {
               transform: `translate(${item.transform.x}px, ${item.transform.y}px)`,
@@ -595,7 +618,11 @@ export function ArtboardWorkspace(): JSX.Element {
             return (
               <div
                 key={item.id}
-                className={`artboard-item ${selected ? 'is-selected' : ''} ${isSavingItem ? 'is-saving' : ''}`}
+                className={buildItemClassName({
+                  selected,
+                  isSavingItem,
+                  syncStatus,
+                })}
                 style={itemStyle}
                 onDoubleClick={() => {
                   if (canvasEntryBlocked) return;
@@ -638,6 +665,12 @@ export function ArtboardWorkspace(): JSX.Element {
                   </div>
                 ) : null}
                 <div className="artboard-item__label">{item.name}</div>
+                {syncStatus && !isSavingItem ? (
+                  <div
+                    className={`artboard-item__sync-indicator artboard-item__sync-indicator--${syncStatus.state}`}
+                    aria-hidden="true"
+                  />
+                ) : null}
                 {selected ? (
                   <button
                     className="artboard-item__scale-handle"

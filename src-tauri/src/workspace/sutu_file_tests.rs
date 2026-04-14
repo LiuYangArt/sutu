@@ -11,6 +11,13 @@ fn make_png_bytes(r: u8, g: u8, b: u8, a: u8) -> Vec<u8> {
     cursor.into_inner()
 }
 
+fn read_first_pixel(bytes: &[u8]) -> [u8; 4] {
+    let image = image::load_from_memory_with_format(bytes, ImageFormat::Png)
+        .expect("png decoding should succeed")
+        .to_rgba8();
+    image.get_pixel(0, 0).0
+}
+
 fn sample_project(seed: u8) -> ProjectDataCore {
     ProjectDataCore {
         width: 32,
@@ -361,6 +368,69 @@ fn dirty_tiles_can_commit_without_snapshot_row_rewrite() {
     let _ = fs::remove_file(&path);
 }
 
+#[test]
+fn load_prefers_tile_heads_over_stale_snapshot_layer_blob() {
+    let path = temp_sutu_path("load_prefers_tile_heads");
+    let initial = save_sutu_board(SutuBoardSaveRequest {
+        path: path.clone(),
+        board: sample_board_json(),
+        previews: HashMap::new(),
+        managed_snapshots: HashMap::from([("item_a".to_string(), sample_project(1))]),
+        dirty_tiles_by_item: HashMap::new(),
+        managed_snapshot_write_mode: SutuWriteMode::All,
+        preview_write_mode: SutuWriteMode::None,
+        session_id: None,
+        dirty_item_ids: vec![],
+        dirty_preview_item_ids: vec![],
+    })
+    .expect("initial save should succeed");
+
+    let mut dirty_project = sample_project(1);
+    dirty_project.layers[0].layer_png_bytes = Some(make_png_bytes(240, 20, 30, 255));
+    save_sutu_board(SutuBoardSaveRequest {
+        path: path.clone(),
+        board: sample_board_json(),
+        previews: HashMap::new(),
+        managed_snapshots: HashMap::from([("item_a".to_string(), dirty_project)]),
+        dirty_tiles_by_item: HashMap::from([(
+            "item_a".to_string(),
+            HashMap::from([(
+                "layer_1".to_string(),
+                vec![SutuDirtyTileCoord { x: 0, y: 0 }],
+            )]),
+        )]),
+        managed_snapshot_write_mode: SutuWriteMode::Dirty,
+        preview_write_mode: SutuWriteMode::None,
+        session_id: initial
+            .session
+            .as_ref()
+            .and_then(|session| session.session_id.clone()),
+        dirty_item_ids: vec![],
+        dirty_preview_item_ids: vec![],
+    })
+    .expect("dirty tile save should succeed");
+
+    let loaded = load_sutu_board(&path, true, false).expect("load should succeed");
+    let restored_layer = loaded
+        .managed_snapshots
+        .get("item_a")
+        .and_then(|project| project.layers.first())
+        .and_then(|layer| layer.layer_png_bytes.as_deref())
+        .expect("restored layer bytes should exist");
+    assert_eq!(read_first_pixel(restored_layer), [240, 20, 30, 255]);
+
+    let restored_single = load_sutu_canvas_snapshot(&path, "item_a")
+        .expect("single canvas load should succeed")
+        .expect("single canvas snapshot should exist");
+    let restored_single_layer = restored_single
+        .layers
+        .first()
+        .and_then(|layer| layer.layer_png_bytes.as_deref())
+        .expect("single restored layer bytes should exist");
+    assert_eq!(read_first_pixel(restored_single_layer), [240, 20, 30, 255]);
+
+    let _ = fs::remove_file(&path);
+}
 #[test]
 fn removing_layer_clears_stale_tile_heads() {
     let path = temp_sutu_path("remove_layer_clears_heads");

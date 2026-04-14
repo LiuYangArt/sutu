@@ -64,6 +64,12 @@ vi.mock('@/platform/adapter', () => ({
           session: payload?.acquireSession ? { sessionId: 'session_test' } : null,
         };
       }
+      if (command === 'load_sutu_canvas_snapshot') {
+        const boardPath = payload?.path;
+        const itemId = (payload as { itemId?: string } | undefined)?.itemId;
+        const record = boardPath ? sutuBoards.get(boardPath) : undefined;
+        return structuredClone((boardPath && itemId && record?.managedSnapshots[itemId]) ?? null);
+      }
       throw new Error(`Unexpected invoke command: ${command}`);
     }
   ),
@@ -106,6 +112,7 @@ import {
   hydrateDesktopBoardPreviews,
   loadDesktopBoardRuntime,
   loadDesktopBoardRuntimeShell,
+  loadManagedSnapshotFromSutuBoard,
   saveDesktopBoardRuntime,
 } from '@/artboard/persistence';
 
@@ -302,7 +309,7 @@ describe('artboard desktop persistence', () => {
     });
   });
 
-  it('loads sutu board shell with embedded previews and managed snapshots', async () => {
+  it('loads sutu board shell with embedded previews but without eager managed snapshots', async () => {
     const targetPath = 'C:\\boards\\board_test.sutu';
 
     await saveDesktopBoardRuntime(createRuntimeBoardState(), targetPath, false, {
@@ -313,8 +320,7 @@ describe('artboard desktop persistence', () => {
     const runtimeBoard = await loadDesktopBoardRuntimeShell(targetPath);
 
     expect(runtimeBoard.previews.item_a?.dataUrl).toBe('data:image/png;base64,AAA=');
-    expect(runtimeBoard.managedSnapshots.item_a?.width).toBe(640);
-    expect(runtimeBoard.managedSnapshots.item_b?.width).toBe(800);
+    expect(runtimeBoard.managedSnapshots).toEqual({});
     expect(
       runtimeBoard.board.items.every(
         (item) => item.source.ownership !== 'managed' || item.source.path === undefined
@@ -322,6 +328,19 @@ describe('artboard desktop persistence', () => {
     ).toBe(true);
   });
 
+  it('loads sutu managed snapshots on demand from the current head', async () => {
+    const targetPath = 'C:\\boards\\board_test.sutu';
+
+    await saveDesktopBoardRuntime(createRuntimeBoardState(), targetPath, false, {
+      managedSnapshotWriteMode: 'all',
+      previewWriteMode: 'all',
+    });
+
+    const snapshot = await loadManagedSnapshotFromSutuBoard(targetPath, 'item_b');
+
+    expect(snapshot?.width).toBe(800);
+    expect(snapshot?.height).toBe(360);
+  });
   it('loads desktop boards in lightweight mode by default', async () => {
     const targetPath = 'C:\\boards\\board_test.sutuboard';
     const layout = computeDesktopBoardPathLayout(targetPath);

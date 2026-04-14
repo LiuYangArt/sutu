@@ -1,3 +1,4 @@
+use super::sutu_file_load::{load_all_canvas_snapshots, load_canvas_snapshot, load_previews};
 use super::sutu_sessions::{
     clear_crashed_sutu_sessions, ensure_sutu_write_session, open_sutu_session,
     record_sutu_successful_commit, refresh_sutu_session_state, session_schema_sql,
@@ -11,7 +12,7 @@ use super::sutu_tiles::{
 use crate::app_meta::APP_DISPLAY_NAME;
 use crate::core::contracts::{LayerDataCore, ProjectDataCore};
 use hex::encode as hex_encode;
-use rusqlite::{params, Connection, OptionalExtension, Transaction};
+use rusqlite::{params, Connection, Transaction};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -232,6 +233,14 @@ pub fn load_sutu_board(
         managed_snapshots,
         session,
     })
+}
+
+pub fn load_sutu_canvas_snapshot(
+    path: &str,
+    item_id: &str,
+) -> Result<Option<ProjectDataCore>, String> {
+    let connection = open_sutu_connection(Path::new(path))?;
+    load_canvas_snapshot(&connection, item_id)
 }
 
 fn open_sutu_connection(path: &Path) -> Result<Connection, String> {
@@ -736,169 +745,6 @@ fn upsert_optional_blob(
     )
     .map_err(|err| err.to_string())?;
     Ok(Some(content_hash))
-}
-
-fn load_previews(connection: &Connection) -> Result<HashMap<String, SutuPreviewPayload>, String> {
-    let mut stmt = connection
-        .prepare(
-            "SELECT item_id, mime_type, preview_blob_id
-             FROM previews",
-        )
-        .map_err(|err| err.to_string())?;
-    let rows = stmt
-        .query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-            ))
-        })
-        .map_err(|err| err.to_string())?;
-
-    let mut previews = HashMap::new();
-    for row in rows {
-        let (item_id, mime_type, blob_id) = row.map_err(|err| err.to_string())?;
-        if let Some(bytes) = load_blob_bytes(connection, Some(blob_id.as_str()))? {
-            previews.insert(item_id, SutuPreviewPayload { mime_type, bytes });
-        }
-    }
-    Ok(previews)
-}
-
-fn load_all_canvas_snapshots(
-    connection: &Connection,
-) -> Result<HashMap<String, ProjectDataCore>, String> {
-    let mut stmt = connection
-        .prepare(
-            "SELECT item_id, width, height, dpi, thumbnail_blob_id, flattened_blob_id
-             FROM canvas_snapshots",
-        )
-        .map_err(|err| err.to_string())?;
-    let rows = stmt
-        .query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, i64>(1)?,
-                row.get::<_, i64>(2)?,
-                row.get::<_, i64>(3)?,
-                row.get::<_, Option<String>>(4)?,
-                row.get::<_, Option<String>>(5)?,
-            ))
-        })
-        .map_err(|err| err.to_string())?;
-
-    let mut snapshots = HashMap::new();
-    for row in rows {
-        let (item_id, width, height, dpi, thumbnail_blob_id, flattened_blob_id) =
-            row.map_err(|err| err.to_string())?;
-        let layers = load_canvas_layers(connection, item_id.as_str())?;
-        snapshots.insert(
-            item_id,
-            ProjectDataCore {
-                width: width as u32,
-                height: height as u32,
-                dpi: dpi as u32,
-                layers,
-                thumbnail_png_bytes: load_blob_bytes(connection, thumbnail_blob_id.as_deref())?,
-                flattened_png_bytes: load_blob_bytes(connection, flattened_blob_id.as_deref())?,
-                legacy_thumbnail_base64: None,
-                legacy_flattened_image_base64: None,
-                benchmark: None,
-            },
-        );
-    }
-    Ok(snapshots)
-}
-
-fn load_canvas_layers(
-    connection: &Connection,
-    item_id: &str,
-) -> Result<Vec<LayerDataCore>, String> {
-    let mut stmt = connection
-        .prepare(
-            "SELECT
-                layer_id,
-                name,
-                layer_type,
-                visible,
-                locked,
-                opacity,
-                blend_mode,
-                is_background,
-                offset_x,
-                offset_y,
-                layer_blob_id
-             FROM canvas_layers
-             WHERE item_id = ?1
-             ORDER BY layer_order ASC",
-        )
-        .map_err(|err| err.to_string())?;
-    let rows = stmt
-        .query_map(params![item_id], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, bool>(3)?,
-                row.get::<_, bool>(4)?,
-                row.get::<_, f32>(5)?,
-                row.get::<_, String>(6)?,
-                row.get::<_, Option<bool>>(7)?,
-                row.get::<_, i32>(8)?,
-                row.get::<_, i32>(9)?,
-                row.get::<_, Option<String>>(10)?,
-            ))
-        })
-        .map_err(|err| err.to_string())?;
-
-    let mut layers = Vec::new();
-    for row in rows {
-        let (
-            id,
-            name,
-            layer_type,
-            visible,
-            locked,
-            opacity,
-            blend_mode,
-            is_background,
-            offset_x,
-            offset_y,
-            layer_blob_id,
-        ) = row.map_err(|err| err.to_string())?;
-        layers.push(LayerDataCore {
-            id,
-            name,
-            layer_type,
-            visible,
-            locked,
-            opacity,
-            blend_mode,
-            is_background,
-            offset_x,
-            offset_y,
-            layer_png_bytes: load_blob_bytes(connection, layer_blob_id.as_deref())?,
-            legacy_image_data_base64: None,
-        });
-    }
-    Ok(layers)
-}
-
-fn load_blob_bytes(
-    connection: &Connection,
-    blob_id: Option<&str>,
-) -> Result<Option<Vec<u8>>, String> {
-    let Some(blob_id) = blob_id else {
-        return Ok(None);
-    };
-    connection
-        .query_row(
-            "SELECT bytes FROM binary_blobs WHERE blob_id = ?1",
-            params![blob_id],
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(|err| err.to_string())
 }
 
 fn delete_orphan_blobs(tx: &Transaction<'_>) -> Result<(), String> {

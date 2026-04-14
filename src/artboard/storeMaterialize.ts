@@ -1,6 +1,7 @@
 import type {
   AppMode,
   ArtboardCanvasEntryState,
+  ArtboardItemSyncStatusMap,
   ArtboardLinkedSessionState,
   ArtboardManagedDirtyTileSnapshot,
   ArtboardResizeSyncState,
@@ -13,6 +14,7 @@ import { cloneProjectSnapshot } from '@/artboard/projectBridge';
 interface MaterializeRuntimeBoardBaseState {
   linkedSession: ArtboardLinkedSessionState | null;
   pendingDirtyTilesByItem: Record<string, ArtboardManagedDirtyTileSnapshot>;
+  itemSyncStatuses: ArtboardItemSyncStatusMap;
   pendingResizeSync: ArtboardResizeSyncState | null;
   canvasEntryState: ArtboardCanvasEntryState;
   canvasHydrationSessionId: string | null;
@@ -37,6 +39,7 @@ interface MaterializedRuntimeBoardPatch {
   dirtyManagedItemIds: Record<string, true>;
   dirtyPreviewItemIds: Record<string, true>;
   pendingDirtyTilesByItem: Record<string, ArtboardManagedDirtyTileSnapshot>;
+  itemSyncStatuses: ArtboardItemSyncStatusMap;
   appMode?: AppMode;
   pendingResizeSync: ArtboardResizeSyncState | null;
   canvasEntryState: ArtboardCanvasEntryState;
@@ -71,6 +74,7 @@ export function buildMaterializedRuntimeBoardPatch(
     dirtyManagedItemIds: {},
     dirtyPreviewItemIds: {},
     pendingDirtyTilesByItem: {},
+    itemSyncStatuses: preserveNavigationState ? state.itemSyncStatuses : {},
     sutuSession: runtimeBoard.sutuSession,
     pendingResizeSync: preserveNavigationState ? state.pendingResizeSync : null,
     canvasEntryState: preserveNavigationState ? state.canvasEntryState : 'idle',
