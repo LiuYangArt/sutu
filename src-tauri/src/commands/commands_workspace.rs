@@ -40,7 +40,9 @@ pub async fn load_workspace_checkpoint(
 
 #[tauri::command]
 pub async fn save_sutu_board(request: SutuBoardSaveRequest) -> Result<SutuBoardSaveResult, String> {
-    save_sutu_board_impl(request)
+    tauri::async_runtime::spawn_blocking(move || save_sutu_board_impl(request))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -49,7 +51,11 @@ pub async fn load_sutu_board(
     include_managed_snapshots: bool,
     acquire_session: bool,
 ) -> Result<SutuBoardLoadResult, String> {
-    load_sutu_board_impl(&path, include_managed_snapshots, acquire_session)
+    tauri::async_runtime::spawn_blocking(move || {
+        load_sutu_board_impl(&path, include_managed_snapshots, acquire_session)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -57,7 +63,9 @@ pub async fn load_sutu_canvas_snapshot(
     path: String,
     item_id: String,
 ) -> Result<Option<ProjectDataCore>, String> {
-    load_sutu_canvas_snapshot_impl(&path, &item_id)
+    tauri::async_runtime::spawn_blocking(move || load_sutu_canvas_snapshot_impl(&path, &item_id))
+        .await
+        .map_err(|error| error.to_string())?
 }
 #[tauri::command]
 pub async fn touch_sutu_session(path: String, session_id: String) -> Result<bool, String> {

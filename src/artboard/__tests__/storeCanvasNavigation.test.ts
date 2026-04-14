@@ -19,12 +19,10 @@ const mocks = vi.hoisted(() => ({
   createArtboardLinkedSession: vi.fn(),
   getCanvasDirtyTileSnapshot: vi.fn(),
   useDocumentStoreGetState: vi.fn(),
-  buildCurrentProjectSnapshot: vi.fn(),
   loadProjectSnapshotFromDesktopPath: vi.fn(),
 }));
 
 vi.mock('@/artboard/projectBridge', () => ({
-  buildCurrentProjectSnapshot: mocks.buildCurrentProjectSnapshot,
   cloneProjectSnapshot: vi.fn((value) => value),
   loadProjectSnapshotFromDesktopPath: mocks.loadProjectSnapshotFromDesktopPath,
 }));
@@ -61,6 +59,7 @@ vi.mock('@/stores/canvasDirtyTiles', () => ({
 }));
 
 import { enterSelectedCanvasAction, returnToBoardAction } from '@/artboard/storeCanvasNavigation';
+import { resetDesktopManagedSnapshotCache } from '@/artboard/snapshotCache';
 
 type TestCanvasState = {
   appMode: AppMode;
@@ -189,9 +188,9 @@ function createState(): TestCanvasState {
 describe('storeCanvasNavigation enterSelectedCanvasAction', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    resetDesktopManagedSnapshotCache();
     mocks.persistRecentBoardReference.mockResolvedValue(undefined);
     mocks.loadManagedSnapshotFromSutuBoard.mockResolvedValue(createSnapshot());
-    mocks.buildCurrentProjectSnapshot.mockResolvedValue(createSnapshot());
     mocks.loadProjectSnapshotFromDesktopPath.mockResolvedValue(createSnapshot());
     mocks.createArtboardLinkedSession.mockImplementation((value) => value);
     mocks.activateLinkedCanvasEntry.mockImplementation(
@@ -336,6 +335,7 @@ describe('storeCanvasNavigation enterSelectedCanvasAction', () => {
 describe('storeCanvasNavigation returnToBoardAction', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    resetDesktopManagedSnapshotCache();
     mocks.canUseReturnFastPath.mockReturnValue(false);
     mocks.useDocumentStoreGetState.mockReturnValue({
       isDirty: true,
@@ -345,7 +345,6 @@ describe('storeCanvasNavigation returnToBoardAction', () => {
     });
     mocks.persistRecentBoardReference.mockResolvedValue(undefined);
     mocks.startBackgroundReturnCommit.mockResolvedValue(undefined);
-    mocks.buildCurrentProjectSnapshot.mockResolvedValue(createSnapshot());
     mocks.getCanvasDirtyTileSnapshot.mockReturnValue({
       'layer-1': [{ x: 7, y: 8 }],
     });
@@ -370,16 +369,11 @@ describe('storeCanvasNavigation returnToBoardAction', () => {
     expect(mocks.startBackgroundReturnCommit).not.toHaveBeenCalled();
   });
 
-  it('prebuilds the live snapshot before switching app mode and passes it into the background commit', async () => {
+  it('switches to artboard immediately and starts the background return commit without prebuilding', async () => {
     const state = createState();
     const events: string[] = [];
-    let resolveSnapshot!: (value: ProjectDataV2) => void;
-    const snapshotPromise = new Promise<ProjectDataV2>((resolve) => {
-      resolveSnapshot = resolve;
-    });
-    mocks.buildCurrentProjectSnapshot.mockImplementation(() => snapshotPromise);
 
-    const returnedPromise = returnToBoardAction({
+    const returned = await returnToBoardAction({
       get: () => state,
       set: (partial: Partial<TestCanvasState>) => {
         events.push(`set:${partial.appMode ?? state.appMode}:${partial.returnCommitState ?? '-'}`);
@@ -389,26 +383,20 @@ describe('storeCanvasNavigation returnToBoardAction', () => {
       schedulePersistRetry: vi.fn(),
     });
 
-    await Promise.resolve();
-    expect(events).toEqual([]);
-    expect(state.appMode).toBe('canvas-edit');
-    expect(mocks.startBackgroundReturnCommit).not.toHaveBeenCalled();
-
-    const snapshot = createSnapshot();
-    resolveSnapshot(snapshot);
-    const returned = await returnedPromise;
-
     expect(returned).toBe(true);
     expect(events[0]).toBe('set:artboard-browse:building-snapshot');
     expect(state.appMode).toBe('artboard-browse');
+    expect(state.linkedSession).not.toBeNull();
     expect(mocks.startBackgroundReturnCommit).toHaveBeenCalledWith(
       expect.objectContaining({
         itemId: 'item-1',
         dirtyTileSnapshot: {
           'layer-1': [{ x: 7, y: 8 }],
         },
-        initialSnapshot: snapshot,
       })
+    );
+    expect(mocks.startBackgroundReturnCommit.mock.calls[0]?.[0]).not.toHaveProperty(
+      'initialSnapshot'
     );
   });
 });

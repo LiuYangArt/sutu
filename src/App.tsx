@@ -24,11 +24,13 @@ import { APP_DISPLAY_NAME } from './constants/appMeta';
 import { useI18n } from './i18n';
 import { initializeLocaleFromSettings } from './i18n/startup';
 import { useArtboardStore } from './stores/artboard';
+import { useArtboardCanvasWarmup } from './hooks/useArtboardCanvasWarmup';
 import { useBridgeFrameRuntime } from './hooks/useBridgeFrameRuntime';
 import { dismissStartupShell } from './utils/startupShell';
 import { logStartupTrace, startStartupTrace } from './utils/startupTrace';
 import { AppOverlays } from './AppOverlays';
-import { LazyCanvas, LazyLeftToolbar, LazyRightPanel, LazyToolbar } from './appLazyComponents';
+import { AppCanvasWorkspace } from './AppCanvasWorkspace';
+import { LazyLeftToolbar, LazyRightPanel, LazyToolbar } from './appLazyComponents';
 import { useSutuSessionHeartbeat } from '@/hooks/useSutuSessionHeartbeat';
 import { getWebSocketBridgeRuntime } from '@/bridge/websocketBridgeRuntime';
 import { startArtboardPerf } from '@/artboard/perf';
@@ -100,6 +102,7 @@ function App() {
   const currentBoardPath = useArtboardStore((s) => s.currentBoardPath);
   const sutuSession = useArtboardStore((s) => s.sutuSession);
   const linkedSession = useArtboardStore((s) => s.linkedSession);
+  const returnCommitState = useArtboardStore((s) => s.returnCommitState);
   const canvasEntryState = useArtboardStore((s) => s.canvasEntryState);
   const canvasHydrationError = useArtboardStore((s) => s.canvasHydrationError);
 
@@ -125,6 +128,7 @@ function App() {
     settingsLoaded,
     bridgeSettings,
   });
+  const keepWarmCanvasMounted = useArtboardCanvasWarmup({ appMode, isReady });
 
   useEffect(() => {
     logStartupTrace('app mounted');
@@ -620,6 +624,16 @@ function App() {
     runAutoSaveTick,
   ]);
 
+  const waitForArtboardReturnCommit = useCallback(async (): Promise<void> => {
+    const timeoutAt = Date.now() + 5000;
+    while (useArtboardStore.getState().returnCommitState !== 'idle') {
+      if (Date.now() >= timeoutAt) {
+        console.warn('[App] Timed out while waiting for active return commit before exit');
+        return;
+      }
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 50));
+    }
+  }, []);
   const requestAppExit = useCallback(async (): Promise<boolean> => {
     if (appExitInProgressRef.current) {
       return false;
@@ -641,6 +655,7 @@ function App() {
 
     try {
       if (appMode === 'artboard-browse') {
+        await waitForArtboardReturnCommit();
         await saveCurrentBoard(false);
       } else {
         await runAutoSaveTick();
@@ -669,7 +684,7 @@ function App() {
       console.warn('[App] Failed to destroy window after autosave', error);
       return false;
     }
-  }, [appMode, runAutoSaveTick, saveCurrentBoard]);
+  }, [appMode, runAutoSaveTick, saveCurrentBoard, waitForArtboardReturnCommit]);
 
   useEffect(() => {
     window.__requestAppExit = () => {
@@ -901,59 +916,41 @@ function App() {
     setShowNewFilePanel(false);
   }
 
-  const canvasLoadingFallback = (
-    <div className="canvas-entry-overlay">
-      <div className="canvas-entry-overlay__card">
-        <div className="canvas-entry-overlay__title">{t('artboard.canvasLoading.title')}</div>
-        <div className="canvas-entry-overlay__message">{t('artboard.canvasLoading.preparing')}</div>
-      </div>
-    </div>
-  );
+  const shouldRenderCanvasWorkspace =
+    appMode === 'canvas-edit' ||
+    (appMode === 'artboard-browse' &&
+      ((currentBoard !== null && keepWarmCanvasMounted) || returnCommitState !== 'idle'));
+  const isBackgroundCanvasWorkspace = appMode === 'artboard-browse' && shouldRenderCanvasWorkspace;
 
   return (
     <div className="app">
-      {appMode === 'artboard-browse' ? (
-        <ArtboardWorkspace />
-      ) : (
-        <>
-          <Suspense fallback={null}>
+      {[
+        appMode === 'artboard-browse' ? <ArtboardWorkspace key="artboard-workspace" /> : null,
+        appMode === 'canvas-edit' ? (
+          <Suspense key="canvas-toolbar" fallback={null}>
             <LazyToolbar />
           </Suspense>
-          <main className="workspace">
-            <Suspense fallback={canvasLoadingFallback}>
-              <LazyCanvas />
-            </Suspense>
-            {linkedSession &&
-            (canvasEntryState === 'hydrating-layers' || canvasEntryState === 'failed') ? (
-              <div
-                className={`canvas-entry-overlay ${canvasEntryState === 'failed' ? 'is-error' : ''}`}
-              >
-                <div className="canvas-entry-overlay__card">
-                  <div className="canvas-entry-overlay__title">
-                    {canvasEntryState === 'failed'
-                      ? t('artboard.canvasLoading.failedTitle')
-                      : t('artboard.canvasLoading.title')}
-                  </div>
-                  <div className="canvas-entry-overlay__message">
-                    {canvasEntryState === 'failed'
-                      ? canvasHydrationError || t('artboard.canvasLoading.failedMessage')
-                      : canvasEntryState === 'hydrating-layers'
-                        ? t('artboard.canvasLoading.hydrating')
-                        : t('artboard.canvasLoading.preparing')}
-                  </div>
-                </div>
-              </div>
-            ) : null}
-          </main>
-          {/* Fixed side panels */}
-          <Suspense fallback={null}>
+        ) : null,
+        shouldRenderCanvasWorkspace ? (
+          <AppCanvasWorkspace
+            key="canvas-workspace"
+            isBackground={isBackgroundCanvasWorkspace}
+            linkedSession={linkedSession}
+            canvasEntryState={canvasEntryState}
+            canvasHydrationError={canvasHydrationError}
+          />
+        ) : null,
+        appMode === 'canvas-edit' ? (
+          <Suspense key="canvas-left-toolbar" fallback={null}>
             <LazyLeftToolbar />
           </Suspense>
-          <Suspense fallback={null}>
+        ) : null,
+        appMode === 'canvas-edit' ? (
+          <Suspense key="canvas-right-panel" fallback={null}>
             <LazyRightPanel />
           </Suspense>
-        </>
-      )}
+        ) : null,
+      ]}
       <AppOverlays
         showPatternLibrary={showPatternLibrary}
         setShowPatternLibrary={setShowPatternLibrary}

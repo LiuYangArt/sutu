@@ -37,6 +37,7 @@ interface ReturnCommitStoreState {
   dirtyPreviewItemIds: Record<string, true>;
   pendingDirtyTilesByItem: Record<string, ArtboardManagedDirtyTileSnapshot>;
   itemSyncStatuses: ArtboardItemSyncStatusMap;
+  linkedSession: ArtboardLinkedSessionState | null;
   returnCommitState: ArtboardReturnCommitState;
   returnCommitItemId: string | null;
   returnCommitError: string | null;
@@ -324,6 +325,7 @@ export async function startBackgroundReturnCommit(args: {
     const latestItem = latestBoard?.items.find((candidate) => candidate.id === args.itemId) ?? null;
     if (!latestBoard || !latestItem) {
       args.set({
+        linkedSession: null,
         returnCommitState: 'idle',
         returnCommitItemId: null,
         returnCommitError: null,
@@ -402,6 +404,7 @@ export async function startBackgroundReturnCommit(args: {
     }
 
     args.set({
+      linkedSession: null,
       returnCommitState: 'idle',
       returnCommitItemId: null,
       returnCommitError: null,
@@ -419,6 +422,7 @@ export async function startBackgroundReturnCommit(args: {
         'unsynced',
         message
       ),
+      linkedSession: null,
       returnCommitState: 'idle',
       returnCommitItemId: null,
       returnCommitError: message,

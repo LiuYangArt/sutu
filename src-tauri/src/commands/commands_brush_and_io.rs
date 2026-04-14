@@ -204,8 +204,13 @@ pub async fn save_project_v2(
 ) -> Result<FileOperationResult, String> {
     tracing::info!("Saving project to: {} (format: {:?})", path, format);
 
-    let path_ref = Path::new(&path);
-    let result = crate::core::formats::save_project_core(path_ref, format, &project);
+    let save_path = path.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let path_ref = Path::new(&save_path);
+        crate::core::formats::save_project_core(path_ref, format, &project)
+    })
+    .await
+    .map_err(|error| error.to_string())?;
 
     match result {
         Ok(()) => {
@@ -229,8 +234,13 @@ pub async fn load_project(path: String) -> Result<ProjectData, String> {
 pub async fn load_project_v2(path: String) -> Result<ProjectDataCore, String> {
     tracing::info!("Loading project from: {}", path);
 
-    let path_ref = Path::new(&path);
-    let result = crate::core::formats::load_project_core(path_ref);
+    let load_path = path.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let path_ref = Path::new(&load_path);
+        crate::core::formats::load_project_core(path_ref)
+    })
+    .await
+    .map_err(|error| error.to_string())?;
 
     match result {
         Ok(project) => {

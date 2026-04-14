@@ -81,6 +81,7 @@ function createBoard(): ArtboardDocumentV1 {
 function primeStore() {
   const setWorkspaceSize = vi.fn();
   const setViewport = vi.fn();
+  const prefetchManagedSnapshot = vi.fn();
   const updateItemTransform = vi.fn();
   useArtboardStore.setState({
     currentBoard: createBoard(),
@@ -92,6 +93,7 @@ function primeStore() {
     returnCommitItemId: null,
     setWorkspaceSize,
     setViewport,
+    prefetchManagedSnapshot,
     updateItemTransform,
     selectItem: vi.fn(),
     createCanvasFromBoard: vi.fn(async () => true),

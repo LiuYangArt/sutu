@@ -24,6 +24,19 @@
 3. **再修 return 前台 snapshot barrier。**
 4. **最后收口 warm-path、预热与后端 I/O 后台化。**
 
+---## 1.1 进度更新（2026-04-14）
+
+当前落地状态：
+
+1. `Phase 0`：**部分完成**。perf label 已补到 browse / enter / return 主链，但基线样本与 P50/P95 数据还未系统沉淀到文档。
+2. `Phase 1`：**已完成**。browse-mode move / scale / pan 已改为 transient-first，pointer listeners 稳定注册，item card 已拆分并 memo。
+3. `Phase 2`：**已完成**。enter 已移除前台 persist barrier，改为立即进入 canvas shell，board persist 后台化。
+4. `Phase 3`：**已完成**。return 不再前台 `await buildCurrentProjectSnapshot()`；切回 artboard 后直接启动 background return commit，并保留当前活 Canvas 隐藏挂载直到 commit 结束。
+5. `Phase 4`：**已完成**。桌面端已补 `lastOpenedItemId` 空闲预取、item hover/select 低优先级预取，以及 3 项 desktop managed snapshot LRU cache。
+6. `Phase 5`：**已完成**。artboard idle 时会预加载 `LazyCanvas`，并在 browse 模式保持隐藏热 Canvas，以减少首次 enter 的模块加载与 loader 就绪抖动。
+7. `Phase 6`：**已完成**。`save_project_v2 / load_project_v2 / save_sutu_board / load_sutu_board / load_sutu_canvas_snapshot` 已迁到 `spawn_blocking`。
+8. `Phase 7`：**部分完成**。persist queue 与 `saving / retrying / unsynced` 语义已接通；关闭窗口时会等待 active return commit 冲完再退出。`unsynced item` 的显式关闭提示仍可继续增强，但主路径正确性已收口。
+
 ---
 
 ## 2. 现状分析

@@ -111,6 +111,7 @@ export function ArtboardWorkspace(): JSX.Element {
   const setWorkspaceSize = useArtboardStore((s) => s.setWorkspaceSize);
   const setViewport = useArtboardStore((s) => s.setViewport);
   const selectItem = useArtboardStore((s) => s.selectItem);
+  const prefetchManagedSnapshot = useArtboardStore((s) => s.prefetchManagedSnapshot);
   const updateItemTransform = useArtboardStore((s) => s.updateItemTransform);
   const createCanvasFromBoard = useArtboardStore((s) => s.createCanvasFromBoard);
   const deleteSelected = useArtboardStore((s) => s.deleteSelected);
@@ -647,6 +648,12 @@ export function ArtboardWorkspace(): JSX.Element {
     },
     [enterSelectedCanvas, flushTransientRuntime, selectItem]
   );
+  const handlePointerEnterItem = useCallback(
+    (item: ArtboardItemV1) => {
+      prefetchManagedSnapshot(item.id, 'background');
+    },
+    [prefetchManagedSnapshot]
+  );
 
   const handleStartMove = useCallback(
     (
@@ -852,6 +859,7 @@ export function ArtboardWorkspace(): JSX.Element {
                 savingLabel={savingLabel}
                 canvasEntryBlocked={canvasEntryBlocked}
                 onDoubleClickItem={handleItemDoubleClick}
+                onPointerEnterItem={handlePointerEnterItem}
                 onStartMove={handleStartMove}
                 onStartScale={handleStartScale}
               />

@@ -4,10 +4,10 @@ import type {
   ArtboardCanvasEntryState,
   ArtboardDesktopSnapshotWriteMode,
   ArtboardDocumentV1,
+  ArtboardItemSyncStatusMap,
   ArtboardItemV1,
   ArtboardLinkedSessionState,
   ArtboardManagedDirtyTileSnapshot,
-  ArtboardItemSyncStatusMap,
   ArtboardResizeSyncState,
   ArtboardReturnCommitState,
 } from '@/artboard/types';
@@ -18,17 +18,17 @@ import {
   loadManagedSnapshotFromSutuBoard,
   persistRecentBoardReference,
 } from '@/artboard/persistence';
-import {
-  buildCurrentProjectSnapshot,
-  cloneProjectSnapshot,
-  loadProjectSnapshotFromDesktopPath,
-} from '@/artboard/projectBridge';
+import { cloneProjectSnapshot, loadProjectSnapshotFromDesktopPath } from '@/artboard/projectBridge';
 import {
   activateLinkedCanvasEntry,
   createArtboardLinkedSession,
 } from '@/artboard/linkedCanvasSession';
 import { startArtboardPerf } from '@/artboard/perf';
 import { canUseReturnFastPath, startBackgroundReturnCommit } from '@/artboard/returnCommit';
+import {
+  getCachedDesktopManagedSnapshot,
+  primeDesktopManagedSnapshotCache,
+} from '@/artboard/snapshotCache';
 import { getCanvasDirtyTileSnapshot } from '@/stores/canvasDirtyTiles';
 
 interface ArtboardStoreCanvasState {
@@ -56,22 +56,24 @@ interface ArtboardStoreCanvasState {
 interface PersistCurrentBoardStateFn {
   (writeMode: ArtboardDesktopSnapshotWriteMode, trigger: 'internal' | 'explicit'): Promise<boolean>;
 }
-async function buildReturnSnapshotBeforeModeSwitch(itemId: string): Promise<ProjectDataV2> {
-  const finishSnapshotBuildPerf = startArtboardPerf('return click -> prebuild snapshot', {
-    item_id: itemId,
+
+function cacheManagedSnapshotInStore(args: {
+  get: () => ArtboardStoreCanvasState;
+  set: (partial: Partial<ArtboardStoreCanvasState>) => void;
+  boardPath: string | null;
+  itemId: string;
+  projectData: ProjectDataV2;
+}): void {
+  const latestState = args.get();
+  args.set({
+    managedSnapshots: {
+      ...latestState.managedSnapshots,
+      [args.itemId]: cloneProjectSnapshot(args.projectData),
+    },
   });
-  const snapshot = await buildCurrentProjectSnapshot({
-    includeThumbnail: true,
-    includeFlattenedImage: false,
-  });
-  console.info('[artboard-save-debug] prebuilt return snapshot before mode switch', {
-    itemId,
-    width: snapshot.width,
-    height: snapshot.height,
-    layerCount: snapshot.layers.length,
-  });
-  finishSnapshotBuildPerf({ layer_count: snapshot.layers.length });
-  return snapshot;
+  if (args.boardPath) {
+    primeDesktopManagedSnapshotCache(args.boardPath, args.itemId, args.projectData);
+  }
 }
 
 export async function enterSelectedCanvasAction(args: {
@@ -157,6 +159,9 @@ export async function enterSelectedCanvasAction(args: {
     resolveProjectData: async () => {
       const cachedSnapshot = args.get().managedSnapshots[refreshedItem.id];
       if (cachedSnapshot) {
+        if (boardPath) {
+          primeDesktopManagedSnapshotCache(boardPath, refreshedItem.id, cachedSnapshot);
+        }
         return {
           projectData: cloneProjectSnapshot(cachedSnapshot),
           projectFilePath: sourcePath,
@@ -164,16 +169,34 @@ export async function enterSelectedCanvasAction(args: {
         };
       }
 
+      if (runtime === 'tauri' && boardPath) {
+        const cachedDesktopSnapshot = getCachedDesktopManagedSnapshot(boardPath, refreshedItem.id);
+        if (cachedDesktopSnapshot) {
+          cacheManagedSnapshotInStore({
+            get: args.get,
+            set: args.set,
+            boardPath,
+            itemId: refreshedItem.id,
+            projectData: cachedDesktopSnapshot,
+          });
+          return {
+            projectData: cachedDesktopSnapshot,
+            projectFilePath: sourcePath,
+            sourceKind: 'memory' as const,
+          };
+        }
+      }
+
       if (runtime === 'tauri' && boardPath && isSutuBoardPath(boardPath)) {
         try {
           const projectData = await loadManagedSnapshotFromSutuBoard(boardPath, refreshedItem.id);
           if (projectData) {
-            const latestState = args.get();
-            args.set({
-              managedSnapshots: {
-                ...latestState.managedSnapshots,
-                [refreshedItem.id]: cloneProjectSnapshot(projectData),
-              },
+            cacheManagedSnapshotInStore({
+              get: args.get,
+              set: args.set,
+              boardPath,
+              itemId: refreshedItem.id,
+              projectData,
             });
             return {
               projectData,
@@ -190,6 +213,9 @@ export async function enterSelectedCanvasAction(args: {
 
       if (runtime === 'tauri' && sourcePath) {
         const projectData = await loadProjectSnapshotFromDesktopPath(sourcePath);
+        if (boardPath) {
+          primeDesktopManagedSnapshotCache(boardPath, refreshedItem.id, projectData);
+        }
         return {
           projectData,
           projectFilePath: sourcePath,
@@ -273,8 +299,6 @@ export async function returnToBoardAction(args: {
   }
 
   const dirtyTileSnapshot = getCanvasDirtyTileSnapshot();
-  const initialSnapshot = await buildReturnSnapshotBeforeModeSwitch(item.id);
-
   const finishModeSwitchPerf = startArtboardPerf('return click -> mode switch', {
     item_id: item.id,
   });
@@ -286,11 +310,7 @@ export async function returnToBoardAction(args: {
       lastOpenedItemId: item.id,
     },
     selectedItemId: item.id,
-    linkedSession: null,
     pendingResizeSync: null,
-    canvasEntryState: 'idle',
-    canvasHydrationSessionId: null,
-    canvasHydrationError: null,
     returnCommitState: 'building-snapshot',
     returnCommitItemId: item.id,
     returnCommitError: null,
@@ -316,7 +336,6 @@ export async function returnToBoardAction(args: {
     persistBoard: async () => ({
       saved: await args.persistCurrentBoardState('all', 'internal'),
     }),
-    initialSnapshot,
     schedulePersistRetry: args.schedulePersistRetry,
   });
   return true;

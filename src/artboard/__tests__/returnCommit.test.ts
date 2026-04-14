@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProjectDataV2 } from '@/platform/formats/types';
 import type {
   ArtboardDocumentV1,
@@ -41,6 +41,7 @@ vi.mock('@/stores/document', () => ({
 }));
 
 import { startBackgroundReturnCommit } from '@/artboard/returnCommit';
+import { resetDesktopManagedSnapshotCache } from '@/artboard/snapshotCache';
 
 type TestState = {
   currentBoard: ArtboardDocumentV1 | null;
@@ -51,6 +52,7 @@ type TestState = {
   dirtyPreviewItemIds: Record<string, true>;
   pendingDirtyTilesByItem: Record<string, Record<string, Array<{ x: number; y: number }>>>;
   itemSyncStatuses: ArtboardItemSyncStatusMap;
+  linkedSession: ArtboardLinkedSessionState | null;
   returnCommitState: ArtboardReturnCommitState;
   returnCommitItemId: string | null;
   returnCommitError: string | null;
@@ -147,11 +149,17 @@ function createState(boardPath: string, sourcePath: string | null): TestState {
     dirtyPreviewItemIds: {},
     pendingDirtyTilesByItem: {},
     itemSyncStatuses: {},
+    linkedSession: createLinkedSession(boardPath, sourcePath),
     returnCommitState: 'building-snapshot',
     returnCommitItemId: 'item-1',
     returnCommitError: null,
   };
 }
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  resetDesktopManagedSnapshotCache();
+});
 
 describe('returnCommit managed snapshot routing', () => {
   it('keeps managed snapshot dirty for sutu boards even when a legacy source path exists', async () => {
@@ -187,6 +195,7 @@ describe('returnCommit managed snapshot routing', () => {
     expect(state.dirtyPreviewItemIds).toEqual({ 'item-1': true });
     expect(persistBoard).toHaveBeenCalledTimes(1);
     expect(state.returnCommitState).toBe('idle');
+    expect(state.linkedSession).toBeNull();
   });
 
   it('keeps managed snapshot clean for non-sutu desktop boards backed by source files', async () => {
