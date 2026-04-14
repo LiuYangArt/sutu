@@ -91,7 +91,7 @@ describe('projectBridge loadProjectSnapshotIntoDocument', () => {
     expect(state.layers.map((layer) => layer.id)).toEqual(['__artboard_loading_shell__']);
   });
 
-  it('waits for deferred layer loader before drawing restored layers', async () => {
+  it('waits for deferred layer loader ready event before drawing restored layers', async () => {
     const snapshot = createSnapshot();
     const loadLayerImages = vi.fn(async () => {});
 
@@ -114,8 +114,7 @@ describe('projectBridge loadProjectSnapshotIntoDocument', () => {
 
     (window as Window & { __loadLayerImages?: typeof loadLayerImages }).__loadLayerImages =
       loadLayerImages;
-
-    flushAnimationFrames(rafQueue);
+    window.dispatchEvent(new Event('sutu:layer-image-loader-ready'));
     await promise;
 
     expect(loadLayerImages).toHaveBeenCalledWith(

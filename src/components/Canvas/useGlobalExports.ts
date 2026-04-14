@@ -756,6 +756,7 @@ export function useGlobalExports({
       compositeAndRender,
       waitForAnimationFrame,
     });
+    window.dispatchEvent(new Event('sutu:layer-image-loader-ready'));
 
     return () => {
       delete win.__canvasFillLayer;

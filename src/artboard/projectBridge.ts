@@ -53,7 +53,8 @@ type WindowLayerImageLoader = (
   benchmarkSessionId?: string
 ) => Promise<void>;
 
-const WAIT_FOR_LAYER_IMAGE_LOADER_MAX_FRAMES = 24;
+const WAIT_FOR_LAYER_IMAGE_LOADER_READY_TIMEOUT_MS = 4_000;
+const LAYER_IMAGE_LOADER_READY_EVENT = 'sutu:layer-image-loader-ready';
 const LOADING_SHELL_LAYER_ID = '__artboard_loading_shell__';
 
 function mapLayersToSelection(layers: Layer[]): {
@@ -90,6 +91,65 @@ function requestCenterOnLoad(width: number, height: number, centerOnLoad?: boole
 
 function shouldContinueHydration(options?: HydrateProjectLayerImagesOptions): boolean {
   return options?.shouldContinue ? options.shouldContinue() : true;
+}
+
+async function waitForLayerImageLoader(
+  options?: HydrateProjectLayerImagesOptions
+): Promise<WindowLayerImageLoader> {
+  const win = window as Window & {
+    __loadLayerImages?: WindowLayerImageLoader;
+  };
+  let loadLayerImages = win.__loadLayerImages;
+  if (loadLayerImages) {
+    return loadLayerImages;
+  }
+
+  await new Promise<void>((resolve) => {
+    let settled = false;
+    let timeoutId: number | null = null;
+
+    const cleanup = () => {
+      if (settled) return;
+      settled = true;
+      window.removeEventListener(LAYER_IMAGE_LOADER_READY_EVENT, handleReady);
+      if (timeoutId !== null) {
+        window.clearTimeout(timeoutId);
+      }
+    };
+
+    const resolveReady = () => {
+      cleanup();
+      resolve();
+    };
+
+    const handleReady = () => {
+      if (typeof win.__loadLayerImages === 'function') {
+        resolveReady();
+      }
+    };
+
+    timeoutId = window.setTimeout(resolveReady, WAIT_FOR_LAYER_IMAGE_LOADER_READY_TIMEOUT_MS);
+    window.addEventListener(LAYER_IMAGE_LOADER_READY_EVENT, handleReady);
+
+    const poll = () => {
+      if (settled) {
+        return;
+      }
+      if (!shouldContinueHydration(options) || typeof win.__loadLayerImages === 'function') {
+        resolveReady();
+        return;
+      }
+      requestAnimationFrame(poll);
+    };
+
+    requestAnimationFrame(poll);
+  });
+
+  loadLayerImages = win.__loadLayerImages;
+  if (!loadLayerImages) {
+    throw new Error('[artboard] Canvas layer loader unavailable while restoring project snapshot');
+  }
+  return loadLayerImages;
 }
 
 export async function buildCurrentProjectSnapshot(options?: {
@@ -191,25 +251,7 @@ export async function hydrateProjectLayerImages(
     return 'skipped';
   }
 
-  const win = window as Window & {
-    __loadLayerImages?: WindowLayerImageLoader;
-  };
-  let loadLayerImages = win.__loadLayerImages;
-  for (
-    let frame = 0;
-    !loadLayerImages && frame < WAIT_FOR_LAYER_IMAGE_LOADER_MAX_FRAMES;
-    frame += 1
-  ) {
-    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-    if (!shouldContinueHydration(options)) {
-      return 'skipped';
-    }
-    loadLayerImages = win.__loadLayerImages;
-  }
-
-  if (!loadLayerImages) {
-    throw new Error('[artboard] Canvas layer loader unavailable while restoring project snapshot');
-  }
+  const loadLayerImages = await waitForLayerImageLoader(options);
 
   if (!shouldContinueHydration(options)) {
     return 'skipped';
