@@ -11,7 +11,11 @@ import type {
 } from '@/artboard/types';
 import type { ProjectDataV2 } from '@/platform/formats/types';
 import { getCurrentRuntimeKind, persistRecentBoardReference } from '@/artboard/persistence';
-import { cloneProjectSnapshot, loadProjectSnapshotFromDesktopPath } from '@/artboard/projectBridge';
+import {
+  buildCurrentProjectSnapshot,
+  cloneProjectSnapshot,
+  loadProjectSnapshotFromDesktopPath,
+} from '@/artboard/projectBridge';
 import {
   activateLinkedCanvasEntry,
   createArtboardLinkedSession,
@@ -193,6 +197,27 @@ export async function returnToBoardAction(args: {
     return true;
   }
 
+  let initialSnapshot: ProjectDataV2;
+  try {
+    console.info('[artboard] preparing return snapshot before mode switch', {
+      itemId: item.id,
+    });
+    initialSnapshot = await buildCurrentProjectSnapshot({
+      includeThumbnail: true,
+      includeFlattenedImage: false,
+    });
+    console.info('[artboard] prepared return snapshot before mode switch', {
+      itemId: item.id,
+      layerCount: initialSnapshot.layers.length,
+      width: initialSnapshot.width,
+      height: initialSnapshot.height,
+    });
+  } catch (error) {
+    console.error('[artboard] failed to prepare return snapshot before mode switch', error);
+    finishFastReturnPerf({ status: 'failed', path: 'pre-return-snapshot' });
+    return false;
+  }
+
   args.set({
     appMode: 'artboard-browse',
     currentBoard: {
@@ -225,6 +250,7 @@ export async function returnToBoardAction(args: {
     boardId: board.boardId,
     itemId: item.id,
     linkedSession,
+    initialSnapshot,
     pendingResizeSync: state.pendingResizeSync,
     persistBoard: async () => ({
       saved: await args.persistCurrentBoardState('all', 'internal'),

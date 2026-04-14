@@ -796,7 +796,8 @@ export function useBrushRenderer({
     finishingPromiseRef.current = null;
   }, []);
   const prepareStrokeEndGpu = useCallback(async (): Promise<GpuStrokePrepareResult> => {
-    if (backend === 'gpu' && gpuBufferRef.current) {
+    const gpuBuffer = gpuBufferRef.current;
+    if (backend === 'gpu' && gpuBuffer) {
       finalizeStrokeOnce('prepare-gpu');
       // Align GPU commit path with legacy endStroke lock to prevent tailgating.
       if (!gpuCommitLockActiveRef.current && !finishingPromiseRef.current) {
@@ -806,16 +807,16 @@ export function useBrushRenderer({
         });
       }
       try {
-        await gpuBufferRef.current.prepareEndStroke();
-        const texture = gpuBufferRef.current.getScratchTexture();
+        await gpuBuffer.prepareEndStroke();
+        const texture = gpuBuffer.getScratchTexture();
         return {
-          dirtyRect: gpuBufferRef.current.getDirtyRect(),
+          dirtyRect: gpuBuffer.getDirtyRect(),
           strokeOpacity: strokeOpacityRef.current,
           compositeMode: strokeCompositeModeRef.current,
           scratch: texture
             ? {
                 texture,
-                renderScale: gpuBufferRef.current.getRenderScale(),
+                renderScale: gpuBuffer.getRenderScale(),
               }
             : null,
         };

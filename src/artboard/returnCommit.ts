@@ -184,6 +184,7 @@ export async function startBackgroundReturnCommit(args: {
   linkedSession: ArtboardLinkedSessionState;
   pendingResizeSync: ArtboardResizeSyncState | null;
   persistBoard: () => Promise<PersistBoardResult>;
+  initialSnapshot?: ProjectDataV2 | null;
   schedulePersistRetry: () => void;
 }): Promise<void> {
   const finishReturnPerf = startArtboardPerf('return to board total', {
@@ -191,24 +192,33 @@ export async function startBackgroundReturnCommit(args: {
   });
 
   try {
-    await waitForCanvasExports();
-    if (!isReturnCommitActive(args.get, args.boardId, args.itemId)) {
-      finishReturnPerf({ status: 'skipped', phase: 'before-snapshot' });
-      return;
-    }
+    let snapshot = args.initialSnapshot ?? null;
 
-    args.set({
-      returnCommitState: 'building-snapshot',
-      returnCommitError: null,
-    });
-    const finishSnapshotBuildPerf = startArtboardPerf('return snapshot build', {
-      item_id: args.itemId,
-    });
-    const snapshot = await buildCurrentProjectSnapshot({
-      includeThumbnail: true,
-      includeFlattenedImage: false,
-    });
-    finishSnapshotBuildPerf({ layer_count: snapshot.layers.length });
+    if (!snapshot) {
+      await waitForCanvasExports();
+      if (!isReturnCommitActive(args.get, args.boardId, args.itemId)) {
+        finishReturnPerf({ status: 'skipped', phase: 'before-snapshot' });
+        return;
+      }
+
+      args.set({
+        returnCommitState: 'building-snapshot',
+        returnCommitError: null,
+      });
+      const finishSnapshotBuildPerf = startArtboardPerf('return snapshot build', {
+        item_id: args.itemId,
+      });
+      snapshot = await buildCurrentProjectSnapshot({
+        includeThumbnail: true,
+        includeFlattenedImage: false,
+      });
+      finishSnapshotBuildPerf({ layer_count: snapshot.layers.length });
+    } else {
+      console.info('[artboard] using prebuilt return snapshot', {
+        itemId: args.itemId,
+        layerCount: snapshot.layers.length,
+      });
+    }
 
     if (!isReturnCommitActive(args.get, args.boardId, args.itemId)) {
       finishReturnPerf({ status: 'skipped', phase: 'after-snapshot' });
