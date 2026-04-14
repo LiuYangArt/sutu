@@ -1,5 +1,6 @@
 pub mod schema;
 pub mod sqlite_adapter;
+pub mod sutu_file;
 
 pub use schema::{
     WorkspaceCheckpointReason, WorkspaceCheckpointSaveRequest, WorkspaceCheckpointSaveResult,
@@ -8,4 +9,8 @@ pub use schema::{
 pub use sqlite_adapter::{
     list_workspace_checkpoints, load_workspace_checkpoint, load_workspace_recovery,
     save_workspace_checkpoint,
+};
+pub use sutu_file::{
+    load_sutu_board, save_sutu_board, SutuBoardLoadResult, SutuBoardSaveRequest,
+    SutuBoardSaveResult,
 };

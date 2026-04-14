@@ -5,11 +5,61 @@ import type { ArtboardRuntimeBoardState } from '@/artboard/types';
 const textFiles = new Map<string, string>();
 const savedSnapshots: Array<{ targetPath: string; projectData: ProjectDataV2 }> = [];
 const desktopSnapshots = new Map<string, ProjectDataV2>();
+const sutuBoards = new Map<string, MockSutuBoardRecord>();
+
+interface MockSutuBoardRecord {
+  board: ArtboardRuntimeBoardState['board'];
+  previews: Record<string, { mimeType: string; bytes: number[] }>;
+  managedSnapshots: Record<string, ProjectDataV2>;
+}
 
 vi.mock('@/platform/adapter', () => ({
   appConfigDir: vi.fn(async () => 'C:\\Users\\tester\\AppData\\Roaming\\com.sutu'),
   exists: vi.fn(async (path: string) => textFiles.has(path)),
   getRuntimeAdapterKind: vi.fn(() => 'tauri'),
+  invoke: vi.fn(
+    async (
+      command: string,
+      payload?: {
+        request?: {
+          path: string;
+          board: ArtboardRuntimeBoardState['board'];
+          previews: Record<string, { mimeType: string; bytes: number[] }>;
+          managedSnapshots: Record<string, ProjectDataV2>;
+        };
+        path?: string;
+        includeManagedSnapshots?: boolean;
+      }
+    ) => {
+      if (command === 'save_sutu_board') {
+        const request = payload?.request;
+        if (!request) {
+          throw new Error('Missing save_sutu_board request');
+        }
+        sutuBoards.set(request.path, {
+          board: structuredClone(request.board),
+          previews: structuredClone(request.previews),
+          managedSnapshots: structuredClone(request.managedSnapshots),
+        });
+        return { path: request.path, updatedAtMs: 1 };
+      }
+      if (command === 'load_sutu_board') {
+        const boardPath = payload?.path;
+        const record = boardPath ? sutuBoards.get(boardPath) : undefined;
+        if (!boardPath || !record) {
+          throw new Error(`Missing sutu board: ${boardPath ?? 'unknown'}`);
+        }
+        return {
+          board: structuredClone(record.board),
+          previews: structuredClone(record.previews),
+          managedSnapshots: payload?.includeManagedSnapshots
+            ? structuredClone(record.managedSnapshots)
+            : {},
+        };
+      }
+      throw new Error(`Unexpected invoke command: ${command}`);
+    }
+  ),
   join: vi.fn(async (...parts: string[]) => parts.join('\\')),
   mkdir: vi.fn(async () => {}),
   readTextFile: vi.fn(async (path: string) => {
@@ -158,6 +208,7 @@ describe('artboard desktop persistence', () => {
     textFiles.clear();
     savedSnapshots.length = 0;
     desktopSnapshots.clear();
+    sutuBoards.clear();
   });
 
   it('skips managed canvas rewrites during metadata-only save', async () => {
@@ -193,6 +244,47 @@ describe('artboard desktop persistence', () => {
       'data:image/png;base64,BBB='
     );
     expect(textFiles.has(`${normalizePath(layout.previewDir)}/item_a.txt`)).toBe(false);
+  });
+
+  it('saves sutu boards without sidecar files and clears managed source paths', async () => {
+    const targetPath = 'C:\\boards\\board_test.sutu';
+
+    await saveDesktopBoardRuntime(createRuntimeBoardState(), targetPath, false, {
+      managedSnapshotWriteMode: 'all',
+      previewWriteMode: 'all',
+    });
+
+    const savedBoard = sutuBoards.get(targetPath);
+    expect(savedBoard).toBeDefined();
+    expect(savedSnapshots).toHaveLength(0);
+    expect(textFiles.size).toBe(0);
+    expect(savedBoard?.board.managedCanvasRoot).toBeUndefined();
+    expect(savedBoard?.board.previewRoot).toBeUndefined();
+    expect(
+      savedBoard?.board.items.every(
+        (item) => item.source.ownership !== 'managed' || item.source.path === undefined
+      )
+    ).toBe(true);
+  });
+
+  it('loads sutu board shell with embedded previews and managed snapshots', async () => {
+    const targetPath = 'C:\\boards\\board_test.sutu';
+
+    await saveDesktopBoardRuntime(createRuntimeBoardState(), targetPath, false, {
+      managedSnapshotWriteMode: 'all',
+      previewWriteMode: 'all',
+    });
+
+    const runtimeBoard = await loadDesktopBoardRuntimeShell(targetPath);
+
+    expect(runtimeBoard.previews.item_a?.dataUrl).toBe('data:image/png;base64,AAA=');
+    expect(runtimeBoard.managedSnapshots.item_a?.width).toBe(640);
+    expect(runtimeBoard.managedSnapshots.item_b?.width).toBe(800);
+    expect(
+      runtimeBoard.board.items.every(
+        (item) => item.source.ownership !== 'managed' || item.source.path === undefined
+      )
+    ).toBe(true);
   });
 
   it('loads desktop boards in lightweight mode by default', async () => {

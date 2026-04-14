@@ -261,6 +261,8 @@ pub fn run() {
             commands::load_workspace_recovery,
             commands::list_workspace_checkpoints,
             commands::load_workspace_checkpoint,
+            commands::save_sutu_board,
+            commands::load_sutu_board,
             commands::detect_file_format,
             commands::delete_file_if_exists,
             commands::reveal_in_explorer,

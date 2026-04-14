@@ -735,8 +735,9 @@ export const useFileStore = create<FileState>((set, get) => ({
       filters: [
         {
           name: t('fileStore.dialog.filter.allSupported'),
-          extensions: ['ora', 'psd', 'sutuboard'],
+          extensions: ['ora', 'psd', 'sutuboard', 'sutu'],
         },
+        { name: 'Sutu Workspace', extensions: ['sutu'] },
         { name: 'Sutu Artboard', extensions: ['sutuboard'] },
         { name: t('fileStore.dialog.filter.openRaster'), extensions: ['ora'] },
         { name: t('fileStore.dialog.filter.photoshop'), extensions: ['psd'] },
@@ -747,7 +748,7 @@ export const useFileStore = create<FileState>((set, get) => ({
 
     const filePath = Array.isArray(result) ? result[0] : result;
     if (!filePath) return false;
-    if (filePath.toLowerCase().endsWith('.sutuboard')) {
+    if (filePath.toLowerCase().endsWith('.sutuboard') || filePath.toLowerCase().endsWith('.sutu')) {
       return await useArtboardStore.getState().openBoardFromPath(filePath);
     }
     return get().openPath(filePath, {

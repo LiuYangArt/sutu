@@ -53,8 +53,11 @@ import {
 } from '@/artboard/utils';
 import { buildMaterializedRuntimeBoardPatch } from '@/artboard/storeMaterialize';
 const AUTOSAVE_DELAY_MS = 400;
-const DEFAULT_BOARD_FILE_NAME = 'untitled-artboard.sutuboard';
-const BOARD_FILE_FILTERS = [{ name: 'Sutu Artboard', extensions: ['sutuboard'] }];
+const DESKTOP_BOARD_FILE_NAME = 'untitled-artboard.sutu';
+const DESKTOP_BOARD_FILE_FILTERS = [{ name: 'Sutu Workspace', extensions: ['sutu'] }];
+const WEB_BOARD_FILE_NAME = 'untitled-artboard.sutuboard';
+const WEB_BOARD_FILE_FILTERS = [{ name: 'Sutu Artboard', extensions: ['sutuboard'] }];
+
 let autosaveTimer: number | null = null;
 let pendingAutosaveWriteMode: ArtboardDesktopSnapshotWriteMode = 'none';
 interface WorkspaceSize {
@@ -237,8 +240,8 @@ async function persistCurrentBoardState(
       if (shouldPrompt) {
         targetPath = await save({
           title: 'Save Artboard',
-          filters: BOARD_FILE_FILTERS,
-          defaultPath: targetPath ?? DEFAULT_BOARD_FILE_NAME,
+          filters: DESKTOP_BOARD_FILE_FILTERS,
+          defaultPath: targetPath ?? DESKTOP_BOARD_FILE_NAME,
         });
       }
       if (!targetPath) {
@@ -329,8 +332,8 @@ async function persistCurrentBoardState(
     if (saveAs) {
       const exportPath = await save({
         title: 'Export Artboard',
-        filters: BOARD_FILE_FILTERS,
-        defaultPath: DEFAULT_BOARD_FILE_NAME,
+        filters: WEB_BOARD_FILE_FILTERS,
+        defaultPath: WEB_BOARD_FILE_NAME,
       });
       if (exportPath) {
         await writeTextFile(exportPath, JSON.stringify({ board: runtimeBoard.board }, null, 2), {
@@ -488,7 +491,10 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
         const linked = session.linkedSession;
         const item = runtimeBoard.board.items.find((candidate) => candidate.id === linked.itemId);
         const linkedSourcePath = linked.sourcePath;
-        if (linkedSourcePath && item) {
+        const cachedSnapshot = item
+          ? (runtimeBoard.managedSnapshots[item.id] ?? get().managedSnapshots[item.id])
+          : undefined;
+        if (item && (linkedSourcePath || cachedSnapshot)) {
           const linkedSession = createArtboardLinkedSession({
             boardId: linked.boardId,
             boardPath: linked.boardPath,
@@ -508,13 +514,16 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
             linkedSession,
             sourcePath: linkedSourcePath,
             resolveProjectData: async () => {
-              const cachedSnapshot = get().managedSnapshots[item.id];
-              if (cachedSnapshot) {
+              const memorySnapshot = get().managedSnapshots[item.id] ?? cachedSnapshot;
+              if (memorySnapshot) {
                 return {
-                  projectData: cloneProjectSnapshot(cachedSnapshot),
+                  projectData: cloneProjectSnapshot(memorySnapshot),
                   projectFilePath: linkedSourcePath,
                   sourceKind: 'memory',
                 };
+              }
+              if (!linkedSourcePath) {
+                return null;
               }
               const projectData = await loadProjectSnapshotFromDesktopPath(linkedSourcePath);
               return {

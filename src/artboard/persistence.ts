@@ -2,6 +2,7 @@ import {
   appConfigDir,
   exists,
   getRuntimeAdapterKind,
+  invoke,
   join,
   mkdir,
   readTextFile,
@@ -25,7 +26,12 @@ import type {
   LoadDesktopBoardRuntimeOptions,
 } from '@/artboard/types';
 import { startArtboardPerf } from '@/artboard/perf';
-import { createEmptyBoard, resolvePreviewDataUrl } from '@/artboard/utils';
+import {
+  bytesToDataUrl,
+  createEmptyBoard,
+  dataUrlToBytes,
+  resolvePreviewDataUrl,
+} from '@/artboard/utils';
 
 const ARTBOARD_DB_NAME = 'sutu-artboards';
 const ARTBOARD_DB_VERSION = 1;
@@ -48,6 +54,34 @@ interface PersistedWebObjectRecord {
 
 interface ParsedBoardFile {
   board: ArtboardDocumentV1;
+}
+
+type SutuWriteMode = 'none' | 'dirty' | 'all';
+
+interface SutuPreviewPayload {
+  mimeType: string;
+  bytes: number[];
+}
+
+interface SutuBoardRuntimePayload {
+  board: ArtboardDocumentV1;
+  previews: Record<string, SutuPreviewPayload>;
+  managedSnapshots: Record<string, ProjectDataV2>;
+}
+
+interface SutuBoardSaveRequestPayload {
+  path: string;
+  board: ArtboardDocumentV1;
+  previews: Record<string, SutuPreviewPayload>;
+  managedSnapshots: Record<string, ProjectDataV2>;
+  managedSnapshotWriteMode: SutuWriteMode;
+  previewWriteMode: SutuWriteMode;
+  dirtyItemIds: string[];
+  dirtyPreviewItemIds: string[];
+}
+
+function isSutuBoardPath(path: string): boolean {
+  return path.toLowerCase().endsWith('.sutu');
 }
 
 function getStorage(): Storage | null {
@@ -121,6 +155,136 @@ async function readPersistedDesktopPreviewDataUrl(
   return await readTextFile(previewPath).catch(() => '');
 }
 
+function isTemporaryDesktopBoardPath(boardPath: string): boolean {
+  const lowerPath = boardPath.toLowerCase();
+  return lowerPath.includes('artboards') && lowerPath.includes('sessions');
+}
+
+function normalizeSutuBoardForWrite(board: ArtboardDocumentV1): ArtboardDocumentV1 {
+  return {
+    ...board,
+    updatedAtMs: Date.now(),
+    storageKind: 'desktop-file',
+    managedCanvasRoot: undefined,
+    previewRoot: undefined,
+    items: board.items.map((item) => {
+      if (item.source.ownership !== 'managed') {
+        return item;
+      }
+      return {
+        ...item,
+        source: {
+          ...item.source,
+          runtime: 'desktop-file',
+          path: undefined,
+        },
+      };
+    }),
+  };
+}
+
+function buildSutuPreviewPayloads(
+  previews: ArtboardRuntimeBoardState['previews']
+): Record<string, SutuPreviewPayload> {
+  const entries = Object.entries(previews)
+    .map(([itemId, entry]) => {
+      const decoded = dataUrlToBytes(entry.dataUrl);
+      if (!decoded) {
+        return null;
+      }
+      return [
+        itemId,
+        {
+          mimeType: decoded.mimeType,
+          bytes: Array.from(decoded.bytes),
+        },
+      ] as const;
+    })
+    .filter((entry): entry is readonly [string, SutuPreviewPayload] => entry !== null);
+  return Object.fromEntries(entries);
+}
+
+function resolveSutuRuntimePreviews(
+  board: ArtboardDocumentV1,
+  previews: Record<string, SutuPreviewPayload>
+): Record<string, ArtboardRuntimePreviewEntry> {
+  return Object.fromEntries(
+    board.items.map((item) => {
+      const payload = previews[item.id];
+      return [
+        item.id,
+        {
+          itemId: item.id,
+          dataUrl:
+            bytesToDataUrl(payload?.bytes, payload?.mimeType ?? 'application/octet-stream') ??
+            createPreviewPlaceholderEntry(item).dataUrl,
+        },
+      ] as const;
+    })
+  );
+}
+
+async function saveSutuBoardRuntime(
+  state: ArtboardRuntimeBoardState,
+  targetPath: string,
+  isTempPath: boolean,
+  options?: SaveDesktopBoardRuntimeOptions
+): Promise<ArtboardRuntimeBoardState> {
+  const boardForWrite = normalizeSutuBoardForWrite(state.board);
+  await invoke('save_sutu_board', {
+    request: {
+      path: targetPath,
+      board: boardForWrite,
+      previews: buildSutuPreviewPayloads(state.previews),
+      managedSnapshots: state.managedSnapshots,
+      managedSnapshotWriteMode: (options?.managedSnapshotWriteMode ?? 'all') as SutuWriteMode,
+      previewWriteMode: (options?.previewWriteMode ?? 'all') as SutuWriteMode,
+      dirtyItemIds: options?.dirtyItemIds ?? [],
+      dirtyPreviewItemIds: options?.dirtyPreviewItemIds ?? [],
+    } satisfies SutuBoardSaveRequestPayload,
+  });
+
+  return {
+    board: boardForWrite,
+    boardPath: targetPath,
+    isBoardTempPath: isTempPath,
+    previews: state.previews,
+    managedSnapshots: Object.fromEntries(
+      Object.entries(state.managedSnapshots).map(([itemId, snapshot]) => [
+        itemId,
+        cloneProjectSnapshot(snapshot),
+      ])
+    ),
+  };
+}
+
+async function loadSutuBoardRuntime(
+  boardPath: string,
+  includeManagedSnapshots: boolean
+): Promise<ArtboardRuntimeBoardState> {
+  const payload = await invoke<SutuBoardRuntimePayload>('load_sutu_board', {
+    path: boardPath,
+    includeManagedSnapshots,
+  });
+  const board: ArtboardDocumentV1 = {
+    ...payload.board,
+    storageKind: 'desktop-file',
+    managedCanvasRoot: undefined,
+    previewRoot: undefined,
+  };
+  return {
+    board,
+    boardPath,
+    isBoardTempPath: isTemporaryDesktopBoardPath(boardPath),
+    previews: resolveSutuRuntimePreviews(board, payload.previews),
+    managedSnapshots: Object.fromEntries(
+      Object.entries(payload.managedSnapshots).map(([itemId, snapshot]) => [
+        itemId,
+        cloneProjectSnapshot(snapshot),
+      ])
+    ),
+  };
+}
 function resolveDesktopRuntimeBoardShell(
   boardPath: string,
   board: ArtboardDocumentV1
@@ -145,8 +309,7 @@ function resolveDesktopRuntimeBoardShell(
       items: resolvedItems,
     },
     boardPath,
-    isBoardTempPath:
-      boardPath.toLowerCase().includes('artboards') && boardPath.toLowerCase().includes('sessions'),
+    isBoardTempPath: isTemporaryDesktopBoardPath(boardPath),
     previews: Object.fromEntries(
       resolvedItems.map((item) => [item.id, createPreviewPlaceholderEntry(item)])
     ),
@@ -285,7 +448,7 @@ export async function createTemporaryDesktopBoardPath(boardId: string): Promise<
   const relativeDir = 'artboards/sessions';
   const sessionDir = await join(configRoot, relativeDir);
   await mkdir(sessionDir, { recursive: true });
-  return await join(sessionDir, `${boardId}.sutuboard`);
+  return await join(sessionDir, `${boardId}.sutu`);
 }
 
 export async function saveDesktopBoardRuntime(
@@ -294,6 +457,9 @@ export async function saveDesktopBoardRuntime(
   isTempPath: boolean,
   options?: SaveDesktopBoardRuntimeOptions
 ): Promise<ArtboardRuntimeBoardState> {
+  if (isSutuBoardPath(targetPath)) {
+    return await saveSutuBoardRuntime(state, targetPath, isTempPath, options);
+  }
   const layout = computeDesktopBoardPathLayout(targetPath);
   await ensureDesktopBoardDirectories(layout);
   const dirtyItemIds = new Set(options?.dirtyItemIds ?? []);
@@ -386,6 +552,18 @@ export async function loadDesktopBoardRuntime(
     board_path: boardPath,
     hydrate_managed_snapshots: options?.hydrateManagedSnapshots === true,
   });
+  if (isSutuBoardPath(boardPath)) {
+    const runtimeBoard = await loadSutuBoardRuntime(
+      boardPath,
+      options?.hydrateManagedSnapshots === true
+    );
+    finishLoadBoardPerf({
+      item_count: runtimeBoard.board.items.length,
+      preview_count: Object.keys(runtimeBoard.previews).length,
+      managed_snapshot_count: Object.keys(runtimeBoard.managedSnapshots).length,
+    });
+    return runtimeBoard;
+  }
   const raw = await readTextFile(boardPath);
   const parsed = JSON.parse(raw) as ParsedBoardFile;
   const board = parsed.board ?? createEmptyBoard('desktop-file');
@@ -434,6 +612,15 @@ export async function loadDesktopBoardRuntimeShell(
   const finishLoadBoardPerf = startArtboardPerf('open board shell fast-path', {
     board_path: boardPath,
   });
+  if (isSutuBoardPath(boardPath)) {
+    const runtimeBoard = await loadSutuBoardRuntime(boardPath, true);
+    finishLoadBoardPerf({
+      item_count: runtimeBoard.board.items.length,
+      preview_count: Object.keys(runtimeBoard.previews).length,
+      managed_snapshot_count: Object.keys(runtimeBoard.managedSnapshots).length,
+    });
+    return runtimeBoard;
+  }
   const raw = await readTextFile(boardPath);
   const parsed = JSON.parse(raw) as ParsedBoardFile;
   const board = parsed.board ?? createEmptyBoard('desktop-file');
@@ -450,6 +637,9 @@ export async function hydrateDesktopBoardPreviews(
   boardPath: string,
   board: ArtboardDocumentV1
 ): Promise<Record<string, ArtboardRuntimePreviewEntry>> {
+  if (isSutuBoardPath(boardPath)) {
+    return (await loadSutuBoardRuntime(boardPath, false)).previews;
+  }
   const layout = computeDesktopBoardPathLayout(boardPath);
   const entries = await Promise.all(
     board.items.map(async (item) => {

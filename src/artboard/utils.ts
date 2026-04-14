@@ -314,3 +314,43 @@ export function getDefaultGridSize(): number {
 export function replaceItem(items: ArtboardItemV1[], nextItem: ArtboardItemV1): ArtboardItemV1[] {
   return items.map((item) => (item.id === nextItem.id ? nextItem : item));
 }
+
+function decodeBase64ToBytes(value: string): Uint8Array {
+  const maybeBuffer = (
+    globalThis as {
+      Buffer?: { from: (input: string, encoding: string) => Uint8Array };
+    }
+  ).Buffer;
+  if (maybeBuffer) {
+    return Uint8Array.from(maybeBuffer.from(value, 'base64'));
+  }
+  const binary = atob(value);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return bytes;
+}
+
+export function dataUrlToBytes(dataUrl: string): { mimeType: string; bytes: Uint8Array } | null {
+  if (!dataUrl.startsWith('data:')) {
+    return null;
+  }
+  const commaIndex = dataUrl.indexOf(',');
+  if (commaIndex < 0) {
+    return null;
+  }
+  const header = dataUrl.slice(5, commaIndex);
+  const payload = dataUrl.slice(commaIndex + 1);
+  const mimeType = header.split(';', 1)[0] || 'application/octet-stream';
+  const isBase64 = header.includes(';base64');
+
+  if (isBase64) {
+    return { mimeType, bytes: decodeBase64ToBytes(payload) };
+  }
+
+  return {
+    mimeType,
+    bytes: new TextEncoder().encode(decodeURIComponent(payload)),
+  };
+}
