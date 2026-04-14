@@ -1,6 +1,7 @@
 > 日期：2026-04-13  
 > 状态：Draft v1，待确认  
 > 计划置信度：0.92（高）  
+> 关联文档：[2026-04-14-sutu-sqlite-schema-design.md](./2026-04-14-sutu-sqlite-schema-design.md)  
 > 一句话结论：Sutu 应直接引入统一的 `.sutu` SQLite 工作文件作为桌面主工作格式，把 ORA/PSD 降级为导入导出兼容格式；同时将 “返回 artboard” 重构为“先更新 UI 和内存 head，再后台持久化”的两阶段提交。
 
 ---
@@ -93,7 +94,8 @@
    - 阶段 A：立即更新界面与内存状态
    - 阶段 B：后台持久化与补偿
 5. 定义 ORA/PSD 与 `.sutu` 的角色分工。
-6. 给出分阶段落地计划、风险控制、验收标准和测试矩阵。
+6. 冻结 `.sutu` 的“源语义数据 vs 渲染缓存数据”双层模型，确保未来可扩展到文字图层、调整图层等非 raster 图层。
+7. 给出分阶段落地计划、风险控制、验收标准和测试矩阵。
 
 ## 3.2 非目标
 
@@ -104,6 +106,7 @@
 3. 不在 v1 实现跨设备云同步。
 4. 不在 v1 实现 tile 级去噪、视频式时序压缩或高级 delta codec。
 5. 不在 v1 改造现有 undo/redo 语义为数据库日志回放；undo/redo 仍可继续保持内存优先。
+6. 不要求 v1 立即实现 Photoshop 级文字图层、调整图层、矢量形状图层或智能对象；但 schema 必须从第一版起为这些图层类型保留稳定扩展位。
 
 ---
 
@@ -200,6 +203,12 @@
    界面更新不等待后台持久化完成。
 5. **外部格式异步化**
    ORA/PSD 同步不阻塞主工作流。
+6. **源语义数据与渲染缓存分离**
+   `.sutu` 不能只保存最终像素结果；任何未来可编辑的高阶图层都必须有自己的源语义数据，tile/blob 体系只承担渲染缓存职责。
+7. **layer 是 stack node，不等于 raster bitmap**
+   raster 只是图层类型之一；text、adjustment、group、mask 等都必须被视为一等 stack node。
+8. **v1 raster-first，schema non-raster-ready**
+   首版实现可以只先打通 raster 主线，但 schema 设计不能假设“所有 layer 都直接拥有像素 tile 作为唯一真相”。
 
 ## 5.3 并发与事务原则
 
@@ -230,12 +239,16 @@ v1 建议冻结以下规则：
 3. `artboard_items`
 4. `canvases`
 5. `layers`
-6. `tile_blobs`
-7. `layer_tile_heads`
-8. `previews`
-9. `commits`
-10. `commit_changed_tiles`
-11. `external_sync_targets`
+6. `raster_layers`
+7. `text_layers`
+8. `adjustment_layers`
+9. `layer_masks`
+10. `tile_blobs`
+11. `layer_tile_heads`
+12. `previews`
+13. `commits`
+14. `commit_changed_tiles`
+15. `external_sync_targets`
 
 这组实体不是为了“数据库看起来完整”，而是为了把当前分散在：
 
@@ -245,6 +258,23 @@ v1 建议冻结以下规则：
 - workspace checkpoint
 
 这些不同语义里的信息收束到同一套可事务化管理的模型中。
+
+### 6.1.1 扩展模型：源语义层与渲染缓存层
+
+为了支持未来的 Photoshop 类高阶图层，`.sutu` 必须从 v1 起采用双层模型：
+
+1. **源语义层（source-of-truth）**
+   - 记录图层真正的可编辑定义
+   - 例如 raster 内容、text 内容与样式、adjustment 参数、mask 关系、clipping 关系
+2. **渲染缓存层（materialized render cache）**
+   - 记录当前图层或节点图计算后的 tile 结果
+   - 用于快速显示、快速返回、快速恢复
+
+这条约束非常关键，因为：
+
+1. 文字图层的“真相”是文本内容和排版样式，不是最终像素。
+2. 调整图层的“真相”是调整类型和参数，不是它影响下方图层后的结果像素。
+3. 如果 v1 把 tile 当成所有图层的唯一真相，未来扩 text/adjustment 会面临结构性重构。
 
 ## 6.2 `project_meta`
 
@@ -336,6 +366,8 @@ v1 建议冻结以下规则：
 - `layer_order`
 - `name`
 - `layer_type`
+- `source_kind`
+- `source_payload_ref`
 - `visible`
 - `locked`
 - `opacity`
@@ -343,15 +375,117 @@ v1 建议冻结以下规则：
 - `offset_x`
 - `offset_y`
 - `is_background`
+- `mask_ref`
+- `clip_group_id`
+- `render_cache_revision`
 - `revision`
 - `created_at_ms`
 - `updated_at_ms`
 
-v1 可以继续只重点支持 raster layer，其他 layer type 可以先保留元数据扩展位。
+这里要明确：
+
+1. `layers` 是统一图层头表，不负责承载某种图层的全部源数据。
+2. `layer_type` 至少需要可扩展到：
+   - `raster`
+   - `text`
+   - `adjustment`
+   - `group`
+   - `mask`
+3. `source_kind/source_payload_ref` 用于把 layer 头与具体 source 表关联起来。
+4. `render_cache_revision` 用于标记当前 layer 的缓存是否失效，而不是把 tile 当作唯一真相。
+
+v1 可以继续只重点实现 raster layer 主线，但 schema 不能把未来 text/adjustment layer 的路径堵死。
+
+### 6.6.1 `raster_layers`
+
+职责：记录 raster 图层源数据。
+
+v1 建议字段：
+
+- `layer_id`
+- `content_kind`
+- `current_content_ref`
+- `created_at_ms`
+- `updated_at_ms`
+
+说明：
+
+1. 对 raster layer 来说，源数据最终仍可由 tile/blob 表达。
+2. 但表意上应把它归入 source 层，而不是让 `layers` 直接等于缓存。
+
+### 6.6.2 `text_layers`
+
+职责：为未来文字图层保留一等 source payload。
+
+建议字段：
+
+- `layer_id`
+- `text_content`
+- `font_family`
+- `font_postscript_name`
+- `font_size`
+- `font_weight`
+- `letter_spacing`
+- `line_height`
+- `paragraph_style`
+- `text_box`
+- `transform_matrix`
+- `fill_style`
+- `stroke_style`
+- `layout_engine_version`
+- `created_at_ms`
+- `updated_at_ms`
+
+说明：
+
+1. 文字图层的真相是文本与排版样式。
+2. tile 只保存文字排版后的渲染缓存。
+3. 未来若做字体嵌入、路径文字、竖排、富文本，都应在这一路上扩展，而不是反推像素。
+
+### 6.6.3 `adjustment_layers`
+
+职责：为未来调整图层保留一等 source payload。
+
+建议字段：
+
+- `layer_id`
+- `adjustment_type`
+- `params_json`
+- `target_scope`
+- `clip_to_below`
+- `param_revision`
+- `created_at_ms`
+- `updated_at_ms`
+
+说明：
+
+1. 调整图层的真相是“操作类型 + 参数”，不是结果像素。
+2. tile 只缓存该调整节点在当前依赖关系下的输出结果。
+3. 未来若支持 `levels/curves/hue-saturation/gradient-map` 等，都应走这一路。
+
+### 6.6.4 `layer_masks`
+
+职责：表达图层蒙版、矢量蒙版或后续的裁剪关系。
+
+建议字段：
+
+- `mask_id`
+- `owner_layer_id`
+- `mask_type`
+- `source_payload_ref`
+- `visible`
+- `enabled`
+- `created_at_ms`
+- `updated_at_ms`
+
+说明：
+
+1. text/adjustment/group layer 都可能需要 mask。
+2. 先把 mask 作为一等对象抽出来，比把它硬塞进 raster path 更稳。
 
 ## 6.7 `tile_blobs`
 
-职责：存 tile 二进制内容。
+职责：存渲染缓存 tile 二进制内容。
 
 建议字段：
 
@@ -371,10 +505,11 @@ v1 可以继续只重点支持 raster layer，其他 layer type 可以先保留�
    - 预留后续 `delta_rgba_zstd`
 2. `content_hash` 用于去重和 GC。
 3. `payload` 是实际 tile 数据。
+4. `tile_blobs` 是缓存层，不是所有图层类型的唯一真相。
 
 ## 6.8 `layer_tile_heads`
 
-职责：表示某个 layer 在当前 head 下每个 tile 坐标指向哪个 blob。
+职责：表示某个 layer 或节点在当前 head 下每个 tile 坐标指向哪个缓存 blob。
 
 建议字段：
 
@@ -386,8 +521,14 @@ v1 可以继续只重点支持 raster layer，其他 layer type 可以先保留�
 - `commit_id`
 - `updated_at_ms`
 
-这是 v1 最关键的表。  
-它把“当前图层状态”从“整层一张 PNG”改成了“tile 头指针集合”。
+这是 v1 最关键的缓存表。  
+它把“当前可显示结果”从“整层一张 PNG”改成了“tile 头指针集合”。
+
+要特别强调：
+
+1. 对 raster layer，它可以直接接近源数据表达。
+2. 对 text/adjustment layer，它只是 materialized render cache。
+3. 因此 schema 和代码都不能把 `layer_tile_heads` 误用为所有 layer type 的 source-of-truth。
 
 索引要求在 v1 就应冻结：
 
@@ -717,12 +858,14 @@ preview 生成策略也应在 v1 明确：
 1. 冻结 `.sutu` 扩展名与对外语义。
 2. 冻结 SQLite schema v1。
 3. 冻结 ORA/PSD 与 `.sutu` 的角色边界。
+4. 冻结 layer header、source tables、render cache 三者之间的职责边界。
 
 产出：
 
 1. 本设计文档定稿
 2. schema 草图
 3. 用户可见菜单和状态语义草图
+4. text/adjustment layer 扩展约束清单
 
 ## Phase 1：最小可用 `.sutu` 容器
 
@@ -731,6 +874,7 @@ preview 生成策略也应在 v1 明确：
 1. 新建 `.sutu` 文件
 2. 写入 project_meta、artboard、canvas、layer 基础表
 3. 支持单 canvas + 单 artboard 的基本读写
+4. 在代码结构中落地 `layers -> source tables -> render cache` 的基本分层
 
 不做：
 
@@ -766,6 +910,7 @@ v1 建议简化为：
 1. 统一 dirty tile 采集接口
 2. 建立 tile blob 和 head 更新事务
 3. 建立 preview 二进制写入
+4. 明确 raster source 与 render cache 的边界，避免后续 text/adjustment 被硬绑到 raster path
 
 ## Phase 2.5：性能压测与大文件验证
 
@@ -821,6 +966,14 @@ v1 建议简化为：
 
 1. v1 先只支持 raster layer 主线。
 2. 复杂扩展位预留，但不要求首版全部落地。
+
+## 11.1.1 风险：v1 实现偷懒后把 schema 固化成“只有 raster”
+
+缓解：
+
+1. `layers` 只做头表，不承载全部 source 真相。
+2. `text_layers/adjustment_layers/layer_masks` 在 schema 上先占位，即使 v1 不接 UI。
+3. code review 时把“tile 是否被误当成唯一真相”列为单独检查项。
 
 ## 11.2 风险：UI 已切回，但后台保存失败
 
@@ -911,6 +1064,7 @@ v1 建议简化为：
 2. preview 作为二进制 blob 存储，不再以 txt data URL 落地。
 3. `.sutu` 文件在异常退出后可以恢复到最近成功 commit。
 4. 持续写入后文件体积增长可被 GC/VACUUM 控制，不出现长期不可回收膨胀。
+5. schema 可以表达非 raster 图层的 source payload，而无需推翻 tile/cache 主结构。
 
 ## 12.3 正确性验收
 
@@ -918,6 +1072,7 @@ v1 建议简化为：
 2. tile 级保存不会引入像素错误或透明度偏差。
 3. 后台保存失败时，用户能感知且可补偿。
 4. 单文件多实例冲突时行为明确且可预测。
+5. 未来新增 text/adjustment layer 时，不需要把 `layer_tile_heads/tile_blobs` 从缓存层改造成唯一真相层。
 
 ---
 
@@ -931,5 +1086,16 @@ v1 建议简化为：
    - 单 canvas
    - 单 layer
    - 单 tile 写入和恢复
+
+下一份 schema 详细设计文档中，应把以下内容一并冻结：
+
+1. `layers` 头表与 `raster_layers/text_layers/adjustment_layers/layer_masks` 的关系
+2. text layer 的最小 source payload 字段集合
+3. adjustment layer 的最小参数模型与失效规则入口
+4. render cache 失效与重建如何不污染 source-of-truth 语义
+
+这份详细 schema 设计现已落在：
+
+1. [2026-04-14-sutu-sqlite-schema-design.md](./2026-04-14-sutu-sqlite-schema-design.md)
 
 这样可以先把最大的体验风险和最大的存储风险分别验证，再进入完整迁移。
