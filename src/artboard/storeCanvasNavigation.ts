@@ -56,6 +56,23 @@ interface ArtboardStoreCanvasState {
 interface PersistCurrentBoardStateFn {
   (writeMode: ArtboardDesktopSnapshotWriteMode, trigger: 'internal' | 'explicit'): Promise<boolean>;
 }
+async function buildReturnSnapshotBeforeModeSwitch(itemId: string): Promise<ProjectDataV2> {
+  const finishSnapshotBuildPerf = startArtboardPerf('return click -> prebuild snapshot', {
+    item_id: itemId,
+  });
+  const snapshot = await buildCurrentProjectSnapshot({
+    includeThumbnail: true,
+    includeFlattenedImage: false,
+  });
+  console.info('[artboard-save-debug] prebuilt return snapshot before mode switch', {
+    itemId,
+    width: snapshot.width,
+    height: snapshot.height,
+    layerCount: snapshot.layers.length,
+  });
+  finishSnapshotBuildPerf({ layer_count: snapshot.layers.length });
+  return snapshot;
+}
 
 export async function enterSelectedCanvasAction(args: {
   get: () => ArtboardStoreCanvasState;
@@ -63,8 +80,9 @@ export async function enterSelectedCanvasAction(args: {
   selectedItem: ArtboardItemV1 | null;
   persistCurrentBoardState: PersistCurrentBoardStateFn;
   cancelPendingAutosave: () => void;
+  schedulePersistRetry: () => void;
 }): Promise<boolean> {
-  let state = args.get();
+  const state = args.get();
   const board = state.currentBoard;
   const selectedItem = args.selectedItem;
   if (!board || !selectedItem) {
@@ -76,35 +94,48 @@ export async function enterSelectedCanvasAction(args: {
   if (state.returnCommitState !== 'idle') {
     return false;
   }
+
   args.cancelPendingAutosave();
   args.set({
-    canvasEntryState: 'persisting-board',
     canvasHydrationError: null,
   });
-  if (getCurrentRuntimeKind() === 'tauri') {
-    const shouldWriteManagedSnapshot =
-      state.isBoardTempPath ||
-      !selectedItem.source.path ||
-      Boolean(state.dirtyManagedItemIds[selectedItem.id]);
-    const persisted = await args.persistCurrentBoardState(
-      shouldWriteManagedSnapshot ? 'all' : 'none',
-      'internal'
-    );
-    if (!persisted) {
-      args.set({
-        canvasEntryState: 'idle',
-      });
-      return false;
-    }
-    state = args.get();
-  }
+
   const refreshedItem =
     state.currentBoard?.items.find((item) => item.id === selectedItem.id) ?? selectedItem;
   const sourcePath = refreshedItem.source.path ?? null;
   const sourceWebObjectId = refreshedItem.source.webObjectId ?? null;
+  const runtime = getCurrentRuntimeKind();
+  const boardPath = args.get().currentBoardPath;
+  const shouldDeferBackgroundPersist =
+    runtime === 'tauri' &&
+    Boolean(boardPath && isSutuBoardPath(boardPath)) &&
+    !args.get().managedSnapshots[refreshedItem.id];
+  let backgroundPersistStarted = false;
+  const startBackgroundPersist = () => {
+    if (runtime !== 'tauri' || backgroundPersistStarted) {
+      return;
+    }
+    backgroundPersistStarted = true;
+    const latestState = args.get();
+    const shouldWriteManagedSnapshot =
+      latestState.isBoardTempPath ||
+      !refreshedItem.source.path ||
+      Boolean(latestState.dirtyManagedItemIds[refreshedItem.id]);
+    void args
+      .persistCurrentBoardState(shouldWriteManagedSnapshot ? 'all' : 'none', 'internal')
+      .then((persisted) => {
+        if (!persisted) {
+          args.schedulePersistRetry();
+        }
+      })
+      .catch((error) => {
+        console.error('[artboard] background board persist during enter failed', error);
+        args.schedulePersistRetry();
+      });
+  };
   const linkedSession = createArtboardLinkedSession({
     boardId: board.boardId,
-    boardPath: args.get().currentBoardPath,
+    boardPath,
     itemId: refreshedItem.id,
     viewport: args.get().currentBoard?.viewport ?? board.viewport,
     selectedItemId: refreshedItem.id,
@@ -113,6 +144,9 @@ export async function enterSelectedCanvasAction(args: {
     sourceWebObjectId,
     sourceFormat: refreshedItem.source.format,
     isBoardTempPath: args.get().isBoardTempPath,
+  });
+  const finishModeSwitchPerf = startArtboardPerf('enter click -> mode switch', {
+    item_id: refreshedItem.id,
   });
   activateLinkedCanvasEntry({
     get: args.get,
@@ -130,23 +164,27 @@ export async function enterSelectedCanvasAction(args: {
         };
       }
 
-      const runtime = getCurrentRuntimeKind();
-      const boardPath = args.get().currentBoardPath;
       if (runtime === 'tauri' && boardPath && isSutuBoardPath(boardPath)) {
-        const projectData = await loadManagedSnapshotFromSutuBoard(boardPath, refreshedItem.id);
-        if (projectData) {
-          const latestState = args.get();
-          args.set({
-            managedSnapshots: {
-              ...latestState.managedSnapshots,
-              [refreshedItem.id]: cloneProjectSnapshot(projectData),
-            },
-          });
-          return {
-            projectData,
-            projectFilePath: sourcePath,
-            sourceKind: 'disk' as const,
-          };
+        try {
+          const projectData = await loadManagedSnapshotFromSutuBoard(boardPath, refreshedItem.id);
+          if (projectData) {
+            const latestState = args.get();
+            args.set({
+              managedSnapshots: {
+                ...latestState.managedSnapshots,
+                [refreshedItem.id]: cloneProjectSnapshot(projectData),
+              },
+            });
+            return {
+              projectData,
+              projectFilePath: sourcePath,
+              sourceKind: 'disk' as const,
+            };
+          }
+        } finally {
+          if (shouldDeferBackgroundPersist) {
+            startBackgroundPersist();
+          }
         }
       }
 
@@ -161,6 +199,12 @@ export async function enterSelectedCanvasAction(args: {
       return null;
     },
   });
+  finishModeSwitchPerf({ status: 'success' });
+
+  if (!shouldDeferBackgroundPersist) {
+    startBackgroundPersist();
+  }
+
   void persistRecentBoardReference({
     runtime: getCurrentRuntimeKind(),
     boardPath: args.get().currentBoardPath,
@@ -188,7 +232,7 @@ export async function returnToBoardAction(args: {
   }
   const runtime = getCurrentRuntimeKind();
   const documentState = useDocumentStore.getState();
-  const finishFastReturnPerf = startArtboardPerf('return to board total', {
+  const finishReturnPerf = startArtboardPerf('return to board total', {
     item_id: item.id,
   });
   if (
@@ -224,32 +268,16 @@ export async function returnToBoardAction(args: {
       boardId: args.get().currentBoard?.boardId ?? null,
       linkedSession: null,
     });
-    finishFastReturnPerf({ status: 'success', path: 'fast' });
+    finishReturnPerf({ status: 'success', path: 'fast' });
     return true;
   }
 
-  let initialSnapshot: ProjectDataV2;
   const dirtyTileSnapshot = getCanvasDirtyTileSnapshot();
-  try {
-    console.info('[artboard] preparing return snapshot before mode switch', {
-      itemId: item.id,
-    });
-    initialSnapshot = await buildCurrentProjectSnapshot({
-      includeThumbnail: true,
-      includeFlattenedImage: false,
-    });
-    console.info('[artboard] prepared return snapshot before mode switch', {
-      itemId: item.id,
-      layerCount: initialSnapshot.layers.length,
-      width: initialSnapshot.width,
-      height: initialSnapshot.height,
-    });
-  } catch (error) {
-    console.error('[artboard] failed to prepare return snapshot before mode switch', error);
-    finishFastReturnPerf({ status: 'failed', path: 'pre-return-snapshot' });
-    return false;
-  }
+  const initialSnapshot = await buildReturnSnapshotBeforeModeSwitch(item.id);
 
+  const finishModeSwitchPerf = startArtboardPerf('return click -> mode switch', {
+    item_id: item.id,
+  });
   args.set({
     appMode: 'artboard-browse',
     currentBoard: {
@@ -267,6 +295,7 @@ export async function returnToBoardAction(args: {
     returnCommitItemId: item.id,
     returnCommitError: null,
   });
+  finishModeSwitchPerf({ status: 'success' });
 
   void persistRecentBoardReference({
     runtime,
@@ -283,11 +312,11 @@ export async function returnToBoardAction(args: {
     itemId: item.id,
     linkedSession,
     dirtyTileSnapshot,
-    initialSnapshot,
     pendingResizeSync: state.pendingResizeSync,
     persistBoard: async () => ({
       saved: await args.persistCurrentBoardState('all', 'internal'),
     }),
+    initialSnapshot,
     schedulePersistRetry: args.schedulePersistRetry,
   });
   return true;

@@ -29,6 +29,7 @@
   position: absolute;
   inset: 0;
   transform-origin: top left;
+  will-change: transform;
 }
 
 .artboard-item {

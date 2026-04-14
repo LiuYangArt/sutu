@@ -58,6 +58,7 @@ import {
 } from '@/artboard/utils';
 import { buildMaterializedRuntimeBoardPatch } from '@/artboard/storeMaterialize';
 import { getCanvasDirtyTileSnapshot } from '@/stores/canvasDirtyTiles';
+import { enqueueArtboardPersistJob, type ArtboardPersistTrigger } from '@/artboard/persistQueue';
 const AUTOSAVE_DELAY_MS = 400;
 const DESKTOP_BOARD_FILE_NAME = 'untitled-artboard.sutu';
 const DESKTOP_BOARD_FILE_FILTERS = [{ name: 'Sutu Workspace', extensions: ['sutu'] }];
@@ -71,8 +72,7 @@ interface WorkspaceSize {
   height: number;
 }
 
-type ArtboardSaveTrigger = 'explicit' | 'internal';
-
+type ArtboardSaveTrigger = ArtboardPersistTrigger;
 interface ArtboardState {
   appMode: AppMode;
   currentBoard: ArtboardDocumentV1 | null;
@@ -289,7 +289,7 @@ function shouldPreserveNavigationState(
   );
 }
 
-async function persistCurrentBoardState(
+async function persistCurrentBoardStateNow(
   get: () => ArtboardState,
   set: (partial: Partial<ArtboardState>) => void,
   saveAs: boolean,
@@ -337,6 +337,19 @@ async function persistCurrentBoardState(
       const dirtyManagedIds = Object.keys(state.dirtyManagedItemIds);
       const dirtyPreviewIds = Object.keys(state.dirtyPreviewItemIds);
       const dirtyTilesByItem = collectDirtyTilesByItem(state);
+      const isSutuTarget = isSutuBoardPath(targetPath);
+      console.info('[artboard-save-debug] persist board request', {
+        trigger,
+        writeMode,
+        targetPath,
+        previousTargetPath,
+        isSutuTarget,
+        managedSnapshotWriteMode,
+        previewWriteMode,
+        dirtyManagedIds,
+        dirtyPreviewIds,
+        dirtyTileItemIds: Object.keys(dirtyTilesByItem),
+      });
       const runtimeBoard = await saveDesktopBoardRuntime(
         {
           board: state.currentBoard,
@@ -443,6 +456,20 @@ async function persistCurrentBoardState(
   }
 }
 const initialPersistedArtboardSession = loadPersistedArtboardSession();
+
+async function persistCurrentBoardState(
+  get: () => ArtboardState,
+  set: (partial: Partial<ArtboardState>) => void,
+  saveAs: boolean,
+  writeMode: ArtboardDesktopSnapshotWriteMode = 'all',
+  trigger: ArtboardSaveTrigger = 'explicit'
+): Promise<boolean> {
+  return await enqueueArtboardPersistJob(
+    { saveAs, writeMode, trigger },
+    async (job) =>
+      await persistCurrentBoardStateNow(get, set, job.saveAs, job.writeMode, job.trigger)
+  );
+}
 export const useArtboardStore = create<ArtboardState>((set, get) => ({
   appMode: resolveStartupArtboardAppMode(initialPersistedArtboardSession),
   currentBoard: null,
@@ -922,6 +949,7 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
       persistCurrentBoardState: async (writeMode, trigger) =>
         await persistCurrentBoardState(get, set, false, writeMode, trigger),
       cancelPendingAutosave: () => clearAutosaveTimer(),
+      schedulePersistRetry: () => scheduleAutosave(get, 'all'),
     }),
   returnToBoard: async () =>
     await returnToBoardAction({

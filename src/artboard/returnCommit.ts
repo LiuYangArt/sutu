@@ -5,6 +5,7 @@ import {
   saveProjectSnapshotToTarget,
 } from '@/artboard/projectBridge';
 import { startArtboardPerf } from '@/artboard/perf';
+import { isSutuBoardPath } from '@/artboard/persistence';
 import type {
   ArtboardDocumentV1,
   ArtboardItemSyncStatusMap,
@@ -114,6 +115,23 @@ function setItemSyncStatus(
       error,
       updatedAtMs: Date.now(),
     },
+  };
+}
+function resolveManagedSnapshotRewriteDecision(args: {
+  runtime: RuntimeKind;
+  linkedSession: ArtboardLinkedSessionState;
+}): {
+  isSutuBoardSession: boolean;
+  shouldRewriteManagedSnapshot: boolean;
+} {
+  const isSutuBoardSession =
+    args.runtime === 'tauri' &&
+    !!args.linkedSession.boardPath &&
+    isSutuBoardPath(args.linkedSession.boardPath);
+  return {
+    isSutuBoardSession,
+    shouldRewriteManagedSnapshot:
+      args.runtime !== 'tauri' || !args.linkedSession.sourcePath || isSutuBoardSession,
   };
 }
 function isReturnCommitActive(
@@ -320,7 +338,20 @@ export async function startBackgroundReturnCommit(args: {
       snapshot,
       pendingResizeSync: args.pendingResizeSync,
     });
-    const shouldRewriteManagedSnapshot = args.runtime !== 'tauri' || !args.linkedSession.sourcePath;
+    const { isSutuBoardSession, shouldRewriteManagedSnapshot } =
+      resolveManagedSnapshotRewriteDecision({
+        runtime: args.runtime,
+        linkedSession: args.linkedSession,
+      });
+
+    console.info('[artboard-save-debug] return commit snapshot persist routing', {
+      itemId: args.itemId,
+      runtime: args.runtime,
+      boardPath: args.linkedSession.boardPath,
+      sourcePath: args.linkedSession.sourcePath,
+      isSutuBoardSession,
+      shouldRewriteManagedSnapshot,
+    });
 
     args.set({
       currentBoard: nextBoard,

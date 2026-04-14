@@ -102,7 +102,7 @@ function App() {
   const linkedSession = useArtboardStore((s) => s.linkedSession);
   const canvasEntryState = useArtboardStore((s) => s.canvasEntryState);
   const canvasHydrationError = useArtboardStore((s) => s.canvasHydrationError);
-  const returnCommitState = useArtboardStore((s) => s.returnCommitState);
+
   const autosaveIntervalMinutes = useSettingsStore((s) => s.general.autosaveIntervalMinutes);
   const enableContinuousWebDraftAutosave = useSettingsStore(
     (s) => s.general.enableContinuousWebDraftAutosave
@@ -913,16 +913,7 @@ function App() {
   return (
     <div className="app">
       {appMode === 'artboard-browse' ? (
-        <>
-          <ArtboardWorkspace />
-          {returnCommitState !== 'idle' ? (
-            <Suspense fallback={null}>
-              <main className="workspace workspace--background-canvas" aria-hidden="true">
-                <LazyCanvas />
-              </main>
-            </Suspense>
-          ) : null}
-        </>
+        <ArtboardWorkspace />
       ) : (
         <>
           <Suspense fallback={null}>
@@ -932,7 +923,8 @@ function App() {
             <Suspense fallback={canvasLoadingFallback}>
               <LazyCanvas />
             </Suspense>
-            {linkedSession && canvasEntryState !== 'ready' ? (
+            {linkedSession &&
+            (canvasEntryState === 'hydrating-layers' || canvasEntryState === 'failed') ? (
               <div
                 className={`canvas-entry-overlay ${canvasEntryState === 'failed' ? 'is-error' : ''}`}
               >

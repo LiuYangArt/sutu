@@ -1,0 +1,216 @@
+import { describe, expect, it, vi } from 'vitest';
+import type { ProjectDataV2 } from '@/platform/formats/types';
+import type {
+  ArtboardDocumentV1,
+  ArtboardItemSyncStatusMap,
+  ArtboardLinkedSessionState,
+  ArtboardReturnCommitState,
+} from '@/artboard/types';
+
+const mocks = vi.hoisted(() => ({
+  buildCurrentProjectSnapshot: vi.fn(),
+  saveProjectSnapshotToTarget: vi.fn(async () => {}),
+  documentSetDirty: vi.fn(),
+}));
+
+vi.mock('@/artboard/projectBridge', () => ({
+  buildCurrentProjectSnapshot: mocks.buildCurrentProjectSnapshot,
+  cloneProjectSnapshot: vi.fn((snapshot: ProjectDataV2) => structuredClone(snapshot)),
+  getSnapshotDimensions: vi.fn((snapshot: ProjectDataV2) => ({
+    width: snapshot.width,
+    height: snapshot.height,
+    dpi: snapshot.dpi,
+  })),
+  saveProjectSnapshotToTarget: mocks.saveProjectSnapshotToTarget,
+}));
+
+vi.mock('@/artboard/perf', () => ({
+  startArtboardPerf: vi.fn(() => vi.fn()),
+}));
+
+vi.mock('@/artboard/persistence', () => ({
+  isSutuBoardPath: vi.fn((path: string) => path.toLowerCase().endsWith('.sutu')),
+}));
+
+vi.mock('@/stores/document', () => ({
+  useDocumentStore: {
+    getState: vi.fn(() => ({
+      setDirty: mocks.documentSetDirty,
+    })),
+  },
+}));
+
+import { startBackgroundReturnCommit } from '@/artboard/returnCommit';
+
+type TestState = {
+  currentBoard: ArtboardDocumentV1 | null;
+  currentBoardPath: string | null;
+  previewUrls: Record<string, string>;
+  managedSnapshots: Record<string, ProjectDataV2>;
+  dirtyManagedItemIds: Record<string, true>;
+  dirtyPreviewItemIds: Record<string, true>;
+  pendingDirtyTilesByItem: Record<string, Record<string, Array<{ x: number; y: number }>>>;
+  itemSyncStatuses: ArtboardItemSyncStatusMap;
+  returnCommitState: ArtboardReturnCommitState;
+  returnCommitItemId: string | null;
+  returnCommitError: string | null;
+};
+
+function createBoard(sourcePath: string | null): ArtboardDocumentV1 {
+  return {
+    version: 1,
+    boardId: 'board-1',
+    title: 'Board',
+    viewport: { scale: 1, offsetX: 0, offsetY: 0 },
+    storageKind: 'desktop-file',
+    items: [
+      {
+        id: 'item-1',
+        kind: 'canvas',
+        name: 'Canvas 1',
+        source: {
+          ownership: 'managed',
+          runtime: 'desktop-file',
+          path: sourcePath ?? undefined,
+          format: 'ora',
+        },
+        documentSize: { width: 640, height: 360, dpi: 72 },
+        transform: { x: 10, y: 20, scale: 1 },
+        preview: {
+          cacheKey: 'preview-1',
+          width: 640,
+          height: 360,
+          updatedAtMs: 1,
+          sourceVersion: null,
+        },
+      },
+    ],
+    lastOpenedItemId: 'item-1',
+    snapEnabled: false,
+    gridEnabled: false,
+    createdAtMs: 1,
+    updatedAtMs: 1,
+  };
+}
+
+function createSnapshot(): ProjectDataV2 {
+  return {
+    width: 800,
+    height: 600,
+    dpi: 144,
+    layers: [
+      {
+        id: 'layer-1',
+        name: 'Layer 1',
+        type: 'raster',
+        visible: true,
+        locked: false,
+        opacity: 1,
+        blendMode: 'normal',
+        isBackground: false,
+        offsetX: 0,
+        offsetY: 0,
+        layerPngBytes: [1, 2, 3],
+      },
+    ],
+    thumbnailPngBytes: [9, 9, 9],
+  };
+}
+
+function createLinkedSession(
+  boardPath: string,
+  sourcePath: string | null
+): ArtboardLinkedSessionState {
+  return {
+    boardId: 'board-1',
+    boardPath,
+    itemId: 'item-1',
+    viewport: { scale: 1, offsetX: 0, offsetY: 0 },
+    selectedItemId: 'item-1',
+    storageKind: 'desktop-file',
+    sourcePath,
+    sourceWebObjectId: null,
+    sourceFormat: 'ora',
+    isBoardTempPath: false,
+  };
+}
+
+function createState(boardPath: string, sourcePath: string | null): TestState {
+  return {
+    currentBoard: createBoard(sourcePath),
+    currentBoardPath: boardPath,
+    previewUrls: {
+      'item-1': 'data:image/png;base64,OLD=',
+    },
+    managedSnapshots: {},
+    dirtyManagedItemIds: {},
+    dirtyPreviewItemIds: {},
+    pendingDirtyTilesByItem: {},
+    itemSyncStatuses: {},
+    returnCommitState: 'building-snapshot',
+    returnCommitItemId: 'item-1',
+    returnCommitError: null,
+  };
+}
+
+describe('returnCommit managed snapshot routing', () => {
+  it('keeps managed snapshot dirty for sutu boards even when a legacy source path exists', async () => {
+    const boardPath = 'C:/boards/board.sutu';
+    const sourcePath = 'C:/boards/board.artboard/canvases/item-1.ora';
+    const state = createState(boardPath, sourcePath);
+    const persistBoard = vi.fn(async () => ({ saved: true }));
+
+    await startBackgroundReturnCommit({
+      get: () => state,
+      set: (partial) => {
+        Object.assign(state, partial);
+      },
+      runtime: 'tauri',
+      boardId: 'board-1',
+      itemId: 'item-1',
+      linkedSession: createLinkedSession(boardPath, sourcePath),
+      pendingResizeSync: null,
+      dirtyTileSnapshot: null,
+      persistBoard,
+      initialSnapshot: createSnapshot(),
+      schedulePersistRetry: vi.fn(),
+    });
+
+    expect(mocks.saveProjectSnapshotToTarget).toHaveBeenCalledWith(
+      expect.objectContaining({
+        targetPath: sourcePath,
+      })
+    );
+    expect(state.managedSnapshots['item-1']?.width).toBe(800);
+    expect(state.managedSnapshots['item-1']?.height).toBe(600);
+    expect(state.dirtyManagedItemIds).toEqual({ 'item-1': true });
+    expect(state.dirtyPreviewItemIds).toEqual({ 'item-1': true });
+    expect(persistBoard).toHaveBeenCalledTimes(1);
+    expect(state.returnCommitState).toBe('idle');
+  });
+
+  it('keeps managed snapshot clean for non-sutu desktop boards backed by source files', async () => {
+    const boardPath = 'C:/boards/board.sutuboard';
+    const sourcePath = 'C:/boards/board.artboard/canvases/item-1.ora';
+    const state = createState(boardPath, sourcePath);
+
+    await startBackgroundReturnCommit({
+      get: () => state,
+      set: (partial) => {
+        Object.assign(state, partial);
+      },
+      runtime: 'tauri',
+      boardId: 'board-1',
+      itemId: 'item-1',
+      linkedSession: createLinkedSession(boardPath, sourcePath),
+      pendingResizeSync: null,
+      dirtyTileSnapshot: null,
+      persistBoard: vi.fn(async () => ({ saved: true })),
+      initialSnapshot: createSnapshot(),
+      schedulePersistRetry: vi.fn(),
+    });
+
+    expect(state.dirtyManagedItemIds).toEqual({});
+    expect(state.dirtyPreviewItemIds).toEqual({ 'item-1': true });
+  });
+});
