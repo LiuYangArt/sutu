@@ -54,6 +54,7 @@ declare global {
     __canvasRemoveLayer?: (id: string) => void;
     __canvasRemoveLayers?: (ids: string[]) => void;
     __canvasResize?: (options: ResizeCanvasOptions) => void;
+    __prepareCanvasSnapshot?: () => Promise<void>;
     __loadLayerImages?: (
       layersData: Array<{
         id: string;

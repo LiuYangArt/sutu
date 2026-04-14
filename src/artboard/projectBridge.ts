@@ -93,6 +93,13 @@ function shouldContinueHydration(options?: HydrateProjectLayerImagesOptions): bo
   return options?.shouldContinue ? options.shouldContinue() : true;
 }
 
+async function prepareCanvasSnapshotIfNeeded(): Promise<void> {
+  const win = window as Window & {
+    __prepareCanvasSnapshot?: () => Promise<void>;
+  };
+  await win.__prepareCanvasSnapshot?.();
+}
+
 async function waitForLayerImageLoader(
   options?: HydrateProjectLayerImagesOptions
 ): Promise<WindowLayerImageLoader> {
@@ -156,6 +163,7 @@ export async function buildCurrentProjectSnapshot(options?: {
   includeThumbnail?: boolean;
   includeFlattenedImage?: boolean;
 }): Promise<ProjectDataV2> {
+  await prepareCanvasSnapshotIfNeeded();
   const docStore = useDocumentStore.getState();
   const layers = await Promise.all(
     docStore.layers.map(async (layer) => {

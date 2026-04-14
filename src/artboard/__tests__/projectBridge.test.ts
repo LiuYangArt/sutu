@@ -17,12 +17,14 @@ vi.mock('@/stores/fileCanvasExport', () => ({
 }));
 
 import {
+  buildCurrentProjectSnapshot,
   hydrateProjectLayerImages,
   loadProjectSnapshotIntoDocument,
   mountCanvasLoadingShellIntoDocument,
 } from '@/artboard/projectBridge';
 import type { ProjectDataV2 } from '@/platform/formats/types';
 import { useDocumentStore } from '@/stores/document';
+import { getCanvasLayerImageBytes, getCanvasThumbnailBytes } from '@/stores/fileCanvasExport';
 
 function flushAnimationFrames(queue: FrameRequestCallback[]): void {
   const callbacks = queue.splice(0, queue.length);
@@ -61,6 +63,7 @@ describe('projectBridge loadProjectSnapshotIntoDocument', () => {
     vi.useFakeTimers();
     useDocumentStore.getState().reset();
     delete (window as Window & { __loadLayerImages?: unknown }).__loadLayerImages;
+    delete (window as Window & { __prepareCanvasSnapshot?: unknown }).__prepareCanvasSnapshot;
     vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
       rafQueue.push(callback);
       return rafQueue.length;
@@ -72,6 +75,7 @@ describe('projectBridge loadProjectSnapshotIntoDocument', () => {
     vi.unstubAllGlobals();
     rafQueue.length = 0;
     delete (window as Window & { __loadLayerImages?: unknown }).__loadLayerImages;
+    delete (window as Window & { __prepareCanvasSnapshot?: unknown }).__prepareCanvasSnapshot;
     useDocumentStore.getState().reset();
   });
 
@@ -132,6 +136,54 @@ describe('projectBridge loadProjectSnapshotIntoDocument', () => {
     expect(useDocumentStore.getState().filePath).toBe('C:/boards/canvas.ora');
   });
 
+  it('prepares the canvas snapshot before exporting layer bytes', async () => {
+    const order: string[] = [];
+    const prepareCanvasSnapshot = vi.fn(async () => {
+      order.push('prepare');
+    });
+    (
+      window as Window & { __prepareCanvasSnapshot?: typeof prepareCanvasSnapshot }
+    ).__prepareCanvasSnapshot = prepareCanvasSnapshot;
+    vi.mocked(getCanvasLayerImageBytes).mockImplementation(async () => {
+      order.push('layer');
+      return [1, 2, 3, 4];
+    });
+    vi.mocked(getCanvasThumbnailBytes).mockImplementation(async () => {
+      order.push('thumbnail');
+      return [5, 6, 7];
+    });
+
+    useDocumentStore.setState({
+      width: 640,
+      height: 360,
+      dpi: 72,
+      layers: [
+        {
+          id: 'layer_a',
+          name: 'Layer A',
+          type: 'raster',
+          visible: true,
+          locked: false,
+          opacity: 100,
+          blendMode: 'normal',
+          isBackground: false,
+        },
+      ],
+      activeLayerId: 'layer_a',
+      selectedLayerIds: ['layer_a'],
+      layerSelectionAnchorId: 'layer_a',
+    });
+
+    const snapshot = await buildCurrentProjectSnapshot({
+      includeThumbnail: true,
+      includeFlattenedImage: false,
+    });
+
+    expect(prepareCanvasSnapshot).toHaveBeenCalledTimes(1);
+    expect(order).toEqual(['prepare', 'layer', 'thumbnail']);
+    expect(snapshot.layers[0]?.layerPngBytes).toEqual([1, 2, 3, 4]);
+    expect(snapshot.thumbnailPngBytes).toEqual([5, 6, 7]);
+  });
   it('skips hydration when the session is cancelled before loader work starts', async () => {
     const snapshot = createSnapshot();
 
