@@ -11,9 +11,11 @@ import type {
   ArtboardDesktopSnapshotWriteMode,
   ArtboardItemV1,
   ArtboardLinkedSessionState,
+  ArtboardManagedDirtyTileSnapshot,
   ArtboardResizeSyncState,
   ArtboardReturnCommitState,
   ArtboardRuntimeBoardState,
+  ArtboardSutuSessionState,
   ArtboardViewportState,
 } from '@/artboard/types';
 import {
@@ -52,6 +54,7 @@ import {
   roundBoardValue,
 } from '@/artboard/utils';
 import { buildMaterializedRuntimeBoardPatch } from '@/artboard/storeMaterialize';
+import { getCanvasDirtyTileSnapshot } from '@/stores/canvasDirtyTiles';
 const AUTOSAVE_DELAY_MS = 400;
 const DESKTOP_BOARD_FILE_NAME = 'untitled-artboard.sutu';
 const DESKTOP_BOARD_FILE_FILTERS = [{ name: 'Sutu Workspace', extensions: ['sutu'] }];
@@ -75,8 +78,10 @@ interface ArtboardState {
   selectedItemId: string | null;
   previewUrls: Record<string, string>;
   managedSnapshots: Record<string, ReturnType<typeof cloneProjectSnapshot>>;
+  sutuSession: ArtboardSutuSessionState | null;
   dirtyManagedItemIds: Record<string, true>;
   dirtyPreviewItemIds: Record<string, true>;
+  pendingDirtyTilesByItem: Record<string, ArtboardManagedDirtyTileSnapshot>;
   linkedSession: ArtboardLinkedSessionState | null;
   pendingResizeSync: ArtboardResizeSyncState | null;
   canvasEntryState: ArtboardCanvasEntryState;
@@ -167,6 +172,56 @@ function omitDirtyRecord(
   }
   return next;
 }
+function hasDirtyTileSnapshot(
+  snapshot: ArtboardManagedDirtyTileSnapshot | null | undefined
+): boolean {
+  if (!snapshot) {
+    return false;
+  }
+  return Object.values(snapshot).some((tiles) => tiles.length > 0);
+}
+
+function cloneDirtyTileSnapshot(
+  snapshot: ArtboardManagedDirtyTileSnapshot
+): ArtboardManagedDirtyTileSnapshot {
+  return Object.fromEntries(
+    Object.entries(snapshot)
+      .filter(([, tiles]) => tiles.length > 0)
+      .map(([layerId, tiles]) => [layerId, tiles.map((tile) => ({ x: tile.x, y: tile.y }))])
+  );
+}
+
+function omitDirtyTileSnapshots(
+  current: Record<string, ArtboardManagedDirtyTileSnapshot>,
+  itemIds: Iterable<string>
+): Record<string, ArtboardManagedDirtyTileSnapshot> {
+  const next = { ...current };
+  for (const itemId of itemIds) {
+    delete next[itemId];
+  }
+  return next;
+}
+
+function collectDirtyTilesByItem(
+  state: Pick<ArtboardState, 'linkedSession' | 'pendingDirtyTilesByItem'>
+): Record<string, ArtboardManagedDirtyTileSnapshot> {
+  const pending = Object.fromEntries(
+    Object.entries(state.pendingDirtyTilesByItem)
+      .filter(([, snapshot]) => hasDirtyTileSnapshot(snapshot))
+      .map(([itemId, snapshot]) => [itemId, cloneDirtyTileSnapshot(snapshot)])
+  );
+  if (!state.linkedSession) {
+    return pending;
+  }
+  const liveSnapshot = getCanvasDirtyTileSnapshot();
+  if (!hasDirtyTileSnapshot(liveSnapshot)) {
+    return pending;
+  }
+  return {
+    ...pending,
+    [state.linkedSession.itemId]: cloneDirtyTileSnapshot(liveSnapshot),
+  };
+}
 function getSelectedItem(state: ArtboardState): ArtboardItemV1 | null {
   if (!state.currentBoard || !state.selectedItemId) return null;
   return state.currentBoard.items.find((item) => item.id === state.selectedItemId) ?? null;
@@ -193,6 +248,7 @@ function materializeRuntimeBoard(
   state: Pick<
     ArtboardState,
     | 'linkedSession'
+    | 'pendingDirtyTilesByItem'
     | 'pendingResizeSync'
     | 'canvasEntryState'
     | 'canvasHydrationSessionId'
@@ -200,6 +256,7 @@ function materializeRuntimeBoard(
     | 'returnCommitState'
     | 'returnCommitItemId'
     | 'returnCommitError'
+    | 'sutuSession'
   >,
   options?: { preserveNavigationState?: boolean }
 ): void {
@@ -263,6 +320,7 @@ async function persistCurrentBoardState(
           : 'none';
       const dirtyManagedIds = Object.keys(state.dirtyManagedItemIds);
       const dirtyPreviewIds = Object.keys(state.dirtyPreviewItemIds);
+      const dirtyTilesByItem = collectDirtyTilesByItem(state);
       const runtimeBoard = await saveDesktopBoardRuntime(
         {
           board: state.currentBoard,
@@ -275,6 +333,7 @@ async function persistCurrentBoardState(
             ])
           ),
           managedSnapshots: state.managedSnapshots,
+          sutuSession: state.sutuSession,
         },
         targetPath,
         false,
@@ -283,6 +342,7 @@ async function persistCurrentBoardState(
           previewWriteMode,
           dirtyItemIds: dirtyManagedIds,
           dirtyPreviewItemIds: dirtyPreviewIds,
+          dirtyTilesByItem,
         }
       );
       materializeRuntimeBoard(set, runtimeBoard, state, {
@@ -308,6 +368,12 @@ async function persistCurrentBoardState(
             : previewWriteMode === 'dirty'
               ? omitDirtyRecord(state.dirtyPreviewItemIds, dirtyPreviewIds)
               : state.dirtyPreviewItemIds,
+        pendingDirtyTilesByItem:
+          shouldWriteAllManaged || managedSnapshotWriteMode === 'all'
+            ? {}
+            : managedSnapshotWriteMode === 'dirty'
+              ? omitDirtyTileSnapshots(state.pendingDirtyTilesByItem, dirtyManagedIds)
+              : state.pendingDirtyTilesByItem,
       });
       return true;
     }
@@ -319,6 +385,7 @@ async function persistCurrentBoardState(
         Object.entries(state.previewUrls).map(([itemId, dataUrl]) => [itemId, { itemId, dataUrl }])
       ),
       managedSnapshots: state.managedSnapshots,
+      sutuSession: state.sutuSession,
     });
     materializeRuntimeBoard(set, runtimeBoard, state, {
       preserveNavigationState: shouldPreserveNavigationState(state),
@@ -358,8 +425,10 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
   selectedItemId: null,
   previewUrls: {},
   managedSnapshots: {},
+  sutuSession: null,
   dirtyManagedItemIds: {},
   dirtyPreviewItemIds: {},
+  pendingDirtyTilesByItem: {},
   linkedSession: null,
   pendingResizeSync: null,
   canvasEntryState: 'ready',
@@ -398,8 +467,10 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
       selectedItemId: null,
       previewUrls: {},
       managedSnapshots: {},
+      sutuSession: null,
       dirtyManagedItemIds: {},
       dirtyPreviewItemIds: {},
+      pendingDirtyTilesByItem: {},
       linkedSession: null,
       pendingResizeSync: null,
       canvasEntryState: 'idle',
@@ -461,8 +532,10 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
         selectedItemId: board.lastOpenedItemId,
         previewUrls,
         managedSnapshots: {},
+        sutuSession: null,
         dirtyManagedItemIds: {},
         dirtyPreviewItemIds: {},
+        pendingDirtyTilesByItem: {},
         linkedSession: null,
         pendingResizeSync: null,
         canvasEntryState: 'idle',

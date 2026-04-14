@@ -21,6 +21,7 @@ function createRuntimeBoardState(): ArtboardRuntimeBoardState {
     isBoardTempPath: false,
     previews: {},
     managedSnapshots: {},
+    sutuSession: null,
   };
 }
 
@@ -28,6 +29,7 @@ describe('buildMaterializedRuntimeBoardPatch', () => {
   it('resets navigation state for board browse materialization', () => {
     const patch = buildMaterializedRuntimeBoardPatch(createRuntimeBoardState(), {
       linkedSession: null,
+      pendingDirtyTilesByItem: {},
       pendingResizeSync: {
         itemId: 'item_a',
         previousWidth: 100,
@@ -42,6 +44,7 @@ describe('buildMaterializedRuntimeBoardPatch', () => {
       returnCommitState: 'writing-project',
       returnCommitItemId: 'item_a',
       returnCommitError: 'boom',
+      sutuSession: null,
     });
 
     expect(patch.appMode).toBe('artboard-browse');
@@ -74,6 +77,7 @@ describe('buildMaterializedRuntimeBoardPatch', () => {
           sourceFormat: 'ora',
           isBoardTempPath: false,
         },
+        pendingDirtyTilesByItem: {},
         pendingResizeSync: resizeSync,
         canvasEntryState: 'hydrating-layers',
         canvasHydrationSessionId: 'session_a',
@@ -81,6 +85,7 @@ describe('buildMaterializedRuntimeBoardPatch', () => {
         returnCommitState: 'idle',
         returnCommitItemId: null,
         returnCommitError: null,
+        sutuSession: null,
       },
       { preserveNavigationState: true }
     );

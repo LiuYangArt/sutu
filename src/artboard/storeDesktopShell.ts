@@ -4,9 +4,11 @@ import type {
   ArtboardCanvasEntryState,
   ArtboardDocumentV1,
   ArtboardLinkedSessionState,
+  ArtboardManagedDirtyTileSnapshot,
   ArtboardResizeSyncState,
   ArtboardReturnCommitState,
   ArtboardRuntimeBoardState,
+  ArtboardSutuSessionState,
 } from '@/artboard/types';
 
 interface DesktopShellStoreState {
@@ -14,6 +16,7 @@ interface DesktopShellStoreState {
   currentBoardPath: string | null;
   previewUrls: Record<string, string>;
   linkedSession: ArtboardLinkedSessionState | null;
+  pendingDirtyTilesByItem: Record<string, ArtboardManagedDirtyTileSnapshot>;
   pendingResizeSync: ArtboardResizeSyncState | null;
   canvasEntryState: ArtboardCanvasEntryState;
   canvasHydrationSessionId: string | null;
@@ -21,6 +24,7 @@ interface DesktopShellStoreState {
   returnCommitState: ArtboardReturnCommitState;
   returnCommitItemId: string | null;
   returnCommitError: string | null;
+  sutuSession: ArtboardSutuSessionState | null;
 }
 
 interface DesktopShellStorePatch extends Partial<DesktopShellStoreState> {}

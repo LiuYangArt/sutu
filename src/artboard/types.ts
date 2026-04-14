@@ -110,6 +110,18 @@ export interface PersistedArtboardSessionV1 {
   linkedSession: PersistedArtboardLinkedSessionV1 | null;
 }
 
+export interface ArtboardSutuSessionState {
+  sessionId: string | null;
+  accessMode: 'read-write' | 'read-only';
+  conflictSessionIds: string[];
+  crashedSessionIds: string[];
+  hasRecoveryCandidate: boolean;
+  activeCommitId?: string | null;
+  recoveryCommitId?: string | null;
+  heartbeatIntervalMs: number;
+  staleTimeoutMs: number;
+}
+
 export interface ArtboardRuntimePreviewEntry {
   itemId: string;
   dataUrl: string;
@@ -121,7 +133,15 @@ export interface ArtboardRuntimeBoardState {
   isBoardTempPath: boolean;
   previews: Record<string, ArtboardRuntimePreviewEntry>;
   managedSnapshots: Record<string, ProjectDataV2>;
+  sutuSession: ArtboardSutuSessionState | null;
 }
+
+export interface ArtboardManagedDirtyTileCoord {
+  x: number;
+  y: number;
+}
+
+export type ArtboardManagedDirtyTileSnapshot = Record<string, ArtboardManagedDirtyTileCoord[]>;
 
 export interface LoadDesktopBoardRuntimeOptions {
   hydrateManagedSnapshots?: boolean;
@@ -149,6 +169,7 @@ export interface SaveDesktopBoardRuntimeOptions {
   previewWriteMode?: ArtboardDesktopSnapshotWriteMode;
   dirtyItemIds?: string[];
   dirtyPreviewItemIds?: string[];
+  dirtyTilesByItem?: Record<string, ArtboardManagedDirtyTileSnapshot>;
 }
 
 export interface ArtboardDesktopPathLayout {

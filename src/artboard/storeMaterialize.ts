@@ -2,14 +2,17 @@ import type {
   AppMode,
   ArtboardCanvasEntryState,
   ArtboardLinkedSessionState,
+  ArtboardManagedDirtyTileSnapshot,
   ArtboardResizeSyncState,
   ArtboardReturnCommitState,
   ArtboardRuntimeBoardState,
+  ArtboardSutuSessionState,
 } from '@/artboard/types';
 import { cloneProjectSnapshot } from '@/artboard/projectBridge';
 
 interface MaterializeRuntimeBoardBaseState {
   linkedSession: ArtboardLinkedSessionState | null;
+  pendingDirtyTilesByItem: Record<string, ArtboardManagedDirtyTileSnapshot>;
   pendingResizeSync: ArtboardResizeSyncState | null;
   canvasEntryState: ArtboardCanvasEntryState;
   canvasHydrationSessionId: string | null;
@@ -17,6 +20,7 @@ interface MaterializeRuntimeBoardBaseState {
   returnCommitState: ArtboardReturnCommitState;
   returnCommitItemId: string | null;
   returnCommitError: string | null;
+  sutuSession: ArtboardSutuSessionState | null;
 }
 
 export interface MaterializeRuntimeBoardOptions {
@@ -32,6 +36,7 @@ interface MaterializedRuntimeBoardPatch {
   managedSnapshots: ArtboardRuntimeBoardState['managedSnapshots'];
   dirtyManagedItemIds: Record<string, true>;
   dirtyPreviewItemIds: Record<string, true>;
+  pendingDirtyTilesByItem: Record<string, ArtboardManagedDirtyTileSnapshot>;
   appMode?: AppMode;
   pendingResizeSync: ArtboardResizeSyncState | null;
   canvasEntryState: ArtboardCanvasEntryState;
@@ -40,6 +45,7 @@ interface MaterializedRuntimeBoardPatch {
   returnCommitState: ArtboardReturnCommitState;
   returnCommitItemId: string | null;
   returnCommitError: string | null;
+  sutuSession: ArtboardSutuSessionState | null;
 }
 
 export function buildMaterializedRuntimeBoardPatch(
@@ -64,6 +70,8 @@ export function buildMaterializedRuntimeBoardPatch(
     ),
     dirtyManagedItemIds: {},
     dirtyPreviewItemIds: {},
+    pendingDirtyTilesByItem: {},
+    sutuSession: runtimeBoard.sutuSession,
     pendingResizeSync: preserveNavigationState ? state.pendingResizeSync : null,
     canvasEntryState: preserveNavigationState ? state.canvasEntryState : 'idle',
     canvasHydrationSessionId: preserveNavigationState ? state.canvasHydrationSessionId : null,

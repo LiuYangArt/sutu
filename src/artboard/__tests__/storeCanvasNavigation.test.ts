@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   buildCurrentProjectSnapshot: vi.fn(),
   startBackgroundReturnCommit: vi.fn(),
   persistRecentBoardReference: vi.fn(),
+  getCanvasDirtyTileSnapshot: vi.fn(),
   useDocumentStoreGetState: vi.fn(),
 }));
 
@@ -47,6 +48,10 @@ vi.mock('@/stores/document', () => ({
   },
 }));
 
+vi.mock('@/stores/canvasDirtyTiles', () => ({
+  getCanvasDirtyTileSnapshot: mocks.getCanvasDirtyTileSnapshot,
+}));
+
 import { returnToBoardAction } from '@/artboard/storeCanvasNavigation';
 
 type TestCanvasState = {
@@ -55,8 +60,10 @@ type TestCanvasState = {
   currentBoardPath: string | null;
   isBoardTempPath: boolean;
   managedSnapshots: Record<string, ProjectDataV2>;
+  sutuSession: null;
   dirtyManagedItemIds: Record<string, true>;
   dirtyPreviewItemIds: Record<string, true>;
+  pendingDirtyTilesByItem: Record<string, Record<string, Array<{ x: number; y: number }>>>;
   linkedSession: ArtboardLinkedSessionState | null;
   pendingResizeSync: ArtboardResizeSyncState | null;
   canvasEntryState: ArtboardCanvasEntryState;
@@ -152,8 +159,10 @@ function createState(): TestCanvasState {
     currentBoardPath: 'C:/artboards/board.sutuboard',
     isBoardTempPath: false,
     managedSnapshots: {},
+    sutuSession: null,
     dirtyManagedItemIds: {},
     dirtyPreviewItemIds: {},
+    pendingDirtyTilesByItem: {},
     linkedSession: createLinkedSession(),
     pendingResizeSync: null,
     canvasEntryState: 'ready',
@@ -178,6 +187,9 @@ describe('storeCanvasNavigation returnToBoardAction', () => {
     });
     mocks.persistRecentBoardReference.mockResolvedValue(undefined);
     mocks.startBackgroundReturnCommit.mockImplementation(() => undefined);
+    mocks.getCanvasDirtyTileSnapshot.mockReturnValue({
+      'layer-1': [{ x: 7, y: 8 }],
+    });
   });
 
   it('prepares snapshot before switching app mode and forwards it to background commit', async () => {
@@ -208,6 +220,9 @@ describe('storeCanvasNavigation returnToBoardAction', () => {
     expect(mocks.startBackgroundReturnCommit).toHaveBeenCalledWith(
       expect.objectContaining({
         itemId: 'item-1',
+        dirtyTileSnapshot: {
+          'layer-1': [{ x: 7, y: 8 }],
+        },
         initialSnapshot: snapshot,
       })
     );

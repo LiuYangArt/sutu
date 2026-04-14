@@ -1,13 +1,16 @@
 use crate::workspace::{
+    close_sutu_session as close_sutu_session_impl,
     list_workspace_checkpoints as list_workspace_checkpoints_impl,
     load_sutu_board as load_sutu_board_impl,
     load_workspace_checkpoint as load_workspace_checkpoint_impl,
     load_workspace_recovery as load_workspace_recovery_impl,
     save_sutu_board as save_sutu_board_impl,
-    save_workspace_checkpoint as save_workspace_checkpoint_impl, SutuBoardLoadResult,
-    SutuBoardSaveRequest, SutuBoardSaveResult, WorkspaceCheckpointSaveRequest,
-    WorkspaceCheckpointSaveResult, WorkspaceCheckpointSummary, WorkspaceRecoveryPayload,
+    save_workspace_checkpoint as save_workspace_checkpoint_impl,
+    touch_sutu_session as touch_sutu_session_impl, SutuBoardLoadResult, SutuBoardSaveRequest,
+    SutuBoardSaveResult, WorkspaceCheckpointSaveRequest, WorkspaceCheckpointSaveResult,
+    WorkspaceCheckpointSummary, WorkspaceRecoveryPayload,
 };
+use std::time::{SystemTime, UNIX_EPOCH};
 
 #[tauri::command]
 pub async fn save_workspace_checkpoint(
@@ -42,6 +45,24 @@ pub async fn save_sutu_board(request: SutuBoardSaveRequest) -> Result<SutuBoardS
 pub async fn load_sutu_board(
     path: String,
     include_managed_snapshots: bool,
+    acquire_session: bool,
 ) -> Result<SutuBoardLoadResult, String> {
-    load_sutu_board_impl(&path, include_managed_snapshots)
+    load_sutu_board_impl(&path, include_managed_snapshots, acquire_session)
+}
+
+#[tauri::command]
+pub async fn touch_sutu_session(path: String, session_id: String) -> Result<bool, String> {
+    touch_sutu_session_impl(&path, &session_id, unix_timestamp_ms())
+}
+
+#[tauri::command]
+pub async fn close_sutu_session(path: String, session_id: String) -> Result<bool, String> {
+    close_sutu_session_impl(&path, &session_id, unix_timestamp_ms())
+}
+
+fn unix_timestamp_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as i64)
+        .unwrap_or_default()
 }

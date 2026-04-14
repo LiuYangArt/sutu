@@ -9,6 +9,7 @@ import type {
   ArtboardDocumentV1,
   ArtboardItemV1,
   ArtboardLinkedSessionState,
+  ArtboardManagedDirtyTileSnapshot,
   ArtboardResizeSyncState,
   ArtboardReturnCommitState,
 } from '@/artboard/types';
@@ -32,6 +33,7 @@ interface ReturnCommitStoreState {
   managedSnapshots: Record<string, ProjectDataV2>;
   dirtyManagedItemIds: Record<string, true>;
   dirtyPreviewItemIds: Record<string, true>;
+  pendingDirtyTilesByItem: Record<string, ArtboardManagedDirtyTileSnapshot>;
   returnCommitState: ArtboardReturnCommitState;
   returnCommitItemId: string | null;
   returnCommitError: string | null;
@@ -61,6 +63,39 @@ function omitDirtyRecord(
     delete next[itemId];
   }
   return next;
+}
+
+function hasDirtyTileSnapshot(
+  snapshot: ArtboardManagedDirtyTileSnapshot | null | undefined
+): boolean {
+  if (!snapshot) {
+    return false;
+  }
+  return Object.values(snapshot).some((tiles) => tiles.length > 0);
+}
+
+function cloneDirtyTileSnapshot(
+  snapshot: ArtboardManagedDirtyTileSnapshot
+): ArtboardManagedDirtyTileSnapshot {
+  return Object.fromEntries(
+    Object.entries(snapshot)
+      .filter(([, tiles]) => tiles.length > 0)
+      .map(([layerId, tiles]) => [layerId, tiles.map((tile) => ({ x: tile.x, y: tile.y }))])
+  );
+}
+
+function mergeDirtyTileSnapshotForItem(
+  current: Record<string, ArtboardManagedDirtyTileSnapshot>,
+  itemId: string,
+  snapshot: ArtboardManagedDirtyTileSnapshot | null | undefined
+): Record<string, ArtboardManagedDirtyTileSnapshot> {
+  if (!snapshot || !hasDirtyTileSnapshot(snapshot)) {
+    return current;
+  }
+  return {
+    ...current,
+    [itemId]: cloneDirtyTileSnapshot(snapshot),
+  };
 }
 
 function isReturnCommitActive(
@@ -182,6 +217,7 @@ export async function startBackgroundReturnCommit(args: {
   boardId: string;
   itemId: string;
   linkedSession: ArtboardLinkedSessionState;
+  dirtyTileSnapshot?: ArtboardManagedDirtyTileSnapshot | null;
   pendingResizeSync: ArtboardResizeSyncState | null;
   persistBoard: () => Promise<PersistBoardResult>;
   initialSnapshot?: ProjectDataV2 | null;
@@ -282,6 +318,11 @@ export async function startBackgroundReturnCommit(args: {
         ? mergeDirtyRecord(latestState.dirtyManagedItemIds, [args.itemId])
         : omitDirtyRecord(latestState.dirtyManagedItemIds, [args.itemId]),
       dirtyPreviewItemIds: mergeDirtyRecord(latestState.dirtyPreviewItemIds, [args.itemId]),
+      pendingDirtyTilesByItem: mergeDirtyTileSnapshotForItem(
+        latestState.pendingDirtyTilesByItem,
+        args.itemId,
+        args.dirtyTileSnapshot
+      ),
       returnCommitState: 'saving-board',
       returnCommitError: null,
     });

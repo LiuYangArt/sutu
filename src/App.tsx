@@ -29,6 +29,7 @@ import { dismissStartupShell } from './utils/startupShell';
 import { logStartupTrace, startStartupTrace } from './utils/startupTrace';
 import { AppOverlays } from './AppOverlays';
 import { LazyCanvas, LazyLeftToolbar, LazyRightPanel, LazyToolbar } from './appLazyComponents';
+import { useSutuSessionHeartbeat } from '@/hooks/useSutuSessionHeartbeat';
 import { getWebSocketBridgeRuntime } from '@/bridge/websocketBridgeRuntime';
 import { startArtboardPerf } from '@/artboard/perf';
 import {
@@ -96,6 +97,8 @@ function App() {
   const isDocumentDirty = useDocumentStore((s) => s.isDirty);
   const appMode = useArtboardStore((s) => s.appMode);
   const currentBoard = useArtboardStore((s) => s.currentBoard);
+  const currentBoardPath = useArtboardStore((s) => s.currentBoardPath);
+  const sutuSession = useArtboardStore((s) => s.sutuSession);
   const linkedSession = useArtboardStore((s) => s.linkedSession);
   const canvasEntryState = useArtboardStore((s) => s.canvasEntryState);
   const canvasHydrationError = useArtboardStore((s) => s.canvasHydrationError);
@@ -116,6 +119,8 @@ function App() {
   const tabletInitializedRef = useRef(false);
   const startupRestoreTriggeredRef = useRef(false);
   const appExitInProgressRef = useRef(false);
+
+  useSutuSessionHeartbeat(currentBoardPath, sutuSession);
   const { syncBridgeStreamTargetSizeIfNeeded } = useBridgeFrameRuntime({
     settingsLoaded,
     bridgeSettings,

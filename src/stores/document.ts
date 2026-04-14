@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { immer } from 'zustand/middleware/immer';
+import { resetCanvasDirtyTiles } from './canvasDirtyTiles';
 
 // Types
 export interface Layer {
@@ -155,7 +156,8 @@ export const useDocumentStore = create<DocumentState>()(
   immer((set, get) => ({
     ...initialState,
 
-    initDocument: (config) =>
+    initDocument: (config) => {
+      resetCanvasDirtyTiles();
       set((state) => {
         state.width = config.width;
         state.height = config.height;
@@ -204,9 +206,13 @@ export const useDocumentStore = create<DocumentState>()(
         state.activeLayerId = bgLayer.id;
         state.selectedLayerIds = [bgLayer.id];
         state.layerSelectionAnchorId = bgLayer.id;
-      }),
+      });
+    },
 
-    reset: () => set(initialState),
+    reset: () => {
+      resetCanvasDirtyTiles();
+      set(initialState);
+    },
 
     resizeCanvas: (options) => {
       const win = window as Window & {
@@ -469,10 +475,14 @@ export const useDocumentStore = create<DocumentState>()(
         }
       }),
 
-    setDirty: (dirty) =>
+    setDirty: (dirty) => {
+      if (!dirty) {
+        resetCanvasDirtyTiles();
+      }
       set((state) => {
         state.isDirty = dirty;
-      }),
+      });
+    },
 
     markDirty: () =>
       set((state) => {

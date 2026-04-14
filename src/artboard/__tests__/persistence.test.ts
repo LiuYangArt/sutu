@@ -11,6 +11,8 @@ interface MockSutuBoardRecord {
   board: ArtboardRuntimeBoardState['board'];
   previews: Record<string, { mimeType: string; bytes: number[] }>;
   managedSnapshots: Record<string, ProjectDataV2>;
+  dirtyTilesByItem: Record<string, Record<string, Array<{ x: number; y: number }>>>;
+  session?: { sessionId: string | null } | null;
 }
 
 vi.mock('@/platform/adapter', () => ({
@@ -26,9 +28,12 @@ vi.mock('@/platform/adapter', () => ({
           board: ArtboardRuntimeBoardState['board'];
           previews: Record<string, { mimeType: string; bytes: number[] }>;
           managedSnapshots: Record<string, ProjectDataV2>;
+          dirtyTilesByItem: Record<string, Record<string, Array<{ x: number; y: number }>>>;
+          sessionId?: string | null;
         };
         path?: string;
         includeManagedSnapshots?: boolean;
+        acquireSession?: boolean;
       }
     ) => {
       if (command === 'save_sutu_board') {
@@ -40,8 +45,9 @@ vi.mock('@/platform/adapter', () => ({
           board: structuredClone(request.board),
           previews: structuredClone(request.previews),
           managedSnapshots: structuredClone(request.managedSnapshots),
+          dirtyTilesByItem: structuredClone(request.dirtyTilesByItem),
         });
-        return { path: request.path, updatedAtMs: 1 };
+        return { path: request.path, updatedAtMs: 1, session: null };
       }
       if (command === 'load_sutu_board') {
         const boardPath = payload?.path;
@@ -55,6 +61,7 @@ vi.mock('@/platform/adapter', () => ({
           managedSnapshots: payload?.includeManagedSnapshots
             ? structuredClone(record.managedSnapshots)
             : {},
+          session: payload?.acquireSession ? { sessionId: 'session_test' } : null,
         };
       }
       throw new Error(`Unexpected invoke command: ${command}`);
@@ -200,6 +207,7 @@ function createRuntimeBoardState(): ArtboardRuntimeBoardState {
       item_a: createSnapshot({ width: 640 }),
       item_b: createSnapshot({ width: 800 }),
     },
+    sutuSession: null,
   };
 }
 
@@ -265,6 +273,33 @@ describe('artboard desktop persistence', () => {
         (item) => item.source.ownership !== 'managed' || item.source.path === undefined
       )
     ).toBe(true);
+  });
+
+  it('forwards dirty tile manifests into sutu save requests', async () => {
+    const targetPath = 'C:\\boards\\board_test.sutu';
+
+    await saveDesktopBoardRuntime(createRuntimeBoardState(), targetPath, false, {
+      managedSnapshotWriteMode: 'dirty',
+      previewWriteMode: 'none',
+      dirtyItemIds: ['item_a'],
+      dirtyTilesByItem: {
+        item_a: {
+          layer_a: [
+            { x: 1, y: 2 },
+            { x: 3, y: 4 },
+          ],
+        },
+      },
+    });
+
+    expect(sutuBoards.get(targetPath)?.dirtyTilesByItem).toEqual({
+      item_a: {
+        layer_a: [
+          { x: 1, y: 2 },
+          { x: 3, y: 4 },
+        ],
+      },
+    });
   });
 
   it('loads sutu board shell with embedded previews and managed snapshots', async () => {

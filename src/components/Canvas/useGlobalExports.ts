@@ -130,6 +130,35 @@ function imageDataToCanvas(imageData: ImageData): HTMLCanvasElement | null {
   return canvas;
 }
 
+function registerLayerImageLoader(args: {
+  win: Window & {
+    __loadLayerImages?: LoadLayerImagesFn;
+  };
+  layerRendererRef: RefObject<LayerRenderer | null>;
+  bridgeScaleStagingRef: RefObject<{
+    canvas: HTMLCanvasElement;
+    ctx: CanvasRenderingContext2D;
+  } | null>;
+  markGpuLayerDirty?: (layerIds?: string | string[]) => void;
+  compositeAndRender: () => void;
+}): () => void {
+  const loadLayerImages = createLoadLayerImagesHandler({
+    layerRendererRef: args.layerRendererRef,
+    bridgeScaleStagingRef: args.bridgeScaleStagingRef,
+    markGpuLayerDirty: args.markGpuLayerDirty,
+    compositeAndRender: args.compositeAndRender,
+    waitForAnimationFrame,
+  });
+  args.win.__loadLayerImages = loadLayerImages;
+  window.dispatchEvent(new Event('sutu:layer-image-loader-ready'));
+
+  return () => {
+    if (args.win.__loadLayerImages === loadLayerImages) {
+      delete args.win.__loadLayerImages;
+    }
+  };
+}
+
 export function useGlobalExports({
   layerRendererRef,
   compositeAndRender,
@@ -180,6 +209,19 @@ export function useGlobalExports({
 
   useEffect(() => {
     const win = window as Window & {
+      __loadLayerImages?: LoadLayerImagesFn;
+    };
+    return registerLayerImageLoader({
+      win,
+      layerRendererRef,
+      bridgeScaleStagingRef,
+      markGpuLayerDirty,
+      compositeAndRender,
+    });
+  }, [layerRendererRef, markGpuLayerDirty, compositeAndRender]);
+
+  useEffect(() => {
+    const win = window as Window & {
       __canvasFillLayer?: (color: string) => void;
       __canvasClearSelection?: () => void;
       __getLayerImageData?: (layerId: string) => Promise<string | undefined>;
@@ -189,7 +231,6 @@ export function useGlobalExports({
       __getFlattenedImageBytes?: () => Promise<number[] | undefined>;
       __getThumbnail?: () => Promise<string | undefined>;
       __getThumbnailBytes?: () => Promise<number[] | undefined>;
-      __loadLayerImages?: LoadLayerImagesFn;
       __canvasUndo?: () => void;
       __canvasRedo?: () => void;
       __canvasHistoryJumpTo?: (targetIndex: number) => Promise<boolean>;
@@ -749,15 +790,6 @@ export function useGlobalExports({
       return bytes ? Array.from(bytes) : undefined;
     };
 
-    win.__loadLayerImages = createLoadLayerImagesHandler({
-      layerRendererRef,
-      bridgeScaleStagingRef,
-      markGpuLayerDirty,
-      compositeAndRender,
-      waitForAnimationFrame,
-    });
-    window.dispatchEvent(new Event('sutu:layer-image-loader-ready'));
-
     return () => {
       delete win.__canvasFillLayer;
       delete win.__canvasClearSelection;
@@ -768,7 +800,6 @@ export function useGlobalExports({
       delete win.__getFlattenedImageBytes;
       delete win.__getThumbnail;
       delete win.__getThumbnailBytes;
-      delete win.__loadLayerImages;
       delete win.__canvasUndo;
       delete win.__canvasRedo;
       delete win.__canvasHistoryJumpTo;

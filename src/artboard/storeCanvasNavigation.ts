@@ -6,6 +6,7 @@ import type {
   ArtboardDocumentV1,
   ArtboardItemV1,
   ArtboardLinkedSessionState,
+  ArtboardManagedDirtyTileSnapshot,
   ArtboardResizeSyncState,
   ArtboardReturnCommitState,
 } from '@/artboard/types';
@@ -22,6 +23,7 @@ import {
 } from '@/artboard/linkedCanvasSession';
 import { startArtboardPerf } from '@/artboard/perf';
 import { canUseReturnFastPath, startBackgroundReturnCommit } from '@/artboard/returnCommit';
+import { getCanvasDirtyTileSnapshot } from '@/stores/canvasDirtyTiles';
 
 interface ArtboardStoreCanvasState {
   appMode: AppMode;
@@ -31,6 +33,7 @@ interface ArtboardStoreCanvasState {
   managedSnapshots: Record<string, ProjectDataV2>;
   dirtyManagedItemIds: Record<string, true>;
   dirtyPreviewItemIds: Record<string, true>;
+  pendingDirtyTilesByItem: Record<string, ArtboardManagedDirtyTileSnapshot>;
   linkedSession: ArtboardLinkedSessionState | null;
   pendingResizeSync: ArtboardResizeSyncState | null;
   canvasEntryState: ArtboardCanvasEntryState;
@@ -198,6 +201,7 @@ export async function returnToBoardAction(args: {
   }
 
   let initialSnapshot: ProjectDataV2;
+  const dirtyTileSnapshot = getCanvasDirtyTileSnapshot();
   try {
     console.info('[artboard] preparing return snapshot before mode switch', {
       itemId: item.id,
@@ -250,6 +254,7 @@ export async function returnToBoardAction(args: {
     boardId: board.boardId,
     itemId: item.id,
     linkedSession,
+    dirtyTileSnapshot,
     initialSnapshot,
     pendingResizeSync: state.pendingResizeSync,
     persistBoard: async () => ({

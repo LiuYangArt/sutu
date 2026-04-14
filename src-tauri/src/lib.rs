@@ -263,6 +263,8 @@ pub fn run() {
             commands::load_workspace_checkpoint,
             commands::save_sutu_board,
             commands::load_sutu_board,
+            commands::touch_sutu_session,
+            commands::close_sutu_session,
             commands::detect_file_format,
             commands::delete_file_if_exists,
             commands::reveal_in_explorer,

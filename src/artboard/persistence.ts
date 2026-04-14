@@ -18,6 +18,7 @@ import type {
   ArtboardDesktopPathLayout,
   ArtboardDocumentV1,
   ArtboardLinkedSessionState,
+  ArtboardManagedDirtyTileSnapshot,
   ArtboardRuntimeBoardState,
   ArtboardRuntimePreviewEntry,
   PersistedArtboardLinkedSessionV1,
@@ -63,10 +64,23 @@ interface SutuPreviewPayload {
   bytes: number[];
 }
 
+interface SutuSessionPayload {
+  sessionId: string | null;
+  accessMode: 'read-write' | 'read-only';
+  conflictSessionIds: string[];
+  crashedSessionIds: string[];
+  hasRecoveryCandidate: boolean;
+  activeCommitId?: string | null;
+  recoveryCommitId?: string | null;
+  heartbeatIntervalMs: number;
+  staleTimeoutMs: number;
+}
+
 interface SutuBoardRuntimePayload {
   board: ArtboardDocumentV1;
   previews: Record<string, SutuPreviewPayload>;
   managedSnapshots: Record<string, ProjectDataV2>;
+  session: SutuSessionPayload | null;
 }
 
 interface SutuBoardSaveRequestPayload {
@@ -74,10 +88,18 @@ interface SutuBoardSaveRequestPayload {
   board: ArtboardDocumentV1;
   previews: Record<string, SutuPreviewPayload>;
   managedSnapshots: Record<string, ProjectDataV2>;
+  dirtyTilesByItem: Record<string, ArtboardManagedDirtyTileSnapshot>;
+  sessionId: string | null;
   managedSnapshotWriteMode: SutuWriteMode;
   previewWriteMode: SutuWriteMode;
   dirtyItemIds: string[];
   dirtyPreviewItemIds: string[];
+}
+
+interface SutuBoardSaveResultPayload {
+  path: string;
+  updatedAtMs: number;
+  session: SutuSessionPayload | null;
 }
 
 function isSutuBoardPath(path: string): boolean {
@@ -231,12 +253,14 @@ async function saveSutuBoardRuntime(
   options?: SaveDesktopBoardRuntimeOptions
 ): Promise<ArtboardRuntimeBoardState> {
   const boardForWrite = normalizeSutuBoardForWrite(state.board);
-  await invoke('save_sutu_board', {
+  const result = await invoke<SutuBoardSaveResultPayload>('save_sutu_board', {
     request: {
       path: targetPath,
       board: boardForWrite,
       previews: buildSutuPreviewPayloads(state.previews),
       managedSnapshots: state.managedSnapshots,
+      dirtyTilesByItem: options?.dirtyTilesByItem ?? {},
+      sessionId: state.sutuSession?.sessionId ?? null,
       managedSnapshotWriteMode: (options?.managedSnapshotWriteMode ?? 'all') as SutuWriteMode,
       previewWriteMode: (options?.previewWriteMode ?? 'all') as SutuWriteMode,
       dirtyItemIds: options?.dirtyItemIds ?? [],
@@ -255,6 +279,7 @@ async function saveSutuBoardRuntime(
         cloneProjectSnapshot(snapshot),
       ])
     ),
+    sutuSession: result.session,
   };
 }
 
@@ -265,6 +290,7 @@ async function loadSutuBoardRuntime(
   const payload = await invoke<SutuBoardRuntimePayload>('load_sutu_board', {
     path: boardPath,
     includeManagedSnapshots,
+    acquireSession: includeManagedSnapshots,
   });
   const board: ArtboardDocumentV1 = {
     ...payload.board,
@@ -283,6 +309,7 @@ async function loadSutuBoardRuntime(
         cloneProjectSnapshot(snapshot),
       ])
     ),
+    sutuSession: payload.session,
   };
 }
 function resolveDesktopRuntimeBoardShell(
@@ -314,6 +341,7 @@ function resolveDesktopRuntimeBoardShell(
       resolvedItems.map((item) => [item.id, createPreviewPlaceholderEntry(item)])
     ),
     managedSnapshots: {},
+    sutuSession: null,
   };
 }
 
@@ -541,6 +569,7 @@ export async function saveDesktopBoardRuntime(
     isBoardTempPath: isTempPath,
     previews: state.previews,
     managedSnapshots: state.managedSnapshots,
+    sutuSession: null,
   };
 }
 
@@ -750,6 +779,7 @@ export async function loadWebBoardRuntime(boardId: string): Promise<ArtboardRunt
     isBoardTempPath: false,
     previews,
     managedSnapshots,
+    sutuSession: null,
   };
 }
 
@@ -779,4 +809,12 @@ export async function persistRecentBoardReference(args: {
 
 export function getCurrentRuntimeKind(): 'web' | 'tauri' {
   return getRuntimeAdapterKind();
+}
+
+export async function touchSutuBoardSession(path: string, sessionId: string): Promise<boolean> {
+  return await invoke<boolean>('touch_sutu_session', { path, sessionId });
+}
+
+export async function closeSutuBoardSession(path: string, sessionId: string): Promise<boolean> {
+  return await invoke<boolean>('close_sutu_session', { path, sessionId });
 }

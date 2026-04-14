@@ -133,6 +133,43 @@ describe('useGlobalExports', () => {
     vi.restoreAllMocks();
   });
 
+  it('keeps the latest layer loader registered when an older hook instance unmounts', () => {
+    const createLayerRenderer = () => ({
+      getLayer: () => null,
+      composite: () => document.createElement('canvas'),
+    });
+    const createParams = (compositeAndRender: ReturnType<typeof vi.fn>) => ({
+      layerRendererRef: { current: createLayerRenderer() } as any,
+      compositeAndRender,
+      fillActiveLayer: vi.fn(),
+      handleClearSelection: vi.fn(),
+      handleUndo: vi.fn(),
+      handleRedo: vi.fn(),
+      handleClearLayer: vi.fn(),
+      handleDuplicateLayer: vi.fn(),
+      handleRemoveLayer: vi.fn(),
+      handleResizeCanvas: vi.fn(),
+    });
+
+    const first = renderHook(() => useGlobalExports(createParams(vi.fn())));
+    const win = window as Window & {
+      __loadLayerImages?: unknown;
+    };
+    const firstLoader = win.__loadLayerImages;
+    expect(typeof firstLoader).toBe('function');
+
+    const second = renderHook(() => useGlobalExports(createParams(vi.fn())));
+    const secondLoader = win.__loadLayerImages;
+    expect(typeof secondLoader).toBe('function');
+    expect(secondLoader).not.toBe(firstLoader);
+
+    first.unmount();
+    expect(win.__loadLayerImages).toBe(secondLoader);
+
+    second.unmount();
+    expect(win.__loadLayerImages).toBeUndefined();
+  });
+
   it('registers window.__* functions and cleans them up on unmount', async () => {
     const canvasA = document.createElement('canvas');
     const canvasB = document.createElement('canvas');

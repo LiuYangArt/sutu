@@ -1,6 +1,8 @@
 pub mod schema;
 pub mod sqlite_adapter;
 pub mod sutu_file;
+pub mod sutu_sessions;
+pub mod sutu_tiles;
 
 pub use schema::{
     WorkspaceCheckpointReason, WorkspaceCheckpointSaveRequest, WorkspaceCheckpointSaveResult,
@@ -13,4 +15,8 @@ pub use sqlite_adapter::{
 pub use sutu_file::{
     load_sutu_board, save_sutu_board, SutuBoardLoadResult, SutuBoardSaveRequest,
     SutuBoardSaveResult,
+};
+pub use sutu_sessions::{
+    close_sutu_session, touch_sutu_session, SutuAccessMode, SutuSessionState,
+    SUTU_SESSION_HEARTBEAT_INTERVAL_MS, SUTU_SESSION_STALE_TIMEOUT_MS,
 };

@@ -8,6 +8,7 @@ import type {
 } from '@/platform/formats/types';
 import { toUint8Array } from '@/platform/formats/types';
 import { useDocumentStore, type FileFormat, type Layer } from '@/stores/document';
+import { resetCanvasDirtyTiles } from '@/stores/canvasDirtyTiles';
 import { useViewportStore } from '@/stores/viewport';
 import {
   ensureRequiredBytes,
@@ -200,6 +201,7 @@ export async function buildCurrentProjectSnapshot(options?: {
 }
 
 export function mountCanvasLoadingShellIntoDocument(options: CanvasLoadingShellOptions): void {
+  resetCanvasDirtyTiles();
   const shellLayer = createLoadingShellLayer();
   useDocumentStore.setState({
     width: options.width,
@@ -221,6 +223,7 @@ export function mountProjectShellIntoDocument(
   projectData: ProjectDataV2,
   options: LoadDocumentOptions
 ): void {
+  resetCanvasDirtyTiles();
   const loadedLayers = projectData.layers.map(layerDataV2ToLayer);
   const selectionState = mapLayersToSelection(loadedLayers);
   useDocumentStore.setState({

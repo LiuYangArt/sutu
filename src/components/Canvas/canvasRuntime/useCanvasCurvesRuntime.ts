@@ -14,6 +14,7 @@ import {
   useCurvesSessionController,
   type CurvesSessionState,
 } from '../canvasSession/useCurvesSessionController';
+import { trackCanvasDirtyTiles } from '@/stores/canvasDirtyTiles';
 import {
   cloneCurvesSessionImageData,
   createCurvesRuntimeError,
@@ -254,6 +255,7 @@ export function useCanvasCurvesRuntime({
             }),
           };
         }
+        trackCanvasDirtyTiles(session.layerId, committedTiles);
         if (readbackMode === 'enabled') {
           await gpuRenderer.readbackTilesToLayer({
             layerId: session.layerId,
