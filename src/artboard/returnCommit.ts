@@ -5,7 +5,7 @@ import {
   getSnapshotDimensions,
   saveProjectSnapshotToTarget,
 } from '@/artboard/projectBridge';
-import { startArtboardPerf } from '@/artboard/perf';
+import { finishArtboardFlow, markArtboardFlow, startArtboardPerf } from '@/artboard/perf';
 import { isSutuBoardPath } from '@/artboard/persistence';
 import type {
   ArtboardDocumentV1,
@@ -124,9 +124,7 @@ function cloneDirtyTilePayloadSnapshot(
       .map(([layerId, payloads]) => [
         layerId,
         payloads.map((payload) => ({
-          x: payload.x,
-          y: payload.y,
-          rgbaBytes: [...payload.rgbaBytes],
+          ...payload,
         })),
       ])
   );
@@ -146,9 +144,11 @@ function mergeDirtyTilePayloadSnapshotForItem(
   };
 }
 
-function stripProjectSnapshotLayerBytes(snapshot: ProjectDataV2): ProjectDataV2 {
+function stripProjectSnapshotBinaryPayloads(snapshot: ProjectDataV2): ProjectDataV2 {
   return {
     ...snapshot,
+    thumbnailPngBytes: undefined,
+    flattenedPngBytes: undefined,
     layers: snapshot.layers.map((layer) => ({
       ...layer,
       layerPngBytes: undefined,
@@ -312,6 +312,7 @@ export async function startBackgroundReturnCommit(args: {
   persistBoard: () => Promise<PersistBoardResult>;
   initialSnapshot?: ProjectDataV2 | null;
   schedulePersistRetry: () => void;
+  perfFlowId?: string | null;
 }): Promise<void> {
   const finishReturnPerf = startArtboardPerf('return to board total', {
     item_id: args.itemId,
@@ -326,12 +327,20 @@ export async function startBackgroundReturnCommit(args: {
     const canUseTileNativeReturnCommit =
       isSutuBoardSession && hasDirtyTileSnapshot(args.dirtyTileSnapshot);
     let snapshot = args.initialSnapshot ?? null;
+    markArtboardFlow(args.perfFlowId, 'background-commit-start', {
+      is_sutu_board_session: isSutuBoardSession,
+      tile_native: canUseTileNativeReturnCommit,
+    });
     let boardSnapshot = snapshot;
     let dirtyTilePayloadSnapshot: ArtboardManagedDirtyTilePayloadSnapshot | null = null;
 
     if (!snapshot) {
       await waitForCanvasExports();
       if (!isReturnCommitActive(args.get, args.boardId, args.itemId)) {
+        finishArtboardFlow(args.perfFlowId, 'cancelled', {
+          status: 'skipped',
+          phase: 'before-snapshot',
+        });
         finishReturnPerf({ status: 'skipped', phase: 'before-snapshot' });
         return;
       }
@@ -343,15 +352,17 @@ export async function startBackgroundReturnCommit(args: {
       const finishSnapshotBuildPerf = startArtboardPerf('return snapshot build', {
         item_id: args.itemId,
       });
+      const shouldWriteSourceProject =
+        args.runtime === 'tauri' && Boolean(args.linkedSession.sourcePath) && !isSutuBoardSession;
       const mustKeepFullSnapshotForSourceWrite =
-        canUseTileNativeReturnCommit && Boolean(args.linkedSession.sourcePath);
+        canUseTileNativeReturnCommit && shouldWriteSourceProject;
       snapshot = await buildCurrentProjectSnapshot({
         includeThumbnail: true,
         includeFlattenedImage: false,
         includeLayerPngBytes: !canUseTileNativeReturnCommit || mustKeepFullSnapshotForSourceWrite,
       });
       boardSnapshot = canUseTileNativeReturnCommit
-        ? stripProjectSnapshotLayerBytes(snapshot)
+        ? stripProjectSnapshotBinaryPayloads(snapshot)
         : snapshot;
       if (canUseTileNativeReturnCommit && args.dirtyTileSnapshot) {
         dirtyTilePayloadSnapshot = await buildCurrentProjectDirtyTilePayloadSnapshot(
@@ -362,9 +373,15 @@ export async function startBackgroundReturnCommit(args: {
         layer_count: snapshot.layers.length,
         tile_native: canUseTileNativeReturnCommit,
       });
+      markArtboardFlow(args.perfFlowId, 'snapshot-ready', {
+        source: 'built',
+        layer_count: snapshot.layers.length,
+        tile_native: canUseTileNativeReturnCommit,
+        dirty_tile_payload_layer_count: Object.keys(dirtyTilePayloadSnapshot ?? {}).length,
+      });
     } else {
       boardSnapshot = canUseTileNativeReturnCommit
-        ? stripProjectSnapshotLayerBytes(snapshot)
+        ? stripProjectSnapshotBinaryPayloads(snapshot)
         : snapshot;
       if (canUseTileNativeReturnCommit && args.dirtyTileSnapshot) {
         dirtyTilePayloadSnapshot = await buildCurrentProjectDirtyTilePayloadSnapshot(
@@ -376,14 +393,26 @@ export async function startBackgroundReturnCommit(args: {
         layerCount: snapshot.layers.length,
         tileNative: canUseTileNativeReturnCommit,
       });
+      markArtboardFlow(args.perfFlowId, 'snapshot-ready', {
+        source: 'prebuilt',
+        layer_count: snapshot.layers.length,
+        tile_native: canUseTileNativeReturnCommit,
+        dirty_tile_payload_layer_count: Object.keys(dirtyTilePayloadSnapshot ?? {}).length,
+      });
     }
 
     if (!isReturnCommitActive(args.get, args.boardId, args.itemId)) {
+      finishArtboardFlow(args.perfFlowId, 'cancelled', {
+        status: 'skipped',
+        phase: 'after-snapshot',
+      });
       finishReturnPerf({ status: 'skipped', phase: 'after-snapshot' });
       return;
     }
 
-    if (args.runtime === 'tauri' && args.linkedSession.sourcePath) {
+    const shouldWriteSourceProject =
+      args.runtime === 'tauri' && Boolean(args.linkedSession.sourcePath) && !isSutuBoardSession;
+    if (shouldWriteSourceProject && args.linkedSession.sourcePath) {
       args.set({ returnCommitState: 'writing-project' });
       const finishWriteProjectPerf = startArtboardPerf('return write project', {
         item_id: args.itemId,
@@ -396,11 +425,21 @@ export async function startBackgroundReturnCommit(args: {
         markDocumentClean: true,
       });
       finishWriteProjectPerf({ status: 'success' });
+      markArtboardFlow(args.perfFlowId, 'legacy-source-write-complete', {
+        target_path: args.linkedSession.sourcePath,
+      });
     } else {
       useDocumentStore.getState().setDirty(false);
+      markArtboardFlow(args.perfFlowId, 'legacy-source-write-skipped', {
+        is_sutu_board_session: isSutuBoardSession,
+      });
     }
 
     if (!isReturnCommitActive(args.get, args.boardId, args.itemId)) {
+      finishArtboardFlow(args.perfFlowId, 'cancelled', {
+        status: 'skipped',
+        phase: 'after-project-write',
+      });
       finishReturnPerf({ status: 'skipped', phase: 'after-project-write' });
       return;
     }
@@ -415,6 +454,10 @@ export async function startBackgroundReturnCommit(args: {
         returnCommitItemId: null,
         returnCommitError: null,
       });
+      finishArtboardFlow(args.perfFlowId, 'artboard-selectable', {
+        status: 'success',
+        path: 'background-commit-missing-item',
+      });
       finishReturnPerf({ status: 'success', path: 'background-commit-missing-item' });
       return;
     }
@@ -422,7 +465,7 @@ export async function startBackgroundReturnCommit(args: {
     const { nextBoard, previewUrl } = applySnapshotToBoard({
       board: latestBoard,
       item: latestItem,
-      snapshot: boardSnapshot,
+      snapshot: snapshot ?? boardSnapshot,
       pendingResizeSync: args.pendingResizeSync,
     });
 
@@ -470,6 +513,11 @@ export async function startBackgroundReturnCommit(args: {
       returnCommitState: 'saving-board',
       returnCommitError: null,
     });
+    markArtboardFlow(args.perfFlowId, 'board-save-start', {
+      should_rewrite_managed_snapshot: shouldRewriteManagedSnapshot,
+      dirty_tile_payload_layer_count: Object.keys(dirtyTilePayloadSnapshot ?? {}).length,
+      return_commit_state: 'saving-board',
+    });
 
     const persistResult = await args.persistBoard();
     if (!persistResult.saved) {
@@ -484,8 +532,16 @@ export async function startBackgroundReturnCommit(args: {
         ),
       });
     }
+    markArtboardFlow(args.perfFlowId, 'board-save-complete', {
+      saved: persistResult.saved,
+      error: persistResult.error ?? null,
+    });
 
     if (!isReturnCommitActive(args.get, args.boardId, args.itemId)) {
+      finishArtboardFlow(args.perfFlowId, 'cancelled', {
+        status: 'skipped',
+        phase: 'after-board-save',
+      });
       finishReturnPerf({ status: 'skipped', phase: 'after-board-save' });
       return;
     }
@@ -495,6 +551,11 @@ export async function startBackgroundReturnCommit(args: {
       returnCommitState: 'idle',
       returnCommitItemId: null,
       returnCommitError: null,
+    });
+    markArtboardFlow(args.perfFlowId, 'return-state-idle', {
+      status: 'success',
+      path: 'background-commit',
+      return_commit_state: 'idle',
     });
     finishReturnPerf({ status: 'success', path: 'background-commit' });
   } catch (error) {
@@ -515,6 +576,11 @@ export async function startBackgroundReturnCommit(args: {
       returnCommitError: message,
     });
     console.error('[artboard] background return commit failed', error);
+    finishArtboardFlow(args.perfFlowId, 'failed', {
+      status: 'failed',
+      error: message,
+      path: 'background-commit',
+    });
     finishReturnPerf({ status: 'failed', error: message, path: 'background-commit' });
   }
 }

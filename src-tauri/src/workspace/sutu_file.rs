@@ -17,6 +17,7 @@ use crate::app_meta::APP_DISPLAY_NAME;
 #[cfg(test)]
 use crate::core::contracts::LayerDataCore;
 use crate::core::contracts::ProjectDataCore;
+use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use hex::encode as hex_encode;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
@@ -37,12 +38,16 @@ pub enum SutuWriteMode {
     #[default]
     All,
 }
-
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SutuPreviewPayload {
     pub mime_type: String,
+    #[serde(default)]
     pub bytes: Vec<u8>,
+    #[serde(default)]
+    pub bytes_base64: Option<String>,
+    #[serde(default)]
+    pub byte_length: Option<usize>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "camelCase")]
@@ -50,7 +55,6 @@ pub struct SutuDirtyTileCoord {
     pub x: i32,
     pub y: i32,
 }
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SutuBoardSaveRequest {
@@ -93,6 +97,12 @@ pub struct SutuBoardSaveBenchmark {
     pub session_refresh_ms: f64,
     pub tx_commit_ms: f64,
     pub file_size_bytes: u64,
+    pub page_count: u64,
+    pub page_size_bytes: u64,
+    pub freelist_count: u64,
+    pub live_db_bytes: u64,
+    pub freelist_bytes: u64,
+    pub wal_size_bytes: u64,
     pub board_item_count: usize,
     pub managed_snapshot_count: usize,
     pub preview_count: usize,
@@ -103,7 +113,6 @@ pub struct SutuBoardSaveBenchmark {
     pub dirty_tile_count: usize,
     pub commit_kind: String,
 }
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SutuBoardSaveResult {
@@ -285,6 +294,17 @@ pub fn save_sutu_board(request: SutuBoardSaveRequest) -> Result<SutuBoardSaveRes
     benchmark.file_size_bytes = fs::metadata(path)
         .map(|metadata| metadata.len())
         .unwrap_or(0);
+    benchmark.page_count = read_pragma_u64(&connection, "page_count");
+    benchmark.page_size_bytes = read_pragma_u64(&connection, "page_size");
+    benchmark.freelist_count = read_pragma_u64(&connection, "freelist_count");
+    benchmark.live_db_bytes = benchmark
+        .page_count
+        .saturating_sub(benchmark.freelist_count)
+        .saturating_mul(benchmark.page_size_bytes);
+    benchmark.freelist_bytes = benchmark
+        .freelist_count
+        .saturating_mul(benchmark.page_size_bytes);
+    benchmark.wal_size_bytes = resolve_wal_size_bytes(path);
 
     Ok(SutuBoardSaveResult {
         path: request.path,
@@ -294,6 +314,19 @@ pub fn save_sutu_board(request: SutuBoardSaveRequest) -> Result<SutuBoardSaveRes
     })
 }
 
+fn read_pragma_u64(connection: &Connection, pragma: &str) -> u64 {
+    connection
+        .query_row(&format!("PRAGMA {pragma}"), [], |row| row.get::<_, i64>(0))
+        .map(|value| value.max(0) as u64)
+        .unwrap_or(0)
+}
+
+fn resolve_wal_size_bytes(path: &Path) -> u64 {
+    let wal_path = format!("{}-wal", path.to_string_lossy());
+    fs::metadata(wal_path)
+        .map(|metadata| metadata.len())
+        .unwrap_or(0)
+}
 pub fn load_sutu_board(
     path: &str,
     include_managed_snapshots: bool,
@@ -797,6 +830,14 @@ fn write_canvas_snapshot(
 
     Ok(())
 }
+fn resolve_preview_bytes(preview: &SutuPreviewPayload) -> Result<Vec<u8>, String> {
+    if let Some(encoded) = preview.bytes_base64.as_deref() {
+        return BASE64_STANDARD
+            .decode(encoded)
+            .map_err(|err| format!("[sutu] failed to decode preview base64: {err}"));
+    }
+    Ok(preview.bytes.clone())
+}
 
 fn write_preview(
     tx: &Transaction<'_>,
@@ -804,7 +845,8 @@ fn write_preview(
     preview: &SutuPreviewPayload,
     now_ms: i64,
 ) -> Result<(), String> {
-    if preview.bytes.is_empty() || preview.mime_type.trim().is_empty() {
+    let preview_bytes = resolve_preview_bytes(preview)?;
+    if preview_bytes.is_empty() || preview.mime_type.trim().is_empty() {
         tx.execute("DELETE FROM previews WHERE item_id = ?1", params![item_id])
             .map_err(|err| err.to_string())?;
         return Ok(());
@@ -812,7 +854,7 @@ fn write_preview(
 
     let preview_blob_id = upsert_optional_blob(
         tx,
-        Some(preview.bytes.as_slice()),
+        Some(preview_bytes.as_slice()),
         &format!("preview:{}", preview.mime_type),
         now_ms,
     )?

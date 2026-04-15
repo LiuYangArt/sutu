@@ -25,7 +25,11 @@ export function scheduleArtboardAutosave(args: {
   writeMode: ArtboardDesktopSnapshotWriteMode;
 }): void {
   const nextWriteMode =
-    pendingAutosaveWriteMode === 'all' || args.writeMode === 'all' ? 'all' : 'none';
+    pendingAutosaveWriteMode === 'all' || args.writeMode === 'all'
+      ? 'all'
+      : pendingAutosaveWriteMode === 'dirty' || args.writeMode === 'dirty'
+        ? 'dirty'
+        : 'none';
   clearArtboardAutosaveTimer(false);
   pendingAutosaveWriteMode = nextWriteMode;
   autosaveTimer = window.setTimeout(() => {

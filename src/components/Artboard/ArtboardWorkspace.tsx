@@ -28,7 +28,12 @@ import {
   type MoveSnapTargetCache,
   type ScaleSnapTargetCache,
 } from '@/artboard/interactionRuntime';
-import { startArtboardPerf } from '@/artboard/perf';
+import {
+  finishArtboardFlow,
+  getActiveArtboardFlowId,
+  markArtboardFlow,
+  startArtboardPerf,
+} from '@/artboard/perf';
 import { useSettingsStore } from '@/stores/settings';
 import './ArtboardWorkspace.css';
 
@@ -137,6 +142,7 @@ export function ArtboardWorkspace(): JSX.Element {
   const wheelCommitTimerRef = useRef<number | null>(null);
   const wheelDeltaRef = useRef(0);
   const wheelCursorRef = useRef({ clientX: 0, clientY: 0 });
+  const returnFlowBlockKeyRef = useRef<string | null>(null);
   const [guides, setGuides] = useState<GuideLine[]>([]);
   const [transientItemTransforms, setTransientItemTransforms] = useState<TransientItemTransformMap>(
     {}
@@ -145,6 +151,31 @@ export function ArtboardWorkspace(): JSX.Element {
     null
   );
   const canvasEntryBlocked = returnCommitState !== 'idle' || canvasEntryState !== 'idle';
+  useEffect(() => {
+    const activeReturnFlowId = getActiveArtboardFlowId('return-to-board');
+    if (!activeReturnFlowId) {
+      returnFlowBlockKeyRef.current = null;
+      return;
+    }
+    const blockKey = canvasEntryBlocked ? `${returnCommitState}:${canvasEntryState}` : 'selectable';
+    if (returnFlowBlockKeyRef.current === blockKey) {
+      return;
+    }
+    returnFlowBlockKeyRef.current = blockKey;
+    if (canvasEntryBlocked) {
+      markArtboardFlow(activeReturnFlowId, 'artboard-selection-blocked', {
+        return_commit_state: returnCommitState,
+        canvas_entry_state: canvasEntryState,
+        blocking_item_id: returnCommitItemId,
+      });
+      return;
+    }
+    finishArtboardFlow(activeReturnFlowId, 'artboard-selectable', {
+      status: 'success',
+      return_commit_state: returnCommitState,
+      canvas_entry_state: canvasEntryState,
+    });
+  }, [canvasEntryBlocked, canvasEntryState, returnCommitItemId, returnCommitState]);
 
   const getRenderViewport = useCallback((): ArtboardViewportState | null => {
     return transientViewportRef.current ?? boardRef.current?.viewport ?? null;

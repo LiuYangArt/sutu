@@ -1,6 +1,8 @@
 use super::sutu_file::SutuDirtyTileCoord;
 use crate::core::contracts::{LayerDataCore, ProjectDataCore};
+use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use image::{ImageFormat, RgbaImage};
+use lz4_flex::decompress_size_prepended;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
@@ -11,13 +13,22 @@ const SUTU_TILE_SIZE_I32: i32 = 256;
 const SUTU_TILE_RGBA_BYTES: usize = SUTU_TILE_SIZE * SUTU_TILE_SIZE * 4;
 const SUTU_TILE_CODEC_RAW_RGBA_ZSTD: &str = "raw_rgba_zstd";
 const SUTU_TILE_CODEC_SOLID_RGBA: &str = "solid_rgba";
+const DIRTY_TILE_RASTER_CODEC_RAW_RGBA: &str = "raw_rgba";
+const DIRTY_TILE_RASTER_CODEC_RAW_RGBA_LZ4: &str = "raw_rgba_lz4";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SutuDirtyTileRasterPayload {
     pub x: i32,
     pub y: i32,
+    #[serde(default)]
     pub rgba_bytes: Vec<u8>,
+    #[serde(default)]
+    pub rgba_base64: Option<String>,
+    #[serde(default)]
+    pub rgba_byte_length: Option<usize>,
+    #[serde(default = "default_dirty_tile_raster_codec")]
+    pub rgba_codec: String,
 }
 
 pub type SutuDirtyTilePayloadsByLayer = HashMap<String, Vec<SutuDirtyTileRasterPayload>>;
@@ -77,18 +88,19 @@ pub fn collect_dirty_tile_write_records(
             .collect();
 
         for layer_id in layer_ids {
-            if let Some(payload_index) = layer_payloads
-                .and_then(|layers| layers.get(layer_id))
-                .map(|payloads| index_tile_payloads(payloads.as_slice()))
-                .transpose()?
-            {
-                for ((tile_x, tile_y), tile_rgba) in payload_index {
+            if let Some(payloads) = layer_payloads.and_then(|layers| layers.get(layer_id)) {
+                let mut seen_coords = HashSet::with_capacity(payloads.len());
+                for payload in payloads.iter().rev() {
+                    let rgba_bytes = decode_dirty_tile_payload_rgba(payload)?;
+                    if !seen_coords.insert((payload.x, payload.y)) {
+                        continue;
+                    }
                     records.push(SutuTileWriteRecord {
                         canvas_id: item_id.to_string(),
                         layer_id: layer_id.to_string(),
-                        tile_x,
-                        tile_y,
-                        blob: build_tile_blob_record(tile_rgba)?,
+                        tile_x: payload.x,
+                        tile_y: payload.y,
+                        blob: build_tile_blob_record(rgba_bytes.as_slice())?,
                     });
                 }
                 continue;
@@ -126,7 +138,7 @@ pub fn collect_dirty_tile_write_records(
                     layer_id: layer_id.to_string(),
                     tile_x,
                     tile_y,
-                    blob: build_tile_blob_record(tile_rgba)?,
+                    blob: build_tile_blob_record(tile_rgba.as_slice())?,
                 });
             }
         }
@@ -134,23 +146,54 @@ pub fn collect_dirty_tile_write_records(
     Ok(records)
 }
 
-fn index_tile_payloads(
-    payloads: &[SutuDirtyTileRasterPayload],
-) -> Result<HashMap<(i32, i32), Vec<u8>>, String> {
-    let mut indexed = HashMap::with_capacity(payloads.len());
-    for payload in payloads {
-        if payload.rgba_bytes.len() != SUTU_TILE_RGBA_BYTES {
-            return Err(format!(
-                "[sutu] invalid dirty tile payload size for ({}, {}): expected {}, got {}",
-                payload.x,
-                payload.y,
-                SUTU_TILE_RGBA_BYTES,
-                payload.rgba_bytes.len()
-            ));
-        }
-        indexed.insert((payload.x, payload.y), payload.rgba_bytes.clone());
+fn default_dirty_tile_raster_codec() -> String {
+    DIRTY_TILE_RASTER_CODEC_RAW_RGBA.to_string()
+}
+
+fn resolve_dirty_tile_transport_bytes(
+    payload: &SutuDirtyTileRasterPayload,
+) -> Result<Vec<u8>, String> {
+    if let Some(encoded) = payload.rgba_base64.as_deref() {
+        return BASE64_STANDARD.decode(encoded).map_err(|err| {
+            format!(
+                "[sutu] failed to decode dirty tile base64 for ({}, {}): {err}",
+                payload.x, payload.y
+            )
+        });
     }
-    Ok(indexed)
+    Ok(payload.rgba_bytes.clone())
+}
+
+fn decode_dirty_tile_payload_rgba(payload: &SutuDirtyTileRasterPayload) -> Result<Vec<u8>, String> {
+    let transport_bytes = resolve_dirty_tile_transport_bytes(payload)?;
+    let decoded = match payload.rgba_codec.as_str() {
+        DIRTY_TILE_RASTER_CODEC_RAW_RGBA => transport_bytes,
+        DIRTY_TILE_RASTER_CODEC_RAW_RGBA_LZ4 => decompress_size_prepended(&transport_bytes)
+            .map_err(|err| {
+                format!(
+                    "[sutu] failed to decode lz4 dirty tile payload for ({}, {}): {err}",
+                    payload.x, payload.y
+                )
+            })?,
+        other => {
+            return Err(format!(
+                "[sutu] unsupported dirty tile raster codec for ({}, {}): {other}",
+                payload.x, payload.y
+            ))
+        }
+    };
+
+    if decoded.len() != SUTU_TILE_RGBA_BYTES {
+        return Err(format!(
+            "[sutu] invalid dirty tile payload size for ({}, {}): expected {}, got {}",
+            payload.x,
+            payload.y,
+            SUTU_TILE_RGBA_BYTES,
+            decoded.len()
+        ));
+    }
+
+    Ok(decoded)
 }
 
 fn decode_layer_rgba(layer: &LayerDataCore) -> Result<Option<RgbaImage>, String> {
@@ -206,7 +249,7 @@ fn extract_layer_tile_rgba(
     tile_rgba
 }
 
-fn build_tile_blob_record(tile_rgba: Vec<u8>) -> Result<Option<SutuTileBlobRecord>, String> {
+fn build_tile_blob_record(tile_rgba: &[u8]) -> Result<Option<SutuTileBlobRecord>, String> {
     if tile_rgba.iter().all(|channel| *channel == 0) {
         return Ok(None);
     }
@@ -215,7 +258,7 @@ fn build_tile_blob_record(tile_rgba: Vec<u8>) -> Result<Option<SutuTileBlobRecor
     let is_solid_color = tile_rgba
         .chunks_exact(4)
         .all(|pixel| pixel == first_pixel.as_slice());
-    let content_hash = hash_bytes(&tile_rgba);
+    let content_hash = hash_bytes(tile_rgba);
 
     if is_solid_color {
         return Ok(Some(SutuTileBlobRecord {
@@ -235,7 +278,7 @@ fn build_tile_blob_record(tile_rgba: Vec<u8>) -> Result<Option<SutuTileBlobRecor
         }));
     }
 
-    let payload = zstd::stream::encode_all(Cursor::new(tile_rgba.as_slice()), 3)
+    let payload = zstd::stream::encode_all(Cursor::new(tile_rgba), 3)
         .map_err(|err| format!("[sutu] failed to encode tile payload: {err}"))?;
     Ok(Some(SutuTileBlobRecord {
         blob_id: content_hash.clone(),

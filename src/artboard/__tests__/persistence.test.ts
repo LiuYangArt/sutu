@@ -2,6 +2,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ProjectDataV2 } from '@/platform/formats/types';
 import type { ArtboardRuntimeBoardState } from '@/artboard/types';
 
+function decodeBase64(value: string): number[] {
+  const binary = atob(value);
+  return Array.from(binary, (char) => char.charCodeAt(0));
+}
+
 const textFiles = new Map<string, string>();
 const savedSnapshots: Array<{ targetPath: string; projectData: ProjectDataV2 }> = [];
 const desktopSnapshots = new Map<string, ProjectDataV2>();
@@ -26,7 +31,10 @@ vi.mock('@/platform/adapter', () => ({
         request?: {
           path: string;
           board: ArtboardRuntimeBoardState['board'];
-          previews: Record<string, { mimeType: string; bytes: number[] }>;
+          previews: Record<
+            string,
+            { mimeType: string; bytes?: number[]; bytesBase64?: string; byteLength?: number }
+          >;
           managedSnapshots: Record<string, ProjectDataV2>;
           dirtyTilesByItem: Record<string, Record<string, Array<{ x: number; y: number }>>>;
           sessionId?: string | null;
@@ -43,7 +51,16 @@ vi.mock('@/platform/adapter', () => ({
         }
         sutuBoards.set(request.path, {
           board: structuredClone(request.board),
-          previews: structuredClone(request.previews),
+          previews: Object.fromEntries(
+            Object.entries(request.previews ?? {}).map(([itemId, preview]) => [
+              itemId,
+              {
+                mimeType: preview.mimeType,
+                bytes:
+                  preview.bytes ?? (preview.bytesBase64 ? decodeBase64(preview.bytesBase64) : []),
+              },
+            ])
+          ),
           managedSnapshots: structuredClone(request.managedSnapshots),
           dirtyTilesByItem: structuredClone(request.dirtyTilesByItem),
         });

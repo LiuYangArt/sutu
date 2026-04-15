@@ -46,7 +46,15 @@ pub(super) fn load_previews(
     for row in rows {
         let (item_id, mime_type, blob_id) = row.map_err(|err| err.to_string())?;
         if let Some(bytes) = load_blob_bytes(connection, Some(blob_id.as_str()))? {
-            previews.insert(item_id, SutuPreviewPayload { mime_type, bytes });
+            previews.insert(
+                item_id,
+                SutuPreviewPayload {
+                    mime_type,
+                    bytes,
+                    bytes_base64: None,
+                    byte_length: None,
+                },
+            );
         }
     }
     Ok(previews)

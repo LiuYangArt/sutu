@@ -9,6 +9,7 @@ import type {
 import { toUint8Array } from '@/platform/formats/types';
 import { useDocumentStore, type FileFormat, type Layer } from '@/stores/document';
 import { resetCanvasDirtyTiles } from '@/stores/canvasDirtyTiles';
+import { compressLz4PrependSize } from '@/utils/lz4';
 import { useViewportStore } from '@/stores/viewport';
 import {
   ensureRequiredBytes,
@@ -26,6 +27,7 @@ import type {
   ArtboardManagedDirtyTilePayloadSnapshot,
   ArtboardManagedDirtyTileSnapshot,
 } from '@/artboard/types';
+import { bytesToBase64 } from '@/artboard/utils';
 
 interface SaveProjectResult {
   success: boolean;
@@ -222,7 +224,24 @@ export async function buildCurrentProjectDirtyTilePayloadSnapshot(
       if (payloads.length === 0) {
         return null;
       }
-      return [layerId, payloads] as const;
+      return [
+        layerId,
+        payloads.map((payload) => {
+          if (payload.rgbaCodec) {
+            return payload;
+          }
+          const rawBytes = Uint8Array.from(payload.rgbaBytes ?? []);
+          const compressedBytes = compressLz4PrependSize(rawBytes);
+          const transportBytes = compressedBytes ?? rawBytes;
+          return {
+            ...payload,
+            rgbaBytes: undefined,
+            rgbaBase64: bytesToBase64(transportBytes),
+            rgbaByteLength: transportBytes.length,
+            rgbaCodec: compressedBytes ? 'raw_rgba_lz4' : 'raw_rgba',
+          };
+        }),
+      ] as const;
     })
   );
 

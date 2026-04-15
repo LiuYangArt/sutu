@@ -1,4 +1,5 @@
 use image::{ImageBuffer, ImageFormat, Rgba};
+use lz4_flex::compress_prepend_size;
 use rusqlite::Connection;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -87,6 +88,12 @@ struct SavePhaseAverage {
 struct DbStats {
     path: String,
     file_size_bytes: u64,
+    page_count: i64,
+    page_size_bytes: i64,
+    freelist_count: i64,
+    live_db_bytes: i64,
+    freelist_bytes: i64,
+    wal_size_bytes: u64,
     commit_count: i64,
     binary_blob_count: i64,
     tile_blob_count: i64,
@@ -575,9 +582,20 @@ fn time_load_canvas_snapshot_transport(
 
 fn collect_db_stats(path: &str) -> Result<DbStats, String> {
     let connection = Connection::open(path).map_err(|err| err.to_string())?;
+    let page_count = query_pragma_i64(&connection, "page_count")?;
+    let page_size_bytes = query_pragma_i64(&connection, "page_size")?;
+    let freelist_count = query_pragma_i64(&connection, "freelist_count")?;
     Ok(DbStats {
         path: path.to_string(),
         file_size_bytes: fs::metadata(path)
+            .map(|metadata| metadata.len())
+            .unwrap_or(0),
+        page_count,
+        page_size_bytes,
+        freelist_count,
+        live_db_bytes: page_count.saturating_sub(freelist_count) * page_size_bytes,
+        freelist_bytes: freelist_count * page_size_bytes,
+        wal_size_bytes: fs::metadata(format!("{path}-wal"))
             .map(|metadata| metadata.len())
             .unwrap_or(0),
         commit_count: query_count(&connection, "SELECT COUNT(*) FROM commits")?,
@@ -589,6 +607,11 @@ fn collect_db_stats(path: &str) -> Result<DbStats, String> {
     })
 }
 
+fn query_pragma_i64(connection: &Connection, pragma: &str) -> Result<i64, String> {
+    connection
+        .query_row(&format!("PRAGMA {pragma}"), [], |row| row.get(0))
+        .map_err(|err| err.to_string())
+}
 fn query_count(connection: &Connection, sql: &str) -> Result<i64, String> {
     connection
         .query_row(sql, [], |row| row.get(0))
@@ -775,6 +798,8 @@ fn make_previews(
                 SutuPreviewPayload {
                     mime_type: "image/png".to_string(),
                     bytes: make_preview_png_bytes(preview_size, seed.wrapping_add(index as u8)),
+                    bytes_base64: None,
+                    byte_length: None,
                 },
             )
         })
@@ -821,7 +846,12 @@ fn make_dirty_tile_payloads(
                     .map(|coord| SutuDirtyTileRasterPayload {
                         x: coord.x,
                         y: coord.y,
-                        rgba_bytes: make_tile_rgba(coord.x, coord.y, layer_seed),
+                        rgba_bytes: compress_prepend_size(&make_tile_rgba(
+                            coord.x, coord.y, layer_seed,
+                        )),
+                        rgba_base64: None,
+                        rgba_byte_length: None,
+                        rgba_codec: "raw_rgba_lz4".to_string(),
                     })
                     .collect::<Vec<_>>(),
             )

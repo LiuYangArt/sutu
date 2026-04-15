@@ -60,7 +60,11 @@ import {
 } from '@/artboard/utils';
 import { buildMaterializedRuntimeBoardPatch } from '@/artboard/storeMaterialize';
 import { getCanvasDirtyTileSnapshot } from '@/stores/canvasDirtyTiles';
-import { enqueueArtboardPersistJob, type ArtboardPersistTrigger } from '@/artboard/persistQueue';
+import {
+  enqueueArtboardPersistJob,
+  getArtboardPersistQueueStats,
+  type ArtboardPersistTrigger,
+} from '@/artboard/persistQueue';
 import { clearArtboardAutosaveTimer, scheduleArtboardAutosave } from '@/artboard/storeAutosave';
 import {
   type ManagedSnapshotPrefetchSchedule,
@@ -204,9 +208,7 @@ function cloneDirtyTilePayloadSnapshot(
       .map(([layerId, payloads]) => [
         layerId,
         payloads.map((payload) => ({
-          x: payload.x,
-          y: payload.y,
-          rgbaBytes: [...payload.rgbaBytes],
+          ...payload,
         })),
       ])
   );
@@ -302,6 +304,13 @@ async function persistCurrentBoardStateNow(
   const state = get();
   if (!state.currentBoard) return false;
   const runtime = getCurrentRuntimeKind();
+  const finishPersistPerf = startArtboardPerf('persist board total', {
+    runtime,
+    trigger,
+    write_mode: writeMode,
+    queue_before: getArtboardPersistQueueStats(),
+    board_path: state.currentBoardPath,
+  });
   set({ isSaving: true });
   try {
     if (runtime === 'tauri') {
@@ -322,19 +331,25 @@ async function persistCurrentBoardStateNow(
       }
       if (!targetPath) {
         set({ isSaving: false });
+        finishPersistPerf({
+          status: 'cancelled',
+          reason: 'missing-target-path',
+          queue_after: getArtboardPersistQueueStats(),
+        });
         return false;
       }
       const shouldWriteAllManaged =
         writeMode === 'all' &&
         (!!saveAs || !previousTargetPath || previousTargetPath !== targetPath);
+      const shouldWriteDirtyManaged = writeMode === 'all' || writeMode === 'dirty';
       const previewWriteMode = shouldWriteAllManaged
         ? 'all'
-        : writeMode === 'all'
+        : shouldWriteDirtyManaged
           ? 'dirty'
           : 'none';
       const managedSnapshotWriteMode = shouldWriteAllManaged
         ? 'all'
-        : writeMode === 'all'
+        : shouldWriteDirtyManaged
           ? 'dirty'
           : 'none';
       const dirtyManagedIds = Object.keys(state.dirtyManagedItemIds);
@@ -426,6 +441,19 @@ async function persistCurrentBoardStateNow(
               : state.pendingDirtyTilePayloadsByItem,
         itemSyncStatuses: omitItemSyncStatuses(state.itemSyncStatuses, clearedSyncItemIds),
       });
+      finishPersistPerf({
+        status: 'success',
+        runtime: 'tauri',
+        target_path: targetPath,
+        is_sutu_target: isSutuTarget,
+        managed_snapshot_write_mode: managedSnapshotWriteMode,
+        preview_write_mode: previewWriteMode,
+        dirty_item_count: dirtyManagedIds.length,
+        dirty_preview_count: dirtyPreviewIds.length,
+        dirty_tile_item_count: Object.keys(dirtyTilesByItem).length,
+        dirty_tile_payload_item_count: Object.keys(dirtyTilePayloadsByItem).length,
+        queue_after: getArtboardPersistQueueStats(),
+      });
       return true;
     }
     const runtimeBoard = await saveWebBoardRuntime({
@@ -464,10 +492,21 @@ async function persistCurrentBoardStateNow(
       isSaving: false,
       itemSyncStatuses: omitItemSyncStatuses(state.itemSyncStatuses, boardItemIds),
     });
+    finishPersistPerf({
+      status: 'success',
+      runtime: 'web',
+      board_id: runtimeBoard.board.boardId,
+      queue_after: getArtboardPersistQueueStats(),
+    });
     return true;
   } catch (error) {
     console.error('[artboard] save failed', error);
     set({ isSaving: false });
+    finishPersistPerf({
+      status: 'failed',
+      error: error instanceof Error ? error.message : String(error),
+      queue_after: getArtboardPersistQueueStats(),
+    });
     return false;
   }
 }
@@ -1025,7 +1064,7 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
       persistCurrentBoardState: async (writeMode, trigger) =>
         await persistCurrentBoardState(get, set, false, writeMode, trigger),
       cancelPendingAutosave: () => clearArtboardAutosaveTimer(),
-      schedulePersistRetry: () => scheduleArtboardAutosave({ get, writeMode: 'all' }),
+      schedulePersistRetry: () => scheduleArtboardAutosave({ get, writeMode: 'dirty' }),
     }),
   returnToBoard: async () =>
     await returnToBoardAction({
@@ -1033,7 +1072,7 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
       set,
       persistCurrentBoardState: async (writeMode, trigger) =>
         await persistCurrentBoardState(get, set, false, writeMode, trigger),
-      schedulePersistRetry: () => scheduleArtboardAutosave({ get, writeMode: 'all' }),
+      schedulePersistRetry: () => scheduleArtboardAutosave({ get, writeMode: 'dirty' }),
     }),
   recordResizeSync: (options, previousWidth, previousHeight) => {
     const state = get();

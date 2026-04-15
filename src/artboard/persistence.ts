@@ -25,7 +25,7 @@ import type {
   SaveDesktopBoardRuntimeOptions,
   LoadDesktopBoardRuntimeOptions,
 } from '@/artboard/types';
-import { startArtboardPerf } from '@/artboard/perf';
+import { logArtboardPerf, startArtboardPerf } from '@/artboard/perf';
 import {
   buildSutuBoardSaveRequest,
   type SutuBoardSaveRequestPayload,
@@ -38,6 +38,7 @@ const ARTBOARD_DB_VERSION = 1;
 const BOARDS_STORE = 'boards';
 const OBJECTS_STORE = 'objects';
 const SESSION_STORAGE_KEY = 'sutu.artboard.session.v1';
+const lastObservedSutuFileSizes = new Map<string, number>();
 
 interface PersistedWebBoardRecord {
   id: string;
@@ -79,6 +80,38 @@ interface SutuBoardSaveResultPayload {
   path: string;
   updatedAtMs: number;
   session: SutuSessionPayload | null;
+  benchmark?: SutuBoardSaveBenchmarkPayload | null;
+}
+interface SutuBoardSaveBenchmarkPayload {
+  totalMs: number;
+  sessionMs: number;
+  boardDocumentMs: number;
+  deleteRemovedItemsMs: number;
+  snapshotWriteMs: number;
+  previewWriteMs: number;
+  orphanCleanupMs: number;
+  dirtyTileCollectMs: number;
+  deleteRemovedLayerHeadsMs: number;
+  commitRecordMs: number;
+  dirtyTileWriteMs: number;
+  sessionRefreshMs: number;
+  txCommitMs: number;
+  fileSizeBytes: number;
+  pageCount: number;
+  pageSizeBytes: number;
+  freelistCount: number;
+  liveDbBytes: number;
+  freelistBytes: number;
+  walSizeBytes: number;
+  boardItemCount: number;
+  managedSnapshotCount: number;
+  previewCount: number;
+  dirtyItemCount: number;
+  dirtyPreviewItemCount: number;
+  dirtyTileItemCount: number;
+  dirtyTileLayerCount: number;
+  dirtyTileCount: number;
+  commitKind: string;
 }
 
 export interface SutuCanvasLoadPayloadV2 {
@@ -209,6 +242,51 @@ function resolveSutuRuntimePreviews(
   );
 }
 
+function logSutuSaveBenchmark(args: {
+  targetPath: string;
+  requestBenchmark: ReturnType<typeof buildSutuBoardSaveRequest>['benchmark'];
+  resultBenchmark: SutuBoardSaveBenchmarkPayload | null | undefined;
+  invokeMs: number;
+}): void {
+  const previousFileSizeBytes = lastObservedSutuFileSizes.get(args.targetPath) ?? null;
+  const fileSizeBytes = args.resultBenchmark?.fileSizeBytes ?? null;
+  if (fileSizeBytes !== null) {
+    lastObservedSutuFileSizes.set(args.targetPath, fileSizeBytes);
+  }
+  logArtboardPerf('sutu save roundtrip', {
+    target_path: args.targetPath,
+    invoke_ms: Math.round(args.invokeMs * 100) / 100,
+    request_build_ms: Math.round(args.requestBenchmark.totalMs * 100) / 100,
+    request_json_bytes: args.requestBenchmark.requestJsonBytes,
+    preview_decode_ms: Math.round(args.requestBenchmark.previewDecodeMs * 100) / 100,
+    preview_count: args.requestBenchmark.previewCount,
+    decoded_preview_bytes: args.requestBenchmark.decodedPreviewBytes,
+    managed_snapshot_count: args.requestBenchmark.managedSnapshotCount,
+    managed_layer_bytes: args.requestBenchmark.managedLayerBytes,
+    dirty_tile_payload_count: args.requestBenchmark.dirtyTilePayloadCount,
+    dirty_tile_payload_bytes: args.requestBenchmark.dirtyTilePayloadBytes,
+    rust_total_ms: args.resultBenchmark?.totalMs ?? null,
+    rust_snapshot_write_ms: args.resultBenchmark?.snapshotWriteMs ?? null,
+    rust_preview_write_ms: args.resultBenchmark?.previewWriteMs ?? null,
+    rust_dirty_tile_collect_ms: args.resultBenchmark?.dirtyTileCollectMs ?? null,
+    rust_dirty_tile_write_ms: args.resultBenchmark?.dirtyTileWriteMs ?? null,
+    rust_tx_commit_ms: args.resultBenchmark?.txCommitMs ?? null,
+    dirty_tile_count: args.resultBenchmark?.dirtyTileCount ?? null,
+    commit_kind: args.resultBenchmark?.commitKind ?? null,
+    file_size_bytes: fileSizeBytes,
+    file_size_delta_bytes:
+      previousFileSizeBytes === null || fileSizeBytes === null
+        ? null
+        : fileSizeBytes - previousFileSizeBytes,
+    sqlite_page_count: args.resultBenchmark?.pageCount ?? null,
+    sqlite_page_size_bytes: args.resultBenchmark?.pageSizeBytes ?? null,
+    sqlite_freelist_count: args.resultBenchmark?.freelistCount ?? null,
+    sqlite_live_db_bytes: args.resultBenchmark?.liveDbBytes ?? null,
+    sqlite_freelist_bytes: args.resultBenchmark?.freelistBytes ?? null,
+    sqlite_wal_size_bytes: args.resultBenchmark?.walSizeBytes ?? null,
+  });
+}
+
 async function saveSutuBoardRuntime(
   state: ArtboardRuntimeBoardState,
   targetPath: string,
@@ -216,7 +294,7 @@ async function saveSutuBoardRuntime(
   options?: SaveDesktopBoardRuntimeOptions
 ): Promise<ArtboardRuntimeBoardState> {
   const boardForWrite = normalizeSutuBoardForWrite(state.board);
-  const { request } = buildSutuBoardSaveRequest({
+  const { request, benchmark: requestBenchmark } = buildSutuBoardSaveRequest({
     state: {
       ...state,
       board: boardForWrite,
@@ -224,8 +302,15 @@ async function saveSutuBoardRuntime(
     targetPath,
     options,
   });
+  const invokeStartMs = performance.now();
   const result = await invoke<SutuBoardSaveResultPayload>('save_sutu_board', {
     request: request satisfies SutuBoardSaveRequestPayload,
+  });
+  logSutuSaveBenchmark({
+    targetPath,
+    requestBenchmark,
+    resultBenchmark: result.benchmark,
+    invokeMs: performance.now() - invokeStartMs,
   });
 
   return {

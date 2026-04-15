@@ -5,6 +5,7 @@ import type {
   ArtboardCanvasEntryState,
   ArtboardDocumentV1,
   ArtboardItemSyncStatusMap,
+  ArtboardManagedDirtyTilePayloadSnapshot,
   ArtboardLinkedSessionState,
   ArtboardResizeSyncState,
   ArtboardReturnCommitState,
@@ -40,6 +41,9 @@ vi.mock('@/artboard/linkedCanvasSession', () => ({
 }));
 
 vi.mock('@/artboard/perf', () => ({
+  finishArtboardFlow: vi.fn(),
+  markArtboardFlow: vi.fn(),
+  startArtboardFlow: vi.fn(() => 'return-flow-1'),
   startArtboardPerf: vi.fn(() => vi.fn()),
 }));
 
@@ -71,10 +75,7 @@ type TestCanvasState = {
   dirtyManagedItemIds: Record<string, true>;
   dirtyPreviewItemIds: Record<string, true>;
   pendingDirtyTilesByItem: Record<string, Record<string, Array<{ x: number; y: number }>>>;
-  pendingDirtyTilePayloadsByItem: Record<
-    string,
-    Record<string, Array<{ x: number; y: number; rgbaBytes: number[] }>>
-  >;
+  pendingDirtyTilePayloadsByItem: Record<string, ArtboardManagedDirtyTilePayloadSnapshot>;
   itemSyncStatuses: ArtboardItemSyncStatusMap;
   linkedSession: ArtboardLinkedSessionState | null;
   pendingResizeSync: ArtboardResizeSyncState | null;
@@ -290,6 +291,7 @@ describe('storeCanvasNavigation enterSelectedCanvasAction', () => {
     expect(returned).toBe(true);
     expect(events).toEqual(['activate', 'persist:start']);
     expect(persistCurrentBoardState).toHaveBeenCalledTimes(1);
+    expect(persistCurrentBoardState).toHaveBeenCalledWith('none', 'internal');
     expect(resolvePersist).not.toBeNull();
   });
 
@@ -342,6 +344,7 @@ describe('storeCanvasNavigation enterSelectedCanvasAction', () => {
 
     expect(events).toContain('persist:start');
     expect(persistCurrentBoardState).toHaveBeenCalledTimes(1);
+    expect(persistCurrentBoardState).toHaveBeenCalledWith('none', 'internal');
   });
 });
 
@@ -385,6 +388,7 @@ describe('storeCanvasNavigation returnToBoardAction', () => {
   it('switches to artboard immediately and starts the background return commit without prebuilding', async () => {
     const state = createState();
     const events: string[] = [];
+    const persistCurrentBoardState = vi.fn(async () => true);
 
     const returned = await returnToBoardAction({
       get: () => state,
@@ -392,13 +396,14 @@ describe('storeCanvasNavigation returnToBoardAction', () => {
         events.push(`set:${partial.appMode ?? state.appMode}:${partial.returnCommitState ?? '-'}`);
         Object.assign(state, partial);
       },
-      persistCurrentBoardState: vi.fn(async () => true),
+      persistCurrentBoardState,
       schedulePersistRetry: vi.fn(),
     });
 
     expect(returned).toBe(true);
     expect(events[0]).toBe('set:artboard-browse:building-snapshot');
     expect(state.appMode).toBe('artboard-browse');
+    expect(state.canvasEntryState).toBe('idle');
     expect(state.linkedSession).not.toBeNull();
     expect(mocks.startBackgroundReturnCommit).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -411,5 +416,13 @@ describe('storeCanvasNavigation returnToBoardAction', () => {
     expect(mocks.startBackgroundReturnCommit.mock.calls[0]?.[0]).not.toHaveProperty(
       'initialSnapshot'
     );
+    const backgroundCommitArgs = mocks.startBackgroundReturnCommit.mock.calls[0]?.[0];
+    expect(backgroundCommitArgs).toBeDefined();
+    if (!backgroundCommitArgs) {
+      throw new Error('Missing background commit args');
+    }
+    const persistResult = await backgroundCommitArgs.persistBoard();
+    expect(persistResult).toEqual({ saved: true });
+    expect(persistCurrentBoardState).toHaveBeenCalledWith('dirty', 'internal');
   });
 });

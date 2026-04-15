@@ -107,7 +107,16 @@ declare global {
     __getLayerTileRgbaPayloads?: (
       layerId: string,
       tiles: Array<{ x: number; y: number }>
-    ) => Promise<Array<{ x: number; y: number; rgbaBytes: number[] }>>;
+    ) => Promise<
+      Array<{
+        x: number;
+        y: number;
+        rgbaBytes?: number[];
+        rgbaBase64?: string;
+        rgbaByteLength?: number;
+        rgbaCodec?: 'raw_rgba' | 'raw_rgba_lz4';
+      }>
+    >;
     __getFlattenedImage?: () => Promise<string | undefined>;
     __getFlattenedImageBytes?: () => Promise<number[] | undefined>;
     __getThumbnail?: () => Promise<string | undefined>;

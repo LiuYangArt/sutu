@@ -13,6 +13,7 @@ vi.mock('@/platform/formats/service', () => ({
 vi.mock('@/stores/fileCanvasExport', () => ({
   getCanvasFlattenedImageBytes: vi.fn(),
   getCanvasLayerImageBytes: vi.fn(),
+  getCanvasLayerTileRgbaPayloads: vi.fn(),
   getCanvasThumbnailBytes: vi.fn(),
 }));
 
@@ -24,7 +25,11 @@ import {
 } from '@/artboard/projectBridge';
 import type { ProjectDataV2 } from '@/platform/formats/types';
 import { useDocumentStore } from '@/stores/document';
-import { getCanvasLayerImageBytes, getCanvasThumbnailBytes } from '@/stores/fileCanvasExport';
+import {
+  getCanvasLayerImageBytes,
+  getCanvasLayerTileRgbaPayloads,
+  getCanvasThumbnailBytes,
+} from '@/stores/fileCanvasExport';
 
 function flushAnimationFrames(queue: FrameRequestCallback[]): void {
   const callbacks = queue.splice(0, queue.length);
@@ -226,6 +231,26 @@ describe('projectBridge loadProjectSnapshotIntoDocument', () => {
     expect(snapshot.thumbnailPngBytes).toEqual([5, 6, 7]);
   });
 
+  it('compresses raw dirty tile payloads into lz4 transport when codec is missing', async () => {
+    vi.mocked(getCanvasLayerTileRgbaPayloads).mockResolvedValue([
+      {
+        x: 1,
+        y: 2,
+        rgbaBytes: Array.from({ length: 256 * 256 * 4 }, (_, index) => (index % 4 === 3 ? 255 : 0)),
+      },
+    ]);
+
+    const { buildCurrentProjectDirtyTilePayloadSnapshot } =
+      await import('@/artboard/projectBridge');
+    const payloads = await buildCurrentProjectDirtyTilePayloadSnapshot({
+      layer_a: [{ x: 1, y: 2 }],
+    });
+    const tilePayload = payloads.layer_a?.[0];
+
+    expect(tilePayload?.rgbaCodec).toBe('raw_rgba_lz4');
+    expect(tilePayload?.rgbaBase64).toBeTypeOf('string');
+    expect(tilePayload?.rgbaByteLength ?? 0).toBeLessThan(256 * 256 * 4);
+  });
   it('passes direct raster transport payloads through hydration when provided', async () => {
     const snapshot = createSnapshot();
     const loadLayerImages = vi.fn(async () => {});

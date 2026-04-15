@@ -21,6 +21,8 @@ import type {
 import type { StrokeCaptureData, StrokeReplayOptions } from '@/test/StrokeCapture';
 import { appHyphenStorageKey } from '@/constants/appMeta';
 import { encodeCanvasToPngBytes, encodeImageDataToPngBytes } from '@/utils/pngEncode';
+import { bytesToBase64 } from '@/artboard/utils';
+import { compressLz4PrependSize } from '@/utils/lz4';
 import type { StrokeFinalizeDebugSnapshot } from '@/utils/strokeBuffer';
 import {
   getTabletInputTraceFileHint,
@@ -134,6 +136,29 @@ function imageDataToCanvas(imageData: ImageData): HTMLCanvasElement | null {
   ctx.putImageData(imageData, 0, 0);
   return canvas;
 }
+const ARTBOARD_THUMBNAIL_SIZE = 256;
+
+function renderThumbnailCanvas(sourceCanvas: HTMLCanvasElement): HTMLCanvasElement | null {
+  const thumbnailCanvas = document.createElement('canvas');
+  thumbnailCanvas.width = ARTBOARD_THUMBNAIL_SIZE;
+  thumbnailCanvas.height = ARTBOARD_THUMBNAIL_SIZE;
+  const ctx = thumbnailCanvas.getContext('2d');
+  if (!ctx) return null;
+
+  const scale = Math.min(
+    ARTBOARD_THUMBNAIL_SIZE / sourceCanvas.width,
+    ARTBOARD_THUMBNAIL_SIZE / sourceCanvas.height
+  );
+  const drawWidth = sourceCanvas.width * scale;
+  const drawHeight = sourceCanvas.height * scale;
+  const drawX = (ARTBOARD_THUMBNAIL_SIZE - drawWidth) / 2;
+  const drawY = (ARTBOARD_THUMBNAIL_SIZE - drawHeight) / 2;
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, ARTBOARD_THUMBNAIL_SIZE, ARTBOARD_THUMBNAIL_SIZE);
+  ctx.drawImage(sourceCanvas, drawX, drawY, drawWidth, drawHeight);
+  return thumbnailCanvas;
+}
 const SUTU_DIRTY_TILE_SIZE = CANVAS_DIRTY_TILE_SIZE;
 
 function readLayerTileRgbaPayload(args: {
@@ -167,10 +192,17 @@ function readLayerTileRgbaPayload(args: {
     }
   }
 
+  const rawBytes = new Uint8Array(rgba.buffer.slice(0));
+  const compressedBytes = compressLz4PrependSize(rawBytes);
+
+  const transportBytes = compressedBytes ?? rawBytes;
+
   return {
     x: args.tile.x,
     y: args.tile.y,
-    rgbaBytes: Array.from(rgba),
+    rgbaBase64: bytesToBase64(transportBytes),
+    rgbaByteLength: transportBytes.length,
+    rgbaCodec: compressedBytes ? 'raw_rgba_lz4' : 'raw_rgba',
   };
 }
 
@@ -803,23 +835,8 @@ export function useGlobalExports({
       }
       if (!compositeCanvas) return undefined;
 
-      // Create thumbnail canvas
-      const thumbCanvas = document.createElement('canvas');
-      thumbCanvas.width = 256;
-      thumbCanvas.height = 256;
-      const ctx = thumbCanvas.getContext('2d');
-      if (!ctx) return undefined;
-
-      // Scale to fit 256x256 maintaining aspect ratio
-      const scale = Math.min(256 / compositeCanvas.width, 256 / compositeCanvas.height);
-      const w = compositeCanvas.width * scale;
-      const h = compositeCanvas.height * scale;
-      const x = (256 - w) / 2;
-      const y = (256 - h) / 2;
-
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, 256, 256);
-      ctx.drawImage(compositeCanvas, x, y, w, h);
+      const thumbCanvas = renderThumbnailCanvas(compositeCanvas);
+      if (!thumbCanvas) return undefined;
 
       return thumbCanvas.toDataURL('image/png');
     };
@@ -828,8 +845,7 @@ export function useGlobalExports({
       let compositeCanvas: HTMLCanvasElement | null = null;
       const gpuImage = await tryGpuFlattenedExportImageData('thumbnail');
       if (gpuImage) {
-        const bytes = await encodeImageDataToPngBytes(gpuImage);
-        return bytes ? Array.from(bytes) : undefined;
+        compositeCanvas = imageDataToCanvas(gpuImage);
       }
 
       if (!compositeCanvas) {
@@ -839,21 +855,8 @@ export function useGlobalExports({
       }
       if (!compositeCanvas) return undefined;
 
-      const thumbCanvas = document.createElement('canvas');
-      thumbCanvas.width = 256;
-      thumbCanvas.height = 256;
-      const ctx = thumbCanvas.getContext('2d');
-      if (!ctx) return undefined;
-
-      const scale = Math.min(256 / compositeCanvas.width, 256 / compositeCanvas.height);
-      const w = compositeCanvas.width * scale;
-      const h = compositeCanvas.height * scale;
-      const x = (256 - w) / 2;
-      const y = (256 - h) / 2;
-
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, 256, 256);
-      ctx.drawImage(compositeCanvas, x, y, w, h);
+      const thumbCanvas = renderThumbnailCanvas(compositeCanvas);
+      if (!thumbCanvas) return undefined;
       const bytes = await canvasToPngBytes(thumbCanvas);
       return bytes ? Array.from(bytes) : undefined;
     };

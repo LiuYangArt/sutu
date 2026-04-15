@@ -27,6 +27,8 @@ vi.mock('@/artboard/projectBridge', () => ({
 }));
 
 vi.mock('@/artboard/perf', () => ({
+  finishArtboardFlow: vi.fn(),
+  markArtboardFlow: vi.fn(),
   startArtboardPerf: vi.fn(() => vi.fn()),
 }));
 
@@ -191,11 +193,7 @@ describe('returnCommit managed snapshot routing', () => {
       schedulePersistRetry: vi.fn(),
     });
 
-    expect(mocks.saveProjectSnapshotToTarget).toHaveBeenCalledWith(
-      expect.objectContaining({
-        targetPath: sourcePath,
-      })
-    );
+    expect(mocks.saveProjectSnapshotToTarget).not.toHaveBeenCalled();
     expect(state.managedSnapshots['item-1']?.width).toBe(800);
     expect(state.managedSnapshots['item-1']?.height).toBe(600);
     expect(state.dirtyManagedItemIds).toEqual({ 'item-1': true });
@@ -226,6 +224,11 @@ describe('returnCommit managed snapshot routing', () => {
       schedulePersistRetry: vi.fn(),
     });
 
+    expect(mocks.saveProjectSnapshotToTarget).toHaveBeenCalledWith(
+      expect.objectContaining({
+        targetPath: sourcePath,
+      })
+    );
     expect(state.dirtyManagedItemIds).toEqual({});
     expect(state.dirtyPreviewItemIds).toEqual({ 'item-1': true });
   });

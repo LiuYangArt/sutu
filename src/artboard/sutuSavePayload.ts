@@ -1,18 +1,35 @@
-import { toUint8Array, type ProjectDataV2 } from '@/platform/formats/types';
+import type { RasterTransportCodec, ProjectDataV2 } from '@/platform/formats/types';
+import { toUint8Array } from '@/platform/formats/types';
 import type {
   ArtboardManagedDirtyTilePayloadSnapshot,
   ArtboardManagedDirtyTileSnapshot,
   ArtboardRuntimeBoardState,
   SaveDesktopBoardRuntimeOptions,
 } from '@/artboard/types';
-import { dataUrlToBytes } from '@/artboard/utils';
+import { bytesToBase64, dataUrlToBase64Payload, getBase64ByteLength } from '@/artboard/utils';
 
 export type SutuWriteMode = 'none' | 'dirty' | 'all';
 
 export interface SutuPreviewPayload {
   mimeType: string;
-  bytes: number[];
+  bytes?: number[];
+  bytesBase64?: string;
+  byteLength?: number;
 }
+
+export interface SutuDirtyTileRasterPayloadRequest {
+  x: number;
+  y: number;
+  rgbaBytes?: number[];
+  rgbaBase64?: string;
+  rgbaByteLength?: number;
+  rgbaCodec?: RasterTransportCodec;
+}
+
+export type SutuDirtyTilePayloadRequestSnapshot = Record<
+  string,
+  SutuDirtyTileRasterPayloadRequest[]
+>;
 
 export interface SutuBoardSaveRequestV2 {
   path: string;
@@ -20,7 +37,7 @@ export interface SutuBoardSaveRequestV2 {
   previews?: Record<string, SutuPreviewPayload>;
   managedSnapshots?: Record<string, ProjectDataV2>;
   dirtyTilesByItem?: Record<string, ArtboardManagedDirtyTileSnapshot>;
-  dirtyTilePayloadsByItem?: Record<string, ArtboardManagedDirtyTilePayloadSnapshot>;
+  dirtyTilePayloadsByItem?: Record<string, SutuDirtyTilePayloadRequestSnapshot>;
   sessionId: string | null;
   managedSnapshotWriteMode: SutuWriteMode;
   previewWriteMode: SutuWriteMode;
@@ -81,6 +98,24 @@ function collectManagedSnapshotByteStats(
   };
 }
 
+function resolveDirtyTilePayloadByteLength(
+  tilePayload: ArtboardManagedDirtyTilePayloadSnapshot[string][number]
+): number {
+  if (
+    typeof tilePayload.rgbaByteLength === 'number' &&
+    Number.isFinite(tilePayload.rgbaByteLength)
+  ) {
+    return tilePayload.rgbaByteLength;
+  }
+  if (tilePayload.rgbaBytes) {
+    return tilePayload.rgbaBytes.length;
+  }
+  if (tilePayload.rgbaBase64) {
+    return getBase64ByteLength(tilePayload.rgbaBase64);
+  }
+  return 0;
+}
+
 function collectDirtyTilePayloadStats(
   payloadsByItem: Record<string, ArtboardManagedDirtyTilePayloadSnapshot>
 ): Pick<
@@ -99,7 +134,7 @@ function collectDirtyTilePayloadStats(
     for (const tilePayloads of Object.values(layerPayloads)) {
       dirtyTilePayloadCount += tilePayloads.length;
       for (const tilePayload of tilePayloads) {
-        dirtyTilePayloadBytes += tilePayload.rgbaBytes.length;
+        dirtyTilePayloadBytes += resolveDirtyTilePayloadByteLength(tilePayload);
       }
     }
   }
@@ -119,29 +154,26 @@ function buildSutuPreviewPayloads(
   'previewDecodeMs' | 'previewCount' | 'decodedPreviewCount' | 'decodedPreviewBytes'
 > & { payloads: Record<string, SutuPreviewPayload> } {
   const startMs = performance.now();
+  const payloads: Record<string, SutuPreviewPayload> = {};
   let decodedPreviewCount = 0;
   let decodedPreviewBytes = 0;
 
-  const entries = Object.entries(previews)
-    .map(([itemId, entry]) => {
-      const decoded = dataUrlToBytes(entry.dataUrl);
-      if (!decoded) {
-        return null;
-      }
-      decodedPreviewCount += 1;
-      decodedPreviewBytes += decoded.bytes.length;
-      return [
-        itemId,
-        {
-          mimeType: decoded.mimeType,
-          bytes: Array.from(decoded.bytes),
-        },
-      ] as const;
-    })
-    .filter((entry): entry is readonly [string, SutuPreviewPayload] => entry !== null);
+  for (const [itemId, entry] of Object.entries(previews)) {
+    const encoded = dataUrlToBase64Payload(entry.dataUrl);
+    if (!encoded) {
+      continue;
+    }
+    payloads[itemId] = {
+      mimeType: encoded.mimeType,
+      bytesBase64: encoded.base64,
+      byteLength: encoded.byteLength,
+    };
+    decodedPreviewCount += 1;
+    decodedPreviewBytes += encoded.byteLength;
+  }
 
   return {
-    payloads: Object.fromEntries(entries),
+    payloads,
     previewDecodeMs: performance.now() - startMs,
     previewCount: Object.keys(previews).length,
     decodedPreviewCount,
@@ -149,9 +181,46 @@ function buildSutuPreviewPayloads(
   };
 }
 
-function toOptionalRecord<T extends object>(
-  value: Record<string, T> | undefined
-): Record<string, T> | undefined {
+function buildDirtyTilePayloadRequestSnapshot(
+  payloadsByItem: Record<string, ArtboardManagedDirtyTilePayloadSnapshot> | undefined
+): Record<string, SutuDirtyTilePayloadRequestSnapshot> | undefined {
+  if (!payloadsByItem || Object.keys(payloadsByItem).length === 0) {
+    return undefined;
+  }
+
+  const nextByItem: Record<string, SutuDirtyTilePayloadRequestSnapshot> = {};
+  for (const [itemId, layerPayloads] of Object.entries(payloadsByItem)) {
+    const nextLayers: SutuDirtyTilePayloadRequestSnapshot = {};
+    for (const [layerId, payloads] of Object.entries(layerPayloads)) {
+      const nextPayloads: SutuDirtyTileRasterPayloadRequest[] = [];
+      for (const payload of payloads) {
+        const rgbaBase64 =
+          payload.rgbaBase64 ??
+          (payload.rgbaBytes ? bytesToBase64(Uint8Array.from(payload.rgbaBytes)) : undefined);
+        if (!rgbaBase64) {
+          continue;
+        }
+        nextPayloads.push({
+          x: payload.x,
+          y: payload.y,
+          rgbaBase64,
+          rgbaByteLength: resolveDirtyTilePayloadByteLength(payload),
+          rgbaCodec: payload.rgbaCodec,
+        });
+      }
+      if (nextPayloads.length > 0) {
+        nextLayers[layerId] = nextPayloads;
+      }
+    }
+    if (Object.keys(nextLayers).length > 0) {
+      nextByItem[itemId] = nextLayers;
+    }
+  }
+
+  return Object.keys(nextByItem).length > 0 ? nextByItem : undefined;
+}
+
+function toOptionalRecord<T>(value: Record<string, T> | undefined): Record<string, T> | undefined {
   if (!value || Object.keys(value).length === 0) {
     return undefined;
   }
@@ -162,7 +231,13 @@ function pickRecord<T>(source: Record<string, T>, itemIds: Set<string>): Record<
   if (itemIds.size === 0) {
     return {};
   }
-  return Object.fromEntries(Object.entries(source).filter(([itemId]) => itemIds.has(itemId)));
+  const next: Record<string, T> = {};
+  for (const [itemId, value] of Object.entries(source)) {
+    if (itemIds.has(itemId)) {
+      next[itemId] = value;
+    }
+  }
+  return next;
 }
 
 function resolveManagedSnapshotIds(options?: SaveDesktopBoardRuntimeOptions): Set<string> {
@@ -203,8 +278,12 @@ export function buildSutuBoardSaveRequest(args: {
 
   const previewPayloads = buildSutuPreviewPayloads(previewsForRequest);
   const managedStats = collectManagedSnapshotByteStats(managedSnapshotsForRequest);
-  const dirtyTilePayloadsByItem = toOptionalRecord(args.options?.dirtyTilePayloadsByItem);
-  const dirtyTilePayloadStats = collectDirtyTilePayloadStats(dirtyTilePayloadsByItem ?? {});
+  const dirtyTilePayloadStats = collectDirtyTilePayloadStats(
+    args.options?.dirtyTilePayloadsByItem ?? {}
+  );
+  const dirtyTilePayloadsByItem = buildDirtyTilePayloadRequestSnapshot(
+    args.options?.dirtyTilePayloadsByItem
+  );
 
   const request: SutuBoardSaveRequestPayload = {
     path: args.targetPath,
@@ -212,7 +291,7 @@ export function buildSutuBoardSaveRequest(args: {
     previews: toOptionalRecord(previewPayloads.payloads),
     managedSnapshots: toOptionalRecord(managedSnapshotsForRequest),
     dirtyTilesByItem: toOptionalRecord(args.options?.dirtyTilesByItem),
-    dirtyTilePayloadsByItem,
+    dirtyTilePayloadsByItem: toOptionalRecord(dirtyTilePayloadsByItem),
     sessionId: args.state.sutuSession?.sessionId ?? null,
     managedSnapshotWriteMode,
     previewWriteMode,

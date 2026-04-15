@@ -1,7 +1,7 @@
 use super::super::sutu_tiles::SutuDirtyTileRasterPayload;
 use super::*;
 use image::{ImageBuffer, ImageFormat, Rgba};
-use lz4_flex::decompress_size_prepended;
+use lz4_flex::{compress_prepend_size, decompress_size_prepended};
 use std::io::Cursor;
 
 fn make_png_bytes(r: u8, g: u8, b: u8, a: u8) -> Vec<u8> {
@@ -102,6 +102,8 @@ fn roundtrip_save_and_load_sutu_board() {
         SutuPreviewPayload {
             mime_type: "image/png".to_string(),
             bytes: make_png_bytes(1, 2, 3, 255),
+            bytes_base64: None,
+            byte_length: None,
         },
     );
     let mut managed_snapshots = HashMap::new();
@@ -194,7 +196,10 @@ fn dirty_tile_payloads_commit_without_layer_png_fallback() {
                 vec![SutuDirtyTileRasterPayload {
                     x: 0,
                     y: 0,
-                    rgba_bytes: make_solid_tile_rgba(77, 88, 99, 255),
+                    rgba_bytes: compress_prepend_size(&make_solid_tile_rgba(77, 88, 99, 255)),
+                    rgba_base64: None,
+                    rgba_byte_length: None,
+                    rgba_codec: "raw_rgba_lz4".to_string(),
                 }],
             )]),
         )]),
@@ -258,6 +263,9 @@ fn load_transport_returns_shell_and_raster_layers() {
                     x: 0,
                     y: 0,
                     rgba_bytes: make_solid_tile_rgba(17, 34, 51, 255),
+                    rgba_base64: None,
+                    rgba_byte_length: None,
+                    rgba_codec: "raw_rgba".to_string(),
                 }],
             )]),
         )]),

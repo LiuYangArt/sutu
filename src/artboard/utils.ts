@@ -186,6 +186,25 @@ function encodeBase64FromText(text: string): string {
   return btoa(unescape(encodeURIComponent(text)));
 }
 
+export function bytesToBase64(bytes: Uint8Array | number[] | ArrayBuffer): string {
+  const array =
+    bytes instanceof Uint8Array
+      ? bytes
+      : bytes instanceof ArrayBuffer
+        ? new Uint8Array(bytes)
+        : Uint8Array.from(bytes);
+  return encodeBase64FromBytes(array);
+}
+
+export function getBase64ByteLength(base64: string): number {
+  const normalized = base64.replace(/\s+/g, '');
+  if (normalized.length === 0) {
+    return 0;
+  }
+  const padding = normalized.endsWith('==') ? 2 : normalized.endsWith('=') ? 1 : 0;
+  return Math.floor((normalized.length * 3) / 4) - padding;
+}
+
 export function bytesToDataUrl(
   bytes: Uint8Array | number[] | undefined,
   mimeType: string
@@ -330,6 +349,27 @@ function decodeBase64ToBytes(value: string): Uint8Array {
     bytes[index] = binary.charCodeAt(index);
   }
   return bytes;
+}
+
+export function dataUrlToBase64Payload(
+  dataUrl: string
+): { mimeType: string; base64: string; byteLength: number } | null {
+  if (!dataUrl.startsWith('data:')) {
+    return null;
+  }
+  const commaIndex = dataUrl.indexOf(',');
+  if (commaIndex < 0) {
+    return null;
+  }
+  const header = dataUrl.slice(5, commaIndex);
+  const payload = dataUrl.slice(commaIndex + 1);
+  const mimeType = header.split(';', 1)[0] || 'application/octet-stream';
+  const isBase64 = header.includes(';base64');
+  if (isBase64) {
+    return { mimeType, base64: payload, byteLength: getBase64ByteLength(payload) };
+  }
+  const encoded = bytesToBase64(new TextEncoder().encode(decodeURIComponent(payload)));
+  return { mimeType, base64: encoded, byteLength: getBase64ByteLength(encoded) };
 }
 
 export function dataUrlToBytes(dataUrl: string): { mimeType: string; bytes: Uint8Array } | null {

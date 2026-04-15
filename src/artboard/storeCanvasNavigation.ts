@@ -24,7 +24,12 @@ import {
   activateLinkedCanvasEntry,
   createArtboardLinkedSession,
 } from '@/artboard/linkedCanvasSession';
-import { startArtboardPerf } from '@/artboard/perf';
+import {
+  finishArtboardFlow,
+  markArtboardFlow,
+  startArtboardFlow,
+  startArtboardPerf,
+} from '@/artboard/perf';
 import { canUseReturnFastPath, startBackgroundReturnCommit } from '@/artboard/returnCommit';
 import {
   getCachedDesktopManagedSnapshot,
@@ -61,6 +66,12 @@ interface PersistCurrentBoardStateFn {
 
 function hasProjectSnapshotRasterPayload(projectData: ProjectDataV2): boolean {
   return projectData.layers.some((layer) => (toUint8Array(layer.layerPngBytes)?.length ?? 0) > 0);
+}
+function countDirtyTiles(snapshot: ArtboardManagedDirtyTileSnapshot | null | undefined): number {
+  if (!snapshot) {
+    return 0;
+  }
+  return Object.values(snapshot).reduce((count, tiles) => count + tiles.length, 0);
 }
 
 function cacheManagedSnapshotInStore(args: {
@@ -130,7 +141,7 @@ export async function enterSelectedCanvasAction(args: {
       !refreshedItem.source.path ||
       Boolean(latestState.dirtyManagedItemIds[refreshedItem.id]);
     void args
-      .persistCurrentBoardState(shouldWriteManagedSnapshot ? 'all' : 'none', 'internal')
+      .persistCurrentBoardState(shouldWriteManagedSnapshot ? 'dirty' : 'none', 'internal')
       .then((persisted) => {
         if (!persisted) {
           args.schedulePersistRetry();
@@ -280,6 +291,10 @@ export async function returnToBoardAction(args: {
   const finishReturnPerf = startArtboardPerf('return to board total', {
     item_id: item.id,
   });
+  const returnFlowId = startArtboardFlow('return-to-board', {
+    board_id: board.boardId,
+    item_id: item.id,
+  });
   if (
     canUseReturnFastPath({
       isDirty: documentState.isDirty,
@@ -313,11 +328,18 @@ export async function returnToBoardAction(args: {
       boardId: args.get().currentBoard?.boardId ?? null,
       linkedSession: null,
     });
+    finishArtboardFlow(returnFlowId, 'artboard-selectable', {
+      status: 'success',
+      path: 'fast',
+      canvas_entry_state: 'idle',
+      return_commit_state: 'idle',
+    });
     finishReturnPerf({ status: 'success', path: 'fast' });
     return true;
   }
 
   const dirtyTileSnapshot = getCanvasDirtyTileSnapshot();
+  const dirtyTileCount = countDirtyTiles(dirtyTileSnapshot);
   const finishModeSwitchPerf = startArtboardPerf('return click -> mode switch', {
     item_id: item.id,
   });
@@ -330,11 +352,22 @@ export async function returnToBoardAction(args: {
     },
     selectedItemId: item.id,
     pendingResizeSync: null,
+    canvasEntryState: 'idle',
+    canvasHydrationSessionId: null,
+    canvasHydrationError: null,
     returnCommitState: 'building-snapshot',
     returnCommitItemId: item.id,
     returnCommitError: null,
   });
   finishModeSwitchPerf({ status: 'success' });
+  markArtboardFlow(returnFlowId, 'mode-switch-complete', {
+    path: 'background',
+    canvas_entry_state: 'idle',
+    return_commit_state: 'building-snapshot',
+    dirty_tile_count: dirtyTileCount,
+    dirty_tile_layer_count: Object.keys(dirtyTileSnapshot).length,
+    dirty_tile_item_count: dirtyTileCount > 0 ? 1 : 0,
+  });
 
   void persistRecentBoardReference({
     runtime,
@@ -353,9 +386,10 @@ export async function returnToBoardAction(args: {
     dirtyTileSnapshot,
     pendingResizeSync: state.pendingResizeSync,
     persistBoard: async () => ({
-      saved: await args.persistCurrentBoardState('all', 'internal'),
+      saved: await args.persistCurrentBoardState('dirty', 'internal'),
     }),
     schedulePersistRetry: args.schedulePersistRetry,
+    perfFlowId: returnFlowId,
   });
   return true;
 }

@@ -1,5 +1,5 @@
 import type { CanvasAnchor, FileFormat } from '@/stores/document';
-import type { ProjectDataV2 } from '@/platform/formats/types';
+import type { ProjectDataV2, RasterTransportCodec } from '@/platform/formats/types';
 
 export type AppMode = 'canvas-edit' | 'artboard-browse';
 
@@ -156,7 +156,10 @@ export type ArtboardManagedDirtyTileSnapshot = Record<string, ArtboardManagedDir
 export interface ArtboardManagedDirtyTileRasterPayload {
   x: number;
   y: number;
-  rgbaBytes: number[];
+  rgbaBytes?: number[];
+  rgbaBase64?: string;
+  rgbaByteLength?: number;
+  rgbaCodec?: RasterTransportCodec;
 }
 
 export type ArtboardManagedDirtyTilePayloadSnapshot = Record<
