@@ -19,8 +19,13 @@ import {
 import {
   getCanvasFlattenedImageBytes,
   getCanvasLayerImageBytes,
+  getCanvasLayerTileRgbaPayloads,
   getCanvasThumbnailBytes,
 } from '@/stores/fileCanvasExport';
+import type {
+  ArtboardManagedDirtyTilePayloadSnapshot,
+  ArtboardManagedDirtyTileSnapshot,
+} from '@/artboard/types';
 
 interface SaveProjectResult {
   success: boolean;
@@ -45,6 +50,8 @@ interface CanvasLoadingShellOptions {
 
 interface HydrateProjectLayerImagesOptions {
   shouldContinue?: () => boolean;
+  layerImagePayloads?: LayerImageLoadPayload[];
+  benchmarkSessionId?: string;
 }
 
 type HydrateProjectLayerImagesResult = 'loaded' | 'skipped';
@@ -163,12 +170,14 @@ async function waitForLayerImageLoader(
 export async function buildCurrentProjectSnapshot(options?: {
   includeThumbnail?: boolean;
   includeFlattenedImage?: boolean;
+  includeLayerPngBytes?: boolean;
 }): Promise<ProjectDataV2> {
   await prepareCanvasSnapshotIfNeeded();
   const docStore = useDocumentStore.getState();
+  const includeLayerPngBytes = options?.includeLayerPngBytes ?? true;
   const layers = await Promise.all(
     docStore.layers.map(async (layer) => {
-      if (layer.type !== 'raster') {
+      if (layer.type !== 'raster' || !includeLayerPngBytes) {
         return layerToLayerDataV2(layer, undefined);
       }
       const layerBytes = await getCanvasLayerImageBytes(layer.id);
@@ -198,6 +207,31 @@ export async function buildCurrentProjectSnapshot(options?: {
     thumbnailPngBytes,
     flattenedPngBytes,
   };
+}
+
+export async function buildCurrentProjectDirtyTilePayloadSnapshot(
+  dirtyTilesByLayer: ArtboardManagedDirtyTileSnapshot
+): Promise<ArtboardManagedDirtyTilePayloadSnapshot> {
+  await prepareCanvasSnapshotIfNeeded();
+  const entries = await Promise.all(
+    Object.entries(dirtyTilesByLayer).map(async ([layerId, tiles]) => {
+      if (tiles.length === 0) {
+        return null;
+      }
+      const payloads = await getCanvasLayerTileRgbaPayloads(layerId, tiles);
+      if (payloads.length === 0) {
+        return null;
+      }
+      return [layerId, payloads] as const;
+    })
+  );
+
+  return Object.fromEntries(
+    entries.filter(
+      (entry): entry is readonly [string, ArtboardManagedDirtyTilePayloadSnapshot[string]] =>
+        entry !== null
+    )
+  );
 }
 
 export function mountCanvasLoadingShellIntoDocument(options: CanvasLoadingShellOptions): void {
@@ -269,18 +303,24 @@ export async function hydrateProjectLayerImages(
   }
 
   await loadLayerImages(
-    projectData.layers.map(layerV2ToLoadImagePayload),
-    projectData.benchmark?.sessionId
+    options?.layerImagePayloads ?? projectData.layers.map(layerV2ToLoadImagePayload),
+    options?.benchmarkSessionId ?? projectData.benchmark?.sessionId
   );
   return shouldContinueHydration(options) ? 'loaded' : 'skipped';
 }
 
 export async function loadProjectSnapshotIntoDocument(
   projectData: ProjectDataV2,
-  options: LoadDocumentOptions
+  options: LoadDocumentOptions & {
+    layerImagePayloads?: LayerImageLoadPayload[];
+    benchmarkSessionId?: string;
+  }
 ): Promise<void> {
   mountProjectShellIntoDocument(projectData, options);
-  await hydrateProjectLayerImages(projectData);
+  await hydrateProjectLayerImages(projectData, {
+    layerImagePayloads: options.layerImagePayloads,
+    benchmarkSessionId: options.benchmarkSessionId,
+  });
 }
 
 export async function loadProjectSnapshotFromDesktopPath(path: string): Promise<ProjectDataV2> {

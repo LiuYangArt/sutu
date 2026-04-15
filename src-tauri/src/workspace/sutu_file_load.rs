@@ -1,9 +1,28 @@
 use super::sutu_file::SutuPreviewPayload;
 use crate::core::contracts::{LayerDataCore, ProjectDataCore};
 use image::{DynamicImage, ImageFormat, RgbaImage};
+use lz4_flex::compress_prepend_size;
 use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::HashMap;
 use std::io::Cursor;
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SutuCanvasLayerRasterPayload {
+    pub id: String,
+    pub rgba_bytes: Vec<u8>,
+    pub rgba_width: u32,
+    pub rgba_height: u32,
+    pub rgba_codec: String,
+    pub offset_x: i32,
+    pub offset_y: i32,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SutuCanvasLoadPayloadV2 {
+    pub project_shell: ProjectDataCore,
+    pub raster_layers: Vec<SutuCanvasLayerRasterPayload>,
+}
 pub(super) fn load_previews(
     connection: &Connection,
 ) -> Result<HashMap<String, SutuPreviewPayload>, String> {
@@ -94,6 +113,153 @@ pub(super) fn load_canvas_snapshot(
         legacy_flattened_image_base64: None,
         benchmark: None,
     }))
+}
+
+pub(super) fn load_canvas_snapshot_transport(
+    connection: &Connection,
+    item_id: &str,
+) -> Result<Option<SutuCanvasLoadPayloadV2>, String> {
+    let snapshot_row = connection
+        .query_row(
+            "SELECT width, height, dpi, thumbnail_blob_id, flattened_blob_id
+             FROM canvas_snapshots
+             WHERE item_id = ?1",
+            params![item_id],
+            |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(|err| err.to_string())?;
+
+    let Some((width, height, dpi, thumbnail_blob_id, flattened_blob_id)) = snapshot_row else {
+        return Ok(None);
+    };
+
+    Ok(Some(SutuCanvasLoadPayloadV2 {
+        project_shell: ProjectDataCore {
+            width: width as u32,
+            height: height as u32,
+            dpi: dpi as u32,
+            layers: load_canvas_layer_shells(connection, item_id)?,
+            thumbnail_png_bytes: load_blob_bytes(connection, thumbnail_blob_id.as_deref())?,
+            flattened_png_bytes: load_blob_bytes(connection, flattened_blob_id.as_deref())?,
+            legacy_thumbnail_base64: None,
+            legacy_flattened_image_base64: None,
+            benchmark: None,
+        },
+        raster_layers: load_canvas_layer_raster_payloads(
+            connection,
+            item_id,
+            width as u32,
+            height as u32,
+        )?,
+    }))
+}
+fn load_canvas_layer_shells(
+    connection: &Connection,
+    item_id: &str,
+) -> Result<Vec<LayerDataCore>, String> {
+    connection
+        .prepare(
+            "SELECT
+                layer_id,
+                name,
+                layer_type,
+                visible,
+                locked,
+                opacity,
+                blend_mode,
+                is_background,
+                offset_x,
+                offset_y
+             FROM canvas_layers
+             WHERE item_id = ?1
+             ORDER BY layer_order ASC",
+        )
+        .map_err(|err| err.to_string())?
+        .query_map(params![item_id], |row| {
+            Ok(LayerDataCore {
+                id: row.get::<_, String>(0)?,
+                name: row.get::<_, String>(1)?,
+                layer_type: row.get::<_, String>(2)?,
+                visible: row.get::<_, bool>(3)?,
+                locked: row.get::<_, bool>(4)?,
+                opacity: row.get::<_, f32>(5)?,
+                blend_mode: row.get::<_, String>(6)?,
+                is_background: row.get::<_, Option<bool>>(7)?,
+                offset_x: row.get::<_, i32>(8)?,
+                offset_y: row.get::<_, i32>(9)?,
+                layer_png_bytes: None,
+                legacy_image_data_base64: None,
+            })
+        })
+        .map_err(|err| err.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|err| err.to_string())
+}
+
+fn load_canvas_layer_raster_payloads(
+    connection: &Connection,
+    item_id: &str,
+    canvas_width: u32,
+    canvas_height: u32,
+) -> Result<Vec<SutuCanvasLayerRasterPayload>, String> {
+    let mut stmt = connection
+        .prepare(
+            "SELECT
+                layer_id,
+                layer_blob_id,
+                offset_x,
+                offset_y,
+                EXISTS(
+                    SELECT 1
+                    FROM layer_tile_heads
+                    WHERE canvas_id = canvas_layers.item_id
+                      AND layer_id = canvas_layers.layer_id
+                )
+             FROM canvas_layers
+             WHERE item_id = ?1
+             ORDER BY layer_order ASC",
+        )
+        .map_err(|err| err.to_string())?;
+    let rows = stmt
+        .query_map(params![item_id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, Option<String>>(1)?,
+                row.get::<_, i32>(2)?,
+                row.get::<_, i32>(3)?,
+                row.get::<_, bool>(4)?,
+            ))
+        })
+        .map_err(|err| err.to_string())?;
+
+    let mut payloads = Vec::new();
+    for row in rows {
+        let (layer_id, layer_blob_id, offset_x, offset_y, has_tile_heads) =
+            row.map_err(|err| err.to_string())?;
+        if let Some(payload) = load_layer_raster_payload(
+            connection,
+            item_id,
+            layer_id.as_str(),
+            canvas_width,
+            canvas_height,
+            offset_x,
+            offset_y,
+            layer_blob_id.as_deref(),
+            has_tile_heads,
+        )? {
+            payloads.push(payload);
+        }
+    }
+    Ok(payloads)
 }
 
 fn load_canvas_layers(
@@ -283,6 +449,125 @@ fn load_layer_tile_head_records(
         .map_err(|err| err.to_string())
 }
 
+#[derive(Debug)]
+struct CroppedLayerRaster {
+    rgba_bytes: Vec<u8>,
+    width: u32,
+    height: u32,
+    offset_x: i32,
+    offset_y: i32,
+}
+
+fn load_layer_raster_payload(
+    connection: &Connection,
+    item_id: &str,
+    layer_id: &str,
+    canvas_width: u32,
+    canvas_height: u32,
+    offset_x: i32,
+    offset_y: i32,
+    layer_blob_id: Option<&str>,
+    has_tile_heads: bool,
+) -> Result<Option<SutuCanvasLayerRasterPayload>, String> {
+    if has_tile_heads {
+        return load_layer_raster_payload_from_tile_heads(
+            connection,
+            item_id,
+            layer_id,
+            canvas_width,
+            canvas_height,
+            offset_x,
+            offset_y,
+            layer_blob_id,
+        );
+    }
+
+    let Some(layer_png_bytes) = load_blob_bytes(connection, layer_blob_id)? else {
+        return Ok(None);
+    };
+    let image = image::load_from_memory_with_format(layer_png_bytes.as_slice(), ImageFormat::Png)
+        .map_err(|err| format!("[sutu] failed to decode layer png for raster load: {err}"))?
+        .to_rgba8();
+    let image_width = image.width();
+    let image_height = image.height();
+    Ok(Some(encode_layer_raster_payload(
+        layer_id.to_string(),
+        image.into_raw(),
+        image_width,
+        image_height,
+        offset_x,
+        offset_y,
+    )))
+}
+
+fn load_layer_raster_payload_from_tile_heads(
+    connection: &Connection,
+    item_id: &str,
+    layer_id: &str,
+    canvas_width: u32,
+    canvas_height: u32,
+    offset_x: i32,
+    offset_y: i32,
+    layer_blob_id: Option<&str>,
+) -> Result<Option<SutuCanvasLayerRasterPayload>, String> {
+    let mut canvas_rgba = vec![0u8; canvas_width as usize * canvas_height as usize * 4];
+
+    if let Some(bytes) = load_blob_bytes(connection, layer_blob_id)? {
+        blit_layer_png_into_canvas(
+            &mut canvas_rgba,
+            canvas_width,
+            canvas_height,
+            offset_x,
+            offset_y,
+            bytes.as_slice(),
+        )?;
+    }
+
+    for tile in load_layer_tile_head_records(connection, item_id, layer_id)? {
+        let tile_rgba = decode_tile_head_rgba(&tile)?;
+        blit_tile_head_into_canvas(
+            &mut canvas_rgba,
+            canvas_width,
+            canvas_height,
+            &tile,
+            tile_rgba,
+        );
+    }
+
+    let Some(cropped) = crop_canvas_rgba_to_layer_raster(&canvas_rgba, canvas_width, canvas_height)
+    else {
+        return Ok(None);
+    };
+
+    Ok(Some(encode_layer_raster_payload(
+        layer_id.to_string(),
+        cropped.rgba_bytes,
+        cropped.width,
+        cropped.height,
+        cropped.offset_x,
+        cropped.offset_y,
+    )))
+}
+
+fn encode_layer_raster_payload(
+    layer_id: String,
+    rgba_bytes: Vec<u8>,
+    rgba_width: u32,
+    rgba_height: u32,
+    offset_x: i32,
+    offset_y: i32,
+) -> SutuCanvasLayerRasterPayload {
+    SutuCanvasLayerRasterPayload {
+        id: layer_id,
+        rgba_bytes: compress_prepend_size(&rgba_bytes),
+        rgba_width,
+        rgba_height,
+        rgba_codec: "raw_rgba_lz4".to_string(),
+        offset_x,
+        offset_y,
+    }
+}
+
 fn blit_layer_png_into_canvas(
     canvas_rgba: &mut [u8],
     canvas_width: u32,
@@ -428,11 +713,11 @@ fn write_canvas_pixel(
     canvas_rgba[offset..offset + 4].copy_from_slice(&pixel);
 }
 
-fn crop_canvas_rgba_to_layer_png(
+fn crop_canvas_rgba_to_layer_raster(
     canvas_rgba: &[u8],
     canvas_width: u32,
     canvas_height: u32,
-) -> Result<(Option<Vec<u8>>, i32, i32), String> {
+) -> Option<CroppedLayerRaster> {
     let mut min_x = canvas_width;
     let mut min_y = canvas_height;
     let mut max_x = 0u32;
@@ -454,33 +739,51 @@ fn crop_canvas_rgba_to_layer_png(
     }
 
     if !has_visible_pixel {
-        return Ok((None, 0, 0));
+        return None;
     }
 
     let crop_width = max_x - min_x + 1;
     let crop_height = max_y - min_y + 1;
-    let mut cropped = RgbaImage::new(crop_width, crop_height);
+    let mut rgba_bytes = vec![0u8; (crop_width * crop_height * 4) as usize];
     for canvas_y in min_y..=max_y {
         for canvas_x in min_x..=max_x {
             let source_offset = ((canvas_y * canvas_width + canvas_x) * 4) as usize;
-            cropped.put_pixel(
-                canvas_x - min_x,
-                canvas_y - min_y,
-                image::Rgba([
-                    canvas_rgba[source_offset],
-                    canvas_rgba[source_offset + 1],
-                    canvas_rgba[source_offset + 2],
-                    canvas_rgba[source_offset + 3],
-                ]),
-            );
+            let dest_offset = (((canvas_y - min_y) * crop_width + (canvas_x - min_x)) * 4) as usize;
+            rgba_bytes[dest_offset..dest_offset + 4]
+                .copy_from_slice(&canvas_rgba[source_offset..source_offset + 4]);
         }
     }
 
+    Some(CroppedLayerRaster {
+        rgba_bytes,
+        width: crop_width,
+        height: crop_height,
+        offset_x: min_x as i32,
+        offset_y: min_y as i32,
+    })
+}
+
+fn crop_canvas_rgba_to_layer_png(
+    canvas_rgba: &[u8],
+    canvas_width: u32,
+    canvas_height: u32,
+) -> Result<(Option<Vec<u8>>, i32, i32), String> {
+    let Some(cropped) = crop_canvas_rgba_to_layer_raster(canvas_rgba, canvas_width, canvas_height)
+    else {
+        return Ok((None, 0, 0));
+    };
+
+    let image = RgbaImage::from_raw(cropped.width, cropped.height, cropped.rgba_bytes)
+        .ok_or_else(|| "[sutu] failed to create raster image from cropped bytes".to_string())?;
     let mut cursor = Cursor::new(Vec::new());
-    DynamicImage::ImageRgba8(cropped)
+    DynamicImage::ImageRgba8(image)
         .write_to(&mut cursor, ImageFormat::Png)
         .map_err(|err| format!("[sutu] failed to encode reconstructed layer png: {err}"))?;
-    Ok((Some(cursor.into_inner()), min_x as i32, min_y as i32))
+    Ok((
+        Some(cursor.into_inner()),
+        cropped.offset_x,
+        cropped.offset_y,
+    ))
 }
 pub(super) fn load_blob_bytes(
     connection: &Connection,

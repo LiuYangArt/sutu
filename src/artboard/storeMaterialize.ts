@@ -3,6 +3,7 @@ import type {
   ArtboardCanvasEntryState,
   ArtboardItemSyncStatusMap,
   ArtboardLinkedSessionState,
+  ArtboardManagedDirtyTilePayloadSnapshot,
   ArtboardManagedDirtyTileSnapshot,
   ArtboardResizeSyncState,
   ArtboardReturnCommitState,
@@ -39,6 +40,7 @@ interface MaterializedRuntimeBoardPatch {
   dirtyManagedItemIds: Record<string, true>;
   dirtyPreviewItemIds: Record<string, true>;
   pendingDirtyTilesByItem: Record<string, ArtboardManagedDirtyTileSnapshot>;
+  pendingDirtyTilePayloadsByItem: Record<string, ArtboardManagedDirtyTilePayloadSnapshot>;
   itemSyncStatuses: ArtboardItemSyncStatusMap;
   appMode?: AppMode;
   pendingResizeSync: ArtboardResizeSyncState | null;
@@ -74,6 +76,7 @@ export function buildMaterializedRuntimeBoardPatch(
     dirtyManagedItemIds: {},
     dirtyPreviewItemIds: {},
     pendingDirtyTilesByItem: {},
+    pendingDirtyTilePayloadsByItem: {},
     itemSyncStatuses: preserveNavigationState ? state.itemSyncStatuses : {},
     sutuSession: runtimeBoard.sutuSession,
     pendingResizeSync: preserveNavigationState ? state.pendingResizeSync : null,

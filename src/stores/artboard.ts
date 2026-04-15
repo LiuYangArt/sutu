@@ -12,6 +12,7 @@ import type {
   ArtboardItemSyncStatusMap,
   ArtboardItemV1,
   ArtboardLinkedSessionState,
+  ArtboardManagedDirtyTilePayloadSnapshot,
   ArtboardManagedDirtyTileSnapshot,
   ArtboardResizeSyncState,
   ArtboardReturnCommitState,
@@ -25,7 +26,7 @@ import {
   getCurrentRuntimeKind,
   isSutuBoardPath,
   loadDesktopBoardRuntimeShell,
-  loadManagedSnapshotFromSutuBoard,
+  loadManagedSnapshotTransportFromSutuBoard,
   loadPersistedArtboardSession,
   loadWebBoardRuntime,
   persistRecentBoardReference,
@@ -37,6 +38,7 @@ import {
   createBlankProjectSnapshot,
   loadProjectSnapshotFromDesktopPath,
 } from '@/artboard/projectBridge';
+import { toUint8Array, type ProjectDataV2 } from '@/platform/formats/types';
 import { resolveStartupArtboardAppMode } from '@/artboard/startup';
 import { getCanvasHydrationErrorMessage } from '@/artboard/canvasEntry';
 import {
@@ -93,6 +95,7 @@ interface ArtboardState {
   dirtyManagedItemIds: Record<string, true>;
   dirtyPreviewItemIds: Record<string, true>;
   pendingDirtyTilesByItem: Record<string, ArtboardManagedDirtyTileSnapshot>;
+  pendingDirtyTilePayloadsByItem: Record<string, ArtboardManagedDirtyTilePayloadSnapshot>;
   itemSyncStatuses: ArtboardItemSyncStatusMap;
   linkedSession: ArtboardLinkedSessionState | null;
   pendingResizeSync: ArtboardResizeSyncState | null;
@@ -183,6 +186,42 @@ function omitDirtyTileSnapshots(
   }
   return next;
 }
+function hasDirtyTilePayloadSnapshot(
+  snapshot: ArtboardManagedDirtyTilePayloadSnapshot | null | undefined
+): boolean {
+  if (!snapshot) {
+    return false;
+  }
+  return Object.values(snapshot).some((payloads) => payloads.length > 0);
+}
+
+function cloneDirtyTilePayloadSnapshot(
+  snapshot: ArtboardManagedDirtyTilePayloadSnapshot
+): ArtboardManagedDirtyTilePayloadSnapshot {
+  return Object.fromEntries(
+    Object.entries(snapshot)
+      .filter(([, payloads]) => payloads.length > 0)
+      .map(([layerId, payloads]) => [
+        layerId,
+        payloads.map((payload) => ({
+          x: payload.x,
+          y: payload.y,
+          rgbaBytes: [...payload.rgbaBytes],
+        })),
+      ])
+  );
+}
+
+function omitDirtyTilePayloadSnapshots(
+  current: Record<string, ArtboardManagedDirtyTilePayloadSnapshot>,
+  itemIds: Iterable<string>
+): Record<string, ArtboardManagedDirtyTilePayloadSnapshot> {
+  const next = { ...current };
+  for (const itemId of itemIds) {
+    delete next[itemId];
+  }
+  return next;
+}
 
 function omitItemSyncStatuses(
   current: ArtboardItemSyncStatusMap,
@@ -223,6 +262,7 @@ function materializeRuntimeBoard(
     ArtboardState,
     | 'linkedSession'
     | 'pendingDirtyTilesByItem'
+    | 'pendingDirtyTilePayloadsByItem'
     | 'pendingResizeSync'
     | 'itemSyncStatuses'
     | 'canvasEntryState'
@@ -236,6 +276,10 @@ function materializeRuntimeBoard(
   options?: { preserveNavigationState?: boolean }
 ): void {
   set(buildMaterializedRuntimeBoardPatch(runtimeBoard, state, options));
+}
+
+function hasProjectSnapshotRasterPayload(projectData: ProjectDataV2): boolean {
+  return projectData.layers.some((layer) => (toUint8Array(layer.layerPngBytes)?.length ?? 0) > 0);
 }
 
 function shouldPreserveNavigationState(
@@ -296,6 +340,11 @@ async function persistCurrentBoardStateNow(
       const dirtyManagedIds = Object.keys(state.dirtyManagedItemIds);
       const dirtyPreviewIds = Object.keys(state.dirtyPreviewItemIds);
       const dirtyTilesByItem = collectDirtyTilesByItem(state);
+      const dirtyTilePayloadsByItem = Object.fromEntries(
+        Object.entries(state.pendingDirtyTilePayloadsByItem)
+          .filter(([, snapshot]) => hasDirtyTilePayloadSnapshot(snapshot))
+          .map(([itemId, snapshot]) => [itemId, cloneDirtyTilePayloadSnapshot(snapshot)])
+      );
       const isSutuTarget = isSutuBoardPath(targetPath);
       console.info('[artboard-save-debug] persist board request', {
         trigger,
@@ -308,6 +357,7 @@ async function persistCurrentBoardStateNow(
         dirtyManagedIds,
         dirtyPreviewIds,
         dirtyTileItemIds: Object.keys(dirtyTilesByItem),
+        dirtyTilePayloadItemIds: Object.keys(dirtyTilePayloadsByItem),
       });
       const runtimeBoard = await saveDesktopBoardRuntime(
         {
@@ -331,6 +381,7 @@ async function persistCurrentBoardStateNow(
           dirtyItemIds: dirtyManagedIds,
           dirtyPreviewItemIds: dirtyPreviewIds,
           dirtyTilesByItem,
+          dirtyTilePayloadsByItem,
         }
       );
       materializeRuntimeBoard(set, runtimeBoard, state, {
@@ -367,6 +418,12 @@ async function persistCurrentBoardStateNow(
             : managedSnapshotWriteMode === 'dirty'
               ? omitDirtyTileSnapshots(state.pendingDirtyTilesByItem, dirtyManagedIds)
               : state.pendingDirtyTilesByItem,
+        pendingDirtyTilePayloadsByItem:
+          shouldWriteAllManaged || managedSnapshotWriteMode === 'all'
+            ? {}
+            : managedSnapshotWriteMode === 'dirty'
+              ? omitDirtyTilePayloadSnapshots(state.pendingDirtyTilePayloadsByItem, dirtyManagedIds)
+              : state.pendingDirtyTilePayloadsByItem,
         itemSyncStatuses: omitItemSyncStatuses(state.itemSyncStatuses, clearedSyncItemIds),
       });
       return true;
@@ -441,6 +498,7 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
   dirtyManagedItemIds: {},
   dirtyPreviewItemIds: {},
   pendingDirtyTilesByItem: {},
+  pendingDirtyTilePayloadsByItem: {},
   itemSyncStatuses: {},
   linkedSession: null,
   pendingResizeSync: null,
@@ -484,6 +542,7 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
       dirtyManagedItemIds: {},
       dirtyPreviewItemIds: {},
       pendingDirtyTilesByItem: {},
+      pendingDirtyTilePayloadsByItem: {},
       itemSyncStatuses: {},
       linkedSession: null,
       pendingResizeSync: null,
@@ -557,6 +616,7 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
         dirtyManagedItemIds: {},
         dirtyPreviewItemIds: {},
         pendingDirtyTilesByItem: {},
+        pendingDirtyTilePayloadsByItem: {},
         itemSyncStatuses: {},
         linkedSession: null,
         pendingResizeSync: null,
@@ -612,8 +672,14 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
             linkedSession,
             sourcePath: linkedSourcePath,
             resolveProjectData: async () => {
+              const shouldUseSutuTransport = Boolean(
+                linked.boardPath && isSutuBoardPath(linked.boardPath)
+              );
               const memorySnapshot = get().managedSnapshots[item.id] ?? cachedSnapshot;
-              if (memorySnapshot) {
+              if (
+                memorySnapshot &&
+                (!shouldUseSutuTransport || hasProjectSnapshotRasterPayload(memorySnapshot))
+              ) {
                 return {
                   projectData: cloneProjectSnapshot(memorySnapshot),
                   projectFilePath: linkedSourcePath,
@@ -621,21 +687,23 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
                 };
               }
               if (linked.boardPath && isSutuBoardPath(linked.boardPath)) {
-                const projectData = await loadManagedSnapshotFromSutuBoard(
+                const transport = await loadManagedSnapshotTransportFromSutuBoard(
                   linked.boardPath,
                   item.id
                 );
-                if (projectData) {
+                if (transport) {
                   set({
                     managedSnapshots: {
                       ...get().managedSnapshots,
-                      [item.id]: cloneProjectSnapshot(projectData),
+                      [item.id]: cloneProjectSnapshot(transport.projectShell),
                     },
                   });
                   return {
-                    projectData,
+                    projectData: transport.projectShell,
                     projectFilePath: linkedSourcePath,
                     sourceKind: 'disk',
+                    layerImagePayloads: transport.rasterLayers,
+                    benchmarkSessionId: transport.projectShell.benchmark?.sessionId,
                   };
                 }
               }

@@ -15,6 +15,7 @@ import type {
   ApplyGradientToActiveLayerParams,
 } from '../useLayerOperations';
 import { trackCanvasDirtyTiles } from '@/stores/canvasDirtyTiles';
+import { GPU_TILE_SIZE } from './shared';
 
 interface CapturedStrokeHistoryMeta {
   layerId: string;
@@ -150,7 +151,7 @@ export function useCanvasGpuFillAndGradientCommit({
             dirtyRect: params.dirtyRect,
           });
         }
-        trackCanvasDirtyTiles(params.layerId, committedTiles);
+        trackCanvasDirtyTiles(params.layerId, committedTiles, GPU_TILE_SIZE);
         // Selection auto-fill needs immediate CPU canvas coherence for composite/thumbnail/history UX.
         // Always read back committed tiles here to avoid stale CPU data clobbering GPU results.
         const synced = await syncGpuLayerTilesToCpu(params.layerId, committedTiles);
@@ -252,7 +253,7 @@ export function useCanvasGpuFillAndGradientCommit({
           discardCapturedStrokeHistory();
           return false;
         }
-        trackCanvasDirtyTiles(params.layerId, committedTiles);
+        trackCanvasDirtyTiles(params.layerId, committedTiles, GPU_TILE_SIZE);
         if (readbackMode === 'enabled') {
           await gpuRenderer.readbackTilesToLayer({
             layerId: params.layerId,

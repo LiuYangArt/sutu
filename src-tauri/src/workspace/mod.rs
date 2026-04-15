@@ -14,9 +14,10 @@ pub use sqlite_adapter::{
     save_workspace_checkpoint,
 };
 pub use sutu_file::{
-    load_sutu_board, load_sutu_canvas_snapshot, save_sutu_board, SutuBoardLoadResult,
-    SutuBoardSaveRequest, SutuBoardSaveResult,
+    load_sutu_board, load_sutu_canvas_snapshot, load_sutu_canvas_snapshot_transport,
+    save_sutu_board, SutuBoardLoadResult, SutuBoardSaveRequest, SutuBoardSaveResult,
 };
+pub use sutu_file_load::SutuCanvasLoadPayloadV2;
 pub use sutu_sessions::{
     close_sutu_session, touch_sutu_session, SutuAccessMode, SutuSessionState,
     SUTU_SESSION_HEARTBEAT_INTERVAL_MS, SUTU_SESSION_STALE_TIMEOUT_MS,

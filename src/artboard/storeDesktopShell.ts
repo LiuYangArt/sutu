@@ -5,6 +5,7 @@ import type {
   ArtboardDocumentV1,
   ArtboardItemSyncStatusMap,
   ArtboardLinkedSessionState,
+  ArtboardManagedDirtyTilePayloadSnapshot,
   ArtboardManagedDirtyTileSnapshot,
   ArtboardResizeSyncState,
   ArtboardReturnCommitState,
@@ -19,6 +20,7 @@ interface DesktopShellStoreState {
   itemSyncStatuses: ArtboardItemSyncStatusMap;
   linkedSession: ArtboardLinkedSessionState | null;
   pendingDirtyTilesByItem: Record<string, ArtboardManagedDirtyTileSnapshot>;
+  pendingDirtyTilePayloadsByItem: Record<string, ArtboardManagedDirtyTilePayloadSnapshot>;
   pendingResizeSync: ArtboardResizeSyncState | null;
   canvasEntryState: ArtboardCanvasEntryState;
   canvasHydrationSessionId: string | null;

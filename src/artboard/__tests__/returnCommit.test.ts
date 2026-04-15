@@ -9,12 +9,14 @@ import type {
 
 const mocks = vi.hoisted(() => ({
   buildCurrentProjectSnapshot: vi.fn(),
+  buildCurrentProjectDirtyTilePayloadSnapshot: vi.fn(async () => ({})),
   saveProjectSnapshotToTarget: vi.fn(async () => {}),
   documentSetDirty: vi.fn(),
 }));
 
 vi.mock('@/artboard/projectBridge', () => ({
   buildCurrentProjectSnapshot: mocks.buildCurrentProjectSnapshot,
+  buildCurrentProjectDirtyTilePayloadSnapshot: mocks.buildCurrentProjectDirtyTilePayloadSnapshot,
   cloneProjectSnapshot: vi.fn((snapshot: ProjectDataV2) => structuredClone(snapshot)),
   getSnapshotDimensions: vi.fn((snapshot: ProjectDataV2) => ({
     width: snapshot.width,
@@ -51,6 +53,10 @@ type TestState = {
   dirtyManagedItemIds: Record<string, true>;
   dirtyPreviewItemIds: Record<string, true>;
   pendingDirtyTilesByItem: Record<string, Record<string, Array<{ x: number; y: number }>>>;
+  pendingDirtyTilePayloadsByItem: Record<
+    string,
+    Record<string, Array<{ x: number; y: number; rgbaBytes: number[] }>>
+  >;
   itemSyncStatuses: ArtboardItemSyncStatusMap;
   linkedSession: ArtboardLinkedSessionState | null;
   returnCommitState: ArtboardReturnCommitState;
@@ -148,6 +154,7 @@ function createState(boardPath: string, sourcePath: string | null): TestState {
     dirtyManagedItemIds: {},
     dirtyPreviewItemIds: {},
     pendingDirtyTilesByItem: {},
+    pendingDirtyTilePayloadsByItem: {},
     itemSyncStatuses: {},
     linkedSession: createLinkedSession(boardPath, sourcePath),
     returnCommitState: 'building-snapshot',

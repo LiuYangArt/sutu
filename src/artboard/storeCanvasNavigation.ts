@@ -7,15 +7,16 @@ import type {
   ArtboardItemSyncStatusMap,
   ArtboardItemV1,
   ArtboardLinkedSessionState,
+  ArtboardManagedDirtyTilePayloadSnapshot,
   ArtboardManagedDirtyTileSnapshot,
   ArtboardResizeSyncState,
   ArtboardReturnCommitState,
 } from '@/artboard/types';
-import type { ProjectDataV2 } from '@/platform/formats/types';
+import { toUint8Array, type ProjectDataV2 } from '@/platform/formats/types';
 import {
   getCurrentRuntimeKind,
   isSutuBoardPath,
-  loadManagedSnapshotFromSutuBoard,
+  loadManagedSnapshotTransportFromSutuBoard,
   persistRecentBoardReference,
 } from '@/artboard/persistence';
 import { cloneProjectSnapshot, loadProjectSnapshotFromDesktopPath } from '@/artboard/projectBridge';
@@ -40,6 +41,7 @@ interface ArtboardStoreCanvasState {
   dirtyManagedItemIds: Record<string, true>;
   dirtyPreviewItemIds: Record<string, true>;
   pendingDirtyTilesByItem: Record<string, ArtboardManagedDirtyTileSnapshot>;
+  pendingDirtyTilePayloadsByItem: Record<string, ArtboardManagedDirtyTilePayloadSnapshot>;
   itemSyncStatuses: ArtboardItemSyncStatusMap;
   linkedSession: ArtboardLinkedSessionState | null;
   pendingResizeSync: ArtboardResizeSyncState | null;
@@ -57,6 +59,10 @@ interface PersistCurrentBoardStateFn {
   (writeMode: ArtboardDesktopSnapshotWriteMode, trigger: 'internal' | 'explicit'): Promise<boolean>;
 }
 
+function hasProjectSnapshotRasterPayload(projectData: ProjectDataV2): boolean {
+  return projectData.layers.some((layer) => (toUint8Array(layer.layerPngBytes)?.length ?? 0) > 0);
+}
+
 function cacheManagedSnapshotInStore(args: {
   get: () => ArtboardStoreCanvasState;
   set: (partial: Partial<ArtboardStoreCanvasState>) => void;
@@ -71,7 +77,7 @@ function cacheManagedSnapshotInStore(args: {
       [args.itemId]: cloneProjectSnapshot(args.projectData),
     },
   });
-  if (args.boardPath) {
+  if (args.boardPath && hasProjectSnapshotRasterPayload(args.projectData)) {
     primeDesktopManagedSnapshotCache(args.boardPath, args.itemId, args.projectData);
   }
 }
@@ -157,9 +163,14 @@ export async function enterSelectedCanvasAction(args: {
     linkedSession,
     sourcePath,
     resolveProjectData: async () => {
+      const shouldUseSutuTransport =
+        runtime === 'tauri' && !!boardPath && isSutuBoardPath(boardPath);
       const cachedSnapshot = args.get().managedSnapshots[refreshedItem.id];
-      if (cachedSnapshot) {
-        if (boardPath) {
+      if (
+        cachedSnapshot &&
+        (!shouldUseSutuTransport || hasProjectSnapshotRasterPayload(cachedSnapshot))
+      ) {
+        if (boardPath && hasProjectSnapshotRasterPayload(cachedSnapshot)) {
           primeDesktopManagedSnapshotCache(boardPath, refreshedItem.id, cachedSnapshot);
         }
         return {
@@ -171,7 +182,10 @@ export async function enterSelectedCanvasAction(args: {
 
       if (runtime === 'tauri' && boardPath) {
         const cachedDesktopSnapshot = getCachedDesktopManagedSnapshot(boardPath, refreshedItem.id);
-        if (cachedDesktopSnapshot) {
+        if (
+          cachedDesktopSnapshot &&
+          (!shouldUseSutuTransport || hasProjectSnapshotRasterPayload(cachedDesktopSnapshot))
+        ) {
           cacheManagedSnapshotInStore({
             get: args.get,
             set: args.set,
@@ -189,19 +203,24 @@ export async function enterSelectedCanvasAction(args: {
 
       if (runtime === 'tauri' && boardPath && isSutuBoardPath(boardPath)) {
         try {
-          const projectData = await loadManagedSnapshotFromSutuBoard(boardPath, refreshedItem.id);
-          if (projectData) {
+          const transport = await loadManagedSnapshotTransportFromSutuBoard(
+            boardPath,
+            refreshedItem.id
+          );
+          if (transport) {
             cacheManagedSnapshotInStore({
               get: args.get,
               set: args.set,
               boardPath,
               itemId: refreshedItem.id,
-              projectData,
+              projectData: transport.projectShell,
             });
             return {
-              projectData,
+              projectData: transport.projectShell,
               projectFilePath: sourcePath,
               sourceKind: 'disk' as const,
+              layerImagePayloads: transport.rasterLayers,
+              benchmarkSessionId: transport.projectShell.benchmark?.sessionId,
             };
           }
         } finally {

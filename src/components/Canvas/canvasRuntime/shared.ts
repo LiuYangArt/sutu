@@ -104,6 +104,10 @@ declare global {
     __canvasClearLayer?: () => void;
     __getLayerImageData?: (layerId: string) => Promise<string | undefined>;
     __getLayerImageBytes?: (layerId: string) => Promise<number[] | undefined>;
+    __getLayerTileRgbaPayloads?: (
+      layerId: string,
+      tiles: Array<{ x: number; y: number }>
+    ) => Promise<Array<{ x: number; y: number; rgbaBytes: number[] }>>;
     __getFlattenedImage?: () => Promise<string | undefined>;
     __getFlattenedImageBytes?: () => Promise<number[] | undefined>;
     __getThumbnail?: () => Promise<string | undefined>;
@@ -113,6 +117,10 @@ declare global {
         id: string;
         imageData?: string;
         pngBytes?: Uint8Array | number[] | ArrayBuffer;
+        rgbaBytes?: Uint8Array | number[] | ArrayBuffer;
+        rgbaWidth?: number;
+        rgbaHeight?: number;
+        rgbaCodec?: 'raw_rgba' | 'raw_rgba_lz4';
         offsetX?: number;
         offsetY?: number;
         drawWidth?: number;

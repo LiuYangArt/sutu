@@ -63,6 +63,10 @@ declare global {
         id: string;
         imageData?: string;
         pngBytes?: Uint8Array | number[] | ArrayBuffer;
+        rgbaBytes?: Uint8Array | number[] | ArrayBuffer;
+        rgbaWidth?: number;
+        rgbaHeight?: number;
+        rgbaCodec?: 'raw_rgba' | 'raw_rgba_lz4';
         offsetX?: number;
         offsetY?: number;
         drawWidth?: number;

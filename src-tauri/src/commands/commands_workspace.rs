@@ -4,13 +4,14 @@ use crate::workspace::{
     list_workspace_checkpoints as list_workspace_checkpoints_impl,
     load_sutu_board as load_sutu_board_impl,
     load_sutu_canvas_snapshot as load_sutu_canvas_snapshot_impl,
+    load_sutu_canvas_snapshot_transport as load_sutu_canvas_snapshot_transport_impl,
     load_workspace_checkpoint as load_workspace_checkpoint_impl,
     load_workspace_recovery as load_workspace_recovery_impl,
     save_sutu_board as save_sutu_board_impl,
     save_workspace_checkpoint as save_workspace_checkpoint_impl,
     touch_sutu_session as touch_sutu_session_impl, SutuBoardLoadResult, SutuBoardSaveRequest,
-    SutuBoardSaveResult, WorkspaceCheckpointSaveRequest, WorkspaceCheckpointSaveResult,
-    WorkspaceCheckpointSummary, WorkspaceRecoveryPayload,
+    SutuBoardSaveResult, SutuCanvasLoadPayloadV2, WorkspaceCheckpointSaveRequest,
+    WorkspaceCheckpointSaveResult, WorkspaceCheckpointSummary, WorkspaceRecoveryPayload,
 };
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -66,6 +67,17 @@ pub async fn load_sutu_canvas_snapshot(
     tauri::async_runtime::spawn_blocking(move || load_sutu_canvas_snapshot_impl(&path, &item_id))
         .await
         .map_err(|error| error.to_string())?
+}
+#[tauri::command]
+pub async fn load_sutu_canvas_snapshot_transport(
+    path: String,
+    item_id: String,
+) -> Result<Option<SutuCanvasLoadPayloadV2>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        load_sutu_canvas_snapshot_transport_impl(&path, &item_id)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 #[tauri::command]
 pub async fn touch_sutu_session(path: String, session_id: String) -> Result<bool, String> {

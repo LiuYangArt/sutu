@@ -184,6 +184,85 @@ describe('projectBridge loadProjectSnapshotIntoDocument', () => {
     expect(snapshot.layers[0]?.layerPngBytes).toEqual([1, 2, 3, 4]);
     expect(snapshot.thumbnailPngBytes).toEqual([5, 6, 7]);
   });
+  it('can build shell-only snapshots without layer png bytes', async () => {
+    const prepareCanvasSnapshot = vi.fn(async () => {});
+    (
+      window as Window & { __prepareCanvasSnapshot?: typeof prepareCanvasSnapshot }
+    ).__prepareCanvasSnapshot = prepareCanvasSnapshot;
+    vi.mocked(getCanvasLayerImageBytes).mockImplementation(async () => {
+      throw new Error('layer bytes should not be requested');
+    });
+    vi.mocked(getCanvasThumbnailBytes).mockImplementation(async () => [5, 6, 7]);
+
+    useDocumentStore.setState({
+      width: 640,
+      height: 360,
+      dpi: 72,
+      layers: [
+        {
+          id: 'layer_a',
+          name: 'Layer A',
+          type: 'raster',
+          visible: true,
+          locked: false,
+          opacity: 100,
+          blendMode: 'normal',
+          isBackground: false,
+        },
+      ],
+      activeLayerId: 'layer_a',
+      selectedLayerIds: ['layer_a'],
+      layerSelectionAnchorId: 'layer_a',
+    });
+
+    const snapshot = await buildCurrentProjectSnapshot({
+      includeThumbnail: true,
+      includeFlattenedImage: false,
+      includeLayerPngBytes: false,
+    });
+
+    expect(prepareCanvasSnapshot).toHaveBeenCalledTimes(1);
+    expect(snapshot.layers[0]?.layerPngBytes).toBeUndefined();
+    expect(snapshot.thumbnailPngBytes).toEqual([5, 6, 7]);
+  });
+
+  it('passes direct raster transport payloads through hydration when provided', async () => {
+    const snapshot = createSnapshot();
+    const loadLayerImages = vi.fn(async () => {});
+    const rasterPayloads = [
+      {
+        id: 'layer_a',
+        rgbaBytes: [1, 2, 3, 4],
+        rgbaWidth: 1,
+        rgbaHeight: 1,
+        rgbaCodec: 'raw_rgba' as const,
+        offsetX: 9,
+        offsetY: 11,
+      },
+    ];
+
+    const promise = loadProjectSnapshotIntoDocument(snapshot, {
+      filePath: 'C:/boards/canvas.ora',
+      fileFormat: 'ora',
+      markDirty: false,
+      layerImagePayloads: rasterPayloads,
+      benchmarkSessionId: 'bench_transport',
+    });
+
+    await Promise.resolve();
+    flushAnimationFrames(rafQueue);
+    await Promise.resolve();
+    flushAnimationFrames(rafQueue);
+    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(60);
+
+    (window as Window & { __loadLayerImages?: typeof loadLayerImages }).__loadLayerImages =
+      loadLayerImages;
+    window.dispatchEvent(new Event('sutu:layer-image-loader-ready'));
+    await promise;
+
+    expect(loadLayerImages).toHaveBeenCalledWith(rasterPayloads, 'bench_transport');
+  });
   it('skips hydration when the session is cancelled before loader work starts', async () => {
     const snapshot = createSnapshot();
 

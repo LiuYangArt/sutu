@@ -1,4 +1,4 @@
-import type { ProjectDataV2 } from '@/platform/formats/types';
+import type { LayerImageLoadPayload, ProjectDataV2 } from '@/platform/formats/types';
 import { mountCanvasEntryShell, startCanvasHydrationJob } from '@/artboard/canvasEntry';
 import type {
   AppMode,
@@ -25,6 +25,8 @@ export interface ResolvedCanvasProjectData {
   projectData: ProjectDataV2;
   projectFilePath: string | null;
   sourceKind: 'memory' | 'disk';
+  layerImagePayloads?: LayerImageLoadPayload[];
+  benchmarkSessionId?: string;
 }
 
 export function createArtboardLinkedSession(args: {

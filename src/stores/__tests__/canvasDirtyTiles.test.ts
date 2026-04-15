@@ -31,6 +31,20 @@ describe('canvasDirtyTiles store', () => {
     });
   });
 
+  it('expands larger source tiles into 256px workspace tiles', () => {
+    trackCanvasDirtyTiles('layer-a', [{ x: 1, y: 0 }], 512);
+
+    expect(getCanvasDirtyTileSnapshot()).toEqual({
+      'layer-a': [
+        { x: 2, y: 0 },
+        { x: 3, y: 0 },
+        { x: 2, y: 1 },
+        { x: 3, y: 1 },
+      ],
+    });
+    expect(getCanvasDirtyTileCount()).toBe(4);
+  });
+
   it('clears dirty tiles when the document is marked clean', () => {
     resetCanvasDirtyTiles();
     expect(getCanvasDirtyTileCount()).toBe(0);

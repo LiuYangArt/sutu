@@ -12,6 +12,8 @@ interface CanvasDirtyTileState {
   reset: () => void;
 }
 
+export const CANVAS_DIRTY_TILE_SIZE = 256;
+
 function encodeTileKey(x: number, y: number): string {
   return `${x},${y}`;
 }
@@ -27,6 +29,40 @@ function decodeTileKey(key: string): CanvasDirtyTileCoord | null {
     return null;
   }
   return { x, y };
+}
+
+function expandDirtyTiles(
+  tiles: CanvasDirtyTileCoord[],
+  sourceTileSize: number
+): CanvasDirtyTileCoord[] {
+  if (tiles.length === 0) {
+    return tiles;
+  }
+  if (!Number.isFinite(sourceTileSize) || sourceTileSize <= 0) {
+    return tiles;
+  }
+  if (sourceTileSize === CANVAS_DIRTY_TILE_SIZE) {
+    return tiles;
+  }
+
+  const expanded: CanvasDirtyTileCoord[] = [];
+  for (const tile of tiles) {
+    const left = tile.x * sourceTileSize;
+    const top = tile.y * sourceTileSize;
+    const right = left + sourceTileSize;
+    const bottom = top + sourceTileSize;
+    const targetLeft = Math.floor(left / CANVAS_DIRTY_TILE_SIZE);
+    const targetTop = Math.floor(top / CANVAS_DIRTY_TILE_SIZE);
+    const targetRight = Math.ceil(right / CANVAS_DIRTY_TILE_SIZE);
+    const targetBottom = Math.ceil(bottom / CANVAS_DIRTY_TILE_SIZE);
+
+    for (let y = targetTop; y < targetBottom; y += 1) {
+      for (let x = targetLeft; x < targetRight; x += 1) {
+        expanded.push({ x, y });
+      }
+    }
+  }
+  return expanded;
 }
 
 export const useCanvasDirtyTileStore = create<CanvasDirtyTileState>((set) => ({
@@ -61,8 +97,14 @@ export const useCanvasDirtyTileStore = create<CanvasDirtyTileState>((set) => ({
   reset: () => ({ dirtyTileKeysByLayer: {} }),
 }));
 
-export function trackCanvasDirtyTiles(layerId: string, tiles: CanvasDirtyTileCoord[]): void {
-  useCanvasDirtyTileStore.getState().markLayerTiles(layerId, tiles);
+export function trackCanvasDirtyTiles(
+  layerId: string,
+  tiles: CanvasDirtyTileCoord[],
+  sourceTileSize = CANVAS_DIRTY_TILE_SIZE
+): void {
+  useCanvasDirtyTileStore
+    .getState()
+    .markLayerTiles(layerId, expandDirtyTiles(tiles, sourceTileSize));
 }
 
 export function clearCanvasDirtyTilesForLayer(layerId: string): void {

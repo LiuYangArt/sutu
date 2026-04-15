@@ -1,5 +1,7 @@
+use super::super::sutu_tiles::SutuDirtyTileRasterPayload;
 use super::*;
 use image::{ImageBuffer, ImageFormat, Rgba};
+use lz4_flex::decompress_size_prepended;
 use std::io::Cursor;
 
 fn make_png_bytes(r: u8, g: u8, b: u8, a: u8) -> Vec<u8> {
@@ -111,6 +113,7 @@ fn roundtrip_save_and_load_sutu_board() {
         previews: previews.clone(),
         managed_snapshots,
         dirty_tiles_by_item: HashMap::new(),
+        dirty_tile_payloads_by_item: HashMap::new(),
         managed_snapshot_write_mode: SutuWriteMode::All,
         preview_write_mode: SutuWriteMode::All,
         session_id: None,
@@ -147,6 +150,147 @@ fn roundtrip_save_and_load_sutu_board() {
 
     let _ = fs::remove_file(&path);
 }
+fn make_solid_tile_rgba(r: u8, g: u8, b: u8, a: u8) -> Vec<u8> {
+    let mut bytes = vec![0u8; 256 * 256 * 4];
+    for pixel in bytes.chunks_exact_mut(4) {
+        pixel.copy_from_slice(&[r, g, b, a]);
+    }
+    bytes
+}
+
+#[test]
+fn dirty_tile_payloads_commit_without_layer_png_fallback() {
+    let path = temp_sutu_path("dirty_tile_payload_transport");
+    let initial = save_sutu_board(SutuBoardSaveRequest {
+        path: path.clone(),
+        board: sample_board_json(),
+        previews: HashMap::new(),
+        managed_snapshots: HashMap::from([("item_a".to_string(), sample_project(1))]),
+        dirty_tiles_by_item: HashMap::new(),
+        dirty_tile_payloads_by_item: HashMap::new(),
+        managed_snapshot_write_mode: SutuWriteMode::All,
+        preview_write_mode: SutuWriteMode::None,
+        session_id: None,
+        dirty_item_ids: vec![],
+        dirty_preview_item_ids: vec![],
+    })
+    .expect("initial save should succeed");
+
+    let mut shell_project = sample_project(1);
+    shell_project.layers[0].layer_png_bytes = None;
+    shell_project.thumbnail_png_bytes = None;
+    shell_project.flattened_png_bytes = None;
+
+    save_sutu_board(SutuBoardSaveRequest {
+        path: path.clone(),
+        board: sample_board_json(),
+        previews: HashMap::new(),
+        managed_snapshots: HashMap::from([("item_a".to_string(), shell_project)]),
+        dirty_tiles_by_item: HashMap::new(),
+        dirty_tile_payloads_by_item: HashMap::from([(
+            "item_a".to_string(),
+            HashMap::from([(
+                "layer_1".to_string(),
+                vec![SutuDirtyTileRasterPayload {
+                    x: 0,
+                    y: 0,
+                    rgba_bytes: make_solid_tile_rgba(77, 88, 99, 255),
+                }],
+            )]),
+        )]),
+        managed_snapshot_write_mode: SutuWriteMode::Dirty,
+        preview_write_mode: SutuWriteMode::None,
+        session_id: initial
+            .session
+            .as_ref()
+            .and_then(|session| session.session_id.clone()),
+        dirty_item_ids: vec![],
+        dirty_preview_item_ids: vec![],
+    })
+    .expect("dirty tile payload save should succeed");
+
+    let restored_single = load_sutu_canvas_snapshot(&path, "item_a")
+        .expect("single canvas load should succeed")
+        .expect("single canvas snapshot should exist");
+    let restored_layer = restored_single
+        .layers
+        .first()
+        .and_then(|layer| layer.layer_png_bytes.as_deref())
+        .expect("restored layer bytes should exist");
+    assert_eq!(read_first_pixel(restored_layer), [77, 88, 99, 255]);
+
+    let _ = fs::remove_file(&path);
+}
+
+#[test]
+fn load_transport_returns_shell_and_raster_layers() {
+    let path = temp_sutu_path("transport_load_payload");
+    let initial = save_sutu_board(SutuBoardSaveRequest {
+        path: path.clone(),
+        board: sample_board_json(),
+        previews: HashMap::new(),
+        managed_snapshots: HashMap::from([("item_a".to_string(), sample_project(1))]),
+        dirty_tiles_by_item: HashMap::new(),
+        dirty_tile_payloads_by_item: HashMap::new(),
+        managed_snapshot_write_mode: SutuWriteMode::All,
+        preview_write_mode: SutuWriteMode::None,
+        session_id: None,
+        dirty_item_ids: vec![],
+        dirty_preview_item_ids: vec![],
+    })
+    .expect("initial save should succeed");
+
+    let mut shell_project = sample_project(1);
+    shell_project.layers[0].layer_png_bytes = None;
+    shell_project.thumbnail_png_bytes = None;
+    shell_project.flattened_png_bytes = None;
+    save_sutu_board(SutuBoardSaveRequest {
+        path: path.clone(),
+        board: sample_board_json(),
+        previews: HashMap::new(),
+        managed_snapshots: HashMap::from([("item_a".to_string(), shell_project)]),
+        dirty_tiles_by_item: HashMap::new(),
+        dirty_tile_payloads_by_item: HashMap::from([(
+            "item_a".to_string(),
+            HashMap::from([(
+                "layer_1".to_string(),
+                vec![SutuDirtyTileRasterPayload {
+                    x: 0,
+                    y: 0,
+                    rgba_bytes: make_solid_tile_rgba(17, 34, 51, 255),
+                }],
+            )]),
+        )]),
+        managed_snapshot_write_mode: SutuWriteMode::Dirty,
+        preview_write_mode: SutuWriteMode::None,
+        session_id: initial
+            .session
+            .as_ref()
+            .and_then(|session| session.session_id.clone()),
+        dirty_item_ids: vec![],
+        dirty_preview_item_ids: vec![],
+    })
+    .expect("dirty tile payload save should succeed");
+
+    let transport = load_sutu_canvas_snapshot_transport(&path, "item_a")
+        .expect("transport load should succeed")
+        .expect("transport payload should exist");
+    assert!(transport.project_shell.layers[0].layer_png_bytes.is_none());
+    assert_eq!(transport.raster_layers.len(), 1);
+    assert_eq!(transport.raster_layers[0].id, "layer_1");
+    assert_eq!(transport.raster_layers[0].rgba_codec, "raw_rgba_lz4");
+    assert_eq!(transport.raster_layers[0].offset_x, 0);
+    assert_eq!(transport.raster_layers[0].offset_y, 0);
+    assert_eq!(transport.raster_layers[0].rgba_width, 32);
+    assert_eq!(transport.raster_layers[0].rgba_height, 24);
+
+    let decoded = decompress_size_prepended(&transport.raster_layers[0].rgba_bytes)
+        .expect("lz4 payload should decode");
+    assert_eq!(decoded.len(), 32 * 24 * 4);
+    assert_eq!(&decoded[0..4], &[17, 34, 51, 255]);
+
+    let _ = fs::remove_file(&path);
+}
 
 #[test]
 fn dirty_write_mode_preserves_existing_snapshot_rows() {
@@ -157,6 +301,7 @@ fn dirty_write_mode_preserves_existing_snapshot_rows() {
         previews: HashMap::new(),
         managed_snapshots: HashMap::from([("item_a".to_string(), sample_project(1))]),
         dirty_tiles_by_item: HashMap::new(),
+        dirty_tile_payloads_by_item: HashMap::new(),
         managed_snapshot_write_mode: SutuWriteMode::All,
         preview_write_mode: SutuWriteMode::None,
         session_id: None,
@@ -171,6 +316,7 @@ fn dirty_write_mode_preserves_existing_snapshot_rows() {
         previews: HashMap::new(),
         managed_snapshots: HashMap::from([("item_a".to_string(), sample_project(9))]),
         dirty_tiles_by_item: HashMap::new(),
+        dirty_tile_payloads_by_item: HashMap::new(),
         managed_snapshot_write_mode: SutuWriteMode::Dirty,
         preview_write_mode: SutuWriteMode::None,
         session_id: initial_result
@@ -214,6 +360,7 @@ fn dirty_tile_manifest_updates_commit_heads() {
                 ],
             )]),
         )]),
+        dirty_tile_payloads_by_item: HashMap::new(),
         managed_snapshot_write_mode: SutuWriteMode::Dirty,
         preview_write_mode: SutuWriteMode::None,
         session_id: None,
@@ -318,6 +465,7 @@ fn dirty_tiles_can_commit_without_snapshot_row_rewrite() {
         previews: HashMap::new(),
         managed_snapshots: HashMap::from([("item_a".to_string(), sample_project(8))]),
         dirty_tiles_by_item: HashMap::new(),
+        dirty_tile_payloads_by_item: HashMap::new(),
         managed_snapshot_write_mode: SutuWriteMode::All,
         preview_write_mode: SutuWriteMode::None,
         session_id: None,
@@ -338,6 +486,7 @@ fn dirty_tiles_can_commit_without_snapshot_row_rewrite() {
                 vec![SutuDirtyTileCoord { x: 0, y: 0 }],
             )]),
         )]),
+        dirty_tile_payloads_by_item: HashMap::new(),
         managed_snapshot_write_mode: SutuWriteMode::Dirty,
         preview_write_mode: SutuWriteMode::None,
         session_id: initial
@@ -377,6 +526,7 @@ fn load_prefers_tile_heads_over_stale_snapshot_layer_blob() {
         previews: HashMap::new(),
         managed_snapshots: HashMap::from([("item_a".to_string(), sample_project(1))]),
         dirty_tiles_by_item: HashMap::new(),
+        dirty_tile_payloads_by_item: HashMap::new(),
         managed_snapshot_write_mode: SutuWriteMode::All,
         preview_write_mode: SutuWriteMode::None,
         session_id: None,
@@ -399,6 +549,7 @@ fn load_prefers_tile_heads_over_stale_snapshot_layer_blob() {
                 vec![SutuDirtyTileCoord { x: 0, y: 0 }],
             )]),
         )]),
+        dirty_tile_payloads_by_item: HashMap::new(),
         managed_snapshot_write_mode: SutuWriteMode::Dirty,
         preview_write_mode: SutuWriteMode::None,
         session_id: initial
@@ -446,6 +597,7 @@ fn removing_layer_clears_stale_tile_heads() {
                 vec![SutuDirtyTileCoord { x: 0, y: 0 }],
             )]),
         )]),
+        dirty_tile_payloads_by_item: HashMap::new(),
         managed_snapshot_write_mode: SutuWriteMode::All,
         preview_write_mode: SutuWriteMode::None,
         session_id: None,
@@ -462,6 +614,7 @@ fn removing_layer_clears_stale_tile_heads() {
         previews: HashMap::new(),
         managed_snapshots: HashMap::from([("item_a".to_string(), project_without_layers)]),
         dirty_tiles_by_item: HashMap::new(),
+        dirty_tile_payloads_by_item: HashMap::new(),
         managed_snapshot_write_mode: SutuWriteMode::All,
         preview_write_mode: SutuWriteMode::None,
         session_id: initial
@@ -496,6 +649,7 @@ fn acquire_session_returns_read_only_when_writer_exists() {
         managed_snapshots: HashMap::from([("item_a".to_string(), sample_project(5))]),
         dirty_tiles_by_item: HashMap::new(),
         session_id: None,
+        dirty_tile_payloads_by_item: HashMap::new(),
         managed_snapshot_write_mode: SutuWriteMode::All,
         preview_write_mode: SutuWriteMode::None,
         dirty_item_ids: vec![],
@@ -535,6 +689,7 @@ fn stale_open_session_becomes_recovery_candidate() {
         managed_snapshots: HashMap::from([("item_a".to_string(), sample_project(6))]),
         dirty_tiles_by_item: HashMap::new(),
         session_id: None,
+        dirty_tile_payloads_by_item: HashMap::new(),
         managed_snapshot_write_mode: SutuWriteMode::All,
         preview_write_mode: SutuWriteMode::None,
         dirty_item_ids: vec![],
@@ -597,6 +752,7 @@ fn stale_open_session_becomes_recovery_candidate() {
             .session
             .as_ref()
             .and_then(|session| session.session_id.clone()),
+        dirty_tile_payloads_by_item: HashMap::new(),
         managed_snapshot_write_mode: SutuWriteMode::None,
         preview_write_mode: SutuWriteMode::None,
         dirty_item_ids: vec![],

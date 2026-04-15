@@ -1,6 +1,7 @@
 export type ProjectFormat = 'ora' | 'psd';
 
 export type BinaryPayload = Uint8Array | number[] | ArrayBuffer;
+export type RasterTransportCodec = 'raw_rgba' | 'raw_rgba_lz4';
 
 export interface BackendBenchmark {
   sessionId: string;
@@ -44,6 +45,10 @@ export interface LayerImageLoadPayload {
   id: string;
   imageData?: string;
   pngBytes?: BinaryPayload;
+  rgbaBytes?: BinaryPayload;
+  rgbaWidth?: number;
+  rgbaHeight?: number;
+  rgbaCodec?: RasterTransportCodec;
   offsetX?: number;
   offsetY?: number;
 }

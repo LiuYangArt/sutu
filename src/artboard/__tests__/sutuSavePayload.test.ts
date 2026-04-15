@@ -102,7 +102,7 @@ function createRuntimeState(itemCount: number): ArtboardRuntimeBoardState {
 }
 
 describe('sutuSavePayload benchmark helpers', () => {
-  it('measures metadata-only request build cost and payload size', () => {
+  it('omits previews and managed snapshots for metadata-only requests', () => {
     const state = createRuntimeState(6);
     const { request, benchmark } = buildSutuBoardSaveRequest({
       state,
@@ -114,27 +114,17 @@ describe('sutuSavePayload benchmark helpers', () => {
     });
     const payloadJsonBytes = new TextEncoder().encode(JSON.stringify(request)).length;
 
-    console.info('[sutu-save-payload-benchmark]', {
-      totalMs: Math.round(benchmark.totalMs * 100) / 100,
-      previewDecodeMs: Math.round(benchmark.previewDecodeMs * 100) / 100,
-      previewCount: benchmark.previewCount,
-      decodedPreviewBytes: benchmark.decodedPreviewBytes,
-      managedSnapshotCount: benchmark.managedSnapshotCount,
-      managedLayerBytes: benchmark.managedLayerBytes,
-      thumbnailBytes: benchmark.thumbnailBytes,
-      flattenedBytes: benchmark.flattenedBytes,
-      payloadJsonBytes,
-    });
-
     expect(request.managedSnapshotWriteMode).toBe('none');
     expect(request.previewWriteMode).toBe('none');
-    expect(benchmark.decodedPreviewCount).toBe(6);
-    expect(benchmark.managedSnapshotCount).toBe(6);
-    expect(benchmark.managedLayerCount).toBe(6);
-    expect(payloadJsonBytes).toBeGreaterThan(500_000);
+    expect(request.managedSnapshots).toBeUndefined();
+    expect(request.previews).toBeUndefined();
+    expect(benchmark.decodedPreviewCount).toBe(0);
+    expect(benchmark.managedSnapshotCount).toBe(0);
+    expect(benchmark.managedLayerCount).toBe(0);
+    expect(payloadJsonBytes).toBeLessThan(10_000);
   });
 
-  it('counts binary payload sizes across number arrays, uint8 arrays, and array buffers', () => {
+  it('counts binary payload sizes when snapshot payloads are included', () => {
     const snapshot: ProjectDataV2 = {
       width: 128,
       height: 128,
@@ -164,13 +154,41 @@ describe('sutuSavePayload benchmark helpers', () => {
       },
       targetPath: 'C:\\bench\\mixed-bytes.sutu',
       options: {
-        managedSnapshotWriteMode: 'none',
+        managedSnapshotWriteMode: 'all',
         previewWriteMode: 'none',
       },
     });
 
+    expect(benchmark.managedSnapshotCount).toBe(1);
+    expect(benchmark.managedLayerCount).toBe(1);
     expect(benchmark.managedLayerBytes).toBe(1024);
     expect(benchmark.thumbnailBytes).toBe(256);
     expect(benchmark.flattenedBytes).toBe(512);
+  });
+
+  it('tracks dirty tile payload transport stats separately from snapshot bytes', () => {
+    const { request, benchmark } = buildSutuBoardSaveRequest({
+      state: createRuntimeState(1),
+      targetPath: 'C:\\bench\\dirty-tiles.sutu',
+      options: {
+        managedSnapshotWriteMode: 'dirty',
+        previewWriteMode: 'none',
+        dirtyItemIds: ['item-0'],
+        dirtyTilePayloadsByItem: {
+          'item-0': {
+            'layer-1': [
+              { x: 1, y: 2, rgbaBytes: createBytes(256 * 256 * 4, 7) },
+              { x: 3, y: 4, rgbaBytes: createBytes(256 * 256 * 4, 11) },
+            ],
+          },
+        },
+      },
+    });
+
+    expect(request.dirtyTilePayloadsByItem).toBeDefined();
+    expect(benchmark.dirtyTilePayloadItemCount).toBe(1);
+    expect(benchmark.dirtyTilePayloadLayerCount).toBe(1);
+    expect(benchmark.dirtyTilePayloadCount).toBe(2);
+    expect(benchmark.dirtyTilePayloadBytes).toBe(2 * 256 * 256 * 4);
   });
 });

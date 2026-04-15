@@ -153,6 +153,17 @@ export interface ArtboardManagedDirtyTileCoord {
 
 export type ArtboardManagedDirtyTileSnapshot = Record<string, ArtboardManagedDirtyTileCoord[]>;
 
+export interface ArtboardManagedDirtyTileRasterPayload {
+  x: number;
+  y: number;
+  rgbaBytes: number[];
+}
+
+export type ArtboardManagedDirtyTilePayloadSnapshot = Record<
+  string,
+  ArtboardManagedDirtyTileRasterPayload[]
+>;
+
 export interface LoadDesktopBoardRuntimeOptions {
   hydrateManagedSnapshots?: boolean;
 }
@@ -180,6 +191,7 @@ export interface SaveDesktopBoardRuntimeOptions {
   dirtyItemIds?: string[];
   dirtyPreviewItemIds?: string[];
   dirtyTilesByItem?: Record<string, ArtboardManagedDirtyTileSnapshot>;
+  dirtyTilePayloadsByItem?: Record<string, ArtboardManagedDirtyTilePayloadSnapshot>;
 }
 
 export interface ArtboardDesktopPathLayout {

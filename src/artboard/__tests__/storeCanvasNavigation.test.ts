@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
   canUseReturnFastPath: vi.fn(() => false),
   startBackgroundReturnCommit: vi.fn(),
   persistRecentBoardReference: vi.fn(),
-  loadManagedSnapshotFromSutuBoard: vi.fn(),
+  loadManagedSnapshotTransportFromSutuBoard: vi.fn(),
   activateLinkedCanvasEntry: vi.fn(),
   createArtboardLinkedSession: vi.fn(),
   getCanvasDirtyTileSnapshot: vi.fn(),
@@ -30,7 +30,7 @@ vi.mock('@/artboard/projectBridge', () => ({
 vi.mock('@/artboard/persistence', () => ({
   getCurrentRuntimeKind: vi.fn(() => 'tauri'),
   isSutuBoardPath: vi.fn((path: string) => path.toLowerCase().endsWith('.sutu')),
-  loadManagedSnapshotFromSutuBoard: mocks.loadManagedSnapshotFromSutuBoard,
+  loadManagedSnapshotTransportFromSutuBoard: mocks.loadManagedSnapshotTransportFromSutuBoard,
   persistRecentBoardReference: mocks.persistRecentBoardReference,
 }));
 
@@ -71,6 +71,10 @@ type TestCanvasState = {
   dirtyManagedItemIds: Record<string, true>;
   dirtyPreviewItemIds: Record<string, true>;
   pendingDirtyTilesByItem: Record<string, Record<string, Array<{ x: number; y: number }>>>;
+  pendingDirtyTilePayloadsByItem: Record<
+    string,
+    Record<string, Array<{ x: number; y: number; rgbaBytes: number[] }>>
+  >;
   itemSyncStatuses: ArtboardItemSyncStatusMap;
   linkedSession: ArtboardLinkedSessionState | null;
   pendingResizeSync: ArtboardResizeSyncState | null;
@@ -159,6 +163,12 @@ function createSnapshot(): ProjectDataV2 {
     thumbnailPngBytes: [9, 9, 9],
   };
 }
+function createTransport(snapshot: ProjectDataV2) {
+  return {
+    projectShell: snapshot,
+    rasterLayers: [],
+  };
+}
 
 function createState(): TestCanvasState {
   return {
@@ -171,6 +181,7 @@ function createState(): TestCanvasState {
     dirtyManagedItemIds: {},
     dirtyPreviewItemIds: {},
     pendingDirtyTilesByItem: {},
+    pendingDirtyTilePayloadsByItem: {},
     itemSyncStatuses: {},
     linkedSession: createLinkedSession(),
     pendingResizeSync: null,
@@ -190,7 +201,9 @@ describe('storeCanvasNavigation enterSelectedCanvasAction', () => {
     vi.clearAllMocks();
     resetDesktopManagedSnapshotCache();
     mocks.persistRecentBoardReference.mockResolvedValue(undefined);
-    mocks.loadManagedSnapshotFromSutuBoard.mockResolvedValue(createSnapshot());
+    mocks.loadManagedSnapshotTransportFromSutuBoard.mockResolvedValue(
+      createTransport(createSnapshot())
+    );
     mocks.loadProjectSnapshotFromDesktopPath.mockResolvedValue(createSnapshot());
     mocks.createArtboardLinkedSession.mockImplementation((value) => value);
     mocks.activateLinkedCanvasEntry.mockImplementation(
@@ -234,7 +247,7 @@ describe('storeCanvasNavigation enterSelectedCanvasAction', () => {
     });
 
     expect(returned).toBe(true);
-    expect(mocks.loadManagedSnapshotFromSutuBoard).toHaveBeenCalledWith(
+    expect(mocks.loadManagedSnapshotTransportFromSutuBoard).toHaveBeenCalledWith(
       'C:/artboards/board.sutu',
       'item-1'
     );
@@ -287,8 +300,8 @@ describe('storeCanvasNavigation enterSelectedCanvasAction', () => {
     state.canvasEntryState = 'idle';
     state.managedSnapshots = {};
     const events: string[] = [];
-    let resolveSnapshot!: (value: ProjectDataV2 | null) => void;
-    const snapshotPromise = new Promise<ProjectDataV2 | null>((resolve) => {
+    let resolveSnapshot!: (value: ReturnType<typeof createTransport> | null) => void;
+    const snapshotPromise = new Promise<ReturnType<typeof createTransport> | null>((resolve) => {
       resolveSnapshot = resolve;
     });
 
@@ -299,7 +312,7 @@ describe('storeCanvasNavigation enterSelectedCanvasAction', () => {
         return 'session_test';
       }
     );
-    mocks.loadManagedSnapshotFromSutuBoard.mockImplementation(() => {
+    mocks.loadManagedSnapshotTransportFromSutuBoard.mockImplementation(() => {
       events.push('snapshot:read');
       return snapshotPromise;
     });
@@ -323,7 +336,7 @@ describe('storeCanvasNavigation enterSelectedCanvasAction', () => {
     expect(events).toEqual(['activate', 'snapshot:read']);
     expect(persistCurrentBoardState).not.toHaveBeenCalled();
 
-    resolveSnapshot(createSnapshot());
+    resolveSnapshot(createTransport(createSnapshot()));
     await snapshotPromise;
     await new Promise((resolve) => setTimeout(resolve, 0));
 

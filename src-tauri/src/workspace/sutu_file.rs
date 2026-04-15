@@ -1,4 +1,7 @@
-use super::sutu_file_load::{load_all_canvas_snapshots, load_canvas_snapshot, load_previews};
+use super::sutu_file_load::{
+    load_all_canvas_snapshots, load_canvas_snapshot, load_canvas_snapshot_transport, load_previews,
+    SutuCanvasLoadPayloadV2,
+};
 use super::sutu_sessions::{
     clear_crashed_sutu_sessions, ensure_sutu_write_session, open_sutu_session,
     record_sutu_successful_commit, refresh_sutu_session_state, session_schema_sql,
@@ -7,14 +10,15 @@ use super::sutu_sessions::{
 #[cfg(test)]
 use super::sutu_sessions::{SutuAccessMode, SUTU_SESSION_STALE_TIMEOUT_MS};
 use super::sutu_tiles::{
-    collect_dirty_tile_write_records, SutuTileBlobRecord, SutuTileWriteRecord,
+    collect_dirty_tile_write_records, SutuDirtyTilePayloadsByItem, SutuTileBlobRecord,
+    SutuTileWriteRecord,
 };
 use crate::app_meta::APP_DISPLAY_NAME;
 #[cfg(test)]
 use crate::core::contracts::LayerDataCore;
 use crate::core::contracts::ProjectDataCore;
 use hex::encode as hex_encode;
-use rusqlite::{params, Connection, Transaction};
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -52,10 +56,14 @@ pub struct SutuDirtyTileCoord {
 pub struct SutuBoardSaveRequest {
     pub path: String,
     pub board: Value,
+    #[serde(default)]
     pub previews: HashMap<String, SutuPreviewPayload>,
+    #[serde(default)]
     pub managed_snapshots: HashMap<String, ProjectDataCore>,
     #[serde(default)]
     pub dirty_tiles_by_item: HashMap<String, HashMap<String, Vec<SutuDirtyTileCoord>>>,
+    #[serde(default)]
+    pub dirty_tile_payloads_by_item: SutuDirtyTilePayloadsByItem,
     #[serde(default)]
     pub managed_snapshot_write_mode: SutuWriteMode,
     #[serde(default)]
@@ -202,6 +210,7 @@ pub fn save_sutu_board(request: SutuBoardSaveRequest) -> Result<SutuBoardSaveRes
     let dirty_tile_records = collect_dirty_tile_write_records(
         &request.managed_snapshots,
         &request.dirty_tiles_by_item,
+        &request.dirty_tile_payloads_by_item,
         &board_item_ids,
     )?;
     benchmark.dirty_tile_collect_ms = dirty_tile_collect_timer.elapsed().as_secs_f64() * 1000.0;
@@ -325,6 +334,13 @@ pub fn load_sutu_canvas_snapshot(
 ) -> Result<Option<ProjectDataCore>, String> {
     let connection = open_sutu_connection(Path::new(path))?;
     load_canvas_snapshot(&connection, item_id)
+}
+pub fn load_sutu_canvas_snapshot_transport(
+    path: &str,
+    item_id: &str,
+) -> Result<Option<SutuCanvasLoadPayloadV2>, String> {
+    let connection = open_sutu_connection(Path::new(path))?;
+    load_canvas_snapshot_transport(&connection, item_id)
 }
 
 fn open_sutu_connection(path: &Path) -> Result<Connection, String> {
@@ -620,20 +636,76 @@ fn delete_removed_layer_heads(
     }
     Ok(())
 }
+
+fn load_existing_snapshot_blob_refs(
+    tx: &Transaction<'_>,
+    item_id: &str,
+) -> Result<
+    (
+        Option<String>,
+        Option<String>,
+        HashMap<String, Option<String>>,
+    ),
+    String,
+> {
+    let snapshot_refs = tx
+        .query_row(
+            "SELECT thumbnail_blob_id, flattened_blob_id FROM canvas_snapshots WHERE item_id = ?1",
+            params![item_id],
+            |row| {
+                Ok((
+                    row.get::<_, Option<String>>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(|err| err.to_string())?
+        .unwrap_or((None, None));
+
+    let layer_blob_ids = tx
+        .prepare("SELECT layer_id, layer_blob_id FROM canvas_layers WHERE item_id = ?1")
+        .map_err(|err| err.to_string())?
+        .query_map(params![item_id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+        })
+        .map_err(|err| err.to_string())?
+        .collect::<Result<HashMap<_, _>, _>>()
+        .map_err(|err| err.to_string())?;
+
+    Ok((snapshot_refs.0, snapshot_refs.1, layer_blob_ids))
+}
+
+fn preserve_or_upsert_blob(
+    tx: &Transaction<'_>,
+    existing_blob_id: Option<&str>,
+    bytes: Option<&[u8]>,
+    media_kind: &str,
+    now_ms: i64,
+) -> Result<Option<String>, String> {
+    if let Some(bytes) = bytes {
+        return upsert_optional_blob(tx, Some(bytes), media_kind, now_ms);
+    }
+    Ok(existing_blob_id.map(str::to_owned))
+}
 fn write_canvas_snapshot(
     tx: &Transaction<'_>,
     item_id: &str,
     snapshot: &ProjectDataCore,
     now_ms: i64,
 ) -> Result<(), String> {
-    let thumbnail_blob_id = upsert_optional_blob(
+    let (existing_thumbnail_blob_id, existing_flattened_blob_id, existing_layer_blob_ids) =
+        load_existing_snapshot_blob_refs(tx, item_id)?;
+    let thumbnail_blob_id = preserve_or_upsert_blob(
         tx,
+        existing_thumbnail_blob_id.as_deref(),
         snapshot.thumbnail_png_bytes.as_deref(),
         "thumbnail-png",
         now_ms,
     )?;
-    let flattened_blob_id = upsert_optional_blob(
+    let flattened_blob_id = preserve_or_upsert_blob(
         tx,
+        existing_flattened_blob_id.as_deref(),
         snapshot.flattened_png_bytes.as_deref(),
         "flattened-png",
         now_ms,
@@ -679,8 +751,15 @@ fn write_canvas_snapshot(
     .map_err(|err| err.to_string())?;
 
     for (layer_order, layer) in snapshot.layers.iter().enumerate() {
-        let layer_blob_id =
-            upsert_optional_blob(tx, layer.layer_png_bytes.as_deref(), "layer-png", now_ms)?;
+        let layer_blob_id = preserve_or_upsert_blob(
+            tx,
+            existing_layer_blob_ids
+                .get(layer.id.as_str())
+                .and_then(|blob_id| blob_id.as_deref()),
+            layer.layer_png_bytes.as_deref(),
+            "layer-png",
+            now_ms,
+        )?;
         tx.execute(
             "INSERT INTO canvas_layers (
                 item_id,

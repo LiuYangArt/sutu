@@ -9,6 +9,7 @@ import {
   writeFile,
 } from '@/platform/adapter';
 import { type BlendMode, type ResizeCanvasOptions } from '@/stores/document';
+import { CANVAS_DIRTY_TILE_SIZE } from '@/stores/canvasDirtyTiles';
 import { useSettingsStore } from '@/stores/settings';
 import { LayerRenderer } from '@/utils/layerRenderer';
 import { type M4ParityGateOptions, type M4ParityGateResult } from '@/test/m4FeatureParityGate';
@@ -49,6 +50,10 @@ import {
   type LoadLayerImagesFn,
 } from './useGlobalExportsLayerLoader';
 import { applyStrokeCaptureReplayContext } from './useGlobalExportsReplayContext';
+import type {
+  ArtboardManagedDirtyTileCoord,
+  ArtboardManagedDirtyTileRasterPayload,
+} from '@/artboard/types';
 
 type M4ParityGateModule = typeof import('@/test/m4FeatureParityGate');
 type KritaPressureGateModule = typeof import('@/engine/kritaParityInput/testing/gateRunner');
@@ -128,6 +133,45 @@ function imageDataToCanvas(imageData: ImageData): HTMLCanvasElement | null {
   if (!ctx) return null;
   ctx.putImageData(imageData, 0, 0);
   return canvas;
+}
+const SUTU_DIRTY_TILE_SIZE = CANVAS_DIRTY_TILE_SIZE;
+
+function readLayerTileRgbaPayload(args: {
+  ctx: CanvasRenderingContext2D;
+  canvas: HTMLCanvasElement;
+  tile: ArtboardManagedDirtyTileCoord;
+}): ArtboardManagedDirtyTileRasterPayload {
+  const tileLeft = args.tile.x * SUTU_DIRTY_TILE_SIZE;
+  const tileTop = args.tile.y * SUTU_DIRTY_TILE_SIZE;
+  const tileRight = tileLeft + SUTU_DIRTY_TILE_SIZE;
+  const tileBottom = tileTop + SUTU_DIRTY_TILE_SIZE;
+  const copyLeft = Math.max(0, tileLeft);
+  const copyTop = Math.max(0, tileTop);
+  const copyRight = Math.min(args.canvas.width, tileRight);
+  const copyBottom = Math.min(args.canvas.height, tileBottom);
+  const rgba = new Uint8ClampedArray(SUTU_DIRTY_TILE_SIZE * SUTU_DIRTY_TILE_SIZE * 4);
+
+  if (copyLeft < copyRight && copyTop < copyBottom) {
+    const imageData = args.ctx.getImageData(
+      copyLeft,
+      copyTop,
+      copyRight - copyLeft,
+      copyBottom - copyTop
+    );
+    const destOriginX = copyLeft - tileLeft;
+    const destOriginY = copyTop - tileTop;
+    for (let row = 0; row < imageData.height; row += 1) {
+      const srcOffset = row * imageData.width * 4;
+      const destOffset = ((destOriginY + row) * SUTU_DIRTY_TILE_SIZE + destOriginX) * 4;
+      rgba.set(imageData.data.subarray(srcOffset, srcOffset + imageData.width * 4), destOffset);
+    }
+  }
+
+  return {
+    x: args.tile.x,
+    y: args.tile.y,
+    rgbaBytes: Array.from(rgba),
+  };
 }
 
 function registerLayerImageLoader(args: {
@@ -226,6 +270,10 @@ export function useGlobalExports({
       __canvasClearSelection?: () => void;
       __getLayerImageData?: (layerId: string) => Promise<string | undefined>;
       __getLayerImageBytes?: (layerId: string) => Promise<number[] | undefined>;
+      __getLayerTileRgbaPayloads?: (
+        layerId: string,
+        tiles: ArtboardManagedDirtyTileCoord[]
+      ) => Promise<ArtboardManagedDirtyTileRasterPayload[]>;
       __getLayerBitmapRevision?: (layerId: string) => number | undefined;
       __getFlattenedImage?: () => Promise<string | undefined>;
       __getFlattenedImageBytes?: () => Promise<number[] | undefined>;
@@ -688,6 +736,26 @@ export function useGlobalExports({
       const bytes = await canvasToPngBytes(layer.canvas);
       return bytes ? Array.from(bytes) : undefined;
     };
+    win.__getLayerTileRgbaPayloads = async (
+      layerId: string,
+      tiles: ArtboardManagedDirtyTileCoord[]
+    ): Promise<ArtboardManagedDirtyTileRasterPayload[]> => {
+      if (tiles.length === 0) {
+        return [];
+      }
+      await syncGpuLayerToCpu?.(layerId);
+      const layer = layerRendererRef.current?.getLayer(layerId);
+      if (!layer) {
+        return [];
+      }
+      return tiles.map((tile) =>
+        readLayerTileRgbaPayload({
+          ctx: layer.ctx,
+          canvas: layer.canvas,
+          tile,
+        })
+      );
+    };
 
     win.__getLayerBitmapRevision = (layerId: string): number | undefined => {
       return getLayerRevision?.(layerId);
@@ -795,6 +863,7 @@ export function useGlobalExports({
       delete win.__canvasClearSelection;
       delete win.__getLayerImageData;
       delete win.__getLayerImageBytes;
+      delete win.__getLayerTileRgbaPayloads;
       delete win.__getLayerBitmapRevision;
       delete win.__getFlattenedImage;
       delete win.__getFlattenedImageBytes;

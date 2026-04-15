@@ -8,8 +8,20 @@ use std::io::Cursor;
 
 pub const SUTU_TILE_SIZE: usize = 256;
 const SUTU_TILE_SIZE_I32: i32 = 256;
+const SUTU_TILE_RGBA_BYTES: usize = SUTU_TILE_SIZE * SUTU_TILE_SIZE * 4;
 const SUTU_TILE_CODEC_RAW_RGBA_ZSTD: &str = "raw_rgba_zstd";
 const SUTU_TILE_CODEC_SOLID_RGBA: &str = "solid_rgba";
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SutuDirtyTileRasterPayload {
+    pub x: i32,
+    pub y: i32,
+    pub rgba_bytes: Vec<u8>,
+}
+
+pub type SutuDirtyTilePayloadsByLayer = HashMap<String, Vec<SutuDirtyTileRasterPayload>>;
+pub type SutuDirtyTilePayloadsByItem = HashMap<String, SutuDirtyTilePayloadsByLayer>;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SutuTileBlobRecord {
@@ -37,26 +49,66 @@ pub struct SutuTileWriteRecord {
 pub fn collect_dirty_tile_write_records(
     managed_snapshots: &HashMap<String, ProjectDataCore>,
     dirty_tiles_by_item: &HashMap<String, HashMap<String, Vec<SutuDirtyTileCoord>>>,
+    dirty_tile_payloads_by_item: &SutuDirtyTilePayloadsByItem,
     board_item_ids: &HashSet<&str>,
 ) -> Result<Vec<SutuTileWriteRecord>, String> {
     let mut records = Vec::new();
-    for (item_id, layer_tiles) in dirty_tiles_by_item {
-        if !board_item_ids.contains(item_id.as_str()) {
+    let item_ids: HashSet<&str> = dirty_tiles_by_item
+        .keys()
+        .map(String::as_str)
+        .chain(dirty_tile_payloads_by_item.keys().map(String::as_str))
+        .collect();
+
+    for item_id in item_ids {
+        if !board_item_ids.contains(item_id) {
             continue;
         }
-        let Some(snapshot) = managed_snapshots.get(item_id) else {
-            continue;
-        };
-        for (layer_id, tiles) in layer_tiles {
+        let snapshot = managed_snapshots.get(item_id);
+        let layer_tiles = dirty_tiles_by_item.get(item_id);
+        let layer_payloads = dirty_tile_payloads_by_item.get(item_id);
+        let layer_ids: HashSet<&str> = layer_tiles
+            .into_iter()
+            .flat_map(|layers| layers.keys().map(String::as_str))
+            .chain(
+                layer_payloads
+                    .into_iter()
+                    .flat_map(|layers| layers.keys().map(String::as_str)),
+            )
+            .collect();
+
+        for layer_id in layer_ids {
+            if let Some(payload_index) = layer_payloads
+                .and_then(|layers| layers.get(layer_id))
+                .map(|payloads| index_tile_payloads(payloads.as_slice()))
+                .transpose()?
+            {
+                for ((tile_x, tile_y), tile_rgba) in payload_index {
+                    records.push(SutuTileWriteRecord {
+                        canvas_id: item_id.to_string(),
+                        layer_id: layer_id.to_string(),
+                        tile_x,
+                        tile_y,
+                        blob: build_tile_blob_record(tile_rgba)?,
+                    });
+                }
+                continue;
+            }
+
+            let Some(snapshot) = snapshot else {
+                continue;
+            };
             let Some(layer) = snapshot
                 .layers
                 .iter()
-                .find(|candidate| candidate.id == *layer_id)
+                .find(|candidate| candidate.id == layer_id)
             else {
                 continue;
             };
-            let unique_tiles: HashSet<(i32, i32)> =
-                tiles.iter().map(|tile| (tile.x, tile.y)).collect();
+            let unique_tiles: HashSet<(i32, i32)> = layer_tiles
+                .and_then(|layers| layers.get(layer_id))
+                .into_iter()
+                .flat_map(|tiles| tiles.iter().map(|tile| (tile.x, tile.y)))
+                .collect();
             if unique_tiles.is_empty() {
                 continue;
             }
@@ -70,8 +122,8 @@ pub fn collect_dirty_tile_write_records(
                     tile_y,
                 );
                 records.push(SutuTileWriteRecord {
-                    canvas_id: item_id.clone(),
-                    layer_id: layer_id.clone(),
+                    canvas_id: item_id.to_string(),
+                    layer_id: layer_id.to_string(),
                     tile_x,
                     tile_y,
                     blob: build_tile_blob_record(tile_rgba)?,
@@ -80,6 +132,25 @@ pub fn collect_dirty_tile_write_records(
         }
     }
     Ok(records)
+}
+
+fn index_tile_payloads(
+    payloads: &[SutuDirtyTileRasterPayload],
+) -> Result<HashMap<(i32, i32), Vec<u8>>, String> {
+    let mut indexed = HashMap::with_capacity(payloads.len());
+    for payload in payloads {
+        if payload.rgba_bytes.len() != SUTU_TILE_RGBA_BYTES {
+            return Err(format!(
+                "[sutu] invalid dirty tile payload size for ({}, {}): expected {}, got {}",
+                payload.x,
+                payload.y,
+                SUTU_TILE_RGBA_BYTES,
+                payload.rgba_bytes.len()
+            ));
+        }
+        indexed.insert((payload.x, payload.y), payload.rgba_bytes.clone());
+    }
+    Ok(indexed)
 }
 
 fn decode_layer_rgba(layer: &LayerDataCore) -> Result<Option<RgbaImage>, String> {
@@ -98,7 +169,7 @@ fn extract_layer_tile_rgba(
     tile_x: i32,
     tile_y: i32,
 ) -> Vec<u8> {
-    let mut tile_rgba = vec![0u8; SUTU_TILE_SIZE * SUTU_TILE_SIZE * 4];
+    let mut tile_rgba = vec![0u8; SUTU_TILE_RGBA_BYTES];
     let Some(decoded_layer) = decoded_layer else {
         return tile_rgba;
     };

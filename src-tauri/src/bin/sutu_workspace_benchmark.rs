@@ -11,8 +11,10 @@ use sutu_lib::core::contracts::{LayerDataCore, ProjectDataCore};
 use sutu_lib::workspace::sutu_file::{
     SutuBoardSaveBenchmark, SutuDirtyTileCoord, SutuPreviewPayload, SutuWriteMode,
 };
+use sutu_lib::workspace::sutu_tiles::SutuDirtyTileRasterPayload;
 use sutu_lib::workspace::{
-    load_sutu_board, load_sutu_canvas_snapshot, save_sutu_board, SutuBoardSaveRequest,
+    load_sutu_board, load_sutu_canvas_snapshot, load_sutu_canvas_snapshot_transport,
+    save_sutu_board, SutuBoardSaveRequest,
 };
 
 #[derive(Debug, Serialize)]
@@ -29,8 +31,8 @@ struct WorkspaceBenchmarkReport {
 struct ReportSummary {
     scenario_count: usize,
     metadata_only_p50_ms: Option<f64>,
-    dirty_tile_p50_ms: Option<f64>,
-    interleaved_p50_ms: Option<f64>,
+    dirty_tile_transport_p50_ms: Option<f64>,
+    interleaved_transport_p50_ms: Option<f64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -124,8 +126,14 @@ fn main() -> Result<(), String> {
         summary: ReportSummary {
             scenario_count: scenarios.len(),
             metadata_only_p50_ms: find_operation_p50(&scenarios, "metadata_only_save"),
-            dirty_tile_p50_ms: find_operation_p50(&scenarios, "dirty_tile_save"),
-            interleaved_p50_ms: find_operation_p50(&scenarios, "interleaved_dirty_tile_save"),
+            dirty_tile_transport_p50_ms: find_operation_p50(
+                &scenarios,
+                "dirty_tile_transport_save",
+            ),
+            interleaved_transport_p50_ms: find_operation_p50(
+                &scenarios,
+                "interleaved_dirty_tile_transport_save",
+            ),
         },
         scenarios,
     };
@@ -168,6 +176,7 @@ fn run_metadata_only_layout_benchmark() -> Result<ScenarioReport, String> {
         previews: make_previews(spec.layer_count, spec.preview_size, 11),
         managed_snapshots: make_multi_item_projects(&spec, 19),
         dirty_tiles_by_item: HashMap::new(),
+        dirty_tile_payloads_by_item: HashMap::new(),
         managed_snapshot_write_mode: SutuWriteMode::All,
         preview_write_mode: SutuWriteMode::All,
         session_id: None,
@@ -179,9 +188,6 @@ fn run_metadata_only_layout_benchmark() -> Result<ScenarioReport, String> {
         .session
         .as_ref()
         .and_then(|session| session.session_id.clone());
-
-    let managed_snapshots = make_multi_item_projects(&spec, 31);
-    let previews = make_previews(spec.layer_count, spec.preview_size, 41);
     let mut metadata_samples = Vec::new();
     for iteration in 0..12 {
         move_board_item(
@@ -193,9 +199,10 @@ fn run_metadata_only_layout_benchmark() -> Result<ScenarioReport, String> {
         let result = save_sutu_board(SutuBoardSaveRequest {
             path: path.clone(),
             board: board.clone(),
-            previews: previews.clone(),
-            managed_snapshots: managed_snapshots.clone(),
+            previews: HashMap::new(),
+            managed_snapshots: HashMap::new(),
             dirty_tiles_by_item: HashMap::new(),
+            dirty_tile_payloads_by_item: HashMap::new(),
             managed_snapshot_write_mode: SutuWriteMode::None,
             preview_write_mode: SutuWriteMode::None,
             session_id: session_id.clone(),
@@ -211,11 +218,10 @@ fn run_metadata_only_layout_benchmark() -> Result<ScenarioReport, String> {
             save_benchmark: result.benchmark,
         });
     }
-
     let load_board_sample = time_load_board(&path, false)?;
     let load_canvas_sample = time_load_canvas_snapshot(&path, "item_0")?;
+    let load_canvas_transport_sample = time_load_canvas_snapshot_transport(&path, "item_0")?;
     let db_stats = collect_db_stats(&path)?;
-
     Ok(ScenarioReport {
         id: "metadata_only_layout".to_string(),
         description: "Move artboard item layout only; managed snapshots and previews stay warm, save runs as metadata_only.".to_string(),
@@ -227,16 +233,21 @@ fn run_metadata_only_layout_benchmark() -> Result<ScenarioReport, String> {
             summarize_operation("metadata_only_save", &metadata_samples),
             summarize_operation("load_board_shell", &[load_board_sample]),
             summarize_operation("load_canvas_snapshot", &[load_canvas_sample]),
+            summarize_operation(
+                "load_canvas_snapshot_transport",
+                &[load_canvas_transport_sample],
+            ),
         ],
         db_stats,
         notes: vec![
-            "Expectation: metadata-only save should not rewrite snapshots or previews, but still pays current request/transaction overhead.".to_string(),
+            "Metadata-only benchmark now omits snapshots and previews entirely at the Rust request boundary.".to_string(),
+            "Front-end request build / IPC cost still requires separate instrumentation outside this Rust-only benchmark.".to_string(),
         ],
     })
 }
 
 fn run_dirty_tile_benchmark() -> Result<ScenarioReport, String> {
-    let path = temp_sutu_path("dirty_tiles_1024");
+    let path = temp_sutu_path("dirty_tiles_transport_1024");
     let spec = ProjectSpec {
         width: 4096,
         height: 4096,
@@ -253,6 +264,7 @@ fn run_dirty_tile_benchmark() -> Result<ScenarioReport, String> {
         previews: make_previews(1, spec.preview_size, 73),
         managed_snapshots: HashMap::from([(item_id.clone(), initial_project)]),
         dirty_tiles_by_item: HashMap::new(),
+        dirty_tile_payloads_by_item: HashMap::new(),
         managed_snapshot_write_mode: SutuWriteMode::All,
         preview_write_mode: SutuWriteMode::All,
         session_id: None,
@@ -265,19 +277,24 @@ fn run_dirty_tile_benchmark() -> Result<ScenarioReport, String> {
         .and_then(|session| session.session_id.clone());
     let dirty_tiles = all_tiles(spec.width, spec.height);
     let mut dirty_samples = Vec::new();
-
     for iteration in 0..4 {
-        let project = make_project_for_item(&spec, 90 + iteration as u8, true);
         let result = save_sutu_board(SutuBoardSaveRequest {
             path: path.clone(),
             board: board.clone(),
-            previews: make_previews(1, spec.preview_size, 100 + iteration as u8),
-            managed_snapshots: HashMap::from([(item_id.clone(), project)]),
-            dirty_tiles_by_item: HashMap::from([(item_id.clone(), dirty_tiles.clone())]),
+            previews: HashMap::new(),
+            managed_snapshots: HashMap::from([(
+                item_id.clone(),
+                make_project_shell_for_item(&spec, 90 + iteration as u8),
+            )]),
+            dirty_tiles_by_item: HashMap::new(),
+            dirty_tile_payloads_by_item: HashMap::from([(
+                item_id.clone(),
+                make_dirty_tile_payloads(&dirty_tiles, 100 + iteration as u8),
+            )]),
             managed_snapshot_write_mode: SutuWriteMode::Dirty,
             preview_write_mode: SutuWriteMode::None,
             session_id: session_id.clone(),
-            dirty_item_ids: vec![],
+            dirty_item_ids: vec![item_id.clone()],
             dirty_preview_item_ids: vec![],
         })?;
         dirty_samples.push(OperationSample {
@@ -289,31 +306,34 @@ fn run_dirty_tile_benchmark() -> Result<ScenarioReport, String> {
             save_benchmark: result.benchmark,
         });
     }
-
     let load_canvas_sample = time_load_canvas_snapshot(&path, &item_id)?;
+    let load_canvas_transport_sample = time_load_canvas_snapshot_transport(&path, &item_id)?;
     let db_stats = collect_db_stats(&path)?;
-
     Ok(ScenarioReport {
-        id: "dirty_tiles_1024".to_string(),
-        description: "Repeat 1000+ dirty tile commits against a single canvas and measure tile collect/write plus orphan cleanup cost.".to_string(),
+        id: "dirty_tiles_transport_1024".to_string(),
+        description: "Repeat 1000+ dirty tile payload commits against a single canvas and measure tile-native write plus transport load cost.".to_string(),
         canvas_width: spec.width,
         canvas_height: spec.height,
         layer_count: spec.layer_count,
         iterations: dirty_samples.len(),
         operation_summaries: vec![
-            summarize_operation("dirty_tile_save", &dirty_samples),
+            summarize_operation("dirty_tile_transport_save", &dirty_samples),
             summarize_operation("load_canvas_snapshot", &[load_canvas_sample]),
+            summarize_operation(
+                "load_canvas_snapshot_transport",
+                &[load_canvas_transport_sample],
+            ),
         ],
         db_stats,
         notes: vec![
-            "Each dirty save touches 1024 tiles across 4 full-size layers.".to_string(),
-            "Current GC signal is orphan_cleanup_ms; logical tile GC is still out of scope for v1.".to_string(),
+            "Each dirty transport save touches 1024 tiles across 4 full-size layers.".to_string(),
+            "dirty_tile_collect_ms here reflects payload indexing rather than fallback PNG decode + retile.".to_string(),
         ],
     })
 }
 
 fn run_interleaved_8k_benchmark() -> Result<ScenarioReport, String> {
-    let path = temp_sutu_path("interleaved_8k");
+    let path = temp_sutu_path("interleaved_8k_transport");
     let spec = ProjectSpec {
         width: 8192,
         height: 8192,
@@ -332,6 +352,7 @@ fn run_interleaved_8k_benchmark() -> Result<ScenarioReport, String> {
             make_project_for_item(&spec, 131, false),
         )]),
         dirty_tiles_by_item: HashMap::new(),
+        dirty_tile_payloads_by_item: HashMap::new(),
         managed_snapshot_write_mode: SutuWriteMode::All,
         preview_write_mode: SutuWriteMode::All,
         session_id: None,
@@ -345,18 +366,15 @@ fn run_interleaved_8k_benchmark() -> Result<ScenarioReport, String> {
     let dirty_tiles = subset_tiles(spec.width, spec.height, 64);
     let mut metadata_samples = Vec::new();
     let mut dirty_samples = Vec::new();
-
     for iteration in 0..6 {
         move_board_item(&mut board, 0, iteration as i32 * 12, iteration as i32 * 8)?;
         let metadata_result = save_sutu_board(SutuBoardSaveRequest {
             path: path.clone(),
             board: board.clone(),
-            previews: make_previews(1, spec.preview_size, 140 + iteration as u8),
-            managed_snapshots: HashMap::from([(
-                item_id.clone(),
-                make_project_for_item(&spec, 150 + iteration as u8, false),
-            )]),
+            previews: HashMap::new(),
+            managed_snapshots: HashMap::new(),
             dirty_tiles_by_item: HashMap::new(),
+            dirty_tile_payloads_by_item: HashMap::new(),
             managed_snapshot_write_mode: SutuWriteMode::None,
             preview_write_mode: SutuWriteMode::None,
             session_id: session_id.clone(),
@@ -371,20 +389,23 @@ fn run_interleaved_8k_benchmark() -> Result<ScenarioReport, String> {
                 .unwrap_or_default(),
             save_benchmark: metadata_result.benchmark,
         });
-
         let dirty_result = save_sutu_board(SutuBoardSaveRequest {
             path: path.clone(),
             board: board.clone(),
-            previews: make_previews(1, spec.preview_size, 160 + iteration as u8),
+            previews: HashMap::new(),
             managed_snapshots: HashMap::from([(
                 item_id.clone(),
-                make_project_for_item(&spec, 170 + iteration as u8, false),
+                make_project_shell_for_item(&spec, 170 + iteration as u8),
             )]),
-            dirty_tiles_by_item: HashMap::from([(item_id.clone(), dirty_tiles.clone())]),
+            dirty_tiles_by_item: HashMap::new(),
+            dirty_tile_payloads_by_item: HashMap::from([(
+                item_id.clone(),
+                make_dirty_tile_payloads(&dirty_tiles, 180 + iteration as u8),
+            )]),
             managed_snapshot_write_mode: SutuWriteMode::Dirty,
             preview_write_mode: SutuWriteMode::None,
             session_id: session_id.clone(),
-            dirty_item_ids: vec![],
+            dirty_item_ids: vec![item_id.clone()],
             dirty_preview_item_ids: vec![],
         })?;
         dirty_samples.push(OperationSample {
@@ -396,27 +417,30 @@ fn run_interleaved_8k_benchmark() -> Result<ScenarioReport, String> {
             save_benchmark: dirty_result.benchmark,
         });
     }
-
     let load_board_sample = time_load_board(&path, false)?;
     let load_canvas_sample = time_load_canvas_snapshot(&path, &item_id)?;
+    let load_canvas_transport_sample = time_load_canvas_snapshot_transport(&path, &item_id)?;
     let db_stats = collect_db_stats(&path)?;
-
     Ok(ScenarioReport {
-        id: "interleaved_8k_multilayer".to_string(),
-        description: "Interleave metadata-only autosave-style commits with dirty-tile return-style commits on an 8K multi-layer canvas.".to_string(),
+        id: "interleaved_8k_transport".to_string(),
+        description: "Interleave slim metadata-only autosave-style commits with dirty-tile payload return-style commits on an 8K multi-layer canvas.".to_string(),
         canvas_width: spec.width,
         canvas_height: spec.height,
         layer_count: spec.layer_count,
         iterations: metadata_samples.len() + dirty_samples.len(),
         operation_summaries: vec![
             summarize_operation("interleaved_metadata_only_save", &metadata_samples),
-            summarize_operation("interleaved_dirty_tile_save", &dirty_samples),
+            summarize_operation("interleaved_dirty_tile_transport_save", &dirty_samples),
             summarize_operation("load_board_shell", &[load_board_sample]),
             summarize_operation("load_canvas_snapshot", &[load_canvas_sample]),
+            summarize_operation(
+                "load_canvas_snapshot_transport",
+                &[load_canvas_transport_sample],
+            ),
         ],
         db_stats,
         notes: vec![
-            "Dirty saves touch 64 tiles per iteration across a sparse 8K project.".to_string(),
+            "Dirty transport saves touch 64 tiles per iteration across a sparse 8K project.".to_string(),
             "Queue safety boundary on the frontend remains single-running + single-pending merged job; see persistQueue tests.".to_string(),
         ],
     })
@@ -532,6 +556,17 @@ fn time_load_board(path: &str, include_managed_snapshots: bool) -> Result<Operat
 fn time_load_canvas_snapshot(path: &str, item_id: &str) -> Result<OperationSample, String> {
     let start = Instant::now();
     let _ = load_sutu_canvas_snapshot(path, item_id)?;
+    Ok(OperationSample {
+        total_ms: start.elapsed().as_secs_f64() * 1000.0,
+        save_benchmark: None,
+    })
+}
+fn time_load_canvas_snapshot_transport(
+    path: &str,
+    item_id: &str,
+) -> Result<OperationSample, String> {
+    let start = Instant::now();
+    let _ = load_sutu_canvas_snapshot_transport(path, item_id)?;
     Ok(OperationSample {
         total_ms: start.elapsed().as_secs_f64() * 1000.0,
         save_benchmark: None,
@@ -696,6 +731,37 @@ fn make_project_for_item(spec: &ProjectSpec, seed: u8, fill_entire_grid: bool) -
         benchmark: None,
     }
 }
+fn make_project_shell_for_item(spec: &ProjectSpec, seed: u8) -> ProjectDataCore {
+    ProjectDataCore {
+        width: spec.width,
+        height: spec.height,
+        dpi: 72,
+        layers: (0..spec.layer_count)
+            .map(|layer_index| LayerDataCore {
+                id: format!("layer_{layer_index}"),
+                name: format!("Layer {layer_index}"),
+                layer_type: "raster".to_string(),
+                visible: true,
+                locked: false,
+                opacity: 1.0,
+                blend_mode: "normal".to_string(),
+                is_background: Some(layer_index == 0),
+                offset_x: 0,
+                offset_y: 0,
+                layer_png_bytes: None,
+                legacy_image_data_base64: None,
+            })
+            .collect(),
+        flattened_png_bytes: None,
+        thumbnail_png_bytes: Some(make_preview_png_bytes(
+            (spec.preview_size / 2).max(1),
+            seed.wrapping_add(13),
+        )),
+        legacy_flattened_image_base64: None,
+        legacy_thumbnail_base64: None,
+        benchmark: None,
+    }
+}
 
 fn make_previews(
     item_count: usize,
@@ -739,6 +805,42 @@ fn make_layer_png_bytes(
         }
     }
     encode_png(image)
+}
+fn make_dirty_tile_payloads(
+    tiles: &HashMap<String, Vec<SutuDirtyTileCoord>>,
+    seed: u8,
+) -> HashMap<String, Vec<SutuDirtyTileRasterPayload>> {
+    tiles
+        .iter()
+        .map(|(layer_id, coords)| {
+            let layer_seed = seed.wrapping_add(layer_id.len() as u8);
+            (
+                layer_id.clone(),
+                coords
+                    .iter()
+                    .map(|coord| SutuDirtyTileRasterPayload {
+                        x: coord.x,
+                        y: coord.y,
+                        rgba_bytes: make_tile_rgba(coord.x, coord.y, layer_seed),
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .collect()
+}
+fn make_tile_rgba(tile_x: i32, tile_y: i32, seed: u8) -> Vec<u8> {
+    let mut rgba = vec![0u8; 256 * 256 * 4];
+    for y in 0..256usize {
+        for x in 0..256usize {
+            let local = ((tile_x * 256 + x as i32 + tile_y * 256 + y as i32).rem_euclid(31)) as u8;
+            let offset = (y * 256 + x) * 4;
+            rgba[offset] = seed.wrapping_add(local);
+            rgba[offset + 1] = seed.wrapping_mul(3).wrapping_add(local);
+            rgba[offset + 2] = seed.wrapping_mul(5).wrapping_add(local);
+            rgba[offset + 3] = 255;
+        }
+    }
+    rgba
 }
 
 fn fill_tile(image: &mut ImageBuffer<Rgba<u8>, Vec<u8>>, tile_x: i32, tile_y: i32, seed: u8) {

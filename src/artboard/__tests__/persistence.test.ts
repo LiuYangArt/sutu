@@ -70,6 +70,33 @@ vi.mock('@/platform/adapter', () => ({
         const record = boardPath ? sutuBoards.get(boardPath) : undefined;
         return structuredClone((boardPath && itemId && record?.managedSnapshots[itemId]) ?? null);
       }
+      if (command === 'load_sutu_canvas_snapshot_transport') {
+        const boardPath = payload?.path;
+        const itemId = (payload as { itemId?: string } | undefined)?.itemId;
+        const record = boardPath ? sutuBoards.get(boardPath) : undefined;
+        const snapshot = boardPath && itemId ? record?.managedSnapshots[itemId] : undefined;
+        if (!snapshot) {
+          return null;
+        }
+        return {
+          projectShell: {
+            ...structuredClone(snapshot),
+            layers: snapshot.layers.map((layer) => ({
+              ...structuredClone(layer),
+              layerPngBytes: undefined,
+            })),
+          },
+          rasterLayers: snapshot.layers.map((layer) => ({
+            id: layer.id,
+            rgbaBytes: [1, 2, 3, 4],
+            rgbaWidth: 1,
+            rgbaHeight: 1,
+            rgbaCodec: 'raw_rgba',
+            offsetX: layer.offsetX ?? 0,
+            offsetY: layer.offsetY ?? 0,
+          })),
+        };
+      }
       throw new Error(`Unexpected invoke command: ${command}`);
     }
   ),
@@ -113,6 +140,7 @@ import {
   loadDesktopBoardRuntime,
   loadDesktopBoardRuntimeShell,
   loadManagedSnapshotFromSutuBoard,
+  loadManagedSnapshotTransportFromSutuBoard,
   saveDesktopBoardRuntime,
 } from '@/artboard/persistence';
 
@@ -125,7 +153,20 @@ function createSnapshot(overrides?: Partial<ProjectDataV2>): ProjectDataV2 {
     width: 640,
     height: 360,
     dpi: 72,
-    layers: [],
+    layers: [
+      {
+        id: 'layer_a',
+        name: 'Layer A',
+        type: 'raster',
+        visible: true,
+        locked: false,
+        opacity: 1,
+        blendMode: 'normal',
+        offsetX: 0,
+        offsetY: 0,
+        layerPngBytes: [1, 2, 3, 4],
+      },
+    ],
     ...overrides,
   };
 }
@@ -340,6 +381,27 @@ describe('artboard desktop persistence', () => {
 
     expect(snapshot?.width).toBe(800);
     expect(snapshot?.height).toBe(360);
+  });
+  it('loads sutu snapshot transport with shell metadata and raster layers', async () => {
+    const targetPath = 'C:\\boards\\board_test.sutu';
+
+    await saveDesktopBoardRuntime(createRuntimeBoardState(), targetPath, false, {
+      managedSnapshotWriteMode: 'all',
+      previewWriteMode: 'all',
+    });
+
+    const transport = await loadManagedSnapshotTransportFromSutuBoard(targetPath, 'item_b');
+
+    expect(transport?.projectShell.width).toBe(800);
+    expect(transport?.projectShell.layers[0]?.layerPngBytes).toBeUndefined();
+    expect(transport?.rasterLayers[0]).toEqual(
+      expect.objectContaining({
+        id: 'layer_a',
+        rgbaWidth: 1,
+        rgbaHeight: 1,
+        rgbaCodec: 'raw_rgba',
+      })
+    );
   });
   it('loads desktop boards in lightweight mode by default', async () => {
     const targetPath = 'C:\\boards\\board_test.sutuboard';

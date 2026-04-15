@@ -1,4 +1,5 @@
 import {
+  buildCurrentProjectDirtyTilePayloadSnapshot,
   buildCurrentProjectSnapshot,
   cloneProjectSnapshot,
   getSnapshotDimensions,
@@ -11,6 +12,7 @@ import type {
   ArtboardItemSyncStatusMap,
   ArtboardItemV1,
   ArtboardLinkedSessionState,
+  ArtboardManagedDirtyTilePayloadSnapshot,
   ArtboardManagedDirtyTileSnapshot,
   ArtboardResizeSyncState,
   ArtboardReturnCommitState,
@@ -36,6 +38,7 @@ interface ReturnCommitStoreState {
   dirtyManagedItemIds: Record<string, true>;
   dirtyPreviewItemIds: Record<string, true>;
   pendingDirtyTilesByItem: Record<string, ArtboardManagedDirtyTileSnapshot>;
+  pendingDirtyTilePayloadsByItem: Record<string, ArtboardManagedDirtyTilePayloadSnapshot>;
   itemSyncStatuses: ArtboardItemSyncStatusMap;
   linkedSession: ArtboardLinkedSessionState | null;
   returnCommitState: ArtboardReturnCommitState;
@@ -100,6 +103,56 @@ function mergeDirtyTileSnapshotForItem(
   return {
     ...current,
     [itemId]: cloneDirtyTileSnapshot(snapshot),
+  };
+}
+
+function hasDirtyTilePayloadSnapshot(
+  snapshot: ArtboardManagedDirtyTilePayloadSnapshot | null | undefined
+): boolean {
+  if (!snapshot) {
+    return false;
+  }
+  return Object.values(snapshot).some((payloads) => payloads.length > 0);
+}
+
+function cloneDirtyTilePayloadSnapshot(
+  snapshot: ArtboardManagedDirtyTilePayloadSnapshot
+): ArtboardManagedDirtyTilePayloadSnapshot {
+  return Object.fromEntries(
+    Object.entries(snapshot)
+      .filter(([, payloads]) => payloads.length > 0)
+      .map(([layerId, payloads]) => [
+        layerId,
+        payloads.map((payload) => ({
+          x: payload.x,
+          y: payload.y,
+          rgbaBytes: [...payload.rgbaBytes],
+        })),
+      ])
+  );
+}
+
+function mergeDirtyTilePayloadSnapshotForItem(
+  current: Record<string, ArtboardManagedDirtyTilePayloadSnapshot>,
+  itemId: string,
+  snapshot: ArtboardManagedDirtyTilePayloadSnapshot | null | undefined
+): Record<string, ArtboardManagedDirtyTilePayloadSnapshot> {
+  if (!snapshot || !hasDirtyTilePayloadSnapshot(snapshot)) {
+    return current;
+  }
+  return {
+    ...current,
+    [itemId]: cloneDirtyTilePayloadSnapshot(snapshot),
+  };
+}
+
+function stripProjectSnapshotLayerBytes(snapshot: ProjectDataV2): ProjectDataV2 {
+  return {
+    ...snapshot,
+    layers: snapshot.layers.map((layer) => ({
+      ...layer,
+      layerPngBytes: undefined,
+    })),
   };
 }
 
@@ -265,7 +318,16 @@ export async function startBackgroundReturnCommit(args: {
   });
 
   try {
+    const { isSutuBoardSession, shouldRewriteManagedSnapshot } =
+      resolveManagedSnapshotRewriteDecision({
+        runtime: args.runtime,
+        linkedSession: args.linkedSession,
+      });
+    const canUseTileNativeReturnCommit =
+      isSutuBoardSession && hasDirtyTileSnapshot(args.dirtyTileSnapshot);
     let snapshot = args.initialSnapshot ?? null;
+    let boardSnapshot = snapshot;
+    let dirtyTilePayloadSnapshot: ArtboardManagedDirtyTilePayloadSnapshot | null = null;
 
     if (!snapshot) {
       await waitForCanvasExports();
@@ -281,15 +343,38 @@ export async function startBackgroundReturnCommit(args: {
       const finishSnapshotBuildPerf = startArtboardPerf('return snapshot build', {
         item_id: args.itemId,
       });
+      const mustKeepFullSnapshotForSourceWrite =
+        canUseTileNativeReturnCommit && Boolean(args.linkedSession.sourcePath);
       snapshot = await buildCurrentProjectSnapshot({
         includeThumbnail: true,
         includeFlattenedImage: false,
+        includeLayerPngBytes: !canUseTileNativeReturnCommit || mustKeepFullSnapshotForSourceWrite,
       });
-      finishSnapshotBuildPerf({ layer_count: snapshot.layers.length });
+      boardSnapshot = canUseTileNativeReturnCommit
+        ? stripProjectSnapshotLayerBytes(snapshot)
+        : snapshot;
+      if (canUseTileNativeReturnCommit && args.dirtyTileSnapshot) {
+        dirtyTilePayloadSnapshot = await buildCurrentProjectDirtyTilePayloadSnapshot(
+          args.dirtyTileSnapshot
+        );
+      }
+      finishSnapshotBuildPerf({
+        layer_count: snapshot.layers.length,
+        tile_native: canUseTileNativeReturnCommit,
+      });
     } else {
+      boardSnapshot = canUseTileNativeReturnCommit
+        ? stripProjectSnapshotLayerBytes(snapshot)
+        : snapshot;
+      if (canUseTileNativeReturnCommit && args.dirtyTileSnapshot) {
+        dirtyTilePayloadSnapshot = await buildCurrentProjectDirtyTilePayloadSnapshot(
+          args.dirtyTileSnapshot
+        );
+      }
       console.info('[artboard] using prebuilt return snapshot', {
         itemId: args.itemId,
         layerCount: snapshot.layers.length,
+        tileNative: canUseTileNativeReturnCommit,
       });
     }
 
@@ -323,7 +408,7 @@ export async function startBackgroundReturnCommit(args: {
     const latestState = args.get();
     const latestBoard = latestState.currentBoard;
     const latestItem = latestBoard?.items.find((candidate) => candidate.id === args.itemId) ?? null;
-    if (!latestBoard || !latestItem) {
+    if (!latestBoard || !latestItem || !boardSnapshot) {
       args.set({
         linkedSession: null,
         returnCommitState: 'idle',
@@ -337,14 +422,9 @@ export async function startBackgroundReturnCommit(args: {
     const { nextBoard, previewUrl } = applySnapshotToBoard({
       board: latestBoard,
       item: latestItem,
-      snapshot,
+      snapshot: boardSnapshot,
       pendingResizeSync: args.pendingResizeSync,
     });
-    const { isSutuBoardSession, shouldRewriteManagedSnapshot } =
-      resolveManagedSnapshotRewriteDecision({
-        runtime: args.runtime,
-        linkedSession: args.linkedSession,
-      });
 
     console.info('[artboard-save-debug] return commit snapshot persist routing', {
       itemId: args.itemId,
@@ -353,6 +433,8 @@ export async function startBackgroundReturnCommit(args: {
       sourcePath: args.linkedSession.sourcePath,
       isSutuBoardSession,
       shouldRewriteManagedSnapshot,
+      tileNative: canUseTileNativeReturnCommit,
+      dirtyTilePayloadLayerCount: Object.keys(dirtyTilePayloadSnapshot ?? {}).length,
     });
 
     args.set({
@@ -363,7 +445,7 @@ export async function startBackgroundReturnCommit(args: {
       },
       managedSnapshots: {
         ...latestState.managedSnapshots,
-        [args.itemId]: cloneProjectSnapshot(snapshot),
+        [args.itemId]: cloneProjectSnapshot(boardSnapshot),
       },
       dirtyManagedItemIds: shouldRewriteManagedSnapshot
         ? mergeDirtyRecord(latestState.dirtyManagedItemIds, [args.itemId])
@@ -373,6 +455,11 @@ export async function startBackgroundReturnCommit(args: {
         latestState.pendingDirtyTilesByItem,
         args.itemId,
         args.dirtyTileSnapshot
+      ),
+      pendingDirtyTilePayloadsByItem: mergeDirtyTilePayloadSnapshotForItem(
+        latestState.pendingDirtyTilePayloadsByItem,
+        args.itemId,
+        dirtyTilePayloadSnapshot
       ),
       itemSyncStatuses: setItemSyncStatus(
         latestState.itemSyncStatuses,

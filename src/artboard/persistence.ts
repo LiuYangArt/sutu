@@ -8,7 +8,7 @@ import {
   readTextFile,
   writeTextFile,
 } from '@/platform/adapter';
-import type { ProjectDataV2 } from '@/platform/formats/types';
+import type { LayerImageLoadPayload, ProjectDataV2 } from '@/platform/formats/types';
 import {
   cloneProjectSnapshot,
   loadProjectSnapshotFromDesktopPath,
@@ -79,6 +79,11 @@ interface SutuBoardSaveResultPayload {
   path: string;
   updatedAtMs: number;
   session: SutuSessionPayload | null;
+}
+
+export interface SutuCanvasLoadPayloadV2 {
+  projectShell: ProjectDataV2;
+  rasterLayers: LayerImageLoadPayload[];
 }
 
 export function isSutuBoardPath(path: string): boolean {
@@ -244,6 +249,17 @@ export async function loadManagedSnapshotFromSutuBoard(
 ): Promise<ProjectDataV2 | null> {
   return (
     (await invoke<ProjectDataV2 | null>('load_sutu_canvas_snapshot', {
+      path: boardPath,
+      itemId,
+    })) ?? null
+  );
+}
+export async function loadManagedSnapshotTransportFromSutuBoard(
+  boardPath: string,
+  itemId: string
+): Promise<SutuCanvasLoadPayloadV2 | null> {
+  return (
+    (await invoke<SutuCanvasLoadPayloadV2 | null>('load_sutu_canvas_snapshot_transport', {
       path: boardPath,
       itemId,
     })) ?? null

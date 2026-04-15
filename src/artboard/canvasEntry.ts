@@ -6,7 +6,7 @@ import {
   mountProjectShellIntoDocument,
 } from '@/artboard/projectBridge';
 import type { AppMode, ArtboardCanvasEntryState, ArtboardItemV1 } from '@/artboard/types';
-import type { ProjectDataV2 } from '@/platform/formats/types';
+import type { LayerImageLoadPayload, ProjectDataV2 } from '@/platform/formats/types';
 
 interface CanvasHydrationRuntimeState {
   appMode: AppMode;
@@ -25,6 +25,8 @@ export interface ResolvedCanvasProjectData {
   projectData: ProjectDataV2;
   projectFilePath: string | null;
   sourceKind: 'memory' | 'disk';
+  layerImagePayloads?: LayerImageLoadPayload[];
+  benchmarkSessionId?: string;
 }
 
 export function getCanvasHydrationErrorMessage(error: unknown): string {
@@ -128,6 +130,8 @@ export async function startCanvasHydrationJob(args: {
     });
     const hydrateResult = await hydrateProjectLayerImages(resolved.projectData, {
       shouldContinue: () => isCanvasHydrationActive(args.get, args.sessionId, args.item.id),
+      layerImagePayloads: resolved.layerImagePayloads,
+      benchmarkSessionId: resolved.benchmarkSessionId,
     });
     finishHydratePerf({
       status: hydrateResult,
