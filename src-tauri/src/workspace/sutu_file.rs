@@ -13,6 +13,14 @@ use super::sutu_tiles::{
     collect_dirty_tile_write_records, SutuDirtyTilePayloadsByItem, SutuTileBlobRecord,
     SutuTileWriteRecord,
 };
+#[path = "sutu_file_maintenance.rs"]
+mod maintenance;
+#[cfg(test)]
+use self::maintenance::SQLITE_AUTO_VACUUM_INCREMENTAL;
+use self::maintenance::{
+    delete_orphan_tile_blobs, maybe_run_post_commit_maintenance, prune_old_commits,
+    SUTU_MAX_RECENT_COMMITS,
+};
 use crate::app_meta::APP_DISPLAY_NAME;
 #[cfg(test)]
 use crate::core::contracts::LayerDataCore;
@@ -94,8 +102,13 @@ pub struct SutuBoardSaveBenchmark {
     pub delete_removed_layer_heads_ms: f64,
     pub commit_record_ms: f64,
     pub dirty_tile_write_ms: f64,
+    pub commit_prune_ms: f64,
+    pub tile_blob_gc_ms: f64,
     pub session_refresh_ms: f64,
     pub tx_commit_ms: f64,
+    pub maintenance_ms: f64,
+    pub wal_checkpoint_ms: f64,
+    pub vacuum_ms: f64,
     pub file_size_bytes: u64,
     pub page_count: u64,
     pub page_size_bytes: u64,
@@ -103,6 +116,7 @@ pub struct SutuBoardSaveBenchmark {
     pub live_db_bytes: u64,
     pub freelist_bytes: u64,
     pub wal_size_bytes: u64,
+    pub auto_vacuum_mode: u64,
     pub board_item_count: usize,
     pub managed_snapshot_count: usize,
     pub preview_count: usize,
@@ -111,8 +125,12 @@ pub struct SutuBoardSaveBenchmark {
     pub dirty_tile_item_count: usize,
     pub dirty_tile_layer_count: usize,
     pub dirty_tile_count: usize,
+    pub pruned_commit_count: usize,
+    pub deleted_tile_blob_count: usize,
     pub commit_kind: String,
+    pub maintenance_action: String,
 }
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SutuBoardSaveResult {
@@ -276,6 +294,14 @@ pub fn save_sutu_board(request: SutuBoardSaveRequest) -> Result<SutuBoardSaveRes
     clear_crashed_sutu_sessions(&tx)?;
     benchmark.dirty_tile_write_ms = dirty_tile_write_timer.elapsed().as_secs_f64() * 1000.0;
 
+    let commit_prune_timer = Instant::now();
+    benchmark.pruned_commit_count = prune_old_commits(&tx, SUTU_MAX_RECENT_COMMITS)?;
+    benchmark.commit_prune_ms = commit_prune_timer.elapsed().as_secs_f64() * 1000.0;
+
+    let tile_blob_gc_timer = Instant::now();
+    benchmark.deleted_tile_blob_count = delete_orphan_tile_blobs(&tx)?;
+    benchmark.tile_blob_gc_ms = tile_blob_gc_timer.elapsed().as_secs_f64() * 1000.0;
+
     let session_refresh_timer = Instant::now();
     let session = refresh_sutu_session_state(
         &tx,
@@ -290,21 +316,8 @@ pub fn save_sutu_board(request: SutuBoardSaveRequest) -> Result<SutuBoardSaveRes
     tx.commit().map_err(|err| err.to_string())?;
     benchmark.tx_commit_ms = tx_commit_timer.elapsed().as_secs_f64() * 1000.0;
 
+    maybe_run_post_commit_maintenance(path, &connection, &mut benchmark)?;
     benchmark.total_ms = benchmark_started.elapsed().as_secs_f64() * 1000.0;
-    benchmark.file_size_bytes = fs::metadata(path)
-        .map(|metadata| metadata.len())
-        .unwrap_or(0);
-    benchmark.page_count = read_pragma_u64(&connection, "page_count");
-    benchmark.page_size_bytes = read_pragma_u64(&connection, "page_size");
-    benchmark.freelist_count = read_pragma_u64(&connection, "freelist_count");
-    benchmark.live_db_bytes = benchmark
-        .page_count
-        .saturating_sub(benchmark.freelist_count)
-        .saturating_mul(benchmark.page_size_bytes);
-    benchmark.freelist_bytes = benchmark
-        .freelist_count
-        .saturating_mul(benchmark.page_size_bytes);
-    benchmark.wal_size_bytes = resolve_wal_size_bytes(path);
 
     Ok(SutuBoardSaveResult {
         path: request.path,
@@ -314,19 +327,6 @@ pub fn save_sutu_board(request: SutuBoardSaveRequest) -> Result<SutuBoardSaveRes
     })
 }
 
-fn read_pragma_u64(connection: &Connection, pragma: &str) -> u64 {
-    connection
-        .query_row(&format!("PRAGMA {pragma}"), [], |row| row.get::<_, i64>(0))
-        .map(|value| value.max(0) as u64)
-        .unwrap_or(0)
-}
-
-fn resolve_wal_size_bytes(path: &Path) -> u64 {
-    let wal_path = format!("{}-wal", path.to_string_lossy());
-    fs::metadata(wal_path)
-        .map(|metadata| metadata.len())
-        .unwrap_or(0)
-}
 pub fn load_sutu_board(
     path: &str,
     include_managed_snapshots: bool,
@@ -384,6 +384,7 @@ fn open_sutu_connection(path: &Path) -> Result<Connection, String> {
     connection
         .execute_batch(
             "
+            PRAGMA auto_vacuum = INCREMENTAL;
             PRAGMA journal_mode = WAL;
             PRAGMA foreign_keys = ON;
             PRAGMA busy_timeout = 5000;
@@ -992,7 +993,6 @@ fn unix_timestamp_ms() -> i64 {
         .unwrap_or_default()
         .as_millis() as i64
 }
-
 #[cfg(test)]
 #[allow(clippy::expect_used)]
 #[path = "sutu_file_tests.rs"]

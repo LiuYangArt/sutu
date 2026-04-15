@@ -823,3 +823,6 @@ fn stale_open_session_becomes_recovery_candidate() {
 
     let _ = fs::remove_file(&path);
 }
+
+#[path = "sutu_file_maintenance_tests.rs"]
+mod maintenance_tests;
