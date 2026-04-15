@@ -423,6 +423,6 @@ describe('storeCanvasNavigation returnToBoardAction', () => {
     }
     const persistResult = await backgroundCommitArgs.persistBoard();
     expect(persistResult).toEqual({ saved: true });
-    expect(persistCurrentBoardState).toHaveBeenCalledWith('dirty', 'internal');
+    expect(persistCurrentBoardState).toHaveBeenCalledWith('dirty', 'autosave');
   });
 });

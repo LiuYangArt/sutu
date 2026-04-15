@@ -61,7 +61,10 @@ interface ArtboardStoreCanvasState {
 }
 
 interface PersistCurrentBoardStateFn {
-  (writeMode: ArtboardDesktopSnapshotWriteMode, trigger: 'internal' | 'explicit'): Promise<boolean>;
+  (
+    writeMode: ArtboardDesktopSnapshotWriteMode,
+    trigger: 'internal' | 'explicit' | 'autosave'
+  ): Promise<boolean>;
 }
 
 function hasProjectSnapshotRasterPayload(projectData: ProjectDataV2): boolean {
@@ -386,7 +389,7 @@ export async function returnToBoardAction(args: {
     dirtyTileSnapshot,
     pendingResizeSync: state.pendingResizeSync,
     persistBoard: async () => ({
-      saved: await args.persistCurrentBoardState('dirty', 'internal'),
+      saved: await args.persistCurrentBoardState('dirty', 'autosave'),
     }),
     schedulePersistRetry: args.schedulePersistRetry,
     perfFlowId: returnFlowId,

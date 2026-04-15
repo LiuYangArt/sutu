@@ -1,4 +1,5 @@
 import type { ArtboardDocumentV1, ArtboardItemV1 } from '@/artboard/types';
+import type { ArtboardPersistTrigger } from '@/artboard/persistQueue';
 
 export function getBoardScreenCenter(args: {
   workspaceSize: { width: number; height: number };
@@ -32,7 +33,7 @@ export function shouldPromptForDesktopBoardSave(args: {
   saveAs: boolean;
   targetPath: string | null;
   isBoardTempPath: boolean;
-  trigger: 'explicit' | 'internal';
+  trigger: ArtboardPersistTrigger;
 }): boolean {
   if (args.saveAs) return true;
   if (!args.targetPath) return true;

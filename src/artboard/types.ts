@@ -187,6 +187,7 @@ export type ArtboardReturnCommitState =
   | 'failed';
 
 export type ArtboardDesktopSnapshotWriteMode = 'none' | 'dirty' | 'all';
+export type ArtboardCheckpointReason = 'autosave' | 'manual-save-sync';
 
 export interface SaveDesktopBoardRuntimeOptions {
   managedSnapshotWriteMode?: ArtboardDesktopSnapshotWriteMode;
@@ -195,6 +196,8 @@ export interface SaveDesktopBoardRuntimeOptions {
   dirtyPreviewItemIds?: string[];
   dirtyTilesByItem?: Record<string, ArtboardManagedDirtyTileSnapshot>;
   dirtyTilePayloadsByItem?: Record<string, ArtboardManagedDirtyTilePayloadSnapshot>;
+  checkpointReason?: ArtboardCheckpointReason;
+  keepCheckpointCount?: number;
 }
 
 export interface ArtboardDesktopPathLayout {

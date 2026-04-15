@@ -25,11 +25,35 @@ function isSameActiveSession(
   return previous?.boardPath === next?.boardPath && previous?.sessionId === next?.sessionId;
 }
 
+function isDatabaseLockedError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return message.toLowerCase().includes('database is locked');
+}
+
+async function runSutuSessionCommand(
+  kind: 'touch' | 'close',
+  activeSession: ActiveSutuSessionHandle
+): Promise<void> {
+  try {
+    if (kind === 'touch') {
+      await touchSutuBoardSession(activeSession.boardPath, activeSession.sessionId);
+      return;
+    }
+    await closeSutuBoardSession(activeSession.boardPath, activeSession.sessionId);
+  } catch (error) {
+    if (isDatabaseLockedError(error)) {
+      console.debug(`[sutu] skipped ${kind} session heartbeat while database is locked`, error);
+      return;
+    }
+    console.warn(`[sutu] failed to ${kind} session heartbeat`, error);
+  }
+}
+
 function closeActiveSutuSession(activeSession: ActiveSutuSessionHandle | null): void {
   if (!activeSession) {
     return;
   }
-  void closeSutuBoardSession(activeSession.boardPath, activeSession.sessionId);
+  void runSutuSessionCommand('close', activeSession);
 }
 
 export function useSutuSessionHeartbeat(
@@ -62,7 +86,7 @@ export function useSutuSessionHeartbeat(
       return;
     }
     const timerId = window.setInterval(() => {
-      void touchSutuBoardSession(activeSession.boardPath, activeSession.sessionId);
+      void runSutuSessionCommand('touch', activeSession);
     }, heartbeatMs);
     return () => {
       window.clearInterval(timerId);
@@ -80,7 +104,7 @@ export function useSutuSessionHeartbeat(
       if (!activeSession) {
         return;
       }
-      void closeSutuBoardSession(activeSession.boardPath, activeSession.sessionId);
+      void runSutuSessionCommand('close', activeSession);
     };
   }, []);
 }

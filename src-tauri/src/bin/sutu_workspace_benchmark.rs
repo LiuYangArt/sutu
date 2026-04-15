@@ -18,6 +18,10 @@ use sutu_lib::workspace::{
     save_sutu_board, SutuBoardSaveRequest,
 };
 
+mod sutu_workspace_benchmark_checkpoint;
+
+use sutu_workspace_benchmark_checkpoint::run_manual_checkpoint_benchmark;
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct WorkspaceBenchmarkReport {
@@ -34,6 +38,8 @@ struct ReportSummary {
     metadata_only_p50_ms: Option<f64>,
     dirty_tile_transport_p50_ms: Option<f64>,
     interleaved_transport_p50_ms: Option<f64>,
+    manual_checkpoint_sync_total_p50_ms: Option<f64>,
+    manual_checkpoint_dedup_hit_p50_ms: Option<f64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -100,6 +106,10 @@ struct DbStats {
     changed_tile_count: i64,
     preview_count: i64,
     canvas_snapshot_count: i64,
+    sutu_checkpoint_count: i64,
+    sutu_checkpoint_snapshot_count: i64,
+    sutu_checkpoint_preview_count: i64,
+    sutu_checkpoint_layer_count: i64,
 }
 
 #[derive(Debug)]
@@ -121,6 +131,7 @@ fn main() -> Result<(), String> {
     let output_path = parse_output_path(std::env::args().skip(1));
     let scenarios = vec![
         run_metadata_only_layout_benchmark()?,
+        run_manual_checkpoint_benchmark()?,
         run_dirty_tile_benchmark()?,
         run_interleaved_8k_benchmark()?,
     ];
@@ -140,6 +151,14 @@ fn main() -> Result<(), String> {
             interleaved_transport_p50_ms: find_operation_p50(
                 &scenarios,
                 "interleaved_dirty_tile_transport_save",
+            ),
+            manual_checkpoint_sync_total_p50_ms: find_operation_p50(
+                &scenarios,
+                "manual_checkpoint_sync_total",
+            ),
+            manual_checkpoint_dedup_hit_p50_ms: find_operation_p50(
+                &scenarios,
+                "manual_checkpoint_dedup_hit",
             ),
         },
         scenarios,
@@ -604,6 +623,19 @@ fn collect_db_stats(path: &str) -> Result<DbStats, String> {
         changed_tile_count: query_count(&connection, "SELECT COUNT(*) FROM commit_changed_tiles")?,
         preview_count: query_count(&connection, "SELECT COUNT(*) FROM previews")?,
         canvas_snapshot_count: query_count(&connection, "SELECT COUNT(*) FROM canvas_snapshots")?,
+        sutu_checkpoint_count: query_count(&connection, "SELECT COUNT(*) FROM sutu_checkpoints")?,
+        sutu_checkpoint_snapshot_count: query_count(
+            &connection,
+            "SELECT COUNT(*) FROM sutu_checkpoint_snapshots",
+        )?,
+        sutu_checkpoint_preview_count: query_count(
+            &connection,
+            "SELECT COUNT(*) FROM sutu_checkpoint_previews",
+        )?,
+        sutu_checkpoint_layer_count: query_count(
+            &connection,
+            "SELECT COUNT(*) FROM sutu_checkpoint_layers",
+        )?,
     })
 }
 

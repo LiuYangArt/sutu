@@ -11,6 +11,7 @@ const textFiles = new Map<string, string>();
 const savedSnapshots: Array<{ targetPath: string; projectData: ProjectDataV2 }> = [];
 const desktopSnapshots = new Map<string, ProjectDataV2>();
 const sutuBoards = new Map<string, MockSutuBoardRecord>();
+const sutuCheckpointSaves: Array<{ path: string; reason: string; keepCount?: number }> = [];
 
 interface MockSutuBoardRecord {
   board: ArtboardRuntimeBoardState['board'];
@@ -65,6 +66,16 @@ vi.mock('@/platform/adapter', () => ({
           dirtyTilesByItem: structuredClone(request.dirtyTilesByItem),
         });
         return { path: request.path, updatedAtMs: 1, session: null };
+      }
+      if (command === 'save_sutu_checkpoint') {
+        const request = payload?.request as
+          | { path: string; reason: string; keepCount?: number }
+          | undefined;
+        if (!request) {
+          throw new Error('Missing save_sutu_checkpoint request');
+        }
+        sutuCheckpointSaves.push(structuredClone(request));
+        return { checkpointId: `checkpoint_${sutuCheckpointSaves.length}` };
       }
       if (command === 'load_sutu_board') {
         const boardPath = payload?.path;
@@ -282,6 +293,7 @@ describe('artboard desktop persistence', () => {
     savedSnapshots.length = 0;
     desktopSnapshots.clear();
     sutuBoards.clear();
+    sutuCheckpointSaves.length = 0;
   });
 
   it('skips managed canvas rewrites during metadata-only save', async () => {
@@ -338,6 +350,43 @@ describe('artboard desktop persistence', () => {
         (item) => item.source.ownership !== 'managed' || item.source.path === undefined
       )
     ).toBe(true);
+  });
+  it('saves sutu checkpoints after board save when requested', async () => {
+    const targetPath = 'C:\\boards\\board_test.sutu';
+
+    await saveDesktopBoardRuntime(createRuntimeBoardState(), targetPath, false, {
+      managedSnapshotWriteMode: 'dirty',
+      previewWriteMode: 'none',
+      checkpointReason: 'manual-save-sync',
+      keepCheckpointCount: 5,
+    });
+
+    expect(sutuCheckpointSaves).toEqual([
+      {
+        path: targetPath,
+        reason: 'manual-save-sync',
+        keepCount: 5,
+      },
+    ]);
+  });
+
+  it('saves sutu autosave checkpoints after board save when requested', async () => {
+    const targetPath = 'C:\\boards\\board_test.sutu';
+
+    await saveDesktopBoardRuntime(createRuntimeBoardState(), targetPath, false, {
+      managedSnapshotWriteMode: 'none',
+      previewWriteMode: 'none',
+      checkpointReason: 'autosave',
+      keepCheckpointCount: 5,
+    });
+
+    expect(sutuCheckpointSaves).toEqual([
+      {
+        path: targetPath,
+        reason: 'autosave',
+        keepCount: 5,
+      },
+    ]);
   });
 
   it('forwards dirty tile manifests into sutu save requests', async () => {

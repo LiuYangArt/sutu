@@ -1,3 +1,4 @@
+use super::sutu_checkpoints::{delete_orphan_blobs, sutu_checkpoint_schema_sql};
 use super::sutu_file_load::{
     load_all_canvas_snapshots, load_canvas_snapshot, load_canvas_snapshot_transport, load_previews,
     SutuCanvasLoadPayloadV2,
@@ -376,7 +377,7 @@ pub fn load_sutu_canvas_snapshot_transport(
     load_canvas_snapshot_transport(&connection, item_id)
 }
 
-fn open_sutu_connection(path: &Path) -> Result<Connection, String> {
+pub(super) fn open_sutu_connection(path: &Path) -> Result<Connection, String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|err| err.to_string())?;
     }
@@ -484,6 +485,9 @@ fn open_sutu_connection(path: &Path) -> Result<Connection, String> {
         .map_err(|err| err.to_string())?;
     connection
         .execute_batch(session_schema_sql())
+        .map_err(|err| err.to_string())?;
+    connection
+        .execute_batch(sutu_checkpoint_schema_sql())
         .map_err(|err| err.to_string())?;
     Ok(connection)
 }
@@ -921,7 +925,7 @@ fn delete_removed_items(
     Ok(())
 }
 
-fn upsert_optional_blob(
+pub(super) fn upsert_optional_blob(
     tx: &Transaction<'_>,
     bytes: Option<&[u8]>,
     media_kind: &str,
@@ -951,34 +955,6 @@ fn upsert_optional_blob(
     )
     .map_err(|err| err.to_string())?;
     Ok(Some(content_hash))
-}
-
-fn delete_orphan_blobs(tx: &Transaction<'_>) -> Result<(), String> {
-    tx.execute(
-        "
-        DELETE FROM binary_blobs
-        WHERE blob_id NOT IN (
-            SELECT layer_blob_id
-            FROM canvas_layers
-            WHERE layer_blob_id IS NOT NULL
-            UNION
-            SELECT thumbnail_blob_id
-            FROM canvas_snapshots
-            WHERE thumbnail_blob_id IS NOT NULL
-            UNION
-            SELECT flattened_blob_id
-            FROM canvas_snapshots
-            WHERE flattened_blob_id IS NOT NULL
-            UNION
-            SELECT preview_blob_id
-            FROM previews
-            WHERE preview_blob_id IS NOT NULL
-        )
-        ",
-        [],
-    )
-    .map_err(|err| err.to_string())?;
-    Ok(())
 }
 
 fn hash_bytes(bytes: &[u8]) -> String {

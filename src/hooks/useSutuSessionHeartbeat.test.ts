@@ -36,10 +36,15 @@ function createSession(
 }
 
 describe('useSutuSessionHeartbeat', () => {
+  const consoleDebugSpy = vi.spyOn(console, 'debug').mockImplementation(() => {});
+  const consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
   beforeEach(() => {
     vi.useFakeTimers();
     closeSutuBoardSession.mockClear();
     touchSutuBoardSession.mockClear();
+    consoleDebugSpy.mockClear();
+    consoleWarnSpy.mockClear();
   });
 
   afterEach(() => {
@@ -108,5 +113,32 @@ describe('useSutuSessionHeartbeat', () => {
       vi.advanceTimersByTime(5000);
     });
     expect(touchSutuBoardSession).toHaveBeenLastCalledWith(boardPath, 'session_b');
+  });
+
+  it('swallows database locked heartbeat errors without surfacing unhandled rejections', async () => {
+    const boardPath = 'C:\\boards\\demo.sutu';
+    touchSutuBoardSession.mockRejectedValueOnce(new Error('database is locked'));
+
+    renderHook(
+      ({ path, session }: { path: string | null; session: ArtboardSutuSessionState | null }) =>
+        useSutuSessionHeartbeat(path, session),
+      {
+        initialProps: {
+          path: boardPath,
+          session: createSession({ sessionId: 'session_a' }),
+        },
+      }
+    );
+
+    await act(async () => {
+      vi.advanceTimersByTime(5000);
+      await Promise.resolve();
+    });
+
+    expect(consoleDebugSpy).toHaveBeenCalledWith(
+      '[sutu] skipped touch session heartbeat while database is locked',
+      expect.any(Error)
+    );
+    expect(consoleWarnSpy).not.toHaveBeenCalled();
   });
 });

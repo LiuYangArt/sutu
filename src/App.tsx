@@ -26,6 +26,7 @@ import { initializeLocaleFromSettings } from './i18n/startup';
 import { useArtboardStore } from './stores/artboard';
 import { useArtboardCanvasWarmup } from './hooks/useArtboardCanvasWarmup';
 import { useBridgeFrameRuntime } from './hooks/useBridgeFrameRuntime';
+import { flushArtboardForExit, waitForArtboardReturnCommit } from './appExitPersistence';
 import { dismissStartupShell } from './utils/startupShell';
 import { logStartupTrace, startStartupTrace } from './utils/startupTrace';
 import { AppOverlays } from './AppOverlays';
@@ -169,6 +170,7 @@ function App() {
   const webDraftStrokeActive = useFileStore((s) => s.webDraftStrokeActive);
   const restoreOnStartup = useFileStore((s) => s.restoreOnStartup);
   const restoreArtboardOnStartup = useArtboardStore((s) => s.restoreOnStartup);
+  const returnToBoard = useArtboardStore((s) => s.returnToBoard);
   const saveCurrentBoard = useArtboardStore((s) => s.saveCurrentBoard);
   const webDraftDirtySinceRef = useRef<number | null>(null);
   const handleDrawingShortcuts = useCallback(
@@ -628,16 +630,6 @@ function App() {
     runAutoSaveTick,
   ]);
 
-  const waitForArtboardReturnCommit = useCallback(async (): Promise<void> => {
-    const timeoutAt = Date.now() + 5000;
-    while (useArtboardStore.getState().returnCommitState !== 'idle') {
-      if (Date.now() >= timeoutAt) {
-        console.warn('[App] Timed out while waiting for active return commit before exit');
-        return;
-      }
-      await new Promise<void>((resolve) => window.setTimeout(resolve, 50));
-    }
-  }, []);
   const requestAppExit = useCallback(async (): Promise<boolean> => {
     if (appExitInProgressRef.current) {
       return false;
@@ -658,12 +650,15 @@ function App() {
     }
 
     try {
-      if (appMode === 'artboard-browse') {
-        await waitForArtboardReturnCommit();
-        await saveCurrentBoard(false);
-      } else {
-        await runAutoSaveTick();
-      }
+      await flushArtboardForExit({
+        hasBoard: currentBoard !== null,
+        hasLinkedSession: linkedSession !== null,
+        returnToBoard,
+        runAutoSaveTick: async () => await runAutoSaveTick(),
+        waitForReturnCommit: async () =>
+          await waitForArtboardReturnCommit(() => useArtboardStore.getState()),
+        saveCurrentBoard,
+      });
     } catch (error) {
       console.warn('[App] Autosave on close failed', error);
     }
@@ -688,7 +683,7 @@ function App() {
       console.warn('[App] Failed to destroy window after autosave', error);
       return false;
     }
-  }, [appMode, runAutoSaveTick, saveCurrentBoard, waitForArtboardReturnCommit]);
+  }, [currentBoard, linkedSession, returnToBoard, runAutoSaveTick, saveCurrentBoard]);
 
   useEffect(() => {
     window.__requestAppExit = () => {

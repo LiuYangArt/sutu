@@ -32,6 +32,7 @@ import {
   type SutuPreviewPayload,
 } from '@/artboard/sutuSavePayload';
 import { bytesToDataUrl, createEmptyBoard, resolvePreviewDataUrl } from '@/artboard/utils';
+import { saveSutuCheckpoint } from '@/artboard/sutuCheckpoints';
 
 const ARTBOARD_DB_NAME = 'sutu-artboards';
 const ARTBOARD_DB_VERSION = 1;
@@ -312,6 +313,14 @@ async function saveSutuBoardRuntime(
     resultBenchmark: result.benchmark,
     invokeMs: performance.now() - invokeStartMs,
   });
+
+  if (options?.checkpointReason) {
+    try {
+      await saveSutuCheckpoint(targetPath, options.checkpointReason, options.keepCheckpointCount);
+    } catch (error) {
+      console.warn('[artboard] failed to save sutu checkpoint', error);
+    }
+  }
 
   return {
     board: boardForWrite,

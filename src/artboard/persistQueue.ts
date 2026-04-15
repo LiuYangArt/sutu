@@ -1,6 +1,6 @@
 import type { ArtboardDesktopSnapshotWriteMode } from '@/artboard/types';
 
-export type ArtboardPersistTrigger = 'explicit' | 'internal';
+export type ArtboardPersistTrigger = 'explicit' | 'internal' | 'autosave';
 
 interface ArtboardPersistJob {
   saveAs: boolean;
@@ -50,6 +50,19 @@ function updateMaxPendingResolverCount(): void {
   }
 }
 
+function mergePersistTrigger(
+  current: ArtboardPersistTrigger,
+  next: ArtboardPersistTrigger
+): ArtboardPersistTrigger {
+  if (current === 'explicit' || next === 'explicit') {
+    return 'explicit';
+  }
+  if (current === 'autosave' || next === 'autosave') {
+    return 'autosave';
+  }
+  return 'internal';
+}
+
 function mergePersistJob(
   current: ArtboardPersistJob | null,
   next: Pick<ArtboardPersistJob, 'saveAs' | 'writeMode' | 'trigger'>,
@@ -74,9 +87,7 @@ function mergePersistJob(
   } else {
     current.writeMode = 'none';
   }
-  if (next.trigger === 'explicit') {
-    current.trigger = 'explicit';
-  }
+  current.trigger = mergePersistTrigger(current.trigger, next.trigger);
   current.resolvers.push(resolve);
   current.rejecters.push(reject);
   persistQueueStats.mergedCount += 1;

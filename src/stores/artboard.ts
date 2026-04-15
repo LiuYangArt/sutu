@@ -59,6 +59,11 @@ import {
   roundBoardValue,
 } from '@/artboard/utils';
 import { buildMaterializedRuntimeBoardPatch } from '@/artboard/storeMaterialize';
+import {
+  listSutuCheckpoints,
+  loadSutuCheckpointRuntime,
+  type SutuCheckpointSummary,
+} from '@/artboard/sutuCheckpoints';
 import { getCanvasDirtyTileSnapshot } from '@/stores/canvasDirtyTiles';
 import {
   enqueueArtboardPersistJob,
@@ -120,6 +125,8 @@ interface ArtboardState {
     writeMode?: ArtboardDesktopSnapshotWriteMode,
     trigger?: ArtboardSaveTrigger
   ) => Promise<boolean>;
+  listCurrentBoardCheckpoints: () => Promise<SutuCheckpointSummary[]>;
+  restoreCurrentBoardCheckpoint: (checkpointId: string) => Promise<boolean>;
   openBoardFromPath: (path: string) => Promise<boolean>;
   openBoardFromFilePayload: (fileName: string, rawText: string) => Promise<boolean>;
   restoreOnStartup: () => Promise<boolean>;
@@ -374,6 +381,13 @@ async function persistCurrentBoardStateNow(
         dirtyTileItemIds: Object.keys(dirtyTilesByItem),
         dirtyTilePayloadItemIds: Object.keys(dirtyTilePayloadsByItem),
       });
+      const checkpointReason = !isSutuTarget
+        ? undefined
+        : trigger === 'explicit'
+          ? 'manual-save-sync'
+          : trigger === 'autosave'
+            ? 'autosave'
+            : undefined;
       const runtimeBoard = await saveDesktopBoardRuntime(
         {
           board: state.currentBoard,
@@ -397,6 +411,8 @@ async function persistCurrentBoardStateNow(
           dirtyPreviewItemIds: dirtyPreviewIds,
           dirtyTilesByItem,
           dirtyTilePayloadsByItem,
+          checkpointReason,
+          keepCheckpointCount: useSettingsStore.getState().general.desktopWorkspaceCheckpointLimit,
         }
       );
       materializeRuntimeBoard(set, runtimeBoard, state, {
@@ -601,6 +617,51 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
   saveCurrentBoard: async (saveAs = false, writeMode = 'all', trigger = 'internal') => {
     clearArtboardAutosaveTimer();
     return await persistCurrentBoardState(get, set, saveAs, writeMode, trigger);
+  },
+  listCurrentBoardCheckpoints: async () => {
+    const state = get();
+    if (
+      getCurrentRuntimeKind() !== 'tauri' ||
+      !state.currentBoardPath ||
+      !isSutuBoardPath(state.currentBoardPath)
+    ) {
+      return [];
+    }
+    return (await listSutuCheckpoints(state.currentBoardPath)).filter(
+      (checkpoint) => checkpoint.reason === 'manual-save-sync' || checkpoint.reason === 'autosave'
+    );
+  },
+  restoreCurrentBoardCheckpoint: async (checkpointId) => {
+    const state = get();
+    if (
+      getCurrentRuntimeKind() !== 'tauri' ||
+      !state.currentBoardPath ||
+      !isSutuBoardPath(state.currentBoardPath)
+    ) {
+      return false;
+    }
+
+    set({ isLoading: true });
+    try {
+      const runtimeBoard = await loadSutuCheckpointRuntime({
+        boardPath: state.currentBoardPath,
+        checkpointId,
+        session: state.sutuSession,
+        isBoardTempPath: state.isBoardTempPath,
+      });
+      if (!runtimeBoard) {
+        set({ isLoading: false });
+        return false;
+      }
+      materializeRuntimeBoard(set, runtimeBoard, state);
+      const saved = await persistCurrentBoardState(get, set, false, 'all', 'internal');
+      set({ isLoading: false });
+      return saved;
+    } catch (error) {
+      console.error('[artboard] restore sutu checkpoint failed', error);
+      set({ isLoading: false });
+      return false;
+    }
   },
   openBoardFromPath: async (path) => {
     set({ isLoading: true });
