@@ -10,8 +10,45 @@ interface ArtboardPersistJob {
   rejecters: Array<(error: unknown) => void>;
 }
 
+export interface ArtboardPersistQueueStats {
+  running: boolean;
+  hasPendingJob: boolean;
+  pendingResolverCount: number;
+  pendingWriteMode: ArtboardDesktopSnapshotWriteMode | null;
+  enqueuedCount: number;
+  mergedCount: number;
+  executedCount: number;
+  maxPendingResolverCount: number;
+}
+
 let pendingPersistJob: ArtboardPersistJob | null = null;
 let persistRunning = false;
+let persistQueueStats: Omit<
+  ArtboardPersistQueueStats,
+  'running' | 'hasPendingJob' | 'pendingResolverCount' | 'pendingWriteMode'
+> = {
+  enqueuedCount: 0,
+  mergedCount: 0,
+  executedCount: 0,
+  maxPendingResolverCount: 0,
+};
+
+function snapshotPersistQueueStats(): ArtboardPersistQueueStats {
+  return {
+    running: persistRunning,
+    hasPendingJob: pendingPersistJob !== null,
+    pendingResolverCount: pendingPersistJob?.resolvers.length ?? 0,
+    pendingWriteMode: pendingPersistJob?.writeMode ?? null,
+    ...persistQueueStats,
+  };
+}
+
+function updateMaxPendingResolverCount(): void {
+  const pendingResolverCount = pendingPersistJob?.resolvers.length ?? 0;
+  if (pendingResolverCount > persistQueueStats.maxPendingResolverCount) {
+    persistQueueStats.maxPendingResolverCount = pendingResolverCount;
+  }
+}
 
 function mergePersistJob(
   current: ArtboardPersistJob | null,
@@ -20,11 +57,13 @@ function mergePersistJob(
   reject: (error: unknown) => void
 ): ArtboardPersistJob {
   if (!current) {
-    return {
+    pendingPersistJob = {
       ...next,
       resolvers: [resolve],
       rejecters: [reject],
     };
+    updateMaxPendingResolverCount();
+    return pendingPersistJob;
   }
 
   current.saveAs = current.saveAs || next.saveAs;
@@ -40,6 +79,8 @@ function mergePersistJob(
   }
   current.resolvers.push(resolve);
   current.rejecters.push(reject);
+  persistQueueStats.mergedCount += 1;
+  updateMaxPendingResolverCount();
   return current;
 }
 
@@ -62,6 +103,7 @@ export async function enqueueArtboardPersistJob(
   ) => Promise<boolean>
 ): Promise<boolean> {
   return await new Promise<boolean>((resolve, reject) => {
+    persistQueueStats.enqueuedCount += 1;
     pendingPersistJob = mergePersistJob(pendingPersistJob, options, resolve, reject);
     void runNextPersistJob(executor);
   });
@@ -79,6 +121,7 @@ async function runNextPersistJob(
   const job = pendingPersistJob;
   pendingPersistJob = null;
   persistRunning = true;
+  persistQueueStats.executedCount += 1;
 
   try {
     const result = await executor({
@@ -97,7 +140,17 @@ async function runNextPersistJob(
   }
 }
 
+export function getArtboardPersistQueueStats(): ArtboardPersistQueueStats {
+  return snapshotPersistQueueStats();
+}
+
 export function resetArtboardPersistQueue(): void {
   pendingPersistJob = null;
   persistRunning = false;
+  persistQueueStats = {
+    enqueuedCount: 0,
+    mergedCount: 0,
+    executedCount: 0,
+    maxPendingResolverCount: 0,
+  };
 }

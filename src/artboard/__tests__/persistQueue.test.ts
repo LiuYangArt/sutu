@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { enqueueArtboardPersistJob, resetArtboardPersistQueue } from '@/artboard/persistQueue';
+import {
+  enqueueArtboardPersistJob,
+  getArtboardPersistQueueStats,
+  resetArtboardPersistQueue,
+} from '@/artboard/persistQueue';
 
 describe('persistQueue', () => {
   afterEach(() => {
@@ -45,5 +49,65 @@ describe('persistQueue', () => {
 
     expect(executor).toHaveBeenCalledTimes(2);
     expect(events).toEqual(['run:1:none:internal', 'run:2:all:explicit']);
+  });
+
+  it('reports queue stats for a burst of pending saves', async () => {
+    let resolveFirst!: (value: boolean) => void;
+    let runCount = 0;
+    const executor = vi.fn(
+      (job: {
+        saveAs: boolean;
+        writeMode: 'none' | 'dirty' | 'all';
+        trigger: 'internal' | 'explicit';
+      }) => {
+        runCount += 1;
+        if (runCount === 1) {
+          return new Promise<boolean>((resolve) => {
+            resolveFirst = resolve;
+          });
+        }
+        return Promise.resolve(job.trigger === 'explicit');
+      }
+    );
+
+    const firstPromise = enqueueArtboardPersistJob(
+      { saveAs: false, writeMode: 'none', trigger: 'internal' },
+      executor
+    );
+    const burstPromises = Array.from({ length: 7 }, (_, index) =>
+      enqueueArtboardPersistJob(
+        {
+          saveAs: index === 6,
+          writeMode: index >= 4 ? 'all' : 'none',
+          trigger: index === 6 ? 'explicit' : 'internal',
+        },
+        executor
+      )
+    );
+
+    expect(getArtboardPersistQueueStats()).toMatchObject({
+      running: true,
+      hasPendingJob: true,
+      pendingResolverCount: 7,
+      pendingWriteMode: 'all',
+      enqueuedCount: 8,
+      mergedCount: 6,
+      executedCount: 1,
+      maxPendingResolverCount: 7,
+    });
+
+    resolveFirst(true);
+    await Promise.all([firstPromise, ...burstPromises]);
+
+    expect(executor).toHaveBeenCalledTimes(2);
+    expect(getArtboardPersistQueueStats()).toMatchObject({
+      running: false,
+      hasPendingJob: false,
+      pendingResolverCount: 0,
+      enqueuedCount: 8,
+      mergedCount: 6,
+      executedCount: 2,
+      maxPendingResolverCount: 7,
+    });
   });
 });

@@ -26,6 +26,7 @@
     "test:e2e:web-smoke": "playwright test e2e/web-mvp-smoke.spec.ts",
     "test:e2e:web-smoke:baseline": "playwright test -c playwright.web-baseline.config.ts e2e/web-mvp-smoke.spec.ts",
     "test:coverage": "vitest run --coverage",
+    "benchmark:workspace": "cargo run --manifest-path src-tauri/Cargo.toml --release --bin sutu_workspace_benchmark",
     "issue:triage": "node scripts/issue-triage.mjs",
     "task:today": "node scripts/local-daily-priority.mjs",
     "prepare": "husky",

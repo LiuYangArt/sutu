@@ -18,7 +18,6 @@ import type {
   ArtboardDesktopPathLayout,
   ArtboardDocumentV1,
   ArtboardLinkedSessionState,
-  ArtboardManagedDirtyTileSnapshot,
   ArtboardRuntimeBoardState,
   ArtboardRuntimePreviewEntry,
   PersistedArtboardLinkedSessionV1,
@@ -28,11 +27,11 @@ import type {
 } from '@/artboard/types';
 import { startArtboardPerf } from '@/artboard/perf';
 import {
-  bytesToDataUrl,
-  createEmptyBoard,
-  dataUrlToBytes,
-  resolvePreviewDataUrl,
-} from '@/artboard/utils';
+  buildSutuBoardSaveRequest,
+  type SutuBoardSaveRequestPayload,
+  type SutuPreviewPayload,
+} from '@/artboard/sutuSavePayload';
+import { bytesToDataUrl, createEmptyBoard, resolvePreviewDataUrl } from '@/artboard/utils';
 
 const ARTBOARD_DB_NAME = 'sutu-artboards';
 const ARTBOARD_DB_VERSION = 1;
@@ -57,13 +56,6 @@ interface ParsedBoardFile {
   board: ArtboardDocumentV1;
 }
 
-type SutuWriteMode = 'none' | 'dirty' | 'all';
-
-interface SutuPreviewPayload {
-  mimeType: string;
-  bytes: number[];
-}
-
 interface SutuSessionPayload {
   sessionId: string | null;
   accessMode: 'read-write' | 'read-only';
@@ -81,19 +73,6 @@ interface SutuBoardRuntimePayload {
   previews: Record<string, SutuPreviewPayload>;
   managedSnapshots: Record<string, ProjectDataV2>;
   session: SutuSessionPayload | null;
-}
-
-interface SutuBoardSaveRequestPayload {
-  path: string;
-  board: ArtboardDocumentV1;
-  previews: Record<string, SutuPreviewPayload>;
-  managedSnapshots: Record<string, ProjectDataV2>;
-  dirtyTilesByItem: Record<string, ArtboardManagedDirtyTileSnapshot>;
-  sessionId: string | null;
-  managedSnapshotWriteMode: SutuWriteMode;
-  previewWriteMode: SutuWriteMode;
-  dirtyItemIds: string[];
-  dirtyPreviewItemIds: string[];
 }
 
 interface SutuBoardSaveResultPayload {
@@ -205,27 +184,6 @@ function normalizeSutuBoardForWrite(board: ArtboardDocumentV1): ArtboardDocument
   };
 }
 
-function buildSutuPreviewPayloads(
-  previews: ArtboardRuntimeBoardState['previews']
-): Record<string, SutuPreviewPayload> {
-  const entries = Object.entries(previews)
-    .map(([itemId, entry]) => {
-      const decoded = dataUrlToBytes(entry.dataUrl);
-      if (!decoded) {
-        return null;
-      }
-      return [
-        itemId,
-        {
-          mimeType: decoded.mimeType,
-          bytes: Array.from(decoded.bytes),
-        },
-      ] as const;
-    })
-    .filter((entry): entry is readonly [string, SutuPreviewPayload] => entry !== null);
-  return Object.fromEntries(entries);
-}
-
 function resolveSutuRuntimePreviews(
   board: ArtboardDocumentV1,
   previews: Record<string, SutuPreviewPayload>
@@ -253,19 +211,16 @@ async function saveSutuBoardRuntime(
   options?: SaveDesktopBoardRuntimeOptions
 ): Promise<ArtboardRuntimeBoardState> {
   const boardForWrite = normalizeSutuBoardForWrite(state.board);
-  const result = await invoke<SutuBoardSaveResultPayload>('save_sutu_board', {
-    request: {
-      path: targetPath,
+  const { request } = buildSutuBoardSaveRequest({
+    state: {
+      ...state,
       board: boardForWrite,
-      previews: buildSutuPreviewPayloads(state.previews),
-      managedSnapshots: state.managedSnapshots,
-      dirtyTilesByItem: options?.dirtyTilesByItem ?? {},
-      sessionId: state.sutuSession?.sessionId ?? null,
-      managedSnapshotWriteMode: (options?.managedSnapshotWriteMode ?? 'all') as SutuWriteMode,
-      previewWriteMode: (options?.previewWriteMode ?? 'all') as SutuWriteMode,
-      dirtyItemIds: options?.dirtyItemIds ?? [],
-      dirtyPreviewItemIds: options?.dirtyPreviewItemIds ?? [],
-    } satisfies SutuBoardSaveRequestPayload,
+    },
+    targetPath,
+    options,
+  });
+  const result = await invoke<SutuBoardSaveResultPayload>('save_sutu_board', {
+    request: request satisfies SutuBoardSaveRequestPayload,
   });
 
   return {

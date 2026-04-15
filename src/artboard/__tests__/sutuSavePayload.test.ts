@@ -1,0 +1,176 @@
+import { describe, expect, it } from 'vitest';
+import { buildSutuBoardSaveRequest } from '@/artboard/sutuSavePayload';
+import { bytesToDataUrl } from '@/artboard/utils';
+import type { ArtboardRuntimeBoardState } from '@/artboard/types';
+import type { ProjectDataV2 } from '@/platform/formats/types';
+
+function createBytes(length: number, seed: number): number[] {
+  return Array.from({ length }, (_, index) => (seed + index) % 251);
+}
+
+function createPreviewDataUrl(length: number, seed: number): string {
+  const dataUrl = bytesToDataUrl(createBytes(length, seed), 'application/octet-stream');
+  if (!dataUrl) {
+    throw new Error('Failed to create preview data url');
+  }
+  return dataUrl;
+}
+
+function createProjectSnapshot(index: number): ProjectDataV2 {
+  return {
+    width: 1024,
+    height: 1024,
+    dpi: 72,
+    layers: [
+      {
+        id: `layer-${index}`,
+        name: `Layer ${index}`,
+        type: 'raster',
+        visible: true,
+        locked: false,
+        opacity: 1,
+        blendMode: 'normal',
+        offsetX: 0,
+        offsetY: 0,
+        layerPngBytes: new Uint8Array(createBytes(64 * 1024, index)),
+      },
+    ],
+    thumbnailPngBytes: new Uint8Array(createBytes(12 * 1024, index + 17)),
+    flattenedPngBytes: createBytes(32 * 1024, index + 29),
+  };
+}
+
+function createRuntimeState(itemCount: number): ArtboardRuntimeBoardState {
+  const items = Array.from({ length: itemCount }, (_, index) => ({
+    id: `item-${index}`,
+    kind: 'canvas' as const,
+    name: `Canvas ${index}`,
+    source: {
+      ownership: 'managed' as const,
+      runtime: 'desktop-file' as const,
+      format: 'ora' as const,
+    },
+    documentSize: { width: 1024, height: 1024, dpi: 72 },
+    transform: { x: index * 40, y: index * 20, scale: 1 },
+    preview: {
+      cacheKey: `preview-${index}`,
+      width: 1024,
+      height: 1024,
+      updatedAtMs: index,
+      sourceVersion: null,
+    },
+  }));
+
+  return {
+    board: {
+      version: 1,
+      boardId: 'board-benchmark',
+      title: 'Benchmark Board',
+      viewport: { scale: 1, offsetX: 0, offsetY: 0 },
+      storageKind: 'desktop-file',
+      items,
+      lastOpenedItemId: items[0]?.id ?? null,
+      snapEnabled: true,
+      gridEnabled: true,
+      createdAtMs: 1,
+      updatedAtMs: 1,
+    },
+    boardPath: 'C:\\bench\\board.sutu',
+    isBoardTempPath: false,
+    previews: Object.fromEntries(
+      items.map((item, index) => [
+        item.id,
+        {
+          itemId: item.id,
+          dataUrl: createPreviewDataUrl(24 * 1024, index + 11),
+        },
+      ])
+    ),
+    managedSnapshots: Object.fromEntries(
+      items.map((item, index) => [item.id, createProjectSnapshot(index + 1)])
+    ),
+    sutuSession: {
+      sessionId: 'session-benchmark',
+      accessMode: 'read-write',
+      conflictSessionIds: [],
+      crashedSessionIds: [],
+      hasRecoveryCandidate: false,
+      heartbeatIntervalMs: 5000,
+      staleTimeoutMs: 20000,
+    },
+  };
+}
+
+describe('sutuSavePayload benchmark helpers', () => {
+  it('measures metadata-only request build cost and payload size', () => {
+    const state = createRuntimeState(6);
+    const { request, benchmark } = buildSutuBoardSaveRequest({
+      state,
+      targetPath: 'C:\\bench\\metadata-only.sutu',
+      options: {
+        managedSnapshotWriteMode: 'none',
+        previewWriteMode: 'none',
+      },
+    });
+    const payloadJsonBytes = new TextEncoder().encode(JSON.stringify(request)).length;
+
+    console.info('[sutu-save-payload-benchmark]', {
+      totalMs: Math.round(benchmark.totalMs * 100) / 100,
+      previewDecodeMs: Math.round(benchmark.previewDecodeMs * 100) / 100,
+      previewCount: benchmark.previewCount,
+      decodedPreviewBytes: benchmark.decodedPreviewBytes,
+      managedSnapshotCount: benchmark.managedSnapshotCount,
+      managedLayerBytes: benchmark.managedLayerBytes,
+      thumbnailBytes: benchmark.thumbnailBytes,
+      flattenedBytes: benchmark.flattenedBytes,
+      payloadJsonBytes,
+    });
+
+    expect(request.managedSnapshotWriteMode).toBe('none');
+    expect(request.previewWriteMode).toBe('none');
+    expect(benchmark.decodedPreviewCount).toBe(6);
+    expect(benchmark.managedSnapshotCount).toBe(6);
+    expect(benchmark.managedLayerCount).toBe(6);
+    expect(payloadJsonBytes).toBeGreaterThan(500_000);
+  });
+
+  it('counts binary payload sizes across number arrays, uint8 arrays, and array buffers', () => {
+    const snapshot: ProjectDataV2 = {
+      width: 128,
+      height: 128,
+      dpi: 72,
+      layers: [
+        {
+          id: 'layer-mixed',
+          name: 'Mixed',
+          type: 'raster',
+          visible: true,
+          locked: false,
+          opacity: 1,
+          blendMode: 'normal',
+          offsetX: 0,
+          offsetY: 0,
+          layerPngBytes: new Uint8Array(createBytes(1024, 1)).buffer,
+        },
+      ],
+      thumbnailPngBytes: new Uint8Array(createBytes(256, 2)),
+      flattenedPngBytes: createBytes(512, 3),
+    };
+
+    const { benchmark } = buildSutuBoardSaveRequest({
+      state: {
+        ...createRuntimeState(1),
+        managedSnapshots: { 'item-0': snapshot },
+      },
+      targetPath: 'C:\\bench\\mixed-bytes.sutu',
+      options: {
+        managedSnapshotWriteMode: 'none',
+        previewWriteMode: 'none',
+      },
+    });
+
+    expect(benchmark.managedLayerBytes).toBe(1024);
+    expect(benchmark.thumbnailBytes).toBe(256);
+    expect(benchmark.flattenedBytes).toBe(512);
+  });
+});

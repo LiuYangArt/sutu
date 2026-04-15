@@ -10,7 +10,9 @@ use super::sutu_tiles::{
     collect_dirty_tile_write_records, SutuTileBlobRecord, SutuTileWriteRecord,
 };
 use crate::app_meta::APP_DISPLAY_NAME;
-use crate::core::contracts::{LayerDataCore, ProjectDataCore};
+#[cfg(test)]
+use crate::core::contracts::LayerDataCore;
+use crate::core::contracts::ProjectDataCore;
 use hex::encode as hex_encode;
 use rusqlite::{params, Connection, Transaction};
 use serde::{Deserialize, Serialize};
@@ -19,7 +21,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 const SUTU_SCHEMA_VERSION: i64 = 1;
 
@@ -66,12 +68,42 @@ pub struct SutuBoardSaveRequest {
     pub dirty_preview_item_ids: Vec<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SutuBoardSaveBenchmark {
+    pub total_ms: f64,
+    pub session_ms: f64,
+    pub board_document_ms: f64,
+    pub delete_removed_items_ms: f64,
+    pub snapshot_write_ms: f64,
+    pub preview_write_ms: f64,
+    pub orphan_cleanup_ms: f64,
+    pub dirty_tile_collect_ms: f64,
+    pub delete_removed_layer_heads_ms: f64,
+    pub commit_record_ms: f64,
+    pub dirty_tile_write_ms: f64,
+    pub session_refresh_ms: f64,
+    pub tx_commit_ms: f64,
+    pub file_size_bytes: u64,
+    pub board_item_count: usize,
+    pub managed_snapshot_count: usize,
+    pub preview_count: usize,
+    pub dirty_item_count: usize,
+    pub dirty_preview_item_count: usize,
+    pub dirty_tile_item_count: usize,
+    pub dirty_tile_layer_count: usize,
+    pub dirty_tile_count: usize,
+    pub commit_kind: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SutuBoardSaveResult {
     pub path: String,
     pub updated_at_ms: i64,
     pub session: Option<SutuSessionState>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub benchmark: Option<SutuBoardSaveBenchmark>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -84,14 +116,27 @@ pub struct SutuBoardLoadResult {
 }
 
 pub fn save_sutu_board(request: SutuBoardSaveRequest) -> Result<SutuBoardSaveResult, String> {
+    let benchmark_started = Instant::now();
     let path = Path::new(&request.path);
     let mut connection = open_sutu_connection(path)?;
     let now_ms = unix_timestamp_ms();
     let tx = connection.transaction().map_err(|err| err.to_string())?;
+    let mut benchmark = SutuBoardSaveBenchmark {
+        managed_snapshot_count: request.managed_snapshots.len(),
+        preview_count: request.previews.len(),
+        dirty_item_count: request.dirty_item_ids.len(),
+        dirty_preview_item_count: request.dirty_preview_item_ids.len(),
+        ..Default::default()
+    };
+
+    let session_timer = Instant::now();
     let session = ensure_sutu_write_session(&tx, request.session_id.as_deref(), now_ms)?;
+    benchmark.session_ms = session_timer.elapsed().as_secs_f64() * 1000.0;
+
+    let board_document_timer = Instant::now();
     let board_json = serde_json::to_string(&request.board).map_err(|err| err.to_string())?;
     let board_item_ids = extract_board_item_ids(&request.board)?;
-
+    benchmark.board_item_count = board_item_ids.len();
     ensure_sutu_meta(&tx, now_ms)?;
     tx.execute(
         "INSERT INTO artboard_document (singleton, board_json, updated_at)
@@ -102,8 +147,11 @@ pub fn save_sutu_board(request: SutuBoardSaveRequest) -> Result<SutuBoardSaveRes
         params![board_json, now_ms],
     )
     .map_err(|err| err.to_string())?;
+    benchmark.board_document_ms = board_document_timer.elapsed().as_secs_f64() * 1000.0;
 
+    let delete_removed_items_timer = Instant::now();
     delete_removed_items(&tx, &board_item_ids)?;
+    benchmark.delete_removed_items_ms = delete_removed_items_timer.elapsed().as_secs_f64() * 1000.0;
 
     let dirty_item_ids: HashSet<&str> = request.dirty_item_ids.iter().map(String::as_str).collect();
     let dirty_preview_item_ids: HashSet<&str> = request
@@ -112,6 +160,7 @@ pub fn save_sutu_board(request: SutuBoardSaveRequest) -> Result<SutuBoardSaveRes
         .map(String::as_str)
         .collect();
 
+    let snapshot_write_timer = Instant::now();
     for (item_id, snapshot) in &request.managed_snapshots {
         if !board_item_ids.contains(item_id.as_str()) {
             continue;
@@ -126,7 +175,9 @@ pub fn save_sutu_board(request: SutuBoardSaveRequest) -> Result<SutuBoardSaveRes
         }
         write_canvas_snapshot(&tx, item_id, snapshot, now_ms)?;
     }
+    benchmark.snapshot_write_ms = snapshot_write_timer.elapsed().as_secs_f64() * 1000.0;
 
+    let preview_write_timer = Instant::now();
     for (item_id, preview) in &request.previews {
         if !board_item_ids.contains(item_id.as_str()) {
             continue;
@@ -141,16 +192,27 @@ pub fn save_sutu_board(request: SutuBoardSaveRequest) -> Result<SutuBoardSaveRes
         }
         write_preview(&tx, item_id, preview, now_ms)?;
     }
+    benchmark.preview_write_ms = preview_write_timer.elapsed().as_secs_f64() * 1000.0;
 
+    let orphan_cleanup_timer = Instant::now();
     delete_orphan_blobs(&tx)?;
+    benchmark.orphan_cleanup_ms = orphan_cleanup_timer.elapsed().as_secs_f64() * 1000.0;
 
+    let dirty_tile_collect_timer = Instant::now();
     let dirty_tile_records = collect_dirty_tile_write_records(
         &request.managed_snapshots,
         &request.dirty_tiles_by_item,
         &board_item_ids,
     )?;
+    benchmark.dirty_tile_collect_ms = dirty_tile_collect_timer.elapsed().as_secs_f64() * 1000.0;
+
     let (dirty_tile_item_count, dirty_tile_layer_count, dirty_tile_count) =
         summarize_dirty_tile_records(&dirty_tile_records);
+    benchmark.dirty_tile_item_count = dirty_tile_item_count;
+    benchmark.dirty_tile_layer_count = dirty_tile_layer_count;
+    benchmark.dirty_tile_count = dirty_tile_count;
+
+    let delete_removed_layer_heads_timer = Instant::now();
     for item_id in dirty_tile_records
         .iter()
         .map(|record| record.canvas_id.as_str())
@@ -160,6 +222,9 @@ pub fn save_sutu_board(request: SutuBoardSaveRequest) -> Result<SutuBoardSaveRes
             delete_removed_layer_heads(&tx, item_id, snapshot)?;
         }
     }
+    benchmark.delete_removed_layer_heads_ms =
+        delete_removed_layer_heads_timer.elapsed().as_secs_f64() * 1000.0;
+
     let commit_kind = if dirty_tile_count > 0 {
         "dirty_tiles"
     } else {
@@ -168,6 +233,7 @@ pub fn save_sutu_board(request: SutuBoardSaveRequest) -> Result<SutuBoardSaveRes
             SutuWriteMode::Dirty | SutuWriteMode::None => "metadata_only",
         }
     };
+    benchmark.commit_kind = commit_kind.to_string();
     let commit_metadata_json = serde_json::to_string(&serde_json::json!({
         "boardId": request.board.get("boardId").and_then(Value::as_str),
         "lastOpenedItemId": request.board.get("lastOpenedItemId").and_then(Value::as_str),
@@ -181,10 +247,18 @@ pub fn save_sutu_board(request: SutuBoardSaveRequest) -> Result<SutuBoardSaveRes
     }))
     .map_err(|err| err.to_string())?;
     let session_id = session.session_id.clone();
+
+    let commit_record_timer = Instant::now();
     let commit_id =
         record_sutu_successful_commit(&tx, commit_kind, Some(&commit_metadata_json), now_ms)?;
+    benchmark.commit_record_ms = commit_record_timer.elapsed().as_secs_f64() * 1000.0;
+
+    let dirty_tile_write_timer = Instant::now();
     write_dirty_tile_records(&tx, commit_id.as_str(), &dirty_tile_records, now_ms)?;
     clear_crashed_sutu_sessions(&tx)?;
+    benchmark.dirty_tile_write_ms = dirty_tile_write_timer.elapsed().as_secs_f64() * 1000.0;
+
+    let session_refresh_timer = Instant::now();
     let session = refresh_sutu_session_state(
         &tx,
         session_id.as_deref(),
@@ -192,12 +266,22 @@ pub fn save_sutu_board(request: SutuBoardSaveRequest) -> Result<SutuBoardSaveRes
         Vec::new(),
         Vec::new(),
     )?;
+    benchmark.session_refresh_ms = session_refresh_timer.elapsed().as_secs_f64() * 1000.0;
+
+    let tx_commit_timer = Instant::now();
     tx.commit().map_err(|err| err.to_string())?;
+    benchmark.tx_commit_ms = tx_commit_timer.elapsed().as_secs_f64() * 1000.0;
+
+    benchmark.total_ms = benchmark_started.elapsed().as_secs_f64() * 1000.0;
+    benchmark.file_size_bytes = fs::metadata(path)
+        .map(|metadata| metadata.len())
+        .unwrap_or(0);
 
     Ok(SutuBoardSaveResult {
         path: request.path,
         updated_at_ms: now_ms,
         session: Some(session),
+        benchmark: Some(benchmark),
     })
 }
 

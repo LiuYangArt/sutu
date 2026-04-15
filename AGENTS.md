@@ -29,6 +29,7 @@ pnpm build            # 生产构建
 # 检查
 pnpm check:all        # 全量检查（类型 + lint + 测试）
 pnpm format           # 格式化代码
+pnpm benchmark:workspace # 跑 .sutu Phase 2.5 持久化 benchmark
 
 # 发布
 dev/publish_release.bat  # 版本发布助手
