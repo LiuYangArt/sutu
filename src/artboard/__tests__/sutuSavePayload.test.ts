@@ -213,4 +213,38 @@ describe('sutuSavePayload benchmark helpers', () => {
     expect(benchmark.dirtyTilePayloadCount).toBe(1);
     expect(benchmark.dirtyTilePayloadBytes).toBe(1024);
   });
+
+  it('encodes raw dirty tile bytes into base64 request payloads when needed', () => {
+    const rawBytes = createBytes(64, 21);
+    const { request, benchmark } = buildSutuBoardSaveRequest({
+      state: createRuntimeState(1),
+      targetPath: 'C:\\bench\\dirty-tiles-raw.sutu',
+      options: {
+        managedSnapshotWriteMode: 'dirty',
+        previewWriteMode: 'none',
+        dirtyItemIds: ['item-0'],
+        dirtyTilePayloadsByItem: {
+          'item-0': {
+            'layer-1': [
+              {
+                x: 3,
+                y: 4,
+                rgbaBytes: rawBytes,
+                rgbaCodec: 'raw_rgba',
+              },
+            ],
+          },
+        },
+      },
+    });
+
+    expect(request.dirtyTilePayloadsByItem?.['item-0']?.['layer-1']?.[0]).toEqual({
+      x: 3,
+      y: 4,
+      rgbaBase64: bytesToBase64(rawBytes),
+      rgbaByteLength: rawBytes.length,
+      rgbaCodec: 'raw_rgba',
+    });
+    expect(benchmark.dirtyTilePayloadBytes).toBe(rawBytes.length);
+  });
 });

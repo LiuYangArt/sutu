@@ -1,5 +1,6 @@
 use super::super::sutu_tiles::SutuDirtyTileRasterPayload;
 use super::*;
+use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use image::{ImageBuffer, ImageFormat, Rgba};
 use lz4_flex::{compress_prepend_size, decompress_size_prepended};
 use std::io::Cursor;
@@ -149,6 +150,46 @@ fn roundtrip_save_and_load_sutu_board() {
             .map(|layer| layer.id.as_str()),
         Some("layer_7")
     );
+
+    let _ = fs::remove_file(&path);
+}
+
+#[test]
+fn save_sutu_board_decodes_base64_preview_payloads() {
+    let path = temp_sutu_path("base64_preview_roundtrip");
+    let preview_bytes = make_png_bytes(9, 8, 7, 255);
+
+    save_sutu_board(SutuBoardSaveRequest {
+        path: path.clone(),
+        board: sample_board_json(),
+        previews: HashMap::from([(
+            "item_a".to_string(),
+            SutuPreviewPayload {
+                mime_type: "image/png".to_string(),
+                bytes: Vec::new(),
+                bytes_base64: Some(BASE64_STANDARD.encode(preview_bytes.as_slice())),
+                byte_length: Some(preview_bytes.len()),
+            },
+        )]),
+        managed_snapshots: HashMap::from([("item_a".to_string(), sample_project(7))]),
+        dirty_tiles_by_item: HashMap::new(),
+        dirty_tile_payloads_by_item: HashMap::new(),
+        managed_snapshot_write_mode: SutuWriteMode::All,
+        preview_write_mode: SutuWriteMode::All,
+        session_id: None,
+        dirty_item_ids: vec![],
+        dirty_preview_item_ids: vec![],
+    })
+    .expect("save_sutu_board should accept base64 previews");
+
+    let loaded = load_sutu_board(&path, false, false).expect("load_sutu_board should succeed");
+    let preview = loaded
+        .previews
+        .get("item_a")
+        .expect("base64 preview should roundtrip through sqlite");
+
+    assert_eq!(read_first_pixel(preview.bytes.as_slice()), [9, 8, 7, 255]);
+    assert!(preview.bytes_base64.is_none());
 
     let _ = fs::remove_file(&path);
 }
