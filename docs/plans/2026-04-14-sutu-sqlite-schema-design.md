@@ -49,6 +49,17 @@
 3. adjustment layer 的 source 是操作类型和参数。
 4. render cache 是从 source 派生出来的物化结果，而不是 source 本身。
 
+## 2.1 热路径 Contract 禁止项
+
+以下禁止项用于约束 schema 之上的 save/load contract；违反时应视为实现偏离设计，而不是普通优化项。
+
+1. `.sutu` 主热路径禁止要求调用方提供整层 layer PNG 作为 raster source-of-truth 或默认 transport payload。
+2. `tile_blobs / layer_tile_heads` 的主热路径输入应当是 dirty tile 或等价的 tile-native raster payload，而不是“先导出整层 PNG，再回切 tile”。
+3. `previews` 只属于派生缓存层；preview codec 允许 `webp_lossless / png`，但 preview 数据不得成为 `project_heads.active` 推进或 canvas hydrate 的必要条件。
+4. `metadata-only` commit 必须允许 request 中完全没有 managed raster payload；`writeMode = none` 仍绑定大体积 raster payload，属于 contract 设计错误。
+5. canvas load 默认路径必须能够直接返回前端可消费的 raster payload；`baseline PNG + tile heads -> reconstruct layer PNG` 只允许保留为 recovery / compatibility cold path。
+6. 若实现保留 cold fallback，必须在 API、日志和 benchmark 维度上可观测，禁止 silent fallback 混入 steady-state 热路径。
+
 ---
 
 ## 3. SQLite 运行时配置
@@ -574,6 +585,12 @@ render cache：
 6. 如需要，更新 `project_heads.autosave`
 7. 更新 `project_meta.last_commit_id`
 
+补充硬约束：
+
+1. steady-state 输入必须是 dirty tile 或等价的 tile-native raster payload，不得把“整层 layer PNG”定义为默认入参。
+2. `decode whole-layer PNG -> extract dirty tile` 只允许出现在 import / recovery / compatibility fallback 等冷路径，不能作为常规 dirty commit 实现。
+3. 如果出现 fallback，必须在 commit metadata、日志或 benchmark 字段里显式可见，便于区分“设计路径”与“兼容路径”。
+
 ## 7.3 Metadata-Only Commit
 
 适用于：
@@ -588,6 +605,14 @@ render cache：
 1. 更新 metadata 表
 2. 写 commit
 3. 推进 head
+
+补充硬约束：
+
+1. `metadata-only` request 必须允许完全省略 managed raster payload；请求体大小应与 metadata 规模同阶，而不是随 managed snapshot 总像素量线性增长。
+2. `previewWriteMode = none` 时不得解码或传输 preview payload。
+3. `managedSnapshotWriteMode = none` 时不得传输全量 managed snapshot 作为默认伴随数据。
+
+
 
 ## 7.4 Return-to-Artboard Commit
 

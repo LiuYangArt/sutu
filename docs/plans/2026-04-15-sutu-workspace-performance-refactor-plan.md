@@ -144,6 +144,18 @@ P2.5 benchmark 已经证明，当前问题不应继续笼统归因于 “SQLite 
 4. canvas load 直接返回前端可消费的 raster payload，而不是先重建 layer PNG。
 5. artboard interaction 期间只写 transient state，结束时再 commit durable state。
 
+### 5.3 需要写死的红线
+
+以下红线不应再只写成“建议”，而要写成明确的 MUST / MUST NOT：
+
+1. .sutu save/load 热路径 MUST NOT 依赖整层 PNG / WebP / JPEG 作为 raster transport contract。
+2. ProjectDataV2.layerPngBytes / thumbnailPngBytes / flattenedPngBytes MUST NOT 再作为 .sutu 热路径 contract 复用。
+3. metadata-only save MUST 允许完全省略 raster payload，且 request size MUST 与 metadata 规模同阶。
+4. dirty commit MUST 直接消费 dirty tile 或 tile-native raster payload；整层 PNG decode 回切只可作为显式冷路径 fallback。
+5. canvas load MUST 直接输出前端可消费 raster payload；重建 layer PNG MUST NOT 作为 steady-state 默认路径。
+6. preview / thumbnail codec 仅限冷路径派生物，MUST NOT 反向影响 active head 推进。
+7. 任何 fallback 只要进入热路径 benchmark，就必须被单独计数并暴露，禁止 silent fallback。
+
 ---
 
 ## 6. 推荐的新分层模型

@@ -694,6 +694,18 @@ interface SutuTileCodecV1 {
 2. 每块原始 RGBA 数据约 256 KiB，zstd 后通常可接受。
 3. 后续如果需要，可以通过 schema version 升级支持其他 tile 尺寸。
 
+## 7.2.1 热路径硬约束（必须写死）
+
+以下约束必须视为 `.sutu` v1 contract 的一部分，而不是“实现建议”：
+
+1. `.sutu` active save/load 主热路径禁止把整层 `PNG / WebP / JPEG` 作为 raster transport payload 或中间交换格式。
+2. `tile_blobs` 的 storage codec 固定为 `raw_rgba_zstd`；transport codec 可以演进，但必须与 storage codec 分层定义，禁止再次混成一个字段模型。
+3. `preview / thumbnail` 属于冷路径派生物，允许 `webp_lossless` 或 `png`，但不得成为 `active head` 推进、dirty commit 或 canvas hydrate 的前置依赖。
+4. `metadata-only` commit 在 contract 层必须允许完全省略 raster payload；`writeMode = none` 时仍构建全量 managed snapshot / preview request，视为实现违约。
+5. steady-state dirty commit 必须能直接消费 dirty tile 或等价的 tile-native payload；“整层 PNG decode 后再切 tile”只允许出现在 import / recovery / manual export / diagnostic fallback 等冷路径。
+6. steady-state canvas load 必须直接返回前端可消费的 raster payload；“tile heads 重建整层 PNG 后再 hydrate”不得作为默认路径。
+7. 若未来因兼容性保留 fallback，必须在 API 与实现中显式标记为 cold path，禁止 silent fallback 把热路径重新拖回整层图片编解码。
+
 ## 7.3 反压与提交合并
 
 两阶段提交会天然引入后台写队列，因此必须从设计上定义反压机制。
