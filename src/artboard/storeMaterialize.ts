@@ -11,9 +11,13 @@ import type {
   ArtboardSutuSessionState,
 } from '@/artboard/types';
 import { cloneProjectSnapshot } from '@/artboard/projectBridge';
+import type { CachedDesktopCanvasProjectData } from '@/artboard/snapshotCache';
 
 interface MaterializeRuntimeBoardBaseState {
   linkedSession: ArtboardLinkedSessionState | null;
+  previewUrls: Record<string, string>;
+  managedSnapshots: ArtboardRuntimeBoardState['managedSnapshots'];
+  canvasProjectDataCache: Record<string, CachedDesktopCanvasProjectData>;
   pendingDirtyTilesByItem: Record<string, ArtboardManagedDirtyTileSnapshot>;
   itemSyncStatuses: ArtboardItemSyncStatusMap;
   pendingResizeSync: ArtboardResizeSyncState | null;
@@ -22,6 +26,7 @@ interface MaterializeRuntimeBoardBaseState {
   canvasHydrationError: string | null;
   returnCommitState: ArtboardReturnCommitState;
   returnCommitItemId: string | null;
+  returnCommitSessionId: string | null;
   returnCommitError: string | null;
   sutuSession: ArtboardSutuSessionState | null;
 }
@@ -37,6 +42,7 @@ interface MaterializedRuntimeBoardPatch {
   selectedItemId: string | null;
   previewUrls: Record<string, string>;
   managedSnapshots: ArtboardRuntimeBoardState['managedSnapshots'];
+  canvasProjectDataCache: Record<string, CachedDesktopCanvasProjectData>;
   dirtyManagedItemIds: Record<string, true>;
   dirtyPreviewItemIds: Record<string, true>;
   pendingDirtyTilesByItem: Record<string, ArtboardManagedDirtyTileSnapshot>;
@@ -49,8 +55,23 @@ interface MaterializedRuntimeBoardPatch {
   canvasHydrationError: string | null;
   returnCommitState: ArtboardReturnCommitState;
   returnCommitItemId: string | null;
+  returnCommitSessionId: string | null;
   returnCommitError: string | null;
   sutuSession: ArtboardSutuSessionState | null;
+}
+
+function buildPreviewUrls(runtimeBoard: ArtboardRuntimeBoardState): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(runtimeBoard.previews).map(([itemId, entry]) => [itemId, entry.dataUrl])
+  );
+}
+
+function cloneManagedSnapshots(
+  snapshots: ArtboardRuntimeBoardState['managedSnapshots']
+): ArtboardRuntimeBoardState['managedSnapshots'] {
+  return Object.fromEntries(
+    Object.entries(snapshots).map(([itemId, snapshot]) => [itemId, cloneProjectSnapshot(snapshot)])
+  );
 }
 
 export function buildMaterializedRuntimeBoardPatch(
@@ -59,20 +80,29 @@ export function buildMaterializedRuntimeBoardPatch(
   options: MaterializeRuntimeBoardOptions = {}
 ): MaterializedRuntimeBoardPatch {
   const preserveNavigationState = options.preserveNavigationState === true;
+  const runtimePreviewUrls = buildPreviewUrls(runtimeBoard);
+  const nextPreviewUrls = preserveNavigationState
+    ? {
+        ...runtimePreviewUrls,
+        ...state.previewUrls,
+      }
+    : runtimePreviewUrls;
+  const nextManagedSnapshots = cloneManagedSnapshots(
+    preserveNavigationState
+      ? {
+          ...runtimeBoard.managedSnapshots,
+          ...state.managedSnapshots,
+        }
+      : runtimeBoard.managedSnapshots
+  );
   const patch: MaterializedRuntimeBoardPatch = {
     currentBoard: runtimeBoard.board,
     currentBoardPath: runtimeBoard.boardPath,
     isBoardTempPath: runtimeBoard.isBoardTempPath,
     selectedItemId: runtimeBoard.board.lastOpenedItemId,
-    previewUrls: Object.fromEntries(
-      Object.entries(runtimeBoard.previews).map(([itemId, entry]) => [itemId, entry.dataUrl])
-    ),
-    managedSnapshots: Object.fromEntries(
-      Object.entries(runtimeBoard.managedSnapshots).map(([itemId, snapshot]) => [
-        itemId,
-        cloneProjectSnapshot(snapshot),
-      ])
-    ),
+    previewUrls: nextPreviewUrls,
+    managedSnapshots: nextManagedSnapshots,
+    canvasProjectDataCache: preserveNavigationState ? state.canvasProjectDataCache : {},
     dirtyManagedItemIds: {},
     dirtyPreviewItemIds: {},
     pendingDirtyTilesByItem: {},
@@ -85,6 +115,7 @@ export function buildMaterializedRuntimeBoardPatch(
     canvasHydrationError: preserveNavigationState ? state.canvasHydrationError : null,
     returnCommitState: preserveNavigationState ? state.returnCommitState : 'idle',
     returnCommitItemId: preserveNavigationState ? state.returnCommitItemId : null,
+    returnCommitSessionId: preserveNavigationState ? state.returnCommitSessionId : null,
     returnCommitError: preserveNavigationState ? state.returnCommitError : null,
   };
   if (!preserveNavigationState) {

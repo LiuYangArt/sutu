@@ -72,9 +72,12 @@ import {
 } from '@/artboard/persistQueue';
 import { clearArtboardAutosaveTimer, scheduleArtboardAutosave } from '@/artboard/storeAutosave';
 import {
-  type ManagedSnapshotPrefetchSchedule,
-  warmManagedSnapshot,
-} from '@/artboard/storeWarmManagedSnapshot';
+  getCachedDesktopCanvasProjectData,
+  primeDesktopCanvasProjectDataCache,
+  primeDesktopManagedSnapshotCache,
+  type CachedDesktopCanvasProjectData,
+} from '@/artboard/snapshotCache';
+
 import {
   getBoardScreenCenter,
   getNextCanvasName,
@@ -100,6 +103,7 @@ interface ArtboardState {
   selectedItemId: string | null;
   previewUrls: Record<string, string>;
   managedSnapshots: Record<string, ReturnType<typeof cloneProjectSnapshot>>;
+  canvasProjectDataCache: Record<string, CachedDesktopCanvasProjectData>;
   sutuSession: ArtboardSutuSessionState | null;
   dirtyManagedItemIds: Record<string, true>;
   dirtyPreviewItemIds: Record<string, true>;
@@ -113,6 +117,7 @@ interface ArtboardState {
   canvasHydrationError: string | null;
   returnCommitState: ArtboardReturnCommitState;
   returnCommitItemId: string | null;
+  returnCommitSessionId: string | null;
   returnCommitError: string | null;
   workspaceSize: WorkspaceSize;
   isLoading: boolean;
@@ -134,7 +139,6 @@ interface ArtboardState {
   panViewport: (deltaX: number, deltaY: number) => void;
   zoomViewport: (scale: number, centerX: number, centerY: number) => void;
   selectItem: (itemId: string | null) => void;
-  prefetchManagedSnapshot: (itemId: string, schedule?: ManagedSnapshotPrefetchSchedule) => void;
   createCanvasFromBoard: () => Promise<boolean>;
   updateItemTransform: (itemId: string, transform: Partial<ArtboardItemV1['transform']>) => void;
   toggleSnap: () => void;
@@ -270,6 +274,9 @@ function materializeRuntimeBoard(
   state: Pick<
     ArtboardState,
     | 'linkedSession'
+    | 'previewUrls'
+    | 'managedSnapshots'
+    | 'canvasProjectDataCache'
     | 'pendingDirtyTilesByItem'
     | 'pendingDirtyTilePayloadsByItem'
     | 'pendingResizeSync'
@@ -279,6 +286,7 @@ function materializeRuntimeBoard(
     | 'canvasHydrationError'
     | 'returnCommitState'
     | 'returnCommitItemId'
+    | 'returnCommitSessionId'
     | 'returnCommitError'
     | 'sutuSession'
   >,
@@ -289,6 +297,18 @@ function materializeRuntimeBoard(
 
 function hasProjectSnapshotRasterPayload(projectData: ProjectDataV2): boolean {
   return projectData.layers.some((layer) => (toUint8Array(layer.layerPngBytes)?.length ?? 0) > 0);
+}
+
+function cloneCanvasProjectCacheEntry(
+  entry: CachedDesktopCanvasProjectData
+): CachedDesktopCanvasProjectData {
+  return {
+    projectData: cloneProjectSnapshot(entry.projectData),
+    layerImagePayloads: entry.layerImagePayloads
+      ? structuredClone(entry.layerImagePayloads)
+      : undefined,
+    benchmarkSessionId: entry.benchmarkSessionId,
+  };
 }
 
 function shouldPreserveNavigationState(
@@ -415,8 +435,9 @@ async function persistCurrentBoardStateNow(
           keepCheckpointCount: useSettingsStore.getState().general.desktopWorkspaceCheckpointLimit,
         }
       );
-      materializeRuntimeBoard(set, runtimeBoard, state, {
-        preserveNavigationState: shouldPreserveNavigationState(state),
+      const liveState = get();
+      materializeRuntimeBoard(set, runtimeBoard, liveState, {
+        preserveNavigationState: shouldPreserveNavigationState(liveState),
       });
       await persistRecentBoardReference({
         runtime,
@@ -482,8 +503,9 @@ async function persistCurrentBoardStateNow(
       managedSnapshots: state.managedSnapshots,
       sutuSession: state.sutuSession,
     });
-    materializeRuntimeBoard(set, runtimeBoard, state, {
-      preserveNavigationState: shouldPreserveNavigationState(state),
+    const liveState = get();
+    materializeRuntimeBoard(set, runtimeBoard, liveState, {
+      preserveNavigationState: shouldPreserveNavigationState(liveState),
     });
     await persistRecentBoardReference({
       runtime,
@@ -549,6 +571,7 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
   selectedItemId: null,
   previewUrls: {},
   managedSnapshots: {},
+  canvasProjectDataCache: {},
   sutuSession: null,
   dirtyManagedItemIds: {},
   dirtyPreviewItemIds: {},
@@ -562,6 +585,7 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
   canvasHydrationError: null,
   returnCommitState: 'idle',
   returnCommitItemId: null,
+  returnCommitSessionId: null,
   returnCommitError: null,
   workspaceSize: { width: 0, height: 0 },
   isLoading: false,
@@ -593,6 +617,7 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
       selectedItemId: null,
       previewUrls: {},
       managedSnapshots: {},
+      canvasProjectDataCache: {},
       sutuSession: null,
       dirtyManagedItemIds: {},
       dirtyPreviewItemIds: {},
@@ -606,6 +631,7 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
       canvasHydrationError: null,
       returnCommitState: 'idle',
       returnCommitItemId: null,
+      returnCommitSessionId: null,
       returnCommitError: null,
     });
     const saved = await persistCurrentBoardState(get, set, false, 'none', 'internal');
@@ -675,13 +701,7 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
         linkedSession: null,
       });
       set({ isLoading: false, linkedSession: null });
-      warmManagedSnapshot({
-        get,
-        set,
-        boardPath: runtimeBoard.boardPath,
-        itemId: runtimeBoard.board.lastOpenedItemId,
-        schedule: 'background',
-      });
+
       return true;
     } catch (error) {
       console.error('[artboard] open desktop board failed', error);
@@ -712,6 +732,7 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
         selectedItemId: board.lastOpenedItemId,
         previewUrls,
         managedSnapshots: {},
+        canvasProjectDataCache: {},
         sutuSession: null,
         dirtyManagedItemIds: {},
         dirtyPreviewItemIds: {},
@@ -725,6 +746,7 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
         canvasHydrationError: null,
         returnCommitState: 'idle',
         returnCommitItemId: null,
+        returnCommitSessionId: null,
         returnCommitError: null,
         isLoading: false,
       });
@@ -775,16 +797,56 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
               const shouldUseSutuTransport = Boolean(
                 linked.boardPath && isSutuBoardPath(linked.boardPath)
               );
+              const cachedCanvasProjectInStore = get().canvasProjectDataCache[item.id];
+              if (
+                cachedCanvasProjectInStore &&
+                (!shouldUseSutuTransport ||
+                  cachedCanvasProjectInStore.layerImagePayloads ||
+                  hasProjectSnapshotRasterPayload(cachedCanvasProjectInStore.projectData))
+              ) {
+                return {
+                  projectData: cloneProjectSnapshot(cachedCanvasProjectInStore.projectData),
+                  projectFilePath: linkedSourcePath,
+                  sourceKind: 'memory',
+                  layerImagePayloads: cachedCanvasProjectInStore.layerImagePayloads
+                    ? structuredClone(cachedCanvasProjectInStore.layerImagePayloads)
+                    : undefined,
+                  benchmarkSessionId: cachedCanvasProjectInStore.benchmarkSessionId,
+                };
+              }
               const memorySnapshot = get().managedSnapshots[item.id] ?? cachedSnapshot;
               if (
                 memorySnapshot &&
                 (!shouldUseSutuTransport || hasProjectSnapshotRasterPayload(memorySnapshot))
               ) {
+                if (linked.boardPath && hasProjectSnapshotRasterPayload(memorySnapshot)) {
+                  primeDesktopManagedSnapshotCache(linked.boardPath, item.id, memorySnapshot);
+                }
                 return {
                   projectData: cloneProjectSnapshot(memorySnapshot),
                   projectFilePath: linkedSourcePath,
                   sourceKind: 'memory',
                 };
+              }
+              if (linked.boardPath) {
+                const cachedCanvasProject = getCachedDesktopCanvasProjectData(
+                  linked.boardPath,
+                  item.id
+                );
+                if (
+                  cachedCanvasProject &&
+                  (!shouldUseSutuTransport ||
+                    cachedCanvasProject.layerImagePayloads ||
+                    hasProjectSnapshotRasterPayload(cachedCanvasProject.projectData))
+                ) {
+                  return {
+                    projectData: cachedCanvasProject.projectData,
+                    projectFilePath: linkedSourcePath,
+                    sourceKind: 'memory',
+                    layerImagePayloads: cachedCanvasProject.layerImagePayloads,
+                    benchmarkSessionId: cachedCanvasProject.benchmarkSessionId,
+                  };
+                }
               }
               if (linked.boardPath && isSutuBoardPath(linked.boardPath)) {
                 const transport = await loadManagedSnapshotTransportFromSutuBoard(
@@ -797,6 +859,21 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
                       ...get().managedSnapshots,
                       [item.id]: cloneProjectSnapshot(transport.projectShell),
                     },
+                    canvasProjectDataCache: {
+                      ...get().canvasProjectDataCache,
+                      [item.id]: cloneCanvasProjectCacheEntry({
+                        projectData: transport.projectShell,
+                        layerImagePayloads: transport.rasterLayers,
+                        benchmarkSessionId: transport.projectShell.benchmark?.sessionId,
+                      }),
+                    },
+                  });
+                  primeDesktopCanvasProjectDataCache({
+                    boardPath: linked.boardPath,
+                    itemId: item.id,
+                    projectData: transport.projectShell,
+                    layerImagePayloads: transport.rasterLayers,
+                    benchmarkSessionId: transport.projectShell.benchmark?.sessionId,
                   });
                   return {
                     projectData: transport.projectShell,
@@ -811,6 +888,18 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
                 return null;
               }
               const projectData = await loadProjectSnapshotFromDesktopPath(linkedSourcePath);
+              set({
+                canvasProjectDataCache: {
+                  ...get().canvasProjectDataCache,
+                  [item.id]: cloneCanvasProjectCacheEntry({
+                    projectData,
+                    benchmarkSessionId: projectData.benchmark?.sessionId,
+                  }),
+                },
+              });
+              if (linked.boardPath) {
+                primeDesktopManagedSnapshotCache(linked.boardPath, item.id, projectData);
+              }
               return {
                 projectData,
                 projectFilePath: linkedSourcePath,
@@ -821,13 +910,7 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
           finishStartupRestorePerf({ status: 'success', mode: 'linked-canvas' });
           return true;
         }
-        warmManagedSnapshot({
-          get,
-          set,
-          boardPath: runtimeBoard.boardPath,
-          itemId: runtimeBoard.board.lastOpenedItemId,
-          schedule: 'background',
-        });
+
         finishStartupRestorePerf({ status: 'success', mode: 'artboard-fallback' });
         return true;
       }
@@ -883,13 +966,7 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
           boardId: runtimeBoard.board.boardId,
           linkedSession: null,
         });
-        warmManagedSnapshot({
-          get,
-          set,
-          boardPath: runtimeBoard.boardPath,
-          itemId: runtimeBoard.board.lastOpenedItemId,
-          schedule: 'background',
-        });
+
         finishStartupRestorePerf({ status: 'success', mode: 'recent-board' });
         return true;
       }
@@ -911,6 +988,7 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
           canvasHydrationError: null,
           returnCommitState: 'idle',
           returnCommitItemId: null,
+          returnCommitSessionId: null,
           returnCommitError: null,
         });
       }
@@ -928,7 +1006,6 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
       offsetY: roundBoardValue(viewport.offsetY),
     };
     set({ currentBoard: { ...state.currentBoard, viewport: nextViewport } });
-    scheduleArtboardAutosave({ get, writeMode: 'none' });
   },
   panViewport: (deltaX, deltaY) => {
     const state = get();
@@ -962,23 +1039,8 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
         lastOpenedItemId: itemId,
       },
     });
-    warmManagedSnapshot({
-      get,
-      set,
-      boardPath: state.currentBoardPath,
-      itemId,
-      schedule: 'background',
-    });
   },
-  prefetchManagedSnapshot: (itemId, schedule = 'background') => {
-    warmManagedSnapshot({
-      get,
-      set,
-      boardPath: get().currentBoardPath,
-      itemId,
-      schedule,
-    });
-  },
+
   createCanvasFromBoard: async () => {
     const state = get();
     const board = state.currentBoard;
@@ -1029,6 +1091,13 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
         ...state.managedSnapshots,
         [item.id]: cloneProjectSnapshot(snapshot),
       },
+      canvasProjectDataCache: {
+        ...state.canvasProjectDataCache,
+        [item.id]: cloneCanvasProjectCacheEntry({
+          projectData: snapshot,
+          benchmarkSessionId: snapshot.benchmark?.sessionId,
+        }),
+      },
       dirtyManagedItemIds: mergeDirtyRecord(state.dirtyManagedItemIds, [item.id]),
       dirtyPreviewItemIds: mergeDirtyRecord(state.dirtyPreviewItemIds, [item.id]),
     });
@@ -1067,19 +1136,16 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
         items: replaceItem(board.items, nextItem),
       },
     });
-    scheduleArtboardAutosave({ get, writeMode: 'none' });
   },
   toggleSnap: () => {
     const state = get();
     if (!state.currentBoard) return;
     set({ currentBoard: { ...state.currentBoard, snapEnabled: !state.currentBoard.snapEnabled } });
-    scheduleArtboardAutosave({ get, writeMode: 'none' });
   },
   toggleGrid: () => {
     const state = get();
     if (!state.currentBoard) return;
     set({ currentBoard: { ...state.currentBoard, gridEnabled: !state.currentBoard.gridEnabled } });
-    scheduleArtboardAutosave({ get, writeMode: 'none' });
   },
   deleteSelected: async () => {
     const state = get();
@@ -1098,6 +1164,8 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
     delete nextPreviewUrls[selectedItem.id];
     const nextManagedSnapshots = { ...state.managedSnapshots };
     delete nextManagedSnapshots[selectedItem.id];
+    const nextCanvasProjectDataCache = { ...state.canvasProjectDataCache };
+    delete nextCanvasProjectDataCache[selectedItem.id];
     set({
       currentBoard: {
         ...board,
@@ -1107,6 +1175,7 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
       selectedItemId: nextSelectedItemId,
       previewUrls: nextPreviewUrls,
       managedSnapshots: nextManagedSnapshots,
+      canvasProjectDataCache: nextCanvasProjectDataCache,
       dirtyManagedItemIds: omitDirtyRecord(state.dirtyManagedItemIds, [selectedItem.id]),
       dirtyPreviewItemIds: omitDirtyRecord(state.dirtyPreviewItemIds, [selectedItem.id]),
       itemSyncStatuses: omitItemSyncStatuses(state.itemSyncStatuses, [selectedItem.id]),
@@ -1158,6 +1227,7 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
       canvasHydrationError: null,
       returnCommitState: 'idle',
       returnCommitItemId: null,
+      returnCommitSessionId: null,
       returnCommitError: null,
     });
     await persistRecentBoardReference({

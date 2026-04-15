@@ -1,5 +1,6 @@
 import { hydrateDesktopBoardPreviews, isSutuBoardPath } from '@/artboard/persistence';
 import { buildMaterializedRuntimeBoardPatch } from '@/artboard/storeMaterialize';
+import type { CachedDesktopCanvasProjectData } from '@/artboard/snapshotCache';
 import type {
   ArtboardCanvasEntryState,
   ArtboardDocumentV1,
@@ -17,6 +18,8 @@ interface DesktopShellStoreState {
   currentBoard: ArtboardDocumentV1 | null;
   currentBoardPath: string | null;
   previewUrls: Record<string, string>;
+  managedSnapshots: ArtboardRuntimeBoardState['managedSnapshots'];
+  canvasProjectDataCache: Record<string, CachedDesktopCanvasProjectData>;
   itemSyncStatuses: ArtboardItemSyncStatusMap;
   linkedSession: ArtboardLinkedSessionState | null;
   pendingDirtyTilesByItem: Record<string, ArtboardManagedDirtyTileSnapshot>;
@@ -27,6 +30,7 @@ interface DesktopShellStoreState {
   canvasHydrationError: string | null;
   returnCommitState: ArtboardReturnCommitState;
   returnCommitItemId: string | null;
+  returnCommitSessionId: string | null;
   returnCommitError: string | null;
   sutuSession: ArtboardSutuSessionState | null;
 }

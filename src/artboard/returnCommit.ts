@@ -8,6 +8,7 @@ import {
 import { finishArtboardFlow, markArtboardFlow, startArtboardPerf } from '@/artboard/perf';
 import { isSutuBoardPath } from '@/artboard/persistence';
 import type {
+  AppMode,
   ArtboardDocumentV1,
   ArtboardItemSyncStatusMap,
   ArtboardItemV1,
@@ -25,16 +26,22 @@ import {
 } from '@/artboard/utils';
 import type { ProjectDataV2 } from '@/platform/formats/types';
 import { useDocumentStore } from '@/stores/document';
+import {
+  primeDesktopCanvasProjectDataCache,
+  type CachedDesktopCanvasProjectData,
+} from '@/artboard/snapshotCache';
 
 const WAIT_FOR_CANVAS_EXPORTS_MAX_FRAMES = 24;
 
 type RuntimeKind = 'web' | 'tauri';
 
 interface ReturnCommitStoreState {
+  appMode: AppMode;
   currentBoard: ArtboardDocumentV1 | null;
   currentBoardPath: string | null;
   previewUrls: Record<string, string>;
   managedSnapshots: Record<string, ProjectDataV2>;
+  canvasProjectDataCache: Record<string, CachedDesktopCanvasProjectData>;
   dirtyManagedItemIds: Record<string, true>;
   dirtyPreviewItemIds: Record<string, true>;
   pendingDirtyTilesByItem: Record<string, ArtboardManagedDirtyTileSnapshot>;
@@ -43,6 +50,7 @@ interface ReturnCommitStoreState {
   linkedSession: ArtboardLinkedSessionState | null;
   returnCommitState: ArtboardReturnCommitState;
   returnCommitItemId: string | null;
+  returnCommitSessionId: string | null;
   returnCommitError: string | null;
 }
 
@@ -171,6 +179,13 @@ function setItemSyncStatus(
     },
   };
 }
+
+function cloneCanvasProjectCacheEntry(snapshot: ProjectDataV2): CachedDesktopCanvasProjectData {
+  return {
+    projectData: cloneProjectSnapshot(snapshot),
+    benchmarkSessionId: snapshot.benchmark?.sessionId,
+  };
+}
 function resolveManagedSnapshotRewriteDecision(args: {
   runtime: RuntimeKind;
   linkedSession: ArtboardLinkedSessionState;
@@ -191,14 +206,47 @@ function resolveManagedSnapshotRewriteDecision(args: {
 function isReturnCommitActive(
   get: () => ReturnCommitStoreState,
   boardId: string,
-  itemId: string
+  itemId: string,
+  returnCommitSessionId: string
 ): boolean {
   const state = get();
   return (
     state.returnCommitState !== 'idle' &&
     state.returnCommitItemId === itemId &&
+    state.returnCommitSessionId === returnCommitSessionId &&
     state.currentBoard?.boardId === boardId
   );
+}
+
+function shouldReleaseLinkedSession(
+  state: ReturnCommitStoreState,
+  linkedSession: ArtboardLinkedSessionState,
+  returnCommitSessionId: string
+): boolean {
+  return (
+    state.appMode === 'artboard-browse' &&
+    state.returnCommitSessionId === returnCommitSessionId &&
+    state.linkedSession?.boardId === linkedSession.boardId &&
+    state.linkedSession?.itemId === linkedSession.itemId
+  );
+}
+
+function createReturnCommitSettledPatch(args: {
+  state: ReturnCommitStoreState;
+  linkedSession: ArtboardLinkedSessionState;
+  returnCommitSessionId: string;
+  returnCommitError: string | null;
+}): ReturnCommitStorePatch {
+  const patch: ReturnCommitStorePatch = {
+    returnCommitState: 'idle',
+    returnCommitItemId: null,
+    returnCommitSessionId: null,
+    returnCommitError: args.returnCommitError,
+  };
+  if (shouldReleaseLinkedSession(args.state, args.linkedSession, args.returnCommitSessionId)) {
+    patch.linkedSession = null;
+  }
+  return patch;
 }
 
 function canBuildSnapshotInBackground(): boolean {
@@ -307,6 +355,7 @@ export async function startBackgroundReturnCommit(args: {
   boardId: string;
   itemId: string;
   linkedSession: ArtboardLinkedSessionState;
+  returnCommitSessionId: string;
   dirtyTileSnapshot?: ArtboardManagedDirtyTileSnapshot | null;
   pendingResizeSync: ArtboardResizeSyncState | null;
   persistBoard: () => Promise<PersistBoardResult>;
@@ -336,7 +385,7 @@ export async function startBackgroundReturnCommit(args: {
 
     if (!snapshot) {
       await waitForCanvasExports();
-      if (!isReturnCommitActive(args.get, args.boardId, args.itemId)) {
+      if (!isReturnCommitActive(args.get, args.boardId, args.itemId, args.returnCommitSessionId)) {
         finishArtboardFlow(args.perfFlowId, 'cancelled', {
           status: 'skipped',
           phase: 'before-snapshot',
@@ -352,14 +401,10 @@ export async function startBackgroundReturnCommit(args: {
       const finishSnapshotBuildPerf = startArtboardPerf('return snapshot build', {
         item_id: args.itemId,
       });
-      const shouldWriteSourceProject =
-        args.runtime === 'tauri' && Boolean(args.linkedSession.sourcePath) && !isSutuBoardSession;
-      const mustKeepFullSnapshotForSourceWrite =
-        canUseTileNativeReturnCommit && shouldWriteSourceProject;
       snapshot = await buildCurrentProjectSnapshot({
         includeThumbnail: true,
         includeFlattenedImage: false,
-        includeLayerPngBytes: !canUseTileNativeReturnCommit || mustKeepFullSnapshotForSourceWrite,
+        includeLayerPngBytes: true,
       });
       boardSnapshot = canUseTileNativeReturnCommit
         ? stripProjectSnapshotBinaryPayloads(snapshot)
@@ -401,7 +446,7 @@ export async function startBackgroundReturnCommit(args: {
       });
     }
 
-    if (!isReturnCommitActive(args.get, args.boardId, args.itemId)) {
+    if (!isReturnCommitActive(args.get, args.boardId, args.itemId, args.returnCommitSessionId)) {
       finishArtboardFlow(args.perfFlowId, 'cancelled', {
         status: 'skipped',
         phase: 'after-snapshot',
@@ -435,7 +480,7 @@ export async function startBackgroundReturnCommit(args: {
       });
     }
 
-    if (!isReturnCommitActive(args.get, args.boardId, args.itemId)) {
+    if (!isReturnCommitActive(args.get, args.boardId, args.itemId, args.returnCommitSessionId)) {
       finishArtboardFlow(args.perfFlowId, 'cancelled', {
         status: 'skipped',
         phase: 'after-project-write',
@@ -448,12 +493,17 @@ export async function startBackgroundReturnCommit(args: {
     const latestBoard = latestState.currentBoard;
     const latestItem = latestBoard?.items.find((candidate) => candidate.id === args.itemId) ?? null;
     if (!latestBoard || !latestItem || !boardSnapshot) {
-      args.set({
-        linkedSession: null,
-        returnCommitState: 'idle',
-        returnCommitItemId: null,
-        returnCommitError: null,
-      });
+      const latestAfterMissingItem = args.get();
+      if (latestAfterMissingItem.returnCommitSessionId === args.returnCommitSessionId) {
+        args.set(
+          createReturnCommitSettledPatch({
+            state: latestAfterMissingItem,
+            linkedSession: args.linkedSession,
+            returnCommitSessionId: args.returnCommitSessionId,
+            returnCommitError: null,
+          })
+        );
+      }
       finishArtboardFlow(args.perfFlowId, 'artboard-selectable', {
         status: 'success',
         path: 'background-commit-missing-item',
@@ -480,6 +530,15 @@ export async function startBackgroundReturnCommit(args: {
       dirtyTilePayloadLayerCount: Object.keys(dirtyTilePayloadSnapshot ?? {}).length,
     });
 
+    if (args.linkedSession.boardPath && snapshot) {
+      primeDesktopCanvasProjectDataCache({
+        boardPath: args.linkedSession.boardPath,
+        itemId: args.itemId,
+        projectData: snapshot,
+        benchmarkSessionId: snapshot.benchmark?.sessionId,
+      });
+    }
+
     args.set({
       currentBoard: nextBoard,
       previewUrls: {
@@ -490,6 +549,12 @@ export async function startBackgroundReturnCommit(args: {
         ...latestState.managedSnapshots,
         [args.itemId]: cloneProjectSnapshot(boardSnapshot),
       },
+      canvasProjectDataCache: snapshot
+        ? {
+            ...latestState.canvasProjectDataCache,
+            [args.itemId]: cloneCanvasProjectCacheEntry(snapshot),
+          }
+        : latestState.canvasProjectDataCache,
       dirtyManagedItemIds: shouldRewriteManagedSnapshot
         ? mergeDirtyRecord(latestState.dirtyManagedItemIds, [args.itemId])
         : omitDirtyRecord(latestState.dirtyManagedItemIds, [args.itemId]),
@@ -520,7 +585,13 @@ export async function startBackgroundReturnCommit(args: {
     });
 
     const persistResult = await args.persistBoard();
-    if (!persistResult.saved) {
+    const returnCommitStillActive = isReturnCommitActive(
+      args.get,
+      args.boardId,
+      args.itemId,
+      args.returnCommitSessionId
+    );
+    if (!persistResult.saved && returnCommitStillActive) {
       args.schedulePersistRetry();
       const latestAfterPersist = args.get();
       args.set({
@@ -537,7 +608,7 @@ export async function startBackgroundReturnCommit(args: {
       error: persistResult.error ?? null,
     });
 
-    if (!isReturnCommitActive(args.get, args.boardId, args.itemId)) {
+    if (!returnCommitStillActive) {
       finishArtboardFlow(args.perfFlowId, 'cancelled', {
         status: 'skipped',
         phase: 'after-board-save',
@@ -546,12 +617,15 @@ export async function startBackgroundReturnCommit(args: {
       return;
     }
 
-    args.set({
-      linkedSession: null,
-      returnCommitState: 'idle',
-      returnCommitItemId: null,
-      returnCommitError: null,
-    });
+    const latestAfterSave = args.get();
+    args.set(
+      createReturnCommitSettledPatch({
+        state: latestAfterSave,
+        linkedSession: args.linkedSession,
+        returnCommitSessionId: args.returnCommitSessionId,
+        returnCommitError: null,
+      })
+    );
     markArtboardFlow(args.perfFlowId, 'return-state-idle', {
       status: 'success',
       path: 'background-commit',
@@ -563,18 +637,23 @@ export async function startBackgroundReturnCommit(args: {
       error instanceof Error && error.message
         ? error.message
         : '[artboard] Background return commit failed';
-    args.set({
-      itemSyncStatuses: setItemSyncStatus(
-        args.get().itemSyncStatuses,
-        args.itemId,
-        'unsynced',
-        message
-      ),
-      linkedSession: null,
-      returnCommitState: 'idle',
-      returnCommitItemId: null,
-      returnCommitError: message,
-    });
+    const latestAfterError = args.get();
+    if (latestAfterError.returnCommitSessionId === args.returnCommitSessionId) {
+      args.set({
+        itemSyncStatuses: setItemSyncStatus(
+          latestAfterError.itemSyncStatuses,
+          args.itemId,
+          'unsynced',
+          message
+        ),
+        ...createReturnCommitSettledPatch({
+          state: latestAfterError,
+          linkedSession: args.linkedSession,
+          returnCommitSessionId: args.returnCommitSessionId,
+          returnCommitError: message,
+        }),
+      });
+    }
     console.error('[artboard] background return commit failed', error);
     finishArtboardFlow(args.perfFlowId, 'failed', {
       status: 'failed',

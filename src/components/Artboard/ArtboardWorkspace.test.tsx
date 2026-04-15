@@ -81,7 +81,6 @@ function createBoard(): ArtboardDocumentV1 {
 function primeStore() {
   const setWorkspaceSize = vi.fn();
   const setViewport = vi.fn();
-  const prefetchManagedSnapshot = vi.fn();
   const updateItemTransform = vi.fn();
   useArtboardStore.setState({
     currentBoard: createBoard(),
@@ -91,9 +90,9 @@ function primeStore() {
     canvasEntryState: 'idle',
     returnCommitState: 'idle',
     returnCommitItemId: null,
+    returnCommitSessionId: null,
     setWorkspaceSize,
     setViewport,
-    prefetchManagedSnapshot,
     updateItemTransform,
     selectItem: vi.fn(),
     createCanvasFromBoard: vi.fn(async () => true),
@@ -236,5 +235,48 @@ describe('ArtboardWorkspace', () => {
       'item-1',
       expect.objectContaining({ x: 140, y: 170, scale: 1 })
     );
+  });
+
+  it('keeps browse dragging interactive while a return commit is still saving', () => {
+    const { updateItemTransform } = primeStore();
+    useArtboardStore.setState({
+      returnCommitState: 'saving-board',
+      returnCommitItemId: 'item-2',
+      returnCommitSessionId: 'return_commit_1',
+    });
+    const { container } = render(<ArtboardWorkspace />);
+    const canvas = container.querySelector('.artboard-canvas') as HTMLDivElement;
+    const item = container.querySelector('[data-artboard-item-id="item-1"]') as HTMLDivElement;
+
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({
+      x: 0,
+      y: 0,
+      left: 0,
+      top: 0,
+      right: 1280,
+      bottom: 720,
+      width: 1280,
+      height: 720,
+      toJSON: () => ({}),
+    } as DOMRect);
+
+    act(() => {
+      dispatchPointerEvent(item, 'pointerdown', {
+        button: 0,
+        pointerId: 2,
+        clientX: 40,
+        clientY: 60,
+      });
+      dispatchPointerEvent(window, 'pointermove', {
+        pointerId: 2,
+        clientX: 90,
+        clientY: 120,
+      });
+      dispatchPointerEvent(window, 'pointerup', {
+        pointerId: 2,
+      });
+    });
+
+    expect(updateItemTransform).toHaveBeenCalledTimes(1);
   });
 });

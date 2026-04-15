@@ -113,12 +113,7 @@ describe('projectBridge loadProjectSnapshotIntoDocument', () => {
     await Promise.resolve();
     expect(useDocumentStore.getState().layers.map((layer) => layer.id)).toEqual(['layer_a']);
 
-    flushAnimationFrames(rafQueue);
     await Promise.resolve();
-    flushAnimationFrames(rafQueue);
-    await Promise.resolve();
-
-    await vi.advanceTimersByTimeAsync(60);
     expect(loadLayerImages).not.toHaveBeenCalled();
 
     (window as Window & { __loadLayerImages?: typeof loadLayerImages }).__loadLayerImages =

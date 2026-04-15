@@ -64,6 +64,7 @@ vi.mock('@/stores/canvasDirtyTiles', () => ({
 
 import { enterSelectedCanvasAction, returnToBoardAction } from '@/artboard/storeCanvasNavigation';
 import { resetDesktopManagedSnapshotCache } from '@/artboard/snapshotCache';
+import type { CachedDesktopCanvasProjectData } from '@/artboard/snapshotCache';
 
 type TestCanvasState = {
   appMode: AppMode;
@@ -71,6 +72,7 @@ type TestCanvasState = {
   currentBoardPath: string | null;
   isBoardTempPath: boolean;
   managedSnapshots: Record<string, ProjectDataV2>;
+  canvasProjectDataCache: Record<string, CachedDesktopCanvasProjectData>;
   sutuSession: null;
   dirtyManagedItemIds: Record<string, true>;
   dirtyPreviewItemIds: Record<string, true>;
@@ -84,6 +86,7 @@ type TestCanvasState = {
   canvasHydrationError: string | null;
   returnCommitState: ArtboardReturnCommitState;
   returnCommitItemId: string | null;
+  returnCommitSessionId: string | null;
   returnCommitError: string | null;
   previewUrls: Record<string, string>;
   selectedItemId: string | null;
@@ -166,8 +169,22 @@ function createSnapshot(): ProjectDataV2 {
 }
 function createTransport(snapshot: ProjectDataV2) {
   return {
-    projectShell: snapshot,
-    rasterLayers: [],
+    projectShell: {
+      ...snapshot,
+      layers: snapshot.layers.map((layer) => ({
+        ...layer,
+        layerPngBytes: undefined,
+      })),
+    },
+    rasterLayers: [
+      {
+        id: snapshot.layers[0]?.id ?? 'layer-1',
+        rgbaBytes: [1, 2, 3, 4],
+        rgbaWidth: 1,
+        rgbaHeight: 1,
+        rgbaCodec: 'raw_rgba' as const,
+      },
+    ],
   };
 }
 
@@ -178,6 +195,7 @@ function createState(): TestCanvasState {
     currentBoardPath: 'C:/artboards/board.sutu',
     isBoardTempPath: false,
     managedSnapshots: {},
+    canvasProjectDataCache: {},
     sutuSession: null,
     dirtyManagedItemIds: {},
     dirtyPreviewItemIds: {},
@@ -191,6 +209,7 @@ function createState(): TestCanvasState {
     canvasHydrationError: null,
     returnCommitState: 'idle',
     returnCommitItemId: null,
+    returnCommitSessionId: null,
     returnCommitError: null,
     previewUrls: {},
     selectedItemId: 'item-1',
@@ -346,6 +365,78 @@ describe('storeCanvasNavigation enterSelectedCanvasAction', () => {
     expect(persistCurrentBoardState).toHaveBeenCalledTimes(1);
     expect(persistCurrentBoardState).toHaveBeenCalledWith('none', 'internal');
   });
+
+  it('reuses cached sutu transport on re-enter after a fast return', async () => {
+    const state = createState();
+    state.appMode = 'artboard-browse';
+    state.linkedSession = null;
+    state.canvasEntryState = 'idle';
+    state.managedSnapshots = {};
+    const sources: string[] = [];
+
+    mocks.activateLinkedCanvasEntry.mockImplementation(
+      (args: { resolveProjectData: () => Promise<{ sourceKind?: string } | null> }) => {
+        void args.resolveProjectData().then((resolved) => {
+          sources.push(resolved?.sourceKind ?? 'missing');
+        });
+        return 'session_test';
+      }
+    );
+
+    await enterSelectedCanvasAction({
+      get: () => state,
+      set: (partial: Partial<TestCanvasState>) => {
+        Object.assign(state, partial);
+      },
+      selectedItem: state.currentBoard?.items[0] ?? null,
+      persistCurrentBoardState: vi.fn(async () => true),
+      cancelPendingAutosave: vi.fn(),
+      schedulePersistRetry: vi.fn(),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    state.appMode = 'artboard-browse';
+    state.linkedSession = null;
+    state.canvasEntryState = 'idle';
+    state.managedSnapshots = {};
+
+    await enterSelectedCanvasAction({
+      get: () => state,
+      set: (partial: Partial<TestCanvasState>) => {
+        Object.assign(state, partial);
+      },
+      selectedItem: state.currentBoard?.items[0] ?? null,
+      persistCurrentBoardState: vi.fn(async () => true),
+      cancelPendingAutosave: vi.fn(),
+      schedulePersistRetry: vi.fn(),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(sources).toEqual(['disk', 'memory']);
+    expect(mocks.loadManagedSnapshotTransportFromSutuBoard).toHaveBeenCalledTimes(1);
+  });
+  it('allows entering canvas again while a previous return commit is still saving', async () => {
+    const state = createState();
+    state.appMode = 'artboard-browse';
+    state.canvasEntryState = 'idle';
+    state.returnCommitState = 'saving-board';
+    state.returnCommitItemId = 'item-1';
+    state.returnCommitSessionId = 'return_commit_1';
+
+    const returned = await enterSelectedCanvasAction({
+      get: () => state,
+      set: (partial: Partial<TestCanvasState>) => {
+        Object.assign(state, partial);
+      },
+      selectedItem: state.currentBoard?.items[0] ?? null,
+      persistCurrentBoardState: vi.fn(async () => true),
+      cancelPendingAutosave: vi.fn(),
+      schedulePersistRetry: vi.fn(),
+    });
+
+    expect(returned).toBe(true);
+    expect(mocks.activateLinkedCanvasEntry).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('storeCanvasNavigation returnToBoardAction', () => {
@@ -408,6 +499,7 @@ describe('storeCanvasNavigation returnToBoardAction', () => {
     expect(mocks.startBackgroundReturnCommit).toHaveBeenCalledWith(
       expect.objectContaining({
         itemId: 'item-1',
+        returnCommitSessionId: expect.any(String),
         dirtyTileSnapshot: {
           'layer-1': [{ x: 7, y: 8 }],
         },

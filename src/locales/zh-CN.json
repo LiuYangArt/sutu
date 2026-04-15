@@ -256,6 +256,7 @@
     "artboard.returnToBoard": "返回画板",
     "artboard.canvasLoading.title": "正在加载画布",
     "artboard.canvasLoading.preparing": "正在准备画布壳层...",
+    "artboard.canvasLoading.loadingProject": "正在加载画布内容，首次打开可能需要一点时间...",
     "artboard.canvasLoading.hydrating": "正在后台恢复图层像素...",
     "artboard.canvasLoading.failedTitle": "画布加载失败",
     "artboard.canvasLoading.failedMessage": "画布壳层已经打开，但图层恢复没有完成。",

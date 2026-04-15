@@ -303,18 +303,6 @@ export async function hydrateProjectLayerImages(
     return 'skipped';
   }
 
-  await new Promise<void>((resolve) =>
-    requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
-  );
-  if (!shouldContinueHydration(options)) {
-    return 'skipped';
-  }
-
-  await new Promise<void>((resolve) => setTimeout(resolve, 60));
-  if (!shouldContinueHydration(options)) {
-    return 'skipped';
-  }
-
   const loadLayerImages = await waitForLayerImageLoader(options);
 
   if (!shouldContinueHydration(options)) {

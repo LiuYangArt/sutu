@@ -45,13 +45,19 @@ vi.mock('@/stores/document', () => ({
 }));
 
 import { startBackgroundReturnCommit } from '@/artboard/returnCommit';
-import { resetDesktopManagedSnapshotCache } from '@/artboard/snapshotCache';
+import {
+  getCachedDesktopCanvasProjectData,
+  resetDesktopManagedSnapshotCache,
+} from '@/artboard/snapshotCache';
+import type { CachedDesktopCanvasProjectData } from '@/artboard/snapshotCache';
 
 type TestState = {
+  appMode: 'canvas-edit' | 'artboard-browse';
   currentBoard: ArtboardDocumentV1 | null;
   currentBoardPath: string | null;
   previewUrls: Record<string, string>;
   managedSnapshots: Record<string, ProjectDataV2>;
+  canvasProjectDataCache: Record<string, CachedDesktopCanvasProjectData>;
   dirtyManagedItemIds: Record<string, true>;
   dirtyPreviewItemIds: Record<string, true>;
   pendingDirtyTilesByItem: Record<string, Record<string, Array<{ x: number; y: number }>>>;
@@ -63,6 +69,7 @@ type TestState = {
   linkedSession: ArtboardLinkedSessionState | null;
   returnCommitState: ArtboardReturnCommitState;
   returnCommitItemId: string | null;
+  returnCommitSessionId: string | null;
   returnCommitError: string | null;
 };
 
@@ -147,12 +154,14 @@ function createLinkedSession(
 
 function createState(boardPath: string, sourcePath: string | null): TestState {
   return {
+    appMode: 'artboard-browse',
     currentBoard: createBoard(sourcePath),
     currentBoardPath: boardPath,
     previewUrls: {
       'item-1': 'data:image/png;base64,OLD=',
     },
     managedSnapshots: {},
+    canvasProjectDataCache: {},
     dirtyManagedItemIds: {},
     dirtyPreviewItemIds: {},
     pendingDirtyTilesByItem: {},
@@ -161,6 +170,7 @@ function createState(boardPath: string, sourcePath: string | null): TestState {
     linkedSession: createLinkedSession(boardPath, sourcePath),
     returnCommitState: 'building-snapshot',
     returnCommitItemId: 'item-1',
+    returnCommitSessionId: 'return_commit_1',
     returnCommitError: null,
   };
 }
@@ -186,6 +196,7 @@ describe('returnCommit managed snapshot routing', () => {
       boardId: 'board-1',
       itemId: 'item-1',
       linkedSession: createLinkedSession(boardPath, sourcePath),
+      returnCommitSessionId: 'return_commit_1',
       pendingResizeSync: null,
       dirtyTileSnapshot: null,
       persistBoard,
@@ -196,6 +207,7 @@ describe('returnCommit managed snapshot routing', () => {
     expect(mocks.saveProjectSnapshotToTarget).not.toHaveBeenCalled();
     expect(state.managedSnapshots['item-1']?.width).toBe(800);
     expect(state.managedSnapshots['item-1']?.height).toBe(600);
+    expect(state.managedSnapshots['item-1']?.layers[0]?.layerPngBytes).toEqual([1, 2, 3]);
     expect(state.dirtyManagedItemIds).toEqual({ 'item-1': true });
     expect(state.dirtyPreviewItemIds).toEqual({ 'item-1': true });
     expect(persistBoard).toHaveBeenCalledTimes(1);
@@ -203,6 +215,35 @@ describe('returnCommit managed snapshot routing', () => {
     expect(state.linkedSession).toBeNull();
   });
 
+  it('keeps full raster bytes in memory cache for tile-native sutu return commits', async () => {
+    const boardPath = 'C:/boards/board.sutu';
+    const sourcePath = 'C:/boards/board.artboard/canvases/item-1.ora';
+    const state = createState(boardPath, sourcePath);
+
+    await startBackgroundReturnCommit({
+      get: () => state,
+      set: (partial) => {
+        Object.assign(state, partial);
+      },
+      runtime: 'tauri',
+      boardId: 'board-1',
+      itemId: 'item-1',
+      linkedSession: createLinkedSession(boardPath, sourcePath),
+      returnCommitSessionId: 'return_commit_1',
+      pendingResizeSync: null,
+      dirtyTileSnapshot: {
+        'layer-1': [{ x: 1, y: 2 }],
+      },
+      persistBoard: vi.fn(async () => ({ saved: true })),
+      initialSnapshot: createSnapshot(),
+      schedulePersistRetry: vi.fn(),
+    });
+
+    expect(state.managedSnapshots['item-1']?.layers[0]?.layerPngBytes).toBeUndefined();
+    expect(
+      getCachedDesktopCanvasProjectData(boardPath, 'item-1')?.projectData.layers[0]?.layerPngBytes
+    ).toEqual([1, 2, 3]);
+  });
   it('keeps managed snapshot clean for non-sutu desktop boards backed by source files', async () => {
     const boardPath = 'C:/boards/board.sutuboard';
     const sourcePath = 'C:/boards/board.artboard/canvases/item-1.ora';
@@ -217,6 +258,7 @@ describe('returnCommit managed snapshot routing', () => {
       boardId: 'board-1',
       itemId: 'item-1',
       linkedSession: createLinkedSession(boardPath, sourcePath),
+      returnCommitSessionId: 'return_commit_1',
       pendingResizeSync: null,
       dirtyTileSnapshot: null,
       persistBoard: vi.fn(async () => ({ saved: true })),
@@ -231,5 +273,49 @@ describe('returnCommit managed snapshot routing', () => {
     );
     expect(state.dirtyManagedItemIds).toEqual({});
     expect(state.dirtyPreviewItemIds).toEqual({ 'item-1': true });
+  });
+
+  it('does not clear a newly entered canvas session while an older return commit finishes', async () => {
+    const boardPath = 'C:/boards/board.sutu';
+    const sourcePath = 'C:/boards/board.artboard/canvases/item-1.ora';
+    const state = createState(boardPath, sourcePath);
+    let resolvePersist: (result: { saved: boolean }) => void = () => {
+      throw new Error('Missing persist resolver');
+    };
+    const persistBoard = vi.fn(
+      () =>
+        new Promise<{ saved: boolean }>((resolve) => {
+          resolvePersist = resolve;
+        })
+    );
+
+    const commitTask = startBackgroundReturnCommit({
+      get: () => state,
+      set: (partial) => {
+        Object.assign(state, partial);
+      },
+      runtime: 'tauri',
+      boardId: 'board-1',
+      itemId: 'item-1',
+      linkedSession: createLinkedSession(boardPath, sourcePath),
+      returnCommitSessionId: 'return_commit_1',
+      pendingResizeSync: null,
+      dirtyTileSnapshot: null,
+      persistBoard,
+      initialSnapshot: createSnapshot(),
+      schedulePersistRetry: vi.fn(),
+    });
+
+    await Promise.resolve();
+    const newLinkedSession = createLinkedSession(boardPath, sourcePath);
+    state.appMode = 'canvas-edit';
+    state.linkedSession = newLinkedSession;
+
+    resolvePersist({ saved: true });
+    await commitTask;
+
+    expect(state.linkedSession).toEqual(newLinkedSession);
+    expect(state.returnCommitState).toBe('idle');
+    expect(state.returnCommitSessionId).toBeNull();
   });
 });

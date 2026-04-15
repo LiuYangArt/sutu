@@ -1,7 +1,7 @@
 import { cloneProjectSnapshot, loadProjectSnapshotFromDesktopPath } from '@/artboard/projectBridge';
 import { isSutuBoardPath, loadManagedSnapshotFromSutuBoard } from '@/artboard/persistence';
 import type { ArtboardItemV1 } from '@/artboard/types';
-import type { ProjectDataV2 } from '@/platform/formats/types';
+import type { LayerImageLoadPayload, ProjectDataV2 } from '@/platform/formats/types';
 
 type SnapshotPrefetchSchedule = 'background' | 'immediate';
 
@@ -11,9 +11,16 @@ type IdleWindow = Window &
     requestIdleCallback?: (cb: IdleRequestCallback, opts?: IdleRequestOptions) => number;
   };
 
+export interface CachedDesktopCanvasProjectData {
+  projectData: ProjectDataV2;
+  layerImagePayloads?: LayerImageLoadPayload[];
+  benchmarkSessionId?: string;
+}
+
 const DESKTOP_SNAPSHOT_CACHE_LIMIT = 3;
 
 const desktopSnapshotCache = new Map<string, ProjectDataV2>();
+const desktopCanvasProjectCache = new Map<string, CachedDesktopCanvasProjectData>();
 const desktopSnapshotInflight = new Map<string, Promise<ProjectDataV2 | null>>();
 
 function getIdleWindow(): IdleWindow | null {
@@ -27,16 +34,38 @@ function createSnapshotCacheKey(boardPath: string, itemId: string): string {
   return `${boardPath}::${itemId}`;
 }
 
-function touchCachedSnapshot(key: string, snapshot: ProjectDataV2): void {
-  desktopSnapshotCache.delete(key);
-  desktopSnapshotCache.set(key, cloneProjectSnapshot(snapshot));
-  while (desktopSnapshotCache.size > DESKTOP_SNAPSHOT_CACHE_LIMIT) {
-    const oldestKey = desktopSnapshotCache.keys().next().value;
+function pruneCacheMap<T>(cache: Map<string, T>): void {
+  while (cache.size > DESKTOP_SNAPSHOT_CACHE_LIMIT) {
+    const oldestKey = cache.keys().next().value;
     if (!oldestKey) {
       break;
     }
-    desktopSnapshotCache.delete(oldestKey);
+    cache.delete(oldestKey);
   }
+}
+
+function cloneCachedCanvasProjectData(
+  data: CachedDesktopCanvasProjectData
+): CachedDesktopCanvasProjectData {
+  return {
+    projectData: cloneProjectSnapshot(data.projectData),
+    layerImagePayloads: data.layerImagePayloads
+      ? structuredClone(data.layerImagePayloads)
+      : undefined,
+    benchmarkSessionId: data.benchmarkSessionId,
+  };
+}
+
+function touchCachedSnapshot(key: string, snapshot: ProjectDataV2): void {
+  desktopSnapshotCache.delete(key);
+  desktopSnapshotCache.set(key, cloneProjectSnapshot(snapshot));
+  pruneCacheMap(desktopSnapshotCache);
+}
+
+function touchCachedCanvasProject(key: string, data: CachedDesktopCanvasProjectData): void {
+  desktopCanvasProjectCache.delete(key);
+  desktopCanvasProjectCache.set(key, cloneCachedCanvasProjectData(data));
+  pruneCacheMap(desktopCanvasProjectCache);
 }
 
 function scheduleSnapshotTask<T>(
@@ -92,12 +121,44 @@ export function getCachedDesktopManagedSnapshot(
   return cloneProjectSnapshot(cachedSnapshot);
 }
 
+export function getCachedDesktopCanvasProjectData(
+  boardPath: string,
+  itemId: string
+): CachedDesktopCanvasProjectData | null {
+  const key = createSnapshotCacheKey(boardPath, itemId);
+  const cachedData = desktopCanvasProjectCache.get(key);
+  if (!cachedData) {
+    return null;
+  }
+  touchCachedCanvasProject(key, cachedData);
+  return cloneCachedCanvasProjectData(cachedData);
+}
+
 export function primeDesktopManagedSnapshotCache(
   boardPath: string,
   itemId: string,
   snapshot: ProjectDataV2
 ): void {
-  touchCachedSnapshot(createSnapshotCacheKey(boardPath, itemId), snapshot);
+  const key = createSnapshotCacheKey(boardPath, itemId);
+  touchCachedSnapshot(key, snapshot);
+  touchCachedCanvasProject(key, {
+    projectData: snapshot,
+    benchmarkSessionId: snapshot.benchmark?.sessionId,
+  });
+}
+
+export function primeDesktopCanvasProjectDataCache(args: {
+  boardPath: string;
+  itemId: string;
+  projectData: ProjectDataV2;
+  layerImagePayloads?: LayerImageLoadPayload[];
+  benchmarkSessionId?: string;
+}): void {
+  touchCachedCanvasProject(createSnapshotCacheKey(args.boardPath, args.itemId), {
+    projectData: args.projectData,
+    layerImagePayloads: args.layerImagePayloads,
+    benchmarkSessionId: args.benchmarkSessionId,
+  });
 }
 
 export async function prefetchDesktopManagedSnapshot(args: {
@@ -135,5 +196,6 @@ export async function prefetchDesktopManagedSnapshot(args: {
 
 export function resetDesktopManagedSnapshotCache(): void {
   desktopSnapshotCache.clear();
+  desktopCanvasProjectCache.clear();
   desktopSnapshotInflight.clear();
 }

@@ -15,7 +15,9 @@ export function AppCanvasWorkspace(props: AppCanvasWorkspaceProps): JSX.Element 
   const showCanvasEntryOverlay =
     !props.isBackground &&
     props.linkedSession &&
-    (props.canvasEntryState === 'hydrating-layers' || props.canvasEntryState === 'failed');
+    (props.canvasEntryState === 'shell-ready' ||
+      props.canvasEntryState === 'hydrating-layers' ||
+      props.canvasEntryState === 'failed');
   const canvasLoadingFallback = (
     <div className="canvas-entry-overlay">
       <div className="canvas-entry-overlay__card">
@@ -48,7 +50,7 @@ export function AppCanvasWorkspace(props: AppCanvasWorkspaceProps): JSX.Element 
                 ? props.canvasHydrationError || t('artboard.canvasLoading.failedMessage')
                 : props.canvasEntryState === 'hydrating-layers'
                   ? t('artboard.canvasLoading.hydrating')
-                  : t('artboard.canvasLoading.preparing')}
+                  : t('artboard.canvasLoading.loadingProject')}
             </div>
           </div>
         </div>

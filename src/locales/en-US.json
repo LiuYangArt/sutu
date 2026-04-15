@@ -256,6 +256,7 @@
     "artboard.returnToBoard": "Return to Artboard",
     "artboard.canvasLoading.title": "Loading canvas",
     "artboard.canvasLoading.preparing": "Preparing the canvas shell...",
+    "artboard.canvasLoading.loadingProject": "Loading canvas contents. First open may take a moment...",
     "artboard.canvasLoading.hydrating": "Restoring layer pixels in the background...",
     "artboard.canvasLoading.failedTitle": "Canvas load failed",
     "artboard.canvasLoading.failedMessage": "The canvas shell opened, but layer restore did not finish.",

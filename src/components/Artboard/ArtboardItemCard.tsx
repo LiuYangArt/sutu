@@ -37,7 +37,6 @@ interface ArtboardItemCardProps {
   savingLabel: string;
   canvasEntryBlocked: boolean;
   onDoubleClickItem: (item: ArtboardItemV1) => void;
-  onPointerEnterItem: (item: ArtboardItemV1) => void;
   onStartMove: (
     event: ReactPointerEvent<HTMLDivElement>,
     item: ArtboardItemV1,
@@ -74,9 +73,6 @@ export const ArtboardItemCard = memo(function ArtboardItemCard(
         isTransforming,
       })}
       style={itemStyle}
-      onPointerEnter={() => {
-        props.onPointerEnterItem(props.item);
-      }}
       onDoubleClick={() => {
         if (props.canvasEntryBlocked) {
           return;
