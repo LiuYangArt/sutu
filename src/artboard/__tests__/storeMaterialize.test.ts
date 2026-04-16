@@ -54,6 +54,7 @@ describe('buildMaterializedRuntimeBoardPatch', () => {
   it('resets navigation state for board browse materialization', () => {
     const patch = buildMaterializedRuntimeBoardPatch(createRuntimeBoardState(), {
       linkedSession: null,
+      selectedItemId: 'item_a',
       previewUrls: {},
       managedSnapshots: {},
       canvasProjectDataCache: {},
@@ -111,6 +112,7 @@ describe('buildMaterializedRuntimeBoardPatch', () => {
           sourceFormat: 'ora',
           isBoardTempPath: false,
         },
+        selectedItemId: 'item_a',
         previewUrls: {},
         managedSnapshots: {},
         canvasProjectDataCache: {},
@@ -141,6 +143,36 @@ describe('buildMaterializedRuntimeBoardPatch', () => {
     });
   });
 
+  it('preserves the live artboard selection during in-session saves', () => {
+    const runtimeBoard = createRuntimeBoardState();
+    runtimeBoard.board.lastOpenedItemId = 'item_a';
+
+    const patch = buildMaterializedRuntimeBoardPatch(
+      runtimeBoard,
+      {
+        linkedSession: null,
+        selectedItemId: 'item_b',
+        previewUrls: {},
+        managedSnapshots: {},
+        canvasProjectDataCache: {},
+        pendingDirtyTilesByItem: {},
+        itemSyncStatuses: {},
+        pendingResizeSync: null,
+        canvasEntryState: 'idle',
+        canvasHydrationSessionId: null,
+        canvasHydrationError: null,
+        returnCommitState: 'saving-board',
+        returnCommitItemId: 'item_a',
+        returnCommitSessionId: 'return_commit_a',
+        returnCommitError: null,
+        sutuSession: null,
+      },
+      { preserveNavigationState: true }
+    );
+
+    expect(patch.selectedItemId).toBe('item_b');
+    expect(patch.currentBoard.lastOpenedItemId).toBe('item_b');
+  });
   it('preserves live preview and managed snapshot state during in-session saves', () => {
     const runtimeBoard = createRuntimeBoardState();
     runtimeBoard.previews = {
@@ -164,6 +196,7 @@ describe('buildMaterializedRuntimeBoardPatch', () => {
           sourceFormat: 'ora',
           isBoardTempPath: false,
         },
+        selectedItemId: 'item_a',
         previewUrls: {
           item_a: 'live-preview',
         },

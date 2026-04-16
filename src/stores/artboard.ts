@@ -274,6 +274,7 @@ function materializeRuntimeBoard(
   state: Pick<
     ArtboardState,
     | 'linkedSession'
+    | 'selectedItemId'
     | 'previewUrls'
     | 'managedSnapshots'
     | 'canvasProjectDataCache'

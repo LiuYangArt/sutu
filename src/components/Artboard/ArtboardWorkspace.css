@@ -72,6 +72,13 @@
     0 24px 60px rgba(0, 0, 0, 0.22);
 }
 
+.artboard-item.is-inline-edit-active {
+  border-color: #000000;
+  box-shadow:
+    0 0 0 var(--artboard-selection-ring-width, 4px) #000000,
+    0 24px 60px rgba(0, 0, 0, 0.22);
+}
+
 .artboard-item__saving-indicator {
   position: absolute;
   left: 50%;
@@ -101,11 +108,15 @@
   white-space: nowrap;
 }
 
+.artboard-label-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
 .artboard-item__label {
   position: absolute;
-  left: 10px;
-  top: 10px;
-  z-index: 2;
   padding: 4px 8px;
   border-radius: 999px;
   background: rgba(0, 0, 0, 0.56);
@@ -116,12 +127,8 @@
 }
 
 .artboard-item__label--outside-top-left {
-  left: 0;
-  top: 0;
-  transform: translateY(calc(-100% - 8px));
+  transform: translateY(calc(-100% - var(--artboard-label-outside-gap, 8px)));
 }
-
-
 
 .artboard-guide {
   position: absolute;

@@ -17,6 +17,7 @@ import type {
 interface DesktopShellStoreState {
   currentBoard: ArtboardDocumentV1 | null;
   currentBoardPath: string | null;
+  selectedItemId: string | null;
   previewUrls: Record<string, string>;
   managedSnapshots: ArtboardRuntimeBoardState['managedSnapshots'];
   canvasProjectDataCache: Record<string, CachedDesktopCanvasProjectData>;

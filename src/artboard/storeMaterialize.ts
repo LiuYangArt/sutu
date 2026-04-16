@@ -15,6 +15,7 @@ import type { CachedDesktopCanvasProjectData } from '@/artboard/snapshotCache';
 
 interface MaterializeRuntimeBoardBaseState {
   linkedSession: ArtboardLinkedSessionState | null;
+  selectedItemId: string | null;
   previewUrls: Record<string, string>;
   managedSnapshots: ArtboardRuntimeBoardState['managedSnapshots'];
   canvasProjectDataCache: Record<string, CachedDesktopCanvasProjectData>;
@@ -95,11 +96,19 @@ export function buildMaterializedRuntimeBoardPatch(
         }
       : runtimeBoard.managedSnapshots
   );
+  const preservedSelectedItemId = preserveNavigationState
+    ? state.selectedItemId
+    : runtimeBoard.board.lastOpenedItemId;
   const patch: MaterializedRuntimeBoardPatch = {
-    currentBoard: runtimeBoard.board,
+    currentBoard: preserveNavigationState
+      ? {
+          ...runtimeBoard.board,
+          lastOpenedItemId: preservedSelectedItemId,
+        }
+      : runtimeBoard.board,
     currentBoardPath: runtimeBoard.boardPath,
     isBoardTempPath: runtimeBoard.isBoardTempPath,
-    selectedItemId: runtimeBoard.board.lastOpenedItemId,
+    selectedItemId: preservedSelectedItemId,
     previewUrls: nextPreviewUrls,
     managedSnapshots: nextManagedSnapshots,
     canvasProjectDataCache: preserveNavigationState ? state.canvasProjectDataCache : {},

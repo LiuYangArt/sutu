@@ -4,6 +4,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { Grid3x3, Magnet, PencilLine, Plus, Trash2 } from 'lucide-react';
@@ -70,6 +71,8 @@ type TransientItemTransformMap = Record<string, ArtboardItemV1['transform']>;
 type ViewportInteractionSource = 'pan' | 'zoom-drag' | 'wheel' | 'flush';
 
 const WHEEL_SETTLE_MS = 120;
+const LABEL_INSET_PX = 10;
+const LABEL_OUTSIDE_GAP_PX = 8;
 
 function toBoardPoint(
   clientX: number,
@@ -794,6 +797,31 @@ export function ArtboardWorkspace(): JSX.Element {
   const selectionZoomScale = Math.max(renderViewport.scale, 0.1);
   const selectionRingWidth = 4 / selectionZoomScale;
   const savingLabel = t('artboard.item.saving');
+  const itemRenderStates = board.items.map((item) => {
+    const isInlineEditingItem = inlineEditActive && linkedSession?.itemId === item.id;
+    const selected = isInlineEditingItem || (!inlineEditActive && item.id === selectedItemId);
+    const transform = transientItemTransforms[item.id] ?? item.transform;
+    const labelPlacement: 'inside' | 'outside-top-left' = isInlineEditingItem
+      ? 'outside-top-left'
+      : 'inside';
+    return {
+      item,
+      transform,
+      selected,
+      previewUrl: previewUrls[item.id],
+      isSavingItem: returnCommitState !== 'idle' && returnCommitItemId === item.id,
+      isInlineEditingItem,
+      labelPlacement,
+      labelLeft:
+        renderViewport.offsetX +
+        transform.x * renderViewport.scale +
+        (labelPlacement === 'inside' ? LABEL_INSET_PX : 0),
+      labelTop:
+        renderViewport.offsetY +
+        transform.y * renderViewport.scale +
+        (labelPlacement === 'inside' ? LABEL_INSET_PX : 0),
+    };
+  });
 
   return (
     <div className="artboard-shell">
@@ -899,32 +927,50 @@ export function ArtboardWorkspace(): JSX.Element {
             />
           ))}
 
-          {board.items.map((item) => {
-            const isInlineEditingItem = inlineEditActive && linkedSession?.itemId === item.id;
-            const selected =
-              isInlineEditingItem || (!inlineEditActive && item.id === selectedItemId);
-            const previewUrl = previewUrls[item.id];
-            const isSavingItem = returnCommitState !== 'idle' && returnCommitItemId === item.id;
-            const transform = transientItemTransforms[item.id] ?? item.transform;
-            return (
-              <ArtboardItemCard
-                key={item.id}
-                item={item}
-                transform={transform}
-                selected={selected}
-                previewUrl={previewUrl}
-                isSavingItem={isSavingItem}
-                selectionRingWidth={selected ? selectionRingWidth : 0}
-                savingLabel={savingLabel}
-                canvasEntryBlocked={artboardInteractionsBlocked}
-                hidePreview={isInlineEditingItem}
-                labelPlacement={isInlineEditingItem ? 'outside-top-left' : 'inside'}
-                inlineEditPlaceholder={isInlineEditingItem}
-                onDoubleClickItem={handleItemDoubleClick}
-                onStartMove={handleStartMove}
-              />
-            );
-          })}
+          {itemRenderStates.map((itemState) => (
+            <ArtboardItemCard
+              key={itemState.item.id}
+              item={itemState.item}
+              transform={itemState.transform}
+              selected={itemState.selected}
+              previewUrl={itemState.previewUrl}
+              isSavingItem={itemState.isSavingItem}
+              selectionRingWidth={itemState.selected ? selectionRingWidth : 0}
+              savingLabel={savingLabel}
+              canvasEntryBlocked={artboardInteractionsBlocked}
+              hidePreview={itemState.isInlineEditingItem}
+              inlineEditPlaceholder={itemState.isInlineEditingItem}
+              inlineEditActive={itemState.isInlineEditingItem}
+              onDoubleClickItem={handleItemDoubleClick}
+              onStartMove={handleStartMove}
+            />
+          ))}
+        </div>
+
+        <div className="artboard-label-layer" aria-hidden="true">
+          {itemRenderStates.map((itemState) => (
+            <div
+              key={`${itemState.item.id}-label`}
+              data-artboard-label-for={itemState.item.id}
+              className={[
+                'artboard-item__label',
+                itemState.labelPlacement === 'outside-top-left'
+                  ? 'artboard-item__label--outside-top-left'
+                  : null,
+              ]
+                .filter(Boolean)
+                .join(' ')}
+              style={
+                {
+                  left: `${itemState.labelLeft}px`,
+                  top: `${itemState.labelTop}px`,
+                  '--artboard-label-outside-gap': `${LABEL_OUTSIDE_GAP_PX}px`,
+                } as CSSProperties
+              }
+            >
+              {itemState.item.name}
+            </div>
+          ))}
         </div>
       </div>
     </div>

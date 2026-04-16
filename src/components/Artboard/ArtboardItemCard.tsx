@@ -1,13 +1,12 @@
 import { memo, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import type { ArtboardItemV1 } from '@/artboard/types';
 
-type ArtboardItemLabelPlacement = 'inside' | 'outside-top-left';
-
 function buildItemClassName(args: {
   selected: boolean;
   isSavingItem: boolean;
   isTransforming: boolean;
   isInlineEditPlaceholder: boolean;
+  isInlineEditActive: boolean;
 }): string {
   const classNames = ['artboard-item'];
   if (args.selected) {
@@ -22,6 +21,9 @@ function buildItemClassName(args: {
   if (args.isInlineEditPlaceholder) {
     classNames.push('is-inline-edit-placeholder');
   }
+  if (args.isInlineEditActive) {
+    classNames.push('is-inline-edit-active');
+  }
   return classNames.join(' ');
 }
 
@@ -35,9 +37,8 @@ interface ArtboardItemCardProps {
   savingLabel: string;
   canvasEntryBlocked: boolean;
   hidePreview?: boolean;
-  hideLabel?: boolean;
-  labelPlacement?: ArtboardItemLabelPlacement;
   inlineEditPlaceholder?: boolean;
+  inlineEditActive?: boolean;
   onDoubleClickItem: (item: ArtboardItemV1) => void;
   onStartMove: (
     event: ReactPointerEvent<HTMLDivElement>,
@@ -53,9 +54,8 @@ export const ArtboardItemCard = memo(function ArtboardItemCard(
   const height = props.item.documentSize.height * props.transform.scale;
   const isTransforming = props.transform !== props.item.transform;
   const hidePreview = props.hidePreview === true;
-  const hideLabel = props.hideLabel === true;
-  const labelPlacement = props.labelPlacement ?? 'inside';
   const inlineEditPlaceholder = props.inlineEditPlaceholder === true;
+  const inlineEditActive = props.inlineEditActive === true;
   const itemStyle = {
     transform: `translate3d(${props.transform.x}px, ${props.transform.y}px, 0)`,
     width: `${width}px`,
@@ -72,6 +72,7 @@ export const ArtboardItemCard = memo(function ArtboardItemCard(
         isSavingItem: props.isSavingItem,
         isTransforming,
         isInlineEditPlaceholder: inlineEditPlaceholder,
+        isInlineEditActive: inlineEditActive,
       })}
       style={itemStyle}
       onDoubleClick={() => {
@@ -93,18 +94,6 @@ export const ArtboardItemCard = memo(function ArtboardItemCard(
       {props.isSavingItem ? (
         <div className="artboard-item__saving-indicator" aria-live="polite">
           {props.savingLabel}
-        </div>
-      ) : null}
-      {!hideLabel ? (
-        <div
-          className={[
-            'artboard-item__label',
-            labelPlacement === 'outside-top-left' ? 'artboard-item__label--outside-top-left' : null,
-          ]
-            .filter(Boolean)
-            .join(' ')}
-        >
-          {props.item.name}
         </div>
       ) : null}
     </div>

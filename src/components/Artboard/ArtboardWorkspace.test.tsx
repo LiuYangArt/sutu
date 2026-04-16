@@ -338,6 +338,20 @@ describe('ArtboardWorkspace', () => {
     expect(selectedItem.querySelector('.artboard-item__sync-indicator')).toBeNull();
     expect(selectedItem.querySelector('.artboard-item__scale-handle')).toBeNull();
   });
+  it('positions artboard labels in screen space while the board is zoomed', () => {
+    const board = createBoard();
+    board.viewport = { scale: 2, offsetX: 20, offsetY: 30 };
+    useArtboardStore.setState({ currentBoard: board });
+
+    const { container } = render(<ArtboardWorkspace />);
+    const item = container.querySelector('[data-artboard-item-id="item-1"]') as HTMLDivElement;
+    const label = container.querySelector('[data-artboard-label-for="item-1"]') as HTMLDivElement;
+
+    expect(item.querySelector('.artboard-item__label')).toBeNull();
+    expect(label).not.toBeNull();
+    expect(label.style.left).toBe('230px');
+    expect(label.style.top).toBe('280px');
+  });
 
   it('keeps other canvases visible while showing the active inline canvas border and external label', () => {
     primeStore();
@@ -364,12 +378,16 @@ describe('ArtboardWorkspace', () => {
     const inactiveItem = container.querySelector(
       '[data-artboard-item-id="item-2"]'
     ) as HTMLDivElement;
-    const activeLabel = activeItem.querySelector('.artboard-item__label') as HTMLDivElement;
+    const activeLabel = container.querySelector(
+      '[data-artboard-label-for="item-1"]'
+    ) as HTMLDivElement;
 
     expect(container.querySelector('.toolbar')).toBeNull();
     expect(activeItem.className).toContain('is-inline-edit-placeholder');
+    expect(activeItem.className).toContain('is-inline-edit-active');
     expect(activeItem.className).toContain('is-selected');
     expect(activeItem.querySelector('img')).toBeNull();
+    expect(activeItem.querySelector('.artboard-item__label')).toBeNull();
     expect(activeLabel).not.toBeNull();
     expect(activeLabel.className).toContain('artboard-item__label--outside-top-left');
     expect(activeItem.querySelector('.artboard-item__sync-indicator')).toBeNull();
