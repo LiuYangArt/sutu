@@ -249,6 +249,11 @@ function escapeXml(value: string): string {
     .replaceAll("'", '&#39;');
 }
 
+function resolveSnapshotPngDataUrl(bytes: ProjectDataV2['flattenedPngBytes']): string | null {
+  const normalizedBytes = bytes instanceof ArrayBuffer ? new Uint8Array(bytes) : bytes;
+  return bytesToDataUrl(normalizedBytes, 'image/png');
+}
+
 export function resolvePreviewDataUrl(args: {
   snapshot?: ProjectDataV2;
   fallbackTitle: string;
@@ -256,15 +261,14 @@ export function resolvePreviewDataUrl(args: {
   height: number;
   backgroundColor?: string;
 }): string {
-  const thumbnailBytes = args.snapshot?.thumbnailPngBytes;
-  const fromBytes = bytesToDataUrl(
-    thumbnailBytes instanceof Uint8Array
-      ? thumbnailBytes
-      : (thumbnailBytes as number[] | undefined),
-    'image/png'
-  );
-  if (fromBytes) {
-    return fromBytes;
+  const fromFlattened = resolveSnapshotPngDataUrl(args.snapshot?.flattenedPngBytes);
+  if (fromFlattened) {
+    return fromFlattened;
+  }
+
+  const fromThumbnail = resolveSnapshotPngDataUrl(args.snapshot?.thumbnailPngBytes);
+  if (fromThumbnail) {
+    return fromThumbnail;
   }
   return createArtboardPlaceholderDataUrl({
     title: args.fallbackTitle,

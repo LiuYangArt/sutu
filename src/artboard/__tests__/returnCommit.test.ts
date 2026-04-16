@@ -244,6 +244,47 @@ describe('returnCommit managed snapshot routing', () => {
       getCachedDesktopCanvasProjectData(boardPath, 'item-1')?.projectData.layers[0]?.layerPngBytes
     ).toEqual([1, 2, 3]);
   });
+
+  it('requests flattened preview bytes when building a return snapshot', async () => {
+    const boardPath = 'C:/boards/board.sutu';
+    const sourcePath = 'C:/boards/board.artboard/canvases/item-1.ora';
+    const state = createState(boardPath, sourcePath);
+    const testWindow = window as Window & {
+      __getLayerImageBytes?: () => Promise<number[]>;
+      __getThumbnailBytes?: () => Promise<number[]>;
+    };
+    mocks.buildCurrentProjectSnapshot.mockResolvedValue(createSnapshot());
+    testWindow.__getLayerImageBytes = async () => [1];
+    testWindow.__getThumbnailBytes = async () => [1];
+
+    try {
+      await startBackgroundReturnCommit({
+        get: () => state,
+        set: (partial) => {
+          Object.assign(state, partial);
+        },
+        runtime: 'tauri',
+        boardId: 'board-1',
+        itemId: 'item-1',
+        linkedSession: createLinkedSession(boardPath, sourcePath),
+        returnCommitSessionId: 'return_commit_1',
+        pendingResizeSync: null,
+        dirtyTileSnapshot: null,
+        persistBoard: vi.fn(async () => ({ saved: true })),
+        schedulePersistRetry: vi.fn(),
+      });
+    } finally {
+      delete testWindow.__getLayerImageBytes;
+      delete testWindow.__getThumbnailBytes;
+    }
+
+    expect(mocks.buildCurrentProjectSnapshot).toHaveBeenCalledWith({
+      includeThumbnail: true,
+      includeFlattenedImage: true,
+      includeLayerPngBytes: true,
+    });
+  });
+
   it('keeps managed snapshot clean for non-sutu desktop boards backed by source files', async () => {
     const boardPath = 'C:/boards/board.sutuboard';
     const sourcePath = 'C:/boards/board.artboard/canvases/item-1.ora';

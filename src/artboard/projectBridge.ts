@@ -464,6 +464,7 @@ export async function createBlankProjectSnapshot(args: {
     dpi: Math.max(1, Math.round(args.dpi)),
     layers: [rasterLayer],
     thumbnailPngBytes,
+    flattenedPngBytes: Array.from(layerPngBytes),
   };
 }
 

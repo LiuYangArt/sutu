@@ -403,7 +403,7 @@ export async function startBackgroundReturnCommit(args: {
       });
       snapshot = await buildCurrentProjectSnapshot({
         includeThumbnail: true,
-        includeFlattenedImage: false,
+        includeFlattenedImage: true,
         includeLayerPngBytes: true,
       });
       boardSnapshot = canUseTileNativeReturnCommit

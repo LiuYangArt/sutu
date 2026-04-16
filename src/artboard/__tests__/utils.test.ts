@@ -1,7 +1,29 @@
 import { describe, expect, it } from 'vitest';
-import { computeViewportForItemBounds, syncTransformForResize } from '@/artboard/utils';
+import {
+  computeViewportForItemBounds,
+  resolvePreviewDataUrl,
+  syncTransformForResize,
+} from '@/artboard/utils';
 
 describe('artboard resize sync', () => {
+  it('prefers flattened preview bytes over thumbnail bytes', () => {
+    const previewUrl = resolvePreviewDataUrl({
+      snapshot: {
+        width: 100,
+        height: 100,
+        dpi: 72,
+        layers: [],
+        thumbnailPngBytes: [1, 2, 3],
+        flattenedPngBytes: [4, 5, 6],
+      },
+      fallbackTitle: 'Preview',
+      width: 100,
+      height: 100,
+    });
+
+    expect(previewUrl).toBe('data:image/png;base64,BAUG');
+  });
+
   it('keeps the top-left anchor fixed when document size changes', () => {
     const transform = syncTransformForResize({
       transform: { x: 120, y: 80, scale: 1.5 },
