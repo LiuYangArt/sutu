@@ -68,9 +68,9 @@ export function activateLinkedCanvasEntry(args: {
   resolveProjectData: () => Promise<ResolvedCanvasProjectData | null>;
 }): string {
   const hydrationSessionId = createId('canvasHydration');
-  mountCanvasEntryShell(args.item, args.sourcePath);
+  mountCanvasEntryShell(args.item, args.sourcePath, { centerOnLoad: false });
   args.set({
-    appMode: 'canvas-edit',
+    appMode: 'artboard-inline-edit',
     linkedSession: args.linkedSession,
     pendingResizeSync: null,
     canvasEntryState: 'shell-ready',
@@ -88,6 +88,7 @@ export function activateLinkedCanvasEntry(args: {
       sessionId: hydrationSessionId,
       item: args.item,
       resolveProjectData: args.resolveProjectData,
+      centerOnLoad: false,
     });
   });
 

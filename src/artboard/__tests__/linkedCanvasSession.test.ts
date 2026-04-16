@@ -128,7 +128,7 @@ describe('activateLinkedCanvasEntry', () => {
 
     expect(mountCanvasEntryShell).toHaveBeenCalledTimes(1);
     expect(startCanvasHydrationJob).not.toHaveBeenCalled();
-    expect(state.appMode).toBe('canvas-edit');
+    expect(state.appMode).toBe('artboard-inline-edit');
     expect(state.canvasEntryState).toBe('shell-ready');
     expect(rafQueue).toHaveLength(1);
 

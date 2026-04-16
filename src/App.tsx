@@ -134,6 +134,9 @@ function App() {
     bridgeSettings,
   });
   const keepWarmCanvasMounted = useArtboardCanvasWarmup({ appMode, isReady });
+  const isCanvasDocumentMode = appMode === 'canvas-edit' || appMode === 'artboard-inline-edit';
+  const isArtboardSceneVisible =
+    appMode === 'artboard-browse' || appMode === 'artboard-inline-edit';
 
   useEffect(() => {
     logStartupTrace('app mounted');
@@ -535,7 +538,7 @@ function App() {
   }, [initDocument, restoreArtboardOnStartup, restoreOnStartup, settingsLoaded]);
 
   useEffect(() => {
-    if (!isReady || !settingsLoaded || appMode !== 'canvas-edit') return;
+    if (!isReady || !settingsLoaded || !isCanvasDocumentMode) return;
     if (!isTauri()) return;
     const intervalMs = Math.max(1, autosaveIntervalMinutes) * 60 * 1000;
     const timer = window.setInterval(() => {
@@ -545,10 +548,10 @@ function App() {
     return () => {
       window.clearInterval(timer);
     };
-  }, [appMode, isReady, settingsLoaded, autosaveIntervalMinutes, runAutoSaveTick]);
+  }, [isCanvasDocumentMode, isReady, settingsLoaded, autosaveIntervalMinutes, runAutoSaveTick]);
 
   useEffect(() => {
-    if (isTauri() || appMode !== 'canvas-edit') {
+    if (isTauri() || !isCanvasDocumentMode) {
       webDraftDirtySinceRef.current = null;
       return;
     }
@@ -559,11 +562,11 @@ function App() {
     if (webDraftDirtySinceRef.current === null) {
       webDraftDirtySinceRef.current = Date.now();
     }
-  }, [appMode, isDocumentDirty]);
+  }, [isCanvasDocumentMode, isDocumentDirty]);
 
   useEffect(() => {
     if (
-      appMode !== 'canvas-edit' ||
+      !isCanvasDocumentMode ||
       !isReady ||
       !settingsLoaded ||
       isTauri() ||
@@ -620,7 +623,7 @@ function App() {
       }
     };
   }, [
-    appMode,
+    isCanvasDocumentMode,
     isReady,
     settingsLoaded,
     isDocumentDirty,
@@ -916,40 +919,43 @@ function App() {
   }
 
   const shouldRenderCanvasWorkspace =
-    appMode === 'canvas-edit' ||
+    isCanvasDocumentMode ||
     (appMode === 'artboard-browse' &&
       ((currentBoard !== null && keepWarmCanvasMounted) || returnCommitState !== 'idle'));
+  const shouldRenderCanvasChrome = isCanvasDocumentMode;
+  const isInlineCanvasWorkspace = appMode === 'artboard-inline-edit';
   const isBackgroundCanvasWorkspace = appMode === 'artboard-browse' && shouldRenderCanvasWorkspace;
 
   return (
     <div className="app">
-      {[
-        appMode === 'artboard-browse' ? <ArtboardWorkspace key="artboard-workspace" /> : null,
-        appMode === 'canvas-edit' ? (
-          <Suspense key="canvas-toolbar" fallback={null}>
-            <LazyToolbar />
-          </Suspense>
-        ) : null,
-        shouldRenderCanvasWorkspace ? (
+      {shouldRenderCanvasChrome ? (
+        <Suspense fallback={null}>
+          <LazyToolbar />
+        </Suspense>
+      ) : null}
+      <div className="workspace-stage">
+        {isArtboardSceneVisible ? <ArtboardWorkspace /> : null}
+        {shouldRenderCanvasWorkspace ? (
           <AppCanvasWorkspace
-            key="canvas-workspace"
             isBackground={isBackgroundCanvasWorkspace}
+            isOverlay={isInlineCanvasWorkspace}
             linkedSession={linkedSession}
             canvasEntryState={canvasEntryState}
             canvasHydrationError={canvasHydrationError}
+            presentationMode={isInlineCanvasWorkspace ? 'artboard-inline' : 'standalone'}
           />
-        ) : null,
-        appMode === 'canvas-edit' ? (
-          <Suspense key="canvas-left-toolbar" fallback={null}>
-            <LazyLeftToolbar />
-          </Suspense>
-        ) : null,
-        appMode === 'canvas-edit' ? (
-          <Suspense key="canvas-right-panel" fallback={null}>
-            <LazyRightPanel />
-          </Suspense>
-        ) : null,
-      ]}
+        ) : null}
+      </div>
+      {shouldRenderCanvasChrome ? (
+        <Suspense fallback={null}>
+          <LazyLeftToolbar />
+        </Suspense>
+      ) : null}
+      {shouldRenderCanvasChrome ? (
+        <Suspense fallback={null}>
+          <LazyRightPanel />
+        </Suspense>
+      ) : null}
       <AppOverlays
         showPatternLibrary={showPatternLibrary}
         setShowPatternLibrary={setShowPatternLibrary}

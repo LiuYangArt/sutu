@@ -7,6 +7,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { Grid3x3, Magnet, PencilLine, Plus, Trash2 } from 'lucide-react';
+import { isShortcutEventConsumed } from '@/commands/runtime';
 import { AppMenu } from '@/components/Toolbar';
 import { ArtboardItemCard } from '@/components/Artboard/ArtboardItemCard';
 import { useArtboardStore } from '@/stores/artboard';
@@ -20,13 +21,10 @@ import { hasExceededArtboardItemDragThreshold } from '@/components/Artboard/inte
 import type { ArtboardItemV1, ArtboardViewportState } from '@/artboard/types';
 import {
   collectMoveSnap,
-  collectScaleSnap,
   computeZoomedViewport,
   createMoveSnapTargetCache,
-  createScaleSnapTargetCache,
   type GuideLine,
   type MoveSnapTargetCache,
-  type ScaleSnapTargetCache,
 } from '@/artboard/interactionRuntime';
 import {
   finishArtboardFlow,
@@ -57,18 +55,6 @@ type InteractionState =
       startTransform: ArtboardItemV1['transform'];
       dragActivated: boolean;
       snapTargets: MoveSnapTargetCache;
-    }
-  | {
-      kind: 'scale-item';
-      pointerId: number;
-      itemId: string;
-      item: ArtboardItemV1;
-      originX: number;
-      originY: number;
-      startTransform: ArtboardItemV1['transform'];
-      documentWidth: number;
-      documentHeight: number;
-      snapTargets: ScaleSnapTargetCache;
     }
   | {
       kind: 'zoom-drag';
@@ -107,12 +93,23 @@ function normalizeViewport(viewport: ArtboardViewportState): ArtboardViewportSta
   };
 }
 
+function isEditableKeyboardTarget(target: EventTarget | null): boolean {
+  if (target instanceof HTMLInputElement) {
+    return true;
+  }
+  if (target instanceof HTMLTextAreaElement) {
+    return true;
+  }
+  return target instanceof HTMLElement && target.isContentEditable;
+}
+
 export function ArtboardWorkspace(): JSX.Element {
   const { t } = useI18n();
+  const appMode = useArtboardStore((s) => s.appMode);
   const board = useArtboardStore((s) => s.currentBoard);
+  const linkedSession = useArtboardStore((s) => s.linkedSession);
   const selectedItemId = useArtboardStore((s) => s.selectedItemId);
   const previewUrls = useArtboardStore((s) => s.previewUrls);
-  const itemSyncStatuses = useArtboardStore((s) => s.itemSyncStatuses);
   const setWorkspaceSize = useArtboardStore((s) => s.setWorkspaceSize);
   const setViewport = useArtboardStore((s) => s.setViewport);
   const selectItem = useArtboardStore((s) => s.selectItem);
@@ -143,6 +140,7 @@ export function ArtboardWorkspace(): JSX.Element {
   const wheelCursorRef = useRef({ clientX: 0, clientY: 0 });
   const returnFlowBlockKeyRef = useRef<string | null>(null);
   const [guides, setGuides] = useState<GuideLine[]>([]);
+  const [spacePressed, setSpacePressed] = useState(false);
   const [transientItemTransforms, setTransientItemTransforms] = useState<TransientItemTransformMap>(
     {}
   );
@@ -150,6 +148,8 @@ export function ArtboardWorkspace(): JSX.Element {
     null
   );
   const canvasEntryBlocked = canvasEntryState === 'persisting-board';
+  const inlineEditActive = appMode === 'artboard-inline-edit';
+  const artboardInteractionsBlocked = canvasEntryBlocked || inlineEditActive;
   useEffect(() => {
     const activeReturnFlowId = getActiveArtboardFlowId('return-to-board');
     if (!activeReturnFlowId) {
@@ -240,7 +240,7 @@ export function ArtboardWorkspace(): JSX.Element {
   );
 
   const commitItemTransform = useCallback(
-    (itemId: string, interactionKind: 'move-item' | 'scale-item') => {
+    (itemId: string) => {
       const transform = transientItemTransformsRef.current[itemId];
       clearTransientItemTransform(itemId);
       if (!transform) {
@@ -248,7 +248,7 @@ export function ArtboardWorkspace(): JSX.Element {
       }
       const finishCommitPerf = startArtboardPerf('browse commit transform', {
         item_id: itemId,
-        interaction: interactionKind,
+        interaction: 'move-item',
       });
       updateItemTransform(itemId, transform);
       finishCommitPerf({ status: 'committed' });
@@ -341,6 +341,49 @@ export function ArtboardWorkspace(): JSX.Element {
     }
     wheelDeltaRef.current = 0;
   }, [board?.boardId]);
+  useEffect(() => {
+    if (!inlineEditActive) {
+      return;
+    }
+    interactionRef.current = null;
+    setGuides([]);
+    flushTransientRuntime();
+  }, [flushTransientRuntime, inlineEditActive]);
+
+  useEffect(() => {
+    if (appMode !== 'artboard-browse') {
+      setSpacePressed(false);
+      return;
+    }
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.code !== 'Space' || event.repeat || isEditableKeyboardTarget(event.target)) {
+        return;
+      }
+      event.preventDefault();
+      setSpacePressed(true);
+    };
+
+    const handleKeyUp = (event: KeyboardEvent) => {
+      if (event.code !== 'Space') {
+        return;
+      }
+      setSpacePressed(false);
+    };
+
+    const handleBlur = () => {
+      setSpacePressed(false);
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keyup', handleKeyUp);
+    window.addEventListener('blur', handleBlur);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('blur', handleBlur);
+    };
+  }, [appMode]);
 
   const backgroundColor = useMemo(() => {
     switch (canvasBackground) {
@@ -415,7 +458,7 @@ export function ArtboardWorkspace(): JSX.Element {
         commitViewport(interaction.kind);
         return;
       }
-      commitItemTransform(interaction.itemId, interaction.kind);
+      commitItemTransform(interaction.itemId);
     };
 
     const handlePointerMove = (event: PointerEvent) => {
@@ -511,30 +554,6 @@ export function ArtboardWorkspace(): JSX.Element {
         finishFramePerf({ status: 'transient' });
         return;
       }
-
-      const deltaX = boardPoint.x - interaction.originX;
-      const deltaY = boardPoint.y - interaction.originY;
-      const dominantDelta = Math.max(
-        deltaX / interaction.documentWidth,
-        deltaY / interaction.documentHeight
-      );
-      const finishFramePerf = startArtboardPerf('browse move frame', {
-        item_id: interaction.itemId,
-        interaction: 'scale-item',
-        item_count: currentBoard.items.length,
-      });
-      const snappedScale = collectScaleSnap({
-        item: { documentSize: interaction.item.documentSize },
-        snapTargets: interaction.snapTargets,
-        nextScale: Math.max(0.1, interaction.startTransform.scale + dominantDelta),
-        snapEnabled: currentBoard.snapEnabled,
-      });
-      setTransientItemTransform(interaction.itemId, {
-        ...interaction.startTransform,
-        scale: snappedScale,
-      });
-      setGuides([]);
-      finishFramePerf({ status: 'transient' });
     };
 
     const handlePointerUp = (event: PointerEvent) => {
@@ -638,6 +657,37 @@ export function ArtboardWorkspace(): JSX.Element {
     void enterSelectedCanvas();
   }, [enterSelectedCanvas, flushTransientRuntime]);
 
+  useEffect(() => {
+    if (appMode !== 'artboard-browse') {
+      return;
+    }
+
+    const handleEnterKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.code !== 'Enter' ||
+        event.repeat ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey ||
+        isEditableKeyboardTarget(event.target) ||
+        isShortcutEventConsumed(event)
+      ) {
+        return;
+      }
+      if (!selectedItemId || artboardInteractionsBlocked) {
+        return;
+      }
+      event.preventDefault();
+      void handleEnterSelectedCanvas();
+    };
+
+    window.addEventListener('keydown', handleEnterKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleEnterKeyDown);
+    };
+  }, [appMode, artboardInteractionsBlocked, handleEnterSelectedCanvas, selectedItemId]);
+
   const handleToggleSnap = useCallback(() => {
     flushTransientRuntime();
     toggleSnap();
@@ -649,8 +699,13 @@ export function ArtboardWorkspace(): JSX.Element {
   }, [flushTransientRuntime, toggleGrid]);
 
   const handleCanvasPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (canvasEntryBlocked) return;
-    if (event.button === 2 || (event.button === 0 && event.altKey && event.shiftKey)) {
+    if (artboardInteractionsBlocked) {
+      return;
+    }
+    if (
+      event.button === 2 ||
+      (event.button === 0 && (spacePressed || (event.altKey && event.shiftKey)))
+    ) {
       event.preventDefault();
       flushTransientRuntime();
       selectItem(null);
@@ -687,9 +742,21 @@ export function ArtboardWorkspace(): JSX.Element {
     ) => {
       event.stopPropagation();
       event.preventDefault();
+      const viewport = getRenderViewport();
+      if (spacePressed && viewport) {
+        flushTransientRuntime();
+        selectItem(null);
+        interactionRef.current = {
+          kind: 'pan',
+          pointerId: event.pointerId,
+          originClientX: event.clientX,
+          originClientY: event.clientY,
+          viewport,
+        };
+        return;
+      }
       selectItem(item.id);
       const rect = containerRef.current?.getBoundingClientRect();
-      const viewport = getRenderViewport();
       const currentBoard = boardRef.current;
       if (!rect || !viewport || !currentBoard) {
         return;
@@ -716,41 +783,7 @@ export function ArtboardWorkspace(): JSX.Element {
         snapTargets: createMoveSnapTargetCache(currentBoard.items, item.id),
       };
     },
-    [getRenderViewport, selectItem]
-  );
-
-  const handleStartScale = useCallback(
-    (
-      event: ReactPointerEvent<HTMLButtonElement>,
-      item: ArtboardItemV1,
-      transform: ArtboardItemV1['transform']
-    ) => {
-      const rect = containerRef.current?.getBoundingClientRect();
-      const viewport = getRenderViewport();
-      const currentBoard = boardRef.current;
-      if (!rect || !viewport || !currentBoard) return;
-      const point = toBoardPoint(
-        event.clientX,
-        event.clientY,
-        rect,
-        viewport.scale,
-        viewport.offsetX,
-        viewport.offsetY
-      );
-      interactionRef.current = {
-        kind: 'scale-item',
-        pointerId: event.pointerId,
-        itemId: item.id,
-        item,
-        originX: point.x,
-        originY: point.y,
-        startTransform: { ...transform },
-        documentWidth: item.documentSize.width,
-        documentHeight: item.documentSize.height,
-        snapTargets: createScaleSnapTargetCache(currentBoard.items, item.id),
-      };
-    },
-    [getRenderViewport]
+    [flushTransientRuntime, getRenderViewport, selectItem, spacePressed]
   );
 
   if (!board) {
@@ -764,72 +797,74 @@ export function ArtboardWorkspace(): JSX.Element {
 
   return (
     <div className="artboard-shell">
-      <header className="toolbar">
-        <AppMenu />
+      {!inlineEditActive ? (
+        <header className="toolbar">
+          <AppMenu />
 
-        <div className="toolbar-divider" />
+          <div className="toolbar-divider" />
 
-        <div className="toolbar-section">
-          <button
-            className="tool-option-btn tool-option-btn--with-icon"
-            onClick={handleCreateCanvas}
-            disabled={canvasEntryBlocked}
-            title={t('artboard.toolbar.newCanvas')}
-          >
-            <Plus size={16} />
-            <span>{t('artboard.toolbar.newCanvas')}</span>
-          </button>
-          <button
-            className="tool-option-btn tool-option-btn--with-icon"
-            onClick={handleDeleteSelected}
-            disabled={!selectedItemId || canvasEntryBlocked}
-            title={t('artboard.toolbar.delete')}
-          >
-            <Trash2 size={16} />
-            <span>{t('artboard.toolbar.delete')}</span>
-          </button>
-          <button
-            className="tool-option-btn tool-option-btn--with-icon"
-            onClick={handleEnterSelectedCanvas}
-            disabled={!selectedItemId || canvasEntryBlocked}
-            title={t('artboard.toolbar.editCanvas')}
-          >
-            <PencilLine size={16} />
-            <span>{t('artboard.toolbar.editCanvas')}</span>
-          </button>
-        </div>
-
-        <div className="toolbar-spacer" />
-
-        <div className="toolbar-section">
-          <button
-            className={`tool-option-btn tool-option-btn--with-icon ${board.snapEnabled ? 'active' : ''}`}
-            onClick={handleToggleSnap}
-            disabled={canvasEntryBlocked}
-            title={t('artboard.toolbar.snap')}
-          >
-            <Magnet size={16} />
-            <span>{t('artboard.toolbar.snap')}</span>
-          </button>
-          <button
-            className={`tool-option-btn tool-option-btn--with-icon ${board.gridEnabled ? 'active' : ''}`}
-            onClick={handleToggleGrid}
-            disabled={canvasEntryBlocked}
-            title={t('artboard.toolbar.grid')}
-          >
-            <Grid3x3 size={16} />
-            <span>{t('artboard.toolbar.grid')}</span>
-          </button>
-        </div>
-
-        <div className="toolbar-divider" />
-
-        <div className="toolbar-section">
-          <div className="toolbar-zoom-readout artboard-toolbar__zoom">
-            {Math.round(renderViewport.scale * 100)}%
+          <div className="toolbar-section">
+            <button
+              className="tool-option-btn tool-option-btn--with-icon"
+              onClick={handleCreateCanvas}
+              disabled={canvasEntryBlocked}
+              title={t('artboard.toolbar.newCanvas')}
+            >
+              <Plus size={16} />
+              <span>{t('artboard.toolbar.newCanvas')}</span>
+            </button>
+            <button
+              className="tool-option-btn tool-option-btn--with-icon"
+              onClick={handleDeleteSelected}
+              disabled={!selectedItemId || canvasEntryBlocked}
+              title={t('artboard.toolbar.delete')}
+            >
+              <Trash2 size={16} />
+              <span>{t('artboard.toolbar.delete')}</span>
+            </button>
+            <button
+              className="tool-option-btn tool-option-btn--with-icon"
+              onClick={handleEnterSelectedCanvas}
+              disabled={!selectedItemId || canvasEntryBlocked}
+              title={t('artboard.toolbar.editCanvas')}
+            >
+              <PencilLine size={16} />
+              <span>{t('artboard.toolbar.editCanvas')}</span>
+            </button>
           </div>
-        </div>
-      </header>
+
+          <div className="toolbar-spacer" />
+
+          <div className="toolbar-section">
+            <button
+              className={`tool-option-btn tool-option-btn--with-icon ${board.snapEnabled ? 'active' : ''}`}
+              onClick={handleToggleSnap}
+              disabled={canvasEntryBlocked}
+              title={t('artboard.toolbar.snap')}
+            >
+              <Magnet size={16} />
+              <span>{t('artboard.toolbar.snap')}</span>
+            </button>
+            <button
+              className={`tool-option-btn tool-option-btn--with-icon ${board.gridEnabled ? 'active' : ''}`}
+              onClick={handleToggleGrid}
+              disabled={canvasEntryBlocked}
+              title={t('artboard.toolbar.grid')}
+            >
+              <Grid3x3 size={16} />
+              <span>{t('artboard.toolbar.grid')}</span>
+            </button>
+          </div>
+
+          <div className="toolbar-divider" />
+
+          <div className="toolbar-section">
+            <div className="toolbar-zoom-readout artboard-toolbar__zoom">
+              {Math.round(renderViewport.scale * 100)}%
+            </div>
+          </div>
+        </header>
+      ) : null}
 
       <div
         ref={containerRef}
@@ -865,9 +900,10 @@ export function ArtboardWorkspace(): JSX.Element {
           ))}
 
           {board.items.map((item) => {
-            const selected = item.id === selectedItemId;
+            const isInlineEditingItem = inlineEditActive && linkedSession?.itemId === item.id;
+            const selected =
+              isInlineEditingItem || (!inlineEditActive && item.id === selectedItemId);
             const previewUrl = previewUrls[item.id];
-            const syncStatus = itemSyncStatuses[item.id] ?? null;
             const isSavingItem = returnCommitState !== 'idle' && returnCommitItemId === item.id;
             const transform = transientItemTransforms[item.id] ?? item.transform;
             return (
@@ -877,14 +913,15 @@ export function ArtboardWorkspace(): JSX.Element {
                 transform={transform}
                 selected={selected}
                 previewUrl={previewUrl}
-                syncStatus={syncStatus}
                 isSavingItem={isSavingItem}
                 selectionRingWidth={selected ? selectionRingWidth : 0}
                 savingLabel={savingLabel}
-                canvasEntryBlocked={canvasEntryBlocked}
+                canvasEntryBlocked={artboardInteractionsBlocked}
+                hidePreview={isInlineEditingItem}
+                labelPlacement={isInlineEditingItem ? 'outside-top-left' : 'inside'}
+                inlineEditPlaceholder={isInlineEditingItem}
                 onDoubleClickItem={handleItemDoubleClick}
                 onStartMove={handleStartMove}
-                onStartScale={handleStartScale}
               />
             );
           })}

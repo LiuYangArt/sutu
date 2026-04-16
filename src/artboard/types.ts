@@ -1,7 +1,7 @@
 import type { CanvasAnchor, FileFormat } from '@/stores/document';
 import type { ProjectDataV2, RasterTransportCodec } from '@/platform/formats/types';
 
-export type AppMode = 'canvas-edit' | 'artboard-browse';
+export type AppMode = 'canvas-edit' | 'artboard-browse' | 'artboard-inline-edit';
 
 export type ArtboardRuntimeStorageKind = 'desktop-file' | 'web-managed';
 export type ArtboardItemRuntimeKind = 'desktop-file' | 'web-managed' | 'web-imported-file';

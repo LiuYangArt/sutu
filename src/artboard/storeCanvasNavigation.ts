@@ -411,7 +411,6 @@ export async function returnToBoardAction(args: {
       appMode: 'artboard-browse',
       currentBoard: {
         ...board,
-        viewport: linkedSession.viewport,
         lastOpenedItemId: item.id,
       },
       selectedItemId: item.id,
@@ -450,7 +449,6 @@ export async function returnToBoardAction(args: {
     appMode: 'artboard-browse',
     currentBoard: {
       ...board,
-      viewport: linkedSession.viewport,
       lastOpenedItemId: item.id,
     },
     selectedItemId: item.id,

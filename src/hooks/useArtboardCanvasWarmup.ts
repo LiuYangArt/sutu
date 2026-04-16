@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { preloadLazyCanvas } from '@/appLazyComponents';
 
 export function useArtboardCanvasWarmup(args: {
-  appMode: 'canvas-edit' | 'artboard-browse';
+  appMode: 'canvas-edit' | 'artboard-browse' | 'artboard-inline-edit';
   isReady: boolean;
 }): boolean {
   const [keepWarmCanvasMounted, setKeepWarmCanvasMounted] = useState(false);

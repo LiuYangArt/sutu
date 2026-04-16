@@ -18,7 +18,7 @@ function createSession(
 }
 
 describe('artboard startup helpers', () => {
-  it('prefers canvas-edit when a linked canvas session exists', () => {
+  it('prefers inline edit when a linked canvas session exists', () => {
     const session = createSession({
       linkedSession: {
         version: 1,
@@ -36,7 +36,7 @@ describe('artboard startup helpers', () => {
     });
 
     expect(hasPersistedArtboardStartupTarget(session)).toBe(true);
-    expect(resolveStartupArtboardAppMode(session)).toBe('canvas-edit');
+    expect(resolveStartupArtboardAppMode(session)).toBe('artboard-inline-edit');
   });
 
   it('uses artboard-browse when only a recent board is persisted', () => {

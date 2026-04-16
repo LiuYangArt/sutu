@@ -317,6 +317,7 @@ function shouldPreserveNavigationState(
   return (
     state.linkedSession !== null ||
     state.appMode === 'canvas-edit' ||
+    state.appMode === 'artboard-inline-edit' ||
     state.returnCommitState !== 'idle'
   );
 }
@@ -1005,7 +1006,15 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
       offsetX: roundBoardValue(viewport.offsetX),
       offsetY: roundBoardValue(viewport.offsetY),
     };
-    set({ currentBoard: { ...state.currentBoard, viewport: nextViewport } });
+    set({
+      currentBoard: { ...state.currentBoard, viewport: nextViewport },
+      linkedSession: state.linkedSession
+        ? {
+            ...state.linkedSession,
+            viewport: nextViewport,
+          }
+        : state.linkedSession,
+    });
   },
   panViewport: (deltaX, deltaY) => {
     const state = get();

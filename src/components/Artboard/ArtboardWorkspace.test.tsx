@@ -82,12 +82,19 @@ function primeStore() {
   const setWorkspaceSize = vi.fn();
   const setViewport = vi.fn();
   const updateItemTransform = vi.fn();
+  const enterSelectedCanvas = vi.fn(async () => true);
   useArtboardStore.setState({
+    appMode: 'artboard-browse',
     currentBoard: createBoard(),
+    linkedSession: null,
     selectedItemId: 'item-1',
-    previewUrls: {},
+    previewUrls: {
+      'item-1': 'blob:preview-1',
+      'item-2': 'blob:preview-2',
+    },
     itemSyncStatuses: {},
     canvasEntryState: 'idle',
+    canvasHydrationError: null,
     returnCommitState: 'idle',
     returnCommitItemId: null,
     returnCommitSessionId: null,
@@ -97,7 +104,7 @@ function primeStore() {
     selectItem: vi.fn(),
     createCanvasFromBoard: vi.fn(async () => true),
     deleteSelected: vi.fn(async () => true),
-    enterSelectedCanvas: vi.fn(async () => true),
+    enterSelectedCanvas,
     toggleSnap: vi.fn(),
     toggleGrid: vi.fn(),
   });
@@ -105,6 +112,7 @@ function primeStore() {
     setWorkspaceSize,
     setViewport,
     updateItemTransform,
+    enterSelectedCanvas,
   };
 }
 
@@ -124,6 +132,15 @@ function dispatchPointerEvent(
     value: init.pointerId,
   });
   target.dispatchEvent(event);
+}
+function dispatchKeyboardEvent(type: 'keydown' | 'keyup', init: { code: string }) {
+  const event = new KeyboardEvent(type, {
+    bubbles: true,
+    cancelable: true,
+    code: init.code,
+    key: init.code === 'Space' ? ' ' : init.code,
+  });
+  window.dispatchEvent(event);
 }
 
 describe('ArtboardWorkspace', () => {
@@ -235,6 +252,129 @@ describe('ArtboardWorkspace', () => {
       'item-1',
       expect.objectContaining({ x: 140, y: 170, scale: 1 })
     );
+  });
+  it('starts viewport pan with Space plus drag even when the pointer starts on a canvas item', () => {
+    const { setViewport, updateItemTransform } = primeStore();
+    const { container } = render(<ArtboardWorkspace />);
+    const canvas = container.querySelector('.artboard-canvas') as HTMLDivElement;
+    const item = container.querySelector('[data-artboard-item-id="item-1"]') as HTMLDivElement;
+
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({
+      x: 0,
+      y: 0,
+      left: 0,
+      top: 0,
+      right: 1280,
+      bottom: 720,
+      width: 1280,
+      height: 720,
+      toJSON: () => ({}),
+    } as DOMRect);
+
+    act(() => {
+      dispatchKeyboardEvent('keydown', { code: 'Space' });
+    });
+
+    act(() => {
+      dispatchPointerEvent(item, 'pointerdown', {
+        button: 0,
+        pointerId: 11,
+        clientX: 40,
+        clientY: 60,
+      });
+      dispatchPointerEvent(window, 'pointermove', {
+        pointerId: 11,
+        clientX: 90,
+        clientY: 110,
+      });
+      dispatchPointerEvent(window, 'pointerup', {
+        pointerId: 11,
+      });
+    });
+
+    act(() => {
+      dispatchKeyboardEvent('keyup', { code: 'Space' });
+    });
+
+    expect(updateItemTransform).not.toHaveBeenCalled();
+    expect(setViewport).toHaveBeenCalledTimes(1);
+    expect(setViewport).toHaveBeenCalledWith({
+      scale: 1,
+      offsetX: 70,
+      offsetY: 80,
+    });
+  });
+  it('enters canvas edit when a canvas is selected and Enter is pressed in artboard browse', () => {
+    const { enterSelectedCanvas } = primeStore();
+    const { container } = render(<ArtboardWorkspace />);
+    const item = container.querySelector('[data-artboard-item-id="item-1"]') as HTMLDivElement;
+
+    act(() => {
+      dispatchPointerEvent(item, 'pointerdown', {
+        button: 0,
+        pointerId: 21,
+        clientX: 40,
+        clientY: 60,
+      });
+      dispatchPointerEvent(window, 'pointerup', {
+        pointerId: 21,
+      });
+    });
+
+    act(() => {
+      dispatchKeyboardEvent('keydown', { code: 'Enter' });
+    });
+
+    expect(enterSelectedCanvas).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not render sync dots or scale handles for artboard selections', () => {
+    const { container } = render(<ArtboardWorkspace />);
+    const selectedItem = container.querySelector(
+      '[data-artboard-item-id="item-1"]'
+    ) as HTMLDivElement;
+
+    expect(selectedItem.className).toContain('is-selected');
+    expect(selectedItem.querySelector('.artboard-item__sync-indicator')).toBeNull();
+    expect(selectedItem.querySelector('.artboard-item__scale-handle')).toBeNull();
+  });
+
+  it('keeps other canvases visible while showing the active inline canvas border and external label', () => {
+    primeStore();
+    useArtboardStore.setState({
+      appMode: 'artboard-inline-edit',
+      linkedSession: {
+        boardId: 'board-test',
+        boardPath: 'C:/boards/board.sutu',
+        itemId: 'item-1',
+        viewport: { scale: 1, offsetX: 20, offsetY: 30 },
+        selectedItemId: 'item-1',
+        storageKind: 'desktop-file',
+        sourcePath: 'C:/boards/item-1.ora',
+        sourceWebObjectId: null,
+        sourceFormat: 'ora',
+        isBoardTempPath: false,
+      },
+    });
+
+    const { container } = render(<ArtboardWorkspace />);
+    const activeItem = container.querySelector(
+      '[data-artboard-item-id="item-1"]'
+    ) as HTMLDivElement;
+    const inactiveItem = container.querySelector(
+      '[data-artboard-item-id="item-2"]'
+    ) as HTMLDivElement;
+    const activeLabel = activeItem.querySelector('.artboard-item__label') as HTMLDivElement;
+
+    expect(container.querySelector('.toolbar')).toBeNull();
+    expect(activeItem.className).toContain('is-inline-edit-placeholder');
+    expect(activeItem.className).toContain('is-selected');
+    expect(activeItem.querySelector('img')).toBeNull();
+    expect(activeLabel).not.toBeNull();
+    expect(activeLabel.className).toContain('artboard-item__label--outside-top-left');
+    expect(activeItem.querySelector('.artboard-item__sync-indicator')).toBeNull();
+    expect(activeItem.querySelector('.artboard-item__scale-handle')).toBeNull();
+    expect(inactiveItem.querySelector('img')).not.toBeNull();
   });
 
   it('keeps browse dragging interactive while a return commit is still saving', () => {

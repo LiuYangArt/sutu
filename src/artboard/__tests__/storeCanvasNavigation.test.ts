@@ -475,6 +475,37 @@ describe('storeCanvasNavigation returnToBoardAction', () => {
     expect(state.linkedSession).toBeNull();
     expect(mocks.startBackgroundReturnCommit).not.toHaveBeenCalled();
   });
+  it('preserves the current board viewport instead of restoring the enter-time linked viewport', async () => {
+    mocks.canUseReturnFastPath.mockReturnValue(true);
+    const state = createState();
+    if (!state.currentBoard || !state.linkedSession) {
+      throw new Error('Missing board navigation state');
+    }
+    state.currentBoard = {
+      ...state.currentBoard,
+      viewport: { scale: 1.75, offsetX: 222, offsetY: 333 },
+    };
+    state.linkedSession = {
+      ...state.linkedSession,
+      viewport: { scale: 2, offsetX: 30, offsetY: 40 },
+    };
+
+    const returned = await returnToBoardAction({
+      get: () => state,
+      set: (partial: Partial<TestCanvasState>) => {
+        Object.assign(state, partial);
+      },
+      persistCurrentBoardState: vi.fn(async () => true),
+      schedulePersistRetry: vi.fn(),
+    });
+
+    expect(returned).toBe(true);
+    expect(state.currentBoard?.viewport).toEqual({
+      scale: 1.75,
+      offsetX: 222,
+      offsetY: 333,
+    });
+  });
 
   it('switches to artboard immediately and starts the background return commit without prebuilding', async () => {
     const state = createState();

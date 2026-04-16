@@ -42,6 +42,12 @@
   user-select: none;
 }
 
+.artboard-item.is-inline-edit-placeholder {
+  border-color: transparent;
+  box-shadow: none;
+  background: transparent;
+}
+
 .artboard-item img {
   display: block;
   width: 100%;
@@ -99,53 +105,23 @@
   position: absolute;
   left: 10px;
   top: 10px;
+  z-index: 2;
   padding: 4px 8px;
   border-radius: 999px;
   background: rgba(0, 0, 0, 0.56);
   color: #ffffff;
   font-size: 11px;
   letter-spacing: 0.02em;
+  white-space: nowrap;
 }
 
-.artboard-item.is-retrying {
-  border-color: rgba(247, 149, 37, 0.78);
+.artboard-item__label--outside-top-left {
+  left: 0;
+  top: 0;
+  transform: translateY(calc(-100% - 8px));
 }
 
-.artboard-item.is-unsynced {
-  border-color: rgba(235, 87, 87, 0.82);
-}
 
-.artboard-item__sync-indicator {
-  position: absolute;
-  top: 12px;
-  right: 12px;
-  width: 12px;
-  height: 12px;
-  border-radius: 999px;
-  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.28);
-  pointer-events: none;
-}
-
-.artboard-item__sync-indicator--retrying {
-  background: #f79525;
-}
-
-.artboard-item__sync-indicator--unsynced {
-  background: #eb5757;
-}
-.artboard-item__scale-handle {
-  position: absolute;
-  right: -8px;
-  bottom: -8px;
-  width: 18px;
-  height: 18px;
-  padding: 0;
-  border-radius: 999px;
-  border: 2px solid #ffffff;
-  background: #137fec;
-  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.35);
-  cursor: nwse-resize;
-}
 
 .artboard-guide {
   position: absolute;
