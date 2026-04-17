@@ -18,6 +18,14 @@ const WORKSPACE_DB_FILE_NAME: &str = "workspace.db";
 const DEFAULT_AUTOSAVE_CHECKPOINT_KEEP_COUNT: usize = 3;
 const MAX_AUTOSAVE_CHECKPOINT_KEEP_COUNT: usize = 10;
 
+type CheckpointProjectRecord = (
+    WorkspaceCheckpointReason,
+    i64,
+    Option<String>,
+    Option<FileFormat>,
+    ProjectDataCore,
+);
+
 pub fn save_workspace_checkpoint(
     request: WorkspaceCheckpointSaveRequest,
 ) -> Result<WorkspaceCheckpointSaveResult, String> {
@@ -592,16 +600,7 @@ fn load_workspace_checkpoint_from_path(
 fn load_checkpoint_project(
     connection: &Connection,
     checkpoint_id: &str,
-) -> Result<
-    (
-        WorkspaceCheckpointReason,
-        i64,
-        Option<String>,
-        Option<FileFormat>,
-        ProjectDataCore,
-    ),
-    String,
-> {
+) -> Result<CheckpointProjectRecord, String> {
     let (
         reason_raw,
         created_at_ms,

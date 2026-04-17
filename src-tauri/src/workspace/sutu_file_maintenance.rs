@@ -208,6 +208,5 @@ pub(super) fn delete_orphan_tile_blobs(tx: &Transaction<'_>) -> Result<usize, St
         ",
         [],
     )
-    .map(|rows| rows as usize)
     .map_err(|err| err.to_string())
 }

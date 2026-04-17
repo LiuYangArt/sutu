@@ -253,17 +253,20 @@ fn load_canvas_layer_raster_payloads(
     for row in rows {
         let (layer_id, layer_blob_id, offset_x, offset_y, has_tile_heads) =
             row.map_err(|err| err.to_string())?;
-        if let Some(payload) = load_layer_raster_payload(
-            connection,
+        let context = LayerCanvasLoadContext {
             item_id,
-            layer_id.as_str(),
             canvas_width,
             canvas_height,
+        };
+        let source = LayerRasterSource {
+            layer_id: layer_id.as_str(),
             offset_x,
             offset_y,
-            layer_blob_id.as_deref(),
-            has_tile_heads,
-        )? {
+            layer_blob_id: layer_blob_id.as_deref(),
+        };
+        if let Some(payload) =
+            load_layer_raster_payload(connection, context, source, has_tile_heads)?
+        {
             payloads.push(payload);
         }
     }
@@ -337,16 +340,18 @@ fn load_canvas_layers(
             has_tile_heads,
         ) = row.map_err(|err| err.to_string())?;
         let (layer_png_bytes, next_offset_x, next_offset_y) = if has_tile_heads {
-            load_layer_png_bytes_from_tile_heads(
-                connection,
+            let context = LayerCanvasLoadContext {
                 item_id,
-                id.as_str(),
                 canvas_width,
                 canvas_height,
+            };
+            let source = LayerRasterSource {
+                layer_id: id.as_str(),
                 offset_x,
                 offset_y,
-                layer_blob_id.as_deref(),
-            )?
+                layer_blob_id: layer_blob_id.as_deref(),
+            };
+            load_layer_png_bytes_from_tile_heads(connection, context, source)?
         } else {
             (
                 load_blob_bytes(connection, layer_blob_id.as_deref())?,
@@ -383,16 +388,37 @@ struct LayerTileHeadRecord {
     solid_color_rgba: Option<String>,
 }
 
-fn load_layer_png_bytes_from_tile_heads(
-    connection: &Connection,
-    item_id: &str,
-    layer_id: &str,
+#[derive(Clone, Copy, Debug)]
+struct LayerCanvasLoadContext<'a> {
+    item_id: &'a str,
     canvas_width: u32,
     canvas_height: u32,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct LayerRasterSource<'a> {
+    layer_id: &'a str,
     offset_x: i32,
     offset_y: i32,
-    layer_blob_id: Option<&str>,
+    layer_blob_id: Option<&'a str>,
+}
+
+fn load_layer_png_bytes_from_tile_heads(
+    connection: &Connection,
+    context: LayerCanvasLoadContext<'_>,
+    source: LayerRasterSource<'_>,
 ) -> Result<(Option<Vec<u8>>, i32, i32), String> {
+    let LayerCanvasLoadContext {
+        item_id,
+        canvas_width,
+        canvas_height,
+    } = context;
+    let LayerRasterSource {
+        layer_id,
+        offset_x,
+        offset_y,
+        layer_blob_id,
+    } = source;
     let mut canvas_rgba = vec![0u8; canvas_width as usize * canvas_height as usize * 4];
 
     if let Some(bytes) = load_blob_bytes(connection, layer_blob_id)? {
@@ -468,28 +494,20 @@ struct CroppedLayerRaster {
 
 fn load_layer_raster_payload(
     connection: &Connection,
-    item_id: &str,
-    layer_id: &str,
-    canvas_width: u32,
-    canvas_height: u32,
-    offset_x: i32,
-    offset_y: i32,
-    layer_blob_id: Option<&str>,
+    context: LayerCanvasLoadContext<'_>,
+    source: LayerRasterSource<'_>,
     has_tile_heads: bool,
 ) -> Result<Option<SutuCanvasLayerRasterPayload>, String> {
     if has_tile_heads {
-        return load_layer_raster_payload_from_tile_heads(
-            connection,
-            item_id,
-            layer_id,
-            canvas_width,
-            canvas_height,
-            offset_x,
-            offset_y,
-            layer_blob_id,
-        );
+        return load_layer_raster_payload_from_tile_heads(connection, context, source);
     }
 
+    let LayerRasterSource {
+        layer_id,
+        offset_x,
+        offset_y,
+        layer_blob_id,
+    } = source;
     let Some(layer_png_bytes) = load_blob_bytes(connection, layer_blob_id)? else {
         return Ok(None);
     };
@@ -510,14 +528,20 @@ fn load_layer_raster_payload(
 
 fn load_layer_raster_payload_from_tile_heads(
     connection: &Connection,
-    item_id: &str,
-    layer_id: &str,
-    canvas_width: u32,
-    canvas_height: u32,
-    offset_x: i32,
-    offset_y: i32,
-    layer_blob_id: Option<&str>,
+    context: LayerCanvasLoadContext<'_>,
+    source: LayerRasterSource<'_>,
 ) -> Result<Option<SutuCanvasLayerRasterPayload>, String> {
+    let LayerCanvasLoadContext {
+        item_id,
+        canvas_width,
+        canvas_height,
+    } = context;
+    let LayerRasterSource {
+        layer_id,
+        offset_x,
+        offset_y,
+        layer_blob_id,
+    } = source;
     let mut canvas_rgba = vec![0u8; canvas_width as usize * canvas_height as usize * 4];
 
     if let Some(bytes) = load_blob_bytes(connection, layer_blob_id)? {

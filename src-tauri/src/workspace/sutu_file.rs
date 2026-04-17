@@ -39,6 +39,12 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 const SUTU_SCHEMA_VERSION: i64 = 1;
 
+type ExistingSnapshotBlobRefs = (
+    Option<String>,
+    Option<String>,
+    HashMap<String, Option<String>>,
+);
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum SutuWriteMode {
@@ -678,14 +684,7 @@ fn delete_removed_layer_heads(
 fn load_existing_snapshot_blob_refs(
     tx: &Transaction<'_>,
     item_id: &str,
-) -> Result<
-    (
-        Option<String>,
-        Option<String>,
-        HashMap<String, Option<String>>,
-    ),
-    String,
-> {
+) -> Result<ExistingSnapshotBlobRefs, String> {
     let snapshot_refs = tx
         .query_row(
             "SELECT thumbnail_blob_id, flattened_blob_id FROM canvas_snapshots WHERE item_id = ?1",

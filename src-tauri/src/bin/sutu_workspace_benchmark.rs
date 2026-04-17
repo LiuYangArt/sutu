@@ -18,6 +18,7 @@ use sutu_lib::workspace::{
     save_sutu_board, SutuBoardSaveRequest,
 };
 
+#[path = "support/sutu_workspace_benchmark_checkpoint.rs"]
 mod sutu_workspace_benchmark_checkpoint;
 
 use sutu_workspace_benchmark_checkpoint::run_manual_checkpoint_benchmark;
@@ -393,7 +394,7 @@ fn run_interleaved_8k_benchmark() -> Result<ScenarioReport, String> {
     let mut metadata_samples = Vec::new();
     let mut dirty_samples = Vec::new();
     for iteration in 0..6 {
-        move_board_item(&mut board, 0, iteration as i32 * 12, iteration as i32 * 8)?;
+        move_board_item(&mut board, 0, iteration * 12, iteration * 8)?;
         let metadata_result = save_sutu_board(SutuBoardSaveRequest {
             path: path.clone(),
             board: board.clone(),
@@ -929,9 +930,10 @@ fn fill_tile(image: &mut ImageBuffer<Rgba<u8>, Vec<u8>>, tile_x: i32, tile_y: i3
 
 fn encode_png(image: ImageBuffer<Rgba<u8>, Vec<u8>>) -> Vec<u8> {
     let mut cursor = Cursor::new(Vec::new());
-    image::DynamicImage::ImageRgba8(image)
-        .write_to(&mut cursor, ImageFormat::Png)
-        .expect("png encoding should succeed");
+    if let Err(err) = image::DynamicImage::ImageRgba8(image).write_to(&mut cursor, ImageFormat::Png)
+    {
+        panic!("png encoding should succeed: {err}");
+    }
     cursor.into_inner()
 }
 
