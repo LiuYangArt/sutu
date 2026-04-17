@@ -23,7 +23,7 @@ describe('artboard startup helpers', () => {
       linkedSession: {
         version: 1,
         boardId: 'board-1',
-        boardPath: 'C:\\artboards\\board.sutuboard',
+        boardPath: 'C:\\artboards\\board.sutu',
         itemId: 'item-1',
         viewport: { scale: 1, offsetX: 0, offsetY: 0 },
         selectedItemId: 'item-1',
@@ -41,7 +41,7 @@ describe('artboard startup helpers', () => {
 
   it('uses artboard-browse when only a recent board is persisted', () => {
     const session = createSession({
-      recentDesktopBoardPath: 'C:\\artboards\\board.sutuboard',
+      recentDesktopBoardPath: 'C:\\artboards\\board.sutu',
     });
 
     expect(hasPersistedArtboardStartupTarget(session)).toBe(true);

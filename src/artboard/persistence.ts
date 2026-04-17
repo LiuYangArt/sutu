@@ -1,21 +1,7 @@
-import {
-  appConfigDir,
-  exists,
-  getRuntimeAdapterKind,
-  invoke,
-  join,
-  mkdir,
-  readTextFile,
-  writeTextFile,
-} from '@/platform/adapter';
+import { appConfigDir, getRuntimeAdapterKind, invoke, join, mkdir } from '@/platform/adapter';
 import type { LayerImageLoadPayload, ProjectDataV2 } from '@/platform/formats/types';
-import {
-  cloneProjectSnapshot,
-  loadProjectSnapshotFromDesktopPath,
-  saveProjectSnapshotToTarget,
-} from '@/artboard/projectBridge';
+import { cloneProjectSnapshot } from '@/artboard/projectBridge';
 import type {
-  ArtboardDesktopPathLayout,
   ArtboardDocumentV1,
   ArtboardLinkedSessionState,
   ArtboardRuntimeBoardState,
@@ -31,7 +17,7 @@ import {
   type SutuBoardSaveRequestPayload,
   type SutuPreviewPayload,
 } from '@/artboard/sutuSavePayload';
-import { bytesToDataUrl, createEmptyBoard, resolvePreviewDataUrl } from '@/artboard/utils';
+import { bytesToDataUrl, resolvePreviewDataUrl } from '@/artboard/utils';
 import { saveSutuCheckpoint } from '@/artboard/sutuCheckpoints';
 
 const ARTBOARD_DB_NAME = 'sutu-artboards';
@@ -52,10 +38,6 @@ interface PersistedWebObjectRecord {
   objectType: 'canvas';
   project: ProjectDataV2;
   updatedAtMs: number;
-}
-
-interface ParsedBoardFile {
-  board: ArtboardDocumentV1;
 }
 
 interface SutuSessionPayload {
@@ -133,44 +115,6 @@ function getStorage(): Storage | null {
   }
 }
 
-function pathDirname(path: string): string {
-  const normalized = path.replace(/\\/g, '/');
-  const index = normalized.lastIndexOf('/');
-  if (index < 0) return '';
-  return normalized.slice(0, index);
-}
-
-function pathBasename(path: string): string {
-  const normalized = path.replace(/\\/g, '/');
-  const index = normalized.lastIndexOf('/');
-  return index < 0 ? normalized : normalized.slice(index + 1);
-}
-
-function pathStem(path: string): string {
-  const base = pathBasename(path);
-  const dotIndex = base.lastIndexOf('.');
-  return dotIndex > 0 ? base.slice(0, dotIndex) : base;
-}
-
-function joinPath(basePath: string, relativePath: string): string {
-  const normalizedBase = basePath.replace(/[\\/]+$/, '');
-  const normalizedRelative = relativePath.replace(/^[\\/]+/, '');
-  if (!normalizedBase) return normalizedRelative;
-  const separator = normalizedBase.includes('\\') ? '\\' : '/';
-  return `${normalizedBase}${separator}${normalizedRelative.replace(/[\\/]+/g, separator)}`;
-}
-
-function resolveManagedPath(boardPath: string, persistedPath: string): string {
-  if (/^[a-zA-Z]:[\\/]/.test(persistedPath) || persistedPath.startsWith('/')) {
-    return persistedPath;
-  }
-  return joinPath(pathDirname(boardPath), persistedPath);
-}
-
-function resolvePreviewFilePath(layout: ArtboardDesktopPathLayout, itemId: string): string {
-  return joinPath(layout.previewDir, `${itemId}.txt`);
-}
-
 function createPreviewPlaceholderEntry(
   item: ArtboardDocumentV1['items'][number]
 ): ArtboardRuntimePreviewEntry {
@@ -184,20 +128,16 @@ function createPreviewPlaceholderEntry(
   };
 }
 
-async function readPersistedDesktopPreviewDataUrl(
-  layout: ArtboardDesktopPathLayout,
-  itemId: string
-): Promise<string> {
-  const previewPath = resolvePreviewFilePath(layout, itemId);
-  if (!(await exists(previewPath))) {
-    return '';
-  }
-  return await readTextFile(previewPath).catch(() => '');
-}
-
 function isTemporaryDesktopBoardPath(boardPath: string): boolean {
   const lowerPath = boardPath.toLowerCase();
   return lowerPath.includes('artboards') && lowerPath.includes('sessions');
+}
+
+function assertSutuBoardPath(boardPath: string): void {
+  if (isSutuBoardPath(boardPath)) {
+    return;
+  }
+  throw new Error('[artboard] Legacy .sutuboard format is no longer supported');
 }
 
 function normalizeSutuBoardForWrite(board: ArtboardDocumentV1): ArtboardDocumentV1 {
@@ -390,39 +330,6 @@ async function loadSutuBoardRuntime(args: {
     sutuSession: payload.session,
   };
 }
-function resolveDesktopRuntimeBoardShell(
-  boardPath: string,
-  board: ArtboardDocumentV1
-): ArtboardRuntimeBoardState {
-  const resolvedItems = board.items.map((item) => {
-    if (item.source.ownership !== 'managed' || !item.source.path) {
-      return item;
-    }
-    return {
-      ...item,
-      source: {
-        ...item.source,
-        path: resolveManagedPath(boardPath, item.source.path),
-      },
-    };
-  });
-
-  return {
-    board: {
-      ...board,
-      storageKind: 'desktop-file',
-      items: resolvedItems,
-    },
-    boardPath,
-    isBoardTempPath: isTemporaryDesktopBoardPath(boardPath),
-    previews: Object.fromEntries(
-      resolvedItems.map((item) => [item.id, createPreviewPlaceholderEntry(item)])
-    ),
-    managedSnapshots: {},
-    sutuSession: null,
-  };
-}
-
 function requestToPromise<T>(request: IDBRequest<T>): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     request.onsuccess = () => resolve(request.result);
@@ -527,28 +434,6 @@ export function toPersistedLinkedSession(
   };
 }
 
-export function computeDesktopBoardPathLayout(boardPath: string): ArtboardDesktopPathLayout {
-  const boardDir = pathDirname(boardPath);
-  const boardStem = pathStem(boardPath);
-  const containerDir = `${boardStem}.artboard`;
-  const managedRootRelative = `${containerDir}/canvases`;
-  const previewRootRelative = `${containerDir}/previews`;
-  return {
-    boardPath,
-    boardDir,
-    boardStem,
-    managedRootRelative,
-    previewRootRelative,
-    managedCanvasDir: joinPath(boardDir, managedRootRelative),
-    previewDir: joinPath(boardDir, previewRootRelative),
-  };
-}
-
-async function ensureDesktopBoardDirectories(layout: ArtboardDesktopPathLayout): Promise<void> {
-  await mkdir(layout.managedCanvasDir, { recursive: true });
-  await mkdir(layout.previewDir, { recursive: true });
-}
-
 export async function createTemporaryDesktopBoardPath(boardId: string): Promise<string> {
   const configRoot = await appConfigDir();
   const relativeDir = 'artboards/sessions';
@@ -563,92 +448,8 @@ export async function saveDesktopBoardRuntime(
   isTempPath: boolean,
   options?: SaveDesktopBoardRuntimeOptions
 ): Promise<ArtboardRuntimeBoardState> {
-  if (isSutuBoardPath(targetPath)) {
-    return await saveSutuBoardRuntime(state, targetPath, isTempPath, options);
-  }
-  const layout = computeDesktopBoardPathLayout(targetPath);
-  await ensureDesktopBoardDirectories(layout);
-  const dirtyItemIds = new Set(options?.dirtyItemIds ?? []);
-  const dirtyPreviewItemIds = new Set(options?.dirtyPreviewItemIds ?? []);
-  const managedSnapshotWriteMode = options?.managedSnapshotWriteMode ?? 'all';
-  const previewWriteMode = options?.previewWriteMode ?? 'all';
-
-  const boardForWrite: ArtboardDocumentV1 = {
-    ...state.board,
-    updatedAtMs: Date.now(),
-    storageKind: 'desktop-file',
-    managedCanvasRoot: layout.managedRootRelative,
-    previewRoot: layout.previewRootRelative,
-    items: state.board.items.map((item) => {
-      if (item.source.ownership !== 'managed') {
-        return item;
-      }
-      const persistedPath = joinPath(layout.managedRootRelative, `${item.id}.ora`);
-      return {
-        ...item,
-        source: {
-          ...item.source,
-          runtime: 'desktop-file',
-          path: persistedPath,
-          format: 'ora',
-        },
-      };
-    }),
-  };
-
-  for (const item of boardForWrite.items) {
-    if (item.source.ownership !== 'managed') continue;
-    const snapshot = state.managedSnapshots[item.id];
-    if (!snapshot) continue;
-    const shouldWriteSnapshot =
-      managedSnapshotWriteMode === 'all' ||
-      (managedSnapshotWriteMode === 'dirty' && dirtyItemIds.has(item.id));
-    if (!shouldWriteSnapshot) continue;
-    const absoluteCanvasPath = resolveManagedPath(targetPath, item.source.path ?? '');
-    await saveProjectSnapshotToTarget({
-      targetPath: absoluteCanvasPath,
-      targetFormat: 'ora',
-      projectData: cloneProjectSnapshot(snapshot),
-      updateDocumentPath: false,
-      markDocumentClean: false,
-    });
-  }
-
-  for (const item of boardForWrite.items) {
-    const dataUrl = state.previews[item.id]?.dataUrl;
-    if (!dataUrl) continue;
-    const shouldWritePreview =
-      previewWriteMode === 'all' ||
-      (previewWriteMode === 'dirty' && dirtyPreviewItemIds.has(item.id));
-    if (!shouldWritePreview) continue;
-    await writeTextFile(resolvePreviewFilePath(layout, item.id), dataUrl, { create: true });
-  }
-
-  await writeTextFile(targetPath, JSON.stringify({ board: boardForWrite }, null, 2), {
-    create: true,
-  });
-
-  const resolvedItems = boardForWrite.items.map((item) => {
-    if (item.source.ownership !== 'managed' || !item.source.path) {
-      return item;
-    }
-    return {
-      ...item,
-      source: {
-        ...item.source,
-        path: resolveManagedPath(targetPath, item.source.path),
-      },
-    };
-  });
-
-  return {
-    board: { ...boardForWrite, items: resolvedItems },
-    boardPath: targetPath,
-    isBoardTempPath: isTempPath,
-    previews: state.previews,
-    managedSnapshots: state.managedSnapshots,
-    sutuSession: null,
-  };
+  assertSutuBoardPath(targetPath);
+  return await saveSutuBoardRuntime(state, targetPath, isTempPath, options);
 }
 
 export async function loadDesktopBoardRuntime(
@@ -659,52 +460,12 @@ export async function loadDesktopBoardRuntime(
     board_path: boardPath,
     hydrate_managed_snapshots: options?.hydrateManagedSnapshots === true,
   });
-  if (isSutuBoardPath(boardPath)) {
-    const runtimeBoard = await loadSutuBoardRuntime({
-      boardPath,
-      includeManagedSnapshots: options?.hydrateManagedSnapshots === true,
-      acquireSession: options?.hydrateManagedSnapshots === true,
-    });
-    finishLoadBoardPerf({
-      item_count: runtimeBoard.board.items.length,
-      preview_count: Object.keys(runtimeBoard.previews).length,
-      managed_snapshot_count: Object.keys(runtimeBoard.managedSnapshots).length,
-    });
-    return runtimeBoard;
-  }
-  const raw = await readTextFile(boardPath);
-  const parsed = JSON.parse(raw) as ParsedBoardFile;
-  const board = parsed.board ?? createEmptyBoard('desktop-file');
-  const runtimeBoard = resolveDesktopRuntimeBoardShell(boardPath, board);
-  const hydrateManagedSnapshots = options?.hydrateManagedSnapshots === true;
-  const previews = await hydrateDesktopBoardPreviews(boardPath, runtimeBoard.board);
-  const managedSnapshots: Record<string, ProjectDataV2> = {};
-
-  if (hydrateManagedSnapshots) {
-    await Promise.all(
-      runtimeBoard.board.items.map(async (item) => {
-        if (item.source.ownership !== 'managed' || !item.source.path) {
-          return;
-        }
-        const snapshot = await loadProjectSnapshotFromDesktopPath(item.source.path);
-        managedSnapshots[item.id] = cloneProjectSnapshot(snapshot);
-        previews[item.id] = {
-          itemId: item.id,
-          dataUrl:
-            previews[item.id]?.dataUrl.trim() ||
-            resolvePreviewDataUrl({
-              snapshot,
-              fallbackTitle: item.name,
-              width: item.documentSize.width,
-              height: item.documentSize.height,
-            }),
-        };
-      })
-    );
-  }
-
-  runtimeBoard.previews = previews;
-  runtimeBoard.managedSnapshots = managedSnapshots;
+  assertSutuBoardPath(boardPath);
+  const runtimeBoard = await loadSutuBoardRuntime({
+    boardPath,
+    includeManagedSnapshots: options?.hydrateManagedSnapshots === true,
+    acquireSession: options?.hydrateManagedSnapshots === true,
+  });
 
   finishLoadBoardPerf({
     item_count: runtimeBoard.board.items.length,
@@ -720,27 +481,16 @@ export async function loadDesktopBoardRuntimeShell(
   const finishLoadBoardPerf = startArtboardPerf('open board shell fast-path', {
     board_path: boardPath,
   });
-  if (isSutuBoardPath(boardPath)) {
-    const runtimeBoard = await loadSutuBoardRuntime({
-      boardPath,
-      includeManagedSnapshots: false,
-      acquireSession: true,
-    });
-    finishLoadBoardPerf({
-      item_count: runtimeBoard.board.items.length,
-      preview_count: Object.keys(runtimeBoard.previews).length,
-      managed_snapshot_count: Object.keys(runtimeBoard.managedSnapshots).length,
-    });
-    return runtimeBoard;
-  }
-  const raw = await readTextFile(boardPath);
-  const parsed = JSON.parse(raw) as ParsedBoardFile;
-  const board = parsed.board ?? createEmptyBoard('desktop-file');
-  const runtimeBoard = resolveDesktopRuntimeBoardShell(boardPath, board);
+  assertSutuBoardPath(boardPath);
+  const runtimeBoard = await loadSutuBoardRuntime({
+    boardPath,
+    includeManagedSnapshots: false,
+    acquireSession: true,
+  });
   finishLoadBoardPerf({
     item_count: runtimeBoard.board.items.length,
     preview_count: Object.keys(runtimeBoard.previews).length,
-    managed_snapshot_count: 0,
+    managed_snapshot_count: Object.keys(runtimeBoard.managedSnapshots).length,
   });
   return runtimeBoard;
 }
@@ -749,29 +499,15 @@ export async function hydrateDesktopBoardPreviews(
   boardPath: string,
   board: ArtboardDocumentV1
 ): Promise<Record<string, ArtboardRuntimePreviewEntry>> {
-  if (isSutuBoardPath(boardPath)) {
-    return (
-      await loadSutuBoardRuntime({
-        boardPath,
-        includeManagedSnapshots: false,
-        acquireSession: false,
-      })
-    ).previews;
-  }
-  const layout = computeDesktopBoardPathLayout(boardPath);
-  const entries = await Promise.all(
-    board.items.map(async (item) => {
-      const persistedPreviewDataUrl = await readPersistedDesktopPreviewDataUrl(layout, item.id);
-      return [
-        item.id,
-        {
-          itemId: item.id,
-          dataUrl: persistedPreviewDataUrl.trim() || createPreviewPlaceholderEntry(item).dataUrl,
-        },
-      ] as const;
+  void board;
+  assertSutuBoardPath(boardPath);
+  return (
+    await loadSutuBoardRuntime({
+      boardPath,
+      includeManagedSnapshots: false,
+      acquireSession: false,
     })
-  );
-  return Object.fromEntries(entries);
+  ).previews;
 }
 
 export async function saveWebBoardRuntime(

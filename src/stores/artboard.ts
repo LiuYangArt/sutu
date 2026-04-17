@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { save, writeTextFile } from '@/platform/adapter';
+import { save } from '@/platform/adapter';
 import { resolveBackgroundFillColor } from '@/appBridgeShared';
 import type { ResizeCanvasOptions } from '@/stores/document';
 import {
@@ -92,8 +92,6 @@ import {
 } from '@/artboard/storeUtils';
 const DESKTOP_BOARD_FILE_NAME = 'untitled-artboard.sutu';
 const DESKTOP_BOARD_FILE_FILTERS = [{ name: 'Sutu Workspace', extensions: ['sutu'] }];
-const WEB_BOARD_FILE_NAME = 'untitled-artboard.sutuboard';
-const WEB_BOARD_FILE_FILTERS = [{ name: 'Sutu Artboard', extensions: ['sutuboard'] }];
 
 interface WorkspaceSize {
   width: number;
@@ -147,7 +145,6 @@ interface ArtboardState {
   listCurrentBoardCheckpoints: () => Promise<SutuCheckpointSummary[]>;
   restoreCurrentBoardCheckpoint: (checkpointId: string) => Promise<boolean>;
   openBoardFromPath: (path: string) => Promise<boolean>;
-  openBoardFromFilePayload: (fileName: string, rawText: string) => Promise<boolean>;
   restoreOnStartup: () => Promise<boolean>;
   setViewport: (viewport: ArtboardViewportState) => void;
   panViewport: (deltaX: number, deltaY: number) => void;
@@ -607,18 +604,6 @@ async function persistCurrentBoardStateNow(
       boardId: runtimeBoard.board.boardId,
       linkedSession: get().linkedSession,
     });
-    if (saveAs) {
-      const exportPath = await save({
-        title: 'Export Artboard',
-        filters: WEB_BOARD_FILE_FILTERS,
-        defaultPath: WEB_BOARD_FILE_NAME,
-      });
-      if (exportPath) {
-        await writeTextFile(exportPath, JSON.stringify({ board: runtimeBoard.board }, null, 2), {
-          create: true,
-        });
-      }
-    }
     const boardItemIds = state.currentBoard.items.map((item) => item.id);
     set({
       isSaving: false,
@@ -799,54 +784,6 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
       return true;
     } catch (error) {
       console.error('[artboard] open desktop board failed', error);
-      set({ isLoading: false });
-      return false;
-    }
-  },
-  openBoardFromFilePayload: async (fileName, rawText) => {
-    set({ isLoading: true });
-    try {
-      const parsed = JSON.parse(rawText) as { board?: ArtboardDocumentV1 };
-      const board = parsed.board ?? createEmptyBoard('web-managed');
-      const previewUrls = Object.fromEntries(
-        board.items.map((item) => [
-          item.id,
-          resolvePreviewDataUrl({
-            fallbackTitle: item.name,
-            width: item.documentSize.width,
-            height: item.documentSize.height,
-          }),
-        ])
-      );
-      set({
-        appMode: 'artboard-browse',
-        currentBoard: { ...board, title: board.title || fileName },
-        currentBoardPath: null,
-        isBoardTempPath: false,
-        selectedItemId: board.lastOpenedItemId,
-        previewUrls,
-        managedSnapshots: {},
-        canvasProjectDataCache: {},
-        sutuSession: null,
-        dirtyManagedItemIds: {},
-        dirtyPreviewItemIds: {},
-        pendingDirtyTilesByItem: {},
-        pendingDirtyTilePayloadsByItem: {},
-        itemSyncStatuses: {},
-        linkedSession: null,
-        pendingResizeSync: null,
-        canvasEntryState: 'idle',
-        canvasHydrationSessionId: null,
-        canvasHydrationError: null,
-        returnCommitState: 'idle',
-        returnCommitItemId: null,
-        returnCommitSessionId: null,
-        returnCommitError: null,
-        isLoading: false,
-      });
-      return true;
-    } catch (error) {
-      console.error('[artboard] open board payload failed', error);
       set({ isLoading: false });
       return false;
     }

@@ -18,7 +18,7 @@ function createRuntimeBoardState(): ArtboardRuntimeBoardState {
       createdAtMs: 1,
       updatedAtMs: 1,
     },
-    boardPath: 'C:\\boards\\board_test.sutuboard',
+    boardPath: 'C:\\boards\\board_test.sutu',
     isBoardTempPath: false,
     previews: {},
     managedSnapshots: {},
@@ -102,7 +102,7 @@ describe('buildMaterializedRuntimeBoardPatch', () => {
       {
         linkedSession: {
           boardId: 'board_test',
-          boardPath: 'C:\\boards\\board_test.sutuboard',
+          boardPath: 'C:\\boards\\board_test.sutu',
           itemId: 'item_a',
           viewport: { scale: 1, offsetX: 0, offsetY: 0 },
           selectedItemId: 'item_a',
@@ -186,7 +186,7 @@ describe('buildMaterializedRuntimeBoardPatch', () => {
       {
         linkedSession: {
           boardId: 'board_test',
-          boardPath: 'C:\\boards\\board_test.sutuboard',
+          boardPath: 'C:\\boards\\board_test.sutu',
           itemId: 'item_a',
           viewport: { scale: 1, offsetX: 0, offsetY: 0 },
           selectedItemId: 'item_a',

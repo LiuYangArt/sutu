@@ -199,13 +199,3 @@ export interface SaveDesktopBoardRuntimeOptions {
   checkpointReason?: ArtboardCheckpointReason;
   keepCheckpointCount?: number;
 }
-
-export interface ArtboardDesktopPathLayout {
-  boardPath: string;
-  boardDir: string;
-  boardStem: string;
-  managedRootRelative: string;
-  previewRootRelative: string;
-  managedCanvasDir: string;
-  previewDir: string;
-}

@@ -285,37 +285,6 @@ describe('returnCommit managed snapshot routing', () => {
     });
   });
 
-  it('keeps managed snapshot clean for non-sutu desktop boards backed by source files', async () => {
-    const boardPath = 'C:/boards/board.sutuboard';
-    const sourcePath = 'C:/boards/board.artboard/canvases/item-1.ora';
-    const state = createState(boardPath, sourcePath);
-
-    await startBackgroundReturnCommit({
-      get: () => state,
-      set: (partial) => {
-        Object.assign(state, partial);
-      },
-      runtime: 'tauri',
-      boardId: 'board-1',
-      itemId: 'item-1',
-      linkedSession: createLinkedSession(boardPath, sourcePath),
-      returnCommitSessionId: 'return_commit_1',
-      pendingResizeSync: null,
-      dirtyTileSnapshot: null,
-      persistBoard: vi.fn(async () => ({ saved: true })),
-      initialSnapshot: createSnapshot(),
-      schedulePersistRetry: vi.fn(),
-    });
-
-    expect(mocks.saveProjectSnapshotToTarget).toHaveBeenCalledWith(
-      expect.objectContaining({
-        targetPath: sourcePath,
-      })
-    );
-    expect(state.dirtyManagedItemIds).toEqual({});
-    expect(state.dirtyPreviewItemIds).toEqual({ 'item-1': true });
-  });
-
   it('does not clear a newly entered canvas session while an older return commit finishes', async () => {
     const boardPath = 'C:/boards/board.sutu';
     const sourcePath = 'C:/boards/board.artboard/canvases/item-1.ora';
