@@ -84,6 +84,9 @@ function primeStore() {
   const updateItemTransform = vi.fn();
   const enterSelectedCanvas = vi.fn(async () => true);
   const createCanvasFromBoard = vi.fn(async () => true);
+  const requestDeleteSelected = vi.fn();
+  const cancelDeleteSelected = vi.fn();
+  const deleteSelected = vi.fn(async () => true);
   useArtboardStore.setState({
     appMode: 'artboard-browse',
     currentBoard: createBoard(),
@@ -99,12 +102,15 @@ function primeStore() {
     returnCommitState: 'idle',
     returnCommitItemId: null,
     returnCommitSessionId: null,
+    pendingDeleteItemId: null,
     setWorkspaceSize,
     setViewport,
     updateItemTransform,
     selectItem: vi.fn(),
     createCanvasFromBoard,
-    deleteSelected: vi.fn(async () => true),
+    requestDeleteSelected,
+    cancelDeleteSelected,
+    deleteSelected,
     enterSelectedCanvas,
     toggleSnap: vi.fn(),
     toggleGrid: vi.fn(),
@@ -115,6 +121,9 @@ function primeStore() {
     updateItemTransform,
     enterSelectedCanvas,
     createCanvasFromBoard,
+    requestDeleteSelected,
+    cancelDeleteSelected,
+    deleteSelected,
   };
 }
 
@@ -360,6 +369,57 @@ describe('ArtboardWorkspace', () => {
     expect(requestCreateCanvas).toHaveBeenCalledTimes(1);
     expect(createCanvasFromBoard).not.toHaveBeenCalled();
   });
+
+  it('opens a confirmation dialog before deleting the selected canvas', () => {
+    const { requestDeleteSelected, deleteSelected } = primeStore();
+    const { container, getByText } = render(<ArtboardWorkspace />);
+    const deleteButton = container.querySelector(
+      'button[title="artboard.toolbar.delete"]'
+    ) as HTMLButtonElement;
+
+    act(() => {
+      fireEvent.click(deleteButton);
+    });
+
+    expect(requestDeleteSelected).toHaveBeenCalledTimes(1);
+    expect(deleteSelected).not.toHaveBeenCalled();
+
+    act(() => {
+      useArtboardStore.setState({ pendingDeleteItemId: 'item-1' });
+    });
+
+    expect(getByText('artboard.deleteConfirm.title')).toBeTruthy();
+    expect(getByText('artboard.deleteConfirm.delete')).toBeTruthy();
+  });
+
+  it('confirms deletion only after the destructive action is pressed', async () => {
+    const { deleteSelected } = primeStore();
+    act(() => {
+      useArtboardStore.setState({ pendingDeleteItemId: 'item-1' });
+    });
+    const { getByText } = render(<ArtboardWorkspace />);
+
+    await act(async () => {
+      fireEvent.click(getByText('artboard.deleteConfirm.delete'));
+    });
+
+    expect(deleteSelected).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes the delete confirmation when cancel is pressed', () => {
+    const { cancelDeleteSelected } = primeStore();
+    act(() => {
+      useArtboardStore.setState({ pendingDeleteItemId: 'item-1' });
+    });
+    const { getByText } = render(<ArtboardWorkspace />);
+
+    act(() => {
+      fireEvent.click(getByText('common.cancel'));
+    });
+
+    expect(cancelDeleteSelected).toHaveBeenCalledTimes(1);
+  });
+
   it('does not render sync dots or scale handles for artboard selections', () => {
     const { container } = render(<ArtboardWorkspace />);
     const selectedItem = container.querySelector(

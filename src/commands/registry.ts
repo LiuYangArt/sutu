@@ -127,7 +127,7 @@ const commandDefinitions: CommandDefinition[] = [
     visibility: 'user',
     defaultBindings: { windows: ['Delete'], mac: ['Backspace'] },
     run: () => {
-      void useArtboardStore.getState().deleteSelected();
+      useArtboardStore.getState().requestDeleteSelected();
     },
   },
   {

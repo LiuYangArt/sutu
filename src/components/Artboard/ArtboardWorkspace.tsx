@@ -9,6 +9,7 @@ import {
 } from 'react';
 import { Grid3x3, Magnet, PencilLine, Plus, Trash2 } from 'lucide-react';
 import { isShortcutEventConsumed } from '@/commands/runtime';
+import { ArtboardDeleteDialog } from '@/components/Artboard/ArtboardDeleteDialog';
 import { AppMenu } from '@/components/Toolbar';
 import { ArtboardItemCard } from '@/components/Artboard/ArtboardItemCard';
 import { useArtboardStore } from '@/stores/artboard';
@@ -122,7 +123,7 @@ export function ArtboardWorkspace({ onRequestCreateCanvas }: ArtboardWorkspacePr
   const selectItem = useArtboardStore((s) => s.selectItem);
   const updateItemTransform = useArtboardStore((s) => s.updateItemTransform);
   const createCanvasFromBoard = useArtboardStore((s) => s.createCanvasFromBoard);
-  const deleteSelected = useArtboardStore((s) => s.deleteSelected);
+  const requestDeleteSelected = useArtboardStore((s) => s.requestDeleteSelected);
   const enterSelectedCanvas = useArtboardStore((s) => s.enterSelectedCanvas);
   const canvasEntryState = useArtboardStore((s) => s.canvasEntryState);
   const returnCommitState = useArtboardStore((s) => s.returnCommitState);
@@ -674,8 +675,8 @@ export function ArtboardWorkspace({ onRequestCreateCanvas }: ArtboardWorkspacePr
 
   const handleDeleteSelected = useCallback(() => {
     flushTransientRuntime();
-    void deleteSelected();
-  }, [deleteSelected, flushTransientRuntime]);
+    requestDeleteSelected();
+  }, [flushTransientRuntime, requestDeleteSelected]);
 
   const handleEnterSelectedCanvas = useCallback(() => {
     flushTransientRuntime();
@@ -995,6 +996,8 @@ export function ArtboardWorkspace({ onRequestCreateCanvas }: ArtboardWorkspacePr
           ))}
         </div>
       </div>
+
+      <ArtboardDeleteDialog />
     </div>
   );
 }

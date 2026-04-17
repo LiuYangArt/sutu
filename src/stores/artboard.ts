@@ -131,6 +131,7 @@ interface ArtboardState {
   returnCommitItemId: string | null;
   returnCommitSessionId: string | null;
   returnCommitError: string | null;
+  pendingDeleteItemId: string | null;
   workspaceSize: WorkspaceSize;
   isLoading: boolean;
   isSaving: boolean;
@@ -155,6 +156,8 @@ interface ArtboardState {
   updateItemTransform: (itemId: string, transform: Partial<ArtboardItemV1['transform']>) => void;
   toggleSnap: () => void;
   toggleGrid: () => void;
+  requestDeleteSelected: () => void;
+  cancelDeleteSelected: () => void;
   deleteSelected: () => Promise<boolean>;
   enterSelectedCanvas: () => Promise<boolean>;
   returnToBoard: () => Promise<boolean>;
@@ -257,6 +260,17 @@ function omitItemSyncStatuses(
     delete next[itemId];
   }
   return next;
+}
+
+function getArtboardDeleteTarget(args: {
+  currentBoard: ArtboardDocumentV1 | null;
+  selectedItemId: string | null;
+  pendingDeleteItemId: string | null;
+}): ArtboardItemV1 | null {
+  return getSelectedArtboardItem({
+    currentBoard: args.currentBoard,
+    selectedItemId: args.pendingDeleteItemId ?? args.selectedItemId,
+  });
 }
 
 function collectDirtyTilesByItem(
@@ -642,6 +656,51 @@ async function persistCurrentBoardState(
       await persistCurrentBoardStateNow(get, set, job.saveAs, job.writeMode, job.trigger)
   );
 }
+
+async function deleteBoardItemById(
+  get: () => ArtboardState,
+  set: (partial: Partial<ArtboardState>) => void,
+  itemId: string
+): Promise<boolean> {
+  const state = get();
+  const board = state.currentBoard;
+  const selectedItem = board?.items.find((item) => item.id === itemId) ?? null;
+  if (!board || !selectedItem) {
+    if (state.pendingDeleteItemId === itemId) {
+      set({ pendingDeleteItemId: null });
+    }
+    return false;
+  }
+  if (selectedItem.source.ownership === 'managed' && selectedItem.source.webObjectId) {
+    await deleteWebManagedObject(selectedItem.source.webObjectId);
+  }
+  const nextItems = board.items.filter((item) => item.id !== selectedItem.id);
+  const nextSelectedItemId = nextItems[nextItems.length - 1]?.id ?? null;
+  const nextPreviewUrls = { ...state.previewUrls };
+  delete nextPreviewUrls[selectedItem.id];
+  const nextManagedSnapshots = { ...state.managedSnapshots };
+  delete nextManagedSnapshots[selectedItem.id];
+  const nextCanvasProjectDataCache = { ...state.canvasProjectDataCache };
+  delete nextCanvasProjectDataCache[selectedItem.id];
+  set({
+    currentBoard: {
+      ...board,
+      items: nextItems,
+      lastOpenedItemId: nextSelectedItemId,
+    },
+    selectedItemId: nextSelectedItemId,
+    previewUrls: nextPreviewUrls,
+    managedSnapshots: nextManagedSnapshots,
+    canvasProjectDataCache: nextCanvasProjectDataCache,
+    dirtyManagedItemIds: omitDirtyRecord(state.dirtyManagedItemIds, [selectedItem.id]),
+    dirtyPreviewItemIds: omitDirtyRecord(state.dirtyPreviewItemIds, [selectedItem.id]),
+    itemSyncStatuses: omitItemSyncStatuses(state.itemSyncStatuses, [selectedItem.id]),
+    pendingDeleteItemId: null,
+  });
+  scheduleArtboardAutosave({ get, writeMode: 'none' });
+  return true;
+}
+
 export const useArtboardStore = create<ArtboardState>((set, get) => ({
   appMode: resolveStartupArtboardAppMode(initialPersistedArtboardSession),
   currentBoard: null,
@@ -666,6 +725,7 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
   returnCommitItemId: null,
   returnCommitSessionId: null,
   returnCommitError: null,
+  pendingDeleteItemId: null,
   workspaceSize: { width: 0, height: 0 },
   isLoading: false,
   isSaving: false,
@@ -1149,41 +1209,29 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
     if (!state.currentBoard) return;
     set({ currentBoard: { ...state.currentBoard, gridEnabled: !state.currentBoard.gridEnabled } });
   },
-  deleteSelected: async () => {
+  requestDeleteSelected: () => {
     const state = get();
-    const board = state.currentBoard;
-    const selectedItem = getSelectedArtboardItem({
+    const selectedItem = getArtboardDeleteTarget({
       currentBoard: state.currentBoard,
       selectedItemId: state.selectedItemId,
+      pendingDeleteItemId: null,
     });
-    if (!board || !selectedItem) return false;
-    if (selectedItem.source.ownership === 'managed' && selectedItem.source.webObjectId) {
-      await deleteWebManagedObject(selectedItem.source.webObjectId);
-    }
-    const nextItems = board.items.filter((item) => item.id !== selectedItem.id);
-    const nextSelectedItemId = nextItems[nextItems.length - 1]?.id ?? null;
-    const nextPreviewUrls = { ...state.previewUrls };
-    delete nextPreviewUrls[selectedItem.id];
-    const nextManagedSnapshots = { ...state.managedSnapshots };
-    delete nextManagedSnapshots[selectedItem.id];
-    const nextCanvasProjectDataCache = { ...state.canvasProjectDataCache };
-    delete nextCanvasProjectDataCache[selectedItem.id];
-    set({
-      currentBoard: {
-        ...board,
-        items: nextItems,
-        lastOpenedItemId: nextSelectedItemId,
-      },
-      selectedItemId: nextSelectedItemId,
-      previewUrls: nextPreviewUrls,
-      managedSnapshots: nextManagedSnapshots,
-      canvasProjectDataCache: nextCanvasProjectDataCache,
-      dirtyManagedItemIds: omitDirtyRecord(state.dirtyManagedItemIds, [selectedItem.id]),
-      dirtyPreviewItemIds: omitDirtyRecord(state.dirtyPreviewItemIds, [selectedItem.id]),
-      itemSyncStatuses: omitItemSyncStatuses(state.itemSyncStatuses, [selectedItem.id]),
+    if (!selectedItem) return;
+    set({ pendingDeleteItemId: selectedItem.id });
+  },
+  cancelDeleteSelected: () => {
+    if (!get().pendingDeleteItemId) return;
+    set({ pendingDeleteItemId: null });
+  },
+  deleteSelected: async () => {
+    const state = get();
+    const selectedItem = getArtboardDeleteTarget({
+      currentBoard: state.currentBoard,
+      selectedItemId: state.selectedItemId,
+      pendingDeleteItemId: state.pendingDeleteItemId,
     });
-    scheduleArtboardAutosave({ get, writeMode: 'none' });
-    return true;
+    if (!selectedItem) return false;
+    return await deleteBoardItemById(get, set, selectedItem.id);
   },
   enterSelectedCanvas: async () =>
     await enterSelectedCanvasAction({
