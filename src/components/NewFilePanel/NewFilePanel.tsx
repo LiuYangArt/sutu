@@ -17,6 +17,13 @@ import {
 import './NewFilePanel.css';
 
 export type BackgroundPreset = NewFileBackgroundPreset;
+export interface NewFileCreateValues {
+  width: number;
+  height: number;
+  backgroundPreset: BackgroundPreset;
+  presetId: string | null;
+  orientation: NewFileOrientation;
+}
 
 const UNMATCHED_PRESET_ID = '__custom_unmatched__';
 
@@ -24,13 +31,7 @@ interface NewFilePanelProps {
   isOpen: boolean;
   onClose: () => void;
   defaultValues: { width: number; height: number };
-  onCreate: (v: {
-    width: number;
-    height: number;
-    backgroundPreset: BackgroundPreset;
-    presetId: string | null;
-    orientation: NewFileOrientation;
-  }) => void;
+  onCreate: (v: NewFileCreateValues) => void;
 }
 
 function parsePositiveInt(value: string): number | null {

@@ -1,7 +1,7 @@
 import { Suspense, useEffect, useState, useRef, useCallback } from 'react';
 import { getCurrentWindow, isTauriRuntime } from '@/platform/adapter';
 import { ArtboardWorkspace } from './components/Artboard/ArtboardWorkspace';
-import type { BackgroundPreset } from './components/NewFilePanel';
+import type { NewFileCreateValues } from './components/NewFilePanel';
 import { useDocumentStore, type ResizeCanvasOptions } from './stores/document';
 import { useSelectionStore } from './stores/selection';
 import { useTabletStore } from './stores/tablet';
@@ -25,6 +25,7 @@ import { useI18n } from './i18n';
 import { initializeLocaleFromSettings } from './i18n/startup';
 import { useArtboardStore } from './stores/artboard';
 import { useArtboardCanvasWarmup } from './hooks/useArtboardCanvasWarmup';
+import { useArtboardCanvasCreateDialog } from './hooks/useArtboardCanvasCreateDialog';
 import { useBridgeFrameRuntime } from './hooks/useBridgeFrameRuntime';
 import { flushArtboardForExit, waitForArtboardReturnCommit } from './appExitPersistence';
 import { dismissStartupShell } from './utils/startupShell';
@@ -88,7 +89,6 @@ type ExitWindowHandle = {
   show: () => Promise<void>;
   destroy: () => Promise<void>;
 };
-
 function App() {
   const { t, currentLocale } = useI18n();
   const [isReady, setIsReady] = useState(false);
@@ -137,6 +137,12 @@ function App() {
   const isCanvasDocumentMode = appMode === 'canvas-edit' || appMode === 'artboard-inline-edit';
   const isArtboardSceneVisible =
     appMode === 'artboard-browse' || appMode === 'artboard-inline-edit';
+  const {
+    showArtboardNewCanvasPanel,
+    setShowArtboardNewCanvasPanel,
+    handleRequestArtboardCreateCanvas,
+    handleCreateArtboardCanvas,
+  } = useArtboardCanvasCreateDialog(appMode);
 
   useEffect(() => {
     logStartupTrace('app mounted');
@@ -882,13 +888,7 @@ function App() {
     );
   }
 
-  function handleCreateNewDocument(v: {
-    width: number;
-    height: number;
-    backgroundPreset: BackgroundPreset;
-    presetId: string | null;
-    orientation: 'portrait' | 'landscape';
-  }): void {
+  function handleCreateNewDocument(v: NewFileCreateValues): void {
     const currentToolBackground = useToolStore.getState().backgroundColor;
     const fillColor = resolveBackgroundFillColor(v.backgroundPreset, currentToolBackground);
 
@@ -934,7 +934,9 @@ function App() {
         </Suspense>
       ) : null}
       <div className="workspace-stage">
-        {isArtboardSceneVisible ? <ArtboardWorkspace /> : null}
+        {isArtboardSceneVisible ? (
+          <ArtboardWorkspace onRequestCreateCanvas={handleRequestArtboardCreateCanvas} />
+        ) : null}
         {shouldRenderCanvasWorkspace ? (
           <AppCanvasWorkspace
             isBackground={isBackgroundCanvasWorkspace}
@@ -969,6 +971,8 @@ function App() {
         setShowUnsavedChangesDialog={setShowUnsavedChangesDialog}
         showNewFilePanel={showNewFilePanel}
         setShowNewFilePanel={setShowNewFilePanel}
+        showArtboardNewCanvasPanel={showArtboardNewCanvasPanel}
+        setShowArtboardNewCanvasPanel={setShowArtboardNewCanvasPanel}
         showDebugPanel={showDebugPanel}
         setShowDebugPanel={setShowDebugPanel}
         resizeCanvas={(options) => {
@@ -978,7 +982,9 @@ function App() {
         }}
         saveCurrentDocument={() => useFileStore.getState().save(false)}
         docDefaults={docDefaults}
+        artboardCanvasDefaults={docDefaults}
         onCreateNewDocument={handleCreateNewDocument}
+        onCreateArtboardCanvas={handleCreateArtboardCanvas}
         canvas={getCanvasElement()}
       />
     </div>

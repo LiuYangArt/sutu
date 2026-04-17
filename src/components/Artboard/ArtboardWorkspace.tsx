@@ -106,7 +106,11 @@ function isEditableKeyboardTarget(target: EventTarget | null): boolean {
   return target instanceof HTMLElement && target.isContentEditable;
 }
 
-export function ArtboardWorkspace(): JSX.Element {
+interface ArtboardWorkspaceProps {
+  onRequestCreateCanvas?: () => void;
+}
+
+export function ArtboardWorkspace({ onRequestCreateCanvas }: ArtboardWorkspaceProps): JSX.Element {
   const { t } = useI18n();
   const appMode = useArtboardStore((s) => s.appMode);
   const board = useArtboardStore((s) => s.currentBoard);
@@ -153,6 +157,11 @@ export function ArtboardWorkspace(): JSX.Element {
   const canvasEntryBlocked = canvasEntryState === 'persisting-board';
   const inlineEditActive = appMode === 'artboard-inline-edit';
   const artboardInteractionsBlocked = canvasEntryBlocked || inlineEditActive;
+  const hasSelectedCanvas = useMemo(
+    () =>
+      board?.items.some((item) => item.id === selectedItemId && item.kind === 'canvas') ?? false,
+    [board, selectedItemId]
+  );
   useEffect(() => {
     const activeReturnFlowId = getActiveArtboardFlowId('return-to-board');
     if (!activeReturnFlowId) {
@@ -647,8 +656,21 @@ export function ArtboardWorkspace(): JSX.Element {
 
   const handleCreateCanvas = useCallback(() => {
     flushTransientRuntime();
+    if (!board) {
+      return;
+    }
+    if (!hasSelectedCanvas) {
+      onRequestCreateCanvas?.();
+      return;
+    }
     void createCanvasFromBoard();
-  }, [createCanvasFromBoard, flushTransientRuntime]);
+  }, [
+    board,
+    createCanvasFromBoard,
+    flushTransientRuntime,
+    hasSelectedCanvas,
+    onRequestCreateCanvas,
+  ]);
 
   const handleDeleteSelected = useCallback(() => {
     flushTransientRuntime();

@@ -1,4 +1,4 @@
-import { cleanup, render } from '@testing-library/react';
+import { cleanup, fireEvent, render } from '@testing-library/react';
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ArtboardDocumentV1 } from '@/artboard/types';
@@ -83,6 +83,7 @@ function primeStore() {
   const setViewport = vi.fn();
   const updateItemTransform = vi.fn();
   const enterSelectedCanvas = vi.fn(async () => true);
+  const createCanvasFromBoard = vi.fn(async () => true);
   useArtboardStore.setState({
     appMode: 'artboard-browse',
     currentBoard: createBoard(),
@@ -102,7 +103,7 @@ function primeStore() {
     setViewport,
     updateItemTransform,
     selectItem: vi.fn(),
-    createCanvasFromBoard: vi.fn(async () => true),
+    createCanvasFromBoard,
     deleteSelected: vi.fn(async () => true),
     enterSelectedCanvas,
     toggleSnap: vi.fn(),
@@ -113,6 +114,7 @@ function primeStore() {
     setViewport,
     updateItemTransform,
     enterSelectedCanvas,
+    createCanvasFromBoard,
   };
 }
 
@@ -328,6 +330,36 @@ describe('ArtboardWorkspace', () => {
     expect(enterSelectedCanvas).toHaveBeenCalledTimes(1);
   });
 
+  it('creates a canvas immediately when the artboard selection already exists', () => {
+    const { createCanvasFromBoard } = primeStore();
+    const { container } = render(<ArtboardWorkspace onRequestCreateCanvas={vi.fn()} />);
+    const createButton = container.querySelector(
+      'button[title="artboard.toolbar.newCanvas"]'
+    ) as HTMLButtonElement;
+
+    act(() => {
+      fireEvent.click(createButton);
+    });
+
+    expect(createCanvasFromBoard).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens the reused new file dialog flow when no canvas is selected', () => {
+    const { createCanvasFromBoard } = primeStore();
+    const requestCreateCanvas = vi.fn();
+    useArtboardStore.setState({ selectedItemId: null });
+    const { container } = render(<ArtboardWorkspace onRequestCreateCanvas={requestCreateCanvas} />);
+    const createButton = container.querySelector(
+      'button[title="artboard.toolbar.newCanvas"]'
+    ) as HTMLButtonElement;
+
+    act(() => {
+      fireEvent.click(createButton);
+    });
+
+    expect(requestCreateCanvas).toHaveBeenCalledTimes(1);
+    expect(createCanvasFromBoard).not.toHaveBeenCalled();
+  });
   it('does not render sync dots or scale handles for artboard selections', () => {
     const { container } = render(<ArtboardWorkspace />);
     const selectedItem = container.querySelector(

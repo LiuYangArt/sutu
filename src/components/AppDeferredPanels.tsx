@@ -1,7 +1,6 @@
 import { Suspense, lazy } from 'react';
 import type { ResizeCanvasOptions } from '@/stores/document';
-import type { NewFileOrientation } from '@/stores/settings';
-import type { BackgroundPreset } from './NewFilePanel';
+import type { NewFileCreateValues } from './NewFilePanel';
 
 const DebugPanel = lazy(() => import('./DebugPanel'));
 const PatternLibraryPanel = lazy(async () => {
@@ -42,18 +41,16 @@ interface AppDeferredPanelsProps {
   setShowUnsavedChangesDialog: (value: boolean | ((previous: boolean) => boolean)) => void;
   showNewFilePanel: boolean;
   setShowNewFilePanel: (value: boolean | ((previous: boolean) => boolean)) => void;
+  showArtboardNewCanvasPanel: boolean;
+  setShowArtboardNewCanvasPanel: (value: boolean | ((previous: boolean) => boolean)) => void;
   showDebugPanel: boolean;
   setShowDebugPanel: (value: boolean | ((previous: boolean) => boolean)) => void;
   resizeCanvas: (options: ResizeCanvasOptions) => void;
   saveCurrentDocument: () => Promise<boolean>;
   docDefaults: { width: number; height: number };
-  onCreateNewDocument: (v: {
-    width: number;
-    height: number;
-    backgroundPreset: BackgroundPreset;
-    presetId: string | null;
-    orientation: NewFileOrientation;
-  }) => void;
+  artboardCanvasDefaults: { width: number; height: number };
+  onCreateNewDocument: (v: NewFileCreateValues) => void;
+  onCreateArtboardCanvas: (v: NewFileCreateValues) => void;
   canvas: HTMLCanvasElement | null;
 }
 
@@ -70,12 +67,16 @@ export function AppDeferredPanels({
   setShowUnsavedChangesDialog,
   showNewFilePanel,
   setShowNewFilePanel,
+  showArtboardNewCanvasPanel,
+  setShowArtboardNewCanvasPanel,
   showDebugPanel,
   setShowDebugPanel,
   resizeCanvas,
   saveCurrentDocument,
   docDefaults,
+  artboardCanvasDefaults,
   onCreateNewDocument,
+  onCreateArtboardCanvas,
   canvas,
 }: AppDeferredPanelsProps): JSX.Element {
   return (
@@ -138,6 +139,16 @@ export function AppDeferredPanels({
             onClose={() => setShowNewFilePanel(false)}
             defaultValues={docDefaults}
             onCreate={onCreateNewDocument}
+          />
+        </Suspense>
+      )}
+      {showArtboardNewCanvasPanel && (
+        <Suspense fallback={null}>
+          <NewFilePanel
+            isOpen={showArtboardNewCanvasPanel}
+            onClose={() => setShowArtboardNewCanvasPanel(false)}
+            defaultValues={artboardCanvasDefaults}
+            onCreate={onCreateArtboardCanvas}
           />
         </Suspense>
       )}

@@ -2,7 +2,11 @@ import { create } from 'zustand';
 import { save, writeTextFile } from '@/platform/adapter';
 import { resolveBackgroundFillColor } from '@/appBridgeShared';
 import type { ResizeCanvasOptions } from '@/stores/document';
-import { useSettingsStore } from '@/stores/settings';
+import {
+  useSettingsStore,
+  type NewFileBackgroundPreset,
+  type NewFileOrientation,
+} from '@/stores/settings';
 import { useToolStore } from '@/stores/tool';
 import type {
   AppMode,
@@ -94,6 +98,14 @@ interface WorkspaceSize {
   height: number;
 }
 
+interface ArtboardCreateCanvasOptions {
+  width: number;
+  height: number;
+  backgroundPreset: NewFileBackgroundPreset;
+  presetId: string | null;
+  orientation: NewFileOrientation;
+}
+
 type ArtboardSaveTrigger = ArtboardPersistTrigger;
 interface ArtboardState {
   appMode: AppMode;
@@ -140,6 +152,7 @@ interface ArtboardState {
   zoomViewport: (scale: number, centerX: number, centerY: number) => void;
   selectItem: (itemId: string | null) => void;
   createCanvasFromBoard: () => Promise<boolean>;
+  createCanvasFromBoardWithOptions: (options: ArtboardCreateCanvasOptions) => Promise<boolean>;
   updateItemTransform: (itemId: string, transform: Partial<ArtboardItemV1['transform']>) => void;
   toggleSnap: () => void;
   toggleGrid: () => void;
@@ -321,6 +334,84 @@ function shouldPreserveNavigationState(
     state.appMode === 'artboard-inline-edit' ||
     state.returnCommitState !== 'idle'
   );
+}
+
+async function createCanvasOnBoard(
+  get: () => ArtboardState,
+  set: (partial: Partial<ArtboardState>) => void,
+  args: {
+    width: number;
+    height: number;
+    dpi: number;
+    backgroundPreset: NewFileBackgroundPreset;
+    persistLastUsed?: ArtboardCreateCanvasOptions;
+  }
+): Promise<boolean> {
+  const state = get();
+  const board = state.currentBoard;
+  if (!board) return false;
+
+  const currentToolBackground = useToolStore.getState().backgroundColor;
+  const fillColor = resolveBackgroundFillColor(args.backgroundPreset, currentToolBackground);
+  const snapshot = await createBlankProjectSnapshot({
+    width: args.width,
+    height: args.height,
+    dpi: args.dpi,
+    fillColor,
+  });
+  const center = getBoardScreenCenter({
+    workspaceSize: state.workspaceSize,
+    currentBoard: state.currentBoard,
+  });
+  const item = createManagedItem({
+    name: getNextCanvasName(board),
+    width: args.width,
+    height: args.height,
+    dpi: args.dpi,
+    x: roundBoardValue(center.x - args.width * 0.5),
+    y: roundBoardValue(center.y - args.height * 0.5),
+    runtime: getCurrentRuntimeKind() === 'tauri' ? 'desktop-file' : 'web-managed',
+    webObjectId: getCurrentRuntimeKind() === 'web' ? createId('canvasObject') : undefined,
+  });
+
+  set({
+    currentBoard: {
+      ...board,
+      items: [...board.items, item],
+      lastOpenedItemId: item.id,
+    },
+    selectedItemId: item.id,
+    previewUrls: {
+      ...state.previewUrls,
+      [item.id]: resolvePreviewDataUrl({
+        snapshot,
+        fallbackTitle: item.name,
+        width: args.width,
+        height: args.height,
+        backgroundColor: fillColor,
+      }),
+    },
+    managedSnapshots: {
+      ...state.managedSnapshots,
+      [item.id]: cloneProjectSnapshot(snapshot),
+    },
+    canvasProjectDataCache: {
+      ...state.canvasProjectDataCache,
+      [item.id]: cloneCanvasProjectCacheEntry({
+        projectData: snapshot,
+        benchmarkSessionId: snapshot.benchmark?.sessionId,
+      }),
+    },
+    dirtyManagedItemIds: mergeDirtyRecord(state.dirtyManagedItemIds, [item.id]),
+    dirtyPreviewItemIds: mergeDirtyRecord(state.dirtyPreviewItemIds, [item.id]),
+  });
+
+  if (args.persistLastUsed) {
+    useSettingsStore.getState().setNewFileLastUsed(args.persistLastUsed);
+  }
+
+  scheduleArtboardAutosave({ get, writeMode: 'all' });
+  return true;
 }
 
 async function persistCurrentBoardStateNow(
@@ -1053,8 +1144,6 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
 
   createCanvasFromBoard: async () => {
     const state = get();
-    const board = state.currentBoard;
-    if (!board) return false;
     const selectedItem = getSelectedArtboardItem({
       currentBoard: state.currentBoard,
       selectedItemId: state.selectedItemId,
@@ -1063,56 +1152,21 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
     const width = selectedItem?.documentSize.width ?? lastUsed.width;
     const height = selectedItem?.documentSize.height ?? lastUsed.height;
     const dpi = selectedItem?.documentSize.dpi ?? 72;
-    const currentToolBackground = useToolStore.getState().backgroundColor;
-    const fillColor = resolveBackgroundFillColor(lastUsed.backgroundPreset, currentToolBackground);
-    const snapshot = await createBlankProjectSnapshot({ width, height, dpi, fillColor });
-    const center = getBoardScreenCenter({
-      workspaceSize: state.workspaceSize,
-      currentBoard: state.currentBoard,
-    });
-    const item = createManagedItem({
-      name: getNextCanvasName(board),
+    return createCanvasOnBoard(get, set, {
       width,
       height,
       dpi,
-      x: roundBoardValue(center.x - width * 0.5),
-      y: roundBoardValue(center.y - height * 0.5),
-      runtime: getCurrentRuntimeKind() === 'tauri' ? 'desktop-file' : 'web-managed',
-      webObjectId: getCurrentRuntimeKind() === 'web' ? createId('canvasObject') : undefined,
+      backgroundPreset: lastUsed.backgroundPreset,
     });
-    set({
-      currentBoard: {
-        ...board,
-        items: [...board.items, item],
-        lastOpenedItemId: item.id,
-      },
-      selectedItemId: item.id,
-      previewUrls: {
-        ...state.previewUrls,
-        [item.id]: resolvePreviewDataUrl({
-          snapshot,
-          fallbackTitle: item.name,
-          width,
-          height,
-          backgroundColor: fillColor,
-        }),
-      },
-      managedSnapshots: {
-        ...state.managedSnapshots,
-        [item.id]: cloneProjectSnapshot(snapshot),
-      },
-      canvasProjectDataCache: {
-        ...state.canvasProjectDataCache,
-        [item.id]: cloneCanvasProjectCacheEntry({
-          projectData: snapshot,
-          benchmarkSessionId: snapshot.benchmark?.sessionId,
-        }),
-      },
-      dirtyManagedItemIds: mergeDirtyRecord(state.dirtyManagedItemIds, [item.id]),
-      dirtyPreviewItemIds: mergeDirtyRecord(state.dirtyPreviewItemIds, [item.id]),
+  },
+  createCanvasFromBoardWithOptions: async (options) => {
+    return createCanvasOnBoard(get, set, {
+      width: options.width,
+      height: options.height,
+      dpi: 72,
+      backgroundPreset: options.backgroundPreset,
+      persistLastUsed: options,
     });
-    scheduleArtboardAutosave({ get, writeMode: 'all' });
-    return true;
   },
   updateItemTransform: (itemId, transform) => {
     const state = get();
