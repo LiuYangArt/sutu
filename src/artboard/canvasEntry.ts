@@ -6,7 +6,7 @@ import {
   mountProjectShellIntoDocument,
 } from '@/artboard/projectBridge';
 import type { AppMode, ArtboardCanvasEntryState, ArtboardItemV1 } from '@/artboard/types';
-import type { ProjectDataV2 } from '@/platform/formats/types';
+import type { LayerImageLoadPayload, ProjectDataV2 } from '@/platform/formats/types';
 
 interface CanvasHydrationRuntimeState {
   appMode: AppMode;
@@ -25,6 +25,8 @@ export interface ResolvedCanvasProjectData {
   projectData: ProjectDataV2;
   projectFilePath: string | null;
   sourceKind: 'memory' | 'disk';
+  layerImagePayloads?: LayerImageLoadPayload[];
+  benchmarkSessionId?: string;
 }
 
 export function getCanvasHydrationErrorMessage(error: unknown): string {
@@ -41,19 +43,24 @@ export function isCanvasHydrationActive(
 ): boolean {
   const state = get();
   return (
-    state.appMode === 'canvas-edit' &&
+    (state.appMode === 'canvas-edit' || state.appMode === 'artboard-inline-edit') &&
     state.canvasHydrationSessionId === sessionId &&
     state.linkedSession?.itemId === itemId
   );
 }
 
-export function mountCanvasEntryShell(item: ArtboardItemV1, filePath: string | null): void {
+export function mountCanvasEntryShell(
+  item: ArtboardItemV1,
+  filePath: string | null,
+  options?: { centerOnLoad?: boolean }
+): void {
   mountCanvasLoadingShellIntoDocument({
     width: item.documentSize.width,
     height: item.documentSize.height,
     dpi: item.documentSize.dpi,
     filePath,
     fileFormat: item.source.format,
+    centerOnLoad: options?.centerOnLoad,
   });
 }
 
@@ -63,6 +70,7 @@ export async function startCanvasHydrationJob(args: {
   sessionId: string;
   item: ArtboardItemV1;
   resolveProjectData: () => Promise<ResolvedCanvasProjectData | null>;
+  centerOnLoad?: boolean;
 }): Promise<void> {
   const finishEnterPerf = startArtboardPerf('enter canvas total', {
     item_id: args.item.id,
@@ -109,6 +117,7 @@ export async function startCanvasHydrationJob(args: {
       filePath: resolved.projectFilePath,
       fileFormat: args.item.source.format,
       markDirty: false,
+      centerOnLoad: args.centerOnLoad,
     });
     finishShellPerf({ layer_count: resolved.projectData.layers.length });
 
@@ -128,6 +137,8 @@ export async function startCanvasHydrationJob(args: {
     });
     const hydrateResult = await hydrateProjectLayerImages(resolved.projectData, {
       shouldContinue: () => isCanvasHydrationActive(args.get, args.sessionId, args.item.id),
+      layerImagePayloads: resolved.layerImagePayloads,
+      benchmarkSessionId: resolved.benchmarkSessionId,
     });
     finishHydratePerf({
       status: hydrateResult,

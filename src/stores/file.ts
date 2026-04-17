@@ -700,15 +700,9 @@ export const useFileStore = create<FileState>((set, get) => ({
   open: async () => {
     const runtime = getRuntimeAdapterKind();
     if (runtime === 'web') {
-      const files = await pickWebProjectFiles('.ora,.psd,.sutuboard');
+      const files = await pickWebProjectFiles('.ora,.psd');
       const file = files[0];
       if (!file) return false;
-
-      if (file.name.toLowerCase().endsWith('.sutuboard')) {
-        return await useArtboardStore
-          .getState()
-          .openBoardFromFilePayload(file.name, await file.text());
-      }
 
       const openOptions = normalizeOpenPathOptions({
         asUntitled: false,
@@ -735,9 +729,9 @@ export const useFileStore = create<FileState>((set, get) => ({
       filters: [
         {
           name: t('fileStore.dialog.filter.allSupported'),
-          extensions: ['ora', 'psd', 'sutuboard'],
+          extensions: ['ora', 'psd', 'sutu'],
         },
-        { name: 'Sutu Artboard', extensions: ['sutuboard'] },
+        { name: 'Sutu Workspace', extensions: ['sutu'] },
         { name: t('fileStore.dialog.filter.openRaster'), extensions: ['ora'] },
         { name: t('fileStore.dialog.filter.photoshop'), extensions: ['psd'] },
       ],
@@ -747,7 +741,7 @@ export const useFileStore = create<FileState>((set, get) => ({
 
     const filePath = Array.isArray(result) ? result[0] : result;
     if (!filePath) return false;
-    if (filePath.toLowerCase().endsWith('.sutuboard')) {
+    if (filePath.toLowerCase().endsWith('.sutu')) {
       return await useArtboardStore.getState().openBoardFromPath(filePath);
     }
     return get().openPath(filePath, {

@@ -9,6 +9,7 @@ import {
   writeFile,
 } from '@/platform/adapter';
 import { type BlendMode, type ResizeCanvasOptions } from '@/stores/document';
+import { CANVAS_DIRTY_TILE_SIZE } from '@/stores/canvasDirtyTiles';
 import { useSettingsStore } from '@/stores/settings';
 import { LayerRenderer } from '@/utils/layerRenderer';
 import { type M4ParityGateOptions, type M4ParityGateResult } from '@/test/m4FeatureParityGate';
@@ -20,6 +21,8 @@ import type {
 import type { StrokeCaptureData, StrokeReplayOptions } from '@/test/StrokeCapture';
 import { appHyphenStorageKey } from '@/constants/appMeta';
 import { encodeCanvasToPngBytes, encodeImageDataToPngBytes } from '@/utils/pngEncode';
+import { bytesToBase64 } from '@/artboard/utils';
+import { compressLz4PrependSize } from '@/utils/lz4';
 import type { StrokeFinalizeDebugSnapshot } from '@/utils/strokeBuffer';
 import {
   getTabletInputTraceFileHint,
@@ -49,6 +52,10 @@ import {
   type LoadLayerImagesFn,
 } from './useGlobalExportsLayerLoader';
 import { applyStrokeCaptureReplayContext } from './useGlobalExportsReplayContext';
+import type {
+  ArtboardManagedDirtyTileCoord,
+  ArtboardManagedDirtyTileRasterPayload,
+} from '@/artboard/types';
 
 type M4ParityGateModule = typeof import('@/test/m4FeatureParityGate');
 type KritaPressureGateModule = typeof import('@/engine/kritaParityInput/testing/gateRunner');
@@ -129,6 +136,104 @@ function imageDataToCanvas(imageData: ImageData): HTMLCanvasElement | null {
   ctx.putImageData(imageData, 0, 0);
   return canvas;
 }
+const ARTBOARD_THUMBNAIL_SIZE = 256;
+
+function renderThumbnailCanvas(sourceCanvas: HTMLCanvasElement): HTMLCanvasElement | null {
+  const thumbnailCanvas = document.createElement('canvas');
+  thumbnailCanvas.width = ARTBOARD_THUMBNAIL_SIZE;
+  thumbnailCanvas.height = ARTBOARD_THUMBNAIL_SIZE;
+  const ctx = thumbnailCanvas.getContext('2d');
+  if (!ctx) return null;
+
+  const scale = Math.min(
+    ARTBOARD_THUMBNAIL_SIZE / sourceCanvas.width,
+    ARTBOARD_THUMBNAIL_SIZE / sourceCanvas.height
+  );
+  const drawWidth = sourceCanvas.width * scale;
+  const drawHeight = sourceCanvas.height * scale;
+  const drawX = (ARTBOARD_THUMBNAIL_SIZE - drawWidth) / 2;
+  const drawY = (ARTBOARD_THUMBNAIL_SIZE - drawHeight) / 2;
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, ARTBOARD_THUMBNAIL_SIZE, ARTBOARD_THUMBNAIL_SIZE);
+  ctx.drawImage(sourceCanvas, drawX, drawY, drawWidth, drawHeight);
+  return thumbnailCanvas;
+}
+const SUTU_DIRTY_TILE_SIZE = CANVAS_DIRTY_TILE_SIZE;
+
+function readLayerTileRgbaPayload(args: {
+  ctx: CanvasRenderingContext2D;
+  canvas: HTMLCanvasElement;
+  tile: ArtboardManagedDirtyTileCoord;
+}): ArtboardManagedDirtyTileRasterPayload {
+  const tileLeft = args.tile.x * SUTU_DIRTY_TILE_SIZE;
+  const tileTop = args.tile.y * SUTU_DIRTY_TILE_SIZE;
+  const tileRight = tileLeft + SUTU_DIRTY_TILE_SIZE;
+  const tileBottom = tileTop + SUTU_DIRTY_TILE_SIZE;
+  const copyLeft = Math.max(0, tileLeft);
+  const copyTop = Math.max(0, tileTop);
+  const copyRight = Math.min(args.canvas.width, tileRight);
+  const copyBottom = Math.min(args.canvas.height, tileBottom);
+  const rgba = new Uint8ClampedArray(SUTU_DIRTY_TILE_SIZE * SUTU_DIRTY_TILE_SIZE * 4);
+
+  if (copyLeft < copyRight && copyTop < copyBottom) {
+    const imageData = args.ctx.getImageData(
+      copyLeft,
+      copyTop,
+      copyRight - copyLeft,
+      copyBottom - copyTop
+    );
+    const destOriginX = copyLeft - tileLeft;
+    const destOriginY = copyTop - tileTop;
+    for (let row = 0; row < imageData.height; row += 1) {
+      const srcOffset = row * imageData.width * 4;
+      const destOffset = ((destOriginY + row) * SUTU_DIRTY_TILE_SIZE + destOriginX) * 4;
+      rgba.set(imageData.data.subarray(srcOffset, srcOffset + imageData.width * 4), destOffset);
+    }
+  }
+
+  const rawBytes = new Uint8Array(rgba.buffer.slice(0));
+  const compressedBytes = compressLz4PrependSize(rawBytes);
+
+  const transportBytes = compressedBytes ?? rawBytes;
+
+  return {
+    x: args.tile.x,
+    y: args.tile.y,
+    rgbaBase64: bytesToBase64(transportBytes),
+    rgbaByteLength: transportBytes.length,
+    rgbaCodec: compressedBytes ? 'raw_rgba_lz4' : 'raw_rgba',
+  };
+}
+
+function registerLayerImageLoader(args: {
+  win: Window & {
+    __loadLayerImages?: LoadLayerImagesFn;
+  };
+  layerRendererRef: RefObject<LayerRenderer | null>;
+  bridgeScaleStagingRef: RefObject<{
+    canvas: HTMLCanvasElement;
+    ctx: CanvasRenderingContext2D;
+  } | null>;
+  markGpuLayerDirty?: (layerIds?: string | string[]) => void;
+  compositeAndRender: () => void;
+}): () => void {
+  const loadLayerImages = createLoadLayerImagesHandler({
+    layerRendererRef: args.layerRendererRef,
+    bridgeScaleStagingRef: args.bridgeScaleStagingRef,
+    markGpuLayerDirty: args.markGpuLayerDirty,
+    compositeAndRender: args.compositeAndRender,
+    waitForAnimationFrame,
+  });
+  args.win.__loadLayerImages = loadLayerImages;
+  window.dispatchEvent(new Event('sutu:layer-image-loader-ready'));
+
+  return () => {
+    if (args.win.__loadLayerImages === loadLayerImages) {
+      delete args.win.__loadLayerImages;
+    }
+  };
+}
 
 export function useGlobalExports({
   layerRendererRef,
@@ -180,16 +285,32 @@ export function useGlobalExports({
 
   useEffect(() => {
     const win = window as Window & {
+      __loadLayerImages?: LoadLayerImagesFn;
+    };
+    return registerLayerImageLoader({
+      win,
+      layerRendererRef,
+      bridgeScaleStagingRef,
+      markGpuLayerDirty,
+      compositeAndRender,
+    });
+  }, [layerRendererRef, markGpuLayerDirty, compositeAndRender]);
+
+  useEffect(() => {
+    const win = window as Window & {
       __canvasFillLayer?: (color: string) => void;
       __canvasClearSelection?: () => void;
       __getLayerImageData?: (layerId: string) => Promise<string | undefined>;
       __getLayerImageBytes?: (layerId: string) => Promise<number[] | undefined>;
+      __getLayerTileRgbaPayloads?: (
+        layerId: string,
+        tiles: ArtboardManagedDirtyTileCoord[]
+      ) => Promise<ArtboardManagedDirtyTileRasterPayload[]>;
       __getLayerBitmapRevision?: (layerId: string) => number | undefined;
       __getFlattenedImage?: () => Promise<string | undefined>;
       __getFlattenedImageBytes?: () => Promise<number[] | undefined>;
       __getThumbnail?: () => Promise<string | undefined>;
       __getThumbnailBytes?: () => Promise<number[] | undefined>;
-      __loadLayerImages?: LoadLayerImagesFn;
       __canvasUndo?: () => void;
       __canvasRedo?: () => void;
       __canvasHistoryJumpTo?: (targetIndex: number) => Promise<boolean>;
@@ -647,6 +768,26 @@ export function useGlobalExports({
       const bytes = await canvasToPngBytes(layer.canvas);
       return bytes ? Array.from(bytes) : undefined;
     };
+    win.__getLayerTileRgbaPayloads = async (
+      layerId: string,
+      tiles: ArtboardManagedDirtyTileCoord[]
+    ): Promise<ArtboardManagedDirtyTileRasterPayload[]> => {
+      if (tiles.length === 0) {
+        return [];
+      }
+      await syncGpuLayerToCpu?.(layerId);
+      const layer = layerRendererRef.current?.getLayer(layerId);
+      if (!layer) {
+        return [];
+      }
+      return tiles.map((tile) =>
+        readLayerTileRgbaPayload({
+          ctx: layer.ctx,
+          canvas: layer.canvas,
+          tile,
+        })
+      );
+    };
 
     win.__getLayerBitmapRevision = (layerId: string): number | undefined => {
       return getLayerRevision?.(layerId);
@@ -694,23 +835,8 @@ export function useGlobalExports({
       }
       if (!compositeCanvas) return undefined;
 
-      // Create thumbnail canvas
-      const thumbCanvas = document.createElement('canvas');
-      thumbCanvas.width = 256;
-      thumbCanvas.height = 256;
-      const ctx = thumbCanvas.getContext('2d');
-      if (!ctx) return undefined;
-
-      // Scale to fit 256x256 maintaining aspect ratio
-      const scale = Math.min(256 / compositeCanvas.width, 256 / compositeCanvas.height);
-      const w = compositeCanvas.width * scale;
-      const h = compositeCanvas.height * scale;
-      const x = (256 - w) / 2;
-      const y = (256 - h) / 2;
-
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, 256, 256);
-      ctx.drawImage(compositeCanvas, x, y, w, h);
+      const thumbCanvas = renderThumbnailCanvas(compositeCanvas);
+      if (!thumbCanvas) return undefined;
 
       return thumbCanvas.toDataURL('image/png');
     };
@@ -719,8 +845,7 @@ export function useGlobalExports({
       let compositeCanvas: HTMLCanvasElement | null = null;
       const gpuImage = await tryGpuFlattenedExportImageData('thumbnail');
       if (gpuImage) {
-        const bytes = await encodeImageDataToPngBytes(gpuImage);
-        return bytes ? Array.from(bytes) : undefined;
+        compositeCanvas = imageDataToCanvas(gpuImage);
       }
 
       if (!compositeCanvas) {
@@ -730,44 +855,23 @@ export function useGlobalExports({
       }
       if (!compositeCanvas) return undefined;
 
-      const thumbCanvas = document.createElement('canvas');
-      thumbCanvas.width = 256;
-      thumbCanvas.height = 256;
-      const ctx = thumbCanvas.getContext('2d');
-      if (!ctx) return undefined;
-
-      const scale = Math.min(256 / compositeCanvas.width, 256 / compositeCanvas.height);
-      const w = compositeCanvas.width * scale;
-      const h = compositeCanvas.height * scale;
-      const x = (256 - w) / 2;
-      const y = (256 - h) / 2;
-
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, 256, 256);
-      ctx.drawImage(compositeCanvas, x, y, w, h);
+      const thumbCanvas = renderThumbnailCanvas(compositeCanvas);
+      if (!thumbCanvas) return undefined;
       const bytes = await canvasToPngBytes(thumbCanvas);
       return bytes ? Array.from(bytes) : undefined;
     };
-
-    win.__loadLayerImages = createLoadLayerImagesHandler({
-      layerRendererRef,
-      bridgeScaleStagingRef,
-      markGpuLayerDirty,
-      compositeAndRender,
-      waitForAnimationFrame,
-    });
 
     return () => {
       delete win.__canvasFillLayer;
       delete win.__canvasClearSelection;
       delete win.__getLayerImageData;
       delete win.__getLayerImageBytes;
+      delete win.__getLayerTileRgbaPayloads;
       delete win.__getLayerBitmapRevision;
       delete win.__getFlattenedImage;
       delete win.__getFlattenedImageBytes;
       delete win.__getThumbnail;
       delete win.__getThumbnailBytes;
-      delete win.__loadLayerImages;
       delete win.__canvasUndo;
       delete win.__canvasRedo;
       delete win.__canvasHistoryJumpTo;

@@ -18,12 +18,12 @@ function createSession(
 }
 
 describe('artboard startup helpers', () => {
-  it('prefers canvas-edit when a linked canvas session exists', () => {
+  it('prefers inline edit when a linked canvas session exists', () => {
     const session = createSession({
       linkedSession: {
         version: 1,
         boardId: 'board-1',
-        boardPath: 'C:\\artboards\\board.sutuboard',
+        boardPath: 'C:\\artboards\\board.sutu',
         itemId: 'item-1',
         viewport: { scale: 1, offsetX: 0, offsetY: 0 },
         selectedItemId: 'item-1',
@@ -36,12 +36,12 @@ describe('artboard startup helpers', () => {
     });
 
     expect(hasPersistedArtboardStartupTarget(session)).toBe(true);
-    expect(resolveStartupArtboardAppMode(session)).toBe('canvas-edit');
+    expect(resolveStartupArtboardAppMode(session)).toBe('artboard-inline-edit');
   });
 
   it('uses artboard-browse when only a recent board is persisted', () => {
     const session = createSession({
-      recentDesktopBoardPath: 'C:\\artboards\\board.sutuboard',
+      recentDesktopBoardPath: 'C:\\artboards\\board.sutu',
     });
 
     expect(hasPersistedArtboardStartupTarget(session)).toBe(true);

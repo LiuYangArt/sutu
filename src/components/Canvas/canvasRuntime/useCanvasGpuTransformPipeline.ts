@@ -13,6 +13,7 @@ import {
   inflateTransformDirtyRect,
   resolveTileCoordsForRectWithFallback,
 } from './shared';
+import { trackCanvasDirtyTiles } from '@/stores/canvasDirtyTiles';
 
 interface GpuTransformMetricsSnapshot {
   previewFrames: number;
@@ -253,6 +254,7 @@ export function useCanvasGpuTransformPipeline({
           baseLayerCanvas: params.baseLayerCanvas,
         });
         if (committedTiles.length <= 0) return fail('no-tiles-committed');
+        trackCanvasDirtyTiles(params.layerId, committedTiles, GPU_TILE_SIZE);
         await gpuRenderer.readbackTilesToLayer({
           layerId: params.layerId,
           tiles: committedTiles,

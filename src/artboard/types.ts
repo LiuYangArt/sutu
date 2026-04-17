@@ -1,7 +1,7 @@
 import type { CanvasAnchor, FileFormat } from '@/stores/document';
-import type { ProjectDataV2 } from '@/platform/formats/types';
+import type { ProjectDataV2, RasterTransportCodec } from '@/platform/formats/types';
 
-export type AppMode = 'canvas-edit' | 'artboard-browse';
+export type AppMode = 'canvas-edit' | 'artboard-browse' | 'artboard-inline-edit';
 
 export type ArtboardRuntimeStorageKind = 'desktop-file' | 'web-managed';
 export type ArtboardItemRuntimeKind = 'desktop-file' | 'web-managed' | 'web-imported-file';
@@ -110,6 +110,28 @@ export interface PersistedArtboardSessionV1 {
   linkedSession: PersistedArtboardLinkedSessionV1 | null;
 }
 
+export interface ArtboardSutuSessionState {
+  sessionId: string | null;
+  accessMode: 'read-write' | 'read-only';
+  conflictSessionIds: string[];
+  crashedSessionIds: string[];
+  hasRecoveryCandidate: boolean;
+  activeCommitId?: string | null;
+  recoveryCommitId?: string | null;
+  heartbeatIntervalMs: number;
+  staleTimeoutMs: number;
+}
+
+export type ArtboardItemSyncState = 'saving' | 'retrying' | 'unsynced';
+
+export interface ArtboardItemSyncStatus {
+  state: ArtboardItemSyncState;
+  error: string | null;
+  updatedAtMs: number;
+}
+
+export type ArtboardItemSyncStatusMap = Record<string, ArtboardItemSyncStatus>;
+
 export interface ArtboardRuntimePreviewEntry {
   itemId: string;
   dataUrl: string;
@@ -121,7 +143,29 @@ export interface ArtboardRuntimeBoardState {
   isBoardTempPath: boolean;
   previews: Record<string, ArtboardRuntimePreviewEntry>;
   managedSnapshots: Record<string, ProjectDataV2>;
+  sutuSession: ArtboardSutuSessionState | null;
 }
+
+export interface ArtboardManagedDirtyTileCoord {
+  x: number;
+  y: number;
+}
+
+export type ArtboardManagedDirtyTileSnapshot = Record<string, ArtboardManagedDirtyTileCoord[]>;
+
+export interface ArtboardManagedDirtyTileRasterPayload {
+  x: number;
+  y: number;
+  rgbaBytes?: number[];
+  rgbaBase64?: string;
+  rgbaByteLength?: number;
+  rgbaCodec?: RasterTransportCodec;
+}
+
+export type ArtboardManagedDirtyTilePayloadSnapshot = Record<
+  string,
+  ArtboardManagedDirtyTileRasterPayload[]
+>;
 
 export interface LoadDesktopBoardRuntimeOptions {
   hydrateManagedSnapshots?: boolean;
@@ -143,20 +187,15 @@ export type ArtboardReturnCommitState =
   | 'failed';
 
 export type ArtboardDesktopSnapshotWriteMode = 'none' | 'dirty' | 'all';
+export type ArtboardCheckpointReason = 'autosave' | 'manual-save-sync';
 
 export interface SaveDesktopBoardRuntimeOptions {
   managedSnapshotWriteMode?: ArtboardDesktopSnapshotWriteMode;
   previewWriteMode?: ArtboardDesktopSnapshotWriteMode;
   dirtyItemIds?: string[];
   dirtyPreviewItemIds?: string[];
-}
-
-export interface ArtboardDesktopPathLayout {
-  boardPath: string;
-  boardDir: string;
-  boardStem: string;
-  managedRootRelative: string;
-  previewRootRelative: string;
-  managedCanvasDir: string;
-  previewDir: string;
+  dirtyTilesByItem?: Record<string, ArtboardManagedDirtyTileSnapshot>;
+  dirtyTilePayloadsByItem?: Record<string, ArtboardManagedDirtyTilePayloadSnapshot>;
+  checkpointReason?: ArtboardCheckpointReason;
+  keepCheckpointCount?: number;
 }

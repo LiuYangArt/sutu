@@ -16,6 +16,10 @@ export type LoadLayerImagesInput = {
   id: string;
   imageData?: string;
   pngBytes?: Uint8Array | number[] | ArrayBuffer;
+  rgbaBytes?: Uint8Array | number[] | ArrayBuffer;
+  rgbaWidth?: number;
+  rgbaHeight?: number;
+  rgbaCodec?: 'raw_rgba' | 'raw_rgba_lz4';
   offsetX?: number;
   offsetY?: number;
   drawWidth?: number;
@@ -151,11 +155,11 @@ export function createLoadLayerImagesHandler(args: {
 
     for (const layerData of layersData) {
       let layer = layerRendererRef.current.getLayer(layerData.id);
-      if (!layer && (layerData.imageData || layerData.pngBytes)) {
+      if (!layer && (layerData.imageData || layerData.pngBytes || layerData.rgbaBytes)) {
         layer = await waitForRendererLayer(layerData.id);
       }
       if (!layer) {
-        if (layerData.imageData || layerData.pngBytes) {
+        if (layerData.imageData || layerData.pngBytes || layerData.rgbaBytes) {
           missingImageTargetLayerIds.push(layerData.id);
         }
         continue;
@@ -173,7 +177,56 @@ export function createLoadLayerImagesHandler(args: {
           ? Math.max(1, Math.round(layerData.drawHeight))
           : null;
 
-      if (layerData.pngBytes) {
+      if (layerData.rgbaBytes) {
+        const rgbaBytes = toUint8Array(layerData.rgbaBytes);
+        if (!rgbaBytes) {
+          throw new Error(`Missing RGBA bytes for layer ${layerData.id}.`);
+        }
+        const rawRgbaWidth = layerData.rgbaWidth;
+        const rawRgbaHeight = layerData.rgbaHeight;
+        if (
+          typeof rawRgbaWidth !== 'number' ||
+          !Number.isFinite(rawRgbaWidth) ||
+          typeof rawRgbaHeight !== 'number' ||
+          !Number.isFinite(rawRgbaHeight)
+        ) {
+          throw new Error(`Missing RGBA dimensions for layer ${layerData.id}.`);
+        }
+        const rgbaWidth = Math.max(1, Math.round(rawRgbaWidth));
+        const rgbaHeight = Math.max(1, Math.round(rawRgbaHeight));
+        const expectedByteLength = rgbaWidth * rgbaHeight * 4;
+        let decoded = rgbaBytes;
+        if (layerData.rgbaCodec === 'raw_rgba_lz4') {
+          const decompressStart = performance.now();
+          decoded = decompressLz4PrependSize(rgbaBytes);
+          decompressTotal += performance.now() - decompressStart;
+        }
+        if (decoded.length !== expectedByteLength) {
+          throw new Error(
+            `RGBA payload size mismatch for layer ${layerData.id}: expected ${expectedByteLength}, got ${decoded.length}.`
+          );
+        }
+        const renderStart = performance.now();
+        const imageData = new ImageData(new Uint8ClampedArray(decoded), rgbaWidth, rgbaHeight);
+        layer.ctx.clearRect(0, 0, layer.canvas.width, layer.canvas.height);
+        drawImageDataWithPlacement({
+          ctx: layer.ctx,
+          imageData,
+          imgWidth: rgbaWidth,
+          imgHeight: rgbaHeight,
+          offsetX,
+          offsetY,
+          drawWidth,
+          drawHeight,
+          bridgeScaleStagingRef,
+        });
+        if (!layerData.skipThumbnail) {
+          const thumbnailStart = performance.now();
+          updateThumbnailForLayer(layerData.id, layer.canvas);
+          thumbnailTotal += performance.now() - thumbnailStart;
+        }
+        renderTotal += performance.now() - renderStart;
+      } else if (layerData.pngBytes) {
         const pngBytes = toUint8Array(layerData.pngBytes);
         if (!pngBytes) {
           throw new Error(`Missing PNG bytes for layer ${layerData.id}.`);

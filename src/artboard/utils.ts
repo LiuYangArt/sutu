@@ -186,6 +186,25 @@ function encodeBase64FromText(text: string): string {
   return btoa(unescape(encodeURIComponent(text)));
 }
 
+export function bytesToBase64(bytes: Uint8Array | number[] | ArrayBuffer): string {
+  const array =
+    bytes instanceof Uint8Array
+      ? bytes
+      : bytes instanceof ArrayBuffer
+        ? new Uint8Array(bytes)
+        : Uint8Array.from(bytes);
+  return encodeBase64FromBytes(array);
+}
+
+export function getBase64ByteLength(base64: string): number {
+  const normalized = base64.replace(/\s+/g, '');
+  if (normalized.length === 0) {
+    return 0;
+  }
+  const padding = normalized.endsWith('==') ? 2 : normalized.endsWith('=') ? 1 : 0;
+  return Math.floor((normalized.length * 3) / 4) - padding;
+}
+
 export function bytesToDataUrl(
   bytes: Uint8Array | number[] | undefined,
   mimeType: string
@@ -230,6 +249,11 @@ function escapeXml(value: string): string {
     .replaceAll("'", '&#39;');
 }
 
+function resolveSnapshotPngDataUrl(bytes: ProjectDataV2['flattenedPngBytes']): string | null {
+  const normalizedBytes = bytes instanceof ArrayBuffer ? new Uint8Array(bytes) : bytes;
+  return bytesToDataUrl(normalizedBytes, 'image/png');
+}
+
 export function resolvePreviewDataUrl(args: {
   snapshot?: ProjectDataV2;
   fallbackTitle: string;
@@ -237,15 +261,14 @@ export function resolvePreviewDataUrl(args: {
   height: number;
   backgroundColor?: string;
 }): string {
-  const thumbnailBytes = args.snapshot?.thumbnailPngBytes;
-  const fromBytes = bytesToDataUrl(
-    thumbnailBytes instanceof Uint8Array
-      ? thumbnailBytes
-      : (thumbnailBytes as number[] | undefined),
-    'image/png'
-  );
-  if (fromBytes) {
-    return fromBytes;
+  const fromFlattened = resolveSnapshotPngDataUrl(args.snapshot?.flattenedPngBytes);
+  if (fromFlattened) {
+    return fromFlattened;
+  }
+
+  const fromThumbnail = resolveSnapshotPngDataUrl(args.snapshot?.thumbnailPngBytes);
+  if (fromThumbnail) {
+    return fromThumbnail;
   }
   return createArtboardPlaceholderDataUrl({
     title: args.fallbackTitle,
@@ -313,4 +336,65 @@ export function getDefaultGridSize(): number {
 
 export function replaceItem(items: ArtboardItemV1[], nextItem: ArtboardItemV1): ArtboardItemV1[] {
   return items.map((item) => (item.id === nextItem.id ? nextItem : item));
+}
+
+function decodeBase64ToBytes(value: string): Uint8Array {
+  const maybeBuffer = (
+    globalThis as {
+      Buffer?: { from: (input: string, encoding: string) => Uint8Array };
+    }
+  ).Buffer;
+  if (maybeBuffer) {
+    return Uint8Array.from(maybeBuffer.from(value, 'base64'));
+  }
+  const binary = atob(value);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return bytes;
+}
+
+export function dataUrlToBase64Payload(
+  dataUrl: string
+): { mimeType: string; base64: string; byteLength: number } | null {
+  if (!dataUrl.startsWith('data:')) {
+    return null;
+  }
+  const commaIndex = dataUrl.indexOf(',');
+  if (commaIndex < 0) {
+    return null;
+  }
+  const header = dataUrl.slice(5, commaIndex);
+  const payload = dataUrl.slice(commaIndex + 1);
+  const mimeType = header.split(';', 1)[0] || 'application/octet-stream';
+  const isBase64 = header.includes(';base64');
+  if (isBase64) {
+    return { mimeType, base64: payload, byteLength: getBase64ByteLength(payload) };
+  }
+  const encoded = bytesToBase64(new TextEncoder().encode(decodeURIComponent(payload)));
+  return { mimeType, base64: encoded, byteLength: getBase64ByteLength(encoded) };
+}
+
+export function dataUrlToBytes(dataUrl: string): { mimeType: string; bytes: Uint8Array } | null {
+  if (!dataUrl.startsWith('data:')) {
+    return null;
+  }
+  const commaIndex = dataUrl.indexOf(',');
+  if (commaIndex < 0) {
+    return null;
+  }
+  const header = dataUrl.slice(5, commaIndex);
+  const payload = dataUrl.slice(commaIndex + 1);
+  const mimeType = header.split(';', 1)[0] || 'application/octet-stream';
+  const isBase64 = header.includes(';base64');
+
+  if (isBase64) {
+    return { mimeType, bytes: decodeBase64ToBytes(payload) };
+  }
+
+  return {
+    mimeType,
+    bytes: new TextEncoder().encode(decodeURIComponent(payload)),
+  };
 }

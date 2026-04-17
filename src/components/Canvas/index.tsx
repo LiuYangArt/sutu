@@ -735,6 +735,26 @@ export function Canvas() {
     }
     previousLineToolRef.current = currentTool;
   }, [currentTool, finishCurrentStroke]);
+
+  useEffect(() => {
+    const win = window as Window & {
+      __prepareCanvasSnapshot?: () => Promise<void>;
+    };
+    win.__prepareCanvasSnapshot = async () => {
+      await finishCurrentStroke();
+      for (let frame = 0; frame < 60; frame += 1) {
+        if (!isDrawingRef.current && !pendingEndRef.current) {
+          return;
+        }
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      }
+      throw new Error('[canvas] Timed out while waiting for active stroke to settle');
+    };
+    return () => {
+      delete win.__prepareCanvasSnapshot;
+    };
+  }, [finishCurrentStroke]);
+
   // Alt eyedropper switching - must be after finishCurrentStroke to avoid TDZ
   useAltEyedropper(previousToolRef, finishCurrentStroke);
   const isTemporaryAltEyedropperActive =

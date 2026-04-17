@@ -1,7 +1,16 @@
+import type {
+  ArtboardManagedDirtyTileCoord,
+  ArtboardManagedDirtyTileRasterPayload,
+} from '@/artboard/types';
+
 type CanvasExportWindow = Window & {
   __getThumbnailBytes?: () => Promise<number[] | undefined>;
   __getFlattenedImageBytes?: () => Promise<number[] | undefined>;
   __getLayerImageBytes?: (layerId: string) => Promise<number[] | undefined>;
+  __getLayerTileRgbaPayloads?: (
+    layerId: string,
+    tiles: ArtboardManagedDirtyTileCoord[]
+  ) => Promise<ArtboardManagedDirtyTileRasterPayload[]>;
   __getLayerBitmapRevision?: (layerId: string) => number | undefined;
 };
 
@@ -11,6 +20,13 @@ function getCanvasExportWindow(): CanvasExportWindow {
 
 export async function getCanvasLayerImageBytes(layerId: string): Promise<number[] | undefined> {
   return getCanvasExportWindow().__getLayerImageBytes?.(layerId);
+}
+
+export async function getCanvasLayerTileRgbaPayloads(
+  layerId: string,
+  tiles: ArtboardManagedDirtyTileCoord[]
+): Promise<ArtboardManagedDirtyTileRasterPayload[]> {
+  return (await getCanvasExportWindow().__getLayerTileRgbaPayloads?.(layerId, tiles)) ?? [];
 }
 
 export async function getCanvasThumbnailBytes(): Promise<number[] | undefined> {

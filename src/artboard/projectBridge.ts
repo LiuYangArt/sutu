@@ -8,6 +8,8 @@ import type {
 } from '@/platform/formats/types';
 import { toUint8Array } from '@/platform/formats/types';
 import { useDocumentStore, type FileFormat, type Layer } from '@/stores/document';
+import { resetCanvasDirtyTiles } from '@/stores/canvasDirtyTiles';
+import { compressLz4PrependSize } from '@/utils/lz4';
 import { useViewportStore } from '@/stores/viewport';
 import {
   ensureRequiredBytes,
@@ -18,8 +20,14 @@ import {
 import {
   getCanvasFlattenedImageBytes,
   getCanvasLayerImageBytes,
+  getCanvasLayerTileRgbaPayloads,
   getCanvasThumbnailBytes,
 } from '@/stores/fileCanvasExport';
+import type {
+  ArtboardManagedDirtyTilePayloadSnapshot,
+  ArtboardManagedDirtyTileSnapshot,
+} from '@/artboard/types';
+import { bytesToBase64 } from '@/artboard/utils';
 
 interface SaveProjectResult {
   success: boolean;
@@ -44,6 +52,8 @@ interface CanvasLoadingShellOptions {
 
 interface HydrateProjectLayerImagesOptions {
   shouldContinue?: () => boolean;
+  layerImagePayloads?: LayerImageLoadPayload[];
+  benchmarkSessionId?: string;
 }
 
 type HydrateProjectLayerImagesResult = 'loaded' | 'skipped';
@@ -53,7 +63,8 @@ type WindowLayerImageLoader = (
   benchmarkSessionId?: string
 ) => Promise<void>;
 
-const WAIT_FOR_LAYER_IMAGE_LOADER_MAX_FRAMES = 24;
+const WAIT_FOR_LAYER_IMAGE_LOADER_READY_TIMEOUT_MS = 4_000;
+const LAYER_IMAGE_LOADER_READY_EVENT = 'sutu:layer-image-loader-ready';
 const LOADING_SHELL_LAYER_ID = '__artboard_loading_shell__';
 
 function mapLayersToSelection(layers: Layer[]): {
@@ -92,14 +103,83 @@ function shouldContinueHydration(options?: HydrateProjectLayerImagesOptions): bo
   return options?.shouldContinue ? options.shouldContinue() : true;
 }
 
+async function prepareCanvasSnapshotIfNeeded(): Promise<void> {
+  const win = window as Window & {
+    __prepareCanvasSnapshot?: () => Promise<void>;
+  };
+  await win.__prepareCanvasSnapshot?.();
+}
+
+async function waitForLayerImageLoader(
+  options?: HydrateProjectLayerImagesOptions
+): Promise<WindowLayerImageLoader> {
+  const win = window as Window & {
+    __loadLayerImages?: WindowLayerImageLoader;
+  };
+  let loadLayerImages = win.__loadLayerImages;
+  if (loadLayerImages) {
+    return loadLayerImages;
+  }
+
+  await new Promise<void>((resolve) => {
+    let settled = false;
+    let timeoutId: number | null = null;
+
+    const cleanup = () => {
+      if (settled) return;
+      settled = true;
+      window.removeEventListener(LAYER_IMAGE_LOADER_READY_EVENT, handleReady);
+      if (timeoutId !== null) {
+        window.clearTimeout(timeoutId);
+      }
+    };
+
+    const resolveReady = () => {
+      cleanup();
+      resolve();
+    };
+
+    const handleReady = () => {
+      if (typeof win.__loadLayerImages === 'function') {
+        resolveReady();
+      }
+    };
+
+    timeoutId = window.setTimeout(resolveReady, WAIT_FOR_LAYER_IMAGE_LOADER_READY_TIMEOUT_MS);
+    window.addEventListener(LAYER_IMAGE_LOADER_READY_EVENT, handleReady);
+
+    const poll = () => {
+      if (settled) {
+        return;
+      }
+      if (!shouldContinueHydration(options) || typeof win.__loadLayerImages === 'function') {
+        resolveReady();
+        return;
+      }
+      requestAnimationFrame(poll);
+    };
+
+    requestAnimationFrame(poll);
+  });
+
+  loadLayerImages = win.__loadLayerImages;
+  if (!loadLayerImages) {
+    throw new Error('[artboard] Canvas layer loader unavailable while restoring project snapshot');
+  }
+  return loadLayerImages;
+}
+
 export async function buildCurrentProjectSnapshot(options?: {
   includeThumbnail?: boolean;
   includeFlattenedImage?: boolean;
+  includeLayerPngBytes?: boolean;
 }): Promise<ProjectDataV2> {
+  await prepareCanvasSnapshotIfNeeded();
   const docStore = useDocumentStore.getState();
+  const includeLayerPngBytes = options?.includeLayerPngBytes ?? true;
   const layers = await Promise.all(
     docStore.layers.map(async (layer) => {
-      if (layer.type !== 'raster') {
+      if (layer.type !== 'raster' || !includeLayerPngBytes) {
         return layerToLayerDataV2(layer, undefined);
       }
       const layerBytes = await getCanvasLayerImageBytes(layer.id);
@@ -131,7 +211,50 @@ export async function buildCurrentProjectSnapshot(options?: {
   };
 }
 
+export async function buildCurrentProjectDirtyTilePayloadSnapshot(
+  dirtyTilesByLayer: ArtboardManagedDirtyTileSnapshot
+): Promise<ArtboardManagedDirtyTilePayloadSnapshot> {
+  await prepareCanvasSnapshotIfNeeded();
+  const entries = await Promise.all(
+    Object.entries(dirtyTilesByLayer).map(async ([layerId, tiles]) => {
+      if (tiles.length === 0) {
+        return null;
+      }
+      const payloads = await getCanvasLayerTileRgbaPayloads(layerId, tiles);
+      if (payloads.length === 0) {
+        return null;
+      }
+      return [
+        layerId,
+        payloads.map((payload) => {
+          if (payload.rgbaCodec) {
+            return payload;
+          }
+          const rawBytes = Uint8Array.from(payload.rgbaBytes ?? []);
+          const compressedBytes = compressLz4PrependSize(rawBytes);
+          const transportBytes = compressedBytes ?? rawBytes;
+          return {
+            ...payload,
+            rgbaBytes: undefined,
+            rgbaBase64: bytesToBase64(transportBytes),
+            rgbaByteLength: transportBytes.length,
+            rgbaCodec: compressedBytes ? 'raw_rgba_lz4' : 'raw_rgba',
+          };
+        }),
+      ] as const;
+    })
+  );
+
+  return Object.fromEntries(
+    entries.filter(
+      (entry): entry is readonly [string, ArtboardManagedDirtyTilePayloadSnapshot[string]] =>
+        entry !== null
+    )
+  );
+}
+
 export function mountCanvasLoadingShellIntoDocument(options: CanvasLoadingShellOptions): void {
+  resetCanvasDirtyTiles();
   const shellLayer = createLoadingShellLayer();
   useDocumentStore.setState({
     width: options.width,
@@ -153,6 +276,7 @@ export function mountProjectShellIntoDocument(
   projectData: ProjectDataV2,
   options: LoadDocumentOptions
 ): void {
+  resetCanvasDirtyTiles();
   const loadedLayers = projectData.layers.map(layerDataV2ToLayer);
   const selectionState = mapLayersToSelection(loadedLayers);
   useDocumentStore.setState({
@@ -179,55 +303,31 @@ export async function hydrateProjectLayerImages(
     return 'skipped';
   }
 
-  await new Promise<void>((resolve) =>
-    requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
-  );
-  if (!shouldContinueHydration(options)) {
-    return 'skipped';
-  }
-
-  await new Promise<void>((resolve) => setTimeout(resolve, 60));
-  if (!shouldContinueHydration(options)) {
-    return 'skipped';
-  }
-
-  const win = window as Window & {
-    __loadLayerImages?: WindowLayerImageLoader;
-  };
-  let loadLayerImages = win.__loadLayerImages;
-  for (
-    let frame = 0;
-    !loadLayerImages && frame < WAIT_FOR_LAYER_IMAGE_LOADER_MAX_FRAMES;
-    frame += 1
-  ) {
-    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-    if (!shouldContinueHydration(options)) {
-      return 'skipped';
-    }
-    loadLayerImages = win.__loadLayerImages;
-  }
-
-  if (!loadLayerImages) {
-    throw new Error('[artboard] Canvas layer loader unavailable while restoring project snapshot');
-  }
+  const loadLayerImages = await waitForLayerImageLoader(options);
 
   if (!shouldContinueHydration(options)) {
     return 'skipped';
   }
 
   await loadLayerImages(
-    projectData.layers.map(layerV2ToLoadImagePayload),
-    projectData.benchmark?.sessionId
+    options?.layerImagePayloads ?? projectData.layers.map(layerV2ToLoadImagePayload),
+    options?.benchmarkSessionId ?? projectData.benchmark?.sessionId
   );
   return shouldContinueHydration(options) ? 'loaded' : 'skipped';
 }
 
 export async function loadProjectSnapshotIntoDocument(
   projectData: ProjectDataV2,
-  options: LoadDocumentOptions
+  options: LoadDocumentOptions & {
+    layerImagePayloads?: LayerImageLoadPayload[];
+    benchmarkSessionId?: string;
+  }
 ): Promise<void> {
   mountProjectShellIntoDocument(projectData, options);
-  await hydrateProjectLayerImages(projectData);
+  await hydrateProjectLayerImages(projectData, {
+    layerImagePayloads: options.layerImagePayloads,
+    benchmarkSessionId: options.benchmarkSessionId,
+  });
 }
 
 export async function loadProjectSnapshotFromDesktopPath(path: string): Promise<ProjectDataV2> {
@@ -364,6 +464,7 @@ export async function createBlankProjectSnapshot(args: {
     dpi: Math.max(1, Math.round(args.dpi)),
     layers: [rasterLayer],
     thumbnailPngBytes,
+    flattenedPngBytes: Array.from(layerPngBytes),
   };
 }
 

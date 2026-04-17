@@ -1,7 +1,20 @@
 import { lazy } from 'react';
 
+let canvasModulePromise: Promise<typeof import('./components/Canvas')> | null = null;
+
+function loadCanvasModule(): Promise<typeof import('./components/Canvas')> {
+  if (!canvasModulePromise) {
+    canvasModulePromise = import('./components/Canvas');
+  }
+  return canvasModulePromise;
+}
+
+export function preloadLazyCanvas(): Promise<void> {
+  return loadCanvasModule().then(() => undefined);
+}
+
 export const LazyCanvas = lazy(async () => ({
-  default: (await import('./components/Canvas')).Canvas,
+  default: (await loadCanvasModule()).Canvas,
 }));
 
 export const LazyToolbar = lazy(async () => ({

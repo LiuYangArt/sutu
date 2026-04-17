@@ -133,6 +133,43 @@ describe('useGlobalExports', () => {
     vi.restoreAllMocks();
   });
 
+  it('keeps the latest layer loader registered when an older hook instance unmounts', () => {
+    const createLayerRenderer = () => ({
+      getLayer: () => null,
+      composite: () => document.createElement('canvas'),
+    });
+    const createParams = (compositeAndRender: ReturnType<typeof vi.fn>) => ({
+      layerRendererRef: { current: createLayerRenderer() } as any,
+      compositeAndRender,
+      fillActiveLayer: vi.fn(),
+      handleClearSelection: vi.fn(),
+      handleUndo: vi.fn(),
+      handleRedo: vi.fn(),
+      handleClearLayer: vi.fn(),
+      handleDuplicateLayer: vi.fn(),
+      handleRemoveLayer: vi.fn(),
+      handleResizeCanvas: vi.fn(),
+    });
+
+    const first = renderHook(() => useGlobalExports(createParams(vi.fn())));
+    const win = window as Window & {
+      __loadLayerImages?: unknown;
+    };
+    const firstLoader = win.__loadLayerImages;
+    expect(typeof firstLoader).toBe('function');
+
+    const second = renderHook(() => useGlobalExports(createParams(vi.fn())));
+    const secondLoader = win.__loadLayerImages;
+    expect(typeof secondLoader).toBe('function');
+    expect(secondLoader).not.toBe(firstLoader);
+
+    first.unmount();
+    expect(win.__loadLayerImages).toBe(secondLoader);
+
+    second.unmount();
+    expect(win.__loadLayerImages).toBeUndefined();
+  });
+
   it('registers window.__* functions and cleans them up on unmount', async () => {
     const canvasA = document.createElement('canvas');
     const canvasB = document.createElement('canvas');
@@ -568,6 +605,69 @@ describe('useGlobalExports', () => {
     expect(syncAllGpuLayersToCpu).toHaveBeenCalled();
   });
 
+  it('updates layer thumbnail after __loadLayerImages draws pixels (raw rgba path)', async () => {
+    useDocumentStore.setState({
+      layers: [
+        {
+          id: 'layerA',
+          name: 'Layer A',
+          type: 'raster',
+          visible: true,
+          locked: false,
+          opacity: 100,
+          blendMode: 'normal',
+        },
+      ],
+      activeLayerId: 'layerA',
+    });
+
+    const canvasA = document.createElement('canvas');
+    const layerRenderer = {
+      getLayer: (id: string) => {
+        if (id === 'layerA') return { canvas: canvasA, ctx: canvasA.getContext('2d') };
+        return null;
+      },
+      composite: () => canvasA,
+    } as any;
+
+    const compositeAndRender = vi.fn();
+
+    renderHook(() =>
+      useGlobalExports({
+        layerRendererRef: { current: layerRenderer } as any,
+        compositeAndRender,
+        fillActiveLayer: vi.fn(),
+        handleClearSelection: vi.fn(),
+        handleUndo: vi.fn(),
+        handleRedo: vi.fn(),
+        handleClearLayer: vi.fn(),
+        handleDuplicateLayer: vi.fn(),
+        handleRemoveLayer: vi.fn(),
+        handleResizeCanvas: vi.fn(),
+      })
+    );
+
+    const win = window as any;
+    expect(typeof win.__loadLayerImages).toBe('function');
+
+    await act(async () => {
+      await win.__loadLayerImages([
+        {
+          id: 'layerA',
+          rgbaBytes: [255, 0, 0, 255],
+          rgbaWidth: 1,
+          rgbaHeight: 1,
+          rgbaCodec: 'raw_rgba',
+          offsetX: 0,
+          offsetY: 0,
+        },
+      ]);
+    });
+
+    const layer = useDocumentStore.getState().layers.find((candidate) => candidate.id === 'layerA');
+    expect(layer?.thumbnail).toMatch(/^data:image\/png;base64,/);
+    expect(compositeAndRender).toHaveBeenCalledTimes(1);
+  });
   it('updates layer thumbnail after __loadLayerImages draws pixels (legacy base64 path)', async () => {
     // Seed document store with a layer so updateLayerThumbnail can apply.
     useDocumentStore.setState({

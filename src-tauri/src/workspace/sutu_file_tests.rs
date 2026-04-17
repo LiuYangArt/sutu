@@ -1,0 +1,828 @@
+use super::super::sutu_tiles::SutuDirtyTileRasterPayload;
+use super::*;
+use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
+use image::{ImageBuffer, ImageFormat, Rgba};
+use lz4_flex::{compress_prepend_size, decompress_size_prepended};
+use std::io::Cursor;
+
+fn make_png_bytes(r: u8, g: u8, b: u8, a: u8) -> Vec<u8> {
+    let image = ImageBuffer::from_pixel(2, 2, Rgba([r, g, b, a]));
+    let mut cursor = Cursor::new(Vec::new());
+    image::DynamicImage::ImageRgba8(image)
+        .write_to(&mut cursor, ImageFormat::Png)
+        .expect("png encoding should succeed");
+    cursor.into_inner()
+}
+
+fn read_first_pixel(bytes: &[u8]) -> [u8; 4] {
+    let image = image::load_from_memory_with_format(bytes, ImageFormat::Png)
+        .expect("png decoding should succeed")
+        .to_rgba8();
+    image.get_pixel(0, 0).0
+}
+
+fn sample_project(seed: u8) -> ProjectDataCore {
+    ProjectDataCore {
+        width: 32,
+        height: 24,
+        dpi: 72,
+        layers: vec![LayerDataCore {
+            id: format!("layer_{seed}"),
+            name: format!("Layer {seed}"),
+            layer_type: "raster".to_string(),
+            visible: true,
+            locked: false,
+            opacity: 1.0,
+            blend_mode: "normal".to_string(),
+            is_background: Some(false),
+            offset_x: 0,
+            offset_y: 0,
+            layer_png_bytes: Some(make_png_bytes(seed, 2, 3, 255)),
+            legacy_image_data_base64: None,
+        }],
+        flattened_png_bytes: Some(make_png_bytes(seed, 9, 9, 255)),
+        thumbnail_png_bytes: Some(make_png_bytes(seed, 4, 4, 255)),
+        legacy_flattened_image_base64: None,
+        legacy_thumbnail_base64: None,
+        benchmark: None,
+    }
+}
+
+fn temp_sutu_path(test_name: &str) -> String {
+    std::env::temp_dir()
+        .join(format!(
+            "sutu_artboard_{test_name}_{}.sutu",
+            unix_timestamp_ms()
+        ))
+        .to_string_lossy()
+        .to_string()
+}
+
+fn sample_board_json() -> Value {
+    serde_json::json!({
+        "version": 1,
+        "boardId": "board_a",
+        "title": "Board A",
+        "viewport": { "scale": 1, "offsetX": 0, "offsetY": 0 },
+        "storageKind": "desktop-file",
+        "items": [
+            {
+                "id": "item_a",
+                "kind": "canvas",
+                "name": "Canvas A",
+                "source": {
+                    "ownership": "managed",
+                    "runtime": "desktop-file",
+                    "format": "ora"
+                },
+                "documentSize": { "width": 32, "height": 24, "dpi": 72 },
+                "transform": { "x": 0, "y": 0, "scale": 1 },
+                "preview": {
+                    "cacheKey": "preview_a",
+                    "width": 32,
+                    "height": 24,
+                    "updatedAtMs": 1,
+                    "sourceVersion": null
+                }
+            }
+        ],
+        "lastOpenedItemId": "item_a",
+        "snapEnabled": true,
+        "gridEnabled": true,
+        "createdAtMs": 1,
+        "updatedAtMs": 1
+    })
+}
+
+#[test]
+fn roundtrip_save_and_load_sutu_board() {
+    let path = temp_sutu_path("roundtrip");
+    let mut previews = HashMap::new();
+    previews.insert(
+        "item_a".to_string(),
+        SutuPreviewPayload {
+            mime_type: "image/png".to_string(),
+            bytes: make_png_bytes(1, 2, 3, 255),
+            bytes_base64: None,
+            byte_length: None,
+        },
+    );
+    let mut managed_snapshots = HashMap::new();
+    managed_snapshots.insert("item_a".to_string(), sample_project(7));
+
+    let save_result = save_sutu_board(SutuBoardSaveRequest {
+        path: path.clone(),
+        board: sample_board_json(),
+        previews: previews.clone(),
+        managed_snapshots,
+        dirty_tiles_by_item: HashMap::new(),
+        dirty_tile_payloads_by_item: HashMap::new(),
+        managed_snapshot_write_mode: SutuWriteMode::All,
+        preview_write_mode: SutuWriteMode::All,
+        session_id: None,
+        dirty_item_ids: vec![],
+        dirty_preview_item_ids: vec![],
+    })
+    .expect("save_sutu_board should succeed");
+
+    assert_eq!(save_result.path, path);
+    assert!(save_result
+        .session
+        .as_ref()
+        .and_then(|session| session.active_commit_id.as_ref())
+        .is_some());
+
+    let loaded = load_sutu_board(&path, true, false).expect("load_sutu_board should succeed");
+    assert_eq!(
+        loaded.board["boardId"],
+        Value::String("board_a".to_string())
+    );
+    assert_eq!(loaded.previews.get("item_a"), previews.get("item_a"));
+    assert_eq!(
+        loaded.managed_snapshots.get("item_a").map(|p| p.width),
+        Some(32)
+    );
+    assert_eq!(
+        loaded
+            .managed_snapshots
+            .get("item_a")
+            .and_then(|p| p.layers.first())
+            .map(|layer| layer.id.as_str()),
+        Some("layer_7")
+    );
+
+    let _ = fs::remove_file(&path);
+}
+
+#[test]
+fn save_sutu_board_decodes_base64_preview_payloads() {
+    let path = temp_sutu_path("base64_preview_roundtrip");
+    let preview_bytes = make_png_bytes(9, 8, 7, 255);
+
+    save_sutu_board(SutuBoardSaveRequest {
+        path: path.clone(),
+        board: sample_board_json(),
+        previews: HashMap::from([(
+            "item_a".to_string(),
+            SutuPreviewPayload {
+                mime_type: "image/png".to_string(),
+                bytes: Vec::new(),
+                bytes_base64: Some(BASE64_STANDARD.encode(preview_bytes.as_slice())),
+                byte_length: Some(preview_bytes.len()),
+            },
+        )]),
+        managed_snapshots: HashMap::from([("item_a".to_string(), sample_project(7))]),
+        dirty_tiles_by_item: HashMap::new(),
+        dirty_tile_payloads_by_item: HashMap::new(),
+        managed_snapshot_write_mode: SutuWriteMode::All,
+        preview_write_mode: SutuWriteMode::All,
+        session_id: None,
+        dirty_item_ids: vec![],
+        dirty_preview_item_ids: vec![],
+    })
+    .expect("save_sutu_board should accept base64 previews");
+
+    let loaded = load_sutu_board(&path, false, false).expect("load_sutu_board should succeed");
+    let preview = loaded
+        .previews
+        .get("item_a")
+        .expect("base64 preview should roundtrip through sqlite");
+
+    assert_eq!(read_first_pixel(preview.bytes.as_slice()), [9, 8, 7, 255]);
+    assert!(preview.bytes_base64.is_none());
+
+    let _ = fs::remove_file(&path);
+}
+fn make_solid_tile_rgba(r: u8, g: u8, b: u8, a: u8) -> Vec<u8> {
+    let mut bytes = vec![0u8; 256 * 256 * 4];
+    for pixel in bytes.chunks_exact_mut(4) {
+        pixel.copy_from_slice(&[r, g, b, a]);
+    }
+    bytes
+}
+
+#[test]
+fn dirty_tile_payloads_commit_without_layer_png_fallback() {
+    let path = temp_sutu_path("dirty_tile_payload_transport");
+    let initial = save_sutu_board(SutuBoardSaveRequest {
+        path: path.clone(),
+        board: sample_board_json(),
+        previews: HashMap::new(),
+        managed_snapshots: HashMap::from([("item_a".to_string(), sample_project(1))]),
+        dirty_tiles_by_item: HashMap::new(),
+        dirty_tile_payloads_by_item: HashMap::new(),
+        managed_snapshot_write_mode: SutuWriteMode::All,
+        preview_write_mode: SutuWriteMode::None,
+        session_id: None,
+        dirty_item_ids: vec![],
+        dirty_preview_item_ids: vec![],
+    })
+    .expect("initial save should succeed");
+
+    let mut shell_project = sample_project(1);
+    shell_project.layers[0].layer_png_bytes = None;
+    shell_project.thumbnail_png_bytes = None;
+    shell_project.flattened_png_bytes = None;
+
+    save_sutu_board(SutuBoardSaveRequest {
+        path: path.clone(),
+        board: sample_board_json(),
+        previews: HashMap::new(),
+        managed_snapshots: HashMap::from([("item_a".to_string(), shell_project)]),
+        dirty_tiles_by_item: HashMap::new(),
+        dirty_tile_payloads_by_item: HashMap::from([(
+            "item_a".to_string(),
+            HashMap::from([(
+                "layer_1".to_string(),
+                vec![SutuDirtyTileRasterPayload {
+                    x: 0,
+                    y: 0,
+                    rgba_bytes: compress_prepend_size(&make_solid_tile_rgba(77, 88, 99, 255)),
+                    rgba_base64: None,
+                    rgba_byte_length: None,
+                    rgba_codec: "raw_rgba_lz4".to_string(),
+                }],
+            )]),
+        )]),
+        managed_snapshot_write_mode: SutuWriteMode::Dirty,
+        preview_write_mode: SutuWriteMode::None,
+        session_id: initial
+            .session
+            .as_ref()
+            .and_then(|session| session.session_id.clone()),
+        dirty_item_ids: vec![],
+        dirty_preview_item_ids: vec![],
+    })
+    .expect("dirty tile payload save should succeed");
+
+    let restored_single = load_sutu_canvas_snapshot(&path, "item_a")
+        .expect("single canvas load should succeed")
+        .expect("single canvas snapshot should exist");
+    let restored_layer = restored_single
+        .layers
+        .first()
+        .and_then(|layer| layer.layer_png_bytes.as_deref())
+        .expect("restored layer bytes should exist");
+    assert_eq!(read_first_pixel(restored_layer), [77, 88, 99, 255]);
+
+    let _ = fs::remove_file(&path);
+}
+
+#[test]
+fn load_transport_returns_shell_and_raster_layers() {
+    let path = temp_sutu_path("transport_load_payload");
+    let initial = save_sutu_board(SutuBoardSaveRequest {
+        path: path.clone(),
+        board: sample_board_json(),
+        previews: HashMap::new(),
+        managed_snapshots: HashMap::from([("item_a".to_string(), sample_project(1))]),
+        dirty_tiles_by_item: HashMap::new(),
+        dirty_tile_payloads_by_item: HashMap::new(),
+        managed_snapshot_write_mode: SutuWriteMode::All,
+        preview_write_mode: SutuWriteMode::None,
+        session_id: None,
+        dirty_item_ids: vec![],
+        dirty_preview_item_ids: vec![],
+    })
+    .expect("initial save should succeed");
+
+    let mut shell_project = sample_project(1);
+    shell_project.layers[0].layer_png_bytes = None;
+    shell_project.thumbnail_png_bytes = None;
+    shell_project.flattened_png_bytes = None;
+    save_sutu_board(SutuBoardSaveRequest {
+        path: path.clone(),
+        board: sample_board_json(),
+        previews: HashMap::new(),
+        managed_snapshots: HashMap::from([("item_a".to_string(), shell_project)]),
+        dirty_tiles_by_item: HashMap::new(),
+        dirty_tile_payloads_by_item: HashMap::from([(
+            "item_a".to_string(),
+            HashMap::from([(
+                "layer_1".to_string(),
+                vec![SutuDirtyTileRasterPayload {
+                    x: 0,
+                    y: 0,
+                    rgba_bytes: make_solid_tile_rgba(17, 34, 51, 255),
+                    rgba_base64: None,
+                    rgba_byte_length: None,
+                    rgba_codec: "raw_rgba".to_string(),
+                }],
+            )]),
+        )]),
+        managed_snapshot_write_mode: SutuWriteMode::Dirty,
+        preview_write_mode: SutuWriteMode::None,
+        session_id: initial
+            .session
+            .as_ref()
+            .and_then(|session| session.session_id.clone()),
+        dirty_item_ids: vec![],
+        dirty_preview_item_ids: vec![],
+    })
+    .expect("dirty tile payload save should succeed");
+
+    let transport = load_sutu_canvas_snapshot_transport(&path, "item_a")
+        .expect("transport load should succeed")
+        .expect("transport payload should exist");
+    assert!(transport.project_shell.layers[0].layer_png_bytes.is_none());
+    assert_eq!(transport.raster_layers.len(), 1);
+    assert_eq!(transport.raster_layers[0].id, "layer_1");
+    assert_eq!(transport.raster_layers[0].rgba_codec, "raw_rgba_lz4");
+    assert_eq!(transport.raster_layers[0].offset_x, 0);
+    assert_eq!(transport.raster_layers[0].offset_y, 0);
+    assert_eq!(transport.raster_layers[0].rgba_width, 32);
+    assert_eq!(transport.raster_layers[0].rgba_height, 24);
+
+    let decoded = decompress_size_prepended(&transport.raster_layers[0].rgba_bytes)
+        .expect("lz4 payload should decode");
+    assert_eq!(decoded.len(), 32 * 24 * 4);
+    assert_eq!(&decoded[0..4], &[17, 34, 51, 255]);
+
+    let _ = fs::remove_file(&path);
+}
+
+#[test]
+fn dirty_write_mode_preserves_existing_snapshot_rows() {
+    let path = temp_sutu_path("dirty_preserve");
+    let initial_request = SutuBoardSaveRequest {
+        path: path.clone(),
+        board: sample_board_json(),
+        previews: HashMap::new(),
+        managed_snapshots: HashMap::from([("item_a".to_string(), sample_project(1))]),
+        dirty_tiles_by_item: HashMap::new(),
+        dirty_tile_payloads_by_item: HashMap::new(),
+        managed_snapshot_write_mode: SutuWriteMode::All,
+        preview_write_mode: SutuWriteMode::None,
+        session_id: None,
+        dirty_item_ids: vec![],
+        dirty_preview_item_ids: vec![],
+    };
+    let initial_result = save_sutu_board(initial_request).expect("initial save should succeed");
+
+    let dirty_request = SutuBoardSaveRequest {
+        path: path.clone(),
+        board: sample_board_json(),
+        previews: HashMap::new(),
+        managed_snapshots: HashMap::from([("item_a".to_string(), sample_project(9))]),
+        dirty_tiles_by_item: HashMap::new(),
+        dirty_tile_payloads_by_item: HashMap::new(),
+        managed_snapshot_write_mode: SutuWriteMode::Dirty,
+        preview_write_mode: SutuWriteMode::None,
+        session_id: initial_result
+            .session
+            .as_ref()
+            .and_then(|session| session.session_id.clone()),
+        dirty_item_ids: vec![],
+        dirty_preview_item_ids: vec![],
+    };
+    save_sutu_board(dirty_request).expect("dirty save should succeed");
+
+    let loaded = load_sutu_board(&path, true, false).expect("load after dirty save should succeed");
+    assert_eq!(
+        loaded
+            .managed_snapshots
+            .get("item_a")
+            .and_then(|project| project.layers.first())
+            .map(|layer| layer.id.as_str()),
+        Some("layer_1")
+    );
+
+    let _ = fs::remove_file(&path);
+}
+
+#[test]
+fn dirty_tile_manifest_updates_commit_heads() {
+    let path = temp_sutu_path("dirty_tile_manifest");
+    let saved = save_sutu_board(SutuBoardSaveRequest {
+        path: path.clone(),
+        board: sample_board_json(),
+        previews: HashMap::new(),
+        managed_snapshots: HashMap::from([("item_a".to_string(), sample_project(4))]),
+        dirty_tiles_by_item: HashMap::from([(
+            "item_a".to_string(),
+            HashMap::from([(
+                "layer_4".to_string(),
+                vec![
+                    SutuDirtyTileCoord { x: 0, y: 0 },
+                    SutuDirtyTileCoord { x: 0, y: 0 },
+                    SutuDirtyTileCoord { x: 1, y: 2 },
+                ],
+            )]),
+        )]),
+        dirty_tile_payloads_by_item: HashMap::new(),
+        managed_snapshot_write_mode: SutuWriteMode::Dirty,
+        preview_write_mode: SutuWriteMode::None,
+        session_id: None,
+        dirty_item_ids: vec!["item_a".to_string()],
+        dirty_preview_item_ids: vec![],
+    })
+    .expect("dirty tile save should succeed");
+
+    let active_commit_id = saved
+        .session
+        .as_ref()
+        .and_then(|session| session.active_commit_id.clone())
+        .expect("save should expose active commit");
+    let connection = open_sutu_connection(Path::new(&path)).expect("connection should open");
+    let changed_tile_count: i64 = connection
+        .query_row("SELECT COUNT(*) FROM commit_changed_tiles", [], |row| {
+            row.get(0)
+        })
+        .expect("changed tile count query should succeed");
+    assert_eq!(changed_tile_count, 2);
+
+    let head_rows: Vec<(i64, i64, Option<String>, String)> = connection
+        .prepare(
+            "SELECT tile_x, tile_y, blob_id, commit_id
+             FROM layer_tile_heads
+             WHERE canvas_id = 'item_a' AND layer_id = 'layer_4'
+             ORDER BY tile_x ASC, tile_y ASC",
+        )
+        .expect("head query prepare should succeed")
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, String>(3)?,
+            ))
+        })
+        .expect("head query should succeed")
+        .collect::<Result<Vec<_>, _>>()
+        .expect("head rows should collect");
+    assert_eq!(head_rows.len(), 2);
+    assert_eq!(head_rows[0].0, 0);
+    assert_eq!(head_rows[0].1, 0);
+    assert!(head_rows[0].2.is_some());
+    assert_eq!(head_rows[0].3, active_commit_id.clone());
+    assert_eq!(head_rows[1], (1, 2, None, active_commit_id.clone()));
+
+    let tile_blobs: Vec<(String, String, i64, Option<Vec<u8>>)> = connection
+        .prepare(
+            "SELECT blob_id, codec, byte_length, payload
+             FROM tile_blobs
+             ORDER BY created_at_ms ASC",
+        )
+        .expect("tile blob query prepare should succeed")
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, Option<Vec<u8>>>(3)?,
+            ))
+        })
+        .expect("tile blob query should succeed")
+        .collect::<Result<Vec<_>, _>>()
+        .expect("tile blob rows should collect");
+    assert_eq!(tile_blobs.len(), 1);
+    assert_eq!(
+        tile_blobs[0].0,
+        head_rows[0]
+            .2
+            .clone()
+            .expect("non-empty tile should have blob id")
+    );
+    assert_eq!(tile_blobs[0].1, "raw_rgba_zstd");
+    assert!(tile_blobs[0].2 > 0);
+    assert!(tile_blobs[0]
+        .3
+        .as_ref()
+        .is_some_and(|payload| !payload.is_empty()));
+
+    let metadata_json: String = connection
+        .query_row(
+            "SELECT metadata_json FROM commits WHERE commit_id = ?1",
+            params![active_commit_id],
+            |row| row.get(0),
+        )
+        .expect("commit metadata query should succeed");
+    let metadata: Value = serde_json::from_str(&metadata_json).expect("metadata should parse");
+    assert_eq!(metadata["dirtyTileItemCount"], Value::from(1));
+    assert_eq!(metadata["dirtyTileLayerCount"], Value::from(1));
+    assert_eq!(metadata["dirtyTileCount"], Value::from(2));
+
+    let _ = fs::remove_file(&path);
+}
+
+#[test]
+fn dirty_tiles_can_commit_without_snapshot_row_rewrite() {
+    let path = temp_sutu_path("dirty_tiles_without_snapshot_rewrite");
+    let initial = save_sutu_board(SutuBoardSaveRequest {
+        path: path.clone(),
+        board: sample_board_json(),
+        previews: HashMap::new(),
+        managed_snapshots: HashMap::from([("item_a".to_string(), sample_project(8))]),
+        dirty_tiles_by_item: HashMap::new(),
+        dirty_tile_payloads_by_item: HashMap::new(),
+        managed_snapshot_write_mode: SutuWriteMode::All,
+        preview_write_mode: SutuWriteMode::None,
+        session_id: None,
+        dirty_item_ids: vec![],
+        dirty_preview_item_ids: vec![],
+    })
+    .expect("initial save should succeed");
+
+    save_sutu_board(SutuBoardSaveRequest {
+        path: path.clone(),
+        board: sample_board_json(),
+        previews: HashMap::new(),
+        managed_snapshots: HashMap::from([("item_a".to_string(), sample_project(8))]),
+        dirty_tiles_by_item: HashMap::from([(
+            "item_a".to_string(),
+            HashMap::from([(
+                "layer_8".to_string(),
+                vec![SutuDirtyTileCoord { x: 0, y: 0 }],
+            )]),
+        )]),
+        dirty_tile_payloads_by_item: HashMap::new(),
+        managed_snapshot_write_mode: SutuWriteMode::Dirty,
+        preview_write_mode: SutuWriteMode::None,
+        session_id: initial
+            .session
+            .as_ref()
+            .and_then(|session| session.session_id.clone()),
+        dirty_item_ids: vec![],
+        dirty_preview_item_ids: vec![],
+    })
+    .expect("dirty tile save should succeed without snapshot rewrite");
+
+    let connection = open_sutu_connection(Path::new(&path)).expect("connection should open");
+    let changed_tile_count: i64 = connection
+        .query_row("SELECT COUNT(*) FROM commit_changed_tiles", [], |row| {
+            row.get(0)
+        })
+        .expect("changed tile count query should succeed");
+    assert_eq!(changed_tile_count, 1);
+    let head_blob_id: Option<String> = connection
+        .query_row(
+            "SELECT blob_id FROM layer_tile_heads WHERE canvas_id = 'item_a' AND layer_id = 'layer_8' AND tile_x = 0 AND tile_y = 0",
+            [],
+            |row| row.get(0),
+        )
+        .expect("head query should succeed");
+    assert!(head_blob_id.is_some());
+
+    let _ = fs::remove_file(&path);
+}
+
+#[test]
+fn load_prefers_tile_heads_over_stale_snapshot_layer_blob() {
+    let path = temp_sutu_path("load_prefers_tile_heads");
+    let initial = save_sutu_board(SutuBoardSaveRequest {
+        path: path.clone(),
+        board: sample_board_json(),
+        previews: HashMap::new(),
+        managed_snapshots: HashMap::from([("item_a".to_string(), sample_project(1))]),
+        dirty_tiles_by_item: HashMap::new(),
+        dirty_tile_payloads_by_item: HashMap::new(),
+        managed_snapshot_write_mode: SutuWriteMode::All,
+        preview_write_mode: SutuWriteMode::None,
+        session_id: None,
+        dirty_item_ids: vec![],
+        dirty_preview_item_ids: vec![],
+    })
+    .expect("initial save should succeed");
+
+    let mut dirty_project = sample_project(1);
+    dirty_project.layers[0].layer_png_bytes = Some(make_png_bytes(240, 20, 30, 255));
+    save_sutu_board(SutuBoardSaveRequest {
+        path: path.clone(),
+        board: sample_board_json(),
+        previews: HashMap::new(),
+        managed_snapshots: HashMap::from([("item_a".to_string(), dirty_project)]),
+        dirty_tiles_by_item: HashMap::from([(
+            "item_a".to_string(),
+            HashMap::from([(
+                "layer_1".to_string(),
+                vec![SutuDirtyTileCoord { x: 0, y: 0 }],
+            )]),
+        )]),
+        dirty_tile_payloads_by_item: HashMap::new(),
+        managed_snapshot_write_mode: SutuWriteMode::Dirty,
+        preview_write_mode: SutuWriteMode::None,
+        session_id: initial
+            .session
+            .as_ref()
+            .and_then(|session| session.session_id.clone()),
+        dirty_item_ids: vec![],
+        dirty_preview_item_ids: vec![],
+    })
+    .expect("dirty tile save should succeed");
+
+    let loaded = load_sutu_board(&path, true, false).expect("load should succeed");
+    let restored_layer = loaded
+        .managed_snapshots
+        .get("item_a")
+        .and_then(|project| project.layers.first())
+        .and_then(|layer| layer.layer_png_bytes.as_deref())
+        .expect("restored layer bytes should exist");
+    assert_eq!(read_first_pixel(restored_layer), [240, 20, 30, 255]);
+
+    let restored_single = load_sutu_canvas_snapshot(&path, "item_a")
+        .expect("single canvas load should succeed")
+        .expect("single canvas snapshot should exist");
+    let restored_single_layer = restored_single
+        .layers
+        .first()
+        .and_then(|layer| layer.layer_png_bytes.as_deref())
+        .expect("single restored layer bytes should exist");
+    assert_eq!(read_first_pixel(restored_single_layer), [240, 20, 30, 255]);
+
+    let _ = fs::remove_file(&path);
+}
+#[test]
+fn removing_layer_clears_stale_tile_heads() {
+    let path = temp_sutu_path("remove_layer_clears_heads");
+    let initial = save_sutu_board(SutuBoardSaveRequest {
+        path: path.clone(),
+        board: sample_board_json(),
+        previews: HashMap::new(),
+        managed_snapshots: HashMap::from([("item_a".to_string(), sample_project(9))]),
+        dirty_tiles_by_item: HashMap::from([(
+            "item_a".to_string(),
+            HashMap::from([(
+                "layer_9".to_string(),
+                vec![SutuDirtyTileCoord { x: 0, y: 0 }],
+            )]),
+        )]),
+        dirty_tile_payloads_by_item: HashMap::new(),
+        managed_snapshot_write_mode: SutuWriteMode::All,
+        preview_write_mode: SutuWriteMode::None,
+        session_id: None,
+        dirty_item_ids: vec![],
+        dirty_preview_item_ids: vec![],
+    })
+    .expect("initial save should succeed");
+
+    let mut project_without_layers = sample_project(9);
+    project_without_layers.layers.clear();
+    save_sutu_board(SutuBoardSaveRequest {
+        path: path.clone(),
+        board: sample_board_json(),
+        previews: HashMap::new(),
+        managed_snapshots: HashMap::from([("item_a".to_string(), project_without_layers)]),
+        dirty_tiles_by_item: HashMap::new(),
+        dirty_tile_payloads_by_item: HashMap::new(),
+        managed_snapshot_write_mode: SutuWriteMode::All,
+        preview_write_mode: SutuWriteMode::None,
+        session_id: initial
+            .session
+            .as_ref()
+            .and_then(|session| session.session_id.clone()),
+        dirty_item_ids: vec![],
+        dirty_preview_item_ids: vec![],
+    })
+    .expect("layer removal save should succeed");
+
+    let connection = open_sutu_connection(Path::new(&path)).expect("connection should open");
+    let remaining_heads: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM layer_tile_heads WHERE canvas_id = 'item_a'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("head count query should succeed");
+    assert_eq!(remaining_heads, 0);
+
+    let _ = fs::remove_file(&path);
+}
+
+#[test]
+fn acquire_session_returns_read_only_when_writer_exists() {
+    let path = temp_sutu_path("session_conflict");
+    let saved = save_sutu_board(SutuBoardSaveRequest {
+        path: path.clone(),
+        board: sample_board_json(),
+        previews: HashMap::new(),
+        managed_snapshots: HashMap::from([("item_a".to_string(), sample_project(5))]),
+        dirty_tiles_by_item: HashMap::new(),
+        session_id: None,
+        dirty_tile_payloads_by_item: HashMap::new(),
+        managed_snapshot_write_mode: SutuWriteMode::All,
+        preview_write_mode: SutuWriteMode::None,
+        dirty_item_ids: vec![],
+        dirty_preview_item_ids: vec![],
+    })
+    .expect("initial save should succeed");
+
+    let loaded = load_sutu_board(&path, false, true).expect("conflict load should succeed");
+    assert_eq!(
+        loaded.session.as_ref().map(|session| session.access_mode),
+        Some(SutuAccessMode::ReadOnly)
+    );
+    assert_eq!(
+        loaded
+            .session
+            .as_ref()
+            .map(|session| session.conflict_session_ids.len()),
+        Some(1)
+    );
+    assert_eq!(
+        loaded
+            .session
+            .and_then(|session| session.conflict_session_ids.first().cloned()),
+        saved.session.and_then(|session| session.session_id)
+    );
+
+    let _ = fs::remove_file(&path);
+}
+
+#[test]
+fn stale_open_session_becomes_recovery_candidate() {
+    let path = temp_sutu_path("session_recovery");
+    let saved = save_sutu_board(SutuBoardSaveRequest {
+        path: path.clone(),
+        board: sample_board_json(),
+        previews: HashMap::new(),
+        managed_snapshots: HashMap::from([("item_a".to_string(), sample_project(6))]),
+        dirty_tiles_by_item: HashMap::new(),
+        session_id: None,
+        dirty_tile_payloads_by_item: HashMap::new(),
+        managed_snapshot_write_mode: SutuWriteMode::All,
+        preview_write_mode: SutuWriteMode::None,
+        dirty_item_ids: vec![],
+        dirty_preview_item_ids: vec![],
+    })
+    .expect("initial save should succeed");
+    let stale_session_id = saved
+        .session
+        .as_ref()
+        .and_then(|session| session.session_id.clone())
+        .expect("save should create writable session");
+    let stale_before_ms = unix_timestamp_ms() - SUTU_SESSION_STALE_TIMEOUT_MS - 1;
+    let connection = open_sutu_connection(Path::new(&path)).expect("connection should open");
+    connection
+        .execute(
+            "UPDATE app_sessions SET last_heartbeat_at_ms = ?1 WHERE session_id = ?2",
+            params![stale_before_ms, stale_session_id.clone()],
+        )
+        .expect("stale session update should succeed");
+
+    let saved_active_commit_id = saved
+        .session
+        .as_ref()
+        .and_then(|session| session.active_commit_id.clone())
+        .expect("save should create active commit");
+    let loaded = load_sutu_board(&path, false, true).expect("recovery load should succeed");
+    assert_eq!(
+        loaded.session.as_ref().map(|session| session.access_mode),
+        Some(SutuAccessMode::ReadWrite)
+    );
+    assert_eq!(
+        loaded
+            .session
+            .as_ref()
+            .map(|session| session.has_recovery_candidate),
+        Some(true)
+    );
+    assert_eq!(
+        loaded
+            .session
+            .as_ref()
+            .and_then(|session| session.recovery_commit_id.clone()),
+        Some(saved_active_commit_id)
+    );
+    assert_eq!(
+        loaded
+            .session
+            .as_ref()
+            .and_then(|session| session.crashed_session_ids.first().cloned()),
+        Some(stale_session_id)
+    );
+
+    let resumed_save = save_sutu_board(SutuBoardSaveRequest {
+        path: path.clone(),
+        board: sample_board_json(),
+        previews: HashMap::new(),
+        managed_snapshots: HashMap::new(),
+        dirty_tiles_by_item: HashMap::new(),
+        session_id: loaded
+            .session
+            .as_ref()
+            .and_then(|session| session.session_id.clone()),
+        dirty_tile_payloads_by_item: HashMap::new(),
+        managed_snapshot_write_mode: SutuWriteMode::None,
+        preview_write_mode: SutuWriteMode::None,
+        dirty_item_ids: vec![],
+        dirty_preview_item_ids: vec![],
+    })
+    .expect("recovery save should succeed");
+    assert_eq!(
+        resumed_save
+            .session
+            .as_ref()
+            .map(|session| session.has_recovery_candidate),
+        Some(false)
+    );
+    assert!(resumed_save
+        .session
+        .as_ref()
+        .and_then(|session| session.active_commit_id.as_ref())
+        .is_some());
+
+    let _ = fs::remove_file(&path);
+}
+
+#[path = "sutu_file_maintenance_tests.rs"]
+mod maintenance_tests;

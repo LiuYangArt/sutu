@@ -31,7 +31,7 @@ import { useDocumentStore } from '@/stores/document';
 import { useI18n } from '@/i18n';
 import { useShortcutLabel } from '@/shortcuts/store';
 import { isTauriRuntime } from '@/platform/runtime';
-import type { WorkspaceCheckpointSummary } from '@/platform/workspace/types';
+import type { CheckpointMenuSummary } from './WorkspaceCheckpointSubmenu';
 import { GradientToolIcon } from '@/components/common/GradientToolIcon';
 import { BrushToolbar } from './BrushToolbar';
 import { GradientToolbar } from './GradientToolbar';
@@ -55,9 +55,7 @@ export function AppMenu(): JSX.Element {
   const { t, currentLocale } = useI18n();
   const [isOpen, setIsOpen] = useState(false);
   const [activeSubmenu, setActiveSubmenu] = useState<AppMenuSubmenu>('none');
-  const [workspaceCheckpoints, setWorkspaceCheckpoints] = useState<WorkspaceCheckpointSummary[]>(
-    []
-  );
+  const [workspaceCheckpoints, setWorkspaceCheckpoints] = useState<CheckpointMenuSummary[]>([]);
   const [workspaceCheckpointLoading, setWorkspaceCheckpointLoading] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const isDesktopRuntime = isTauriRuntime();
@@ -75,6 +73,9 @@ export function AppMenu(): JSX.Element {
   const recentFiles = useSettingsStore((s) => s.general.recentFiles);
   const appMode = useArtboardStore((s) => s.appMode);
   const createNewArtboard = useArtboardStore((s) => s.createNewArtboard);
+  const currentBoardPath = useArtboardStore((s) => s.currentBoardPath);
+  const listCurrentBoardCheckpoints = useArtboardStore((s) => s.listCurrentBoardCheckpoints);
+  const restoreCurrentBoardCheckpoint = useArtboardStore((s) => s.restoreCurrentBoardCheckpoint);
 
   // File operations
   const fileSave = useFileStore((s) => s.save);
@@ -163,6 +164,11 @@ export function AppMenu(): JSX.Element {
     });
   };
 
+  const shouldUseSutuCheckpoints =
+    isDesktopRuntime &&
+    typeof currentBoardPath === 'string' &&
+    currentBoardPath.toLowerCase().endsWith('.sutu');
+
   const handleOpenCheckpointSubmenu = async () => {
     setActiveSubmenu('restoreCheckpoint');
     if (!isDesktopRuntime) {
@@ -171,7 +177,9 @@ export function AppMenu(): JSX.Element {
     }
     setWorkspaceCheckpointLoading(true);
     try {
-      const checkpoints = await listWorkspaceCheckpoints();
+      const checkpoints = shouldUseSutuCheckpoints
+        ? await listCurrentBoardCheckpoints()
+        : await listWorkspaceCheckpoints();
       setWorkspaceCheckpoints(checkpoints);
     } finally {
       setWorkspaceCheckpointLoading(false);
@@ -181,6 +189,10 @@ export function AppMenu(): JSX.Element {
   const handleOpenWorkspaceCheckpoint = async (checkpointId: string) => {
     setIsOpen(false);
     setActiveSubmenu('none');
+    if (shouldUseSutuCheckpoints) {
+      await restoreCurrentBoardCheckpoint(checkpointId);
+      return;
+    }
     await openWorkspaceCheckpoint(checkpointId);
   };
 
@@ -283,16 +295,20 @@ export function AppMenu(): JSX.Element {
           {isDesktopRuntime ? (
             <WorkspaceCheckpointSubmenu
               checkpoints={workspaceCheckpoints}
+              autosaveLabel={t('toolbar.menu.checkpointAutosave')}
+              currentLabel={t('toolbar.menu.checkpointCurrent')}
               currentLocale={currentLocale}
               emptyLabel={t('toolbar.menu.noCheckpoints')}
               isLoading={isLoading}
               isMenuLoading={workspaceCheckpointLoading}
               isOpen={activeSubmenu === 'restoreCheckpoint'}
+              lastSavedLabel={t('toolbar.menu.checkpointLastSaved')}
               loadingLabel={t('toolbar.menu.loadingCheckpoints')}
               menuLabel={t('toolbar.menu.restoreCheckpoint')}
               onClose={() => setActiveSubmenu('none')}
               onOpen={() => void handleOpenCheckpointSubmenu()}
               onRestore={(checkpointId) => void handleOpenWorkspaceCheckpoint(checkpointId)}
+              savedLabel={t('toolbar.menu.checkpointSaved')}
               untitledLabel={t('toolbar.menu.checkpointUntitled')}
             />
           ) : null}

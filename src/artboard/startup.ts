@@ -6,7 +6,7 @@ export function hasPersistedArtboardStartupTarget(session: PersistedArtboardSess
 
 export function resolveStartupArtboardAppMode(session: PersistedArtboardSessionV1): AppMode {
   if (session.linkedSession) {
-    return 'canvas-edit';
+    return 'artboard-inline-edit';
   }
   if (session.recentDesktopBoardPath || session.recentWebBoardId) {
     return 'artboard-browse';

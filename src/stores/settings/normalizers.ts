@@ -450,6 +450,10 @@ export function mergeLoadedSettings(loaded: Partial<PersistedSettings>): {
         loaded.general.desktopWorkspaceCheckpointLimit ??
           defaults.general.desktopWorkspaceCheckpointLimit
       ),
+      enableSutuInternalCheckpoints: normalizeBoolean(
+        loaded.general.enableSutuInternalCheckpoints,
+        defaults.general.enableSutuInternalCheckpoints
+      ),
       enableContinuousWebDraftAutosave: normalizeBoolean(
         loaded.general.enableContinuousWebDraftAutosave,
         defaults.general.enableContinuousWebDraftAutosave

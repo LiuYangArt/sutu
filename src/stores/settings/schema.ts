@@ -118,6 +118,7 @@ export interface GeneralSettings {
   languageMode: LanguageMode;
   autosaveIntervalMinutes: number;
   desktopWorkspaceCheckpointLimit: number;
+  enableSutuInternalCheckpoints: boolean;
   enableContinuousWebDraftAutosave: boolean;
   webDraftAutosaveIntervalSeconds: number;
   openLastFileOnStartup: boolean;
@@ -188,6 +189,7 @@ export interface SettingsState extends PersistedSettings {
   setLanguageMode: (mode: LanguageMode) => void;
   setAutosaveIntervalMinutes: (minutes: number) => void;
   setDesktopWorkspaceCheckpointLimit: (count: number) => void;
+  setEnableSutuInternalCheckpoints: (enabled: boolean) => void;
   setEnableContinuousWebDraftAutosave: (enabled: boolean) => void;
   setWebDraftAutosaveIntervalSeconds: (seconds: number) => void;
   setOpenLastFileOnStartup: (enabled: boolean) => void;

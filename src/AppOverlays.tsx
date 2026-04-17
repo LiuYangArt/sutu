@@ -1,7 +1,6 @@
 import { Suspense, type ReactNode } from 'react';
-import type { NewFileOrientation } from '@/stores/settings';
 import type { ResizeCanvasOptions } from '@/stores/document';
-import type { BackgroundPreset } from '@/components/NewFilePanel';
+import type { NewFileCreateValues } from '@/components/NewFilePanel';
 import {
   LazyAppDeferredPanels,
   LazyCommandPalette,
@@ -23,18 +22,16 @@ interface AppOverlaysProps {
   setShowUnsavedChangesDialog: (value: boolean | ((previous: boolean) => boolean)) => void;
   showNewFilePanel: boolean;
   setShowNewFilePanel: (value: boolean | ((previous: boolean) => boolean)) => void;
+  showArtboardNewCanvasPanel: boolean;
+  setShowArtboardNewCanvasPanel: (value: boolean | ((previous: boolean) => boolean)) => void;
   showDebugPanel: boolean;
   setShowDebugPanel: (value: boolean | ((previous: boolean) => boolean)) => void;
   resizeCanvas: (options: ResizeCanvasOptions) => void;
   saveCurrentDocument: () => Promise<boolean>;
   docDefaults: { width: number; height: number };
-  onCreateNewDocument: (v: {
-    width: number;
-    height: number;
-    backgroundPreset: BackgroundPreset;
-    presetId: string | null;
-    orientation: NewFileOrientation;
-  }) => void;
+  artboardCanvasDefaults: { width: number; height: number };
+  onCreateNewDocument: (v: NewFileCreateValues) => void;
+  onCreateArtboardCanvas: (v: NewFileCreateValues) => void;
   canvas: HTMLCanvasElement | null;
 }
 

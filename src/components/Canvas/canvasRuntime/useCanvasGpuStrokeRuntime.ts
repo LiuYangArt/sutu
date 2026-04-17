@@ -8,9 +8,14 @@ import type {
   GpuStrokeHistoryStore,
 } from '@/gpu';
 import type { UseBrushRendererResult } from '../useBrushRenderer';
+import { trackCanvasDirtyTiles } from '@/stores/canvasDirtyTiles';
 import type { FreeTransformGpuPreviewPayload } from '../useFreeTransformTool';
 import { logGpuTransformDiag } from '../transformGpuDiag';
-import { TILING_PREVIEW_FRAME_BUDGET_MS, TILING_PREVIEW_OVER_BUDGET_STREAK_LIMIT } from './shared';
+import {
+  GPU_TILE_SIZE,
+  TILING_PREVIEW_FRAME_BUDGET_MS,
+  TILING_PREVIEW_OVER_BUDGET_STREAK_LIMIT,
+} from './shared';
 
 interface UseCanvasGpuStrokeRuntimeParams {
   activeLayerId: string | null;
@@ -161,6 +166,9 @@ export function useCanvasGpuStrokeRuntime({
       result = await coordinator.commit(activeLayerId, commitOptions);
     } finally {
       clearPendingGpuHistoryEntry();
+    }
+    if (activeLayerId && result.dirtyTiles.length > 0) {
+      trackCanvasDirtyTiles(activeLayerId, result.dirtyTiles, GPU_TILE_SIZE);
     }
     if (
       activeLayerId &&

@@ -1,5 +1,9 @@
-import type { ProjectDataV2 } from '@/platform/formats/types';
-import { mountCanvasEntryShell, startCanvasHydrationJob } from '@/artboard/canvasEntry';
+import type { LayerImageLoadPayload, ProjectDataV2 } from '@/platform/formats/types';
+import {
+  isCanvasHydrationActive,
+  mountCanvasEntryShell,
+  startCanvasHydrationJob,
+} from '@/artboard/canvasEntry';
 import type {
   AppMode,
   ArtboardCanvasEntryState,
@@ -25,6 +29,8 @@ export interface ResolvedCanvasProjectData {
   projectData: ProjectDataV2;
   projectFilePath: string | null;
   sourceKind: 'memory' | 'disk';
+  layerImagePayloads?: LayerImageLoadPayload[];
+  benchmarkSessionId?: string;
 }
 
 export function createArtboardLinkedSession(args: {
@@ -62,9 +68,9 @@ export function activateLinkedCanvasEntry(args: {
   resolveProjectData: () => Promise<ResolvedCanvasProjectData | null>;
 }): string {
   const hydrationSessionId = createId('canvasHydration');
-  mountCanvasEntryShell(args.item, args.sourcePath);
+  mountCanvasEntryShell(args.item, args.sourcePath, { centerOnLoad: false });
   args.set({
-    appMode: 'canvas-edit',
+    appMode: 'artboard-inline-edit',
     linkedSession: args.linkedSession,
     pendingResizeSync: null,
     canvasEntryState: 'shell-ready',
@@ -72,12 +78,18 @@ export function activateLinkedCanvasEntry(args: {
     canvasHydrationError: null,
   });
 
-  void startCanvasHydrationJob({
-    get: args.get,
-    set: args.set,
-    sessionId: hydrationSessionId,
-    item: args.item,
-    resolveProjectData: args.resolveProjectData,
+  requestAnimationFrame(() => {
+    if (!isCanvasHydrationActive(args.get, hydrationSessionId, args.item.id)) {
+      return;
+    }
+    void startCanvasHydrationJob({
+      get: args.get,
+      set: args.set,
+      sessionId: hydrationSessionId,
+      item: args.item,
+      resolveProjectData: args.resolveProjectData,
+      centerOnLoad: false,
+    });
   });
 
   return hydrationSessionId;

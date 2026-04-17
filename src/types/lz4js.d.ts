@@ -23,7 +23,29 @@ declare module 'lz4js' {
   ): number;
 
   /**
-   * Compress data using LZ4 algorithm
+   * Calculates an upper bound for LZ4 block compression size
+   */
+  export function compressBound(inputSize: number): number;
+
+  /**
+   * Compress a raw LZ4 block into the provided output buffer
+   * @param src - Source bytes to compress
+   * @param dst - Pre-allocated output buffer (must be large enough)
+   * @param sIndex - Start index in source
+   * @param sLength - Length to compress
+   * @param hashTable - Scratch hash table, typically length 65536
+   * @returns Compressed byte length, or 0 when compression fails
+   */
+  export function compressBlock(
+    src: Uint8Array,
+    dst: Uint8Array,
+    sIndex: number,
+    sLength: number,
+    hashTable: Int32Array | Uint32Array | number[]
+  ): number;
+
+  /**
+   * Compress data using LZ4 frame format
    */
   export function compress(input: Uint8Array): Uint8Array;
 }

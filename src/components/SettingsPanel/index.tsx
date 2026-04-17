@@ -282,6 +282,9 @@ function GeneralSettings() {
   const setDesktopWorkspaceCheckpointLimit = useSettingsStore(
     (s) => s.setDesktopWorkspaceCheckpointLimit
   );
+  const setEnableSutuInternalCheckpoints = useSettingsStore(
+    (s) => s.setEnableSutuInternalCheckpoints
+  );
   const setEnableContinuousWebDraftAutosave = useSettingsStore(
     (s) => s.setEnableContinuousWebDraftAutosave
   );
@@ -391,6 +394,25 @@ function GeneralSettings() {
               onValueChange={setDesktopCheckpointLimitInput}
               value={desktopCheckpointLimitInput}
             />
+            <div className="settings-row">
+              <span className="settings-description">
+                {t('settings.general.enableSutuInternalCheckpoints')}
+              </span>
+              <label className="toggle-switch">
+                <input
+                  type="checkbox"
+                  aria-label={t('settings.general.enableSutuInternalCheckpoints')}
+                  checked={general.enableSutuInternalCheckpoints}
+                  onChange={(e) => setEnableSutuInternalCheckpoints(e.target.checked)}
+                />
+                <span className="toggle-slider" />
+              </label>
+            </div>
+            <div className="settings-row">
+              <span className="settings-description">
+                {t('settings.general.enableSutuInternalCheckpointsDesc')}
+              </span>
+            </div>
           </>
         ) : null}
         {isWebRuntime ? (

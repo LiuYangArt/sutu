@@ -1,7 +1,7 @@
 import { Suspense, useEffect, useState, useRef, useCallback } from 'react';
 import { getCurrentWindow, isTauriRuntime } from '@/platform/adapter';
 import { ArtboardWorkspace } from './components/Artboard/ArtboardWorkspace';
-import type { BackgroundPreset } from './components/NewFilePanel';
+import type { NewFileCreateValues } from './components/NewFilePanel';
 import { useDocumentStore, type ResizeCanvasOptions } from './stores/document';
 import { useSelectionStore } from './stores/selection';
 import { useTabletStore } from './stores/tablet';
@@ -24,11 +24,16 @@ import { APP_DISPLAY_NAME } from './constants/appMeta';
 import { useI18n } from './i18n';
 import { initializeLocaleFromSettings } from './i18n/startup';
 import { useArtboardStore } from './stores/artboard';
+import { useArtboardCanvasWarmup } from './hooks/useArtboardCanvasWarmup';
+import { useArtboardCanvasCreateDialog } from './hooks/useArtboardCanvasCreateDialog';
 import { useBridgeFrameRuntime } from './hooks/useBridgeFrameRuntime';
+import { flushArtboardForExit, waitForArtboardReturnCommit } from './appExitPersistence';
 import { dismissStartupShell } from './utils/startupShell';
 import { logStartupTrace, startStartupTrace } from './utils/startupTrace';
 import { AppOverlays } from './AppOverlays';
-import { LazyCanvas, LazyLeftToolbar, LazyRightPanel, LazyToolbar } from './appLazyComponents';
+import { AppCanvasWorkspace } from './AppCanvasWorkspace';
+import { LazyLeftToolbar, LazyRightPanel, LazyToolbar } from './appLazyComponents';
+import { useSutuSessionHeartbeat } from '@/hooks/useSutuSessionHeartbeat';
 import { getWebSocketBridgeRuntime } from '@/bridge/websocketBridgeRuntime';
 import { startArtboardPerf } from '@/artboard/perf';
 import {
@@ -54,11 +59,16 @@ declare global {
     __canvasRemoveLayer?: (id: string) => void;
     __canvasRemoveLayers?: (ids: string[]) => void;
     __canvasResize?: (options: ResizeCanvasOptions) => void;
+    __prepareCanvasSnapshot?: () => Promise<void>;
     __loadLayerImages?: (
       layersData: Array<{
         id: string;
         imageData?: string;
         pngBytes?: Uint8Array | number[] | ArrayBuffer;
+        rgbaBytes?: Uint8Array | number[] | ArrayBuffer;
+        rgbaWidth?: number;
+        rgbaHeight?: number;
+        rgbaCodec?: 'raw_rgba' | 'raw_rgba_lz4';
         offsetX?: number;
         offsetY?: number;
         drawWidth?: number;
@@ -79,7 +89,6 @@ type ExitWindowHandle = {
   show: () => Promise<void>;
   destroy: () => Promise<void>;
 };
-
 function App() {
   const { t, currentLocale } = useI18n();
   const [isReady, setIsReady] = useState(false);
@@ -95,10 +104,13 @@ function App() {
   const isDocumentDirty = useDocumentStore((s) => s.isDirty);
   const appMode = useArtboardStore((s) => s.appMode);
   const currentBoard = useArtboardStore((s) => s.currentBoard);
+  const currentBoardPath = useArtboardStore((s) => s.currentBoardPath);
+  const sutuSession = useArtboardStore((s) => s.sutuSession);
   const linkedSession = useArtboardStore((s) => s.linkedSession);
+  const returnCommitState = useArtboardStore((s) => s.returnCommitState);
   const canvasEntryState = useArtboardStore((s) => s.canvasEntryState);
   const canvasHydrationError = useArtboardStore((s) => s.canvasHydrationError);
-  const returnCommitState = useArtboardStore((s) => s.returnCommitState);
+
   const autosaveIntervalMinutes = useSettingsStore((s) => s.general.autosaveIntervalMinutes);
   const enableContinuousWebDraftAutosave = useSettingsStore(
     (s) => s.general.enableContinuousWebDraftAutosave
@@ -115,10 +127,22 @@ function App() {
   const tabletInitializedRef = useRef(false);
   const startupRestoreTriggeredRef = useRef(false);
   const appExitInProgressRef = useRef(false);
+
+  useSutuSessionHeartbeat(currentBoardPath, sutuSession);
   const { syncBridgeStreamTargetSizeIfNeeded } = useBridgeFrameRuntime({
     settingsLoaded,
     bridgeSettings,
   });
+  const keepWarmCanvasMounted = useArtboardCanvasWarmup({ appMode, isReady });
+  const isCanvasDocumentMode = appMode === 'canvas-edit' || appMode === 'artboard-inline-edit';
+  const isArtboardSceneVisible =
+    appMode === 'artboard-browse' || appMode === 'artboard-inline-edit';
+  const {
+    showArtboardNewCanvasPanel,
+    setShowArtboardNewCanvasPanel,
+    handleRequestArtboardCreateCanvas,
+    handleCreateArtboardCanvas,
+  } = useArtboardCanvasCreateDialog(appMode);
 
   useEffect(() => {
     logStartupTrace('app mounted');
@@ -155,6 +179,7 @@ function App() {
   const webDraftStrokeActive = useFileStore((s) => s.webDraftStrokeActive);
   const restoreOnStartup = useFileStore((s) => s.restoreOnStartup);
   const restoreArtboardOnStartup = useArtboardStore((s) => s.restoreOnStartup);
+  const returnToBoard = useArtboardStore((s) => s.returnToBoard);
   const saveCurrentBoard = useArtboardStore((s) => s.saveCurrentBoard);
   const webDraftDirtySinceRef = useRef<number | null>(null);
   const handleDrawingShortcuts = useCallback(
@@ -519,7 +544,7 @@ function App() {
   }, [initDocument, restoreArtboardOnStartup, restoreOnStartup, settingsLoaded]);
 
   useEffect(() => {
-    if (!isReady || !settingsLoaded || appMode !== 'canvas-edit') return;
+    if (!isReady || !settingsLoaded || !isCanvasDocumentMode) return;
     if (!isTauri()) return;
     const intervalMs = Math.max(1, autosaveIntervalMinutes) * 60 * 1000;
     const timer = window.setInterval(() => {
@@ -529,10 +554,10 @@ function App() {
     return () => {
       window.clearInterval(timer);
     };
-  }, [appMode, isReady, settingsLoaded, autosaveIntervalMinutes, runAutoSaveTick]);
+  }, [isCanvasDocumentMode, isReady, settingsLoaded, autosaveIntervalMinutes, runAutoSaveTick]);
 
   useEffect(() => {
-    if (isTauri() || appMode !== 'canvas-edit') {
+    if (isTauri() || !isCanvasDocumentMode) {
       webDraftDirtySinceRef.current = null;
       return;
     }
@@ -543,11 +568,11 @@ function App() {
     if (webDraftDirtySinceRef.current === null) {
       webDraftDirtySinceRef.current = Date.now();
     }
-  }, [appMode, isDocumentDirty]);
+  }, [isCanvasDocumentMode, isDocumentDirty]);
 
   useEffect(() => {
     if (
-      appMode !== 'canvas-edit' ||
+      !isCanvasDocumentMode ||
       !isReady ||
       !settingsLoaded ||
       isTauri() ||
@@ -604,7 +629,7 @@ function App() {
       }
     };
   }, [
-    appMode,
+    isCanvasDocumentMode,
     isReady,
     settingsLoaded,
     isDocumentDirty,
@@ -634,11 +659,15 @@ function App() {
     }
 
     try {
-      if (appMode === 'artboard-browse') {
-        await saveCurrentBoard(false);
-      } else {
-        await runAutoSaveTick();
-      }
+      await flushArtboardForExit({
+        hasBoard: currentBoard !== null,
+        hasLinkedSession: linkedSession !== null,
+        returnToBoard,
+        runAutoSaveTick: async () => await runAutoSaveTick(),
+        waitForReturnCommit: async () =>
+          await waitForArtboardReturnCommit(() => useArtboardStore.getState()),
+        saveCurrentBoard,
+      });
     } catch (error) {
       console.warn('[App] Autosave on close failed', error);
     }
@@ -663,7 +692,7 @@ function App() {
       console.warn('[App] Failed to destroy window after autosave', error);
       return false;
     }
-  }, [appMode, runAutoSaveTick, saveCurrentBoard]);
+  }, [currentBoard, linkedSession, returnToBoard, runAutoSaveTick, saveCurrentBoard]);
 
   useEffect(() => {
     window.__requestAppExit = () => {
@@ -859,13 +888,7 @@ function App() {
     );
   }
 
-  function handleCreateNewDocument(v: {
-    width: number;
-    height: number;
-    backgroundPreset: BackgroundPreset;
-    presetId: string | null;
-    orientation: 'portrait' | 'landscape';
-  }): void {
+  function handleCreateNewDocument(v: NewFileCreateValues): void {
     const currentToolBackground = useToolStore.getState().backgroundColor;
     const fillColor = resolveBackgroundFillColor(v.backgroundPreset, currentToolBackground);
 
@@ -895,67 +918,46 @@ function App() {
     setShowNewFilePanel(false);
   }
 
-  const canvasLoadingFallback = (
-    <div className="canvas-entry-overlay">
-      <div className="canvas-entry-overlay__card">
-        <div className="canvas-entry-overlay__title">{t('artboard.canvasLoading.title')}</div>
-        <div className="canvas-entry-overlay__message">{t('artboard.canvasLoading.preparing')}</div>
-      </div>
-    </div>
-  );
+  const shouldRenderCanvasWorkspace =
+    isCanvasDocumentMode ||
+    (appMode === 'artboard-browse' &&
+      ((currentBoard !== null && keepWarmCanvasMounted) || returnCommitState !== 'idle'));
+  const shouldRenderCanvasChrome = isCanvasDocumentMode;
+  const isInlineCanvasWorkspace = appMode === 'artboard-inline-edit';
+  const isBackgroundCanvasWorkspace = appMode === 'artboard-browse' && shouldRenderCanvasWorkspace;
 
   return (
     <div className="app">
-      {appMode === 'artboard-browse' ? (
-        <>
-          <ArtboardWorkspace />
-          {returnCommitState !== 'idle' ? (
-            <Suspense fallback={null}>
-              <main className="workspace workspace--background-canvas" aria-hidden="true">
-                <LazyCanvas />
-              </main>
-            </Suspense>
-          ) : null}
-        </>
-      ) : (
-        <>
-          <Suspense fallback={null}>
-            <LazyToolbar />
-          </Suspense>
-          <main className="workspace">
-            <Suspense fallback={canvasLoadingFallback}>
-              <LazyCanvas />
-            </Suspense>
-            {linkedSession && canvasEntryState !== 'ready' ? (
-              <div
-                className={`canvas-entry-overlay ${canvasEntryState === 'failed' ? 'is-error' : ''}`}
-              >
-                <div className="canvas-entry-overlay__card">
-                  <div className="canvas-entry-overlay__title">
-                    {canvasEntryState === 'failed'
-                      ? t('artboard.canvasLoading.failedTitle')
-                      : t('artboard.canvasLoading.title')}
-                  </div>
-                  <div className="canvas-entry-overlay__message">
-                    {canvasEntryState === 'failed'
-                      ? canvasHydrationError || t('artboard.canvasLoading.failedMessage')
-                      : canvasEntryState === 'hydrating-layers'
-                        ? t('artboard.canvasLoading.hydrating')
-                        : t('artboard.canvasLoading.preparing')}
-                  </div>
-                </div>
-              </div>
-            ) : null}
-          </main>
-          {/* Fixed side panels */}
-          <Suspense fallback={null}>
-            <LazyLeftToolbar />
-          </Suspense>
-          <Suspense fallback={null}>
-            <LazyRightPanel />
-          </Suspense>
-        </>
-      )}
+      {shouldRenderCanvasChrome ? (
+        <Suspense fallback={null}>
+          <LazyToolbar />
+        </Suspense>
+      ) : null}
+      <div className="workspace-stage">
+        {isArtboardSceneVisible ? (
+          <ArtboardWorkspace onRequestCreateCanvas={handleRequestArtboardCreateCanvas} />
+        ) : null}
+        {shouldRenderCanvasWorkspace ? (
+          <AppCanvasWorkspace
+            isBackground={isBackgroundCanvasWorkspace}
+            isOverlay={isInlineCanvasWorkspace}
+            linkedSession={linkedSession}
+            canvasEntryState={canvasEntryState}
+            canvasHydrationError={canvasHydrationError}
+            presentationMode={isInlineCanvasWorkspace ? 'artboard-inline' : 'standalone'}
+          />
+        ) : null}
+      </div>
+      {shouldRenderCanvasChrome ? (
+        <Suspense fallback={null}>
+          <LazyLeftToolbar />
+        </Suspense>
+      ) : null}
+      {shouldRenderCanvasChrome ? (
+        <Suspense fallback={null}>
+          <LazyRightPanel />
+        </Suspense>
+      ) : null}
       <AppOverlays
         showPatternLibrary={showPatternLibrary}
         setShowPatternLibrary={setShowPatternLibrary}
@@ -969,6 +971,8 @@ function App() {
         setShowUnsavedChangesDialog={setShowUnsavedChangesDialog}
         showNewFilePanel={showNewFilePanel}
         setShowNewFilePanel={setShowNewFilePanel}
+        showArtboardNewCanvasPanel={showArtboardNewCanvasPanel}
+        setShowArtboardNewCanvasPanel={setShowArtboardNewCanvasPanel}
         showDebugPanel={showDebugPanel}
         setShowDebugPanel={setShowDebugPanel}
         resizeCanvas={(options) => {
@@ -978,7 +982,9 @@ function App() {
         }}
         saveCurrentDocument={() => useFileStore.getState().save(false)}
         docDefaults={docDefaults}
+        artboardCanvasDefaults={docDefaults}
         onCreateNewDocument={handleCreateNewDocument}
+        onCreateArtboardCanvas={handleCreateArtboardCanvas}
         canvas={getCanvasElement()}
       />
     </div>
