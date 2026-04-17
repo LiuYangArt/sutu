@@ -317,6 +317,13 @@ export const useSettingsStore = create<SettingsState>()(
       debouncedSave(() => get()._saveSettings());
     },
 
+    setEnableSutuInternalCheckpoints: (enabled) => {
+      set((state) => {
+        state.general.enableSutuInternalCheckpoints = enabled;
+      });
+      debouncedSave(() => get()._saveSettings());
+    },
+
     setEnableContinuousWebDraftAutosave: (enabled) => {
       set((state) => {
         state.general.enableContinuousWebDraftAutosave = enabled;

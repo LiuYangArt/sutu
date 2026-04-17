@@ -424,6 +424,8 @@
     "settings.general.autoSaveDesc": "Desktop: save the current document every N minutes",
     "settings.general.desktopWorkspaceCheckpointLimit": "Desktop checkpoint count",
     "settings.general.desktopWorkspaceCheckpointLimitDesc": "Desktop only: keep this many recent autosave checkpoints in the recovery menu.",
+    "settings.general.enableSutuInternalCheckpoints": "Enable .sutu internal checkpoints",
+    "settings.general.enableSutuInternalCheckpointsDesc": "Desktop .sutu only: keep autosave and manual-save checkpoints inside the .sutu file for the recovery menu.",
     "settings.general.continuousWebDraftAutosave": "Continuous web draft autosave",
     "settings.general.continuousWebDraftAutosaveDesc": "Web only: save browser drafts after stroke end or an idle window instead of interrupting active drawing.",
     "settings.general.webDraftAutosaveIntervalSeconds": "Web draft save interval",

@@ -75,6 +75,8 @@ import {
   type ArtboardPersistTrigger,
 } from '@/artboard/persistQueue';
 import { clearArtboardAutosaveTimer, scheduleArtboardAutosave } from '@/artboard/storeAutosave';
+import { resolveSutuCheckpointReason } from '@/artboard/sutuCheckpointPreference';
+
 import {
   getCachedDesktopCanvasProjectData,
   primeDesktopCanvasProjectDataCache,
@@ -494,13 +496,12 @@ async function persistCurrentBoardStateNow(
         dirtyTileItemIds: Object.keys(dirtyTilesByItem),
         dirtyTilePayloadItemIds: Object.keys(dirtyTilePayloadsByItem),
       });
-      const checkpointReason = !isSutuTarget
-        ? undefined
-        : trigger === 'explicit'
-          ? 'manual-save-sync'
-          : trigger === 'autosave'
-            ? 'autosave'
-            : undefined;
+      const checkpointReason = resolveSutuCheckpointReason({
+        isSutuTarget,
+        enableSutuInternalCheckpoints:
+          useSettingsStore.getState().general.enableSutuInternalCheckpoints,
+        trigger,
+      });
       const runtimeBoard = await saveDesktopBoardRuntime(
         {
           board: state.currentBoard,

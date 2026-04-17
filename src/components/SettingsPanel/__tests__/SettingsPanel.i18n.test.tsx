@@ -24,6 +24,12 @@ function seedI18nState(): void {
           'settings.general.languageDesc': 'UI language',
           'settings.general.autoSave': 'Autosave',
           'settings.general.autoSaveDesc': 'Desktop: save the current document every N minutes',
+          'settings.general.desktopWorkspaceCheckpointLimit': 'Desktop checkpoint count',
+          'settings.general.desktopWorkspaceCheckpointLimitDesc':
+            'Desktop only: keep this many recent autosave checkpoints in the recovery menu.',
+          'settings.general.enableSutuInternalCheckpoints': 'Enable .sutu internal checkpoints',
+          'settings.general.enableSutuInternalCheckpointsDesc':
+            'Desktop .sutu only: keep autosave and manual-save checkpoints inside the .sutu file for the recovery menu.',
           'settings.general.continuousWebDraftAutosave': 'Continuous web draft autosave',
           'settings.general.continuousWebDraftAutosaveDesc':
             'Web only: save browser drafts after stroke end or an idle window instead of interrupting active drawing.',
@@ -63,6 +69,12 @@ function seedI18nState(): void {
           'settings.general.languageDesc': '界面语言',
           'settings.general.autoSave': '自动保存',
           'settings.general.autoSaveDesc': '桌面端：每 N 分钟自动保存当前文档',
+          'settings.general.desktopWorkspaceCheckpointLimit': '桌面 Checkpoint 保留数',
+          'settings.general.desktopWorkspaceCheckpointLimitDesc':
+            '仅桌面端：恢复菜单里保留最近几个自动保存 Checkpoint。',
+          'settings.general.enableSutuInternalCheckpoints': '启用 .sutu 内部 Checkpoint',
+          'settings.general.enableSutuInternalCheckpointsDesc':
+            '仅桌面 .sutu：在 .sutu 文件内部保留自动保存和手动保存 Checkpoint，供恢复菜单使用。',
           'settings.general.continuousWebDraftAutosave': '持续保存 Web 草稿',
           'settings.general.continuousWebDraftAutosaveDesc':
             '仅 Web 端：优先在笔划结束或出现空闲窗口后保存浏览器草稿，避免打断连续绘制。',
@@ -130,6 +142,7 @@ describe('SettingsPanel language selector', () => {
         ...state.general,
         language: 'en-US',
         languageMode: 'manual',
+        enableSutuInternalCheckpoints: false,
         enableContinuousWebDraftAutosave: true,
         webDraftAutosaveIntervalSeconds: 10,
       },
@@ -150,6 +163,7 @@ describe('SettingsPanel language selector', () => {
         activeTab: 'appearance',
       }));
     });
+    delete (window as typeof window & { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
   });
 
   it('renders dynamic locale options from i18n store and syncs selected language', () => {
@@ -238,6 +252,29 @@ describe('SettingsPanel language selector', () => {
     expect(useSettingsStore.getState().general.webDraftAutosaveIntervalSeconds).toBe(12);
   });
 
+  it('shows the desktop-only .sutu internal checkpoint toggle and syncs it to settings', () => {
+    Object.defineProperty(window, '__TAURI_INTERNALS__', {
+      configurable: true,
+      value: {},
+    });
+
+    render(<SettingsPanel />);
+
+    const toggle = screen.getByLabelText('Enable .sutu internal checkpoints') as HTMLInputElement;
+    expect(toggle.checked).toBe(false);
+    expect(
+      screen.getByText(
+        'Desktop .sutu only: keep autosave and manual-save checkpoints inside the .sutu file for the recovery menu.'
+      )
+    ).toBeInTheDocument();
+
+    act(() => {
+      fireEvent.click(toggle);
+      vi.runOnlyPendingTimers();
+    });
+
+    expect(useSettingsStore.getState().general.enableSutuInternalCheckpoints).toBe(true);
+  });
   it('shows blender bridge as unsupported in browser runtime', () => {
     useSettingsStore.setState((state) => ({
       ...state,

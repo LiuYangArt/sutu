@@ -139,6 +139,7 @@ describe('settings store newFile persistence', () => {
     expect('colorBlendMode' in (state.brush as unknown as Record<string, unknown>)).toBe(false);
     expect(state.general.autosaveIntervalMinutes).toBe(10);
     expect(state.general.desktopWorkspaceCheckpointLimit).toBe(3);
+    expect(state.general.enableSutuInternalCheckpoints).toBe(false);
     expect(state.general.enableContinuousWebDraftAutosave).toBe(true);
     expect(state.general.webDraftAutosaveIntervalSeconds).toBe(10);
     expect(state.general.openLastFileOnStartup).toBe(true);
@@ -306,6 +307,7 @@ describe('settings store newFile persistence', () => {
     expect(state.general.languageMode).toBe('auto');
     expect(state.general.autosaveIntervalMinutes).toBe(6);
     expect(state.general.desktopWorkspaceCheckpointLimit).toBe(3);
+    expect(state.general.enableSutuInternalCheckpoints).toBe(false);
     expect(state.general.enableContinuousWebDraftAutosave).toBe(true);
     expect(state.general.webDraftAutosaveIntervalSeconds).toBe(10);
     expect(state.general.openLastFileOnStartup).toBe(false);
@@ -339,6 +341,7 @@ describe('settings store newFile persistence', () => {
 
     await useSettingsStore.getState()._loadSettings();
     useSettingsStore.getState().setAutosaveIntervalMinutes(15);
+    useSettingsStore.getState().setEnableSutuInternalCheckpoints(true);
     useSettingsStore.getState().setEnableContinuousWebDraftAutosave(false);
     useSettingsStore.getState().setWebDraftAutosaveIntervalSeconds(12);
     useSettingsStore.getState().setOpenLastFileOnStartup(false);
@@ -367,6 +370,7 @@ describe('settings store newFile persistence', () => {
         languageMode?: string;
         autosaveIntervalMinutes?: number;
         desktopWorkspaceCheckpointLimit?: number;
+        enableSutuInternalCheckpoints?: boolean;
         enableContinuousWebDraftAutosave?: boolean;
         webDraftAutosaveIntervalSeconds?: number;
         openLastFileOnStartup?: boolean;
@@ -395,6 +399,7 @@ describe('settings store newFile persistence', () => {
     };
     expect(parsed.general?.autosaveIntervalMinutes).toBe(15);
     expect(parsed.general?.desktopWorkspaceCheckpointLimit).toBe(3);
+    expect(parsed.general?.enableSutuInternalCheckpoints).toBe(true);
     expect(parsed.general?.enableContinuousWebDraftAutosave).toBe(false);
     expect(parsed.general?.webDraftAutosaveIntervalSeconds).toBe(12);
     expect(parsed.general?.openLastFileOnStartup).toBe(false);

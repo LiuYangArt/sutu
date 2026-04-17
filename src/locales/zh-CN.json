@@ -424,6 +424,8 @@
     "settings.general.autoSaveDesc": "桌面端：每 N 分钟自动保存当前文档",
     "settings.general.desktopWorkspaceCheckpointLimit": "桌面 Checkpoint 保留数",
     "settings.general.desktopWorkspaceCheckpointLimitDesc": "仅桌面端：恢复菜单里保留最近几个自动保存 Checkpoint。",
+    "settings.general.enableSutuInternalCheckpoints": "启用 .sutu 内部 Checkpoint",
+    "settings.general.enableSutuInternalCheckpointsDesc": "仅桌面 .sutu：在 .sutu 文件内部保留自动保存和手动保存 Checkpoint，供恢复菜单使用。",
     "settings.general.continuousWebDraftAutosave": "持续保存 Web 草稿",
     "settings.general.continuousWebDraftAutosaveDesc": "仅 Web 端：优先在笔划结束或出现空闲窗口后保存浏览器草稿，避免打断连续绘制。",
     "settings.general.webDraftAutosaveIntervalSeconds": "Web 草稿保存间隔",
