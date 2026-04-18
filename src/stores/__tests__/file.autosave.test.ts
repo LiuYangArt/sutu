@@ -725,6 +725,35 @@ describe('file store autosave and startup restore', () => {
     expect(loadCalls.length).toBe(0);
   });
 
+  it('clears a missing last saved path before attempting startup restore', async () => {
+    fsMocks.readTextFile.mockResolvedValue(
+      JSON.stringify({
+        hasUnsavedTemp: false,
+        lastSavedPath: 'C:/work/missing.ora',
+      })
+    );
+    fsMocks.exists.mockImplementation(async (path: string, options?: { baseDir?: string }) => {
+      if (options?.baseDir === 'AppConfig') {
+        return true;
+      }
+      return path !== 'C:/work/missing.ora';
+    });
+
+    const restored = await useFileStore.getState().restoreOnStartup();
+
+    expect(restored).toBe(false);
+    expect(getInvokeCalls('load_project_v2')).toHaveLength(0);
+    expect(useSettingsStore.getState().general.recentFiles).toEqual([]);
+    expect(useFileStore.getState().error).toBeNull();
+
+    const lastPersisted = getLastPersistedSession<{
+      hasUnsavedTemp?: boolean;
+      lastSavedPath?: string | null;
+    }>();
+    expect(lastPersisted.hasUnsavedTemp).toBe(false);
+    expect(lastPersisted.lastSavedPath).toBeNull();
+  });
+
   it('tracks opened file into recent list', async () => {
     await useFileStore.getState().openPath('C:/work/recent-test.ora', {
       asUntitled: false,

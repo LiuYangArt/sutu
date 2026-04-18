@@ -924,13 +924,24 @@ export const useFileStore = create<FileState>((set, get) => ({
     }
 
     if (session.lastSavedPath) {
-      const restoredLast = await get().openPath(session.lastSavedPath, {
-        asUntitled: false,
-        rememberAsLastSaved: true,
-        clearUnsavedTemp: true,
-        suppressErrorLog: true,
-      });
-      if (restoredLast) return true;
+      let shouldRestoreLastSavedPath = true;
+      try {
+        shouldRestoreLastSavedPath = await exists(session.lastSavedPath);
+      } catch {
+        // Fall back to the regular open attempt when existence cannot be checked.
+      }
+      if (!shouldRestoreLastSavedPath) {
+        useSettingsStore.getState().removeRecentFile(session.lastSavedPath);
+        await updateAutosaveSessionData((prev) => ({ ...prev, lastSavedPath: null }));
+      } else {
+        const restoredLast = await get().openPath(session.lastSavedPath, {
+          asUntitled: false,
+          rememberAsLastSaved: true,
+          clearUnsavedTemp: true,
+          suppressErrorLog: true,
+        });
+        if (restoredLast) return true;
+      }
     }
 
     return false;

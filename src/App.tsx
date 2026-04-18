@@ -529,6 +529,8 @@ function App() {
         setIsReady(true);
         return;
       }
+      useArtboardStore.getState().setAppMode('canvas-edit');
+      await useArtboardStore.getState().clearLinkedSession();
       initDocument({
         width: 1920,
         height: 1080,
