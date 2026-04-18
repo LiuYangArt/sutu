@@ -339,6 +339,35 @@ describe('ArtboardWorkspace', () => {
     expect(enterSelectedCanvas).toHaveBeenCalledTimes(1);
   });
 
+  it('does not enter canvas edit from Enter while board persistence is still blocking interactions', () => {
+    const { enterSelectedCanvas } = primeStore();
+    useArtboardStore.setState({
+      canvasEntryState: 'persisting-board',
+      returnCommitState: 'saving-board',
+      returnCommitItemId: 'item-1',
+    });
+
+    render(<ArtboardWorkspace />);
+
+    act(() => {
+      dispatchKeyboardEvent('keydown', { code: 'Enter' });
+    });
+
+    expect(enterSelectedCanvas).not.toHaveBeenCalled();
+  });
+
+  it('enters canvas edit when a canvas card is double-clicked', () => {
+    const { enterSelectedCanvas } = primeStore();
+    const { container } = render(<ArtboardWorkspace />);
+    const item = container.querySelector('[data-artboard-item-id="item-1"]') as HTMLDivElement;
+
+    act(() => {
+      fireEvent.doubleClick(item);
+    });
+
+    expect(enterSelectedCanvas).toHaveBeenCalledTimes(1);
+  });
+
   it('creates a canvas immediately when the artboard selection already exists', () => {
     const { createCanvasFromBoard } = primeStore();
     const { container } = render(<ArtboardWorkspace onRequestCreateCanvas={vi.fn()} />);

@@ -68,6 +68,29 @@ describe('interactionRuntime', () => {
     ]);
   });
 
+  it('snaps move calculations to the grid when sibling targets are absent', () => {
+    const activeItem = createItem({ id: 'active', x: 0, y: 0 });
+    const snapTargets = createMoveSnapTargetCache([activeItem], activeItem.id);
+
+    const snapped = collectMoveSnap({
+      item: activeItem,
+      snapTargets,
+      proposedX: 58,
+      proposedY: 130,
+      gridEnabled: true,
+      snapEnabled: true,
+    });
+
+    expect(snapped).toEqual({
+      x: 64,
+      y: 128,
+      guides: [
+        { axis: 'x', value: 64 },
+        { axis: 'y', value: 128 },
+      ],
+    });
+  });
+
   it('snaps scale calculations against cached sibling sizes', () => {
     const activeItem = createItem({ id: 'active', x: 0, y: 0, width: 200, height: 100 });
     const sibling = createItem({ id: 'sibling', x: 300, y: 100, width: 300, height: 150 });
