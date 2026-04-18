@@ -27,6 +27,7 @@ import { cloneProjectSnapshot, loadProjectSnapshotFromDesktopPath } from '@/artb
 import {
   activateLinkedCanvasEntry,
   createArtboardLinkedSession,
+  type ResolvedCanvasProjectData,
 } from '@/artboard/linkedCanvasSession';
 import {
   finishArtboardFlow,
@@ -147,6 +148,98 @@ function cacheCanvasProjectInStore(args: {
   });
 }
 
+function resolveWarmCanvasProjectData(args: {
+  get: () => ArtboardStoreCanvasState;
+  set: (partial: Partial<ArtboardStoreCanvasState>) => void;
+  runtime: ReturnType<typeof getCurrentRuntimeKind>;
+  boardPath: string | null;
+  item: ArtboardItemV1;
+  sourcePath: string | null;
+  shouldUseSutuTransport: boolean;
+}): ResolvedCanvasProjectData | null {
+  const cachedCanvasProjectInStore = args.get().canvasProjectDataCache[args.item.id];
+  if (
+    cachedCanvasProjectInStore &&
+    (!args.shouldUseSutuTransport ||
+      cachedCanvasProjectInStore.layerImagePayloads ||
+      hasProjectSnapshotRasterPayload(cachedCanvasProjectInStore.projectData))
+  ) {
+    return {
+      projectData: cloneProjectSnapshot(cachedCanvasProjectInStore.projectData),
+      projectFilePath: args.sourcePath,
+      sourceKind: 'memory',
+      cacheState: 'warm',
+      cacheSource: 'store-canvas-project',
+      layerImagePayloads: cachedCanvasProjectInStore.layerImagePayloads
+        ? structuredClone(cachedCanvasProjectInStore.layerImagePayloads)
+        : undefined,
+      benchmarkSessionId: cachedCanvasProjectInStore.benchmarkSessionId,
+    };
+  }
+
+  const cachedSnapshot = args.get().managedSnapshots[args.item.id];
+  if (
+    cachedSnapshot &&
+    (!args.shouldUseSutuTransport || hasProjectSnapshotRasterPayload(cachedSnapshot))
+  ) {
+    if (args.boardPath && hasProjectSnapshotRasterPayload(cachedSnapshot)) {
+      primeDesktopManagedSnapshotCache(args.boardPath, args.item.id, cachedSnapshot);
+    }
+    return {
+      projectData: cloneProjectSnapshot(cachedSnapshot),
+      projectFilePath: args.sourcePath,
+      sourceKind: 'memory',
+      cacheState: 'warm',
+      cacheSource: 'store-managed-snapshot',
+    };
+  }
+
+  if (args.runtime !== 'tauri' || !args.boardPath) {
+    return null;
+  }
+
+  const cachedCanvasProject = getCachedDesktopCanvasProjectData(args.boardPath, args.item.id);
+  if (
+    cachedCanvasProject &&
+    (!args.shouldUseSutuTransport ||
+      cachedCanvasProject.layerImagePayloads ||
+      hasProjectSnapshotRasterPayload(cachedCanvasProject.projectData))
+  ) {
+    return {
+      projectData: cachedCanvasProject.projectData,
+      projectFilePath: args.sourcePath,
+      sourceKind: 'memory',
+      cacheState: 'warm',
+      cacheSource: 'desktop-canvas-project',
+      layerImagePayloads: cachedCanvasProject.layerImagePayloads,
+      benchmarkSessionId: cachedCanvasProject.benchmarkSessionId,
+    };
+  }
+
+  const cachedDesktopSnapshot = getCachedDesktopManagedSnapshot(args.boardPath, args.item.id);
+  if (
+    cachedDesktopSnapshot &&
+    (!args.shouldUseSutuTransport || hasProjectSnapshotRasterPayload(cachedDesktopSnapshot))
+  ) {
+    cacheManagedSnapshotInStore({
+      get: args.get,
+      set: args.set,
+      boardPath: args.boardPath,
+      itemId: args.item.id,
+      projectData: cachedDesktopSnapshot,
+    });
+    return {
+      projectData: cachedDesktopSnapshot,
+      projectFilePath: args.sourcePath,
+      sourceKind: 'memory',
+      cacheState: 'warm',
+      cacheSource: 'desktop-managed-snapshot',
+    };
+  }
+
+  return null;
+}
+
 export async function enterSelectedCanvasAction(args: {
   get: () => ArtboardStoreCanvasState;
   set: (partial: Partial<ArtboardStoreCanvasState>) => void;
@@ -176,10 +269,7 @@ export async function enterSelectedCanvasAction(args: {
   const sourceWebObjectId = refreshedItem.source.webObjectId ?? null;
   const runtime = getCurrentRuntimeKind();
   const boardPath = args.get().currentBoardPath;
-  const shouldDeferBackgroundPersist =
-    runtime === 'tauri' &&
-    Boolean(boardPath && isSutuBoardPath(boardPath)) &&
-    !args.get().managedSnapshots[refreshedItem.id];
+  const shouldUseSutuTransport = runtime === 'tauri' && !!boardPath && isSutuBoardPath(boardPath);
   let backgroundPersistStarted = false;
   const startBackgroundPersist = () => {
     if (runtime !== 'tauri' || backgroundPersistStarted) {
@@ -203,6 +293,15 @@ export async function enterSelectedCanvasAction(args: {
         args.schedulePersistRetry();
       });
   };
+  const warmProjectData = resolveWarmCanvasProjectData({
+    get: args.get,
+    set: args.set,
+    runtime,
+    boardPath,
+    item: refreshedItem,
+    sourcePath,
+    shouldUseSutuTransport,
+  });
   const linkedSession = createArtboardLinkedSession({
     boardId: board.boardId,
     boardPath,
@@ -224,9 +323,11 @@ export async function enterSelectedCanvasAction(args: {
     item: refreshedItem,
     linkedSession,
     sourcePath,
+    initialProjectData: warmProjectData,
+    onHydrationSettled: () => {
+      startBackgroundPersist();
+    },
     resolveProjectData: async () => {
-      const shouldUseSutuTransport =
-        runtime === 'tauri' && !!boardPath && isSutuBoardPath(boardPath);
       const cachedCanvasProjectInStore = args.get().canvasProjectDataCache[refreshedItem.id];
       if (
         cachedCanvasProjectInStore &&
@@ -238,6 +339,8 @@ export async function enterSelectedCanvasAction(args: {
           projectData: cloneProjectSnapshot(cachedCanvasProjectInStore.projectData),
           projectFilePath: sourcePath,
           sourceKind: 'memory' as const,
+          cacheState: 'warm' as const,
+          cacheSource: 'store-canvas-project' as const,
           layerImagePayloads: cachedCanvasProjectInStore.layerImagePayloads
             ? structuredClone(cachedCanvasProjectInStore.layerImagePayloads)
             : undefined,
@@ -257,6 +360,8 @@ export async function enterSelectedCanvasAction(args: {
           projectData: cloneProjectSnapshot(cachedSnapshot),
           projectFilePath: sourcePath,
           sourceKind: 'memory' as const,
+          cacheState: 'warm' as const,
+          cacheSource: 'store-managed-snapshot' as const,
         };
       }
 
@@ -272,6 +377,8 @@ export async function enterSelectedCanvasAction(args: {
             projectData: cachedCanvasProject.projectData,
             projectFilePath: sourcePath,
             sourceKind: 'memory' as const,
+            cacheState: 'warm' as const,
+            cacheSource: 'desktop-canvas-project' as const,
             layerImagePayloads: cachedCanvasProject.layerImagePayloads,
             benchmarkSessionId: cachedCanvasProject.benchmarkSessionId,
           };
@@ -293,45 +400,43 @@ export async function enterSelectedCanvasAction(args: {
             projectData: cachedDesktopSnapshot,
             projectFilePath: sourcePath,
             sourceKind: 'memory' as const,
+            cacheState: 'warm' as const,
+            cacheSource: 'desktop-managed-snapshot' as const,
           };
         }
       }
 
       if (runtime === 'tauri' && boardPath && isSutuBoardPath(boardPath)) {
-        try {
-          const transport = await loadManagedSnapshotTransportFromSutuBoard(
+        const transport = await loadManagedSnapshotTransportFromSutuBoard(
+          boardPath,
+          refreshedItem.id
+        );
+        if (transport) {
+          cacheManagedSnapshotInStore({
+            get: args.get,
+            set: args.set,
             boardPath,
-            refreshedItem.id
-          );
-          if (transport) {
-            cacheManagedSnapshotInStore({
-              get: args.get,
-              set: args.set,
-              boardPath,
-              itemId: refreshedItem.id,
-              projectData: transport.projectShell,
-            });
-            cacheCanvasProjectInStore({
-              get: args.get,
-              set: args.set,
-              boardPath,
-              itemId: refreshedItem.id,
-              projectData: transport.projectShell,
-              layerImagePayloads: transport.rasterLayers,
-              benchmarkSessionId: transport.projectShell.benchmark?.sessionId,
-            });
-            return {
-              projectData: transport.projectShell,
-              projectFilePath: sourcePath,
-              sourceKind: 'disk' as const,
-              layerImagePayloads: transport.rasterLayers,
-              benchmarkSessionId: transport.projectShell.benchmark?.sessionId,
-            };
-          }
-        } finally {
-          if (shouldDeferBackgroundPersist) {
-            startBackgroundPersist();
-          }
+            itemId: refreshedItem.id,
+            projectData: transport.projectShell,
+          });
+          cacheCanvasProjectInStore({
+            get: args.get,
+            set: args.set,
+            boardPath,
+            itemId: refreshedItem.id,
+            projectData: transport.projectShell,
+            layerImagePayloads: transport.rasterLayers,
+            benchmarkSessionId: transport.projectShell.benchmark?.sessionId,
+          });
+          return {
+            projectData: transport.projectShell,
+            projectFilePath: sourcePath,
+            sourceKind: 'disk' as const,
+            cacheState: 'cold' as const,
+            cacheSource: 'sutu-transport' as const,
+            layerImagePayloads: transport.rasterLayers,
+            benchmarkSessionId: transport.projectShell.benchmark?.sessionId,
+          };
         }
       }
 
@@ -352,16 +457,14 @@ export async function enterSelectedCanvasAction(args: {
           projectData,
           projectFilePath: sourcePath,
           sourceKind: 'disk' as const,
+          cacheState: 'cold' as const,
+          cacheSource: 'desktop-file' as const,
         };
       }
       return null;
     },
   });
   finishModeSwitchPerf({ status: 'success' });
-
-  if (!shouldDeferBackgroundPersist) {
-    startBackgroundPersist();
-  }
 
   void persistRecentBoardReference({
     runtime: getCurrentRuntimeKind(),

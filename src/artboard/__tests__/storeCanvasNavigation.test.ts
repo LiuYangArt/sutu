@@ -227,7 +227,7 @@ describe('storeCanvasNavigation enterSelectedCanvasAction', () => {
     mocks.loadProjectSnapshotFromDesktopPath.mockResolvedValue(createSnapshot());
     mocks.createArtboardLinkedSession.mockImplementation((value) => value);
     mocks.activateLinkedCanvasEntry.mockImplementation(
-      (args: { resolveProjectData: () => Promise<unknown> }) => {
+      (args: { resolveProjectData: () => Promise<unknown>; onHydrationSettled?: () => void }) => {
         void args.resolveProjectData();
         return 'session_test';
       }
@@ -273,7 +273,7 @@ describe('storeCanvasNavigation enterSelectedCanvasAction', () => {
     );
   });
 
-  it('switches to canvas shell before background board persist finishes when snapshot is warm', async () => {
+  it('defers background board persist until hydration settles when snapshot is warm', async () => {
     const state = createState();
     state.appMode = 'artboard-browse';
     state.linkedSession = null;
@@ -282,6 +282,7 @@ describe('storeCanvasNavigation enterSelectedCanvasAction', () => {
       'item-1': createSnapshot(),
     };
     const events: string[] = [];
+    let settleHydration: (() => void) | null = null;
     let resolvePersist: ((value: boolean) => void) | null = null;
     const persistCurrentBoardState = vi.fn(
       () =>
@@ -291,10 +292,17 @@ describe('storeCanvasNavigation enterSelectedCanvasAction', () => {
         })
     );
 
-    mocks.activateLinkedCanvasEntry.mockImplementation(() => {
-      events.push('activate');
-      return 'session_test';
-    });
+    mocks.activateLinkedCanvasEntry.mockImplementation(
+      (args: {
+        onHydrationSettled?: () => void;
+        initialProjectData?: { cacheSource?: string };
+      }) => {
+        settleHydration = args.onHydrationSettled ?? null;
+        expect(args.initialProjectData?.cacheSource).toBe('store-managed-snapshot');
+        events.push('activate');
+        return 'session_test';
+      }
+    );
 
     const returned = await enterSelectedCanvasAction({
       get: () => state,
@@ -308,27 +316,42 @@ describe('storeCanvasNavigation enterSelectedCanvasAction', () => {
     });
 
     expect(returned).toBe(true);
+    expect(events).toEqual(['activate']);
+    expect(persistCurrentBoardState).not.toHaveBeenCalled();
+    expect(settleHydration).not.toBeNull();
+
+    const settleWarmHydration = settleHydration as unknown as () => void;
+    settleWarmHydration();
+    await Promise.resolve();
+
     expect(events).toEqual(['activate', 'persist:start']);
     expect(persistCurrentBoardState).toHaveBeenCalledTimes(1);
     expect(persistCurrentBoardState).toHaveBeenCalledWith('none', 'internal');
     expect(resolvePersist).not.toBeNull();
   });
 
-  it('defers board persist until the sutu snapshot read finishes on cold enter', async () => {
+  it('defers board persist until hydration settles after a cold sutu transport load', async () => {
     const state = createState();
     state.appMode = 'artboard-browse';
     state.linkedSession = null;
     state.canvasEntryState = 'idle';
     state.managedSnapshots = {};
     const events: string[] = [];
+    let settleHydration: (() => void) | null = null;
     let resolveSnapshot!: (value: ReturnType<typeof createTransport> | null) => void;
     const snapshotPromise = new Promise<ReturnType<typeof createTransport> | null>((resolve) => {
       resolveSnapshot = resolve;
     });
 
     mocks.activateLinkedCanvasEntry.mockImplementation(
-      async (args: { resolveProjectData: () => Promise<unknown> }) => {
+      (args: {
+        resolveProjectData: () => Promise<unknown>;
+        onHydrationSettled?: () => void;
+        initialProjectData?: unknown;
+      }) => {
+        settleHydration = args.onHydrationSettled ?? null;
         events.push('activate');
+        expect(args.initialProjectData).toBeNull();
         void args.resolveProjectData();
         return 'session_test';
       }
@@ -361,6 +384,13 @@ describe('storeCanvasNavigation enterSelectedCanvasAction', () => {
     await snapshotPromise;
     await new Promise((resolve) => setTimeout(resolve, 0));
 
+    expect(persistCurrentBoardState).not.toHaveBeenCalled();
+    expect(settleHydration).not.toBeNull();
+
+    const settleColdHydration = settleHydration as unknown as () => void;
+    settleColdHydration();
+    await Promise.resolve();
+
     expect(events).toContain('persist:start');
     expect(persistCurrentBoardState).toHaveBeenCalledTimes(1);
     expect(persistCurrentBoardState).toHaveBeenCalledWith('none', 'internal');
@@ -375,7 +405,14 @@ describe('storeCanvasNavigation enterSelectedCanvasAction', () => {
     const sources: string[] = [];
 
     mocks.activateLinkedCanvasEntry.mockImplementation(
-      (args: { resolveProjectData: () => Promise<{ sourceKind?: string } | null> }) => {
+      (args: {
+        resolveProjectData: () => Promise<{ sourceKind?: string } | null>;
+        initialProjectData?: { sourceKind?: string } | null;
+      }) => {
+        if (args.initialProjectData) {
+          sources.push(args.initialProjectData.sourceKind ?? 'missing');
+          return 'session_test';
+        }
         void args.resolveProjectData().then((resolved) => {
           sources.push(resolved?.sourceKind ?? 'missing');
         });

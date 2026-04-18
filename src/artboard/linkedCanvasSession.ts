@@ -4,6 +4,7 @@ import {
   mountCanvasEntryShell,
   startCanvasHydrationJob,
 } from '@/artboard/canvasEntry';
+import { mountProjectShellIntoDocument } from '@/artboard/projectBridge';
 import type {
   AppMode,
   ArtboardCanvasEntryState,
@@ -12,6 +13,7 @@ import type {
   ArtboardResizeSyncState,
 } from '@/artboard/types';
 import { createId } from '@/artboard/utils';
+import { startArtboardPerf } from '@/artboard/perf';
 
 interface CanvasEntryStoreState {
   appMode: AppMode;
@@ -29,6 +31,15 @@ export interface ResolvedCanvasProjectData {
   projectData: ProjectDataV2;
   projectFilePath: string | null;
   sourceKind: 'memory' | 'disk';
+  cacheState: 'warm' | 'cold';
+  cacheSource:
+    | 'store-canvas-project'
+    | 'store-managed-snapshot'
+    | 'desktop-canvas-project'
+    | 'desktop-managed-snapshot'
+    | 'sutu-transport'
+    | 'desktop-file'
+    | 'startup-memory';
   layerImagePayloads?: LayerImageLoadPayload[];
   benchmarkSessionId?: string;
 }
@@ -66,14 +77,33 @@ export function activateLinkedCanvasEntry(args: {
   linkedSession: ArtboardLinkedSessionState;
   sourcePath: string | null;
   resolveProjectData: () => Promise<ResolvedCanvasProjectData | null>;
+  initialProjectData?: ResolvedCanvasProjectData | null;
+  onHydrationSettled?: () => void;
 }): string {
   const hydrationSessionId = createId('canvasHydration');
-  mountCanvasEntryShell(args.item, args.sourcePath, { centerOnLoad: false });
+  if (args.initialProjectData) {
+    const finishShellPerf = startArtboardPerf('canvas shell mount', {
+      item_id: args.item.id,
+      project_source: args.initialProjectData.sourceKind,
+      cache_state: args.initialProjectData.cacheState,
+      cache_source: args.initialProjectData.cacheSource,
+      cache_hit: true,
+    });
+    mountProjectShellIntoDocument(args.initialProjectData.projectData, {
+      filePath: args.initialProjectData.projectFilePath,
+      fileFormat: args.item.source.format,
+      markDirty: false,
+      centerOnLoad: false,
+    });
+    finishShellPerf({ layer_count: args.initialProjectData.projectData.layers.length });
+  } else {
+    mountCanvasEntryShell(args.item, args.sourcePath, { centerOnLoad: false });
+  }
   args.set({
     appMode: 'artboard-inline-edit',
     linkedSession: args.linkedSession,
     pendingResizeSync: null,
-    canvasEntryState: 'shell-ready',
+    canvasEntryState: args.initialProjectData ? 'hydrating-layers' : 'shell-ready',
     canvasHydrationSessionId: hydrationSessionId,
     canvasHydrationError: null,
   });
@@ -88,7 +118,9 @@ export function activateLinkedCanvasEntry(args: {
       sessionId: hydrationSessionId,
       item: args.item,
       resolveProjectData: args.resolveProjectData,
+      initialProjectData: args.initialProjectData,
       centerOnLoad: false,
+      onSettled: args.onHydrationSettled,
     });
   });
 

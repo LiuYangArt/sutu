@@ -1,4 +1,4 @@
-import { startArtboardPerf } from '@/artboard/perf';
+import { logArtboardPerf, startArtboardPerf } from '@/artboard/perf';
 import {
   cloneProjectSnapshot,
   hydrateProjectLayerImages,
@@ -25,8 +25,28 @@ export interface ResolvedCanvasProjectData {
   projectData: ProjectDataV2;
   projectFilePath: string | null;
   sourceKind: 'memory' | 'disk';
+  cacheState: 'warm' | 'cold';
+  cacheSource:
+    | 'store-canvas-project'
+    | 'store-managed-snapshot'
+    | 'desktop-canvas-project'
+    | 'desktop-managed-snapshot'
+    | 'sutu-transport'
+    | 'desktop-file'
+    | 'startup-memory';
   layerImagePayloads?: LayerImageLoadPayload[];
   benchmarkSessionId?: string;
+}
+
+function createCanvasCachePerfPayload(
+  resolved: Pick<ResolvedCanvasProjectData, 'sourceKind' | 'cacheState' | 'cacheSource'>
+) {
+  return {
+    project_source: resolved.sourceKind,
+    cache_state: resolved.cacheState,
+    cache_source: resolved.cacheSource,
+    cache_hit: resolved.cacheState === 'warm',
+  };
 }
 
 export function getCanvasHydrationErrorMessage(error: unknown): string {
@@ -70,21 +90,38 @@ export async function startCanvasHydrationJob(args: {
   sessionId: string;
   item: ArtboardItemV1;
   resolveProjectData: () => Promise<ResolvedCanvasProjectData | null>;
+  initialProjectData?: ResolvedCanvasProjectData | null;
   centerOnLoad?: boolean;
+  onSettled?: () => void;
 }): Promise<void> {
   const finishEnterPerf = startArtboardPerf('enter canvas total', {
     item_id: args.item.id,
   });
 
   try {
-    const finishLoadPerf = startArtboardPerf('enter canvas project load', {
-      item_id: args.item.id,
-    });
-    const resolved = await args.resolveProjectData();
-    finishLoadPerf({
-      status: resolved ? 'resolved' : 'missing',
-      project_source: resolved?.sourceKind ?? 'missing',
-    });
+    const resolved =
+      args.initialProjectData ??
+      (await (async () => {
+        const finishLoadPerf = startArtboardPerf('enter canvas project load', {
+          item_id: args.item.id,
+        });
+        const nextResolved = await args.resolveProjectData();
+        finishLoadPerf(
+          nextResolved
+            ? {
+                status: 'resolved',
+                ...createCanvasCachePerfPayload(nextResolved),
+              }
+            : {
+                status: 'missing',
+                project_source: 'missing',
+                cache_state: 'cold',
+                cache_source: 'desktop-file',
+                cache_hit: false,
+              }
+        );
+        return nextResolved;
+      })());
 
     if (!resolved) {
       if (isCanvasHydrationActive(args.get, args.sessionId, args.item.id)) {
@@ -109,17 +146,19 @@ export async function startCanvasHydrationJob(args: {
       },
     });
 
-    const finishShellPerf = startArtboardPerf('canvas shell mount', {
-      item_id: args.item.id,
-      project_source: resolved.sourceKind,
-    });
-    mountProjectShellIntoDocument(resolved.projectData, {
-      filePath: resolved.projectFilePath,
-      fileFormat: args.item.source.format,
-      markDirty: false,
-      centerOnLoad: args.centerOnLoad,
-    });
-    finishShellPerf({ layer_count: resolved.projectData.layers.length });
+    if (!args.initialProjectData) {
+      const finishShellPerf = startArtboardPerf('canvas shell mount', {
+        item_id: args.item.id,
+        ...createCanvasCachePerfPayload(resolved),
+      });
+      mountProjectShellIntoDocument(resolved.projectData, {
+        filePath: resolved.projectFilePath,
+        fileFormat: args.item.source.format,
+        markDirty: false,
+        centerOnLoad: args.centerOnLoad,
+      });
+      finishShellPerf({ layer_count: resolved.projectData.layers.length });
+    }
 
     if (!isCanvasHydrationActive(args.get, args.sessionId, args.item.id)) {
       finishEnterPerf({ status: 'skipped', phase: 'shell-mount' });
@@ -133,7 +172,7 @@ export async function startCanvasHydrationJob(args: {
 
     const finishHydratePerf = startArtboardPerf('canvas layer hydrate', {
       item_id: args.item.id,
-      project_source: resolved.sourceKind,
+      ...createCanvasCachePerfPayload(resolved),
     });
     const hydrateResult = await hydrateProjectLayerImages(resolved.projectData, {
       shouldContinue: () => isCanvasHydrationActive(args.get, args.sessionId, args.item.id),
@@ -157,9 +196,15 @@ export async function startCanvasHydrationJob(args: {
       canvasEntryState: 'ready',
       canvasHydrationError: null,
     });
-    finishEnterPerf({
+    const totalEnterMs = finishEnterPerf({
       status: 'success',
-      project_source: resolved.sourceKind,
+      ...createCanvasCachePerfPayload(resolved),
+      layer_count: resolved.projectData.layers.length,
+    });
+    logArtboardPerf('enter click -> first interactive stroke ready', {
+      duration_ms: Math.round(totalEnterMs * 100) / 100,
+      item_id: args.item.id,
+      ...createCanvasCachePerfPayload(resolved),
       layer_count: resolved.projectData.layers.length,
     });
   } catch (error) {
@@ -172,5 +217,7 @@ export async function startCanvasHydrationJob(args: {
     }
     console.error('[artboard] canvas hydration failed', error);
     finishEnterPerf({ status: 'failed', error: message });
+  } finally {
+    args.onSettled?.();
   }
 }

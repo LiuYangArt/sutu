@@ -6,6 +6,14 @@ vi.mock('@/artboard/canvasEntry', () => ({
   startCanvasHydrationJob: vi.fn(async () => {}),
 }));
 
+vi.mock('@/artboard/projectBridge', () => ({
+  mountProjectShellIntoDocument: vi.fn(),
+}));
+
+vi.mock('@/artboard/perf', () => ({
+  startArtboardPerf: vi.fn(() => vi.fn()),
+}));
+
 vi.mock('@/artboard/utils', () => ({
   createId: vi.fn(() => 'canvasHydration_test'),
 }));
@@ -15,6 +23,7 @@ import {
   mountCanvasEntryShell,
   startCanvasHydrationJob,
 } from '@/artboard/canvasEntry';
+import { mountProjectShellIntoDocument } from '@/artboard/projectBridge';
 import { activateLinkedCanvasEntry } from '@/artboard/linkedCanvasSession';
 import type {
   AppMode,
@@ -156,5 +165,39 @@ describe('activateLinkedCanvasEntry', () => {
     rafQueue.shift()?.(performance.now());
 
     expect(startCanvasHydrationJob).not.toHaveBeenCalled();
+  });
+
+  it('mounts the cached project shell immediately when warm project data is available', () => {
+    let state = createState();
+    const item = createItem();
+
+    activateLinkedCanvasEntry({
+      get: () => state,
+      set: (partial) => {
+        state = { ...state, ...partial };
+      },
+      item,
+      linkedSession: createLinkedSession(),
+      sourcePath: 'C:/boards/canvas-1.ora',
+      initialProjectData: {
+        projectData: {
+          width: 640,
+          height: 360,
+          dpi: 72,
+          layers: [],
+        },
+        projectFilePath: 'C:/boards/canvas-1.ora',
+        sourceKind: 'memory',
+        cacheState: 'warm',
+        cacheSource: 'store-canvas-project',
+        layerImagePayloads: [],
+      },
+      resolveProjectData: vi.fn(),
+    });
+
+    expect(mountCanvasEntryShell).not.toHaveBeenCalled();
+    expect(mountProjectShellIntoDocument).toHaveBeenCalledTimes(1);
+    expect(state.canvasEntryState).toBe('hydrating-layers');
+    expect(rafQueue).toHaveLength(1);
   });
 });

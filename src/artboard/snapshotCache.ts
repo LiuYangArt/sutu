@@ -1,7 +1,15 @@
 import { cloneProjectSnapshot, loadProjectSnapshotFromDesktopPath } from '@/artboard/projectBridge';
-import { isSutuBoardPath, loadManagedSnapshotFromSutuBoard } from '@/artboard/persistence';
+import {
+  isSutuBoardPath,
+  loadManagedSnapshotFromSutuBoard,
+  loadManagedSnapshotTransportFromSutuBoard,
+} from '@/artboard/persistence';
 import type { ArtboardItemV1 } from '@/artboard/types';
-import type { LayerImageLoadPayload, ProjectDataV2 } from '@/platform/formats/types';
+import {
+  toUint8Array,
+  type LayerImageLoadPayload,
+  type ProjectDataV2,
+} from '@/platform/formats/types';
 
 type SnapshotPrefetchSchedule = 'background' | 'immediate';
 
@@ -22,6 +30,10 @@ const DESKTOP_SNAPSHOT_CACHE_LIMIT = 3;
 const desktopSnapshotCache = new Map<string, ProjectDataV2>();
 const desktopCanvasProjectCache = new Map<string, CachedDesktopCanvasProjectData>();
 const desktopSnapshotInflight = new Map<string, Promise<ProjectDataV2 | null>>();
+const desktopCanvasProjectInflight = new Map<
+  string,
+  Promise<CachedDesktopCanvasProjectData | null>
+>();
 
 function getIdleWindow(): IdleWindow | null {
   if (typeof window === 'undefined') {
@@ -54,6 +66,10 @@ function cloneCachedCanvasProjectData(
       : undefined,
     benchmarkSessionId: data.benchmarkSessionId,
   };
+}
+
+function hasProjectSnapshotRasterPayload(projectData: ProjectDataV2): boolean {
+  return projectData.layers.some((layer) => (toUint8Array(layer.layerPngBytes)?.length ?? 0) > 0);
 }
 
 function touchCachedSnapshot(key: string, snapshot: ProjectDataV2): void {
@@ -106,6 +122,34 @@ async function loadDesktopManagedSnapshot(args: {
     return null;
   }
   return await loadProjectSnapshotFromDesktopPath(args.item.source.path);
+}
+
+async function loadDesktopCanvasProjectData(args: {
+  boardPath: string;
+  item: ArtboardItemV1;
+}): Promise<CachedDesktopCanvasProjectData | null> {
+  if (args.item.source.ownership !== 'managed') {
+    return null;
+  }
+  if (isSutuBoardPath(args.boardPath)) {
+    const transport = await loadManagedSnapshotTransportFromSutuBoard(args.boardPath, args.item.id);
+    if (!transport) {
+      return null;
+    }
+    return {
+      projectData: transport.projectShell,
+      layerImagePayloads: transport.rasterLayers,
+      benchmarkSessionId: transport.projectShell.benchmark?.sessionId,
+    };
+  }
+  if (!args.item.source.path) {
+    return null;
+  }
+  const projectData = await loadProjectSnapshotFromDesktopPath(args.item.source.path);
+  return {
+    projectData,
+    benchmarkSessionId: projectData.benchmark?.sessionId,
+  };
 }
 
 export function getCachedDesktopManagedSnapshot(
@@ -194,8 +238,52 @@ export async function prefetchDesktopManagedSnapshot(args: {
   }
 }
 
+export async function prefetchDesktopCanvasProjectData(args: {
+  boardPath: string;
+  item: ArtboardItemV1;
+  schedule?: SnapshotPrefetchSchedule;
+}): Promise<CachedDesktopCanvasProjectData | null> {
+  const cachedProjectData = getCachedDesktopCanvasProjectData(args.boardPath, args.item.id);
+  if (cachedProjectData) {
+    return cachedProjectData;
+  }
+
+  const key = createSnapshotCacheKey(args.boardPath, args.item.id);
+  const inflight = desktopCanvasProjectInflight.get(key);
+  if (inflight) {
+    return await inflight.then((data) => (data ? cloneCachedCanvasProjectData(data) : null));
+  }
+
+  const request = scheduleSnapshotTask(args.schedule ?? 'background', async () => {
+    const projectData = await loadDesktopCanvasProjectData(args);
+    if (!projectData) {
+      return null;
+    }
+    primeDesktopCanvasProjectDataCache({
+      boardPath: args.boardPath,
+      itemId: args.item.id,
+      projectData: projectData.projectData,
+      layerImagePayloads: projectData.layerImagePayloads,
+      benchmarkSessionId: projectData.benchmarkSessionId,
+    });
+    if (hasProjectSnapshotRasterPayload(projectData.projectData)) {
+      primeDesktopManagedSnapshotCache(args.boardPath, args.item.id, projectData.projectData);
+    }
+    return cloneCachedCanvasProjectData(projectData);
+  });
+
+  desktopCanvasProjectInflight.set(key, request);
+  try {
+    const projectData = await request;
+    return projectData ? cloneCachedCanvasProjectData(projectData) : null;
+  } finally {
+    desktopCanvasProjectInflight.delete(key);
+  }
+}
+
 export function resetDesktopManagedSnapshotCache(): void {
   desktopSnapshotCache.clear();
   desktopCanvasProjectCache.clear();
   desktopSnapshotInflight.clear();
+  desktopCanvasProjectInflight.clear();
 }

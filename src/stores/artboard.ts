@@ -899,6 +899,8 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
                   projectData: cloneProjectSnapshot(cachedCanvasProjectInStore.projectData),
                   projectFilePath: linkedSourcePath,
                   sourceKind: 'memory',
+                  cacheState: 'warm',
+                  cacheSource: 'store-canvas-project',
                   layerImagePayloads: cachedCanvasProjectInStore.layerImagePayloads
                     ? structuredClone(cachedCanvasProjectInStore.layerImagePayloads)
                     : undefined,
@@ -917,6 +919,8 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
                   projectData: cloneProjectSnapshot(memorySnapshot),
                   projectFilePath: linkedSourcePath,
                   sourceKind: 'memory',
+                  cacheState: 'warm',
+                  cacheSource: 'startup-memory',
                 };
               }
               if (linked.boardPath) {
@@ -934,6 +938,8 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
                     projectData: cachedCanvasProject.projectData,
                     projectFilePath: linkedSourcePath,
                     sourceKind: 'memory',
+                    cacheState: 'warm',
+                    cacheSource: 'desktop-canvas-project',
                     layerImagePayloads: cachedCanvasProject.layerImagePayloads,
                     benchmarkSessionId: cachedCanvasProject.benchmarkSessionId,
                   };
@@ -970,6 +976,8 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
                     projectData: transport.projectShell,
                     projectFilePath: linkedSourcePath,
                     sourceKind: 'disk',
+                    cacheState: 'cold',
+                    cacheSource: 'sutu-transport',
                     layerImagePayloads: transport.rasterLayers,
                     benchmarkSessionId: transport.projectShell.benchmark?.sessionId,
                   };
@@ -995,6 +1003,8 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
                 projectData,
                 projectFilePath: linkedSourcePath,
                 sourceKind: 'disk',
+                cacheState: 'cold',
+                cacheSource: 'desktop-file',
               };
             },
           });
@@ -1039,6 +1049,8 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
                 projectData: cloneProjectSnapshot(cachedSnapshot),
                 projectFilePath: null,
                 sourceKind: 'memory',
+                cacheState: 'warm',
+                cacheSource: 'startup-memory',
               };
             },
           });

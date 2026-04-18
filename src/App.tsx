@@ -133,7 +133,14 @@ function App() {
     settingsLoaded,
     bridgeSettings,
   });
-  const keepWarmCanvasMounted = useArtboardCanvasWarmup({ appMode, isReady });
+  const selectedItemId = useArtboardStore((s) => s.selectedItemId);
+  const keepWarmCanvasMounted = useArtboardCanvasWarmup({
+    appMode,
+    isReady,
+    currentBoard,
+    currentBoardPath,
+    selectedItemId,
+  });
   const isCanvasDocumentMode = appMode === 'canvas-edit' || appMode === 'artboard-inline-edit';
   const isArtboardSceneVisible =
     appMode === 'artboard-browse' || appMode === 'artboard-inline-edit';
