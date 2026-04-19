@@ -819,7 +819,6 @@ export function ArtboardWorkspace({ onRequestCreateCanvas }: ArtboardWorkspacePr
   const renderViewport = transientViewport ?? board.viewport;
   const selectionZoomScale = Math.max(renderViewport.scale, 0.1);
   const selectionRingWidth = 4 / selectionZoomScale;
-  const savingLabel = t('artboard.item.saving');
   const itemRenderStates = board.items.map((item) => {
     const isInlineEditingItem = inlineEditActive && linkedSession?.itemId === item.id;
     const selected = isInlineEditingItem || (!inlineEditActive && item.id === selectedItemId);
@@ -832,7 +831,6 @@ export function ArtboardWorkspace({ onRequestCreateCanvas }: ArtboardWorkspacePr
       transform,
       selected,
       previewUrl: previewUrls[item.id],
-      isSavingItem: returnCommitState !== 'idle' && returnCommitItemId === item.id,
       isInlineEditingItem,
       labelPlacement,
       labelLeft:
@@ -957,9 +955,7 @@ export function ArtboardWorkspace({ onRequestCreateCanvas }: ArtboardWorkspacePr
               transform={itemState.transform}
               selected={itemState.selected}
               previewUrl={itemState.previewUrl}
-              isSavingItem={itemState.isSavingItem}
               selectionRingWidth={itemState.selected ? selectionRingWidth : 0}
-              savingLabel={savingLabel}
               canvasEntryBlocked={artboardInteractionsBlocked}
               hidePreview={itemState.isInlineEditingItem}
               inlineEditPlaceholder={itemState.isInlineEditingItem}

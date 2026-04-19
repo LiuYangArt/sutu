@@ -164,6 +164,16 @@ function stripProjectSnapshotBinaryPayloads(snapshot: ProjectDataV2): ProjectDat
   };
 }
 
+function stripProjectSnapshotForSlimTilePersist(snapshot: ProjectDataV2): ProjectDataV2 {
+  return {
+    ...snapshot,
+    layers: snapshot.layers.map((layer) => ({
+      ...layer,
+      layerPngBytes: undefined,
+    })),
+  };
+}
+
 function setItemSyncStatus(
   current: ArtboardItemSyncStatusMap,
   itemId: string,
@@ -348,6 +358,59 @@ export function canUseReturnFastPath(args: {
   );
 }
 
+function canUseSlimTileReturnSnapshot(args: {
+  canUseTileNativeReturnCommit: boolean;
+  pendingResizeSync: ArtboardResizeSyncState | null;
+}): boolean {
+  return args.canUseTileNativeReturnCommit && !args.pendingResizeSync;
+}
+
+function resolveReturnSnapshotBuildOptions(args: {
+  canUseTileNativeReturnCommit: boolean;
+  pendingResizeSync: ArtboardResizeSyncState | null;
+}): {
+  includeThumbnail: boolean;
+  includeFlattenedImage: boolean;
+  includeLayerPngBytes: boolean;
+} {
+  if (canUseSlimTileReturnSnapshot(args)) {
+    return {
+      includeThumbnail: true,
+      includeFlattenedImage: true,
+      includeLayerPngBytes: false,
+    };
+  }
+  return {
+    includeThumbnail: true,
+    includeFlattenedImage: true,
+    includeLayerPngBytes: true,
+  };
+}
+
+function resolveBoardSnapshotForPersist(args: {
+  snapshot: ProjectDataV2;
+  canUseTileNativeReturnCommit: boolean;
+  pendingResizeSync: ArtboardResizeSyncState | null;
+}): ProjectDataV2 {
+  if (canUseSlimTileReturnSnapshot(args)) {
+    return stripProjectSnapshotForSlimTilePersist(args.snapshot);
+  }
+  if (args.canUseTileNativeReturnCommit) {
+    return stripProjectSnapshotBinaryPayloads(args.snapshot);
+  }
+  return args.snapshot;
+}
+
+async function maybeBuildReturnDirtyTilePayloadSnapshot(args: {
+  canUseTileNativeReturnCommit: boolean;
+  dirtyTileSnapshot: ArtboardManagedDirtyTileSnapshot | null | undefined;
+}): Promise<ArtboardManagedDirtyTilePayloadSnapshot | null> {
+  if (!args.canUseTileNativeReturnCommit || !args.dirtyTileSnapshot) {
+    return null;
+  }
+  return buildCurrentProjectDirtyTilePayloadSnapshot(args.dirtyTileSnapshot);
+}
+
 export async function startBackgroundReturnCommit(args: {
   get: () => ReturnCommitStoreState;
   set: (partial: ReturnCommitStorePatch) => void;
@@ -375,13 +438,17 @@ export async function startBackgroundReturnCommit(args: {
       });
     const canUseTileNativeReturnCommit =
       isSutuBoardSession && hasDirtyTileSnapshot(args.dirtyTileSnapshot);
+    const useSlimTileReturnSnapshot = canUseSlimTileReturnSnapshot({
+      canUseTileNativeReturnCommit,
+      pendingResizeSync: args.pendingResizeSync,
+    });
     let snapshot = args.initialSnapshot ?? null;
     markArtboardFlow(args.perfFlowId, 'background-commit-start', {
       is_sutu_board_session: isSutuBoardSession,
       tile_native: canUseTileNativeReturnCommit,
+      slim_tile_snapshot: useSlimTileReturnSnapshot,
     });
-    let boardSnapshot = snapshot;
-    let dirtyTilePayloadSnapshot: ArtboardManagedDirtyTilePayloadSnapshot | null = null;
+    let snapshotSource: 'built' | 'prebuilt' = 'prebuilt';
 
     if (!snapshot) {
       await waitForCanvasExports();
@@ -398,53 +465,44 @@ export async function startBackgroundReturnCommit(args: {
         returnCommitState: 'building-snapshot',
         returnCommitError: null,
       });
+      const snapshotBuildOptions = resolveReturnSnapshotBuildOptions({
+        canUseTileNativeReturnCommit,
+        pendingResizeSync: args.pendingResizeSync,
+      });
       const finishSnapshotBuildPerf = startArtboardPerf('return snapshot build', {
         item_id: args.itemId,
       });
-      snapshot = await buildCurrentProjectSnapshot({
-        includeThumbnail: true,
-        includeFlattenedImage: true,
-        includeLayerPngBytes: true,
-      });
-      boardSnapshot = canUseTileNativeReturnCommit
-        ? stripProjectSnapshotBinaryPayloads(snapshot)
-        : snapshot;
-      if (canUseTileNativeReturnCommit && args.dirtyTileSnapshot) {
-        dirtyTilePayloadSnapshot = await buildCurrentProjectDirtyTilePayloadSnapshot(
-          args.dirtyTileSnapshot
-        );
-      }
+      snapshot = await buildCurrentProjectSnapshot(snapshotBuildOptions);
       finishSnapshotBuildPerf({
         layer_count: snapshot.layers.length,
         tile_native: canUseTileNativeReturnCommit,
+        slim_tile_snapshot: useSlimTileReturnSnapshot,
       });
-      markArtboardFlow(args.perfFlowId, 'snapshot-ready', {
-        source: 'built',
-        layer_count: snapshot.layers.length,
-        tile_native: canUseTileNativeReturnCommit,
-        dirty_tile_payload_layer_count: Object.keys(dirtyTilePayloadSnapshot ?? {}).length,
-      });
+      snapshotSource = 'built';
     } else {
-      boardSnapshot = canUseTileNativeReturnCommit
-        ? stripProjectSnapshotBinaryPayloads(snapshot)
-        : snapshot;
-      if (canUseTileNativeReturnCommit && args.dirtyTileSnapshot) {
-        dirtyTilePayloadSnapshot = await buildCurrentProjectDirtyTilePayloadSnapshot(
-          args.dirtyTileSnapshot
-        );
-      }
       console.info('[artboard] using prebuilt return snapshot', {
         itemId: args.itemId,
         layerCount: snapshot.layers.length,
         tileNative: canUseTileNativeReturnCommit,
       });
-      markArtboardFlow(args.perfFlowId, 'snapshot-ready', {
-        source: 'prebuilt',
-        layer_count: snapshot.layers.length,
-        tile_native: canUseTileNativeReturnCommit,
-        dirty_tile_payload_layer_count: Object.keys(dirtyTilePayloadSnapshot ?? {}).length,
-      });
     }
+
+    const boardSnapshot = resolveBoardSnapshotForPersist({
+      snapshot,
+      canUseTileNativeReturnCommit,
+      pendingResizeSync: args.pendingResizeSync,
+    });
+    const dirtyTilePayloadSnapshot = await maybeBuildReturnDirtyTilePayloadSnapshot({
+      canUseTileNativeReturnCommit,
+      dirtyTileSnapshot: args.dirtyTileSnapshot,
+    });
+    markArtboardFlow(args.perfFlowId, 'snapshot-ready', {
+      source: snapshotSource,
+      layer_count: snapshot.layers.length,
+      tile_native: canUseTileNativeReturnCommit,
+      slim_tile_snapshot: useSlimTileReturnSnapshot,
+      dirty_tile_payload_layer_count: Object.keys(dirtyTilePayloadSnapshot ?? {}).length,
+    });
 
     if (!isReturnCommitActive(args.get, args.boardId, args.itemId, args.returnCommitSessionId)) {
       finishArtboardFlow(args.perfFlowId, 'cancelled', {

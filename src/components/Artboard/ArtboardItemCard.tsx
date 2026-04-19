@@ -3,7 +3,6 @@ import type { ArtboardItemV1 } from '@/artboard/types';
 
 function buildItemClassName(args: {
   selected: boolean;
-  isSavingItem: boolean;
   isTransforming: boolean;
   isInlineEditPlaceholder: boolean;
   isInlineEditActive: boolean;
@@ -11,9 +10,6 @@ function buildItemClassName(args: {
   const classNames = ['artboard-item'];
   if (args.selected) {
     classNames.push('is-selected');
-  }
-  if (args.isSavingItem) {
-    classNames.push('is-saving');
   }
   if (args.isTransforming) {
     classNames.push('is-transforming');
@@ -32,9 +28,7 @@ interface ArtboardItemCardProps {
   transform: ArtboardItemV1['transform'];
   selected: boolean;
   previewUrl: string | undefined;
-  isSavingItem: boolean;
   selectionRingWidth: number;
-  savingLabel: string;
   canvasEntryBlocked: boolean;
   hidePreview?: boolean;
   inlineEditPlaceholder?: boolean;
@@ -69,7 +63,6 @@ export const ArtboardItemCard = memo(function ArtboardItemCard(
       data-artboard-item-id={props.item.id}
       className={buildItemClassName({
         selected: props.selected,
-        isSavingItem: props.isSavingItem,
         isTransforming,
         isInlineEditPlaceholder: inlineEditPlaceholder,
         isInlineEditActive: inlineEditActive,
@@ -90,11 +83,6 @@ export const ArtboardItemCard = memo(function ArtboardItemCard(
     >
       {props.previewUrl && !hidePreview ? (
         <img src={props.previewUrl} alt={props.item.name} draggable={false} />
-      ) : null}
-      {props.isSavingItem ? (
-        <div className="artboard-item__saving-indicator" aria-live="polite">
-          {props.savingLabel}
-        </div>
       ) : null}
     </div>
   );

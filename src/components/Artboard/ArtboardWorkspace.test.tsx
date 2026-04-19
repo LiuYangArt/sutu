@@ -526,6 +526,9 @@ describe('ArtboardWorkspace', () => {
     const { container } = render(<ArtboardWorkspace />);
     const canvas = container.querySelector('.artboard-canvas') as HTMLDivElement;
     const item = container.querySelector('[data-artboard-item-id="item-1"]') as HTMLDivElement;
+    const savingItem = container.querySelector(
+      '[data-artboard-item-id="item-2"]'
+    ) as HTMLDivElement;
 
     vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({
       x: 0,
@@ -557,5 +560,7 @@ describe('ArtboardWorkspace', () => {
     });
 
     expect(updateItemTransform).toHaveBeenCalledTimes(1);
+    expect(savingItem.querySelector('.artboard-item__saving-indicator')).toBeNull();
+    expect(savingItem.className).not.toContain('is-saving');
   });
 });

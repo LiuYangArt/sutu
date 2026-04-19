@@ -338,7 +338,7 @@ fn run_dirty_tile_benchmark() -> Result<ScenarioReport, String> {
     let db_stats = collect_db_stats(&path)?;
     Ok(ScenarioReport {
         id: "dirty_tiles_transport_1024".to_string(),
-        description: "Repeat 1000+ dirty tile payload commits against a single canvas and measure tile-native write plus transport load cost.".to_string(),
+        description: "Repeat 1000+ dirty tile payload commits against a single canvas using a preview-preserving project shell without layer PNG bytes, matching desktop return-commit durable save semantics.".to_string(),
         canvas_width: spec.width,
         canvas_height: spec.height,
         layer_count: spec.layer_count,
@@ -354,6 +354,7 @@ fn run_dirty_tile_benchmark() -> Result<ScenarioReport, String> {
         db_stats,
         notes: vec![
             "Each dirty transport save touches 1024 tiles across 4 full-size layers.".to_string(),
+            "Each dirty save reuses a project shell that keeps flattened + thumbnail preview bytes but omits full layer PNG payloads.".to_string(),
             "dirty_tile_collect_ms here reflects payload indexing rather than fallback PNG decode + retile.".to_string(),
         ],
     })
@@ -450,7 +451,7 @@ fn run_interleaved_8k_benchmark() -> Result<ScenarioReport, String> {
     let db_stats = collect_db_stats(&path)?;
     Ok(ScenarioReport {
         id: "interleaved_8k_transport".to_string(),
-        description: "Interleave slim metadata-only autosave-style commits with dirty-tile payload return-style commits on an 8K multi-layer canvas.".to_string(),
+        description: "Interleave metadata-only autosave-style commits with preview-preserving dirty-tile return-style commits on an 8K multi-layer canvas.".to_string(),
         canvas_width: spec.width,
         canvas_height: spec.height,
         layer_count: spec.layer_count,
@@ -468,6 +469,7 @@ fn run_interleaved_8k_benchmark() -> Result<ScenarioReport, String> {
         db_stats,
         notes: vec![
             "Dirty transport saves touch 64 tiles per iteration across a sparse 8K project.".to_string(),
+            "Dirty save requests reuse the same preview-preserving shell contract expected by desktop canvas return commits.".to_string(),
             "Queue safety boundary on the frontend remains single-running + single-pending merged job; see persistQueue tests.".to_string(),
         ],
     })
@@ -808,7 +810,10 @@ fn make_project_shell_for_item(spec: &ProjectSpec, seed: u8) -> ProjectDataCore 
                 legacy_image_data_base64: None,
             })
             .collect(),
-        flattened_png_bytes: None,
+        flattened_png_bytes: Some(make_preview_png_bytes(
+            spec.preview_size.max(1),
+            seed.wrapping_add(7),
+        )),
         thumbnail_png_bytes: Some(make_preview_png_bytes(
             (spec.preview_size / 2).max(1),
             seed.wrapping_add(13),
