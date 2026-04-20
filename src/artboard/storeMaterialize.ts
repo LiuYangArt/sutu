@@ -17,6 +17,8 @@ interface MaterializeRuntimeBoardBaseState {
   linkedSession: ArtboardLinkedSessionState | null;
   selectedItemId: string | null;
   previewUrls: Record<string, string>;
+  persistedPreviewDataUrls: Record<string, string>;
+  displayPreviewCanvases: Record<string, HTMLCanvasElement>;
   managedSnapshots: ArtboardRuntimeBoardState['managedSnapshots'];
   canvasProjectDataCache: Record<string, CachedDesktopCanvasProjectData>;
   pendingDirtyTilesByItem: Record<string, ArtboardManagedDirtyTileSnapshot>;
@@ -42,6 +44,8 @@ interface MaterializedRuntimeBoardPatch {
   isBoardTempPath: boolean;
   selectedItemId: string | null;
   previewUrls: Record<string, string>;
+  persistedPreviewDataUrls: Record<string, string>;
+  displayPreviewCanvases: Record<string, HTMLCanvasElement>;
   managedSnapshots: ArtboardRuntimeBoardState['managedSnapshots'];
   canvasProjectDataCache: Record<string, CachedDesktopCanvasProjectData>;
   dirtyManagedItemIds: Record<string, true>;
@@ -67,6 +71,12 @@ function buildPreviewUrls(runtimeBoard: ArtboardRuntimeBoardState): Record<strin
   );
 }
 
+function buildPersistedPreviewDataUrls(
+  runtimeBoard: ArtboardRuntimeBoardState
+): Record<string, string> {
+  return buildPreviewUrls(runtimeBoard);
+}
+
 function cloneManagedSnapshots(
   snapshots: ArtboardRuntimeBoardState['managedSnapshots']
 ): ArtboardRuntimeBoardState['managedSnapshots'] {
@@ -82,12 +92,20 @@ export function buildMaterializedRuntimeBoardPatch(
 ): MaterializedRuntimeBoardPatch {
   const preserveNavigationState = options.preserveNavigationState === true;
   const runtimePreviewUrls = buildPreviewUrls(runtimeBoard);
+  const runtimePersistedPreviewDataUrls = buildPersistedPreviewDataUrls(runtimeBoard);
   const nextPreviewUrls = preserveNavigationState
     ? {
         ...runtimePreviewUrls,
         ...state.previewUrls,
       }
     : runtimePreviewUrls;
+  const nextPersistedPreviewDataUrls = preserveNavigationState
+    ? {
+        ...runtimePersistedPreviewDataUrls,
+        ...state.persistedPreviewDataUrls,
+      }
+    : runtimePersistedPreviewDataUrls;
+  const nextDisplayPreviewCanvases = preserveNavigationState ? state.displayPreviewCanvases : {};
   const nextManagedSnapshots = cloneManagedSnapshots(
     preserveNavigationState
       ? {
@@ -110,6 +128,8 @@ export function buildMaterializedRuntimeBoardPatch(
     isBoardTempPath: runtimeBoard.isBoardTempPath,
     selectedItemId: preservedSelectedItemId,
     previewUrls: nextPreviewUrls,
+    persistedPreviewDataUrls: nextPersistedPreviewDataUrls,
+    displayPreviewCanvases: nextDisplayPreviewCanvases,
     managedSnapshots: nextManagedSnapshots,
     canvasProjectDataCache: preserveNavigationState ? state.canvasProjectDataCache : {},
     dirtyManagedItemIds: {},

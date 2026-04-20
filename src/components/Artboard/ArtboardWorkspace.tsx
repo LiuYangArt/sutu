@@ -110,7 +110,6 @@ function isEditableKeyboardTarget(target: EventTarget | null): boolean {
 interface ArtboardWorkspaceProps {
   onRequestCreateCanvas?: () => void;
 }
-
 export function ArtboardWorkspace({ onRequestCreateCanvas }: ArtboardWorkspaceProps): JSX.Element {
   const { t } = useI18n();
   const appMode = useArtboardStore((s) => s.appMode);
@@ -118,6 +117,7 @@ export function ArtboardWorkspace({ onRequestCreateCanvas }: ArtboardWorkspacePr
   const linkedSession = useArtboardStore((s) => s.linkedSession);
   const selectedItemId = useArtboardStore((s) => s.selectedItemId);
   const previewUrls = useArtboardStore((s) => s.previewUrls);
+  const displayPreviewCanvases = useArtboardStore((s) => s.displayPreviewCanvases);
   const setWorkspaceSize = useArtboardStore((s) => s.setWorkspaceSize);
   const setViewport = useArtboardStore((s) => s.setViewport);
   const selectItem = useArtboardStore((s) => s.selectItem);
@@ -830,6 +830,7 @@ export function ArtboardWorkspace({ onRequestCreateCanvas }: ArtboardWorkspacePr
       item,
       transform,
       selected,
+      displayPreviewCanvas: displayPreviewCanvases[item.id],
       previewUrl: previewUrls[item.id],
       isInlineEditingItem,
       labelPlacement,
@@ -954,6 +955,7 @@ export function ArtboardWorkspace({ onRequestCreateCanvas }: ArtboardWorkspacePr
               item={itemState.item}
               transform={itemState.transform}
               selected={itemState.selected}
+              displayPreviewCanvas={itemState.displayPreviewCanvas}
               previewUrl={itemState.previewUrl}
               selectionRingWidth={itemState.selected ? selectionRingWidth : 0}
               canvasEntryBlocked={artboardInteractionsBlocked}

@@ -114,6 +114,8 @@ interface ArtboardState {
   isBoardTempPath: boolean;
   selectedItemId: string | null;
   previewUrls: Record<string, string>;
+  persistedPreviewDataUrls: Record<string, string>;
+  displayPreviewCanvases: Record<string, HTMLCanvasElement>;
   managedSnapshots: Record<string, ReturnType<typeof cloneProjectSnapshot>>;
   canvasProjectDataCache: Record<string, CachedDesktopCanvasProjectData>;
   sutuSession: ArtboardSutuSessionState | null;
@@ -302,6 +304,8 @@ function materializeRuntimeBoard(
     | 'linkedSession'
     | 'selectedItemId'
     | 'previewUrls'
+    | 'persistedPreviewDataUrls'
+    | 'displayPreviewCanvases'
     | 'managedSnapshots'
     | 'canvasProjectDataCache'
     | 'pendingDirtyTilesByItem'
@@ -396,6 +400,16 @@ async function createCanvasOnBoard(
     selectedItemId: item.id,
     previewUrls: {
       ...state.previewUrls,
+      [item.id]: resolvePreviewDataUrl({
+        snapshot,
+        fallbackTitle: item.name,
+        width: args.width,
+        height: args.height,
+        backgroundColor: fillColor,
+      }),
+    },
+    persistedPreviewDataUrls: {
+      ...state.persistedPreviewDataUrls,
       [item.id]: resolvePreviewDataUrl({
         snapshot,
         fallbackTitle: item.name,
@@ -519,7 +533,7 @@ async function persistCurrentBoardStateNow(
           boardPath: state.currentBoardPath,
           isBoardTempPath: state.isBoardTempPath,
           previews: Object.fromEntries(
-            Object.entries(state.previewUrls).map(([itemId, dataUrl]) => [
+            Object.entries(state.persistedPreviewDataUrls).map(([itemId, dataUrl]) => [
               itemId,
               { itemId, dataUrl },
             ])
@@ -603,7 +617,10 @@ async function persistCurrentBoardStateNow(
       boardPath: null,
       isBoardTempPath: false,
       previews: Object.fromEntries(
-        Object.entries(state.previewUrls).map(([itemId, dataUrl]) => [itemId, { itemId, dataUrl }])
+        Object.entries(state.persistedPreviewDataUrls).map(([itemId, dataUrl]) => [
+          itemId,
+          { itemId, dataUrl },
+        ])
       ),
       managedSnapshots: state.managedSnapshots,
       sutuSession: state.sutuSession,
@@ -678,6 +695,10 @@ async function deleteBoardItemById(
   const nextSelectedItemId = nextItems[nextItems.length - 1]?.id ?? null;
   const nextPreviewUrls = { ...state.previewUrls };
   delete nextPreviewUrls[selectedItem.id];
+  const nextPersistedPreviewDataUrls = { ...state.persistedPreviewDataUrls };
+  delete nextPersistedPreviewDataUrls[selectedItem.id];
+  const nextDisplayPreviewCanvases = { ...state.displayPreviewCanvases };
+  delete nextDisplayPreviewCanvases[selectedItem.id];
   const nextManagedSnapshots = { ...state.managedSnapshots };
   delete nextManagedSnapshots[selectedItem.id];
   const nextCanvasProjectDataCache = { ...state.canvasProjectDataCache };
@@ -690,6 +711,8 @@ async function deleteBoardItemById(
     },
     selectedItemId: nextSelectedItemId,
     previewUrls: nextPreviewUrls,
+    persistedPreviewDataUrls: nextPersistedPreviewDataUrls,
+    displayPreviewCanvases: nextDisplayPreviewCanvases,
     managedSnapshots: nextManagedSnapshots,
     canvasProjectDataCache: nextCanvasProjectDataCache,
     dirtyManagedItemIds: omitDirtyRecord(state.dirtyManagedItemIds, [selectedItem.id]),
@@ -708,6 +731,8 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
   isBoardTempPath: false,
   selectedItemId: null,
   previewUrls: {},
+  persistedPreviewDataUrls: {},
+  displayPreviewCanvases: {},
   managedSnapshots: {},
   canvasProjectDataCache: {},
   sutuSession: null,
@@ -755,6 +780,8 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
       isBoardTempPath,
       selectedItemId: null,
       previewUrls: {},
+      persistedPreviewDataUrls: {},
+      displayPreviewCanvases: {},
       managedSnapshots: {},
       canvasProjectDataCache: {},
       sutuSession: null,

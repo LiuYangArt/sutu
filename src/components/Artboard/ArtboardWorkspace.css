@@ -48,7 +48,8 @@
   background: transparent;
 }
 
-.artboard-item img {
+.artboard-item img,
+.artboard-item canvas {
   display: block;
   width: 100%;
   height: 100%;

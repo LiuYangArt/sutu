@@ -18,6 +18,8 @@ interface DesktopShellStoreState {
   currentBoardPath: string | null;
   selectedItemId: string | null;
   previewUrls: Record<string, string>;
+  persistedPreviewDataUrls: Record<string, string>;
+  displayPreviewCanvases: Record<string, HTMLCanvasElement>;
   managedSnapshots: ArtboardRuntimeBoardState['managedSnapshots'];
   canvasProjectDataCache: Record<string, CachedDesktopCanvasProjectData>;
   itemSyncStatuses: ArtboardItemSyncStatusMap;

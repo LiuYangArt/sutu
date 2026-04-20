@@ -89,6 +89,8 @@ type TestCanvasState = {
   returnCommitSessionId: string | null;
   returnCommitError: string | null;
   previewUrls: Record<string, string>;
+  persistedPreviewDataUrls: Record<string, string>;
+  displayPreviewCanvases: Record<string, HTMLCanvasElement>;
   selectedItemId: string | null;
 };
 
@@ -212,6 +214,8 @@ function createState(): TestCanvasState {
     returnCommitSessionId: null,
     returnCommitError: null,
     previewUrls: {},
+    persistedPreviewDataUrls: {},
+    displayPreviewCanvases: {},
     selectedItemId: 'item-1',
   };
 }
@@ -548,6 +552,7 @@ describe('storeCanvasNavigation returnToBoardAction', () => {
     const state = createState();
     const events: string[] = [];
     const persistCurrentBoardState = vi.fn(async () => true);
+    const schedulePersistRetry = vi.fn();
 
     const returned = await returnToBoardAction({
       get: () => state,
@@ -556,7 +561,7 @@ describe('storeCanvasNavigation returnToBoardAction', () => {
         Object.assign(state, partial);
       },
       persistCurrentBoardState,
-      schedulePersistRetry: vi.fn(),
+      schedulePersistRetry,
     });
 
     expect(returned).toBe(true);
@@ -581,8 +586,10 @@ describe('storeCanvasNavigation returnToBoardAction', () => {
     if (!backgroundCommitArgs) {
       throw new Error('Missing background commit args');
     }
-    const persistResult = await backgroundCommitArgs.persistBoard();
-    expect(persistResult).toEqual({ saved: true });
-    expect(persistCurrentBoardState).toHaveBeenCalledWith('dirty', 'autosave');
+    expect(backgroundCommitArgs).not.toHaveProperty('persistBoard');
+    expect(typeof backgroundCommitArgs.scheduleDeferredPersist).toBe('function');
+    backgroundCommitArgs.scheduleDeferredPersist();
+    expect(schedulePersistRetry).toHaveBeenCalledTimes(1);
+    expect(persistCurrentBoardState).not.toHaveBeenCalled();
   });
 });

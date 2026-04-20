@@ -56,6 +56,8 @@ type TestState = {
   currentBoard: ArtboardDocumentV1 | null;
   currentBoardPath: string | null;
   previewUrls: Record<string, string>;
+  persistedPreviewDataUrls: Record<string, string>;
+  displayPreviewCanvases: Record<string, HTMLCanvasElement>;
   managedSnapshots: Record<string, ProjectDataV2>;
   canvasProjectDataCache: Record<string, CachedDesktopCanvasProjectData>;
   dirtyManagedItemIds: Record<string, true>;
@@ -161,6 +163,10 @@ function createState(boardPath: string, sourcePath: string | null): TestState {
     previewUrls: {
       'item-1': 'data:image/png;base64,OLD=',
     },
+    persistedPreviewDataUrls: {
+      'item-1': 'data:image/png;base64,PERSISTED=',
+    },
+    displayPreviewCanvases: {},
     managedSnapshots: {},
     canvasProjectDataCache: {},
     dirtyManagedItemIds: {},
@@ -186,7 +192,7 @@ describe('returnCommit managed snapshot routing', () => {
     const boardPath = 'C:/boards/board.sutu';
     const sourcePath = 'C:/boards/board.artboard/canvases/item-1.ora';
     const state = createState(boardPath, sourcePath);
-    const persistBoard = vi.fn(async () => ({ saved: true }));
+    const scheduleDeferredPersist = vi.fn();
 
     await startBackgroundReturnCommit({
       get: () => state,
@@ -200,9 +206,8 @@ describe('returnCommit managed snapshot routing', () => {
       returnCommitSessionId: 'return_commit_1',
       pendingResizeSync: null,
       dirtyTileSnapshot: null,
-      persistBoard,
       initialSnapshot: createSnapshot(),
-      schedulePersistRetry: vi.fn(),
+      scheduleDeferredPersist,
     });
 
     expect(mocks.saveProjectSnapshotToTarget).not.toHaveBeenCalled();
@@ -211,7 +216,8 @@ describe('returnCommit managed snapshot routing', () => {
     expect(state.managedSnapshots['item-1']?.layers[0]?.layerPngBytes).toEqual([1, 2, 3]);
     expect(state.dirtyManagedItemIds).toEqual({ 'item-1': true });
     expect(state.dirtyPreviewItemIds).toEqual({ 'item-1': true });
-    expect(persistBoard).toHaveBeenCalledTimes(1);
+    expect(scheduleDeferredPersist).toHaveBeenCalledTimes(1);
+    expect(state.itemSyncStatuses['item-1']?.state).toBe('unsynced');
     expect(state.returnCommitState).toBe('idle');
     expect(state.linkedSession).toBeNull();
   });
@@ -235,9 +241,8 @@ describe('returnCommit managed snapshot routing', () => {
       dirtyTileSnapshot: {
         'layer-1': [{ x: 1, y: 2 }],
       },
-      persistBoard: vi.fn(async () => ({ saved: true })),
       initialSnapshot: createSnapshot(),
-      schedulePersistRetry: vi.fn(),
+      scheduleDeferredPersist: vi.fn(),
     });
 
     expect(state.managedSnapshots['item-1']?.flattenedPngBytes).toEqual([7, 8, 9]);
@@ -277,8 +282,7 @@ describe('returnCommit managed snapshot routing', () => {
         dirtyTileSnapshot: {
           'layer-1': [{ x: 1, y: 2 }],
         },
-        persistBoard: vi.fn(async () => ({ saved: true })),
-        schedulePersistRetry: vi.fn(),
+        scheduleDeferredPersist: vi.fn(),
       });
     } finally {
       delete testWindow.__getLayerImageBytes;
@@ -292,6 +296,71 @@ describe('returnCommit managed snapshot routing', () => {
     });
     expect(state.managedSnapshots['item-1']?.flattenedPngBytes).toEqual([7, 8, 9]);
     expect(state.managedSnapshots['item-1']?.layers[0]?.layerPngBytes).toBeUndefined();
+  });
+
+  it('updates preview optimistically before the desktop snapshot build settles', async () => {
+    const boardPath = 'C:/boards/board.sutu';
+    const sourcePath = 'C:/boards/board.artboard/canvases/item-1.ora';
+    const state = createState(boardPath, sourcePath);
+    const testWindow = window as Window & {
+      __getFlattenedImageDisplayCanvas?: () => Promise<HTMLCanvasElement>;
+      __getFlattenedImageDisplayUrl?: () => Promise<string>;
+      __getFlattenedImage?: () => Promise<string>;
+      __getLayerImageBytes?: () => Promise<number[]>;
+      __getThumbnailBytes?: () => Promise<number[]>;
+    };
+    let resolveSnapshot: (snapshot: ProjectDataV2) => void = () => {
+      throw new Error('Missing snapshot resolver');
+    };
+    mocks.buildCurrentProjectSnapshot.mockReturnValue(
+      new Promise<ProjectDataV2>((resolve) => {
+        resolveSnapshot = resolve;
+      })
+    );
+    const fastPreviewCanvas = document.createElement('canvas');
+    fastPreviewCanvas.width = 8;
+    fastPreviewCanvas.height = 6;
+    testWindow.__getFlattenedImageDisplayCanvas = async () => fastPreviewCanvas;
+    testWindow.__getLayerImageBytes = async () => [1];
+    testWindow.__getThumbnailBytes = async () => [1];
+
+    try {
+      const commitTask = startBackgroundReturnCommit({
+        get: () => state,
+        set: (partial) => {
+          Object.assign(state, partial);
+        },
+        runtime: 'tauri',
+        boardId: 'board-1',
+        itemId: 'item-1',
+        linkedSession: createLinkedSession(boardPath, sourcePath),
+        returnCommitSessionId: 'return_commit_1',
+        pendingResizeSync: null,
+        dirtyTileSnapshot: {
+          'layer-1': [{ x: 1, y: 2 }],
+        },
+        scheduleDeferredPersist: vi.fn(),
+      });
+
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(state.displayPreviewCanvases['item-1']).toBe(fastPreviewCanvas);
+      expect(state.previewUrls['item-1']).toBe('data:image/png;base64,OLD=');
+      expect(state.persistedPreviewDataUrls['item-1']).toBe('data:image/png;base64,PERSISTED=');
+
+      resolveSnapshot(createSnapshot());
+      await commitTask;
+
+      expect(state.displayPreviewCanvases['item-1']).toBe(fastPreviewCanvas);
+      expect(state.previewUrls['item-1']).toBe('data:image/png;base64,BwgJ');
+      expect(state.persistedPreviewDataUrls['item-1']).toBe('data:image/png;base64,BwgJ');
+    } finally {
+      delete testWindow.__getFlattenedImageDisplayCanvas;
+      delete testWindow.__getFlattenedImageDisplayUrl;
+      delete testWindow.__getFlattenedImage;
+      delete testWindow.__getLayerImageBytes;
+      delete testWindow.__getThumbnailBytes;
+    }
   });
 
   it('falls back to full snapshot options when resize sync is pending', async () => {
@@ -328,8 +397,7 @@ describe('returnCommit managed snapshot routing', () => {
         dirtyTileSnapshot: {
           'layer-1': [{ x: 1, y: 2 }],
         },
-        persistBoard: vi.fn(async () => ({ saved: true })),
-        schedulePersistRetry: vi.fn(),
+        scheduleDeferredPersist: vi.fn(),
       });
     } finally {
       delete testWindow.__getLayerImageBytes;
@@ -347,40 +415,48 @@ describe('returnCommit managed snapshot routing', () => {
     const boardPath = 'C:/boards/board.sutu';
     const sourcePath = 'C:/boards/board.artboard/canvases/item-1.ora';
     const state = createState(boardPath, sourcePath);
-    let resolvePersist: (result: { saved: boolean }) => void = () => {
-      throw new Error('Missing persist resolver');
+    const testWindow = window as Window & {
+      __getLayerImageBytes?: () => Promise<number[]>;
+      __getThumbnailBytes?: () => Promise<number[]>;
     };
-    const persistBoard = vi.fn(
-      () =>
-        new Promise<{ saved: boolean }>((resolve) => {
-          resolvePersist = resolve;
-        })
+    let resolveSnapshot: (snapshot: ProjectDataV2) => void = () => {
+      throw new Error('Missing snapshot resolver');
+    };
+    mocks.buildCurrentProjectSnapshot.mockReturnValue(
+      new Promise<ProjectDataV2>((resolve) => {
+        resolveSnapshot = resolve;
+      })
     );
+    testWindow.__getLayerImageBytes = async () => [1];
+    testWindow.__getThumbnailBytes = async () => [1];
 
-    const commitTask = startBackgroundReturnCommit({
-      get: () => state,
-      set: (partial) => {
-        Object.assign(state, partial);
-      },
-      runtime: 'tauri',
-      boardId: 'board-1',
-      itemId: 'item-1',
-      linkedSession: createLinkedSession(boardPath, sourcePath),
-      returnCommitSessionId: 'return_commit_1',
-      pendingResizeSync: null,
-      dirtyTileSnapshot: null,
-      persistBoard,
-      initialSnapshot: createSnapshot(),
-      schedulePersistRetry: vi.fn(),
-    });
-
-    await Promise.resolve();
     const newLinkedSession = createLinkedSession(boardPath, sourcePath);
-    state.appMode = 'canvas-edit';
-    state.linkedSession = newLinkedSession;
+    try {
+      const commitTask = startBackgroundReturnCommit({
+        get: () => state,
+        set: (partial) => {
+          Object.assign(state, partial);
+        },
+        runtime: 'tauri',
+        boardId: 'board-1',
+        itemId: 'item-1',
+        linkedSession: createLinkedSession(boardPath, sourcePath),
+        returnCommitSessionId: 'return_commit_1',
+        pendingResizeSync: null,
+        dirtyTileSnapshot: null,
+        scheduleDeferredPersist: vi.fn(),
+      });
 
-    resolvePersist({ saved: true });
-    await commitTask;
+      await Promise.resolve();
+      state.appMode = 'canvas-edit';
+      state.linkedSession = newLinkedSession;
+
+      resolveSnapshot(createSnapshot());
+      await commitTask;
+    } finally {
+      delete testWindow.__getLayerImageBytes;
+      delete testWindow.__getThumbnailBytes;
+    }
 
     expect(state.linkedSession).toEqual(newLinkedSession);
     expect(state.returnCommitState).toBe('idle');

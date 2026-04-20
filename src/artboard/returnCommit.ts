@@ -40,6 +40,8 @@ interface ReturnCommitStoreState {
   currentBoard: ArtboardDocumentV1 | null;
   currentBoardPath: string | null;
   previewUrls: Record<string, string>;
+  persistedPreviewDataUrls: Record<string, string>;
+  displayPreviewCanvases: Record<string, HTMLCanvasElement>;
   managedSnapshots: Record<string, ProjectDataV2>;
   canvasProjectDataCache: Record<string, CachedDesktopCanvasProjectData>;
   dirtyManagedItemIds: Record<string, true>;
@@ -56,10 +58,7 @@ interface ReturnCommitStoreState {
 
 interface ReturnCommitStorePatch extends Partial<ReturnCommitStoreState> {}
 
-interface PersistBoardResult {
-  saved: boolean;
-  error?: string | null;
-}
+type ReturnPreviewUrlKind = 'blob' | 'data' | 'unknown';
 
 function mergeDirtyRecord(current: Record<string, true>, itemIds: string[]): Record<string, true> {
   if (itemIds.length === 0) return current;
@@ -269,6 +268,159 @@ function canBuildSnapshotInBackground(): boolean {
   );
 }
 
+function resolveReturnPreviewUrlKind(previewUrl: string): ReturnPreviewUrlKind {
+  if (previewUrl.startsWith('blob:')) {
+    return 'blob';
+  }
+  if (previewUrl.startsWith('data:')) {
+    return 'data';
+  }
+  return 'unknown';
+}
+
+function scheduleReturnPreviewUrlRelease(previewUrl: string | null | undefined): void {
+  if (
+    !previewUrl ||
+    !previewUrl.startsWith('blob:') ||
+    typeof URL === 'undefined' ||
+    typeof URL.revokeObjectURL !== 'function'
+  ) {
+    return;
+  }
+
+  requestAnimationFrame(() => {
+    try {
+      URL.revokeObjectURL(previewUrl);
+    } catch (error) {
+      console.warn('[artboard] Failed to revoke optimistic return preview URL', error);
+    }
+  });
+}
+
+function shouldPreserveDisplayPreviewUrl(previewUrl: string | null | undefined): boolean {
+  return typeof previewUrl === 'string' && previewUrl.startsWith('blob:');
+}
+
+function shouldUseOptimisticReturnPreview(args: {
+  runtime: RuntimeKind;
+  pendingResizeSync: ArtboardResizeSyncState | null;
+  initialSnapshot: ProjectDataV2 | null | undefined;
+}): boolean {
+  return args.runtime === 'tauri' && !args.pendingResizeSync && !args.initialSnapshot;
+}
+
+async function tryGetOptimisticReturnPreview(): Promise<{
+  previewCanvas?: HTMLCanvasElement;
+  previewUrl?: string;
+  urlKind?: ReturnPreviewUrlKind;
+} | null> {
+  const win = window as Window & {
+    __getFlattenedImageDisplayCanvas?: () => Promise<HTMLCanvasElement | undefined>;
+    __getFlattenedImageDisplayUrl?: () => Promise<string | undefined>;
+    __getFlattenedImage?: () => Promise<string | undefined>;
+  };
+
+  try {
+    if (typeof win.__getFlattenedImageDisplayCanvas === 'function') {
+      const previewCanvas = await win.__getFlattenedImageDisplayCanvas();
+      if (previewCanvas) {
+        return { previewCanvas };
+      }
+    }
+
+    if (typeof win.__getFlattenedImageDisplayUrl === 'function') {
+      const previewUrl = await win.__getFlattenedImageDisplayUrl();
+      if (previewUrl) {
+        return {
+          previewUrl,
+          urlKind: resolveReturnPreviewUrlKind(previewUrl),
+        };
+      }
+    }
+
+    if (typeof win.__getFlattenedImage === 'function') {
+      const previewUrl = await win.__getFlattenedImage();
+      if (previewUrl) {
+        return {
+          previewUrl,
+          urlKind: resolveReturnPreviewUrlKind(previewUrl),
+        };
+      }
+    }
+  } catch (error) {
+    console.warn('[artboard] Failed to capture optimistic return preview', error);
+  }
+
+  return null;
+}
+
+async function startOptimisticReturnPreviewUpdate(args: {
+  get: () => ReturnCommitStoreState;
+  set: (partial: ReturnCommitStorePatch) => void;
+  boardId: string;
+  itemId: string;
+  returnCommitSessionId: string;
+  perfFlowId?: string | null;
+  finishPreviewReadyPerf?: (extra?: Record<string, unknown>) => void;
+}): Promise<void> {
+  const preview = await tryGetOptimisticReturnPreview();
+  if (!preview) {
+    return;
+  }
+  if (!isReturnCommitActive(args.get, args.boardId, args.itemId, args.returnCommitSessionId)) {
+    scheduleReturnPreviewUrlRelease(preview.previewUrl);
+    return;
+  }
+
+  const state = args.get();
+  if (preview.previewCanvas) {
+    if (state.displayPreviewCanvases[args.itemId] === preview.previewCanvas) {
+      return;
+    }
+    args.set({
+      displayPreviewCanvases: {
+        ...state.displayPreviewCanvases,
+        [args.itemId]: preview.previewCanvas,
+      },
+    });
+    markArtboardFlow(args.perfFlowId, 'optimistic-preview-ready', {
+      item_id: args.itemId,
+      preview_source: 'canvas',
+    });
+    args.finishPreviewReadyPerf?.({
+      status: 'success',
+      source: 'optimistic-display-canvas',
+    });
+    return;
+  }
+
+  if (!preview.previewUrl) {
+    return;
+  }
+  if (state.previewUrls[args.itemId] === preview.previewUrl) {
+    scheduleReturnPreviewUrlRelease(preview.previewUrl);
+    return;
+  }
+
+  const previousPreviewUrl = state.previewUrls[args.itemId] ?? null;
+  args.set({
+    previewUrls: {
+      ...state.previewUrls,
+      [args.itemId]: preview.previewUrl,
+    },
+  });
+  scheduleReturnPreviewUrlRelease(previousPreviewUrl);
+  markArtboardFlow(args.perfFlowId, 'optimistic-preview-ready', {
+    item_id: args.itemId,
+    preview_url_kind: preview.urlKind,
+  });
+  args.finishPreviewReadyPerf?.({
+    status: 'success',
+    source: 'optimistic-display-url',
+    preview_url_kind: preview.urlKind,
+  });
+}
+
 async function waitForCanvasExports(): Promise<void> {
   if (canBuildSnapshotInBackground()) {
     return;
@@ -421,10 +573,10 @@ export async function startBackgroundReturnCommit(args: {
   returnCommitSessionId: string;
   dirtyTileSnapshot?: ArtboardManagedDirtyTileSnapshot | null;
   pendingResizeSync: ArtboardResizeSyncState | null;
-  persistBoard: () => Promise<PersistBoardResult>;
   initialSnapshot?: ProjectDataV2 | null;
-  schedulePersistRetry: () => void;
+  scheduleDeferredPersist: () => void;
   perfFlowId?: string | null;
+  finishPreviewReadyPerf?: (extra?: Record<string, unknown>) => void;
 }): Promise<void> {
   const finishReturnPerf = startArtboardPerf('return to board total', {
     item_id: args.itemId,
@@ -443,11 +595,35 @@ export async function startBackgroundReturnCommit(args: {
       pendingResizeSync: args.pendingResizeSync,
     });
     let snapshot = args.initialSnapshot ?? null;
+    let previewReadyPerfFinished = false;
+    const finishPreviewReadyPerf = (extra?: Record<string, unknown>): void => {
+      if (previewReadyPerfFinished) {
+        return;
+      }
+      previewReadyPerfFinished = true;
+      args.finishPreviewReadyPerf?.(extra);
+    };
     markArtboardFlow(args.perfFlowId, 'background-commit-start', {
       is_sutu_board_session: isSutuBoardSession,
       tile_native: canUseTileNativeReturnCommit,
       slim_tile_snapshot: useSlimTileReturnSnapshot,
     });
+    const shouldStartOptimisticPreview = shouldUseOptimisticReturnPreview({
+      runtime: args.runtime,
+      pendingResizeSync: args.pendingResizeSync,
+      initialSnapshot: snapshot,
+    });
+    if (shouldStartOptimisticPreview) {
+      void startOptimisticReturnPreviewUpdate({
+        get: args.get,
+        set: args.set,
+        boardId: args.boardId,
+        itemId: args.itemId,
+        returnCommitSessionId: args.returnCommitSessionId,
+        perfFlowId: args.perfFlowId,
+        finishPreviewReadyPerf,
+      });
+    }
     let snapshotSource: 'built' | 'prebuilt' = 'prebuilt';
 
     if (!snapshot) {
@@ -597,12 +773,22 @@ export async function startBackgroundReturnCommit(args: {
       });
     }
 
+    const previousPreviewUrl = latestState.previewUrls[args.itemId] ?? null;
+    const nextDisplayPreviewUrl: string =
+      shouldPreserveDisplayPreviewUrl(previousPreviewUrl) && previousPreviewUrl
+        ? previousPreviewUrl
+        : previewUrl;
     args.set({
       currentBoard: nextBoard,
       previewUrls: {
         ...latestState.previewUrls,
+        [args.itemId]: nextDisplayPreviewUrl,
+      },
+      persistedPreviewDataUrls: {
+        ...latestState.persistedPreviewDataUrls,
         [args.itemId]: previewUrl,
       },
+      displayPreviewCanvases: latestState.displayPreviewCanvases,
       managedSnapshots: {
         ...latestState.managedSnapshots,
         [args.itemId]: cloneProjectSnapshot(boardSnapshot),
@@ -630,61 +816,33 @@ export async function startBackgroundReturnCommit(args: {
       itemSyncStatuses: setItemSyncStatus(
         latestState.itemSyncStatuses,
         args.itemId,
-        'saving',
+        'unsynced',
         null
       ),
-      returnCommitState: 'saving-board',
-      returnCommitError: null,
-    });
-    markArtboardFlow(args.perfFlowId, 'board-save-start', {
-      should_rewrite_managed_snapshot: shouldRewriteManagedSnapshot,
-      dirty_tile_payload_layer_count: Object.keys(dirtyTilePayloadSnapshot ?? {}).length,
-      return_commit_state: 'saving-board',
-    });
-
-    const persistResult = await args.persistBoard();
-    const returnCommitStillActive = isReturnCommitActive(
-      args.get,
-      args.boardId,
-      args.itemId,
-      args.returnCommitSessionId
-    );
-    if (!persistResult.saved && returnCommitStillActive) {
-      args.schedulePersistRetry();
-      const latestAfterPersist = args.get();
-      args.set({
-        itemSyncStatuses: setItemSyncStatus(
-          latestAfterPersist.itemSyncStatuses,
-          args.itemId,
-          'retrying',
-          persistResult.error ?? null
-        ),
-      });
-    }
-    markArtboardFlow(args.perfFlowId, 'board-save-complete', {
-      saved: persistResult.saved,
-      error: persistResult.error ?? null,
-    });
-
-    if (!returnCommitStillActive) {
-      finishArtboardFlow(args.perfFlowId, 'cancelled', {
-        status: 'skipped',
-        phase: 'after-board-save',
-      });
-      finishReturnPerf({ status: 'skipped', phase: 'after-board-save' });
-      return;
-    }
-
-    const latestAfterSave = args.get();
-    args.set(
-      createReturnCommitSettledPatch({
-        state: latestAfterSave,
+      ...createReturnCommitSettledPatch({
+        state: latestState,
         linkedSession: args.linkedSession,
         returnCommitSessionId: args.returnCommitSessionId,
         returnCommitError: null,
-      })
-    );
-    markArtboardFlow(args.perfFlowId, 'return-state-idle', {
+      }),
+    });
+    finishPreviewReadyPerf({
+      status: 'success',
+      source: snapshotSource === 'built' ? 'snapshot-build' : 'prebuilt-snapshot',
+      preview_url_kind: resolveReturnPreviewUrlKind(nextDisplayPreviewUrl),
+      durable_preview_url_kind: resolveReturnPreviewUrlKind(previewUrl),
+      display_preview_preserved: nextDisplayPreviewUrl !== previewUrl,
+    });
+    if (previousPreviewUrl !== nextDisplayPreviewUrl) {
+      scheduleReturnPreviewUrlRelease(previousPreviewUrl);
+    }
+    args.scheduleDeferredPersist();
+    markArtboardFlow(args.perfFlowId, 'deferred-persist-scheduled', {
+      should_rewrite_managed_snapshot: shouldRewriteManagedSnapshot,
+      dirty_tile_payload_layer_count: Object.keys(dirtyTilePayloadSnapshot ?? {}).length,
+      return_commit_state: 'idle',
+    });
+    finishArtboardFlow(args.perfFlowId, 'return-state-idle', {
       status: 'success',
       path: 'background-commit',
       return_commit_state: 'idle',

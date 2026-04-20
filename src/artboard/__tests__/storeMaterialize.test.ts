@@ -56,6 +56,8 @@ describe('buildMaterializedRuntimeBoardPatch', () => {
       linkedSession: null,
       selectedItemId: 'item_a',
       previewUrls: {},
+      persistedPreviewDataUrls: {},
+      displayPreviewCanvases: {},
       managedSnapshots: {},
       canvasProjectDataCache: {},
       pendingDirtyTilesByItem: {},
@@ -114,6 +116,8 @@ describe('buildMaterializedRuntimeBoardPatch', () => {
         },
         selectedItemId: 'item_a',
         previewUrls: {},
+        persistedPreviewDataUrls: {},
+        displayPreviewCanvases: {},
         managedSnapshots: {},
         canvasProjectDataCache: {},
         pendingDirtyTilesByItem: {},
@@ -153,6 +157,8 @@ describe('buildMaterializedRuntimeBoardPatch', () => {
         linkedSession: null,
         selectedItemId: 'item_b',
         previewUrls: {},
+        persistedPreviewDataUrls: {},
+        displayPreviewCanvases: {},
         managedSnapshots: {},
         canvasProjectDataCache: {},
         pendingDirtyTilesByItem: {},
@@ -200,6 +206,12 @@ describe('buildMaterializedRuntimeBoardPatch', () => {
         previewUrls: {
           item_a: 'live-preview',
         },
+        persistedPreviewDataUrls: {
+          item_a: 'persisted-preview-live-state',
+        },
+        displayPreviewCanvases: {
+          item_a: document.createElement('canvas'),
+        },
         managedSnapshots: {
           item_a: liveSnapshot,
         },
@@ -220,6 +232,8 @@ describe('buildMaterializedRuntimeBoardPatch', () => {
     );
 
     expect(patch.previewUrls.item_a).toBe('live-preview');
+    expect(patch.persistedPreviewDataUrls.item_a).toBe('persisted-preview-live-state');
+    expect(patch.displayPreviewCanvases.item_a).toBeInstanceOf(HTMLCanvasElement);
     expect(patch.managedSnapshots.item_a).toEqual(liveSnapshot);
     expect(patch.canvasEntryState).toBe('ready');
   });

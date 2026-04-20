@@ -67,6 +67,8 @@ interface ArtboardStoreCanvasState {
   returnCommitSessionId: string | null;
   returnCommitError: string | null;
   previewUrls: Record<string, string>;
+  persistedPreviewDataUrls: Record<string, string>;
+  displayPreviewCanvases: Record<string, HTMLCanvasElement>;
   selectedItemId: string | null;
 }
 
@@ -548,6 +550,9 @@ export async function returnToBoardAction(args: {
   const finishModeSwitchPerf = startArtboardPerf('return click -> mode switch', {
     item_id: item.id,
   });
+  const finishPreviewReadyPerf = startArtboardPerf('return click -> preview refreshed in memory', {
+    item_id: item.id,
+  });
   args.set({
     appMode: 'artboard-browse',
     currentBoard: {
@@ -591,11 +596,9 @@ export async function returnToBoardAction(args: {
     returnCommitSessionId: returnFlowId,
     dirtyTileSnapshot,
     pendingResizeSync: state.pendingResizeSync,
-    persistBoard: async () => ({
-      saved: await args.persistCurrentBoardState('dirty', 'autosave'),
-    }),
-    schedulePersistRetry: args.schedulePersistRetry,
+    scheduleDeferredPersist: args.schedulePersistRetry,
     perfFlowId: returnFlowId,
+    finishPreviewReadyPerf,
   });
   return true;
 }

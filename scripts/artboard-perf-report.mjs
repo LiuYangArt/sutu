@@ -12,6 +12,7 @@ const DEFAULT_LABELS = [
   'enter canvas total',
   'enter click -> first interactive stroke ready',
   'return click -> mode switch',
+  'return click -> preview refreshed in memory',
   'return to board total',
   'browse move frame',
   'browse pan frame',

@@ -96,6 +96,7 @@ function primeStore() {
       'item-1': 'blob:preview-1',
       'item-2': 'blob:preview-2',
     },
+    displayPreviewCanvases: {},
     itemSyncStatuses: {},
     canvasEntryState: 'idle',
     canvasHydrationError: null,
@@ -163,6 +164,28 @@ describe('ArtboardWorkspace', () => {
     cleanup();
     useArtboardStore.setState(initialState);
     vi.restoreAllMocks();
+  });
+
+  it('renders a live preview canvas when one is available', () => {
+    const livePreviewCanvas = document.createElement('canvas');
+    livePreviewCanvas.width = 32;
+    livePreviewCanvas.height = 24;
+    const canvasContext = {
+      clearRect: vi.fn(),
+      drawImage: vi.fn(),
+    } as unknown as CanvasRenderingContext2D;
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(canvasContext as any);
+    useArtboardStore.setState({
+      displayPreviewCanvases: {
+        'item-1': livePreviewCanvas,
+      },
+    });
+
+    const { container } = render(<ArtboardWorkspace />);
+    const item = container.querySelector('[data-artboard-item-id="item-1"]') as HTMLDivElement;
+
+    expect(item.querySelector('canvas[data-artboard-live-preview="true"]')).not.toBeNull();
+    expect(item.querySelector('img')).toBeNull();
   });
 
   it('keeps window pointer listeners stable when board state changes', () => {

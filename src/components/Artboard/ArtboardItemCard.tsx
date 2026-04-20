@@ -1,4 +1,10 @@
-import { memo, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
+import {
+  memo,
+  useLayoutEffect,
+  useRef,
+  type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
 import type { ArtboardItemV1 } from '@/artboard/types';
 
 function buildItemClassName(args: {
@@ -23,10 +29,42 @@ function buildItemClassName(args: {
   return classNames.join(' ');
 }
 
+function ArtboardLivePreviewCanvas(props: { sourceCanvas: HTMLCanvasElement }): JSX.Element {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useLayoutEffect(() => {
+    const targetCanvas = canvasRef.current;
+    if (!targetCanvas) {
+      return;
+    }
+    const sourceCanvas = props.sourceCanvas;
+    if (targetCanvas.width !== sourceCanvas.width) {
+      targetCanvas.width = sourceCanvas.width;
+    }
+    if (targetCanvas.height !== sourceCanvas.height) {
+      targetCanvas.height = sourceCanvas.height;
+    }
+    let ctx: CanvasRenderingContext2D | null = null;
+    try {
+      ctx = targetCanvas.getContext('2d');
+    } catch {
+      return;
+    }
+    if (!ctx) {
+      return;
+    }
+    ctx.clearRect(0, 0, targetCanvas.width, targetCanvas.height);
+    ctx.drawImage(sourceCanvas, 0, 0);
+  }, [props.sourceCanvas]);
+
+  return <canvas ref={canvasRef} data-artboard-live-preview="true" />;
+}
+
 interface ArtboardItemCardProps {
   item: ArtboardItemV1;
   transform: ArtboardItemV1['transform'];
   selected: boolean;
+  displayPreviewCanvas?: HTMLCanvasElement;
   previewUrl: string | undefined;
   selectionRingWidth: number;
   canvasEntryBlocked: boolean;
@@ -48,6 +86,7 @@ export const ArtboardItemCard = memo(function ArtboardItemCard(
   const height = props.item.documentSize.height * props.transform.scale;
   const isTransforming = props.transform !== props.item.transform;
   const hidePreview = props.hidePreview === true;
+  const hasLivePreviewCanvas = Boolean(props.displayPreviewCanvas);
   const inlineEditPlaceholder = props.inlineEditPlaceholder === true;
   const inlineEditActive = props.inlineEditActive === true;
   const itemStyle = {
@@ -81,7 +120,9 @@ export const ArtboardItemCard = memo(function ArtboardItemCard(
         props.onStartMove(event, props.item, props.transform);
       }}
     >
-      {props.previewUrl && !hidePreview ? (
+      {hasLivePreviewCanvas && !hidePreview ? (
+        <ArtboardLivePreviewCanvas sourceCanvas={props.displayPreviewCanvas!} />
+      ) : props.previewUrl && !hidePreview ? (
         <img src={props.previewUrl} alt={props.item.name} draggable={false} />
       ) : null}
     </div>

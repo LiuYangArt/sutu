@@ -20,6 +20,11 @@ import type {
 } from '@/test/strokeCaptureFixedFile';
 import type { StrokeCaptureData, StrokeReplayOptions } from '@/test/StrokeCapture';
 import { appHyphenStorageKey } from '@/constants/appMeta';
+import {
+  canvasToDisplayUrl,
+  cloneCanvasElement,
+  imageDataToCanvas,
+} from '@/components/Canvas/displayPreview';
 import { encodeCanvasToPngBytes, encodeImageDataToPngBytes } from '@/utils/pngEncode';
 import { bytesToBase64 } from '@/artboard/utils';
 import { compressLz4PrependSize } from '@/utils/lz4';
@@ -106,13 +111,11 @@ interface UseGlobalExportsParams {
   ) => Promise<{ events: number; durationMs: number } | null>;
   downloadStrokeCapture?: (fileName?: string, capture?: StrokeCaptureData | string) => boolean;
 }
-
 function waitForAnimationFrame(): Promise<void> {
   return new Promise((resolve) => {
     requestAnimationFrame(() => resolve());
   });
 }
-
 function imageDataToDataUrl(imageData: ImageData): string | undefined {
   const canvas = document.createElement('canvas');
   canvas.width = imageData.width;
@@ -122,19 +125,8 @@ function imageDataToDataUrl(imageData: ImageData): string | undefined {
   ctx.putImageData(imageData, 0, 0);
   return canvas.toDataURL('image/png');
 }
-
 async function canvasToPngBytes(canvas: HTMLCanvasElement): Promise<Uint8Array | undefined> {
   return await encodeCanvasToPngBytes(canvas);
-}
-
-function imageDataToCanvas(imageData: ImageData): HTMLCanvasElement | null {
-  const canvas = document.createElement('canvas');
-  canvas.width = imageData.width;
-  canvas.height = imageData.height;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return null;
-  ctx.putImageData(imageData, 0, 0);
-  return canvas;
 }
 const ARTBOARD_THUMBNAIL_SIZE = 256;
 
@@ -307,6 +299,8 @@ export function useGlobalExports({
         tiles: ArtboardManagedDirtyTileCoord[]
       ) => Promise<ArtboardManagedDirtyTileRasterPayload[]>;
       __getLayerBitmapRevision?: (layerId: string) => number | undefined;
+      __getFlattenedImageDisplayCanvas?: () => Promise<HTMLCanvasElement | undefined>;
+      __getFlattenedImageDisplayUrl?: () => Promise<string | undefined>;
       __getFlattenedImage?: () => Promise<string | undefined>;
       __getFlattenedImageBytes?: () => Promise<number[] | undefined>;
       __getThumbnail?: () => Promise<string | undefined>;
@@ -794,6 +788,24 @@ export function useGlobalExports({
     };
 
     // Get flattened (composited) image
+    win.__getFlattenedImageDisplayCanvas = async (): Promise<HTMLCanvasElement | undefined> => {
+      const gpuImage = await tryGpuFlattenedExportImageData('flattened');
+      if (gpuImage) {
+        return imageDataToCanvas(gpuImage) ?? undefined;
+      }
+
+      await syncAllGpuLayersToCpu?.();
+      if (!layerRendererRef.current) return undefined;
+      const compositeCanvas = layerRendererRef.current.composite();
+      return cloneCanvasElement(compositeCanvas) ?? compositeCanvas;
+    };
+
+    win.__getFlattenedImageDisplayUrl = async (): Promise<string | undefined> => {
+      const displayCanvas = await win.__getFlattenedImageDisplayCanvas?.();
+      if (!displayCanvas) return undefined;
+      return await canvasToDisplayUrl(displayCanvas);
+    };
+
     win.__getFlattenedImage = async (): Promise<string | undefined> => {
       const gpuImage = await tryGpuFlattenedExportImageData('flattened');
       if (gpuImage) {
@@ -868,6 +880,8 @@ export function useGlobalExports({
       delete win.__getLayerImageBytes;
       delete win.__getLayerTileRgbaPayloads;
       delete win.__getLayerBitmapRevision;
+      delete win.__getFlattenedImageDisplayCanvas;
+      delete win.__getFlattenedImageDisplayUrl;
       delete win.__getFlattenedImage;
       delete win.__getFlattenedImageBytes;
       delete win.__getThumbnail;
