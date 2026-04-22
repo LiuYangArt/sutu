@@ -126,8 +126,6 @@ export function ArtboardWorkspace({ onRequestCreateCanvas }: ArtboardWorkspacePr
   const requestDeleteSelected = useArtboardStore((s) => s.requestDeleteSelected);
   const enterSelectedCanvas = useArtboardStore((s) => s.enterSelectedCanvas);
   const canvasEntryState = useArtboardStore((s) => s.canvasEntryState);
-  const returnCommitState = useArtboardStore((s) => s.returnCommitState);
-  const returnCommitItemId = useArtboardStore((s) => s.returnCommitItemId);
   const toggleSnap = useArtboardStore((s) => s.toggleSnap);
   const toggleGrid = useArtboardStore((s) => s.toggleGrid);
   const canvasBackground = useSettingsStore((s) => s.appearance.canvasBgColor);
@@ -169,25 +167,22 @@ export function ArtboardWorkspace({ onRequestCreateCanvas }: ArtboardWorkspacePr
       returnFlowBlockKeyRef.current = null;
       return;
     }
-    const blockKey = canvasEntryBlocked ? `${returnCommitState}:${canvasEntryState}` : 'selectable';
+    const blockKey = canvasEntryBlocked ? canvasEntryState : 'selectable';
     if (returnFlowBlockKeyRef.current === blockKey) {
       return;
     }
     returnFlowBlockKeyRef.current = blockKey;
     if (canvasEntryBlocked) {
       markArtboardFlow(activeReturnFlowId, 'artboard-selection-blocked', {
-        return_commit_state: returnCommitState,
         canvas_entry_state: canvasEntryState,
-        blocking_item_id: returnCommitItemId,
       });
       return;
     }
     finishArtboardFlow(activeReturnFlowId, 'artboard-selectable', {
       status: 'success',
-      return_commit_state: returnCommitState,
       canvas_entry_state: canvasEntryState,
     });
-  }, [canvasEntryBlocked, canvasEntryState, returnCommitItemId, returnCommitState]);
+  }, [canvasEntryBlocked, canvasEntryState]);
 
   const getRenderViewport = useCallback((): ArtboardViewportState | null => {
     return transientViewportRef.current ?? boardRef.current?.viewport ?? null;

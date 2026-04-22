@@ -75,17 +75,11 @@ describe('buildMaterializedRuntimeBoardPatch', () => {
       canvasEntryState: 'hydrating-layers',
       canvasHydrationSessionId: 'session_a',
       canvasHydrationError: 'error',
-      returnCommitState: 'writing-project',
-      returnCommitItemId: 'item_a',
-      returnCommitSessionId: 'return_commit_a',
-      returnCommitError: 'boom',
       sutuSession: null,
     });
 
     expect(patch.appMode).toBe('artboard-browse');
     expect(patch.canvasEntryState).toBe('idle');
-    expect(patch.returnCommitState).toBe('idle');
-    expect(patch.returnCommitSessionId).toBeNull();
     expect(patch.pendingResizeSync).toBeNull();
     expect(patch.itemSyncStatuses).toEqual({});
   });
@@ -128,10 +122,6 @@ describe('buildMaterializedRuntimeBoardPatch', () => {
         canvasEntryState: 'hydrating-layers',
         canvasHydrationSessionId: 'session_a',
         canvasHydrationError: null,
-        returnCommitState: 'idle',
-        returnCommitItemId: null,
-        returnCommitSessionId: 'return_commit_a',
-        returnCommitError: null,
         sutuSession: null,
       },
       { preserveNavigationState: true }
@@ -140,7 +130,6 @@ describe('buildMaterializedRuntimeBoardPatch', () => {
     expect(patch.appMode).toBeUndefined();
     expect(patch.canvasEntryState).toBe('hydrating-layers');
     expect(patch.canvasHydrationSessionId).toBe('session_a');
-    expect(patch.returnCommitSessionId).toBe('return_commit_a');
     expect(patch.pendingResizeSync).toEqual(resizeSync);
     expect(patch.itemSyncStatuses).toEqual({
       item_a: { state: 'retrying', error: null, updatedAtMs: 1 },
@@ -167,10 +156,6 @@ describe('buildMaterializedRuntimeBoardPatch', () => {
         canvasEntryState: 'idle',
         canvasHydrationSessionId: null,
         canvasHydrationError: null,
-        returnCommitState: 'saving-board',
-        returnCommitItemId: 'item_a',
-        returnCommitSessionId: 'return_commit_a',
-        returnCommitError: null,
         sutuSession: null,
       },
       { preserveNavigationState: true }
@@ -222,10 +207,6 @@ describe('buildMaterializedRuntimeBoardPatch', () => {
         canvasEntryState: 'ready',
         canvasHydrationSessionId: 'session_live',
         canvasHydrationError: null,
-        returnCommitState: 'idle',
-        returnCommitItemId: null,
-        returnCommitSessionId: null,
-        returnCommitError: null,
         sutuSession: null,
       },
       { preserveNavigationState: true }

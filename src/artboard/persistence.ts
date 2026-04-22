@@ -19,26 +19,10 @@ import {
 } from '@/artboard/sutuSavePayload';
 import { bytesToDataUrl, resolvePreviewDataUrl } from '@/artboard/utils';
 import { saveSutuCheckpoint } from '@/artboard/sutuCheckpoints';
+import { idbArtboardWorkspaceRepo } from '@/workspace/repo/artboardWorkspaceRepo';
 
-const ARTBOARD_DB_NAME = 'sutu-artboards';
-const ARTBOARD_DB_VERSION = 1;
-const BOARDS_STORE = 'boards';
-const OBJECTS_STORE = 'objects';
 const SESSION_STORAGE_KEY = 'sutu.artboard.session.v1';
 const lastObservedSutuFileSizes = new Map<string, number>();
-
-interface PersistedWebBoardRecord {
-  id: string;
-  board: ArtboardDocumentV1;
-  updatedAtMs: number;
-}
-
-interface PersistedWebObjectRecord {
-  id: string;
-  objectType: 'canvas';
-  project: ProjectDataV2;
-  updatedAtMs: number;
-}
 
 interface SutuSessionPayload {
   sessionId: string | null;
@@ -330,50 +314,13 @@ async function loadSutuBoardRuntime(args: {
     sutuSession: payload.session,
   };
 }
-function requestToPromise<T>(request: IDBRequest<T>): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () =>
-      reject(request.error ?? new Error('[artboard] IndexedDB request failed'));
-  });
-}
-
-function transactionDone(transaction: IDBTransaction): Promise<void> {
-  return new Promise<void>((resolve, reject) => {
-    transaction.oncomplete = () => resolve();
-    transaction.onerror = () =>
-      reject(transaction.error ?? new Error('[artboard] IndexedDB transaction failed'));
-    transaction.onabort = () =>
-      reject(transaction.error ?? new Error('[artboard] IndexedDB transaction aborted'));
-  });
-}
-
-async function openArtboardDb(): Promise<IDBDatabase> {
-  if (typeof indexedDB === 'undefined') {
-    throw new Error('[artboard] IndexedDB is unavailable');
-  }
-  return await new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open(ARTBOARD_DB_NAME, ARTBOARD_DB_VERSION);
-    request.onupgradeneeded = () => {
-      const db = request.result;
-      if (!db.objectStoreNames.contains(BOARDS_STORE)) {
-        db.createObjectStore(BOARDS_STORE, { keyPath: 'id' });
-      }
-      if (!db.objectStoreNames.contains(OBJECTS_STORE)) {
-        db.createObjectStore(OBJECTS_STORE, { keyPath: 'id' });
-      }
-    };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () =>
-      reject(request.error ?? new Error('[artboard] Failed to open artboard DB'));
-  });
-}
 
 export function loadPersistedArtboardSession(): PersistedArtboardSessionV1 {
   const storage = getStorage();
   if (!storage) {
     return {
       version: 1,
+      recentBoardId: null,
       recentDesktopBoardPath: null,
       recentWebBoardId: null,
       linkedSession: null,
@@ -384,6 +331,7 @@ export function loadPersistedArtboardSession(): PersistedArtboardSessionV1 {
     if (!raw) {
       return {
         version: 1,
+        recentBoardId: null,
         recentDesktopBoardPath: null,
         recentWebBoardId: null,
         linkedSession: null,
@@ -392,6 +340,12 @@ export function loadPersistedArtboardSession(): PersistedArtboardSessionV1 {
     const parsed = JSON.parse(raw) as PersistedArtboardSessionV1;
     return {
       version: 1,
+      recentBoardId:
+        typeof parsed.recentBoardId === 'string'
+          ? parsed.recentBoardId
+          : typeof parsed.recentWebBoardId === 'string'
+            ? parsed.recentWebBoardId
+            : null,
       recentDesktopBoardPath:
         typeof parsed.recentDesktopBoardPath === 'string' ? parsed.recentDesktopBoardPath : null,
       recentWebBoardId:
@@ -402,6 +356,7 @@ export function loadPersistedArtboardSession(): PersistedArtboardSessionV1 {
   } catch {
     return {
       version: 1,
+      recentBoardId: null,
       recentDesktopBoardPath: null,
       recentWebBoardId: null,
       linkedSession: null,
@@ -510,110 +465,47 @@ export async function hydrateDesktopBoardPreviews(
   ).previews;
 }
 
-export async function saveWebBoardRuntime(
-  state: ArtboardRuntimeBoardState
+export async function importDesktopBoardRuntimeToWorkspace(
+  boardPath: string
 ): Promise<ArtboardRuntimeBoardState> {
-  const db = await openArtboardDb();
-  const transaction = db.transaction([BOARDS_STORE, OBJECTS_STORE], 'readwrite');
-  const boardsStore = transaction.objectStore(BOARDS_STORE);
-  const objectsStore = transaction.objectStore(OBJECTS_STORE);
-  const updatedBoard: ArtboardDocumentV1 = {
-    ...state.board,
-    updatedAtMs: Date.now(),
-    storageKind: 'web-managed',
-  };
-  boardsStore.put({
-    id: updatedBoard.boardId,
-    board: updatedBoard,
-    updatedAtMs: updatedBoard.updatedAtMs,
-  } satisfies PersistedWebBoardRecord);
-
-  for (const item of updatedBoard.items) {
-    if (item.source.ownership !== 'managed' || !item.source.webObjectId) continue;
-    const snapshot = state.managedSnapshots[item.id];
-    if (!snapshot) continue;
-    objectsStore.put({
-      id: item.source.webObjectId,
-      objectType: 'canvas',
-      project: cloneProjectSnapshot(snapshot),
-      updatedAtMs: Date.now(),
-    } satisfies PersistedWebObjectRecord);
-  }
-
-  await transactionDone(transaction);
-  db.close();
-
-  return {
-    ...state,
-    board: updatedBoard,
-  };
-}
-
-export async function loadWebBoardRuntime(boardId: string): Promise<ArtboardRuntimeBoardState> {
-  const db = await openArtboardDb();
-  const transaction = db.transaction([BOARDS_STORE, OBJECTS_STORE], 'readonly');
-  const boardsStore = transaction.objectStore(BOARDS_STORE);
-  const objectsStore = transaction.objectStore(OBJECTS_STORE);
-  const boardRecord = await requestToPromise(
-    boardsStore.get(boardId) as IDBRequest<PersistedWebBoardRecord | undefined>
-  );
-  if (!boardRecord?.board) {
-    db.close();
-    throw new Error('[artboard] Web board not found');
-  }
-
-  const managedSnapshots: Record<string, ProjectDataV2> = {};
-  const previews: Record<string, ArtboardRuntimePreviewEntry> = {};
-  const resolvedItems = await Promise.all(
-    boardRecord.board.items.map(async (item) => {
-      if (item.source.ownership !== 'managed' || !item.source.webObjectId) {
-        return item;
-      }
-      const objectRecord = await requestToPromise(
-        objectsStore.get(item.source.webObjectId) as IDBRequest<
-          PersistedWebObjectRecord | undefined
-        >
-      );
-      if (!objectRecord?.project) {
-        return item;
-      }
-      managedSnapshots[item.id] = cloneProjectSnapshot(objectRecord.project);
-      previews[item.id] = {
-        itemId: item.id,
-        dataUrl: resolvePreviewDataUrl({
-          snapshot: objectRecord.project,
-          fallbackTitle: item.name,
-          width: item.documentSize.width,
-          height: item.documentSize.height,
-        }),
-      };
-      return item;
-    })
-  );
-
-  await transactionDone(transaction);
-  db.close();
-
-  return {
-    board: {
-      ...boardRecord.board,
-      storageKind: 'web-managed',
-      items: resolvedItems,
-    },
-    boardPath: null,
+  assertSutuBoardPath(boardPath);
+  const importedRuntimeBoard = await loadSutuBoardRuntime({
+    boardPath,
+    includeManagedSnapshots: true,
+    acquireSession: false,
+  });
+  const savedRuntimeBoard = await idbArtboardWorkspaceRepo.saveRuntimeBoard({
+    ...importedRuntimeBoard,
+    boardPath,
     isBoardTempPath: false,
-    previews,
-    managedSnapshots,
+    sutuSession: null,
+  });
+  return {
+    ...savedRuntimeBoard,
+    boardPath,
+    isBoardTempPath: false,
     sutuSession: null,
   };
 }
 
+export async function saveWebBoardRuntime(
+  state: ArtboardRuntimeBoardState
+): Promise<ArtboardRuntimeBoardState> {
+  return await idbArtboardWorkspaceRepo.saveRuntimeBoard(state);
+}
+
+export async function loadWebBoardRuntime(boardId: string): Promise<ArtboardRuntimeBoardState> {
+  return await idbArtboardWorkspaceRepo.loadRuntimeBoard(boardId);
+}
+
 export async function deleteWebManagedObject(objectId: string): Promise<void> {
-  const db = await openArtboardDb();
-  const transaction = db.transaction([OBJECTS_STORE], 'readwrite');
-  transaction.objectStore(OBJECTS_STORE).delete(objectId);
-  await transactionDone(transaction);
-  db.close();
+  await idbArtboardWorkspaceRepo.deleteManagedObject(objectId);
+}
+
+export async function loadWebManagedObjectSnapshot(
+  objectId: string
+): Promise<ProjectDataV2 | null> {
+  return await idbArtboardWorkspaceRepo.loadManagedObjectSnapshot(objectId);
 }
 
 export async function persistRecentBoardReference(args: {
@@ -625,9 +517,10 @@ export async function persistRecentBoardReference(args: {
   const current = loadPersistedArtboardSession();
   persistArtboardSession({
     version: 1,
+    recentBoardId: args.boardId,
     recentDesktopBoardPath:
       args.runtime === 'tauri' ? args.boardPath : current.recentDesktopBoardPath,
-    recentWebBoardId: args.runtime === 'web' ? args.boardId : current.recentWebBoardId,
+    recentWebBoardId: args.boardId,
     linkedSession: toPersistedLinkedSession(args.linkedSession),
   });
 }

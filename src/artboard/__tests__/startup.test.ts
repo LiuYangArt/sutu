@@ -10,6 +10,7 @@ function createSession(
 ): PersistedArtboardSessionV1 {
   return {
     version: 1,
+    recentBoardId: null,
     recentDesktopBoardPath: null,
     recentWebBoardId: null,
     linkedSession: null,

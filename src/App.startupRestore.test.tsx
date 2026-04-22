@@ -70,7 +70,6 @@ const artboardState = vi.hoisted(() => ({
   currentBoardPath: null,
   sutuSession: null,
   linkedSession: createLinkedSession() as MockLinkedSession | null,
-  returnCommitState: 'idle',
   canvasEntryState: 'idle',
   canvasHydrationError: null,
   selectedItemId: null,
@@ -303,7 +302,6 @@ vi.mock('./hooks/useBridgeFrameRuntime', () => ({
 
 vi.mock('./appExitPersistence', () => ({
   flushArtboardForExit: vi.fn(async () => undefined),
-  waitForArtboardReturnCommit: vi.fn(async () => true),
 }));
 
 vi.mock('./utils/startupShell', () => ({

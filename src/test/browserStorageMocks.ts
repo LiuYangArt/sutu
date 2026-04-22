@@ -239,6 +239,16 @@ class MockObjectStore {
       return resolvedKey;
     }) as unknown as IDBRequest<IDBValidKey>;
   }
+
+  public delete(key: IDBValidKey): IDBRequest<undefined> {
+    return this.transaction.__enqueue(() => {
+      if (this.transaction.mode !== 'readwrite') {
+        throw new DOMException('Transaction is readonly', 'ReadOnlyError');
+      }
+      this.transaction.__store(this.name).delete(key);
+      return undefined;
+    }) as unknown as IDBRequest<undefined>;
+  }
 }
 
 class MockDatabase implements IDBDatabase {

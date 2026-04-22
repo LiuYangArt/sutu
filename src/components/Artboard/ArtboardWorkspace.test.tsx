@@ -100,9 +100,6 @@ function primeStore() {
     itemSyncStatuses: {},
     canvasEntryState: 'idle',
     canvasHydrationError: null,
-    returnCommitState: 'idle',
-    returnCommitItemId: null,
-    returnCommitSessionId: null,
     pendingDeleteItemId: null,
     setWorkspaceSize,
     setViewport,
@@ -366,8 +363,6 @@ describe('ArtboardWorkspace', () => {
     const { enterSelectedCanvas } = primeStore();
     useArtboardStore.setState({
       canvasEntryState: 'persisting-board',
-      returnCommitState: 'saving-board',
-      returnCommitItemId: 'item-1',
     });
 
     render(<ArtboardWorkspace />);
@@ -537,53 +532,5 @@ describe('ArtboardWorkspace', () => {
     expect(activeItem.querySelector('.artboard-item__sync-indicator')).toBeNull();
     expect(activeItem.querySelector('.artboard-item__scale-handle')).toBeNull();
     expect(inactiveItem.querySelector('img')).not.toBeNull();
-  });
-
-  it('keeps browse dragging interactive while a return commit is still saving', () => {
-    const { updateItemTransform } = primeStore();
-    useArtboardStore.setState({
-      returnCommitState: 'saving-board',
-      returnCommitItemId: 'item-2',
-      returnCommitSessionId: 'return_commit_1',
-    });
-    const { container } = render(<ArtboardWorkspace />);
-    const canvas = container.querySelector('.artboard-canvas') as HTMLDivElement;
-    const item = container.querySelector('[data-artboard-item-id="item-1"]') as HTMLDivElement;
-    const savingItem = container.querySelector(
-      '[data-artboard-item-id="item-2"]'
-    ) as HTMLDivElement;
-
-    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({
-      x: 0,
-      y: 0,
-      left: 0,
-      top: 0,
-      right: 1280,
-      bottom: 720,
-      width: 1280,
-      height: 720,
-      toJSON: () => ({}),
-    } as DOMRect);
-
-    act(() => {
-      dispatchPointerEvent(item, 'pointerdown', {
-        button: 0,
-        pointerId: 2,
-        clientX: 40,
-        clientY: 60,
-      });
-      dispatchPointerEvent(window, 'pointermove', {
-        pointerId: 2,
-        clientX: 90,
-        clientY: 120,
-      });
-      dispatchPointerEvent(window, 'pointerup', {
-        pointerId: 2,
-      });
-    });
-
-    expect(updateItemTransform).toHaveBeenCalledTimes(1);
-    expect(savingItem.querySelector('.artboard-item__saving-indicator')).toBeNull();
-    expect(savingItem.className).not.toContain('is-saving');
   });
 });
