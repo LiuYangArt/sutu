@@ -27,7 +27,7 @@ import { useArtboardStore } from './stores/artboard';
 import { useArtboardCanvasWarmup } from './hooks/useArtboardCanvasWarmup';
 import { useArtboardCanvasCreateDialog } from './hooks/useArtboardCanvasCreateDialog';
 import { useBridgeFrameRuntime } from './hooks/useBridgeFrameRuntime';
-import { flushArtboardForExit, waitForArtboardReturnCommit } from './appExitPersistence';
+import { flushArtboardForExit } from './appExitPersistence';
 import { dismissStartupShell } from './utils/startupShell';
 import { logStartupTrace, startStartupTrace } from './utils/startupTrace';
 import { AppOverlays } from './AppOverlays';
@@ -107,7 +107,6 @@ function App() {
   const currentBoardPath = useArtboardStore((s) => s.currentBoardPath);
   const sutuSession = useArtboardStore((s) => s.sutuSession);
   const linkedSession = useArtboardStore((s) => s.linkedSession);
-  const returnCommitState = useArtboardStore((s) => s.returnCommitState);
   const canvasEntryState = useArtboardStore((s) => s.canvasEntryState);
   const canvasHydrationError = useArtboardStore((s) => s.canvasHydrationError);
 
@@ -673,8 +672,6 @@ function App() {
         hasLinkedSession: linkedSession !== null,
         returnToBoard,
         runAutoSaveTick: async () => await runAutoSaveTick(),
-        waitForReturnCommit: async () =>
-          await waitForArtboardReturnCommit(() => useArtboardStore.getState()),
         saveCurrentBoard,
       });
     } catch (error) {
@@ -929,8 +926,7 @@ function App() {
 
   const shouldRenderCanvasWorkspace =
     isCanvasDocumentMode ||
-    (appMode === 'artboard-browse' &&
-      ((currentBoard !== null && keepWarmCanvasMounted) || returnCommitState !== 'idle'));
+    (appMode === 'artboard-browse' && currentBoard !== null && keepWarmCanvasMounted);
   const shouldRenderCanvasChrome = isCanvasDocumentMode;
   const isInlineCanvasWorkspace = appMode === 'artboard-inline-edit';
   const isBackgroundCanvasWorkspace = appMode === 'artboard-browse' && shouldRenderCanvasWorkspace;

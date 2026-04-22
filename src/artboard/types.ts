@@ -105,6 +105,7 @@ export interface PersistedArtboardLinkedSessionV1 {
 
 export interface PersistedArtboardSessionV1 {
   version: 1;
+  recentBoardId: string | null;
   recentDesktopBoardPath: string | null;
   recentWebBoardId: string | null;
   linkedSession: PersistedArtboardLinkedSessionV1 | null;
@@ -177,13 +178,6 @@ export type ArtboardCanvasEntryState =
   | 'shell-ready'
   | 'hydrating-layers'
   | 'ready'
-  | 'failed';
-
-export type ArtboardReturnCommitState =
-  | 'idle'
-  | 'building-snapshot'
-  | 'writing-project'
-  | 'saving-board'
   | 'failed';
 
 export type ArtboardDesktopSnapshotWriteMode = 'none' | 'dirty' | 'all';

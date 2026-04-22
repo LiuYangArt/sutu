@@ -6,7 +6,6 @@ import type {
   ArtboardManagedDirtyTilePayloadSnapshot,
   ArtboardManagedDirtyTileSnapshot,
   ArtboardResizeSyncState,
-  ArtboardReturnCommitState,
   ArtboardRuntimeBoardState,
   ArtboardSutuSessionState,
 } from '@/artboard/types';
@@ -27,10 +26,6 @@ interface MaterializeRuntimeBoardBaseState {
   canvasEntryState: ArtboardCanvasEntryState;
   canvasHydrationSessionId: string | null;
   canvasHydrationError: string | null;
-  returnCommitState: ArtboardReturnCommitState;
-  returnCommitItemId: string | null;
-  returnCommitSessionId: string | null;
-  returnCommitError: string | null;
   sutuSession: ArtboardSutuSessionState | null;
 }
 
@@ -58,10 +53,6 @@ interface MaterializedRuntimeBoardPatch {
   canvasEntryState: ArtboardCanvasEntryState;
   canvasHydrationSessionId: string | null;
   canvasHydrationError: string | null;
-  returnCommitState: ArtboardReturnCommitState;
-  returnCommitItemId: string | null;
-  returnCommitSessionId: string | null;
-  returnCommitError: string | null;
   sutuSession: ArtboardSutuSessionState | null;
 }
 
@@ -142,10 +133,6 @@ export function buildMaterializedRuntimeBoardPatch(
     canvasEntryState: preserveNavigationState ? state.canvasEntryState : 'idle',
     canvasHydrationSessionId: preserveNavigationState ? state.canvasHydrationSessionId : null,
     canvasHydrationError: preserveNavigationState ? state.canvasHydrationError : null,
-    returnCommitState: preserveNavigationState ? state.returnCommitState : 'idle',
-    returnCommitItemId: preserveNavigationState ? state.returnCommitItemId : null,
-    returnCommitSessionId: preserveNavigationState ? state.returnCommitSessionId : null,
-    returnCommitError: preserveNavigationState ? state.returnCommitError : null,
   };
   if (!preserveNavigationState) {
     patch.appMode = 'artboard-browse';
