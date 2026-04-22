@@ -51,7 +51,7 @@ assert_command() {
 
 assert_clean_git_worktree() {
   local git_status
-  git update-index --refresh -q >/dev/null 2>&1 || true
+  git update-index --refresh -q >/dev/null 2>&1 || git update-index --really-refresh -q >/dev/null 2>&1 || true
   git_status="$(git status --short --untracked-files=normal 2>/dev/null)" || {
     log_err "Failed to inspect git working tree."
     return 1

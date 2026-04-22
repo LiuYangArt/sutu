@@ -397,7 +397,7 @@ exit /b 0
 
 :ensure_clean_git_worktree
 set "git_status_file=%TEMP%\sutu-release-git-status-%RANDOM%-%RANDOM%.txt"
-git update-index --refresh -q >nul 2>nul
+git update-index --refresh -q >nul 2>nul || git update-index --really-refresh -q >nul 2>nul
 git status --short --untracked-files=normal > "%git_status_file%" 2>nul
 if errorlevel 1 (
     echo.
