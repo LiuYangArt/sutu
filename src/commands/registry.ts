@@ -280,9 +280,22 @@ const commandDefinitions: CommandDefinition[] = [
     category: 'panel',
     contexts: ['global', 'tool'],
     visibility: 'user',
-    defaultBindings: { windows: ['Ctrl+H', 'Ctrl+Alt+H'], mac: ['Meta+H'] },
+    defaultBindings: { windows: ['Ctrl+Shift+H', 'Ctrl+Alt+H'], mac: ['Meta+Shift+H'] },
     run: () => {
       usePanelStore.getState().togglePanel('history-panel');
+    },
+  },
+  {
+    id: 'selection.toggleMarchingAnts',
+    titleKey: 'commands.selection.toggleMarchingAnts',
+    category: 'view',
+    contexts: ['tool'],
+    visibility: 'user',
+    defaultBindings: { windows: ['Ctrl+H'], mac: ['Meta+H'] },
+    run: () => {
+      const selectionStore = useSelectionStore.getState();
+      if (!selectionStore.hasSelection) return;
+      selectionStore.toggleMarchingAntsVisibility();
     },
   },
   {

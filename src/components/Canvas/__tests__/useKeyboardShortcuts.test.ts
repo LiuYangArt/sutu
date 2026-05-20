@@ -473,7 +473,51 @@ describe('useKeyboardShortcuts', () => {
     expect(setTool).toHaveBeenCalledTimes(2);
   });
 
-  it('handles Ctrl/Cmd+H to toggle history panel and ignores repeat keydown', () => {
+  it('handles Ctrl/Cmd+H to toggle marching ants only when selection exists', () => {
+    const toggleMarchingAntsVisibility = vi.fn();
+
+    useSelectionStore.setState({
+      hasSelection: true,
+      toggleMarchingAntsVisibility,
+    });
+
+    renderHook(() =>
+      useKeyboardShortcuts({
+        currentTool: 'brush',
+        currentSize: 50,
+        setTool: vi.fn(),
+        setCurrentSize: vi.fn(),
+        handleUndo: vi.fn(),
+        handleRedo: vi.fn(),
+        selectAll: vi.fn(),
+        deselectAll: vi.fn(),
+        cancelSelection: vi.fn(),
+        width: 100,
+        height: 100,
+        setIsPanning: vi.fn(),
+        panStartRef: { current: null },
+        handleToggleHistoryPanel: vi.fn(),
+      })
+    );
+
+    act(() => {
+      dispatchWindowKeyDown({ code: 'KeyH', ctrlKey: true, repeat: false });
+      dispatchWindowKeyDown({ code: 'KeyH', ctrlKey: true, repeat: true });
+      dispatchWindowKeyDown({ code: 'KeyH', metaKey: true, repeat: false });
+    });
+
+    expect(toggleMarchingAntsVisibility).toHaveBeenCalledTimes(2);
+
+    toggleMarchingAntsVisibility.mockClear();
+    act(() => {
+      useSelectionStore.setState({ hasSelection: false });
+      dispatchWindowKeyDown({ code: 'KeyH', ctrlKey: true, repeat: false });
+    });
+
+    expect(toggleMarchingAntsVisibility).not.toHaveBeenCalled();
+  });
+
+  it('handles Ctrl/Cmd+Shift+H to toggle history panel and ignores repeat keydown', () => {
     const handleToggleHistoryPanel = vi.fn();
 
     renderHook(() =>
@@ -496,9 +540,9 @@ describe('useKeyboardShortcuts', () => {
     );
 
     act(() => {
-      dispatchWindowKeyDown({ code: 'KeyH', ctrlKey: true, repeat: false });
-      dispatchWindowKeyDown({ code: 'KeyH', ctrlKey: true, repeat: true });
-      dispatchWindowKeyDown({ code: 'KeyH', metaKey: true, repeat: false });
+      dispatchWindowKeyDown({ code: 'KeyH', ctrlKey: true, shiftKey: true, repeat: false });
+      dispatchWindowKeyDown({ code: 'KeyH', ctrlKey: true, shiftKey: true, repeat: true });
+      dispatchWindowKeyDown({ code: 'KeyH', metaKey: true, shiftKey: true, repeat: false });
     });
 
     expect(handleToggleHistoryPanel).toHaveBeenCalledTimes(2);

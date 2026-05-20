@@ -589,6 +589,7 @@
     "commands.settings.toggle": "Toggle Settings",
     "commands.palette.open": "Open Command Palette",
     "commands.debug.toggle": "Toggle Debug Panel",
+    "commands.selection.toggleMarchingAnts": "Toggle Selection Outline",
     "commands.selection.selectAll": "Select All",
     "commands.selection.deselectAll": "Deselect",
     "commands.selection.cancel": "Cancel Selection",

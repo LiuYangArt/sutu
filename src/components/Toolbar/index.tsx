@@ -96,7 +96,7 @@ export function AppMenu(): JSX.Element {
   const shortcutQuickExport = useShortcutLabel('file.quickExport', 'Ctrl+Shift+E');
   const shortcutSettings = useShortcutLabel('settings.toggle', 'Ctrl+Alt+Shift+U');
   const shortcutBrushPanel = useShortcutLabel('panel.brushSettings.toggle', 'F5');
-  const shortcutHistoryPanel = useShortcutLabel('panel.history.toggle', 'Ctrl+H');
+  const shortcutHistoryPanel = useShortcutLabel('panel.history.toggle', 'Ctrl+Shift+H');
   const shortcutPatternLibrary = useShortcutLabel('panel.patternLibrary.toggle', 'F6');
   const shortcutBrushLibrary = useShortcutLabel('panel.brushLibrary.toggle', 'Ctrl+F5');
 

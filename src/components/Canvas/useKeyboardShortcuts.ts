@@ -204,7 +204,14 @@ export function useKeyboardShortcuts({
           }
           case 'KeyH': {
             e.preventDefault();
-            handleToggleHistoryPanel?.();
+            if (e.shiftKey) {
+              handleToggleHistoryPanel?.();
+              return;
+            }
+            const selectionState = useSelectionStore.getState();
+            if (selectionState.hasSelection) {
+              selectionState.toggleMarchingAntsVisibility();
+            }
             return;
           }
           case 'KeyT': {

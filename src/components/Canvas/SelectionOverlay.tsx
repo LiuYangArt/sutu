@@ -55,13 +55,14 @@ export function SelectionOverlay({
     previewPoint,
     isCreating,
     marchingAntsOffset,
+    showMarchingAnts,
     updateMarchingAnts,
   } = useSelectionStore();
 
   // Prepare paths for existing selection (Marching Ants)
   const existingPaths = useMemo(() => {
-    return hasSelection ? selectionPath : [];
-  }, [hasSelection, selectionPath]);
+    return hasSelection && showMarchingAnts ? selectionPath : [];
+  }, [hasSelection, selectionPath, showMarchingAnts]);
 
   // Prepare path for current creation (Solid Line)
   const creatingPath = useMemo(() => {

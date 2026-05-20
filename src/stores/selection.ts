@@ -310,6 +310,7 @@ interface SelectionState {
   // Rendering state
   featherRadius: number; // Feather radius in pixels
   marchingAntsOffset: number; // Animation offset for marching ants
+  showMarchingAnts: boolean;
 
   // Actions
   setSelectionMode: (mode: SelectionMode) => void;
@@ -337,6 +338,7 @@ interface SelectionState {
 
   // Marching ants animation
   updateMarchingAnts: () => void;
+  toggleMarchingAntsVisibility: () => void;
 
   // Utility methods
   isPointInSelection: (x: number, y: number) => boolean;
@@ -433,6 +435,7 @@ export const useSelectionStore = create<SelectionState>()((set, get) => ({
 
   featherRadius: 0,
   marchingAntsOffset: 0,
+  showMarchingAnts: true,
 
   // Actions
   setSelectionMode: (mode) => set({ selectionMode: mode }),
@@ -669,6 +672,11 @@ export const useSelectionStore = create<SelectionState>()((set, get) => ({
   updateMarchingAnts: () =>
     set((state) => ({
       marchingAntsOffset: (state.marchingAntsOffset + 0.15) % 8,
+    })),
+
+  toggleMarchingAntsVisibility: () =>
+    set((state) => ({
+      showMarchingAnts: !state.showMarchingAnts,
     })),
 
   isPointInSelection: (x, y) => {
