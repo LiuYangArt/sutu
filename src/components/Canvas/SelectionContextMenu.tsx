@@ -1,9 +1,10 @@
 import { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { Move, Square, SquareDashed, X } from 'lucide-react';
+import { Move, Square, SquareDashed, X, Eye, EyeOff } from 'lucide-react';
 import { executeCommandById } from '@/commands/runtime';
 import { useI18n } from '@/i18n';
 import { useShortcutLabel } from '@/shortcuts/store';
+import { useSelectionStore } from '@/stores/selection';
 import { subscribeGlobalContextMenuOpened } from '@/utils/contextMenuBus';
 
 interface SelectionContextMenuProps {
@@ -29,7 +30,9 @@ function SelectionContextMenuContent({
   const shortcutFreeTransform = useShortcutLabel('transform.free', 'Ctrl+T');
   const shortcutSelectAll = useShortcutLabel('selection.selectAll', 'Ctrl+A');
   const shortcutDeselectAll = useShortcutLabel('selection.deselectAll', 'Ctrl+D');
+  const shortcutToggleMarchingAnts = useShortcutLabel('selection.toggleMarchingAnts', 'Ctrl+H');
   const shortcutCancel = useShortcutLabel('selection.cancel', 'Escape');
+  const showMarchingAnts = useSelectionStore((state) => state.showMarchingAnts);
 
   useEffect(() => {
     const handleOutsidePointerDown = (event: PointerEvent): void => {
@@ -104,6 +107,20 @@ function SelectionContextMenuContent({
         <Square size={14} />
         <span>{t('commands.selection.deselectAll')}</span>
         <span className="context-menu-shortcut">{shortcutDeselectAll}</span>
+      </button>
+      <button
+        type="button"
+        className="context-menu-item"
+        onClick={() => runCommand('selection.toggleMarchingAnts')}
+        disabled={!canDeselect}
+      >
+        {showMarchingAnts ? <EyeOff size={14} /> : <Eye size={14} />}
+        <span>
+          {showMarchingAnts
+            ? t('commands.selection.hideMarchingAnts')
+            : t('commands.selection.showMarchingAnts')}
+        </span>
+        <span className="context-menu-shortcut">{shortcutToggleMarchingAnts}</span>
       </button>
       <button
         type="button"

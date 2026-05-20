@@ -590,6 +590,8 @@
     "commands.palette.open": "打开命令面板",
     "commands.debug.toggle": "切换调试面板",
     "commands.selection.toggleMarchingAnts": "切换选区蚂蚁线显示",
+    "commands.selection.hideMarchingAnts": "隐藏选区",
+    "commands.selection.showMarchingAnts": "显示选区",
     "commands.selection.selectAll": "全选",
     "commands.selection.deselectAll": "取消选区",
     "commands.selection.cancel": "取消选区操作",
