@@ -97,6 +97,7 @@ interface DocumentState {
   activeLayerId: string | null;
   selectedLayerIds: string[];
   layerSelectionAnchorId: string | null;
+  layerSwitchLockedLayerId: string | null;
 
   // Actions
   initDocument: (config: {
@@ -109,12 +110,17 @@ interface DocumentState {
   resizeCanvas: (options: ResizeCanvasOptions) => void;
 
   // Layer actions
-  addLayer: (config: { name: string; type: Layer['type'] }) => void;
+  addLayer: (config: {
+    name: string;
+    type: Layer['type'];
+    placement?: 'above-active' | 'top';
+  }) => void;
   removeLayer: (id: string) => void;
   duplicateLayer: (id: string) => string | null; // Returns new layer ID
   setActiveLayer: (id: string) => void;
   setLayerSelection: (ids: string[], activeId?: string | null, anchorId?: string | null) => void;
   clearLayerSelection: () => void;
+  setLayerSwitchLockedLayerId: (id: string | null) => void;
   toggleLayerVisibility: (id: string) => void;
   toggleLayerLock: (id: string) => void;
   setLayerOpacity: (id: string, opacity: number) => void;
@@ -135,6 +141,44 @@ interface DocumentState {
 
 // Helper to generate unique IDs
 const generateId = () => `layer_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`;
+type LayerSelectionState = Pick<
+  DocumentState,
+  'activeLayerId' | 'selectedLayerIds' | 'layerSelectionAnchorId'
+>;
+
+function selectSingleLayer(state: LayerSelectionState, layerId: string): void {
+  state.activeLayerId = layerId;
+  state.selectedLayerIds = [layerId];
+  state.layerSelectionAnchorId = layerId;
+}
+
+function isLayerSwitchLocked(
+  lockedLayerId: string | null,
+  nextActiveLayerId: string | null
+): boolean {
+  return lockedLayerId !== null && nextActiveLayerId !== lockedLayerId;
+}
+
+const resolveLayerInsertIndex = (
+  layers: Layer[],
+  activeLayerId: string | null,
+  placement: 'above-active' | 'top'
+) => {
+  if (placement === 'top') {
+    return layers.length;
+  }
+
+  if (!activeLayerId) {
+    return layers.length;
+  }
+
+  const activeIndex = layers.findIndex((layer) => layer.id === activeLayerId);
+  if (activeIndex === -1) {
+    return layers.length;
+  }
+
+  return activeIndex + 1;
+};
 
 // Initial state
 const initialState = {
@@ -150,6 +194,7 @@ const initialState = {
   activeLayerId: null as string | null,
   selectedLayerIds: [] as string[],
   layerSelectionAnchorId: null as string | null,
+  layerSwitchLockedLayerId: null as string | null,
 };
 
 export const useDocumentStore = create<DocumentState>()(
@@ -167,6 +212,7 @@ export const useDocumentStore = create<DocumentState>()(
         state.isDirty = false;
 
         state.pendingHistoryLayerAdds = [];
+        state.layerSwitchLockedLayerId = null;
 
         const preset = config.background?.preset ?? 'white';
         if (preset === 'transparent') {
@@ -233,10 +279,15 @@ export const useDocumentStore = create<DocumentState>()(
           blendMode: 'normal',
         };
 
-        state.layers.push(newLayer);
-        state.activeLayerId = newLayer.id;
-        state.selectedLayerIds = [newLayer.id];
-        state.layerSelectionAnchorId = newLayer.id;
+        const insertIndex = resolveLayerInsertIndex(
+          state.layers,
+          state.activeLayerId,
+          config.placement ?? 'above-active'
+        );
+        state.layers.splice(insertIndex, 0, newLayer);
+        if (!state.layerSwitchLockedLayerId) {
+          selectSingleLayer(state, newLayer.id);
+        }
         state.pendingHistoryLayerAdds.push(newLayer.id);
         state.isDirty = true;
       }),
@@ -244,7 +295,7 @@ export const useDocumentStore = create<DocumentState>()(
     removeLayer: (id) =>
       set((state) => {
         const index = state.layers.findIndex((l) => l.id === id);
-        if (index === -1) return;
+        if (index === -1 || state.layerSwitchLockedLayerId === id) return;
 
         state.layers.splice(index, 1);
 
@@ -286,10 +337,7 @@ export const useDocumentStore = create<DocumentState>()(
     duplicateLayer: (id) => {
       let newLayerId: string | null = null;
       set((state) => {
-        const index = state.layers.findIndex((l) => l.id === id);
-        if (index === -1) return;
-
-        const original = state.layers[index];
+        const original = state.layers.find((layer) => layer.id === id);
         if (!original) return;
 
         newLayerId = generateId();
@@ -301,11 +349,15 @@ export const useDocumentStore = create<DocumentState>()(
           thumbnail: original.thumbnail,
         };
 
-        // Insert after the original layer
-        state.layers.splice(index + 1, 0, duplicated);
-        state.activeLayerId = newLayerId;
-        state.selectedLayerIds = [newLayerId];
-        state.layerSelectionAnchorId = newLayerId;
+        const insertIndex = resolveLayerInsertIndex(
+          state.layers,
+          state.activeLayerId,
+          'above-active'
+        );
+        state.layers.splice(insertIndex, 0, duplicated);
+        if (!state.layerSwitchLockedLayerId) {
+          selectSingleLayer(state, newLayerId);
+        }
         state.pendingHistoryLayerAdds.push(newLayerId);
         state.isDirty = true;
       });
@@ -315,10 +367,8 @@ export const useDocumentStore = create<DocumentState>()(
     setActiveLayer: (id) =>
       set((state) => {
         const exists = state.layers.some((layer) => layer.id === id);
-        if (!exists) return;
-        state.activeLayerId = id;
-        state.selectedLayerIds = [id];
-        state.layerSelectionAnchorId = id;
+        if (!exists || isLayerSwitchLocked(state.layerSwitchLockedLayerId, id)) return;
+        selectSingleLayer(state, id);
       }),
 
     setLayerSelection: (ids, activeId, anchorId) =>
@@ -326,6 +376,16 @@ export const useDocumentStore = create<DocumentState>()(
         const existingIds = Array.from(
           new Set(ids.filter((id) => state.layers.some((layer) => layer.id === id)))
         );
+
+        const lockedLayerId = state.layerSwitchLockedLayerId;
+        if (lockedLayerId) {
+          const lockedLayerExists = state.layers.some((layer) => layer.id === lockedLayerId);
+          if (!lockedLayerExists) {
+            state.layerSwitchLockedLayerId = null;
+          } else if (existingIds.length !== 1 || existingIds[0] !== lockedLayerId) {
+            return;
+          }
+        }
 
         if (existingIds.length === 0) {
           const fallbackActive =
@@ -361,8 +421,21 @@ export const useDocumentStore = create<DocumentState>()(
 
     clearLayerSelection: () =>
       set((state) => {
+        if (state.layerSwitchLockedLayerId) return;
         state.selectedLayerIds = [];
         state.layerSelectionAnchorId = null;
+      }),
+
+    setLayerSwitchLockedLayerId: (id) =>
+      set((state) => {
+        if (id === null) {
+          state.layerSwitchLockedLayerId = null;
+          return;
+        }
+        const exists = state.layers.some((layer) => layer.id === id);
+        if (!exists) return;
+        state.layerSwitchLockedLayerId = id;
+        selectSingleLayer(state, id);
       }),
 
     toggleLayerVisibility: (id) =>

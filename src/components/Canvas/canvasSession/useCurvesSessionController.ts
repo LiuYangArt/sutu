@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { createHistoryEntryId } from '@/stores/history';
 import { useSelectionStore } from '@/stores/selection';
-import type { Layer } from '@/stores/document';
+import { useDocumentStore, type Layer } from '@/stores/document';
 import type { LayerRenderer } from '@/utils/layerRenderer';
 import type {
   CurvesCommitRequest,
@@ -116,6 +116,7 @@ export function useCurvesSessionController({
       if (options?.clearVisual !== false) {
         clearCurvesPreviewVisual();
       }
+      useDocumentStore.getState().setLayerSwitchLockedLayerId(null);
       curvesSessionRef.current = null;
       restoreGpuSelectionMaskFromStore();
     },
@@ -237,6 +238,8 @@ export function useCurvesSessionController({
       },
     };
 
+    useDocumentStore.getState().setLayerSwitchLockedLayerId(activeLayerId);
+
     if (renderMode === 'gpu') {
       applySessionSelectionMask(selectionMaskSnapshot);
     }
@@ -347,6 +350,7 @@ export function useCurvesSessionController({
           };
         }
         if (gpuResult.ok) {
+          useDocumentStore.getState().setLayerSwitchLockedLayerId(null);
           curvesSessionRef.current = null;
           restoreGpuSelectionMaskFromStore();
           return gpuResult;
@@ -358,6 +362,7 @@ export function useCurvesSessionController({
 
       const cpuResult = await commitCurvesCpu(session, payload);
       if (cpuResult.ok) {
+        useDocumentStore.getState().setLayerSwitchLockedLayerId(null);
         curvesSessionRef.current = null;
         restoreGpuSelectionMaskFromStore();
       }

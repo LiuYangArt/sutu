@@ -111,6 +111,43 @@ describe('DocumentStore', () => {
       expect(layer!.opacity).toBe(100);
       expect(layer!.blendMode).toBe('normal');
     });
+
+    it('should insert new layer above the active layer by default', () => {
+      const store = useDocumentStore.getState();
+
+      store.addLayer({ name: 'Layer 1', type: 'raster' });
+      store.addLayer({ name: 'Layer 2', type: 'raster' });
+
+      const backgroundId = useDocumentStore.getState().layers[0]!.id;
+      store.setActiveLayer(backgroundId);
+      store.addLayer({ name: 'Inserted', type: 'raster' });
+
+      const state = useDocumentStore.getState();
+      expect(state.layers.map((layer) => layer.name)).toEqual([
+        'Background',
+        'Inserted',
+        'Layer 1',
+        'Layer 2',
+      ]);
+      expect(state.activeLayerId).toBe(state.layers[1]!.id);
+    });
+
+    it('should allow explicitly inserting a new layer at the top', () => {
+      const store = useDocumentStore.getState();
+
+      store.addLayer({ name: 'Layer 1', type: 'raster' });
+      const backgroundId = useDocumentStore.getState().layers[0]!.id;
+      store.setActiveLayer(backgroundId);
+      store.addLayer({ name: 'Imported', type: 'raster', placement: 'top' });
+
+      const state = useDocumentStore.getState();
+      expect(state.layers.map((layer) => layer.name)).toEqual([
+        'Background',
+        'Layer 1',
+        'Imported',
+      ]);
+      expect(state.activeLayerId).toBe(state.layers[2]!.id);
+    });
   });
 
   describe('removeLayer', () => {
@@ -244,11 +281,11 @@ describe('DocumentStore', () => {
     beforeEach(() => {
       const store = useDocumentStore.getState();
       store.initDocument({ width: 800, height: 600, dpi: 72 });
-      const sourceId = useDocumentStore.getState().layers[0]?.id;
-      expect(sourceId).toBeDefined();
-      if (sourceId) {
-        store.renameLayer(sourceId, '主图层');
-        store.setLayerBlendMode(sourceId, 'multiply');
+      const backgroundId = useDocumentStore.getState().layers[0]?.id;
+      expect(backgroundId).toBeDefined();
+      if (backgroundId) {
+        store.renameLayer(backgroundId, '主图层');
+        store.setLayerBlendMode(backgroundId, 'multiply');
       }
     });
 
@@ -265,6 +302,29 @@ describe('DocumentStore', () => {
       expect(duplicated).toBeDefined();
       expect(duplicated!.name).toBe('主图层 copy');
       expect(duplicated!.blendMode).toBe(source!.blendMode);
+    });
+
+    it('should insert duplicated layer above the active layer', () => {
+      const store = useDocumentStore.getState();
+
+      store.addLayer({ name: 'Layer 1', type: 'raster' });
+      store.addLayer({ name: 'Layer 2', type: 'raster' });
+
+      const backgroundId = useDocumentStore.getState().layers[0]!.id;
+      const topLayerId = useDocumentStore.getState().layers[2]!.id;
+      store.setActiveLayer(backgroundId);
+
+      const duplicatedId = store.duplicateLayer(topLayerId);
+      expect(duplicatedId).toBeTruthy();
+
+      const state = useDocumentStore.getState();
+      expect(state.layers.map((layer) => layer.name)).toEqual([
+        '主图层',
+        'Layer 2 copy',
+        'Layer 1',
+        'Layer 2',
+      ]);
+      expect(state.activeLayerId).toBe(duplicatedId);
     });
   });
 
@@ -323,6 +383,46 @@ describe('DocumentStore', () => {
       expect(state.selectedLayerIds).toEqual([first!, third!]);
       expect(state.activeLayerId).toBe(third!);
       expect(state.layerSelectionAnchorId).toBe(first!);
+    });
+    it('should block layer switching while layer selection is locked', () => {
+      const store = useDocumentStore.getState();
+      const ids = store.layers.map((layer) => layer.id);
+      const first = ids[0]!;
+      const third = ids[2]!;
+
+      store.setActiveLayer(third);
+      store.setLayerSwitchLockedLayerId(third);
+
+      store.setActiveLayer(first);
+      store.setLayerSelection([first], first, first);
+      store.clearLayerSelection();
+
+      const lockedState = useDocumentStore.getState();
+      expect(lockedState.activeLayerId).toBe(third);
+      expect(lockedState.selectedLayerIds).toEqual([third]);
+      expect(lockedState.layerSelectionAnchorId).toBe(third);
+
+      lockedState.setLayerSwitchLockedLayerId(null);
+      lockedState.setActiveLayer(first);
+
+      expect(useDocumentStore.getState().activeLayerId).toBe(first);
+    });
+
+    it('should keep the locked layer active when adding or duplicating layers', () => {
+      const store = useDocumentStore.getState();
+      const lockedLayerId = store.layers[0]!.id;
+      const sourceLayerId = store.layers[2]!.id;
+
+      store.setActiveLayer(lockedLayerId);
+      store.setLayerSwitchLockedLayerId(lockedLayerId);
+
+      store.addLayer({ name: 'New while locked', type: 'raster' });
+      const duplicatedId = store.duplicateLayer(sourceLayerId);
+
+      const state = useDocumentStore.getState();
+      expect(duplicatedId).toBeTruthy();
+      expect(state.activeLayerId).toBe(lockedLayerId);
+      expect(state.selectedLayerIds).toEqual([lockedLayerId]);
     });
   });
 
