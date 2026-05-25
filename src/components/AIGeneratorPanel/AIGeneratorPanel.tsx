@@ -504,6 +504,7 @@ export function AIGeneratorPanel(): JSX.Element {
     useDocumentStore.getState().addLayer({
       name: t('aiGenerator.layerName', { time: nowTimeToken() }),
       type: 'raster',
+      placement: 'top',
     });
     const targetLayerId = resolveNewlyAddedLayerId(layerIdsBeforeAdd);
     if (!targetLayerId) {
