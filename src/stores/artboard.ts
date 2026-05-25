@@ -986,8 +986,8 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
     });
     await persistRecentBoardReference({
       runtime: getCurrentRuntimeKind(),
-      boardPath: get().currentBoardPath,
-      boardId: get().currentBoard?.boardId ?? null,
+      boardPath: null,
+      boardId: null,
       linkedSession: null,
     });
   },
