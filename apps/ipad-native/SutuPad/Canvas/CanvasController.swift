@@ -1,0 +1,114 @@
+import CoreGraphics
+import Foundation
+import MetalKit
+
+@MainActor
+final class CanvasController {
+    static let a4CanvasSize = CGSize(width: 2480, height: 3508)
+
+    var brushSize: Float = 18
+
+    private let renderer: MetalRenderer
+    private var frameTimes: [Double] = []
+    private var totalSamples = 0
+    private var lastPressure: Float = 0
+    private var predictedSampleCount = 0
+    private var previousBrushSample: BrushSample?
+
+    init(view: MTKView) {
+        renderer = MetalRenderer(view: view, canvasSize: Self.a4CanvasSize)
+    }
+
+    func resize(viewSize: CGSize, scale: CGFloat) {
+        renderer.resize(viewSize: viewSize, scale: scale)
+    }
+
+    func clearCanvas() {
+        renderer.clearCanvas()
+    }
+
+    func draw(samples: [PencilSample], predictedSamples: [PencilSample], in viewSize: CGSize) {
+        let mappedSamples = samples.compactMap { map(sample: $0, viewSize: viewSize) }
+        let mappedPredictedSamples = predictedSamples.compactMap { map(sample: $0, viewSize: viewSize) }
+        totalSamples += mappedSamples.count
+        lastPressure = mappedSamples.last?.pressure ?? lastPressure
+        predictedSampleCount = mappedPredictedSamples.count
+        let continuousSamples = interpolate(samples: mappedSamples)
+        renderer.draw(samples: continuousSamples, predictedSamples: mappedPredictedSamples, brushSize: brushSize)
+    }
+
+    func endStroke() {
+        previousBrushSample = nil
+    }
+
+    func drawFrame() -> CanvasMetrics {
+        let frameTime = renderer.drawFrame()
+        frameTimes.append(frameTime)
+        if frameTimes.count > 120 {
+            frameTimes.removeFirst(frameTimes.count - 120)
+        }
+        let average = frameTimes.reduce(0, +) / Double(max(frameTimes.count, 1))
+        return CanvasMetrics(
+            frameTimeMs: frameTime,
+            averageFrameTimeMs: average,
+            totalSamples: totalSamples,
+            lastPressure: lastPressure,
+            predictedSamples: predictedSampleCount
+        )
+    }
+
+    private func map(sample: PencilSample, viewSize: CGSize) -> BrushSample? {
+        guard viewSize.width > 0, viewSize.height > 0 else {
+            return nil
+        }
+
+        let canvasSize = Self.a4CanvasSize
+        let scale = min(viewSize.width / canvasSize.width, viewSize.height / canvasSize.height)
+        let displayedSize = CGSize(width: canvasSize.width * scale, height: canvasSize.height * scale)
+        let origin = CGPoint(x: (viewSize.width - displayedSize.width) * 0.5, y: (viewSize.height - displayedSize.height) * 0.5)
+        let canvasX = (sample.location.x - origin.x) / scale
+        let canvasY = (sample.location.y - origin.y) / scale
+
+        guard canvasX >= 0, canvasY >= 0, canvasX <= canvasSize.width, canvasY <= canvasSize.height else {
+            return nil
+        }
+
+        return BrushSample(
+            position: SIMD2<Float>(Float(canvasX), Float(canvasY)),
+            pressure: max(0.05, min(sample.pressure, 1)),
+            isPredicted: sample.isPredicted
+        )
+    }
+
+    private func interpolate(samples: [BrushSample]) -> [BrushSample] {
+        var output: [BrushSample] = []
+        let spacing = max(0.5, brushSize * 0.06)
+
+        for sample in samples {
+            guard let previousBrushSample else {
+                output.append(sample)
+                self.previousBrushSample = sample
+                continue
+            }
+
+            let delta = sample.position - previousBrushSample.position
+            let distance = length(delta)
+            let steps = max(1, Int(ceil(distance / spacing)))
+
+            for step in 1...steps {
+                let t = Float(step) / Float(steps)
+                output.append(
+                    BrushSample(
+                        position: previousBrushSample.position + delta * t,
+                        pressure: previousBrushSample.pressure + (sample.pressure - previousBrushSample.pressure) * t,
+                        isPredicted: false
+                    )
+                )
+            }
+
+            self.previousBrushSample = sample
+        }
+
+        return output
+    }
+}

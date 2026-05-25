@@ -1,0 +1,380 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		23FBF7147A87488ECB92454A /* PencilInputController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C191B53BCD52BFD0BD69F457 /* PencilInputController.swift */; };
+		24F15CEDB44B1790B8981B02 /* CanvasController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9AB87BD1BE17B6DC0F48362 /* CanvasController.swift */; };
+		2C8B8E7CAEB0E9752EB4DF90 /* MetalRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09EB0AF122E15ADFF526503D /* MetalRenderer.swift */; };
+		36D41492BEB1FEA0D130BC64 /* SutuBrush.metal in Sources */ = {isa = PBXBuildFile; fileRef = 765A94B88FC7AACE257A3915 /* SutuBrush.metal */; };
+		3BE9D8FF1B6F593D9C1191C4 /* SutuMetalCanvasView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F972085D1A347366C040823B /* SutuMetalCanvasView.swift */; };
+		4965A44018C3C14AE49EA1EA /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B86FE0C1FAA5F06D5961F7FA /* RootView.swift */; };
+		5D64693CEA4510DF9850679B /* CanvasHostView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9589F65F3053E0CCD8206E5D /* CanvasHostView.swift */; };
+		619B815B63F97273A19DF6CA /* BrushControlPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4D707DE3F2D940F47D4DB1E /* BrushControlPanel.swift */; };
+		61EB8E29E74AF4A8CB7CDAEE /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E23EF879A6AAEB8741DAB25 /* AppState.swift */; };
+		9AB2779A9899E8344F64BA65 /* SutuPadApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7BEA21E7B79B2E1835225BC /* SutuPadApp.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		09EB0AF122E15ADFF526503D /* MetalRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetalRenderer.swift; sourceTree = "<group>"; };
+		254BA3DE5EA0C0528504FFD8 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		4CD3B93B791E9AE76FE62058 /* SutuPad.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = SutuPad.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		5E23EF879A6AAEB8741DAB25 /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppState.swift; sourceTree = "<group>"; };
+		765A94B88FC7AACE257A3915 /* SutuBrush.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = SutuBrush.metal; sourceTree = "<group>"; };
+		9589F65F3053E0CCD8206E5D /* CanvasHostView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanvasHostView.swift; sourceTree = "<group>"; };
+		B7BEA21E7B79B2E1835225BC /* SutuPadApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SutuPadApp.swift; sourceTree = "<group>"; };
+		B86FE0C1FAA5F06D5961F7FA /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
+		C191B53BCD52BFD0BD69F457 /* PencilInputController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PencilInputController.swift; sourceTree = "<group>"; };
+		C9AB87BD1BE17B6DC0F48362 /* CanvasController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanvasController.swift; sourceTree = "<group>"; };
+		D4D707DE3F2D940F47D4DB1E /* BrushControlPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrushControlPanel.swift; sourceTree = "<group>"; };
+		F972085D1A347366C040823B /* SutuMetalCanvasView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SutuMetalCanvasView.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXGroup section */
+		547AB632CEB3F5B5C6D6247D /* Shaders */ = {
+			isa = PBXGroup;
+			children = (
+				765A94B88FC7AACE257A3915 /* SutuBrush.metal */,
+			);
+			path = Shaders;
+			sourceTree = "<group>";
+		};
+		787CED264E6504BAE51283E2 /* SutuPad */ = {
+			isa = PBXGroup;
+			children = (
+				254BA3DE5EA0C0528504FFD8 /* Info.plist */,
+				8A9E17FFB856C1528D817BFE /* App */,
+				C1838412C8DD2AAC308F39E8 /* Canvas */,
+				FBFA732DDAA5B15B2C599DE8 /* Model */,
+				CAD0045D5F3DB1FF092F628D /* Rendering */,
+				AD83C81AAF6B5B7A916731D0 /* UI */,
+			);
+			path = SutuPad;
+			sourceTree = "<group>";
+		};
+		8A9E17FFB856C1528D817BFE /* App */ = {
+			isa = PBXGroup;
+			children = (
+				B86FE0C1FAA5F06D5961F7FA /* RootView.swift */,
+				B7BEA21E7B79B2E1835225BC /* SutuPadApp.swift */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		AD83C81AAF6B5B7A916731D0 /* UI */ = {
+			isa = PBXGroup;
+			children = (
+				D4D707DE3F2D940F47D4DB1E /* BrushControlPanel.swift */,
+			);
+			path = UI;
+			sourceTree = "<group>";
+		};
+		B9A8FC634D1E31CFE4A9EEAC /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				4CD3B93B791E9AE76FE62058 /* SutuPad.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		C1838412C8DD2AAC308F39E8 /* Canvas */ = {
+			isa = PBXGroup;
+			children = (
+				C9AB87BD1BE17B6DC0F48362 /* CanvasController.swift */,
+				9589F65F3053E0CCD8206E5D /* CanvasHostView.swift */,
+				C191B53BCD52BFD0BD69F457 /* PencilInputController.swift */,
+				F972085D1A347366C040823B /* SutuMetalCanvasView.swift */,
+			);
+			path = Canvas;
+			sourceTree = "<group>";
+		};
+		CAD0045D5F3DB1FF092F628D /* Rendering */ = {
+			isa = PBXGroup;
+			children = (
+				09EB0AF122E15ADFF526503D /* MetalRenderer.swift */,
+				547AB632CEB3F5B5C6D6247D /* Shaders */,
+			);
+			path = Rendering;
+			sourceTree = "<group>";
+		};
+		FBFA732DDAA5B15B2C599DE8 /* Model */ = {
+			isa = PBXGroup;
+			children = (
+				5E23EF879A6AAEB8741DAB25 /* AppState.swift */,
+			);
+			path = Model;
+			sourceTree = "<group>";
+		};
+		FE26C62D3D603F6F8F2DD82E = {
+			isa = PBXGroup;
+			children = (
+				787CED264E6504BAE51283E2 /* SutuPad */,
+				B9A8FC634D1E31CFE4A9EEAC /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		627BA90EA714E7F3D6A6812C /* SutuPad */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 263B4F8BEFC93F6C47DCDA80 /* Build configuration list for PBXNativeTarget "SutuPad" */;
+			buildPhases = (
+				3A0225A06E9C66C26C838B17 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = SutuPad;
+			packageProductDependencies = (
+			);
+			productName = SutuPad;
+			productReference = 4CD3B93B791E9AE76FE62058 /* SutuPad.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		E2FD216E5CC5CBE71CFE78FB /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1430;
+				TargetAttributes = {
+					627BA90EA714E7F3D6A6812C = {
+						DevelopmentTeam = 83H55B4J2A;
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = B48A7250B120C949AB686F07 /* Build configuration list for PBXProject "SutuPad" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = FE26C62D3D603F6F8F2DD82E;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				627BA90EA714E7F3D6A6812C /* SutuPad */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXSourcesBuildPhase section */
+		3A0225A06E9C66C26C838B17 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				61EB8E29E74AF4A8CB7CDAEE /* AppState.swift in Sources */,
+				619B815B63F97273A19DF6CA /* BrushControlPanel.swift in Sources */,
+				24F15CEDB44B1790B8981B02 /* CanvasController.swift in Sources */,
+				5D64693CEA4510DF9850679B /* CanvasHostView.swift in Sources */,
+				2C8B8E7CAEB0E9752EB4DF90 /* MetalRenderer.swift in Sources */,
+				23FBF7147A87488ECB92454A /* PencilInputController.swift in Sources */,
+				4965A44018C3C14AE49EA1EA /* RootView.swift in Sources */,
+				36D41492BEB1FEA0D130BC64 /* SutuBrush.metal in Sources */,
+				3BE9D8FF1B6F593D9C1191C4 /* SutuMetalCanvasView.swift in Sources */,
+				9AB2779A9899E8344F64BA65 /* SutuPadApp.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		13CA55E2B5D21381497C41DC /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = 83H55B4J2A;
+				INFOPLIST_FILE = SutuPad/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.sutu.ipad.spike;
+				SDKROOT = iphoneos;
+				SUPPORTS_MACCATALYST = NO;
+				TARGETED_DEVICE_FAMILY = 2;
+			};
+			name = Debug;
+		};
+		78C5C2F596EEB26537F08784 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				MARKETING_VERSION = 0.1.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		80A3299124B97202F6A531DB /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CODE_SIGN_STYLE = Automatic;
+				DEVELOPMENT_TEAM = 83H55B4J2A;
+				INFOPLIST_FILE = SutuPad/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.sutu.ipad.spike;
+				SDKROOT = iphoneos;
+				SUPPORTS_MACCATALYST = NO;
+				TARGETED_DEVICE_FAMILY = 2;
+			};
+			name = Release;
+		};
+		D89CAB42EC4DAE2DF477E0B3 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				MARKETING_VERSION = 0.1.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		263B4F8BEFC93F6C47DCDA80 /* Build configuration list for PBXNativeTarget "SutuPad" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				13CA55E2B5D21381497C41DC /* Debug */,
+				80A3299124B97202F6A531DB /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		B48A7250B120C949AB686F07 /* Build configuration list for PBXProject "SutuPad" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				78C5C2F596EEB26537F08784 /* Debug */,
+				D89CAB42EC4DAE2DF477E0B3 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = E2FD216E5CC5CBE71CFE78FB /* Project object */;
+}

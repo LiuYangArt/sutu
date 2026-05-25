@@ -1,0 +1,38 @@
+name: SutuPad
+options:
+  bundleIdPrefix: com.sutu
+  deploymentTarget:
+    iOS: "18.0"
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "18.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  SutuPad:
+    type: application
+    platform: iOS
+    sources:
+      - path: SutuPad
+    info:
+      path: SutuPad/Info.plist
+      properties:
+        CFBundleDisplayName: SutuPad
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UIRequiresFullScreen: true
+        UIApplicationSupportsIndirectInputEvents: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.sutu.ipad.spike
+        TARGETED_DEVICE_FAMILY: "2"
+        SUPPORTS_MACCATALYST: false
+        DEVELOPMENT_TEAM: 83H55B4J2A
+        CODE_SIGN_STYLE: Automatic
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    scheme:
+      testTargets: []

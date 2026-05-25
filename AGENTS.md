@@ -226,3 +226,6 @@ dev/dev.bat cleanup-web-preview # 清理分支 preview 部署
 5. 输出契约要求（强制）：
    - 高价值 workflow skill（至少包含 deploy/cleanup/autofix/triage）需提供统一结果字段：`status`、`summary`、`next_action`、`retry_command`（如适用）。
    - 输出契约变更时，同步更新 skill 文档与相关脚本说明，避免“文档与行为不一致”。
+6. 触发 `ipad-device-deploy`（条件强制）：
+   - 当目标涉及 `apps/ipad-native` 真机部署、Apple Pencil 手感验证、Metal 画布调试、iPad 签名/信任/DDI 问题时，必须使用项目内 skill：`.agents/skills/ipad-device-deploy/SKILL.md`。
+   - 真机验证优先使用 `.agents/skills/ipad-device-deploy/scripts/deploy_sutupad.sh`，不要临时重写 xcodebuild/devicectl 流程。

@@ -20,6 +20,8 @@ crates/**/target/
 
 # OS files
 .DS_Store
+xcuserdata/
+*.xcuserstate
 Thumbs.db
 Desktop.ini
 ehthumbs.db
