@@ -56,7 +56,7 @@ export function getCanvasLayerBitmapRevision(layerId: string): number | null {
   return typeof revision === 'number' && Number.isFinite(revision) ? revision : null;
 }
 
-export async function waitForCanvasLayerImageLoader(): Promise<LayerImageLoader> {
+async function waitForCanvasLayerImageLoader(): Promise<LayerImageLoader> {
   const win = getCanvasExportWindow();
   if (win.__loadLayerImages) return win.__loadLayerImages;
 

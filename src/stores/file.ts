@@ -33,6 +33,7 @@ import {
   getReusableWebDraftRasterBytes,
   getWebDraftRestoreIssueMessageKey,
   getWebDraftSaveIssueMessageKey,
+  hasLayerImagePayload,
   hasSamePathOrder,
   layerDataV2ToLayer,
   layerToLayerDataV2,
@@ -349,17 +350,6 @@ async function buildProjectDataSnapshotV2(
   };
 }
 
-function getBinaryPayloadLength(bytes: ProjectDataV2['layers'][number]['layerPngBytes']): number {
-  if (!bytes) return 0;
-  return bytes instanceof ArrayBuffer ? bytes.byteLength : bytes.length;
-}
-
-function hasLayerImagePayload(projectData: ProjectDataV2): boolean {
-  return projectData.layers.some(
-    (layer) => !!layer.legacyImageDataBase64 || getBinaryPayloadLength(layer.layerPngBytes) > 0
-  );
-}
-
 async function loadProjectDataIntoDocument(
   filePath: string,
   projectData: ProjectDataV2,
@@ -395,7 +385,7 @@ async function loadProjectDataIntoDocument(
   );
   await new Promise<void>((resolve) => setTimeout(resolve, 100));
 
-  if (hasLayerImagePayload(projectData)) {
+  if (hasLayerImagePayload(projectData.layers)) {
     await loadCanvasLayerImagesWhenReady(
       projectData.layers.map(layerV2ToLoadImagePayload),
       runtime === 'tauri' ? projectData.benchmark?.sessionId : undefined

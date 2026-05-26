@@ -188,6 +188,7 @@ describe('file store web formats integration', () => {
       undefined
     );
   });
+
   it('opens PSD or ORA files through the web formats service instead of Tauri invoke', async () => {
     const inputFile = new File([new Uint8Array([1, 2, 3])], 'sample.ora');
     const project = createLoadedProject();

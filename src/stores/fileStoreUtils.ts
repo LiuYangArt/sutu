@@ -156,6 +156,16 @@ export function layerV2ToLoadImagePayload(layer: LayerDataV2): LayerImageLoadPay
     offsetY: layer.offsetY,
   };
 }
+function getBinaryPayloadLength(bytes: LayerDataV2['layerPngBytes']): number {
+  if (!bytes) return 0;
+  return bytes instanceof ArrayBuffer ? bytes.byteLength : bytes.length;
+}
+
+export function hasLayerImagePayload(layers: LayerDataV2[]): boolean {
+  return layers.some(
+    (layer) => !!layer.legacyImageDataBase64 || getBinaryPayloadLength(layer.layerPngBytes) > 0
+  );
+}
 
 export function ensureRequiredBytes(
   bytes: number[] | undefined,
