@@ -2,6 +2,12 @@ import type {
   ArtboardManagedDirtyTileCoord,
   ArtboardManagedDirtyTileRasterPayload,
 } from '@/artboard/types';
+import type { LayerImageLoadPayload } from '@/platform/formats/types';
+
+type LayerImageLoader = (
+  layers: LayerImageLoadPayload[],
+  benchmarkSessionId?: string
+) => Promise<void>;
 
 type CanvasExportWindow = Window & {
   __getThumbnailBytes?: () => Promise<number[] | undefined>;
@@ -12,12 +18,20 @@ type CanvasExportWindow = Window & {
     tiles: ArtboardManagedDirtyTileCoord[]
   ) => Promise<ArtboardManagedDirtyTileRasterPayload[]>;
   __getLayerBitmapRevision?: (layerId: string) => number | undefined;
+  __prepareCanvasSnapshot?: () => Promise<void>;
+  __loadLayerImages?: LayerImageLoader;
 };
+
+const WAIT_FOR_LAYER_IMAGE_LOADER_READY_TIMEOUT_MS = 4_000;
+const LAYER_IMAGE_LOADER_READY_EVENT = 'sutu:layer-image-loader-ready';
 
 function getCanvasExportWindow(): CanvasExportWindow {
   return window as CanvasExportWindow;
 }
 
+export async function prepareCanvasSnapshot(): Promise<void> {
+  await getCanvasExportWindow().__prepareCanvasSnapshot?.();
+}
 export async function getCanvasLayerImageBytes(layerId: string): Promise<number[] | undefined> {
   return getCanvasExportWindow().__getLayerImageBytes?.(layerId);
 }
@@ -40,4 +54,63 @@ export async function getCanvasFlattenedImageBytes(): Promise<number[] | undefin
 export function getCanvasLayerBitmapRevision(layerId: string): number | null {
   const revision = getCanvasExportWindow().__getLayerBitmapRevision?.(layerId);
   return typeof revision === 'number' && Number.isFinite(revision) ? revision : null;
+}
+
+export async function waitForCanvasLayerImageLoader(): Promise<LayerImageLoader> {
+  const win = getCanvasExportWindow();
+  if (win.__loadLayerImages) return win.__loadLayerImages;
+
+  await new Promise<void>((resolve) => {
+    let settled = false;
+    let timeoutId: number | null = null;
+    const cleanup = () => {
+      if (settled) return;
+      settled = true;
+      window.removeEventListener(LAYER_IMAGE_LOADER_READY_EVENT, handleReady);
+      if (timeoutId !== null) window.clearTimeout(timeoutId);
+    };
+    const resolveReady = () => {
+      cleanup();
+      resolve();
+    };
+    const handleReady = () => {
+      if (win.__loadLayerImages) resolveReady();
+    };
+    const poll = () => {
+      if (settled) return;
+      if (win.__loadLayerImages) {
+        resolveReady();
+        return;
+      }
+      requestAnimationFrame(poll);
+    };
+    timeoutId = window.setTimeout(resolveReady, WAIT_FOR_LAYER_IMAGE_LOADER_READY_TIMEOUT_MS);
+    window.addEventListener(LAYER_IMAGE_LOADER_READY_EVENT, handleReady);
+    requestAnimationFrame(poll);
+  });
+
+  if (!win.__loadLayerImages) {
+    throw new Error('[file] Canvas layer image loader unavailable while restoring project');
+  }
+  return win.__loadLayerImages;
+}
+
+export async function loadCanvasLayerImagesWhenReady(
+  layers: LayerImageLoadPayload[],
+  benchmarkSessionId?: string
+): Promise<'loaded' | 'deferred'> {
+  const win = getCanvasExportWindow();
+  if (win.__loadLayerImages) {
+    await win.__loadLayerImages(layers, benchmarkSessionId);
+    return 'loaded';
+  }
+
+  const hydrate = async () => {
+    const loader = await waitForCanvasLayerImageLoader();
+    await loader(layers, benchmarkSessionId);
+  };
+  void hydrate().catch((error) => {
+    console.error('[file] Deferred canvas layer hydration failed', error);
+  });
+  return 'deferred';
 }

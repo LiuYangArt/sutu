@@ -166,6 +166,28 @@ describe('file store web formats integration', () => {
     }));
   });
 
+  it('waits for the canvas layer loader before restoring image bytes', async () => {
+    const exportWindow = window as ExportWindow;
+    delete exportWindow.__loadLayerImages;
+    const inputFile = new File([new Uint8Array([1, 2, 3])], 'sample.ora');
+    const project = createLoadedProject();
+    formatsMocks.pickWebProjectFiles.mockResolvedValue([inputFile]);
+    formatsMocks.loadProjectFromFile.mockResolvedValue(project);
+
+    const openedPromise = useFileStore.getState().open();
+    await Promise.resolve();
+    exportWindow.__loadLayerImages = loadLayerImagesMock as (
+      layers: unknown[],
+      benchmarkSessionId?: string
+    ) => Promise<void>;
+    window.dispatchEvent(new Event('sutu:layer-image-loader-ready'));
+
+    await expect(openedPromise).resolves.toBe(true);
+    expect(loadLayerImagesMock).toHaveBeenCalledWith(
+      [expect.objectContaining({ id: 'layer_1', pngBytes: [1, 2, 3, 4] })],
+      undefined
+    );
+  });
   it('opens PSD or ORA files through the web formats service instead of Tauri invoke', async () => {
     const inputFile = new File([new Uint8Array([1, 2, 3])], 'sample.ora');
     const project = createLoadedProject();

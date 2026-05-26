@@ -9,17 +9,14 @@ import {
   pickWebProjectFiles,
   saveProjectToBytes,
 } from '@/platform/formats/service';
-import type {
-  LayerDataV2,
-  LayerImageLoadPayload,
-  ProjectDataV2,
-  ProjectFormat,
-} from '@/platform/formats/types';
+import type { LayerDataV2, ProjectDataV2, ProjectFormat } from '@/platform/formats/types';
 import {
   getCanvasFlattenedImageBytes,
   getCanvasLayerBitmapRevision,
   getCanvasLayerImageBytes,
   getCanvasThumbnailBytes,
+  loadCanvasLayerImagesWhenReady,
+  prepareCanvasSnapshot,
 } from './fileCanvasExport';
 import {
   loadPersistedWebCanvasDraft,
@@ -126,7 +123,7 @@ interface FileState {
   open: () => Promise<boolean>;
   openPath: (path: string, options?: OpenPathOptions) => Promise<boolean>;
   pruneMissingRecentFiles: () => Promise<void>;
-  runAutoSaveTick: (trigger?: WebDraftSaveTrigger) => Promise<boolean>;
+  runAutoSaveTick: (trigger?: WebDraftSaveTrigger, force?: boolean) => Promise<boolean>;
   flushWebDraftNow: (trigger?: WebDraftSaveTrigger) => Promise<boolean>;
   restoreOnStartup: () => Promise<boolean>;
   listDesktopWorkspaceCheckpoints: () => Promise<WorkspaceCheckpointSummary[]>;
@@ -316,6 +313,7 @@ async function buildLayerSnapshotData(
 async function buildProjectDataSnapshotV2(
   options: ProjectSnapshotOptions
 ): Promise<{ snapshot: ProjectDataV2; metrics: WebDraftSnapshotBuildMetrics }> {
+  await prepareCanvasSnapshot();
   const docStore = useDocumentStore.getState();
   reconcileWebDraftLayerExportCache(docStore.layers);
   const metrics: WebDraftSnapshotBuildMetrics = {
@@ -349,6 +347,17 @@ async function buildProjectDataSnapshotV2(
     },
     metrics,
   };
+}
+
+function getBinaryPayloadLength(bytes: ProjectDataV2['layers'][number]['layerPngBytes']): number {
+  if (!bytes) return 0;
+  return bytes instanceof ArrayBuffer ? bytes.byteLength : bytes.length;
+}
+
+function hasLayerImagePayload(projectData: ProjectDataV2): boolean {
+  return projectData.layers.some(
+    (layer) => !!layer.legacyImageDataBase64 || getBinaryPayloadLength(layer.layerPngBytes) > 0
+  );
 }
 
 async function loadProjectDataIntoDocument(
@@ -386,14 +395,8 @@ async function loadProjectDataIntoDocument(
   );
   await new Promise<void>((resolve) => setTimeout(resolve, 100));
 
-  const win = window as Window & {
-    __loadLayerImages?: (
-      layers: LayerImageLoadPayload[],
-      benchmarkSessionId?: string
-    ) => Promise<void>;
-  };
-  if (win.__loadLayerImages) {
-    await win.__loadLayerImages(
+  if (hasLayerImagePayload(projectData)) {
+    await loadCanvasLayerImagesWhenReady(
       projectData.layers.map(layerV2ToLoadImagePayload),
       runtime === 'tauri' ? projectData.benchmark?.sessionId : undefined
     );
@@ -685,12 +688,8 @@ export const useFileStore = create<FileState>((set, get) => ({
       }));
 
       if (!hadExistingPath) {
-        try {
-          const tempAutosavePath = await getLegacyTempAutosavePath();
-          await invoke('delete_file_if_exists', { path: tempAutosavePath });
-        } catch {
-          // Temp file cleanup is best-effort.
-        }
+        const tempAutosavePath = await getLegacyTempAutosavePath();
+        await invoke('delete_file_if_exists', { path: tempAutosavePath }).catch(() => undefined);
       }
     }
 
@@ -787,13 +786,13 @@ export const useFileStore = create<FileState>((set, get) => ({
     useSettingsStore.getState().setRecentFiles(nextRecentFiles);
   },
 
-  runAutoSaveTick: async (trigger = 'unknown') => {
+  runAutoSaveTick: async (trigger = 'unknown', force = false) => {
     if (getRuntimeAdapterKind() === 'web') {
       return await enqueueWebDraftSave(
         {
-          force: false,
+          force,
           trigger,
-          schedule: 'background',
+          schedule: force ? 'immediate' : 'background',
         },
         (options) => persistCurrentWebDraft(set, options)
       );
@@ -803,7 +802,7 @@ export const useFileStore = create<FileState>((set, get) => ({
     if (fileState.isSaving || fileState.isLoading) return false;
 
     const docStore = useDocumentStore.getState();
-    if (!docStore.isDirty) return false;
+    if (!docStore.isDirty && force !== true) return false;
     try {
       const { snapshot } = await buildProjectDataSnapshotV2({
         includeThumbnail: false,
@@ -890,11 +889,6 @@ export const useFileStore = create<FileState>((set, get) => ({
 
     await get().pruneMissingRecentFiles();
 
-    const { openLastFileOnStartup } = useSettingsStore.getState().general;
-    if (!openLastFileOnStartup) {
-      return false;
-    }
-
     try {
       const workspaceRecovery = await loadDesktopWorkspaceRecovery();
       if (workspaceRecovery) {
@@ -902,6 +896,11 @@ export const useFileStore = create<FileState>((set, get) => ({
       }
     } catch (error) {
       console.error('[file] Failed to restore desktop workspace recovery', error);
+    }
+
+    const { openLastFileOnStartup } = useSettingsStore.getState().general;
+    if (!openLastFileOnStartup) {
+      return false;
     }
 
     const session = await readAutosaveSessionData();
@@ -924,12 +923,7 @@ export const useFileStore = create<FileState>((set, get) => ({
     }
 
     if (session.lastSavedPath) {
-      let shouldRestoreLastSavedPath = true;
-      try {
-        shouldRestoreLastSavedPath = await exists(session.lastSavedPath);
-      } catch {
-        // Fall back to the regular open attempt when existence cannot be checked.
-      }
+      const shouldRestoreLastSavedPath = await exists(session.lastSavedPath).catch(() => true);
       if (!shouldRestoreLastSavedPath) {
         useSettingsStore.getState().removeRecentFile(session.lastSavedPath);
         await updateAutosaveSessionData((prev) => ({ ...prev, lastSavedPath: null }));

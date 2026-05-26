@@ -3,6 +3,7 @@ import { t } from '@/i18n';
 import type { ProjectDataV2, ProjectFormat } from '@/platform/formats/types';
 import type {
   WorkspaceCheckpointReason,
+  WorkspaceCheckpointSaveResult,
   WorkspaceRecoveryPayload,
 } from '@/platform/workspace/types';
 import { saveDesktopWorkspaceCheckpoint } from './desktopWorkspacePersistence';
@@ -38,12 +39,12 @@ export async function persistDesktopWorkspaceSnapshot(
   snapshot: ProjectDataV2,
   reason: WorkspaceCheckpointReason,
   options: PersistDesktopWorkspaceSnapshotOptions
-): Promise<void> {
+): Promise<WorkspaceCheckpointSaveResult | null> {
   if (getRuntimeAdapterKind() !== 'tauri') {
-    return;
+    return null;
   }
 
-  await saveDesktopWorkspaceCheckpoint({
+  return await saveDesktopWorkspaceCheckpoint({
     project: snapshot,
     reason,
     sourceFilePath: options.sourceFilePath,

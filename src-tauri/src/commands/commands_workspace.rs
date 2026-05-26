@@ -1,3 +1,4 @@
+use crate::app_meta::APP_LOG_TARGET;
 use crate::core::contracts::ProjectDataCore;
 use crate::workspace::{
     close_sutu_session as close_sutu_session_impl,
@@ -19,9 +20,24 @@ use crate::workspace::{
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[tauri::command]
+pub async fn log_frontend_event(message: String) -> Result<(), String> {
+    tracing::info!(target: APP_LOG_TARGET, "{}", message);
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn save_workspace_checkpoint(
     request: WorkspaceCheckpointSaveRequest,
 ) -> Result<WorkspaceCheckpointSaveResult, String> {
+    tracing::info!(
+        target: APP_LOG_TARGET,
+        "[workspace] save_workspace_checkpoint received: reason={} size={}x{} layers={} clear_recoverable={}",
+        request.reason.as_str(),
+        request.project.width,
+        request.project.height,
+        request.project.layers.len(),
+        request.clear_recoverable
+    );
     save_workspace_checkpoint_impl(request)
 }
 

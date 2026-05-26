@@ -14,7 +14,8 @@ export async function flushArtboardForExit(args: {
   saveCurrentBoard: SaveCurrentBoardFn;
 }): Promise<void> {
   if (!args.hasBoard) {
-    await args.runAutoSaveTick();
+    const saved = await args.runAutoSaveTick();
+    if (!saved) throw new Error('[App] Canvas autosave on exit did not produce recovery');
     return;
   }
 
@@ -22,10 +23,13 @@ export async function flushArtboardForExit(args: {
     const returned = await args.returnToBoard();
     if (!returned) {
       console.warn('[App] Failed to return to artboard before exit autosave');
-      await args.runAutoSaveTick();
+      const saved = await args.runAutoSaveTick();
+      if (!saved)
+        throw new Error('[App] Canvas autosave fallback on exit did not produce recovery');
       return;
     }
   }
 
-  await args.saveCurrentBoard(false, 'all', 'autosave');
+  const savedBoard = await args.saveCurrentBoard(false, 'all', 'autosave');
+  if (!savedBoard) throw new Error('[App] Artboard autosave on exit failed');
 }

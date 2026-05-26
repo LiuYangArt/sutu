@@ -257,6 +257,7 @@ pub fn run() {
             commands::save_project_v2,
             commands::load_project,
             commands::load_project_v2,
+            commands::log_frontend_event,
             commands::save_workspace_checkpoint,
             commands::load_workspace_recovery,
             commands::list_workspace_checkpoints,

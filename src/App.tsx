@@ -23,6 +23,7 @@ import { initializeShortcuts, useShortcutStore } from './shortcuts/store';
 import { APP_DISPLAY_NAME } from './constants/appMeta';
 import { useI18n } from './i18n';
 import { initializeLocaleFromSettings } from './i18n/startup';
+import { logAppExitEvent } from './appExitDiagnostics';
 import { useArtboardStore } from './stores/artboard';
 import { useArtboardCanvasWarmup } from './hooks/useArtboardCanvasWarmup';
 import { useArtboardCanvasCreateDialog } from './hooks/useArtboardCanvasCreateDialog';
@@ -42,7 +43,6 @@ import {
   waitForTauri,
 } from './appBridgeShared';
 
-// Extend Window interface for global functions
 declare global {
   interface Window {
     __openPatternLibrary?: () => void;
@@ -154,12 +154,10 @@ function App() {
     logStartupTrace('app mounted');
   }, []);
 
-  // Get tablet store actions (stable references)
   const initTablet = useTabletStore((s) => s.init);
   const startTablet = useTabletStore((s) => s.start);
   const cleanupTablet = useTabletStore((s) => s.cleanup);
 
-  // Toggle debug panel with Shift+Ctrl+D
   const handleDebugShortcut = useCallback((e: KeyboardEvent) => {
     if (isShortcutEventConsumed(e)) return;
     const shortcutState = useShortcutStore.getState();
@@ -170,8 +168,6 @@ function App() {
     }
   }, []);
 
-  // Drawing shortcuts: D (reset colors), X (swap colors), I (eyedropper), Alt+Backspace (fill), F5 (brush panel), Ctrl+F5 (brush library), Ctrl+Alt+Shift+U (settings)
-  // File shortcuts: Ctrl+S (save), Ctrl+Shift+S (save as), Ctrl+O (open), Ctrl+Shift+E (quick export)
   const togglePanel = usePanelStore((s) => s.togglePanel);
   const settingsPanelOpen = usePanelStore((s) => s.panels['settings-panel']?.isOpen ?? false);
   const isSettingsOpen = useSettingsStore((s) => s.isOpen);
@@ -193,35 +189,30 @@ function App() {
       if (isShortcutEventConsumed(e)) return;
       const shortcutState = useShortcutStore.getState();
       if (shortcutState.initialized) return;
-      // Ctrl+N: New
       if (e.ctrlKey && e.key.toLowerCase() === 'n') {
         e.preventDefault();
         window.__requestNewFile?.();
         return;
       }
 
-      // Ctrl+S: Save / Ctrl+Shift+S: Save As
       if (e.ctrlKey && e.key.toLowerCase() === 's') {
         e.preventDefault();
         fileSave(e.shiftKey); // shiftKey = saveAs
         return;
       }
 
-      // Ctrl+O: Open
       if (e.ctrlKey && e.key.toLowerCase() === 'o') {
         e.preventDefault();
         fileOpen();
         return;
       }
 
-      // Ctrl+Shift+E: Open quick export panel
       if (e.ctrlKey && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'e') {
         e.preventDefault();
         setShowQuickExportPanel(true);
         return;
       }
 
-      // Ctrl+Alt+Shift+U: Toggle settings panel
       if (e.ctrlKey && e.altKey && e.shiftKey && e.key.toLowerCase() === 'u') {
         e.preventDefault();
         if (isSettingsOpen) {
@@ -232,53 +223,45 @@ function App() {
         return;
       }
 
-      // Ctrl+F5: Toggle brush library panel (allow even in input fields)
       if (e.ctrlKey && e.key === 'F5') {
         e.preventDefault();
         setShowBrushLibrary((prev) => !prev);
         return;
       }
 
-      // F5: Toggle brush panel (allow even in input fields)
       if (e.key === 'F5') {
         e.preventDefault();
         togglePanel('brush-panel');
         return;
       }
 
-      // F6: Toggle pattern library panel
       if (e.key === 'F6') {
         e.preventDefault();
         setShowPatternLibrary((prev) => !prev);
         return;
       }
 
-      // Skip other shortcuts if focus is on input elements
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
         return;
       }
 
       const key = e.key.toLowerCase();
 
-      // D: Reset colors to default (black foreground, white background)
       if (key === 'd' && !e.ctrlKey && !e.altKey && !e.shiftKey) {
         useToolStore.getState().resetColors();
         return;
       }
 
-      // X: Swap foreground and background colors
       if (key === 'x' && !e.ctrlKey && !e.altKey && !e.shiftKey) {
         useToolStore.getState().swapColors();
         return;
       }
 
-      // I: Switch to eyedropper tool
       if (key === 'i' && !e.ctrlKey && !e.altKey && !e.shiftKey) {
         useToolStore.getState().setTool('eyedropper');
         return;
       }
 
-      // Alt+Backspace: Fill active layer with foreground color
       if (e.key === 'Backspace' && e.altKey && !e.ctrlKey && !e.shiftKey) {
         e.preventDefault();
         const brushColor = useToolStore.getState().brushColor;
@@ -286,7 +269,6 @@ function App() {
         return;
       }
 
-      // Delete: clear selection or remove active layer
       if (e.key === 'Delete' && !e.ctrlKey && !e.altKey && !e.shiftKey) {
         e.preventDefault();
 
@@ -668,14 +650,23 @@ function App() {
 
     try {
       await flushArtboardForExit({
-        hasBoard: currentBoard !== null,
-        hasLinkedSession: linkedSession !== null,
+        hasBoard: appMode !== 'canvas-edit' && isArtboardSceneVisible && currentBoard !== null,
+        hasLinkedSession:
+          appMode !== 'canvas-edit' && isArtboardSceneVisible && linkedSession !== null,
         returnToBoard,
-        runAutoSaveTick: async () => await runAutoSaveTick(),
+        runAutoSaveTick: async () => await runAutoSaveTick('beforeunload', true),
         saveCurrentBoard,
       });
     } catch (error) {
-      console.warn('[App] Autosave on close failed', error);
+      appExitInProgressRef.current = false;
+      if (windowHidden)
+        await tauriWindow
+          ?.show()
+          .catch((showError) =>
+            console.warn('[App] Failed to restore window after exit save failure', showError)
+          );
+      console.error('[App] Autosave on close failed; exit cancelled', error);
+      return false;
     }
 
     if (!tauriWindow) {
@@ -698,7 +689,15 @@ function App() {
       console.warn('[App] Failed to destroy window after autosave', error);
       return false;
     }
-  }, [currentBoard, linkedSession, returnToBoard, runAutoSaveTick, saveCurrentBoard]);
+  }, [
+    appMode,
+    currentBoard,
+    isArtboardSceneVisible,
+    linkedSession,
+    returnToBoard,
+    runAutoSaveTick,
+    saveCurrentBoard,
+  ]);
 
   useEffect(() => {
     window.__requestAppExit = () => {
@@ -766,6 +765,7 @@ function App() {
         const appWindow = getCurrentWindow();
         const teardown = await appWindow.onCloseRequested(async (event) => {
           if (appExitInProgressRef.current) return;
+          logAppExitEvent('[AppExit] close requested event received');
           event.preventDefault();
           await requestAppExit();
         });
