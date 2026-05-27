@@ -53,6 +53,10 @@ final class MetalTileStore {
         coords.map { tile(for: $0) }
     }
 
+    func tile(forExistingOrNew coord: TileCoord) -> MetalTile {
+        tile(for: coord)
+    }
+
     func markDirty(_ coords: [TileCoord]) {
         dirtyTiles.formUnion(coords)
     }

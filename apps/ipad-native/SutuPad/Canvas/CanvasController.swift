@@ -66,6 +66,21 @@ final class CanvasController {
         previousBrushSample = nil
     }
 
+    func undo() {
+        renderer.undo()
+        previousBrushSample = nil
+    }
+
+    func redo() {
+        renderer.redo()
+        previousBrushSample = nil
+    }
+
+    var canUndoStroke: Bool { renderer.canUndo }
+    var canRedoStroke: Bool { renderer.canRedo }
+    var nextStrokeUndoSequence: Int { renderer.nextUndoSequence }
+    var nextStrokeRedoSequence: Int { renderer.nextRedoSequence }
+
     func runTileBenchmark() {
         previousBrushSample = nil
         lastBenchmark = renderer.runTileBenchmark(brushSettings: brushSettings)
@@ -96,6 +111,10 @@ final class CanvasController {
             effectiveFlow: lastEffectiveParameters.flow,
             activeLayerName: activeLayer?.name ?? "No layer",
             layerCount: layerModels.count,
+            canUndo: renderer.canUndo,
+            canRedo: renderer.canRedo,
+            nextStrokeUndoSequence: renderer.nextUndoSequence,
+            nextStrokeRedoSequence: renderer.nextRedoSequence,
             benchmark: lastBenchmark
         )
     }

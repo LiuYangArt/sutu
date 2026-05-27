@@ -23,9 +23,6 @@ final class MetalLayerStore {
         self.layers = layers
         self.activeLayerId = activeLayerId
 
-        let validIds = Set(layers.map(\.id))
-        tileStoresByLayerId = tileStoresByLayerId.filter { validIds.contains($0.key) }
-
         for layer in layers where tileStoresByLayerId[layer.id] == nil {
             tileStoresByLayerId[layer.id] = MetalTileStore(device: device, canvasSize: canvasSize)
         }
@@ -47,6 +44,10 @@ final class MetalLayerStore {
             return nil
         }
         return tileStoresByLayerId[activeLayerId]
+    }
+
+    func tileStore(layerId: String) -> MetalTileStore? {
+        tileStoresByLayerId[layerId]
     }
 
     func renderEntries() -> [MetalLayerEntry] {

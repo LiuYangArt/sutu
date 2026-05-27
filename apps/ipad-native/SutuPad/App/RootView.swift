@@ -14,6 +14,8 @@ struct RootView: View {
                 layerStateGeneration: appState.document.layerStateGeneration,
                 clearLayerGeneration: appState.document.clearLayerGeneration,
                 benchmarkGeneration: appState.benchmarkGeneration,
+                undoGeneration: appState.undoGeneration,
+                redoGeneration: appState.redoGeneration,
                 metrics: $appState.metrics
             )
             .ignoresSafeArea()
@@ -24,6 +26,16 @@ struct RootView: View {
                 benchmarkAction: appState.requestTileBenchmark
             )
             .padding(20)
+
+            HStack(spacing: 10) {
+                Button("Undo", action: appState.requestUndo)
+                    .disabled(!appState.canUndo)
+                Button("Redo", action: appState.requestRedo)
+                    .disabled(!appState.canRedo)
+            }
+            .buttonStyle(.borderedProminent)
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .topTrailing)
 
             VStack {
                 Spacer()

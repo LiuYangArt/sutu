@@ -9,6 +9,8 @@ final class SutuMetalCanvasView: MTKView, MTKViewDelegate {
     private var lastLayerStateGeneration = -1
     private var lastClearLayerGeneration = 0
     private var lastBenchmarkGeneration = 0
+    private var lastUndoGeneration = 0
+    private var lastRedoGeneration = 0
     private var canvasTransform = CanvasTransform()
     private var previousGestureCentroid: CGPoint?
     private var previousGestureDistance: CGFloat?
@@ -57,6 +59,24 @@ final class SutuMetalCanvasView: MTKView, MTKViewDelegate {
         }
         lastBenchmarkGeneration = benchmarkGeneration
         controller.runTileBenchmark()
+        metricsHandler?(controller.drawFrame())
+    }
+
+    func undoIfNeeded(undoGeneration: Int) {
+        guard undoGeneration != lastUndoGeneration else {
+            return
+        }
+        lastUndoGeneration = undoGeneration
+        controller.undo()
+        metricsHandler?(controller.drawFrame())
+    }
+
+    func redoIfNeeded(redoGeneration: Int) {
+        guard redoGeneration != lastRedoGeneration else {
+            return
+        }
+        lastRedoGeneration = redoGeneration
+        controller.redo()
         metricsHandler?(controller.drawFrame())
     }
 

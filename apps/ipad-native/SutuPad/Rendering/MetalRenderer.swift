@@ -57,6 +57,7 @@ final class MetalRenderer {
     private let presentPipeline: MTLRenderPipelineState
     private let layerStore: MetalLayerStore
     private let strokeTileStore: MetalTileStore
+    private let historyStore = MetalStrokeHistoryStore()
     private var compositeTexture: MTLTexture?
     private var drawableSize = CGSize.zero
     private var viewScale: CGFloat = 1
@@ -106,8 +107,25 @@ final class MetalRenderer {
     func clearActiveLayer() {
         layerStore.activeTileStore()?.reset()
         strokeTileStore.reset()
+        historyStore.clear()
         stats = TileDrawStats()
         clearCompositeTexture()
+    }
+
+    var canUndo: Bool {
+        historyStore.canUndo
+    }
+
+    var canRedo: Bool {
+        historyStore.canRedo
+    }
+
+    var nextUndoSequence: Int {
+        historyStore.nextUndoSequence
+    }
+
+    var nextRedoSequence: Int {
+        historyStore.nextRedoSequence
     }
 
     func tileStats() -> TileDrawStats {
@@ -229,14 +247,17 @@ final class MetalRenderer {
             return
         }
 
-        guard let activeTileStore = layerStore.activeTileStore() else {
+        guard let activeLayer = layerStore.activeLayer(),
+              let activeTileStore = layerStore.activeTileStore() else {
             strokeTileStore.reset()
             return
         }
 
+        let activeLayerId = activeLayer.id
         let layerTiles = activeTileStore.tiles(for: strokeCoords)
         let strokeTilesByCoord = Dictionary(uniqueKeysWithValues: strokeTileStore.existingTiles().map { ($0.coord, $0) })
         let newLayerCoords = activeTileStore.drainNewlyCreatedTileCoords()
+        var historySnapshots: [MetalStrokeHistorySnapshot] = []
 
         for layerTile in layerTiles {
             guard let strokeTile = strokeTilesByCoord[layerTile.coord] else {
@@ -246,13 +267,47 @@ final class MetalRenderer {
             if newLayerCoords.contains(layerTile.coord) {
                 clear(texture: layerTile.texture, commandBuffer: commandBuffer, clearColor: activeTileStore.renderClearColor())
             }
+            guard let beforeTexture = copyTexture(layerTile.texture, commandBuffer: commandBuffer) else {
+                continue
+            }
             commitStrokeTile(strokeTile, to: layerTile.texture, opacity: opacity, commandBuffer: commandBuffer)
+            guard let afterTexture = copyTexture(layerTile.texture, commandBuffer: commandBuffer) else {
+                continue
+            }
+            historySnapshots.append(
+                MetalStrokeHistorySnapshot(
+                    coord: layerTile.coord,
+                    beforeTexture: beforeTexture,
+                    afterTexture: afterTexture
+                )
+            )
         }
 
         activeTileStore.markDirty(strokeCoords)
         strokeTileStore.reset()
         activeStrokeOpacity = 1
         commandBuffer.commit()
+        historyStore.push(
+            MetalStrokeHistoryEntry(
+                sequence: HistorySequenceGenerator.next(),
+                layerId: activeLayerId,
+                snapshots: historySnapshots
+            )
+        )
+    }
+
+    func undo() {
+        guard let entry = historyStore.undo() else {
+            return
+        }
+        applyHistory(entry, useAfterTexture: false)
+    }
+
+    func redo() {
+        guard let entry = historyStore.redo() else {
+            return
+        }
+        applyHistory(entry, useAfterTexture: true)
     }
 
     private func normalizedDabOpacity(effectiveOpacity: Float, strokeOpacity: Float) -> Float {
@@ -349,6 +404,50 @@ final class MetalRenderer {
         descriptor.usage = [.shaderWrite, .shaderRead]
         descriptor.storageMode = .private
         return device.makeTexture(descriptor: descriptor)
+    }
+
+    private func makeHistoryTexture(width: Int, height: Int) -> MTLTexture? {
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .bgra8Unorm,
+            width: width,
+            height: height,
+            mipmapped: false
+        )
+        descriptor.usage = [.renderTarget, .shaderRead, .shaderWrite]
+        descriptor.storageMode = .private
+        return device.makeTexture(descriptor: descriptor)
+    }
+
+    private func copyTexture(_ source: MTLTexture, commandBuffer: MTLCommandBuffer) -> MTLTexture? {
+        guard let target = makeHistoryTexture(width: source.width, height: source.height),
+              let blit = commandBuffer.makeBlitCommandEncoder() else {
+            return nil
+        }
+        blit.copy(from: source, to: target)
+        blit.endEncoding()
+        return target
+    }
+
+    private func applyHistory(_ entry: MetalStrokeHistoryEntry, useAfterTexture: Bool) {
+        guard let tileStore = layerStore.tileStore(layerId: entry.layerId),
+              let commandBuffer = commandQueue.makeCommandBuffer() else {
+            return
+        }
+
+        for snapshot in entry.snapshots {
+            let tile = tileStore.tile(forExistingOrNew: snapshot.coord)
+            let source = useAfterTexture ? snapshot.afterTexture : snapshot.beforeTexture
+            guard let blit = commandBuffer.makeBlitCommandEncoder() else {
+                continue
+            }
+            blit.copy(from: source, to: tile.texture)
+            blit.endEncoding()
+        }
+
+        tileStore.markDirty(entry.snapshots.map(\.coord))
+        strokeTileStore.reset()
+        clearCompositeTexture()
+        commandBuffer.commit()
     }
 
     private func compositeTiles(commandBuffer: MTLCommandBuffer, target: MTLTexture) {

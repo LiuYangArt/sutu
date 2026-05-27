@@ -7,6 +7,8 @@ struct CanvasHostView: UIViewRepresentable {
     let layerStateGeneration: Int
     let clearLayerGeneration: Int
     let benchmarkGeneration: Int
+    let undoGeneration: Int
+    let redoGeneration: Int
     @Binding var metrics: CanvasMetrics
 
     func makeUIView(context: Context) -> SutuMetalCanvasView {
@@ -24,5 +26,7 @@ struct CanvasHostView: UIViewRepresentable {
         uiView.syncLayersIfNeeded(layers: layers, activeLayerId: activeLayerId, generation: layerStateGeneration)
         uiView.clearActiveLayerIfNeeded(clearLayerGeneration: clearLayerGeneration)
         uiView.runBenchmarkIfNeeded(benchmarkGeneration: benchmarkGeneration)
+        uiView.undoIfNeeded(undoGeneration: undoGeneration)
+        uiView.redoIfNeeded(redoGeneration: redoGeneration)
     }
 }
