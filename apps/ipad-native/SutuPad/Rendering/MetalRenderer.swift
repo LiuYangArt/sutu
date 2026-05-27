@@ -29,6 +29,8 @@ private struct BrushUniforms {
 private struct PresentUniforms {
     var canvasSize: SIMD2<Float>
     var drawableSize: SIMD2<Float>
+    var zoom: Float
+    var offset: SIMD2<Float>
 }
 
 private struct TileCompositeUniforms {
@@ -57,6 +59,8 @@ final class MetalRenderer {
     private let strokeTileStore: MetalTileStore
     private var compositeTexture: MTLTexture?
     private var drawableSize = CGSize.zero
+    private var viewScale: CGFloat = 1
+    private var canvasTransform = CanvasTransform()
     private var stats = TileDrawStats()
     private var activeStrokeOpacity: Float = 1
 
@@ -92,6 +96,11 @@ final class MetalRenderer {
 
     func resize(viewSize: CGSize, scale: CGFloat) {
         drawableSize = CGSize(width: viewSize.width * scale, height: viewSize.height * scale)
+        viewScale = scale
+    }
+
+    func setCanvasTransform(_ transform: CanvasTransform) {
+        canvasTransform = transform
     }
 
     func clearActiveLayer() {
@@ -272,7 +281,9 @@ final class MetalRenderer {
 
         var uniforms = PresentUniforms(
             canvasSize: SIMD2(Float(canvasSize.width), Float(canvasSize.height)),
-            drawableSize: SIMD2(Float(drawable.texture.width), Float(drawable.texture.height))
+            drawableSize: SIMD2(Float(drawable.texture.width), Float(drawable.texture.height)),
+            zoom: Float(canvasTransform.zoom),
+            offset: SIMD2(Float(canvasTransform.offset.x * viewScale), Float(canvasTransform.offset.y * viewScale))
         )
 
         encoder.setRenderPipelineState(presentPipeline)

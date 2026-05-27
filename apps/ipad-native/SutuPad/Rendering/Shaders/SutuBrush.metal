@@ -21,6 +21,8 @@ struct BrushUniforms {
 struct PresentUniforms {
     float2 canvasSize;
     float2 drawableSize;
+    float zoom;
+    float2 offset;
 };
 
 struct TileCompositeUniforms {
@@ -183,8 +185,12 @@ vertex PresentVertexOut presentVertex(uint vertexId [[vertex_id]], constant Pres
     }
 
     float2 local = quadCorners[vertexId];
+    float2 drawableOffset = float2(
+        uniforms.offset.x / max(uniforms.drawableSize.x, 1.0) * 2.0,
+        -uniforms.offset.y / max(uniforms.drawableSize.y, 1.0) * 2.0
+    );
     PresentVertexOut out;
-    out.position = float4(local * extent, 0.0, 1.0);
+    out.position = float4(local * extent * uniforms.zoom + drawableOffset, 0.0, 1.0);
     out.uv = float2((local.x + 1.0) * 0.5, (1.0 - local.y) * 0.5);
     return out;
 }

@@ -18,6 +18,7 @@ final class CanvasController {
     private var predictedSampleCount = 0
     private var previousBrushSample: BrushSample?
     private var lastBenchmark: TileBenchmarkResult?
+    private var canvasTransform = CanvasTransform()
 
     init(view: MTKView) {
         activeLayerId = layerModels[0].id
@@ -33,6 +34,11 @@ final class CanvasController {
 
     func resize(viewSize: CGSize, scale: CGFloat) {
         renderer.resize(viewSize: viewSize, scale: scale)
+    }
+
+    func setCanvasTransform(_ transform: CanvasTransform) {
+        canvasTransform = transform
+        renderer.setCanvasTransform(transform)
     }
 
     func clearActiveLayer() {
@@ -100,11 +106,11 @@ final class CanvasController {
         }
 
         let canvasSize = Self.a4CanvasSize
-        let scale = min(viewSize.width / canvasSize.width, viewSize.height / canvasSize.height)
-        let displayedSize = CGSize(width: canvasSize.width * scale, height: canvasSize.height * scale)
-        let origin = CGPoint(x: (viewSize.width - displayedSize.width) * 0.5, y: (viewSize.height - displayedSize.height) * 0.5)
-        let canvasX = (sample.location.x - origin.x) / scale
-        let canvasY = (sample.location.y - origin.y) / scale
+        guard let point = canvasTransform.canvasPoint(from: sample.location, viewSize: viewSize, canvasSize: canvasSize) else {
+            return nil
+        }
+        let canvasX = point.x
+        let canvasY = point.y
 
         guard canvasX >= 0, canvasY >= 0, canvasX <= canvasSize.width, canvasY <= canvasSize.height else {
             return nil
