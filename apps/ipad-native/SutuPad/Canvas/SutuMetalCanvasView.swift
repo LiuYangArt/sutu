@@ -7,6 +7,7 @@ final class SutuMetalCanvasView: MTKView, MTKViewDelegate {
 
     private let inputController = PencilInputController()
     private var lastClearGeneration = 0
+    private var lastBenchmarkGeneration = 0
 
     init() {
         guard let device = MTLCreateSystemDefaultDevice() else {
@@ -37,6 +38,15 @@ final class SutuMetalCanvasView: MTKView, MTKViewDelegate {
         }
         lastClearGeneration = clearGeneration
         controller.clearCanvas()
+    }
+
+    func runBenchmarkIfNeeded(benchmarkGeneration: Int) {
+        guard benchmarkGeneration != lastBenchmarkGeneration else {
+            return
+        }
+        lastBenchmarkGeneration = benchmarkGeneration
+        controller.runTileBenchmark()
+        metricsHandler?(controller.drawFrame())
     }
 
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {

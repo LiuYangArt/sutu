@@ -3,6 +3,7 @@ import SwiftUI
 struct CanvasHostView: UIViewRepresentable {
     let brushSize: Float
     let clearGeneration: Int
+    let benchmarkGeneration: Int
     @Binding var metrics: CanvasMetrics
 
     func makeUIView(context: Context) -> SutuMetalCanvasView {
@@ -18,5 +19,6 @@ struct CanvasHostView: UIViewRepresentable {
     func updateUIView(_ uiView: SutuMetalCanvasView, context: Context) {
         uiView.controller.brushSize = brushSize
         uiView.clearCanvasIfNeeded(clearGeneration: clearGeneration)
+        uiView.runBenchmarkIfNeeded(benchmarkGeneration: benchmarkGeneration)
     }
 }

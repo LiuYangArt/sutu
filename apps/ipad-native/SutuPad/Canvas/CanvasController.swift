@@ -14,6 +14,7 @@ final class CanvasController {
     private var lastPressure: Float = 0
     private var predictedSampleCount = 0
     private var previousBrushSample: BrushSample?
+    private var lastBenchmark: TileBenchmarkResult?
 
     init(view: MTKView) {
         renderer = MetalRenderer(view: view, canvasSize: Self.a4CanvasSize)
@@ -25,6 +26,9 @@ final class CanvasController {
 
     func clearCanvas() {
         renderer.clearCanvas()
+        totalSamples = 0
+        predictedSampleCount = 0
+        lastBenchmark = nil
     }
 
     func draw(samples: [PencilSample], predictedSamples: [PencilSample], in viewSize: CGSize) {
@@ -41,6 +45,12 @@ final class CanvasController {
         previousBrushSample = nil
     }
 
+    func runTileBenchmark() {
+        previousBrushSample = nil
+        lastBenchmark = renderer.runTileBenchmark(brushSize: brushSize)
+        totalSamples += lastBenchmark?.sampleCount ?? 0
+    }
+
     func drawFrame() -> CanvasMetrics {
         let frameTime = renderer.drawFrame()
         frameTimes.append(frameTime)
@@ -48,12 +58,18 @@ final class CanvasController {
             frameTimes.removeFirst(frameTimes.count - 120)
         }
         let average = frameTimes.reduce(0, +) / Double(max(frameTimes.count, 1))
+        let tileStats = renderer.tileStats()
         return CanvasMetrics(
             frameTimeMs: frameTime,
             averageFrameTimeMs: average,
             totalSamples: totalSamples,
             lastPressure: lastPressure,
-            predictedSamples: predictedSampleCount
+            predictedSamples: predictedSampleCount,
+            dirtyTileCount: tileStats.dirtyTileCount,
+            lastAffectedTileCount: tileStats.lastAffectedTileCount,
+            lastTileDrawCount: tileStats.lastTileDrawCount,
+            totalTileDrawCount: tileStats.totalTileDrawCount,
+            benchmark: lastBenchmark
         )
     }
 

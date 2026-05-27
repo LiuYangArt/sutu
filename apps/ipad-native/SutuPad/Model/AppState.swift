@@ -4,10 +4,15 @@ import Observation
 final class AppState {
     var brushSize: Float = 18
     var clearGeneration: Int = 0
+    var benchmarkGeneration: Int = 0
     var metrics = CanvasMetrics()
 
     func requestClearCanvas() {
         clearGeneration += 1
+    }
+
+    func requestTileBenchmark() {
+        benchmarkGeneration += 1
     }
 }
 
@@ -17,4 +22,18 @@ struct CanvasMetrics: Equatable {
     var totalSamples: Int = 0
     var lastPressure: Float = 0
     var predictedSamples: Int = 0
+    var dirtyTileCount: Int = 0
+    var lastAffectedTileCount: Int = 0
+    var lastTileDrawCount: Int = 0
+    var totalTileDrawCount: Int = 0
+    var benchmark: TileBenchmarkResult?
+}
+
+struct TileBenchmarkResult: Equatable {
+    var elapsedMs: Double
+    var frameTimeMs: Double
+    var sampleCount: Int
+    var affectedTileCount: Int
+    var tileDrawCount: Int
+    var dirtyTileCount: Int
 }

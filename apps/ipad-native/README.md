@@ -53,7 +53,21 @@ Manual Xcode path:
 3. Pressure affects radius and opacity.
 4. Brush size slider.
 5. Clear canvas button.
-6. Basic frame/input metrics HUD.
+6. Tile-native renderer foundation with `512 x 512` lazy tile allocation.
+7. Synthetic tile benchmark button and tile/frame HUD.
+
+## Current Device Baseline
+
+The tile renderer slice passed physical iPad verification on 2026-05-27 after fixing a tile-composite Y-axis regression.
+
+Observed baseline on device:
+
+1. `Frame`: `0.07 ms`
+2. `Avg`: `1.00 ms`
+3. `Bench`: `5.57 ms`
+4. `Bench frame`: `1.34 ms`
+5. `Bench tiles`: `20/20`
+6. `Bench samples`: `720`
 
 ## First Spike Notes
 
@@ -61,3 +75,7 @@ The first physical iPad spike passed on 2026-05-25. Two early rendering issues w
 
 1. The Metal present pass must not vertically mirror the canvas texture.
 2. Fast strokes need distance-based dab placement plus matching Swift/Metal per-dab uniform layout; use an `MTLBuffer` for larger dab batches.
+
+The first tile-native follow-up on 2026-05-27 added another guardrail:
+
+3. If strokes break at tile seams or drift away from the Pencil tip after enabling tiling, inspect tile composite UV orientation before changing input mapping or dab interpolation.

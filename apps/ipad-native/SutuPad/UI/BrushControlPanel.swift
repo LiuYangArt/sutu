@@ -4,6 +4,7 @@ struct BrushControlPanel: View {
     @Binding var brushSize: Float
     let metrics: CanvasMetrics
     let clearAction: () -> Void
+    let benchmarkAction: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -11,6 +12,8 @@ struct BrushControlPanel: View {
                 Text("SutuPad")
                     .font(.headline)
                 Spacer()
+                Button("Benchmark", action: benchmarkAction)
+                    .buttonStyle(.bordered)
                 Button("Clear", action: clearAction)
                     .buttonStyle(.borderedProminent)
             }
@@ -32,6 +35,15 @@ struct BrushControlPanel: View {
                 metricRow("Samples", "\(metrics.totalSamples)")
                 metricRow("Pressure", String(format: "%.2f", metrics.lastPressure))
                 metricRow("Predicted", "\(metrics.predictedSamples)")
+                metricRow("Dirty tiles", "\(metrics.dirtyTileCount)")
+                metricRow("Last tiles", "\(metrics.lastAffectedTileCount)")
+                metricRow("Tile draws", "\(metrics.totalTileDrawCount)")
+                if let benchmark = metrics.benchmark {
+                    metricRow("Bench", String(format: "%.2f ms", benchmark.elapsedMs))
+                    metricRow("Bench frame", String(format: "%.2f ms", benchmark.frameTimeMs))
+                    metricRow("Bench tiles", "\(benchmark.affectedTileCount)/\(benchmark.dirtyTileCount)")
+                    metricRow("Bench samples", "\(benchmark.sampleCount)")
+                }
             }
             .font(.caption.monospacedDigit())
             .foregroundStyle(.secondary)

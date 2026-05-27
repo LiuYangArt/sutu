@@ -35,4 +35,13 @@ targets:
         CODE_SIGN_STYLE: Automatic
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     scheme:
-      testTargets: []
+      testTargets:
+        - SutuPadTests
+
+  SutuPadTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: SutuPadTests
+    dependencies:
+      - target: SutuPad

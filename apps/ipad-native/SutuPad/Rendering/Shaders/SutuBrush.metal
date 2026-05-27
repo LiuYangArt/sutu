@@ -9,6 +9,8 @@ struct BrushSampleUniform {
 
 struct BrushUniforms {
     float2 canvasSize;
+    float2 tileOrigin;
+    float2 tileSize;
     float brushSize;
     float opacity;
 };
@@ -16,6 +18,12 @@ struct BrushUniforms {
 struct PresentUniforms {
     float2 canvasSize;
     float2 drawableSize;
+};
+
+struct TileCompositeUniforms {
+    float2 canvasSize;
+    float2 tileOrigin;
+    float2 tileSize;
 };
 
 struct BrushVertexOut {
@@ -50,9 +58,10 @@ vertex BrushVertexOut brushVertex(
     float radius = max(1.0, uniforms.brushSize * (0.25 + pressure * 0.75));
     float2 local = quadCorners[vertexId];
     float2 pixelPosition = sample.position + local * radius;
+    float2 tilePosition = pixelPosition - uniforms.tileOrigin;
     float2 clip = float2(
-        pixelPosition.x / uniforms.canvasSize.x * 2.0 - 1.0,
-        1.0 - pixelPosition.y / uniforms.canvasSize.y * 2.0
+        tilePosition.x / uniforms.tileSize.x * 2.0 - 1.0,
+        1.0 - tilePosition.y / uniforms.tileSize.y * 2.0
     );
 
     BrushVertexOut out;
@@ -61,6 +70,30 @@ vertex BrushVertexOut brushVertex(
     out.pressure = pressure;
     out.isPredicted = sample.isPredicted;
     return out;
+}
+
+vertex PresentVertexOut tileCompositeVertex(
+    uint vertexId [[vertex_id]],
+    constant TileCompositeUniforms& uniforms [[buffer(1)]])
+{
+    float2 local = quadCorners[vertexId];
+    float2 tilePixel = (local + 1.0) * 0.5 * uniforms.tileSize;
+    float2 canvasPixel = uniforms.tileOrigin + tilePixel;
+    float2 clip = float2(
+        canvasPixel.x / uniforms.canvasSize.x * 2.0 - 1.0,
+        1.0 - canvasPixel.y / uniforms.canvasSize.y * 2.0
+    );
+
+    PresentVertexOut out;
+    out.position = float4(clip, 0.0, 1.0);
+    out.uv = float2((local.x + 1.0) * 0.5, (local.y + 1.0) * 0.5);
+    return out;
+}
+
+fragment float4 tileCompositeFragment(PresentVertexOut in [[stage_in]], texture2d<float> tileTexture [[texture(0)]])
+{
+    constexpr sampler tileSampler(address::clamp_to_edge, filter::nearest);
+    return tileTexture.sample(tileSampler, in.uv);
 }
 
 fragment float4 brushFragment(BrushVertexOut in [[stage_in]], constant BrushUniforms& uniforms [[buffer(1)]])

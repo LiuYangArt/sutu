@@ -10,6 +10,7 @@ struct RootView: View {
             CanvasHostView(
                 brushSize: appState.brushSize,
                 clearGeneration: appState.clearGeneration,
+                benchmarkGeneration: appState.benchmarkGeneration,
                 metrics: $appState.metrics
             )
             .ignoresSafeArea()
@@ -17,7 +18,8 @@ struct RootView: View {
             BrushControlPanel(
                 brushSize: $appState.brushSize,
                 metrics: appState.metrics,
-                clearAction: appState.requestClearCanvas
+                clearAction: appState.requestClearCanvas,
+                benchmarkAction: appState.requestTileBenchmark
             )
             .padding(20)
         }

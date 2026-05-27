@@ -16,16 +16,33 @@
 		5D64693CEA4510DF9850679B /* CanvasHostView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9589F65F3053E0CCD8206E5D /* CanvasHostView.swift */; };
 		619B815B63F97273A19DF6CA /* BrushControlPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4D707DE3F2D940F47D4DB1E /* BrushControlPanel.swift */; };
 		61EB8E29E74AF4A8CB7CDAEE /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E23EF879A6AAEB8741DAB25 /* AppState.swift */; };
+		7593132237D2C2E19C58F9CB /* TileGridTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15717739D2CEB27F046DD7F6 /* TileGridTests.swift */; };
 		9AB2779A9899E8344F64BA65 /* SutuPadApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7BEA21E7B79B2E1835225BC /* SutuPadApp.swift */; };
+		BE8188EBC6FB92871A4BB082 /* MetalTileStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB7798894C0BBAC0E2C6EE5E /* MetalTileStore.swift */; };
+		C69AA40D0E91006FF4A25214 /* TileGrid.swift in Sources */ = {isa = PBXBuildFile; fileRef = B598199B40E6FB2756F64C45 /* TileGrid.swift */; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		5869C9F6308C9A0BFBAC1014 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = E2FD216E5CC5CBE71CFE78FB /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 627BA90EA714E7F3D6A6812C;
+			remoteInfo = SutuPad;
+		};
+/* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
 		09EB0AF122E15ADFF526503D /* MetalRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetalRenderer.swift; sourceTree = "<group>"; };
+		15717739D2CEB27F046DD7F6 /* TileGridTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TileGridTests.swift; sourceTree = "<group>"; };
 		254BA3DE5EA0C0528504FFD8 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		31F4FC264F4EFDD168AAE026 /* SutuPadTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = SutuPadTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		4CD3B93B791E9AE76FE62058 /* SutuPad.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = SutuPad.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		5E23EF879A6AAEB8741DAB25 /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppState.swift; sourceTree = "<group>"; };
 		765A94B88FC7AACE257A3915 /* SutuBrush.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = SutuBrush.metal; sourceTree = "<group>"; };
 		9589F65F3053E0CCD8206E5D /* CanvasHostView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanvasHostView.swift; sourceTree = "<group>"; };
+		AB7798894C0BBAC0E2C6EE5E /* MetalTileStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetalTileStore.swift; sourceTree = "<group>"; };
+		B598199B40E6FB2756F64C45 /* TileGrid.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TileGrid.swift; sourceTree = "<group>"; };
 		B7BEA21E7B79B2E1835225BC /* SutuPadApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SutuPadApp.swift; sourceTree = "<group>"; };
 		B86FE0C1FAA5F06D5961F7FA /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
 		C191B53BCD52BFD0BD69F457 /* PencilInputController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PencilInputController.swift; sourceTree = "<group>"; };
@@ -41,6 +58,14 @@
 				765A94B88FC7AACE257A3915 /* SutuBrush.metal */,
 			);
 			path = Shaders;
+			sourceTree = "<group>";
+		};
+		69EC2C187F936F4CE0D1C97D /* SutuPadTests */ = {
+			isa = PBXGroup;
+			children = (
+				15717739D2CEB27F046DD7F6 /* TileGridTests.swift */,
+			);
+			path = SutuPadTests;
 			sourceTree = "<group>";
 		};
 		787CED264E6504BAE51283E2 /* SutuPad */ = {
@@ -77,6 +102,7 @@
 			isa = PBXGroup;
 			children = (
 				4CD3B93B791E9AE76FE62058 /* SutuPad.app */,
+				31F4FC264F4EFDD168AAE026 /* SutuPadTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -96,6 +122,8 @@
 			isa = PBXGroup;
 			children = (
 				09EB0AF122E15ADFF526503D /* MetalRenderer.swift */,
+				AB7798894C0BBAC0E2C6EE5E /* MetalTileStore.swift */,
+				B598199B40E6FB2756F64C45 /* TileGrid.swift */,
 				547AB632CEB3F5B5C6D6247D /* Shaders */,
 			);
 			path = Rendering;
@@ -113,6 +141,7 @@
 			isa = PBXGroup;
 			children = (
 				787CED264E6504BAE51283E2 /* SutuPad */,
+				69EC2C187F936F4CE0D1C97D /* SutuPadTests */,
 				B9A8FC634D1E31CFE4A9EEAC /* Products */,
 			);
 			sourceTree = "<group>";
@@ -136,6 +165,24 @@
 			productName = SutuPad;
 			productReference = 4CD3B93B791E9AE76FE62058 /* SutuPad.app */;
 			productType = "com.apple.product-type.application";
+		};
+		71E07E929DB331855FA435D1 /* SutuPadTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 6C5E9A29E2A124640FFE733C /* Build configuration list for PBXNativeTarget "SutuPadTests" */;
+			buildPhases = (
+				99A1EFEE76DF96BA45D67A0B /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				864BA53755814F26CFE775B8 /* PBXTargetDependency */,
+			);
+			name = SutuPadTests;
+			packageProductDependencies = (
+			);
+			productName = SutuPadTests;
+			productReference = 31F4FC264F4EFDD168AAE026 /* SutuPadTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
 		};
 /* End PBXNativeTarget section */
 
@@ -167,6 +214,7 @@
 			projectRoot = "";
 			targets = (
 				627BA90EA714E7F3D6A6812C /* SutuPad */,
+				71E07E929DB331855FA435D1 /* SutuPadTests */,
 			);
 		};
 /* End PBXProject section */
@@ -181,15 +229,33 @@
 				24F15CEDB44B1790B8981B02 /* CanvasController.swift in Sources */,
 				5D64693CEA4510DF9850679B /* CanvasHostView.swift in Sources */,
 				2C8B8E7CAEB0E9752EB4DF90 /* MetalRenderer.swift in Sources */,
+				BE8188EBC6FB92871A4BB082 /* MetalTileStore.swift in Sources */,
 				23FBF7147A87488ECB92454A /* PencilInputController.swift in Sources */,
 				4965A44018C3C14AE49EA1EA /* RootView.swift in Sources */,
 				36D41492BEB1FEA0D130BC64 /* SutuBrush.metal in Sources */,
 				3BE9D8FF1B6F593D9C1191C4 /* SutuMetalCanvasView.swift in Sources */,
 				9AB2779A9899E8344F64BA65 /* SutuPadApp.swift in Sources */,
+				C69AA40D0E91006FF4A25214 /* TileGrid.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		99A1EFEE76DF96BA45D67A0B /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				7593132237D2C2E19C58F9CB /* TileGridTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		864BA53755814F26CFE775B8 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 627BA90EA714E7F3D6A6812C /* SutuPad */;
+			targetProxy = 5869C9F6308C9A0BFBAC1014 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		13CA55E2B5D21381497C41DC /* Debug */ = {
@@ -295,6 +361,22 @@
 			};
 			name = Release;
 		};
+		B642681F4BC277F2AA4DACC5 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.sutu.SutuPadTests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/SutuPad.app/SutuPad";
+			};
+			name = Debug;
+		};
 		D89CAB42EC4DAE2DF477E0B3 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -353,6 +435,22 @@
 			};
 			name = Release;
 		};
+		DC1A6136A74FB66927074A2F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.sutu.SutuPadTests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/SutuPad.app/SutuPad";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -361,6 +459,15 @@
 			buildConfigurations = (
 				13CA55E2B5D21381497C41DC /* Debug */,
 				80A3299124B97202F6A531DB /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		6C5E9A29E2A124640FFE733C /* Build configuration list for PBXNativeTarget "SutuPadTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B642681F4BC277F2AA4DACC5 /* Debug */,
+				DC1A6136A74FB66927074A2F /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
