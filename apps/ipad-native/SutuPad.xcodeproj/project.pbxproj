@@ -10,19 +10,24 @@
 		23FBF7147A87488ECB92454A /* PencilInputController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C191B53BCD52BFD0BD69F457 /* PencilInputController.swift */; };
 		24F15CEDB44B1790B8981B02 /* CanvasController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9AB87BD1BE17B6DC0F48362 /* CanvasController.swift */; };
 		2C8B8E7CAEB0E9752EB4DF90 /* MetalRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09EB0AF122E15ADFF526503D /* MetalRenderer.swift */; };
+		33B420E95EA344B041CAD765 /* LayerModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0ED3BC9D350C7D2203FD59EF /* LayerModel.swift */; };
 		36D41492BEB1FEA0D130BC64 /* SutuBrush.metal in Sources */ = {isa = PBXBuildFile; fileRef = 765A94B88FC7AACE257A3915 /* SutuBrush.metal */; };
 		3BE9D8FF1B6F593D9C1191C4 /* SutuMetalCanvasView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F972085D1A347366C040823B /* SutuMetalCanvasView.swift */; };
 		48D484995EE652C736E2E0D5 /* BrushSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = C65E2F0BE15644FA9972DAB2 /* BrushSettings.swift */; };
 		4965A44018C3C14AE49EA1EA /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B86FE0C1FAA5F06D5961F7FA /* RootView.swift */; };
 		5D64693CEA4510DF9850679B /* CanvasHostView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9589F65F3053E0CCD8206E5D /* CanvasHostView.swift */; };
 		619B815B63F97273A19DF6CA /* BrushControlPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4D707DE3F2D940F47D4DB1E /* BrushControlPanel.swift */; };
+		61DFB86214C7E234853565C2 /* DocumentModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B21B8FC7CA1AAF05B57CE7BE /* DocumentModelTests.swift */; };
 		61EB8E29E74AF4A8CB7CDAEE /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E23EF879A6AAEB8741DAB25 /* AppState.swift */; };
 		7593132237D2C2E19C58F9CB /* TileGridTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15717739D2CEB27F046DD7F6 /* TileGridTests.swift */; };
+		8B3A4C731AEC1BECCD2A69CC /* DocumentModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E9D390D7287F1D6299AF5B5 /* DocumentModel.swift */; };
 		903F7AE10F3D5C6A393F2FE9 /* BrushPressureMapperTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B284624F5D6C7A0247DFC65 /* BrushPressureMapperTests.swift */; };
 		9AB2779A9899E8344F64BA65 /* SutuPadApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7BEA21E7B79B2E1835225BC /* SutuPadApp.swift */; };
+		B7E15EF17A076831A90E2860 /* LayerPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2FDABA0C568697B5B4498983 /* LayerPanel.swift */; };
 		BE8188EBC6FB92871A4BB082 /* MetalTileStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB7798894C0BBAC0E2C6EE5E /* MetalTileStore.swift */; };
 		C69AA40D0E91006FF4A25214 /* TileGrid.swift in Sources */ = {isa = PBXBuildFile; fileRef = B598199B40E6FB2756F64C45 /* TileGrid.swift */; };
 		E00DF31A0FB08FD6EC00A72D /* HsvColorPicker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10E80CD414572FD8DA6DDEEC /* HsvColorPicker.swift */; };
+		F0CC565772D7711F22C88480 /* MetalLayerStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E9EF31F76658D030CADD822 /* MetalLayerStore.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -37,16 +42,21 @@
 
 /* Begin PBXFileReference section */
 		09EB0AF122E15ADFF526503D /* MetalRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetalRenderer.swift; sourceTree = "<group>"; };
+		0ED3BC9D350C7D2203FD59EF /* LayerModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LayerModel.swift; sourceTree = "<group>"; };
 		10E80CD414572FD8DA6DDEEC /* HsvColorPicker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HsvColorPicker.swift; sourceTree = "<group>"; };
 		15717739D2CEB27F046DD7F6 /* TileGridTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TileGridTests.swift; sourceTree = "<group>"; };
+		1E9EF31F76658D030CADD822 /* MetalLayerStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetalLayerStore.swift; sourceTree = "<group>"; };
 		254BA3DE5EA0C0528504FFD8 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		2FDABA0C568697B5B4498983 /* LayerPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LayerPanel.swift; sourceTree = "<group>"; };
 		31F4FC264F4EFDD168AAE026 /* SutuPadTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = SutuPadTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		4B284624F5D6C7A0247DFC65 /* BrushPressureMapperTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrushPressureMapperTests.swift; sourceTree = "<group>"; };
 		4CD3B93B791E9AE76FE62058 /* SutuPad.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = SutuPad.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		5E23EF879A6AAEB8741DAB25 /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppState.swift; sourceTree = "<group>"; };
 		765A94B88FC7AACE257A3915 /* SutuBrush.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; path = SutuBrush.metal; sourceTree = "<group>"; };
+		7E9D390D7287F1D6299AF5B5 /* DocumentModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DocumentModel.swift; sourceTree = "<group>"; };
 		9589F65F3053E0CCD8206E5D /* CanvasHostView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CanvasHostView.swift; sourceTree = "<group>"; };
 		AB7798894C0BBAC0E2C6EE5E /* MetalTileStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetalTileStore.swift; sourceTree = "<group>"; };
+		B21B8FC7CA1AAF05B57CE7BE /* DocumentModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DocumentModelTests.swift; sourceTree = "<group>"; };
 		B598199B40E6FB2756F64C45 /* TileGrid.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TileGrid.swift; sourceTree = "<group>"; };
 		B7BEA21E7B79B2E1835225BC /* SutuPadApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SutuPadApp.swift; sourceTree = "<group>"; };
 		B86FE0C1FAA5F06D5961F7FA /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
@@ -70,6 +80,7 @@
 			isa = PBXGroup;
 			children = (
 				4B284624F5D6C7A0247DFC65 /* BrushPressureMapperTests.swift */,
+				B21B8FC7CA1AAF05B57CE7BE /* DocumentModelTests.swift */,
 				15717739D2CEB27F046DD7F6 /* TileGridTests.swift */,
 			);
 			path = SutuPadTests;
@@ -102,6 +113,7 @@
 			children = (
 				D4D707DE3F2D940F47D4DB1E /* BrushControlPanel.swift */,
 				10E80CD414572FD8DA6DDEEC /* HsvColorPicker.swift */,
+				2FDABA0C568697B5B4498983 /* LayerPanel.swift */,
 			);
 			path = UI;
 			sourceTree = "<group>";
@@ -129,6 +141,7 @@
 		CAD0045D5F3DB1FF092F628D /* Rendering */ = {
 			isa = PBXGroup;
 			children = (
+				1E9EF31F76658D030CADD822 /* MetalLayerStore.swift */,
 				09EB0AF122E15ADFF526503D /* MetalRenderer.swift */,
 				AB7798894C0BBAC0E2C6EE5E /* MetalTileStore.swift */,
 				B598199B40E6FB2756F64C45 /* TileGrid.swift */,
@@ -142,6 +155,8 @@
 			children = (
 				5E23EF879A6AAEB8741DAB25 /* AppState.swift */,
 				C65E2F0BE15644FA9972DAB2 /* BrushSettings.swift */,
+				7E9D390D7287F1D6299AF5B5 /* DocumentModel.swift */,
+				0ED3BC9D350C7D2203FD59EF /* LayerModel.swift */,
 			);
 			path = Model;
 			sourceTree = "<group>";
@@ -238,7 +253,11 @@
 				48D484995EE652C736E2E0D5 /* BrushSettings.swift in Sources */,
 				24F15CEDB44B1790B8981B02 /* CanvasController.swift in Sources */,
 				5D64693CEA4510DF9850679B /* CanvasHostView.swift in Sources */,
+				8B3A4C731AEC1BECCD2A69CC /* DocumentModel.swift in Sources */,
 				E00DF31A0FB08FD6EC00A72D /* HsvColorPicker.swift in Sources */,
+				33B420E95EA344B041CAD765 /* LayerModel.swift in Sources */,
+				B7E15EF17A076831A90E2860 /* LayerPanel.swift in Sources */,
+				F0CC565772D7711F22C88480 /* MetalLayerStore.swift in Sources */,
 				2C8B8E7CAEB0E9752EB4DF90 /* MetalRenderer.swift in Sources */,
 				BE8188EBC6FB92871A4BB082 /* MetalTileStore.swift in Sources */,
 				23FBF7147A87488ECB92454A /* PencilInputController.swift in Sources */,
@@ -255,6 +274,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				903F7AE10F3D5C6A393F2FE9 /* BrushPressureMapperTests.swift in Sources */,
+				61DFB86214C7E234853565C2 /* DocumentModelTests.swift in Sources */,
 				7593132237D2C2E19C58F9CB /* TileGridTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -377,6 +397,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -451,6 +472,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				BUNDLE_LOADER = "$(TEST_HOST)";
+				GENERATE_INFOPLIST_FILE = YES;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",

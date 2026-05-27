@@ -3,13 +3,9 @@ import Observation
 @Observable
 final class AppState {
     var brushSettings = BrushSettings()
-    var clearGeneration: Int = 0
+    var document = DocumentModel()
     var benchmarkGeneration: Int = 0
     var metrics = CanvasMetrics()
-
-    func requestClearCanvas() {
-        clearGeneration += 1
-    }
 
     func requestTileBenchmark() {
         benchmarkGeneration += 1
@@ -29,6 +25,8 @@ struct CanvasMetrics: Equatable {
     var effectiveSize: Float = 0
     var effectiveOpacity: Float = 0
     var effectiveFlow: Float = 0
+    var activeLayerName: String = "Layer 1"
+    var layerCount: Int = 1
     var benchmark: TileBenchmarkResult?
 }
 

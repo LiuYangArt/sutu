@@ -217,6 +217,17 @@ apps/ipad-native/SutuPad
 
 目标：支持基础 raster layer，不做高级混合模式。
 
+状态：2026-05-27 已落地第一版基础 layer 链路。
+
+实现记录：
+
+1. 已新增 `LayerModel`、`DocumentModel`、`MetalLayerStore` 与 `LayerPanel`。
+2. active layer 绘制只写入当前 layer 的 tile store；隐藏或锁定 layer 不写入。
+3. present composite 已按 layer 顺序从底到顶执行 normal alpha composite，并接入 layer opacity / visibility。
+4. UI 已支持 add / delete / select / visibility / opacity / clear active layer / up / down。
+5. HUD 已增加 active layer 与 layer count；benchmark 明细已折叠显示。
+6. 已通过 iOS Simulator app build；真机仍需 Apple Pencil 手测确认层顺序、透明度与清空隔离。
+
 任务：
 
 1. 定义 `LayerModel` 与 `DocumentModel`。

@@ -9,6 +9,8 @@ final class CanvasController {
     var brushSettings = BrushSettings()
 
     private let renderer: MetalRenderer
+    private var layerModels = [LayerModel(name: "Layer 1")]
+    private var activeLayerId: String
     private var frameTimes: [Double] = []
     private var totalSamples = 0
     private var lastPressure: Float = 0
@@ -18,15 +20,23 @@ final class CanvasController {
     private var lastBenchmark: TileBenchmarkResult?
 
     init(view: MTKView) {
+        activeLayerId = layerModels[0].id
         renderer = MetalRenderer(view: view, canvasSize: Self.a4CanvasSize)
+        renderer.syncLayers(layerModels, activeLayerId: activeLayerId)
+    }
+
+    func syncLayers(_ layers: [LayerModel], activeLayerId: String) {
+        layerModels = layers
+        self.activeLayerId = activeLayerId
+        renderer.syncLayers(layers, activeLayerId: activeLayerId)
     }
 
     func resize(viewSize: CGSize, scale: CGFloat) {
         renderer.resize(viewSize: viewSize, scale: scale)
     }
 
-    func clearCanvas() {
-        renderer.clearCanvas()
+    func clearActiveLayer() {
+        renderer.clearActiveLayer()
         totalSamples = 0
         predictedSampleCount = 0
         lastBenchmark = nil
@@ -64,6 +74,7 @@ final class CanvasController {
         }
         let average = frameTimes.reduce(0, +) / Double(max(frameTimes.count, 1))
         let tileStats = renderer.tileStats()
+        let activeLayer = layerModels.first { $0.id == activeLayerId }
         return CanvasMetrics(
             frameTimeMs: frameTime,
             averageFrameTimeMs: average,
@@ -77,6 +88,8 @@ final class CanvasController {
             effectiveSize: lastEffectiveParameters.size,
             effectiveOpacity: lastEffectiveParameters.opacity,
             effectiveFlow: lastEffectiveParameters.flow,
+            activeLayerName: activeLayer?.name ?? "No layer",
+            layerCount: layerModels.count,
             benchmark: lastBenchmark
         )
     }

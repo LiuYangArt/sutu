@@ -2,7 +2,10 @@ import SwiftUI
 
 struct CanvasHostView: UIViewRepresentable {
     let brushSettings: BrushSettings
-    let clearGeneration: Int
+    let layers: [LayerModel]
+    let activeLayerId: String
+    let layerStateGeneration: Int
+    let clearLayerGeneration: Int
     let benchmarkGeneration: Int
     @Binding var metrics: CanvasMetrics
 
@@ -18,7 +21,8 @@ struct CanvasHostView: UIViewRepresentable {
 
     func updateUIView(_ uiView: SutuMetalCanvasView, context: Context) {
         uiView.controller.brushSettings = brushSettings
-        uiView.clearCanvasIfNeeded(clearGeneration: clearGeneration)
+        uiView.syncLayersIfNeeded(layers: layers, activeLayerId: activeLayerId, generation: layerStateGeneration)
+        uiView.clearActiveLayerIfNeeded(clearLayerGeneration: clearLayerGeneration)
         uiView.runBenchmarkIfNeeded(benchmarkGeneration: benchmarkGeneration)
     }
 }

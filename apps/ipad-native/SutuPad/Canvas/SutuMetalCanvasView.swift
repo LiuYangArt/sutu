@@ -6,7 +6,8 @@ final class SutuMetalCanvasView: MTKView, MTKViewDelegate {
     var metricsHandler: ((CanvasMetrics) -> Void)?
 
     private let inputController = PencilInputController()
-    private var lastClearGeneration = 0
+    private var lastLayerStateGeneration = -1
+    private var lastClearLayerGeneration = 0
     private var lastBenchmarkGeneration = 0
 
     init() {
@@ -25,19 +26,26 @@ final class SutuMetalCanvasView: MTKView, MTKViewDelegate {
         controller = CanvasController(view: self)
 
         controller.resize(viewSize: bounds.size, scale: contentScaleFactor)
-        controller.clearCanvas()
     }
 
     required init(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func clearCanvasIfNeeded(clearGeneration: Int) {
-        guard clearGeneration != lastClearGeneration else {
+    func syncLayersIfNeeded(layers: [LayerModel], activeLayerId: String, generation: Int) {
+        guard generation != lastLayerStateGeneration else {
             return
         }
-        lastClearGeneration = clearGeneration
-        controller.clearCanvas()
+        lastLayerStateGeneration = generation
+        controller.syncLayers(layers, activeLayerId: activeLayerId)
+    }
+
+    func clearActiveLayerIfNeeded(clearLayerGeneration: Int) {
+        guard clearLayerGeneration != lastClearLayerGeneration else {
+            return
+        }
+        lastClearLayerGeneration = clearLayerGeneration
+        controller.clearActiveLayer()
     }
 
     func runBenchmarkIfNeeded(benchmarkGeneration: Int) {

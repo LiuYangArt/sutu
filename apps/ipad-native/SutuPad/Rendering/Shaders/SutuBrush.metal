@@ -30,6 +30,10 @@ struct TileCompositeUniforms {
     float opacity;
 };
 
+struct StrokeCommitUniforms {
+    float opacity;
+};
+
 struct PresentVertexOut {
     float4 position [[position]];
     float2 uv;
@@ -62,19 +66,16 @@ vertex PresentVertexOut tileCompositeVertex(
     return out;
 }
 
-vertex PresentVertexOut tileCommitVertex(uint vertexId [[vertex_id]])
-{
-    float2 local = quadCorners[vertexId];
-    PresentVertexOut out;
-    out.position = float4(local.x, -local.y, 0.0, 1.0);
-    out.uv = float2((local.x + 1.0) * 0.5, (local.y + 1.0) * 0.5);
-    return out;
-}
-
-fragment float4 tileCompositeFragment(PresentVertexOut in [[stage_in]], texture2d<float> tileTexture [[texture(0)]])
+fragment float4 tileCompositeFragment(
+    PresentVertexOut in [[stage_in]],
+    constant TileCompositeUniforms& uniforms [[buffer(1)]],
+    texture2d<float> tileTexture [[texture(0)]])
 {
     constexpr sampler tileSampler(address::clamp_to_edge, filter::nearest);
-    return tileTexture.sample(tileSampler, in.uv);
+    float4 color = tileTexture.sample(tileSampler, in.uv);
+    float opacity = clamp(uniforms.opacity, 0.0, 1.0);
+    float alpha = color.a * opacity;
+    return float4(color.rgb * alpha, alpha);
 }
 
 fragment float4 strokeCompositeFragment(
@@ -138,6 +139,35 @@ kernel void brushCompute(
     }
 
     outTexture.write(color, gid);
+}
+
+kernel void strokeCommitCompute(
+    texture2d<float, access::read> layerTexture [[texture(0)]],
+    texture2d<float, access::read> strokeTexture [[texture(1)]],
+    texture2d<float, access::write> outTexture [[texture(2)]],
+    constant StrokeCommitUniforms& uniforms [[buffer(0)]],
+    uint2 gid [[thread_position_in_grid]])
+{
+    if (gid.x >= outTexture.get_width() || gid.y >= outTexture.get_height()) {
+        return;
+    }
+
+    float4 dst = layerTexture.read(gid);
+    float4 src = strokeTexture.read(gid);
+    float srcAlpha = clamp(src.a * uniforms.opacity, 0.0, 1.0);
+    if (srcAlpha <= 0.0001) {
+        outTexture.write(dst, gid);
+        return;
+    }
+
+    float dstAlpha = dst.a;
+    float outAlpha = srcAlpha + dstAlpha * (1.0 - srcAlpha);
+    float3 outRgb = float3(0.0);
+    if (outAlpha > 0.0001) {
+        outRgb = (src.rgb * srcAlpha + dst.rgb * dstAlpha * (1.0 - srcAlpha)) / outAlpha;
+    }
+
+    outTexture.write(float4(clamp(outRgb, 0.0, 1.0), outAlpha), gid);
 }
 
 vertex PresentVertexOut presentVertex(uint vertexId [[vertex_id]], constant PresentUniforms& uniforms [[buffer(1)]])

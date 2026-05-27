@@ -3,7 +3,6 @@ import SwiftUI
 struct BrushControlPanel: View {
     @Binding var brushSettings: BrushSettings
     let metrics: CanvasMetrics
-    let clearAction: () -> Void
     let benchmarkAction: () -> Void
 
     var body: some View {
@@ -14,8 +13,6 @@ struct BrushControlPanel: View {
                 Spacer()
                 Button("Benchmark", action: benchmarkAction)
                     .buttonStyle(.bordered)
-                Button("Clear", action: clearAction)
-                    .buttonStyle(.borderedProminent)
             }
 
             VStack(alignment: .leading, spacing: 6) {
@@ -47,14 +44,23 @@ struct BrushControlPanel: View {
                 metricRow("Eff size", String(format: "%.1f", metrics.effectiveSize))
                 metricRow("Eff opacity", String(format: "%.2f", metrics.effectiveOpacity))
                 metricRow("Eff flow", String(format: "%.2f", metrics.effectiveFlow))
+                metricRow("Active layer", metrics.activeLayerName)
+                metricRow("Layers", "\(metrics.layerCount)")
                 metricRow("Dirty tiles", "\(metrics.dirtyTileCount)")
                 metricRow("Last tiles", "\(metrics.lastAffectedTileCount)")
                 metricRow("Tile draws", "\(metrics.totalTileDrawCount)")
                 if let benchmark = metrics.benchmark {
-                    metricRow("Bench", String(format: "%.2f ms", benchmark.elapsedMs))
-                    metricRow("Bench frame", String(format: "%.2f ms", benchmark.frameTimeMs))
-                    metricRow("Bench tiles", "\(benchmark.affectedTileCount)/\(benchmark.dirtyTileCount)")
-                    metricRow("Bench samples", "\(benchmark.sampleCount)")
+                    GridRow {
+                        DisclosureGroup("Benchmark") {
+                            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
+                                metricRow("Bench", String(format: "%.2f ms", benchmark.elapsedMs))
+                                metricRow("Bench frame", String(format: "%.2f ms", benchmark.frameTimeMs))
+                                metricRow("Bench tiles", "\(benchmark.affectedTileCount)/\(benchmark.dirtyTileCount)")
+                                metricRow("Bench samples", "\(benchmark.sampleCount)")
+                            }
+                        }
+                        Text("")
+                    }
                 }
             }
             .font(.caption.monospacedDigit())

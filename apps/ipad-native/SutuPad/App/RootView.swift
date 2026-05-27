@@ -9,7 +9,10 @@ struct RootView: View {
         ZStack(alignment: .topLeading) {
             CanvasHostView(
                 brushSettings: appState.brushSettings,
-                clearGeneration: appState.clearGeneration,
+                layers: appState.document.layers,
+                activeLayerId: appState.document.activeLayerId,
+                layerStateGeneration: appState.document.layerStateGeneration,
+                clearLayerGeneration: appState.document.clearLayerGeneration,
                 benchmarkGeneration: appState.benchmarkGeneration,
                 metrics: $appState.metrics
             )
@@ -18,10 +21,15 @@ struct RootView: View {
             BrushControlPanel(
                 brushSettings: $appState.brushSettings,
                 metrics: appState.metrics,
-                clearAction: appState.requestClearCanvas,
                 benchmarkAction: appState.requestTileBenchmark
             )
             .padding(20)
+
+            VStack {
+                Spacer()
+                LayerPanel(document: appState.document)
+                    .padding(20)
+            }
         }
         .background(Color(red: 0.11, green: 0.12, blue: 0.13))
     }
