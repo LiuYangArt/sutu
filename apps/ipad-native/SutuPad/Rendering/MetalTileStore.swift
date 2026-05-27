@@ -18,13 +18,15 @@ struct TileDrawStats: Equatable {
 final class MetalTileStore {
     private let device: MTLDevice
     private let tileGrid: TileGrid
+    private let clearColor: MTLClearColor
     private var tiles: [TileCoord: MetalTile] = [:]
     private var dirtyTiles: Set<TileCoord> = []
     private var newlyCreatedTiles: Set<TileCoord> = []
 
-    init(device: MTLDevice, canvasSize: CGSize, tileSize: Int = 512) {
+    init(device: MTLDevice, canvasSize: CGSize, tileSize: Int = 512, clearColor: MTLClearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)) {
         self.device = device
         self.tileGrid = TileGrid(canvasSize: canvasSize, tileSize: tileSize)
+        self.clearColor = clearColor
     }
 
     var dirtyTileCount: Int {
@@ -41,6 +43,22 @@ final class MetalTileStore {
         tiles.values.sorted { lhs, rhs in
             lhs.coord.y == rhs.coord.y ? lhs.coord.x < rhs.coord.x : lhs.coord.y < rhs.coord.y
         }
+    }
+
+    func existingTileCoords() -> [TileCoord] {
+        existingTiles().map(\.coord)
+    }
+
+    func tiles(for coords: [TileCoord]) -> [MetalTile] {
+        coords.map { tile(for: $0) }
+    }
+
+    func markDirty(_ coords: [TileCoord]) {
+        dirtyTiles.formUnion(coords)
+    }
+
+    func renderClearColor() -> MTLClearColor {
+        clearColor
     }
 
     func drainNewlyCreatedTileCoords() -> Set<TileCoord> {
@@ -69,7 +87,7 @@ final class MetalTileStore {
             height: extent.height,
             mipmapped: false
         )
-        descriptor.usage = [.renderTarget, .shaderRead]
+        descriptor.usage = [.renderTarget, .shaderRead, .shaderWrite]
         descriptor.storageMode = .private
 
         guard let texture = device.makeTexture(descriptor: descriptor) else {

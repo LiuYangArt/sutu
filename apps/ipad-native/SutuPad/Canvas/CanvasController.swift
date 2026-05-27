@@ -6,12 +6,13 @@ import MetalKit
 final class CanvasController {
     static let a4CanvasSize = CGSize(width: 2480, height: 3508)
 
-    var brushSize: Float = 18
+    var brushSettings = BrushSettings()
 
     private let renderer: MetalRenderer
     private var frameTimes: [Double] = []
     private var totalSamples = 0
     private var lastPressure: Float = 0
+    private var lastEffectiveParameters = EffectiveBrushParameters(size: 18, opacity: 0.92, flow: 0.65, color: BrushColor(red: 0.02, green: 0.018, blue: 0.016))
     private var predictedSampleCount = 0
     private var previousBrushSample: BrushSample?
     private var lastBenchmark: TileBenchmarkResult?
@@ -38,16 +39,20 @@ final class CanvasController {
         lastPressure = mappedSamples.last?.pressure ?? lastPressure
         predictedSampleCount = mappedPredictedSamples.count
         let continuousSamples = interpolate(samples: mappedSamples)
-        renderer.draw(samples: continuousSamples, predictedSamples: mappedPredictedSamples, brushSize: brushSize)
+        renderer.draw(samples: continuousSamples, predictedSamples: mappedPredictedSamples, brushSettings: brushSettings)
+        if let last = continuousSamples.last {
+            lastEffectiveParameters = last.effectiveParameters
+        }
     }
 
     func endStroke() {
+        renderer.endStroke(opacity: brushSettings.opacity)
         previousBrushSample = nil
     }
 
     func runTileBenchmark() {
         previousBrushSample = nil
-        lastBenchmark = renderer.runTileBenchmark(brushSize: brushSize)
+        lastBenchmark = renderer.runTileBenchmark(brushSettings: brushSettings)
         totalSamples += lastBenchmark?.sampleCount ?? 0
     }
 
@@ -69,6 +74,9 @@ final class CanvasController {
             lastAffectedTileCount: tileStats.lastAffectedTileCount,
             lastTileDrawCount: tileStats.lastTileDrawCount,
             totalTileDrawCount: tileStats.totalTileDrawCount,
+            effectiveSize: lastEffectiveParameters.size,
+            effectiveOpacity: lastEffectiveParameters.opacity,
+            effectiveFlow: lastEffectiveParameters.flow,
             benchmark: lastBenchmark
         )
     }
@@ -89,16 +97,20 @@ final class CanvasController {
             return nil
         }
 
+        let pressure = max(0.05, min(sample.pressure, 1))
+        let effectiveParameters = BrushPressureMapper.effectiveParameters(settings: brushSettings, pressure: pressure)
+
         return BrushSample(
             position: SIMD2<Float>(Float(canvasX), Float(canvasY)),
-            pressure: max(0.05, min(sample.pressure, 1)),
-            isPredicted: sample.isPredicted
+            pressure: pressure,
+            isPredicted: sample.isPredicted,
+            effectiveParameters: effectiveParameters
         )
     }
 
     private func interpolate(samples: [BrushSample]) -> [BrushSample] {
         var output: [BrushSample] = []
-        let spacing = max(0.5, brushSize * 0.06)
+        let spacing = max(0.5, brushSettings.size * 0.06)
 
         for sample in samples {
             guard let previousBrushSample else {
@@ -113,11 +125,13 @@ final class CanvasController {
 
             for step in 1...steps {
                 let t = Float(step) / Float(steps)
+                let pressure = previousBrushSample.pressure + (sample.pressure - previousBrushSample.pressure) * t
                 output.append(
                     BrushSample(
                         position: previousBrushSample.position + delta * t,
-                        pressure: previousBrushSample.pressure + (sample.pressure - previousBrushSample.pressure) * t,
-                        isPredicted: false
+                        pressure: pressure,
+                        isPredicted: false,
+                        effectiveParameters: BrushPressureMapper.effectiveParameters(settings: brushSettings, pressure: pressure)
                     )
                 )
             }

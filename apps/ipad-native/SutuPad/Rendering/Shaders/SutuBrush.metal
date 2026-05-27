@@ -5,14 +5,17 @@ struct BrushSampleUniform {
     float2 position;
     float pressure;
     float isPredicted;
+    float size;
+    float opacity;
+    float flow;
+    float3 color;
 };
 
 struct BrushUniforms {
     float2 canvasSize;
     float2 tileOrigin;
     float2 tileSize;
-    float brushSize;
-    float opacity;
+    uint sampleCount;
 };
 
 struct PresentUniforms {
@@ -24,13 +27,7 @@ struct TileCompositeUniforms {
     float2 canvasSize;
     float2 tileOrigin;
     float2 tileSize;
-};
-
-struct BrushVertexOut {
-    float4 position [[position]];
-    float2 local;
-    float pressure;
-    float isPredicted;
+    float opacity;
 };
 
 struct PresentVertexOut {
@@ -46,31 +43,6 @@ constant float2 quadCorners[6] = {
     float2( 1.0,  1.0),
     float2(-1.0,  1.0)
 };
-
-vertex BrushVertexOut brushVertex(
-    uint vertexId [[vertex_id]],
-    uint instanceId [[instance_id]],
-    constant BrushUniforms& uniforms [[buffer(1)]],
-    constant BrushSampleUniform* samples [[buffer(2)]])
-{
-    BrushSampleUniform sample = samples[instanceId];
-    float pressure = clamp(sample.pressure, 0.05, 1.0);
-    float radius = max(1.0, uniforms.brushSize * (0.25 + pressure * 0.75));
-    float2 local = quadCorners[vertexId];
-    float2 pixelPosition = sample.position + local * radius;
-    float2 tilePosition = pixelPosition - uniforms.tileOrigin;
-    float2 clip = float2(
-        tilePosition.x / uniforms.tileSize.x * 2.0 - 1.0,
-        1.0 - tilePosition.y / uniforms.tileSize.y * 2.0
-    );
-
-    BrushVertexOut out;
-    out.position = float4(clip, 0.0, 1.0);
-    out.local = local;
-    out.pressure = pressure;
-    out.isPredicted = sample.isPredicted;
-    return out;
-}
 
 vertex PresentVertexOut tileCompositeVertex(
     uint vertexId [[vertex_id]],
@@ -90,22 +62,82 @@ vertex PresentVertexOut tileCompositeVertex(
     return out;
 }
 
+vertex PresentVertexOut tileCommitVertex(uint vertexId [[vertex_id]])
+{
+    float2 local = quadCorners[vertexId];
+    PresentVertexOut out;
+    out.position = float4(local.x, -local.y, 0.0, 1.0);
+    out.uv = float2((local.x + 1.0) * 0.5, (local.y + 1.0) * 0.5);
+    return out;
+}
+
 fragment float4 tileCompositeFragment(PresentVertexOut in [[stage_in]], texture2d<float> tileTexture [[texture(0)]])
 {
     constexpr sampler tileSampler(address::clamp_to_edge, filter::nearest);
     return tileTexture.sample(tileSampler, in.uv);
 }
 
-fragment float4 brushFragment(BrushVertexOut in [[stage_in]], constant BrushUniforms& uniforms [[buffer(1)]])
+fragment float4 strokeCompositeFragment(
+    PresentVertexOut in [[stage_in]],
+    constant TileCompositeUniforms& uniforms [[buffer(1)]],
+    texture2d<float> tileTexture [[texture(0)]])
 {
-    float distanceFromCenter = length(in.local);
-    if (distanceFromCenter > 1.0) {
-        discard_fragment();
+    constexpr sampler tileSampler(address::clamp_to_edge, filter::nearest);
+    float4 color = tileTexture.sample(tileSampler, in.uv);
+    float opacity = clamp(uniforms.opacity, 0.0, 1.0);
+    float alpha = color.a * opacity;
+    return float4(color.rgb * alpha, alpha);
+}
+
+static float4 alphaDarkenBlend(float4 dst, float3 srcColor, float srcAlpha, float ceiling)
+{
+    float effectiveCeiling = max(dst.a, ceiling);
+    float alphaHeadroom = effectiveCeiling - dst.a;
+
+    if (alphaHeadroom <= 0.001) {
+        if (srcAlpha > 0.001 && dst.a > 0.001) {
+            float3 rgb = dst.rgb + (srcColor - dst.rgb) * srcAlpha;
+            return float4(rgb, dst.a);
+        }
+        return dst;
     }
 
-    float edge = smoothstep(1.0, 0.72, distanceFromCenter);
-    float alpha = edge * uniforms.opacity * (0.2 + in.pressure * 0.8);
-    return float4(0.02, 0.018, 0.016, alpha);
+    float newAlpha = min(1.0, dst.a + alphaHeadroom * srcAlpha);
+    float3 newRgb = dst.a > 0.001 ? dst.rgb + (srcColor - dst.rgb) * srcAlpha : srcColor;
+    return float4(newRgb, newAlpha);
+}
+
+kernel void brushCompute(
+    texture2d<float, access::read> tileTexture [[texture(0)]],
+    texture2d<float, access::write> outTexture [[texture(1)]],
+    constant BrushUniforms& uniforms [[buffer(0)]],
+    constant BrushSampleUniform* samples [[buffer(1)]],
+    uint2 gid [[thread_position_in_grid]])
+{
+    if (gid.x >= outTexture.get_width() || gid.y >= outTexture.get_height()) {
+        return;
+    }
+
+    float4 color = tileTexture.read(gid);
+    float2 pixel = uniforms.tileOrigin + float2(gid) + 0.5;
+
+    for (uint i = 0; i < uniforms.sampleCount; i++) {
+        BrushSampleUniform sample = samples[i];
+        float radius = max(1.0, sample.size * 0.5);
+        float2 local = (pixel - sample.position) / radius;
+        float distanceFromCenter = length(local);
+        if (distanceFromCenter > 1.0) {
+            continue;
+        }
+
+        float mask = smoothstep(1.0, 0.72, distanceFromCenter);
+        // Match the desktop GPU brush: flow controls per-dab accumulation, opacity is the alpha ceiling.
+        float srcAlpha = mask * clamp(sample.flow, 0.0, 1.0);
+        float ceiling = clamp(sample.opacity, 0.0, 1.0);
+        color = alphaDarkenBlend(color, sample.color, srcAlpha, ceiling);
+    }
+
+    outTexture.write(color, gid);
 }
 
 vertex PresentVertexOut presentVertex(uint vertexId [[vertex_id]], constant PresentUniforms& uniforms [[buffer(1)]])

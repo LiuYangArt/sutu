@@ -71,10 +71,12 @@ final class SutuMetalCanvasView: MTKView, MTKViewDelegate {
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        handle(touches: touches, event: event)
         controller.endStroke()
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        handle(touches: touches, event: event)
         controller.endStroke()
     }
 

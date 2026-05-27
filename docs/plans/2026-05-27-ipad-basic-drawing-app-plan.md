@@ -505,3 +505,135 @@ cd /Users/apple/CodeProjects/sutu
 5. 轻压起笔再加压，预期：低压起笔不漏笔。
 6. 点 `Benchmark`，预期：画布出现一条 synthetic sinusoidal stroke，HUD 显示 `Bench`、`Bench frame`、`Bench tiles`、`Bench samples`。
 7. 点 `Clear`，预期：画布清空，dirty/tile draw 指标重置或重新开始增长。
+
+## 14. Phase 2B Implementation Record - 2026-05-27
+
+本轮实现范围：圆头笔刷参数模型第一片，目标是让 `size / opacity / flow / color / pressure toggles` 进入真实绘制链路。
+
+已完成：
+
+1. 新增 `BrushSettings`、`BrushColor`、`EffectiveBrushParameters` 与 `BrushPressureMapper`。
+2. 压感映射拆成纯函数，并补充 Swift Testing 单测。
+3. `CanvasController` 将每个 Pencil sample 映射为 effective size / opacity / flow。
+4. `MetalRenderer` 与 `SutuBrush.metal` 改为按 dab 接收 effective size / opacity / flow / color。
+5. Brush panel 接入 size、opacity、flow、color、pressure size/opacity/flow toggles。
+6. HUD 增加 `Eff size`、`Eff opacity`、`Eff flow`。
+
+当前限制：
+
+1. ColorPicker 文案与其他 UI 文案仍为硬编码，按 Phase 6 统一清理 i18n。
+2. brush compute 目前是每个 affected tile 遍历本批 samples 的简单实现；视觉优先，后续若大笔刷性能不足再按指标优化 dirty rect / sample batching。
+
+机器验证：
+
+```bash
+cd /Users/apple/CodeProjects/sutu/apps/ipad-native
+xcodebuild -project SutuPad.xcodeproj -scheme SutuPad -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+# Result: BUILD SUCCEEDED
+
+xcodebuild test -project SutuPad.xcodeproj -scheme SutuPad -destination 'platform=iOS Simulator,name=iPad Pro 11-inch (M5)' CODE_SIGNING_ALLOWED=NO
+# Result: TEST SUCCEEDED, 6 tests passed
+```
+
+真机部署：
+
+```bash
+cd /Users/apple/CodeProjects/sutu
+.agents/skills/ipad-device-deploy/scripts/deploy_sutupad.sh
+# Result: build/install/launch succeeded on com.sutu.ipad.spike
+```
+
+真机手测补充步骤：
+
+1. 关闭三个 pressure toggles，轻压/重压绘制，预期线宽、透明度、flow 体感保持常量。
+2. 打开三个 pressure toggles，轻压到重压绘制，预期线宽、透明度、flow 连续变化。
+3. 调整 color 后绘制，预期新 dab 使用新颜色，旧内容不变。
+4. 调整 opacity / flow 后快速画线，预期无异常爆黑或断裂。
+
+## 2026-05-27 Phase 2B follow-up：Opacity / Flow desktop parity 与选色面板修正
+
+用户反馈：iPad `opacity` 视觉效果接近 `flow`，选色面板需对齐 desktop。
+
+修正内容：
+
+1. 参考 desktop GPU 语义：`flow` 控制 per-dab source alpha，`opacity` 控制 alpha-darken ceiling。
+2. Pressure opacity 映射为每个 dab 的 opacity ceiling，而不是乘进 per-dab alpha；否则视觉会再次接近 flow。
+3. Metal 绘制链路新增 active stroke tile store：compute pass 读取旧 stroke tile，按 alpha-darken 写回；抬笔后再按 stroke opacity 合成回主 tile store。
+4. active stroke preview 使用相同 stroke opacity 合成到 presentation texture。
+5. tile clear color 分离：主/临时 tile 使用透明，最终 presentation 使用白色画布背景。
+6. 替换系统 `ColorPicker`，新增 HSV saturation/value 方块 + 竖向 hue slider，形态对齐 desktop ColorPanel。
+
+验证：
+
+```bash
+cd apps/ipad-native && xcodegen generate
+cd apps/ipad-native && xcodebuild -project SutuPad.xcodeproj -scheme SutuPad -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+cd apps/ipad-native && xcodebuild test -project SutuPad.xcodeproj -scheme SutuPad -destination 'platform=iOS Simulator,name=iPad Pro 11-inch (M5)' CODE_SIGNING_ALLOWED=NO
+.agents/skills/ipad-device-deploy/scripts/deploy_sutupad.sh
+```
+
+结果：simulator build/test 通过；真机 build/install/launch 通过。用户真机确认 opacity pressure 视觉已对。
+
+## 2026-05-27 Phase 2B follow-up：Stroke commit tile 缩放修正
+
+用户反馈：绘制时 active stroke 预览是完整线条，抬笔提交到画布后变成很小的 tile 片段，预览与落盘不一致。
+
+根因：stroke commit 渲染到单个 tile texture 时复用了 `tileCompositeVertex`。该 vertex shader 会把 tile quad 映射到整张 canvas 的 clip space，只适合 presentation/full-canvas composite；作为 tile render target 的提交 pass 使用时会被再次缩小。
+
+修正内容：
+
+1. 新增 `tileCommitVertex`，提交到 tile texture 时直接填满当前 render target `[-1, 1]`。
+2. `MetalRenderer` 新增 `strokeCommitPipeline`，commit path 使用 `tileCommitVertex + strokeCompositeFragment`。
+3. active preview 仍使用 `strokeCompositePipeline`，保留 `tileCompositeVertex` 映射到整张画布。
+
+验证：
+
+```bash
+cd /Users/apple/CodeProjects/sutu/apps/ipad-native
+xcodebuild -project SutuPad.xcodeproj -scheme SutuPad -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+# Result: BUILD SUCCEEDED
+
+xcodebuild test -project SutuPad.xcodeproj -scheme SutuPad -destination 'platform=iOS Simulator,name=iPad Pro 11-inch (M5)' CODE_SIGNING_ALLOWED=NO
+# Result: TEST SUCCEEDED, 6 tests passed
+
+cd /Users/apple/CodeProjects/sutu
+.agents/skills/ipad-device-deploy/scripts/deploy_sutupad.sh
+# Result: device build/install succeeded; launch failed because iPad was locked.
+```
+
+## 2026-05-27 Phase 2B final record：Opacity pressure parity closed
+
+最终状态：Phase 2B 的圆头笔刷参数模型已闭环，可进入 Phase 3A 基础图层 store。
+
+最终语义：
+
+1. `size pressure`：改变 dab size。
+2. `flow pressure`：改变每个 dab 的 source alpha / 累积速度。
+3. `opacity pressure`：改变每个 dab 的 alpha ceiling，不改变 flow。
+4. stroke end：active stroke tile 按 stroke opacity source-over 合成回主 tile。
+
+补充测试：
+
+1. `BrushPressureMapperTests.pressureDisabledKeepsConstantParameters`
+2. `BrushPressureMapperTests.pressureEnabledScalesParametersContinuously`
+3. `BrushPressureMapperTests.pressureOpacityIsPerDabRelativeToStrokeOpacity`
+4. `BrushPressureMapperTests.opacityPressureDoesNotChangeFlowWhenFlowPressureIsDisabled`
+
+最终验证：
+
+```bash
+cd /Users/apple/CodeProjects/sutu/apps/ipad-native
+xcodebuild test -project SutuPad.xcodeproj -scheme SutuPad -destination 'platform=iOS Simulator,name=iPad Pro 11-inch (M5)' CODE_SIGNING_ALLOWED=NO
+# Result: TEST SUCCEEDED, 9 tests passed
+
+xcodebuild -project SutuPad.xcodeproj -scheme SutuPad -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+# Result: BUILD SUCCEEDED
+
+cd /Users/apple/CodeProjects/sutu
+.agents/skills/ipad-device-deploy/scripts/deploy_sutupad.sh
+# Result: device build/install/launch succeeded
+```
+
+经验记录：`docs/postmortem/2026-05-27-ipad-opacity-pressure-alpha-darken-parity.md`。
+
+下一步建议只做 Phase 3A：`LayerModel` / `DocumentModel` / `MetalLayerStore`，不要同时扩张 undo/export。

@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct BrushControlPanel: View {
-    @Binding var brushSize: Float
+    @Binding var brushSettings: BrushSettings
     let metrics: CanvasMetrics
     let clearAction: () -> Void
     let benchmarkAction: () -> Void
@@ -20,13 +20,22 @@ struct BrushControlPanel: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Text("Brush")
+                    Text("Size")
                     Spacer()
-                    Text("\(Int(brushSize)) px")
+                    Text("\(Int(brushSettings.size)) px")
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
                 }
-                Slider(value: $brushSize, in: 2...120, step: 1)
+                Slider(value: $brushSettings.size, in: 2...120, step: 1)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                sliderRow("Opacity", value: $brushSettings.opacity)
+                sliderRow("Flow", value: $brushSettings.flow)
+                HsvColorPicker(color: $brushSettings.color)
+                Toggle("Pressure size", isOn: $brushSettings.pressureSizeEnabled)
+                Toggle("Pressure opacity", isOn: $brushSettings.pressureOpacityEnabled)
+                Toggle("Pressure flow", isOn: $brushSettings.pressureFlowEnabled)
             }
 
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
@@ -35,6 +44,9 @@ struct BrushControlPanel: View {
                 metricRow("Samples", "\(metrics.totalSamples)")
                 metricRow("Pressure", String(format: "%.2f", metrics.lastPressure))
                 metricRow("Predicted", "\(metrics.predictedSamples)")
+                metricRow("Eff size", String(format: "%.1f", metrics.effectiveSize))
+                metricRow("Eff opacity", String(format: "%.2f", metrics.effectiveOpacity))
+                metricRow("Eff flow", String(format: "%.2f", metrics.effectiveFlow))
                 metricRow("Dirty tiles", "\(metrics.dirtyTileCount)")
                 metricRow("Last tiles", "\(metrics.lastAffectedTileCount)")
                 metricRow("Tile draws", "\(metrics.totalTileDrawCount)")
@@ -59,6 +71,19 @@ struct BrushControlPanel: View {
             Text(title)
             Text(value)
                 .foregroundStyle(.primary)
+        }
+    }
+
+    private func sliderRow(_ title: String, value: Binding<Float>) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(title)
+                Spacer()
+                Text(String(format: "%.2f", value.wrappedValue))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+            Slider(value: value, in: 0.05...1, step: 0.01)
         }
     }
 }

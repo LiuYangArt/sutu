@@ -8,7 +8,7 @@ struct RootView: View {
 
         ZStack(alignment: .topLeading) {
             CanvasHostView(
-                brushSize: appState.brushSize,
+                brushSettings: appState.brushSettings,
                 clearGeneration: appState.clearGeneration,
                 benchmarkGeneration: appState.benchmarkGeneration,
                 metrics: $appState.metrics
@@ -16,7 +16,7 @@ struct RootView: View {
             .ignoresSafeArea()
 
             BrushControlPanel(
-                brushSize: $appState.brushSize,
+                brushSettings: $appState.brushSettings,
                 metrics: appState.metrics,
                 clearAction: appState.requestClearCanvas,
                 benchmarkAction: appState.requestTileBenchmark

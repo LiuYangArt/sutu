@@ -6,20 +6,24 @@ struct BrushSample {
     let position: SIMD2<Float>
     let pressure: Float
     let isPredicted: Bool
+    let effectiveParameters: EffectiveBrushParameters
 }
 
 private struct BrushSampleUniform {
     var position: SIMD2<Float>
     var pressure: Float
     var isPredicted: Float
+    var size: Float
+    var opacity: Float
+    var flow: Float
+    var color: SIMD3<Float>
 }
 
 private struct BrushUniforms {
     var canvasSize: SIMD2<Float>
     var tileOrigin: SIMD2<Float>
     var tileSize: SIMD2<Float>
-    var brushSize: Float
-    var opacity: Float
+    var sampleCount: UInt32
 }
 
 private struct PresentUniforms {
@@ -31,6 +35,7 @@ private struct TileCompositeUniforms {
     var canvasSize: SIMD2<Float>
     var tileOrigin: SIMD2<Float>
     var tileSize: SIMD2<Float>
+    var opacity: Float
 }
 
 @MainActor
@@ -39,13 +44,17 @@ final class MetalRenderer {
     private let commandQueue: MTLCommandQueue
     private weak var view: MTKView?
     private let canvasSize: CGSize
-    private let brushPipeline: MTLRenderPipelineState
+    private let brushPipeline: MTLComputePipelineState
     private let tileCompositePipeline: MTLRenderPipelineState
+    private let strokeCompositePipeline: MTLRenderPipelineState
+    private let strokeCommitPipeline: MTLRenderPipelineState
     private let presentPipeline: MTLRenderPipelineState
     private let tileStore: MetalTileStore
+    private let strokeTileStore: MetalTileStore
     private var compositeTexture: MTLTexture?
     private var drawableSize = CGSize.zero
     private var stats = TileDrawStats()
+    private var activeStrokeOpacity: Float = 1
 
     init(view: MTKView, canvasSize: CGSize) {
         guard let device = view.device else {
@@ -64,8 +73,11 @@ final class MetalRenderer {
         self.canvasSize = canvasSize
         self.brushPipeline = Self.makeBrushPipeline(device: device, library: library)
         self.tileCompositePipeline = Self.makeTileCompositePipeline(device: device, library: library)
+        self.strokeCompositePipeline = Self.makeStrokeCompositePipeline(device: device, library: library)
+        self.strokeCommitPipeline = Self.makeStrokeCommitPipeline(device: device, library: library)
         self.presentPipeline = Self.makePresentPipeline(device: device, library: library, pixelFormat: view.colorPixelFormat)
         self.tileStore = MetalTileStore(device: device, canvasSize: canvasSize)
+        self.strokeTileStore = MetalTileStore(device: device, canvasSize: canvasSize)
 
         recreateCompositeTexture()
     }
@@ -76,6 +88,7 @@ final class MetalRenderer {
 
     func clearCanvas() {
         tileStore.reset()
+        strokeTileStore.reset()
         stats = TileDrawStats()
         clearCompositeTexture()
     }
@@ -86,11 +99,12 @@ final class MetalRenderer {
         return output
     }
 
-    func runTileBenchmark(brushSize: Float) -> TileBenchmarkResult {
+    func runTileBenchmark(brushSettings: BrushSettings) -> TileBenchmarkResult {
         let start = CACurrentMediaTime()
-        let samples = benchmarkSamples()
+        let samples = benchmarkSamples(brushSettings: brushSettings)
         let beforeTotal = stats.totalTileDrawCount
-        draw(samples: samples, predictedSamples: [], brushSize: brushSize)
+        draw(samples: samples, predictedSamples: [], brushSettings: brushSettings)
+        endStroke(opacity: brushSettings.opacity)
         let frameTime = drawFrame()
         let elapsed = (CACurrentMediaTime() - start) * 1000
         let tileStats = tileStats()
@@ -104,24 +118,38 @@ final class MetalRenderer {
         )
     }
 
-    func draw(samples: [BrushSample], predictedSamples: [BrushSample], brushSize: Float) {
+    func draw(samples: [BrushSample], predictedSamples: [BrushSample], brushSettings: BrushSettings) {
         let persistentSamples = samples.filter { !$0.isPredicted }
         guard !persistentSamples.isEmpty else {
             return
         }
-        let affectedTiles = tileStore.tiles(affectedBy: persistentSamples, brushSize: brushSize)
+        let maxSampleSize = persistentSamples.map(\.effectiveParameters.size).max() ?? brushSettings.size
+        let affectedTiles = strokeTileStore.tiles(affectedBy: persistentSamples, brushSize: maxSampleSize)
         guard !affectedTiles.isEmpty else {
             return
         }
+        activeStrokeOpacity = brushSettings.opacity
 
         guard let commandBuffer = commandQueue.makeCommandBuffer() else {
             return
         }
 
         let sampleUniforms = persistentSamples.map {
-            BrushSampleUniform(position: $0.position, pressure: $0.pressure, isPredicted: $0.isPredicted ? 1 : 0)
+            BrushSampleUniform(
+                position: $0.position,
+                pressure: $0.pressure,
+                isPredicted: $0.isPredicted ? 1 : 0,
+                size: $0.effectiveParameters.size,
+                opacity: normalizedDabOpacity(effectiveOpacity: $0.effectiveParameters.opacity, strokeOpacity: brushSettings.opacity),
+                flow: $0.effectiveParameters.flow,
+                color: SIMD3(
+                    $0.effectiveParameters.color.red,
+                    $0.effectiveParameters.color.green,
+                    $0.effectiveParameters.color.blue
+                )
+            )
         }
-        let newTileCoords = tileStore.drainNewlyCreatedTileCoords()
+        let newTileCoords = strokeTileStore.drainNewlyCreatedTileCoords()
         guard let sampleBuffer = device.makeBuffer(
             bytes: sampleUniforms,
             length: MemoryLayout<BrushSampleUniform>.stride * sampleUniforms.count,
@@ -131,8 +159,11 @@ final class MetalRenderer {
         }
 
         for tile in affectedTiles {
-            let descriptor = newTileCoords.contains(tile.coord) ? clearDescriptor(texture: tile.texture) : drawDescriptor(texture: tile.texture)
-            guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: descriptor) else {
+            if newTileCoords.contains(tile.coord) {
+                clear(texture: tile.texture, commandBuffer: commandBuffer, clearColor: strokeTileStore.renderClearColor())
+            }
+            guard let tempTexture = makeTempTexture(width: tile.texture.width, height: tile.texture.height),
+                  let encoder = commandBuffer.makeComputeCommandEncoder() else {
                 continue
             }
 
@@ -140,23 +171,77 @@ final class MetalRenderer {
                 canvasSize: SIMD2(Float(canvasSize.width), Float(canvasSize.height)),
                 tileOrigin: tile.origin,
                 tileSize: tile.size,
-                brushSize: brushSize,
-                opacity: 0.92
+                sampleCount: UInt32(sampleUniforms.count)
             )
 
-            encoder.setRenderPipelineState(brushPipeline)
-            encoder.setVertexBytes(&uniforms, length: MemoryLayout<BrushUniforms>.stride, index: 1)
-            encoder.setFragmentBytes(&uniforms, length: MemoryLayout<BrushUniforms>.stride, index: 1)
-            encoder.setVertexBuffer(sampleBuffer, offset: 0, index: 2)
-            encoder.setFragmentBuffer(sampleBuffer, offset: 0, index: 2)
-            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: sampleUniforms.count)
+            encoder.setComputePipelineState(brushPipeline)
+            encoder.setBytes(&uniforms, length: MemoryLayout<BrushUniforms>.stride, index: 0)
+            encoder.setBuffer(sampleBuffer, offset: 0, index: 1)
+            encoder.setTexture(tile.texture, index: 0)
+            encoder.setTexture(tempTexture, index: 1)
+            let threads = MTLSize(width: 8, height: 8, depth: 1)
+            let groups = MTLSize(
+                width: (tile.texture.width + threads.width - 1) / threads.width,
+                height: (tile.texture.height + threads.height - 1) / threads.height,
+                depth: 1
+            )
+            encoder.dispatchThreadgroups(groups, threadsPerThreadgroup: threads)
             encoder.endEncoding()
+
+            guard let blit = commandBuffer.makeBlitCommandEncoder() else {
+                continue
+            }
+            blit.copy(from: tempTexture, to: tile.texture)
+            blit.endEncoding()
         }
 
         stats.lastAffectedTileCount = affectedTiles.count
         stats.lastTileDrawCount = affectedTiles.count
         stats.totalTileDrawCount += affectedTiles.count
         commandBuffer.commit()
+    }
+
+    func endStroke(opacity: Float) {
+        let strokeCoords = strokeTileStore.existingTileCoords()
+        guard !strokeCoords.isEmpty,
+              let commandBuffer = commandQueue.makeCommandBuffer() else {
+            strokeTileStore.reset()
+            return
+        }
+
+        let layerTiles = tileStore.tiles(for: strokeCoords)
+        let strokeTilesByCoord = Dictionary(uniqueKeysWithValues: strokeTileStore.existingTiles().map { ($0.coord, $0) })
+        let newLayerCoords = tileStore.drainNewlyCreatedTileCoords()
+
+        for layerTile in layerTiles {
+            guard let strokeTile = strokeTilesByCoord[layerTile.coord] else {
+                continue
+            }
+
+            let descriptor = newLayerCoords.contains(layerTile.coord)
+                ? clearDescriptor(texture: layerTile.texture, clearColor: tileStore.renderClearColor())
+                : drawDescriptor(texture: layerTile.texture)
+            composite(
+                strokeTile,
+                opacity: opacity,
+                target: layerTile.texture,
+                descriptor: descriptor,
+                pipeline: strokeCommitPipeline,
+                commandBuffer: commandBuffer
+            )
+        }
+
+        tileStore.markDirty(strokeCoords)
+        strokeTileStore.reset()
+        activeStrokeOpacity = 1
+        commandBuffer.commit()
+    }
+
+    private func normalizedDabOpacity(effectiveOpacity: Float, strokeOpacity: Float) -> Float {
+        guard strokeOpacity > 0.000001 else {
+            return 0
+        }
+        return min(max(effectiveOpacity / strokeOpacity, 0), 1)
     }
 
     func drawFrame() -> Double {
@@ -214,12 +299,36 @@ final class MetalRenderer {
     private func clearCompositeTexture() {
         ensureCompositeTexture()
         guard let texture = compositeTexture,
-              let commandBuffer = commandQueue.makeCommandBuffer(),
-              let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: clearDescriptor(texture: texture)) else {
+              let commandBuffer = commandQueue.makeCommandBuffer() else {
+            return
+        }
+        clear(texture: texture, commandBuffer: commandBuffer)
+        commandBuffer.commit()
+    }
+
+    private func clear(
+        texture: MTLTexture,
+        commandBuffer: MTLCommandBuffer,
+        clearColor: MTLClearColor = MTLClearColor(red: 1, green: 1, blue: 1, alpha: 1)
+    ) {
+        guard let encoder = commandBuffer.makeRenderCommandEncoder(
+            descriptor: clearDescriptor(texture: texture, clearColor: clearColor)
+        ) else {
             return
         }
         encoder.endEncoding()
-        commandBuffer.commit()
+    }
+
+    private func makeTempTexture(width: Int, height: Int) -> MTLTexture? {
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .bgra8Unorm,
+            width: width,
+            height: height,
+            mipmapped: false
+        )
+        descriptor.usage = [.shaderWrite, .shaderRead]
+        descriptor.storageMode = .private
+        return device.makeTexture(descriptor: descriptor)
     }
 
     private func compositeTiles(commandBuffer: MTLCommandBuffer, target: MTLTexture) {
@@ -232,7 +341,8 @@ final class MetalRenderer {
             var uniforms = TileCompositeUniforms(
                 canvasSize: SIMD2(Float(canvasSize.width), Float(canvasSize.height)),
                 tileOrigin: tile.origin,
-                tileSize: tile.size
+                tileSize: tile.size,
+                opacity: 1
             )
             encoder.setFragmentTexture(tile.texture, index: 0)
             encoder.setVertexBytes(&uniforms, length: MemoryLayout<TileCompositeUniforms>.stride, index: 1)
@@ -240,14 +350,54 @@ final class MetalRenderer {
             encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
         }
         encoder.endEncoding()
+
+        for tile in strokeTileStore.existingTiles() {
+            composite(
+                tile,
+                opacity: activeStrokeOpacity,
+                target: target,
+                descriptor: drawDescriptor(texture: target),
+                pipeline: strokeCompositePipeline,
+                commandBuffer: commandBuffer
+            )
+        }
     }
 
-    private func clearDescriptor(texture: MTLTexture) -> MTLRenderPassDescriptor {
+    private func composite(
+        _ tile: MetalTile,
+        opacity: Float,
+        target: MTLTexture,
+        descriptor: MTLRenderPassDescriptor,
+        pipeline: MTLRenderPipelineState,
+        commandBuffer: MTLCommandBuffer
+    ) {
+        guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: descriptor) else {
+            return
+        }
+
+        var uniforms = TileCompositeUniforms(
+            canvasSize: SIMD2(Float(canvasSize.width), Float(canvasSize.height)),
+            tileOrigin: tile.origin,
+            tileSize: tile.size,
+            opacity: opacity
+        )
+        encoder.setRenderPipelineState(pipeline)
+        encoder.setFragmentTexture(tile.texture, index: 0)
+        encoder.setVertexBytes(&uniforms, length: MemoryLayout<TileCompositeUniforms>.stride, index: 1)
+        encoder.setFragmentBytes(&uniforms, length: MemoryLayout<TileCompositeUniforms>.stride, index: 1)
+        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
+        encoder.endEncoding()
+    }
+
+    private func clearDescriptor(
+        texture: MTLTexture,
+        clearColor: MTLClearColor = MTLClearColor(red: 1, green: 1, blue: 1, alpha: 1)
+    ) -> MTLRenderPassDescriptor {
         let descriptor = MTLRenderPassDescriptor()
         descriptor.colorAttachments[0].texture = texture
         descriptor.colorAttachments[0].loadAction = .clear
         descriptor.colorAttachments[0].storeAction = .store
-        descriptor.colorAttachments[0].clearColor = MTLClearColor(red: 1, green: 1, blue: 1, alpha: 1)
+        descriptor.colorAttachments[0].clearColor = clearColor
         return descriptor
     }
 
@@ -259,20 +409,12 @@ final class MetalRenderer {
         return descriptor
     }
 
-    private static func makeBrushPipeline(device: MTLDevice, library: MTLLibrary) -> MTLRenderPipelineState {
-        let descriptor = MTLRenderPipelineDescriptor()
-        descriptor.vertexFunction = library.makeFunction(name: "brushVertex")
-        descriptor.fragmentFunction = library.makeFunction(name: "brushFragment")
-        descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
-        descriptor.colorAttachments[0].isBlendingEnabled = true
-        descriptor.colorAttachments[0].rgbBlendOperation = .add
-        descriptor.colorAttachments[0].alphaBlendOperation = .add
-        descriptor.colorAttachments[0].sourceRGBBlendFactor = .sourceAlpha
-        descriptor.colorAttachments[0].sourceAlphaBlendFactor = .sourceAlpha
-        descriptor.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
-        descriptor.colorAttachments[0].destinationAlphaBlendFactor = .oneMinusSourceAlpha
+    private static func makeBrushPipeline(device: MTLDevice, library: MTLLibrary) -> MTLComputePipelineState {
+        guard let function = library.makeFunction(name: "brushCompute") else {
+            fatalError("Failed to load brush compute function")
+        }
         do {
-            return try device.makeRenderPipelineState(descriptor: descriptor)
+            return try device.makeComputePipelineState(function: function)
         } catch {
             fatalError("Failed to create brush pipeline: \(error)")
         }
@@ -283,12 +425,48 @@ final class MetalRenderer {
         descriptor.vertexFunction = library.makeFunction(name: "tileCompositeVertex")
         descriptor.fragmentFunction = library.makeFunction(name: "tileCompositeFragment")
         descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
-        descriptor.colorAttachments[0].isBlendingEnabled = false
+        setPremultipliedSourceOverBlend(descriptor.colorAttachments[0])
         do {
             return try device.makeRenderPipelineState(descriptor: descriptor)
         } catch {
             fatalError("Failed to create tile composite pipeline: \(error)")
         }
+    }
+
+    private static func makeStrokeCompositePipeline(device: MTLDevice, library: MTLLibrary) -> MTLRenderPipelineState {
+        let descriptor = MTLRenderPipelineDescriptor()
+        descriptor.vertexFunction = library.makeFunction(name: "tileCompositeVertex")
+        descriptor.fragmentFunction = library.makeFunction(name: "strokeCompositeFragment")
+        descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
+        setPremultipliedSourceOverBlend(descriptor.colorAttachments[0])
+        do {
+            return try device.makeRenderPipelineState(descriptor: descriptor)
+        } catch {
+            fatalError("Failed to create stroke composite pipeline: \(error)")
+        }
+    }
+
+    private static func makeStrokeCommitPipeline(device: MTLDevice, library: MTLLibrary) -> MTLRenderPipelineState {
+        let descriptor = MTLRenderPipelineDescriptor()
+        descriptor.vertexFunction = library.makeFunction(name: "tileCommitVertex")
+        descriptor.fragmentFunction = library.makeFunction(name: "strokeCompositeFragment")
+        descriptor.colorAttachments[0].pixelFormat = .bgra8Unorm
+        setPremultipliedSourceOverBlend(descriptor.colorAttachments[0])
+        do {
+            return try device.makeRenderPipelineState(descriptor: descriptor)
+        } catch {
+            fatalError("Failed to create stroke commit pipeline: \(error)")
+        }
+    }
+
+    private static func setPremultipliedSourceOverBlend(_ attachment: MTLRenderPipelineColorAttachmentDescriptor) {
+        attachment.isBlendingEnabled = true
+        attachment.rgbBlendOperation = .add
+        attachment.alphaBlendOperation = .add
+        attachment.sourceRGBBlendFactor = .one
+        attachment.sourceAlphaBlendFactor = .one
+        attachment.destinationRGBBlendFactor = .oneMinusSourceAlpha
+        attachment.destinationAlphaBlendFactor = .oneMinusSourceAlpha
     }
 
     private static func makePresentPipeline(device: MTLDevice, library: MTLLibrary, pixelFormat: MTLPixelFormat) -> MTLRenderPipelineState {
@@ -303,7 +481,7 @@ final class MetalRenderer {
         }
     }
 
-    private func benchmarkSamples() -> [BrushSample] {
+    private func benchmarkSamples(brushSettings: BrushSettings) -> [BrushSample] {
         var output: [BrushSample] = []
         output.reserveCapacity(720)
         let width = Float(canvasSize.width)
@@ -318,7 +496,8 @@ final class MetalRenderer {
                 BrushSample(
                     position: SIMD2(x, y),
                     pressure: pressure,
-                    isPredicted: false
+                    isPredicted: false,
+                    effectiveParameters: BrushPressureMapper.effectiveParameters(settings: brushSettings, pressure: pressure)
                 )
             )
         }

@@ -2,7 +2,7 @@ import Observation
 
 @Observable
 final class AppState {
-    var brushSize: Float = 18
+    var brushSettings = BrushSettings()
     var clearGeneration: Int = 0
     var benchmarkGeneration: Int = 0
     var metrics = CanvasMetrics()
@@ -26,6 +26,9 @@ struct CanvasMetrics: Equatable {
     var lastAffectedTileCount: Int = 0
     var lastTileDrawCount: Int = 0
     var totalTileDrawCount: Int = 0
+    var effectiveSize: Float = 0
+    var effectiveOpacity: Float = 0
+    var effectiveFlow: Float = 0
     var benchmark: TileBenchmarkResult?
 }
 

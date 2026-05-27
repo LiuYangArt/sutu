@@ -50,11 +50,12 @@ Manual Xcode path:
 
 1. A4 portrait canvas: `2480 x 3508` logical pixels.
 2. Round brush.
-3. Pressure affects radius and opacity.
-4. Brush size slider.
+3. Pressure affects size, opacity, and flow through `BrushPressureMapper`.
+4. Brush panel controls size, opacity, flow, pressure toggles, and HSV color.
 5. Clear canvas button.
 6. Tile-native renderer foundation with `512 x 512` lazy tile allocation.
-7. Synthetic tile benchmark button and tile/frame HUD.
+7. Active stroke tile store with desktop-style alpha-darken: flow is per-dab accumulation, opacity is the dab alpha ceiling.
+8. Synthetic tile benchmark button and tile/frame/effective-brush HUD.
 
 ## Current Device Baseline
 
@@ -79,3 +80,9 @@ The first physical iPad spike passed on 2026-05-25. Two early rendering issues w
 The first tile-native follow-up on 2026-05-27 added another guardrail:
 
 3. If strokes break at tile seams or drift away from the Pencil tip after enabling tiling, inspect tile composite UV orientation before changing input mapping or dab interpolation.
+
+The brush opacity follow-up on 2026-05-27 added another guardrail:
+
+4. Do not multiply opacity pressure into dab alpha. Match the desktop GPU path: `flow` controls accumulation, `opacity` controls the per-dab alpha-darken ceiling, and stroke opacity is applied when the active stroke tile is composited back.
+
+Current continuation plan: `docs/plans/2026-05-27-ipad-basic-drawing-app-plan.md`. The next implementation slice is Phase 3A, basic layer store and normal composite.
