@@ -1,4 +1,5 @@
 use crate::benchmark::{generate_session_id, BackendBenchmark};
+use crate::raster_payload::{decode_layer_image_for_export, encode_raw_rgba_lz4_payload};
 use crate::timing::{elapsed_ms, timing_now};
 use crate::{CoreError, LayerDataCore, ProjectDataCore};
 use image::{ImageFormat, RgbaImage};
@@ -382,16 +383,23 @@ pub(crate) fn save_ora_project_to_bytes(project: &ProjectDataCore) -> Result<Vec
         .map_err(|err| CoreError::encode_failed(format!("Failed to write ORA stack.xml: {err}")))?;
 
     for layer in &project.layers {
-        if let Some(layer_png_bytes) = layer.layer_png_bytes.as_deref() {
-            let path = format!("data/{}.png", layer.id);
-            zip.start_file(path.as_str(), options_deflate)
-                .map_err(|err| {
-                    CoreError::encode_failed(format!("Failed to create ORA layer entry: {err}"))
-                })?;
-            zip.write_all(layer_png_bytes).map_err(|err| {
-                CoreError::encode_failed(format!("Failed to write ORA layer PNG: {err}"))
+        let Some(layer_image) = decode_layer_image_for_export(layer)? else {
+            continue;
+        };
+        let path = format!("data/{}.png", layer.id);
+        zip.start_file(path.as_str(), options_deflate)
+            .map_err(|err| {
+                CoreError::encode_failed(format!("Failed to create ORA layer entry: {err}"))
             })?;
-        }
+        let mut layer_png = Cursor::new(Vec::new());
+        layer_image
+            .write_to(&mut layer_png, ImageFormat::Png)
+            .map_err(|err| {
+                CoreError::encode_failed(format!("Failed to encode ORA layer PNG: {err}"))
+            })?;
+        zip.write_all(&layer_png.into_inner()).map_err(|err| {
+            CoreError::encode_failed(format!("Failed to write ORA layer PNG: {err}"))
+        })?;
     }
 
     if let Some(thumbnail_png_bytes) = project.thumbnail_png_bytes.as_deref() {
@@ -441,9 +449,12 @@ pub(crate) fn load_ora_project_from_bytes(
     let format_parse_ms = elapsed_ms(parse_start);
 
     let decode_start = timing_now();
+    let mut raster_raw_bytes = 0usize;
+    let mut raster_payload_bytes = 0usize;
+    let mut raster_encode_ms = 0.0;
     let mut layers = Vec::with_capacity(parsed_layers.len());
     for parsed in parsed_layers {
-        let layer_png_bytes = if parsed.src_path.is_empty() {
+        let raster_payload = if parsed.src_path.is_empty() {
             None
         } else {
             let mut data = Vec::new();
@@ -462,7 +473,28 @@ pub(crate) fn load_ora_project_from_bytes(
                         parsed.src_path
                     ))
                 })?;
-            Some(data)
+            let image = image::load_from_memory_with_format(&data, ImageFormat::Png)
+                .map_err(|err| {
+                    CoreError::decode_failed(format!(
+                        "Failed to decode ORA layer image {}: {err}",
+                        parsed.src_path
+                    ))
+                })?
+                .to_rgba8();
+            let rgba_width = image.width();
+            let rgba_height = image.height();
+            raster_raw_bytes += image.as_raw().len();
+            let raster_encode_start = timing_now();
+            let payload = encode_raw_rgba_lz4_payload(
+                image.into_raw(),
+                rgba_width,
+                rgba_height,
+                parsed.offset_x,
+                parsed.offset_y,
+            )?;
+            raster_encode_ms += elapsed_ms(raster_encode_start);
+            raster_payload_bytes += payload.rgba_bytes.len();
+            Some(payload)
         };
 
         layers.push(LayerDataCore {
@@ -476,7 +508,8 @@ pub(crate) fn load_ora_project_from_bytes(
             is_background: parsed.is_background,
             offset_x: parsed.offset_x,
             offset_y: parsed.offset_y,
-            layer_png_bytes,
+            raster_payload,
+            layer_png_bytes: None,
             legacy_image_data_base64: None,
         });
     }
@@ -511,6 +544,10 @@ pub(crate) fn load_ora_project_from_bytes(
             file_read_ms,
             format_parse_ms,
             decode_cache_ms,
+            layer_decode_ms: (decode_cache_ms - raster_encode_ms).max(0.0),
+            raster_encode_ms,
+            raster_raw_bytes,
+            raster_payload_bytes,
             total_ms,
             layer_count,
             send_timestamp: None,

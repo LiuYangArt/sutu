@@ -1,6 +1,5 @@
 //! Shared file format APIs for desktop and future native adapters.
 
-use crate::core::adapters::project_legacy_to_core;
 use crate::core::contracts::ProjectDataCore;
 use crate::core::errors::CoreError;
 use crate::file::FileFormat;
@@ -28,13 +27,12 @@ pub fn load_project_core(path: &Path) -> Result<ProjectDataCore, CoreError> {
         CoreError::InvalidInput(format!("Unknown file format for path: {}", path_str))
     })?;
 
-    let legacy = match format {
-        FileFormat::Ora => crate::file::ora::load_ora(path)?,
-        FileFormat::Tiff => return Err(tiff_disabled_error()),
-        FileFormat::Psd => crate::file::psd::load_psd(path)?,
-    };
-
-    project_legacy_to_core(&legacy).map_err(CoreError::InvalidInput)
+    match format {
+        FileFormat::Ora | FileFormat::Psd => {
+            shared_formats::load_project_core_from_path(path).map_err(CoreError::from)
+        }
+        FileFormat::Tiff => Err(tiff_disabled_error()),
+    }
 }
 
 #[cfg(test)]
@@ -70,6 +68,7 @@ mod tests {
                 is_background: Some(true),
                 offset_x: 0,
                 offset_y: 0,
+                raster_payload: None,
                 layer_png_bytes: Some(make_png_bytes(255, 0, 0, 255)),
                 legacy_image_data_base64: None,
             }],
@@ -104,6 +103,20 @@ mod tests {
             assert_eq!(actual_layer.is_background, expected_layer.is_background);
             assert_eq!(actual_layer.offset_x, expected_layer.offset_x);
             assert_eq!(actual_layer.offset_y, expected_layer.offset_y);
+            assert!(
+                actual_layer.layer_png_bytes.is_none(),
+                "open path should not return layer PNG bytes for {}",
+                actual_layer.name
+            );
+            assert!(
+                actual_layer
+                    .raster_payload
+                    .as_ref()
+                    .is_some_and(|payload| payload.rgba_codec == "raw_rgba_lz4"
+                        && !payload.rgba_bytes.is_empty()),
+                "missing raw_rgba_lz4 raster payload for {}",
+                actual_layer.name
+            );
             assert!(
                 (actual_layer.opacity - expected_layer.opacity).abs() < 0.0001,
                 "opacity mismatch: actual={}, expected={}",

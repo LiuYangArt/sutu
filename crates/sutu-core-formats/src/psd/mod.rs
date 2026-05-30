@@ -3,6 +3,7 @@ mod types;
 mod writer;
 
 use crate::benchmark::{generate_session_id, BackendBenchmark};
+use crate::raster_payload::encode_raw_rgba_lz4_payload;
 use crate::timing::{elapsed_ms, timing_now};
 use crate::{CoreError, LayerDataCore, ProjectDataCore};
 use image::{ImageFormat, RgbaImage};
@@ -27,20 +28,30 @@ pub(crate) fn load_psd_project_from_bytes(
     let format_parse_ms = elapsed_ms(parse_start);
 
     let decode_start = timing_now();
+    let mut raster_raw_bytes = 0usize;
+    let mut raster_payload_bytes = 0usize;
+    let mut raster_encode_ms = 0.0;
     let width = psd.width();
     let height = psd.height();
     let psd_layers: Vec<_> = psd.layers().iter().collect();
     let mut layers = Vec::with_capacity(psd_layers.len());
+    let bottom_layer_index = psd_layers.len().saturating_sub(1);
     for (index, psd_layer) in psd_layers.iter().enumerate() {
-        layers.push(process_layer(psd_layer, index, width, height)?);
+        let (layer, raw_bytes, payload_bytes, encode_ms) =
+            process_layer(psd_layer, index, width, height, index == bottom_layer_index)?;
+        raster_raw_bytes += raw_bytes;
+        raster_payload_bytes += payload_bytes;
+        raster_encode_ms += encode_ms;
+        layers.push(layer);
     }
 
     if layers.is_empty() {
-        layers.push(create_background_layer_from_composite(
-            &psd.rgba(),
-            width,
-            height,
-        )?);
+        let (layer, raw_bytes, payload_bytes, encode_ms) =
+            create_background_layer_from_composite(&psd.rgba(), width, height)?;
+        raster_raw_bytes += raw_bytes;
+        raster_payload_bytes += payload_bytes;
+        raster_encode_ms += encode_ms;
+        layers.push(layer);
     }
     layers.reverse();
 
@@ -71,6 +82,10 @@ pub(crate) fn load_psd_project_from_bytes(
             file_read_ms,
             format_parse_ms,
             decode_cache_ms,
+            layer_decode_ms: (decode_cache_ms - raster_encode_ms).max(0.0),
+            raster_encode_ms,
+            raster_raw_bytes,
+            raster_payload_bytes,
             total_ms,
             layer_count,
             send_timestamp: None,
@@ -151,7 +166,8 @@ fn process_layer(
     index: usize,
     doc_width: u32,
     doc_height: u32,
-) -> Result<LayerDataCore, CoreError> {
+    is_background: bool,
+) -> Result<(LayerDataCore, usize, usize, f64), CoreError> {
     let rgba_data = psd_layer.rgba();
     let (layer_image, offset_x, offset_y) = build_layer_image(
         &rgba_data,
@@ -164,20 +180,40 @@ fn process_layer(
         doc_height,
     )?;
 
-    Ok(LayerDataCore {
-        id: format!("psd_layer_{index}"),
-        name: psd_layer.name().to_string(),
-        layer_type: "raster".to_string(),
-        visible: !psd_layer.visible(),
-        locked: false,
-        opacity: psd_layer.opacity() as f32 / 255.0,
-        blend_mode: psd_blend_mode_to_string(&format!("{:?}", psd_layer.blend_mode())),
-        is_background: Some(index == 0),
+    let rgba_width = layer_image.width();
+    let rgba_height = layer_image.height();
+    let raw_bytes = layer_image.as_raw().len();
+    let raster_encode_start = timing_now();
+    let raster_payload = encode_raw_rgba_lz4_payload(
+        layer_image.into_raw(),
+        rgba_width,
+        rgba_height,
         offset_x,
         offset_y,
-        layer_png_bytes: Some(encode_rgba_to_png(&layer_image)?),
-        legacy_image_data_base64: None,
-    })
+    )?;
+    let raster_encode_ms = elapsed_ms(raster_encode_start);
+    let payload_bytes = raster_payload.rgba_bytes.len();
+
+    Ok((
+        LayerDataCore {
+            id: format!("psd_layer_{index}"),
+            name: psd_layer.name().to_string(),
+            layer_type: "raster".to_string(),
+            visible: !psd_layer.visible(),
+            locked: false,
+            opacity: psd_layer.opacity() as f32 / 255.0,
+            blend_mode: psd_blend_mode_to_string(&format!("{:?}", psd_layer.blend_mode())),
+            is_background: Some(is_background),
+            offset_x,
+            offset_y,
+            raster_payload: Some(raster_payload),
+            layer_png_bytes: None,
+            legacy_image_data_base64: None,
+        },
+        raw_bytes,
+        payload_bytes,
+        raster_encode_ms,
+    ))
 }
 
 fn build_layer_image(
@@ -228,23 +264,34 @@ fn create_background_layer_from_composite(
     rgba_data: &[u8],
     width: u32,
     height: u32,
-) -> Result<LayerDataCore, CoreError> {
+) -> Result<(LayerDataCore, usize, usize, f64), CoreError> {
     let image = RgbaImage::from_raw(width, height, rgba_data.to_vec())
         .ok_or_else(|| CoreError::invalid_file("Invalid PSD composite RGBA data".to_string()))?;
-    Ok(LayerDataCore {
-        id: "psd_background".to_string(),
-        name: "Background".to_string(),
-        layer_type: "raster".to_string(),
-        visible: true,
-        locked: false,
-        opacity: 1.0,
-        blend_mode: "normal".to_string(),
-        is_background: Some(true),
-        offset_x: 0,
-        offset_y: 0,
-        layer_png_bytes: Some(encode_rgba_to_png(&image)?),
-        legacy_image_data_base64: None,
-    })
+    let raw_bytes = image.as_raw().len();
+    let raster_encode_start = timing_now();
+    let raster_payload = encode_raw_rgba_lz4_payload(image.into_raw(), width, height, 0, 0)?;
+    let raster_encode_ms = elapsed_ms(raster_encode_start);
+    let payload_bytes = raster_payload.rgba_bytes.len();
+    Ok((
+        LayerDataCore {
+            id: "psd_background".to_string(),
+            name: "Background".to_string(),
+            layer_type: "raster".to_string(),
+            visible: true,
+            locked: false,
+            opacity: 1.0,
+            blend_mode: "normal".to_string(),
+            is_background: Some(true),
+            offset_x: 0,
+            offset_y: 0,
+            raster_payload: Some(raster_payload),
+            layer_png_bytes: None,
+            legacy_image_data_base64: None,
+        },
+        raw_bytes,
+        payload_bytes,
+        raster_encode_ms,
+    ))
 }
 
 fn encode_rgba_to_png(image: &RgbaImage) -> Result<Vec<u8>, CoreError> {

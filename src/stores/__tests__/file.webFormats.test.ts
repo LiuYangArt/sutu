@@ -70,7 +70,14 @@ function createLoadedProject(): ProjectDataV2 {
         isBackground: true,
         offsetX: 3,
         offsetY: 4,
-        layerPngBytes: [1, 2, 3, 4],
+        rasterPayload: {
+          rgbaBytes: [1, 2, 3, 4],
+          rgbaWidth: 1,
+          rgbaHeight: 1,
+          rgbaCodec: 'raw_rgba_lz4',
+          offsetX: 3,
+          offsetY: 4,
+        },
       },
     ],
     flattenedPngBytes: [5, 6, 7],
@@ -184,7 +191,13 @@ describe('file store web formats integration', () => {
 
     await expect(openedPromise).resolves.toBe(true);
     expect(loadLayerImagesMock).toHaveBeenCalledWith(
-      [expect.objectContaining({ id: 'layer_1', pngBytes: [1, 2, 3, 4] })],
+      [
+        expect.objectContaining({
+          id: 'layer_1',
+          rgbaBytes: [1, 2, 3, 4],
+          rgbaCodec: 'raw_rgba_lz4',
+        }),
+      ],
       undefined
     );
   });
@@ -213,7 +226,10 @@ describe('file store web formats integration', () => {
       [
         expect.objectContaining({
           id: 'layer_1',
-          pngBytes: [1, 2, 3, 4],
+          rgbaBytes: [1, 2, 3, 4],
+          rgbaWidth: 1,
+          rgbaHeight: 1,
+          rgbaCodec: 'raw_rgba_lz4',
           offsetX: 3,
           offsetY: 4,
         }),
@@ -221,6 +237,31 @@ describe('file store web formats integration', () => {
       undefined
     );
     expect(useSettingsStore.getState().general.recentFiles).toEqual([]);
+  });
+
+  it('keeps the open progress visible until layer rendering completes', async () => {
+    const inputFile = new File([new Uint8Array([1, 2, 3])], 'sample.psd');
+    const project = createLoadedProject();
+    let finishLayerLoad!: () => void;
+    loadLayerImagesMock.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          finishLayerLoad = resolve;
+        })
+    );
+    formatsMocks.pickWebProjectFiles.mockResolvedValue([inputFile]);
+    formatsMocks.loadProjectFromFile.mockResolvedValue(project);
+
+    const openedPromise = useFileStore.getState().open();
+    await vi.waitFor(() => {
+      expect(useFileStore.getState().loadingPhase).toBe('rendering');
+    });
+    expect(useFileStore.getState().isLoading).toBe(true);
+
+    finishLayerLoad();
+    await expect(openedPromise).resolves.toBe(true);
+    expect(useFileStore.getState().isLoading).toBe(false);
+    expect(useFileStore.getState().loadingPhase).toBeNull();
   });
 
   it('saves web documents through wasm bytes and writeFile without calling save_project_v2', async () => {

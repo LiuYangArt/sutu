@@ -671,6 +671,70 @@ describe('useGlobalExports', () => {
     expect(layer?.thumbnail).toMatch(/^data:image\/png;base64,/);
     expect(compositeAndRender).toHaveBeenCalledTimes(1);
   });
+
+  it('waits for the layer renderer before __loadLayerImages draws pixels', async () => {
+    useDocumentStore.setState({
+      layers: [
+        {
+          id: 'layerA',
+          name: 'Layer A',
+          type: 'raster',
+          visible: true,
+          locked: false,
+          opacity: 100,
+          blendMode: 'normal',
+        },
+      ],
+      activeLayerId: 'layerA',
+    });
+
+    const canvasA = document.createElement('canvas');
+    const getLayer = vi.fn((id: string) => {
+      if (id === 'layerA') return { canvas: canvasA, ctx: canvasA.getContext('2d') };
+      return null;
+    });
+    const layerRenderer = {
+      getLayer,
+      composite: () => canvasA,
+    } as any;
+    const layerRendererRef = { current: null } as any;
+    const compositeAndRender = vi.fn();
+
+    renderHook(() =>
+      useGlobalExports({
+        layerRendererRef,
+        compositeAndRender,
+        fillActiveLayer: vi.fn(),
+        handleClearSelection: vi.fn(),
+        handleUndo: vi.fn(),
+        handleRedo: vi.fn(),
+        handleClearLayer: vi.fn(),
+        handleDuplicateLayer: vi.fn(),
+        handleRemoveLayer: vi.fn(),
+        handleResizeCanvas: vi.fn(),
+      })
+    );
+
+    const win = window as any;
+    const loadPromise = win.__loadLayerImages([
+      {
+        id: 'layerA',
+        rgbaBytes: [255, 0, 0, 255],
+        rgbaWidth: 1,
+        rgbaHeight: 1,
+        rgbaCodec: 'raw_rgba',
+      },
+    ]);
+    layerRendererRef.current = layerRenderer;
+
+    await act(async () => {
+      await loadPromise;
+    });
+
+    expect(getLayer).toHaveBeenCalledWith('layerA');
+    expect(compositeAndRender).toHaveBeenCalledTimes(1);
+  });
+
   it('updates layer thumbnail after __loadLayerImages draws pixels (legacy base64 path)', async () => {
     // Seed document store with a layer so updateLayerThumbnail can apply.
     useDocumentStore.setState({

@@ -6,6 +6,11 @@
   },
   "messages": {
     "app.loading": "Loading {{appName}}...",
+    "fileOpenProgress.title": "Opening file",
+    "fileOpenProgress.phase.opening": "Reading file...",
+    "fileOpenProgress.phase.decoding": "Decoding PSD/ORA layers...",
+    "fileOpenProgress.phase.preparing": "Preparing document...",
+    "fileOpenProgress.phase.rendering": "Rendering layers...",
     "app.panel.brushSettings": "Brush Settings",
     "app.panel.aiGenerator": "AI Generator",
     "app.panel.curves": "Curves",

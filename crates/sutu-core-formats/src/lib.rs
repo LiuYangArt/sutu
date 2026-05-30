@@ -3,10 +3,11 @@ mod contracts;
 mod error;
 mod ora;
 mod psd;
+mod raster_payload;
 mod timing;
 
 pub use benchmark::{generate_session_id, BackendBenchmark};
-pub use contracts::{LayerDataCore, ProjectDataCore};
+pub use contracts::{LayerDataCore, LayerRasterPayloadCore, ProjectDataCore};
 pub use error::CoreError;
 use serde::{Deserialize, Serialize};
 
@@ -126,6 +127,7 @@ pub fn save_project_core_to_path(
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use crate::raster_payload::encode_raw_rgba_lz4_payload;
     use image::{ImageBuffer, ImageFormat, Rgba};
     use std::io::Cursor;
 
@@ -155,6 +157,10 @@ mod tests {
                     is_background: Some(true),
                     offset_x: 0,
                     offset_y: 0,
+                    raster_payload: Some(
+                        encode_raw_rgba_lz4_payload([255, 0, 0, 255].repeat(4), 2, 2, 0, 0)
+                            .unwrap(),
+                    ),
                     layer_png_bytes: Some(make_png_bytes(255, 0, 0, 255)),
                     legacy_image_data_base64: None,
                 },
@@ -169,6 +175,10 @@ mod tests {
                     is_background: Some(false),
                     offset_x: 0,
                     offset_y: 0,
+                    raster_payload: Some(
+                        encode_raw_rgba_lz4_payload([0, 255, 0, 200].repeat(4), 2, 2, 0, 0)
+                            .unwrap(),
+                    ),
                     layer_png_bytes: Some(make_png_bytes(0, 255, 0, 200)),
                     legacy_image_data_base64: None,
                 },
@@ -193,9 +203,19 @@ mod tests {
             assert_eq!(actual_layer.blend_mode, expected_layer.blend_mode);
             assert_eq!(actual_layer.offset_x, expected_layer.offset_x);
             assert_eq!(actual_layer.offset_y, expected_layer.offset_y);
-            assert_eq!(
-                actual_layer.layer_png_bytes.as_ref().map(Vec::len),
-                expected_layer.layer_png_bytes.as_ref().map(Vec::len)
+            assert!(
+                actual_layer.layer_png_bytes.is_none(),
+                "open path should not return layer PNG bytes for {}",
+                actual_layer.name
+            );
+            assert!(
+                actual_layer
+                    .raster_payload
+                    .as_ref()
+                    .is_some_and(|payload| payload.rgba_codec == "raw_rgba_lz4"
+                        && !payload.rgba_bytes.is_empty()),
+                "missing raw_rgba_lz4 raster payload for {}",
+                actual_layer.name
             );
         }
     }

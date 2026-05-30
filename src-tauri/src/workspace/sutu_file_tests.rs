@@ -37,6 +37,7 @@ fn sample_project(seed: u8) -> ProjectDataCore {
             is_background: Some(false),
             offset_x: 0,
             offset_y: 0,
+            raster_payload: None,
             layer_png_bytes: Some(make_png_bytes(seed, 2, 3, 255)),
             legacy_image_data_base64: None,
         }],

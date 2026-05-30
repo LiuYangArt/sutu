@@ -791,6 +791,7 @@ fn load_checkpoint_layers(
             is_background,
             offset_x,
             offset_y,
+            raster_payload: None,
             layer_png_bytes: load_blob_bytes(connection, layer_blob_id.as_deref())?,
             legacy_image_data_base64: None,
         });

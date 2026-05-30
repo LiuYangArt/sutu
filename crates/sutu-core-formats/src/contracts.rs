@@ -3,6 +3,17 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct LayerRasterPayloadCore {
+    pub rgba_bytes: Vec<u8>,
+    pub rgba_width: u32,
+    pub rgba_height: u32,
+    pub rgba_codec: String,
+    pub offset_x: i32,
+    pub offset_y: i32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct LayerDataCore {
     pub id: String,
     pub name: String,
@@ -15,6 +26,7 @@ pub struct LayerDataCore {
     pub is_background: Option<bool>,
     pub offset_x: i32,
     pub offset_y: i32,
+    pub raster_payload: Option<LayerRasterPayloadCore>,
     pub layer_png_bytes: Option<Vec<u8>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub legacy_image_data_base64: Option<String>,

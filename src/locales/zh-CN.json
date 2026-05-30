@@ -6,6 +6,11 @@
   },
   "messages": {
     "app.loading": "正在加载 {{appName}}...",
+    "fileOpenProgress.title": "正在打开文件",
+    "fileOpenProgress.phase.opening": "正在读取文件...",
+    "fileOpenProgress.phase.decoding": "正在解码 PSD/ORA 图层...",
+    "fileOpenProgress.phase.preparing": "正在准备文档...",
+    "fileOpenProgress.phase.rendering": "正在渲染图层...",
     "app.panel.brushSettings": "画笔设置",
     "app.panel.aiGenerator": "AI 生成器",
     "app.panel.curves": "曲线",

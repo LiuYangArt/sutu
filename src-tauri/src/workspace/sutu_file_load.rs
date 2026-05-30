@@ -204,6 +204,7 @@ fn load_canvas_layer_shells(
                 is_background: row.get::<_, Option<bool>>(7)?,
                 offset_x: row.get::<_, i32>(8)?,
                 offset_y: row.get::<_, i32>(9)?,
+                raster_payload: None,
                 layer_png_bytes: None,
                 legacy_image_data_base64: None,
             })
@@ -370,6 +371,7 @@ fn load_canvas_layers(
             is_background,
             offset_x: next_offset_x,
             offset_y: next_offset_y,
+            raster_payload: None,
             layer_png_bytes,
             legacy_image_data_base64: None,
         });

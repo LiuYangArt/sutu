@@ -115,9 +115,12 @@ let lastWebDraftToast: { code: string; at: number } | null = null;
 let webDraftStrokeActive = false;
 const webDraftLayerExportCache = new Map<string, WebDraftLayerExportCacheEntry>();
 
+export type FileLoadingPhase = 'opening' | 'decoding' | 'preparing' | 'rendering';
+
 interface FileState {
   isSaving: boolean;
   isLoading: boolean;
+  loadingPhase: FileLoadingPhase | null;
   error: string | null;
   webDraftStrokeActive: boolean;
   save: (saveAs?: boolean) => Promise<boolean>;
@@ -376,7 +379,7 @@ async function loadProjectDataIntoDocument(
     isDirty: options.markDocumentDirty,
   });
 
-  set({ isLoading: false });
+  set({ loadingPhase: 'preparing' });
 
   useViewportStore.getState().requestCenterOnNextLayout(projectData.width, projectData.height);
 
@@ -386,11 +389,14 @@ async function loadProjectDataIntoDocument(
   await new Promise<void>((resolve) => setTimeout(resolve, 100));
 
   if (hasLayerImagePayload(projectData.layers)) {
+    set({ loadingPhase: 'rendering' });
     await loadCanvasLayerImagesWhenReady(
       projectData.layers.map(layerV2ToLoadImagePayload),
       runtime === 'tauri' ? projectData.benchmark?.sessionId : undefined
     );
   }
+
+  set({ isLoading: false, loadingPhase: null });
 
   if (runtime === 'tauri') {
     if (options.rememberAsLastSaved) {
@@ -486,12 +492,13 @@ async function loadProjectIntoDocument(
     return false;
   }
 
-  set({ isLoading: true, error: null });
+  set({ isLoading: true, loadingPhase: 'opening', error: null });
 
   try {
     const docStore = useDocumentStore.getState();
     docStore.reset();
 
+    set({ loadingPhase: 'decoding' });
     const ipcStart = performance.now();
     const projectData = await invoke<ProjectDataV2>('load_project_v2', { path: filePath });
     const ipcTransferMs = performance.now() - ipcStart;
@@ -506,7 +513,7 @@ async function loadProjectIntoDocument(
     return await loadProjectDataIntoDocument(filePath, projectData, options, 'tauri', set);
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : String(error);
-    set({ isLoading: false, error: errorMessage });
+    set({ isLoading: false, loadingPhase: null, error: errorMessage });
     if (!options.suppressErrorLog) {
       console.error('Open failed:', error);
     }
@@ -621,6 +628,7 @@ async function saveProjectToTarget(
 export const useFileStore = create<FileState>((set, get) => ({
   isSaving: false,
   isLoading: false,
+  loadingPhase: null,
   error: null,
   webDraftStrokeActive,
 
@@ -699,7 +707,7 @@ export const useFileStore = create<FileState>((set, get) => ({
         clearUnsavedTemp: false,
         trackRecent: false,
       });
-      set({ isLoading: true, error: null });
+      set({ isLoading: true, loadingPhase: 'opening', error: null });
 
       try {
         useDocumentStore.getState().reset();
@@ -707,7 +715,7 @@ export const useFileStore = create<FileState>((set, get) => ({
         return await loadProjectDataIntoDocument(file.name, projectData, openOptions, 'web', set);
       } catch (error) {
         const errorMessage = error instanceof Error ? error.message : String(error);
-        set({ isLoading: false, error: errorMessage });
+        set({ isLoading: false, loadingPhase: null, error: errorMessage });
         console.error('Open failed:', error);
         return false;
       }
@@ -841,16 +849,16 @@ export const useFileStore = create<FileState>((set, get) => ({
         return false;
       }
 
-      set({ isLoading: true, error: null });
+      set({ isLoading: true, loadingPhase: 'opening', error: null });
 
       const restored = await loadPersistedWebCanvasDraft();
       if (restored.kind === 'empty') {
-        set({ isLoading: false });
+        set({ isLoading: false, loadingPhase: null });
         return false;
       }
 
       if (restored.kind !== 'success') {
-        set({ isLoading: false, error: restored.issue.message });
+        set({ isLoading: false, loadingPhase: null, error: restored.issue.message });
         notifyWebDraftRestoreFailure(restored.issue.code);
         return false;
       }
@@ -943,17 +951,21 @@ export const useFileStore = create<FileState>((set, get) => ({
       return false;
     }
 
-    set({ isLoading: true, error: null });
+    set({ isLoading: true, loadingPhase: 'opening', error: null });
     try {
       const payload = await loadDesktopWorkspaceCheckpoint(checkpointId);
       if (!payload) {
-        set({ isLoading: false, error: '[file] Workspace checkpoint not found' });
+        set({
+          isLoading: false,
+          loadingPhase: null,
+          error: '[file] Workspace checkpoint not found',
+        });
         return false;
       }
       return await loadWorkspacePayloadIntoDocument(payload, set);
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
-      set({ isLoading: false, error: errorMessage });
+      set({ isLoading: false, loadingPhase: null, error: errorMessage });
       console.error('[file] Failed to open workspace checkpoint', error);
       return false;
     }
@@ -977,6 +989,7 @@ export const useFileStore = create<FileState>((set, get) => ({
     set({
       isSaving: false,
       isLoading: false,
+      loadingPhase: null,
       error: null,
       webDraftStrokeActive: false,
     });

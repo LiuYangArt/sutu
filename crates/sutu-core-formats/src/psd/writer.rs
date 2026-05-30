@@ -4,6 +4,7 @@ use super::types::{
     ChannelInfo, ImageResourceId, LayerFlags, PreparedChannel, PreparedLayer, PsdHeader,
     ResolutionInfo,
 };
+use crate::raster_payload::decode_layer_image_for_export;
 use crate::{CoreError, LayerDataCore, ProjectDataCore};
 use byteorder::{BigEndian, WriteBytesExt};
 use image::{ImageFormat, RgbaImage};
@@ -30,34 +31,56 @@ pub(crate) fn save_psd_project_to_bytes(project: &ProjectDataCore) -> Result<Vec
 fn prepare_layers_core(project: &ProjectDataCore) -> Result<Vec<PreparedLayer>, CoreError> {
     let mut prepared = Vec::with_capacity(project.layers.len());
     for layer in &project.layers {
-        if let Some(png_bytes) = layer.layer_png_bytes.as_deref() {
-            prepared.push(prepare_layer_core(
-                layer,
-                png_bytes,
-                project.width,
-                project.height,
-            )?);
-        }
+        let Some(image) = decode_layer_image_for_export(layer)? else {
+            continue;
+        };
+        let image = expand_layer_to_document(&image, layer, project.width, project.height);
+        prepared.push(build_prepared_layer(
+            &layer.name,
+            layer.visible,
+            layer.opacity,
+            layer.blend_mode.as_str(),
+            &image,
+            project.width,
+            project.height,
+        )?);
     }
     Ok(prepared)
 }
 
-fn prepare_layer_core(
+fn expand_layer_to_document(
+    layer_image: &RgbaImage,
     layer: &LayerDataCore,
-    image_png_bytes: &[u8],
     doc_width: u32,
     doc_height: u32,
-) -> Result<PreparedLayer, CoreError> {
-    let image = decode_png_bytes(image_png_bytes)?;
-    build_prepared_layer(
-        &layer.name,
-        layer.visible,
-        layer.opacity,
-        layer.blend_mode.as_str(),
-        &image,
-        doc_width,
-        doc_height,
-    )
+) -> RgbaImage {
+    if layer_image.width() == doc_width
+        && layer_image.height() == doc_height
+        && layer.offset_x == 0
+        && layer.offset_y == 0
+    {
+        return layer_image.clone();
+    }
+
+    let mut canvas = RgbaImage::new(doc_width, doc_height);
+    for y in 0..layer_image.height() {
+        let target_y = layer.offset_y + y as i32;
+        if target_y < 0 || target_y >= doc_height as i32 {
+            continue;
+        }
+        for x in 0..layer_image.width() {
+            let target_x = layer.offset_x + x as i32;
+            if target_x < 0 || target_x >= doc_width as i32 {
+                continue;
+            }
+            canvas.put_pixel(
+                target_x as u32,
+                target_y as u32,
+                *layer_image.get_pixel(x, y),
+            );
+        }
+    }
+    canvas
 }
 
 fn build_prepared_layer(
@@ -401,22 +424,39 @@ fn create_composite_core(project: &ProjectDataCore) -> Result<RgbaImage, CoreErr
         if !layer.visible {
             continue;
         }
-        if let Some(image_png_bytes) = layer.layer_png_bytes.as_deref() {
-            let layer_image = decode_png_bytes(image_png_bytes)?;
-            blend_layer_onto_composite(&mut composite, &layer_image, layer.opacity);
+        if let Some(layer_image) = decode_layer_image_for_export(layer)? {
+            blend_layer_onto_composite(
+                &mut composite,
+                &layer_image,
+                layer.opacity,
+                layer.offset_x,
+                layer.offset_y,
+            );
         }
     }
 
     Ok(composite)
 }
 
-fn blend_layer_onto_composite(composite: &mut RgbaImage, layer_image: &RgbaImage, opacity: f32) {
-    let width = composite.width().min(layer_image.width());
-    let height = composite.height().min(layer_image.height());
-    for y in 0..height {
-        for x in 0..width {
+fn blend_layer_onto_composite(
+    composite: &mut RgbaImage,
+    layer_image: &RgbaImage,
+    opacity: f32,
+    offset_x: i32,
+    offset_y: i32,
+) {
+    for y in 0..layer_image.height() {
+        let target_y = offset_y + y as i32;
+        if target_y < 0 || target_y >= composite.height() as i32 {
+            continue;
+        }
+        for x in 0..layer_image.width() {
+            let target_x = offset_x + x as i32;
+            if target_x < 0 || target_x >= composite.width() as i32 {
+                continue;
+            }
             let src = layer_image.get_pixel(x, y);
-            let dst = composite.get_pixel(x, y);
+            let dst = composite.get_pixel(target_x as u32, target_y as u32);
 
             let src_a = (src[3] as f32 / 255.0) * opacity;
             if src_a <= 0.0 {
@@ -436,8 +476,8 @@ fn blend_layer_onto_composite(composite: &mut RgbaImage, layer_image: &RgbaImage
             };
 
             composite.put_pixel(
-                x,
-                y,
+                target_x as u32,
+                target_y as u32,
                 image::Rgba([
                     blend(src[0], dst[0]),
                     blend(src[1], dst[1]),

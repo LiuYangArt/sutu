@@ -118,8 +118,6 @@ export function createLoadLayerImagesHandler(args: {
   } = args;
 
   return async (layersData, benchmarkSessionId) => {
-    if (!layerRendererRef.current) return;
-
     const docState = useDocumentStore.getState();
     const docWidth = docState.width;
     const docHeight = docState.height;
@@ -142,6 +140,23 @@ export function createLoadLayerImagesHandler(args: {
     const missingImageTargetLayerIds: string[] = [];
     const WAIT_FOR_LAYER_MAX_FRAMES = 12;
 
+    async function waitForLayerRenderer(): Promise<LayerRenderer | null> {
+      for (let frame = 0; frame < WAIT_FOR_LAYER_MAX_FRAMES; frame += 1) {
+        const renderer = layerRendererRef.current;
+        if (renderer) return renderer;
+        await waitForAnimationFrame();
+      }
+      return layerRendererRef.current;
+    }
+
+    if (!layerRendererRef.current) {
+      if (layersData.length === 0) return;
+      const renderer = await waitForLayerRenderer();
+      if (!renderer) {
+        throw new Error('Layer renderer unavailable while loading layer images.');
+      }
+    }
+
     async function waitForRendererLayer(
       layerId: string
     ): Promise<ReturnType<LayerRenderer['getLayer']>> {
@@ -154,7 +169,7 @@ export function createLoadLayerImagesHandler(args: {
     }
 
     for (const layerData of layersData) {
-      let layer = layerRendererRef.current.getLayer(layerData.id);
+      let layer = layerRendererRef.current?.getLayer(layerData.id);
       if (!layer && (layerData.imageData || layerData.pngBytes || layerData.rgbaBytes)) {
         layer = await waitForRendererLayer(layerData.id);
       }
@@ -373,6 +388,10 @@ export function createLoadLayerImagesHandler(args: {
       markDirtyTotal += performance.now() - markDirtyStart;
     }
 
+    const compositeStart = performance.now();
+    compositeAndRender();
+    compositeTotal += performance.now() - compositeStart;
+
     if (benchmarkSessionId) {
       await invoke('report_benchmark', {
         sessionId: benchmarkSessionId,
@@ -389,16 +408,22 @@ export function createLoadLayerImagesHandler(args: {
         phase: 'render',
         durationMs: renderTotal,
       });
+      await invoke('report_benchmark', {
+        sessionId: benchmarkSessionId,
+        phase: 'thumbnail',
+        durationMs: thumbnailTotal,
+      });
+      await invoke('report_benchmark', {
+        sessionId: benchmarkSessionId,
+        phase: 'composite',
+        durationMs: compositeTotal,
+      });
       await invoke<string | null>('report_benchmark', {
         sessionId: benchmarkSessionId,
         phase: 'complete',
         durationMs: 0,
       });
     }
-
-    const compositeStart = performance.now();
-    compositeAndRender();
-    compositeTotal += performance.now() - compositeStart;
 
     if (shouldTraceBridgePerf) {
       const totalMs = performance.now() - loadStartTotal;

@@ -8,6 +8,7 @@ import {
   LazyPanelLayer,
   LazyToastLayer,
 } from './appLazyComponents';
+import { FileOpenProgressOverlay } from './FileOpenProgressOverlay';
 
 interface AppOverlaysProps {
   showPatternLibrary: boolean;
@@ -46,6 +47,7 @@ function LazyOverlaySlot({ children }: LazyOverlaySlotProps): JSX.Element {
 export function AppOverlays(props: AppOverlaysProps): JSX.Element {
   return (
     <>
+      <FileOpenProgressOverlay />
       <LazyOverlaySlot>
         <LazyPanelLayer />
       </LazyOverlaySlot>

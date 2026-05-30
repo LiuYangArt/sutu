@@ -44,7 +44,10 @@ fn map_core_error(error: sutu_core_formats::CoreError) -> JsValue {
 }
 
 #[wasm_bindgen]
-pub fn detect_project_format(data: &[u8], file_name_hint: Option<String>) -> Result<String, JsValue> {
+pub fn detect_project_format(
+    data: &[u8],
+    file_name_hint: Option<String>,
+) -> Result<String, JsValue> {
     detect_project_format_shared(data, file_name_hint.as_deref())
         .map(|format| format.extension().to_string())
         .map_err(map_core_error)

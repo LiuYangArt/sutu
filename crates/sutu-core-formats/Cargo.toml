@@ -6,6 +6,7 @@ edition = "2021"
 [dependencies]
 byteorder = "1.5"
 image = "0.25"
+lz4_flex = "0.11"
 psd = "0.3"
 quick-xml = { version = "0.31", features = ["serialize"] }
 serde = { version = "1", features = ["derive"] }

@@ -702,6 +702,7 @@ fn load_checkpoint_project(
             is_background,
             offset_x,
             offset_y,
+            raster_payload: None,
             layer_png_bytes,
             legacy_image_data_base64: None,
         });
@@ -861,6 +862,7 @@ mod tests {
                 is_background: Some(false),
                 offset_x: 3,
                 offset_y: 4,
+                raster_payload: None,
                 layer_png_bytes: Some(make_png_bytes(red, 2, 3, 255)),
                 legacy_image_data_base64: None,
             }],

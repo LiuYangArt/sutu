@@ -51,6 +51,7 @@ pub fn layer_legacy_to_core(layer: &LegacyLayerData) -> Result<LayerDataCore, St
         is_background: layer.is_background,
         offset_x: layer.offset_x,
         offset_y: layer.offset_y,
+        raster_payload: None,
         layer_png_bytes,
         legacy_image_data_base64: layer.image_data.clone(),
     })

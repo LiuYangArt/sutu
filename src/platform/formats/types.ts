@@ -10,8 +10,21 @@ export interface BackendBenchmark {
   fileReadMs: number;
   formatParseMs: number;
   decodeCacheMs: number;
+  layerDecodeMs?: number;
+  rasterEncodeMs?: number;
+  rasterRawBytes?: number;
+  rasterPayloadBytes?: number;
   totalMs: number;
   layerCount: number;
+}
+
+export interface LayerRasterPayload {
+  rgbaBytes: BinaryPayload;
+  rgbaWidth: number;
+  rgbaHeight: number;
+  rgbaCodec: RasterTransportCodec;
+  offsetX: number;
+  offsetY: number;
 }
 
 export interface LayerDataV2 {
@@ -25,6 +38,7 @@ export interface LayerDataV2 {
   isBackground?: boolean;
   offsetX: number;
   offsetY: number;
+  rasterPayload?: LayerRasterPayload;
   layerPngBytes?: BinaryPayload;
   legacyImageDataBase64?: string;
 }
