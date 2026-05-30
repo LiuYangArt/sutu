@@ -381,7 +381,7 @@ async function loadProjectDataIntoDocument(
 
   set({ loadingPhase: 'preparing' });
 
-  useViewportStore.getState().requestCenterOnNextLayout(projectData.width, projectData.height);
+  useViewportStore.getState().requestFitOnNextLayoutIfNeeded(projectData.width, projectData.height);
 
   await new Promise<void>((resolve) =>
     requestAnimationFrame(() => requestAnimationFrame(() => resolve()))

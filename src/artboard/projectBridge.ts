@@ -92,11 +92,11 @@ function createLoadingShellLayer(): Layer {
   };
 }
 
-function requestCenterOnLoad(width: number, height: number, centerOnLoad?: boolean): void {
+function requestFitOnLoadIfNeeded(width: number, height: number, centerOnLoad?: boolean): void {
   if (centerOnLoad === false) {
     return;
   }
-  useViewportStore.getState().requestCenterOnNextLayout(width, height);
+  useViewportStore.getState().requestFitOnNextLayoutIfNeeded(width, height);
 }
 
 function shouldContinueHydration(options?: HydrateProjectLayerImagesOptions): boolean {
@@ -269,7 +269,7 @@ export function mountCanvasLoadingShellIntoDocument(options: CanvasLoadingShellO
     isDirty: false,
   });
 
-  requestCenterOnLoad(options.width, options.height, options.centerOnLoad);
+  requestFitOnLoadIfNeeded(options.width, options.height, options.centerOnLoad);
 }
 
 export function mountProjectShellIntoDocument(
@@ -292,7 +292,7 @@ export function mountProjectShellIntoDocument(
     isDirty: options.markDirty ?? false,
   });
 
-  requestCenterOnLoad(projectData.width, projectData.height, options.centerOnLoad);
+  requestFitOnLoadIfNeeded(projectData.width, projectData.height, options.centerOnLoad);
 }
 
 export async function hydrateProjectLayerImages(

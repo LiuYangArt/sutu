@@ -45,6 +45,7 @@ vi.mock('@/platform/formats/service', () => ({
 import { useDocumentStore } from '../document';
 import { useFileStore } from '../file';
 import { useSettingsStore } from '../settings';
+import { useViewportStore } from '../viewport';
 
 type ExportWindow = Window & {
   __getThumbnailBytes?: () => Promise<number[] | undefined>;
@@ -151,6 +152,7 @@ describe('file store web formats integration', () => {
 
     useFileStore.setState({ isSaving: false, isLoading: false, error: null });
     useDocumentStore.getState().reset();
+    useViewportStore.getState().clearPendingCenterOnNextLayout();
     useDocumentStore.setState({
       width: 1200,
       height: 800,
@@ -237,6 +239,7 @@ describe('file store web formats integration', () => {
       undefined
     );
     expect(useSettingsStore.getState().general.recentFiles).toEqual([]);
+    expect(useViewportStore.getState().pendingCenteringMode).toBe('fit-if-needed');
   });
 
   it('keeps the open progress visible until layer rendering completes', async () => {

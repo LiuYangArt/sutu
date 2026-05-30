@@ -25,6 +25,7 @@ import {
 } from '@/artboard/projectBridge';
 import type { ProjectDataV2 } from '@/platform/formats/types';
 import { useDocumentStore } from '@/stores/document';
+import { useViewportStore } from '@/stores/viewport';
 import {
   getCanvasLayerImageBytes,
   getCanvasLayerTileRgbaPayloads,
@@ -67,6 +68,7 @@ describe('projectBridge loadProjectSnapshotIntoDocument', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     useDocumentStore.getState().reset();
+    useViewportStore.getState().clearPendingCenterOnNextLayout();
     delete (window as Window & { __loadLayerImages?: unknown }).__loadLayerImages;
     delete (window as Window & { __prepareCanvasSnapshot?: unknown }).__prepareCanvasSnapshot;
     vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
@@ -98,6 +100,7 @@ describe('projectBridge loadProjectSnapshotIntoDocument', () => {
     expect(state.height).toBe(600);
     expect(state.filePath).toBe('C:/boards/canvas.ora');
     expect(state.layers.map((layer) => layer.id)).toEqual(['__artboard_loading_shell__']);
+    expect(useViewportStore.getState().pendingCenteringMode).toBe('fit-if-needed');
   });
 
   it('waits for deferred layer loader ready event before drawing restored layers', async () => {
