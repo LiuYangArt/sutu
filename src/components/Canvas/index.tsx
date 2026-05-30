@@ -75,6 +75,7 @@ import { useCanvasPointerUiRuntime } from './canvasRuntime/useCanvasPointerUiRun
 import { useCanvasSelectionRuntime } from './canvasRuntime/useCanvasSelectionRuntime';
 import { useCanvasSelectionToolRuntime } from './canvasRuntime/useCanvasSelectionToolRuntime';
 import { useCanvasGpuSyncRuntime } from './canvasRuntime/useCanvasGpuSyncRuntime';
+import { resizeGpuCanvasFromCpuLayers } from './canvasRuntime/resizeGpuCanvasFromCpuLayers';
 import { useCanvasGpuStrokeRuntime } from './canvasRuntime/useCanvasGpuStrokeRuntime';
 import { useCanvasStoreViewportRuntime } from './canvasRuntime/useCanvasStoreViewportRuntime';
 import './Canvas.css';
@@ -304,6 +305,7 @@ export function Canvas() {
       }),
     [gpuDisplayActive, currentTool]
   );
+
   const clearPendingGpuHistoryEntry = useCallback((): void => {
     pendingGpuHistoryEntryIdRef.current = null;
   }, []);
@@ -433,6 +435,19 @@ export function Canvas() {
     getGpuRenderScale,
     clearPendingGpuHistoryEntry,
   });
+  const resizeGpuCanvasAndUploadLayers = useCallback(
+    (nextWidth: number, nextHeight: number, layerIds: string[]) => {
+      resizeGpuCanvasFromCpuLayers({
+        nextWidth,
+        nextHeight,
+        layerIds,
+        gpuRenderer: gpuRendererRef.current,
+        renderer: layerRendererRef.current,
+        getVisibleGpuRenderableLayers,
+      });
+    },
+    [getVisibleGpuRenderableLayers, gpuRendererRef, layerRendererRef]
+  );
   const {
     getGuideLine: getShiftLineGuide,
     getAnchorSample: getShiftLineAnchor,
@@ -483,6 +498,7 @@ export function Canvas() {
     compositeAndRender,
     markLayerDirty,
     syncGpuLayerForHistory: syncGpuLayerToCpu,
+    resizeGpuCanvasAndUploadLayers,
     gpuHistoryEnabled,
     beginGpuStrokeHistory,
     applyGpuStrokeHistory,

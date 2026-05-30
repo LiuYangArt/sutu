@@ -15,6 +15,7 @@ export interface UseLayerOperationsParams {
   compositeAndRender: (options?: { forceCpu?: boolean }) => void;
   markLayerDirty: (layerIds?: string | string[]) => void;
   syncGpuLayerForHistory?: (layerId: string) => Promise<boolean>;
+  resizeGpuCanvasAndUploadLayers?: (width: number, height: number, layerIds: string[]) => void;
   gpuHistoryEnabled?: boolean;
   beginGpuStrokeHistory?: (
     layerId: string
