@@ -551,12 +551,12 @@ export function CurvesPanel(): JSX.Element {
     isCommitting,
   ]);
 
-  const rgbOverlayCurves = useMemo(() => {
-    if (selectedChannel !== 'rgb') return [];
+  const inactiveChannelOverlayCurves = useMemo(() => {
     const singleChannels: SingleChannel[] = ['red', 'green', 'blue'];
     const activeOverlays: Array<{ channel: SingleChannel; path: string }> = [];
 
     for (const channel of singleChannels) {
+      if (selectedChannel === channel) continue;
       if (!adjustedChannels[channel]) continue;
       const path = buildSingleChannelCurvePath(pointsByChannel[channel], {
         sampleCount: CURVE_RENDER_SAMPLES,
@@ -640,7 +640,7 @@ export function CurvesPanel(): JSX.Element {
             />
           )}
           <line x1={0} y1={GRAPH_SIZE} x2={GRAPH_SIZE} y2={0} className="curves-panel__baseline" />
-          {rgbOverlayCurves.map((curve) => (
+          {inactiveChannelOverlayCurves.map((curve) => (
             <path
               key={`overlay-${curve.channel}`}
               d={curve.path}

@@ -479,6 +479,44 @@ describe('CurvesPanel', () => {
     ).toBeNull();
   });
 
+  it('切换到其他单通道时保留并显示已调整的单通道曲线', async () => {
+    const { container } = render(<CurvesPanel />);
+    const graph = screen.getByLabelText('Curves graph');
+    const channelSelect = screen.getByRole('combobox');
+
+    fireEvent.change(channelSelect, { target: { value: 'red' } });
+    fireEvent.pointerDown(graph, {
+      button: 0,
+      clientX: clientXFromCurveInput(176),
+      clientY: clientYFromCurveOutput(96),
+    });
+
+    fireEvent.change(channelSelect, { target: { value: 'green' } });
+
+    const redOverlay = container.querySelector(
+      'path.curves-panel__curve--overlay.curves-panel__curve--red'
+    ) as SVGPathElement | null;
+    expect(redOverlay).toBeTruthy();
+    expect(container.querySelector('path.curves-panel__curve--green')).toBeTruthy();
+
+    fireEvent.pointerDown(graph, {
+      button: 0,
+      clientX: clientXFromCurveInput(96),
+      clientY: clientYFromCurveOutput(176),
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }));
+
+    await waitFor(() => {
+      expect(commitSpy).toHaveBeenCalledTimes(1);
+    });
+    const payload = commitSpy.mock.calls[0]?.[1] as {
+      redLut: number[];
+      greenLut: number[];
+    };
+    expect(payload.redLut[176]).not.toBe(176);
+    expect(payload.greenLut[96]).not.toBe(96);
+  });
+
   it('RGB 曲线变化不应改变单通道叠加曲线形态', () => {
     const { container } = render(<CurvesPanel />);
     const graph = screen.getByLabelText('Curves graph');
