@@ -1,6 +1,6 @@
 import { isTauriRuntime, type RuntimeKind } from '@/platform/runtime';
 
-export type WebEntryView = 'landing' | 'app';
+export type WebEntryView = 'landing' | 'app' | 'stroke-lab';
 
 export interface WebEntryRuntimeHints {
   runtime: RuntimeKind;
@@ -15,6 +15,7 @@ export interface WebEntryRuntimeDetectionHints {
 }
 
 export const WEB_APP_PATH = '/app';
+export const WEB_STROKE_LAB_PATH = '/stroke-lab';
 
 export function normalizeWebEntryPath(pathname: string): string {
   if (!pathname || pathname === '/') return '/';
@@ -42,6 +43,12 @@ export function resolveWebEntryRuntimeKind(): RuntimeKind {
 export function resolveWebEntryView({ runtime, pathname }: WebEntryRuntimeHints): WebEntryView {
   if (runtime === 'tauri') return 'app';
   const normalizedPath = normalizeWebEntryPath(pathname);
+  if (
+    normalizedPath === WEB_STROKE_LAB_PATH ||
+    normalizedPath.startsWith(`${WEB_STROKE_LAB_PATH}/`)
+  ) {
+    return 'stroke-lab';
+  }
   if (normalizedPath === WEB_APP_PATH || normalizedPath.startsWith(`${WEB_APP_PATH}/`)) {
     return 'app';
   }

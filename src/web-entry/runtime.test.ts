@@ -40,6 +40,11 @@ describe('web-entry runtime helpers', () => {
     expect(resolveWebEntryView({ runtime: 'web', pathname: '/app/tools' })).toBe('app');
   });
 
+  it('routes stroke lab paths to stroke lab', () => {
+    expect(resolveWebEntryView({ runtime: 'web', pathname: '/stroke-lab' })).toBe('stroke-lab');
+    expect(resolveWebEntryView({ runtime: 'web', pathname: '/stroke-lab/' })).toBe('stroke-lab');
+  });
+
   it('falls back unknown web paths to landing', () => {
     expect(resolveWebEntryView({ runtime: 'web', pathname: '/unknown' })).toBe('landing');
   });

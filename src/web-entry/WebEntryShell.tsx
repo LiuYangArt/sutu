@@ -10,6 +10,7 @@ import {
   resolveWebEntryView,
 } from '@/web-entry/runtime';
 import { WebLandingPage } from '@/web-entry/WebLandingPage';
+import { TailFrozenBezierLab } from '@/strokeLab/TailFrozenBezierLab';
 import { dismissStartupShell } from '@/utils/startupShell';
 import { logStartupTrace, startStartupTrace } from '@/utils/startupTrace';
 import './webEntry.css';
@@ -103,6 +104,10 @@ export function WebEntryShell() {
 
   if (currentView === 'app') {
     return <App />;
+  }
+
+  if (currentView === 'stroke-lab') {
+    return <TailFrozenBezierLab />;
   }
 
   if (!landingReady) {
