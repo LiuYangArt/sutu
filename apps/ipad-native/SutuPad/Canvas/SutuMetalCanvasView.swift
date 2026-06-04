@@ -14,6 +14,7 @@ final class SutuMetalCanvasView: MTKView, MTKViewDelegate {
     private var canvasTransform = CanvasTransform()
     private var previousGestureCentroid: CGPoint?
     private var previousGestureDistance: CGFloat?
+    private var isPencilStrokeActive = false
 
     init() {
         guard let device = MTLCreateSystemDefaultDevice() else {
@@ -95,15 +96,22 @@ final class SutuMetalCanvasView: MTKView, MTKViewDelegate {
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         if containsFingerTouch(touches) {
+            if isPencilStrokeActive {
+                return
+            }
             updateCanvasGesture(with: event)
             controller.endStroke()
             return
         }
+        isPencilStrokeActive = true
         handlePencil(touches: touches, event: event)
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
         if containsFingerTouch(touches) {
+            if isPencilStrokeActive {
+                return
+            }
             updateCanvasGesture(with: event)
             return
         }
@@ -112,20 +120,28 @@ final class SutuMetalCanvasView: MTKView, MTKViewDelegate {
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         if containsFingerTouch(touches) {
+            if isPencilStrokeActive {
+                return
+            }
             resetCanvasGestureIfNeeded(event: event)
             return
         }
         handlePencil(touches: touches, event: event)
         controller.endStroke()
+        isPencilStrokeActive = false
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         if containsFingerTouch(touches) {
+            if isPencilStrokeActive {
+                return
+            }
             resetCanvasGesture()
             return
         }
         handlePencil(touches: touches, event: event)
         controller.endStroke()
+        isPencilStrokeActive = false
     }
 
     private func handlePencil(touches: Set<UITouch>, event: UIEvent?) {

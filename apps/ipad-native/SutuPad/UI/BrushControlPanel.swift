@@ -35,6 +35,36 @@ struct BrushControlPanel: View {
                 Toggle("Pressure flow", isOn: $brushSettings.pressureFlowEnabled)
             }
 
+            VStack(alignment: .leading, spacing: 6) {
+                Toggle("Stroke smoothing", isOn: $brushSettings.strokeSmoothingEnabled)
+                Toggle("Base smoothing", isOn: $brushSettings.strokeBaseSmoothingEnabled)
+                    .disabled(!brushSettings.strokeSmoothingEnabled)
+                floatSliderRow(
+                    "Mutable radius",
+                    value: $brushSettings.strokeMutableRadiusScreen,
+                    range: 1...220,
+                    step: 1,
+                    suffix: "screen pt"
+                )
+                .disabled(!brushSettings.strokeSmoothingEnabled)
+                floatSliderRow(
+                    "Fit error",
+                    value: $brushSettings.strokeFitErrorScreen,
+                    range: 0.5...18,
+                    step: 0.1,
+                    suffix: "screen pt"
+                )
+                .disabled(!brushSettings.strokeSmoothingEnabled)
+                floatSliderRow(
+                    "Tail stability",
+                    value: $brushSettings.strokeTailStability,
+                    range: 0...0.92,
+                    step: 0.01,
+                    suffix: ""
+                )
+                .disabled(!brushSettings.strokeSmoothingEnabled)
+            }
+
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
                 metricRow("Frame", String(format: "%.2f ms", metrics.frameTimeMs))
                 metricRow("Avg", String(format: "%.2f ms", metrics.averageFrameTimeMs))
@@ -67,7 +97,7 @@ struct BrushControlPanel: View {
             .foregroundStyle(.secondary)
         }
         .padding(16)
-        .frame(width: 280)
+        .frame(width: 320)
         .background(.regularMaterial)
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
@@ -81,15 +111,24 @@ struct BrushControlPanel: View {
     }
 
     private func sliderRow(_ title: String, value: Binding<Float>) -> some View {
+        floatSliderRow(title, value: value, range: 0.05...1, step: 0.01, suffix: "")
+    }
+
+    private func floatSliderRow(_ title: String, value: Binding<Float>, range: ClosedRange<Float>, step: Float, suffix: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(title)
                 Spacer()
-                Text(String(format: "%.2f", value.wrappedValue))
+                Text(formattedValue(value.wrappedValue, step: step, suffix: suffix))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
             }
-            Slider(value: value, in: 0.05...1, step: 0.01)
+            Slider(value: value, in: range, step: step)
         }
+    }
+
+    private func formattedValue(_ value: Float, step: Float, suffix: String) -> String {
+        let number = step >= 1 ? String(format: "%.0f", value) : String(format: "%.2f", value)
+        return suffix.isEmpty ? number : "\(number) \(suffix)"
     }
 }

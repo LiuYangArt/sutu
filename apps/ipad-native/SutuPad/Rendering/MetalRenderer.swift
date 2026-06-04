@@ -57,6 +57,7 @@ final class MetalRenderer {
     private let presentPipeline: MTLRenderPipelineState
     private let layerStore: MetalLayerStore
     private let strokeTileStore: MetalTileStore
+    private let strokeTailTileStore: MetalTileStore
     private let historyStore = MetalStrokeHistoryStore()
     private var compositeTexture: MTLTexture?
     private var drawableSize = CGSize.zero
@@ -87,6 +88,7 @@ final class MetalRenderer {
         self.presentPipeline = Self.makePresentPipeline(device: device, library: library, pixelFormat: view.colorPixelFormat)
         self.layerStore = MetalLayerStore(device: device, canvasSize: canvasSize)
         self.strokeTileStore = MetalTileStore(device: device, canvasSize: canvasSize)
+        self.strokeTailTileStore = MetalTileStore(device: device, canvasSize: canvasSize)
 
         recreateCompositeTexture()
     }
@@ -106,7 +108,7 @@ final class MetalRenderer {
 
     func clearActiveLayer() {
         layerStore.activeTileStore()?.reset()
-        strokeTileStore.reset()
+        resetActiveStrokeStores()
         historyStore.clear()
         stats = TileDrawStats()
         clearCompositeTexture()
@@ -154,6 +156,19 @@ final class MetalRenderer {
     }
 
     func draw(samples: [BrushSample], predictedSamples: [BrushSample], brushSettings: BrushSettings) {
+        draw(samples: samples, into: strokeTileStore, brushSettings: brushSettings)
+    }
+
+    func drawActiveStrokeCommitted(samples: [BrushSample], brushSettings: BrushSettings) {
+        draw(samples: samples, into: strokeTileStore, brushSettings: brushSettings)
+    }
+
+    func replaceActiveStrokeTail(samples: [BrushSample], brushSettings: BrushSettings) {
+        strokeTailTileStore.reset()
+        draw(samples: samples, into: strokeTailTileStore, brushSettings: brushSettings)
+    }
+
+    private func draw(samples: [BrushSample], into tileStore: MetalTileStore, brushSettings: BrushSettings) {
         let persistentSamples = samples.filter { !$0.isPredicted }
         guard !persistentSamples.isEmpty,
               let activeLayer = layerStore.activeLayer(),
@@ -162,7 +177,7 @@ final class MetalRenderer {
             return
         }
         let maxSampleSize = persistentSamples.map(\.effectiveParameters.size).max() ?? brushSettings.size
-        let affectedTiles = strokeTileStore.tiles(affectedBy: persistentSamples, brushSize: maxSampleSize)
+        let affectedTiles = tileStore.tiles(affectedBy: persistentSamples, brushSize: maxSampleSize)
         guard !affectedTiles.isEmpty else {
             return
         }
@@ -187,7 +202,7 @@ final class MetalRenderer {
                 )
             )
         }
-        let newTileCoords = strokeTileStore.drainNewlyCreatedTileCoords()
+        let newTileCoords = tileStore.drainNewlyCreatedTileCoords()
         guard let sampleBuffer = device.makeBuffer(
             bytes: sampleUniforms,
             length: MemoryLayout<BrushSampleUniform>.stride * sampleUniforms.count,
@@ -198,7 +213,7 @@ final class MetalRenderer {
 
         for tile in affectedTiles {
             if newTileCoords.contains(tile.coord) {
-                clear(texture: tile.texture, commandBuffer: commandBuffer, clearColor: strokeTileStore.renderClearColor())
+                clear(texture: tile.texture, commandBuffer: commandBuffer, clearColor: tileStore.renderClearColor())
             }
             guard let tempTexture = makeTempTexture(width: tile.texture.width, height: tile.texture.height),
                   let encoder = commandBuffer.makeComputeCommandEncoder() else {
@@ -240,37 +255,39 @@ final class MetalRenderer {
     }
 
     func endStroke(opacity: Float) {
-        let strokeCoords = strokeTileStore.existingTileCoords()
+        let strokeCoords = Array(Set(strokeTileStore.existingTileCoords() + strokeTailTileStore.existingTileCoords()))
         guard !strokeCoords.isEmpty,
               let commandBuffer = commandQueue.makeCommandBuffer() else {
-            strokeTileStore.reset()
+            resetActiveStrokeStores()
             return
         }
 
         guard let activeLayer = layerStore.activeLayer(),
               let activeTileStore = layerStore.activeTileStore() else {
-            strokeTileStore.reset()
+            resetActiveStrokeStores()
             return
         }
 
         let activeLayerId = activeLayer.id
         let layerTiles = activeTileStore.tiles(for: strokeCoords)
         let strokeTilesByCoord = Dictionary(uniqueKeysWithValues: strokeTileStore.existingTiles().map { ($0.coord, $0) })
+        let tailTilesByCoord = Dictionary(uniqueKeysWithValues: strokeTailTileStore.existingTiles().map { ($0.coord, $0) })
         let newLayerCoords = activeTileStore.drainNewlyCreatedTileCoords()
         var historySnapshots: [MetalStrokeHistorySnapshot] = []
 
         for layerTile in layerTiles {
-            guard let strokeTile = strokeTilesByCoord[layerTile.coord] else {
-                continue
-            }
-
             if newLayerCoords.contains(layerTile.coord) {
                 clear(texture: layerTile.texture, commandBuffer: commandBuffer, clearColor: activeTileStore.renderClearColor())
             }
             guard let beforeTexture = copyTexture(layerTile.texture, commandBuffer: commandBuffer) else {
                 continue
             }
-            commitStrokeTile(strokeTile, to: layerTile.texture, opacity: opacity, commandBuffer: commandBuffer)
+            if let strokeTile = strokeTilesByCoord[layerTile.coord] {
+                commitStrokeTile(strokeTile, to: layerTile.texture, opacity: opacity, commandBuffer: commandBuffer)
+            }
+            if let tailTile = tailTilesByCoord[layerTile.coord] {
+                commitStrokeTile(tailTile, to: layerTile.texture, opacity: opacity, commandBuffer: commandBuffer)
+            }
             guard let afterTexture = copyTexture(layerTile.texture, commandBuffer: commandBuffer) else {
                 continue
             }
@@ -284,7 +301,7 @@ final class MetalRenderer {
         }
 
         activeTileStore.markDirty(strokeCoords)
-        strokeTileStore.reset()
+        resetActiveStrokeStores()
         activeStrokeOpacity = 1
         commandBuffer.commit()
         historyStore.push(
@@ -445,7 +462,7 @@ final class MetalRenderer {
         }
 
         tileStore.markDirty(entry.snapshots.map(\.coord))
-        strokeTileStore.reset()
+        resetActiveStrokeStores()
         clearCompositeTexture()
         commandBuffer.commit()
     }
@@ -458,34 +475,41 @@ final class MetalRenderer {
         encoder.setRenderPipelineState(tileCompositePipeline)
         for entry in layerStore.renderEntries() where entry.model.isVisible && entry.model.opacity > 0 {
             for tile in entry.tileStore.existingTiles() {
-                var uniforms = TileCompositeUniforms(
-                    canvasSize: SIMD2(Float(canvasSize.width), Float(canvasSize.height)),
-                    tileOrigin: tile.origin,
-                    tileSize: tile.size,
-                    opacity: entry.model.opacity
-                )
-                encoder.setFragmentTexture(tile.texture, index: 0)
-                encoder.setVertexBytes(&uniforms, length: MemoryLayout<TileCompositeUniforms>.stride, index: 1)
-                encoder.setFragmentBytes(&uniforms, length: MemoryLayout<TileCompositeUniforms>.stride, index: 1)
-                encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
+                encodeTileComposite(tile, opacity: entry.model.opacity, encoder: encoder)
             }
 
             if layerStore.isActiveLayer(entry.model.id) {
-                for tile in strokeTileStore.existingTiles() {
-                    var uniforms = TileCompositeUniforms(
-                        canvasSize: SIMD2(Float(canvasSize.width), Float(canvasSize.height)),
-                        tileOrigin: tile.origin,
-                        tileSize: tile.size,
-                        opacity: activeStrokeOpacity * entry.model.opacity
-                    )
-                    encoder.setFragmentTexture(tile.texture, index: 0)
-                    encoder.setVertexBytes(&uniforms, length: MemoryLayout<TileCompositeUniforms>.stride, index: 1)
-                    encoder.setFragmentBytes(&uniforms, length: MemoryLayout<TileCompositeUniforms>.stride, index: 1)
-                    encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
-                }
+                compositeActiveStrokeTiles(layerOpacity: entry.model.opacity, encoder: encoder)
             }
         }
         encoder.endEncoding()
+    }
+
+    private func compositeActiveStrokeTiles(layerOpacity: Float, encoder: MTLRenderCommandEncoder) {
+        let opacity = activeStrokeOpacity * layerOpacity
+        for tileStore in [strokeTileStore, strokeTailTileStore] {
+            for tile in tileStore.existingTiles() {
+                encodeTileComposite(tile, opacity: opacity, encoder: encoder)
+            }
+        }
+    }
+
+    private func encodeTileComposite(_ tile: MetalTile, opacity: Float, encoder: MTLRenderCommandEncoder) {
+        var uniforms = TileCompositeUniforms(
+            canvasSize: SIMD2(Float(canvasSize.width), Float(canvasSize.height)),
+            tileOrigin: tile.origin,
+            tileSize: tile.size,
+            opacity: opacity
+        )
+        encoder.setFragmentTexture(tile.texture, index: 0)
+        encoder.setVertexBytes(&uniforms, length: MemoryLayout<TileCompositeUniforms>.stride, index: 1)
+        encoder.setFragmentBytes(&uniforms, length: MemoryLayout<TileCompositeUniforms>.stride, index: 1)
+        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
+    }
+
+    private func resetActiveStrokeStores() {
+        strokeTileStore.reset()
+        strokeTailTileStore.reset()
     }
 
     private func composite(

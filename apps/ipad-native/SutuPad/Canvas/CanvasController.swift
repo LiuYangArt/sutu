@@ -19,6 +19,9 @@ final class CanvasController {
     private var previousBrushSample: BrushSample?
     private var lastBenchmark: TileBenchmarkResult?
     private var canvasTransform = CanvasTransform()
+    private let strokeSmoother = TailFrozenBezierStrokeSmoother()
+    private var isStrokeActive = false
+    private var lastSmoothingSettings = TailFrozenBezierSmoothingSettings.fallback
 
     init(view: MTKView) {
         activeLayerId = layerModels[0].id
@@ -43,6 +46,7 @@ final class CanvasController {
 
     func clearActiveLayer() {
         renderer.clearActiveLayer()
+        resetStrokeState()
         totalSamples = 0
         predictedSampleCount = 0
         lastBenchmark = nil
@@ -54,26 +58,52 @@ final class CanvasController {
         totalSamples += mappedSamples.count
         lastPressure = mappedSamples.last?.pressure ?? lastPressure
         predictedSampleCount = mappedPredictedSamples.count
-        let continuousSamples = interpolate(samples: mappedSamples)
-        renderer.draw(samples: continuousSamples, predictedSamples: mappedPredictedSamples, brushSettings: brushSettings)
-        if let last = continuousSamples.last {
+        guard !mappedSamples.isEmpty else {
+            return
+        }
+        if !isStrokeActive {
+            startStroke()
+        }
+
+        guard brushSettings.strokeSmoothingEnabled else {
+            let continuousSamples = interpolate(samples: mappedSamples)
+            renderer.draw(samples: continuousSamples, predictedSamples: mappedPredictedSamples, brushSettings: brushSettings)
+            if let last = continuousSamples.last {
+                lastEffectiveParameters = last.effectiveParameters
+            }
+            return
+        }
+
+        let settings = smoothingSettings(viewSize: viewSize)
+        lastSmoothingSettings = settings
+        let update = strokeSmoother.append(mappedSamples.map(strokeSmoothingSample), settings: settings)
+        let committedSamples = update.committedSamples.map(makeBrushSample)
+        let tailSamples = update.tailSamples.map(makeBrushSample)
+        renderer.drawActiveStrokeCommitted(samples: committedSamples, brushSettings: brushSettings)
+        renderer.replaceActiveStrokeTail(samples: tailSamples, brushSettings: brushSettings)
+        if let last = tailSamples.last ?? committedSamples.last {
             lastEffectiveParameters = last.effectiveParameters
         }
     }
 
     func endStroke() {
+        if isStrokeActive, brushSettings.strokeSmoothingEnabled {
+            let finalUpdate = strokeSmoother.finalize(settings: lastSmoothingSettings)
+            renderer.drawActiveStrokeCommitted(samples: finalUpdate.committedSamples.map(makeBrushSample), brushSettings: brushSettings)
+            renderer.replaceActiveStrokeTail(samples: [], brushSettings: brushSettings)
+        }
         renderer.endStroke(opacity: brushSettings.opacity)
-        previousBrushSample = nil
+        resetStrokeState()
     }
 
     func undo() {
         renderer.undo()
-        previousBrushSample = nil
+        resetStrokeState()
     }
 
     func redo() {
         renderer.redo()
-        previousBrushSample = nil
+        resetStrokeState()
     }
 
     var canUndoStroke: Bool { renderer.canUndo }
@@ -82,7 +112,7 @@ final class CanvasController {
     var nextStrokeRedoSequence: Int { renderer.nextRedoSequence }
 
     func runTileBenchmark() {
-        previousBrushSample = nil
+        resetStrokeState()
         lastBenchmark = renderer.runTileBenchmark(brushSettings: brushSettings)
         totalSamples += lastBenchmark?.sampleCount ?? 0
     }
@@ -143,6 +173,46 @@ final class CanvasController {
             pressure: pressure,
             isPredicted: sample.isPredicted,
             effectiveParameters: effectiveParameters
+        )
+    }
+
+    private func smoothingSettings(viewSize: CGSize) -> TailFrozenBezierSmoothingSettings {
+        let displayScale = max(Float(canvasTransform.displayScale(viewSize: viewSize, canvasSize: Self.a4CanvasSize)), 0.0001)
+        let canvasUnitsPerScreenPoint = 1 / displayScale
+        return TailFrozenBezierSmoothingSettings(
+            mutableRadiusCanvas: brushSettings.strokeMutableRadiusScreen * canvasUnitsPerScreenPoint,
+            fitErrorCanvas: brushSettings.strokeFitErrorScreen * canvasUnitsPerScreenPoint,
+            maxTailSamples: 256,
+            basicSmoothingEnabled: brushSettings.strokeBaseSmoothingEnabled,
+            basicSmoothingStepCanvas: 6 * canvasUnitsPerScreenPoint,
+            featureSpacingCanvas: max(1.2 * canvasUnitsPerScreenPoint, brushSettings.size * 0.03),
+            outputSpacingCanvas: max(0.5, brushSettings.size * 0.06),
+            tailStability: brushSettings.strokeTailStability
+        )
+    }
+
+    private func startStroke() {
+        strokeSmoother.reset()
+        previousBrushSample = nil
+        isStrokeActive = true
+    }
+
+    private func resetStrokeState() {
+        strokeSmoother.reset()
+        isStrokeActive = false
+        previousBrushSample = nil
+    }
+
+    private func strokeSmoothingSample(_ sample: BrushSample) -> StrokeSmoothingSample {
+        StrokeSmoothingSample(position: sample.position, pressure: sample.pressure)
+    }
+
+    private func makeBrushSample(_ sample: StrokeSmoothingSample) -> BrushSample {
+        BrushSample(
+            position: sample.position,
+            pressure: sample.pressure,
+            isPredicted: false,
+            effectiveParameters: BrushPressureMapper.effectiveParameters(settings: brushSettings, pressure: sample.pressure)
         )
     }
 
