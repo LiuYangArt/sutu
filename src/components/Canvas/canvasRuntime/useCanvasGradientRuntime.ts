@@ -86,6 +86,7 @@ export function useCanvasGradientRuntime({
         layers: visibleGpuLayers,
         activeLayerId: payload.layerId,
         tilingPreviewEnabled: resolveGpuTilingPreviewEnabled(),
+        tilingPreviewLayout,
         gradient: {
           shape: payload.gradientParams.shape,
           colorStops: payload.gradientParams.colorStops,

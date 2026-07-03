@@ -37,6 +37,9 @@ describe('Canvas tiling preview GPU wiring', () => {
     expect(canvasRuntimeCompositeSource).toContain(
       'tilingPreviewEnabled: resolveGpuTilingPreviewEnabled()'
     );
+    expect(gradientRuntimeSource).toMatch(
+      /tilingPreviewEnabled: resolveGpuTilingPreviewEnabled\(\),\s+tilingPreviewLayout,/
+    );
   });
 
   it('recomputes tiling preview support after GPU limits become available', () => {
@@ -53,11 +56,11 @@ describe('Canvas tiling preview GPU wiring', () => {
     expect(canvasSurfaceSource).toContain(
       "display: tilingPreviewActive && !gpuDisplayActive ? 'block' : 'none'"
     );
-    expect(canvasRuntimeCompositeSource).toContain(
-      'const gpuCanvasDisplayWidth = gpuTilingPreviewDisplayActive ? tilingPreviewDisplaySize.width : width;'
+    expect(canvasRuntimeCompositeSource).toMatch(
+      /const gpuCanvasDisplayWidth = gpuTilingPreviewDisplayActive\s+\? tilingPreviewDisplaySize\.width\s+: width;/
     );
-    expect(canvasRuntimeCompositeSource).toContain(
-      'const gpuCanvasDisplayHeight = gpuTilingPreviewDisplayActive ? tilingPreviewDisplaySize.height : height;'
+    expect(canvasRuntimeCompositeSource).toMatch(
+      /const gpuCanvasDisplayHeight = gpuTilingPreviewDisplayActive\s+\? tilingPreviewDisplaySize\.height\s+: height;/
     );
     expect(canvasSurfaceSource).toContain(
       "tilingPreviewLayout === 'panoramaX' ? -tilingPreviewDisplaySize.sidePreviewWidth : -width"
