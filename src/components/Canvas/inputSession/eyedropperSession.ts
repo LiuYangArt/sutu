@@ -1,4 +1,5 @@
 import type { MutableRefObject } from 'react';
+import type { EyedropperSampleSize } from '@/stores/tool';
 
 export interface EyedropperSessionState {
   active: boolean;
@@ -11,10 +12,15 @@ interface CreateEyedropperSessionControllerParams {
   latestPointRef: MutableRefObject<{ x: number; y: number; pointerId: number } | null>;
   rafRef: MutableRefObject<number | null>;
   samplingInFlightRef: MutableRefObject<boolean>;
-  lastPixelRef: MutableRefObject<{ x: number; y: number } | null>;
+  lastPixelRef: MutableRefObject<{ x: number; y: number; sampleSize: EyedropperSampleSize } | null>;
   width: number;
   height: number;
-  readColorAt: (canvasX: number, canvasY: number) => Promise<string | null>;
+  sampleSize: EyedropperSampleSize;
+  readColorAt: (
+    canvasX: number,
+    canvasY: number,
+    sampleSize: EyedropperSampleSize
+  ) => Promise<string | null>;
   setBrushColor: (color: string) => void;
 }
 
@@ -26,6 +32,7 @@ export function createEyedropperSessionController({
   lastPixelRef,
   width,
   height,
+  sampleSize,
   readColorAt,
   setBrushColor,
 }: CreateEyedropperSessionControllerParams) {
@@ -69,17 +76,22 @@ export function createEyedropperSessionController({
     }
 
     const lastPixel = lastPixelRef.current;
-    if (lastPixel && lastPixel.x === x && lastPixel.y === y) {
+    if (
+      lastPixel &&
+      lastPixel.x === x &&
+      lastPixel.y === y &&
+      lastPixel.sampleSize === sampleSize
+    ) {
       return;
     }
 
-    const color = await readColorAt(x, y);
+    const color = await readColorAt(x, y, sampleSize);
     const session = sessionRef.current;
     if (!session.active || session.token !== token || session.pointerId !== pointerId) {
       return;
     }
 
-    lastPixelRef.current = { x, y };
+    lastPixelRef.current = { x, y, sampleSize };
     if (!color) {
       return;
     }

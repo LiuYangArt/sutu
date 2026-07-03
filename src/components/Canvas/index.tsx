@@ -170,7 +170,7 @@ export function Canvas() {
   // Profiling
   const latencyProfilerRef = useRef(new LatencyProfiler());
   // prettier-ignore
-  const { currentTool, brushRoundness, brushAngle, brushTexture, brushColor, backgroundColor, lineMode, brushOpacity, brushFlow, brushHardness, brushMaskType, brushSpacing, shapeDynamics, scatter, colorDynamics, transfer, wetEdge, wetEdgeEnabled, buildupEnabled, shapeDynamicsEnabled, scatterEnabled, colorDynamicsEnabled, transferEnabled, textureEnabled, textureSettings, noiseEnabled, dualBrush, dualBrushEnabled, showCrosshair, setTool, setCurrentSize, setBrushColor, pressureCurve, pressureFlowEnabled, pressureOpacityEnabled, pressureSizeEnabled, toolSmoothingMode, tilingEnabled, tilingPreviewEnabled, eraserBackgroundMode, setTilingPreviewEnabled, setGpuTilingPreviewRuntimeSupport, brushConfigCommitRevision, currentSize, isBrushQuickPanelTool, isSelectionContextMenuTool, renderMode, forceDomCursorDebug, splineHoldToEditDurationSec, selectionAutoFillEnabled, selectionAutoFillOpacity, maxBrushSpeedPxPerMs, brushSpeedSmoothingSamples, pressureInputGuaranteesDab, globalPressureLut, width, height, activeLayerId, selectedLayerIds, setActiveLayer, layers, initDocument, backgroundFillColor, consumePendingHistoryLayerAdd, pushAddLayer, openPanel, togglePanel, isPanning, scale, setScale, setIsPanning, pan, zoomIn, zoomOut, offsetX, offsetY, displayScale } = useCanvasStoreViewportRuntime({ devicePixelRatio, containerRef });
+  const { currentTool, brushRoundness, brushAngle, brushTexture, brushColor, eyedropperSampleSize, backgroundColor, lineMode, brushOpacity, brushFlow, brushHardness, brushMaskType, brushSpacing, shapeDynamics, scatter, colorDynamics, transfer, wetEdge, wetEdgeEnabled, buildupEnabled, shapeDynamicsEnabled, scatterEnabled, colorDynamicsEnabled, transferEnabled, textureEnabled, textureSettings, noiseEnabled, dualBrush, dualBrushEnabled, showCrosshair, setTool, setCurrentSize, setBrushColor, pressureCurve, pressureFlowEnabled, pressureOpacityEnabled, pressureSizeEnabled, toolSmoothingMode, tilingEnabled, tilingPreviewEnabled, eraserBackgroundMode, setTilingPreviewEnabled, setGpuTilingPreviewRuntimeSupport, brushConfigCommitRevision, currentSize, isBrushQuickPanelTool, isSelectionContextMenuTool, renderMode, forceDomCursorDebug, splineHoldToEditDurationSec, selectionAutoFillEnabled, selectionAutoFillOpacity, maxBrushSpeedPxPerMs, brushSpeedSmoothingSamples, pressureInputGuaranteesDab, globalPressureLut, width, height, activeLayerId, selectedLayerIds, setActiveLayer, layers, initDocument, backgroundFillColor, consumePendingHistoryLayerAdd, pushAddLayer, openPanel, togglePanel, isPanning, scale, setScale, setIsPanning, pan, zoomIn, zoomOut, offsetX, offsetY, displayScale } = useCanvasStoreViewportRuntime({ devicePixelRatio, containerRef });
   // prettier-ignore
   const { startStrokeCapture, stopStrokeCapture, getLastStrokeCapture, replayStrokeCapture, downloadStrokeCapture } = useCanvasStrokeCapture({ canvasRef, containerRef });
   const {
@@ -888,6 +888,7 @@ export function Canvas() {
     useGpuDisplay: gpuDisplayActive,
     sampleGpuPixelColor,
     currentTool,
+    eyedropperSampleSize,
     scale,
     spacePressed,
     isPanning,

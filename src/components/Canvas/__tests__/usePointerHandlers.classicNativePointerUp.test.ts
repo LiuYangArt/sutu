@@ -137,9 +137,10 @@ function createHookParams(ctx: HookContext, tool: ToolType = 'brush') {
     layerRendererRef: { current: null },
     useGpuDisplay: false,
     sampleGpuPixelColor: undefined as
-      | ((canvasX: number, canvasY: number) => Promise<string | null>)
+      | ((canvasX: number, canvasY: number, sampleSize: number) => Promise<string | null>)
       | undefined,
     currentTool: tool,
+    eyedropperSampleSize: 1,
     scale: 1,
     spacePressed: false,
     isPanning: false,

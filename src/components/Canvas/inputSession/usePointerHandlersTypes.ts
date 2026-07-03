@@ -1,7 +1,7 @@
 import type { MutableRefObject, RefObject } from 'react';
 import type { LatencyProfiler } from '@/benchmark/LatencyProfiler';
 import type { LayerRenderer } from '@/utils/layerRenderer';
-import type { BrushLineMode, ToolType } from '@/stores/tool';
+import type { BrushLineMode, EyedropperSampleSize, ToolType } from '@/stores/tool';
 import type { Layer } from '@/stores/document';
 import type { QueuedPoint } from './types';
 import type { BrushRenderConfig } from '../useBrushRenderer';
@@ -16,8 +16,13 @@ export interface UsePointerHandlersParams {
   canvasRef: RefObject<HTMLCanvasElement | null>;
   layerRendererRef: RefObject<LayerRenderer | null>;
   useGpuDisplay: boolean;
-  sampleGpuPixelColor?: (canvasX: number, canvasY: number) => Promise<string | null>;
+  sampleGpuPixelColor?: (
+    canvasX: number,
+    canvasY: number,
+    sampleSize: EyedropperSampleSize
+  ) => Promise<string | null>;
   currentTool: ToolType;
+  eyedropperSampleSize: EyedropperSampleSize;
   scale: number;
   spacePressed: boolean;
   isPanning: boolean;

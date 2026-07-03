@@ -35,6 +35,7 @@ import type { CheckpointMenuSummary } from './WorkspaceCheckpointSubmenu';
 import { GradientToolIcon } from '@/components/common/GradientToolIcon';
 import { BrushToolbar } from './BrushToolbar';
 import { GradientToolbar } from './GradientToolbar';
+import { EyedropperToolbar } from './EyedropperToolbar';
 import { SelectionToolbar } from './SelectionToolbar';
 import { ZoomToolOptions } from './ZoomToolOptions';
 import { TransformToolbar } from './TransformToolbar';
@@ -459,6 +460,7 @@ export function Toolbar(): JSX.Element {
       <div className="toolbar-section tool-options">
         {(currentTool === 'brush' || currentTool === 'eraser') && <BrushToolbar />}
         {currentTool === 'gradient' && <GradientToolbar />}
+        {currentTool === 'eyedropper' && <EyedropperToolbar />}
         {(currentTool === 'select' || currentTool === 'lasso') && <SelectionToolbar />}
         {(currentTool === 'zoom' || currentTool === 'move') && <ZoomToolOptions />}
         {currentTool === 'transform' && <TransformToolbar />}

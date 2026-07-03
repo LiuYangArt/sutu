@@ -41,6 +41,7 @@ import { useInputSessionCoordinator } from './inputSession/useInputSessionCoordi
 import { StationaryJitterFilter } from './inputSession/StationaryJitterFilter';
 import { createQueuedPointSink } from './inputSession/queuedPointSink';
 import type { InputSessionDropReasonLabel, QueuedPoint } from './inputSession/types';
+import { readAverageColorFromContext } from './colorSampling';
 import { useLastStrokeHoldBridge } from './splineStroke/useLastStrokeHoldBridge';
 import {
   isStrokeTool,
@@ -53,6 +54,7 @@ import type {
   PointerInputLatencyProfilerRef,
   UsePointerHandlersParams,
 } from './inputSession/usePointerHandlersTypes';
+import type { EyedropperSampleSize } from '@/stores/tool';
 export function usePointerHandlers({
   containerRef,
   canvasRef,
@@ -60,6 +62,7 @@ export function usePointerHandlers({
   useGpuDisplay,
   sampleGpuPixelColor,
   currentTool,
+  eyedropperSampleSize,
   scale,
   spacePressed,
   isPanning,
@@ -144,7 +147,11 @@ export function usePointerHandlers({
   const eyedropperLatestPointRef = useRef<{ x: number; y: number; pointerId: number } | null>(null);
   const eyedropperRafRef = useRef<number | null>(null);
   const eyedropperSamplingInFlightRef = useRef(false);
-  const eyedropperLastPixelRef = useRef<{ x: number; y: number } | null>(null);
+  const eyedropperLastPixelRef = useRef<{
+    x: number;
+    y: number;
+    sampleSize: EyedropperSampleSize;
+  } | null>(null);
   const stationaryJitterFilterRef = useRef(new StationaryJitterFilter());
   const nativeTailEvidenceRef = useRef<{
     lastNativeConsume: NativeTailPointEvidence | null;
@@ -581,12 +588,16 @@ export function usePointerHandlers({
     [enterFocusIsolation]
   );
   const readColorAt = useCallback(
-    async (canvasX: number, canvasY: number): Promise<string | null> => {
+    async (
+      canvasX: number,
+      canvasY: number,
+      sampleSize: EyedropperSampleSize
+    ): Promise<string | null> => {
       const x = Math.floor(canvasX);
       const y = Math.floor(canvasY);
       if (x < 0 || x >= width || y < 0 || y >= height) return null;
       if (useGpuDisplay && sampleGpuPixelColor) {
-        const gpuHex = await sampleGpuPixelColor(x, y);
+        const gpuHex = await sampleGpuPixelColor(x, y, sampleSize);
         if (gpuHex) {
           return gpuHex;
         }
@@ -595,18 +606,10 @@ export function usePointerHandlers({
       const fallbackCanvas = canvasRef.current;
       const sourceCanvas = compositeCanvas ?? fallbackCanvas;
       const ctx = sourceCanvas?.getContext('2d', { willReadFrequently: true });
-      if (!sourceCanvas || !ctx) return null;
-      const pixel = ctx.getImageData(x, y, 1, 1).data;
-      const alpha = pixel[3] ?? 0;
-      if (alpha <= 0) return null;
-      const r = pixel[0] ?? 0;
-      const g = pixel[1] ?? 0;
-      const b = pixel[2] ?? 0;
-      return `#${r.toString(16).padStart(2, '0')}${g
-        .toString(16)
-        .padStart(2, '0')}${b.toString(16).padStart(2, '0')}`;
+      if (!ctx) return null;
+      return readAverageColorFromContext({ ctx, x, y, width, height, sampleSize });
     },
-    [width, height, useGpuDisplay, sampleGpuPixelColor, layerRendererRef, canvasRef]
+    [canvasRef, height, layerRendererRef, sampleGpuPixelColor, useGpuDisplay, width]
   );
   const eyedropperSessionController = useMemo(
     () =>
@@ -618,10 +621,11 @@ export function usePointerHandlers({
         lastPixelRef: eyedropperLastPixelRef,
         width,
         height,
+        sampleSize: eyedropperSampleSize,
         readColorAt,
         setBrushColor,
       }),
-    [height, readColorAt, setBrushColor, width]
+    [eyedropperSampleSize, height, readColorAt, setBrushColor, width]
   );
   const invalidateEyedropperSession = useCallback(
     (pointerId?: number) => {

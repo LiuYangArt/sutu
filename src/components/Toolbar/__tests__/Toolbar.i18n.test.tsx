@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { Toolbar } from '../index';
 import { useI18nStore } from '@/stores/i18n';
 import { useSettingsStore } from '@/stores/settings';
@@ -59,6 +59,14 @@ function seedI18n(): void {
           'toolbar.brush.tilingPreviewDisabledHint': 'Enable Tiling first to use preview',
           'toolbar.brush.openBrushLibrary': 'Brush Library (Ctrl+F5)',
           'toolbar.brush.openBrushSettings': 'Brush Settings',
+          'toolbar.eyedropper.sampleSize': 'Sample Size',
+          'toolbar.eyedropper.sampleSize.point': 'Point Sample',
+          'toolbar.eyedropper.sampleSize.3': '3 by 3 Average',
+          'toolbar.eyedropper.sampleSize.5': '5 by 5 Average',
+          'toolbar.eyedropper.sampleSize.11': '11 by 11 Average',
+          'toolbar.eyedropper.sampleSize.31': '31 by 31 Average',
+          'toolbar.eyedropper.sampleSize.51': '51 by 51 Average',
+          'toolbar.eyedropper.sampleSize.101': '101 by 101 Average',
           'transform.mode.auto': 'Auto',
           'transform.mode.scale': 'Scale',
           'transform.mode.rotate': 'Rotate',
@@ -106,6 +114,7 @@ describe('Toolbar i18n rendering', () => {
     useToolStore.setState((state) => ({
       ...state,
       currentTool: 'brush',
+      eyedropperSampleSize: 1,
       lineMode: 'ruler',
       toolSmoothingMode: 'none',
       tilingEnabled: false,
@@ -126,6 +135,26 @@ describe('Toolbar i18n rendering', () => {
     expect(screen.getByText('Quick Export')).toBeInTheDocument();
     expect(screen.getByText('Settings')).toBeInTheDocument();
     expect(screen.getByText('Ctrl+Alt+Shift+U')).toBeInTheDocument();
+  });
+
+  it('renders eyedropper sample size selector only for eyedropper tool', () => {
+    const { rerender } = render(<Toolbar />);
+
+    expect(screen.queryByRole('button', { name: 'Point Sample ▾' })).not.toBeInTheDocument();
+
+    act(() => {
+      useToolStore.setState((state) => ({
+        ...state,
+        currentTool: 'eyedropper',
+        eyedropperSampleSize: 1,
+      }));
+    });
+    rerender(<Toolbar />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Point Sample' }));
+    fireEvent.click(screen.getByRole('option', { name: '5 by 5 Average' }));
+
+    expect(useToolStore.getState().eyedropperSampleSize).toBe(5);
   });
 
   it('renders transform controls in top toolbar when current tool is transform', () => {

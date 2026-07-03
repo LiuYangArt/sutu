@@ -27,12 +27,14 @@ import {
 import {
   DEFAULT_COLOR_DYNAMICS,
   DEFAULT_DUAL_BRUSH,
+  DEFAULT_EYEDROPPER_SAMPLE_SIZE,
   DEFAULT_NOISE_SETTINGS,
   DEFAULT_SCATTER_SETTINGS,
   DEFAULT_SHAPE_DYNAMICS,
   DEFAULT_TRANSFER_SETTINGS,
   FORCED_BRUSH_MASK_TYPE,
   LOCKED_NOISE_SETTINGS,
+  normalizeEyedropperSampleSize,
   type BrushLineMode,
   type EraserBackgroundMode,
   type ToolState,
@@ -68,6 +70,7 @@ export const useToolStore = create<ToolState>()(
         brushColor: '#000000',
         backgroundColor: '#ffffff',
         recentSwatches: [],
+        eyedropperSampleSize: DEFAULT_EYEDROPPER_SAMPLE_SIZE,
         lineMode: 'classic',
         tilingEnabled: false,
         tilingPreviewEnabled: false,
@@ -188,6 +191,8 @@ export const useToolStore = create<ToolState>()(
             isSameCaseInsensitiveText(state.brushColor, color) ? state : { brushColor: color }
           ),
         setBackgroundColor: (color) => set({ backgroundColor: color }),
+        setEyedropperSampleSize: (size) =>
+          set({ eyedropperSampleSize: normalizeEyedropperSampleSize(size) }),
         setLineMode: (mode) => set({ lineMode: mode }),
         toggleLineMode: () =>
           set((state) => ({ lineMode: state.lineMode === 'ruler' ? 'classic' : 'ruler' })),
@@ -453,6 +458,7 @@ export const useToolStore = create<ToolState>()(
           eraserSize: eraserProfile.size,
           eraserBackgroundMode,
           recentSwatches: normalizeRecentSwatchList(state.recentSwatches),
+          eyedropperSampleSize: normalizeEyedropperSampleSize(state.eyedropperSampleSize),
           lineMode,
           toolSmoothingMode:
             normalizeToolSmoothingMode(state.toolSmoothingMode) ?? getDefaultToolSmoothingMode(),
@@ -473,6 +479,7 @@ export const useToolStore = create<ToolState>()(
           brushColor: state.brushColor,
           backgroundColor: state.backgroundColor,
           recentSwatches: normalizeRecentSwatchList(state.recentSwatches),
+          eyedropperSampleSize: normalizeEyedropperSampleSize(state.eyedropperSampleSize),
           lineMode: state.lineMode,
           tilingPreviewEnabled: state.tilingPreviewEnabled,
           brushTexture: serializeBrushTexture(state.brushTexture),

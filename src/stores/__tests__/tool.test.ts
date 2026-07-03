@@ -5,6 +5,7 @@ import { appHyphenStorageKey } from '@/constants/appMeta';
 interface PersistedBrushSettingsPayload {
   state?: {
     recentSwatches?: string[];
+    eyedropperSampleSize?: number;
     lineMode?: 'classic' | 'ruler';
     tilingEnabled?: boolean;
     tilingPreviewEnabled?: boolean;
@@ -60,6 +61,7 @@ describe('ToolStore', () => {
       brushColor: '#000000',
       backgroundColor: '#ffffff',
       recentSwatches: [],
+      eyedropperSampleSize: 1,
       lineMode: 'classic',
       toolSmoothingMode: 'none',
       tilingEnabled: false,
@@ -301,6 +303,14 @@ describe('ToolStore', () => {
 
       const parsed = readPersistedBrushSettings();
       expect(parsed.state?.lineMode).toBe('classic');
+    });
+
+    it('persists eyedropper sample size', () => {
+      const store = useToolStore.getState();
+      store.setEyedropperSampleSize(11);
+
+      const parsed = readPersistedBrushSettings();
+      expect(parsed.state?.eyedropperSampleSize).toBe(11);
     });
 
     it('persists tool smoothing mode', () => {
