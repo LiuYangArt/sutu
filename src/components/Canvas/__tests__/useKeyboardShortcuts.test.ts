@@ -3,6 +3,7 @@ import { renderHook, act } from '@testing-library/react';
 import { useKeyboardShortcuts } from '../useKeyboardShortcuts';
 import { useSelectionStore } from '@/stores/selection';
 import { useHistoryStore } from '@/stores/history';
+import { useShortcutStore } from '@/shortcuts/store';
 import type { ToolType } from '@/stores/tool';
 import type { SelectionSnapshot } from '@/stores/selection';
 
@@ -47,6 +48,7 @@ describe('useKeyboardShortcuts', () => {
   });
 
   afterEach(() => {
+    useShortcutStore.setState({ initialized: false });
     vi.restoreAllMocks();
   });
 
@@ -893,6 +895,36 @@ describe('useKeyboardShortcuts', () => {
 
     expect(cancelMoveSpy).not.toHaveBeenCalled();
     expect(cancelSelection).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not consume Space inside editable fields in unified shortcut mode', () => {
+    useShortcutStore.setState({ initialized: true });
+    const input = document.createElement('textarea');
+    document.body.appendChild(input);
+
+    const { result } = renderHook(() =>
+      useKeyboardShortcuts({
+        currentTool: 'brush',
+        currentSize: 50,
+        setTool: vi.fn(),
+        setCurrentSize: vi.fn(),
+        handleUndo: vi.fn(),
+        handleRedo: vi.fn(),
+        selectAll: vi.fn(),
+        deselectAll: vi.fn(),
+        cancelSelection: vi.fn(),
+        width: 100,
+        height: 100,
+        setIsPanning: vi.fn(),
+        panStartRef: { current: null },
+      })
+    );
+
+    const event = dispatchInputKeyDown(input, { code: 'Space', key: ' ' });
+
+    expect(event.defaultPrevented).toBe(false);
+    expect(result.current.spacePressed).toBe(false);
+    input.remove();
   });
 
   it('tracks Space pressed and resets panning state on keyup', () => {

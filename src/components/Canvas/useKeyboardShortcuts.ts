@@ -119,11 +119,12 @@ export function useKeyboardShortcuts({
       if (isShortcutEventConsumed(e)) return;
       const shortcutState = useShortcutStore.getState();
       const isUnifiedMode = shortcutState.initialized;
-      if (e.code === 'Space' && !e.repeat) {
+      const editableTarget = isEditableTarget(e.target);
+      if (e.code === 'Space' && !e.repeat && !editableTarget) {
         setSpacePressed(true);
       }
       if (isUnifiedMode) {
-        if (e.code === 'Space') {
+        if (e.code === 'Space' && !editableTarget) {
           e.preventDefault();
         }
         return;
