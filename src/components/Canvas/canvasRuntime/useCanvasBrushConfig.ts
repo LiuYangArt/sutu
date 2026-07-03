@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from 'react';
-import type { Layer } from '@/stores/document';
+import type { DocumentKind, Layer } from '@/stores/document';
 import type { ToolType } from '@/stores/tool';
 import { LOCKED_NOISE_SETTINGS } from '@/stores/tool';
 import type { BrushRenderConfig } from '../useBrushRenderer';
@@ -47,6 +47,7 @@ interface UseCanvasBrushConfigParams {
   dualBrushEnabled: boolean;
   dualBrush: BrushRenderConfig['dualBrush'];
   tilingEnabled: boolean;
+  documentKind: DocumentKind;
   gpuDisplayActive: boolean;
   gpuSelectionPipelineV2Enabled: boolean;
   hasSelection: boolean;
@@ -102,6 +103,7 @@ export function useCanvasBrushConfig({
   dualBrushEnabled,
   dualBrush,
   tilingEnabled,
+  documentKind,
   gpuDisplayActive,
   gpuSelectionPipelineV2Enabled,
   hasSelection,
@@ -161,6 +163,7 @@ export function useCanvasBrushConfig({
       dualBrushEnabled,
       dualBrush,
       tilingEnabled,
+      canvasWrapMode: documentKind === 'skysphere' ? 'panoramaX' : 'tileXY',
       strokeCompositeMode,
       selectionHandledByGpu:
         gpuDisplayActive &&
@@ -211,6 +214,7 @@ export function useCanvasBrushConfig({
     dualBrushEnabled,
     dualBrush,
     tilingEnabled,
+    documentKind,
     gpuDisplayActive,
     gpuSelectionPipelineV2Enabled,
     hasSelection,

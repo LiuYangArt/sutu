@@ -19,6 +19,7 @@ import type {
 import type { LatencyProfiler } from '@/benchmark/LatencyProfiler';
 import type { MaskType } from '@/utils/strokeBuffer';
 import type { ToolSmoothingMode } from '@/engine/kritaParityInput/toolSmoothing/types';
+import type { CanvasWrapMode } from '../tilingDab';
 
 export type LowPressureDabClassification =
   | 'input_without_dabs'
@@ -83,6 +84,7 @@ export interface BrushRenderConfig {
   dualBrushEnabled: boolean;
   dualBrush?: DualBrushSettings;
   tilingEnabled?: boolean;
+  canvasWrapMode?: CanvasWrapMode;
   selectionHandledByGpu?: boolean;
   strokeCompositeMode: StrokeCompositeMode;
 }

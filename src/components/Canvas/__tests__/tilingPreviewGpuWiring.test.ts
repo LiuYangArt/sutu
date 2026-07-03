@@ -32,9 +32,7 @@ describe('Canvas tiling preview GPU wiring', () => {
   });
 
   it('routes gpu layer stack render calls with tiling preview flags', () => {
-    expect(canvasRuntimeCompositeSource).toContain(
-      'tilingPreview: gpuTilingPreviewEnabled ? { enabled: true } : null'
-    );
+    expect(canvasRuntimeCompositeSource).toContain('layout: tilingPreviewLayout');
     expect(canvasRuntimeCompositeSource).toContain('tilingPreviewEnabled: gpuTilingPreviewEnabled');
     expect(canvasRuntimeCompositeSource).toContain(
       'tilingPreviewEnabled: resolveGpuTilingPreviewEnabled()'
@@ -46,7 +44,9 @@ describe('Canvas tiling preview GPU wiring', () => {
       'const gpuMaxTextureDimension2D = GPUContext.getInstance().limits?.maxTextureDimension2D;'
     );
     expect(canvasSource).toContain('maxTextureDimension2D: gpuMaxTextureDimension2D');
-    expect(canvasSource).toContain('[gpuMaxTextureDimension2D, height, width]');
+    expect(canvasSource).toContain(
+      '[gpuMaxTextureDimension2D, height, tilingPreviewLayout, width]'
+    );
   });
 
   it('keeps cpu preview canvas as fallback and moves gpu canvas to centered 3x presentation', () => {
@@ -54,12 +54,28 @@ describe('Canvas tiling preview GPU wiring', () => {
       "display: tilingPreviewActive && !gpuDisplayActive ? 'block' : 'none'"
     );
     expect(canvasRuntimeCompositeSource).toContain(
-      'const gpuCanvasDisplayWidth = gpuTilingPreviewDisplayActive ? Math.max(1, width * 3) : width;'
+      'const gpuCanvasDisplayWidth = gpuTilingPreviewDisplayActive ? tilingPreviewDisplaySize.width : width;'
     );
     expect(canvasRuntimeCompositeSource).toContain(
-      'const gpuCanvasDisplayHeight = gpuTilingPreviewDisplayActive ? Math.max(1, height * 3) : height;'
+      'const gpuCanvasDisplayHeight = gpuTilingPreviewDisplayActive ? tilingPreviewDisplaySize.height : height;'
     );
-    expect(canvasSurfaceSource).toContain('left: gpuTilingPreviewDisplayActive ? -width : 0');
-    expect(canvasSurfaceSource).toContain('top: gpuTilingPreviewDisplayActive ? -height : 0');
+    expect(canvasSurfaceSource).toContain(
+      "tilingPreviewLayout === 'panoramaX' ? -tilingPreviewDisplaySize.sidePreviewWidth : -width"
+    );
+    expect(canvasSurfaceSource).toContain(
+      'left: gpuTilingPreviewDisplayActive ? previewOffsetX : 0'
+    );
+    expect(canvasSurfaceSource).toContain(
+      'top: gpuTilingPreviewDisplayActive ? previewOffsetY : 0'
+    );
+    expect(canvasSurfaceSource).toContain('transform: gpuTilingPreviewDisplayActive');
+  });
+
+  it('forces a GPU preview repaint when tiling preview state or layout changes', () => {
+    expect(tilingPreviewRuntimeSource).toContain('if (gpuDisplayActive)');
+    expect(tilingPreviewRuntimeSource).toContain("requestTilingPreviewRefresh('force')");
+    expect(tilingPreviewRuntimeSource).toContain(
+      '[gpuDisplayActive, requestTilingPreviewRefresh, tilingPreviewLayout, tilingPreviewActive]'
+    );
   });
 });

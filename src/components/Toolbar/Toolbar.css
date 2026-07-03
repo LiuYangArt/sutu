@@ -642,6 +642,11 @@
   color: var(--text-primary);
 }
 
+.canvas-actions button.active {
+  background: var(--primary-bg);
+  color: var(--primary);
+}
+
 .canvas-actions button:disabled,
 .history-actions button:disabled {
   opacity: 1;

@@ -1,8 +1,8 @@
 import { Eye, Paintbrush, Ruler, SlidersHorizontal, Waves } from 'lucide-react';
 import { useNonLinearSlider } from '@/hooks/useNonLinearSlider';
 import { useStableRangeInput } from '@/hooks/useStableRangeInput';
-import { useToolStore } from '@/stores/tool';
 import { useDocumentStore } from '@/stores/document';
+import { useToolStore } from '@/stores/tool';
 import { usePanelStore } from '@/stores/panel';
 import { useToastStore } from '@/stores/toast';
 import { useShortcutLabel } from '@/shortcuts/store';
@@ -155,7 +155,15 @@ export function BrushToolbar(): JSX.Element {
   const roundedCurrentSize = Math.round(currentSize);
   const flowPercent = Math.round(brushFlow * 100);
   const opacityPercent = Math.round(brushOpacity * 100);
-  const tilingPreviewLabel = t('toolbar.brush.tilingPreview');
+  const documentKind = useDocumentStore((s) => s.metadata.documentKind);
+  const tilingLabel = t(
+    documentKind === 'skysphere' ? 'toolbar.brush.skysphereTiling' : 'toolbar.brush.tiling'
+  );
+  const tilingPreviewLabel = t(
+    documentKind === 'skysphere'
+      ? 'toolbar.brush.skysphereTilingPreview'
+      : 'toolbar.brush.tilingPreview'
+  );
   const tilingPreviewBlocked = tilingEnabled && !gpuTilingPreviewSupported;
   const tilingPreviewTitle = resolveTilingPreviewTitle({
     tilingEnabled,
@@ -314,7 +322,7 @@ export function BrushToolbar(): JSX.Element {
         <button
           className={`tool-option-btn ${tilingEnabled ? 'active' : ''}`}
           onClick={toggleTiling}
-          title={t('toolbar.brush.tiling')}
+          title={tilingLabel}
         >
           {t('toolbar.brush.tiling')}
         </button>

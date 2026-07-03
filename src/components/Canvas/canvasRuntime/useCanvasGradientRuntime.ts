@@ -4,6 +4,7 @@ import type { Rect } from '@/utils/strokeBuffer';
 import type { GpuCanvasRenderer, GpuRenderableLayer } from '@/gpu';
 import type { ApplyGradientToActiveLayerParams } from '../useLayerOperations';
 import type { GradientPreviewPayload } from '../useGradientTool';
+import type { TilingPreviewLayout } from '../tilingPreview';
 import { drawGradientGuideOverlay, type CompositeRenderOptions } from './shared';
 
 interface UseCanvasGradientRuntimeParams {
@@ -16,6 +17,7 @@ interface UseCanvasGradientRuntimeParams {
   gpuRendererRef: RefObject<GpuCanvasRenderer | null>;
   getVisibleGpuRenderableLayers: () => GpuRenderableLayer[];
   resolveGpuTilingPreviewEnabled: () => boolean;
+  tilingPreviewLayout: TilingPreviewLayout;
   compositeAndRender: (options?: CompositeRenderOptions) => void;
 }
 
@@ -29,6 +31,7 @@ export function useCanvasGradientRuntime({
   gpuRendererRef,
   getVisibleGpuRenderableLayers,
   resolveGpuTilingPreviewEnabled,
+  tilingPreviewLayout,
   compositeAndRender,
 }: UseCanvasGradientRuntimeParams) {
   const clearGradientPreview = useCallback(() => {
@@ -106,6 +109,7 @@ export function useCanvasGradientRuntime({
       gpuRendererRef,
       layerRendererRef,
       resolveGpuTilingPreviewEnabled,
+      tilingPreviewLayout,
     ]
   );
 

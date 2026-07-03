@@ -12,7 +12,7 @@ import { stepBrushSizeBySliderProgress } from '@/utils/sliderScales';
 import { getNextAutoLayerName } from '@/utils/layerName';
 
 type CommandWindow = Window & {
-  __requestNewFile?: () => void;
+  __requestNewFile?: (mode?: 'canvas' | 'skysphere') => void;
   __openQuickExportPanel?: () => void;
   __togglePatternLibrary?: () => void;
   __openPatternLibrary?: () => void;
@@ -94,6 +94,18 @@ const commandDefinitions: CommandDefinition[] = [
     defaultBindings: { windows: ['Ctrl+N'], mac: ['Meta+N'] },
     run: () => {
       getCommandWindow().__requestNewFile?.();
+    },
+  },
+  {
+    id: 'file.newSkysphere',
+    titleKey: 'toolbar.menu.newSkysphere',
+    category: 'file',
+    contexts: ['global'],
+    visibility: 'user',
+    editablePolicy: 'allowInEditable',
+    defaultBindings: { windows: [], mac: [] },
+    run: () => {
+      getCommandWindow().__requestNewFile?.('skysphere');
     },
   },
   {

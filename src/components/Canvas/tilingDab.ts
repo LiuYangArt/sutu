@@ -1,3 +1,5 @@
+export type CanvasWrapMode = 'tileXY' | 'panoramaX';
+
 export interface TilingReplicaPoint {
   x: number;
   y: number;
@@ -10,6 +12,7 @@ interface ComputeTilingReplicaPositionsParams {
   width: number;
   height: number;
   enabled: boolean;
+  wrapMode?: CanvasWrapMode;
 }
 
 function positiveModulo(value: number, modulo: number): number {
@@ -25,6 +28,7 @@ export function computeTilingReplicaPositions(
   params: ComputeTilingReplicaPositionsParams
 ): TilingReplicaPoint[] {
   const { x, y, width, height, enabled } = params;
+  const wrapMode = params.wrapMode ?? 'tileXY';
   const radius = Number.isFinite(params.radius) ? Math.max(0, params.radius) : 0;
 
   if (!enabled || width <= 0 || height <= 0) {
@@ -32,7 +36,7 @@ export function computeTilingReplicaPositions(
   }
 
   const baseX = positiveModulo(x, width);
-  const baseY = positiveModulo(y, height);
+  const baseY = wrapMode === 'tileXY' ? positiveModulo(y, height) : y;
   const xOffsets = [0];
   const yOffsets = [0];
 
@@ -42,11 +46,13 @@ export function computeTilingReplicaPositions(
   if (baseX + radius >= width) {
     xOffsets.push(-width);
   }
-  if (baseY - radius < 0) {
-    yOffsets.push(height);
-  }
-  if (baseY + radius >= height) {
-    yOffsets.push(-height);
+  if (wrapMode === 'tileXY') {
+    if (baseY - radius < 0) {
+      yOffsets.push(height);
+    }
+    if (baseY + radius >= height) {
+      yOffsets.push(-height);
+    }
   }
 
   const dedup = new Set<string>();

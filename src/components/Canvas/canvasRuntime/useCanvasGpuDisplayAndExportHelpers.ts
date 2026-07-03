@@ -11,6 +11,7 @@ import type { LayerRenderer } from '@/utils/layerRenderer';
 import type { CompositeRenderOptions } from './shared';
 import type { EyedropperSampleSize } from '@/stores/tool';
 import { readAverageColorFromContext } from '../colorSampling';
+import { getTilingPreviewDisplaySize, type TilingPreviewLayout } from '../tilingPreview';
 import { useCanvasTilingPreviewRuntime } from './useCanvasTilingPreviewRuntime';
 
 type TilingPreviewMode = 'normal' | 'force';
@@ -47,6 +48,7 @@ interface UseCanvasGpuDisplayAndExportHelpersParams {
   syncGpuLayerToCpu: (layerId: string) => Promise<boolean>;
   syncAllPendingGpuLayersToCpu: () => Promise<number>;
   compositeAndRender: (options?: CompositeRenderOptions) => void;
+  tilingPreviewLayout: TilingPreviewLayout;
 }
 
 export function useCanvasGpuDisplayAndExportHelpers({
@@ -81,6 +83,7 @@ export function useCanvasGpuDisplayAndExportHelpers({
   syncGpuLayerToCpu,
   syncAllPendingGpuLayersToCpu,
   compositeAndRender,
+  tilingPreviewLayout,
 }: UseCanvasGpuDisplayAndExportHelpersParams) {
   const getGpuBrushCommitMetricsSnapshot = useCallback((): GpuBrushCommitMetricsSnapshot | null => {
     return gpuCommitCoordinatorRef.current?.getCommitMetricsSnapshot() ?? null;
@@ -171,8 +174,17 @@ export function useCanvasGpuDisplayAndExportHelpers({
   const tilingPreviewActive = tilingEnabled && tilingPreviewEnabled;
   const gpuTilingPreviewDisplayActive =
     gpuDisplayActive && tilingPreviewActive && gpuTilingPreviewRuntimeSupported;
-  const gpuCanvasDisplayWidth = gpuTilingPreviewDisplayActive ? Math.max(1, width * 3) : width;
-  const gpuCanvasDisplayHeight = gpuTilingPreviewDisplayActive ? Math.max(1, height * 3) : height;
+  const tilingPreviewDisplaySize = getTilingPreviewDisplaySize({
+    width,
+    height,
+    layout: tilingPreviewLayout,
+  });
+  const gpuCanvasDisplayWidth = gpuTilingPreviewDisplayActive
+    ? tilingPreviewDisplaySize.width
+    : width;
+  const gpuCanvasDisplayHeight = gpuTilingPreviewDisplayActive
+    ? tilingPreviewDisplaySize.height
+    : height;
 
   useCanvasTilingPreviewRuntime({
     tilingPreviewActive,
@@ -191,6 +203,7 @@ export function useCanvasGpuDisplayAndExportHelpers({
     requestTilingPreviewRefreshRef,
     resolveGpuTilingPreviewEnabled,
     compositeAndRender,
+    tilingPreviewLayout,
   });
 
   const exportGpuLayerImageData = useCallback(

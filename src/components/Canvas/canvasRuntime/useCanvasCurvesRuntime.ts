@@ -2,6 +2,7 @@ import { useCallback, useEffect, type RefObject } from 'react';
 import { useDocumentStore, type Layer } from '@/stores/document';
 import { useHistoryStore } from '@/stores/history';
 import type { LayerRenderer } from '@/utils/layerRenderer';
+import type { TilingPreviewLayout } from '../tilingPreview';
 import type { CurvesPreviewPayload, CurvesCommitResult } from '@/types/curves';
 import { applyCurvesToImageData, curvesPayloadToLuts } from '@/utils/curvesRenderer';
 import type {
@@ -42,6 +43,7 @@ interface UseCanvasCurvesRuntimeParams {
   updateThumbnail: (layerId: string) => void;
   getVisibleGpuRenderableLayers: () => GpuRenderableLayer[];
   resolveGpuTilingPreviewEnabled: () => boolean;
+  tilingPreviewLayout: TilingPreviewLayout;
   trackPendingGpuCpuSyncTiles: (
     layerId: string,
     tileCoords: Array<{ x: number; y: number }>
@@ -71,6 +73,7 @@ export function useCanvasCurvesRuntime({
   updateThumbnail,
   getVisibleGpuRenderableLayers,
   resolveGpuTilingPreviewEnabled,
+  tilingPreviewLayout,
   trackPendingGpuCpuSyncTiles,
   schedulePendingGpuCpuSync,
   discardCapturedStrokeHistory,
@@ -141,6 +144,7 @@ export function useCanvasCurvesRuntime({
         activeLayerId: session.layerId,
         curves: curvesParams,
         tilingPreviewEnabled: resolveGpuTilingPreviewEnabled(),
+        tilingPreviewLayout,
       });
     },
     [
@@ -151,6 +155,7 @@ export function useCanvasCurvesRuntime({
       height,
       layerRendererRef,
       resolveGpuTilingPreviewEnabled,
+      tilingPreviewLayout,
       width,
     ]
   );

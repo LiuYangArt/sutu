@@ -108,3 +108,18 @@
   box-shadow: none;
   background: transparent;
 }
+
+.skysphere-preview-canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  background: var(--bg-secondary);
+  pointer-events: auto;
+}
+
+.canvas-viewport--sphere-preview .main-canvas,
+.canvas-viewport--sphere-preview .gpu-canvas,
+.canvas-viewport--sphere-preview .tiling-preview-canvas,
+.canvas-viewport--sphere-preview .gradient-preview-canvas {
+  visibility: hidden;
+}

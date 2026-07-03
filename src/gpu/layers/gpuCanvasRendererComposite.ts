@@ -4,6 +4,34 @@ import { computeClampedDisplayViewport } from './displayViewport';
 import { GpuLayerStore, type TileCoord, type TileRect } from './GpuLayerStore';
 import { writeLayerBlendUniform, writeTileCompositeUniform } from './gpuCanvasRendererUniforms';
 
+export type TilingPreviewLayout = 'tileXY' | 'panoramaX';
+
+type TilingPreviewCellOffset = Readonly<{ x: number; y: number }>;
+
+const TILING_PREVIEW_CELL_OFFSETS: ReadonlyArray<TilingPreviewCellOffset> = Object.freeze([
+  { x: 0, y: 0 },
+  { x: -1, y: -1 },
+  { x: 0, y: -1 },
+  { x: 1, y: -1 },
+  { x: -1, y: 0 },
+  { x: 1, y: 0 },
+  { x: -1, y: 1 },
+  { x: 0, y: 1 },
+  { x: 1, y: 1 },
+]);
+
+const PANORAMA_PREVIEW_CELL_OFFSETS: ReadonlyArray<TilingPreviewCellOffset> = Object.freeze([
+  { x: -0.75, y: -1 },
+  { x: -1.75, y: -1 },
+  { x: 0.25, y: -1 },
+]);
+
+export function resolveTilingPreviewCellOffsets(
+  layout: TilingPreviewLayout | undefined
+): ReadonlyArray<TilingPreviewCellOffset> {
+  return layout === 'panoramaX' ? PANORAMA_PREVIEW_CELL_OFFSETS : TILING_PREVIEW_CELL_OFFSETS;
+}
+
 export type TileSourceKind =
   | 'transparent'
   | 'layer'
@@ -210,7 +238,7 @@ export function drawDisplayTileInstances(
     tileRect: TileRect;
     uniformIndex: number;
     tilingPreviewEnabled: boolean;
-    tilingPreviewCellOffsets: ReadonlyArray<{ x: number; y: number }>;
+    tilingPreviewCellOffsets: ReadonlyArray<TilingPreviewCellOffset>;
   }
 ): number {
   const { pass, tileView, tileRect, uniformIndex, tilingPreviewEnabled, tilingPreviewCellOffsets } =

@@ -1,5 +1,5 @@
 import { Suspense, lazy } from 'react';
-import type { ResizeCanvasOptions } from '@/stores/document';
+import type { DocumentKind, ResizeCanvasOptions } from '@/stores/document';
 import type { NewFileCreateValues } from './NewFilePanel';
 
 const DebugPanel = lazy(() => import('./DebugPanel'));
@@ -40,6 +40,8 @@ interface AppDeferredPanelsProps {
   showUnsavedChangesDialog: boolean;
   setShowUnsavedChangesDialog: (value: boolean | ((previous: boolean) => boolean)) => void;
   showNewFilePanel: boolean;
+  pendingNewDocumentKind: DocumentKind;
+  setPendingNewDocumentKind: (value: DocumentKind) => void;
   setShowNewFilePanel: (value: boolean | ((previous: boolean) => boolean)) => void;
   showArtboardNewCanvasPanel: boolean;
   setShowArtboardNewCanvasPanel: (value: boolean | ((previous: boolean) => boolean)) => void;
@@ -66,6 +68,8 @@ export function AppDeferredPanels({
   showUnsavedChangesDialog,
   setShowUnsavedChangesDialog,
   showNewFilePanel,
+  pendingNewDocumentKind,
+  setPendingNewDocumentKind,
   setShowNewFilePanel,
   showArtboardNewCanvasPanel,
   setShowArtboardNewCanvasPanel,
@@ -136,8 +140,12 @@ export function AppDeferredPanels({
         <Suspense fallback={null}>
           <NewFilePanel
             isOpen={showNewFilePanel}
-            onClose={() => setShowNewFilePanel(false)}
+            onClose={() => {
+              setShowNewFilePanel(false);
+              setPendingNewDocumentKind('canvas');
+            }}
             defaultValues={docDefaults}
+            mode={pendingNewDocumentKind}
             onCreate={onCreateNewDocument}
           />
         </Suspense>
@@ -148,6 +156,7 @@ export function AppDeferredPanels({
             isOpen={showArtboardNewCanvasPanel}
             onClose={() => setShowArtboardNewCanvasPanel(false)}
             defaultValues={artboardCanvasDefaults}
+            mode="canvas"
             onCreate={onCreateArtboardCanvas}
           />
         </Suspense>

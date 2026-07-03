@@ -1,5 +1,5 @@
 import { Suspense, type ReactNode } from 'react';
-import type { ResizeCanvasOptions } from '@/stores/document';
+import type { DocumentKind, ResizeCanvasOptions } from '@/stores/document';
 import type { NewFileCreateValues } from '@/components/NewFilePanel';
 import {
   LazyAppDeferredPanels,
@@ -22,6 +22,8 @@ interface AppOverlaysProps {
   showUnsavedChangesDialog: boolean;
   setShowUnsavedChangesDialog: (value: boolean | ((previous: boolean) => boolean)) => void;
   showNewFilePanel: boolean;
+  pendingNewDocumentKind: DocumentKind;
+  setPendingNewDocumentKind: (value: DocumentKind) => void;
   setShowNewFilePanel: (value: boolean | ((previous: boolean) => boolean)) => void;
   showArtboardNewCanvasPanel: boolean;
   setShowArtboardNewCanvasPanel: (value: boolean | ((previous: boolean) => boolean)) => void;

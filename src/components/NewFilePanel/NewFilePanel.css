@@ -171,3 +171,14 @@
 .new-file-btn.primary:hover {
   background: var(--primary-border);
 }
+
+
+.new-file-hint {
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
+  line-height: 1.4;
+  padding: var(--space-2) var(--space-3);
+  background: var(--bg-tertiary);
+  border: 1px solid var(--mica-border);
+  border-radius: var(--radius-md);
+}

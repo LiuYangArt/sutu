@@ -3,6 +3,7 @@ import { getCurrentWindow, isTauriRuntime } from '@/platform/adapter';
 import { ArtboardWorkspace } from './components/Artboard/ArtboardWorkspace';
 import type { NewFileCreateValues } from './components/NewFilePanel';
 import { useDocumentStore, type ResizeCanvasOptions } from './stores/document';
+import type { DocumentKind } from '@/platform/formats/types';
 import { useSelectionStore } from './stores/selection';
 import { useTabletStore } from './stores/tablet';
 import { useToolStore } from './stores/tool';
@@ -52,7 +53,7 @@ declare global {
     __toggleDebugPanel?: () => void;
     __openCanvasSizePanel?: () => void;
     __openQuickExportPanel?: () => void;
-    __requestNewFile?: () => void;
+    __requestNewFile?: (mode?: DocumentKind) => void;
     __requestAppExit?: () => void;
     __canvasFillLayer?: (color: string) => void;
     __canvasClearSelection?: () => void;
@@ -98,6 +99,7 @@ function App() {
   const [showCanvasSizePanel, setShowCanvasSizePanel] = useState(false);
   const [showQuickExportPanel, setShowQuickExportPanel] = useState(false);
   const [showNewFilePanel, setShowNewFilePanel] = useState(false);
+  const [pendingNewDocumentKind, setPendingNewDocumentKind] = useState<DocumentKind>('canvas');
   const [showUnsavedChangesDialog, setShowUnsavedChangesDialog] = useState(false);
   const settingsLoaded = useSettingsStore((s) => s.isLoaded);
   const bridgeSettings = useSettingsStore((s) => s.bridge);
@@ -191,7 +193,7 @@ function App() {
       if (shortcutState.initialized) return;
       if (e.ctrlKey && e.key.toLowerCase() === 'n') {
         e.preventDefault();
-        window.__requestNewFile?.();
+        window.__requestNewFile?.('canvas');
         return;
       }
 
@@ -350,7 +352,8 @@ function App() {
   }, [setShowQuickExportPanel]);
 
   useEffect(() => {
-    window.__requestNewFile = () => {
+    window.__requestNewFile = (mode = 'canvas') => {
+      setPendingNewDocumentKind(mode);
       const { isDirty } = useDocumentStore.getState();
       if (isDirty) {
         setShowUnsavedChangesDialog(true);
@@ -910,6 +913,7 @@ function App() {
       height: v.height,
       dpi: 72,
       background: { preset: v.backgroundPreset, fillColor },
+      metadata: { documentKind: v.documentKind },
     });
     useViewportStore.getState().requestFitOnNextLayoutIfNeeded(v.width, v.height);
 
@@ -975,6 +979,8 @@ function App() {
         showUnsavedChangesDialog={showUnsavedChangesDialog}
         setShowUnsavedChangesDialog={setShowUnsavedChangesDialog}
         showNewFilePanel={showNewFilePanel}
+        pendingNewDocumentKind={pendingNewDocumentKind}
+        setPendingNewDocumentKind={setPendingNewDocumentKind}
         setShowNewFilePanel={setShowNewFilePanel}
         showArtboardNewCanvasPanel={showArtboardNewCanvasPanel}
         setShowArtboardNewCanvasPanel={setShowArtboardNewCanvasPanel}

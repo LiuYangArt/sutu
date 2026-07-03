@@ -264,14 +264,15 @@ export function useBrushRenderer({
     [backend]
   );
   const stampDabWithTiling = useCallback(
-    (dabParams: DabParams, tilingEnabled: boolean): void => {
+    (dabParams: DabParams, config: BrushRenderConfig): void => {
       const targets = computeTilingReplicaPositions({
         x: dabParams.x,
         y: dabParams.y,
         radius: resolveTilingRadius(dabParams.size),
         width,
         height,
-        enabled: tilingEnabled,
+        enabled: config.tilingEnabled === true,
+        wrapMode: config.canvasWrapMode,
       });
       for (const target of targets) {
         stampDabToBackend({
@@ -288,7 +289,7 @@ export function useBrushRenderer({
       dabs: Array<{ x: number; y: number }>,
       secondarySize: number,
       dualBrushSettings: DualBrushSettings,
-      tilingEnabled: boolean,
+      config: BrushRenderConfig,
       random: RandomFn
     ): void => {
       for (const secDab of dabs) {
@@ -308,7 +309,8 @@ export function useBrushRenderer({
           radius: resolveTilingRadius(secondarySize),
           width,
           height,
-          enabled: tilingEnabled,
+          enabled: config.tilingEnabled === true,
+          wrapMode: config.canvasWrapMode,
         });
         const secondaryDirectionRad = (secondaryDirection * Math.PI) / 180;
         for (const target of targets) {
@@ -381,7 +383,6 @@ export function useBrushRenderer({
         config.colorDynamicsEnabled &&
         config.colorDynamics &&
         isColorDynamicsActive(config.colorDynamics);
-      const tilingEnabled = config.tilingEnabled === true;
       const colorDynamicsApplyPerTip = config.colorDynamics?.applyPerTip !== false;
       let strokeColorJitterSample: ColorJitterSample | undefined;
       if (useColorDynamics && !colorDynamicsApplyPerTip) {
@@ -587,7 +588,7 @@ export function useBrushRenderer({
             baseSize: config.size,
             spacing: config.spacing,
           };
-          stampDabWithTiling(dabParams, tilingEnabled);
+          stampDabWithTiling(dabParams, config);
         }
       }
     },

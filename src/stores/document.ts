@@ -71,6 +71,11 @@ export interface ResizeCanvasOptions {
 }
 
 export type NewDocumentBackgroundPreset = 'transparent' | 'white' | 'black' | 'current-bg';
+export type DocumentKind = 'canvas' | 'skysphere';
+
+export interface DocumentMetadata {
+  documentKind: DocumentKind;
+}
 
 export interface NewDocumentBackgroundConfig {
   preset: NewDocumentBackgroundPreset;
@@ -83,6 +88,7 @@ interface DocumentState {
   height: number;
   dpi: number;
   backgroundFillColor: string;
+  metadata: DocumentMetadata;
 
   // Internal: only user-triggered layer adds should be recorded in history
   pendingHistoryLayerAdds: string[];
@@ -105,6 +111,7 @@ interface DocumentState {
     height: number;
     dpi: number;
     background?: NewDocumentBackgroundConfig;
+    metadata?: Partial<DocumentMetadata>;
   }) => void;
   reset: () => void;
   resizeCanvas: (options: ResizeCanvasOptions) => void;
@@ -186,6 +193,7 @@ const initialState = {
   height: 3000,
   dpi: 72,
   backgroundFillColor: '#ffffff',
+  metadata: { documentKind: 'canvas' } as DocumentMetadata,
   pendingHistoryLayerAdds: [] as string[],
   filePath: null as string | null,
   fileFormat: null as FileFormat | null,
@@ -210,6 +218,9 @@ export const useDocumentStore = create<DocumentState>()(
         state.filePath = null;
         state.fileFormat = null;
         state.isDirty = false;
+        state.metadata = {
+          documentKind: config.metadata?.documentKind ?? 'canvas',
+        };
 
         state.pendingHistoryLayerAdds = [];
         state.layerSwitchLockedLayerId = null;

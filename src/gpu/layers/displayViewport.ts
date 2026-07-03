@@ -12,8 +12,8 @@ export function computeClampedDisplayViewport(
   canvasWidth: number,
   canvasHeight: number
 ): DisplayViewport | null {
-  const x = tileRect.originX;
-  const y = tileRect.originY;
+  const x = Math.max(0, tileRect.originX);
+  const y = Math.max(0, tileRect.originY);
   const right = Math.min(canvasWidth, tileRect.originX + tileRect.width);
   const bottom = Math.min(canvasHeight, tileRect.originY + tileRect.height);
   const width = right - x;

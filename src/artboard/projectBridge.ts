@@ -48,6 +48,7 @@ interface CanvasLoadingShellOptions {
   filePath: string | null;
   fileFormat: FileFormat | null;
   centerOnLoad?: boolean;
+  metadata?: ProjectDataV2['metadata'];
 }
 
 interface HydrateProjectLayerImagesOptions {
@@ -205,6 +206,7 @@ export async function buildCurrentProjectSnapshot(options?: {
     width: docStore.width,
     height: docStore.height,
     dpi: docStore.dpi,
+    metadata: docStore.metadata,
     layers,
     thumbnailPngBytes,
     flattenedPngBytes,
@@ -260,6 +262,7 @@ export function mountCanvasLoadingShellIntoDocument(options: CanvasLoadingShellO
     width: options.width,
     height: options.height,
     dpi: options.dpi,
+    metadata: { documentKind: options.metadata?.documentKind ?? 'canvas' },
     layers: [shellLayer],
     activeLayerId: shellLayer.id,
     selectedLayerIds: [shellLayer.id],
@@ -283,6 +286,7 @@ export function mountProjectShellIntoDocument(
     width: projectData.width,
     height: projectData.height,
     dpi: projectData.dpi,
+    metadata: { documentKind: projectData.metadata?.documentKind ?? 'canvas' },
     layers: loadedLayers,
     activeLayerId: selectionState.activeLayerId,
     selectedLayerIds: selectionState.selectedLayerIds,
@@ -433,6 +437,7 @@ export async function createBlankProjectSnapshot(args: {
   height: number;
   dpi: number;
   fillColor?: string;
+  metadata?: ProjectDataV2['metadata'];
 }): Promise<ProjectDataV2> {
   const width = Math.max(1, Math.round(args.width));
   const height = Math.max(1, Math.round(args.height));
@@ -462,6 +467,7 @@ export async function createBlankProjectSnapshot(args: {
     width,
     height,
     dpi: Math.max(1, Math.round(args.dpi)),
+    metadata: { documentKind: args.metadata?.documentKind ?? 'canvas' },
     layers: [rasterLayer],
     thumbnailPngBytes,
     flattenedPngBytes: Array.from(layerPngBytes),
@@ -485,6 +491,7 @@ export function cloneProjectSnapshot(snapshot: ProjectDataV2): ProjectDataV2 {
     width: snapshot.width,
     height: snapshot.height,
     dpi: snapshot.dpi,
+    metadata: snapshot.metadata ? { ...snapshot.metadata } : undefined,
     layers: snapshot.layers.map((layer) => ({
       ...layer,
       layerPngBytes: layer.layerPngBytes

@@ -137,4 +137,43 @@ describe('computeTilingReplicaPositions', () => {
       ])
     );
   });
+
+  it('keeps panorama mode horizontal-only', () => {
+    const top = computeTilingReplicaPositions({
+      x: 48,
+      y: 3,
+      radius: 6,
+      width: 100,
+      height: 100,
+      enabled: true,
+      wrapMode: 'panoramaX',
+    });
+    const outsideTop = computeTilingReplicaPositions({
+      x: 48,
+      y: -3,
+      radius: 6,
+      width: 100,
+      height: 100,
+      enabled: true,
+      wrapMode: 'panoramaX',
+    });
+    const left = computeTilingReplicaPositions({
+      x: 4,
+      y: 48,
+      radius: 8,
+      width: 100,
+      height: 100,
+      enabled: true,
+      wrapMode: 'panoramaX',
+    });
+
+    expect(sortPoints(top)).toEqual(sortPoints([{ x: 48, y: 3 }]));
+    expect(sortPoints(outsideTop)).toEqual(sortPoints([{ x: 48, y: -3 }]));
+    expect(sortPoints(left)).toEqual(
+      sortPoints([
+        { x: 4, y: 48 },
+        { x: 104, y: 48 },
+      ])
+    );
+  });
 });

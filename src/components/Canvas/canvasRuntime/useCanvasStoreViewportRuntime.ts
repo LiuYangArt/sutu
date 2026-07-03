@@ -85,6 +85,7 @@ export function useCanvasStoreViewportRuntime({
   const {
     width,
     height,
+    metadata,
     activeLayerId,
     selectedLayerIds,
     setActiveLayer,
@@ -95,6 +96,7 @@ export function useCanvasStoreViewportRuntime({
   } = useDocumentStore((s) => ({
     width: s.width,
     height: s.height,
+    metadata: s.metadata,
     activeLayerId: s.activeLayerId,
     selectedLayerIds: s.selectedLayerIds,
     setActiveLayer: s.setActiveLayer,
@@ -244,6 +246,7 @@ export function useCanvasStoreViewportRuntime({
     globalPressureLut,
     width,
     height,
+    metadata,
     activeLayerId,
     selectedLayerIds,
     setActiveLayer,

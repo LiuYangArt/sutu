@@ -6,11 +6,14 @@ describe('GpuCanvasRenderer tiling preview pass', () => {
   it('supports explicit tiling preview frame API', () => {
     expect(rendererSource).toContain('renderLayerStackFrameWithTilingPreview(');
     expect(rendererSource).toContain("params: Omit<RenderLayerStackFrameParams, 'tilingPreview'>");
-    expect(rendererSource).toContain('tilingPreview: { enabled: true }');
+    expect(rendererSource).toContain(
+      'tilingPreview: { enabled: true, layout: params.tilingPreviewLayout }'
+    );
   });
 
   it('enables nine-cell display instancing when tiling preview is enabled', () => {
-    expect(rendererSource).toContain('const TILING_PREVIEW_CELL_OFFSETS');
+    expect(compositeSource).toContain('const TILING_PREVIEW_CELL_OFFSETS');
+    expect(compositeSource).toContain('const PANORAMA_PREVIEW_CELL_OFFSETS');
     expect(rendererSource).toContain('const displayInstanceCount = tilingPreviewEnabled ?');
     expect(rendererSource).toContain('drawDisplayTileInstances');
     expect(compositeSource).toContain('for (const offset of tilingPreviewCellOffsets) {');

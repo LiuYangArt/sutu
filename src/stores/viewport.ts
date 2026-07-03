@@ -81,6 +81,7 @@ function computeZoomToFitState(
 }
 
 type PendingViewportLayoutMode = 'center' | 'fit-if-needed';
+export type SkysphereViewMode = 'plane' | 'sphere';
 
 function createPendingViewportLayoutState(
   currentRequestId: number,
@@ -114,6 +115,7 @@ interface ViewportState {
 
   // Interaction state
   isPanning: boolean;
+  skysphereViewMode: SkysphereViewMode;
 
   // Constraints
   minScale: number;
@@ -144,6 +146,8 @@ interface ViewportState {
   setOffset: (x: number, y: number) => void;
   pan: (deltaX: number, deltaY: number) => void;
   setIsPanning: (isPanning: boolean) => void;
+  setSkysphereViewMode: (mode: SkysphereViewMode) => void;
+  toggleSkysphereViewMode: () => void;
 }
 
 const ZOOM_STEP = 1.2;
@@ -159,6 +163,7 @@ export const useViewportStore = create<ViewportState>((set, get) => ({
   pendingCenteringCanvasHeight: null,
   pendingCenteringMode: 'center',
   isPanning: false,
+  skysphereViewMode: 'plane',
   minScale: MIN_SCALE,
   maxScale: MAX_SCALE,
 
@@ -258,4 +263,11 @@ export const useViewportStore = create<ViewportState>((set, get) => ({
     })),
 
   setIsPanning: (isPanning) => set({ isPanning }),
+
+  setSkysphereViewMode: (mode) => set({ skysphereViewMode: mode }),
+
+  toggleSkysphereViewMode: () =>
+    set((state) => ({
+      skysphereViewMode: state.skysphereViewMode === 'sphere' ? 'plane' : 'sphere',
+    })),
 }));
