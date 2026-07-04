@@ -43,8 +43,14 @@
 
 - **根因**：`stampDabWithTiling`（[src/components/Canvas/useBrushRenderer.ts:282-302](/src/components/Canvas/useBrushRenderer.ts#L282-L302)）对每个 dab 调 `computeTilingReplicaPositions`，`enabled` 判据是 `config.canvasWrapMode === 'panoramaX'`；而 skysphere 被强制成 `panoramaX`（[useCanvasBrushConfig.ts:166](/src/components/Canvas/canvasRuntime/useCanvasBrushConfig.ts#L166)）。projective 模式下 dab 坐标是 **image-plane（surface px）**，于是"靠近屏幕左/右边缘的 dab"被复制到"对侧屏幕边缘"（surfX ± width，width≈surfaceWidth），产生屏幕空间左右 tiling。
 - **本质**：这是把"doc/texture-seam 的 wrap"错用成了"屏幕边缘的 wrap"。projective 模式下 **texture 左右接缝的连续性是内建的**——shader `project_doc_to_image_plane` 里 `u = positive_modulo(x/W, 1)`（[computeBrushSkysphere.wgsl:463](/src/gpu/shaders/computeBrushSkysphere.wgsl#L463)）+ doc-space bbox 覆盖 seam 两侧即可，不需要任何 dab 复制。
-- **修复**：`stampDabWithTiling` / `stampSecondaryDabs` 在 `surfaceMode === 'skysphere3d'` 时**跳过 `computeTilingReplicaPositions`，只 stamp 一次**。或更彻底：sphere stroke 的 dab-replication 一律关闭，wrap 只交给 §P1-1 的 bbox 覆盖。
-- **验收**：屏幕中央 / 靠边绘制都只出现一个 dab，无对侧镜像副本。
+- **修复**：`stampDabWithTiling` / `stampSecondaryDabs` 仅在 `config.surfaceMode === 'skysphere3d'` 时**跳过 `computeTilingReplicaPositions`，只 stamp 一次**（该字段在调用点已可用，见 [useBrushRenderer.ts:612](/src/components/Canvas/useBrushRenderer.ts#L612) 与 [brushRenderer/types.ts:90](/src/components/Canvas/brushRenderer/types.ts#L90)）。
+- **作用域护栏（务必遵守）**：改动**只能影响 3D sphere 绘制**。判据必须是**逐 stroke 的 `surfaceMode === 'skysphere3d'`**，**禁止**改用 `canvasWrapMode === 'panoramaX'` 或 `documentKind === 'skysphere'` 作为门控——否则会误伤：
+  - **skysphere 的 2D plane 视图**（`surfaceMode==='plane'` 但 `canvasWrapMode` 仍是 `panoramaX`）→ 左右 tiling 必须**保持现状**。
+  - **普通 tiling 文档**（`tilingEnabled`）→ 复制逻辑必须**保持现状**。
+  即 `enabled: config.tilingEnabled === true || config.canvasWrapMode === 'panoramaX'` 这行**不要动**；只在其之上加一层 `surfaceMode==='skysphere3d'` 提前返回单点。
+- **验收**：
+  - sphere 视图：屏幕中央 / 靠边绘制都只出现一个 dab，无对侧镜像副本。
+  - **切回 2D plane 视图（含 skysphere 文档的 plane 视图）左右 tiling 与今日完全一致；普通 tiling 文档不受影响。**
 
 ### P0-2 · lasso marching ants 缩小 / 偏移（选区本身正确）
 
