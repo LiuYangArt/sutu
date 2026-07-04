@@ -1,7 +1,7 @@
 # Skysphere 投影式绘制（B2）实施计划
 
 > 日期：2026-07-04
-> 状态：Draft（待实施）
+> 状态：MVP 已落地（commit c55b731d）；后续修正中
 > 范围：把 `skysphere` 文档在 `sphere` 视图下的绘制/选区/光标，从"输入反投影到 doc"（方案 A）改为"屏幕空间创作 + 逐 texel 正投影栅格化"（方案 B2）。
 > 目标读者：可在独立 session 中冷启动、按本文件从头做到尾的 AI agent。
 
@@ -15,6 +15,68 @@
 
 ---
 
+## 0.1 当前完成情况（2026-07-04）
+
+当前主线已提交 MVP：`c55b731d Implement skysphere projective painting B2 MVP`。
+
+**已完成**
+
+- Phase 0：正投影原语、projective bbox helper 与单测。
+- Phase 1：sphere cursor 改为屏幕 / image-plane 圆。
+- Phase 2：圆头 / parametric brush 走独立 `computeBrushSkysphere.wgsl` + projective dispatch，基础绘制可用。
+- Phase 4a：sphere lasso 输入留在屏幕空间，并能生成正确 doc mask。
+- 共享 dab 参数抽出到 `src/utils/strokeDabParams.ts`；`pnpm typecheck`、聚焦测试与 `code-change-verification` 已通过。
+
+**已知未完成 / 问题**
+
+- lasso 最终选区正确，但 `SelectionOverlay` 蚂蚁线仍走平面 / doc overlay，sphere 下显示会缩小 / 偏移；优先隐藏错误 overlay 或做 4c 投影显示。
+- 3D sphere brush 仍有 image-plane 左右屏幕 tiling；这是错误行为。tiling 只允许用于 texture / UV 左右 seam 的 doc writeback / bounds，不应复制屏幕边缘 dab。
+- texture brush / dual brush 尚未接入 projective pipeline，当前 sphere 下不可用。
+- seam / pole 仅有基础 bbox / writeback；UV 左右边缘在 3D viewport 中仍不易无缝绘制，需要专门 UX / 算法辅助。
+- 手动可视 artifacts 尚未补齐。
+
+## 0.2 缺陷根因与修复指引（本轮诊断，2026-07-04）
+
+> 以下把 5 个反馈逐条定位到**具体代码 + 根因 + 修复点**，可直接执行。圆头 brush（parametric projective）已验证 work，不在此列。
+
+### P0-1 · sphere brush 有屏幕空间左右 tiling
+
+- **根因**：`stampDabWithTiling`（[src/components/Canvas/useBrushRenderer.ts:282-302](/src/components/Canvas/useBrushRenderer.ts#L282-L302)）对每个 dab 调 `computeTilingReplicaPositions`，`enabled` 判据是 `config.canvasWrapMode === 'panoramaX'`；而 skysphere 被强制成 `panoramaX`（[useCanvasBrushConfig.ts:166](/src/components/Canvas/canvasRuntime/useCanvasBrushConfig.ts#L166)）。projective 模式下 dab 坐标是 **image-plane（surface px）**，于是"靠近屏幕左/右边缘的 dab"被复制到"对侧屏幕边缘"（surfX ± width，width≈surfaceWidth），产生屏幕空间左右 tiling。
+- **本质**：这是把"doc/texture-seam 的 wrap"错用成了"屏幕边缘的 wrap"。projective 模式下 **texture 左右接缝的连续性是内建的**——shader `project_doc_to_image_plane` 里 `u = positive_modulo(x/W, 1)`（[computeBrushSkysphere.wgsl:463](/src/gpu/shaders/computeBrushSkysphere.wgsl#L463)）+ doc-space bbox 覆盖 seam 两侧即可，不需要任何 dab 复制。
+- **修复**：`stampDabWithTiling` / `stampSecondaryDabs` 在 `surfaceMode === 'skysphere3d'` 时**跳过 `computeTilingReplicaPositions`，只 stamp 一次**。或更彻底：sphere stroke 的 dab-replication 一律关闭，wrap 只交给 §P1-1 的 bbox 覆盖。
+- **验收**：屏幕中央 / 靠边绘制都只出现一个 dab，无对侧镜像副本。
+
+### P0-2 · lasso marching ants 缩小 / 偏移（选区本身正确）
+
+- **根因**：doc mask 由 `buildSkysphereSelectionMask` 正确生成（逐 doc texel 正投影 + point-in-polygon，[skysphereSelectionMask.ts:24-52](/src/stores/skysphereSelectionMask.ts#L24-L52)）。但随后 `commitSkysphereSelectionMask` 用 `traceMaskToPaths(mask)` 把 **doc 空间** mask 描成路径存进 `selectionPath`；`SelectionOverlay`（[src/components/Canvas/SelectionOverlay.tsx](/src/components/Canvas/SelectionOverlay.tsx)）再用**平面 2D 视口变换**（translate+scale）画这些 doc 路径。sphere 视图里看到的是球面投影，二者不同空间 → 蚂蚁线呈现为 equirectangular doc footprint 被平铺 → 缩小/偏移。
+- **是不是"多余的事情"**：不是多算，而是**用错了空间**——overlay 用平面变换画 doc 路径，而不是把 doc 边界正投影到 image-plane。mask 本身没问题（裁剪笔刷正确）。
+- **修复**（二选一，建议先短后长）：
+  1. 短期：sphere 模式下**隐藏平面 `SelectionOverlay`**，创建期改画用户实际拖的屏幕 lasso 折线（image-plane 坐标，所见即所得）。
+  2. 完整（Phase 4c）：把 `selectionPath` 的每个 doc 点经 `projectSkysphereDocToImagePlane` 正投影到 image-plane 再画，并处理 seam 拆段与背面（`visible=false`）剔除。
+- **验收**：sphere 下蚂蚁线贴合用户所画区域；切回 plane 校验 mask 形状一致。
+
+### P0-3 · texture brush 在 sphere 下完全不 work
+
+- **根因**：texture（ABR）/ dual brush 走 `flushStrokeAccumulatorTextureBatch`，它**永远**调非投影的 `computeTextureBrushPipeline.dispatch`（[primaryFlush.ts:318](/src/gpu/strokeAccumulator/primaryFlush.ts#L318)），没有 `dispatchProjective` 分支；parametric 路径才有投影分支（[primaryFlush.ts:211-242](/src/gpu/strokeAccumulator/primaryFlush.ts#L211-L242)）。于是 texture dab 把 image-plane 坐标当 doc 坐标直接写 → 落点错乱/不可见。
+- **修复**（Phase 5，二选一）：
+  1. 首选：给纹理笔刷做 projective 变体——新增 `computeTextureBrushSkysphere.wgsl`（复用 P0-1 的 `project_doc_to_image_plane`，把纹理 dab 的命中/UV 评估放到 image-plane）+ `ComputeTextureBrushPipeline.dispatchProjective` + 在 `flushStrokeAccumulatorTextureBatch` 按 `currentSurfaceMode` 分支。dual brush 同理（`ComputeDualMask*`）。
+  2. 过渡：在 sphere 模式下**显式禁用 / 提示** texture & dual brush（不要静默误绘），等 projective 变体就绪再放开。
+- **验收**：sphere 下用纹理笔刷，落点与 cursor 一致；未实现前明确禁用而非乱画。
+
+### P1-1 · UV 左右接缝处不易画得无缝
+
+- **根因**：`computeSkysphereImageCircleDocBounds`（[skysphereProjection.ts:239-335](/src/components/Canvas/canvasUi/skysphereProjection.ts#L239-L335)）只有在 `coversPole || coveredSpan >= 0.5` 时才返回全宽；对**跨 seam 的小笔刷**（`wrapsSeam=true` 且 `coveredSpan < 0.5`）走 else 分支，返回一个可能越过 W 的 `[minX, maxX]`，随后 `computeSkysphereProjectiveBoundingBox` 把它 clamp 到 `[0, canvasWidth]`（[skysphereProjectiveBounds.ts:116-119](/src/gpu/skysphereProjectiveBounds.ts#L116-L119)），**丢掉环绕到 x≈0 的另一半** → shader 从不迭代接缝另一侧的 texel → 接缝出现缝隙/断笔。
+- **修复**：当 `wrapsSeam` 为真时，让 doc bbox **覆盖接缝两侧**。最简单：`wrapsSeam` 也走全宽 `[0,W]`（性能可接受，sphere 非常态）；或更省：拆成两个 dispatch bbox（`[minX,W]` 与 `[0, wrapped]`）。dirtyRect 同样要覆盖两侧，避免 history 漏 tile。
+- **验收**：跨 u=0/1 接缝的点涂与短笔触在 doc 上左右接缝无缝、无断线；切回 plane 检查接缝处连续。
+
+### P2 · 收尾
+
+- 补手动可视 artifacts（`dot-front / dot-yaw90 / seam-stroke / lasso-front`）、跨 seam / 近极点回归、性能记录。
+- **plane 回归**：每次改 `useBrushRenderer` / 累积器 / bbox 后，重跑既有 brush GPU 测试与 `pnpm check:all`，证明 plane 数值/性能不变（§3 硬约束）。
+
+> **文档一致性修正**：早期 §7/§9 表述"sphere stroke 强制 `canvasWrapMode='panoramaX'`"具有误导性——在 B2 里该字段**不应驱动 dab 复制**（那正是 P0-1 的 bug 源）。`panoramaX` 语义在 B2 中仅意味着"doc 横向可 wrap"，只应体现在 §P1-1 的 bbox seam 覆盖与 writeback，**不得**触发屏幕空间 replica。凡涉及 sphere 绘制的 wrap，一律以本节为准。
+
+---
 ## 1. 背景与现状
 
 ### 1.1 当前实现（方案 A，已在主线）
@@ -208,7 +270,7 @@ struct SkysphereProjectionUniforms {
 
 #### 2.4 bbox / dispatch
 
-- `ComputeBrushPipeline` 的投影变体：**不能**用 `computePreciseBoundingBox`（那是 image-plane 语义），而要用 §Phase 0 的 `computeSkysphereImageCircleDocBounds` 对每个 dab 求 **doc 空间** bbox 并合并；跨 seam → 用 panoramaX wrap（已支持）或拆分为两个 doc bbox；含极点 → x 全宽、y 到极点。
+- `ComputeBrushPipeline` 的投影变体：**不能**用 `computePreciseBoundingBox`（那是 image-plane 语义），而要用 §Phase 0 的 `computeSkysphereImageCircleDocBounds` 对每个 dab 求 **doc 空间** bbox 并合并；跨 texture / UV seam → 只在 doc writeback / bounds 层 wrap 或拆分 bbox；含极点 → x 全宽、y 到极点。**不要**在 image-plane 左右屏幕边缘复制 dab。
 - tile 化、dispatch、per-tile uniform 复用现有逻辑（tile 仍是 doc 空间）。
 - `MAX_PIXELS_PER_BATCH` 的 tiling 已能处理极点导致的大 bbox（会切多 tile，性能下降但正确 —— 可接受）。
 
@@ -311,7 +373,7 @@ struct SkysphereProjectionUniforms {
 
 - **plane 未变**：跑现有笔刷 GPU 测试（`src/gpu/**/*.test.ts` 中 brush/accumulator/commit 相关）与 `pnpm check:all`，证明 plane 数值/性能不变。
 - sphere pointerdown 走 image-plane，不反投影；相机锁定。
-- sphere stroke 强制 panoramaX（复用 [useCanvasBrushConfig.ts:166](/src/components/Canvas/canvasRuntime/useCanvasBrushConfig.ts#L166)）。
+- sphere projective brush 不应复制 image-plane 左右屏幕边缘 dab；panoramaX 仅用于 doc / UV seam 的 bbox 与 writeback。当前 MVP 已知仍有屏幕空间左右 tiling bug，待修复。
 - lasso：sphere 屏幕多边形 → 正确 doc mask（切 plane 校验）。
 
 ### 手动可视验证
@@ -346,14 +408,23 @@ struct SkysphereProjectionUniforms {
 
 ---
 
-## 11. 接手 agent 检查清单
+## 11. 任务清单
 
-- [ ] 读 §2 坐标系与正投影数学，确认与 `skysphereMeshPreview.ts` vs_main 一致。
-- [ ] Phase 0：投影原语 + 单测通过。
-- [ ] Phase 1：cursor 屏幕圆（可独立验收）。
-- [ ] Phase 2：投影 shader 变体 + 独立 pipeline + dispatchProjective + doc bbox；**plane 回归绿**。
-- [ ] Phase 3：seam/pole correctness。
-- [ ] Phase 4a/4b：lasso→doc mask、已有选区裁剪；4c 贴球显示可延后。
-- [ ] Phase 5：纹理/dual/native 补齐或明确限制。
-- [ ] 全程遵守 §3 硬约束与 §7 数据契约；改 `src/**` 跑 `code-change-verification`。
-- [ ] 每阶段留手动可视 artifacts。
+### 已完成
+
+- [x] Phase 0：正投影原语 + bbox helper + 单测。
+- [x] Phase 1：sphere cursor 屏幕 / image-plane 圆。
+- [x] Phase 2：圆头 / parametric brush projective MVP。
+- [x] Phase 4a：sphere lasso → 正确 doc mask。
+- [x] 提交 MVP：`c55b731d Implement skysphere projective painting B2 MVP`。
+
+### 待办
+
+- [ ] P0：修复 sphere brush 屏幕空间 X tiling；移除 projective path 的 image-plane left / right replicas，只保留 doc / UV seam writeback / bounds。
+- [ ] P0：修复 sphere marching ants；短期隐藏错误平面 overlay，完整方案为 doc mask / path 正投影到 image-plane。
+- [ ] P0：给屏幕空间 tiling 与 lasso ants 增加最小回归验证。
+- [ ] P1：接入 texture brush projective pipeline（`computeTextureBrush.wgsl` / `ComputeTextureBrushPipeline`）。
+- [ ] P1：补 dual brush projective support。
+- [ ] P1：优化 UV 左右 seam 绘制体验：seam-aware bbox、接缝 ghost / mirror 预览、跨 seam 采样一致性。
+- [ ] P2：补 seam / pole 手动 artifacts 与性能记录。
+- [ ] P2：补 native 输入路径在 B2 语义下的验证。
