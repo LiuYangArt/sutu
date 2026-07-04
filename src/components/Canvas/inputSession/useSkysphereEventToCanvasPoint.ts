@@ -2,7 +2,10 @@ import { useCallback, useRef, type MutableRefObject } from 'react';
 import { useDocumentStore } from '@/stores/document';
 import { useViewportStore } from '@/stores/viewport';
 import type { ToolType } from '@/stores/tool';
-import { projectClientPointToSkysphereImagePlane } from '../canvasUi/skysphereProjection';
+import {
+  projectClientPointToSkysphereDoc,
+  projectClientPointToSkysphereImagePlane,
+} from '../canvasUi/skysphereProjection';
 import { isStrokeTool, pointerEventToCanvasPoint } from './pointerEventUtils';
 
 type EventToCanvasPoint = (
@@ -12,6 +15,9 @@ type EventToCanvasPoint = (
 ) => { x: number; y: number };
 
 type StrokeSurfaceMode = 'plane' | 'skysphere3d';
+function isSkysphereSurfaceTool(tool: ToolType): boolean {
+  return isStrokeTool(tool) || tool === 'eyedropper' || tool === 'select' || tool === 'lasso';
+}
 
 interface UseSkysphereEventToCanvasPointParams {
   currentTool: ToolType;
@@ -38,7 +44,7 @@ export function useSkysphereEventToCanvasPoint({
   const resolveCurrentSurfaceMode = useCallback((): StrokeSurfaceMode => {
     return documentKind === 'skysphere' &&
       skysphereViewMode === 'sphere' &&
-      (isStrokeTool(currentTool) || currentTool === 'select' || currentTool === 'lasso')
+      isSkysphereSurfaceTool(currentTool)
       ? 'skysphere3d'
       : 'plane';
   }, [currentTool, documentKind, skysphereViewMode]);
@@ -65,19 +71,31 @@ export function useSkysphereEventToCanvasPoint({
       if (lockOnProjection) {
         surfaceModeRef.current = 'skysphere3d';
       }
-      const projected = projectClientPointToSkysphereImagePlane({
-        rect: rect ?? canvas.getBoundingClientRect(),
+      const resolvedRect = rect ?? canvas.getBoundingClientRect();
+      const sharedProjectionParams = {
+        rect: resolvedRect,
         clientX: event.clientX,
         clientY: event.clientY,
-        surfaceWidth: width,
-        surfaceHeight: height,
-      });
+      };
+      const projected =
+        currentTool === 'eyedropper'
+          ? projectClientPointToSkysphereDoc({
+              ...sharedProjectionParams,
+              angles: useViewportStore.getState().skysphereCamera,
+              documentWidth: width,
+              documentHeight: height,
+            })
+          : projectClientPointToSkysphereImagePlane({
+              ...sharedProjectionParams,
+              surfaceWidth: width,
+              surfaceHeight: height,
+            });
       if (!projected) {
         throw new Error('[useSkysphereEventToCanvasPoint] Failed to project pointer onto sphere');
       }
       return projected;
     },
-    [height, isDrawingRef, resolveCurrentSurfaceMode, width]
+    [currentTool, height, isDrawingRef, resolveCurrentSurfaceMode, width]
   );
 
   const eventToCanvasPoint = useCallback<EventToCanvasPoint>(

@@ -4,6 +4,8 @@ import type { RefObject } from 'react';
 import { usePointerHandlers } from '../usePointerHandlers';
 import type { BrushLineMode, EyedropperSampleSize, ToolType } from '@/stores/tool';
 import { useUiInteractionStore } from '@/stores/uiInteraction';
+import { useDocumentStore } from '@/stores/document';
+import { useViewportStore } from '@/stores/viewport';
 
 interface HookContext {
   container: HTMLDivElement;
@@ -231,6 +233,14 @@ async function waitForFrame(ms = 24): Promise<void> {
 
 describe('usePointerHandlers', () => {
   beforeEach(() => {
+    useDocumentStore.getState().reset();
+    useViewportStore.setState({
+      scale: 1,
+      offsetX: 0,
+      offsetY: 0,
+      skysphereViewMode: 'plane',
+      skysphereCamera: { yaw: 0, pitch: 0, fovDegrees: 55 },
+    });
     useUiInteractionStore.getState().resetCanvasInputLock();
     dispatchShiftKey('keyup');
   });
@@ -511,6 +521,46 @@ describe('usePointerHandlers', () => {
 
     expect(sampleGpuPixelColor).toHaveBeenCalledWith(24, 28, 5);
     expect(params.setBrushColor).toHaveBeenCalledWith('#444444');
+  });
+  it('projects eyedropper screen clicks to skysphere document texels', async () => {
+    const ctx = createHookContext();
+    const sampleGpuPixelColor = vi.fn(async () => '#445566');
+    const params = createHookParams(ctx, 'eyedropper');
+    params.width = 2048;
+    params.height = 1024;
+    params.useGpuDisplay = true;
+    params.sampleGpuPixelColor = sampleGpuPixelColor;
+    useDocumentStore.getState().setDocumentKind('skysphere');
+    useViewportStore.setState({
+      skysphereViewMode: 'sphere',
+      skysphereCamera: { yaw: Math.PI / 2, pitch: 0, fovDegrees: 55 },
+    });
+    ctx.canvas.width = 2048;
+    ctx.canvas.height = 1024;
+    ctx.canvas.getBoundingClientRect = vi.fn(
+      () =>
+        ({
+          left: 100,
+          top: 50,
+          width: 512,
+          height: 256,
+          right: 612,
+          bottom: 306,
+        }) as DOMRect
+    );
+
+    const { result } = renderPointerHandlers(params);
+    const down = createReactPointerEvent(
+      createNativePointerEvent({ pointerId: 17, clientX: 356, clientY: 178 })
+    );
+
+    await act(async () => {
+      result.current.handlePointerDown(down);
+      await Promise.resolve();
+    });
+
+    expect(sampleGpuPixelColor).toHaveBeenCalledWith(1536, 512, 1);
+    expect(params.setBrushColor).toHaveBeenCalledWith('#445566');
   });
 
   it('averages canvas pixels for eyedropper sample size', async () => {
