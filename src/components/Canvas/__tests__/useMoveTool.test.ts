@@ -339,6 +339,76 @@ describe('useMoveTool', () => {
     cancelSpy.mockRestore();
   });
 
+  it('selection drag keeps polygonal selection path semantics after commit', async () => {
+    const width = 32;
+    const height = 32;
+    const layerA = makeLayerCanvas('layerA', width, height);
+    const renderer = {
+      getLayer: vi.fn(() => layerA),
+    } as unknown as LayerRenderer;
+
+    useSelectionStore.setState({
+      hasSelection: true,
+      selectionMask: buildSelectionMask(width, height),
+      selectionMaskPending: false,
+      selectionPath: [
+        [
+          { x: 2, y: 2, type: 'polygonal' },
+          { x: 10, y: 2, type: 'polygonal' },
+          { x: 10, y: 10, type: 'polygonal' },
+          { x: 2, y: 10, type: 'polygonal' },
+          { x: 2, y: 2, type: 'polygonal' },
+        ],
+      ],
+      bounds: { x: 2, y: 2, width: 8, height: 8 },
+    });
+
+    const saveStrokeToHistory = vi.fn();
+    const { result } = renderHook(() =>
+      useMoveTool({
+        layerRendererRef: { current: renderer },
+        currentTool: 'move',
+        layers: [{ id: 'layerA', visible: true, locked: false, opacity: 100 } as Layer],
+        activeLayerId: 'layerA',
+        width,
+        height,
+        setActiveLayer: vi.fn(),
+        syncAllPendingGpuLayersToCpu: vi.fn(async () => 0),
+        captureBeforeImage: vi.fn(async () => undefined),
+        saveStrokeToHistory,
+        markLayerDirty: vi.fn(),
+        compositeAndRender: vi.fn(),
+        updateThumbnail: vi.fn(),
+      })
+    );
+
+    const rafSpy = vi
+      .spyOn(window, 'requestAnimationFrame')
+      .mockImplementation((callback: FrameRequestCallback) => {
+        callback(0);
+        return 1;
+      });
+    const cancelSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => undefined);
+
+    act(() => {
+      result.current.handleMovePointerDown(4, 4, { ctrlKey: false, pointerId: 52 });
+      result.current.handleMovePointerMove(14, 14, { pointerId: 52 });
+      result.current.handleMovePointerUp(14, 14, { pointerId: 52 });
+    });
+
+    await waitFor(() => {
+      expect(saveStrokeToHistory).toHaveBeenCalledTimes(1);
+    });
+
+    const state = useSelectionStore.getState();
+    expect(state.selectionPath[0]).toHaveLength(5);
+    expect(state.selectionPath[0]?.every((point) => point.type === 'polygonal')).toBe(true);
+    expect(state.bounds).toEqual({ x: 12, y: 12, width: 8, height: 8 });
+
+    rafSpy.mockRestore();
+    cancelSpy.mockRestore();
+  });
+
   it('reuses shared floating session for first move after transform commit', async () => {
     const width = 32;
     const height = 32;

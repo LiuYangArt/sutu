@@ -525,18 +525,13 @@ export const useSelectionStore = create<SelectionState>()((set, get) => ({
           mask = pathToMask(pathForMask, documentWidth, documentHeight);
         }
 
-        const resolvedMaskGeometry = resolveSelectionGeometryFromMask(mask);
-
         set((current) => {
           if (current.selectionMaskBuildId !== buildId || !current.hasSelection) {
             return current;
           }
           return {
-            hasSelection: resolvedMaskGeometry.hasSelection,
-            selectionMask: resolvedMaskGeometry.selectionMask,
+            selectionMask: mask,
             selectionMaskPending: false,
-            selectionPath: resolvedMaskGeometry.selectionPath,
-            bounds: resolvedMaskGeometry.bounds,
           };
         });
       })();
@@ -729,6 +724,7 @@ export const useSelectionStore = create<SelectionState>()((set, get) => ({
     // Translate path points (handle multiple contours)
     const newPath = state.originalPath.map((contour) =>
       contour.map((pt) => ({
+        ...pt,
         x: pt.x + deltaX,
         y: pt.y + deltaY,
       }))
