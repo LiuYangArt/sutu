@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef } from 'react';
+import React, { useEffect } from 'react';
 import type { DocumentKind } from '@/stores/document';
 import { useViewportStore } from '@/stores/viewport';
 import { SelectionOverlay } from '../SelectionOverlay';
@@ -11,11 +11,7 @@ import {
   type TransformContextMenuActionId,
 } from './contextMenuConfig';
 import { getTilingPreviewDisplaySize, type TilingPreviewLayout } from '../tilingPreview';
-import {
-  clampSkyspherePitch,
-  renderSkyspherePreview,
-  type SkyspherePreviewAngles,
-} from './skyspherePreview';
+import { SkyspherePreviewSurface } from './SkyspherePreviewSurface';
 
 interface MenuState {
   open: boolean;
@@ -157,9 +153,6 @@ export function CanvasSurface({
   const skysphereViewMode = useViewportStore((s) => s.skysphereViewMode);
   const setSkysphereViewMode = useViewportStore((s) => s.setSkysphereViewMode);
   const spherePreviewEnabled = documentKind === 'skysphere' && skysphereViewMode === 'sphere';
-  const sphereCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const sphereAnglesRef = useRef<SkyspherePreviewAngles>({ yaw: 0, pitch: 0 });
-  const sphereDragRef = useRef<{ pointerId: number; x: number; y: number } | null>(null);
   const tilingPreviewDisplaySize = getTilingPreviewDisplaySize({
     width,
     height,
@@ -176,75 +169,11 @@ export function CanvasSurface({
       : undefined,
   };
 
-  const drawSpherePreview = useCallback(() => {
-    if (!spherePreviewEnabled) return;
-    const source = showGpuCanvas ? gpuCanvasRef.current : canvasRef.current;
-    const target = sphereCanvasRef.current;
-    if (!source || !target) return;
-    renderSkyspherePreview({
-      source,
-      target,
-      documentWidth: width,
-      documentHeight: height,
-      angles: sphereAnglesRef.current,
-    });
-  }, [canvasRef, gpuCanvasRef, height, showGpuCanvas, spherePreviewEnabled, width]);
-
-  const requestAndDrawSpherePreview = useCallback(() => {
-    if (!spherePreviewEnabled) return;
-    onRequestSkyspherePreviewFrame();
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => drawSpherePreview());
-    });
-  }, [drawSpherePreview, onRequestSkyspherePreviewFrame, spherePreviewEnabled]);
-
   useEffect(() => {
     if (documentKind !== 'skysphere') {
       setSkysphereViewMode('plane');
     }
   }, [documentKind, setSkysphereViewMode]);
-
-  useEffect(() => {
-    if (!spherePreviewEnabled) return;
-    requestAndDrawSpherePreview();
-  }, [requestAndDrawSpherePreview, spherePreviewEnabled]);
-
-  const handleSpherePointerDown = useCallback((event: React.PointerEvent<HTMLCanvasElement>) => {
-    event.preventDefault();
-    event.stopPropagation();
-    if (event.button !== 2) return;
-    sphereDragRef.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY };
-    event.currentTarget.setPointerCapture(event.pointerId);
-  }, []);
-
-  const handleSpherePointerMove = useCallback(
-    (event: React.PointerEvent<HTMLCanvasElement>) => {
-      const drag = sphereDragRef.current;
-      if (!drag || drag.pointerId !== event.pointerId) return;
-      event.preventDefault();
-      event.stopPropagation();
-      const deltaX = event.clientX - drag.x;
-      const deltaY = event.clientY - drag.y;
-      sphereDragRef.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY };
-      sphereAnglesRef.current = {
-        yaw: sphereAnglesRef.current.yaw + deltaX * 0.006,
-        pitch: clampSkyspherePitch(sphereAnglesRef.current.pitch + deltaY * 0.006),
-      };
-      drawSpherePreview();
-    },
-    [drawSpherePreview]
-  );
-
-  const endSphereDrag = useCallback((event: React.PointerEvent<HTMLCanvasElement>) => {
-    const drag = sphereDragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) return;
-    event.preventDefault();
-    event.stopPropagation();
-    sphereDragRef.current = null;
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
-  }, []);
 
   return (
     <div
@@ -322,24 +251,13 @@ export function CanvasSurface({
           style={renderableCanvasStyle}
         />
         {spherePreviewEnabled ? (
-          <canvas
-            ref={sphereCanvasRef}
-            className="skysphere-preview-canvas"
-            data-testid="skysphere-preview-canvas"
-            style={{ width, height }}
-            onPointerDown={handleSpherePointerDown}
-            onPointerMove={handleSpherePointerMove}
-            onPointerUp={endSphereDrag}
-            onPointerCancel={endSphereDrag}
-            onLostPointerCapture={endSphereDrag}
-            onClick={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-            }}
-            onContextMenu={(event) => {
-              event.preventDefault();
-              event.stopPropagation();
-            }}
+          <SkyspherePreviewSurface
+            canvasRef={canvasRef}
+            gpuCanvasRef={gpuCanvasRef}
+            width={width}
+            height={height}
+            showGpuCanvas={showGpuCanvas}
+            onRequestFrame={onRequestSkyspherePreviewFrame}
           />
         ) : null}
         {tilingPreviewActive && !spherePreviewEnabled ? (

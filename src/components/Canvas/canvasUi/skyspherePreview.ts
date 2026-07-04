@@ -3,8 +3,10 @@ export interface SkyspherePreviewAngles {
   pitch: number;
 }
 
-const SOURCE_MAX_WIDTH = 1024;
-const TARGET_MAX_WIDTH = 960;
+export const SKYSPHERE_PREVIEW_FOV_DEGREES = 55;
+
+const CPU_FALLBACK_SOURCE_MAX_WIDTH = 1024;
+const CPU_FALLBACK_TARGET_MAX_WIDTH = 960;
 const HALF_PI = Math.PI / 2;
 const FULL_TURN = Math.PI * 2;
 
@@ -110,7 +112,7 @@ export function renderSkyspherePreview(params: {
   }
 
   const crop = resolveSourceCrop(source, documentWidth, documentHeight);
-  const sampleSize = resolvePreviewSize(crop.width, crop.height, SOURCE_MAX_WIDTH);
+  const sampleSize = resolvePreviewSize(crop.width, crop.height, CPU_FALLBACK_SOURCE_MAX_WIDTH);
   const scratch = getScratchCanvas();
   scratch.width = sampleSize.width;
   scratch.height = sampleSize.height;
@@ -131,14 +133,18 @@ export function renderSkyspherePreview(params: {
     sampleSize.height
   );
 
-  const previewSize = resolvePreviewSize(documentWidth, documentHeight, TARGET_MAX_WIDTH);
+  const previewSize = resolvePreviewSize(
+    documentWidth,
+    documentHeight,
+    CPU_FALLBACK_TARGET_MAX_WIDTH
+  );
   if (target.width !== previewSize.width) target.width = previewSize.width;
   if (target.height !== previewSize.height) target.height = previewSize.height;
 
   const sourceImage = scratchCtx.getImageData(0, 0, sampleSize.width, sampleSize.height);
   const targetImage = targetCtx.createImageData(previewSize.width, previewSize.height);
   const aspect = previewSize.width / previewSize.height;
-  const tanHalfFovY = Math.tan(Math.PI / 4);
+  const tanHalfFovY = Math.tan((SKYSPHERE_PREVIEW_FOV_DEGREES * Math.PI) / 360);
   const cosYaw = Math.cos(angles.yaw);
   const sinYaw = Math.sin(angles.yaw);
   const cosPitch = Math.cos(angles.pitch);
