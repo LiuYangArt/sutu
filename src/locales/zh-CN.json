@@ -606,6 +606,8 @@
     "command.category.settings": "设置",
     "command.category.debug": "调试",
     "commands.settings.toggle": "切换设置面板",
+    "commands.canvas.contextMenu": "画布上下文菜单",
+    "commands.view.skysphereOrbit": "旋转天空球",
     "commands.palette.open": "打开命令面板",
     "commands.debug.toggle": "切换调试面板",
     "commands.selection.toggleMarchingAnts": "切换选区蚂蚁线显示",

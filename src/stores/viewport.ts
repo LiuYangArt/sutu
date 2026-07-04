@@ -82,6 +82,10 @@ function computeZoomToFitState(
 
 type PendingViewportLayoutMode = 'center' | 'fit-if-needed';
 export type SkysphereViewMode = 'plane' | 'sphere';
+export interface SkysphereCamera {
+  yaw: number;
+  pitch: number;
+}
 
 function createPendingViewportLayoutState(
   currentRequestId: number,
@@ -116,6 +120,7 @@ interface ViewportState {
   // Interaction state
   isPanning: boolean;
   skysphereViewMode: SkysphereViewMode;
+  skysphereCamera: SkysphereCamera;
 
   // Constraints
   minScale: number;
@@ -148,6 +153,9 @@ interface ViewportState {
   setIsPanning: (isPanning: boolean) => void;
   setSkysphereViewMode: (mode: SkysphereViewMode) => void;
   toggleSkysphereViewMode: () => void;
+  setSkysphereCamera: (
+    next: SkysphereCamera | ((current: SkysphereCamera) => SkysphereCamera)
+  ) => void;
 }
 
 const ZOOM_STEP = 1.2;
@@ -164,6 +172,7 @@ export const useViewportStore = create<ViewportState>((set, get) => ({
   pendingCenteringMode: 'center',
   isPanning: false,
   skysphereViewMode: 'plane',
+  skysphereCamera: { yaw: 0, pitch: 0 },
   minScale: MIN_SCALE,
   maxScale: MAX_SCALE,
 
@@ -269,5 +278,10 @@ export const useViewportStore = create<ViewportState>((set, get) => ({
   toggleSkysphereViewMode: () =>
     set((state) => ({
       skysphereViewMode: state.skysphereViewMode === 'sphere' ? 'plane' : 'sphere',
+    })),
+
+  setSkysphereCamera: (next) =>
+    set((state) => ({
+      skysphereCamera: typeof next === 'function' ? next(state.skysphereCamera) : next,
     })),
 }));

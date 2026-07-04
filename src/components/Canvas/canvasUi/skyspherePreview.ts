@@ -1,14 +1,19 @@
-export interface SkyspherePreviewAngles {
-  yaw: number;
-  pitch: number;
-}
+import {
+  clampSkyspherePitch,
+  projectScreenToSkysphereDoc,
+  SKYSPHERE_PREVIEW_FOV_DEGREES,
+  type SkyspherePreviewAngles,
+} from './skysphereProjection';
 
-export const SKYSPHERE_PREVIEW_FOV_DEGREES = 55;
+export {
+  clampSkyspherePitch,
+  projectScreenToSkysphereDoc,
+  SKYSPHERE_PREVIEW_FOV_DEGREES,
+  type SkyspherePreviewAngles,
+};
 
 const CPU_FALLBACK_SOURCE_MAX_WIDTH = 1024;
 const CPU_FALLBACK_TARGET_MAX_WIDTH = 960;
-const HALF_PI = Math.PI / 2;
-const FULL_TURN = Math.PI * 2;
 
 interface SourceCrop {
   x: number;
@@ -95,10 +100,6 @@ function readBilinearPixel(
   }
 }
 
-export function clampSkyspherePitch(pitch: number): number {
-  return clamp(pitch, -HALF_PI + 0.01, HALF_PI - 0.01);
-}
-
 export function renderSkyspherePreview(params: {
   source: HTMLCanvasElement;
   target: HTMLCanvasElement;
@@ -143,36 +144,23 @@ export function renderSkyspherePreview(params: {
 
   const sourceImage = scratchCtx.getImageData(0, 0, sampleSize.width, sampleSize.height);
   const targetImage = targetCtx.createImageData(previewSize.width, previewSize.height);
-  const aspect = previewSize.width / previewSize.height;
-  const tanHalfFovY = Math.tan((SKYSPHERE_PREVIEW_FOV_DEGREES * Math.PI) / 360);
-  const cosYaw = Math.cos(angles.yaw);
-  const sinYaw = Math.sin(angles.yaw);
-  const cosPitch = Math.cos(angles.pitch);
-  const sinPitch = Math.sin(angles.pitch);
-
   for (let y = 0; y < previewSize.height; y += 1) {
-    const py = (1 - ((y + 0.5) / previewSize.height) * 2) * tanHalfFovY;
+    const ndcY = 1 - ((y + 0.5) / previewSize.height) * 2;
     for (let x = 0; x < previewSize.width; x += 1) {
-      const px = (((x + 0.5) / previewSize.width) * 2 - 1) * tanHalfFovY * aspect;
-      const length = Math.hypot(px, py, 1);
-      const localX = px / length;
-      const localY = py / length;
-      const localZ = 1 / length;
-
-      const pitchedY = localY * cosPitch - localZ * sinPitch;
-      const pitchedZ = localY * sinPitch + localZ * cosPitch;
-      const worldX = localX * cosYaw + pitchedZ * sinYaw;
-      const worldZ = -localX * sinYaw + pitchedZ * cosYaw;
-      const worldY = pitchedY;
-
-      const u = Math.atan2(worldX, worldZ) / FULL_TURN + 0.5;
-      const v = Math.acos(clamp(worldY, -1, 1)) / Math.PI;
+      const ndcX = ((x + 0.5) / previewSize.width) * 2 - 1;
+      const projected = projectScreenToSkysphereDoc({
+        ndcX,
+        ndcY,
+        angles,
+        documentWidth,
+        documentHeight,
+      });
       readBilinearPixel(
         sourceImage.data,
         sampleSize.width,
         sampleSize.height,
-        u,
-        v,
+        projected.u,
+        projected.v,
         targetImage.data,
         (y * previewSize.width + x) * 4
       );

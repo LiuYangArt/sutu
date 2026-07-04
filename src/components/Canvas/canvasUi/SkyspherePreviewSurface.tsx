@@ -1,12 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  clampSkyspherePitch,
-  renderSkyspherePreview,
-  type SkyspherePreviewAngles,
-} from './skyspherePreview';
+import { useViewportStore } from '@/stores/viewport';
+import { renderSkyspherePreview, type SkyspherePreviewAngles } from './skyspherePreview';
 import { SkysphereMeshPreviewRenderer } from './skysphereMeshPreview';
-
-const SKYSPHERE_DRAG_SENSITIVITY = 0.006;
 
 type SkyspherePreviewBackend = 'gpu' | 'fallback';
 
@@ -17,6 +12,7 @@ interface SkyspherePreviewSurfaceProps {
   height: number;
   showGpuCanvas: boolean;
   onRequestFrame: () => void;
+  isDrawingRef: React.MutableRefObject<boolean>;
 }
 
 export function SkyspherePreviewSurface({
@@ -26,15 +22,21 @@ export function SkyspherePreviewSurface({
   height,
   showGpuCanvas,
   onRequestFrame,
+  isDrawingRef,
 }: SkyspherePreviewSurfaceProps) {
   const gpuPreviewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const fallbackCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const rendererRef = useRef<SkysphereMeshPreviewRenderer | null>(null);
-  const anglesRef = useRef<SkyspherePreviewAngles>({ yaw: 0, pitch: 0 });
-  const dragRef = useRef<{ pointerId: number; x: number; y: number } | null>(null);
+  const skysphereCamera = useViewportStore((s) => s.skysphereCamera);
+  const anglesRef = useRef<SkyspherePreviewAngles>(skysphereCamera);
   const gpuFailedRef = useRef(false);
   const drawSequenceRef = useRef(0);
+  const previewRefreshPendingRef = useRef(false);
   const [backend, setBackend] = useState<SkyspherePreviewBackend>('gpu');
+
+  useEffect(() => {
+    anglesRef.current = skysphereCamera;
+  }, [skysphereCamera]);
 
   const drawFallbackPreview = useCallback(
     (source: HTMLCanvasElement) => {
@@ -93,9 +95,12 @@ export function SkyspherePreviewSurface({
   }, [canvasRef, drawFallbackPreview, gpuCanvasRef, height, showGpuCanvas, width]);
 
   const requestAndDrawPreview = useCallback(() => {
+    if (previewRefreshPendingRef.current) return;
+    previewRefreshPendingRef.current = true;
     onRequestFrame();
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
+        previewRefreshPendingRef.current = false;
         void drawPreview();
       });
     });
@@ -103,7 +108,23 @@ export function SkyspherePreviewSurface({
 
   useEffect(() => {
     requestAndDrawPreview();
-  }, [requestAndDrawPreview]);
+  }, [requestAndDrawPreview, skysphereCamera]);
+
+  useEffect(() => {
+    let rafId: number | null = null;
+    const tick = () => {
+      if (isDrawingRef.current) {
+        requestAndDrawPreview();
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => {
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+      }
+    };
+  }, [isDrawingRef, requestAndDrawPreview]);
 
   useEffect(
     () => () => {
@@ -113,57 +134,11 @@ export function SkyspherePreviewSurface({
     []
   );
 
-  const handlePointerDown = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
-    event.preventDefault();
-    event.stopPropagation();
-    if (event.button !== 2) return;
-    dragRef.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY };
-    event.currentTarget.setPointerCapture(event.pointerId);
-  }, []);
-
-  const handlePointerMove = useCallback(
-    (event: React.PointerEvent<HTMLDivElement>) => {
-      const drag = dragRef.current;
-      if (!drag || drag.pointerId !== event.pointerId) return;
-      event.preventDefault();
-      event.stopPropagation();
-      const deltaX = event.clientX - drag.x;
-      const deltaY = event.clientY - drag.y;
-      dragRef.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY };
-      anglesRef.current = {
-        yaw: anglesRef.current.yaw + deltaX * SKYSPHERE_DRAG_SENSITIVITY,
-        pitch: clampSkyspherePitch(anglesRef.current.pitch + deltaY * SKYSPHERE_DRAG_SENSITIVITY),
-      };
-      void drawPreview();
-    },
-    [drawPreview]
-  );
-
-  const endDrag = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
-    const drag = dragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) return;
-    event.preventDefault();
-    event.stopPropagation();
-    dragRef.current = null;
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
-  }, []);
-
   return (
     <div
       className="skysphere-preview-surface"
       data-testid="skysphere-preview-surface"
       style={{ width, height }}
-      onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={endDrag}
-      onPointerCancel={endDrag}
-      onLostPointerCapture={endDrag}
-      onClick={(event) => {
-        event.preventDefault();
-        event.stopPropagation();
-      }}
       onContextMenu={(event) => {
         event.preventDefault();
         event.stopPropagation();

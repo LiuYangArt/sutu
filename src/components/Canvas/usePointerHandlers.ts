@@ -43,11 +43,11 @@ import { createQueuedPointSink } from './inputSession/queuedPointSink';
 import type { InputSessionDropReasonLabel, QueuedPoint } from './inputSession/types';
 import { readAverageColorFromContext } from './colorSampling';
 import { useLastStrokeHoldBridge } from './splineStroke/useLastStrokeHoldBridge';
+import { useSkysphereEventToCanvasPoint } from './inputSession/useSkysphereEventToCanvasPoint';
 import {
   isStrokeTool,
   normalizedPointerDownPhysicalX,
   normalizedPointerDownPhysicalY,
-  pointerEventToCanvasPoint,
   resolvePointerEventHostTimeUsForSeed,
 } from './inputSession/pointerEventUtils';
 import type {
@@ -119,6 +119,13 @@ export function usePointerHandlers({
     NATIVE_SEED_MAX_TIME_DELTA_US = 300_000,
     NATIVE_SEED_MAX_DISTANCE_PX = 180,
     NATIVE_WAIT_REBASE_COOLDOWN_MS = 120;
+  const {
+    eventToCanvasPoint: resolveEventToCanvasPoint,
+    hoverEventToCanvasPoint: resolveHoverEventToCanvasPoint,
+    lockStrokeSurfaceMode,
+    resetSkysphereUnwrap,
+  } = useSkysphereEventToCanvasPoint({ currentTool, width, height, isDrawingRef });
+
   const activePointerIdRef = useRef<number | null>(null);
   const activeSessionBackendRef = useRef<string | null>(null);
   const sessionStartedWithoutTrustedDownRef = useRef<boolean>(false);
@@ -725,7 +732,7 @@ export function usePointerHandlers({
         updateShiftLineCursor,
         eyedropperSessionRef,
         queueEyedropperSample,
-        eventToCanvasPoint: pointerEventToCanvasPoint,
+        eventToCanvasPoint: resolveHoverEventToCanvasPoint,
       });
       if (moveToolDispatch.handled) {
         return;
@@ -778,7 +785,7 @@ export function usePointerHandlers({
         recoverFromNativeWaitStall,
         resetNativeWaitRecoveryState,
         clampUnitPressure,
-        eventToCanvasPoint: pointerEventToCanvasPoint,
+        eventToCanvasPoint: resolveEventToCanvasPoint,
       });
     },
     [
@@ -820,6 +827,8 @@ export function usePointerHandlers({
       recoverFromNativeWaitStall,
       resetNativeWaitRecoveryState,
       clampUnitPressure,
+      resolveEventToCanvasPoint,
+      resolveHoverEventToCanvasPoint,
       isLastStrokeHoldTransitioning,
       isLastStrokeSplineEditing,
     ]
@@ -848,7 +857,7 @@ export function usePointerHandlers({
         shouldSkipClassicGesturePoint,
         finalizeQueuedPoint,
         queuedPointSink,
-        eventToCanvasPoint: pointerEventToCanvasPoint,
+        eventToCanvasPoint: resolveEventToCanvasPoint,
       });
     },
     [
@@ -864,6 +873,8 @@ export function usePointerHandlers({
       lastInputPosRef,
       finalizeQueuedPoint,
       queuedPointSink,
+      resolveEventToCanvasPoint,
+      resolveHoverEventToCanvasPoint,
       isLastStrokeHoldTransitioning,
       isLastStrokeSplineEditing,
     ]
@@ -968,6 +979,7 @@ export function usePointerHandlers({
       requestFinishCurrentStroke,
       recordNativePrimaryConsume,
       logClassicShiftDiag,
+      eventToCanvasPoint: resolveEventToCanvasPoint,
     });
   }, [
     buildNativeTeardownTracePayload,
@@ -998,6 +1010,7 @@ export function usePointerHandlers({
     finalizeQueuedPoint,
     queuedPointSink,
     recordNativePrimaryConsume,
+    resolveEventToCanvasPoint,
     resetNativeWaitRecoveryState,
     classicGestureRef,
     lineMode,
@@ -1055,7 +1068,7 @@ export function usePointerHandlers({
         resolveClassicGesturePoint,
         hasClassicGestureExceededAxisLockThreshold,
         logClassicShiftDiag,
-        eventToCanvasPoint: pointerEventToCanvasPoint,
+        eventToCanvasPoint: resolveEventToCanvasPoint,
       });
     },
     [
@@ -1094,6 +1107,8 @@ export function usePointerHandlers({
       queuedPointSink,
       classicGestureRef,
       logClassicShiftDiag,
+      resolveEventToCanvasPoint,
+      resolveHoverEventToCanvasPoint,
       isLastStrokeHoldTransitioning,
       isLastStrokeSplineEditing,
     ]
@@ -1160,6 +1175,8 @@ export function usePointerHandlers({
       if (!pointerDownSession.proceed) {
         return;
       }
+      lockStrokeSurfaceMode();
+      resetSkysphereUnwrap();
       const { tabletStateSnapshot } = pointerDownSession;
       await processPointerDownCanvasEntry({
         pe,
@@ -1223,7 +1240,7 @@ export function usePointerHandlers({
         resolvePointerEventHostTimeUsForSeed,
         nativeSeedMaxTimeDeltaUs: NATIVE_SEED_MAX_TIME_DELTA_US,
         nativeSeedMaxDistancePx: NATIVE_SEED_MAX_DISTANCE_PX,
-        eventToCanvasPoint: pointerEventToCanvasPoint,
+        eventToCanvasPoint: resolveEventToCanvasPoint,
       });
     },
     [
@@ -1283,6 +1300,9 @@ export function usePointerHandlers({
       classicGestureRef,
       classicShiftPressedRef,
       logClassicShiftDiag,
+      resolveEventToCanvasPoint,
+      lockStrokeSurfaceMode,
+      resetSkysphereUnwrap,
       isLastStrokeHoldTransitioning,
       isLastStrokeSplineEditing,
     ]
@@ -1321,6 +1341,7 @@ export function usePointerHandlers({
       endPointerSession,
       requestFinishCurrentStroke,
       recordNativePrimaryConsume,
+      eventToCanvasPoint: resolveEventToCanvasPoint,
       discardBufferedNativePoints,
     });
   }, [
@@ -1360,6 +1381,7 @@ export function usePointerHandlers({
     consumeNativeRoutedPoints,
     discardBufferedNativePoints,
     recordNativePrimaryConsume,
+    resolveEventToCanvasPoint,
     armStaleTailIsolation,
     isZoomingRef,
     finalizeQueuedPoint,

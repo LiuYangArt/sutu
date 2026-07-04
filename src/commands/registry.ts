@@ -7,6 +7,7 @@ import { usePanelStore } from '@/stores/panel';
 import { didSelectionChange, useSelectionStore } from '@/stores/selection';
 import { useSettingsStore } from '@/stores/settings';
 import { useToolStore, type ToolType } from '@/stores/tool';
+import { useViewportStore } from '@/stores/viewport';
 import { t } from '@/i18n';
 import { stepBrushSizeBySliderProgress } from '@/utils/sliderScales';
 import { getNextAutoLayerName } from '@/utils/layerName';
@@ -84,6 +85,25 @@ function setCurrentTool(tool: ToolType): void {
 }
 
 const commandDefinitions: CommandDefinition[] = [
+  {
+    id: 'canvas.contextMenu',
+    titleKey: 'commands.canvas.contextMenu',
+    category: 'view',
+    contexts: ['tool'],
+    visibility: 'dev',
+    defaultBindings: { windows: [], mac: [] },
+    run: () => undefined,
+  },
+  {
+    id: 'view.skysphereOrbit',
+    titleKey: 'commands.view.skysphereOrbit',
+    category: 'view',
+    contexts: ['tool'],
+    visibility: 'dev',
+    defaultBindings: { windows: [], mac: [] },
+    when: () => useViewportStore.getState().skysphereViewMode === 'sphere',
+    run: () => undefined,
+  },
   {
     id: 'file.new',
     titleKey: 'toolbar.menu.new',

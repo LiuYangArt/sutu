@@ -7,7 +7,6 @@ import type { ClassicGestureState } from './classicShiftSession';
 import { logTabletTrace } from '@/utils/tabletTrace';
 import {
   isNativeTabletStreamingState,
-  mapNativeWindowPxToCanvasPoint,
   parseNativeTabletSample,
   parsePointerEventSample,
   resolveNativeStrokePoints,
@@ -91,6 +90,11 @@ interface PointerStrokeStartParams {
   resolvePointerEventHostTimeUsForSeed: (evt: Pick<PointerEvent, 'timeStamp'>) => number;
   nativeSeedMaxTimeDeltaUs: number;
   nativeSeedMaxDistancePx: number;
+  eventToCanvasPoint: (
+    canvas: HTMLCanvasElement,
+    event: Pick<PointerEvent, 'clientX' | 'clientY'>,
+    rect?: DOMRect
+  ) => { x: number; y: number };
 }
 
 function isStrokeTool(tool: ToolType): boolean {
@@ -145,6 +149,7 @@ export async function processPointerStrokeStart(
     resolvePointerEventHostTimeUsForSeed,
     nativeSeedMaxTimeDeltaUs,
     nativeSeedMaxDistancePx,
+    eventToCanvasPoint,
   } = params;
 
   const activeLayer = layers.find((l) => l.id === activeLayerId);
@@ -209,12 +214,10 @@ export async function processPointerStrokeStart(
       for (const nativePoint of acceptedSeedPoints) {
         const normalized = parseNativeTabletSample(nativePoint);
         if (normalized.phase === 'hover') continue;
-        const mapped = mapNativeWindowPxToCanvasPoint(
+        const mapped = eventToCanvasPoint(
           canvas,
-          rect,
-          normalized.xPx,
-          normalized.yPx,
-          normalized.source
+          { clientX: normalized.xPx, clientY: normalized.yPx },
+          rect
         );
         strokeSeedPoints.push({
           x: mapped.x,

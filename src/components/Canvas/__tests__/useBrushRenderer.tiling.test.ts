@@ -156,6 +156,40 @@ describe('useBrushRenderer tiling mode', () => {
     expect(stampedXs.every((x) => x >= 0)).toBe(true);
   });
 
+  it('forces horizontal wrap for panorama documents even when tiling is disabled', async () => {
+    const config = createConfig();
+    config.tilingEnabled = false;
+    config.canvasWrapMode = 'panoramaX';
+
+    const { result } = renderHook(() =>
+      useBrushRenderer({
+        width: 100,
+        height: 100,
+        renderMode: 'cpu',
+      })
+    );
+
+    await act(async () => {
+      await result.current.beginStroke(100, 0);
+    });
+
+    act(() => {
+      emitStroke(result.current.processPoint, config, {
+        startX: 92,
+        endX: 99,
+        y: 44,
+        count: 16,
+      });
+    });
+
+    const stampedXs = stampDabSpy.mock.calls
+      .map((call) => (call[0] as { x?: number } | undefined)?.x)
+      .filter((x): x is number => typeof x === 'number' && Number.isFinite(x));
+
+    expect(stampedXs.length).toBeGreaterThan(0);
+    expect(stampedXs.some((x) => x < 0)).toBe(true);
+  });
+
   it('replicates dual-brush secondary dabs on wrapped edges', async () => {
     const config = createConfig();
     config.tilingEnabled = true;

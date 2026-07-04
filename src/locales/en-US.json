@@ -606,6 +606,8 @@
     "command.category.settings": "Settings",
     "command.category.debug": "Debug",
     "commands.settings.toggle": "Toggle Settings",
+    "commands.canvas.contextMenu": "Canvas context menu",
+    "commands.view.skysphereOrbit": "Orbit skysphere",
     "commands.palette.open": "Open Command Palette",
     "commands.debug.toggle": "Toggle Debug Panel",
     "commands.selection.toggleMarchingAnts": "Toggle Selection Outline",

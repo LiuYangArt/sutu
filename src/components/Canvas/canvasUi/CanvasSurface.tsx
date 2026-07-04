@@ -51,7 +51,9 @@ interface CanvasSurfaceProps {
   gpuTilingPreviewDisplayActive: boolean;
   tilingPreviewLayout: TilingPreviewLayout;
   documentKind: DocumentKind;
+  skysphereViewMode: 'plane' | 'sphere';
   onRequestSkyspherePreviewFrame: () => void;
+  isDrawingRef: React.MutableRefObject<boolean>;
   showDomCursor: boolean;
   showEyedropperDomCursor: boolean;
   resolvedDomCursorPath: string | null;
@@ -115,7 +117,9 @@ export function CanvasSurface({
   gpuTilingPreviewDisplayActive,
   tilingPreviewLayout,
   documentKind,
+  skysphereViewMode,
   onRequestSkyspherePreviewFrame,
+  isDrawingRef,
   showDomCursor,
   showEyedropperDomCursor,
   resolvedDomCursorPath,
@@ -150,7 +154,6 @@ export function CanvasSurface({
   onSetTransformModeLock,
   t,
 }: CanvasSurfaceProps) {
-  const skysphereViewMode = useViewportStore((s) => s.skysphereViewMode);
   const setSkysphereViewMode = useViewportStore((s) => s.setSkysphereViewMode);
   const spherePreviewEnabled = documentKind === 'skysphere' && skysphereViewMode === 'sphere';
   const tilingPreviewDisplaySize = getTilingPreviewDisplaySize({
@@ -258,6 +261,7 @@ export function CanvasSurface({
             height={height}
             showGpuCanvas={showGpuCanvas}
             onRequestFrame={onRequestSkyspherePreviewFrame}
+            isDrawingRef={isDrawingRef}
           />
         ) : null}
         {tilingPreviewActive && !spherePreviewEnabled ? (

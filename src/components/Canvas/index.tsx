@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useCallback, useMemo, useState } from 'react';
 import { ToolType } from '@/stores/tool';
 import { useDocumentStore } from '@/stores/document';
+import { useViewportStore } from '@/stores/viewport';
 import { clearPointBuffer } from '@/stores/tablet';
 import { useToastStore } from '@/stores/toast';
 import { useI18n } from '@/i18n';
@@ -245,6 +246,7 @@ export function Canvas() {
   );
   const gpuDisplayActive = gpuLayerStackPathAvailable;
   const documentKind = metadata.documentKind;
+  const skysphereViewMode = useViewportStore((s) => s.skysphereViewMode);
   const tilingPreviewLayout = documentKind === 'skysphere' ? 'panoramaX' : 'tileXY';
   const gpuMaxTextureDimension2D = GPUContext.getInstance().limits?.maxTextureDimension2D;
   const gpuTilingPreviewSupport = useMemo(
@@ -988,6 +990,7 @@ export function Canvas() {
     freeTransform,
     isBrushQuickPanelTool,
     isSelectionContextMenuTool,
+    canOrbitSkysphere: documentKind === 'skysphere' && skysphereViewMode === 'sphere',
     handlePointerDown,
     handlePointerMove,
     handlePointerUp,
@@ -1010,6 +1013,6 @@ export function Canvas() {
     h = height * displayScale;
   const clipPathKey = `polygon(${x}px ${y}px, ${x + w}px ${y}px, ${x + w}px ${y + h}px, ${x}px ${y + h}px)`;
   // prettier-ignore
-  const canvasSurfaceProps = { containerRef, canvasRef, gpuCanvasRef, tilingPreviewCanvasRef, gradientPreviewCanvasRef, brushCursorRef, eyedropperCursorRef, transformContextMenuRef, width, height, offsetX, offsetY, displayScale, clipPathKey, cursorStyle, viewportStyle, tilingCenterFrameStyle, tilingPreviewActive, gpuDisplayActive, gpuCanvasDisplayWidth, gpuCanvasDisplayHeight, showGpuCanvas, gpuTilingPreviewDisplayActive, tilingPreviewLayout, documentKind, onRequestSkyspherePreviewFrame: () => compositeAndRender({ skipTilingPreviewRefresh: true }), showDomCursor, showEyedropperDomCursor, resolvedDomCursorPath, currentSize, brushRoundness, brushAngle, brushQuickPanelOpen, brushQuickPanelAnchor, brushQuickPanelHovering, transformContextMenu, selectionContextMenu, freeTransform, pendingSelectionAutoFillPreview, hasSelection, isSelectionMoving, isCreatingSelection, selectionMaskPending, isSelectionContextMenuTool, strokeSplineOverlay: activeSplineOverlay, onCanvasPointerDown: handleCanvasPointerDown, onCanvasPointerMove: handleCanvasPointerMove, onCanvasPointerUp: handleCanvasPointerUp, onCanvasPointerCancel: handleCanvasPointerCancel, onCanvasLostPointerCapture: handleCanvasLostPointerCapture, onCanvasContextMenu: handleCanvasContextMenu, onCanvasDoubleClick: handleCanvasDoubleClick, onCloseBrushQuickPanel: closeBrushQuickPanel, onBrushQuickPanelHoveringChange: setBrushQuickPanelHovering, onCloseTransformContextMenu: closeTransformContextMenu, onCloseSelectionContextMenu: closeSelectionContextMenu, onRunTransformContextAction: runTransformContextAction, onSetTransformModeLock: freeTransform.setModeLock, t } satisfies React.ComponentProps<typeof CanvasSurface>;
+  const canvasSurfaceProps = { containerRef, canvasRef, gpuCanvasRef, tilingPreviewCanvasRef, gradientPreviewCanvasRef, brushCursorRef, eyedropperCursorRef, transformContextMenuRef, width, height, offsetX, offsetY, displayScale, clipPathKey, cursorStyle, viewportStyle, tilingCenterFrameStyle, tilingPreviewActive, gpuDisplayActive, gpuCanvasDisplayWidth, gpuCanvasDisplayHeight, showGpuCanvas, gpuTilingPreviewDisplayActive, tilingPreviewLayout, documentKind, skysphereViewMode, onRequestSkyspherePreviewFrame: () => compositeAndRender({ skipTilingPreviewRefresh: true }), isDrawingRef, showDomCursor, showEyedropperDomCursor, resolvedDomCursorPath, currentSize, brushRoundness, brushAngle, brushQuickPanelOpen, brushQuickPanelAnchor, brushQuickPanelHovering, transformContextMenu, selectionContextMenu, freeTransform, pendingSelectionAutoFillPreview, hasSelection, isSelectionMoving, isCreatingSelection, selectionMaskPending, isSelectionContextMenuTool, strokeSplineOverlay: activeSplineOverlay, onCanvasPointerDown: handleCanvasPointerDown, onCanvasPointerMove: handleCanvasPointerMove, onCanvasPointerUp: handleCanvasPointerUp, onCanvasPointerCancel: handleCanvasPointerCancel, onCanvasLostPointerCapture: handleCanvasLostPointerCapture, onCanvasContextMenu: handleCanvasContextMenu, onCanvasDoubleClick: handleCanvasDoubleClick, onCloseBrushQuickPanel: closeBrushQuickPanel, onBrushQuickPanelHoveringChange: setBrushQuickPanelHovering, onCloseTransformContextMenu: closeTransformContextMenu, onCloseSelectionContextMenu: closeSelectionContextMenu, onRunTransformContextAction: runTransformContextAction, onSetTransformModeLock: freeTransform.setModeLock, t } satisfies React.ComponentProps<typeof CanvasSurface>;
   return <CanvasSurface {...canvasSurfaceProps} />;
 }

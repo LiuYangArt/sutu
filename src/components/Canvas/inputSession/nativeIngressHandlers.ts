@@ -5,7 +5,7 @@ import type { BrushLineMode } from '@/stores/tool';
 import type { Layer } from '@/stores/document';
 import type { LatencyProfiler } from '@/benchmark/LatencyProfiler';
 import { logTabletTrace } from '@/utils/tabletTrace';
-import { mapNativeWindowPxToCanvasPoint, parseNativeTabletSample } from '../inputUtils';
+import { parseNativeTabletSample } from '../inputUtils';
 import { teardownSessionWithFinish } from './nativeTeardown';
 import type { ClassicGestureState } from './classicShiftSession';
 import type { QueuedPoint } from './types';
@@ -15,6 +15,12 @@ type NativePointRecord = Parameters<typeof parseNativeTabletSample>[0] & {
   stroke_id: number;
   seq: number;
 };
+
+type EventToCanvasPoint = (
+  canvas: HTMLCanvasElement,
+  event: Pick<PointerEvent, 'clientX' | 'clientY'>,
+  rect?: DOMRect
+) => { x: number; y: number };
 
 interface QueuedPointSinkApi {
   pushByStrokeState: (
@@ -141,6 +147,7 @@ interface NativeTickBatchParams extends NativeCommonQueueParams, NativeClassicCo
   teardownUnifiedIngressStroke: (stage: string, payload?: Record<string, unknown>) => void;
   endPointerSession: (pointerId?: number) => void;
   requestFinishCurrentStroke: () => Promise<void>;
+  eventToCanvasPoint: EventToCanvasPoint;
 }
 
 interface NativePumpBatchParams extends NativeCommonQueueParams, NativeClassicConstraintParams {
@@ -173,6 +180,7 @@ interface NativePumpBatchParams extends NativeCommonQueueParams, NativeClassicCo
   teardownUnifiedIngressStroke: (stage: string, payload?: Record<string, unknown>) => void;
   endPointerSession: (pointerId?: number) => void;
   requestFinishCurrentStroke: () => Promise<void>;
+  eventToCanvasPoint: EventToCanvasPoint;
 }
 
 function buildQueuedPointFromNormalized(params: {
@@ -448,6 +456,7 @@ export function consumeNativeTickBatch(params: NativeTickBatchParams): number {
     teardownUnifiedIngressStroke,
     endPointerSession,
     requestFinishCurrentStroke,
+    eventToCanvasPoint,
   } = params;
 
   let nativeTickConsumedCount = 0;
@@ -456,12 +465,10 @@ export function consumeNativeTickBatch(params: NativeTickBatchParams): number {
     if (normalized.phase === 'hover') continue;
     nativeTickConsumedCount += 1;
 
-    const mapped = mapNativeWindowPxToCanvasPoint(
+    const mapped = eventToCanvasPoint(
       canvas,
-      rect,
-      normalized.xPx,
-      normalized.yPx,
-      normalized.source
+      { clientX: normalized.xPx, clientY: normalized.yPx },
+      rect
     );
     if (!isDrawingRef.current) {
       const started = bootstrapNative(nativePoint, normalized, mapped, {
@@ -610,18 +617,17 @@ export function consumeNativePumpBatch(params: NativePumpBatchParams): void {
     teardownUnifiedIngressStroke,
     endPointerSession,
     requestFinishCurrentStroke,
+    eventToCanvasPoint,
   } = params;
 
   for (const nativePoint of nativeBatchEvents) {
     const normalized = parseNativeTabletSample(nativePoint);
     if (normalized.phase === 'hover') continue;
 
-    const mapped = mapNativeWindowPxToCanvasPoint(
+    const mapped = eventToCanvasPoint(
       canvas,
-      rect,
-      normalized.xPx,
-      normalized.yPx,
-      normalized.source
+      { clientX: normalized.xPx, clientY: normalized.yPx },
+      rect
     );
 
     if (!isDrawingRef.current) {

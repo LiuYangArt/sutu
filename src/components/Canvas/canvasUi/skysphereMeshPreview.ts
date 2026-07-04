@@ -1,5 +1,5 @@
 import { GPUContext } from '@/gpu/context';
-import { SKYSPHERE_PREVIEW_FOV_DEGREES, type SkyspherePreviewAngles } from './skyspherePreview';
+import { SKYSPHERE_PREVIEW_FOV_DEGREES, type SkyspherePreviewAngles } from './skysphereProjection';
 
 export const SKYSPHERE_MESH_LONGITUDE_SEGMENTS = 128;
 export const SKYSPHERE_MESH_LATITUDE_SEGMENTS = 64;

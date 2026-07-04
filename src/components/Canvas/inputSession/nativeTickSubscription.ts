@@ -90,6 +90,11 @@ interface NativeTickSubscriptionParams {
   endPointerSession: (pointerId?: number) => void;
   requestFinishCurrentStroke: () => Promise<void>;
   recordNativePrimaryConsume: (stage: 'native_tick' | 'native_pump', count: number) => void;
+  eventToCanvasPoint: (
+    canvas: HTMLCanvasElement,
+    event: Pick<PointerEvent, 'clientX' | 'clientY'>,
+    rect?: DOMRect
+  ) => { x: number; y: number };
   logClassicShiftDiag: (
     scope: string,
     payload: Record<string, unknown>,
@@ -137,6 +142,7 @@ export function subscribeNativeTick(
     endPointerSession,
     requestFinishCurrentStroke,
     recordNativePrimaryConsume,
+    eventToCanvasPoint,
     logClassicShiftDiag,
   } = params;
 
@@ -241,6 +247,7 @@ export function subscribeNativeTick(
       teardownUnifiedIngressStroke,
       endPointerSession,
       requestFinishCurrentStroke,
+      eventToCanvasPoint,
     });
     recordNativePrimaryConsume('native_tick', nativeTickConsumedCount);
   });

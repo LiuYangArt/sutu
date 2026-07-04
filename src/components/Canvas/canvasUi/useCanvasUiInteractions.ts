@@ -3,6 +3,7 @@ import {
   dispatchGlobalContextMenuOpened,
   subscribeGlobalContextMenuOpened,
 } from '@/utils/contextMenuBus';
+import { useRightPointerGestureSession } from './pointerGestureSession';
 import {
   SELECTION_CONTEXT_MENU_PADDING,
   SELECTION_CONTEXT_MENU_TOTAL_HEIGHT,
@@ -40,6 +41,7 @@ interface UseCanvasUiInteractionsParams {
   handleTouchGesturePointerUp: (event: React.PointerEvent<HTMLDivElement>) => boolean;
   handleTouchGesturePointerCancel: (event: React.PointerEvent<HTMLDivElement>) => boolean;
   handleTouchGestureLostPointerCapture: (event: React.PointerEvent<HTMLDivElement>) => boolean;
+  canOrbitSkysphere: boolean;
 }
 
 export function useCanvasUiInteractions({
@@ -55,6 +57,7 @@ export function useCanvasUiInteractions({
   handleTouchGesturePointerUp,
   handleTouchGesturePointerCancel,
   handleTouchGestureLostPointerCapture,
+  canOrbitSkysphere,
 }: UseCanvasUiInteractionsParams) {
   const [brushQuickPanelOpen, setBrushQuickPanelOpen] = useState(false);
   const [brushQuickPanelAnchor, setBrushQuickPanelAnchor] = useState({ x: 0, y: 0 });
@@ -147,6 +150,34 @@ export function useCanvasUiInteractions({
     setBrushQuickPanelOpen(true);
   }, []);
 
+  const openCurrentContextMenu = useCallback(
+    (x: number, y: number): void => {
+      if (freeTransform.isActive) {
+        openTransformContextMenu(x, y);
+        return;
+      }
+      if (isSelectionContextMenuTool) {
+        openSelectionContextMenu(x, y);
+        return;
+      }
+      if (isBrushQuickPanelTool) {
+        openBrushQuickPanel(x, y);
+      }
+    },
+    [
+      freeTransform.isActive,
+      isBrushQuickPanelTool,
+      isSelectionContextMenuTool,
+      openBrushQuickPanel,
+      openSelectionContextMenu,
+      openTransformContextMenu,
+    ]
+  );
+  const rightPointerGesture = useRightPointerGestureSession({
+    canOrbitSkysphere,
+    openContextMenu: openCurrentContextMenu,
+  });
+
   useEffect(() => {
     if (isBrushQuickPanelTool) return;
     setBrushQuickPanelOpen(false);
@@ -193,21 +224,16 @@ export function useCanvasUiInteractions({
         return;
       }
 
-      if (freeTransform.isActive && event.button === 2) {
+      if (
+        event.button === 2 &&
+        (freeTransform.isActive ||
+          isSelectionContextMenuTool ||
+          isBrushQuickPanelTool ||
+          canOrbitSkysphere)
+      ) {
         event.preventDefault();
-        openTransformContextMenu(event.clientX, event.clientY);
-        return;
-      }
-
-      if (isSelectionContextMenuTool && event.button === 2) {
-        event.preventDefault();
-        openSelectionContextMenu(event.clientX, event.clientY);
-        return;
-      }
-
-      if (isBrushQuickPanelTool && event.button === 2) {
-        event.preventDefault();
-        openBrushQuickPanel(event.clientX, event.clientY);
+        rightPointerGesture.begin(event);
+        event.currentTarget.setPointerCapture(event.pointerId);
         return;
       }
 
@@ -230,14 +256,13 @@ export function useCanvasUiInteractions({
       closeBrushQuickPanel,
       closeSelectionContextMenu,
       closeTransformContextMenu,
+      canOrbitSkysphere,
       freeTransform.isActive,
       handlePointerDown,
       handleTouchGesturePointerDown,
       isBrushQuickPanelTool,
       isSelectionContextMenuTool,
-      openBrushQuickPanel,
-      openSelectionContextMenu,
-      openTransformContextMenu,
+      rightPointerGesture,
       selectionContextMenu.open,
       transformContextMenu.open,
     ]
@@ -248,9 +273,14 @@ export function useCanvasUiInteractions({
       if (handleTouchGesturePointerMove(event)) {
         return;
       }
+      if (rightPointerGesture.move(event)) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
       handlePointerMove(event);
     },
-    [handlePointerMove, handleTouchGesturePointerMove]
+    [handlePointerMove, handleTouchGesturePointerMove, rightPointerGesture]
   );
 
   const handleCanvasPointerUp = useCallback(
@@ -258,9 +288,18 @@ export function useCanvasUiInteractions({
       if (handleTouchGesturePointerUp(event)) {
         return;
       }
+      const rightGestureOutcome = rightPointerGesture.end(event);
+      if (rightGestureOutcome !== 'none') {
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+          event.currentTarget.releasePointerCapture(event.pointerId);
+        }
+        return;
+      }
       handlePointerUp(event);
     },
-    [handlePointerUp, handleTouchGesturePointerUp]
+    [handlePointerUp, handleTouchGesturePointerUp, rightPointerGesture]
   );
 
   const handleCanvasPointerCancel = useCallback(
@@ -268,9 +307,17 @@ export function useCanvasUiInteractions({
       if (handleTouchGesturePointerCancel(event)) {
         return;
       }
+      if (rightPointerGesture.cancel(event.pointerId)) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+          event.currentTarget.releasePointerCapture(event.pointerId);
+        }
+        return;
+      }
       handlePointerCancel(event);
     },
-    [handlePointerCancel, handleTouchGesturePointerCancel]
+    [handlePointerCancel, handleTouchGesturePointerCancel, rightPointerGesture]
   );
 
   const handleCanvasLostPointerCapture = useCallback(
@@ -278,19 +325,28 @@ export function useCanvasUiInteractions({
       if (handleTouchGestureLostPointerCapture(event)) {
         return;
       }
+      if (rightPointerGesture.cancel(event.pointerId)) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
       handlePointerCancel(event);
     },
-    [handlePointerCancel, handleTouchGestureLostPointerCapture]
+    [handlePointerCancel, handleTouchGestureLostPointerCapture, rightPointerGesture]
   );
 
   const handleCanvasContextMenu = useCallback(
     (event: React.MouseEvent<HTMLDivElement>) => {
+      if (rightPointerGesture.consumeSuppressContextMenu()) {
+        event.preventDefault();
+        return;
+      }
       if (!isBrushQuickPanelTool && !isSelectionContextMenuTool && !freeTransform.isActive) {
         return;
       }
       event.preventDefault();
     },
-    [freeTransform.isActive, isBrushQuickPanelTool, isSelectionContextMenuTool]
+    [freeTransform.isActive, isBrushQuickPanelTool, isSelectionContextMenuTool, rightPointerGesture]
   );
 
   const handleCanvasDoubleClick = useCallback(() => {

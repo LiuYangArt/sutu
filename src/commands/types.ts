@@ -14,7 +14,7 @@ export type CommandCategory =
   | 'settings'
   | 'debug';
 
-export type CommandTrigger = 'shortcut' | 'palette';
+export type CommandTrigger = 'shortcut' | 'palette' | 'pointerGesture';
 export type ShortcutPlatform = 'windows' | 'mac';
 
 export interface CommandRuntimeState {

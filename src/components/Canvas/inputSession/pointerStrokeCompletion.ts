@@ -4,7 +4,6 @@ import type { BrushLineMode } from '@/stores/tool';
 import { logTabletTrace } from '@/utils/tabletTrace';
 import {
   isNativeTabletStreamingState,
-  mapNativeWindowPxToCanvasPoint,
   parseNativeTabletSample,
   parsePointerEventSample,
 } from '../inputUtils';
@@ -94,6 +93,7 @@ function collectNativePointerUpTailPoints(
     | 'consumeNativeRoutedPoints'
     | 'finalizeQueuedPoint'
     | 'recordAcceptedNativeTailEvidence'
+    | 'eventToCanvasPoint'
   >
 ): { queuedTailPoints: QueuedPoint[]; nativeBatchHasExplicitUp: boolean } {
   const {
@@ -104,6 +104,7 @@ function collectNativePointerUpTailPoints(
     consumeNativeRoutedPoints,
     finalizeQueuedPoint,
     recordAcceptedNativeTailEvidence,
+    eventToCanvasPoint,
   } = params;
 
   const rect = canvas.getBoundingClientRect();
@@ -117,12 +118,10 @@ function collectNativePointerUpTailPoints(
     if (normalized.phase === 'up') {
       nativeBatchHasExplicitUp = true;
     }
-    const mapped = mapNativeWindowPxToCanvasPoint(
+    const mapped = eventToCanvasPoint(
       canvas,
-      rect,
-      normalized.xPx,
-      normalized.yPx,
-      normalized.source
+      { clientX: normalized.xPx, clientY: normalized.yPx },
+      rect
     );
     const idx = pointIndexRef.current++;
     latencyProfilerRef.current.markInputReceived(idx, nativeEvent);
@@ -451,6 +450,7 @@ export function processPointerStrokeCompletion(params: PointerStrokeCompletionPa
       consumeNativeRoutedPoints,
       finalizeQueuedPoint,
       recordAcceptedNativeTailEvidence,
+      eventToCanvasPoint,
     });
     queuedTailPoints = nativeResult.queuedTailPoints;
     nativeBatchHasExplicitUp = nativeResult.nativeBatchHasExplicitUp;

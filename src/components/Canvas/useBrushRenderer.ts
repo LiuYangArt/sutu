@@ -271,7 +271,7 @@ export function useBrushRenderer({
         radius: resolveTilingRadius(dabParams.size),
         width,
         height,
-        enabled: config.tilingEnabled === true,
+        enabled: config.tilingEnabled === true || config.canvasWrapMode === 'panoramaX',
         wrapMode: config.canvasWrapMode,
       });
       for (const target of targets) {
@@ -309,7 +309,7 @@ export function useBrushRenderer({
           radius: resolveTilingRadius(secondarySize),
           width,
           height,
-          enabled: config.tilingEnabled === true,
+          enabled: config.tilingEnabled === true || config.canvasWrapMode === 'panoramaX',
           wrapMode: config.canvasWrapMode,
         });
         const secondaryDirectionRad = (secondaryDirection * Math.PI) / 180;

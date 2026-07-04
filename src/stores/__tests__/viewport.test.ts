@@ -13,6 +13,8 @@ describe('ViewportStore', () => {
       pendingCenteringCanvasHeight: null,
       pendingCenteringMode: 'center',
       isPanning: false,
+      skysphereViewMode: 'plane',
+      skysphereCamera: { yaw: 0, pitch: 0 },
     });
   });
 
@@ -215,6 +217,21 @@ describe('ViewportStore', () => {
 
     it('returns false when actual-pixel centering already fits', () => {
       expect(shouldZoomToFit(400, 300, 1200, 900, 0.5)).toBe(false);
+    });
+  });
+
+  describe('skysphere camera', () => {
+    it('stores sphere preview camera angles', () => {
+      const store = useViewportStore.getState();
+
+      store.setSkysphereCamera({ yaw: 1.25, pitch: -0.5 });
+      expect(useViewportStore.getState().skysphereCamera).toEqual({ yaw: 1.25, pitch: -0.5 });
+
+      store.setSkysphereCamera((current) => ({
+        yaw: current.yaw + 0.25,
+        pitch: current.pitch,
+      }));
+      expect(useViewportStore.getState().skysphereCamera).toEqual({ yaw: 1.5, pitch: -0.5 });
     });
   });
 

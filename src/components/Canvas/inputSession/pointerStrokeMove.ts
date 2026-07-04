@@ -3,7 +3,6 @@ import { useTabletStore } from '@/stores/tablet';
 import { logTabletTrace } from '@/utils/tabletTrace';
 import {
   isNativeTabletStreamingState,
-  mapNativeWindowPxToCanvasPoint,
   parseNativeTabletSample,
   parsePointerEventSample,
 } from '../inputUtils';
@@ -298,12 +297,10 @@ export function processPointerStrokeMove(params: ProcessPointerStrokeMoveParams)
       const normalized = parseNativeTabletSample(nativePoint);
       if (normalized.phase === 'hover') continue;
 
-      const mapped = mapNativeWindowPxToCanvasPoint(
+      const mapped = eventToCanvasPoint(
         canvas,
-        rect,
-        normalized.xPx,
-        normalized.yPx,
-        normalized.source
+        { clientX: normalized.xPx, clientY: normalized.yPx },
+        rect
       );
       const classicConstraintPointerId = activePointerIdRef.current ?? nativeEvent.pointerId;
       const constrainedMapped = isClassicShiftConstraintActive(classicConstraintPointerId)
