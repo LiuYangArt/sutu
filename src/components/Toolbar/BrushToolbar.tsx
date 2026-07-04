@@ -156,17 +156,20 @@ export function BrushToolbar(): JSX.Element {
   const flowPercent = Math.round(brushFlow * 100);
   const opacityPercent = Math.round(brushOpacity * 100);
   const documentKind = useDocumentStore((s) => s.metadata.documentKind);
+  const isSkysphereDocument = documentKind === 'skysphere';
+  const effectiveTilingEnabled = isSkysphereDocument || tilingEnabled;
   const tilingLabel = t(
-    documentKind === 'skysphere' ? 'toolbar.brush.skysphereTiling' : 'toolbar.brush.tiling'
+    isSkysphereDocument ? 'toolbar.brush.skysphereTiling' : 'toolbar.brush.tiling'
   );
   const tilingPreviewLabel = t(
-    documentKind === 'skysphere'
-      ? 'toolbar.brush.skysphereTilingPreview'
-      : 'toolbar.brush.tilingPreview'
+    isSkysphereDocument ? 'toolbar.brush.skysphereTilingPreview' : 'toolbar.brush.tilingPreview'
   );
-  const tilingPreviewBlocked = tilingEnabled && !gpuTilingPreviewSupported;
+  const tilingButtonTitle = isSkysphereDocument
+    ? t('toolbar.brush.skysphereTilingForced')
+    : tilingLabel;
+  const tilingPreviewBlocked = effectiveTilingEnabled && !gpuTilingPreviewSupported;
   const tilingPreviewTitle = resolveTilingPreviewTitle({
-    tilingEnabled,
+    tilingEnabled: effectiveTilingEnabled,
     tilingPreviewBlocked,
     maxCanvasDimension: gpuTilingPreviewMaxCanvasDimension,
     tilingPreviewLabel,
@@ -174,7 +177,7 @@ export function BrushToolbar(): JSX.Element {
   });
 
   function handleToggleTilingPreview(): void {
-    if (!tilingEnabled) return;
+    if (!effectiveTilingEnabled) return;
     if (tilingPreviewBlocked) {
       pushToast(
         t('toolbar.brush.tilingPreviewUnsupportedToast', {
@@ -320,9 +323,11 @@ export function BrushToolbar(): JSX.Element {
 
       <div className="tiling-controls">
         <button
-          className={`tool-option-btn ${tilingEnabled ? 'active' : ''}`}
-          onClick={toggleTiling}
-          title={tilingLabel}
+          className={`tool-option-btn ${effectiveTilingEnabled ? 'active' : ''}`}
+          onClick={isSkysphereDocument ? undefined : toggleTiling}
+          disabled={isSkysphereDocument}
+          title={tilingButtonTitle}
+          aria-pressed={effectiveTilingEnabled}
         >
           {t('toolbar.brush.tiling')}
         </button>
@@ -330,7 +335,7 @@ export function BrushToolbar(): JSX.Element {
         <button
           className={`tool-option-btn tiling-preview-btn ${tilingPreviewEnabled ? 'active' : ''}`}
           onClick={handleToggleTilingPreview}
-          disabled={!tilingEnabled}
+          disabled={!effectiveTilingEnabled}
           title={tilingPreviewTitle}
           aria-label={tilingPreviewLabel}
         >

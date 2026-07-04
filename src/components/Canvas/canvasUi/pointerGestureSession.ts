@@ -1,10 +1,10 @@
 import type React from 'react';
 import { useCallback, useRef } from 'react';
 import { executeCommandById } from '@/commands/runtime';
+import { useSettingsStore } from '@/stores/settings';
 import { useViewportStore } from '@/stores/viewport';
 import { clampSkyspherePitch } from './skysphereProjection';
 
-export const RIGHT_CLICK_TOLERANCE_PX = 5;
 const SKYSPHERE_ORBIT_SENSITIVITY = 0.006;
 
 type RightPointerGestureOutcome = 'none' | 'click' | 'drag';
@@ -68,7 +68,8 @@ export function useRightPointerGestureSession(params: {
         { x: event.clientX, y: event.clientY },
         { x: session.startClientX, y: session.startClientY }
       );
-      if (!session.movedBeyondClickTolerance && distance > RIGHT_CLICK_TOLERANCE_PX) {
+      const clickTolerancePx = useSettingsStore.getState().general.rightClickDragThresholdPx;
+      if (!session.movedBeyondClickTolerance && distance > clickTolerancePx) {
         session.movedBeyondClickTolerance = true;
         session.dragging =
           canOrbitSkysphere && dispatchPointerGestureCommand('view.skysphereOrbit');

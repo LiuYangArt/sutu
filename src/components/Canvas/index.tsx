@@ -247,6 +247,7 @@ export function Canvas() {
   const gpuDisplayActive = gpuLayerStackPathAvailable;
   const documentKind = metadata.documentKind;
   const skysphereViewMode = useViewportStore((s) => s.skysphereViewMode);
+  const effectiveTilingEnabled = documentKind === 'skysphere' || tilingEnabled;
   const tilingPreviewLayout = documentKind === 'skysphere' ? 'panoramaX' : 'tileXY';
   const gpuMaxTextureDimension2D = GPUContext.getInstance().limits?.maxTextureDimension2D;
   const gpuTilingPreviewSupport = useMemo(
@@ -275,7 +276,7 @@ export function Canvas() {
       tilingPreviewUnsupportedToastSignatureRef.current = null;
       return;
     }
-    if (!tilingEnabled || !tilingPreviewEnabled) return;
+    if (!effectiveTilingEnabled || !tilingPreviewEnabled) return;
     const signature = `${width}x${height}`;
     if (tilingPreviewUnsupportedToastSignatureRef.current !== signature) {
       tilingPreviewUnsupportedToastSignatureRef.current = signature;
@@ -298,7 +299,7 @@ export function Canvas() {
     pushToast,
     setTilingPreviewEnabled,
     t,
-    tilingEnabled,
+    effectiveTilingEnabled,
     tilingPreviewEnabled,
     width,
   ]);
@@ -318,7 +319,7 @@ export function Canvas() {
     gpuAvailable,
     gpuDisplayActive,
     gpuTilingPreviewRuntimeSupported,
-    tilingEnabled,
+    tilingEnabled: effectiveTilingEnabled,
     tilingPreviewEnabled,
     width,
     height,
@@ -414,7 +415,7 @@ export function Canvas() {
     layers,
     activeLayerId,
     gpuDisplayActive,
-    tilingEnabled,
+    tilingEnabled: effectiveTilingEnabled,
     tilingPreviewEnabled,
     gpuTilingPreviewRuntimeSupported,
     gpuHistoryEnabled,
@@ -607,7 +608,7 @@ export function Canvas() {
   const { renderGpuFrame, commitStrokeGpu } = useCanvasGpuStrokeRuntime({
     activeLayerId,
     gpuDisplayActive,
-    tilingEnabled,
+    tilingEnabled: effectiveTilingEnabled,
     tilingPreviewEnabled,
     tilingPreviewLayout,
     isDrawingRef,
@@ -653,7 +654,7 @@ export function Canvas() {
     height,
     activeLayerId,
     gpuDisplayActive,
-    tilingEnabled,
+    tilingEnabled: effectiveTilingEnabled,
     tilingPreviewEnabled,
     gpuTilingPreviewRuntimeSupported,
     keepGpuCanvasVisible,
@@ -688,7 +689,7 @@ export function Canvas() {
   useCanvasLayerLifecycle({ layers, width, height, activeLayerId, gpuDisplayActive, backgroundFillColor, initDocument, consumePendingHistoryLayerAdd, pushAddLayer, canvasRef, layerRendererRef, historyInitializedRef, compositeAndRender, updateThumbnail });
   useCanvasWheelZoom({ containerRef, zoomIn, zoomOut });
   // prettier-ignore
-  const { getBrushConfig, splineLiveBrushSyncToken } = useCanvasBrushConfig({ activeLayerId, layers, currentTool, eraserBackgroundMode, brushColor, backgroundFillColor, backgroundColor, currentSize, brushFlow, brushOpacity, brushHardness, brushMaskType, brushSpacing, brushRoundness, brushAngle, pressureSizeEnabled, pressureFlowEnabled, pressureOpacityEnabled, globalPressureLut, maxBrushSpeedPxPerMs, brushSpeedSmoothingSamples, pressureInputGuaranteesDab, toolSmoothingMode, pressureCurve, brushTexture, shapeDynamicsEnabled, shapeDynamics, scatterEnabled, scatter, colorDynamicsEnabled, colorDynamics, wetEdgeEnabled, wetEdge, buildupEnabled, transferEnabled, transfer, textureEnabled, textureSettings, noiseEnabled, dualBrushEnabled, dualBrush, tilingEnabled, documentKind, gpuDisplayActive, gpuSelectionPipelineV2Enabled, hasSelection, selectionMask, selectionMaskPending });
+  const { getBrushConfig, splineLiveBrushSyncToken } = useCanvasBrushConfig({ activeLayerId, layers, currentTool, eraserBackgroundMode, brushColor, backgroundFillColor, backgroundColor, currentSize, brushFlow, brushOpacity, brushHardness, brushMaskType, brushSpacing, brushRoundness, brushAngle, pressureSizeEnabled, pressureFlowEnabled, pressureOpacityEnabled, globalPressureLut, maxBrushSpeedPxPerMs, brushSpeedSmoothingSamples, pressureInputGuaranteesDab, toolSmoothingMode, pressureCurve, brushTexture, shapeDynamicsEnabled, shapeDynamics, scatterEnabled, scatter, colorDynamicsEnabled, colorDynamics, wetEdgeEnabled, wetEdge, buildupEnabled, transferEnabled, transfer, textureEnabled, textureSettings, noiseEnabled, dualBrushEnabled, dualBrush, tilingEnabled: effectiveTilingEnabled, documentKind, gpuDisplayActive, gpuSelectionPipelineV2Enabled, hasSelection, selectionMask, selectionMaskPending });
   const {
     finishCurrentStroke,
     initializeBrushStroke,

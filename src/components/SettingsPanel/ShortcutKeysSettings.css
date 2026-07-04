@@ -10,6 +10,26 @@
   flex-wrap: wrap;
 }
 
+.shortcut-keys-pointer-section {
+  max-width: 520px;
+}
+
+.shortcut-keys-pointer-row {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) 54px;
+  align-items: center;
+  gap: 12px;
+}
+
+.shortcut-keys-pointer-slider {
+  min-width: 0;
+}
+
+.shortcut-keys-pointer-row .setting-value,
+.shortcut-keys-pointer-row .setting-value-input {
+  font-size: 11px;
+}
+
 .shortcut-keys-toolbar {
   display: inline-flex;
   align-items: center;
