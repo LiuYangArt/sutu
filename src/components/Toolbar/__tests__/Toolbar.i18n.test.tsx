@@ -7,6 +7,8 @@ import { useFileStore } from '@/stores/file';
 import { useDocumentStore } from '@/stores/document';
 import { useToolStore } from '@/stores/tool';
 import { useTransformToolbarStore } from '@/stores/transformToolbar';
+import { useViewportStore } from '@/stores/viewport';
+import { useToastStore } from '@/stores/toast';
 
 function seedI18n(): void {
   useI18nStore.setState((state) => ({
@@ -23,6 +25,9 @@ function seedI18n(): void {
           'toolbar.skyspherePreview.toggle': 'Toggle skysphere preview',
           'toolbar.skyspherePreview.sphere': 'Show sphere preview',
           'toolbar.skyspherePreview.plane': 'Show plane canvas',
+          'toolbar.skysphereEnter.title': 'Enter skysphere mode',
+          'toolbar.skysphereEnter.requires2to1':
+            'Skysphere mode requires a 2:1 canvas. Resize the image ratio first.',
           'toolbar.menu.open': 'Open',
           'toolbar.menu.openRecent': 'Open Recent',
           'toolbar.menu.noRecentFiles': 'No recent files',
@@ -60,6 +65,8 @@ function seedI18n(): void {
           'toolbar.brush.lineMode.ruler': 'Ruler',
           'toolbar.brush.tiling': 'Tiling',
           'toolbar.brush.tilingPreview': 'Tiling Preview',
+          'toolbar.brush.skysphereTiling': 'Panorama Seam',
+          'toolbar.brush.skysphereTilingPreview': 'Seam Preview',
           'toolbar.brush.tilingPreviewDisabledHint': 'Enable Tiling first to use preview',
           'toolbar.brush.openBrushLibrary': 'Brush Library (Ctrl+F5)',
           'toolbar.brush.openBrushSettings': 'Brush Settings',
@@ -112,9 +119,17 @@ describe('Toolbar i18n rendering', () => {
     }));
     useDocumentStore.setState((state) => ({
       ...state,
+      width: 4000,
+      height: 3000,
+      metadata: { documentKind: 'canvas' },
       isDirty: false,
       filePath: null,
     }));
+    useViewportStore.setState((state) => ({
+      ...state,
+      skysphereViewMode: 'plane',
+    }));
+    useToastStore.setState({ toasts: [] });
     useToolStore.setState((state) => ({
       ...state,
       currentTool: 'brush',
@@ -141,6 +156,40 @@ describe('Toolbar i18n rendering', () => {
     expect(screen.getByText('Ctrl+Alt+Shift+U')).toBeInTheDocument();
   });
 
+  it('enters skysphere mode only for 2:1 canvases', () => {
+    useDocumentStore.setState((state) => ({
+      ...state,
+      width: 4096,
+      height: 2048,
+      metadata: { documentKind: 'canvas' },
+    }));
+
+    const { rerender } = render(<Toolbar />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Enter skysphere mode' }));
+
+    expect(useDocumentStore.getState().metadata.documentKind).toBe('skysphere');
+    expect(useViewportStore.getState().skysphereViewMode).toBe('sphere');
+
+    act(() => {
+      useDocumentStore.setState((state) => ({
+        ...state,
+        width: 4000,
+        height: 3000,
+        metadata: { documentKind: 'canvas' },
+      }));
+      useViewportStore.setState((state) => ({ ...state, skysphereViewMode: 'plane' }));
+      useToastStore.setState({ toasts: [] });
+    });
+    rerender(<Toolbar />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Enter skysphere mode' }));
+
+    expect(useDocumentStore.getState().metadata.documentKind).toBe('canvas');
+    expect(useToastStore.getState().toasts[0]?.message).toBe(
+      'Skysphere mode requires a 2:1 canvas. Resize the image ratio first.'
+    );
+  });
   it('renders eyedropper sample size selector only for eyedropper tool', () => {
     const { rerender } = render(<Toolbar />);
 

@@ -115,6 +115,7 @@ interface DocumentState {
   }) => void;
   reset: () => void;
   resizeCanvas: (options: ResizeCanvasOptions) => void;
+  setDocumentKind: (documentKind: DocumentKind) => void;
 
   // Layer actions
   addLayer: (config: {
@@ -278,6 +279,10 @@ export const useDocumentStore = create<DocumentState>()(
       win.__canvasResize?.(options);
     },
 
+    setDocumentKind: (documentKind) =>
+      set((state) => {
+        state.metadata.documentKind = documentKind;
+      }),
     addLayer: (config) =>
       set((state) => {
         const newLayer: Layer = {

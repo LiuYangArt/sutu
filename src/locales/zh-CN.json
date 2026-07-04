@@ -290,6 +290,8 @@
     "toolbar.skyspherePreview.toggle": "切换天空球预览",
     "toolbar.skyspherePreview.sphere": "显示球面预览",
     "toolbar.skyspherePreview.plane": "显示平面画布",
+    "toolbar.skysphereEnter.title": "进入天空球模式",
+    "toolbar.skysphereEnter.requires2to1": "天空球模式要求画布比例为 2:1。请先调整图片比例。",
     "bridge.webUnsupported.badge": "暂不支持",
     "bridge.webUnsupported.description": "网页版暂不支持 Blender Bridge。请使用 Sutu 桌面版连接 Blender 插件。",
     "bridge.webUnsupported.title": "网页版不支持",

@@ -29,6 +29,7 @@ import { useSettingsStore } from '@/stores/settings';
 import { useFileStore } from '@/stores/file';
 import { useArtboardStore } from '@/stores/artboard';
 import { useDocumentStore } from '@/stores/document';
+import { useToastStore } from '@/stores/toast';
 import { useI18n } from '@/i18n';
 import { useShortcutLabel } from '@/shortcuts/store';
 import { isTauriRuntime } from '@/platform/runtime';
@@ -46,6 +47,7 @@ import './Toolbar.css';
 
 /** Common icon props for toolbar icons */
 const ICON_PROPS = { size: 18, strokeWidth: 1.5 } as const;
+const SKYSPHERE_ASPECT_WIDTH = 2;
 type AppMenuSubmenu = 'none' | 'openRecent' | 'restoreCheckpoint' | 'panels';
 
 function getFileNameFromPath(path: string): string {
@@ -427,10 +429,21 @@ export function Toolbar(): JSX.Element {
   const openPanel = usePanelStore((s) => s.openPanel);
   const linkedSession = useArtboardStore((s) => s.linkedSession);
   const returnToBoard = useArtboardStore((s) => s.returnToBoard);
+  const documentWidth = useDocumentStore((s) => s.width);
+  const documentHeight = useDocumentStore((s) => s.height);
   const documentKind = useDocumentStore((s) => s.metadata.documentKind);
+  const setDocumentKind = useDocumentStore((s) => s.setDocumentKind);
+  const pushToast = useToastStore((s) => s.pushToast);
 
-  const { scale, zoomIn, zoomOut, resetZoom, skysphereViewMode, toggleSkysphereViewMode } =
-    useViewportStore();
+  const {
+    scale,
+    zoomIn,
+    zoomOut,
+    resetZoom,
+    skysphereViewMode,
+    setSkysphereViewMode,
+    toggleSkysphereViewMode,
+  } = useViewportStore();
 
   const { canUndo, canRedo } = useHistoryStore();
   const quickExportShortcut = useShortcutLabel('file.quickExport', 'Ctrl+Shift+E');
@@ -459,6 +472,15 @@ export function Toolbar(): JSX.Element {
 
   const handleOpenAiGeneratorPanel = () => {
     openPanel('ai-generator-panel');
+  };
+
+  const handleEnterSkysphereMode = () => {
+    if (documentWidth !== documentHeight * SKYSPHERE_ASPECT_WIDTH) {
+      pushToast(t('toolbar.skysphereEnter.requires2to1'), { variant: 'error' });
+      return;
+    }
+    setDocumentKind('skysphere');
+    setSkysphereViewMode('sphere');
   };
 
   return (
@@ -507,7 +529,15 @@ export function Toolbar(): JSX.Element {
           >
             <Globe2 {...ICON_PROPS} />
           </button>
-        ) : null}
+        ) : (
+          <button
+            onClick={handleEnterSkysphereMode}
+            title={t('toolbar.skysphereEnter.title')}
+            aria-label={t('toolbar.skysphereEnter.title')}
+          >
+            <Globe2 {...ICON_PROPS} />
+          </button>
+        )}
         <button onClick={handleOpenAiGeneratorPanel} title={t('toolbar.aiGenerator')}>
           <Banana {...ICON_PROPS} />
         </button>

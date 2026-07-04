@@ -290,6 +290,8 @@
     "toolbar.skyspherePreview.toggle": "Toggle skysphere preview",
     "toolbar.skyspherePreview.sphere": "Show sphere preview",
     "toolbar.skyspherePreview.plane": "Show plane canvas",
+    "toolbar.skysphereEnter.title": "Enter skysphere mode",
+    "toolbar.skysphereEnter.requires2to1": "Skysphere mode requires a 2:1 canvas. Resize the image ratio first.",
     "bridge.webUnsupported.badge": "Unsupported",
     "bridge.webUnsupported.description": "Blender Bridge is temporarily unavailable on the web version. Use Sutu Desktop to connect the Blender plugin.",
     "bridge.webUnsupported.title": "Web version not supported",
