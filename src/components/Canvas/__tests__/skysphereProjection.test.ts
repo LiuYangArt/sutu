@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  computeSkysphereProjectiveBoundingBox,
+  computeSkysphereProjectiveDirtyRect,
+  computeSkysphereProjectiveTextureBoundingBox,
+} from '@/gpu/skysphereProjectiveBounds';
+import {
   createSkysphereUnwrapState,
   projectClientPointToSkysphereDoc,
   projectDirectionToSkysphereDoc,
@@ -216,6 +221,102 @@ describe('skysphere projection', () => {
     expect(bounds.coversPole).toBe(true);
     expect(bounds.x).toBe(0);
     expect(bounds.width).toBe(2048);
+  });
+
+  it('keeps parametric and texture projective bounds equivalent for matching circular dabs', () => {
+    const context = {
+      angles: { yaw: 0, pitch: 0, fovDegrees: 55 },
+      documentWidth: 2048,
+      documentHeight: 1024,
+      surfaceWidth: 2048,
+      surfaceHeight: 1024,
+    };
+    const parametric = computeSkysphereProjectiveBoundingBox(
+      [
+        {
+          x: 1024,
+          y: 512,
+          size: 21.213203,
+          hardness: 0.5,
+          r: 0,
+          g: 0,
+          b: 0,
+          dabOpacity: 1,
+          flow: 1,
+          roundness: 1,
+          angleCos: 1,
+          angleSin: 0,
+        },
+      ],
+      context,
+      2048,
+      1024
+    );
+    const texture = computeSkysphereProjectiveTextureBoundingBox(
+      [
+        {
+          x: 1024,
+          y: 512,
+          size: 64,
+          roundness: 1,
+          angle: 0,
+          r: 0,
+          g: 0,
+          b: 0,
+          dabOpacity: 1,
+          flow: 1,
+          texWidth: 64,
+          texHeight: 64,
+        },
+      ],
+      context,
+      2048,
+      1024
+    );
+
+    expect(Math.abs(texture.x - parametric.x)).toBeLessThanOrEqual(4);
+    expect(Math.abs(texture.y - parametric.y)).toBeLessThanOrEqual(4);
+    expect(Math.abs(texture.width - parametric.width)).toBeLessThanOrEqual(6);
+    expect(Math.abs(texture.height - parametric.height)).toBeLessThanOrEqual(6);
+  });
+
+  it('keeps projective dirty rect aligned with single-dab projective bounds', () => {
+    const context = {
+      angles: { yaw: Math.PI / 6, pitch: -Math.PI / 10, fovDegrees: 55 },
+      documentWidth: 2048,
+      documentHeight: 1024,
+      surfaceWidth: 2048,
+      surfaceHeight: 1024,
+    };
+    const bounds = computeSkysphereProjectiveBoundingBox(
+      [
+        {
+          x: 960,
+          y: 500,
+          size: 24,
+          hardness: 0.8,
+          r: 0,
+          g: 0,
+          b: 0,
+          dabOpacity: 1,
+          flow: 1,
+          roundness: 1,
+          angleCos: 1,
+          angleSin: 0,
+        },
+      ],
+      context,
+      2048,
+      1024
+    );
+    const dirty = computeSkysphereProjectiveDirtyRect(960, 500, 24, 0.8, context, 2048, 1024);
+
+    expect(dirty).toEqual({
+      left: bounds.x,
+      top: bounds.y,
+      right: bounds.x + bounds.width,
+      bottom: bounds.y + bounds.height,
+    });
   });
 
   it('unwraps seam-crossing x samples without a full-width jump', () => {
