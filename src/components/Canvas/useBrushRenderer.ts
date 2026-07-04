@@ -281,6 +281,10 @@ export function useBrushRenderer({
   );
   const stampDabWithTiling = useCallback(
     (dabParams: DabParams, config: BrushRenderConfig): void => {
+      if (config.surfaceMode === 'skysphere3d') {
+        stampDabToBackend(dabParams);
+        return;
+      }
       const targets = computeTilingReplicaPositions({
         x: dabParams.x,
         y: dabParams.y,
@@ -319,26 +323,32 @@ export function useBrushRenderer({
           );
         }
         prevSecondaryDabPosRef.current = { x: secDab.x, y: secDab.y };
-        const targets = computeTilingReplicaPositions({
-          x: secDab.x,
-          y: secDab.y,
-          radius: resolveTilingRadius(secondarySize),
-          width,
-          height,
-          enabled: config.tilingEnabled === true || config.canvasWrapMode === 'panoramaX',
-          wrapMode: config.canvasWrapMode,
-        });
+        const targets =
+          config.surfaceMode === 'skysphere3d'
+            ? [{ x: secDab.x, y: secDab.y }]
+            : computeTilingReplicaPositions({
+                x: secDab.x,
+                y: secDab.y,
+                radius: resolveTilingRadius(secondarySize),
+                width,
+                height,
+                enabled: config.tilingEnabled === true || config.canvasWrapMode === 'panoramaX',
+                wrapMode: config.canvasWrapMode,
+              });
         const secondaryDirectionRad = (secondaryDirection * Math.PI) / 180;
         for (const target of targets) {
           if (backend === 'gpu' && gpuBufferRef.current) {
-            gpuBufferRef.current.stampSecondaryDab(
-              target.x,
-              target.y,
-              secondarySize,
-              dualBrushSettings,
-              secondaryDirectionRad,
-              random
-            );
+            const projectionContext = resolveSkysphereProjectionContext(config, width, height);
+            gpuBufferRef.current.stampSecondaryDab({
+              x: target.x,
+              y: target.y,
+              size: secondarySize,
+              dualBrush: dualBrushSettings,
+              strokeAngle: secondaryDirectionRad,
+              random,
+              surfaceMode: projectionContext ? 'skysphere3d' : 'plane',
+              skysphereProjection: projectionContext,
+            });
           } else {
             const cpuBuffer = ensureCPUBuffer();
             cpuBuffer.stampSecondaryDab(
@@ -385,8 +395,6 @@ export function useBrushRenderer({
         return;
       }
       const projectionContext = resolveSkysphereProjectionContext(config, width, height);
-      const supportsProjectedParametric =
-        !projectionContext || (!config.texture && !config.dualBrushEnabled);
       const effectiveDynamics = resolveEffectiveDynamicsConfig(config);
       const effectiveShapeDynamics = effectiveDynamics.shapeDynamics;
       const effectiveTransfer = effectiveDynamics.transfer;
@@ -606,8 +614,8 @@ export function useBrushRenderer({
                 : undefined,
             baseSize: config.size,
             spacing: config.spacing,
-            surfaceMode: projectionContext && supportsProjectedParametric ? 'skysphere3d' : 'plane',
-            skysphereProjection: supportsProjectedParametric ? projectionContext : undefined,
+            surfaceMode: projectionContext ? 'skysphere3d' : 'plane',
+            skysphereProjection: projectionContext,
           };
           stampDabWithTiling(dabParams, config);
         }

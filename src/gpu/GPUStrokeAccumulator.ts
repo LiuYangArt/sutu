@@ -51,7 +51,10 @@ import {
   applyStrokeAccumulatorDualBlend,
   flushStrokeAccumulatorSecondaryBatches,
 } from './strokeAccumulator/dualPost';
-import { stampStrokeAccumulatorSecondaryDab } from './strokeAccumulator/dualStamp';
+import {
+  stampStrokeAccumulatorSecondaryDab,
+  type StrokeAccumulatorSecondaryDabArgs,
+} from './strokeAccumulator/dualStamp';
 import { stampStrokeAccumulatorDab } from './strokeAccumulator/stamp';
 import { destroyStrokeAccumulatorResources } from './strokeAccumulator/destroy';
 import {
@@ -485,7 +488,13 @@ export class GPUStrokeAccumulator {
       };
 
       this.beginStroke();
-      this.stampSecondaryDab(1, 1, Math.max(1, prewarmBrush.size), prewarmBrush, 0);
+      this.stampSecondaryDab({
+        x: 1,
+        y: 1,
+        size: Math.max(1, prewarmBrush.size),
+        dualBrush: prewarmBrush,
+        strokeAngle: 0,
+      });
       this.flush();
       await this.device.queue.onSubmittedWorkDone();
       if (this.currentPreviewPromise) {
@@ -511,22 +520,8 @@ export class GPUStrokeAccumulator {
     this.clear();
   }
 
-  stampSecondaryDab(
-    x: number,
-    y: number,
-    size: number,
-    dualBrush: DualBrushSettings,
-    strokeAngle: number = 0,
-    random: () => number = Math.random
-  ): void {
-    stampStrokeAccumulatorSecondaryDab(this, {
-      x,
-      y,
-      size,
-      dualBrush,
-      strokeAngle,
-      random,
-    });
+  stampSecondaryDab(args: StrokeAccumulatorSecondaryDabArgs): void {
+    stampStrokeAccumulatorSecondaryDab(this, args);
   }
 
   stampDab(params: GPUDabParams): void {

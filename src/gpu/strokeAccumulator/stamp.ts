@@ -163,7 +163,21 @@ export function stampStrokeAccumulatorDab(hostInput: unknown, params: GPUDabPara
       params.texture.width,
       params.texture.height
     );
-    host.expandDirtyRectTexture(params.x, params.y, effectiveRadius);
+    if (params.surfaceMode === 'skysphere3d' && params.skysphereProjection) {
+      host.expandDirtyRectForRect(
+        computeSkysphereProjectiveDirtyRect(
+          params.x,
+          params.y,
+          effectiveRadius,
+          1.0,
+          params.skysphereProjection,
+          host.width,
+          host.height
+        )
+      );
+    } else {
+      host.expandDirtyRectTexture(params.x, params.y, effectiveRadius);
+    }
     host.dabsSinceLastFlush += 1;
 
     if (host.textureInstanceBuffer.count >= MAX_SAFE_BATCH_SIZE) {

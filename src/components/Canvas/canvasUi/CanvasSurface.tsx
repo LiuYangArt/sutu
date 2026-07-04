@@ -199,6 +199,7 @@ export function CanvasSurface({
           offsetX={offsetX}
           offsetY={offsetY}
           latchedFillPreview={pendingSelectionAutoFillPreview}
+          hideExistingPaths={spherePreviewEnabled}
         />
       ) : null}
       <TransformOverlay

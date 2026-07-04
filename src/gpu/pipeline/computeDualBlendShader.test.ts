@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import shaderSource from '../shaders/computeDualBlend.wgsl?raw';
+import textureProjectiveShaderSource from '../shaders/computeTextureBrushSkysphere.wgsl?raw';
+import dualMaskProjectiveShaderSource from '../shaders/computeDualMaskSkysphere.wgsl?raw';
+import dualTextureProjectiveShaderSource from '../shaders/computeDualTextureMaskSkysphere.wgsl?raw';
 
 describe('computeDualBlend shader contracts', () => {
   it('uses Krita/PS-aligned hard mix and linear height formulas', () => {
@@ -20,5 +23,26 @@ describe('computeDualBlend shader contracts', () => {
     expect(shaderSource).toContain('select(clamped_alpha, lifted_alpha, allow_lift)');
 
     expect(shaderSource).not.toContain('let scale = clamp(blended / primary.a, 0.0, 1.0);');
+  });
+});
+
+describe('computeTextureBrushSkysphere shader contracts', () => {
+  it('projects doc texels to image-plane brush pixels for texture masks', () => {
+    expect(textureProjectiveShaderSource).toContain('fn project_doc_to_image_plane');
+    expect(textureProjectiveShaderSource).toContain('brush_pixel = projected.surf;');
+    expect(textureProjectiveShaderSource).toContain('compute_texture_mask(brush_pixel, dab)');
+    expect(textureProjectiveShaderSource).toContain('if (!projected.visible)');
+  });
+});
+
+describe('dual brush skysphere shader contracts', () => {
+  it('projects doc texels before evaluating parametric and texture secondary masks', () => {
+    expect(dualMaskProjectiveShaderSource).toContain('fn project_doc_to_image_plane');
+    expect(dualMaskProjectiveShaderSource).toContain('compute_ellipse_distance(projected.surf, dab)');
+    expect(dualMaskProjectiveShaderSource).toContain('if (!projected.visible)');
+
+    expect(dualTextureProjectiveShaderSource).toContain('fn project_doc_to_image_plane');
+    expect(dualTextureProjectiveShaderSource).toContain('compute_texture_mask(projected.surf, dab)');
+    expect(dualTextureProjectiveShaderSource).toContain('if (!projected.visible)');
   });
 });

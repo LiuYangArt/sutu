@@ -9,6 +9,7 @@ interface SelectionOverlayProps {
   offsetX: number;
   offsetY: number;
   latchedFillPreview?: SelectionOverlayLatchedFillPreview | null;
+  hideExistingPaths?: boolean;
 }
 
 export interface SelectionOverlayLatchedFillPreview {
@@ -42,6 +43,7 @@ export function SelectionOverlay({
   offsetX,
   offsetY,
   latchedFillPreview = null,
+  hideExistingPaths = false,
 }: SelectionOverlayProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [canvasSize, setCanvasSize] = useState({ width: 1920, height: 1080 });
@@ -61,8 +63,8 @@ export function SelectionOverlay({
 
   // Prepare paths for existing selection (Marching Ants)
   const existingPaths = useMemo(() => {
-    return hasSelection && showMarchingAnts ? selectionPath : [];
-  }, [hasSelection, selectionPath, showMarchingAnts]);
+    return !hideExistingPaths && hasSelection && showMarchingAnts ? selectionPath : [];
+  }, [hasSelection, hideExistingPaths, selectionPath, showMarchingAnts]);
 
   // Prepare path for current creation (Solid Line)
   const creatingPath = useMemo(() => {

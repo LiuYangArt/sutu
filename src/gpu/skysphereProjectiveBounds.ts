@@ -1,6 +1,8 @@
 import { computeSkysphereImageCircleDocBounds } from '@/components/Canvas/canvasUi/skysphereProjection';
 import { getSkysphereTanHalfFovY } from '@/utils/skysphereCamera';
-import { calculateEffectiveRadius, type BoundingBox, type DabInstanceData } from './types';
+import type { BoundingBox, DabInstanceData, TextureDabInstanceData } from './types';
+import { calculateEffectiveRadius } from './types';
+import { computeTextureEffectiveRadius } from './strokeAccumulator/utils';
 import type { SkysphereStrokeProjectionContext } from '@/types/skysphere';
 import type { Rect } from '@/utils/strokeBuffer';
 
@@ -94,6 +96,58 @@ export function computeSkysphereProjectiveBoundingBox(
 
   for (const dab of dabs) {
     const radius = calculateEffectiveRadius(dab.size, dab.hardness);
+    const bounds = computeSkysphereImageCircleDocBounds({
+      centerX: dab.x / scale,
+      centerY: dab.y / scale,
+      radius: radius / scale,
+      angles: normalized.angles,
+      documentWidth: normalized.documentWidth,
+      documentHeight: normalized.documentHeight,
+      surfaceWidth: normalized.surfaceWidth,
+      surfaceHeight: normalized.surfaceHeight,
+      margin: 4,
+    });
+    minX = Math.min(minX, bounds.x);
+    minY = Math.min(minY, bounds.y);
+    maxX = Math.max(maxX, bounds.x + bounds.width);
+    maxY = Math.max(maxY, bounds.y + bounds.height);
+  }
+
+  const x = Math.max(0, Math.floor(minX * scale));
+  const y = Math.max(0, Math.floor(minY * scale));
+  const right = Math.min(canvasWidth, Math.ceil(maxX * scale));
+  const bottom = Math.min(canvasHeight, Math.ceil(maxY * scale));
+  return {
+    x,
+    y,
+    width: Math.max(0, right - x),
+    height: Math.max(0, bottom - y),
+  };
+}
+export function computeSkysphereProjectiveTextureBoundingBox(
+  dabs: TextureDabInstanceData[],
+  context: SkysphereStrokeProjectionContext,
+  canvasWidth: number,
+  canvasHeight: number,
+  renderScale: number = 1
+): BoundingBox {
+  if (dabs.length === 0) {
+    return { x: 0, y: 0, width: 0, height: 0 };
+  }
+  const normalized = normalizeSkysphereProjectionContext(context, canvasWidth, canvasHeight);
+  const scale = Number.isFinite(renderScale) && renderScale > 0 ? renderScale : 1;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+
+  for (const dab of dabs) {
+    const radius = computeTextureEffectiveRadius(
+      dab.size,
+      dab.roundness,
+      dab.texWidth,
+      dab.texHeight
+    );
     const bounds = computeSkysphereImageCircleDocBounds({
       centerX: dab.x / scale,
       centerY: dab.y / scale,

@@ -213,4 +213,32 @@ describe('SelectionOverlay', () => {
       expect(ctx.fillStyle).toBe('rgba(17, 34, 51, 1)');
     });
   });
+  it('hides existing marching ants while keeping the active lasso preview', async () => {
+    useSelectionStore.setState({
+      isCreating: true,
+      creationPoints: [
+        { x: 10, y: 10, type: 'freehand' },
+        { x: 60, y: 10, type: 'freehand' },
+        { x: 30, y: 50, type: 'freehand' },
+      ],
+      previewPoint: null,
+      hasSelection: true,
+      showMarchingAnts: true,
+      selectionPath: [
+        [
+          { x: 120, y: 120, type: 'freehand' },
+          { x: 160, y: 120, type: 'freehand' },
+          { x: 160, y: 160, type: 'freehand' },
+        ],
+      ],
+    });
+
+    render(<SelectionOverlay scale={1} offsetX={0} offsetY={0} hideExistingPaths />);
+
+    await waitFor(() => {
+      expect(ctx.stroke).toHaveBeenCalled();
+      expect(ctx.moveTo).toHaveBeenCalledWith(10, 10);
+      expect(ctx.moveTo).not.toHaveBeenCalledWith(120, 120);
+    });
+  });
 });

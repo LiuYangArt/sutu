@@ -188,6 +188,20 @@ describe('skysphere projection', () => {
     expect(bounds.wrapsSeam).toBe(true);
     expect(bounds.width).toBeGreaterThan(0);
   });
+  it('keeps seam-wrapping projective bounds full-width for writeback', () => {
+    const bounds = computeSkysphereImageCircleDocBounds({
+      centerX: 1024,
+      centerY: 448,
+      radius: 96,
+      angles: { yaw: Math.PI, pitch: 0 },
+      documentWidth: 2048,
+      documentHeight: 1024,
+    });
+
+    expect(bounds.wrapsSeam).toBe(true);
+    expect(bounds.x).toBe(0);
+    expect(bounds.width).toBe(2048);
+  });
 
   it('marks pole-covering bounds as full-width', () => {
     const bounds = computeSkysphereImageCircleDocBounds({

@@ -315,7 +315,7 @@ export function computeSkysphereImageCircleDocBounds(params: {
   const xMargin = Math.max(margin, documentWidth * 0.0025);
   let minX: number;
   let maxX: number;
-  if (coversPole || coveredSpan >= 0.5) {
+  if (coversPole || coveredSpan >= 0.5 || wrapsSeam) {
     minX = 0;
     maxX = documentWidth;
   } else {

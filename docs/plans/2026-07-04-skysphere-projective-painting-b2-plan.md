@@ -1,7 +1,7 @@
 # Skysphere 投影式绘制（B2）实施计划
 
 > 日期：2026-07-04
-> 状态：MVP 已落地（commit c55b731d）；后续修正中
+> 状态：MVP 已落地（commit c55b731d）；P0/P1 修正已落地，待手动 artifacts / native 验证
 > 范围：把 `skysphere` 文档在 `sphere` 视图下的绘制/选区/光标，从"输入反投影到 doc"（方案 A）改为"屏幕空间创作 + 逐 texel 正投影栅格化"（方案 B2）。
 > 目标读者：可在独立 session 中冷启动、按本文件从头做到尾的 AI agent。
 
@@ -27,13 +27,21 @@
 - Phase 4a：sphere lasso 输入留在屏幕空间，并能生成正确 doc mask。
 - 共享 dab 参数抽出到 `src/utils/strokeDabParams.ts`；`pnpm typecheck`、聚焦测试与 `code-change-verification` 已通过。
 
+**本轮新增完成**
+
+- P0：sphere projective dab / secondary dab 不再做 image-plane 左右 replica；plane/panoramaX/tiling 保持原逻辑。
+- P0：sphere 下隐藏错误的平面既有 selection ants；创建中的 lasso 屏幕折线仍显示。
+- P0：补屏幕 tiling、lasso ants 最小回归。
+- P1：texture brush 接入 `computeTextureBrushSkysphere.wgsl` + `ComputeTextureBrushPipeline.dispatchProjective`。
+- P1：dual brush parametric / texture mask 接入 skysphere projective shader 与 dispatch。
+- P1：`wrapsSeam` bbox 走全宽覆盖，避免接缝另一侧漏写。
+- 验证：聚焦测试通过；`code-change-verification` quick/typecheck 通过；文件大小 guard 为 warning，可提交但需后续拆分。
+
 **已知未完成 / 问题**
 
-- lasso 最终选区正确，但 `SelectionOverlay` 蚂蚁线仍走平面 / doc overlay，sphere 下显示会缩小 / 偏移；优先隐藏错误 overlay 或做 4c 投影显示。
-- 3D sphere brush 仍有 image-plane 左右屏幕 tiling；这是错误行为。tiling 只允许用于 texture / UV 左右 seam 的 doc writeback / bounds，不应复制屏幕边缘 dab。
-- texture brush / dual brush 尚未接入 projective pipeline，当前 sphere 下不可用。
-- seam / pole 仅有基础 bbox / writeback；UV 左右边缘在 3D viewport 中仍不易无缝绘制，需要专门 UX / 算法辅助。
 - 手动可视 artifacts 尚未补齐。
+- native 输入路径在 B2 语义下尚未做专门验证。
+- `useBrushRenderer.ts`、`GPUStrokeAccumulator.ts`、部分 pipeline 文件已接近/超过文件大小 guardrail，后续应拆分。
 
 ## 0.2 缺陷根因与修复指引（本轮诊断，2026-07-04）
 
@@ -426,11 +434,11 @@ struct SkysphereProjectionUniforms {
 
 ### 待办
 
-- [ ] P0：修复 sphere brush 屏幕空间 X tiling；移除 projective path 的 image-plane left / right replicas，只保留 doc / UV seam writeback / bounds。
-- [ ] P0：修复 sphere marching ants；短期隐藏错误平面 overlay，完整方案为 doc mask / path 正投影到 image-plane。
-- [ ] P0：给屏幕空间 tiling 与 lasso ants 增加最小回归验证。
-- [ ] P1：接入 texture brush projective pipeline（`computeTextureBrush.wgsl` / `ComputeTextureBrushPipeline`）。
-- [ ] P1：补 dual brush projective support。
-- [ ] P1：优化 UV 左右 seam 绘制体验：seam-aware bbox、接缝 ghost / mirror 预览、跨 seam 采样一致性。
+- [x] P0：修复 sphere brush 屏幕空间 X tiling；移除 projective path 的 image-plane left / right replicas，只保留 doc / UV seam writeback / bounds。
+- [x] P0：修复 sphere marching ants；短期隐藏错误平面 overlay，完整方案为 doc mask / path 正投影到 image-plane。
+- [x] P0：给屏幕空间 tiling 与 lasso ants 增加最小回归验证。
+- [x] P1：接入 texture brush projective pipeline（`computeTextureBrush.wgsl` / `ComputeTextureBrushPipeline`）。
+- [x] P1：补 dual brush projective support。
+- [x] P1：优化 UV 左右 seam 绘制体验：seam-aware bbox 覆盖；接缝 ghost / mirror 预览仍可后续增强。
 - [ ] P2：补 seam / pole 手动 artifacts 与性能记录。
 - [ ] P2：补 native 输入路径在 B2 语义下的验证。

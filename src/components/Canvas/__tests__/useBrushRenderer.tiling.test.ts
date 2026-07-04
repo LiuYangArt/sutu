@@ -190,6 +190,48 @@ describe('useBrushRenderer tiling mode', () => {
     expect(stampedXs.some((x) => x < 0)).toBe(true);
   });
 
+  it('does not create screen-edge replicas for skysphere projective dabs', async () => {
+    const config = createConfig();
+    config.tilingEnabled = false;
+    config.canvasWrapMode = 'panoramaX';
+    config.surfaceMode = 'skysphere3d';
+    config.skysphereProjection = {
+      angles: { yaw: 0, pitch: 0, fovDegrees: 55 },
+      documentWidth: 100,
+      documentHeight: 100,
+      surfaceWidth: 100,
+      surfaceHeight: 100,
+    };
+
+    const { result } = renderHook(() =>
+      useBrushRenderer({
+        width: 100,
+        height: 100,
+        renderMode: 'cpu',
+      })
+    );
+
+    await act(async () => {
+      await result.current.beginStroke(100, 0);
+    });
+
+    act(() => {
+      emitStroke(result.current.processPoint, config, {
+        startX: 92,
+        endX: 99,
+        y: 44,
+        count: 16,
+      });
+    });
+
+    const stampedXs = stampDabSpy.mock.calls
+      .map((call) => (call[0] as { x?: number } | undefined)?.x)
+      .filter((x): x is number => typeof x === 'number' && Number.isFinite(x));
+
+    expect(stampedXs.length).toBeGreaterThan(0);
+    expect(stampedXs.every((x) => x >= 0 && x <= 100)).toBe(true);
+  });
+
   it('replicates dual-brush secondary dabs on wrapped edges', async () => {
     const config = createConfig();
     config.tilingEnabled = true;
@@ -237,5 +279,63 @@ describe('useBrushRenderer tiling mode', () => {
 
     expect(secondaryXs.length).toBeGreaterThan(0);
     expect(secondaryXs.some((x) => x > 100)).toBe(true);
+  });
+
+  it('does not create screen-edge replicas for skysphere secondary dabs', async () => {
+    const config = createConfig();
+    config.tilingEnabled = true;
+    config.canvasWrapMode = 'panoramaX';
+    config.surfaceMode = 'skysphere3d';
+    config.skysphereProjection = {
+      angles: { yaw: 0, pitch: 0, fovDegrees: 55 },
+      documentWidth: 100,
+      documentHeight: 100,
+      surfaceWidth: 100,
+      surfaceHeight: 100,
+    };
+    config.dualBrushEnabled = true;
+    config.dualBrush = {
+      enabled: true,
+      brushId: 'dual-test',
+      brushIndex: 0,
+      brushName: 'Dual Test',
+      mode: 'multiply',
+      flip: false,
+      size: 12,
+      sizeRatio: 0.75,
+      spacing: 0.25,
+      roundness: 100,
+      scatter: 0,
+      bothAxes: false,
+      count: 1,
+    };
+
+    const { result } = renderHook(() =>
+      useBrushRenderer({
+        width: 100,
+        height: 100,
+        renderMode: 'cpu',
+      })
+    );
+
+    await act(async () => {
+      await result.current.beginStroke(100, 0);
+    });
+
+    act(() => {
+      emitStroke(result.current.processPoint, config, {
+        startX: 1,
+        endX: 7,
+        y: 36,
+        count: 18,
+      });
+    });
+
+    const secondaryXs = stampSecondarySpy.mock.calls
+      .map((call) => call[0] as number | undefined)
+      .filter((x): x is number => typeof x === 'number' && Number.isFinite(x));
+
+    expect(secondaryXs.length).toBeGreaterThan(0);
+    expect(secondaryXs.every((x) => x >= 0 && x <= 100)).toBe(true);
   });
 });

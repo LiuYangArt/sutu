@@ -4,7 +4,15 @@
 
 import type { TextureDabInstanceData, BoundingBox } from '../types';
 import computeShaderCode from '../shaders/computeDualTextureMask.wgsl?raw';
+import computeSkysphereShaderCode from '../shaders/computeDualTextureMaskSkysphere.wgsl?raw';
 import { safeWriteBuffer } from '../utils/safeGpuUpload';
+import type { SkysphereStrokeProjectionContext } from '@/types/skysphere';
+import {
+  computeSkysphereProjectiveTextureBoundingBox,
+  normalizeSkysphereProjectionContext,
+  SKYSPHERE_PROJECTION_UNIFORM_BYTES,
+  writeSkysphereProjectionUniformData,
+} from '../skysphereProjectiveBounds';
 
 const MAX_PIXELS_PER_BATCH = 2_000_000; // ~1400x1400 area
 const MAX_DABS_PER_BATCH = 128;
@@ -28,9 +36,14 @@ function shouldLogUploadDebug(): boolean {
 export class ComputeDualTextureMaskPipeline {
   private device: GPUDevice;
   private pipeline!: GPUComputePipeline;
+  private projectivePipeline: GPUComputePipeline | null = null;
   private bindGroupLayout!: GPUBindGroupLayout;
+  private projectiveBindGroupLayout: GPUBindGroupLayout | null = null;
   private uniformBuffer: GPUBuffer;
   private dabBuffer: GPUBuffer;
+  private projectionUniformBuffer: GPUBuffer;
+  private projectionUniformScratch: ArrayBuffer;
+  private projectionUniformScratchView: DataView;
   private uniformStride: number;
   private dabStride: number;
 
@@ -71,6 +84,13 @@ export class ComputeDualTextureMaskPipeline {
     });
     this.dabScratch = new ArrayBuffer(this.dabStride);
     this.dabScratchView = new Float32Array(this.dabScratch);
+    this.projectionUniformBuffer = device.createBuffer({
+      label: 'Compute Dual Texture Mask Skysphere Projection Uniforms',
+      size: SKYSPHERE_PROJECTION_UNIFORM_BYTES,
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    });
+    this.projectionUniformScratch = new ArrayBuffer(SKYSPHERE_PROJECTION_UNIFORM_BYTES);
+    this.projectionUniformScratchView = new DataView(this.projectionUniformScratch);
 
     this.initPipeline();
   }
@@ -114,6 +134,68 @@ export class ComputeDualTextureMaskPipeline {
         entryPoint: 'main',
       },
     });
+  }
+
+  private bindGroupLayoutEntries(): GPUBindGroupLayoutEntry[] {
+    return [
+      {
+        binding: 0,
+        visibility: GPUShaderStage.COMPUTE,
+        buffer: { type: 'uniform', hasDynamicOffset: true },
+      },
+      {
+        binding: 1,
+        visibility: GPUShaderStage.COMPUTE,
+        buffer: { type: 'read-only-storage', hasDynamicOffset: true },
+      },
+      {
+        binding: 2,
+        visibility: GPUShaderStage.COMPUTE,
+        texture: { sampleType: 'unfilterable-float' },
+      },
+      {
+        binding: 3,
+        visibility: GPUShaderStage.COMPUTE,
+        storageTexture: { access: 'write-only', format: 'rgba16float' },
+      },
+      { binding: 4, visibility: GPUShaderStage.COMPUTE, texture: { sampleType: 'float' } },
+    ];
+  }
+
+  private getOrCreateProjectiveBindGroupLayout(): GPUBindGroupLayout {
+    if (!this.projectiveBindGroupLayout) {
+      this.projectiveBindGroupLayout = this.device.createBindGroupLayout({
+        label: 'Compute Dual Texture Mask Projective Bind Group Layout',
+        entries: [
+          ...this.bindGroupLayoutEntries(),
+          {
+            binding: 5,
+            visibility: GPUShaderStage.COMPUTE,
+            buffer: { type: 'uniform' },
+          },
+        ],
+      });
+    }
+    return this.projectiveBindGroupLayout;
+  }
+
+  private getOrCreateProjectivePipeline(): GPUComputePipeline {
+    if (!this.projectivePipeline) {
+      this.projectivePipeline = this.device.createComputePipeline({
+        label: 'Compute Dual Texture Mask Skysphere Projective Pipeline',
+        layout: this.device.createPipelineLayout({
+          bindGroupLayouts: [this.getOrCreateProjectiveBindGroupLayout()],
+        }),
+        compute: {
+          module: this.device.createShaderModule({
+            label: 'Compute Dual Texture Mask Skysphere Projective Shader',
+            code: computeSkysphereShaderCode,
+          }),
+          entryPoint: 'main',
+        },
+      });
+    }
+    return this.projectivePipeline;
   }
 
   updateCanvasSize(width: number, height: number): void {
@@ -245,6 +327,105 @@ export class ComputeDualTextureMaskPipeline {
     return true;
   }
 
+  dispatchProjective(
+    encoder: GPUCommandEncoder,
+    inputTexture: GPUTexture,
+    outputTexture: GPUTexture,
+    brushTexture: GPUTexture,
+    dabs: TextureDabInstanceData[],
+    projectionContext: SkysphereStrokeProjectionContext
+  ): boolean {
+    if (dabs.length === 0) return true;
+    if (dabs.length > MAX_DABS_PER_BATCH) {
+      if (shouldLogUploadDebug()) {
+        console.warn('[ComputeDualTextureMaskPipeline] Too many dabs for projective dispatch', {
+          dabs: dabs.length,
+          max: MAX_DABS_PER_BATCH,
+        });
+      }
+      return false;
+    }
+
+    const context = normalizeSkysphereProjectionContext(
+      projectionContext,
+      this.canvasWidth,
+      this.canvasHeight
+    );
+    const bbox = computeSkysphereProjectiveTextureBoundingBox(
+      dabs,
+      context,
+      this.canvasWidth,
+      this.canvasHeight,
+      context.documentWidth > 0 ? this.canvasWidth / context.documentWidth : 1
+    );
+    if (bbox.width <= 0 || bbox.height <= 0) return true;
+
+    const tiles = this.buildTiles(bbox);
+    if (tiles.length === 0) return true;
+    if (tiles.length > MAX_TILES_PER_BATCH) {
+      if (shouldLogUploadDebug()) {
+        console.warn('[ComputeDualTextureMaskPipeline] Too many tiles for projective dispatch', {
+          tiles: tiles.length,
+          max: MAX_TILES_PER_BATCH,
+          bbox,
+        });
+      }
+      return false;
+    }
+
+    this.packDabDataInto(dabs, this.dabScratchView, 0);
+    safeWriteBuffer({
+      device: this.device,
+      dstBuffer: this.dabBuffer,
+      dstOffset: 0,
+      src: this.dabScratch,
+      srcOffset: 0,
+      size: dabs.length * DAB_DATA_SIZE,
+      label: 'ComputeDualTextureMask projective dab upload',
+    });
+
+    writeSkysphereProjectionUniformData(this.projectionUniformScratchView, 0, context);
+    safeWriteBuffer({
+      device: this.device,
+      dstBuffer: this.projectionUniformBuffer,
+      dstOffset: 0,
+      src: this.projectionUniformScratch,
+      srcOffset: 0,
+      size: SKYSPHERE_PROJECTION_UNIFORM_BYTES,
+      label: 'ComputeDualTextureMask projective uniform upload',
+    });
+
+    for (let t = 0; t < tiles.length; t++) {
+      const tile = tiles[t]!;
+      this.writeUniformData(this.uniformScratchView, t * this.uniformStride, tile, dabs.length);
+    }
+
+    safeWriteBuffer({
+      device: this.device,
+      dstBuffer: this.uniformBuffer,
+      dstOffset: 0,
+      src: this.uniformScratch,
+      srcOffset: 0,
+      size: tiles.length * this.uniformStride,
+      label: 'ComputeDualTextureMask projective tile uniform upload',
+    });
+
+    const bindGroup = this.getOrCreateProjectiveBindGroup(inputTexture, outputTexture, brushTexture);
+    const pass = encoder.beginComputePass({
+      label: 'Compute Dual Texture Mask Skysphere Projective Pass',
+    });
+    pass.setPipeline(this.getOrCreateProjectivePipeline());
+
+    for (let t = 0; t < tiles.length; t++) {
+      const tile = tiles[t]!;
+      pass.setBindGroup(0, bindGroup, [t * this.uniformStride, 0]);
+      pass.dispatchWorkgroups(Math.ceil(tile.width / 8), Math.ceil(tile.height / 8));
+    }
+
+    pass.end();
+    return true;
+  }
+
   private getOrCreateBindGroup(
     inputTexture: GPUTexture,
     outputTexture: GPUTexture,
@@ -271,6 +452,41 @@ export class ComputeDualTextureMaskPipeline {
           { binding: 2, resource: inputTexture.createView() },
           { binding: 3, resource: outputTexture.createView() },
           { binding: 4, resource: brushTexture.createView() },
+        ],
+      });
+      this.cachedBindGroups.set(key, bindGroup);
+    }
+
+    return bindGroup;
+  }
+
+  private getOrCreateProjectiveBindGroup(
+    inputTexture: GPUTexture,
+    outputTexture: GPUTexture,
+    brushTexture: GPUTexture
+  ): GPUBindGroup {
+    const key = `projective_${inputTexture.label || 'input'}_${outputTexture.label || 'output'}_${
+      brushTexture.label || 'brush'
+    }`;
+
+    let bindGroup = this.cachedBindGroups.get(key);
+    if (!bindGroup) {
+      bindGroup = this.device.createBindGroup({
+        label: `Compute Dual Texture Mask Projective BindGroup (${key})`,
+        layout: this.getOrCreateProjectiveBindGroupLayout(),
+        entries: [
+          {
+            binding: 0,
+            resource: { buffer: this.uniformBuffer, offset: 0, size: this.uniformStride },
+          },
+          {
+            binding: 1,
+            resource: { buffer: this.dabBuffer, offset: 0, size: this.dabStride },
+          },
+          { binding: 2, resource: inputTexture.createView() },
+          { binding: 3, resource: outputTexture.createView() },
+          { binding: 4, resource: brushTexture.createView() },
+          { binding: 5, resource: { buffer: this.projectionUniformBuffer } },
         ],
       });
       this.cachedBindGroups.set(key, bindGroup);
@@ -349,6 +565,7 @@ export class ComputeDualTextureMaskPipeline {
   destroy(): void {
     this.uniformBuffer.destroy();
     this.dabBuffer.destroy();
+    this.projectionUniformBuffer.destroy();
     this.cachedBindGroups.clear();
   }
 }
