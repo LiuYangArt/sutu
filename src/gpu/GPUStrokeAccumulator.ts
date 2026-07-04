@@ -1,5 +1,10 @@
 import type { Rect } from '@/utils/strokeBuffer';
 import type { GPUDabParams, StrokeCompositeMode, GPUPatternSettings } from './types';
+import {
+  areSkysphereProjectionContextsEqual,
+  type SkysphereStrokeProjectionContext,
+  type StrokeSurfaceMode,
+} from '@/types/skysphere';
 import { calculateEffectiveRadius } from './types';
 import { PingPongBuffer } from './resources/PingPongBuffer';
 import { InstanceBuffer } from './resources/InstanceBuffer';
@@ -38,6 +43,7 @@ import {
 } from './gpuStrokeAccumulatorReadback';
 import { mergeStrokeAccumulatorPendingPreviewRect } from './gpuStrokeAccumulatorPreview';
 export { computeAutoDownsampleDecision } from './strokeAccumulator/shared';
+import { hasStrokeAccumulatorRect } from './strokeAccumulator/shared';
 import { compositePreviewToLayer } from './strokeAccumulator/utils';
 import { type PreviewReadbackSource } from './strokeAccumulator/previewReadback';
 import { updateStrokeAccumulatorPreview } from './strokeAccumulator/previewUpdate';
@@ -158,6 +164,8 @@ export class GPUStrokeAccumulator {
   protected cachedRenderScaleMode: GPURenderScaleMode = 'off';
 
   private currentRenderScale: number = 1.0;
+  private currentSurfaceMode: StrokeSurfaceMode = 'plane';
+  private currentSkysphereProjection: SkysphereStrokeProjectionContext | null = null;
 
   protected cpuTimer: CPUTimer = new CPUTimer();
 
@@ -284,10 +292,7 @@ export class GPUStrokeAccumulator {
   }
 
   protected clearDualBlendTexture(): void {
-    clearStrokeAccumulatorTexture({
-      device: this.device,
-      texture: this.dualBlendTexture,
-    });
+    clearStrokeAccumulatorTexture({ device: this.device, texture: this.dualBlendTexture });
   }
 
   private createNoiseTexture(): GPUTexture {
@@ -434,18 +439,15 @@ export class GPUStrokeAccumulator {
   }
 
   public prewarmDualBrushTexture(texture: BrushTexture): void {
-    if (this.dualTextureAtlas.setTextureSync(texture)) {
-      return;
+    if (!this.dualTextureAtlas.setTextureSync(texture)) {
+      void this.dualTextureAtlas.setTexture(texture);
     }
-    void this.dualTextureAtlas.setTexture(texture);
   }
 
   private async prewarmDualBrushTextureAsync(texture: BrushTexture): Promise<void> {
-    if (this.dualTextureAtlas.setTextureSync(texture)) {
-      await this.device.queue.onSubmittedWorkDone();
-      return;
+    if (!this.dualTextureAtlas.setTextureSync(texture)) {
+      await this.dualTextureAtlas.setTexture(texture);
     }
-    await this.dualTextureAtlas.setTexture(texture);
     await this.device.queue.onSubmittedWorkDone();
   }
 
@@ -528,6 +530,16 @@ export class GPUStrokeAccumulator {
   }
 
   stampDab(params: GPUDabParams): void {
+    const nextSurfaceMode = params.surfaceMode ?? 'plane';
+    const nextProjection = params.skysphereProjection ?? null;
+    if (
+      nextSurfaceMode !== this.currentSurfaceMode ||
+      !areSkysphereProjectionContextsEqual(nextProjection, this.currentSkysphereProjection)
+    ) {
+      this.flush();
+      this.currentSurfaceMode = nextSurfaceMode;
+      this.currentSkysphereProjection = nextProjection;
+    }
     stampStrokeAccumulatorDab(this, params);
   }
 
@@ -554,16 +566,19 @@ export class GPUStrokeAccumulator {
     );
   }
 
+  protected expandDirtyRectForRect(rect: Rect): void {
+    this.dirtyRect.left = Math.min(this.dirtyRect.left, rect.left);
+    this.dirtyRect.top = Math.min(this.dirtyRect.top, rect.top);
+    this.dirtyRect.right = Math.max(this.dirtyRect.right, rect.right);
+    this.dirtyRect.bottom = Math.max(this.dirtyRect.bottom, rect.bottom);
+  }
+
   protected expandDualDirtyRect(x: number, y: number, radius: number): void {
     const margin = 2;
     this.dualDirtyRect.left = Math.min(this.dualDirtyRect.left, Math.floor(x - radius - margin));
     this.dualDirtyRect.top = Math.min(this.dualDirtyRect.top, Math.floor(y - radius - margin));
     this.dualDirtyRect.right = Math.max(this.dualDirtyRect.right, Math.ceil(x + radius + margin));
     this.dualDirtyRect.bottom = Math.max(this.dualDirtyRect.bottom, Math.ceil(y + radius + margin));
-  }
-
-  private hasDirtyRect(rect: Rect): boolean {
-    return rect.right > rect.left && rect.bottom > rect.top;
   }
 
   protected shouldUseStrokeLevelPatternPass(): boolean {
@@ -615,7 +630,7 @@ export class GPUStrokeAccumulator {
       dirtyRect: this.dirtyRect,
       dualDirtyRect: this.dualDirtyRect,
       dualMaskActive: this.dualMaskActive,
-      hasDirtyRect: (rect) => this.hasDirtyRect(rect),
+      hasDirtyRect: (rect) => hasStrokeAccumulatorRect(rect),
     });
   }
 
@@ -630,7 +645,7 @@ export class GPUStrokeAccumulator {
     const result = getStrokeAccumulatorPreviewUpdateRect({
       combinedDirtyRect: this.getCombinedDirtyRect(),
       pendingPreviewRect: this.pendingPreviewRect,
-      hasDirtyRect: (rect) => this.hasDirtyRect(rect),
+      hasDirtyRect: (rect) => hasStrokeAccumulatorRect(rect),
     });
     this.pendingPreviewRect = result.pendingPreviewRect;
     return {
@@ -708,7 +723,7 @@ export class GPUStrokeAccumulator {
     this.pendingPreviewRect = mergeStrokeAccumulatorPendingPreviewRect({
       currentRect: this.pendingPreviewRect,
       nextRect: rect,
-      hasDirtyRect: (candidate) => this.hasDirtyRect(candidate),
+      hasDirtyRect: (candidate) => hasStrokeAccumulatorRect(candidate),
     });
   }
 
@@ -782,6 +797,9 @@ export class GPUStrokeAccumulator {
     applyStrokeAccumulatorDualBlend(this);
   }
 
+  protected hasDirtyRect(rect: Rect): boolean {
+    return hasStrokeAccumulatorRect(rect);
+  }
   private requestCpuFallback(reason: string): void {
     if (this.fallbackRequest) return;
     this.fallbackRequest = reason;
@@ -873,7 +891,7 @@ export class GPUStrokeAccumulator {
     const combined = this.getCombinedDirtyRect();
     return buildStrokeAccumulatorDebugRects({
       combined,
-      hasCombined: this.hasDirtyRect(combined),
+      hasCombined: hasStrokeAccumulatorRect(combined),
       lastPreviewUpdateRect: this.lastPreviewUpdateRect,
       lastPreviewUpdateSource: this.lastPreviewUpdateSource,
       previewUpdateCount: this.previewUpdateCount,

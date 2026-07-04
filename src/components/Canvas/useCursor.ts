@@ -449,6 +449,8 @@ interface UseCursorProps {
   brushTexture?: BrushCursorTexture | null;
   /** Debug switch: force all brush/eraser cursors to use DOM path */
   forceDomCursor?: boolean;
+  /** Force DOM cursor for skysphere WYSIWYG surface-space drawing */
+  forceDomCursorForSkysphere?: boolean;
   /** Canvas ref for coordinate conversion (selection cursor) */
   canvasRef?: React.RefObject<HTMLCanvasElement>;
   /** Free transform hover handle for context-aware cursor updates */
@@ -474,6 +476,7 @@ export function useCursor({
   brushAngle = 0,
   brushTexture,
   forceDomCursor = false,
+  forceDomCursorForSkysphere = false,
   canvasRef,
   transformHoverHandle,
   transformModeLock,
@@ -527,6 +530,7 @@ export function useCursor({
   const shouldUseHardwareCursor =
     isBrushTool &&
     !forceDomCursor &&
+    !forceDomCursorForSkysphere &&
     screenBrushSize <= HARDWARE_CURSOR_MAX_SIZE &&
     !isInteracting &&
     cursorPathWithinHardwareLimit &&
@@ -536,17 +540,20 @@ export function useCursor({
     if (!isBrushTool) return;
     const reason = forceDomCursor
       ? 'force_dom_cursor_debug'
-      : screenBrushSize > HARDWARE_CURSOR_MAX_SIZE
-        ? 'size_over_budget'
-        : !cursorPathWithinHardwareLimit
-          ? 'path_length_over_budget'
-          : !cursorComplexityWithinHardwareBudget
-            ? 'complexity_over_budget'
-            : null;
+      : forceDomCursorForSkysphere
+        ? 'skysphere_surface_cursor'
+        : screenBrushSize > HARDWARE_CURSOR_MAX_SIZE
+          ? 'size_over_budget'
+          : !cursorPathWithinHardwareLimit
+            ? 'path_length_over_budget'
+            : !cursorComplexityWithinHardwareBudget
+              ? 'complexity_over_budget'
+              : null;
     if (!reason) return;
     logTabletTrace('frontend.cursor.hardware_gate', {
       reason,
       force_dom_cursor: forceDomCursor,
+      force_dom_cursor_for_skysphere: forceDomCursorForSkysphere,
       screen_brush_size: screenBrushSize,
       max_hardware_size: HARDWARE_CURSOR_MAX_SIZE,
       has_hardware_candidate: hasAnyHardwarePathCandidate,
@@ -560,6 +567,7 @@ export function useCursor({
   }, [
     isBrushTool,
     forceDomCursor,
+    forceDomCursorForSkysphere,
     screenBrushSize,
     cursorPathWithinHardwareLimit,
     cursorComplexityWithinHardwareBudget,

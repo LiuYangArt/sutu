@@ -10,6 +10,24 @@ export interface SkysphereProjectionResult {
   v: number;
 }
 
+export interface SkysphereImagePlaneProjectionResult {
+  x: number;
+  y: number;
+  ndcX: number;
+  ndcY: number;
+  viewZ: number;
+  visible: boolean;
+}
+
+export interface SkysphereImageCircleDocBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  wrapsSeam: boolean;
+  coversPole: boolean;
+}
+
 export interface SkysphereDirection {
   x: number;
   y: number;
@@ -161,6 +179,187 @@ export function projectClientPointToSkysphereDoc(params: {
     documentWidth,
     documentHeight,
   });
+}
+
+export function projectSkysphereDocToImagePlane(params: {
+  x: number;
+  y: number;
+  angles: SkyspherePreviewAngles;
+  documentWidth: number;
+  documentHeight: number;
+  surfaceWidth?: number;
+  surfaceHeight?: number;
+}): SkysphereImagePlaneProjectionResult {
+  const { x, y, angles, documentWidth, documentHeight } = params;
+  assertFinitePositive(documentWidth, 'documentWidth');
+  assertFinitePositive(documentHeight, 'documentHeight');
+  if (!Number.isFinite(x) || !Number.isFinite(y)) {
+    throw new Error('[skysphereProjection] doc x and y must be finite');
+  }
+  const surfaceWidth = params.surfaceWidth ?? documentWidth;
+  const surfaceHeight = params.surfaceHeight ?? documentHeight;
+  assertFinitePositive(surfaceWidth, 'surfaceWidth');
+  assertFinitePositive(surfaceHeight, 'surfaceHeight');
+
+  const direction = projectSkysphereUvToDirection(x / documentWidth, y / documentHeight);
+  const pitch = clampSkyspherePitch(angles.pitch);
+  const cosYaw = Math.cos(angles.yaw);
+  const sinYaw = Math.sin(angles.yaw);
+  const cosPitch = Math.cos(pitch);
+  const sinPitch = Math.sin(pitch);
+
+  const yawX = direction.x * cosYaw - direction.z * sinYaw;
+  const yawZ = direction.x * sinYaw + direction.z * cosYaw;
+  const viewY = direction.y * cosPitch + yawZ * sinPitch;
+  const viewZ = -direction.y * sinPitch + yawZ * cosPitch;
+
+  const tanHalfFovY = Math.tan((SKYSPHERE_PREVIEW_FOV_DEGREES * Math.PI) / 360);
+  const aspect = documentWidth / documentHeight;
+  const ndcX = yawX / (tanHalfFovY * aspect * viewZ);
+  const ndcY = viewY / (tanHalfFovY * viewZ);
+  const imageX = (ndcX + 1) * 0.5 * surfaceWidth;
+  const imageY = (1 - ndcY) * 0.5 * surfaceHeight;
+  const visible = viewZ > 0 && ndcX >= -1 && ndcX <= 1 && ndcY >= -1 && ndcY <= 1;
+
+  return {
+    x: imageX,
+    y: imageY,
+    ndcX,
+    ndcY,
+    viewZ,
+    visible,
+  };
+}
+
+function computeCircularSampleCount(radius: number): number {
+  const circumference = Math.max(32, 2 * Math.PI * Math.max(1, radius));
+  return Math.max(32, Math.min(256, Math.ceil(circumference / 8)));
+}
+
+export function computeSkysphereImageCircleDocBounds(params: {
+  centerX: number;
+  centerY: number;
+  radius: number;
+  angles: SkyspherePreviewAngles;
+  documentWidth: number;
+  documentHeight: number;
+  surfaceWidth?: number;
+  surfaceHeight?: number;
+  margin?: number;
+}): SkysphereImageCircleDocBounds {
+  const { centerX, centerY, radius, angles, documentWidth, documentHeight, margin = 2 } = params;
+  assertFinitePositive(documentWidth, 'documentWidth');
+  assertFinitePositive(documentHeight, 'documentHeight');
+  const surfaceWidth = params.surfaceWidth ?? documentWidth;
+  const surfaceHeight = params.surfaceHeight ?? documentHeight;
+  assertFinitePositive(surfaceWidth, 'surfaceWidth');
+  assertFinitePositive(surfaceHeight, 'surfaceHeight');
+  if (!Number.isFinite(centerX) || !Number.isFinite(centerY) || !Number.isFinite(radius)) {
+    throw new Error('[skysphereProjection] circle center and radius must be finite');
+  }
+
+  const sampleCount = computeCircularSampleCount(radius + margin);
+  const samples: SkysphereProjectionResult[] = [];
+  const sampleScreenPoint = (x: number, y: number): void => {
+    const ndcX = (x / surfaceWidth) * 2 - 1;
+    const ndcY = 1 - (y / surfaceHeight) * 2;
+    samples.push(
+      projectScreenToSkysphereDoc({
+        ndcX,
+        ndcY,
+        angles,
+        documentWidth,
+        documentHeight,
+      })
+    );
+  };
+
+  sampleScreenPoint(centerX, centerY);
+  const sampleRadius = Math.max(0, radius + margin);
+  for (let i = 0; i < sampleCount; i += 1) {
+    const angle = (i / sampleCount) * FULL_TURN;
+    sampleScreenPoint(
+      centerX + Math.cos(angle) * sampleRadius,
+      centerY + Math.sin(angle) * sampleRadius
+    );
+  }
+
+  let minY = Infinity;
+  let maxY = -Infinity;
+  const uSamples = samples.map((sample) => {
+    minY = Math.min(minY, sample.y);
+    maxY = Math.max(maxY, sample.y);
+    return positiveModulo(sample.u, 1);
+  });
+
+  uSamples.sort((a, b) => a - b);
+  let largestGap = -Infinity;
+  let gapStartIndex = 0;
+  for (let i = 0; i < uSamples.length; i += 1) {
+    const current = uSamples[i]!;
+    const next = uSamples[(i + 1) % uSamples.length]! + (i === uSamples.length - 1 ? 1 : 0);
+    const gap = next - current;
+    if (gap > largestGap) {
+      largestGap = gap;
+      gapStartIndex = i;
+    }
+  }
+
+  const coveredSpan = Math.max(0, 1 - largestGap);
+  const wrapsSeam = gapStartIndex !== uSamples.length - 1;
+  const poleMargin = Math.max(margin, documentHeight * 0.02);
+  const coversPole = minY <= poleMargin || maxY >= documentHeight - poleMargin;
+  const xMargin = Math.max(margin, documentWidth * 0.0025);
+  let minX: number;
+  let maxX: number;
+  if (coversPole || coveredSpan >= 0.5) {
+    minX = 0;
+    maxX = documentWidth;
+  } else {
+    const startU = positiveModulo(uSamples[(gapStartIndex + 1) % uSamples.length]!, 1);
+    minX = startU * documentWidth - xMargin;
+    maxX = (startU + coveredSpan) * documentWidth + xMargin;
+  }
+
+  const y = Math.max(0, Math.floor(minY - margin));
+  const bottom = Math.min(documentHeight, Math.ceil(maxY + margin));
+
+  return {
+    x: Math.floor(minX),
+    y,
+    width: Math.max(0, Math.ceil(maxX) - Math.floor(minX)),
+    height: Math.max(0, bottom - y),
+    wrapsSeam,
+    coversPole,
+  };
+}
+
+export function projectClientPointToSkysphereImagePlane(params: {
+  rect: DOMRectReadOnly;
+  clientX: number;
+  clientY: number;
+  surfaceWidth: number;
+  surfaceHeight: number;
+}): { x: number; y: number } | null {
+  const { rect, clientX, clientY, surfaceWidth, surfaceHeight } = params;
+  if (
+    !Number.isFinite(rect.width) ||
+    !Number.isFinite(rect.height) ||
+    rect.width <= 0 ||
+    rect.height <= 0
+  ) {
+    return null;
+  }
+  if (!Number.isFinite(clientX) || !Number.isFinite(clientY)) {
+    return null;
+  }
+  assertFinitePositive(surfaceWidth, 'surfaceWidth');
+  assertFinitePositive(surfaceHeight, 'surfaceHeight');
+
+  return {
+    x: ((clientX - rect.left) / rect.width) * surfaceWidth,
+    y: ((clientY - rect.top) / rect.height) * surfaceHeight,
+  };
 }
 
 export function createSkysphereUnwrapState(): SkysphereUnwrapState {

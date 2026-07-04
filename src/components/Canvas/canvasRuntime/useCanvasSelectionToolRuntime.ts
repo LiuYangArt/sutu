@@ -1,6 +1,8 @@
 import { useCallback, useRef } from 'react';
 import { flushSync } from 'react-dom';
 import type { SelectionMode, SelectionSnapshot, SelectionPoint } from '@/stores/selection';
+import type { DocumentKind } from '@/stores/document';
+import type { SkysphereCamera, SkysphereViewMode } from '@/stores/viewport';
 import type { ToolType } from '@/stores/tool';
 import { useSelectionHandler } from '../useSelectionHandler';
 import type { BrushRenderConfig } from '../useBrushRenderer';
@@ -10,6 +12,11 @@ import { useCanvasLassoSplineSession } from '../splineStroke/useCanvasLassoSplin
 interface UseCanvasSelectionToolRuntimeParams {
   activeLayerId: string | null;
   currentTool: ToolType;
+  documentKind: DocumentKind;
+  skysphereViewMode: SkysphereViewMode;
+  skysphereCamera: SkysphereCamera;
+  width: number;
+  height: number;
   scale: number;
   displayScale: number;
   offsetX: number;
@@ -43,6 +50,11 @@ interface UseCanvasSelectionToolRuntimeParams {
 export function useCanvasSelectionToolRuntime({
   activeLayerId,
   currentTool,
+  documentKind,
+  skysphereViewMode,
+  skysphereCamera,
+  width,
+  height,
   scale,
   displayScale,
   offsetX,
@@ -128,6 +140,12 @@ export function useCanvasSelectionToolRuntime({
         }
       : undefined,
     onSelectionCommitted: selectionAutoFillEnabled ? handleSelectionCommitted : undefined,
+    skysphereSelectionContext: {
+      enabled: documentKind === 'skysphere' && skysphereViewMode === 'sphere',
+      angles: skysphereCamera,
+      width,
+      height,
+    },
   });
 
   const lassoSplineSession = useCanvasLassoSplineSession({

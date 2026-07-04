@@ -3,7 +3,9 @@ import {
   createSkysphereUnwrapState,
   projectClientPointToSkysphereDoc,
   projectDirectionToSkysphereDoc,
+  computeSkysphereImageCircleDocBounds,
   projectScreenToSkysphereDoc,
+  projectSkysphereDocToImagePlane,
   projectSkysphereUvToDirection,
   unwrapSkysphereProjectedX,
 } from '../canvasUi/skysphereProjection';
@@ -97,6 +99,90 @@ describe('skysphere projection', () => {
 
     expect(projected?.x).toBeCloseTo(1024, 6);
     expect(projected?.y).toBeCloseTo(512, 6);
+  });
+
+  it('roundtrips doc texels through image-plane projection', () => {
+    const source = { x: 1192, y: 472 };
+    const forward = projectSkysphereDocToImagePlane({
+      ...source,
+      angles: { yaw: Math.PI / 8, pitch: -Math.PI / 12 },
+      documentWidth: 2048,
+      documentHeight: 1024,
+    });
+
+    expect(forward.visible).toBe(true);
+
+    const inverse = projectScreenToSkysphereDoc({
+      ndcX: forward.ndcX,
+      ndcY: forward.ndcY,
+      angles: { yaw: Math.PI / 8, pitch: -Math.PI / 12 },
+      documentWidth: 2048,
+      documentHeight: 1024,
+    });
+
+    expect(inverse.x).toBeCloseTo(source.x, 0);
+    expect(inverse.y).toBeCloseTo(source.y, 0);
+  });
+
+  it('maps the front document center to image-plane center at neutral camera', () => {
+    const projected = projectSkysphereDocToImagePlane({
+      x: 1024,
+      y: 512,
+      angles: { yaw: 0, pitch: 0 },
+      documentWidth: 2048,
+      documentHeight: 1024,
+    });
+
+    expect(projected.visible).toBe(true);
+    expect(projected.x).toBeCloseTo(1024, 6);
+    expect(projected.y).toBeCloseTo(512, 6);
+  });
+
+  it('computes conservative doc bounds for a front image-plane circle', () => {
+    const bounds = computeSkysphereImageCircleDocBounds({
+      centerX: 1024,
+      centerY: 512,
+      radius: 32,
+      angles: { yaw: 0, pitch: 0 },
+      documentWidth: 2048,
+      documentHeight: 1024,
+    });
+
+    expect(bounds.width).toBeGreaterThan(32);
+    expect(bounds.width).toBeLessThan(220);
+    expect(bounds.height).toBeGreaterThan(20);
+    expect(bounds.height).toBeLessThan(220);
+    expect(bounds.wrapsSeam).toBe(false);
+    expect(bounds.coversPole).toBe(false);
+  });
+
+  it('marks seam-wrapping bounds for a circle near the left image-plane edge', () => {
+    const bounds = computeSkysphereImageCircleDocBounds({
+      centerX: 1024,
+      centerY: 448,
+      radius: 96,
+      angles: { yaw: Math.PI, pitch: 0 },
+      documentWidth: 2048,
+      documentHeight: 1024,
+    });
+
+    expect(bounds.wrapsSeam).toBe(true);
+    expect(bounds.width).toBeGreaterThan(0);
+  });
+
+  it('marks pole-covering bounds as full-width', () => {
+    const bounds = computeSkysphereImageCircleDocBounds({
+      centerX: 1024,
+      centerY: 448,
+      radius: 128,
+      angles: { yaw: 0, pitch: Math.PI / 2 - 0.02 },
+      documentWidth: 2048,
+      documentHeight: 1024,
+    });
+
+    expect(bounds.coversPole).toBe(true);
+    expect(bounds.x).toBe(0);
+    expect(bounds.width).toBe(2048);
   });
 
   it('unwraps seam-crossing x samples without a full-width jump', () => {

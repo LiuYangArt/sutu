@@ -1,6 +1,7 @@
 import { patternManager } from '@/utils/patternManager';
 import type { GPUDabParams, GPUPatternSettings } from '@/gpu/types';
 import type { TextureDabInstanceData, DabInstanceData } from '@/gpu/types';
+import { computeSkysphereProjectiveDirtyRect } from '../skysphereProjectiveBounds';
 import { extractPatternSettings, hasPatternSettingsChanged } from './utils';
 import {
   computeTextureEffectiveRadius,
@@ -40,6 +41,14 @@ interface StampHost {
   flushBatch: (deferPost?: boolean) => boolean;
   expandDirtyRectTexture: (x: number, y: number, effectiveRadius: number) => void;
   expandDirtyRect: (x: number, y: number, radius: number, hardness: number) => void;
+  expandDirtyRectForRect: (rect: {
+    left: number;
+    top: number;
+    right: number;
+    bottom: number;
+  }) => void;
+  width: number;
+  height: number;
 }
 
 const MAX_SAFE_BATCH_SIZE = 64;
@@ -192,7 +201,21 @@ export function stampStrokeAccumulatorDab(hostInput: unknown, params: GPUDabPara
     angleSin: Math.sin(angleRad),
   });
 
-  host.expandDirtyRect(params.x, params.y, radius, params.hardness);
+  if (params.surfaceMode === 'skysphere3d' && params.skysphereProjection) {
+    host.expandDirtyRectForRect(
+      computeSkysphereProjectiveDirtyRect(
+        params.x,
+        params.y,
+        radius,
+        params.hardness,
+        params.skysphereProjection,
+        host.width,
+        host.height
+      )
+    );
+  } else {
+    host.expandDirtyRect(params.x, params.y, radius, params.hardness);
+  }
   host.dabsSinceLastFlush += 1;
   if (host.instanceBuffer.count >= MAX_SAFE_BATCH_SIZE) {
     host.flushBatch(host.dualMaskActive);

@@ -278,7 +278,7 @@ export function CanvasSurface({
           className={`brush-cursor ${resolvedDomCursorPath ? 'brush-cursor--texture' : ''}`}
           style={{
             width: currentSize * displayScale,
-            height: currentSize * displayScale * (brushRoundness / 100),
+            height: currentSize * displayScale * (spherePreviewEnabled ? 1 : brushRoundness / 100),
           }}
         >
           {resolvedDomCursorPath ? (
@@ -293,7 +293,7 @@ export function CanvasSurface({
                 top: 0,
                 left: 0,
                 overflow: 'visible',
-                transform: `rotate(${brushAngle}deg)`,
+                transform: `rotate(${spherePreviewEnabled ? 0 : brushAngle}deg)`,
               }}
             >
               <path
@@ -320,7 +320,7 @@ export function CanvasSurface({
                 borderRadius: '50%',
                 border: '1px solid var(--border-strong)',
                 boxShadow: '0 0 0 1px rgba(0, 0, 0, 0.5)',
-                transform: `rotate(${brushAngle}deg)`,
+                transform: `rotate(${spherePreviewEnabled ? 0 : brushAngle}deg)`,
               }}
             />
           )}

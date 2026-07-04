@@ -1,5 +1,6 @@
 import type { GPURenderScaleMode } from '@/stores/settings';
 import type { StrokeCompositeMode } from '@/gpu/types';
+import type { Rect } from '@/utils/strokeBuffer';
 
 const FLOAT16_TO_FLOAT32_LUT = new Float32Array(65536);
 let float16LutReady = false;
@@ -42,16 +43,14 @@ export function computeAutoDownsampleDecision({
   brushHardness,
   hasTextureMainTip,
 }: AutoDownsampleDecisionInput): boolean {
-  if (mode !== 'auto') {
-    return false;
-  }
-  if (brushSize <= 300) {
-    return false;
-  }
-  if (hasTextureMainTip) {
-    return true;
-  }
+  if (mode !== 'auto') return false;
+  if (brushSize <= 300) return false;
+  if (hasTextureMainTip) return true;
   return brushHardness < 70;
+}
+
+export function hasStrokeAccumulatorRect(rect: Rect): boolean {
+  return rect.right > rect.left && rect.bottom > rect.top;
 }
 
 export function compositeStrokePixel(args: {
@@ -67,12 +66,7 @@ export function compositeStrokePixel(args: {
 }): { r: number; g: number; b: number; alpha: number } {
   const { dstR, dstG, dstB, dstAlpha, srcR, srcG, srcB, srcAlpha, mode } = args;
   if (mode === 'erase') {
-    return {
-      r: dstR,
-      g: dstG,
-      b: dstB,
-      alpha: dstAlpha * (1 - srcAlpha),
-    };
+    return { r: dstR, g: dstG, b: dstB, alpha: dstAlpha * (1 - srcAlpha) };
   }
   const outAlpha = srcAlpha + dstAlpha * (1 - srcAlpha);
   if (outAlpha <= 0) {

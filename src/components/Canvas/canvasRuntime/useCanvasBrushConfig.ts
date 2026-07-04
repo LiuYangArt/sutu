@@ -48,6 +48,8 @@ interface UseCanvasBrushConfigParams {
   dualBrush: BrushRenderConfig['dualBrush'];
   tilingEnabled: boolean;
   documentKind: DocumentKind;
+  skysphereViewMode: 'plane' | 'sphere';
+  skysphereCamera: { yaw: number; pitch: number };
   gpuDisplayActive: boolean;
   gpuSelectionPipelineV2Enabled: boolean;
   hasSelection: boolean;
@@ -104,6 +106,8 @@ export function useCanvasBrushConfig({
   dualBrush,
   tilingEnabled,
   documentKind,
+  skysphereViewMode,
+  skysphereCamera,
   gpuDisplayActive,
   gpuSelectionPipelineV2Enabled,
   hasSelection,
@@ -122,6 +126,17 @@ export function useCanvasBrushConfig({
       strokeCompositeMode = shouldPaintBackgroundColor ? 'paint' : 'erase';
       strokeColor = shouldPaintBackgroundColor ? backgroundFillColor : brushColor;
     }
+    const skysphereProjection =
+      documentKind === 'skysphere' && skysphereViewMode === 'sphere'
+        ? {
+            angles: { ...skysphereCamera },
+            documentWidth: 0,
+            documentHeight: 0,
+            surfaceWidth: 0,
+            surfaceHeight: 0,
+          }
+        : undefined;
+
     return {
       size: currentSize,
       flow: brushFlow,
@@ -164,6 +179,9 @@ export function useCanvasBrushConfig({
       dualBrush,
       tilingEnabled,
       canvasWrapMode: documentKind === 'skysphere' ? 'panoramaX' : 'tileXY',
+      surfaceMode:
+        documentKind === 'skysphere' && skysphereViewMode === 'sphere' ? 'skysphere3d' : 'plane',
+      skysphereProjection,
       strokeCompositeMode,
       selectionHandledByGpu:
         gpuDisplayActive &&
@@ -215,6 +233,8 @@ export function useCanvasBrushConfig({
     dualBrush,
     tilingEnabled,
     documentKind,
+    skysphereViewMode,
+    skysphereCamera,
     gpuDisplayActive,
     gpuSelectionPipelineV2Enabled,
     hasSelection,

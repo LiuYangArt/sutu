@@ -1,10 +1,7 @@
 // Flow/Opacity three-level brush renderer with GPU/CPU backends.
 import { useRef, useCallback, useEffect, useState } from 'react';
-import {
-  StrokeAccumulator,
-  DabParams,
-  type StrokeFinalizeDebugSnapshot,
-} from '@/utils/strokeBuffer';
+import { StrokeAccumulator, type StrokeFinalizeDebugSnapshot } from '@/utils/strokeBuffer';
+import type { DabParams } from '@/utils/strokeDabParams';
 import { DualBrushSettings, useToolStore } from '@/stores/tool';
 import {
   GPUStrokeAccumulator,
@@ -64,6 +61,7 @@ import type {
   BrushRenderConfig,
   LowPressureDabClassificationCounters,
   RenderPipelineDab,
+  SkysphereStrokeProjectionContext,
   StrokeDualBrushLockState,
   StrokeFinalizeTrigger,
   UseBrushRendererProps,
@@ -74,6 +72,24 @@ export type {
   UseBrushRendererProps,
   UseBrushRendererResult,
 } from './brushRenderer/types';
+
+function resolveSkysphereProjectionContext(
+  config: BrushRenderConfig,
+  width: number,
+  height: number
+): SkysphereStrokeProjectionContext | undefined {
+  if (config.surfaceMode !== 'skysphere3d' || !config.skysphereProjection) {
+    return undefined;
+  }
+  return {
+    angles: { ...config.skysphereProjection.angles },
+    documentWidth: width,
+    documentHeight: height,
+    surfaceWidth: width,
+    surfaceHeight: height,
+  };
+}
+
 export function useBrushRenderer({
   width,
   height,
@@ -368,6 +384,9 @@ export function useBrushRenderer({
       if (dabs.length === 0) {
         return;
       }
+      const projectionContext = resolveSkysphereProjectionContext(config, width, height);
+      const supportsProjectedParametric =
+        !projectionContext || (!config.texture && !config.dualBrushEnabled);
       const effectiveDynamics = resolveEffectiveDynamicsConfig(config);
       const effectiveShapeDynamics = effectiveDynamics.shapeDynamics;
       const effectiveTransfer = effectiveDynamics.transfer;
@@ -587,12 +606,21 @@ export function useBrushRenderer({
                 : undefined,
             baseSize: config.size,
             spacing: config.spacing,
+            surfaceMode: projectionContext && supportsProjectedParametric ? 'skysphere3d' : 'plane',
+            skysphereProjection: supportsProjectedParametric ? projectionContext : undefined,
           };
           stampDabWithTiling(dabParams, config);
         }
       }
     },
-    [backend, mapStamperPressureToBrush, resolveDabFlowAndOpacity, stampDabWithTiling]
+    [
+      backend,
+      height,
+      mapStamperPressureToBrush,
+      resolveDabFlowAndOpacity,
+      stampDabWithTiling,
+      width,
+    ]
   );
   const finalizeStrokeOnce = useCallback(
     (trigger: StrokeFinalizeTrigger): void => {

@@ -6,6 +6,8 @@ import {
   resolvePaddedCopyRectFromDirtyRect,
 } from './submit';
 
+import type { SkysphereStrokeProjectionContext } from '@/types/skysphere';
+
 interface PrimaryFlushHost {
   instanceBuffer: {
     count: number;
@@ -33,6 +35,8 @@ interface PrimaryFlushHost {
     stop: () => number;
   };
   currentRenderScale: number;
+  currentSurfaceMode: 'plane' | 'skysphere3d';
+  currentSkysphereProjection: SkysphereStrokeProjectionContext | null;
   lastPrimaryBatchRect: { left: number; top: number; right: number; bottom: number } | null;
   lastPrimaryBatchLabel: string | null;
   device: {
@@ -61,6 +65,21 @@ interface PrimaryFlushHost {
       source: GPUTexture,
       dest: GPUTexture,
       dabs: ArrayLike<unknown>,
+      patternTexture: GPUTexture | null,
+      patternSettings: unknown,
+      noiseTexture: GPUTexture,
+      noiseEnabled: boolean,
+      flowScale: number,
+      noiseSize: number,
+      noiseSizeJitter: number,
+      noiseDensityJitter: number
+    ) => boolean;
+    dispatchProjective: (
+      encoder: GPUCommandEncoder,
+      source: GPUTexture,
+      dest: GPUTexture,
+      dabs: ArrayLike<unknown>,
+      projectionContext: SkysphereStrokeProjectionContext,
       patternTexture: GPUTexture | null,
       patternSettings: unknown,
       noiseTexture: GPUTexture,
@@ -189,20 +208,38 @@ export function flushStrokeAccumulatorPrimaryBatch(
     );
   }
 
-  const success = host.computeBrushPipeline.dispatch(
-    encoder,
-    host.pingPongBuffer.source,
-    host.pingPongBuffer.dest,
-    dabs,
-    host.patternCache.getTexture(),
-    host.currentPatternSettings,
-    host.noiseTexture,
-    host.currentNoiseEnabled,
-    1.0,
-    host.currentNoiseSize,
-    host.currentNoiseSizeJitter,
-    host.currentNoiseDensityJitter
-  );
+  const dispatchProjective =
+    host.currentSurfaceMode === 'skysphere3d' && host.currentSkysphereProjection !== null;
+  const success = dispatchProjective
+    ? host.computeBrushPipeline.dispatchProjective(
+        encoder,
+        host.pingPongBuffer.source,
+        host.pingPongBuffer.dest,
+        dabs,
+        host.currentSkysphereProjection!,
+        host.patternCache.getTexture(),
+        host.currentPatternSettings,
+        host.noiseTexture,
+        host.currentNoiseEnabled,
+        1.0,
+        host.currentNoiseSize,
+        host.currentNoiseSizeJitter,
+        host.currentNoiseDensityJitter
+      )
+    : host.computeBrushPipeline.dispatch(
+        encoder,
+        host.pingPongBuffer.source,
+        host.pingPongBuffer.dest,
+        dabs,
+        host.patternCache.getTexture(),
+        host.currentPatternSettings,
+        host.noiseTexture,
+        host.currentNoiseEnabled,
+        1.0,
+        host.currentNoiseSize,
+        host.currentNoiseSizeJitter,
+        host.currentNoiseDensityJitter
+      );
   if (!success) {
     console.warn('[GPUStrokeAccumulator] Compute shader failed, requesting CPU fallback');
     host.requestCpuFallback('GPU compute unavailable (primary)');
