@@ -1,6 +1,9 @@
+import { getSkysphereTanHalfFovY, SKYSPHERE_DEFAULT_FOV_DEGREES } from '@/utils/skysphereCamera';
+
 export interface SkyspherePreviewAngles {
   yaw: number;
   pitch: number;
+  fovDegrees?: number;
 }
 
 export interface SkysphereProjectionResult {
@@ -39,7 +42,7 @@ export interface SkysphereUnwrapState {
   lastUnwrappedX: number | null;
 }
 
-export const SKYSPHERE_PREVIEW_FOV_DEGREES = 55;
+export const SKYSPHERE_PREVIEW_FOV_DEGREES = SKYSPHERE_DEFAULT_FOV_DEGREES;
 
 const HALF_PI = Math.PI / 2;
 const FULL_TURN = Math.PI * 2;
@@ -125,7 +128,7 @@ export function projectScreenToSkysphereDoc(params: {
     throw new Error('[skysphereProjection] ndcX and ndcY must be finite');
   }
 
-  const tanHalfFovY = Math.tan((SKYSPHERE_PREVIEW_FOV_DEGREES * Math.PI) / 360);
+  const tanHalfFovY = getSkysphereTanHalfFovY(angles.fovDegrees);
   const aspect = documentWidth / documentHeight;
   const localX = ndcX * tanHalfFovY * aspect;
   const localY = ndcY * tanHalfFovY;
@@ -213,7 +216,7 @@ export function projectSkysphereDocToImagePlane(params: {
   const viewY = direction.y * cosPitch + yawZ * sinPitch;
   const viewZ = -direction.y * sinPitch + yawZ * cosPitch;
 
-  const tanHalfFovY = Math.tan((SKYSPHERE_PREVIEW_FOV_DEGREES * Math.PI) / 360);
+  const tanHalfFovY = getSkysphereTanHalfFovY(angles.fovDegrees);
   const aspect = documentWidth / documentHeight;
   const ndcX = yawX / (tanHalfFovY * aspect * viewZ);
   const ndcY = viewY / (tanHalfFovY * viewZ);

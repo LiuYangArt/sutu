@@ -1,5 +1,6 @@
 import { useCallback, useMemo } from 'react';
 import type { DocumentKind, Layer } from '@/stores/document';
+import type { SkysphereCamera } from '@/stores/viewport';
 import type { ToolType } from '@/stores/tool';
 import { LOCKED_NOISE_SETTINGS } from '@/stores/tool';
 import type { BrushRenderConfig } from '../useBrushRenderer';
@@ -49,7 +50,7 @@ interface UseCanvasBrushConfigParams {
   tilingEnabled: boolean;
   documentKind: DocumentKind;
   skysphereViewMode: 'plane' | 'sphere';
-  skysphereCamera: { yaw: number; pitch: number };
+  skysphereCamera: SkysphereCamera;
   gpuDisplayActive: boolean;
   gpuSelectionPipelineV2Enabled: boolean;
   hasSelection: boolean;

@@ -1,7 +1,5 @@
-import {
-  computeSkysphereImageCircleDocBounds,
-  SKYSPHERE_PREVIEW_FOV_DEGREES,
-} from '@/components/Canvas/canvasUi/skysphereProjection';
+import { computeSkysphereImageCircleDocBounds } from '@/components/Canvas/canvasUi/skysphereProjection';
+import { getSkysphereTanHalfFovY } from '@/utils/skysphereCamera';
 import { calculateEffectiveRadius, type BoundingBox, type DabInstanceData } from './types';
 import type { SkysphereStrokeProjectionContext } from '@/types/skysphere';
 import type { Rect } from '@/utils/strokeBuffer';
@@ -48,7 +46,7 @@ export function createSkysphereProjectionUniformData(
     sinYaw: Math.sin(context.angles.yaw),
     cosPitch: Math.cos(pitch),
     sinPitch: Math.sin(pitch),
-    tanHalfFov: Math.tan((SKYSPHERE_PREVIEW_FOV_DEGREES * Math.PI) / 360),
+    tanHalfFov: getSkysphereTanHalfFovY(context.angles.fovDegrees),
     aspect: context.documentWidth / context.documentHeight,
     docWidth: context.documentWidth,
     docHeight: context.documentHeight,

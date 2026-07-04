@@ -1,4 +1,9 @@
 import { create } from 'zustand';
+import {
+  clampSkysphereFovDegrees,
+  SKYSPHERE_DEFAULT_FOV_DEGREES,
+  zoomSkysphereFovByWheelDelta,
+} from '@/utils/skysphereCamera';
 
 function resolveRenderedScale(renderedScale: number): number {
   return Number.isFinite(renderedScale) && renderedScale > 0 ? renderedScale : 1;
@@ -85,6 +90,7 @@ export type SkysphereViewMode = 'plane' | 'sphere';
 export interface SkysphereCamera {
   yaw: number;
   pitch: number;
+  fovDegrees: number;
 }
 
 function createPendingViewportLayoutState(
@@ -156,6 +162,7 @@ interface ViewportState {
   setSkysphereCamera: (
     next: SkysphereCamera | ((current: SkysphereCamera) => SkysphereCamera)
   ) => void;
+  zoomSkysphereFov: (wheelDeltaY: number) => void;
 }
 
 const ZOOM_STEP = 1.2;
@@ -172,7 +179,7 @@ export const useViewportStore = create<ViewportState>((set, get) => ({
   pendingCenteringMode: 'center',
   isPanning: false,
   skysphereViewMode: 'plane',
-  skysphereCamera: { yaw: 0, pitch: 0 },
+  skysphereCamera: { yaw: 0, pitch: 0, fovDegrees: SKYSPHERE_DEFAULT_FOV_DEGREES },
   minScale: MIN_SCALE,
   maxScale: MAX_SCALE,
 
@@ -281,7 +288,21 @@ export const useViewportStore = create<ViewportState>((set, get) => ({
     })),
 
   setSkysphereCamera: (next) =>
+    set((state) => {
+      const camera = typeof next === 'function' ? next(state.skysphereCamera) : next;
+      return {
+        skysphereCamera: {
+          ...camera,
+          fovDegrees: clampSkysphereFovDegrees(camera.fovDegrees),
+        },
+      };
+    }),
+
+  zoomSkysphereFov: (wheelDeltaY) =>
     set((state) => ({
-      skysphereCamera: typeof next === 'function' ? next(state.skysphereCamera) : next,
+      skysphereCamera: {
+        ...state.skysphereCamera,
+        fovDegrees: zoomSkysphereFovByWheelDelta(state.skysphereCamera.fovDegrees, wheelDeltaY),
+      },
     })),
 }));

@@ -4,18 +4,26 @@ interface UseCanvasWheelZoomParams {
   containerRef: RefObject<HTMLDivElement | null>;
   zoomIn: (centerX?: number, centerY?: number) => void;
   zoomOut: (centerX?: number, centerY?: number) => void;
+  zoomSkysphereFov: (wheelDeltaY: number) => void;
+  isSkysphereSphereView: boolean;
 }
 
 export function useCanvasWheelZoom({
   containerRef,
   zoomIn,
   zoomOut,
+  zoomSkysphereFov,
+  isSkysphereSphereView,
 }: UseCanvasWheelZoomParams): void {
   const handleWheel = useCallback(
     (event: WheelEvent) => {
       event.preventDefault();
       const container = containerRef.current;
       if (!container) return;
+      if (isSkysphereSphereView) {
+        zoomSkysphereFov(event.deltaY);
+        return;
+      }
       const rect = container.getBoundingClientRect();
       const centerX = event.clientX - rect.left;
       const centerY = event.clientY - rect.top;
@@ -25,7 +33,7 @@ export function useCanvasWheelZoom({
         zoomOut(centerX, centerY);
       }
     },
-    [containerRef, zoomIn, zoomOut]
+    [containerRef, isSkysphereSphereView, zoomIn, zoomOut, zoomSkysphereFov]
   );
 
   useEffect(() => {

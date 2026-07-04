@@ -48,6 +48,25 @@ describe('skysphere projection', () => {
     expect(pitched.y).toBeGreaterThan(512);
   });
 
+  it('uses camera FOV for screen projection scale', () => {
+    const narrow = projectScreenToSkysphereDoc({
+      ndcX: 1,
+      ndcY: 0,
+      angles: { yaw: 0, pitch: 0, fovDegrees: 30 },
+      documentWidth: 2048,
+      documentHeight: 1024,
+    });
+    const wide = projectScreenToSkysphereDoc({
+      ndcX: 1,
+      ndcY: 0,
+      angles: { yaw: 0, pitch: 0, fovDegrees: 90 },
+      documentWidth: 2048,
+      documentHeight: 1024,
+    });
+
+    expect(wide.x - 1024).toBeGreaterThan(narrow.x - 1024);
+  });
+
   it('keeps projected uv inside document bounds', () => {
     const samples = [
       { ndcX: -1, ndcY: -1 },

@@ -3,6 +3,7 @@ export type StrokeSurfaceMode = 'plane' | 'skysphere3d';
 export interface SkysphereAngles {
   yaw: number;
   pitch: number;
+  fovDegrees?: number;
 }
 
 export interface SkysphereStrokeProjectionContext {
@@ -22,6 +23,7 @@ export function areSkysphereProjectionContextsEqual(
   return (
     a.angles.yaw === b.angles.yaw &&
     a.angles.pitch === b.angles.pitch &&
+    a.angles.fovDegrees === b.angles.fovDegrees &&
     a.documentWidth === b.documentWidth &&
     a.documentHeight === b.documentHeight &&
     a.surfaceWidth === b.surfaceWidth &&

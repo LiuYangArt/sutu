@@ -1,5 +1,6 @@
 import { GPUContext } from '@/gpu/context';
-import { SKYSPHERE_PREVIEW_FOV_DEGREES, type SkyspherePreviewAngles } from './skysphereProjection';
+import { getSkysphereTanHalfFovY } from '@/utils/skysphereCamera';
+import type { SkyspherePreviewAngles } from './skysphereProjection';
 
 export const SKYSPHERE_MESH_LONGITUDE_SEGMENTS = 128;
 export const SKYSPHERE_MESH_LATITUDE_SEGMENTS = 64;
@@ -367,7 +368,7 @@ export class SkysphereMeshPreviewRenderer {
   }
 
   private writeUniforms(angles: SkyspherePreviewAngles, aspect: number): void {
-    const tanHalfFovY = Math.tan((SKYSPHERE_PREVIEW_FOV_DEGREES * Math.PI) / 360);
+    const tanHalfFovY = getSkysphereTanHalfFovY(angles.fovDegrees);
     const uniforms = new Float32Array(UNIFORM_FLOATS);
     uniforms[0] = Math.cos(angles.yaw);
     uniforms[1] = Math.sin(angles.yaw);

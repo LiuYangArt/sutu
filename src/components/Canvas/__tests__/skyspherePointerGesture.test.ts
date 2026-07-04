@@ -40,7 +40,7 @@ describe('skysphere pointer gestures', () => {
 
   it('rotates the shared skysphere camera from right-drag deltas', () => {
     useViewportStore.setState({
-      skysphereCamera: { yaw: 0, pitch: 0 },
+      skysphereCamera: { yaw: 0, pitch: 0, fovDegrees: 55 },
       skysphereViewMode: 'sphere',
     });
 
@@ -49,6 +49,7 @@ describe('skysphere pointer gestures', () => {
     const camera = useViewportStore.getState().skysphereCamera;
     expect(camera.yaw).toBeCloseTo(0.06, 6);
     expect(camera.pitch).toBeCloseTo(-0.03, 6);
+    expect(camera.fovDegrees).toBe(55);
   });
 
   it('uses the configured right-click drag threshold before orbiting', () => {
@@ -60,7 +61,7 @@ describe('skysphere pointer gestures', () => {
       },
     }));
     useViewportStore.setState({
-      skysphereCamera: { yaw: 0, pitch: 0 },
+      skysphereCamera: { yaw: 0, pitch: 0, fovDegrees: 55 },
       skysphereViewMode: 'sphere',
     });
 

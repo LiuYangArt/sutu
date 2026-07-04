@@ -33,6 +33,7 @@ export function dispatchPointerGestureCommand(commandId: string): boolean {
 
 export function rotateSkysphereCameraByClientDelta(deltaX: number, deltaY: number): void {
   useViewportStore.getState().setSkysphereCamera((current) => ({
+    ...current,
     yaw: current.yaw + deltaX * SKYSPHERE_ORBIT_SENSITIVITY,
     pitch: clampSkyspherePitch(current.pitch + deltaY * SKYSPHERE_ORBIT_SENSITIVITY),
   }));

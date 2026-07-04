@@ -14,7 +14,7 @@ describe('ViewportStore', () => {
       pendingCenteringMode: 'center',
       isPanning: false,
       skysphereViewMode: 'plane',
-      skysphereCamera: { yaw: 0, pitch: 0 },
+      skysphereCamera: { yaw: 0, pitch: 0, fovDegrees: 55 },
     });
   });
 
@@ -224,14 +224,34 @@ describe('ViewportStore', () => {
     it('stores sphere preview camera angles', () => {
       const store = useViewportStore.getState();
 
-      store.setSkysphereCamera({ yaw: 1.25, pitch: -0.5 });
-      expect(useViewportStore.getState().skysphereCamera).toEqual({ yaw: 1.25, pitch: -0.5 });
+      store.setSkysphereCamera({ yaw: 1.25, pitch: -0.5, fovDegrees: 40 });
+      expect(useViewportStore.getState().skysphereCamera).toEqual({
+        yaw: 1.25,
+        pitch: -0.5,
+        fovDegrees: 40,
+      });
 
       store.setSkysphereCamera((current) => ({
+        ...current,
         yaw: current.yaw + 0.25,
         pitch: current.pitch,
       }));
-      expect(useViewportStore.getState().skysphereCamera).toEqual({ yaw: 1.5, pitch: -0.5 });
+      expect(useViewportStore.getState().skysphereCamera).toEqual({
+        yaw: 1.5,
+        pitch: -0.5,
+        fovDegrees: 40,
+      });
+    });
+
+    it('zooms sphere preview FOV from wheel deltas', () => {
+      const store = useViewportStore.getState();
+
+      store.setSkysphereCamera({ yaw: 0, pitch: 0, fovDegrees: 55 });
+      store.zoomSkysphereFov(-120);
+      expect(useViewportStore.getState().skysphereCamera.fovDegrees).toBeLessThan(55);
+
+      store.zoomSkysphereFov(100000);
+      expect(useViewportStore.getState().skysphereCamera.fovDegrees).toBe(100);
     });
   });
 
