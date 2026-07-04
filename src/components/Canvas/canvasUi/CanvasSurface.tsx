@@ -155,6 +155,7 @@ export function CanvasSurface({
   t,
 }: CanvasSurfaceProps) {
   const setSkysphereViewMode = useViewportStore((s) => s.setSkysphereViewMode);
+  const skysphereCamera = useViewportStore((s) => s.skysphereCamera);
   const spherePreviewEnabled = documentKind === 'skysphere' && skysphereViewMode === 'sphere';
   const tilingPreviewDisplaySize = getTilingPreviewDisplaySize({
     width,
@@ -200,6 +201,15 @@ export function CanvasSurface({
           offsetY={offsetY}
           latchedFillPreview={pendingSelectionAutoFillPreview}
           hideExistingPaths={spherePreviewEnabled}
+          skysphereProjection={
+            spherePreviewEnabled
+              ? {
+                  angles: skysphereCamera,
+                  documentWidth: width,
+                  documentHeight: height,
+                }
+              : null
+          }
         />
       ) : null}
       <TransformOverlay
