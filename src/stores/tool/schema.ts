@@ -302,8 +302,8 @@ export interface ToolState {
   clearBrushTexture: () => void;
   setTilingEnabled: (enabled: boolean) => void;
   toggleTiling: () => void;
-  setTilingPreviewEnabled: (enabled: boolean) => void;
-  toggleTilingPreview: () => void;
+  setTilingPreviewEnabled: (enabled: boolean, tilingActiveOverride?: boolean) => void;
+  toggleTilingPreview: (tilingActiveOverride?: boolean) => void;
   setGpuTilingPreviewRuntimeSupport: (
     supported: boolean,
     maxCanvasDimension: number | null

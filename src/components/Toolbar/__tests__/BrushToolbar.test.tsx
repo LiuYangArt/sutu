@@ -116,6 +116,24 @@ describe('BrushToolbar', () => {
     );
     expect(screen.getByRole('button', { name: 'Preview horizontal seam' })).not.toBeDisabled();
   });
+  it('toggles skysphere seam preview while tiling is forced active', () => {
+    useDocumentStore.setState((state) => ({
+      ...state,
+      metadata: { documentKind: 'skysphere' },
+    }));
+    useToolStore.setState((state) => ({
+      ...state,
+      tilingEnabled: false,
+      tilingPreviewEnabled: false,
+      gpuTilingPreviewSupported: true,
+    }));
+
+    render(<BrushToolbar />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Preview horizontal seam' }));
+
+    expect(useToolStore.getState().tilingPreviewEnabled).toBe(true);
+  });
 
   it('blocks tiling preview when runtime support reports the canvas is too large', () => {
     useToolStore.setState((state) => ({

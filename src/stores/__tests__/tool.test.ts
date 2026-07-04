@@ -165,6 +165,15 @@ describe('ToolStore', () => {
       expect(state.tilingEnabled).toBe(true);
       expect(state.tilingPreviewEnabled).toBe(true);
     });
+    it('allows preview toggles when an external mode forces tiling active', () => {
+      const store = useToolStore.getState();
+
+      store.toggleTilingPreview(true);
+      expect(useToolStore.getState().tilingPreviewEnabled).toBe(true);
+
+      store.setTilingPreviewEnabled(false, true);
+      expect(useToolStore.getState().tilingPreviewEnabled).toBe(false);
+    });
   });
 
   describe('line mode', () => {

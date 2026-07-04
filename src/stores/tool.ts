@@ -210,13 +210,14 @@ export const useToolStore = create<ToolState>()(
             tilingEnabled: !state.tilingEnabled,
             tilingPreviewEnabled: state.tilingPreviewEnabled,
           })),
-        setTilingPreviewEnabled: (enabled) =>
+        setTilingPreviewEnabled: (enabled, tilingActiveOverride = false) =>
           set((state) => ({
-            tilingPreviewEnabled: state.tilingEnabled ? enabled : false,
+            tilingPreviewEnabled: state.tilingEnabled || tilingActiveOverride ? enabled : false,
           })),
-        toggleTilingPreview: () =>
+        toggleTilingPreview: (tilingActiveOverride = false) =>
           set((state) => ({
-            tilingPreviewEnabled: state.tilingEnabled ? !state.tilingPreviewEnabled : false,
+            tilingPreviewEnabled:
+              state.tilingEnabled || tilingActiveOverride ? !state.tilingPreviewEnabled : false,
           })),
         setGpuTilingPreviewRuntimeSupport: (supported, maxCanvasDimension) =>
           set({

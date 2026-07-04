@@ -191,7 +191,7 @@ export function BrushToolbar(): JSX.Element {
       );
       return;
     }
-    toggleTilingPreview();
+    toggleTilingPreview(isSkysphereDocument);
   }
 
   return (
