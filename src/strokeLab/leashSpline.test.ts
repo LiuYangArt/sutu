@@ -18,7 +18,7 @@ function baseSettings(
     outputSpacingCanvas: 1,
     dwellSpeedThresholdCanvas: 12,
     dwellActivationSeconds: 0.1,
-    dwellCatchUpTau: 0.18,
+    dwellCatchUpTau: 0.1,
     ...overrides,
   };
 }

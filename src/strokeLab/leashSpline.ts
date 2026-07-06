@@ -240,6 +240,7 @@ export class LeashSplineStrokeSmoother {
   private distanceSinceLastControl = 0;
   private residualSum: Vec2 = { x: 0, y: 0 };
   private residualCount = 0;
+  private prevExpressionOffset: Vec2 = { x: 0, y: 0 };
 
   private latestRawSample: SmootherInputSample | null = null;
   private prevRawSample: SmootherInputSample | null = null;
@@ -262,6 +263,7 @@ export class LeashSplineStrokeSmoother {
     this.distanceSinceLastControl = 0;
     this.residualSum = { x: 0, y: 0 };
     this.residualCount = 0;
+    this.prevExpressionOffset = { x: 0, y: 0 };
     this.latestRawSample = null;
     this.prevRawSample = null;
     this.recentRawVelocity = { x: 0, y: 0 };
@@ -386,9 +388,7 @@ export class LeashSplineStrokeSmoother {
 
     let advanced = false;
     if (amount > 0 && rawDt !== null && instantSpeed !== null) {
-      const isDwellCandidate =
-        instantSpeed < settings.dwellSpeedThresholdCanvas ||
-        this.smoothedRawSpeed < settings.dwellSpeedThresholdCanvas;
+      const isDwellCandidate = this.smoothedRawSpeed < settings.dwellSpeedThresholdCanvas;
       if (isDwellCandidate) {
         this.dwellSeconds += rawDt;
       } else {
@@ -396,7 +396,7 @@ export class LeashSplineStrokeSmoother {
         this.dwellPinned = false;
       }
 
-      if (this.dwellSeconds > 0 && !this.dwellPinned) {
+      if (this.dwellSeconds >= settings.dwellActivationSeconds && !this.dwellPinned) {
         this.advanceAndEmit(before, after, filtered, settings);
         advanced = true;
 
@@ -409,10 +409,9 @@ export class LeashSplineStrokeSmoother {
         this.leashPressure = mix(this.leashPressure, filtered.pressure, 0.3);
         this.advanceAndEmit(vBefore, this.leashPoint, filtered, settings);
 
-        if (
-          this.dwellSeconds >= settings.dwellActivationSeconds &&
-          distance(this.leashPoint, filtered.position) <= 0.5
-        ) {
+        if (distance(this.leashPoint, filtered.position) <= 1.5) {
+          // Intentional dwell: snap V onto the pen and pin the corner anchor exactly.
+          this.leashPoint = { x: filtered.position.x, y: filtered.position.y };
           const last = this.controls[this.controls.length - 1]!;
           if (distance(last, this.leashPoint) >= 0.01) {
             this.emitControlPointAt({ ...this.leashPoint }, filtered, settings);
@@ -534,8 +533,16 @@ export class LeashSplineStrokeSmoother {
         x: residual.x - forward.x * dotValue,
         y: residual.y - forward.y * dotValue,
       };
-      const budget = expression * settings.leashRadiusCanvas * (1 - 0.5 * amount);
-      offset = clampVectorLength(lateral, Math.max(0, budget));
+      const budget = expression * (1 - 0.5 * amount) * 0.6 * settings.controlSpacingCanvas;
+      const reliability = this.residualCount / (this.residualCount + 3);
+      const target = clampVectorLength(
+        { x: lateral.x * reliability, y: lateral.y * reliability },
+        Math.max(0, budget)
+      );
+      offset = {
+        x: mix(this.prevExpressionOffset.x, target.x, 0.35),
+        y: mix(this.prevExpressionOffset.y, target.y, 0.35),
+      };
     }
     this.controls.push({
       x: emitPos.x + offset.x,
@@ -543,6 +550,7 @@ export class LeashSplineStrokeSmoother {
       pressure: this.leashPressure,
     });
     this.lastControlEmitPos = { ...emitPos };
+    this.prevExpressionOffset = { ...offset };
     this.residualSum = { x: 0, y: 0 };
     this.residualCount = 0;
   }

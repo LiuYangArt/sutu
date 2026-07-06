@@ -68,7 +68,7 @@ export function LeashSplineLab(): JSX.Element {
       outputSpacingCanvas: Math.max(0.5, brushSizeCanvasPx * 0.06),
       dwellSpeedThresholdCanvas: 12 * canvasUnitsPerScreenPx,
       dwellActivationSeconds: 0.1,
-      dwellCatchUpTau: 0.18,
+      dwellCatchUpTau: 0.1,
     };
   }, [
     stabilizationAmount,
