@@ -1,7 +1,7 @@
 # iPad Motion Filtering Stroke Plan
 
 **Date**: 2026-05-28
-**Status**: Research / redesign plan. The first implementation was reverted because the stroke feel was poor.
+**Status**: Superseded. The "Revised Direction" (fit-curve tail refit) was implemented as `TailFrozenBezierStrokeSmoother` and produced severe tail jitter on device. The replacement plan is `docs/plans/2026-07-06-ipad-leash-spline-stroke-stabilization-plan.md`. Keep this document only for Procreate semantics research (`## Procreate Baseline`) and rendering constraints; do NOT implement from the "Revised Direction" section.
 **Scope**: iPad native Apple Pencil stroke smoothing for hardware-like diagonal stair jitter.
 
 ## Goal
