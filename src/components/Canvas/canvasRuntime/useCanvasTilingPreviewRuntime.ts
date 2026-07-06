@@ -1,5 +1,9 @@
 import { useCallback, useEffect, type MutableRefObject, type RefObject } from 'react';
-import { drawTilingPreviewFrame, resizeTilingPreviewCanvas } from '../tilingPreview';
+import {
+  drawTilingPreviewFrame,
+  resizeTilingPreviewCanvas,
+  type TilingPreviewLayout,
+} from '../tilingPreview';
 import {
   TILING_PREVIEW_ACTIVE_INTERVAL_MS,
   TILING_PREVIEW_FRAME_BUDGET_MS,
@@ -26,6 +30,7 @@ interface UseCanvasTilingPreviewRuntimeParams {
   requestTilingPreviewRefreshRef: MutableRefObject<(mode?: TilingPreviewMode) => void>;
   resolveGpuTilingPreviewEnabled: (mode?: TilingPreviewMode) => boolean;
   compositeAndRender: (options?: CompositeRenderOptions) => void;
+  tilingPreviewLayout: TilingPreviewLayout;
 }
 
 export function useCanvasTilingPreviewRuntime({
@@ -45,6 +50,7 @@ export function useCanvasTilingPreviewRuntime({
   requestTilingPreviewRefreshRef,
   resolveGpuTilingPreviewEnabled,
   compositeAndRender,
+  tilingPreviewLayout,
 }: UseCanvasTilingPreviewRuntimeParams): void {
   const clearTilingPreviewCanvas = useCallback((): void => {
     const previewCanvas = tilingPreviewCanvasRef.current;
@@ -100,13 +106,14 @@ export function useCanvasTilingPreviewRuntime({
       }
       const ctx = previewCanvas.getContext('2d');
       if (!ctx) return false;
-      resizeTilingPreviewCanvas(previewCanvas, width, height);
+      resizeTilingPreviewCanvas(previewCanvas, width, height, tilingPreviewLayout);
       const startMs = performance.now();
       drawTilingPreviewFrame({
         ctx,
         source: sourceCanvas,
         width,
         height,
+        layout: tilingPreviewLayout,
       });
       const elapsedMs = performance.now() - startMs;
       if (mode === 'normal' && drawing) {
@@ -133,6 +140,7 @@ export function useCanvasTilingPreviewRuntime({
       resolveGpuTilingPreviewEnabled,
       tilingPreviewActive,
       tilingPreviewCanvasRef,
+      tilingPreviewLayout,
       tilingPreviewOverBudgetStreakRef,
       tilingPreviewStrokeEndOnlyRef,
       width,
@@ -163,6 +171,12 @@ export function useCanvasTilingPreviewRuntime({
   useEffect(() => {
     requestTilingPreviewRefreshRef.current = requestTilingPreviewRefresh;
   }, [requestTilingPreviewRefresh, requestTilingPreviewRefreshRef]);
+
+  useEffect(() => {
+    if (gpuDisplayActive) {
+      requestTilingPreviewRefresh('force');
+    }
+  }, [gpuDisplayActive, requestTilingPreviewRefresh, tilingPreviewLayout, tilingPreviewActive]);
 
   const cancelTilingPreviewRafs = useCallback(() => {
     if (tilingPreviewLoopRafRef.current !== null) {

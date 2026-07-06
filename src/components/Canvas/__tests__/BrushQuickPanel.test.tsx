@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { BrushQuickPanel } from '../BrushQuickPanel';
 import { useToolStore } from '@/stores/tool';
 import { useBrushLibraryStore, type BrushLibraryPreset } from '@/stores/brushLibrary';
+import { useUiInteractionStore } from '@/stores/uiInteraction';
 import { DEFAULT_ROUND_BRUSH } from '@/components/BrushPanel/types';
 
 function createPreset(id: string, name: string, group: string | null): BrushLibraryPreset {
@@ -30,6 +31,7 @@ function seedToolStore(): void {
 describe('BrushQuickPanel', () => {
   beforeEach(() => {
     seedToolStore();
+    useUiInteractionStore.getState().resetCanvasInputLock();
   });
 
   it('filters presets with local search and applies selected preset', () => {
@@ -175,6 +177,47 @@ describe('BrushQuickPanel', () => {
       expect(softButton.className).not.toContain('selected');
       expect(hardButton.className).toContain('selected');
     });
+  });
+
+  it('locks canvas input while interacting with the quick panel and releases on pointer end', () => {
+    useBrushLibraryStore.setState((state) => ({
+      ...state,
+      presets: [createPreset('soft-round', 'Soft Round', 'Basics')],
+      groups: [{ name: 'Basics', presetIds: ['soft-round'] }],
+      selectedPresetByTool: { brush: null, eraser: null },
+      searchQuery: '',
+      isLoading: false,
+      error: null,
+      loadLibrary: vi.fn(),
+      applyPresetById: vi.fn(),
+      clearError: vi.fn(),
+    }));
+
+    const { container } = render(
+      <BrushQuickPanel isOpen anchorX={220} anchorY={180} onRequestClose={vi.fn()} />
+    );
+
+    const panel = container.querySelector('.brush-quick-panel') as HTMLDivElement;
+    expect(panel).toBeTruthy();
+    expect(useUiInteractionStore.getState().isCanvasInputLocked).toBe(false);
+
+    fireEvent.pointerDown(panel, {
+      pointerId: 41,
+      button: 0,
+      buttons: 1,
+      clientX: 240,
+      clientY: 200,
+    });
+    expect(useUiInteractionStore.getState().isCanvasInputLocked).toBe(true);
+
+    fireEvent.pointerUp(panel, {
+      pointerId: 41,
+      button: 0,
+      buttons: 0,
+      clientX: 240,
+      clientY: 200,
+    });
+    expect(useUiInteractionStore.getState().isCanvasInputLocked).toBe(false);
   });
 
   it('closes on Escape and outside pointerdown', () => {

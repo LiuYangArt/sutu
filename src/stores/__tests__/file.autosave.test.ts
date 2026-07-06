@@ -48,6 +48,7 @@ type ExportWindow = Window & {
   __getFlattenedImageBytes?: () => Promise<number[] | undefined>;
   __getLayerImageBytes?: (layerId: string) => Promise<number[] | undefined>;
   __getLayerBitmapRevision?: (layerId: string) => number | undefined;
+  __prepareCanvasSnapshot?: () => Promise<void>;
 };
 
 function createLoadedProject() {
@@ -219,6 +220,7 @@ describe('file store autosave and startup restore', () => {
     >;
     exportWindow.__getLayerImageBytes = vi.fn().mockResolvedValue(undefined);
     exportWindow.__getLayerBitmapRevision = vi.fn().mockReturnValue(0);
+    exportWindow.__prepareCanvasSnapshot = vi.fn(async () => undefined);
 
     useFileStore.getState().reset();
     useToastStore.setState({ toasts: [] });
@@ -507,6 +509,34 @@ describe('file store autosave and startup restore', () => {
     expect(useDocumentStore.getState().isDirty).toBe(true);
   });
 
+  it('force saves a clean desktop canvas for exit recovery', async () => {
+    useDocumentStore.setState({
+      width: 777,
+      height: 555,
+      dpi: 72,
+      layers: [],
+      filePath: null,
+      fileFormat: null,
+      isDirty: false,
+    });
+
+    const saved = await useFileStore.getState().runAutoSaveTick('beforeunload', true);
+
+    expect(saved).toBe(true);
+    expect((window as ExportWindow).__prepareCanvasSnapshot).toHaveBeenCalledTimes(1);
+    const saveCalls = getInvokeCalls('save_workspace_checkpoint');
+    expect(saveCalls.length).toBe(1);
+    expect(saveCalls[0]?.[1]).toMatchObject({
+      request: {
+        reason: 'autosave',
+        clearRecoverable: false,
+        project: {
+          width: 777,
+          height: 555,
+        },
+      },
+    });
+  });
   it('surfaces desktop workspace autosave failures without falling back to file overwrite', async () => {
     useDocumentStore.setState({
       isDirty: true,
@@ -548,6 +578,40 @@ describe('file store autosave and startup restore', () => {
     expect(useFileStore.getState().error).toContain('workspace db locked');
   });
 
+  it('restores desktop workspace recovery even when startup toggle is disabled', async () => {
+    useSettingsStore.setState((state) => ({
+      ...state,
+      general: {
+        ...state.general,
+        openLastFileOnStartup: false,
+      },
+    }));
+
+    coreMocks.invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'load_workspace_recovery') {
+        return {
+          checkpointId: 'ws_checkpoint_restore',
+          reason: 'autosave',
+          createdAtMs: 1234,
+          sourceFilePath: null,
+          sourceFormatHint: null,
+          project: createLoadedProject(),
+        };
+      }
+      if (cmd === 'list_workspace_checkpoints') return [];
+      if (cmd === 'load_workspace_checkpoint') return null;
+      if (cmd === 'report_benchmark') return null;
+      return null;
+    });
+
+    const restored = await useFileStore.getState().restoreOnStartup();
+
+    expect(restored).toBe(true);
+    expect(getInvokeCalls('load_workspace_recovery').length).toBe(1);
+    expect(useDocumentStore.getState().width).toBe(800);
+    expect(useDocumentStore.getState().height).toBe(600);
+    expect(useDocumentStore.getState().isDirty).toBe(true);
+  });
   it('restores desktop workspace recovery first and keeps unsynced edits dirty', async () => {
     coreMocks.invoke.mockImplementation(async (cmd: string, payload?: Record<string, unknown>) => {
       if (cmd === 'load_workspace_recovery') {

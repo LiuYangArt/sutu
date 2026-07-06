@@ -20,8 +20,9 @@ export { BaseDirectory, type UnlistenFn };
 let cachedAdapter: typeof tauriPlatformAdapter | typeof webPlatformAdapter | null = null;
 
 export function getPlatformAdapter() {
-  if (cachedAdapter) return cachedAdapter;
-  cachedAdapter = getRuntimeKind() === 'tauri' ? tauriPlatformAdapter : webPlatformAdapter;
+  const runtime = getRuntimeKind();
+  if (cachedAdapter?.runtime === runtime) return cachedAdapter;
+  cachedAdapter = runtime === 'tauri' ? tauriPlatformAdapter : webPlatformAdapter;
   return cachedAdapter;
 }
 

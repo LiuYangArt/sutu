@@ -1,5 +1,5 @@
 import { Suspense, type ReactNode } from 'react';
-import type { ResizeCanvasOptions } from '@/stores/document';
+import type { DocumentKind, ResizeCanvasOptions } from '@/stores/document';
 import type { NewFileCreateValues } from '@/components/NewFilePanel';
 import {
   LazyAppDeferredPanels,
@@ -8,6 +8,7 @@ import {
   LazyPanelLayer,
   LazyToastLayer,
 } from './appLazyComponents';
+import { FileOpenProgressOverlay } from './FileOpenProgressOverlay';
 
 interface AppOverlaysProps {
   showPatternLibrary: boolean;
@@ -21,6 +22,8 @@ interface AppOverlaysProps {
   showUnsavedChangesDialog: boolean;
   setShowUnsavedChangesDialog: (value: boolean | ((previous: boolean) => boolean)) => void;
   showNewFilePanel: boolean;
+  pendingNewDocumentKind: DocumentKind;
+  setPendingNewDocumentKind: (value: DocumentKind) => void;
   setShowNewFilePanel: (value: boolean | ((previous: boolean) => boolean)) => void;
   showArtboardNewCanvasPanel: boolean;
   setShowArtboardNewCanvasPanel: (value: boolean | ((previous: boolean) => boolean)) => void;
@@ -46,6 +49,7 @@ function LazyOverlaySlot({ children }: LazyOverlaySlotProps): JSX.Element {
 export function AppOverlays(props: AppOverlaysProps): JSX.Element {
   return (
     <>
+      <FileOpenProgressOverlay />
       <LazyOverlaySlot>
         <LazyPanelLayer />
       </LazyOverlaySlot>

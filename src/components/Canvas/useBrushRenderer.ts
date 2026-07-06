@@ -1,10 +1,7 @@
 // Flow/Opacity three-level brush renderer with GPU/CPU backends.
 import { useRef, useCallback, useEffect, useState } from 'react';
-import {
-  StrokeAccumulator,
-  DabParams,
-  type StrokeFinalizeDebugSnapshot,
-} from '@/utils/strokeBuffer';
+import { StrokeAccumulator, type StrokeFinalizeDebugSnapshot } from '@/utils/strokeBuffer';
+import type { DabParams } from '@/utils/strokeDabParams';
 import { DualBrushSettings, useToolStore } from '@/stores/tool';
 import {
   GPUStrokeAccumulator,
@@ -64,6 +61,7 @@ import type {
   BrushRenderConfig,
   LowPressureDabClassificationCounters,
   RenderPipelineDab,
+  SkysphereStrokeProjectionContext,
   StrokeDualBrushLockState,
   StrokeFinalizeTrigger,
   UseBrushRendererProps,
@@ -74,6 +72,24 @@ export type {
   UseBrushRendererProps,
   UseBrushRendererResult,
 } from './brushRenderer/types';
+
+function resolveSkysphereProjectionContext(
+  config: BrushRenderConfig,
+  width: number,
+  height: number
+): SkysphereStrokeProjectionContext | undefined {
+  if (config.surfaceMode !== 'skysphere3d' || !config.skysphereProjection) {
+    return undefined;
+  }
+  return {
+    angles: { ...config.skysphereProjection.angles },
+    documentWidth: width,
+    documentHeight: height,
+    surfaceWidth: width,
+    surfaceHeight: height,
+  };
+}
+
 export function useBrushRenderer({
   width,
   height,
@@ -264,14 +280,19 @@ export function useBrushRenderer({
     [backend]
   );
   const stampDabWithTiling = useCallback(
-    (dabParams: DabParams, tilingEnabled: boolean): void => {
+    (dabParams: DabParams, config: BrushRenderConfig): void => {
+      if (config.surfaceMode === 'skysphere3d') {
+        stampDabToBackend(dabParams);
+        return;
+      }
       const targets = computeTilingReplicaPositions({
         x: dabParams.x,
         y: dabParams.y,
         radius: resolveTilingRadius(dabParams.size),
         width,
         height,
-        enabled: tilingEnabled,
+        enabled: config.tilingEnabled === true || config.canvasWrapMode === 'panoramaX',
+        wrapMode: config.canvasWrapMode,
       });
       for (const target of targets) {
         stampDabToBackend({
@@ -288,7 +309,7 @@ export function useBrushRenderer({
       dabs: Array<{ x: number; y: number }>,
       secondarySize: number,
       dualBrushSettings: DualBrushSettings,
-      tilingEnabled: boolean,
+      config: BrushRenderConfig,
       random: RandomFn
     ): void => {
       for (const secDab of dabs) {
@@ -302,25 +323,32 @@ export function useBrushRenderer({
           );
         }
         prevSecondaryDabPosRef.current = { x: secDab.x, y: secDab.y };
-        const targets = computeTilingReplicaPositions({
-          x: secDab.x,
-          y: secDab.y,
-          radius: resolveTilingRadius(secondarySize),
-          width,
-          height,
-          enabled: tilingEnabled,
-        });
+        const targets =
+          config.surfaceMode === 'skysphere3d'
+            ? [{ x: secDab.x, y: secDab.y }]
+            : computeTilingReplicaPositions({
+                x: secDab.x,
+                y: secDab.y,
+                radius: resolveTilingRadius(secondarySize),
+                width,
+                height,
+                enabled: config.tilingEnabled === true || config.canvasWrapMode === 'panoramaX',
+                wrapMode: config.canvasWrapMode,
+              });
         const secondaryDirectionRad = (secondaryDirection * Math.PI) / 180;
         for (const target of targets) {
           if (backend === 'gpu' && gpuBufferRef.current) {
-            gpuBufferRef.current.stampSecondaryDab(
-              target.x,
-              target.y,
-              secondarySize,
-              dualBrushSettings,
-              secondaryDirectionRad,
-              random
-            );
+            const projectionContext = resolveSkysphereProjectionContext(config, width, height);
+            gpuBufferRef.current.stampSecondaryDab({
+              x: target.x,
+              y: target.y,
+              size: secondarySize,
+              dualBrush: dualBrushSettings,
+              strokeAngle: secondaryDirectionRad,
+              random,
+              surfaceMode: projectionContext ? 'skysphere3d' : 'plane',
+              skysphereProjection: projectionContext,
+            });
           } else {
             const cpuBuffer = ensureCPUBuffer();
             cpuBuffer.stampSecondaryDab(
@@ -366,6 +394,7 @@ export function useBrushRenderer({
       if (dabs.length === 0) {
         return;
       }
+      const projectionContext = resolveSkysphereProjectionContext(config, width, height);
       const effectiveDynamics = resolveEffectiveDynamicsConfig(config);
       const effectiveShapeDynamics = effectiveDynamics.shapeDynamics;
       const effectiveTransfer = effectiveDynamics.transfer;
@@ -381,7 +410,6 @@ export function useBrushRenderer({
         config.colorDynamicsEnabled &&
         config.colorDynamics &&
         isColorDynamicsActive(config.colorDynamics);
-      const tilingEnabled = config.tilingEnabled === true;
       const colorDynamicsApplyPerTip = config.colorDynamics?.applyPerTip !== false;
       let strokeColorJitterSample: ColorJitterSample | undefined;
       if (useColorDynamics && !colorDynamicsApplyPerTip) {
@@ -586,12 +614,21 @@ export function useBrushRenderer({
                 : undefined,
             baseSize: config.size,
             spacing: config.spacing,
+            surfaceMode: projectionContext ? 'skysphere3d' : 'plane',
+            skysphereProjection: projectionContext,
           };
-          stampDabWithTiling(dabParams, tilingEnabled);
+          stampDabWithTiling(dabParams, config);
         }
       }
     },
-    [backend, mapStamperPressureToBrush, resolveDabFlowAndOpacity, stampDabWithTiling]
+    [
+      backend,
+      height,
+      mapStamperPressureToBrush,
+      resolveDabFlowAndOpacity,
+      stampDabWithTiling,
+      width,
+    ]
   );
   const finalizeStrokeOnce = useCallback(
     (trigger: StrokeFinalizeTrigger): void => {

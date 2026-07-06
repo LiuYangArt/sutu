@@ -43,10 +43,12 @@ import {
 import {
   blendLayerIntoCurrent,
   drawDisplayTileInstances,
+  resolveTilingPreviewCellOffsets,
   renderCompositePass,
   resolveBelowCompositeTile,
   resolveLayerTileRef,
   type GpuCanvasRendererCompositeContext,
+  type TilingPreviewLayout,
 } from './gpuCanvasRendererComposite';
 import {
   createRendererUniformBuffer,
@@ -121,6 +123,7 @@ interface RenderLayerStackGradientPreviewFrameParams {
   activeLayerId: string | null;
   gradient: GpuGradientRenderParams;
   tilingPreviewEnabled?: boolean;
+  tilingPreviewLayout?: TilingPreviewLayout;
 }
 
 interface RenderLayerStackCurvesPreviewFrameParams {
@@ -128,10 +131,12 @@ interface RenderLayerStackCurvesPreviewFrameParams {
   activeLayerId: string | null;
   curves: GpuCurvesRenderParams;
   tilingPreviewEnabled?: boolean;
+  tilingPreviewLayout?: TilingPreviewLayout;
 }
 
 interface RenderLayerStackTilingPreviewParams {
   enabled: boolean;
+  layout?: TilingPreviewLayout;
 }
 
 export interface GpuLayerStackCacheStats {
@@ -155,17 +160,6 @@ const SELECTION_FILL_UNIFORM_BYTES = 32;
 const INITIAL_SELECTION_FILL_UNIFORM_SLOTS = 1024;
 const TRANSFORM_UNIFORM_BYTES = 128;
 const INITIAL_TRANSFORM_UNIFORM_SLOTS = 1024;
-const TILING_PREVIEW_CELL_OFFSETS: ReadonlyArray<{ x: number; y: number }> = Object.freeze([
-  { x: 0, y: 0 },
-  { x: -1, y: -1 },
-  { x: 0, y: -1 },
-  { x: 1, y: -1 },
-  { x: -1, y: 0 },
-  { x: 1, y: 0 },
-  { x: -1, y: 1 },
-  { x: 0, y: 1 },
-  { x: 1, y: 1 },
-]);
 export class GpuCanvasRenderer {
   private device: GPUDevice;
   private canvas: HTMLCanvasElement;
@@ -777,6 +771,7 @@ export class GpuCanvasRenderer {
     const curvesPreview = params.curvesPreview ?? null;
     const transformPreview = params.transformPreview ?? null;
     const tilingPreviewEnabled = params.tilingPreview?.enabled === true;
+    const tilingPreviewCellOffsets = resolveTilingPreviewCellOffsets(params.tilingPreview?.layout);
     const compositeMode = params.compositeMode ?? 'paint';
     this.pruneLayerRevisionState(layers);
     const visibleLayers = layers.filter((layer) => layer.visible);
@@ -812,7 +807,7 @@ export class GpuCanvasRenderer {
       this.belowCacheSignature = belowSignature;
     }
 
-    const displayInstanceCount = tilingPreviewEnabled ? TILING_PREVIEW_CELL_OFFSETS.length : 1;
+    const displayInstanceCount = tilingPreviewEnabled ? tilingPreviewCellOffsets.length : 1;
     this.ensureUniformBufferCapacity(this.visibleTiles.length * (displayInstanceCount + 1));
     const estimatedBlendPasses =
       this.visibleTiles.length * Math.max(1, visibleLayers.length) + visibleLayers.length;
@@ -1053,7 +1048,7 @@ export class GpuCanvasRenderer {
         tileRect: rect,
         uniformIndex,
         tilingPreviewEnabled,
-        tilingPreviewCellOffsets: TILING_PREVIEW_CELL_OFFSETS,
+        tilingPreviewCellOffsets,
       });
       displayPass.end();
       if (drawCount > 0) {
@@ -1080,11 +1075,13 @@ export class GpuCanvasRenderer {
   }
 
   renderLayerStackFrameWithTilingPreview(
-    params: Omit<RenderLayerStackFrameParams, 'tilingPreview'>
+    params: Omit<RenderLayerStackFrameParams, 'tilingPreview'> & {
+      tilingPreviewLayout?: TilingPreviewLayout;
+    }
   ): void {
     this.renderLayerStackFrame({
       ...params,
-      tilingPreview: { enabled: true },
+      tilingPreview: { enabled: true, layout: params.tilingPreviewLayout },
     });
   }
 
@@ -1099,7 +1096,9 @@ export class GpuCanvasRenderer {
       compositeMode: 'paint',
       renderScale: 1,
       gradientPreview: params.gradient,
-      tilingPreview: params.tilingPreviewEnabled ? { enabled: true } : null,
+      tilingPreview: params.tilingPreviewEnabled
+        ? { enabled: true, layout: params.tilingPreviewLayout }
+        : null,
     });
   }
 
@@ -1112,7 +1111,9 @@ export class GpuCanvasRenderer {
       compositeMode: 'paint',
       renderScale: 1,
       curvesPreview: params.curves,
-      tilingPreview: params.tilingPreviewEnabled ? { enabled: true } : null,
+      tilingPreview: params.tilingPreviewEnabled
+        ? { enabled: true, layout: params.tilingPreviewLayout }
+        : null,
     });
   }
 
@@ -1121,6 +1122,7 @@ export class GpuCanvasRenderer {
     activeLayerId: string | null;
     transforms: GpuTransformRenderParams[];
     tilingPreviewEnabled?: boolean;
+    tilingPreviewLayout?: TilingPreviewLayout;
   }): void {
     const activeLayerId = params.activeLayerId;
     const activeTransform =
@@ -1137,7 +1139,9 @@ export class GpuCanvasRenderer {
       gradientPreview: null,
       curvesPreview: null,
       transformPreview: activeTransform,
-      tilingPreview: params.tilingPreviewEnabled ? { enabled: true } : null,
+      tilingPreview: params.tilingPreviewEnabled
+        ? { enabled: true, layout: params.tilingPreviewLayout }
+        : null,
     });
   }
 

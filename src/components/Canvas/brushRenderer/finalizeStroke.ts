@@ -49,7 +49,7 @@ interface FinalizeStrokeOnceArgs {
     secondaryDabs: Array<{ x: number; y: number }>,
     secondarySize: number,
     dualBrushSettings: DualBrushSettings,
-    tilingEnabled: boolean,
+    config: BrushRenderConfig,
     random: RandomFn
   ) => void;
   renderPrimaryDabs: (
@@ -122,7 +122,7 @@ export function finalizeStrokeOnce(args: FinalizeStrokeOnceArgs): void {
       secondaryFinalizeDabs,
       dualBrushLock.dualBrush.size,
       dualBrushLock.dualBrush,
-      config.tilingEnabled === true,
+      config,
       Math.random
     );
   }

@@ -2,8 +2,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import type { RefObject } from 'react';
 import { usePointerHandlers } from '../usePointerHandlers';
-import type { BrushLineMode, ToolType } from '@/stores/tool';
+import type { BrushLineMode, EyedropperSampleSize, ToolType } from '@/stores/tool';
 import { useUiInteractionStore } from '@/stores/uiInteraction';
+import { useDocumentStore } from '@/stores/document';
+import { useViewportStore } from '@/stores/viewport';
 
 interface HookContext {
   container: HTMLDivElement;
@@ -111,9 +113,14 @@ function createHookParams(ctx: HookContext, tool: ToolType = 'brush') {
     layerRendererRef: { current: null },
     useGpuDisplay: false,
     sampleGpuPixelColor: undefined as
-      | ((canvasX: number, canvasY: number) => Promise<string | null>)
+      | ((
+          canvasX: number,
+          canvasY: number,
+          sampleSize: EyedropperSampleSize
+        ) => Promise<string | null>)
       | undefined,
     currentTool: tool,
+    eyedropperSampleSize: 1 as EyedropperSampleSize,
     scale: 1,
     spacePressed: false,
     isPanning: false,
@@ -226,6 +233,14 @@ async function waitForFrame(ms = 24): Promise<void> {
 
 describe('usePointerHandlers', () => {
   beforeEach(() => {
+    useDocumentStore.getState().reset();
+    useViewportStore.setState({
+      scale: 1,
+      offsetX: 0,
+      offsetY: 0,
+      skysphereViewMode: 'plane',
+      skysphereCamera: { yaw: 0, pitch: 0, fovDegrees: 55 },
+    });
     useUiInteractionStore.getState().resetCanvasInputLock();
     dispatchShiftKey('keyup');
   });
@@ -480,10 +495,103 @@ describe('usePointerHandlers', () => {
     });
 
     expect(sampleGpuPixelColor).toHaveBeenCalled();
-    expect(sampleGpuPixelColor).toHaveBeenCalledWith(12, 18);
-    expect(sampleGpuPixelColor).toHaveBeenCalledWith(80, 80);
+    expect(sampleGpuPixelColor).toHaveBeenCalledWith(12, 18, 1);
+    expect(sampleGpuPixelColor).toHaveBeenCalledWith(80, 80, 1);
     expect(params.setBrushColor).toHaveBeenCalledWith('#111111');
     expect(params.setBrushColor).toHaveBeenLastCalledWith('#222222');
+  });
+
+  it('passes eyedropper sample size into GPU sampling', async () => {
+    const ctx = createHookContext();
+    const sampleGpuPixelColor = vi.fn(async () => '#444444');
+    const params = createHookParams(ctx, 'eyedropper');
+    params.useGpuDisplay = true;
+    params.sampleGpuPixelColor = sampleGpuPixelColor;
+    params.eyedropperSampleSize = 5;
+
+    const { result } = renderPointerHandlers(params);
+    const down = createReactPointerEvent(
+      createNativePointerEvent({ pointerId: 15, clientX: 24, clientY: 28 })
+    );
+
+    await act(async () => {
+      result.current.handlePointerDown(down);
+      await Promise.resolve();
+    });
+
+    expect(sampleGpuPixelColor).toHaveBeenCalledWith(24, 28, 5);
+    expect(params.setBrushColor).toHaveBeenCalledWith('#444444');
+  });
+  it('projects eyedropper screen clicks to skysphere document texels', async () => {
+    const ctx = createHookContext();
+    const sampleGpuPixelColor = vi.fn(async () => '#445566');
+    const params = createHookParams(ctx, 'eyedropper');
+    params.width = 2048;
+    params.height = 1024;
+    params.useGpuDisplay = true;
+    params.sampleGpuPixelColor = sampleGpuPixelColor;
+    useDocumentStore.getState().setDocumentKind('skysphere');
+    useViewportStore.setState({
+      skysphereViewMode: 'sphere',
+      skysphereCamera: { yaw: Math.PI / 2, pitch: 0, fovDegrees: 55 },
+    });
+    ctx.canvas.width = 2048;
+    ctx.canvas.height = 1024;
+    ctx.canvas.getBoundingClientRect = vi.fn(
+      () =>
+        ({
+          left: 100,
+          top: 50,
+          width: 512,
+          height: 256,
+          right: 612,
+          bottom: 306,
+        }) as DOMRect
+    );
+
+    const { result } = renderPointerHandlers(params);
+    const down = createReactPointerEvent(
+      createNativePointerEvent({ pointerId: 17, clientX: 356, clientY: 178 })
+    );
+
+    await act(async () => {
+      result.current.handlePointerDown(down);
+      await Promise.resolve();
+    });
+
+    expect(sampleGpuPixelColor).toHaveBeenCalledWith(1536, 512, 1);
+    expect(params.setBrushColor).toHaveBeenCalledWith('#445566');
+  });
+
+  it('averages canvas pixels for eyedropper sample size', async () => {
+    const ctx = createHookContext();
+    const pixels = new Uint8ClampedArray([
+      0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255, 255, 0, 0, 0, 255, 0,
+      0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255,
+    ]);
+    const getImageData = vi.fn(() => ({ data: pixels }));
+    const getContextSpy = vi
+      .spyOn(ctx.canvas as unknown as { getContext: () => unknown }, 'getContext')
+      .mockImplementation(() => ({ getImageData }));
+
+    const params = createHookParams(ctx, 'eyedropper');
+    params.width = 3;
+    params.height = 3;
+    params.eyedropperSampleSize = 3;
+
+    const { result } = renderPointerHandlers(params);
+    const down = createReactPointerEvent(
+      createNativePointerEvent({ pointerId: 16, clientX: 1, clientY: 1 })
+    );
+
+    await act(async () => {
+      result.current.handlePointerDown(down);
+      await Promise.resolve();
+    });
+
+    expect(getImageData).toHaveBeenCalledWith(0, 0, 3, 3);
+    expect(params.setBrushColor).toHaveBeenCalledWith('#1c1c1c');
+    getContextSpy.mockRestore();
   });
 
   it('does not sample eyedropper move for mismatched pointer id', async () => {
@@ -662,7 +770,7 @@ describe('usePointerHandlers', () => {
     });
 
     expect(sampleGpuPixelColor).toHaveBeenCalledTimes(2);
-    expect(sampleGpuPixelColor).toHaveBeenNthCalledWith(2, 90, 90);
+    expect(sampleGpuPixelColor).toHaveBeenNthCalledWith(2, 90, 90, 1);
     expect(params.setBrushColor).toHaveBeenLastCalledWith('#ff8800');
   });
 

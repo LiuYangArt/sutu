@@ -4,7 +4,8 @@ import { applyScatter } from './scatterDynamics';
 import { NOISE_PATTERN_ID } from './noiseTexture';
 import type { PatternData } from './patternManager';
 import { calculateTextureInfluence } from './textureRendering';
-import type { DabParams, Rect } from './strokeBuffer';
+import type { Rect } from './strokeBuffer';
+import type { DabParams } from './strokeDabParams';
 
 export type StrokeCompositeMode = 'paint' | 'erase';
 

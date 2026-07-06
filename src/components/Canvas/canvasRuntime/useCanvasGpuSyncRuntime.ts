@@ -13,6 +13,7 @@ import type { FreeTransformGpuPreviewPayload } from '../useFreeTransformTool';
 import { runGpuMovePreviewFrame } from '../movePreviewGpuSync';
 import { bumpLayerRevisions, reconcileLayerRevisionMap } from '../gpuLayerStackPolicy';
 import { isGpuTransformDiagEnabled, logGpuTransformDiag } from '../transformGpuDiag';
+import { getTilingPreviewDisplaySize } from '../tilingPreview';
 import {
   type CompositeClipRect,
   type CompositeRenderOptions,
@@ -372,11 +373,18 @@ export function useCanvasGpuSyncRuntime({
           tilingEnabled &&
           tilingPreviewEnabled &&
           gpuTilingPreviewRuntimeSupported;
+        const documentKind = useDocumentStore.getState().metadata.documentKind;
+        const tilingPreviewLayout = documentKind === 'skysphere' ? 'panoramaX' : 'tileXY';
+        const tilingPreviewDisplaySize = getTilingPreviewDisplaySize({
+          width: docWidth,
+          height: docHeight,
+          layout: tilingPreviewLayout,
+        });
         const gpuCanvasTargetWidth = gpuTilingPreviewDisplayActive
-          ? Math.max(1, docWidth * 3)
+          ? tilingPreviewDisplaySize.width
           : docWidth;
         const gpuCanvasTargetHeight = gpuTilingPreviewDisplayActive
-          ? Math.max(1, docHeight * 3)
+          ? tilingPreviewDisplaySize.height
           : docHeight;
         const gpuCanvas = gpuCanvasRef.current;
         if (gpuCanvas) {
@@ -466,6 +474,7 @@ export function useCanvasGpuSyncRuntime({
               activeLayerId: transform.layerId,
               transforms: activeTransformPreview.transforms,
               tilingPreviewEnabled: gpuTilingPreviewEnabled,
+              tilingPreviewLayout,
             });
             const ctx = canvas.getContext('2d');
             if (ctx) ctx.clearRect(0, 0, docWidth, docHeight);
@@ -502,7 +511,9 @@ export function useCanvasGpuSyncRuntime({
                 strokeOpacity: 1,
                 compositeMode: 'paint',
                 renderScale: getGpuRenderScale(),
-                tilingPreview: gpuTilingPreviewEnabled ? { enabled: true } : null,
+                tilingPreview: gpuTilingPreviewEnabled
+                  ? { enabled: true, layout: tilingPreviewLayout }
+                  : null,
               });
             },
           });

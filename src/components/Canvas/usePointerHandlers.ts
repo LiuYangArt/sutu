@@ -41,18 +41,20 @@ import { useInputSessionCoordinator } from './inputSession/useInputSessionCoordi
 import { StationaryJitterFilter } from './inputSession/StationaryJitterFilter';
 import { createQueuedPointSink } from './inputSession/queuedPointSink';
 import type { InputSessionDropReasonLabel, QueuedPoint } from './inputSession/types';
+import { readAverageColorFromContext } from './colorSampling';
 import { useLastStrokeHoldBridge } from './splineStroke/useLastStrokeHoldBridge';
+import { useSkysphereEventToCanvasPoint } from './inputSession/useSkysphereEventToCanvasPoint';
 import {
   isStrokeTool,
   normalizedPointerDownPhysicalX,
   normalizedPointerDownPhysicalY,
-  pointerEventToCanvasPoint,
   resolvePointerEventHostTimeUsForSeed,
 } from './inputSession/pointerEventUtils';
 import type {
   PointerInputLatencyProfilerRef,
   UsePointerHandlersParams,
 } from './inputSession/usePointerHandlersTypes';
+import type { EyedropperSampleSize } from '@/stores/tool';
 export function usePointerHandlers({
   containerRef,
   canvasRef,
@@ -60,6 +62,7 @@ export function usePointerHandlers({
   useGpuDisplay,
   sampleGpuPixelColor,
   currentTool,
+  eyedropperSampleSize,
   scale,
   spacePressed,
   isPanning,
@@ -116,6 +119,13 @@ export function usePointerHandlers({
     NATIVE_SEED_MAX_TIME_DELTA_US = 300_000,
     NATIVE_SEED_MAX_DISTANCE_PX = 180,
     NATIVE_WAIT_REBASE_COOLDOWN_MS = 120;
+  const {
+    eventToCanvasPoint: resolveEventToCanvasPoint,
+    hoverEventToCanvasPoint: resolveHoverEventToCanvasPoint,
+    lockStrokeSurfaceMode,
+    resetSkysphereUnwrap,
+  } = useSkysphereEventToCanvasPoint({ currentTool, width, height, isDrawingRef });
+
   const activePointerIdRef = useRef<number | null>(null);
   const activeSessionBackendRef = useRef<string | null>(null);
   const sessionStartedWithoutTrustedDownRef = useRef<boolean>(false);
@@ -144,7 +154,11 @@ export function usePointerHandlers({
   const eyedropperLatestPointRef = useRef<{ x: number; y: number; pointerId: number } | null>(null);
   const eyedropperRafRef = useRef<number | null>(null);
   const eyedropperSamplingInFlightRef = useRef(false);
-  const eyedropperLastPixelRef = useRef<{ x: number; y: number } | null>(null);
+  const eyedropperLastPixelRef = useRef<{
+    x: number;
+    y: number;
+    sampleSize: EyedropperSampleSize;
+  } | null>(null);
   const stationaryJitterFilterRef = useRef(new StationaryJitterFilter());
   const nativeTailEvidenceRef = useRef<{
     lastNativeConsume: NativeTailPointEvidence | null;
@@ -581,12 +595,16 @@ export function usePointerHandlers({
     [enterFocusIsolation]
   );
   const readColorAt = useCallback(
-    async (canvasX: number, canvasY: number): Promise<string | null> => {
+    async (
+      canvasX: number,
+      canvasY: number,
+      sampleSize: EyedropperSampleSize
+    ): Promise<string | null> => {
       const x = Math.floor(canvasX);
       const y = Math.floor(canvasY);
       if (x < 0 || x >= width || y < 0 || y >= height) return null;
       if (useGpuDisplay && sampleGpuPixelColor) {
-        const gpuHex = await sampleGpuPixelColor(x, y);
+        const gpuHex = await sampleGpuPixelColor(x, y, sampleSize);
         if (gpuHex) {
           return gpuHex;
         }
@@ -595,18 +613,10 @@ export function usePointerHandlers({
       const fallbackCanvas = canvasRef.current;
       const sourceCanvas = compositeCanvas ?? fallbackCanvas;
       const ctx = sourceCanvas?.getContext('2d', { willReadFrequently: true });
-      if (!sourceCanvas || !ctx) return null;
-      const pixel = ctx.getImageData(x, y, 1, 1).data;
-      const alpha = pixel[3] ?? 0;
-      if (alpha <= 0) return null;
-      const r = pixel[0] ?? 0;
-      const g = pixel[1] ?? 0;
-      const b = pixel[2] ?? 0;
-      return `#${r.toString(16).padStart(2, '0')}${g
-        .toString(16)
-        .padStart(2, '0')}${b.toString(16).padStart(2, '0')}`;
+      if (!ctx) return null;
+      return readAverageColorFromContext({ ctx, x, y, width, height, sampleSize });
     },
-    [width, height, useGpuDisplay, sampleGpuPixelColor, layerRendererRef, canvasRef]
+    [canvasRef, height, layerRendererRef, sampleGpuPixelColor, useGpuDisplay, width]
   );
   const eyedropperSessionController = useMemo(
     () =>
@@ -618,10 +628,11 @@ export function usePointerHandlers({
         lastPixelRef: eyedropperLastPixelRef,
         width,
         height,
+        sampleSize: eyedropperSampleSize,
         readColorAt,
         setBrushColor,
       }),
-    [height, readColorAt, setBrushColor, width]
+    [eyedropperSampleSize, height, readColorAt, setBrushColor, width]
   );
   const invalidateEyedropperSession = useCallback(
     (pointerId?: number) => {
@@ -721,7 +732,7 @@ export function usePointerHandlers({
         updateShiftLineCursor,
         eyedropperSessionRef,
         queueEyedropperSample,
-        eventToCanvasPoint: pointerEventToCanvasPoint,
+        eventToCanvasPoint: resolveHoverEventToCanvasPoint,
       });
       if (moveToolDispatch.handled) {
         return;
@@ -774,7 +785,7 @@ export function usePointerHandlers({
         recoverFromNativeWaitStall,
         resetNativeWaitRecoveryState,
         clampUnitPressure,
-        eventToCanvasPoint: pointerEventToCanvasPoint,
+        eventToCanvasPoint: resolveEventToCanvasPoint,
       });
     },
     [
@@ -816,6 +827,8 @@ export function usePointerHandlers({
       recoverFromNativeWaitStall,
       resetNativeWaitRecoveryState,
       clampUnitPressure,
+      resolveEventToCanvasPoint,
+      resolveHoverEventToCanvasPoint,
       isLastStrokeHoldTransitioning,
       isLastStrokeSplineEditing,
     ]
@@ -844,7 +857,7 @@ export function usePointerHandlers({
         shouldSkipClassicGesturePoint,
         finalizeQueuedPoint,
         queuedPointSink,
-        eventToCanvasPoint: pointerEventToCanvasPoint,
+        eventToCanvasPoint: resolveEventToCanvasPoint,
       });
     },
     [
@@ -860,6 +873,8 @@ export function usePointerHandlers({
       lastInputPosRef,
       finalizeQueuedPoint,
       queuedPointSink,
+      resolveEventToCanvasPoint,
+      resolveHoverEventToCanvasPoint,
       isLastStrokeHoldTransitioning,
       isLastStrokeSplineEditing,
     ]
@@ -964,6 +979,7 @@ export function usePointerHandlers({
       requestFinishCurrentStroke,
       recordNativePrimaryConsume,
       logClassicShiftDiag,
+      eventToCanvasPoint: resolveEventToCanvasPoint,
     });
   }, [
     buildNativeTeardownTracePayload,
@@ -994,6 +1010,7 @@ export function usePointerHandlers({
     finalizeQueuedPoint,
     queuedPointSink,
     recordNativePrimaryConsume,
+    resolveEventToCanvasPoint,
     resetNativeWaitRecoveryState,
     classicGestureRef,
     lineMode,
@@ -1051,7 +1068,7 @@ export function usePointerHandlers({
         resolveClassicGesturePoint,
         hasClassicGestureExceededAxisLockThreshold,
         logClassicShiftDiag,
-        eventToCanvasPoint: pointerEventToCanvasPoint,
+        eventToCanvasPoint: resolveEventToCanvasPoint,
       });
     },
     [
@@ -1090,6 +1107,8 @@ export function usePointerHandlers({
       queuedPointSink,
       classicGestureRef,
       logClassicShiftDiag,
+      resolveEventToCanvasPoint,
+      resolveHoverEventToCanvasPoint,
       isLastStrokeHoldTransitioning,
       isLastStrokeSplineEditing,
     ]
@@ -1156,6 +1175,8 @@ export function usePointerHandlers({
       if (!pointerDownSession.proceed) {
         return;
       }
+      lockStrokeSurfaceMode();
+      resetSkysphereUnwrap();
       const { tabletStateSnapshot } = pointerDownSession;
       await processPointerDownCanvasEntry({
         pe,
@@ -1219,7 +1240,7 @@ export function usePointerHandlers({
         resolvePointerEventHostTimeUsForSeed,
         nativeSeedMaxTimeDeltaUs: NATIVE_SEED_MAX_TIME_DELTA_US,
         nativeSeedMaxDistancePx: NATIVE_SEED_MAX_DISTANCE_PX,
-        eventToCanvasPoint: pointerEventToCanvasPoint,
+        eventToCanvasPoint: resolveEventToCanvasPoint,
       });
     },
     [
@@ -1279,6 +1300,9 @@ export function usePointerHandlers({
       classicGestureRef,
       classicShiftPressedRef,
       logClassicShiftDiag,
+      resolveEventToCanvasPoint,
+      lockStrokeSurfaceMode,
+      resetSkysphereUnwrap,
       isLastStrokeHoldTransitioning,
       isLastStrokeSplineEditing,
     ]
@@ -1317,6 +1341,7 @@ export function usePointerHandlers({
       endPointerSession,
       requestFinishCurrentStroke,
       recordNativePrimaryConsume,
+      eventToCanvasPoint: resolveEventToCanvasPoint,
       discardBufferedNativePoints,
     });
   }, [
@@ -1356,6 +1381,7 @@ export function usePointerHandlers({
     consumeNativeRoutedPoints,
     discardBufferedNativePoints,
     recordNativePrimaryConsume,
+    resolveEventToCanvasPoint,
     armStaleTailIsolation,
     isZoomingRef,
     finalizeQueuedPoint,

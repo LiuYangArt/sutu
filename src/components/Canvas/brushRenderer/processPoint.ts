@@ -106,7 +106,7 @@ interface ProcessBrushPointContext {
     secondaryDabs: Array<{ x: number; y: number }>,
     secondarySize: number,
     dualBrushSettings: DualBrushSettings,
-    tilingEnabled: boolean,
+    config: BrushRenderConfig,
     random: RandomFn
   ) => void;
 }
@@ -549,7 +549,7 @@ export function processBrushPoint(args: ProcessBrushPointArgs & ProcessBrushPoin
       secondaryResult.paint_infos,
       secondarySize,
       dualBrushSettings,
-      effectiveConfig.tilingEnabled === true,
+      effectiveConfig,
       random
     );
   }

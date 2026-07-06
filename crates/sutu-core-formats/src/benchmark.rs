@@ -10,6 +10,14 @@ pub struct BackendBenchmark {
     pub file_read_ms: f64,
     pub format_parse_ms: f64,
     pub decode_cache_ms: f64,
+    #[serde(default)]
+    pub layer_decode_ms: f64,
+    #[serde(default)]
+    pub raster_encode_ms: f64,
+    #[serde(default)]
+    pub raster_raw_bytes: usize,
+    #[serde(default)]
+    pub raster_payload_bytes: usize,
     pub total_ms: f64,
     pub layer_count: usize,
     #[serde(skip)]

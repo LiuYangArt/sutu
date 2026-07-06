@@ -4,6 +4,7 @@ import { BrushToolbar } from '../BrushToolbar';
 import { useToolStore } from '@/stores/tool';
 import { usePanelStore } from '@/stores/panel';
 import { useToastStore } from '@/stores/toast';
+import { useDocumentStore } from '@/stores/document';
 
 vi.mock('@/shortcuts/store', () => ({
   useShortcutLabel: () => 'Ctrl+F5',
@@ -25,6 +26,10 @@ vi.mock('@/i18n', () => ({
           'toolbar.brush.lineMode.ruler': 'Ruler',
           'toolbar.brush.tiling': 'Tiling',
           'toolbar.brush.tilingPreview': 'Tiling Preview',
+          'toolbar.brush.skysphereTiling': 'Horizontal seamless tiling',
+          'toolbar.brush.skysphereTilingForced':
+            'Skysphere documents always use horizontal seamless tiling',
+          'toolbar.brush.skysphereTilingPreview': 'Preview horizontal seam',
           'toolbar.brush.tilingPreviewDisabledHint': 'Enable Tiling first to use preview',
           'toolbar.brush.tilingPreviewUnsupportedHint':
             "Current canvas exceeds this device's GPU tiling preview limit.",
@@ -50,6 +55,12 @@ describe('BrushToolbar', () => {
       },
     }));
     useToastStore.setState({ toasts: [] });
+    useDocumentStore.setState((state) => ({
+      ...state,
+      metadata: { documentKind: 'canvas' },
+      width: 4000,
+      height: 3000,
+    }));
     useToolStore.setState((state) => ({
       ...state,
       currentTool: 'brush',
@@ -79,6 +90,49 @@ describe('BrushToolbar', () => {
     fireEvent.click(button);
 
     expect(useToolStore.getState().toolSmoothingMode).toBe('basic');
+  });
+
+  it('shows forced active tiling for skysphere documents', () => {
+    useDocumentStore.setState((state) => ({
+      ...state,
+      metadata: { documentKind: 'skysphere' },
+    }));
+    useToolStore.setState((state) => ({
+      ...state,
+      tilingEnabled: false,
+      tilingPreviewEnabled: false,
+      gpuTilingPreviewSupported: true,
+    }));
+
+    render(<BrushToolbar />);
+
+    const tilingButton = screen.getByRole('button', { name: 'Tiling' });
+    expect(tilingButton).toBeDisabled();
+    expect(tilingButton).toHaveClass('active');
+    expect(tilingButton).toHaveAttribute('aria-pressed', 'true');
+    expect(tilingButton).toHaveAttribute(
+      'title',
+      'Skysphere documents always use horizontal seamless tiling'
+    );
+    expect(screen.getByRole('button', { name: 'Preview horizontal seam' })).not.toBeDisabled();
+  });
+  it('toggles skysphere seam preview while tiling is forced active', () => {
+    useDocumentStore.setState((state) => ({
+      ...state,
+      metadata: { documentKind: 'skysphere' },
+    }));
+    useToolStore.setState((state) => ({
+      ...state,
+      tilingEnabled: false,
+      tilingPreviewEnabled: false,
+      gpuTilingPreviewSupported: true,
+    }));
+
+    render(<BrushToolbar />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Preview horizontal seam' }));
+
+    expect(useToolStore.getState().tilingPreviewEnabled).toBe(true);
   });
 
   it('blocks tiling preview when runtime support reports the canvas is too large', () => {

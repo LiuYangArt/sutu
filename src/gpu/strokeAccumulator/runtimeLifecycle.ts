@@ -49,6 +49,8 @@ interface RuntimeLifecycleHost {
     typeof useSettingsStore.getState
   >['brush']['gpuRenderScaleMode'];
   currentRenderScale: number;
+  currentSurfaceMode: 'plane' | 'skysphere3d';
+  currentSkysphereProjection: unknown;
   pingPongBuffer: {
     clear: (device: GPUDevice) => void;
     ensureDisplayTexture: () => void;
@@ -172,6 +174,8 @@ export function clearStrokeAccumulator(hostInput: unknown): void {
   host.dualBrushEnabled = false;
   host.dualMaskActive = false;
   host.dualBrushMode = null;
+  host.currentSurfaceMode = 'plane';
+  host.currentSkysphereProjection = null;
   host.dualPostPending = false;
   host.fallbackRequest = null;
   host.dualMaskCopyCount = 0;

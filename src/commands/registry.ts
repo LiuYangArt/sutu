@@ -7,12 +7,13 @@ import { usePanelStore } from '@/stores/panel';
 import { didSelectionChange, useSelectionStore } from '@/stores/selection';
 import { useSettingsStore } from '@/stores/settings';
 import { useToolStore, type ToolType } from '@/stores/tool';
+import { useViewportStore } from '@/stores/viewport';
 import { t } from '@/i18n';
 import { stepBrushSizeBySliderProgress } from '@/utils/sliderScales';
 import { getNextAutoLayerName } from '@/utils/layerName';
 
 type CommandWindow = Window & {
-  __requestNewFile?: () => void;
+  __requestNewFile?: (mode?: 'canvas' | 'skysphere') => void;
   __openQuickExportPanel?: () => void;
   __togglePatternLibrary?: () => void;
   __openPatternLibrary?: () => void;
@@ -85,6 +86,25 @@ function setCurrentTool(tool: ToolType): void {
 
 const commandDefinitions: CommandDefinition[] = [
   {
+    id: 'canvas.contextMenu',
+    titleKey: 'commands.canvas.contextMenu',
+    category: 'view',
+    contexts: ['tool'],
+    visibility: 'dev',
+    defaultBindings: { windows: [], mac: [] },
+    run: () => undefined,
+  },
+  {
+    id: 'view.skysphereOrbit',
+    titleKey: 'commands.view.skysphereOrbit',
+    category: 'view',
+    contexts: ['tool'],
+    visibility: 'dev',
+    defaultBindings: { windows: [], mac: [] },
+    when: () => useViewportStore.getState().skysphereViewMode === 'sphere',
+    run: () => undefined,
+  },
+  {
     id: 'file.new',
     titleKey: 'toolbar.menu.new',
     category: 'file',
@@ -94,6 +114,18 @@ const commandDefinitions: CommandDefinition[] = [
     defaultBindings: { windows: ['Ctrl+N'], mac: ['Meta+N'] },
     run: () => {
       getCommandWindow().__requestNewFile?.();
+    },
+  },
+  {
+    id: 'file.newSkysphere',
+    titleKey: 'toolbar.menu.newSkysphere',
+    category: 'file',
+    contexts: ['global'],
+    visibility: 'user',
+    editablePolicy: 'allowInEditable',
+    defaultBindings: { windows: [], mac: [] },
+    run: () => {
+      getCommandWindow().__requestNewFile?.('skysphere');
     },
   },
   {

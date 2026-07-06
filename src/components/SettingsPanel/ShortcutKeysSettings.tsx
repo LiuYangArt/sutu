@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Download, RotateCcw, Upload, Plus, Check, X, Redo2 } from 'lucide-react';
 import { keyboardEventToBinding, uniqueNormalizedBindings } from '@/shortcuts/binding';
+import { RightClickDragThresholdSetting } from './RightClickDragThresholdSetting';
 import { useShortcutStore } from '@/shortcuts/store';
 import { useI18n } from '@/i18n';
 import { save, writeTextFile } from '@/platform/adapter';
@@ -52,7 +53,6 @@ export function ShortcutKeysSettings(): JSX.Element {
   const importBindingsFromJson = useShortcutStore((state) => state.importBindingsFromJson);
   const exportBindingsToJson = useShortcutStore((state) => state.exportBindingsToJson);
   const setRecording = useShortcutStore((state) => state.setRecording);
-
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [query, setQuery] = useState('');
   const [activeCommandId, setActiveCommandId] = useState<string | null>(null);
@@ -329,6 +329,7 @@ export function ShortcutKeysSettings(): JSX.Element {
   return (
     <div className="settings-content shortcut-keys-settings">
       <h3 className="settings-section-title">{t('settings.tab.shortcutKeys')}</h3>
+      <RightClickDragThresholdSetting />
 
       <div className="settings-section">
         <label className="settings-label">{t('shortcutKeys.title')}</label>

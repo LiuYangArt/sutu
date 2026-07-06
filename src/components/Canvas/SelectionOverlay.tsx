@@ -3,18 +3,37 @@ import { useSelectionStore, type SelectionPoint } from '@/stores/selection';
 import { useSettingsStore } from '@/stores/settings';
 import { useToolStore } from '@/stores/tool';
 import { normalizeHex } from '@/utils/colorUtils';
+import {
+  projectSkysphereDocToImagePlane,
+  type SkyspherePreviewAngles,
+} from './canvasUi/skysphereProjection';
 
 interface SelectionOverlayProps {
   scale: number;
   offsetX: number;
   offsetY: number;
   latchedFillPreview?: SelectionOverlayLatchedFillPreview | null;
+  hideExistingPaths?: boolean;
+  skysphereProjection?: SelectionOverlaySkysphereProjection | null;
 }
 
 export interface SelectionOverlayLatchedFillPreview {
   path: SelectionPoint[];
   color: string;
   startedAt: number;
+}
+
+interface SelectionOverlaySkysphereProjection {
+  angles: SkyspherePreviewAngles;
+  documentWidth: number;
+  documentHeight: number;
+  surfaceWidth?: number;
+  surfaceHeight?: number;
+}
+
+interface RenderableSelectionPath {
+  points: SelectionPoint[];
+  closePath: boolean;
 }
 
 function toRgbaWithAlpha(hexColor: string, alpha: number): string {
@@ -33,6 +52,76 @@ function clampFillOpacity(value: number): number {
   return Math.max(0, Math.min(1, value));
 }
 
+function projectSelectionPathToSkysphereImagePlane(
+  selectionPath: SelectionPoint[][],
+  projection: SelectionOverlaySkysphereProjection
+): RenderableSelectionPath[] {
+  const surfaceWidth = projection.surfaceWidth ?? projection.documentWidth;
+  const surfaceHeight = projection.surfaceHeight ?? projection.documentHeight;
+  const maxSegmentLength = Math.max(surfaceWidth, surfaceHeight) * 0.5;
+  const projectedPaths: RenderableSelectionPath[] = [];
+
+  const pushSegment = (points: SelectionPoint[], closePath: boolean): void => {
+    if (points.length >= 2) {
+      projectedPaths.push({ points, closePath });
+    }
+  };
+
+  for (const path of selectionPath) {
+    let segment: SelectionPoint[] = [];
+    let canCloseSegment = path.length > 0;
+
+    const flushOpenSegment = (): void => {
+      pushSegment(segment, false);
+      segment = [];
+      canCloseSegment = false;
+    };
+
+    for (const point of path) {
+      const projected = projectSkysphereDocToImagePlane({
+        x: point.x,
+        y: point.y,
+        angles: projection.angles,
+        documentWidth: projection.documentWidth,
+        documentHeight: projection.documentHeight,
+        surfaceWidth,
+        surfaceHeight,
+      });
+
+      if (!projected.visible || !Number.isFinite(projected.x) || !Number.isFinite(projected.y)) {
+        flushOpenSegment();
+        continue;
+      }
+
+      const projectedPoint: SelectionPoint = {
+        x: projected.x,
+        y: projected.y,
+        type: point.type,
+      };
+      const previousPoint = segment[segment.length - 1];
+      if (
+        previousPoint &&
+        Math.hypot(projectedPoint.x - previousPoint.x, projectedPoint.y - previousPoint.y) >
+          maxSegmentLength
+      ) {
+        flushOpenSegment();
+      }
+      segment.push(projectedPoint);
+    }
+
+    const firstPoint = segment[0];
+    const lastPoint = segment[segment.length - 1];
+    const closePath =
+      canCloseSegment &&
+      !!firstPoint &&
+      !!lastPoint &&
+      Math.hypot(firstPoint.x - lastPoint.x, firstPoint.y - lastPoint.y) <= maxSegmentLength;
+    pushSegment(segment, closePath);
+  }
+
+  return projectedPaths;
+}
+
 /**
  * Overlay canvas for rendering marching ants selection border.
  * Separated from main canvas to avoid redrawing the entire canvas on each animation frame.
@@ -42,6 +131,8 @@ export function SelectionOverlay({
   offsetX,
   offsetY,
   latchedFillPreview = null,
+  hideExistingPaths = false,
+  skysphereProjection = null,
 }: SelectionOverlayProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [canvasSize, setCanvasSize] = useState({ width: 1920, height: 1080 });
@@ -61,8 +152,13 @@ export function SelectionOverlay({
 
   // Prepare paths for existing selection (Marching Ants)
   const existingPaths = useMemo(() => {
-    return hasSelection && showMarchingAnts ? selectionPath : [];
-  }, [hasSelection, selectionPath, showMarchingAnts]);
+    if (!hasSelection || !showMarchingAnts) return [];
+    if (skysphereProjection) {
+      return projectSelectionPathToSkysphereImagePlane(selectionPath, skysphereProjection);
+    }
+    if (hideExistingPaths) return [];
+    return selectionPath.map((points) => ({ points, closePath: true }));
+  }, [hasSelection, hideExistingPaths, selectionPath, showMarchingAnts, skysphereProjection]);
 
   // Prepare path for current creation (Solid Line)
   const creatingPath = useMemo(() => {
@@ -184,15 +280,17 @@ export function SelectionOverlay({
     if (existingPaths.length > 0) {
       ctx.beginPath();
       for (const path of existingPaths) {
-        if (path.length < 2) continue;
-        const first = path[0];
+        if (path.points.length < 2) continue;
+        const first = path.points[0];
         if (first) {
           ctx.moveTo(first.x, first.y);
-          for (let i = 1; i < path.length; i++) {
-            const pt = path[i];
+          for (let i = 1; i < path.points.length; i++) {
+            const pt = path.points[i];
             if (pt) ctx.lineTo(pt.x, pt.y);
           }
-          ctx.closePath();
+          if (path.closePath) {
+            ctx.closePath();
+          }
         }
       }
 

@@ -73,7 +73,11 @@ function assertEquivalent(actual: ProjectDataV2, expected: ProjectDataV2): void 
       blendMode: expectedLayer.blendMode,
     });
     expect(actualLayer?.opacity).toBeCloseTo(expectedLayer.opacity, 2);
-    expect(toUint8Array(actualLayer?.layerPngBytes)?.length).toBeGreaterThan(0);
+    expect(actualLayer?.layerPngBytes).toBeUndefined();
+    expect(actualLayer?.rasterPayload).toMatchObject({
+      rgbaCodec: 'raw_rgba_lz4',
+    });
+    expect(toUint8Array(actualLayer?.rasterPayload?.rgbaBytes)?.length).toBeGreaterThan(0);
   });
 
   if (actual.flattenedPngBytes) {

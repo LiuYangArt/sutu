@@ -145,6 +145,8 @@ import {
   loadDesktopBoardRuntimeShell,
   loadManagedSnapshotFromSutuBoard,
   loadManagedSnapshotTransportFromSutuBoard,
+  loadPersistedArtboardSession,
+  persistRecentBoardReference,
   saveDesktopBoardRuntime,
 } from '@/artboard/persistence';
 
@@ -171,6 +173,7 @@ function createSnapshot(overrides?: Partial<ProjectDataV2>): ProjectDataV2 {
   };
 }
 
+const PERSISTED_BOARD_PATH = 'C:\\boards\\board_test.sutu';
 function createRuntimeBoardState(): ArtboardRuntimeBoardState {
   return {
     board: {
@@ -245,7 +248,7 @@ function createRuntimeBoardState(): ArtboardRuntimeBoardState {
       createdAtMs: 1,
       updatedAtMs: 1,
     },
-    boardPath: 'C:\\boards\\board_test.sutu',
+    boardPath: PERSISTED_BOARD_PATH,
     isBoardTempPath: false,
     previews: {
       item_a: { itemId: 'item_a', dataUrl: 'data:image/png;base64,AAA=' },
@@ -263,10 +266,11 @@ describe('artboard desktop persistence', () => {
   beforeEach(() => {
     sutuBoards.clear();
     sutuCheckpointSaves.length = 0;
+    window.localStorage.clear();
   });
 
   it('saves sutu boards without sidecar files and clears managed source paths', async () => {
-    const targetPath = 'C:\\boards\\board_test.sutu';
+    const targetPath = PERSISTED_BOARD_PATH;
 
     await saveDesktopBoardRuntime(createRuntimeBoardState(), targetPath, false, {
       managedSnapshotWriteMode: 'all',
@@ -291,7 +295,7 @@ describe('artboard desktop persistence', () => {
   });
 
   it('saves sutu checkpoints after board save when requested', async () => {
-    const targetPath = 'C:\\boards\\board_test.sutu';
+    const targetPath = PERSISTED_BOARD_PATH;
 
     await saveDesktopBoardRuntime(createRuntimeBoardState(), targetPath, false, {
       managedSnapshotWriteMode: 'dirty',
@@ -310,7 +314,7 @@ describe('artboard desktop persistence', () => {
   });
 
   it('saves sutu autosave checkpoints after board save when requested', async () => {
-    const targetPath = 'C:\\boards\\board_test.sutu';
+    const targetPath = PERSISTED_BOARD_PATH;
 
     await saveDesktopBoardRuntime(createRuntimeBoardState(), targetPath, false, {
       managedSnapshotWriteMode: 'none',
@@ -329,7 +333,7 @@ describe('artboard desktop persistence', () => {
   });
 
   it('forwards dirty tile manifests into sutu save requests', async () => {
-    const targetPath = 'C:\\boards\\board_test.sutu';
+    const targetPath = PERSISTED_BOARD_PATH;
 
     await saveDesktopBoardRuntime(createRuntimeBoardState(), targetPath, false, {
       managedSnapshotWriteMode: 'dirty',
@@ -356,7 +360,7 @@ describe('artboard desktop persistence', () => {
   });
 
   it('loads desktop boards in lightweight mode by default', async () => {
-    const targetPath = 'C:\\boards\\board_test.sutu';
+    const targetPath = PERSISTED_BOARD_PATH;
 
     await saveDesktopBoardRuntime(createRuntimeBoardState(), targetPath, false, {
       managedSnapshotWriteMode: 'all',
@@ -370,7 +374,7 @@ describe('artboard desktop persistence', () => {
   });
 
   it('loads sutu board shell with embedded previews but without eager managed snapshots', async () => {
-    const targetPath = 'C:\\boards\\board_test.sutu';
+    const targetPath = PERSISTED_BOARD_PATH;
 
     await saveDesktopBoardRuntime(createRuntimeBoardState(), targetPath, false, {
       managedSnapshotWriteMode: 'all',
@@ -389,7 +393,7 @@ describe('artboard desktop persistence', () => {
   });
 
   it('hydrates managed snapshots when explicitly requested', async () => {
-    const targetPath = 'C:\\boards\\board_test.sutu';
+    const targetPath = PERSISTED_BOARD_PATH;
 
     await saveDesktopBoardRuntime(createRuntimeBoardState(), targetPath, false, {
       managedSnapshotWriteMode: 'all',
@@ -404,7 +408,7 @@ describe('artboard desktop persistence', () => {
   });
 
   it('hydrates desktop previews from sutu payloads', async () => {
-    const targetPath = 'C:\\boards\\board_test.sutu';
+    const targetPath = PERSISTED_BOARD_PATH;
 
     await saveDesktopBoardRuntime(createRuntimeBoardState(), targetPath, false, {
       managedSnapshotWriteMode: 'all',
@@ -423,7 +427,7 @@ describe('artboard desktop persistence', () => {
   });
 
   it('loads sutu managed snapshots on demand from the current head', async () => {
-    const targetPath = 'C:\\boards\\board_test.sutu';
+    const targetPath = PERSISTED_BOARD_PATH;
 
     await saveDesktopBoardRuntime(createRuntimeBoardState(), targetPath, false, {
       managedSnapshotWriteMode: 'all',
@@ -437,7 +441,7 @@ describe('artboard desktop persistence', () => {
   });
 
   it('loads sutu snapshot transport with shell metadata and raster layers', async () => {
-    const targetPath = 'C:\\boards\\board_test.sutu';
+    const targetPath = PERSISTED_BOARD_PATH;
 
     await saveDesktopBoardRuntime(createRuntimeBoardState(), targetPath, false, {
       managedSnapshotWriteMode: 'all',
@@ -456,5 +460,34 @@ describe('artboard desktop persistence', () => {
         rgbaCodec: 'raw_rgba',
       })
     );
+  });
+
+  it('clears persisted artboard startup target when no board is active', async () => {
+    await persistRecentBoardReference({
+      runtime: 'tauri',
+      boardPath: PERSISTED_BOARD_PATH,
+      boardId: 'board_test',
+      linkedSession: null,
+    });
+
+    expect(loadPersistedArtboardSession()).toMatchObject({
+      recentBoardId: 'board_test',
+      recentDesktopBoardPath: PERSISTED_BOARD_PATH,
+      recentWebBoardId: 'board_test',
+    });
+
+    await persistRecentBoardReference({
+      runtime: 'tauri',
+      boardPath: null,
+      boardId: null,
+      linkedSession: null,
+    });
+
+    expect(loadPersistedArtboardSession()).toMatchObject({
+      recentBoardId: null,
+      recentDesktopBoardPath: null,
+      recentWebBoardId: null,
+      linkedSession: null,
+    });
   });
 });

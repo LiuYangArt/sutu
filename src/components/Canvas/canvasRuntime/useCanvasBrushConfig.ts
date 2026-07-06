@@ -1,5 +1,6 @@
 import { useCallback, useMemo } from 'react';
-import type { Layer } from '@/stores/document';
+import type { DocumentKind, Layer } from '@/stores/document';
+import type { SkysphereCamera } from '@/stores/viewport';
 import type { ToolType } from '@/stores/tool';
 import { LOCKED_NOISE_SETTINGS } from '@/stores/tool';
 import type { BrushRenderConfig } from '../useBrushRenderer';
@@ -47,6 +48,9 @@ interface UseCanvasBrushConfigParams {
   dualBrushEnabled: boolean;
   dualBrush: BrushRenderConfig['dualBrush'];
   tilingEnabled: boolean;
+  documentKind: DocumentKind;
+  skysphereViewMode: 'plane' | 'sphere';
+  skysphereCamera: SkysphereCamera;
   gpuDisplayActive: boolean;
   gpuSelectionPipelineV2Enabled: boolean;
   hasSelection: boolean;
@@ -102,6 +106,9 @@ export function useCanvasBrushConfig({
   dualBrushEnabled,
   dualBrush,
   tilingEnabled,
+  documentKind,
+  skysphereViewMode,
+  skysphereCamera,
   gpuDisplayActive,
   gpuSelectionPipelineV2Enabled,
   hasSelection,
@@ -120,6 +127,17 @@ export function useCanvasBrushConfig({
       strokeCompositeMode = shouldPaintBackgroundColor ? 'paint' : 'erase';
       strokeColor = shouldPaintBackgroundColor ? backgroundFillColor : brushColor;
     }
+    const skysphereProjection =
+      documentKind === 'skysphere' && skysphereViewMode === 'sphere'
+        ? {
+            angles: { ...skysphereCamera },
+            documentWidth: 0,
+            documentHeight: 0,
+            surfaceWidth: 0,
+            surfaceHeight: 0,
+          }
+        : undefined;
+
     return {
       size: currentSize,
       flow: brushFlow,
@@ -161,6 +179,10 @@ export function useCanvasBrushConfig({
       dualBrushEnabled,
       dualBrush,
       tilingEnabled,
+      canvasWrapMode: documentKind === 'skysphere' ? 'panoramaX' : 'tileXY',
+      surfaceMode:
+        documentKind === 'skysphere' && skysphereViewMode === 'sphere' ? 'skysphere3d' : 'plane',
+      skysphereProjection,
       strokeCompositeMode,
       selectionHandledByGpu:
         gpuDisplayActive &&
@@ -211,6 +233,9 @@ export function useCanvasBrushConfig({
     dualBrushEnabled,
     dualBrush,
     tilingEnabled,
+    documentKind,
+    skysphereViewMode,
+    skysphereCamera,
     gpuDisplayActive,
     gpuSelectionPipelineV2Enabled,
     hasSelection,

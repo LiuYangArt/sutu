@@ -8,6 +8,7 @@ import type {
   GpuStrokeHistoryStore,
 } from '@/gpu';
 import type { UseBrushRendererResult } from '../useBrushRenderer';
+import type { TilingPreviewLayout } from '../tilingPreview';
 import { trackCanvasDirtyTiles } from '@/stores/canvasDirtyTiles';
 import type { FreeTransformGpuPreviewPayload } from '../useFreeTransformTool';
 import { logGpuTransformDiag } from '../transformGpuDiag';
@@ -22,6 +23,7 @@ interface UseCanvasGpuStrokeRuntimeParams {
   gpuDisplayActive: boolean;
   tilingEnabled: boolean;
   tilingPreviewEnabled: boolean;
+  tilingPreviewLayout: TilingPreviewLayout;
   isDrawingRef: MutableRefObject<boolean>;
   tilingPreviewOverBudgetStreakRef: MutableRefObject<number>;
   tilingPreviewStrokeEndOnlyRef: MutableRefObject<boolean>;
@@ -48,6 +50,7 @@ export function useCanvasGpuStrokeRuntime({
   gpuDisplayActive,
   tilingEnabled,
   tilingPreviewEnabled,
+  tilingPreviewLayout,
   isDrawingRef,
   tilingPreviewOverBudgetStreakRef,
   tilingPreviewStrokeEndOnlyRef,
@@ -106,7 +109,9 @@ export function useCanvasGpuStrokeRuntime({
         strokeOpacity: showScratch ? strokeOpacity : 1,
         compositeMode: showScratch ? strokeCompositeMode : 'paint',
         renderScale: showScratch ? (scratchHandle?.renderScale ?? getGpuRenderScale()) : 1,
-        tilingPreview: gpuTilingPreviewEnabled ? { enabled: true } : null,
+        tilingPreview: gpuTilingPreviewEnabled
+          ? { enabled: true, layout: tilingPreviewLayout }
+          : null,
       });
       if (frameStartMs > 0 && isDrawingRef.current && showScratch) {
         const frameMs = performance.now() - frameStartMs;
@@ -136,6 +141,7 @@ export function useCanvasGpuStrokeRuntime({
       resolveGpuTilingPreviewEnabled,
       tilingEnabled,
       tilingPreviewEnabled,
+      tilingPreviewLayout,
       tilingPreviewOverBudgetStreakRef,
       tilingPreviewStrokeEndOnlyRef,
     ]

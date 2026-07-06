@@ -82,6 +82,11 @@ interface StartNativePumpLoopParams {
   endPointerSession: (pointerId?: number) => void;
   requestFinishCurrentStroke: () => Promise<void>;
   recordNativePrimaryConsume: (stage: 'native_tick' | 'native_pump', count: number) => void;
+  eventToCanvasPoint: (
+    canvas: HTMLCanvasElement,
+    event: Pick<PointerEvent, 'clientX' | 'clientY'>,
+    rect?: DOMRect
+  ) => { x: number; y: number };
   discardBufferedNativePoints: (reason: string) => void;
 }
 
@@ -123,6 +128,7 @@ export function startNativePumpLoop(params: StartNativePumpLoopParams): () => vo
     endPointerSession,
     requestFinishCurrentStroke,
     recordNativePrimaryConsume,
+    eventToCanvasPoint,
     discardBufferedNativePoints,
   } = params;
 
@@ -197,6 +203,7 @@ export function startNativePumpLoop(params: StartNativePumpLoopParams): () => vo
             teardownUnifiedIngressStroke,
             endPointerSession,
             requestFinishCurrentStroke,
+            eventToCanvasPoint,
           });
         }
       }

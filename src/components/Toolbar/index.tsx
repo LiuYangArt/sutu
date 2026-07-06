@@ -19,6 +19,7 @@ import {
   Share,
   Banana,
   CornerUpLeft,
+  Globe2,
 } from 'lucide-react';
 import { useToolStore } from '@/stores/tool';
 import { useViewportStore } from '@/stores/viewport';
@@ -28,13 +29,16 @@ import { useSettingsStore } from '@/stores/settings';
 import { useFileStore } from '@/stores/file';
 import { useArtboardStore } from '@/stores/artboard';
 import { useDocumentStore } from '@/stores/document';
+import { useToastStore } from '@/stores/toast';
 import { useI18n } from '@/i18n';
 import { useShortcutLabel } from '@/shortcuts/store';
 import { isTauriRuntime } from '@/platform/runtime';
+import type { DocumentKind } from '@/stores/document';
 import type { CheckpointMenuSummary } from './WorkspaceCheckpointSubmenu';
 import { GradientToolIcon } from '@/components/common/GradientToolIcon';
 import { BrushToolbar } from './BrushToolbar';
 import { GradientToolbar } from './GradientToolbar';
+import { EyedropperToolbar } from './EyedropperToolbar';
 import { SelectionToolbar } from './SelectionToolbar';
 import { ZoomToolOptions } from './ZoomToolOptions';
 import { TransformToolbar } from './TransformToolbar';
@@ -43,6 +47,7 @@ import './Toolbar.css';
 
 /** Common icon props for toolbar icons */
 const ICON_PROPS = { size: 18, strokeWidth: 1.5 } as const;
+const SKYSPHERE_ASPECT_WIDTH = 2;
 type AppMenuSubmenu = 'none' | 'openRecent' | 'restoreCheckpoint' | 'panels';
 
 function getFileNameFromPath(path: string): string {
@@ -196,10 +201,11 @@ export function AppMenu(): JSX.Element {
     await openWorkspaceCheckpoint(checkpointId);
   };
 
-  function handleNew(): void {
+  function handleNew(mode: DocumentKind = 'canvas'): void {
     setIsOpen(false);
-    const win = window as Window & { __requestNewFile?: () => void };
-    win.__requestNewFile?.();
+    setActiveSubmenu('none');
+    const win = window as Window & { __requestNewFile?: (mode?: DocumentKind) => void };
+    win.__requestNewFile?.(mode);
   }
 
   const handleNewArtboard = async () => {
@@ -243,10 +249,15 @@ export function AppMenu(): JSX.Element {
 
       {isOpen && (
         <div className="menu-dropdown">
-          <button className="menu-item" onClick={handleNew}>
+          <button className="menu-item" onClick={() => handleNew('canvas')}>
             <FilePlus size={16} />
             <span>{t('toolbar.menu.new')}</span>
             <span className="shortcut">{shortcutNew}</span>
+          </button>
+
+          <button className="menu-item" onClick={() => handleNew('skysphere')}>
+            <FilePlus size={16} />
+            <span>{t('toolbar.menu.newSkysphere')}</span>
           </button>
 
           <button className="menu-item" onClick={() => void handleNewArtboard()}>
@@ -418,8 +429,21 @@ export function Toolbar(): JSX.Element {
   const openPanel = usePanelStore((s) => s.openPanel);
   const linkedSession = useArtboardStore((s) => s.linkedSession);
   const returnToBoard = useArtboardStore((s) => s.returnToBoard);
+  const documentWidth = useDocumentStore((s) => s.width);
+  const documentHeight = useDocumentStore((s) => s.height);
+  const documentKind = useDocumentStore((s) => s.metadata.documentKind);
+  const setDocumentKind = useDocumentStore((s) => s.setDocumentKind);
+  const pushToast = useToastStore((s) => s.pushToast);
 
-  const { scale, zoomIn, zoomOut, resetZoom } = useViewportStore();
+  const {
+    scale,
+    zoomIn,
+    zoomOut,
+    resetZoom,
+    skysphereViewMode,
+    setSkysphereViewMode,
+    toggleSkysphereViewMode,
+  } = useViewportStore();
 
   const { canUndo, canRedo } = useHistoryStore();
   const quickExportShortcut = useShortcutLabel('file.quickExport', 'Ctrl+Shift+E');
@@ -450,6 +474,15 @@ export function Toolbar(): JSX.Element {
     openPanel('ai-generator-panel');
   };
 
+  const handleEnterSkysphereMode = () => {
+    if (documentWidth !== documentHeight * SKYSPHERE_ASPECT_WIDTH) {
+      pushToast(t('toolbar.skysphereEnter.requires2to1'), { variant: 'error' });
+      return;
+    }
+    setDocumentKind('skysphere');
+    setSkysphereViewMode('sphere');
+  };
+
   return (
     <header className="toolbar">
       <AppMenu />
@@ -459,6 +492,7 @@ export function Toolbar(): JSX.Element {
       <div className="toolbar-section tool-options">
         {(currentTool === 'brush' || currentTool === 'eraser') && <BrushToolbar />}
         {currentTool === 'gradient' && <GradientToolbar />}
+        {currentTool === 'eyedropper' && <EyedropperToolbar />}
         {(currentTool === 'select' || currentTool === 'lasso') && <SelectionToolbar />}
         {(currentTool === 'zoom' || currentTool === 'move') && <ZoomToolOptions />}
         {currentTool === 'transform' && <TransformToolbar />}
@@ -481,6 +515,29 @@ export function Toolbar(): JSX.Element {
         >
           <Share {...ICON_PROPS} />
         </button>
+        {documentKind === 'skysphere' ? (
+          <button
+            className={skysphereViewMode === 'sphere' ? 'active' : ''}
+            onClick={toggleSkysphereViewMode}
+            title={t(
+              skysphereViewMode === 'sphere'
+                ? 'toolbar.skyspherePreview.plane'
+                : 'toolbar.skyspherePreview.sphere'
+            )}
+            aria-label={t('toolbar.skyspherePreview.toggle')}
+            aria-pressed={skysphereViewMode === 'sphere'}
+          >
+            <Globe2 {...ICON_PROPS} />
+          </button>
+        ) : (
+          <button
+            onClick={handleEnterSkysphereMode}
+            title={t('toolbar.skysphereEnter.title')}
+            aria-label={t('toolbar.skysphereEnter.title')}
+          >
+            <Globe2 {...ICON_PROPS} />
+          </button>
+        )}
         <button onClick={handleOpenAiGeneratorPanel} title={t('toolbar.aiGenerator')}>
           <Banana {...ICON_PROPS} />
         </button>

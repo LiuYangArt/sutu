@@ -1,4 +1,6 @@
 import { useCallback, useEffect } from 'react';
+import { useDocumentStore } from '@/stores/document';
+import { getTilingPreviewDisplaySize } from '../tilingPreview';
 import type { MutableRefObject } from 'react';
 import {
   GPUContext,
@@ -51,9 +53,15 @@ function resolveRendererPresentationSize(args: {
     };
   }
 
+  const documentKind = useDocumentStore.getState().metadata.documentKind;
+  const displaySize = getTilingPreviewDisplaySize({
+    width,
+    height,
+    layout: documentKind === 'skysphere' ? 'panoramaX' : 'tileXY',
+  });
   return {
-    presentationWidth: Math.max(1, width * 3),
-    presentationHeight: Math.max(1, height * 3),
+    presentationWidth: displaySize.width,
+    presentationHeight: displaySize.height,
   };
 }
 

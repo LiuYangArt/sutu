@@ -1,4 +1,9 @@
 import { create } from 'zustand';
+import {
+  clampSkysphereFovDegrees,
+  SKYSPHERE_DEFAULT_FOV_DEGREES,
+  zoomSkysphereFovByWheelDelta,
+} from '@/utils/skysphereCamera';
 
 function resolveRenderedScale(renderedScale: number): number {
   return Number.isFinite(renderedScale) && renderedScale > 0 ? renderedScale : 1;
@@ -81,6 +86,12 @@ function computeZoomToFitState(
 }
 
 type PendingViewportLayoutMode = 'center' | 'fit-if-needed';
+export type SkysphereViewMode = 'plane' | 'sphere';
+export interface SkysphereCamera {
+  yaw: number;
+  pitch: number;
+  fovDegrees: number;
+}
 
 function createPendingViewportLayoutState(
   currentRequestId: number,
@@ -114,6 +125,8 @@ interface ViewportState {
 
   // Interaction state
   isPanning: boolean;
+  skysphereViewMode: SkysphereViewMode;
+  skysphereCamera: SkysphereCamera;
 
   // Constraints
   minScale: number;
@@ -144,6 +157,12 @@ interface ViewportState {
   setOffset: (x: number, y: number) => void;
   pan: (deltaX: number, deltaY: number) => void;
   setIsPanning: (isPanning: boolean) => void;
+  setSkysphereViewMode: (mode: SkysphereViewMode) => void;
+  toggleSkysphereViewMode: () => void;
+  setSkysphereCamera: (
+    next: SkysphereCamera | ((current: SkysphereCamera) => SkysphereCamera)
+  ) => void;
+  zoomSkysphereFov: (wheelDeltaY: number) => void;
 }
 
 const ZOOM_STEP = 1.2;
@@ -159,6 +178,8 @@ export const useViewportStore = create<ViewportState>((set, get) => ({
   pendingCenteringCanvasHeight: null,
   pendingCenteringMode: 'center',
   isPanning: false,
+  skysphereViewMode: 'plane',
+  skysphereCamera: { yaw: 0, pitch: 0, fovDegrees: SKYSPHERE_DEFAULT_FOV_DEGREES },
   minScale: MIN_SCALE,
   maxScale: MAX_SCALE,
 
@@ -258,4 +279,30 @@ export const useViewportStore = create<ViewportState>((set, get) => ({
     })),
 
   setIsPanning: (isPanning) => set({ isPanning }),
+
+  setSkysphereViewMode: (mode) => set({ skysphereViewMode: mode }),
+
+  toggleSkysphereViewMode: () =>
+    set((state) => ({
+      skysphereViewMode: state.skysphereViewMode === 'sphere' ? 'plane' : 'sphere',
+    })),
+
+  setSkysphereCamera: (next) =>
+    set((state) => {
+      const camera = typeof next === 'function' ? next(state.skysphereCamera) : next;
+      return {
+        skysphereCamera: {
+          ...camera,
+          fovDegrees: clampSkysphereFovDegrees(camera.fovDegrees),
+        },
+      };
+    }),
+
+  zoomSkysphereFov: (wheelDeltaY) =>
+    set((state) => ({
+      skysphereCamera: {
+        ...state.skysphereCamera,
+        fovDegrees: zoomSkysphereFovByWheelDelta(state.skysphereCamera.fovDegrees, wheelDeltaY),
+      },
+    })),
 }));

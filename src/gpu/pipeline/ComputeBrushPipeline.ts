@@ -10,12 +10,20 @@
  */
 
 import type { DabInstanceData, BoundingBox, GPUPatternSettings } from '../types';
+import type { SkysphereStrokeProjectionContext } from '@/types/skysphere';
 import { calculateEffectiveRadius } from '../types';
 import { erfLUT } from '@/utils/maskCache';
 import { safeWriteBuffer } from '../utils/safeGpuUpload';
+import {
+  computeSkysphereProjectiveBoundingBox,
+  normalizeSkysphereProjectionContext,
+  SKYSPHERE_PROJECTION_UNIFORM_BYTES,
+  writeSkysphereProjectionUniformData,
+} from '../skysphereProjectiveBounds';
 
 // Import shader source
 import computeShaderCode from '../shaders/computeBrush.wgsl?raw';
+import computeSkysphereShaderCode from '../shaders/computeBrushSkysphere.wgsl?raw';
 
 // Performance safety thresholds
 const MAX_PIXELS_PER_BATCH = 2_000_000; // ~1400x1400 area
@@ -67,10 +75,15 @@ function createSolidTexture1x1(
 export class ComputeBrushPipeline {
   private device: GPUDevice;
   private pipeline!: GPUComputePipeline;
+  private projectivePipeline: GPUComputePipeline | null = null;
   private bindGroupLayout!: GPUBindGroupLayout;
+  private projectiveBindGroupLayout: GPUBindGroupLayout | null = null;
   private uniformBuffer: GPUBuffer;
   private dabBuffer: GPUBuffer;
   private gaussianBuffer: GPUBuffer;
+  private projectionUniformBuffer: GPUBuffer;
+  private projectionUniformScratch: ArrayBuffer;
+  private projectionUniformScratchView: DataView;
   private uniformStride: number;
   private dabStride: number;
 
@@ -122,6 +135,14 @@ export class ComputeBrushPipeline {
     this.dabScratch = new ArrayBuffer(this.dabStride);
     this.dabScratchView = new Float32Array(this.dabScratch);
 
+    this.projectionUniformBuffer = device.createBuffer({
+      label: 'Compute Brush Skysphere Projection Uniforms',
+      size: SKYSPHERE_PROJECTION_UNIFORM_BYTES,
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    });
+    this.projectionUniformScratch = new ArrayBuffer(SKYSPHERE_PROJECTION_UNIFORM_BYTES);
+    this.projectionUniformScratchView = new DataView(this.projectionUniformScratch);
+
     // Gaussian LUT buffer
     this.gaussianBuffer = device.createBuffer({
       label: 'Compute Brush Gaussian LUT',
@@ -151,45 +172,7 @@ export class ComputeBrushPipeline {
     // Bind group layout
     this.bindGroupLayout = this.device.createBindGroupLayout({
       label: 'Compute Brush Bind Group Layout',
-      entries: [
-        {
-          binding: 0,
-          visibility: GPUShaderStage.COMPUTE,
-          buffer: { type: 'uniform', hasDynamicOffset: true },
-        },
-        {
-          binding: 1,
-          visibility: GPUShaderStage.COMPUTE,
-          buffer: { type: 'read-only-storage', hasDynamicOffset: true },
-        },
-        {
-          binding: 2,
-          visibility: GPUShaderStage.COMPUTE,
-          texture: { sampleType: 'unfilterable-float' },
-        },
-        {
-          binding: 3,
-          visibility: GPUShaderStage.COMPUTE,
-          storageTexture: { access: 'write-only', format: 'rgba16float' },
-        },
-        {
-          binding: 4,
-          visibility: GPUShaderStage.COMPUTE,
-          buffer: { type: 'read-only-storage' },
-        },
-        // Binding 5: Pattern Texture (matches ComputeTextureBrushPipeline)
-        {
-          binding: 5,
-          visibility: GPUShaderStage.COMPUTE,
-          texture: { sampleType: 'float' }, // Using 'float' for filterable/bilinear
-        },
-        // Binding 6: Noise Texture (tileable)
-        {
-          binding: 6,
-          visibility: GPUShaderStage.COMPUTE,
-          texture: { sampleType: 'float' },
-        },
-      ],
+      entries: this.createBaseBindGroupLayoutEntries(),
     });
 
     this.pipeline = this.device.createComputePipeline({
@@ -205,6 +188,84 @@ export class ComputeBrushPipeline {
         entryPoint: 'main',
       },
     });
+  }
+
+  private createBaseBindGroupLayoutEntries(): GPUBindGroupLayoutEntry[] {
+    return [
+      {
+        binding: 0,
+        visibility: GPUShaderStage.COMPUTE,
+        buffer: { type: 'uniform', hasDynamicOffset: true },
+      },
+      {
+        binding: 1,
+        visibility: GPUShaderStage.COMPUTE,
+        buffer: { type: 'read-only-storage', hasDynamicOffset: true },
+      },
+      {
+        binding: 2,
+        visibility: GPUShaderStage.COMPUTE,
+        texture: { sampleType: 'unfilterable-float' },
+      },
+      {
+        binding: 3,
+        visibility: GPUShaderStage.COMPUTE,
+        storageTexture: { access: 'write-only', format: 'rgba16float' },
+      },
+      {
+        binding: 4,
+        visibility: GPUShaderStage.COMPUTE,
+        buffer: { type: 'read-only-storage' },
+      },
+      // Binding 5: Pattern Texture (matches ComputeTextureBrushPipeline)
+      {
+        binding: 5,
+        visibility: GPUShaderStage.COMPUTE,
+        texture: { sampleType: 'float' }, // Using 'float' for filterable/bilinear
+      },
+      // Binding 6: Noise Texture (tileable)
+      {
+        binding: 6,
+        visibility: GPUShaderStage.COMPUTE,
+        texture: { sampleType: 'float' },
+      },
+    ];
+  }
+
+  private getOrCreateProjectiveBindGroupLayout(): GPUBindGroupLayout {
+    if (!this.projectiveBindGroupLayout) {
+      this.projectiveBindGroupLayout = this.device.createBindGroupLayout({
+        label: 'Compute Brush Projective Bind Group Layout',
+        entries: [
+          ...this.createBaseBindGroupLayoutEntries(),
+          {
+            binding: 7,
+            visibility: GPUShaderStage.COMPUTE,
+            buffer: { type: 'uniform' },
+          },
+        ],
+      });
+    }
+    return this.projectiveBindGroupLayout;
+  }
+
+  private getOrCreateProjectivePipeline(): GPUComputePipeline {
+    if (!this.projectivePipeline) {
+      this.projectivePipeline = this.device.createComputePipeline({
+        label: 'Compute Brush Skysphere Projective Pipeline',
+        layout: this.device.createPipelineLayout({
+          bindGroupLayouts: [this.getOrCreateProjectiveBindGroupLayout()],
+        }),
+        compute: {
+          module: this.device.createShaderModule({
+            label: 'Compute Brush Skysphere Projective Shader',
+            code: computeSkysphereShaderCode,
+          }),
+          entryPoint: 'main',
+        },
+      });
+    }
+    return this.projectivePipeline;
   }
 
   /**
@@ -425,6 +486,129 @@ export class ComputeBrushPipeline {
     return true;
   }
 
+  dispatchProjective(
+    encoder: GPUCommandEncoder,
+    inputTexture: GPUTexture,
+    outputTexture: GPUTexture,
+    dabs: DabInstanceData[],
+    projectionContext: SkysphereStrokeProjectionContext,
+    patternTexture: GPUTexture | null = null,
+    patternSettings: GPUPatternSettings | null = null,
+    noiseTexture: GPUTexture | null = null,
+    noiseEnabled: boolean = false,
+    noiseStrength: number = 1.0,
+    noiseScale: number = 100,
+    noiseSizeJitter: number = 0,
+    noiseDensityJitter: number = 0
+  ): boolean {
+    if (dabs.length === 0) return true;
+    if (dabs.length > MAX_DABS_PER_BATCH) {
+      if (shouldLogUploadDebug()) {
+        console.warn('[ComputeBrushPipeline] Too many dabs for projective dispatch', {
+          dabs: dabs.length,
+          max: MAX_DABS_PER_BATCH,
+        });
+      }
+      return false;
+    }
+
+    const hasPattern = Boolean(patternTexture && patternSettings);
+    const bindPatternTexture = hasPattern ? patternTexture! : this.dummyPatternTexture;
+    const bindNoiseTexture = noiseTexture ?? this.dummyNoiseTexture;
+    const context = normalizeSkysphereProjectionContext(
+      projectionContext,
+      this.canvasWidth,
+      this.canvasHeight
+    );
+    const bbox = computeSkysphereProjectiveBoundingBox(
+      dabs,
+      context,
+      this.canvasWidth,
+      this.canvasHeight,
+      context.documentWidth > 0 ? this.canvasWidth / context.documentWidth : 1
+    );
+    if (bbox.width <= 0 || bbox.height <= 0) return true;
+
+    const tiles = this.buildTiles(bbox);
+    if (tiles.length === 0) return true;
+    if (tiles.length > MAX_TILES_PER_BATCH) {
+      if (shouldLogUploadDebug()) {
+        console.warn('[ComputeBrushPipeline] Too many tiles for projective dispatch', {
+          tiles: tiles.length,
+          max: MAX_TILES_PER_BATCH,
+          bbox,
+        });
+      }
+      return false;
+    }
+
+    this.packDabDataInto(dabs, this.dabScratchView, 0);
+    safeWriteBuffer({
+      device: this.device,
+      dstBuffer: this.dabBuffer,
+      dstOffset: 0,
+      src: this.dabScratch,
+      srcOffset: 0,
+      size: dabs.length * DAB_DATA_SIZE,
+      label: 'ComputeBrush projective dab upload',
+    });
+
+    writeSkysphereProjectionUniformData(this.projectionUniformScratchView, 0, context);
+    safeWriteBuffer({
+      device: this.device,
+      dstBuffer: this.projectionUniformBuffer,
+      dstOffset: 0,
+      src: this.projectionUniformScratch,
+      srcOffset: 0,
+      size: SKYSPHERE_PROJECTION_UNIFORM_BYTES,
+      label: 'ComputeBrush projective uniform upload',
+    });
+
+    for (let t = 0; t < tiles.length; t++) {
+      const tile = tiles[t]!;
+      this.writeUniformData(
+        this.uniformScratchView,
+        t * this.uniformStride,
+        tile,
+        dabs.length,
+        hasPattern,
+        patternTexture,
+        patternSettings,
+        noiseEnabled,
+        noiseStrength,
+        noiseScale,
+        noiseSizeJitter,
+        noiseDensityJitter
+      );
+    }
+
+    safeWriteBuffer({
+      device: this.device,
+      dstBuffer: this.uniformBuffer,
+      dstOffset: 0,
+      src: this.uniformScratch,
+      srcOffset: 0,
+      size: tiles.length * this.uniformStride,
+      label: 'ComputeBrush projective tile uniform upload',
+    });
+
+    const bindGroup = this.getOrCreateProjectiveBindGroup(
+      inputTexture,
+      outputTexture,
+      bindPatternTexture,
+      bindNoiseTexture
+    );
+    const pass = encoder.beginComputePass({ label: 'Compute Brush Skysphere Projective Pass' });
+    pass.setPipeline(this.getOrCreateProjectivePipeline());
+    for (let t = 0; t < tiles.length; t++) {
+      const tile = tiles[t]!;
+      pass.setBindGroup(0, bindGroup, [t * this.uniformStride, 0]);
+      pass.dispatchWorkgroups(Math.ceil(tile.width / 8), Math.ceil(tile.height / 8));
+    }
+    pass.end();
+    return true;
+  }
+
   /**
    * Execute stroke-level pattern blend as a dedicated post pass.
    * Uses dab_count=0 to skip dab loop in shader and apply pattern once over accumulated alpha.
@@ -504,6 +688,42 @@ export class ComputeBrushPipeline {
 
     pass.end();
     return true;
+  }
+
+  private getOrCreateProjectiveBindGroup(
+    inputTexture: GPUTexture,
+    outputTexture: GPUTexture,
+    patternTexture: GPUTexture,
+    noiseTexture: GPUTexture
+  ): GPUBindGroup {
+    const patternKey = patternTexture.label || 'pat';
+    const noiseKey = noiseTexture.label || 'noi';
+    const key = `projective_${inputTexture.label || 'input'}_${outputTexture.label || 'output'}_${patternKey}_${noiseKey}`;
+    let bindGroup = this.cachedBindGroups.get(key);
+    if (!bindGroup) {
+      bindGroup = this.device.createBindGroup({
+        label: `Compute Brush Projective BindGroup (${key})`,
+        layout: this.getOrCreateProjectiveBindGroupLayout(),
+        entries: [
+          {
+            binding: 0,
+            resource: { buffer: this.uniformBuffer, offset: 0, size: this.uniformStride },
+          },
+          {
+            binding: 1,
+            resource: { buffer: this.dabBuffer, offset: 0, size: this.dabStride },
+          },
+          { binding: 2, resource: inputTexture.createView() },
+          { binding: 3, resource: outputTexture.createView() },
+          { binding: 4, resource: { buffer: this.gaussianBuffer } },
+          { binding: 5, resource: patternTexture.createView() },
+          { binding: 6, resource: noiseTexture.createView() },
+          { binding: 7, resource: { buffer: this.projectionUniformBuffer } },
+        ],
+      });
+      this.cachedBindGroups.set(key, bindGroup);
+    }
+    return bindGroup;
   }
 
   /**
@@ -615,6 +835,7 @@ export class ComputeBrushPipeline {
     this.uniformBuffer.destroy();
     this.dabBuffer.destroy();
     this.gaussianBuffer.destroy();
+    this.projectionUniformBuffer.destroy();
     this.dummyPatternTexture.destroy();
     this.dummyNoiseTexture.destroy();
     this.cachedBindGroups.clear();

@@ -211,6 +211,7 @@ dev/dev.bat cleanup-web-preview # 清理分支 preview 部署
 - 禁止引用deprecated下的任何内容
 
 ## Mandatory Skill Usage (Workflow Guardrails)
+涉及ui改动时必须先读UI规范文档。
 
 以下规则用于把 AI 协作流程从“建议”升级为“可执行默认路径”。
 

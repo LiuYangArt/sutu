@@ -125,6 +125,26 @@ fn format_report(session: &BenchmarkSession) -> String {
         "   Decode + Cache:    {:>8.1} ms",
         backend.decode_cache_ms
     );
+    let _ = writeln!(
+        out,
+        "   Layer decode:      {:>8.1} ms",
+        backend.layer_decode_ms
+    );
+    let _ = writeln!(
+        out,
+        "   Raster LZ4 encode: {:>8.1} ms",
+        backend.raster_encode_ms
+    );
+    if backend.raster_raw_bytes > 0 {
+        let ratio = backend.raster_payload_bytes as f64 / backend.raster_raw_bytes as f64;
+        let _ = writeln!(
+            out,
+            "   Raster payload:    {:>8.2} MiB -> {:>8.2} MiB ({:.1}%)",
+            backend.raster_raw_bytes as f64 / 1048576.0,
+            backend.raster_payload_bytes as f64 / 1048576.0,
+            ratio * 100.0
+        );
+    }
     let _ = writeln!(out, "   --------------------------------");
     let _ = writeln!(out, "   Subtotal:          {:>8.1} ms", backend.total_ms);
     let _ = writeln!(out, "{thin}");
@@ -143,6 +163,12 @@ fn format_report(session: &BenchmarkSession) -> String {
     }
     if let Some(v) = session.frontend_phases.get("render") {
         let _ = writeln!(out, "   Render:            {:>8.1} ms", v);
+    }
+    if let Some(v) = session.frontend_phases.get("thumbnail") {
+        let _ = writeln!(out, "   Thumbnail:         {:>8.1} ms", v);
+    }
+    if let Some(v) = session.frontend_phases.get("composite") {
+        let _ = writeln!(out, "   Composite:         {:>8.1} ms", v);
     }
     let _ = writeln!(out, "   --------------------------------");
     let _ = writeln!(out, "   Subtotal:          {:>8.1} ms", frontend_subtotal);

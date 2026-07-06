@@ -213,4 +213,70 @@ describe('SelectionOverlay', () => {
       expect(ctx.fillStyle).toBe('rgba(17, 34, 51, 1)');
     });
   });
+  it('hides existing marching ants while keeping the active lasso preview', async () => {
+    useSelectionStore.setState({
+      isCreating: true,
+      creationPoints: [
+        { x: 10, y: 10, type: 'freehand' },
+        { x: 60, y: 10, type: 'freehand' },
+        { x: 30, y: 50, type: 'freehand' },
+      ],
+      previewPoint: null,
+      hasSelection: true,
+      showMarchingAnts: true,
+      selectionPath: [
+        [
+          { x: 120, y: 120, type: 'freehand' },
+          { x: 160, y: 120, type: 'freehand' },
+          { x: 160, y: 160, type: 'freehand' },
+        ],
+      ],
+    });
+
+    render(<SelectionOverlay scale={1} offsetX={0} offsetY={0} hideExistingPaths />);
+
+    await waitFor(() => {
+      expect(ctx.stroke).toHaveBeenCalled();
+      expect(ctx.moveTo).toHaveBeenCalledWith(10, 10);
+      expect(ctx.moveTo).not.toHaveBeenCalledWith(120, 120);
+    });
+  });
+
+  it('renders projected marching ants in skysphere mode even when flat paths are hidden', async () => {
+    useSelectionStore.setState({
+      isCreating: false,
+      creationPoints: [],
+      previewPoint: null,
+      hasSelection: true,
+      showMarchingAnts: true,
+      selectionPath: [
+        [
+          { x: 50, y: 25, type: 'freehand' },
+          { x: 52, y: 25, type: 'freehand' },
+          { x: 52, y: 27, type: 'freehand' },
+        ],
+      ],
+    });
+
+    render(
+      <SelectionOverlay
+        scale={1}
+        offsetX={0}
+        offsetY={0}
+        hideExistingPaths
+        skysphereProjection={{
+          angles: { yaw: 0, pitch: 0, fovDegrees: 55 },
+          documentWidth: 100,
+          documentHeight: 50,
+        }}
+      />
+    );
+
+    await waitFor(() => {
+      expect(ctx.stroke).toHaveBeenCalled();
+      const firstMove = ctx.moveTo.mock.calls[0];
+      expect(firstMove?.[0]).toBeCloseTo(50, 6);
+      expect(firstMove?.[1]).toBeCloseTo(25, 6);
+    });
+  });
 });

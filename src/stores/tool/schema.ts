@@ -17,6 +17,15 @@ export type BrushLineMode = 'classic' | 'ruler';
 export type BrushMaskType = 'gaussian';
 export const FORCED_BRUSH_MASK_TYPE: BrushMaskType = 'gaussian';
 export const RECENT_SWATCH_LIMIT = 6;
+export const EYEDROPPER_SAMPLE_SIZES = [1, 3, 5, 11, 31, 51, 101] as const;
+export type EyedropperSampleSize = (typeof EYEDROPPER_SAMPLE_SIZES)[number];
+export const DEFAULT_EYEDROPPER_SAMPLE_SIZE: EyedropperSampleSize = 1;
+
+export function normalizeEyedropperSampleSize(value: unknown): EyedropperSampleSize {
+  return EYEDROPPER_SAMPLE_SIZES.includes(value as EyedropperSampleSize)
+    ? (value as EyedropperSampleSize)
+    : DEFAULT_EYEDROPPER_SAMPLE_SIZE;
+}
 
 export type ControlSource =
   | 'off'
@@ -236,6 +245,7 @@ export interface ToolState {
   brushColor: string;
   backgroundColor: string;
   recentSwatches: string[];
+  eyedropperSampleSize: EyedropperSampleSize;
   lineMode: BrushLineMode;
   tilingEnabled: boolean;
   tilingPreviewEnabled: boolean;
@@ -285,14 +295,15 @@ export interface ToolState {
   setBrushAngle: (angle: number) => void;
   setBrushColor: (color: string) => void;
   setBackgroundColor: (color: string) => void;
+  setEyedropperSampleSize: (size: EyedropperSampleSize) => void;
   setLineMode: (mode: BrushLineMode) => void;
   toggleLineMode: () => void;
   setBrushTexture: (texture: BrushTexture | null) => void;
   clearBrushTexture: () => void;
   setTilingEnabled: (enabled: boolean) => void;
   toggleTiling: () => void;
-  setTilingPreviewEnabled: (enabled: boolean) => void;
-  toggleTilingPreview: () => void;
+  setTilingPreviewEnabled: (enabled: boolean, tilingActiveOverride?: boolean) => void;
+  toggleTilingPreview: (tilingActiveOverride?: boolean) => void;
   setGpuTilingPreviewRuntimeSupport: (
     supported: boolean,
     maxCanvasDimension: number | null

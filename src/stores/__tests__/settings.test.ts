@@ -20,6 +20,9 @@ import {
   DEFAULT_CURSOR_LOD_DEBUG_SETTINGS,
   DEFAULT_NEW_FILE_SETTINGS,
   DEFAULT_QUICK_EXPORT_SETTINGS,
+  DEFAULT_RIGHT_CLICK_DRAG_THRESHOLD_PX,
+  MAX_RIGHT_CLICK_DRAG_THRESHOLD_PX,
+  MIN_RIGHT_CLICK_DRAG_THRESHOLD_PX,
   useSettingsStore,
 } from '../settings';
 import { buildPressureCurveLut } from '@/utils/pressureCurve';
@@ -73,6 +76,7 @@ describe('settings store newFile persistence', () => {
         recentFiles: [],
         selectionAutoFillEnabled: false,
         selectionAutoFillOpacity: 1,
+        rightClickDragThresholdPx: DEFAULT_RIGHT_CLICK_DRAG_THRESHOLD_PX,
       },
       newFile: {
         customSizePresets: [],
@@ -148,6 +152,7 @@ describe('settings store newFile persistence', () => {
     expect(state.general.recentFiles).toEqual([]);
     expect(state.general.selectionAutoFillEnabled).toBe(false);
     expect(state.general.selectionAutoFillOpacity).toBe(1);
+    expect(state.general.rightClickDragThresholdPx).toBe(DEFAULT_RIGHT_CLICK_DRAG_THRESHOLD_PX);
     expect(state.quickExport).toEqual(DEFAULT_QUICK_EXPORT_SETTINGS);
     expect(state.brushLibrary.selectedPresetByTool).toEqual({
       brush: null,
@@ -311,6 +316,7 @@ describe('settings store newFile persistence', () => {
     expect(state.general.enableContinuousWebDraftAutosave).toBe(true);
     expect(state.general.webDraftAutosaveIntervalSeconds).toBe(10);
     expect(state.general.openLastFileOnStartup).toBe(false);
+    expect(state.general.rightClickDragThresholdPx).toBe(DEFAULT_RIGHT_CLICK_DRAG_THRESHOLD_PX);
     expect(state.general.recentFiles).toEqual(['C:\\legacy.psd']);
   });
 
@@ -345,6 +351,7 @@ describe('settings store newFile persistence', () => {
     useSettingsStore.getState().setEnableContinuousWebDraftAutosave(false);
     useSettingsStore.getState().setWebDraftAutosaveIntervalSeconds(12);
     useSettingsStore.getState().setOpenLastFileOnStartup(false);
+    useSettingsStore.getState().setRightClickDragThresholdPx(14);
     useSettingsStore.getState().setQuickExport({
       lastPath: 'D:\\exports\\sample.png',
       lastFormat: 'png',
@@ -377,6 +384,7 @@ describe('settings store newFile persistence', () => {
         recentFiles?: string[];
         selectionAutoFillEnabled?: boolean;
         selectionAutoFillOpacity?: number;
+        rightClickDragThresholdPx?: number;
       };
       quickExport?: {
         lastPath?: string;
@@ -411,6 +419,7 @@ describe('settings store newFile persistence', () => {
     ]);
     expect(parsed.general?.selectionAutoFillEnabled).toBe(false);
     expect(parsed.general?.selectionAutoFillOpacity).toBe(1);
+    expect(parsed.general?.rightClickDragThresholdPx).toBe(14);
     expect(parsed.quickExport?.lastPath).toBe('D:\\exports\\sample.png');
     expect(parsed.quickExport?.lastFormat).toBe('png');
     expect(parsed.quickExport?.maxSize).toBe(1000);
@@ -421,6 +430,27 @@ describe('settings store newFile persistence', () => {
     expect(parsed.bridge?.port).toBe(30121);
     expect(parsed.bridge?.enableConnection).toBe(false);
     expect(parsed.bridge?.websocketUrl).toBe(DEFAULT_BRIDGE_SETTINGS.websocketUrl);
+  });
+
+  it('clamps right-click drag threshold settings', async () => {
+    fsMocks.exists.mockResolvedValue(true);
+    fsMocks.readTextFile.mockResolvedValue(
+      JSON.stringify({
+        general: {
+          rightClickDragThresholdPx: 999,
+        },
+      })
+    );
+
+    await useSettingsStore.getState()._loadSettings();
+    expect(useSettingsStore.getState().general.rightClickDragThresholdPx).toBe(
+      MAX_RIGHT_CLICK_DRAG_THRESHOLD_PX
+    );
+
+    useSettingsStore.getState().setRightClickDragThresholdPx(-1);
+    expect(useSettingsStore.getState().general.rightClickDragThresholdPx).toBe(
+      MIN_RIGHT_CLICK_DRAG_THRESHOLD_PX
+    );
   });
 
   it('persists language changes', async () => {

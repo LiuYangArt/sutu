@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { X } from 'lucide-react';
+import type { DocumentKind } from '@/stores/document';
 import {
   useSettingsStore,
   type NewFileBackgroundPreset,
@@ -23,14 +24,20 @@ export interface NewFileCreateValues {
   backgroundPreset: BackgroundPreset;
   presetId: string | null;
   orientation: NewFileOrientation;
+  documentKind: DocumentKind;
 }
 
 const UNMATCHED_PRESET_ID = '__custom_unmatched__';
+const SKYSPHERE_PRESETS = [
+  { id: 'skysphere-2048', width: 2048, height: 1024 },
+  { id: 'skysphere-4096', width: 4096, height: 2048 },
+] as const;
 
 interface NewFilePanelProps {
   isOpen: boolean;
   onClose: () => void;
   defaultValues: { width: number; height: number };
+  mode?: DocumentKind;
   onCreate: (v: NewFileCreateValues) => void;
 }
 
@@ -45,6 +52,7 @@ export function NewFilePanel({
   isOpen,
   onClose,
   defaultValues,
+  mode = 'canvas',
   onCreate,
 }: NewFilePanelProps): JSX.Element | null {
   const { t } = useI18n();
@@ -54,6 +62,7 @@ export function NewFilePanel({
   const removeCustomSizePreset = useSettingsStore((s) => s.removeCustomSizePreset);
   const pushToast = useToastStore((s) => s.pushToast);
 
+  const isSkysphereMode = mode === 'skysphere';
   const allSizePresets = useMemo(() => buildAllSizePresets(customSizePresets), [customSizePresets]);
   const groupedPresets = useMemo(() => {
     const grouped: Record<SizePreset['group'], SizePreset[]> = {
@@ -88,10 +97,14 @@ export function NewFilePanel({
     if (wasOpenRef.current) return;
     wasOpenRef.current = true;
 
-    const fallbackWidth = defaultValues.width;
-    const fallbackHeight = defaultValues.height;
-    const nextWidth = Math.max(1, lastUsed.width || fallbackWidth);
-    const nextHeight = Math.max(1, lastUsed.height || fallbackHeight);
+    const fallbackWidth = isSkysphereMode ? SKYSPHERE_PRESETS[0].width : defaultValues.width;
+    const fallbackHeight = isSkysphereMode ? SKYSPHERE_PRESETS[0].height : defaultValues.height;
+    const nextWidth = isSkysphereMode
+      ? fallbackWidth
+      : Math.max(1, lastUsed.width || fallbackWidth);
+    const nextHeight = isSkysphereMode
+      ? fallbackHeight
+      : Math.max(1, lastUsed.height || fallbackHeight);
 
     const initialMatch = findPresetMatchByDimensions(nextWidth, nextHeight, allSizePresets);
     const hasPresetId = lastUsed.presetId
@@ -101,8 +114,18 @@ export function NewFilePanel({
     setWidth(String(nextWidth));
     setHeight(String(nextHeight));
     setBackgroundPreset(lastUsed.backgroundPreset);
-    setSelectedPresetId(hasPresetId ? lastUsed.presetId : (initialMatch?.presetId ?? null));
-    setOrientation(lastUsed.orientation ?? resolveOrientationFromSize(nextWidth, nextHeight));
+    setSelectedPresetId(
+      isSkysphereMode
+        ? SKYSPHERE_PRESETS[0].id
+        : hasPresetId
+          ? lastUsed.presetId
+          : (initialMatch?.presetId ?? null)
+    );
+    setOrientation(
+      isSkysphereMode
+        ? 'landscape'
+        : (lastUsed.orientation ?? resolveOrientationFromSize(nextWidth, nextHeight))
+    );
     setCustomPresetName('');
   }, [
     isOpen,
@@ -114,11 +137,16 @@ export function NewFilePanel({
     lastUsed.presetId,
     lastUsed.orientation,
     allSizePresets,
+    isSkysphereMode,
   ]);
 
   const parsedWidth = parsePositiveInt(width);
   const parsedHeight = parsePositiveInt(height);
-  const canCreate = parsedWidth !== null && parsedHeight !== null;
+  const isValidSkysphereSize = SKYSPHERE_PRESETS.some(
+    (preset) => preset.width === parsedWidth && preset.height === parsedHeight
+  );
+  const canCreate =
+    parsedWidth !== null && parsedHeight !== null && (!isSkysphereMode || isValidSkysphereSize);
 
   const selectedCustomPreset = useMemo(
     () => customSizePresets.find((preset) => preset.id === selectedPresetId) ?? null,
@@ -163,12 +191,23 @@ export function NewFilePanel({
       backgroundPreset,
       presetId: selectedPresetId,
       orientation,
+      documentKind: mode,
     });
   }
 
   function handlePresetChange(presetId: string): void {
     if (presetId === UNMATCHED_PRESET_ID) {
       setSelectedPresetId(null);
+      return;
+    }
+
+    if (isSkysphereMode) {
+      const preset = SKYSPHERE_PRESETS.find((item) => item.id === presetId);
+      if (!preset) return;
+      setWidth(String(preset.width));
+      setHeight(String(preset.height));
+      setSelectedPresetId(preset.id);
+      setOrientation('landscape');
       return;
     }
 
@@ -182,6 +221,7 @@ export function NewFilePanel({
   }
 
   function handleOrientationChange(nextOrientation: NewFileOrientation): void {
+    if (isSkysphereMode) return;
     setOrientation(nextOrientation);
     if (!selectedPresetId) return;
 
@@ -194,6 +234,7 @@ export function NewFilePanel({
   }
 
   function handleSavePreset(): void {
+    if (isSkysphereMode) return;
     const name = customPresetName.trim();
     const resolvedWidth = parsePositiveInt(width);
     const resolvedHeight = parsePositiveInt(height);
@@ -227,6 +268,7 @@ export function NewFilePanel({
   }
 
   function handleDeleteCustomPreset(): void {
+    if (isSkysphereMode) return;
     if (!selectedPresetId) {
       pushToast(t('newFile.toast.selectCustomPresetFirst'), { variant: 'error' });
       return;
@@ -264,7 +306,7 @@ export function NewFilePanel({
     <div className="new-file-overlay">
       <div className="new-file-panel mica-panel" onClick={(e) => e.stopPropagation()}>
         <div className="mica-panel-header new-file-header">
-          <h2>{t('newFile.title')}</h2>
+          <h2>{t(isSkysphereMode ? 'newFile.skysphere.title' : 'newFile.title')}</h2>
           <button className="new-file-close-btn" onClick={onClose} title={t('common.close')}>
             <X size={18} />
           </button>
@@ -279,62 +321,76 @@ export function NewFilePanel({
                 value={selectedPresetId ?? UNMATCHED_PRESET_ID}
                 onChange={(e) => handlePresetChange(e.target.value)}
               >
-                <option value={UNMATCHED_PRESET_ID}>{t('newFile.customCurrentSize')}</option>
-                <optgroup label={t('newFile.group.paper')}>
-                  {paperPresets.map((preset) => (
-                    <option key={preset.id} value={preset.id}>
-                      {preset.name} ({preset.width} × {preset.height})
-                    </option>
-                  ))}
-                </optgroup>
-                <optgroup label={t('newFile.group.device')}>
-                  {devicePresets.map((preset) => (
-                    <option key={preset.id} value={preset.id}>
-                      {preset.name} ({preset.width} × {preset.height})
-                    </option>
-                  ))}
-                </optgroup>
-                <optgroup label={t('newFile.group.texture')}>
-                  {texturePresets.map((preset) => (
-                    <option key={preset.id} value={preset.id}>
-                      {preset.name} ({preset.width} × {preset.height})
-                    </option>
-                  ))}
-                </optgroup>
-                {customPresets.length > 0 && (
-                  <optgroup label={t('newFile.group.custom')}>
-                    {customPresets.map((preset) => (
+                {isSkysphereMode ? (
+                  <optgroup label={t('newFile.group.skysphere')}>
+                    {SKYSPHERE_PRESETS.map((preset) => (
                       <option key={preset.id} value={preset.id}>
-                        {preset.name} ({preset.width} × {preset.height})
+                        {t(`newFile.skysphere.${preset.id}`)} ({preset.width} × {preset.height})
                       </option>
                     ))}
                   </optgroup>
+                ) : (
+                  <>
+                    <option value={UNMATCHED_PRESET_ID}>{t('newFile.customCurrentSize')}</option>
+                    <optgroup label={t('newFile.group.paper')}>
+                      {paperPresets.map((preset) => (
+                        <option key={preset.id} value={preset.id}>
+                          {preset.name} ({preset.width} × {preset.height})
+                        </option>
+                      ))}
+                    </optgroup>
+                    <optgroup label={t('newFile.group.device')}>
+                      {devicePresets.map((preset) => (
+                        <option key={preset.id} value={preset.id}>
+                          {preset.name} ({preset.width} × {preset.height})
+                        </option>
+                      ))}
+                    </optgroup>
+                    <optgroup label={t('newFile.group.texture')}>
+                      {texturePresets.map((preset) => (
+                        <option key={preset.id} value={preset.id}>
+                          {preset.name} ({preset.width} × {preset.height})
+                        </option>
+                      ))}
+                    </optgroup>
+                    {customPresets.length > 0 && (
+                      <optgroup label={t('newFile.group.custom')}>
+                        {customPresets.map((preset) => (
+                          <option key={preset.id} value={preset.id}>
+                            {preset.name} ({preset.width} × {preset.height})
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                  </>
                 )}
               </select>
             </div>
           </div>
 
-          <div className="new-file-row">
-            <div className="new-file-field">
-              <label>{t('newFile.orientation')}</label>
-              <div className="new-file-orientation">
-                <button
-                  type="button"
-                  className={orientation === 'portrait' ? 'active' : ''}
-                  onClick={() => handleOrientationChange('portrait')}
-                >
-                  {t('newFile.orientationPortrait')}
-                </button>
-                <button
-                  type="button"
-                  className={orientation === 'landscape' ? 'active' : ''}
-                  onClick={() => handleOrientationChange('landscape')}
-                >
-                  {t('newFile.orientationLandscape')}
-                </button>
+          {!isSkysphereMode && (
+            <div className="new-file-row">
+              <div className="new-file-field">
+                <label>{t('newFile.orientation')}</label>
+                <div className="new-file-orientation">
+                  <button
+                    type="button"
+                    className={orientation === 'portrait' ? 'active' : ''}
+                    onClick={() => handleOrientationChange('portrait')}
+                  >
+                    {t('newFile.orientationPortrait')}
+                  </button>
+                  <button
+                    type="button"
+                    className={orientation === 'landscape' ? 'active' : ''}
+                    onClick={() => handleOrientationChange('landscape')}
+                  >
+                    {t('newFile.orientationLandscape')}
+                  </button>
+                </div>
               </div>
             </div>
-          </div>
+          )}
 
           <div className="new-file-row">
             <div className="new-file-field">
@@ -344,7 +400,9 @@ export function NewFilePanel({
                 min={1}
                 step={1}
                 value={width}
+                readOnly={isSkysphereMode}
                 onChange={(e) => {
+                  if (isSkysphereMode) return;
                   const nextValue = e.target.value;
                   setWidth(nextValue);
                   updatePresetSelection(nextValue, height);
@@ -358,7 +416,9 @@ export function NewFilePanel({
                 min={1}
                 step={1}
                 value={height}
+                readOnly={isSkysphereMode}
                 onChange={(e) => {
+                  if (isSkysphereMode) return;
                   const nextValue = e.target.value;
                   setHeight(nextValue);
                   updatePresetSelection(width, nextValue);
@@ -367,30 +427,36 @@ export function NewFilePanel({
             </div>
           </div>
 
-          <div className="new-file-row">
-            <div className="new-file-field">
-              <label>{t('newFile.saveCurrentSizeAsPreset')}</label>
-              <div className="new-file-custom-actions">
-                <input
-                  type="text"
-                  value={customPresetName}
-                  placeholder={t('newFile.presetNamePlaceholder')}
-                  onChange={(e) => setCustomPresetName(e.target.value)}
-                />
-                <button type="button" className="new-file-btn" onClick={handleSavePreset}>
-                  {t('newFile.savePreset')}
-                </button>
-                <button
-                  type="button"
-                  className="new-file-btn danger"
-                  onClick={handleDeleteCustomPreset}
-                  disabled={!selectedCustomPreset}
-                >
-                  {t('newFile.deleteSelected')}
-                </button>
+          {!isSkysphereMode && (
+            <div className="new-file-row">
+              <div className="new-file-field">
+                <label>{t('newFile.saveCurrentSizeAsPreset')}</label>
+                <div className="new-file-custom-actions">
+                  <input
+                    type="text"
+                    value={customPresetName}
+                    placeholder={t('newFile.presetNamePlaceholder')}
+                    onChange={(e) => setCustomPresetName(e.target.value)}
+                  />
+                  <button type="button" className="new-file-btn" onClick={handleSavePreset}>
+                    {t('newFile.savePreset')}
+                  </button>
+                  <button
+                    type="button"
+                    className="new-file-btn danger"
+                    onClick={handleDeleteCustomPreset}
+                    disabled={!selectedCustomPreset}
+                  >
+                    {t('newFile.deleteSelected')}
+                  </button>
+                </div>
               </div>
             </div>
-          </div>
+          )}
+
+          {isSkysphereMode && (
+            <div className="new-file-hint">{t('newFile.skysphere.previewOnlyHint')}</div>
+          )}
 
           <div className="new-file-row">
             <div className="new-file-field">

@@ -9,17 +9,14 @@ import {
   pickWebProjectFiles,
   saveProjectToBytes,
 } from '@/platform/formats/service';
-import type {
-  LayerDataV2,
-  LayerImageLoadPayload,
-  ProjectDataV2,
-  ProjectFormat,
-} from '@/platform/formats/types';
+import type { LayerDataV2, ProjectDataV2, ProjectFormat } from '@/platform/formats/types';
 import {
   getCanvasFlattenedImageBytes,
   getCanvasLayerBitmapRevision,
   getCanvasLayerImageBytes,
   getCanvasThumbnailBytes,
+  loadCanvasLayerImagesWhenReady,
+  prepareCanvasSnapshot,
 } from './fileCanvasExport';
 import {
   loadPersistedWebCanvasDraft,
@@ -36,6 +33,7 @@ import {
   getReusableWebDraftRasterBytes,
   getWebDraftRestoreIssueMessageKey,
   getWebDraftSaveIssueMessageKey,
+  hasLayerImagePayload,
   hasSamePathOrder,
   layerDataV2ToLayer,
   layerToLayerDataV2,
@@ -117,16 +115,19 @@ let lastWebDraftToast: { code: string; at: number } | null = null;
 let webDraftStrokeActive = false;
 const webDraftLayerExportCache = new Map<string, WebDraftLayerExportCacheEntry>();
 
+export type FileLoadingPhase = 'opening' | 'decoding' | 'preparing' | 'rendering';
+
 interface FileState {
   isSaving: boolean;
   isLoading: boolean;
+  loadingPhase: FileLoadingPhase | null;
   error: string | null;
   webDraftStrokeActive: boolean;
   save: (saveAs?: boolean) => Promise<boolean>;
   open: () => Promise<boolean>;
   openPath: (path: string, options?: OpenPathOptions) => Promise<boolean>;
   pruneMissingRecentFiles: () => Promise<void>;
-  runAutoSaveTick: (trigger?: WebDraftSaveTrigger) => Promise<boolean>;
+  runAutoSaveTick: (trigger?: WebDraftSaveTrigger, force?: boolean) => Promise<boolean>;
   flushWebDraftNow: (trigger?: WebDraftSaveTrigger) => Promise<boolean>;
   restoreOnStartup: () => Promise<boolean>;
   listDesktopWorkspaceCheckpoints: () => Promise<WorkspaceCheckpointSummary[]>;
@@ -316,6 +317,7 @@ async function buildLayerSnapshotData(
 async function buildProjectDataSnapshotV2(
   options: ProjectSnapshotOptions
 ): Promise<{ snapshot: ProjectDataV2; metrics: WebDraftSnapshotBuildMetrics }> {
+  await prepareCanvasSnapshot();
   const docStore = useDocumentStore.getState();
   reconcileWebDraftLayerExportCache(docStore.layers);
   const metrics: WebDraftSnapshotBuildMetrics = {
@@ -343,6 +345,7 @@ async function buildProjectDataSnapshotV2(
       width: docStore.width,
       height: docStore.height,
       dpi: docStore.dpi,
+      metadata: docStore.metadata,
       layers,
       flattenedPngBytes,
       thumbnailPngBytes,
@@ -368,6 +371,7 @@ async function loadProjectDataIntoDocument(
     width: projectData.width,
     height: projectData.height,
     dpi: projectData.dpi,
+    metadata: { documentKind: projectData.metadata?.documentKind ?? 'canvas' },
     layers: loadedLayers,
     activeLayerId,
     selectedLayerIds: activeLayerId ? [activeLayerId] : [],
@@ -377,27 +381,24 @@ async function loadProjectDataIntoDocument(
     isDirty: options.markDocumentDirty,
   });
 
-  set({ isLoading: false });
+  set({ loadingPhase: 'preparing' });
 
-  useViewportStore.getState().requestCenterOnNextLayout(projectData.width, projectData.height);
+  useViewportStore.getState().requestFitOnNextLayoutIfNeeded(projectData.width, projectData.height);
 
   await new Promise<void>((resolve) =>
     requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
   );
   await new Promise<void>((resolve) => setTimeout(resolve, 100));
 
-  const win = window as Window & {
-    __loadLayerImages?: (
-      layers: LayerImageLoadPayload[],
-      benchmarkSessionId?: string
-    ) => Promise<void>;
-  };
-  if (win.__loadLayerImages) {
-    await win.__loadLayerImages(
+  if (hasLayerImagePayload(projectData.layers)) {
+    set({ loadingPhase: 'rendering' });
+    await loadCanvasLayerImagesWhenReady(
       projectData.layers.map(layerV2ToLoadImagePayload),
       runtime === 'tauri' ? projectData.benchmark?.sessionId : undefined
     );
   }
+
+  set({ isLoading: false, loadingPhase: null });
 
   if (runtime === 'tauri') {
     if (options.rememberAsLastSaved) {
@@ -493,12 +494,13 @@ async function loadProjectIntoDocument(
     return false;
   }
 
-  set({ isLoading: true, error: null });
+  set({ isLoading: true, loadingPhase: 'opening', error: null });
 
   try {
     const docStore = useDocumentStore.getState();
     docStore.reset();
 
+    set({ loadingPhase: 'decoding' });
     const ipcStart = performance.now();
     const projectData = await invoke<ProjectDataV2>('load_project_v2', { path: filePath });
     const ipcTransferMs = performance.now() - ipcStart;
@@ -513,7 +515,7 @@ async function loadProjectIntoDocument(
     return await loadProjectDataIntoDocument(filePath, projectData, options, 'tauri', set);
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : String(error);
-    set({ isLoading: false, error: errorMessage });
+    set({ isLoading: false, loadingPhase: null, error: errorMessage });
     if (!options.suppressErrorLog) {
       console.error('Open failed:', error);
     }
@@ -628,6 +630,7 @@ async function saveProjectToTarget(
 export const useFileStore = create<FileState>((set, get) => ({
   isSaving: false,
   isLoading: false,
+  loadingPhase: null,
   error: null,
   webDraftStrokeActive,
 
@@ -685,12 +688,8 @@ export const useFileStore = create<FileState>((set, get) => ({
       }));
 
       if (!hadExistingPath) {
-        try {
-          const tempAutosavePath = await getLegacyTempAutosavePath();
-          await invoke('delete_file_if_exists', { path: tempAutosavePath });
-        } catch {
-          // Temp file cleanup is best-effort.
-        }
+        const tempAutosavePath = await getLegacyTempAutosavePath();
+        await invoke('delete_file_if_exists', { path: tempAutosavePath }).catch(() => undefined);
       }
     }
 
@@ -710,7 +709,7 @@ export const useFileStore = create<FileState>((set, get) => ({
         clearUnsavedTemp: false,
         trackRecent: false,
       });
-      set({ isLoading: true, error: null });
+      set({ isLoading: true, loadingPhase: 'opening', error: null });
 
       try {
         useDocumentStore.getState().reset();
@@ -718,7 +717,7 @@ export const useFileStore = create<FileState>((set, get) => ({
         return await loadProjectDataIntoDocument(file.name, projectData, openOptions, 'web', set);
       } catch (error) {
         const errorMessage = error instanceof Error ? error.message : String(error);
-        set({ isLoading: false, error: errorMessage });
+        set({ isLoading: false, loadingPhase: null, error: errorMessage });
         console.error('Open failed:', error);
         return false;
       }
@@ -787,13 +786,13 @@ export const useFileStore = create<FileState>((set, get) => ({
     useSettingsStore.getState().setRecentFiles(nextRecentFiles);
   },
 
-  runAutoSaveTick: async (trigger = 'unknown') => {
+  runAutoSaveTick: async (trigger = 'unknown', force = false) => {
     if (getRuntimeAdapterKind() === 'web') {
       return await enqueueWebDraftSave(
         {
-          force: false,
+          force,
           trigger,
-          schedule: 'background',
+          schedule: force ? 'immediate' : 'background',
         },
         (options) => persistCurrentWebDraft(set, options)
       );
@@ -803,7 +802,7 @@ export const useFileStore = create<FileState>((set, get) => ({
     if (fileState.isSaving || fileState.isLoading) return false;
 
     const docStore = useDocumentStore.getState();
-    if (!docStore.isDirty) return false;
+    if (!docStore.isDirty && force !== true) return false;
     try {
       const { snapshot } = await buildProjectDataSnapshotV2({
         includeThumbnail: false,
@@ -852,16 +851,16 @@ export const useFileStore = create<FileState>((set, get) => ({
         return false;
       }
 
-      set({ isLoading: true, error: null });
+      set({ isLoading: true, loadingPhase: 'opening', error: null });
 
       const restored = await loadPersistedWebCanvasDraft();
       if (restored.kind === 'empty') {
-        set({ isLoading: false });
+        set({ isLoading: false, loadingPhase: null });
         return false;
       }
 
       if (restored.kind !== 'success') {
-        set({ isLoading: false, error: restored.issue.message });
+        set({ isLoading: false, loadingPhase: null, error: restored.issue.message });
         notifyWebDraftRestoreFailure(restored.issue.code);
         return false;
       }
@@ -890,11 +889,6 @@ export const useFileStore = create<FileState>((set, get) => ({
 
     await get().pruneMissingRecentFiles();
 
-    const { openLastFileOnStartup } = useSettingsStore.getState().general;
-    if (!openLastFileOnStartup) {
-      return false;
-    }
-
     try {
       const workspaceRecovery = await loadDesktopWorkspaceRecovery();
       if (workspaceRecovery) {
@@ -902,6 +896,11 @@ export const useFileStore = create<FileState>((set, get) => ({
       }
     } catch (error) {
       console.error('[file] Failed to restore desktop workspace recovery', error);
+    }
+
+    const { openLastFileOnStartup } = useSettingsStore.getState().general;
+    if (!openLastFileOnStartup) {
+      return false;
     }
 
     const session = await readAutosaveSessionData();
@@ -924,12 +923,7 @@ export const useFileStore = create<FileState>((set, get) => ({
     }
 
     if (session.lastSavedPath) {
-      let shouldRestoreLastSavedPath = true;
-      try {
-        shouldRestoreLastSavedPath = await exists(session.lastSavedPath);
-      } catch {
-        // Fall back to the regular open attempt when existence cannot be checked.
-      }
+      const shouldRestoreLastSavedPath = await exists(session.lastSavedPath).catch(() => true);
       if (!shouldRestoreLastSavedPath) {
         useSettingsStore.getState().removeRecentFile(session.lastSavedPath);
         await updateAutosaveSessionData((prev) => ({ ...prev, lastSavedPath: null }));
@@ -959,17 +953,21 @@ export const useFileStore = create<FileState>((set, get) => ({
       return false;
     }
 
-    set({ isLoading: true, error: null });
+    set({ isLoading: true, loadingPhase: 'opening', error: null });
     try {
       const payload = await loadDesktopWorkspaceCheckpoint(checkpointId);
       if (!payload) {
-        set({ isLoading: false, error: '[file] Workspace checkpoint not found' });
+        set({
+          isLoading: false,
+          loadingPhase: null,
+          error: '[file] Workspace checkpoint not found',
+        });
         return false;
       }
       return await loadWorkspacePayloadIntoDocument(payload, set);
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
-      set({ isLoading: false, error: errorMessage });
+      set({ isLoading: false, loadingPhase: null, error: errorMessage });
       console.error('[file] Failed to open workspace checkpoint', error);
       return false;
     }
@@ -993,6 +991,7 @@ export const useFileStore = create<FileState>((set, get) => ({
     set({
       isSaving: false,
       isLoading: false,
+      loadingPhase: null,
       error: null,
       webDraftStrokeActive: false,
     });

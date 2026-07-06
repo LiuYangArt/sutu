@@ -95,7 +95,7 @@ describe('[Feature]: 增加历史记录面板', () => {
     });
   });
 
-  it('toggles history panel via Ctrl/Cmd+H shortcut callback', () => {
+  it('toggles history panel via Ctrl/Cmd+Shift+H shortcut callback', () => {
     const handleToggleHistoryPanel = vi.fn();
 
     renderHook(() =>
@@ -118,8 +118,9 @@ describe('[Feature]: 增加历史记录面板', () => {
     );
 
     act(() => {
-      dispatchWindowKeyDown({ code: 'KeyH', ctrlKey: true });
-      dispatchWindowKeyDown({ code: 'KeyH', metaKey: true });
+      dispatchWindowKeyDown({ code: 'KeyH', ctrlKey: true, shiftKey: true, repeat: false });
+      dispatchWindowKeyDown({ code: 'KeyH', ctrlKey: true, shiftKey: true, repeat: true });
+      dispatchWindowKeyDown({ code: 'KeyH', metaKey: true, shiftKey: true, repeat: false });
     });
 
     expect(handleToggleHistoryPanel).toHaveBeenCalledTimes(2);

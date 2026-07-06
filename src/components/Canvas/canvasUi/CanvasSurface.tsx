@@ -1,4 +1,6 @@
-import React from 'react';
+import React, { useEffect } from 'react';
+import type { DocumentKind } from '@/stores/document';
+import { useViewportStore } from '@/stores/viewport';
 import { SelectionOverlay } from '../SelectionOverlay';
 import { SelectionContextMenu } from '../SelectionContextMenu';
 import { BrushQuickPanel } from '../BrushQuickPanel';
@@ -8,6 +10,8 @@ import {
   TRANSFORM_CONTEXT_MENU_MODES,
   type TransformContextMenuActionId,
 } from './contextMenuConfig';
+import { getTilingPreviewDisplaySize, type TilingPreviewLayout } from '../tilingPreview';
+import { SkyspherePreviewSurface } from './SkyspherePreviewSurface';
 
 interface MenuState {
   open: boolean;
@@ -45,6 +49,11 @@ interface CanvasSurfaceProps {
   gpuCanvasDisplayHeight: number;
   showGpuCanvas: boolean;
   gpuTilingPreviewDisplayActive: boolean;
+  tilingPreviewLayout: TilingPreviewLayout;
+  documentKind: DocumentKind;
+  skysphereViewMode: 'plane' | 'sphere';
+  onRequestSkyspherePreviewFrame: () => void;
+  isDrawingRef: React.MutableRefObject<boolean>;
   showDomCursor: boolean;
   showEyedropperDomCursor: boolean;
   resolvedDomCursorPath: string | null;
@@ -106,6 +115,11 @@ export function CanvasSurface({
   gpuCanvasDisplayHeight,
   showGpuCanvas,
   gpuTilingPreviewDisplayActive,
+  tilingPreviewLayout,
+  documentKind,
+  skysphereViewMode,
+  onRequestSkyspherePreviewFrame,
+  isDrawingRef,
   showDomCursor,
   showEyedropperDomCursor,
   resolvedDomCursorPath,
@@ -140,6 +154,31 @@ export function CanvasSurface({
   onSetTransformModeLock,
   t,
 }: CanvasSurfaceProps) {
+  const setSkysphereViewMode = useViewportStore((s) => s.setSkysphereViewMode);
+  const skysphereCamera = useViewportStore((s) => s.skysphereCamera);
+  const spherePreviewEnabled = documentKind === 'skysphere' && skysphereViewMode === 'sphere';
+  const tilingPreviewDisplaySize = getTilingPreviewDisplaySize({
+    width,
+    height,
+    layout: tilingPreviewLayout,
+  });
+  const previewOffsetX =
+    tilingPreviewLayout === 'panoramaX' ? -tilingPreviewDisplaySize.sidePreviewWidth : -width;
+  const previewOffsetY = tilingPreviewLayout === 'panoramaX' ? 0 : -height;
+  const renderableCanvasStyle: React.CSSProperties = {
+    left: gpuTilingPreviewDisplayActive ? previewOffsetX : 0,
+    top: gpuTilingPreviewDisplayActive ? previewOffsetY : 0,
+    transform: gpuTilingPreviewDisplayActive
+      ? `translate(${-previewOffsetX}px, ${-previewOffsetY}px)`
+      : undefined,
+  };
+
+  useEffect(() => {
+    if (documentKind !== 'skysphere') {
+      setSkysphereViewMode('plane');
+    }
+  }, [documentKind, setSkysphereViewMode]);
+
   return (
     <div
       ref={containerRef}
@@ -161,6 +200,16 @@ export function CanvasSurface({
           offsetX={offsetX}
           offsetY={offsetY}
           latchedFillPreview={pendingSelectionAutoFillPreview}
+          hideExistingPaths={spherePreviewEnabled}
+          skysphereProjection={
+            spherePreviewEnabled
+              ? {
+                  angles: skysphereCamera,
+                  documentWidth: width,
+                  documentHeight: height,
+                }
+              : null
+          }
         />
       ) : null}
       <TransformOverlay
@@ -171,17 +220,20 @@ export function CanvasSurface({
         previewSelectionPaths={freeTransform.previewSelectionPaths}
       />
       {strokeSplineOverlay ?? null}
-      <div className="canvas-viewport" style={viewportStyle}>
+      <div
+        className={`canvas-viewport ${spherePreviewEnabled ? 'canvas-viewport--sphere-preview' : ''}`}
+        style={viewportStyle}
+      >
         <canvas
           ref={tilingPreviewCanvasRef}
-          width={Math.max(1, width * 3)}
-          height={Math.max(1, height * 3)}
+          width={tilingPreviewDisplaySize.width}
+          height={tilingPreviewDisplaySize.height}
           className="tiling-preview-canvas"
           data-testid="tiling-preview-canvas"
           style={{
             display: tilingPreviewActive && !gpuDisplayActive ? 'block' : 'none',
-            left: -width,
-            top: -height,
+            left: previewOffsetX,
+            top: previewOffsetY,
           }}
         />
         <canvas
@@ -192,8 +244,8 @@ export function CanvasSurface({
           data-testid="gpu-canvas"
           style={{
             display: showGpuCanvas ? 'block' : 'none',
-            left: gpuTilingPreviewDisplayActive ? -width : 0,
-            top: gpuTilingPreviewDisplayActive ? -height : 0,
+            left: gpuTilingPreviewDisplayActive ? previewOffsetX : 0,
+            top: gpuTilingPreviewDisplayActive ? previewOffsetY : 0,
           }}
         />
         <canvas
@@ -202,6 +254,7 @@ export function CanvasSurface({
           height={height}
           className="main-canvas"
           data-testid="main-canvas"
+          style={renderableCanvasStyle}
         />
         <canvas
           ref={gradientPreviewCanvasRef}
@@ -209,8 +262,20 @@ export function CanvasSurface({
           height={height}
           className="gradient-preview-canvas"
           data-testid="gradient-preview-canvas"
+          style={renderableCanvasStyle}
         />
-        {tilingPreviewActive ? (
+        {spherePreviewEnabled ? (
+          <SkyspherePreviewSurface
+            canvasRef={canvasRef}
+            gpuCanvasRef={gpuCanvasRef}
+            width={width}
+            height={height}
+            showGpuCanvas={showGpuCanvas}
+            onRequestFrame={onRequestSkyspherePreviewFrame}
+            isDrawingRef={isDrawingRef}
+          />
+        ) : null}
+        {tilingPreviewActive && !spherePreviewEnabled ? (
           <div
             className="tiling-center-frame"
             data-testid="tiling-center-frame"
@@ -224,7 +289,7 @@ export function CanvasSurface({
           className={`brush-cursor ${resolvedDomCursorPath ? 'brush-cursor--texture' : ''}`}
           style={{
             width: currentSize * displayScale,
-            height: currentSize * displayScale * (brushRoundness / 100),
+            height: currentSize * displayScale * (spherePreviewEnabled ? 1 : brushRoundness / 100),
           }}
         >
           {resolvedDomCursorPath ? (
@@ -239,7 +304,7 @@ export function CanvasSurface({
                 top: 0,
                 left: 0,
                 overflow: 'visible',
-                transform: `rotate(${brushAngle}deg)`,
+                transform: `rotate(${spherePreviewEnabled ? 0 : brushAngle}deg)`,
               }}
             >
               <path
@@ -266,7 +331,7 @@ export function CanvasSurface({
                 borderRadius: '50%',
                 border: '1px solid var(--border-strong)',
                 boxShadow: '0 0 0 1px rgba(0, 0, 0, 0.5)',
-                transform: `rotate(${brushAngle}deg)`,
+                transform: `rotate(${spherePreviewEnabled ? 0 : brushAngle}deg)`,
               }}
             />
           )}

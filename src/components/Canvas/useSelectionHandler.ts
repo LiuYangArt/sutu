@@ -10,6 +10,10 @@ import { useHistoryStore } from '@/stores/history';
 import { useDocumentStore } from '@/stores/document';
 import { ToolType } from '@/stores/tool';
 import {
+  commitSkysphereCreationPath,
+  type SkysphereSelectionContext,
+} from './selectionSkysphereCommit';
+import {
   createSelectionPoint,
   deriveSelectionMode,
   shiftMarqueePreview,
@@ -43,6 +47,7 @@ interface UseSelectionHandlerProps {
     after: SelectionSnapshot;
     mode: SelectionMode;
   }) => boolean | Promise<boolean>;
+  skysphereSelectionContext?: SkysphereSelectionContext;
 }
 
 function isSelectionTool(tool: ToolType): boolean {
@@ -57,52 +62,34 @@ const DEFAULT_SPLINE_HOLD_DURATION_MS = 1000;
 const LASSO_HOLD_STATIONARY_RADIUS_PX = 6;
 
 interface SelectionHandlerResult {
-  /** Handle pointer down for selection tools. Returns true if handled. */
   handleSelectionPointerDown: (
     canvasX: number,
     canvasY: number,
     e: PointerEvent | React.PointerEvent
   ) => boolean;
 
-  /** Handle pointer move for selection tools */
   handleSelectionPointerMove: (
     canvasX: number,
     canvasY: number,
     e: PointerEvent | React.PointerEvent
   ) => void;
 
-  /** Handle pointer up for selection tools */
   handleSelectionPointerUp: (canvasX: number, canvasY: number) => void;
 
-  /** Handle double click for polygonal lasso completion */
   handleSelectionDoubleClick: (canvasX: number, canvasY: number) => void;
 
-  /** Check if selection tool is active */
   isSelectionToolActive: boolean;
 
-  /** Check if currently creating a selection */
   isCreatingSelection: boolean;
 
-  /** Check if currently moving a selection */
   isMovingSelection: boolean;
 
-  /** Current effective lasso mode (considering Alt key) */
   effectiveLassoMode: 'freehand' | 'polygonal';
 
   commitSelectionCreationPath: (path: SelectionPoint[]) => Promise<boolean>;
   restoreSelectionCreationPath: (path: SelectionPoint[]) => void;
 }
 
-/**
- * Hook to handle selection tool interactions (rect select + lasso)
- *
- * Lasso tool behavior (Photoshop-style):
- * - Default: freehand mode (drag to draw selection path)
- * - Hold Alt during selection: switch to polygonal mode (click to add vertices)
- * - Release Alt: return to freehand mode
- * - This allows mixing both modes in a single selection
- * - When Alt is pressed during freehand drawing, automatically anchor a point
- */
 export function useSelectionHandler({
   currentTool,
   splineHoldDurationMs = DEFAULT_SPLINE_HOLD_DURATION_MS,
@@ -111,6 +98,7 @@ export function useSelectionHandler({
   onBeforeSelectionMutation,
   onSelectionCommitStart,
   onSelectionCommitted,
+  skysphereSelectionContext,
 }: UseSelectionHandlerProps): SelectionHandlerResult {
   const {
     isCreating,
@@ -333,8 +321,16 @@ export function useSelectionHandler({
         });
       }
       setLassoMode(isPurePolygonalRef.current ? 'polygonal' : 'freehand');
-      commitSelection(width, height);
-      const selectionMaskBuildId = useSelectionStore.getState().selectionMaskBuildId;
+      const selectionMaskBuildId = skysphereSelectionContext?.enabled
+        ? commitSkysphereCreationPath({
+            path: pathSnapshot,
+            mode,
+            context: skysphereSelectionContext,
+          })
+        : (() => {
+            commitSelection(width, height);
+            return useSelectionStore.getState().selectionMaskBuildId;
+          })();
       selectionHistoryBeforeRef.current = null;
       if (before) {
         void finalizeCommittedCreationMutation(before, mode, selectionMaskBuildId);
@@ -350,6 +346,7 @@ export function useSelectionHandler({
       resetGestureRefs,
       resetLassoHoldTracking,
       setLassoMode,
+      skysphereSelectionContext,
     ]
   );
 

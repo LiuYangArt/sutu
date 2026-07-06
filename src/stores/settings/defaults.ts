@@ -65,6 +65,14 @@ export const MAX_CURSOR_LOD_PATH_LEN_LIMIT = 2_000_000;
 export const MIN_SPLINE_HOLD_TO_EDIT_DURATION_SEC = 0.1;
 export const MAX_SPLINE_HOLD_TO_EDIT_DURATION_SEC = 2;
 export const DEFAULT_SPLINE_HOLD_TO_EDIT_DURATION_SEC = 1;
+export const MIN_RIGHT_CLICK_DRAG_THRESHOLD_PX = 5;
+export const MAX_RIGHT_CLICK_DRAG_THRESHOLD_PX = 50;
+export const DEFAULT_RIGHT_CLICK_DRAG_THRESHOLD_PX = 25;
+
+export const RIGHT_CLICK_DRAG_THRESHOLD_RANGE = {
+  min: MIN_RIGHT_CLICK_DRAG_THRESHOLD_PX,
+  max: MAX_RIGHT_CLICK_DRAG_THRESHOLD_PX,
+} as const;
 
 export function resolvePlatformKind(): PlatformKind {
   return detectPlatformKind();
@@ -123,6 +131,7 @@ export function createDefaultPersistedSettings(): PersistedSettings {
       recentFiles: [],
       selectionAutoFillEnabled: false,
       selectionAutoFillOpacity: 1,
+      rightClickDragThresholdPx: DEFAULT_RIGHT_CLICK_DRAG_THRESHOLD_PX,
     },
     quickExport: { ...DEFAULT_QUICK_EXPORT_SETTINGS },
     brushLibrary: {

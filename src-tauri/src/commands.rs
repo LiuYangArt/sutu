@@ -909,6 +909,7 @@ mod tests {
                 is_background: Some(true),
                 offset_x: 0,
                 offset_y: 0,
+                raster_payload: None,
                 layer_png_bytes: Some(png_bytes.clone()),
                 legacy_image_data_base64: None,
             }],

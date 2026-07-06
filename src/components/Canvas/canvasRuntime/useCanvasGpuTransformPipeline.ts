@@ -2,6 +2,7 @@ import { useCallback, type MutableRefObject, type RefObject } from 'react';
 import type { Layer } from '@/stores/document';
 import type { Rect } from '@/utils/strokeBuffer';
 import type { LayerRenderer } from '@/utils/layerRenderer';
+import type { TilingPreviewLayout } from '../tilingPreview';
 import type { GpuCanvasRenderer, GpuRenderableLayer } from '@/gpu';
 import type {
   FreeTransformGpuCommitPayload,
@@ -38,6 +39,7 @@ interface UseCanvasGpuTransformPipelineParams {
   gpuTransformMetricsRef: MutableRefObject<GpuTransformMetricsSnapshot>;
   getVisibleGpuRenderableLayers: () => GpuRenderableLayer[];
   resolveGpuTilingPreviewEnabled: () => boolean;
+  tilingPreviewLayout: TilingPreviewLayout;
   markLayerDirty: (layerId: string) => void;
   compositeAndRender: () => void;
 }
@@ -56,6 +58,7 @@ export function useCanvasGpuTransformPipeline({
   gpuTransformMetricsRef,
   getVisibleGpuRenderableLayers,
   resolveGpuTilingPreviewEnabled,
+  tilingPreviewLayout,
   markLayerDirty,
   compositeAndRender,
 }: UseCanvasGpuTransformPipelineParams) {
@@ -142,6 +145,7 @@ export function useCanvasGpuTransformPipeline({
           activeLayerId: transform.layerId,
           transforms: payload.transforms,
           tilingPreviewEnabled: resolveGpuTilingPreviewEnabled(),
+          tilingPreviewLayout,
         });
         activeGpuTransformPreviewRef.current = payload;
         const ctx = canvasRef.current?.getContext('2d');

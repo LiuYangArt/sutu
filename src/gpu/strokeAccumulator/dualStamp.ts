@@ -2,6 +2,12 @@ import { forEachScatter } from '@/utils/scatterDynamics';
 import type { DualBrushSettings } from '@/stores/tool';
 import type { DabInstanceData, TextureDabInstanceData } from '@/gpu/types';
 import { calculateEffectiveRadius } from '@/gpu/types';
+import {
+  areSkysphereProjectionContextsEqual,
+  type SkysphereStrokeProjectionContext,
+  type StrokeSurfaceMode,
+} from '@/types/skysphere';
+import { computeSkysphereProjectiveDirtyRect } from '../skysphereProjectiveBounds';
 import { computeTextureEffectiveRadius } from './utils';
 
 export interface DualStampConfig {
@@ -142,6 +148,7 @@ interface SecondaryStampHost {
   };
   currentRenderScale: number;
   fallbackRequest: string | null;
+  flush: () => void;
   dualMaskActive: boolean;
   dualPostPending: boolean;
   secondaryTextureInstanceBuffer: {
@@ -154,23 +161,43 @@ interface SecondaryStampHost {
   };
   flushSecondaryBatches: () => boolean;
   expandDualDirtyRect: (x: number, y: number, radius: number) => void;
+  expandDualDirtyRectForRect?: (rect: { left: number; top: number; right: number; bottom: number }) => void;
+  currentSurfaceMode: 'plane' | 'skysphere3d';
+  currentSkysphereProjection: SkysphereStrokeProjectionContext | null;
+  width: number;
+  height: number;
 }
 
 const MAX_SAFE_SECONDARY_BATCH_SIZE = 256;
 
+export interface StrokeAccumulatorSecondaryDabArgs {
+  x: number;
+  y: number;
+  size: number;
+  dualBrush: DualBrushSettings;
+  strokeAngle?: number;
+  random?: () => number;
+  surfaceMode?: StrokeSurfaceMode;
+  skysphereProjection?: SkysphereStrokeProjectionContext | null;
+}
+
 export function stampStrokeAccumulatorSecondaryDab(
   hostInput: unknown,
-  args: {
-    x: number;
-    y: number;
-    size: number;
-    dualBrush: DualBrushSettings;
-    strokeAngle?: number;
-    random?: () => number;
-  }
+  args: StrokeAccumulatorSecondaryDabArgs
 ): void {
   const host = hostInput as SecondaryStampHost;
   if (!host.active) return;
+
+  const nextSurfaceMode = args.surfaceMode ?? 'plane';
+  const nextProjection = args.skysphereProjection ?? null;
+  if (
+    nextSurfaceMode !== host.currentSurfaceMode ||
+    !areSkysphereProjectionContextsEqual(nextProjection, host.currentSkysphereProjection)
+  ) {
+    host.flush();
+    host.currentSurfaceMode = nextSurfaceMode;
+    host.currentSkysphereProjection = nextProjection;
+  }
 
   const random = args.random ?? Math.random;
   const strokeAngle = args.strokeAngle ?? 0;
@@ -249,7 +276,25 @@ export function stampStrokeAccumulatorSecondaryDab(
       return !host.fallbackRequest;
     },
     onScatterPoint: (scatterX, scatterY) => {
-      host.expandDualDirtyRect(scatterX, scatterY, dualEffectiveRadius);
+      if (
+        host.currentSurfaceMode === 'skysphere3d' &&
+        host.currentSkysphereProjection &&
+        host.expandDualDirtyRectForRect
+      ) {
+        host.expandDualDirtyRectForRect(
+          computeSkysphereProjectiveDirtyRect(
+            scatterX,
+            scatterY,
+            dualEffectiveRadius,
+            1.0,
+            host.currentSkysphereProjection,
+            host.width,
+            host.height
+          )
+        );
+      } else {
+        host.expandDualDirtyRect(scatterX, scatterY, dualEffectiveRadius);
+      }
     },
   });
 }

@@ -1,4 +1,9 @@
 export type ProjectFormat = 'ora' | 'psd';
+export type DocumentKind = 'canvas' | 'skysphere';
+
+export interface ProjectMetadataV2 {
+  documentKind?: DocumentKind;
+}
 
 export type BinaryPayload = Uint8Array | number[] | ArrayBuffer;
 export type RasterTransportCodec = 'raw_rgba' | 'raw_rgba_lz4';
@@ -10,8 +15,21 @@ export interface BackendBenchmark {
   fileReadMs: number;
   formatParseMs: number;
   decodeCacheMs: number;
+  layerDecodeMs?: number;
+  rasterEncodeMs?: number;
+  rasterRawBytes?: number;
+  rasterPayloadBytes?: number;
   totalMs: number;
   layerCount: number;
+}
+
+export interface LayerRasterPayload {
+  rgbaBytes: BinaryPayload;
+  rgbaWidth: number;
+  rgbaHeight: number;
+  rgbaCodec: RasterTransportCodec;
+  offsetX: number;
+  offsetY: number;
 }
 
 export interface LayerDataV2 {
@@ -25,6 +43,7 @@ export interface LayerDataV2 {
   isBackground?: boolean;
   offsetX: number;
   offsetY: number;
+  rasterPayload?: LayerRasterPayload;
   layerPngBytes?: BinaryPayload;
   legacyImageDataBase64?: string;
 }
@@ -33,6 +52,7 @@ export interface ProjectDataV2 {
   width: number;
   height: number;
   dpi: number;
+  metadata?: ProjectMetadataV2;
   layers: LayerDataV2[];
   flattenedPngBytes?: BinaryPayload;
   thumbnailPngBytes?: BinaryPayload;

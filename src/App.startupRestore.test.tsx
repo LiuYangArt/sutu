@@ -347,6 +347,7 @@ vi.mock('./appBridgeShared', () => ({
   waitForTauri: lifecycleMocks.waitForTauri,
 }));
 
+import { flushArtboardForExit } from './appExitPersistence';
 import App from './App';
 
 describe('App startup restore fallback', () => {
@@ -365,6 +366,7 @@ describe('App startup restore fallback', () => {
     fileState.restoreOnStartup.mockClear();
     fileState.restoreOnStartup.mockResolvedValue(false);
     lifecycleMocks.dismissStartupShell.mockClear();
+    vi.mocked(flushArtboardForExit).mockClear();
 
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     vi.spyOn(window, 'requestAnimationFrame').mockImplementation(
@@ -398,5 +400,26 @@ describe('App startup restore fallback', () => {
 
     expect(screen.getByTestId('toolbar')).toBeInTheDocument();
     expect(screen.queryByTestId('artboard-workspace')).not.toBeInTheDocument();
+  });
+
+  it('uses canvas autosave on exit when canvas-edit still has a stale artboard loaded', async () => {
+    adapterMocks.isTauriRuntime.mockReturnValue(true);
+    artboardState.appMode = 'canvas-edit';
+    artboardState.currentBoard = { boardId: 'board-1', items: [] } as never;
+    artboardState.linkedSession = null;
+
+    render(<App />);
+
+    await waitFor(() => expect(screen.getByTestId('toolbar')).toBeInTheDocument());
+    window.__requestAppExit?.();
+
+    await waitFor(() => {
+      expect(flushArtboardForExit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          hasBoard: false,
+          hasLinkedSession: false,
+        })
+      );
+    });
   });
 });

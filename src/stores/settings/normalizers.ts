@@ -33,10 +33,12 @@ import {
   MAX_CURSOR_LOD_PATH_LEN_LIMIT,
   MAX_MAX_BRUSH_SPEED_PX_PER_MS,
   MAX_RECENT_FILES,
+  MAX_RIGHT_CLICK_DRAG_THRESHOLD_PX,
   MAX_SPLINE_HOLD_TO_EDIT_DURATION_SEC,
   MIN_BRUSH_SPEED_SMOOTHING_SAMPLES,
   MIN_CURSOR_LOD_PATH_LEN_LIMIT,
   MIN_MAX_BRUSH_SPEED_PX_PER_MS,
+  MIN_RIGHT_CLICK_DRAG_THRESHOLD_PX,
   MIN_SPLINE_HOLD_TO_EDIT_DURATION_SEC,
   cloneDefaultNewFileSettings,
   createDefaultPersistedSettings,
@@ -263,6 +265,14 @@ export function clampSelectionAutoFillOpacity(value: number): number {
   return Math.max(0, Math.min(1, value));
 }
 
+export function clampRightClickDragThresholdPx(value: number): number {
+  if (!Number.isFinite(value)) return MIN_RIGHT_CLICK_DRAG_THRESHOLD_PX;
+  return Math.max(
+    MIN_RIGHT_CLICK_DRAG_THRESHOLD_PX,
+    Math.min(MAX_RIGHT_CLICK_DRAG_THRESHOLD_PX, Math.round(value))
+  );
+}
+
 function normalizeRecentFilePath(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const trimmed = value.trim();
@@ -473,6 +483,9 @@ export function mergeLoadedSettings(loaded: Partial<PersistedSettings>): {
       ),
       selectionAutoFillOpacity: clampSelectionAutoFillOpacity(
         loaded.general.selectionAutoFillOpacity ?? defaults.general.selectionAutoFillOpacity
+      ),
+      rightClickDragThresholdPx: clampRightClickDragThresholdPx(
+        loaded.general.rightClickDragThresholdPx ?? defaults.general.rightClickDragThresholdPx
       ),
     };
   }

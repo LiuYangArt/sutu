@@ -53,6 +53,30 @@ describe('SelectionStore commitSelection', () => {
     expect(state.bounds).toEqual({ x: 10, y: 20, width: 50, height: 60 });
   });
 
+  it('异步 mask 完成后保留矩形选区 polygonal 语义', async () => {
+    const store = useSelectionStore.getState();
+    store.beginSelection({ x: 10, y: 20, type: 'polygonal' });
+    store.updateCreationRect(
+      { x: 10, y: 20, type: 'polygonal' },
+      { x: 60, y: 80, type: 'polygonal' }
+    );
+
+    store.commitSelection(128, 128);
+
+    for (let i = 0; i < 20; i += 1) {
+      if (!useSelectionStore.getState().selectionMaskPending) break;
+      await new Promise<void>((resolve) => setTimeout(resolve, 20));
+    }
+
+    const state = useSelectionStore.getState();
+    expect(state.selectionMaskPending).toBe(false);
+    expect(state.selectionMask).not.toBeNull();
+    expect(state.selectionPath).toHaveLength(1);
+    expect(state.selectionPath[0]).toHaveLength(5);
+    expect(state.selectionPath[0]?.every((point) => point.type === 'polygonal')).toBe(true);
+    expect(state.bounds).toEqual({ x: 10, y: 20, width: 50, height: 60 });
+  });
+
   it('椭圆选区模式会生成椭圆路径并提交选区', () => {
     const store = useSelectionStore.getState();
     store.setSelectionShape('circle');
@@ -223,6 +247,38 @@ describe('SelectionStore commitSelection', () => {
     expect(contour.every((point) => point.y >= 0 && point.y <= 192)).toBe(true);
     expect((state.bounds?.x ?? 0) + (state.bounds?.width ?? 0)).toBeLessThanOrEqual(128);
     expect((state.bounds?.y ?? 0) + (state.bounds?.height ?? 0)).toBeLessThanOrEqual(192);
+  });
+
+  it('移动选区预览和提交会保留 polygonal point type', () => {
+    useSelectionStore.setState({
+      hasSelection: true,
+      selectionMask: new ImageData(128, 128),
+      selectionPath: [
+        [
+          { x: 24, y: 24, type: 'polygonal' },
+          { x: 72, y: 24, type: 'polygonal' },
+          { x: 72, y: 72, type: 'polygonal' },
+          { x: 24, y: 72, type: 'polygonal' },
+          { x: 24, y: 24, type: 'polygonal' },
+        ],
+      ],
+      bounds: { x: 24, y: 24, width: 48, height: 48 },
+    } as Partial<ReturnType<typeof useSelectionStore.getState>>);
+
+    const store = useSelectionStore.getState();
+    store.beginMove({ x: 40, y: 40, type: 'freehand' });
+    store.updateMove({ x: 52, y: 56, type: 'freehand' }, 128, 128);
+
+    const movingState = useSelectionStore.getState();
+    expect(movingState.selectionPath[0]?.every((point) => point.type === 'polygonal')).toBe(true);
+
+    store.commitMove(128, 128);
+
+    const state = useSelectionStore.getState();
+    expect(state.hasSelection).toBe(true);
+    expect(state.selectionPath[0]).toHaveLength(5);
+    expect(state.selectionPath[0]?.every((point) => point.type === 'polygonal')).toBe(true);
+    expect(state.bounds).toEqual({ x: 36, y: 40, width: 48, height: 48 });
   });
 
   it('移动选区时允许越过文档边界，并在提交后统一裁剪', () => {

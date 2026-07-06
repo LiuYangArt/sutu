@@ -39,6 +39,7 @@ export function useLayerOperations({
   compositeAndRender,
   markLayerDirty,
   syncGpuLayerForHistory,
+  resizeGpuCanvasAndUploadLayers,
   gpuHistoryEnabled = false,
   beginGpuStrokeHistory,
   applyGpuStrokeHistory,
@@ -192,32 +193,38 @@ export function useLayerOperations({
   // Resize canvas with history support
   const handleResizeCanvas = useCallback(
     (options: ResizeCanvasOptions) => {
-      const renderer = layerRendererRef.current;
-      if (!renderer) return;
+      void (async () => {
+        const renderer = layerRendererRef.current;
+        if (!renderer) return;
 
-      const docState = useDocumentStore.getState();
-      const beforeWidth = docState.width;
-      const beforeHeight = docState.height;
+        const docState = useDocumentStore.getState();
+        const beforeWidth = docState.width;
+        const beforeHeight = docState.height;
 
-      if (options.width === beforeWidth && options.height === beforeHeight) return;
+        if (options.width === beforeWidth && options.height === beforeHeight) return;
 
-      const beforeLayers = snapshotLayers(renderer, docState.layers);
-      if (!beforeLayers) return;
+        await Promise.all(docState.layers.map((layer) => syncGpuLayerForHistory?.(layer.id)));
 
-      onBeforeCanvasMutation?.();
-      pushResizeCanvas(beforeWidth, beforeHeight, beforeLayers);
-      useSelectionStore.getState().deselectAll();
+        const beforeLayers = snapshotLayers(renderer, docState.layers);
+        if (!beforeLayers) return;
 
-      renderer.resizeWithOptions(options);
-      useDocumentStore.setState({ width: options.width, height: options.height });
-      setDocumentDirty(true);
+        onBeforeCanvasMutation?.();
+        pushResizeCanvas(beforeWidth, beforeHeight, beforeLayers);
+        useSelectionStore.getState().deselectAll();
 
-      compositeAndRender();
-      markLayerDirty(docState.layers.map((layer) => layer.id));
+        renderer.resizeWithOptions(options);
+        const layerIds = docState.layers.map((layer) => layer.id);
+        useDocumentStore.setState({ width: options.width, height: options.height });
+        setDocumentDirty(true);
+        markLayerDirty(layerIds);
+        resizeGpuCanvasAndUploadLayers?.(options.width, options.height, layerIds);
 
-      for (const layer of docState.layers) {
-        updateThumbnailWithSize(layer.id, options.width, options.height);
-      }
+        for (const layer of docState.layers) {
+          updateThumbnailWithSize(layer.id, options.width, options.height);
+        }
+
+        compositeAndRender();
+      })();
     },
     [
       compositeAndRender,
@@ -227,6 +234,8 @@ export function useLayerOperations({
       updateThumbnailWithSize,
       onBeforeCanvasMutation,
       setDocumentDirty,
+      syncGpuLayerForHistory,
+      resizeGpuCanvasAndUploadLayers,
     ]
   );
 

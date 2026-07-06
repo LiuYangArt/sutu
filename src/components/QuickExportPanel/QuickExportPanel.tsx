@@ -102,6 +102,7 @@ export function QuickExportPanel({ isOpen, onClose }: QuickExportPanelProps): JS
     width: s.width,
     height: s.height,
     filePath: s.filePath,
+    documentKind: s.metadata.documentKind,
   }));
   const backgroundColor = useToolStore((s) => s.backgroundColor);
   const quickExport = useSettingsStore((s) => s.quickExport);
@@ -121,7 +122,7 @@ export function QuickExportPanel({ isOpen, onClose }: QuickExportPanelProps): JS
     if (!isOpen) return;
 
     const initialMaxSize = resolveInitialMaxSize(quickExport.maxSize, doc.width, doc.height);
-    const initialFormat = quickExport.lastFormat;
+    const initialFormat = doc.documentKind === 'skysphere' ? 'png' : quickExport.lastFormat;
 
     const fallbackPath = doc.filePath
       ? buildDefaultQuickExportPath(doc.filePath, initialFormat)
@@ -134,7 +135,7 @@ export function QuickExportPanel({ isOpen, onClose }: QuickExportPanelProps): JS
     setTransparentBackground(initialFormat === 'jpg' ? false : quickExport.transparentBackground);
     setBackgroundPreset(quickExport.backgroundPreset);
     setIsExporting(false);
-  }, [isOpen, doc.width, doc.height, doc.filePath, quickExport]);
+  }, [isOpen, doc.width, doc.height, doc.filePath, doc.documentKind, quickExport]);
 
   const parsedMaxSize = useMemo(() => parsePositiveInt(maxSizeInput), [maxSizeInput]);
   const resolvedOutputSize = useMemo(
@@ -242,6 +243,11 @@ export function QuickExportPanel({ isOpen, onClose }: QuickExportPanelProps): JS
     const path = exportPath.trim();
     if (!maxSize || !isLikelyValidQuickExportPath(path)) {
       pushToast(t('quickExport.toast.invalidMaxSizeOrPath'), { variant: 'error' });
+      return;
+    }
+
+    if (doc.documentKind === 'skysphere' && doc.width !== doc.height * 2) {
+      pushToast(t('quickExport.toast.skysphereRequires2to1'), { variant: 'error' });
       return;
     }
 

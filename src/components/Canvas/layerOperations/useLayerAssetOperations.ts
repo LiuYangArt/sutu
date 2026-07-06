@@ -150,7 +150,7 @@ export function useLayerAssetOperations({
       const layerName = getUniqueLayerName(requestedName, docState.layers);
 
       onBeforeCanvasMutation?.();
-      docState.addLayer({ name: layerName, type: 'raster' });
+      docState.addLayer({ name: layerName, type: 'raster', placement: 'top' });
 
       const newLayerId = useDocumentStore.getState().activeLayerId;
       if (!newLayerId) return null;

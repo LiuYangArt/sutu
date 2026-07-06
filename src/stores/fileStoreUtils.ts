@@ -148,6 +148,18 @@ export function layerDataV2ToLayer(data: LayerDataV2): Layer {
 }
 
 export function layerV2ToLoadImagePayload(layer: LayerDataV2): LayerImageLoadPayload {
+  if (layer.rasterPayload) {
+    return {
+      id: layer.id,
+      rgbaBytes: layer.rasterPayload.rgbaBytes,
+      rgbaWidth: layer.rasterPayload.rgbaWidth,
+      rgbaHeight: layer.rasterPayload.rgbaHeight,
+      rgbaCodec: layer.rasterPayload.rgbaCodec,
+      offsetX: layer.rasterPayload.offsetX,
+      offsetY: layer.rasterPayload.offsetY,
+    };
+  }
+
   return {
     id: layer.id,
     imageData: normalizeImageDataToDataUrl(layer.legacyImageDataBase64),
@@ -155,6 +167,19 @@ export function layerV2ToLoadImagePayload(layer: LayerDataV2): LayerImageLoadPay
     offsetX: layer.offsetX,
     offsetY: layer.offsetY,
   };
+}
+function getBinaryPayloadLength(bytes: LayerDataV2['layerPngBytes']): number {
+  if (!bytes) return 0;
+  return bytes instanceof ArrayBuffer ? bytes.byteLength : bytes.length;
+}
+
+export function hasLayerImagePayload(layers: LayerDataV2[]): boolean {
+  return layers.some(
+    (layer) =>
+      !!layer.legacyImageDataBase64 ||
+      getBinaryPayloadLength(layer.layerPngBytes) > 0 ||
+      getBinaryPayloadLength(layer.rasterPayload?.rgbaBytes) > 0
+  );
 }
 
 export function ensureRequiredBytes(

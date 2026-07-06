@@ -166,6 +166,7 @@ function createHookParams(ctx: HookContext, tool: ToolType = 'brush') {
     useGpuDisplay: false,
     sampleGpuPixelColor: undefined,
     currentTool: tool,
+    eyedropperSampleSize: 1,
     scale: 1,
     spacePressed: false,
     isPanning: false,

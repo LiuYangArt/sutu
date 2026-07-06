@@ -767,6 +767,7 @@ fn make_project_for_item(spec: &ProjectSpec, seed: u8, fill_entire_grid: bool) -
                 is_background: Some(layer_index == 0),
                 offset_x: 0,
                 offset_y: 0,
+                raster_payload: None,
                 layer_png_bytes: Some(make_layer_png_bytes(
                     spec.width,
                     spec.height,
@@ -806,6 +807,7 @@ fn make_project_shell_for_item(spec: &ProjectSpec, seed: u8) -> ProjectDataCore 
                 is_background: Some(layer_index == 0),
                 offset_x: 0,
                 offset_y: 0,
+                raster_payload: None,
                 layer_png_bytes: None,
                 legacy_image_data_base64: None,
             })

@@ -9,6 +9,9 @@ import type {
 } from '@/gpu';
 import type { LayerRenderer } from '@/utils/layerRenderer';
 import type { CompositeRenderOptions } from './shared';
+import type { EyedropperSampleSize } from '@/stores/tool';
+import { readAverageColorFromContext } from '../colorSampling';
+import { getTilingPreviewDisplaySize, type TilingPreviewLayout } from '../tilingPreview';
 import { useCanvasTilingPreviewRuntime } from './useCanvasTilingPreviewRuntime';
 
 type TilingPreviewMode = 'normal' | 'force';
@@ -45,6 +48,7 @@ interface UseCanvasGpuDisplayAndExportHelpersParams {
   syncGpuLayerToCpu: (layerId: string) => Promise<boolean>;
   syncAllPendingGpuLayersToCpu: () => Promise<number>;
   compositeAndRender: (options?: CompositeRenderOptions) => void;
+  tilingPreviewLayout: TilingPreviewLayout;
 }
 
 export function useCanvasGpuDisplayAndExportHelpers({
@@ -79,6 +83,7 @@ export function useCanvasGpuDisplayAndExportHelpers({
   syncGpuLayerToCpu,
   syncAllPendingGpuLayersToCpu,
   compositeAndRender,
+  tilingPreviewLayout,
 }: UseCanvasGpuDisplayAndExportHelpersParams) {
   const getGpuBrushCommitMetricsSnapshot = useCallback((): GpuBrushCommitMetricsSnapshot | null => {
     return gpuCommitCoordinatorRef.current?.getCommitMetricsSnapshot() ?? null;
@@ -109,7 +114,11 @@ export function useCanvasGpuDisplayAndExportHelpers({
   );
 
   const sampleGpuPixelColor = useCallback(
-    async (canvasX: number, canvasY: number): Promise<string | null> => {
+    async (
+      canvasX: number,
+      canvasY: number,
+      sampleSize: EyedropperSampleSize
+    ): Promise<string | null> => {
       const renderer = layerRendererRef.current;
       if (!renderer) return null;
       if (pendingGpuCpuSyncTilesRef.current.size > 0) {
@@ -121,15 +130,7 @@ export function useCanvasGpuDisplayAndExportHelpers({
       const compositeCanvas = renderer.composite();
       const ctx = compositeCanvas.getContext('2d', { willReadFrequently: true });
       if (!ctx) return null;
-      const pixel = ctx.getImageData(x, y, 1, 1).data;
-      const alpha = pixel[3] ?? 0;
-      if (alpha <= 0) return null;
-      const r = pixel[0] ?? 0;
-      const g = pixel[1] ?? 0;
-      const b = pixel[2] ?? 0;
-      return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b
-        .toString(16)
-        .padStart(2, '0')}`;
+      return readAverageColorFromContext({ ctx, x, y, width, height, sampleSize });
     },
     [height, layerRendererRef, pendingGpuCpuSyncTilesRef, syncAllPendingGpuLayersToCpu, width]
   );
@@ -173,8 +174,17 @@ export function useCanvasGpuDisplayAndExportHelpers({
   const tilingPreviewActive = tilingEnabled && tilingPreviewEnabled;
   const gpuTilingPreviewDisplayActive =
     gpuDisplayActive && tilingPreviewActive && gpuTilingPreviewRuntimeSupported;
-  const gpuCanvasDisplayWidth = gpuTilingPreviewDisplayActive ? Math.max(1, width * 3) : width;
-  const gpuCanvasDisplayHeight = gpuTilingPreviewDisplayActive ? Math.max(1, height * 3) : height;
+  const tilingPreviewDisplaySize = getTilingPreviewDisplaySize({
+    width,
+    height,
+    layout: tilingPreviewLayout,
+  });
+  const gpuCanvasDisplayWidth = gpuTilingPreviewDisplayActive
+    ? tilingPreviewDisplaySize.width
+    : width;
+  const gpuCanvasDisplayHeight = gpuTilingPreviewDisplayActive
+    ? tilingPreviewDisplaySize.height
+    : height;
 
   useCanvasTilingPreviewRuntime({
     tilingPreviewActive,
@@ -193,6 +203,7 @@ export function useCanvasGpuDisplayAndExportHelpers({
     requestTilingPreviewRefreshRef,
     resolveGpuTilingPreviewEnabled,
     compositeAndRender,
+    tilingPreviewLayout,
   });
 
   const exportGpuLayerImageData = useCallback(

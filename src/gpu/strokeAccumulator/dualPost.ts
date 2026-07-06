@@ -1,12 +1,17 @@
 import { mapDualBlendMode } from './utils';
 import { computeDabsBoundingBox, computeTextureDabsBoundingBox, rectFromBbox } from './utils';
 import {
+  computeSkysphereProjectiveBoundingBox,
+  computeSkysphereProjectiveTextureBoundingBox,
+} from '../skysphereProjectiveBounds';
+import {
   computeSecondaryDispatchMetrics,
   dispatchSecondaryMaskBatches,
   shouldLogSecondaryUploadDebug,
 } from './submit';
 import type { Rect } from '@/utils/strokeBuffer';
 import type { DualBlendMode } from '@/stores/tool';
+import type { SkysphereStrokeProjectionContext } from '@/types/skysphere';
 
 interface SecondaryFlushHost {
   secondaryInstanceBuffer: {
@@ -37,6 +42,13 @@ interface SecondaryFlushHost {
       dest: GPUTexture,
       dabs: ArrayLike<unknown>
     ) => boolean;
+    dispatchProjective: (
+      encoder: GPUCommandEncoder,
+      source: GPUTexture,
+      dest: GPUTexture,
+      dabs: ArrayLike<unknown>,
+      projectionContext: SkysphereStrokeProjectionContext
+    ) => boolean;
   };
   computeDualTextureMaskPipeline: {
     dispatch: (
@@ -45,6 +57,14 @@ interface SecondaryFlushHost {
       dest: GPUTexture,
       texture: GPUTexture,
       dabs: ArrayLike<unknown>
+    ) => boolean;
+    dispatchProjective: (
+      encoder: GPUCommandEncoder,
+      source: GPUTexture,
+      dest: GPUTexture,
+      texture: GPUTexture,
+      dabs: ArrayLike<unknown>,
+      projectionContext: SkysphereStrokeProjectionContext
     ) => boolean;
   };
   device: {
@@ -63,6 +83,8 @@ interface SecondaryFlushHost {
   diagDualMaskCopyPixels: number;
   lastDualBatchRect: Rect | null;
   lastDualBatchLabel: string | null;
+  currentSurfaceMode: 'plane' | 'skysphere3d';
+  currentSkysphereProjection: SkysphereStrokeProjectionContext | null;
 }
 
 export function flushStrokeAccumulatorSecondaryBatches(hostInput: unknown): boolean {
@@ -74,11 +96,21 @@ export function flushStrokeAccumulatorSecondaryBatches(hostInput: unknown): bool
     const allDabs = host.secondaryInstanceBuffer.getDabsData() as unknown as Parameters<
       typeof computeDabsBoundingBox
     >[0];
-    const dualBbox = computeDabsBoundingBox(
-      allDabs,
-      host.dualMaskBuffer.textureWidth,
-      host.dualMaskBuffer.textureHeight
-    );
+    const dispatchProjective =
+      host.currentSurfaceMode === 'skysphere3d' && host.currentSkysphereProjection !== null;
+    const dualBbox = dispatchProjective
+      ? computeSkysphereProjectiveBoundingBox(
+          allDabs,
+          host.currentSkysphereProjection!,
+          host.dualMaskBuffer.textureWidth,
+          host.dualMaskBuffer.textureHeight,
+          host.currentRenderScale
+        )
+      : computeDabsBoundingBox(
+          allDabs,
+          host.dualMaskBuffer.textureWidth,
+          host.dualMaskBuffer.textureHeight
+        );
     const metrics = computeSecondaryDispatchMetrics({
       dabCount: allDabs.length,
       maxDabsPerDispatch,
@@ -129,12 +161,20 @@ export function flushStrokeAccumulatorSecondaryBatches(hostInput: unknown): bool
         }),
       copySourceToDest: (encoder) => host.dualMaskBuffer.copySourceToDest(encoder),
       dispatchBatch: (encoder, dabs) =>
-        host.computeDualMaskPipeline.dispatch(
-          encoder,
-          host.dualMaskBuffer.source,
-          host.dualMaskBuffer.dest,
-          dabs
-        ),
+        dispatchProjective
+          ? host.computeDualMaskPipeline.dispatchProjective(
+              encoder,
+              host.dualMaskBuffer.source,
+              host.dualMaskBuffer.dest,
+              dabs,
+              host.currentSkysphereProjection!
+            )
+          : host.computeDualMaskPipeline.dispatch(
+              encoder,
+              host.dualMaskBuffer.source,
+              host.dualMaskBuffer.dest,
+              dabs
+            ),
       onDispatchFailed: () => {
         host.requestCpuFallback('GPU dual mask compute failed');
       },
@@ -158,11 +198,21 @@ export function flushStrokeAccumulatorSecondaryBatches(hostInput: unknown): bool
     const allDabs = host.secondaryTextureInstanceBuffer.getDabsData() as unknown as Parameters<
       typeof computeTextureDabsBoundingBox
     >[0];
-    const dualTextureBbox = computeTextureDabsBoundingBox(
-      allDabs,
-      host.dualMaskBuffer.textureWidth,
-      host.dualMaskBuffer.textureHeight
-    );
+    const dispatchProjective =
+      host.currentSurfaceMode === 'skysphere3d' && host.currentSkysphereProjection !== null;
+    const dualTextureBbox = dispatchProjective
+      ? computeSkysphereProjectiveTextureBoundingBox(
+          allDabs,
+          host.currentSkysphereProjection!,
+          host.dualMaskBuffer.textureWidth,
+          host.dualMaskBuffer.textureHeight,
+          host.currentRenderScale
+        )
+      : computeTextureDabsBoundingBox(
+          allDabs,
+          host.dualMaskBuffer.textureWidth,
+          host.dualMaskBuffer.textureHeight
+        );
     const metrics = computeSecondaryDispatchMetrics({
       dabCount: allDabs.length,
       maxDabsPerDispatch,
@@ -213,13 +263,22 @@ export function flushStrokeAccumulatorSecondaryBatches(hostInput: unknown): bool
         }),
       copySourceToDest: (encoder) => host.dualMaskBuffer.copySourceToDest(encoder),
       dispatchBatch: (encoder, dabs) =>
-        host.computeDualTextureMaskPipeline.dispatch(
-          encoder,
-          host.dualMaskBuffer.source,
-          host.dualMaskBuffer.dest,
-          currentTexture.texture,
-          dabs
-        ),
+        dispatchProjective
+          ? host.computeDualTextureMaskPipeline.dispatchProjective(
+              encoder,
+              host.dualMaskBuffer.source,
+              host.dualMaskBuffer.dest,
+              currentTexture.texture,
+              dabs,
+              host.currentSkysphereProjection!
+            )
+          : host.computeDualTextureMaskPipeline.dispatch(
+              encoder,
+              host.dualMaskBuffer.source,
+              host.dualMaskBuffer.dest,
+              currentTexture.texture,
+              dabs
+            ),
       onDispatchFailed: () => {
         host.requestCpuFallback('GPU dual texture mask compute failed');
       },

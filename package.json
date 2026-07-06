@@ -1,6 +1,6 @@
 {
   "name": "sutu",
-  "version": "0.18.0",
+  "version": "0.19.0",
   "description": "Professional painting software with low-latency pen input",
   "license": "UNLICENSED",
   "type": "module",
@@ -8,6 +8,7 @@
     "sync:app-meta": "node scripts/sync-app-meta.mjs",
     "sync:icons": "node scripts/sync-icons.mjs",
     "dev": "pnpm sync:app-meta && tauri dev",
+    "dev:release": "pnpm sync:app-meta && tauri dev --release",
     "dev:frontend": "vite",
     "build": "pnpm sync:app-meta && vite build && tauri build",
     "build:dev": "pnpm sync:app-meta && vite build",

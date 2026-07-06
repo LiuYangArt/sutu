@@ -19,6 +19,7 @@ import { invoke } from '@/platform/adapter';
 import { MaskCache, type MaskCacheParams } from './maskCache';
 import { TextureMaskCache } from './textureMaskCache';
 import type { BrushTexture, DualBrushSettings } from '@/stores/tool';
+import type { DabParams } from './strokeDabParams';
 import type { TextureSettings } from '@/components/BrushPanel/types';
 import { patternManager, type PatternData } from './patternManager';
 import { getNoisePattern } from './noiseTexture';
@@ -39,36 +40,7 @@ export type MaskType = 'gaussian';
 export { compositeStrokePixel } from './strokeBufferHelpers';
 export type { StrokeCompositeMode } from './strokeBufferHelpers';
 
-export interface DabParams {
-  x: number;
-  y: number;
-  size: number;
-  flow: number; // Per-dab accumulation rate (0-1)
-  hardness: number; // Edge hardness (0-1)
-  maskType?: MaskType; // Kept for compatibility, unified runtime profile is gaussian
-  color: string; // Hex color
-  dabOpacity?: number; // Krita-style: multiplier for entire dab (preserves gradient)
-  roundness?: number; // Brush roundness (0-1, 1 = circle, <1 = ellipse)
-  angle?: number; // Brush angle in degrees (0-360)
-  texture?: BrushTexture; // Texture for sampled brushes (from ABR import)
-  textureSettings?: TextureSettings | null; // Texture pattern settings (Mode, Scale, Depth, etc.)
-  noiseEnabled?: boolean; // Procedural noise (Photoshop Noise panel compatible)
-  noiseSize?: number; // 1-100 (%)
-  noiseSizeJitter?: number; // 0-100 (%)
-  noiseDensityJitter?: number; // 0-100 (%)
-  // Shape Dynamics: flip flags for sampled/texture brushes
-  flipX?: boolean; // Flip horizontally
-  flipY?: boolean; // Flip vertically
-  // Wet Edge: hollow center effect (Photoshop-compatible)
-  wetEdge?: number; // Wet edge strength (0-1), 0 = off
-  // Dual Brush
-  dualBrush?: DualBrushSettings & {
-    brushTexture?: BrushTexture; // Secondary brush texture
-  };
-  // Context for relative scaling
-  baseSize?: number; // Main brush base size (slider value)
-  spacing?: number; // Main brush spacing (0-10, fraction of tip short edge)
-}
+export type { DabParams } from './strokeDabParams';
 
 export interface Rect {
   left: number;

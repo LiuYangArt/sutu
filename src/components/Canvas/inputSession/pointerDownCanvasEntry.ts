@@ -331,5 +331,6 @@ export async function processPointerDownCanvasEntry(
     resolvePointerEventHostTimeUsForSeed,
     nativeSeedMaxTimeDeltaUs,
     nativeSeedMaxDistancePx,
+    eventToCanvasPoint,
   });
 }

@@ -10,6 +10,7 @@ import type { TextureSettings, TextureBlendMode } from '@/components/BrushPanel/
 import type { TileCoord } from './layers/GpuLayerStore';
 import type { BlendMode } from '@/stores/document';
 import type { ColorStop, GradientShape, OpacityStop } from '@/stores/gradient';
+import type { SkysphereStrokeProjectionContext, StrokeSurfaceMode } from '@/types/skysphere';
 
 /**
  * Dab instance data for GPU instancing
@@ -269,6 +270,8 @@ export interface GPUDabParams {
   noiseSizeJitter?: number;
   /** Grain density jitter (0-100%) */
   noiseDensityJitter?: number;
+  surfaceMode?: StrokeSurfaceMode;
+  skysphereProjection?: SkysphereStrokeProjectionContext;
 }
 
 /**

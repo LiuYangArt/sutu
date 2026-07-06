@@ -5,6 +5,7 @@ import { appHyphenStorageKey } from '@/constants/appMeta';
 interface PersistedBrushSettingsPayload {
   state?: {
     recentSwatches?: string[];
+    eyedropperSampleSize?: number;
     lineMode?: 'classic' | 'ruler';
     tilingEnabled?: boolean;
     tilingPreviewEnabled?: boolean;
@@ -60,6 +61,7 @@ describe('ToolStore', () => {
       brushColor: '#000000',
       backgroundColor: '#ffffff',
       recentSwatches: [],
+      eyedropperSampleSize: 1,
       lineMode: 'classic',
       toolSmoothingMode: 'none',
       tilingEnabled: false,
@@ -162,6 +164,15 @@ describe('ToolStore', () => {
       const state = useToolStore.getState();
       expect(state.tilingEnabled).toBe(true);
       expect(state.tilingPreviewEnabled).toBe(true);
+    });
+    it('allows preview toggles when an external mode forces tiling active', () => {
+      const store = useToolStore.getState();
+
+      store.toggleTilingPreview(true);
+      expect(useToolStore.getState().tilingPreviewEnabled).toBe(true);
+
+      store.setTilingPreviewEnabled(false, true);
+      expect(useToolStore.getState().tilingPreviewEnabled).toBe(false);
     });
   });
 
@@ -301,6 +312,14 @@ describe('ToolStore', () => {
 
       const parsed = readPersistedBrushSettings();
       expect(parsed.state?.lineMode).toBe('classic');
+    });
+
+    it('persists eyedropper sample size', () => {
+      const store = useToolStore.getState();
+      store.setEyedropperSampleSize(11);
+
+      const parsed = readPersistedBrushSettings();
+      expect(parsed.state?.eyedropperSampleSize).toBe(11);
     });
 
     it('persists tool smoothing mode', () => {

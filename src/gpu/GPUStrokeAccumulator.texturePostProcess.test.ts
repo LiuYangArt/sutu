@@ -25,6 +25,9 @@ function createBaseMock(): AnyRecord {
     currentPatternSettings: null,
     noiseTexture: {} as GPUTexture,
     currentNoiseEnabled: false,
+    currentNoiseSize: 100,
+    currentNoiseSizeJitter: 0,
+    currentNoiseDensityJitter: 0,
     wetEdgeEnabled: false,
     wetEdgeStrength: 0,
     wetEdgeHardness: 0.5,
@@ -34,6 +37,8 @@ function createBaseMock(): AnyRecord {
       source: { label: 'pp-src' } as GPUTexture,
       dest: { label: 'pp-dst' } as GPUTexture,
       display: { label: 'pp-display' } as GPUTexture,
+      textureWidth: 512,
+      textureHeight: 512,
       copyRect: vi.fn(),
       swap: vi.fn(),
     },
@@ -242,6 +247,252 @@ describe('GPUStrokeAccumulator texture post-process scheduling regression', () =
     expect(mock.addPendingPreviewRect).toHaveBeenCalledTimes(1);
   });
 
+  it('flushTextureBatch: skysphere texture brush uses projective dispatch', () => {
+    const mock = createBaseMock();
+    const brushTexture = {
+      texture: { label: 'brush-tex' } as GPUTexture,
+      view: {} as GPUTextureView,
+      width: 64,
+      height: 64,
+    };
+    const textureDabs = [
+      {
+        x: 256,
+        y: 256,
+        size: 32,
+        roundness: 1,
+        angle: 0,
+        r: 0,
+        g: 0,
+        b: 0,
+        dabOpacity: 1,
+        flow: 1,
+        texWidth: 64,
+        texHeight: 64,
+      },
+    ];
+    mock.currentSurfaceMode = 'skysphere3d';
+    mock.currentSkysphereProjection = {
+      angles: { yaw: 0, pitch: 0, fovDegrees: 55 },
+      documentWidth: 512,
+      documentHeight: 512,
+      surfaceWidth: 512,
+      surfaceHeight: 512,
+    };
+    mock.textureInstanceBuffer = {
+      count: textureDabs.length,
+      getDabsData: vi.fn(() => textureDabs),
+      flush: vi.fn(),
+      clear: vi.fn(),
+    };
+    mock.textureAtlas = {
+      getCurrentTexture: vi.fn(() => brushTexture),
+    };
+    const texturePipeline = {
+      dispatch: vi.fn(() => true),
+      dispatchProjective: vi.fn(() => true),
+    };
+    mock.computeTextureBrushPipeline = texturePipeline;
+    const pingPongBuffer = mock.pingPongBuffer as {
+      source: GPUTexture;
+      dest: GPUTexture;
+    };
+
+    const ok = (
+      GPUStrokeAccumulator.prototype as unknown as {
+        flushTextureBatch: (deferPost?: boolean) => boolean;
+      }
+    ).flushTextureBatch.call(mock, false);
+
+    expect(ok).toBe(true);
+    expect(texturePipeline.dispatch).not.toHaveBeenCalled();
+    expect(texturePipeline.dispatchProjective).toHaveBeenCalledWith(
+      expect.anything(),
+      pingPongBuffer.source,
+      pingPongBuffer.dest,
+      brushTexture,
+      textureDabs,
+      mock.currentSkysphereProjection,
+      null,
+      null,
+      mock.noiseTexture,
+      false,
+      1,
+      expect.any(Number),
+      expect.any(Number),
+      expect.any(Number)
+    );
+  });
+
+  it('flushSecondaryBatches: skysphere dual mask uses projective dispatch', () => {
+    const mock = createBaseMock();
+    const secondaryDabs = [
+      {
+        x: 256,
+        y: 256,
+        size: 16,
+        hardness: 1,
+        r: 1,
+        g: 1,
+        b: 1,
+        dabOpacity: 1,
+        flow: 1,
+        roundness: 1,
+        angleCos: 1,
+        angleSin: 0,
+      },
+    ];
+    mock.currentSurfaceMode = 'skysphere3d';
+    mock.currentSkysphereProjection = {
+      angles: { yaw: 0, pitch: 0, fovDegrees: 55 },
+      documentWidth: 512,
+      documentHeight: 512,
+      surfaceWidth: 512,
+      surfaceHeight: 512,
+    };
+    mock.secondaryInstanceBuffer = {
+      count: secondaryDabs.length,
+      getDabsData: vi.fn(() => secondaryDabs),
+      clear: vi.fn(),
+    };
+    mock.secondaryTextureInstanceBuffer = {
+      count: 0,
+      getDabsData: vi.fn(() => []),
+      clear: vi.fn(),
+    };
+    mock.dualMaskBuffer = {
+      textureWidth: 512,
+      textureHeight: 512,
+      source: { label: 'dual-src' } as GPUTexture,
+      dest: { label: 'dual-dst' } as GPUTexture,
+      copySourceToDest: vi.fn(),
+      swap: vi.fn(),
+    };
+    const dualMaskBuffer = mock.dualMaskBuffer as { source: GPUTexture; dest: GPUTexture };
+    const dualMaskPipeline = {
+      dispatch: vi.fn(() => true),
+      dispatchProjective: vi.fn(() => true),
+    };
+    mock.computeDualMaskPipeline = dualMaskPipeline;
+    mock.computeDualTextureMaskPipeline = {
+      dispatch: vi.fn(() => true),
+      dispatchProjective: vi.fn(() => true),
+    };
+    mock.dualMaskCopyCount = 0;
+    mock.dualMaskCopyPixels = 0;
+    mock.diagDualMaskCopyCount = 0;
+    mock.diagDualMaskCopyPixels = 0;
+    mock.lastDualBatchRect = null;
+    mock.lastDualBatchLabel = null;
+    mock.fallbackRequest = null;
+    mock.pushDiagnosticEvent = vi.fn();
+    mock.shouldLogUploadDebug = vi.fn(() => false);
+    mock.requestCpuFallback = vi.fn();
+
+    const ok = (
+      GPUStrokeAccumulator.prototype as unknown as {
+        flushSecondaryBatches: () => boolean;
+      }
+    ).flushSecondaryBatches.call(mock);
+
+    expect(ok).toBe(true);
+    expect(dualMaskPipeline.dispatch).not.toHaveBeenCalled();
+    expect(dualMaskPipeline.dispatchProjective).toHaveBeenCalledWith(
+      expect.anything(),
+      dualMaskBuffer.source,
+      dualMaskBuffer.dest,
+      secondaryDabs,
+      mock.currentSkysphereProjection
+    );
+  });
+
+  it('flushSecondaryBatches: skysphere dual texture mask uses projective dispatch', () => {
+    const mock = createBaseMock();
+    const secondaryTextureDabs = [
+      {
+        x: 256,
+        y: 256,
+        size: 32,
+        roundness: 1,
+        angle: 0,
+        r: 1,
+        g: 1,
+        b: 1,
+        dabOpacity: 1,
+        flow: 1,
+        texWidth: 64,
+        texHeight: 64,
+      },
+    ];
+    const brushTexture = { label: 'dual-brush' } as GPUTexture;
+    mock.currentSurfaceMode = 'skysphere3d';
+    mock.currentSkysphereProjection = {
+      angles: { yaw: 0, pitch: 0, fovDegrees: 55 },
+      documentWidth: 512,
+      documentHeight: 512,
+      surfaceWidth: 512,
+      surfaceHeight: 512,
+    };
+    mock.secondaryInstanceBuffer = {
+      count: 0,
+      getDabsData: vi.fn(() => []),
+      clear: vi.fn(),
+    };
+    mock.secondaryTextureInstanceBuffer = {
+      count: secondaryTextureDabs.length,
+      getDabsData: vi.fn(() => secondaryTextureDabs),
+      clear: vi.fn(),
+    };
+    mock.dualMaskBuffer = {
+      textureWidth: 512,
+      textureHeight: 512,
+      source: { label: 'dual-src' } as GPUTexture,
+      dest: { label: 'dual-dst' } as GPUTexture,
+      copySourceToDest: vi.fn(),
+      swap: vi.fn(),
+    };
+    const dualMaskBuffer = mock.dualMaskBuffer as { source: GPUTexture; dest: GPUTexture };
+    mock.dualTextureAtlas = {
+      getCurrentTexture: vi.fn(() => ({ texture: brushTexture })),
+    };
+    const dualTexturePipeline = {
+      dispatch: vi.fn(() => true),
+      dispatchProjective: vi.fn(() => true),
+    };
+    mock.computeDualMaskPipeline = {
+      dispatch: vi.fn(() => true),
+      dispatchProjective: vi.fn(() => true),
+    };
+    mock.computeDualTextureMaskPipeline = dualTexturePipeline;
+    mock.dualMaskCopyCount = 0;
+    mock.dualMaskCopyPixels = 0;
+    mock.diagDualMaskCopyCount = 0;
+    mock.diagDualMaskCopyPixels = 0;
+    mock.lastDualBatchRect = null;
+    mock.lastDualBatchLabel = null;
+    mock.fallbackRequest = null;
+    mock.pushDiagnosticEvent = vi.fn();
+    mock.shouldLogUploadDebug = vi.fn(() => false);
+    mock.requestCpuFallback = vi.fn();
+
+    const ok = (
+      GPUStrokeAccumulator.prototype as unknown as {
+        flushSecondaryBatches: () => boolean;
+      }
+    ).flushSecondaryBatches.call(mock);
+
+    expect(ok).toBe(true);
+    expect(dualTexturePipeline.dispatch).not.toHaveBeenCalled();
+    expect(dualTexturePipeline.dispatchProjective).toHaveBeenCalledWith(
+      expect.anything(),
+      dualMaskBuffer.source,
+      dualMaskBuffer.dest,
+      brushTexture,
+      secondaryTextureDabs,
+      mock.currentSkysphereProjection
+    );
+  });
+
   it('flushTextureBatch: dual off + stroke-level texture should pass brushTexture to post helper', () => {
     const mock = createBaseMock();
     const brushTexture = {
@@ -267,6 +518,7 @@ describe('GPUStrokeAccumulator texture post-process scheduling regression', () =
     }));
     mock.computeTextureBrushPipeline = {
       dispatch: vi.fn(() => true),
+      dispatchProjective: vi.fn(() => true),
     };
 
     const ok = (
@@ -312,6 +564,7 @@ describe('GPUStrokeAccumulator texture post-process scheduling regression', () =
     }));
     mock.computeTextureBrushPipeline = {
       dispatch: vi.fn(() => true),
+      dispatchProjective: vi.fn(() => true),
     };
 
     const ok = (
@@ -353,6 +606,7 @@ describe('GPUStrokeAccumulator texture post-process scheduling regression', () =
     }));
     mock.computeTextureBrushPipeline = {
       dispatch: vi.fn(() => true),
+      dispatchProjective: vi.fn(() => true),
     };
     mock.submitStrokeLevelPostProcess = vi.fn(() => true);
     mock.submitEncoder = function submitEncoder(

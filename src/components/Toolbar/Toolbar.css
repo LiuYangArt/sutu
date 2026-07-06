@@ -195,6 +195,13 @@
   background: transparent;
 }
 
+.tool-option-btn.active:disabled {
+  opacity: 0.72;
+  background: var(--primary-bg);
+  color: var(--primary);
+  border-color: var(--primary);
+}
+
 .tiling-controls {
   display: inline-flex;
   align-items: center;
@@ -640,6 +647,11 @@
 .history-actions button:hover {
   background: var(--surface-hover);
   color: var(--text-primary);
+}
+
+.canvas-actions button.active {
+  background: var(--primary-bg);
+  color: var(--primary);
 }
 
 .canvas-actions button:disabled,
