@@ -1,7 +1,7 @@
 # Leash-Spline V2：慢笔抖动 / 锐角保留 / 控制点重复 修正方案（TS Lab）
 
 **Date**: 2026-07-06
-**Status**: 待实现（本文档为可直接执行的 handoff 方案，面向单独 session 的 AI agent）
+**Status**: 已实现并通过浏览器手感验证（2026-07-06，含晚间修订：Expression budget 改挂 controlSpacing、offset 可靠度加权 + EMA、dwell 钉角阈值 1.5px + snap、τ=0.1）
 **Scope**: 仅修改 `src/strokeLab/leashSpline.ts` 与 `src/strokeLab/leashSpline.test.ts`，以及 `src/strokeLab/LeashSplineLab.tsx` 中的参数映射（一处）。**禁止修改其它任何文件。**
 **前置文档**: `docs/plans/2026-07-06-ipad-leash-spline-stroke-stabilization-plan.md`（算法总规范）。本文档是对其 §3.2 的三项修正，未提及之处一律维持原实现不动。
 
@@ -120,7 +120,25 @@ const residual: Vec2 =
     : { x: 0, y: 0 };
 ```
 
-之后的 lateral 投影、budget clamp（`budget = e * r * (1 - 0.5 * amount)`）保持原样不变。
+之后的 lateral 投影保持原样。budget 与 offset 计算改为（**2026-07-06 晚间修订**：原 `budget = e·r·(1−0.5a)` 随 leash 半径线性放大，高 MF + 高 Expression 时预算超过控制点间距，形成波长≈controlSpacing 的大幅波浪）：
+
+```ts
+// budget 挂 controlSpacing 而非 leash 半径，偏移永远小于点距的一半量级
+const budget = expression * (1 - 0.5 * amount) * 0.6 * settings.controlSpacingCanvas;
+// 样本数可靠度加权：区间样本太少时均值不可信，少注入
+const reliability = this.residualCount / (this.residualCount + 3);
+const target = clampVectorLength(
+  { x: lateral.x * reliability, y: lateral.y * reliability },
+  Math.max(0, budget)
+);
+// 相邻控制点 offset 过 EMA，杀掉符号交替的高频分量
+offset = {
+  x: mix(this.prevExpressionOffset.x, target.x, 0.35),
+  y: mix(this.prevExpressionOffset.y, target.y, 0.35),
+};
+```
+
+需新增内部状态 `private prevExpressionOffset: Vec2 = { x: 0, y: 0 };`（`reset()` 清零），在 `emitControlPointAt` 末尾（清零 residualSum 之前）执行 `this.prevExpressionOffset = { ...offset };`——Expression 关闭时 offset 为零向量，EMA 状态自然衰减归零。
 
 **每次发射控制点后**（在 `emitControlPointAt` 末尾）把 `residualSum` 与 `residualCount` 清零——注意 §1.3 的循环一次可能发射多个控制点，只有第一个拿到累计均值，后续的 residual 为零向量，这是**预期行为**（快速移动时本就不该回注噪声）。
 
@@ -143,7 +161,7 @@ dwellCatchUpTau: number;            // 收敛时间常数（秒）
 ```ts
 dwellSpeedThresholdCanvas: 12 * canvasUnitsPerScreenPx,  // 12 screen px/s
 dwellActivationSeconds: 0.1,
-dwellCatchUpTau: 0.18,
+dwellCatchUpTau: 0.1,
 ```
 
 测试文件的 `baseSettings` 同步补这三个字段（默认值同上，`canvasUnitsPerScreenPx` 取 1）。
@@ -185,8 +203,11 @@ if (this.dwellSeconds >= settings.dwellActivationSeconds && !this.dwellPinned) {
   this.leashPressure = mix(this.leashPressure, filtered.pressure, 0.3);
   this.advanceAndEmit(vBefore, this.leashPoint, filtered, settings); // 收线路径同样正常发射控制点
 
-  if (distance(this.leashPoint, filtered.position) <= 0.5) {
-    // 收敛到位：强制发射锚点控制点（不满 controlSpacing 也发），钉死拐角
+  if (distance(this.leashPoint, filtered.position) <= 1.5) {
+    // 收敛到位（阈值 1.5px：activation 延迟 + 速度 EMA 降速吃掉 ~0.18s，
+    // 0.5s 停顿下 V 只能收到 ~1.2px，0.5px 阈值永远达不到）：
+    // 判定为有意停留，把 V 直接吸附到笔尖后强制发射锚点控制点（不满 controlSpacing 也发），钉死拐角
+    this.leashPoint = { x: filtered.position.x, y: filtered.position.y };
     this.emitControlPointAt({ ...this.leashPoint }, filtered, settings);
     this.distanceSinceLastControl = 0;
     this.dwellPinned = true;
@@ -200,6 +221,7 @@ if (this.dwellSeconds >= settings.dwellActivationSeconds && !this.dwellPinned) {
 2. 强制发射的锚点与上一个控制点距离可能非常近，Catmull-Rom 对近距离点是安全的（不是重复点），无需特殊处理；但若距离 < 0.01px 则跳过这次强制发射（防真重复）。
 3. dwell 收线与正常 leash 拖动共用 `advanceAndEmit`，距离累计与控制点发射逻辑天然一致。
 4. `motionFilteringAmount == 0` 时整个 dwell 分支不执行（旁路语义不变，现有测试 4 依赖这一点）。
+5. **常见实现错误（首次实现踩过）**：① catch-up 必须等 `dwellSeconds >= dwellActivationSeconds` 才开始，写成 `dwellSeconds > 0` 会在曲率极值处笔速瞬降时频繁触发收线，把 Motion Filtering 局部关掉、抖动漏进控制点；② dwell 候选判定只能用 `smoothedRawSpeed`，不得加 `instantSpeed` 的 OR（瞬时速度噪声大，同样导致误触发）。
 
 ## 4. 新增单元测试（追加到 `leashSpline.test.ts`，与现有 8 个并存）
 
