@@ -273,6 +273,7 @@ pub fn run() {
             commands::close_sutu_session,
             commands::detect_file_format,
             commands::delete_file_if_exists,
+            commands::write_binary_file,
             commands::reveal_in_explorer,
             // Pattern Library
             commands::get_patterns,

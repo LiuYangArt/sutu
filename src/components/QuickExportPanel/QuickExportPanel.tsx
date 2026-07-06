@@ -90,6 +90,18 @@ function normalizeExportPath(path: string, format: QuickExportFormat): string {
   return replacePathExtension(trimmed, format);
 }
 
+export async function writeQuickExportFile(
+  outputPath: string,
+  bytes: Uint8Array,
+  isWebRuntime: boolean
+): Promise<void> {
+  if (isWebRuntime) {
+    await writeFile(outputPath, bytes);
+    return;
+  }
+  await invoke('write_binary_file', { path: outputPath, bytes });
+}
+
 interface QuickExportPanelProps {
   isOpen: boolean;
   onClose: () => void;
@@ -295,7 +307,7 @@ export function QuickExportPanel({ isOpen, onClose }: QuickExportPanelProps): JS
         format === 'png' ? undefined : ENCODE_QUALITY
       );
 
-      await writeFile(outputPath, bytes);
+      await writeQuickExportFile(outputPath, bytes, isWebRuntime);
 
       setExportPath(outputPath);
       setQuickExport({

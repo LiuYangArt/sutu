@@ -17,6 +17,7 @@ use crate::pattern::{
     PatternResource,
 };
 use serde::Deserialize;
+use std::fs;
 use std::path::Path;
 
 /// Push pointer event from frontend (for PointerEvent backend)
@@ -281,6 +282,32 @@ pub fn delete_file_if_exists(path: String) -> Result<(), String> {
         return Ok(());
     }
     std::fs::remove_file(path_ref).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn write_binary_file(path: String, bytes: Vec<u8>) -> Result<(), String> {
+    if path.trim().is_empty() {
+        return Err("path cannot be empty".to_string());
+    }
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let path_ref = Path::new(&path);
+        if let Some(parent) = path_ref
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
+            fs::create_dir_all(parent).map_err(|error| {
+                format!(
+                    "Failed to create export directory {}: {}",
+                    parent.display(),
+                    error
+                )
+            })?;
+        }
+        fs::write(path_ref, bytes).map_err(|error| format!("Failed to write {}: {}", path, error))
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]

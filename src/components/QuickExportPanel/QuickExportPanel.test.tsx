@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
-import { QuickExportPanel } from './QuickExportPanel';
+import { QuickExportPanel, writeQuickExportFile } from './QuickExportPanel';
 import { useDocumentStore } from '@/stores/document';
 import { DEFAULT_QUICK_EXPORT_SETTINGS, useSettingsStore } from '@/stores/settings';
 
@@ -84,5 +84,24 @@ describe('QuickExportPanel', () => {
     render(<QuickExportPanel isOpen onClose={vi.fn()} />);
 
     expect(screen.getByRole('button', { name: 'Export' })).toBeDisabled();
+  });
+
+  it('writes Tauri exports through the backend command to avoid fs scope limits', async () => {
+    const bytes = Uint8Array.from([1, 2, 3]);
+    const outputPath = 'C:\\Users\\LiuYang\\Desktop\\sample.png';
+
+    await writeQuickExportFile(outputPath, bytes, false);
+
+    expect(mocks.invoke).toHaveBeenCalledWith('write_binary_file', { path: outputPath, bytes });
+    expect(mocks.writeFile).not.toHaveBeenCalled();
+  });
+
+  it('keeps browser exports on the file adapter', async () => {
+    const bytes = Uint8Array.from([1, 2, 3]);
+
+    await writeQuickExportFile('sample.png', bytes, true);
+
+    expect(mocks.writeFile).toHaveBeenCalledWith('sample.png', bytes);
+    expect(mocks.invoke).not.toHaveBeenCalled();
   });
 });
