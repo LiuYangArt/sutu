@@ -2,6 +2,12 @@ import { useCallback, useEffect, type MutableRefObject, type RefObject } from 'r
 import type React from 'react';
 import { useCanvasTouchGestures } from '../useCanvasTouchGestures';
 import { useCanvasUiInteractions } from '../canvasUi/useCanvasUiInteractions';
+import type { TemporaryLassoMode } from '../selectionHandlerTypes';
+
+interface CanvasPoint {
+  x: number;
+  y: number;
+}
 
 interface FreeTransformUiModel {
   isActive: boolean;
@@ -22,6 +28,18 @@ interface UseCanvasPointerUiRuntimeParams {
   isBrushQuickPanelTool: boolean;
   isSelectionContextMenuTool: boolean;
   canOrbitSkysphere: boolean;
+  resolveTemporaryLassoMode?: (
+    event: React.PointerEvent<HTMLDivElement>
+  ) => TemporaryLassoMode | null;
+  eventToCanvasPoint?: (event: React.PointerEvent<HTMLDivElement>) => CanvasPoint | null;
+  beginTemporaryLasso?: (
+    point: CanvasPoint,
+    mode: TemporaryLassoMode,
+    event: React.PointerEvent<HTMLDivElement>
+  ) => boolean;
+  moveTemporaryLasso?: (point: CanvasPoint, event: React.PointerEvent<HTMLDivElement>) => void;
+  endTemporaryLasso?: (point: CanvasPoint, event: React.PointerEvent<HTMLDivElement>) => void;
+  cancelTemporaryLasso?: () => void;
   handlePointerDown: React.PointerEventHandler<HTMLDivElement>;
   handlePointerMove: React.PointerEventHandler<HTMLDivElement>;
   handlePointerUp: React.PointerEventHandler<HTMLDivElement>;
@@ -39,6 +57,12 @@ export function useCanvasPointerUiRuntime({
   isBrushQuickPanelTool,
   isSelectionContextMenuTool,
   canOrbitSkysphere,
+  resolveTemporaryLassoMode,
+  eventToCanvasPoint,
+  beginTemporaryLasso,
+  moveTemporaryLasso,
+  endTemporaryLasso,
+  cancelTemporaryLasso,
   handlePointerDown,
   handlePointerMove,
   handlePointerUp,
@@ -101,6 +125,12 @@ export function useCanvasPointerUiRuntime({
     isBrushQuickPanelTool,
     isSelectionContextMenuTool,
     canOrbitSkysphere,
+    resolveTemporaryLassoMode,
+    eventToCanvasPoint,
+    beginTemporaryLasso,
+    moveTemporaryLasso,
+    endTemporaryLasso,
+    cancelTemporaryLasso,
     handlePointerDown,
     handlePointerMove,
     handlePointerUp,

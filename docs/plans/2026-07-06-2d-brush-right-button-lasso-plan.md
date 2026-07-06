@@ -1,7 +1,7 @@
 # 2D Brush Right-Button Lasso Plan
 
 > Date: 2026-07-06
-> Status: Planned
+> Status: Implemented
 > Scope: 2D canvas brush/eraser right-button temporary lasso gestures.
 
 ## Direct Conclusion
@@ -48,7 +48,7 @@ Relevant code paths:
    - begin temporary lasso at a canvas point with freehand or polygonal mode
    - move temporary lasso using existing creation path update logic
    - end temporary lasso using existing commit semantics
-   The core lasso point creation, selection modes, history snapshot, mask commit, skysphere commit guard, and auto-fill callbacks should remain reused.
+     The core lasso point creation, selection modes, history snapshot, mask commit, skysphere commit guard, and auto-fill callbacks should remain reused.
 3. Update right-pointer gesture session to support a third drag action besides skysphere orbit: temporary lasso.
    - begin tracks right-button down
    - if movement exceeds threshold and 2D brush/eraser source is active, start lasso and suppress context menu
@@ -76,3 +76,16 @@ Relevant code paths:
 - Rebinding shortcuts.
 - Extending temporary lasso to touch, pen barrel buttons, or 3D skysphere selection.
 - Changing Alt + left-button eyedropper behavior.
+
+## Implementation Review
+
+Checked against the plan after implementation:
+
+1. Temporary gesture, no real tool switch: implemented through `beginTemporaryLasso` / `moveTemporaryLasso` / `endTemporaryLasso` on the selection runtime.
+2. Right-click click vs drag: click under threshold still opens the current context menu; drag starts temporary freehand lasso.
+3. Alt + right-button: starts polygonal lasso immediately and blocks eyedropper sampling for that right-button session.
+4. Skysphere 3D: `canOrbitSkysphere` keeps orbit priority and prevents temporary lasso from starting.
+5. Normal stroke input: left-button brush/eraser stroke routing was not changed.
+6. Tests: added focused right-button gesture coverage in `skyspherePointerGesture.test.ts` and reran existing selection handler coverage.
+
+Deviation: the polygonal temporary lasso commits on Alt key release, matching the existing Alt polygonal lasso behavior. Right-button release only adds the current vertex.

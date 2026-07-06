@@ -55,7 +55,6 @@ import {
   GPU_LAYER_FORMAT,
   GPU_RESIDENCY_LOG_ENABLED,
   GPU_TILE_SIZE,
-  isLineTool,
   MIN_GRADIENT_GUIDE_SCALE,
   resolveGpuHistoryBudgetBytes,
   type QueuedPoint,
@@ -79,6 +78,10 @@ import { useCanvasGpuSyncRuntime } from './canvasRuntime/useCanvasGpuSyncRuntime
 import { resizeGpuCanvasFromCpuLayers } from './canvasRuntime/resizeGpuCanvasFromCpuLayers';
 import { useCanvasGpuStrokeRuntime } from './canvasRuntime/useCanvasGpuStrokeRuntime';
 import { useCanvasStoreViewportRuntime } from './canvasRuntime/useCanvasStoreViewportRuntime';
+import { useCanvasStrokeLifecycleEffects } from './canvasRuntime/useCanvasStrokeLifecycleEffects';
+import { toCursorBrushTexture } from './canvasRuntime/cursorBrushTexture';
+import { useCanvasLocalEditHistory } from './canvasRuntime/useCanvasLocalEditHistory';
+import { useCanvasRightButtonLassoGesture } from './canvasRuntime/useCanvasRightButtonLassoGesture';
 import './Canvas.css';
 import './TransformOverlay.css';
 import './StrokeSplineOverlay.css';
@@ -760,32 +763,13 @@ export function Canvas() {
     }),
   });
   const previousLineToolRef = useRef<ToolType | null>(currentTool);
-  useEffect(() => {
-    const prevTool = previousLineToolRef.current;
-    if (isLineTool(prevTool) && !isLineTool(currentTool) && isDrawingRef.current) {
-      void finishCurrentStroke();
-    }
-    previousLineToolRef.current = currentTool;
-  }, [currentTool, finishCurrentStroke]);
-
-  useEffect(() => {
-    const win = window as Window & {
-      __prepareCanvasSnapshot?: () => Promise<void>;
-    };
-    win.__prepareCanvasSnapshot = async () => {
-      await finishCurrentStroke();
-      for (let frame = 0; frame < 60; frame += 1) {
-        if (!isDrawingRef.current && !pendingEndRef.current) {
-          return;
-        }
-        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-      }
-      throw new Error('[canvas] Timed out while waiting for active stroke to settle');
-    };
-    return () => {
-      delete win.__prepareCanvasSnapshot;
-    };
-  }, [finishCurrentStroke]);
+  useCanvasStrokeLifecycleEffects({
+    currentTool,
+    previousLineToolRef,
+    isDrawingRef,
+    pendingEndRef,
+    finishCurrentStroke,
+  });
 
   // Alt eyedropper switching - must be after finishCurrentStroke to avoid TDZ
   useAltEyedropper(previousToolRef, finishCurrentStroke);
@@ -794,40 +778,31 @@ export function Canvas() {
   // prettier-ignore
   const { overlay: strokeSplineOverlay, canLocalRedo: canRedoLastStrokeSplineSession, hoverHandle: strokeSplineHoverHandle, startSessionFromCapture: startLastStrokeSplineSession, startSessionFromSplineSeed: startLastStrokeSplineSessionFromSeed, undoLocal: undoLastStrokeSplineSession, redoLocal: redoLastStrokeSplineSession, isEditingActive: isLastStrokeSplineEditingActive } = useCanvasSplineSession({ activeLayerId, currentTool, abortCurrentStroke, renderSyntheticStrokePreview, applySyntheticStroke, onApplyFailed: (error) => { console.warn('[SplineStroke] apply failed', error); pushToast(t('splineStroke.toast.applyFailed'), { variant: 'error' }); }, displayScale, offsetX, offsetY, commitLabel: t('splineStroke.action.commit'), cancelLabel: t('splineStroke.action.cancel'), closedLabel: t('splineStroke.action.closed'), circleLabel: t('splineStroke.action.circle'), polygonLabel: t('splineStroke.action.polygon'), suspendAutoCommitForTemporaryEyedropper: isTemporaryAltEyedropperActive, brushConfigCommitRevision, liveBrushSyncToken: splineLiveBrushSyncToken, getBrushConfig });
   // prettier-ignore
-  const { handleSelectionPointerDown, handleSelectionPointerMove, handleSelectionPointerUp, handleSelectionDoubleClick: _handleSelectionDoubleClick, isSelectionToolActive, lassoSplineOverlay, canUndoLassoSplineSession, canRedoLassoSplineSession, lassoSplineHoverHandle, undoLassoSplineSession, redoLassoSplineSession, isLassoSplineEditingActive } = useCanvasSelectionToolRuntime({ activeLayerId, currentTool, documentKind, skysphereViewMode, skysphereCamera, width, height, scale, displayScale, offsetX, offsetY, splineHoldDurationMs: Math.round(splineHoldToEditDurationSec * 1000), lassoCommitLabel: t('splineStroke.action.commit'), lassoCancelLabel: t('splineStroke.action.cancel'), lassoCircleLabel: t('splineStroke.action.circle'), lassoPolygonLabel: t('splineStroke.action.polygon'), lassoToStrokeLabel: t('splineStroke.action.toStrokeSpline'), suspendAutoCommitForTemporaryEyedropper: isTemporaryAltEyedropperActive, selectionAutoFillEnabled, selectionAutoFillOpacity, brushColor, getBrushConfig, switchToBrushTool: () => setTool('brush'), startStrokeSplineSessionFromSeed: startLastStrokeSplineSessionFromSeed, applySelectionAutoFillToActiveLayer, onBeforeSelectionMutation, cancelSelectionCreation: cancelSelection, clearPendingSelectionAutoFillPreview, latchPendingSelectionAutoFillPreview });
-  useEffect(() => {
-    localUndoRef.current = () => {
-      if (isLassoSplineEditingActive() && canUndoLassoSplineSession) {
-        return undoLassoSplineSession();
-      }
-      if (isLastStrokeSplineEditingActive()) {
-        return undoLastStrokeSplineSession();
-      }
-      if (!freeTransform.isActive) return false;
-      return freeTransform.handleLocalUndo();
-    };
-    localRedoRef.current = () => {
-      if (isLassoSplineEditingActive() && canRedoLassoSplineSession) {
-        return redoLassoSplineSession();
-      }
-      if (isLastStrokeSplineEditingActive() && canRedoLastStrokeSplineSession) {
-        return redoLastStrokeSplineSession();
-      }
-      if (!freeTransform.isActive) return false;
-      return freeTransform.handleLocalRedo();
-    };
-  }, [
-    canRedoLassoSplineSession,
-    canRedoLastStrokeSplineSession,
-    canUndoLassoSplineSession,
-    freeTransform,
+  const { handleSelectionPointerDown, handleSelectionPointerMove, handleSelectionPointerUp, beginTemporaryLasso, moveTemporaryLasso, endTemporaryLasso, cancelTemporaryLasso, handleSelectionDoubleClick: _handleSelectionDoubleClick, isSelectionToolActive, lassoSplineOverlay, canUndoLassoSplineSession, canRedoLassoSplineSession, lassoSplineHoverHandle, undoLassoSplineSession, redoLassoSplineSession, isLassoSplineEditingActive } = useCanvasSelectionToolRuntime({ activeLayerId, currentTool, documentKind, skysphereViewMode, skysphereCamera, width, height, scale, displayScale, offsetX, offsetY, splineHoldDurationMs: Math.round(splineHoldToEditDurationSec * 1000), lassoCommitLabel: t('splineStroke.action.commit'), lassoCancelLabel: t('splineStroke.action.cancel'), lassoCircleLabel: t('splineStroke.action.circle'), lassoPolygonLabel: t('splineStroke.action.polygon'), lassoToStrokeLabel: t('splineStroke.action.toStrokeSpline'), suspendAutoCommitForTemporaryEyedropper: isTemporaryAltEyedropperActive, selectionAutoFillEnabled, selectionAutoFillOpacity, brushColor, getBrushConfig, switchToBrushTool: () => setTool('brush'), startStrokeSplineSessionFromSeed: startLastStrokeSplineSessionFromSeed, applySelectionAutoFillToActiveLayer, onBeforeSelectionMutation, cancelSelectionCreation: cancelSelection, clearPendingSelectionAutoFillPreview, latchPendingSelectionAutoFillPreview });
+  useCanvasLocalEditHistory({
+    localUndoRef,
+    localRedoRef,
     isLassoSplineEditingActive,
-    isLastStrokeSplineEditingActive,
-    redoLassoSplineSession,
-    redoLastStrokeSplineSession,
+    canUndoLassoSplineSession,
+    canRedoLassoSplineSession,
     undoLassoSplineSession,
+    redoLassoSplineSession,
+    isLastStrokeSplineEditingActive,
+    canRedoLastStrokeSplineSession,
     undoLastStrokeSplineSession,
-  ]);
+    redoLastStrokeSplineSession,
+    freeTransform,
+  });
+  const rightButtonLassoGesture = useCanvasRightButtonLassoGesture({
+    currentTool,
+    previousToolRef,
+    canvasRef,
+    beginTemporaryLasso,
+    moveTemporaryLasso,
+    endTemporaryLasso,
+    cancelTemporaryLasso,
+  });
+
   const handleCreateLayerFromShortcut = useCallback(() => {
     const documentState = useDocumentStore.getState();
     documentState.addLayer({
@@ -842,23 +817,7 @@ export function Canvas() {
   const { spacePressed } = useKeyboardShortcuts({ currentTool, currentSize, setTool, setCurrentSize, handleUndo: handleUndoWithTransform, handleRedo: handleRedoWithTransform, selectAll, deselectAll, cancelSelection, width, height, setIsPanning, panStartRef, onBeforeSelectionMutation, handleDuplicateActiveLayer, handleCopyImage: handleCopyActiveLayerImage, handleCreateLayer: handleCreateLayerFromShortcut, handleMergeSelectedLayers: handleMergeSelectedLayersFromShortcut, handleMergeAllLayers, handleOpenCurvesPanel: () => openPanel('curves-panel'), handleToggleHistoryPanel: () => togglePanel('history-panel'), handleOpenFreeTransform: () => openFreeTransformRef.current() });
   // prettier-ignore
   useCanvasImportIngress({ canvasRef, width, height, handleImportImageFiles, handlePasteImageAsNewLayer });
-  const cursorBrushTexture = useMemo(
-    () =>
-      brushTexture
-        ? {
-            cursorId: brushTexture.id,
-            cursorPath: brushTexture.cursorPath,
-            cursorBounds: brushTexture.cursorBounds,
-            cursorPathLod0: brushTexture.cursorPathLod0,
-            cursorPathLod1: brushTexture.cursorPathLod1,
-            cursorPathLod2: brushTexture.cursorPathLod2,
-            cursorComplexityLod0: brushTexture.cursorComplexityLod0,
-            cursorComplexityLod1: brushTexture.cursorComplexityLod1,
-            cursorComplexityLod2: brushTexture.cursorComplexityLod2,
-          }
-        : null,
-    [brushTexture]
-  );
+  const cursorBrushTexture = useMemo(() => toCursorBrushTexture(brushTexture), [brushTexture]);
   const activeSplineOverlay = lassoSplineOverlay ?? strokeSplineOverlay;
   const splineEditActive = isLassoSplineEditingActive() || isLastStrokeSplineEditingActive();
   const splineHoverHandle = isLassoSplineEditingActive()
@@ -1000,6 +959,12 @@ export function Canvas() {
     isBrushQuickPanelTool,
     isSelectionContextMenuTool,
     canOrbitSkysphere: documentKind === 'skysphere' && skysphereViewMode === 'sphere',
+    resolveTemporaryLassoMode: rightButtonLassoGesture.resolveTemporaryLassoMode,
+    eventToCanvasPoint: rightButtonLassoGesture.eventToCanvasPoint,
+    beginTemporaryLasso: rightButtonLassoGesture.beginTemporaryLasso,
+    moveTemporaryLasso: rightButtonLassoGesture.moveTemporaryLasso,
+    endTemporaryLasso: rightButtonLassoGesture.endTemporaryLasso,
+    cancelTemporaryLasso: rightButtonLassoGesture.cancelTemporaryLasso,
     handlePointerDown,
     handlePointerMove,
     handlePointerUp,

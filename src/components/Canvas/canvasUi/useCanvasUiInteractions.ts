@@ -4,6 +4,7 @@ import {
   subscribeGlobalContextMenuOpened,
 } from '@/utils/contextMenuBus';
 import { useRightPointerGestureSession } from './pointerGestureSession';
+import type { TemporaryLassoMode } from '../selectionHandlerTypes';
 import {
   SELECTION_CONTEXT_MENU_PADDING,
   SELECTION_CONTEXT_MENU_TOTAL_HEIGHT,
@@ -16,6 +17,11 @@ import {
 
 interface MenuState {
   open: boolean;
+  x: number;
+  y: number;
+}
+
+interface CanvasPoint {
   x: number;
   y: number;
 }
@@ -42,6 +48,18 @@ interface UseCanvasUiInteractionsParams {
   handleTouchGesturePointerCancel: (event: React.PointerEvent<HTMLDivElement>) => boolean;
   handleTouchGestureLostPointerCapture: (event: React.PointerEvent<HTMLDivElement>) => boolean;
   canOrbitSkysphere: boolean;
+  resolveTemporaryLassoMode?: (
+    event: React.PointerEvent<HTMLDivElement>
+  ) => TemporaryLassoMode | null;
+  eventToCanvasPoint?: (event: React.PointerEvent<HTMLDivElement>) => CanvasPoint | null;
+  beginTemporaryLasso?: (
+    point: CanvasPoint,
+    mode: TemporaryLassoMode,
+    event: React.PointerEvent<HTMLDivElement>
+  ) => boolean;
+  moveTemporaryLasso?: (point: CanvasPoint, event: React.PointerEvent<HTMLDivElement>) => void;
+  endTemporaryLasso?: (point: CanvasPoint, event: React.PointerEvent<HTMLDivElement>) => void;
+  cancelTemporaryLasso?: () => void;
 }
 
 export function useCanvasUiInteractions({
@@ -58,6 +76,12 @@ export function useCanvasUiInteractions({
   handleTouchGesturePointerCancel,
   handleTouchGestureLostPointerCapture,
   canOrbitSkysphere,
+  resolveTemporaryLassoMode,
+  eventToCanvasPoint,
+  beginTemporaryLasso,
+  moveTemporaryLasso,
+  endTemporaryLasso,
+  cancelTemporaryLasso,
 }: UseCanvasUiInteractionsParams) {
   const [brushQuickPanelOpen, setBrushQuickPanelOpen] = useState(false);
   const [brushQuickPanelAnchor, setBrushQuickPanelAnchor] = useState({ x: 0, y: 0 });
@@ -176,6 +200,12 @@ export function useCanvasUiInteractions({
   const rightPointerGesture = useRightPointerGestureSession({
     canOrbitSkysphere,
     openContextMenu: openCurrentContextMenu,
+    resolveTemporaryLassoMode,
+    eventToCanvasPoint,
+    beginTemporaryLasso,
+    moveTemporaryLasso,
+    endTemporaryLasso,
+    cancelTemporaryLasso,
   });
 
   useEffect(() => {
@@ -224,12 +254,16 @@ export function useCanvasUiInteractions({
         return;
       }
 
+      const temporaryLassoMode = canOrbitSkysphere
+        ? null
+        : (resolveTemporaryLassoMode?.(event) ?? null);
       if (
         event.button === 2 &&
         (freeTransform.isActive ||
           isSelectionContextMenuTool ||
           isBrushQuickPanelTool ||
-          canOrbitSkysphere)
+          canOrbitSkysphere ||
+          temporaryLassoMode !== null)
       ) {
         event.preventDefault();
         rightPointerGesture.begin(event);
@@ -262,6 +296,7 @@ export function useCanvasUiInteractions({
       handleTouchGesturePointerDown,
       isBrushQuickPanelTool,
       isSelectionContextMenuTool,
+      resolveTemporaryLassoMode,
       rightPointerGesture,
       selectionContextMenu.open,
       transformContextMenu.open,
