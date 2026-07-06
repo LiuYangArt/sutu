@@ -4,6 +4,7 @@
 **Status**: 待实现（本文档为可直接执行的 handoff 方案）
 **Scope**: `apps/ipad-native` Apple Pencil 笔迹防抖，目标对齐 Procreate Motion Filtering 的手感：无可感知延迟、无锯齿抖动、笔尖始终跟手。
 **前置文档**: `docs/plans/2026-05-28-ipad-motion-filtering-stroke-plan.md`（背景与 Procreate 语义，仍有效）。本文档**取代**其中 "Revised Direction" 一节的 fit-curve 技术路线。
+**修订（2026-07-06）**: TS lab 验证（`src/strokeLab/leashSpline.ts`，浏览器 `/stroke-lab-leash`）发现三处需修正：Expression 瞬时残差改区间均值、增加 dwell catch-up 保留锐角、控制点发射沿路径插值防重复。修正规范见 `docs/plans/2026-07-06-leash-spline-v2-lab-fixes-plan.md`，iPad 实现（§3.2）必须一并包含这三项。
 
 ---
 

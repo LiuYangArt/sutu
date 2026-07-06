@@ -11,6 +11,7 @@ import {
 } from '@/web-entry/runtime';
 import { WebLandingPage } from '@/web-entry/WebLandingPage';
 import { TailFrozenBezierLab } from '@/strokeLab/TailFrozenBezierLab';
+import { LeashSplineLab } from '@/strokeLab/LeashSplineLab';
 import { dismissStartupShell } from '@/utils/startupShell';
 import { logStartupTrace, startStartupTrace } from '@/utils/startupTrace';
 import './webEntry.css';
@@ -108,6 +109,10 @@ export function WebEntryShell() {
 
   if (currentView === 'stroke-lab') {
     return <TailFrozenBezierLab />;
+  }
+
+  if (currentView === 'stroke-lab-leash') {
+    return <LeashSplineLab />;
   }
 
   if (!landingReady) {
