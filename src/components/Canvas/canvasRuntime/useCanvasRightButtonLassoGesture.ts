@@ -2,12 +2,7 @@ import { useCallback, type RefObject } from 'react';
 import type React from 'react';
 import type { ToolType } from '@/stores/tool';
 import { clientToCanvasPoint } from '../canvasGeometry';
-import type { TemporaryLassoMode } from '../selectionHandlerTypes';
-
-interface CanvasPoint {
-  x: number;
-  y: number;
-}
+import type { CanvasPoint, TemporaryLassoMode } from '../selectionHandlerTypes';
 
 interface UseCanvasRightButtonLassoGestureParams {
   currentTool: ToolType;

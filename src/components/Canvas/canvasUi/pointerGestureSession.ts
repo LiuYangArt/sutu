@@ -3,18 +3,17 @@ import { useCallback, useRef } from 'react';
 import { executeCommandById } from '@/commands/runtime';
 import { useSettingsStore } from '@/stores/settings';
 import { useViewportStore } from '@/stores/viewport';
-import type { TemporaryLassoMode } from '../selectionHandlerTypes';
+import type {
+  CanvasPoint,
+  TemporaryLassoMode,
+  TemporaryLassoPointerHandlers,
+} from '../selectionHandlerTypes';
 import { clampSkyspherePitch } from './skysphereProjection';
 
 const SKYSPHERE_ORBIT_SENSITIVITY = 0.006;
 
 type RightPointerGestureOutcome = 'none' | 'click' | 'drag';
 type RightPointerDragAction = 'skysphereOrbit' | 'temporaryLasso';
-
-interface CanvasPoint {
-  x: number;
-  y: number;
-}
 
 interface RightPointerGestureSession {
   pointerId: number;
@@ -49,22 +48,12 @@ export function rotateSkysphereCameraByClientDelta(deltaX: number, deltaY: numbe
   }));
 }
 
-export function useRightPointerGestureSession(params: {
-  canOrbitSkysphere: boolean;
-  openContextMenu: (x: number, y: number) => void;
-  resolveTemporaryLassoMode?: (
-    event: React.PointerEvent<HTMLDivElement>
-  ) => TemporaryLassoMode | null;
-  eventToCanvasPoint?: (event: React.PointerEvent<HTMLDivElement>) => CanvasPoint | null;
-  beginTemporaryLasso?: (
-    point: CanvasPoint,
-    mode: TemporaryLassoMode,
-    event: React.PointerEvent<HTMLDivElement>
-  ) => boolean;
-  moveTemporaryLasso?: (point: CanvasPoint, event: React.PointerEvent<HTMLDivElement>) => void;
-  endTemporaryLasso?: (point: CanvasPoint, event: React.PointerEvent<HTMLDivElement>) => void;
-  cancelTemporaryLasso?: () => void;
-}) {
+export function useRightPointerGestureSession(
+  params: {
+    canOrbitSkysphere: boolean;
+    openContextMenu: (x: number, y: number) => void;
+  } & TemporaryLassoPointerHandlers
+) {
   const {
     canOrbitSkysphere,
     openContextMenu,

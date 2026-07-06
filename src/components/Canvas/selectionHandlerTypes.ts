@@ -9,6 +9,26 @@ export const LASSO_ALT_DRAG_THRESHOLD_PX = 5;
 
 export type TemporaryLassoMode = 'freehand' | 'polygonal';
 
+export interface CanvasPoint {
+  x: number;
+  y: number;
+}
+
+export interface TemporaryLassoPointerHandlers {
+  resolveTemporaryLassoMode?: (
+    event: React.PointerEvent<HTMLDivElement>
+  ) => TemporaryLassoMode | null;
+  eventToCanvasPoint?: (event: React.PointerEvent<HTMLDivElement>) => CanvasPoint | null;
+  beginTemporaryLasso?: (
+    point: CanvasPoint,
+    mode: TemporaryLassoMode,
+    event: React.PointerEvent<HTMLDivElement>
+  ) => boolean;
+  moveTemporaryLasso?: (point: CanvasPoint, event: React.PointerEvent<HTMLDivElement>) => void;
+  endTemporaryLasso?: (point: CanvasPoint, event: React.PointerEvent<HTMLDivElement>) => void;
+  cancelTemporaryLasso?: () => void;
+}
+
 export interface UseSelectionHandlerProps {
   currentTool: ToolType;
   scale: number;
