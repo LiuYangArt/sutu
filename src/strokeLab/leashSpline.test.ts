@@ -14,6 +14,9 @@ function baseSettings(
     motionFilteringAmount: 0,
     motionFilteringExpression: 0,
     leashRadiusCanvas: 12,
+    speedRadiusLowCanvas: 60,
+    speedRadiusHighCanvas: 700,
+    minRadiusFraction: 0.12,
     controlSpacingCanvas: 5,
     outputSpacingCanvas: 1,
     dwellSpeedThresholdCanvas: 12,
@@ -83,6 +86,30 @@ function lShapeSamples(includeDwell: boolean): SmootherInputSample[] {
   return samples;
 }
 
+function adaptiveLShapeSamples(stepPx: number, dtSeconds: number): SmootherInputSample[] {
+  const samples: SmootherInputSample[] = [];
+  const segmentLength = 120;
+  const segmentCount = Math.round(segmentLength / stepPx);
+  let index = 0;
+  for (let i = 0; i <= segmentCount; i += 1) {
+    samples.push({
+      position: { x: i * stepPx, y: 0 },
+      pressure: 0.5,
+      timestamp: index * dtSeconds,
+    });
+    index += 1;
+  }
+  for (let i = 1; i <= segmentCount; i += 1) {
+    samples.push({
+      position: { x: segmentLength, y: i * stepPx },
+      pressure: 0.5,
+      timestamp: index * dtSeconds,
+    });
+    index += 1;
+  }
+  return samples;
+}
+
 function fastLineSamples(count: number): SmootherInputSample[] {
   return Array.from({ length: count }, (_, i) => ({
     position: { x: i * 30, y: 0 },
@@ -119,6 +146,42 @@ function runFullStroke(
 
 function minDistanceToPoint(points: StrokeLabPoint[], target: { x: number; y: number }): number {
   return Math.min(...points.map((p) => Math.hypot(p.x - target.x, p.y - target.y)));
+}
+
+function distanceToSegment(
+  point: StrokeLabPoint,
+  a: { x: number; y: number },
+  b: { x: number; y: number }
+): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const lenSq = dx * dx + dy * dy;
+  const t =
+    lenSq > 0 ? Math.max(0, Math.min(1, ((point.x - a.x) * dx + (point.y - a.y) * dy) / lenSq)) : 0;
+  const x = a.x + dx * t;
+  const y = a.y + dy * t;
+  return Math.hypot(point.x - x, point.y - y);
+}
+
+function maxDistanceToLShape(points: StrokeLabPoint[]): number {
+  const start = { x: 0, y: 0 };
+  const corner = { x: 120, y: 0 };
+  const end = { x: 120, y: 120 };
+  return Math.max(
+    ...points.map((point) =>
+      Math.min(distanceToSegment(point, start, corner), distanceToSegment(point, corner, end))
+    )
+  );
+}
+
+function adaptiveCornerDeviation(stepPx: number): number {
+  const settings = baseSettings({
+    motionFilteringAmount: 1,
+    leashRadiusCanvas: 20,
+    controlSpacingCanvas: 9,
+  });
+  const { committed } = runFullStroke(adaptiveLShapeSamples(stepPx, 0.008), settings);
+  return maxDistanceToLShape(committed);
 }
 
 describe('LeashSplineStrokeSmoother', () => {
@@ -335,6 +398,18 @@ describe('LeashSplineStrokeSmoother', () => {
 
     expect(minDistanceToPoint(withDwell.committed, corner)).toBeLessThanOrEqual(2.5);
     expect(minDistanceToPoint(withoutDwell.committed, corner)).toBeGreaterThan(4);
+  });
+
+  it('slow stroke preserves sharp corner without dwell pause', () => {
+    expect(adaptiveCornerDeviation(0.6)).toBeLessThan(3);
+  });
+
+  it('fast stroke rounds the corner', () => {
+    const slowDeviation = adaptiveCornerDeviation(0.6);
+    const fastDeviation = adaptiveCornerDeviation(12);
+
+    expect(fastDeviation).toBeGreaterThan(slowDeviation * 2);
+    expect(fastDeviation).toBeGreaterThan(4);
   });
 
   it('does not emit duplicate controls during a fast fling', () => {

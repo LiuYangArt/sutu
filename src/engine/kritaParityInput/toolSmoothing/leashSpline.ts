@@ -14,6 +14,12 @@ export interface LeashSplineSmoothingSettings {
   motionFilteringAmount: number;
   motionFilteringExpression: number;
   leashRadiusCanvas: number;
+  /** Speed (canvas units/sec) below which the leash radius stays at its minimum. */
+  speedRadiusLowCanvas: number;
+  /** Speed (canvas units/sec) at/above which the leash radius reaches full value. */
+  speedRadiusHighCanvas: number;
+  /** Fraction of leashRadiusCanvas used as the minimum radius at low speed (0..1). */
+  minRadiusFraction: number;
   controlSpacingCanvas: number;
   outputSpacingCanvas: number;
   dwellSpeedThresholdCanvas: number;
@@ -94,6 +100,9 @@ export function resolveLeashSplineSmoothingSettings(params: {
   stabilizationAmount?: number;
   brushSizeCanvasPx: number;
   canvasUnitsPerScreenPx?: number;
+  speedRadiusLowScreen?: number;
+  speedRadiusHighScreen?: number;
+  minRadiusFraction?: number;
 }): LeashSplineSmoothingSettings {
   const amount = clamp01(params.motionFilteringAmount);
   const canvasUnitsPerScreenPx = Math.max(1e-6, params.canvasUnitsPerScreenPx ?? 1);
@@ -103,11 +112,25 @@ export function resolveLeashSplineSmoothingSettings(params: {
   );
   const leashRadiusScreen = 1.5 + amount * 38;
   const controlSpacingScreen = Math.max(3, leashRadiusScreen * 0.45);
+  const speedRadiusLowScreen = Number.isFinite(params.speedRadiusLowScreen)
+    ? Math.max(0, params.speedRadiusLowScreen!)
+    : 60;
+  const speedRadiusHighScreen = Number.isFinite(params.speedRadiusHighScreen)
+    ? Math.max(0, params.speedRadiusHighScreen!)
+    : 700;
+  const speedRadiusLowCanvas = speedRadiusLowScreen * canvasUnitsPerScreenPx;
+  const speedRadiusHighCanvas = Math.max(
+    speedRadiusHighScreen * canvasUnitsPerScreenPx,
+    speedRadiusLowCanvas + 1
+  );
   return {
     stabilizationAmount: clamp01(params.stabilizationAmount ?? 0),
     motionFilteringAmount: amount,
     motionFilteringExpression: clamp01(params.motionFilteringExpression ?? 0.003),
     leashRadiusCanvas: leashRadiusScreen * canvasUnitsPerScreenPx,
+    speedRadiusLowCanvas,
+    speedRadiusHighCanvas,
+    minRadiusFraction: clamp01(params.minRadiusFraction ?? 0.12),
     controlSpacingCanvas: controlSpacingScreen * canvasUnitsPerScreenPx,
     outputSpacingCanvas: Math.max(0.5, brushSizeCanvasPx * 0.06),
     dwellSpeedThresholdCanvas: 12 * canvasUnitsPerScreenPx,
@@ -510,10 +533,17 @@ export class LeashSplineStrokeSmoother {
       this.leashPressure = P.pressure;
       return;
     }
+    const rFull = Math.max(0, settings.leashRadiusCanvas);
+    // Speed-adaptive radius: slow strokes keep corners sharp, fast strokes get full smoothing.
+    const low = settings.speedRadiusLowCanvas;
+    const high = Math.max(settings.speedRadiusHighCanvas, low + 1e-6);
+    const t01 = clamp01((this.smoothedRawSpeed - low) / (high - low));
+    const speedT = t01 * t01 * (3 - 2 * t01);
+    const minR = rFull * clamp01(settings.minRadiusFraction);
+    const r = minR + (rFull - minR) * speedT;
     const dx = P.position.x - this.leashPoint.x;
     const dy = P.position.y - this.leashPoint.y;
     const d = Math.hypot(dx, dy);
-    const r = Math.max(0, settings.leashRadiusCanvas);
     if (d > r && d > 1e-9) {
       const t = (d - r) / d;
       this.leashPoint = { x: this.leashPoint.x + dx * t, y: this.leashPoint.y + dy * t };

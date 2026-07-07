@@ -42,6 +42,9 @@ export function LeashSplineLab(): JSX.Element {
   const [stabilizationAmount, setStabilizationAmount] = useState(0);
   const [motionFilteringAmount, setMotionFilteringAmount] = useState(0.01);
   const [motionFilteringExpression, setMotionFilteringExpression] = useState(0.003);
+  const [speedRadiusLow, setSpeedRadiusLow] = useState(60);
+  const [speedRadiusHigh, setSpeedRadiusHigh] = useState(700);
+  const [minRadiusFraction, setMinRadiusFraction] = useState(0.12);
   const [brushSize, setBrushSize] = useState(7);
   const [showRaw, setShowRaw] = useState(true);
   const [showTailDebug, setShowTailDebug] = useState(true);
@@ -64,6 +67,12 @@ export function LeashSplineLab(): JSX.Element {
       motionFilteringAmount,
       motionFilteringExpression,
       leashRadiusCanvas: leashRadiusScreen * canvasUnitsPerScreenPx,
+      speedRadiusLowCanvas: speedRadiusLow * canvasUnitsPerScreenPx,
+      speedRadiusHighCanvas: Math.max(
+        speedRadiusHigh * canvasUnitsPerScreenPx,
+        speedRadiusLow * canvasUnitsPerScreenPx + 1
+      ),
+      minRadiusFraction,
       controlSpacingCanvas: controlSpacingScreen * canvasUnitsPerScreenPx,
       outputSpacingCanvas: Math.max(0.5, brushSizeCanvasPx * 0.06),
       dwellSpeedThresholdCanvas: 12 * canvasUnitsPerScreenPx,
@@ -74,6 +83,9 @@ export function LeashSplineLab(): JSX.Element {
     stabilizationAmount,
     motionFilteringAmount,
     motionFilteringExpression,
+    speedRadiusLow,
+    speedRadiusHigh,
+    minRadiusFraction,
     canvasUnitsPerScreenPx,
     brushSizeCanvasPx,
   ]);
@@ -300,6 +312,34 @@ export function LeashSplineLab(): JSX.Element {
             onChange={(value) => setMotionFilteringExpression(value / 100)}
           />
           <LabSlider
+            label="Speed low (px/s)"
+            value={speedRadiusLow}
+            min={0}
+            max={300}
+            step={1}
+            unit=""
+            onChange={setSpeedRadiusLow}
+          />
+          <LabSlider
+            label="Speed high (px/s)"
+            value={speedRadiusHigh}
+            min={100}
+            max={2000}
+            step={1}
+            unit=""
+            onChange={setSpeedRadiusHigh}
+          />
+          <LabSlider
+            label="Min radius fraction"
+            value={minRadiusFraction}
+            min={0}
+            max={1}
+            step={0.01}
+            unit=""
+            precision={2}
+            onChange={setMinRadiusFraction}
+          />
+          <LabSlider
             label="Brush size"
             value={brushSize}
             min={2}
@@ -370,14 +410,17 @@ function LabSlider(props: {
   max: number;
   step: number;
   unit: string;
+  precision?: number;
   onChange: (value: number) => void;
 }): JSX.Element {
+  const precision = props.precision ?? (props.step < 1 ? 1 : 0);
   return (
     <label className="stroke-lab__slider">
       <span>
         {props.label}
         <strong>
-          {props.value.toFixed(props.step < 1 ? 1 : 0)} {props.unit}
+          {props.value.toFixed(precision)}
+          {props.unit ? ` ${props.unit}` : ''}
         </strong>
       </span>
       <input
