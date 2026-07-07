@@ -35,6 +35,16 @@ struct BrushControlPanel: View {
                 Toggle("Pressure flow", isOn: $brushSettings.pressureFlowEnabled)
             }
 
+            VStack(alignment: .leading, spacing: 6) {
+                Toggle("Stroke smoothing", isOn: $brushSettings.strokeSmoothingEnabled)
+                percentSliderRow("Stabilization", value: $brushSettings.strokeStabilizationAmount)
+                .disabled(!brushSettings.strokeSmoothingEnabled)
+                percentSliderRow("Motion filtering", value: $brushSettings.strokeMotionFilteringAmount)
+                .disabled(!brushSettings.strokeSmoothingEnabled)
+                percentSliderRow("Expression", value: $brushSettings.strokeMotionFilteringExpression)
+                .disabled(!brushSettings.strokeSmoothingEnabled)
+            }
+
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
                 metricRow("Frame", String(format: "%.2f ms", metrics.frameTimeMs))
                 metricRow("Avg", String(format: "%.2f ms", metrics.averageFrameTimeMs))
@@ -67,7 +77,7 @@ struct BrushControlPanel: View {
             .foregroundStyle(.secondary)
         }
         .padding(16)
-        .frame(width: 280)
+        .frame(width: 320)
         .background(.regularMaterial)
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
@@ -81,15 +91,32 @@ struct BrushControlPanel: View {
     }
 
     private func sliderRow(_ title: String, value: Binding<Float>) -> some View {
+        floatSliderRow(title, value: value, range: 0.05...1, step: 0.01, suffix: "")
+    }
+
+    private func percentSliderRow(_ title: String, value: Binding<Float>) -> some View {
+        let percentValue = Binding<Float>(
+            get: { value.wrappedValue * 100 },
+            set: { value.wrappedValue = min(max($0 / 100, 0), 1) }
+        )
+        return floatSliderRow(title, value: percentValue, range: 0...100, step: 0.1, suffix: "%")
+    }
+
+    private func floatSliderRow(_ title: String, value: Binding<Float>, range: ClosedRange<Float>, step: Float, suffix: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(title)
                 Spacer()
-                Text(String(format: "%.2f", value.wrappedValue))
+                Text(formattedValue(value.wrappedValue, step: step, suffix: suffix))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
             }
-            Slider(value: value, in: 0.05...1, step: 0.01)
+            Slider(value: value, in: range, step: step)
         }
+    }
+
+    private func formattedValue(_ value: Float, step: Float, suffix: String) -> String {
+        let number = step >= 1 ? String(format: "%.0f", value) : String(format: "%.2f", value)
+        return suffix.isEmpty ? number : "\(number) \(suffix)"
     }
 }

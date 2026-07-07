@@ -33,7 +33,7 @@ describe('ToolSmoothingSession', () => {
     expect(second[0]?.x_px).toBe(10);
   });
 
-  it('emits a curved intermediate stream for pointerevent basic smoothing', () => {
+  it('emits leash-spline samples for pointerevent basic smoothing', () => {
     const session = new ToolSmoothingSession({ mode: 'basic' });
     session.processSample(makeSample({ x_px: 0, y_px: 0, host_time_us: 0, phase: 'down' }));
     const second = session.processSample(
@@ -43,11 +43,10 @@ describe('ToolSmoothingSession', () => {
       makeSample({ x_px: 40, y_px: 40, host_time_us: 20_000, phase: 'move' })
     );
 
-    expect(second).toHaveLength(0);
+    expect(second.length).toBeGreaterThan(1);
+    expect(second.every((sample) => Math.abs(sample.y_px) < 0.001)).toBe(true);
     expect(third.length).toBeGreaterThan(1);
-    expect(third[third.length - 1]?.x_px).toBeCloseTo(40);
-    expect(third[third.length - 1]?.y_px).toBeCloseTo(0);
-    expect(third.some((sample) => sample.x_px > 0 && Math.abs(sample.y_px) > 0.1)).toBe(true);
+    expect(third.some((sample) => sample.y_px > 0 && sample.x_px > 0)).toBe(true);
   });
 
   it('flushes a final up sample with up phase', () => {

@@ -56,6 +56,7 @@ interface UseCanvasBrushConfigParams {
   hasSelection: boolean;
   selectionMask: ImageData | null;
   selectionMaskPending: boolean;
+  displayScale: number;
 }
 
 interface UseCanvasBrushConfigResult {
@@ -114,6 +115,7 @@ export function useCanvasBrushConfig({
   hasSelection,
   selectionMask,
   selectionMaskPending,
+  displayScale,
 }: UseCanvasBrushConfigParams): UseCanvasBrushConfigResult {
   const getBrushConfig = useCallback((): BrushRenderConfig => {
     const activeLayer = activeLayerId ? layers.find((layer) => layer.id === activeLayerId) : null;
@@ -157,6 +159,7 @@ export function useCanvasBrushConfig({
       brushSpeedSmoothingSamples,
       pressureInputGuaranteesDab,
       toolSmoothingMode,
+      toolSmoothingCanvasUnitsPerScreenPx: 1 / Math.max(1e-6, displayScale),
       pressureCurve,
       texture: brushTexture,
       shapeDynamicsEnabled,
@@ -214,6 +217,7 @@ export function useCanvasBrushConfig({
     brushSpeedSmoothingSamples,
     pressureInputGuaranteesDab,
     toolSmoothingMode,
+    displayScale,
     pressureCurve,
     brushTexture,
     shapeDynamicsEnabled,

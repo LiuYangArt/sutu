@@ -262,6 +262,8 @@ export function processBrushPoint(args: ProcessBrushPointArgs & ProcessBrushPoin
       timedSpacingEnabled: timingConfig.timedSpacingEnabled,
       maxIntervalMs: timingConfig.maxIntervalMs,
       toolSmoothingMode: effectiveConfig.toolSmoothingMode,
+      toolSmoothingBrushSizeCanvasPx: effectiveConfig.size,
+      toolSmoothingCanvasUnitsPerScreenPx: effectiveConfig.toolSmoothingCanvasUnitsPerScreenPx,
     })
   );
 
@@ -542,6 +544,8 @@ export function processBrushPoint(args: ProcessBrushPointArgs & ProcessBrushPoin
         timedSpacingEnabled: timingConfig.timedSpacingEnabled,
         maxIntervalMs: timingConfig.maxIntervalMs,
         toolSmoothingMode: effectiveConfig.toolSmoothingMode,
+        toolSmoothingBrushSizeCanvasPx: secondarySize,
+        toolSmoothingCanvasUnitsPerScreenPx: effectiveConfig.toolSmoothingCanvasUnitsPerScreenPx,
       })
     );
     const secondaryResult = secondaryPipelineRef.current.processSample(rawSample);
