@@ -20,9 +20,9 @@ final class CanvasController {
     private var totalSamples = 0
     private var lastPressure: Float = 0
     private var lastEffectiveParameters = EffectiveBrushParameters(size: 18, opacity: 0.92, flow: 0.65, color: BrushColor(red: 0.02, green: 0.018, blue: 0.016))
-    private var predictedSampleCount = 0
     private var previousBrushSample: BrushSample?
     private var lastBenchmark: TileBenchmarkResult?
+    private var shouldUpdateBenchmarkFrameTime = false
     private var canvasTransform = CanvasTransform()
     private let strokeSmoother = LeashSplineStrokeSmoother()
     private var isStrokeActive = false
@@ -53,18 +53,14 @@ final class CanvasController {
         renderer.clearActiveLayer()
         resetStrokeState()
         totalSamples = 0
-        predictedSampleCount = 0
         lastBenchmark = nil
     }
 
-    func draw(samples: [PencilSample], predictedSamples: [PencilSample], in viewSize: CGSize) {
+    func draw(samples: [PencilSample], in viewSize: CGSize) {
         let mappedSamples = samples.compactMap { map(sample: $0, viewSize: viewSize) }
-        let mappedPredictedSamples = predictedSamples.compactMap { map(sample: $0, viewSize: viewSize) }
         let brushSamples = mappedSamples.map(\.brushSample)
-        let predictedBrushSamples = mappedPredictedSamples.map(\.brushSample)
         totalSamples += mappedSamples.count
         lastPressure = brushSamples.last?.pressure ?? lastPressure
-        predictedSampleCount = predictedBrushSamples.count
         guard !mappedSamples.isEmpty else {
             return
         }
@@ -74,7 +70,7 @@ final class CanvasController {
 
         guard brushSettings.strokeSmoothingEnabled else {
             let continuousSamples = interpolate(samples: brushSamples)
-            renderer.draw(samples: continuousSamples, predictedSamples: predictedBrushSamples, brushSettings: brushSettings)
+            renderer.draw(samples: continuousSamples, brushSettings: brushSettings)
             if let last = continuousSamples.last {
                 lastEffectiveParameters = last.effectiveParameters
             }
@@ -121,11 +117,17 @@ final class CanvasController {
     func runTileBenchmark() {
         resetStrokeState()
         lastBenchmark = renderer.runTileBenchmark(brushSettings: brushSettings)
+        shouldUpdateBenchmarkFrameTime = true
         totalSamples += lastBenchmark?.sampleCount ?? 0
     }
 
     func drawFrame() -> CanvasMetrics {
         let frameTime = renderer.drawFrame()
+        if shouldUpdateBenchmarkFrameTime, var lastBenchmark {
+            lastBenchmark.frameTimeMs = frameTime
+            self.lastBenchmark = lastBenchmark
+            shouldUpdateBenchmarkFrameTime = false
+        }
         frameTimes.append(frameTime)
         if frameTimes.count > 120 {
             frameTimes.removeFirst(frameTimes.count - 120)
@@ -138,7 +140,7 @@ final class CanvasController {
             averageFrameTimeMs: average,
             totalSamples: totalSamples,
             lastPressure: lastPressure,
-            predictedSamples: predictedSampleCount,
+            predictedSamples: 0,
             dirtyTileCount: tileStats.dirtyTileCount,
             lastAffectedTileCount: tileStats.lastAffectedTileCount,
             lastTileDrawCount: tileStats.lastTileDrawCount,
@@ -179,7 +181,6 @@ final class CanvasController {
         let brushSample = BrushSample(
             position: position,
             pressure: pressure,
-            isPredicted: sample.isPredicted,
             effectiveParameters: effectiveParameters
         )
         let smoothingSample = SmootherInputSample(
@@ -226,7 +227,6 @@ final class CanvasController {
         BrushSample(
             position: sample.position,
             pressure: sample.pressure,
-            isPredicted: false,
             effectiveParameters: BrushPressureMapper.effectiveParameters(settings: brushSettings, pressure: sample.pressure)
         )
     }
@@ -253,7 +253,6 @@ final class CanvasController {
                     BrushSample(
                         position: previousBrushSample.position + delta * t,
                         pressure: pressure,
-                        isPredicted: false,
                         effectiveParameters: BrushPressureMapper.effectiveParameters(settings: brushSettings, pressure: pressure)
                     )
                 )

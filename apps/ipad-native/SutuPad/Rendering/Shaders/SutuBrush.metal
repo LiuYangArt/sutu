@@ -4,7 +4,6 @@ using namespace metal;
 struct BrushSampleUniform {
     float2 position;
     float pressure;
-    float isPredicted;
     float size;
     float opacity;
     float flow;
@@ -78,6 +77,11 @@ fragment float4 tileCompositeFragment(
     float opacity = clamp(uniforms.opacity, 0.0, 1.0);
     float alpha = color.a * opacity;
     return float4(color.rgb * alpha, alpha);
+}
+
+fragment float4 tileClearFragment(PresentVertexOut in [[stage_in]], constant TileCompositeUniforms& uniforms [[buffer(1)]])
+{
+    return float4(1.0, 1.0, 1.0, 1.0);
 }
 
 fragment float4 strokeCompositeFragment(

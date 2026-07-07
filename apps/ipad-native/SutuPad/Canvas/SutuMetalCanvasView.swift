@@ -1,4 +1,5 @@
 import MetalKit
+import QuartzCore
 import UIKit
 
 final class SutuMetalCanvasView: MTKView, MTKViewDelegate {
@@ -15,6 +16,10 @@ final class SutuMetalCanvasView: MTKView, MTKViewDelegate {
     private var previousGestureCentroid: CGPoint?
     private var previousGestureDistance: CGFloat?
     private var isPencilStrokeActive = false
+    private let metricsDispatchInterval: CFTimeInterval = 0.25
+    private var lastMetricsDispatchTime: CFTimeInterval = 0
+    private var pendingMetrics: CanvasMetrics?
+    private var isMetricsDispatchScheduled = false
 
     init() {
         guard let device = MTLCreateSystemDefaultDevice() else {
@@ -24,8 +29,10 @@ final class SutuMetalCanvasView: MTKView, MTKViewDelegate {
         super.init(frame: .zero, device: device)
 
         colorPixelFormat = .bgra8Unorm
-        framebufferOnly = false
+        framebufferOnly = true
         preferredFramesPerSecond = 120
+        isPaused = true
+        enableSetNeedsDisplay = true
         isMultipleTouchEnabled = true
         backgroundColor = .systemBackground
         delegate = self
@@ -38,12 +45,17 @@ final class SutuMetalCanvasView: MTKView, MTKViewDelegate {
         fatalError("init(coder:) has not been implemented")
     }
 
+    func requestRender() {
+        setNeedsDisplay()
+    }
+
     func syncLayersIfNeeded(layers: [LayerModel], activeLayerId: String, generation: Int) {
         guard generation != lastLayerStateGeneration else {
             return
         }
         lastLayerStateGeneration = generation
         controller.syncLayers(layers, activeLayerId: activeLayerId)
+        requestRender()
     }
 
     func clearActiveLayerIfNeeded(clearLayerGeneration: Int) {
@@ -52,6 +64,7 @@ final class SutuMetalCanvasView: MTKView, MTKViewDelegate {
         }
         lastClearLayerGeneration = clearLayerGeneration
         controller.clearActiveLayer()
+        requestRender()
     }
 
     func runBenchmarkIfNeeded(benchmarkGeneration: Int) {
@@ -60,7 +73,7 @@ final class SutuMetalCanvasView: MTKView, MTKViewDelegate {
         }
         lastBenchmarkGeneration = benchmarkGeneration
         controller.runTileBenchmark()
-        metricsHandler?(controller.drawFrame())
+        requestRender()
     }
 
     func undoIfNeeded(undoGeneration: Int) {
@@ -69,7 +82,7 @@ final class SutuMetalCanvasView: MTKView, MTKViewDelegate {
         }
         lastUndoGeneration = undoGeneration
         controller.undo()
-        metricsHandler?(controller.drawFrame())
+        requestRender()
     }
 
     func redoIfNeeded(redoGeneration: Int) {
@@ -78,20 +91,22 @@ final class SutuMetalCanvasView: MTKView, MTKViewDelegate {
         }
         lastRedoGeneration = redoGeneration
         controller.redo()
-        metricsHandler?(controller.drawFrame())
+        requestRender()
     }
 
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
         controller.resize(viewSize: bounds.size, scale: contentScaleFactor)
+        requestRender()
     }
 
     func draw(in view: MTKView) {
-        metricsHandler?(controller.drawFrame())
+        dispatchMetrics(controller.drawFrame())
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
         controller.resize(viewSize: bounds.size, scale: contentScaleFactor)
+        requestRender()
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -101,6 +116,7 @@ final class SutuMetalCanvasView: MTKView, MTKViewDelegate {
             }
             updateCanvasGesture(with: event)
             controller.endStroke()
+            requestRender()
             return
         }
         isPencilStrokeActive = true
@@ -128,6 +144,7 @@ final class SutuMetalCanvasView: MTKView, MTKViewDelegate {
         }
         handlePencil(touches: touches, event: event)
         controller.endStroke()
+        requestRender()
         isPencilStrokeActive = false
     }
 
@@ -141,6 +158,7 @@ final class SutuMetalCanvasView: MTKView, MTKViewDelegate {
         }
         handlePencil(touches: touches, event: event)
         controller.endStroke()
+        requestRender()
         isPencilStrokeActive = false
     }
 
@@ -149,8 +167,9 @@ final class SutuMetalCanvasView: MTKView, MTKViewDelegate {
         guard !pencilTouches.isEmpty else {
             return
         }
-        let (samples, predictedSamples) = inputController.samples(from: Set(pencilTouches), event: event, in: self)
-        controller.draw(samples: samples, predictedSamples: predictedSamples, in: bounds.size)
+        let samples = inputController.samples(from: Set(pencilTouches), event: event, in: self)
+        controller.draw(samples: samples, in: bounds.size)
+        requestRender()
     }
 
     private func containsFingerTouch(_ touches: Set<UITouch>) -> Bool {
@@ -195,7 +214,7 @@ final class SutuMetalCanvasView: MTKView, MTKViewDelegate {
             canvasSize: CanvasController.a4CanvasSize
         )
         controller.setCanvasTransform(canvasTransform)
-        setNeedsDisplay()
+        requestRender()
 
         self.previousGestureCentroid = centroid
         self.previousGestureDistance = distance
@@ -225,5 +244,34 @@ final class SutuMetalCanvasView: MTKView, MTKViewDelegate {
             partial + hypot(point.x - centroid.x, point.y - centroid.y)
         }
         return max(total / CGFloat(points.count), 1)
+    }
+
+    private func dispatchMetrics(_ metrics: CanvasMetrics) {
+        let now = CACurrentMediaTime()
+        let elapsed = now - lastMetricsDispatchTime
+        if elapsed >= metricsDispatchInterval {
+            pendingMetrics = nil
+            lastMetricsDispatchTime = now
+            metricsHandler?(metrics)
+            return
+        }
+
+        pendingMetrics = metrics
+        guard !isMetricsDispatchScheduled else {
+            return
+        }
+        isMetricsDispatchScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + (metricsDispatchInterval - elapsed)) { [weak self] in
+            guard let self else {
+                return
+            }
+            self.isMetricsDispatchScheduled = false
+            guard let metrics = self.pendingMetrics else {
+                return
+            }
+            self.pendingMetrics = nil
+            self.lastMetricsDispatchTime = CACurrentMediaTime()
+            self.metricsHandler?(metrics)
+        }
     }
 }
