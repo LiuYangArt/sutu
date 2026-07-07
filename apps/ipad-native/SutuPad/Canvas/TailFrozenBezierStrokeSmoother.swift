@@ -6,521 +6,592 @@ struct StrokeSmoothingSample: Equatable {
     var pressure: Float
 }
 
-struct TailFrozenBezierSmoothingSettings: Equatable {
-    var mutableRadiusCanvas: Float
-    var fitErrorCanvas: Float
-    var maxTailSamples: Int
-    var basicSmoothingEnabled: Bool
-    var basicSmoothingStepCanvas: Float
-    var featureSpacingCanvas: Float
-    var outputSpacingCanvas: Float
-    var tailStability: Float
+struct SmootherInputSample: Equatable {
+    var position: SIMD2<Float>
+    var pressure: Float
+    var timestamp: TimeInterval
+}
 
-    static let fallback = TailFrozenBezierSmoothingSettings(
-        mutableRadiusCanvas: 84,
-        fitErrorCanvas: 4.5,
-        maxTailSamples: 32,
-        basicSmoothingEnabled: true,
-        basicSmoothingStepCanvas: 6,
-        featureSpacingCanvas: 1.2,
-        outputSpacingCanvas: 2.2,
-        tailStability: 0.55
+struct LeashSplineSmoothingSettings: Equatable {
+    var stabilizationAmount: Float
+    var motionFilteringAmount: Float
+    var motionFilteringExpression: Float
+    var leashRadiusCanvas: Float
+    var controlSpacingCanvas: Float
+    var outputSpacingCanvas: Float
+    var dwellSpeedThresholdCanvas: Float
+    var dwellActivationSeconds: Float
+    var dwellCatchUpTau: Float
+
+    static let fallback = LeashSplineSmoothingSettings(
+        stabilizationAmount: 0,
+        motionFilteringAmount: 0.01,
+        motionFilteringExpression: 0.003,
+        leashRadiusCanvas: 1.88,
+        controlSpacingCanvas: 3,
+        outputSpacingCanvas: 1.08,
+        dwellSpeedThresholdCanvas: 12,
+        dwellActivationSeconds: 0.1,
+        dwellCatchUpTau: 0.1
     )
 }
 
-struct TailFrozenBezierStrokeUpdate: Equatable {
+struct LeashSplineStrokeUpdate: Equatable {
     var committedSamples: [StrokeSmoothingSample]
     var tailSamples: [StrokeSmoothingSample]
 }
 
-private struct IndexedStrokePoint: Equatable {
-    var position: SIMD2<Float>
-    var pressure: Float
-    var sampleIndex: Float
+private struct OneEuroAxisState {
+    var hasPrev = false
+    var prevRaw: Float = 0
+    var prevFiltered: Float = 0
+    var prevDxFiltered: Float = 0
 }
 
-private struct CubicStrokeSegment: Equatable {
-    var p0: IndexedStrokePoint
-    var p1: IndexedStrokePoint
-    var p2: IndexedStrokePoint
-    var p3: IndexedStrokePoint
-    var startSampleIndex: Float
-    var endSampleIndex: Float
+private let fineSteps = 16
+private let tailLeashAppendThreshold: Float = 0.25
+private let endpointSnapEpsilon: Float = 0.001
+
+private func oneEuroAlpha(cutoffHz: Float, dt: Float) -> Float {
+    let tau = 1 / (2 * Float.pi * max(cutoffHz, 0.000001))
+    return 1 / (1 + tau / dt)
 }
 
-final class TailFrozenBezierStrokeSmoother {
-    private var rawSamples: [IndexedStrokePoint] = []
-    private var frozenSegments: [CubicStrokeSegment] = []
-    private var tailSegments: [CubicStrokeSegment] = []
-    private var committedRawEndIndex: Float = 0
-    private var nextSampleIndex: Float = 0
-
-    func reset() {
-        rawSamples = []
-        frozenSegments = []
-        tailSegments = []
-        committedRawEndIndex = 0
-        nextSampleIndex = 0
+private func oneEuroStep(
+    state: inout OneEuroAxisState,
+    value: Float,
+    dt: Float,
+    minCutoff: Float,
+    beta: Float,
+    dCutoff: Float = 1
+) -> Float {
+    if !state.hasPrev {
+        state.hasPrev = true
+        state.prevRaw = value
+        state.prevFiltered = value
+        state.prevDxFiltered = 0
+        return value
     }
 
-    func append(_ samples: [StrokeSmoothingSample], settings: TailFrozenBezierSmoothingSettings) -> TailFrozenBezierStrokeUpdate {
-        for sample in samples {
-            rawSamples.append(IndexedStrokePoint(position: sample.position, pressure: sample.pressure, sampleIndex: nextSampleIndex))
-            nextSampleIndex += 1
-        }
-        return refit(settings: settings, finalize: false)
-    }
-
-    func finalize(settings: TailFrozenBezierSmoothingSettings) -> TailFrozenBezierStrokeUpdate {
-        let output = refit(settings: settings, finalize: true)
-        reset()
-        return output
-    }
-
-    private func refit(settings: TailFrozenBezierSmoothingSettings, finalize: Bool) -> TailFrozenBezierStrokeUpdate {
-        guard let lastRawSample = rawSamples.last else {
-            return TailFrozenBezierStrokeUpdate(committedSamples: [], tailSamples: [])
-        }
-
-        let anchorIndex = finalize ? lastRawSample.sampleIndex : mutableAnchorIndex(settings: settings)
-        let hadFrozenSegments = !frozenSegments.isEmpty
-        let committedSegments = freezeSegments(upTo: anchorIndex)
-
-        if finalize {
-            let finalSegments = committedSegments + tailSegments
-            tailSegments = []
-            committedRawEndIndex = lastRawSample.sampleIndex
-            return TailFrozenBezierStrokeUpdate(
-                committedSamples: sampleSegments(finalSegments, spacing: settings.outputSpacingCanvas, includeFirstPoint: !hadFrozenSegments),
-                tailSamples: []
-            )
-        }
-
-        tailSegments = stabilizeTailSegments(
-            currentSegments: fitTail(settings: settings),
-            previousSegments: tailSegments,
-            stabilityAmount: settings.tailStability
-        )
-        return TailFrozenBezierStrokeUpdate(
-            committedSamples: sampleSegments(committedSegments, spacing: settings.outputSpacingCanvas, includeFirstPoint: !hadFrozenSegments),
-            tailSamples: sampleSegments(tailSegments, spacing: settings.outputSpacingCanvas, includeFirstPoint: true)
-        )
-    }
-
-    private func mutableAnchorIndex(settings: TailFrozenBezierSmoothingSettings) -> Float {
-        guard rawSamples.count > 1 else {
-            return 0
-        }
-
-        let radius = max(settings.mutableRadiusCanvas, 1)
-        var distance: Float = 0
-        var index = rawSamples.count - 1
-        while index > 0, rawSamples[index].sampleIndex > committedRawEndIndex {
-            distance += distanceBetween(rawSamples[index].position, rawSamples[index - 1].position)
-            if distance >= radius {
-                break
-            }
-            index -= 1
-        }
-
-        let sampleBoundedIndex = max(rawSamples.count - max(settings.maxTailSamples, 2), 0)
-        let sampleBoundedRawIndex = rawSamples[sampleBoundedIndex].sampleIndex
-        let radiusBoundedRawIndex = max(rawSamples[index].sampleIndex, sampleBoundedRawIndex, committedRawEndIndex)
-        let minTailCount = settings.basicSmoothingEnabled ? min(8, rawSamples.count) : min(4, rawSamples.count)
-        let minTailIndex = max(rawSamples.count - minTailCount, 0)
-        let minTailRawIndex = rawSamples[minTailIndex].sampleIndex
-        return max(min(radiusBoundedRawIndex, minTailRawIndex), committedRawEndIndex)
-    }
-
-    private func freezeSegments(upTo anchorIndex: Float) -> [CubicStrokeSegment] {
-        var committedSegments: [CubicStrokeSegment] = []
-        while let first = tailSegments.first, first.endSampleIndex <= anchorIndex {
-            frozenSegments.append(first)
-            committedSegments.append(first)
-            committedRawEndIndex = max(committedRawEndIndex, first.endSampleIndex)
-            tailSegments.removeFirst()
-        }
-        return committedSegments
-    }
-
-    private func fitTail(settings: TailFrozenBezierSmoothingSettings) -> [CubicStrokeSegment] {
-        let rawTail = rawSamples.filter { $0.sampleIndex > committedRawEndIndex }
-        let points: [IndexedStrokePoint]
-        if let lastFrozenSegment = frozenSegments.last {
-            points = [lastFrozenSegment.p3] + rawTail
-        } else {
-            points = rawSamples.filter { $0.sampleIndex >= committedRawEndIndex }
-        }
-
-        guard points.count >= 2 else {
-            return []
-        }
-        return fitCurve(points: prepareFitPoints(points, settings: settings), error: settings.fitErrorCanvas)
-    }
+    let dx = (value - state.prevRaw) / dt
+    let alphaD = oneEuroAlpha(cutoffHz: dCutoff, dt: dt)
+    let edx = alphaD * dx + (1 - alphaD) * state.prevDxFiltered
+    let cutoff = minCutoff + beta * abs(edx)
+    let alpha = oneEuroAlpha(cutoffHz: cutoff, dt: dt)
+    let filtered = alpha * value + (1 - alpha) * state.prevFiltered
+    state.prevRaw = value
+    state.prevDxFiltered = edx
+    state.prevFiltered = filtered
+    return filtered
 }
 
-private func prepareFitPoints(_ points: [IndexedStrokePoint], settings: TailFrozenBezierSmoothingSettings) -> [IndexedStrokePoint] {
-    let featurePoints = reduceFeaturePoints(points, minSpacing: settings.featureSpacingCanvas)
-    return settings.basicSmoothingEnabled ? applyBasicSmoothing(featurePoints, stepCanvas: settings.basicSmoothingStepCanvas) : featurePoints
+private func clamp(_ value: Float, min lowerBound: Float, max upperBound: Float) -> Float {
+    Swift.min(Swift.max(value, lowerBound), upperBound)
 }
 
-private func reduceFeaturePoints(_ points: [IndexedStrokePoint], minSpacing: Float) -> [IndexedStrokePoint] {
-    let spacing = max(minSpacing, 0)
-    guard points.count >= 3, spacing > 0 else {
-        return points
+private func clamp01(_ value: Float) -> Float {
+    guard value.isFinite else {
+        return 0
     }
-
-    var output = [points[0]]
-    for point in points.dropFirst().dropLast() {
-        guard let previous = output.last else {
-            output.append(point)
-            continue
-        }
-        if distanceBetween(previous.position, point.position) >= spacing {
-            output.append(point)
-        }
-    }
-
-    guard let last = points.last else {
-        return output.count >= 2 ? output : points
-    }
-
-    if output.count == 1 || distanceBetween(output[output.count - 1].position, last.position) >= 0.001 {
-        output.append(last)
-    } else {
-        output[output.count - 1] = last
-    }
-    return output.count >= 2 ? output : points
+    return clamp(value, min: 0, max: 1)
 }
 
-private func applyBasicSmoothing(_ points: [IndexedStrokePoint], stepCanvas: Float) -> [IndexedStrokePoint] {
-    guard points.count >= 3 else {
-        return points
-    }
-
-    let spacing = max(stepCanvas, 1)
-    var output = [points[0]]
-
-    for index in 0..<(points.count - 1) {
-        let p0 = points[max(index - 1, 0)]
-        let p1 = points[index]
-        let p2 = points[index + 1]
-        let p3 = points[min(index + 2, points.count - 1)]
-        let steps = max(1, Int(ceil(distanceBetween(p1.position, p2.position) / spacing)))
-
-        for step in 1...steps {
-            let t = Float(step) / Float(steps)
-            output.append(IndexedStrokePoint(
-                position: catmullRom(p0.position, p1.position, p2.position, p3.position, t: t),
-                pressure: p1.pressure + (p2.pressure - p1.pressure) * t,
-                sampleIndex: p1.sampleIndex + (p2.sampleIndex - p1.sampleIndex) * t
-            ))
-        }
-    }
-
-    if let last = points.last {
-        output[output.count - 1] = last
-    }
-    return dedupeAdjacentPoints(output)
+private func mix(_ a: Float, _ b: Float, _ t: Float) -> Float {
+    a + (b - a) * t
 }
 
-private func fitCurve(points: [IndexedStrokePoint], error: Float) -> [CubicStrokeSegment] {
-    guard points.count >= 2 else {
-        return []
-    }
-    let leftTangent = normalizeOrFallback(points[1].position - points[0].position, fallback: SIMD2<Float>(1, 0))
-    let rightTangent = normalizeOrFallback(points[points.count - 2].position - points[points.count - 1].position, fallback: -leftTangent)
-    return fitCubic(points: points, leftTangent: leftTangent, rightTangent: rightTangent, errorSquared: error * error)
-}
-
-private func fitCubic(
-    points: [IndexedStrokePoint],
-    leftTangent: SIMD2<Float>,
-    rightTangent: SIMD2<Float>,
-    errorSquared: Float
-) -> [CubicStrokeSegment] {
-    if points.count == 2 {
-        return [lineSegment(first: points[0], last: points[1], leftTangent: leftTangent, rightTangent: rightTangent)]
-    }
-
-    let parameters = chordLengthParameters(points)
-    let bezier = generateBezier(points: points, parameters: parameters, leftTangent: leftTangent, rightTangent: rightTangent)
-    let error = maxError(points: points, bezier: bezier, parameters: parameters)
-    if error.distanceSquared <= errorSquared {
-        return [bezier]
-    }
-
-    let splitIndex = min(max(error.index, 1), points.count - 2)
-    let centerTangent = normalizeOrFallback(points[splitIndex - 1].position - points[splitIndex + 1].position, fallback: leftTangent)
-    return fitCubic(
-        points: Array(points[0...splitIndex]),
-        leftTangent: leftTangent,
-        rightTangent: centerTangent,
-        errorSquared: errorSquared
-    ) + fitCubic(
-        points: Array(points[splitIndex...]),
-        leftTangent: -centerTangent,
-        rightTangent: rightTangent,
-        errorSquared: errorSquared
-    )
-}
-
-private func generateBezier(
-    points: [IndexedStrokePoint],
-    parameters: [Float],
-    leftTangent: SIMD2<Float>,
-    rightTangent: SIMD2<Float>
-) -> CubicStrokeSegment {
-    let first = points[0]
-    let last = points[points.count - 1]
-    var c00: Float = 0
-    var c01: Float = 0
-    var c11: Float = 0
-    var x0: Float = 0
-    var x1: Float = 0
-
-    for index in points.indices {
-        let u = parameters[index]
-        let oneMinusU = 1 - u
-        let b0 = oneMinusU * oneMinusU * oneMinusU
-        let b1 = 3 * u * oneMinusU * oneMinusU
-        let b2 = 3 * u * u * oneMinusU
-        let b3 = u * u * u
-        let a0 = leftTangent * b1
-        let a1 = rightTangent * b2
-        let tmp = points[index].position - (first.position * (b0 + b1) + last.position * (b2 + b3))
-        c00 += simd_dot(a0, a0)
-        c01 += simd_dot(a0, a1)
-        c11 += simd_dot(a1, a1)
-        x0 += simd_dot(a0, tmp)
-        x1 += simd_dot(a1, tmp)
-    }
-
-    let determinant = c00 * c11 - c01 * c01
-    let fallbackAlpha = max(distanceBetween(first.position, last.position) / 3, 0.001)
-    var alpha0 = fallbackAlpha
-    var alpha1 = fallbackAlpha
-    if abs(determinant) > 0.000001 {
-        alpha0 = (x0 * c11 - x1 * c01) / determinant
-        alpha1 = (c00 * x1 - c01 * x0) / determinant
-    }
-    if !alpha0.isFinite || alpha0 <= 0.001 {
-        alpha0 = fallbackAlpha
-    }
-    if !alpha1.isFinite || alpha1 <= 0.001 {
-        alpha1 = fallbackAlpha
-    }
-
-    return CubicStrokeSegment(
-        p0: first,
-        p1: IndexedStrokePoint(position: first.position + leftTangent * alpha0, pressure: first.pressure, sampleIndex: first.sampleIndex),
-        p2: IndexedStrokePoint(position: last.position + rightTangent * alpha1, pressure: last.pressure, sampleIndex: last.sampleIndex),
-        p3: last,
-        startSampleIndex: first.sampleIndex,
-        endSampleIndex: last.sampleIndex
-    )
-}
-
-private func lineSegment(
-    first: IndexedStrokePoint,
-    last: IndexedStrokePoint,
-    leftTangent: SIMD2<Float>,
-    rightTangent: SIMD2<Float>
-) -> CubicStrokeSegment {
-    let alpha = distanceBetween(first.position, last.position) / 3
-    return CubicStrokeSegment(
-        p0: first,
-        p1: IndexedStrokePoint(position: first.position + leftTangent * alpha, pressure: first.pressure, sampleIndex: first.sampleIndex),
-        p2: IndexedStrokePoint(position: last.position + rightTangent * alpha, pressure: last.pressure, sampleIndex: last.sampleIndex),
-        p3: last,
-        startSampleIndex: first.sampleIndex,
-        endSampleIndex: last.sampleIndex
-    )
-}
-
-private func chordLengthParameters(_ points: [IndexedStrokePoint]) -> [Float] {
-    var parameters = Array(repeating: Float(0), count: points.count)
-    var total: Float = 0
-    for index in 1..<points.count {
-        total += distanceBetween(points[index].position, points[index - 1].position)
-        parameters[index] = total
-    }
-    return total == 0 ? parameters : parameters.map { $0 / total }
-}
-
-private func maxError(
-    points: [IndexedStrokePoint],
-    bezier: CubicStrokeSegment,
-    parameters: [Float]
-) -> (distanceSquared: Float, index: Int) {
-    var distanceSquared: Float = 0
-    var maxIndex = points.count / 2
-    for index in 1..<(points.count - 1) {
-        let point = evaluateBezier(bezier, t: parameters[index])
-        let currentDistanceSquared = squaredDistance(point.position, points[index].position)
-        if currentDistanceSquared > distanceSquared {
-            distanceSquared = currentDistanceSquared
-            maxIndex = index
-        }
-    }
-    return (distanceSquared, maxIndex)
-}
-
-private func sampleSegments(_ segments: [CubicStrokeSegment], spacing: Float, includeFirstPoint: Bool) -> [StrokeSmoothingSample] {
-    let safeSpacing = max(spacing, 0.5)
-    var polyline: [IndexedStrokePoint] = []
-
-    for segment in segments {
-        let steps = max(1, Int(ceil(approximateLength(segment) / safeSpacing)))
-        for step in 0...steps {
-            if !polyline.isEmpty, step == 0 {
-                continue
-            }
-            polyline.append(evaluateBezier(segment, t: Float(step) / Float(steps)))
-        }
-    }
-
-    return resamplePolyline(polyline, spacing: safeSpacing, includeFirstPoint: includeFirstPoint)
-}
-
-private func resamplePolyline(_ points: [IndexedStrokePoint], spacing: Float, includeFirstPoint: Bool) -> [StrokeSmoothingSample] {
-    guard let first = points.first else {
-        return []
-    }
-
-    var output: [StrokeSmoothingSample] = includeFirstPoint ? [StrokeSmoothingSample(position: first.position, pressure: first.pressure)] : []
-    var previous = first
-    var remainingToNext = spacing
-
-    for current in points.dropFirst() {
-        var segmentLength = distanceBetween(previous.position, current.position)
-        guard segmentLength > 0.000001 else {
-            previous = current
-            continue
-        }
-
-        while segmentLength >= remainingToNext {
-            let t = remainingToNext / segmentLength
-            let point = interpolate(previous, current, t: t)
-            output.append(StrokeSmoothingSample(position: point.position, pressure: point.pressure))
-            previous = point
-            segmentLength = distanceBetween(previous.position, current.position)
-            remainingToNext = spacing
-        }
-
-        remainingToNext -= segmentLength
-        previous = current
-    }
-
-    if let last = points.last {
-        if let outputLast = output.last {
-            if distanceBetween(outputLast.position, last.position) > 0.001 {
-                output.append(StrokeSmoothingSample(position: last.position, pressure: last.pressure))
-            }
-        } else {
-            output.append(StrokeSmoothingSample(position: last.position, pressure: last.pressure))
-        }
-    }
-    return output
-}
-
-private func interpolate(_ first: IndexedStrokePoint, _ last: IndexedStrokePoint, t: Float) -> IndexedStrokePoint {
-    IndexedStrokePoint(
-        position: first.position + (last.position - first.position) * t,
-        pressure: first.pressure + (last.pressure - first.pressure) * t,
-        sampleIndex: first.sampleIndex + (last.sampleIndex - first.sampleIndex) * t
-    )
-}
-
-private func evaluateBezier(_ segment: CubicStrokeSegment, t: Float) -> IndexedStrokePoint {
-    let oneMinusT = 1 - t
-    let b0 = oneMinusT * oneMinusT * oneMinusT
-    let b1 = 3 * t * oneMinusT * oneMinusT
-    let b2 = 3 * t * t * oneMinusT
-    let b3 = t * t * t
-    return IndexedStrokePoint(
-        position: segment.p0.position * b0 + segment.p1.position * b1 + segment.p2.position * b2 + segment.p3.position * b3,
-        pressure: segment.p0.pressure * b0 + segment.p1.pressure * b1 + segment.p2.pressure * b2 + segment.p3.pressure * b3,
-        sampleIndex: segment.p0.sampleIndex * b0 + segment.p1.sampleIndex * b1 + segment.p2.sampleIndex * b2 + segment.p3.sampleIndex * b3
-    )
-}
-
-private func approximateLength(_ segment: CubicStrokeSegment) -> Float {
-    var length: Float = 0
-    var previous = segment.p0.position
-    for step in 1...12 {
-        let point = evaluateBezier(segment, t: Float(step) / 12).position
-        length += distanceBetween(previous, point)
-        previous = point
-    }
-    return length
-}
-
-private func stabilizeTailSegments(
-    currentSegments: [CubicStrokeSegment],
-    previousSegments: [CubicStrokeSegment],
-    stabilityAmount: Float
-) -> [CubicStrokeSegment] {
-    let stability = min(max(stabilityAmount, 0), 1)
-    guard stability > 0, !previousSegments.isEmpty else {
-        return currentSegments
-    }
-
-    return currentSegments.map { segment in
-        guard let previous = previousSegments.first(where: {
-            abs($0.startSampleIndex - segment.startSampleIndex) < 0.001 && abs($0.endSampleIndex - segment.endSampleIndex) < 0.001
-        }) else {
-            return segment
-        }
-        var stable = segment
-        stable.p1 = blendPoint(current: segment.p1, previous: previous.p1, previousWeight: stability)
-        stable.p2 = blendPoint(current: segment.p2, previous: previous.p2, previousWeight: stability)
-        return stable
-    }
-}
-
-private func blendPoint(current: IndexedStrokePoint, previous: IndexedStrokePoint, previousWeight: Float) -> IndexedStrokePoint {
-    let currentWeight = 1 - previousWeight
-    return IndexedStrokePoint(
-        position: previous.position * previousWeight + current.position * currentWeight,
-        pressure: previous.pressure * previousWeight + current.pressure * currentWeight,
-        sampleIndex: current.sampleIndex
-    )
-}
-
-private func catmullRom(_ p0: SIMD2<Float>, _ p1: SIMD2<Float>, _ p2: SIMD2<Float>, _ p3: SIMD2<Float>, t: Float) -> SIMD2<Float> {
-    let t2 = t * t
-    let t3 = t2 * t
-    let linear = (p2 - p0) * t
-    let quadratic = (p0 * 2 - p1 * 5 + p2 * 4 - p3) * t2
-    let cubic = (-p0 + p1 * 3 - p2 * 3 + p3) * t3
-    return (p1 * 2 + linear + quadratic + cubic) * 0.5
-}
-
-private func dedupeAdjacentPoints(_ points: [IndexedStrokePoint]) -> [IndexedStrokePoint] {
-    var output: [IndexedStrokePoint] = []
-    for point in points {
-        if let previous = output.last, distanceBetween(previous.position, point.position) <= 0.001 {
-            continue
-        }
-        output.append(point)
-    }
-    return output
-}
-
-private func normalizeOrFallback(_ vector: SIMD2<Float>, fallback: SIMD2<Float>) -> SIMD2<Float> {
-    let length = simd_length(vector)
-    guard length > 0.000001 else {
-        return fallback
-    }
-    return vector / length
+private func mix(_ a: SIMD2<Float>, _ b: SIMD2<Float>, _ t: Float) -> SIMD2<Float> {
+    a + (b - a) * t
 }
 
 private func distanceBetween(_ a: SIMD2<Float>, _ b: SIMD2<Float>) -> Float {
     simd_distance(a, b)
 }
 
-private func squaredDistance(_ a: SIMD2<Float>, _ b: SIMD2<Float>) -> Float {
-    let delta = a - b
-    return simd_dot(delta, delta)
+private func normalized(_ value: SIMD2<Float>) -> SIMD2<Float> {
+    let length = simd_length(value)
+    if length <= 0.000000001 {
+        return .zero
+    }
+    return value / length
+}
+
+private func clampVectorLength(_ value: SIMD2<Float>, maxLength: Float) -> SIMD2<Float> {
+    let length = simd_length(value)
+    if length <= maxLength || length <= 0.000000001 {
+        return value
+    }
+    return value * (maxLength / length)
+}
+
+private func catmullRomAt(
+    _ p0: StrokeSmoothingSample,
+    _ p1: StrokeSmoothingSample,
+    _ p2: StrokeSmoothingSample,
+    _ p3: StrokeSmoothingSample,
+    t: Float
+) -> StrokeSmoothingSample {
+    let t2 = t * t
+    let t3 = t2 * t
+    func c(_ a: Float, _ b: Float, _ cc: Float, _ d: Float) -> Float {
+        0.5 * (2 * b + (-a + cc) * t + (2 * a - 5 * b + 4 * cc - d) * t2 + (-a + 3 * b - 3 * cc + d) * t3)
+    }
+    return StrokeSmoothingSample(
+        position: SIMD2<Float>(
+            c(p0.position.x, p1.position.x, p2.position.x, p3.position.x),
+            c(p0.position.y, p1.position.y, p2.position.y, p3.position.y)
+        ),
+        pressure: c(p0.pressure, p1.pressure, p2.pressure, p3.pressure)
+    )
+}
+
+private func sampleCatmullRomSegment(
+    _ p0: StrokeSmoothingSample,
+    _ p1: StrokeSmoothingSample,
+    _ p2: StrokeSmoothingSample,
+    _ p3: StrokeSmoothingSample,
+    steps: Int = fineSteps
+) -> [StrokeSmoothingSample] {
+    var points: [StrokeSmoothingSample] = []
+    points.reserveCapacity(steps + 1)
+    for index in 0...steps {
+        points.append(catmullRomAt(p0, p1, p2, p3, t: Float(index) / Float(steps)))
+    }
+    return points
+}
+
+private struct Tangent {
+    var position: SIMD2<Float>
+    var pressure: Float
+}
+
+private func hermiteAt(
+    _ p1: StrokeSmoothingSample,
+    _ p2: StrokeSmoothingSample,
+    _ m1: Tangent,
+    _ m2: Tangent,
+    t: Float
+) -> StrokeSmoothingSample {
+    let t2 = t * t
+    let t3 = t2 * t
+    let h00 = 2 * t3 - 3 * t2 + 1
+    let h10 = t3 - 2 * t2 + t
+    let h01 = -2 * t3 + 3 * t2
+    let h11 = t3 - t2
+    return StrokeSmoothingSample(
+        position: h00 * p1.position + h10 * m1.position + h01 * p2.position + h11 * m2.position,
+        pressure: h00 * p1.pressure + h10 * m1.pressure + h01 * p2.pressure + h11 * m2.pressure
+    )
+}
+
+private func sampleTailEndSegment(
+    _ p0: StrokeSmoothingSample,
+    _ p1: StrokeSmoothingSample,
+    _ p2: StrokeSmoothingSample,
+    velocity: SIMD2<Float>,
+    steps: Int = fineSteps
+) -> [StrokeSmoothingSample] {
+    let m1 = Tangent(position: (p2.position - p0.position) / 2, pressure: (p2.pressure - p0.pressure) / 2)
+    let velocityLength = simd_length(velocity)
+    let segmentLength = distanceBetween(p1.position, p2.position)
+    let m2: Tangent = velocityLength > 0.0001
+        ? Tangent(position: (velocity / velocityLength) * segmentLength, pressure: p2.pressure - p1.pressure)
+        : Tangent(position: p2.position - p1.position, pressure: p2.pressure - p1.pressure)
+
+    var points: [StrokeSmoothingSample] = []
+    points.reserveCapacity(steps + 1)
+    for index in 0...steps {
+        points.append(hermiteAt(p1, p2, m1, m2, t: Float(index) / Float(steps)))
+    }
+    return points
+}
+
+private func resampleFinePolyline(
+    points: [StrokeSmoothingSample],
+    spacing: Float,
+    residual: Float
+) -> (dabs: [StrokeSmoothingSample], residual: Float) {
+    var dabs: [StrokeSmoothingSample] = []
+    var acc = residual
+    let step = max(spacing, 0.0001)
+    guard points.count >= 2 else {
+        return (dabs, acc)
+    }
+
+    for index in 1..<points.count {
+        let a = points[index - 1]
+        let b = points[index]
+        let segmentLength = distanceBetween(a.position, b.position)
+        if segmentLength <= 0.000000001 {
+            continue
+        }
+
+        var traveled: Float = 0
+        while acc + (segmentLength - traveled) >= step {
+            let need = step - acc
+            traveled += need
+            let t = traveled / segmentLength
+            dabs.append(StrokeSmoothingSample(
+                position: a.position + (b.position - a.position) * t,
+                pressure: a.pressure + (b.pressure - a.pressure) * t
+            ))
+            acc = 0
+        }
+        acc += segmentLength - traveled
+    }
+    return (dabs, acc)
+}
+
+private func appendOrReplaceEndpoint(_ sample: StrokeSmoothingSample, in samples: inout [StrokeSmoothingSample]) {
+    if let last = samples.last {
+        if distanceBetween(last.position, sample.position) > endpointSnapEpsilon {
+            samples.append(sample)
+        } else {
+            samples[samples.count - 1] = sample
+        }
+    } else {
+        samples.append(sample)
+    }
+}
+
+final class LeashSplineStrokeSmoother {
+    private var oneEuroX = OneEuroAxisState()
+    private var oneEuroY = OneEuroAxisState()
+    private var oneEuroPressure = OneEuroAxisState()
+    private var prevStageATimestamp: TimeInterval?
+
+    private var leashPoint: SIMD2<Float>?
+    private var leashPressure: Float = 0
+
+    private var controls: [StrokeSmoothingSample] = []
+    private var lastControlEmitPosition: SIMD2<Float>?
+    private var committedSegmentEnd = -1
+    private var committedArcResidual: Float = 0
+    private var distanceSinceLastControl: Float = 0
+    private var residualSum = SIMD2<Float>.zero
+    private var residualCount = 0
+    private var prevExpressionOffset = SIMD2<Float>.zero
+
+    private var latestRawSample: SmootherInputSample?
+    private var prevRawSample: SmootherInputSample?
+    private var recentRawVelocity = SIMD2<Float>.zero
+    private var smoothedRawSpeed: Float = 0
+    private var dwellSeconds: Float = 0
+    private var dwellPinned = false
+
+    func reset() {
+        oneEuroX = OneEuroAxisState()
+        oneEuroY = OneEuroAxisState()
+        oneEuroPressure = OneEuroAxisState()
+        prevStageATimestamp = nil
+        leashPoint = nil
+        leashPressure = 0
+        controls = []
+        lastControlEmitPosition = nil
+        committedSegmentEnd = -1
+        committedArcResidual = 0
+        distanceSinceLastControl = 0
+        residualSum = .zero
+        residualCount = 0
+        prevExpressionOffset = .zero
+        latestRawSample = nil
+        prevRawSample = nil
+        recentRawVelocity = .zero
+        smoothedRawSpeed = 0
+        dwellSeconds = 0
+        dwellPinned = false
+    }
+
+    func append(_ samples: [SmootherInputSample], settings: LeashSplineSmoothingSettings) -> LeashSplineStrokeUpdate {
+        var committedSamples: [StrokeSmoothingSample] = []
+        for sample in samples {
+            ingestSample(sample, settings: settings, committedOut: &committedSamples)
+        }
+        return LeashSplineStrokeUpdate(committedSamples: committedSamples, tailSamples: buildTail(settings: settings))
+    }
+
+    func finalize(settings: LeashSplineSmoothingSettings) -> LeashSplineStrokeUpdate {
+        guard let latestRawSample else {
+            reset()
+            return LeashSplineStrokeUpdate(committedSamples: [], tailSamples: [])
+        }
+
+        let tip = StrokeSmoothingSample(position: latestRawSample.position, pressure: latestRawSample.pressure)
+        leashPoint = tip.position
+        leashPressure = tip.pressure
+
+        appendOrReplaceEndpoint(tip, in: &controls)
+
+        var committedSamples: [StrokeSmoothingSample] = []
+        var index = committedSegmentEnd + 1
+        while index <= controls.count - 2 {
+            let p0 = index - 1 >= 0 ? controls[index - 1] : controls[index]
+            let p1 = controls[index]
+            let p2 = controls[index + 1]
+            let p3 = index + 2 < controls.count ? controls[index + 2] : p2
+            appendResampledSegment(p0, p1, p2, p3, settings: settings, out: &committedSamples)
+            committedSegmentEnd = index
+            index += 1
+        }
+
+        appendOrReplaceEndpoint(tip, in: &committedSamples)
+
+        reset()
+        return LeashSplineStrokeUpdate(committedSamples: committedSamples, tailSamples: [])
+    }
+
+    private func ingestSample(
+        _ sample: SmootherInputSample,
+        settings: LeashSplineSmoothingSettings,
+        committedOut: inout [StrokeSmoothingSample]
+    ) {
+        var rawDt: Float?
+        if let prevRawSample {
+            let dt = max(Float(sample.timestamp - prevRawSample.timestamp), 0.0001)
+            rawDt = dt
+            let velocity = (sample.position - prevRawSample.position) / dt
+            recentRawVelocity = mix(recentRawVelocity, velocity, 0.4)
+            let instantSpeed = distanceBetween(sample.position, prevRawSample.position) / dt
+            smoothedRawSpeed = mix(smoothedRawSpeed, instantSpeed, 0.3)
+        }
+        prevRawSample = sample
+        latestRawSample = sample
+
+        if controls.isEmpty {
+            seedStageA(sample)
+            let c0 = StrokeSmoothingSample(position: sample.position, pressure: sample.pressure)
+            controls.append(c0)
+            lastControlEmitPosition = c0.position
+            leashPoint = c0.position
+            leashPressure = c0.pressure
+            distanceSinceLastControl = 0
+            return
+        }
+
+        let filtered = stepStageA(sample, settings: settings)
+        let before = leashPoint ?? filtered.position
+        stepStageB(filtered, settings: settings)
+        let after = leashPoint ?? filtered.position
+        let amount = clamp01(settings.motionFilteringAmount)
+        if amount > 0, let leashPoint {
+            residualSum += filtered.position - leashPoint
+            residualCount += 1
+        }
+
+        var advanced = false
+        if amount > 0, let rawDt {
+            let isDwellCandidate = smoothedRawSpeed < settings.dwellSpeedThresholdCanvas
+            if isDwellCandidate {
+                dwellSeconds += rawDt
+            } else {
+                dwellSeconds = 0
+                dwellPinned = false
+            }
+
+            if dwellSeconds >= settings.dwellActivationSeconds, !dwellPinned {
+                advanceAndEmit(from: before, to: after, settings: settings)
+                advanced = true
+
+                let catchUp = 1 - exp(-rawDt / max(settings.dwellCatchUpTau, 0.001))
+                let vBefore = leashPoint ?? filtered.position
+                leashPoint = vBefore + (filtered.position - vBefore) * catchUp
+                leashPressure = mix(leashPressure, filtered.pressure, 0.3)
+                advanceAndEmit(from: vBefore, to: leashPoint ?? filtered.position, settings: settings)
+
+                if let leashPoint, distanceBetween(leashPoint, filtered.position) <= 1.5 {
+                    self.leashPoint = filtered.position
+                    if let last = controls.last, distanceBetween(last.position, filtered.position) >= 0.01 {
+                        emitControlPoint(at: filtered.position, settings: settings)
+                    }
+                    distanceSinceLastControl = 0
+                    dwellPinned = true
+                }
+            }
+        }
+
+        if !advanced {
+            advanceAndEmit(from: before, to: after, settings: settings)
+        }
+
+        commitAvailableSegments(settings: settings, out: &committedOut)
+    }
+
+    private func seedStageA(_ sample: SmootherInputSample) {
+        oneEuroX = OneEuroAxisState()
+        oneEuroY = OneEuroAxisState()
+        oneEuroPressure = OneEuroAxisState()
+        _ = oneEuroStep(state: &oneEuroX, value: sample.position.x, dt: 1 / 60, minCutoff: 1, beta: 0)
+        _ = oneEuroStep(state: &oneEuroY, value: sample.position.y, dt: 1 / 60, minCutoff: 1, beta: 0)
+        _ = oneEuroStep(state: &oneEuroPressure, value: sample.pressure, dt: 1 / 60, minCutoff: 1, beta: 0)
+        prevStageATimestamp = sample.timestamp
+    }
+
+    private func stepStageA(_ sample: SmootherInputSample, settings: LeashSplineSmoothingSettings) -> SmootherInputSample {
+        if settings.stabilizationAmount <= 0 {
+            prevStageATimestamp = sample.timestamp
+            oneEuroX.prevRaw = sample.position.x
+            oneEuroX.prevFiltered = sample.position.x
+            oneEuroY.prevRaw = sample.position.y
+            oneEuroY.prevFiltered = sample.position.y
+            oneEuroPressure.prevRaw = sample.pressure
+            oneEuroPressure.prevFiltered = sample.pressure
+            return sample
+        }
+
+        let prevTimestamp = prevStageATimestamp ?? sample.timestamp
+        let dt = clamp(Float(sample.timestamp - prevTimestamp), min: 1 / 1000, max: 1 / 30)
+        prevStageATimestamp = sample.timestamp
+        let stabilization = clamp01(settings.stabilizationAmount)
+        let minCutoff = mix(1.8, 0.25, stabilization)
+        let beta = mix(0.05, 0.004, stabilization)
+        let x = oneEuroStep(state: &oneEuroX, value: sample.position.x, dt: dt, minCutoff: minCutoff, beta: beta)
+        let y = oneEuroStep(state: &oneEuroY, value: sample.position.y, dt: dt, minCutoff: minCutoff, beta: beta)
+        let pressure = oneEuroStep(state: &oneEuroPressure, value: sample.pressure, dt: dt, minCutoff: minCutoff, beta: 0)
+        return SmootherInputSample(position: SIMD2<Float>(x, y), pressure: pressure, timestamp: sample.timestamp)
+    }
+
+    private func stepStageB(_ sample: SmootherInputSample, settings: LeashSplineSmoothingSettings) {
+        let amount = clamp01(settings.motionFilteringAmount)
+        guard amount > 0, let currentLeashPoint = leashPoint else {
+            leashPoint = sample.position
+            leashPressure = sample.pressure
+            return
+        }
+
+        let delta = sample.position - currentLeashPoint
+        let sampleDistance = simd_length(delta)
+        let radius = max(0, settings.leashRadiusCanvas)
+        if sampleDistance > radius, sampleDistance > 0.000000001 {
+            let t = (sampleDistance - radius) / sampleDistance
+            leashPoint = currentLeashPoint + delta * t
+            leashPressure = mix(leashPressure, sample.pressure, 0.5)
+        }
+    }
+
+    private func advanceAndEmit(
+        from: SIMD2<Float>,
+        to: SIMD2<Float>,
+        settings: LeashSplineSmoothingSettings
+    ) {
+        let segmentLength = distanceBetween(from, to)
+        if segmentLength <= 0.000000001 {
+            return
+        }
+
+        let spacing = settings.controlSpacingCanvas
+        var traveled: Float = 0
+        while distanceSinceLastControl + (segmentLength - traveled) >= spacing {
+            let need = spacing - distanceSinceLastControl
+            traveled += need
+            let t = traveled / segmentLength
+            let emitPosition = from + (to - from) * t
+            emitControlPoint(at: emitPosition, settings: settings)
+            distanceSinceLastControl = 0
+        }
+        distanceSinceLastControl += segmentLength - traveled
+    }
+
+    private func emitControlPoint(
+        at emitPosition: SIMD2<Float>,
+        settings: LeashSplineSmoothingSettings
+    ) {
+        guard let last = controls.last else {
+            return
+        }
+
+        let lastEmitPosition = lastControlEmitPosition ?? last.position
+        let forward = normalized(emitPosition - lastEmitPosition)
+        var offset = SIMD2<Float>.zero
+        let amount = clamp01(settings.motionFilteringAmount)
+        let expression = clamp01(settings.motionFilteringExpression)
+        if amount > 0, expression > 0, simd_length(forward) > 0 {
+            let residual = residualCount > 0 ? residualSum / Float(residualCount) : .zero
+            let dotValue = simd_dot(residual, forward)
+            let lateral = residual - forward * dotValue
+            let budget = expression * (1 - 0.5 * amount) * 0.6 * settings.controlSpacingCanvas
+            let reliability = Float(residualCount) / Float(residualCount + 3)
+            let target = clampVectorLength(lateral * reliability, maxLength: max(0, budget))
+            offset = mix(prevExpressionOffset, target, 0.35)
+        }
+
+        controls.append(StrokeSmoothingSample(position: emitPosition + offset, pressure: leashPressure))
+        lastControlEmitPosition = emitPosition
+        prevExpressionOffset = offset
+        residualSum = .zero
+        residualCount = 0
+    }
+
+    private func commitAvailableSegments(settings: LeashSplineSmoothingSettings, out: inout [StrokeSmoothingSample]) {
+        var index = committedSegmentEnd + 1
+        while index <= controls.count - 3 {
+            let p0 = index - 1 >= 0 ? controls[index - 1] : controls[index]
+            let p1 = controls[index]
+            let p2 = controls[index + 1]
+            let p3 = controls[index + 2]
+            appendResampledSegment(p0, p1, p2, p3, settings: settings, out: &out)
+            committedSegmentEnd = index
+            index += 1
+        }
+    }
+
+    private func appendResampledSegment(
+        _ p0: StrokeSmoothingSample,
+        _ p1: StrokeSmoothingSample,
+        _ p2: StrokeSmoothingSample,
+        _ p3: StrokeSmoothingSample,
+        settings: LeashSplineSmoothingSettings,
+        out: inout [StrokeSmoothingSample]
+    ) {
+        let fine = sampleCatmullRomSegment(p0, p1, p2, p3)
+        let result = resampleFinePolyline(points: fine, spacing: settings.outputSpacingCanvas, residual: committedArcResidual)
+        committedArcResidual = result.residual
+        out.append(contentsOf: result.dabs)
+    }
+
+    private func buildTail(settings: LeashSplineSmoothingSettings) -> [StrokeSmoothingSample] {
+        guard let rawTip = latestRawSample else {
+            return []
+        }
+        let tip = StrokeSmoothingSample(position: rawTip.position, pressure: rawTip.pressure)
+        let anchorIndex = committedSegmentEnd + 1
+        guard anchorIndex >= 0, anchorIndex < controls.count else {
+            return [tip]
+        }
+
+        let anchor = controls[anchorIndex]
+        let prior = committedSegmentEnd >= 0 ? controls[committedSegmentEnd] : anchor
+        var drawn = [anchor]
+        if anchorIndex + 1 < controls.count {
+            drawn.append(contentsOf: controls[(anchorIndex + 1)..<controls.count])
+        }
+
+        let leashPosition = leashPoint ?? anchor.position
+        let leashSample = StrokeSmoothingSample(position: leashPosition, pressure: leashPressure)
+        if let lastDrawn = drawn.last, distanceBetween(leashSample.position, lastDrawn.position) > tailLeashAppendThreshold {
+            drawn.append(leashSample)
+        }
+        drawn.append(tip)
+
+        var tailDabs: [StrokeSmoothingSample] = []
+        var residual: Float = 0
+        guard drawn.count >= 2 else {
+            return [tip]
+        }
+
+        for index in 0..<(drawn.count - 1) {
+            let p1 = drawn[index]
+            let p2 = drawn[index + 1]
+            let p0 = index == 0 ? prior : drawn[index - 1]
+            let isLastSegment = index == drawn.count - 2
+            let fine = isLastSegment
+                ? sampleTailEndSegment(p0, p1, p2, velocity: recentRawVelocity)
+                : sampleCatmullRomSegment(p0, p1, p2, drawn[index + 2])
+            let result = resampleFinePolyline(points: fine, spacing: settings.outputSpacingCanvas, residual: residual)
+            residual = result.residual
+            tailDabs.append(contentsOf: result.dabs)
+        }
+
+        appendOrReplaceEndpoint(tip, in: &tailDabs)
+        return tailDabs
+    }
 }

@@ -3,7 +3,7 @@ import { PaintInfoBuilder, type PaintInfoBuilderConfig } from '../core/paintInfo
 import { KritaSegmentSampler } from '../core/segmentSampler';
 import type { NormalizedInputPhase, PaintInfo, RawInputSample } from '../core/types';
 import { ToolSmoothingSession } from '../toolSmoothing/ToolSmoothingSession';
-import type { ToolSmoothingMode } from '../toolSmoothing/types';
+import type { ToolSmoothingConfig, ToolSmoothingMode } from '../toolSmoothing/types';
 
 const EPSILON = 1e-6;
 const LOW_PRESSURE_INITIAL_DAB_MAX = 0.08;
@@ -41,6 +41,11 @@ export interface KritaPressurePipelineConfig extends PaintInfoBuilderConfig {
   max_interval_us: number;
   timed_spacing_enabled?: boolean;
   tool_smoothing_mode?: ToolSmoothingMode;
+  tool_smoothing_brush_size_canvas_px?: number;
+  tool_smoothing_canvas_units_per_screen_px?: number;
+  tool_smoothing_motion_filtering_amount?: number;
+  tool_smoothing_motion_filtering_expression?: number;
+  tool_smoothing_stabilization_amount?: number;
 }
 
 export interface PipelineStepResult {
@@ -64,6 +69,11 @@ export class KritaPressurePipeline {
     this.builder = new PaintInfoBuilder(config);
     this.toolSmoothing = new ToolSmoothingSession({
       mode: config.tool_smoothing_mode ?? 'none',
+      brushSizeCanvasPx: config.tool_smoothing_brush_size_canvas_px ?? 10,
+      canvasUnitsPerScreenPx: config.tool_smoothing_canvas_units_per_screen_px ?? 1,
+      motionFilteringAmount: config.tool_smoothing_motion_filtering_amount ?? 0.01,
+      motionFilteringExpression: config.tool_smoothing_motion_filtering_expression ?? 0.003,
+      stabilizationAmount: config.tool_smoothing_stabilization_amount ?? 0,
     });
     this.spacingPx = Math.max(0.5, config.spacing_px);
     this.maxIntervalUs = Math.max(1_000, config.max_interval_us);
@@ -82,8 +92,9 @@ export class KritaPressurePipeline {
 
   updateConfig(config: Partial<KritaPressurePipelineConfig>): void {
     this.builder.updateConfig(config);
-    if (typeof config.tool_smoothing_mode === 'string') {
-      this.toolSmoothing.updateConfig({ mode: config.tool_smoothing_mode });
+    const toolSmoothingConfig = this.extractToolSmoothingConfig(config);
+    if (Object.keys(toolSmoothingConfig).length > 0) {
+      this.toolSmoothing.updateConfig(toolSmoothingConfig);
     }
     if (typeof config.spacing_px === 'number') {
       this.spacingPx = Math.max(0.5, config.spacing_px);
@@ -218,5 +229,31 @@ export class KritaPressurePipeline {
         time_us: Math.max(sample.host_time_us, sample.device_time_us),
       }
     );
+  }
+
+  private extractToolSmoothingConfig(
+    config: Partial<KritaPressurePipelineConfig>
+  ): Partial<ToolSmoothingConfig> {
+    const toolSmoothingConfig: Partial<ToolSmoothingConfig> = {};
+    if (typeof config.tool_smoothing_mode === 'string') {
+      toolSmoothingConfig.mode = config.tool_smoothing_mode;
+    }
+    if (typeof config.tool_smoothing_brush_size_canvas_px === 'number') {
+      toolSmoothingConfig.brushSizeCanvasPx = config.tool_smoothing_brush_size_canvas_px;
+    }
+    if (typeof config.tool_smoothing_canvas_units_per_screen_px === 'number') {
+      toolSmoothingConfig.canvasUnitsPerScreenPx = config.tool_smoothing_canvas_units_per_screen_px;
+    }
+    if (typeof config.tool_smoothing_motion_filtering_amount === 'number') {
+      toolSmoothingConfig.motionFilteringAmount = config.tool_smoothing_motion_filtering_amount;
+    }
+    if (typeof config.tool_smoothing_motion_filtering_expression === 'number') {
+      toolSmoothingConfig.motionFilteringExpression =
+        config.tool_smoothing_motion_filtering_expression;
+    }
+    if (typeof config.tool_smoothing_stabilization_amount === 'number') {
+      toolSmoothingConfig.stabilizationAmount = config.tool_smoothing_stabilization_amount;
+    }
+    return toolSmoothingConfig;
   }
 }

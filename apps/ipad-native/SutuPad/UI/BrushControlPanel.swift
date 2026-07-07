@@ -37,31 +37,11 @@ struct BrushControlPanel: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 Toggle("Stroke smoothing", isOn: $brushSettings.strokeSmoothingEnabled)
-                Toggle("Base smoothing", isOn: $brushSettings.strokeBaseSmoothingEnabled)
-                    .disabled(!brushSettings.strokeSmoothingEnabled)
-                floatSliderRow(
-                    "Mutable radius",
-                    value: $brushSettings.strokeMutableRadiusScreen,
-                    range: 1...220,
-                    step: 1,
-                    suffix: "screen pt"
-                )
+                percentSliderRow("Stabilization", value: $brushSettings.strokeStabilizationAmount)
                 .disabled(!brushSettings.strokeSmoothingEnabled)
-                floatSliderRow(
-                    "Fit error",
-                    value: $brushSettings.strokeFitErrorScreen,
-                    range: 0.5...18,
-                    step: 0.1,
-                    suffix: "screen pt"
-                )
+                percentSliderRow("Motion filtering", value: $brushSettings.strokeMotionFilteringAmount)
                 .disabled(!brushSettings.strokeSmoothingEnabled)
-                floatSliderRow(
-                    "Tail stability",
-                    value: $brushSettings.strokeTailStability,
-                    range: 0...0.92,
-                    step: 0.01,
-                    suffix: ""
-                )
+                percentSliderRow("Expression", value: $brushSettings.strokeMotionFilteringExpression)
                 .disabled(!brushSettings.strokeSmoothingEnabled)
             }
 
@@ -112,6 +92,14 @@ struct BrushControlPanel: View {
 
     private func sliderRow(_ title: String, value: Binding<Float>) -> some View {
         floatSliderRow(title, value: value, range: 0.05...1, step: 0.01, suffix: "")
+    }
+
+    private func percentSliderRow(_ title: String, value: Binding<Float>) -> some View {
+        let percentValue = Binding<Float>(
+            get: { value.wrappedValue * 100 },
+            set: { value.wrappedValue = min(max($0 / 100, 0), 1) }
+        )
+        return floatSliderRow(title, value: percentValue, range: 0...100, step: 0.1, suffix: "%")
     }
 
     private func floatSliderRow(_ title: String, value: Binding<Float>, range: ClosedRange<Float>, step: Float, suffix: String) -> some View {

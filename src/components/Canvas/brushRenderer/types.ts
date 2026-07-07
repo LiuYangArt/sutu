@@ -64,6 +64,7 @@ export interface BrushRenderConfig {
   brushSpeedSmoothingSamples?: number;
   pressureInputGuaranteesDab?: boolean;
   toolSmoothingMode?: ToolSmoothingMode;
+  toolSmoothingCanvasUnitsPerScreenPx?: number;
   pressureCurve: PressureCurve;
   texture?: BrushTexture | null;
   shapeDynamicsEnabled: boolean;

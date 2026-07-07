@@ -1,4 +1,8 @@
-import { ToolSmoothingSession } from '@/engine/kritaParityInput/toolSmoothing/ToolSmoothingSession';
+import {
+  computeBasicTangent,
+  isZeroBasicTangent,
+  resampleBasicBezierSegment,
+} from '@/engine/kritaParityInput/toolSmoothing/basicSmoothing';
 import type { RawInputSample } from '@/engine/kritaParityInput/core/types';
 
 export interface StrokeLabPoint {
@@ -41,6 +45,8 @@ interface Vector2 {
   x: number;
   y: number;
 }
+
+type BasicTangent = ReturnType<typeof computeBasicTangent>;
 
 const MIN_TANGENT_LENGTH = 0.000001;
 
@@ -363,13 +369,83 @@ function approximateLength(segment: CubicBezierSegment): number {
 }
 
 function applyDesktopBasicSmoothing(points: IndexedPoint[], stepPx: number): IndexedPoint[] {
-  const session = new ToolSmoothingSession({ mode: 'basic', curveStepPx: Math.max(1, stepPx) });
+  const curveStepPx = Math.max(1, stepPx);
   const output: IndexedPoint[] = [];
+  let olderSample: RawInputSample | null = null;
+  let previousSample: RawInputSample | null = null;
+  let previousTangent: BasicTangent | null = null;
+  let haveTangent = false;
+
+  const emitPendingSegment = (
+    startSample: RawInputSample,
+    endSample: RawInputSample,
+    startTangent: BasicTangent | null,
+    endTangent: BasicTangent | null
+  ): RawInputSample[] => {
+    if (!startTangent || !endTangent) return [{ ...endSample }];
+    if (isZeroBasicTangent(startTangent) || isZeroBasicTangent(endTangent)) {
+      return [{ ...endSample }];
+    }
+    return resampleBasicBezierSegment({
+      startSample,
+      endSample,
+      startTangent,
+      endTangent,
+      curveStepPx,
+    });
+  };
+
+  const finishPendingSegment = (): RawInputSample[] => {
+    let result: RawInputSample[];
+    if (!haveTangent || !olderSample || !previousSample) {
+      result = previousSample?.phase === 'up' ? [{ ...previousSample }] : [];
+    } else {
+      const finalTangent = computeBasicTangent(olderSample, previousSample);
+      result = emitPendingSegment(olderSample, previousSample, previousTangent, finalTangent);
+    }
+    olderSample = null;
+    previousSample = null;
+    previousTangent = null;
+    haveTangent = false;
+    return result;
+  };
+
   points.forEach((point, index) => {
     const phase = index === 0 ? 'down' : index === points.length - 1 ? 'up' : 'move';
-    output.push(...session.processSample(toRawInputSample(point, phase)).map(fromRawInputSample));
+    const nextSample = toRawInputSample(point, phase);
+    if (!previousSample) {
+      previousSample = nextSample;
+      output.push(fromRawInputSample(nextSample));
+      return;
+    }
+
+    if (!haveTangent) {
+      haveTangent = true;
+      previousTangent = computeBasicTangent(previousSample, nextSample);
+      olderSample = previousSample;
+      previousSample = nextSample;
+      if (phase === 'up') {
+        output.push(...finishPendingSegment().map(fromRawInputSample));
+      }
+      return;
+    }
+
+    const older = olderSample ?? previousSample;
+    const nextTangent = computeBasicTangent(older, nextSample);
+    output.push(
+      ...emitPendingSegment(older, previousSample, previousTangent, nextTangent).map(
+        fromRawInputSample
+      )
+    );
+    previousTangent = nextTangent;
+    olderSample = previousSample;
+    previousSample = nextSample;
+
+    if (phase === 'up') {
+      output.push(...finishPendingSegment().map(fromRawInputSample));
+    }
   });
-  output.push(...session.finalize().map(fromRawInputSample));
+  output.push(...finishPendingSegment().map(fromRawInputSample));
   const deduped = dedupeAdjacentPoints(output);
   const last = points[points.length - 1]!;
   if (deduped.length === 0 || distanceBetween(deduped[deduped.length - 1]!, last) > 0.001) {

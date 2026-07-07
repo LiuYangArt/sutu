@@ -9,10 +9,9 @@ struct BrushSettings: Equatable {
     var pressureOpacityEnabled = true
     var pressureFlowEnabled = true
     var strokeSmoothingEnabled = true
-    var strokeBaseSmoothingEnabled = false
-    var strokeMutableRadiusScreen: Float = 84
-    var strokeFitErrorScreen: Float = 4.5
-    var strokeTailStability: Float = 0.55
+    var strokeStabilizationAmount: Float = 0
+    var strokeMotionFilteringAmount: Float = 0.01
+    var strokeMotionFilteringExpression: Float = 0.003
 }
 
 struct BrushColor: Equatable {

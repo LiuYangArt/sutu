@@ -160,6 +160,8 @@ export function createPipelineConfig(params: {
   timedSpacingEnabled: boolean;
   maxIntervalMs: number;
   toolSmoothingMode?: ToolSmoothingMode;
+  toolSmoothingBrushSizeCanvasPx?: number;
+  toolSmoothingCanvasUnitsPerScreenPx?: number;
 }): KritaPressurePipelineConfig {
   return {
     pressure_enabled: true,
@@ -171,6 +173,8 @@ export function createPipelineConfig(params: {
     max_interval_us: Math.max(1_000, Math.round(params.maxIntervalMs * 1000)),
     timed_spacing_enabled: params.timedSpacingEnabled,
     tool_smoothing_mode: params.toolSmoothingMode ?? 'none',
+    tool_smoothing_brush_size_canvas_px: params.toolSmoothingBrushSizeCanvasPx,
+    tool_smoothing_canvas_units_per_screen_px: params.toolSmoothingCanvasUnitsPerScreenPx,
   };
 }
 

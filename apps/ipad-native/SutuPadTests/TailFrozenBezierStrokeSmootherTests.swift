@@ -1,137 +1,198 @@
+import Foundation
 import Testing
 import simd
 @testable import SutuPad
 
-struct TailFrozenBezierStrokeSmootherTests {
+struct LeashSplineStrokeSmootherTests {
     @Test
     func pinsActiveTailEndpointToLatestInputSample() throws {
-        let smoother = TailFrozenBezierStrokeSmoother()
-        let samples = (0..<12).map { index in
-            sample(Float(index * 10), Float(index * 4))
+        let smoother = LeashSplineStrokeSmoother()
+        let samples = sawtoothSamples(count: 40)
+
+        for sample in samples {
+            let update = smoother.append([sample], settings: settings(stabilizationAmount: 0.5, motionFilteringAmount: 0.3))
+            let latest = try #require(update.tailSamples.last)
+            #expect(distance(latest.position, sample.position) < 0.5)
         }
+    }
 
-        let update = smoother.append(samples, settings: settings)
-        let latest = try #require(update.tailSamples.last)
+    @Test
+    func finalizesToTheLiftPoint() throws {
+        let smoother = LeashSplineStrokeSmoother()
+        let samples = sawtoothSamples(count: 80)
+        let activeSettings = settings(motionFilteringAmount: 0.4, leashRadiusCanvas: 16, controlSpacingCanvas: 7)
 
+        for sample in samples {
+            _ = smoother.append([sample], settings: activeSettings)
+        }
+        let finalUpdate = smoother.finalize(settings: activeSettings)
+        let latest = try #require(finalUpdate.committedSamples.last)
         #expect(distance(latest.position, samples[samples.count - 1].position) < 0.001)
+        #expect(finalUpdate.tailSamples.isEmpty)
     }
 
     @Test
-    func basicSmoothingDensifiesSparseInputWithoutMovingEndpoint() throws {
-        let smoother = TailFrozenBezierStrokeSmoother()
-        let raw = [sample(0, 0), sample(32, 18), sample(64, 60), sample(96, 78)]
+    func motionFilteringOffIgnoresExpression() {
+        let samples = sawtoothSamples(count: 80)
+        let a = runFullStroke(samples: samples, settings: settings(motionFilteringAmount: 0, motionFilteringExpression: 1))
+        let b = runFullStroke(samples: samples, settings: settings(motionFilteringAmount: 0, motionFilteringExpression: 0))
 
-        let update = smoother.append(raw, settings: TailFrozenBezierSmoothingSettings(
-            mutableRadiusCanvas: 180,
-            fitErrorCanvas: 3,
-            maxTailSamples: 24,
-            basicSmoothingEnabled: true,
-            basicSmoothingStepCanvas: 6,
-            featureSpacingCanvas: 0,
-            outputSpacingCanvas: 2.2,
-            tailStability: 0
+        #expect(a == b)
+    }
+
+    @Test
+    func keepsExpressionFromAmplifyingSlowJitter() {
+        let samples = slowJitterSamples(count: 240)
+        let withExpression = runFullStroke(samples: samples, settings: settings(
+            motionFilteringAmount: 0.4,
+            motionFilteringExpression: 1,
+            leashRadiusCanvas: 16,
+            controlSpacingCanvas: 7
         ))
-        let latest = try #require(update.tailSamples.last)
-
-        #expect(update.tailSamples.count > raw.count)
-        #expect(distance(latest.position, raw[raw.count - 1].position) < 0.001)
-    }
-
-    @Test
-    func emitsOnlyNewFrozenSamplesForCommittedPrefix() {
-        let smoother = TailFrozenBezierStrokeSmoother()
-        var committedCount = 0
-
-        for index in 0..<36 {
-            let update = smoother.append([sample(Float(80 + index * 12), 120 + sin(Float(index) * 0.45) * 70)], settings: TailFrozenBezierSmoothingSettings(
-                mutableRadiusCanvas: 72,
-                fitErrorCanvas: 4,
-                maxTailSamples: 16,
-                basicSmoothingEnabled: false,
-                basicSmoothingStepCanvas: 6,
-                featureSpacingCanvas: 1.2,
-                outputSpacingCanvas: 1.2,
-                tailStability: 0.2
-            ))
-            committedCount += update.committedSamples.count
-        }
-
-        #expect(committedCount > 0)
-    }
-
-    @Test
-    func screenSpaceSettingsStayStableAcrossZoomConversion() {
-        let screenStroke = (0..<18).map { index in
-            let x = Float(24 + index * 16)
-            return sample(x, 80 + sin(Float(index) * 0.52) * 36)
-        }
-
-        let normalZoom = fitScreenStroke(screenStroke, zoom: 1)
-        let zoomed = fitScreenStroke(screenStroke, zoom: 2)
-
-        #expect(zoomed.count == normalZoom.count)
-        for index in normalZoom.indices {
-            #expect(distance(zoomed[index].position, normalZoom[index].position) < 0.001)
-        }
-    }
-
-    @Test
-    func denseSlowJitterIsReducedBeforeFittingWhileKeepingEndpoint() throws {
-        let smoother = TailFrozenBezierStrokeSmoother()
-        let raw = (0..<120).map { index in
-            let x = Float(index) * 0.35
-            return sample(x, x + (index.isMultiple(of: 2) ? 0.45 : -0.45))
-        }
-
-        let update = smoother.append(raw, settings: TailFrozenBezierSmoothingSettings(
-            mutableRadiusCanvas: 120,
-            fitErrorCanvas: 2.5,
-            maxTailSamples: 256,
-            basicSmoothingEnabled: false,
-            basicSmoothingStepCanvas: 6,
-            featureSpacingCanvas: 1.2,
-            outputSpacingCanvas: 1.1,
-            tailStability: 0.4
+        let withoutExpression = runFullStroke(samples: samples, settings: settings(
+            motionFilteringAmount: 0.4,
+            motionFilteringExpression: 0,
+            leashRadiusCanvas: 16,
+            controlSpacingCanvas: 7
         ))
-        let latest = try #require(update.tailSamples.last)
+        let direction = SIMD2<Float>(Float(1 / sqrt(2.0)), Float(1 / sqrt(2.0)))
+        let rawRms = verticalRms(samples.map(\.position), direction: direction)
+        let rmsWithExpression = verticalRms(trimEdges(withExpression), direction: direction)
+        let rmsWithoutExpression = verticalRms(trimEdges(withoutExpression), direction: direction)
 
-        #expect(update.tailSamples.count < raw.count)
-        #expect(distance(latest.position, raw[raw.count - 1].position) < 0.001)
+        #expect(rmsWithExpression <= rmsWithoutExpression * 1.5 + 0.2)
+        #expect(rmsWithExpression < rawRms * 0.3)
+        #expect(rmsWithoutExpression < rawRms * 0.3)
+    }
+
+    @Test
+    func preservesSharpCornerAfterDwellPause() {
+        let activeSettings = settings(motionFilteringAmount: 0.8, leashRadiusCanvas: 30, controlSpacingCanvas: 13)
+        let corner = SIMD2<Float>(120, 0)
+        let withDwell = runFullStroke(samples: lShapeSamples(includeDwell: true), settings: activeSettings)
+        let withoutDwell = runFullStroke(samples: lShapeSamples(includeDwell: false), settings: activeSettings)
+
+        #expect(minDistance(points: withDwell, to: corner) <= 2.5)
+        #expect(minDistance(points: withoutDwell, to: corner) > 4)
+    }
+
+    @Test
+    func doesNotEmitDuplicateControlsDuringFastFling() {
+        let activeSettings = settings(motionFilteringAmount: 0.3, controlSpacingCanvas: 5, outputSpacingCanvas: 2)
+        let committed = runFullStroke(samples: fastLineSamples(count: 40), settings: activeSettings)
+
+        for index in 1..<committed.count {
+            #expect(distance(committed[index].position, committed[index - 1].position) >= activeSettings.outputSpacingCanvas * 0.5)
+        }
     }
 }
 
-private let settings = TailFrozenBezierSmoothingSettings(
-    mutableRadiusCanvas: 48,
-    fitErrorCanvas: 3,
-    maxTailSamples: 24,
-    basicSmoothingEnabled: false,
-    basicSmoothingStepCanvas: 6,
-    featureSpacingCanvas: 0,
-    outputSpacingCanvas: 2.2,
-    tailStability: 0
-)
-
-private func sample(_ x: Float, _ y: Float) -> StrokeSmoothingSample {
-    StrokeSmoothingSample(position: SIMD2<Float>(x, y), pressure: 0.65)
+private func settings(
+    stabilizationAmount: Float = 0,
+    motionFilteringAmount: Float = 0,
+    motionFilteringExpression: Float = 0,
+    leashRadiusCanvas: Float = 12,
+    controlSpacingCanvas: Float = 5,
+    outputSpacingCanvas: Float = 1
+) -> LeashSplineSmoothingSettings {
+    LeashSplineSmoothingSettings(
+        stabilizationAmount: stabilizationAmount,
+        motionFilteringAmount: motionFilteringAmount,
+        motionFilteringExpression: motionFilteringExpression,
+        leashRadiusCanvas: leashRadiusCanvas,
+        controlSpacingCanvas: controlSpacingCanvas,
+        outputSpacingCanvas: outputSpacingCanvas,
+        dwellSpeedThresholdCanvas: 12,
+        dwellActivationSeconds: 0.1,
+        dwellCatchUpTau: 0.1
+    )
 }
 
-private func fitScreenStroke(_ screenSamples: [StrokeSmoothingSample], zoom: Float) -> [StrokeSmoothingSample] {
-    let canvasSamples = screenSamples.map { sample in
-        StrokeSmoothingSample(position: sample.position / zoom, pressure: sample.pressure)
+private func sample(_ x: Float, _ y: Float, pressure: Float = 0.5, timestamp: TimeInterval) -> SmootherInputSample {
+    SmootherInputSample(position: SIMD2<Float>(x, y), pressure: pressure, timestamp: timestamp)
+}
+
+private func sawtoothSamples(count: Int) -> [SmootherInputSample] {
+    let direction = SIMD2<Float>(Float(1 / sqrt(2.0)), Float(1 / sqrt(2.0)))
+    let perpendicular = SIMD2<Float>(-direction.y, direction.x)
+    return (0..<count).map { index in
+        let along = Float(index * 2)
+        let jitter: Float = index.isMultiple(of: 2) ? 1.5 : -1.5
+        let position = direction * along + perpendicular * jitter
+        return sample(position.x, position.y, timestamp: TimeInterval(index) / 120)
     }
-    let smoother = TailFrozenBezierStrokeSmoother()
-    return smoother.append(canvasSamples, settings: TailFrozenBezierSmoothingSettings(
-        mutableRadiusCanvas: 96 / zoom,
-        fitErrorCanvas: 4 / zoom,
-        maxTailSamples: 32,
-        basicSmoothingEnabled: true,
-        basicSmoothingStepCanvas: 6 / zoom,
-        featureSpacingCanvas: 1.2 / zoom,
-        outputSpacingCanvas: 2.2 / zoom,
-        tailStability: 0.55
-    )).tailSamples.map { sample in
-        StrokeSmoothingSample(position: sample.position * zoom, pressure: sample.pressure)
+}
+
+private func slowJitterSamples(count: Int) -> [SmootherInputSample] {
+    let direction = SIMD2<Float>(Float(1 / sqrt(2.0)), Float(1 / sqrt(2.0)))
+    let perpendicular = SIMD2<Float>(-direction.y, direction.x)
+    return (0..<count).map { index in
+        let along = Float(index) * 0.4
+        let jitter: Float = index.isMultiple(of: 2) ? 1.5 : -1.5
+        let position = direction * along + perpendicular * jitter
+        return sample(position.x, position.y, timestamp: TimeInterval(index) / 120)
     }
+}
+
+private func lShapeSamples(includeDwell: Bool) -> [SmootherInputSample] {
+    var output: [SmootherInputSample] = []
+    var index = 0
+    for x in stride(from: Float(0), through: 120, by: 3) {
+        output.append(sample(x, 0, timestamp: TimeInterval(index) / 120))
+        index += 1
+    }
+    if includeDwell {
+        for _ in 0..<60 {
+            output.append(sample(120, 0, timestamp: TimeInterval(index) / 120))
+            index += 1
+        }
+    }
+    for y in stride(from: Float(3), through: 120, by: 3) {
+        output.append(sample(120, y, timestamp: TimeInterval(index) / 120))
+        index += 1
+    }
+    return output
+}
+
+private func fastLineSamples(count: Int) -> [SmootherInputSample] {
+    (0..<count).map { index in
+        sample(Float(index * 30), 0, timestamp: TimeInterval(index) / 120)
+    }
+}
+
+private func runFullStroke(samples: [SmootherInputSample], settings: LeashSplineSmoothingSettings) -> [StrokeSmoothingSample] {
+    let smoother = LeashSplineStrokeSmoother()
+    var committed: [StrokeSmoothingSample] = []
+    for sample in samples {
+        let update = smoother.append([sample], settings: settings)
+        committed.append(contentsOf: update.committedSamples)
+    }
+    committed.append(contentsOf: smoother.finalize(settings: settings).committedSamples)
+    return committed
+}
+
+private func trimEdges(_ samples: [StrokeSmoothingSample]) -> [StrokeSmoothingSample] {
+    guard samples.count > 6 else {
+        return samples
+    }
+    return Array(samples.dropFirst(3).dropLast(3))
+}
+
+private func verticalRms(_ samples: [StrokeSmoothingSample], direction: SIMD2<Float>) -> Float {
+    verticalRms(samples.map(\.position), direction: direction)
+}
+
+private func verticalRms(_ positions: [SIMD2<Float>], direction: SIMD2<Float>) -> Float {
+    let perpendicular = SIMD2<Float>(-direction.y, direction.x)
+    let sumSquared = positions.reduce(Float(0)) { acc, position in
+        let lateral = simd_dot(position, perpendicular)
+        return acc + lateral * lateral
+    }
+    return sqrt(sumSquared / Float(max(positions.count, 1)))
+}
+
+private func minDistance(points: [StrokeSmoothingSample], to target: SIMD2<Float>) -> Float {
+    points.map { distance($0.position, target) }.min() ?? .infinity
 }
 
 private func distance(_ a: SIMD2<Float>, _ b: SIMD2<Float>) -> Float {

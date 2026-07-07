@@ -4,7 +4,12 @@ export type ToolSmoothingMode = 'none' | 'basic';
 
 export interface ToolSmoothingConfig {
   mode: ToolSmoothingMode;
-  curveStepPx: number;
+  curveStepPx?: number;
+  brushSizeCanvasPx: number;
+  canvasUnitsPerScreenPx: number;
+  motionFilteringAmount: number;
+  motionFilteringExpression: number;
+  stabilizationAmount: number;
 }
 
 export interface CubicBezierControls {

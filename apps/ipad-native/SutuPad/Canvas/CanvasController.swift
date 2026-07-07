@@ -2,6 +2,11 @@ import CoreGraphics
 import Foundation
 import MetalKit
 
+private struct MappedPencilSample {
+    var brushSample: BrushSample
+    var smoothingSample: SmootherInputSample
+}
+
 @MainActor
 final class CanvasController {
     static let a4CanvasSize = CGSize(width: 2480, height: 3508)
@@ -19,9 +24,9 @@ final class CanvasController {
     private var previousBrushSample: BrushSample?
     private var lastBenchmark: TileBenchmarkResult?
     private var canvasTransform = CanvasTransform()
-    private let strokeSmoother = TailFrozenBezierStrokeSmoother()
+    private let strokeSmoother = LeashSplineStrokeSmoother()
     private var isStrokeActive = false
-    private var lastSmoothingSettings = TailFrozenBezierSmoothingSettings.fallback
+    private var lastSmoothingSettings = LeashSplineSmoothingSettings.fallback
 
     init(view: MTKView) {
         activeLayerId = layerModels[0].id
@@ -55,9 +60,11 @@ final class CanvasController {
     func draw(samples: [PencilSample], predictedSamples: [PencilSample], in viewSize: CGSize) {
         let mappedSamples = samples.compactMap { map(sample: $0, viewSize: viewSize) }
         let mappedPredictedSamples = predictedSamples.compactMap { map(sample: $0, viewSize: viewSize) }
+        let brushSamples = mappedSamples.map(\.brushSample)
+        let predictedBrushSamples = mappedPredictedSamples.map(\.brushSample)
         totalSamples += mappedSamples.count
-        lastPressure = mappedSamples.last?.pressure ?? lastPressure
-        predictedSampleCount = mappedPredictedSamples.count
+        lastPressure = brushSamples.last?.pressure ?? lastPressure
+        predictedSampleCount = predictedBrushSamples.count
         guard !mappedSamples.isEmpty else {
             return
         }
@@ -66,8 +73,8 @@ final class CanvasController {
         }
 
         guard brushSettings.strokeSmoothingEnabled else {
-            let continuousSamples = interpolate(samples: mappedSamples)
-            renderer.draw(samples: continuousSamples, predictedSamples: mappedPredictedSamples, brushSettings: brushSettings)
+            let continuousSamples = interpolate(samples: brushSamples)
+            renderer.draw(samples: continuousSamples, predictedSamples: predictedBrushSamples, brushSettings: brushSettings)
             if let last = continuousSamples.last {
                 lastEffectiveParameters = last.effectiveParameters
             }
@@ -76,7 +83,7 @@ final class CanvasController {
 
         let settings = smoothingSettings(viewSize: viewSize)
         lastSmoothingSettings = settings
-        let update = strokeSmoother.append(mappedSamples.map(strokeSmoothingSample), settings: settings)
+        let update = strokeSmoother.append(mappedSamples.map(\.smoothingSample), settings: settings)
         let committedSamples = update.committedSamples.map(makeBrushSample)
         let tailSamples = update.tailSamples.map(makeBrushSample)
         renderer.drawActiveStrokeCommitted(samples: committedSamples, brushSettings: brushSettings)
@@ -149,7 +156,7 @@ final class CanvasController {
         )
     }
 
-    private func map(sample: PencilSample, viewSize: CGSize) -> BrushSample? {
+    private func map(sample: PencilSample, viewSize: CGSize) -> MappedPencilSample? {
         guard viewSize.width > 0, viewSize.height > 0 else {
             return nil
         }
@@ -167,27 +174,39 @@ final class CanvasController {
 
         let pressure = max(0.05, min(sample.pressure, 1))
         let effectiveParameters = BrushPressureMapper.effectiveParameters(settings: brushSettings, pressure: pressure)
+        let position = SIMD2<Float>(Float(canvasX), Float(canvasY))
 
-        return BrushSample(
-            position: SIMD2<Float>(Float(canvasX), Float(canvasY)),
+        let brushSample = BrushSample(
+            position: position,
             pressure: pressure,
             isPredicted: sample.isPredicted,
             effectiveParameters: effectiveParameters
         )
+        let smoothingSample = SmootherInputSample(
+            position: position,
+            pressure: pressure,
+            timestamp: sample.timestamp
+        )
+
+        return MappedPencilSample(brushSample: brushSample, smoothingSample: smoothingSample)
     }
 
-    private func smoothingSettings(viewSize: CGSize) -> TailFrozenBezierSmoothingSettings {
+    private func smoothingSettings(viewSize: CGSize) -> LeashSplineSmoothingSettings {
         let displayScale = max(Float(canvasTransform.displayScale(viewSize: viewSize, canvasSize: Self.a4CanvasSize)), 0.0001)
         let canvasUnitsPerScreenPoint = 1 / displayScale
-        return TailFrozenBezierSmoothingSettings(
-            mutableRadiusCanvas: brushSettings.strokeMutableRadiusScreen * canvasUnitsPerScreenPoint,
-            fitErrorCanvas: brushSettings.strokeFitErrorScreen * canvasUnitsPerScreenPoint,
-            maxTailSamples: 256,
-            basicSmoothingEnabled: brushSettings.strokeBaseSmoothingEnabled,
-            basicSmoothingStepCanvas: 6 * canvasUnitsPerScreenPoint,
-            featureSpacingCanvas: max(1.2 * canvasUnitsPerScreenPoint, brushSettings.size * 0.03),
+        let amount = min(max(brushSettings.strokeMotionFilteringAmount, 0), 1)
+        let leashRadiusScreen = 1.5 + amount * 38
+        let controlSpacingScreen = max(3, leashRadiusScreen * 0.45)
+        return LeashSplineSmoothingSettings(
+            stabilizationAmount: min(max(brushSettings.strokeStabilizationAmount, 0), 1),
+            motionFilteringAmount: amount,
+            motionFilteringExpression: min(max(brushSettings.strokeMotionFilteringExpression, 0), 1),
+            leashRadiusCanvas: leashRadiusScreen * canvasUnitsPerScreenPoint,
+            controlSpacingCanvas: controlSpacingScreen * canvasUnitsPerScreenPoint,
             outputSpacingCanvas: max(0.5, brushSettings.size * 0.06),
-            tailStability: brushSettings.strokeTailStability
+            dwellSpeedThresholdCanvas: 12 * canvasUnitsPerScreenPoint,
+            dwellActivationSeconds: 0.1,
+            dwellCatchUpTau: 0.1
         )
     }
 
@@ -201,10 +220,6 @@ final class CanvasController {
         strokeSmoother.reset()
         isStrokeActive = false
         previousBrushSample = nil
-    }
-
-    private func strokeSmoothingSample(_ sample: BrushSample) -> StrokeSmoothingSample {
-        StrokeSmoothingSample(position: sample.position, pressure: sample.pressure)
     }
 
     private func makeBrushSample(_ sample: StrokeSmoothingSample) -> BrushSample {
