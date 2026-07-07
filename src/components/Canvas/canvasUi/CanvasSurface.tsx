@@ -453,7 +453,6 @@ export function CanvasSurface({
         open={selectionContextMenu.open && isSelectionContextMenuTool && !freeTransform.isActive}
         x={selectionContextMenu.x}
         y={selectionContextMenu.y}
-        canFreeTransform={hasSelection}
         canDeselect={hasSelection}
         canCancel={hasSelection || isSelectionMoving || isCreatingSelection || selectionMaskPending}
         onClose={onCloseSelectionContextMenu}

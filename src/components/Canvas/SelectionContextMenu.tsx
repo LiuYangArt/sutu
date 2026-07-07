@@ -11,7 +11,6 @@ interface SelectionContextMenuProps {
   open: boolean;
   x: number;
   y: number;
-  canFreeTransform: boolean;
   canDeselect: boolean;
   canCancel: boolean;
   onClose: () => void;
@@ -20,7 +19,6 @@ interface SelectionContextMenuProps {
 function SelectionContextMenuContent({
   x,
   y,
-  canFreeTransform,
   canDeselect,
   canCancel,
   onClose,
@@ -83,7 +81,6 @@ function SelectionContextMenuContent({
         type="button"
         className="context-menu-item"
         onClick={() => runCommand('transform.free')}
-        disabled={!canFreeTransform}
       >
         <Move size={14} />
         <span>{t('layerPanel.contextMenu.freeTransform')}</span>
