@@ -6,6 +6,12 @@
   },
   "messages": {
     "app.loading": "Loading {{appName}}...",
+    "appExit.cancelExit": "Cancel Exit",
+    "appExit.errorMessage": "Your work could not be saved. The app will stay open so nothing is lost. Please retry, or check disk space and file permissions.",
+    "appExit.errorTitle": "Save Failed",
+    "appExit.retry": "Retry",
+    "appExit.savingMessage": "Saving your work before exit. The app will close automatically when finished.",
+    "appExit.savingTitle": "Saving",
     "fileOpenProgress.title": "Opening file",
     "fileOpenProgress.phase.opening": "Reading file...",
     "fileOpenProgress.phase.decoding": "Decoding PSD/ORA layers...",

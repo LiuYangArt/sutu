@@ -6,6 +6,12 @@
   },
   "messages": {
     "app.loading": "正在加载 {{appName}}...",
+    "appExit.cancelExit": "取消退出",
+    "appExit.errorMessage": "作品保存失败。为避免内容丢失，应用将保持打开。请重试，或检查磁盘空间与文件权限。",
+    "appExit.errorTitle": "保存失败",
+    "appExit.retry": "重试",
+    "appExit.savingMessage": "正在保存你的作品，保存完成后将自动退出。",
+    "appExit.savingTitle": "正在保存",
     "fileOpenProgress.title": "正在打开文件",
     "fileOpenProgress.phase.opening": "正在读取文件...",
     "fileOpenProgress.phase.decoding": "正在解码 PSD/ORA 图层...",

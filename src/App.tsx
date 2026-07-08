@@ -30,6 +30,9 @@ import { useArtboardCanvasWarmup } from './hooks/useArtboardCanvasWarmup';
 import { useArtboardCanvasCreateDialog } from './hooks/useArtboardCanvasCreateDialog';
 import { useBridgeFrameRuntime } from './hooks/useBridgeFrameRuntime';
 import { flushArtboardForExit } from './appExitPersistence';
+import { waitForPersistIdle } from '@/appExitSaveWait';
+import { useAppExitStore } from '@/stores/appExit';
+import { AppExitOverlay } from '@/components/AppExitOverlay/AppExitOverlay';
 import { dismissStartupShell } from './utils/startupShell';
 import { logStartupTrace, startStartupTrace } from './utils/startupTrace';
 import { AppOverlays } from './AppOverlays';
@@ -637,19 +640,9 @@ function App() {
       return false;
     }
     appExitInProgressRef.current = true;
+    useAppExitStore.getState().setSaving();
 
-    let tauriWindow: ExitWindowHandle | null = null;
-    let windowHidden = false;
-
-    if (isTauri()) {
-      try {
-        tauriWindow = getCurrentWindow();
-        await tauriWindow.hide();
-        windowHidden = true;
-      } catch (error) {
-        console.warn('[App] Failed to hide window before autosave', error);
-      }
-    }
+    await waitForPersistIdle();
 
     try {
       await flushArtboardForExit({
@@ -662,33 +655,25 @@ function App() {
       });
     } catch (error) {
       appExitInProgressRef.current = false;
-      if (windowHidden)
-        await tauriWindow
-          ?.show()
-          .catch((showError) =>
-            console.warn('[App] Failed to restore window after exit save failure', showError)
-          );
+      useAppExitStore.getState().setError(error instanceof Error ? error.message : String(error));
       console.error('[App] Autosave on close failed; exit cancelled', error);
       return false;
     }
 
-    if (!tauriWindow) {
+    if (!isTauri()) {
       appExitInProgressRef.current = false;
+      useAppExitStore.getState().reset();
       return false;
     }
+
+    const tauriWindow: ExitWindowHandle = getCurrentWindow();
 
     try {
       await tauriWindow.destroy();
       return true;
     } catch (error) {
       appExitInProgressRef.current = false;
-      if (windowHidden) {
-        try {
-          await tauriWindow.show();
-        } catch (showError) {
-          console.warn('[App] Failed to restore window after exit failure', showError);
-        }
-      }
+      useAppExitStore.getState().setError(String(error));
       console.warn('[App] Failed to destroy window after autosave', error);
       return false;
     }
@@ -997,6 +982,14 @@ function App() {
         onCreateNewDocument={handleCreateNewDocument}
         onCreateArtboardCanvas={handleCreateArtboardCanvas}
         canvas={getCanvasElement()}
+      />
+      <AppExitOverlay
+        onRetry={() => {
+          void requestAppExit();
+        }}
+        onCancelExit={() => {
+          useAppExitStore.getState().reset();
+        }}
       />
     </div>
   );
