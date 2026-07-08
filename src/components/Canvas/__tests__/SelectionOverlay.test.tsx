@@ -8,6 +8,7 @@ import { useToolStore } from '@/stores/tool';
 type MockCanvasContext = {
   fillStyle: string;
   clearRect: ReturnType<typeof vi.fn>;
+  setTransform: ReturnType<typeof vi.fn>;
   save: ReturnType<typeof vi.fn>;
   restore: ReturnType<typeof vi.fn>;
   translate: ReturnType<typeof vi.fn>;
@@ -28,6 +29,7 @@ function createMockContext(): MockCanvasContext {
   return {
     fillStyle: '',
     clearRect: vi.fn(),
+    setTransform: vi.fn(),
     save: vi.fn(),
     restore: vi.fn(),
     translate: vi.fn(),

@@ -312,4 +312,24 @@ describe('SelectionStore commitSelection', () => {
     expect(state.selectionPath[0]?.every((point) => point.y >= 0 && point.y <= 128)).toBe(true);
     expect(state.bounds?.x).toBe(0);
   });
+  it('resets marching ants visibility for new selections and select all', () => {
+    useSelectionStore.setState({ showMarchingAnts: false });
+
+    let store = useSelectionStore.getState();
+    store.beginSelection({ x: 10, y: 20, type: 'polygonal' });
+    store.updateCreationRect(
+      { x: 10, y: 20, type: 'polygonal' },
+      { x: 60, y: 80, type: 'polygonal' }
+    );
+
+    store.commitSelection(128, 128);
+
+    expect(useSelectionStore.getState().showMarchingAnts).toBe(true);
+
+    useSelectionStore.setState({ showMarchingAnts: false });
+    store = useSelectionStore.getState();
+    store.selectAll(128, 128);
+
+    expect(useSelectionStore.getState().showMarchingAnts).toBe(true);
+  });
 });

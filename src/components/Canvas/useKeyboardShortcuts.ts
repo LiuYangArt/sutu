@@ -204,14 +204,10 @@ export function useKeyboardShortcuts({
             return;
           }
           case 'KeyH': {
-            e.preventDefault();
             if (e.shiftKey) {
+              e.preventDefault();
               handleToggleHistoryPanel?.();
               return;
-            }
-            const selectionState = useSelectionStore.getState();
-            if (selectionState.hasSelection) {
-              selectionState.toggleMarchingAntsVisibility();
             }
             return;
           }

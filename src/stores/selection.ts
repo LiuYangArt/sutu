@@ -507,6 +507,7 @@ export const useSelectionStore = create<SelectionState>()((set, get) => ({
         creationPoints: [],
         previewPoint: null,
         creationStart: null,
+        showMarchingAnts: true,
       });
 
       if (!resolvedGeometry.hasSelection) {
@@ -589,6 +590,7 @@ export const useSelectionStore = create<SelectionState>()((set, get) => ({
           selectionMaskPending: false,
           selectionPath: resolvedGeometry.selectionPath,
           bounds: resolvedGeometry.bounds,
+          showMarchingAnts: true,
         };
       });
     })();
@@ -615,6 +617,7 @@ export const useSelectionStore = create<SelectionState>()((set, get) => ({
       selectionMaskBuildId: get().selectionMaskBuildId + 1,
       selectionPath: [path],
       bounds: { x: 0, y: 0, width, height },
+      showMarchingAnts: true,
     });
   },
 

@@ -475,8 +475,9 @@ describe('useKeyboardShortcuts', () => {
     expect(setTool).toHaveBeenCalledTimes(2);
   });
 
-  it('handles Ctrl/Cmd+H to toggle marching ants only when selection exists', () => {
+  it('does not handle Ctrl/Cmd+H marching ants in legacy keyboard shortcuts', () => {
     const toggleMarchingAntsVisibility = vi.fn();
+    const handleToggleHistoryPanel = vi.fn();
 
     useSelectionStore.setState({
       hasSelection: true,
@@ -498,25 +499,35 @@ describe('useKeyboardShortcuts', () => {
         height: 100,
         setIsPanning: vi.fn(),
         panStartRef: { current: null },
-        handleToggleHistoryPanel: vi.fn(),
+        handleToggleHistoryPanel,
       })
     );
 
+    const ctrlEvent = new KeyboardEvent('keydown', {
+      bubbles: true,
+      cancelable: true,
+      code: 'KeyH',
+      ctrlKey: true,
+      repeat: false,
+    });
+    const metaEvent = new KeyboardEvent('keydown', {
+      bubbles: true,
+      cancelable: true,
+      code: 'KeyH',
+      metaKey: true,
+      repeat: false,
+    });
+
     act(() => {
-      dispatchWindowKeyDown({ code: 'KeyH', ctrlKey: true, repeat: false });
+      window.dispatchEvent(ctrlEvent);
       dispatchWindowKeyDown({ code: 'KeyH', ctrlKey: true, repeat: true });
-      dispatchWindowKeyDown({ code: 'KeyH', metaKey: true, repeat: false });
+      window.dispatchEvent(metaEvent);
     });
 
-    expect(toggleMarchingAntsVisibility).toHaveBeenCalledTimes(2);
-
-    toggleMarchingAntsVisibility.mockClear();
-    act(() => {
-      useSelectionStore.setState({ hasSelection: false });
-      dispatchWindowKeyDown({ code: 'KeyH', ctrlKey: true, repeat: false });
-    });
-
+    expect(ctrlEvent.defaultPrevented).toBe(false);
+    expect(metaEvent.defaultPrevented).toBe(false);
     expect(toggleMarchingAntsVisibility).not.toHaveBeenCalled();
+    expect(handleToggleHistoryPanel).not.toHaveBeenCalled();
   });
 
   it('handles Ctrl/Cmd+Shift+H to toggle history panel and ignores repeat keydown', () => {

@@ -193,8 +193,9 @@ export function SelectionOverlay({
     const updateSize = () => {
       // Use the canvas element's actual display size (set by CSS 100%)
       const rect = canvas.getBoundingClientRect();
-      const width = Math.round(rect.width);
-      const height = Math.round(rect.height);
+      const dpr = window.devicePixelRatio || 1;
+      const width = Math.round(rect.width * dpr);
+      const height = Math.round(rect.height * dpr);
       if (width > 0 && height > 0) {
         setCanvasSize({ width, height });
       }
@@ -231,6 +232,7 @@ export function SelectionOverlay({
     if (!canvas || !ctx) return;
 
     // Clear canvas
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 
     if (!shouldRender) return;
@@ -239,6 +241,8 @@ export function SelectionOverlay({
     ctx.save();
 
     // Apply viewport transform
+    const dpr = window.devicePixelRatio || 1;
+    ctx.scale(dpr, dpr);
     ctx.translate(offsetX, offsetY);
     ctx.scale(scale, scale);
 
@@ -342,6 +346,7 @@ export function SelectionOverlay({
     creationFillStyle,
     latchedPath,
     latchedFillStyle,
+    canvasSize,
   ]);
 
   return (
