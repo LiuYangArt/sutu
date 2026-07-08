@@ -261,7 +261,6 @@ export interface ToolState {
   pressureFlowEnabled: boolean;
   pressureOpacityEnabled: boolean;
   pressureCurve: PressureCurve;
-  showCrosshair: boolean;
   shapeDynamicsEnabled: boolean;
   shapeDynamics: ShapeDynamicsSettings;
   scatterEnabled: boolean;
@@ -323,7 +322,6 @@ export interface ToolState {
   togglePressureFlow: () => void;
   togglePressureOpacity: () => void;
   setPressureCurve: (curve: PressureCurve) => void;
-  toggleCrosshair: () => void;
   setTextureEnabled: (enabled: boolean) => void;
   toggleTexture: () => void;
   setTextureSettings: (settings: Partial<TextureSettings>) => void;

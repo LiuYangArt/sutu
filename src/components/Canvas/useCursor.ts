@@ -58,6 +58,8 @@ const TOOL_CURSORS: Record<ToolType, string> = {
 };
 
 const HARDWARE_CURSOR_MAX_SIZE = 96;
+const CHROMIUM_CURSOR_DEVICE_PX_LIMIT = 128;
+const HARDWARE_CURSOR_CANVAS_PADDING = 6;
 const HARDWARE_CURSOR_MAX_PATH_LENGTH = 120000;
 const HARDWARE_CURSOR_MAX_SEGMENT_COUNT = 8000;
 const HARDWARE_CURSOR_MAX_CONTOUR_COUNT = 512;
@@ -101,12 +103,12 @@ interface ResolvedCursorPath {
 }
 
 /** Stroke style for cursor outline (dual-stroke for visibility) */
-interface StrokeStyle {
+export interface StrokeStyle {
   outer: { color: string; width: number };
   inner: { color: string; width: number };
 }
 
-const DEFAULT_STROKE: StrokeStyle = {
+export const BRUSH_CURSOR_STROKE: StrokeStyle = {
   outer: { color: 'rgba(255,255,255,0.9)', width: 1.5 },
   inner: { color: 'rgba(0,0,0,0.8)', width: 1 },
 };
@@ -168,7 +170,6 @@ function buildHardwareCursorCacheKey(params: {
   size: number;
   angle: number;
   roundness: number;
-  showCrosshair: boolean;
   dpr: number;
   lodLevel: CursorPathLodLevel;
   pathLen: number;
@@ -180,7 +181,6 @@ function buildHardwareCursorCacheKey(params: {
     formatCursorCacheNumber(params.size),
     formatCursorCacheNumber(params.angle),
     formatCursorCacheNumber(params.roundness),
-    params.showCrosshair ? '1' : '0',
     formatCursorCacheNumber(params.dpr),
     params.lodLevel,
     String(params.pathLen),
@@ -215,21 +215,13 @@ export function __resetHardwareCursorCacheForTest(): void {
   hardwareCursorStyleCache.clear();
 }
 
-/** Generate crosshair SVG lines */
-const generateCrosshairSvg = (cx: number, cy: number, size: number) => `
-  <line x1="${cx - size}" y1="${cy}" x2="${cx + size}" y2="${cy}" stroke="black" stroke-width="2"/>
-  <line x1="${cx - size}" y1="${cy}" x2="${cx + size}" y2="${cy}" stroke="white" stroke-width="1"/>
-  <line x1="${cx}" y1="${cy - size}" x2="${cx + size}" y2="${cy}" stroke="black" stroke-width="2"/>
-  <line x1="${cx}" y1="${cy - size}" x2="${cx + size}" y2="${cy}" stroke="white" stroke-width="1"/>
-`;
-
 /** Generate SVG content for texture brush cursor outline */
 function generateTextureOutlineSvg(
   cursorPath: string,
   size: number,
   scaleY: number,
   angle: number,
-  stroke: StrokeStyle = DEFAULT_STROKE
+  stroke: StrokeStyle = BRUSH_CURSOR_STROKE
 ): string {
   return `
     <g transform="rotate(${angle}) scale(${size}, ${size * scaleY})">
@@ -244,7 +236,7 @@ function generateEllipseOutlineSvg(
   rx: number,
   ry: number,
   angle: number,
-  stroke: StrokeStyle = DEFAULT_STROKE
+  stroke: StrokeStyle = BRUSH_CURSOR_STROKE
 ): string {
   return `
     <g transform="rotate(${angle})">
@@ -261,8 +253,7 @@ function createCursorSvg(
   size: number,
   roundness: number,
   angle: number,
-  texture: BrushCursorTexture | null | undefined,
-  showCrosshair: boolean
+  texture: BrushCursorTexture | null | undefined
 ): string {
   const r = size / 2;
   // Roundness affects Y-axis scale (100 = circle, 1 = flat line)
@@ -280,7 +271,8 @@ function createCursorSvg(
   const maxBound = Math.max(boundWidth, boundHeight);
 
   // Add padding to avoid clipping
-  const canvasSize = Math.ceil(maxBound + 4);
+  let canvasSize = Math.ceil(maxBound + 4);
+  if (canvasSize % 2 !== 0) canvasSize += 1;
   const center = canvasSize / 2;
 
   let shapeContent: string;
@@ -302,19 +294,25 @@ function createCursorSvg(
     )}</g>`;
   }
 
-  // Generate crosshair if enabled
-  const crosshairContent = showCrosshair ? generateCrosshairSvg(center, center, 8) : '';
-
   const svg = `
       <svg width="${canvasSize}" height="${canvasSize}" viewBox="0 0 ${canvasSize} ${canvasSize}" xmlns="http://www.w3.org/2000/svg">
         ${shapeContent}
-        ${crosshairContent}
       </svg>
     `;
 
   const cursorUrl = `data:image/svg+xml;base64,${btoa(svg)}`;
-  // Use 'none' as fallback to prevent crosshair flash during cursor image loading
+  // Use 'none' as fallback to prevent system cursor flash during cursor image loading
   return `url("${cursorUrl}") ${center} ${center}, none`;
+}
+
+/** Test-only helper */
+export function __createCursorSvgForTest(
+  size: number,
+  roundness: number,
+  angle: number,
+  texture: BrushCursorTexture | null | undefined
+): string {
+  return createCursorSvg(size, roundness, angle, texture);
 }
 
 /**
@@ -435,7 +433,6 @@ interface UseCursorProps {
   currentTool: ToolType;
   currentSize: number;
   scale: number;
-  showCrosshair: boolean;
   spacePressed: boolean;
   isPanning: boolean;
   containerRef: React.RefObject<HTMLDivElement>;
@@ -466,7 +463,6 @@ export function useCursor({
   currentTool,
   currentSize,
   scale,
-  showCrosshair,
   spacePressed,
   isPanning,
   containerRef,
@@ -507,7 +503,7 @@ export function useCursor({
     () =>
       screenBrushSize <= 24
         ? ['lod2', 'lod1', 'lod0', 'legacy']
-        : ['lod1', 'lod2', 'lod0', 'legacy'],
+        : ['lod0', 'lod1', 'lod2', 'legacy'],
     [screenBrushSize]
   );
   const hardwareResolvedCursorPath = useMemo(
@@ -527,11 +523,16 @@ export function useCursor({
     hardwareSegmentCount <= HARDWARE_CURSOR_MAX_SEGMENT_COUNT &&
     hardwareContourCount <= HARDWARE_CURSOR_MAX_CONTOUR_COUNT;
   const cursorDevicePixelRatio = getCursorDevicePixelRatio();
+  const effectiveHardwareCursorMaxSize = Math.min(
+    HARDWARE_CURSOR_MAX_SIZE,
+    Math.floor(CHROMIUM_CURSOR_DEVICE_PX_LIMIT / cursorDevicePixelRatio) -
+      HARDWARE_CURSOR_CANVAS_PADDING
+  );
   const shouldUseHardwareCursor =
     isBrushTool &&
     !forceDomCursor &&
     !forceDomCursorForSkysphere &&
-    screenBrushSize <= HARDWARE_CURSOR_MAX_SIZE &&
+    screenBrushSize <= effectiveHardwareCursorMaxSize &&
     !isInteracting &&
     cursorPathWithinHardwareLimit &&
     cursorComplexityWithinHardwareBudget;
@@ -542,7 +543,7 @@ export function useCursor({
       ? 'force_dom_cursor_debug'
       : forceDomCursorForSkysphere
         ? 'skysphere_surface_cursor'
-        : screenBrushSize > HARDWARE_CURSOR_MAX_SIZE
+        : screenBrushSize > effectiveHardwareCursorMaxSize
           ? 'size_over_budget'
           : !cursorPathWithinHardwareLimit
             ? 'path_length_over_budget'
@@ -555,7 +556,7 @@ export function useCursor({
       force_dom_cursor: forceDomCursor,
       force_dom_cursor_for_skysphere: forceDomCursorForSkysphere,
       screen_brush_size: screenBrushSize,
-      max_hardware_size: HARDWARE_CURSOR_MAX_SIZE,
+      max_hardware_size: effectiveHardwareCursorMaxSize,
       has_hardware_candidate: hasAnyHardwarePathCandidate,
       hardware_lod_level: hardwareResolvedCursorPath.lodLevel,
       hardware_path_len: hardwareResolvedCursorPath.path?.length ?? 0,
@@ -569,6 +570,7 @@ export function useCursor({
     forceDomCursor,
     forceDomCursorForSkysphere,
     screenBrushSize,
+    effectiveHardwareCursorMaxSize,
     cursorPathWithinHardwareLimit,
     cursorComplexityWithinHardwareBudget,
     hasAnyHardwarePathCandidate,
@@ -619,7 +621,6 @@ export function useCursor({
       size: screenBrushSize,
       angle: brushAngle,
       roundness: brushRoundness,
-      showCrosshair,
       dpr: cursorDevicePixelRatio,
       lodLevel: hardwareResolvedCursorPath.lodLevel,
       pathLen,
@@ -641,15 +642,13 @@ export function useCursor({
       screenBrushSize,
       brushRoundness,
       brushAngle,
-      cursorTextureForHardware,
-      showCrosshair
+      cursorTextureForHardware
     );
     setCachedHardwareCursorStyle(cacheKey, created);
     return created;
   }, [
     shouldUseHardwareCursor,
     screenBrushSize,
-    showCrosshair,
     brushRoundness,
     brushAngle,
     cursorDevicePixelRatio,
@@ -804,7 +803,7 @@ export function useCursor({
     else if (isOverSelection && hasSelection && !isCreatingSelection) {
       cursorStyle = SELECTION_MOVE_CURSOR;
     }
-    // 3. Default selection tool -> Hardware cursor or crosshair fallback
+    // 3. Default selection tool -> Hardware cursor or native precision fallback
     else {
       cursorStyle = selectionCursorStyle || 'crosshair';
     }
@@ -815,8 +814,6 @@ export function useCursor({
     cursorStyle = hardwareCursorStyle || 'none';
   } else if (showDomCursor) {
     cursorStyle = 'none';
-  } else if (showCrosshair && isBrushTool) {
-    cursorStyle = 'crosshair';
   }
 
   return {

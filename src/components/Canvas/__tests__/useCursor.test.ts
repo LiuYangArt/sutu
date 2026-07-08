@@ -1,6 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { renderHook } from '@testing-library/react';
-import { useCursor, __resetHardwareCursorCacheForTest } from '../useCursor';
+import {
+  useCursor,
+  __createCursorSvgForTest,
+  __resetHardwareCursorCacheForTest,
+} from '../useCursor';
 
 type UseCursorProps = Parameters<typeof useCursor>[0];
 
@@ -9,7 +13,6 @@ function createProps(overrides: Partial<UseCursorProps> = {}): UseCursorProps {
     currentTool: 'brush',
     currentSize: 24,
     scale: 1,
-    showCrosshair: false,
     spacePressed: false,
     isPanning: false,
     containerRef: { current: null } as React.RefObject<HTMLDivElement>,
@@ -34,9 +37,17 @@ function getLastBtoaInput(spy: { mock: { calls: unknown[][] } }): string {
   return typeof lastCall?.[0] === 'string' ? lastCall[0] : '';
 }
 
+function setDevicePixelRatio(value: number): void {
+  Object.defineProperty(window, 'devicePixelRatio', {
+    configurable: true,
+    value,
+  });
+}
+
 describe('useCursor', () => {
   beforeEach(() => {
     __resetHardwareCursorCacheForTest();
+    setDevicePixelRatio(1);
   });
 
   afterEach(() => {
@@ -63,12 +74,12 @@ describe('useCursor', () => {
     expect(getLastBtoaInput(btoaSpy)).toContain(LOD2_CURSOR_PATH);
   });
 
-  it('24~96 硬件模式优先选择 LOD1', () => {
+  it('>24 hardware mode prefers LOD0', () => {
     const btoaSpy = vi.spyOn(globalThis, 'btoa');
     const props = createProps({
       currentSize: 48,
       brushTexture: {
-        cursorId: 'tip-hardware-lod1',
+        cursorId: 'tip-hardware-lod0',
         cursorPath: SIMPLE_CURSOR_PATH,
         cursorPathLod0: LOD0_CURSOR_PATH,
         cursorPathLod1: LOD1_CURSOR_PATH,
@@ -80,7 +91,7 @@ describe('useCursor', () => {
 
     expect(result.current.showDomCursor).toBe(false);
     expect(result.current.cursorStyle.startsWith('url("data:image/svg+xml;base64,')).toBe(true);
-    expect(getLastBtoaInput(btoaSpy)).toContain(LOD1_CURSOR_PATH);
+    expect(getLastBtoaInput(btoaSpy)).toContain(LOD0_CURSOR_PATH);
   });
 
   it('small brush with over-limit cursorPath falls back to DOM cursor', () => {
@@ -167,6 +178,35 @@ describe('useCursor', () => {
     expect(result.current.showDomCursor).toBe(true);
     expect(result.current.cursorStyle).toBe('none');
     expect(btoaSpy).not.toHaveBeenCalled();
+  });
+  it('uses DOM cursor for size 90 at DPR 2 and hardware cursor at DPR 1', () => {
+    const dprOneProps = createProps({ currentSize: 90 });
+
+    const dprOne = renderHook(() => useCursor(dprOneProps));
+    expect(dprOne.result.current.showDomCursor).toBe(false);
+    expect(dprOne.result.current.cursorStyle.startsWith('url("data:image/svg+xml;base64,')).toBe(
+      true
+    );
+    dprOne.unmount();
+
+    __resetHardwareCursorCacheForTest();
+    setDevicePixelRatio(2);
+
+    const dprTwo = renderHook(() => useCursor(dprOneProps));
+    expect(dprTwo.result.current.showDomCursor).toBe(true);
+    expect(dprTwo.result.current.cursorStyle).toBe('none');
+    dprTwo.unmount();
+  });
+
+  it('creates hardware cursor SVG with an even width', () => {
+    const btoaSpy = vi.spyOn(globalThis, 'btoa');
+
+    __createCursorSvgForTest(95, 100, 0, null);
+
+    const svg = getLastBtoaInput(btoaSpy);
+    const widthMatch = svg.match(/<svg width="(\d+)"/);
+    expect(widthMatch).not.toBeNull();
+    expect(Number(widthMatch?.[1]) % 2).toBe(0);
   });
 
   it('uses hand cursor when free-transform hovers outside rotate zone', () => {

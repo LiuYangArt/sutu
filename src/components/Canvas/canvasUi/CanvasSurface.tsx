@@ -12,6 +12,7 @@ import {
 } from './contextMenuConfig';
 import { getTilingPreviewDisplaySize, type TilingPreviewLayout } from '../tilingPreview';
 import { SkyspherePreviewSurface } from './SkyspherePreviewSurface';
+import { BRUSH_CURSOR_STROKE } from '../useCursor';
 
 interface MenuState {
   open: boolean;
@@ -286,7 +287,7 @@ export function CanvasSurface({
       {showDomCursor && !brushQuickPanelHovering && (
         <div
           ref={brushCursorRef}
-          className={`brush-cursor ${resolvedDomCursorPath ? 'brush-cursor--texture' : ''}`}
+          className="brush-cursor"
           style={{
             width: currentSize * displayScale,
             height: currentSize * displayScale * (spherePreviewEnabled ? 1 : brushRoundness / 100),
@@ -310,30 +311,53 @@ export function CanvasSurface({
               <path
                 d={resolvedDomCursorPath}
                 fill="none"
-                stroke="rgba(255,255,255,0.9)"
-                strokeWidth={1.5}
+                stroke={BRUSH_CURSOR_STROKE.outer.color}
+                strokeWidth={BRUSH_CURSOR_STROKE.outer.width}
                 vectorEffect="non-scaling-stroke"
               />
               <path
                 d={resolvedDomCursorPath}
                 fill="none"
-                stroke="rgba(0,0,0,0.8)"
-                strokeWidth={1}
+                stroke={BRUSH_CURSOR_STROKE.inner.color}
+                strokeWidth={BRUSH_CURSOR_STROKE.inner.width}
                 vectorEffect="non-scaling-stroke"
               />
             </svg>
           ) : (
-            <div
-              className="brush-cursor__ellipse"
+            <svg
+              width="100%"
+              height="100%"
+              viewBox="-0.5 -0.5 1 1"
+              preserveAspectRatio="none"
               style={{
-                width: '100%',
-                height: '100%',
-                borderRadius: '50%',
-                border: '1px solid var(--border-strong)',
-                boxShadow: '0 0 0 1px rgba(0, 0, 0, 0.5)',
+                position: 'absolute',
+                top: 0,
+                left: 0,
+                overflow: 'visible',
                 transform: `rotate(${spherePreviewEnabled ? 0 : brushAngle}deg)`,
               }}
-            />
+            >
+              <ellipse
+                cx="0"
+                cy="0"
+                rx="0.5"
+                ry="0.5"
+                fill="none"
+                stroke={BRUSH_CURSOR_STROKE.outer.color}
+                strokeWidth={BRUSH_CURSOR_STROKE.outer.width}
+                vectorEffect="non-scaling-stroke"
+              />
+              <ellipse
+                cx="0"
+                cy="0"
+                rx="0.5"
+                ry="0.5"
+                fill="none"
+                stroke={BRUSH_CURSOR_STROKE.inner.color}
+                strokeWidth={BRUSH_CURSOR_STROKE.inner.width}
+                vectorEffect="non-scaling-stroke"
+              />
+            </svg>
           )}
         </div>
       )}

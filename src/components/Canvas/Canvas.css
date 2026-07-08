@@ -94,21 +94,6 @@
   will-change: transform;
 }
 
-/* Default ellipse cursor (non-texture brushes) */
-.brush-cursor__ellipse {
-  position: absolute;
-  top: 0;
-  left: 0;
-}
-
-/* Texture brush cursor: hide default border, show SVG outline */
-.brush-cursor--texture {
-  border: none;
-  border-radius: 0;
-  box-shadow: none;
-  background: transparent;
-}
-
 .skysphere-preview-surface {
   position: absolute;
   inset: 0;

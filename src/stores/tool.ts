@@ -84,7 +84,6 @@ export const useToolStore = create<ToolState>()(
         pressureFlowEnabled: false,
         pressureOpacityEnabled: true,
         pressureCurve: 'linear',
-        showCrosshair: false,
         shapeDynamicsEnabled: false,
         shapeDynamics: { ...DEFAULT_SHAPE_DYNAMICS },
         scatterEnabled: false,
@@ -302,7 +301,6 @@ export const useToolStore = create<ToolState>()(
             pressureOpacityEnabled: !state.pressureOpacityEnabled,
           })),
         setPressureCurve: (curve) => setWithActiveProfile(() => ({ pressureCurve: curve })),
-        toggleCrosshair: () => set((state) => ({ showCrosshair: !state.showCrosshair })),
 
         setTextureEnabled: (enabled) => setWithActiveProfile(() => ({ textureEnabled: enabled })),
         toggleTexture: () =>
