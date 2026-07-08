@@ -17,6 +17,12 @@ struct LeashSplineSmoothingSettings: Equatable {
     var motionFilteringAmount: Float
     var motionFilteringExpression: Float
     var leashRadiusCanvas: Float
+    /// Speed (canvas units/sec) below which the leash radius stays at its minimum.
+    var speedRadiusLowCanvas: Float
+    /// Speed (canvas units/sec) at/above which the leash radius reaches full value.
+    var speedRadiusHighCanvas: Float
+    /// Fraction of leashRadiusCanvas used as the minimum radius at low speed (0..1).
+    var minRadiusFraction: Float
     var controlSpacingCanvas: Float
     var outputSpacingCanvas: Float
     var dwellSpeedThresholdCanvas: Float
@@ -28,6 +34,9 @@ struct LeashSplineSmoothingSettings: Equatable {
         motionFilteringAmount: 0.01,
         motionFilteringExpression: 0.003,
         leashRadiusCanvas: 1.88,
+        speedRadiusLowCanvas: 60,
+        speedRadiusHighCanvas: 700,
+        minRadiusFraction: 0.12,
         controlSpacingCanvas: 3,
         outputSpacingCanvas: 1.08,
         dwellSpeedThresholdCanvas: 12,
@@ -458,9 +467,17 @@ final class LeashSplineStrokeSmoother {
             return
         }
 
+        let fullRadius = max(0, settings.leashRadiusCanvas)
+        // Speed-adaptive radius: slow strokes keep corners sharp, fast strokes get full smoothing.
+        let low = settings.speedRadiusLowCanvas
+        let high = max(settings.speedRadiusHighCanvas, low + 0.000001)
+        let t01 = clamp01((smoothedRawSpeed - low) / (high - low))
+        let speedT = t01 * t01 * (3 - 2 * t01)
+        let minRadius = fullRadius * clamp01(settings.minRadiusFraction)
+        let radius = minRadius + (fullRadius - minRadius) * speedT
+
         let delta = sample.position - currentLeashPoint
         let sampleDistance = simd_length(delta)
-        let radius = max(0, settings.leashRadiusCanvas)
         if sampleDistance > radius, sampleDistance > 0.000000001 {
             let t = (sampleDistance - radius) / sampleDistance
             leashPoint = currentLeashPoint + delta * t

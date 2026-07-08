@@ -77,6 +77,20 @@ struct LeashSplineStrokeSmootherTests {
     }
 
     @Test
+    func slowStrokePreservesSharpCornerWithoutDwellPause() {
+        #expect(adaptiveCornerDeviation(stepPx: 0.6) < 3)
+    }
+
+    @Test
+    func fastStrokeRoundsTheCorner() {
+        let slowDeviation = adaptiveCornerDeviation(stepPx: 0.6)
+        let fastDeviation = adaptiveCornerDeviation(stepPx: 12)
+
+        #expect(fastDeviation > slowDeviation * 2)
+        #expect(fastDeviation > 4)
+    }
+
+    @Test
     func doesNotEmitDuplicateControlsDuringFastFling() {
         let activeSettings = settings(motionFilteringAmount: 0.3, controlSpacingCanvas: 5, outputSpacingCanvas: 2)
         let committed = runFullStroke(samples: fastLineSamples(count: 40), settings: activeSettings)
@@ -92,6 +106,9 @@ private func settings(
     motionFilteringAmount: Float = 0,
     motionFilteringExpression: Float = 0,
     leashRadiusCanvas: Float = 12,
+    speedRadiusLowCanvas: Float = 60,
+    speedRadiusHighCanvas: Float = 700,
+    minRadiusFraction: Float = 0.12,
     controlSpacingCanvas: Float = 5,
     outputSpacingCanvas: Float = 1
 ) -> LeashSplineSmoothingSettings {
@@ -100,6 +117,9 @@ private func settings(
         motionFilteringAmount: motionFilteringAmount,
         motionFilteringExpression: motionFilteringExpression,
         leashRadiusCanvas: leashRadiusCanvas,
+        speedRadiusLowCanvas: speedRadiusLowCanvas,
+        speedRadiusHighCanvas: speedRadiusHighCanvas,
+        minRadiusFraction: minRadiusFraction,
         controlSpacingCanvas: controlSpacingCanvas,
         outputSpacingCanvas: outputSpacingCanvas,
         dwellSpeedThresholdCanvas: 12,
@@ -154,6 +174,22 @@ private func lShapeSamples(includeDwell: Bool) -> [SmootherInputSample] {
     return output
 }
 
+private func adaptiveLShapeSamples(stepPx: Float, dtSeconds: TimeInterval) -> [SmootherInputSample] {
+    var output: [SmootherInputSample] = []
+    let segmentLength: Float = 120
+    let segmentCount = Int((segmentLength / stepPx).rounded())
+    var index = 0
+    for i in 0...segmentCount {
+        output.append(sample(Float(i) * stepPx, 0, timestamp: TimeInterval(index) * dtSeconds))
+        index += 1
+    }
+    for i in 1...segmentCount {
+        output.append(sample(segmentLength, Float(i) * stepPx, timestamp: TimeInterval(index) * dtSeconds))
+        index += 1
+    }
+    return output
+}
+
 private func fastLineSamples(count: Int) -> [SmootherInputSample] {
     (0..<count).map { index in
         sample(Float(index * 30), 0, timestamp: TimeInterval(index) / 120)
@@ -193,6 +229,36 @@ private func verticalRms(_ positions: [SIMD2<Float>], direction: SIMD2<Float>) -
 
 private func minDistance(points: [StrokeSmoothingSample], to target: SIMD2<Float>) -> Float {
     points.map { distance($0.position, target) }.min() ?? .infinity
+}
+
+private func distanceToSegment(point: SIMD2<Float>, a: SIMD2<Float>, b: SIMD2<Float>) -> Float {
+    let delta = b - a
+    let lengthSquared = simd_length_squared(delta)
+    let t = lengthSquared > 0 ? min(max(simd_dot(point - a, delta) / lengthSquared, 0), 1) : 0
+    return distance(point, a + delta * t)
+}
+
+private func maxDistanceToLShape(points: [StrokeSmoothingSample]) -> Float {
+    let start = SIMD2<Float>(0, 0)
+    let corner = SIMD2<Float>(120, 0)
+    let end = SIMD2<Float>(120, 120)
+    return points.reduce(Float(0)) { maxDistance, point in
+        let distanceToShape = min(
+            distanceToSegment(point: point.position, a: start, b: corner),
+            distanceToSegment(point: point.position, a: corner, b: end)
+        )
+        return max(maxDistance, distanceToShape)
+    }
+}
+
+private func adaptiveCornerDeviation(stepPx: Float) -> Float {
+    let activeSettings = settings(
+        motionFilteringAmount: 1,
+        leashRadiusCanvas: 20,
+        controlSpacingCanvas: 9
+    )
+    let committed = runFullStroke(samples: adaptiveLShapeSamples(stepPx: stepPx, dtSeconds: 0.008), settings: activeSettings)
+    return maxDistanceToLShape(points: committed)
 }
 
 private func distance(_ a: SIMD2<Float>, _ b: SIMD2<Float>) -> Float {
