@@ -123,6 +123,11 @@ export function useCurvesSessionController({
     [cancelCurvesPreviewSchedule, clearCurvesPreviewVisual, restoreGpuSelectionMaskFromStore]
   );
 
+  const disposeCurvesSessionRef = useRef(disposeCurvesSession);
+  useEffect(() => {
+    disposeCurvesSessionRef.current = disposeCurvesSession;
+  }, [disposeCurvesSession]);
+
   const runCurvesPreviewFrame = useCallback(() => {
     const session = curvesSessionRef.current;
     if (!session) return;
@@ -401,9 +406,9 @@ export function useCurvesSessionController({
 
   useEffect(() => {
     return () => {
-      disposeCurvesSession();
+      disposeCurvesSessionRef.current();
     };
-  }, [disposeCurvesSession]);
+  }, []);
 
   const hasActiveCurvesSession = useCallback(() => curvesSessionRef.current !== null, []);
 

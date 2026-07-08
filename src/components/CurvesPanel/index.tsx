@@ -299,6 +299,27 @@ export function CurvesPanel(): JSX.Element {
       const win = window as CurvesBridgeWindow;
       const result = win.__canvasCurvesPreview?.(sessionId, latestPayload);
       if (!result) return;
+      if (!result.ok && result.error?.code === 'SESSION_INVALID') {
+        const info = win.__canvasCurvesBeginSession?.() ?? null;
+        if (info) {
+          sessionIdRef.current = info.sessionId;
+          setSessionInfo(info);
+          setErrorText(null);
+          const retryPayload = latestPayloadRef.current;
+          if (!retryPayload) return;
+          const retryResult = win.__canvasCurvesPreview?.(info.sessionId, retryPayload);
+          if (!retryResult) return;
+          if (!retryResult.ok && retryResult.error?.stage === 'preview') {
+            setErrorText(
+              formatCurvesRuntimeError(retryResult.error, 'GPU 曲线预览失败，预览已停止。')
+            );
+            setAllowForceCpuCommit(false);
+            setConfirmForceCpuCommit(false);
+          }
+          return;
+        }
+        sessionIdRef.current = null;
+      }
       if (!result.ok && result.error?.stage === 'preview') {
         setErrorText(formatCurvesRuntimeError(result.error, 'GPU 曲线预览失败，预览已停止。'));
         setAllowForceCpuCommit(false);
