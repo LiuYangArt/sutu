@@ -37,6 +37,22 @@ function getLastBtoaInput(spy: { mock: { calls: unknown[][] } }): string {
   return typeof lastCall?.[0] === 'string' ? lastCall[0] : '';
 }
 
+function parseBrushCursorSvgSize(svg: string): { width: number; viewBoxSize: number } {
+  const match = svg.match(/<svg width="(\d+)" height="\d+" viewBox="0 0 (\d+) (\d+)"/);
+  expect(match).not.toBeNull();
+  const width = Number(match?.[1]);
+  const viewBoxWidth = Number(match?.[2]);
+  const viewBoxHeight = Number(match?.[3]);
+  expect(viewBoxWidth).toBe(viewBoxHeight);
+  return { width, viewBoxSize: viewBoxWidth };
+}
+
+function parseFirstHotspot(cursorStyle: string): string {
+  const match = cursorStyle.match(/\) \d+(?:\.\d+)?x\) ([\d.]+ [\d.]+), url/);
+  expect(match).not.toBeNull();
+  return match?.[1] ?? '';
+}
+
 function setDevicePixelRatio(value: number): void {
   Object.defineProperty(window, 'devicePixelRatio', {
     configurable: true,
@@ -70,7 +86,9 @@ describe('useCursor', () => {
     const { result } = renderHook(() => useCursor(props));
 
     expect(result.current.showDomCursor).toBe(false);
-    expect(result.current.cursorStyle.startsWith('url("data:image/svg+xml;base64,')).toBe(true);
+    expect(
+      result.current.cursorStyle.startsWith('-webkit-image-set(url("data:image/svg+xml;base64,')
+    ).toBe(true);
     expect(getLastBtoaInput(btoaSpy)).toContain(LOD2_CURSOR_PATH);
   });
 
@@ -90,7 +108,9 @@ describe('useCursor', () => {
     const { result } = renderHook(() => useCursor(props));
 
     expect(result.current.showDomCursor).toBe(false);
-    expect(result.current.cursorStyle.startsWith('url("data:image/svg+xml;base64,')).toBe(true);
+    expect(
+      result.current.cursorStyle.startsWith('-webkit-image-set(url("data:image/svg+xml;base64,')
+    ).toBe(true);
     expect(getLastBtoaInput(btoaSpy)).toContain(LOD0_CURSOR_PATH);
   });
 
@@ -184,9 +204,11 @@ describe('useCursor', () => {
 
     const dprOne = renderHook(() => useCursor(dprOneProps));
     expect(dprOne.result.current.showDomCursor).toBe(false);
-    expect(dprOne.result.current.cursorStyle.startsWith('url("data:image/svg+xml;base64,')).toBe(
-      true
-    );
+    expect(
+      dprOne.result.current.cursorStyle.startsWith(
+        '-webkit-image-set(url("data:image/svg+xml;base64,'
+      )
+    ).toBe(true);
     dprOne.unmount();
 
     __resetHardwareCursorCacheForTest();
@@ -201,12 +223,29 @@ describe('useCursor', () => {
   it('creates hardware cursor SVG with an even width', () => {
     const btoaSpy = vi.spyOn(globalThis, 'btoa');
 
-    __createCursorSvgForTest(95, 100, 0, null);
+    __createCursorSvgForTest(95, 100, 0, null, 1);
 
     const svg = getLastBtoaInput(btoaSpy);
-    const widthMatch = svg.match(/<svg width="(\d+)"/);
-    expect(widthMatch).not.toBeNull();
-    expect(Number(widthMatch?.[1]) % 2).toBe(0);
+    const { width } = parseBrushCursorSvgSize(svg);
+    expect(width % 2).toBe(0);
+  });
+
+  it('creates DPR 2 hardware cursor SVG with device px width and CSS px viewBox', () => {
+    const btoaSpy = vi.spyOn(globalThis, 'btoa');
+
+    __createCursorSvgForTest(48, 100, 0, null, 2);
+
+    const svg = getLastBtoaInput(btoaSpy);
+    const { width, viewBoxSize } = parseBrushCursorSvgSize(svg);
+    expect(width).toBe(viewBoxSize * 2);
+  });
+
+  it('uses image-set while keeping hotspot in CSS px', () => {
+    const dprOneStyle = __createCursorSvgForTest(48, 100, 0, null, 1);
+    const dprTwoStyle = __createCursorSvgForTest(48, 100, 0, null, 2);
+
+    expect(dprTwoStyle).toContain('image-set(');
+    expect(parseFirstHotspot(dprTwoStyle)).toBe(parseFirstHotspot(dprOneStyle));
   });
 
   it('uses hand cursor when free-transform hovers outside rotate zone', () => {

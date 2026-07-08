@@ -253,7 +253,8 @@ function createCursorSvg(
   size: number,
   roundness: number,
   angle: number,
-  texture: BrushCursorTexture | null | undefined
+  texture: BrushCursorTexture | null | undefined,
+  dpr: number
 ): string {
   const r = size / 2;
   // Roundness affects Y-axis scale (100 = circle, 1 = flat line)
@@ -271,15 +272,18 @@ function createCursorSvg(
   const maxBound = Math.max(boundWidth, boundHeight);
 
   // Add padding to avoid clipping
-  let canvasSize = Math.ceil(maxBound + 4);
-  if (canvasSize % 2 !== 0) canvasSize += 1;
-  const center = canvasSize / 2;
+  let canvasSizeCss = Math.ceil(maxBound + 4);
+  if (canvasSizeCss % 2 !== 0) canvasSizeCss += 1;
+  const centerCss = canvasSizeCss / 2;
+  const safeDpr = Number.isFinite(dpr) && dpr > 0 ? dpr : 1;
+  let canvasSizeDevice = Math.ceil(canvasSizeCss * safeDpr);
+  if (canvasSizeDevice % 2 !== 0) canvasSizeDevice += 1;
 
   let shapeContent: string;
 
   if (texture?.cursorPath) {
     // Texture brush
-    shapeContent = `<g transform="translate(${center}, ${center})">${generateTextureOutlineSvg(
+    shapeContent = `<g transform="translate(${centerCss}, ${centerCss})">${generateTextureOutlineSvg(
       texture.cursorPath,
       size,
       scaleY,
@@ -287,7 +291,7 @@ function createCursorSvg(
     )}</g>`;
   } else {
     // Round brush
-    shapeContent = `<g transform="translate(${center}, ${center})">${generateEllipseOutlineSvg(
+    shapeContent = `<g transform="translate(${centerCss}, ${centerCss})">${generateEllipseOutlineSvg(
       r,
       ry,
       angle
@@ -295,14 +299,15 @@ function createCursorSvg(
   }
 
   const svg = `
-      <svg width="${canvasSize}" height="${canvasSize}" viewBox="0 0 ${canvasSize} ${canvasSize}" xmlns="http://www.w3.org/2000/svg">
+      <svg width="${canvasSizeDevice}" height="${canvasSizeDevice}" viewBox="0 0 ${canvasSizeCss} ${canvasSizeCss}" xmlns="http://www.w3.org/2000/svg">
         ${shapeContent}
       </svg>
     `;
 
   const cursorUrl = `data:image/svg+xml;base64,${btoa(svg)}`;
+  const hotspot = `${centerCss} ${centerCss}`;
   // Use 'none' as fallback to prevent system cursor flash during cursor image loading
-  return `url("${cursorUrl}") ${center} ${center}, none`;
+  return `-webkit-image-set(url("${cursorUrl}") ${safeDpr}x) ${hotspot}, url("${cursorUrl}") ${hotspot}, none`;
 }
 
 /** Test-only helper */
@@ -310,9 +315,10 @@ export function __createCursorSvgForTest(
   size: number,
   roundness: number,
   angle: number,
-  texture: BrushCursorTexture | null | undefined
+  texture: BrushCursorTexture | null | undefined,
+  dpr: number
 ): string {
-  return createCursorSvg(size, roundness, angle, texture);
+  return createCursorSvg(size, roundness, angle, texture, dpr);
 }
 
 /**
@@ -642,7 +648,8 @@ export function useCursor({
       screenBrushSize,
       brushRoundness,
       brushAngle,
-      cursorTextureForHardware
+      cursorTextureForHardware,
+      cursorDevicePixelRatio
     );
     setCachedHardwareCursorStyle(cacheKey, created);
     return created;
