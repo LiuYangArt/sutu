@@ -22,6 +22,7 @@ interface CreateEyedropperSessionControllerParams {
     sampleSize: EyedropperSampleSize
   ) => Promise<string | null>;
   setBrushColor: (color: string) => void;
+  onSessionReset?: () => void;
 }
 
 export function createEyedropperSessionController({
@@ -35,6 +36,7 @@ export function createEyedropperSessionController({
   sampleSize,
   readColorAt,
   setBrushColor,
+  onSessionReset,
 }: CreateEyedropperSessionControllerParams) {
   const resetSamplingState = (): void => {
     if (rafRef.current !== null) {
@@ -44,6 +46,7 @@ export function createEyedropperSessionController({
     latestPointRef.current = null;
     samplingInFlightRef.current = false;
     lastPixelRef.current = null;
+    onSessionReset?.();
   };
 
   const invalidateSession = (pointerId?: number): void => {

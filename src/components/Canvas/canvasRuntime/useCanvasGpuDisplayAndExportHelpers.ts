@@ -16,6 +16,22 @@ import { useCanvasTilingPreviewRuntime } from './useCanvasTilingPreviewRuntime';
 
 type TilingPreviewMode = 'normal' | 'force';
 
+interface RgbColor {
+  r: number;
+  g: number;
+  b: number;
+}
+
+function rgbToHex({ r, g, b }: RgbColor): string {
+  return `#${toHexChannel(r)}${toHexChannel(g)}${toHexChannel(b)}`;
+}
+
+function toHexChannel(value: number): string {
+  return Math.max(0, Math.min(255, Math.round(value)))
+    .toString(16)
+    .padStart(2, '0');
+}
+
 interface UseCanvasGpuDisplayAndExportHelpersParams {
   width: number;
   height: number;
@@ -119,6 +135,20 @@ export function useCanvasGpuDisplayAndExportHelpers({
       canvasY: number,
       sampleSize: EyedropperSampleSize
     ): Promise<string | null> => {
+      const gpuRenderer = gpuRendererRef.current;
+      if (gpuDisplayActive && gpuRenderer) {
+        const x = Math.floor(canvasX);
+        const y = Math.floor(canvasY);
+        const rgb = await gpuRenderer.samplePixelColor({
+          x,
+          y,
+          sampleSize,
+          layers: getVisibleGpuRenderableLayers(),
+          activeLayerId,
+        });
+        if (rgb) return rgbToHex(rgb);
+      }
+
       const renderer = layerRendererRef.current;
       if (!renderer) return null;
       if (pendingGpuCpuSyncTilesRef.current.size > 0) {
@@ -132,7 +162,17 @@ export function useCanvasGpuDisplayAndExportHelpers({
       if (!ctx) return null;
       return readAverageColorFromContext({ ctx, x, y, width, height, sampleSize });
     },
-    [height, layerRendererRef, pendingGpuCpuSyncTilesRef, syncAllPendingGpuLayersToCpu, width]
+    [
+      activeLayerId,
+      getVisibleGpuRenderableLayers,
+      gpuDisplayActive,
+      gpuRendererRef,
+      height,
+      layerRendererRef,
+      pendingGpuCpuSyncTilesRef,
+      syncAllPendingGpuLayersToCpu,
+      width,
+    ]
   );
 
   useEffect(() => {

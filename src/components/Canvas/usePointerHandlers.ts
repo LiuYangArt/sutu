@@ -159,6 +159,10 @@ export function usePointerHandlers({
     y: number;
     sampleSize: EyedropperSampleSize;
   } | null>(null);
+  const eyedropperSnapshotRef = useRef<{
+    canvas: HTMLCanvasElement;
+    ctx: CanvasRenderingContext2D;
+  } | null>(null);
   const stationaryJitterFilterRef = useRef(new StationaryJitterFilter());
   const nativeTailEvidenceRef = useRef<{
     lastNativeConsume: NativeTailPointEvidence | null;
@@ -424,6 +428,7 @@ export function usePointerHandlers({
           eyedropperLatestPointRef.current = null;
           eyedropperSamplingInFlightRef.current = false;
           eyedropperLastPixelRef.current = null;
+          eyedropperSnapshotRef.current = null;
         },
         resetNativeWaitRecoveryState,
         resetNativeTailEvidence,
@@ -609,6 +614,20 @@ export function usePointerHandlers({
           return gpuHex;
         }
       }
+      const sessionActive = eyedropperSessionRef.current.active;
+      if (sessionActive) {
+        let snapshot = eyedropperSnapshotRef.current;
+        if (!snapshot) {
+          const compositeCanvas = layerRendererRef.current?.composite();
+          const fallbackCanvas = canvasRef.current;
+          const sourceCanvas = compositeCanvas ?? fallbackCanvas;
+          const ctx = sourceCanvas?.getContext('2d', { willReadFrequently: true });
+          if (!sourceCanvas || !ctx) return null;
+          snapshot = { canvas: sourceCanvas, ctx };
+          eyedropperSnapshotRef.current = snapshot;
+        }
+        return readAverageColorFromContext({ ctx: snapshot.ctx, x, y, width, height, sampleSize });
+      }
       const compositeCanvas = layerRendererRef.current?.composite();
       const fallbackCanvas = canvasRef.current;
       const sourceCanvas = compositeCanvas ?? fallbackCanvas;
@@ -631,6 +650,9 @@ export function usePointerHandlers({
         sampleSize: eyedropperSampleSize,
         readColorAt,
         setBrushColor,
+        onSessionReset: () => {
+          eyedropperSnapshotRef.current = null;
+        },
       }),
     [eyedropperSampleSize, height, readColorAt, setBrushColor, width]
   );

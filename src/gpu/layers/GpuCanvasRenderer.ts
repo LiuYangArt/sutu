@@ -50,6 +50,7 @@ import {
   type GpuCanvasRendererCompositeContext,
   type TilingPreviewLayout,
 } from './gpuCanvasRendererComposite';
+import { samplePixelColorWithGpuPick, type GpuPickSamplingParams } from './gpuPickSampling';
 import {
   createRendererUniformBuffer,
   encodeGradientShape,
@@ -83,7 +84,6 @@ interface GpuCanvasRendererOptions {
   tileSize: number;
   layerFormat: GPUTextureFormat;
 }
-
 interface RenderFrameParams {
   layerId: string;
   scratchTexture: GPUTexture | null;
@@ -91,7 +91,6 @@ interface RenderFrameParams {
   compositeMode?: StrokeCompositeMode;
   renderScale: number;
 }
-
 interface CommitStrokeParams {
   layerId: string;
   scratchTexture: GPUTexture;
@@ -1074,6 +1073,9 @@ export class GpuCanvasRenderer {
     this.flushRetiredTransformUniformBuffers();
   }
 
+  samplePixelColor(params: GpuPickSamplingParams): ReturnType<typeof samplePixelColorWithGpuPick> {
+    return samplePixelColorWithGpuPick.call(this, params);
+  }
   renderLayerStackFrameWithTilingPreview(
     params: Omit<RenderLayerStackFrameParams, 'tilingPreview'> & {
       tilingPreviewLayout?: TilingPreviewLayout;
