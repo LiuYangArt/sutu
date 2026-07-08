@@ -132,6 +132,8 @@ export function createDefaultPersistedSettings(): PersistedSettings {
       selectionAutoFillEnabled: false,
       selectionAutoFillOpacity: 1,
       rightClickDragThresholdPx: DEFAULT_RIGHT_CLICK_DRAG_THRESHOLD_PX,
+      rightClickDragAdjustBrushSizeEnabled: true,
+      rightClickDragAdjustBrushOpacityEnabled: true,
     },
     quickExport: { ...DEFAULT_QUICK_EXPORT_SETTINGS },
     brushLibrary: {

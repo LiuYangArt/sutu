@@ -374,6 +374,20 @@ export const useSettingsStore = create<SettingsState>()(
       debouncedSave(() => get()._saveSettings());
     },
 
+    setRightClickDragAdjustBrushSizeEnabled: (enabled) => {
+      set((state) => {
+        state.general.rightClickDragAdjustBrushSizeEnabled = enabled;
+      });
+      debouncedSave(() => get()._saveSettings());
+    },
+
+    setRightClickDragAdjustBrushOpacityEnabled: (enabled) => {
+      set((state) => {
+        state.general.rightClickDragAdjustBrushOpacityEnabled = enabled;
+      });
+      debouncedSave(() => get()._saveSettings());
+    },
+
     addRecentFile: (path) => {
       set((state) => {
         state.general.recentFiles = buildRecentFilesWith(path, state.general.recentFiles);

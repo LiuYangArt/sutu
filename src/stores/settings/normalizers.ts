@@ -487,6 +487,14 @@ export function mergeLoadedSettings(loaded: Partial<PersistedSettings>): {
       rightClickDragThresholdPx: clampRightClickDragThresholdPx(
         loaded.general.rightClickDragThresholdPx ?? defaults.general.rightClickDragThresholdPx
       ),
+      rightClickDragAdjustBrushSizeEnabled: normalizeBoolean(
+        loaded.general.rightClickDragAdjustBrushSizeEnabled,
+        defaults.general.rightClickDragAdjustBrushSizeEnabled
+      ),
+      rightClickDragAdjustBrushOpacityEnabled: normalizeBoolean(
+        loaded.general.rightClickDragAdjustBrushOpacityEnabled,
+        defaults.general.rightClickDragAdjustBrushOpacityEnabled
+      ),
     };
   }
 

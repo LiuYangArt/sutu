@@ -126,6 +126,8 @@ export interface GeneralSettings {
   selectionAutoFillEnabled: boolean;
   selectionAutoFillOpacity: number;
   rightClickDragThresholdPx: number;
+  rightClickDragAdjustBrushSizeEnabled: boolean;
+  rightClickDragAdjustBrushOpacityEnabled: boolean;
 }
 
 export type BrushPresetSelectionTool = 'brush' | 'eraser';
@@ -197,6 +199,8 @@ export interface SettingsState extends PersistedSettings {
   setSelectionAutoFillEnabled: (enabled: boolean) => void;
   setSelectionAutoFillOpacity: (opacity: number) => void;
   setRightClickDragThresholdPx: (value: number) => void;
+  setRightClickDragAdjustBrushSizeEnabled: (enabled: boolean) => void;
+  setRightClickDragAdjustBrushOpacityEnabled: (enabled: boolean) => void;
   addRecentFile: (path: string) => void;
   setRecentFiles: (paths: string[]) => void;
   removeRecentFile: (path: string) => void;

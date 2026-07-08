@@ -3,6 +3,8 @@ import {
   dispatchGlobalContextMenuOpened,
   subscribeGlobalContextMenuOpened,
 } from '@/utils/contextMenuBus';
+import { useSettingsStore } from '@/stores/settings';
+import { useToolStore } from '@/stores/tool';
 import { useRightPointerGestureSession } from './pointerGestureSession';
 import type { TemporaryLassoPointerHandlers } from '../selectionHandlerTypes';
 import {
@@ -80,6 +82,13 @@ export function useCanvasUiInteractions({
     y: 0,
   });
   const transformContextMenuRef = useRef<HTMLDivElement>(null);
+  const currentTool = useToolStore((state) => state.currentTool);
+  const rightClickDragAdjustBrushSizeEnabled = useSettingsStore(
+    (state) => state.general.rightClickDragAdjustBrushSizeEnabled
+  );
+  const rightClickDragAdjustBrushOpacityEnabled = useSettingsStore(
+    (state) => state.general.rightClickDragAdjustBrushOpacityEnabled
+  );
 
   const closeBrushQuickPanel = useCallback(() => {
     setBrushQuickPanelOpen(false);
@@ -240,13 +249,17 @@ export function useCanvasUiInteractions({
       const temporaryLassoMode = canOrbitSkysphere
         ? null
         : (resolveTemporaryLassoMode?.(event) ?? null);
+      const isBrushAdjustTool =
+        (currentTool === 'brush' || currentTool === 'eraser') &&
+        (rightClickDragAdjustBrushSizeEnabled || rightClickDragAdjustBrushOpacityEnabled);
       if (
         event.button === 2 &&
         (freeTransform.isActive ||
           isSelectionContextMenuTool ||
           isBrushQuickPanelTool ||
           canOrbitSkysphere ||
-          temporaryLassoMode !== null)
+          temporaryLassoMode !== null ||
+          isBrushAdjustTool)
       ) {
         event.preventDefault();
         rightPointerGesture.begin(event);
@@ -274,11 +287,14 @@ export function useCanvasUiInteractions({
       closeSelectionContextMenu,
       closeTransformContextMenu,
       canOrbitSkysphere,
+      currentTool,
       freeTransform.isActive,
       handlePointerDown,
       handleTouchGesturePointerDown,
       isBrushQuickPanelTool,
       isSelectionContextMenuTool,
+      rightClickDragAdjustBrushOpacityEnabled,
+      rightClickDragAdjustBrushSizeEnabled,
       resolveTemporaryLassoMode,
       rightPointerGesture,
       selectionContextMenu.open,

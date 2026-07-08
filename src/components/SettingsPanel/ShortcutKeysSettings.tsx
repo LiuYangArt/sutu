@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Download, RotateCcw, Upload, Plus, Check, X, Redo2 } from 'lucide-react';
 import { keyboardEventToBinding, uniqueNormalizedBindings } from '@/shortcuts/binding';
+import { RightClickDragBrushAdjustSettings } from './RightClickDragBrushAdjustSettings';
 import { RightClickDragThresholdSetting } from './RightClickDragThresholdSetting';
 import { useShortcutStore } from '@/shortcuts/store';
 import { useI18n } from '@/i18n';
@@ -330,6 +331,7 @@ export function ShortcutKeysSettings(): JSX.Element {
     <div className="settings-content shortcut-keys-settings">
       <h3 className="settings-section-title">{t('settings.tab.shortcutKeys')}</h3>
       <RightClickDragThresholdSetting />
+      <RightClickDragBrushAdjustSettings />
 
       <div className="settings-section">
         <label className="settings-label">{t('shortcutKeys.title')}</label>
