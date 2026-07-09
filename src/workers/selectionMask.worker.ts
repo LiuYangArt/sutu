@@ -51,8 +51,6 @@ type WorkerErrorResponse = {
 
 type WorkerResponse = BuildMaskResponse | CommitBooleanSelectionResponse | WorkerErrorResponse;
 
-type Point = { x: number; y: number };
-
 type LocalMask = {
   data: Uint8ClampedArray;
   originX: number;
@@ -60,79 +58,6 @@ type LocalMask = {
   width: number;
   height: number;
 };
-
-function perpendicularDistance(point: Point, lineStart: Point, lineEnd: Point): number {
-  let dx = lineEnd.x - lineStart.x;
-  let dy = lineEnd.y - lineStart.y;
-  const mag = Math.sqrt(dx * dx + dy * dy);
-  if (mag > 0) {
-    dx /= mag;
-    dy /= mag;
-  }
-
-  const pvx = point.x - lineStart.x;
-  const pvy = point.y - lineStart.y;
-  const pvdot = dx * pvx + dy * pvy;
-  const dsx = pvdot * dx;
-  const dsy = pvdot * dy;
-  const ax = pvx - dsx;
-  const ay = pvy - dsy;
-  return Math.sqrt(ax * ax + ay * ay);
-}
-
-function simplifyPath(points: Point[], tolerance: number): Point[] {
-  if (points.length <= 2) return points;
-
-  let maxDistance = 0;
-  let index = 0;
-  const end = points.length - 1;
-  for (let i = 1; i < end; i += 1) {
-    const d = perpendicularDistance(points[i]!, points[0]!, points[end]!);
-    if (d > maxDistance) {
-      index = i;
-      maxDistance = d;
-    }
-  }
-
-  if (maxDistance > tolerance) {
-    const left = simplifyPath(points.slice(0, index + 1), tolerance);
-    const right = simplifyPath(points.slice(index, end + 1), tolerance);
-    return [...left.slice(0, -1), ...right];
-  }
-  return [points[0]!, points[end]!];
-}
-
-function drawSmoothMaskPath(
-  ctx: OffscreenCanvasRenderingContext2D,
-  points: Point[],
-  closePath: boolean = true
-): void {
-  if (points.length < 3) {
-    if (points.length === 2) {
-      ctx.lineTo(points[1]!.x, points[1]!.y);
-    }
-    return;
-  }
-
-  const n = points.length;
-  const limit = closePath ? n : n - 1;
-  for (let i = 0; i < limit; i += 1) {
-    const p0 = points[i]!;
-    const p1 = points[(i + 1) % n]!;
-    const cpX = p0.x * 0.75 + p1.x * 0.25;
-    const cpY = p0.y * 0.75 + p1.y * 0.25;
-    const endX = p0.x * 0.25 + p1.x * 0.75;
-    const endY = p0.y * 0.25 + p1.y * 0.75;
-
-    if (i === 0) {
-      ctx.lineTo(p0.x, p0.y);
-    }
-    ctx.quadraticCurveTo(cpX, cpY, endX, endY);
-    if (!closePath && i === limit - 1) {
-      ctx.lineTo(p1.x, p1.y);
-    }
-  }
-}
 
 function ensureOffscreenCanvasCtor(): typeof OffscreenCanvas {
   const OffscreenCanvasCtor = (globalThis as { OffscreenCanvas?: typeof OffscreenCanvas })
@@ -188,39 +113,11 @@ function rasterizePathToLocalMask(
   const start = path[0];
   if (start) {
     ctx.moveTo(start.x - originX, start.y - originY);
-    let buffer: SelectionPoint[] = [
-      {
-        ...start,
-        x: start.x - originX,
-        y: start.y - originY,
-      },
-    ];
-
     for (let i = 1; i < path.length; i += 1) {
       const p = path[i];
       if (!p) continue;
-      const localPoint: SelectionPoint = {
-        ...p,
-        x: p.x - originX,
-        y: p.y - originY,
-      };
-      if (p.type === 'polygonal') {
-        if (buffer.length > 1) {
-          const simplified = simplifyPath(buffer, 1.5);
-          drawSmoothMaskPath(ctx, simplified, false);
-        }
-        ctx.lineTo(localPoint.x, localPoint.y);
-        buffer = [localPoint];
-      } else {
-        buffer.push(localPoint);
-      }
+      ctx.lineTo(p.x - originX, p.y - originY);
     }
-
-    if (buffer.length > 1) {
-      const simplified = simplifyPath(buffer, 1.5);
-      drawSmoothMaskPath(ctx, simplified, false);
-    }
-
     ctx.closePath();
     ctx.fill();
   }

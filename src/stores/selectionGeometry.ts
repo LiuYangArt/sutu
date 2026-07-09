@@ -1,5 +1,4 @@
 import { traceMaskToPaths } from '@/utils/selectionAlgorithms';
-import { simplifyPath, drawSmoothMaskPath } from '@/utils/pathSmoothing';
 
 export interface SelectionGeometryPoint {
   x: number;
@@ -62,41 +61,11 @@ export function pathToMask(
   const start = path[0];
   if (start) {
     ctx.moveTo(start.x - originX, start.y - originY);
-    let buffer: SelectionGeometryPoint[] = [
-      {
-        ...start,
-        x: start.x - originX,
-        y: start.y - originY,
-      },
-    ];
-
     for (let i = 1; i < path.length; i += 1) {
-      const point = path[i];
-      if (!point) continue;
-
-      const localPoint: SelectionGeometryPoint = {
-        ...point,
-        x: point.x - originX,
-        y: point.y - originY,
-      };
-
-      if (point.type === 'polygonal') {
-        if (buffer.length > 1) {
-          const simplified = simplifyPath(buffer, 1.5);
-          drawSmoothMaskPath(ctx, simplified, false);
-        }
-        ctx.lineTo(localPoint.x, localPoint.y);
-        buffer = [localPoint];
-      } else {
-        buffer.push(localPoint);
-      }
+      const p = path[i];
+      if (!p) continue;
+      ctx.lineTo(p.x - originX, p.y - originY);
     }
-
-    if (buffer.length > 1) {
-      const simplified = simplifyPath(buffer, 1.5);
-      drawSmoothMaskPath(ctx, simplified, false);
-    }
-
     ctx.closePath();
     ctx.fill();
   }
