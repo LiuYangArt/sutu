@@ -21,7 +21,6 @@ function seedI18n(): void {
           'toolbar.menu.title': 'Menu',
           'toolbar.menu.new': 'New',
           'toolbar.menu.newArtboard': 'New Artboard',
-          'toolbar.menu.newSkysphere': 'New Skysphere',
           'toolbar.skyspherePreview.toggle': 'Toggle skysphere preview',
           'toolbar.skyspherePreview.sphere': 'Show sphere preview',
           'toolbar.skyspherePreview.plane': 'Show plane canvas',
@@ -150,6 +149,7 @@ describe('Toolbar i18n rendering', () => {
     fireEvent.click(screen.getByTitle('Menu'));
 
     expect(screen.getByText('New')).toBeInTheDocument();
+    expect(screen.queryByText('New Skysphere')).not.toBeInTheDocument();
     expect(screen.getByText('Open')).toBeInTheDocument();
     expect(screen.getByText('Quick Export')).toBeInTheDocument();
     expect(screen.getByText('Settings')).toBeInTheDocument();

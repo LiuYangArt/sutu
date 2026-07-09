@@ -1,6 +1,6 @@
 import type { CustomSizePreset, NewFileOrientation } from '@/stores/settings';
 
-export type SizePresetGroup = 'paper' | 'device' | 'texture' | 'custom';
+export type SizePresetGroup = 'paper' | 'device' | 'texture' | 'skysphere' | 'custom';
 
 export interface SizePreset {
   id: string;
@@ -48,11 +48,16 @@ const TEXTURE_SIZE_PRESETS: ReadonlyArray<Omit<SizePreset, 'group' | 'isDefault'
   { id: 'texture-2k', name: 'Texture 2K', width: 2048, height: 2048 },
   { id: 'texture-4k', name: 'Texture 4K', width: 4096, height: 4096 },
 ];
+export const SKYSPHERE_SIZE_PRESETS: ReadonlyArray<Omit<SizePreset, 'group' | 'isDefault'>> = [
+  { id: 'skysphere-2048', name: 'Skysphere 2048 x 1024', width: 2048, height: 1024 },
+  { id: 'skysphere-4096', name: 'Skysphere 4096 x 2048', width: 4096, height: 2048 },
+];
 
 export const DEFAULT_SIZE_PRESETS: ReadonlyArray<SizePreset> = [
   ...mapDefaultPresets(PAPER_SIZE_PRESETS, 'paper'),
   ...mapDefaultPresets(DEVICE_SIZE_PRESETS, 'device'),
   ...mapDefaultPresets(TEXTURE_SIZE_PRESETS, 'texture'),
+  ...mapDefaultPresets(SKYSPHERE_SIZE_PRESETS, 'skysphere'),
 ];
 
 export function toOrientedSize(

@@ -117,18 +117,6 @@ const commandDefinitions: CommandDefinition[] = [
     },
   },
   {
-    id: 'file.newSkysphere',
-    titleKey: 'toolbar.menu.newSkysphere',
-    category: 'file',
-    contexts: ['global'],
-    visibility: 'user',
-    editablePolicy: 'allowInEditable',
-    defaultBindings: { windows: [], mac: [] },
-    run: () => {
-      getCommandWindow().__requestNewFile?.('skysphere');
-    },
-  },
-  {
     id: 'file.newArtboard',
     titleKey: 'toolbar.menu.newArtboard',
     category: 'file',

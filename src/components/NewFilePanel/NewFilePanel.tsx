@@ -12,6 +12,7 @@ import {
   buildAllSizePresets,
   findPresetMatchByDimensions,
   type SizePreset,
+  SKYSPHERE_SIZE_PRESETS,
   toOrientedPresetSize,
   resolveOrientationFromSize,
 } from './presets';
@@ -28,10 +29,17 @@ export interface NewFileCreateValues {
 }
 
 const UNMATCHED_PRESET_ID = '__custom_unmatched__';
-const SKYSPHERE_PRESETS = [
-  { id: 'skysphere-2048', width: 2048, height: 1024 },
-  { id: 'skysphere-4096', width: 4096, height: 2048 },
-] as const;
+const SKYSPHERE_PRESETS = SKYSPHERE_SIZE_PRESETS;
+
+function getDefaultSkyspherePreset(): (typeof SKYSPHERE_PRESETS)[number] {
+  const preset = SKYSPHERE_PRESETS[0];
+  if (!preset) {
+    throw new Error('[NewFilePanel] Missing skysphere size presets');
+  }
+  return preset;
+}
+
+const DEFAULT_SKYSPHERE_PRESET = getDefaultSkyspherePreset();
 
 interface NewFilePanelProps {
   isOpen: boolean;
@@ -69,6 +77,7 @@ export function NewFilePanel({
       paper: [],
       device: [],
       texture: [],
+      skysphere: [],
       custom: [],
     };
     for (const preset of allSizePresets) {
@@ -79,6 +88,7 @@ export function NewFilePanel({
   const paperPresets = groupedPresets.paper;
   const devicePresets = groupedPresets.device;
   const texturePresets = groupedPresets.texture;
+  const skyspherePresets = groupedPresets.skysphere;
   const customPresets = groupedPresets.custom;
 
   const [width, setWidth] = useState(String(defaultValues.width));
@@ -97,8 +107,8 @@ export function NewFilePanel({
     if (wasOpenRef.current) return;
     wasOpenRef.current = true;
 
-    const fallbackWidth = isSkysphereMode ? SKYSPHERE_PRESETS[0].width : defaultValues.width;
-    const fallbackHeight = isSkysphereMode ? SKYSPHERE_PRESETS[0].height : defaultValues.height;
+    const fallbackWidth = isSkysphereMode ? DEFAULT_SKYSPHERE_PRESET.width : defaultValues.width;
+    const fallbackHeight = isSkysphereMode ? DEFAULT_SKYSPHERE_PRESET.height : defaultValues.height;
     const nextWidth = isSkysphereMode
       ? fallbackWidth
       : Math.max(1, lastUsed.width || fallbackWidth);
@@ -116,7 +126,7 @@ export function NewFilePanel({
     setBackgroundPreset(lastUsed.backgroundPreset);
     setSelectedPresetId(
       isSkysphereMode
-        ? SKYSPHERE_PRESETS[0].id
+        ? DEFAULT_SKYSPHERE_PRESET.id
         : hasPresetId
           ? lastUsed.presetId
           : (initialMatch?.presetId ?? null)
@@ -191,7 +201,7 @@ export function NewFilePanel({
       backgroundPreset,
       presetId: selectedPresetId,
       orientation,
-      documentKind: mode,
+      documentKind: 'canvas',
     });
   }
 
@@ -214,6 +224,14 @@ export function NewFilePanel({
     const preset = findPresetById(presetId);
     if (!preset) return;
 
+    if (preset.group === 'skysphere') {
+      setWidth(String(preset.width));
+      setHeight(String(preset.height));
+      setSelectedPresetId(preset.id);
+      setOrientation('landscape');
+      return;
+    }
+
     const oriented = toOrientedPresetSize(preset, orientation);
     setWidth(String(oriented.width));
     setHeight(String(oriented.height));
@@ -227,6 +245,13 @@ export function NewFilePanel({
 
     const preset = findPresetById(selectedPresetId);
     if (!preset) return;
+
+    if (preset.group === 'skysphere') {
+      setOrientation('landscape');
+      setWidth(String(preset.width));
+      setHeight(String(preset.height));
+      return;
+    }
 
     const oriented = toOrientedPresetSize(preset, nextOrientation);
     setWidth(String(oriented.width));
@@ -348,6 +373,13 @@ export function NewFilePanel({
                     </optgroup>
                     <optgroup label={t('newFile.group.texture')}>
                       {texturePresets.map((preset) => (
+                        <option key={preset.id} value={preset.id}>
+                          {preset.name} ({preset.width} × {preset.height})
+                        </option>
+                      ))}
+                    </optgroup>
+                    <optgroup label={t('newFile.group.skysphere')}>
+                      {skyspherePresets.map((preset) => (
                         <option key={preset.id} value={preset.id}>
                           {preset.name} ({preset.width} × {preset.height})
                         </option>

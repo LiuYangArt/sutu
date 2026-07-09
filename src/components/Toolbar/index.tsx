@@ -33,7 +33,6 @@ import { useToastStore } from '@/stores/toast';
 import { useI18n } from '@/i18n';
 import { useShortcutLabel } from '@/shortcuts/store';
 import { isTauriRuntime } from '@/platform/runtime';
-import type { DocumentKind } from '@/stores/document';
 import type { CheckpointMenuSummary } from './WorkspaceCheckpointSubmenu';
 import { GradientToolIcon } from '@/components/common/GradientToolIcon';
 import { BrushToolbar } from './BrushToolbar';
@@ -201,11 +200,11 @@ export function AppMenu(): JSX.Element {
     await openWorkspaceCheckpoint(checkpointId);
   };
 
-  function handleNew(mode: DocumentKind = 'canvas'): void {
+  function handleNew(): void {
     setIsOpen(false);
     setActiveSubmenu('none');
-    const win = window as Window & { __requestNewFile?: (mode?: DocumentKind) => void };
-    win.__requestNewFile?.(mode);
+    const win = window as Window & { __requestNewFile?: () => void };
+    win.__requestNewFile?.();
   }
 
   const handleNewArtboard = async () => {
@@ -249,15 +248,10 @@ export function AppMenu(): JSX.Element {
 
       {isOpen && (
         <div className="menu-dropdown">
-          <button className="menu-item" onClick={() => handleNew('canvas')}>
+          <button className="menu-item" onClick={handleNew}>
             <FilePlus size={16} />
             <span>{t('toolbar.menu.new')}</span>
             <span className="shortcut">{shortcutNew}</span>
-          </button>
-
-          <button className="menu-item" onClick={() => handleNew('skysphere')}>
-            <FilePlus size={16} />
-            <span>{t('toolbar.menu.newSkysphere')}</span>
           </button>
 
           <button className="menu-item" onClick={() => void handleNewArtboard()}>

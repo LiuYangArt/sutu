@@ -54,6 +54,35 @@ describe('NewFilePanel', () => {
     expect(heightInput!).toHaveValue(3508);
   });
 
+  it('applies skysphere preset dimensions as a normal canvas preset', () => {
+    const handleCreate = vi.fn();
+    render(
+      <NewFilePanel
+        isOpen
+        onClose={() => {}}
+        defaultValues={{ width: 1000, height: 1000 }}
+        onCreate={handleCreate}
+      />
+    );
+
+    const presetSelect = screen.getAllByRole('combobox')[0];
+    const [widthInput, heightInput] = screen.getAllByRole('spinbutton');
+
+    fireEvent.change(presetSelect!, { target: { value: 'skysphere-4096' } });
+    expect(widthInput!).toHaveValue(4096);
+    expect(heightInput!).toHaveValue(2048);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+    expect(handleCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        width: 4096,
+        height: 2048,
+        presetId: 'skysphere-4096',
+        documentKind: 'canvas',
+      })
+    );
+  });
+
   it('applies texture preset dimensions from the texture group', () => {
     render(
       <NewFilePanel

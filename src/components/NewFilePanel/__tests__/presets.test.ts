@@ -11,6 +11,7 @@ describe('new file presets', () => {
     const a4 = DEFAULT_SIZE_PRESETS.find((preset) => preset.id === 'paper-a4');
     const p4k = DEFAULT_SIZE_PRESETS.find((preset) => preset.id === 'device-4k');
     const t2k = DEFAULT_SIZE_PRESETS.find((preset) => preset.id === 'texture-2k');
+    const skysphere2k = DEFAULT_SIZE_PRESETS.find((preset) => preset.id === 'skysphere-2048');
 
     expect(a4).toBeDefined();
     expect(a4?.width).toBe(2480);
@@ -24,6 +25,12 @@ describe('new file presets', () => {
     expect(t2k?.width).toBe(2048);
     expect(t2k?.height).toBe(2048);
     expect(t2k?.group).toBe('texture');
+
+    expect(skysphere2k).toBeDefined();
+    expect(skysphere2k?.name).toBe('Skysphere 2048 x 1024');
+    expect(skysphere2k?.width).toBe(2048);
+    expect(skysphere2k?.height).toBe(1024);
+    expect(skysphere2k?.group).toBe('skysphere');
   });
 
   it('applies preset orientation by swapping width and height when needed', () => {
