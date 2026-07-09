@@ -1,3 +1,4 @@
+import { decompressLz4PrependSize } from '@/utils/lz4';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/platform/adapter', () => ({
@@ -117,6 +118,55 @@ describe('buildRawSaveFrame', () => {
     expect(Array.from(blobs.slice(0, 16))).toEqual(Array.from(layerA));
     expect(Array.from(blobs.slice(16, 32))).toEqual(Array.from(layerB));
     expect(Array.from(blobs.slice(32, 48))).toEqual(Array.from(flattened));
+  });
+
+  it('marks compressed blobs as raw_rgba_lz4 when compression is smaller', () => {
+    const layerA = new Uint8ClampedArray(64).fill(7);
+    const layerB = new Uint8ClampedArray(64).fill(9);
+
+    const frame = buildRawSaveFrame(
+      {
+        path: 'C:/work/raw.psd',
+        format: 'psd',
+        workspaceCheckpoint: null,
+        project: sampleProject(),
+        layerImages: [
+          { layerId: 'layer-a', imageData: { data: layerA, width: 4, height: 4 } },
+          { layerId: 'layer-b', imageData: { data: layerB, width: 4, height: 4 } },
+        ],
+        flattenedImageData: null,
+      },
+      { compress: true }
+    );
+
+    const { header, blobs } = decodeFrame(frame);
+    expect(header.layerBlobs[0]).toMatchObject({ codec: 'raw_rgba_lz4', offset: 0 });
+    expect(header.layerBlobs[1]?.codec).toBe('raw_rgba_lz4');
+    const firstBlob = header.layerBlobs[0]!;
+    const compressed = blobs.slice(firstBlob.offset, firstBlob.offset + firstBlob.byteLength);
+    expect(Array.from(decompressLz4PrependSize(compressed))).toEqual(Array.from(layerA));
+  });
+
+  it('falls back to raw_rgba when compressed blobs are not smaller', () => {
+    const layerA = new Uint8ClampedArray(Array.from({ length: 16 }, (_, index) => index));
+
+    const frame = buildRawSaveFrame(
+      {
+        path: 'C:/work/raw.psd',
+        format: 'psd',
+        workspaceCheckpoint: null,
+        project: sampleProject(),
+        layerImages: [{ layerId: 'layer-a', imageData: { data: layerA, width: 2, height: 2 } }],
+        flattenedImageData: null,
+      },
+      { compress: true }
+    );
+
+    const { header, blobs } = decodeFrame(frame);
+    expect(header.layerBlobs).toEqual([
+      { layerId: 'layer-a', width: 2, height: 2, offset: 0, byteLength: 16, codec: 'raw_rgba' },
+    ]);
+    expect(Array.from(blobs)).toEqual(Array.from(layerA));
   });
 
   it('rejects image data whose byte length does not match RGBA dimensions', () => {

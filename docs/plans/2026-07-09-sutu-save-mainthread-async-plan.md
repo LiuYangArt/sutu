@@ -1,7 +1,14 @@
 # .sutu 保存主线程卡顿优化计划（异步化 + 提速）
 
 - 日期：2026-07-09
-- 状态：方案待评审（未实施）
+- 状态：已实施（见下方「实施结果」；A4/A5 因桌面恢复路径依赖整层快照，暂缓并入后续 .sutu 传输层改造）
+- 实施结果（2026-07-09，实机验证通过）：
+  - Phase A（.sutu 路径止血）：A1/A2/A3(改为 IndexedDB 按 dirty 子集写入)/A6 已完成。
+  - Phase P（PSD 路径，计划外新增）：manual save 的 workspace checkpoint 合并进 `save_project_v2` 单次 IPC；桌面 autosave 增加输入空闲门控（绘画中不触发）。
+  - Phase B（改为优先覆盖 PSD 手动保存）：新增 `save_project_v2_raw` 二进制帧命令（SUTB 帧：header JSON + raw RGBA/LZ4 blobs），前端跳过 PNG 编码与 JSON 内联像素，Rust 直接消费 raw 数据写 PSD，失败自动回退 JSON 路径；raw-vs-JSON 像素一致性 Rust 测试通过。
+  - Phase C：帧组装 + LZ4 压缩移入 Web Worker（零拷贝 transfer）；GPU 回读行拷贝按 4ms 预算分帧。
+  - 另修复 dev 模式性能失真：`src-tauri/Cargo.toml` dev profile 依赖包 `opt-level = 2`。
+  - codex 实施计划存档于 `.codex-plans/2026-07-09-save-*.md`。
 - 关联文档：
   - `docs/plans/2026-04-15-sutu-workspace-performance-refactor-plan.md`（codec 三层切分，本计划是其执行子集）
   - `docs/postmortem/2026-04-15-sutu-p25-workspace-benchmark.md`

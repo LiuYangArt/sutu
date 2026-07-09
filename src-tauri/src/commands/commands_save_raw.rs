@@ -206,7 +206,7 @@ fn attach_raw_blobs_to_project(
             rgba_bytes: blob_bytes[range].to_vec(),
             rgba_width: layer_blob.width,
             rgba_height: layer_blob.height,
-            rgba_codec: RASTER_CODEC_RAW_RGBA.to_string(),
+            rgba_codec: layer_blob.codec.clone(),
             offset_x: layer.offset_x,
             offset_y: layer.offset_y,
         });
@@ -233,7 +233,7 @@ fn attach_raw_blobs_to_project(
             rgba_bytes: blob_bytes[range].to_vec(),
             rgba_width: blob.width,
             rgba_height: blob.height,
-            rgba_codec: RASTER_CODEC_RAW_RGBA.to_string(),
+            rgba_codec: blob.codec.clone(),
         });
     }
 
@@ -249,15 +249,22 @@ fn validate_blob_range(
     blob_area_len: usize,
     label: &str,
 ) -> Result<Range<usize>, String> {
-    if codec != RASTER_CODEC_RAW_RGBA {
-        return Err(format!("Unsupported raw save codec for {label}: {codec}"));
-    }
     let expected_len = checked_rgba_len(width, height)
         .map_err(|error| format!("Invalid raw save dimensions for {label}: {error}"))?;
-    if byte_length != expected_len {
-        return Err(format!(
-            "Invalid raw save byte length for {label}: expected {expected_len}, got {byte_length}"
-        ));
+    match codec {
+        RASTER_CODEC_RAW_RGBA => {
+            if byte_length != expected_len {
+                return Err(format!(
+                    "Invalid raw save byte length for {label}: expected {expected_len}, got {byte_length}"
+                ));
+            }
+        }
+        RASTER_CODEC_RAW_RGBA_LZ4 => {
+            if byte_length == 0 {
+                return Err(format!("Invalid raw save byte length for {label}: got 0"));
+            }
+        }
+        _ => return Err(format!("Unsupported raw save codec for {label}: {codec}")),
     }
     let end = offset
         .checked_add(byte_length)
@@ -558,5 +565,137 @@ mod tests {
         assert!(parse_raw_save_frame(&frame)
             .unwrap_err()
             .contains("out of bounds"));
+    }
+
+    #[test]
+    fn raw_frame_psd_roundtrip_matches_png_json_path_pixels() {
+        let width = 64;
+        let height = 64;
+        let bottom = deterministic_rgba(width, height, 17);
+        let top = deterministic_rgba(width, height, 93);
+        let flattened = deterministic_rgba(width, height, 141);
+        let png_project = project_with_png_layers(
+            width,
+            height,
+            encode_test_png(&bottom, width, height),
+            encode_test_png(&top, width, height),
+            encode_test_png(&flattened, width, height),
+        );
+        let raw_project_shell = sample_project_for_size(width, height);
+        let bottom_len = bottom.len();
+        let top_len = top.len();
+        let mut blobs = Vec::new();
+        blobs.extend_from_slice(&bottom);
+        blobs.extend_from_slice(&top);
+        blobs.extend_from_slice(&flattened);
+        let header = json!({
+            "path": "F:/tmp/raw-save-e2e.psd",
+            "format": "psd",
+            "workspaceCheckpoint": null,
+            "project": raw_project_shell,
+            "layerBlobs": [
+                { "layerId": "bottom", "width": width, "height": height, "offset": 0, "byteLength": bottom_len, "codec": "raw_rgba" },
+                { "layerId": "top", "width": width, "height": height, "offset": bottom_len, "byteLength": top_len, "codec": "raw_rgba" }
+            ],
+            "flattenedBlob": { "width": width, "height": height, "offset": bottom_len + top_len, "byteLength": flattened.len(), "codec": "raw_rgba" }
+        });
+        let raw_project = parse_raw_save_frame(&make_frame(header, &blobs))
+            .unwrap()
+            .project;
+        let png_path = temp_psd_path("png-json");
+        let raw_path = temp_psd_path("raw-frame");
+
+        crate::core::formats::save_project_core(&png_path, FileFormat::Psd, &png_project).unwrap();
+        crate::core::formats::save_project_core(&raw_path, FileFormat::Psd, &raw_project).unwrap();
+        let png_loaded = crate::core::formats::load_project_core(&png_path).unwrap();
+        let raw_loaded = crate::core::formats::load_project_core(&raw_path).unwrap();
+
+        assert_loaded_pixels_match(&raw_loaded, &png_loaded);
+
+        let _ = std::fs::remove_file(png_path);
+        let _ = std::fs::remove_file(raw_path);
+    }
+
+    fn sample_project_for_size(width: u32, height: u32) -> ProjectDataCore {
+        let mut project = sample_project();
+        project.width = width;
+        project.height = height;
+        project
+    }
+
+    fn project_with_png_layers(
+        width: u32,
+        height: u32,
+        bottom_png: Vec<u8>,
+        top_png: Vec<u8>,
+        flattened_png: Vec<u8>,
+    ) -> ProjectDataCore {
+        let mut project = sample_project_for_size(width, height);
+        project.layers[0].layer_png_bytes = Some(bottom_png);
+        project.layers[1].layer_png_bytes = Some(top_png);
+        project.flattened_png_bytes = Some(flattened_png.clone());
+        project.thumbnail_png_bytes = Some(flattened_png);
+        project
+    }
+
+    fn deterministic_rgba(width: u32, height: u32, seed: u8) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(width as usize * height as usize * 4);
+        for y in 0..height {
+            for x in 0..width {
+                let n = ((x * 31 + y * 17 + seed as u32) % 251) as u8;
+                bytes.extend_from_slice(&[
+                    n,
+                    n.wrapping_mul(3).wrapping_add(seed),
+                    n.wrapping_mul(5).wrapping_add(11),
+                    96 + (n % 160),
+                ]);
+            }
+        }
+        bytes
+    }
+
+    fn encode_test_png(rgba: &[u8], width: u32, height: u32) -> Vec<u8> {
+        let image = RgbaImage::from_raw(width, height, rgba.to_vec()).unwrap();
+        let mut cursor = Cursor::new(Vec::new());
+        image.write_to(&mut cursor, ImageFormat::Png).unwrap();
+        cursor.into_inner()
+    }
+
+    fn temp_psd_path(label: &str) -> std::path::PathBuf {
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        std::env::temp_dir().join(format!("sutu_raw_save_{label}_{ts}.psd"))
+    }
+
+    fn assert_loaded_pixels_match(actual: &ProjectDataCore, expected: &ProjectDataCore) {
+        assert_eq!(actual.width, expected.width);
+        assert_eq!(actual.height, expected.height);
+        assert_eq!(actual.layers.len(), expected.layers.len());
+        for (actual_layer, expected_layer) in actual.layers.iter().zip(expected.layers.iter()) {
+            assert_eq!(actual_layer.name, expected_layer.name);
+            assert_eq!(
+                decode_loaded_layer_rgba(actual_layer),
+                decode_loaded_layer_rgba(expected_layer)
+            );
+        }
+        assert_eq!(
+            decode_png_rgba(actual.flattened_png_bytes.as_deref().unwrap()),
+            decode_png_rgba(expected.flattened_png_bytes.as_deref().unwrap())
+        );
+    }
+
+    fn decode_loaded_layer_rgba(layer: &LayerDataCore) -> Vec<u8> {
+        let payload = layer.raster_payload.as_ref().unwrap();
+        assert_eq!(payload.rgba_codec, RASTER_CODEC_RAW_RGBA_LZ4);
+        lz4_flex::decompress_size_prepended(&payload.rgba_bytes).unwrap()
+    }
+
+    fn decode_png_rgba(bytes: &[u8]) -> Vec<u8> {
+        image::load_from_memory_with_format(bytes, ImageFormat::Png)
+            .unwrap()
+            .to_rgba8()
+            .into_raw()
     }
 }

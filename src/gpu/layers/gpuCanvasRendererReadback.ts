@@ -2,7 +2,7 @@ import type { Rect } from '@/utils/strokeBuffer';
 import {
   buildExportChunkRects,
   computeReadbackBytesPerRow,
-  copyMappedRowsToImageData,
+  copyMappedRowsToImageDataChunked,
   normalizeExportChunkSize,
 } from './exportReadback';
 import { GpuLayerStore, type TileCoord, type TileRect } from './GpuLayerStore';
@@ -266,7 +266,7 @@ async function readbackTextureRectToImageData(
     ctx.device.queue.submit([encoder.finish()]);
     await readbackBuffer.mapAsync(GPUMapMode.READ);
     const mapped = new Uint8Array(readbackBuffer.getMappedRange());
-    copyMappedRowsToImageData({
+    await copyMappedRowsToImageDataChunked({
       mapped,
       bytesPerRow,
       width: rect.width,
