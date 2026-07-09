@@ -26,8 +26,15 @@ interface PersistedArtboardObjectRecord {
   updatedAtMs: number;
 }
 
+export interface SaveRuntimeBoardOptions {
+  managedSnapshotItemIdsToPersist?: readonly string[];
+}
+
 export interface ArtboardWorkspaceRepo {
-  saveRuntimeBoard(state: ArtboardRuntimeBoardState): Promise<ArtboardRuntimeBoardState>;
+  saveRuntimeBoard(
+    state: ArtboardRuntimeBoardState,
+    options?: SaveRuntimeBoardOptions
+  ): Promise<ArtboardRuntimeBoardState>;
   loadRuntimeBoard(boardId: string): Promise<ArtboardRuntimeBoardState>;
   loadManagedObjectSnapshot(objectId: string): Promise<ProjectDataV2 | null>;
   deleteManagedObject(objectId: string): Promise<void>;
@@ -114,7 +121,10 @@ function createPreviewEntry(args: {
 }
 
 export const idbArtboardWorkspaceRepo: ArtboardWorkspaceRepo = {
-  async saveRuntimeBoard(state) {
+  async saveRuntimeBoard(state, options) {
+    const managedSnapshotItemIdsToPersist = options?.managedSnapshotItemIdsToPersist
+      ? new Set(options.managedSnapshotItemIdsToPersist)
+      : null;
     const db = await openArtboardWorkspaceDb();
     const transaction = db.transaction([BOARDS_STORE, OBJECTS_STORE], 'readwrite');
     const boardsStore = transaction.objectStore(BOARDS_STORE);
@@ -129,6 +139,9 @@ export const idbArtboardWorkspaceRepo: ArtboardWorkspaceRepo = {
 
     for (const item of normalizedBoard.items) {
       if (item.source.ownership !== 'managed' || !item.source.webObjectId) {
+        continue;
+      }
+      if (managedSnapshotItemIdsToPersist && !managedSnapshotItemIdsToPersist.has(item.id)) {
         continue;
       }
       const snapshot = state.managedSnapshots[item.id];

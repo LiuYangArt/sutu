@@ -248,6 +248,35 @@ function resolveManagedSnapshotIds(options?: SaveDesktopBoardRuntimeOptions): Se
   ]);
 }
 
+const BASE64_JSON_EXPANSION_RATIO = 4 / 3;
+const INLINE_NUMBER_ARRAY_JSON_BYTES_PER_BYTE = 4;
+const REQUEST_JSON_METADATA_ESTIMATE_BYTES = 16 * 1024;
+
+function estimateRequestJsonBytes(args: {
+  previewPayloads: Pick<SutuSavePayloadBenchmark, 'decodedPreviewBytes'>;
+  managedStats: Pick<
+    SutuSavePayloadBenchmark,
+    'managedLayerBytes' | 'thumbnailBytes' | 'flattenedBytes'
+  >;
+  dirtyTilePayloadStats: Pick<SutuSavePayloadBenchmark, 'dirtyTilePayloadBytes'>;
+}): number {
+  const previewBase64Bytes = Math.ceil(
+    args.previewPayloads.decodedPreviewBytes * BASE64_JSON_EXPANSION_RATIO
+  );
+  const managedInlineBytes =
+    (args.managedStats.managedLayerBytes +
+      args.managedStats.thumbnailBytes +
+      args.managedStats.flattenedBytes) *
+    INLINE_NUMBER_ARRAY_JSON_BYTES_PER_BYTE;
+
+  return (
+    previewBase64Bytes +
+    managedInlineBytes +
+    args.dirtyTilePayloadStats.dirtyTilePayloadBytes +
+    REQUEST_JSON_METADATA_ESTIMATE_BYTES
+  );
+}
+
 export function buildSutuBoardSaveRequest(args: {
   state: ArtboardRuntimeBoardState;
   targetPath: string;
@@ -298,7 +327,11 @@ export function buildSutuBoardSaveRequest(args: {
     dirtyItemIds: Array.from(dirtyManagedIds),
     dirtyPreviewItemIds: Array.from(dirtyPreviewIds),
   };
-  const requestJsonBytes = new TextEncoder().encode(JSON.stringify(request)).length;
+  const requestJsonBytes = estimateRequestJsonBytes({
+    previewPayloads,
+    managedStats,
+    dirtyTilePayloadStats,
+  });
 
   return {
     request,
@@ -317,6 +350,7 @@ export function buildSutuBoardSaveRequest(args: {
       dirtyTilePayloadLayerCount: dirtyTilePayloadStats.dirtyTilePayloadLayerCount,
       dirtyTilePayloadCount: dirtyTilePayloadStats.dirtyTilePayloadCount,
       dirtyTilePayloadBytes: dirtyTilePayloadStats.dirtyTilePayloadBytes,
+      // Estimated from component payload sizes to avoid stringifying the full save request.
       requestJsonBytes,
     },
   };

@@ -65,8 +65,12 @@ import {
   type ArtboardPersistTrigger,
 } from '@/artboard/persistQueue';
 import { clearArtboardAutosaveTimer, scheduleArtboardAutosave } from '@/artboard/storeAutosave';
+import { getDirtySaveDesktopBoardRuntimeOptions } from '@/artboard/desktopSaveOptions';
+import {
+  createWebRuntimeBoardState,
+  resolveWebRuntimeSaveOptions,
+} from '@/artboard/webRuntimeSave';
 import { resolveSutuCheckpointReason } from '@/artboard/sutuCheckpointPreference';
-
 import { type CachedDesktopCanvasProjectData } from '@/artboard/snapshotCache';
 
 import {
@@ -77,7 +81,6 @@ import {
 } from '@/artboard/storeUtils';
 const DESKTOP_BOARD_FILE_NAME = 'untitled-artboard.sutu';
 const DESKTOP_BOARD_FILE_FILTERS = [{ name: 'Sutu Workspace', extensions: ['sutu'] }];
-
 interface WorkspaceSize {
   width: number;
   height: number;
@@ -90,7 +93,6 @@ interface ArtboardCreateCanvasOptions {
   presetId: string | null;
   orientation: NewFileOrientation;
 }
-
 type ArtboardSaveTrigger = ArtboardPersistTrigger;
 interface ArtboardState {
   appMode: AppMode;
@@ -347,19 +349,18 @@ async function persistCurrentBoardStateNow(
   });
   set({ isSaving: true });
   try {
-    let runtimeBoard = await saveWebBoardRuntime({
-      board: state.currentBoard,
-      boardPath: state.currentBoardPath,
-      isBoardTempPath: false,
-      previews: Object.fromEntries(
-        Object.entries(state.persistedPreviewDataUrls).map(([itemId, dataUrl]) => [
-          itemId,
-          { itemId, dataUrl },
-        ])
-      ),
-      managedSnapshots: state.managedSnapshots,
-      sutuSession: null,
-    });
+    let runtimeBoard = await saveWebBoardRuntime(
+      createWebRuntimeBoardState({
+        board: state.currentBoard,
+        boardPath: state.currentBoardPath,
+        persistedPreviewDataUrls: state.persistedPreviewDataUrls,
+        managedSnapshots: state.managedSnapshots,
+      }),
+      resolveWebRuntimeSaveOptions({
+        writeMode,
+        dirtyManagedItemIds: state.dirtyManagedItemIds,
+      })
+    );
 
     let exportedBoardPath = state.currentBoardPath;
     let exportedSutuSession = null;
@@ -389,6 +390,10 @@ async function persistCurrentBoardStateNow(
         return false;
       }
 
+      const explicitSaveWriteMode: Exclude<ArtboardDesktopSnapshotWriteMode, 'none'> =
+        saveAs === true || shouldPrompt === true || targetPath !== state.currentBoardPath
+          ? 'all'
+          : 'dirty';
       const isSutuTarget = isSutuBoardPath(targetPath);
       const checkpointReason = resolveSutuCheckpointReason({
         isSutuTarget,
@@ -405,8 +410,9 @@ async function persistCurrentBoardStateNow(
         targetPath,
         false,
         {
-          managedSnapshotWriteMode: 'all',
-          previewWriteMode: 'all',
+          managedSnapshotWriteMode: explicitSaveWriteMode,
+          previewWriteMode: explicitSaveWriteMode,
+          ...getDirtySaveDesktopBoardRuntimeOptions(state),
           checkpointReason,
           keepCheckpointCount: useSettingsStore.getState().general.desktopWorkspaceCheckpointLimit,
         }

@@ -488,10 +488,15 @@ export async function importDesktopBoardRuntimeToWorkspace(
   };
 }
 
+export interface SaveWebBoardRuntimeOptions {
+  managedSnapshotItemIdsToPersist?: readonly string[];
+}
+
 export async function saveWebBoardRuntime(
-  state: ArtboardRuntimeBoardState
+  state: ArtboardRuntimeBoardState,
+  options?: SaveWebBoardRuntimeOptions
 ): Promise<ArtboardRuntimeBoardState> {
-  return await idbArtboardWorkspaceRepo.saveRuntimeBoard(state);
+  return await idbArtboardWorkspaceRepo.saveRuntimeBoard(state, options);
 }
 
 export async function loadWebBoardRuntime(boardId: string): Promise<ArtboardRuntimeBoardState> {

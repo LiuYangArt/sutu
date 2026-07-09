@@ -152,6 +152,7 @@ function renderThumbnailCanvas(sourceCanvas: HTMLCanvasElement): HTMLCanvasEleme
   return thumbnailCanvas;
 }
 const SUTU_DIRTY_TILE_SIZE = CANVAS_DIRTY_TILE_SIZE;
+const TILE_READ_SLICE_BUDGET_MS = 6;
 
 function readLayerTileRgbaPayload(args: {
   ctx: CanvasRenderingContext2D;
@@ -774,13 +775,25 @@ export function useGlobalExports({
       if (!layer) {
         return [];
       }
-      return tiles.map((tile) =>
-        readLayerTileRgbaPayload({
-          ctx: layer.ctx,
-          canvas: layer.canvas,
-          tile,
-        })
-      );
+      const payloads: ArtboardManagedDirtyTileRasterPayload[] = [];
+      let sliceStart = performance.now();
+
+      for (const tile of tiles) {
+        payloads.push(
+          readLayerTileRgbaPayload({
+            ctx: layer.ctx,
+            canvas: layer.canvas,
+            tile,
+          })
+        );
+
+        if (performance.now() - sliceStart > TILE_READ_SLICE_BUDGET_MS) {
+          await waitForAnimationFrame();
+          sliceStart = performance.now();
+        }
+      }
+
+      return payloads;
     };
 
     win.__getLayerBitmapRevision = (layerId: string): number | undefined => {

@@ -28,6 +28,35 @@ function createSnapshot(overrides?: Partial<ProjectDataV2>): ProjectDataV2 {
 }
 
 function createRuntimeBoardState(): ArtboardRuntimeBoardState {
+  const item1: ArtboardRuntimeBoardState['board']['items'][number] = {
+    id: 'item-1',
+    kind: 'canvas',
+    name: 'Canvas 1',
+    source: {
+      ownership: 'managed',
+      runtime: 'desktop-file',
+      format: 'ora',
+    },
+    documentSize: { width: 640, height: 360, dpi: 72 },
+    transform: { x: 10, y: 20, scale: 1 },
+    preview: {
+      cacheKey: 'preview-1',
+      width: 640,
+      height: 360,
+      updatedAtMs: 1,
+      sourceVersion: null,
+    },
+  };
+  const item2: ArtboardRuntimeBoardState['board']['items'][number] = {
+    ...item1,
+    id: 'item-2',
+    name: 'Canvas 2',
+    preview: {
+      ...item1.preview,
+      cacheKey: 'preview-2',
+    },
+  };
+
   return {
     board: {
       version: 1,
@@ -35,27 +64,7 @@ function createRuntimeBoardState(): ArtboardRuntimeBoardState {
       title: 'Runtime Board',
       viewport: { scale: 1, offsetX: 0, offsetY: 0 },
       storageKind: 'desktop-file',
-      items: [
-        {
-          id: 'item-1',
-          kind: 'canvas',
-          name: 'Canvas 1',
-          source: {
-            ownership: 'managed',
-            runtime: 'desktop-file',
-            format: 'ora',
-          },
-          documentSize: { width: 640, height: 360, dpi: 72 },
-          transform: { x: 10, y: 20, scale: 1 },
-          preview: {
-            cacheKey: 'preview-1',
-            width: 640,
-            height: 360,
-            updatedAtMs: 1,
-            sourceVersion: null,
-          },
-        },
-      ],
+      items: [item1, item2],
       lastOpenedItemId: 'item-1',
       snapEnabled: true,
       gridEnabled: true,
@@ -66,9 +75,11 @@ function createRuntimeBoardState(): ArtboardRuntimeBoardState {
     isBoardTempPath: false,
     previews: {
       'item-1': { itemId: 'item-1', dataUrl: 'data:image/png;base64,AAA=' },
+      'item-2': { itemId: 'item-2', dataUrl: 'data:image/png;base64,BBB=' },
     },
     managedSnapshots: {
       'item-1': createSnapshot(),
+      'item-2': createSnapshot({ width: 800 }),
     },
     sutuSession: null,
   };
@@ -101,6 +112,36 @@ describe('artboardWorkspaceRepo', () => {
     await idbArtboardWorkspaceRepo.deleteManagedObject(objectId);
 
     expect(await idbArtboardWorkspaceRepo.loadManagedObjectSnapshot(objectId)).toBeNull();
+  });
+
+  it('persists only the requested managed snapshot subset without deleting existing objects', async () => {
+    const saved = await idbArtboardWorkspaceRepo.saveRuntimeBoard(createRuntimeBoardState());
+    const item1ObjectId = saved.board.items[0]?.source.webObjectId;
+    const item2ObjectId = saved.board.items[1]?.source.webObjectId;
+    if (!item1ObjectId || !item2ObjectId) {
+      throw new Error('expected saved object ids');
+    }
+
+    const nextRuntimeBoard: ArtboardRuntimeBoardState = {
+      ...saved,
+      managedSnapshots: {
+        'item-1': createSnapshot({ width: 700 }),
+        'item-2': createSnapshot({ width: 900 }),
+      },
+    };
+    const returned = await idbArtboardWorkspaceRepo.saveRuntimeBoard(nextRuntimeBoard, {
+      managedSnapshotItemIdsToPersist: ['item-1'],
+    });
+
+    expect(await idbArtboardWorkspaceRepo.loadManagedObjectSnapshot(item1ObjectId)).toEqual(
+      createSnapshot({ width: 700 })
+    );
+    expect(await idbArtboardWorkspaceRepo.loadManagedObjectSnapshot(item2ObjectId)).toEqual(
+      createSnapshot({ width: 800 })
+    );
+    expect(returned.managedSnapshots['item-1']).toEqual(createSnapshot({ width: 700 }));
+    expect(returned.managedSnapshots['item-2']).toEqual(createSnapshot({ width: 900 }));
+    expect(returned.previews).toBe(nextRuntimeBoard.previews);
   });
 
   it('throws when a workspace board does not exist', async () => {
