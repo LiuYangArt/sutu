@@ -41,6 +41,7 @@ fn sample_project(seed: u8) -> ProjectDataCore {
             layer_png_bytes: Some(make_png_bytes(seed, 2, 3, 255)),
             legacy_image_data_base64: None,
         }],
+        flattened_raster_payload: None,
         flattened_png_bytes: Some(make_png_bytes(seed, 9, 9, 255)),
         thumbnail_png_bytes: Some(make_png_bytes(seed, 4, 4, 255)),
         legacy_flattened_image_base64: None,

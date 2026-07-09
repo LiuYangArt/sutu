@@ -16,6 +16,10 @@ use crate::pattern::{
     self, AddPatternFromBrushResult, ImportResult as PatternImportResult, PatternMode,
     PatternResource,
 };
+use crate::workspace::{
+    save_workspace_checkpoint as save_workspace_checkpoint_impl, WorkspaceCheckpointReason,
+    WorkspaceCheckpointSaveRequest,
+};
 use serde::Deserialize;
 use std::fs;
 use std::path::Path;
@@ -33,6 +37,32 @@ pub struct PointerEventPayload {
     pub pointer_id: Option<u32>,
     pub phase: Option<InputPhase>,
     pub device_time_us: Option<u64>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceCheckpointOptions {
+    pub reason: WorkspaceCheckpointReason,
+    pub source_file_path: Option<String>,
+    pub source_format_hint: Option<FileFormat>,
+    #[serde(default)]
+    pub clear_recoverable: bool,
+    #[serde(default)]
+    pub keep_autosave_count: Option<u32>,
+}
+
+pub(crate) fn build_workspace_checkpoint_request(
+    project: ProjectDataCore,
+    options: WorkspaceCheckpointOptions,
+) -> WorkspaceCheckpointSaveRequest {
+    WorkspaceCheckpointSaveRequest {
+        project,
+        reason: options.reason,
+        source_file_path: options.source_file_path,
+        source_format_hint: options.source_format_hint,
+        clear_recoverable: options.clear_recoverable,
+        keep_autosave_count: options.keep_autosave_count,
+    }
 }
 
 #[tauri::command]
@@ -194,7 +224,7 @@ pub async fn save_project(
     project: ProjectData,
 ) -> Result<FileOperationResult, String> {
     let project_core = project_legacy_to_core(&project)?;
-    save_project_v2(path, format, project_core).await
+    save_project_v2(path, format, project_core, None).await
 }
 
 #[tauri::command]
@@ -202,13 +232,24 @@ pub async fn save_project_v2(
     path: String,
     format: FileFormat,
     project: ProjectDataCore,
+    workspace_checkpoint: Option<WorkspaceCheckpointOptions>,
 ) -> Result<FileOperationResult, String> {
     tracing::info!("Saving project to: {} (format: {:?})", path, format);
 
     let save_path = path.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         let path_ref = Path::new(&save_path);
-        crate::core::formats::save_project_core(path_ref, format, &project)
+        crate::core::formats::save_project_core(path_ref, format, &project)?;
+        if let Some(options) = workspace_checkpoint {
+            let request = build_workspace_checkpoint_request(project, options);
+            if let Err(error) = save_workspace_checkpoint_impl(request) {
+                tracing::warn!(
+                    "Failed to sync desktop workspace after manual save: {}",
+                    error
+                );
+            }
+        }
+        Ok::<(), crate::core::errors::CoreError>(())
     })
     .await
     .map_err(|error| error.to_string())?;

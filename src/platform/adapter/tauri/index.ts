@@ -102,7 +102,7 @@ export const tauriPlatformAdapter: PlatformAdapter = {
   runtime: 'tauri',
 
   command: {
-    invoke: async <T>(command: string, args?: Record<string, unknown>) =>
+    invoke: async <T>(command: string, args?: Record<string, unknown> | Uint8Array) =>
       tauriInvoke<T>(command, args),
     listen: async <T>(
       eventName: string,

@@ -71,6 +71,7 @@ pub(crate) fn load_psd_project_from_bytes(
         height,
         dpi: 72,
         layers,
+        flattened_raster_payload: None,
         flattened_png_bytes,
         thumbnail_png_bytes: None,
         legacy_flattened_image_base64: None,

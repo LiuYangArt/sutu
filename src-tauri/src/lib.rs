@@ -255,6 +255,7 @@ pub fn run() {
             // File operations
             commands::save_project,
             commands::save_project_v2,
+            commands::save_project_v2_raw,
             commands::load_project,
             commands::load_project_v2,
             commands::log_frontend_event,

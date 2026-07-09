@@ -533,6 +533,7 @@ pub(crate) fn load_ora_project_from_bytes(
         height,
         dpi: 72,
         layers,
+        flattened_raster_payload: None,
         flattened_png_bytes: None,
         thumbnail_png_bytes,
         legacy_flattened_image_base64: None,

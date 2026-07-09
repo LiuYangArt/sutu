@@ -7,7 +7,9 @@ mod raster_payload;
 mod timing;
 
 pub use benchmark::{generate_session_id, BackendBenchmark};
-pub use contracts::{LayerDataCore, LayerRasterPayloadCore, ProjectDataCore};
+pub use contracts::{
+    LayerDataCore, LayerRasterPayloadCore, ProjectDataCore, ProjectFlattenedRasterPayloadCore,
+};
 pub use error::CoreError;
 use serde::{Deserialize, Serialize};
 
@@ -183,6 +185,7 @@ mod tests {
                     legacy_image_data_base64: None,
                 },
             ],
+            flattened_raster_payload: None,
             flattened_png_bytes: Some(make_png_bytes(200, 200, 200, 255)),
             thumbnail_png_bytes: Some(make_png_bytes(200, 200, 200, 255)),
             legacy_flattened_image_base64: None,

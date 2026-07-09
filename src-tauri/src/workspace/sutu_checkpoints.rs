@@ -715,6 +715,7 @@ fn load_checkpoint_snapshot(
         dpi: dpi as u32,
         layers: load_checkpoint_layers(connection, checkpoint_id, item_id)?,
         thumbnail_png_bytes: load_blob_bytes(connection, thumbnail_blob_id.as_deref())?,
+        flattened_raster_payload: None,
         flattened_png_bytes: load_blob_bytes(connection, flattened_blob_id.as_deref())?,
         legacy_thumbnail_base64: None,
         legacy_flattened_image_base64: None,

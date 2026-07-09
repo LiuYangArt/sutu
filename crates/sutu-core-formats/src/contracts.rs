@@ -34,12 +34,23 @@ pub struct LayerDataCore {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ProjectFlattenedRasterPayloadCore {
+    pub rgba_bytes: Vec<u8>,
+    pub rgba_width: u32,
+    pub rgba_height: u32,
+    pub rgba_codec: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ProjectDataCore {
     pub width: u32,
     pub height: u32,
     pub dpi: u32,
     pub layers: Vec<LayerDataCore>,
     pub flattened_png_bytes: Option<Vec<u8>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flattened_raster_payload: Option<ProjectFlattenedRasterPayloadCore>,
     pub thumbnail_png_bytes: Option<Vec<u8>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub legacy_flattened_image_base64: Option<String>,

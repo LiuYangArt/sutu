@@ -102,6 +102,14 @@ strip = true
 [profile.dev]
 incremental = true
 
+# Optimize dependencies and the formats crate in dev builds so image
+# encode/decode (PSD/PNG) performance is representative of release.
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.dev.package.sutu-core-formats]
+opt-level = 2
+
 [lints.clippy]
 unwrap_used = "warn"
 expect_used = "warn"

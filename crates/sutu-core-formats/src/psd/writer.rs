@@ -4,7 +4,7 @@ use super::types::{
     ChannelInfo, ImageResourceId, LayerFlags, PreparedChannel, PreparedLayer, PsdHeader,
     ResolutionInfo,
 };
-use crate::raster_payload::decode_layer_image_for_export;
+use crate::raster_payload::{decode_flattened_raster_image, decode_layer_image_for_export};
 use crate::{CoreError, LayerDataCore, ProjectDataCore};
 use byteorder::{BigEndian, WriteBytesExt};
 use image::{ImageFormat, RgbaImage};
@@ -408,6 +408,12 @@ fn write_composite_rle_rgba<W: Write>(
 }
 
 fn create_composite_core(project: &ProjectDataCore) -> Result<RgbaImage, CoreError> {
+    if let Some(flattened_payload) = project.flattened_raster_payload.as_ref() {
+        let flattened = decode_flattened_raster_image(flattened_payload)?;
+        if flattened.width() == project.width && flattened.height() == project.height {
+            return Ok(flattened);
+        }
+    }
     if let Some(flattened_png_bytes) = project.flattened_png_bytes.as_deref() {
         let flattened = decode_png_bytes(flattened_png_bytes)?;
         if flattened.width() == project.width && flattened.height() == project.height {

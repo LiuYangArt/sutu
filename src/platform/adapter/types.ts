@@ -123,7 +123,7 @@ export interface PathAdapter {
 }
 
 export interface CommandAdapter {
-  invoke<T>(command: string, args?: Record<string, unknown>): Promise<T>;
+  invoke<T>(command: string, args?: Record<string, unknown> | Uint8Array): Promise<T>;
   listen<T>(
     eventName: string,
     handler: (event: PlatformEvent<T>) => void | Promise<void>

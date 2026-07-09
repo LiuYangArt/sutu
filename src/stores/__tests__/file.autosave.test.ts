@@ -37,7 +37,7 @@ vi.mock('@/platform/adapter', () => ({
 }));
 
 import { useDocumentStore } from '../document';
-import { useFileStore } from '../file';
+import { AUTOSAVE_INPUT_IDLE_MS, useFileStore } from '../file';
 import { useSettingsStore } from '../settings';
 import { useToastStore } from '../toast';
 import { loadPersistedWebCanvasDraft, persistWebCanvasDraft } from '../webCanvasDraftPersistence';
@@ -46,7 +46,9 @@ import type { Layer } from '../document';
 type ExportWindow = Window & {
   __getThumbnailBytes?: () => Promise<number[] | undefined>;
   __getFlattenedImageBytes?: () => Promise<number[] | undefined>;
+  __getFlattenedImageDataRaw?: () => Promise<ImageData | null>;
   __getLayerImageBytes?: (layerId: string) => Promise<number[] | undefined>;
+  __getLayerImageDataRaw?: (layerId: string) => Promise<ImageData | null>;
   __getLayerBitmapRevision?: (layerId: string) => number | undefined;
   __prepareCanvasSnapshot?: () => Promise<void>;
 };
@@ -509,6 +511,33 @@ describe('file store autosave and startup restore', () => {
     expect(useDocumentStore.getState().isDirty).toBe(true);
   });
 
+  it('skips desktop autosave while paint input is active or recently ended', async () => {
+    const nowSpy = vi.spyOn(Date, 'now');
+    useDocumentStore.setState({
+      isDirty: true,
+      filePath: 'C:/work/project.psd',
+      fileFormat: 'psd',
+    });
+
+    try {
+      nowSpy.mockReturnValue(10_000);
+      useFileStore.getState().setWebDraftStrokeActive(true);
+      await expect(useFileStore.getState().runAutoSaveTick()).resolves.toBe(false);
+      expect(getInvokeCalls('save_workspace_checkpoint').length).toBe(0);
+
+      useFileStore.getState().setWebDraftStrokeActive(false);
+      nowSpy.mockReturnValue(10_000 + AUTOSAVE_INPUT_IDLE_MS - 1);
+      await expect(useFileStore.getState().runAutoSaveTick()).resolves.toBe(false);
+      expect(getInvokeCalls('save_workspace_checkpoint').length).toBe(0);
+
+      nowSpy.mockReturnValue(10_000 + AUTOSAVE_INPUT_IDLE_MS);
+      await expect(useFileStore.getState().runAutoSaveTick()).resolves.toBe(true);
+      expect(getInvokeCalls('save_workspace_checkpoint').length).toBe(1);
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
   it('force saves a clean desktop canvas for exit recovery', async () => {
     useDocumentStore.setState({
       width: 777,
@@ -849,6 +878,112 @@ describe('file store autosave and startup restore', () => {
     ]);
   });
 
+  it('saves desktop PSD through raw IPC without calling JSON save', async () => {
+    dialogMocks.save.mockResolvedValue('C:/work/raw.psd');
+    const layerRaw = new ImageData(new Uint8ClampedArray([1, 2, 3, 4]), 1, 1);
+    const flattenedRaw = new ImageData(new Uint8ClampedArray([5, 6, 7, 8]), 1, 1);
+    const exportWindow = window as ExportWindow;
+    exportWindow.__getLayerImageDataRaw = vi.fn().mockResolvedValue(layerRaw);
+    exportWindow.__getFlattenedImageDataRaw = vi.fn().mockResolvedValue(flattenedRaw);
+    const getLayerImageBytesMock = vi.fn().mockResolvedValue([9, 9, 9]);
+    exportWindow.__getLayerImageBytes =
+      getLayerImageBytesMock as ExportWindow['__getLayerImageBytes'];
+    useDocumentStore.setState({
+      width: 1,
+      height: 1,
+      dpi: 72,
+      layers: [DEFAULT_RASTER_LAYER],
+      activeLayerId: 'layer_1',
+      selectedLayerIds: ['layer_1'],
+      layerSelectionAnchorId: 'layer_1',
+      filePath: null,
+      fileFormat: null,
+      isDirty: true,
+    });
+    coreMocks.invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === 'save_project_v2_raw') return { success: true, path: 'C:/work/raw.psd' };
+      if (cmd === 'delete_file_if_exists') return null;
+      throw new Error(`Unexpected invoke: ${cmd}`);
+    });
+
+    const saved = await useFileStore.getState().save(false);
+
+    expect(saved).toBe(true);
+    expect(getInvokeCalls('save_project_v2_raw').length).toBe(1);
+    expect(getInvokeCalls('save_project_v2').length).toBe(0);
+    expect(getLayerImageBytesMock).not.toHaveBeenCalled();
+    const rawFrame = getInvokeCalls('save_project_v2_raw')[0]?.[1];
+    expect(rawFrame).toBeInstanceOf(Uint8Array);
+    const headerLength =
+      ((rawFrame as Uint8Array)[8] ?? 0) |
+      (((rawFrame as Uint8Array)[9] ?? 0) << 8) |
+      (((rawFrame as Uint8Array)[10] ?? 0) << 16) |
+      (((rawFrame as Uint8Array)[11] ?? 0) << 24);
+    const header = JSON.parse(
+      new TextDecoder().decode((rawFrame as Uint8Array).slice(12, 12 + headerLength))
+    ) as {
+      project: { layers: Array<{ layerPngBytes?: unknown }>; flattenedPngBytes?: unknown };
+      layerBlobs: Array<{ layerId: string; offset: number; byteLength: number }>;
+      flattenedBlob: { offset: number; byteLength: number } | null;
+    };
+    expect(header.project.layers[0]?.layerPngBytes).toBeUndefined();
+    expect(header.project.flattenedPngBytes).toBeUndefined();
+    expect(header.layerBlobs).toEqual([
+      { layerId: 'layer_1', width: 1, height: 1, offset: 0, byteLength: 4, codec: 'raw_rgba' },
+    ]);
+    expect(header.flattenedBlob).toMatchObject({ offset: 4, byteLength: 4 });
+  });
+
+  it('falls back to JSON save when raw IPC returns failure', async () => {
+    dialogMocks.save.mockResolvedValue('C:/work/raw-fallback.psd');
+    const exportWindow = window as ExportWindow;
+    exportWindow.__getLayerImageDataRaw = vi
+      .fn()
+      .mockResolvedValue(new ImageData(new Uint8ClampedArray([1, 2, 3, 4]), 1, 1));
+    exportWindow.__getFlattenedImageDataRaw = vi
+      .fn()
+      .mockResolvedValue(new ImageData(new Uint8ClampedArray([5, 6, 7, 8]), 1, 1));
+    const getLayerImageBytesMock = vi.fn().mockResolvedValue([9, 9, 9]);
+    exportWindow.__getLayerImageBytes =
+      getLayerImageBytesMock as ExportWindow['__getLayerImageBytes'];
+    useDocumentStore.setState({
+      width: 1,
+      height: 1,
+      dpi: 72,
+      layers: [DEFAULT_RASTER_LAYER],
+      activeLayerId: 'layer_1',
+      selectedLayerIds: ['layer_1'],
+      layerSelectionAnchorId: 'layer_1',
+      filePath: null,
+      fileFormat: null,
+      isDirty: true,
+    });
+    coreMocks.invoke.mockImplementation(
+      async (cmd: string, payload?: Record<string, unknown> | Uint8Array) => {
+        if (cmd === 'save_project_v2_raw') return { success: false, error: 'raw failed' };
+        if (cmd === 'save_project_v2')
+          return { success: true, path: (payload as { path?: string }).path };
+        if (cmd === 'delete_file_if_exists') return null;
+        return null;
+      }
+    );
+
+    const saved = await useFileStore.getState().save(false);
+
+    expect(saved).toBe(true);
+    expect(getInvokeCalls('save_project_v2_raw').length).toBe(1);
+    const jsonCalls = getInvokeCalls('save_project_v2');
+    expect(jsonCalls.length).toBe(1);
+    expect(getLayerImageBytesMock).toHaveBeenCalledTimes(1);
+    expect(jsonCalls[0]?.[1]).toMatchObject({
+      path: 'C:/work/raw-fallback.psd',
+      format: 'psd',
+      project: {
+        layers: [expect.objectContaining({ layerPngBytes: [9, 9, 9] })],
+        flattenedPngBytes: [4, 5, 6],
+      },
+    });
+  });
   it('clears temp autosave after first manual save', async () => {
     dialogMocks.save.mockResolvedValue('C:/work/newdoc.ora');
     useDocumentStore.setState({
@@ -864,10 +999,13 @@ describe('file store autosave and startup restore', () => {
     const deleteCalls = getInvokeCalls('delete_file_if_exists');
     expect(deleteCalls.length).toBe(1);
     expect(deleteCalls[0]?.[1]).toMatchObject({ path: 'C:/temp/sutu-autosave.ora' });
-    const workspaceCalls = getInvokeCalls('save_workspace_checkpoint');
-    expect(workspaceCalls.length).toBe(1);
-    expect(workspaceCalls[0]?.[1]).toMatchObject({
-      request: {
+    expect(getInvokeCalls('save_workspace_checkpoint').length).toBe(0);
+    const saveCalls = getInvokeCalls('save_project_v2');
+    expect(saveCalls.length).toBe(1);
+    expect(saveCalls[0]?.[1]).toMatchObject({
+      path: 'C:/work/newdoc.ora',
+      format: 'ora',
+      workspaceCheckpoint: {
         reason: 'manual-save-sync',
         sourceFilePath: 'C:/work/newdoc.ora',
         sourceFormatHint: 'ora',

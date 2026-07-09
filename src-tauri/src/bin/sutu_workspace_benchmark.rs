@@ -777,6 +777,7 @@ fn make_project_for_item(spec: &ProjectSpec, seed: u8, fill_entire_grid: bool) -
                 legacy_image_data_base64: None,
             })
             .collect(),
+        flattened_raster_payload: None,
         flattened_png_bytes: Some(make_preview_png_bytes(
             spec.preview_size,
             seed.wrapping_add(7),
@@ -812,6 +813,7 @@ fn make_project_shell_for_item(spec: &ProjectSpec, seed: u8) -> ProjectDataCore 
                 legacy_image_data_base64: None,
             })
             .collect(),
+        flattened_raster_payload: None,
         flattened_png_bytes: Some(make_preview_png_bytes(
             spec.preview_size.max(1),
             seed.wrapping_add(7),

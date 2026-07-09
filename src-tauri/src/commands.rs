@@ -11,8 +11,10 @@ use std::sync::{Arc, Mutex, OnceLock};
 use tauri::{AppHandle, Emitter};
 
 mod commands_brush_and_io;
+mod commands_save_raw;
 mod commands_workspace;
 pub use commands_brush_and_io::*;
+pub use commands_save_raw::*;
 pub use commands_workspace::*;
 
 #[cfg(test)]
@@ -913,6 +915,7 @@ mod tests {
                 layer_png_bytes: Some(png_bytes.clone()),
                 legacy_image_data_base64: None,
             }],
+            flattened_raster_payload: None,
             flattened_png_bytes: Some(png_bytes.clone()),
             thumbnail_png_bytes: Some(png_bytes),
             legacy_flattened_image_base64: None,
@@ -935,7 +938,7 @@ mod tests {
     #[tokio::test]
     async fn test_save_project_v2_and_load_project_v2() {
         let path = temp_file_path("ora");
-        let result = save_project_v2(path.clone(), FileFormat::Ora, sample_core_project())
+        let result = save_project_v2(path.clone(), FileFormat::Ora, sample_core_project(), None)
             .await
             .expect("save v2 should return result");
         assert!(result.success);

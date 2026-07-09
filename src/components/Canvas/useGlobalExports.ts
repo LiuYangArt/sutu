@@ -295,6 +295,7 @@ export function useGlobalExports({
       __canvasClearSelection?: () => void;
       __getLayerImageData?: (layerId: string) => Promise<string | undefined>;
       __getLayerImageBytes?: (layerId: string) => Promise<number[] | undefined>;
+      __getLayerImageDataRaw?: (layerId: string) => Promise<ImageData | null>;
       __getLayerTileRgbaPayloads?: (
         layerId: string,
         tiles: ArtboardManagedDirtyTileCoord[]
@@ -304,6 +305,7 @@ export function useGlobalExports({
       __getFlattenedImageDisplayUrl?: () => Promise<string | undefined>;
       __getFlattenedImage?: () => Promise<string | undefined>;
       __getFlattenedImageBytes?: () => Promise<number[] | undefined>;
+      __getFlattenedImageDataRaw?: () => Promise<ImageData | null>;
       __getThumbnail?: () => Promise<string | undefined>;
       __getThumbnailBytes?: () => Promise<number[] | undefined>;
       __canvasUndo?: () => void;
@@ -743,6 +745,10 @@ export function useGlobalExports({
       return layer.canvas.toDataURL('image/png');
     };
 
+    win.__getLayerImageDataRaw = async (layerId: string): Promise<ImageData | null> => {
+      if (!exportGpuLayerImageData) return null;
+      return await exportGpuLayerImageData(layerId);
+    };
     win.__getLayerImageBytes = async (layerId: string): Promise<number[] | undefined> => {
       if (exportGpuLayerImageData) {
         try {
@@ -846,6 +852,8 @@ export function useGlobalExports({
     };
 
     // Get thumbnail (256x256)
+    win.__getFlattenedImageDataRaw = async (): Promise<ImageData | null> =>
+      tryGpuFlattenedExportImageData('flattened');
     win.__getThumbnail = async (): Promise<string | undefined> => {
       let compositeCanvas: HTMLCanvasElement | null = null;
       const gpuImage = await tryGpuFlattenedExportImageData('thumbnail');
@@ -891,12 +899,14 @@ export function useGlobalExports({
       delete win.__canvasClearSelection;
       delete win.__getLayerImageData;
       delete win.__getLayerImageBytes;
+      delete win.__getLayerImageDataRaw;
       delete win.__getLayerTileRgbaPayloads;
       delete win.__getLayerBitmapRevision;
       delete win.__getFlattenedImageDisplayCanvas;
       delete win.__getFlattenedImageDisplayUrl;
       delete win.__getFlattenedImage;
       delete win.__getFlattenedImageBytes;
+      delete win.__getFlattenedImageDataRaw;
       delete win.__getThumbnail;
       delete win.__getThumbnailBytes;
       delete win.__canvasUndo;

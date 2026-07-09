@@ -109,6 +109,7 @@ pub fn project_legacy_to_core(project: &LegacyProjectData) -> Result<ProjectData
         dpi: project.dpi,
         layers,
         flattened_png_bytes,
+        flattened_raster_payload: None,
         thumbnail_png_bytes,
         legacy_flattened_image_base64: project.flattened_image.clone(),
         legacy_thumbnail_base64: project.thumbnail.clone(),

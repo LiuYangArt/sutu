@@ -30,7 +30,10 @@ export function getRuntimeAdapterKind(): 'web' | 'tauri' {
   return getPlatformAdapter().runtime;
 }
 
-export async function invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+export async function invoke<T>(
+  command: string,
+  args?: Record<string, unknown> | Uint8Array
+): Promise<T> {
   return getPlatformAdapter().command.invoke<T>(command, args);
 }
 

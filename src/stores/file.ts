@@ -57,12 +57,11 @@ import {
   readAutosaveSessionData,
   updateAutosaveSessionData,
 } from './fileSessionPersistence';
-
-interface FileOperationResult {
-  success: boolean;
-  path?: string;
-  error?: string;
-}
+import {
+  canUseRawDesktopSave,
+  createManualSaveWorkspaceCheckpoint,
+  saveDesktopProjectWithRawFallback,
+} from './fileRawSave';
 
 interface SaveTargetResult {
   success: boolean;
@@ -108,11 +107,13 @@ interface WebDraftSnapshotBuildMetrics {
 
 export const WEB_DRAFT_IDLE_DELAY_MS = 1_500;
 export const WEB_DRAFT_MAX_DIRTY_WINDOW_MS = 20_000;
+export const AUTOSAVE_INPUT_IDLE_MS = 2_000;
 const WEB_DRAFT_TOAST_COOLDOWN_MS = 60_000;
 
 let lastWebDraftSaveAt = 0;
 let lastWebDraftToast: { code: string; at: number } | null = null;
 let webDraftStrokeActive = false;
+let lastPaintInputAtMs = 0;
 const webDraftLayerExportCache = new Map<string, WebDraftLayerExportCacheEntry>();
 
 export type FileLoadingPhase = 'opening' | 'decoding' | 'preparing' | 'rendering';
@@ -273,6 +274,7 @@ interface ProjectSnapshotOptions {
   includeThumbnail: boolean;
   includeFlattenedImage: boolean;
   forceRasterLayerExport?: boolean;
+  includeLayerPngBytes?: boolean;
 }
 
 async function buildLayerSnapshotData(
@@ -280,7 +282,7 @@ async function buildLayerSnapshotData(
   options: ProjectSnapshotOptions,
   metrics: WebDraftSnapshotBuildMetrics
 ): Promise<LayerDataV2> {
-  if (layer.type !== 'raster') {
+  if (layer.type !== 'raster' || options.includeLayerPngBytes === false) {
     return layerToLayerDataV2(layer, undefined);
   }
 
@@ -585,32 +587,29 @@ async function saveProjectToTarget(
       set({ isSaving: false });
     };
 
+    const wantsRawSave = canUseRawDesktopSave(runtime, targetFormat);
     const { snapshot: projectDataV2 } = await buildProjectDataSnapshotV2({
       includeThumbnail,
-      includeFlattenedImage,
+      includeFlattenedImage: wantsRawSave ? false : includeFlattenedImage,
+      includeLayerPngBytes: !wantsRawSave,
     });
 
     if (runtime === 'tauri') {
-      const v2Result = await invoke<FileOperationResult>('save_project_v2', {
-        path: targetPath,
-        format: targetFormat,
-        project: projectDataV2,
+      const v2Result = await saveDesktopProjectWithRawFallback({
+        payload: {
+          path: targetPath,
+          format: targetFormat,
+          project: projectDataV2,
+          workspaceCheckpoint: createManualSaveWorkspaceCheckpoint(targetPath, targetFormat),
+        },
+        useRaw: wantsRawSave,
+        buildJsonFallbackProject: async () =>
+          (await buildProjectDataSnapshotV2({ includeThumbnail, includeFlattenedImage })).snapshot,
       });
       if (!v2Result.success) {
         const message = v2Result.error || t('fileStore.error.unknownSaveError');
         set({ isSaving: false, error: message });
         return { success: false, error: message };
-      }
-
-      try {
-        await persistDesktopWorkspaceSnapshot(projectDataV2, 'manual-save-sync', {
-          sourceFilePath: targetPath,
-          sourceFormatHint: resolveWebDraftFormatHint(targetPath, targetFormat),
-          clearRecoverable: true,
-          keepAutosaveCount: useSettingsStore.getState().general.desktopWorkspaceCheckpointLimit,
-        });
-      } catch (workspaceError) {
-        console.warn('[file] Failed to sync desktop workspace after manual save', workspaceError);
       }
     } else {
       const bytes = await saveProjectToBytes(targetFormat as ProjectFormat, projectDataV2);
@@ -800,6 +799,12 @@ export const useFileStore = create<FileState>((set, get) => ({
 
     const fileState = get();
     if (fileState.isSaving || fileState.isLoading) return false;
+    if (
+      !force &&
+      (webDraftStrokeActive ||
+        (lastPaintInputAtMs > 0 && Date.now() - lastPaintInputAtMs < AUTOSAVE_INPUT_IDLE_MS))
+    )
+      return false;
 
     const docStore = useDocumentStore.getState();
     if (!docStore.isDirty && force !== true) return false;
@@ -974,7 +979,9 @@ export const useFileStore = create<FileState>((set, get) => ({
   },
 
   setWebDraftStrokeActive: (active) => {
+    const shouldMarkPaintInput = active || webDraftStrokeActive;
     webDraftStrokeActive = active;
+    if (shouldMarkPaintInput) lastPaintInputAtMs = Date.now();
     set({ webDraftStrokeActive: active });
   },
 
@@ -984,6 +991,7 @@ export const useFileStore = create<FileState>((set, get) => ({
 
   reset: () => {
     lastWebDraftSaveAt = 0;
+    lastPaintInputAtMs = 0;
     lastWebDraftToast = null;
     webDraftStrokeActive = false;
     clearWebDraftLayerExportCache();
