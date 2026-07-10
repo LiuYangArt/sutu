@@ -52,6 +52,7 @@ import {
 import {
   type CompositeClipRect,
   ENABLE_GPU_CURVES,
+  ENABLE_GPU_SELECTION_MOVE_PREVIEW,
   GPU_LAYER_FORMAT,
   GPU_RESIDENCY_LOG_ENABLED,
   GPU_TILE_SIZE,
@@ -63,6 +64,7 @@ import { useCanvasBrushConfig } from './canvasRuntime/useCanvasBrushConfig';
 import { useCanvasImportIngress } from './canvasRuntime/useCanvasImportIngress';
 import { useCanvasCurvesRuntime } from './canvasRuntime/useCanvasCurvesRuntime';
 import { useCanvasGpuTransformPipeline } from './canvasRuntime/useCanvasGpuTransformPipeline';
+import { useCanvasGpuMovePreviewPipeline } from './canvasRuntime/useCanvasGpuMovePreviewPipeline';
 import { useCanvasFreeTransformRuntime } from './canvasRuntime/useCanvasFreeTransformRuntime';
 import { useCanvasMoveRuntime } from './canvasRuntime/useCanvasMoveRuntime';
 import { useCanvasGradientRuntime } from './canvasRuntime/useCanvasGradientRuntime';
@@ -586,6 +588,18 @@ export function Canvas() {
     getGpuTransformDiagSnapshot,
     resetGpuTransformDiagEvents,
   });
+  const moveGpuPreview = useCanvasGpuMovePreviewPipeline({
+    width,
+    height,
+    gpuDisplayActive,
+    canvasRef,
+    gpuCanvasClearedForCpuRef,
+    layerRendererRef,
+    gpuRendererRef,
+    getVisibleGpuRenderableLayers,
+    resolveGpuTilingPreviewEnabled,
+    tilingPreviewLayout,
+  });
   const { handleMovePointerDown, handleMovePointerMove, handleMovePointerUp } =
     useCanvasMoveRuntime({
       layerRendererRef,
@@ -601,6 +615,11 @@ export function Canvas() {
       setActiveLayer,
       syncAllPendingGpuLayersToCpu,
       captureBeforeImage,
+      discardCapturedStrokeHistory,
+      useGpuSelectionMovePreview: ENABLE_GPU_SELECTION_MOVE_PREVIEW && gpuDisplayActive,
+      prepareMoveSelectionGpuPreview: moveGpuPreview.prepareMoveSelectionGpuPreview,
+      renderMoveSelectionGpuPreview: moveGpuPreview.renderMoveSelectionGpuPreview,
+      clearMoveSelectionGpuPreview: moveGpuPreview.clearMoveSelectionGpuPreview,
       saveStrokeToHistory,
       markLayerDirty,
       compositeAndRender,

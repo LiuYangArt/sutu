@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, waitFor } from '@testing-library/react';
 import { SelectionOverlay } from '../SelectionOverlay';
 import { useSelectionStore } from '@/stores/selection';
+import { useSelectionMovePreviewStore } from '@/stores/selectionMovePreview';
 import { useSettingsStore } from '@/stores/settings';
 import { useToolStore } from '@/stores/tool';
 
@@ -76,6 +77,7 @@ describe('SelectionOverlay', () => {
     }));
     useToolStore.setState({ brushColor: '#00AA33' });
     setCreatingTriangle();
+    useSelectionMovePreviewStore.getState().clearPreview();
 
     vi.stubGlobal(
       'ResizeObserver',
@@ -244,6 +246,33 @@ describe('SelectionOverlay', () => {
     });
   });
 
+  it('applies transient move offset without changing the stored selection path', async () => {
+    const selectionPath = [
+      [
+        { x: 20, y: 30, type: 'polygonal' as const },
+        { x: 80, y: 30, type: 'polygonal' as const },
+        { x: 80, y: 90, type: 'polygonal' as const },
+      ],
+    ];
+    useSelectionStore.setState({
+      isCreating: false,
+      creationPoints: [],
+      previewPoint: null,
+      hasSelection: true,
+      showMarchingAnts: true,
+      selectionPath,
+    });
+    const preview = useSelectionMovePreviewStore.getState();
+    preview.beginPreview('move-1');
+    preview.updatePreview('move-1', 12, -7);
+
+    render(<SelectionOverlay scale={1} offsetX={0} offsetY={0} />);
+
+    await waitFor(() => {
+      expect(ctx.translate).toHaveBeenCalledWith(12, -7);
+      expect(useSelectionStore.getState().selectionPath).toBe(selectionPath);
+    });
+  });
   it('renders projected marching ants in skysphere mode even when flat paths are hidden', async () => {
     useSelectionStore.setState({
       isCreating: false,

@@ -2,10 +2,74 @@ import { describe, expect, it } from 'vitest';
 import { createDefaultWarpStateFromQuad, createQuadFromBounds } from '../transformMath';
 import {
   buildProjectiveGpuTransformParams,
+  buildTranslationGpuTransformParams,
   buildWarpGpuTransformParams,
 } from '../transformGpuBridge';
 
 describe('transformGpuBridge', () => {
+  it('builds translation params with inverse translation and move sampling settings', () => {
+    const sourceCanvas = document.createElement('canvas');
+    const baseLayerCanvas = document.createElement('canvas');
+    sourceCanvas.width = baseLayerCanvas.width = 160;
+    sourceCanvas.height = baseLayerCanvas.height = 120;
+
+    const params = buildTranslationGpuTransformParams({
+      layerId: 'layer-1',
+      sourceId: 'move-1:layer-1',
+      sourceCanvas,
+      baseLayerCanvas,
+      sourceBounds: { x: 20, y: 24, width: 30, height: 18 },
+      dx: 12,
+      dy: -6,
+      previousDx: 5,
+      previousDy: 3,
+      canvasWidth: 160,
+      canvasHeight: 120,
+    });
+
+    expect(params).toMatchObject({
+      layerId: 'layer-1',
+      sourceId: 'move-1:layer-1',
+      sourceCanvas,
+      baseLayerCanvas,
+      useSelectionMask: false,
+      sourceEdgePaddingPx: 0,
+      clampSourceSamplingToBounds: false,
+      sourceBounds: { left: 20, top: 24, right: 50, bottom: 42 },
+      quad: [32, 18, 62, 18, 62, 36, 32, 36],
+      quality: 'preview',
+    });
+    expect(params?.cells).toEqual([
+      {
+        row: 0,
+        col: 0,
+        inverseMatrix: [1, 0, -12, 0, 1, 6, 0, 0, 1],
+        destinationQuad: [32, 18, 62, 18, 62, 36, 32, 36],
+      },
+    ]);
+  });
+
+  it('covers source, previous destination, and current destination with 4px padding', () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 100;
+    canvas.height = 80;
+
+    const params = buildTranslationGpuTransformParams({
+      layerId: 'layer-1',
+      sourceId: 'move-2:layer-1',
+      sourceCanvas: canvas,
+      baseLayerCanvas: canvas,
+      sourceBounds: { x: 30, y: 28, width: 20, height: 16 },
+      dx: 24,
+      dy: 14,
+      previousDx: -12,
+      previousDy: -8,
+      canvasWidth: 100,
+      canvasHeight: 80,
+    });
+
+    expect(params?.dirtyRect).toEqual({ left: 14, top: 16, right: 78, bottom: 62 });
+  });
   it('expands projective dirtyRect to cover source and destination bounds', () => {
     const canvas = document.createElement('canvas');
     canvas.width = 128;

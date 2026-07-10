@@ -334,6 +334,7 @@ interface SelectionState {
   beginMove: (startPoint: SelectionPoint) => void;
   updateMove: (currentPoint: SelectionPoint, docWidth: number, docHeight: number) => void;
   commitMove: (docWidth: number, docHeight: number) => void;
+  commitMoveByOffset: (dx: number, dy: number, docWidth: number, docHeight: number) => void;
   cancelMove: () => void;
 
   // Marching ants animation
@@ -744,6 +745,38 @@ export const useSelectionStore = create<SelectionState>()((set, get) => ({
     if (!state.isMoving) return;
     const resolvedGeometry = resolveSelectionGeometryFromContours(
       state.selectionPath,
+      docWidth,
+      docHeight
+    );
+
+    set({
+      hasSelection: resolvedGeometry.hasSelection,
+      selectionMask: resolvedGeometry.selectionMask,
+      selectionMaskPending: false,
+      selectionMaskBuildId: state.selectionMaskBuildId + 1,
+      selectionPath: resolvedGeometry.selectionPath,
+      bounds: resolvedGeometry.bounds,
+      isMoving: false,
+      moveStartPoint: null,
+      originalPath: [],
+      originalBounds: null,
+    });
+  },
+
+  commitMoveByOffset: (dx, dy, docWidth, docHeight) => {
+    const state = get();
+    if (!state.hasSelection) return;
+
+    const sourcePath = state.isMoving ? state.originalPath : state.selectionPath;
+    const translatedPath = sourcePath.map((contour) =>
+      contour.map((point) => ({
+        ...point,
+        x: point.x + dx,
+        y: point.y + dy,
+      }))
+    );
+    const resolvedGeometry = resolveSelectionGeometryFromContours(
+      translatedPath,
       docWidth,
       docHeight
     );

@@ -224,6 +224,95 @@ function computeDirtyRectForTransform(
   );
 }
 
+const MOVE_TRANSLATION_DIRTY_PADDING_PX = 4;
+
+export interface BuildTranslationGpuTransformParamsArgs {
+  layerId: string;
+  sourceId: string;
+  sourceCanvas: HTMLCanvasElement;
+  baseLayerCanvas: HTMLCanvasElement;
+  sourceBounds: TransformBounds;
+  dx: number;
+  dy: number;
+  previousDx: number;
+  previousDy: number;
+  canvasWidth: number;
+  canvasHeight: number;
+}
+
+export function buildTranslationGpuTransformParams(
+  args: BuildTranslationGpuTransformParamsArgs
+): GpuTransformRenderParams | null {
+  if (
+    args.sourceBounds.width <= 0 ||
+    args.sourceBounds.height <= 0 ||
+    !Number.isFinite(args.dx) ||
+    !Number.isFinite(args.dy) ||
+    !Number.isFinite(args.previousDx) ||
+    !Number.isFinite(args.previousDy)
+  ) {
+    return null;
+  }
+
+  const sourceQuad = createQuadFromBounds(args.sourceBounds);
+  const destinationQuad = sourceQuad.map((point) => ({
+    x: point.x + args.dx,
+    y: point.y + args.dy,
+  }));
+  const quadTuple = flattenQuad(destinationQuad);
+  const sourceRight = args.sourceBounds.x + args.sourceBounds.width;
+  const sourceBottom = args.sourceBounds.y + args.sourceBounds.height;
+  const left = Math.min(
+    args.sourceBounds.x,
+    args.sourceBounds.x + args.previousDx,
+    args.sourceBounds.x + args.dx
+  );
+  const top = Math.min(
+    args.sourceBounds.y,
+    args.sourceBounds.y + args.previousDy,
+    args.sourceBounds.y + args.dy
+  );
+  const right = Math.max(sourceRight, sourceRight + args.previousDx, sourceRight + args.dx);
+  const bottom = Math.max(sourceBottom, sourceBottom + args.previousDy, sourceBottom + args.dy);
+  const dirtyRect = clampRectToCanvas(
+    {
+      left: left - MOVE_TRANSLATION_DIRTY_PADDING_PX,
+      top: top - MOVE_TRANSLATION_DIRTY_PADDING_PX,
+      right: right + MOVE_TRANSLATION_DIRTY_PADDING_PX,
+      bottom: bottom + MOVE_TRANSLATION_DIRTY_PADDING_PX,
+    },
+    args.canvasWidth,
+    args.canvasHeight
+  );
+  if (!dirtyRect) return null;
+
+  return {
+    layerId: args.layerId,
+    sourceId: args.sourceId,
+    sourceCanvas: args.sourceCanvas,
+    baseLayerCanvas: args.baseLayerCanvas,
+    useSelectionMask: false,
+    sourceEdgePaddingPx: 0,
+    clampSourceSamplingToBounds: false,
+    sourceBounds: {
+      left: args.sourceBounds.x,
+      top: args.sourceBounds.y,
+      right: sourceRight,
+      bottom: sourceBottom,
+    },
+    quad: quadTuple,
+    cells: [
+      {
+        row: 0,
+        col: 0,
+        inverseMatrix: [1, 0, -args.dx, 0, 1, -args.dy, 0, 0, 1],
+        destinationQuad: quadTuple,
+      },
+    ],
+    dirtyRect,
+    quality: 'preview',
+  };
+}
 export interface BuildProjectiveGpuTransformParamsArgs {
   layerId: string;
   sourceId: string;

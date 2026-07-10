@@ -16,6 +16,10 @@ async function getVisibleRenderDataUrl(page: Page): Promise<string | undefined> 
 async function waitForAppReady(page: Page): Promise<void> {
   await page.goto('/');
   await page.waitForLoadState('networkidle');
+  const openWebButton = page.getByRole('button', { name: 'Open Web' });
+  if (await openWebButton.isVisible().catch(() => false)) {
+    await openWebButton.click();
+  }
   await expect(page.getByTestId('main-canvas')).toBeVisible({ timeout: 10000 });
 }
 
@@ -51,6 +55,15 @@ async function prepareBlendMoveScene(page: Page): Promise<{ x: number; y: number
   await page.mouse.move(startX + 56, startY + 18, { steps: 6 });
   await page.mouse.up();
 
+  await page.keyboard.press('s');
+  await page.mouse.move(startX - 20, startY - 20);
+  await page.mouse.down();
+  await page.mouse.move(startX + 84, startY - 20, { steps: 4 });
+  await page.mouse.move(startX + 84, startY + 48, { steps: 4 });
+  await page.mouse.move(startX - 20, startY + 48, { steps: 4 });
+  await page.mouse.move(startX - 20, startY - 20, { steps: 4 });
+  await page.mouse.up();
+
   const blendTrigger = page.locator('.blend-mode-trigger').first();
   if (await blendTrigger.isVisible().catch(() => false)) {
     await blendTrigger.click();
@@ -65,7 +78,15 @@ test.describe('Move Tool', () => {
     await waitForAppReady(page);
   });
 
-  test('large-canvas style drag gives immediate visible feedback', async ({ page }) => {
+  test('large-canvas style drag gives immediate visible feedback', async ({ page }, testInfo) => {
+    await page.evaluate(() => {
+      const win = window as Window & {
+        __moveSelectionPerfDiagSet?: (enabled: boolean) => boolean;
+        __moveSelectionPerfDiagReset?: () => boolean;
+      };
+      win.__moveSelectionPerfDiagSet?.(true);
+      win.__moveSelectionPerfDiagReset?.();
+    });
     const point = await prepareBlendMoveScene(page);
     await page.keyboard.press('v');
 
@@ -77,13 +98,27 @@ test.describe('Move Tool', () => {
     await page.mouse.move(point.x + 40, point.y + 20, { steps: 1 });
 
     await expect
-      .poll(async () => {
-        const current = await getVisibleRenderDataUrl(page);
-        return !!beforeDrag && !!current && current !== beforeDrag;
-      }, { timeout: 420 })
+      .poll(
+        async () => {
+          const current = await getVisibleRenderDataUrl(page);
+          return !!beforeDrag && !!current && current !== beforeDrag;
+        },
+        { timeout: 420 }
+      )
       .toBe(true);
 
     await page.mouse.up();
+    const perfSnapshot = await page.evaluate(() => {
+      const win = window as Window & {
+        __moveSelectionPerfDiagSnapshot?: () => unknown;
+      };
+      return win.__moveSelectionPerfDiagSnapshot?.();
+    });
+    expect(perfSnapshot).toBeTruthy();
+    await testInfo.attach('move-selection-perf.json', {
+      body: JSON.stringify(perfSnapshot, null, 2),
+      contentType: 'application/json',
+    });
   });
 
   test('blend mode preview matches committed result while moving', async ({ page }) => {
@@ -103,10 +138,13 @@ test.describe('Move Tool', () => {
 
     await page.mouse.up();
     await expect
-      .poll(async () => {
-        const committedImage = await getVisibleRenderDataUrl(page);
-        return !!beforeDrag && !!committedImage && committedImage !== beforeDrag;
-      }, { timeout: 420 })
+      .poll(
+        async () => {
+          const committedImage = await getVisibleRenderDataUrl(page);
+          return !!draggingImage && committedImage === draggingImage;
+        },
+        { timeout: 420 }
+      )
       .toBe(true);
   });
 

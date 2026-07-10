@@ -1,5 +1,6 @@
 import { useRef, useEffect, useState, useMemo } from 'react';
 import { useSelectionStore, type SelectionPoint } from '@/stores/selection';
+import { useSelectionMovePreviewStore } from '@/stores/selectionMovePreview';
 import { useSettingsStore } from '@/stores/settings';
 import { useToolStore } from '@/stores/tool';
 import { normalizeHex } from '@/utils/colorUtils';
@@ -139,6 +140,8 @@ export function SelectionOverlay({
   const selectionAutoFillEnabled = useSettingsStore((s) => s.general.selectionAutoFillEnabled);
   const selectionAutoFillOpacity = useSettingsStore((s) => s.general.selectionAutoFillOpacity);
   const brushColor = useToolStore((s) => s.brushColor);
+  const movePreviewOffsetX = useSelectionMovePreviewStore((s) => s.offsetX);
+  const movePreviewOffsetY = useSelectionMovePreviewStore((s) => s.offsetY);
   const {
     hasSelection,
     selectionPath,
@@ -282,6 +285,8 @@ export function SelectionOverlay({
 
     // 3. Render existing selection border above fill previews.
     if (existingPaths.length > 0) {
+      ctx.save();
+      ctx.translate(movePreviewOffsetX, movePreviewOffsetY);
       ctx.beginPath();
       for (const path of existingPaths) {
         if (path.points.length < 2) continue;
@@ -307,6 +312,7 @@ export function SelectionOverlay({
       ctx.lineDashOffset = -marchingAntsOffset / scale;
       ctx.strokeStyle = 'rgba(0, 0, 0, 0.9)';
       ctx.stroke();
+      ctx.restore();
     }
 
     // 4. Render creation path outline on top.
@@ -347,6 +353,8 @@ export function SelectionOverlay({
     latchedPath,
     latchedFillStyle,
     canvasSize,
+    movePreviewOffsetX,
+    movePreviewOffsetY,
   ]);
 
   return (

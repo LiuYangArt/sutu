@@ -1,6 +1,13 @@
 import { useEffect } from 'react';
 import type { MutableRefObject } from 'react';
 import type { GpuTransformDiagEvent, GpuTransformDiagSnapshot } from '../transformGpuDiag';
+import {
+  getMoveSelectionPerfDiagEvents,
+  getMoveSelectionPerfDiagSnapshot,
+  isMoveSelectionPerfDiagEnabled,
+  resetMoveSelectionPerfDiagEvents,
+  setMoveSelectionPerfDiagEnabled,
+} from '../moveSelectionPerfDiag';
 
 interface GpuTransformMetricsSnapshot {
   previewFrames: number;
@@ -140,6 +147,24 @@ export function useCanvasDebugBridge({
     resetGpuTransformDiagEvents,
     setGpuTransformDiagEnabled,
   ]);
+
+  useEffect(() => {
+    window.__moveSelectionPerfDiag = () => isMoveSelectionPerfDiagEnabled();
+    window.__moveSelectionPerfDiagSet = (enabled: boolean) => {
+      if (typeof enabled !== 'boolean') return false;
+      return setMoveSelectionPerfDiagEnabled(enabled);
+    };
+    window.__moveSelectionPerfDiagEvents = () => getMoveSelectionPerfDiagEvents();
+    window.__moveSelectionPerfDiagSnapshot = () => getMoveSelectionPerfDiagSnapshot();
+    window.__moveSelectionPerfDiagReset = () => resetMoveSelectionPerfDiagEvents();
+    return () => {
+      delete window.__moveSelectionPerfDiag;
+      delete window.__moveSelectionPerfDiagSet;
+      delete window.__moveSelectionPerfDiagEvents;
+      delete window.__moveSelectionPerfDiagSnapshot;
+      delete window.__moveSelectionPerfDiagReset;
+    };
+  }, []);
 
   useEffect(() => {
     window.__canvasOpenFreeTransform = () => openFreeTransform();

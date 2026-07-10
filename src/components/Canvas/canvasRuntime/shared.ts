@@ -14,6 +14,10 @@ import type {
   CurvesSessionInfo,
 } from '@/types/curves';
 import type { GpuTransformDiagEvent, GpuTransformDiagSnapshot } from '../transformGpuDiag';
+import type {
+  MoveSelectionPerfDiagSnapshot,
+  MoveSelectionPerfEvent,
+} from '../moveSelectionPerfDiag';
 import type { GradientPreviewPayload } from '../useGradientTool';
 import { collectTileCoordsForRect } from '../movePreviewGpuSync';
 
@@ -219,6 +223,11 @@ declare global {
     __gpuTransformDiagEvents?: () => GpuTransformDiagEvent[];
     __gpuTransformDiagSnapshot?: () => GpuTransformDiagSnapshot;
     __gpuTransformDiagReset?: () => boolean;
+    __moveSelectionPerfDiag?: () => boolean;
+    __moveSelectionPerfDiagSet?: (enabled: boolean) => boolean;
+    __moveSelectionPerfDiagEvents?: () => MoveSelectionPerfEvent[];
+    __moveSelectionPerfDiagSnapshot?: () => MoveSelectionPerfDiagSnapshot;
+    __moveSelectionPerfDiagReset?: () => boolean;
     __brushTailTaperDebug?: () => StrokeFinalizeDebugSnapshot | null;
     __brushStrokeFinalizeDebug?: () => StrokeFinalizeDebugSnapshot | null;
     __canvasCurvesBeginSession?: () => CurvesSessionInfo | null;
@@ -271,6 +280,7 @@ const MIN_GPU_HISTORY_BUDGET_BYTES = 256 * 1024 * 1024;
 const MAX_GPU_HISTORY_BUDGET_BYTES = 1024 * 1024 * 1024;
 const GPU_HISTORY_BUDGET_RATIO = 0.2;
 export const ENABLE_GPU_CURVES = true;
+export const ENABLE_GPU_SELECTION_MOVE_PREVIEW = true;
 const TILING_PREVIEW_ACTIVE_FPS = 12;
 export const TILING_PREVIEW_ACTIVE_INTERVAL_MS = 1000 / TILING_PREVIEW_ACTIVE_FPS;
 export const TILING_PREVIEW_FRAME_BUDGET_MS = 6;

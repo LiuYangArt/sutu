@@ -249,6 +249,63 @@ describe('SelectionStore commitSelection', () => {
     expect((state.bounds?.y ?? 0) + (state.bounds?.height ?? 0)).toBeLessThanOrEqual(192);
   });
 
+  it('commitMoveByOffset 会原子更新 path、bounds 和 mask', () => {
+    const originalMask = new ImageData(128, 128);
+    const originalPath = [
+      [
+        { x: 24, y: 24, type: 'polygonal' as const },
+        { x: 72, y: 24, type: 'polygonal' as const },
+        { x: 72, y: 72, type: 'polygonal' as const },
+        { x: 24, y: 72, type: 'polygonal' as const },
+        { x: 24, y: 24, type: 'polygonal' as const },
+      ],
+    ];
+    useSelectionStore.setState({
+      hasSelection: true,
+      selectionMask: originalMask,
+      selectionPath: originalPath,
+      bounds: { x: 24, y: 24, width: 48, height: 48 },
+    } as Partial<ReturnType<typeof useSelectionStore.getState>>);
+
+    useSelectionStore.getState().commitMoveByOffset(12, 16, 128, 128);
+
+    const state = useSelectionStore.getState();
+    expect(state.selectionPath).not.toBe(originalPath);
+    expect(state.selectionPath[0]?.[0]).toEqual({ x: 36, y: 40, type: 'polygonal' });
+    expect(state.selectionPath[0]?.every((point) => point.type === 'polygonal')).toBe(true);
+    expect(state.bounds).toEqual({ x: 36, y: 40, width: 48, height: 48 });
+    expect(state.selectionMask).not.toBe(originalMask);
+    expect(state.selectionMask).toBeInstanceOf(ImageData);
+  });
+
+  it('commitMoveByOffset 从 beginMove 捕获的原始 path 提交', () => {
+    const originalPath = [
+      [
+        { x: 24, y: 24, type: 'polygonal' as const },
+        { x: 72, y: 24, type: 'polygonal' as const },
+        { x: 72, y: 72, type: 'polygonal' as const },
+        { x: 24, y: 72, type: 'polygonal' as const },
+        { x: 24, y: 24, type: 'polygonal' as const },
+      ],
+    ];
+    useSelectionStore.setState({
+      hasSelection: true,
+      selectionMask: new ImageData(128, 128),
+      selectionPath: originalPath,
+      bounds: { x: 24, y: 24, width: 48, height: 48 },
+    } as Partial<ReturnType<typeof useSelectionStore.getState>>);
+
+    const store = useSelectionStore.getState();
+    store.beginMove({ x: 40, y: 40, type: 'freehand' });
+    const pathDuringMove = useSelectionStore.getState().selectionPath;
+    store.commitMoveByOffset(-60, -8, 128, 128);
+
+    const state = useSelectionStore.getState();
+    expect(pathDuringMove).toBe(originalPath);
+    expect(state.isMoving).toBe(false);
+    expect(state.selectionPath[0]?.every((point) => point.x >= 0 && point.x <= 128)).toBe(true);
+    expect(state.bounds?.x).toBe(0);
+  });
   it('移动选区预览和提交会保留 polygonal point type', () => {
     useSelectionStore.setState({
       hasSelection: true,

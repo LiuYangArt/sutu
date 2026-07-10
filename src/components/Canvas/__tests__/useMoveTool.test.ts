@@ -161,6 +161,7 @@ describe('useMoveTool', () => {
         setActiveLayer,
         syncAllPendingGpuLayersToCpu: vi.fn(async () => 0),
         captureBeforeImage: vi.fn(async () => undefined),
+        discardCapturedStrokeHistory: vi.fn(),
         saveStrokeToHistory: vi.fn(),
         markLayerDirty: vi.fn(),
         compositeAndRender: vi.fn(),
@@ -207,6 +208,7 @@ describe('useMoveTool', () => {
         setActiveLayer: vi.fn(),
         syncAllPendingGpuLayersToCpu: vi.fn(async () => 0),
         captureBeforeImage,
+        discardCapturedStrokeHistory: vi.fn(),
         saveStrokeToHistory,
         markLayerDirty: vi.fn(),
         compositeAndRender,
@@ -281,6 +283,7 @@ describe('useMoveTool', () => {
         setActiveLayer: vi.fn(),
         syncAllPendingGpuLayersToCpu: vi.fn(async () => 0),
         captureBeforeImage: vi.fn(async () => undefined),
+        discardCapturedStrokeHistory: vi.fn(),
         saveStrokeToHistory: vi.fn(),
         markLayerDirty: vi.fn(),
         compositeAndRender,
@@ -375,6 +378,7 @@ describe('useMoveTool', () => {
         setActiveLayer: vi.fn(),
         syncAllPendingGpuLayersToCpu: vi.fn(async () => 0),
         captureBeforeImage: vi.fn(async () => undefined),
+        discardCapturedStrokeHistory: vi.fn(),
         saveStrokeToHistory,
         markLayerDirty: vi.fn(),
         compositeAndRender: vi.fn(),
@@ -462,6 +466,7 @@ describe('useMoveTool', () => {
         setActiveLayer: vi.fn(),
         syncAllPendingGpuLayersToCpu: vi.fn(async () => 0),
         captureBeforeImage: vi.fn(async () => undefined),
+        discardCapturedStrokeHistory: vi.fn(),
         saveStrokeToHistory: vi.fn(),
         markLayerDirty: vi.fn(),
         compositeAndRender,
@@ -540,6 +545,7 @@ describe('useMoveTool', () => {
         setActiveLayer: vi.fn(),
         syncAllPendingGpuLayersToCpu: vi.fn(async () => 0),
         captureBeforeImage: vi.fn(async () => undefined),
+        discardCapturedStrokeHistory: vi.fn(),
         saveStrokeToHistory: vi.fn(),
         markLayerDirty: vi.fn(),
         compositeAndRender: vi.fn(),
@@ -634,6 +640,7 @@ describe('useMoveTool', () => {
         setActiveLayer: vi.fn(),
         syncAllPendingGpuLayersToCpu: vi.fn(async () => 0),
         captureBeforeImage: vi.fn(async () => undefined),
+        discardCapturedStrokeHistory: vi.fn(),
         saveStrokeToHistory: vi.fn(),
         markLayerDirty: vi.fn(),
         compositeAndRender,
@@ -712,6 +719,7 @@ describe('useMoveTool', () => {
         setActiveLayer: vi.fn(),
         syncAllPendingGpuLayersToCpu: vi.fn(async () => 0),
         captureBeforeImage: vi.fn(async () => undefined),
+        discardCapturedStrokeHistory: vi.fn(),
         saveStrokeToHistory: vi.fn(),
         markLayerDirty: vi.fn(),
         compositeAndRender: vi.fn(),
@@ -761,6 +769,7 @@ describe('useMoveTool', () => {
         setActiveLayer: vi.fn(),
         syncAllPendingGpuLayersToCpu: vi.fn(async () => 0),
         captureBeforeImage: vi.fn(async () => undefined),
+        discardCapturedStrokeHistory: vi.fn(),
         saveStrokeToHistory: vi.fn(),
         markLayerDirty,
         compositeAndRender: vi.fn(),
@@ -812,6 +821,7 @@ describe('useMoveTool', () => {
         setActiveLayer: vi.fn(),
         syncAllPendingGpuLayersToCpu: vi.fn(async () => 0),
         captureBeforeImage: vi.fn(async () => undefined),
+        discardCapturedStrokeHistory: vi.fn(),
         saveStrokeToHistory: vi.fn(),
         markLayerDirty,
         compositeAndRender,
@@ -867,6 +877,7 @@ describe('useMoveTool', () => {
         setActiveLayer: vi.fn(),
         syncAllPendingGpuLayersToCpu: vi.fn(async () => 0),
         captureBeforeImage: vi.fn(async () => undefined),
+        discardCapturedStrokeHistory: vi.fn(),
         saveStrokeToHistory: vi.fn(),
         markLayerDirty: vi.fn(),
         compositeAndRender,
@@ -979,6 +990,7 @@ describe('useMoveTool', () => {
         setActiveLayer: vi.fn(),
         syncAllPendingGpuLayersToCpu: vi.fn(async () => 0),
         captureBeforeImage,
+        discardCapturedStrokeHistory: vi.fn(),
         saveStrokeToHistory,
         markLayerDirty: vi.fn(),
         compositeAndRender: vi.fn(),
@@ -1033,6 +1045,7 @@ describe('useMoveTool', () => {
         setActiveLayer: vi.fn(),
         syncAllPendingGpuLayersToCpu: vi.fn(async () => 0),
         captureBeforeImage: vi.fn(async () => undefined),
+        discardCapturedStrokeHistory: vi.fn(),
         saveStrokeToHistory: vi.fn(),
         markLayerDirty: vi.fn(),
         compositeAndRender,
@@ -1106,6 +1119,7 @@ describe('useMoveTool', () => {
         setActiveLayer: vi.fn(),
         syncAllPendingGpuLayersToCpu: vi.fn(async () => 0),
         captureBeforeImage: vi.fn(async () => undefined),
+        discardCapturedStrokeHistory: vi.fn(),
         saveStrokeToHistory: vi.fn(),
         markLayerDirty: vi.fn(),
         compositeAndRender,
@@ -1145,5 +1159,209 @@ describe('useMoveTool', () => {
 
     rafSpy.mockRestore();
     cancelSpy.mockRestore();
+  });
+
+  it('discards pending history for a zero-distance move', async () => {
+    const width = 32;
+    const height = 32;
+    const layerA = makeLayerCanvas('layerA', width, height);
+    const renderer = { getLayer: vi.fn(() => layerA) } as unknown as LayerRenderer;
+    const discardCapturedStrokeHistory = vi.fn();
+    const saveStrokeToHistory = vi.fn();
+
+    const { result } = renderHook(() =>
+      useMoveTool({
+        layerRendererRef: { current: renderer },
+        currentTool: 'move',
+        layers: [{ id: 'layerA', visible: true, locked: false, opacity: 100 } as Layer],
+        activeLayerId: 'layerA',
+        width,
+        height,
+        setActiveLayer: vi.fn(),
+        syncAllPendingGpuLayersToCpu: vi.fn(async () => 0),
+        captureBeforeImage: vi.fn(async () => undefined),
+        discardCapturedStrokeHistory,
+        saveStrokeToHistory,
+        markLayerDirty: vi.fn(),
+        compositeAndRender: vi.fn(),
+        updateThumbnail: vi.fn(),
+      })
+    );
+
+    act(() => {
+      result.current.handleMovePointerDown(8, 8, { ctrlKey: false, pointerId: 91 });
+      result.current.handleMovePointerUp(8, 8, { pointerId: 91 });
+    });
+    await act(async () => {
+      await flushAsync(8);
+    });
+
+    expect(discardCapturedStrokeHistory).toHaveBeenCalled();
+    expect(saveStrokeToHistory).not.toHaveBeenCalled();
+  });
+
+  it('uses transient offsets and GPU rendering without mutating the durable path during drag', async () => {
+    const width = 32;
+    const height = 32;
+    const layerA = makeLayerCanvas('layerA', width, height);
+    const renderer = { getLayer: vi.fn(() => layerA) } as unknown as LayerRenderer;
+    const originalPath = [
+      [
+        { x: 2, y: 2, type: 'polygonal' as const },
+        { x: 10, y: 2, type: 'polygonal' as const },
+        { x: 10, y: 10, type: 'polygonal' as const },
+        { x: 2, y: 2, type: 'polygonal' as const },
+      ],
+    ];
+    useSelectionStore.setState({
+      hasSelection: true,
+      selectionMask: buildSelectionMask(width, height),
+      selectionMaskPending: false,
+      selectionPath: originalPath,
+      bounds: { x: 2, y: 2, width: 8, height: 8 },
+    });
+    const prepareMoveSelectionGpuPreview = vi.fn(
+      (params: { sessionId: string; sourceId: string }) => ({
+        sessionId: params.sessionId,
+        sourceId: params.sourceId,
+      })
+    );
+    const renderMoveSelectionGpuPreview = vi.fn(() => true);
+    const compositeAndRender = vi.fn();
+    const saveStrokeToHistory = vi.fn();
+    const pendingFrames: FrameRequestCallback[] = [];
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation(
+      (callback: FrameRequestCallback) => {
+        pendingFrames.push(callback);
+        return pendingFrames.length;
+      }
+    );
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => undefined);
+
+    const { result } = renderHook(() =>
+      useMoveTool({
+        layerRendererRef: { current: renderer },
+        currentTool: 'move',
+        layers: [{ id: 'layerA', visible: true, locked: false, opacity: 100 } as Layer],
+        activeLayerId: 'layerA',
+        width,
+        height,
+        setActiveLayer: vi.fn(),
+        syncAllPendingGpuLayersToCpu: vi.fn(async () => 0),
+        captureBeforeImage: vi.fn(async () => undefined),
+        discardCapturedStrokeHistory: vi.fn(),
+        useGpuSelectionMovePreview: true,
+        prepareMoveSelectionGpuPreview,
+        renderMoveSelectionGpuPreview,
+        clearMoveSelectionGpuPreview: vi.fn(),
+        saveStrokeToHistory,
+        markLayerDirty: vi.fn(),
+        compositeAndRender,
+        updateThumbnail: vi.fn(),
+      })
+    );
+
+    act(() => {
+      result.current.handleMovePointerDown(4, 4, { ctrlKey: false, pointerId: 92 });
+    });
+    await act(async () => {
+      await flushAsync(8);
+    });
+    act(() => {
+      pendingFrames.shift()?.(0);
+      result.current.handleMovePointerMove(9, 7, { pointerId: 92 });
+      pendingFrames.shift()?.(16);
+    });
+
+    expect(prepareMoveSelectionGpuPreview).toHaveBeenCalledTimes(1);
+    expect(renderMoveSelectionGpuPreview).toHaveBeenLastCalledWith(
+      expect.objectContaining({ dx: 5, dy: 3 })
+    );
+    expect(useSelectionStore.getState().selectionPath).toBe(originalPath);
+    expect(compositeAndRender.mock.calls.some((call) => Boolean(call[0]?.movePreview))).toBe(false);
+
+    act(() => {
+      result.current.handleMovePointerUp(9, 7, { pointerId: 92 });
+    });
+    await act(async () => {
+      await flushAsync(8);
+    });
+    expect(saveStrokeToHistory).toHaveBeenCalledTimes(1);
+    expect(useSelectionStore.getState().selectionPath).not.toBe(originalPath);
+  });
+
+  it('does not commit when the final GPU preview frame fails', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const width = 32;
+    const height = 32;
+    const layerA = makeLayerCanvas('layerA', width, height);
+    const renderer = { getLayer: vi.fn(() => layerA) } as unknown as LayerRenderer;
+    const originalPath = [
+      [
+        { x: 2, y: 2, type: 'polygonal' as const },
+        { x: 10, y: 2, type: 'polygonal' as const },
+        { x: 10, y: 10, type: 'polygonal' as const },
+        { x: 2, y: 2, type: 'polygonal' as const },
+      ],
+    ];
+    useSelectionStore.setState({
+      hasSelection: true,
+      selectionMask: buildSelectionMask(width, height),
+      selectionMaskPending: false,
+      selectionPath: originalPath,
+      bounds: { x: 2, y: 2, width: 8, height: 8 },
+    });
+    const clearMoveSelectionGpuPreview = vi.fn();
+    const saveStrokeToHistory = vi.fn();
+    const markLayerDirty = vi.fn();
+    const updateThumbnail = vi.fn();
+    const { result } = renderHook(() =>
+      useMoveTool({
+        layerRendererRef: { current: renderer },
+        currentTool: 'move',
+        layers: [{ id: 'layerA', visible: true, locked: false, opacity: 100 } as Layer],
+        activeLayerId: 'layerA',
+        width,
+        height,
+        setActiveLayer: vi.fn(),
+        syncAllPendingGpuLayersToCpu: vi.fn(async () => 0),
+        captureBeforeImage: vi.fn(async () => undefined),
+        discardCapturedStrokeHistory: vi.fn(),
+        useGpuSelectionMovePreview: true,
+        prepareMoveSelectionGpuPreview: vi.fn((params) => ({
+          sessionId: params.sessionId,
+          sourceId: params.sourceId,
+        })),
+        renderMoveSelectionGpuPreview: vi.fn(() => false),
+        clearMoveSelectionGpuPreview,
+        saveStrokeToHistory,
+        markLayerDirty,
+        compositeAndRender: vi.fn(),
+        updateThumbnail,
+      })
+    );
+
+    act(() => {
+      result.current.handleMovePointerDown(4, 4, { ctrlKey: false, pointerId: 93 });
+    });
+    await act(async () => {
+      await flushAsync(8);
+    });
+    act(() => {
+      result.current.handleMovePointerUp(9, 7, { pointerId: 93 });
+    });
+    await act(async () => {
+      await flushAsync(8);
+    });
+
+    expect(consoleError).toHaveBeenCalledWith(expect.any(Error));
+    expect(clearMoveSelectionGpuPreview).toHaveBeenCalledWith(
+      [expect.stringContaining('move-selection-')],
+      'render-failed'
+    );
+    expect(saveStrokeToHistory).not.toHaveBeenCalled();
+    expect(markLayerDirty).not.toHaveBeenCalled();
+    expect(updateThumbnail).not.toHaveBeenCalled();
+    expect(useSelectionStore.getState().selectionPath).toStrictEqual(originalPath);
   });
 });

@@ -8,6 +8,10 @@ import type { ToolType } from '@/stores/tool';
 import type { SelectionSnapshot } from '@/stores/selection';
 import type { LayerRenderer } from '@/utils/layerRenderer';
 import { useMoveTool } from '../useMoveTool';
+import type {
+  PrepareMoveSelectionGpuPreviewParams,
+  RenderMoveSelectionGpuPreviewParams,
+} from './useCanvasGpuMovePreviewPipeline';
 
 interface UseCanvasMoveRuntimeParams {
   layerRendererRef: RefObject<LayerRenderer | null>;
@@ -27,6 +31,13 @@ interface UseCanvasMoveRuntimeParams {
     captureCpuBackupForGpu?: boolean,
     cpuEntryIdPrefix?: string
   ) => Promise<void>;
+  discardCapturedStrokeHistory: () => void;
+  useGpuSelectionMovePreview: boolean;
+  prepareMoveSelectionGpuPreview: (
+    params: PrepareMoveSelectionGpuPreviewParams
+  ) => { sessionId: string; sourceId: string } | null;
+  renderMoveSelectionGpuPreview: (params: RenderMoveSelectionGpuPreviewParams) => boolean;
+  clearMoveSelectionGpuPreview: (sourceIds?: readonly string[], reason?: string) => void;
   saveStrokeToHistory: (options?: {
     selectionBefore?: SelectionSnapshot;
     selectionAfter?: SelectionSnapshot;
@@ -52,6 +63,11 @@ export function useCanvasMoveRuntime({
   setActiveLayer,
   syncAllPendingGpuLayersToCpu,
   captureBeforeImage,
+  discardCapturedStrokeHistory,
+  useGpuSelectionMovePreview,
+  prepareMoveSelectionGpuPreview,
+  renderMoveSelectionGpuPreview,
+  clearMoveSelectionGpuPreview,
   saveStrokeToHistory,
   markLayerDirty,
   compositeAndRender,
@@ -75,6 +91,11 @@ export function useCanvasMoveRuntime({
     setActiveLayer,
     syncAllPendingGpuLayersToCpu,
     captureBeforeImage,
+    discardCapturedStrokeHistory,
+    useGpuSelectionMovePreview,
+    prepareMoveSelectionGpuPreview,
+    renderMoveSelectionGpuPreview,
+    clearMoveSelectionGpuPreview,
     saveStrokeToHistory,
     markLayerDirty,
     compositeAndRender,
