@@ -336,6 +336,17 @@ export function useSelectionHandler({
     spacePressedRef.current = false;
   }, []);
 
+  useEffect(() => {
+    let wasCreating = useSelectionStore.getState().isCreating;
+    return useSelectionStore.subscribe((state) => {
+      const creationEnded = wasCreating && !state.isCreating;
+      wasCreating = state.isCreating;
+      if (creationEnded && isSelectingRef.current) {
+        resetGestureRefs();
+      }
+    });
+  }, [resetGestureRefs]);
+
   const isLassoCreationActive = useCallback((): boolean => {
     return currentToolRef.current === 'lasso';
   }, []);

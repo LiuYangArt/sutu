@@ -159,6 +159,44 @@ describe('useSelectionHandler', () => {
     expect(result.current.effectiveLassoMode).toBe('freehand');
   });
 
+  it('外部取消 lasso 创建后会同步清理手势状态', () => {
+    const { result } = renderHook(() => useSelectionHandler({ currentTool: 'lasso', scale: 1 }));
+
+    act(() => {
+      result.current.handleSelectionPointerDown(10, 10, {
+        altKey: false,
+        shiftKey: false,
+        ctrlKey: false,
+      } as PointerEvent);
+      result.current.handleSelectionPointerMove(30, 20, {} as PointerEvent);
+      useSelectionStore.getState().cancelSelection();
+    });
+
+    act(() => {
+      window.dispatchEvent(createAltEvent('keydown'));
+    });
+
+    expect(useSelectionStore.getState().creationPoints).toEqual([]);
+
+    act(() => {
+      window.dispatchEvent(createAltEvent('keyup'));
+    });
+
+    act(() => {
+      result.current.handleSelectionPointerDown(40, 40, {
+        altKey: false,
+        shiftKey: false,
+        ctrlKey: false,
+      } as PointerEvent);
+      result.current.handleSelectionPointerMove(80, 40, {} as PointerEvent);
+      result.current.handleSelectionPointerMove(80, 80, {} as PointerEvent);
+      result.current.handleSelectionPointerMove(40, 80, {} as PointerEvent);
+      result.current.handleSelectionPointerUp(40, 80);
+    });
+
+    expect(useSelectionStore.getState().hasSelection).toBe(true);
+  });
+
   it('Alt 拖拽切换到 freehand 后，后续 move 不应重复插入 polygonal 锚点', () => {
     const { result } = renderHook(() => useSelectionHandler({ currentTool: 'lasso', scale: 1 }));
 
