@@ -3,7 +3,7 @@
 > 日期: 2026-07-10
 > 状态: Phase 1 功能已落地但性能阶段门未通过；Phase 2A/2B 待实施
 > Issue: https://github.com/LiuYangArt/sutu/issues/237
-> 分析基线: `master` / `aa6bed3fdfa018d30546eae9b7a8eb613031dec7`
+> 分析基线: `master` / `aa6bed3fdfa018d30546eae9b7a8eb613031dec7`；状态复核基线: `master` / `7914b6c7`（2026-07-10）
 > 用途: 本文是自包含实施与 handoff 文档。下一位 agent 应先关闭 Phase 1 观测缺口，再依次完成 Phase 2A 启动路径局部化与 Phase 2B GPU tile history/Undo；禁止继续用首帧调度补丁替代根因优化。
 
 ## 1. 问题与结论
@@ -34,9 +34,28 @@ pointermove
 - 已完成：GPU translation preview runtime、每帧零 CPU preview upload/readback、transient selection offset、单次 commit/history、cancel/zero-move hardening、GPU/像素/E2E 正确性测试。
 - 未完成：真实 4000x4000 baseline/optimized artifacts；pointerdown、commit、Undo 分阶段耗时；峰值内存与复制字节；性能门槛对比。
 - 已确认残余根因：起拖同步创建/读取/复制全尺寸 Canvas/ImageData；`FloatingSelectionSession` 对 `selectionMask/baseImage/floatingImage` 多次深拷贝；GPU sync 后重复构建 selection/base；Move 强制整层 CPU history，Undo 整层读取、替换、上传；同步缩略图 PNG 编码。
-- 当前工作区存在一个“GPU preview 首帧绘制后再 capture history”的未提交尝试。用户实测无效，它只能改变调度顺序，不能消除 pointerdown 前的同步大对象工作。后续实施前应结合 diff 决定删除或保留其正确性价值，不得把它视为性能修复完成。
+- “GPU preview 首帧绘制后再 capture history”的调度尝试已随 `9b9f5a63` 合入（`waitForMovePreviewPaint` + `historyPromise` 后置）。用户实测确认它未消除起拖卡顿——它只改变调度顺序，pointerdown 同步大对象工作仍在（见 §2.3）。保留其正确性价值，但不得视为性能修复。
+- 诊断埋点已随 `5312d8c6` 落地（`src/components/Canvas/moveSelectionPerfDiag.ts` + `moveSelectionPerfTracking.ts`），pointerdown / session-prep / GPU-prepare 阶段事件已接线；**Undo 事件（`undo-*` 枚举已定义）尚未在 `useLayerHistoryNavigation.ts` 接线**，`artifacts/issue-237/` baseline 尚未生成。这两项即 Phase 1 Closure（§7.1）的剩余工作。
 
 结论：后续不再继续调整 `requestAnimationFrame`/timeout 顺序。必须按本文 Phase 2A/2B 缩小数据规模和 Undo 工作量。
+
+### 1.2 残余卡顿的精确定位（供 Phase 2 实施者直接使用）
+
+起拖卡顿（pointerdown → 首个可见移动），按预估成本降序：
+
+1. `useMoveTool.ts:741` `await captureBeforeImage(false)` → `useLayerOperations.ts:143` → `layerRenderer.ts:548` 整层 `getImageData(0,0,w,h)`（4000x4000 ≈ 64MB CPU 读取，强制 CPU history）。→ Phase 2B Task B1 移除。
+2. `moveTool/sessionGpuSyncRefresh.ts:27-93` GPU sync 后**第二次**全画布 selection/base 重建（`buildSelectionPreviewData` + `buildSelectionAnchorBaseCanvas` 各跑两遍）。→ Phase 2A Task A2 消除。
+3. `useMoveTool.ts:673` `composeFloatingCanvas` 构建全文档尺寸 sparse source canvas（`width*height*4` 字节）供 GPU 上传。→ Phase 2A Task A3（`sourceTextureOrigin`）消除。
+4. `moveTool/sessionPreparation.ts:73-92` + `persistSharedSelectionSession.ts:40-47` + `floatingSelectionSession.ts` 共 3 份全尺寸 ImageData 深拷贝（base/floating/mask）。→ Phase 2A Task A1 消除。
+5. `useMoveTool.ts:553,774` 全文档尺寸 preview canvas 分配 + 全画布 `drawImage`。→ Phase 2A Task A4 消除。
+
+Undo 卡顿（`useLayerHistoryNavigation.ts:75-112` 的 `stroke` 分支，Move entry 因 `snapshotMode:'cpu'` 永远走 CPU 分支）：
+
+1. `getLayerImageData` + `setLayerImageData` 两次整层 CPU 读写（各 ≈ 64MB）。
+2. `syncGpuLayerForHistory` 整层 GPU→CPU 同步。
+3. `updateThumbnail` 同步 `toDataURL('image/png')` PNG 编码阻塞稳定帧。
+
+→ 全部由 Phase 2B（GPU tile history + 异步缩略图）消除。
 
 ## 2. 已确认热点
 
@@ -438,7 +457,7 @@ node .agents/skills/code-change-verification/scripts/verify_code_change.mjs --pr
 
 ## 9. 后续执行顺序与阶段门
 
-1. **保护现场**：读取 `git status/diff`；当前三个 source 文件有未提交首帧调度尝试，禁止误回退其他改动。
+1. **保护现场**：读取 `git status/diff` 确认工作区干净（截至 `7914b6c7` 已干净，首帧调度尝试与 perf 埋点均已合入）。
 2. **Phase 1 Closure**：只补 diagnostics 和 4000x4000 artifacts，得到 pointerdown/Undo 分阶段 baseline。
 3. **Phase 2A contract tests**：先写 local session、no-clone、revision、single-extraction、source origin 测试。
 4. **Phase 2A implementation**：同步迁移 Move + Free Transform floating session，接入 local source origin，删除 GPU 路径全尺寸 base/preview。
