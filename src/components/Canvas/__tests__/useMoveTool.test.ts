@@ -1220,11 +1220,22 @@ describe('useMoveTool', () => {
       selectionPath: originalPath,
       bounds: { x: 2, y: 2, width: 8, height: 8 },
     });
+    const preparationOrder: string[] = [];
+    let resolvePreviewPaint: (() => void) | undefined;
+    const previewPaintPromise = new Promise<void>((resolve) => {
+      resolvePreviewPaint = resolve;
+    });
+    const captureBeforeImage = vi.fn(async () => {
+      preparationOrder.push('history-capture');
+    });
     const prepareMoveSelectionGpuPreview = vi.fn(
-      (params: { sessionId: string; sourceId: string }) => ({
-        sessionId: params.sessionId,
-        sourceId: params.sourceId,
-      })
+      (params: { sessionId: string; sourceId: string }) => {
+        preparationOrder.push('gpu-preview');
+        return {
+          sessionId: params.sessionId,
+          sourceId: params.sourceId,
+        };
+      }
     );
     const renderMoveSelectionGpuPreview = vi.fn(() => true);
     const compositeAndRender = vi.fn();
@@ -1248,8 +1259,12 @@ describe('useMoveTool', () => {
         height,
         setActiveLayer: vi.fn(),
         syncAllPendingGpuLayersToCpu: vi.fn(async () => 0),
-        captureBeforeImage: vi.fn(async () => undefined),
+        captureBeforeImage,
         discardCapturedStrokeHistory: vi.fn(),
+        waitForMovePreviewPaint: vi.fn(() => {
+          preparationOrder.push('preview-painted');
+          return previewPaintPromise;
+        }),
         useGpuSelectionMovePreview: true,
         prepareMoveSelectionGpuPreview,
         renderMoveSelectionGpuPreview,
@@ -1267,13 +1282,25 @@ describe('useMoveTool', () => {
     await act(async () => {
       await flushAsync(8);
     });
+
+    expect(prepareMoveSelectionGpuPreview).toHaveBeenCalledTimes(1);
+    expect(renderMoveSelectionGpuPreview).toHaveBeenCalledWith(
+      expect.objectContaining({ dx: 0, dy: 0 })
+    );
+    expect(preparationOrder).toEqual(['gpu-preview', 'preview-painted']);
+    expect(captureBeforeImage).not.toHaveBeenCalled();
+
     act(() => {
       pendingFrames.shift()?.(0);
       result.current.handleMovePointerMove(9, 7, { pointerId: 92 });
       pendingFrames.shift()?.(16);
     });
+    await act(async () => {
+      resolvePreviewPaint?.();
+      await flushAsync(8);
+    });
 
-    expect(prepareMoveSelectionGpuPreview).toHaveBeenCalledTimes(1);
+    expect(preparationOrder).toEqual(['gpu-preview', 'preview-painted', 'history-capture']);
     expect(renderMoveSelectionGpuPreview).toHaveBeenLastCalledWith(
       expect.objectContaining({ dx: 5, dy: 3 })
     );

@@ -71,6 +71,7 @@ interface UseMoveToolParams {
   syncAllPendingGpuLayersToCpu: () => Promise<number>;
   captureBeforeImage: (preferGpuHistory?: boolean) => Promise<void>;
   discardCapturedStrokeHistory: () => void;
+  waitForMovePreviewPaint?: () => Promise<void>;
   useGpuSelectionMovePreview?: boolean;
   saveStrokeToHistory: (options?: SaveMoveHistoryOptions) => void;
   markLayerDirty: (layerIds?: string | string[]) => void;
@@ -146,6 +147,7 @@ export function useMoveTool({
   syncAllPendingGpuLayersToCpu,
   captureBeforeImage,
   discardCapturedStrokeHistory,
+  waitForMovePreviewPaint = async () => undefined,
   useGpuSelectionMovePreview = false,
   saveStrokeToHistory,
   markLayerDirty,
@@ -746,58 +748,66 @@ export function useMoveTool({
           copyCanvasContent(session.previewCtx, session.sourceCanvas, null);
         }
 
+        if (session.previewBackend === 'gpu-translation' && session.selectionData) {
+          const gpuSourceCanvas = composeFloatingCanvas({
+            selection: session.selectionData,
+            offsetX: 0,
+            offsetY: 0,
+            width,
+            height,
+          });
+          if (!gpuSourceCanvas) {
+            throw new Error('Failed to create GPU move source canvas');
+          }
+          const sourceId = `move-selection-${sessionId}`;
+          logMoveSelectionPerfDiag('gpu-prepare-start', {
+            sessionId,
+            layerId: session.layerId,
+          });
+          const prepared = prepareMoveSelectionGpuPreview?.({
+            sessionId,
+            sourceId,
+            layerId: session.layerId,
+            sourceCanvas: gpuSourceCanvas,
+            baseLayerCanvas: session.sourceCanvas,
+            restoreLayerCanvas: layer.canvas,
+            sourceBounds: {
+              x: session.selectionData.bounds.left,
+              y: session.selectionData.bounds.top,
+              width: session.selectionData.bounds.right - session.selectionData.bounds.left,
+              height: session.selectionData.bounds.bottom - session.selectionData.bounds.top,
+            },
+            baseDirtyRect: expandRect(
+              session.selectionData.bounds,
+              MOVE_PREVIEW_DIRTY_PAD,
+              width,
+              height
+            ),
+          });
+          if (!prepared) {
+            throw new Error('GPU move preview preparation failed');
+          }
+          session.gpuSourceId = prepared.sourceId;
+          session.gpuReady = true;
+          session.renderedDeltaX = Number.NaN;
+          session.renderedDeltaY = Number.NaN;
+          logMoveSelectionPerfDiag('gpu-prepare-success', {
+            sessionId,
+            layerId: session.layerId,
+          });
+          if (moveSessionRef.current === session) {
+            applyMovePreview(session, session.latestX, session.latestY, true);
+            await waitForMovePreviewPaint();
+          }
+          if (session.cancelled) return;
+        }
+
         await captureBeforeImage(false);
         if (session.cancelled) {
           discardCapturedStrokeHistory();
           return;
         }
         logMoveSelectionPerfDiag('history-ready', { sessionId });
-
-        if (session.previewBackend !== 'gpu-translation' || !session.selectionData) return;
-        const gpuSourceCanvas = composeFloatingCanvas({
-          selection: session.selectionData,
-          offsetX: 0,
-          offsetY: 0,
-          width,
-          height,
-        });
-        if (!gpuSourceCanvas) {
-          throw new Error('Failed to create GPU move source canvas');
-        }
-        const sourceId = `move-selection-${sessionId}`;
-        logMoveSelectionPerfDiag('gpu-prepare-start', { sessionId, layerId: session.layerId });
-        const prepared = prepareMoveSelectionGpuPreview?.({
-          sessionId,
-          sourceId,
-          layerId: session.layerId,
-          sourceCanvas: gpuSourceCanvas,
-          baseLayerCanvas: session.sourceCanvas,
-          restoreLayerCanvas: layer.canvas,
-          sourceBounds: {
-            x: session.selectionData.bounds.left,
-            y: session.selectionData.bounds.top,
-            width: session.selectionData.bounds.right - session.selectionData.bounds.left,
-            height: session.selectionData.bounds.bottom - session.selectionData.bounds.top,
-          },
-          baseDirtyRect: expandRect(
-            session.selectionData.bounds,
-            MOVE_PREVIEW_DIRTY_PAD,
-            width,
-            height
-          ),
-        });
-        if (!prepared) {
-          throw new Error('GPU move preview preparation failed');
-        }
-        session.gpuSourceId = prepared.sourceId;
-        session.gpuReady = true;
-        session.renderedDeltaX = Number.NaN;
-        session.renderedDeltaY = Number.NaN;
-        logMoveSelectionPerfDiag('gpu-prepare-success', {
-          sessionId,
-          layerId: session.layerId,
-        });
-        if (moveSessionRef.current === session) scheduleMovePreview();
       })()
         .catch((error: unknown) => {
           session.historyError = new Error(
@@ -826,6 +836,7 @@ export function useMoveTool({
     },
     [
       activeLayerId,
+      applyMovePreview,
       captureBeforeImage,
       clearMoveSelectionGpuPreview,
       clearPreviewRaf,
@@ -838,9 +849,9 @@ export function useMoveTool({
       prepareMoveSelectionGpuPreview,
       renderMoveSelectionGpuPreview,
       resetSessionToBase,
-      scheduleMovePreview,
       syncAllPendingGpuLayersToCpu,
       useGpuSelectionMovePreview,
+      waitForMovePreviewPaint,
       width,
     ]
   );

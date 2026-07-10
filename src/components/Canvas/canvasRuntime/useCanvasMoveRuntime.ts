@@ -49,6 +49,22 @@ interface UseCanvasMoveRuntimeParams {
   hasFloatingSelectionSessionRef: MutableRefObject<() => boolean>;
 }
 
+function waitForMovePreviewPaint(): Promise<void> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(fallbackId);
+      resolve();
+    };
+    const fallbackId = window.setTimeout(finish, 50);
+    window.requestAnimationFrame(() => {
+      window.setTimeout(finish, 0);
+    });
+  });
+}
+
 export function useCanvasMoveRuntime({
   layerRendererRef,
   currentTool,
@@ -92,6 +108,7 @@ export function useCanvasMoveRuntime({
     syncAllPendingGpuLayersToCpu,
     captureBeforeImage,
     discardCapturedStrokeHistory,
+    waitForMovePreviewPaint,
     useGpuSelectionMovePreview,
     prepareMoveSelectionGpuPreview,
     renderMoveSelectionGpuPreview,

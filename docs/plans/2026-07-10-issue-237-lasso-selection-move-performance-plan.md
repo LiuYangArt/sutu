@@ -1,10 +1,10 @@
 # Issue #237 套索选区内容移动性能优化实施计划
 
 > 日期: 2026-07-10
-> 状态: 待实施
+> 状态: Phase 1 功能已落地但性能阶段门未通过；Phase 2A/2B 待实施
 > Issue: https://github.com/LiuYangArt/sutu/issues/237
 > 分析基线: `master` / `aa6bed3fdfa018d30546eae9b7a8eb613031dec7`
-> 用途: 本文是自包含 handoff 文档。下一位实施 agent 应按阶段完成、逐阶段验证，不要把 Phase 2 提前混入首个可交付改动。
+> 用途: 本文是自包含实施与 handoff 文档。下一位 agent 应先关闭 Phase 1 观测缺口，再依次完成 Phase 2A 启动路径局部化与 Phase 2B GPU tile history/Undo；禁止继续用首帧调度补丁替代根因优化。
 
 ## 1. 问题与结论
 
@@ -25,6 +25,18 @@ pointermove
 ```
 
 判断: **可优化，且收益预期高。** 首阶段应复用现有 Free Transform GPU projective translation 预览链路，让每帧只更新 transform 参数并提交 GPU pass；CPU 像素、完整 selection path/mask 和历史只在会话边界处理。
+### 1.1 2026-07-10 实施后复核
+
+用户实测确认：连续拖动已经顺畅，但 `pointerdown -> first visible movement` 仍有明显延迟，移动后的 `Ctrl+Z` 也有轻微卡顿。因此 **Phase 1 不能标记为性能验收完成**。
+
+当前完成度：
+
+- 已完成：GPU translation preview runtime、每帧零 CPU preview upload/readback、transient selection offset、单次 commit/history、cancel/zero-move hardening、GPU/像素/E2E 正确性测试。
+- 未完成：真实 4000x4000 baseline/optimized artifacts；pointerdown、commit、Undo 分阶段耗时；峰值内存与复制字节；性能门槛对比。
+- 已确认残余根因：起拖同步创建/读取/复制全尺寸 Canvas/ImageData；`FloatingSelectionSession` 对 `selectionMask/baseImage/floatingImage` 多次深拷贝；GPU sync 后重复构建 selection/base；Move 强制整层 CPU history，Undo 整层读取、替换、上传；同步缩略图 PNG 编码。
+- 当前工作区存在一个“GPU preview 首帧绘制后再 capture history”的未提交尝试。用户实测无效，它只能改变调度顺序，不能消除 pointerdown 前的同步大对象工作。后续实施前应结合 diff 决定删除或保留其正确性价值，不得把它视为性能修复完成。
+
+结论：后续不再继续调整 `requestAnimationFrame`/timeout 顺序。必须按本文 Phase 2A/2B 缩小数据规模和 Undo 工作量。
 
 ## 2. 已确认热点
 
@@ -251,17 +263,121 @@ Phase 1 暂不改变 `FloatingSelectionSession` schema，但要保证:
 
 若发现 Phase 1 因 floating session 复制导致 pointerdown 无法接受，停止扩大代码范围，记录基线并进入 Phase 2，而不是在同一改动中重写 history。
 
-## 7. Phase 2: 会话边界内存与提交优化
+## 7. 剩余工作: Phase 1 Closure + Phase 2A/2B
 
-Phase 1 验收通过后独立实施:
+### 7.1 Phase 1 Closure: 先补观测，不再改调度
 
-1. 将 `FloatingSelectionSession` 的 `baseImage/floatingImage/selectionMask` 改为 bounds/tile snapshot，至少 floating/mask 不再全尺寸。
-2. `cloneSession` 不再无条件深拷贝数百 MB；使用不可变 owner object 或显式 clone-on-history-boundary。
-3. 扩展 transform source 支持 `sourceTextureOrigin`，直接上传 local floating canvas。
-4. 评估 Move commit 复用 `GpuCanvasRenderer.commitTransform` + tile history capture，只 readback committed tiles；不可破坏 CPU fallback/导出一致性。
-5. history 若改成 tile snapshot，必须先定义单一 entry contract，再同步修改 undo/redo 和跨端持久化测试；不要做局部兼容补丁。
+目标：把“起拖卡、Undo 卡”拆成可测阶段，建立同机可复现基线。此阶段只允许 diagnostics、测试工具和 artifact 生成，不做新的性能重构。
 
-此阶段预期主要改善 `pointerdown -> first frame`、`pointerup -> stable frame` 与峰值内存，不是首阶段拖动 P95 的前置条件。
+必须将 `session-start` 计时点移动到 `handleMovePointerDown` 第一条有效语句之前，并记录：
+
+- `pointerdown-enter`、`selection-extract-start/end`、`base-build-start/end`。
+- `floating-session-bind/upsert/clone` 的次数、耗时和复制字节。
+- `gpu-sync-start/end`、`gpu-preview-first-submit`、`first-preview-painted`。
+- `history-capture-start/end`、`commit-start/end`。
+- `undo-start/end`，并细分 `gpu-apply`、CPU `getLayerImageData/setLayerImageData`、GPU re-upload、selection apply、thumbnail encode、final render。
+- `performance.measureUserAgentSpecificMemory()` 可用时记录会话前后内存；不可用时至少按 Canvas/ImageData 尺寸累计估算字节。
+
+固定 4000x4000 场景生成：
+
+```text
+artifacts/issue-237/baseline-current.json
+artifacts/issue-237/baseline-current-summary.md
+artifacts/issue-237/preview.png
+artifacts/issue-237/committed.png
+artifacts/issue-237/diff.json
+```
+
+阶段门：能够从 JSON 明确回答 pointerdown、history、Undo 各阶段谁占主导。没有 artifact 不得宣布 Phase 1 完成。
+
+### 7.2 Phase 2A: 启动路径局部化
+
+目标：消除起拖时与文档面积成正比的同步 CPU 分配、读取和复制。GPU 主路径的准备成本应主要与 selection bounds/touched tiles 成正比。
+
+#### Task A1: 定义局部 floating session contract
+
+将 `FloatingSelectionSession` 改为 owner-owned、bounds-sized 数据；建议 contract：
+
+```ts
+interface FloatingSelectionSession {
+  sessionId: string;
+  layerId: string;
+  ownerTool: 'move' | 'transform';
+  status: 'active' | 'finalizing' | 'closed';
+  sourceBounds: TransformBounds;
+  mask: ImageData;                 // local bounds only
+  floatingCanvas: HTMLCanvasElement; // local bounds only, immutable owner
+  offsetX: number;
+  offsetY: number;
+  canvasWidth: number;
+  canvasHeight: number;
+  revision: number;
+}
+```
+
+- 删除全尺寸 `baseImage/floatingImage/selectionMask` 所有权；base 由 GPU authoritative layer + source-hole dirty tiles 表达。
+- store 内只持有唯一 owner object；`bind/peek/finalize` 返回只读引用或 lightweight handle，不克隆像素。
+- 只有 history/export/platform boundary 允许显式 clone，并由调用方命名 `cloneForHistoryBoundary`。
+- 禁止 `masksHaveSameAlpha` 扫描整张 mask。复用判断改为 `sessionId + layerId + selection revision/buildId`；selection store 需暴露稳定 revision。
+- Move 和 Free Transform 必须同时迁移，禁止保留新旧双 schema fallback。
+
+#### Task A2: 单次局部 selection extraction
+
+- pointerdown 仅构建一次 bounds+padding 的 local mask/floating，GPU sync 后不得无条件重复构建。
+- 若 GPU authoritative tiles 尚未在 CPU，GPU 主路径直接从 GPU tile/source texture 建立 floating source；不得先同步整层到 CPU。
+- CPU fallback 才允许同步必要 dirty tiles，并仅构建局部 floating；不创建全尺寸 preview canvas。
+- 增加最小 drag threshold：按下后只记录候选会话，首次超过阈值才准备 selection/history；零位移点击不分配 snapshot。
+
+#### Task A3: `sourceTextureOrigin`
+
+扩展 `GpuTransformRenderParams`、transform uniform/shader 和 source texture cache：
+
+- source texture 上传 `floatingCanvas.width x height`，并携带 `sourceTextureOrigin={x: bounds.left,y: bounds.top}`。
+- shader 文档坐标采样时减去 origin；dirty rect、edge padding 和 inverse matrix 仍使用文档坐标。
+- source upload bytes 必须从 `documentWidth*documentHeight*4` 降为 `localWidth*localHeight*4`。
+- preview/commit 与 CPU reference 每通道 diff `<=1`，覆盖越界、软边缘、multiply、上下可见图层。
+
+#### Task A4: 去除全尺寸 base/preview
+
+- `useMoveTool` GPU selection path 不调用 `buildSelectionAnchorBaseCanvas`、`composeFloatingCanvas(width,height)` 或 `persistSharedSelectionSession` 的全尺寸 readback。
+- GPU preview/commit 以 active layer tiles 为 base；source hole 由 transform commit/preview 的 dirty tile pass 清除。
+- `useMoveTool.ts` 已接近 1000 行，实施时先拆到 `moveTool/sessionPreparation.ts`、`moveTool/sessionLifecycle.ts`，不得让主文件超过 1000 行。
+
+Phase 2A 阶段门：4000x4000 固定场景中 `pointerdown -> first preview painted` P95 `< 50ms`，且相对 `baseline-current.json` 至少降低 50%；起拖全尺寸 ImageData clone/readback 次数为 0；拖动热路径既有门槛继续通过。
+
+### 7.3 Phase 2B: GPU tile commit/history/Undo
+
+目标：Move commit 与 Undo/Redo 只处理 source/destination union touched tiles，消除整层 CPU snapshot、整层替换和整层 GPU re-upload。
+
+#### Task B1: 复用统一 GPU history entry
+
+- Move 使用既有 `GpuStrokeHistoryStore.beginStroke/captureBeforeTile/captureAfterTile/finalizeStroke/apply`，不要建立第二套 Move-only history store。
+- `captureBeforeImage(false)` 从 GPU Move 主路径移除；CPU fallback 仍使用 CPU history。
+- entry 继续使用现有 `stroke` contract：`snapshotMode:'gpu'` + `entryId/layerId/selectionBefore/selectionAfter`，避免扩展局部兼容类型。
+- 在开始 commit 前创建 GPU entry；`GpuCanvasRenderer.commitTransform({historyCapture})` 对 touched tiles 捕获 before/after；失败必须丢弃 active entry 并恢复，不得 push history。
+
+#### Task B2: GPU authoritative commit
+
+- pointerup 复用已准备的 local source 和最终 transform 调用 `commitTransform`，不得再用 CPU `renderSelectionPreview(...clipRect:null)` 写整层。
+- commit 返回 `committedTiles` 后只标记这些 tiles dirty；CPU mirror 使用 `trackPendingGpuCpuSyncTiles + schedulePendingGpuCpuSync`，不要阻塞稳定显示。
+- selection `commitMoveByOffset` 仍只执行一次；selection snapshot 与 GPU entry 属于同一 history item。
+- export/save 通过现有显式 sync/readback 获得一致 CPU 内容。
+
+#### Task B3: Undo/Redo 关键路径
+
+- GPU history 命中时直接 apply tile textures、恢复 selection snapshot、渲染稳定帧；不得调用整层 `getLayerImageData/setLayerImageData`。
+- 只同步/失效 touched tiles；CPU fallback 必须有明确原因与 metrics，禁止 silent fallback。
+- `updateThumbnail` 从 Undo/Redo 同步关键路径移出，改为 coalesced idle task；缩略图生成避免同步 `canvas.toDataURL('image/png')` 阻塞首个稳定帧。测试需提供可等待的 flush hook。
+- Undo/Redo diagnostics 输出 apply tile 数、GPU submit、CPU sync bytes、thumbnail duration 和 `shortcut -> stable frame`。
+
+Phase 2B 阶段门：Move history 为 `snapshotMode:'gpu'`；Undo/Redo CPU full-layer readback/upload 为 0；4000x4000 场景 `Ctrl+Z -> stable frame` P95 `< 50ms` 且相对 baseline 至少降低 50%；Undo/Redo 像素与 path/bounds/mask 完全恢复。
+
+### 7.4 明确禁止项
+
+- 不再用额外 rAF、timeout、microtask 或“先显示后计算”掩盖同步大对象工作。
+- 不并行保留两套 floating session schema，不增加 silent fallback。
+- 不为 Move 新建独立 history entry 类型，除非既有 GPU stroke contract 被证明确实无法表达，并先更新本文设计。
+- 不提前优化共享 layer-stack visible tile 遍历；只有 Phase 2A metrics 证明其成为首要瓶颈后再单独立项。
 
 ## 8. 测试矩阵
 
@@ -299,36 +415,46 @@ Phase 1 验收通过后独立实施:
 - 连续快拖、越界、工具切换取消。
 - 4000x4000 性能用例可单独标记，避免普通 CI 因机器差异 flaky；输出机器可读 metrics，而不是只断言固定毫秒。
 
-### 8.4 最小验证命令
+### 8.4 Phase 2 新增测试
+
+- `src/stores/__tests__/floatingSelectionSession.test.ts`: bind/peek/finalize 不复制像素；revision 不一致拒绝复用；Move/Transform 共享 owner 生命周期。
+- `src/components/Canvas/__tests__/useMoveTool.test.ts`: drag threshold 前零分配；selection extraction 只执行一次；GPU 主路径不调用整层 base/floating/history API。
+- `src/components/Canvas/__tests__/transformGpuBridge.test.ts` 与 shader tests: `sourceTextureOrigin` 坐标、边缘、dirty rect。
+- `src/gpu/layers/GpuCanvasRenderer.transform.test.ts`: local source preview/commit、history before/after 仅 touched tiles。
+- `src/gpu/layers/GpuStrokeHistoryStore.test.ts`: Move entry finalize/apply/prune/budget fallback。
+- `src/components/Canvas/layerOperations/useLayerHistoryNavigation` tests: GPU Undo/Redo 不走整层 CPU fallback；selection 同条 entry 恢复；thumbnail 在稳定帧之后执行且可 flush。
+- E2E 输出 `pointerdown -> first painted`、`pointerup -> stable`、`undo/redo -> stable`，同时验证 preview/commit/Undo/Redo 像素。
+
+### 8.5 最小验证命令
 
 ```bash
-pnpm -s vitest src/components/Canvas/__tests__/useMoveTool.test.ts src/components/Canvas/__tests__/SelectionOverlay.test.tsx src/components/Canvas/__tests__/movePreviewGpuSync.test.ts src/components/Canvas/__tests__/transformGpuBridge.test.ts src/stores/__tests__/selection.commit.test.ts --run
-pnpm -s vitest src/gpu/layers/GpuCanvasRenderer.transform.test.ts --run
+pnpm -s vitest src/components/Canvas/__tests__/useMoveTool.test.ts src/components/Canvas/__tests__/SelectionOverlay.test.tsx src/components/Canvas/__tests__/movePreviewGpuSync.test.ts src/components/Canvas/__tests__/transformGpuBridge.test.ts src/stores/__tests__/selection.commit.test.ts src/stores/__tests__/floatingSelectionSession.test.ts --run
+pnpm -s vitest src/components/Canvas/canvasRuntime/useCanvasGpuMovePreviewPipeline.test.tsx src/gpu/layers/GpuCanvasRenderer.transform.test.ts src/gpu/layers/GpuStrokeHistoryStore.test.ts --run
 pnpm -s playwright test e2e/move-tool.spec.ts
 node .agents/skills/code-change-verification/scripts/verify_code_change.mjs --profile standard --json
 ```
 
-最终合并前执行 `pnpm check:all`。涉及 `src/**`，必须按 `code-change-verification` skill 输出验证结果。
+每个 Phase 完成后执行 standard verification；最终合并前执行 `pnpm check:all`。Playwright 生成的 `playwright-report/` 改动不得混入提交。
 
-## 9. 执行顺序与阶段门
+## 9. 后续执行顺序与阶段门
 
-1. **Baseline**: 先落 diagnostics，采集同机同场景 baseline artifacts。
-2. **Pure logic**: 写 translation payload/dirty rect 单测，再实现 helper。
-3. **GPU runtime**: 实现 prepare/render/clear，证明连续帧无 upload/readback。
-4. **Move wiring**: 只替换 selection GPU preview，保留 CPU fallback/full move。
-5. **Transient overlay**: 移除每帧 path store 更新。
-6. **History/cancel hardening**: 修复 silent catch、零位移 capture 泄漏和幂等 cleanup。
-7. **Correctness gate**: 单测 + GPU pixel diff + E2E 全绿。
-8. **Performance gate**: 生成 optimized artifacts，与 baseline 比较；未达到 P95 门槛时先用 metrics 定位，不直接进入 Phase 2。
-9. **Phase 2 decision**: 只有 pointerdown/commit/内存仍不达标时再做 bounds/tile session 重构。
+1. **保护现场**：读取 `git status/diff`；当前三个 source 文件有未提交首帧调度尝试，禁止误回退其他改动。
+2. **Phase 1 Closure**：只补 diagnostics 和 4000x4000 artifacts，得到 pointerdown/Undo 分阶段 baseline。
+3. **Phase 2A contract tests**：先写 local session、no-clone、revision、single-extraction、source origin 测试。
+4. **Phase 2A implementation**：同步迁移 Move + Free Transform floating session，接入 local source origin，删除 GPU 路径全尺寸 base/preview。
+5. **Phase 2A gate**：正确性全绿并生成 `optimized-phase2a.json`；未达到首帧门槛时只按 metrics 定位。
+6. **Phase 2B history tests**：先覆盖 Move GPU entry、commit failure、Undo/Redo、CPU fallback 与 thumbnail scheduling。
+7. **Phase 2B implementation**：GPU `commitTransform({historyCapture})`、touched tile sync、GPU Undo/Redo、异步缩略图。
+8. **Phase 2B gate**：生成 `optimized-phase2b.json`；满足 Undo 门槛、像素和 selection 恢复。
+9. **Final review**：`pnpm check:all`、standard verification、E2E、diff review、文件大小检查、artifacts 汇总。
 
-每完成一个阶段都应保持可运行、可回退。不要一次性删除旧 Move preview；GPU 路径稳定并通过验收后，旧路径仍作为 CPU fallback 保留。
+每个阶段必须独立可验证。CPU Canvas2D fallback 保留，但只在 WebGPU 不可用或 GPU history budget 明确不足时使用，并记录原因。
 
 ## 10. 风险与决策点
 
 1. **现有 transform source 使用全局坐标**: 这是 local floating texture 复用的主要阻塞。Phase 1 用全尺寸 sparse source 最稳，Phase 2 再加 origin。
 2. **现有 transform render 仍遍历 visibleTiles**: 首阶段消除了 CPU raster/upload，但 64 tile layer-stack render 仍可能占用预算。只有 metrics 证明它成为主瓶颈后，才给 `renderLayerStackFrame` 增加 render tile subset；不要预先改共享渲染器。
-3. **history capture 当前强制 CPU before image**: `captureBeforeImage(false)` 会同步 active layer 并读取整层。首阶段允许此成本发生一次，但必须从 pointermove 移出且可观测。Phase 2 再评估 GPU tile history。
+3. **history capture 当前强制 CPU before image**: `captureBeforeImage(false)` 会同步 active layer 并读取整层，已被用户实测证明仍会影响起拖与 Undo。Phase 2B 必须改为既有 GPU tile history；仅 CPU fallback 保留整层 CPU snapshot。
 4. **preview owner 冲突**: Move 和 Free Transform 都可能使用 transform source cache；必须按 owner/sessionId 精确清理，禁止全量 `releaseTransformSources()`。
 5. **异步 pointerdown**: 用户可能在准备完成前 pointerup/tool switch。状态机必须支持 `preparing -> active -> committing/cancelled -> closed`，所有 await 后重新检查 session token。
 6. **选区抗锯齿**: 不得以缩小 bounds/padding 或改成硬 mask 换性能。像素 diff 是合并门槛。
@@ -354,9 +480,9 @@ node .agents/skills/code-change-verification/scripts/verify_code_change.mjs --pr
 下一位 agent 的最终交付至少包含:
 
 - `status`: completed / partial / blocked。
-- `summary`: Phase 1 完成范围和未做的 Phase 2。
+- `summary`: Phase 1 Closure、Phase 2A、Phase 2B 各自完成范围。
 - `verification`: 每条命令及结果。
-- `performance`: baseline/optimized P50/P95/P99、首帧/提交时延、upload/readback 次数与字节、artifact 路径。
+- `performance`: baseline-current/phase2a/phase2b 的 P50/P95/P99、首帧/提交/Undo/Redo 时延、clone/upload/readback 次数与字节、artifact 路径。
 - `correctness`: pixel diff、history 增量、Undo/Redo、cancel 场景结果。
 - `next_action`: 仅列真实遗留或 Phase 2 是否需要启动。
 - `retry_command`: 失败检查的精确复现命令。
