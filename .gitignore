@@ -55,6 +55,9 @@ src-tauri/gen/
 *.temp
 .cache/
 *.bak
+artifacts/
+.codex-plans/
+.codex-run/
 
 # Editor backup files
 *.orig
@@ -79,8 +82,7 @@ PRN
 .cursor/
 .aider/
 .codex/
-.codex-plans/
-.codex-run/
+
 
 # Local development overrides
 *.local

@@ -1,11 +1,26 @@
 const DIAG_HISTORY_LIMIT = 1000;
 
 export const MOVE_SELECTION_PERF_EVENT_NAMES = [
+  'pointerdown-enter',
   'session-start',
+  'selection-extract-start',
+  'selection-extract-end',
+  'base-build-start',
+  'base-build-end',
+  'source-build-end',
+  'floating-session-bind',
+  'floating-session-upsert',
+  'floating-session-clone',
+  'gpu-sync-start',
+  'gpu-sync-end',
+  'history-capture-start',
+  'history-capture-end',
   'history-ready',
   'gpu-prepare-start',
   'gpu-prepare-success',
   'gpu-prepare-fail',
+  'gpu-preview-first-submit',
+  'first-preview-painted',
   'preview-frame',
   'base-upload',
   'source-upload',
@@ -15,6 +30,39 @@ export const MOVE_SELECTION_PERF_EVENT_NAMES = [
   'commit-fail',
   'session-cancel',
   'session-cleanup',
+  'memory-sample',
+  'undo-start',
+  'undo-end',
+  'redo-start',
+  'redo-end',
+  'undo-gpu-apply-start',
+  'undo-gpu-apply-end',
+  'redo-gpu-apply-start',
+  'redo-gpu-apply-end',
+  'undo-cpu-read-start',
+  'undo-cpu-read-end',
+  'redo-cpu-read-start',
+  'redo-cpu-read-end',
+  'undo-cpu-write-start',
+  'undo-cpu-write-end',
+  'redo-cpu-write-start',
+  'redo-cpu-write-end',
+  'undo-gpu-upload-start',
+  'undo-gpu-upload-end',
+  'redo-gpu-upload-start',
+  'redo-gpu-upload-end',
+  'undo-selection-apply-start',
+  'undo-selection-apply-end',
+  'redo-selection-apply-start',
+  'redo-selection-apply-end',
+  'undo-thumbnail-start',
+  'undo-thumbnail-end',
+  'redo-thumbnail-start',
+  'redo-thumbnail-end',
+  'undo-render-start',
+  'undo-render-end',
+  'redo-render-start',
+  'redo-render-end',
 ] as const;
 
 export type MoveSelectionPerfEventName = (typeof MOVE_SELECTION_PERF_EVENT_NAMES)[number];
@@ -50,6 +98,16 @@ export interface MoveSelectionTransferSummary {
   bytes: number;
 }
 
+export interface MoveSelectionPhaseSummary {
+  count: number;
+  totalMs: number;
+  p50Ms: number;
+  p95Ms: number;
+  p99Ms: number;
+  maxMs: number;
+  bytes: number;
+}
+
 export interface MoveSelectionPerfDiagSnapshot {
   enabled: boolean;
   count: number;
@@ -62,6 +120,7 @@ export interface MoveSelectionPerfDiagSnapshot {
     source: MoveSelectionTransferSummary;
   };
   readback: MoveSelectionTransferSummary;
+  phases: Record<string, MoveSelectionPhaseSummary>;
   events: MoveSelectionPerfEvent[];
 }
 
@@ -114,6 +173,31 @@ function addTransfer(
   summary.bytes += finiteNonNegative(payload?.bytes);
 }
 
+function summarizePhaseSamples(
+  samples: Record<string, { durations: number[]; bytes: number }>
+): Record<string, MoveSelectionPhaseSummary> {
+  const phases: Record<string, MoveSelectionPhaseSummary> = {};
+  for (const [name, sample] of Object.entries(samples)) {
+    const durations = [...sample.durations].sort((a, b) => a - b);
+    phases[name] = {
+      count: durations.length,
+      totalMs: durations.reduce((sum, value) => sum + value, 0),
+      p50Ms: percentile(durations, 0.5),
+      p95Ms: percentile(durations, 0.95),
+      p99Ms: percentile(durations, 0.99),
+      maxMs: durations[durations.length - 1] ?? 0,
+      bytes: sample.bytes,
+    };
+  }
+  return phases;
+}
+
+function phaseNameForEvent(event: MoveSelectionPerfEventName): string | null {
+  if (event === 'commit-success' || event === 'commit-fail') return 'commit';
+  if (!event.endsWith('-end')) return null;
+  return event.slice(0, -'-end'.length);
+}
+
 export function isMoveSelectionPerfDiagEnabled(): boolean {
   return syncEnabledFromWindow();
 }
@@ -160,9 +244,18 @@ export function getMoveSelectionPerfDiagSnapshot(): MoveSelectionPerfDiagSnapsho
   const base = { count: 0, bytes: 0 };
   const source = { count: 0, bytes: 0 };
   const readback = { count: 0, bytes: 0 };
+  const phaseSamples: Record<string, { durations: number[]; bytes: number }> = {};
 
   for (const entry of history) {
     eventCounts[entry.event] += 1;
+    const phaseName = phaseNameForEvent(entry.event);
+    const duration = finiteNonNegative(entry.payload?.cpuDurationMs);
+    if (phaseName && duration > 0) {
+      const phase = (phaseSamples[phaseName] ??= { durations: [], bytes: 0 });
+      phase.durations.push(duration);
+      phase.bytes += finiteNonNegative(entry.payload?.bytes);
+    }
+
     if (entry.event === 'preview-frame') {
       frameDurations.push(finiteNonNegative(entry.payload?.cpuDurationMs));
       const backend =
@@ -204,6 +297,7 @@ export function getMoveSelectionPerfDiagSnapshot(): MoveSelectionPerfDiagSnapsho
       source,
     },
     readback,
+    phases: summarizePhaseSamples(phaseSamples),
     events: history.slice(),
   };
 }

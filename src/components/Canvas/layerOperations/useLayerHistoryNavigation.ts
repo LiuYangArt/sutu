@@ -5,6 +5,10 @@ import { useDocumentStore, type Layer } from '@/stores/document';
 import { useHistoryStore } from '@/stores/history';
 import type { LayerRenderer } from '@/utils/layerRenderer';
 import { cloneImageData, snapshotLayers } from './shared';
+import {
+  logMoveSelectionPerfDiag,
+  logMoveSelectionPerfPhaseEnd,
+} from '../moveTool/moveSelectionPerfTracking';
 
 interface UseLayerHistoryNavigationParams {
   undo: ReturnType<typeof useHistoryStore.getState>['undo'];
@@ -554,11 +558,19 @@ export function useLayerHistoryNavigation({
   ]);
 
   const handleUndo = useCallback(() => {
-    void applyUndoStep();
+    const startedAt = performance.now();
+    logMoveSelectionPerfDiag('undo-start');
+    void applyUndoStep().finally(() => {
+      logMoveSelectionPerfPhaseEnd('undo-end', startedAt);
+    });
   }, [applyUndoStep]);
 
   const handleRedo = useCallback(() => {
-    void applyRedoStep();
+    const startedAt = performance.now();
+    logMoveSelectionPerfDiag('redo-start');
+    void applyRedoStep().finally(() => {
+      logMoveSelectionPerfPhaseEnd('redo-end', startedAt);
+    });
   }, [applyRedoStep]);
 
   const jumpToHistoryIndex = useCallback(

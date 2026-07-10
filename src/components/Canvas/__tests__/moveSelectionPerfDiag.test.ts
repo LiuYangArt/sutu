@@ -35,16 +35,34 @@ describe('moveSelectionPerfDiag', () => {
   it('records the full session lifecycle and resets sequence state', () => {
     enableMoveSelectionPerfDiag();
     const events = [
+      'pointerdown-enter',
       'session-start',
+      'selection-extract-start',
+      'selection-extract-end',
+      'base-build-start',
+      'base-build-end',
+      'floating-session-bind',
+      'floating-session-upsert',
+      'floating-session-clone',
+      'gpu-sync-start',
+      'gpu-sync-end',
+      'history-capture-start',
+      'history-capture-end',
       'history-ready',
       'gpu-prepare-start',
       'gpu-prepare-success',
       'gpu-prepare-fail',
+      'gpu-preview-first-submit',
+      'first-preview-painted',
       'commit-start',
       'commit-success',
       'commit-fail',
       'session-cancel',
       'session-cleanup',
+      'undo-start',
+      'undo-end',
+      'redo-start',
+      'redo-end',
     ] as const;
 
     for (const event of events) logMoveSelectionPerfDiag(event, { sessionId: 'move-1' });
@@ -73,6 +91,9 @@ describe('moveSelectionPerfDiag', () => {
     logMoveSelectionPerfDiag('source-upload', { bytes: 128 });
     logMoveSelectionPerfDiag('source-upload', { bytes: 256 });
     logMoveSelectionPerfDiag('readback', { bytes: 512 });
+    logMoveSelectionPerfDiag('gpu-sync-end', { cpuDurationMs: 4, bytes: 1024 });
+    logMoveSelectionPerfDiag('history-capture-end', { cpuDurationMs: 6, bytes: 2048 });
+    logMoveSelectionPerfDiag('undo-end', { cpuDurationMs: 12 });
 
     expect(getMoveSelectionPerfDiagSnapshot()).toMatchObject({
       eventCounts: {
@@ -96,6 +117,11 @@ describe('moveSelectionPerfDiag', () => {
         source: { count: 2, bytes: 384 },
       },
       readback: { count: 1, bytes: 512 },
+      phases: {
+        'gpu-sync': { count: 1, p50Ms: 4, p95Ms: 4, p99Ms: 4, bytes: 1024 },
+        'history-capture': { count: 1, p50Ms: 6, p95Ms: 6, p99Ms: 6, bytes: 2048 },
+        undo: { count: 1, p50Ms: 12, p95Ms: 12, p99Ms: 12 },
+      },
     });
   });
 });

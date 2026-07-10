@@ -1,4 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
+import { mkdir, writeFile } from 'node:fs/promises';
+import path from 'node:path';
 
 async function getVisibleRenderDataUrl(page: Page): Promise<string | undefined> {
   return page.evaluate(() => {
@@ -21,6 +23,151 @@ async function waitForAppReady(page: Page): Promise<void> {
     await openWebButton.click();
   }
   await expect(page.getByTestId('main-canvas')).toBeVisible({ timeout: 10000 });
+}
+
+function dataUrlToBytes(dataUrl: string | undefined): Buffer | null {
+  const base64 = dataUrl?.split(',')[1];
+  return base64 ? Buffer.from(base64, 'base64') : null;
+}
+
+async function diffRenderDataUrls(
+  page: Page,
+  before: string | undefined,
+  after: string | undefined
+): Promise<{ compared: boolean; maxChannelDelta: number; changedPixels: number; reason?: string }> {
+  if (!before || !after) {
+    return { compared: false, maxChannelDelta: 0, changedPixels: 0, reason: 'missing-image' };
+  }
+  return page.evaluate(
+    async ({ beforeUrl, afterUrl }) => {
+      async function load(url: string): Promise<ImageData | null> {
+        const image = new Image();
+        image.src = url;
+        await image.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = image.naturalWidth;
+        canvas.height = image.naturalHeight;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return null;
+        ctx.drawImage(image, 0, 0);
+        return ctx.getImageData(0, 0, canvas.width, canvas.height);
+      }
+      const beforeImage = await load(beforeUrl);
+      const afterImage = await load(afterUrl);
+      if (!beforeImage || !afterImage || beforeImage.data.length !== afterImage.data.length) {
+        return {
+          compared: false,
+          maxChannelDelta: 0,
+          changedPixels: 0,
+          reason: 'dimension-or-decode-mismatch',
+        };
+      }
+      let maxChannelDelta = 0;
+      let changedPixels = 0;
+      for (let i = 0; i < beforeImage.data.length; i += 4) {
+        let pixelChanged = false;
+        for (let c = 0; c < 4; c += 1) {
+          const delta = Math.abs((beforeImage.data[i + c] ?? 0) - (afterImage.data[i + c] ?? 0));
+          maxChannelDelta = Math.max(maxChannelDelta, delta);
+          pixelChanged ||= delta > 0;
+        }
+        if (pixelChanged) changedPixels += 1;
+      }
+      return { compared: true, maxChannelDelta, changedPixels };
+    },
+    { beforeUrl: before, afterUrl: after }
+  );
+}
+
+async function writeIssue237Artifacts(
+  page: Page,
+  testInfo: {
+    attach: (
+      name: string,
+      options: { body?: string | Buffer; path?: string; contentType?: string }
+    ) => Promise<void>;
+  },
+  previewDataUrl: string | undefined
+): Promise<unknown> {
+  const artifactDir = path.resolve('artifacts/issue-237');
+  await mkdir(artifactDir, { recursive: true });
+  const committedDataUrl = await getVisibleRenderDataUrl(page);
+  const summary = await page.evaluate(() => {
+    const win = window as Window & { __moveSelectionPerfDiagSnapshot?: () => unknown };
+    return win.__moveSelectionPerfDiagSnapshot?.();
+  });
+  const diff = await diffRenderDataUrls(page, previewDataUrl, committedDataUrl);
+  await writeFile(
+    path.join(artifactDir, 'baseline-current.json'),
+    JSON.stringify(summary, null, 2)
+  );
+  await writeFile(path.join(artifactDir, 'diff.json'), JSON.stringify(diff, null, 2));
+  const phases =
+    (
+      summary as
+        | { phases?: Record<string, { p95Ms?: number; bytes?: number; count?: number }> }
+        | undefined
+    )?.phases ?? {};
+  const summaryMarkdown = [
+    '# Issue 237 Baseline Current',
+    '',
+    '| Phase | Count | P95 ms | Bytes |',
+    '| --- | ---: | ---: | ---: |',
+    ...Object.entries(phases).map(
+      ([name, phase]) =>
+        '| ' +
+        name +
+        ' | ' +
+        (phase.count ?? 0) +
+        ' | ' +
+        (phase.p95Ms ?? 0) +
+        ' | ' +
+        (phase.bytes ?? 0) +
+        ' |'
+    ),
+    '',
+  ].join('\n');
+  await writeFile(path.join(artifactDir, 'baseline-current-summary.md'), summaryMarkdown);
+  const previewBytes = dataUrlToBytes(previewDataUrl);
+  const committedBytes = dataUrlToBytes(committedDataUrl);
+  if (previewBytes) await writeFile(path.join(artifactDir, 'preview.png'), previewBytes);
+  if (committedBytes) await writeFile(path.join(artifactDir, 'committed.png'), committedBytes);
+  await testInfo.attach('issue-237-baseline-current.json', {
+    body: JSON.stringify(summary, null, 2),
+    contentType: 'application/json',
+  });
+  return summary;
+}
+
+async function resizeDocumentForIssue237Baseline(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const win = window as Window & {
+      __canvasResize?: (options: {
+        width: number;
+        height: number;
+        anchor: 'top-left';
+        scaleContent: boolean;
+        extensionColor: string;
+        resampleMode: 'nearest';
+      }) => void;
+    };
+    win.__canvasResize?.({
+      width: 4000,
+      height: 4000,
+      anchor: 'top-left',
+      scaleContent: false,
+      extensionColor: '#ffffff',
+      resampleMode: 'nearest',
+    });
+  });
+  await expect
+    .poll(
+      async () =>
+        page.getByTestId('main-canvas').evaluate((canvas) => (canvas as HTMLCanvasElement).width),
+      { timeout: 5000 }
+    )
+    .toBe(4000);
+  await page.waitForTimeout(750);
 }
 
 async function prepareBlendMoveScene(page: Page): Promise<{ x: number; y: number }> {
@@ -48,8 +195,8 @@ async function prepareBlendMoveScene(page: Page): Promise<{ x: number; y: number
   });
 
   await page.keyboard.press('b');
-  const startX = Math.round(box.x + box.width * 0.45);
-  const startY = Math.round(box.y + box.height * 0.45);
+  const startX = Math.round(box.x + Math.min(260, box.width * 0.35));
+  const startY = Math.round(box.y + Math.min(180, box.height * 0.35));
   await page.mouse.move(startX, startY);
   await page.mouse.down();
   await page.mouse.move(startX + 56, startY + 18, { steps: 6 });
@@ -87,6 +234,11 @@ test.describe('Move Tool', () => {
       win.__moveSelectionPerfDiagSet?.(true);
       win.__moveSelectionPerfDiagReset?.();
     });
+    await resizeDocumentForIssue237Baseline(page);
+    await page.evaluate(() => {
+      const win = window as Window & { __canvasFillLayer?: (color: string) => void };
+      win.__canvasFillLayer?.('#6a90c0');
+    });
     const point = await prepareBlendMoveScene(page);
     await page.keyboard.press('v');
 
@@ -103,22 +255,14 @@ test.describe('Move Tool', () => {
           const current = await getVisibleRenderDataUrl(page);
           return !!beforeDrag && !!current && current !== beforeDrag;
         },
-        { timeout: 420 }
+        { timeout: 3000 }
       )
       .toBe(true);
 
+    const previewDataUrl = await getVisibleRenderDataUrl(page);
     await page.mouse.up();
-    const perfSnapshot = await page.evaluate(() => {
-      const win = window as Window & {
-        __moveSelectionPerfDiagSnapshot?: () => unknown;
-      };
-      return win.__moveSelectionPerfDiagSnapshot?.();
-    });
+    const perfSnapshot = await writeIssue237Artifacts(page, testInfo, previewDataUrl);
     expect(perfSnapshot).toBeTruthy();
-    await testInfo.attach('move-selection-perf.json', {
-      body: JSON.stringify(perfSnapshot, null, 2),
-      contentType: 'application/json',
-    });
   });
 
   test('blend mode preview matches committed result while moving', async ({ page }) => {

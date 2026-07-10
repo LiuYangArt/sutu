@@ -228,6 +228,12 @@ declare global {
     __moveSelectionPerfDiagEvents?: () => MoveSelectionPerfEvent[];
     __moveSelectionPerfDiagSnapshot?: () => MoveSelectionPerfDiagSnapshot;
     __moveSelectionPerfDiagReset?: () => boolean;
+    __moveSelectionPerfDiagExportIssue237?: () => Promise<{
+      summary: MoveSelectionPerfDiagSnapshot;
+      previewPngBytes?: number[];
+      committedPngBytes?: number[];
+      diff: { compared: boolean; maxChannelDelta: number; changedPixels: number; reason?: string };
+    }>;
     __brushTailTaperDebug?: () => StrokeFinalizeDebugSnapshot | null;
     __brushStrokeFinalizeDebug?: () => StrokeFinalizeDebugSnapshot | null;
     __canvasCurvesBeginSession?: () => CurvesSessionInfo | null;

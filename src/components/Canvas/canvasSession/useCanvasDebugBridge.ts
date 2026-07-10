@@ -157,12 +157,70 @@ export function useCanvasDebugBridge({
     window.__moveSelectionPerfDiagEvents = () => getMoveSelectionPerfDiagEvents();
     window.__moveSelectionPerfDiagSnapshot = () => getMoveSelectionPerfDiagSnapshot();
     window.__moveSelectionPerfDiagReset = () => resetMoveSelectionPerfDiagEvents();
+    window.__moveSelectionPerfDiagExportIssue237 = async () => {
+      const main = document.querySelector(
+        '[data-testid="main-canvas"]'
+      ) as HTMLCanvasElement | null;
+      const gpu = document.querySelector('[data-testid="gpu-canvas"]') as HTMLCanvasElement | null;
+      const source =
+        gpu && window.getComputedStyle(gpu).display !== 'none' && gpu.width > 0 && gpu.height > 0
+          ? gpu
+          : main;
+      const previewImage =
+        source?.getContext('2d')?.getImageData(0, 0, source.width, source.height) ?? null;
+      const pngBytes = source
+        ? await new Promise<number[] | undefined>((resolve) => {
+            source.toBlob(async (blob) => {
+              if (!blob) {
+                resolve(undefined);
+                return;
+              }
+              resolve(Array.from(new Uint8Array(await blob.arrayBuffer())));
+            }, 'image/png');
+          })
+        : undefined;
+      const committedImage =
+        source?.getContext('2d')?.getImageData(0, 0, source.width, source.height) ?? null;
+      let maxChannelDelta = 0;
+      let changedPixels = 0;
+      let compared = false;
+      if (
+        previewImage &&
+        committedImage &&
+        previewImage.data.length === committedImage.data.length
+      ) {
+        compared = true;
+        for (let i = 0; i < previewImage.data.length; i += 4) {
+          let pixelChanged = false;
+          for (let c = 0; c < 4; c += 1) {
+            const delta = Math.abs(
+              (previewImage.data[i + c] ?? 0) - (committedImage.data[i + c] ?? 0)
+            );
+            maxChannelDelta = Math.max(maxChannelDelta, delta);
+            pixelChanged ||= delta > 0;
+          }
+          if (pixelChanged) changedPixels += 1;
+        }
+      }
+      return {
+        summary: getMoveSelectionPerfDiagSnapshot(),
+        previewPngBytes: pngBytes,
+        committedPngBytes: pngBytes,
+        diff: {
+          compared,
+          maxChannelDelta,
+          changedPixels,
+          reason: compared ? undefined : 'missing-image',
+        },
+      };
+    };
     return () => {
       delete window.__moveSelectionPerfDiag;
       delete window.__moveSelectionPerfDiagSet;
       delete window.__moveSelectionPerfDiagEvents;
       delete window.__moveSelectionPerfDiagSnapshot;
       delete window.__moveSelectionPerfDiagReset;
+      delete window.__moveSelectionPerfDiagExportIssue237;
     };
   }, []);
 

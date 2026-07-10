@@ -4,12 +4,10 @@ import type { ToolType } from '@/stores/tool';
 import { useSelectionStore, type SelectionSnapshot } from '@/stores/selection';
 import { useSelectionMovePreviewStore } from '@/stores/selectionMovePreview';
 import {
-  bindFloatingSelectionSession,
   clearFloatingSelectionSession,
   finalizeFloatingSelectionSession as finalizeFloatingSelectionSessionStore,
   hasFloatingSelectionSession as hasFloatingSelectionSessionStore,
   invalidateFloatingSelectionSession as invalidateFloatingSelectionSessionStore,
-  upsertFloatingSelectionSession,
 } from '@/stores/floatingSelectionSession';
 import { LayerRenderer } from '@/utils/layerRenderer';
 import {
@@ -23,17 +21,12 @@ import {
 } from './moveToolRect';
 import {
   MOVE_PREVIEW_DIRTY_PAD,
-  buildSelectionAnchorBaseCanvas,
-  buildSelectionPreviewData,
   commitFullLayerMove,
   composeFloatingCanvas,
-  composeFloatingImage,
   computeFullMoveDirtyRect,
   computeSelectionMoveDirtyRect,
-  createCanvasFromImageData,
   createCanvasWithContext,
   mergeFloatingSessionToLayer,
-  readCanvasImageData,
   renderSelectionPreview,
   type SelectionPreviewData,
 } from './moveToolSelectionPreview';
@@ -41,7 +34,18 @@ import type {
   PrepareMoveSelectionGpuPreviewParams,
   RenderMoveSelectionGpuPreviewParams,
 } from './canvasRuntime/useCanvasGpuMovePreviewPipeline';
-import { logMoveSelectionPerfDiag } from './moveSelectionPerfDiag';
+import { persistSharedSelectionSession } from './moveTool/persistSharedSelectionSession';
+import {
+  estimateCanvasBytes,
+  logMoveSelectionPerfDiag,
+  logMoveSelectionPerfPhaseEnd,
+  measureMoveSelectionPerfPhase,
+} from './moveTool/moveSelectionPerfTracking';
+import { refreshSelectionMoveSourceAfterGpuSync } from './moveTool/sessionGpuSyncRefresh';
+import {
+  pickLayerByPixelFromRenderer,
+  prepareSelectionMoveSession,
+} from './moveTool/sessionPreparation';
 
 interface SaveMoveHistoryOptions {
   selectionBefore?: SelectionSnapshot;
@@ -162,45 +166,6 @@ export function useMoveTool({
   const movePreviewRafRef = useRef<number | null>(null);
   const historyPreparationInFlightRef = useRef(false);
 
-  const persistSharedSelectionSession = useCallback(
-    (args: {
-      layerId: string;
-      selectionMask: ImageData;
-      baseCanvas: HTMLCanvasElement;
-      selection: SelectionPreviewData;
-      offsetX: number;
-      offsetY: number;
-    }): boolean => {
-      const { layerId, selectionMask, baseCanvas, selection, offsetX, offsetY } = args;
-      const baseImage = readCanvasImageData(baseCanvas);
-      const floatingImage = composeFloatingImage({
-        selection,
-        offsetX,
-        offsetY,
-        width,
-        height,
-      });
-      if (!baseImage || !floatingImage) {
-        clearFloatingSelectionSession();
-        return false;
-      }
-
-      upsertFloatingSelectionSession({
-        layerId,
-        selectionMask,
-        baseImage,
-        floatingImage,
-        offsetX: 0,
-        offsetY: 0,
-        ownerTool: 'move',
-        canvasWidth: width,
-        canvasHeight: height,
-      });
-      return true;
-    },
-    [height, width]
-  );
-
   const clearPreviewRaf = useCallback(() => {
     if (movePreviewRafRef.current !== null) {
       cancelAnimationFrame(movePreviewRafRef.current);
@@ -262,22 +227,15 @@ export function useMoveTool({
       await syncAllPendingGpuLayersToCpu();
       const renderer = layerRendererRef.current;
       if (!renderer) return;
-
-      const x = Math.floor(canvasX);
-      const y = Math.floor(canvasY);
-      if (x < 0 || x >= width || y < 0 || y >= height) return;
-
-      for (let i = layers.length - 1; i >= 0; i -= 1) {
-        const layerMeta = layers[i];
-        if (!layerMeta || !layerMeta.visible || layerMeta.opacity <= 0) continue;
-        const layer = renderer.getLayer(layerMeta.id);
-        if (!layer) continue;
-        const pixel = layer.ctx.getImageData(x, y, 1, 1).data;
-        if ((pixel[3] ?? 0) > 0) {
-          setActiveLayer(layerMeta.id);
-          return;
-        }
-      }
+      pickLayerByPixelFromRenderer({
+        canvasX,
+        canvasY,
+        width,
+        height,
+        layers,
+        renderer,
+        setActiveLayer,
+      });
     },
     [height, layerRendererRef, layers, setActiveLayer, syncAllPendingGpuLayersToCpu, width]
   );
@@ -478,12 +436,15 @@ export function useMoveTool({
           const committedSelectionMask = useSelectionStore.getState().selectionMask;
           if (committedSelectionMask) {
             persistSharedSelectionSession({
+              sessionId: session.sessionId,
               layerId: session.layerId,
               selectionMask: committedSelectionMask,
               baseCanvas: session.sourceCanvas,
               selection: session.selectionData,
               offsetX: session.deltaX,
               offsetY: session.deltaY,
+              width,
+              height,
             });
           } else {
             clearFloatingSelectionSession();
@@ -522,6 +483,7 @@ export function useMoveTool({
           sessionId: session.sessionId,
           layerId: session.layerId,
           cpuDurationMs: performance.now() - commitStartMs,
+          bytes: width * height * 4,
         });
         clearCanvasWithOptionalClip({
           ctx: session.previewCtx,
@@ -554,7 +516,6 @@ export function useMoveTool({
       discardCapturedStrokeHistory,
       height,
       markLayerDirty,
-      persistSharedSelectionSession,
       resetSessionToBase,
       saveStrokeToHistory,
       updateThumbnail,
@@ -581,10 +542,25 @@ export function useMoveTool({
       const layer = renderer?.getLayer(activeLayerId);
       if (!renderer || !layer) return true;
 
+      const sessionId = createMoveSessionId();
+      logMoveSelectionPerfDiag('pointerdown-enter', {
+        sessionId,
+        layerId: activeLayerId,
+        x: canvasX,
+        y: canvasY,
+      });
+
       const preview = createCanvasWithContext(width, height);
+      if (preview) {
+        logMoveSelectionPerfDiag('base-build-end', {
+          sessionId,
+          layerId: activeLayerId,
+          phase: 'preview-canvas',
+          bytes: estimateCanvasBytes(preview.canvas),
+        });
+      }
       if (!preview) return true;
 
-      const sessionId = createMoveSessionId();
       const session: MoveSession = {
         pointerId: event.pointerId,
         sessionId,
@@ -615,86 +591,27 @@ export function useMoveTool({
         usesSharedSelectionSession: false,
       };
 
-      const selectionStore = useSelectionStore.getState();
-      const selectionMask = selectionStore.hasSelection ? selectionStore.selectionMask : null;
-      if (selectionMask) {
-        const sharedSession = bindFloatingSelectionSession(activeLayerId, selectionMask);
-        if (sharedSession) {
-          const sharedBaseCanvas = createCanvasFromImageData(sharedSession.baseImage);
-          const sharedFloatingCanvas = createCanvasFromImageData(sharedSession.floatingImage);
-          if (sharedBaseCanvas && sharedFloatingCanvas) {
-            const sharedSelectionData = buildSelectionPreviewData({
-              sourceCanvas: sharedFloatingCanvas,
-              selectionMask,
-              bounds: selectionStore.bounds,
-              width,
-              height,
-            });
-            if (sharedSelectionData) {
-              const anchorOffsetX = roundDelta(sharedSession.offsetX);
-              const anchorOffsetY = roundDelta(sharedSession.offsetY);
-              session.mode = 'selection';
-              session.selectionData = sharedSelectionData;
-              session.sourceCanvas = sharedBaseCanvas;
-              session.anchorOffsetX = anchorOffsetX;
-              session.anchorOffsetY = anchorOffsetY;
-              session.deltaX = anchorOffsetX;
-              session.deltaY = anchorOffsetY;
-              session.renderedDeltaX = Number.NaN;
-              session.renderedDeltaY = Number.NaN;
-              session.selectionBefore = selectionStore.createSnapshot();
-              session.usesSharedSelectionSession = true;
-              selectionStore.beginMove({ x: canvasX, y: canvasY, type: 'freehand' });
-              useSelectionMovePreviewStore.getState().beginPreview(sessionId);
-            } else {
-              invalidateFloatingSelectionSessionStore('move-bind-empty-selection');
-            }
-          } else {
-            invalidateFloatingSelectionSessionStore('move-bind-invalid-images');
-          }
-        }
-
-        if (session.mode !== 'selection') {
-          const selectionData = buildSelectionPreviewData({
-            sourceCanvas: layer.canvas,
-            selectionMask,
-            bounds: selectionStore.bounds,
-            width,
-            height,
-          });
-          if (!selectionData) {
-            clearFloatingSelectionSession();
-            return true;
-          }
-          const baseCanvas = buildSelectionAnchorBaseCanvas({
-            sourceCanvas: layer.canvas,
-            selection: selectionData,
-            width,
-            height,
-          });
-          if (!baseCanvas) {
-            clearFloatingSelectionSession();
-            return true;
-          }
-
-          session.mode = 'selection';
-          session.selectionData = selectionData;
-          session.sourceCanvas = baseCanvas;
-          session.selectionBefore = selectionStore.createSnapshot();
-          selectionStore.beginMove({ x: canvasX, y: canvasY, type: 'freehand' });
-          useSelectionMovePreviewStore.getState().beginPreview(sessionId);
-
-          persistSharedSelectionSession({
-            layerId: activeLayerId,
-            selectionMask,
-            baseCanvas,
-            selection: selectionData,
-            offsetX: 0,
-            offsetY: 0,
-          });
-        }
-      } else {
-        clearFloatingSelectionSession();
+      const selectionSession = prepareSelectionMoveSession({
+        sessionId,
+        layerId: activeLayerId,
+        layerCanvas: layer.canvas,
+        canvasX,
+        canvasY,
+        width,
+        height,
+      });
+      if (selectionSession) {
+        session.mode = selectionSession.mode;
+        session.selectionData = selectionSession.selectionData;
+        session.sourceCanvas = selectionSession.sourceCanvas;
+        session.anchorOffsetX = selectionSession.anchorOffsetX;
+        session.anchorOffsetY = selectionSession.anchorOffsetY;
+        session.deltaX = selectionSession.deltaX;
+        session.deltaY = selectionSession.deltaY;
+        session.renderedDeltaX = Number.NaN;
+        session.renderedDeltaY = Number.NaN;
+        session.selectionBefore = selectionSession.selectionBefore;
+        session.usesSharedSelectionSession = selectionSession.usesSharedSelectionSession;
       }
 
       session.previewBackend =
@@ -713,49 +630,54 @@ export function useMoveTool({
 
       historyPreparationInFlightRef.current = true;
       session.historyPromise = (async () => {
-        await syncAllPendingGpuLayersToCpu();
+        const gpuSyncStartedAt = performance.now();
+        logMoveSelectionPerfDiag('gpu-sync-start', {
+          sessionId,
+          layerId: activeLayerId,
+        });
+        const syncedLayerCount = await syncAllPendingGpuLayersToCpu();
+        logMoveSelectionPerfPhaseEnd('gpu-sync-end', gpuSyncStartedAt, {
+          sessionId,
+          layerId: activeLayerId,
+          layerCount: syncedLayerCount,
+        });
         if (session.cancelled) return;
         if (
           session.mode === 'selection' &&
           session.selectionData &&
           !session.usesSharedSelectionSession
         ) {
-          const currentSelectionMask = useSelectionStore.getState().selectionMask;
-          if (!currentSelectionMask) {
-            throw new Error('Selection mask disappeared during move preparation');
-          }
-          const refreshedSelection = buildSelectionPreviewData({
-            sourceCanvas: layer.canvas,
-            selectionMask: currentSelectionMask,
-            bounds: useSelectionStore.getState().bounds,
+          const refreshed = refreshSelectionMoveSourceAfterGpuSync({
+            sessionId,
+            layerId: activeLayerId,
+            layerCanvas: layer.canvas,
             width,
             height,
           });
-          if (!refreshedSelection) {
-            throw new Error('Failed to rebuild selection preview after GPU-to-CPU sync');
-          }
-          const refreshedBaseCanvas = buildSelectionAnchorBaseCanvas({
-            sourceCanvas: layer.canvas,
-            selection: refreshedSelection,
-            width,
-            height,
-          });
-          if (!refreshedBaseCanvas) {
-            throw new Error('Failed to rebuild selection base after GPU-to-CPU sync');
-          }
-          session.selectionData = refreshedSelection;
-          session.sourceCanvas = refreshedBaseCanvas;
+          session.selectionData = refreshed.selectionData;
+          session.sourceCanvas = refreshed.sourceCanvas;
           copyCanvasContent(session.previewCtx, session.sourceCanvas, null);
         }
 
         if (session.previewBackend === 'gpu-translation' && session.selectionData) {
-          const gpuSourceCanvas = composeFloatingCanvas({
-            selection: session.selectionData,
-            offsetX: 0,
-            offsetY: 0,
-            width,
-            height,
-          });
+          const selectionData = session.selectionData;
+          const gpuSourceCanvas = measureMoveSelectionPerfPhase(
+            'source-build-end',
+            {
+              sessionId,
+              layerId: session.layerId,
+              source: 'gpu-sparse-source',
+              bytes: width * height * 4,
+            },
+            () =>
+              composeFloatingCanvas({
+                selection: selectionData,
+                offsetX: 0,
+                offsetY: 0,
+                width,
+                height,
+              })
+          );
           if (!gpuSourceCanvas) {
             throw new Error('Failed to create GPU move source canvas');
           }
@@ -797,12 +719,30 @@ export function useMoveTool({
           });
           if (moveSessionRef.current === session) {
             applyMovePreview(session, session.latestX, session.latestY, true);
+            logMoveSelectionPerfDiag('gpu-preview-first-submit', {
+              sessionId,
+              layerId: session.layerId,
+            });
+            const firstPaintStartedAt = performance.now();
             await waitForMovePreviewPaint();
+            logMoveSelectionPerfPhaseEnd('first-preview-painted', firstPaintStartedAt, {
+              sessionId,
+              layerId: session.layerId,
+            });
           }
           if (session.cancelled) return;
         }
 
+        const historyCaptureStartedAt = performance.now();
+        logMoveSelectionPerfDiag('history-capture-start', {
+          sessionId,
+          layerId: activeLayerId,
+        });
         await captureBeforeImage(false);
+        logMoveSelectionPerfPhaseEnd('history-capture-end', historyCaptureStartedAt, {
+          sessionId,
+          layerId: activeLayerId,
+        });
         if (session.cancelled) {
           discardCapturedStrokeHistory();
           return;
@@ -845,7 +785,6 @@ export function useMoveTool({
       layerRendererRef,
       layers,
       pickLayerByPixel,
-      persistSharedSelectionSession,
       prepareMoveSelectionGpuPreview,
       renderMoveSelectionGpuPreview,
       resetSessionToBase,
