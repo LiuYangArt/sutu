@@ -741,12 +741,15 @@ export function useMoveTool({
             sessionId,
             layerId: session.layerId,
           });
+          if (!session.selectionBefore?.selectionMask) {
+            throw new Error('GPU move preview requires a captured selection mask');
+          }
           const prepared = prepareMoveSelectionGpuPreview?.({
             sessionId,
             sourceId,
             layerId: session.layerId,
             sourceCanvas: gpuSourceCanvas,
-
+            selectionMask: session.selectionBefore.selectionMask,
             sourceBounds: {
               x: session.selectionData.bounds.left,
               y: session.selectionData.bounds.top,

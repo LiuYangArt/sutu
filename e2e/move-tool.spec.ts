@@ -271,6 +271,378 @@ async function prepareBlendMoveScene(page: Page): Promise<{ x: number; y: number
   return { x: startX + 24, y: startY + 8 };
 }
 
+type LogicalPoint = { x: number; y: number };
+type LabeledPoint = LogicalPoint & { label: string };
+type RgbaPixel = { r: number; g: number; b: number; a: number };
+type SampledPixel = LabeledPoint & RgbaPixel;
+type MoveDelta = { dx: number; dy: number };
+
+interface MoveCanvasMetrics {
+  box: { x: number; y: number; width: number; height: number };
+  canvasWidth: number;
+  canvasHeight: number;
+}
+
+const MOVE_REGRESSION_DOC = { width: 240, height: 180 } as const;
+const MOVE_REFERENCE_IMAGE_DATA_READER =
+  "async function readFlattenedImageData() {\n  const win = window;\n  const raw = await win.__getFlattenedImageDataRaw?.();\n  if (raw) return raw;\n\n  const dataUrl = await win.__getFlattenedImage?.();\n  if (!dataUrl) throw new Error('Flattened image is unavailable');\n  const image = await new Promise((resolve, reject) => {\n    const nextImage = new Image();\n    nextImage.onload = () => resolve(nextImage);\n    nextImage.onerror = () => reject(new Error('Failed to decode flattened image'));\n    nextImage.src = dataUrl;\n  });\n  const canvas = document.createElement('canvas');\n  canvas.width = image.naturalWidth;\n  canvas.height = image.naturalHeight;\n  const ctx = canvas.getContext('2d');\n  if (!ctx) throw new Error('2D context is unavailable');\n  ctx.drawImage(image, 0, 0);\n  return ctx.getImageData(0, 0, canvas.width, canvas.height);\n}";
+const MOVE_REGRESSION_BLUE_HEX = '#4a80c8';
+const MOVE_REGRESSION_RED_HEX = '#e13a3a';
+const MOVE_REGRESSION_BLUE: RgbaPixel = { r: 74, g: 128, b: 200, a: 255 };
+const MOVE_REGRESSION_RED: RgbaPixel = { r: 225, g: 58, b: 58, a: 255 };
+const PIXEL_TOLERANCE = 8;
+
+function pixelMatches(
+  actual: RgbaPixel,
+  expected: RgbaPixel,
+  tolerance = PIXEL_TOLERANCE
+): boolean {
+  if (expected.a <= tolerance) {
+    return actual.a <= tolerance;
+  }
+  return (
+    Math.abs(actual.r - expected.r) <= tolerance &&
+    Math.abs(actual.g - expected.g) <= tolerance &&
+    Math.abs(actual.b - expected.b) <= tolerance &&
+    Math.abs(actual.a - expected.a) <= tolerance
+  );
+}
+
+async function getMoveCanvasMetrics(page: Page): Promise<MoveCanvasMetrics> {
+  const canvas = page.getByTestId('main-canvas');
+  const box = await canvas.boundingBox();
+  if (!box) throw new Error('Main canvas bounding box is unavailable');
+  const size = await canvas.evaluate((element) => {
+    const htmlCanvas = element as HTMLCanvasElement;
+    return { width: htmlCanvas.width, height: htmlCanvas.height };
+  });
+  return { box, canvasWidth: size.width, canvasHeight: size.height };
+}
+
+function logicalToClient(metrics: MoveCanvasMetrics, point: LogicalPoint): LogicalPoint {
+  return {
+    x: metrics.box.x + (point.x / metrics.canvasWidth) * metrics.box.width,
+    y: metrics.box.y + (point.y / metrics.canvasHeight) * metrics.box.height,
+  };
+}
+
+async function sampleFlattenedPixels(
+  page: Page,
+  points: readonly LabeledPoint[]
+): Promise<SampledPixel[]> {
+  return page.evaluate(
+    async ({ points: requestedPoints, readerSource }) => {
+      const readFlattenedImageData = new Function(
+        `${readerSource}; return readFlattenedImageData;`
+      )() as () => Promise<ImageData>;
+      const image = await readFlattenedImageData();
+      return requestedPoints.map((point) => {
+        const x = Math.max(0, Math.min(image.width - 1, Math.round(point.x)));
+        const y = Math.max(0, Math.min(image.height - 1, Math.round(point.y)));
+        const index = (y * image.width + x) * 4;
+        return {
+          label: point.label,
+          x: point.x,
+          y: point.y,
+          r: image.data[index] ?? 0,
+          g: image.data[index + 1] ?? 0,
+          b: image.data[index + 2] ?? 0,
+          a: image.data[index + 3] ?? 0,
+        };
+      });
+    },
+    { points, readerSource: MOVE_REFERENCE_IMAGE_DATA_READER }
+  );
+}
+
+async function waitForSamplesToMatchReference(
+  page: Page,
+  reference: readonly SampledPixel[]
+): Promise<void> {
+  let lastActual: SampledPixel[] = [];
+  await expect
+    .poll(
+      async () => {
+        lastActual = await sampleFlattenedPixels(page, reference);
+        const mismatch = lastActual.find(
+          (sample, index) => !pixelMatches(sample, reference[index]!)
+        );
+        if (!mismatch) return 'ok';
+        const expected = reference[lastActual.indexOf(mismatch)]!;
+        return `${expected.label}: expected rgba(${expected.r},${expected.g},${expected.b},${expected.a}) got rgba(${mismatch.r},${mismatch.g},${mismatch.b},${mismatch.a})`;
+      },
+      { timeout: 5000 }
+    )
+    .toBe('ok');
+
+  const actual =
+    lastActual.length === reference.length
+      ? lastActual
+      : await sampleFlattenedPixels(page, reference);
+  for (let index = 0; index < reference.length; index += 1) {
+    const expected = reference[index]!;
+    const sample = actual[index]!;
+    const detail = `${expected.label} expected rgba(${expected.r},${expected.g},${expected.b},${expected.a}) got rgba(${sample.r},${sample.g},${sample.b},${sample.a})`;
+    if (expected.a <= PIXEL_TOLERANCE) {
+      expect(sample.a, detail).toBeLessThanOrEqual(PIXEL_TOLERANCE);
+      continue;
+    }
+    expect(Math.abs(sample.r - expected.r), `${detail} red`).toBeLessThanOrEqual(PIXEL_TOLERANCE);
+    expect(Math.abs(sample.g - expected.g), `${detail} green`).toBeLessThanOrEqual(PIXEL_TOLERANCE);
+    expect(Math.abs(sample.b - expected.b), `${detail} blue`).toBeLessThanOrEqual(PIXEL_TOLERANCE);
+    expect(Math.abs(sample.a - expected.a), `${detail} alpha`).toBeLessThanOrEqual(PIXEL_TOLERANCE);
+  }
+}
+
+async function waitForPixel(page: Page, point: LabeledPoint, expected: RgbaPixel): Promise<void> {
+  await waitForSamplesToMatchReference(page, [{ ...point, ...expected }]);
+}
+
+async function resizeMoveRegressionDocument(page: Page): Promise<void> {
+  await page.evaluate(({ width, height }) => {
+    const win = window as Window & {
+      __canvasClearSelection?: () => void;
+      __canvasResize?: (options: {
+        width: number;
+        height: number;
+        anchor: 'top-left';
+        scaleContent: boolean;
+        extensionColor: string;
+        resampleMode: 'nearest';
+      }) => void;
+    };
+    win.__canvasClearSelection?.();
+    win.__canvasResize?.({
+      width,
+      height,
+      anchor: 'top-left',
+      scaleContent: false,
+      extensionColor: '#ffffff',
+      resampleMode: 'nearest',
+    });
+  }, MOVE_REGRESSION_DOC);
+  await expect
+    .poll(
+      async () =>
+        page.getByTestId('main-canvas').evaluate((canvas) => (canvas as HTMLCanvasElement).width),
+      { timeout: 5000 }
+    )
+    .toBe(MOVE_REGRESSION_DOC.width);
+}
+
+async function waitForSelectionMaskReady(page: Page): Promise<void> {
+  await expect
+    .poll(
+      async () =>
+        page.evaluate(async () => {
+          const importStore = new Function('specifier', 'return import(specifier)') as (
+            specifier: string
+          ) => Promise<{
+            useSelectionStore: {
+              getState: () => {
+                hasSelection: boolean;
+                selectionMaskPending: boolean;
+                selectionMask: ImageData | null;
+              };
+            };
+          }>;
+          const { useSelectionStore } = await importStore('/src/stores/selection.ts');
+          const state = useSelectionStore.getState();
+          return state.hasSelection && !state.selectionMaskPending && !!state.selectionMask;
+        }),
+      { timeout: 5000 }
+    )
+    .toBe(true);
+}
+
+async function fillLayerAndWaitForPixel(
+  page: Page,
+  color: string,
+  probe: LabeledPoint,
+  expected: RgbaPixel
+): Promise<void> {
+  await page.evaluate((fillColor) => {
+    const win = window as Window & { __canvasFillLayer?: (color: string) => void };
+    win.__canvasFillLayer?.(fillColor);
+  }, color);
+  await waitForPixel(page, probe, expected);
+}
+
+async function drawLassoSelection(page: Page, pathPoints: readonly LogicalPoint[]): Promise<void> {
+  if (pathPoints.length < 3) throw new Error('Lasso path requires at least three points');
+  await page.keyboard.press('s');
+  const metrics = await getMoveCanvasMetrics(page);
+  const first = logicalToClient(metrics, pathPoints[0]!);
+  await page.mouse.move(first.x, first.y);
+  await page.mouse.down();
+  for (const point of pathPoints.slice(1)) {
+    const client = logicalToClient(metrics, point);
+    await page.mouse.move(client.x, client.y, { steps: 4 });
+  }
+  await page.mouse.up();
+  await waitForSelectionMaskReady(page);
+}
+
+async function dragMove(page: Page, start: LogicalPoint, delta: MoveDelta): Promise<void> {
+  await page.keyboard.press('v');
+  const metrics = await getMoveCanvasMetrics(page);
+  const from = logicalToClient(metrics, start);
+  const to = logicalToClient(metrics, { x: start.x + delta.dx, y: start.y + delta.dy });
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 8 });
+  await page.mouse.up();
+}
+
+async function prepareMoveRegressionScene(
+  page: Page,
+  lassoPath: readonly LogicalPoint[],
+  redProbe: LabeledPoint
+): Promise<void> {
+  await resizeMoveRegressionDocument(page);
+  await fillLayerAndWaitForPixel(
+    page,
+    MOVE_REGRESSION_BLUE_HEX,
+    { label: 'blue base probe', x: 12, y: 12 },
+    MOVE_REGRESSION_BLUE
+  );
+  await drawLassoSelection(page, lassoPath);
+  await fillLayerAndWaitForPixel(page, MOVE_REGRESSION_RED_HEX, redProbe, MOVE_REGRESSION_RED);
+  await waitForSelectionMaskReady(page);
+}
+
+async function buildCpuMoveReferenceSamples(
+  page: Page,
+  moves: readonly MoveDelta[],
+  points: readonly LabeledPoint[]
+): Promise<SampledPixel[]> {
+  return page.evaluate(
+    async ({ moves: requestedMoves, points: requestedPoints, readerSource }) => {
+      const readFlattenedImageData = new Function(
+        `${readerSource}; return readFlattenedImageData;`
+      )() as () => Promise<ImageData>;
+      const importStore = new Function('specifier', 'return import(specifier)') as (
+        specifier: string
+      ) => Promise<{
+        useSelectionStore: { getState: () => { selectionMask: ImageData | null } };
+      }>;
+      const { useSelectionStore } = await importStore('/src/stores/selection.ts');
+      const initialMask = useSelectionStore.getState().selectionMask;
+      if (!initialMask) throw new Error('Selection mask is unavailable');
+
+      const cloneImageData = (image: ImageData): ImageData =>
+        new ImageData(new Uint8ClampedArray(image.data), image.width, image.height);
+      const alphaAt = (mask: ImageData, x: number, y: number): number => {
+        if (x < 0 || y < 0 || x >= mask.width || y >= mask.height) return 0;
+        return (mask.data[(y * mask.width + x) * 4 + 3] ?? 0) / 255;
+      };
+      const clearByMask = (image: ImageData, mask: ImageData): void => {
+        for (let y = 0; y < image.height; y += 1) {
+          for (let x = 0; x < image.width; x += 1) {
+            const maskAlpha = alphaAt(mask, x, y);
+            if (maskAlpha <= 0) continue;
+            const index = (y * image.width + x) * 4;
+            const nextAlpha = ((image.data[index + 3] ?? 0) / 255) * (1 - maskAlpha);
+            if (nextAlpha <= 0) {
+              image.data[index] = 0;
+              image.data[index + 1] = 0;
+              image.data[index + 2] = 0;
+              image.data[index + 3] = 0;
+            } else {
+              image.data[index + 3] = Math.round(nextAlpha * 255);
+            }
+          }
+        }
+      };
+      const sourceOverWithMask = (
+        output: ImageData,
+        source: ImageData,
+        dstX: number,
+        dstY: number,
+        srcX: number,
+        srcY: number,
+        maskAlpha: number
+      ): void => {
+        const dstIndex = (dstY * output.width + dstX) * 4;
+        const srcIndex = (srcY * source.width + srcX) * 4;
+        const srcA = ((source.data[srcIndex + 3] ?? 0) / 255) * maskAlpha;
+        if (srcA <= 0) return;
+        const dstA = (output.data[dstIndex + 3] ?? 0) / 255;
+        const outA = srcA + dstA * (1 - srcA);
+        if (outA <= 0) return;
+        for (let channel = 0; channel < 3; channel += 1) {
+          const srcChannel = (source.data[srcIndex + channel] ?? 0) / 255;
+          const dstChannel = (output.data[dstIndex + channel] ?? 0) / 255;
+          const outPremul = srcChannel * srcA + dstChannel * dstA * (1 - srcA);
+          output.data[dstIndex + channel] = Math.round((outPremul / outA) * 255);
+        }
+        output.data[dstIndex + 3] = Math.round(outA * 255);
+      };
+      type EvalMoveDelta = { dx: number; dy: number };
+      const shiftMask = (mask: ImageData, move: EvalMoveDelta): ImageData => {
+        const shifted = new ImageData(mask.width, mask.height);
+        const dx = Math.round(move.dx);
+        const dy = Math.round(move.dy);
+        for (let y = 0; y < mask.height; y += 1) {
+          for (let x = 0; x < mask.width; x += 1) {
+            const alpha = mask.data[(y * mask.width + x) * 4 + 3] ?? 0;
+            if (alpha <= 0) continue;
+            const tx = x + dx;
+            const ty = y + dy;
+            if (tx < 0 || ty < 0 || tx >= mask.width || ty >= mask.height) continue;
+            const srcIndex = (y * mask.width + x) * 4;
+            const dstIndex = (ty * mask.width + tx) * 4;
+            shifted.data[dstIndex] = mask.data[srcIndex] ?? 0;
+            shifted.data[dstIndex + 1] = mask.data[srcIndex + 1] ?? 0;
+            shifted.data[dstIndex + 2] = mask.data[srcIndex + 2] ?? 0;
+            shifted.data[dstIndex + 3] = alpha;
+          }
+        }
+        return shifted;
+      };
+      const applyMove = (image: ImageData, mask: ImageData, move: EvalMoveDelta): ImageData => {
+        const source = cloneImageData(image);
+        const output = cloneImageData(image);
+        const dx = Math.round(move.dx);
+        const dy = Math.round(move.dy);
+        clearByMask(output, mask);
+        for (let y = 0; y < output.height; y += 1) {
+          for (let x = 0; x < output.width; x += 1) {
+            const srcX = x - dx;
+            const srcY = y - dy;
+            const maskAlpha = alphaAt(mask, srcX, srcY);
+            if (maskAlpha <= 0) continue;
+            sourceOverWithMask(output, source, x, y, srcX, srcY, maskAlpha);
+          }
+        }
+        return output;
+      };
+
+      let image = cloneImageData(await readFlattenedImageData());
+      let mask = cloneImageData(initialMask);
+      for (const move of requestedMoves) {
+        image = applyMove(image, mask, move);
+        mask = shiftMask(mask, move);
+      }
+
+      return requestedPoints.map((point) => {
+        const x = Math.max(0, Math.min(image.width - 1, Math.round(point.x)));
+        const y = Math.max(0, Math.min(image.height - 1, Math.round(point.y)));
+        const index = (y * image.width + x) * 4;
+        return {
+          label: point.label,
+          x: point.x,
+          y: point.y,
+          r: image.data[index] ?? 0,
+          g: image.data[index + 1] ?? 0,
+          b: image.data[index + 2] ?? 0,
+          a: image.data[index + 3] ?? 0,
+        };
+      });
+    },
+    { moves, points, readerSource: MOVE_REFERENCE_IMAGE_DATA_READER }
+  );
+}
 test.describe('Move Tool', () => {
   test.beforeEach(async ({ page }) => {
     await waitForAppReady(page);
@@ -358,6 +730,118 @@ test.describe('Move Tool', () => {
       redoDataUrl
     );
     expect(perfSnapshot).toBeTruthy();
+  });
+
+  test('commits two consecutive lasso moves without duplicate source content', async ({ page }) => {
+    const lassoPath = [
+      { x: 40, y: 35 },
+      { x: 90, y: 35 },
+      { x: 90, y: 80 },
+      { x: 40, y: 80 },
+      { x: 40, y: 35 },
+    ];
+    const moves = [
+      { dx: 34, dy: 12 },
+      { dx: 24, dy: 18 },
+    ];
+    await prepareMoveRegressionScene(page, lassoPath, { label: 'initial red probe', x: 62, y: 52 });
+
+    const reference = await buildCpuMoveReferenceSamples(page, moves, [
+      { label: 'original source hole', x: 62, y: 52 },
+      { label: 'intermediate source hole', x: 96, y: 64 },
+      { label: 'final moved content', x: 120, y: 82 },
+      { label: 'outside selection unchanged', x: 24, y: 24 },
+      { label: 'no duplicate at first source edge', x: 82, y: 70 },
+    ]);
+
+    await dragMove(page, { x: 62, y: 52 }, moves[0]!);
+    await dragMove(page, { x: 96, y: 64 }, moves[1]!);
+
+    await waitForSamplesToMatchReference(page, reference);
+  });
+
+  test('single concave lasso move cuts by selection shape instead of bbox', async ({ page }) => {
+    const lassoPath = [
+      { x: 40, y: 35 },
+      { x: 100, y: 35 },
+      { x: 100, y: 55 },
+      { x: 65, y: 55 },
+      { x: 65, y: 95 },
+      { x: 40, y: 95 },
+      { x: 40, y: 35 },
+    ];
+    const move = { dx: 44, dy: 18 };
+    await prepareMoveRegressionScene(page, lassoPath, { label: 'concave red probe', x: 52, y: 46 });
+
+    const reference = await buildCpuMoveReferenceSamples(
+      page,
+      [move],
+      [
+        { label: 'source shape hole', x: 52, y: 46 },
+        { label: 'bbox-only area remains red', x: 82, y: 76 },
+        { label: 'moved upper arm', x: 96, y: 64 },
+        { label: 'concave notch destination stays blue', x: 126, y: 94 },
+      ]
+    );
+
+    await dragMove(page, { x: 52, y: 46 }, move);
+
+    await waitForSamplesToMatchReference(page, reference);
+  });
+
+  test('move then undo then move reuses the restored selection mask correctly', async ({
+    page,
+  }) => {
+    const lassoPath = [
+      { x: 42, y: 36 },
+      { x: 88, y: 36 },
+      { x: 88, y: 78 },
+      { x: 42, y: 78 },
+      { x: 42, y: 36 },
+    ];
+    const firstMove = { dx: 34, dy: 12 };
+    const secondMove = { dx: 22, dy: 24 };
+    await prepareMoveRegressionScene(page, lassoPath, {
+      label: 'undo scene red probe',
+      x: 60,
+      y: 52,
+    });
+
+    const referenceAfterFirstMove = await buildCpuMoveReferenceSamples(
+      page,
+      [firstMove],
+      [{ label: 'first move destination', x: 94, y: 64 }]
+    );
+    const referenceAfterSecondMove = await buildCpuMoveReferenceSamples(
+      page,
+      [secondMove],
+      [
+        { label: 'restored source hole', x: 60, y: 52 },
+        { label: 'second move destination', x: 82, y: 76 },
+        { label: 'first move only destination remains cleared', x: 116, y: 54 },
+      ]
+    );
+
+    await dragMove(page, { x: 60, y: 52 }, firstMove);
+    await waitForSamplesToMatchReference(page, referenceAfterFirstMove);
+
+    const undoBtn = page.getByTestId('undo-btn');
+    await expect(undoBtn).toBeVisible();
+    await undoBtn.click();
+    await waitForSamplesToMatchReference(page, [
+      { label: 'source restored after undo', x: 60, y: 52, ...MOVE_REGRESSION_RED },
+      {
+        label: 'first move only destination reset after undo',
+        x: 116,
+        y: 54,
+        ...MOVE_REGRESSION_BLUE,
+      },
+    ]);
+    await waitForSelectionMaskReady(page);
+
+    await dragMove(page, { x: 60, y: 52 }, secondMove);
+
+    await waitForSamplesToMatchReference(page, referenceAfterSecondMove);
   });
 
   test('blend mode preview matches committed result while moving', async ({ page }) => {

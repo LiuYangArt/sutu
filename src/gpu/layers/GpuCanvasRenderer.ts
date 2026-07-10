@@ -635,9 +635,9 @@ export class GpuCanvasRenderer {
       alphaMode: 'premultiplied',
     });
   }
-
-  setSelectionMask(mask: ImageData | null): void {
-    this.selectionMask.update(mask);
+  /** Updates the renderer-wide selection mask texture; callers must upload the mask needed by each consuming pass before rendering or committing. */
+  setSelectionMask(mask: ImageData | null, bounds?: Rect | null): void {
+    this.selectionMask.update(mask, bounds);
   }
 
   setResidencyBudgetBytes(maxBytes: number): void {

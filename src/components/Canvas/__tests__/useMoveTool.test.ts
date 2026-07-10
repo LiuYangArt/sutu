@@ -1277,8 +1277,9 @@ describe('useMoveTool', () => {
     const captureBeforeImage = vi.fn(async () => {
       preparationOrder.push('history-capture');
     });
+    const sessionSelectionMask = useSelectionStore.getState().selectionMask;
     const prepareMoveSelectionGpuPreview = vi.fn(
-      (params: { sessionId: string; sourceId: string }) => {
+      (params: { sessionId: string; sourceId: string; selectionMask: ImageData }) => {
         preparationOrder.push('gpu-preview');
         return {
           sessionId: params.sessionId,
@@ -1338,6 +1339,9 @@ describe('useMoveTool', () => {
     });
 
     expect(prepareMoveSelectionGpuPreview).toHaveBeenCalledTimes(1);
+    expect(prepareMoveSelectionGpuPreview.mock.calls[0]?.[0].selectionMask).toBe(
+      sessionSelectionMask
+    );
     expect(renderMoveSelectionGpuPreview).toHaveBeenCalledWith(
       expect.objectContaining({ dx: 3, dy: 3 })
     );
