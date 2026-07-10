@@ -21,6 +21,8 @@ function createMockDevice(): { device: GPUDevice; textures: MockTexture[] } {
       textures.push(texture);
       return texture as unknown as GPUTexture;
     }),
+    createCommandEncoder: vi.fn(() => createMockEncoder()),
+    queue: { submit: vi.fn() },
   } as unknown as GPUDevice;
   return { device, textures };
 }
@@ -111,6 +113,29 @@ describe('GpuStrokeHistoryStore', () => {
     expect(stats.lastFallbackAtMs).not.toBeNull();
   });
 
+  it('discards an active stroke and releases captured textures', () => {
+    ensureGpuTextureUsageGlobal();
+    const { device, textures } = createMockDevice();
+    const encoder = createMockEncoder();
+    const layerTexture = createMockTexture() as unknown as GPUTexture;
+    const store = new GpuStrokeHistoryStore({
+      device,
+      tileSize: 16,
+      layerFormat: 'rgba8unorm',
+      budgetBytes: 4096,
+    });
+
+    expect(store.beginStroke('entry-discard', 'layer-1')).toBe('gpu');
+    store.captureBeforeTile('entry-discard', encoder, 'layer-1', { x: 0, y: 0 }, layerTexture);
+    store.captureAfterTile('entry-discard', encoder, 'layer-1', { x: 0, y: 0 }, layerTexture);
+
+    expect(store.discardStroke('entry-discard')).toBe(true);
+    expect(store.discardStroke('entry-discard')).toBe(false);
+    expect(store.apply('entry-discard', 'undo')).toBeNull();
+    expect(store.getStats()).toMatchObject({ activeStrokeCount: 0, entryCount: 0, usedBytes: 0 });
+    expect(textures[0]?.destroy).toHaveBeenCalledTimes(1);
+    expect(textures[1]?.destroy).toHaveBeenCalledTimes(1);
+  });
   it('requires finalizeStroke before apply becomes available', () => {
     ensureGpuTextureUsageGlobal();
     const { device } = createMockDevice();

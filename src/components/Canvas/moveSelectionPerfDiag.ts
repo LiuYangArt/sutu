@@ -198,6 +198,38 @@ function phaseNameForEvent(event: MoveSelectionPerfEventName): string | null {
   return event.slice(0, -'-end'.length);
 }
 
+function addDerivedLatency(
+  samples: Record<string, { durations: number[]; bytes: number }>,
+  name: string,
+  start: MoveSelectionPerfEvent | undefined,
+  end: MoveSelectionPerfEvent | undefined
+): void {
+  if (!start || !end || end.atMs < start.atMs) return;
+  const phase = (samples[name] ??= { durations: [], bytes: 0 });
+  phase.durations.push(end.atMs - start.atMs);
+}
+
+function addDerivedPhaseSamples(
+  samples: Record<string, { durations: number[]; bytes: number }>,
+  events: readonly MoveSelectionPerfEvent[]
+): void {
+  const first = (event: MoveSelectionPerfEventName) =>
+    events.find((entry) => entry.event === event);
+  const last = (event: MoveSelectionPerfEventName) =>
+    [...events].reverse().find((entry) => entry.event === event);
+  const firstPainted = first('first-preview-painted') ?? first('preview-frame');
+
+  addDerivedLatency(
+    samples,
+    'pointerdown-to-first-painted',
+    first('pointerdown-enter'),
+    firstPainted
+  );
+  addDerivedLatency(samples, 'pointerup-to-stable', first('commit-start'), first('commit-success'));
+  addDerivedLatency(samples, 'undo-to-stable', first('undo-start'), first('undo-render-end'));
+  addDerivedLatency(samples, 'redo-to-stable', first('redo-start'), last('redo-render-end'));
+}
+
 export function isMoveSelectionPerfDiagEnabled(): boolean {
   return syncEnabledFromWindow();
 }
@@ -276,6 +308,7 @@ export function getMoveSelectionPerfDiagSnapshot(): MoveSelectionPerfDiagSnapsho
   }
 
   frameDurations.sort((a, b) => a - b);
+  addDerivedPhaseSamples(phaseSamples, history);
 
   return {
     enabled: syncEnabledFromWindow(),

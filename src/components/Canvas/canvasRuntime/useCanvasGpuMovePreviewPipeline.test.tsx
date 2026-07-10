@@ -25,11 +25,13 @@ describe('useCanvasGpuMovePreviewPipeline', () => {
       { id: 'active', visible: true, opacity: 1, blendMode: 'normal', revision: 7 },
     ];
     const syncLayerTilesFromCanvas = vi.fn();
+    const captureLayerTransformSource = vi.fn(() => true);
     const syncLayerFromCanvas = vi.fn();
     const renderLayerStackFrameWithTransformPreview = vi.fn();
     const releaseTransformSources = vi.fn();
     const gpuRenderer = {
       syncLayerTilesFromCanvas,
+      captureLayerTransformSource,
       syncLayerFromCanvas,
       renderLayerStackFrameWithTransformPreview,
       releaseTransformSources,
@@ -51,6 +53,9 @@ describe('useCanvasGpuMovePreviewPipeline', () => {
         gpuCanvasClearedForCpuRef: { current: true },
         layerRendererRef: { current: layerRenderer },
         gpuRendererRef: { current: gpuRenderer },
+        gpuStrokeHistoryStoreRef: { current: null },
+        trackPendingGpuCpuSyncTiles: vi.fn(),
+        schedulePendingGpuCpuSync: vi.fn(),
         getVisibleGpuRenderableLayers: () => visibleLayers,
         resolveGpuTilingPreviewEnabled: () => false,
         tilingPreviewLayout: 'tileXY',
@@ -74,12 +79,12 @@ describe('useCanvasGpuMovePreviewPipeline', () => {
       sessionId: 'move-session',
       sourceId: 'move-session:active',
     });
-    expect(syncLayerTilesFromCanvas).toHaveBeenCalledTimes(1);
-    expect(syncLayerTilesFromCanvas).toHaveBeenCalledWith(
-      'active',
-      baseLayerCanvas,
-      expect.any(Array)
-    );
+    expect(syncLayerTilesFromCanvas).not.toHaveBeenCalled();
+    expect(captureLayerTransformSource).toHaveBeenCalledWith({
+      sourceId: 'move-session:active',
+      layerId: 'active',
+      bounds: { left: 20, top: 16, right: 52, bottom: 40 },
+    });
 
     act(() => {
       for (let frame = 1; frame <= 100; frame += 1) {
@@ -93,7 +98,7 @@ describe('useCanvasGpuMovePreviewPipeline', () => {
       }
     });
 
-    expect(syncLayerTilesFromCanvas).toHaveBeenCalledTimes(1);
+    expect(syncLayerTilesFromCanvas).not.toHaveBeenCalled();
     expect(syncLayerFromCanvas).toHaveBeenCalledTimes(101);
     expect(syncLayerFromCanvas).toHaveBeenCalledWith('other', otherCanvas, 3);
     expect(syncLayerFromCanvas).not.toHaveBeenCalledWith('active', expect.anything(), 7);
@@ -102,7 +107,7 @@ describe('useCanvasGpuMovePreviewPipeline', () => {
     const lastRender = renderCalls[renderCalls.length - 1]?.[0];
     expect(lastRender.transforms[0]).toMatchObject({
       sourceId: 'move-session:active',
-      useSelectionMask: false,
+      useSelectionMask: true,
       sourceEdgePaddingPx: 0,
       clampSourceSamplingToBounds: false,
     });
@@ -111,8 +116,10 @@ describe('useCanvasGpuMovePreviewPipeline', () => {
   it('rejects stale sessions and releases only requested source ids', () => {
     const releaseTransformSources = vi.fn();
     const syncLayerTilesFromCanvas = vi.fn();
+    const captureLayerTransformSource = vi.fn(() => true);
     const gpuRenderer = {
       syncLayerTilesFromCanvas,
+      captureLayerTransformSource,
       syncLayerFromCanvas: vi.fn(),
       renderLayerStackFrameWithTransformPreview: vi.fn(),
       releaseTransformSources,
@@ -133,6 +140,9 @@ describe('useCanvasGpuMovePreviewPipeline', () => {
         gpuCanvasClearedForCpuRef: { current: false },
         layerRendererRef: { current: layerRenderer },
         gpuRendererRef: { current: gpuRenderer },
+        gpuStrokeHistoryStoreRef: { current: null },
+        trackPendingGpuCpuSyncTiles: vi.fn(),
+        schedulePendingGpuCpuSync: vi.fn(),
         getVisibleGpuRenderableLayers: () => visibleLayers,
         resolveGpuTilingPreviewEnabled: () => false,
         tilingPreviewLayout: 'tileXY',
@@ -158,8 +168,7 @@ describe('useCanvasGpuMovePreviewPipeline', () => {
     act(() => {
       result.current.clearMoveSelectionGpuPreview(['current:active'], 'test');
     });
-    expect(syncLayerTilesFromCanvas).toHaveBeenCalledTimes(2);
-    expect(syncLayerTilesFromCanvas).toHaveBeenLastCalledWith('active', canvas, expect.any(Array));
+    expect(syncLayerTilesFromCanvas).not.toHaveBeenCalled();
     expect(releaseTransformSources).toHaveBeenCalledWith(['current:active']);
     expect(
       result.current.renderMoveSelectionGpuPreview({ sessionId: 'current', dx: 2, dy: 3 })
@@ -170,9 +179,11 @@ describe('useCanvasGpuMovePreviewPipeline', () => {
     const originalCanvas = createCanvas();
     const cutoutCanvas = createCanvas();
     const syncLayerTilesFromCanvas = vi.fn();
+    const captureLayerTransformSource = vi.fn(() => true);
     const releaseTransformSources = vi.fn();
     const gpuRenderer = {
       syncLayerTilesFromCanvas,
+      captureLayerTransformSource,
       syncLayerFromCanvas: vi.fn(),
       renderLayerStackFrameWithTransformPreview: vi.fn(() => {
         throw new Error('render failed');
@@ -194,6 +205,9 @@ describe('useCanvasGpuMovePreviewPipeline', () => {
         gpuCanvasClearedForCpuRef: { current: false },
         layerRendererRef: { current: layerRenderer },
         gpuRendererRef: { current: gpuRenderer },
+        gpuStrokeHistoryStoreRef: { current: null },
+        trackPendingGpuCpuSyncTiles: vi.fn(),
+        schedulePendingGpuCpuSync: vi.fn(),
         getVisibleGpuRenderableLayers: () => visibleLayers,
         resolveGpuTilingPreviewEnabled: () => false,
         tilingPreviewLayout: 'tileXY',
@@ -212,12 +226,7 @@ describe('useCanvasGpuMovePreviewPipeline', () => {
         baseDirtyRect: null,
       })
     ).toThrow('Failed to prepare GPU move preview failed for layer active');
-    expect(syncLayerTilesFromCanvas).toHaveBeenCalledTimes(2);
-    expect(syncLayerTilesFromCanvas).toHaveBeenLastCalledWith(
-      'active',
-      originalCanvas,
-      expect.any(Array)
-    );
+    expect(syncLayerTilesFromCanvas).not.toHaveBeenCalled();
     expect(releaseTransformSources).toHaveBeenCalledWith(['failed:active']);
   });
 });

@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import rendererSource from './GpuCanvasRenderer.ts?raw';
 import helperSource from './gpuCanvasRendererUtils.ts?raw';
 import transformHelperSource from './gpuCanvasRendererTransform.ts?raw';
+import transformUniformSource from './gpuCanvasRendererUniforms.ts?raw';
+import transformShaderSource from '../shaders/tileTransformComposite.wgsl?raw';
 
 describe('GpuCanvasRenderer transform path', () => {
   it('routes transform preview through transform composite pass', () => {
@@ -66,6 +68,42 @@ describe('GpuCanvasRenderer transform path', () => {
     expect(rendererSource).toContain('retireTransformUniformBuffer(this.transformUniformBuffer);');
     expect(rendererSource).toContain('flushRetiredTransformUniformBuffers');
     expect(rendererSource).toContain('onSubmittedWorkDone()');
+  });
+
+  it('maps document-space source coordinates into source-texture coordinates', () => {
+    expect(transformHelperSource).toContain(
+      'sourceTextureOrigin: transform.sourceTextureOrigin ?? [0, 0]'
+    );
+    expect(transformUniformSource).toContain(
+      'view.setFloat32(28, data.sourceTextureOrigin[0], true);'
+    );
+    expect(transformUniformSource).toContain(
+      'view.setFloat32(44, data.sourceTextureOrigin[1], true);'
+    );
+    expect(transformShaderSource).toContain(
+      'let sampled_src_xy = sampled_document_xy - source_texture_origin;'
+    );
+    expect(transformShaderSource).toContain('sample_preview(sampled_src_xy)');
+    expect(transformShaderSource).toContain('sample_commit(sampled_src_xy)');
+  });
+  it('encodes move source selection and authoritative source-hole without growing uniforms', () => {
+    expect(rendererSource).toContain('const TRANSFORM_UNIFORM_BYTES = 128;');
+    expect(transformHelperSource).toContain(
+      'moveSourceSelectionAndHole: transform.moveSourceSelectionAndHole ?? false'
+    );
+    expect(transformUniformSource).toContain('(toUintFlag(data.moveSourceSelectionAndHole) << 1)');
+    expect(transformUniformSource).toContain('view.setUint32(124, samplingFlags, true);');
+    expect(transformShaderSource).toContain('const MOVE_SOURCE_SELECTION_AND_HOLE_FLAG = 2u;');
+    expect(transformShaderSource).toContain(
+      'compositing_base = destination_out(base, sample_selection_alpha(canvas_xy));'
+    );
+    expect(transformShaderSource).toContain('sample_selection_alpha(src_xy)');
+    expect(transformShaderSource).toContain(
+      'return source_over_premul(compositing_base, src_premul);'
+    );
+    expect(transformHelperSource).toContain(
+      'transform.moveSourceSelectionAndHole && transform.sourceBounds'
+    );
   });
 
   it('supports transform source cache release', () => {

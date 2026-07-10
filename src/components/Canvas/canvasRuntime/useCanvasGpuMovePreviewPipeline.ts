@@ -1,21 +1,28 @@
 import { useCallback, useRef, type MutableRefObject, type RefObject } from 'react';
-import type { GpuCanvasRenderer, GpuRenderableLayer, GpuTransformRenderParams } from '@/gpu';
+import type {
+  GpuCanvasRenderer,
+  GpuRenderableLayer,
+  GpuStrokeHistoryStore,
+  GpuTransformRenderParams,
+} from '@/gpu';
+import type { TileCoord } from '@/gpu/layers/GpuLayerStore';
+import { createHistoryEntryId } from '@/stores/history';
+import { trackCanvasDirtyTiles } from '@/stores/canvasDirtyTiles';
 import type { Rect } from '@/utils/strokeBuffer';
+
 import type { LayerRenderer } from '@/utils/layerRenderer';
 import type { TransformBounds } from '@/types/transform';
 import type { TilingPreviewLayout } from '../tilingPreview';
 import { buildTranslationGpuTransformParams } from '../transformGpuBridge';
 import { logMoveSelectionPerfDiag } from '../moveSelectionPerfDiag';
-import { GPU_TILE_SIZE, resolveTileCoordsForRectWithFallback } from './shared';
+import { GPU_TILE_SIZE } from './shared';
 
 interface MoveGpuPreviewSession {
   sessionId: string;
   sourceId: string;
   layerId: string;
   sourceCanvas: HTMLCanvasElement;
-  baseLayerCanvas: HTMLCanvasElement;
-  restoreLayerCanvas: HTMLCanvasElement;
-  baseTiles: ReturnType<typeof resolveTileCoordsForRectWithFallback>;
+
   sourceBounds: TransformBounds;
   previousDx: number;
   previousDy: number;
@@ -27,16 +34,23 @@ export interface PrepareMoveSelectionGpuPreviewParams {
   sourceId: string;
   layerId: string;
   sourceCanvas: HTMLCanvasElement;
-  baseLayerCanvas: HTMLCanvasElement;
-  restoreLayerCanvas: HTMLCanvasElement;
   sourceBounds: TransformBounds;
-  baseDirtyRect: Rect | null;
+  baseLayerCanvas?: HTMLCanvasElement;
+  restoreLayerCanvas?: HTMLCanvasElement;
+  baseDirtyRect?: Rect | null;
 }
 
 export interface RenderMoveSelectionGpuPreviewParams {
   sessionId: string;
   dx: number;
   dy: number;
+}
+
+export interface CommitMoveSelectionGpuParams extends RenderMoveSelectionGpuPreviewParams {}
+
+export interface CommitMoveSelectionGpuResult {
+  entryId: string;
+  committedTiles: TileCoord[];
 }
 
 interface UseCanvasGpuMovePreviewPipelineParams {
@@ -47,7 +61,10 @@ interface UseCanvasGpuMovePreviewPipelineParams {
   gpuCanvasClearedForCpuRef: MutableRefObject<boolean>;
   layerRendererRef: RefObject<LayerRenderer | null>;
   gpuRendererRef: RefObject<GpuCanvasRenderer | null>;
+  gpuStrokeHistoryStoreRef: RefObject<GpuStrokeHistoryStore | null>;
   getVisibleGpuRenderableLayers: () => GpuRenderableLayer[];
+  trackPendingGpuCpuSyncTiles: (layerId: string, tiles: TileCoord[]) => void;
+  schedulePendingGpuCpuSync: (layerId: string) => void;
   resolveGpuTilingPreviewEnabled: () => boolean;
   tilingPreviewLayout: TilingPreviewLayout;
 }
@@ -60,7 +77,10 @@ export function useCanvasGpuMovePreviewPipeline({
   gpuCanvasClearedForCpuRef,
   layerRendererRef,
   gpuRendererRef,
+  gpuStrokeHistoryStoreRef,
   getVisibleGpuRenderableLayers,
+  trackPendingGpuCpuSyncTiles,
+  schedulePendingGpuCpuSync,
   resolveGpuTilingPreviewEnabled,
   tilingPreviewLayout,
 }: UseCanvasGpuMovePreviewPipelineParams) {
@@ -112,17 +132,6 @@ export function useCanvasGpuMovePreviewPipeline({
     ]
   );
 
-  const restoreSessionLayer = useCallback(
-    (session: MoveGpuPreviewSession): void => {
-      gpuRendererRef.current?.syncLayerTilesFromCanvas(
-        session.layerId,
-        session.restoreLayerCanvas,
-        session.baseTiles
-      );
-    },
-    [gpuRendererRef]
-  );
-
   const prepareMoveSelectionGpuPreview = useCallback(
     (
       params: PrepareMoveSelectionGpuPreviewParams
@@ -132,6 +141,8 @@ export function useCanvasGpuMovePreviewPipeline({
       if (!gpuRenderer) return null;
       const transform = buildTranslationGpuTransformParams({
         ...params,
+        baseLayerCanvas: params.baseLayerCanvas ?? params.sourceCanvas,
+        sourceTextureOrigin: [params.sourceBounds.x, params.sourceBounds.y],
         dx: 0,
         dy: 0,
         previousDx: 0,
@@ -141,20 +152,11 @@ export function useCanvasGpuMovePreviewPipeline({
       });
       if (!transform) return null;
 
-      const baseTiles = resolveTileCoordsForRectWithFallback(
-        params.baseDirtyRect,
-        width,
-        height,
-        GPU_TILE_SIZE
-      );
       const session: MoveGpuPreviewSession = {
         sessionId: params.sessionId,
         sourceId: params.sourceId,
         layerId: params.layerId,
         sourceCanvas: params.sourceCanvas,
-        baseLayerCanvas: params.baseLayerCanvas,
-        restoreLayerCanvas: params.restoreLayerCanvas,
-        baseTiles,
         sourceBounds: params.sourceBounds,
         previousDx: 0,
         previousDy: 0,
@@ -162,24 +164,32 @@ export function useCanvasGpuMovePreviewPipeline({
       };
 
       try {
-        gpuRenderer.syncLayerTilesFromCanvas(params.layerId, params.baseLayerCanvas, baseTiles);
-        logMoveSelectionPerfDiag('base-upload', {
-          sessionId: params.sessionId,
-          bytes: baseTiles.length * GPU_TILE_SIZE * GPU_TILE_SIZE * 4,
+        const captured = gpuRenderer.captureLayerTransformSource({
+          sourceId: params.sourceId,
+          layerId: params.layerId,
+          bounds: {
+            left: params.sourceBounds.x,
+            top: params.sourceBounds.y,
+            right: params.sourceBounds.x + params.sourceBounds.width,
+            bottom: params.sourceBounds.y + params.sourceBounds.height,
+          },
         });
+        if (!captured) {
+          gpuRenderer.releaseTransformSources([session.sourceId]);
+          return null;
+        }
         if (!renderTransform(session, transform)) {
-          restoreSessionLayer(session);
           gpuRenderer.releaseTransformSources([session.sourceId]);
           return null;
         }
         logMoveSelectionPerfDiag('source-upload', {
           sessionId: params.sessionId,
-          bytes: params.sourceCanvas.width * params.sourceCanvas.height * 4,
+          bytes: 0,
+          source: 'gpu-authoritative-copy',
         });
         activeSessionRef.current = session;
         return { sessionId: params.sessionId, sourceId: params.sourceId };
       } catch (error: unknown) {
-        restoreSessionLayer(session);
         gpuRenderer.releaseTransformSources([session.sourceId]);
         const contextualError = new Error(
           `Failed to prepare GPU move preview ${params.sessionId} for layer ${params.layerId}`
@@ -188,7 +198,7 @@ export function useCanvasGpuMovePreviewPipeline({
         throw contextualError;
       }
     },
-    [gpuDisplayActive, gpuRendererRef, height, renderTransform, restoreSessionLayer, width]
+    [gpuDisplayActive, gpuRendererRef, height, renderTransform, width]
   );
 
   const renderMoveSelectionGpuPreview = useCallback(
@@ -199,8 +209,9 @@ export function useCanvasGpuMovePreviewPipeline({
         layerId: session.layerId,
         sourceId: session.sourceId,
         sourceCanvas: session.sourceCanvas,
-        baseLayerCanvas: session.baseLayerCanvas,
+        baseLayerCanvas: session.sourceCanvas,
         sourceBounds: session.sourceBounds,
+        sourceTextureOrigin: [session.sourceBounds.x, session.sourceBounds.y],
         dx: params.dx,
         dy: params.dy,
         previousDx: session.previousDx,
@@ -217,15 +228,105 @@ export function useCanvasGpuMovePreviewPipeline({
     [gpuDisplayActive, height, renderTransform, width]
   );
 
+  const commitMoveSelectionGpu = useCallback(
+    (params: CommitMoveSelectionGpuParams): CommitMoveSelectionGpuResult | null => {
+      const session = activeSessionRef.current;
+      const gpuRenderer = gpuRendererRef.current;
+      const historyStore = gpuStrokeHistoryStoreRef.current;
+      if (
+        !gpuDisplayActive ||
+        !session ||
+        session.sessionId !== params.sessionId ||
+        !gpuRenderer ||
+        !historyStore
+      ) {
+        return null;
+      }
+      const transform = buildTranslationGpuTransformParams({
+        layerId: session.layerId,
+        sourceId: session.sourceId,
+        sourceCanvas: session.sourceCanvas,
+        baseLayerCanvas: session.sourceCanvas,
+        sourceBounds: session.sourceBounds,
+        sourceTextureOrigin: [session.sourceBounds.x, session.sourceBounds.y],
+        dx: params.dx,
+        dy: params.dy,
+        previousDx: session.previousDx,
+        previousDy: session.previousDy,
+        canvasWidth: width,
+        canvasHeight: height,
+      });
+      if (!transform) return null;
+
+      const entryId = createHistoryEntryId('move');
+      if (historyStore.beginStroke(entryId, session.layerId) !== 'gpu') {
+        return null;
+      }
+      try {
+        const committedTiles = gpuRenderer.commitTransform({
+          layerId: session.layerId,
+          transform: { ...transform, quality: 'commit' },
+          historyCapture: { entryId, store: historyStore },
+        });
+        if (committedTiles.length === 0) {
+          historyStore.discardStroke(entryId);
+          return null;
+        }
+        historyStore.finalizeStroke(entryId);
+        trackCanvasDirtyTiles(session.layerId, committedTiles, GPU_TILE_SIZE);
+        trackPendingGpuCpuSyncTiles(session.layerId, committedTiles);
+        schedulePendingGpuCpuSync(session.layerId);
+        session.transform = transform;
+        return { entryId, committedTiles };
+      } catch (error: unknown) {
+        historyStore.discardStroke(entryId);
+        const contextualError = new Error(
+          `Failed to commit GPU move ${session.sessionId} for layer ${session.layerId}`
+        );
+        Object.defineProperty(contextualError, 'cause', { value: error });
+        throw contextualError;
+      }
+    },
+    [
+      gpuDisplayActive,
+      gpuRendererRef,
+      gpuStrokeHistoryStoreRef,
+      height,
+      schedulePendingGpuCpuSync,
+      trackPendingGpuCpuSyncTiles,
+      width,
+    ]
+  );
+  const discardMoveSelectionGpuCommit = useCallback(
+    (entryId: string): void => {
+      const historyStore = gpuStrokeHistoryStoreRef.current;
+      const gpuRenderer = gpuRendererRef.current;
+      if (!historyStore || !gpuRenderer) return;
+      const rollback = historyStore.apply(entryId, 'undo');
+      if (rollback) {
+        const appliedTiles = gpuRenderer.applyHistoryTiles({
+          layerId: rollback.layerId,
+          tiles: rollback.tiles,
+        });
+        trackPendingGpuCpuSyncTiles(rollback.layerId, appliedTiles);
+        schedulePendingGpuCpuSync(rollback.layerId);
+      }
+      historyStore.discardStroke(entryId);
+    },
+    [
+      gpuRendererRef,
+      gpuStrokeHistoryStoreRef,
+      schedulePendingGpuCpuSync,
+      trackPendingGpuCpuSyncTiles,
+    ]
+  );
   const clearMoveSelectionGpuPreview = useCallback(
-    (sourceIds?: readonly string[], reason: string = 'unspecified'): void => {
+    (sourceIds?: readonly string[], _reason: string = 'unspecified'): void => {
       const session = activeSessionRef.current;
       const ids = sourceIds ?? (session ? [session.sourceId] : []);
       const clearsActiveSession =
         session !== null && (sourceIds === undefined || ids.includes(session.sourceId));
-      if (clearsActiveSession && reason !== 'commit-success') {
-        restoreSessionLayer(session);
-      }
+
       if (ids.length > 0) {
         gpuRendererRef.current?.releaseTransformSources(ids);
       }
@@ -233,12 +334,14 @@ export function useCanvasGpuMovePreviewPipeline({
         activeSessionRef.current = null;
       }
     },
-    [gpuRendererRef, restoreSessionLayer]
+    [gpuRendererRef]
   );
 
   return {
     prepareMoveSelectionGpuPreview,
     renderMoveSelectionGpuPreview,
+    commitMoveSelectionGpu,
+    discardMoveSelectionGpuCommit,
     clearMoveSelectionGpuPreview,
     activeGpuMovePreviewRef: activeSessionRef,
   };

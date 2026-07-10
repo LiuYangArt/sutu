@@ -12,6 +12,7 @@ import { useSelectionStore } from '@/stores/selection';
 import { useHistoryStore } from '@/stores/history';
 import {
   bindFloatingSelectionSession,
+  peekFloatingSelectionSession,
   clearFloatingSelectionSession,
   hasFloatingSelectionSession,
 } from '@/stores/floatingSelectionSession';
@@ -260,64 +261,6 @@ function countDifferentPixelsOutsideMask(
     }
   }
   return diff;
-}
-
-function composeSessionImage(args: {
-  baseImage: ImageData;
-  floatingImage: ImageData;
-  offsetX: number;
-  offsetY: number;
-}): ImageData {
-  const { baseImage, floatingImage, offsetX, offsetY } = args;
-  const out = new ImageData(
-    new Uint8ClampedArray(baseImage.data),
-    baseImage.width,
-    baseImage.height
-  );
-  const dx = Math.round(offsetX);
-  const dy = Math.round(offsetY);
-
-  for (let y = 0; y < out.height; y += 1) {
-    for (let x = 0; x < out.width; x += 1) {
-      const srcX = x - dx;
-      const srcY = y - dy;
-      if (srcX < 0 || srcY < 0 || srcX >= floatingImage.width || srcY >= floatingImage.height) {
-        continue;
-      }
-
-      const dstIdx = (y * out.width + x) * 4;
-      const srcIdx = (srcY * floatingImage.width + srcX) * 4;
-      const srcA = (floatingImage.data[srcIdx + 3] ?? 0) / 255;
-      if (srcA <= 0) continue;
-
-      const dstA = (out.data[dstIdx + 3] ?? 0) / 255;
-      const outA = srcA + dstA * (1 - srcA);
-      if (outA <= 1e-8) {
-        out.data[dstIdx] = 0;
-        out.data[dstIdx + 1] = 0;
-        out.data[dstIdx + 2] = 0;
-        out.data[dstIdx + 3] = 0;
-        continue;
-      }
-
-      const srcR = floatingImage.data[srcIdx] ?? 0;
-      const srcG = floatingImage.data[srcIdx + 1] ?? 0;
-      const srcB = floatingImage.data[srcIdx + 2] ?? 0;
-      const dstR = out.data[dstIdx] ?? 0;
-      const dstG = out.data[dstIdx + 1] ?? 0;
-      const dstB = out.data[dstIdx + 2] ?? 0;
-      const outR = (srcR * srcA + dstR * dstA * (1 - srcA)) / outA;
-      const outG = (srcG * srcA + dstG * dstA * (1 - srcA)) / outA;
-      const outB = (srcB * srcA + dstB * dstA * (1 - srcA)) / outA;
-
-      out.data[dstIdx] = Math.round(outR);
-      out.data[dstIdx + 1] = Math.round(outG);
-      out.data[dstIdx + 2] = Math.round(outB);
-      out.data[dstIdx + 3] = Math.round(outA * 255);
-    }
-  }
-
-  return out;
 }
 
 function setupToolHarness(args: {
@@ -867,7 +810,14 @@ describe('useFreeTransformTool', () => {
     const currentMask = useSelectionStore.getState().selectionMask;
     expect(currentMask).toBeTruthy();
     if (!currentMask) return;
-    const sharedSession = bindFloatingSelectionSession('layer-1', currentMask);
+    const handle = peekFloatingSelectionSession();
+    expect(handle).toBeTruthy();
+    if (!handle) return;
+    const sharedSession = bindFloatingSelectionSession({
+      sessionId: handle.sessionId,
+      layerId: 'layer-1',
+      revision: useSelectionStore.getState().revision,
+    });
     expect(sharedSession).toBeTruthy();
   });
 
@@ -922,17 +872,23 @@ describe('useFreeTransformTool', () => {
     const committedMask = useSelectionStore.getState().selectionMask;
     expect(committedMask).toBeTruthy();
     if (!committedMask) return;
-    const sharedSession = bindFloatingSelectionSession('layer-1', committedMask);
+    const handle = peekFloatingSelectionSession();
+    expect(handle).toBeTruthy();
+    if (!handle) return;
+    const sharedSession = bindFloatingSelectionSession({
+      sessionId: handle.sessionId,
+      layerId: 'layer-1',
+      revision: useSelectionStore.getState().revision,
+    });
     expect(sharedSession).toBeTruthy();
     if (!sharedSession) return;
-
-    const recomposed = composeSessionImage({
-      baseImage: sharedSession.baseImage,
-      floatingImage: sharedSession.floatingImage,
-      offsetX: sharedSession.offsetX,
-      offsetY: sharedSession.offsetY,
-    });
-    expect(countDifferentPixels(recomposed, committedImage)).toBe(0);
+    expect(sharedSession.sourceBounds).toEqual(useSelectionStore.getState().bounds);
+    expect(sharedSession.mask.width).toBe(Math.ceil(sharedSession.sourceBounds.width));
+    expect(sharedSession.mask.height).toBe(Math.ceil(sharedSession.sourceBounds.height));
+    expect(sharedSession.floatingCanvas.width).toBe(sharedSession.mask.width);
+    expect(sharedSession.floatingCanvas.height).toBe(sharedSession.mask.height);
+    expect(sharedSession.canvasWidth).toBe(committedImage.width);
+    expect(sharedSession.canvasHeight).toBe(committedImage.height);
   });
 
   it('auto-commits on active-layer change even when render callbacks rebind', async () => {

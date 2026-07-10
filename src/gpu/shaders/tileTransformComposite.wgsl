@@ -10,10 +10,12 @@ struct TransformUniforms {
   quality: u32,
   cell_clip: u32,
   source_edge_padding_px: f32,
-  clamp_source_sampling_to_bounds: u32,
+  sampling_flags: u32,
 };
 
 const CELL_CLIP_EPSILON = 1e-3;
+const CLAMP_SOURCE_SAMPLING_FLAG = 1u;
+const MOVE_SOURCE_SELECTION_AND_HOLE_FLAG = 2u;
 
 @group(0) @binding(0) var<uniform> uniforms: TransformUniforms;
 @group(0) @binding(1) var base_tex: texture_2d<f32>;
@@ -80,11 +82,33 @@ fn within_canvas(global_xy: vec2<u32>) -> bool {
   return global_xy.x < uniforms.canvas_size.x && global_xy.y < uniforms.canvas_size.y;
 }
 
-fn clamp_selection_alpha(global_xy: vec2<u32>) -> f32 {
+fn sample_selection_alpha(document_xy: vec2<f32>) -> f32 {
   let selection_dims = textureDimensions(selection_tex);
-  let sel_x = min(global_xy.x, selection_dims.x - 1u);
-  let sel_y = min(global_xy.y, selection_dims.y - 1u);
-  return textureLoad(selection_tex, vec2<i32>(i32(sel_x), i32(sel_y)), 0).r;
+  if (
+    document_xy.x < 0.0 ||
+    document_xy.y < 0.0 ||
+    document_xy.x >= f32(selection_dims.x) ||
+    document_xy.y >= f32(selection_dims.y)
+  ) {
+    return 0.0;
+  }
+  return textureLoad(
+    selection_tex,
+    vec2<i32>(i32(floor(document_xy.x)), i32(floor(document_xy.y))),
+    0
+  ).r;
+}
+
+fn has_sampling_flag(flag: u32) -> bool {
+  return (uniforms.sampling_flags & flag) != 0u;
+}
+
+fn destination_out(base: vec4<f32>, alpha: f32) -> vec4<f32> {
+  let remaining_alpha = clamp(base.a, 0.0, 1.0) * (1.0 - clamp(alpha, 0.0, 1.0));
+  if (remaining_alpha <= 1e-6) {
+    return vec4<f32>(0.0);
+  }
+  return vec4<f32>(base.rgb, remaining_alpha);
 }
 
 fn project_to_source(canvas_xy: vec2<f32>) -> vec2<f32> {
@@ -183,18 +207,25 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     return base;
   }
 
-  let selection_alpha = clamp_selection_alpha(global_xy);
-  if (selection_alpha <= 0.0) {
-    return base;
+  let src_bounds_min = uniforms.source_bounds.xy;
+  let src_bounds_max = max(src_bounds_min, uniforms.source_bounds.zw - vec2<f32>(1.0, 1.0));
+  let move_source_selection_and_hole = has_sampling_flag(MOVE_SOURCE_SELECTION_AND_HOLE_FLAG);
+  var compositing_base = base;
+  if (
+    move_source_selection_and_hole &&
+    canvas_xy.x >= src_bounds_min.x &&
+    canvas_xy.y >= src_bounds_min.y &&
+    canvas_xy.x <= src_bounds_max.x &&
+    canvas_xy.y <= src_bounds_max.y
+  ) {
+    compositing_base = destination_out(base, sample_selection_alpha(canvas_xy));
   }
 
   if (!within_cell_quad(canvas_xy)) {
-    return base;
+    return compositing_base;
   }
 
   let src_xy = project_to_source(canvas_xy);
-  let src_bounds_min = uniforms.source_bounds.xy;
-  let src_bounds_max = max(src_bounds_min, uniforms.source_bounds.zw - vec2<f32>(1.0, 1.0));
   let source_edge_padding = max(0.0, uniforms.source_edge_padding_px);
   if (
     src_xy.x < src_bounds_min.x - source_edge_padding ||
@@ -202,22 +233,32 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     src_xy.x > src_bounds_max.x + source_edge_padding ||
     src_xy.y > src_bounds_max.y + source_edge_padding
   ) {
-    return base;
+    return compositing_base;
   }
 
-  var sampled_src_xy = src_xy;
-  if (uniforms.clamp_source_sampling_to_bounds != 0u) {
-    sampled_src_xy = clamp(src_xy, src_bounds_min, src_bounds_max);
+  var sampled_document_xy = src_xy;
+  if (has_sampling_flag(CLAMP_SOURCE_SAMPLING_FLAG)) {
+    sampled_document_xy = clamp(src_xy, src_bounds_min, src_bounds_max);
   }
+  let source_texture_origin = vec2<f32>(
+    uniforms.dst_to_src_row0.w,
+    uniforms.dst_to_src_row1.w
+  );
+  let sampled_src_xy = sampled_document_xy - source_texture_origin;
   let sampled = select(
     sample_preview(sampled_src_xy),
     sample_commit(sampled_src_xy),
     uniforms.quality == 1u
   );
+  let selection_alpha = select(
+    sample_selection_alpha(canvas_xy),
+    sample_selection_alpha(src_xy),
+    move_source_selection_and_hole
+  );
   let src_alpha = sampled.a * selection_alpha;
   if (src_alpha <= 1e-6) {
-    return base;
+    return compositing_base;
   }
   let src_premul = vec4<f32>(sampled.rgb * selection_alpha, src_alpha);
-  return source_over_premul(base, src_premul);
+  return source_over_premul(compositing_base, src_premul);
 }

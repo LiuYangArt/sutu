@@ -1,10 +1,14 @@
-import { useCallback } from 'react';
+import { useCallback, useRef } from 'react';
 import type React from 'react';
-import { useSelectionStore } from '@/stores/selection';
+import { useSelectionStore, type SelectionSnapshot } from '@/stores/selection';
 import { useDocumentStore, type Layer } from '@/stores/document';
 import { useHistoryStore } from '@/stores/history';
 import type { LayerRenderer } from '@/utils/layerRenderer';
 import { cloneImageData, snapshotLayers } from './shared';
+import {
+  scheduleHistoryThumbnail,
+  type HistoryThumbnailDirection,
+} from './historyThumbnailScheduler';
 import {
   logMoveSelectionPerfDiag,
   logMoveSelectionPerfPhaseEnd,
@@ -41,6 +45,58 @@ export function useLayerHistoryNavigation({
   updateThumbnailWithSize,
   syncGpuLayerForHistory,
 }: UseLayerHistoryNavigationParams) {
+  const operationStartedAtRef = useRef<Record<HistoryThumbnailDirection, number | null>>({
+    undo: null,
+    redo: null,
+  });
+  const queueThumbnail = useCallback(
+    (
+      direction: HistoryThumbnailDirection,
+      layerId: string,
+      update: () => void = () => updateThumbnail(layerId)
+    ) => {
+      scheduleHistoryThumbnail({
+        direction,
+        layerId,
+        run: () => {
+          const startedAt = performance.now();
+          logMoveSelectionPerfDiag(`${direction}-thumbnail-start`, { layerId });
+          try {
+            update();
+          } finally {
+            logMoveSelectionPerfPhaseEnd(`${direction}-thumbnail-end`, startedAt, { layerId });
+          }
+        },
+      });
+    },
+    [updateThumbnail]
+  );
+
+  const applySelectionSnapshot = useCallback(
+    (direction: HistoryThumbnailDirection, snapshot: SelectionSnapshot) => {
+      const startedAt = performance.now();
+      logMoveSelectionPerfDiag(`${direction}-selection-apply-start`);
+      useSelectionStore.getState().applySnapshot(snapshot);
+      logMoveSelectionPerfPhaseEnd(`${direction}-selection-apply-end`, startedAt);
+    },
+    []
+  );
+  const renderStableFrame = useCallback(
+    (direction: HistoryThumbnailDirection, layerIds?: string | string[]) => {
+      const startedAt = performance.now();
+      logMoveSelectionPerfDiag(`${direction}-render-start`, { layerIds });
+      compositeAndRender();
+      const operationStartedAt = operationStartedAtRef.current[direction];
+      logMoveSelectionPerfPhaseEnd(`${direction}-render-end`, startedAt, {
+        layerIds,
+        stableFrame: true,
+        shortcutToStableFrameMs:
+          operationStartedAt === null ? undefined : performance.now() - operationStartedAt,
+      });
+      operationStartedAtRef.current[direction] = null;
+    },
+    [compositeAndRender]
+  );
   const applyUndoStep = useCallback(async (): Promise<boolean> => {
     let entry = undo();
     while (entry) {
@@ -63,7 +119,7 @@ export function useLayerHistoryNavigation({
 
       if (entry.type === 'selection') {
         entry.after = useSelectionStore.getState().createSnapshot();
-        useSelectionStore.getState().applySnapshot(entry.before);
+        applySelectionSnapshot('undo', entry.before);
         return true;
       }
 
@@ -76,19 +132,33 @@ export function useLayerHistoryNavigation({
           const gpuApplied =
             entry.snapshotMode === 'gpu' &&
             (await applyGpuStrokeHistory?.(entry.entryId, 'undo', entry.layerId));
+          if (entry.snapshotMode === 'gpu' && !gpuApplied) {
+            logMoveSelectionPerfDiag('undo-cpu-read-start', {
+              layerId: entry.layerId,
+              entryId: entry.entryId,
+              fallback: true,
+              reason: applyGpuStrokeHistory ? 'gpu-apply-rejected' : 'gpu-apply-unavailable',
+            });
+          }
           if (gpuApplied) {
             if (entry.selectionBefore) {
               entry.selectionAfter = useSelectionStore.getState().createSnapshot();
-              useSelectionStore.getState().applySnapshot(entry.selectionBefore);
+              applySelectionSnapshot('undo', entry.selectionBefore);
             }
-            markLayerDirty(entry.layerId);
-            compositeAndRender();
-            updateThumbnail(entry.layerId);
+            renderStableFrame('undo');
+            queueThumbnail('undo', entry.layerId);
             break;
           }
 
+          const cpuReadStartedAt = performance.now();
           await syncGpuLayerForHistory?.(entry.layerId);
           const currentImageData = renderer.getLayerImageData(entry.layerId);
+          logMoveSelectionPerfPhaseEnd('undo-cpu-read-end', cpuReadStartedAt, {
+            layerId: entry.layerId,
+            entryId: entry.entryId,
+            bytes: currentImageData ? currentImageData.width * currentImageData.height * 4 : 0,
+            fallback: entry.snapshotMode === 'gpu',
+          });
           if (currentImageData) {
             entry.afterImage = currentImageData;
           }
@@ -104,11 +174,11 @@ export function useLayerHistoryNavigation({
           renderer.setLayerImageData(entry.layerId, entry.beforeImage);
           if (entry.selectionBefore) {
             entry.selectionAfter = useSelectionStore.getState().createSnapshot();
-            useSelectionStore.getState().applySnapshot(entry.selectionBefore);
+            applySelectionSnapshot('undo', entry.selectionBefore);
           }
           markLayerDirty(entry.layerId);
-          compositeAndRender();
-          updateThumbnail(entry.layerId);
+          renderStableFrame('undo');
+          queueThumbnail('undo', entry.layerId);
           break;
         }
         case 'transform': {
@@ -125,7 +195,7 @@ export function useLayerHistoryNavigation({
 
           if (entry.selectionBefore) {
             entry.selectionAfter = useSelectionStore.getState().createSnapshot();
-            useSelectionStore.getState().applySnapshot(entry.selectionBefore);
+            applySelectionSnapshot('undo', entry.selectionBefore);
           }
 
           if (restoredLayerIds.length <= 0) {
@@ -134,9 +204,9 @@ export function useLayerHistoryNavigation({
           }
 
           markLayerDirty(restoredLayerIds);
-          compositeAndRender();
+          renderStableFrame('undo');
           for (const layerId of restoredLayerIds) {
-            updateThumbnail(layerId);
+            queueThumbnail('undo', layerId);
           }
           break;
         }
@@ -160,7 +230,7 @@ export function useLayerHistoryNavigation({
               blendMode: change.beforeBlendMode,
             });
           }
-          compositeAndRender();
+          renderStableFrame('undo');
           markLayerDirty(entry.changes.map((change) => change.layerId));
           break;
         }
@@ -175,12 +245,16 @@ export function useLayerHistoryNavigation({
             renderer.setLayerImageData(layer.layerId, layer.imageData);
           }
 
-          useDocumentStore.setState({ width: entry.beforeWidth, height: entry.beforeHeight });
+          const beforeWidth = entry.beforeWidth;
+          const beforeHeight = entry.beforeHeight;
+          useDocumentStore.setState({ width: beforeWidth, height: beforeHeight });
           useSelectionStore.getState().deselectAll();
-          compositeAndRender();
+          renderStableFrame('undo');
           markLayerDirty(docState.layers.map((layer) => layer.id));
           for (const layer of docState.layers) {
-            updateThumbnailWithSize(layer.id, entry.beforeWidth, entry.beforeHeight);
+            queueThumbnail('undo', layer.id, () =>
+              updateThumbnailWithSize(layer.id, beforeWidth, beforeHeight)
+            );
           }
           break;
         }
@@ -188,7 +262,7 @@ export function useLayerHistoryNavigation({
           const { removeLayer } = useDocumentStore.getState();
           renderer.removeLayer(entry.layerId);
           removeLayer(entry.layerId);
-          compositeAndRender();
+          renderStableFrame('undo');
           markLayerDirty(entry.layerId);
           break;
         }
@@ -212,9 +286,9 @@ export function useLayerHistoryNavigation({
           });
           renderer.setLayerImageData(removeLayerEntry.layerId, removeLayerEntry.imageData);
           renderer.setLayerOrder(useDocumentStore.getState().layers.map((l) => l.id));
-          compositeAndRender();
+          renderStableFrame('undo');
           markLayerDirty(removeLayerEntry.layerId);
-          updateThumbnail(removeLayerEntry.layerId);
+          queueThumbnail('undo', removeLayerEntry.layerId);
           break;
         }
         case 'removeLayers': {
@@ -246,10 +320,10 @@ export function useLayerHistoryNavigation({
           }
 
           renderer.setLayerOrder(useDocumentStore.getState().layers.map((l) => l.id));
-          compositeAndRender();
+          renderStableFrame('undo');
           markLayerDirty(restored.map((layer) => layer.layerId));
           for (const layer of restored) {
-            updateThumbnail(layer.layerId);
+            queueThumbnail('undo', layer.layerId);
           }
           break;
         }
@@ -312,14 +386,14 @@ export function useLayerHistoryNavigation({
           }
 
           renderer.setLayerOrder(mergeLayersEntry.beforeOrder);
-          compositeAndRender();
+          renderStableFrame('undo');
           markLayerDirty([
             mergeLayersEntry.targetLayerId,
             ...restored.map((layer) => layer.layerId),
           ]);
-          updateThumbnail(mergeLayersEntry.targetLayerId);
+          queueThumbnail('undo', mergeLayersEntry.targetLayerId);
           for (const layer of restored) {
-            updateThumbnail(layer.layerId);
+            queueThumbnail('undo', layer.layerId);
           }
           break;
         }
@@ -353,7 +427,7 @@ export function useLayerHistoryNavigation({
 
     if (entry.type === 'selection') {
       if (entry.after) {
-        useSelectionStore.getState().applySnapshot(entry.after);
+        applySelectionSnapshot('redo', entry.after);
       }
       return true;
     }
@@ -366,13 +440,21 @@ export function useLayerHistoryNavigation({
         const gpuApplied =
           entry.snapshotMode === 'gpu' &&
           (await applyGpuStrokeHistory?.(entry.entryId, 'redo', entry.layerId));
+        if (entry.snapshotMode === 'gpu' && !gpuApplied) {
+          logMoveSelectionPerfDiag('redo-cpu-write-start', {
+            layerId: entry.layerId,
+            entryId: entry.entryId,
+            fallback: true,
+            reason: applyGpuStrokeHistory ? 'gpu-apply-rejected' : 'gpu-apply-unavailable',
+            bytes: entry.afterImage ? entry.afterImage.width * entry.afterImage.height * 4 : 0,
+          });
+        }
         if (gpuApplied) {
           if (entry.selectionAfter) {
-            useSelectionStore.getState().applySnapshot(entry.selectionAfter);
+            applySelectionSnapshot('redo', entry.selectionAfter);
           }
-          markLayerDirty(entry.layerId);
-          compositeAndRender();
-          updateThumbnail(entry.layerId);
+          renderStableFrame('redo');
+          queueThumbnail('redo', entry.layerId);
           break;
         }
 
@@ -380,11 +462,11 @@ export function useLayerHistoryNavigation({
           renderer.setLayerImageData(entry.layerId, entry.afterImage);
         }
         if (entry.selectionAfter) {
-          useSelectionStore.getState().applySnapshot(entry.selectionAfter);
+          applySelectionSnapshot('redo', entry.selectionAfter);
         }
         markLayerDirty(entry.layerId);
-        compositeAndRender();
-        updateThumbnail(entry.layerId);
+        renderStableFrame('redo');
+        queueThumbnail('redo', entry.layerId);
         break;
       }
       case 'transform': {
@@ -396,13 +478,13 @@ export function useLayerHistoryNavigation({
           appliedLayerIds.push(layer.layerId);
         }
         if (entry.selectionAfter) {
-          useSelectionStore.getState().applySnapshot(entry.selectionAfter);
+          applySelectionSnapshot('redo', entry.selectionAfter);
         }
         if (appliedLayerIds.length > 0) {
           markLayerDirty(appliedLayerIds);
-          compositeAndRender();
+          renderStableFrame('redo');
           for (const layerId of appliedLayerIds) {
-            updateThumbnail(layerId);
+            queueThumbnail('redo', layerId);
           }
         }
         break;
@@ -427,25 +509,28 @@ export function useLayerHistoryNavigation({
             blendMode: change.afterBlendMode,
           });
         }
-        compositeAndRender();
+        renderStableFrame('redo');
         markLayerDirty(entry.changes.map((change) => change.layerId));
         break;
       }
       case 'resizeCanvas': {
         if (!entry.after) return false;
+        const after = entry.after;
         renderer.resize(entry.after.width, entry.after.height);
-        for (const layer of entry.after.layers) {
+        for (const layer of after.layers) {
           renderer.setLayerImageData(layer.layerId, layer.imageData);
         }
 
-        useDocumentStore.setState({ width: entry.after.width, height: entry.after.height });
+        useDocumentStore.setState({ width: after.width, height: after.height });
         useSelectionStore.getState().deselectAll();
 
         const docState = useDocumentStore.getState();
-        compositeAndRender();
+        renderStableFrame('redo');
         markLayerDirty(docState.layers.map((layer) => layer.id));
         for (const layer of docState.layers) {
-          updateThumbnailWithSize(layer.id, entry.after.width, entry.after.height);
+          queueThumbnail('redo', layer.id, () =>
+            updateThumbnailWithSize(layer.id, after.width, after.height)
+          );
         }
         break;
       }
@@ -471,16 +556,16 @@ export function useLayerHistoryNavigation({
           renderer.setLayerImageData(addLayerEntry.layerId, addLayerEntry.imageData);
         }
         renderer.setLayerOrder(useDocumentStore.getState().layers.map((l) => l.id));
-        compositeAndRender();
+        renderStableFrame('redo');
         markLayerDirty(addLayerEntry.layerId);
-        updateThumbnail(addLayerEntry.layerId);
+        queueThumbnail('redo', addLayerEntry.layerId);
         break;
       }
       case 'removeLayer': {
         const { removeLayer } = useDocumentStore.getState();
         renderer.removeLayer(entry.layerId);
         removeLayer(entry.layerId);
-        compositeAndRender();
+        renderStableFrame('redo');
         markLayerDirty(entry.layerId);
         break;
       }
@@ -497,7 +582,7 @@ export function useLayerHistoryNavigation({
           renderer.removeLayer(layer.layerId);
         }
         renderer.setLayerOrder(useDocumentStore.getState().layers.map((l) => l.id));
-        compositeAndRender();
+        renderStableFrame('redo');
         markLayerDirty(removeLayersEntry.layers.map((layer) => layer.layerId));
         break;
       }
@@ -534,12 +619,12 @@ export function useLayerHistoryNavigation({
           mergeLayersEntry.targetAfterImage
         );
         renderer.setLayerOrder(mergeLayersEntry.afterOrder);
-        compositeAndRender();
+        renderStableFrame('redo');
         markLayerDirty([
           mergeLayersEntry.targetLayerId,
           ...mergeLayersEntry.removedLayers.map((layer) => layer.layerId),
         ]);
-        updateThumbnail(mergeLayersEntry.targetLayerId);
+        queueThumbnail('redo', mergeLayersEntry.targetLayerId);
         break;
       }
     }
@@ -559,6 +644,7 @@ export function useLayerHistoryNavigation({
 
   const handleUndo = useCallback(() => {
     const startedAt = performance.now();
+    operationStartedAtRef.current.undo = startedAt;
     logMoveSelectionPerfDiag('undo-start');
     void applyUndoStep().finally(() => {
       logMoveSelectionPerfPhaseEnd('undo-end', startedAt);
@@ -567,6 +653,7 @@ export function useLayerHistoryNavigation({
 
   const handleRedo = useCallback(() => {
     const startedAt = performance.now();
+    operationStartedAtRef.current.redo = startedAt;
     logMoveSelectionPerfDiag('redo-start');
     void applyRedoStep().finally(() => {
       logMoveSelectionPerfPhaseEnd('redo-end', startedAt);

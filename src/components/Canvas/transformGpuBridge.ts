@@ -230,7 +230,8 @@ export interface BuildTranslationGpuTransformParamsArgs {
   layerId: string;
   sourceId: string;
   sourceCanvas: HTMLCanvasElement;
-  baseLayerCanvas: HTMLCanvasElement;
+  baseLayerCanvas?: HTMLCanvasElement;
+  sourceTextureOrigin?: readonly [number, number];
   sourceBounds: TransformBounds;
   dx: number;
   dy: number;
@@ -290,10 +291,12 @@ export function buildTranslationGpuTransformParams(
     layerId: args.layerId,
     sourceId: args.sourceId,
     sourceCanvas: args.sourceCanvas,
-    baseLayerCanvas: args.baseLayerCanvas,
-    useSelectionMask: false,
+    ...(args.baseLayerCanvas ? { baseLayerCanvas: args.baseLayerCanvas } : {}),
+    sourceTextureOrigin: args.sourceTextureOrigin ?? [0, 0],
+    useSelectionMask: true,
     sourceEdgePaddingPx: 0,
     clampSourceSamplingToBounds: false,
+    moveSourceSelectionAndHole: true,
     sourceBounds: {
       left: args.sourceBounds.x,
       top: args.sourceBounds.y,
@@ -317,6 +320,7 @@ export interface BuildProjectiveGpuTransformParamsArgs {
   layerId: string;
   sourceId: string;
   sourceCanvas: HTMLCanvasElement;
+  sourceTextureOrigin?: readonly [number, number];
   sourceBounds: TransformBounds;
   quad: readonly TransformPoint[];
   useSelectionMask: boolean;
@@ -331,6 +335,7 @@ export interface BuildWarpGpuTransformParamsArgs {
   layerId: string;
   sourceId: string;
   sourceCanvas: HTMLCanvasElement;
+  sourceTextureOrigin?: readonly [number, number];
   sourceBounds: TransformBounds;
   warp: WarpState;
   useSelectionMask: boolean;
@@ -426,6 +431,7 @@ export function buildProjectiveGpuTransformParams(
     layerId: args.layerId,
     sourceId: args.sourceId,
     sourceCanvas: args.sourceCanvas,
+    sourceTextureOrigin: args.sourceTextureOrigin ?? [0, 0],
     useSelectionMask: args.useSelectionMask,
     ...sourceSampling,
     sourceBounds: {
@@ -568,6 +574,7 @@ export function buildWarpGpuTransformParams(
     layerId: args.layerId,
     sourceId: args.sourceId,
     sourceCanvas: args.sourceCanvas,
+    sourceTextureOrigin: args.sourceTextureOrigin ?? [0, 0],
     useSelectionMask: args.useSelectionMask,
     ...sourceSampling,
     sourceBounds: sourceBoundsRect,

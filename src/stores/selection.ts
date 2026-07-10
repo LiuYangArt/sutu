@@ -289,6 +289,7 @@ interface SelectionState {
   selectionMask: ImageData | null; // Bitmap mask (0-255 alpha)
   selectionMaskPending: boolean; // Mask is building asynchronously
   selectionMaskBuildId: number; // Async build token for stale-result guard
+  revision: number; // Stable durable selection identity for cross-tool sessions
   selectionPath: SelectionPoint[][]; // Vector paths (contours) for marching ants
   bounds: SelectionBounds | null; // Selection bounding box
 
@@ -417,6 +418,7 @@ export const useSelectionStore = create<SelectionState>()((set, get) => ({
   selectionMask: null,
   selectionMaskPending: false,
   selectionMaskBuildId: 0,
+  revision: 0,
   selectionPath: [],
   bounds: null,
 
@@ -502,6 +504,7 @@ export const useSelectionStore = create<SelectionState>()((set, get) => ({
         selectionMask: null,
         selectionMaskPending: resolvedGeometry.hasSelection,
         selectionMaskBuildId: buildId,
+        revision: state.revision + 1,
         selectionPath: resolvedGeometry.selectionPath,
         bounds: resolvedGeometry.bounds,
         isCreating: false,
@@ -534,6 +537,7 @@ export const useSelectionStore = create<SelectionState>()((set, get) => ({
           return {
             selectionMask: mask,
             selectionMaskPending: false,
+            revision: current.revision + 1,
           };
         });
       })();
@@ -551,6 +555,7 @@ export const useSelectionStore = create<SelectionState>()((set, get) => ({
     set({
       selectionMaskPending: true,
       selectionMaskBuildId: buildId,
+      revision: state.revision + 1,
       isCreating: false,
       creationPoints: [],
       previewPoint: null, // Clear preview point
@@ -589,6 +594,7 @@ export const useSelectionStore = create<SelectionState>()((set, get) => ({
           hasSelection: resolvedGeometry.hasSelection,
           selectionMask: resolvedGeometry.selectionMask,
           selectionMaskPending: false,
+          revision: current.revision + 1,
           selectionPath: resolvedGeometry.selectionPath,
           bounds: resolvedGeometry.bounds,
           showMarchingAnts: true,
@@ -605,6 +611,7 @@ export const useSelectionStore = create<SelectionState>()((set, get) => ({
       creationStart: null,
       selectionMaskPending: false,
       selectionMaskBuildId: state.selectionMaskBuildId + 1,
+      revision: state.revision + 1,
     })),
 
   selectAll: (width, height) => {
@@ -616,6 +623,7 @@ export const useSelectionStore = create<SelectionState>()((set, get) => ({
       selectionMask: mask,
       selectionMaskPending: false,
       selectionMaskBuildId: get().selectionMaskBuildId + 1,
+      revision: get().revision + 1,
       selectionPath: [path],
       bounds: { x: 0, y: 0, width, height },
       showMarchingAnts: true,
@@ -628,6 +636,7 @@ export const useSelectionStore = create<SelectionState>()((set, get) => ({
       selectionMask: null,
       selectionMaskPending: false,
       selectionMaskBuildId: state.selectionMaskBuildId + 1,
+      revision: state.revision + 1,
       selectionPath: [],
       bounds: null,
       isCreating: false,
@@ -663,6 +672,7 @@ export const useSelectionStore = create<SelectionState>()((set, get) => ({
       selectionMask: inverted,
       selectionMaskPending: false,
       selectionMaskBuildId: state.selectionMaskBuildId + 1,
+      revision: state.revision + 1,
       bounds: { x: 0, y: 0, width, height },
       // Note: selectionPath would need complex inversion, keeping as-is for now
     });
@@ -754,6 +764,7 @@ export const useSelectionStore = create<SelectionState>()((set, get) => ({
       selectionMask: resolvedGeometry.selectionMask,
       selectionMaskPending: false,
       selectionMaskBuildId: state.selectionMaskBuildId + 1,
+      revision: state.revision + 1,
       selectionPath: resolvedGeometry.selectionPath,
       bounds: resolvedGeometry.bounds,
       isMoving: false,
@@ -786,6 +797,7 @@ export const useSelectionStore = create<SelectionState>()((set, get) => ({
       selectionMask: resolvedGeometry.selectionMask,
       selectionMaskPending: false,
       selectionMaskBuildId: state.selectionMaskBuildId + 1,
+      revision: state.revision + 1,
       selectionPath: resolvedGeometry.selectionPath,
       bounds: resolvedGeometry.bounds,
       isMoving: false,
@@ -827,6 +839,7 @@ export const useSelectionStore = create<SelectionState>()((set, get) => ({
       selectionMask: hasSelection ? (snapshot?.selectionMask ?? null) : null,
       selectionMaskPending: false,
       selectionMaskBuildId: get().selectionMaskBuildId + 1,
+      revision: get().revision + 1,
       selectionPath: hasSelection ? (snapshot?.selectionPath ?? []) : [],
       bounds: hasSelection ? (snapshot?.bounds ?? null) : null,
 

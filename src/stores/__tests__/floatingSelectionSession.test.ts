@@ -1,145 +1,97 @@
-import { describe, expect, it, beforeEach } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import {
   bindFloatingSelectionSession,
   clearFloatingSelectionSession,
   finalizeFloatingSelectionSession,
-  hasFloatingSelectionSession,
   invalidateFloatingSelectionSession,
   peekFloatingSelectionSession,
   upsertFloatingSelectionSession,
 } from '../floatingSelectionSession';
 
-function createMask(width: number, height: number, alpha: number = 255): ImageData {
-  const data = new Uint8ClampedArray(width * height * 4);
-  for (let i = 0; i < data.length; i += 4) {
-    data[i + 3] = alpha;
-  }
-  return new ImageData(data, width, height);
+function createOwner(width = 4, height = 3) {
+  const mask = new ImageData(width, height);
+  const floatingCanvas = document.createElement('canvas');
+  floatingCanvas.width = width;
+  floatingCanvas.height = height;
+  return { mask, floatingCanvas };
 }
 
-function cloneMask(mask: ImageData): ImageData {
-  return new ImageData(new Uint8ClampedArray(mask.data), mask.width, mask.height);
-}
-
-function createImage(width: number, height: number, alpha: number = 255): ImageData {
-  const data = new Uint8ClampedArray(width * height * 4);
-  for (let i = 0; i < data.length; i += 4) {
-    data[i] = 100;
-    data[i + 1] = 120;
-    data[i + 2] = 140;
-    data[i + 3] = alpha;
-  }
-  return new ImageData(data, width, height);
+function createSession() {
+  const owner = createOwner();
+  return upsertFloatingSelectionSession({
+    sessionId: 'session-1',
+    layerId: 'layer-1',
+    ownerTool: 'transform',
+    sourceBounds: { x: 10, y: 12, width: 4, height: 3 },
+    ...owner,
+    offsetX: 2,
+    offsetY: -1,
+    canvasWidth: 100,
+    canvasHeight: 80,
+    revision: 7,
+  });
 }
 
 describe('floatingSelectionSession', () => {
-  beforeEach(() => {
-    clearFloatingSelectionSession();
-  });
+  beforeEach(clearFloatingSelectionSession);
 
-  it('stores and binds an active floating selection session', () => {
-    const selectionMask = createMask(8, 8);
-    const baseImage = createImage(8, 8);
-    const floatingImage = createImage(8, 8);
-
-    upsertFloatingSelectionSession({
+  it('owns bounds-sized mask and floating canvas without cloning pixels', () => {
+    const created = createSession();
+    const peeked = peekFloatingSelectionSession();
+    const bound = bindFloatingSelectionSession({
+      sessionId: 'session-1',
       layerId: 'layer-1',
-      selectionMask,
-      baseImage,
-      floatingImage,
-      offsetX: 0,
-      offsetY: 0,
-      ownerTool: 'transform',
-      canvasWidth: 8,
-      canvasHeight: 8,
+      revision: 7,
     });
 
-    expect(hasFloatingSelectionSession()).toBe(true);
-    const bound = bindFloatingSelectionSession('layer-1', selectionMask);
-    expect(bound).toBeTruthy();
-    expect(bound?.layerId).toBe('layer-1');
+    expect(created.mask.width).toBe(4);
+    expect(created.floatingCanvas.height).toBe(3);
+    expect(peeked).toBe(created);
+    expect(bound).toBe(created);
+    expect(bound?.mask).toBe(created.mask);
+    expect(bound?.floatingCanvas).toBe(created.floatingCanvas);
   });
 
-  it('matches selection by alpha content instead of object reference', () => {
-    const selectionMask = createMask(6, 6);
-    const clonedMask = cloneMask(selectionMask);
-
-    upsertFloatingSelectionSession({
-      layerId: 'layer-a',
-      selectionMask,
-      baseImage: createImage(6, 6),
-      floatingImage: createImage(6, 6),
-      offsetX: 0,
-      offsetY: 0,
-      ownerTool: 'transform',
-      canvasWidth: 6,
-      canvasHeight: 6,
-    });
-
-    const bound = bindFloatingSelectionSession('layer-a', clonedMask);
-    expect(bound).toBeTruthy();
+  it('binds only by session, layer, and selection revision', () => {
+    createSession();
+    expect(
+      bindFloatingSelectionSession({ sessionId: 'other', layerId: 'layer-1', revision: 7 })
+    ).toBeNull();
+    expect(
+      bindFloatingSelectionSession({ sessionId: 'session-1', layerId: 'other', revision: 7 })
+    ).toBeNull();
+    expect(
+      bindFloatingSelectionSession({ sessionId: 'session-1', layerId: 'layer-1', revision: 8 })
+    ).toBeNull();
   });
 
-  it('rejects bind on layer mismatch or alpha mismatch', () => {
-    const selectionMask = createMask(10, 10);
-    upsertFloatingSelectionSession({
-      layerId: 'layer-a',
-      selectionMask,
-      baseImage: createImage(10, 10),
-      floatingImage: createImage(10, 10),
-      offsetX: 0,
-      offsetY: 0,
-      ownerTool: 'move',
-      canvasWidth: 10,
-      canvasHeight: 10,
-    });
-
-    expect(bindFloatingSelectionSession('layer-b', selectionMask)).toBeNull();
-
-    const differentMask = cloneMask(selectionMask);
-    differentMask.data[3] = 0;
-    expect(bindFloatingSelectionSession('layer-a', differentMask)).toBeNull();
+  it('rejects owner pixels that do not match source bounds', () => {
+    const owner = createOwner(5, 3);
+    expect(() =>
+      upsertFloatingSelectionSession({
+        layerId: 'layer-1',
+        ownerTool: 'move',
+        sourceBounds: { x: 0, y: 0, width: 4, height: 3 },
+        ...owner,
+        offsetX: 0,
+        offsetY: 0,
+        canvasWidth: 20,
+        canvasHeight: 20,
+        revision: 1,
+      })
+    ).toThrow('mask must match source bounds');
   });
 
-  it('finalizes session and clears active state', () => {
-    const selectionMask = createMask(12, 12);
-    upsertFloatingSelectionSession({
-      layerId: 'layer-a',
-      selectionMask,
-      baseImage: createImage(12, 12),
-      floatingImage: createImage(12, 12),
-      offsetX: 3,
-      offsetY: -2,
-      ownerTool: 'move',
-      canvasWidth: 12,
-      canvasHeight: 12,
-    });
-
-    const finalized = finalizeFloatingSelectionSession('test-finalize');
-    expect(finalized).toBeTruthy();
+  it('finalizes and invalidates by moving the same owner object out of the store', () => {
+    const created = createSession();
+    const finalized = finalizeFloatingSelectionSession('commit');
+    expect(finalized).toBe(created);
     expect(finalized?.status).toBe('finalizing');
-    expect(hasFloatingSelectionSession()).toBe(false);
     expect(peekFloatingSelectionSession()).toBeNull();
-  });
 
-  it('invalidates session and clears active state', () => {
-    const selectionMask = createMask(14, 14);
-    upsertFloatingSelectionSession({
-      layerId: 'layer-a',
-      selectionMask,
-      baseImage: createImage(14, 14),
-      floatingImage: createImage(14, 14),
-      offsetX: 0,
-      offsetY: 0,
-      ownerTool: 'transform',
-      canvasWidth: 14,
-      canvasHeight: 14,
-    });
-
-    const invalidated = invalidateFloatingSelectionSession('test-invalidate');
-    expect(invalidated).toBeTruthy();
+    const next = createSession();
+    const invalidated = invalidateFloatingSelectionSession('cancel');
+    expect(invalidated).toBe(next);
     expect(invalidated?.status).toBe('closed');
-    expect(hasFloatingSelectionSession()).toBe(false);
-    expect(peekFloatingSelectionSession()).toBeNull();
   });
 });

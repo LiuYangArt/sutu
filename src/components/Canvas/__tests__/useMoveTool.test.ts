@@ -5,6 +5,7 @@ import { useSelectionStore } from '@/stores/selection';
 import {
   bindFloatingSelectionSession,
   clearFloatingSelectionSession,
+  peekFloatingSelectionSession,
   upsertFloatingSelectionSession,
 } from '@/stores/floatingSelectionSession';
 import { useHistoryStore } from '@/stores/history';
@@ -87,6 +88,39 @@ function buildSelectionMask(width: number, height: number): ImageData {
 
 function cloneMask(mask: ImageData): ImageData {
   return new ImageData(new Uint8ClampedArray(mask.data), mask.width, mask.height);
+}
+function upsertTestFloatingSession(args: {
+  layerId: string;
+  selectionMask: ImageData;
+  offsetX?: number;
+  offsetY?: number;
+  ownerTool: 'move' | 'transform';
+  canvasWidth: number;
+  canvasHeight: number;
+}): void {
+  const bounds = useSelectionStore.getState().bounds ?? {
+    x: 0,
+    y: 0,
+    width: args.canvasWidth,
+    height: args.canvasHeight,
+  };
+  const localWidth = Math.max(1, Math.ceil(bounds.width));
+  const localHeight = Math.max(1, Math.ceil(bounds.height));
+  const floatingCanvas = document.createElement('canvas');
+  floatingCanvas.width = localWidth;
+  floatingCanvas.height = localHeight;
+  upsertFloatingSelectionSession({
+    layerId: args.layerId,
+    ownerTool: args.ownerTool,
+    sourceBounds: bounds,
+    mask: new ImageData(localWidth, localHeight),
+    floatingCanvas,
+    offsetX: args.offsetX ?? 0,
+    offsetY: args.offsetY ?? 0,
+    canvasWidth: args.canvasWidth,
+    canvasHeight: args.canvasHeight,
+    revision: useSelectionStore.getState().revision,
+  });
 }
 
 function resetCompositeOpsHistory(
@@ -218,6 +252,7 @@ describe('useMoveTool', () => {
 
     act(() => {
       result.current.handleMovePointerDown(4, 4, { ctrlKey: false, pointerId: 7 });
+      result.current.handleMovePointerMove(12, 10, { pointerId: 7 });
       result.current.handleMovePointerUp(12, 10, { pointerId: 7 });
     });
 
@@ -437,16 +472,13 @@ describe('useMoveTool', () => {
       bounds: { x: 2, y: 2, width: 8, height: 8 },
     });
 
-    const baseImage = new ImageData(width, height);
     const floatingImage = new ImageData(width, height);
     for (let i = 0; i < floatingImage.data.length; i += 4) {
       floatingImage.data[i + 3] = 255;
     }
-    upsertFloatingSelectionSession({
+    upsertTestFloatingSession({
       layerId: 'layerA',
-      selectionMask,
-      baseImage,
-      floatingImage,
+      selectionMask: selectionMask,
       offsetX: 0,
       offsetY: 0,
       ownerTool: 'transform',
@@ -510,7 +542,7 @@ describe('useMoveTool', () => {
     cancelSpy.mockRestore();
   });
 
-  it('keeps second selection drag in shared-session mode without destination-out recut', async () => {
+  it('reuses shared local pixels while rebuilding the CPU fallback source hole', async () => {
     const width = 32;
     const height = 32;
     const layerA = makeLayerCanvas('layerA', width, height);
@@ -572,7 +604,13 @@ describe('useMoveTool', () => {
 
     const committedMask = useSelectionStore.getState().selectionMask;
     expect(committedMask).toBeTruthy();
-    expect(bindFloatingSelectionSession('layerA', committedMask!)).toBeTruthy();
+    expect(
+      bindFloatingSelectionSession({
+        sessionId: peekFloatingSelectionSession()!.sessionId,
+        layerId: 'layerA',
+        revision: useSelectionStore.getState().revision,
+      })
+    ).toBeTruthy();
 
     resetCompositeOpsHistory();
 
@@ -585,7 +623,7 @@ describe('useMoveTool', () => {
       await flushAsync();
     });
 
-    expect(hasCompositeOperation('destination-out')).toBe(false);
+    expect(hasCompositeOperation('destination-out')).toBe(true);
 
     rafSpy.mockRestore();
     cancelSpy.mockRestore();
@@ -600,11 +638,9 @@ describe('useMoveTool', () => {
     } as unknown as LayerRenderer;
 
     const originalMask = buildSelectionMask(width, height);
-    upsertFloatingSelectionSession({
+    upsertTestFloatingSession({
       layerId: 'layerA',
       selectionMask: originalMask,
-      baseImage: new ImageData(width, height),
-      floatingImage: new ImageData(width, height),
       offsetX: 0,
       offsetY: 0,
       ownerTool: 'transform',
@@ -729,9 +765,14 @@ describe('useMoveTool', () => {
 
     act(() => {
       result.current.handleMovePointerDown(6, 6, { ctrlKey: false, pointerId: 171 });
+      result.current.handleMovePointerMove(9, 9, { pointerId: 171 });
     });
 
-    const boundSession = bindFloatingSelectionSession('layerA', selectionMask);
+    const boundSession = bindFloatingSelectionSession({
+      sessionId: peekFloatingSelectionSession()!.sessionId,
+      layerId: 'layerA',
+      revision: useSelectionStore.getState().revision,
+    });
     expect(boundSession).toBeTruthy();
   });
 
@@ -744,11 +785,9 @@ describe('useMoveTool', () => {
     } as unknown as LayerRenderer;
 
     const selectionMask = buildSelectionMask(width, height);
-    upsertFloatingSelectionSession({
+    upsertTestFloatingSession({
       layerId: 'layerA',
-      selectionMask,
-      baseImage: new ImageData(width, height),
-      floatingImage: new ImageData(width, height),
+      selectionMask: selectionMask,
       offsetX: 2,
       offsetY: 1,
       ownerTool: 'move',
@@ -781,7 +820,7 @@ describe('useMoveTool', () => {
       result.current.finalizeFloatingSelectionSession('test-finalize');
     });
 
-    expect(bindFloatingSelectionSession('layerA', selectionMask)).toBeNull();
+    expect(peekFloatingSelectionSession()).toBeNull();
     expect(markLayerDirty).toHaveBeenCalledWith('layerA');
     expect(updateThumbnail).toHaveBeenCalledWith('layerA');
   });
@@ -795,11 +834,9 @@ describe('useMoveTool', () => {
     } as unknown as LayerRenderer;
 
     const selectionMask = buildSelectionMask(width, height);
-    upsertFloatingSelectionSession({
+    upsertTestFloatingSession({
       layerId: 'layerA',
-      selectionMask,
-      baseImage: new ImageData(width, height),
-      floatingImage: new ImageData(width, height),
+      selectionMask: selectionMask,
       offsetX: 0,
       offsetY: 0,
       ownerTool: 'transform',
@@ -833,7 +870,7 @@ describe('useMoveTool', () => {
       result.current.finalizeFloatingSelectionSession('test-transform-finalize');
     });
 
-    expect(bindFloatingSelectionSession('layerA', selectionMask)).toBeNull();
+    expect(peekFloatingSelectionSession()).toBeNull();
     expect(markLayerDirty).not.toHaveBeenCalled();
     expect(updateThumbnail).not.toHaveBeenCalled();
     expect(layerA.ctx.clearRect).not.toHaveBeenCalled();
@@ -1000,6 +1037,7 @@ describe('useMoveTool', () => {
 
     act(() => {
       result.current.handleMovePointerDown(2, 2, { ctrlKey: false, pointerId: 21 });
+      result.current.handleMovePointerMove(9, 9, { pointerId: 21 });
       result.current.handleMovePointerUp(9, 9, { pointerId: 21 });
     });
 
@@ -1137,7 +1175,7 @@ describe('useMoveTool', () => {
 
     act(() => {
       result.current.handleMovePointerDown(3, 3, { ctrlKey: false, pointerId: 77 });
-      result.current.handleMovePointerMove(4, 4, { pointerId: 77 });
+      result.current.handleMovePointerMove(6, 6, { pointerId: 77 });
     });
 
     const previewCall = compositeAndRender.mock.calls.find((call) => {
@@ -1155,17 +1193,22 @@ describe('useMoveTool', () => {
         }
       | undefined;
 
-    expect(previewCall?.clipRect).toEqual({ left: 0, top: 0, right: 17, bottom: 17 });
+    expect(previewCall?.clipRect).toEqual({ left: 0, top: 0, right: 19, bottom: 19 });
+
+    await act(async () => {
+      await flushAsync(8);
+    });
 
     rafSpy.mockRestore();
     cancelSpy.mockRestore();
   });
 
-  it('discards pending history for a zero-distance move', async () => {
+  it('does not allocate or capture history below the drag threshold', async () => {
     const width = 32;
     const height = 32;
     const layerA = makeLayerCanvas('layerA', width, height);
     const renderer = { getLayer: vi.fn(() => layerA) } as unknown as LayerRenderer;
+    const captureBeforeImage = vi.fn(async () => undefined);
     const discardCapturedStrokeHistory = vi.fn();
     const saveStrokeToHistory = vi.fn();
 
@@ -1179,7 +1222,7 @@ describe('useMoveTool', () => {
         height,
         setActiveLayer: vi.fn(),
         syncAllPendingGpuLayersToCpu: vi.fn(async () => 0),
-        captureBeforeImage: vi.fn(async () => undefined),
+        captureBeforeImage,
         discardCapturedStrokeHistory,
         saveStrokeToHistory,
         markLayerDirty: vi.fn(),
@@ -1188,15 +1231,21 @@ describe('useMoveTool', () => {
       })
     );
 
+    const createElementSpy = vi.spyOn(document, 'createElement');
+    const contextCountBeforePointerDown = mockContexts.length;
     act(() => {
       result.current.handleMovePointerDown(8, 8, { ctrlKey: false, pointerId: 91 });
-      result.current.handleMovePointerUp(8, 8, { pointerId: 91 });
+      result.current.handleMovePointerMove(9, 9, { pointerId: 91 });
+      result.current.handleMovePointerUp(9, 9, { pointerId: 91 });
     });
     await act(async () => {
       await flushAsync(8);
     });
 
-    expect(discardCapturedStrokeHistory).toHaveBeenCalled();
+    expect(createElementSpy.mock.calls.some(([tagName]) => tagName === 'canvas')).toBe(false);
+    expect(mockContexts).toHaveLength(contextCountBeforePointerDown);
+    expect(captureBeforeImage).not.toHaveBeenCalled();
+    expect(discardCapturedStrokeHistory).not.toHaveBeenCalled();
     expect(saveStrokeToHistory).not.toHaveBeenCalled();
   });
 
@@ -1268,6 +1317,10 @@ describe('useMoveTool', () => {
         useGpuSelectionMovePreview: true,
         prepareMoveSelectionGpuPreview,
         renderMoveSelectionGpuPreview,
+        commitMoveSelectionGpu: vi.fn(() => ({
+          entryId: 'move-gpu-entry',
+          committedTiles: [{ x: 0, y: 0 }],
+        })),
         clearMoveSelectionGpuPreview: vi.fn(),
         saveStrokeToHistory,
         markLayerDirty: vi.fn(),
@@ -1278,6 +1331,7 @@ describe('useMoveTool', () => {
 
     act(() => {
       result.current.handleMovePointerDown(4, 4, { ctrlKey: false, pointerId: 92 });
+      result.current.handleMovePointerMove(7, 7, { pointerId: 92 });
     });
     await act(async () => {
       await flushAsync(8);
@@ -1285,7 +1339,7 @@ describe('useMoveTool', () => {
 
     expect(prepareMoveSelectionGpuPreview).toHaveBeenCalledTimes(1);
     expect(renderMoveSelectionGpuPreview).toHaveBeenCalledWith(
-      expect.objectContaining({ dx: 0, dy: 0 })
+      expect.objectContaining({ dx: 3, dy: 3 })
     );
     expect(preparationOrder).toEqual(['gpu-preview', 'preview-painted']);
     expect(captureBeforeImage).not.toHaveBeenCalled();
@@ -1300,7 +1354,8 @@ describe('useMoveTool', () => {
       await flushAsync(8);
     });
 
-    expect(preparationOrder).toEqual(['gpu-preview', 'preview-painted', 'history-capture']);
+    expect(preparationOrder).toEqual(['gpu-preview', 'preview-painted']);
+    expect(captureBeforeImage).not.toHaveBeenCalled();
     expect(renderMoveSelectionGpuPreview).toHaveBeenLastCalledWith(
       expect.objectContaining({ dx: 5, dy: 3 })
     );
@@ -1313,7 +1368,13 @@ describe('useMoveTool', () => {
     await act(async () => {
       await flushAsync(8);
     });
-    expect(saveStrokeToHistory).toHaveBeenCalledTimes(1);
+    expect(saveStrokeToHistory).not.toHaveBeenCalled();
+    const undoStack = useHistoryStore.getState().undoStack;
+    expect(undoStack[undoStack.length - 1]).toMatchObject({
+      type: 'stroke',
+      entryId: 'move-gpu-entry',
+      snapshotMode: 'gpu',
+    });
     expect(useSelectionStore.getState().selectionPath).not.toBe(originalPath);
   });
 
@@ -1370,6 +1431,7 @@ describe('useMoveTool', () => {
 
     act(() => {
       result.current.handleMovePointerDown(4, 4, { ctrlKey: false, pointerId: 93 });
+      result.current.handleMovePointerMove(9, 7, { pointerId: 93 });
     });
     await act(async () => {
       await flushAsync(8);

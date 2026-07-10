@@ -1,0 +1,128 @@
+import { act, renderHook } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { useHistoryStore } from '@/stores/history';
+import { useSelectionStore, type SelectionSnapshot } from '@/stores/selection';
+import { useLayerHistoryNavigation } from './useLayerHistoryNavigation';
+import {
+  flushHistoryThumbnailTasksForTest,
+  resetHistoryThumbnailSchedulerForTest,
+} from './historyThumbnailScheduler';
+
+const layer = {
+  id: 'layer-a',
+  name: 'Layer A',
+  type: 'raster' as const,
+  locked: false,
+  visible: true,
+  opacity: 1,
+  blendMode: 'normal' as const,
+};
+
+function selectionAt(x: number): SelectionSnapshot {
+  return {
+    hasSelection: true,
+    selectionMask: new ImageData(new Uint8ClampedArray([0, 0, 0, 255]), 1, 1),
+    selectionMaskPending: false,
+    selectionPath: [[{ x, y: 0, type: 'polygonal' }]],
+    bounds: { x, y: 0, width: 1, height: 1 },
+  };
+}
+
+describe('useLayerHistoryNavigation GPU history', () => {
+  beforeEach(() => {
+    useHistoryStore.setState({ undoStack: [], redoStack: [] });
+    useSelectionStore.getState().deselectAll();
+    resetHistoryThumbnailSchedulerForTest();
+  });
+
+  it('applies GPU undo without CPU layer read/write and restores selection', async () => {
+    const before = selectionAt(1);
+    const after = selectionAt(5);
+    useHistoryStore.getState().pushStroke({
+      layerId: layer.id,
+      entryId: 'move-1',
+      snapshotMode: 'gpu',
+      selectionBefore: before,
+      selectionAfter: after,
+    });
+    useSelectionStore.getState().applySnapshot(after);
+
+    const renderer = {
+      getLayerImageData: vi.fn(),
+      setLayerImageData: vi.fn(),
+    };
+    const applyGpuStrokeHistory = vi.fn().mockResolvedValue(true);
+    const syncGpuLayerForHistory = vi.fn();
+    const updateThumbnail = vi.fn();
+    const compositeAndRender = vi.fn();
+    const { result } = renderHook(() =>
+      useLayerHistoryNavigation({
+        undo: useHistoryStore.getState().undo,
+        redo: useHistoryStore.getState().redo,
+        layers: [layer],
+        layerRendererRef: { current: renderer } as never,
+        applyGpuStrokeHistory,
+        markLayerDirty: vi.fn(),
+        compositeAndRender,
+        updateThumbnail,
+        updateThumbnailWithSize: vi.fn(),
+        syncGpuLayerForHistory,
+      })
+    );
+
+    await act(async () => result.current.jumpToHistoryIndex(-1));
+
+    expect(applyGpuStrokeHistory).toHaveBeenCalledWith('move-1', 'undo', layer.id);
+    expect(renderer.getLayerImageData).not.toHaveBeenCalled();
+    expect(renderer.setLayerImageData).not.toHaveBeenCalled();
+    expect(syncGpuLayerForHistory).not.toHaveBeenCalled();
+    expect(useSelectionStore.getState().bounds).toEqual(before.bounds);
+    expect(compositeAndRender).toHaveBeenCalledTimes(1);
+    expect(updateThumbnail).not.toHaveBeenCalled();
+    flushHistoryThumbnailTasksForTest();
+    expect(updateThumbnail).toHaveBeenCalledWith(layer.id);
+  });
+
+  it('applies GPU redo without CPU layer read/write and restores selection', async () => {
+    const before = selectionAt(1);
+    const after = selectionAt(5);
+    useHistoryStore.getState().pushStroke({
+      layerId: layer.id,
+      entryId: 'move-2',
+      snapshotMode: 'gpu',
+      selectionBefore: before,
+      selectionAfter: after,
+    });
+    useHistoryStore.getState().undo();
+    useSelectionStore.getState().applySnapshot(before);
+
+    const renderer = {
+      getLayerImageData: vi.fn(),
+      setLayerImageData: vi.fn(),
+    };
+    const updateThumbnail = vi.fn();
+    const { result } = renderHook(() =>
+      useLayerHistoryNavigation({
+        undo: useHistoryStore.getState().undo,
+        redo: useHistoryStore.getState().redo,
+        layers: [layer],
+        layerRendererRef: { current: renderer } as never,
+        applyGpuStrokeHistory: vi.fn().mockResolvedValue(true),
+        markLayerDirty: vi.fn(),
+        compositeAndRender: vi.fn(),
+        updateThumbnail,
+        updateThumbnailWithSize: vi.fn(),
+        syncGpuLayerForHistory: vi.fn(),
+      })
+    );
+
+    await act(async () => result.current.jumpToHistoryIndex(0));
+
+    expect(renderer.getLayerImageData).not.toHaveBeenCalled();
+    expect(renderer.setLayerImageData).not.toHaveBeenCalled();
+    expect(useSelectionStore.getState().bounds).toEqual(after.bounds);
+    expect(updateThumbnail).not.toHaveBeenCalled();
+    flushHistoryThumbnailTasksForTest();
+    expect(updateThumbnail).toHaveBeenCalledWith(layer.id);
+  });
+});

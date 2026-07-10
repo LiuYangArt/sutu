@@ -1,165 +1,166 @@
+import type { TransformBounds } from '@/types/transform';
+
 export type FloatingSelectionOwnerTool = 'transform' | 'move';
 
 export type FloatingSelectionSessionStatus = 'active' | 'finalizing' | 'closed';
 
 export interface FloatingSelectionSession {
+  readonly sessionId: string;
+  readonly layerId: string;
+  readonly ownerTool: FloatingSelectionOwnerTool;
+  readonly sourceBounds: TransformBounds;
+  readonly mask: ImageData;
+  readonly floatingCanvas: HTMLCanvasElement;
+  readonly offsetX: number;
+  readonly offsetY: number;
+  readonly canvasWidth: number;
+  readonly canvasHeight: number;
+  readonly revision: number;
+  readonly status: FloatingSelectionSessionStatus;
+}
+
+export interface FloatingSelectionSessionBinding {
   sessionId: string;
   layerId: string;
-  selectionMask: ImageData;
-  baseImage: ImageData;
-  floatingImage: ImageData;
-  offsetX: number;
-  offsetY: number;
-  ownerTool: FloatingSelectionOwnerTool;
-  status: FloatingSelectionSessionStatus;
-  canvasWidth: number;
-  canvasHeight: number;
+  revision: number;
 }
 
 interface UpsertFloatingSelectionSessionArgs {
+  sessionId?: string;
   layerId: string;
-  selectionMask: ImageData;
-  baseImage: ImageData;
-  floatingImage: ImageData;
+  ownerTool: FloatingSelectionOwnerTool;
+  sourceBounds: TransformBounds;
+  mask: ImageData;
+  floatingCanvas: HTMLCanvasElement;
   offsetX: number;
   offsetY: number;
-  ownerTool: FloatingSelectionOwnerTool;
   canvasWidth: number;
   canvasHeight: number;
-  sessionId?: string;
+  revision: number;
 }
 
-let currentSession: FloatingSelectionSession | null = null;
+interface MutableFloatingSelectionSession {
+  sessionId: string;
+  layerId: string;
+  ownerTool: FloatingSelectionOwnerTool;
+  sourceBounds: TransformBounds;
+  mask: ImageData;
+  floatingCanvas: HTMLCanvasElement;
+  offsetX: number;
+  offsetY: number;
+  canvasWidth: number;
+  canvasHeight: number;
+  revision: number;
+  status: FloatingSelectionSessionStatus;
+}
+
+let currentSession: MutableFloatingSelectionSession | null = null;
 
 function createSessionId(): string {
   const random = Math.random().toString(36).slice(2, 10);
   return `floating-session-${Date.now()}-${random}`;
 }
 
-function cloneImageData(image: ImageData): ImageData {
-  return new ImageData(new Uint8ClampedArray(image.data), image.width, image.height);
-}
-
-function cloneSession(session: FloatingSelectionSession): FloatingSelectionSession {
-  return {
-    ...session,
-    selectionMask: cloneImageData(session.selectionMask),
-    baseImage: cloneImageData(session.baseImage),
-    floatingImage: cloneImageData(session.floatingImage),
-  };
-}
-
-function masksHaveSameAlpha(a: ImageData, b: ImageData): boolean {
-  if (a === b) return true;
-  if (a.width !== b.width || a.height !== b.height) return false;
-  if (a.data.length !== b.data.length) return false;
-  for (let i = 3; i < a.data.length; i += 4) {
-    if (a.data[i] !== b.data[i]) return false;
+function validateLocalOwner(args: UpsertFloatingSelectionSessionArgs): void {
+  const width = Math.ceil(args.sourceBounds.width);
+  const height = Math.ceil(args.sourceBounds.height);
+  if (width <= 0 || height <= 0) {
+    throw new Error('Floating selection source bounds must be non-empty');
   }
-  return true;
+  if (args.mask.width !== width || args.mask.height !== height) {
+    throw new Error('Floating selection mask must match source bounds');
+  }
+  if (args.floatingCanvas.width !== width || args.floatingCanvas.height !== height) {
+    throw new Error('Floating selection canvas must match source bounds');
+  }
 }
 
-function logLifecycle(
-  event: 'create' | 'bind' | 'reuse' | 'finalize' | 'invalidate',
-  detail: object
-) {
+function logLifecycle(event: 'create' | 'bind' | 'finalize' | 'invalidate', detail: object): void {
   if (!import.meta.env.DEV || import.meta.env.MODE === 'test') return;
   console.debug('[FloatingSelectionSession]', { event, ...detail });
 }
 
 export function upsertFloatingSelectionSession(
   args: UpsertFloatingSelectionSessionArgs
-): FloatingSelectionSession {
-  const canReuseSessionId =
-    !!currentSession &&
-    currentSession.layerId === args.layerId &&
-    masksHaveSameAlpha(currentSession.selectionMask, args.selectionMask);
-  const next: FloatingSelectionSession = {
-    sessionId:
-      args.sessionId ?? (canReuseSessionId ? currentSession!.sessionId : createSessionId()),
+): Readonly<FloatingSelectionSession> {
+  validateLocalOwner(args);
+  const next: MutableFloatingSelectionSession = {
+    sessionId: args.sessionId ?? createSessionId(),
     layerId: args.layerId,
-    selectionMask: cloneImageData(args.selectionMask),
-    baseImage: cloneImageData(args.baseImage),
-    floatingImage: cloneImageData(args.floatingImage),
+    ownerTool: args.ownerTool,
+    sourceBounds: args.sourceBounds,
+    mask: args.mask,
+    floatingCanvas: args.floatingCanvas,
     offsetX: args.offsetX,
     offsetY: args.offsetY,
-    ownerTool: args.ownerTool,
-    status: 'active',
     canvasWidth: args.canvasWidth,
     canvasHeight: args.canvasHeight,
+    revision: args.revision,
+    status: 'active',
   };
   currentSession = next;
-
-  logLifecycle(canReuseSessionId ? 'reuse' : 'create', {
+  logLifecycle('create', {
     sessionId: next.sessionId,
     layerId: next.layerId,
     ownerTool: next.ownerTool,
-    offsetX: next.offsetX,
-    offsetY: next.offsetY,
+    revision: next.revision,
   });
-
-  return cloneSession(next);
+  return next;
 }
 
 export function bindFloatingSelectionSession(
-  layerId: string,
-  selectionMask: ImageData
-): FloatingSelectionSession | null {
+  binding: FloatingSelectionSessionBinding
+): Readonly<FloatingSelectionSession> | null {
   if (!currentSession || currentSession.status !== 'active') return null;
-  if (currentSession.layerId !== layerId) return null;
-  if (!masksHaveSameAlpha(currentSession.selectionMask, selectionMask)) return null;
-
-  logLifecycle('bind', {
-    sessionId: currentSession.sessionId,
-    layerId,
-    ownerTool: currentSession.ownerTool,
-  });
-  return cloneSession(currentSession);
+  if (
+    currentSession.sessionId !== binding.sessionId ||
+    currentSession.layerId !== binding.layerId ||
+    currentSession.revision !== binding.revision
+  ) {
+    return null;
+  }
+  logLifecycle('bind', binding);
+  return currentSession;
 }
 
 export function hasFloatingSelectionSession(): boolean {
-  return !!currentSession && currentSession.status === 'active';
+  return currentSession?.status === 'active';
 }
 
 export function finalizeFloatingSelectionSession(
   reason: string = 'external'
-): FloatingSelectionSession | null {
+): Readonly<FloatingSelectionSession> | null {
   if (!currentSession || currentSession.status !== 'active') return null;
-  const finalizing: FloatingSelectionSession = {
-    ...currentSession,
-    status: 'finalizing',
-  };
+  const finalizing = currentSession;
+  finalizing.status = 'finalizing';
   currentSession = null;
   logLifecycle('finalize', {
     sessionId: finalizing.sessionId,
     layerId: finalizing.layerId,
     reason,
   });
-  return cloneSession(finalizing);
+  return finalizing;
 }
 
 export function invalidateFloatingSelectionSession(
   reason: string = 'external'
-): FloatingSelectionSession | null {
+): Readonly<FloatingSelectionSession> | null {
   if (!currentSession) return null;
-  const closing: FloatingSelectionSession = {
-    ...currentSession,
-    status: 'closed',
-  };
+  const closing = currentSession;
+  closing.status = 'closed';
   currentSession = null;
   logLifecycle('invalidate', {
     sessionId: closing.sessionId,
     layerId: closing.layerId,
     reason,
   });
-  return cloneSession(closing);
+  return closing;
 }
 
 export function clearFloatingSelectionSession(): void {
   currentSession = null;
 }
 
-export function peekFloatingSelectionSession(): FloatingSelectionSession | null {
-  if (!currentSession) return null;
-  return cloneSession(currentSession);
+export function peekFloatingSelectionSession(): Readonly<FloatingSelectionSession> | null {
+  return currentSession;
 }

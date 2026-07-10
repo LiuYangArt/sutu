@@ -1,17 +1,27 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Page, type TestInfo } from '@playwright/test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
-async function getVisibleRenderDataUrl(page: Page): Promise<string | undefined> {
+async function getPresentedRenderDataUrl(page: Page): Promise<string | undefined> {
   return page.evaluate(() => {
     const gpu = document.querySelector('[data-testid="gpu-canvas"]') as HTMLCanvasElement | null;
+    if (gpu && window.getComputedStyle(gpu).display !== 'none') {
+      return gpu.toDataURL('image/png');
+    }
     const main = document.querySelector('[data-testid="main-canvas"]') as HTMLCanvasElement | null;
-    if (!main) return undefined;
-    const source =
-      gpu && window.getComputedStyle(gpu).display !== 'none' && gpu.width > 0 && gpu.height > 0
-        ? gpu
-        : main;
-    return source.toDataURL('image/png');
+    return main?.toDataURL('image/png');
+  });
+}
+
+async function getAuthoritativeRenderDataUrl(page: Page): Promise<string | undefined> {
+  return page.evaluate(async () => {
+    const win = window as Window & { __getFlattenedImage?: () => Promise<string | undefined> };
+    const gpu = document.querySelector('[data-testid="gpu-canvas"]') as HTMLCanvasElement | null;
+    if (gpu && window.getComputedStyle(gpu).display !== 'none') {
+      return await win.__getFlattenedImage?.();
+    }
+    const main = document.querySelector('[data-testid="main-canvas"]') as HTMLCanvasElement | null;
+    return main?.toDataURL('image/png');
   });
 }
 
@@ -79,60 +89,101 @@ async function diffRenderDataUrls(
   );
 }
 
-async function writeIssue237Artifacts(
-  page: Page,
-  testInfo: {
-    attach: (
-      name: string,
-      options: { body?: string | Buffer; path?: string; contentType?: string }
-    ) => Promise<void>;
-  },
-  previewDataUrl: string | undefined
-): Promise<unknown> {
-  const artifactDir = path.resolve('artifacts/issue-237');
-  await mkdir(artifactDir, { recursive: true });
-  const committedDataUrl = await getVisibleRenderDataUrl(page);
+interface Issue237PerfSnapshot {
+  eventCounts: Record<string, number>;
+  frame: { backendCounts: Record<string, number> };
+  upload: {
+    base: { count: number; bytes: number };
+    source: { count: number; bytes: number };
+  };
+  readback: { count: number; bytes: number };
+  phases: Record<
+    string,
+    { count: number; p50Ms: number; p95Ms: number; p99Ms: number; bytes: number }
+  >;
+}
+
+async function getIssue237PerfSnapshot(page: Page): Promise<Issue237PerfSnapshot> {
   const summary = await page.evaluate(() => {
     const win = window as Window & { __moveSelectionPerfDiagSnapshot?: () => unknown };
     return win.__moveSelectionPerfDiagSnapshot?.();
   });
-  const diff = await diffRenderDataUrls(page, previewDataUrl, committedDataUrl);
-  await writeFile(
-    path.join(artifactDir, 'baseline-current.json'),
-    JSON.stringify(summary, null, 2)
+  expect(summary).toBeTruthy();
+  return summary as Issue237PerfSnapshot;
+}
+
+function expectIssue237GpuGate(summary: Issue237PerfSnapshot): void {
+  expect(summary.frame.backendCounts['gpu-translation']).toBeGreaterThan(0);
+  expect(summary.frame.backendCounts['cpu-canvas'] ?? 0).toBe(0);
+  expect(summary.eventCounts['base-build-start'] ?? 0).toBe(0);
+  expect(summary.upload.base.bytes).toBe(0);
+  expect(summary.upload.source.bytes).toBe(0);
+  expect(summary.eventCounts['gpu-prepare-success'] ?? 0).toBe(1);
+  expect(summary.eventCounts['history-capture-start'] ?? 0).toBe(1);
+  expect(summary.phases['pointerdown-to-first-painted']?.p95Ms).toBeLessThan(50);
+}
+
+async function writeIssue237Artifacts(
+  page: Page,
+  testInfo: TestInfo,
+  summary: Issue237PerfSnapshot,
+  previewPresentedDataUrl: string | undefined,
+  committedPresentedDataUrl: string | undefined,
+  committedDataUrl: string | undefined,
+  undoDataUrl: string | undefined,
+  redoDataUrl: string | undefined
+): Promise<Issue237PerfSnapshot> {
+  const artifactDir = path.resolve('artifacts/issue-237');
+  await mkdir(artifactDir, { recursive: true });
+  const previewCommitDiff = await diffRenderDataUrls(
+    page,
+    previewPresentedDataUrl,
+    committedPresentedDataUrl
   );
-  await writeFile(path.join(artifactDir, 'diff.json'), JSON.stringify(diff, null, 2));
-  const phases =
-    (
-      summary as
-        | { phases?: Record<string, { p95Ms?: number; bytes?: number; count?: number }> }
-        | undefined
-    )?.phases ?? {};
+  const redoDiff = await diffRenderDataUrls(page, committedDataUrl, redoDataUrl);
+  const undoDiff = await diffRenderDataUrls(page, committedDataUrl, undoDataUrl);
+  const correctness = { previewCommitDiff, redoDiff, undoDiff };
+
+  expectIssue237GpuGate(summary);
+  expect(summary.eventCounts['undo-gpu-apply-end'] ?? 0).toBe(1);
+  expect(summary.eventCounts['redo-gpu-apply-end'] ?? 0).toBe(1);
+  expect(summary.eventCounts['undo-cpu-read-end'] ?? 0).toBe(0);
+  expect(summary.eventCounts['redo-cpu-read-end'] ?? 0).toBe(0);
+  expect(summary.phases['undo-to-stable']?.p95Ms).toBeLessThan(50);
+  expect(summary.phases['redo-to-stable']?.p95Ms).toBeLessThan(50);
+  expect(previewCommitDiff).toMatchObject({ compared: true, maxChannelDelta: 0, changedPixels: 0 });
+  expect(redoDiff).toMatchObject({ compared: true, maxChannelDelta: 0, changedPixels: 0 });
+  expect(undoDiff.compared).toBe(true);
+  expect(undoDiff.changedPixels).toBeGreaterThan(0);
+
+  for (const fileName of ['optimized-phase2a.json', 'optimized-phase2b.json', 'optimized.json']) {
+    await writeFile(path.join(artifactDir, fileName), JSON.stringify(summary, null, 2));
+  }
+  await writeFile(path.join(artifactDir, 'diff.json'), JSON.stringify(correctness, null, 2));
+  const phases = summary.phases;
   const summaryMarkdown = [
-    '# Issue 237 Baseline Current',
+    '# Issue 237 Optimized Phase 2',
     '',
-    '| Phase | Count | P95 ms | Bytes |',
-    '| --- | ---: | ---: | ---: |',
+    '| Phase | Count | P50 ms | P95 ms | P99 ms | Bytes |',
+    '| --- | ---: | ---: | ---: | ---: | ---: |',
     ...Object.entries(phases).map(
       ([name, phase]) =>
-        '| ' +
-        name +
-        ' | ' +
-        (phase.count ?? 0) +
-        ' | ' +
-        (phase.p95Ms ?? 0) +
-        ' | ' +
-        (phase.bytes ?? 0) +
-        ' |'
+        `| ${name} | ${phase.count} | ${phase.p50Ms} | ${phase.p95Ms} | ${phase.p99Ms} | ${phase.bytes} |`
     ),
     '',
   ].join('\n');
-  await writeFile(path.join(artifactDir, 'baseline-current-summary.md'), summaryMarkdown);
-  const previewBytes = dataUrlToBytes(previewDataUrl);
-  const committedBytes = dataUrlToBytes(committedDataUrl);
-  if (previewBytes) await writeFile(path.join(artifactDir, 'preview.png'), previewBytes);
-  if (committedBytes) await writeFile(path.join(artifactDir, 'committed.png'), committedBytes);
-  await testInfo.attach('issue-237-baseline-current.json', {
+  await writeFile(path.join(artifactDir, 'optimized-phase2b-summary.md'), summaryMarkdown);
+  for (const [fileName, dataUrl] of [
+    ['preview.png', previewPresentedDataUrl],
+    ['committed-presented.png', committedPresentedDataUrl],
+    ['committed.png', committedDataUrl],
+    ['undo.png', undoDataUrl],
+    ['redo.png', redoDataUrl],
+  ] as const) {
+    const bytes = dataUrlToBytes(dataUrl);
+    if (bytes) await writeFile(path.join(artifactDir, fileName), bytes);
+  }
+  await testInfo.attach('issue-237-optimized-phase2b.json', {
     body: JSON.stringify(summary, null, 2),
     contentType: 'application/json',
   });
@@ -240,9 +291,17 @@ test.describe('Move Tool', () => {
       win.__canvasFillLayer?.('#6a90c0');
     });
     const point = await prepareBlendMoveScene(page);
+    await page.evaluate(() => {
+      const win = window as Window & { __moveSelectionPerfDiagReset?: () => boolean };
+      win.__moveSelectionPerfDiagReset?.();
+    });
     await page.keyboard.press('v');
 
-    const beforeDrag = await getVisibleRenderDataUrl(page);
+    const beforeDrag = await getAuthoritativeRenderDataUrl(page);
+    await page.evaluate(() => {
+      const win = window as Window & { __moveSelectionPerfDiagReset?: () => boolean };
+      win.__moveSelectionPerfDiagReset?.();
+    });
     expect(beforeDrag).toBeTruthy();
 
     await page.mouse.move(point.x, point.y);
@@ -251,17 +310,53 @@ test.describe('Move Tool', () => {
 
     await expect
       .poll(
-        async () => {
-          const current = await getVisibleRenderDataUrl(page);
-          return !!beforeDrag && !!current && current !== beforeDrag;
-        },
+        async () => (await getIssue237PerfSnapshot(page)).eventCounts['first-preview-painted'] ?? 0,
         { timeout: 3000 }
       )
-      .toBe(true);
+      .toBe(1);
 
-    const previewDataUrl = await getVisibleRenderDataUrl(page);
+    const previewPresentedDataUrl = await getPresentedRenderDataUrl(page);
+    expect(previewPresentedDataUrl).toBeTruthy();
     await page.mouse.up();
-    const perfSnapshot = await writeIssue237Artifacts(page, testInfo, previewDataUrl);
+    await expect
+      .poll(async () => (await getIssue237PerfSnapshot(page)).eventCounts['commit-success'] ?? 0, {
+        timeout: 3000,
+      })
+      .toBe(1);
+    const committedPresentedDataUrl = await getPresentedRenderDataUrl(page);
+    const committedDataUrl = await getAuthoritativeRenderDataUrl(page);
+    const commitChangedDiff = await diffRenderDataUrls(page, beforeDrag, committedDataUrl);
+    expect(commitChangedDiff.changedPixels).toBeGreaterThan(0);
+
+    const undoBtn = page.getByTestId('undo-btn');
+    const redoBtn = page.getByTestId('redo-btn');
+    await expect(undoBtn).toBeVisible();
+    await undoBtn.click();
+    await expect
+      .poll(async () => (await getIssue237PerfSnapshot(page)).eventCounts['undo-render-end'] ?? 0, {
+        timeout: 3000,
+      })
+      .toBe(1);
+    const undoDataUrl = await getAuthoritativeRenderDataUrl(page);
+
+    await redoBtn.click();
+    await expect
+      .poll(async () => (await getIssue237PerfSnapshot(page)).eventCounts['redo-render-end'] ?? 0, {
+        timeout: 3000,
+      })
+      .toBe(1);
+    const perfSnapshot = await getIssue237PerfSnapshot(page);
+    const redoDataUrl = await getAuthoritativeRenderDataUrl(page);
+    await writeIssue237Artifacts(
+      page,
+      testInfo,
+      perfSnapshot,
+      previewPresentedDataUrl,
+      committedPresentedDataUrl,
+      committedDataUrl,
+      undoDataUrl,
+      redoDataUrl
+    );
     expect(perfSnapshot).toBeTruthy();
   });
 
@@ -269,14 +364,14 @@ test.describe('Move Tool', () => {
     const point = await prepareBlendMoveScene(page);
     await page.keyboard.press('v');
 
-    const beforeDrag = await getVisibleRenderDataUrl(page);
+    const beforeDrag = await getPresentedRenderDataUrl(page);
     expect(beforeDrag).toBeTruthy();
 
     await page.mouse.move(point.x, point.y);
     await page.mouse.down();
     await page.mouse.move(point.x + 52, point.y + 24, { steps: 2 });
     await page.waitForTimeout(32);
-    const draggingImage = await getVisibleRenderDataUrl(page);
+    const draggingImage = await getPresentedRenderDataUrl(page);
     expect(draggingImage).toBeTruthy();
     expect(draggingImage).not.toBe(beforeDrag);
 
@@ -284,7 +379,7 @@ test.describe('Move Tool', () => {
     await expect
       .poll(
         async () => {
-          const committedImage = await getVisibleRenderDataUrl(page);
+          const committedImage = await getPresentedRenderDataUrl(page);
           return !!draggingImage && committedImage === draggingImage;
         },
         { timeout: 420 }
@@ -294,14 +389,26 @@ test.describe('Move Tool', () => {
 
   test('continuous drag + undo/redo + tool-switch cancel keeps image stable', async ({ page }) => {
     const point = await prepareBlendMoveScene(page);
+    await page.evaluate(() => {
+      const win = window as Window & {
+        __moveSelectionPerfDiagSet?: (enabled: boolean) => boolean;
+        __moveSelectionPerfDiagReset?: () => boolean;
+      };
+      win.__moveSelectionPerfDiagSet?.(true);
+      win.__moveSelectionPerfDiagReset?.();
+    });
     await page.keyboard.press('v');
 
     await page.mouse.move(point.x, point.y);
     await page.mouse.down();
     await page.mouse.move(point.x + 36, point.y + 22, { steps: 3 });
     await page.mouse.up();
-    await page.waitForTimeout(64);
-    const movedImage = await getVisibleRenderDataUrl(page);
+    await expect
+      .poll(async () => (await getIssue237PerfSnapshot(page)).eventCounts['commit-success'] ?? 0, {
+        timeout: 3000,
+      })
+      .toBe(1);
+    const movedImage = await getAuthoritativeRenderDataUrl(page);
     expect(movedImage).toBeTruthy();
 
     const undoBtn = page.getByTestId('undo-btn');
@@ -312,14 +419,22 @@ test.describe('Move Tool', () => {
     }
 
     await undoBtn.click();
-    await page.waitForTimeout(64);
-    const undoImage = await getVisibleRenderDataUrl(page);
+    await expect
+      .poll(async () => (await getIssue237PerfSnapshot(page)).eventCounts['undo-render-end'] ?? 0, {
+        timeout: 3000,
+      })
+      .toBe(1);
+    const undoImage = await getAuthoritativeRenderDataUrl(page);
     expect(undoImage).toBeTruthy();
     expect(undoImage).not.toBe(movedImage);
 
     await redoBtn.click();
-    await page.waitForTimeout(64);
-    const redoImage = await getVisibleRenderDataUrl(page);
+    await expect
+      .poll(async () => (await getIssue237PerfSnapshot(page)).eventCounts['redo-render-end'] ?? 0, {
+        timeout: 3000,
+      })
+      .toBe(1);
+    const redoImage = await getAuthoritativeRenderDataUrl(page);
     expect(redoImage).toBe(movedImage);
 
     await page.keyboard.press('v');
@@ -330,7 +445,7 @@ test.describe('Move Tool', () => {
     await page.mouse.up();
     await page.waitForTimeout(64);
 
-    const cancelImage = await getVisibleRenderDataUrl(page);
+    const cancelImage = await getAuthoritativeRenderDataUrl(page);
     expect(cancelImage).toBe(movedImage);
   });
 });

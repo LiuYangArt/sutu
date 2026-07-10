@@ -2,15 +2,12 @@ import {
   clearFloatingSelectionSession,
   upsertFloatingSelectionSession,
 } from '@/stores/floatingSelectionSession';
+import { useSelectionStore } from '@/stores/selection';
+import { readCanvasImageData, type SelectionPreviewData } from '../moveToolSelectionPreview';
 import {
-  composeFloatingImage,
-  readCanvasImageData,
-  type SelectionPreviewData,
-} from '../moveToolSelectionPreview';
-import {
+  estimateCanvasBytes,
   estimateImageDataBytes,
   logMoveSelectionPerfDiag,
-  logMoveSelectionPerfPhaseEnd,
 } from './moveSelectionPerfTracking';
 
 interface PersistSharedSelectionSessionArgs {
@@ -28,56 +25,42 @@ interface PersistSharedSelectionSessionArgs {
 export function persistSharedSelectionSession({
   sessionId,
   layerId,
-  selectionMask,
-  baseCanvas,
   selection,
   offsetX,
   offsetY,
   width,
   height,
 }: PersistSharedSelectionSessionArgs): boolean {
-  const cloneStartedAt = performance.now();
-  const baseImage = readCanvasImageData(baseCanvas);
-  const floatingImage = composeFloatingImage({
-    selection,
-    offsetX,
-    offsetY,
-    width,
-    height,
-  });
-  logMoveSelectionPerfPhaseEnd('floating-session-clone', cloneStartedAt, {
-    sessionId,
-    layerId,
-    bytes:
-      estimateImageDataBytes(selectionMask) +
-      estimateImageDataBytes(baseImage) +
-      estimateImageDataBytes(floatingImage),
-  });
-
-  if (!baseImage || !floatingImage) {
+  const localMask = readCanvasImageData(selection.maskCanvas);
+  if (!localMask) {
     clearFloatingSelectionSession();
     return false;
   }
 
+  const revision = useSelectionStore.getState().selectionMaskBuildId;
   const upsertStartedAt = performance.now();
   upsertFloatingSelectionSession({
+    sessionId,
     layerId,
-    selectionMask,
-    baseImage,
-    floatingImage,
-    offsetX: 0,
-    offsetY: 0,
     ownerTool: 'move',
+    sourceBounds: {
+      x: selection.bounds.left,
+      y: selection.bounds.top,
+      width: selection.bounds.right - selection.bounds.left,
+      height: selection.bounds.bottom - selection.bounds.top,
+    },
+    mask: localMask,
+    floatingCanvas: selection.floatingCanvas,
+    offsetX,
+    offsetY,
     canvasWidth: width,
     canvasHeight: height,
+    revision,
   });
   logMoveSelectionPerfDiag('floating-session-upsert', {
     sessionId,
     layerId,
-    bytes:
-      estimateImageDataBytes(selectionMask) +
-      estimateImageDataBytes(baseImage) +
-      estimateImageDataBytes(floatingImage),
+    bytes: estimateImageDataBytes(localMask) + estimateCanvasBytes(selection.floatingCanvas),
     cpuDurationMs: performance.now() - upsertStartedAt,
   });
   return true;

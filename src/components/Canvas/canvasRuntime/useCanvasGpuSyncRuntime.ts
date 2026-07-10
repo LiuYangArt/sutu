@@ -13,6 +13,10 @@ import type { FreeTransformGpuPreviewPayload } from '../useFreeTransformTool';
 import { runGpuMovePreviewFrame } from '../movePreviewGpuSync';
 import { bumpLayerRevisions, reconcileLayerRevisionMap } from '../gpuLayerStackPolicy';
 import { isGpuTransformDiagEnabled, logGpuTransformDiag } from '../transformGpuDiag';
+import {
+  logMoveSelectionPerfDiag,
+  logMoveSelectionPerfPhaseEnd,
+} from '../moveTool/moveSelectionPerfTracking';
 import { getTilingPreviewDisplaySize } from '../tilingPreview';
 import {
   type CompositeClipRect,
@@ -641,25 +645,53 @@ export function useCanvasGpuSyncRuntime({
       if (!applyPayload || applyPayload.layerId !== layerId) {
         return false;
       }
+      const phase = direction === 'undo' ? 'undo-gpu-apply' : 'redo-gpu-apply';
+      const startedAt = performance.now();
+      logMoveSelectionPerfDiag(`${phase}-start`, { entryId, layerId });
       try {
         const appliedTiles = gpuRenderer.applyHistoryTiles({
           layerId: applyPayload.layerId,
           tiles: applyPayload.tiles,
         });
-        if (appliedTiles.length === 0) return false;
-        await syncGpuLayerTilesToCpu(applyPayload.layerId, appliedTiles);
+        if (appliedTiles.length === 0) {
+          logMoveSelectionPerfPhaseEnd(`${phase}-end`, startedAt, {
+            entryId,
+            layerId,
+            dirtyTileCount: 0,
+            result: 'empty',
+          });
+          return false;
+        }
+        trackPendingGpuCpuSyncTiles(applyPayload.layerId, appliedTiles);
+        schedulePendingGpuCpuSync(applyPayload.layerId);
+        logMoveSelectionPerfPhaseEnd(`${phase}-end`, startedAt, {
+          entryId,
+          layerId,
+          dirtyTileCount: appliedTiles.length,
+          result: 'applied',
+        });
         return true;
       } catch (error) {
-        console.warn('[GpuStrokeHistory] Failed to apply history snapshot', {
+        logMoveSelectionPerfPhaseEnd(`${phase}-end`, startedAt, {
           entryId,
-          direction,
           layerId,
-          error,
+          result: 'failed',
+          error: error instanceof Error ? error.message : String(error),
         });
+        const contextualError = new Error(
+          `Failed to apply GPU ${direction} history ${entryId} for layer ${layerId}`
+        );
+        Object.defineProperty(contextualError, 'cause', { value: error });
+        console.error(contextualError);
         return false;
       }
     },
-    [gpuRendererRef, gpuStrokeHistoryStoreRef, syncGpuLayerTilesToCpu]
+    [
+      gpuRendererRef,
+      gpuStrokeHistoryStoreRef,
+      schedulePendingGpuCpuSync,
+      trackPendingGpuCpuSyncTiles,
+    ]
   );
 
   return {

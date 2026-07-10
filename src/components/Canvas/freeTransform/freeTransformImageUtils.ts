@@ -163,6 +163,70 @@ export function splitImageBySelectionMask(
   return { baseImage, floatingImage };
 }
 
+export function createLocalFloatingSelectionOwner(args: {
+  sourceImage: ImageData;
+  selectionMask: ImageData;
+  sourceBounds: TransformBounds;
+}): { mask: ImageData; floatingCanvas: HTMLCanvasElement } {
+  const left = Math.max(0, Math.floor(args.sourceBounds.x));
+  const top = Math.max(0, Math.floor(args.sourceBounds.y));
+  const width = Math.max(1, Math.ceil(args.sourceBounds.width));
+  const height = Math.max(1, Math.ceil(args.sourceBounds.height));
+  const mask = new ImageData(width, height);
+  const floating = new ImageData(width, height);
+
+  for (let y = 0; y < height; y += 1) {
+    const sourceY = top + y;
+    if (sourceY >= args.sourceImage.height || sourceY >= args.selectionMask.height) continue;
+    for (let x = 0; x < width; x += 1) {
+      const sourceX = left + x;
+      if (sourceX >= args.sourceImage.width || sourceX >= args.selectionMask.width) continue;
+      const sourceIndex = (sourceY * args.sourceImage.width + sourceX) * 4;
+      const maskIndex = (sourceY * args.selectionMask.width + sourceX) * 4;
+      const localIndex = (y * width + x) * 4;
+      const maskAlpha = args.selectionMask.data[maskIndex + 3] ?? 0;
+      mask.data[localIndex] = args.selectionMask.data[maskIndex] ?? 0;
+      mask.data[localIndex + 1] = args.selectionMask.data[maskIndex + 1] ?? 0;
+      mask.data[localIndex + 2] = args.selectionMask.data[maskIndex + 2] ?? 0;
+      mask.data[localIndex + 3] = maskAlpha;
+      floating.data[localIndex] = args.sourceImage.data[sourceIndex] ?? 0;
+      floating.data[localIndex + 1] = args.sourceImage.data[sourceIndex + 1] ?? 0;
+      floating.data[localIndex + 2] = args.sourceImage.data[sourceIndex + 2] ?? 0;
+      floating.data[localIndex + 3] = Math.round(
+        ((args.sourceImage.data[sourceIndex + 3] ?? 0) * maskAlpha) / 255
+      );
+    }
+  }
+
+  const floatingCanvas = createCanvasFromImageData(floating);
+  if (!floatingCanvas) {
+    throw new Error('Failed to create local floating selection canvas');
+  }
+  return { mask, floatingCanvas };
+}
+
+export function materializeFloatingSessionCanvas(args: {
+  floatingCanvas: HTMLCanvasElement;
+  sourceBounds: TransformBounds;
+  offsetX: number;
+  offsetY: number;
+  canvasWidth: number;
+  canvasHeight: number;
+}): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = args.canvasWidth;
+  canvas.height = args.canvasHeight;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) {
+    throw new Error('Failed to materialize floating selection canvas');
+  }
+  ctx.drawImage(
+    args.floatingCanvas,
+    Math.round(args.sourceBounds.x + args.offsetX),
+    Math.round(args.sourceBounds.y + args.offsetY)
+  );
+  return canvas;
+}
 export function normalizeMaskToBinary(mask: ImageData, threshold = 127): ImageData {
   const output = new ImageData(mask.width, mask.height);
   for (let i = 0; i < mask.data.length; i += 4) {

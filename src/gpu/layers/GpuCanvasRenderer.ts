@@ -36,8 +36,11 @@ import {
 } from './gpuCanvasRendererReadback';
 import {
   bucketTransformCellsByTiles,
+  captureLayerTransformSource as captureLayerTransformSourceTexture,
+  releaseTransformSources as releaseTransformSourceTextures,
   renderTransformCompositePass,
   resolveTransformSourceView,
+  type CaptureLayerTransformSourceParams,
   type TransformSourceTextureCache,
 } from './gpuCanvasRendererTransform';
 import {
@@ -651,23 +654,18 @@ export class GpuCanvasRenderer {
     };
   }
 
-  releaseTransformSources(sourceIds?: readonly string[]): void {
-    if (!sourceIds) {
-      for (const item of this.transformSourceTextures.values()) {
-        item.texture.destroy();
-      }
-      this.transformSourceTextures.clear();
-      return;
-    }
-
-    for (const sourceId of sourceIds) {
-      const cached = this.transformSourceTextures.get(sourceId);
-      if (!cached) continue;
-      cached.texture.destroy();
-      this.transformSourceTextures.delete(sourceId);
-    }
+  captureLayerTransformSource(args: CaptureLayerTransformSourceParams): boolean {
+    return captureLayerTransformSourceTexture({
+      device: this.device,
+      layerFormat: this.layerFormat,
+      layerStore: this.layerStore,
+      transformSourceTextures: this.transformSourceTextures,
+      ...args,
+    });
   }
-
+  releaseTransformSources(sourceIds?: readonly string[]): void {
+    releaseTransformSourceTextures(this.transformSourceTextures, sourceIds);
+  }
   syncLayerFromCanvas(layerId: string, canvas: HTMLCanvasElement, revision: number): void {
     const prevRevision = this.layerRevisions.get(layerId);
     if (prevRevision === revision) return;
@@ -1324,6 +1322,7 @@ export class GpuCanvasRenderer {
       activeLayerTmpTexture.destroy();
     }
     if (committedTiles.length > 0) {
+      this.invalidateBelowCache(`transform-${layerId}`);
       this.bumpLayerContentGeneration(layerId);
     }
     return committedTiles;
@@ -1700,6 +1699,7 @@ export class GpuCanvasRenderer {
 
     if (appliedTiles.length > 0) {
       this.device.queue.submit([encoder.finish()]);
+      this.invalidateBelowCache(`history-${layerId}`);
       this.bumpLayerContentGeneration(layerId);
     }
     return appliedTiles;

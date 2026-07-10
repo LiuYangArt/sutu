@@ -9,6 +9,8 @@ import type { SelectionSnapshot } from '@/stores/selection';
 import type { LayerRenderer } from '@/utils/layerRenderer';
 import { useMoveTool } from '../useMoveTool';
 import type {
+  CommitMoveSelectionGpuParams,
+  CommitMoveSelectionGpuResult,
   PrepareMoveSelectionGpuPreviewParams,
   RenderMoveSelectionGpuPreviewParams,
 } from './useCanvasGpuMovePreviewPipeline';
@@ -37,6 +39,10 @@ interface UseCanvasMoveRuntimeParams {
     params: PrepareMoveSelectionGpuPreviewParams
   ) => { sessionId: string; sourceId: string } | null;
   renderMoveSelectionGpuPreview: (params: RenderMoveSelectionGpuPreviewParams) => boolean;
+  commitMoveSelectionGpu: (
+    params: CommitMoveSelectionGpuParams
+  ) => CommitMoveSelectionGpuResult | null;
+  discardMoveSelectionGpuCommit: (entryId: string) => void;
   clearMoveSelectionGpuPreview: (sourceIds?: readonly string[], reason?: string) => void;
   saveStrokeToHistory: (options?: {
     selectionBefore?: SelectionSnapshot;
@@ -83,6 +89,8 @@ export function useCanvasMoveRuntime({
   useGpuSelectionMovePreview,
   prepareMoveSelectionGpuPreview,
   renderMoveSelectionGpuPreview,
+  commitMoveSelectionGpu,
+  discardMoveSelectionGpuCommit,
   clearMoveSelectionGpuPreview,
   saveStrokeToHistory,
   markLayerDirty,
@@ -112,6 +120,8 @@ export function useCanvasMoveRuntime({
     useGpuSelectionMovePreview,
     prepareMoveSelectionGpuPreview,
     renderMoveSelectionGpuPreview,
+    commitMoveSelectionGpu,
+    discardMoveSelectionGpuCommit,
     clearMoveSelectionGpuPreview,
     saveStrokeToHistory,
     markLayerDirty,

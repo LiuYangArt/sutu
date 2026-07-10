@@ -18,6 +18,7 @@ describe('transformGpuBridge', () => {
       sourceId: 'move-1:layer-1',
       sourceCanvas,
       baseLayerCanvas,
+      sourceTextureOrigin: [20, 24],
       sourceBounds: { x: 20, y: 24, width: 30, height: 18 },
       dx: 12,
       dy: -6,
@@ -32,9 +33,11 @@ describe('transformGpuBridge', () => {
       sourceId: 'move-1:layer-1',
       sourceCanvas,
       baseLayerCanvas,
-      useSelectionMask: false,
+      sourceTextureOrigin: [20, 24],
+      useSelectionMask: true,
       sourceEdgePaddingPx: 0,
       clampSourceSamplingToBounds: false,
+      moveSourceSelectionAndHole: true,
       sourceBounds: { left: 20, top: 24, right: 50, bottom: 42 },
       quad: [32, 18, 62, 18, 62, 36, 32, 36],
       quality: 'preview',
@@ -68,8 +71,39 @@ describe('transformGpuBridge', () => {
       canvasHeight: 80,
     });
 
+    expect(params?.sourceTextureOrigin).toEqual([0, 0]);
     expect(params?.dirtyRect).toEqual({ left: 14, top: 16, right: 78, bottom: 62 });
   });
+
+  it('keeps document-space source coordinates while locating a bounds-sized source texture', () => {
+    const sourceCanvas = document.createElement('canvas');
+    const baseLayerCanvas = document.createElement('canvas');
+    sourceCanvas.width = 30;
+    sourceCanvas.height = 18;
+    baseLayerCanvas.width = 160;
+    baseLayerCanvas.height = 120;
+
+    const params = buildTranslationGpuTransformParams({
+      layerId: 'layer-1',
+      sourceId: 'move-local:layer-1',
+      sourceCanvas,
+      baseLayerCanvas,
+      sourceTextureOrigin: [20, 24],
+      sourceBounds: { x: 20, y: 24, width: 30, height: 18 },
+      dx: 12,
+      dy: -6,
+      previousDx: 0,
+      previousDy: 0,
+      canvasWidth: 160,
+      canvasHeight: 120,
+    });
+
+    expect(params?.sourceTextureOrigin).toEqual([20, 24]);
+    expect(params?.moveSourceSelectionAndHole).toBe(true);
+    expect(params?.sourceBounds).toEqual({ left: 20, top: 24, right: 50, bottom: 42 });
+    expect(params?.cells[0]?.inverseMatrix).toEqual([1, 0, -12, 0, 1, 6, 0, 0, 1]);
+  });
+
   it('expands projective dirtyRect to cover source and destination bounds', () => {
     const canvas = document.createElement('canvas');
     canvas.width = 128;
@@ -123,6 +157,7 @@ describe('transformGpuBridge', () => {
 
     expect(params).toBeTruthy();
     expect(params?.cells).toHaveLength(1);
+    expect(params?.moveSourceSelectionAndHole).toBeUndefined();
     expect(params?.sourceEdgePaddingPx).toBeCloseTo(0.5, 5);
     expect(params?.clampSourceSamplingToBounds).toBe(true);
   });

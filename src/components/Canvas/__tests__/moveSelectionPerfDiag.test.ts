@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   enableMoveSelectionPerfDiag,
   getMoveSelectionPerfDiagEvents,
@@ -77,6 +77,31 @@ describe('moveSelectionPerfDiag', () => {
     expect(getMoveSelectionPerfDiagSnapshot()).toMatchObject({ count: 0, nextSeq: 1 });
   });
 
+  it('derives user-visible first-paint, commit, undo, and redo latencies', () => {
+    enableMoveSelectionPerfDiag();
+    const nowSpy = vi.spyOn(performance, 'now');
+    for (const [atMs, event] of [
+      [10, 'pointerdown-enter'],
+      [42, 'first-preview-painted'],
+      [50, 'commit-start'],
+      [70, 'commit-success'],
+      [80, 'undo-start'],
+      [105, 'undo-render-end'],
+      [110, 'redo-start'],
+      [139, 'redo-render-end'],
+    ] as const) {
+      nowSpy.mockReturnValueOnce(atMs);
+      logMoveSelectionPerfDiag(event);
+    }
+
+    expect(getMoveSelectionPerfDiagSnapshot().phases).toMatchObject({
+      'pointerdown-to-first-painted': { count: 1, p95Ms: 32 },
+      'pointerup-to-stable': { count: 1, p95Ms: 20 },
+      'undo-to-stable': { count: 1, p95Ms: 25 },
+      'redo-to-stable': { count: 1, p95Ms: 29 },
+    });
+    nowSpy.mockRestore();
+  });
   it('summarizes frame percentiles, tile counts, uploads, and readbacks', () => {
     enableMoveSelectionPerfDiag();
     const durations = [1, 2, 3, 4, 5, 6, 7, 8, 9, 100];

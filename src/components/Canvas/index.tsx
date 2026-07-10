@@ -596,7 +596,10 @@ export function Canvas() {
     gpuCanvasClearedForCpuRef,
     layerRendererRef,
     gpuRendererRef,
+    gpuStrokeHistoryStoreRef,
     getVisibleGpuRenderableLayers,
+    trackPendingGpuCpuSyncTiles,
+    schedulePendingGpuCpuSync,
     resolveGpuTilingPreviewEnabled,
     tilingPreviewLayout,
   });
@@ -619,6 +622,8 @@ export function Canvas() {
       useGpuSelectionMovePreview: ENABLE_GPU_SELECTION_MOVE_PREVIEW && gpuDisplayActive,
       prepareMoveSelectionGpuPreview: moveGpuPreview.prepareMoveSelectionGpuPreview,
       renderMoveSelectionGpuPreview: moveGpuPreview.renderMoveSelectionGpuPreview,
+      commitMoveSelectionGpu: moveGpuPreview.commitMoveSelectionGpu,
+      discardMoveSelectionGpuCommit: moveGpuPreview.discardMoveSelectionGpuCommit,
       clearMoveSelectionGpuPreview: moveGpuPreview.clearMoveSelectionGpuPreview,
       saveStrokeToHistory,
       markLayerDirty,
@@ -987,10 +992,7 @@ export function Canvas() {
     border: `${centerFrameStrokeWidth}px solid rgba(0, 0, 0, 0.5)`,
     boxShadow: `0 0 0 ${centerFrameStrokeWidth}px rgba(255, 255, 255, 0.5)`,
   };
-  const x = offsetX,
-    y = offsetY,
-    w = width * displayScale,
-    h = height * displayScale;
+  const [x, y, w, h] = [offsetX, offsetY, width * displayScale, height * displayScale];
   const clipPathKey = `polygon(${x}px ${y}px, ${x + w}px ${y}px, ${x + w}px ${y + h}px, ${x}px ${y + h}px)`;
   // prettier-ignore
   const canvasSurfaceProps = { containerRef, canvasRef, gpuCanvasRef, tilingPreviewCanvasRef, gradientPreviewCanvasRef, brushCursorRef, eyedropperCursorRef, transformContextMenuRef, width, height, offsetX, offsetY, displayScale, clipPathKey, cursorStyle, viewportStyle, tilingCenterFrameStyle, tilingPreviewActive, gpuDisplayActive, gpuCanvasDisplayWidth, gpuCanvasDisplayHeight, showGpuCanvas, gpuTilingPreviewDisplayActive, tilingPreviewLayout, documentKind, skysphereViewMode, onRequestSkyspherePreviewFrame: () => compositeAndRender({ skipTilingPreviewRefresh: true }), isDrawingRef, showDomCursor, showEyedropperDomCursor, resolvedDomCursorPath, currentSize, brushRoundness, brushAngle, brushQuickPanelOpen, brushQuickPanelAnchor, brushQuickPanelHovering, colorQuickPanelOpen, colorQuickPanelAnchor, colorQuickPanelHovering, transformContextMenu, selectionContextMenu, freeTransform, pendingSelectionAutoFillPreview, hasSelection, isSelectionMoving, isCreatingSelection, selectionMaskPending, isSelectionContextMenuTool, strokeSplineOverlay: activeSplineOverlay, onCanvasPointerDown: handleCanvasPointerDown, onCanvasPointerMove: handleCanvasPointerMove, onCanvasPointerUp: handleCanvasPointerUp, onCanvasPointerCancel: handleCanvasPointerCancel, onCanvasLostPointerCapture: handleCanvasLostPointerCapture, onCanvasContextMenu: handleCanvasContextMenu, onCanvasDoubleClick: handleCanvasDoubleClick, onCloseBrushQuickPanel: closeBrushQuickPanel, onBrushQuickPanelHoveringChange: setBrushQuickPanelHovering, onCloseColorQuickPanel: closeColorQuickPanel, onColorQuickPanelHoveringChange: setColorQuickPanelHovering, onCloseTransformContextMenu: closeTransformContextMenu, onCloseSelectionContextMenu: closeSelectionContextMenu, onRunTransformContextAction: runTransformContextAction, onSetTransformModeLock: freeTransform.setModeLock, t } satisfies React.ComponentProps<typeof CanvasSurface>;

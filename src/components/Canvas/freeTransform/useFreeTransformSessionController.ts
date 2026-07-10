@@ -8,6 +8,7 @@ import {
   bindFloatingSelectionSession,
   clearFloatingSelectionSession,
   hasFloatingSelectionSession as hasFloatingSelectionSessionStore,
+  peekFloatingSelectionSession,
   upsertFloatingSelectionSession,
 } from '@/stores/floatingSelectionSession';
 import { useSelectionStore, type SelectionPoint, type SelectionSnapshot } from '@/stores/selection';
@@ -31,10 +32,9 @@ import { transformSelectionMaskWarp } from '../warpRasterizer';
 import {
   cloneImageData,
   computeAlphaBounds,
+  createLocalFloatingSelectionOwner,
   hasAnyPixelDifference,
   maskBounds,
-  offsetImageData,
-  splitImageBySelectionMask,
   transformSelectionMaskProjective,
   unionBounds,
 } from './freeTransformImageUtils';
@@ -209,10 +209,14 @@ export function useFreeTransformSessionController({
       if (canReuseSingleLayerSession) {
         const targetLayerId = targets[0]?.id;
         if (targetLayerId && transformSelectionMask) {
-          reusableFloatingSession = bindFloatingSelectionSession(
-            targetLayerId,
-            transformSelectionMask
-          );
+          const handle = peekFloatingSelectionSession();
+          reusableFloatingSession = handle
+            ? bindFloatingSelectionSession({
+                sessionId: handle.sessionId,
+                layerId: targetLayerId,
+                revision: selectionState.revision,
+              })
+            : null;
           if (!reusableFloatingSession && hasFloatingSelectionSessionStore()) {
             onBeforeCanvasMutation?.();
           }
@@ -228,21 +232,28 @@ export function useFreeTransformSessionController({
             baseImage: null,
             floatingImage: null,
             gpuSourceCanvas: null,
+            gpuSourceTextureOrigin: [0, 0],
             gpuBaseCanvas: null,
             gpuBaseImage: null,
+            floatingSessionId: null,
           };
           if (selectionState.hasSelection && transformSelectionMask) {
             if (reusableFloatingSession && reusableFloatingSession.layerId === target.id) {
-              sourceEntry.baseImage = cloneImageData(reusableFloatingSession.baseImage);
-              sourceEntry.floatingImage = offsetImageData(
-                reusableFloatingSession.floatingImage,
-                reusableFloatingSession.offsetX,
-                reusableFloatingSession.offsetY
-              );
+              const sourceX =
+                reusableFloatingSession.sourceBounds.x + reusableFloatingSession.offsetX;
+              const sourceY =
+                reusableFloatingSession.sourceBounds.y + reusableFloatingSession.offsetY;
+              sourceEntry.gpuSourceCanvas = reusableFloatingSession.floatingCanvas;
+              sourceEntry.gpuSourceTextureOrigin = [sourceX, sourceY];
+              sourceEntry.floatingSessionId = reusableFloatingSession.sessionId;
             } else {
-              const split = splitImageBySelectionMask(target.beforeImage, transformSelectionMask);
-              sourceEntry.baseImage = split.baseImage;
-              sourceEntry.floatingImage = split.floatingImage;
+              const owner = createLocalFloatingSelectionOwner({
+                sourceImage: target.beforeImage,
+                selectionMask: transformSelectionMask,
+                sourceBounds,
+              });
+              sourceEntry.gpuSourceCanvas = owner.floatingCanvas;
+              sourceEntry.gpuSourceTextureOrigin = [sourceBounds.x, sourceBounds.y];
             }
           }
           return [target.id, sourceEntry];
@@ -357,19 +368,30 @@ export function useFreeTransformSessionController({
         ) {
           const layerId = current.targetLayerIds[0];
           const sourceEntry = layerId ? sourceMapRef.current.get(layerId) : null;
-          if (layerId && sourceEntry?.baseImage && sourceEntry.floatingImage) {
-            upsertFloatingSelectionSession({
-              layerId,
-              selectionMask: cloneImageData(selectionBefore.selectionMask),
-              baseImage: cloneImageData(sourceEntry.baseImage),
-              floatingImage: cloneImageData(sourceEntry.floatingImage),
-              offsetX: 0,
-              offsetY: 0,
-              ownerTool: 'transform',
-              canvasWidth: sourceEntry.beforeImage.width,
-              canvasHeight: sourceEntry.beforeImage.height,
-            });
-            wroteSharedSession = true;
+          if (layerId && sourceEntry?.gpuSourceCanvas) {
+            if (sourceEntry.floatingSessionId) {
+              wroteSharedSession = true;
+            } else {
+              const owner = createLocalFloatingSelectionOwner({
+                sourceImage: sourceEntry.beforeImage,
+                selectionMask: selectionBefore.selectionMask,
+                sourceBounds: current.sourceBounds,
+              });
+              const revision = useSelectionStore.getState().revision;
+              upsertFloatingSelectionSession({
+                layerId,
+                sourceBounds: current.sourceBounds,
+                mask: owner.mask,
+                floatingCanvas: owner.floatingCanvas,
+                offsetX: 0,
+                offsetY: 0,
+                ownerTool: 'transform',
+                canvasWidth: sourceEntry.beforeImage.width,
+                canvasHeight: sourceEntry.beforeImage.height,
+                revision,
+              });
+              wroteSharedSession = true;
+            }
           }
         }
         if (!wroteSharedSession) {
@@ -526,18 +548,23 @@ export function useFreeTransformSessionController({
       ) {
         const layerId = current.targetLayerIds[0]!;
         const committedLayer = historyLayers.find((entry) => entry.layerId === layerId)?.afterImage;
-        if (committedLayer) {
-          const split = splitImageBySelectionMask(committedLayer, selectionAfter.selectionMask);
+        if (committedLayer && selectionAfter.bounds) {
+          const owner = createLocalFloatingSelectionOwner({
+            sourceImage: committedLayer,
+            selectionMask: selectionAfter.selectionMask,
+            sourceBounds: selectionAfter.bounds,
+          });
           upsertFloatingSelectionSession({
             layerId,
-            selectionMask: selectionAfter.selectionMask,
-            baseImage: split.baseImage,
-            floatingImage: split.floatingImage,
+            sourceBounds: selectionAfter.bounds,
+            mask: owner.mask,
+            floatingCanvas: owner.floatingCanvas,
             offsetX: 0,
             offsetY: 0,
             ownerTool: 'transform',
             canvasWidth: committedLayer.width,
             canvasHeight: committedLayer.height,
+            revision: useSelectionStore.getState().revision,
           });
         } else {
           clearFloatingSelectionSession();

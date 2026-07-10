@@ -58,9 +58,11 @@ export interface TransformUniformWriteArgs {
   canvasHeight: number;
   tileOriginX: number;
   tileOriginY: number;
+  sourceTextureOrigin: readonly [number, number];
   sourceBounds: Rect | null;
   sourceEdgePaddingPx: number;
   clampSourceSamplingToBounds: boolean;
+  moveSourceSelectionAndHole: boolean;
   inverseMatrix:
     | readonly [number, number, number, number, number, number, number, number, number]
     | undefined;
@@ -259,12 +261,12 @@ export function writeTransformUniform(args: {
   view.setFloat32(16, matrix[0] ?? 1, true);
   view.setFloat32(20, matrix[1] ?? 0, true);
   view.setFloat32(24, matrix[2] ?? 0, true);
-  view.setFloat32(28, 0, true);
+  view.setFloat32(28, data.sourceTextureOrigin[0], true);
 
   view.setFloat32(32, matrix[3] ?? 0, true);
   view.setFloat32(36, matrix[4] ?? 1, true);
   view.setFloat32(40, matrix[5] ?? 0, true);
-  view.setFloat32(44, 0, true);
+  view.setFloat32(44, data.sourceTextureOrigin[1], true);
 
   view.setFloat32(48, matrix[6] ?? 0, true);
   view.setFloat32(52, matrix[7] ?? 0, true);
@@ -288,7 +290,10 @@ export function writeTransformUniform(args: {
   view.setUint32(112, toUintFlag(data.quality === 'commit'), true);
   view.setUint32(116, toUintFlag(data.clipToCell), true);
   view.setFloat32(120, Math.max(0, data.sourceEdgePaddingPx), true);
-  view.setUint32(124, toUintFlag(data.clampSourceSamplingToBounds), true);
+  const samplingFlags =
+    toUintFlag(data.clampSourceSamplingToBounds) |
+    (toUintFlag(data.moveSourceSelectionAndHole) << 1);
+  view.setUint32(124, samplingFlags, true);
   device.queue.writeBuffer(buffer, offset, transformData);
   return offset;
 }

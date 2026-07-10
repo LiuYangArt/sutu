@@ -112,8 +112,9 @@ export function buildSelectionPreviewData(args: {
   bounds: SelectionSnapshot['bounds'];
   width: number;
   height: number;
+  extractPixels?: boolean;
 }): SelectionPreviewData | null {
-  const { sourceCanvas, selectionMask, bounds, width, height } = args;
+  const { sourceCanvas, selectionMask, bounds, width, height, extractPixels = true } = args;
   const fallbackBounds: CanvasRect = { left: 0, top: 0, right: width, bottom: height };
   const targetBounds = bounds
     ? normalizeClipRect(
@@ -159,10 +160,12 @@ export function buildSelectionPreviewData(args: {
   mask.ctx.putImageData(localMask, 0, 0);
 
   floating.ctx.clearRect(0, 0, localWidth, localHeight);
-  floating.ctx.drawImage(sourceCanvas, -targetBounds.left, -targetBounds.top);
-  floating.ctx.globalCompositeOperation = 'destination-in';
-  floating.ctx.drawImage(mask.canvas, 0, 0);
-  floating.ctx.globalCompositeOperation = 'source-over';
+  if (extractPixels) {
+    floating.ctx.drawImage(sourceCanvas, -targetBounds.left, -targetBounds.top);
+    floating.ctx.globalCompositeOperation = 'destination-in';
+    floating.ctx.drawImage(mask.canvas, 0, 0);
+    floating.ctx.globalCompositeOperation = 'source-over';
+  }
 
   return {
     bounds: targetBounds,

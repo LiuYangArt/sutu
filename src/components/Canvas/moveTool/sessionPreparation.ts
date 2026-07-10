@@ -4,6 +4,7 @@ import {
   bindFloatingSelectionSession,
   clearFloatingSelectionSession,
   invalidateFloatingSelectionSession as invalidateFloatingSelectionSessionStore,
+  peekFloatingSelectionSession,
 } from '@/stores/floatingSelectionSession';
 import type { Layer } from '@/stores/document';
 import type { LayerRenderer } from '@/utils/layerRenderer';
@@ -42,6 +43,7 @@ export interface PrepareSelectionMoveSessionArgs {
   canvasY: number;
   width: number;
   height: number;
+  gpuAuthoritative?: boolean;
 }
 
 export function prepareSelectionMoveSession({
@@ -52,6 +54,7 @@ export function prepareSelectionMoveSession({
   canvasY,
   width,
   height,
+  gpuAuthoritative = false,
 }: PrepareSelectionMoveSessionArgs): SelectionMovePreparedSession | null {
   const selectionStore = useSelectionStore.getState();
   const selectionMask = selectionStore.hasSelection ? selectionStore.selectionMask : null;
@@ -60,75 +63,58 @@ export function prepareSelectionMoveSession({
     return null;
   }
 
-  const sharedSession = measureMoveSelectionPerfPhase(
-    'floating-session-bind',
-    {
-      sessionId,
-      layerId,
-      bytes: estimateImageDataBytes(selectionMask),
-    },
-    () => bindFloatingSelectionSession(layerId, selectionMask)
-  );
-  if (sharedSession) {
-    const sharedBaseCanvas = measureMoveSelectionPerfPhase(
-      'floating-session-clone',
-      {
-        sessionId,
-        layerId,
-        phase: 'shared-base-canvas',
-        bytes: estimateImageDataBytes(sharedSession.baseImage),
-      },
-      () => createCanvasFromImageData(sharedSession.baseImage)
-    );
-    const sharedFloatingCanvas = measureMoveSelectionPerfPhase(
-      'floating-session-clone',
-      {
-        sessionId,
-        layerId,
-        phase: 'shared-floating-canvas',
-        bytes: estimateImageDataBytes(sharedSession.floatingImage),
-      },
-      () => createCanvasFromImageData(sharedSession.floatingImage)
-    );
-    if (sharedBaseCanvas && sharedFloatingCanvas) {
-      const sharedSelectionData = measureMoveSelectionPerfPhase(
-        'selection-extract-end',
-        {
-          sessionId,
+  const currentSharedSession = peekFloatingSelectionSession();
+  const sharedSession = currentSharedSession
+    ? measureMoveSelectionPerfPhase('floating-session-bind', { sessionId, layerId, bytes: 0 }, () =>
+        bindFloatingSelectionSession({
+          sessionId: currentSharedSession.sessionId,
           layerId,
-          source: 'shared-session',
-          bytes: estimateImageDataBytes(selectionMask),
-        },
-        () =>
-          buildSelectionPreviewData({
-            sourceCanvas: sharedFloatingCanvas,
-            selectionMask,
-            bounds: selectionStore.bounds,
+          revision: selectionStore.selectionMaskBuildId,
+        })
+      )
+    : null;
+  if (sharedSession) {
+    const maskCanvas = createCanvasFromImageData(sharedSession.mask);
+    const sharedSelectionData: SelectionPreviewData | null = maskCanvas
+      ? {
+          bounds: {
+            left: sharedSession.sourceBounds.x,
+            top: sharedSession.sourceBounds.y,
+            right: sharedSession.sourceBounds.x + sharedSession.sourceBounds.width,
+            bottom: sharedSession.sourceBounds.y + sharedSession.sourceBounds.height,
+          },
+          maskCanvas,
+          floatingCanvas: sharedSession.floatingCanvas,
+        }
+      : null;
+    const sharedBaseCanvas = sharedSelectionData
+      ? gpuAuthoritative
+        ? layerCanvas
+        : buildSelectionAnchorBaseCanvas({
+            sourceCanvas: layerCanvas,
+            selection: sharedSelectionData,
             width,
             height,
           })
-      );
-      if (sharedSelectionData) {
-        const anchorOffsetX = roundDelta(sharedSession.offsetX);
-        const anchorOffsetY = roundDelta(sharedSession.offsetY);
-        selectionStore.beginMove({ x: canvasX, y: canvasY, type: 'freehand' });
-        useSelectionMovePreviewStore.getState().beginPreview(sessionId);
-        return {
-          mode: 'selection',
-          sourceCanvas: sharedBaseCanvas,
-          selectionData: sharedSelectionData,
-          anchorOffsetX,
-          anchorOffsetY,
-          deltaX: anchorOffsetX,
-          deltaY: anchorOffsetY,
-          selectionBefore: selectionStore.createSnapshot(),
-          usesSharedSelectionSession: true,
-        };
-      }
-      invalidateFloatingSelectionSessionStore('move-bind-empty-selection');
-    } else {
-      invalidateFloatingSelectionSessionStore('move-bind-invalid-images');
+      : null;
+    if (sharedBaseCanvas && sharedSelectionData) {
+      const anchorOffsetX = roundDelta(sharedSession.offsetX);
+      const anchorOffsetY = roundDelta(sharedSession.offsetY);
+      selectionStore.beginMove({ x: canvasX, y: canvasY, type: 'freehand' });
+      useSelectionMovePreviewStore.getState().beginPreview(sessionId);
+      return {
+        mode: 'selection',
+        sourceCanvas: sharedBaseCanvas,
+        selectionData: sharedSelectionData,
+        anchorOffsetX,
+        anchorOffsetY,
+        deltaX: anchorOffsetX,
+        deltaY: anchorOffsetY,
+        selectionBefore: selectionStore.createSnapshot(),
+        usesSharedSelectionSession: true,
+      };
     }
+    invalidateFloatingSelectionSessionStore('move-bind-invalid-local-owner');
   }
 
   logMoveSelectionPerfDiag('selection-extract-start', {
@@ -152,6 +138,7 @@ export function prepareSelectionMoveSession({
         bounds: selectionStore.bounds,
         width,
         height,
+        extractPixels: !gpuAuthoritative,
       })
   );
   if (!selectionData) {
@@ -159,27 +146,31 @@ export function prepareSelectionMoveSession({
     return null;
   }
 
-  logMoveSelectionPerfDiag('base-build-start', {
-    sessionId,
-    layerId,
-    bytes: estimateCanvasBytes(layerCanvas),
-  });
-  const baseCanvas = measureMoveSelectionPerfPhase(
-    'base-build-end',
-    {
+  if (!gpuAuthoritative) {
+    logMoveSelectionPerfDiag('base-build-start', {
       sessionId,
       layerId,
-      source: 'selection-anchor-base',
       bytes: estimateCanvasBytes(layerCanvas),
-    },
-    () =>
-      buildSelectionAnchorBaseCanvas({
-        sourceCanvas: layerCanvas,
-        selection: selectionData,
-        width,
-        height,
-      })
-  );
+    });
+  }
+  const baseCanvas = gpuAuthoritative
+    ? layerCanvas
+    : measureMoveSelectionPerfPhase(
+        'base-build-end',
+        {
+          sessionId,
+          layerId,
+          source: 'selection-anchor-base',
+          bytes: estimateCanvasBytes(layerCanvas),
+        },
+        () =>
+          buildSelectionAnchorBaseCanvas({
+            sourceCanvas: layerCanvas,
+            selection: selectionData,
+            width,
+            height,
+          })
+      );
   if (!baseCanvas) {
     clearFloatingSelectionSession();
     return null;

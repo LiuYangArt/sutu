@@ -16,14 +16,107 @@ export interface TransformSourceTextureEntry {
 
 export type TransformSourceTextureCache = Map<string, TransformSourceTextureEntry>;
 
+export interface CaptureLayerTransformSourceParams {
+  sourceId: string;
+  layerId: string;
+  bounds: Rect;
+}
+
+export function captureLayerTransformSource(
+  args: CaptureLayerTransformSourceParams & {
+    device: GPUDevice;
+    layerFormat: GPUTextureFormat;
+    layerStore: {
+      listTiles: (layerId: string) => Array<{ coord: TileCoord; texture: GPUTexture }>;
+      getTileRect: (coord: TileCoord) => TileRect;
+    };
+    transformSourceTextures: TransformSourceTextureCache;
+  }
+): boolean {
+  const { device, layerFormat, layerStore, transformSourceTextures, sourceId, layerId, bounds } =
+    args;
+  const width = Math.max(0, Math.ceil(bounds.right) - Math.floor(bounds.left));
+  const height = Math.max(0, Math.ceil(bounds.bottom) - Math.floor(bounds.top));
+  if (width <= 0 || height <= 0) return false;
+
+  const cached = transformSourceTextures.get(sourceId);
+  if (cached) {
+    cached.texture.destroy();
+    transformSourceTextures.delete(sourceId);
+  }
+  const texture = device.createTexture({
+    label: `Transform Source ${sourceId}`,
+    size: [width, height],
+    format: layerFormat,
+    usage:
+      GPUTextureUsage.TEXTURE_BINDING |
+      GPUTextureUsage.COPY_DST |
+      GPUTextureUsage.RENDER_ATTACHMENT,
+  });
+  const encoder = device.createCommandEncoder();
+  let copied = false;
+  const left = Math.floor(bounds.left);
+  const top = Math.floor(bounds.top);
+  const right = left + width;
+  const bottom = top + height;
+  for (const tile of layerStore.listTiles(layerId)) {
+    const rect = layerStore.getTileRect(tile.coord);
+    const copyLeft = Math.max(left, rect.originX);
+    const copyTop = Math.max(top, rect.originY);
+    const copyRight = Math.min(right, rect.originX + rect.width);
+    const copyBottom = Math.min(bottom, rect.originY + rect.height);
+    const copyWidth = copyRight - copyLeft;
+    const copyHeight = copyBottom - copyTop;
+    if (copyWidth <= 0 || copyHeight <= 0) continue;
+    encoder.copyTextureToTexture(
+      {
+        texture: tile.texture,
+        origin: { x: copyLeft - rect.originX, y: copyTop - rect.originY },
+      },
+      {
+        texture,
+        origin: { x: copyLeft - left, y: copyTop - top },
+      },
+      [copyWidth, copyHeight, 1]
+    );
+    copied = true;
+  }
+  device.queue.submit([encoder.finish()]);
+  transformSourceTextures.set(sourceId, {
+    texture,
+    view: texture.createView(),
+    width,
+    height,
+  });
+  return copied;
+}
+
+export function releaseTransformSources(
+  transformSourceTextures: TransformSourceTextureCache,
+  sourceIds?: readonly string[]
+): void {
+  if (!sourceIds) {
+    for (const item of transformSourceTextures.values()) item.texture.destroy();
+    transformSourceTextures.clear();
+    return;
+  }
+  for (const sourceId of sourceIds) {
+    const cached = transformSourceTextures.get(sourceId);
+    if (!cached) continue;
+    cached.texture.destroy();
+    transformSourceTextures.delete(sourceId);
+  }
+}
 export interface TransformUniformWriteArgs {
   canvasWidth: number;
   canvasHeight: number;
   tileOriginX: number;
   tileOriginY: number;
+  sourceTextureOrigin: readonly [number, number];
   sourceBounds: Rect | null;
   sourceEdgePaddingPx: number;
   clampSourceSamplingToBounds: boolean;
+  moveSourceSelectionAndHole: boolean;
   inverseMatrix:
     | readonly [number, number, number, number, number, number, number, number, number]
     | undefined;
@@ -225,7 +318,20 @@ export function bucketTransformCellsByTiles(args: {
   }
 
   for (const cell of getTransformCells({ transform })) {
-    const { minX, maxX, minY, maxY } = getQuadBounds(cell.destinationQuad);
+    const destinationBounds = getQuadBounds(cell.destinationQuad);
+    const sourceBounds = transform.moveSourceSelectionAndHole ? transform.sourceBounds : null;
+    const minX = sourceBounds
+      ? Math.min(destinationBounds.minX, sourceBounds.left)
+      : destinationBounds.minX;
+    const maxX = sourceBounds
+      ? Math.max(destinationBounds.maxX, sourceBounds.right)
+      : destinationBounds.maxX;
+    const minY = sourceBounds
+      ? Math.min(destinationBounds.minY, sourceBounds.top)
+      : destinationBounds.minY;
+    const maxY = sourceBounds
+      ? Math.max(destinationBounds.maxY, sourceBounds.bottom)
+      : destinationBounds.maxY;
 
     let startTileX = Math.floor((minX - TRANSFORM_CELL_EPSILON) / tileSize);
     let endTileXExclusive = Math.ceil((maxX + TRANSFORM_CELL_EPSILON) / tileSize);
@@ -315,10 +421,23 @@ export function renderTransformCompositePass(args: {
     viewport: TileDrawRegion;
   }> = [];
   for (const cell of getTransformCells({ transform, candidateCells })) {
+    const drawQuad =
+      transform.moveSourceSelectionAndHole && transform.sourceBounds
+        ? ([
+            Math.min(cell.destinationQuad[0], transform.sourceBounds.left),
+            Math.min(cell.destinationQuad[1], transform.sourceBounds.top),
+            Math.max(cell.destinationQuad[2], transform.sourceBounds.right),
+            Math.min(cell.destinationQuad[3], transform.sourceBounds.top),
+            Math.max(cell.destinationQuad[4], transform.sourceBounds.right),
+            Math.max(cell.destinationQuad[5], transform.sourceBounds.bottom),
+            Math.min(cell.destinationQuad[6], transform.sourceBounds.left),
+            Math.max(cell.destinationQuad[7], transform.sourceBounds.bottom),
+          ] as const)
+        : cell.destinationQuad;
     const viewport = resolveTransformCellDrawRegion({
       tileRect,
       baseDrawRegion: drawRegion,
-      destinationQuad: cell.destinationQuad,
+      destinationQuad: drawQuad,
     });
     if (!viewport) {
       continue;
@@ -343,9 +462,11 @@ export function renderTransformCompositePass(args: {
       canvasHeight: height,
       tileOriginX: tileRect.originX,
       tileOriginY: tileRect.originY,
+      sourceTextureOrigin: transform.sourceTextureOrigin ?? [0, 0],
       sourceBounds: transform.sourceBounds,
       sourceEdgePaddingPx: transform.sourceEdgePaddingPx,
       clampSourceSamplingToBounds: transform.clampSourceSamplingToBounds,
+      moveSourceSelectionAndHole: transform.moveSourceSelectionAndHole ?? false,
       inverseMatrix: cell.inverseMatrix,
       destinationQuad: cell.destinationQuad,
       quality: transform.quality,

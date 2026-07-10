@@ -8,8 +8,10 @@ export interface TransformLayerSource {
   baseImage: ImageData | null;
   floatingImage: ImageData | null;
   gpuSourceCanvas: HTMLCanvasElement | null;
+  gpuSourceTextureOrigin: readonly [number, number];
   gpuBaseCanvas: HTMLCanvasElement | null;
   gpuBaseImage: ImageData | null;
+  floatingSessionId: string | null;
 }
 
 export interface DragState {

@@ -8,10 +8,13 @@ describe('tileTransformComposite shader selection sampling', () => {
     expect(shaderSource).not.toContain('tile_origin: vec2<u32>;');
   });
 
-  it('clamps selection coordinates to texture bounds', () => {
+  it('rejects selection coordinates outside texture bounds', () => {
     expect(shaderSource).toContain('let selection_dims = textureDimensions(selection_tex);');
-    expect(shaderSource).toContain('let sel_x = min(global_xy.x, selection_dims.x - 1u);');
-    expect(shaderSource).toContain('let sel_y = min(global_xy.y, selection_dims.y - 1u);');
+    expect(shaderSource).toContain('document_xy.x < 0.0 ||');
+    expect(shaderSource).toContain('document_xy.x >= f32(selection_dims.x) ||');
+    expect(shaderSource).toContain(
+      'vec2<i32>(i32(floor(document_xy.x)), i32(floor(document_xy.y)))'
+    );
   });
 
   it('does not sample selection texture with unclamped global coordinates', () => {
@@ -50,13 +53,14 @@ describe('tileTransformComposite shader selection sampling', () => {
 
   it('aligns source bounds handling with edge padding and clamped sampling', () => {
     expect(shaderSource).toContain('source_edge_padding_px: f32,');
-    expect(shaderSource).toContain('clamp_source_sampling_to_bounds: u32,');
+    expect(shaderSource).toContain('sampling_flags: u32,');
+    expect(shaderSource).toContain('const CLAMP_SOURCE_SAMPLING_FLAG = 1u;');
     expect(shaderSource).toContain('let src_bounds_max = max(src_bounds_min');
     expect(shaderSource).toContain(
       'let source_edge_padding = max(0.0, uniforms.source_edge_padding_px);'
     );
     expect(shaderSource).toContain('src_xy.x < src_bounds_min.x - source_edge_padding');
-    expect(shaderSource).toContain('if (uniforms.clamp_source_sampling_to_bounds != 0u) {');
+    expect(shaderSource).toContain('if (has_sampling_flag(CLAMP_SOURCE_SAMPLING_FLAG)) {');
     expect(shaderSource).toContain('sample_preview(sampled_src_xy)');
     expect(shaderSource).toContain('sample_commit(sampled_src_xy)');
   });

@@ -15,6 +15,7 @@ import {
   clearRectInImageData,
   cloneImageData,
   renderProjectiveTransformedImage,
+  splitImageBySelectionMask,
 } from './freeTransformImageUtils';
 import { isIdentityQuadForBounds, shouldUseWarpRender } from './freeTransformSessionUtils';
 import type { TransformLayerSource } from './types';
@@ -188,53 +189,39 @@ export function useFreeTransformPreviewController({
         return null;
       }
 
-      const hasSplitSelectionSource =
-        !!target.selectionBefore?.hasSelection &&
-        !!sourceEntry.baseImage &&
-        !!sourceEntry.floatingImage;
+      const hasSelectionSource =
+        !!target.selectionBefore?.hasSelection && !!sourceEntry.gpuSourceCanvas;
       const useWarp = shouldUseWarpRender(target);
       const previewMaxSubdivisions =
         quality === 'preview' && useWarp
           ? (warpPreviewMaxSubdivisionsRef.current ?? undefined)
           : undefined;
-      const useSelectionMask = !!target.selectionBefore?.hasSelection && !hasSplitSelectionSource;
+      const useSelectionMask = !!target.selectionBefore?.hasSelection && !hasSelectionSource;
       const clampSourceSamplingToBounds =
-        !hasSplitSelectionSource || target.selectionProfile === 'hard-rect';
+        !hasSelectionSource || target.selectionProfile === 'hard-rect';
       const sourceEdgePaddingPx = clampSourceSamplingToBounds
         ? useWarp
           ? HARD_RECT_WARP_SOURCE_EDGE_PADDING_PX
           : HARD_RECT_PROJECTIVE_SOURCE_EDGE_PADDING_PX
         : 0;
 
-      const sourceImage = hasSplitSelectionSource
-        ? sourceEntry.floatingImage
-        : sourceEntry.beforeImage;
-      if (!sourceImage) {
-        logGpuTransformDiag('FreeTransform', 'resolveGpuTransformLayerPayload:fail', {
-          reason: 'source-image-missing',
-          layerId,
-          quality,
-          hasSplitSelectionSource,
-          ...buildGpuTransformSessionDiagPayload(target),
-        });
-        return null;
-      }
-
       if (!sourceEntry.gpuSourceCanvas) {
-        sourceEntry.gpuSourceCanvas = createGpuCanvasFromImageData(sourceImage);
+        sourceEntry.gpuSourceCanvas = createGpuCanvasFromImageData(sourceEntry.beforeImage);
+        sourceEntry.gpuSourceTextureOrigin = [0, 0];
       }
 
       if (!sourceEntry.gpuBaseImage) {
-        sourceEntry.gpuBaseImage = hasSplitSelectionSource
-          ? sourceEntry.baseImage
-          : buildProjectiveBaseImage(sourceEntry.beforeImage, target.sourceBounds);
+        sourceEntry.gpuBaseImage = buildProjectiveBaseImage(
+          sourceEntry.beforeImage,
+          target.sourceBounds
+        );
       }
       if (!sourceEntry.gpuBaseImage) {
         logGpuTransformDiag('FreeTransform', 'resolveGpuTransformLayerPayload:fail', {
           reason: 'gpu-base-image-missing',
           layerId,
           quality,
-          hasSplitSelectionSource,
+          hasSelectionSource,
           ...buildGpuTransformSessionDiagPayload(target),
         });
         return null;
@@ -250,6 +237,7 @@ export function useFreeTransformPreviewController({
             layerId,
             sourceId,
             sourceCanvas: sourceEntry.gpuSourceCanvas,
+            sourceTextureOrigin: sourceEntry.gpuSourceTextureOrigin,
             sourceBounds: target.sourceBounds,
             warp: target.warp,
             useSelectionMask,
@@ -264,6 +252,7 @@ export function useFreeTransformPreviewController({
             layerId,
             sourceId,
             sourceCanvas: sourceEntry.gpuSourceCanvas,
+            sourceTextureOrigin: sourceEntry.gpuSourceTextureOrigin,
             sourceBounds: target.sourceBounds,
             quad: target.quad,
             useSelectionMask,
@@ -403,6 +392,11 @@ export function useFreeTransformPreviewController({
       for (const layerId of target.targetLayerIds) {
         const sourceEntry = sourceMapRef.current.get(layerId);
         if (!sourceEntry) continue;
+        if (hasSelection && (!sourceEntry.baseImage || !sourceEntry.floatingImage)) {
+          const split = splitImageBySelectionMask(sourceEntry.beforeImage, selectionMask);
+          sourceEntry.baseImage = split.baseImage;
+          sourceEntry.floatingImage = split.floatingImage;
+        }
         let nextImage: ImageData;
         if (hasSelection && sourceEntry.baseImage && sourceEntry.floatingImage) {
           if (isIdentity && !useWarp) {

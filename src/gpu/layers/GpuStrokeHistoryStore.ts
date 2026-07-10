@@ -187,6 +187,20 @@ export class GpuStrokeHistoryStore {
     });
   }
 
+  discardStroke(entryId: string): boolean {
+    const activeEntry = this.activeStrokes.get(entryId);
+    if (activeEntry) {
+      this.activeStrokes.delete(entryId);
+      this.destroyTilePairs(activeEntry.tiles);
+      return true;
+    }
+    const committedEntry = this.committedEntries.get(entryId);
+    if (!committedEntry) return false;
+    this.committedEntries.delete(entryId);
+    this.destroyTilePairs(committedEntry.tiles);
+    return true;
+  }
+
   apply(
     entryId: string,
     direction: GpuStrokeHistoryDirection
