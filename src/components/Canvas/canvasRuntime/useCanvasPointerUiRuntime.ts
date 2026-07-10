@@ -2,7 +2,6 @@ import { useCallback, useEffect, type MutableRefObject, type RefObject } from 'r
 import type React from 'react';
 import { useCanvasTouchGestures } from '../useCanvasTouchGestures';
 import { useCanvasUiInteractions } from '../canvasUi/useCanvasUiInteractions';
-import type { TemporaryLassoPointerHandlers } from '../selectionHandlerTypes';
 
 interface FreeTransformUiModel {
   isActive: boolean;
@@ -40,17 +39,11 @@ export function useCanvasPointerUiRuntime({
   isBrushQuickPanelTool,
   isSelectionContextMenuTool,
   canOrbitSkysphere,
-  resolveTemporaryLassoMode,
-  eventToCanvasPoint,
-  beginTemporaryLasso,
-  moveTemporaryLasso,
-  endTemporaryLasso,
-  cancelTemporaryLasso,
   handlePointerDown,
   handlePointerMove,
   handlePointerUp,
   handlePointerCancel,
-}: UseCanvasPointerUiRuntimeParams & TemporaryLassoPointerHandlers) {
+}: UseCanvasPointerUiRuntimeParams) {
   const cancelMainTouchPointerSession = useCallback(
     (touch: { pointerId: number; clientX: number; clientY: number }) => {
       handlePointerCancel({
@@ -108,12 +101,6 @@ export function useCanvasPointerUiRuntime({
     isBrushQuickPanelTool,
     isSelectionContextMenuTool,
     canOrbitSkysphere,
-    resolveTemporaryLassoMode,
-    eventToCanvasPoint,
-    beginTemporaryLasso,
-    moveTemporaryLasso,
-    endTemporaryLasso,
-    cancelTemporaryLasso,
     handlePointerDown,
     handlePointerMove,
     handlePointerUp,

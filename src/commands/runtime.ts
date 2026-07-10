@@ -86,7 +86,7 @@ function resolveActiveContexts(
   return isArtboardMode ? ['artboard', 'global'] : ['tool', 'global'];
 }
 
-function buildRuntimeState(event: KeyboardEvent | null): CommandRuntimeState {
+function buildRuntimeState(event: KeyboardEvent | PointerEvent | null): CommandRuntimeState {
   const shortcutState = useShortcutStore.getState();
   const target = event?.target ?? null;
   const paletteActive = shortcutState.paletteOpen;
@@ -95,7 +95,10 @@ function buildRuntimeState(event: KeyboardEvent | null): CommandRuntimeState {
   return {
     activeContexts: resolveActiveContexts(paletteActive, modalActive, panelActive),
     isEditableTarget: isEditableTarget(target),
-    isComposing: Boolean(event?.isComposing),
+    isComposing:
+      typeof KeyboardEvent !== 'undefined' && event instanceof KeyboardEvent
+        ? Boolean(event.isComposing)
+        : false,
     panelActive,
     modalActive,
     paletteActive,
@@ -145,7 +148,12 @@ function shouldRunCommand(
 ): boolean {
   const event = runtimeState.event;
   const repeatPolicy = getDefaultRepeatPolicy(definition);
-  if (event && repeatPolicy === 'blockOnRepeat' && event.repeat) {
+  if (
+    typeof KeyboardEvent !== 'undefined' &&
+    event instanceof KeyboardEvent &&
+    repeatPolicy === 'blockOnRepeat' &&
+    event.repeat
+  ) {
     return false;
   }
 
@@ -264,11 +272,12 @@ export function dispatchShortcutKeyboardEvent(event: KeyboardEvent): boolean {
 
 export function executeCommandById(
   commandId: string,
-  trigger: CommandTrigger = 'palette'
+  trigger: CommandTrigger = 'palette',
+  event: KeyboardEvent | PointerEvent | null = null
 ): boolean {
   const definition = getCommandDefinitionById(commandId);
   if (!definition) return false;
-  const runtimeState = buildRuntimeState(null);
+  const runtimeState = buildRuntimeState(event);
   if (definition.when && !definition.when(runtimeState)) return false;
   runCommand(definition, trigger, runtimeState);
   return true;

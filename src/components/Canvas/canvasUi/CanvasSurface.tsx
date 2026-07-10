@@ -4,6 +4,7 @@ import { useViewportStore } from '@/stores/viewport';
 import { SelectionOverlay } from '../SelectionOverlay';
 import { SelectionContextMenu } from '../SelectionContextMenu';
 import { BrushQuickPanel } from '../BrushQuickPanel';
+import { ColorQuickPanel } from '../ColorQuickPanel';
 import { TransformOverlay } from '../TransformOverlay';
 import {
   TRANSFORM_CONTEXT_MENU_ACTIONS,
@@ -64,6 +65,9 @@ interface CanvasSurfaceProps {
   brushQuickPanelOpen: boolean;
   brushQuickPanelAnchor: { x: number; y: number };
   brushQuickPanelHovering: boolean;
+  colorQuickPanelOpen: boolean;
+  colorQuickPanelAnchor: { x: number; y: number };
+  colorQuickPanelHovering: boolean;
   transformContextMenu: MenuState;
   selectionContextMenu: MenuState;
   freeTransform: FreeTransformSurfaceState;
@@ -85,6 +89,8 @@ interface CanvasSurfaceProps {
   onCanvasDoubleClick: React.MouseEventHandler<HTMLDivElement>;
   onCloseBrushQuickPanel: () => void;
   onBrushQuickPanelHoveringChange: (hovering: boolean) => void;
+  onCloseColorQuickPanel: () => void;
+  onColorQuickPanelHoveringChange: (hovering: boolean) => void;
   onCloseTransformContextMenu: () => void;
   onCloseSelectionContextMenu: () => void;
   onRunTransformContextAction: (actionId: TransformContextMenuActionId) => void;
@@ -130,6 +136,9 @@ export function CanvasSurface({
   brushQuickPanelOpen,
   brushQuickPanelAnchor,
   brushQuickPanelHovering,
+  colorQuickPanelOpen,
+  colorQuickPanelAnchor,
+  colorQuickPanelHovering,
   transformContextMenu,
   selectionContextMenu,
   freeTransform,
@@ -149,6 +158,8 @@ export function CanvasSurface({
   onCanvasDoubleClick,
   onCloseBrushQuickPanel,
   onBrushQuickPanelHoveringChange,
+  onCloseColorQuickPanel,
+  onColorQuickPanelHoveringChange,
   onCloseTransformContextMenu,
   onCloseSelectionContextMenu,
   onRunTransformContextAction,
@@ -284,7 +295,7 @@ export function CanvasSurface({
           />
         ) : null}
       </div>
-      {showDomCursor && !brushQuickPanelHovering && (
+      {showDomCursor && !brushQuickPanelHovering && !colorQuickPanelHovering && (
         <div
           ref={brushCursorRef}
           className="brush-cursor"
@@ -361,7 +372,7 @@ export function CanvasSurface({
           )}
         </div>
       )}
-      {showEyedropperDomCursor && !brushQuickPanelHovering && (
+      {showEyedropperDomCursor && !brushQuickPanelHovering && !colorQuickPanelHovering && (
         <div
           ref={eyedropperCursorRef}
           className="eyedropper-cursor"
@@ -487,6 +498,13 @@ export function CanvasSurface({
         anchorY={brushQuickPanelAnchor.y}
         onRequestClose={onCloseBrushQuickPanel}
         onHoveringChange={onBrushQuickPanelHoveringChange}
+      />
+      <ColorQuickPanel
+        isOpen={colorQuickPanelOpen}
+        anchorX={colorQuickPanelAnchor.x}
+        anchorY={colorQuickPanelAnchor.y}
+        onRequestClose={onCloseColorQuickPanel}
+        onHoveringChange={onColorQuickPanelHoveringChange}
       />
     </div>
   );

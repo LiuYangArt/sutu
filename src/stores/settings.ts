@@ -10,10 +10,6 @@ import {
   DEFAULT_CURSOR_LOD_DEBUG_SETTINGS,
   DEFAULT_NEW_FILE_SETTINGS,
   DEFAULT_QUICK_EXPORT_SETTINGS,
-  DEFAULT_RIGHT_CLICK_DRAG_THRESHOLD_PX,
-  MAX_RIGHT_CLICK_DRAG_THRESHOLD_PX,
-  MIN_RIGHT_CLICK_DRAG_THRESHOLD_PX,
-  RIGHT_CLICK_DRAG_THRESHOLD_RANGE,
   TABLET_BRUSH_SPEED_SMOOTHING_RANGE,
   TABLET_MAX_BRUSH_SPEED_RANGE,
   createCustomSizePresetId,
@@ -25,7 +21,6 @@ import {
   clampAutosaveIntervalMinutes,
   clampDesktopWorkspaceCheckpointLimit,
   clampSelectionAutoFillOpacity,
-  clampRightClickDragThresholdPx,
   clampSplineHoldToEditDurationSec,
   clampTabletBrushSpeedSmoothingSamples,
   clampTabletMaxBrushSpeedPxPerMs,
@@ -366,28 +361,6 @@ export const useSettingsStore = create<SettingsState>()(
       debouncedSave(() => get()._saveSettings());
     },
 
-    setRightClickDragThresholdPx: (value) => {
-      const normalized = clampRightClickDragThresholdPx(value);
-      set((state) => {
-        state.general.rightClickDragThresholdPx = normalized;
-      });
-      debouncedSave(() => get()._saveSettings());
-    },
-
-    setRightClickDragAdjustBrushSizeEnabled: (enabled) => {
-      set((state) => {
-        state.general.rightClickDragAdjustBrushSizeEnabled = enabled;
-      });
-      debouncedSave(() => get()._saveSettings());
-    },
-
-    setRightClickDragAdjustBrushOpacityEnabled: (enabled) => {
-      set((state) => {
-        state.general.rightClickDragAdjustBrushOpacityEnabled = enabled;
-      });
-      debouncedSave(() => get()._saveSettings());
-    },
-
     addRecentFile: (path) => {
       set((state) => {
         state.general.recentFiles = buildRecentFilesWith(path, state.general.recentFiles);
@@ -620,10 +593,6 @@ export {
   DEFAULT_CURSOR_LOD_DEBUG_SETTINGS,
   DEFAULT_NEW_FILE_SETTINGS,
   DEFAULT_QUICK_EXPORT_SETTINGS,
-  DEFAULT_RIGHT_CLICK_DRAG_THRESHOLD_PX,
-  MAX_RIGHT_CLICK_DRAG_THRESHOLD_PX,
-  MIN_RIGHT_CLICK_DRAG_THRESHOLD_PX,
-  RIGHT_CLICK_DRAG_THRESHOLD_RANGE,
   TABLET_BRUSH_SPEED_SMOOTHING_RANGE,
   TABLET_MAX_BRUSH_SPEED_RANGE,
 };

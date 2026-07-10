@@ -7,27 +7,7 @@ export const DEFAULT_SPLINE_HOLD_DURATION_MS = 1000;
 export const LASSO_HOLD_STATIONARY_RADIUS_PX = 6;
 export const LASSO_ALT_DRAG_THRESHOLD_PX = 5;
 
-export type TemporaryLassoMode = 'freehand' | 'polygonal';
-
-export interface CanvasPoint {
-  x: number;
-  y: number;
-}
-
-export interface TemporaryLassoPointerHandlers {
-  resolveTemporaryLassoMode?: (
-    event: React.PointerEvent<HTMLDivElement>
-  ) => TemporaryLassoMode | null;
-  eventToCanvasPoint?: (event: React.PointerEvent<HTMLDivElement>) => CanvasPoint | null;
-  beginTemporaryLasso?: (
-    point: CanvasPoint,
-    mode: TemporaryLassoMode,
-    event: React.PointerEvent<HTMLDivElement>
-  ) => boolean;
-  moveTemporaryLasso?: (point: CanvasPoint, event: React.PointerEvent<HTMLDivElement>) => void;
-  endTemporaryLasso?: (point: CanvasPoint, event: React.PointerEvent<HTMLDivElement>) => void;
-  cancelTemporaryLasso?: () => void;
-}
+export type LassoCreationMode = 'freehand' | 'polygonal';
 
 export interface UseSelectionHandlerProps {
   currentTool: ToolType;
@@ -60,23 +40,6 @@ export interface SelectionHandlerResult {
 
   handleSelectionPointerUp: (canvasX: number, canvasY: number) => void;
 
-  beginTemporaryLasso: (
-    canvasX: number,
-    canvasY: number,
-    mode: TemporaryLassoMode,
-    e: PointerEvent | React.PointerEvent
-  ) => boolean;
-
-  moveTemporaryLasso: (
-    canvasX: number,
-    canvasY: number,
-    e: PointerEvent | React.PointerEvent
-  ) => void;
-
-  endTemporaryLasso: (canvasX: number, canvasY: number) => void;
-
-  cancelTemporaryLasso: () => void;
-
   handleSelectionDoubleClick: (canvasX: number, canvasY: number) => void;
 
   isSelectionToolActive: boolean;
@@ -85,7 +48,7 @@ export interface SelectionHandlerResult {
 
   isMovingSelection: boolean;
 
-  effectiveLassoMode: TemporaryLassoMode;
+  effectiveLassoMode: LassoCreationMode;
 
   commitSelectionCreationPath: (path: SelectionPoint[]) => Promise<boolean>;
   restoreSelectionCreationPath: (path: SelectionPoint[]) => void;

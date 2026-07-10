@@ -81,7 +81,6 @@ import { useCanvasStoreViewportRuntime } from './canvasRuntime/useCanvasStoreVie
 import { useCanvasStrokeLifecycleEffects } from './canvasRuntime/useCanvasStrokeLifecycleEffects';
 import { toCursorBrushTexture } from './canvasRuntime/cursorBrushTexture';
 import { useCanvasLocalEditHistory } from './canvasRuntime/useCanvasLocalEditHistory';
-import { useCanvasRightButtonLassoGesture } from './canvasRuntime/useCanvasRightButtonLassoGesture';
 import './Canvas.css';
 import './TransformOverlay.css';
 import './StrokeSplineOverlay.css';
@@ -778,7 +777,7 @@ export function Canvas() {
   // prettier-ignore
   const { overlay: strokeSplineOverlay, canLocalRedo: canRedoLastStrokeSplineSession, hoverHandle: strokeSplineHoverHandle, startSessionFromCapture: startLastStrokeSplineSession, startSessionFromSplineSeed: startLastStrokeSplineSessionFromSeed, undoLocal: undoLastStrokeSplineSession, redoLocal: redoLastStrokeSplineSession, isEditingActive: isLastStrokeSplineEditingActive } = useCanvasSplineSession({ activeLayerId, currentTool, abortCurrentStroke, renderSyntheticStrokePreview, applySyntheticStroke, onApplyFailed: (error) => { console.warn('[SplineStroke] apply failed', error); pushToast(t('splineStroke.toast.applyFailed'), { variant: 'error' }); }, displayScale, offsetX, offsetY, commitLabel: t('splineStroke.action.commit'), cancelLabel: t('splineStroke.action.cancel'), closedLabel: t('splineStroke.action.closed'), circleLabel: t('splineStroke.action.circle'), polygonLabel: t('splineStroke.action.polygon'), suspendAutoCommitForTemporaryEyedropper: isTemporaryAltEyedropperActive, brushConfigCommitRevision, liveBrushSyncToken: splineLiveBrushSyncToken, getBrushConfig });
   // prettier-ignore
-  const { handleSelectionPointerDown, handleSelectionPointerMove, handleSelectionPointerUp, beginTemporaryLasso, moveTemporaryLasso, endTemporaryLasso, cancelTemporaryLasso, handleSelectionDoubleClick: _handleSelectionDoubleClick, isSelectionToolActive, lassoSplineOverlay, canUndoLassoSplineSession, canRedoLassoSplineSession, lassoSplineHoverHandle, undoLassoSplineSession, redoLassoSplineSession, isLassoSplineEditingActive } = useCanvasSelectionToolRuntime({ activeLayerId, currentTool, documentKind, skysphereViewMode, skysphereCamera, width, height, scale, displayScale, offsetX, offsetY, splineHoldDurationMs: Math.round(splineHoldToEditDurationSec * 1000), lassoCommitLabel: t('splineStroke.action.commit'), lassoCancelLabel: t('splineStroke.action.cancel'), lassoCircleLabel: t('splineStroke.action.circle'), lassoPolygonLabel: t('splineStroke.action.polygon'), lassoToStrokeLabel: t('splineStroke.action.toStrokeSpline'), suspendAutoCommitForTemporaryEyedropper: isTemporaryAltEyedropperActive, selectionAutoFillEnabled, selectionAutoFillOpacity, brushColor, getBrushConfig, switchToBrushTool: () => setTool('brush'), startStrokeSplineSessionFromSeed: startLastStrokeSplineSessionFromSeed, applySelectionAutoFillToActiveLayer, onBeforeSelectionMutation, cancelSelectionCreation: cancelSelection, clearPendingSelectionAutoFillPreview, latchPendingSelectionAutoFillPreview });
+  const { handleSelectionPointerDown, handleSelectionPointerMove, handleSelectionPointerUp, handleSelectionDoubleClick: _handleSelectionDoubleClick, isSelectionToolActive, lassoSplineOverlay, canUndoLassoSplineSession, canRedoLassoSplineSession, lassoSplineHoverHandle, undoLassoSplineSession, redoLassoSplineSession, isLassoSplineEditingActive } = useCanvasSelectionToolRuntime({ activeLayerId, currentTool, documentKind, skysphereViewMode, skysphereCamera, width, height, scale, displayScale, offsetX, offsetY, splineHoldDurationMs: Math.round(splineHoldToEditDurationSec * 1000), lassoCommitLabel: t('splineStroke.action.commit'), lassoCancelLabel: t('splineStroke.action.cancel'), lassoCircleLabel: t('splineStroke.action.circle'), lassoPolygonLabel: t('splineStroke.action.polygon'), lassoToStrokeLabel: t('splineStroke.action.toStrokeSpline'), suspendAutoCommitForTemporaryEyedropper: isTemporaryAltEyedropperActive, selectionAutoFillEnabled, selectionAutoFillOpacity, brushColor, getBrushConfig, switchToBrushTool: () => setTool('brush'), startStrokeSplineSessionFromSeed: startLastStrokeSplineSessionFromSeed, applySelectionAutoFillToActiveLayer, onBeforeSelectionMutation, cancelSelectionCreation: cancelSelection, clearPendingSelectionAutoFillPreview, latchPendingSelectionAutoFillPreview });
   useCanvasLocalEditHistory({
     localUndoRef,
     localRedoRef,
@@ -793,16 +792,6 @@ export function Canvas() {
     redoLastStrokeSplineSession,
     freeTransform,
   });
-  const rightButtonLassoGesture = useCanvasRightButtonLassoGesture({
-    currentTool,
-    previousToolRef,
-    canvasRef,
-    beginTemporaryLasso,
-    moveTemporaryLasso,
-    endTemporaryLasso,
-    cancelTemporaryLasso,
-  });
-
   const handleCreateLayerFromShortcut = useCallback(() => {
     const documentState = useDocumentStore.getState();
     documentState.addLayer({
@@ -932,10 +921,15 @@ export function Canvas() {
     brushQuickPanelAnchor,
     brushQuickPanelHovering,
     setBrushQuickPanelHovering,
+    colorQuickPanelOpen,
+    colorQuickPanelAnchor,
+    colorQuickPanelHovering,
+    setColorQuickPanelHovering,
     transformContextMenu,
     selectionContextMenu,
     transformContextMenuRef,
     closeBrushQuickPanel,
+    closeColorQuickPanel,
     closeTransformContextMenu,
     closeSelectionContextMenu,
     runTransformContextAction,
@@ -958,12 +952,6 @@ export function Canvas() {
     isBrushQuickPanelTool,
     isSelectionContextMenuTool,
     canOrbitSkysphere: documentKind === 'skysphere' && skysphereViewMode === 'sphere',
-    resolveTemporaryLassoMode: rightButtonLassoGesture.resolveTemporaryLassoMode,
-    eventToCanvasPoint: rightButtonLassoGesture.eventToCanvasPoint,
-    beginTemporaryLasso: rightButtonLassoGesture.beginTemporaryLasso,
-    moveTemporaryLasso: rightButtonLassoGesture.moveTemporaryLasso,
-    endTemporaryLasso: rightButtonLassoGesture.endTemporaryLasso,
-    cancelTemporaryLasso: rightButtonLassoGesture.cancelTemporaryLasso,
     handlePointerDown,
     handlePointerMove,
     handlePointerUp,
@@ -986,6 +974,6 @@ export function Canvas() {
     h = height * displayScale;
   const clipPathKey = `polygon(${x}px ${y}px, ${x + w}px ${y}px, ${x + w}px ${y + h}px, ${x}px ${y + h}px)`;
   // prettier-ignore
-  const canvasSurfaceProps = { containerRef, canvasRef, gpuCanvasRef, tilingPreviewCanvasRef, gradientPreviewCanvasRef, brushCursorRef, eyedropperCursorRef, transformContextMenuRef, width, height, offsetX, offsetY, displayScale, clipPathKey, cursorStyle, viewportStyle, tilingCenterFrameStyle, tilingPreviewActive, gpuDisplayActive, gpuCanvasDisplayWidth, gpuCanvasDisplayHeight, showGpuCanvas, gpuTilingPreviewDisplayActive, tilingPreviewLayout, documentKind, skysphereViewMode, onRequestSkyspherePreviewFrame: () => compositeAndRender({ skipTilingPreviewRefresh: true }), isDrawingRef, showDomCursor, showEyedropperDomCursor, resolvedDomCursorPath, currentSize, brushRoundness, brushAngle, brushQuickPanelOpen, brushQuickPanelAnchor, brushQuickPanelHovering, transformContextMenu, selectionContextMenu, freeTransform, pendingSelectionAutoFillPreview, hasSelection, isSelectionMoving, isCreatingSelection, selectionMaskPending, isSelectionContextMenuTool, strokeSplineOverlay: activeSplineOverlay, onCanvasPointerDown: handleCanvasPointerDown, onCanvasPointerMove: handleCanvasPointerMove, onCanvasPointerUp: handleCanvasPointerUp, onCanvasPointerCancel: handleCanvasPointerCancel, onCanvasLostPointerCapture: handleCanvasLostPointerCapture, onCanvasContextMenu: handleCanvasContextMenu, onCanvasDoubleClick: handleCanvasDoubleClick, onCloseBrushQuickPanel: closeBrushQuickPanel, onBrushQuickPanelHoveringChange: setBrushQuickPanelHovering, onCloseTransformContextMenu: closeTransformContextMenu, onCloseSelectionContextMenu: closeSelectionContextMenu, onRunTransformContextAction: runTransformContextAction, onSetTransformModeLock: freeTransform.setModeLock, t } satisfies React.ComponentProps<typeof CanvasSurface>;
+  const canvasSurfaceProps = { containerRef, canvasRef, gpuCanvasRef, tilingPreviewCanvasRef, gradientPreviewCanvasRef, brushCursorRef, eyedropperCursorRef, transformContextMenuRef, width, height, offsetX, offsetY, displayScale, clipPathKey, cursorStyle, viewportStyle, tilingCenterFrameStyle, tilingPreviewActive, gpuDisplayActive, gpuCanvasDisplayWidth, gpuCanvasDisplayHeight, showGpuCanvas, gpuTilingPreviewDisplayActive, tilingPreviewLayout, documentKind, skysphereViewMode, onRequestSkyspherePreviewFrame: () => compositeAndRender({ skipTilingPreviewRefresh: true }), isDrawingRef, showDomCursor, showEyedropperDomCursor, resolvedDomCursorPath, currentSize, brushRoundness, brushAngle, brushQuickPanelOpen, brushQuickPanelAnchor, brushQuickPanelHovering, colorQuickPanelOpen, colorQuickPanelAnchor, colorQuickPanelHovering, transformContextMenu, selectionContextMenu, freeTransform, pendingSelectionAutoFillPreview, hasSelection, isSelectionMoving, isCreatingSelection, selectionMaskPending, isSelectionContextMenuTool, strokeSplineOverlay: activeSplineOverlay, onCanvasPointerDown: handleCanvasPointerDown, onCanvasPointerMove: handleCanvasPointerMove, onCanvasPointerUp: handleCanvasPointerUp, onCanvasPointerCancel: handleCanvasPointerCancel, onCanvasLostPointerCapture: handleCanvasLostPointerCapture, onCanvasContextMenu: handleCanvasContextMenu, onCanvasDoubleClick: handleCanvasDoubleClick, onCloseBrushQuickPanel: closeBrushQuickPanel, onBrushQuickPanelHoveringChange: setBrushQuickPanelHovering, onCloseColorQuickPanel: closeColorQuickPanel, onColorQuickPanelHoveringChange: setColorQuickPanelHovering, onCloseTransformContextMenu: closeTransformContextMenu, onCloseSelectionContextMenu: closeSelectionContextMenu, onRunTransformContextAction: runTransformContextAction, onSetTransformModeLock: freeTransform.setModeLock, t } satisfies React.ComponentProps<typeof CanvasSurface>;
   return <CanvasSurface {...canvasSurfaceProps} />;
 }

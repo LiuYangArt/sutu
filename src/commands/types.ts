@@ -25,12 +25,12 @@ export interface CommandRuntimeState {
   modalActive: boolean;
   paletteActive: boolean;
   target: EventTarget | null;
-  event: KeyboardEvent | null;
+  event: KeyboardEvent | PointerEvent | null;
 }
 
 export interface CommandExecutionContext {
   trigger: CommandTrigger;
-  event: KeyboardEvent | null;
+  event: KeyboardEvent | PointerEvent | null;
   runtimeState: CommandRuntimeState;
   setPaletteOpen: (open: boolean) => void;
 }

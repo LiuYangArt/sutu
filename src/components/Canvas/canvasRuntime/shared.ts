@@ -100,6 +100,8 @@ declare global {
     __canvasFillLayer?: (color: string) => void;
     __canvasClearSelection?: () => void;
     __canvasCopyImage?: () => void | Promise<void>;
+    __canvasOpenColorQuickPanel?: (x: number, y: number) => void;
+    __canvasOpenColorQuickPanelAtLastPointer?: () => void;
     __canvasBeforeSelectionMutation?: () => void;
     __canvasClearLayer?: () => void;
     __getLayerImageData?: (layerId: string) => Promise<string | undefined>;

@@ -3,10 +3,11 @@ import {
   dispatchGlobalContextMenuOpened,
   subscribeGlobalContextMenuOpened,
 } from '@/utils/contextMenuBus';
-import { useSettingsStore } from '@/stores/settings';
 import { useToolStore } from '@/stores/tool';
-import { useRightPointerGestureSession } from './pointerGestureSession';
-import type { TemporaryLassoPointerHandlers } from '../selectionHandlerTypes';
+import {
+  isPointerGestureShortcutBinding,
+  useRightPointerGestureSession,
+} from './pointerGestureSession';
 import {
   SELECTION_CONTEXT_MENU_PADDING,
   SELECTION_CONTEXT_MENU_TOTAL_HEIGHT,
@@ -61,16 +62,14 @@ export function useCanvasUiInteractions({
   handleTouchGesturePointerCancel,
   handleTouchGestureLostPointerCapture,
   canOrbitSkysphere,
-  resolveTemporaryLassoMode,
-  eventToCanvasPoint,
-  beginTemporaryLasso,
-  moveTemporaryLasso,
-  endTemporaryLasso,
-  cancelTemporaryLasso,
-}: UseCanvasUiInteractionsParams & TemporaryLassoPointerHandlers) {
+}: UseCanvasUiInteractionsParams) {
   const [brushQuickPanelOpen, setBrushQuickPanelOpen] = useState(false);
   const [brushQuickPanelAnchor, setBrushQuickPanelAnchor] = useState({ x: 0, y: 0 });
   const [brushQuickPanelHovering, setBrushQuickPanelHovering] = useState(false);
+  const [colorQuickPanelOpen, setColorQuickPanelOpen] = useState(false);
+  const [colorQuickPanelAnchor, setColorQuickPanelAnchor] = useState({ x: 0, y: 0 });
+  const [colorQuickPanelHovering, setColorQuickPanelHovering] = useState(false);
+  const lastPointerClientPosRef = useRef<{ x: number; y: number } | null>(null);
   const [transformContextMenu, setTransformContextMenu] = useState<MenuState>({
     open: false,
     x: 0,
@@ -83,16 +82,15 @@ export function useCanvasUiInteractions({
   });
   const transformContextMenuRef = useRef<HTMLDivElement>(null);
   const currentTool = useToolStore((state) => state.currentTool);
-  const rightClickDragAdjustBrushSizeEnabled = useSettingsStore(
-    (state) => state.general.rightClickDragAdjustBrushSizeEnabled
-  );
-  const rightClickDragAdjustBrushOpacityEnabled = useSettingsStore(
-    (state) => state.general.rightClickDragAdjustBrushOpacityEnabled
-  );
 
   const closeBrushQuickPanel = useCallback(() => {
     setBrushQuickPanelOpen(false);
     setBrushQuickPanelHovering(false);
+  }, []);
+
+  const closeColorQuickPanel = useCallback(() => {
+    setColorQuickPanelOpen(false);
+    setColorQuickPanelHovering(false);
   }, []);
 
   const closeTransformContextMenu = useCallback(() => {
@@ -166,6 +164,16 @@ export function useCanvasUiInteractions({
     setBrushQuickPanelOpen(true);
   }, []);
 
+  const openColorQuickPanel = useCallback((x: number, y: number) => {
+    setColorQuickPanelAnchor({ x, y });
+    setColorQuickPanelOpen(true);
+  }, []);
+
+  const openColorQuickPanelAtLastPointer = useCallback(() => {
+    const pointer = lastPointerClientPosRef.current;
+    openColorQuickPanel(pointer?.x ?? window.innerWidth / 2, pointer?.y ?? window.innerHeight / 2);
+  }, [openColorQuickPanel]);
+
   const openCurrentContextMenu = useCallback(
     (x: number, y: number): void => {
       if (freeTransform.isActive) {
@@ -192,18 +200,37 @@ export function useCanvasUiInteractions({
   const rightPointerGesture = useRightPointerGestureSession({
     canOrbitSkysphere,
     openContextMenu: openCurrentContextMenu,
-    resolveTemporaryLassoMode,
-    eventToCanvasPoint,
-    beginTemporaryLasso,
-    moveTemporaryLasso,
-    endTemporaryLasso,
-    cancelTemporaryLasso,
   });
 
   useEffect(() => {
     if (isBrushQuickPanelTool) return;
     setBrushQuickPanelOpen(false);
   }, [isBrushQuickPanelTool]);
+
+  useEffect(() => {
+    const win = window as Window & {
+      __canvasOpenColorQuickPanel?: (x: number, y: number) => void;
+      __canvasOpenColorQuickPanelAtLastPointer?: () => void;
+    };
+    win.__canvasOpenColorQuickPanel = openColorQuickPanel;
+    win.__canvasOpenColorQuickPanelAtLastPointer = openColorQuickPanelAtLastPointer;
+    return () => {
+      delete win.__canvasOpenColorQuickPanel;
+      delete win.__canvasOpenColorQuickPanelAtLastPointer;
+    };
+  }, [openColorQuickPanel, openColorQuickPanelAtLastPointer]);
+
+  useEffect(() => {
+    const handlePointerTracking = (event: PointerEvent): void => {
+      lastPointerClientPosRef.current = { x: event.clientX, y: event.clientY };
+    };
+    window.addEventListener('pointermove', handlePointerTracking, { passive: true });
+    window.addEventListener('pointerdown', handlePointerTracking, { passive: true });
+    return () => {
+      window.removeEventListener('pointermove', handlePointerTracking);
+      window.removeEventListener('pointerdown', handlePointerTracking);
+    };
+  }, []);
 
   useEffect(() => {
     if (freeTransform.isActive) return;
@@ -246,19 +273,18 @@ export function useCanvasUiInteractions({
         return;
       }
 
-      const temporaryLassoMode = canOrbitSkysphere
-        ? null
-        : (resolveTemporaryLassoMode?.(event) ?? null);
-      const isBrushAdjustTool =
-        (currentTool === 'brush' || currentTool === 'eraser') &&
-        (rightClickDragAdjustBrushSizeEnabled || rightClickDragAdjustBrushOpacityEnabled);
+      const colorQuickPickerGestureActive = isPointerGestureShortcutBinding(
+        'color.openQuickPicker',
+        event
+      );
+      const isBrushAdjustTool = currentTool === 'brush' || currentTool === 'eraser';
       if (
         event.button === 2 &&
         (freeTransform.isActive ||
           isSelectionContextMenuTool ||
           isBrushQuickPanelTool ||
           canOrbitSkysphere ||
-          temporaryLassoMode !== null ||
+          colorQuickPickerGestureActive ||
           isBrushAdjustTool)
       ) {
         event.preventDefault();
@@ -279,11 +305,17 @@ export function useCanvasUiInteractions({
         closeBrushQuickPanel();
       }
 
+      if (colorQuickPanelOpen && event.button === 0) {
+        closeColorQuickPanel();
+      }
+
       handlePointerDown(event);
     },
     [
       brushQuickPanelOpen,
+      colorQuickPanelOpen,
       closeBrushQuickPanel,
+      closeColorQuickPanel,
       closeSelectionContextMenu,
       closeTransformContextMenu,
       canOrbitSkysphere,
@@ -293,9 +325,6 @@ export function useCanvasUiInteractions({
       handleTouchGesturePointerDown,
       isBrushQuickPanelTool,
       isSelectionContextMenuTool,
-      rightClickDragAdjustBrushOpacityEnabled,
-      rightClickDragAdjustBrushSizeEnabled,
-      resolveTemporaryLassoMode,
       rightPointerGesture,
       selectionContextMenu.open,
       transformContextMenu.open,
@@ -393,10 +422,15 @@ export function useCanvasUiInteractions({
     brushQuickPanelAnchor,
     brushQuickPanelHovering,
     setBrushQuickPanelHovering,
+    colorQuickPanelOpen,
+    colorQuickPanelAnchor,
+    colorQuickPanelHovering,
+    setColorQuickPanelHovering,
     transformContextMenu,
     selectionContextMenu,
     transformContextMenuRef,
     closeBrushQuickPanel,
+    closeColorQuickPanel,
     closeTransformContextMenu,
     closeSelectionContextMenu,
     runTransformContextAction,

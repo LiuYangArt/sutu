@@ -1,7 +1,8 @@
 import type React from 'react';
 import { useCallback, useRef } from 'react';
 import { executeCommandById } from '@/commands/runtime';
-import { useSettingsStore } from '@/stores/settings';
+import { pointerEventToBinding } from '@/shortcuts/binding';
+import { useShortcutStore } from '@/shortcuts/store';
 import { useToolStore } from '@/stores/tool';
 import { useViewportStore } from '@/stores/viewport';
 import {
@@ -9,11 +10,6 @@ import {
   countToSliderProgress,
   sliderProgressToValue,
 } from '@/utils/sliderScales';
-import type {
-  CanvasPoint,
-  TemporaryLassoMode,
-  TemporaryLassoPointerHandlers,
-} from '../selectionHandlerTypes';
 import { clampSkyspherePitch } from './skysphereProjection';
 
 const SKYSPHERE_ORBIT_SENSITIVITY = 0.006;
@@ -21,9 +17,10 @@ const BRUSH_ADJUST_SIZE_PROGRESS_SENSITIVITY = 1 / 400;
 const BRUSH_ADJUST_OPACITY_SENSITIVITY = 0.005;
 const BRUSH_ADJUST_SIZE_MIN = 1;
 const BRUSH_ADJUST_SIZE_MAX = 1000;
+const RIGHT_POINTER_DRAG_THRESHOLD_PX = 10;
 
 type RightPointerGestureOutcome = 'none' | 'click' | 'drag';
-type RightPointerDragAction = 'skysphereOrbit' | 'temporaryLasso' | 'brushParameterAdjust';
+type RightPointerDragAction = 'skysphereOrbit' | 'brushParameterAdjust';
 
 interface RightPointerGestureSession {
   pointerId: number;
@@ -34,8 +31,6 @@ interface RightPointerGestureSession {
   movedBeyondClickTolerance: boolean;
   dragging: boolean;
   dragAction: RightPointerDragAction | null;
-  lassoMode: TemporaryLassoMode | null;
-  startCanvasPoint: CanvasPoint | null;
   startSize: number;
   startOpacity: number;
 }
@@ -50,6 +45,26 @@ export function isSkysphereOrbitPointerGestureAvailable(): boolean {
 
 export function dispatchPointerGestureCommand(commandId: string): boolean {
   return executeCommandById(commandId, 'pointerGesture');
+}
+
+export function isPointerGestureShortcutBinding(
+  commandId: string,
+  event: PointerEvent | React.PointerEvent<HTMLDivElement>
+): boolean {
+  const nativeEvent = 'nativeEvent' in event ? event.nativeEvent : event;
+  const binding = pointerEventToBinding(nativeEvent);
+  if (!binding) return false;
+  const commandIds = useShortcutStore.getState().commandIdsByBinding[binding] ?? [];
+  return commandIds.includes(commandId);
+}
+
+export function dispatchPointerGestureShortcut(
+  commandId: string,
+  event: PointerEvent | React.PointerEvent<HTMLDivElement>
+): boolean {
+  const nativeEvent = 'nativeEvent' in event ? event.nativeEvent : event;
+  if (!isPointerGestureShortcutBinding(commandId, event)) return false;
+  return executeCommandById(commandId, 'pointerGesture', nativeEvent);
 }
 
 export function rotateSkysphereCameraByClientDelta(deltaX: number, deltaY: number): void {
@@ -77,49 +92,17 @@ export function calculateBrushSizeFromRightDragDelta(startSize: number, deltaX: 
   );
 }
 
-export function useRightPointerGestureSession(
-  params: {
-    canOrbitSkysphere: boolean;
-    openContextMenu: (x: number, y: number) => void;
-  } & TemporaryLassoPointerHandlers
-) {
-  const {
-    canOrbitSkysphere,
-    openContextMenu,
-    resolveTemporaryLassoMode,
-    eventToCanvasPoint,
-    beginTemporaryLasso,
-    moveTemporaryLasso,
-    endTemporaryLasso,
-    cancelTemporaryLasso,
-  } = params;
+export function useRightPointerGestureSession(params: {
+  canOrbitSkysphere: boolean;
+  openContextMenu: (x: number, y: number) => void;
+}) {
+  const { canOrbitSkysphere, openContextMenu } = params;
   const sessionRef = useRef<RightPointerGestureSession | null>(null);
   const suppressContextMenuRef = useRef(false);
-
-  const startTemporaryLasso = useCallback(
-    (session: RightPointerGestureSession, event: React.PointerEvent<HTMLDivElement>): boolean => {
-      const mode = session.lassoMode ?? resolveTemporaryLassoMode?.(event) ?? null;
-      const point = session.startCanvasPoint ?? eventToCanvasPoint?.(event) ?? null;
-      if (!mode || !point || !beginTemporaryLasso) return false;
-      if (!beginTemporaryLasso(point, mode, event)) return false;
-      session.dragging = true;
-      session.dragAction = 'temporaryLasso';
-      session.lassoMode = mode;
-      suppressContextMenuRef.current = true;
-      return true;
-    },
-    [beginTemporaryLasso, eventToCanvasPoint, resolveTemporaryLassoMode]
-  );
 
   const startBrushParameterAdjust = useCallback((session: RightPointerGestureSession): boolean => {
     const toolState = useToolStore.getState();
     if (toolState.currentTool !== 'brush' && toolState.currentTool !== 'eraser') return false;
-
-    const { rightClickDragAdjustBrushSizeEnabled, rightClickDragAdjustBrushOpacityEnabled } =
-      useSettingsStore.getState().general;
-    if (!rightClickDragAdjustBrushSizeEnabled && !rightClickDragAdjustBrushOpacityEnabled) {
-      return false;
-    }
 
     session.startSize = toolState.getCurrentSize();
     session.startOpacity = toolState.brushOpacity;
@@ -134,46 +117,30 @@ export function useRightPointerGestureSession(
       const deltaX = event.clientX - session.startClientX;
       const deltaY = event.clientY - session.startClientY;
       const toolStore = useToolStore.getState();
-      const { rightClickDragAdjustBrushSizeEnabled, rightClickDragAdjustBrushOpacityEnabled } =
-        useSettingsStore.getState().general;
-
-      if (rightClickDragAdjustBrushSizeEnabled) {
-        toolStore.setCurrentSize(calculateBrushSizeFromRightDragDelta(session.startSize, deltaX));
-      }
-      if (rightClickDragAdjustBrushOpacityEnabled) {
-        toolStore.setBrushOpacity(session.startOpacity - deltaY * BRUSH_ADJUST_OPACITY_SENSITIVITY);
-      }
+      toolStore.setCurrentSize(calculateBrushSizeFromRightDragDelta(session.startSize, deltaX));
+      toolStore.setBrushOpacity(session.startOpacity - deltaY * BRUSH_ADJUST_OPACITY_SENSITIVITY);
       suppressContextMenuRef.current = true;
     },
     []
   );
 
-  const begin = useCallback(
-    (event: React.PointerEvent<HTMLDivElement>): boolean => {
-      if (event.button !== 2) return false;
-      const lassoMode = canOrbitSkysphere ? null : (resolveTemporaryLassoMode?.(event) ?? null);
-      const session: RightPointerGestureSession = {
-        pointerId: event.pointerId,
-        startClientX: event.clientX,
-        startClientY: event.clientY,
-        latestClientX: event.clientX,
-        latestClientY: event.clientY,
-        movedBeyondClickTolerance: false,
-        dragging: false,
-        dragAction: null,
-        lassoMode,
-        startCanvasPoint: lassoMode ? (eventToCanvasPoint?.(event) ?? null) : null,
-        startSize: 0,
-        startOpacity: 1,
-      };
-      sessionRef.current = session;
-      if (lassoMode === 'polygonal') {
-        startTemporaryLasso(session, event);
-      }
-      return true;
-    },
-    [canOrbitSkysphere, eventToCanvasPoint, resolveTemporaryLassoMode, startTemporaryLasso]
-  );
+  const begin = useCallback((event: React.PointerEvent<HTMLDivElement>): boolean => {
+    if (event.button !== 2) return false;
+    const session: RightPointerGestureSession = {
+      pointerId: event.pointerId,
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      latestClientX: event.clientX,
+      latestClientY: event.clientY,
+      movedBeyondClickTolerance: false,
+      dragging: false,
+      dragAction: null,
+      startSize: 0,
+      startOpacity: 1,
+    };
+    sessionRef.current = session;
+    return true;
+  }, []);
 
   const move = useCallback(
     (event: React.PointerEvent<HTMLDivElement>): boolean => {
@@ -183,14 +150,13 @@ export function useRightPointerGestureSession(
         { x: event.clientX, y: event.clientY },
         { x: session.startClientX, y: session.startClientY }
       );
-      const clickTolerancePx = useSettingsStore.getState().general.rightClickDragThresholdPx;
-      if (!session.movedBeyondClickTolerance && distance > clickTolerancePx) {
+      if (!session.movedBeyondClickTolerance && distance > RIGHT_POINTER_DRAG_THRESHOLD_PX) {
         session.movedBeyondClickTolerance = true;
         if (canOrbitSkysphere && dispatchPointerGestureCommand('view.skysphereOrbit')) {
           session.dragging = true;
           session.dragAction = 'skysphereOrbit';
         } else if (!session.dragging) {
-          startBrushParameterAdjust(session) || startTemporaryLasso(session, event);
+          startBrushParameterAdjust(session);
         }
       }
       if (session.dragAction === 'skysphereOrbit') {
@@ -201,25 +167,12 @@ export function useRightPointerGestureSession(
         suppressContextMenuRef.current = true;
       } else if (session.dragAction === 'brushParameterAdjust') {
         updateBrushParameterAdjust(session, event);
-      } else if (session.dragAction === 'temporaryLasso') {
-        const point = eventToCanvasPoint?.(event) ?? null;
-        if (point) {
-          moveTemporaryLasso?.(point, event);
-        }
-        suppressContextMenuRef.current = true;
       }
       session.latestClientX = event.clientX;
       session.latestClientY = event.clientY;
       return session.dragging;
     },
-    [
-      canOrbitSkysphere,
-      eventToCanvasPoint,
-      moveTemporaryLasso,
-      startBrushParameterAdjust,
-      startTemporaryLasso,
-      updateBrushParameterAdjust,
-    ]
+    [canOrbitSkysphere, startBrushParameterAdjust, updateBrushParameterAdjust]
   );
 
   const end = useCallback(
@@ -227,20 +180,15 @@ export function useRightPointerGestureSession(
       const session = sessionRef.current;
       if (!session || session.pointerId !== event.pointerId) return 'none';
       sessionRef.current = null;
-      if (session.dragAction === 'temporaryLasso') {
-        const point = eventToCanvasPoint?.(event) ?? null;
-        if (point) {
-          endTemporaryLasso?.(point, event);
-        }
-        suppressContextMenuRef.current = true;
-        return 'drag';
-      }
       if (session.dragging) {
         suppressContextMenuRef.current = true;
         return 'drag';
       }
       if (!session.movedBeyondClickTolerance) {
         suppressContextMenuRef.current = true;
+        if (dispatchPointerGestureShortcut('color.openQuickPicker', event)) {
+          return 'click';
+        }
         if (dispatchPointerGestureCommand('canvas.contextMenu')) {
           openContextMenu(event.clientX, event.clientY);
         }
@@ -248,26 +196,18 @@ export function useRightPointerGestureSession(
       }
       return 'none';
     },
-    [endTemporaryLasso, eventToCanvasPoint, openContextMenu]
+    [openContextMenu]
   );
 
-  const cancel = useCallback(
-    (pointerId: number): boolean => {
-      const session = sessionRef.current;
-      if (!session || session.pointerId !== pointerId) return false;
-      sessionRef.current = null;
-      if (session.dragAction === 'temporaryLasso') {
-        cancelTemporaryLasso?.();
-        suppressContextMenuRef.current = true;
-        return true;
-      }
-      if (session.dragging) {
-        suppressContextMenuRef.current = true;
-      }
-      return session.dragging;
-    },
-    [cancelTemporaryLasso]
-  );
+  const cancel = useCallback((pointerId: number): boolean => {
+    const session = sessionRef.current;
+    if (!session || session.pointerId !== pointerId) return false;
+    sessionRef.current = null;
+    if (session.dragging) {
+      suppressContextMenuRef.current = true;
+    }
+    return session.dragging;
+  }, []);
 
   const consumeSuppressContextMenu = useCallback((): boolean => {
     const suppress = suppressContextMenuRef.current;

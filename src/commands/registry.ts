@@ -20,6 +20,8 @@ type CommandWindow = Window & {
   __toggleBrushLibrary?: () => void;
   __openBrushLibrary?: () => void;
   __toggleDebugPanel?: () => void;
+  __canvasOpenColorQuickPanel?: (x: number, y: number) => void;
+  __canvasOpenColorQuickPanelAtLastPointer?: () => void;
   __canvasFillLayer?: (color: string) => void;
   __canvasClearSelection?: () => void;
   __canvasRemoveLayer?: (id: string) => void;
@@ -526,6 +528,23 @@ const commandDefinitions: CommandDefinition[] = [
     defaultBindings: { windows: ['Ctrl+T', 'Ctrl+Alt+T'], mac: ['Meta+T'] },
     run: () => {
       getCommandWindow().__canvasOpenFreeTransform?.();
+    },
+  },
+  {
+    id: 'color.openQuickPicker',
+    titleKey: 'commands.color.openQuickPicker',
+    category: 'tool',
+    contexts: ['tool'],
+    visibility: 'user',
+    defaultBindings: { windows: ['Shift+MouseRight'], mac: [] },
+    run: (ctx) => {
+      const event = ctx.event;
+      const win = getCommandWindow();
+      if (event && 'clientX' in event && 'clientY' in event) {
+        win.__canvasOpenColorQuickPanel?.(event.clientX, event.clientY);
+        return;
+      }
+      win.__canvasOpenColorQuickPanelAtLastPointer?.();
     },
   },
   {

@@ -1,0 +1,21 @@
+.color-quick-panel {
+  width: 316px;
+  height: auto;
+  min-width: 316px;
+  min-height: 0;
+  max-width: calc(100vw - 24px);
+  resize: none;
+}
+
+.color-quick-panel .color-panel {
+  width: 100%;
+  padding: 8px;
+}
+
+.color-quick-panel .color-action-btn,
+.color-quick-panel .recent-swatch-slot,
+.color-quick-panel .main-color-swatch,
+.color-quick-panel .saturation-wrapper,
+.color-quick-panel .hue-wrapper {
+  cursor: pointer;
+}

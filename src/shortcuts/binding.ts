@@ -30,6 +30,18 @@ function normalizeKeyToken(token: string): string | null {
   if (lower === 'del' || lower === 'delete') return 'Delete';
   if (lower === 'backspace') return 'Backspace';
   if (lower === 'space' || lower === 'spacebar') return 'Space';
+  if (
+    lower === 'mouseright' ||
+    lower === 'mouse-right' ||
+    lower === 'mouse right' ||
+    lower === 'rightmouse' ||
+    lower === 'right-click' ||
+    lower === 'rightclick' ||
+    lower === 'rightbutton' ||
+    lower === 'mouse2'
+  ) {
+    return 'MouseRight';
+  }
   if (trimmed === '[' || lower === 'bracketleft') return '[';
   if (trimmed === ']' || lower === 'bracketright') return ']';
   if (/^f([1-9]|1\d|2[0-4])$/i.test(trimmed)) {
@@ -119,6 +131,18 @@ export function keyboardEventToBinding(event: KeyboardEvent): string | null {
   return composeBinding(modifiers, key);
 }
 
+export function pointerEventToBinding(event: PointerEvent): string | null {
+  if (event.button !== 2) return null;
+
+  const modifiers = new Set<ModifierToken>();
+  if (event.ctrlKey) modifiers.add('Ctrl');
+  if (event.metaKey) modifiers.add('Meta');
+  if (event.altKey) modifiers.add('Alt');
+  if (event.shiftKey) modifiers.add('Shift');
+
+  return composeBinding(modifiers, 'MouseRight');
+}
+
 export function uniqueNormalizedBindings(bindings: string[]): string[] {
   const next: string[] = [];
   const seen = new Set<string>();
@@ -144,6 +168,7 @@ function mapModifierForDisplay(token: ModifierToken, platform: ShortcutPlatform)
 function mapKeyForDisplay(token: string): string {
   if (token === 'Escape') return 'Esc';
   if (token === 'Space') return 'Space';
+  if (token === 'MouseRight') return 'Mouse Right';
   return token;
 }
 

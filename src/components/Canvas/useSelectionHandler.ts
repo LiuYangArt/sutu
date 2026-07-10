@@ -35,8 +35,8 @@ import {
   LASSO_HOLD_STATIONARY_RADIUS_PX,
   isAltKey,
   isSelectionTool,
+  type LassoCreationMode,
   type SelectionHandlerResult,
-  type TemporaryLassoMode,
   type UseSelectionHandlerProps,
 } from './selectionHandlerTypes';
 
@@ -79,7 +79,6 @@ export function useSelectionHandler({
   const polygonalDragStartRef = useRef<SelectionPoint | null>(null);
   const isAltDragFreehandRef = useRef(false);
   const isMouseDownRef = useRef(false);
-  const temporaryLassoModeRef = useRef<TemporaryLassoMode | null>(null);
   const lassoHoldDetectorRef = useRef(
     createHoldDetector({
       holdDurationMs: splineHoldDurationMs,
@@ -143,7 +142,6 @@ export function useSelectionHandler({
       hasDraggedRef.current = false;
       startedOnSelectionRef.current = false;
       marqueeResizePointRef.current = null;
-      temporaryLassoModeRef.current = null;
     },
     [resetLassoHoldTracking]
   );
@@ -339,7 +337,7 @@ export function useSelectionHandler({
   }, []);
 
   const isLassoCreationActive = useCallback((): boolean => {
-    return currentToolRef.current === 'lasso' || temporaryLassoModeRef.current !== null;
+    return currentToolRef.current === 'lasso';
   }, []);
 
   const triggerLassoHoldConversion = useCallback((): void => {
@@ -544,7 +542,7 @@ export function useSelectionHandler({
       if (isAltKey(e.code)) {
         const tool = currentToolRef.current;
         // 选区工具下阻止 Alt 默认行为，避免 Windows 抢占菜单焦点。
-        if (isSelectionTool(tool) || temporaryLassoModeRef.current !== null) {
+        if (isSelectionTool(tool)) {
           e.preventDefault();
         }
         // When Alt is pressed during lasso selection, anchor current position
@@ -586,7 +584,7 @@ export function useSelectionHandler({
       }
       if (isAltKey(e.code)) {
         const tool = currentToolRef.current;
-        if (isSelectionTool(tool) || temporaryLassoModeRef.current !== null) {
+        if (isSelectionTool(tool)) {
           e.preventDefault();
         }
         // When releasing Alt during lasso selection:
@@ -656,15 +654,15 @@ export function useSelectionHandler({
   }, [commitCreationIfNeeded, currentTool, isLassoSplineEditing]);
 
   // Effective lasso mode: Alt pressed = polygonal, otherwise freehand
-  const effectiveLassoMode = altPressed ? 'polygonal' : 'freehand';
+  const effectiveLassoMode: LassoCreationMode = altPressed ? 'polygonal' : 'freehand';
 
   const handleSelectionPointerDown = useCallback(
     (canvasX: number, canvasY: number, e: PointerEvent | React.PointerEvent): boolean => {
-      if (!isSelectionToolActive && temporaryLassoModeRef.current === null) return false;
+      if (!isSelectionToolActive) return false;
       if (isLassoSplineEditing()) return true;
 
       isMouseDownRef.current = true;
-      const isAltPressed = temporaryLassoModeRef.current === 'polygonal' || e.altKey;
+      const isAltPressed = e.altKey;
       const point = createSelectionPoint(canvasX, canvasY, isAltPressed ? 'polygonal' : 'freehand');
 
       hasDraggedRef.current = false;
@@ -782,7 +780,7 @@ export function useSelectionHandler({
         marqueeResizePointRef.current = point;
         updateCreationRect(startPoint, point);
       } else if (isLassoCreationActive()) {
-        const isAltMode = temporaryLassoModeRef.current === 'polygonal' || altPressedRef.current;
+        const isAltMode = altPressedRef.current;
         if (isAltMode) {
           if (isMouseDownRef.current) {
             if (isAltDragFreehandRef.current) {
@@ -883,7 +881,7 @@ export function useSelectionHandler({
 
       // For lasso tool in polygonal mode (Alt pressed), don't commit yet
       // User needs to release Alt to finish (handled in handleKeyUp)
-      const isAltLassoMode = temporaryLassoModeRef.current === 'polygonal' || altPressed;
+      const isAltLassoMode = altPressed;
       if (isLassoCreationActive() && isAltLassoMode) {
         // Add the point as a vertex
         addCreationPoint({ ...point, type: 'polygonal' });
@@ -912,54 +910,6 @@ export function useSelectionHandler({
     ]
   );
 
-  const beginTemporaryLasso = useCallback(
-    (
-      canvasX: number,
-      canvasY: number,
-      mode: TemporaryLassoMode,
-      e: PointerEvent | React.PointerEvent
-    ): boolean => {
-      temporaryLassoModeRef.current = mode;
-      prevAltRef.current = mode === 'polygonal';
-      altPressedRef.current = mode === 'polygonal';
-      setAltPressed(mode === 'polygonal');
-      return handleSelectionPointerDown(canvasX, canvasY, {
-        altKey: mode === 'polygonal',
-        shiftKey: e.shiftKey,
-        ctrlKey: e.ctrlKey,
-        clientX: e.clientX,
-        clientY: e.clientY,
-      } as PointerEvent | React.PointerEvent);
-    },
-    [handleSelectionPointerDown]
-  );
-
-  const moveTemporaryLasso = useCallback(
-    (canvasX: number, canvasY: number, e: PointerEvent | React.PointerEvent): void => {
-      if (temporaryLassoModeRef.current === null) return;
-      handleSelectionPointerMove(canvasX, canvasY, e);
-    },
-    [handleSelectionPointerMove]
-  );
-
-  const endTemporaryLasso = useCallback(
-    (canvasX: number, canvasY: number): void => {
-      const mode = temporaryLassoModeRef.current;
-      if (mode === null) return;
-      handleSelectionPointerUp(canvasX, canvasY);
-      if (mode === 'freehand') {
-        temporaryLassoModeRef.current = null;
-      }
-    },
-    [handleSelectionPointerUp]
-  );
-
-  const cancelTemporaryLasso = useCallback((): void => {
-    if (temporaryLassoModeRef.current === null) return;
-    resetGestureRefs();
-    resetModifierState();
-  }, [resetGestureRefs, resetModifierState]);
-
   const handleSelectionDoubleClick = useCallback(
     (_canvasX: number, _canvasY: number): void => {
       if (isLassoSplineEditing()) {
@@ -977,10 +927,6 @@ export function useSelectionHandler({
     handleSelectionPointerDown,
     handleSelectionPointerMove,
     handleSelectionPointerUp,
-    beginTemporaryLasso,
-    moveTemporaryLasso,
-    endTemporaryLasso,
-    cancelTemporaryLasso,
     handleSelectionDoubleClick,
     isSelectionToolActive,
     isCreatingSelection: isCreating,

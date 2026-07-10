@@ -103,8 +103,6 @@ const settingsState = vi.hoisted(() => ({
     webDraftAutosaveIntervalSeconds: 10,
     language: 'en-US',
     languageMode: 'manual',
-    rightClickDragAdjustBrushSizeEnabled: true,
-    rightClickDragAdjustBrushOpacityEnabled: true,
   },
   setNewFileLastUsed: vi.fn(),
   syncSettingsPanelOpen: vi.fn(),
