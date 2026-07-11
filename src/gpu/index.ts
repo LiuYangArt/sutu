@@ -76,6 +76,8 @@ export type {
   GpuStrokeHistoryApplyPayload,
   GpuStrokeHistoryStats,
   GpuStrokeHistoryTileApplyItem,
+  GpuStrokeHistoryTileSnapshot,
+  GpuStrokeHistoryTileSnapshotItem,
 } from './layers/GpuStrokeHistoryStore';
 export {
   clampResidencyBudgetBytes,

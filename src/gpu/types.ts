@@ -203,6 +203,8 @@ export interface GpuTransformRenderParams {
   sourceEdgePaddingPx: number;
   clampSourceSamplingToBounds: boolean;
   moveSourceSelectionAndHole?: boolean;
+  sampleSelectionMaskAtSource?: boolean;
+  skipDestinationPaste?: boolean;
   sourceBounds: Rect | null;
   quad: readonly [number, number, number, number, number, number, number, number];
   cells: GpuTransformCell[];

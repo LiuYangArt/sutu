@@ -117,6 +117,8 @@ export interface TransformUniformWriteArgs {
   sourceEdgePaddingPx: number;
   clampSourceSamplingToBounds: boolean;
   moveSourceSelectionAndHole: boolean;
+  sampleSelectionMaskAtSource: boolean;
+  skipDestinationPaste: boolean;
   inverseMatrix:
     | readonly [number, number, number, number, number, number, number, number, number]
     | undefined;
@@ -467,6 +469,8 @@ export function renderTransformCompositePass(args: {
       sourceEdgePaddingPx: transform.sourceEdgePaddingPx,
       clampSourceSamplingToBounds: transform.clampSourceSamplingToBounds,
       moveSourceSelectionAndHole: transform.moveSourceSelectionAndHole ?? false,
+      sampleSelectionMaskAtSource: transform.sampleSelectionMaskAtSource ?? false,
+      skipDestinationPaste: transform.skipDestinationPaste ?? false,
       inverseMatrix: cell.inverseMatrix,
       destinationQuad: cell.destinationQuad,
       quality: transform.quality,

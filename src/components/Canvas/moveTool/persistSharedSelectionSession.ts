@@ -3,6 +3,7 @@ import {
   upsertFloatingSelectionSession,
 } from '@/stores/floatingSelectionSession';
 import { useSelectionStore } from '@/stores/selection';
+import type { GpuStrokeHistoryTileSnapshot } from '@/gpu';
 import { readCanvasImageData, type SelectionPreviewData } from '../moveToolSelectionPreview';
 import {
   estimateCanvasBytes,
@@ -14,6 +15,7 @@ interface PersistSharedSelectionSessionArgs {
   sessionId: string;
   layerId: string;
   selectionMask: ImageData;
+  localMask?: ImageData | null;
   baseCanvas: HTMLCanvasElement;
   selection: SelectionPreviewData;
   sourceId?: string | null;
@@ -21,19 +23,22 @@ interface PersistSharedSelectionSessionArgs {
   offsetY: number;
   width: number;
   height: number;
+  lastDestBeforeTiles?: GpuStrokeHistoryTileSnapshot | null;
 }
 
 export function persistSharedSelectionSession({
   sessionId,
   layerId,
   selection,
+  localMask: providedLocalMask = null,
   sourceId = null,
   offsetX,
   offsetY,
   width,
   height,
+  lastDestBeforeTiles = null,
 }: PersistSharedSelectionSessionArgs): boolean {
-  const localMask = readCanvasImageData(selection.maskCanvas);
+  const localMask = readCanvasImageData(selection.maskCanvas) ?? providedLocalMask;
   if (!localMask) {
     clearFloatingSelectionSession();
     return false;
@@ -59,6 +64,7 @@ export function persistSharedSelectionSession({
     canvasWidth: width,
     canvasHeight: height,
     revision,
+    lastDestBeforeTiles,
   });
   logMoveSelectionPerfDiag('floating-session-upsert', {
     sessionId,

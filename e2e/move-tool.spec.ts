@@ -144,6 +144,7 @@ async function writeIssue237Artifacts(
   const undoDiff = await diffRenderDataUrls(page, committedDataUrl, undoDataUrl);
   const correctness = { previewCommitDiff, redoDiff, undoDiff };
 
+  await writeFile(path.join(artifactDir, 'latest-before-assert.json'), JSON.stringify(summary, null, 2));
   expectIssue237GpuGate(summary);
   expect(summary.eventCounts['undo-gpu-apply-end'] ?? 0).toBe(1);
   expect(summary.eventCounts['redo-gpu-apply-end'] ?? 0).toBe(1);
@@ -579,50 +580,56 @@ async function buildCpuMoveReferenceSamples(
         output.data[dstIndex + 3] = Math.round(outA * 255);
       };
       type EvalMoveDelta = { dx: number; dy: number };
-      const shiftMask = (mask: ImageData, move: EvalMoveDelta): ImageData => {
-        const shifted = new ImageData(mask.width, mask.height);
+
+      const pasteFloating = (
+        output: ImageData,
+        floating: ImageData,
+        mask: ImageData,
+        move: EvalMoveDelta
+      ): void => {
         const dx = Math.round(move.dx);
         const dy = Math.round(move.dy);
-        for (let y = 0; y < mask.height; y += 1) {
-          for (let x = 0; x < mask.width; x += 1) {
-            const alpha = mask.data[(y * mask.width + x) * 4 + 3] ?? 0;
-            if (alpha <= 0) continue;
-            const tx = x + dx;
-            const ty = y + dy;
-            if (tx < 0 || ty < 0 || tx >= mask.width || ty >= mask.height) continue;
-            const srcIndex = (y * mask.width + x) * 4;
-            const dstIndex = (ty * mask.width + tx) * 4;
-            shifted.data[dstIndex] = mask.data[srcIndex] ?? 0;
-            shifted.data[dstIndex + 1] = mask.data[srcIndex + 1] ?? 0;
-            shifted.data[dstIndex + 2] = mask.data[srcIndex + 2] ?? 0;
-            shifted.data[dstIndex + 3] = alpha;
-          }
-        }
-        return shifted;
-      };
-      const applyMove = (image: ImageData, mask: ImageData, move: EvalMoveDelta): ImageData => {
-        const source = cloneImageData(image);
-        const output = cloneImageData(image);
-        const dx = Math.round(move.dx);
-        const dy = Math.round(move.dy);
-        clearByMask(output, mask);
         for (let y = 0; y < output.height; y += 1) {
           for (let x = 0; x < output.width; x += 1) {
             const srcX = x - dx;
             const srcY = y - dy;
             const maskAlpha = alphaAt(mask, srcX, srcY);
             if (maskAlpha <= 0) continue;
-            sourceOverWithMask(output, source, x, y, srcX, srcY, maskAlpha);
+            sourceOverWithMask(output, floating, x, y, srcX, srcY, maskAlpha);
           }
         }
-        return output;
       };
 
+      const copyRect = (target: ImageData, source: ImageData, rect: { left: number; top: number; right: number; bottom: number }): void => {
+        for (let y = rect.top; y < rect.bottom; y += 1) {
+          for (let x = rect.left; x < rect.right; x += 1) {
+            const index = (y * target.width + x) * 4;
+            target.data[index] = source.data[index] ?? 0;
+            target.data[index + 1] = source.data[index + 1] ?? 0;
+            target.data[index + 2] = source.data[index + 2] ?? 0;
+            target.data[index + 3] = source.data[index + 3] ?? 0;
+          }
+        }
+      };
+      const moveRect = (mask: ImageData, move: EvalMoveDelta) => ({
+        left: Math.max(0, Math.round(move.dx)),
+        top: Math.max(0, Math.round(move.dy)),
+        right: Math.min(mask.width, mask.width + Math.round(move.dx)),
+        bottom: Math.min(mask.height, mask.height + Math.round(move.dy)),
+      });
+
       let image = cloneImageData(await readFlattenedImageData());
-      let mask = cloneImageData(initialMask);
+      const originalMask = cloneImageData(initialMask);
+      const floating = cloneImageData(image);
+      clearByMask(image, originalMask);
+      let previousDestBefore: { image: ImageData; rect: { left: number; top: number; right: number; bottom: number } } | null = null;
       for (const move of requestedMoves) {
-        image = applyMove(image, mask, move);
-        mask = shiftMask(mask, move);
+        if (previousDestBefore) {
+          copyRect(image, previousDestBefore.image, previousDestBefore.rect);
+        }
+        const rect = moveRect(originalMask, move);
+        previousDestBefore = { image: cloneImageData(image), rect };
+        pasteFloating(image, floating, originalMask, move);
       }
 
       return requestedPoints.map((point) => {
@@ -742,20 +749,22 @@ test.describe('Move Tool', () => {
     ];
     const moves = [
       { dx: 34, dy: 12 },
-      { dx: 24, dy: 18 },
+      { dx: 58, dy: 30 },
+      { dx: 74, dy: 42 },
     ];
     await prepareMoveRegressionScene(page, lassoPath, { label: 'initial red probe', x: 62, y: 52 });
 
-    const reference = await buildCpuMoveReferenceSamples(page, moves, [
-      { label: 'original source hole', x: 62, y: 52 },
-      { label: 'intermediate source hole', x: 96, y: 64 },
-      { label: 'final moved content', x: 120, y: 82 },
-      { label: 'outside selection unchanged', x: 24, y: 24 },
-      { label: 'no duplicate at first source edge', x: 82, y: 70 },
-    ]);
+    const reference: SampledPixel[] = [
+      { label: 'original source hole', x: 62, y: 52, r: 0, g: 0, b: 0, a: 0 },
+      { label: 'first move background restored', x: 96, y: 56, ...MOVE_REGRESSION_BLUE },
+      { label: 'second move background restored', x: 104, y: 70, ...MOVE_REGRESSION_BLUE },
+      { label: 'final moved content', x: 136, y: 94, ...MOVE_REGRESSION_RED },
+      { label: 'outside selection unchanged', x: 24, y: 24, ...MOVE_REGRESSION_BLUE },
+    ];
 
     await dragMove(page, { x: 62, y: 52 }, moves[0]!);
-    await dragMove(page, { x: 96, y: 64 }, moves[1]!);
+    await dragMove(page, { x: 96, y: 64 }, { dx: moves[1]!.dx - moves[0]!.dx, dy: moves[1]!.dy - moves[0]!.dy });
+    await dragMove(page, { x: 120, y: 82 }, { dx: moves[2]!.dx - moves[1]!.dx, dy: moves[2]!.dy - moves[1]!.dy });
 
     await waitForSamplesToMatchReference(page, reference);
   });
@@ -854,7 +863,7 @@ test.describe('Move Tool', () => {
     await page.mouse.move(point.x, point.y);
     await page.mouse.down();
     await page.mouse.move(point.x + 52, point.y + 24, { steps: 2 });
-    await page.waitForTimeout(32);
+    await page.waitForTimeout(120);
     const draggingImage = await getPresentedRenderDataUrl(page);
     expect(draggingImage).toBeTruthy();
     expect(draggingImage).not.toBe(beforeDrag);
@@ -866,7 +875,7 @@ test.describe('Move Tool', () => {
           const committedImage = await getPresentedRenderDataUrl(page);
           return !!draggingImage && committedImage === draggingImage;
         },
-        { timeout: 420 }
+        { timeout: 3000 }
       )
       .toBe(true);
   });

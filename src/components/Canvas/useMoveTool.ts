@@ -6,7 +6,6 @@ import { useSelectionStore, type SelectionSnapshot } from '@/stores/selection';
 import { useSelectionMovePreviewStore } from '@/stores/selectionMovePreview';
 import {
   clearFloatingSelectionSession,
-  finalizeFloatingSelectionSession as finalizeFloatingSelectionSessionStore,
   hasFloatingSelectionSession as hasFloatingSelectionSessionStore,
 } from '@/stores/floatingSelectionSession';
 import { LayerRenderer } from '@/utils/layerRenderer';
@@ -32,7 +31,10 @@ import type {
   PrepareMoveSelectionGpuPreviewParams,
   RenderMoveSelectionGpuPreviewParams,
 } from './canvasRuntime/useCanvasGpuMovePreviewPipeline';
+import { finalizeMoveFloatingSelectionSession } from './moveTool/finalizeMoveFloatingSelectionSession';
+import { getMoveSessionPreviousDestBeforeTiles } from './moveTool/gpuRepositionSession';
 import { persistSharedSelectionSession } from './moveTool/persistSharedSelectionSession';
+import { resolveMoveGpuSelectionMask } from './moveTool/resolveMoveGpuSelectionMask';
 import {
   estimateCanvasBytes,
   logMoveSelectionPerfDiag,
@@ -141,6 +143,7 @@ interface MoveSession {
   gpuReady: boolean;
   usesSharedSelectionSession: boolean;
   sharedGpuSourceId: string | null;
+  previousDestBeforeTiles: CommitMoveSelectionGpuParams['previousDestBeforeTiles'];
 }
 
 let nextMoveSessionId = 1;
@@ -443,6 +446,7 @@ export function useMoveTool({
                 sessionId: session.sessionId,
                 dx: session.deltaX,
                 dy: session.deltaY,
+                previousDestBeforeTiles: session.previousDestBeforeTiles,
               }) ?? null;
             logMoveSelectionPerfPhaseEnd('history-capture-end', historyCaptureStartedAt, {
               sessionId: session.sessionId,
@@ -467,6 +471,7 @@ export function useMoveTool({
             height
           );
           useSelectionMovePreviewStore.getState().clearPreview(session.sessionId);
+
           if (!gpuCommit) {
             renderSelectionPreview({
               ctx: session.layerCtx,
@@ -479,13 +484,15 @@ export function useMoveTool({
               clipRect: null,
             });
           }
-          const committedSelectionMask = selectionStore.selectionMask;
+          const committedSelectionMask =
+            session.selectionBefore?.selectionMask ?? selectionStore.selectionMask;
           if (committedSelectionMask) {
             const persistedGpuSourceId = session.gpuSourceId;
             persistSharedSelectionSession({
               sessionId: session.sessionId,
               layerId: session.layerId,
               selectionMask: committedSelectionMask,
+              localMask: session.selectionBefore?.selectionMask,
               baseCanvas: session.sourceCanvas,
               selection: session.selectionData,
               sourceId: persistedGpuSourceId,
@@ -493,6 +500,7 @@ export function useMoveTool({
               offsetY: session.deltaY,
               width,
               height,
+              lastDestBeforeTiles: gpuCommit?.destBeforeTiles ?? null,
             });
 
             if (persistedGpuSourceId) {
@@ -666,6 +674,7 @@ export function useMoveTool({
         gpuReady: false,
         usesSharedSelectionSession: false,
         sharedGpuSourceId: null,
+        previousDestBeforeTiles: null,
       };
 
       const selectionSession = prepareSelectionMoveSession({
@@ -691,6 +700,7 @@ export function useMoveTool({
         session.selectionBefore = selectionSession.selectionBefore;
         session.usesSharedSelectionSession = selectionSession.usesSharedSelectionSession;
         session.sharedGpuSourceId = selectionSession.sharedGpuSourceId;
+        session.previousDestBeforeTiles = getMoveSessionPreviousDestBeforeTiles();
       }
 
       session.previewBackend =
@@ -750,7 +760,12 @@ export function useMoveTool({
             sessionId,
             layerId: session.layerId,
           });
-          if (!session.selectionBefore?.selectionMask) {
+          const gpuSelectionMask = resolveMoveGpuSelectionMask({
+            selectionData: session.selectionData,
+            selectionBefore: session.selectionBefore,
+            usesSharedSelectionSession: session.usesSharedSelectionSession,
+          });
+          if (!gpuSelectionMask) {
             throw new Error('GPU move preview requires a captured selection mask');
           }
           const prepared = prepareMoveSelectionGpuPreview?.({
@@ -758,7 +773,7 @@ export function useMoveTool({
             sourceId,
             layerId: session.layerId,
             sourceCanvas: gpuSourceCanvas,
-            selectionMask: session.selectionBefore.selectionMask,
+            selectionMask: gpuSelectionMask,
             sourceBounds: {
               x: session.selectionData.bounds.left,
               y: session.selectionData.bounds.top,
@@ -943,42 +958,24 @@ export function useMoveTool({
 
   const finalizeFloatingSelectionSession = useCallback(
     (reason = 'external'): void => {
-      const session = moveSessionRef.current;
-      if (session && session.mode === 'selection') {
-        moveSessionRef.current = null;
-        clearPreviewRaf();
-        session.cancelled = true;
-        useSelectionStore.getState().cancelMove();
-        resetSessionToBase(session);
-      }
-
-      const finalized = finalizeFloatingSelectionSessionStore(reason);
-      if (!finalized) {
-        compositeAndRender();
-        return;
-      }
-
-      // Transform sessions are already committed to layer pixels at apply-time.
-      // Re-merging base+floating here can introduce secondary seams/refill artifacts.
-      if (finalized.ownerTool === 'transform') {
-        compositeAndRender();
-        return;
-      }
-
-      if (finalized.sourceId) {
-        clearMoveSelectionGpuPreview?.([finalized.sourceId], reason);
-      }
-      // Move commits already materialize the local floating owner into layer pixels.
-      // Finalization only closes the shared owner lifecycle.
-      markLayerDirty(finalized.layerId);
-      updateThumbnail(finalized.layerId);
-      compositeAndRender();
+      finalizeMoveFloatingSelectionSession({
+        reason,
+        session: moveSessionRef.current,
+        setSession: (nextSession) => {
+          moveSessionRef.current = nextSession;
+        },
+        clearPreviewRaf,
+        resetSessionToBase,
+        clearMoveSelectionGpuPreview,
+        markLayerDirty,
+        updateThumbnail,
+        compositeAndRender,
+      });
     },
     [
       clearPreviewRaf,
-      compositeAndRender,
       clearMoveSelectionGpuPreview,
-      layerRendererRef,
+      compositeAndRender,
       markLayerDirty,
       resetSessionToBase,
       updateThumbnail,

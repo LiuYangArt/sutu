@@ -16,6 +16,8 @@ struct TransformUniforms {
 const CELL_CLIP_EPSILON = 1e-3;
 const CLAMP_SOURCE_SAMPLING_FLAG = 1u;
 const MOVE_SOURCE_SELECTION_AND_HOLE_FLAG = 2u;
+const SAMPLE_SELECTION_MASK_AT_SOURCE_FLAG = 4u;
+const SKIP_DESTINATION_PASTE_FLAG = 8u;
 
 @group(0) @binding(0) var<uniform> uniforms: TransformUniforms;
 @group(0) @binding(1) var base_tex: texture_2d<f32>;
@@ -221,7 +223,7 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     compositing_base = destination_out(base, sample_selection_alpha(canvas_xy));
   }
 
-  if (!within_cell_quad(canvas_xy)) {
+  if (!within_cell_quad(canvas_xy) || has_sampling_flag(SKIP_DESTINATION_PASTE_FLAG)) {
     return compositing_base;
   }
 
@@ -244,6 +246,7 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     uniforms.dst_to_src_row0.w,
     uniforms.dst_to_src_row1.w
   );
+  let sample_selection_mask_at_source = has_sampling_flag(SAMPLE_SELECTION_MASK_AT_SOURCE_FLAG);
   let sampled_src_xy = sampled_document_xy - source_texture_origin;
   let sampled = select(
     sample_preview(sampled_src_xy),
@@ -253,7 +256,7 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
   let selection_alpha = select(
     sample_selection_alpha(canvas_xy),
     sample_selection_alpha(src_xy),
-    move_source_selection_and_hole
+    sample_selection_mask_at_source
   );
   let src_alpha = sampled.a * selection_alpha;
   if (src_alpha <= 1e-6) {

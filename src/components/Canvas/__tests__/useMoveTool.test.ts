@@ -97,6 +97,7 @@ function upsertTestFloatingSession(args: {
   ownerTool: 'move' | 'transform';
   canvasWidth: number;
   canvasHeight: number;
+  lastDestBeforeTiles?: Parameters<typeof upsertFloatingSelectionSession>[0]['lastDestBeforeTiles'];
 }): void {
   const bounds = useSelectionStore.getState().bounds ?? {
     x: 0,
@@ -121,6 +122,7 @@ function upsertTestFloatingSession(args: {
     canvasHeight: args.canvasHeight,
     sourceId: 'test-source-id',
     revision: useSelectionStore.getState().selectionMaskBuildId,
+    lastDestBeforeTiles: args.lastDestBeforeTiles ?? null,
   });
 }
 
@@ -1393,6 +1395,7 @@ describe('useMoveTool', () => {
         commitMoveSelectionGpu: vi.fn(() => ({
           entryId: 'move-gpu-entry',
           committedTiles: [{ x: 0, y: 0 }],
+          destBeforeTiles: { layerId: 'layerA', tiles: [] },
         })),
         clearMoveSelectionGpuPreview: vi.fn(),
         saveStrokeToHistory,
@@ -1499,6 +1502,7 @@ describe('useMoveTool', () => {
         commitMoveSelectionGpu: vi.fn(() => ({
           entryId: 'move-gpu-entry',
           committedTiles: [{ x: 0, y: 0 }],
+          destBeforeTiles: { layerId: 'layerA', tiles: [] },
         })),
         clearMoveSelectionGpuPreview,
         saveStrokeToHistory: vi.fn(),
@@ -1558,6 +1562,87 @@ describe('useMoveTool', () => {
     );
   });
 
+  it('passes persisted dest-before tiles into the second GPU move commit', async () => {
+    const width = 32;
+    const height = 32;
+    const layerA = makeLayerCanvas('layerA', width, height);
+    const renderer = { getLayer: vi.fn(() => layerA) } as unknown as LayerRenderer;
+    const selectionMask = buildSelectionMask(width, height);
+    const previousDestBeforeTiles = {
+      layerId: 'layerA',
+      tiles: [{ coord: { x: 0, y: 0 }, texture: null }],
+    };
+    useSelectionStore.setState({
+      hasSelection: true,
+      selectionMask,
+      selectionMaskPending: false,
+      selectionMaskBuildId: 10,
+      revision: 10,
+      selectionPath: [
+        [
+          { x: 2, y: 2, type: 'polygonal' as const },
+          { x: 10, y: 2, type: 'polygonal' as const },
+          { x: 10, y: 10, type: 'polygonal' as const },
+          { x: 2, y: 2, type: 'polygonal' as const },
+        ],
+      ],
+      bounds: { x: 2, y: 2, width: 8, height: 8 },
+    });
+    upsertTestFloatingSession({
+      layerId: 'layerA',
+      selectionMask,
+      offsetX: 5,
+      offsetY: 3,
+      ownerTool: 'move',
+      canvasWidth: width,
+      canvasHeight: height,
+      lastDestBeforeTiles: previousDestBeforeTiles,
+    });
+    const commitMoveSelectionGpu = vi.fn(() => ({
+      entryId: 'move-gpu-entry-2',
+      committedTiles: [{ x: 0, y: 0 }],
+      destBeforeTiles: { layerId: 'layerA', tiles: [] },
+    }));
+    const { result } = renderHook(() =>
+      useMoveTool({
+        layerRendererRef: { current: renderer },
+        currentTool: 'move',
+        layers: [{ id: 'layerA', visible: true, locked: false, opacity: 100 } as Layer],
+        activeLayerId: 'layerA',
+        width,
+        height,
+        setActiveLayer: vi.fn(),
+        syncAllPendingGpuLayersToCpu: vi.fn(async () => 0),
+        captureBeforeImage: vi.fn(async () => undefined),
+        discardCapturedStrokeHistory: vi.fn(),
+        useGpuSelectionMovePreview: true,
+        prepareMoveSelectionGpuPreview: vi.fn((params) => ({
+          sessionId: params.sessionId,
+          sourceId: params.sourceId,
+        })),
+        renderMoveSelectionGpuPreview: vi.fn(() => true),
+        commitMoveSelectionGpu,
+        clearMoveSelectionGpuPreview: vi.fn(),
+        saveStrokeToHistory: vi.fn(),
+        markLayerDirty: vi.fn(),
+        compositeAndRender: vi.fn(),
+        updateThumbnail: vi.fn(),
+      })
+    );
+
+    act(() => {
+      result.current.handleMovePointerDown(9, 7, { ctrlKey: false, pointerId: 402 });
+      result.current.handleMovePointerMove(12, 7, { pointerId: 402 });
+      result.current.handleMovePointerUp(12, 7, { pointerId: 402 });
+    });
+    await act(async () => {
+      await flushAsync(8);
+    });
+
+    expect(commitMoveSelectionGpu).toHaveBeenCalledWith(
+      expect.objectContaining({ previousDestBeforeTiles })
+    );
+  });
   it('does not commit when the final GPU preview frame fails', async () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const width = 32;

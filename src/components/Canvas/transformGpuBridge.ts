@@ -239,6 +239,8 @@ export interface BuildTranslationGpuTransformParamsArgs {
   previousDy: number;
   canvasWidth: number;
   canvasHeight: number;
+  moveSourceSelectionAndHole?: boolean;
+  sampleSelectionMaskAtSource?: boolean;
 }
 
 export function buildTranslationGpuTransformParams(
@@ -296,7 +298,8 @@ export function buildTranslationGpuTransformParams(
     useSelectionMask: true,
     sourceEdgePaddingPx: 0,
     clampSourceSamplingToBounds: false,
-    moveSourceSelectionAndHole: true,
+    moveSourceSelectionAndHole: args.moveSourceSelectionAndHole ?? true,
+    sampleSelectionMaskAtSource: args.sampleSelectionMaskAtSource ?? false,
     sourceBounds: {
       left: args.sourceBounds.x,
       top: args.sourceBounds.y,

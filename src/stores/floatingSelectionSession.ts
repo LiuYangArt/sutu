@@ -1,4 +1,5 @@
 import type { TransformBounds } from '@/types/transform';
+import type { GpuStrokeHistoryTileSnapshot } from '@/gpu';
 
 export type FloatingSelectionOwnerTool = 'transform' | 'move';
 
@@ -17,6 +18,7 @@ export interface FloatingSelectionSession {
   readonly canvasWidth: number;
   readonly canvasHeight: number;
   readonly revision: number;
+  readonly lastDestBeforeTiles: GpuStrokeHistoryTileSnapshot | null;
   readonly status: FloatingSelectionSessionStatus;
 }
 
@@ -39,6 +41,7 @@ interface UpsertFloatingSelectionSessionArgs {
   canvasWidth: number;
   canvasHeight: number;
   revision: number;
+  lastDestBeforeTiles?: GpuStrokeHistoryTileSnapshot | null;
 }
 
 interface MutableFloatingSelectionSession {
@@ -54,6 +57,7 @@ interface MutableFloatingSelectionSession {
   canvasWidth: number;
   canvasHeight: number;
   revision: number;
+  lastDestBeforeTiles: GpuStrokeHistoryTileSnapshot | null;
   status: FloatingSelectionSessionStatus;
 }
 
@@ -100,6 +104,7 @@ export function upsertFloatingSelectionSession(
     canvasWidth: args.canvasWidth,
     canvasHeight: args.canvasHeight,
     revision: args.revision,
+    lastDestBeforeTiles: args.lastDestBeforeTiles ?? null,
     status: 'active',
   };
   currentSession = next;

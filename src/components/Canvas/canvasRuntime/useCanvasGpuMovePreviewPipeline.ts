@@ -3,6 +3,7 @@ import type {
   GpuCanvasRenderer,
   GpuRenderableLayer,
   GpuStrokeHistoryStore,
+  GpuStrokeHistoryTileSnapshot,
   GpuTransformRenderParams,
 } from '@/gpu';
 import type { TileCoord } from '@/gpu/layers/GpuLayerStore';
@@ -13,9 +14,10 @@ import type { Rect } from '@/utils/strokeBuffer';
 import type { LayerRenderer } from '@/utils/layerRenderer';
 import type { TransformBounds } from '@/types/transform';
 import type { TilingPreviewLayout } from '../tilingPreview';
-import { buildTranslationGpuTransformParams } from '../transformGpuBridge';
+import { buildMoveGpuTranslationTransform } from '../moveTool/gpuTranslationTransform';
 import { logMoveSelectionPerfDiag } from '../moveSelectionPerfDiag';
 import { GPU_TILE_SIZE } from './shared';
+import { commitGpuMoveInitialPlacement, commitGpuMoveReposition } from './gpuMoveRepositionCommit';
 
 interface MoveGpuPreviewSession {
   sessionId: string;
@@ -28,6 +30,7 @@ interface MoveGpuPreviewSession {
   sourceBounds: TransformBounds;
   previousDx: number;
   previousDy: number;
+  reusedTransformSource: boolean;
   transform: GpuTransformRenderParams;
 }
 
@@ -52,11 +55,14 @@ export interface RenderMoveSelectionGpuPreviewParams {
   dy: number;
 }
 
-export interface CommitMoveSelectionGpuParams extends RenderMoveSelectionGpuPreviewParams {}
+export interface CommitMoveSelectionGpuParams extends RenderMoveSelectionGpuPreviewParams {
+  previousDestBeforeTiles?: GpuStrokeHistoryTileSnapshot | null;
+}
 
 export interface CommitMoveSelectionGpuResult {
   entryId: string;
   committedTiles: TileCoord[];
+  destBeforeTiles: GpuStrokeHistoryTileSnapshot;
 }
 
 interface UseCanvasGpuMovePreviewPipelineParams {
@@ -148,10 +154,12 @@ export function useCanvasGpuMovePreviewPipeline({
       const initialDx = params.initialDx ?? 0;
       const initialDy = params.initialDy ?? 0;
       if (!Number.isFinite(initialDx) || !Number.isFinite(initialDy)) return null;
-      const transform = buildTranslationGpuTransformParams({
-        ...params,
-        baseLayerCanvas: params.baseLayerCanvas ?? params.sourceCanvas,
-        sourceTextureOrigin: [params.sourceBounds.x, params.sourceBounds.y],
+      const transform = buildMoveGpuTranslationTransform({
+        layerId: params.layerId,
+        sourceId: params.sourceId,
+        sourceCanvas: params.sourceCanvas,
+        sourceBounds: params.sourceBounds,
+        reuseSourceId: params.reuseSourceId,
         dx: initialDx,
         dy: initialDy,
         previousDx: initialDx,
@@ -176,11 +184,13 @@ export function useCanvasGpuMovePreviewPipeline({
         sourceBounds: params.sourceBounds,
         previousDx: initialDx,
         previousDy: initialDy,
+        reusedTransformSource: Boolean(params.reuseSourceId),
         transform,
       };
 
       try {
-        gpuRenderer.setSelectionMask(session.selectionMask, session.selectionMaskBounds);
+        gpuRenderer.setSelectionMask(session.selectionMask);
+
         if (!params.reuseSourceId) {
           const captured = gpuRenderer.captureLayerTransformSource({
             sourceId: params.sourceId,
@@ -231,13 +241,12 @@ export function useCanvasGpuMovePreviewPipeline({
     (params: RenderMoveSelectionGpuPreviewParams): boolean => {
       const session = activeSessionRef.current;
       if (!gpuDisplayActive || !session || session.sessionId !== params.sessionId) return false;
-      const transform = buildTranslationGpuTransformParams({
+      const transform = buildMoveGpuTranslationTransform({
         layerId: session.layerId,
         sourceId: session.sourceId,
         sourceCanvas: session.sourceCanvas,
-        baseLayerCanvas: session.sourceCanvas,
         sourceBounds: session.sourceBounds,
-        sourceTextureOrigin: [session.sourceBounds.x, session.sourceBounds.y],
+        reuseSourceId: session.reusedTransformSource ? session.sourceId : null,
         dx: params.dx,
         dy: params.dy,
         previousDx: session.previousDx,
@@ -268,13 +277,12 @@ export function useCanvasGpuMovePreviewPipeline({
       ) {
         return null;
       }
-      const transform = buildTranslationGpuTransformParams({
+      const transform = buildMoveGpuTranslationTransform({
         layerId: session.layerId,
         sourceId: session.sourceId,
         sourceCanvas: session.sourceCanvas,
-        baseLayerCanvas: session.sourceCanvas,
         sourceBounds: session.sourceBounds,
-        sourceTextureOrigin: [session.sourceBounds.x, session.sourceBounds.y],
+        reuseSourceId: session.reusedTransformSource ? session.sourceId : null,
         dx: params.dx,
         dy: params.dy,
         previousDx: session.previousDx,
@@ -289,22 +297,43 @@ export function useCanvasGpuMovePreviewPipeline({
         return null;
       }
       try {
-        gpuRenderer.setSelectionMask(session.selectionMask, session.selectionMaskBounds);
-        const committedTiles = gpuRenderer.commitTransform({
-          layerId: session.layerId,
-          transform: { ...transform, quality: 'commit' },
-          historyCapture: { entryId, store: historyStore },
-        });
-        if (committedTiles.length === 0) {
+        gpuRenderer.setSelectionMask(session.selectionMask);
+
+        const commitResult = params.previousDestBeforeTiles
+          ? commitGpuMoveReposition({
+              gpuRenderer,
+              historyStore,
+              layerId: session.layerId,
+              transform,
+              entryId,
+              previousDestBeforeTiles: params.previousDestBeforeTiles,
+              width,
+              height,
+            })
+          : commitGpuMoveInitialPlacement({
+              gpuRenderer,
+              historyStore,
+              layerId: session.layerId,
+              transform,
+              entryId,
+            });
+        if (!commitResult || commitResult.committedTiles.length === 0) {
+          if (commitResult?.destBeforeTiles) {
+            historyStore.destroyTileSnapshot(commitResult.destBeforeTiles);
+          }
           historyStore.discardStroke(entryId);
           return null;
         }
         historyStore.finalizeStroke(entryId);
-        trackCanvasDirtyTiles(session.layerId, committedTiles, GPU_TILE_SIZE);
-        trackPendingGpuCpuSyncTiles(session.layerId, committedTiles);
+        trackCanvasDirtyTiles(session.layerId, commitResult.committedTiles, GPU_TILE_SIZE);
+        trackPendingGpuCpuSyncTiles(session.layerId, commitResult.committedTiles);
         schedulePendingGpuCpuSync(session.layerId);
         session.transform = transform;
-        return { entryId, committedTiles };
+        return {
+          entryId,
+          committedTiles: commitResult.committedTiles,
+          destBeforeTiles: commitResult.destBeforeTiles,
+        };
       } catch (error: unknown) {
         historyStore.discardStroke(entryId);
         const contextualError = new Error(

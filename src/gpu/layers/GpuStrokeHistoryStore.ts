@@ -8,6 +8,16 @@ export interface GpuStrokeHistoryTileApplyItem {
   texture: GPUTexture | null;
 }
 
+export interface GpuStrokeHistoryTileSnapshotItem {
+  coord: TileCoord;
+  texture: GPUTexture | null;
+}
+
+export interface GpuStrokeHistoryTileSnapshot {
+  layerId: string;
+  tiles: GpuStrokeHistoryTileSnapshotItem[];
+}
+
 export interface GpuStrokeHistoryApplyPayload {
   entryId: string;
   layerId: string;
@@ -32,6 +42,11 @@ interface StrokeTileSnapshotPair {
   coord: TileCoord;
   beforeTexture: GPUTexture | null;
   afterTexture: GPUTexture | null;
+}
+
+interface MutableGpuStrokeHistoryTileSnapshotItem {
+  coord: TileCoord;
+  texture: GPUTexture | null;
 }
 
 interface ActiveStrokeEntry {
@@ -167,6 +182,68 @@ export class GpuStrokeHistoryStore {
     this.usedBytes += this.bytesPerTileSnapshot;
     this.captureAfterCount += 1;
     return true;
+  }
+
+  captureBeforeSnapshot(params: {
+    entryId: string;
+    layerId: string;
+    tiles: readonly TileCoord[];
+  }): GpuStrokeHistoryTileSnapshot | null {
+    const entry = this.getActiveGpuStroke(params.entryId, params.layerId);
+    if (!entry || params.tiles.length === 0) return null;
+
+    const encoder = this.device.createCommandEncoder();
+    const snapshotTiles: MutableGpuStrokeHistoryTileSnapshotItem[] = [];
+    for (const coord of params.tiles) {
+      const pair = entry.tiles.get(coordKey(coord));
+      if (!pair?.beforeTexture) {
+        snapshotTiles.push({ coord, texture: null });
+        continue;
+      }
+      const snapshotTexture = this.createSnapshotTexture('Floating Selection Dest Before Snapshot');
+      encoder.copyTextureToTexture({ texture: pair.beforeTexture }, { texture: snapshotTexture }, [
+        this.tileSize,
+        this.tileSize,
+        1,
+      ]);
+      this.usedBytes += this.bytesPerTileSnapshot;
+      snapshotTiles.push({ coord, texture: snapshotTexture });
+    }
+    this.device.queue.submit([encoder.finish()]);
+    return { layerId: params.layerId, tiles: snapshotTiles };
+  }
+  captureTileSnapshot(params: {
+    encoder: GPUCommandEncoder;
+    layerId: string;
+    tiles: readonly { coord: TileCoord; texture: GPUTexture | null }[];
+  }): GpuStrokeHistoryTileSnapshot {
+    const snapshotTiles: MutableGpuStrokeHistoryTileSnapshotItem[] = [];
+    for (const item of params.tiles) {
+      if (!item.texture) {
+        snapshotTiles.push({ coord: item.coord, texture: null });
+        continue;
+      }
+      const snapshotTexture = this.createSnapshotTexture('Floating Selection Dest Snapshot');
+      params.encoder.copyTextureToTexture({ texture: item.texture }, { texture: snapshotTexture }, [
+        this.tileSize,
+        this.tileSize,
+        1,
+      ]);
+      this.usedBytes += this.bytesPerTileSnapshot;
+      snapshotTiles.push({ coord: item.coord, texture: snapshotTexture });
+    }
+    return { layerId: params.layerId, tiles: snapshotTiles };
+  }
+
+  destroyTileSnapshot(snapshot: GpuStrokeHistoryTileSnapshot | null | undefined): void {
+    if (!snapshot) return;
+    for (const item of snapshot.tiles as MutableGpuStrokeHistoryTileSnapshotItem[]) {
+      if (!item.texture) continue;
+      item.texture.destroy();
+      item.texture = null;
+      this.usedBytes = Math.max(0, this.usedBytes - this.bytesPerTileSnapshot);
+    }
+    (snapshot.tiles as MutableGpuStrokeHistoryTileSnapshotItem[]).length = 0;
   }
 
   finalizeStroke(entryId: string): void {

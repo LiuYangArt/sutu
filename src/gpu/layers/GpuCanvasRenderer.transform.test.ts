@@ -191,12 +191,17 @@ describe('GpuCanvasRenderer transform path', () => {
       'moveSourceSelectionAndHole: transform.moveSourceSelectionAndHole ?? false'
     );
     expect(transformUniformSource).toContain('(toUintFlag(data.moveSourceSelectionAndHole) << 1)');
+    expect(transformUniformSource).toContain('(toUintFlag(data.sampleSelectionMaskAtSource) << 2)');
+    expect(transformUniformSource).toContain('(toUintFlag(data.skipDestinationPaste) << 3)');
     expect(transformUniformSource).toContain('view.setUint32(124, samplingFlags, true);');
     expect(transformShaderSource).toContain('const MOVE_SOURCE_SELECTION_AND_HOLE_FLAG = 2u;');
+    expect(transformShaderSource).toContain('const SAMPLE_SELECTION_MASK_AT_SOURCE_FLAG = 4u;');
+    expect(transformShaderSource).toContain('const SKIP_DESTINATION_PASTE_FLAG = 8u;');
     expect(transformShaderSource).toContain(
       'compositing_base = destination_out(base, sample_selection_alpha(canvas_xy));'
     );
     expect(transformShaderSource).toContain('sample_selection_alpha(src_xy)');
+    expect(transformShaderSource).toContain('sample_selection_mask_at_source');
     expect(transformShaderSource).toContain(
       'return source_over_premul(compositing_base, src_premul);'
     );

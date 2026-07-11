@@ -115,7 +115,12 @@ export function useLayerHistoryNavigation({
         if (!entry) return false;
       }
 
+      logMoveSelectionPerfDiag('undo-after-store-start');
+      logMoveSelectionPerfDiag('undo-after-store-end');
+      const beforeMutationStartedAt = performance.now();
+      logMoveSelectionPerfDiag('undo-before-mutation-start');
       onBeforeCanvasMutation?.();
+      logMoveSelectionPerfPhaseEnd('undo-before-mutation-end', beforeMutationStartedAt);
 
       if (entry.type === 'selection') {
         entry.after = useSelectionStore.getState().createSnapshot();

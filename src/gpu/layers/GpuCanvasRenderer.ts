@@ -21,9 +21,15 @@ import {
   type CommitStrokeHistoryCapture,
   type GpuCanvasRendererColorEffectContext,
 } from './gpuCanvasRendererColorEffects';
-import type { GpuStrokeHistoryTileApplyItem } from './GpuStrokeHistoryStore';
+import type { GpuStrokeHistoryStore, GpuStrokeHistoryTileApplyItem } from './GpuStrokeHistoryStore';
+import {
+  captureLayerHistoryTiles as captureLayerHistoryTilesToStore,
+  captureLayerTileSnapshot as captureLayerTileSnapshotToStore,
+} from './gpuLayerSnapshotCapture';
 import { buildBelowCacheSignature } from './layerStackCache';
 import { computeTileDrawRegion, type TileDrawRegion } from './dirtyTileClip';
+import { getTilesForRect as getTileCoordsForRect } from './gpuTileRect';
+
 import { computeClampedDisplayViewport } from './displayViewport';
 import {
   readbackFlattenedExport,
@@ -1673,6 +1679,38 @@ export class GpuCanvasRenderer {
     };
   }
 
+  captureLayerHistoryTiles(params: {
+    entryId: string;
+    layerId: string;
+    dirtyRect: Rect;
+    historyStore: GpuStrokeHistoryStore;
+    phase: 'before' | 'after';
+  }): TileCoord[] {
+    return captureLayerHistoryTilesToStore(
+      {
+        device: this.device,
+        transparentLayerTexture: this.transparentLayerTexture,
+        layerStore: this.layerStore,
+        getTilesForRect: this.getTilesForRect.bind(this),
+      },
+      params
+    );
+  }
+  captureLayerTileSnapshot(params: {
+    layerId: string;
+    dirtyRect: Rect;
+    historyStore: GpuStrokeHistoryStore;
+  }) {
+    return captureLayerTileSnapshotToStore(
+      {
+        device: this.device,
+        transparentLayerTexture: this.transparentLayerTexture,
+        layerStore: this.layerStore,
+        getTilesForRect: this.getTilesForRect.bind(this),
+      },
+      params
+    );
+  }
   applyHistoryTiles(params: {
     layerId: string;
     tiles: GpuStrokeHistoryTileApplyItem[];
@@ -2093,24 +2131,12 @@ export class GpuCanvasRenderer {
   }
 
   private getTilesForRect(rect: Rect): TileCoord[] {
-    const left = Math.max(0, Math.floor(rect.left / this.tileSize));
-    const top = Math.max(0, Math.floor(rect.top / this.tileSize));
-    const right = Math.min(
-      Math.ceil(rect.right / this.tileSize),
-      Math.ceil(this.width / this.tileSize)
-    );
-    const bottom = Math.min(
-      Math.ceil(rect.bottom / this.tileSize),
-      Math.ceil(this.height / this.tileSize)
-    );
-
-    const tiles: TileCoord[] = [];
-    for (let ty = top; ty < bottom; ty += 1) {
-      for (let tx = left; tx < right; tx += 1) {
-        tiles.push({ x: tx, y: ty });
-      }
-    }
-    return tiles;
+    return getTileCoordsForRect({
+      rect,
+      tileSize: this.tileSize,
+      width: this.width,
+      height: this.height,
+    });
   }
 
   private createTempTileTexture(): GPUTexture {

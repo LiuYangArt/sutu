@@ -63,6 +63,8 @@ export interface TransformUniformWriteArgs {
   sourceEdgePaddingPx: number;
   clampSourceSamplingToBounds: boolean;
   moveSourceSelectionAndHole: boolean;
+  sampleSelectionMaskAtSource: boolean;
+  skipDestinationPaste: boolean;
   inverseMatrix:
     | readonly [number, number, number, number, number, number, number, number, number]
     | undefined;
@@ -292,7 +294,9 @@ export function writeTransformUniform(args: {
   view.setFloat32(120, Math.max(0, data.sourceEdgePaddingPx), true);
   const samplingFlags =
     toUintFlag(data.clampSourceSamplingToBounds) |
-    (toUintFlag(data.moveSourceSelectionAndHole) << 1);
+    (toUintFlag(data.moveSourceSelectionAndHole) << 1) |
+    (toUintFlag(data.sampleSelectionMaskAtSource) << 2) |
+    (toUintFlag(data.skipDestinationPaste) << 3);
   view.setUint32(124, samplingFlags, true);
   device.queue.writeBuffer(buffer, offset, transformData);
   return offset;
