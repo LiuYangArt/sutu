@@ -277,13 +277,11 @@ export function useCanvasGpuMovePreviewPipeline({
         !gpuRenderer ||
         !historyStore
       ) {
-        if (isMoveSelectionPerfDiagEnabled()) {
-          console.warn('[move-diag] commit abort: session/renderer unavailable', {
-            gpuDisplayActive,
-            hasSession: Boolean(session),
-            sessionMatch: session?.sessionId === params.sessionId,
-          });
-        }
+        console.warn('[move-diag] commit abort: session/renderer unavailable', {
+          gpuDisplayActive,
+          hasSession: Boolean(session),
+          sessionMatch: session?.sessionId === params.sessionId,
+        });
         return null;
       }
       const transform = buildMoveGpuTranslationTransform({
@@ -300,18 +298,14 @@ export function useCanvasGpuMovePreviewPipeline({
         canvasHeight: height,
       });
       if (!transform) {
-        if (isMoveSelectionPerfDiagEnabled()) {
-          console.warn('[move-diag] commit abort: transform build failed');
-        }
+        console.warn('[move-diag] commit abort: transform build failed');
         return null;
       }
       const entryId = createHistoryEntryId('move');
       if (historyStore.beginStroke(entryId, session.layerId) !== 'gpu') {
-        if (isMoveSelectionPerfDiagEnabled()) {
-          console.warn('[move-diag] commit abort: main entry beginStroke!=gpu (budget)', {
-            stats: historyStore.getStats(),
-          });
-        }
+        console.warn('[move-diag] commit abort: main entry beginStroke!=gpu (budget)', {
+          stats: historyStore.getStats(),
+        });
         return null;
       }
       if (isMoveSelectionPerfDiagEnabled()) {
@@ -346,6 +340,11 @@ export function useCanvasGpuMovePreviewPipeline({
               height,
             });
         if (!commitResult || commitResult.committedTiles.length === 0) {
+          console.warn('[move-diag] commit abort: commit produced no tiles', {
+            reposition: Boolean(params.previousDestBeforeTiles),
+            reused: session.reusedTransformSource,
+            hadResult: Boolean(commitResult),
+          });
           if (commitResult?.destBeforeTiles) {
             historyStore.destroyTileSnapshot(commitResult.destBeforeTiles);
           }

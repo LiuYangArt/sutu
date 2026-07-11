@@ -6,7 +6,6 @@ import type {
 } from '@/gpu';
 import type { TileCoord } from '@/gpu/layers/GpuLayerStore';
 import type { Rect } from '@/utils/strokeBuffer';
-import { isMoveSelectionPerfDiagEnabled } from '../moveSelectionPerfDiag';
 import { GPU_TILE_SIZE } from './shared';
 
 interface CommitGpuMoveRepositionParams {
@@ -132,9 +131,7 @@ export function commitGpuMoveInitialPlacement(params: {
     },
   });
   if (holeTiles.length === 0) {
-    if (isMoveSelectionPerfDiagEnabled()) {
-      console.warn('[move-diag] initial abort: hole commit produced 0 tiles');
-    }
+    console.warn('[move-diag] initial abort: hole commit produced 0 tiles');
     params.historyStore.discardStroke(params.entryId);
     return null;
   }
@@ -145,9 +142,7 @@ export function commitGpuMoveInitialPlacement(params: {
     historyStore: params.historyStore,
   });
   if (!destBeforeTiles) {
-    if (isMoveSelectionPerfDiagEnabled()) {
-      console.warn('[move-diag] initial abort: dest-before snapshot failed (budget?)');
-    }
+    console.warn('[move-diag] initial abort: dest-before snapshot failed (budget?)');
     params.historyStore.discardStroke(params.entryId);
     return null;
   }
@@ -198,9 +193,7 @@ export function commitGpuMoveReposition({
     height,
   });
   if (!rects) {
-    if (isMoveSelectionPerfDiagEnabled()) {
-      console.warn('[move-diag] reposition abort: empty dirty rects');
-    }
+    console.warn('[move-diag] reposition abort: empty dirty rects');
     historyStore.destroyTileSnapshot(previousDestBeforeTiles);
     return null;
   }
@@ -237,12 +230,10 @@ export function commitGpuMoveReposition({
       },
     });
     if (!destBeforeTiles || pastedTiles.length === 0) {
-      if (isMoveSelectionPerfDiagEnabled()) {
-        console.warn('[move-diag] reposition abort: paste/capture failed', {
-          pastedTiles: pastedTiles.length,
-          hasDestBefore: Boolean(destBeforeTiles),
-        });
-      }
+      console.warn('[move-diag] reposition abort: paste/capture failed', {
+        pastedTiles: pastedTiles.length,
+        hasDestBefore: Boolean(destBeforeTiles),
+      });
       historyStore.destroyTileSnapshot(destBeforeTiles);
       historyStore.discardStroke(entryId);
       return null;
