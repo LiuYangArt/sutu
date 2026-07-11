@@ -1,3 +1,4 @@
+import type { Rect } from '@/utils/strokeBuffer';
 import type { TileCoord } from './GpuLayerStore';
 
 export type GpuStrokeHistorySnapshotMode = 'gpu' | 'cpu';
@@ -16,6 +17,7 @@ export interface GpuStrokeHistoryTileSnapshotItem {
 export interface GpuStrokeHistoryTileSnapshot {
   layerId: string;
   tiles: GpuStrokeHistoryTileSnapshotItem[];
+  dirtyRect?: Rect;
 }
 
 export interface GpuStrokeHistoryApplyPayload {
@@ -216,6 +218,7 @@ export class GpuStrokeHistoryStore {
     encoder: GPUCommandEncoder;
     layerId: string;
     tiles: readonly { coord: TileCoord; texture: GPUTexture | null }[];
+    dirtyRect?: Rect;
   }): GpuStrokeHistoryTileSnapshot {
     const snapshotTiles: MutableGpuStrokeHistoryTileSnapshotItem[] = [];
     for (const item of params.tiles) {
@@ -232,7 +235,7 @@ export class GpuStrokeHistoryStore {
       this.usedBytes += this.bytesPerTileSnapshot;
       snapshotTiles.push({ coord: item.coord, texture: snapshotTexture });
     }
-    return { layerId: params.layerId, tiles: snapshotTiles };
+    return { layerId: params.layerId, tiles: snapshotTiles, dirtyRect: params.dirtyRect };
   }
 
   destroyTileSnapshot(snapshot: GpuStrokeHistoryTileSnapshot | null | undefined): void {

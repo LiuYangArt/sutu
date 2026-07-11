@@ -61,6 +61,7 @@ export function captureLayerTileSnapshot(
   const snapshot = params.historyStore.captureTileSnapshot({
     encoder,
     layerId: params.layerId,
+    dirtyRect: params.dirtyRect,
     tiles: tiles.map((coord) => ({
       coord,
       texture:

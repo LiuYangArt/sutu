@@ -6,6 +6,7 @@ import type {
 } from '@/gpu';
 import type { TileCoord } from '@/gpu/layers/GpuLayerStore';
 import type { Rect } from '@/utils/strokeBuffer';
+import { isMoveSelectionPerfDiagEnabled } from '../moveSelectionPerfDiag';
 import { GPU_TILE_SIZE } from './shared';
 
 interface CommitGpuMoveRepositionParams {
@@ -43,6 +44,7 @@ function unionRect(left: Rect, right: Rect): Rect {
 }
 
 function rectFromTiles(snapshot: GpuStrokeHistoryTileSnapshot): Rect | null {
+  if (snapshot.dirtyRect) return snapshot.dirtyRect;
   let union: Rect | null = null;
   for (const item of snapshot.tiles) {
     const rect: Rect = {
@@ -61,16 +63,15 @@ function destinationDirtyRect(
   width: number,
   height: number
 ): Rect | null {
-  const source = transform.sourceBounds;
-  if (!source) return null;
-  const dx = transform.quad[0] - source.left;
-  const dy = transform.quad[1] - source.top;
   return clampRect(
     {
-      left: source.left + dx - 4,
-      top: source.top + dy - 4,
-      right: source.right + dx + 4,
-      bottom: source.bottom + dy + 4,
+      left:
+        Math.min(transform.quad[0], transform.quad[2], transform.quad[4], transform.quad[6]) - 4,
+      top: Math.min(transform.quad[1], transform.quad[3], transform.quad[5], transform.quad[7]) - 4,
+      right:
+        Math.max(transform.quad[0], transform.quad[2], transform.quad[4], transform.quad[6]) + 4,
+      bottom:
+        Math.max(transform.quad[1], transform.quad[3], transform.quad[5], transform.quad[7]) + 4,
     },
     width,
     height
@@ -108,9 +109,12 @@ export function commitGpuMoveInitialPlacement(params: {
   layerId: string;
   transform: GpuTransformRenderParams;
   entryId: string;
+  width: number;
+  height: number;
 }): CommitGpuMoveRepositionResult | null {
   const dirtyRect = params.transform.dirtyRect;
-  if (!dirtyRect) return null;
+  const destDirtyRect = destinationDirtyRect(params.transform, params.width, params.height);
+  if (!dirtyRect || !destDirtyRect) return null;
 
   const historyBeforeTiles = params.gpuRenderer.captureLayerHistoryTiles({
     entryId: params.entryId,
@@ -128,16 +132,22 @@ export function commitGpuMoveInitialPlacement(params: {
     },
   });
   if (holeTiles.length === 0) {
+    if (isMoveSelectionPerfDiagEnabled()) {
+      console.warn('[move-diag] initial abort: hole commit produced 0 tiles');
+    }
     params.historyStore.discardStroke(params.entryId);
     return null;
   }
 
   const destBeforeTiles = params.gpuRenderer.captureLayerTileSnapshot({
     layerId: params.layerId,
-    dirtyRect,
+    dirtyRect: destDirtyRect,
     historyStore: params.historyStore,
   });
   if (!destBeforeTiles) {
+    if (isMoveSelectionPerfDiagEnabled()) {
+      console.warn('[move-diag] initial abort: dest-before snapshot failed (budget?)');
+    }
     params.historyStore.discardStroke(params.entryId);
     return null;
   }
@@ -188,19 +198,14 @@ export function commitGpuMoveReposition({
     height,
   });
   if (!rects) {
+    if (isMoveSelectionPerfDiagEnabled()) {
+      console.warn('[move-diag] reposition abort: empty dirty rects');
+    }
     historyStore.destroyTileSnapshot(previousDestBeforeTiles);
-    return null;
-  }
-
-  const destBeforeEntryId = `${entryId}:dest-before`;
-  if (historyStore.beginStroke(destBeforeEntryId, layerId) !== 'gpu') {
-    historyStore.destroyTileSnapshot(previousDestBeforeTiles);
-    historyStore.discardStroke(entryId);
     return null;
   }
 
   let destBeforeTiles: GpuStrokeHistoryTileSnapshot | null = null;
-  let destBeforeStrokeOpen = true;
   try {
     const historyBeforeTiles = gpuRenderer.captureLayerHistoryTiles({
       entryId,
@@ -215,6 +220,12 @@ export function commitGpuMoveReposition({
     });
     historyStore.destroyTileSnapshot(previousDestBeforeTiles);
 
+    destBeforeTiles = gpuRenderer.captureLayerTileSnapshot({
+      layerId,
+      dirtyRect: rects.nextDestDirtyRect,
+      historyStore,
+    });
+
     const pastedTiles = gpuRenderer.commitTransform({
       layerId,
       transform: {
@@ -224,16 +235,14 @@ export function commitGpuMoveReposition({
         sampleSelectionMaskAtSource: true,
         quality: 'commit',
       },
-      historyCapture: { entryId: destBeforeEntryId, store: historyStore },
     });
-    destBeforeTiles = historyStore.captureBeforeSnapshot({
-      entryId: destBeforeEntryId,
-      layerId,
-      tiles: pastedTiles,
-    });
-    historyStore.discardStroke(destBeforeEntryId);
-    destBeforeStrokeOpen = false;
     if (!destBeforeTiles || pastedTiles.length === 0) {
+      if (isMoveSelectionPerfDiagEnabled()) {
+        console.warn('[move-diag] reposition abort: paste/capture failed', {
+          pastedTiles: pastedTiles.length,
+          hasDestBefore: Boolean(destBeforeTiles),
+        });
+      }
       historyStore.destroyTileSnapshot(destBeforeTiles);
       historyStore.discardStroke(entryId);
       return null;
@@ -259,9 +268,6 @@ export function commitGpuMoveReposition({
   } catch (error) {
     historyStore.destroyTileSnapshot(previousDestBeforeTiles);
     historyStore.destroyTileSnapshot(destBeforeTiles);
-    if (destBeforeStrokeOpen) {
-      historyStore.discardStroke(destBeforeEntryId);
-    }
     historyStore.discardStroke(entryId);
     throw error;
   }

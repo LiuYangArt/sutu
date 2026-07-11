@@ -355,18 +355,21 @@ describe('useCanvasGpuMovePreviewPipeline', () => {
     );
   });
 
-  it('does not restore previous dest when reposition dest-before allocation falls back', () => {
+  it('captures the reposition destination snapshot after restoring the previous destination', () => {
     const selectionMask = new ImageData(128, 96);
     const previousDestBeforeTiles = {
       layerId: 'active',
       tiles: [{ coord: { x: 0, y: 0 }, texture: null }],
     };
+    const destBeforeTiles = {
+      layerId: 'active',
+      tiles: [{ coord: { x: 1, y: 0 }, texture: null }],
+    };
     const historyStore = {
-      beginStroke: vi.fn((entryId: string) => (entryId.endsWith(':dest-before') ? 'cpu' : 'gpu')),
+      beginStroke: vi.fn(() => 'gpu'),
       finalizeStroke: vi.fn(),
       discardStroke: vi.fn(),
       destroyTileSnapshot: vi.fn(),
-      captureBeforeSnapshot: vi.fn(),
     };
     const gpuRenderer = {
       captureLayerTransformSource: vi.fn(() => true),
@@ -375,8 +378,9 @@ describe('useCanvasGpuMovePreviewPipeline', () => {
       releaseTransformSources: vi.fn(),
       setSelectionMask: vi.fn(),
       captureLayerHistoryTiles: vi.fn(() => [{ x: 0, y: 0 }]),
-      applyHistoryTiles: vi.fn(),
-      commitTransform: vi.fn(),
+      captureLayerTileSnapshot: vi.fn(() => destBeforeTiles),
+      applyHistoryTiles: vi.fn(() => [{ x: 0, y: 0 }]),
+      commitTransform: vi.fn(() => [{ x: 1, y: 0 }]),
     } as unknown as GpuCanvasRenderer;
     const canvas = createCanvas();
     const layerRenderer = {
@@ -423,9 +427,18 @@ describe('useCanvasGpuMovePreviewPipeline', () => {
       previousDestBeforeTiles,
     });
 
-    expect(committed).toBeNull();
-    expect(gpuRenderer.applyHistoryTiles).not.toHaveBeenCalled();
-    expect(gpuRenderer.commitTransform).not.toHaveBeenCalled();
+    expect(committed?.destBeforeTiles).toBe(destBeforeTiles);
+    expect(historyStore.beginStroke).toHaveBeenCalledTimes(1);
+    expect(gpuRenderer.applyHistoryTiles).toHaveBeenCalledWith({
+      layerId: 'active',
+      tiles: previousDestBeforeTiles.tiles,
+    });
+    expect(gpuRenderer.captureLayerTileSnapshot).toHaveBeenCalledWith(
+      expect.objectContaining({ layerId: 'active', historyStore })
+    );
+    expect(gpuRenderer.commitTransform).toHaveBeenCalledWith(
+      expect.not.objectContaining({ historyCapture: expect.anything() })
+    );
     expect(historyStore.destroyTileSnapshot).toHaveBeenCalledWith(previousDestBeforeTiles);
   });
 
@@ -446,10 +459,6 @@ describe('useCanvasGpuMovePreviewPipeline', () => {
       finalizeStroke: vi.fn(),
       discardStroke: vi.fn(),
       destroyTileSnapshot: vi.fn(),
-      captureBeforeSnapshot: vi.fn(() => {
-        calls.push('capture');
-        return destBeforeTiles;
-      }),
     };
     const gpuRenderer = {
       captureLayerTransformSource,
@@ -465,12 +474,16 @@ describe('useCanvasGpuMovePreviewPipeline', () => {
         calls.push('restore');
         return [{ x: 0, y: 0 }];
       }),
+      captureLayerTileSnapshot: vi.fn(() => {
+        calls.push('capture');
+        return destBeforeTiles;
+      }),
       commitTransform: vi.fn((params) => {
         calls.push('paste');
         expect(params.transform.moveSourceSelectionAndHole).toBe(false);
         expect(params.transform.sampleSelectionMaskAtSource).toBe(true);
         expect(params.transform.skipDestinationPaste).not.toBe(true);
-        expect(params.historyCapture).toBeTruthy();
+        expect(params.historyCapture).toBeUndefined();
         return [{ x: 1, y: 0 }];
       }),
     } as unknown as GpuCanvasRenderer;
@@ -521,7 +534,7 @@ describe('useCanvasGpuMovePreviewPipeline', () => {
     });
 
     expect(committed?.destBeforeTiles).toBe(destBeforeTiles);
-    expect(calls).toEqual(['history-before', 'restore', 'paste', 'capture', 'history-after']);
+    expect(calls).toEqual(['history-before', 'restore', 'capture', 'paste', 'history-after']);
     expect(historyStore.destroyTileSnapshot).toHaveBeenCalledWith(previousDestBeforeTiles);
     expect(historyStore.finalizeStroke).toHaveBeenCalledWith(committed?.entryId);
   });

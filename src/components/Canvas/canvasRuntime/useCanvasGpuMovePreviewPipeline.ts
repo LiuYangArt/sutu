@@ -15,7 +15,7 @@ import type { LayerRenderer } from '@/utils/layerRenderer';
 import type { TransformBounds } from '@/types/transform';
 import type { TilingPreviewLayout } from '../tilingPreview';
 import { buildMoveGpuTranslationTransform } from '../moveTool/gpuTranslationTransform';
-import { logMoveSelectionPerfDiag } from '../moveSelectionPerfDiag';
+import { isMoveSelectionPerfDiagEnabled, logMoveSelectionPerfDiag } from '../moveSelectionPerfDiag';
 import { GPU_TILE_SIZE } from './shared';
 import { commitGpuMoveInitialPlacement, commitGpuMoveReposition } from './gpuMoveRepositionCommit';
 
@@ -277,6 +277,13 @@ export function useCanvasGpuMovePreviewPipeline({
         !gpuRenderer ||
         !historyStore
       ) {
+        if (isMoveSelectionPerfDiagEnabled()) {
+          console.warn('[move-diag] commit abort: session/renderer unavailable', {
+            gpuDisplayActive,
+            hasSession: Boolean(session),
+            sessionMatch: session?.sessionId === params.sessionId,
+          });
+        }
         return null;
       }
       const transform = buildMoveGpuTranslationTransform({
@@ -292,11 +299,28 @@ export function useCanvasGpuMovePreviewPipeline({
         canvasWidth: width,
         canvasHeight: height,
       });
-      if (!transform) return null;
-
+      if (!transform) {
+        if (isMoveSelectionPerfDiagEnabled()) {
+          console.warn('[move-diag] commit abort: transform build failed');
+        }
+        return null;
+      }
       const entryId = createHistoryEntryId('move');
       if (historyStore.beginStroke(entryId, session.layerId) !== 'gpu') {
+        if (isMoveSelectionPerfDiagEnabled()) {
+          console.warn('[move-diag] commit abort: main entry beginStroke!=gpu (budget)', {
+            stats: historyStore.getStats(),
+          });
+        }
         return null;
+      }
+      if (isMoveSelectionPerfDiagEnabled()) {
+        console.info('[move-diag] commit branch', {
+          reposition: Boolean(params.previousDestBeforeTiles),
+          reused: session.reusedTransformSource,
+          dx: params.dx,
+          dy: params.dy,
+        });
       }
       try {
         gpuRenderer.setSelectionMask(session.selectionMask);
@@ -318,6 +342,8 @@ export function useCanvasGpuMovePreviewPipeline({
               layerId: session.layerId,
               transform,
               entryId,
+              width,
+              height,
             });
         if (!commitResult || commitResult.committedTiles.length === 0) {
           if (commitResult?.destBeforeTiles) {
