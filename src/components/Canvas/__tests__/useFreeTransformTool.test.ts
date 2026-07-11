@@ -816,7 +816,7 @@ describe('useFreeTransformTool', () => {
     const sharedSession = bindFloatingSelectionSession({
       sessionId: handle.sessionId,
       layerId: 'layer-1',
-      revision: useSelectionStore.getState().revision,
+      revision: useSelectionStore.getState().selectionMaskBuildId,
     });
     expect(sharedSession).toBeTruthy();
   });
@@ -878,7 +878,7 @@ describe('useFreeTransformTool', () => {
     const sharedSession = bindFloatingSelectionSession({
       sessionId: handle.sessionId,
       layerId: 'layer-1',
-      revision: useSelectionStore.getState().revision,
+      revision: useSelectionStore.getState().selectionMaskBuildId,
     });
     expect(sharedSession).toBeTruthy();
     if (!sharedSession) return;

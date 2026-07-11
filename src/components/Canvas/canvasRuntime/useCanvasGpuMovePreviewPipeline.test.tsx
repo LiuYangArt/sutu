@@ -267,6 +267,79 @@ describe('useCanvasGpuMovePreviewPipeline', () => {
     expect(setSelectionMask).toHaveBeenLastCalledWith(null);
   });
 
+  it('reuses a retained transform source without recapturing', () => {
+    const selectionMask = new ImageData(128, 96);
+    const captureLayerTransformSource = vi.fn(() => true);
+    const commitTransform = vi.fn(() => [{ x: 0, y: 0 }]);
+    const historyStore = {
+      beginStroke: vi.fn(() => 'gpu'),
+      finalizeStroke: vi.fn(),
+      discardStroke: vi.fn(),
+    };
+    const gpuRenderer = {
+      captureLayerTransformSource,
+      syncLayerFromCanvas: vi.fn(),
+      renderLayerStackFrameWithTransformPreview: vi.fn(),
+      releaseTransformSources: vi.fn(),
+      setSelectionMask: vi.fn(),
+      commitTransform,
+    } as unknown as GpuCanvasRenderer;
+    const canvas = createCanvas();
+    const layerRenderer = {
+      getLayer: vi.fn(() => ({ canvas })),
+    } as unknown as LayerRenderer;
+    const { result } = renderHook(() =>
+      useCanvasGpuMovePreviewPipeline({
+        width: 128,
+        height: 96,
+        gpuDisplayActive: true,
+        canvasRef: { current: canvas },
+        gpuCanvasClearedForCpuRef: { current: false },
+        layerRendererRef: { current: layerRenderer },
+        gpuRendererRef: { current: gpuRenderer },
+        gpuStrokeHistoryStoreRef: { current: historyStore as unknown as GpuStrokeHistoryStore },
+        trackPendingGpuCpuSyncTiles: vi.fn(),
+        schedulePendingGpuCpuSync: vi.fn(),
+        getVisibleGpuRenderableLayers: () => [
+          { id: 'active', visible: true, opacity: 1, blendMode: 'normal', revision: 1 },
+        ],
+        resolveGpuTilingPreviewEnabled: () => false,
+        tilingPreviewLayout: 'tileXY',
+      })
+    );
+
+    act(() => {
+      result.current.prepareMoveSelectionGpuPreview({
+        sessionId: 'reused-session',
+        sourceId: 'retained-source',
+        layerId: 'active',
+        sourceCanvas: createCanvas(),
+        selectionMask,
+        sourceBounds: { x: 8, y: 8, width: 16, height: 16 },
+        reuseSourceId: 'retained-source',
+        initialDx: 4,
+        initialDy: 5,
+      });
+    });
+
+    expect(captureLayerTransformSource).not.toHaveBeenCalled();
+    const committed = result.current.commitMoveSelectionGpu({
+      sessionId: 'reused-session',
+      dx: 7,
+      dy: 9,
+    });
+
+    expect(committed?.committedTiles).toEqual([{ x: 0, y: 0 }]);
+    expect(commitTransform).toHaveBeenCalledWith(
+      expect.objectContaining({
+        transform: expect.objectContaining({
+          moveSourceSelectionAndHole: true,
+          quality: 'commit',
+        }),
+      })
+    );
+  });
+
   it('restores active layer tiles and releases the source when prepare rendering throws', () => {
     const originalCanvas = createCanvas();
     const cutoutCanvas = createCanvas();

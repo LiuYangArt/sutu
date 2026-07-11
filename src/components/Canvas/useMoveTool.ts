@@ -140,6 +140,7 @@ interface MoveSession {
   gpuHistoryEntryId: string | null;
   gpuReady: boolean;
   usesSharedSelectionSession: boolean;
+  sharedGpuSourceId: string | null;
 }
 
 let nextMoveSessionId = 1;
@@ -479,18 +480,24 @@ export function useMoveTool({
             });
           }
           const committedSelectionMask = selectionStore.selectionMask;
-          if (committedSelectionMask && !gpuCommit) {
+          if (committedSelectionMask) {
+            const persistedGpuSourceId = session.gpuSourceId;
             persistSharedSelectionSession({
               sessionId: session.sessionId,
               layerId: session.layerId,
               selectionMask: committedSelectionMask,
               baseCanvas: session.sourceCanvas,
               selection: session.selectionData,
+              sourceId: persistedGpuSourceId,
               offsetX: session.deltaX,
               offsetY: session.deltaY,
               width,
               height,
             });
+
+            if (persistedGpuSourceId) {
+              session.sharedGpuSourceId = persistedGpuSourceId;
+            }
           } else {
             clearFloatingSelectionSession();
           }
@@ -522,7 +529,7 @@ export function useMoveTool({
           saveStrokeToHistory();
         }
 
-        if (session.gpuSourceId) {
+        if (session.gpuSourceId && session.mode !== 'selection') {
           clearMoveSelectionGpuPreview?.([session.gpuSourceId], 'commit-success');
           session.gpuSourceId = null;
           session.gpuReady = false;
@@ -658,6 +665,7 @@ export function useMoveTool({
         gpuHistoryEntryId: null,
         gpuReady: false,
         usesSharedSelectionSession: false,
+        sharedGpuSourceId: null,
       };
 
       const selectionSession = prepareSelectionMoveSession({
@@ -682,6 +690,7 @@ export function useMoveTool({
         session.renderedDeltaY = Number.NaN;
         session.selectionBefore = selectionSession.selectionBefore;
         session.usesSharedSelectionSession = selectionSession.usesSharedSelectionSession;
+        session.sharedGpuSourceId = selectionSession.sharedGpuSourceId;
       }
 
       session.previewBackend =
@@ -736,7 +745,7 @@ export function useMoveTool({
             source: 'gpu-local-source',
             bytes: estimateCanvasBytes(gpuSourceCanvas),
           });
-          const sourceId = `move-selection-${sessionId}`;
+          const sourceId = session.sharedGpuSourceId ?? `move-selection-${sessionId}`;
           logMoveSelectionPerfDiag('gpu-prepare-start', {
             sessionId,
             layerId: session.layerId,
@@ -756,6 +765,9 @@ export function useMoveTool({
               width: session.selectionData.bounds.right - session.selectionData.bounds.left,
               height: session.selectionData.bounds.bottom - session.selectionData.bounds.top,
             },
+            reuseSourceId: session.sharedGpuSourceId,
+            initialDx: session.anchorOffsetX,
+            initialDy: session.anchorOffsetY,
           });
           if (!prepared) {
             throw new Error('GPU move preview preparation failed');
@@ -953,6 +965,9 @@ export function useMoveTool({
         return;
       }
 
+      if (finalized.sourceId) {
+        clearMoveSelectionGpuPreview?.([finalized.sourceId], reason);
+      }
       // Move commits already materialize the local floating owner into layer pixels.
       // Finalization only closes the shared owner lifecycle.
       markLayerDirty(finalized.layerId);
@@ -962,6 +977,7 @@ export function useMoveTool({
     [
       clearPreviewRaf,
       compositeAndRender,
+      clearMoveSelectionGpuPreview,
       layerRendererRef,
       markLayerDirty,
       resetSessionToBase,

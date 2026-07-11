@@ -41,6 +41,9 @@ export interface PrepareMoveSelectionGpuPreviewParams {
   restoreLayerCanvas?: HTMLCanvasElement;
   selectionMask: ImageData;
   baseDirtyRect?: Rect | null;
+  reuseSourceId?: string | null;
+  initialDx?: number;
+  initialDy?: number;
 }
 
 export interface RenderMoveSelectionGpuPreviewParams {
@@ -142,14 +145,17 @@ export function useCanvasGpuMovePreviewPipeline({
       if (!gpuDisplayActive) return null;
       const gpuRenderer = gpuRendererRef.current;
       if (!gpuRenderer) return null;
+      const initialDx = params.initialDx ?? 0;
+      const initialDy = params.initialDy ?? 0;
+      if (!Number.isFinite(initialDx) || !Number.isFinite(initialDy)) return null;
       const transform = buildTranslationGpuTransformParams({
         ...params,
         baseLayerCanvas: params.baseLayerCanvas ?? params.sourceCanvas,
         sourceTextureOrigin: [params.sourceBounds.x, params.sourceBounds.y],
-        dx: 0,
-        dy: 0,
-        previousDx: 0,
-        previousDy: 0,
+        dx: initialDx,
+        dy: initialDy,
+        previousDx: initialDx,
+        previousDy: initialDy,
         canvasWidth: width,
         canvasHeight: height,
       });
@@ -168,30 +174,34 @@ export function useCanvasGpuMovePreviewPipeline({
           bottom: params.sourceBounds.y + params.sourceBounds.height,
         },
         sourceBounds: params.sourceBounds,
-        previousDx: 0,
-        previousDy: 0,
+        previousDx: initialDx,
+        previousDy: initialDy,
         transform,
       };
 
       try {
         gpuRenderer.setSelectionMask(session.selectionMask, session.selectionMaskBounds);
-        const captured = gpuRenderer.captureLayerTransformSource({
-          sourceId: params.sourceId,
-          layerId: params.layerId,
-          bounds: {
-            left: params.sourceBounds.x,
-            top: params.sourceBounds.y,
-            right: params.sourceBounds.x + params.sourceBounds.width,
-            bottom: params.sourceBounds.y + params.sourceBounds.height,
-          },
-        });
-        if (!captured) {
-          gpuRenderer.releaseTransformSources([session.sourceId]);
-          gpuRenderer.setSelectionMask(null);
-          return null;
+        if (!params.reuseSourceId) {
+          const captured = gpuRenderer.captureLayerTransformSource({
+            sourceId: params.sourceId,
+            layerId: params.layerId,
+            bounds: {
+              left: params.sourceBounds.x,
+              top: params.sourceBounds.y,
+              right: params.sourceBounds.x + params.sourceBounds.width,
+              bottom: params.sourceBounds.y + params.sourceBounds.height,
+            },
+          });
+          if (!captured) {
+            gpuRenderer.releaseTransformSources([session.sourceId]);
+            gpuRenderer.setSelectionMask(null);
+            return null;
+          }
         }
         if (!renderTransform(session, transform)) {
-          gpuRenderer.releaseTransformSources([session.sourceId]);
+          if (!params.reuseSourceId) {
+            gpuRenderer.releaseTransformSources([session.sourceId]);
+          }
           gpuRenderer.setSelectionMask(null);
           return null;
         }
@@ -203,7 +213,9 @@ export function useCanvasGpuMovePreviewPipeline({
         activeSessionRef.current = session;
         return { sessionId: params.sessionId, sourceId: params.sourceId };
       } catch (error: unknown) {
-        gpuRenderer.releaseTransformSources([session.sourceId]);
+        if (!params.reuseSourceId) {
+          gpuRenderer.releaseTransformSources([session.sourceId]);
+        }
         gpuRenderer.setSelectionMask(null);
         const contextualError = new Error(
           `Failed to prepare GPU move preview ${params.sessionId} for layer ${params.layerId}`

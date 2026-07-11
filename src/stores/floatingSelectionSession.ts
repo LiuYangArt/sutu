@@ -11,6 +11,7 @@ export interface FloatingSelectionSession {
   readonly sourceBounds: TransformBounds;
   readonly mask: ImageData;
   readonly floatingCanvas: HTMLCanvasElement;
+  readonly sourceId: string | null;
   readonly offsetX: number;
   readonly offsetY: number;
   readonly canvasWidth: number;
@@ -32,6 +33,7 @@ interface UpsertFloatingSelectionSessionArgs {
   sourceBounds: TransformBounds;
   mask: ImageData;
   floatingCanvas: HTMLCanvasElement;
+  sourceId?: string | null;
   offsetX: number;
   offsetY: number;
   canvasWidth: number;
@@ -46,6 +48,7 @@ interface MutableFloatingSelectionSession {
   sourceBounds: TransformBounds;
   mask: ImageData;
   floatingCanvas: HTMLCanvasElement;
+  sourceId: string | null;
   offsetX: number;
   offsetY: number;
   canvasWidth: number;
@@ -91,6 +94,7 @@ export function upsertFloatingSelectionSession(
     sourceBounds: args.sourceBounds,
     mask: args.mask,
     floatingCanvas: args.floatingCanvas,
+    sourceId: args.sourceId ?? null,
     offsetX: args.offsetX,
     offsetY: args.offsetY,
     canvasWidth: args.canvasWidth,

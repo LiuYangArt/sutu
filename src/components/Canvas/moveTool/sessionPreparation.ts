@@ -33,6 +33,7 @@ export interface SelectionMovePreparedSession {
   deltaY: number;
   selectionBefore: SelectionSnapshot;
   usesSharedSelectionSession: boolean;
+  sharedGpuSourceId: string | null;
 }
 
 export interface PrepareSelectionMoveSessionArgs {
@@ -112,6 +113,7 @@ export function prepareSelectionMoveSession({
         deltaY: anchorOffsetY,
         selectionBefore: selectionStore.createSnapshot(),
         usesSharedSelectionSession: true,
+        sharedGpuSourceId: sharedSession.sourceId,
       };
     }
     invalidateFloatingSelectionSessionStore('move-bind-invalid-local-owner');
@@ -200,6 +202,7 @@ export function prepareSelectionMoveSession({
     deltaY: 0,
     selectionBefore: selectionStore.createSnapshot(),
     usesSharedSelectionSession: false,
+    sharedGpuSourceId: null,
   };
 }
 

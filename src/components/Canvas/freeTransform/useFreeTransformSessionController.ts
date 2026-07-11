@@ -214,7 +214,7 @@ export function useFreeTransformSessionController({
             ? bindFloatingSelectionSession({
                 sessionId: handle.sessionId,
                 layerId: targetLayerId,
-                revision: selectionState.revision,
+                revision: selectionState.selectionMaskBuildId,
               })
             : null;
           if (!reusableFloatingSession && hasFloatingSelectionSessionStore()) {
@@ -377,7 +377,7 @@ export function useFreeTransformSessionController({
                 selectionMask: selectionBefore.selectionMask,
                 sourceBounds: current.sourceBounds,
               });
-              const revision = useSelectionStore.getState().revision;
+              const revision = useSelectionStore.getState().selectionMaskBuildId;
               upsertFloatingSelectionSession({
                 layerId,
                 sourceBounds: current.sourceBounds,
@@ -564,7 +564,7 @@ export function useFreeTransformSessionController({
             ownerTool: 'transform',
             canvasWidth: committedLayer.width,
             canvasHeight: committedLayer.height,
-            revision: useSelectionStore.getState().revision,
+            revision: useSelectionStore.getState().selectionMaskBuildId,
           });
         } else {
           clearFloatingSelectionSession();

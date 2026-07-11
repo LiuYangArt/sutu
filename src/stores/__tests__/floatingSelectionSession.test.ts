@@ -65,6 +65,42 @@ describe('floatingSelectionSession', () => {
     ).toBeNull();
   });
 
+  it('keeps revision binding strict so lasso selection changes invalidate reuse', () => {
+    const created = createSession();
+    const persisted = upsertFloatingSelectionSession({
+      sessionId: created.sessionId,
+      layerId: created.layerId,
+      ownerTool: created.ownerTool,
+      sourceBounds: created.sourceBounds,
+      mask: created.mask,
+      floatingCanvas: created.floatingCanvas,
+      sourceId: 'gpu-source-1',
+      offsetX: 5,
+      offsetY: 6,
+      canvasWidth: created.canvasWidth,
+      canvasHeight: created.canvasHeight,
+      revision: 8,
+    });
+
+    expect(
+      bindFloatingSelectionSession({
+        sessionId: created.sessionId,
+        layerId: 'layer-1',
+        revision: 8,
+      })
+    ).toBe(persisted);
+    expect(persisted.sourceId).toBe('gpu-source-1');
+    expect(persisted.offsetX).toBe(5);
+    expect(persisted.offsetY).toBe(6);
+    expect(
+      bindFloatingSelectionSession({
+        sessionId: created.sessionId,
+        layerId: 'layer-1',
+        revision: 9,
+      })
+    ).toBeNull();
+  });
+
   it('rejects owner pixels that do not match source bounds', () => {
     const owner = createOwner(5, 3);
     expect(() =>

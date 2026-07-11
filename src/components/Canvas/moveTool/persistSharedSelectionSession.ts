@@ -16,6 +16,7 @@ interface PersistSharedSelectionSessionArgs {
   selectionMask: ImageData;
   baseCanvas: HTMLCanvasElement;
   selection: SelectionPreviewData;
+  sourceId?: string | null;
   offsetX: number;
   offsetY: number;
   width: number;
@@ -26,6 +27,7 @@ export function persistSharedSelectionSession({
   sessionId,
   layerId,
   selection,
+  sourceId = null,
   offsetX,
   offsetY,
   width,
@@ -51,6 +53,7 @@ export function persistSharedSelectionSession({
     },
     mask: localMask,
     floatingCanvas: selection.floatingCanvas,
+    sourceId,
     offsetX,
     offsetY,
     canvasWidth: width,

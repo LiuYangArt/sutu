@@ -119,7 +119,8 @@ function upsertTestFloatingSession(args: {
     offsetY: args.offsetY ?? 0,
     canvasWidth: args.canvasWidth,
     canvasHeight: args.canvasHeight,
-    revision: useSelectionStore.getState().revision,
+    sourceId: 'test-source-id',
+    revision: useSelectionStore.getState().selectionMaskBuildId,
   });
 }
 
@@ -608,7 +609,7 @@ describe('useMoveTool', () => {
       bindFloatingSelectionSession({
         sessionId: peekFloatingSelectionSession()!.sessionId,
         layerId: 'layerA',
-        revision: useSelectionStore.getState().revision,
+        revision: useSelectionStore.getState().selectionMaskBuildId,
       })
     ).toBeTruthy();
 
@@ -624,6 +625,27 @@ describe('useMoveTool', () => {
     });
 
     expect(hasCompositeOperation('destination-out')).toBe(true);
+    const reusableSession = peekFloatingSelectionSession();
+    expect(reusableSession).toBeTruthy();
+    expect(
+      bindFloatingSelectionSession({
+        sessionId: reusableSession!.sessionId,
+        layerId: 'layerA',
+        revision: useSelectionStore.getState().selectionMaskBuildId,
+      })
+    ).toBeTruthy();
+    useSelectionStore.getState().selectAll(width, height);
+    expect(
+      bindFloatingSelectionSession({
+        sessionId: reusableSession!.sessionId,
+        layerId: 'layerA',
+        revision: useSelectionStore.getState().selectionMaskBuildId,
+      })
+    ).toBeNull();
+    act(() => {
+      result.current.finalizeFloatingSelectionSession('selection-shape-changed');
+    });
+    expect(peekFloatingSelectionSession()).toBeNull();
 
     rafSpy.mockRestore();
     cancelSpy.mockRestore();
@@ -771,7 +793,7 @@ describe('useMoveTool', () => {
     const boundSession = bindFloatingSelectionSession({
       sessionId: peekFloatingSelectionSession()!.sessionId,
       layerId: 'layerA',
-      revision: useSelectionStore.getState().revision,
+      revision: useSelectionStore.getState().selectionMaskBuildId,
     });
     expect(boundSession).toBeTruthy();
   });
@@ -875,6 +897,56 @@ describe('useMoveTool', () => {
     expect(updateThumbnail).not.toHaveBeenCalled();
     expect(layerA.ctx.clearRect).not.toHaveBeenCalled();
     expect(compositeAndRender).toHaveBeenCalled();
+  });
+
+  it('drops a move-owned floating session by releasing its GPU source without committing pixels', () => {
+    const width = 20;
+    const height = 20;
+    const layerA = makeLayerCanvas('layerA', width, height);
+    const renderer = { getLayer: vi.fn(() => layerA) } as unknown as LayerRenderer;
+    const selectionMask = buildSelectionMask(width, height);
+    upsertTestFloatingSession({
+      layerId: 'layerA',
+      selectionMask,
+      offsetX: 2,
+      offsetY: 1,
+      ownerTool: 'move',
+      canvasWidth: width,
+      canvasHeight: height,
+    });
+    const clearMoveSelectionGpuPreview = vi.fn();
+    const commitMoveSelectionGpu = vi.fn();
+    const { result } = renderHook(() =>
+      useMoveTool({
+        layerRendererRef: { current: renderer },
+        currentTool: 'move',
+        layers: [{ id: 'layerA', visible: true, locked: false, opacity: 100 } as Layer],
+        activeLayerId: 'layerA',
+        width,
+        height,
+        setActiveLayer: vi.fn(),
+        syncAllPendingGpuLayersToCpu: vi.fn(async () => 0),
+        captureBeforeImage: vi.fn(async () => undefined),
+        discardCapturedStrokeHistory: vi.fn(),
+        useGpuSelectionMovePreview: true,
+        prepareMoveSelectionGpuPreview: vi.fn(),
+        renderMoveSelectionGpuPreview: vi.fn(),
+        commitMoveSelectionGpu,
+        clearMoveSelectionGpuPreview,
+        saveStrokeToHistory: vi.fn(),
+        markLayerDirty: vi.fn(),
+        compositeAndRender: vi.fn(),
+        updateThumbnail: vi.fn(),
+      })
+    );
+
+    act(() => {
+      result.current.finalizeFloatingSelectionSession('test-drop');
+    });
+
+    expect(clearMoveSelectionGpuPreview).toHaveBeenCalledWith(['test-source-id'], 'test-drop');
+    expect(commitMoveSelectionGpu).not.toHaveBeenCalled();
+    expect(peekFloatingSelectionSession()).toBeNull();
   });
 
   it('selection preview redraw clears clip rect instead of copy-clearing full canvas', async () => {
@@ -1380,6 +1452,110 @@ describe('useMoveTool', () => {
       snapshotMode: 'gpu',
     });
     expect(useSelectionStore.getState().selectionPath).not.toBe(originalPath);
+  });
+
+  it('keeps GPU floating session bindable after commit and reuses source texture', async () => {
+    const width = 32;
+    const height = 32;
+    const layerA = makeLayerCanvas('layerA', width, height);
+    const renderer = { getLayer: vi.fn(() => layerA) } as unknown as LayerRenderer;
+    const selectionPath = [
+      [
+        { x: 2, y: 2, type: 'polygonal' as const },
+        { x: 10, y: 2, type: 'polygonal' as const },
+        { x: 10, y: 10, type: 'polygonal' as const },
+        { x: 2, y: 2, type: 'polygonal' as const },
+      ],
+    ];
+    useSelectionStore.setState({
+      hasSelection: true,
+      selectionMask: buildSelectionMask(width, height),
+      selectionMaskPending: false,
+      selectionMaskBuildId: 10,
+      revision: 10,
+      selectionPath,
+      bounds: { x: 2, y: 2, width: 8, height: 8 },
+    });
+    const prepareMoveSelectionGpuPreview = vi.fn((params) => ({
+      sessionId: params.sessionId,
+      sourceId: params.sourceId,
+    }));
+    const clearMoveSelectionGpuPreview = vi.fn();
+    const { result } = renderHook(() =>
+      useMoveTool({
+        layerRendererRef: { current: renderer },
+        currentTool: 'move',
+        layers: [{ id: 'layerA', visible: true, locked: false, opacity: 100 } as Layer],
+        activeLayerId: 'layerA',
+        width,
+        height,
+        setActiveLayer: vi.fn(),
+        syncAllPendingGpuLayersToCpu: vi.fn(async () => 0),
+        captureBeforeImage: vi.fn(async () => undefined),
+        discardCapturedStrokeHistory: vi.fn(),
+        useGpuSelectionMovePreview: true,
+        prepareMoveSelectionGpuPreview,
+        renderMoveSelectionGpuPreview: vi.fn(() => true),
+        commitMoveSelectionGpu: vi.fn(() => ({
+          entryId: 'move-gpu-entry',
+          committedTiles: [{ x: 0, y: 0 }],
+        })),
+        clearMoveSelectionGpuPreview,
+        saveStrokeToHistory: vi.fn(),
+        markLayerDirty: vi.fn(),
+        compositeAndRender: vi.fn(),
+        updateThumbnail: vi.fn(),
+      })
+    );
+
+    act(() => {
+      result.current.handleMovePointerDown(4, 4, { ctrlKey: false, pointerId: 301 });
+      result.current.handleMovePointerMove(9, 7, { pointerId: 301 });
+      result.current.handleMovePointerUp(9, 7, { pointerId: 301 });
+    });
+    await act(async () => {
+      await flushAsync(8);
+    });
+
+    expect(clearMoveSelectionGpuPreview).not.toHaveBeenCalledWith(
+      [expect.stringContaining('move-selection-')],
+      'commit-success'
+    );
+    const persisted = peekFloatingSelectionSession();
+    expect(persisted).toMatchObject({
+      layerId: 'layerA',
+      sourceId: expect.stringContaining('move-selection-'),
+      sourceBounds: { x: 1, y: 1, width: 11, height: 11 },
+      offsetX: 5,
+      offsetY: 3,
+      revision: useSelectionStore.getState().selectionMaskBuildId,
+    });
+    expect(
+      bindFloatingSelectionSession({
+        sessionId: persisted!.sessionId,
+        layerId: 'layerA',
+        revision: useSelectionStore.getState().selectionMaskBuildId,
+      })
+    ).toBe(persisted);
+
+    act(() => {
+      expect(result.current.handleMovePointerDown(9, 7, { ctrlKey: false, pointerId: 302 })).toBe(
+        true
+      );
+      result.current.handleMovePointerMove(12, 7, { pointerId: 302 });
+    });
+    await act(async () => {
+      await flushAsync(8);
+    });
+
+    expect(prepareMoveSelectionGpuPreview).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        sourceId: persisted!.sourceId,
+        reuseSourceId: persisted!.sourceId,
+        initialDx: 5,
+        initialDy: 3,
+      })
+    );
   });
 
   it('does not commit when the final GPU preview frame fails', async () => {
