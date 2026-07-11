@@ -185,6 +185,7 @@ export interface GpuSelectionFillRenderParams extends GpuSelectionFillConfig {
 }
 
 export type GpuTransformQuality = 'preview' | 'commit';
+export type GpuTransformSourceBoundsSpace = 'canvas' | 'source-local';
 
 export interface GpuTransformCell {
   row: number;
@@ -206,6 +207,7 @@ export interface GpuTransformRenderParams {
   sampleSelectionMaskAtSource?: boolean;
   skipDestinationPaste?: boolean;
   sourceBounds: Rect | null;
+  sourceBoundsSpace: GpuTransformSourceBoundsSpace;
   quad: readonly [number, number, number, number, number, number, number, number];
   cells: GpuTransformCell[];
   dirtyRect: Rect | null;

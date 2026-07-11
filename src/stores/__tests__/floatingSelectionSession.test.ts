@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { GpuStrokeHistoryTileSnapshot } from '@/gpu';
 import {
   bindFloatingSelectionSession,
   clearFloatingSelectionSession,
@@ -118,6 +119,41 @@ describe('floatingSelectionSession', () => {
     ).toThrow('mask must match source bounds');
   });
 
+  it('destroys stored dest-before tiles when clearing a move session', () => {
+    const owner = createOwner();
+    const textureDestroy = vi.fn();
+    const texture = { destroy: textureDestroy } as unknown as GPUTexture;
+    const lastDestBeforeTiles = {
+      layerId: 'layer-1',
+      tiles: [{ coord: { x: 0, y: 0 }, texture }],
+    };
+    upsertFloatingSelectionSession({
+      sessionId: 'session-with-tiles',
+      layerId: 'layer-1',
+      ownerTool: 'move',
+      sourceBounds: { x: 10, y: 12, width: 4, height: 3 },
+      ...owner,
+      offsetX: 2,
+      offsetY: -1,
+      canvasWidth: 100,
+      canvasHeight: 80,
+      revision: 7,
+      lastDestBeforeTiles,
+    });
+    const destroyTileSnapshot = vi.fn((snapshot: GpuStrokeHistoryTileSnapshot) => {
+      for (const item of snapshot.tiles) {
+        item.texture?.destroy();
+      }
+      snapshot.tiles.length = 0;
+    });
+
+    clearFloatingSelectionSession(destroyTileSnapshot);
+
+    expect(destroyTileSnapshot).toHaveBeenCalledWith(lastDestBeforeTiles);
+    expect(textureDestroy).toHaveBeenCalledTimes(1);
+    expect(lastDestBeforeTiles.tiles).toEqual([]);
+    expect(peekFloatingSelectionSession()).toBeNull();
+  });
   it('finalizes and invalidates by moving the same owner object out of the store', () => {
     const created = createSession();
     const finalized = finalizeFloatingSelectionSession('commit');

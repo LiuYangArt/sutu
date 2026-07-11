@@ -28,7 +28,7 @@ export interface UseLayerOperationsParams {
   applyGpuSelectionFillToActiveLayer?: (
     params: ApplyGpuSelectionFillToActiveLayerParams
   ) => Promise<boolean>;
-  onBeforeCanvasMutation?: () => void;
+  onBeforeCanvasMutation?: (reason?: string) => void;
 }
 
 export interface LayerSelectionStateSnapshot {

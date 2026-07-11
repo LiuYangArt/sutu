@@ -36,6 +36,8 @@ export function buildMoveGpuTranslationTransform(
     previousDy: reused ? args.sourceBounds.y + args.previousDy : args.previousDy,
     canvasWidth: args.canvasWidth,
     canvasHeight: args.canvasHeight,
+    moveSourceSelectionAndHole: !reused,
     sampleSelectionMaskAtSource: true,
+    sourceBoundsSpace: reused ? 'source-local' : 'canvas',
   });
 }

@@ -39,6 +39,7 @@ describe('transformGpuBridge', () => {
       clampSourceSamplingToBounds: false,
       moveSourceSelectionAndHole: true,
       sourceBounds: { left: 20, top: 24, right: 50, bottom: 42 },
+      sourceBoundsSpace: 'canvas',
       quad: [32, 18, 62, 18, 62, 36, 32, 36],
       quality: 'preview',
     });
@@ -101,6 +102,7 @@ describe('transformGpuBridge', () => {
     expect(params?.sourceTextureOrigin).toEqual([20, 24]);
     expect(params?.moveSourceSelectionAndHole).toBe(true);
     expect(params?.sourceBounds).toEqual({ left: 20, top: 24, right: 50, bottom: 42 });
+    expect(params?.sourceBoundsSpace).toBe('canvas');
     expect(params?.cells[0]?.inverseMatrix).toEqual([1, 0, -12, 0, 1, 6, 0, 0, 1]);
   });
 
@@ -158,6 +160,7 @@ describe('transformGpuBridge', () => {
     expect(params).toBeTruthy();
     expect(params?.cells).toHaveLength(1);
     expect(params?.moveSourceSelectionAndHole).toBeUndefined();
+    expect(params?.sourceBoundsSpace).toBe('canvas');
     expect(params?.sourceEdgePaddingPx).toBeCloseTo(0.5, 5);
     expect(params?.clampSourceSamplingToBounds).toBe(true);
   });

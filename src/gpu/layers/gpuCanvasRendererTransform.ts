@@ -288,12 +288,18 @@ export function resolveTransformCellDrawRegion(args: {
   };
 }
 
+function requireCanvasSourceBoundsForHole(transform: GpuTransformRenderParams): void {
+  if (!transform.moveSourceSelectionAndHole || transform.sourceBoundsSpace === 'canvas') return;
+  throw new Error('moveSourceSelectionAndHole requires canvas-space sourceBounds');
+}
+
 export function bucketTransformCellsByTiles(args: {
   transform: GpuTransformRenderParams;
   tiles: readonly TileCoord[];
   tileSize: number;
 }): Map<string, GpuTransformCell[]> {
   const { transform, tiles, tileSize } = args;
+  requireCanvasSourceBoundsForHole(transform);
   const buckets = new Map<string, GpuTransformCell[]>();
   if (tiles.length <= 0) {
     return buckets;
@@ -414,6 +420,7 @@ export function renderTransformCompositePass(args: {
     loadExistingTarget,
   } = args;
 
+  requireCanvasSourceBoundsForHole(transform);
   if (candidateCells && candidateCells.length <= 0) {
     return false;
   }

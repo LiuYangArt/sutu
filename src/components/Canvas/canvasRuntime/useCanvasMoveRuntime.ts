@@ -15,6 +15,21 @@ import type {
   RenderMoveSelectionGpuPreviewParams,
 } from './useCanvasGpuMovePreviewPipeline';
 
+export interface CanvasMoveGpuPreviewHandlers {
+  prepareMoveSelectionGpuPreview: (
+    params: PrepareMoveSelectionGpuPreviewParams
+  ) => { sessionId: string; sourceId: string } | null;
+  renderMoveSelectionGpuPreview: (params: RenderMoveSelectionGpuPreviewParams) => boolean;
+  commitMoveSelectionGpu: (
+    params: CommitMoveSelectionGpuParams
+  ) => CommitMoveSelectionGpuResult | null;
+  discardMoveSelectionGpuCommit: (entryId: string) => void;
+  clearMoveSelectionGpuPreview: (sourceIds?: readonly string[], reason?: string) => void;
+  destroyMoveSelectionTileSnapshot: (
+    snapshot: NonNullable<CommitMoveSelectionGpuParams['previousDestBeforeTiles']>
+  ) => void;
+}
+
 interface UseCanvasMoveRuntimeParams {
   layerRendererRef: RefObject<LayerRenderer | null>;
   currentTool: ToolType;
@@ -35,15 +50,7 @@ interface UseCanvasMoveRuntimeParams {
   ) => Promise<void>;
   discardCapturedStrokeHistory: () => void;
   useGpuSelectionMovePreview: boolean;
-  prepareMoveSelectionGpuPreview: (
-    params: PrepareMoveSelectionGpuPreviewParams
-  ) => { sessionId: string; sourceId: string } | null;
-  renderMoveSelectionGpuPreview: (params: RenderMoveSelectionGpuPreviewParams) => boolean;
-  commitMoveSelectionGpu: (
-    params: CommitMoveSelectionGpuParams
-  ) => CommitMoveSelectionGpuResult | null;
-  discardMoveSelectionGpuCommit: (entryId: string) => void;
-  clearMoveSelectionGpuPreview: (sourceIds?: readonly string[], reason?: string) => void;
+  moveGpuPreview: CanvasMoveGpuPreviewHandlers;
   saveStrokeToHistory: (options?: {
     selectionBefore?: SelectionSnapshot;
     selectionAfter?: SelectionSnapshot;
@@ -87,11 +94,7 @@ export function useCanvasMoveRuntime({
   captureBeforeImage,
   discardCapturedStrokeHistory,
   useGpuSelectionMovePreview,
-  prepareMoveSelectionGpuPreview,
-  renderMoveSelectionGpuPreview,
-  commitMoveSelectionGpu,
-  discardMoveSelectionGpuCommit,
-  clearMoveSelectionGpuPreview,
+  moveGpuPreview,
   saveStrokeToHistory,
   markLayerDirty,
   compositeAndRender,
@@ -118,11 +121,12 @@ export function useCanvasMoveRuntime({
     discardCapturedStrokeHistory,
     waitForMovePreviewPaint,
     useGpuSelectionMovePreview,
-    prepareMoveSelectionGpuPreview,
-    renderMoveSelectionGpuPreview,
-    commitMoveSelectionGpu,
-    discardMoveSelectionGpuCommit,
-    clearMoveSelectionGpuPreview,
+    prepareMoveSelectionGpuPreview: moveGpuPreview.prepareMoveSelectionGpuPreview,
+    renderMoveSelectionGpuPreview: moveGpuPreview.renderMoveSelectionGpuPreview,
+    commitMoveSelectionGpu: moveGpuPreview.commitMoveSelectionGpu,
+    discardMoveSelectionGpuCommit: moveGpuPreview.discardMoveSelectionGpuCommit,
+    clearMoveSelectionGpuPreview: moveGpuPreview.clearMoveSelectionGpuPreview,
+    destroyMoveSelectionTileSnapshot: moveGpuPreview.destroyMoveSelectionTileSnapshot,
     saveStrokeToHistory,
     markLayerDirty,
     compositeAndRender,

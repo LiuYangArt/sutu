@@ -166,8 +166,15 @@ export function invalidateFloatingSelectionSession(
   return closing;
 }
 
-export function clearFloatingSelectionSession(): void {
+export function clearFloatingSelectionSession(
+  destroyTileSnapshot?: (snapshot: GpuStrokeHistoryTileSnapshot) => void
+): void {
+  const closing = currentSession;
   currentSession = null;
+  if (closing?.lastDestBeforeTiles) {
+    destroyTileSnapshot?.(closing.lastDestBeforeTiles);
+    closing.lastDestBeforeTiles = null;
+  }
 }
 
 export function peekFloatingSelectionSession(): Readonly<FloatingSelectionSession> | null {

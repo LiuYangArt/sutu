@@ -28,6 +28,7 @@ import {
 import type {
   CommitMoveSelectionGpuParams,
   CommitMoveSelectionGpuResult,
+  GpuMoveSelectionTileSnapshot,
   PrepareMoveSelectionGpuPreviewParams,
   RenderMoveSelectionGpuPreviewParams,
 } from './canvasRuntime/useCanvasGpuMovePreviewPipeline';
@@ -90,6 +91,7 @@ interface UseMoveToolParams {
   ) => CommitMoveSelectionGpuResult | null;
   discardMoveSelectionGpuCommit?: (entryId: string) => void;
   clearMoveSelectionGpuPreview?: (sourceIds?: readonly string[], reason?: string) => void;
+  destroyMoveSelectionTileSnapshot?: (snapshot: GpuMoveSelectionTileSnapshot) => void;
 }
 
 interface MoveDownEventLike {
@@ -143,7 +145,7 @@ interface MoveSession {
   gpuReady: boolean;
   usesSharedSelectionSession: boolean;
   sharedGpuSourceId: string | null;
-  previousDestBeforeTiles: CommitMoveSelectionGpuParams['previousDestBeforeTiles'];
+  previousDestBeforeTiles: GpuMoveSelectionTileSnapshot | null;
 }
 
 let nextMoveSessionId = 1;
@@ -177,6 +179,7 @@ export function useMoveTool({
   commitMoveSelectionGpu,
   discardMoveSelectionGpuCommit,
   clearMoveSelectionGpuPreview,
+  destroyMoveSelectionTileSnapshot,
 }: UseMoveToolParams) {
   const moveSessionRef = useRef<MoveSession | null>(null);
   const pendingMovePointerRef = useRef<PendingMovePointer | null>(null);
@@ -570,6 +573,7 @@ export function useMoveTool({
         discardCapturedStrokeHistory();
         useSelectionMovePreviewStore.getState().clearPreview(session.sessionId);
         resetSessionToBase(session);
+        clearFloatingSelectionSession(destroyMoveSelectionTileSnapshot);
         const contextualError = new Error(
           `Failed to finalize move session ${session.sessionId} for layer ${session.layerId}`
         );
@@ -967,6 +971,7 @@ export function useMoveTool({
         clearPreviewRaf,
         resetSessionToBase,
         clearMoveSelectionGpuPreview,
+        destroyMoveSelectionTileSnapshot,
         markLayerDirty,
         updateThumbnail,
         compositeAndRender,
@@ -976,6 +981,7 @@ export function useMoveTool({
       clearPreviewRaf,
       clearMoveSelectionGpuPreview,
       compositeAndRender,
+      destroyMoveSelectionTileSnapshot,
       markLayerDirty,
       resetSessionToBase,
       updateThumbnail,

@@ -26,9 +26,12 @@ export function useCanvasSelectionRuntime({
     [finalizeFloatingSelectionSessionRef, hasFloatingSelectionSessionRef]
   );
 
-  const onBeforeCanvasMutation = useCallback(() => {
-    finalizeFloatingSessionIfNeeded('canvas-mutation');
-  }, [finalizeFloatingSessionIfNeeded]);
+  const onBeforeCanvasMutation = useCallback(
+    (reason = 'canvas-mutation') => {
+      finalizeFloatingSessionIfNeeded(reason);
+    },
+    [finalizeFloatingSessionIfNeeded]
+  );
 
   const onBeforeSelectionMutation = useCallback(() => {
     finalizeFloatingSessionIfNeeded('selection-mutation');

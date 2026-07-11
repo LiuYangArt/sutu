@@ -69,7 +69,9 @@ describe('tileTransformComposite shader selection sampling', () => {
     expect(shaderSource).toContain(
       'let canvas_xy = vec2<f32>(f32(global_xy.x), f32(global_xy.y));'
     );
-    expect(shaderSource).toContain('if (!within_cell_quad(canvas_xy)) {');
+    expect(shaderSource).toContain(
+      'if (!within_cell_quad(canvas_xy) || has_sampling_flag(SKIP_DESTINATION_PASTE_FLAG)) {'
+    );
     expect(shaderSource).toContain('let src_xy = project_to_source(canvas_xy);');
     expect(shaderSource).not.toContain('let canvas_xy_center = vec2<f32>(');
   });

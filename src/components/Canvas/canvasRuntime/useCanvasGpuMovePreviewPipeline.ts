@@ -55,8 +55,10 @@ export interface RenderMoveSelectionGpuPreviewParams {
   dy: number;
 }
 
+export type GpuMoveSelectionTileSnapshot = GpuStrokeHistoryTileSnapshot;
+
 export interface CommitMoveSelectionGpuParams extends RenderMoveSelectionGpuPreviewParams {
-  previousDestBeforeTiles?: GpuStrokeHistoryTileSnapshot | null;
+  previousDestBeforeTiles?: GpuMoveSelectionTileSnapshot | null;
 }
 
 export interface CommitMoveSelectionGpuResult {
@@ -335,6 +337,9 @@ export function useCanvasGpuMovePreviewPipeline({
           destBeforeTiles: commitResult.destBeforeTiles,
         };
       } catch (error: unknown) {
+        if (params.previousDestBeforeTiles) {
+          historyStore.destroyTileSnapshot(params.previousDestBeforeTiles);
+        }
         historyStore.discardStroke(entryId);
         const contextualError = new Error(
           `Failed to commit GPU move ${session.sessionId} for layer ${session.layerId}`
@@ -352,6 +357,12 @@ export function useCanvasGpuMovePreviewPipeline({
       trackPendingGpuCpuSyncTiles,
       width,
     ]
+  );
+  const destroyMoveSelectionTileSnapshot = useCallback(
+    (snapshot: GpuStrokeHistoryTileSnapshot): void => {
+      gpuStrokeHistoryStoreRef.current?.destroyTileSnapshot(snapshot);
+    },
+    [gpuStrokeHistoryStoreRef]
   );
   const discardMoveSelectionGpuCommit = useCallback(
     (entryId: string): void => {
@@ -400,6 +411,7 @@ export function useCanvasGpuMovePreviewPipeline({
     commitMoveSelectionGpu,
     discardMoveSelectionGpuCommit,
     clearMoveSelectionGpuPreview,
+    destroyMoveSelectionTileSnapshot,
     activeGpuMovePreviewRef: activeSessionRef,
   };
 }

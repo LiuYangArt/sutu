@@ -144,7 +144,6 @@ async function writeIssue237Artifacts(
   const undoDiff = await diffRenderDataUrls(page, committedDataUrl, undoDataUrl);
   const correctness = { previewCommitDiff, redoDiff, undoDiff };
 
-  await writeFile(path.join(artifactDir, 'latest-before-assert.json'), JSON.stringify(summary, null, 2));
   expectIssue237GpuGate(summary);
   expect(summary.eventCounts['undo-gpu-apply-end'] ?? 0).toBe(1);
   expect(summary.eventCounts['redo-gpu-apply-end'] ?? 0).toBe(1);

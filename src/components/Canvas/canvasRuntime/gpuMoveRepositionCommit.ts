@@ -187,62 +187,82 @@ export function commitGpuMoveReposition({
     width,
     height,
   });
-  if (!rects) return null;
+  if (!rects) {
+    historyStore.destroyTileSnapshot(previousDestBeforeTiles);
+    return null;
+  }
 
-  const historyBeforeTiles = gpuRenderer.captureLayerHistoryTiles({
-    entryId,
-    layerId,
-    dirtyRect: rects.dirtyRect,
-    historyStore,
-    phase: 'before',
-  });
-  const restoredTiles = gpuRenderer.applyHistoryTiles({
-    layerId,
-    tiles: previousDestBeforeTiles.tiles,
-  });
   const destBeforeEntryId = `${entryId}:dest-before`;
   if (historyStore.beginStroke(destBeforeEntryId, layerId) !== 'gpu') {
+    historyStore.destroyTileSnapshot(previousDestBeforeTiles);
     historyStore.discardStroke(entryId);
     return null;
   }
 
-  const pastedTiles = gpuRenderer.commitTransform({
-    layerId,
-    transform: {
-      ...transform,
-      dirtyRect: rects.nextDestDirtyRect,
-      moveSourceSelectionAndHole: false,
-      sampleSelectionMaskAtSource: true,
-      quality: 'commit',
-    },
-    historyCapture: { entryId: destBeforeEntryId, store: historyStore },
-  });
-  const destBeforeTiles = historyStore.captureBeforeSnapshot({
-    entryId: destBeforeEntryId,
-    layerId,
-    tiles: pastedTiles,
-  });
-  historyStore.discardStroke(destBeforeEntryId);
-  if (!destBeforeTiles || pastedTiles.length === 0) {
-    historyStore.discardStroke(entryId);
-    return null;
-  }
+  let destBeforeTiles: GpuStrokeHistoryTileSnapshot | null = null;
+  let destBeforeStrokeOpen = true;
+  try {
+    const historyBeforeTiles = gpuRenderer.captureLayerHistoryTiles({
+      entryId,
+      layerId,
+      dirtyRect: rects.dirtyRect,
+      historyStore,
+      phase: 'before',
+    });
+    const restoredTiles = gpuRenderer.applyHistoryTiles({
+      layerId,
+      tiles: previousDestBeforeTiles.tiles,
+    });
+    historyStore.destroyTileSnapshot(previousDestBeforeTiles);
 
-  const historyAfterTiles = gpuRenderer.captureLayerHistoryTiles({
-    entryId,
-    layerId,
-    dirtyRect: rects.dirtyRect,
-    historyStore,
-    phase: 'after',
-  });
-  const byKey = new Map<string, TileCoord>();
-  for (const tile of [
-    ...historyBeforeTiles,
-    ...restoredTiles,
-    ...pastedTiles,
-    ...historyAfterTiles,
-  ]) {
-    byKey.set(`${tile.x},${tile.y}`, tile);
+    const pastedTiles = gpuRenderer.commitTransform({
+      layerId,
+      transform: {
+        ...transform,
+        dirtyRect: rects.nextDestDirtyRect,
+        moveSourceSelectionAndHole: false,
+        sampleSelectionMaskAtSource: true,
+        quality: 'commit',
+      },
+      historyCapture: { entryId: destBeforeEntryId, store: historyStore },
+    });
+    destBeforeTiles = historyStore.captureBeforeSnapshot({
+      entryId: destBeforeEntryId,
+      layerId,
+      tiles: pastedTiles,
+    });
+    historyStore.discardStroke(destBeforeEntryId);
+    destBeforeStrokeOpen = false;
+    if (!destBeforeTiles || pastedTiles.length === 0) {
+      historyStore.destroyTileSnapshot(destBeforeTiles);
+      historyStore.discardStroke(entryId);
+      return null;
+    }
+
+    const historyAfterTiles = gpuRenderer.captureLayerHistoryTiles({
+      entryId,
+      layerId,
+      dirtyRect: rects.dirtyRect,
+      historyStore,
+      phase: 'after',
+    });
+    const byKey = new Map<string, TileCoord>();
+    for (const tile of [
+      ...historyBeforeTiles,
+      ...restoredTiles,
+      ...pastedTiles,
+      ...historyAfterTiles,
+    ]) {
+      byKey.set(`${tile.x},${tile.y}`, tile);
+    }
+    return { committedTiles: Array.from(byKey.values()), destBeforeTiles };
+  } catch (error) {
+    historyStore.destroyTileSnapshot(previousDestBeforeTiles);
+    historyStore.destroyTileSnapshot(destBeforeTiles);
+    if (destBeforeStrokeOpen) {
+      historyStore.discardStroke(destBeforeEntryId);
+    }
+    historyStore.discardStroke(entryId);
+    throw error;
   }
-  return { committedTiles: Array.from(byKey.values()), destBeforeTiles };
 }

@@ -241,6 +241,7 @@ export interface BuildTranslationGpuTransformParamsArgs {
   canvasHeight: number;
   moveSourceSelectionAndHole?: boolean;
   sampleSelectionMaskAtSource?: boolean;
+  sourceBoundsSpace?: 'canvas' | 'source-local';
 }
 
 export function buildTranslationGpuTransformParams(
@@ -300,6 +301,7 @@ export function buildTranslationGpuTransformParams(
     clampSourceSamplingToBounds: false,
     moveSourceSelectionAndHole: args.moveSourceSelectionAndHole ?? true,
     sampleSelectionMaskAtSource: args.sampleSelectionMaskAtSource ?? false,
+    sourceBoundsSpace: args.sourceBoundsSpace ?? 'canvas',
     sourceBounds: {
       left: args.sourceBounds.x,
       top: args.sourceBounds.y,
@@ -443,6 +445,7 @@ export function buildProjectiveGpuTransformParams(
       right: sourceRight,
       bottom: sourceBottom,
     },
+    sourceBoundsSpace: 'canvas',
     quad: quadTuple,
     cells: [
       {
@@ -581,6 +584,7 @@ export function buildWarpGpuTransformParams(
     useSelectionMask: args.useSelectionMask,
     ...sourceSampling,
     sourceBounds: sourceBoundsRect,
+    sourceBoundsSpace: 'canvas',
     quad: flattenQuad(resolveWarpOuterQuad(args.warp)),
     cells,
     dirtyRect,

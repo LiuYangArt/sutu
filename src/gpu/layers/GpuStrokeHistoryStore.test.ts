@@ -30,6 +30,7 @@ function createMockDevice(): { device: GPUDevice; textures: MockTexture[] } {
 function createMockEncoder(): GPUCommandEncoder {
   return {
     copyTextureToTexture: vi.fn(),
+    finish: vi.fn(() => ({}) as GPUCommandBuffer),
   } as unknown as GPUCommandEncoder;
 }
 
@@ -97,6 +98,34 @@ describe('GpuStrokeHistoryStore', () => {
     expect(textures[1]?.destroy).toHaveBeenCalledTimes(1);
   });
 
+  it('releases consumed floating destination snapshots so used bytes stay bounded', () => {
+    ensureGpuTextureUsageGlobal();
+    const { device, textures } = createMockDevice();
+    const encoder = createMockEncoder();
+    const layerTexture = createMockTexture() as unknown as GPUTexture;
+    const store = new GpuStrokeHistoryStore({
+      device,
+      tileSize: 16,
+      layerFormat: 'rgba8unorm',
+      budgetBytes: 4096,
+    });
+
+    for (let index = 0; index < 5; index += 1) {
+      const entryId = 'entry-' + index;
+      expect(store.beginStroke(entryId, 'layer-1')).toBe('gpu');
+      store.captureBeforeTile(entryId, encoder, 'layer-1', { x: 0, y: 0 }, layerTexture);
+      const snapshot = store.captureBeforeSnapshot({
+        entryId,
+        layerId: 'layer-1',
+        tiles: [{ x: 0, y: 0 }],
+      });
+      store.discardStroke(entryId);
+      store.destroyTileSnapshot(snapshot);
+    }
+
+    expect(store.getStats().usedBytes).toBe(0);
+    expect(textures.every((texture) => texture.destroy.mock.calls.length === 1)).toBe(true);
+  });
   it('falls back to CPU mode when budget is exhausted', () => {
     ensureGpuTextureUsageGlobal();
     const { device } = createMockDevice();

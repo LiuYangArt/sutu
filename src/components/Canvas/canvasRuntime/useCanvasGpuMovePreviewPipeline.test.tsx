@@ -271,6 +271,7 @@ describe('useCanvasGpuMovePreviewPipeline', () => {
     const commitTransform = vi.fn(() => [{ x: 0, y: 0 }]);
     const captureLayerHistoryTiles = vi.fn(() => [{ x: 0, y: 0 }]);
     const captureLayerTileSnapshot = vi.fn(() => ({ layerId: 'active', tiles: [] }));
+    const renderLayerStackFrameWithTransformPreview = vi.fn();
     const historyStore = {
       beginStroke: vi.fn(() => 'gpu'),
       finalizeStroke: vi.fn(),
@@ -281,7 +282,7 @@ describe('useCanvasGpuMovePreviewPipeline', () => {
     const gpuRenderer = {
       captureLayerTransformSource,
       syncLayerFromCanvas: vi.fn(),
-      renderLayerStackFrameWithTransformPreview: vi.fn(),
+      renderLayerStackFrameWithTransformPreview,
       releaseTransformSources: vi.fn(),
       setSelectionMask: vi.fn(),
       commitTransform,
@@ -327,6 +328,16 @@ describe('useCanvasGpuMovePreviewPipeline', () => {
     });
 
     expect(captureLayerTransformSource).not.toHaveBeenCalled();
+    expect(renderLayerStackFrameWithTransformPreview).toHaveBeenCalledWith(
+      expect.objectContaining({
+        transforms: [
+          expect.objectContaining({
+            moveSourceSelectionAndHole: false,
+            sourceBoundsSpace: 'source-local',
+          }),
+        ],
+      })
+    );
     const committed = result.current.commitMoveSelectionGpu({
       sessionId: 'reused-session',
       dx: 7,
@@ -337,11 +348,85 @@ describe('useCanvasGpuMovePreviewPipeline', () => {
     expect(commitTransform).toHaveBeenCalledWith(
       expect.objectContaining({
         transform: expect.objectContaining({
-          moveSourceSelectionAndHole: true,
+          moveSourceSelectionAndHole: false,
           quality: 'commit',
         }),
       })
     );
+  });
+
+  it('does not restore previous dest when reposition dest-before allocation falls back', () => {
+    const selectionMask = new ImageData(128, 96);
+    const previousDestBeforeTiles = {
+      layerId: 'active',
+      tiles: [{ coord: { x: 0, y: 0 }, texture: null }],
+    };
+    const historyStore = {
+      beginStroke: vi.fn((entryId: string) => (entryId.endsWith(':dest-before') ? 'cpu' : 'gpu')),
+      finalizeStroke: vi.fn(),
+      discardStroke: vi.fn(),
+      destroyTileSnapshot: vi.fn(),
+      captureBeforeSnapshot: vi.fn(),
+    };
+    const gpuRenderer = {
+      captureLayerTransformSource: vi.fn(() => true),
+      syncLayerFromCanvas: vi.fn(),
+      renderLayerStackFrameWithTransformPreview: vi.fn(),
+      releaseTransformSources: vi.fn(),
+      setSelectionMask: vi.fn(),
+      captureLayerHistoryTiles: vi.fn(() => [{ x: 0, y: 0 }]),
+      applyHistoryTiles: vi.fn(),
+      commitTransform: vi.fn(),
+    } as unknown as GpuCanvasRenderer;
+    const canvas = createCanvas();
+    const layerRenderer = {
+      getLayer: vi.fn(() => ({ canvas })),
+    } as unknown as LayerRenderer;
+    const { result } = renderHook(() =>
+      useCanvasGpuMovePreviewPipeline({
+        width: 128,
+        height: 96,
+        gpuDisplayActive: true,
+        canvasRef: { current: canvas },
+        gpuCanvasClearedForCpuRef: { current: false },
+        layerRendererRef: { current: layerRenderer },
+        gpuRendererRef: { current: gpuRenderer },
+        gpuStrokeHistoryStoreRef: { current: historyStore as unknown as GpuStrokeHistoryStore },
+        trackPendingGpuCpuSyncTiles: vi.fn(),
+        schedulePendingGpuCpuSync: vi.fn(),
+        getVisibleGpuRenderableLayers: () => [
+          { id: 'active', visible: true, opacity: 1, blendMode: 'normal', revision: 1 },
+        ],
+        resolveGpuTilingPreviewEnabled: () => false,
+        tilingPreviewLayout: 'tileXY',
+      })
+    );
+
+    act(() => {
+      result.current.prepareMoveSelectionGpuPreview({
+        sessionId: 'reposition-fail',
+        sourceId: 'retained-source',
+        layerId: 'active',
+        sourceCanvas: createCanvas(),
+        selectionMask,
+        sourceBounds: { x: 8, y: 8, width: 16, height: 16 },
+        reuseSourceId: 'retained-source',
+        initialDx: 4,
+        initialDy: 5,
+      });
+    });
+
+    const committed = result.current.commitMoveSelectionGpu({
+      sessionId: 'reposition-fail',
+      dx: 7,
+      dy: 9,
+      previousDestBeforeTiles,
+    });
+
+    expect(committed).toBeNull();
+    expect(gpuRenderer.applyHistoryTiles).not.toHaveBeenCalled();
+    expect(gpuRenderer.commitTransform).not.toHaveBeenCalled();
+    expect(historyStore.destroyTileSnapshot).toHaveBeenCalledWith(previousDestBeforeTiles);
   });
 
   it('commits a reused floating source by restore, paste, then capture without recapturing or cutting a hole', () => {
@@ -437,6 +522,7 @@ describe('useCanvasGpuMovePreviewPipeline', () => {
 
     expect(committed?.destBeforeTiles).toBe(destBeforeTiles);
     expect(calls).toEqual(['history-before', 'restore', 'paste', 'capture', 'history-after']);
+    expect(historyStore.destroyTileSnapshot).toHaveBeenCalledWith(previousDestBeforeTiles);
     expect(historyStore.finalizeStroke).toHaveBeenCalledWith(committed?.entryId);
   });
   it('restores active layer tiles and releases the source when prepare rendering throws', () => {

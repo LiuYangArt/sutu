@@ -18,7 +18,7 @@ interface UseLayerHistoryNavigationParams {
   undo: ReturnType<typeof useHistoryStore.getState>['undo'];
   redo: ReturnType<typeof useHistoryStore.getState>['redo'];
   layers: Layer[];
-  onBeforeCanvasMutation?: () => void;
+  onBeforeCanvasMutation?: (reason?: string) => void;
   layerRendererRef: React.RefObject<LayerRenderer | null>;
   applyGpuStrokeHistory?: (
     entryId: string,
@@ -115,12 +115,7 @@ export function useLayerHistoryNavigation({
         if (!entry) return false;
       }
 
-      logMoveSelectionPerfDiag('undo-after-store-start');
-      logMoveSelectionPerfDiag('undo-after-store-end');
-      const beforeMutationStartedAt = performance.now();
-      logMoveSelectionPerfDiag('undo-before-mutation-start');
-      onBeforeCanvasMutation?.();
-      logMoveSelectionPerfPhaseEnd('undo-before-mutation-end', beforeMutationStartedAt);
+      onBeforeCanvasMutation?.('history-undo');
 
       if (entry.type === 'selection') {
         entry.after = useSelectionStore.getState().createSnapshot();
@@ -428,7 +423,7 @@ export function useLayerHistoryNavigation({
     const entry = redo();
     if (!entry) return false;
 
-    onBeforeCanvasMutation?.();
+    onBeforeCanvasMutation?.('history-redo');
 
     if (entry.type === 'selection') {
       if (entry.after) {

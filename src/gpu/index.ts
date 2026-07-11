@@ -31,6 +31,7 @@ export type {
   GpuSelectionFillConfig,
   GpuSelectionFillRenderParams,
   GpuTransformQuality,
+  GpuTransformSourceBoundsSpace,
   GpuTransformCell,
   GpuTransformRenderParams,
 } from './types';

@@ -208,6 +208,10 @@ describe('GpuCanvasRenderer transform path', () => {
     expect(transformHelperSource).toContain(
       'transform.moveSourceSelectionAndHole && transform.sourceBounds'
     );
+    expect(transformHelperSource).toContain('requireCanvasSourceBoundsForHole(transform)');
+    expect(transformHelperSource).toContain(
+      'moveSourceSelectionAndHole requires canvas-space sourceBounds'
+    );
     expect(rendererSource).toContain('callers must upload the mask needed by each consuming pass');
   });
 
