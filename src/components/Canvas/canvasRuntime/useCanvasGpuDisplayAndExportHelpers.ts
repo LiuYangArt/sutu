@@ -8,6 +8,7 @@ import type {
   GpuStrokeCommitCoordinator,
 } from '@/gpu';
 import type { LayerRenderer } from '@/utils/layerRenderer';
+import { hasFloatingSelectionSession } from '@/stores/floatingSelectionSession';
 import type { CompositeRenderOptions } from './shared';
 import type { EyedropperSampleSize } from '@/stores/tool';
 import { readAverageColorFromContext } from '../colorSampling';
@@ -63,6 +64,7 @@ interface UseCanvasGpuDisplayAndExportHelpersParams {
   setGpuCommitReadbackMode: (mode: GpuBrushCommitReadbackMode) => boolean;
   syncGpuLayerToCpu: (layerId: string) => Promise<boolean>;
   syncAllPendingGpuLayersToCpu: () => Promise<number>;
+  finalizeFloatingSelectionSession?: (reason?: string) => void;
   compositeAndRender: (options?: CompositeRenderOptions) => void;
   tilingPreviewLayout: TilingPreviewLayout;
 }
@@ -98,9 +100,15 @@ export function useCanvasGpuDisplayAndExportHelpers({
   setGpuCommitReadbackMode,
   syncGpuLayerToCpu,
   syncAllPendingGpuLayersToCpu,
+  finalizeFloatingSelectionSession,
   compositeAndRender,
   tilingPreviewLayout,
 }: UseCanvasGpuDisplayAndExportHelpersParams) {
+  const finalizeFloatingSelectionForExport = useCallback((): void => {
+    if (!hasFloatingSelectionSession()) return;
+    finalizeFloatingSelectionSession?.('export-readback');
+  }, [finalizeFloatingSelectionSession]);
+
   const getGpuBrushCommitMetricsSnapshot = useCallback((): GpuBrushCommitMetricsSnapshot | null => {
     return gpuCommitCoordinatorRef.current?.getCommitMetricsSnapshot() ?? null;
   }, [gpuCommitCoordinatorRef]);
@@ -248,6 +256,7 @@ export function useCanvasGpuDisplayAndExportHelpers({
 
   const exportGpuLayerImageData = useCallback(
     async (layerId: string): Promise<ImageData | null> => {
+      finalizeFloatingSelectionForExport();
       const gpuRenderer = gpuRendererRef.current;
       if (!gpuRenderer || !gpuDisplayActive) return null;
       return gpuRenderer.readbackLayerExport({
@@ -255,17 +264,23 @@ export function useCanvasGpuDisplayAndExportHelpers({
         chunkSize: 2048,
       });
     },
-    [gpuDisplayActive, gpuRendererRef]
+    [finalizeFloatingSelectionForExport, gpuDisplayActive, gpuRendererRef]
   );
 
   const exportGpuFlattenedImageData = useCallback(async (): Promise<ImageData | null> => {
+    finalizeFloatingSelectionForExport();
     const gpuRenderer = gpuRendererRef.current;
     if (!gpuRenderer || !gpuDisplayActive) return null;
     return gpuRenderer.readbackFlattenedExport({
       layers: getVisibleGpuRenderableLayers(),
       chunkSize: 2048,
     });
-  }, [getVisibleGpuRenderableLayers, gpuDisplayActive, gpuRendererRef]);
+  }, [
+    finalizeFloatingSelectionForExport,
+    getVisibleGpuRenderableLayers,
+    gpuDisplayActive,
+    gpuRendererRef,
+  ]);
 
   return {
     getGpuBrushCommitMetricsSnapshot,

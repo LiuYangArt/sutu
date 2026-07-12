@@ -1,6 +1,12 @@
 import { finalizeFloatingSelectionSession as finalizeFloatingSelectionSessionStore } from '@/stores/floatingSelectionSession';
+import { useDocumentStore } from '@/stores/document';
+import { useHistoryStore } from '@/stores/history';
+import { useSelectionMovePreviewStore } from '@/stores/selectionMovePreview';
 import { useSelectionStore } from '@/stores/selection';
-import type { GpuStrokeHistoryTileSnapshot } from '@/gpu';
+import type {
+  AnchorMoveSelectionGpuParams,
+  AnchorMoveSelectionGpuResult,
+} from '../canvasRuntime/useCanvasGpuMovePreviewPipeline';
 
 interface FinalizeMoveFloatingSelectionSessionArgs<
   TSession extends { mode: string; cancelled: boolean; layerId: string },
@@ -11,8 +17,10 @@ interface FinalizeMoveFloatingSelectionSessionArgs<
   clearPreviewRaf: () => void;
   resetSessionToBase: (session: TSession) => void;
   clearMoveSelectionGpuPreview?: (sourceIds?: readonly string[], reason?: string) => void;
-  destroyMoveSelectionTileSnapshot?: (snapshot: GpuStrokeHistoryTileSnapshot) => void;
-  markLayerDirty: (layerIds?: string | string[]) => void;
+  discardMoveSelectionGpuCommit?: (entryId: string) => void;
+  anchorMoveSelectionGpu?: (
+    params: AnchorMoveSelectionGpuParams
+  ) => AnchorMoveSelectionGpuResult | null;
   updateThumbnail: (layerId: string) => void;
   compositeAndRender: () => void;
 }
@@ -26,8 +34,8 @@ export function finalizeMoveFloatingSelectionSession<
   clearPreviewRaf,
   resetSessionToBase,
   clearMoveSelectionGpuPreview,
-  destroyMoveSelectionTileSnapshot,
-  markLayerDirty,
+  discardMoveSelectionGpuCommit,
+  anchorMoveSelectionGpu,
   updateThumbnail,
   compositeAndRender,
 }: FinalizeMoveFloatingSelectionSessionArgs<TSession>): void {
@@ -40,9 +48,6 @@ export function finalizeMoveFloatingSelectionSession<
   }
 
   const finalized = finalizeFloatingSelectionSessionStore(reason);
-  if (finalized?.lastDestBeforeTiles) {
-    destroyMoveSelectionTileSnapshot?.(finalized.lastDestBeforeTiles);
-  }
   if (!finalized || finalized.ownerTool === 'transform') {
     compositeAndRender();
     return;
@@ -55,10 +60,43 @@ export function finalizeMoveFloatingSelectionSession<
     return;
   }
 
+  const entryId = finalized.historyEntryId;
+  if (!entryId) {
+    if (finalized.sourceId) {
+      clearMoveSelectionGpuPreview?.([finalized.sourceId], reason);
+    }
+    compositeAndRender();
+    return;
+  }
+
+  const anchored = anchorMoveSelectionGpu?.({
+    sessionId: finalized.sessionId,
+    dx: finalized.offsetX,
+    dy: finalized.offsetY,
+    entryId,
+  });
+  if (!anchored) {
+    discardMoveSelectionGpuCommit?.(entryId);
+    if (finalized.sourceId) {
+      clearMoveSelectionGpuPreview?.([finalized.sourceId], 'anchor-failed');
+    }
+    throw new Error(`Failed to anchor floating move session ${finalized.sessionId}`);
+  }
+
+  const selectionAfter = useSelectionStore.getState().createSnapshot();
+  useSelectionMovePreviewStore.getState().clearPreview(finalized.sessionId);
+  useHistoryStore.getState().pushStroke({
+    layerId: finalized.layerId,
+    entryId,
+    snapshotMode: 'gpu',
+    selectionBefore: finalized.selectionBefore,
+    selectionAfter,
+  });
+  useDocumentStore.getState().markDirty();
+
   if (finalized.sourceId) {
     clearMoveSelectionGpuPreview?.([finalized.sourceId], reason);
   }
-  markLayerDirty(finalized.layerId);
   updateThumbnail(finalized.layerId);
   compositeAndRender();
 }

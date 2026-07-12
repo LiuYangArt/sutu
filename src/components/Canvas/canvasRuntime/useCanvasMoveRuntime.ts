@@ -9,25 +9,23 @@ import type { SelectionSnapshot } from '@/stores/selection';
 import type { LayerRenderer } from '@/utils/layerRenderer';
 import { useMoveTool } from '../useMoveTool';
 import type {
-  CommitMoveSelectionGpuParams,
-  CommitMoveSelectionGpuResult,
+  AnchorMoveSelectionGpuParams,
+  AnchorMoveSelectionGpuResult,
   PrepareMoveSelectionGpuPreviewParams,
+  PrepareMoveSelectionGpuPreviewResult,
   RenderMoveSelectionGpuPreviewParams,
 } from './useCanvasGpuMovePreviewPipeline';
 
 export interface CanvasMoveGpuPreviewHandlers {
   prepareMoveSelectionGpuPreview: (
     params: PrepareMoveSelectionGpuPreviewParams
-  ) => { sessionId: string; sourceId: string } | null;
+  ) => PrepareMoveSelectionGpuPreviewResult | null;
   renderMoveSelectionGpuPreview: (params: RenderMoveSelectionGpuPreviewParams) => boolean;
-  commitMoveSelectionGpu: (
-    params: CommitMoveSelectionGpuParams
-  ) => CommitMoveSelectionGpuResult | null;
+  anchorMoveSelectionGpu: (
+    params: AnchorMoveSelectionGpuParams
+  ) => AnchorMoveSelectionGpuResult | null;
   discardMoveSelectionGpuCommit: (entryId: string) => void;
   clearMoveSelectionGpuPreview: (sourceIds?: readonly string[], reason?: string) => void;
-  destroyMoveSelectionTileSnapshot: (
-    snapshot: NonNullable<CommitMoveSelectionGpuParams['previousDestBeforeTiles']>
-  ) => void;
 }
 
 interface UseCanvasMoveRuntimeParams {
@@ -123,10 +121,9 @@ export function useCanvasMoveRuntime({
     useGpuSelectionMovePreview,
     prepareMoveSelectionGpuPreview: moveGpuPreview.prepareMoveSelectionGpuPreview,
     renderMoveSelectionGpuPreview: moveGpuPreview.renderMoveSelectionGpuPreview,
-    commitMoveSelectionGpu: moveGpuPreview.commitMoveSelectionGpu,
+    anchorMoveSelectionGpu: moveGpuPreview.anchorMoveSelectionGpu,
     discardMoveSelectionGpuCommit: moveGpuPreview.discardMoveSelectionGpuCommit,
     clearMoveSelectionGpuPreview: moveGpuPreview.clearMoveSelectionGpuPreview,
-    destroyMoveSelectionTileSnapshot: moveGpuPreview.destroyMoveSelectionTileSnapshot,
     saveStrokeToHistory,
     markLayerDirty,
     compositeAndRender,

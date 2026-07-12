@@ -192,8 +192,17 @@ function summarizePhaseSamples(
   return phases;
 }
 
-function phaseNameForEvent(event: MoveSelectionPerfEventName): string | null {
-  if (event === 'commit-success' || event === 'commit-fail') return 'commit';
+function phaseNameForEvent(
+  event: MoveSelectionPerfEventName,
+  payload?: MoveSelectionPerfEventPayload
+): string | null {
+  if (
+    event === 'commit-success' ||
+    event === 'commit-fail' ||
+    (event === 'session-cleanup' && payload?.cpuDurationMs !== undefined)
+  ) {
+    return 'commit';
+  }
   if (!event.endsWith('-end')) return null;
   return event.slice(0, -'-end'.length);
 }
@@ -225,7 +234,12 @@ function addDerivedPhaseSamples(
     first('pointerdown-enter'),
     firstPainted
   );
-  addDerivedLatency(samples, 'pointerup-to-stable', first('commit-start'), first('commit-success'));
+  addDerivedLatency(
+    samples,
+    'pointerup-to-stable',
+    first('commit-start'),
+    first('commit-success') ?? first('session-cleanup')
+  );
   addDerivedLatency(samples, 'undo-to-stable', first('undo-start'), first('undo-render-end'));
   addDerivedLatency(samples, 'redo-to-stable', first('redo-start'), last('redo-render-end'));
 }
@@ -280,7 +294,7 @@ export function getMoveSelectionPerfDiagSnapshot(): MoveSelectionPerfDiagSnapsho
 
   for (const entry of history) {
     eventCounts[entry.event] += 1;
-    const phaseName = phaseNameForEvent(entry.event);
+    const phaseName = phaseNameForEvent(entry.event, entry.payload);
     const duration = finiteNonNegative(entry.payload?.cpuDurationMs);
     if (phaseName && duration > 0) {
       const phase = (phaseSamples[phaseName] ??= { durations: [], bytes: 0 });

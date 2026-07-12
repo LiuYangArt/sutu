@@ -84,14 +84,17 @@ describe('moveSelectionPerfDiag', () => {
       [10, 'pointerdown-enter'],
       [42, 'first-preview-painted'],
       [50, 'commit-start'],
-      [70, 'commit-success'],
+      [70, 'session-cleanup'],
       [80, 'undo-start'],
       [105, 'undo-render-end'],
       [110, 'redo-start'],
       [139, 'redo-render-end'],
     ] as const) {
       nowSpy.mockReturnValueOnce(atMs);
-      logMoveSelectionPerfDiag(event);
+      logMoveSelectionPerfDiag(
+        event,
+        event === 'session-cleanup' ? { cpuDurationMs: 20 } : undefined
+      );
     }
 
     expect(getMoveSelectionPerfDiagSnapshot().phases).toMatchObject({

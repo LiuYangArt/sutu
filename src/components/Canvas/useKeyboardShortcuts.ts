@@ -2,6 +2,7 @@ import { useEffect, useState, useCallback, type MutableRefObject } from 'react';
 import { isShortcutEventConsumed } from '@/commands/runtime';
 import { useSelectionStore, didSelectionChange } from '@/stores/selection';
 import { useHistoryStore } from '@/stores/history';
+import { hasFloatingSelectionSession } from '@/stores/floatingSelectionSession';
 import { useShortcutStore } from '@/shortcuts/store';
 import { ToolType } from '@/stores/tool';
 import { stepBrushSizeBySliderProgress } from '@/utils/sliderScales';
@@ -94,11 +95,12 @@ export function useKeyboardShortcuts({
   const recordSelectionChange = useCallback(
     (action: () => void): void => {
       const selStore = useSelectionStore.getState();
+      const skipSelectionHistory = hasFloatingSelectionSession();
       const before = selStore.createSnapshot();
       onBeforeSelectionMutation?.();
       action();
       const after = selStore.createSnapshot();
-      if (didSelectionChange(before, after)) {
+      if (!skipSelectionHistory && didSelectionChange(before, after)) {
         pushSelection(before);
       }
     },

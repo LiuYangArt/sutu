@@ -5,6 +5,7 @@ import { useFileStore } from '@/stores/file';
 import { useHistoryStore } from '@/stores/history';
 import { usePanelStore } from '@/stores/panel';
 import { didSelectionChange, useSelectionStore } from '@/stores/selection';
+import { hasFloatingSelectionSession } from '@/stores/floatingSelectionSession';
 import { useSettingsStore } from '@/stores/settings';
 import { useToolStore, type ToolType } from '@/stores/tool';
 import { useViewportStore } from '@/stores/viewport';
@@ -53,11 +54,12 @@ function notifyBeforeSelectionMutation(): void {
 
 function runSelectionMutation(action: () => void): void {
   const selectionStore = useSelectionStore.getState();
+  const skipSelectionHistory = hasFloatingSelectionSession();
   const before = selectionStore.createSnapshot();
   notifyBeforeSelectionMutation();
   action();
   const after = useSelectionStore.getState().createSnapshot();
-  if (didSelectionChange(before, after)) {
+  if (!skipSelectionHistory && didSelectionChange(before, after)) {
     useHistoryStore.getState().pushSelection(before);
   }
 }

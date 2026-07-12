@@ -3,7 +3,6 @@ import type {
   GpuCanvasRenderer,
   GpuRenderableLayer,
   GpuStrokeHistoryStore,
-  GpuStrokeHistoryTileSnapshot,
   GpuTransformRenderParams,
 } from '@/gpu';
 import type { TileCoord } from '@/gpu/layers/GpuLayerStore';
@@ -17,7 +16,11 @@ import type { TilingPreviewLayout } from '../tilingPreview';
 import { buildMoveGpuTranslationTransform } from '../moveTool/gpuTranslationTransform';
 import { isMoveSelectionPerfDiagEnabled, logMoveSelectionPerfDiag } from '../moveSelectionPerfDiag';
 import { GPU_TILE_SIZE } from './shared';
-import { commitGpuMoveInitialPlacement, commitGpuMoveReposition } from './gpuMoveRepositionCommit';
+import {
+  anchorGpuMoveInitialPlacement,
+  commitGpuMoveInitialPlacement,
+  computeGpuMoveSessionDirtyRect,
+} from './gpuMoveInitialPlacement';
 
 interface MoveGpuPreviewSession {
   sessionId: string;
@@ -26,12 +29,13 @@ interface MoveGpuPreviewSession {
   sourceCanvas: HTMLCanvasElement;
   selectionMask: ImageData;
   selectionMaskBounds: Rect;
-
   sourceBounds: TransformBounds;
   previousDx: number;
   previousDy: number;
   reusedTransformSource: boolean;
   transform: GpuTransformRenderParams;
+  historyEntryId: string | null;
+  initialPlacementCommitted: boolean;
 }
 
 export interface PrepareMoveSelectionGpuPreviewParams {
@@ -41,12 +45,11 @@ export interface PrepareMoveSelectionGpuPreviewParams {
   sourceCanvas: HTMLCanvasElement;
   sourceBounds: TransformBounds;
   baseLayerCanvas?: HTMLCanvasElement;
-  restoreLayerCanvas?: HTMLCanvasElement;
   selectionMask: ImageData;
-  baseDirtyRect?: Rect | null;
   reuseSourceId?: string | null;
   initialDx?: number;
   initialDy?: number;
+  historyEntryId?: string | null;
 }
 
 export interface RenderMoveSelectionGpuPreviewParams {
@@ -55,16 +58,30 @@ export interface RenderMoveSelectionGpuPreviewParams {
   dy: number;
 }
 
-export type GpuMoveSelectionTileSnapshot = GpuStrokeHistoryTileSnapshot;
-
-export interface CommitMoveSelectionGpuParams extends RenderMoveSelectionGpuPreviewParams {
-  previousDestBeforeTiles?: GpuMoveSelectionTileSnapshot | null;
+export interface PrepareMoveSelectionGpuPreviewResult {
+  sessionId: string;
+  sourceId: string;
+  historyEntryId: string | null;
 }
 
-export interface CommitMoveSelectionGpuResult {
+export interface AnchorMoveSelectionGpuParams extends RenderMoveSelectionGpuPreviewParams {
+  entryId: string;
+}
+
+export interface AnchorMoveSelectionGpuResult {
   entryId: string;
   committedTiles: TileCoord[];
-  destBeforeTiles: GpuStrokeHistoryTileSnapshot;
+}
+
+function isGpuMoveHistoryEntryActive(
+  historyStore: GpuStrokeHistoryStore,
+  entryId: string,
+  layerId: string
+): boolean {
+  const maybeStore = historyStore as GpuStrokeHistoryStore & {
+    hasActiveStroke?: (entryId: string, layerId?: string) => boolean;
+  };
+  return maybeStore.hasActiveStroke?.(entryId, layerId) ?? true;
 }
 
 interface UseCanvasGpuMovePreviewPipelineParams {
@@ -147,12 +164,11 @@ export function useCanvasGpuMovePreviewPipeline({
   );
 
   const prepareMoveSelectionGpuPreview = useCallback(
-    (
-      params: PrepareMoveSelectionGpuPreviewParams
-    ): { sessionId: string; sourceId: string } | null => {
+    (params: PrepareMoveSelectionGpuPreviewParams): PrepareMoveSelectionGpuPreviewResult | null => {
       if (!gpuDisplayActive) return null;
       const gpuRenderer = gpuRendererRef.current;
-      if (!gpuRenderer) return null;
+      const historyStore = gpuStrokeHistoryStoreRef.current;
+      if (!gpuRenderer || !historyStore) return null;
       const initialDx = params.initialDx ?? 0;
       const initialDy = params.initialDy ?? 0;
       if (!Number.isFinite(initialDx) || !Number.isFinite(initialDy)) return null;
@@ -188,12 +204,41 @@ export function useCanvasGpuMovePreviewPipeline({
         previousDy: initialDy,
         reusedTransformSource: Boolean(params.reuseSourceId),
         transform,
+        historyEntryId: params.historyEntryId ?? null,
+        initialPlacementCommitted: Boolean(params.reuseSourceId),
       };
 
+      const entryId = params.historyEntryId ?? createHistoryEntryId('move');
+      const shouldCutInitialHole = !params.reuseSourceId;
+      let beganHistoryEntry = false;
       try {
+        const shouldSyncActiveLayerFromBase =
+          params.baseLayerCanvas &&
+          (shouldCutInitialHole ||
+            !isGpuMoveHistoryEntryActive(historyStore, entryId, params.layerId));
+        if (params.baseLayerCanvas) {
+          const activeLayer = getVisibleGpuRenderableLayers().find(
+            (layer) => layer.id === params.layerId
+          );
+          if (activeLayer && shouldSyncActiveLayerFromBase) {
+            gpuRenderer.syncLayerFromCanvas(
+              params.layerId,
+              params.baseLayerCanvas,
+              activeLayer.revision
+            );
+          }
+        }
         gpuRenderer.setSelectionMask(session.selectionMask);
 
-        if (!params.reuseSourceId) {
+        if (shouldCutInitialHole) {
+          if (historyStore.beginStroke(entryId, session.layerId) !== 'gpu') {
+            console.warn('[move-diag] initial placement abort: beginStroke!=gpu (budget)', {
+              stats: historyStore.getStats(),
+            });
+            gpuRenderer.setSelectionMask(null);
+            return null;
+          }
+          beganHistoryEntry = true;
           const captured = gpuRenderer.captureLayerTransformSource({
             sourceId: params.sourceId,
             layerId: params.layerId,
@@ -205,13 +250,33 @@ export function useCanvasGpuMovePreviewPipeline({
             },
           });
           if (!captured) {
+            historyStore.discardStroke(entryId);
             gpuRenderer.releaseTransformSources([session.sourceId]);
             gpuRenderer.setSelectionMask(null);
             return null;
           }
+          const committedTiles = commitGpuMoveInitialPlacement({
+            gpuRenderer,
+            historyStore,
+            layerId: session.layerId,
+            transform,
+            entryId,
+          });
+          if (committedTiles.length === 0) {
+            historyStore.discardStroke(entryId);
+            gpuRenderer.releaseTransformSources([session.sourceId]);
+            gpuRenderer.setSelectionMask(null);
+            return null;
+          }
+          trackCanvasDirtyTiles(session.layerId, committedTiles, GPU_TILE_SIZE);
+          trackPendingGpuCpuSyncTiles(session.layerId, committedTiles);
+          session.historyEntryId = entryId;
+          session.initialPlacementCommitted = true;
         }
+
         if (!renderTransform(session, transform)) {
-          if (!params.reuseSourceId) {
+          if (shouldCutInitialHole) {
+            historyStore.discardStroke(entryId);
             gpuRenderer.releaseTransformSources([session.sourceId]);
           }
           gpuRenderer.setSelectionMask(null);
@@ -223,9 +288,16 @@ export function useCanvasGpuMovePreviewPipeline({
           source: 'gpu-authoritative-copy',
         });
         activeSessionRef.current = session;
-        return { sessionId: params.sessionId, sourceId: params.sourceId };
+        return {
+          sessionId: params.sessionId,
+          sourceId: params.sourceId,
+          historyEntryId: session.historyEntryId,
+        };
       } catch (error: unknown) {
-        if (!params.reuseSourceId) {
+        if (beganHistoryEntry) {
+          historyStore.discardStroke(entryId);
+        }
+        if (shouldCutInitialHole) {
           gpuRenderer.releaseTransformSources([session.sourceId]);
         }
         gpuRenderer.setSelectionMask(null);
@@ -236,7 +308,16 @@ export function useCanvasGpuMovePreviewPipeline({
         throw contextualError;
       }
     },
-    [gpuDisplayActive, gpuRendererRef, height, renderTransform, width]
+    [
+      gpuDisplayActive,
+      gpuRendererRef,
+      gpuStrokeHistoryStoreRef,
+      getVisibleGpuRenderableLayers,
+      height,
+      renderTransform,
+      trackPendingGpuCpuSyncTiles,
+      width,
+    ]
   );
 
   const renderMoveSelectionGpuPreview = useCallback(
@@ -265,8 +346,8 @@ export function useCanvasGpuMovePreviewPipeline({
     [gpuDisplayActive, height, renderTransform, width]
   );
 
-  const commitMoveSelectionGpu = useCallback(
-    (params: CommitMoveSelectionGpuParams): CommitMoveSelectionGpuResult | null => {
+  const anchorMoveSelectionGpu = useCallback(
+    (params: AnchorMoveSelectionGpuParams): AnchorMoveSelectionGpuResult | null => {
       const session = activeSessionRef.current;
       const gpuRenderer = gpuRendererRef.current;
       const historyStore = gpuStrokeHistoryStoreRef.current;
@@ -277,13 +358,15 @@ export function useCanvasGpuMovePreviewPipeline({
         !gpuRenderer ||
         !historyStore
       ) {
-        console.warn('[move-diag] commit abort: session/renderer unavailable', {
-          gpuDisplayActive,
-          hasSession: Boolean(session),
-          sessionMatch: session?.sessionId === params.sessionId,
-        });
         return null;
       }
+      const dirtyRect = computeGpuMoveSessionDirtyRect({
+        sourceBounds: session.sourceBounds,
+        dx: params.dx,
+        dy: params.dy,
+        width,
+        height,
+      });
       const transform = buildMoveGpuTranslationTransform({
         layerId: session.layerId,
         sourceId: session.sourceId,
@@ -292,25 +375,14 @@ export function useCanvasGpuMovePreviewPipeline({
         reuseSourceId: session.reusedTransformSource ? session.sourceId : null,
         dx: params.dx,
         dy: params.dy,
-        previousDx: session.previousDx,
-        previousDy: session.previousDy,
+        previousDx: params.dx,
+        previousDy: params.dy,
         canvasWidth: width,
         canvasHeight: height,
       });
-      if (!transform) {
-        console.warn('[move-diag] commit abort: transform build failed');
-        return null;
-      }
-      const entryId = createHistoryEntryId('move');
-      if (historyStore.beginStroke(entryId, session.layerId) !== 'gpu') {
-        console.warn('[move-diag] commit abort: main entry beginStroke!=gpu (budget)', {
-          stats: historyStore.getStats(),
-        });
-        return null;
-      }
+      if (!transform || !dirtyRect) return null;
       if (isMoveSelectionPerfDiagEnabled()) {
-        console.info('[move-diag] commit branch', {
-          reposition: Boolean(params.previousDestBeforeTiles),
+        console.info('[move-diag] anchor branch', {
           reused: session.reusedTransformSource,
           dx: params.dx,
           dy: params.dy,
@@ -318,56 +390,23 @@ export function useCanvasGpuMovePreviewPipeline({
       }
       try {
         gpuRenderer.setSelectionMask(session.selectionMask);
-
-        const commitResult = params.previousDestBeforeTiles
-          ? commitGpuMoveReposition({
-              gpuRenderer,
-              historyStore,
-              layerId: session.layerId,
-              transform,
-              entryId,
-              previousDestBeforeTiles: params.previousDestBeforeTiles,
-              width,
-              height,
-            })
-          : commitGpuMoveInitialPlacement({
-              gpuRenderer,
-              historyStore,
-              layerId: session.layerId,
-              transform,
-              entryId,
-              width,
-              height,
-            });
-        if (!commitResult || commitResult.committedTiles.length === 0) {
-          console.warn('[move-diag] commit abort: commit produced no tiles', {
-            reposition: Boolean(params.previousDestBeforeTiles),
-            reused: session.reusedTransformSource,
-            hadResult: Boolean(commitResult),
-          });
-          if (commitResult?.destBeforeTiles) {
-            historyStore.destroyTileSnapshot(commitResult.destBeforeTiles);
-          }
-          historyStore.discardStroke(entryId);
-          return null;
-        }
-        historyStore.finalizeStroke(entryId);
-        trackCanvasDirtyTiles(session.layerId, commitResult.committedTiles, GPU_TILE_SIZE);
-        trackPendingGpuCpuSyncTiles(session.layerId, commitResult.committedTiles);
+        const committedTiles = anchorGpuMoveInitialPlacement({
+          gpuRenderer,
+          historyStore,
+          layerId: session.layerId,
+          transform: { ...transform, dirtyRect },
+          entryId: params.entryId,
+        });
+        if (committedTiles.length === 0) return null;
+        trackCanvasDirtyTiles(session.layerId, committedTiles, GPU_TILE_SIZE);
+        trackPendingGpuCpuSyncTiles(session.layerId, committedTiles);
         schedulePendingGpuCpuSync(session.layerId);
         session.transform = transform;
-        return {
-          entryId,
-          committedTiles: commitResult.committedTiles,
-          destBeforeTiles: commitResult.destBeforeTiles,
-        };
+        session.historyEntryId = params.entryId;
+        return { entryId: params.entryId, committedTiles };
       } catch (error: unknown) {
-        if (params.previousDestBeforeTiles) {
-          historyStore.destroyTileSnapshot(params.previousDestBeforeTiles);
-        }
-        historyStore.discardStroke(entryId);
         const contextualError = new Error(
-          `Failed to commit GPU move ${session.sessionId} for layer ${session.layerId}`
+          `Failed to anchor GPU move ${session.sessionId} for layer ${session.layerId}`
         );
         Object.defineProperty(contextualError, 'cause', { value: error });
         throw contextualError;
@@ -383,12 +422,7 @@ export function useCanvasGpuMovePreviewPipeline({
       width,
     ]
   );
-  const destroyMoveSelectionTileSnapshot = useCallback(
-    (snapshot: GpuStrokeHistoryTileSnapshot): void => {
-      gpuStrokeHistoryStoreRef.current?.destroyTileSnapshot(snapshot);
-    },
-    [gpuStrokeHistoryStoreRef]
-  );
+
   const discardMoveSelectionGpuCommit = useCallback(
     (entryId: string): void => {
       const historyStore = gpuStrokeHistoryStoreRef.current;
@@ -412,6 +446,7 @@ export function useCanvasGpuMovePreviewPipeline({
       trackPendingGpuCpuSyncTiles,
     ]
   );
+
   const clearMoveSelectionGpuPreview = useCallback(
     (sourceIds?: readonly string[], _reason: string = 'unspecified'): void => {
       const session = activeSessionRef.current;
@@ -433,10 +468,9 @@ export function useCanvasGpuMovePreviewPipeline({
   return {
     prepareMoveSelectionGpuPreview,
     renderMoveSelectionGpuPreview,
-    commitMoveSelectionGpu,
+    anchorMoveSelectionGpu,
     discardMoveSelectionGpuCommit,
     clearMoveSelectionGpuPreview,
-    destroyMoveSelectionTileSnapshot,
     activeGpuMovePreviewRef: activeSessionRef,
   };
 }

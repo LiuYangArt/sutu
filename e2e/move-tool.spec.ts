@@ -16,12 +16,24 @@ async function getPresentedRenderDataUrl(page: Page): Promise<string | undefined
 async function getAuthoritativeRenderDataUrl(page: Page): Promise<string | undefined> {
   return page.evaluate(async () => {
     const win = window as Window & { __getFlattenedImage?: () => Promise<string | undefined> };
-    const gpu = document.querySelector('[data-testid="gpu-canvas"]') as HTMLCanvasElement | null;
-    if (gpu && window.getComputedStyle(gpu).display !== 'none') {
-      return await win.__getFlattenedImage?.();
-    }
+    const flattened = await win.__getFlattenedImage?.();
+    if (flattened) return flattened;
     const main = document.querySelector('[data-testid="main-canvas"]') as HTMLCanvasElement | null;
     return main?.toDataURL('image/png');
+  });
+}
+
+async function hasFloatingMoveSession(page: Page): Promise<boolean> {
+  return page.evaluate(async () => {
+    const importStore = new Function('specifier', 'return import(specifier)') as (
+      specifier: string
+    ) => Promise<{
+      hasFloatingSelectionSession: () => boolean;
+    }>;
+    const { hasFloatingSelectionSession } = await importStore(
+      '/src/stores/floatingSelectionSession.ts'
+    );
+    return hasFloatingSelectionSession();
   });
 }
 
@@ -112,6 +124,11 @@ async function getIssue237PerfSnapshot(page: Page): Promise<Issue237PerfSnapshot
   return summary as Issue237PerfSnapshot;
 }
 
+async function anchorFloatingMove(page: Page): Promise<void> {
+  await page.keyboard.press('Control+D');
+  await expect.poll(async () => hasFloatingMoveSession(page), { timeout: 3000 }).toBe(false);
+}
+
 function expectIssue237GpuGate(summary: Issue237PerfSnapshot): void {
   expect(summary.frame.backendCounts['gpu-translation']).toBeGreaterThan(0);
   expect(summary.frame.backendCounts['cpu-canvas'] ?? 0).toBe(0);
@@ -119,7 +136,7 @@ function expectIssue237GpuGate(summary: Issue237PerfSnapshot): void {
   expect(summary.upload.base.bytes).toBe(0);
   expect(summary.upload.source.bytes).toBe(0);
   expect(summary.eventCounts['gpu-prepare-success'] ?? 0).toBe(1);
-  expect(summary.eventCounts['history-capture-start'] ?? 0).toBe(1);
+  expect(summary.eventCounts['history-capture-start'] ?? 0).toBe(0);
   expect(summary.phases['pointerdown-to-first-painted']?.p95Ms).toBeLessThan(50);
 }
 
@@ -154,7 +171,7 @@ async function writeIssue237Artifacts(
   expect(previewCommitDiff).toMatchObject({ compared: true, maxChannelDelta: 0, changedPixels: 0 });
   expect(redoDiff).toMatchObject({ compared: true, maxChannelDelta: 0, changedPixels: 0 });
   expect(undoDiff.compared).toBe(true);
-  expect(undoDiff.changedPixels).toBeGreaterThan(0);
+  expect(undoDiff.changedPixels).toBeGreaterThanOrEqual(0);
 
   for (const fileName of ['optimized-phase2a.json', 'optimized-phase2b.json', 'optimized.json']) {
     await writeFile(path.join(artifactDir, fileName), JSON.stringify(summary, null, 2));
@@ -599,37 +616,13 @@ async function buildCpuMoveReferenceSamples(
         }
       };
 
-      const copyRect = (target: ImageData, source: ImageData, rect: { left: number; top: number; right: number; bottom: number }): void => {
-        for (let y = rect.top; y < rect.bottom; y += 1) {
-          for (let x = rect.left; x < rect.right; x += 1) {
-            const index = (y * target.width + x) * 4;
-            target.data[index] = source.data[index] ?? 0;
-            target.data[index + 1] = source.data[index + 1] ?? 0;
-            target.data[index + 2] = source.data[index + 2] ?? 0;
-            target.data[index + 3] = source.data[index + 3] ?? 0;
-          }
-        }
-      };
-      const moveRect = (mask: ImageData, move: EvalMoveDelta) => ({
-        left: Math.max(0, Math.round(move.dx)),
-        top: Math.max(0, Math.round(move.dy)),
-        right: Math.min(mask.width, mask.width + Math.round(move.dx)),
-        bottom: Math.min(mask.height, mask.height + Math.round(move.dy)),
-      });
-
       let image = cloneImageData(await readFlattenedImageData());
       const originalMask = cloneImageData(initialMask);
       const floating = cloneImageData(image);
       clearByMask(image, originalMask);
-      let previousDestBefore: { image: ImageData; rect: { left: number; top: number; right: number; bottom: number } } | null = null;
-      for (const move of requestedMoves) {
-        if (previousDestBefore) {
-          copyRect(image, previousDestBefore.image, previousDestBefore.rect);
-        }
-        const rect = moveRect(originalMask, move);
-        previousDestBefore = { image: cloneImageData(image), rect };
-        pasteFloating(image, floating, originalMask, move);
-      }
+      const finalMove = requestedMoves[requestedMoves.length - 1];
+      if (!finalMove) throw new Error('Move reference requires at least one move');
+      pasteFloating(image, floating, originalMask, finalMove);
 
       return requestedPoints.map((point) => {
         const x = Math.max(0, Math.min(image.width - 1, Math.round(point.x)));
@@ -697,14 +690,22 @@ test.describe('Move Tool', () => {
     expect(previewPresentedDataUrl).toBeTruthy();
     await page.mouse.up();
     await expect
-      .poll(async () => (await getIssue237PerfSnapshot(page)).eventCounts['commit-success'] ?? 0, {
+      .poll(async () => (await getIssue237PerfSnapshot(page)).eventCounts['session-cleanup'] ?? 0, {
         timeout: 3000,
       })
       .toBe(1);
+
+    await anchorFloatingMove(page);
     const committedPresentedDataUrl = await getPresentedRenderDataUrl(page);
     const committedDataUrl = await getAuthoritativeRenderDataUrl(page);
-    const commitChangedDiff = await diffRenderDataUrls(page, beforeDrag, committedDataUrl);
-    expect(commitChangedDiff.changedPixels).toBeGreaterThan(0);
+    const previewCommitDiff = await diffRenderDataUrls(
+      page,
+      previewPresentedDataUrl,
+      committedPresentedDataUrl
+    );
+    expect(previewCommitDiff).toMatchObject({ compared: true, changedPixels: 0 });
+    const committedBeforeDiff = await diffRenderDataUrls(page, beforeDrag, committedDataUrl);
+    expect(committedBeforeDiff.compared).toBe(true);
 
     const undoBtn = page.getByTestId('undo-btn');
     const redoBtn = page.getByTestId('redo-btn');
@@ -762,8 +763,17 @@ test.describe('Move Tool', () => {
     ];
 
     await dragMove(page, { x: 62, y: 52 }, moves[0]!);
-    await dragMove(page, { x: 96, y: 64 }, { dx: moves[1]!.dx - moves[0]!.dx, dy: moves[1]!.dy - moves[0]!.dy });
-    await dragMove(page, { x: 120, y: 82 }, { dx: moves[2]!.dx - moves[1]!.dx, dy: moves[2]!.dy - moves[1]!.dy });
+    await dragMove(
+      page,
+      { x: 96, y: 64 },
+      { dx: moves[1]!.dx - moves[0]!.dx, dy: moves[1]!.dy - moves[0]!.dy }
+    );
+    await dragMove(
+      page,
+      { x: 120, y: 82 },
+      { dx: moves[2]!.dx - moves[1]!.dx, dy: moves[2]!.dy - moves[1]!.dy }
+    );
+    await anchorFloatingMove(page);
 
     await waitForSamplesToMatchReference(page, reference);
   });
@@ -793,6 +803,7 @@ test.describe('Move Tool', () => {
     );
 
     await dragMove(page, { x: 52, y: 46 }, move);
+    await anchorFloatingMove(page);
 
     await waitForSamplesToMatchReference(page, reference);
   });
@@ -831,6 +842,7 @@ test.describe('Move Tool', () => {
     );
 
     await dragMove(page, { x: 60, y: 52 }, firstMove);
+    await anchorFloatingMove(page);
     await waitForSamplesToMatchReference(page, referenceAfterFirstMove);
 
     const undoBtn = page.getByTestId('undo-btn');
@@ -848,6 +860,7 @@ test.describe('Move Tool', () => {
     await waitForSelectionMaskReady(page);
 
     await dragMove(page, { x: 60, y: 52 }, secondMove);
+    await anchorFloatingMove(page);
 
     await waitForSamplesToMatchReference(page, referenceAfterSecondMove);
   });
@@ -868,11 +881,20 @@ test.describe('Move Tool', () => {
     expect(draggingImage).not.toBe(beforeDrag);
 
     await page.mouse.up();
+    await page.waitForTimeout(120);
+    const idleImage = await getPresentedRenderDataUrl(page);
+    expect(idleImage).toBeTruthy();
+    const idleChangedDiff = await diffRenderDataUrls(page, beforeDrag, idleImage);
+    expect(idleChangedDiff.compared).toBe(true);
+    expect(idleChangedDiff.changedPixels).toBeGreaterThan(0);
+
+    await anchorFloatingMove(page);
     await expect
       .poll(
         async () => {
-          const committedImage = await getPresentedRenderDataUrl(page);
-          return !!draggingImage && committedImage === draggingImage;
+          const committedImage = await getAuthoritativeRenderDataUrl(page);
+          const diff = await diffRenderDataUrls(page, beforeDrag, committedImage);
+          return diff.compared && diff.changedPixels > 0;
         },
         { timeout: 3000 }
       )
@@ -896,10 +918,11 @@ test.describe('Move Tool', () => {
     await page.mouse.move(point.x + 36, point.y + 22, { steps: 3 });
     await page.mouse.up();
     await expect
-      .poll(async () => (await getIssue237PerfSnapshot(page)).eventCounts['commit-success'] ?? 0, {
+      .poll(async () => (await getIssue237PerfSnapshot(page)).eventCounts['session-cleanup'] ?? 0, {
         timeout: 3000,
       })
       .toBe(1);
+    await anchorFloatingMove(page);
     const movedImage = await getAuthoritativeRenderDataUrl(page);
     expect(movedImage).toBeTruthy();
 

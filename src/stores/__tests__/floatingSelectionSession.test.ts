@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { GpuStrokeHistoryTileSnapshot } from '@/gpu';
+import type { SelectionSnapshot } from '@/stores/selection';
 import {
   bindFloatingSelectionSession,
   clearFloatingSelectionSession,
@@ -15,6 +15,16 @@ function createOwner(width = 4, height = 3) {
   floatingCanvas.width = width;
   floatingCanvas.height = height;
   return { mask, floatingCanvas };
+}
+
+function createSelectionSnapshot(): SelectionSnapshot {
+  return {
+    hasSelection: true,
+    selectionMask: new ImageData(10, 10),
+    selectionMaskPending: false,
+    selectionPath: [[{ x: 1, y: 1 }]],
+    bounds: { x: 1, y: 1, width: 2, height: 2 },
+  };
 }
 
 function createSession() {
@@ -34,7 +44,7 @@ function createSession() {
 }
 
 describe('floatingSelectionSession', () => {
-  beforeEach(clearFloatingSelectionSession);
+  beforeEach(() => clearFloatingSelectionSession());
 
   it('owns bounds-sized mask and floating canvas without cloning pixels', () => {
     const created = createSession();
@@ -119,16 +129,11 @@ describe('floatingSelectionSession', () => {
     ).toThrow('mask must match source bounds');
   });
 
-  it('destroys stored dest-before tiles when clearing a move session', () => {
+  it('stores the move session history entry and selection snapshot until clear', () => {
     const owner = createOwner();
-    const textureDestroy = vi.fn();
-    const texture = { destroy: textureDestroy } as unknown as GPUTexture;
-    const lastDestBeforeTiles = {
-      layerId: 'layer-1',
-      tiles: [{ coord: { x: 0, y: 0 }, texture }],
-    };
+    const selectionBefore = createSelectionSnapshot();
     upsertFloatingSelectionSession({
-      sessionId: 'session-with-tiles',
+      sessionId: 'session-with-history',
       layerId: 'layer-1',
       ownerTool: 'move',
       sourceBounds: { x: 10, y: 12, width: 4, height: 3 },
@@ -138,22 +143,21 @@ describe('floatingSelectionSession', () => {
       canvasWidth: 100,
       canvasHeight: 80,
       revision: 7,
-      lastDestBeforeTiles,
-    });
-    const destroyTileSnapshot = vi.fn((snapshot: GpuStrokeHistoryTileSnapshot) => {
-      for (const item of snapshot.tiles) {
-        item.texture?.destroy();
-      }
-      snapshot.tiles.length = 0;
+      historyEntryId: 'history-entry-1',
+      selectionBefore,
     });
 
-    clearFloatingSelectionSession(destroyTileSnapshot);
+    const session = peekFloatingSelectionSession();
+    expect(session?.historyEntryId).toBe('history-entry-1');
+    expect(session?.selectionBefore).toBe(selectionBefore);
 
-    expect(destroyTileSnapshot).toHaveBeenCalledWith(lastDestBeforeTiles);
-    expect(textureDestroy).toHaveBeenCalledTimes(1);
-    expect(lastDestBeforeTiles.tiles).toEqual([]);
+    const discardHistoryEntry = vi.fn();
+    clearFloatingSelectionSession(discardHistoryEntry);
+
+    expect(discardHistoryEntry).toHaveBeenCalledWith('history-entry-1');
     expect(peekFloatingSelectionSession()).toBeNull();
   });
+
   it('finalizes and invalidates by moving the same owner object out of the store', () => {
     const created = createSession();
     const finalized = finalizeFloatingSelectionSession('commit');

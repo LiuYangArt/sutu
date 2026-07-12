@@ -1,5 +1,6 @@
 import { useCallback, useEffect, type MutableRefObject, type RefObject } from 'react';
 import { createHistoryEntryId } from '@/stores/history';
+import { peekFloatingSelectionSession } from '@/stores/floatingSelectionSession';
 import { useDocumentStore, type Layer } from '@/stores/document';
 import type { LayerRenderer, LayerMovePreview } from '@/utils/layerRenderer';
 import type {
@@ -18,6 +19,7 @@ import {
   logMoveSelectionPerfPhaseEnd,
 } from '../moveTool/moveSelectionPerfTracking';
 import { getTilingPreviewDisplaySize } from '../tilingPreview';
+import { buildIdleMoveTransformPreview } from './gpuIdleTransformPreview';
 import {
   type CompositeClipRect,
   type CompositeRenderOptions,
@@ -232,6 +234,10 @@ export function useCanvasGpuSyncRuntime({
 
   const syncGpuLayerToCpu = useCallback(
     async (layerId: string): Promise<boolean> => {
+      const floatingSession = peekFloatingSelectionSession();
+      if (floatingSession?.ownerTool === 'move' && floatingSession.layerId === layerId) {
+        return false;
+      }
       const gpuRenderer = gpuRendererRef.current;
       const renderer = layerRendererRef.current;
       if (!gpuRenderer || !renderer) return false;
@@ -425,22 +431,34 @@ export function useCanvasGpuSyncRuntime({
           const gpuRenderer = gpuRendererRef.current;
           if (!gpuRenderer) return;
           const visibleGpuLayers = getVisibleGpuRenderableLayers();
+          const idleMoveTransformPreview = movePreview
+            ? null
+            : buildIdleMoveTransformPreview({
+                session: peekFloatingSelectionSession(),
+                canvasWidth: docWidth,
+                canvasHeight: docHeight,
+              });
           const activeTransformPreview = movePreview ? null : activeGpuTransformPreviewRef.current;
-          const transformPreviewCandidate = activeTransformPreview?.transforms[0] ?? null;
+          const transformPreviewCandidate =
+            activeTransformPreview?.transforms[0] ?? idleMoveTransformPreview;
+          const transformPreviewActiveLayerId =
+            activeTransformPreview?.activeLayerId ?? idleMoveTransformPreview?.layerId ?? null;
+          const transformPreviewTransforms =
+            activeTransformPreview?.transforms ??
+            (idleMoveTransformPreview ? [idleMoveTransformPreview] : []);
           const canRenderTransformPreview =
-            !!activeTransformPreview &&
-            activeTransformPreview.transforms.length === 1 &&
-            !!activeTransformPreview.activeLayerId &&
+            transformPreviewTransforms.length === 1 &&
+            !!transformPreviewActiveLayerId &&
             !!transformPreviewCandidate &&
-            transformPreviewCandidate.layerId === activeTransformPreview.activeLayerId &&
-            !!transformPreviewCandidate.baseLayerCanvas;
-          if (activeTransformPreview && !canRenderTransformPreview) {
+            transformPreviewCandidate.layerId === transformPreviewActiveLayerId;
+          if ((activeTransformPreview || idleMoveTransformPreview) && !canRenderTransformPreview) {
             logGpuTransformDiag('Canvas', 'compositeAndRender:transform-preview-skip', {
-              activeLayerId: activeTransformPreview.activeLayerId,
-              transformCount: activeTransformPreview.transforms.length,
+              activeLayerId: transformPreviewActiveLayerId,
+              transformCount: transformPreviewTransforms.length,
               hasTransform: !!transformPreviewCandidate,
               transformLayerId: transformPreviewCandidate?.layerId ?? null,
               hasBaseLayerCanvas: !!transformPreviewCandidate?.baseLayerCanvas,
+              isIdleMovePreview: !!idleMoveTransformPreview,
             });
           }
           if (canRenderTransformPreview && transformPreviewCandidate) {
@@ -452,16 +470,18 @@ export function useCanvasGpuSyncRuntime({
             });
             for (const visibleLayer of visibleGpuLayers) {
               if (visibleLayer.id === transform.layerId) {
-                gpuRenderer.syncLayerTilesFromCanvas(
-                  visibleLayer.id,
-                  transform.baseLayerCanvas!,
-                  resolveTileCoordsForRectWithFallback(
-                    transform.dirtyRect,
-                    docWidth,
-                    docHeight,
-                    GPU_TILE_SIZE
-                  )
-                );
+                if (transform.baseLayerCanvas) {
+                  gpuRenderer.syncLayerTilesFromCanvas(
+                    visibleLayer.id,
+                    transform.baseLayerCanvas,
+                    resolveTileCoordsForRectWithFallback(
+                      transform.dirtyRect,
+                      docWidth,
+                      docHeight,
+                      GPU_TILE_SIZE
+                    )
+                  );
+                }
                 continue;
               }
               const sourceLayer = renderer.getLayer(visibleLayer.id);
@@ -476,7 +496,7 @@ export function useCanvasGpuSyncRuntime({
             gpuRenderer.renderLayerStackFrameWithTransformPreview({
               layers: visibleGpuLayers,
               activeLayerId: transform.layerId,
-              transforms: activeTransformPreview.transforms,
+              transforms: transformPreviewTransforms,
               tilingPreviewEnabled: gpuTilingPreviewEnabled,
               tilingPreviewLayout,
             });

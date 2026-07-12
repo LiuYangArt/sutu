@@ -27,7 +27,6 @@ export function buildMoveGpuTranslationTransform(
     layerId: args.layerId,
     sourceId: args.sourceId,
     sourceCanvas: args.sourceCanvas,
-    baseLayerCanvas: args.sourceCanvas,
     sourceBounds: localSourceBounds,
     sourceTextureOrigin: reused ? [0, 0] : [args.sourceBounds.x, args.sourceBounds.y],
     dx: reused ? args.sourceBounds.x + args.dx : args.dx,

@@ -12,6 +12,7 @@ export interface GpuStrokeHistoryTileApplyItem {
 export interface GpuStrokeHistoryTileSnapshotItem {
   coord: TileCoord;
   texture: GPUTexture | null;
+  owned?: boolean;
 }
 
 export interface GpuStrokeHistoryTileSnapshot {
@@ -49,6 +50,7 @@ interface StrokeTileSnapshotPair {
 interface MutableGpuStrokeHistoryTileSnapshotItem {
   coord: TileCoord;
   texture: GPUTexture | null;
+  owned?: boolean;
 }
 
 interface ActiveStrokeEntry {
@@ -102,6 +104,12 @@ export class GpuStrokeHistoryStore {
   private applyCount = 0;
   private lastFallbackAtMs: number | null = null;
   private lastApplyAtMs: number | null = null;
+
+  hasActiveStroke(entryId: string, layerId?: string): boolean {
+    const entry = this.activeStrokes.get(entryId);
+    if (!entry) return false;
+    return layerId === undefined || entry.layerId === layerId;
+  }
 
   constructor(options: GpuStrokeHistoryStoreOptions) {
     this.device = options.device;
@@ -194,7 +202,6 @@ export class GpuStrokeHistoryStore {
     const entry = this.getActiveGpuStroke(params.entryId, params.layerId);
     if (!entry || params.tiles.length === 0) return null;
 
-    const encoder = this.device.createCommandEncoder();
     const snapshotTiles: MutableGpuStrokeHistoryTileSnapshotItem[] = [];
     for (const coord of params.tiles) {
       const pair = entry.tiles.get(coordKey(coord));
@@ -202,16 +209,8 @@ export class GpuStrokeHistoryStore {
         snapshotTiles.push({ coord, texture: null });
         continue;
       }
-      const snapshotTexture = this.createSnapshotTexture('Floating Selection Dest Before Snapshot');
-      encoder.copyTextureToTexture({ texture: pair.beforeTexture }, { texture: snapshotTexture }, [
-        this.tileSize,
-        this.tileSize,
-        1,
-      ]);
-      this.usedBytes += this.bytesPerTileSnapshot;
-      snapshotTiles.push({ coord, texture: snapshotTexture });
+      snapshotTiles.push({ coord, texture: pair.beforeTexture, owned: false });
     }
-    this.device.queue.submit([encoder.finish()]);
     return { layerId: params.layerId, tiles: snapshotTiles };
   }
   captureTileSnapshot(params: {
@@ -242,6 +241,10 @@ export class GpuStrokeHistoryStore {
     if (!snapshot) return;
     for (const item of snapshot.tiles as MutableGpuStrokeHistoryTileSnapshotItem[]) {
       if (!item.texture) continue;
+      if (item.owned === false) {
+        item.texture = null;
+        continue;
+      }
       item.texture.destroy();
       item.texture = null;
       this.usedBytes = Math.max(0, this.usedBytes - this.bytesPerTileSnapshot);

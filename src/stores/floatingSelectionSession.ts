@@ -1,5 +1,5 @@
 import type { TransformBounds } from '@/types/transform';
-import type { GpuStrokeHistoryTileSnapshot } from '@/gpu';
+import type { SelectionSnapshot } from '@/stores/selection';
 
 export type FloatingSelectionOwnerTool = 'transform' | 'move';
 
@@ -18,7 +18,8 @@ export interface FloatingSelectionSession {
   readonly canvasWidth: number;
   readonly canvasHeight: number;
   readonly revision: number;
-  readonly lastDestBeforeTiles: GpuStrokeHistoryTileSnapshot | null;
+  readonly historyEntryId: string | null;
+  readonly selectionBefore?: SelectionSnapshot;
   readonly status: FloatingSelectionSessionStatus;
 }
 
@@ -41,7 +42,8 @@ interface UpsertFloatingSelectionSessionArgs {
   canvasWidth: number;
   canvasHeight: number;
   revision: number;
-  lastDestBeforeTiles?: GpuStrokeHistoryTileSnapshot | null;
+  historyEntryId?: string | null;
+  selectionBefore?: SelectionSnapshot;
 }
 
 interface MutableFloatingSelectionSession {
@@ -57,7 +59,8 @@ interface MutableFloatingSelectionSession {
   canvasWidth: number;
   canvasHeight: number;
   revision: number;
-  lastDestBeforeTiles: GpuStrokeHistoryTileSnapshot | null;
+  historyEntryId: string | null;
+  selectionBefore?: SelectionSnapshot;
   status: FloatingSelectionSessionStatus;
 }
 
@@ -104,7 +107,8 @@ export function upsertFloatingSelectionSession(
     canvasWidth: args.canvasWidth,
     canvasHeight: args.canvasHeight,
     revision: args.revision,
-    lastDestBeforeTiles: args.lastDestBeforeTiles ?? null,
+    historyEntryId: args.historyEntryId ?? null,
+    selectionBefore: args.selectionBefore,
     status: 'active',
   };
   currentSession = next;
@@ -167,13 +171,13 @@ export function invalidateFloatingSelectionSession(
 }
 
 export function clearFloatingSelectionSession(
-  destroyTileSnapshot?: (snapshot: GpuStrokeHistoryTileSnapshot) => void
+  discardHistoryEntry?: (entryId: string) => void
 ): void {
   const closing = currentSession;
   currentSession = null;
-  if (closing?.lastDestBeforeTiles) {
-    destroyTileSnapshot?.(closing.lastDestBeforeTiles);
-    closing.lastDestBeforeTiles = null;
+  if (closing?.historyEntryId) {
+    discardHistoryEntry?.(closing.historyEntryId);
+    closing.historyEntryId = null;
   }
 }
 

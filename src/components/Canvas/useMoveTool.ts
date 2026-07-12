@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, type RefObject } from 'react';
-import { useDocumentStore, type Layer } from '@/stores/document';
-import { useHistoryStore } from '@/stores/history';
+import type { Layer } from '@/stores/document';
 import type { ToolType } from '@/stores/tool';
 import { useSelectionStore, type SelectionSnapshot } from '@/stores/selection';
 import { useSelectionMovePreviewStore } from '@/stores/selectionMovePreview';
@@ -26,14 +25,13 @@ import {
   type SelectionPreviewData,
 } from './moveToolSelectionPreview';
 import type {
-  CommitMoveSelectionGpuParams,
-  CommitMoveSelectionGpuResult,
-  GpuMoveSelectionTileSnapshot,
+  AnchorMoveSelectionGpuParams,
+  AnchorMoveSelectionGpuResult,
   PrepareMoveSelectionGpuPreviewParams,
+  PrepareMoveSelectionGpuPreviewResult,
   RenderMoveSelectionGpuPreviewParams,
 } from './canvasRuntime/useCanvasGpuMovePreviewPipeline';
 import { finalizeMoveFloatingSelectionSession } from './moveTool/finalizeMoveFloatingSelectionSession';
-import { getMoveSessionPreviousDestBeforeTiles } from './moveTool/gpuRepositionSession';
 import { persistSharedSelectionSession } from './moveTool/persistSharedSelectionSession';
 import { resolveMoveGpuSelectionMask } from './moveTool/resolveMoveGpuSelectionMask';
 import {
@@ -84,14 +82,13 @@ interface UseMoveToolParams {
   getVisibleCanvasRect?: () => CanvasRect | null;
   prepareMoveSelectionGpuPreview?: (
     params: PrepareMoveSelectionGpuPreviewParams
-  ) => { sessionId: string; sourceId: string } | null;
+  ) => PrepareMoveSelectionGpuPreviewResult | null;
   renderMoveSelectionGpuPreview?: (params: RenderMoveSelectionGpuPreviewParams) => boolean;
-  commitMoveSelectionGpu?: (
-    params: CommitMoveSelectionGpuParams
-  ) => CommitMoveSelectionGpuResult | null;
+  anchorMoveSelectionGpu?: (
+    params: AnchorMoveSelectionGpuParams
+  ) => AnchorMoveSelectionGpuResult | null;
   discardMoveSelectionGpuCommit?: (entryId: string) => void;
   clearMoveSelectionGpuPreview?: (sourceIds?: readonly string[], reason?: string) => void;
-  destroyMoveSelectionTileSnapshot?: (snapshot: GpuMoveSelectionTileSnapshot) => void;
 }
 
 interface MoveDownEventLike {
@@ -145,7 +142,6 @@ interface MoveSession {
   gpuReady: boolean;
   usesSharedSelectionSession: boolean;
   sharedGpuSourceId: string | null;
-  previousDestBeforeTiles: GpuMoveSelectionTileSnapshot | null;
 }
 
 let nextMoveSessionId = 1;
@@ -176,10 +172,9 @@ export function useMoveTool({
   getVisibleCanvasRect,
   prepareMoveSelectionGpuPreview,
   renderMoveSelectionGpuPreview,
-  commitMoveSelectionGpu,
+  anchorMoveSelectionGpu,
   discardMoveSelectionGpuCommit,
   clearMoveSelectionGpuPreview,
-  destroyMoveSelectionTileSnapshot,
 }: UseMoveToolParams) {
   const moveSessionRef = useRef<MoveSession | null>(null);
   const pendingMovePointerRef = useRef<PendingMovePointer | null>(null);
@@ -291,8 +286,8 @@ export function useMoveTool({
         if (!session.gpuReady) return;
         const rendered = renderMoveSelectionGpuPreview?.({
           sessionId: session.sessionId,
-          dx: relativeOffsetX,
-          dy: relativeOffsetY,
+          dx: nextOffsetX,
+          dy: nextOffsetY,
         });
         if (!rendered) {
           session.cancelled = true;
@@ -384,7 +379,6 @@ export function useMoveTool({
     },
     [
       clearMoveSelectionGpuPreview,
-      commitMoveSelectionGpu,
       compositeAndRender,
       discardCapturedStrokeHistory,
       getPreviewClipRect,
@@ -428,45 +422,26 @@ export function useMoveTool({
         }
 
         const commitStartMs = performance.now();
-        logMoveSelectionPerfDiag('commit-start', {
-          sessionId: session.sessionId,
-          layerId: session.layerId,
-        });
         await session.historyPromise;
         if (session.historyError) throw session.historyError;
 
-        if (session.mode === 'selection' && session.selectionData) {
-          let gpuCommit = null;
-          if (session.previewBackend === 'gpu-translation' && session.gpuReady) {
-            const historyCaptureStartedAt = performance.now();
-            logMoveSelectionPerfDiag('history-capture-start', {
-              sessionId: session.sessionId,
-              layerId: session.layerId,
-              source: 'gpu-tile-history-on-commit',
-            });
-            gpuCommit =
-              commitMoveSelectionGpu?.({
-                sessionId: session.sessionId,
-                dx: session.deltaX,
-                dy: session.deltaY,
-                previousDestBeforeTiles: session.previousDestBeforeTiles,
-              }) ?? null;
-            logMoveSelectionPerfPhaseEnd('history-capture-end', historyCaptureStartedAt, {
-              sessionId: session.sessionId,
-              layerId: session.layerId,
-              source: 'gpu-tile-history-on-commit',
-              bytes: 0,
-            });
-            if (gpuCommit) {
-              logMoveSelectionPerfDiag('history-ready', { sessionId: session.sessionId });
-            }
-          }
-          if (session.previewBackend === 'gpu-translation' && !gpuCommit) {
-            throw new Error('GPU move commit failed');
-          }
-          session.gpuHistoryEntryId = gpuCommit?.entryId ?? null;
+        const isGpuFloatingMoveSession =
+          session.mode === 'selection' &&
+          session.selectionData !== null &&
+          session.previewBackend === 'gpu-translation';
+        if (!isGpuFloatingMoveSession) {
+          logMoveSelectionPerfDiag('commit-start', {
+            sessionId: session.sessionId,
+            layerId: session.layerId,
+          });
+        }
 
+        if (session.mode === 'selection' && session.selectionData) {
           const selectionStore = useSelectionStore.getState();
+          const useGpuAnchorSession = session.previewBackend === 'gpu-translation';
+          if (useGpuAnchorSession && (!session.gpuReady || !session.gpuHistoryEntryId)) {
+            throw new Error('GPU move floating session is missing its history entry');
+          }
           selectionStore.commitMoveByOffset(
             session.deltaX - session.anchorOffsetX,
             session.deltaY - session.anchorOffsetY,
@@ -475,7 +450,9 @@ export function useMoveTool({
           );
           useSelectionMovePreviewStore.getState().clearPreview(session.sessionId);
 
-          if (!gpuCommit) {
+          const selectionAfter = selectionStore.createSnapshot();
+
+          if (!useGpuAnchorSession) {
             renderSelectionPreview({
               ctx: session.layerCtx,
               sourceCanvas: session.sourceCanvas,
@@ -487,6 +464,7 @@ export function useMoveTool({
               clipRect: null,
             });
           }
+
           const committedSelectionMask =
             session.selectionBefore?.selectionMask ?? selectionStore.selectionMask;
           if (committedSelectionMask) {
@@ -503,33 +481,26 @@ export function useMoveTool({
               offsetY: session.deltaY,
               width,
               height,
-              lastDestBeforeTiles: gpuCommit?.destBeforeTiles ?? null,
+              historyEntryId: useGpuAnchorSession ? session.gpuHistoryEntryId : null,
+              selectionBefore: useGpuAnchorSession ? session.selectionBefore : undefined,
             });
 
             if (persistedGpuSourceId) {
               session.sharedGpuSourceId = persistedGpuSourceId;
             }
           } else {
-            clearFloatingSelectionSession();
+            clearFloatingSelectionSession(discardMoveSelectionGpuCommit);
           }
 
-          const selectionAfter = selectionStore.createSnapshot();
-          if (gpuCommit) {
-            useHistoryStore.getState().pushStroke({
-              layerId: session.layerId,
-              entryId: gpuCommit.entryId,
-              snapshotMode: 'gpu',
-              selectionBefore: session.selectionBefore,
-              selectionAfter,
-            });
-            useDocumentStore.getState().markDirty();
-          } else if (session.selectionBefore) {
-            saveStrokeToHistory({ selectionBefore: session.selectionBefore, selectionAfter });
-          } else {
-            saveStrokeToHistory();
+          if (!useGpuAnchorSession) {
+            if (session.selectionBefore) {
+              saveStrokeToHistory({ selectionBefore: session.selectionBefore, selectionAfter });
+            } else {
+              saveStrokeToHistory();
+            }
           }
         } else {
-          clearFloatingSelectionSession();
+          clearFloatingSelectionSession(discardMoveSelectionGpuCommit);
           commitFullLayerMove({
             layerCtx: session.layerCtx,
             offsetX: session.deltaX,
@@ -550,12 +521,22 @@ export function useMoveTool({
         }
         compositeAndRender();
         updateThumbnail(session.layerId);
-        logMoveSelectionPerfDiag('commit-success', {
-          sessionId: session.sessionId,
-          layerId: session.layerId,
-          cpuDurationMs: performance.now() - commitStartMs,
-          bytes: session.previewBackend === 'gpu-translation' ? 0 : width * height * 4,
-        });
+        if (isGpuFloatingMoveSession) {
+          logMoveSelectionPerfDiag('session-cleanup', {
+            sessionId: session.sessionId,
+            layerId: session.layerId,
+            reason: 'floating-session-updated',
+            cpuDurationMs: performance.now() - commitStartMs,
+            bytes: 0,
+          });
+        } else {
+          logMoveSelectionPerfDiag('commit-success', {
+            sessionId: session.sessionId,
+            layerId: session.layerId,
+            cpuDurationMs: performance.now() - commitStartMs,
+            bytes: width * height * 4,
+          });
+        }
         session.gpuHistoryEntryId = null;
         clearCanvasWithOptionalClip({
           ctx: session.previewCtx,
@@ -573,7 +554,7 @@ export function useMoveTool({
         discardCapturedStrokeHistory();
         useSelectionMovePreviewStore.getState().clearPreview(session.sessionId);
         resetSessionToBase(session);
-        clearFloatingSelectionSession(destroyMoveSelectionTileSnapshot);
+        clearFloatingSelectionSession(discardMoveSelectionGpuCommit);
         const contextualError = new Error(
           `Failed to finalize move session ${session.sessionId} for layer ${session.layerId}`
         );
@@ -592,8 +573,8 @@ export function useMoveTool({
       compositeAndRender,
       discardCapturedStrokeHistory,
       discardMoveSelectionGpuCommit,
+      anchorMoveSelectionGpu,
       height,
-      markLayerDirty,
       resetSessionToBase,
       saveStrokeToHistory,
       updateThumbnail,
@@ -678,7 +659,6 @@ export function useMoveTool({
         gpuReady: false,
         usesSharedSelectionSession: false,
         sharedGpuSourceId: null,
-        previousDestBeforeTiles: null,
       };
 
       const selectionSession = prepareSelectionMoveSession({
@@ -704,7 +684,7 @@ export function useMoveTool({
         session.selectionBefore = selectionSession.selectionBefore;
         session.usesSharedSelectionSession = selectionSession.usesSharedSelectionSession;
         session.sharedGpuSourceId = selectionSession.sharedGpuSourceId;
-        session.previousDestBeforeTiles = getMoveSessionPreviousDestBeforeTiles();
+        session.gpuHistoryEntryId = selectionSession.historyEntryId;
       }
 
       session.previewBackend =
@@ -778,6 +758,7 @@ export function useMoveTool({
             layerId: session.layerId,
             sourceCanvas: gpuSourceCanvas,
             selectionMask: gpuSelectionMask,
+            baseLayerCanvas: layer.canvas,
             sourceBounds: {
               x: session.selectionData.bounds.left,
               y: session.selectionData.bounds.top,
@@ -787,11 +768,13 @@ export function useMoveTool({
             reuseSourceId: session.sharedGpuSourceId,
             initialDx: session.anchorOffsetX,
             initialDy: session.anchorOffsetY,
+            historyEntryId: session.gpuHistoryEntryId,
           });
           if (!prepared) {
             throw new Error('GPU move preview preparation failed');
           }
           session.gpuSourceId = prepared.sourceId;
+          session.gpuHistoryEntryId = prepared.historyEntryId;
           session.gpuReady = true;
           session.renderedDeltaX = Number.NaN;
           session.renderedDeltaY = Number.NaN;
@@ -971,17 +954,18 @@ export function useMoveTool({
         clearPreviewRaf,
         resetSessionToBase,
         clearMoveSelectionGpuPreview,
-        destroyMoveSelectionTileSnapshot,
-        markLayerDirty,
+        discardMoveSelectionGpuCommit,
+        anchorMoveSelectionGpu,
         updateThumbnail,
         compositeAndRender,
       });
     },
     [
+      anchorMoveSelectionGpu,
       clearPreviewRaf,
       clearMoveSelectionGpuPreview,
       compositeAndRender,
-      destroyMoveSelectionTileSnapshot,
+      discardMoveSelectionGpuCommit,
       markLayerDirty,
       resetSessionToBase,
       updateThumbnail,

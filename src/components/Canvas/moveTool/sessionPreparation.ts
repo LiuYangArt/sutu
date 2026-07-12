@@ -34,6 +34,7 @@ export interface SelectionMovePreparedSession {
   selectionBefore: SelectionSnapshot;
   usesSharedSelectionSession: boolean;
   sharedGpuSourceId: string | null;
+  historyEntryId: string | null;
 }
 
 export interface PrepareSelectionMoveSessionArgs {
@@ -102,7 +103,7 @@ export function prepareSelectionMoveSession({
       const anchorOffsetX = roundDelta(sharedSession.offsetX);
       const anchorOffsetY = roundDelta(sharedSession.offsetY);
       selectionStore.beginMove({ x: canvasX, y: canvasY, type: 'freehand' });
-      useSelectionMovePreviewStore.getState().beginPreview(sessionId);
+      useSelectionMovePreviewStore.getState().beginPreview(sessionId, anchorOffsetX, anchorOffsetY);
       return {
         mode: 'selection',
         sourceCanvas: sharedBaseCanvas,
@@ -114,6 +115,7 @@ export function prepareSelectionMoveSession({
         selectionBefore: selectionStore.createSnapshot(),
         usesSharedSelectionSession: true,
         sharedGpuSourceId: sharedSession.sourceId,
+        historyEntryId: sharedSession.historyEntryId,
       };
     }
     invalidateFloatingSelectionSessionStore('move-bind-invalid-local-owner');
@@ -203,6 +205,7 @@ export function prepareSelectionMoveSession({
     selectionBefore: selectionStore.createSnapshot(),
     usesSharedSelectionSession: false,
     sharedGpuSourceId: null,
+    historyEntryId: null,
   };
 }
 

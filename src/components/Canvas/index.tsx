@@ -703,6 +703,8 @@ export function Canvas() {
     setGpuCommitReadbackMode,
     syncGpuLayerToCpu,
     syncAllPendingGpuLayersToCpu,
+    finalizeFloatingSelectionSession: (reason?: string) =>
+      finalizeFloatingSelectionSessionRef.current(reason),
     compositeAndRender,
     tilingPreviewLayout,
   });
