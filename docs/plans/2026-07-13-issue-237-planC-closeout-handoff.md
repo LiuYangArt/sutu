@@ -124,6 +124,28 @@ pnpm check:all
 
 **验收**：9a 单测/e2e 先红后绿；9b 循环用例 10/10 绿；R5 矩阵全绿；用户手测两症状消失。
 
+## R10: 主动风险清单（2026-07-13 双代理地毯审查产出，非用户报障）
+
+两份审查：①三类缺陷生成器（双路径/集合不一致/异步次序）扫全子系统；②浮动状态 × 全应用操作交互矩阵。已排除 R1-R9 覆盖项。按优先级：
+
+### P0（修 R9 时一并确认）
+- 审查确认 R9 两个 HIGH 机制在当前树**均未修**：`GpuStrokeHistoryStore.apply` undo 方向无 null 防护（:317-328）；`commitGpuMoveInitialPlacement`（gpuMoveInitialPlacement.ts:53-83）仍是"dirtyRect 预捕获 + 无 historyCapture 的 commit"旧模式（锚定路径已改对，挖洞路径漏改）。按 R9 §1/§2 原文执行即可，两处都要。
+
+### P1（真实用户可撞到的未接线出口）
+1. **图层不透明度/混合模式/重排未锚定**：`LayerPanel/index.tsx` 的 `safeSetLayerOpacity`（约 :346-357）、`safeSetLayerBlendMode`（:364-375）、`moveLayer/moveLayers`（:564-566）直接改 store，全文件零 `onBeforeCanvasMutation` 调用。浮动中改这些 → 底图在浮层下被改变，锚定时合成错误。修复：三处补 anchor 钩子（对照 `useLayerStackOperations.ts:88,230` 的 remove/merge 写法）。
+2. **选区 invert/grow/shrink/feather 未验证**：`registry.ts` 只见 selectAll/deselectAll 走 `runSelectionMutation`；invert/修改类命令未 grep 到（可能命令 id 不同或不存在）。执行者先确认这些命令是否存在，存在则必须包 `runSelectionMutation`，并加单测。
+3. **取色器采样不含浮层**：`usePointerHandlers.ts:619-636` 从 CPU `composite()` 取色，浮动内容只在 GPU overlay → 取到浮层底下的颜色。与 R1 同根不同址。修复：浮动时取色走含浮层的合成（或复用 R1 的临时合成方案）。
+4. **保存路径核查**：R1 只验证了 flatten API；`.sutu` 保存（含 raw binary IPC 管线）与自动保存是否强制合并/含浮层，未被独立验证。补验证 + 缺则修 + 单测。
+
+### P2（防御性 + 结构加固）
+5. **GPU device lost / 标签页切换无防御**：全应用无 devicelost 处理；`visibilitychange` 只 flush 草稿。浮动会话的 GPU-only 状态（source 纹理、active 历史条目）在设备丢失时不可恢复。最低要求：devicelost/blur 时强制 anchor（或降级保存浮层到 CPU），并打诊断。
+6. **`upsertFloatingSelectionSession` 可在上一会话 finalize 中途无条件覆写 currentSession**（floatingSelectionSession.ts）——R8a 同类竞态温床。加状态单调性断言（active→finalizing→closed 不可逆）+ 重入测试。
+7. **`selectionMovePreview` 单一写者无保护**（:12-28）：第二会话可在第一会话清理前 beginPreview。加 generation counter 或断言测试。
+8. **隐含不变量补测试**（无需改实现）：每个 `commitTransform` 调用点捕获集==写入集；`gpuHistoryEntryId!=null` ⇒ 条目存活于 active/committed 之一；`discardMoveSelectionGpuCommit` 的 applyActiveStroke/apply 两读路径互斥命中。
+
+### 结构性结论（供决策，非本文任务）
+交互矩阵审查同时确认：画笔/填充/渐变/自由变换/双输入路径/视图变换的接线都正确。P1/P2 的共同根源是"触发点靠调用方自觉、原始 store 方法可绕过"——建议 R10 清零并稳定一周后执行移动会话状态机重构（单一状态宿主 + store 层集中拦截），当前 11+ 像素级 e2e 为安全网。
+
 ## 交付格式
 
-`status` / `summary`（R1-R8 各自结论）/ `verification`（每条命令+结果）/ `correctness`（R7/R8 新断言先红后绿的证据）/ `next_action` / `retry_command`
+`status` / `summary`（R1-R10 各自结论）/ `verification`（每条命令+结果）/ `correctness`（R9/R10 新断言先红后绿的证据）/ `next_action` / `retry_command`
