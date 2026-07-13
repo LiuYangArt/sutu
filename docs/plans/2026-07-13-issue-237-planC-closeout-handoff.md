@@ -135,7 +135,10 @@ pnpm check:all
 1. **图层不透明度/混合模式/重排未锚定**：`LayerPanel/index.tsx` 的 `safeSetLayerOpacity`（约 :346-357）、`safeSetLayerBlendMode`（:364-375）、`moveLayer/moveLayers`（:564-566）直接改 store，全文件零 `onBeforeCanvasMutation` 调用。浮动中改这些 → 底图在浮层下被改变，锚定时合成错误。修复：三处补 anchor 钩子（对照 `useLayerStackOperations.ts:88,230` 的 remove/merge 写法）。
 2. **选区 invert/grow/shrink/feather 未验证**：`registry.ts` 只见 selectAll/deselectAll 走 `runSelectionMutation`；invert/修改类命令未 grep 到（可能命令 id 不同或不存在）。执行者先确认这些命令是否存在，存在则必须包 `runSelectionMutation`，并加单测。
 3. **取色器采样不含浮层**：`usePointerHandlers.ts:619-636` 从 CPU `composite()` 取色，浮动内容只在 GPU overlay → 取到浮层底下的颜色。与 R1 同根不同址。修复：浮动时取色走含浮层的合成（或复用 R1 的临时合成方案）。
-4. **保存路径核查**：R1 只验证了 flatten API；`.sutu` 保存（含 raw binary IPC 管线）与自动保存是否强制合并/含浮层，未被独立验证。补验证 + 缺则修 + 单测。
+4. **【已确认真 bug·数据丢失级】保存/自动保存的逐图层导出不含浮层**：`fileRawSave.ts:215-224 collectRawLayerImages` → `__getLayerImageDataRaw`（`useGlobalExports.ts:758-761`）直调 `exportGpuLayerImageData`，**无** `finalizeFloatingSelectionForReadback`（对比：flatten 路径 :819-831 已接 R1 修复）。浮动中手动保存或**自动保存**触发 → 存盘的 .sutu/PSD/ORA 该图层只有洞、内容丢失。手动/自动/raw-fallback 三路共用此函数，单点修复：该入口先走与 flatten 相同的强制合并。验收：浮动中保存 → 重新打开文件内容完整（单测 + e2e）。
+5. **【已确认真 bug】画布 resize 未锚定**：`useLayerOperations.ts:215-261 handleResizeCanvas` 全文件无任何 anchor 符号引用（此前 T2 声称已接线，实际未接）。浮动中 resize → 浮层内容被静默丢弃 + 会话残留指向失效尺寸。修复：resize 入口先 anchor；验收含"浮动中 resize → 内容已合并且位置正确"。
+6. **浮动中复制读到陈旧 CPU 镜像**：`useLayerAssetOperations.ts:211-303 handleCopyActiveLayerImage` 直接读 `renderer.getLayer().canvas`，无 GPU→CPU sync 也无浮层合并 → 复制到的是挖洞前/不含浮层的旧内容。修复：复制前 sync + 含浮层合成（或强制 anchor）。
+7. **分数缩放舍入分歧（1px 级）**：mask 侧 floor-only（`sessionPreparation.ts:237-238`）vs GPU 目标矩形 floor+ceil（`gpuTranslationTransform.ts:25-28`），56% 缩放下右/下边缘可差 1px。统一舍入策略 + 分数缩放 e2e。
 
 ### P2（防御性 + 结构加固）
 5. **GPU device lost / 标签页切换无防御**：全应用无 devicelost 处理；`visibilitychange` 只 flush 草稿。浮动会话的 GPU-only 状态（source 纹理、active 历史条目）在设备丢失时不可恢复。最低要求：devicelost/blur 时强制 anchor（或降级保存浮层到 CPU），并打诊断。
