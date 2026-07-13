@@ -1215,7 +1215,7 @@ export class GpuCanvasRenderer {
         encoder,
         layerId,
         coord,
-        existingTile?.texture ?? this.transparentLayerTexture
+        existingTile?.texture ?? null
       );
 
       if (existingTile) {
@@ -1444,7 +1444,7 @@ export class GpuCanvasRenderer {
         encoder,
         layerId,
         coord,
-        existingTile?.texture ?? this.transparentLayerTexture
+        existingTile?.texture ?? null
       );
 
       if (existingTile) {

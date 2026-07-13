@@ -45,6 +45,8 @@ interface StrokeTileSnapshotPair {
   coord: TileCoord;
   beforeTexture: GPUTexture | null;
   afterTexture: GPUTexture | null;
+  beforeCaptured: boolean;
+  afterCaptured: boolean;
 }
 
 interface MutableGpuStrokeHistoryTileSnapshotItem {
@@ -182,7 +184,12 @@ export class GpuStrokeHistoryStore {
     const entry = this.getActiveGpuStroke(entryId, layerId);
     if (!entry) return false;
     const pair = this.getOrCreateTileSnapshotPair(entry, coord);
-    if (pair.beforeTexture !== null || sourceTexture === null) {
+    if (pair.beforeCaptured) {
+      return true;
+    }
+    pair.beforeCaptured = true;
+    if (sourceTexture === null) {
+      this.captureBeforeCount += 1;
       return true;
     }
 
@@ -208,7 +215,12 @@ export class GpuStrokeHistoryStore {
     const entry = this.getActiveGpuStroke(entryId, layerId);
     if (!entry) return false;
     const pair = this.getOrCreateTileSnapshotPair(entry, coord);
-    if (pair.afterTexture !== null || sourceTexture === null) {
+    if (pair.afterCaptured) {
+      return true;
+    }
+    pair.afterCaptured = true;
+    if (sourceTexture === null) {
+      this.captureAfterCount += 1;
       return true;
     }
 
@@ -235,7 +247,10 @@ export class GpuStrokeHistoryStore {
     const snapshotTiles: MutableGpuStrokeHistoryTileSnapshotItem[] = [];
     for (const coord of params.tiles) {
       const pair = entry.tiles.get(coordKey(coord));
-      if (!pair?.beforeTexture) {
+      if (!pair?.beforeCaptured) {
+        continue;
+      }
+      if (!pair.beforeTexture) {
         snapshotTiles.push({ coord, texture: null });
         continue;
       }
@@ -321,7 +336,14 @@ export class GpuStrokeHistoryStore {
     const entry = this.committedEntries.get(entryId);
     if (!entry) return null;
     const payload = this.buildApplyPayload(entry, direction);
-    if (direction === 'redo' && payload.tiles.some((tile) => tile.texture === null)) {
+    const missingTileCount = this.countMissingApplySnapshots(entry, direction);
+    if (missingTileCount > 0) {
+      console.error('[move-diag] GPU history apply rejected due to incomplete tile snapshots', {
+        entryId,
+        layerId: entry.layerId,
+        direction,
+        missingTileCount,
+      });
       return null;
     }
     return payload;
@@ -406,6 +428,21 @@ export class GpuStrokeHistoryStore {
     };
   }
 
+  private countMissingApplySnapshots(
+    entry: ActiveStrokeEntry | CommittedStrokeEntry,
+    direction: GpuStrokeHistoryDirection
+  ): number {
+    let missing = 0;
+    for (const pair of entry.tiles.values()) {
+      if (direction === 'undo') {
+        if (!pair.beforeCaptured) missing += 1;
+      } else if (!pair.afterCaptured) {
+        missing += 1;
+      }
+    }
+    return missing;
+  }
+
   private getActiveGpuStroke(entryId: string, layerId: string): ActiveStrokeEntry | null {
     const entry = this.activeStrokes.get(entryId);
     if (!entry || entry.mode !== 'gpu' || entry.layerId !== layerId) {
@@ -426,6 +463,8 @@ export class GpuStrokeHistoryStore {
       coord,
       beforeTexture: null,
       afterTexture: null,
+      beforeCaptured: false,
+      afterCaptured: false,
     };
     entry.tiles.set(key, created);
     return created;

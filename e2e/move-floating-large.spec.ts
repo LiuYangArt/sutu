@@ -593,6 +593,162 @@ test.describe('Floating Selection Move On Large Canvas', () => {
     expectPixel(samples[0]!, RED, 'source restored after return');
     expectPixel(samples[1]!, BLUE, 'left edge background');
   });
+  test('keeps tile-boundary move undo from clearing neighboring tiles', async ({ page }, testInfo) => {
+    testInfo.setTimeout(60000);
+    await page.setViewportSize({ width: 3200, height: 2200 });
+    const hardFailures: string[] = [];
+    page.on('console', (msg) => {
+      const text = msg.text();
+      if (
+        text.includes('GPU move commit failed') ||
+        text.includes('initial placement abort') ||
+        text.includes('Failed to anchor floating move') ||
+        text.includes('incomplete tile snapshots')
+      ) {
+        hardFailures.push(text);
+      }
+    });
+    page.on('pageerror', (error) => hardFailures.push(error.message));
+
+    await waitForAppReady(page);
+    await page.addStyleTag({
+      content: '.right-panel { display: none !important; pointer-events: none !important; }',
+    });
+    await enableMoveDiag(page);
+    await createThreeLayerDocument(page);
+    await setActiveLayerByName(page, 'move-target');
+
+    const basePath: readonly LogicalPoint[] = [
+      { x: 510, y: 510 },
+      { x: 514, y: 510 },
+      { x: 514, y: 514 },
+      { x: 510, y: 514 },
+      { x: 510, y: 510 },
+    ];
+    const startCenter = { x: 512, y: 512 };
+    const moveDelta = { dx: 512, dy: 0 };
+    await drawLasso(page, basePath);
+    await fillLayer(page, RED_HEX);
+    await page.waitForTimeout(300);
+    const initialHistoryStrokeCount = await getHistoryStrokeEntryCount(page);
+
+    await page.keyboard.press('v');
+    const metrics = await getMetrics(page);
+    const from = logicalToClient(metrics, startCenter);
+    const to = logicalToClient(metrics, { x: startCenter.x + moveDelta.dx, y: startCenter.y });
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(to.x, to.y, { steps: 6 });
+    await expect
+      .poll(async () => {
+        const pixel = await samplePresentedPixel(page, {
+          x: startCenter.x + moveDelta.dx,
+          y: startCenter.y,
+        });
+        return pixelMatches(pixel, RED);
+      }, { timeout: 10000 })
+      .toBe(true);
+    await page.mouse.up();
+    await expect.poll(() => hasFloatingMoveSession(page), { timeout: 7000 }).toBe(true);
+
+    await page.keyboard.press('Control+D');
+    await expect
+      .poll(() => getHistoryStrokeEntryCount(page), { timeout: 10000 })
+      .toBe(initialHistoryStrokeCount + 1);
+    let samples = await sampleFlattenedPixels(page, [
+      { label: 'source hole', ...startCenter },
+      { label: 'moved tile-boundary content', x: startCenter.x + moveDelta.dx, y: startCenter.y },
+    ]);
+    expectPixel(samples[0]!, BLUE, 'tile-boundary source hole');
+    expectPixel(samples[1]!, RED, 'tile-boundary moved content');
+
+    await undoOneStrokeEntry(page);
+    samples = await sampleFlattenedPixels(page, [
+      { label: 'restored source left tile', x: 511, y: 512 },
+      { label: 'restored source right tile', x: 513, y: 512 },
+      { label: 'cleared destination', x: startCenter.x + moveDelta.dx, y: startCenter.y },
+    ]);
+    expectPixel(samples[0]!, RED, 'tile-boundary undo restored source left tile');
+    expectPixel(samples[1]!, RED, 'tile-boundary undo restored source right tile');
+    expectPixel(samples[2]!, BLUE, 'tile-boundary undo cleared destination');
+    expect(hardFailures).toEqual([]);
+  });
+
+  test('shows the first floating preview frame for repeated first-move sessions', async ({
+    page,
+  }, testInfo) => {
+    testInfo.setTimeout(90000);
+    await page.setViewportSize({ width: 3200, height: 2200 });
+    const hardFailures: string[] = [];
+    page.on('console', (msg) => {
+      const text = msg.text();
+      if (
+        text.includes('GPU move commit failed') ||
+        text.includes('initial placement abort') ||
+        text.includes('Failed to anchor floating move')
+      ) {
+        hardFailures.push(text);
+      }
+    });
+    page.on('pageerror', (error) => hardFailures.push(error.message));
+
+    await waitForAppReady(page);
+    await page.addStyleTag({
+      content: '.right-panel { display: none !important; pointer-events: none !important; }',
+    });
+    await enableMoveDiag(page);
+    await createThreeLayerDocument(page);
+    await setActiveLayerByName(page, 'move-target');
+
+    const basePath: readonly LogicalPoint[] = [
+      { x: 600, y: 600 },
+      { x: 680, y: 600 },
+      { x: 680, y: 680 },
+      { x: 600, y: 680 },
+      { x: 600, y: 600 },
+    ];
+    const startCenter = { x: 640, y: 640 };
+    const initialHistoryStrokeCount = await getHistoryStrokeEntryCount(page);
+
+    for (let index = 0; index < 10; index += 1) {
+      const offsetX = index * 96;
+      if (index > 0) {
+        await drawLasso(
+          page,
+          basePath.map((point) => ({ x: point.x + offsetX, y: point.y }))
+        );
+      } else {
+        await drawLasso(page, basePath);
+      }
+      await fillLayer(page, RED_HEX);
+      await page.waitForTimeout(150);
+      await page.keyboard.press('v');
+      const metrics = await getMetrics(page);
+      const sourceCenter = { x: startCenter.x + offsetX, y: startCenter.y };
+      const targetCenter = { x: sourceCenter.x + 48, y: sourceCenter.y + 12 };
+      const from = logicalToClient(metrics, sourceCenter);
+      const to = logicalToClient(metrics, targetCenter);
+      await page.mouse.move(from.x, from.y);
+      await page.mouse.down();
+      await page.mouse.move(to.x, to.y, { steps: 1 });
+      await expect
+        .poll(async () => pixelMatches(await samplePresentedPixel(page, targetCenter), RED), {
+          timeout: 10000,
+        })
+        .toBe(true);
+      await page.mouse.up();
+      await expect.poll(() => hasFloatingMoveSession(page), { timeout: 7000 }).toBe(true);
+      await page.keyboard.press('Control+D');
+      await expect
+        .poll(
+          async () => (await sampleFlattenedPixels(page, [{ label: 'anchored', ...targetCenter }]))[0],
+          { timeout: 10000 }
+        )
+        .toEqual(expect.objectContaining(RED));
+    }
+
+    expect(hardFailures).toEqual([]);
+  });
   test('anchors twelve independent floating sessions and undoes them one session at a time', async ({
     page,
   }, testInfo) => {

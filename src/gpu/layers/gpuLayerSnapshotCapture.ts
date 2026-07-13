@@ -27,8 +27,7 @@ export function captureLayerHistoryTiles(
   for (const coord of tiles) {
     const rect = ctx.layerStore.getTileRect(coord);
     if (rect.width <= 0 || rect.height <= 0) continue;
-    const texture =
-      ctx.layerStore.getTile(params.layerId, coord)?.texture ?? ctx.transparentLayerTexture;
+    const texture = ctx.layerStore.getTile(params.layerId, coord)?.texture ?? null;
     if (params.phase === 'before') {
       params.historyStore.captureBeforeTile(
         params.entryId,

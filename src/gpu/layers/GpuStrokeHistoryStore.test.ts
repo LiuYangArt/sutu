@@ -165,6 +165,56 @@ describe('GpuStrokeHistoryStore', () => {
     expect(store.getStats().activeStrokeCount).toBe(0);
     expect(store.getStats().fallbackCount).toBe(1);
   });
+  it('rejects incomplete GPU undo snapshots instead of clearing uncaptured tiles', () => {
+    ensureGpuTextureUsageGlobal();
+    const { device } = createMockDevice();
+    const encoder = createMockEncoder();
+    const layerTexture = createMockTexture() as unknown as GPUTexture;
+    const store = new GpuStrokeHistoryStore({
+      device,
+      tileSize: 16,
+      layerFormat: 'rgba8unorm',
+      budgetBytes: 4096,
+    });
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    expect(store.beginStroke('entry-incomplete', 'layer-1')).toBe('gpu');
+    store.captureAfterTile('entry-incomplete', encoder, 'layer-1', { x: 1, y: 0 }, layerTexture);
+    store.finalizeStroke('entry-incomplete');
+
+    expect(store.apply('entry-incomplete', 'undo')).toBeNull();
+    expect(consoleError).toHaveBeenCalledWith(
+      '[move-diag] GPU history apply rejected due to incomplete tile snapshots',
+      expect.objectContaining({
+        entryId: 'entry-incomplete',
+        layerId: 'layer-1',
+        direction: 'undo',
+        missingTileCount: 1,
+      })
+    );
+    consoleError.mockRestore();
+  });
+  it('keeps captured nonexistent tiles explicit so active undo can clear them to transparent', () => {
+    ensureGpuTextureUsageGlobal();
+    const { device } = createMockDevice();
+    const encoder = createMockEncoder();
+    const layerTexture = createMockTexture() as unknown as GPUTexture;
+    const store = new GpuStrokeHistoryStore({
+      device,
+      tileSize: 16,
+      layerFormat: 'rgba8unorm',
+      budgetBytes: 4096,
+    });
+
+    expect(store.beginStroke('entry-new-tile', 'layer-1')).toBe('gpu');
+    store.captureBeforeTile('entry-new-tile', encoder, 'layer-1', { x: 2, y: 0 }, null);
+    store.captureAfterTile('entry-new-tile', encoder, 'layer-1', { x: 2, y: 0 }, layerTexture);
+
+    const activeUndo = store.applyActiveStroke('entry-new-tile', 'undo');
+    expect(activeUndo?.tiles).toEqual([{ coord: { x: 2, y: 0 }, texture: null }]);
+    store.discardStroke('entry-new-tile');
+    expect(store.getStats()).toMatchObject({ activeStrokeCount: 0, usedBytes: 0 });
+  });
   it('evicts committed entries from oldest to newest when undo history is pruned', () => {
     ensureGpuTextureUsageGlobal();
     const { device, textures } = createMockDevice();

@@ -61,25 +61,21 @@ export function commitGpuMoveInitialPlacement(params: {
   const dirtyRect = params.transform.dirtyRect;
   if (!dirtyRect) return [];
 
-  const historyBeforeTiles =
-    params.captureHistory === false
-      ? []
-      : params.gpuRenderer.captureLayerHistoryTiles({
-          entryId: params.entryId,
-          layerId: params.layerId,
-          dirtyRect,
-          historyStore: params.historyStore,
-          phase: 'before',
-        });
-  const holeTiles = params.gpuRenderer.commitTransform({
+  return params.gpuRenderer.commitTransform({
     layerId: params.layerId,
     transform: {
       ...params.transform,
       skipDestinationPaste: true,
       quality: 'commit',
     },
+    historyCapture:
+      params.captureHistory === false
+        ? undefined
+        : {
+            entryId: params.entryId,
+            store: params.historyStore,
+          },
   });
-  return uniqueTiles(historyBeforeTiles, holeTiles);
 }
 
 export function anchorGpuMoveInitialPlacement(params: {

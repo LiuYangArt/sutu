@@ -192,7 +192,7 @@ export function commitGradientEffect(
       encoder,
       layerId,
       coord,
-      existingTile?.texture ?? ctx.transparentLayerTexture
+      existingTile?.texture ?? null
     );
 
     if (existingTile) {
@@ -308,7 +308,7 @@ export function commitCurvesEffect(
       encoder,
       layerId,
       coord,
-      existingTile?.texture ?? ctx.transparentLayerTexture
+      existingTile?.texture ?? null
     );
 
     if (existingTile) {
@@ -424,7 +424,7 @@ export function commitSelectionFillEffect(
       encoder,
       layerId,
       coord,
-      existingTile?.texture ?? ctx.transparentLayerTexture
+      existingTile?.texture ?? null
     );
 
     if (existingTile) {
