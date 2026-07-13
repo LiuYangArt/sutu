@@ -55,6 +55,24 @@ pnpm check:all
 - `playwright-report/`、`debug-move.mjs`、`e2e/move-repro2.debug.spec.ts` 不得入库（最后两个可直接删除）。
 - 单文件 1000 行红线：`useMoveTool.ts` 已接近，新逻辑放 `moveTool/` 子模块。
 
+## R6: 手势 1 预览路径与手势 2+ 归一（2026-07-13 review 新增，用户真机症状：仅首次移动预览错）
+
+**症状**：第一次移动手势的预览渲染错误，第二次起正常。基线 commit `7b0ead0b`，全部测试绿（现有 e2e 只断言了手势 2+ 的对齐——这正是漏网原因）。
+
+**根因（已 review 确认，非竞态）**：手势 1 与手势 2+ 是两条结构不同的预览路径：
+- 手势 1 全程 `reused=false`（`moveTool/gpuTranslationTransform.ts:19-42`）→ `moveSourceSelectionAndHole=true` + `sourceBoundsSpace='canvas'`，shader 每帧重算挖洞（`tileTransformComposite.wgsl:214-266`），mask 用**全文档尺寸**的 `selectionBefore.selectionMask`（`moveTool/resolveMoveGpuSelectionMask.ts`）。
+- 手势 2+ `reused=true` → 关挖洞 + `'source-local'` + 裁剪到 bounds 的 `selectionData.maskCanvas`。
+全文档路径上的尺寸/padding/坐标偏差只在手势 1 显形。时序无问题：prepare 无 await、source 捕获先于挖洞、gpuReady 前无 CPU 兜底帧。
+
+**修复要求（结构归一，不许打补丁式修坐标）**：
+1. prepare 时把 `selectionBefore.selectionMask` 裁剪为 bounds 局部 mask（含既有 edge padding 语义），手势 1 的**预览**从首帧起就走与手势 2+ 完全相同的 `'source-local'` + `moveSourceSelectionAndHole=false` 路径。
+2. 挖洞仍只在会话开始执行一次（`commitGpuMoveInitialPlacement` 的一次性 commit 可保留 canvas-space 模式，因为它不是每帧路径）。
+3. 归一后 `resolveMoveGpuSelectionMask` 的双分支应消失或只剩"裁剪来源"差异；`gpuTranslationTransform` 中 `reused` 对渲染模式的分叉删除。
+4. 新增手势 1 专属断言（e2e）：手势 1 拖动首个 rAF 后采样浮层内容中心 == 源内容色；平移后内容随动且原位置无残影/重影；同一断言同时跑手势 2 作对照。
+5. 保留 `[move-diag]`：prepare 时输出两路径的 mask 尺寸/sourceBounds/模式，便于回归定位。
+
+**验收**：R5 全量矩阵 + 新断言绿；用户手测第一次移动预览正确。
+
 ## 交付格式
 
-`status` / `summary`（R1-R5 各自结论）/ `verification`（每条命令+结果）/ `correctness`（R1 测试转绿、R2/R3 新断言、R4 两项核实）/ `next_action` / `retry_command`
+`status` / `summary`（R1-R6 各自结论）/ `verification`（每条命令+结果）/ `correctness`（R1 测试转绿、R2/R3/R6 新断言、R4 两项核实）/ `next_action` / `retry_command`
