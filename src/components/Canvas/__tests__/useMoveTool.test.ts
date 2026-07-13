@@ -838,7 +838,7 @@ describe('useMoveTool', () => {
       historyEntryId,
       selectionBefore,
     });
-    const discardMoveSelectionGpuCommit = vi.fn();
+    const discardMoveSelectionGpuCommit = vi.fn(() => ({ rolledBack: true }));
     const discardCapturedStrokeHistory = vi.fn();
     const anchorMoveSelectionGpu = vi.fn();
     const { result } = renderHook(() =>
@@ -1618,9 +1618,9 @@ describe('useMoveTool', () => {
     });
 
     expect(prepareMoveSelectionGpuPreview).toHaveBeenCalledTimes(1);
-    expect(prepareMoveSelectionGpuPreview.mock.calls[0]?.[0].selectionMask).toBe(
-      sessionSelectionMask
-    );
+    const preparedMask = prepareMoveSelectionGpuPreview.mock.calls[0]?.[0].selectionMask;
+    expect(preparedMask).not.toBe(sessionSelectionMask);
+    expect(preparedMask).toMatchObject({ width: 11, height: 11 });
     expect(renderMoveSelectionGpuPreview).toHaveBeenCalledWith(
       expect.objectContaining({ dx: 3, dy: 3 })
     );
@@ -1835,6 +1835,84 @@ describe('useMoveTool', () => {
       expect.objectContaining({ entryId: historyEntryId, dx: 8, dy: 3 })
     );
   });
+  it('preserves the initial selection snapshot across repeated GPU floating gestures', async () => {
+    const width = 32;
+    const height = 32;
+    const layerA = makeLayerCanvas('layerA', width, height);
+    const renderer = { getLayer: vi.fn(() => layerA) } as unknown as LayerRenderer;
+    const selectionMask = buildSelectionMask(width, height);
+    const originalPath = [
+      [
+        { x: 2, y: 2, type: 'polygonal' as const },
+        { x: 10, y: 2, type: 'polygonal' as const },
+        { x: 10, y: 10, type: 'polygonal' as const },
+        { x: 2, y: 2, type: 'polygonal' as const },
+      ],
+    ];
+    useSelectionStore.setState({
+      hasSelection: true,
+      selectionMask,
+      selectionMaskPending: false,
+      selectionMaskBuildId: 10,
+      revision: 10,
+      selectionPath: originalPath,
+      bounds: { x: 2, y: 2, width: 8, height: 8 },
+    });
+    const prepareMoveSelectionGpuPreview = vi.fn(prepareGpuPreviewResult);
+    const anchorMoveSelectionGpu = vi.fn(() => ({
+      entryId: 'move-gpu-entry',
+      committedTiles: [{ x: 0, y: 0 }],
+    }));
+    const { result } = renderHook(() =>
+      useMoveTool({
+        layerRendererRef: { current: renderer },
+        currentTool: 'move',
+        layers: [{ id: 'layerA', visible: true, locked: false, opacity: 100 } as Layer],
+        activeLayerId: 'layerA',
+        width,
+        height,
+        setActiveLayer: vi.fn(),
+        syncAllPendingGpuLayersToCpu: vi.fn(async () => 0),
+        captureBeforeImage: vi.fn(async () => undefined),
+        discardCapturedStrokeHistory: vi.fn(),
+        useGpuSelectionMovePreview: true,
+        prepareMoveSelectionGpuPreview,
+        renderMoveSelectionGpuPreview: vi.fn(() => true),
+        anchorMoveSelectionGpu,
+        clearMoveSelectionGpuPreview: vi.fn(),
+        saveStrokeToHistory: vi.fn(),
+        markLayerDirty: vi.fn(),
+        compositeAndRender: vi.fn(),
+        updateThumbnail: vi.fn(),
+      })
+    );
+
+    act(() => {
+      result.current.handleMovePointerDown(4, 4, { ctrlKey: false, pointerId: 701 });
+      result.current.handleMovePointerMove(9, 7, { pointerId: 701 });
+      result.current.handleMovePointerUp(9, 7, { pointerId: 701 });
+    });
+    await act(async () => {
+      await flushAsync(8);
+    });
+    act(() => {
+      result.current.handleMovePointerDown(9, 7, { ctrlKey: false, pointerId: 702 });
+      result.current.handleMovePointerMove(12, 7, { pointerId: 702 });
+      result.current.handleMovePointerUp(12, 7, { pointerId: 702 });
+    });
+    await act(async () => {
+      await flushAsync(8);
+    });
+    act(() => {
+      result.current.finalizeFloatingSelectionSession('test-finalize');
+    });
+
+    const historyEntry = useHistoryStore.getState().undoStack[0];
+    expect(historyEntry).toMatchObject({ type: 'stroke', snapshotMode: 'gpu' });
+    if (historyEntry?.type !== 'stroke') throw new Error('Expected stroke history entry');
+    expect(historyEntry.selectionBefore?.selectionPath).toEqual(originalPath);
+    expect(historyEntry.selectionAfter?.bounds).toMatchObject({ x: 10, y: 5 });
+  });
   it('clears a stale floating session after GPU anchor failure so the next prepare extracts fresh pixels', async () => {
     const width = 32;
     const height = 32;
@@ -1873,7 +1951,7 @@ describe('useMoveTool', () => {
       [],
       null | { entryId: string; committedTiles: { x: number; y: number }[] }
     >(() => null);
-    const discardMoveSelectionGpuCommit = vi.fn();
+    const discardMoveSelectionGpuCommit = vi.fn(() => ({ rolledBack: true }));
     const { result } = renderHook(() =>
       useMoveTool({
         layerRendererRef: { current: renderer },

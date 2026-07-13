@@ -53,14 +53,13 @@ function notifyBeforeSelectionMutation(reason?: string): void {
 }
 
 function runSelectionMutation(action: () => void, reason = 'selection-mutation'): void {
-  const selectionStore = useSelectionStore.getState();
   const skipSelectionHistory = hasFloatingSelectionSession();
-  const before = selectionStore.createSnapshot();
   notifyBeforeSelectionMutation(reason);
+  const afterAnchor = useSelectionStore.getState().createSnapshot();
   action();
   const after = useSelectionStore.getState().createSnapshot();
-  if (!skipSelectionHistory && didSelectionChange(before, after)) {
-    useHistoryStore.getState().pushSelection(before);
+  if (!skipSelectionHistory && didSelectionChange(afterAnchor, after)) {
+    useHistoryStore.getState().pushSelection(afterAnchor);
   }
 }
 

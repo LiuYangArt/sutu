@@ -98,6 +98,7 @@ export function useLayerHistoryNavigation({
     [compositeAndRender]
   );
   const applyUndoStep = useCallback(async (): Promise<boolean> => {
+    onBeforeCanvasMutation?.('history-undo');
     let entry = undo();
     while (entry) {
       while (entry && (entry.type === 'stroke' || entry.type === 'transform')) {
@@ -114,8 +115,6 @@ export function useLayerHistoryNavigation({
         entry = undo();
         if (!entry) return false;
       }
-
-      onBeforeCanvasMutation?.('history-undo');
 
       if (entry.type === 'selection') {
         entry.after = useSelectionStore.getState().createSnapshot();
@@ -420,10 +419,9 @@ export function useLayerHistoryNavigation({
   ]);
 
   const applyRedoStep = useCallback(async (): Promise<boolean> => {
+    onBeforeCanvasMutation?.('history-redo');
     const entry = redo();
     if (!entry) return false;
-
-    onBeforeCanvasMutation?.('history-redo');
 
     if (entry.type === 'selection') {
       if (entry.after) {

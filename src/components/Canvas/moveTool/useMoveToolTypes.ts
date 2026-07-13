@@ -8,6 +8,7 @@ import type { SelectionPreviewData } from '../moveToolSelectionPreview';
 import type {
   AnchorMoveSelectionGpuParams,
   AnchorMoveSelectionGpuResult,
+  DiscardMoveSelectionGpuCommitResult,
   PrepareMoveSelectionGpuPreviewParams,
   PrepareMoveSelectionGpuPreviewResult,
   RenderMoveSelectionGpuPreviewParams,
@@ -58,7 +59,7 @@ export interface UseMoveToolParams {
   anchorMoveSelectionGpu?: (
     params: AnchorMoveSelectionGpuParams
   ) => AnchorMoveSelectionGpuResult | null;
-  discardMoveSelectionGpuCommit?: (entryId: string) => void;
+  discardMoveSelectionGpuCommit?: (entryId: string) => DiscardMoveSelectionGpuCommitResult;
   clearMoveSelectionGpuPreview?: (sourceIds?: readonly string[], reason?: string) => void;
 }
 

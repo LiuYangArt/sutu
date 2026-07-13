@@ -21,7 +21,6 @@ export function buildIdleMoveTransformPreview(args: {
     sourceId: session.sourceId,
     sourceCanvas: session.floatingCanvas,
     sourceBounds: session.sourceBounds,
-    reuseSourceId: session.sourceId,
     dx: session.offsetX,
     dy: session.offsetY,
     previousDx: session.offsetX,

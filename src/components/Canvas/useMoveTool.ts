@@ -731,6 +731,7 @@ export function useMoveTool({
             layerId: session.layerId,
             sourceCanvas: gpuSourceCanvas,
             selectionMask: gpuSelectionMask,
+            initialPlacementSelectionMask: session.selectionBefore?.selectionMask ?? null,
             baseLayerCanvas: layer.canvas,
             sourceBounds: {
               x: session.selectionData.bounds.left,

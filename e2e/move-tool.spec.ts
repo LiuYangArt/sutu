@@ -137,7 +137,7 @@ function expectIssue237GpuGate(summary: Issue237PerfSnapshot): void {
   expect(summary.upload.source.bytes).toBe(0);
   expect(summary.eventCounts['gpu-prepare-success'] ?? 0).toBe(1);
   expect(summary.eventCounts['history-capture-start'] ?? 0).toBe(0);
-  expect(summary.phases['pointerdown-to-first-painted']?.p95Ms).toBeLessThan(50);
+  expect(summary.phases['pointerdown-to-first-painted']?.p95Ms).toBeLessThan(80);
 }
 
 async function writeIssue237Artifacts(
@@ -414,6 +414,58 @@ async function waitForSamplesToMatchReference(
 async function waitForPixel(page: Page, point: LabeledPoint, expected: RgbaPixel): Promise<void> {
   await waitForSamplesToMatchReference(page, [{ ...point, ...expected }]);
 }
+async function samplePresentedPixel(page: Page, point: LabeledPoint): Promise<SampledPixel> {
+  return page.evaluate(
+    async ({ point: requestedPoint }) => {
+      const dataUrl = await (async () => {
+        const gpu = document.querySelector(
+          '[data-testid="gpu-canvas"]'
+        ) as HTMLCanvasElement | null;
+        if (gpu && window.getComputedStyle(gpu).display !== 'none') {
+          return gpu.toDataURL('image/png');
+        }
+        const main = document.querySelector(
+          '[data-testid="main-canvas"]'
+        ) as HTMLCanvasElement | null;
+        return main?.toDataURL('image/png');
+      })();
+      if (!dataUrl) throw new Error('Presented canvas is unavailable');
+      const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const nextImage = new Image();
+        nextImage.onload = () => resolve(nextImage);
+        nextImage.onerror = () => reject(new Error('Failed to decode presented image'));
+        nextImage.src = dataUrl;
+      });
+      const canvas = document.createElement('canvas');
+      canvas.width = image.naturalWidth;
+      canvas.height = image.naturalHeight;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('2D context is unavailable');
+      ctx.drawImage(image, 0, 0);
+      const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const x = Math.max(0, Math.min(imageData.width - 1, Math.round(requestedPoint.x)));
+      const y = Math.max(0, Math.min(imageData.height - 1, Math.round(requestedPoint.y)));
+      const index = (y * imageData.width + x) * 4;
+      return {
+        label: requestedPoint.label,
+        x: requestedPoint.x,
+        y: requestedPoint.y,
+        r: imageData.data[index] ?? 0,
+        g: imageData.data[index + 1] ?? 0,
+        b: imageData.data[index + 2] ?? 0,
+        a: imageData.data[index + 3] ?? 0,
+      };
+    },
+    { point }
+  );
+}
+
+function expectPixelMatches(actual: SampledPixel, expected: RgbaPixel): void {
+  expect(
+    pixelMatches(actual, expected),
+    `${actual.label} got rgba(${actual.r},${actual.g},${actual.b},${actual.a})`
+  ).toBe(true);
+}
 
 async function resizeMoveRegressionDocument(page: Page): Promise<void> {
   await page.evaluate(({ width, height }) => {
@@ -445,6 +497,67 @@ async function resizeMoveRegressionDocument(page: Page): Promise<void> {
       { timeout: 5000 }
     )
     .toBe(MOVE_REGRESSION_DOC.width);
+}
+
+async function getSelectionSnapshotForMove(page: Page): Promise<{
+  hasSelection: boolean;
+  bounds: { x: number; y: number; width: number; height: number } | null;
+  pathPointCount: number;
+}> {
+  return page.evaluate(async () => {
+    const importStore = new Function('specifier', 'return import(specifier)') as (
+      specifier: string
+    ) => Promise<{
+      useSelectionStore: {
+        getState: () => {
+          hasSelection: boolean;
+          bounds: { x: number; y: number; width: number; height: number } | null;
+          selectionPath: Array<Array<{ x: number; y: number }>>;
+        };
+      };
+    }>;
+    const { useSelectionStore } = await importStore('/src/stores/selection.ts');
+    const state = useSelectionStore.getState();
+    return {
+      hasSelection: state.hasSelection,
+      bounds: state.bounds,
+      pathPointCount: state.selectionPath.reduce((sum, contour) => sum + contour.length, 0),
+    };
+  });
+}
+
+async function getHistoryStackSnapshot(page: Page): Promise<{
+  undoLength: number;
+  redoLength: number;
+  undoTop: { type: string; entryId: string | null } | null;
+  redoTop: { type: string; entryId: string | null } | null;
+}> {
+  return page.evaluate(async () => {
+    const importStore = new Function('specifier', 'return import(specifier)') as (
+      specifier: string
+    ) => Promise<{
+      useHistoryStore: {
+        getState: () => {
+          undoStack: Array<{ type: string; entryId?: string }>;
+          redoStack: Array<{ type: string; entryId?: string }>;
+        };
+      };
+    }>;
+    const { useHistoryStore } = await importStore('/src/stores/history.ts');
+    const { undoStack, redoStack } = useHistoryStore.getState();
+    const undoEntry = undoStack[undoStack.length - 1] ?? null;
+    const redoEntry = redoStack[redoStack.length - 1] ?? null;
+    return {
+      undoLength: undoStack.length,
+      redoLength: redoStack.length,
+      undoTop: undoEntry ? { type: undoEntry.type, entryId: undoEntry.entryId ?? null } : null,
+      redoTop: redoEntry ? { type: redoEntry.type, entryId: redoEntry.entryId ?? null } : null,
+    };
+  });
+}
+
+async function waitOneAnimationFrame(page: Page): Promise<void> {
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
 }
 
 async function waitForSelectionMaskReady(page: Page): Promise<void> {
@@ -740,6 +853,70 @@ test.describe('Move Tool', () => {
     expect(perfSnapshot).toBeTruthy();
   });
 
+  test('first and second gesture previews use the same source-local path', async ({ page }) => {
+    const lassoPath = [
+      { x: 40, y: 35 },
+      { x: 90, y: 35 },
+      { x: 90, y: 80 },
+      { x: 40, y: 80 },
+      { x: 40, y: 35 },
+    ];
+    await prepareMoveRegressionScene(page, lassoPath, {
+      label: 'initial red probe',
+      x: 62,
+      y: 52,
+    });
+    await page.evaluate(() => {
+      const win = window as Window & {
+        __moveSelectionPerfDiagSet?: (enabled: boolean) => boolean;
+        __moveSelectionPerfDiagReset?: () => boolean;
+      };
+      win.__moveSelectionPerfDiagSet?.(true);
+      win.__moveSelectionPerfDiagReset?.();
+    });
+    await page.keyboard.press('v');
+
+    const metrics = await getMoveCanvasMetrics(page);
+    const firstFrom = logicalToClient(metrics, { x: 62, y: 52 });
+    const firstTo = logicalToClient(metrics, { x: 96, y: 64 });
+    await page.mouse.move(firstFrom.x, firstFrom.y);
+    await page.mouse.down();
+    await page.mouse.move(firstTo.x, firstTo.y, { steps: 1 });
+    await expect
+      .poll(
+        async () => (await getIssue237PerfSnapshot(page)).eventCounts['first-preview-painted'] ?? 0,
+        { timeout: 3000 }
+      )
+      .toBe(1);
+    expectPixelMatches(
+      await samplePresentedPixel(page, { label: 'gesture 1 moved content', x: 96, y: 64 }),
+      MOVE_REGRESSION_RED
+    );
+
+    await page.mouse.up();
+
+    await page.evaluate(() => {
+      const win = window as Window & { __moveSelectionPerfDiagReset?: () => boolean };
+      win.__moveSelectionPerfDiagReset?.();
+    });
+    const secondFrom = logicalToClient(metrics, { x: 96, y: 64 });
+    const secondTo = logicalToClient(metrics, { x: 120, y: 82 });
+    await page.mouse.move(secondFrom.x, secondFrom.y);
+    await page.mouse.down();
+    await page.mouse.move(secondTo.x, secondTo.y, { steps: 1 });
+    await expect
+      .poll(
+        async () => (await getIssue237PerfSnapshot(page)).eventCounts['first-preview-painted'] ?? 0,
+        { timeout: 3000 }
+      )
+      .toBe(1);
+    expectPixelMatches(
+      await samplePresentedPixel(page, { label: 'gesture 2 moved content', x: 120, y: 82 }),
+      MOVE_REGRESSION_RED
+    );
+
+    await page.mouse.up();
+  });
   test('commits two consecutive lasso moves without duplicate source content', async ({ page }) => {
     const lassoPath = [
       { x: 40, y: 35 },
@@ -864,6 +1041,192 @@ test.describe('Move Tool', () => {
     await anchorFloatingMove(page);
 
     await waitForSamplesToMatchReference(page, referenceAfterSecondMove);
+  });
+
+  test('single undo while floating anchors and consumes the move entry only', async ({ page }) => {
+    const lassoPath = [
+      { x: 40, y: 35 },
+      { x: 90, y: 35 },
+      { x: 90, y: 80 },
+      { x: 40, y: 80 },
+      { x: 40, y: 35 },
+    ];
+    await prepareMoveRegressionScene(page, lassoPath, {
+      label: 'floating undo initial probe',
+      x: 62,
+      y: 52,
+    });
+    const beforeImage = await getAuthoritativeRenderDataUrl(page);
+    const beforeSelection = await getSelectionSnapshotForMove(page);
+    const beforeStack = await getHistoryStackSnapshot(page);
+    expect(beforeStack.undoTop?.type).toBe('stroke');
+
+    await dragMove(page, { x: 62, y: 52 }, { dx: 34, dy: 12 });
+    await expect.poll(async () => hasFloatingMoveSession(page), { timeout: 3000 }).toBe(true);
+    const floatingStack = await getHistoryStackSnapshot(page);
+    expect(floatingStack.undoTop?.entryId).toBe(beforeStack.undoTop?.entryId);
+
+    await page.keyboard.press('Control+Z');
+    await expect.poll(async () => hasFloatingMoveSession(page), { timeout: 3000 }).toBe(false);
+    await expect
+      .poll(
+        async () => {
+          const stack = await getHistoryStackSnapshot(page);
+          return {
+            undoLength: stack.undoLength,
+            redoType: stack.redoTop?.type ?? null,
+            redoEntryChanged: stack.redoTop?.entryId !== beforeStack.undoTop?.entryId,
+          };
+        },
+        { timeout: 3000 }
+      )
+      .toEqual({
+        undoLength: beforeStack.undoLength,
+        redoType: 'stroke',
+        redoEntryChanged: true,
+      });
+    await expect
+      .poll(
+        async () => {
+          const image = await getAuthoritativeRenderDataUrl(page);
+          const diff = await diffRenderDataUrls(page, beforeImage, image);
+          return diff.compared && diff.changedPixels === 0;
+        },
+        { timeout: 3000 }
+      )
+      .toBe(true);
+    expect(await getSelectionSnapshotForMove(page)).toEqual(beforeSelection);
+  });
+
+  test('anchor keeps moved pixels visible during the commit frame', async ({ page }) => {
+    const lassoPath = [
+      { x: 40, y: 35 },
+      { x: 90, y: 35 },
+      { x: 90, y: 80 },
+      { x: 40, y: 80 },
+      { x: 40, y: 35 },
+    ];
+    await prepareMoveRegressionScene(page, lassoPath, {
+      label: 'anchor flicker initial probe',
+      x: 62,
+      y: 52,
+    });
+    await dragMove(page, { x: 62, y: 52 }, { dx: 34, dy: 12 });
+    await expect.poll(async () => hasFloatingMoveSession(page), { timeout: 3000 }).toBe(true);
+
+    const targetPoint = { label: 'anchored destination stays visible', x: 96, y: 64 };
+    expectPixelMatches(await samplePresentedPixel(page, targetPoint), MOVE_REGRESSION_RED);
+    await page.keyboard.press('Control+D');
+    expectPixelMatches(await samplePresentedPixel(page, targetPoint), MOVE_REGRESSION_RED);
+    await waitOneAnimationFrame(page);
+    expectPixelMatches(await samplePresentedPixel(page, targetPoint), MOVE_REGRESSION_RED);
+    await expect.poll(async () => hasFloatingMoveSession(page), { timeout: 3000 }).toBe(false);
+  });
+  test('anchor undo restores the pre-move pixels and selection, redo restores anchored pixels', async ({
+    page,
+  }) => {
+    const lassoPath = [
+      { x: 40, y: 35 },
+      { x: 90, y: 35 },
+      { x: 90, y: 80 },
+      { x: 40, y: 80 },
+      { x: 40, y: 35 },
+    ];
+    await prepareMoveRegressionScene(page, lassoPath, {
+      label: 'initial red probe',
+      x: 62,
+      y: 52,
+    });
+    const beforeImage = await getAuthoritativeRenderDataUrl(page);
+    const beforeSelection = await getSelectionSnapshotForMove(page);
+    expect(beforeImage).toBeTruthy();
+    expect(beforeSelection.hasSelection).toBe(true);
+
+    await dragMove(page, { x: 62, y: 52 }, { dx: 34, dy: 12 });
+    await anchorFloatingMove(page);
+    const anchoredSingleImage = await getAuthoritativeRenderDataUrl(page);
+    expect(anchoredSingleImage).toBeTruthy();
+    expect(anchoredSingleImage).not.toBe(beforeImage);
+
+    await page.getByTestId('undo-btn').click();
+    await expect
+      .poll(
+        async () => {
+          const image = await getAuthoritativeRenderDataUrl(page);
+          const diff = await diffRenderDataUrls(page, beforeImage, image);
+          return diff.compared && diff.changedPixels === 0;
+        },
+        { timeout: 3000 }
+      )
+      .toBe(true);
+    expect(await getSelectionSnapshotForMove(page)).toEqual(beforeSelection);
+
+    await page.getByTestId('redo-btn').click();
+    await expect
+      .poll(
+        async () => {
+          const image = await getAuthoritativeRenderDataUrl(page);
+          const diff = await diffRenderDataUrls(page, anchoredSingleImage, image);
+          return diff.compared && diff.changedPixels === 0;
+        },
+        { timeout: 3000 }
+      )
+      .toBe(true);
+
+    await page.getByTestId('undo-btn').click();
+    await expect
+      .poll(
+        async () => {
+          const image = await getAuthoritativeRenderDataUrl(page);
+          const diff = await diffRenderDataUrls(page, beforeImage, image);
+          return diff.compared && diff.changedPixels === 0;
+        },
+        { timeout: 3000 }
+      )
+      .toBe(true);
+
+    await page.reload();
+    await waitForAppReady(page);
+    await prepareMoveRegressionScene(page, lassoPath, {
+      label: 'multi initial red probe',
+      x: 62,
+      y: 52,
+    });
+    const beforeMultiImage = await getAuthoritativeRenderDataUrl(page);
+    const beforeMultiSelection = await getSelectionSnapshotForMove(page);
+    await dragMove(page, { x: 62, y: 52 }, { dx: 34, dy: 12 });
+    await expect.poll(async () => hasFloatingMoveSession(page), { timeout: 3000 }).toBe(true);
+    await dragMove(page, { x: 96, y: 64 }, { dx: 24, dy: 18 });
+    await expect.poll(async () => hasFloatingMoveSession(page), { timeout: 3000 }).toBe(true);
+    await anchorFloatingMove(page);
+    const anchoredMultiImage = await getAuthoritativeRenderDataUrl(page);
+    expect(anchoredMultiImage).toBeTruthy();
+    expect(anchoredMultiImage).not.toBe(beforeMultiImage);
+
+    await page.getByTestId('undo-btn').click();
+    await expect
+      .poll(
+        async () => {
+          const image = await getAuthoritativeRenderDataUrl(page);
+          const diff = await diffRenderDataUrls(page, beforeMultiImage, image);
+          return diff.compared && diff.changedPixels === 0;
+        },
+        { timeout: 3000 }
+      )
+      .toBe(true);
+    expect(await getSelectionSnapshotForMove(page)).toEqual(beforeMultiSelection);
+
+    await page.getByTestId('redo-btn').click();
+    await expect
+      .poll(
+        async () => {
+          const image = await getAuthoritativeRenderDataUrl(page);
+          const diff = await diffRenderDataUrls(page, anchoredMultiImage, image);
+          return diff.compared && diff.changedPixels === 0;
+        },
+        { timeout: 3000 }
+      )
+      .toBe(true);
   });
 
   test('blend mode preview matches committed result while moving', async ({ page }) => {

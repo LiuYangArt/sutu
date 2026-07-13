@@ -218,6 +218,39 @@ describe('GpuStrokeHistoryStore', () => {
     expect(textures[0]?.destroy).toHaveBeenCalledTimes(1);
     expect(textures[1]?.destroy).toHaveBeenCalledTimes(1);
   });
+  it('applies active stroke snapshots before discard so forced anchor failure restores pixels', () => {
+    ensureGpuTextureUsageGlobal();
+    const { device } = createMockDevice();
+    const encoder = createMockEncoder();
+    const layerTexture = createMockTexture() as unknown as GPUTexture;
+    const store = new GpuStrokeHistoryStore({
+      device,
+      tileSize: 16,
+      layerFormat: 'rgba8unorm',
+      budgetBytes: 4096,
+    });
+
+    expect(store.beginStroke('entry-active-rollback', 'layer-1')).toBe('gpu');
+    store.captureBeforeTile(
+      'entry-active-rollback',
+      encoder,
+      'layer-1',
+      { x: 0, y: 0 },
+      layerTexture
+    );
+
+    const activeUndoPayload = store.applyActiveStroke('entry-active-rollback', 'undo');
+    expect(activeUndoPayload).toMatchObject({
+      entryId: 'entry-active-rollback',
+      layerId: 'layer-1',
+      direction: 'undo',
+    });
+    expect(activeUndoPayload?.tiles[0]?.texture).toBeTruthy();
+    expect(store.apply('entry-active-rollback', 'undo')).toBeNull();
+
+    store.discardStroke('entry-active-rollback');
+    expect(store.getStats()).toMatchObject({ activeStrokeCount: 0, usedBytes: 0 });
+  });
   it('requires finalizeStroke before apply becomes available', () => {
     ensureGpuTextureUsageGlobal();
     const { device } = createMockDevice();

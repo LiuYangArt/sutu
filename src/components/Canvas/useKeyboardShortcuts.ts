@@ -96,8 +96,8 @@ export function useKeyboardShortcuts({
     (action: () => void, reason = 'selection-mutation'): void => {
       const selStore = useSelectionStore.getState();
       const skipSelectionHistory = hasFloatingSelectionSession();
-      const before = selStore.createSnapshot();
       onBeforeSelectionMutation?.(reason);
+      const before = selStore.createSnapshot();
       action();
       const after = selStore.createSnapshot();
       if (!skipSelectionHistory && didSelectionChange(before, after)) {

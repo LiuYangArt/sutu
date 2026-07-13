@@ -52,6 +52,7 @@ describe('useCanvasGpuMovePreviewPipeline', () => {
       setSelectionMask,
       commitTransform: vi.fn(() => [{ x: 0, y: 0 }]),
       captureLayerHistoryTiles: vi.fn(() => [{ x: 0, y: 0 }]),
+      applyActiveStroke: vi.fn(() => null),
     } as unknown as GpuCanvasRenderer;
     const layerRenderer = {
       getLayer: vi.fn((layerId: string) => {
@@ -90,6 +91,7 @@ describe('useCanvasGpuMovePreviewPipeline', () => {
         sourceCanvas,
         baseLayerCanvas,
         selectionMask,
+        initialPlacementSelectionMask: selectionMask,
         sourceBounds: { x: 20, y: 16, width: 32, height: 24 },
       });
     });
@@ -100,6 +102,15 @@ describe('useCanvasGpuMovePreviewPipeline', () => {
     });
     expect(syncLayerTilesFromCanvas).not.toHaveBeenCalled();
     expect(setSelectionMask).toHaveBeenCalledWith(selectionMask);
+    const firstPreviewTransform =
+      renderLayerStackFrameWithTransformPreview.mock.calls[0]?.[0]?.transforms[0];
+    expect(firstPreviewTransform).toMatchObject({
+      moveSourceSelectionAndHole: false,
+      sourceBoundsSpace: 'source-local',
+      sourceTextureOrigin: [0, 0],
+      sourceBounds: { left: 0, top: 0, right: 32, bottom: 24 },
+    });
+    expect(firstPreviewTransform?.quad).toEqual([20, 16, 52, 16, 52, 40, 20, 40]);
 
     expect(setSelectionMask.mock.invocationCallOrder[0]).toBeLessThan(
       captureLayerTransformSource.mock.invocationCallOrder[0] ?? 0
@@ -212,6 +223,7 @@ describe('useCanvasGpuMovePreviewPipeline', () => {
       beginStroke: vi.fn(() => 'gpu'),
       finalizeStroke: vi.fn(),
       discardStroke: vi.fn(),
+      applyActiveStroke: vi.fn(() => null),
       getStats: vi.fn(() => ({ usedBytes: 0, budgetBytes: 4096 })),
       getBudgetBytes: vi.fn(() => 4096),
       getBytesPerTileSnapshot: vi.fn(() => 1024),
@@ -256,6 +268,7 @@ describe('useCanvasGpuMovePreviewPipeline', () => {
         layerId: 'active',
         sourceCanvas: createCanvas(),
         selectionMask,
+        initialPlacementSelectionMask: selectionMask,
         sourceBounds: { x: 8, y: 8, width: 16, height: 16 },
       });
     });
@@ -291,6 +304,7 @@ describe('useCanvasGpuMovePreviewPipeline', () => {
       beginStroke: vi.fn(() => 'gpu'),
       finalizeStroke: vi.fn(),
       discardStroke: vi.fn(),
+      applyActiveStroke: vi.fn(() => null),
       getStats: vi.fn(() => ({ usedBytes: 0, budgetBytes: 4096 })),
       getBudgetBytes: vi.fn(() => 4096),
       getBytesPerTileSnapshot: vi.fn(() => 1024),
@@ -365,6 +379,7 @@ describe('useCanvasGpuMovePreviewPipeline', () => {
       expect.objectContaining({
         transform: expect.objectContaining({
           moveSourceSelectionAndHole: false,
+          sourceBoundsSpace: 'source-local',
           quality: 'commit',
         }),
       })
@@ -377,6 +392,7 @@ describe('useCanvasGpuMovePreviewPipeline', () => {
     const commitTransform = vi.fn((params) => {
       expect(params.transform.moveSourceSelectionAndHole).toBe(false);
       expect(params.transform.sampleSelectionMaskAtSource).toBe(true);
+      expect(params.transform.sourceBoundsSpace).toBe('source-local');
       expect(params.transform.skipDestinationPaste).not.toBe(true);
       expect(params.historyCapture).toEqual(expect.objectContaining({ entryId: 'move-entry' }));
       return [{ x: 1, y: 0 }];
@@ -385,6 +401,7 @@ describe('useCanvasGpuMovePreviewPipeline', () => {
       beginStroke: vi.fn(() => 'gpu'),
       finalizeStroke: vi.fn(),
       discardStroke: vi.fn(),
+      applyActiveStroke: vi.fn(() => null),
       getStats: vi.fn(() => ({ usedBytes: 0, budgetBytes: 4096 })),
       getBudgetBytes: vi.fn(() => 4096),
       getBytesPerTileSnapshot: vi.fn(() => 1024),
@@ -396,6 +413,7 @@ describe('useCanvasGpuMovePreviewPipeline', () => {
       releaseTransformSources: vi.fn(),
       setSelectionMask: vi.fn(),
       commitTransform,
+      captureLayerHistoryTiles: vi.fn(() => [{ x: 1, y: 0 }]),
     } as unknown as GpuCanvasRenderer;
     const canvas = createCanvas();
     const layerRenderer = {
@@ -456,6 +474,7 @@ describe('useCanvasGpuMovePreviewPipeline', () => {
       beginStroke: vi.fn(),
       finalizeStroke: vi.fn(),
       discardStroke: vi.fn(),
+      applyActiveStroke: vi.fn(() => null),
       getStats: vi.fn(() => ({ usedBytes: 0, budgetBytes: 4096 })),
       getBudgetBytes: vi.fn(() => 4096),
       getBytesPerTileSnapshot: vi.fn(() => 1024),
@@ -520,6 +539,7 @@ describe('useCanvasGpuMovePreviewPipeline', () => {
       beginStroke: vi.fn(),
       finalizeStroke: vi.fn(),
       discardStroke: vi.fn(),
+      applyActiveStroke: vi.fn(() => null),
       getStats: vi.fn(() => ({ usedBytes: 0, budgetBytes: 4096 })),
       getBudgetBytes: vi.fn(() => 4096),
       getBytesPerTileSnapshot: vi.fn(() => 1024),
@@ -576,6 +596,60 @@ describe('useCanvasGpuMovePreviewPipeline', () => {
     expect(syncLayerFromCanvas).toHaveBeenCalledWith('active', baseLayerCanvas, 7);
     expect(historyStore.hasActiveStroke).toHaveBeenCalledWith('move-entry', 'active');
   });
+  it('rolls back an unfinalized active entry before discarding a failed move commit', () => {
+    const activeRollback = {
+      entryId: 'active-entry',
+      layerId: 'active',
+      direction: 'undo' as const,
+      tiles: [{ coord: { x: 2, y: 3 }, texture: {} as GPUTexture }],
+    };
+    const applyActiveStroke = vi.fn(() => activeRollback);
+    const apply = vi.fn(() => null);
+    const discardStroke = vi.fn();
+    const applyHistoryTiles = vi.fn(() => [{ x: 2, y: 3 }]);
+    const gpuRenderer = {
+      applyHistoryTiles,
+      releaseTransformSources: vi.fn(),
+      setSelectionMask: vi.fn(),
+    } as unknown as GpuCanvasRenderer;
+    const historyStore = {
+      applyActiveStroke,
+      apply,
+      discardStroke,
+    } as unknown as GpuStrokeHistoryStore;
+    const trackPendingGpuCpuSyncTiles = vi.fn();
+    const schedulePendingGpuCpuSync = vi.fn();
+    const { result } = renderHook(() =>
+      useCanvasGpuMovePreviewPipeline({
+        width: 128,
+        height: 96,
+        gpuDisplayActive: true,
+        canvasRef: { current: createCanvas() },
+        gpuCanvasClearedForCpuRef: { current: false },
+        layerRendererRef: { current: null },
+        gpuRendererRef: { current: gpuRenderer },
+        gpuStrokeHistoryStoreRef: { current: historyStore },
+        trackPendingGpuCpuSyncTiles,
+        schedulePendingGpuCpuSync,
+        getVisibleGpuRenderableLayers: () => [],
+        resolveGpuTilingPreviewEnabled: () => false,
+        tilingPreviewLayout: 'tileXY',
+      })
+    );
+
+    const rollback = result.current.discardMoveSelectionGpuCommit('active-entry');
+
+    expect(rollback).toEqual({ rolledBack: true });
+    expect(applyActiveStroke).toHaveBeenCalledWith('active-entry', 'undo');
+    expect(apply).not.toHaveBeenCalled();
+    expect(applyHistoryTiles).toHaveBeenCalledWith({
+      layerId: 'active',
+      tiles: activeRollback.tiles,
+    });
+    expect(trackPendingGpuCpuSyncTiles).toHaveBeenCalledWith('active', [{ x: 2, y: 3 }]);
+    expect(schedulePendingGpuCpuSync).toHaveBeenCalledWith('active');
+    expect(discardStroke).toHaveBeenCalledWith('active-entry');
+  });
   it('restores active layer tiles and releases the source when prepare rendering throws', async () => {
     const cutoutCanvas = createCanvas();
     const syncLayerTilesFromCanvas = vi.fn();
@@ -627,6 +701,7 @@ describe('useCanvasGpuMovePreviewPipeline', () => {
         sourceCanvas: createCanvas(),
         baseLayerCanvas: cutoutCanvas,
         selectionMask: new ImageData(128, 96),
+        initialPlacementSelectionMask: new ImageData(128, 96),
         sourceBounds: { x: 8, y: 8, width: 16, height: 16 },
       })
     ).rejects.toThrow('Failed to prepare GPU move preview failed for layer active');

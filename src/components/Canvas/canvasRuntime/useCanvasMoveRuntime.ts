@@ -8,6 +8,7 @@ import { useMoveTool } from '../useMoveTool';
 import type {
   AnchorMoveSelectionGpuParams,
   AnchorMoveSelectionGpuResult,
+  DiscardMoveSelectionGpuCommitResult,
   PrepareMoveSelectionGpuPreviewParams,
   PrepareMoveSelectionGpuPreviewResult,
   RenderMoveSelectionGpuPreviewParams,
@@ -24,7 +25,7 @@ export interface CanvasMoveGpuPreviewHandlers {
   anchorMoveSelectionGpu: (
     params: AnchorMoveSelectionGpuParams
   ) => AnchorMoveSelectionGpuResult | null;
-  discardMoveSelectionGpuCommit: (entryId: string) => void;
+  discardMoveSelectionGpuCommit: (entryId: string) => DiscardMoveSelectionGpuCommitResult;
   clearMoveSelectionGpuPreview: (sourceIds?: readonly string[], reason?: string) => void;
 }
 

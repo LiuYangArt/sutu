@@ -3,11 +3,10 @@ import { readCanvasImageData, type SelectionPreviewData } from '../moveToolSelec
 
 export function resolveMoveGpuSelectionMask(args: {
   selectionData: SelectionPreviewData;
-  selectionBefore: SelectionSnapshot | undefined;
-  usesSharedSelectionSession: boolean;
+  selectionBefore?: SelectionSnapshot;
+  usesSharedSelectionSession?: boolean;
 }): ImageData | null {
-  if (args.usesSharedSelectionSession) {
-    return readCanvasImageData(args.selectionData.maskCanvas);
-  }
-  return args.selectionBefore?.selectionMask ?? null;
+  void args.selectionBefore;
+  void args.usesSharedSelectionSession;
+  return readCanvasImageData(args.selectionData.maskCanvas);
 }

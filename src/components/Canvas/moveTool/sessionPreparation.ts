@@ -31,7 +31,7 @@ export interface SelectionMovePreparedSession {
   anchorOffsetY: number;
   deltaX: number;
   deltaY: number;
-  selectionBefore: SelectionSnapshot;
+  selectionBefore?: SelectionSnapshot;
   usesSharedSelectionSession: boolean;
   sharedGpuSourceId: string | null;
   historyEntryId: string | null;
@@ -114,7 +114,7 @@ export function prepareSelectionMoveSession({
         anchorOffsetY,
         deltaX: anchorOffsetX,
         deltaY: anchorOffsetY,
-        selectionBefore: useSelectionStore.getState().createSnapshot(),
+        selectionBefore: sharedSession.selectionBefore,
         usesSharedSelectionSession: true,
         sharedGpuSourceId: sharedSession.sourceId,
         historyEntryId: sharedSession.historyEntryId,

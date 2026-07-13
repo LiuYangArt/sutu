@@ -246,23 +246,24 @@ async function getHistoryUndoSnapshot(page: Page): Promise<{
 }
 
 async function undoOneStrokeEntry(page: Page): Promise<void> {
-  for (let attempt = 0; attempt < 8; attempt += 1) {
-    const snapshot = await getHistoryUndoSnapshot(page);
-    if (snapshot.latestType === 'stroke') {
-      await page.keyboard.press('Control+Z');
-      await expect
-        .poll(() => getHistoryStrokeEntryCount(page), { timeout: 5000 })
-        .toBe(snapshot.strokeCount - 1);
-      return;
-    }
-    await page.keyboard.press('Control+Z');
-    await expect
-      .poll(async () => (await getHistoryUndoSnapshot(page)).length, { timeout: 5000 })
-      .toBeLessThan(snapshot.length);
-  }
-  throw new Error('Unable to reach a stroke history entry to undo');
+  const snapshot = await getHistoryUndoSnapshot(page);
+  expect(snapshot.latestType, 'top history entry must be the stroke under test').toBe('stroke');
+  await page.keyboard.press('Control+Z');
+  await expect
+    .poll(() => getHistoryStrokeEntryCount(page), { timeout: 5000 })
+    .toBe(snapshot.strokeCount - 1);
 }
 
+async function undoOneSelectionEntry(page: Page): Promise<void> {
+  const snapshot = await getHistoryUndoSnapshot(page);
+  expect(snapshot.latestType, 'top history entry must be an explicit selection entry').toBe(
+    'selection'
+  );
+  await page.keyboard.press('Control+Z');
+  await expect
+    .poll(async () => (await getHistoryUndoSnapshot(page)).length, { timeout: 5000 })
+    .toBe(snapshot.length - 1);
+}
 async function getHistorySnapshotModes(page: Page): Promise<Array<'cpu' | 'gpu'>> {
   return page.evaluate(async () => {
     const importStore = new Function('specifier', 'return import(specifier)') as (
@@ -356,7 +357,9 @@ async function samplePresentedPixel(page: Page, point: LogicalPoint): Promise<Rg
     return { r: pixel[0] ?? 0, g: pixel[1] ?? 0, b: pixel[2] ?? 0, a: pixel[3] ?? 0 };
   }, point);
 }
-async function getSelectionBounds(page: Page): Promise<{ x: number; y: number; width: number; height: number }> {
+async function getSelectionBounds(
+  page: Page
+): Promise<{ x: number; y: number; width: number; height: number }> {
   return page.evaluate(async () => {
     const importStore = new Function('specifier', 'return import(specifier)') as (
       specifier: string
@@ -533,7 +536,9 @@ test.describe('Floating Selection Move On Large Canvas', () => {
     }
   });
 
-  test('keeps off-canvas selection geometry intact when moved back from the edge', async ({ page }) => {
+  test('keeps off-canvas selection geometry intact when moved back from the edge', async ({
+    page,
+  }) => {
     await page.setViewportSize({ width: 3200, height: 2200 });
     await waitForAppReady(page);
     await page.addStyleTag({
@@ -637,11 +642,17 @@ test.describe('Floating Selection Move On Large Canvas', () => {
           page,
           basePath.map((point) => ({ x: point.x + totalDx, y: point.y + totalDy }))
         );
+        await expect
+          .poll(async () => (await getHistoryUndoSnapshot(page)).latestType, { timeout: 10000 })
+          .toBe('selection');
       }
       await page.keyboard.press('v');
       const metrics = await getMetrics(page);
       const delta = { dx: 96, dy: sessionIndex % 2 === 0 ? 16 : -16 };
-      const from = logicalToClient(metrics, { x: startCenter.x + totalDx, y: startCenter.y + totalDy });
+      const from = logicalToClient(metrics, {
+        x: startCenter.x + totalDx,
+        y: startCenter.y + totalDy,
+      });
       const to = logicalToClient(metrics, {
         x: startCenter.x + totalDx + delta.dx,
         y: startCenter.y + totalDy + delta.dy,
@@ -654,7 +665,9 @@ test.describe('Floating Selection Move On Large Canvas', () => {
       totalDy += delta.dy;
       centers.push({ x: startCenter.x + totalDx, y: startCenter.y + totalDy });
 
-      await expect.poll(() => getSessionCleanupCount(page), { timeout: 10000 }).toBe(sessionIndex + 1);
+      await expect
+        .poll(() => getSessionCleanupCount(page), { timeout: 10000 })
+        .toBe(sessionIndex + 1);
       await expect.poll(() => hasFloatingMoveSession(page), { timeout: 7000 }).toBe(true);
       await page.keyboard.press('Control+D');
       await expect
@@ -692,6 +705,9 @@ test.describe('Floating Selection Move On Large Canvas', () => {
           { timeout: 7000 }
         )
         .toEqual({ clearsNewer: true, restoresPrevious: true });
+      if (undoIndex > 0) {
+        await undoOneSelectionEntry(page);
+      }
     }
 
     expect(hardFailures).toEqual([]);

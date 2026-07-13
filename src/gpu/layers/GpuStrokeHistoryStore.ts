@@ -320,23 +320,20 @@ export class GpuStrokeHistoryStore {
   ): GpuStrokeHistoryApplyPayload | null {
     const entry = this.committedEntries.get(entryId);
     if (!entry) return null;
-
-    const tiles: GpuStrokeHistoryTileApplyItem[] = [];
-    for (const pair of entry.tiles.values()) {
-      tiles.push({
-        coord: pair.coord,
-        texture: direction === 'undo' ? pair.beforeTexture : pair.afterTexture,
-      });
+    const payload = this.buildApplyPayload(entry, direction);
+    if (direction === 'redo' && payload.tiles.some((tile) => tile.texture === null)) {
+      return null;
     }
+    return payload;
+  }
 
-    this.applyCount += 1;
-    this.lastApplyAtMs = performance.now();
-    return {
-      entryId,
-      layerId: entry.layerId,
-      direction,
-      tiles,
-    };
+  applyActiveStroke(
+    entryId: string,
+    direction: GpuStrokeHistoryDirection
+  ): GpuStrokeHistoryApplyPayload | null {
+    const entry = this.activeStrokes.get(entryId);
+    if (!entry || entry.mode !== 'gpu') return null;
+    return this.buildApplyPayload(entry, direction);
   }
 
   pruneExcept(entryIds: Set<string>): number {
@@ -385,6 +382,28 @@ export class GpuStrokeHistoryStore {
       format: this.layerFormat,
       usage: GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING,
     });
+  }
+
+  private buildApplyPayload(
+    entry: ActiveStrokeEntry | CommittedStrokeEntry,
+    direction: GpuStrokeHistoryDirection
+  ): GpuStrokeHistoryApplyPayload {
+    const tiles: GpuStrokeHistoryTileApplyItem[] = [];
+    for (const pair of entry.tiles.values()) {
+      tiles.push({
+        coord: pair.coord,
+        texture: direction === 'undo' ? pair.beforeTexture : pair.afterTexture,
+      });
+    }
+
+    this.applyCount += 1;
+    this.lastApplyAtMs = performance.now();
+    return {
+      entryId: entry.entryId,
+      layerId: entry.layerId,
+      direction,
+      tiles,
+    };
   }
 
   private getActiveGpuStroke(entryId: string, layerId: string): ActiveStrokeEntry | null {

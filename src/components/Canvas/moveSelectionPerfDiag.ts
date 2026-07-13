@@ -19,6 +19,7 @@ export const MOVE_SELECTION_PERF_EVENT_NAMES = [
   'gpu-prepare-start',
   'gpu-prepare-success',
   'gpu-prepare-fail',
+  'gpu-preview-mask-mode',
   'gpu-preview-first-submit',
   'first-preview-painted',
   'preview-frame',

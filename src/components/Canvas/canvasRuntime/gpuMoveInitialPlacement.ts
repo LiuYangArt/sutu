@@ -90,6 +90,7 @@ export function anchorGpuMoveInitialPlacement(params: {
   entryId: string;
   captureHistory?: boolean;
 }): TileCoord[] {
+  const dirtyRect = params.transform.dirtyRect;
   const committedTiles = params.gpuRenderer.commitTransform({
     layerId: params.layerId,
     transform: {
@@ -107,7 +108,17 @@ export function anchorGpuMoveInitialPlacement(params: {
           },
   });
   if (committedTiles.length > 0 && params.captureHistory !== false) {
+    const historyAfterTiles = dirtyRect
+      ? params.gpuRenderer.captureLayerHistoryTiles({
+          entryId: params.entryId,
+          layerId: params.layerId,
+          dirtyRect,
+          historyStore: params.historyStore,
+          phase: 'after',
+        })
+      : [];
     params.historyStore.finalizeStroke(params.entryId);
+    return uniqueTiles(committedTiles, historyAfterTiles);
   }
   return committedTiles;
 }

@@ -9,6 +9,7 @@ import { useSelectionStore } from '@/stores/selection';
 import type {
   AnchorMoveSelectionGpuParams,
   AnchorMoveSelectionGpuResult,
+  DiscardMoveSelectionGpuCommitResult,
 } from '../canvasRuntime/useCanvasGpuMovePreviewPipeline';
 
 interface FinalizeMoveFloatingSelectionSessionArgs<
@@ -20,7 +21,7 @@ interface FinalizeMoveFloatingSelectionSessionArgs<
   clearPreviewRaf: () => void;
   resetSessionToBase: (session: TSession) => void;
   clearMoveSelectionGpuPreview?: (sourceIds?: readonly string[], reason?: string) => void;
-  discardMoveSelectionGpuCommit?: (entryId: string) => void;
+  discardMoveSelectionGpuCommit?: (entryId: string) => DiscardMoveSelectionGpuCommitResult;
   anchorMoveSelectionGpu?: (
     params: AnchorMoveSelectionGpuParams
   ) => AnchorMoveSelectionGpuResult | null;
@@ -38,7 +39,7 @@ interface CancelMoveFloatingSelectionSessionArgs<
   clearPreviewRaf: () => void;
   resetSessionToBase: (session: TSession) => void;
   clearMoveSelectionGpuPreview?: (sourceIds?: readonly string[], reason?: string) => void;
-  discardMoveSelectionGpuCommit?: (entryId: string) => void;
+  discardMoveSelectionGpuCommit?: (entryId: string) => DiscardMoveSelectionGpuCommitResult;
   restoreCpuMoveBeforeImage?: (layerId: string, beforeImage: ImageData) => void;
   compositeAndRender: () => void;
 }
@@ -122,13 +123,6 @@ export function finalizeMoveFloatingSelectionSession<
     return;
   }
 
-  if (reason === 'history-undo' || reason === 'history-redo') {
-    if (finalized.sourceId) {
-      clearMoveSelectionGpuPreview?.([finalized.sourceId], reason);
-    }
-    return;
-  }
-
   const entryId = finalized.historyEntryId;
   if (!entryId) {
     if (finalized.sourceId) {
@@ -146,13 +140,31 @@ export function finalizeMoveFloatingSelectionSession<
     captureHistory: finalized.historySnapshotMode === 'gpu',
   });
   if (!anchored) {
-    discardMoveSelectionGpuCommit?.(entryId);
+    const rollback = discardMoveSelectionGpuCommit?.(entryId);
+    console.warn('[move-diag] anchorMoveSelectionGpu returned null; floating move rolled back', {
+      sessionId: finalized.sessionId,
+      layerId: finalized.layerId,
+      entryId,
+      rolledBack: rollback?.rolledBack ?? false,
+      reason,
+    });
     if (finalized.sourceId) {
       clearMoveSelectionGpuPreview?.([finalized.sourceId], 'anchor-failed');
     }
     throw new Error(`Failed to anchor floating move session ${finalized.sessionId}`);
   }
 
+  const selectionBeforeAnchor = finalized.selectionBefore;
+  if (selectionBeforeAnchor) {
+    useSelectionStore.getState().applySnapshot(selectionBeforeAnchor);
+  }
+  const selectionStore = useSelectionStore.getState();
+  selectionStore.commitMoveByOffset(
+    finalized.offsetX,
+    finalized.offsetY,
+    finalized.canvasWidth,
+    finalized.canvasHeight
+  );
   const selectionAfter = useSelectionStore.getState().createSnapshot();
   useSelectionMovePreviewStore.getState().clearPreview(finalized.sessionId);
   useHistoryStore.getState().pushStroke({
@@ -168,6 +180,8 @@ export function finalizeMoveFloatingSelectionSession<
   if (finalized.sourceId) {
     clearMoveSelectionGpuPreview?.([finalized.sourceId], reason);
   }
-  updateThumbnail(finalized.layerId);
-  compositeAndRender();
+  if (reason !== 'history-undo' && reason !== 'history-redo') {
+    updateThumbnail(finalized.layerId);
+    compositeAndRender();
+  }
 }

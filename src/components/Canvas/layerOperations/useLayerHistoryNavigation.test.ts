@@ -89,17 +89,27 @@ describe('useLayerHistoryNavigation GPU history', () => {
     expect(updateThumbnail).toHaveBeenCalledWith(layer.id);
   });
 
-  it('anchors floating selection before GPU undo', async () => {
-    const before = selectionAt(1);
-    const after = selectionAt(5);
+  it('anchors floating selection before reading the undo entry', async () => {
+    const beforeFloating = selectionAt(1);
+    const afterFloating = selectionAt(5);
+    const earlier = selectionAt(9);
+    const onBeforeCanvasMutation = vi.fn(() => {
+      useHistoryStore.getState().pushStroke({
+        layerId: layer.id,
+        entryId: 'move-created-by-anchor',
+        snapshotMode: 'gpu',
+        selectionBefore: beforeFloating,
+        selectionAfter: afterFloating,
+      });
+    });
     useHistoryStore.getState().pushStroke({
       layerId: layer.id,
-      entryId: 'move-before-undo',
+      entryId: 'older-entry',
       snapshotMode: 'gpu',
-      selectionBefore: before,
-      selectionAfter: after,
+      selectionBefore: earlier,
+      selectionAfter: beforeFloating,
     });
-    const onBeforeCanvasMutation = vi.fn();
+    const applyGpuStrokeHistory = vi.fn().mockResolvedValue(true);
     const { result } = renderHook(() =>
       useLayerHistoryNavigation({
         undo: useHistoryStore.getState().undo,
@@ -107,7 +117,7 @@ describe('useLayerHistoryNavigation GPU history', () => {
         layers: [layer],
         onBeforeCanvasMutation,
         layerRendererRef: { current: createRenderer() } as never,
-        applyGpuStrokeHistory: vi.fn().mockResolvedValue(true),
+        applyGpuStrokeHistory,
         markLayerDirty: vi.fn(),
         compositeAndRender: vi.fn(),
         updateThumbnail: vi.fn(),
@@ -116,9 +126,17 @@ describe('useLayerHistoryNavigation GPU history', () => {
       })
     );
 
-    await act(async () => result.current.jumpToHistoryIndex(-1));
+    await act(async () => {
+      result.current.handleUndo();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
 
     expect(onBeforeCanvasMutation).toHaveBeenCalledWith('history-undo');
+    expect(applyGpuStrokeHistory).toHaveBeenCalledWith('move-created-by-anchor', 'undo', layer.id);
+    const { undoStack, redoStack } = useHistoryStore.getState();
+    expect(undoStack[undoStack.length - 1]).toMatchObject({ entryId: 'older-entry' });
+    expect(redoStack[redoStack.length - 1]).toMatchObject({ entryId: 'move-created-by-anchor' });
   });
 
   it('applies GPU redo without CPU layer read/write and restores selection', async () => {
@@ -164,7 +182,7 @@ describe('useLayerHistoryNavigation GPU history', () => {
     expect(updateThumbnail).toHaveBeenCalledWith(layer.id);
   });
 
-  it('anchors floating selection before GPU redo', async () => {
+  it('anchors floating selection before reading the redo entry', async () => {
     const before = selectionAt(1);
     const after = selectionAt(5);
     useHistoryStore.getState().pushStroke({
@@ -175,7 +193,17 @@ describe('useLayerHistoryNavigation GPU history', () => {
       selectionAfter: after,
     });
     useHistoryStore.getState().undo();
-    const onBeforeCanvasMutation = vi.fn();
+    const onBeforeCanvasMutation = vi.fn(() => {
+      useHistoryStore.getState().pushStroke({
+        layerId: layer.id,
+        entryId: 'anchor-before-redo',
+        snapshotMode: 'gpu',
+        selectionBefore: before,
+        selectionAfter: after,
+      });
+      useHistoryStore.getState().undo();
+    });
+    const applyGpuStrokeHistory = vi.fn().mockResolvedValue(true);
     const { result } = renderHook(() =>
       useLayerHistoryNavigation({
         undo: useHistoryStore.getState().undo,
@@ -183,7 +211,7 @@ describe('useLayerHistoryNavigation GPU history', () => {
         layers: [layer],
         onBeforeCanvasMutation,
         layerRendererRef: { current: createRenderer() } as never,
-        applyGpuStrokeHistory: vi.fn().mockResolvedValue(true),
+        applyGpuStrokeHistory,
         markLayerDirty: vi.fn(),
         compositeAndRender: vi.fn(),
         updateThumbnail: vi.fn(),
@@ -195,5 +223,6 @@ describe('useLayerHistoryNavigation GPU history', () => {
     await act(async () => result.current.jumpToHistoryIndex(0));
 
     expect(onBeforeCanvasMutation).toHaveBeenCalledWith('history-redo');
+    expect(applyGpuStrokeHistory).toHaveBeenCalledWith('anchor-before-redo', 'redo', layer.id);
   });
 });
