@@ -105,6 +105,25 @@ pnpm check:all
 
 **验收**：8a/8b 新用例先红后绿；R5 矩阵全绿；用户手测三个症状消失。
 
+## R9: undo 偶发清空整块 tile + 首移预览偶发不可见（2026-07-13 三轮真机反馈）
+
+**缺陷 9a — null 快照语义歧义导致 undo 清 tile（已核实代码，类缺陷）**：
+`GpuCanvasRenderer.applyHistoryTiles`（约 :1714-1744）把 `item.texture === null` 一律拷贝为 `transparentLayerTexture`。null 有两义：①tile 变更前不存在（透明正确）②tile 被 commit 写入但 before 从未捕获（undo 时该 tile 内容被错误清空）。`GpuStrokeHistoryStore.apply`（:317-328）只对 redo 做了 null 防护，undo 无防护。捕获集（`captureLayerHistoryTiles` 按 dirtyRect 圈定）与写入集（`commitTransform` 自身 bucketing 含 padding）在 tile 边界处可能不一致 → 偶发"写过未捕获"的 tile → undo 整块清空。与用户"Ctrl+Z 有时让一块 tile 消失"吻合。
+**修复要求（按序全做）**：
+1. 统一捕获与写入的 tile 集：优先方案——删除按 dirtyRect 的 before 预捕获，统一依赖 `commitTransform({historyCapture})` 的逐写入 tile `captureBeforeTile`（写哪个捕哪个，天然一致）；挖洞 commit 同样走 historyCapture。若保留预捕获，必须从同一个 bucketing 函数派生 tile 集并加单测断言两集合相等。
+2. 快照结构区分两义：`texture:null` 仅允许表示"captured-as-nonexistent"（捕获时 tile 不存在，显式记录）；"未捕获"的 tile 不得进入 apply payload——apply 前发现 entry 写入集里有未捕获 tile 时，undo 与 redo 一样拒绝 GPU 路径（回退 CPU 分支）并打 `[move-diag]` 错误。
+3. 单测：构造"commit 写入集 > 捕获集"的场景断言 undo 不清 tile（修复前红）；构造"tile 原本不存在"场景断言 undo 正确清为透明。
+4. e2e：选区 bounds 精确压在 512 tile 边界（如 bounds 起止取 510~514 之间多组值循环）移动+锚定+undo，断言无 tile 级内容丢失。
+
+**缺陷 9b — 首次移出预览偶发不可见（需仪器化复现）**：
+症状：第一次移动手势有时整个浮层预览不可见（内容消失，松手后恢复正常与否需记录）。偶发性提示与 9a 同类的时序/集合边界问题或 R8b 闪帧抑制的过度抑制。排查顺序：
+1. 给 prepare→首帧 overlay 的每一步加 `[move-diag]`（source capture 尺寸、mask 上传、首帧 renderTransform 返回值、被抑制的合成帧计数）。
+2. 检查 R8b 的"中间合成抑制"是否可能吞掉首帧 overlay 本身（抑制窗口关闭条件）。
+3. 检查 source capture 与 mask 部分上传（bounds 裁剪）的完成次序；捕获到空 alpha 的 source 会导致整层浮层不可见。
+4. e2e：同一场景循环 10 次首移手势，逐次断言首个 rAF 后浮层中心像素非背景色（偶发 bug 需要循环放大）。
+
+**验收**：9a 单测/e2e 先红后绿；9b 循环用例 10/10 绿；R5 矩阵全绿；用户手测两症状消失。
+
 ## 交付格式
 
 `status` / `summary`（R1-R8 各自结论）/ `verification`（每条命令+结果）/ `correctness`（R7/R8 新断言先红后绿的证据）/ `next_action` / `retry_command`
