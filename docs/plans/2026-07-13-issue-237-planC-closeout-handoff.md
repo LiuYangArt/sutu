@@ -91,6 +91,20 @@ pnpm check:all
 2. 强制 anchor 失败的单测：图层像素回到挖洞前原图。
 3. R5 全量矩阵回归绿。
 
+## R8: 浮动中直接 Ctrl+Z 丢内容 + 锚定/首移闪烁（2026-07-13 二轮真机反馈）
+
+**背景**：R7 实施后全部 11 个 e2e 绿（含"锚定后 undo 恢复"用例），但用户真机 Ctrl+Z 仍丢内容。差异分析指向用例流程与真实操作不一致。
+
+**缺陷 8a — undo-while-floating 竞态（先复现再修）**：e2e 是"Ctrl+D 锚定 → undo"；用户是"移动后不取消选区直接 Ctrl+Z"。该路径靠 T2 的"undo 前强制锚定"接线。若锚定的历史条目入栈发生在 undo 处理器读取 undo 栈**之后**（异步/微任务次序），undo 会弹出**上一条无关条目**（如绘制该内容的笔画条目 → 内容凭空消失），move 条目随后才压栈。
+**修复要求**：undo/redo 命令处理器在读取历史栈前**同步完成**强制锚定（含历史入栈）；所有 await 后必须重新读取栈顶。锚定入栈与 undo 消费之间不允许让出事件循环。
+**测试要求（先写，先证明红）**：新 e2e"移动后不 Ctrl+D 直接单次 Ctrl+Z"→ 断言恰好回退本次移动（像素==移动前原图、选区==移动前）且 undo 栈顶弹出的就是 move 条目；再一次 Ctrl+Z 才回退更早的绘制。**同时修正 `undoOneStrokeEntry` 辅助函数**：禁止"连续 undo 直到 stroke"的容错写法（掩盖栈污染），改为断言栈顶类型。
+
+**缺陷 8b — 锚定与首移的无浮层闪帧**：Ctrl+D 锚定时内容闪一下再落位；首次移动偶发闪一下。两者同类：图层 tile 变更（merge/挖洞）与浮层 overlay 的挂载/拆除之间漏出了一帧无浮层合成帧被 present。
+**修复要求**：锚定 = "merge 提交 + 浮层拆除 + 重合成"原子化：merge 的 GPU submit 与拆除后的首帧合成在同一 rAF 内完成，期间由 markLayerDirty/CPU-sync 触发的中间合成必须被抑制或仍带 overlay 渲染。首移同理：挖洞提交与首帧 overlay 渲染之间不允许出现无 overlay 的 present（若已有同帧保证，排查偶发路径：如 pointerdown 与 prepare 之间被其它 dirty 触发的合成）。
+**测试要求**：e2e 在锚定当帧与后一帧分别截图采样，內容位置像素不得出现"消失又出现"（两帧都必须等于最终值或浮层值，不允许背景值）；首移同法采样挖洞区。
+
+**验收**：8a/8b 新用例先红后绿；R5 矩阵全绿；用户手测三个症状消失。
+
 ## 交付格式
 
-`status` / `summary`（R1-R7 各自结论）/ `verification`（每条命令+结果）/ `correctness`（R1 测试转绿、R2/R3/R6 新断言、R4 两项核实、R7 三缺陷逐项结论）/ `next_action` / `retry_command`
+`status` / `summary`（R1-R8 各自结论）/ `verification`（每条命令+结果）/ `correctness`（R7/R8 新断言先红后绿的证据）/ `next_action` / `retry_command`
