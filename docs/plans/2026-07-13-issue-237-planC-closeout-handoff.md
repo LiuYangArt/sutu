@@ -73,6 +73,24 @@ pnpm check:all
 
 **验收**：R5 全量矩阵 + 新断言绿；用户手测第一次移动预览正确。
 
+## R7: 锚定后 undo 删除选区与内容（2026-07-13 用户真机 + review 定位，三个缺陷）
+
+**症状**：移动并锚定后按 undo，选区和内容被直接删除（图层剩洞、内容无处可寻），而非回到使用选区工具前的状态。
+
+**缺陷 7a — selectionBefore 逐手势漂移（高置信）**：`moveTool/sessionPreparation.ts:117` 共享会话分支（手势 ≥2）每次都 `createSnapshot()` 当前选区（已被前几次手势移动过），并经 `useMoveTool` commit 路径（约 :434-450 `persistSharedSelectionSession`）覆写会话里的 `selectionBefore`；`finalizeMoveFloatingSelectionSession.ts:163` 推入历史的因此是"最后一手势前"而非"会话开始前"的选区。
+**修复**：`selectionBefore` 只在真正的会话开始（无共享会话的首次 prepare，对照 :209 的正确做法）捕获一次，存入 `FloatingSelectionSession` 并在后续手势原样透传，共享分支禁止重新 `createSnapshot()`。
+
+**缺陷 7b — 挖洞 tiles 无 after 快照 → redo 破洞**：`canvasRuntime/gpuMoveInitialPlacement.ts:74-81` 挖洞的 `commitTransform` 未传 `historyCapture`，洞区 tiles 的 `afterTexture` 永为 null；`applyHistoryTiles`（`GpuCanvasRenderer.ts:1729`）把 null 当"清为透明"，redo 时洞区被清空而非恢复为挖洞后状态。
+**修复**：挖洞 commit 后对同一 dirtyRect 显式 `captureLayerHistoryTiles(phase:'after')`（或给该 commitTransform 传 historyCapture）。回归测试：anchor 后 redo 的像素 == 锚定时刻像素。
+
+**缺陷 7c — anchor 失败时回滚失效 + 快照被销毁（与用户症状最吻合的路径，需先复现确认）**：`finalizeMoveFloatingSelectionSession.ts:141-154` 中 `anchorMoveSelectionGpu` 返回 null 时调用 `discardMoveSelectionGpuCommit` → `historyStore.apply(entryId,'undo')`，但此时 entry 仍在 `activeStrokes`（未 finalize），`apply` 只读 `committedEntries`（`GpuStrokeHistoryStore.ts:321`）→ 像素零回滚，随后 `discardStroke` 把本可恢复原图的快照纹理销毁——结果正是"洞在、内容丢、无历史可 undo"。
+**修复**：为"未 finalize"情形提供读取 active entry beforeTexture 的回滚方法，回滚成功后再 discard；同时排查 `finalizeMoveFloatingSelectionSession(` 所有调用点是否静默吞错（有则补上下文上报）；在 `anchorMoveSelectionGpu` 返回 null 处加 `[move-diag]` 日志。**实施前先加日志真机复现一次，确认 7c 是否为用户症状的实际触发路径**，报告中写明结论。
+
+**验收**：
+1. 新 e2e（用户复现原样）：套索 → 移动 1 次与多次两个变体 → Ctrl+D 锚定 → undo 一次 → 断言像素 == 移动前原图 且 选区 == 移动前选区（bounds/path）；redo → 像素 == 锚定后状态。
+2. 强制 anchor 失败的单测：图层像素回到挖洞前原图。
+3. R5 全量矩阵回归绿。
+
 ## 交付格式
 
-`status` / `summary`（R1-R6 各自结论）/ `verification`（每条命令+结果）/ `correctness`（R1 测试转绿、R2/R3/R6 新断言、R4 两项核实）/ `next_action` / `retry_command`
+`status` / `summary`（R1-R7 各自结论）/ `verification`（每条命令+结果）/ `correctness`（R1 测试转绿、R2/R3/R6 新断言、R4 两项核实、R7 三缺陷逐项结论）/ `next_action` / `retry_command`
