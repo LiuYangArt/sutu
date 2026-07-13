@@ -24,6 +24,7 @@ import {
 import { useLayerAssetOperations } from './layerOperations/useLayerAssetOperations';
 import { useLayerHistoryNavigation } from './layerOperations/useLayerHistoryNavigation';
 import { useLayerStackOperations } from './layerOperations/useLayerStackOperations';
+import { GPU_TILE_SIZE } from './canvasRuntime/shared';
 
 export type {
   ApplyGpuSelectionFillToActiveLayerParams,
@@ -108,9 +109,20 @@ export function useLayerOperations({
       const renderer = layerRendererRef.current;
       if (!renderer || !activeLayerId) return;
 
+      const cpuFallbackBeforeImage = renderer.getLayerImageData(activeLayerId);
+      const expectedBytes = cpuFallbackBeforeImage
+        ? Math.ceil(
+            (cpuFallbackBeforeImage.width * cpuFallbackBeforeImage.height * 4) /
+              (GPU_TILE_SIZE * GPU_TILE_SIZE * 4)
+          ) *
+          2 *
+          GPU_TILE_SIZE *
+          GPU_TILE_SIZE *
+          4
+        : undefined;
       const gpuEntry =
         preferGpuHistory && gpuHistoryEnabled && beginGpuStrokeHistory
-          ? beginGpuStrokeHistory(activeLayerId)
+          ? await beginGpuStrokeHistory(activeLayerId, { expectedBytes })
           : null;
       if (gpuEntry?.snapshotMode === 'gpu') {
         if (captureCpuBackupForGpu) {
@@ -140,8 +152,17 @@ export function useLayerOperations({
 
       await syncGpuLayerForHistory?.(activeLayerId);
 
-      const imageData = renderer.getLayerImageData(activeLayerId);
+      const imageData = cpuFallbackBeforeImage ?? renderer.getLayerImageData(activeLayerId);
       if (imageData) {
+        if (gpuEntry?.snapshotMode === 'cpu') {
+          console.warn(
+            '[GPU History] beginStroke returned CPU mode; using CPU stroke history fallback',
+            {
+              layerId: activeLayerId,
+              entryId: gpuEntry.entryId,
+            }
+          );
+        }
         beforeImageRef.current = {
           layerId: activeLayerId,
           entryId: gpuEntry?.entryId ?? createHistoryEntryId(cpuEntryIdPrefix),
@@ -208,7 +229,7 @@ export function useLayerOperations({
         const beforeLayers = snapshotLayers(renderer, docState.layers);
         if (!beforeLayers) return;
 
-        onBeforeCanvasMutation?.();
+        onBeforeCanvasMutation?.('resize-canvas');
         pushResizeCanvas(beforeWidth, beforeHeight, beforeLayers);
         useSelectionStore.getState().deselectAll();
 

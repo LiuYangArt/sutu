@@ -3,6 +3,10 @@ import { renderHook, act } from '@testing-library/react';
 import { useKeyboardShortcuts } from '../useKeyboardShortcuts';
 import { useSelectionStore } from '@/stores/selection';
 import { useHistoryStore } from '@/stores/history';
+import {
+  clearFloatingSelectionSession,
+  upsertFloatingSelectionSession,
+} from '@/stores/floatingSelectionSession';
 import { useShortcutStore } from '@/shortcuts/store';
 import type { ToolType } from '@/stores/tool';
 import type { SelectionSnapshot } from '@/stores/selection';
@@ -45,10 +49,12 @@ describe('useKeyboardShortcuts', () => {
     // Ensure selection store starts in a stable state
     useSelectionStore.setState({ isMoving: false });
     useSelectionStore.getState().setSelectionShape('rect');
+    clearFloatingSelectionSession();
   });
 
   afterEach(() => {
     useShortcutStore.setState({ initialized: false });
+    clearFloatingSelectionSession();
     vi.restoreAllMocks();
   });
 
@@ -864,6 +870,54 @@ describe('useKeyboardShortcuts', () => {
         useSelectionStore.setState({ createSnapshot: originalCreateSnapshot });
       });
     }
+  });
+
+  it('routes Escape to floating-session cancel instead of selection cancel', () => {
+    const cancelSelection = vi.fn();
+    const onBeforeSelectionMutation = vi.fn();
+    const floatingCanvas = document.createElement('canvas');
+    floatingCanvas.width = 2;
+    floatingCanvas.height = 2;
+    upsertFloatingSelectionSession({
+      sessionId: 'floating-escape',
+      layerId: 'layer-1',
+      ownerTool: 'move',
+      sourceBounds: { x: 0, y: 0, width: 2, height: 2 },
+      mask: new ImageData(2, 2),
+      floatingCanvas,
+      offsetX: 1,
+      offsetY: 1,
+      canvasWidth: 10,
+      canvasHeight: 10,
+      revision: 1,
+      historyEntryId: 'move-entry',
+    });
+
+    renderHook(() =>
+      useKeyboardShortcuts({
+        currentTool: 'brush',
+        currentSize: 50,
+        setTool: vi.fn(),
+        setCurrentSize: vi.fn(),
+        handleUndo: vi.fn(),
+        handleRedo: vi.fn(),
+        selectAll: vi.fn(),
+        deselectAll: vi.fn(),
+        cancelSelection,
+        width: 100,
+        height: 100,
+        setIsPanning: vi.fn(),
+        panStartRef: { current: null },
+        onBeforeSelectionMutation,
+      })
+    );
+
+    act(() => {
+      dispatchWindowKeyDown({ code: 'Escape' });
+    });
+
+    expect(onBeforeSelectionMutation).toHaveBeenCalledWith('cancel');
+    expect(cancelSelection).not.toHaveBeenCalled();
   });
 
   it('handles Escape: cancelMove when moving, otherwise cancelSelection', () => {

@@ -37,7 +37,7 @@ type CommandWindow = Window & {
   __canvasOpenFreeTransform?: () => boolean;
   __layerPanelStartRename?: () => void;
   __canvasCopyImage?: () => void | Promise<void>;
-  __canvasBeforeSelectionMutation?: () => void;
+  __canvasBeforeSelectionMutation?: (reason?: string) => void;
 };
 
 function getCommandWindow(): CommandWindow {
@@ -48,15 +48,15 @@ function isCurvesShortcutSessionActive(): boolean {
   return Boolean(getCommandWindow().__curvesShortcutSessionActive);
 }
 
-function notifyBeforeSelectionMutation(): void {
-  getCommandWindow().__canvasBeforeSelectionMutation?.();
+function notifyBeforeSelectionMutation(reason?: string): void {
+  getCommandWindow().__canvasBeforeSelectionMutation?.(reason);
 }
 
-function runSelectionMutation(action: () => void): void {
+function runSelectionMutation(action: () => void, reason = 'selection-mutation'): void {
   const selectionStore = useSelectionStore.getState();
   const skipSelectionHistory = hasFloatingSelectionSession();
   const before = selectionStore.createSnapshot();
-  notifyBeforeSelectionMutation();
+  notifyBeforeSelectionMutation(reason);
   action();
   const after = useSelectionStore.getState().createSnapshot();
   if (!skipSelectionHistory && didSelectionChange(before, after)) {
@@ -405,7 +405,7 @@ const commandDefinitions: CommandDefinition[] = [
       const { width, height } = useDocumentStore.getState();
       runSelectionMutation(() => {
         useSelectionStore.getState().selectAll(width, height);
-      });
+      }, 'selection-select-all');
     },
   },
   {
@@ -418,7 +418,7 @@ const commandDefinitions: CommandDefinition[] = [
     run: () => {
       runSelectionMutation(() => {
         useSelectionStore.getState().deselectAll();
-      });
+      }, 'selection-deselect');
     },
   },
   {
@@ -429,7 +429,9 @@ const commandDefinitions: CommandDefinition[] = [
     visibility: 'user',
     defaultBindings: { windows: ['Escape'], mac: ['Escape'] },
     run: () => {
-      notifyBeforeSelectionMutation();
+      const skipSelectionCancel = hasFloatingSelectionSession();
+      notifyBeforeSelectionMutation('cancel');
+      if (skipSelectionCancel) return;
       const selectionStore = useSelectionStore.getState();
       if (selectionStore.isMoving) {
         selectionStore.cancelMove();

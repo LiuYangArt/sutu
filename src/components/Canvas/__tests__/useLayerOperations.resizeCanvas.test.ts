@@ -82,7 +82,6 @@ describe('useLayerOperations.handleResizeCanvas', () => {
         calls.push(`gpuResize:${nextWidth}x${nextHeight}:${layerIds.join(',')}`);
       }
     );
-
     const { result } = renderHook(() =>
       useLayerOperations({
         layerRendererRef: { current: renderer },
@@ -139,5 +138,51 @@ describe('useLayerOperations.handleResizeCanvas', () => {
       'gpuResize:200x200:layer_bg,layer_ink',
       'render',
     ]);
+  });
+
+  it('calls the mutation hook before canvas resize so floating move can anchor', async () => {
+    const layers = [createLayer('layer_bg'), createLayer('layer_ink')];
+    useDocumentStore.setState({
+      layers,
+      activeLayerId: layers[1]!.id,
+      selectedLayerIds: [layers[1]!.id],
+      layerSelectionAnchorId: layers[1]!.id,
+    });
+    const calls: string[] = [];
+    const renderer = {
+      getLayerImageData: vi.fn(() => new ImageData(100, 100)),
+      resizeWithOptions: vi.fn(() => calls.push('resize')),
+      getLayer: vi.fn(() => ({ canvas: document.createElement('canvas') })),
+    } as unknown as LayerRenderer;
+    const onBeforeCanvasMutation = vi.fn(() => calls.push('anchor'));
+
+    const { result } = renderHook(() =>
+      useLayerOperations({
+        layerRendererRef: { current: renderer },
+        activeLayerId: layers[1]!.id,
+        layers,
+        width: 100,
+        height: 100,
+        compositeAndRender: vi.fn(),
+        markLayerDirty: vi.fn(),
+        onBeforeCanvasMutation,
+      })
+    );
+
+    act(() => {
+      result.current.handleResizeCanvas({
+        width: 120,
+        height: 120,
+        anchor: 'center',
+        scaleContent: false,
+        extensionColor: 'transparent',
+        resampleMode: 'nearest',
+      });
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(calls).toEqual(['anchor', 'resize']);
   });
 });

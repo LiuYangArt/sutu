@@ -88,6 +88,7 @@ interface UseGlobalExportsParams {
   handleResizeCanvas: (options: ResizeCanvasOptions) => void;
   getGpuDiagnosticsSnapshot?: () => unknown;
   resetGpuDiagnostics?: () => boolean;
+  getGpuStrokeHistoryStats?: () => unknown;
   getGpuLayerStackCacheStats?: () => unknown;
   getGpuBrushCommitMetricsSnapshot?: () => GpuBrushCommitMetricsSnapshot | null;
   resetGpuBrushCommitMetrics?: () => boolean;
@@ -251,6 +252,7 @@ export function useGlobalExports({
   handleResizeCanvas,
   getGpuDiagnosticsSnapshot,
   resetGpuDiagnostics,
+  getGpuStrokeHistoryStats,
   getGpuLayerStackCacheStats,
   getGpuBrushCommitMetricsSnapshot,
   resetGpuBrushCommitMetrics,
@@ -339,6 +341,7 @@ export function useGlobalExports({
       }) => Promise<unknown>;
       __gpuBrushDiagnostics?: () => unknown;
       __gpuBrushDiagnosticsReset?: () => boolean;
+      __gpuStrokeHistoryStats?: () => unknown;
       __gpuLayerStackCacheStats?: () => unknown;
       __gpuBrushCommitMetrics?: () => GpuBrushCommitMetricsSnapshot | null;
       __gpuBrushCommitMetricsReset?: () => boolean;
@@ -540,6 +543,9 @@ export function useGlobalExports({
     };
     win.__gpuBrushDiagnosticsReset = () => {
       return resetGpuDiagnostics?.() ?? false;
+    };
+    win.__gpuStrokeHistoryStats = () => {
+      return getGpuStrokeHistoryStats?.() ?? null;
     };
     win.__gpuLayerStackCacheStats = () => {
       return getGpuLayerStackCacheStats?.() ?? null;
@@ -930,6 +936,7 @@ export function useGlobalExports({
       delete win.__gpuTileSizeCompare;
       delete win.__gpuBrushDiagnostics;
       delete win.__gpuBrushDiagnosticsReset;
+      delete win.__gpuStrokeHistoryStats;
       delete win.__gpuLayerStackCacheStats;
       delete win.__gpuBrushCommitMetrics;
       delete win.__gpuBrushCommitMetricsReset;
@@ -976,6 +983,7 @@ export function useGlobalExports({
     handleResizeCanvas,
     getGpuDiagnosticsSnapshot,
     resetGpuDiagnostics,
+    getGpuStrokeHistoryStats,
     getGpuLayerStackCacheStats,
     getGpuBrushCommitMetricsSnapshot,
     resetGpuBrushCommitMetrics,

@@ -12,6 +12,7 @@ export interface FloatingSelectionSession {
   readonly sourceBounds: TransformBounds;
   readonly mask: ImageData;
   readonly floatingCanvas: HTMLCanvasElement;
+  readonly baseCanvas: HTMLCanvasElement;
   readonly sourceId: string | null;
   readonly offsetX: number;
   readonly offsetY: number;
@@ -19,6 +20,8 @@ export interface FloatingSelectionSession {
   readonly canvasHeight: number;
   readonly revision: number;
   readonly historyEntryId: string | null;
+  readonly historySnapshotMode: 'gpu' | 'cpu';
+  readonly cpuBeforeImage: ImageData | null;
   readonly selectionBefore?: SelectionSnapshot;
   readonly status: FloatingSelectionSessionStatus;
 }
@@ -36,6 +39,7 @@ interface UpsertFloatingSelectionSessionArgs {
   sourceBounds: TransformBounds;
   mask: ImageData;
   floatingCanvas: HTMLCanvasElement;
+  baseCanvas?: HTMLCanvasElement;
   sourceId?: string | null;
   offsetX: number;
   offsetY: number;
@@ -43,6 +47,8 @@ interface UpsertFloatingSelectionSessionArgs {
   canvasHeight: number;
   revision: number;
   historyEntryId?: string | null;
+  historySnapshotMode?: 'gpu' | 'cpu';
+  cpuBeforeImage?: ImageData | null;
   selectionBefore?: SelectionSnapshot;
 }
 
@@ -53,6 +59,7 @@ interface MutableFloatingSelectionSession {
   sourceBounds: TransformBounds;
   mask: ImageData;
   floatingCanvas: HTMLCanvasElement;
+  baseCanvas: HTMLCanvasElement;
   sourceId: string | null;
   offsetX: number;
   offsetY: number;
@@ -60,6 +67,8 @@ interface MutableFloatingSelectionSession {
   canvasHeight: number;
   revision: number;
   historyEntryId: string | null;
+  historySnapshotMode: 'gpu' | 'cpu';
+  cpuBeforeImage: ImageData | null;
   selectionBefore?: SelectionSnapshot;
   status: FloatingSelectionSessionStatus;
 }
@@ -101,6 +110,7 @@ export function upsertFloatingSelectionSession(
     sourceBounds: args.sourceBounds,
     mask: args.mask,
     floatingCanvas: args.floatingCanvas,
+    baseCanvas: args.baseCanvas ?? args.floatingCanvas,
     sourceId: args.sourceId ?? null,
     offsetX: args.offsetX,
     offsetY: args.offsetY,
@@ -108,6 +118,8 @@ export function upsertFloatingSelectionSession(
     canvasHeight: args.canvasHeight,
     revision: args.revision,
     historyEntryId: args.historyEntryId ?? null,
+    historySnapshotMode: args.historySnapshotMode ?? 'gpu',
+    cpuBeforeImage: args.cpuBeforeImage ?? null,
     selectionBefore: args.selectionBefore,
     status: 'active',
   };

@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { GpuStrokeHistoryStore } from './GpuStrokeHistoryStore';
+import {
+  MIN_GPU_HISTORY_BUDGET_BYTES,
+  resolveGpuHistoryBudgetBytes,
+} from '@/components/Canvas/canvasRuntime/shared';
 
 interface MockTexture {
   destroy: ReturnType<typeof vi.fn>;
@@ -142,6 +146,26 @@ describe('GpuStrokeHistoryStore', () => {
     expect(stats.lastFallbackAtMs).not.toBeNull();
   });
 
+  it('keeps Plan C GPU history budget floor at the pre-hack value', () => {
+    expect(MIN_GPU_HISTORY_BUDGET_BYTES).toBe(256 * 1024 * 1024);
+    expect(resolveGpuHistoryBudgetBytes(64 * 1024 * 1024)).toBe(256 * 1024 * 1024);
+  });
+
+  it('falls back to CPU mode when expected bytes exceed the remaining budget', () => {
+    ensureGpuTextureUsageGlobal();
+    const { device } = createMockDevice();
+    const store = new GpuStrokeHistoryStore({
+      device,
+      tileSize: 16,
+      layerFormat: 'rgba8unorm',
+      budgetBytes: 1024,
+    });
+
+    expect(store.beginStroke('entry-too-large', 'layer-1', { expectedBytes: 2048 })).toBe('cpu');
+    expect(store.getStats().activeStrokeCount).toBe(0);
+    expect(store.getStats().fallbackCount).toBe(1);
+  });
+
   it('discards an active stroke and releases captured textures', () => {
     ensureGpuTextureUsageGlobal();
     const { device, textures } = createMockDevice();
@@ -201,5 +225,29 @@ describe('GpuStrokeHistoryStore', () => {
 
     store.finalizeStroke('entry-need-finalize');
     expect(store.apply('entry-need-finalize', 'undo')).not.toBeNull();
+  });
+  it('keeps used bytes constant while reusing one move session across ten moves', () => {
+    ensureGpuTextureUsageGlobal();
+    const { device } = createMockDevice();
+    const encoder = createMockEncoder();
+    const layerTexture = createMockTexture() as unknown as GPUTexture;
+    const store = new GpuStrokeHistoryStore({
+      device,
+      tileSize: 16,
+      layerFormat: 'rgba8unorm',
+      budgetBytes: 4096,
+    });
+
+    expect(store.beginStroke('move-session', 'layer-1', { expectedBytes: 2048 })).toBe('gpu');
+    store.captureBeforeTile('move-session', encoder, 'layer-1', { x: 0, y: 0 }, layerTexture);
+    const usedAfterCut = store.getStats().usedBytes;
+
+    for (let index = 0; index < 10; index += 1) {
+      expect(store.getStats().usedBytes).toBe(usedAfterCut);
+    }
+
+    store.captureAfterTile('move-session', encoder, 'layer-1', { x: 0, y: 0 }, layerTexture);
+    store.finalizeStroke('move-session');
+    expect(store.getStats()).toMatchObject({ entryCount: 1, usedBytes: 2048 });
   });
 });

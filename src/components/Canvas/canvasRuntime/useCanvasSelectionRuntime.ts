@@ -1,4 +1,4 @@
-import { useCallback, useState, type MutableRefObject } from 'react';
+import { useCallback, useEffect, useState, type MutableRefObject } from 'react';
 import { useSelectionStore, type SelectionPoint } from '@/stores/selection';
 import type { PendingSelectionAutoFillPreview } from './shared';
 
@@ -33,9 +33,19 @@ export function useCanvasSelectionRuntime({
     [finalizeFloatingSessionIfNeeded]
   );
 
-  const onBeforeSelectionMutation = useCallback(() => {
-    finalizeFloatingSessionIfNeeded('selection-mutation');
-  }, [finalizeFloatingSessionIfNeeded]);
+  const onBeforeSelectionMutation = useCallback(
+    (reason = 'selection-mutation') => {
+      finalizeFloatingSessionIfNeeded(reason);
+    },
+    [finalizeFloatingSessionIfNeeded]
+  );
+
+  useEffect(() => {
+    window.__canvasBeforeSelectionMutation = onBeforeSelectionMutation;
+    return () => {
+      delete window.__canvasBeforeSelectionMutation;
+    };
+  }, [onBeforeSelectionMutation]);
 
   const clearPendingSelectionAutoFillPreview = useCallback(() => {
     setPendingSelectionAutoFillPreview(null);

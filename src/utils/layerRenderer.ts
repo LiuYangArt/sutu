@@ -554,10 +554,10 @@ export class LayerRenderer {
   /**
    * Set ImageData to a layer
    */
-  setLayerImageData(id: string, imageData: ImageData): void {
+  setLayerImageData(id: string, imageData: ImageData, x = 0, y = 0): void {
     const layer = this.layers.get(id);
     if (!layer) return;
-    layer.ctx.putImageData(imageData, 0, 0);
+    layer.ctx.putImageData(imageData, x, y);
   }
 
   /**

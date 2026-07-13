@@ -69,7 +69,7 @@ interface UseFreeTransformSessionControllerParams {
   sourceMapRef: MutableRefObject<Map<string, TransformLayerSource>>;
   sessionRef: MutableRefObject<TransformSessionState | null>;
   prevToolRef: MutableRefObject<ToolType | null>;
-  onBeforeCanvasMutation?: () => void;
+  onBeforeCanvasMutation?: (reason?: string) => void;
   pushToast: (
     message: string,
     options?: { variant?: ToastVariant; durationMs?: number }
@@ -206,6 +206,9 @@ export function useFreeTransformSessionController({
       let reusableFloatingSession: ReturnType<typeof bindFloatingSelectionSession> = null;
       const canReuseSingleLayerSession =
         targets.length === 1 && !!transformSelectionMask && selectionState.hasSelection;
+      if (hasFloatingSelectionSessionStore()) {
+        onBeforeCanvasMutation?.('free-transform-open');
+      }
       if (canReuseSingleLayerSession) {
         const targetLayerId = targets[0]?.id;
         if (targetLayerId && transformSelectionMask) {
@@ -217,12 +220,7 @@ export function useFreeTransformSessionController({
                 revision: selectionState.selectionMaskBuildId,
               })
             : null;
-          if (!reusableFloatingSession && hasFloatingSelectionSessionStore()) {
-            onBeforeCanvasMutation?.();
-          }
         }
-      } else if (hasFloatingSelectionSessionStore()) {
-        onBeforeCanvasMutation?.();
       }
 
       sourceMapRef.current = new Map(

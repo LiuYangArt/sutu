@@ -160,8 +160,9 @@ export class GpuStrokeCommitCoordinator {
   ): Promise<GpuStrokeCommitResult> {
     const historyEntryId = options.historyEntryId ?? null;
     const historyStore = options.historyStore ?? null;
+    let shouldFinalizeHistory = false;
     const finalizeHistory = () => {
-      if (historyStore && historyEntryId) {
+      if (shouldFinalizeHistory && historyStore && historyEntryId) {
         historyStore.finalizeStroke(historyEntryId);
       }
     };
@@ -204,6 +205,7 @@ export class GpuStrokeCommitCoordinator {
             : undefined,
       });
       const commitMs = performance.now() - commitStart;
+      shouldFinalizeHistory = dirtyTiles.length > 0;
 
       let readbackMs = 0;
       if (dirtyTiles.length > 0 && this.readbackMode === 'enabled') {

@@ -209,6 +209,7 @@ export function useLayerAssetOperations({
   );
 
   const handleCopyActiveLayerImage = useCallback(async (): Promise<void> => {
+    onBeforeCanvasMutation?.();
     const renderer = layerRendererRef.current;
     if (!renderer || !activeLayerId) {
       pushToast('No active layer to copy.', { variant: 'error' });
@@ -300,7 +301,15 @@ export function useLayerAssetOperations({
 
     copiedImageBlobRef.current = blob;
     await writeImageBlobToClipboard(blob);
-  }, [activeLayerId, height, layerRendererRef, pushToast, width, copiedImageBlobRef]);
+  }, [
+    activeLayerId,
+    height,
+    layerRendererRef,
+    onBeforeCanvasMutation,
+    pushToast,
+    width,
+    copiedImageBlobRef,
+  ]);
 
   const handlePasteImageAsNewLayer = useCallback(
     async (options?: PasteImageOptions): Promise<void> => {

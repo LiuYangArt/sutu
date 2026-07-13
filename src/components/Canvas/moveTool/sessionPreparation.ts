@@ -35,6 +35,8 @@ export interface SelectionMovePreparedSession {
   usesSharedSelectionSession: boolean;
   sharedGpuSourceId: string | null;
   historyEntryId: string | null;
+  historySnapshotMode: 'gpu' | 'cpu';
+  cpuBeforeImage: ImageData | null;
 }
 
 export interface PrepareSelectionMoveSessionArgs {
@@ -112,10 +114,12 @@ export function prepareSelectionMoveSession({
         anchorOffsetY,
         deltaX: anchorOffsetX,
         deltaY: anchorOffsetY,
-        selectionBefore: selectionStore.createSnapshot(),
+        selectionBefore: useSelectionStore.getState().createSnapshot(),
         usesSharedSelectionSession: true,
         sharedGpuSourceId: sharedSession.sourceId,
         historyEntryId: sharedSession.historyEntryId,
+        historySnapshotMode: sharedSession.historySnapshotMode,
+        cpuBeforeImage: sharedSession.cpuBeforeImage,
       };
     }
     invalidateFloatingSelectionSessionStore('move-bind-invalid-local-owner');
@@ -206,6 +210,8 @@ export function prepareSelectionMoveSession({
     usesSharedSelectionSession: false,
     sharedGpuSourceId: null,
     historyEntryId: null,
+    historySnapshotMode: 'gpu',
+    cpuBeforeImage: null,
   };
 }
 

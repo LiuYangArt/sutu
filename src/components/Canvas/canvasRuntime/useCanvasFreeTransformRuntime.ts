@@ -52,7 +52,7 @@ interface UseCanvasFreeTransformRuntimeParams {
   onGpuTransformFallback: (reason: string, error?: unknown) => void;
   openFreeTransformRef: MutableRefObject<() => void>;
   activeGpuTransformPreviewRef: MutableRefObject<FreeTransformGpuPreviewPayload | null>;
-  onBeforeSelectionMutation: () => void;
+  onBeforeSelectionMutation: (reason?: string) => void;
   gpuSelectionPipelineV2Enabled: boolean;
   setGpuSelectionPipelineV2Enabled: (enabled: boolean) => void;
   setGpuTransformPipelineV1Enabled: (enabled: boolean) => void;

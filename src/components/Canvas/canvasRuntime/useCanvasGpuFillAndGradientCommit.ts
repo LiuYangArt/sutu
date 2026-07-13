@@ -111,8 +111,9 @@ export function useCanvasGpuFillAndGradientCommit({
       const historyStore = gpuStrokeHistoryStoreRef.current;
       const historyEntryId =
         params.historyMeta?.snapshotMode === 'gpu' ? params.historyMeta.entryId : null;
+      let shouldFinalizeHistory = false;
       const finalizeHistory = () => {
-        if (historyStore && historyEntryId) {
+        if (shouldFinalizeHistory && historyStore && historyEntryId) {
           historyStore.finalizeStroke(historyEntryId);
         }
       };
@@ -151,6 +152,7 @@ export function useCanvasGpuFillAndGradientCommit({
             dirtyRect: params.dirtyRect,
           });
         }
+        shouldFinalizeHistory = true;
         trackCanvasDirtyTiles(params.layerId, committedTiles, GPU_TILE_SIZE);
         // Selection auto-fill needs immediate CPU canvas coherence for composite/thumbnail/history UX.
         // Always read back committed tiles here to avoid stale CPU data clobbering GPU results.
@@ -206,8 +208,9 @@ export function useCanvasGpuFillAndGradientCommit({
       const historyEntryId =
         capturedHistoryMeta.snapshotMode === 'gpu' ? capturedHistoryMeta.entryId : null;
       const readbackMode = gpuCommitCoordinatorRef.current?.getReadbackMode() ?? 'enabled';
+      let shouldFinalizeHistory = false;
       const finalizeHistory = () => {
-        if (historyStore && historyEntryId) {
+        if (shouldFinalizeHistory && historyStore && historyEntryId) {
           historyStore.finalizeStroke(historyEntryId);
         }
       };
@@ -253,6 +256,7 @@ export function useCanvasGpuFillAndGradientCommit({
           discardCapturedStrokeHistory();
           return false;
         }
+        shouldFinalizeHistory = true;
         trackCanvasDirtyTiles(params.layerId, committedTiles, GPU_TILE_SIZE);
         if (readbackMode === 'enabled') {
           await gpuRenderer.readbackTilesToLayer({

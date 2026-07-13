@@ -633,7 +633,10 @@ export function useCanvasGpuSyncRuntime({
   );
 
   const beginGpuStrokeHistory = useCallback(
-    (layerId: string): { entryId: string; snapshotMode: 'cpu' | 'gpu' } | null => {
+    async (
+      layerId: string,
+      options: { expectedBytes?: number; forceCpu?: boolean } = {}
+    ): Promise<{ entryId: string; snapshotMode: 'cpu' | 'gpu' } | null> => {
       if (!gpuHistoryEnabled) {
         clearPendingGpuHistoryEntry();
         return null;
@@ -644,8 +647,21 @@ export function useCanvasGpuSyncRuntime({
         return null;
       }
       const entryId = createHistoryEntryId();
-      const snapshotMode = historyStore.beginStroke(entryId, layerId);
+      const expectedBytes = Math.max(0, Math.floor(options.expectedBytes ?? 0));
+      const statsBeforeHistory = historyStore.getStats();
+      const snapshotMode = historyStore.beginStroke(entryId, layerId, options);
       pendingGpuHistoryEntryIdRef.current = snapshotMode === 'gpu' ? entryId : null;
+      if (snapshotMode !== 'gpu') {
+        console.warn(
+          '[GPU History] beginStroke returned CPU mode; using CPU stroke history fallback',
+          {
+            layerId,
+            entryId,
+            expectedBytes,
+            stats: statsBeforeHistory,
+          }
+        );
+      }
       return { entryId, snapshotMode };
     },
     [

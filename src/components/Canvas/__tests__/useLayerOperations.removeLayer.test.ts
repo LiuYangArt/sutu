@@ -85,6 +85,45 @@ describe('useLayerOperations handleRemoveLayer', () => {
     expect(markLayerDirty).toHaveBeenCalledWith(layerB.id);
   });
 
+  it('anchors floating move before removing the active layer', () => {
+    const layerA = createLayer('layerA', 'Layer A');
+    const layerB = createLayer('layerB', 'Layer B');
+    useDocumentStore.setState({
+      layers: [layerA, layerB],
+      activeLayerId: layerB.id,
+      selectedLayerIds: [layerB.id],
+      layerSelectionAnchorId: layerB.id,
+    });
+
+    const mockRenderer = {
+      getLayerImageData: vi.fn(() => new ImageData(1, 1)),
+      removeLayer: vi.fn(),
+    } as unknown as LayerRenderer;
+    const onBeforeCanvasMutation = vi.fn();
+
+    const { result } = renderHook(() =>
+      useLayerOperations({
+        layerRendererRef: { current: mockRenderer },
+        activeLayerId: layerB.id,
+        layers: [layerA, layerB],
+        width: 64,
+        height: 64,
+        compositeAndRender: vi.fn(),
+        markLayerDirty: vi.fn(),
+        onBeforeCanvasMutation,
+      })
+    );
+
+    act(() => {
+      result.current.handleRemoveLayer(layerB.id);
+    });
+
+    expect(onBeforeCanvasMutation).toHaveBeenCalledTimes(1);
+    expect(onBeforeCanvasMutation.mock.invocationCallOrder[0]).toBeLessThan(
+      (mockRenderer.removeLayer as ReturnType<typeof vi.fn>).mock.invocationCallOrder[0] ?? 0
+    );
+  });
+
   it('handleRemoveLayers 批量删除写入单条 removeLayers 历史', () => {
     const layerA = createLayer('layerA', 'Layer A');
     const layerB = createLayer('layerB', 'Layer B');

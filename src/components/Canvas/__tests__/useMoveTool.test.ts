@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { useMoveTool } from '../useMoveTool';
-import { useSelectionStore } from '@/stores/selection';
+import { useSelectionStore, type SelectionSnapshot } from '@/stores/selection';
 import {
   bindFloatingSelectionSession,
   clearFloatingSelectionSession,
@@ -98,6 +98,7 @@ function upsertTestFloatingSession(args: {
   canvasWidth: number;
   canvasHeight: number;
   historyEntryId?: string | null;
+  selectionBefore?: SelectionSnapshot;
 }): void {
   const bounds = useSelectionStore.getState().bounds ?? {
     x: 0,
@@ -123,6 +124,7 @@ function upsertTestFloatingSession(args: {
     sourceId: 'test-source-id',
     revision: useSelectionStore.getState().selectionMaskBuildId,
     historyEntryId: args.historyEntryId ?? null,
+    selectionBefore: args.selectionBefore,
   });
 }
 
@@ -149,6 +151,8 @@ function prepareGpuPreviewResult(params: {
     sessionId: params.sessionId,
     sourceId: params.sourceId,
     historyEntryId: params.historyEntryId ?? 'move-gpu-entry',
+    historySnapshotMode: 'gpu' as const,
+    cpuBeforeImage: null,
   };
 }
 
@@ -810,6 +814,117 @@ describe('useMoveTool', () => {
       revision: useSelectionStore.getState().selectionMaskBuildId,
     });
     expect(boundSession).toBeTruthy();
+    expect(boundSession?.baseCanvas.width).toBe(width);
+    expect(boundSession?.baseCanvas.height).toBe(height);
+    expect(boundSession?.floatingCanvas.width).toBe(11);
+    expect(boundSession?.floatingCanvas.height).toBe(11);
+  });
+
+  it('cancel floating move session rolls back pre-cut state without history', () => {
+    const width = 20;
+    const height = 20;
+    const layerA = makeLayerCanvas('layerA', width, height);
+    const renderer = { getLayer: vi.fn(() => layerA) } as unknown as LayerRenderer;
+    const selectionBefore = useSelectionStore.getState().createSnapshot();
+    const historyEntryId = 'move-cancel-entry';
+    upsertTestFloatingSession({
+      layerId: 'layerA',
+      selectionMask: buildSelectionMask(width, height),
+      offsetX: 3,
+      offsetY: 2,
+      ownerTool: 'move',
+      canvasWidth: width,
+      canvasHeight: height,
+      historyEntryId,
+      selectionBefore,
+    });
+    const discardMoveSelectionGpuCommit = vi.fn();
+    const discardCapturedStrokeHistory = vi.fn();
+    const anchorMoveSelectionGpu = vi.fn();
+    const { result } = renderHook(() =>
+      useMoveTool({
+        layerRendererRef: { current: renderer },
+        currentTool: 'move',
+        layers: [{ id: 'layerA', visible: true, locked: false, opacity: 100 } as Layer],
+        activeLayerId: 'layerA',
+        width,
+        height,
+        setActiveLayer: vi.fn(),
+        syncAllPendingGpuLayersToCpu: vi.fn(async () => 0),
+        captureBeforeImage: vi.fn(async () => undefined),
+        discardCapturedStrokeHistory,
+        anchorMoveSelectionGpu,
+        discardMoveSelectionGpuCommit,
+        clearMoveSelectionGpuPreview: vi.fn(),
+        saveStrokeToHistory: vi.fn(),
+        markLayerDirty: vi.fn(),
+        compositeAndRender: vi.fn(),
+        updateThumbnail: vi.fn(),
+      })
+    );
+
+    act(() => {
+      useSelectionStore.getState().selectAll(width, height);
+      result.current.finalizeFloatingSelectionSession('cancel');
+    });
+
+    expect(anchorMoveSelectionGpu).not.toHaveBeenCalled();
+    expect(discardMoveSelectionGpuCommit).toHaveBeenCalledWith(historyEntryId);
+    expect(useHistoryStore.getState().undoStack).toHaveLength(0);
+    expect(discardCapturedStrokeHistory).not.toHaveBeenCalled();
+    expect(useSelectionStore.getState().createSnapshot()).toEqual(selectionBefore);
+    expect(peekFloatingSelectionSession()).toBeNull();
+  });
+
+  it('tool switch anchors an existing floating move session', () => {
+    const width = 20;
+    const height = 20;
+    const layerA = makeLayerCanvas('layerA', width, height);
+    const renderer = { getLayer: vi.fn(() => layerA) } as unknown as LayerRenderer;
+    upsertTestFloatingSession({
+      layerId: 'layerA',
+      selectionMask: buildSelectionMask(width, height),
+      offsetX: 4,
+      offsetY: 1,
+      ownerTool: 'move',
+      canvasWidth: width,
+      canvasHeight: height,
+      historyEntryId: 'move-tool-switch-entry',
+    });
+    const anchorMoveSelectionGpu = vi.fn(() => ({
+      entryId: 'move-tool-switch-entry',
+      committedTiles: [{ x: 0, y: 0 }],
+    }));
+    const { rerender } = renderHook(
+      ({ currentTool }: { currentTool: 'move' | 'brush' }) =>
+        useMoveTool({
+          layerRendererRef: { current: renderer },
+          currentTool,
+          layers: [{ id: 'layerA', visible: true, locked: false, opacity: 100 } as Layer],
+          activeLayerId: 'layerA',
+          width,
+          height,
+          setActiveLayer: vi.fn(),
+          syncAllPendingGpuLayersToCpu: vi.fn(async () => 0),
+          captureBeforeImage: vi.fn(async () => undefined),
+          discardCapturedStrokeHistory: vi.fn(),
+          anchorMoveSelectionGpu,
+          clearMoveSelectionGpuPreview: vi.fn(),
+          saveStrokeToHistory: vi.fn(),
+          markLayerDirty: vi.fn(),
+          compositeAndRender: vi.fn(),
+          updateThumbnail: vi.fn(),
+        }),
+      { initialProps: { currentTool: 'move' } }
+    );
+
+    rerender({ currentTool: 'brush' });
+
+    expect(anchorMoveSelectionGpu).toHaveBeenCalledWith(
+      expect.objectContaining({ entryId: 'move-tool-switch-entry', dx: 4, dy: 1 })
+    );
+    expect(useHistoryStore.getState().undoStack).toHaveLength(1);
+    expect(peekFloatingSelectionSession()).toBeNull();
   });
 
   it('finalizeFloatingSelectionSession merges and closes shared session', () => {
@@ -864,8 +979,15 @@ describe('useMoveTool', () => {
 
     expect(peekFloatingSelectionSession()).toBeNull();
     expect(anchorMoveSelectionGpu).toHaveBeenCalledWith(
-      expect.objectContaining({ entryId: 'move-gpu-entry', dx: 2, dy: 1 })
+      expect.objectContaining({
+        entryId: 'move-gpu-entry',
+        dx: 2,
+        dy: 1,
+        captureHistory: true,
+      })
     );
+    const historyEntry = useHistoryStore.getState().undoStack[0];
+    expect(historyEntry).toMatchObject({ type: 'stroke', snapshotMode: 'gpu' });
     expect(updateThumbnail).toHaveBeenCalledWith('layerA');
   });
 
@@ -1083,6 +1205,70 @@ describe('useMoveTool', () => {
     cancelSpy.mockRestore();
   });
 
+  it('falls back to CPU history when GPU move prepare returns no session', async () => {
+    const width = 24;
+    const height = 24;
+    const layerA = makeLayerCanvas('layerA', width, height);
+    const renderer = { getLayer: vi.fn(() => layerA) } as unknown as LayerRenderer;
+    useSelectionStore.setState({
+      hasSelection: true,
+      selectionMask: buildSelectionMask(width, height),
+      selectionMaskPending: false,
+      selectionPath: [
+        [
+          { x: 1, y: 1, type: 'polygonal' },
+          { x: 8, y: 1, type: 'polygonal' },
+          { x: 8, y: 8, type: 'polygonal' },
+          { x: 1, y: 8, type: 'polygonal' },
+          { x: 1, y: 1, type: 'polygonal' },
+        ],
+      ],
+      bounds: { x: 1, y: 1, width: 7, height: 7 },
+    });
+    const captureBeforeImage = vi.fn(async () => undefined);
+    const saveStrokeToHistory = vi.fn();
+    const consoleWarn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    const { result } = renderHook(() =>
+      useMoveTool({
+        layerRendererRef: { current: renderer },
+        currentTool: 'move',
+        layers: [{ id: 'layerA', visible: true, locked: false, opacity: 100 } as Layer],
+        activeLayerId: 'layerA',
+        width,
+        height,
+        setActiveLayer: vi.fn(),
+        syncAllPendingGpuLayersToCpu: vi.fn(async () => 0),
+        captureBeforeImage,
+        discardCapturedStrokeHistory: vi.fn(),
+        useGpuSelectionMovePreview: true,
+        prepareMoveSelectionGpuPreview: vi.fn(() => null),
+        renderMoveSelectionGpuPreview: vi.fn(() => true),
+        clearMoveSelectionGpuPreview: vi.fn(),
+        saveStrokeToHistory,
+        markLayerDirty: vi.fn(),
+        compositeAndRender: vi.fn(),
+        updateThumbnail: vi.fn(),
+      })
+    );
+
+    act(() => {
+      result.current.handleMovePointerDown(2, 2, { ctrlKey: false, pointerId: 24 });
+      result.current.handleMovePointerMove(9, 9, { pointerId: 24 });
+      result.current.handleMovePointerUp(9, 9, { pointerId: 24 });
+    });
+    await act(async () => {
+      await flushAsync(8);
+    });
+
+    expect(consoleWarn).toHaveBeenCalledWith(
+      '[move-diag] GPU move preview unavailable; falling back to CPU move session',
+      expect.objectContaining({ layerId: 'layerA' })
+    );
+    expect(captureBeforeImage).toHaveBeenCalledWith(false);
+    expect(saveStrokeToHistory).toHaveBeenCalledTimes(1);
+    expect(peekFloatingSelectionSession()).toMatchObject({ historyEntryId: null });
+  });
   it('saves selection before/after snapshots after capture resolved', async () => {
     const width = 24;
     const height = 24;

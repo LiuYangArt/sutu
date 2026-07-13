@@ -37,7 +37,7 @@ function buildGpuTransformMetricsSnapshot(metrics: GpuTransformMetricsSnapshot):
 }
 
 interface UseCanvasDebugBridgeParams {
-  onBeforeSelectionMutation: () => void;
+  onBeforeSelectionMutation: (reason?: string) => void;
   gpuSelectionPipelineV2Enabled: boolean;
   setGpuSelectionPipelineV2Enabled: (enabled: boolean) => void;
   gpuTransformPipelineV1Enabled: boolean;

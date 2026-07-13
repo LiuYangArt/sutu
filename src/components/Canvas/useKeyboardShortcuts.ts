@@ -55,7 +55,7 @@ interface UseKeyboardShortcutsParams {
   height: number;
   setIsPanning: (isPanning: boolean) => void;
   panStartRef: MutableRefObject<{ x: number; y: number } | null>;
-  onBeforeSelectionMutation?: () => void;
+  onBeforeSelectionMutation?: (reason?: string) => void;
   handleDuplicateActiveLayer?: () => void;
   handleCopyImage?: () => void | Promise<void>;
   handleCreateLayer?: () => void;
@@ -93,11 +93,11 @@ export function useKeyboardShortcuts({
   const [spacePressed, setSpacePressed] = useState(false);
   const pushSelection = useHistoryStore((s) => s.pushSelection);
   const recordSelectionChange = useCallback(
-    (action: () => void): void => {
+    (action: () => void, reason = 'selection-mutation'): void => {
       const selStore = useSelectionStore.getState();
       const skipSelectionHistory = hasFloatingSelectionSession();
       const before = selStore.createSnapshot();
-      onBeforeSelectionMutation?.();
+      onBeforeSelectionMutation?.(reason);
       action();
       const after = selStore.createSnapshot();
       if (!skipSelectionHistory && didSelectionChange(before, after)) {
@@ -168,13 +168,13 @@ export function useKeyboardShortcuts({
           case 'KeyA': {
             // Ctrl+A: Select All
             e.preventDefault();
-            recordSelectionChange(() => selectAll(width, height));
+            recordSelectionChange(() => selectAll(width, height), 'selection-select-all');
             return;
           }
           case 'KeyD': {
             // Ctrl+D: Deselect
             e.preventDefault();
-            recordSelectionChange(() => deselectAll());
+            recordSelectionChange(() => deselectAll(), 'selection-deselect');
             return;
           }
           case 'KeyJ': {
@@ -237,6 +237,10 @@ export function useKeyboardShortcuts({
       // ESC: Cancel selection move or creation
       if (e.code === 'Escape') {
         const selState = useSelectionStore.getState();
+        if (hasFloatingSelectionSession()) {
+          onBeforeSelectionMutation?.('cancel');
+          return;
+        }
         onBeforeSelectionMutation?.();
         if (selState.isMoving) {
           selState.cancelMove();

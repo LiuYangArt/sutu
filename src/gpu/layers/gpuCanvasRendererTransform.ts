@@ -35,8 +35,10 @@ export function captureLayerTransformSource(
 ): boolean {
   const { device, layerFormat, layerStore, transformSourceTextures, sourceId, layerId, bounds } =
     args;
-  const width = Math.max(0, Math.ceil(bounds.right) - Math.floor(bounds.left));
-  const height = Math.max(0, Math.ceil(bounds.bottom) - Math.floor(bounds.top));
+  const left = Math.floor(bounds.left);
+  const top = Math.floor(bounds.top);
+  const width = Math.max(0, Math.ceil(bounds.right) - left);
+  const height = Math.max(0, Math.ceil(bounds.bottom) - top);
   if (width <= 0 || height <= 0) return false;
 
   const cached = transformSourceTextures.get(sourceId);
@@ -50,13 +52,12 @@ export function captureLayerTransformSource(
     format: layerFormat,
     usage:
       GPUTextureUsage.TEXTURE_BINDING |
+      GPUTextureUsage.COPY_SRC |
       GPUTextureUsage.COPY_DST |
       GPUTextureUsage.RENDER_ATTACHMENT,
   });
   const encoder = device.createCommandEncoder();
   let copied = false;
-  const left = Math.floor(bounds.left);
-  const top = Math.floor(bounds.top);
   const right = left + width;
   const bottom = top + height;
   for (const tile of layerStore.listTiles(layerId)) {
@@ -232,6 +233,7 @@ export function resolveTransformSourceView(args: {
     format: layerFormat,
     usage:
       GPUTextureUsage.TEXTURE_BINDING |
+      GPUTextureUsage.COPY_SRC |
       GPUTextureUsage.COPY_DST |
       GPUTextureUsage.RENDER_ATTACHMENT,
   });

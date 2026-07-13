@@ -75,6 +75,11 @@ interface GpuStrokeHistoryStoreOptions {
   budgetBytes: number;
 }
 
+export interface GpuStrokeHistoryBeginOptions {
+  forceCpu?: boolean;
+  expectedBytes?: number;
+}
+
 const FORMAT_BYTES_PER_PIXEL: Partial<Record<GPUTextureFormat, number>> = {
   rgba8unorm: 4,
   'rgba8unorm-srgb': 4,
@@ -124,8 +129,33 @@ export class GpuStrokeHistoryStore {
     this.budgetBytes = Math.max(0, Math.floor(nextBudgetBytes));
   }
 
-  beginStroke(entryId: string, layerId: string): GpuStrokeHistorySnapshotMode {
-    const mode: GpuStrokeHistorySnapshotMode = this.usedBytes >= this.budgetBytes ? 'cpu' : 'gpu';
+  getBudgetBytes(): number {
+    return this.budgetBytes;
+  }
+
+  getUsedBytes(): number {
+    return this.usedBytes;
+  }
+
+  getBytesPerTileSnapshot(): number {
+    return this.bytesPerTileSnapshot;
+  }
+
+  beginStroke(
+    entryId: string,
+    layerId: string,
+    options: GpuStrokeHistoryBeginOptions = {}
+  ): GpuStrokeHistorySnapshotMode {
+    if (this.activeStrokes.has(entryId) || this.committedEntries.has(entryId)) {
+      this.discardStroke(entryId);
+    }
+
+    const expectedBytes = Math.max(0, Math.floor(options.expectedBytes ?? 0));
+    const budgetRejected =
+      this.usedBytes >= this.budgetBytes ||
+      (expectedBytes > 0 && this.usedBytes + expectedBytes > this.budgetBytes);
+    const mode: GpuStrokeHistorySnapshotMode =
+      options.forceCpu === true || budgetRejected ? 'cpu' : 'gpu';
     if (mode === 'cpu') {
       this.fallbackCount += 1;
       this.lastFallbackAtMs = performance.now();

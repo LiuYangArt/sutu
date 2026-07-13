@@ -1,4 +1,7 @@
-import { finalizeFloatingSelectionSession as finalizeFloatingSelectionSessionStore } from '@/stores/floatingSelectionSession';
+import {
+  finalizeFloatingSelectionSession as finalizeFloatingSelectionSessionStore,
+  invalidateFloatingSelectionSession,
+} from '@/stores/floatingSelectionSession';
 import { useDocumentStore } from '@/stores/document';
 import { useHistoryStore } from '@/stores/history';
 import { useSelectionMovePreviewStore } from '@/stores/selectionMovePreview';
@@ -21,8 +24,74 @@ interface FinalizeMoveFloatingSelectionSessionArgs<
   anchorMoveSelectionGpu?: (
     params: AnchorMoveSelectionGpuParams
   ) => AnchorMoveSelectionGpuResult | null;
+
   updateThumbnail: (layerId: string) => void;
   compositeAndRender: () => void;
+}
+
+interface CancelMoveFloatingSelectionSessionArgs<
+  TSession extends { mode: string; cancelled: boolean; layerId: string },
+> {
+  reason: string;
+  session: TSession | null;
+  setSession: (session: TSession | null) => void;
+  clearPreviewRaf: () => void;
+  resetSessionToBase: (session: TSession) => void;
+  clearMoveSelectionGpuPreview?: (sourceIds?: readonly string[], reason?: string) => void;
+  discardMoveSelectionGpuCommit?: (entryId: string) => void;
+  restoreCpuMoveBeforeImage?: (layerId: string, beforeImage: ImageData) => void;
+  compositeAndRender: () => void;
+}
+
+export function cancelMoveFloatingSelectionSession<
+  TSession extends { mode: string; cancelled: boolean; layerId: string },
+>({
+  reason,
+  session,
+  setSession,
+  clearPreviewRaf,
+  resetSessionToBase,
+  clearMoveSelectionGpuPreview,
+  discardMoveSelectionGpuCommit,
+  restoreCpuMoveBeforeImage,
+  compositeAndRender,
+}: CancelMoveFloatingSelectionSessionArgs<TSession>): void {
+  if (session && session.mode === 'selection') {
+    setSession(null);
+    clearPreviewRaf();
+    session.cancelled = true;
+    useSelectionStore.getState().cancelMove();
+    resetSessionToBase(session);
+  }
+
+  const cancelled = invalidateFloatingSelectionSession(reason);
+  if (!cancelled || cancelled.ownerTool === 'transform') {
+    compositeAndRender();
+    return;
+  }
+
+  if (cancelled.historySnapshotMode === 'cpu' && cancelled.cpuBeforeImage) {
+    restoreCpuMoveBeforeImage?.(cancelled.layerId, cancelled.cpuBeforeImage);
+  } else if (cancelled.historyEntryId) {
+    discardMoveSelectionGpuCommit?.(cancelled.historyEntryId);
+  } else {
+    console.warn(
+      '[move-diag] cancel floating move without history entry; CPU rollback unavailable',
+      {
+        sessionId: cancelled.sessionId,
+        layerId: cancelled.layerId,
+        reason,
+      }
+    );
+  }
+  if (cancelled.selectionBefore) {
+    useSelectionStore.getState().applySnapshot(cancelled.selectionBefore);
+  }
+  if (cancelled.sourceId) {
+    clearMoveSelectionGpuPreview?.([cancelled.sourceId], reason);
+  }
+  useSelectionMovePreviewStore.getState().clearPreview(cancelled.sessionId);
+  compositeAndRender();
 }
 
 export function finalizeMoveFloatingSelectionSession<
@@ -74,6 +143,7 @@ export function finalizeMoveFloatingSelectionSession<
     dx: finalized.offsetX,
     dy: finalized.offsetY,
     entryId,
+    captureHistory: finalized.historySnapshotMode === 'gpu',
   });
   if (!anchored) {
     discardMoveSelectionGpuCommit?.(entryId);
@@ -88,7 +158,8 @@ export function finalizeMoveFloatingSelectionSession<
   useHistoryStore.getState().pushStroke({
     layerId: finalized.layerId,
     entryId,
-    snapshotMode: 'gpu',
+    snapshotMode: finalized.historySnapshotMode,
+    beforeImage: finalized.cpuBeforeImage ?? undefined,
     selectionBefore: finalized.selectionBefore,
     selectionAfter,
   });

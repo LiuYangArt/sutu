@@ -1,5 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 
+test.setTimeout(120000);
+
 interface Metrics {
   box: { x: number; y: number; width: number; height: number };
   canvasWidth: number;
@@ -184,6 +186,19 @@ async function drawLasso(page: Page, path: readonly LogicalPoint[]): Promise<voi
   await page.waitForTimeout(500);
 }
 
+async function hasFloatingMoveSession(page: Page): Promise<boolean> {
+  return page.evaluate(async () => {
+    const importStore = new Function('specifier', 'return import(specifier)') as (
+      specifier: string
+    ) => Promise<{
+      hasFloatingSelectionSession: () => boolean;
+    }>;
+    const { hasFloatingSelectionSession } = await importStore(
+      '/src/stores/floatingSelectionSession.ts'
+    );
+    return hasFloatingSelectionSession();
+  });
+}
 async function getMoveDiagSnapshot(page: Page): Promise<Issue237PerfSnapshot> {
   const summary = await page.evaluate(() => {
     const win = window as Window & { __moveSelectionPerfDiagSnapshot?: () => unknown };
@@ -209,12 +224,115 @@ async function getHistoryStrokeEntryCount(page: Page): Promise<number> {
   });
 }
 
+async function getHistoryUndoSnapshot(page: Page): Promise<{
+  length: number;
+  latestType: string | null;
+  strokeCount: number;
+}> {
+  return page.evaluate(async () => {
+    const importStore = new Function('specifier', 'return import(specifier)') as (
+      specifier: string
+    ) => Promise<{
+      useHistoryStore: { getState: () => { undoStack: Array<{ type: string }> } };
+    }>;
+    const { useHistoryStore } = await importStore('/src/stores/history.ts');
+    const undoStack = useHistoryStore.getState().undoStack;
+    return {
+      length: undoStack.length,
+      latestType: undoStack[undoStack.length - 1]?.type ?? null,
+      strokeCount: undoStack.filter((entry) => entry.type === 'stroke').length,
+    };
+  });
+}
+
+async function undoOneStrokeEntry(page: Page): Promise<void> {
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const snapshot = await getHistoryUndoSnapshot(page);
+    if (snapshot.latestType === 'stroke') {
+      await page.keyboard.press('Control+Z');
+      await expect
+        .poll(() => getHistoryStrokeEntryCount(page), { timeout: 5000 })
+        .toBe(snapshot.strokeCount - 1);
+      return;
+    }
+    await page.keyboard.press('Control+Z');
+    await expect
+      .poll(async () => (await getHistoryUndoSnapshot(page)).length, { timeout: 5000 })
+      .toBeLessThan(snapshot.length);
+  }
+  throw new Error('Unable to reach a stroke history entry to undo');
+}
+
+async function getHistorySnapshotModes(page: Page): Promise<Array<'cpu' | 'gpu'>> {
+  return page.evaluate(async () => {
+    const importStore = new Function('specifier', 'return import(specifier)') as (
+      specifier: string
+    ) => Promise<{
+      useHistoryStore: {
+        getState: () => { undoStack: Array<{ type: string; snapshotMode?: 'cpu' | 'gpu' }> };
+      };
+    }>;
+    const { useHistoryStore } = await importStore('/src/stores/history.ts');
+    return useHistoryStore
+      .getState()
+      .undoStack.filter((entry) => entry.type === 'stroke')
+      .map((entry) => entry.snapshotMode ?? 'cpu');
+  });
+}
+
+async function getGpuHistoryStats(page: Page): Promise<{ usedBytes: number; budgetBytes: number }> {
+  return page.evaluate(() => {
+    const win = window as Window & { __gpuStrokeHistoryStats?: () => unknown };
+    return win.__gpuStrokeHistoryStats?.() as { usedBytes: number; budgetBytes: number };
+  });
+}
+
+async function setActiveLayerByName(page: Page, layerName: string): Promise<string> {
+  return page.evaluate(async (name) => {
+    const importStore = new Function('specifier', 'return import(specifier)') as (
+      specifier: string
+    ) => Promise<{
+      useDocumentStore: {
+        getState: () => {
+          layers: Array<{ id: string; name: string }>;
+          setActiveLayer: (id: string) => void;
+        };
+      };
+    }>;
+    const { useDocumentStore } = await importStore('/src/stores/document.ts');
+    const layer = useDocumentStore.getState().layers.find((candidate) => candidate.name === name);
+    if (!layer) throw new Error(`Layer not found: ${name}`);
+    useDocumentStore.getState().setActiveLayer(layer.id);
+    return layer.id;
+  }, layerName);
+}
+
 async function sampleFlattenedPixels(
   page: Page,
   points: readonly LabeledPoint[]
 ): Promise<SampledPixel[]> {
   return page.evaluate(async (requestedPoints) => {
-    const win = window as Window & { __getFlattenedImageDataRaw?: () => Promise<ImageData> };
+    const win = window as Window & {
+      __sampleFlattenedPixels?: (
+        points: Array<{ x: number; y: number }>
+      ) => Promise<Array<[number, number, number, number]> | null>;
+      __getFlattenedImageDataRaw?: () => Promise<ImageData>;
+    };
+    const sampled = await win.__sampleFlattenedPixels?.(
+      requestedPoints.map(({ x, y }) => ({ x, y }))
+    );
+    if (sampled) {
+      return requestedPoints.map((point, index) => {
+        const pixel = sampled[index] ?? [0, 0, 0, 0];
+        return {
+          ...point,
+          r: pixel[0] ?? 0,
+          g: pixel[1] ?? 0,
+          b: pixel[2] ?? 0,
+          a: pixel[3] ?? 0,
+        };
+      });
+    }
     const image = await win.__getFlattenedImageDataRaw?.();
     if (!image) throw new Error('Flattened image data is unavailable');
     return requestedPoints.map((point) => {
@@ -265,7 +383,13 @@ test.describe('Floating Selection Move On Large Canvas', () => {
     const hardFailures: string[] = [];
     page.on('console', (msg) => {
       const text = msg.text();
-      if (text.includes('GPU move commit failed')) hardFailures.push(text);
+      if (
+        text.includes('GPU move commit failed') ||
+        text.includes('initial placement abort') ||
+        text.includes('Failed to anchor floating move')
+      ) {
+        hardFailures.push(text);
+      }
     });
     page.on('pageerror', (error) => hardFailures.push(error.message));
 
@@ -340,6 +464,7 @@ test.describe('Floating Selection Move On Large Canvas', () => {
       totalDy += delta.dy;
 
       await expect.poll(() => getSessionCleanupCount(page), { timeout: 7000 }).toBe(index + 1);
+      await expect.poll(() => hasFloatingMoveSession(page), { timeout: 7000 }).toBe(true);
     }
 
     const summary = await getMoveDiagSnapshot(page);
@@ -384,5 +509,113 @@ test.describe('Floating Selection Move On Large Canvas', () => {
     for (const sample of finalSamples) {
       expectPixel(sample, expectedByLabel[sample.label]!, sample.label);
     }
+  });
+
+  test('anchors twelve independent floating sessions and undoes them one session at a time', async ({
+    page,
+  }, testInfo) => {
+    testInfo.setTimeout(60000);
+    await page.setViewportSize({ width: 3200, height: 2200 });
+    const hardFailures: string[] = [];
+    page.on('console', (msg) => {
+      const text = msg.text();
+      if (
+        text.includes('GPU move commit failed') ||
+        text.includes('initial placement abort') ||
+        text.includes('Failed to anchor floating move')
+      ) {
+        hardFailures.push(text);
+      }
+    });
+    page.on('pageerror', (error) => hardFailures.push(error.message));
+
+    await waitForAppReady(page);
+    await page.addStyleTag({
+      content: '.right-panel { display: none !important; pointer-events: none !important; }',
+    });
+    await enableMoveDiag(page);
+    await createThreeLayerDocument(page);
+    await setActiveLayerByName(page, 'move-target');
+
+    const basePath: readonly LogicalPoint[] = [
+      { x: 600, y: 600 },
+      { x: 680, y: 600 },
+      { x: 680, y: 680 },
+      { x: 600, y: 680 },
+      { x: 600, y: 600 },
+    ];
+    const startCenter = { x: 640, y: 640 };
+    await drawLasso(page, basePath);
+    await fillLayer(page, RED_HEX);
+    await page.waitForTimeout(300);
+
+    const initialHistoryStrokeCount = await getHistoryStrokeEntryCount(page);
+    const centers: LogicalPoint[] = [startCenter];
+    let totalDx = 0;
+    let totalDy = 0;
+
+    for (let sessionIndex = 0; sessionIndex < 12; sessionIndex += 1) {
+      if (sessionIndex > 0) {
+        await drawLasso(
+          page,
+          basePath.map((point) => ({ x: point.x + totalDx, y: point.y + totalDy }))
+        );
+      }
+      await page.keyboard.press('v');
+      const metrics = await getMetrics(page);
+      const delta = { dx: 96, dy: sessionIndex % 2 === 0 ? 16 : -16 };
+      const from = logicalToClient(metrics, { x: startCenter.x + totalDx, y: startCenter.y + totalDy });
+      const to = logicalToClient(metrics, {
+        x: startCenter.x + totalDx + delta.dx,
+        y: startCenter.y + totalDy + delta.dy,
+      });
+      await page.mouse.move(from.x, from.y);
+      await page.mouse.down();
+      await page.mouse.move(to.x, to.y, { steps: 6 });
+      await page.mouse.up();
+      totalDx += delta.dx;
+      totalDy += delta.dy;
+      centers.push({ x: startCenter.x + totalDx, y: startCenter.y + totalDy });
+
+      await expect.poll(() => getSessionCleanupCount(page), { timeout: 10000 }).toBe(sessionIndex + 1);
+      await expect.poll(() => hasFloatingMoveSession(page), { timeout: 7000 }).toBe(true);
+      await page.keyboard.press('Control+D');
+      await expect
+        .poll(() => getHistoryStrokeEntryCount(page), { timeout: 10000 })
+        .toBe(initialHistoryStrokeCount + sessionIndex + 1);
+
+      const anchored = await sampleFlattenedPixels(page, [
+        { label: 'previous center', ...centers[centers.length - 2]! },
+        { label: 'current center', ...centers[centers.length - 1]! },
+      ]);
+      expectPixel(anchored[0]!, BLUE, `session ${sessionIndex + 1} previous center cleared`);
+      expectPixel(anchored[1]!, RED, `session ${sessionIndex + 1} current center red`);
+      expect(hardFailures).toEqual([]);
+    }
+
+    const stats = await getGpuHistoryStats(page);
+    expect(stats.usedBytes).toBeLessThanOrEqual(stats.budgetBytes);
+    expect(await getHistorySnapshotModes(page)).toContain('gpu');
+
+    for (let undoIndex = 11; undoIndex >= 0; undoIndex -= 1) {
+      await undoOneStrokeEntry(page);
+      await expect
+        .poll(
+          async () => {
+            const samples = await sampleFlattenedPixels(page, [
+              { label: 'undone from', ...centers[undoIndex + 1]! },
+              { label: 'restored to', ...centers[undoIndex]! },
+            ]);
+            return {
+              clearsNewer: pixelMatches(samples[0]!, BLUE),
+              restoresPrevious: pixelMatches(samples[1]!, RED),
+            };
+          },
+          { timeout: 7000 }
+        )
+        .toEqual({ clearsNewer: true, restoresPrevious: true });
+    }
+
+    expect(hardFailures).toEqual([]);
   });
 });

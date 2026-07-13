@@ -39,6 +39,7 @@ function cleanupGlobals(): void {
   delete win.__canvasSetLayerBlendMode;
   delete win.__canvasRemoveLayer;
   delete win.__canvasRemoveLayers;
+  delete win.__canvasBeforeSelectionMutation;
   delete win.__canvasMergeSelectedLayers;
   delete win.__canvasMergeAllLayers;
   delete win.__canvasResize;
@@ -64,6 +65,7 @@ function cleanupGlobals(): void {
   delete win.__splineLabSaveCase;
   delete win.__splineLabLoadLatest;
   delete win.__gpuM4ParityGate;
+  delete win.__canvasBeforeSelectionMutation;
 }
 
 describe('useGlobalExports', () => {
@@ -527,6 +529,42 @@ describe('useGlobalExports', () => {
     expect(win.__splineLabSaveCase).toBeUndefined();
     expect(win.__splineLabLoadLatest).toBeUndefined();
     expect(win.__gpuM4ParityGate).toBeUndefined();
+  });
+
+  it('anchors floating move before flattened readback/export helpers', async () => {
+    const canvasA = document.createElement('canvas');
+    const layerRenderer = {
+      getLayer: () => null,
+      composite: () => canvasA,
+    } as any;
+    const exportGpuFlattenedImageData = vi.fn(async () => new ImageData(1, 1));
+    const beforeMutation = vi.fn();
+    const win = window as any;
+    win.__canvasBeforeSelectionMutation = beforeMutation;
+
+    renderHook(() =>
+      useGlobalExports({
+        layerRendererRef: { current: layerRenderer } as any,
+        compositeAndRender: vi.fn(),
+        fillActiveLayer: vi.fn(),
+        handleClearSelection: vi.fn(),
+        handleUndo: vi.fn(),
+        handleRedo: vi.fn(),
+        handleClearLayer: vi.fn(),
+        handleDuplicateLayer: vi.fn(),
+        handleRemoveLayer: vi.fn(),
+        handleResizeCanvas: vi.fn(),
+        exportGpuFlattenedImageData: async () => {
+          win.__canvasBeforeSelectionMutation?.('export-readback');
+          return await exportGpuFlattenedImageData();
+        },
+      })
+    );
+
+    await win.__getFlattenedImageDataRaw();
+
+    expect(beforeMutation).toHaveBeenCalledWith('export-readback');
+    expect(exportGpuFlattenedImageData).toHaveBeenCalledTimes(1);
   });
 
   it('prefers GPU export callbacks and falls back to CPU path on failure', async () => {

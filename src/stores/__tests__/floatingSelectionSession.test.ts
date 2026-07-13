@@ -158,6 +158,28 @@ describe('floatingSelectionSession', () => {
     expect(peekFloatingSelectionSession()).toBeNull();
   });
 
+  it('invalidates cancel sessions without creating history ownership side effects', () => {
+    const owner = createOwner();
+    upsertFloatingSelectionSession({
+      sessionId: 'cancel-session',
+      layerId: 'layer-1',
+      ownerTool: 'move',
+      sourceBounds: { x: 10, y: 12, width: 4, height: 3 },
+      ...owner,
+      offsetX: 2,
+      offsetY: -1,
+      canvasWidth: 100,
+      canvasHeight: 80,
+      revision: 7,
+      historyEntryId: 'history-entry-1',
+    });
+
+    const cancelled = invalidateFloatingSelectionSession('cancel');
+    expect(cancelled?.status).toBe('closed');
+    expect(cancelled?.historyEntryId).toBe('history-entry-1');
+    expect(peekFloatingSelectionSession()).toBeNull();
+  });
+
   it('finalizes and invalidates by moving the same owner object out of the store', () => {
     const created = createSession();
     const finalized = finalizeFloatingSelectionSession('commit');

@@ -106,7 +106,7 @@ declare global {
     __canvasCopyImage?: () => void | Promise<void>;
     __canvasOpenColorQuickPanel?: (x: number, y: number) => void;
     __canvasOpenColorQuickPanelAtLastPointer?: () => void;
-    __canvasBeforeSelectionMutation?: () => void;
+    __canvasBeforeSelectionMutation?: (reason?: string) => void;
     __canvasClearLayer?: () => void;
     __getLayerImageData?: (layerId: string) => Promise<string | undefined>;
     __getLayerImageBytes?: (layerId: string) => Promise<number[] | undefined>;
@@ -282,7 +282,7 @@ export type QueuedPoint = {
 export const GPU_TILE_SIZE = 512;
 export const GPU_LAYER_FORMAT: GPUTextureFormat = 'rgba8unorm';
 const TRANSFORM_DIRTY_TILE_GUARD_PX = 2;
-const MIN_GPU_HISTORY_BUDGET_BYTES = 256 * 1024 * 1024;
+export const MIN_GPU_HISTORY_BUDGET_BYTES = 256 * 1024 * 1024;
 const MAX_GPU_HISTORY_BUDGET_BYTES = 1024 * 1024 * 1024;
 const GPU_HISTORY_BUDGET_RATIO = 0.2;
 export const ENABLE_GPU_CURVES = true;

@@ -143,6 +143,7 @@ export function useCanvasGpuDisplayAndExportHelpers({
       canvasY: number,
       sampleSize: EyedropperSampleSize
     ): Promise<string | null> => {
+      finalizeFloatingSelectionForExport();
       const gpuRenderer = gpuRendererRef.current;
       if (gpuDisplayActive && gpuRenderer) {
         const x = Math.floor(canvasX);
@@ -172,6 +173,7 @@ export function useCanvasGpuDisplayAndExportHelpers({
     },
     [
       activeLayerId,
+      finalizeFloatingSelectionForExport,
       getVisibleGpuRenderableLayers,
       gpuDisplayActive,
       gpuRendererRef,

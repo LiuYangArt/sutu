@@ -46,6 +46,7 @@ import {
   syncBridgeRuntimeConfig,
   waitForTauri,
 } from './appBridgeShared';
+import { withAppNewDocumentAnchor, withAppResizeCanvasAnchor } from './appFloatingSelectionAnchors';
 
 declare global {
   interface Window {
@@ -62,6 +63,7 @@ declare global {
     __canvasClearSelection?: () => void;
     __canvasRemoveLayer?: (id: string) => void;
     __canvasRemoveLayers?: (ids: string[]) => void;
+    __canvasBeforeSelectionMutation?: (reason?: string) => void;
     __canvasResize?: (options: ResizeCanvasOptions) => void;
     __prepareCanvasSnapshot?: () => Promise<void>;
     __loadLayerImages?: (
@@ -971,15 +973,15 @@ function App() {
         setShowArtboardNewCanvasPanel={setShowArtboardNewCanvasPanel}
         showDebugPanel={showDebugPanel}
         setShowDebugPanel={setShowDebugPanel}
-        resizeCanvas={(options) => {
+        resizeCanvas={withAppResizeCanvasAnchor((options) => {
           const docState = useDocumentStore.getState();
           useArtboardStore.getState().recordResizeSync(options, docState.width, docState.height);
           docState.resizeCanvas(options);
-        }}
+        })}
         saveCurrentDocument={() => useFileStore.getState().save(false)}
         docDefaults={docDefaults}
         artboardCanvasDefaults={docDefaults}
-        onCreateNewDocument={handleCreateNewDocument}
+        onCreateNewDocument={withAppNewDocumentAnchor(handleCreateNewDocument)}
         onCreateArtboardCanvas={handleCreateArtboardCanvas}
         canvas={getCanvasElement()}
       />

@@ -56,17 +56,21 @@ export function commitGpuMoveInitialPlacement(params: {
   layerId: string;
   transform: GpuTransformRenderParams;
   entryId: string;
+  captureHistory?: boolean;
 }): TileCoord[] {
   const dirtyRect = params.transform.dirtyRect;
   if (!dirtyRect) return [];
 
-  const historyBeforeTiles = params.gpuRenderer.captureLayerHistoryTiles({
-    entryId: params.entryId,
-    layerId: params.layerId,
-    dirtyRect,
-    historyStore: params.historyStore,
-    phase: 'before',
-  });
+  const historyBeforeTiles =
+    params.captureHistory === false
+      ? []
+      : params.gpuRenderer.captureLayerHistoryTiles({
+          entryId: params.entryId,
+          layerId: params.layerId,
+          dirtyRect,
+          historyStore: params.historyStore,
+          phase: 'before',
+        });
   const holeTiles = params.gpuRenderer.commitTransform({
     layerId: params.layerId,
     transform: {
@@ -84,6 +88,7 @@ export function anchorGpuMoveInitialPlacement(params: {
   layerId: string;
   transform: GpuTransformRenderParams;
   entryId: string;
+  captureHistory?: boolean;
 }): TileCoord[] {
   const committedTiles = params.gpuRenderer.commitTransform({
     layerId: params.layerId,
@@ -93,12 +98,15 @@ export function anchorGpuMoveInitialPlacement(params: {
       sampleSelectionMaskAtSource: true,
       quality: 'commit',
     },
-    historyCapture: {
-      entryId: params.entryId,
-      store: params.historyStore,
-    },
+    historyCapture:
+      params.captureHistory === false
+        ? undefined
+        : {
+            entryId: params.entryId,
+            store: params.historyStore,
+          },
   });
-  if (committedTiles.length > 0) {
+  if (committedTiles.length > 0 && params.captureHistory !== false) {
     params.historyStore.finalizeStroke(params.entryId);
   }
   return committedTiles;

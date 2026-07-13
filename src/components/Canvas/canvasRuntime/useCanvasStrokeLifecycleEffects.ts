@@ -8,6 +8,7 @@ interface UseCanvasStrokeLifecycleEffectsParams {
   isDrawingRef: MutableRefObject<boolean>;
   pendingEndRef: MutableRefObject<boolean>;
   finishCurrentStroke: () => Promise<void>;
+  finalizeFloatingSelectionSession?: (reason?: string) => void;
 }
 
 export function useCanvasStrokeLifecycleEffects({
@@ -16,6 +17,7 @@ export function useCanvasStrokeLifecycleEffects({
   isDrawingRef,
   pendingEndRef,
   finishCurrentStroke,
+  finalizeFloatingSelectionSession,
 }: UseCanvasStrokeLifecycleEffectsParams): void {
   useEffect(() => {
     const prevTool = previousLineToolRef.current;
@@ -30,6 +32,7 @@ export function useCanvasStrokeLifecycleEffects({
       __prepareCanvasSnapshot?: () => Promise<void>;
     };
     win.__prepareCanvasSnapshot = async () => {
+      finalizeFloatingSelectionSession?.('prepare-canvas-snapshot');
       await finishCurrentStroke();
       for (let frame = 0; frame < 60; frame += 1) {
         if (!isDrawingRef.current && !pendingEndRef.current) {
@@ -42,5 +45,5 @@ export function useCanvasStrokeLifecycleEffects({
     return () => {
       delete win.__prepareCanvasSnapshot;
     };
-  }, [finishCurrentStroke, isDrawingRef, pendingEndRef]);
+  }, [finalizeFloatingSelectionSession, finishCurrentStroke, isDrawingRef, pendingEndRef]);
 }

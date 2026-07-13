@@ -1,8 +1,5 @@
 import { useEffect, useRef, type MutableRefObject, type RefObject } from 'react';
-import {
-  hasFloatingSelectionSession as hasFloatingSelectionSessionStore,
-  invalidateFloatingSelectionSession,
-} from '@/stores/floatingSelectionSession';
+import { hasFloatingSelectionSession as hasFloatingSelectionSessionStore } from '@/stores/floatingSelectionSession';
 import type { Layer } from '@/stores/document';
 import type { ToolType } from '@/stores/tool';
 import type { SelectionSnapshot } from '@/stores/selection';
@@ -19,7 +16,10 @@ import type {
 export interface CanvasMoveGpuPreviewHandlers {
   prepareMoveSelectionGpuPreview: (
     params: PrepareMoveSelectionGpuPreviewParams
-  ) => PrepareMoveSelectionGpuPreviewResult | null;
+  ) =>
+    | PrepareMoveSelectionGpuPreviewResult
+    | Promise<PrepareMoveSelectionGpuPreviewResult | null>
+    | null;
   renderMoveSelectionGpuPreview: (params: RenderMoveSelectionGpuPreviewParams) => boolean;
   anchorMoveSelectionGpu: (
     params: AnchorMoveSelectionGpuParams
@@ -167,7 +167,7 @@ export function useCanvasMoveRuntime({
     }
     const didSizeChange = previousSize.width !== width || previousSize.height !== height;
     if (didSizeChange && hasFloatingSelectionSessionStore()) {
-      invalidateFloatingSelectionSession('canvas-size-changed');
+      finalizeFloatingSelectionSessionRef.current('canvas-size-changed');
     }
     observedFloatingSessionSizeRef.current = { width, height };
   }, [height, width]);

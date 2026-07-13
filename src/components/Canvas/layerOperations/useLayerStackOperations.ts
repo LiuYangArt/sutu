@@ -12,7 +12,7 @@ interface UseLayerStackOperationsParams {
   compositeAndRender: (options?: { forceCpu?: boolean }) => void;
   markLayerDirty: (layerIds?: string | string[]) => void;
   updateThumbnail: (layerId: string) => void;
-  onBeforeCanvasMutation?: () => void;
+  onBeforeCanvasMutation?: (reason?: string) => void;
   setDocumentDirty: (dirty: boolean) => void;
   pushRemoveLayer: (
     layerId: string,
@@ -85,7 +85,7 @@ export function useLayerStackOperations({
       const imageData = renderer.getLayerImageData(layerId);
       if (!layerState || !imageData) return;
 
-      onBeforeCanvasMutation?.();
+      onBeforeCanvasMutation?.('remove-layer');
       pushRemoveLayer(layerId, layerState, layerIndex, imageData);
 
       renderer.removeLayer(layerId);
@@ -139,7 +139,7 @@ export function useLayerStackOperations({
         return 0;
       }
 
-      onBeforeCanvasMutation?.();
+      onBeforeCanvasMutation?.('remove-layers');
       const beforeSelection = cloneLayerSelectionState(getDocumentLayerSelectionSnapshot());
       const removableIdSet = new Set(removable.map((item) => item.layerId));
 
@@ -227,7 +227,7 @@ export function useLayerStackOperations({
       const beforeOrder = docState.layers.map((layer) => layer.id);
       const beforeSelection = cloneLayerSelectionState(getDocumentLayerSelectionSnapshot());
 
-      onBeforeCanvasMutation?.();
+      onBeforeCanvasMutation?.('merge-layers');
 
       targetLayer.ctx.clearRect(0, 0, width, height);
       targetLayer.ctx.drawImage(mergedCanvas, 0, 0);

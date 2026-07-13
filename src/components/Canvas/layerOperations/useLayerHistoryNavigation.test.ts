@@ -28,6 +28,15 @@ function selectionAt(x: number): SelectionSnapshot {
   };
 }
 
+function createRenderer() {
+  const layerHandle = { ctx: { putImageData: vi.fn() } };
+  return {
+    getLayer: vi.fn(() => layerHandle),
+    getLayerImageData: vi.fn(),
+    setLayerImageData: vi.fn(),
+  };
+}
+
 describe('useLayerHistoryNavigation GPU history', () => {
   beforeEach(() => {
     useHistoryStore.setState({ undoStack: [], redoStack: [] });
@@ -47,10 +56,7 @@ describe('useLayerHistoryNavigation GPU history', () => {
     });
     useSelectionStore.getState().applySnapshot(after);
 
-    const renderer = {
-      getLayerImageData: vi.fn(),
-      setLayerImageData: vi.fn(),
-    };
+    const renderer = createRenderer();
     const applyGpuStrokeHistory = vi.fn().mockResolvedValue(true);
     const syncGpuLayerForHistory = vi.fn();
     const updateThumbnail = vi.fn();
@@ -83,6 +89,38 @@ describe('useLayerHistoryNavigation GPU history', () => {
     expect(updateThumbnail).toHaveBeenCalledWith(layer.id);
   });
 
+  it('anchors floating selection before GPU undo', async () => {
+    const before = selectionAt(1);
+    const after = selectionAt(5);
+    useHistoryStore.getState().pushStroke({
+      layerId: layer.id,
+      entryId: 'move-before-undo',
+      snapshotMode: 'gpu',
+      selectionBefore: before,
+      selectionAfter: after,
+    });
+    const onBeforeCanvasMutation = vi.fn();
+    const { result } = renderHook(() =>
+      useLayerHistoryNavigation({
+        undo: useHistoryStore.getState().undo,
+        redo: useHistoryStore.getState().redo,
+        layers: [layer],
+        onBeforeCanvasMutation,
+        layerRendererRef: { current: createRenderer() } as never,
+        applyGpuStrokeHistory: vi.fn().mockResolvedValue(true),
+        markLayerDirty: vi.fn(),
+        compositeAndRender: vi.fn(),
+        updateThumbnail: vi.fn(),
+        updateThumbnailWithSize: vi.fn(),
+        syncGpuLayerForHistory: vi.fn(),
+      })
+    );
+
+    await act(async () => result.current.jumpToHistoryIndex(-1));
+
+    expect(onBeforeCanvasMutation).toHaveBeenCalledWith('history-undo');
+  });
+
   it('applies GPU redo without CPU layer read/write and restores selection', async () => {
     const before = selectionAt(1);
     const after = selectionAt(5);
@@ -96,10 +134,7 @@ describe('useLayerHistoryNavigation GPU history', () => {
     useHistoryStore.getState().undo();
     useSelectionStore.getState().applySnapshot(before);
 
-    const renderer = {
-      getLayerImageData: vi.fn(),
-      setLayerImageData: vi.fn(),
-    };
+    const renderer = createRenderer();
     const updateThumbnail = vi.fn();
     const { result } = renderHook(() =>
       useLayerHistoryNavigation({
@@ -116,7 +151,10 @@ describe('useLayerHistoryNavigation GPU history', () => {
       })
     );
 
-    await act(async () => result.current.jumpToHistoryIndex(0));
+    await act(async () => {
+      result.current.handleRedo();
+      await Promise.resolve();
+    });
 
     expect(renderer.getLayerImageData).not.toHaveBeenCalled();
     expect(renderer.setLayerImageData).not.toHaveBeenCalled();
@@ -124,5 +162,38 @@ describe('useLayerHistoryNavigation GPU history', () => {
     expect(updateThumbnail).not.toHaveBeenCalled();
     flushHistoryThumbnailTasksForTest();
     expect(updateThumbnail).toHaveBeenCalledWith(layer.id);
+  });
+
+  it('anchors floating selection before GPU redo', async () => {
+    const before = selectionAt(1);
+    const after = selectionAt(5);
+    useHistoryStore.getState().pushStroke({
+      layerId: layer.id,
+      entryId: 'move-before-redo',
+      snapshotMode: 'gpu',
+      selectionBefore: before,
+      selectionAfter: after,
+    });
+    useHistoryStore.getState().undo();
+    const onBeforeCanvasMutation = vi.fn();
+    const { result } = renderHook(() =>
+      useLayerHistoryNavigation({
+        undo: useHistoryStore.getState().undo,
+        redo: useHistoryStore.getState().redo,
+        layers: [layer],
+        onBeforeCanvasMutation,
+        layerRendererRef: { current: createRenderer() } as never,
+        applyGpuStrokeHistory: vi.fn().mockResolvedValue(true),
+        markLayerDirty: vi.fn(),
+        compositeAndRender: vi.fn(),
+        updateThumbnail: vi.fn(),
+        updateThumbnailWithSize: vi.fn(),
+        syncGpuLayerForHistory: vi.fn(),
+      })
+    );
+
+    await act(async () => result.current.jumpToHistoryIndex(0));
+
+    expect(onBeforeCanvasMutation).toHaveBeenCalledWith('history-redo');
   });
 });

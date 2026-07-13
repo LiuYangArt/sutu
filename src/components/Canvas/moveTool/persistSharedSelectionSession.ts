@@ -23,6 +23,8 @@ interface PersistSharedSelectionSessionArgs {
   width: number;
   height: number;
   historyEntryId?: string | null;
+  historySnapshotMode?: 'gpu' | 'cpu';
+  cpuBeforeImage?: ImageData | null;
   selectionBefore?: SelectionSnapshot;
 }
 
@@ -32,11 +34,14 @@ export function persistSharedSelectionSession({
   selection,
   localMask: providedLocalMask = null,
   sourceId = null,
+  baseCanvas,
   offsetX,
   offsetY,
   width,
   height,
   historyEntryId = null,
+  historySnapshotMode = 'gpu',
+  cpuBeforeImage = null,
   selectionBefore,
 }: PersistSharedSelectionSessionArgs): boolean {
   const localMask = readCanvasImageData(selection.maskCanvas) ?? providedLocalMask;
@@ -59,6 +64,7 @@ export function persistSharedSelectionSession({
     },
     mask: localMask,
     floatingCanvas: selection.floatingCanvas,
+    baseCanvas,
     sourceId,
     offsetX,
     offsetY,
@@ -66,6 +72,8 @@ export function persistSharedSelectionSession({
     canvasHeight: height,
     revision,
     historyEntryId,
+    historySnapshotMode,
+    cpuBeforeImage,
     selectionBefore,
   });
   logMoveSelectionPerfDiag('floating-session-upsert', {

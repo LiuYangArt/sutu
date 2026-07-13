@@ -18,8 +18,12 @@ export interface UseLayerOperationsParams {
   resizeGpuCanvasAndUploadLayers?: (width: number, height: number, layerIds: string[]) => void;
   gpuHistoryEnabled?: boolean;
   beginGpuStrokeHistory?: (
-    layerId: string
-  ) => { entryId: string; snapshotMode: StrokeSnapshotMode } | null;
+    layerId: string,
+    options?: { expectedBytes?: number; forceCpu?: boolean }
+  ) =>
+    | { entryId: string; snapshotMode: StrokeSnapshotMode }
+    | Promise<{ entryId: string; snapshotMode: StrokeSnapshotMode } | null>
+    | null;
   applyGpuStrokeHistory?: (
     entryId: string,
     direction: 'undo' | 'redo',

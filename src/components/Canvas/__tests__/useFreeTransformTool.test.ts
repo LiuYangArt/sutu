@@ -15,6 +15,7 @@ import {
   peekFloatingSelectionSession,
   clearFloatingSelectionSession,
   hasFloatingSelectionSession,
+  upsertFloatingSelectionSession,
 } from '@/stores/floatingSelectionSession';
 import type { LayerRenderer } from '@/utils/layerRenderer';
 
@@ -273,6 +274,7 @@ function setupToolHarness(args: {
   commitGpuTransform?: (payload: FreeTransformGpuCommitPayload) => Promise<boolean>;
   clearGpuTransformPreview?: (sourceIds?: readonly string[]) => void;
   onGpuTransformFallback?: (reason: string, error?: unknown) => void;
+  onBeforeCanvasMutation?: (reason?: string) => void;
 }) {
   let currentImage = args.image;
   const setTool = vi.fn();
@@ -319,6 +321,7 @@ function setupToolHarness(args: {
       scale: 1,
       layerRendererRef,
       gpuDisplayActive: true,
+      onBeforeCanvasMutation: args.onBeforeCanvasMutation,
       compositeAndRender,
       markLayerDirty,
       updateThumbnail,
@@ -767,6 +770,48 @@ describe('useFreeTransformTool', () => {
     if (!nextSelectionMask) return;
     expect(nextSelectionMask.data).toEqual(expectedSelectionMaskData);
     expect(useHistoryStore.getState().undoStack).toHaveLength(0);
+  });
+
+  it('anchors existing floating move before free transform takes selection ownership', () => {
+    const image = createOpaqueRectImage(16, 16, { x: 2, y: 2, width: 6, height: 6 });
+    applyRectSelectionSnapshot({
+      width: 16,
+      height: 16,
+      bounds: { x: 2, y: 2, width: 6, height: 6 },
+      softEdge: false,
+    });
+    const floatingCanvas = document.createElement('canvas');
+    floatingCanvas.width = 6;
+    floatingCanvas.height = 6;
+    upsertFloatingSelectionSession({
+      sessionId: 'floating-before-transform',
+      layerId: 'layer-1',
+      ownerTool: 'move',
+      sourceBounds: { x: 2, y: 2, width: 6, height: 6 },
+      mask: new ImageData(6, 6),
+      floatingCanvas,
+      offsetX: 3,
+      offsetY: 1,
+      canvasWidth: 16,
+      canvasHeight: 16,
+      revision: useSelectionStore.getState().selectionMaskBuildId,
+      historyEntryId: 'move-entry',
+    });
+    const onBeforeCanvasMutation = vi.fn(() => clearFloatingSelectionSession());
+    const { result } = setupToolHarness({
+      image,
+      width: 16,
+      height: 16,
+      gpuTransformPipelineV1Enabled: true,
+      renderGpuTransformPreview: vi.fn(() => true),
+      onBeforeCanvasMutation,
+    });
+
+    act(() => {
+      expect(result.current.openSession()).toBe(true);
+    });
+
+    expect(onBeforeCanvasMutation).toHaveBeenCalledWith('free-transform-open');
   });
 
   it('writes shared floating session after transform commit with selection', async () => {
