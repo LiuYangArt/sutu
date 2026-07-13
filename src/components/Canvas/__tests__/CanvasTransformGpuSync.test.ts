@@ -21,7 +21,7 @@ describe('Canvas transform GPU sync', () => {
   it('reuses active transform preview payload during regular composite render', () => {
     expect(transformCompositeSource).toContain('activeGpuTransformPreviewRef');
     expect(transformCompositeSource).toContain('renderLayerStackFrameWithTransformPreview({');
-    expect(transformCompositeSource).toContain('activeTransformPreview.transforms');
+    expect(transformCompositeSource).toContain('activeTransformPreview?.transforms');
   });
 
   it('avoids forcing plain gpu frame during gradient/curves preview clear', () => {

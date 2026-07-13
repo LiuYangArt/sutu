@@ -246,12 +246,12 @@ describe('SelectionOverlay', () => {
     });
   });
 
-  it('applies transient move offset without changing the stored selection path', async () => {
+  it('applies only the active gesture delta while stored selection already carries prior offset', async () => {
     const selectionPath = [
       [
-        { x: 20, y: 30, type: 'polygonal' as const },
-        { x: 80, y: 30, type: 'polygonal' as const },
-        { x: 80, y: 90, type: 'polygonal' as const },
+        { x: 120, y: 90, type: 'polygonal' as const },
+        { x: 180, y: 90, type: 'polygonal' as const },
+        { x: 180, y: 150, type: 'polygonal' as const },
       ],
     ];
     useSelectionStore.setState({
@@ -263,13 +263,14 @@ describe('SelectionOverlay', () => {
       selectionPath,
     });
     const preview = useSelectionMovePreviewStore.getState();
-    preview.beginPreview('move-1');
-    preview.updatePreview('move-1', 12, -7);
+    preview.beginPreview('move-3', 100, 60);
+    preview.updatePreview('move-3', 12, -7);
 
     render(<SelectionOverlay scale={1} offsetX={0} offsetY={0} />);
 
     await waitFor(() => {
       expect(ctx.translate).toHaveBeenCalledWith(12, -7);
+      expect(ctx.translate).not.toHaveBeenCalledWith(112, 53);
       expect(useSelectionStore.getState().selectionPath).toBe(selectionPath);
     });
   });

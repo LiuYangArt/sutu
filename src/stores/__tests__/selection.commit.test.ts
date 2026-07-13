@@ -278,7 +278,7 @@ describe('SelectionStore commitSelection', () => {
     expect(state.selectionMask).toBeInstanceOf(ImageData);
   });
 
-  it('commitMoveByOffset 从 beginMove 捕获的原始 path 提交', () => {
+  it('commitMoveByOffset 从 beginMove 捕获的原始 path 提交且不裁切越界几何', () => {
     const originalPath = [
       [
         { x: 24, y: 24, type: 'polygonal' as const },
@@ -303,8 +303,37 @@ describe('SelectionStore commitSelection', () => {
     const state = useSelectionStore.getState();
     expect(pathDuringMove).toBe(originalPath);
     expect(state.isMoving).toBe(false);
-    expect(state.selectionPath[0]?.every((point) => point.x >= 0 && point.x <= 128)).toBe(true);
-    expect(state.bounds?.x).toBe(0);
+    expect(state.selectionPath[0]?.some((point) => point.x < 0)).toBe(true);
+    expect(state.bounds).toEqual({ x: -36, y: 16, width: 48, height: 48 });
+    expect(state.selectionMask).toBeInstanceOf(ImageData);
+  });
+  it('commitMoveByOffset keeps off-canvas geometry restorable after moving back in bounds', () => {
+    const originalPath = [
+      [
+        { x: 24, y: 24, type: 'polygonal' as const },
+        { x: 72, y: 24, type: 'polygonal' as const },
+        { x: 72, y: 72, type: 'polygonal' as const },
+        { x: 24, y: 72, type: 'polygonal' as const },
+        { x: 24, y: 24, type: 'polygonal' as const },
+      ],
+    ];
+    useSelectionStore.setState({
+      hasSelection: true,
+      selectionMask: new ImageData(128, 128),
+      selectionPath: originalPath,
+      bounds: { x: 24, y: 24, width: 48, height: 48 },
+    } as Partial<ReturnType<typeof useSelectionStore.getState>>);
+
+    const store = useSelectionStore.getState();
+    store.commitMoveByOffset(-80, 0, 128, 128);
+    expect(useSelectionStore.getState().bounds).toEqual({ x: -56, y: 24, width: 48, height: 48 });
+
+    store.commitMoveByOffset(80, 0, 128, 128);
+
+    const restored = useSelectionStore.getState();
+    expect(restored.selectionPath).toStrictEqual(originalPath);
+    expect(restored.bounds).toEqual({ x: 24, y: 24, width: 48, height: 48 });
+    expect(restored.selectionPath[0]).toHaveLength(originalPath[0]!.length);
   });
   it('移动选区预览和提交会保留 polygonal point type', () => {
     useSelectionStore.setState({
@@ -338,7 +367,7 @@ describe('SelectionStore commitSelection', () => {
     expect(state.bounds).toEqual({ x: 36, y: 40, width: 48, height: 48 });
   });
 
-  it('移动选区时允许越过文档边界，并在提交后统一裁剪', () => {
+  it('移动选区时允许越过文档边界，并在 commitMove 后只裁剪可绘制 mask', () => {
     useSelectionStore.setState({
       hasSelection: true,
       selectionMask: new ImageData(128, 128),

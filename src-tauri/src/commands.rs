@@ -8,6 +8,7 @@ use crate::input::{
 };
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::thread::JoinHandle;
 use tauri::{AppHandle, Emitter};
 
 mod commands_brush_and_io;
@@ -149,6 +150,7 @@ struct TabletState {
     config: TabletConfig,
     app_handle: Option<AppHandle>,
     emitter_running: bool,
+    emitter_thread: Option<JoinHandle<()>>,
 }
 
 impl TabletState {
@@ -163,6 +165,7 @@ impl TabletState {
             config: TabletConfig::default(),
             app_handle: None,
             emitter_running: false,
+            emitter_thread: None,
         }
     }
 
@@ -580,7 +583,7 @@ pub fn start_tablet() -> Result<(), String> {
             state.emitter_running = true;
             let state_clone = get_tablet_state();
 
-            std::thread::spawn(move || {
+            let emitter_thread = std::thread::spawn(move || {
                 tracing::info!("[Tablet] Event emitter thread started");
                 let mut events = Vec::with_capacity(64);
                 let mut active_backend_name = "none".to_string();
@@ -635,6 +638,7 @@ pub fn start_tablet() -> Result<(), String> {
 
                 tracing::info!("[Tablet] Event emitter thread stopped");
             });
+            state.emitter_thread = Some(emitter_thread);
         }
     }
 
@@ -645,12 +649,22 @@ pub fn start_tablet() -> Result<(), String> {
 #[tauri::command]
 pub fn stop_tablet() -> Result<(), String> {
     let state = get_tablet_state();
-    let mut state = state.lock().map_err(|e| format!("Lock error: {}", e))?;
+    let emitter_thread = {
+        let mut state = state.lock().map_err(|e| format!("Lock error: {}", e))?;
 
-    state.emitter_running = false;
+        state.emitter_running = false;
 
-    if let Some(backend) = state.active_backend() {
-        backend.stop();
+        if let Some(backend) = state.active_backend() {
+            backend.stop();
+        }
+
+        state.emitter_thread.take()
+    };
+
+    if let Some(emitter_thread) = emitter_thread {
+        emitter_thread
+            .join()
+            .map_err(|_| "Tablet emitter thread panicked while stopping".to_string())?;
     }
 
     Ok(())

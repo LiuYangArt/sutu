@@ -6,6 +6,10 @@ import { useViewportStore } from '@/stores/viewport';
 import { LOCKED_NOISE_SETTINGS, useToolStore } from '@/stores/tool';
 import { patternManager } from '@/utils/patternManager';
 import {
+  clearFloatingSelectionSession,
+  upsertFloatingSelectionSession,
+} from '@/stores/floatingSelectionSession';
+import {
   createPlatformConvertFileSrcMock,
   getTauriInternalsSnapshot,
   restoreTauriInternals,
@@ -71,6 +75,7 @@ function cleanupGlobals(): void {
 describe('useGlobalExports', () => {
   beforeEach(() => {
     cleanupGlobals();
+    clearFloatingSelectionSession();
 
     // Reset document store to keep tests isolated, then set deterministic dimensions for thumbnails.
     useDocumentStore.getState().reset();
@@ -133,6 +138,7 @@ describe('useGlobalExports', () => {
 
   afterEach(() => {
     cleanupGlobals();
+    clearFloatingSelectionSession();
     window.localStorage.clear();
     patternManager.removePattern('__m4_checker__');
     vi.restoreAllMocks();
@@ -535,12 +541,42 @@ describe('useGlobalExports', () => {
     const canvasA = document.createElement('canvas');
     const layerRenderer = {
       getLayer: () => null,
-      composite: () => canvasA,
+      composite: vi.fn(() => canvasA),
     } as any;
     const exportGpuFlattenedImageData = vi.fn(async () => new ImageData(1, 1));
-    const beforeMutation = vi.fn();
+    const finalizeFloatingSelectionSession = vi.fn();
+    const floatingCanvas = document.createElement('canvas');
+    floatingCanvas.width = 1;
+    floatingCanvas.height = 1;
+    upsertFloatingSelectionSession({
+      layerId: 'layer-1',
+      ownerTool: 'move',
+      sourceBounds: { x: 0, y: 0, width: 1, height: 1 },
+      mask: new ImageData(1, 1),
+      floatingCanvas,
+      sourceId: 'source-1',
+      offsetX: 1,
+      offsetY: 1,
+      canvasWidth: 1,
+      canvasHeight: 1,
+      revision: 1,
+      historyEntryId: 'entry-1',
+    });
+    useDocumentStore.setState({
+      layers: [
+        {
+          id: 'layer-1',
+          name: 'Layer 1',
+          type: 'raster',
+          visible: true,
+          locked: false,
+          opacity: 100,
+          blendMode: 'normal',
+        },
+      ],
+      activeLayerId: 'layer-1',
+    });
     const win = window as any;
-    win.__canvasBeforeSelectionMutation = beforeMutation;
 
     renderHook(() =>
       useGlobalExports({
@@ -554,17 +590,20 @@ describe('useGlobalExports', () => {
         handleDuplicateLayer: vi.fn(),
         handleRemoveLayer: vi.fn(),
         handleResizeCanvas: vi.fn(),
-        exportGpuFlattenedImageData: async () => {
-          win.__canvasBeforeSelectionMutation?.('export-readback');
-          return await exportGpuFlattenedImageData();
-        },
+        exportGpuFlattenedImageData,
+        finalizeFloatingSelectionSession,
       })
     );
 
     await win.__getFlattenedImageDataRaw();
+    await win.__getFlattenedImage();
+    await win.__getFlattenedImageBytes();
+    await win.__getFlattenedImageDisplayCanvas();
 
-    expect(beforeMutation).toHaveBeenCalledWith('export-readback');
-    expect(exportGpuFlattenedImageData).toHaveBeenCalledTimes(1);
+    expect(finalizeFloatingSelectionSession).toHaveBeenCalledTimes(4);
+    expect(finalizeFloatingSelectionSession).toHaveBeenCalledWith('export-readback');
+    expect(exportGpuFlattenedImageData).toHaveBeenCalledTimes(4);
+    expect(layerRenderer.composite).not.toHaveBeenCalled();
   });
 
   it('prefers GPU export callbacks and falls back to CPU path on failure', async () => {

@@ -9,6 +9,7 @@ import type {
 } from '@/gpu';
 import type { LayerRenderer } from '@/utils/layerRenderer';
 import { hasFloatingSelectionSession } from '@/stores/floatingSelectionSession';
+import { logMoveSelectionPerfDiag } from '../moveSelectionPerfDiag';
 import type { CompositeRenderOptions } from './shared';
 import type { EyedropperSampleSize } from '@/stores/tool';
 import { readAverageColorFromContext } from '../colorSampling';
@@ -106,6 +107,7 @@ export function useCanvasGpuDisplayAndExportHelpers({
 }: UseCanvasGpuDisplayAndExportHelpersParams) {
   const finalizeFloatingSelectionForExport = useCallback((): void => {
     if (!hasFloatingSelectionSession()) return;
+    logMoveSelectionPerfDiag('flatten-forced', { reason: 'export-readback' });
     finalizeFloatingSelectionSession?.('export-readback');
   }, [finalizeFloatingSelectionSession]);
 

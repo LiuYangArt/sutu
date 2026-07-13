@@ -455,7 +455,7 @@ interface TabletState {
   start: () => Promise<void>;
   stop: () => Promise<void>;
   refresh: () => Promise<void>;
-  cleanup: () => void;
+  cleanup: () => Promise<void>;
 
   _setPoint: (point: TabletInputPoint) => void;
   _setProximity: (inProximity: boolean) => void;
@@ -650,8 +650,22 @@ export const useTabletStore = create<TabletState>((set, get) => ({
       return;
     }
 
+    let unlistenV3: UnlistenFn | null = null;
+    let unlistenEmitterMetrics: UnlistenFn | null = null;
+
+    const cleanupListeners = () => {
+      if (unlistenV3) {
+        unlistenV3();
+        unlistenV3 = null;
+      }
+      if (unlistenEmitterMetrics) {
+        unlistenEmitterMetrics();
+        unlistenEmitterMetrics = null;
+      }
+    };
+
     try {
-      const unlistenV3 = await listen<TabletEventV3>('tablet-event-v3', (event) => {
+      unlistenV3 = await listen<TabletEventV3>('tablet-event-v3', (event) => {
         const payload = event.payload;
 
         if (typeof payload === 'object' && payload !== null && 'Input' in payload) {
@@ -765,7 +779,7 @@ export const useTabletStore = create<TabletState>((set, get) => ({
         }
       });
 
-      const unlistenEmitterMetrics = await listen<TabletEmitterBatchMetricsV1>(
+      unlistenEmitterMetrics = await listen<TabletEmitterBatchMetricsV1>(
         'tablet-emitter-metrics-v1',
         (event) => {
           const payload = event.payload;
@@ -794,42 +808,45 @@ export const useTabletStore = create<TabletState>((set, get) => ({
         }
       );
 
-      const unlisten: UnlistenFn = () => {
-        unlistenV3();
-        unlistenEmitterMetrics();
-      };
+      const unlisten: UnlistenFn = cleanupListeners;
 
       set({ unlisten });
       await invoke('start_tablet');
-      await get().refresh();
+      try {
+        await get().refresh();
+      } catch (refreshError) {
+        console.error('[Tablet] Refresh after start failed:', refreshError);
+      }
       set({ isStreaming: true });
     } catch (error) {
+      cleanupListeners();
+      set({ unlisten: null, isStreaming: false });
       console.error('[Tablet] Start failed:', error);
     }
   },
 
   stop: async () => {
     const state = get();
-    if (!state.isStreaming) {
+    if (!state.isStreaming && !state.unlisten) {
       return;
     }
 
+    if (state.unlisten) {
+      state.unlisten();
+    }
+
+    clearPointBuffer();
+    nativeTraceStrokeActive = false;
+    set({
+      isStreaming: false,
+      unlisten: null,
+      currentPoint: null,
+      bufferEpoch: getPointBufferEpoch(),
+      nativeIngressTick: 0,
+    });
+
     try {
       await invoke('stop_tablet');
-
-      if (state.unlisten) {
-        state.unlisten();
-      }
-
-      clearPointBuffer();
-      nativeTraceStrokeActive = false;
-      set({
-        isStreaming: false,
-        unlisten: null,
-        currentPoint: null,
-        bufferEpoch: getPointBufferEpoch(),
-        nativeIngressTick: 0,
-      });
     } catch (error) {
       console.error('[Tablet] Stop failed:', error);
     }
@@ -844,20 +861,8 @@ export const useTabletStore = create<TabletState>((set, get) => ({
     }
   },
 
-  cleanup: () => {
-    const state = get();
-    if (state.unlisten) {
-      state.unlisten();
-    }
-    clearPointBuffer();
-    nativeTraceStrokeActive = false;
-    set({
-      unlisten: null,
-      isStreaming: false,
-      currentPoint: null,
-      bufferEpoch: getPointBufferEpoch(),
-      nativeIngressTick: 0,
-    });
+  cleanup: async () => {
+    await get().stop();
   },
 
   _setPoint: (point) => set({ currentPoint: point }),

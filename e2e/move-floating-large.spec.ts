@@ -313,26 +313,8 @@ async function sampleFlattenedPixels(
 ): Promise<SampledPixel[]> {
   return page.evaluate(async (requestedPoints) => {
     const win = window as Window & {
-      __sampleFlattenedPixels?: (
-        points: Array<{ x: number; y: number }>
-      ) => Promise<Array<[number, number, number, number]> | null>;
       __getFlattenedImageDataRaw?: () => Promise<ImageData>;
     };
-    const sampled = await win.__sampleFlattenedPixels?.(
-      requestedPoints.map(({ x, y }) => ({ x, y }))
-    );
-    if (sampled) {
-      return requestedPoints.map((point, index) => {
-        const pixel = sampled[index] ?? [0, 0, 0, 0];
-        return {
-          ...point,
-          r: pixel[0] ?? 0,
-          g: pixel[1] ?? 0,
-          b: pixel[2] ?? 0,
-          a: pixel[3] ?? 0,
-        };
-      });
-    }
     const image = await win.__getFlattenedImageDataRaw?.();
     if (!image) throw new Error('Flattened image data is unavailable');
     return requestedPoints.map((point) => {
@@ -373,6 +355,40 @@ async function samplePresentedPixel(page: Page, point: LogicalPoint): Promise<Rg
     const pixel = ctx.getImageData(x, y, 1, 1).data;
     return { r: pixel[0] ?? 0, g: pixel[1] ?? 0, b: pixel[2] ?? 0, a: pixel[3] ?? 0 };
   }, point);
+}
+async function getSelectionBounds(page: Page): Promise<{ x: number; y: number; width: number; height: number }> {
+  return page.evaluate(async () => {
+    const importStore = new Function('specifier', 'return import(specifier)') as (
+      specifier: string
+    ) => Promise<{
+      useSelectionStore?: {
+        getState: () => { bounds: { x: number; y: number; width: number; height: number } | null };
+      };
+      useSelectionMovePreviewStore?: { getState: () => { offsetX: number; offsetY: number } };
+    }>;
+    const [{ useSelectionStore }, { useSelectionMovePreviewStore }] = await Promise.all([
+      importStore('/src/stores/selection.ts'),
+      importStore('/src/stores/selectionMovePreview.ts'),
+    ]);
+    const bounds = useSelectionStore?.getState().bounds;
+    if (!bounds) throw new Error('Selection bounds are unavailable');
+    const preview = useSelectionMovePreviewStore?.getState() ?? { offsetX: 0, offsetY: 0 };
+    return {
+      x: bounds.x + preview.offsetX,
+      y: bounds.y + preview.offsetY,
+      width: bounds.width,
+      height: bounds.height,
+    };
+  });
+}
+
+function expectCenterAligned(
+  bounds: { x: number; y: number; width: number; height: number },
+  expectedCenter: LogicalPoint,
+  label: string
+): void {
+  expect(bounds.x + bounds.width / 2, `${label} x center`).toBeCloseTo(expectedCenter.x, 0);
+  expect(bounds.y + bounds.height / 2, `${label} y center`).toBeCloseTo(expectedCenter.y, 0);
 }
 
 test.describe('Floating Selection Move On Large Canvas', () => {
@@ -446,7 +462,7 @@ test.describe('Floating Selection Move On Large Canvas', () => {
       await page.mouse.move(from.x, from.y);
       await page.mouse.down();
       await page.mouse.move(to.x, to.y, { steps: 6 });
-      if (index === 1) {
+      if (index === 0 || index === 2) {
         const currentDx = totalDx + delta.dx;
         const currentDy = totalDy + delta.dy;
         const [duringContent, oldProbe] = await Promise.all([
@@ -456,8 +472,14 @@ test.describe('Floating Selection Move On Large Canvas', () => {
           }),
           samplePresentedPixel(page, stablePreviewProbe),
         ]);
-        expectPixel(duringContent, RED, 'gesture 2 preview content at ants offset');
-        expectPixel(oldProbe, BLUE, 'gesture 2 preview old destination restored');
+        expectPixel(duringContent, RED, `gesture ${index + 1} preview content at ants offset`);
+        expectPixel(oldProbe, BLUE, `gesture ${index + 1} preview old destination restored`);
+        const bounds = await getSelectionBounds(page);
+        expectCenterAligned(
+          bounds,
+          { x: startCenter.x + currentDx, y: startCenter.y + currentDy },
+          `gesture ${index + 1} marching ants`
+        );
       }
       await page.mouse.up();
       totalDx += delta.dx;
@@ -511,6 +533,61 @@ test.describe('Floating Selection Move On Large Canvas', () => {
     }
   });
 
+  test('keeps off-canvas selection geometry intact when moved back from the edge', async ({ page }) => {
+    await page.setViewportSize({ width: 3200, height: 2200 });
+    await waitForAppReady(page);
+    await page.addStyleTag({
+      content: '.right-panel { display: none !important; pointer-events: none !important; }',
+    });
+    await enableMoveDiag(page);
+    await createThreeLayerDocument(page);
+    await setActiveLayerByName(page, 'move-target');
+
+    const basePath: readonly LogicalPoint[] = [
+      { x: 120, y: 620 },
+      { x: 240, y: 620 },
+      { x: 240, y: 740 },
+      { x: 120, y: 740 },
+      { x: 120, y: 620 },
+    ];
+    const startCenter = { x: 180, y: 680 };
+    await drawLasso(page, basePath);
+    await fillLayer(page, RED_HEX);
+    await page.waitForTimeout(300);
+    const initialBounds = await getSelectionBounds(page);
+
+    await page.keyboard.press('v');
+    const metrics = await getMetrics(page);
+    const firstFrom = logicalToClient(metrics, startCenter);
+    const offscreenCenter = { x: startCenter.x - 200, y: startCenter.y };
+    const firstTo = logicalToClient(metrics, offscreenCenter);
+    await page.mouse.move(firstFrom.x, firstFrom.y);
+    await page.mouse.down();
+    await page.mouse.move(firstTo.x, firstTo.y, { steps: 6 });
+    const offscreenBounds = await getSelectionBounds(page);
+    expectCenterAligned(offscreenBounds, offscreenCenter, 'off-canvas marching ants');
+    await page.mouse.up();
+    await expect.poll(() => hasFloatingMoveSession(page), { timeout: 7000 }).toBe(true);
+
+    const secondFrom = logicalToClient(metrics, offscreenCenter);
+    const secondTo = logicalToClient(metrics, startCenter);
+    await page.mouse.move(secondFrom.x, secondFrom.y);
+    await page.mouse.down();
+    await page.mouse.move(secondTo.x, secondTo.y, { steps: 6 });
+    const returnedBounds = await getSelectionBounds(page);
+    expectCenterAligned(returnedBounds, startCenter, 'returned marching ants');
+    expect(returnedBounds).toEqual(initialBounds);
+    await page.mouse.up();
+    await expect.poll(() => hasFloatingMoveSession(page), { timeout: 7000 }).toBe(true);
+
+    await page.keyboard.press('Control+D');
+    const samples = await sampleFlattenedPixels(page, [
+      { label: 'source restored after return', ...startCenter },
+      { label: 'left edge background', x: 20, y: startCenter.y },
+    ]);
+    expectPixel(samples[0]!, RED, 'source restored after return');
+    expectPixel(samples[1]!, BLUE, 'left edge background');
+  });
   test('anchors twelve independent floating sessions and undoes them one session at a time', async ({
     page,
   }, testInfo) => {
@@ -595,7 +672,8 @@ test.describe('Floating Selection Move On Large Canvas', () => {
 
     const stats = await getGpuHistoryStats(page);
     expect(stats.usedBytes).toBeLessThanOrEqual(stats.budgetBytes);
-    expect(await getHistorySnapshotModes(page)).toContain('gpu');
+    const snapshotModes = await getHistorySnapshotModes(page);
+    expect(snapshotModes).toContain('gpu');
 
     for (let undoIndex = 11; undoIndex >= 0; undoIndex -= 1) {
       await undoOneStrokeEntry(page);

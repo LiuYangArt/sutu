@@ -63,6 +63,7 @@ export const MOVE_SELECTION_PERF_EVENT_NAMES = [
   'undo-render-end',
   'redo-render-start',
   'redo-render-end',
+  'flatten-forced',
 ] as const;
 
 export type MoveSelectionPerfEventName = (typeof MOVE_SELECTION_PERF_EVENT_NAMES)[number];

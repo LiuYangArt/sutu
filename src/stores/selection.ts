@@ -3,6 +3,7 @@ import { combineMasks, traceMaskToPaths } from '@/utils/selectionAlgorithms';
 import {
   calculateBounds,
   pathToMask,
+  createMaskFromContours,
   resolveSelectionGeometryFromContours,
   resolveSelectionGeometryFromMask,
 } from './selectionGeometry';
@@ -786,20 +787,17 @@ export const useSelectionStore = create<SelectionState>()((set, get) => ({
         y: point.y + dy,
       }))
     );
-    const resolvedGeometry = resolveSelectionGeometryFromContours(
-      translatedPath,
-      docWidth,
-      docHeight
-    );
+    const selectionMask = createMaskFromContours(translatedPath, docWidth, docHeight);
+    const bounds = calculateBounds(translatedPath);
 
     set({
-      hasSelection: resolvedGeometry.hasSelection,
-      selectionMask: resolvedGeometry.selectionMask,
+      hasSelection: translatedPath.length > 0 && !!bounds,
+      selectionMask,
       selectionMaskPending: false,
       selectionMaskBuildId: state.selectionMaskBuildId + 1,
       revision: state.revision + 1,
-      selectionPath: resolvedGeometry.selectionPath,
-      bounds: resolvedGeometry.bounds,
+      selectionPath: translatedPath,
+      bounds,
       isMoving: false,
       moveStartPoint: null,
       originalPath: [],

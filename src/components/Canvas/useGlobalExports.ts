@@ -11,6 +11,8 @@ import {
 import { type BlendMode, type ResizeCanvasOptions } from '@/stores/document';
 import { CANVAS_DIRTY_TILE_SIZE } from '@/stores/canvasDirtyTiles';
 import { useSettingsStore } from '@/stores/settings';
+import { hasFloatingSelectionSession } from '@/stores/floatingSelectionSession';
+import { logMoveSelectionPerfDiag } from './moveSelectionPerfDiag';
 import { LayerRenderer } from '@/utils/layerRenderer';
 import { type M4ParityGateOptions, type M4ParityGateResult } from '@/test/m4FeatureParityGate';
 import type { KritaPressureGateResult } from '@/engine/kritaParityInput/testing/gateRunner';
@@ -103,6 +105,7 @@ interface UseGlobalExportsParams {
   exportGpuFlattenedImageData?: () => Promise<ImageData | null>;
   syncGpuLayerToCpu?: (layerId: string) => Promise<boolean>;
   syncAllGpuLayersToCpu?: () => Promise<number>;
+  finalizeFloatingSelectionSession?: (reason?: string) => void;
   startStrokeCapture?: () => boolean;
   stopStrokeCapture?: () => StrokeCaptureData | null;
   getLastStrokeCapture?: () => StrokeCaptureData | null;
@@ -267,6 +270,7 @@ export function useGlobalExports({
   exportGpuFlattenedImageData,
   syncGpuLayerToCpu,
   syncAllGpuLayersToCpu,
+  finalizeFloatingSelectionSession,
   startStrokeCapture,
   stopStrokeCapture,
   getLastStrokeCapture,
@@ -812,9 +816,24 @@ export function useGlobalExports({
       return getLayerRevision?.(layerId);
     };
 
-    // Get flattened (composited) image
-    win.__getFlattenedImageDisplayCanvas = async (): Promise<HTMLCanvasElement | undefined> => {
-      const gpuImage = await tryGpuFlattenedExportImageData('flattened');
+    const finalizeFloatingSelectionForReadback = async (): Promise<void> => {
+      if (!hasFloatingSelectionSession()) return;
+      logMoveSelectionPerfDiag('flatten-forced', { reason: 'export-readback' });
+      finalizeFloatingSelectionSession?.('export-readback');
+      await waitForAnimationFrame();
+    };
+
+    async function readFlattenedExportImageData(
+      context: 'flattened' | 'thumbnail'
+    ): Promise<ImageData | null> {
+      await finalizeFloatingSelectionForReadback();
+      return tryGpuFlattenedExportImageData(context);
+    }
+
+    async function readFlattenedCompositeCanvas(
+      context: 'flattened' | 'thumbnail'
+    ): Promise<HTMLCanvasElement | undefined> {
+      const gpuImage = await readFlattenedExportImageData(context);
       if (gpuImage) {
         return imageDataToCanvas(gpuImage) ?? undefined;
       }
@@ -823,6 +842,11 @@ export function useGlobalExports({
       if (!layerRendererRef.current) return undefined;
       const compositeCanvas = layerRendererRef.current.composite();
       return cloneCanvasElement(compositeCanvas) ?? compositeCanvas;
+    }
+
+    // Get flattened (composited) image
+    win.__getFlattenedImageDisplayCanvas = async (): Promise<HTMLCanvasElement | undefined> => {
+      return readFlattenedCompositeCanvas('flattened');
     };
 
     win.__getFlattenedImageDisplayUrl = async (): Promise<string | undefined> => {
@@ -832,46 +856,23 @@ export function useGlobalExports({
     };
 
     win.__getFlattenedImage = async (): Promise<string | undefined> => {
-      const gpuImage = await tryGpuFlattenedExportImageData('flattened');
-      if (gpuImage) {
-        return imageDataToDataUrl(gpuImage);
-      }
-
-      await syncAllGpuLayersToCpu?.();
-      if (!layerRendererRef.current) return undefined;
-      const compositeCanvas = layerRendererRef.current.composite();
-      return compositeCanvas.toDataURL('image/png');
+      const compositeCanvas = await readFlattenedCompositeCanvas('flattened');
+      return compositeCanvas?.toDataURL('image/png');
     };
 
     win.__getFlattenedImageBytes = async (): Promise<number[] | undefined> => {
-      const gpuImage = await tryGpuFlattenedExportImageData('flattened');
-      if (gpuImage) {
-        const bytes = await encodeImageDataToPngBytes(gpuImage);
-        return bytes ? Array.from(bytes) : undefined;
-      }
-
-      await syncAllGpuLayersToCpu?.();
-      if (!layerRendererRef.current) return undefined;
-      const compositeCanvas = layerRendererRef.current.composite();
+      const compositeCanvas = await readFlattenedCompositeCanvas('flattened');
+      if (!compositeCanvas) return undefined;
       const bytes = await canvasToPngBytes(compositeCanvas);
       return bytes ? Array.from(bytes) : undefined;
     };
 
     // Get thumbnail (256x256)
     win.__getFlattenedImageDataRaw = async (): Promise<ImageData | null> =>
-      tryGpuFlattenedExportImageData('flattened');
-    win.__getThumbnail = async (): Promise<string | undefined> => {
-      let compositeCanvas: HTMLCanvasElement | null = null;
-      const gpuImage = await tryGpuFlattenedExportImageData('thumbnail');
-      if (gpuImage) {
-        compositeCanvas = imageDataToCanvas(gpuImage);
-      }
+      readFlattenedExportImageData('flattened');
 
-      if (!compositeCanvas) {
-        await syncAllGpuLayersToCpu?.();
-        if (!layerRendererRef.current) return undefined;
-        compositeCanvas = layerRendererRef.current.composite();
-      }
+    win.__getThumbnail = async (): Promise<string | undefined> => {
+      const compositeCanvas = await readFlattenedCompositeCanvas('thumbnail');
       if (!compositeCanvas) return undefined;
 
       const thumbCanvas = renderThumbnailCanvas(compositeCanvas);
@@ -881,17 +882,7 @@ export function useGlobalExports({
     };
 
     win.__getThumbnailBytes = async (): Promise<number[] | undefined> => {
-      let compositeCanvas: HTMLCanvasElement | null = null;
-      const gpuImage = await tryGpuFlattenedExportImageData('thumbnail');
-      if (gpuImage) {
-        compositeCanvas = imageDataToCanvas(gpuImage);
-      }
-
-      if (!compositeCanvas) {
-        await syncAllGpuLayersToCpu?.();
-        if (!layerRendererRef.current) return undefined;
-        compositeCanvas = layerRendererRef.current.composite();
-      }
+      const compositeCanvas = await readFlattenedCompositeCanvas('thumbnail');
       if (!compositeCanvas) return undefined;
 
       const thumbCanvas = renderThumbnailCanvas(compositeCanvas);
@@ -998,6 +989,7 @@ export function useGlobalExports({
     exportGpuFlattenedImageData,
     syncGpuLayerToCpu,
     syncAllGpuLayersToCpu,
+    finalizeFloatingSelectionSession,
     startStrokeCapture,
     stopStrokeCapture,
     getLastStrokeCapture,

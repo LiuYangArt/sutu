@@ -475,7 +475,7 @@ function App() {
     // Cleanup only on actual unmount (App never unmounts in normal use)
     return () => {
       if (tabletInitializedRef.current) {
-        cleanupTablet();
+        void cleanupTablet();
         tabletInitializedRef.current = false;
       }
     };

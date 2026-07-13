@@ -261,7 +261,7 @@ function clipContoursToDocument(
     .filter((path) => path.length >= 3);
 }
 
-function createMaskFromContours(
+export function createMaskFromContours(
   contours: SelectionGeometryPoint[][],
   width: number,
   height: number

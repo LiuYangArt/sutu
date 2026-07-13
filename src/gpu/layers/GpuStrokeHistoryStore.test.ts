@@ -165,6 +165,35 @@ describe('GpuStrokeHistoryStore', () => {
     expect(store.getStats().activeStrokeCount).toBe(0);
     expect(store.getStats().fallbackCount).toBe(1);
   });
+  it('evicts committed entries from oldest to newest when undo history is pruned', () => {
+    ensureGpuTextureUsageGlobal();
+    const { device, textures } = createMockDevice();
+    const encoder = createMockEncoder();
+    const layerTexture = createMockTexture() as unknown as GPUTexture;
+    const store = new GpuStrokeHistoryStore({
+      device,
+      tileSize: 16,
+      layerFormat: 'rgba8unorm',
+      budgetBytes: 8192,
+    });
+
+    for (let index = 0; index < 3; index += 1) {
+      const entryId = `entry-${index}`;
+      expect(store.beginStroke(entryId, 'layer-1')).toBe('gpu');
+      store.captureBeforeTile(entryId, encoder, 'layer-1', { x: index, y: 0 }, layerTexture);
+      store.captureAfterTile(entryId, encoder, 'layer-1', { x: index, y: 0 }, layerTexture);
+      store.finalizeStroke(entryId);
+    }
+
+    expect(store.pruneExcept(new Set(['entry-1', 'entry-2']))).toBe(1);
+    expect(store.apply('entry-0', 'undo')).toBeNull();
+    expect(store.apply('entry-1', 'undo')).not.toBeNull();
+    expect(store.apply('entry-2', 'undo')).not.toBeNull();
+    expect(textures[0]?.destroy).toHaveBeenCalledTimes(1);
+    expect(textures[1]?.destroy).toHaveBeenCalledTimes(1);
+    expect(textures[2]?.destroy).not.toHaveBeenCalled();
+    expect(textures[3]?.destroy).not.toHaveBeenCalled();
+  });
 
   it('discards an active stroke and releases captured textures', () => {
     ensureGpuTextureUsageGlobal();

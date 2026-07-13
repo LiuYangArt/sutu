@@ -757,8 +757,8 @@ test.describe('Move Tool', () => {
 
     const reference: SampledPixel[] = [
       { label: 'original source hole', x: 62, y: 52, r: 0, g: 0, b: 0, a: 0 },
-      { label: 'first move cleared by later move', x: 96, y: 56, r: 0, g: 0, b: 0, a: 0 },
-      { label: 'second move cleared by later move', x: 104, y: 70, r: 0, g: 0, b: 0, a: 0 },
+      { label: 'first move background restored', x: 96, y: 56, ...MOVE_REGRESSION_BLUE },
+      { label: 'second move background restored', x: 104, y: 70, ...MOVE_REGRESSION_BLUE },
       { label: 'final moved content', x: 136, y: 94, ...MOVE_REGRESSION_RED },
       { label: 'outside selection unchanged', x: 24, y: 24, ...MOVE_REGRESSION_BLUE },
     ];
@@ -775,7 +775,6 @@ test.describe('Move Tool', () => {
       { dx: moves[2]!.dx - moves[1]!.dx, dy: moves[2]!.dy - moves[1]!.dy }
     );
     await anchorFloatingMove(page);
-    console.log('DEBUG final', await sampleFlattenedPixels(page, reference));
 
     await waitForSamplesToMatchReference(page, reference);
   });

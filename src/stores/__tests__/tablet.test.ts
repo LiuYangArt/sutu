@@ -62,7 +62,7 @@ describe('tablet store proximity leave handling', () => {
         if (channel === 'tablet-event-v3') {
           tabletEventListener = handler;
         }
-        return () => undefined;
+        return vi.fn();
       }
     );
 
@@ -176,5 +176,42 @@ describe('tablet store proximity leave handling', () => {
     expect(tabletModule.getPointBufferEpoch()).toBe(epochBeforeLeave);
     expect(tabletModule.useTabletStore.getState().nativeIngressTick).toBe(tickBeforeLeave + 1);
     expect(tabletModule.useTabletStore.getState().currentPoint).toBeNull();
+  });
+
+  it('unregisters frontend listeners before stopping the native tablet stream', async () => {
+    const order: string[] = [];
+    listenMock.mockImplementation(
+      async (channel: string, handler: (event: { payload: unknown }) => void) => {
+        if (channel === 'tablet-event-v3') {
+          tabletEventListener = handler;
+        }
+        return vi.fn(() => {
+          order.push(`unlisten:${channel}`);
+        });
+      }
+    );
+    invokeMock.mockImplementation(async (command: string) => {
+      order.push(`invoke:${command}`);
+      if (command === 'get_tablet_status' || command === 'init_tablet') {
+        return STATUS_RESPONSE;
+      }
+      return undefined;
+    });
+
+    await tabletModule.useTabletStore.getState().start();
+    expect(tabletModule.useTabletStore.getState().isStreaming).toBe(true);
+
+    order.length = 0;
+    invokeMock.mockClear();
+    await tabletModule.useTabletStore.getState().stop();
+
+    expect(order).toEqual([
+      'unlisten:tablet-event-v3',
+      'unlisten:tablet-emitter-metrics-v1',
+      'invoke:stop_tablet',
+    ]);
+    expect(invokeMock).toHaveBeenLastCalledWith('stop_tablet');
+    expect(tabletModule.useTabletStore.getState().unlisten).toBeNull();
+    expect(tabletModule.useTabletStore.getState().isStreaming).toBe(false);
   });
 });

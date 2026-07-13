@@ -55,7 +55,9 @@ export function TabletPanel() {
 
   // Cleanup on unmount
   useEffect(() => {
-    return () => cleanup();
+    return () => {
+      void cleanup();
+    };
   }, [cleanup]);
 
   const handleInit = async () => {
