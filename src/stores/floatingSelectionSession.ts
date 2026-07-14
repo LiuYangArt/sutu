@@ -1,3 +1,4 @@
+import { moveSessionMachine } from '@/components/Canvas/moveTool/moveSessionMachine';
 import type { TransformBounds } from '@/types/transform';
 import type { SelectionSnapshot } from '@/stores/selection';
 
@@ -74,6 +75,7 @@ interface MutableFloatingSelectionSession {
 }
 
 let currentSession: MutableFloatingSelectionSession | null = null;
+let moveSessionProjectionCache: MutableFloatingSelectionSession | null = null;
 
 function createSessionId(): string {
   const random = Math.random().toString(36).slice(2, 10);
@@ -99,10 +101,115 @@ function logLifecycle(event: 'create' | 'bind' | 'finalize' | 'invalidate', deta
   console.debug('[FloatingSelectionSession]', { event, ...detail });
 }
 
+function syncMoveProjectionCache(projection: {
+  sessionId: string;
+  layerId: string;
+  sourceBounds: TransformBounds;
+  localMask: ImageData;
+  floatingCanvas: HTMLCanvasElement;
+  baseCanvas: HTMLCanvasElement;
+  sourceId: string | null;
+  offsetX: number;
+  offsetY: number;
+  canvasWidth: number;
+  canvasHeight: number;
+  revision: number;
+  historyEntryId: string | null;
+  historySnapshotMode: 'gpu' | 'cpu';
+  cpuBeforeImage: ImageData | null;
+  selectionBefore?: SelectionSnapshot;
+  status: FloatingSelectionSessionStatus;
+}): Readonly<FloatingSelectionSession> {
+  const next: MutableFloatingSelectionSession = moveSessionProjectionCache ?? {
+    sessionId: projection.sessionId,
+    layerId: projection.layerId,
+    ownerTool: 'move',
+    sourceBounds: projection.sourceBounds,
+    mask: projection.localMask,
+    floatingCanvas: projection.floatingCanvas,
+    baseCanvas: projection.baseCanvas,
+    sourceId: projection.sourceId,
+    offsetX: projection.offsetX,
+    offsetY: projection.offsetY,
+    canvasWidth: projection.canvasWidth,
+    canvasHeight: projection.canvasHeight,
+    revision: projection.revision,
+    historyEntryId: projection.historyEntryId,
+    historySnapshotMode: projection.historySnapshotMode,
+    cpuBeforeImage: projection.cpuBeforeImage,
+    selectionBefore: projection.selectionBefore,
+    status: projection.status,
+  };
+  next.sessionId = projection.sessionId;
+  next.layerId = projection.layerId;
+  next.ownerTool = 'move';
+  next.sourceBounds = projection.sourceBounds;
+  next.mask = projection.localMask;
+  next.floatingCanvas = projection.floatingCanvas;
+  next.baseCanvas = projection.baseCanvas;
+  next.sourceId = projection.sourceId;
+  next.offsetX = projection.offsetX;
+  next.offsetY = projection.offsetY;
+  next.canvasWidth = projection.canvasWidth;
+  next.canvasHeight = projection.canvasHeight;
+  next.revision = projection.revision;
+  next.historyEntryId = projection.historyEntryId;
+  next.historySnapshotMode = projection.historySnapshotMode;
+  next.cpuBeforeImage = projection.cpuBeforeImage;
+  next.selectionBefore = projection.selectionBefore;
+  next.status = projection.status;
+  moveSessionProjectionCache = next;
+  return next;
+}
+
+function createMoveProjection(
+  args: UpsertFloatingSelectionSessionArgs
+): Readonly<FloatingSelectionSession> {
+  const sessionId = args.sessionId ?? createSessionId();
+  const projection = moveSessionMachine.upsertFloating({
+    sessionId,
+    layerId: args.layerId,
+    sourceBounds: args.sourceBounds,
+    localMask: args.mask,
+    floatingCanvas: args.floatingCanvas,
+    baseCanvas: args.baseCanvas ?? args.floatingCanvas,
+    gpuSourceId: args.sourceId ?? null,
+    historyEntryId: args.historyEntryId ?? null,
+    historySnapshotMode: args.historySnapshotMode ?? 'gpu',
+    cpuBeforeImage: args.cpuBeforeImage ?? null,
+    selectionBefore: args.selectionBefore,
+    accumulatedOffset: { dx: args.offsetX, dy: args.offsetY },
+    canvasWidth: args.canvasWidth,
+    canvasHeight: args.canvasHeight,
+    revision: args.revision,
+  });
+  return syncMoveProjectionCache(projection);
+}
+
+function peekMoveProjection(): Readonly<FloatingSelectionSession> | null {
+  const projection = moveSessionMachine.getProjection();
+  if (!projection) return null;
+  return syncMoveProjectionCache(projection);
+}
+
 export function upsertFloatingSelectionSession(
   args: UpsertFloatingSelectionSessionArgs
 ): Readonly<FloatingSelectionSession> {
   validateLocalOwner(args);
+  if (args.ownerTool === 'move') {
+    currentSession = null;
+    const next = createMoveProjection(args);
+    logLifecycle('create', {
+      sessionId: next.sessionId,
+      layerId: next.layerId,
+      ownerTool: next.ownerTool,
+      revision: next.revision,
+    });
+    return next;
+  }
+
+  moveSessionMachine.clear('transform-session-created');
+  moveSessionProjectionCache = null;
   const next: MutableFloatingSelectionSession = {
     sessionId: args.sessionId ?? createSessionId(),
     layerId: args.layerId,
@@ -136,57 +243,105 @@ export function upsertFloatingSelectionSession(
 export function bindFloatingSelectionSession(
   binding: FloatingSelectionSessionBinding
 ): Readonly<FloatingSelectionSession> | null {
-  if (!currentSession || currentSession.status !== 'active') return null;
+  const session = currentSession ?? peekMoveProjection();
+  if (!session || session.status !== 'active') return null;
   if (
-    currentSession.sessionId !== binding.sessionId ||
-    currentSession.layerId !== binding.layerId ||
-    currentSession.revision !== binding.revision
+    session.sessionId !== binding.sessionId ||
+    session.layerId !== binding.layerId ||
+    session.revision !== binding.revision
   ) {
     return null;
   }
   logLifecycle('bind', binding);
-  return currentSession;
+  return session;
 }
 
 export function hasFloatingSelectionSession(): boolean {
-  return currentSession?.status === 'active';
+  return currentSession?.status === 'active' || moveSessionMachine.hasActiveFloating();
 }
 
 export function finalizeFloatingSelectionSession(
   reason: string = 'external'
 ): Readonly<FloatingSelectionSession> | null {
-  if (!currentSession || currentSession.status !== 'active') return null;
-  const finalizing = currentSession;
-  finalizing.status = 'finalizing';
+  if (currentSession?.status === 'active') {
+    const finalizing = currentSession;
+    finalizing.status = 'finalizing';
+    logLifecycle('finalize', {
+      sessionId: finalizing.sessionId,
+      layerId: finalizing.layerId,
+      reason,
+    });
+    return finalizing;
+  }
+
+  const finalized = moveSessionMachine.beginAnchoring(reason);
+  if (!finalized) return null;
   logLifecycle('finalize', {
-    sessionId: finalizing.sessionId,
-    layerId: finalizing.layerId,
+    sessionId: finalized.sessionId,
+    layerId: finalized.layerId,
     reason,
   });
-  return finalizing;
+  return peekMoveProjection();
 }
 
 export function closeFinalizedFloatingSelectionSession(sessionId: string): boolean {
-  if (!currentSession || currentSession.sessionId !== sessionId) return false;
-  if (currentSession.status !== 'finalizing') return false;
-  currentSession.status = 'closed';
-  currentSession = null;
-  return true;
+  if (currentSession?.sessionId === sessionId) {
+    if (currentSession.status !== 'finalizing') return false;
+    currentSession.status = 'closed';
+    currentSession = null;
+    return true;
+  }
+  const closed = moveSessionMachine.closeAnchored(sessionId);
+  if (closed) {
+    moveSessionProjectionCache = null;
+  }
+  return closed;
 }
 
 export function invalidateFloatingSelectionSession(
   reason: string = 'external'
 ): Readonly<FloatingSelectionSession> | null {
-  if (!currentSession) return null;
-  const closing = currentSession;
-  closing.status = 'closed';
-  currentSession = null;
-  logLifecycle('invalidate', {
+  if (currentSession) {
+    const closing = currentSession;
+    closing.status = 'closed';
+    currentSession = null;
+    logLifecycle('invalidate', {
+      sessionId: closing.sessionId,
+      layerId: closing.layerId,
+      reason,
+    });
+    return closing;
+  }
+
+  const closing = moveSessionMachine.invalidate(reason);
+  if (!closing) return null;
+  const session: Readonly<FloatingSelectionSession> = {
     sessionId: closing.sessionId,
     layerId: closing.layerId,
+    ownerTool: 'move',
+    sourceBounds: closing.sourceBounds,
+    mask: closing.localMask,
+    floatingCanvas: closing.floatingCanvas,
+    baseCanvas: closing.baseCanvas,
+    sourceId: closing.sourceId,
+    offsetX: closing.offsetX,
+    offsetY: closing.offsetY,
+    canvasWidth: closing.canvasWidth,
+    canvasHeight: closing.canvasHeight,
+    revision: closing.revision,
+    historyEntryId: closing.historyEntryId,
+    historySnapshotMode: closing.historySnapshotMode,
+    cpuBeforeImage: closing.cpuBeforeImage,
+    selectionBefore: closing.selectionBefore,
+    status: 'closed',
+  };
+  logLifecycle('invalidate', {
+    sessionId: session.sessionId,
+    layerId: session.layerId,
     reason,
   });
-  return closing;
+  moveSessionProjectionCache = null;
+  return session;
 }
 
 export function clearFloatingSelectionSession(
@@ -198,8 +353,10 @@ export function clearFloatingSelectionSession(
     discardHistoryEntry?.(closing.historyEntryId);
     closing.historyEntryId = null;
   }
+  moveSessionMachine.clear('clear-floating-selection-session', { discardHistoryEntry });
+  moveSessionProjectionCache = null;
 }
 
 export function peekFloatingSelectionSession(): Readonly<FloatingSelectionSession> | null {
-  return currentSession;
+  return currentSession ?? peekMoveProjection();
 }

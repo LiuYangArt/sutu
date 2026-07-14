@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type MutableRefObject } from 'react';
+import { registerCanvasMutationGuard } from '@/stores/canvasMutationGuard';
 import { useSelectionStore, type SelectionPoint } from '@/stores/selection';
 import type { PendingSelectionAutoFillPreview } from './shared';
 
@@ -55,6 +56,12 @@ export function useCanvasSelectionRuntime({
       delete window.__canvasBeforeLayerMutation;
     };
   }, [onBeforeLayerMutation, onBeforeSelectionMutation]);
+
+  useEffect(() => {
+    return registerCanvasMutationGuard((_kind, reason) => {
+      finalizeFloatingSessionIfNeeded(reason);
+    });
+  }, [finalizeFloatingSessionIfNeeded]);
 
   useEffect(() => {
     const handleWindowBlur = () => onBeforeCanvasMutation('window-blur');

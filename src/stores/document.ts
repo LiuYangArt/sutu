@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { immer } from 'zustand/middleware/immer';
+import { guardCanvasMutation } from './canvasMutationGuard';
 import { resetCanvasDirtyTiles } from './canvasDirtyTiles';
 
 // Types
@@ -211,6 +212,7 @@ export const useDocumentStore = create<DocumentState>()(
     ...initialState,
 
     initDocument: (config) => {
+      guardCanvasMutation('init-document');
       resetCanvasDirtyTiles();
       set((state) => {
         state.width = config.width;
@@ -268,11 +270,13 @@ export const useDocumentStore = create<DocumentState>()(
     },
 
     reset: () => {
+      guardCanvasMutation('reset-document');
       resetCanvasDirtyTiles();
       set(initialState);
     },
 
     resizeCanvas: (options) => {
+      guardCanvasMutation('resize-canvas');
       const win = window as Window & {
         __canvasResize?: (opts: ResizeCanvasOptions) => void;
       };
@@ -283,7 +287,8 @@ export const useDocumentStore = create<DocumentState>()(
       set((state) => {
         state.metadata.documentKind = documentKind;
       }),
-    addLayer: (config) =>
+    addLayer: (config) => {
+      guardCanvasMutation('add-layer');
       set((state) => {
         const newLayer: Layer = {
           id: generateId(),
@@ -306,9 +311,11 @@ export const useDocumentStore = create<DocumentState>()(
         }
         state.pendingHistoryLayerAdds.push(newLayer.id);
         state.isDirty = true;
-      }),
+      });
+    },
 
-    removeLayer: (id) =>
+    removeLayer: (id) => {
+      guardCanvasMutation('remove-layer');
       set((state) => {
         const index = state.layers.findIndex((l) => l.id === id);
         if (index === -1 || state.layerSwitchLockedLayerId === id) return;
@@ -348,9 +355,11 @@ export const useDocumentStore = create<DocumentState>()(
         }
 
         state.isDirty = true;
-      }),
+      });
+    },
 
     duplicateLayer: (id) => {
+      guardCanvasMutation('duplicate-layer');
       let newLayerId: string | null = null;
       set((state) => {
         const original = state.layers.find((layer) => layer.id === id);
@@ -380,14 +389,17 @@ export const useDocumentStore = create<DocumentState>()(
       return newLayerId;
     },
 
-    setActiveLayer: (id) =>
+    setActiveLayer: (id) => {
+      guardCanvasMutation('active-layer-changed');
       set((state) => {
         const exists = state.layers.some((layer) => layer.id === id);
         if (!exists || isLayerSwitchLocked(state.layerSwitchLockedLayerId, id)) return;
         selectSingleLayer(state, id);
-      }),
+      });
+    },
 
-    setLayerSelection: (ids, activeId, anchorId) =>
+    setLayerSelection: (ids, activeId, anchorId) => {
+      guardCanvasMutation('layer-selection-changed');
       set((state) => {
         const existingIds = Array.from(
           new Set(ids.filter((id) => state.layers.some((layer) => layer.id === id)))
@@ -433,16 +445,20 @@ export const useDocumentStore = create<DocumentState>()(
         state.selectedLayerIds = existingIds;
         state.activeLayerId = safeActive;
         state.layerSelectionAnchorId = safeAnchor;
-      }),
+      });
+    },
 
-    clearLayerSelection: () =>
+    clearLayerSelection: () => {
+      guardCanvasMutation('layer-selection-cleared');
       set((state) => {
         if (state.layerSwitchLockedLayerId) return;
         state.selectedLayerIds = [];
         state.layerSelectionAnchorId = null;
-      }),
+      });
+    },
 
-    setLayerSwitchLockedLayerId: (id) =>
+    setLayerSwitchLockedLayerId: (id) => {
+      guardCanvasMutation('layer-switch-lock-changed');
       set((state) => {
         if (id === null) {
           state.layerSwitchLockedLayerId = null;
@@ -452,52 +468,63 @@ export const useDocumentStore = create<DocumentState>()(
         if (!exists) return;
         state.layerSwitchLockedLayerId = id;
         selectSingleLayer(state, id);
-      }),
+      });
+    },
 
-    toggleLayerVisibility: (id) =>
+    toggleLayerVisibility: (id) => {
+      guardCanvasMutation('layer-visibility-changed');
       set((state) => {
         const layer = state.layers.find((l) => l.id === id);
         if (layer) {
           layer.visible = !layer.visible;
           state.isDirty = true;
         }
-      }),
+      });
+    },
 
-    toggleLayerLock: (id) =>
+    toggleLayerLock: (id) => {
+      guardCanvasMutation('layer-lock-changed');
       set((state) => {
         const layer = state.layers.find((l) => l.id === id);
         if (layer) {
           layer.locked = !layer.locked;
           state.isDirty = true;
         }
-      }),
+      });
+    },
 
-    setLayerOpacity: (id, opacity) =>
+    setLayerOpacity: (id, opacity) => {
+      guardCanvasMutation('layer-opacity-changed');
       set((state) => {
         const layer = state.layers.find((l) => l.id === id);
         if (layer) {
           layer.opacity = Math.max(0, Math.min(100, opacity));
           state.isDirty = true;
         }
-      }),
+      });
+    },
 
-    setLayerBlendMode: (id, blendMode) =>
+    setLayerBlendMode: (id, blendMode) => {
+      guardCanvasMutation('layer-blend-mode-changed');
       set((state) => {
         const layer = state.layers.find((l) => l.id === id);
         if (layer) {
           layer.blendMode = blendMode;
           state.isDirty = true;
         }
-      }),
+      });
+    },
 
-    renameLayer: (id, name) =>
+    renameLayer: (id, name) => {
+      guardCanvasMutation('layer-renamed');
       set((state) => {
         const layer = state.layers.find((l) => l.id === id);
         if (layer) {
           layer.name = name;
           state.isDirty = true;
         }
-      }),
+      });
+    },
 
     updateLayerThumbnail: (id, thumbnail) =>
       set((state) => {
@@ -507,7 +534,8 @@ export const useDocumentStore = create<DocumentState>()(
         }
       }),
 
-    moveLayer: (id, toIndex) =>
+    moveLayer: (id, toIndex) => {
+      guardCanvasMutation('move-layer');
       set((state) => {
         const fromIndex = state.layers.findIndex((l) => l.id === id);
         if (fromIndex === -1 || fromIndex === toIndex) return;
@@ -517,9 +545,11 @@ export const useDocumentStore = create<DocumentState>()(
           state.layers.splice(toIndex, 0, layer);
           state.isDirty = true;
         }
-      }),
+      });
+    },
 
-    moveLayers: (ids, toIndex) =>
+    moveLayers: (ids, toIndex) => {
+      guardCanvasMutation('move-layers');
       set((state) => {
         const uniqueIds = Array.from(
           new Set(ids.filter((id) => state.layers.some((layer) => layer.id === id)))
@@ -552,7 +582,8 @@ export const useDocumentStore = create<DocumentState>()(
         remainingLayers.splice(insertIndex, 0, ...movingLayers);
         state.layers = remainingLayers;
         state.isDirty = true;
-      }),
+      });
+    },
 
     // File management actions
     setFilePath: (path, format) =>
@@ -573,10 +604,12 @@ export const useDocumentStore = create<DocumentState>()(
       });
     },
 
-    markDirty: () =>
+    markDirty: () => {
+      guardCanvasMutation('mark-dirty');
       set((state) => {
         state.isDirty = true;
-      }),
+      });
+    },
 
     consumePendingHistoryLayerAdd: (id) => {
       const idx = get().pendingHistoryLayerAdds.indexOf(id);

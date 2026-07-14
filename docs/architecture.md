@@ -18,14 +18,14 @@
 
 ## 2. 技术栈选型
 
-| 层级         | 技术选型               | 选型理由                                 |
-| ------------ | ---------------------- | ---------------------------------------- |
-| **应用框架** | Tauri 2.x              | Rust 后端 + Web 前端，兼顾性能与开发效率 |
-| **前端框架** | React 18 + TypeScript  | 生态成熟，组件化开发                     |
-| **渲染引擎** | WebGPU                 | 现代 GPU API，接近原生性能               |
-| **输入采集** | WinTab + MacNative + PointerEvent  | 平台原生后端优先提供低延迟输入，PointerEvent 负责跨平台兜底 |
-| **笔刷计算** | Rust (可选编译为 WASM) | 高性能计算，零 GC 开销                   |
-| **文件格式** | psd crate + 自定义格式 | PSD 兼容 + 高效内部格式                  |
+| 层级         | 技术选型                          | 选型理由                                                    |
+| ------------ | --------------------------------- | ----------------------------------------------------------- |
+| **应用框架** | Tauri 2.x                         | Rust 后端 + Web 前端，兼顾性能与开发效率                    |
+| **前端框架** | React 18 + TypeScript             | 生态成熟，组件化开发                                        |
+| **渲染引擎** | WebGPU                            | 现代 GPU API，接近原生性能                                  |
+| **输入采集** | WinTab + MacNative + PointerEvent | 平台原生后端优先提供低延迟输入，PointerEvent 负责跨平台兜底 |
+| **笔刷计算** | Rust (可选编译为 WASM)            | 高性能计算，零 GC 开销                                      |
+| **文件格式** | psd crate + 自定义格式            | PSD 兼容 + 高效内部格式                                     |
 
 ---
 
@@ -244,6 +244,17 @@ Canvas/
 2. **图层缓存**: 未修改的图层组合结果缓存
 3. **双缓冲**: 预览层使用独立缓冲，避免闪烁
 
+### 4.2.1 移动会话状态机 (MoveSessionMachine)
+
+移动选区的浮动状态由 `src/components/Canvas/moveTool/moveSessionMachine.ts` 托管。机器显式维护 `idle / preparing / floating / dragging / anchoring` 状态，非法迁移直接抛错，避免多处 ref/store 各自推断生命周期。
+
+核心约束：
+
+- `gpuSourceId`、`historyEntryId`、CPU snapshot、局部 mask、初始 bounds 与累计 offset 归机器所有。
+- `floatingSelectionSession` 只保留对机器状态的投影，用于 Move 与 Free Transform 互操作。
+- `selectionMovePreview` 只表示当前手势的临时 UI 偏移；GPU overlay 与浮动会话持久偏移从机器/投影读取。
+- `canvasMutationGuard` 下沉到 document/selection store，运行时由 `useCanvasSelectionRuntime` 注册 anchor 回调；机器内部提交通过 bypass 避免自拦截。
+
 ### 4.3 图层系统 (Layer Manager)
 
 ```typescript
@@ -449,12 +460,12 @@ interface InputStateEvent {
 
 ## 9. 风险与缓解
 
-| 风险                        | 影响             | 缓解策略                 |
-| --------------------------- | ---------------- | ------------------------ |
-| WebGPU 兼容性               | 部分老显卡不支持 | 提供 WebGL2 降级方案     |
+| 风险                        | 影响             | 缓解策略                   |
+| --------------------------- | ---------------- | -------------------------- |
+| WebGPU 兼容性               | 部分老显卡不支持 | 提供 WebGL2 降级方案       |
 | WinTab 驱动或设备兼容性问题 | 输入失效         | 自动回退 PointerEvent 方案 |
-| PSD 格式复杂性              | 导入/导出不完整  | 渐进式支持，明确功能边界 |
-| 大画布内存压力              | OOM 崩溃         | 分块加载 + 内存监控告警  |
+| PSD 格式复杂性              | 导入/导出不完整  | 渐进式支持，明确功能边界   |
+| 大画布内存压力              | OOM 崩溃         | 分块加载 + 内存监控告警    |
 
 ---
 

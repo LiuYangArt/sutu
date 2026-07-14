@@ -57,6 +57,7 @@ export interface PrepareMoveSelectionGpuPreviewParams {
   historyEntryId?: string | null;
   historySnapshotMode?: 'gpu' | 'cpu';
   cpuBeforeImage?: ImageData | null;
+  reuseSourceHasActiveHistory?: boolean;
 }
 
 export interface RenderMoveSelectionGpuPreviewParams {
@@ -268,11 +269,13 @@ export function useCanvasGpuMovePreviewPipeline({
       try {
         const activeLayerHasPendingGpuCpuSync =
           hasPendingGpuCpuSyncTiles?.(params.layerId) ?? false;
+        const reuseSourceHasActiveHistory =
+          params.reuseSourceHasActiveHistory === true ||
+          isGpuMoveHistoryEntryActive(historyStore, entryId, params.layerId);
         const shouldSyncActiveLayerFromBase =
           params.baseLayerCanvas &&
           !activeLayerHasPendingGpuCpuSync &&
-          (shouldCutInitialHole ||
-            !isGpuMoveHistoryEntryActive(historyStore, entryId, params.layerId));
+          (shouldCutInitialHole || !reuseSourceHasActiveHistory);
 
         if (params.baseLayerCanvas) {
           const activeLayer = getVisibleGpuRenderableLayers().find(

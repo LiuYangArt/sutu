@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { guardSelectionMutation } from './canvasMutationGuard';
 import { combineMasks, traceMaskToPaths } from '@/utils/selectionAlgorithms';
 import {
   calculateBounds,
@@ -446,12 +447,14 @@ export const useSelectionStore = create<SelectionState>()((set, get) => ({
   setLassoMode: (mode) => set({ lassoMode: mode }),
   setSelectionShape: (shape) => set({ selectionShape: shape }),
 
-  beginSelection: (startPoint) =>
+  beginSelection: (startPoint) => {
+    guardSelectionMutation('begin-selection');
     set({
       isCreating: true,
       creationPoints: startPoint ? [startPoint] : [],
       creationStart: startPoint ?? null,
-    }),
+    });
+  },
 
   addCreationPoint: (point) =>
     set((state) => ({
@@ -474,6 +477,7 @@ export const useSelectionStore = create<SelectionState>()((set, get) => ({
     })),
 
   commitSelection: (documentWidth, documentHeight) => {
+    guardSelectionMutation('commit-selection');
     const state = get();
     const path = state.creationPoints.map((point) => ({ ...point }));
 
@@ -604,7 +608,8 @@ export const useSelectionStore = create<SelectionState>()((set, get) => ({
     })();
   },
 
-  cancelSelection: () =>
+  cancelSelection: () => {
+    guardSelectionMutation('cancel-selection');
     set((state) => ({
       isCreating: false,
       creationPoints: [],
@@ -613,9 +618,11 @@ export const useSelectionStore = create<SelectionState>()((set, get) => ({
       selectionMaskPending: false,
       selectionMaskBuildId: state.selectionMaskBuildId + 1,
       revision: state.revision + 1,
-    })),
+    }));
+  },
 
   selectAll: (width, height) => {
+    guardSelectionMutation('select-all');
     const path = createRectPath({ x: 0, y: 0 }, { x: width, y: height });
     const mask = pathToMask(path, width, height);
 
@@ -631,7 +638,8 @@ export const useSelectionStore = create<SelectionState>()((set, get) => ({
     });
   },
 
-  deselectAll: () =>
+  deselectAll: () => {
+    guardSelectionMutation('deselect-all');
     set((state) => ({
       hasSelection: false,
       selectionMask: null,
@@ -649,9 +657,11 @@ export const useSelectionStore = create<SelectionState>()((set, get) => ({
       moveStartPoint: null,
       originalPath: [],
       originalBounds: null,
-    })),
+    }));
+  },
 
   invertSelection: (width, height) => {
+    guardSelectionMutation('invert-selection');
     const state = get();
     if (!state.selectionMask) return;
 
@@ -776,6 +786,7 @@ export const useSelectionStore = create<SelectionState>()((set, get) => ({
   },
 
   commitMoveByOffset: (dx, dy, docWidth, docHeight) => {
+    guardSelectionMutation('commit-selection-move');
     const state = get();
     if (!state.hasSelection) return;
 
@@ -831,6 +842,7 @@ export const useSelectionStore = create<SelectionState>()((set, get) => ({
   },
 
   applySnapshot: (snapshot) => {
+    guardSelectionMutation('apply-selection-snapshot');
     const hasSelection = snapshot?.hasSelection ?? false;
     set({
       hasSelection,

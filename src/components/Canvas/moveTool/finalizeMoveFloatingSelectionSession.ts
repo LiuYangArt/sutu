@@ -3,6 +3,10 @@ import {
   finalizeFloatingSelectionSession as finalizeFloatingSelectionSessionStore,
   invalidateFloatingSelectionSession,
 } from '@/stores/floatingSelectionSession';
+import {
+  withCanvasMutationGuardBypass,
+  withSelectionMutationGuardBypass,
+} from '@/stores/canvasMutationGuard';
 import { useDocumentStore } from '@/stores/document';
 import { useHistoryStore } from '@/stores/history';
 import { useSelectionMovePreviewStore } from '@/stores/selectionMovePreview';
@@ -62,7 +66,9 @@ export function cancelMoveFloatingSelectionSession<
     setSession(null);
     clearPreviewRaf();
     session.cancelled = true;
-    useSelectionStore.getState().cancelMove();
+    withSelectionMutationGuardBypass(() => {
+      useSelectionStore.getState().cancelMove();
+    });
     resetSessionToBase(session);
   }
 
@@ -86,8 +92,11 @@ export function cancelMoveFloatingSelectionSession<
       }
     );
   }
-  if (cancelled.selectionBefore) {
-    useSelectionStore.getState().applySnapshot(cancelled.selectionBefore);
+  const cancelledSelectionBefore = cancelled.selectionBefore;
+  if (cancelledSelectionBefore) {
+    withSelectionMutationGuardBypass(() => {
+      useSelectionStore.getState().applySnapshot(cancelledSelectionBefore);
+    });
   }
   if (cancelled.sourceId) {
     clearMoveSelectionGpuPreview?.([cancelled.sourceId], reason);
@@ -114,7 +123,9 @@ export function finalizeMoveFloatingSelectionSession<
     setSession(null);
     clearPreviewRaf();
     session.cancelled = true;
-    useSelectionStore.getState().cancelMove();
+    withSelectionMutationGuardBypass(() => {
+      useSelectionStore.getState().cancelMove();
+    });
     resetSessionToBase(session);
   }
 
@@ -169,18 +180,20 @@ export function finalizeMoveFloatingSelectionSession<
   }
   closeFinalizedFloatingSelectionSession(finalized.sessionId);
 
-  const selectionBeforeAnchor = finalized.selectionBefore;
-  if (selectionBeforeAnchor) {
-    useSelectionStore.getState().applySnapshot(selectionBeforeAnchor);
-  }
-  const selectionStore = useSelectionStore.getState();
-  selectionStore.commitMoveByOffset(
-    finalized.offsetX,
-    finalized.offsetY,
-    finalized.canvasWidth,
-    finalized.canvasHeight
-  );
-  const selectionAfter = useSelectionStore.getState().createSnapshot();
+  const selectionAfter = withSelectionMutationGuardBypass(() => {
+    const selectionBeforeAnchor = finalized.selectionBefore;
+    if (selectionBeforeAnchor) {
+      useSelectionStore.getState().applySnapshot(selectionBeforeAnchor);
+    }
+    const selectionStore = useSelectionStore.getState();
+    selectionStore.commitMoveByOffset(
+      finalized.offsetX,
+      finalized.offsetY,
+      finalized.canvasWidth,
+      finalized.canvasHeight
+    );
+    return useSelectionStore.getState().createSnapshot();
+  });
   useSelectionMovePreviewStore.getState().clearPreview(finalized.sessionId);
   useHistoryStore.getState().pushStroke({
     layerId: finalized.layerId,
@@ -190,7 +203,9 @@ export function finalizeMoveFloatingSelectionSession<
     selectionBefore: finalized.selectionBefore,
     selectionAfter,
   });
-  useDocumentStore.getState().markDirty();
+  withCanvasMutationGuardBypass(() => {
+    useDocumentStore.getState().markDirty();
+  });
 
   if (finalized.sourceId) {
     clearMoveSelectionGpuPreview?.([finalized.sourceId], reason);
