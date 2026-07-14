@@ -65,6 +65,18 @@ describe('tileTransformComposite shader selection sampling', () => {
     expect(shaderSource).toContain('sample_commit(sampled_src_xy)');
   });
 
+  it('bypasses selection texture sampling for local selected-content sources', () => {
+    expect(shaderSource).toContain('const USE_SELECTION_MASK_FLAG = 16u;');
+    expect(shaderSource).toContain('fn resolve_source_selection_alpha');
+    expect(shaderSource).toContain('if (!has_sampling_flag(USE_SELECTION_MASK_FLAG)) {');
+    expect(shaderSource).toContain('return 1.0;');
+    expect(shaderSource).toContain(
+      'let selection_alpha = resolve_source_selection_alpha(canvas_xy, src_xy);'
+    );
+    expect(shaderSource.indexOf('if (!has_sampling_flag(USE_SELECTION_MASK_FLAG))')).toBeLessThan(
+      shaderSource.indexOf('sample_selection_alpha(src_xy)')
+    );
+  });
   it('uses integer canvas pixel coordinates to keep GPU/CPU transform sampling parity', () => {
     expect(shaderSource).toContain(
       'let canvas_xy = vec2<f32>(f32(global_xy.x), f32(global_xy.y));'

@@ -206,6 +206,26 @@ describe('GpuCanvasRenderer transform path', () => {
     expect(transformShaderSource).toContain('sample_preview(sampled_src_xy)');
     expect(transformShaderSource).toContain('sample_commit(sampled_src_xy)');
   });
+  it('keeps local selected-content source alpha independent from the selection texture', () => {
+    function resolveSourceSelectionAlpha(
+      useSelectionMask: boolean,
+      selectionAlpha: number
+    ): number {
+      return useSelectionMask ? selectionAlpha : 1;
+    }
+
+    const sourceAlpha = 0.75;
+    const sourceTextureOrigin = [1213, 71] as const;
+    const outputAlpha = sourceAlpha * resolveSourceSelectionAlpha(false, 0);
+
+    expect(sourceTextureOrigin).not.toEqual([0, 0]);
+    expect(outputAlpha).toBe(sourceAlpha);
+    expect(transformHelperSource).toContain('useSelectionMask: transform.useSelectionMask,');
+    expect(transformUniformSource).toContain('(toUintFlag(data.useSelectionMask) << 4)');
+    expect(transformShaderSource).toContain('const USE_SELECTION_MASK_FLAG = 16u;');
+    expect(transformShaderSource).toContain('if (!has_sampling_flag(USE_SELECTION_MASK_FLAG)) {');
+    expect(transformShaderSource).toContain('return 1.0;');
+  });
   it('encodes move source selection and authoritative source-hole without growing uniforms', () => {
     expect(rendererSource).toContain('const TRANSFORM_UNIFORM_BYTES = 128;');
     expect(transformHelperSource).toContain(
@@ -214,17 +234,21 @@ describe('GpuCanvasRenderer transform path', () => {
     expect(transformUniformSource).toContain('(toUintFlag(data.moveSourceSelectionAndHole) << 1)');
     expect(transformUniformSource).toContain('(toUintFlag(data.sampleSelectionMaskAtSource) << 2)');
     expect(transformUniformSource).toContain('(toUintFlag(data.skipDestinationPaste) << 3)');
+    expect(transformUniformSource).toContain('(toUintFlag(data.useSelectionMask) << 4)');
     expect(transformUniformSource).toContain(
       'view.setUint32(byteOffset + 124, samplingFlags, true);'
     );
     expect(transformShaderSource).toContain('const MOVE_SOURCE_SELECTION_AND_HOLE_FLAG = 2u;');
     expect(transformShaderSource).toContain('const SAMPLE_SELECTION_MASK_AT_SOURCE_FLAG = 4u;');
     expect(transformShaderSource).toContain('const SKIP_DESTINATION_PASTE_FLAG = 8u;');
+    expect(transformShaderSource).toContain('const USE_SELECTION_MASK_FLAG = 16u;');
     expect(transformShaderSource).toContain(
       'return destination_out(base, sample_selection_alpha(canvas_xy));'
     );
     expect(transformShaderSource).toContain('sample_selection_alpha(src_xy)');
-    expect(transformShaderSource).toContain('sample_selection_mask_at_source');
+    expect(transformShaderSource).toContain(
+      'has_sampling_flag(SAMPLE_SELECTION_MASK_AT_SOURCE_FLAG)'
+    );
     expect(transformShaderSource).toContain(
       'return source_over_premul(compositing_base, src_premul);'
     );

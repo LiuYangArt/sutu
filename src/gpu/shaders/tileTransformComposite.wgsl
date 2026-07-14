@@ -18,6 +18,7 @@ const CLAMP_SOURCE_SAMPLING_FLAG = 1u;
 const MOVE_SOURCE_SELECTION_AND_HOLE_FLAG = 2u;
 const SAMPLE_SELECTION_MASK_AT_SOURCE_FLAG = 4u;
 const SKIP_DESTINATION_PASTE_FLAG = 8u;
+const USE_SELECTION_MASK_FLAG = 16u;
 
 @group(0) @binding(0) var<uniform> uniforms: TransformUniforms;
 @group(0) @binding(1) var base_tex: texture_2d<f32>;
@@ -105,6 +106,15 @@ fn has_sampling_flag(flag: u32) -> bool {
   return (uniforms.sampling_flags & flag) != 0u;
 }
 
+fn resolve_source_selection_alpha(canvas_xy: vec2<f32>, src_xy: vec2<f32>) -> f32 {
+  if (!has_sampling_flag(USE_SELECTION_MASK_FLAG)) {
+    return 1.0;
+  }
+  if (has_sampling_flag(SAMPLE_SELECTION_MASK_AT_SOURCE_FLAG)) {
+    return sample_selection_alpha(src_xy);
+  }
+  return sample_selection_alpha(canvas_xy);
+}
 fn destination_out(base: vec4<f32>, alpha: f32) -> vec4<f32> {
   let remaining_alpha = clamp(base.a, 0.0, 1.0) * (1.0 - clamp(alpha, 0.0, 1.0));
   if (remaining_alpha <= 1e-6) {
@@ -239,18 +249,13 @@ fn sample_transformed_source(canvas_xy: vec2<f32>) -> vec4<f32> {
     uniforms.dst_to_src_row0.w,
     uniforms.dst_to_src_row1.w
   );
-  let sample_selection_mask_at_source = has_sampling_flag(SAMPLE_SELECTION_MASK_AT_SOURCE_FLAG);
   let sampled_src_xy = sampled_document_xy - source_texture_origin;
   let sampled = select(
     sample_preview(sampled_src_xy),
     sample_commit(sampled_src_xy),
     uniforms.quality == 1u
   );
-  let selection_alpha = select(
-    sample_selection_alpha(canvas_xy),
-    sample_selection_alpha(src_xy),
-    sample_selection_mask_at_source
-  );
+  let selection_alpha = resolve_source_selection_alpha(canvas_xy, src_xy);
   let src_alpha = sampled.a * selection_alpha;
   if (src_alpha <= 1e-6) {
     return vec4<f32>(0.0);

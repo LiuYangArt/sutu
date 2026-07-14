@@ -169,7 +169,6 @@ export function useFreeTransformPreviewController({
       if (!gpuDisplayActive) return fail('gpu-display-inactive');
       const useWarp = shouldUseWarpRender(target);
       if (useWarp && !gpuTransformWarpV1Enabled) return fail('warp-gpu-disabled');
-      if (target.selectionBefore?.hasSelection) return fail('selection-gpu-transform-disabled');
       if (target.targetLayerIds.length !== 1) return fail('layer-count-not-supported');
       if (!renderGpuTransformPreview || !clearGpuTransformPreview) {
         return fail('preview-api-missing');

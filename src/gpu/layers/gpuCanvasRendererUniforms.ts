@@ -62,6 +62,7 @@ export interface TransformUniformWriteArgs {
   sourceBounds: Rect | null;
   sourceEdgePaddingPx: number;
   clampSourceSamplingToBounds: boolean;
+  useSelectionMask: boolean;
   moveSourceSelectionAndHole: boolean;
   sampleSelectionMaskAtSource: boolean;
   skipDestinationPaste: boolean;
@@ -291,7 +292,8 @@ function writeTransformUniformData(
     toUintFlag(data.clampSourceSamplingToBounds) |
     (toUintFlag(data.moveSourceSelectionAndHole) << 1) |
     (toUintFlag(data.sampleSelectionMaskAtSource) << 2) |
-    (toUintFlag(data.skipDestinationPaste) << 3);
+    (toUintFlag(data.skipDestinationPaste) << 3) |
+    (toUintFlag(data.useSelectionMask) << 4);
   view.setUint32(byteOffset + 124, samplingFlags, true);
 }
 

@@ -686,19 +686,19 @@ describe('useFreeTransformTool', () => {
     expect(clearGpuTransformPreview).toHaveBeenCalled();
   });
 
-  it('uses CPU preview for selected content even when GPU transform is enabled', () => {
+  it('uses GPU preview for selected content with a local source canvas', () => {
     const width = 48;
     const height = 48;
+    const selectionBounds = { x: 8, y: 10, width: 24, height: 22 };
     applyRectSelectionSnapshot({
       width,
       height,
-      bounds: { x: 8, y: 10, width: 24, height: 22 },
+      bounds: selectionBounds,
       softEdge: true,
     });
     const image = createPatternImage(width, height);
-    const before = new Uint8ClampedArray(image.data);
     const renderGpuTransformPreview = vi.fn<[FreeTransformGpuPreviewPayload], boolean>(() => true);
-    const { result, renderer, getCurrentImage } = setupToolHarness({
+    const { result, renderer } = setupToolHarness({
       image,
       width,
       height,
@@ -711,9 +711,13 @@ describe('useFreeTransformTool', () => {
       expect(result.current.openSession()).toBe(true);
     });
 
-    expect(renderGpuTransformPreview).not.toHaveBeenCalled();
-    expect(renderer.setLayerImageData).toHaveBeenCalled();
-    expect(getCurrentImage().data).toEqual(before);
+    expect(renderGpuTransformPreview).toHaveBeenCalled();
+    expect(renderer.setLayerImageData).not.toHaveBeenCalled();
+    const transform = renderGpuTransformPreview.mock.calls[0]?.[0].transforms[0];
+    expect(transform?.useSelectionMask).toBe(false);
+    expect(transform?.sourceTextureOrigin).toEqual([selectionBounds.x, selectionBounds.y]);
+    expect(transform?.sourceCanvas.width).toBe(selectionBounds.width);
+    expect(transform?.sourceCanvas.height).toBe(selectionBounds.height);
   });
 
   it('keeps selected pixels visible when CPU transform preview moves a selection', () => {
@@ -730,7 +734,7 @@ describe('useFreeTransformTool', () => {
       image,
       width,
       height,
-      gpuTransformPipelineV1Enabled: true,
+      gpuTransformPipelineV1Enabled: false,
       renderGpuTransformPreview,
       clearGpuTransformPreview: vi.fn(),
     });
