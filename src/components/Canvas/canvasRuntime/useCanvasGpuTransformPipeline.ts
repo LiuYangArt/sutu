@@ -8,7 +8,7 @@ import type {
   FreeTransformGpuCommitPayload,
   FreeTransformGpuPreviewPayload,
 } from '../useFreeTransformTool';
-import { logGpuTransformDiag } from '../transformGpuDiag';
+import { isGpuTransformDiagEnabled, logGpuTransformDiag } from '../transformGpuDiag';
 import {
   GPU_TILE_SIZE,
   inflateTransformDirtyRect,
@@ -25,6 +25,68 @@ interface GpuTransformMetricsSnapshot {
   lastFallbackReason: string | null;
 }
 
+function summarizeCanvasAlpha(canvas: HTMLCanvasElement | null | undefined): {
+  width: number;
+  height: number;
+  alphaPixels: number;
+  alphaSum: number;
+  maxAlpha: number;
+  error?: string;
+} | null {
+  if (!canvas) return null;
+  try {
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx)
+      return {
+        width: canvas.width,
+        height: canvas.height,
+        alphaPixels: 0,
+        alphaSum: 0,
+        maxAlpha: 0,
+        error: 'missing-2d-context',
+      };
+    const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    let alphaPixels = 0;
+    let alphaSum = 0;
+    let maxAlpha = 0;
+    for (let i = 3; i < image.data.length; i += 4) {
+      const alpha = image.data[i] ?? 0;
+      if (alpha <= 0) continue;
+      alphaPixels += 1;
+      alphaSum += alpha;
+      maxAlpha = Math.max(maxAlpha, alpha);
+    }
+    return { width: canvas.width, height: canvas.height, alphaPixels, alphaSum, maxAlpha };
+  } catch (error) {
+    return {
+      width: canvas.width,
+      height: canvas.height,
+      alphaPixels: 0,
+      alphaSum: 0,
+      maxAlpha: 0,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
+function buildTransformCanvasDiag(
+  transform: FreeTransformGpuPreviewPayload['transforms'][number]
+): object {
+  return {
+    layerId: transform.layerId,
+    sourceBounds: transform.sourceBounds,
+    sourceBoundsSpace: transform.sourceBoundsSpace,
+    sourceTextureOrigin: transform.sourceTextureOrigin,
+    dirtyRect: transform.dirtyRect,
+    useSelectionMask: transform.useSelectionMask,
+    clampSourceSamplingToBounds: transform.clampSourceSamplingToBounds,
+    sourceEdgePaddingPx: transform.sourceEdgePaddingPx,
+    moveSourceSelectionAndHole: transform.moveSourceSelectionAndHole ?? false,
+    sampleSelectionMaskAtSource: transform.sampleSelectionMaskAtSource ?? false,
+    sourceCanvas: summarizeCanvasAlpha(transform.sourceCanvas),
+    baseLayerCanvas: summarizeCanvasAlpha(transform.baseLayerCanvas),
+  };
+}
 interface UseCanvasGpuTransformPipelineParams {
   width: number;
   height: number;
@@ -120,6 +182,12 @@ export function useCanvasGpuTransformPipeline({
       if (!transform) return fail('missing-transform');
       if (!transform.baseLayerCanvas) return fail('missing-base-layer-canvas');
       if (payload.activeLayerId !== transform.layerId) return fail('active-layer-mismatch');
+      if (isGpuTransformDiagEnabled()) {
+        logGpuTransformDiag('Canvas', 'renderGpuTransformPreview:payload-stats', {
+          activeLayerId: payload.activeLayerId,
+          transform: buildTransformCanvasDiag(transform),
+        });
+      }
       const startMs = performance.now();
       try {
         const visibleGpuLayers = getVisibleGpuRenderableLayers();
@@ -229,6 +297,12 @@ export function useCanvasGpuTransformPipeline({
       }
       const layer = renderer.getLayer(params.layerId);
       if (!layer) return fail('layer-missing-in-renderer');
+      if (isGpuTransformDiagEnabled()) {
+        logGpuTransformDiag('Canvas', 'commitGpuTransformWithReadback:payload-stats', {
+          layerId: params.layerId,
+          transform: buildTransformCanvasDiag(params.transform),
+        });
+      }
       const startMs = performance.now();
       try {
         const visibleGpuLayers = getVisibleGpuRenderableLayers();

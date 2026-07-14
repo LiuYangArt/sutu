@@ -86,7 +86,7 @@ interface UseFreeTransformToolParams {
   scale: number;
   layerRendererRef: RefObject<LayerRenderer | null>;
   gpuDisplayActive: boolean;
-  onBeforeCanvasMutation?: () => void;
+  onBeforeCanvasMutation?: (reason?: string) => void;
   compositeAndRender: (options?: { forceCpu?: boolean }) => void;
   markLayerDirty: (layerIds?: string | string[]) => void;
   updateThumbnail: (layerId: string) => void;

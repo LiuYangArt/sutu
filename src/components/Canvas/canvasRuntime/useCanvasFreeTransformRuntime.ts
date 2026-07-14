@@ -1,5 +1,6 @@
-import { useEffect, type MutableRefObject, type RefObject } from 'react';
+import { useCallback, useEffect, type MutableRefObject, type RefObject } from 'react';
 import { useTransformToolbarStore } from '@/stores/transformToolbar';
+import { hasFloatingSelectionSession as hasFloatingSelectionSessionStore } from '@/stores/floatingSelectionSession';
 import type { Layer } from '@/stores/document';
 import type { ToolType } from '@/stores/tool';
 import type { LayerRenderer } from '@/utils/layerRenderer';
@@ -25,6 +26,8 @@ interface GpuTransformMetricsSnapshot {
   lastFallbackReason: string | null;
 }
 
+type OpenFreeTransformHandler = () => boolean | Promise<boolean>;
+
 interface UseCanvasFreeTransformRuntimeParams {
   currentTool: ToolType;
   setTool: (tool: ToolType) => void;
@@ -36,7 +39,7 @@ interface UseCanvasFreeTransformRuntimeParams {
   displayScale: number;
   layerRendererRef: RefObject<LayerRenderer | null>;
   gpuDisplayActive: boolean;
-  onBeforeCanvasMutation?: () => void;
+  onBeforeCanvasMutation?: (reason?: string) => void;
   compositeAndRender: (options?: { forceCpu?: boolean }) => void;
   markLayerDirty: (dirtyLayerIds?: string | string[]) => void;
   updateThumbnail: (layerId: string) => void;
@@ -50,8 +53,10 @@ interface UseCanvasFreeTransformRuntimeParams {
     transform: GpuTransformRenderParams;
   }) => ImageData | null;
   onGpuTransformFallback: (reason: string, error?: unknown) => void;
-  openFreeTransformRef: MutableRefObject<() => void>;
+  openFreeTransformRef: MutableRefObject<OpenFreeTransformHandler>;
   activeGpuTransformPreviewRef: MutableRefObject<FreeTransformGpuPreviewPayload | null>;
+  syncGpuLayerToCpu?: (layerId: string) => Promise<boolean>;
+  hasPendingGpuCpuSyncTiles?: (layerId: string) => boolean;
   onBeforeSelectionMutation: (reason?: string) => void;
   gpuSelectionPipelineV2Enabled: boolean;
   setGpuSelectionPipelineV2Enabled: (enabled: boolean) => void;
@@ -89,6 +94,8 @@ export function useCanvasFreeTransformRuntime({
   onGpuTransformFallback,
   openFreeTransformRef,
   activeGpuTransformPreviewRef,
+  syncGpuLayerToCpu,
+  hasPendingGpuCpuSyncTiles,
   onBeforeSelectionMutation,
   gpuSelectionPipelineV2Enabled,
   setGpuSelectionPipelineV2Enabled,
@@ -129,11 +136,84 @@ export function useCanvasFreeTransformRuntime({
     onGpuTransformFallback,
   });
 
+  const resolveOpenSyncLayerIds = useCallback((): string[] => {
+    if (!hasPendingGpuCpuSyncTiles) return [];
+    const candidateIds =
+      selectedLayerIds.length > 0 ? selectedLayerIds : activeLayerId ? [activeLayerId] : [];
+    const seen = new Set<string>();
+    const layerById = new Map(layers.map((layer) => [layer.id, layer]));
+    const layerIds: string[] = [];
+    for (const layerId of candidateIds) {
+      if (seen.has(layerId)) continue;
+      seen.add(layerId);
+      const layer = layerById.get(layerId);
+      if (!layer || !layer.visible || layer.locked || layer.type !== 'raster') continue;
+      if (hasPendingGpuCpuSyncTiles(layerId)) {
+        layerIds.push(layerId);
+      }
+    }
+    return layerIds;
+  }, [activeLayerId, hasPendingGpuCpuSyncTiles, layers, selectedLayerIds]);
+
+  const syncPendingGpuTargetsBeforeOpen = useCallback(async (): Promise<boolean> => {
+    if (!syncGpuLayerToCpu || !hasPendingGpuCpuSyncTiles) return true;
+    let layerIds = resolveOpenSyncLayerIds();
+    if (layerIds.length <= 0) return true;
+
+    if (hasFloatingSelectionSessionStore()) {
+      onBeforeCanvasMutation?.('free-transform-open');
+      layerIds = resolveOpenSyncLayerIds();
+      if (layerIds.length <= 0) return true;
+    }
+
+    logGpuTransformDiag('FreeTransform', 'openSession:sync-pending-gpu-cpu:start', {
+      layerIds,
+    });
+    for (const layerId of layerIds) {
+      await syncGpuLayerToCpu(layerId);
+    }
+
+    const stillPending = layerIds.filter((layerId) => hasPendingGpuCpuSyncTiles(layerId));
+    if (stillPending.length > 0) {
+      logGpuTransformDiag('FreeTransform', 'openSession:sync-pending-gpu-cpu:fail', {
+        layerIds: stillPending,
+      });
+      onGpuTransformFallback('free-transform-open-pending-gpu-cpu-sync');
+      return false;
+    }
+
+    logGpuTransformDiag('FreeTransform', 'openSession:sync-pending-gpu-cpu:success', {
+      layerIds,
+    });
+    return true;
+  }, [
+    hasPendingGpuCpuSyncTiles,
+    onBeforeCanvasMutation,
+    onGpuTransformFallback,
+    resolveOpenSyncLayerIds,
+    syncGpuLayerToCpu,
+  ]);
+
+  const openFreeTransformSession = useCallback(async (): Promise<boolean> => {
+    if (!freeTransform.isActive) {
+      try {
+        const synced = await syncPendingGpuTargetsBeforeOpen();
+        if (!synced) return false;
+      } catch (error) {
+        logGpuTransformDiag('FreeTransform', 'openSession:sync-pending-gpu-cpu:exception', {
+          errorName: error instanceof Error ? error.name : undefined,
+          errorMessage: error instanceof Error ? error.message : String(error),
+        });
+        onGpuTransformFallback('free-transform-open-gpu-cpu-sync-exception', error);
+        return false;
+      }
+    }
+    return freeTransform.openSession();
+  }, [freeTransform, onGpuTransformFallback, syncPendingGpuTargetsBeforeOpen]);
+
   useEffect(() => {
-    openFreeTransformRef.current = () => {
-      freeTransform.openSession();
-    };
-  }, [freeTransform, openFreeTransformRef]);
+    openFreeTransformRef.current = openFreeTransformSession;
+  }, [openFreeTransformRef, openFreeTransformSession]);
 
   useEffect(() => {
     setTransformToolbarHandlers({
@@ -175,7 +255,7 @@ export function useCanvasFreeTransformRuntime({
     getGpuTransformDiagEvents,
     getGpuTransformDiagSnapshot,
     resetGpuTransformDiagEvents,
-    openFreeTransform: freeTransform.openSession,
+    openFreeTransform: openFreeTransformSession,
     isFreeTransformActive: freeTransform.isActive,
     commitFreeTransformSession: freeTransform.commitSession,
   });

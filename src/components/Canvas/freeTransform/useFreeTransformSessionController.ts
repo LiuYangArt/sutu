@@ -27,7 +27,7 @@ import {
   createQuadFromBounds,
   createTransformSnapshot,
 } from '../transformMath';
-import { logGpuTransformDiag } from '../transformGpuDiag';
+import { isGpuTransformDiagEnabled, logGpuTransformDiag } from '../transformGpuDiag';
 import { transformSelectionMaskWarp } from '../warpRasterizer';
 import { buildWarpMesh, type WarpMesh } from '../warpMesh';
 import {
@@ -36,6 +36,7 @@ import {
   createLocalFloatingSelectionOwner,
   hasAnyPixelDifference,
   maskBounds,
+  splitImageBySelectionMask,
   transformSelectionMaskProjective,
   unionBounds,
 } from './freeTransformImageUtils';
@@ -57,6 +58,34 @@ import type {
 } from './types';
 import type { EditableTarget } from './freeTransformTargetUtils';
 
+function summarizeAlphaSource(imageData: ImageData | null | undefined): {
+  width: number;
+  height: number;
+  alphaPixels: number;
+  alphaSum: number;
+  maxAlpha: number;
+  bounds: TransformBounds | null;
+} | null {
+  if (!imageData) return null;
+  let alphaPixels = 0;
+  let alphaSum = 0;
+  let maxAlpha = 0;
+  for (let i = 3; i < imageData.data.length; i += 4) {
+    const alpha = imageData.data[i] ?? 0;
+    if (alpha <= 0) continue;
+    alphaPixels += 1;
+    alphaSum += alpha;
+    maxAlpha = Math.max(maxAlpha, alpha);
+  }
+  return {
+    width: imageData.width,
+    height: imageData.height,
+    alphaPixels,
+    alphaSum,
+    maxAlpha,
+    bounds: computeAlphaBounds(imageData),
+  };
+}
 interface UseFreeTransformSessionControllerParams {
   currentTool: ToolType;
   setTool: (tool: ToolType) => void;
@@ -161,6 +190,10 @@ export function useFreeTransformSessionController({
       }
       if (sessionRef.current) return true;
 
+      if (hasFloatingSelectionSessionStore()) {
+        onBeforeCanvasMutation?.('free-transform-open');
+      }
+
       const targets = resolveTargets();
       if (targets.length <= 0) {
         pushToast(t('transform.toast.noEditableTarget'), { variant: 'error' });
@@ -213,9 +246,6 @@ export function useFreeTransformSessionController({
       let reusableFloatingSession: ReturnType<typeof bindFloatingSelectionSession> = null;
       const canReuseSingleLayerSession =
         targets.length === 1 && !!transformSelectionMask && selectionState.hasSelection;
-      if (hasFloatingSelectionSessionStore()) {
-        onBeforeCanvasMutation?.('free-transform-open');
-      }
       if (canReuseSingleLayerSession) {
         const targetLayerId = targets[0]?.id;
         if (targetLayerId && transformSelectionMask) {
@@ -232,19 +262,24 @@ export function useFreeTransformSessionController({
 
       sourceMapRef.current = new Map(
         targets.map((target) => {
+          const selectionMaskForTarget =
+            selectionState.hasSelection && transformSelectionMask ? transformSelectionMask : null;
+          const selectionSplit = selectionMaskForTarget
+            ? splitImageBySelectionMask(target.beforeImage, selectionMaskForTarget)
+            : null;
           const sourceEntry: TransformLayerSource = {
             beforeImage: target.beforeImage,
-            baseImage: null,
-            floatingImage: null,
+            baseImage: selectionSplit?.baseImage ?? null,
+            floatingImage: selectionSplit?.floatingImage ?? null,
             gpuSourceCanvas: null,
             gpuSourceTextureOrigin: [0, 0],
             gpuBaseCanvas: null,
-            gpuBaseImage: null,
+            gpuBaseImage: selectionSplit?.baseImage ?? null,
             cpuWarpPreviewImage: null,
             cpuWarpPreviewDirtyRect: null,
             floatingSessionId: null,
           };
-          if (selectionState.hasSelection && transformSelectionMask) {
+          if (selectionMaskForTarget) {
             if (reusableFloatingSession && reusableFloatingSession.layerId === target.id) {
               const sourceX =
                 reusableFloatingSession.sourceBounds.x + reusableFloatingSession.offsetX;
@@ -256,7 +291,7 @@ export function useFreeTransformSessionController({
             } else {
               const owner = createLocalFloatingSelectionOwner({
                 sourceImage: target.beforeImage,
-                selectionMask: transformSelectionMask,
+                selectionMask: selectionMaskForTarget,
                 sourceBounds,
               });
               sourceEntry.gpuSourceCanvas = owner.floatingCanvas;
@@ -267,6 +302,27 @@ export function useFreeTransformSessionController({
         })
       );
 
+      if (isGpuTransformDiagEnabled()) {
+        logGpuTransformDiag('FreeTransform', 'openSession:source-map-stats', {
+          sourceBounds,
+          selection: summarizeAlphaSource(transformSelectionMask),
+          targets: Array.from(sourceMapRef.current.entries()).map(([layerId, sourceEntry]) => ({
+            layerId,
+            before: summarizeAlphaSource(sourceEntry.beforeImage),
+            base: summarizeAlphaSource(sourceEntry.baseImage),
+            floating: summarizeAlphaSource(sourceEntry.floatingImage),
+            hasGpuSourceCanvas: !!sourceEntry.gpuSourceCanvas,
+            gpuSourceCanvasSize: sourceEntry.gpuSourceCanvas
+              ? {
+                  width: sourceEntry.gpuSourceCanvas.width,
+                  height: sourceEntry.gpuSourceCanvas.height,
+                }
+              : null,
+            gpuSourceTextureOrigin: sourceEntry.gpuSourceTextureOrigin,
+            floatingSessionId: sourceEntry.floatingSessionId,
+          })),
+        });
+      }
       const quad = createQuadFromBounds(sourceBounds);
       const warp = createDefaultWarpStateFromQuad(quad);
       const pivot = computeQuadCenter(quad);

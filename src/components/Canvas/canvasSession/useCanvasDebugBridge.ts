@@ -50,7 +50,7 @@ interface UseCanvasDebugBridgeParams {
   getGpuTransformDiagEvents: () => GpuTransformDiagEvent[];
   getGpuTransformDiagSnapshot: () => GpuTransformDiagSnapshot;
   resetGpuTransformDiagEvents: () => boolean;
-  openFreeTransform: () => boolean;
+  openFreeTransform: () => boolean | Promise<boolean>;
   isFreeTransformActive: boolean;
   commitFreeTransformSession: (options: { restorePreviousTool: boolean }) => Promise<boolean>;
 }

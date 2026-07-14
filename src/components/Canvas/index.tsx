@@ -137,7 +137,7 @@ export function Canvas() {
   const activeGpuTransformPreviewRef = useRef<FreeTransformGpuPreviewPayload | null>(null);
   const finalizeFloatingSelectionSessionRef = useRef<(reason?: string) => void>(() => undefined);
   const hasFloatingSelectionSessionRef = useRef<() => boolean>(() => false);
-  const openFreeTransformRef = useRef<() => void>(() => undefined);
+  const openFreeTransformRef = useRef<() => boolean | Promise<boolean>>(() => false);
   const localUndoRef = useRef<() => boolean>(() => false);
   const localRedoRef = useRef<() => boolean>(() => false);
   const commitSelectionFillGpuRef = useRef<
@@ -585,6 +585,8 @@ export function Canvas() {
     onGpuTransformFallback: handleGpuTransformFallback,
     openFreeTransformRef,
     activeGpuTransformPreviewRef,
+    syncGpuLayerToCpu,
+    hasPendingGpuCpuSyncTiles,
     onBeforeSelectionMutation,
     gpuSelectionPipelineV2Enabled,
     setGpuSelectionPipelineV2Enabled,
@@ -837,7 +839,7 @@ export function Canvas() {
     handleMergeSelectedLayers(useDocumentStore.getState().selectedLayerIds);
   }, [handleMergeSelectedLayers]);
   // prettier-ignore
-  const { spacePressed } = useKeyboardShortcuts({ currentTool, currentSize, setTool, setCurrentSize, handleUndo: handleUndoWithTransform, handleRedo: handleRedoWithTransform, selectAll, deselectAll, cancelSelection, width, height, setIsPanning, panStartRef, onBeforeSelectionMutation, handleDuplicateActiveLayer, handleCopyImage: handleCopyActiveLayerImage, handleCreateLayer: handleCreateLayerFromShortcut, handleMergeSelectedLayers: handleMergeSelectedLayersFromShortcut, handleMergeAllLayers, handleOpenCurvesPanel: () => openPanel('curves-panel'), handleToggleHistoryPanel: () => togglePanel('history-panel'), handleOpenFreeTransform: () => openFreeTransformRef.current() });
+  const { spacePressed } = useKeyboardShortcuts({ currentTool, currentSize, setTool, setCurrentSize, handleUndo: handleUndoWithTransform, handleRedo: handleRedoWithTransform, selectAll, deselectAll, cancelSelection, width, height, setIsPanning, panStartRef, onBeforeSelectionMutation, handleDuplicateActiveLayer, handleCopyImage: handleCopyActiveLayerImage, handleCreateLayer: handleCreateLayerFromShortcut, handleMergeSelectedLayers: handleMergeSelectedLayersFromShortcut, handleMergeAllLayers, handleOpenCurvesPanel: () => openPanel('curves-panel'), handleToggleHistoryPanel: () => togglePanel('history-panel'), handleOpenFreeTransform: () => { void openFreeTransformRef.current(); } });
   // prettier-ignore
   useCanvasImportIngress({ canvasRef, width, height, handleImportImageFiles, handlePasteImageAsNewLayer });
   const cursorBrushTexture = useMemo(() => toCursorBrushTexture(brushTexture), [brushTexture]);

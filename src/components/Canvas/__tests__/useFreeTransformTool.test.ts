@@ -22,6 +22,40 @@ import type { LayerRenderer } from '@/utils/layerRenderer';
 type MockedCanvasContext = CanvasRenderingContext2D | GPUCanvasContext | null;
 type RectBounds = { x: number; y: number; width: number; height: number };
 
+const mockCanvasPixels = new WeakMap<HTMLCanvasElement, ImageData>();
+
+function cloneImageDataForTest(imageData: ImageData): ImageData {
+  return new ImageData(new Uint8ClampedArray(imageData.data), imageData.width, imageData.height);
+}
+
+function getStoredCanvasImageData(
+  canvas: HTMLCanvasElement,
+  sx = 0,
+  sy = 0,
+  sw = Math.max(1, canvas.width),
+  sh = Math.max(1, canvas.height)
+): ImageData {
+  const source =
+    mockCanvasPixels.get(canvas) ??
+    new ImageData(Math.max(1, canvas.width), Math.max(1, canvas.height));
+  const out = new ImageData(Math.max(1, sw), Math.max(1, sh));
+  for (let y = 0; y < out.height; y += 1) {
+    const sourceY = sy + y;
+    if (sourceY < 0 || sourceY >= source.height) continue;
+    for (let x = 0; x < out.width; x += 1) {
+      const sourceX = sx + x;
+      if (sourceX < 0 || sourceX >= source.width) continue;
+      const sourceIndex = (sourceY * source.width + sourceX) * 4;
+      const outIndex = (y * out.width + x) * 4;
+      out.data[outIndex] = source.data[sourceIndex] ?? 0;
+      out.data[outIndex + 1] = source.data[sourceIndex + 1] ?? 0;
+      out.data[outIndex + 2] = source.data[sourceIndex + 2] ?? 0;
+      out.data[outIndex + 3] = source.data[sourceIndex + 3] ?? 0;
+    }
+  }
+  return out;
+}
+
 function createImage(): ImageData {
   const image = new ImageData(8, 8);
   const i = (3 * image.width + 3) * 4;
@@ -357,6 +391,69 @@ function openTransformSessionOrThrow(result: ReturnType<typeof setupToolHarness>
   return getTransformSessionOrThrow(result);
 }
 
+function createMock2dCanvasContext(canvas: HTMLCanvasElement): CanvasRenderingContext2D {
+  const putImageData = (imageData: ImageData, dx = 0, dy = 0) => {
+    const target =
+      mockCanvasPixels.get(canvas) ??
+      new ImageData(Math.max(1, canvas.width), Math.max(1, canvas.height));
+    const next = cloneImageDataForTest(target);
+    const offsetX = Math.trunc(dx);
+    const offsetY = Math.trunc(dy);
+    for (let y = 0; y < imageData.height; y += 1) {
+      const targetY = offsetY + y;
+      if (targetY < 0 || targetY >= next.height) continue;
+      for (let x = 0; x < imageData.width; x += 1) {
+        const targetX = offsetX + x;
+        if (targetX < 0 || targetX >= next.width) continue;
+        const sourceIndex = (y * imageData.width + x) * 4;
+        const targetIndex = (targetY * next.width + targetX) * 4;
+        next.data[targetIndex] = imageData.data[sourceIndex] ?? 0;
+        next.data[targetIndex + 1] = imageData.data[sourceIndex + 1] ?? 0;
+        next.data[targetIndex + 2] = imageData.data[sourceIndex + 2] ?? 0;
+        next.data[targetIndex + 3] = imageData.data[sourceIndex + 3] ?? 0;
+      }
+    }
+    mockCanvasPixels.set(canvas, next);
+  };
+  const clearRect = (x: number, y: number, width: number, height: number) => {
+    const current = mockCanvasPixels.get(canvas);
+    if (!current) return;
+    const next = cloneImageDataForTest(current);
+    const left = Math.max(0, Math.trunc(x));
+    const top = Math.max(0, Math.trunc(y));
+    const right = Math.min(next.width, Math.ceil(x + width));
+    const bottom = Math.min(next.height, Math.ceil(y + height));
+    for (let py = top; py < bottom; py += 1) {
+      for (let px = left; px < right; px += 1) {
+        const index = (py * next.width + px) * 4;
+        next.data[index] = 0;
+        next.data[index + 1] = 0;
+        next.data[index + 2] = 0;
+        next.data[index + 3] = 0;
+      }
+    }
+    mockCanvasPixels.set(canvas, next);
+  };
+  const drawImage = (source: CanvasImageSource, dx = 0, dy = 0) => {
+    if (!(source instanceof HTMLCanvasElement)) return;
+    const sourceImage = mockCanvasPixels.get(source);
+    if (!sourceImage) return;
+    putImageData(sourceImage, dx, dy);
+  };
+  return {
+    putImageData: vi.fn(putImageData),
+    clearRect: vi.fn(clearRect),
+    save: vi.fn(),
+    translate: vi.fn(),
+    rotate: vi.fn(),
+    drawImage: vi.fn(drawImage),
+    restore: vi.fn(),
+    getImageData: vi.fn((sx = 0, sy = 0, sw = canvas.width, sh = canvas.height) =>
+      getStoredCanvasImageData(canvas, sx, sy, sw, sh)
+    ),
+  } as unknown as CanvasRenderingContext2D;
+}
+
 function mockCanvasGetContext(
   this: HTMLCanvasElement,
   contextId: '2d',
@@ -378,18 +475,8 @@ function mockCanvasGetContext(
   options?: unknown
 ): MockedCanvasContext {
   void options;
-  void contextId;
   if (contextId !== '2d') return null;
-  return {
-    putImageData: vi.fn(),
-    clearRect: vi.fn(),
-    save: vi.fn(),
-    translate: vi.fn(),
-    rotate: vi.fn(),
-    drawImage: vi.fn(),
-    restore: vi.fn(),
-    getImageData: vi.fn(() => new ImageData(Math.max(1, this.width), Math.max(1, this.height))),
-  } as unknown as CanvasRenderingContext2D;
+  return createMock2dCanvasContext(this);
 }
 
 describe('useFreeTransformTool', () => {
@@ -599,7 +686,7 @@ describe('useFreeTransformTool', () => {
     expect(clearGpuTransformPreview).toHaveBeenCalled();
   });
 
-  it('disables selection mask on GPU projective path when selection was split into base/floating', () => {
+  it('uses CPU preview for selected content even when GPU transform is enabled', () => {
     const width = 48;
     const height = 48;
     applyRectSelectionSnapshot({
@@ -609,8 +696,9 @@ describe('useFreeTransformTool', () => {
       softEdge: true,
     });
     const image = createPatternImage(width, height);
+    const before = new Uint8ClampedArray(image.data);
     const renderGpuTransformPreview = vi.fn<[FreeTransformGpuPreviewPayload], boolean>(() => true);
-    const { result } = setupToolHarness({
+    const { result, renderer, getCurrentImage } = setupToolHarness({
       image,
       width,
       height,
@@ -623,12 +711,12 @@ describe('useFreeTransformTool', () => {
       expect(result.current.openSession()).toBe(true);
     });
 
-    expect(renderGpuTransformPreview).toHaveBeenCalledTimes(1);
-    const firstPayload = renderGpuTransformPreview.mock.calls[0]?.[0];
-    expect(firstPayload?.transforms[0]?.useSelectionMask).toBe(false);
+    expect(renderGpuTransformPreview).not.toHaveBeenCalled();
+    expect(renderer.setLayerImageData).toHaveBeenCalled();
+    expect(getCurrentImage().data).toEqual(before);
   });
 
-  it('disables source-bounds clamp on GPU payload for soft-irregular split selection', () => {
+  it('keeps selected pixels visible when CPU transform preview moves a selection', () => {
     const width = 64;
     const height = 64;
     applyLassoSelectionSnapshot({
@@ -638,7 +726,7 @@ describe('useFreeTransformTool', () => {
     });
     const image = createPatternImage(width, height);
     const renderGpuTransformPreview = vi.fn<[FreeTransformGpuPreviewPayload], boolean>(() => true);
-    const { result } = setupToolHarness({
+    const { result, getCurrentImage } = setupToolHarness({
       image,
       width,
       height,
@@ -650,11 +738,17 @@ describe('useFreeTransformTool', () => {
     act(() => {
       expect(result.current.openSession()).toBe(true);
     });
+    const bounds = result.current.displayBounds;
+    expect(bounds).toBeTruthy();
+    if (!bounds) return;
 
-    expect(renderGpuTransformPreview).toHaveBeenCalledTimes(1);
-    const firstPayload = renderGpuTransformPreview.mock.calls[0]?.[0];
-    expect(firstPayload?.transforms[0]?.clampSourceSamplingToBounds).toBe(false);
-    expect(firstPayload?.transforms[0]?.sourceEdgePaddingPx).toBe(0);
+    act(() => {
+      result.current.updateProperties({ x: bounds.x + 6, y: bounds.y + 4 });
+    });
+
+    expect(renderGpuTransformPreview).not.toHaveBeenCalled();
+    expect(countDifferentPixels(getCurrentImage(), image)).toBeGreaterThan(0);
+    expect(getCurrentImage().data.some((value, index) => index % 4 === 3 && value > 0)).toBe(true);
   });
 
   it('falls back to CPU preview when GPU projective preview fails', () => {

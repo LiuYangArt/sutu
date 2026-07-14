@@ -248,7 +248,7 @@ declare global {
       request?: CurvesCommitRequest
     ) => Promise<CurvesCommitResult>;
     __canvasCurvesCancel?: (sessionId: string) => void;
-    __canvasOpenFreeTransform?: () => boolean;
+    __canvasOpenFreeTransform?: () => boolean | Promise<boolean>;
     __canvasCommitTransformBeforeLayerSwitch?: (nextLayerId: string) => Promise<boolean>;
     __strokeDiagnostics?: {
       onPointBuffered: () => void;
