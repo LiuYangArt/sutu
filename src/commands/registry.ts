@@ -421,6 +421,20 @@ const commandDefinitions: CommandDefinition[] = [
     },
   },
   {
+    id: 'selection.invert',
+    titleKey: 'commands.selection.invert',
+    category: 'edit',
+    contexts: ['tool'],
+    visibility: 'user',
+    defaultBindings: { windows: ['Ctrl+Shift+I'], mac: ['Meta+Shift+I'] },
+    run: () => {
+      const { width, height } = useDocumentStore.getState();
+      runSelectionMutation(() => {
+        useSelectionStore.getState().invertSelection(width, height);
+      }, 'selection-invert');
+    },
+  },
+  {
     id: 'selection.cancel',
     titleKey: 'commands.selection.cancel',
     category: 'edit',

@@ -33,6 +33,13 @@ export function useCanvasSelectionRuntime({
     [finalizeFloatingSessionIfNeeded]
   );
 
+  const onBeforeLayerMutation = useCallback(
+    (reason = 'layer-mutation') => {
+      finalizeFloatingSessionIfNeeded(reason);
+    },
+    [finalizeFloatingSessionIfNeeded]
+  );
+
   const onBeforeSelectionMutation = useCallback(
     (reason = 'selection-mutation') => {
       finalizeFloatingSessionIfNeeded(reason);
@@ -42,10 +49,31 @@ export function useCanvasSelectionRuntime({
 
   useEffect(() => {
     window.__canvasBeforeSelectionMutation = onBeforeSelectionMutation;
+    window.__canvasBeforeLayerMutation = onBeforeLayerMutation;
     return () => {
       delete window.__canvasBeforeSelectionMutation;
+      delete window.__canvasBeforeLayerMutation;
     };
-  }, [onBeforeSelectionMutation]);
+  }, [onBeforeLayerMutation, onBeforeSelectionMutation]);
+
+  useEffect(() => {
+    const handleWindowBlur = () => onBeforeCanvasMutation('window-blur');
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        onBeforeCanvasMutation('visibility-hidden');
+      }
+    };
+    const handleGpuDeviceLost = () => onBeforeCanvasMutation('gpu-device-lost');
+
+    window.addEventListener('blur', handleWindowBlur);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('sutu:gpu-device-lost', handleGpuDeviceLost);
+    return () => {
+      window.removeEventListener('blur', handleWindowBlur);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('sutu:gpu-device-lost', handleGpuDeviceLost);
+    };
+  }, [onBeforeCanvasMutation]);
 
   const clearPendingSelectionAutoFillPreview = useCallback(() => {
     setPendingSelectionAutoFillPreview(null);
@@ -74,6 +102,7 @@ export function useCanvasSelectionRuntime({
     pendingSelectionAutoFillPreview,
     onBeforeCanvasMutation,
     onBeforeSelectionMutation,
+    onBeforeLayerMutation,
     clearPendingSelectionAutoFillPreview,
     latchPendingSelectionAutoFillPreview,
     selectAll,

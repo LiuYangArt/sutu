@@ -14,7 +14,15 @@ export const useSelectionMovePreviewStore = create<SelectionMovePreviewState>((s
   offsetX: 0,
   offsetY: 0,
 
-  beginPreview: (sessionId) => set({ sessionId, offsetX: 0, offsetY: 0 }),
+  beginPreview: (sessionId) => {
+    const currentSessionId = get().sessionId;
+    if (currentSessionId && currentSessionId !== sessionId) {
+      throw new Error(
+        `Selection move preview already has active session ${currentSessionId}; cannot begin ${sessionId}`
+      );
+    }
+    set({ sessionId, offsetX: 0, offsetY: 0 });
+  },
 
   updatePreview: (sessionId, offsetX, offsetY) => {
     if (get().sessionId !== sessionId) return;

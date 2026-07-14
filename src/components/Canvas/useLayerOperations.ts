@@ -547,6 +547,7 @@ export function useLayerOperations({
     syncGpuLayerForHistory,
     layerRendererRef,
     onBeforeCanvasMutation,
+    syncGpuLayerForHistory,
     setDocumentDirty,
   ]);
 
@@ -580,6 +581,7 @@ export function useLayerOperations({
     markLayerDirty,
     updateThumbnail,
     onBeforeCanvasMutation,
+    syncGpuLayerForHistory,
     setDocumentDirty,
     captureBeforeImage,
     saveStrokeToHistory,

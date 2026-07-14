@@ -61,6 +61,7 @@ export function usePointerHandlers({
   layerRendererRef,
   useGpuDisplay,
   sampleGpuPixelColor,
+  exportGpuFlattenedImageData,
   currentTool,
   eyedropperSampleSize,
   scale,
@@ -614,28 +615,52 @@ export function usePointerHandlers({
           return gpuHex;
         }
       }
+      const readFromSnapshot = (snapshot: { ctx: CanvasRenderingContext2D }) =>
+        readAverageColorFromContext({ ctx: snapshot.ctx, x, y, width, height, sampleSize });
+      const createSnapshot = async (): Promise<{
+        canvas: HTMLCanvasElement;
+        ctx: CanvasRenderingContext2D;
+      } | null> => {
+        const gpuImage = useGpuDisplay ? await exportGpuFlattenedImageData?.() : null;
+        const gpuCanvas = gpuImage ? document.createElement('canvas') : null;
+        if (gpuImage && gpuCanvas) {
+          gpuCanvas.width = gpuImage.width;
+          gpuCanvas.height = gpuImage.height;
+          const gpuCtx = gpuCanvas.getContext('2d', { willReadFrequently: true });
+          if (gpuCtx) {
+            gpuCtx.putImageData(gpuImage, 0, 0);
+            return { canvas: gpuCanvas, ctx: gpuCtx };
+          }
+        }
+        const compositeCanvas = layerRendererRef.current?.composite();
+        const fallbackCanvas = canvasRef.current;
+        const sourceCanvas = compositeCanvas ?? fallbackCanvas;
+        const ctx = sourceCanvas?.getContext('2d', { willReadFrequently: true });
+        return sourceCanvas && ctx ? { canvas: sourceCanvas, ctx } : null;
+      };
+
       const sessionActive = eyedropperSessionRef.current.active;
       if (sessionActive) {
         let snapshot = eyedropperSnapshotRef.current;
         if (!snapshot) {
-          const compositeCanvas = layerRendererRef.current?.composite();
-          const fallbackCanvas = canvasRef.current;
-          const sourceCanvas = compositeCanvas ?? fallbackCanvas;
-          const ctx = sourceCanvas?.getContext('2d', { willReadFrequently: true });
-          if (!sourceCanvas || !ctx) return null;
-          snapshot = { canvas: sourceCanvas, ctx };
+          snapshot = await createSnapshot();
+          if (!snapshot) return null;
           eyedropperSnapshotRef.current = snapshot;
         }
-        return readAverageColorFromContext({ ctx: snapshot.ctx, x, y, width, height, sampleSize });
+        return readFromSnapshot(snapshot);
       }
-      const compositeCanvas = layerRendererRef.current?.composite();
-      const fallbackCanvas = canvasRef.current;
-      const sourceCanvas = compositeCanvas ?? fallbackCanvas;
-      const ctx = sourceCanvas?.getContext('2d', { willReadFrequently: true });
-      if (!ctx) return null;
-      return readAverageColorFromContext({ ctx, x, y, width, height, sampleSize });
+      const snapshot = await createSnapshot();
+      return snapshot ? readFromSnapshot(snapshot) : null;
     },
-    [canvasRef, height, layerRendererRef, sampleGpuPixelColor, useGpuDisplay, width]
+    [
+      canvasRef,
+      exportGpuFlattenedImageData,
+      height,
+      layerRendererRef,
+      sampleGpuPixelColor,
+      useGpuDisplay,
+      width,
+    ]
   );
   const eyedropperSessionController = useMemo(
     () =>

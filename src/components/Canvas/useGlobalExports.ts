@@ -718,6 +718,13 @@ export function useGlobalExports({
       });
     };
 
+    const finalizeFloatingSelectionForReadback = async (): Promise<void> => {
+      if (!hasFloatingSelectionSession()) return;
+      logMoveSelectionPerfDiag('flatten-forced', { reason: 'export-readback' });
+      finalizeFloatingSelectionSession?.('export-readback');
+      await waitForAnimationFrame();
+    };
+
     async function tryGpuLayerExportDataUrl(layerId: string): Promise<string | undefined> {
       if (!exportGpuLayerImageData) return undefined;
       try {
@@ -741,8 +748,8 @@ export function useGlobalExports({
       }
     }
 
-    // Get single layer image data as Base64 PNG data URL
     win.__getLayerImageData = async (layerId: string): Promise<string | undefined> => {
+      await finalizeFloatingSelectionForReadback();
       const gpuDataUrl = await tryGpuLayerExportDataUrl(layerId);
       if (gpuDataUrl) return gpuDataUrl;
 
@@ -751,15 +758,16 @@ export function useGlobalExports({
       const layer = layerRendererRef.current.getLayer(layerId);
       if (!layer) return undefined;
 
-      // Export canvas as PNG data URL
       return layer.canvas.toDataURL('image/png');
     };
 
     win.__getLayerImageDataRaw = async (layerId: string): Promise<ImageData | null> => {
+      await finalizeFloatingSelectionForReadback();
       if (!exportGpuLayerImageData) return null;
       return await exportGpuLayerImageData(layerId);
     };
     win.__getLayerImageBytes = async (layerId: string): Promise<number[] | undefined> => {
+      await finalizeFloatingSelectionForReadback();
       if (exportGpuLayerImageData) {
         try {
           const image = await exportGpuLayerImageData(layerId);
@@ -816,13 +824,6 @@ export function useGlobalExports({
       return getLayerRevision?.(layerId);
     };
 
-    const finalizeFloatingSelectionForReadback = async (): Promise<void> => {
-      if (!hasFloatingSelectionSession()) return;
-      logMoveSelectionPerfDiag('flatten-forced', { reason: 'export-readback' });
-      finalizeFloatingSelectionSession?.('export-readback');
-      await waitForAnimationFrame();
-    };
-
     async function readFlattenedExportImageData(
       context: 'flattened' | 'thumbnail'
     ): Promise<ImageData | null> {
@@ -844,7 +845,6 @@ export function useGlobalExports({
       return cloneCanvasElement(compositeCanvas) ?? compositeCanvas;
     }
 
-    // Get flattened (composited) image
     win.__getFlattenedImageDisplayCanvas = async (): Promise<HTMLCanvasElement | undefined> => {
       return readFlattenedCompositeCanvas('flattened');
     };

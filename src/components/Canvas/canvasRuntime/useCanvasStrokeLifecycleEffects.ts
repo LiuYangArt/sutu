@@ -32,6 +32,7 @@ export function useCanvasStrokeLifecycleEffects({
       __prepareCanvasSnapshot?: () => Promise<void>;
     };
     win.__prepareCanvasSnapshot = async () => {
+      window.__canvasBeforeSelectionMutation?.('prepare-canvas-snapshot');
       finalizeFloatingSelectionSession?.('prepare-canvas-snapshot');
       await finishCurrentStroke();
       for (let frame = 0; frame < 60; frame += 1) {

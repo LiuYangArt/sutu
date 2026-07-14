@@ -28,6 +28,9 @@ function resolveContextMenuLayerId(
   const selectedActiveLayerId = selectedLayerIds.find((layerId) => layerId === activeLayerId);
   return selectedActiveLayerId ?? selectedLayerIds[0] ?? activeLayerId ?? null;
 }
+function notifyBeforeLayerMutation(reason: string): void {
+  window.__canvasBeforeLayerMutation?.(reason);
+}
 
 export function LayerPanel(): JSX.Element {
   const { t } = useI18n();
@@ -353,6 +356,7 @@ export function LayerPanel(): JSX.Element {
         win.__canvasSetLayerOpacity(uniqueIds, opacity);
         return;
       }
+      notifyBeforeLayerMutation('layer-opacity');
       for (const layerId of uniqueIds) {
         setLayerOpacity(layerId, opacity);
       }
@@ -371,6 +375,7 @@ export function LayerPanel(): JSX.Element {
         win.__canvasSetLayerBlendMode(uniqueIds, blendMode);
         return;
       }
+      notifyBeforeLayerMutation('layer-blend-mode');
       for (const layerId of uniqueIds) {
         setLayerBlendMode(layerId, blendMode);
       }
@@ -560,6 +565,7 @@ export function LayerPanel(): JSX.Element {
     const toIndex = layers.findIndex((l) => l.id === targetLayerId);
 
     if (fromIndex !== -1 && toIndex !== -1) {
+      notifyBeforeLayerMutation('layer-reorder');
       if (draggedIdsSnapshot.length > 1) {
         moveLayers(draggedIdsSnapshot, toIndex);
       } else {

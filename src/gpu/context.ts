@@ -101,6 +101,11 @@ export class GPUContext {
       // Handle device loss
       device.lost.then((info) => {
         console.error('[GPUContext] Device lost:', info.message);
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new CustomEvent('sutu:gpu-device-lost', { detail: { message: info.message } })
+          );
+        }
         this.state.device = null;
         this.state.supported = false;
         // Reset init promise to allow re-initialization

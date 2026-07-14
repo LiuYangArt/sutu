@@ -21,6 +21,7 @@ export interface UsePointerHandlersParams {
     canvasY: number,
     sampleSize: EyedropperSampleSize
   ) => Promise<string | null>;
+  exportGpuFlattenedImageData?: () => Promise<ImageData | null>;
   currentTool: ToolType;
   eyedropperSampleSize: EyedropperSampleSize;
   scale: number;

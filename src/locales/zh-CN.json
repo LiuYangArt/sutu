@@ -618,6 +618,7 @@
     "commands.selection.showMarchingAnts": "显示选区",
     "commands.selection.selectAll": "全选",
     "commands.selection.deselectAll": "取消选区",
+    "commands.selection.invert": "反选",
     "commands.selection.cancel": "取消选区操作",
     "commands.layer.fillForeground": "以前景色填充图层",
     "commands.layer.deleteOrClearSelection": "删除图层或清除选区",

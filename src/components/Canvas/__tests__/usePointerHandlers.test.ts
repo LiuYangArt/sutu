@@ -119,6 +119,7 @@ function createHookParams(ctx: HookContext, tool: ToolType = 'brush') {
           sampleSize: EyedropperSampleSize
         ) => Promise<string | null>)
       | undefined,
+    exportGpuFlattenedImageData: undefined as (() => Promise<ImageData | null>) | undefined,
     currentTool: tool,
     eyedropperSampleSize: 1 as EyedropperSampleSize,
     scale: 1,
@@ -522,6 +523,43 @@ describe('usePointerHandlers', () => {
     expect(sampleGpuPixelColor).toHaveBeenCalledWith(24, 28, 5);
     expect(params.setBrushColor).toHaveBeenCalledWith('#444444');
   });
+  it('uses flattened GPU export when direct GPU eyedropper sampling misses', async () => {
+    const ctx = createHookContext();
+    const sampleGpuPixelColor = vi.fn(async () => null);
+    const flattenedImage = new ImageData(512, 512);
+    const index = (28 * 512 + 24) * 4;
+    flattenedImage.data[index] = 0x12;
+    flattenedImage.data[index + 1] = 0x34;
+    flattenedImage.data[index + 2] = 0x56;
+    flattenedImage.data[index + 3] = 255;
+    const exportGpuFlattenedImageData = vi.fn(async () => flattenedImage);
+    const getContextSpy = vi
+      .spyOn(HTMLCanvasElement.prototype as any, 'getContext')
+      .mockImplementation(() => ({
+        putImageData: vi.fn(),
+        getImageData: vi.fn(() => ({ data: new Uint8ClampedArray([0x12, 0x34, 0x56, 255]) })),
+      }));
+    const params = createHookParams(ctx, 'eyedropper');
+    params.useGpuDisplay = true;
+    params.sampleGpuPixelColor = sampleGpuPixelColor;
+    params.exportGpuFlattenedImageData = exportGpuFlattenedImageData;
+
+    const { result } = renderPointerHandlers(params);
+    const down = createReactPointerEvent(
+      createNativePointerEvent({ pointerId: 16, clientX: 24, clientY: 28 })
+    );
+
+    await act(async () => {
+      result.current.handlePointerDown(down);
+      await Promise.resolve();
+    });
+
+    expect(sampleGpuPixelColor).toHaveBeenCalledWith(24, 28, 1);
+    expect(exportGpuFlattenedImageData).toHaveBeenCalledTimes(1);
+    expect(params.setBrushColor).toHaveBeenCalledWith('#123456');
+    getContextSpy.mockRestore();
+  });
+
   it('projects eyedropper screen clicks to skysphere document texels', async () => {
     const ctx = createHookContext();
     const sampleGpuPixelColor = vi.fn(async () => '#445566');

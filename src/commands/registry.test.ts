@@ -4,6 +4,7 @@ import {
   clearFloatingSelectionSession,
   upsertFloatingSelectionSession,
 } from '@/stores/floatingSelectionSession';
+import { useDocumentStore } from '@/stores/document';
 import { useHistoryStore } from '@/stores/history';
 import { useSelectionStore } from '@/stores/selection';
 
@@ -93,6 +94,25 @@ describe('command registry', () => {
     expect(beforeMutation).toHaveBeenCalledWith('selection-deselect');
     expect(useHistoryStore.getState().undoStack).toHaveLength(1);
     expect(useHistoryStore.getState().undoStack[0]?.type).toBe('stroke');
+  });
+
+  it('anchors selection invert through the shared mutation bridge', () => {
+    useDocumentStore.setState({ width: 4, height: 3 });
+    useSelectionStore.setState({
+      hasSelection: true,
+      selectionMask: new ImageData(4, 3),
+      selectionMaskPending: false,
+      selectionPath: [],
+      bounds: { x: 0, y: 0, width: 2, height: 2 },
+    });
+    const beforeMutation = vi.fn();
+    getDuplicateCommandWindow().__canvasBeforeSelectionMutation = beforeMutation;
+
+    getCommandDefinitionById('selection.invert')!.run(commandRuntime);
+
+    expect(beforeMutation).toHaveBeenCalledWith('selection-invert');
+    expect(useSelectionStore.getState().bounds).toEqual({ x: 0, y: 0, width: 4, height: 3 });
+    expect(useHistoryStore.getState().undoStack).toHaveLength(1);
   });
 
   it('routes Escape cancel without a second selection cancel when floating session exists', () => {

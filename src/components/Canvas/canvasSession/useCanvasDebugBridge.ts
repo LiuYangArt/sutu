@@ -75,8 +75,10 @@ export function useCanvasDebugBridge({
 }: UseCanvasDebugBridgeParams): void {
   useEffect(() => {
     window.__canvasBeforeSelectionMutation = onBeforeSelectionMutation;
+    window.__canvasBeforeLayerMutation = onBeforeSelectionMutation;
     return () => {
       delete window.__canvasBeforeSelectionMutation;
+      delete window.__canvasBeforeLayerMutation;
     };
   }, [onBeforeSelectionMutation]);
 

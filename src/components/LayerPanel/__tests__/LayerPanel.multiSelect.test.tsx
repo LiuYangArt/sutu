@@ -25,10 +25,16 @@ describe('LayerPanel multi selection', () => {
       __canvasPreviewLayerBlendMode?: (ids: string[], value: Layer['blendMode']) => number;
       __canvasClearLayerBlendModePreview?: () => number;
       __canvasCommitTransformBeforeLayerSwitch?: (nextLayerId: string) => Promise<boolean>;
+      __canvasSetLayerOpacity?: (ids: string[], value: number) => number;
+      __canvasSetLayerBlendMode?: (ids: string[], value: Layer['blendMode']) => number;
+      __canvasBeforeLayerMutation?: (reason?: string) => void;
     };
     delete win.__canvasPreviewLayerBlendMode;
     delete win.__canvasClearLayerBlendModePreview;
     delete win.__canvasCommitTransformBeforeLayerSwitch;
+    delete win.__canvasSetLayerOpacity;
+    delete win.__canvasSetLayerBlendMode;
+    delete win.__canvasBeforeLayerMutation;
 
     const layers: Layer[] = [
       createLayer('layer_a', 'A'),
@@ -192,6 +198,59 @@ describe('LayerPanel multi selection', () => {
     expect(state.layers.find((layer) => layer.id === 'layer_c')?.blendMode).toBe('normal');
     expect(state.layers.find((layer) => layer.id === 'layer_b')?.blendMode).toBe('normal');
     expect(useToastStore.getState().toasts.length).toBeGreaterThan(0);
+  });
+  it('anchors floating selections before fallback layer property edits', () => {
+    const beforeLayerMutation = vi.fn();
+    const win = window as Window & { __canvasBeforeLayerMutation?: (reason?: string) => void };
+    win.__canvasBeforeLayerMutation = beforeLayerMutation;
+
+    render(<LayerPanel />);
+    const opacitySlider = screen.getByRole('slider');
+    fireEvent.change(opacitySlider, { target: { value: '40' } });
+
+    fireEvent.click(screen.getByRole('button', { name: /normal/i }));
+    fireEvent.click(screen.getByRole('option', { name: /multiply/i }));
+
+    expect(beforeLayerMutation).toHaveBeenCalledWith('layer-opacity');
+    expect(beforeLayerMutation).toHaveBeenCalledWith('layer-blend-mode');
+  });
+  it('does not double-anchor layer property edits when canvas handlers are registered', () => {
+    const beforeLayerMutation = vi.fn();
+    const setOpacity = vi.fn(() => 1);
+    const setBlendMode = vi.fn(() => 1);
+    const win = window as Window & {
+      __canvasBeforeLayerMutation?: (reason?: string) => void;
+      __canvasSetLayerOpacity?: (ids: string[], value: number) => number;
+      __canvasSetLayerBlendMode?: (ids: string[], value: Layer['blendMode']) => number;
+    };
+    win.__canvasBeforeLayerMutation = beforeLayerMutation;
+    win.__canvasSetLayerOpacity = setOpacity;
+    win.__canvasSetLayerBlendMode = setBlendMode;
+
+    render(<LayerPanel />);
+    fireEvent.change(screen.getByRole('slider'), { target: { value: '40' } });
+    fireEvent.click(screen.getByRole('button', { name: /normal/i }));
+    fireEvent.click(screen.getByRole('option', { name: /multiply/i }));
+
+    expect(setOpacity).toHaveBeenCalledWith(['layer_d'], 40);
+    expect(setBlendMode).toHaveBeenCalledWith(['layer_d'], 'multiply');
+    expect(beforeLayerMutation).not.toHaveBeenCalled();
+  });
+  it('anchors floating selections before fallback layer reordering', () => {
+    const beforeLayerMutation = vi.fn();
+    const win = window as Window & { __canvasBeforeLayerMutation?: (reason?: string) => void };
+    win.__canvasBeforeLayerMutation = beforeLayerMutation;
+
+    render(<LayerPanel />);
+    const items = screen.getAllByTestId('layer-item');
+    const dragHandle = items[0]!.querySelector('.drag-handle') as HTMLElement;
+    const dataTransfer = { setData: vi.fn(), dropEffect: 'move' } as unknown as DataTransfer;
+    fireEvent.mouseDown(dragHandle);
+    fireEvent.dragStart(items[0]!, { dataTransfer });
+    fireEvent.dragOver(items[3]!, { dataTransfer });
+    fireEvent.drop(items[3]!, { dataTransfer });
+
+    expect(beforeLayerMutation).toHaveBeenCalledWith('layer-reorder');
   });
 
   it('previews blend mode on hover and clears preview when leaving dropdown', () => {

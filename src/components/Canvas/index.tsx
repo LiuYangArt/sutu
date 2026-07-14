@@ -883,6 +883,7 @@ export function Canvas() {
     layerRendererRef,
     useGpuDisplay: gpuDisplayActive,
     sampleGpuPixelColor,
+    exportGpuFlattenedImageData,
     currentTool,
     eyedropperSampleSize,
     scale,

@@ -606,6 +606,49 @@ describe('useGlobalExports', () => {
     expect(layerRenderer.composite).not.toHaveBeenCalled();
   });
 
+  it('anchors floating move before raw layer readback', async () => {
+    const exportGpuLayerImageData = vi.fn(async () => new ImageData(1, 1));
+    const finalizeFloatingSelectionSession = vi.fn(() => clearFloatingSelectionSession());
+    const floatingCanvas = document.createElement('canvas');
+    floatingCanvas.width = 1;
+    floatingCanvas.height = 1;
+    upsertFloatingSelectionSession({
+      layerId: 'layer-1',
+      ownerTool: 'move',
+      sourceBounds: { x: 0, y: 0, width: 1, height: 1 },
+      mask: new ImageData(1, 1),
+      floatingCanvas,
+      offsetX: 1,
+      offsetY: 1,
+      canvasWidth: 1,
+      canvasHeight: 1,
+      revision: 1,
+      historyEntryId: 'entry-1',
+    });
+
+    renderHook(() =>
+      useGlobalExports({
+        layerRendererRef: { current: { getLayer: () => null, composite: vi.fn() } } as any,
+        compositeAndRender: vi.fn(),
+        fillActiveLayer: vi.fn(),
+        handleClearSelection: vi.fn(),
+        handleUndo: vi.fn(),
+        handleRedo: vi.fn(),
+        handleClearLayer: vi.fn(),
+        handleDuplicateLayer: vi.fn(),
+        handleRemoveLayer: vi.fn(),
+        handleResizeCanvas: vi.fn(),
+        exportGpuLayerImageData,
+        finalizeFloatingSelectionSession,
+      })
+    );
+
+    await (window as any).__getLayerImageDataRaw('layer-1');
+
+    expect(finalizeFloatingSelectionSession).toHaveBeenCalledWith('export-readback');
+    expect(exportGpuLayerImageData).toHaveBeenCalledWith('layer-1');
+  });
+
   it('prefers GPU export callbacks and falls back to CPU path on failure', async () => {
     const canvasA = document.createElement('canvas');
     const compositeCanvas = document.createElement('canvas');

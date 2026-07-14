@@ -618,6 +618,7 @@
     "commands.selection.showMarchingAnts": "Show Selection",
     "commands.selection.selectAll": "Select All",
     "commands.selection.deselectAll": "Deselect",
+    "commands.selection.invert": "Invert Selection",
     "commands.selection.cancel": "Cancel Selection",
     "commands.layer.fillForeground": "Fill Layer With Foreground",
     "commands.layer.deleteOrClearSelection": "Delete Layer or Clear Selection",

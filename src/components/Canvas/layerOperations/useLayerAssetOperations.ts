@@ -31,7 +31,8 @@ interface UseLayerAssetOperationsParams {
   compositeAndRender: (options?: { forceCpu?: boolean }) => void;
   markLayerDirty: (layerIds?: string | string[]) => void;
   updateThumbnail: (layerId: string) => void;
-  onBeforeCanvasMutation?: () => void;
+  onBeforeCanvasMutation?: (reason?: string) => void;
+  syncGpuLayerForHistory?: (layerId: string) => Promise<boolean>;
   setDocumentDirty: (dirty: boolean) => void;
   captureBeforeImage: (
     preferGpuHistory?: boolean,
@@ -53,6 +54,7 @@ export function useLayerAssetOperations({
   markLayerDirty,
   updateThumbnail,
   onBeforeCanvasMutation,
+  syncGpuLayerForHistory,
   setDocumentDirty,
   captureBeforeImage,
   saveStrokeToHistory,
@@ -209,7 +211,10 @@ export function useLayerAssetOperations({
   );
 
   const handleCopyActiveLayerImage = useCallback(async (): Promise<void> => {
-    onBeforeCanvasMutation?.();
+    onBeforeCanvasMutation?.('copy-active-layer');
+    if (activeLayerId) {
+      await syncGpuLayerForHistory?.(activeLayerId);
+    }
     const renderer = layerRendererRef.current;
     if (!renderer || !activeLayerId) {
       pushToast('No active layer to copy.', { variant: 'error' });
@@ -307,6 +312,7 @@ export function useLayerAssetOperations({
     layerRendererRef,
     onBeforeCanvasMutation,
     pushToast,
+    syncGpuLayerForHistory,
     width,
     copiedImageBlobRef,
   ]);
