@@ -99,6 +99,7 @@ run_claude_pwsh.bat
 *.abr
 *.pat
 test-results/
+playwright-report/
 debug_output/
 __tmp_dir_test/
 target-cargo/
