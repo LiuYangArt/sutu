@@ -11,7 +11,7 @@ export function buildIdleMoveTransformPreview(args: {
   if (
     !session ||
     session.ownerTool !== 'move' ||
-    session.status !== 'active' ||
+    (session.status !== 'active' && session.status !== 'finalizing') ||
     !session.sourceId
   ) {
     return null;
@@ -28,5 +28,5 @@ export function buildIdleMoveTransformPreview(args: {
     canvasWidth: args.canvasWidth,
     canvasHeight: args.canvasHeight,
   });
-  return transform ? { ...transform, quality: 'preview' } : null;
+  return transform;
 }

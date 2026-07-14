@@ -670,7 +670,7 @@ export class GpuCanvasRenderer {
     });
   }
   releaseTransformSources(sourceIds?: readonly string[]): void {
-    releaseTransformSourceTextures(this.transformSourceTextures, sourceIds);
+    releaseTransformSourceTextures(this.device, this.transformSourceTextures, sourceIds);
   }
   syncLayerFromCanvas(layerId: string, canvas: HTMLCanvasElement, revision: number): void {
     const prevRevision = this.layerRevisions.get(layerId);

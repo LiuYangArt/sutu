@@ -23,6 +23,8 @@ export const MOVE_SELECTION_PERF_EVENT_NAMES = [
   'gpu-preview-first-submit',
   'first-preview-painted',
   'preview-frame',
+  'present-frame',
+  'present-overlay-missing',
   'base-upload',
   'source-upload',
   'readback',

@@ -210,13 +210,19 @@ export class GpuStrokeHistoryStore {
     encoder: GPUCommandEncoder,
     layerId: string,
     coord: TileCoord,
-    sourceTexture: GPUTexture | null
+    sourceTexture: GPUTexture | null,
+    options: { overwrite?: boolean } = {}
   ): boolean {
     const entry = this.getActiveGpuStroke(entryId, layerId);
     if (!entry) return false;
     const pair = this.getOrCreateTileSnapshotPair(entry, coord);
     if (pair.afterCaptured) {
-      return true;
+      if (!options.overwrite) return true;
+      if (pair.afterTexture) {
+        pair.afterTexture.destroy();
+        pair.afterTexture = null;
+        this.usedBytes = Math.max(0, this.usedBytes - this.bytesPerTileSnapshot);
+      }
     }
     pair.afterCaptured = true;
     if (sourceTexture === null) {
@@ -343,6 +349,8 @@ export class GpuStrokeHistoryStore {
         layerId: entry.layerId,
         direction,
         missingTileCount,
+        missingTiles: this.describeMissingApplySnapshots(entry, direction),
+        tiles: this.describeApplySnapshots(entry),
       });
       return null;
     }
@@ -428,6 +436,36 @@ export class GpuStrokeHistoryStore {
     };
   }
 
+  private describeApplySnapshots(entry: ActiveStrokeEntry | CommittedStrokeEntry): Array<{
+    coord: TileCoord;
+    beforeCaptured: boolean;
+    afterCaptured: boolean;
+    beforeTexture: boolean;
+    afterTexture: boolean;
+  }> {
+    return Array.from(entry.tiles.values()).map((pair) => ({
+      coord: pair.coord,
+      beforeCaptured: pair.beforeCaptured,
+      afterCaptured: pair.afterCaptured,
+      beforeTexture: pair.beforeTexture !== null,
+      afterTexture: pair.afterTexture !== null,
+    }));
+  }
+
+  private describeMissingApplySnapshots(
+    entry: ActiveStrokeEntry | CommittedStrokeEntry,
+    direction: GpuStrokeHistoryDirection
+  ): TileCoord[] {
+    const missing: TileCoord[] = [];
+    for (const pair of entry.tiles.values()) {
+      if (direction === 'undo') {
+        if (!pair.beforeCaptured) missing.push(pair.coord);
+      } else if (!pair.afterCaptured) {
+        missing.push(pair.coord);
+      }
+    }
+    return missing;
+  }
   private countMissingApplySnapshots(
     entry: ActiveStrokeEntry | CommittedStrokeEntry,
     direction: GpuStrokeHistoryDirection

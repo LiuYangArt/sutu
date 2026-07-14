@@ -4,6 +4,7 @@ import gpuSyncRuntimeSource from '../canvasRuntime/useCanvasGpuSyncRuntime.ts?ra
 import transformPipelineSource from '../canvasRuntime/useCanvasGpuTransformPipeline.ts?raw';
 import gradientRuntimeSource from '../canvasRuntime/useCanvasGradientRuntime.ts?raw';
 import curvesRuntimeSource from '../canvasRuntime/useCanvasCurvesRuntime.ts?raw';
+import gpuStrokeRuntimeSource from '../canvasRuntime/useCanvasGpuStrokeRuntime.ts?raw';
 
 const transformCompositeSource = [canvasSource, gpuSyncRuntimeSource].join('\n');
 
@@ -22,6 +23,12 @@ describe('Canvas transform GPU sync', () => {
     expect(transformCompositeSource).toContain('activeGpuTransformPreviewRef');
     expect(transformCompositeSource).toContain('renderLayerStackFrameWithTransformPreview({');
     expect(transformCompositeSource).toContain('activeTransformPreview?.transforms');
+  });
+  it('keeps idle floating move overlay when generic GPU redraw runs', () => {
+    expect(gpuStrokeRuntimeSource).toContain('peekFloatingSelectionSession');
+    expect(gpuStrokeRuntimeSource).toContain("floatingSession?.ownerTool === 'move'");
+    expect(gpuStrokeRuntimeSource).toContain("floatingSession.status === 'active'");
+    expect(gpuStrokeRuntimeSource).toContain('renderGpuFrame:redirect-composite-idle-move-preview');
   });
 
   it('avoids forcing plain gpu frame during gradient/curves preview clear', () => {

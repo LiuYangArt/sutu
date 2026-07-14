@@ -148,6 +148,69 @@ describe('useCanvasGpuMovePreviewPipeline', () => {
     });
   });
 
+  it('keeps the GPU layer authoritative when CPU readback is still pending', async () => {
+    const canvas = createCanvas();
+    const baseLayerCanvas = createCanvas();
+    const syncLayerFromCanvas = vi.fn();
+    const captureLayerTransformSource = vi.fn(() => true);
+    const gpuRenderer = {
+      captureLayerTransformSource,
+      syncLayerFromCanvas,
+      renderLayerStackFrameWithTransformPreview: vi.fn(),
+      releaseTransformSources: vi.fn(),
+      setSelectionMask: vi.fn(),
+      commitTransform: vi.fn(() => [{ x: 0, y: 0 }]),
+      captureLayerHistoryTiles: vi.fn(() => [{ x: 0, y: 0 }]),
+    } as unknown as GpuCanvasRenderer;
+    const layerRenderer = {
+      getLayer: vi.fn(() => ({ canvas })),
+    } as unknown as LayerRenderer;
+    const hasPendingGpuCpuSyncTiles = vi.fn((layerId: string) => layerId === 'active');
+    const { result } = renderHook(() =>
+      useCanvasGpuMovePreviewPipeline({
+        width: 128,
+        height: 96,
+        gpuDisplayActive: true,
+        canvasRef: { current: canvas },
+        gpuCanvasClearedForCpuRef: { current: false },
+        layerRendererRef: { current: layerRenderer },
+        gpuRendererRef: { current: gpuRenderer },
+        gpuStrokeHistoryStoreRef: { current: createHistoryStore() },
+        trackPendingGpuCpuSyncTiles: vi.fn(),
+        hasPendingGpuCpuSyncTiles,
+        schedulePendingGpuCpuSync: vi.fn(),
+        getVisibleGpuRenderableLayers: () => [
+          { id: 'active', visible: true, opacity: 1, blendMode: 'normal', revision: 9 },
+        ],
+        resolveGpuTilingPreviewEnabled: () => false,
+        tilingPreviewLayout: 'tileXY',
+      })
+    );
+
+    let prepared: { sessionId: string; sourceId: string; historyEntryId: string | null } | null =
+      null;
+    await act(async () => {
+      prepared = await result.current.prepareMoveSelectionGpuPreview({
+        sessionId: 'move-after-anchor',
+        sourceId: 'move-after-anchor:active',
+        layerId: 'active',
+        sourceCanvas: createCanvas(),
+        baseLayerCanvas,
+        selectionMask: new ImageData(128, 96),
+        initialPlacementSelectionMask: new ImageData(128, 96),
+        sourceBounds: { x: 76, y: 47, width: 50, height: 45 },
+      });
+    });
+
+    expect(prepared).toMatchObject({ sessionId: 'move-after-anchor' });
+    expect(hasPendingGpuCpuSyncTiles).toHaveBeenCalledWith('active');
+    expect(syncLayerFromCanvas).not.toHaveBeenCalledWith('active', baseLayerCanvas, 9);
+    expect(captureLayerTransformSource).toHaveBeenCalledWith({
+      sourceId: 'move-after-anchor:active',
+      layerId: 'active',
+      bounds: { left: 76, top: 47, right: 126, bottom: 92 },
+    });
+  });
   it('rejects stale sessions and releases only requested source ids', async () => {
     const releaseTransformSources = vi.fn();
     const setSelectionMask = vi.fn();
@@ -270,6 +333,7 @@ describe('useCanvasGpuMovePreviewPipeline', () => {
         selectionMask,
         initialPlacementSelectionMask: selectionMask,
         sourceBounds: { x: 8, y: 8, width: 16, height: 16 },
+        initialDx: 32,
       });
     });
     setSelectionMask.mockClear();
@@ -356,7 +420,11 @@ describe('useCanvasGpuMovePreviewPipeline', () => {
     expect(commitTransform).toHaveBeenCalledWith(
       expect.objectContaining({
         historyCapture: expect.objectContaining({ store: historyStore }),
-        transform: expect.objectContaining({ skipDestinationPaste: true, quality: 'commit' }),
+        transform: expect.objectContaining({
+          dirtyRect: { left: 4, top: 4, right: 28, bottom: 28 },
+          skipDestinationPaste: true,
+          quality: 'commit',
+        }),
       })
     );
     expect(trackPendingGpuCpuSyncTiles).toHaveBeenCalledWith('active', [{ x: 2, y: 0 }]);
@@ -531,6 +599,9 @@ describe('useCanvasGpuMovePreviewPipeline', () => {
     });
 
     expect(anchored?.committedTiles).toEqual([{ x: 1, y: 0 }]);
+    expect(gpuRenderer.captureLayerHistoryTiles).toHaveBeenCalledWith(
+      expect.objectContaining({ phase: 'after', overwrite: true, tiles: [{ x: 1, y: 0 }] })
+    );
     expect(historyStore.beginStroke).not.toHaveBeenCalled();
     expect(historyStore.finalizeStroke).toHaveBeenCalledWith('move-entry');
   });

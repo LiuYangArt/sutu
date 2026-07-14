@@ -81,6 +81,45 @@ describe('movePreviewGpuSync', () => {
     });
   });
 
+  it('keeps GPU-authoritative pending layers instead of uploading stale CPU canvas', () => {
+    const calls: string[] = [];
+    const layerA = createCanvas(128, 128);
+    const layerB = createCanvas(128, 128);
+    const layerCanvasMap = new Map<string, HTMLCanvasElement>([
+      ['layer-a', layerA],
+      ['layer-b', layerB],
+    ]);
+
+    const gpuRenderer = {
+      syncLayerTilesFromCanvas: vi.fn((layerId: string) => {
+        calls.push(`tiles:${layerId}`);
+      }),
+      syncLayerFromCanvas: vi.fn((layerId: string) => {
+        calls.push(`full:${layerId}`);
+      }),
+    };
+
+    const pending = runGpuMovePreviewFrame<TestLayer>({
+      gpuRenderer,
+      visibleLayers: [
+        { id: 'layer-a', revision: 3 },
+        { id: 'layer-b', revision: 4 },
+      ],
+      movePreview: null,
+      pendingRestore: null,
+      getLayerCanvas: (layerId) => layerCanvasMap.get(layerId) ?? null,
+      width: 128,
+      height: 128,
+      tileSize: 64,
+      shouldSkipLayerSyncFromCanvas: (layerId) => layerId === 'layer-b',
+      onRender: () => {
+        calls.push('render');
+      },
+    });
+
+    expect(calls).toEqual(['full:layer-a', 'render']);
+    expect(pending).toBeNull();
+  });
   it('restores authoritative tiles before regular sync when preview ends', () => {
     const calls: string[] = [];
     const layerA = createCanvas(128, 128);

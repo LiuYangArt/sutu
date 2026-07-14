@@ -1,5 +1,6 @@
 import type { Rect } from '@/utils/strokeBuffer';
 import { alignTo } from '../utils/textureCopyRect';
+import { deferGpuResourceDestroy } from '../utils/deferGpuResourceDestroy';
 
 interface UploadRect {
   left: number;
@@ -38,7 +39,7 @@ export class SelectionMaskGpu {
 
   update(mask: ImageData | null, bounds?: Rect | null): void {
     if (!mask) {
-      this.texture?.destroy();
+      deferGpuResourceDestroy(this.device, this.texture);
       this.texture = null;
       this.view = null;
       this.width = 0;
@@ -54,7 +55,7 @@ export class SelectionMaskGpu {
       !this.texture ||
       partialUpload
     ) {
-      this.texture?.destroy();
+      deferGpuResourceDestroy(this.device, this.texture);
       this.texture = this.device.createTexture({
         label: 'Selection Mask',
         size: [mask.width, mask.height],

@@ -892,6 +892,9 @@ test.describe('Move Tool', () => {
       await samplePresentedPixel(page, { label: 'gesture 1 moved content', x: 96, y: 64 }),
       MOVE_REGRESSION_RED
     );
+    expect((await getIssue237PerfSnapshot(page)).eventCounts['present-overlay-missing'] ?? 0).toBe(
+      0
+    );
 
     await page.mouse.up();
 
@@ -1113,6 +1116,14 @@ test.describe('Move Tool', () => {
     });
     await dragMove(page, { x: 62, y: 52 }, { dx: 34, dy: 12 });
     await expect.poll(async () => hasFloatingMoveSession(page), { timeout: 3000 }).toBe(true);
+    await page.evaluate(() => {
+      const win = window as Window & {
+        __moveSelectionPerfDiagSet?: (enabled: boolean) => boolean;
+        __moveSelectionPerfDiagReset?: () => boolean;
+      };
+      win.__moveSelectionPerfDiagSet?.(true);
+      win.__moveSelectionPerfDiagReset?.();
+    });
 
     const targetPoint = { label: 'anchored destination stays visible', x: 96, y: 64 };
     expectPixelMatches(await samplePresentedPixel(page, targetPoint), MOVE_REGRESSION_RED);
@@ -1120,7 +1131,71 @@ test.describe('Move Tool', () => {
     expectPixelMatches(await samplePresentedPixel(page, targetPoint), MOVE_REGRESSION_RED);
     await waitOneAnimationFrame(page);
     expectPixelMatches(await samplePresentedPixel(page, targetPoint), MOVE_REGRESSION_RED);
+    expect((await getIssue237PerfSnapshot(page)).eventCounts['present-overlay-missing'] ?? 0).toBe(
+      0
+    );
     await expect.poll(async () => hasFloatingMoveSession(page), { timeout: 3000 }).toBe(false);
+  });
+  test('Ctrl key alone keeps floating move pixels visible', async ({ page }) => {
+    const lassoPath = [
+      { x: 40, y: 35 },
+      { x: 90, y: 35 },
+      { x: 90, y: 80 },
+      { x: 40, y: 80 },
+      { x: 40, y: 35 },
+    ];
+    await prepareMoveRegressionScene(page, lassoPath, {
+      label: 'ctrl key floating move probe',
+      x: 62,
+      y: 52,
+    });
+    await dragMove(page, { x: 62, y: 52 }, { dx: 34, dy: 12 });
+    await expect.poll(async () => hasFloatingMoveSession(page), { timeout: 3000 }).toBe(true);
+
+    const targetPoint = { label: 'floating destination survives ctrl', x: 96, y: 64 };
+    expectPixelMatches(await samplePresentedPixel(page, targetPoint), MOVE_REGRESSION_RED);
+    await page.keyboard.down('Control');
+    await waitOneAnimationFrame(page);
+    expectPixelMatches(await samplePresentedPixel(page, targetPoint), MOVE_REGRESSION_RED);
+    await page.keyboard.up('Control');
+    await waitOneAnimationFrame(page);
+    expectPixelMatches(await samplePresentedPixel(page, targetPoint), MOVE_REGRESSION_RED);
+  });
+  test('first move after keyboard deselect keeps pixels visible', async ({ page }) => {
+    const firstLassoPath = [
+      { x: 40, y: 35 },
+      { x: 90, y: 35 },
+      { x: 90, y: 80 },
+      { x: 40, y: 80 },
+      { x: 40, y: 35 },
+    ];
+    await prepareMoveRegressionScene(page, firstLassoPath, {
+      label: 'first move after deselect source',
+      x: 62,
+      y: 52,
+    });
+    await dragMove(page, { x: 62, y: 52 }, { dx: 34, dy: 12 });
+    await anchorFloatingMove(page);
+    await waitForPixel(
+      page,
+      { label: 'anchored first move destination', x: 96, y: 64 },
+      MOVE_REGRESSION_RED
+    );
+
+    const secondLassoPath = [
+      { x: 76, y: 47 },
+      { x: 126, y: 47 },
+      { x: 126, y: 92 },
+      { x: 76, y: 92 },
+      { x: 76, y: 47 },
+    ];
+    await drawLassoSelection(page, secondLassoPath);
+    await dragMove(page, { x: 96, y: 64 }, { dx: 18, dy: 10 });
+
+    const secondTargetPoint = { label: 'first post-deselect move destination', x: 114, y: 74 };
+    expectPixelMatches(await samplePresentedPixel(page, secondTargetPoint), MOVE_REGRESSION_RED);
+    await waitOneAnimationFrame(page);
+    expectPixelMatches(await samplePresentedPixel(page, secondTargetPoint), MOVE_REGRESSION_RED);
   });
   test('anchor undo restores the pre-move pixels and selection, redo restores anchored pixels', async ({
     page,

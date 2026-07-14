@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { useShiftLineMode } from '../useShiftLineMode';
 
@@ -21,6 +21,19 @@ describe('useShiftLineMode', () => {
     });
 
     expect(result.current.getAnchorPoint()).toEqual({ x: 12, y: 34 });
+    unmount();
+  });
+  it('does not invalidate canvas rendering on Ctrl alone', () => {
+    const onInvalidate = vi.fn();
+    const { unmount } = renderHook(() => useShiftLineMode({ enabled: true, onInvalidate }));
+    onInvalidate.mockClear();
+
+    act(() => {
+      dispatchKey('keydown', 'Control');
+      dispatchKey('keyup', 'Control');
+    });
+
+    expect(onInvalidate).not.toHaveBeenCalled();
     unmount();
   });
 

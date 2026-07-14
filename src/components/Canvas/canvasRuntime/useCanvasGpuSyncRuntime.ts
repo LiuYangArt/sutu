@@ -200,6 +200,11 @@ export function useCanvasGpuSyncRuntime({
     [pendingGpuCpuSyncTilesRef]
   );
 
+  const hasPendingGpuCpuSyncTiles = useCallback(
+    (layerId: string): boolean => (pendingGpuCpuSyncTilesRef.current.get(layerId)?.size ?? 0) > 0,
+    [pendingGpuCpuSyncTilesRef]
+  );
+
   const syncGpuLayerTilesToCpu = useCallback(
     async (layerId: string, tiles: Array<{ x: number; y: number }>): Promise<boolean> => {
       if (tiles.length === 0) return false;
@@ -405,11 +410,7 @@ export function useCanvasGpuSyncRuntime({
         const clipRect = options?.clipRect ?? null;
         const movePreview = options?.movePreview ?? null;
         const normalizedRegion = normalizeCompositeRegion(clipRect, docWidth, docHeight);
-        const normalizedMovePreviewRect = normalizeMovePreviewRect(
-          movePreview?.dirtyRect,
-          docWidth,
-          docHeight
-        );
+
         const useGpuPath =
           gpuDisplayActive &&
           !!gpuRendererRef.current &&
@@ -431,10 +432,11 @@ export function useCanvasGpuSyncRuntime({
           const gpuRenderer = gpuRendererRef.current;
           if (!gpuRenderer) return;
           const visibleGpuLayers = getVisibleGpuRenderableLayers();
+          const floatingSession = peekFloatingSelectionSession();
           const idleMoveTransformPreview = movePreview
             ? null
             : buildIdleMoveTransformPreview({
-                session: peekFloatingSelectionSession(),
+                session: floatingSession,
                 canvasWidth: docWidth,
                 canvasHeight: docHeight,
               });
@@ -451,6 +453,32 @@ export function useCanvasGpuSyncRuntime({
             !!transformPreviewActiveLayerId &&
             !!transformPreviewCandidate &&
             transformPreviewCandidate.layerId === transformPreviewActiveLayerId;
+          const floatingSessionNeedsOverlay =
+            floatingSession?.ownerTool === 'move' &&
+            (floatingSession.status === 'active' || floatingSession.status === 'finalizing') &&
+            !!floatingSession.sourceId;
+          const hasOverlayTransform = !!movePreview || canRenderTransformPreview;
+          logMoveSelectionPerfDiag('present-frame', {
+            path: 'gpu',
+            hasOverlayTransform,
+            floatingSessionActive: floatingSessionNeedsOverlay,
+            floatingSessionStatus: floatingSession?.status ?? null,
+            source: movePreview
+              ? 'cpu-move-preview'
+              : idleMoveTransformPreview
+                ? 'idle-move'
+                : 'layer-stack',
+          });
+          if (floatingSessionNeedsOverlay && floatingSession && !hasOverlayTransform) {
+            logMoveSelectionPerfDiag('present-overlay-missing', {
+              path: 'gpu',
+              floatingSessionStatus: floatingSession.status,
+              sessionId: floatingSession.sessionId,
+              layerId: floatingSession.layerId,
+              stack: new Error('Missing floating move overlay during GPU present').stack,
+            });
+          }
+
           if ((activeTransformPreview || idleMoveTransformPreview) && !canRenderTransformPreview) {
             logGpuTransformDiag('Canvas', 'compositeAndRender:transform-preview-skip', {
               activeLayerId: transformPreviewActiveLayerId,
@@ -493,6 +521,9 @@ export function useCanvasGpuSyncRuntime({
               );
             }
             pendingMovePreviewRestoreRef.current = null;
+            if (idleMoveTransformPreview && floatingSession?.ownerTool === 'move') {
+              gpuRenderer.setSelectionMask(floatingSession.mask);
+            }
             gpuRenderer.renderLayerStackFrameWithTransformPreview({
               layers: visibleGpuLayers,
               activeLayerId: transform.layerId,
@@ -519,7 +550,7 @@ export function useCanvasGpuSyncRuntime({
               ? {
                   layerId: movePreview.layerId,
                   canvas: movePreview.canvas,
-                  dirtyRect: normalizedMovePreviewRect,
+                  dirtyRect: normalizeMovePreviewRect(movePreview.dirtyRect, docWidth, docHeight),
                 }
               : null,
             pendingRestore: pendingMovePreviewRestoreRef.current,
@@ -527,6 +558,7 @@ export function useCanvasGpuSyncRuntime({
             width: docWidth,
             height: docHeight,
             tileSize: GPU_TILE_SIZE,
+            shouldSkipLayerSyncFromCanvas: hasPendingGpuCpuSyncTiles,
             onRender: (visibleLayers) => {
               gpuRenderer.renderLayerStackFrame({
                 layers: visibleLayers,
@@ -548,6 +580,27 @@ export function useCanvasGpuSyncRuntime({
             restoreLayerId: pendingMovePreviewRestoreRef.current?.layerId ?? null,
           });
           return;
+        }
+        const cpuFloatingSession = peekFloatingSelectionSession();
+        const cpuFloatingSessionNeedsOverlay =
+          cpuFloatingSession?.ownerTool === 'move' &&
+          (cpuFloatingSession.status === 'active' || cpuFloatingSession.status === 'finalizing') &&
+          !!cpuFloatingSession.sourceId;
+        logMoveSelectionPerfDiag('present-frame', {
+          path: 'cpu',
+          hasOverlayTransform: !!movePreview,
+          floatingSessionActive: cpuFloatingSessionNeedsOverlay,
+          floatingSessionStatus: cpuFloatingSession?.status ?? null,
+          source: movePreview ? 'cpu-move-preview' : 'layer-stack',
+        });
+        if (cpuFloatingSessionNeedsOverlay && cpuFloatingSession && !movePreview) {
+          logMoveSelectionPerfDiag('present-overlay-missing', {
+            path: 'cpu',
+            floatingSessionStatus: cpuFloatingSession.status,
+            sessionId: cpuFloatingSession.sessionId,
+            layerId: cpuFloatingSession.layerId,
+            stack: new Error('Missing floating move overlay during CPU present').stack,
+          });
         }
         if (activeGpuTransformPreviewRef.current) {
           logGpuTransformDiag('Canvas', 'compositeAndRender:cpu-path-with-transform-preview', {
@@ -622,6 +675,7 @@ export function useCanvasGpuSyncRuntime({
       gpuCanvasRef,
       gpuDisplayActive,
       gpuRendererRef,
+      hasPendingGpuCpuSyncTiles,
       gpuTilingPreviewRuntimeSupported,
       layerRendererRef,
       pendingMovePreviewRestoreRef,
@@ -736,6 +790,7 @@ export function useCanvasGpuSyncRuntime({
     getLayerRevision,
     getVisibleGpuRenderableLayers,
     trackPendingGpuCpuSyncTiles,
+    hasPendingGpuCpuSyncTiles,
     syncGpuLayerTilesToCpu,
     syncGpuLayerToCpu,
     syncAllPendingGpuLayersToCpu,

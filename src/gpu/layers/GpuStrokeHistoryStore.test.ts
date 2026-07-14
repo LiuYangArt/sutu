@@ -190,6 +190,14 @@ describe('GpuStrokeHistoryStore', () => {
         layerId: 'layer-1',
         direction: 'undo',
         missingTileCount: 1,
+        missingTiles: [{ x: 1, y: 0 }],
+        tiles: [
+          expect.objectContaining({
+            coord: { x: 1, y: 0 },
+            beforeCaptured: false,
+            afterCaptured: true,
+          }),
+        ],
       })
     );
     consoleError.mockRestore();
@@ -214,6 +222,73 @@ describe('GpuStrokeHistoryStore', () => {
     expect(activeUndo?.tiles).toEqual([{ coord: { x: 2, y: 0 }, texture: null }]);
     store.discardStroke('entry-new-tile');
     expect(store.getStats()).toMatchObject({ activeStrokeCount: 0, usedBytes: 0 });
+  });
+  it('keeps committed nonexistent tiles explicit so undo clears them to transparent', () => {
+    ensureGpuTextureUsageGlobal();
+    const { device } = createMockDevice();
+    const encoder = createMockEncoder();
+    const layerTexture = createMockTexture() as unknown as GPUTexture;
+    const store = new GpuStrokeHistoryStore({
+      device,
+      tileSize: 16,
+      layerFormat: 'rgba8unorm',
+      budgetBytes: 4096,
+    });
+
+    expect(store.beginStroke('entry-committed-new-tile', 'layer-1')).toBe('gpu');
+    store.captureBeforeTile('entry-committed-new-tile', encoder, 'layer-1', { x: 3, y: 0 }, null);
+    store.captureAfterTile(
+      'entry-committed-new-tile',
+      encoder,
+      'layer-1',
+      { x: 3, y: 0 },
+      layerTexture
+    );
+    store.finalizeStroke('entry-committed-new-tile');
+
+    const undo = store.apply('entry-committed-new-tile', 'undo');
+    expect(undo?.tiles).toEqual([{ coord: { x: 3, y: 0 }, texture: null }]);
+  });
+  it('can overwrite intermediate after snapshots with the final committed tile', () => {
+    ensureGpuTextureUsageGlobal();
+    const { device, textures } = createMockDevice();
+    const encoder = createMockEncoder();
+    const layerTexture = createMockTexture() as unknown as GPUTexture;
+    const store = new GpuStrokeHistoryStore({
+      device,
+      tileSize: 16,
+      layerFormat: 'rgba8unorm',
+      budgetBytes: 4096,
+    });
+
+    expect(store.beginStroke('entry-overwrite-after', 'layer-1')).toBe('gpu');
+    store.captureBeforeTile(
+      'entry-overwrite-after',
+      encoder,
+      'layer-1',
+      { x: 0, y: 0 },
+      layerTexture
+    );
+    store.captureAfterTile(
+      'entry-overwrite-after',
+      encoder,
+      'layer-1',
+      { x: 0, y: 0 },
+      layerTexture
+    );
+    const intermediateAfter = textures[1];
+    store.captureAfterTile(
+      'entry-overwrite-after',
+      encoder,
+      'layer-1',
+      { x: 0, y: 0 },
+      layerTexture,
+      { overwrite: true }
+    );
+    store.finalizeStroke('entry-overwrite-after');
+
+    expect(intermediateAfter?.destroy).toHaveBeenCalledTimes(1);
+    expect(store.apply('entry-overwrite-after', 'redo')?.tiles[0]?.texture).toBe(textures[2]);
   });
   it('evicts committed entries from oldest to newest when undo history is pruned', () => {
     ensureGpuTextureUsageGlobal();

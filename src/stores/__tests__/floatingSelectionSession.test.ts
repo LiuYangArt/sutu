@@ -3,6 +3,7 @@ import type { SelectionSnapshot } from '@/stores/selection';
 import {
   bindFloatingSelectionSession,
   clearFloatingSelectionSession,
+  closeFinalizedFloatingSelectionSession,
   finalizeFloatingSelectionSession,
   invalidateFloatingSelectionSession,
   peekFloatingSelectionSession,
@@ -180,11 +181,13 @@ describe('floatingSelectionSession', () => {
     expect(peekFloatingSelectionSession()).toBeNull();
   });
 
-  it('finalizes and invalidates by moving the same owner object out of the store', () => {
+  it('keeps finalizing sessions observable until the commit closes them', () => {
     const created = createSession();
     const finalized = finalizeFloatingSelectionSession('commit');
     expect(finalized).toBe(created);
     expect(finalized?.status).toBe('finalizing');
+    expect(peekFloatingSelectionSession()).toBe(created);
+    expect(closeFinalizedFloatingSelectionSession(created.sessionId)).toBe(true);
     expect(peekFloatingSelectionSession()).toBeNull();
 
     const next = createSession();

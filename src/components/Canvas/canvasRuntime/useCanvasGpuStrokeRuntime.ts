@@ -10,6 +10,7 @@ import type {
 import type { UseBrushRendererResult } from '../useBrushRenderer';
 import type { TilingPreviewLayout } from '../tilingPreview';
 import { trackCanvasDirtyTiles } from '@/stores/canvasDirtyTiles';
+import { peekFloatingSelectionSession } from '@/stores/floatingSelectionSession';
 import type { FreeTransformGpuPreviewPayload } from '../useFreeTransformTool';
 import { logGpuTransformDiag } from '../transformGpuDiag';
 import {
@@ -86,6 +87,20 @@ export function useCanvasGpuStrokeRuntime({
           compositeAndRender();
           return;
         }
+      }
+      const floatingSession = peekFloatingSelectionSession();
+      const shouldRenderIdleMoveOverlay =
+        !showScratch &&
+        floatingSession?.ownerTool === 'move' &&
+        (floatingSession.status === 'active' || floatingSession.status === 'finalizing') &&
+        Boolean(floatingSession.sourceId);
+      if (shouldRenderIdleMoveOverlay) {
+        logGpuTransformDiag('Canvas', 'renderGpuFrame:redirect-composite-idle-move-preview', {
+          sessionId: floatingSession.sessionId,
+          layerId: floatingSession.layerId,
+        });
+        compositeAndRender();
+        return;
       }
       const gpuRenderer = gpuRendererRef.current;
       const renderer = layerRendererRef.current;

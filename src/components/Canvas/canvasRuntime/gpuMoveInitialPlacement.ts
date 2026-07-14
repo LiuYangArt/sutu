@@ -40,6 +40,29 @@ export function computeGpuMoveSessionDirtyRect(args: {
   );
 }
 
+function intersectRect(a: Rect, b: Rect): Rect | null {
+  const left = Math.max(a.left, b.left);
+  const top = Math.max(a.top, b.top);
+  const right = Math.min(a.right, b.right);
+  const bottom = Math.min(a.bottom, b.bottom);
+  if (right <= left || bottom <= top) return null;
+  return { left, top, right, bottom };
+}
+
+function computeInitialCutoutDirtyRect(transform: GpuTransformRenderParams): Rect | null {
+  const dirtyRect = transform.dirtyRect;
+  const sourceBounds = transform.sourceBounds;
+  if (!dirtyRect || !sourceBounds) return dirtyRect ?? null;
+  return intersectRect(
+    {
+      left: sourceBounds.left - MOVE_DESTINATION_DIRTY_PADDING_PX,
+      top: sourceBounds.top - MOVE_DESTINATION_DIRTY_PADDING_PX,
+      right: sourceBounds.right + MOVE_DESTINATION_DIRTY_PADDING_PX,
+      bottom: sourceBounds.bottom + MOVE_DESTINATION_DIRTY_PADDING_PX,
+    },
+    dirtyRect
+  );
+}
 function uniqueTiles(...groups: readonly TileCoord[][]): TileCoord[] {
   const byKey = new Map<string, TileCoord>();
   for (const group of groups) {
@@ -58,13 +81,14 @@ export function commitGpuMoveInitialPlacement(params: {
   entryId: string;
   captureHistory?: boolean;
 }): TileCoord[] {
-  const dirtyRect = params.transform.dirtyRect;
+  const dirtyRect = computeInitialCutoutDirtyRect(params.transform);
   if (!dirtyRect) return [];
 
   return params.gpuRenderer.commitTransform({
     layerId: params.layerId,
     transform: {
       ...params.transform,
+      dirtyRect,
       skipDestinationPaste: true,
       quality: 'commit',
     },
@@ -104,15 +128,19 @@ export function anchorGpuMoveInitialPlacement(params: {
           },
   });
   if (committedTiles.length > 0 && params.captureHistory !== false) {
-    const historyAfterTiles = dirtyRect
-      ? params.gpuRenderer.captureLayerHistoryTiles({
-          entryId: params.entryId,
-          layerId: params.layerId,
-          dirtyRect,
-          historyStore: params.historyStore,
-          phase: 'after',
-        })
-      : [];
+    let historyAfterTiles: TileCoord[] = [];
+    if (dirtyRect) {
+      const historyAfterCapture = {
+        entryId: params.entryId,
+        layerId: params.layerId,
+        dirtyRect,
+        historyStore: params.historyStore,
+        phase: 'after' as const,
+        overwrite: true,
+        tiles: committedTiles,
+      };
+      historyAfterTiles = params.gpuRenderer.captureLayerHistoryTiles(historyAfterCapture);
+    }
     params.historyStore.finalizeStroke(params.entryId);
     return uniqueTiles(committedTiles, historyAfterTiles);
   }

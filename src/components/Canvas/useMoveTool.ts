@@ -26,6 +26,7 @@ import {
   computeSelectionMoveDirtyRect,
   createCanvasWithContext,
   renderSelectionPreview,
+  type SelectionPreviewData,
 } from './moveToolSelectionPreview';
 import {
   cancelMoveFloatingSelectionSession,
@@ -52,6 +53,20 @@ function createMoveSessionId(): string {
   const sessionId = `move-${nextMoveSessionId}`;
   nextMoveSessionId += 1;
   return sessionId;
+}
+function materializeSelectionFloatingCanvas(
+  sourceCanvas: HTMLCanvasElement,
+  selection: SelectionPreviewData
+): SelectionPreviewData {
+  const localWidth = selection.bounds.right - selection.bounds.left;
+  const localHeight = selection.bounds.bottom - selection.bounds.top;
+  const floating = createCanvasWithContext(localWidth, localHeight);
+  if (!floating) return selection;
+  floating.ctx.drawImage(sourceCanvas, -selection.bounds.left, -selection.bounds.top);
+  floating.ctx.globalCompositeOperation = 'destination-in';
+  floating.ctx.drawImage(selection.maskCanvas, 0, 0);
+  floating.ctx.globalCompositeOperation = 'source-over';
+  return { ...selection, floatingCanvas: floating.canvas };
 }
 
 export function useMoveTool({
@@ -235,8 +250,49 @@ export function useMoveTool({
 
       if (session.mode === 'selection' && session.previewBackend === 'gpu-translation') {
         if (!session.gpuReady) {
+          if (!session.selectionData) {
+            throw new Error(
+              `Selection move session ${session.sessionId} is missing selection data for GPU fallback preview`
+            );
+          }
           session.renderedDeltaX = Number.NaN;
           session.renderedDeltaY = Number.NaN;
+          const fallbackSelection = materializeSelectionFloatingCanvas(
+            session.sourceCanvas,
+            session.selectionData
+          );
+          const visibleClip = previewOnly ? getPreviewClipRect() : null;
+          const dirtyRect = computeSelectionMoveDirtyRect({
+            bounds: fallbackSelection.bounds,
+            prevOffsetX,
+            prevOffsetY,
+            nextOffsetX,
+            nextOffsetY,
+            width,
+            height,
+            clipRect: visibleClip,
+          });
+          clearCanvasWithOptionalClip({
+            ctx: session.previewCtx,
+            width,
+            height,
+            clipRect: null,
+          });
+          drawCanvasAtOffset(
+            session.previewCtx,
+            fallbackSelection.floatingCanvas,
+            fallbackSelection.bounds.left + nextOffsetX,
+            fallbackSelection.bounds.top + nextOffsetY,
+            dirtyRect
+          );
+          compositeAndRender({
+            clipRect: dirtyRect,
+            movePreview: {
+              layerId: session.layerId,
+              canvas: session.previewCanvas,
+              dirtyRect,
+            },
+          });
           return;
         }
         const rendered = renderMoveSelectionGpuPreview?.({
@@ -377,13 +433,42 @@ export function useMoveTool({
         }
 
         const commitStartMs = performance.now();
-        await session.historyPromise;
-        if (session.historyError) throw session.historyError;
-
         const isGpuFloatingMoveSession =
           session.mode === 'selection' &&
           session.selectionData !== null &&
           session.previewBackend === 'gpu-translation';
+        if (
+          isGpuFloatingMoveSession &&
+          session.selectionData &&
+          session.gpuSourceId &&
+          session.gpuReady
+        ) {
+          const previewSelectionMask =
+            session.selectionBefore?.selectionMask ?? useSelectionStore.getState().selectionMask;
+          if (previewSelectionMask) {
+            const previewSelection = session.selectionData;
+            persistSharedSelectionSession({
+              sessionId: session.sessionId,
+              layerId: session.layerId,
+              selectionMask: previewSelectionMask,
+              localMask: session.selectionBefore?.selectionMask,
+              baseCanvas: session.sourceCanvas,
+              selection: previewSelection,
+              sourceId: session.gpuSourceId,
+              offsetX: session.deltaX,
+              offsetY: session.deltaY,
+              width,
+              height,
+              historyEntryId: session.gpuHistoryEntryId,
+              selectionBefore: session.selectionBefore,
+              historySnapshotMode: session.historySnapshotMode,
+              cpuBeforeImage: session.cpuBeforeImage,
+            });
+          }
+        }
+        await session.historyPromise;
+        if (session.historyError) throw session.historyError;
+
         if (!isGpuFloatingMoveSession) {
           logMoveSelectionPerfDiag('commit-start', {
             sessionId: session.sessionId,
@@ -431,13 +516,14 @@ export function useMoveTool({
             session.selectionBefore?.selectionMask ?? selectionStore.selectionMask;
           if (committedSelectionMask) {
             const persistedGpuSourceId = session.gpuSourceId;
+            const persistedSelection = session.selectionData;
             persistSharedSelectionSession({
               sessionId: session.sessionId,
               layerId: session.layerId,
               selectionMask: committedSelectionMask,
               localMask: session.selectionBefore?.selectionMask,
               baseCanvas: session.sourceCanvas,
-              selection: session.selectionData,
+              selection: persistedSelection,
               sourceId: persistedGpuSourceId,
               offsetX: session.deltaX,
               offsetY: session.deltaY,
@@ -486,7 +572,18 @@ export function useMoveTool({
         if (session.previewBackend !== 'gpu-translation') {
           markLayerDirty(session.layerId);
         }
-        compositeAndRender();
+        if (isGpuFloatingMoveSession) {
+          const rendered = renderMoveSelectionGpuPreview?.({
+            sessionId: session.sessionId,
+            dx: session.deltaX,
+            dy: session.deltaY,
+          });
+          if (!rendered) {
+            compositeAndRender();
+          }
+        } else {
+          compositeAndRender();
+        }
         updateThumbnail(session.layerId);
         if (isGpuFloatingMoveSession) {
           logMoveSelectionPerfDiag('session-cleanup', {
@@ -790,7 +887,7 @@ export function useMoveTool({
             sessionId,
             layerId: session.layerId,
           });
-          if (moveSessionRef.current === session) {
+          if (!session.cancelled) {
             applyMovePreview(session, session.latestX, session.latestY, true);
             logMoveSelectionPerfDiag('gpu-preview-first-submit', {
               sessionId,
@@ -803,7 +900,30 @@ export function useMoveTool({
               layerId: session.layerId,
             });
           }
-          if (session.cancelled) return;
+          if (session.selectionData && session.gpuSourceId) {
+            const previewSelectionMask =
+              session.selectionBefore?.selectionMask ?? useSelectionStore.getState().selectionMask;
+            if (previewSelectionMask) {
+              const previewSelection = session.selectionData;
+              persistSharedSelectionSession({
+                sessionId: session.sessionId,
+                layerId: session.layerId,
+                selectionMask: previewSelectionMask,
+                localMask: session.selectionBefore?.selectionMask,
+                baseCanvas: session.sourceCanvas,
+                selection: previewSelection,
+                sourceId: session.gpuSourceId,
+                offsetX: session.deltaX,
+                offsetY: session.deltaY,
+                width,
+                height,
+                historyEntryId: session.gpuHistoryEntryId,
+                selectionBefore: session.selectionBefore,
+                historySnapshotMode: session.historySnapshotMode,
+                cpuBeforeImage: session.cpuBeforeImage,
+              });
+            }
+          }
         }
 
         if (session.previewBackend !== 'gpu-translation') {

@@ -88,6 +88,99 @@ describe('useLayerHistoryNavigation GPU history', () => {
     flushHistoryThumbnailTasksForTest();
     expect(updateThumbnail).toHaveBeenCalledWith(layer.id);
   });
+  it('preserves a rejected GPU undo entry and selection when no CPU snapshot can restore pixels', async () => {
+    const before = selectionAt(1);
+    const after = selectionAt(5);
+    useHistoryStore.getState().pushStroke({
+      layerId: layer.id,
+      entryId: 'move-rejected-undo',
+      snapshotMode: 'gpu',
+      selectionBefore: before,
+      selectionAfter: after,
+    });
+    useSelectionStore.getState().applySnapshot(after);
+
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const renderer = createRenderer();
+    const syncGpuLayerForHistory = vi.fn();
+    const { result } = renderHook(() =>
+      useLayerHistoryNavigation({
+        undo: useHistoryStore.getState().undo,
+        redo: useHistoryStore.getState().redo,
+        layers: [layer],
+        layerRendererRef: { current: renderer } as never,
+        applyGpuStrokeHistory: vi.fn().mockResolvedValue(false),
+        markLayerDirty: vi.fn(),
+        compositeAndRender: vi.fn(),
+        updateThumbnail: vi.fn(),
+        updateThumbnailWithSize: vi.fn(),
+        syncGpuLayerForHistory,
+      })
+    );
+
+    let applied = true;
+    await act(async () => {
+      applied = await result.current.jumpToHistoryIndex(-1);
+    });
+
+    expect(applied).toBe(false);
+    expect(renderer.getLayerImageData).not.toHaveBeenCalled();
+    expect(renderer.setLayerImageData).not.toHaveBeenCalled();
+    expect(syncGpuLayerForHistory).not.toHaveBeenCalled();
+    expect(useSelectionStore.getState().bounds).toEqual(after.bounds);
+    const undoStack = useHistoryStore.getState().undoStack;
+    expect(undoStack[undoStack.length - 1]).toMatchObject({
+      entryId: 'move-rejected-undo',
+    });
+    expect(useHistoryStore.getState().redoStack).toHaveLength(0);
+    consoleError.mockRestore();
+  });
+
+  it('preserves a rejected GPU redo entry and selection when no CPU snapshot can restore pixels', async () => {
+    const before = selectionAt(1);
+    const after = selectionAt(5);
+    useHistoryStore.getState().pushStroke({
+      layerId: layer.id,
+      entryId: 'move-rejected-redo',
+      snapshotMode: 'gpu',
+      selectionBefore: before,
+      selectionAfter: after,
+    });
+    useHistoryStore.getState().undo();
+    useSelectionStore.getState().applySnapshot(before);
+
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const renderer = createRenderer();
+    const { result } = renderHook(() =>
+      useLayerHistoryNavigation({
+        undo: useHistoryStore.getState().undo,
+        redo: useHistoryStore.getState().redo,
+        layers: [layer],
+        layerRendererRef: { current: renderer } as never,
+        applyGpuStrokeHistory: vi.fn().mockResolvedValue(false),
+        markLayerDirty: vi.fn(),
+        compositeAndRender: vi.fn(),
+        updateThumbnail: vi.fn(),
+        updateThumbnailWithSize: vi.fn(),
+        syncGpuLayerForHistory: vi.fn(),
+      })
+    );
+
+    let applied = true;
+    await act(async () => {
+      applied = await result.current.jumpToHistoryIndex(0);
+    });
+
+    expect(applied).toBe(false);
+    expect(renderer.setLayerImageData).not.toHaveBeenCalled();
+    expect(useSelectionStore.getState().bounds).toEqual(before.bounds);
+    expect(useHistoryStore.getState().undoStack).toHaveLength(0);
+    const redoStack = useHistoryStore.getState().redoStack;
+    expect(redoStack[redoStack.length - 1]).toMatchObject({
+      entryId: 'move-rejected-redo',
+    });
+    consoleError.mockRestore();
+  });
 
   it('anchors floating selection before reading the undo entry', async () => {
     const beforeFloating = selectionAt(1);

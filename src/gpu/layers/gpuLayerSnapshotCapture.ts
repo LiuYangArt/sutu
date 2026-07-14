@@ -17,9 +17,11 @@ export function captureLayerHistoryTiles(
     dirtyRect: Rect;
     historyStore: GpuStrokeHistoryStore;
     phase: 'before' | 'after';
+    overwrite?: boolean;
+    tiles?: readonly TileCoord[];
   }
 ): TileCoord[] {
-  const tiles = ctx.getTilesForRect(params.dirtyRect);
+  const tiles = params.tiles ?? ctx.getTilesForRect(params.dirtyRect);
   if (tiles.length === 0) return [];
 
   const encoder = ctx.device.createCommandEncoder();
@@ -37,7 +39,16 @@ export function captureLayerHistoryTiles(
         texture
       );
     } else {
-      params.historyStore.captureAfterTile(params.entryId, encoder, params.layerId, coord, texture);
+      params.historyStore.captureAfterTile(
+        params.entryId,
+        encoder,
+        params.layerId,
+        coord,
+        texture,
+        {
+          overwrite: params.overwrite,
+        }
+      );
     }
     capturedTiles.push(coord);
   }

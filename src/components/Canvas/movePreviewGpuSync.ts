@@ -40,6 +40,7 @@ interface RunGpuMovePreviewFrameOptions<TLayer extends { id: string; revision: n
   height: number;
   tileSize: number;
   onRender: (layers: TLayer[]) => void;
+  shouldSkipLayerSyncFromCanvas?: (layerId: string) => boolean;
 }
 
 export function normalizeCompositeClipRect(
@@ -104,8 +105,9 @@ export function runGpuMovePreviewFrame<TLayer extends { id: string; revision: nu
   height,
   tileSize,
   onRender,
+  shouldSkipLayerSyncFromCanvas,
 }: RunGpuMovePreviewFrameOptions<TLayer>): PendingMovePreviewRestore | null {
-  if (!movePreview && pendingRestore) {
+  if (!movePreview && pendingRestore && !shouldSkipLayerSyncFromCanvas?.(pendingRestore.layerId)) {
     const restoreCanvas = getLayerCanvas(pendingRestore.layerId);
     if (restoreCanvas) {
       gpuRenderer.syncLayerTilesFromCanvas(
@@ -132,6 +134,7 @@ export function runGpuMovePreviewFrame<TLayer extends { id: string; revision: nu
       continue;
     }
 
+    if (shouldSkipLayerSyncFromCanvas?.(visibleLayer.id)) continue;
     const layerCanvas = getLayerCanvas(visibleLayer.id);
     if (!layerCanvas) continue;
     gpuRenderer.syncLayerFromCanvas(visibleLayer.id, layerCanvas, visibleLayer.revision);

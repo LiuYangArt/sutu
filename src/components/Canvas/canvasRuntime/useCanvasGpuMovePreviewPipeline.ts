@@ -124,6 +124,7 @@ interface UseCanvasGpuMovePreviewPipelineParams {
   gpuStrokeHistoryStoreRef: RefObject<GpuStrokeHistoryStore | null>;
   getVisibleGpuRenderableLayers: () => GpuRenderableLayer[];
   trackPendingGpuCpuSyncTiles: (layerId: string, tiles: TileCoord[]) => void;
+  hasPendingGpuCpuSyncTiles?: (layerId: string) => boolean;
   schedulePendingGpuCpuSync: (layerId: string) => void;
   resolveGpuTilingPreviewEnabled: () => boolean;
   tilingPreviewLayout: TilingPreviewLayout;
@@ -140,6 +141,7 @@ export function useCanvasGpuMovePreviewPipeline({
   gpuStrokeHistoryStoreRef,
   getVisibleGpuRenderableLayers,
   trackPendingGpuCpuSyncTiles,
+  hasPendingGpuCpuSyncTiles,
   schedulePendingGpuCpuSync,
   resolveGpuTilingPreviewEnabled,
   tilingPreviewLayout,
@@ -174,6 +176,15 @@ export function useCanvasGpuMovePreviewPipeline({
         transforms: [transform],
         tilingPreviewEnabled: resolveGpuTilingPreviewEnabled(),
         tilingPreviewLayout,
+      });
+      logMoveSelectionPerfDiag('present-frame', {
+        path: 'gpu',
+        hasOverlayTransform: true,
+        floatingSessionActive: false,
+        floatingSessionStatus: null,
+        source: 'active-gpu-translation',
+        sessionId: session.sessionId,
+        layerId: session.layerId,
       });
       canvasRef.current?.getContext('2d')?.clearRect(0, 0, width, height);
       gpuCanvasClearedForCpuRef.current = false;
@@ -255,10 +266,14 @@ export function useCanvasGpuMovePreviewPipeline({
       const shouldCutInitialHole = !params.reuseSourceId;
       let beganHistoryEntry = false;
       try {
+        const activeLayerHasPendingGpuCpuSync =
+          hasPendingGpuCpuSyncTiles?.(params.layerId) ?? false;
         const shouldSyncActiveLayerFromBase =
           params.baseLayerCanvas &&
+          !activeLayerHasPendingGpuCpuSync &&
           (shouldCutInitialHole ||
             !isGpuMoveHistoryEntryActive(historyStore, entryId, params.layerId));
+
         if (params.baseLayerCanvas) {
           const activeLayer = getVisibleGpuRenderableLayers().find(
             (layer) => layer.id === params.layerId
@@ -396,6 +411,7 @@ export function useCanvasGpuMovePreviewPipeline({
       gpuRendererRef,
       gpuStrokeHistoryStoreRef,
       getVisibleGpuRenderableLayers,
+      hasPendingGpuCpuSyncTiles,
       height,
       layerRendererRef,
       renderTransform,
@@ -557,6 +573,7 @@ export function useCanvasGpuMovePreviewPipeline({
     renderMoveSelectionGpuPreview,
     anchorMoveSelectionGpu,
     discardMoveSelectionGpuCommit,
+
     clearMoveSelectionGpuPreview,
     activeGpuMovePreviewRef: activeSessionRef,
   };

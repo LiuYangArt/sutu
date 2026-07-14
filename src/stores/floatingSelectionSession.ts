@@ -158,13 +158,20 @@ export function finalizeFloatingSelectionSession(
   if (!currentSession || currentSession.status !== 'active') return null;
   const finalizing = currentSession;
   finalizing.status = 'finalizing';
-  currentSession = null;
   logLifecycle('finalize', {
     sessionId: finalizing.sessionId,
     layerId: finalizing.layerId,
     reason,
   });
   return finalizing;
+}
+
+export function closeFinalizedFloatingSelectionSession(sessionId: string): boolean {
+  if (!currentSession || currentSession.sessionId !== sessionId) return false;
+  if (currentSession.status !== 'finalizing') return false;
+  currentSession.status = 'closed';
+  currentSession = null;
+  return true;
 }
 
 export function invalidateFloatingSelectionSession(

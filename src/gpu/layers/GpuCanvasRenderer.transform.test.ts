@@ -163,6 +163,20 @@ describe('GpuCanvasRenderer transform path', () => {
     expect(helperSource).not.toContain('pointInTriangle(px, py, x0, y0, x1, y1, x2, y2)');
   });
 
+  it('defers transform source and selection mask texture destruction until queued work completes', () => {
+    expect(transformHelperSource).toContain(
+      "import { deferGpuResourceDestroy } from '../utils/deferGpuResourceDestroy';"
+    );
+    expect(transformHelperSource).toContain('deferGpuResourceDestroy(device, cached.texture);');
+    expect(transformHelperSource).toContain(
+      'deferGpuResourceDestroy(device, ...texturesToRelease);'
+    );
+    expect(selectionMaskSource).toContain(
+      "import { deferGpuResourceDestroy } from '../utils/deferGpuResourceDestroy';"
+    );
+    expect(selectionMaskSource).toContain('deferGpuResourceDestroy(this.device, this.texture);');
+  });
+
   it('avoids destroying transform uniform buffer before queued work is submitted', () => {
     expect(rendererSource).toContain('retireTransformUniformBuffer(this.transformUniformBuffer);');
     expect(rendererSource).toContain('flushRetiredTransformUniformBuffers');

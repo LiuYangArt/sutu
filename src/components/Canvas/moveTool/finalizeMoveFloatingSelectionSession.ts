@@ -1,4 +1,5 @@
 import {
+  closeFinalizedFloatingSelectionSession,
   finalizeFloatingSelectionSession as finalizeFloatingSelectionSessionStore,
   invalidateFloatingSelectionSession,
 } from '@/stores/floatingSelectionSession';
@@ -118,13 +119,19 @@ export function finalizeMoveFloatingSelectionSession<
   }
 
   const finalized = finalizeFloatingSelectionSessionStore(reason);
-  if (!finalized || finalized.ownerTool === 'transform') {
+  if (!finalized) {
+    compositeAndRender();
+    return;
+  }
+  if (finalized.ownerTool === 'transform') {
+    closeFinalizedFloatingSelectionSession(finalized.sessionId);
     compositeAndRender();
     return;
   }
 
   const entryId = finalized.historyEntryId;
   if (!entryId) {
+    closeFinalizedFloatingSelectionSession(finalized.sessionId);
     if (finalized.sourceId) {
       clearMoveSelectionGpuPreview?.([finalized.sourceId], reason);
     }
@@ -132,14 +139,21 @@ export function finalizeMoveFloatingSelectionSession<
     return;
   }
 
-  const anchored = anchorMoveSelectionGpu?.({
-    sessionId: finalized.sessionId,
-    dx: finalized.offsetX,
-    dy: finalized.offsetY,
-    entryId,
-    captureHistory: finalized.historySnapshotMode === 'gpu',
-  });
+  let anchored: AnchorMoveSelectionGpuResult | null | undefined;
+  try {
+    anchored = anchorMoveSelectionGpu?.({
+      sessionId: finalized.sessionId,
+      dx: finalized.offsetX,
+      dy: finalized.offsetY,
+      entryId,
+      captureHistory: finalized.historySnapshotMode === 'gpu',
+    });
+  } catch (error) {
+    closeFinalizedFloatingSelectionSession(finalized.sessionId);
+    throw error;
+  }
   if (!anchored) {
+    closeFinalizedFloatingSelectionSession(finalized.sessionId);
     const rollback = discardMoveSelectionGpuCommit?.(entryId);
     console.warn('[move-diag] anchorMoveSelectionGpu returned null; floating move rolled back', {
       sessionId: finalized.sessionId,
@@ -153,6 +167,7 @@ export function finalizeMoveFloatingSelectionSession<
     }
     throw new Error(`Failed to anchor floating move session ${finalized.sessionId}`);
   }
+  closeFinalizedFloatingSelectionSession(finalized.sessionId);
 
   const selectionBeforeAnchor = finalized.selectionBefore;
   if (selectionBeforeAnchor) {

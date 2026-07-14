@@ -26,6 +26,7 @@ export interface CanvasMoveGpuPreviewHandlers {
     params: AnchorMoveSelectionGpuParams
   ) => AnchorMoveSelectionGpuResult | null;
   discardMoveSelectionGpuCommit: (entryId: string) => DiscardMoveSelectionGpuCommitResult;
+
   clearMoveSelectionGpuPreview: (sourceIds?: readonly string[], reason?: string) => void;
 }
 
@@ -124,6 +125,7 @@ export function useCanvasMoveRuntime({
     renderMoveSelectionGpuPreview: moveGpuPreview.renderMoveSelectionGpuPreview,
     anchorMoveSelectionGpu: moveGpuPreview.anchorMoveSelectionGpu,
     discardMoveSelectionGpuCommit: moveGpuPreview.discardMoveSelectionGpuCommit,
+
     clearMoveSelectionGpuPreview: moveGpuPreview.clearMoveSelectionGpuPreview,
     saveStrokeToHistory,
     markLayerDirty,

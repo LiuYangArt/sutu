@@ -1,4 +1,5 @@
 import { alignTo } from '../utils/textureCopyRect';
+import { deferGpuResourceDestroy } from '../utils/deferGpuResourceDestroy';
 import type { Rect } from '@/utils/strokeBuffer';
 import type { GpuTransformCell, GpuTransformRenderParams } from '../types';
 import { TRANSFORM_CELL_EPSILON } from './gpuCanvasRendererUtils';
@@ -43,7 +44,7 @@ export function captureLayerTransformSource(
 
   const cached = transformSourceTextures.get(sourceId);
   if (cached) {
-    cached.texture.destroy();
+    deferGpuResourceDestroy(device, cached.texture);
     transformSourceTextures.delete(sourceId);
   }
   const texture = device.createTexture({
@@ -93,20 +94,23 @@ export function captureLayerTransformSource(
 }
 
 export function releaseTransformSources(
+  device: GPUDevice,
   transformSourceTextures: TransformSourceTextureCache,
   sourceIds?: readonly string[]
 ): void {
+  const texturesToRelease: GPUTexture[] = [];
   if (!sourceIds) {
-    for (const item of transformSourceTextures.values()) item.texture.destroy();
+    for (const item of transformSourceTextures.values()) texturesToRelease.push(item.texture);
     transformSourceTextures.clear();
-    return;
+  } else {
+    for (const sourceId of sourceIds) {
+      const cached = transformSourceTextures.get(sourceId);
+      if (!cached) continue;
+      texturesToRelease.push(cached.texture);
+      transformSourceTextures.delete(sourceId);
+    }
   }
-  for (const sourceId of sourceIds) {
-    const cached = transformSourceTextures.get(sourceId);
-    if (!cached) continue;
-    cached.texture.destroy();
-    transformSourceTextures.delete(sourceId);
-  }
+  deferGpuResourceDestroy(device, ...texturesToRelease);
 }
 export interface TransformUniformWriteArgs {
   canvasWidth: number;

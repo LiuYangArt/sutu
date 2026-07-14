@@ -60,6 +60,7 @@ export interface UseMoveToolParams {
     params: AnchorMoveSelectionGpuParams
   ) => AnchorMoveSelectionGpuResult | null;
   discardMoveSelectionGpuCommit?: (entryId: string) => DiscardMoveSelectionGpuCommitResult;
+
   clearMoveSelectionGpuPreview?: (sourceIds?: readonly string[], reason?: string) => void;
 }
 

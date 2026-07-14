@@ -2,7 +2,7 @@ import { useCallback, useRef } from 'react';
 import type React from 'react';
 import { useSelectionStore, type SelectionSnapshot } from '@/stores/selection';
 import { useDocumentStore, type Layer } from '@/stores/document';
-import { useHistoryStore } from '@/stores/history';
+import { useHistoryStore, type HistoryEntry } from '@/stores/history';
 import type { LayerRenderer } from '@/utils/layerRenderer';
 import { cloneImageData, snapshotLayers } from './shared';
 import {
@@ -14,6 +14,13 @@ import {
   logMoveSelectionPerfPhaseEnd,
 } from '../moveTool/moveSelectionPerfTracking';
 
+function describeHistoryEntry(entry: HistoryEntry | null): object | null {
+  if (!entry) return null;
+  if ('entryId' in entry) {
+    return { type: entry.type, entryId: entry.entryId };
+  }
+  return { type: entry.type };
+}
 interface UseLayerHistoryNavigationParams {
   undo: ReturnType<typeof useHistoryStore.getState>['undo'];
   redo: ReturnType<typeof useHistoryStore.getState>['redo'];
@@ -81,6 +88,35 @@ export function useLayerHistoryNavigation({
     },
     []
   );
+  const restorePoppedUndoEntry = useCallback(
+    (expectedEntry: HistoryEntry): boolean => {
+      const restored = redo();
+      if (restored !== expectedEntry) {
+        console.error('[History] Failed to restore rejected undo entry to undo stack', {
+          expected: describeHistoryEntry(expectedEntry),
+          restored: describeHistoryEntry(restored),
+        });
+        return false;
+      }
+      return true;
+    },
+    [redo]
+  );
+
+  const restorePoppedRedoEntry = useCallback(
+    (expectedEntry: HistoryEntry): boolean => {
+      const restored = undo();
+      if (restored !== expectedEntry) {
+        console.error('[History] Failed to restore rejected redo entry to redo stack', {
+          expected: describeHistoryEntry(expectedEntry),
+          restored: describeHistoryEntry(restored),
+        });
+        return false;
+      }
+      return true;
+    },
+    [undo]
+  );
   const renderStableFrame = useCallback(
     (direction: HistoryThumbnailDirection, layerIds?: string | string[]) => {
       const startedAt = performance.now();
@@ -122,8 +158,12 @@ export function useLayerHistoryNavigation({
         return true;
       }
 
+      const poppedEntry = entry;
       const renderer = layerRendererRef.current;
-      if (!renderer) return false;
+      if (!renderer) {
+        restorePoppedUndoEntry(poppedEntry);
+        return false;
+      }
       let skippedBrokenEntry = false;
 
       switch (entry.type) {
@@ -149,6 +189,19 @@ export function useLayerHistoryNavigation({
             break;
           }
 
+          if (!entry.beforeImage) {
+            console.error(
+              '[History] GPU undo rejected without a CPU beforeImage; preserving entry',
+              {
+                layerId: entry.layerId,
+                entryId: entry.entryId,
+                snapshotMode: entry.snapshotMode,
+              }
+            );
+            restorePoppedUndoEntry(poppedEntry);
+            return false;
+          }
+
           const cpuReadStartedAt = performance.now();
           await syncGpuLayerForHistory?.(entry.layerId);
           const currentImageData = renderer.getLayerImageData(entry.layerId);
@@ -160,15 +213,6 @@ export function useLayerHistoryNavigation({
           });
           if (currentImageData) {
             entry.afterImage = currentImageData;
-          }
-          if (!entry.beforeImage) {
-            console.warn('[History] Missing CPU beforeImage for undo fallback', {
-              layerId: entry.layerId,
-              entryId: entry.entryId,
-              snapshotMode: entry.snapshotMode,
-            });
-            skippedBrokenEntry = true;
-            break;
           }
           renderer.setLayerImageData(entry.layerId, entry.beforeImage);
           if (entry.selectionBefore) {
@@ -192,14 +236,14 @@ export function useLayerHistoryNavigation({
             restoredLayerIds.push(layer.layerId);
           }
 
-          if (entry.selectionBefore) {
-            entry.selectionAfter = useSelectionStore.getState().createSnapshot();
-            applySelectionSnapshot('undo', entry.selectionBefore);
-          }
-
           if (restoredLayerIds.length <= 0) {
             skippedBrokenEntry = true;
             break;
+          }
+
+          if (entry.selectionBefore) {
+            entry.selectionAfter = useSelectionStore.getState().createSnapshot();
+            applySelectionSnapshot('undo', entry.selectionBefore);
           }
 
           markLayerDirty(restoredLayerIds);
@@ -410,6 +454,7 @@ export function useLayerHistoryNavigation({
     layers,
     onBeforeCanvasMutation,
     layerRendererRef,
+    restorePoppedUndoEntry,
     applyGpuStrokeHistory,
     markLayerDirty,
     compositeAndRender,
@@ -430,8 +475,12 @@ export function useLayerHistoryNavigation({
       return true;
     }
 
+    const poppedEntry = entry;
     const renderer = layerRendererRef.current;
-    if (!renderer) return false;
+    if (!renderer) {
+      restorePoppedRedoEntry(poppedEntry);
+      return false;
+    }
 
     switch (entry.type) {
       case 'stroke': {
@@ -456,9 +505,17 @@ export function useLayerHistoryNavigation({
           break;
         }
 
-        if (entry.afterImage) {
-          renderer.setLayerImageData(entry.layerId, entry.afterImage);
+        if (!entry.afterImage) {
+          console.error('[History] GPU redo rejected without a CPU afterImage; preserving entry', {
+            layerId: entry.layerId,
+            entryId: entry.entryId,
+            snapshotMode: entry.snapshotMode,
+          });
+          restorePoppedRedoEntry(poppedEntry);
+          return false;
         }
+
+        renderer.setLayerImageData(entry.layerId, entry.afterImage);
         if (entry.selectionAfter) {
           applySelectionSnapshot('redo', entry.selectionAfter);
         }
@@ -475,15 +532,16 @@ export function useLayerHistoryNavigation({
           renderer.setLayerImageData(layer.layerId, layer.afterImage);
           appliedLayerIds.push(layer.layerId);
         }
+        if (appliedLayerIds.length <= 0) {
+          break;
+        }
         if (entry.selectionAfter) {
           applySelectionSnapshot('redo', entry.selectionAfter);
         }
-        if (appliedLayerIds.length > 0) {
-          markLayerDirty(appliedLayerIds);
-          renderStableFrame('redo');
-          for (const layerId of appliedLayerIds) {
-            queueThumbnail('redo', layerId);
-          }
+        markLayerDirty(appliedLayerIds);
+        renderStableFrame('redo');
+        for (const layerId of appliedLayerIds) {
+          queueThumbnail('redo', layerId);
         }
         break;
       }
@@ -632,6 +690,7 @@ export function useLayerHistoryNavigation({
     redo,
     onBeforeCanvasMutation,
     layerRendererRef,
+    restorePoppedRedoEntry,
     applyGpuStrokeHistory,
     layers,
     markLayerDirty,

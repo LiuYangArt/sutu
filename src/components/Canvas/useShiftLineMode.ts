@@ -218,7 +218,13 @@ export function useShiftLineMode({
   const setCtrlPressed = useCallback((pressed: boolean) => {
     if (ctrlPressedRef.current === pressed) return;
     ctrlPressedRef.current = pressed;
-    if (!isLockedRef.current) {
+    const canChangeVisibleGuide =
+      !isLockedRef.current &&
+      enabledRef.current &&
+      modeRef.current !== 'classic' &&
+      shiftPressedRef.current &&
+      Boolean(anchorRef.current || tempAnchorRef.current);
+    if (canChangeVisibleGuide) {
       invalidateRef.current?.();
     }
   }, []);
