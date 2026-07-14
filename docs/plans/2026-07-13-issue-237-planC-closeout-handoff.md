@@ -149,6 +149,28 @@ pnpm check:all
 ### 结构性结论（供决策，非本文任务）
 交互矩阵审查同时确认：画笔/填充/渐变/自由变换/双输入路径/视图变换的接线都正确。P1/P2 的共同根源是"触发点靠调用方自觉、原始 store 方法可绕过"——建议 R10 清零并稳定一周后执行移动会话状态机重构（单一状态宿主 + store 层集中拦截），当前 11+ 像素级 e2e 为安全网。
 
+## R11: undo 像素不恢复但选区被清 + 闪烁仍在（2026-07-13 四轮真机反馈，基线 `13e5c033`）
+
+### 症状
+1. Ctrl+Z：选区消失，但内容**留在移动后位置**（像素完全没回退），且闪一下。
+2. 首次移动与 Ctrl+D 的闪烁（R8b）依旧存在——两轮修复无效，禁止再盲修（见下方仪器化要求）。
+
+### 缺陷 11a — undo GPU 恢复被拒后 fallback 无效 + 选区/像素恢复不原子
+已核实现状：R9 防护已落地（`GpuStrokeHistoryStore.countMissingApplySnapshots` 按 `beforeCaptured` 拒绝，`useLayerHistoryNavigation.ts:132-159` 有 `gpu-apply-rejected` fallback 分支）。新症状链假设（按序验证）：
+1. **为什么被拒**：怀疑与 `29ec5a6c`（empty tiles 快照修复）相关——变更前不存在的 tile（目标区域原本透明，多图层场景常见）若 `beforeCaptured=false` 而非"captured-as-nonexistent"，任何覆盖空白区的移动都会导致整条 undo 被拒。要求：在 `gpu-apply-rejected` 处打 `[move-diag]`，输出 missing tile 坐标与 entry 全量 tile 的 captured 状态，真机/e2e 复现取证。
+2. **为什么 fallback 没恢复像素**：检查该 fallback 分支实际做什么——若是"从 CPU 镜像重同步"，则锚定后 CPU 镜像本身已是移动后内容，fallback 等于 no-op。fallback 必须能真正恢复（如 entry 附带 CPU before 快照），否则宁可在拒绝时报错并保持历史条目未消费。
+3. **原子性**：`selectionBefore/After` 的应用必须与像素恢复同成败——像素恢复被拒/失败时不得单独应用选区快照、不得弹栈（当前"选区消失+像素不动"就是非原子的直接证据）。
+4. 修复语义：变更前不存在的 tile 必须记录为 captured-as-nonexistent（`beforeCaptured=true` + null 纹理 = 恢复时清为透明），与"漏捕获"严格区分——这是 R9 §2 的原始要求，检查 `29a6...` 是否只改了计数未改捕获。
+5. 测试：多图层 + 目标区域为空白的移动 → 锚定 → undo（修复前应复现"拒绝+不恢复"）；undo 后像素==移动前 且 选区==移动前；redo 对称。
+
+### 缺陷 11b — 闪烁需仪器化后再修（第三次，流程强制）
+两轮"原子化"修复无效说明改的不是真正漏帧的位置。本轮要求：
+1. **先测量**：在 GPU present/合成入口加帧计数诊断（浮动会话活动期间，每帧记录"是否含 overlay transform"），e2e 用逐 rAF 截图循环（首移 10 次、Ctrl+D 10 次）抓到无 overlay 帧的确切时机（哪个调用栈触发的合成）。把触发源写进报告。
+2. 复现证据（无 overlay 帧的来源调用栈）在手，才允许改代码；修复后同一 e2e 断言 0 无 overlay 帧。
+3. 若发现漏帧源自 CPU-sync/thumbnail 等异步回调触发的合成，修复应在合成调度层判断"浮动会话活动 → 必须带 overlay 渲染"，而不是继续在各触发点打补丁。
+
+**验收**：11a e2e 先红后绿；11b 帧计数 0 漏帧；R5 矩阵全绿；用户手测两症状消失。
+
 ## 交付格式
 
 `status` / `summary`（R1-R10 各自结论）/ `verification`（每条命令+结果）/ `correctness`（R9/R10 新断言先红后绿的证据）/ `next_action` / `retry_command`
