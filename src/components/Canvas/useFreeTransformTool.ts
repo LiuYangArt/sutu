@@ -144,6 +144,8 @@ export function useFreeTransformTool({
   const suppressNextDoubleClickCommitRef = useRef(false);
   const gpuPreviewRafRef = useRef<number | null>(null);
   const pendingGpuPreviewSessionRef = useRef<TransformSessionState | null>(null);
+  const cpuPreviewRafRef = useRef<number | null>(null);
+  const pendingCpuPreviewSessionRef = useRef<TransformSessionState | null>(null);
   const gpuTransformSourceIdsRef = useRef<Set<string>>(new Set());
   const warpPreviewMaxSubdivisionsRef = useRef<number | null>(null);
 
@@ -159,11 +161,13 @@ export function useFreeTransformTool({
     applyPreview,
     applyPreviewCpu,
     canUseGpuProjectivePath,
+    cancelScheduledCpuPreview,
     cancelScheduledGpuPreview,
     clearSession,
     notifyGpuFallback,
     resolveGpuTransformLayerPayload,
     restoreSource,
+    scheduleCpuPreview,
     scheduleGpuPreview,
     setHoverHandleIfChanged,
   } = useFreeTransformPreviewController({
@@ -178,6 +182,8 @@ export function useFreeTransformTool({
     hoverHandleRef,
     gpuPreviewRafRef,
     pendingGpuPreviewSessionRef,
+    cpuPreviewRafRef,
+    pendingCpuPreviewSessionRef,
     gpuTransformSourceIdsRef,
     warpPreviewMaxSubdivisionsRef,
     setHoverHandle,
@@ -240,6 +246,7 @@ export function useFreeTransformTool({
     applyPreview,
     applyPreviewCpu,
     canUseGpuProjectivePath,
+    cancelScheduledCpuPreview,
     cancelScheduledGpuPreview,
     clearSession,
     notifyGpuFallback,
@@ -265,6 +272,7 @@ export function useFreeTransformTool({
     setSession,
     applyPreview,
     canUseGpuProjectivePath,
+    scheduleCpuPreview,
     scheduleGpuPreview,
     historyLimit: LOCAL_HISTORY_LIMIT,
   });

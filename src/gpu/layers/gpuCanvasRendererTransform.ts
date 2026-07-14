@@ -298,6 +298,72 @@ function requireCanvasSourceBoundsForHole(transform: GpuTransformRenderParams): 
   if (!transform.moveSourceSelectionAndHole || transform.sourceBoundsSpace === 'canvas') return;
   throw new Error('moveSourceSelectionAndHole requires canvas-space sourceBounds');
 }
+export interface TransformCompositePipelines {
+  composite: GPURenderPipeline;
+  cellSample: GPURenderPipeline;
+  cellComposite: GPURenderPipeline;
+}
+
+export function createTransformCompositePipelines(args: {
+  device: GPUDevice;
+  shaderModule: GPUShaderModule;
+  bindGroupLayout: GPUBindGroupLayout;
+  layerFormat: GPUTextureFormat;
+}): TransformCompositePipelines {
+  const { device, shaderModule, bindGroupLayout, layerFormat } = args;
+  const layout = device.createPipelineLayout({ bindGroupLayouts: [bindGroupLayout] });
+  return {
+    composite: device.createRenderPipeline({
+      label: 'Tile Transform Composite Pipeline',
+      layout,
+      vertex: { module: shaderModule, entryPoint: 'vs_main' },
+      fragment: {
+        module: shaderModule,
+        entryPoint: 'fs_main',
+        targets: [{ format: layerFormat }],
+      },
+      primitive: { topology: 'triangle-list' },
+    }),
+    cellSample: device.createRenderPipeline({
+      label: 'Tile Transform Cell Sample Pipeline',
+      layout,
+      vertex: { module: shaderModule, entryPoint: 'vs_main' },
+      fragment: {
+        module: shaderModule,
+        entryPoint: 'fs_sample_only',
+        targets: [
+          {
+            format: layerFormat,
+            blend: {
+              color: {
+                srcFactor: 'one',
+                dstFactor: 'one-minus-src-alpha',
+                operation: 'add',
+              },
+              alpha: {
+                srcFactor: 'one',
+                dstFactor: 'one-minus-src-alpha',
+                operation: 'add',
+              },
+            },
+          },
+        ],
+      },
+      primitive: { topology: 'triangle-list' },
+    }),
+    cellComposite: device.createRenderPipeline({
+      label: 'Tile Transform Cell Composite Pipeline',
+      layout,
+      vertex: { module: shaderModule, entryPoint: 'vs_main' },
+      fragment: {
+        module: shaderModule,
+        entryPoint: 'fs_composite_cells',
+        targets: [{ format: layerFormat }],
+      },
+      primitive: { topology: 'triangle-list' },
+    }),
+  };
+}
 
 export function bucketTransformCellsByTiles(args: {
   transform: GpuTransformRenderParams;
@@ -386,9 +452,11 @@ export function renderTransformCompositePass(args: {
   transformBindGroupLayout: GPUBindGroupLayout;
   transformUniformBuffer: GPUBuffer;
   transformPipeline: GPURenderPipeline;
+  transformCellSamplePipeline: GPURenderPipeline;
+  transformCellCompositePipeline: GPURenderPipeline;
   transformCellPingTexture: GPUTexture;
   transformCellPingView: GPUTextureView;
-  writeTransformUniforms: (args: TransformUniformWriteArgs) => number;
+  writeTransformUniforms: (args: readonly TransformUniformWriteArgs[]) => readonly number[];
   encoder: GPUCommandEncoder;
   targetTexture: GPUTexture;
   targetView: GPUTextureView;
@@ -405,16 +473,15 @@ export function renderTransformCompositePass(args: {
     device,
     width,
     height,
-    tileSize,
     transformUniformByteSize,
     transformBindGroupLayout,
     transformUniformBuffer,
     transformPipeline,
-    transformCellPingTexture,
+    transformCellSamplePipeline,
+    transformCellCompositePipeline,
     transformCellPingView,
     writeTransformUniforms,
     encoder,
-    targetTexture,
     targetView,
     tileView,
     sourceView,
@@ -464,15 +531,8 @@ export function renderTransformCompositePass(args: {
     return false;
   }
 
-  let hasRenderedAnyCell = false;
-  let baseSourceView = tileView;
-
-  const renderCell = (
-    cell: GpuTransformCell,
-    viewport: TileDrawRegion,
-    loadOp: GPULoadOp
-  ): void => {
-    const uniformOffset = writeTransformUniforms({
+  const uniformOffsets = writeTransformUniforms(
+    cellRenderQueue.map(({ cell }) => ({
       canvasWidth: width,
       canvasHeight: height,
       tileOriginX: tileRect.originX,
@@ -488,9 +548,14 @@ export function renderTransformCompositePass(args: {
       destinationQuad: cell.destinationQuad,
       quality: transform.quality,
       clipToCell: true,
-    });
+    }))
+  );
+  if (uniformOffsets.length !== cellRenderQueue.length) {
+    throw new Error('Transform uniform batch size does not match render cell count');
+  }
 
-    const bindGroup = device.createBindGroup({
+  const createBindGroup = (baseView: GPUTextureView, transformedSourceView: GPUTextureView) =>
+    device.createBindGroup({
       layout: transformBindGroupLayout,
       entries: [
         {
@@ -500,61 +565,123 @@ export function renderTransformCompositePass(args: {
             size: transformUniformByteSize,
           },
         },
-        { binding: 1, resource: baseSourceView },
-        { binding: 2, resource: sourceView },
+        { binding: 1, resource: baseView },
+        { binding: 2, resource: transformedSourceView },
         { binding: 3, resource: selectionView },
       ],
     });
 
+  if (cellRenderQueue.length === 1) {
+    const entry = cellRenderQueue[0];
+    const uniformOffset = uniformOffsets[0];
+    if (!entry || uniformOffset === undefined) return false;
+    const bindGroup = createBindGroup(tileView, sourceView);
     const pass = encoder.beginRenderPass({
       colorAttachments: [
         {
           view: targetView,
           clearValue: { r: 0, g: 0, b: 0, a: 0 },
-          loadOp,
+          loadOp: loadExistingTarget ? 'load' : 'clear',
           storeOp: 'store',
         },
       ],
     });
     pass.setPipeline(transformPipeline);
     pass.setBindGroup(0, bindGroup, [uniformOffset]);
-    pass.setViewport(viewport.x, viewport.y, viewport.width, viewport.height, 0, 1);
-    pass.setScissorRect(viewport.x, viewport.y, viewport.width, viewport.height);
+    pass.setViewport(
+      entry.viewport.x,
+      entry.viewport.y,
+      entry.viewport.width,
+      entry.viewport.height,
+      0,
+      1
+    );
+    pass.setScissorRect(
+      entry.viewport.x,
+      entry.viewport.y,
+      entry.viewport.width,
+      entry.viewport.height
+    );
     pass.draw(3, 1, 0, 0);
     pass.end();
-    hasRenderedAnyCell = true;
-  };
-
-  const firstEntry = cellRenderQueue[0];
-  if (!firstEntry) {
-    return false;
+    return true;
   }
 
-  renderCell(firstEntry.cell, firstEntry.viewport, loadExistingTarget ? 'load' : 'clear');
-  if (hasRenderedAnyCell && cellRenderQueue.length > 1) {
-    encoder.copyTextureToTexture(
-      { texture: targetTexture },
-      { texture: transformCellPingTexture },
-      [tileSize, tileSize, 1]
-    );
-    baseSourceView = transformCellPingView;
-  }
-
-  for (let i = 1; i < cellRenderQueue.length; i += 1) {
+  const sampleBindGroup = createBindGroup(tileView, sourceView);
+  const samplePass = encoder.beginRenderPass({
+    colorAttachments: [
+      {
+        view: transformCellPingView,
+        clearValue: { r: 0, g: 0, b: 0, a: 0 },
+        loadOp: 'clear',
+        storeOp: 'store',
+      },
+    ],
+  });
+  samplePass.setPipeline(transformCellSamplePipeline);
+  for (let i = 0; i < cellRenderQueue.length; i += 1) {
     const entry = cellRenderQueue[i];
-    if (!entry) {
-      continue;
-    }
-    renderCell(entry.cell, entry.viewport, 'load');
-    if (hasRenderedAnyCell && i < cellRenderQueue.length - 1) {
-      encoder.copyTextureToTexture(
-        { texture: targetTexture },
-        { texture: transformCellPingTexture },
-        [tileSize, tileSize, 1]
-      );
-      baseSourceView = transformCellPingView;
-    }
+    const uniformOffset = uniformOffsets[i];
+    if (!entry || uniformOffset === undefined) continue;
+    samplePass.setBindGroup(0, sampleBindGroup, [uniformOffset]);
+    samplePass.setViewport(
+      entry.viewport.x,
+      entry.viewport.y,
+      entry.viewport.width,
+      entry.viewport.height,
+      0,
+      1
+    );
+    samplePass.setScissorRect(
+      entry.viewport.x,
+      entry.viewport.y,
+      entry.viewport.width,
+      entry.viewport.height
+    );
+    samplePass.draw(3, 1, 0, 0);
   }
+  samplePass.end();
 
-  return hasRenderedAnyCell;
+  const compositeViewport = cellRenderQueue.reduce<TileDrawRegion | null>((acc, entry) => {
+    if (!acc) return { ...entry.viewport };
+    const left = Math.min(acc.x, entry.viewport.x);
+    const top = Math.min(acc.y, entry.viewport.y);
+    const right = Math.max(acc.x + acc.width, entry.viewport.x + entry.viewport.width);
+    const bottom = Math.max(acc.y + acc.height, entry.viewport.y + entry.viewport.height);
+    return { x: left, y: top, width: right - left, height: bottom - top };
+  }, null);
+  const firstUniformOffset = uniformOffsets[0];
+  if (!compositeViewport || firstUniformOffset === undefined) return false;
+
+  const compositeBindGroup = createBindGroup(tileView, transformCellPingView);
+  const compositePass = encoder.beginRenderPass({
+    colorAttachments: [
+      {
+        view: targetView,
+        clearValue: { r: 0, g: 0, b: 0, a: 0 },
+        loadOp: loadExistingTarget ? 'load' : 'clear',
+        storeOp: 'store',
+      },
+    ],
+  });
+  compositePass.setPipeline(transformCellCompositePipeline);
+  compositePass.setBindGroup(0, compositeBindGroup, [firstUniformOffset]);
+  compositePass.setViewport(
+    compositeViewport.x,
+    compositeViewport.y,
+    compositeViewport.width,
+    compositeViewport.height,
+    0,
+    1
+  );
+  compositePass.setScissorRect(
+    compositeViewport.x,
+    compositeViewport.y,
+    compositeViewport.width,
+    compositeViewport.height
+  );
+  compositePass.draw(3, 1, 0, 0);
+  compositePass.end();
+
+  return true;
 }

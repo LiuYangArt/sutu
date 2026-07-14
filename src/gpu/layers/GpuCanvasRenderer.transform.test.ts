@@ -119,19 +119,26 @@ describe('GpuCanvasRenderer transform path', () => {
     expect(rendererSource).toContain('renderTransformCompositePass({');
   });
 
-  it('supports multi-cell transform rendering with per-cell clipping', () => {
+  it('supports batched multi-cell transform rendering with per-cell clipping', () => {
     expect(rendererSource).toContain("from './gpuCanvasRendererTransform'");
     expect(rendererSource).toContain('renderTransformCompositePass({');
+    expect(rendererSource).toContain(
+      'transformCellSamplePipeline: this.transformPipelines.cellSample'
+    );
+    expect(rendererSource).toContain(
+      'transformCellCompositePipeline: this.transformPipelines.cellComposite'
+    );
     expect(transformHelperSource).toContain('const cellRenderQueue: Array<{');
     expect(transformHelperSource).toContain('for (const cell of getTransformCells');
     expect(transformHelperSource).toContain('if (cellRenderQueue.length <= 0)');
+    expect(transformHelperSource).toContain('cellRenderQueue.map(({ cell }) => ({');
+    expect(transformHelperSource).toContain('samplePass.setPipeline(transformCellSamplePipeline)');
     expect(transformHelperSource).toContain(
-      'for (let i = 1; i < cellRenderQueue.length; i += 1) {'
+      'compositePass.setPipeline(transformCellCompositePipeline)'
     );
     expect(transformHelperSource).toContain('resolveTransformCellDrawRegion');
     expect(transformHelperSource).toContain('clipToCell: true');
-    expect(transformHelperSource).toContain('targetTexture: GPUTexture;');
-    expect(transformHelperSource).toContain('{ texture: transformCellPingTexture }');
+    expect(transformHelperSource).not.toContain('{ texture: transformCellPingTexture }');
     expect(transformHelperSource).toContain('Math.floor(minX - TRANSFORM_CELL_EPSILON)');
     expect(transformHelperSource).toContain('Math.ceil(maxX + TRANSFORM_CELL_EPSILON)');
   });
@@ -188,10 +195,10 @@ describe('GpuCanvasRenderer transform path', () => {
       'sourceTextureOrigin: transform.sourceTextureOrigin ?? [0, 0]'
     );
     expect(transformUniformSource).toContain(
-      'view.setFloat32(28, data.sourceTextureOrigin[0], true);'
+      'view.setFloat32(byteOffset + 28, data.sourceTextureOrigin[0], true);'
     );
     expect(transformUniformSource).toContain(
-      'view.setFloat32(44, data.sourceTextureOrigin[1], true);'
+      'view.setFloat32(byteOffset + 44, data.sourceTextureOrigin[1], true);'
     );
     expect(transformShaderSource).toContain(
       'let sampled_src_xy = sampled_document_xy - source_texture_origin;'
@@ -207,12 +214,14 @@ describe('GpuCanvasRenderer transform path', () => {
     expect(transformUniformSource).toContain('(toUintFlag(data.moveSourceSelectionAndHole) << 1)');
     expect(transformUniformSource).toContain('(toUintFlag(data.sampleSelectionMaskAtSource) << 2)');
     expect(transformUniformSource).toContain('(toUintFlag(data.skipDestinationPaste) << 3)');
-    expect(transformUniformSource).toContain('view.setUint32(124, samplingFlags, true);');
+    expect(transformUniformSource).toContain(
+      'view.setUint32(byteOffset + 124, samplingFlags, true);'
+    );
     expect(transformShaderSource).toContain('const MOVE_SOURCE_SELECTION_AND_HOLE_FLAG = 2u;');
     expect(transformShaderSource).toContain('const SAMPLE_SELECTION_MASK_AT_SOURCE_FLAG = 4u;');
     expect(transformShaderSource).toContain('const SKIP_DESTINATION_PASTE_FLAG = 8u;');
     expect(transformShaderSource).toContain(
-      'compositing_base = destination_out(base, sample_selection_alpha(canvas_xy));'
+      'return destination_out(base, sample_selection_alpha(canvas_xy));'
     );
     expect(transformShaderSource).toContain('sample_selection_alpha(src_xy)');
     expect(transformShaderSource).toContain('sample_selection_mask_at_source');

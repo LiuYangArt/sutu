@@ -4,7 +4,7 @@ import type {
   TransformSelectionProfile,
   WarpState,
 } from '@/types/transform';
-import { buildWarpMesh } from './warpMesh';
+import { buildWarpMesh, type WarpMesh } from './warpMesh';
 
 const EPSILON = 1e-6;
 const EDGE_AA_SUBPIXEL_OFFSETS: ReadonlyArray<{ x: number; y: number }> = [
@@ -22,6 +22,117 @@ function clampByte(value: number): number {
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
+}
+interface RasterClipBounds {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
+function clampRasterClip(
+  bounds: TransformBounds | undefined,
+  width: number,
+  height: number
+): RasterClipBounds | null {
+  if (!bounds) {
+    return {
+      minX: 0,
+      minY: 0,
+      maxX: Math.max(0, width - 1),
+      maxY: Math.max(0, height - 1),
+    };
+  }
+  const minX = Math.max(0, Math.floor(bounds.x));
+  const minY = Math.max(0, Math.floor(bounds.y));
+  const maxX = Math.min(width - 1, Math.ceil(bounds.x + bounds.width));
+  const maxY = Math.min(height - 1, Math.ceil(bounds.y + bounds.height));
+  if (maxX < minX || maxY < minY) return null;
+  return { minX, minY, maxX, maxY };
+}
+
+function copyImageRows(target: ImageData, source: ImageData, clip: RasterClipBounds | null): void {
+  if (!clip) return;
+  const rowBytes = target.width * 4;
+  const copyBytes = (clip.maxX - clip.minX + 1) * 4;
+  for (let y = clip.minY; y <= clip.maxY; y += 1) {
+    const start = y * rowBytes + clip.minX * 4;
+    target.data.set(source.data.subarray(start, start + copyBytes), start);
+  }
+}
+
+function clearImageRows(target: ImageData, clip: RasterClipBounds | null): void {
+  if (!clip) return;
+  const rowBytes = target.width * 4;
+  const clearBytes = (clip.maxX - clip.minX + 1) * 4;
+  for (let y = clip.minY; y <= clip.maxY; y += 1) {
+    const start = y * rowBytes + clip.minX * 4;
+    target.data.fill(0, start, start + clearBytes);
+  }
+}
+
+function resolveReusableOutput(
+  source: ImageData,
+  reusableOutput: ImageData | undefined,
+  dirtyRect: TransformBounds | undefined
+): ImageData {
+  const output =
+    reusableOutput &&
+    reusableOutput.width === source.width &&
+    reusableOutput.height === source.height
+      ? reusableOutput
+      : new ImageData(new Uint8ClampedArray(source.data), source.width, source.height);
+  if (output !== reusableOutput || !dirtyRect) {
+    output.data.set(source.data);
+    return output;
+  }
+  copyImageRows(output, source, clampRasterClip(dirtyRect, output.width, output.height));
+  return output;
+}
+
+export function computeWarpRasterDirtyRect(args: {
+  sourceBounds: TransformBounds;
+  mesh: WarpMesh;
+  canvasWidth: number;
+  canvasHeight: number;
+  marginPx?: number;
+}): TransformBounds | null {
+  const margin = Math.max(0, args.marginPx ?? 1);
+  const left = Math.max(0, Math.floor(Math.min(args.sourceBounds.x, args.mesh.bounds.x) - margin));
+  const top = Math.max(0, Math.floor(Math.min(args.sourceBounds.y, args.mesh.bounds.y) - margin));
+  const right = Math.min(
+    args.canvasWidth,
+    Math.ceil(
+      Math.max(
+        args.sourceBounds.x + args.sourceBounds.width,
+        args.mesh.bounds.x + args.mesh.bounds.width
+      ) + margin
+    )
+  );
+  const bottom = Math.min(
+    args.canvasHeight,
+    Math.ceil(
+      Math.max(
+        args.sourceBounds.y + args.sourceBounds.height,
+        args.mesh.bounds.y + args.mesh.bounds.height
+      ) + margin
+    )
+  );
+  if (right <= left || bottom <= top) return null;
+  return { x: left, y: top, width: right - left, height: bottom - top };
+}
+
+export function unionTransformBounds(
+  first: TransformBounds | null | undefined,
+  second: TransformBounds | null | undefined
+): TransformBounds | null {
+  if (!first) return second ? { ...second } : null;
+  if (!second) return { ...first };
+  const left = Math.min(first.x, second.x);
+  const top = Math.min(first.y, second.y);
+  const right = Math.max(first.x + first.width, second.x + second.width);
+  const bottom = Math.max(first.y + first.height, second.y + second.height);
+  return { x: left, y: top, width: right - left, height: bottom - top };
 }
 
 function sampleBilinearAlpha(imageData: ImageData, x: number, y: number): number {
@@ -151,33 +262,25 @@ function blendSourceOverPixel(
   target.data[index + 3] = clampByte(outAlpha * 255);
 }
 
-function toBarycentric(args: {
-  point: TransformPoint;
-  a: TransformPoint;
-  b: TransformPoint;
-  c: TransformPoint;
-}): { w0: number; w1: number; w2: number } | null {
-  const v0x = args.b.x - args.a.x;
-  const v0y = args.b.y - args.a.y;
-  const v1x = args.c.x - args.a.x;
-  const v1y = args.c.y - args.a.y;
-  const v2x = args.point.x - args.a.x;
-  const v2y = args.point.y - args.a.y;
-
+function toBarycentricAt(
+  x: number,
+  y: number,
+  a: TransformPoint,
+  b: TransformPoint,
+  c: TransformPoint
+): { w0: number; w1: number; w2: number } | null {
+  const v0x = b.x - a.x;
+  const v0y = b.y - a.y;
+  const v1x = c.x - a.x;
+  const v1y = c.y - a.y;
+  const v2x = x - a.x;
+  const v2y = y - a.y;
   const denom = v0x * v1y - v1x * v0y;
-  if (Math.abs(denom) <= EPSILON) {
-    return null;
-  }
-
+  if (Math.abs(denom) <= EPSILON) return null;
   const invDenom = 1 / denom;
   const w1 = (v2x * v1y - v1x * v2y) * invDenom;
   const w2 = (v0x * v2y - v2x * v0y) * invDenom;
-  const w0 = 1 - w1 - w2;
-  return { w0, w1, w2 };
-}
-
-function isInsideTriangle(weights: { w0: number; w1: number; w2: number }): boolean {
-  return weights.w0 >= -EPSILON && weights.w1 >= -EPSILON && weights.w2 >= -EPSILON;
+  return { w0: 1 - w1 - w2, w1, w2 };
 }
 
 function interpolateSourcePoint(
@@ -190,46 +293,44 @@ function interpolateSourcePoint(
   };
 }
 
-function isInsideSourceBounds(
-  point: TransformPoint,
+function isInsideSourceBoundsXY(
+  x: number,
+  y: number,
   sourceBounds: TransformBounds,
   srcRight: number,
   srcBottom: number,
   boundaryPadding = 0
 ): boolean {
   return (
-    point.x >= sourceBounds.x - boundaryPadding &&
-    point.y >= sourceBounds.y - boundaryPadding &&
-    point.x <= srcRight + boundaryPadding &&
-    point.y <= srcBottom + boundaryPadding
+    x >= sourceBounds.x - boundaryPadding &&
+    y >= sourceBounds.y - boundaryPadding &&
+    x <= srcRight + boundaryPadding &&
+    y <= srcBottom + boundaryPadding
   );
 }
 
-function shouldUseEdgeAA(
-  point: TransformPoint,
+function shouldUseEdgeAAXY(
+  x: number,
+  y: number,
   sourceBounds: TransformBounds,
   srcRight: number,
   srcBottom: number,
   boundaryPadding = 0
 ): boolean {
-  if (!isInsideSourceBounds(point, sourceBounds, srcRight, srcBottom, boundaryPadding)) {
+  if (!isInsideSourceBoundsXY(x, y, sourceBounds, srcRight, srcBottom, boundaryPadding)) {
     return true;
   }
   const left = sourceBounds.x - boundaryPadding;
   const top = sourceBounds.y - boundaryPadding;
   const right = srcRight + boundaryPadding;
   const bottom = srcBottom + boundaryPadding;
-  const minDistanceToEdge = Math.min(
-    point.x - left,
-    right - point.x,
-    point.y - top,
-    bottom - point.y
-  );
+  const minDistanceToEdge = Math.min(x - left, right - x, y - top, bottom - y);
   return minDistanceToEdge < EDGE_AA_THRESHOLD;
 }
 
 function resolveSourcePointForSubpixel(args: {
-  point: TransformPoint;
+  x: number;
+  y: number;
   source: readonly [TransformPoint, TransformPoint, TransformPoint];
   destination: readonly [TransformPoint, TransformPoint, TransformPoint];
   sourceBounds: TransformBounds;
@@ -237,18 +338,20 @@ function resolveSourcePointForSubpixel(args: {
   srcBottom: number;
   sourceEdgePadding: number;
 }): TransformPoint | null {
-  const bary = toBarycentric({
-    point: args.point,
-    a: args.destination[0],
-    b: args.destination[1],
-    c: args.destination[2],
-  });
+  const bary = toBarycentricAt(
+    args.x,
+    args.y,
+    args.destination[0],
+    args.destination[1],
+    args.destination[2]
+  );
   if (!bary) return null;
 
   const sourcePoint = interpolateSourcePoint(bary, args.source);
   if (
-    !isInsideSourceBounds(
-      sourcePoint,
+    !isInsideSourceBoundsXY(
+      sourcePoint.x,
+      sourcePoint.y,
       args.sourceBounds,
       args.srcRight,
       args.srcBottom,
@@ -264,7 +367,9 @@ function resolveSourcePointForSubpixel(args: {
 function sampleTrianglePixel(args: {
   x: number;
   y: number;
-  centerBary: { w0: number; w1: number; w2: number };
+  centerW0: number;
+  centerW1: number;
+  centerW2: number;
   triangle: {
     source: readonly [TransformPoint, TransformPoint, TransformPoint];
     destination: readonly [TransformPoint, TransformPoint, TransformPoint];
@@ -278,9 +383,16 @@ function sampleTrianglePixel(args: {
   selectionMask: ImageData | null;
 }): [number, number, number, number] {
   const samplingBounds = args.clampSourceSamplingToBounds ? args.sourceBounds : null;
-  const centerSourcePoint = interpolateSourcePoint(args.centerBary, args.triangle.source);
-  const useEdgeAA = shouldUseEdgeAA(
-    centerSourcePoint,
+  const source0 = args.triangle.source[0];
+  const source1 = args.triangle.source[1];
+  const source2 = args.triangle.source[2];
+  const centerSourceX =
+    source0.x * args.centerW0 + source1.x * args.centerW1 + source2.x * args.centerW2;
+  const centerSourceY =
+    source0.y * args.centerW0 + source1.y * args.centerW1 + source2.y * args.centerW2;
+  const useEdgeAA = shouldUseEdgeAAXY(
+    centerSourceX,
+    centerSourceY,
     args.sourceBounds,
     args.srcRight,
     args.srcBottom,
@@ -288,14 +400,14 @@ function sampleTrianglePixel(args: {
   );
   if (!useEdgeAA) {
     const maskAlpha = args.selectionMask
-      ? sampleBilinearAlpha(args.selectionMask, centerSourcePoint.x, centerSourcePoint.y)
+      ? sampleBilinearAlpha(args.selectionMask, centerSourceX, centerSourceY)
       : 255;
     if (maskAlpha <= 0) return [0, 0, 0, 0];
 
     const [r, g, b, a] = sampleBilinearRgba(
       args.sourceImage,
-      centerSourcePoint.x,
-      centerSourcePoint.y,
+      centerSourceX,
+      centerSourceY,
       samplingBounds
     );
     const mixedAlpha = a * (maskAlpha / 255);
@@ -310,9 +422,9 @@ function sampleTrianglePixel(args: {
   const sampleCount = EDGE_AA_SUBPIXEL_OFFSETS.length;
 
   for (const offset of EDGE_AA_SUBPIXEL_OFFSETS) {
-    const point = { x: args.x + offset.x, y: args.y + offset.y };
     const sourcePoint = resolveSourcePointForSubpixel({
-      point,
+      x: args.x + offset.x,
+      y: args.y + offset.y,
       source: args.triangle.source,
       destination: args.triangle.destination,
       sourceBounds: args.sourceBounds,
@@ -363,7 +475,9 @@ function sampleTrianglePixel(args: {
 function sampleTriangleMaskAlpha(args: {
   x: number;
   y: number;
-  centerBary: { w0: number; w1: number; w2: number };
+  centerW0: number;
+  centerW1: number;
+  centerW2: number;
   triangle: {
     source: readonly [TransformPoint, TransformPoint, TransformPoint];
     destination: readonly [TransformPoint, TransformPoint, TransformPoint];
@@ -374,25 +488,32 @@ function sampleTriangleMaskAlpha(args: {
   sourceEdgePadding: number;
   selectionMask: ImageData;
 }): number {
-  const centerSourcePoint = interpolateSourcePoint(args.centerBary, args.triangle.source);
-  const useEdgeAA = shouldUseEdgeAA(
-    centerSourcePoint,
+  const source0 = args.triangle.source[0];
+  const source1 = args.triangle.source[1];
+  const source2 = args.triangle.source[2];
+  const centerSourceX =
+    source0.x * args.centerW0 + source1.x * args.centerW1 + source2.x * args.centerW2;
+  const centerSourceY =
+    source0.y * args.centerW0 + source1.y * args.centerW1 + source2.y * args.centerW2;
+  const useEdgeAA = shouldUseEdgeAAXY(
+    centerSourceX,
+    centerSourceY,
     args.sourceBounds,
     args.srcRight,
     args.srcBottom,
     args.sourceEdgePadding
   );
   if (!useEdgeAA) {
-    return sampleBilinearAlpha(args.selectionMask, centerSourcePoint.x, centerSourcePoint.y);
+    return sampleBilinearAlpha(args.selectionMask, centerSourceX, centerSourceY);
   }
 
   let accumAlpha = 0;
   const sampleCount = EDGE_AA_SUBPIXEL_OFFSETS.length;
 
   for (const offset of EDGE_AA_SUBPIXEL_OFFSETS) {
-    const point = { x: args.x + offset.x, y: args.y + offset.y };
     const sourcePoint = resolveSourcePointForSubpixel({
-      point,
+      x: args.x + offset.x,
+      y: args.y + offset.y,
       source: args.triangle.source,
       destination: args.triangle.destination,
       sourceBounds: args.sourceBounds,
@@ -420,25 +541,23 @@ export function renderWarpTransformedImage(args: {
   clampSourceSamplingToBounds?: boolean;
   subdivisionsX: number;
   subdivisionsY: number;
+  dirtyRect?: TransformBounds;
+  reusableOutput?: ImageData;
+  precomputedMesh?: WarpMesh;
 }): ImageData {
-  const output = args.baseImage
-    ? new ImageData(
-        new Uint8ClampedArray(args.baseImage.data),
-        args.baseImage.width,
-        args.baseImage.height
-      )
-    : new ImageData(
-        new Uint8ClampedArray(args.sourceImage.data),
-        args.sourceImage.width,
-        args.sourceImage.height
-      );
+  const outputSource = args.baseImage ?? args.sourceImage;
+  const output = resolveReusableOutput(outputSource, args.reusableOutput, args.dirtyRect);
 
-  const mesh = buildWarpMesh({
-    warp: args.warp,
-    sourceBounds: args.sourceBounds,
-    subdivisionsX: args.subdivisionsX,
-    subdivisionsY: args.subdivisionsY,
-  });
+  const mesh =
+    args.precomputedMesh ??
+    buildWarpMesh({
+      warp: args.warp,
+      sourceBounds: args.sourceBounds,
+      subdivisionsX: args.subdivisionsX,
+      subdivisionsY: args.subdivisionsY,
+    });
+  const rasterClip = clampRasterClip(args.dirtyRect, output.width, output.height);
+  if (!rasterClip) return output;
   const srcRight = args.sourceBounds.x + args.sourceBounds.width - 1;
   const srcBottom = args.sourceBounds.y + args.sourceBounds.height - 1;
   const resolvedProfile = args.selectionProfile ?? 'hard-rect';
@@ -452,46 +571,67 @@ export function renderWarpTransformedImage(args: {
     : 0;
 
   for (const triangle of mesh.triangles) {
-    const minX = Math.max(0, Math.floor(triangle.bounds.x));
-    const minY = Math.max(0, Math.floor(triangle.bounds.y));
-    const maxX = Math.min(output.width - 1, Math.ceil(triangle.bounds.x + triangle.bounds.width));
-    const maxY = Math.min(output.height - 1, Math.ceil(triangle.bounds.y + triangle.bounds.height));
+    const minX = Math.max(rasterClip.minX, Math.floor(triangle.bounds.x));
+    const minY = Math.max(rasterClip.minY, Math.floor(triangle.bounds.y));
+    const maxX = Math.min(rasterClip.maxX, Math.ceil(triangle.bounds.x + triangle.bounds.width));
+    const maxY = Math.min(rasterClip.maxY, Math.ceil(triangle.bounds.y + triangle.bounds.height));
+    if (maxX < minX || maxY < minY) continue;
+
+    const aPoint = triangle.destination[0];
+    const bPoint = triangle.destination[1];
+    const cPoint = triangle.destination[2];
+    const v0x = bPoint.x - aPoint.x;
+    const v0y = bPoint.y - aPoint.y;
+    const v1x = cPoint.x - aPoint.x;
+    const v1y = cPoint.y - aPoint.y;
+    const denom = v0x * v1y - v1x * v0y;
+    if (Math.abs(denom) <= EPSILON) continue;
+    const invDenom = 1 / denom;
+    const w1StepX = v1y * invDenom;
+    const w1StepY = -v1x * invDenom;
+    const w2StepX = -v0y * invDenom;
+    const w2StepY = v0x * invDenom;
+    let rowW1 = ((minX - aPoint.x) * v1y - v1x * (minY - aPoint.y)) * invDenom;
+    let rowW2 = (v0x * (minY - aPoint.y) - (minX - aPoint.x) * v0y) * invDenom;
 
     for (let y = minY; y <= maxY; y += 1) {
+      let w1 = rowW1;
+      let w2 = rowW2;
       for (let x = minX; x <= maxX; x += 1) {
-        const point = { x, y };
-        const bary = toBarycentric({
-          point,
-          a: triangle.destination[0],
-          b: triangle.destination[1],
-          c: triangle.destination[2],
-        });
-        if (!bary || !isInsideTriangle(bary)) continue;
-        const [r, g, b, a] = sampleTrianglePixel({
-          x,
-          y,
-          centerBary: bary,
-          triangle,
-          sourceImage: args.sourceImage,
-          sourceBounds: args.sourceBounds,
-          srcRight,
-          srcBottom,
-          sourceEdgePadding,
-          clampSourceSamplingToBounds,
-          selectionMask: args.selectionMask,
-        });
-        if (a <= 0) continue;
-
-        const outIndex = (y * output.width + x) * 4;
-        if (args.baseImage) {
-          blendSourceOverPixel(output, outIndex, r, g, b, a);
-        } else {
-          output.data[outIndex] = clampByte(r);
-          output.data[outIndex + 1] = clampByte(g);
-          output.data[outIndex + 2] = clampByte(b);
-          output.data[outIndex + 3] = clampByte(a);
+        const w0 = 1 - w1 - w2;
+        if (w0 >= -EPSILON && w1 >= -EPSILON && w2 >= -EPSILON) {
+          const [r, g, b, a] = sampleTrianglePixel({
+            x,
+            y,
+            centerW0: w0,
+            centerW1: w1,
+            centerW2: w2,
+            triangle,
+            sourceImage: args.sourceImage,
+            sourceBounds: args.sourceBounds,
+            srcRight,
+            srcBottom,
+            sourceEdgePadding,
+            clampSourceSamplingToBounds,
+            selectionMask: args.selectionMask,
+          });
+          if (a > 0) {
+            const outIndex = (y * output.width + x) * 4;
+            if (args.baseImage) {
+              blendSourceOverPixel(output, outIndex, r, g, b, a);
+            } else {
+              output.data[outIndex] = clampByte(r);
+              output.data[outIndex + 1] = clampByte(g);
+              output.data[outIndex + 2] = clampByte(b);
+              output.data[outIndex + 3] = clampByte(a);
+            }
+          }
         }
+        w1 += w1StepX;
+        w2 += w2StepX;
       }
+      rowW1 += w1StepY;
+      rowW2 += w2StepY;
     }
   }
 
@@ -504,14 +644,24 @@ export function transformSelectionMaskWarp(args: {
   warp: WarpState;
   subdivisionsX: number;
   subdivisionsY: number;
+  reusableOutput?: ImageData;
+  precomputedMesh?: WarpMesh;
 }): ImageData {
-  const output = new ImageData(args.selectionMask.width, args.selectionMask.height);
-  const mesh = buildWarpMesh({
-    warp: args.warp,
-    sourceBounds: args.sourceBounds,
-    subdivisionsX: args.subdivisionsX,
-    subdivisionsY: args.subdivisionsY,
-  });
+  const output =
+    args.reusableOutput &&
+    args.reusableOutput.width === args.selectionMask.width &&
+    args.reusableOutput.height === args.selectionMask.height
+      ? args.reusableOutput
+      : new ImageData(args.selectionMask.width, args.selectionMask.height);
+  clearImageRows(output, clampRasterClip(undefined, output.width, output.height));
+  const mesh =
+    args.precomputedMesh ??
+    buildWarpMesh({
+      warp: args.warp,
+      sourceBounds: args.sourceBounds,
+      subdivisionsX: args.subdivisionsX,
+      subdivisionsY: args.subdivisionsY,
+    });
   const srcRight = args.sourceBounds.x + args.sourceBounds.width - 1;
   const srcBottom = args.sourceBounds.y + args.sourceBounds.height - 1;
   const sourceEdgePadding = 0;
@@ -521,37 +671,58 @@ export function transformSelectionMaskWarp(args: {
     const minY = Math.max(0, Math.floor(triangle.bounds.y));
     const maxX = Math.min(output.width - 1, Math.ceil(triangle.bounds.x + triangle.bounds.width));
     const maxY = Math.min(output.height - 1, Math.ceil(triangle.bounds.y + triangle.bounds.height));
+    if (maxX < minX || maxY < minY) continue;
+
+    const aPoint = triangle.destination[0];
+    const bPoint = triangle.destination[1];
+    const cPoint = triangle.destination[2];
+    const v0x = bPoint.x - aPoint.x;
+    const v0y = bPoint.y - aPoint.y;
+    const v1x = cPoint.x - aPoint.x;
+    const v1y = cPoint.y - aPoint.y;
+    const denom = v0x * v1y - v1x * v0y;
+    if (Math.abs(denom) <= EPSILON) continue;
+    const invDenom = 1 / denom;
+    const w1StepX = v1y * invDenom;
+    const w1StepY = -v1x * invDenom;
+    const w2StepX = -v0y * invDenom;
+    const w2StepY = v0x * invDenom;
+    let rowW1 = ((minX - aPoint.x) * v1y - v1x * (minY - aPoint.y)) * invDenom;
+    let rowW2 = (v0x * (minY - aPoint.y) - (minX - aPoint.x) * v0y) * invDenom;
 
     for (let y = minY; y <= maxY; y += 1) {
+      let w1 = rowW1;
+      let w2 = rowW2;
       for (let x = minX; x <= maxX; x += 1) {
-        const point = { x, y };
-        const bary = toBarycentric({
-          point,
-          a: triangle.destination[0],
-          b: triangle.destination[1],
-          c: triangle.destination[2],
-        });
-        if (!bary || !isInsideTriangle(bary)) continue;
-        const alpha = sampleTriangleMaskAlpha({
-          x,
-          y,
-          centerBary: bary,
-          triangle,
-          sourceBounds: args.sourceBounds,
-          srcRight,
-          srcBottom,
-          sourceEdgePadding,
-          selectionMask: args.selectionMask,
-        });
-        if (alpha <= 0) continue;
-
-        const outIndex = (y * output.width + x) * 4;
-        const nextAlpha = Math.max(output.data[outIndex + 3] ?? 0, clampByte(alpha));
-        output.data[outIndex] = 0;
-        output.data[outIndex + 1] = 0;
-        output.data[outIndex + 2] = 0;
-        output.data[outIndex + 3] = nextAlpha;
+        const w0 = 1 - w1 - w2;
+        if (w0 >= -EPSILON && w1 >= -EPSILON && w2 >= -EPSILON) {
+          const alpha = sampleTriangleMaskAlpha({
+            x,
+            y,
+            centerW0: w0,
+            centerW1: w1,
+            centerW2: w2,
+            triangle,
+            sourceBounds: args.sourceBounds,
+            srcRight,
+            srcBottom,
+            sourceEdgePadding,
+            selectionMask: args.selectionMask,
+          });
+          if (alpha > 0) {
+            const outIndex = (y * output.width + x) * 4;
+            const nextAlpha = Math.max(output.data[outIndex + 3] ?? 0, clampByte(alpha));
+            output.data[outIndex] = 0;
+            output.data[outIndex + 1] = 0;
+            output.data[outIndex + 2] = 0;
+            output.data[outIndex + 3] = nextAlpha;
+          }
+        }
+        w1 += w1StepX;
+        w2 += w2StepX;
       }
+      rowW1 += w1StepY;
+      rowW2 += w2StepY;
     }
   }
 

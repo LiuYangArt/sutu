@@ -43,10 +43,12 @@ import {
 import {
   bucketTransformCellsByTiles,
   captureLayerTransformSource as captureLayerTransformSourceTexture,
+  createTransformCompositePipelines,
   releaseTransformSources as releaseTransformSourceTextures,
   renderTransformCompositePass,
   resolveTransformSourceView,
   type CaptureLayerTransformSourceParams,
+  type TransformCompositePipelines,
   type TransformSourceTextureCache,
 } from './gpuCanvasRendererTransform';
 import {
@@ -69,8 +71,9 @@ import {
   writeGradientUniform,
   writeSelectionFillUniform,
   writeTileCompositeUniform,
-  writeTransformUniform,
+  writeTransformUniformBatch,
 } from './gpuCanvasRendererUniforms';
+import type { TransformUniformWriteArgs as RendererTransformUniformWriteArgs } from './gpuCanvasRendererUniforms';
 import { alignTo } from '../utils/textureCopyRect';
 import type { Rect } from '@/utils/strokeBuffer';
 import type {
@@ -216,8 +219,7 @@ export class GpuCanvasRenderer {
   private selectionFillUniformSlots: number;
   private selectionFillUniformWriteIndex = 0;
   private transformBindGroupLayout: GPUBindGroupLayout;
-  private transformPipelineLayout: GPUPipelineLayout;
-  private transformPipeline: GPURenderPipeline;
+  private transformPipelines: TransformCompositePipelines;
   private transformUniformBuffer: GPUBuffer;
   private transformUniformStride: number;
   private transformUniformSlots: number;
@@ -560,19 +562,11 @@ export class GpuCanvasRenderer {
         { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
       ],
     });
-    this.transformPipelineLayout = device.createPipelineLayout({
-      bindGroupLayouts: [this.transformBindGroupLayout],
-    });
-    this.transformPipeline = device.createRenderPipeline({
-      label: 'Tile Transform Composite Pipeline',
-      layout: this.transformPipelineLayout,
-      vertex: { module: transformShaderModule, entryPoint: 'vs_main' },
-      fragment: {
-        module: transformShaderModule,
-        entryPoint: 'fs_main',
-        targets: [{ format: this.layerFormat }],
-      },
-      primitive: { topology: 'triangle-list' },
+    this.transformPipelines = createTransformCompositePipelines({
+      device,
+      shaderModule: transformShaderModule,
+      bindGroupLayout: this.transformBindGroupLayout,
+      layerFormat: this.layerFormat,
     });
     this.transformUniformStride = alignTo(
       TRANSFORM_UNIFORM_BYTES,
@@ -954,19 +948,13 @@ export class GpuCanvasRenderer {
                   transformUniformByteSize: TRANSFORM_UNIFORM_BYTES,
                   transformBindGroupLayout: this.transformBindGroupLayout,
                   transformUniformBuffer: this.transformUniformBuffer,
-                  transformPipeline: this.transformPipeline,
+                  transformPipeline: this.transformPipelines.composite,
+                  transformCellSamplePipeline: this.transformPipelines.cellSample,
+                  transformCellCompositePipeline: this.transformPipelines.cellComposite,
                   transformCellPingTexture: this.transformCellPingTexture,
                   transformCellPingView: this.transformCellPingView,
-                  writeTransformUniforms: (args) => {
-                    const offset = this.nextTransformUniformOffset();
-                    return writeTransformUniform({
-                      device: this.device,
-                      buffer: this.transformUniformBuffer,
-                      offset,
-                      data: args,
-                      uniformBytes: TRANSFORM_UNIFORM_BYTES,
-                    });
-                  },
+                  writeTransformUniforms: (uniforms) =>
+                    this.writeTransformUniformBatchToBuffer(uniforms),
                   encoder,
                   targetTexture: this.activePreviewTexture,
                   targetView: this.activePreviewView,
@@ -1237,19 +1225,12 @@ export class GpuCanvasRenderer {
           transformUniformByteSize: TRANSFORM_UNIFORM_BYTES,
           transformBindGroupLayout: this.transformBindGroupLayout,
           transformUniformBuffer: this.transformUniformBuffer,
-          transformPipeline: this.transformPipeline,
+          transformPipeline: this.transformPipelines.composite,
+          transformCellSamplePipeline: this.transformPipelines.cellSample,
+          transformCellCompositePipeline: this.transformPipelines.cellComposite,
           transformCellPingTexture: this.transformCellPingTexture,
           transformCellPingView: this.transformCellPingView,
-          writeTransformUniforms: (args) => {
-            const offset = this.nextTransformUniformOffset();
-            return writeTransformUniform({
-              device: this.device,
-              buffer: this.transformUniformBuffer,
-              offset,
-              data: args,
-              uniformBytes: TRANSFORM_UNIFORM_BYTES,
-            });
-          },
+          writeTransformUniforms: (uniforms) => this.writeTransformUniformBatchToBuffer(uniforms),
           encoder,
           targetTexture: activeLayerTmpTexture,
           targetView: activeLayerTmpView,
@@ -1286,19 +1267,12 @@ export class GpuCanvasRenderer {
           transformUniformByteSize: TRANSFORM_UNIFORM_BYTES,
           transformBindGroupLayout: this.transformBindGroupLayout,
           transformUniformBuffer: this.transformUniformBuffer,
-          transformPipeline: this.transformPipeline,
+          transformPipeline: this.transformPipelines.composite,
+          transformCellSamplePipeline: this.transformPipelines.cellSample,
+          transformCellCompositePipeline: this.transformPipelines.cellComposite,
           transformCellPingTexture: this.transformCellPingTexture,
           transformCellPingView: this.transformCellPingView,
-          writeTransformUniforms: (args) => {
-            const offset = this.nextTransformUniformOffset();
-            return writeTransformUniform({
-              device: this.device,
-              buffer: this.transformUniformBuffer,
-              offset,
-              data: args,
-              uniformBytes: TRANSFORM_UNIFORM_BYTES,
-            });
-          },
+          writeTransformUniforms: (uniforms) => this.writeTransformUniformBatchToBuffer(uniforms),
           encoder,
           targetTexture: newTile.texture,
           targetView: newTile.view,
@@ -2112,13 +2086,21 @@ export class GpuCanvasRenderer {
     return offset;
   }
 
-  private nextTransformUniformOffset(): number {
-    if (this.transformUniformWriteIndex >= this.transformUniformSlots) {
-      this.ensureTransformUniformBufferCapacity(this.transformUniformWriteIndex + 1);
-    }
+  private writeTransformUniformBatchToBuffer(
+    data: readonly RendererTransformUniformWriteArgs[]
+  ): number[] {
+    if (data.length <= 0) return [];
+    this.ensureTransformUniformBufferCapacity(this.transformUniformWriteIndex + data.length);
     const offset = this.transformUniformWriteIndex * this.transformUniformStride;
-    this.transformUniformWriteIndex += 1;
-    return offset;
+    this.transformUniformWriteIndex += data.length;
+    return writeTransformUniformBatch({
+      device: this.device,
+      buffer: this.transformUniformBuffer,
+      offset,
+      data,
+      uniformBytes: TRANSFORM_UNIFORM_BYTES,
+      uniformStride: this.transformUniformStride,
+    });
   }
 
   private rebuildVisibleTiles(): void {

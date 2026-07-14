@@ -237,6 +237,64 @@ export function writeSelectionFillUniform(args: {
   return offset;
 }
 
+function writeTransformUniformData(
+  view: DataView,
+  byteOffset: number,
+  data: TransformUniformWriteArgs
+): void {
+  const matrix = data.inverseMatrix ?? IDENTITY_TRANSFORM_MATRIX;
+  const sourceBounds = data.sourceBounds ?? {
+    left: 0,
+    top: 0,
+    right: data.canvasWidth,
+    bottom: data.canvasHeight,
+  };
+
+  view.setUint32(byteOffset, data.tileOriginX >>> 0, true);
+  view.setUint32(byteOffset + 4, data.tileOriginY >>> 0, true);
+  view.setUint32(byteOffset + 8, data.canvasWidth >>> 0, true);
+  view.setUint32(byteOffset + 12, data.canvasHeight >>> 0, true);
+
+  view.setFloat32(byteOffset + 16, matrix[0] ?? 1, true);
+  view.setFloat32(byteOffset + 20, matrix[1] ?? 0, true);
+  view.setFloat32(byteOffset + 24, matrix[2] ?? 0, true);
+  view.setFloat32(byteOffset + 28, data.sourceTextureOrigin[0], true);
+
+  view.setFloat32(byteOffset + 32, matrix[3] ?? 0, true);
+  view.setFloat32(byteOffset + 36, matrix[4] ?? 1, true);
+  view.setFloat32(byteOffset + 40, matrix[5] ?? 0, true);
+  view.setFloat32(byteOffset + 44, data.sourceTextureOrigin[1], true);
+
+  view.setFloat32(byteOffset + 48, matrix[6] ?? 0, true);
+  view.setFloat32(byteOffset + 52, matrix[7] ?? 0, true);
+  view.setFloat32(byteOffset + 56, matrix[8] ?? 1, true);
+  view.setFloat32(byteOffset + 60, 0, true);
+
+  view.setFloat32(byteOffset + 64, sourceBounds.left, true);
+  view.setFloat32(byteOffset + 68, sourceBounds.top, true);
+  view.setFloat32(byteOffset + 72, sourceBounds.right, true);
+  view.setFloat32(byteOffset + 76, sourceBounds.bottom, true);
+
+  view.setFloat32(byteOffset + 80, data.destinationQuad[0] ?? 0, true);
+  view.setFloat32(byteOffset + 84, data.destinationQuad[1] ?? 0, true);
+  view.setFloat32(byteOffset + 88, data.destinationQuad[2] ?? 0, true);
+  view.setFloat32(byteOffset + 92, data.destinationQuad[3] ?? 0, true);
+  view.setFloat32(byteOffset + 96, data.destinationQuad[4] ?? 0, true);
+  view.setFloat32(byteOffset + 100, data.destinationQuad[5] ?? 0, true);
+  view.setFloat32(byteOffset + 104, data.destinationQuad[6] ?? 0, true);
+  view.setFloat32(byteOffset + 108, data.destinationQuad[7] ?? 0, true);
+
+  view.setUint32(byteOffset + 112, toUintFlag(data.quality === 'commit'), true);
+  view.setUint32(byteOffset + 116, toUintFlag(data.clipToCell), true);
+  view.setFloat32(byteOffset + 120, Math.max(0, data.sourceEdgePaddingPx), true);
+  const samplingFlags =
+    toUintFlag(data.clampSourceSamplingToBounds) |
+    (toUintFlag(data.moveSourceSelectionAndHole) << 1) |
+    (toUintFlag(data.sampleSelectionMaskAtSource) << 2) |
+    (toUintFlag(data.skipDestinationPaste) << 3);
+  view.setUint32(byteOffset + 124, samplingFlags, true);
+}
+
 export function writeTransformUniform(args: {
   device: GPUDevice;
   buffer: GPUBuffer;
@@ -247,59 +305,34 @@ export function writeTransformUniform(args: {
   const { device, buffer, offset, data, uniformBytes } = args;
   const transformData = new ArrayBuffer(uniformBytes);
   const view = new DataView(transformData);
-  const matrix = data.inverseMatrix ?? IDENTITY_TRANSFORM_MATRIX;
-  const sourceBounds = data.sourceBounds ?? {
-    left: 0,
-    top: 0,
-    right: data.canvasWidth,
-    bottom: data.canvasHeight,
-  };
-
-  view.setUint32(0, data.tileOriginX >>> 0, true);
-  view.setUint32(4, data.tileOriginY >>> 0, true);
-  view.setUint32(8, data.canvasWidth >>> 0, true);
-  view.setUint32(12, data.canvasHeight >>> 0, true);
-
-  view.setFloat32(16, matrix[0] ?? 1, true);
-  view.setFloat32(20, matrix[1] ?? 0, true);
-  view.setFloat32(24, matrix[2] ?? 0, true);
-  view.setFloat32(28, data.sourceTextureOrigin[0], true);
-
-  view.setFloat32(32, matrix[3] ?? 0, true);
-  view.setFloat32(36, matrix[4] ?? 1, true);
-  view.setFloat32(40, matrix[5] ?? 0, true);
-  view.setFloat32(44, data.sourceTextureOrigin[1], true);
-
-  view.setFloat32(48, matrix[6] ?? 0, true);
-  view.setFloat32(52, matrix[7] ?? 0, true);
-  view.setFloat32(56, matrix[8] ?? 1, true);
-  view.setFloat32(60, 0, true);
-
-  view.setFloat32(64, sourceBounds.left, true);
-  view.setFloat32(68, sourceBounds.top, true);
-  view.setFloat32(72, sourceBounds.right, true);
-  view.setFloat32(76, sourceBounds.bottom, true);
-
-  view.setFloat32(80, data.destinationQuad[0] ?? 0, true);
-  view.setFloat32(84, data.destinationQuad[1] ?? 0, true);
-  view.setFloat32(88, data.destinationQuad[2] ?? 0, true);
-  view.setFloat32(92, data.destinationQuad[3] ?? 0, true);
-  view.setFloat32(96, data.destinationQuad[4] ?? 0, true);
-  view.setFloat32(100, data.destinationQuad[5] ?? 0, true);
-  view.setFloat32(104, data.destinationQuad[6] ?? 0, true);
-  view.setFloat32(108, data.destinationQuad[7] ?? 0, true);
-
-  view.setUint32(112, toUintFlag(data.quality === 'commit'), true);
-  view.setUint32(116, toUintFlag(data.clipToCell), true);
-  view.setFloat32(120, Math.max(0, data.sourceEdgePaddingPx), true);
-  const samplingFlags =
-    toUintFlag(data.clampSourceSamplingToBounds) |
-    (toUintFlag(data.moveSourceSelectionAndHole) << 1) |
-    (toUintFlag(data.sampleSelectionMaskAtSource) << 2) |
-    (toUintFlag(data.skipDestinationPaste) << 3);
-  view.setUint32(124, samplingFlags, true);
+  writeTransformUniformData(view, 0, data);
   device.queue.writeBuffer(buffer, offset, transformData);
   return offset;
+}
+
+export function writeTransformUniformBatch(args: {
+  device: GPUDevice;
+  buffer: GPUBuffer;
+  offset: number;
+  data: readonly TransformUniformWriteArgs[];
+  uniformBytes: number;
+  uniformStride: number;
+}): number[] {
+  const { device, buffer, offset, data, uniformBytes, uniformStride } = args;
+  if (data.length <= 0) return [];
+  const byteLength = (data.length - 1) * uniformStride + uniformBytes;
+  const transformData = new ArrayBuffer(byteLength);
+  const view = new DataView(transformData);
+  const offsets: number[] = [];
+  for (let i = 0; i < data.length; i += 1) {
+    const uniform = data[i];
+    if (!uniform) continue;
+    const relativeOffset = i * uniformStride;
+    writeTransformUniformData(view, relativeOffset, uniform);
+    offsets.push(offset + relativeOffset);
+  }
+  device.queue.writeBuffer(buffer, offset, transformData);
+  return offsets;
 }
 
 export function resolveSelectionFillColor(

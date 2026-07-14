@@ -9,7 +9,12 @@ import {
   createCanvasFromImageData as createGpuCanvasFromImageData,
 } from '../transformGpuBridge';
 import { logGpuTransformDiag } from '../transformGpuDiag';
-import { renderWarpTransformedImage } from '../warpRasterizer';
+import {
+  computeWarpRasterDirtyRect,
+  renderWarpTransformedImage,
+  unionTransformBounds,
+} from '../warpRasterizer';
+import { buildWarpMesh, type WarpMesh } from '../warpMesh';
 import {
   buildProjectiveBaseImage,
   clearRectInImageData,
@@ -36,6 +41,8 @@ interface UseFreeTransformPreviewControllerParams {
   hoverHandleRef: MutableRefObject<TransformHandleKind>;
   gpuPreviewRafRef: MutableRefObject<number | null>;
   pendingGpuPreviewSessionRef: MutableRefObject<TransformSessionState | null>;
+  cpuPreviewRafRef: MutableRefObject<number | null>;
+  pendingCpuPreviewSessionRef: MutableRefObject<TransformSessionState | null>;
   gpuTransformSourceIdsRef: MutableRefObject<Set<string>>;
   warpPreviewMaxSubdivisionsRef: MutableRefObject<number | null>;
   setHoverHandle: (handle: TransformHandleKind) => void;
@@ -69,6 +76,8 @@ export function useFreeTransformPreviewController({
   hoverHandleRef,
   gpuPreviewRafRef,
   pendingGpuPreviewSessionRef,
+  cpuPreviewRafRef,
+  pendingCpuPreviewSessionRef,
   gpuTransformSourceIdsRef,
   warpPreviewMaxSubdivisionsRef,
   setHoverHandle,
@@ -101,6 +110,16 @@ export function useFreeTransformPreviewController({
     }
     pendingGpuPreviewSessionRef.current = null;
   }, [gpuPreviewRafRef, pendingGpuPreviewSessionRef]);
+  const cancelScheduledCpuPreview = useCallback(() => {
+    if (cpuPreviewRafRef.current !== null) {
+      logGpuTransformDiag('FreeTransform', 'cancelScheduledCpuPreview', {
+        rafId: cpuPreviewRafRef.current,
+      });
+      window.cancelAnimationFrame(cpuPreviewRafRef.current);
+      cpuPreviewRafRef.current = null;
+    }
+    pendingCpuPreviewSessionRef.current = null;
+  }, [cpuPreviewRafRef, pendingCpuPreviewSessionRef]);
 
   const releaseGpuTransformSources = useCallback(
     (reason: string = 'unspecified') => {
@@ -362,7 +381,11 @@ export function useFreeTransformPreviewController({
   );
 
   const applyPreviewCpu = useCallback(
-    (target: TransformSessionState, quality: 'preview' | 'commit' = 'preview') => {
+    (
+      target: TransformSessionState,
+      quality: 'preview' | 'commit' = 'preview',
+      options?: { precomputedWarpMesh?: WarpMesh }
+    ) => {
       const renderer = layerRendererRef.current;
       if (!renderer) {
         logGpuTransformDiag('FreeTransform', 'applyPreviewCpu:fail', {
@@ -380,6 +403,23 @@ export function useFreeTransformPreviewController({
       const isIdentity = isIdentityQuadForBounds(target.quad, target.sourceBounds);
       const useWarp = shouldUseWarpRender(target);
       const subdivisions = quality === 'commit' ? 48 : 24;
+      const warpMesh = useWarp
+        ? (options?.precomputedWarpMesh ??
+          buildWarpMesh({
+            warp: target.warp,
+            sourceBounds: target.sourceBounds,
+            subdivisionsX: subdivisions,
+            subdivisionsY: subdivisions,
+          }))
+        : null;
+      const currentWarpDirtyRect = warpMesh
+        ? computeWarpRasterDirtyRect({
+            sourceBounds: target.sourceBounds,
+            mesh: warpMesh,
+            canvasWidth: width,
+            canvasHeight: height,
+          })
+        : null;
       logGpuTransformDiag('FreeTransform', 'applyPreviewCpu:start', {
         quality,
         hasSelection,
@@ -392,6 +432,14 @@ export function useFreeTransformPreviewController({
       for (const layerId of target.targetLayerIds) {
         const sourceEntry = sourceMapRef.current.get(layerId);
         if (!sourceEntry) continue;
+        const reuseWarpPreview = quality === 'preview' && useWarp;
+        const dirtyRect = reuseWarpPreview
+          ? (unionTransformBounds(currentWarpDirtyRect, sourceEntry.cpuWarpPreviewDirtyRect) ??
+            undefined)
+          : undefined;
+        const reusableOutput = reuseWarpPreview
+          ? (sourceEntry.cpuWarpPreviewImage ?? undefined)
+          : undefined;
         if (hasSelection && (!sourceEntry.baseImage || !sourceEntry.floatingImage)) {
           const split = splitImageBySelectionMask(sourceEntry.beforeImage, selectionMask);
           sourceEntry.baseImage = split.baseImage;
@@ -411,6 +459,9 @@ export function useFreeTransformPreviewController({
               selectionProfile: target.selectionProfile,
               subdivisionsX: subdivisions,
               subdivisionsY: subdivisions,
+              dirtyRect,
+              reusableOutput,
+              precomputedMesh: warpMesh ?? undefined,
             });
           } else {
             nextImage = renderProjectiveTransformedImage({
@@ -433,6 +484,9 @@ export function useFreeTransformPreviewController({
             baseImage: clearedBase,
             subdivisionsX: subdivisions,
             subdivisionsY: subdivisions,
+            dirtyRect,
+            reusableOutput,
+            precomputedMesh: warpMesh ?? undefined,
           });
         } else {
           nextImage = renderProjectiveTransformedImage({
@@ -441,6 +495,13 @@ export function useFreeTransformPreviewController({
             quad: target.quad,
             selectionMask: null,
           });
+        }
+        if (reuseWarpPreview) {
+          sourceEntry.cpuWarpPreviewImage = nextImage;
+          sourceEntry.cpuWarpPreviewDirtyRect = currentWarpDirtyRect;
+        } else {
+          sourceEntry.cpuWarpPreviewImage = null;
+          sourceEntry.cpuWarpPreviewDirtyRect = null;
         }
         renderer.setLayerImageData(layerId, nextImage);
       }
@@ -456,12 +517,43 @@ export function useFreeTransformPreviewController({
     [
       buildGpuTransformSessionDiagPayload,
       compositeAndRender,
+      height,
       layerRendererRef,
       markLayerDirty,
       sourceMapRef,
+      width,
     ]
   );
 
+  const scheduleCpuPreview = useCallback(
+    (target: TransformSessionState): void => {
+      pendingCpuPreviewSessionRef.current = target;
+      logGpuTransformDiag('FreeTransform', 'scheduleCpuPreview:queue', {
+        hasPendingRaf: cpuPreviewRafRef.current !== null,
+        ...buildGpuTransformSessionDiagPayload(target),
+      });
+      if (cpuPreviewRafRef.current !== null) return;
+      cpuPreviewRafRef.current = window.requestAnimationFrame(() => {
+        cpuPreviewRafRef.current = null;
+        const pending = pendingCpuPreviewSessionRef.current;
+        pendingCpuPreviewSessionRef.current = null;
+        if (!pending) {
+          logGpuTransformDiag('FreeTransform', 'scheduleCpuPreview:raf-no-pending');
+          return;
+        }
+        logGpuTransformDiag('FreeTransform', 'scheduleCpuPreview:raf-run', {
+          ...buildGpuTransformSessionDiagPayload(pending),
+        });
+        applyPreviewCpu(pending, 'preview');
+      });
+    },
+    [
+      applyPreviewCpu,
+      buildGpuTransformSessionDiagPayload,
+      cpuPreviewRafRef,
+      pendingCpuPreviewSessionRef,
+    ]
+  );
   const applyPreview = useCallback(
     (target: TransformSessionState, quality: 'preview' | 'commit' = 'preview') => {
       const canUseGpuPreview = quality === 'preview' && canUseGpuProjectivePath(target, false);
@@ -491,11 +583,15 @@ export function useFreeTransformPreviewController({
         });
         releaseGpuTransformSources('applyPreview:preview-cpu-path');
       }
+      if (quality !== 'preview') {
+        cancelScheduledCpuPreview();
+      }
       return applyPreviewCpu(target, quality);
     },
     [
       applyPreviewCpu,
       buildGpuTransformSessionDiagPayload,
+      cancelScheduledCpuPreview,
       canUseGpuProjectivePath,
       releaseGpuTransformSources,
       renderGpuProjectivePreview,
@@ -555,6 +651,7 @@ export function useFreeTransformPreviewController({
 
   const restoreSource = useCallback(() => {
     cancelScheduledGpuPreview();
+    cancelScheduledCpuPreview();
     releaseGpuTransformSources('restoreSource');
     const renderer = layerRendererRef.current;
     const current = sessionRef.current;
@@ -571,6 +668,7 @@ export function useFreeTransformPreviewController({
     compositeAndRender();
   }, [
     buildGpuTransformSessionDiagPayload,
+    cancelScheduledCpuPreview,
     cancelScheduledGpuPreview,
     compositeAndRender,
     layerRendererRef,
@@ -590,6 +688,7 @@ export function useFreeTransformPreviewController({
       logGpuTransformDiag('FreeTransform', 'clearSession:start', { sessionId: null });
     }
     cancelScheduledGpuPreview();
+    cancelScheduledCpuPreview();
     releaseGpuTransformSources('clearSession');
     sourceMapRef.current.clear();
     clearDragState();
@@ -599,6 +698,7 @@ export function useFreeTransformPreviewController({
     sessionRef.current = null;
   }, [
     buildGpuTransformSessionDiagPayload,
+    cancelScheduledCpuPreview,
     cancelScheduledGpuPreview,
     clearDragState,
     releaseGpuTransformSources,
@@ -613,6 +713,7 @@ export function useFreeTransformPreviewController({
     applyPreview,
     applyPreviewCpu,
     canUseGpuProjectivePath,
+    cancelScheduledCpuPreview,
     cancelScheduledGpuPreview,
     clearSession,
     notifyGpuFallback,
@@ -620,6 +721,7 @@ export function useFreeTransformPreviewController({
     renderGpuProjectivePreview,
     resolveGpuTransformLayerPayload,
     restoreSource,
+    scheduleCpuPreview,
     scheduleGpuPreview,
     setHoverHandleIfChanged,
   };

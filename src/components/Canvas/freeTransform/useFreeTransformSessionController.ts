@@ -29,6 +29,7 @@ import {
 } from '../transformMath';
 import { logGpuTransformDiag } from '../transformGpuDiag';
 import { transformSelectionMaskWarp } from '../warpRasterizer';
+import { buildWarpMesh, type WarpMesh } from '../warpMesh';
 import {
   cloneImageData,
   computeAlphaBounds,
@@ -81,8 +82,13 @@ interface UseFreeTransformSessionControllerParams {
   markDocumentDirty: () => void;
   updateThumbnail: (layerId: string) => void;
   applyPreview: (target: TransformSessionState, quality?: 'preview' | 'commit') => boolean;
-  applyPreviewCpu: (target: TransformSessionState, quality?: 'preview' | 'commit') => boolean;
+  applyPreviewCpu: (
+    target: TransformSessionState,
+    quality?: 'preview' | 'commit',
+    options?: { precomputedWarpMesh?: WarpMesh }
+  ) => boolean;
   canUseGpuProjectivePath: (target: TransformSessionState, requireCommit: boolean) => boolean;
+  cancelScheduledCpuPreview: () => void;
   cancelScheduledGpuPreview: () => void;
   clearSession: () => void;
   notifyGpuFallback: (reason: string, error?: unknown) => void;
@@ -124,6 +130,7 @@ export function useFreeTransformSessionController({
   applyPreview,
   applyPreviewCpu,
   canUseGpuProjectivePath,
+  cancelScheduledCpuPreview,
   cancelScheduledGpuPreview,
   clearSession,
   notifyGpuFallback,
@@ -233,6 +240,8 @@ export function useFreeTransformSessionController({
             gpuSourceTextureOrigin: [0, 0],
             gpuBaseCanvas: null,
             gpuBaseImage: null,
+            cpuWarpPreviewImage: null,
+            cpuWarpPreviewDirtyRect: null,
             floatingSessionId: null,
           };
           if (selectionState.hasSelection && transformSelectionMask) {
@@ -342,9 +351,18 @@ export function useFreeTransformSessionController({
         return false;
       }
       cancelScheduledGpuPreview();
+      cancelScheduledCpuPreview();
       const useWarp = shouldUseWarpRender(current);
       const isNoOpCommit = isNoOpTransformSession(current);
       const canUseGpuCommit = canUseGpuProjectivePath(current, true);
+      const cpuCommitWarpMesh = useWarp
+        ? buildWarpMesh({
+            warp: current.warp,
+            sourceBounds: current.sourceBounds,
+            subdivisionsX: 48,
+            subdivisionsY: 48,
+          })
+        : undefined;
       let committedGpuTransform: GpuTransformRenderParams | null = null;
       logGpuTransformDiag('FreeTransform', 'commitSession:start', {
         useWarp,
@@ -431,21 +449,21 @@ export function useFreeTransformSessionController({
               layerId,
               ...buildGpuTransformSessionDiagPayload(current),
             });
-            applyPreviewCpu(current, 'commit');
+            applyPreviewCpu(current, 'commit', { precomputedWarpMesh: cpuCommitWarpMesh });
           }
         } else {
           logGpuTransformDiag('FreeTransform', 'commitSession:cpu-commit', {
             reason: 'missing-layer-id',
             ...buildGpuTransformSessionDiagPayload(current),
           });
-          applyPreviewCpu(current, 'commit');
+          applyPreviewCpu(current, 'commit', { precomputedWarpMesh: cpuCommitWarpMesh });
         }
       } else {
         logGpuTransformDiag('FreeTransform', 'commitSession:cpu-commit', {
           reason: canUseGpuCommit ? 'missing-gpu-commit-callback' : 'gpu-commit-unavailable',
           ...buildGpuTransformSessionDiagPayload(current),
         });
-        applyPreviewCpu(current, 'commit');
+        applyPreviewCpu(current, 'commit', { precomputedWarpMesh: cpuCommitWarpMesh });
       }
 
       const collectHistoryLayers = (): Array<{
@@ -484,7 +502,7 @@ export function useFreeTransformSessionController({
             layerId,
             ...buildGpuTransformSessionDiagPayload(current),
           });
-          applyPreviewCpu(current, 'commit');
+          applyPreviewCpu(current, 'commit', { precomputedWarpMesh: cpuCommitWarpMesh });
           committedGpuTransform = null;
           historyLayers = collectHistoryLayers();
         }
@@ -518,6 +536,7 @@ export function useFreeTransformSessionController({
                 warp: current.warp,
                 subdivisionsX: 48,
                 subdivisionsY: 48,
+                precomputedMesh: cpuCommitWarpMesh,
               })
             : transformSelectionMaskProjective({
                 selectionMask: current.selectionBefore.selectionMask,
@@ -600,6 +619,7 @@ export function useFreeTransformSessionController({
     [
       applyPreviewCpu,
       canUseGpuProjectivePath,
+      cancelScheduledCpuPreview,
       cancelScheduledGpuPreview,
       clearSession,
       commitGpuTransform,

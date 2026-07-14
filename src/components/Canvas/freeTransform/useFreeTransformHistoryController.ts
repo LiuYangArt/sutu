@@ -26,6 +26,7 @@ interface UseFreeTransformHistoryControllerParams {
   setSession: (session: TransformSessionState | null) => void;
   applyPreview: (target: TransformSessionState, quality?: 'preview' | 'commit') => boolean;
   canUseGpuProjectivePath: (target: TransformSessionState, requireCommit: boolean) => boolean;
+  scheduleCpuPreview: (target: TransformSessionState) => void;
   scheduleGpuPreview: (target: TransformSessionState) => void;
   historyLimit: number;
 }
@@ -35,6 +36,7 @@ export function useFreeTransformHistoryController({
   setSession,
   applyPreview,
   canUseGpuProjectivePath,
+  scheduleCpuPreview,
   scheduleGpuPreview,
   historyLimit,
 }: UseFreeTransformHistoryControllerParams) {
@@ -91,11 +93,18 @@ export function useFreeTransformHistoryController({
         redoDepth: nextSession.redoStack.length,
         ...buildGpuTransformSessionDiagPayload(nextSession),
       });
-      if (!pushUndo && canUseGpuProjectivePath(nextSession, false)) {
-        logGpuTransformDiag('FreeTransform', 'applySnapshot:schedule-gpu-preview', {
-          ...buildGpuTransformSessionDiagPayload(nextSession),
-        });
-        scheduleGpuPreview(nextSession);
+      if (!pushUndo) {
+        if (canUseGpuProjectivePath(nextSession, false)) {
+          logGpuTransformDiag('FreeTransform', 'applySnapshot:schedule-gpu-preview', {
+            ...buildGpuTransformSessionDiagPayload(nextSession),
+          });
+          scheduleGpuPreview(nextSession);
+        } else {
+          logGpuTransformDiag('FreeTransform', 'applySnapshot:schedule-cpu-preview', {
+            ...buildGpuTransformSessionDiagPayload(nextSession),
+          });
+          scheduleCpuPreview(nextSession);
+        }
       } else {
         logGpuTransformDiag('FreeTransform', 'applySnapshot:apply-preview-immediate', {
           pushUndo,
@@ -108,6 +117,7 @@ export function useFreeTransformHistoryController({
       applyPreview,
       canUseGpuProjectivePath,
       historyLimit,
+      scheduleCpuPreview,
       scheduleGpuPreview,
       sessionRef,
       setSession,

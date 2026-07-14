@@ -1,5 +1,5 @@
 import type { GpuTransformRenderParams } from '@/gpu';
-import type { TransformMode, TransformPoint, WarpState } from '@/types/transform';
+import type { TransformBounds, TransformMode, TransformPoint, WarpState } from '@/types/transform';
 import type { TransformHandleKind } from '../transformMath';
 import type { PreviewSelectionPaths } from './freeTransformSessionUtils';
 
@@ -11,6 +11,8 @@ export interface TransformLayerSource {
   gpuSourceTextureOrigin: readonly [number, number];
   gpuBaseCanvas: HTMLCanvasElement | null;
   gpuBaseImage: ImageData | null;
+  cpuWarpPreviewImage: ImageData | null;
+  cpuWarpPreviewDirtyRect: TransformBounds | null;
   floatingSessionId: string | null;
 }
 

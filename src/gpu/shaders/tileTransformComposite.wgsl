@@ -198,35 +198,28 @@ fn sample_commit(src_xy: vec2<f32>) -> vec4<f32> {
   return sample_bilinear_premul(src_xy);
 }
 
-@fragment
-fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
-  let local_xy = vec2<u32>(u32(max(pos.x, 0.0)), u32(max(pos.y, 0.0)));
-  let base = resolve_base(local_xy);
-  let global_xy = to_canvas_global(local_xy);
-  // Keep transform sampling space aligned with CPU rasterizer: pixel centers are integer canvas coords.
-  let canvas_xy = vec2<f32>(f32(global_xy.x), f32(global_xy.y));
-  if (!within_canvas(global_xy)) {
-    return base;
-  }
-
+fn resolve_compositing_base(base: vec4<f32>, canvas_xy: vec2<f32>) -> vec4<f32> {
   let src_bounds_min = uniforms.source_bounds.xy;
   let src_bounds_max = max(src_bounds_min, uniforms.source_bounds.zw - vec2<f32>(1.0, 1.0));
-  let move_source_selection_and_hole = has_sampling_flag(MOVE_SOURCE_SELECTION_AND_HOLE_FLAG);
-  var compositing_base = base;
   if (
-    move_source_selection_and_hole &&
+    has_sampling_flag(MOVE_SOURCE_SELECTION_AND_HOLE_FLAG) &&
     canvas_xy.x >= src_bounds_min.x &&
     canvas_xy.y >= src_bounds_min.y &&
     canvas_xy.x <= src_bounds_max.x &&
     canvas_xy.y <= src_bounds_max.y
   ) {
-    compositing_base = destination_out(base, sample_selection_alpha(canvas_xy));
+    return destination_out(base, sample_selection_alpha(canvas_xy));
   }
+  return base;
+}
 
+fn sample_transformed_source(canvas_xy: vec2<f32>) -> vec4<f32> {
   if (!within_cell_quad(canvas_xy) || has_sampling_flag(SKIP_DESTINATION_PASTE_FLAG)) {
-    return compositing_base;
+    return vec4<f32>(0.0);
   }
 
+  let src_bounds_min = uniforms.source_bounds.xy;
+  let src_bounds_max = max(src_bounds_min, uniforms.source_bounds.zw - vec2<f32>(1.0, 1.0));
   let src_xy = project_to_source(canvas_xy);
   let source_edge_padding = max(0.0, uniforms.source_edge_padding_px);
   if (
@@ -235,7 +228,7 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     src_xy.x > src_bounds_max.x + source_edge_padding ||
     src_xy.y > src_bounds_max.y + source_edge_padding
   ) {
-    return compositing_base;
+    return vec4<f32>(0.0);
   }
 
   var sampled_document_xy = src_xy;
@@ -260,8 +253,50 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
   );
   let src_alpha = sampled.a * selection_alpha;
   if (src_alpha <= 1e-6) {
-    return compositing_base;
+    return vec4<f32>(0.0);
   }
-  let src_premul = vec4<f32>(sampled.rgb * selection_alpha, src_alpha);
+  return vec4<f32>(sampled.rgb * selection_alpha, src_alpha);
+}
+
+@fragment
+fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+  let local_xy = vec2<u32>(u32(max(pos.x, 0.0)), u32(max(pos.y, 0.0)));
+  let base = resolve_base(local_xy);
+  let global_xy = to_canvas_global(local_xy);
+  // Keep transform sampling space aligned with CPU rasterizer: pixel centers are integer canvas coords.
+  let canvas_xy = vec2<f32>(f32(global_xy.x), f32(global_xy.y));
+  if (!within_canvas(global_xy)) {
+    return base;
+  }
+
+  let compositing_base = resolve_compositing_base(base, canvas_xy);
+  let src_premul = sample_transformed_source(canvas_xy);
   return source_over_premul(compositing_base, src_premul);
+}
+
+@fragment
+fn fs_sample_only(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+  let local_xy = vec2<u32>(u32(max(pos.x, 0.0)), u32(max(pos.y, 0.0)));
+  let global_xy = to_canvas_global(local_xy);
+  let canvas_xy = vec2<f32>(f32(global_xy.x), f32(global_xy.y));
+  if (!within_canvas(global_xy)) {
+    return vec4<f32>(0.0);
+  }
+  return sample_transformed_source(canvas_xy);
+}
+
+@fragment
+fn fs_composite_cells(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+  let local_xy = vec2<u32>(u32(max(pos.x, 0.0)), u32(max(pos.y, 0.0)));
+  let base = resolve_base(local_xy);
+  let global_xy = to_canvas_global(local_xy);
+  let canvas_xy = vec2<f32>(f32(global_xy.x), f32(global_xy.y));
+  if (!within_canvas(global_xy)) {
+    return base;
+  }
+  let source_dims = textureDimensions(source_tex);
+  let source_x = min(local_xy.x, source_dims.x - 1u);
+  let source_y = min(local_xy.y, source_dims.y - 1u);
+  let src_premul = textureLoad(source_tex, vec2<i32>(i32(source_x), i32(source_y)), 0);
+  return source_over_premul(resolve_compositing_base(base, canvas_xy), src_premul);
 }
