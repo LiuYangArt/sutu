@@ -1049,6 +1049,9 @@ describe('useFreeTransformTool', () => {
     expect(peekFloatingSelectionSession()).toBeNull();
     expect(useHistoryStore.getState().undoStack).toHaveLength(1);
     expect(useHistoryStore.getState().undoStack[0]?.type).toBe('transform');
+    expect(useHistoryStore.getState().undoStack[0]).toMatchObject({
+      entryId: 'move-history-apply',
+    });
   });
 
   it('coalesces concurrent apply calls into one GPU commit', async () => {

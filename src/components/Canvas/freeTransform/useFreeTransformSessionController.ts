@@ -737,7 +737,7 @@ export function useFreeTransformSessionController({
 
           const historySelectionBefore = handoffEntry?.selectionBefore ?? current.selectionBefore;
           pushTransform({
-            entryId: createHistoryEntryId('transform'),
+            entryId: handoffEntry?.historyEntryId ?? createHistoryEntryId('transform'),
             layers: historyLayers,
             selectionBefore: historySelectionBefore ?? undefined,
             selectionAfter,
