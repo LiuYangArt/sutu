@@ -271,6 +271,11 @@ export function useFreeTransformTool({
     renderFloatingSelectionSession,
     resolveTargets,
   });
+  const cancelSessionRef = useRef(cancelSession);
+
+  useEffect(() => {
+    cancelSessionRef.current = cancelSession;
+  }, [cancelSession]);
 
   const {
     applySnapshot,
@@ -860,8 +865,10 @@ export function useFreeTransformTool({
   useEffect(() => {
     return () => {
       if (!sessionRef.current) return;
-      cleanupHandlersRef.current.restoreSource();
-      cleanupHandlersRef.current.clearSession();
+      if (!cancelSessionRef.current({ restorePreviousTool: false })) {
+        cleanupHandlersRef.current.restoreSource();
+        cleanupHandlersRef.current.clearSession();
+      }
     };
   }, []);
 

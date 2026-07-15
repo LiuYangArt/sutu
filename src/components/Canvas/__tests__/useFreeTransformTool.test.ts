@@ -19,7 +19,10 @@ import {
 } from '@/stores/floatingSelectionSession';
 import type { LayerRenderer } from '@/utils/layerRenderer';
 import type { FloatingSelectionTransformHandoff } from '../moveTool/floatingSelectionTransformHandoff';
-import { releaseFloatingSelectionTransformHandoff } from '../moveTool/floatingSelectionTransformHandoff';
+import {
+  releaseFloatingSelectionTransformHandoff,
+  restoreFloatingSelectionTransformHandoff,
+} from '../moveTool/floatingSelectionTransformHandoff';
 
 type MockedCanvasContext = CanvasRenderingContext2D | GPUCanvasContext | null;
 type RectBounds = { x: number; y: number; width: number; height: number };
@@ -986,6 +989,53 @@ describe('useFreeTransformTool', () => {
     expect(release).not.toHaveBeenCalled();
     expect(peekFloatingSelectionSession()?.sessionId).toBe('handoff-cancel');
     expect(peekFloatingSelectionSession()?.historyEntryId).toBe('move-history-cancel');
+  });
+
+  it('restores a handed-off move when the transform hook unmounts', () => {
+    const image = createPatternImage(32, 32);
+    applyLassoSelectionSnapshot({
+      width: 32,
+      height: 32,
+      bounds: { x: 6, y: 7, width: 12, height: 10 },
+    });
+    const floatingCanvas = document.createElement('canvas');
+    floatingCanvas.width = 12;
+    floatingCanvas.height = 10;
+    upsertFloatingSelectionSession({
+      sessionId: 'handoff-unmount',
+      layerId: 'layer-1',
+      ownerTool: 'move',
+      sourceBounds: { x: 6, y: 7, width: 12, height: 10 },
+      mask: new ImageData(12, 10),
+      floatingCanvas,
+      offsetX: 4,
+      offsetY: 3,
+      canvasWidth: 32,
+      canvasHeight: 32,
+      revision: useSelectionStore.getState().selectionMaskBuildId,
+      historyEntryId: 'unmount-history',
+    });
+    const restore = vi.fn((handoff: FloatingSelectionTransformHandoff) =>
+      restoreFloatingSelectionTransformHandoff(handoff)
+    );
+    const { result, unmount } = setupToolHarness({
+      image,
+      width: 32,
+      height: 32,
+      gpuTransformPipelineV1Enabled: true,
+      renderGpuTransformPreview: vi.fn(() => true),
+      restoreFloatingSelectionSession: restore,
+      renderFloatingSelectionSession: vi.fn(() => true),
+    });
+    act(() => expect(result.current.openSession()).toBe(true));
+    unmount();
+    expect(restore).toHaveBeenCalledTimes(1);
+    expect(peekFloatingSelectionSession()).toMatchObject({
+      sessionId: 'handoff-unmount',
+      historyEntryId: 'unmount-history',
+      offsetX: 4,
+      offsetY: 3,
+    });
   });
 
   it('commits a handed-off move as one transform history entry and releases ownership', async () => {
