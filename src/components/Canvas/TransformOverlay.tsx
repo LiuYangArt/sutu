@@ -254,7 +254,7 @@ export function TransformOverlay({
             />
           ))}
           {overlayGeometry.selectionPolylines.map((points, index) => (
-            <polyline
+            <polygon
               key={`selection-preview-${index}`}
               points={points}
               fill="none"

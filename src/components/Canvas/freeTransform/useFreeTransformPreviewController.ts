@@ -29,6 +29,10 @@ import type { TransformHandleKind } from '../transformMath';
 const HARD_RECT_PROJECTIVE_SOURCE_EDGE_PADDING_PX = 0.5;
 const HARD_RECT_WARP_SOURCE_EDGE_PADDING_PX = 0.75;
 
+export function resolveFreeTransformGpuSourceId(sessionId: string, layerId: string): string {
+  return `${sessionId}:${layerId}`;
+}
+
 interface UseFreeTransformPreviewControllerParams {
   width: number;
   height: number;
@@ -272,7 +276,9 @@ export function useFreeTransformPreviewController({
         }
       }
 
-      const sourceId = sourceEntry.transformHandoff?.sourceId ?? `${target.sessionId}:${layerId}`;
+      // A move session's cached GPU source is captured before the lasso mask is applied.
+      // Upload the already-masked floating canvas under the transform session instead.
+      const sourceId = resolveFreeTransformGpuSourceId(target.sessionId, layerId);
       gpuTransformSourceIdsRef.current.add(sourceId);
       const transform = useWarp
         ? buildWarpGpuTransformParams({
