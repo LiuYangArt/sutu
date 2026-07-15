@@ -256,6 +256,7 @@ export function useFreeTransformTool({
     markDocumentDirty,
     updateThumbnail,
     applyPreview,
+    scheduleGpuPreview,
     applyPreviewCpu,
     canUseGpuProjectivePath,
     cancelScheduledCpuPreview,

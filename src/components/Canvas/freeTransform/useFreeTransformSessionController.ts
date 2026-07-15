@@ -114,6 +114,7 @@ interface UseFreeTransformSessionControllerParams {
   markDocumentDirty: () => void;
   updateThumbnail: (layerId: string) => void;
   applyPreview: (target: TransformSessionState, quality?: 'preview' | 'commit') => boolean;
+  scheduleGpuPreview: (target: TransformSessionState) => void;
   applyPreviewCpu: (
     target: TransformSessionState,
     quality?: 'preview' | 'commit',
@@ -163,6 +164,7 @@ export function useFreeTransformSessionController({
   markDocumentDirty,
   updateThumbnail,
   applyPreview,
+  scheduleGpuPreview,
   applyPreviewCpu,
   canUseGpuProjectivePath,
   cancelScheduledCpuPreview,
@@ -400,7 +402,13 @@ export function useFreeTransformSessionController({
         ...buildGpuTransformSessionDiagPayload(nextSession),
         sourceBounds: nextSession.sourceBounds,
       });
-      applyPreview(nextSession);
+      if (transformHandoff && canUseGpuProjectivePath(nextSession, false)) {
+        // Finish the move-to-transform handoff on the next presentation frame.
+        // This prevents a pending move frame from overwriting the first transform preview.
+        scheduleGpuPreview(nextSession);
+      } else {
+        applyPreview(nextSession);
+      }
 
       if (!options?.skipSetTool && currentTool !== 'transform') {
         setTool('transform');
@@ -410,6 +418,7 @@ export function useFreeTransformSessionController({
     [
       activeLayerId,
       applyPreview,
+      canUseGpuProjectivePath,
       currentTool,
       gpuDisplayActive,
       height,
@@ -418,6 +427,7 @@ export function useFreeTransformSessionController({
       prevToolRef,
       pushToast,
       resolveTargets,
+      scheduleGpuPreview,
       selectedLayerIds.length,
       sessionRef,
       setSession,
