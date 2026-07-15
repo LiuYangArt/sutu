@@ -40,6 +40,15 @@ dev/dev.bat deploy-web         # 发布 Web（默认当前 git 分支 preview）
 dev/dev.bat cleanup-web-preview # 清理分支 preview 部署
 ```
 
+## 工作边界与完成标准
+
+- 回答、分析、评审、诊断和方案请求：读取相关材料并报告结论，不进入实现。
+- 实现、修复和构建请求：完成范围内的本地修改及非破坏性验证，无需为常规步骤重复确认。
+- 外部写入、破坏性操作、付费操作或明显扩大范围前，必须取得用户确认。
+- 开始修改前先定位并复用现有模式；多项读取彼此独立时可并行，后续动作依赖前序结果时保持顺序。
+- 完成意味着：用户目标已满足；最小必要验证已通过；没有未说明的行为变化或范围扩张。无法验证时，说明原因、替代证据与下一步。
+- 达到完成标准后停止；不为顺手优化、补充示例或改善措辞扩大任务。
+
 ## 架构
 
 ```
@@ -147,11 +156,14 @@ dev/dev.bat cleanup-web-preview # 清理分支 preview 部署
 - 任意旁路 `window.addEventListener('keydown', ...)` 仅可用于统一运行时初始化前的临时兜底，且必须在 unified 初始化后让位；禁止新增长期并行监听分发路径。
 - 详细规范见：`docs/standards/unified-shortcuts.md`。
 
-### 文件大小限制
+### 文件规模与模块设计
 
-- **单个文件不超过 1000 行**
-- 超过 500 行时应开始考虑拆分
-- 超过 1000 行时必须拆分为多个模块
+- 行数是设计审查信号，不是模块质量指标；优先保证职责内聚、Interface 小而稳定、修改具有 Locality，禁止为卡行数机械切成浅模块或匿名 util。
+- 生产源码超过 500 行时，应检查职责数量、隐式耦合、测试面和可提取的 seam；若继续增长，新逻辑优先落入职责明确的模块。
+- 生产源码超过 1000 行时，必须进行设计审查：优先拆分；若保持单文件，应在 PR/任务说明中记录其单一职责、保持内聚的理由、风险与后续治理条件。
+- 生产源码超过 1500 行时，默认必须拆分；仅当拆分会扩大 Interface、破坏 Locality 或引入更高风险时允许例外，并明确记录依据。
+- 测试、生成代码、fixture、快照、迁移和数据文件不适用上述硬阈值，但仍应按场景与可维护性组织；不得通过移动到豁免类别规避审查。
+- 文件规模检查宜作为 warning/report；合并是否阻断以模块职责、接口复杂度、验证成本和审查结论为准，而非仅凭行数。
 
 ## 关键数据结构
 
@@ -205,28 +217,17 @@ dev/dev.bat cleanup-web-preview # 清理分支 preview 部署
 - 若主线推送失败，必须先说明原因与当前 Git 状态，再按用户指定方式处理；禁止自行改推其他分支作为“兜底”。
 - 禁止为了“防丢”擅自创建或保留额外远端分支；若确需创建，必须先得到用户明确确认。
 
-## Plan Mode
+## 计划
 
-- 提出计划时检查计划的置信度，如果不够高，尝试通过修改计划提高。当置信度无法再提高时，把疑虑明确告知用户。
-- 禁止引用deprecated下的任何内容
+- 计划应明确目标、涉及文件或资源、数据流或状态变化、验证、失败处理，以及会实质影响实现的开放问题。
+- 先通过检索和缩小范围提高计划置信度；仍有关键不确定性时明确说明，不得引用 `deprecated/` 下的内容。
 
-## Mandatory Skill Usage (Workflow Guardrails)
-涉及ui改动时必须先读UI规范文档。
+## Skill 路由（强制）
 
-以下规则用于把 AI 协作流程从“建议”升级为“可执行默认路径”。
-
-1. 触发 `code-change-verification`（强制）：
-   - 当本次改动包含 `src/**`、`src-tauri/**`、`scripts/**`、`.github/workflows/**` 任意路径时，必须执行验证 skill。
-   - 当本次改动仅包含 `docs/**` 或纯文档时，可降级为快速验证或跳过重型检查，但要明确标注原因。
-2. 触发 `wintab-trace-triage`（条件强制）：
-   - 当问题描述包含“丢笔、连笔、偏移、WinTab/MacNative 与 PointerEvent 不一致”等输入链路异常时，必须先走 trace 取证，再修改代码。
-3. 触发 `web-preview-deploy / web-preview-cleanup`（条件强制）：
-   - 用户提到“部署网页预览、更新预览地址、清理预览链接”时，必须优先使用对应 skill 的脚本入口，不走临时手工命令。
-4. 触发 `p0p1-nightly-autofix`（条件强制）：
-   - 当目标是批处理高优缺陷（`priority:p0/p1` 或 `severity:P0/P1`）并产出“每个 issue 一个 PR”时，必须按该 skill 的 guardrails 执行。
-5. 输出契约要求（强制）：
-   - 高价值 workflow skill（至少包含 deploy/cleanup/autofix/triage）需提供统一结果字段：`status`、`summary`、`next_action`、`retry_command`（如适用）。
-   - 输出契约变更时，同步更新 skill 文档与相关脚本说明，避免“文档与行为不一致”。
-6. 触发 `ipad-device-deploy`（条件强制）：
-   - 当目标涉及 `apps/ipad-native` 真机部署、Apple Pencil 手感验证、Metal 画布调试、iPad 签名/信任/DDI 问题时，必须使用项目内 skill：`.agents/skills/ipad-device-deploy/SKILL.md`。
-   - 真机验证优先使用 `.agents/skills/ipad-device-deploy/scripts/deploy_sutupad.sh`，不要临时重写 xcodebuild/devicectl 流程。
+- UI 改动：修改前读取 `docs/ui-guidelines.md`。
+- 代码验证：改动涉及 `src/**`、`src-tauri/**`、`scripts/**` 或 `.github/workflows/**` 时，执行 `code-change-verification`。纯 `docs/**` 改动可只做快速验证或跳过重型检查，并说明原因。
+- 输入链路取证：目标涉及原生输入与 PointerEvent 的笔触一致性异常（如丢笔、连笔、偏移、WinTab/MacNative 与 PointerEvent 不一致）时，先执行 `wintab-trace-triage` 取证，再修改代码。
+- Web 预览：部署或更新预览使用 `web-preview-deploy`；清理预览使用 `web-preview-cleanup`，通过 skill 规定的脚本入口执行。
+- 高优缺陷批处理：目标是批处理 `priority:p0/p1` 或 `severity:P0/P1` issue，并要求每个 issue 一个 PR 时，使用 `p0p1-nightly-autofix`。
+- iPad 真机：涉及 `apps/ipad-native` 真机部署、Apple Pencil 手感验证、Metal 画布调试、签名、信任或 DDI 时，使用 `.agents/skills/ipad-device-deploy/SKILL.md`；优先运行其 `scripts/deploy_sutupad.sh`，不临时重写部署流程。
+- deploy、cleanup、autofix、triage 等 workflow skill 的结果包含 `status`、`summary`、`next_action`，适用时包含 `retry_command`。变更该契约时同步更新 skill 文档和脚本说明。
