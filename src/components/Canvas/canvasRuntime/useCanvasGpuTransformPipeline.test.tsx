@@ -260,4 +260,72 @@ describe('useCanvasGpuTransformPipeline', () => {
     );
     expect(finalizeStroke).toHaveBeenCalledWith('move-history');
   });
+
+  it('does not finalize GPU history when affected-tile readback fails', async () => {
+    const canvas = createCanvas(512, 512);
+    const targetCtx = { clearRect: vi.fn() } as unknown as CanvasRenderingContext2D;
+    const captureLayerHistoryTiles = vi.fn(() => []);
+    const finalizeStroke = vi.fn();
+    const gpuRenderer = {
+      syncLayerTilesFromCanvas: vi.fn(),
+      syncLayerFromCanvas: vi.fn(),
+      commitTransform: vi.fn(() => [{ x: 0, y: 0 }]),
+      captureLayerHistoryTiles,
+      readbackTilesToLayer: vi.fn(async () => {
+        throw new Error('device lost during readback');
+      }),
+      renderLayerStackFrameWithTransformPreview: vi.fn(),
+      releaseTransformSources: vi.fn(),
+      transformSelectionMask: vi.fn(),
+    } as unknown as GpuCanvasRenderer;
+    const layerRenderer = {
+      getLayer: vi.fn(() => ({ canvas, ctx: targetCtx })),
+    } as unknown as LayerRenderer;
+    const { result } = renderHook(() =>
+      useCanvasGpuTransformPipeline({
+        width: 512,
+        height: 512,
+        layers: [createLayer('active')],
+        gpuDisplayActive: true,
+        gpuTransformPipelineV1Enabled: true,
+        canvasRef: { current: canvas } as RefObject<HTMLCanvasElement | null>,
+        layerRendererRef: { current: layerRenderer } as RefObject<LayerRenderer | null>,
+        gpuRendererRef: { current: gpuRenderer } as RefObject<GpuCanvasRenderer | null>,
+        gpuStrokeHistoryStoreRef: { current: { finalizeStroke } } as never,
+        activeGpuTransformPreviewRef: { current: null } as MutableRefObject<null>,
+        gpuCanvasClearedForCpuRef: { current: false },
+        gpuTransformMetricsRef: {
+          current: {
+            previewFrames: 0,
+            previewTotalMs: 0,
+            commitCount: 0,
+            commitTotalMs: 0,
+            fallbackCount: 0,
+            lastFallbackReason: null,
+          },
+        },
+        getVisibleGpuRenderableLayers: () => [
+          { id: 'active', visible: true, opacity: 1, blendMode: 'normal', revision: 1 },
+        ],
+        resolveGpuTilingPreviewEnabled: () => false,
+        tilingPreviewLayout: 'tileXY' as TilingPreviewLayout,
+        markLayerDirty: vi.fn(),
+        compositeAndRender: vi.fn(),
+      })
+    );
+    let committed = true;
+    await act(async () => {
+      committed = await result.current.commitGpuTransformWithReadback({
+        layerId: 'active',
+        transform: createTransform(canvas, canvas),
+        baseLayerCanvas: canvas,
+        historyEntryId: 'readback-failed-history',
+        historySnapshotMode: 'gpu',
+        finalizeHistoryEntry: true,
+      });
+    });
+    expect(committed).toBe(false);
+    expect(captureLayerHistoryTiles).not.toHaveBeenCalled();
+    expect(finalizeStroke).not.toHaveBeenCalled();
+  });
 });

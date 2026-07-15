@@ -355,6 +355,13 @@ export function useCanvasGpuTransformPipeline({
           unionGpuTransformAffectedTiles(baseSyncedTiles, additionalAffectedTiles),
           renderedTiles
         );
+        if (affectedTiles.length <= 0) return fail('no-tiles-affected');
+        trackCanvasDirtyTiles(params.layerId, affectedTiles, GPU_TILE_SIZE);
+        await gpuRenderer.readbackTilesToLayer({
+          layerId: params.layerId,
+          tiles: affectedTiles,
+          targetCtx: layer.ctx,
+        });
         if (captureGpuHistory && params.finalizeHistoryEntry && params.historyEntryId) {
           gpuRenderer.captureLayerHistoryTiles({
             entryId: params.historyEntryId,
@@ -367,13 +374,6 @@ export function useCanvasGpuTransformPipeline({
           });
           historyStore.finalizeStroke(params.historyEntryId);
         }
-        if (affectedTiles.length <= 0) return fail('no-tiles-affected');
-        trackCanvasDirtyTiles(params.layerId, affectedTiles, GPU_TILE_SIZE);
-        await gpuRenderer.readbackTilesToLayer({
-          layerId: params.layerId,
-          tiles: affectedTiles,
-          targetCtx: layer.ctx,
-        });
         markLayerDirty(params.layerId);
         compositeAndRender();
         const metrics = gpuTransformMetricsRef.current;
