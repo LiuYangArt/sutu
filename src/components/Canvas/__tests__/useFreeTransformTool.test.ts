@@ -18,6 +18,7 @@ import {
   upsertFloatingSelectionSession,
 } from '@/stores/floatingSelectionSession';
 import type { LayerRenderer } from '@/utils/layerRenderer';
+import type { FloatingSelectionTransformHandoff } from '../moveTool/floatingSelectionTransformHandoff';
 
 type MockedCanvasContext = CanvasRenderingContext2D | GPUCanvasContext | null;
 type RectBounds = { x: number; y: number; width: number; height: number };
@@ -309,6 +310,9 @@ function setupToolHarness(args: {
   clearGpuTransformPreview?: (sourceIds?: readonly string[]) => void;
   onGpuTransformFallback?: (reason: string, error?: unknown) => void;
   onBeforeCanvasMutation?: (reason?: string) => void;
+  restoreFloatingSelectionSession?: () => void;
+  renderFloatingSelectionSession?: (handoff: FloatingSelectionTransformHandoff) => boolean;
+  releaseFloatingSelectionSession?: (handoff: FloatingSelectionTransformHandoff) => void;
 }) {
   let currentImage = args.image;
   const setTool = vi.fn();
@@ -365,6 +369,9 @@ function setupToolHarness(args: {
       commitGpuTransform: args.commitGpuTransform,
       clearGpuTransformPreview: args.clearGpuTransformPreview,
       onGpuTransformFallback: args.onGpuTransformFallback,
+      restoreFloatingSelectionSession: args.restoreFloatingSelectionSession,
+      renderFloatingSelectionSession: args.renderFloatingSelectionSession,
+      releaseFloatingSelectionSession: args.releaseFloatingSelectionSession,
     })
   );
 
@@ -870,7 +877,7 @@ describe('useFreeTransformTool', () => {
     expect(useHistoryStore.getState().undoStack).toHaveLength(0);
   });
 
-  it('anchors existing floating move before free transform takes selection ownership', () => {
+  it('does not anchor existing floating move before free transform takes selection ownership', () => {
     const image = createOpaqueRectImage(16, 16, { x: 2, y: 2, width: 6, height: 6 });
     applyRectSelectionSnapshot({
       width: 16,
@@ -909,7 +916,130 @@ describe('useFreeTransformTool', () => {
       expect(result.current.openSession()).toBe(true);
     });
 
-    expect(onBeforeCanvasMutation).toHaveBeenCalledWith('free-transform-open');
+    expect(onBeforeCanvasMutation).not.toHaveBeenCalled();
+  });
+
+  it('restores the same pending move transaction when transform is cancelled', () => {
+    const image = createOpaqueRectImage(16, 16, { x: 2, y: 2, width: 6, height: 6 });
+    applyRectSelectionSnapshot({
+      width: 16,
+      height: 16,
+      bounds: { x: 2, y: 2, width: 6, height: 6 },
+      softEdge: false,
+    });
+    const floatingCanvas = document.createElement('canvas');
+    floatingCanvas.width = 6;
+    floatingCanvas.height = 6;
+    upsertFloatingSelectionSession({
+      sessionId: 'handoff-cancel',
+      layerId: 'layer-1',
+      ownerTool: 'move',
+      sourceBounds: { x: 2, y: 2, width: 6, height: 6 },
+      mask: new ImageData(6, 6),
+      floatingCanvas,
+      offsetX: 3,
+      offsetY: 1,
+      canvasWidth: 16,
+      canvasHeight: 16,
+      revision: useSelectionStore.getState().selectionMaskBuildId,
+      historyEntryId: 'move-history-cancel',
+    });
+    const restore = vi.fn();
+    const render = vi.fn(() => true);
+    const release = vi.fn();
+    const { result } = setupToolHarness({
+      image,
+      width: 16,
+      height: 16,
+      gpuTransformPipelineV1Enabled: true,
+      renderGpuTransformPreview: vi.fn(() => true),
+      restoreFloatingSelectionSession: restore,
+      renderFloatingSelectionSession: render,
+      releaseFloatingSelectionSession: release,
+    });
+
+    act(() => {
+      expect(result.current.openSession()).toBe(true);
+    });
+    expect(result.current.displayBounds).toMatchObject({ x: 5, y: 3, width: 6, height: 6 });
+
+    act(() => {
+      expect(result.current.cancelSession({ restorePreviousTool: false })).toBe(true);
+    });
+
+    expect(restore).toHaveBeenCalledTimes(1);
+    expect(render).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sessionId: 'handoff-cancel',
+        sourceId: null,
+        offsetX: 3,
+        offsetY: 1,
+      })
+    );
+    expect(release).not.toHaveBeenCalled();
+    expect(peekFloatingSelectionSession()?.sessionId).toBe('handoff-cancel');
+    expect(peekFloatingSelectionSession()?.historyEntryId).toBe('move-history-cancel');
+  });
+
+  it('commits a handed-off move as one transform history entry and releases ownership', async () => {
+    const image = createOpaqueRectImage(16, 16, { x: 2, y: 2, width: 6, height: 6 });
+    applyRectSelectionSnapshot({
+      width: 16,
+      height: 16,
+      bounds: { x: 2, y: 2, width: 6, height: 6 },
+      softEdge: false,
+    });
+    const floatingCanvas = document.createElement('canvas');
+    floatingCanvas.width = 6;
+    floatingCanvas.height = 6;
+    upsertFloatingSelectionSession({
+      sessionId: 'handoff-apply',
+      layerId: 'layer-1',
+      ownerTool: 'move',
+      sourceBounds: { x: 2, y: 2, width: 6, height: 6 },
+      mask: new ImageData(6, 6),
+      floatingCanvas,
+      offsetX: 3,
+      offsetY: 1,
+      canvasWidth: 16,
+      canvasHeight: 16,
+      revision: useSelectionStore.getState().selectionMaskBuildId,
+      historyEntryId: 'move-history-apply',
+    });
+    const commitGpuTransform = vi.fn(async () => true);
+    const release = vi.fn();
+    const { result } = setupToolHarness({
+      image,
+      width: 16,
+      height: 16,
+      gpuTransformPipelineV1Enabled: true,
+      renderGpuTransformPreview: vi.fn(() => true),
+      commitGpuTransform,
+      clearGpuTransformPreview: vi.fn(),
+      releaseFloatingSelectionSession: release,
+    });
+
+    act(() => {
+      expect(result.current.openSession()).toBe(true);
+      result.current.updateProperties({ x: 6 });
+    });
+    let committed = false;
+    await act(async () => {
+      committed = await result.current.commitSession({ restorePreviousTool: false });
+    });
+
+    expect(committed).toBe(true);
+    expect(commitGpuTransform).toHaveBeenCalledWith(
+      expect.objectContaining({
+        historyEntryId: 'move-history-apply',
+        borrowedSourceId: null,
+        finalizeHistoryEntry: true,
+      })
+    );
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(peekFloatingSelectionSession()).toBeNull();
+    expect(useHistoryStore.getState().undoStack).toHaveLength(1);
+    expect(useHistoryStore.getState().undoStack[0]?.type).toBe('transform');
   });
 
   it('writes shared floating session after transform commit with selection', async () => {
@@ -941,6 +1071,7 @@ describe('useFreeTransformTool', () => {
 
     act(() => {
       expect(result.current.openSession()).toBe(true);
+      result.current.updateProperties({ x: 6 });
     });
 
     let committed = false;

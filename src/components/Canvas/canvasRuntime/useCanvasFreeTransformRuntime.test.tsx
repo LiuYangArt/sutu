@@ -171,7 +171,7 @@ describe('useCanvasFreeTransformRuntime', () => {
     expect(order).toEqual(['sync:layer-1', 'open']);
   });
 
-  it('anchors existing floating selection before syncing pending GPU tiles', async () => {
+  it('hands off existing floating selection without anchoring or CPU sync', async () => {
     const order: string[] = [];
     const pending = new Set(['layer-1']);
     const openSession = vi.fn(() => {
@@ -221,8 +221,9 @@ describe('useCanvasFreeTransformRuntime', () => {
     });
 
     expect(opened).toBe(true);
-    expect(onBeforeCanvasMutation).toHaveBeenCalledWith('free-transform-open');
-    expect(order).toEqual(['before', 'sync:layer-1', 'open']);
+    expect(onBeforeCanvasMutation).not.toHaveBeenCalled();
+    expect(syncGpuLayerToCpu).not.toHaveBeenCalled();
+    expect(order).toEqual(['open']);
   });
   it('does not open free transform if target layer remains pending after sync', async () => {
     const openSession = vi.fn(() => true);

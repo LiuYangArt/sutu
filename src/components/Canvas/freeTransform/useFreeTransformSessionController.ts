@@ -7,7 +7,6 @@ import type { ToastVariant } from '@/stores/toast';
 import {
   bindFloatingSelectionSession,
   clearFloatingSelectionSession,
-  hasFloatingSelectionSession as hasFloatingSelectionSessionStore,
   peekFloatingSelectionSession,
   upsertFloatingSelectionSession,
 } from '@/stores/floatingSelectionSession';
@@ -57,6 +56,10 @@ import type {
   TransformLayerSource,
 } from './types';
 import type { EditableTarget } from './freeTransformTargetUtils';
+import {
+  beginFloatingSelectionTransformHandoff,
+  type FloatingSelectionTransformHandoff,
+} from '../moveTool/floatingSelectionTransformHandoff';
 
 function summarizeAlphaSource(imageData: ImageData | null | undefined): {
   width: number;
@@ -126,12 +129,15 @@ interface UseFreeTransformSessionControllerParams {
     target: TransformSessionState,
     layerId: string,
     quality: 'preview' | 'commit'
-  ) => { transform: GpuTransformRenderParams; baseLayerCanvas: HTMLCanvasElement } | null;
+  ) => { transform: GpuTransformRenderParams; baseLayerCanvas: HTMLCanvasElement | null } | null;
   commitGpuTransform?: (params: FreeTransformGpuCommitPayload) => Promise<boolean>;
   transformGpuSelectionMask?: (params: {
     selectionMask: ImageData;
     transform: GpuTransformRenderParams;
   }) => ImageData | null;
+  restoreFloatingSelectionSession?: () => void;
+  renderFloatingSelectionSession?: (handoff: FloatingSelectionTransformHandoff) => boolean;
+  releaseFloatingSelectionSession?: (handoff: FloatingSelectionTransformHandoff) => void;
   resolveTargets: () => EditableTarget[];
 }
 
@@ -167,6 +173,9 @@ export function useFreeTransformSessionController({
   resolveGpuTransformLayerPayload,
   commitGpuTransform,
   transformGpuSelectionMask,
+  restoreFloatingSelectionSession,
+  renderFloatingSelectionSession,
+  releaseFloatingSelectionSession,
   resolveTargets,
 }: UseFreeTransformSessionControllerParams) {
   const pushTransform = useHistoryStore((state) => state.pushTransform);
@@ -190,10 +199,6 @@ export function useFreeTransformSessionController({
       }
       if (sessionRef.current) return true;
 
-      if (hasFloatingSelectionSessionStore()) {
-        onBeforeCanvasMutation?.('free-transform-open');
-      }
-
       const targets = resolveTargets();
       if (targets.length <= 0) {
         pushToast(t('transform.toast.noEditableTarget'), { variant: 'error' });
@@ -210,12 +215,26 @@ export function useFreeTransformSessionController({
         return false;
       }
       const transformSelectionMask = resolveTransformSelectionMask(selectionState);
+      const selectionAtEntry = selectionState.createSnapshot();
+      const targetLayerId = targets.length === 1 ? targets[0]?.id : null;
+      const transformHandoff = targetLayerId
+        ? beginFloatingSelectionTransformHandoff(targetLayerId, selectionAtEntry)
+        : null;
+      if (peekFloatingSelectionSession()?.ownerTool === 'move' && !transformHandoff) {
+        pushToast(t('transform.toast.emptyContent'), { variant: 'error' });
+        logGpuTransformDiag('FreeTransform', 'openSession:fail', {
+          reason: 'floating-selection-handoff-unavailable',
+        });
+        return false;
+      }
       const selectionProfile: TransformSelectionProfile = selectionState.hasSelection
         ? resolveTransformSelectionProfile(selectionState.selectionPath)
         : 'hard-rect';
 
       let sourceBounds: TransformBounds | null = null;
-      if (selectionState.hasSelection && transformSelectionMask) {
+      if (transformHandoff) {
+        sourceBounds = transformHandoff.currentBounds;
+      } else if (selectionState.hasSelection && transformSelectionMask) {
         const maskDrivenBounds = computeAlphaBounds(transformSelectionMask);
         if (maskDrivenBounds) {
           sourceBounds = clampBoundsToCanvas(maskDrivenBounds, width, height);
@@ -264,9 +283,12 @@ export function useFreeTransformSessionController({
         targets.map((target) => {
           const selectionMaskForTarget =
             selectionState.hasSelection && transformSelectionMask ? transformSelectionMask : null;
-          const selectionSplit = selectionMaskForTarget
-            ? splitImageBySelectionMask(target.beforeImage, selectionMaskForTarget)
-            : null;
+          const handoffForTarget =
+            transformHandoff?.layerId === target.id ? transformHandoff : null;
+          const selectionSplit =
+            selectionMaskForTarget && !handoffForTarget
+              ? splitImageBySelectionMask(target.beforeImage, selectionMaskForTarget)
+              : null;
           const sourceEntry: TransformLayerSource = {
             beforeImage: target.beforeImage,
             baseImage: selectionSplit?.baseImage ?? null,
@@ -278,9 +300,17 @@ export function useFreeTransformSessionController({
             cpuWarpPreviewImage: null,
             cpuWarpPreviewDirtyRect: null,
             floatingSessionId: null,
+            transformHandoff: handoffForTarget,
           };
           if (selectionMaskForTarget) {
-            if (reusableFloatingSession && reusableFloatingSession.layerId === target.id) {
+            if (handoffForTarget) {
+              sourceEntry.gpuSourceCanvas = handoffForTarget.floatingCanvas;
+              sourceEntry.gpuSourceTextureOrigin = [
+                handoffForTarget.currentBounds.x,
+                handoffForTarget.currentBounds.y,
+              ];
+              sourceEntry.floatingSessionId = handoffForTarget.sessionId;
+            } else if (reusableFloatingSession && reusableFloatingSession.layerId === target.id) {
               const sourceX =
                 reusableFloatingSession.sourceBounds.x + reusableFloatingSession.offsetX;
               const sourceY =
@@ -427,7 +457,11 @@ export function useFreeTransformSessionController({
         ...buildGpuTransformSessionDiagPayload(current),
       });
 
-      if (isNoOpCommit) {
+      const handoffEntries = Array.from(sourceMapRef.current.values()).filter(
+        (entry) => entry.transformHandoff !== null
+      );
+      const handoffEntry = handoffEntries[0]?.transformHandoff ?? null;
+      if (isNoOpCommit && !handoffEntry) {
         const selectionBefore = current.selectionBefore;
         if (selectionBefore) {
           useSelectionStore.getState().applySnapshot(cloneSelectionSnapshot(selectionBefore));
@@ -495,6 +529,28 @@ export function useFreeTransformSessionController({
               layerId,
               transform: payload.transform,
               baseLayerCanvas: payload.baseLayerCanvas,
+              historyEntryId: sourceMapRef.current.get(layerId)?.transformHandoff?.historyEntryId,
+              historySnapshotMode:
+                sourceMapRef.current.get(layerId)?.transformHandoff?.historySnapshotMode,
+              additionalAffectedRect: sourceMapRef.current.get(layerId)?.transformHandoff
+                ? {
+                    left: sourceMapRef.current.get(layerId)!.transformHandoff!.originalSourceBounds
+                      .x,
+                    top: sourceMapRef.current.get(layerId)!.transformHandoff!.originalSourceBounds
+                      .y,
+                    right:
+                      sourceMapRef.current.get(layerId)!.transformHandoff!.originalSourceBounds.x +
+                      sourceMapRef.current.get(layerId)!.transformHandoff!.originalSourceBounds
+                        .width,
+                    bottom:
+                      sourceMapRef.current.get(layerId)!.transformHandoff!.originalSourceBounds.y +
+                      sourceMapRef.current.get(layerId)!.transformHandoff!.originalSourceBounds
+                        .height,
+                  }
+                : undefined,
+              borrowedSourceId: sourceMapRef.current.get(layerId)?.transformHandoff?.sourceId,
+              finalizeHistoryEntry:
+                !!sourceMapRef.current.get(layerId)?.transformHandoff?.historyEntryId,
             }));
           if (committed && payload) {
             committedGpuTransform = payload.transform;
@@ -615,6 +671,7 @@ export function useFreeTransformSessionController({
       }
 
       if (
+        !handoffEntry &&
         selectionAfter?.hasSelection &&
         selectionAfter.selectionMask &&
         current.targetLayerIds.length === 1
@@ -646,10 +703,11 @@ export function useFreeTransformSessionController({
         clearFloatingSelectionSession();
       }
 
+      const historySelectionBefore = handoffEntry?.selectionBefore ?? current.selectionBefore;
       pushTransform({
         entryId: createHistoryEntryId('transform'),
         layers: historyLayers,
-        selectionBefore: current.selectionBefore ?? undefined,
+        selectionBefore: historySelectionBefore ?? undefined,
         selectionAfter,
       });
       markDocumentDirty();
@@ -661,6 +719,9 @@ export function useFreeTransformSessionController({
       const restorePreviousTool = options?.restorePreviousTool ?? true;
       const entryTool = (current.entryTool as ToolType | null) ?? prevToolRef.current;
       clearSession();
+      if (handoffEntry) {
+        releaseFloatingSelectionSession?.(handoffEntry);
+      }
       if (restorePreviousTool && currentTool === 'transform' && entryTool) {
         setTool(entryTool);
       }
@@ -692,6 +753,7 @@ export function useFreeTransformSessionController({
       setTool,
       sourceMapRef,
       transformGpuSelectionMask,
+      releaseFloatingSelectionSession,
       updateThumbnail,
     ]
   );
@@ -706,7 +768,20 @@ export function useFreeTransformSessionController({
       });
       const entryTool = (current.entryTool as ToolType | null) ?? prevToolRef.current;
       const restorePreviousTool = options?.restorePreviousTool ?? true;
-      restoreSource();
+      const hasTransformHandoff = Array.from(sourceMapRef.current.values()).some(
+        (entry) => entry.transformHandoff !== null
+      );
+      if (hasTransformHandoff) {
+        const handoff = Array.from(sourceMapRef.current.values()).find(
+          (entry) => entry.transformHandoff !== null
+        )?.transformHandoff;
+        if (handoff) {
+          restoreFloatingSelectionSession?.();
+          renderFloatingSelectionSession?.(handoff);
+        }
+      } else {
+        restoreSource();
+      }
       clearSession();
       if (restorePreviousTool && currentTool === 'transform' && entryTool) {
         setTool(entryTool);
@@ -716,7 +791,16 @@ export function useFreeTransformSessionController({
       });
       return true;
     },
-    [clearSession, currentTool, prevToolRef, restoreSource, sessionRef, setTool]
+    [
+      clearSession,
+      currentTool,
+      prevToolRef,
+      restoreFloatingSelectionSession,
+      renderFloatingSelectionSession,
+      restoreSource,
+      sessionRef,
+      setTool,
+    ]
   );
 
   return {

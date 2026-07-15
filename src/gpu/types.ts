@@ -199,6 +199,7 @@ export interface GpuTransformRenderParams {
   sourceId: string;
   sourceCanvas: HTMLCanvasElement;
   baseLayerCanvas?: HTMLCanvasElement;
+  preserveExistingBase?: boolean;
   sourceTextureOrigin?: readonly [number, number];
   useSelectionMask: boolean;
   sourceEdgePaddingPx: number;

@@ -1,0 +1,185 @@
+import { act, renderHook } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { MutableRefObject, RefObject } from 'react';
+import type { GpuCanvasRenderer, GpuRenderableLayer, GpuTransformRenderParams } from '@/gpu';
+import type { Layer } from '@/stores/document';
+import { getCanvasDirtyTileSnapshot, resetCanvasDirtyTiles } from '@/stores/canvasDirtyTiles';
+import type { LayerRenderer } from '@/utils/layerRenderer';
+import type { TilingPreviewLayout } from '../tilingPreview';
+import { useCanvasGpuTransformPipeline } from './useCanvasGpuTransformPipeline';
+
+function createCanvas(width: number, height: number): HTMLCanvasElement {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  Object.defineProperty(canvas, 'getContext', {
+    value: vi.fn(() => ({
+      clearRect: vi.fn(),
+    })),
+  });
+  return canvas;
+}
+
+function createLayer(id: string): Layer {
+  return {
+    id,
+    name: id,
+    type: 'raster',
+    visible: true,
+    locked: false,
+    opacity: 100,
+    blendMode: 'normal',
+    isBackground: false,
+  };
+}
+
+function createTransform(
+  sourceCanvas: HTMLCanvasElement,
+  baseLayerCanvas: HTMLCanvasElement
+): GpuTransformRenderParams {
+  return {
+    layerId: 'active',
+    sourceId: 'transform-source',
+    sourceCanvas,
+    baseLayerCanvas,
+    sourceTextureOrigin: [0, 0],
+    useSelectionMask: false,
+    sourceEdgePaddingPx: 0,
+    clampSourceSamplingToBounds: true,
+    sourceBounds: { left: 0, top: 0, right: 1024, bottom: 512 },
+    sourceBoundsSpace: 'canvas',
+    quad: [0, 0, 512, 0, 512, 512, 0, 512],
+    cells: [
+      {
+        row: 0,
+        col: 0,
+        inverseMatrix: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+        destinationQuad: [0, 0, 512, 0, 512, 512, 0, 512],
+      },
+    ],
+    dirtyRect: { left: 0, top: 0, right: 1024, bottom: 512 },
+    quality: 'commit',
+  };
+}
+
+describe('useCanvasGpuTransformPipeline', () => {
+  afterEach(() => {
+    resetCanvasDirtyTiles();
+  });
+
+  it('reads back and tracks source-only base tiles after transform commit', async () => {
+    const sourceCanvas = createCanvas(1024, 512);
+    const baseLayerCanvas = createCanvas(1536, 512);
+    const layerCanvas = createCanvas(1536, 512);
+    const targetCtx = { clearRect: vi.fn() } as unknown as CanvasRenderingContext2D;
+    const syncLayerTilesFromCanvas = vi.fn();
+    const commitTransform = vi.fn(() => [{ x: 0, y: 0 }]);
+    const readbackTilesToLayer = vi.fn(async () => undefined);
+    const markLayerDirty = vi.fn();
+    const compositeAndRender = vi.fn();
+
+    const gpuRenderer = {
+      syncLayerTilesFromCanvas,
+      syncLayerFromCanvas: vi.fn(),
+      commitTransform,
+      readbackTilesToLayer,
+      renderLayerStackFrameWithTransformPreview: vi.fn(),
+      releaseTransformSources: vi.fn(),
+      transformSelectionMask: vi.fn(),
+    } as unknown as GpuCanvasRenderer;
+
+    const layerRenderer = {
+      getLayer: vi.fn(() => ({ canvas: layerCanvas, ctx: targetCtx })),
+    } as unknown as LayerRenderer;
+
+    const visibleLayers: GpuRenderableLayer[] = [
+      {
+        id: 'active',
+        visible: true,
+        opacity: 1,
+        blendMode: 'normal',
+        revision: 1,
+      },
+    ];
+
+    const metrics = {
+      previewFrames: 0,
+      previewTotalMs: 0,
+      commitCount: 0,
+      commitTotalMs: 0,
+      fallbackCount: 0,
+      lastFallbackReason: null,
+    };
+
+    const { result } = renderHook(() =>
+      useCanvasGpuTransformPipeline({
+        width: 1536,
+        height: 512,
+        layers: [createLayer('active')],
+        gpuDisplayActive: true,
+        gpuTransformPipelineV1Enabled: true,
+        canvasRef: { current: createCanvas(1536, 512) } as RefObject<HTMLCanvasElement | null>,
+        layerRendererRef: { current: layerRenderer } as RefObject<LayerRenderer | null>,
+        gpuRendererRef: { current: gpuRenderer } as RefObject<GpuCanvasRenderer | null>,
+        gpuStrokeHistoryStoreRef: { current: null },
+        activeGpuTransformPreviewRef: {
+          current: null,
+        } as MutableRefObject<null>,
+        gpuCanvasClearedForCpuRef: { current: false },
+        gpuTransformMetricsRef: {
+          current: metrics,
+        },
+        getVisibleGpuRenderableLayers: () => visibleLayers,
+        resolveGpuTilingPreviewEnabled: () => false,
+        tilingPreviewLayout: 'tileXY' as TilingPreviewLayout,
+        markLayerDirty,
+        compositeAndRender,
+      })
+    );
+
+    let committed = false;
+    await act(async () => {
+      committed = await result.current.commitGpuTransformWithReadback({
+        layerId: 'active',
+        transform: createTransform(sourceCanvas, baseLayerCanvas),
+        baseLayerCanvas,
+      });
+    });
+
+    expect(committed).toBe(true);
+    expect(syncLayerTilesFromCanvas).toHaveBeenCalledWith('active', baseLayerCanvas, [
+      { x: 0, y: 0 },
+      { x: 1, y: 0 },
+      { x: 2, y: 0 },
+    ]);
+    expect(commitTransform).toHaveBeenCalledTimes(1);
+    expect(readbackTilesToLayer).toHaveBeenCalledWith({
+      layerId: 'active',
+      tiles: [
+        { x: 0, y: 0 },
+        { x: 1, y: 0 },
+        { x: 2, y: 0 },
+      ],
+      targetCtx,
+    });
+    expect(getCanvasDirtyTileSnapshot().active).toEqual(
+      expect.arrayContaining([
+        { x: 0, y: 0 },
+        { x: 1, y: 0 },
+        { x: 2, y: 0 },
+        { x: 3, y: 0 },
+        { x: 0, y: 1 },
+        { x: 1, y: 1 },
+        { x: 2, y: 1 },
+        { x: 3, y: 1 },
+        { x: 4, y: 0 },
+        { x: 5, y: 0 },
+        { x: 4, y: 1 },
+        { x: 5, y: 1 },
+      ])
+    );
+    expect(getCanvasDirtyTileSnapshot().active).toHaveLength(12);
+    expect(markLayerDirty).toHaveBeenCalledWith('active');
+    expect(compositeAndRender).toHaveBeenCalledTimes(1);
+  });
+});

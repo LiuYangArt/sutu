@@ -86,6 +86,10 @@ import { useCanvasLocalEditHistory } from './canvasRuntime/useCanvasLocalEditHis
 import './Canvas.css';
 import './TransformOverlay.css';
 import './StrokeSplineOverlay.css';
+import {
+  releaseFloatingSelectionTransformHandoff,
+  restoreFloatingSelectionTransformHandoff,
+} from './moveTool/floatingSelectionTransformHandoff';
 export function Canvas() {
   const { t } = useI18n();
   const pushToast = useToastStore((s) => s.pushToast);
@@ -552,6 +556,7 @@ export function Canvas() {
     canvasRef,
     layerRendererRef,
     gpuRendererRef,
+    gpuStrokeHistoryStoreRef,
     activeGpuTransformPreviewRef,
     gpuCanvasClearedForCpuRef,
     gpuTransformMetricsRef,
@@ -560,6 +565,22 @@ export function Canvas() {
     tilingPreviewLayout,
     markLayerDirty,
     compositeAndRender,
+  });
+  const moveGpuPreview = useCanvasGpuMovePreviewPipeline({
+    width,
+    height,
+    gpuDisplayActive,
+    canvasRef,
+    gpuCanvasClearedForCpuRef,
+    layerRendererRef,
+    gpuRendererRef,
+    gpuStrokeHistoryStoreRef,
+    getVisibleGpuRenderableLayers,
+    trackPendingGpuCpuSyncTiles,
+    hasPendingGpuCpuSyncTiles,
+    schedulePendingGpuCpuSync,
+    resolveGpuTilingPreviewEnabled,
+    tilingPreviewLayout,
   });
   const freeTransform = useCanvasFreeTransformRuntime({
     currentTool,
@@ -583,6 +604,24 @@ export function Canvas() {
     clearGpuTransformPreview,
     transformGpuSelectionMask,
     onGpuTransformFallback: handleGpuTransformFallback,
+    restoreFloatingSelectionSession: restoreFloatingSelectionTransformHandoff,
+    releaseFloatingSelectionSession: (handoff) => {
+      releaseFloatingSelectionTransformHandoff(handoff);
+      if (handoff.sourceId) {
+        moveGpuPreview.clearMoveSelectionGpuPreview([handoff.sourceId], 'transform-apply');
+      }
+      if (handoff.historyEntryId) {
+        gpuStrokeHistoryStoreRef.current?.discardStroke(handoff.historyEntryId);
+      }
+    },
+    renderFloatingSelectionSession: (handoff) => {
+      if (!handoff.sourceId) return false;
+      return moveGpuPreview.renderMoveSelectionGpuPreview({
+        sessionId: handoff.sessionId,
+        dx: handoff.offsetX,
+        dy: handoff.offsetY,
+      });
+    },
     openFreeTransformRef,
     activeGpuTransformPreviewRef,
     syncGpuLayerToCpu,
@@ -598,22 +637,6 @@ export function Canvas() {
     getGpuTransformDiagEvents,
     getGpuTransformDiagSnapshot,
     resetGpuTransformDiagEvents,
-  });
-  const moveGpuPreview = useCanvasGpuMovePreviewPipeline({
-    width,
-    height,
-    gpuDisplayActive,
-    canvasRef,
-    gpuCanvasClearedForCpuRef,
-    layerRendererRef,
-    gpuRendererRef,
-    gpuStrokeHistoryStoreRef,
-    getVisibleGpuRenderableLayers,
-    trackPendingGpuCpuSyncTiles,
-    hasPendingGpuCpuSyncTiles,
-    schedulePendingGpuCpuSync,
-    resolveGpuTilingPreviewEnabled,
-    tilingPreviewLayout,
   });
   const { handleMovePointerDown, handleMovePointerMove, handleMovePointerUp } =
     useCanvasMoveRuntime({

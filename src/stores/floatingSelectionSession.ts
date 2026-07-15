@@ -298,6 +298,24 @@ export function closeFinalizedFloatingSelectionSession(sessionId: string): boole
   return closed;
 }
 
+export function closeTransferredFloatingSelectionSession(
+  sessionId: string
+): Readonly<FloatingSelectionSession> | null {
+  if (currentSession?.sessionId === sessionId) {
+    if (currentSession.status !== 'active') return null;
+    const closing = currentSession;
+    closing.status = 'closed';
+    currentSession = null;
+    return closing;
+  }
+
+  const session = peekMoveProjection();
+  if (!session || session.sessionId !== sessionId || session.status !== 'active') return null;
+  if (!moveSessionMachine.closeFloating(sessionId)) return null;
+  moveSessionProjectionCache = null;
+  return session;
+}
+
 export function invalidateFloatingSelectionSession(
   reason: string = 'external'
 ): Readonly<FloatingSelectionSession> | null {

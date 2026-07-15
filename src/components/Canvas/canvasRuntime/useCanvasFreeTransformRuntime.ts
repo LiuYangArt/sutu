@@ -1,6 +1,6 @@
 import { useCallback, useEffect, type MutableRefObject, type RefObject } from 'react';
 import { useTransformToolbarStore } from '@/stores/transformToolbar';
-import { hasFloatingSelectionSession as hasFloatingSelectionSessionStore } from '@/stores/floatingSelectionSession';
+import { peekFloatingSelectionSession } from '@/stores/floatingSelectionSession';
 import type { Layer } from '@/stores/document';
 import type { ToolType } from '@/stores/tool';
 import type { LayerRenderer } from '@/utils/layerRenderer';
@@ -53,6 +53,13 @@ interface UseCanvasFreeTransformRuntimeParams {
     transform: GpuTransformRenderParams;
   }) => ImageData | null;
   onGpuTransformFallback: (reason: string, error?: unknown) => void;
+  restoreFloatingSelectionSession?: () => void;
+  releaseFloatingSelectionSession?: (
+    handoff: import('../moveTool/floatingSelectionTransformHandoff').FloatingSelectionTransformHandoff
+  ) => void;
+  renderFloatingSelectionSession?: (
+    handoff: import('../moveTool/floatingSelectionTransformHandoff').FloatingSelectionTransformHandoff
+  ) => boolean;
   openFreeTransformRef: MutableRefObject<OpenFreeTransformHandler>;
   activeGpuTransformPreviewRef: MutableRefObject<FreeTransformGpuPreviewPayload | null>;
   syncGpuLayerToCpu?: (layerId: string) => Promise<boolean>;
@@ -92,6 +99,9 @@ export function useCanvasFreeTransformRuntime({
   clearGpuTransformPreview,
   transformGpuSelectionMask,
   onGpuTransformFallback,
+  restoreFloatingSelectionSession,
+  releaseFloatingSelectionSession,
+  renderFloatingSelectionSession,
   openFreeTransformRef,
   activeGpuTransformPreviewRef,
   syncGpuLayerToCpu,
@@ -134,6 +144,9 @@ export function useCanvasFreeTransformRuntime({
     clearGpuTransformPreview,
     transformGpuSelectionMask,
     onGpuTransformFallback,
+    restoreFloatingSelectionSession,
+    releaseFloatingSelectionSession,
+    renderFloatingSelectionSession,
   });
 
   const resolveOpenSyncLayerIds = useCallback((): string[] => {
@@ -157,14 +170,10 @@ export function useCanvasFreeTransformRuntime({
 
   const syncPendingGpuTargetsBeforeOpen = useCallback(async (): Promise<boolean> => {
     if (!syncGpuLayerToCpu || !hasPendingGpuCpuSyncTiles) return true;
-    let layerIds = resolveOpenSyncLayerIds();
+    const layerIds = resolveOpenSyncLayerIds();
     if (layerIds.length <= 0) return true;
 
-    if (hasFloatingSelectionSessionStore()) {
-      onBeforeCanvasMutation?.('free-transform-open');
-      layerIds = resolveOpenSyncLayerIds();
-      if (layerIds.length <= 0) return true;
-    }
+    if (peekFloatingSelectionSession()?.ownerTool === 'move') return true;
 
     logGpuTransformDiag('FreeTransform', 'openSession:sync-pending-gpu-cpu:start', {
       layerIds,
@@ -188,7 +197,6 @@ export function useCanvasFreeTransformRuntime({
     return true;
   }, [
     hasPendingGpuCpuSyncTiles,
-    onBeforeCanvasMutation,
     onGpuTransformFallback,
     resolveOpenSyncLayerIds,
     syncGpuLayerToCpu,

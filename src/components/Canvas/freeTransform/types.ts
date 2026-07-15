@@ -1,4 +1,5 @@
 import type { GpuTransformRenderParams } from '@/gpu';
+import type { FloatingSelectionTransformHandoff } from '../moveTool/floatingSelectionTransformHandoff';
 import type { TransformBounds, TransformMode, TransformPoint, WarpState } from '@/types/transform';
 import type { TransformHandleKind } from '../transformMath';
 import type { PreviewSelectionPaths } from './freeTransformSessionUtils';
@@ -14,6 +15,7 @@ export interface TransformLayerSource {
   cpuWarpPreviewImage: ImageData | null;
   cpuWarpPreviewDirtyRect: TransformBounds | null;
   floatingSessionId: string | null;
+  transformHandoff: FloatingSelectionTransformHandoff | null;
 }
 
 export interface DragState {
@@ -44,5 +46,10 @@ export interface FreeTransformGpuPreviewPayload {
 export interface FreeTransformGpuCommitPayload {
   layerId: string;
   transform: GpuTransformRenderParams;
-  baseLayerCanvas: HTMLCanvasElement;
+  baseLayerCanvas: HTMLCanvasElement | null;
+  historyEntryId?: string | null;
+  historySnapshotMode?: 'gpu' | 'cpu';
+  additionalAffectedRect?: GpuTransformRenderParams['dirtyRect'];
+  borrowedSourceId?: string | null;
+  finalizeHistoryEntry?: boolean;
 }

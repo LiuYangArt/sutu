@@ -100,6 +100,13 @@ interface UseFreeTransformToolParams {
     transform: GpuTransformRenderParams;
   }) => ImageData | null;
   onGpuTransformFallback?: (reason: string, error?: unknown) => void;
+  restoreFloatingSelectionSession?: () => void;
+  releaseFloatingSelectionSession?: (
+    handoff: import('./moveTool/floatingSelectionTransformHandoff').FloatingSelectionTransformHandoff
+  ) => void;
+  renderFloatingSelectionSession?: (
+    handoff: import('./moveTool/floatingSelectionTransformHandoff').FloatingSelectionTransformHandoff
+  ) => boolean;
 }
 
 export function useFreeTransformTool({
@@ -124,6 +131,9 @@ export function useFreeTransformTool({
   clearGpuTransformPreview,
   transformGpuSelectionMask,
   onGpuTransformFallback,
+  restoreFloatingSelectionSession,
+  releaseFloatingSelectionSession,
+  renderFloatingSelectionSession,
 }: UseFreeTransformToolParams) {
   const { t } = useI18n();
   const pushToast = useToastStore((s) => s.pushToast);
@@ -254,6 +264,9 @@ export function useFreeTransformTool({
     resolveGpuTransformLayerPayload,
     commitGpuTransform,
     transformGpuSelectionMask,
+    restoreFloatingSelectionSession,
+    releaseFloatingSelectionSession,
+    renderFloatingSelectionSession,
     resolveTargets,
   });
 

@@ -57,7 +57,7 @@ interface UseFreeTransformPreviewControllerParams {
   commitGpuTransform?: (params: {
     layerId: string;
     transform: GpuTransformRenderParams;
-    baseLayerCanvas: HTMLCanvasElement;
+    baseLayerCanvas: HTMLCanvasElement | null;
   }) => Promise<boolean>;
   clearGpuTransformPreview?: (sourceIds?: readonly string[], reason?: string) => void;
   onGpuTransformFallback?: (reason: string, error?: unknown) => void;
@@ -130,8 +130,13 @@ export function useFreeTransformPreviewController({
           sourceIdCount: sourceIds.length,
         });
       }
-      clearGpuTransformPreview?.(Array.from(gpuTransformSourceIdsRef.current), reason);
-      gpuTransformSourceIdsRef.current.clear();
+      const borrowed = new Set<string>();
+      for (const entry of sourceMapRef.current.values()) {
+        if (entry.transformHandoff?.sourceId) borrowed.add(entry.transformHandoff.sourceId);
+      }
+      const releasable = sourceIds.filter((id) => !borrowed.has(id));
+      clearGpuTransformPreview?.(releasable, reason);
+      for (const id of releasable) gpuTransformSourceIdsRef.current.delete(id);
     },
     [clearGpuTransformPreview, gpuTransformSourceIdsRef]
   );
@@ -196,7 +201,10 @@ export function useFreeTransformPreviewController({
       target: TransformSessionState,
       layerId: string,
       quality: GpuTransformQuality
-    ): { transform: GpuTransformRenderParams; baseLayerCanvas: HTMLCanvasElement } | null => {
+    ): {
+      transform: GpuTransformRenderParams;
+      baseLayerCanvas: HTMLCanvasElement | null;
+    } | null => {
       const sourceEntry = sourceMapRef.current.get(layerId);
       if (!sourceEntry) {
         logGpuTransformDiag('FreeTransform', 'resolveGpuTransformLayerPayload:fail', {
@@ -229,39 +237,42 @@ export function useFreeTransformPreviewController({
         sourceEntry.gpuSourceTextureOrigin = [0, 0];
       }
 
-      if (!sourceEntry.gpuBaseImage) {
-        const selectionMask = target.selectionBefore?.hasSelection
-          ? target.selectionBefore.selectionMask
-          : null;
-        if (selectionMask) {
-          if (!sourceEntry.baseImage || !sourceEntry.floatingImage) {
-            const split = splitImageBySelectionMask(sourceEntry.beforeImage, selectionMask);
-            sourceEntry.baseImage = split.baseImage;
-            sourceEntry.floatingImage = split.floatingImage;
+      const preserveExistingBase = !!sourceEntry.transformHandoff;
+      if (!preserveExistingBase) {
+        if (!sourceEntry.gpuBaseImage) {
+          const selectionMask = target.selectionBefore?.hasSelection
+            ? target.selectionBefore.selectionMask
+            : null;
+          if (selectionMask) {
+            if (!sourceEntry.baseImage || !sourceEntry.floatingImage) {
+              const split = splitImageBySelectionMask(sourceEntry.beforeImage, selectionMask);
+              sourceEntry.baseImage = split.baseImage;
+              sourceEntry.floatingImage = split.floatingImage;
+            }
+            sourceEntry.gpuBaseImage = sourceEntry.baseImage;
+          } else {
+            sourceEntry.gpuBaseImage = buildProjectiveBaseImage(
+              sourceEntry.beforeImage,
+              target.sourceBounds
+            );
           }
-          sourceEntry.gpuBaseImage = sourceEntry.baseImage;
-        } else {
-          sourceEntry.gpuBaseImage = buildProjectiveBaseImage(
-            sourceEntry.beforeImage,
-            target.sourceBounds
-          );
+        }
+        if (!sourceEntry.gpuBaseImage) {
+          logGpuTransformDiag('FreeTransform', 'resolveGpuTransformLayerPayload:fail', {
+            reason: 'gpu-base-image-missing',
+            layerId,
+            quality,
+            hasSelectionSource,
+            ...buildGpuTransformSessionDiagPayload(target),
+          });
+          return null;
+        }
+        if (!sourceEntry.gpuBaseCanvas) {
+          sourceEntry.gpuBaseCanvas = createGpuCanvasFromImageData(sourceEntry.gpuBaseImage);
         }
       }
-      if (!sourceEntry.gpuBaseImage) {
-        logGpuTransformDiag('FreeTransform', 'resolveGpuTransformLayerPayload:fail', {
-          reason: 'gpu-base-image-missing',
-          layerId,
-          quality,
-          hasSelectionSource,
-          ...buildGpuTransformSessionDiagPayload(target),
-        });
-        return null;
-      }
-      if (!sourceEntry.gpuBaseCanvas) {
-        sourceEntry.gpuBaseCanvas = createGpuCanvasFromImageData(sourceEntry.gpuBaseImage);
-      }
 
-      const sourceId = `${target.sessionId}:${layerId}`;
+      const sourceId = sourceEntry.transformHandoff?.sourceId ?? `${target.sessionId}:${layerId}`;
       gpuTransformSourceIdsRef.current.add(sourceId);
       const transform = useWarp
         ? buildWarpGpuTransformParams({
@@ -303,7 +314,10 @@ export function useFreeTransformPreviewController({
         });
         return null;
       }
-      transform.baseLayerCanvas = sourceEntry.gpuBaseCanvas;
+      if (sourceEntry.gpuBaseCanvas) {
+        transform.baseLayerCanvas = sourceEntry.gpuBaseCanvas;
+      }
+      transform.preserveExistingBase = preserveExistingBase;
       logGpuTransformDiag('FreeTransform', 'resolveGpuTransformLayerPayload:success', {
         layerId,
         quality,
@@ -668,11 +682,15 @@ export function useFreeTransformPreviewController({
     const renderer = layerRendererRef.current;
     const current = sessionRef.current;
     if (!renderer || !current) return;
+    const hasHandoff = Array.from(sourceMapRef.current.values()).some(
+      (entry) => entry.transformHandoff !== null
+    );
     logGpuTransformDiag('FreeTransform', 'restoreSource:start', {
       ...buildGpuTransformSessionDiagPayload(current),
     });
     for (const layerId of current.targetLayerIds) {
       const sourceEntry = sourceMapRef.current.get(layerId);
+      if (hasHandoff && sourceEntry?.transformHandoff) continue;
       if (!sourceEntry?.beforeImage) continue;
       renderer.setLayerImageData(layerId, sourceEntry.beforeImage);
     }

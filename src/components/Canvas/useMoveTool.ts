@@ -135,7 +135,7 @@ export function useMoveTool({
     };
   }, [clearPreviewRaf, discardCapturedStrokeHistory, resetSessionToBase]);
   useEffect(() => {
-    if (currentTool === 'move') return;
+    if (currentTool === 'move' || currentTool === 'transform') return;
     const session = moveSessionRef.current;
     const shouldFinalizeStoreSession = hasFloatingSelectionSessionStore();
     if (session) {

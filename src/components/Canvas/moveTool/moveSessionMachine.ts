@@ -190,6 +190,15 @@ export class MoveSessionMachine {
     return true;
   }
 
+  closeFloating(sessionId: string): boolean {
+    const resources = this.getResources();
+    if (!resources || !this.hasActiveFloating() || resources.sessionId !== sessionId) {
+      return false;
+    }
+    this.state = { phase: 'idle' };
+    return true;
+  }
+
   invalidate(reason: string): MoveSessionProjection | null {
     if (this.state.phase === 'idle') return null;
     if (this.state.phase === 'preparing') {
