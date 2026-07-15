@@ -1084,6 +1084,32 @@ describe('useFreeTransformTool', () => {
     expect(useHistoryStore.getState().undoStack).toHaveLength(1);
   });
 
+  it('contains GPU commit exceptions without rejecting the caller', async () => {
+    const image = createPatternImage(32, 32);
+    const fallback = vi.fn();
+    const commitGpuTransform = vi.fn(async () => {
+      throw new Error('device lost');
+    });
+    const { result } = setupToolHarness({
+      image,
+      width: 32,
+      height: 32,
+      gpuTransformPipelineV1Enabled: true,
+      renderGpuTransformPreview: vi.fn(() => true),
+      commitGpuTransform,
+      clearGpuTransformPreview: vi.fn(),
+      onGpuTransformFallback: fallback,
+    });
+    act(() => {
+      expect(result.current.openSession()).toBe(true);
+      result.current.updateProperties({ x: 2 });
+    });
+    await expect(result.current.commitSession({ restorePreviousTool: false })).resolves.toBe(false);
+    expect(fallback).toHaveBeenCalledWith('gpu-transform-commit-exception', expect.any(Error));
+    expect(result.current.isActive).toBe(true);
+    expect(useHistoryStore.getState().undoStack).toHaveLength(0);
+  });
+
   it('writes shared floating session after transform commit with selection', async () => {
     const width = 24;
     const height = 24;

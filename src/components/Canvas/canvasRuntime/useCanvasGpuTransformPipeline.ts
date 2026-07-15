@@ -363,6 +363,7 @@ export function useCanvasGpuTransformPipeline({
               params.transform.dirtyRect ?? { left: 0, top: 0, right: width, bottom: height },
             historyStore,
             phase: 'after',
+            tiles: affectedTiles,
           });
           historyStore.finalizeStroke(params.historyEntryId);
         }

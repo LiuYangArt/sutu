@@ -1659,6 +1659,7 @@ export class GpuCanvasRenderer {
     dirtyRect: Rect;
     historyStore: GpuStrokeHistoryStore;
     phase: 'before' | 'after';
+    tiles?: readonly TileCoord[];
   }): TileCoord[] {
     return captureLayerHistoryTilesToStore(
       {

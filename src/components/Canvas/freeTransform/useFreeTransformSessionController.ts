@@ -432,329 +432,353 @@ export function useFreeTransformSessionController({
     (options?: { restorePreviousTool?: boolean }): Promise<boolean> => {
       if (finalizePromiseRef.current) return finalizePromiseRef.current;
       const operation = (async (): Promise<boolean> => {
-        const current = sessionRef.current;
-        const renderer = layerRendererRef.current;
-        if (!current || !renderer) {
-          logGpuTransformDiag('FreeTransform', 'commitSession:fail', {
-            reason: 'session-or-renderer-missing',
-          });
-          return false;
-        }
-        cancelScheduledGpuPreview();
-        cancelScheduledCpuPreview();
-        const useWarp = shouldUseWarpRender(current);
-        const isNoOpCommit = isNoOpTransformSession(current);
-        const canUseGpuCommit = canUseGpuProjectivePath(current, true);
-        const cpuCommitWarpMesh = useWarp
-          ? buildWarpMesh({
-              warp: current.warp,
-              sourceBounds: current.sourceBounds,
-              subdivisionsX: 48,
-              subdivisionsY: 48,
-            })
-          : undefined;
-        let committedGpuTransform: GpuTransformRenderParams | null = null;
-        logGpuTransformDiag('FreeTransform', 'commitSession:start', {
-          useWarp,
-          isNoOpCommit,
-          canUseGpuCommit,
-          ...buildGpuTransformSessionDiagPayload(current),
-        });
-
-        const handoffEntries = Array.from(sourceMapRef.current.values()).filter(
-          (entry) => entry.transformHandoff !== null
-        );
-        const handoffEntry = handoffEntries[0]?.transformHandoff ?? null;
-        if (isNoOpCommit && !handoffEntry) {
-          const selectionBefore = current.selectionBefore;
-          if (selectionBefore) {
-            useSelectionStore.getState().applySnapshot(cloneSelectionSnapshot(selectionBefore));
+        try {
+          const current = sessionRef.current;
+          const renderer = layerRendererRef.current;
+          if (!current || !renderer) {
+            logGpuTransformDiag('FreeTransform', 'commitSession:fail', {
+              reason: 'session-or-renderer-missing',
+            });
+            return false;
           }
-          let wroteSharedSession = false;
-          if (
-            selectionBefore?.hasSelection &&
-            selectionBefore.selectionMask &&
-            current.targetLayerIds.length === 1
-          ) {
-            const layerId = current.targetLayerIds[0];
-            const sourceEntry = layerId ? sourceMapRef.current.get(layerId) : null;
-            if (layerId && sourceEntry?.gpuSourceCanvas) {
-              if (sourceEntry.floatingSessionId) {
-                wroteSharedSession = true;
-              } else {
-                const owner = createLocalFloatingSelectionOwner({
-                  sourceImage: sourceEntry.beforeImage,
-                  selectionMask: selectionBefore.selectionMask,
-                  sourceBounds: current.sourceBounds,
-                });
-                const revision = useSelectionStore.getState().selectionMaskBuildId;
-                upsertFloatingSelectionSession({
-                  layerId,
-                  sourceBounds: current.sourceBounds,
-                  mask: owner.mask,
-                  floatingCanvas: owner.floatingCanvas,
-                  offsetX: 0,
-                  offsetY: 0,
-                  ownerTool: 'transform',
-                  canvasWidth: sourceEntry.beforeImage.width,
-                  canvasHeight: sourceEntry.beforeImage.height,
-                  revision,
-                });
-                wroteSharedSession = true;
-              }
-            }
-          }
-          if (!wroteSharedSession) {
-            clearFloatingSelectionSession();
-          }
-          const restorePreviousTool = options?.restorePreviousTool ?? true;
-          const entryTool = (current.entryTool as ToolType | null) ?? prevToolRef.current;
-          clearSession();
-          markLayerDirty(current.targetLayerIds);
-          compositeAndRender();
-          if (restorePreviousTool && currentTool === 'transform' && entryTool) {
-            setTool(entryTool);
-          }
-          logGpuTransformDiag('FreeTransform', 'commitSession:success-noop-short-circuit', {
-            restorePreviousTool,
-            restoredTool: restorePreviousTool && currentTool === 'transform' ? entryTool : null,
+          cancelScheduledGpuPreview();
+          cancelScheduledCpuPreview();
+          const useWarp = shouldUseWarpRender(current);
+          const isNoOpCommit = isNoOpTransformSession(current);
+          const canUseGpuCommit = canUseGpuProjectivePath(current, true);
+          const cpuCommitWarpMesh = useWarp
+            ? buildWarpMesh({
+                warp: current.warp,
+                sourceBounds: current.sourceBounds,
+                subdivisionsX: 48,
+                subdivisionsY: 48,
+              })
+            : undefined;
+          let committedGpuTransform: GpuTransformRenderParams | null = null;
+          logGpuTransformDiag('FreeTransform', 'commitSession:start', {
+            useWarp,
+            isNoOpCommit,
+            canUseGpuCommit,
             ...buildGpuTransformSessionDiagPayload(current),
           });
-          return true;
-        }
 
-        if (canUseGpuCommit && commitGpuTransform) {
-          const layerId = current.targetLayerIds[0];
-          if (layerId) {
-            const payload = resolveGpuTransformLayerPayload(current, layerId, 'commit');
-            const committed =
-              payload &&
-              (await commitGpuTransform({
-                layerId,
-                transform: payload.transform,
-                baseLayerCanvas: payload.baseLayerCanvas,
-                historyEntryId: sourceMapRef.current.get(layerId)?.transformHandoff?.historyEntryId,
-                historySnapshotMode:
-                  sourceMapRef.current.get(layerId)?.transformHandoff?.historySnapshotMode,
-                additionalAffectedRect: sourceMapRef.current.get(layerId)?.transformHandoff
-                  ? {
-                      left: sourceMapRef.current.get(layerId)!.transformHandoff!
-                        .originalSourceBounds.x,
-                      top: sourceMapRef.current.get(layerId)!.transformHandoff!.originalSourceBounds
-                        .y,
-                      right:
-                        sourceMapRef.current.get(layerId)!.transformHandoff!.originalSourceBounds
-                          .x +
-                        sourceMapRef.current.get(layerId)!.transformHandoff!.originalSourceBounds
-                          .width,
-                      bottom:
-                        sourceMapRef.current.get(layerId)!.transformHandoff!.originalSourceBounds
-                          .y +
-                        sourceMapRef.current.get(layerId)!.transformHandoff!.originalSourceBounds
-                          .height,
-                    }
-                  : undefined,
-                borrowedSourceId: sourceMapRef.current.get(layerId)?.transformHandoff?.sourceId,
-                finalizeHistoryEntry:
-                  !!sourceMapRef.current.get(layerId)?.transformHandoff?.historyEntryId,
-              }));
-            if (committed && payload) {
-              committedGpuTransform = payload.transform;
+          const handoffEntries = Array.from(sourceMapRef.current.values()).filter(
+            (entry) => entry.transformHandoff !== null
+          );
+          const handoffEntry = handoffEntries[0]?.transformHandoff ?? null;
+          if (isNoOpCommit && !handoffEntry) {
+            const selectionBefore = current.selectionBefore;
+            if (selectionBefore) {
+              useSelectionStore.getState().applySnapshot(cloneSelectionSnapshot(selectionBefore));
             }
-            if (!committed && handoffEntry) {
-              if (!restoreFloatingSelectionSession?.(handoffEntry)) return false;
-              renderFloatingSelectionSession?.(handoffEntry);
-              clearSession();
-              return false;
+            let wroteSharedSession = false;
+            if (
+              selectionBefore?.hasSelection &&
+              selectionBefore.selectionMask &&
+              current.targetLayerIds.length === 1
+            ) {
+              const layerId = current.targetLayerIds[0];
+              const sourceEntry = layerId ? sourceMapRef.current.get(layerId) : null;
+              if (layerId && sourceEntry?.gpuSourceCanvas) {
+                if (sourceEntry.floatingSessionId) {
+                  wroteSharedSession = true;
+                } else {
+                  const owner = createLocalFloatingSelectionOwner({
+                    sourceImage: sourceEntry.beforeImage,
+                    selectionMask: selectionBefore.selectionMask,
+                    sourceBounds: current.sourceBounds,
+                  });
+                  const revision = useSelectionStore.getState().selectionMaskBuildId;
+                  upsertFloatingSelectionSession({
+                    layerId,
+                    sourceBounds: current.sourceBounds,
+                    mask: owner.mask,
+                    floatingCanvas: owner.floatingCanvas,
+                    offsetX: 0,
+                    offsetY: 0,
+                    ownerTool: 'transform',
+                    canvasWidth: sourceEntry.beforeImage.width,
+                    canvasHeight: sourceEntry.beforeImage.height,
+                    revision,
+                  });
+                  wroteSharedSession = true;
+                }
+              }
             }
-            if (!committed) {
-              notifyGpuFallback('gpu-transform-commit-fallback');
-              logGpuTransformDiag('FreeTransform', 'commitSession:gpu-fallback-to-cpu', {
-                layerId,
+            if (!wroteSharedSession) {
+              clearFloatingSelectionSession();
+            }
+            const restorePreviousTool = options?.restorePreviousTool ?? true;
+            const entryTool = (current.entryTool as ToolType | null) ?? prevToolRef.current;
+            clearSession();
+            markLayerDirty(current.targetLayerIds);
+            compositeAndRender();
+            if (restorePreviousTool && currentTool === 'transform' && entryTool) {
+              setTool(entryTool);
+            }
+            logGpuTransformDiag('FreeTransform', 'commitSession:success-noop-short-circuit', {
+              restorePreviousTool,
+              restoredTool: restorePreviousTool && currentTool === 'transform' ? entryTool : null,
+              ...buildGpuTransformSessionDiagPayload(current),
+            });
+            return true;
+          }
+
+          if (canUseGpuCommit && commitGpuTransform) {
+            const layerId = current.targetLayerIds[0];
+            if (layerId) {
+              const payload = resolveGpuTransformLayerPayload(current, layerId, 'commit');
+              const committed =
+                payload &&
+                (await commitGpuTransform({
+                  layerId,
+                  transform: payload.transform,
+                  baseLayerCanvas: payload.baseLayerCanvas,
+                  historyEntryId:
+                    sourceMapRef.current.get(layerId)?.transformHandoff?.historyEntryId,
+                  historySnapshotMode:
+                    sourceMapRef.current.get(layerId)?.transformHandoff?.historySnapshotMode,
+                  additionalAffectedRect: sourceMapRef.current.get(layerId)?.transformHandoff
+                    ? {
+                        left: sourceMapRef.current.get(layerId)!.transformHandoff!
+                          .originalSourceBounds.x,
+                        top: sourceMapRef.current.get(layerId)!.transformHandoff!
+                          .originalSourceBounds.y,
+                        right:
+                          sourceMapRef.current.get(layerId)!.transformHandoff!.originalSourceBounds
+                            .x +
+                          sourceMapRef.current.get(layerId)!.transformHandoff!.originalSourceBounds
+                            .width,
+                        bottom:
+                          sourceMapRef.current.get(layerId)!.transformHandoff!.originalSourceBounds
+                            .y +
+                          sourceMapRef.current.get(layerId)!.transformHandoff!.originalSourceBounds
+                            .height,
+                      }
+                    : undefined,
+                  borrowedSourceId: sourceMapRef.current.get(layerId)?.transformHandoff?.sourceId,
+                  finalizeHistoryEntry:
+                    !!sourceMapRef.current.get(layerId)?.transformHandoff?.historyEntryId,
+                }));
+              if (committed && payload) {
+                committedGpuTransform = payload.transform;
+              }
+              if (!committed && handoffEntry) {
+                if (
+                  renderFloatingSelectionSession &&
+                  !renderFloatingSelectionSession(handoffEntry)
+                ) {
+                  return false;
+                }
+                if (!restoreFloatingSelectionSession?.(handoffEntry)) return false;
+                clearSession();
+                return false;
+              }
+              if (!committed) {
+                notifyGpuFallback('gpu-transform-commit-fallback');
+                logGpuTransformDiag('FreeTransform', 'commitSession:gpu-fallback-to-cpu', {
+                  layerId,
+                  ...buildGpuTransformSessionDiagPayload(current),
+                });
+                applyPreviewCpu(current, 'commit', { precomputedWarpMesh: cpuCommitWarpMesh });
+              }
+            } else {
+              logGpuTransformDiag('FreeTransform', 'commitSession:cpu-commit', {
+                reason: 'missing-layer-id',
                 ...buildGpuTransformSessionDiagPayload(current),
               });
               applyPreviewCpu(current, 'commit', { precomputedWarpMesh: cpuCommitWarpMesh });
             }
+          } else if (handoffEntry) {
+            if (renderFloatingSelectionSession && !renderFloatingSelectionSession(handoffEntry)) {
+              return false;
+            }
+            if (!restoreFloatingSelectionSession?.(handoffEntry)) return false;
+            clearSession();
+            return false;
           } else {
             logGpuTransformDiag('FreeTransform', 'commitSession:cpu-commit', {
-              reason: 'missing-layer-id',
+              reason: canUseGpuCommit ? 'missing-gpu-commit-callback' : 'gpu-commit-unavailable',
               ...buildGpuTransformSessionDiagPayload(current),
             });
             applyPreviewCpu(current, 'commit', { precomputedWarpMesh: cpuCommitWarpMesh });
           }
-        } else if (handoffEntry) {
-          if (!restoreFloatingSelectionSession?.(handoffEntry)) return false;
-          renderFloatingSelectionSession?.(handoffEntry);
-          clearSession();
-          return false;
-        } else {
-          logGpuTransformDiag('FreeTransform', 'commitSession:cpu-commit', {
-            reason: canUseGpuCommit ? 'missing-gpu-commit-callback' : 'gpu-commit-unavailable',
-            ...buildGpuTransformSessionDiagPayload(current),
-          });
-          applyPreviewCpu(current, 'commit', { precomputedWarpMesh: cpuCommitWarpMesh });
-        }
 
-        const collectHistoryLayers = (): Array<{
-          layerId: string;
-          beforeImage: ImageData;
-          afterImage?: ImageData;
-        }> => {
-          const layersSnapshot: Array<{
+          const collectHistoryLayers = (): Array<{
             layerId: string;
             beforeImage: ImageData;
             afterImage?: ImageData;
-          }> = [];
-          for (const layerId of current.targetLayerIds) {
-            const sourceEntry = sourceMapRef.current.get(layerId);
-            const beforeImage = sourceEntry?.beforeImage;
-            const afterImage = renderer.getLayerImageData(layerId);
-            if (!beforeImage || !afterImage) continue;
-            layersSnapshot.push({ layerId, beforeImage, afterImage: cloneImageData(afterImage) });
-          }
-          return layersSnapshot;
-        };
+          }> => {
+            const layersSnapshot: Array<{
+              layerId: string;
+              beforeImage: ImageData;
+              afterImage?: ImageData;
+            }> = [];
+            for (const layerId of current.targetLayerIds) {
+              const sourceEntry = sourceMapRef.current.get(layerId);
+              const beforeImage = sourceEntry?.beforeImage;
+              const afterImage = renderer.getLayerImageData(layerId);
+              if (!beforeImage || !afterImage) continue;
+              layersSnapshot.push({ layerId, beforeImage, afterImage: cloneImageData(afterImage) });
+            }
+            return layersSnapshot;
+          };
 
-        let historyLayers = collectHistoryLayers();
-        const expectPixelMutation =
-          useWarp || !isIdentityQuadForBounds(current.quad, current.sourceBounds);
-        if (committedGpuTransform && expectPixelMutation && current.targetLayerIds.length === 1) {
-          const layerId = current.targetLayerIds[0];
-          const sourceEntry = layerId ? sourceMapRef.current.get(layerId) : null;
-          const committedLayer = layerId
-            ? historyLayers.find((entry) => entry.layerId === layerId)?.afterImage
-            : null;
-          const beforeImage = sourceEntry?.beforeImage;
-          if (
-            beforeImage &&
-            committedLayer &&
-            !hasAnyPixelDifference(beforeImage, committedLayer)
-          ) {
-            notifyGpuFallback('gpu-transform-commit-noop-fallback');
-            logGpuTransformDiag('FreeTransform', 'commitSession:gpu-noop-fallback-to-cpu', {
-              layerId,
+          let historyLayers = collectHistoryLayers();
+          const expectPixelMutation =
+            useWarp || !isIdentityQuadForBounds(current.quad, current.sourceBounds);
+          if (committedGpuTransform && expectPixelMutation && current.targetLayerIds.length === 1) {
+            const layerId = current.targetLayerIds[0];
+            const sourceEntry = layerId ? sourceMapRef.current.get(layerId) : null;
+            const committedLayer = layerId
+              ? historyLayers.find((entry) => entry.layerId === layerId)?.afterImage
+              : null;
+            const beforeImage = sourceEntry?.beforeImage;
+            if (
+              beforeImage &&
+              committedLayer &&
+              !hasAnyPixelDifference(beforeImage, committedLayer)
+            ) {
+              notifyGpuFallback('gpu-transform-commit-noop-fallback');
+              logGpuTransformDiag('FreeTransform', 'commitSession:gpu-noop-fallback-to-cpu', {
+                layerId,
+                ...buildGpuTransformSessionDiagPayload(current),
+              });
+              applyPreviewCpu(current, 'commit', { precomputedWarpMesh: cpuCommitWarpMesh });
+              committedGpuTransform = null;
+              historyLayers = collectHistoryLayers();
+            }
+          }
+          if (historyLayers.length <= 0) {
+            logGpuTransformDiag('FreeTransform', 'commitSession:fail', {
+              reason: 'no-history-layers',
               ...buildGpuTransformSessionDiagPayload(current),
             });
-            applyPreviewCpu(current, 'commit', { precomputedWarpMesh: cpuCommitWarpMesh });
-            committedGpuTransform = null;
-            historyLayers = collectHistoryLayers();
+            return false;
           }
-        }
-        if (historyLayers.length <= 0) {
-          logGpuTransformDiag('FreeTransform', 'commitSession:fail', {
-            reason: 'no-history-layers',
+
+          let selectionAfter: SelectionSnapshot | undefined;
+          if (current.selectionBefore?.hasSelection && current.selectionBefore.selectionMask) {
+            let transformedMask: ImageData | null = null;
+            if (committedGpuTransform && transformGpuSelectionMask) {
+              try {
+                transformedMask = transformGpuSelectionMask({
+                  selectionMask: current.selectionBefore.selectionMask,
+                  transform: committedGpuTransform,
+                });
+              } catch (error) {
+                notifyGpuFallback('gpu-transform-selection-mask', error);
+              }
+            }
+            if (!transformedMask) {
+              transformedMask = useWarp
+                ? transformSelectionMaskWarp({
+                    selectionMask: current.selectionBefore.selectionMask,
+                    sourceBounds: current.sourceBounds,
+                    warp: current.warp,
+                    subdivisionsX: 48,
+                    subdivisionsY: 48,
+                    precomputedMesh: cpuCommitWarpMesh,
+                  })
+                : transformSelectionMaskProjective({
+                    selectionMask: current.selectionBefore.selectionMask,
+                    sourceBounds: current.sourceBounds,
+                    quad: current.quad,
+                  });
+            }
+            const nextPath = traceMaskToPaths(transformedMask);
+            const nextBounds = maskBounds(transformedMask);
+            const hasSelection = nextPath.length > 0 && !!nextBounds;
+            const snapshot: SelectionSnapshot = {
+              hasSelection,
+              selectionMask: hasSelection ? transformedMask : null,
+              selectionMaskPending: false,
+              selectionPath: hasSelection ? (nextPath as SelectionPoint[][]) : [],
+              bounds: hasSelection ? nextBounds : null,
+            };
+            useSelectionStore.getState().applySnapshot(snapshot);
+            selectionAfter = snapshot;
+          }
+
+          if (
+            !handoffEntry &&
+            selectionAfter?.hasSelection &&
+            selectionAfter.selectionMask &&
+            current.targetLayerIds.length === 1
+          ) {
+            const layerId = current.targetLayerIds[0]!;
+            const committedLayer = historyLayers.find(
+              (entry) => entry.layerId === layerId
+            )?.afterImage;
+            if (committedLayer && selectionAfter.bounds) {
+              const owner = createLocalFloatingSelectionOwner({
+                sourceImage: committedLayer,
+                selectionMask: selectionAfter.selectionMask,
+                sourceBounds: selectionAfter.bounds,
+              });
+              upsertFloatingSelectionSession({
+                layerId,
+                sourceBounds: selectionAfter.bounds,
+                mask: owner.mask,
+                floatingCanvas: owner.floatingCanvas,
+                offsetX: 0,
+                offsetY: 0,
+                ownerTool: 'transform',
+                canvasWidth: committedLayer.width,
+                canvasHeight: committedLayer.height,
+                revision: useSelectionStore.getState().selectionMaskBuildId,
+              });
+            } else {
+              clearFloatingSelectionSession();
+            }
+          } else if (!handoffEntry) {
+            clearFloatingSelectionSession();
+          }
+
+          const historySelectionBefore = handoffEntry?.selectionBefore ?? current.selectionBefore;
+          pushTransform({
+            entryId: createHistoryEntryId('transform'),
+            layers: historyLayers,
+            selectionBefore: historySelectionBefore ?? undefined,
+            selectionAfter,
+          });
+          markDocumentDirty();
+
+          for (const layerId of current.targetLayerIds) {
+            updateThumbnail(layerId);
+          }
+
+          const restorePreviousTool = options?.restorePreviousTool ?? true;
+          const entryTool = (current.entryTool as ToolType | null) ?? prevToolRef.current;
+          if (handoffEntry) {
+            if (!releaseFloatingSelectionSession?.(handoffEntry)) return false;
+          }
+          clearSession();
+          if (restorePreviousTool && currentTool === 'transform' && entryTool) {
+            setTool(entryTool);
+          }
+          logGpuTransformDiag('FreeTransform', 'commitSession:success', {
+            restorePreviousTool,
+            restoredTool: restorePreviousTool && currentTool === 'transform' ? entryTool : null,
+            historyLayerCount: historyLayers.length,
             ...buildGpuTransformSessionDiagPayload(current),
+          });
+          return true;
+        } catch (error) {
+          const failedHandoff = Array.from(sourceMapRef.current.values()).find(
+            (entry) => entry.transformHandoff !== null
+          )?.transformHandoff;
+          if (failedHandoff) {
+            renderFloatingSelectionSession?.(failedHandoff);
+            restoreFloatingSelectionSession?.(failedHandoff);
+          }
+          notifyGpuFallback('gpu-transform-commit-exception', error);
+          logGpuTransformDiag('FreeTransform', 'commitSession:fail', {
+            reason: 'exception',
+            error: error instanceof Error ? error.message : String(error),
           });
           return false;
         }
-
-        let selectionAfter: SelectionSnapshot | undefined;
-        if (current.selectionBefore?.hasSelection && current.selectionBefore.selectionMask) {
-          let transformedMask: ImageData | null = null;
-          if (committedGpuTransform && transformGpuSelectionMask) {
-            try {
-              transformedMask = transformGpuSelectionMask({
-                selectionMask: current.selectionBefore.selectionMask,
-                transform: committedGpuTransform,
-              });
-            } catch (error) {
-              notifyGpuFallback('gpu-transform-selection-mask', error);
-            }
-          }
-          if (!transformedMask) {
-            transformedMask = useWarp
-              ? transformSelectionMaskWarp({
-                  selectionMask: current.selectionBefore.selectionMask,
-                  sourceBounds: current.sourceBounds,
-                  warp: current.warp,
-                  subdivisionsX: 48,
-                  subdivisionsY: 48,
-                  precomputedMesh: cpuCommitWarpMesh,
-                })
-              : transformSelectionMaskProjective({
-                  selectionMask: current.selectionBefore.selectionMask,
-                  sourceBounds: current.sourceBounds,
-                  quad: current.quad,
-                });
-          }
-          const nextPath = traceMaskToPaths(transformedMask);
-          const nextBounds = maskBounds(transformedMask);
-          const hasSelection = nextPath.length > 0 && !!nextBounds;
-          const snapshot: SelectionSnapshot = {
-            hasSelection,
-            selectionMask: hasSelection ? transformedMask : null,
-            selectionMaskPending: false,
-            selectionPath: hasSelection ? (nextPath as SelectionPoint[][]) : [],
-            bounds: hasSelection ? nextBounds : null,
-          };
-          useSelectionStore.getState().applySnapshot(snapshot);
-          selectionAfter = snapshot;
-        }
-
-        if (
-          !handoffEntry &&
-          selectionAfter?.hasSelection &&
-          selectionAfter.selectionMask &&
-          current.targetLayerIds.length === 1
-        ) {
-          const layerId = current.targetLayerIds[0]!;
-          const committedLayer = historyLayers.find(
-            (entry) => entry.layerId === layerId
-          )?.afterImage;
-          if (committedLayer && selectionAfter.bounds) {
-            const owner = createLocalFloatingSelectionOwner({
-              sourceImage: committedLayer,
-              selectionMask: selectionAfter.selectionMask,
-              sourceBounds: selectionAfter.bounds,
-            });
-            upsertFloatingSelectionSession({
-              layerId,
-              sourceBounds: selectionAfter.bounds,
-              mask: owner.mask,
-              floatingCanvas: owner.floatingCanvas,
-              offsetX: 0,
-              offsetY: 0,
-              ownerTool: 'transform',
-              canvasWidth: committedLayer.width,
-              canvasHeight: committedLayer.height,
-              revision: useSelectionStore.getState().selectionMaskBuildId,
-            });
-          } else {
-            clearFloatingSelectionSession();
-          }
-        } else if (!handoffEntry) {
-          clearFloatingSelectionSession();
-        }
-
-        const historySelectionBefore = handoffEntry?.selectionBefore ?? current.selectionBefore;
-        pushTransform({
-          entryId: createHistoryEntryId('transform'),
-          layers: historyLayers,
-          selectionBefore: historySelectionBefore ?? undefined,
-          selectionAfter,
-        });
-        markDocumentDirty();
-
-        for (const layerId of current.targetLayerIds) {
-          updateThumbnail(layerId);
-        }
-
-        const restorePreviousTool = options?.restorePreviousTool ?? true;
-        const entryTool = (current.entryTool as ToolType | null) ?? prevToolRef.current;
-        if (handoffEntry) {
-          if (!releaseFloatingSelectionSession?.(handoffEntry)) return false;
-        }
-        clearSession();
-        if (restorePreviousTool && currentTool === 'transform' && entryTool) {
-          setTool(entryTool);
-        }
-        logGpuTransformDiag('FreeTransform', 'commitSession:success', {
-          restorePreviousTool,
-          restoredTool: restorePreviousTool && currentTool === 'transform' ? entryTool : null,
-          historyLayerCount: historyLayers.length,
-          ...buildGpuTransformSessionDiagPayload(current),
-        });
-        return true;
       })();
       finalizePromiseRef.current = operation;
       const clearFinalizeGate = () => {
@@ -809,10 +833,10 @@ export function useFreeTransformSessionController({
           (entry) => entry.transformHandoff !== null
         )?.transformHandoff;
         if (handoff) {
-          if (!restoreFloatingSelectionSession?.(handoff)) return false;
           if (renderFloatingSelectionSession && !renderFloatingSelectionSession(handoff)) {
             return false;
           }
+          if (!restoreFloatingSelectionSession?.(handoff)) return false;
         }
       } else {
         restoreSource();
