@@ -606,13 +606,14 @@ export function Canvas() {
     onGpuTransformFallback: handleGpuTransformFallback,
     restoreFloatingSelectionSession: restoreFloatingSelectionTransformHandoff,
     releaseFloatingSelectionSession: (handoff) => {
-      releaseFloatingSelectionTransformHandoff(handoff);
+      if (!releaseFloatingSelectionTransformHandoff(handoff)) return false;
       if (handoff.sourceId) {
         moveGpuPreview.clearMoveSelectionGpuPreview([handoff.sourceId], 'transform-apply');
       }
       if (handoff.historyEntryId) {
         gpuStrokeHistoryStoreRef.current?.discardStroke(handoff.historyEntryId);
       }
+      return true;
     },
     renderFloatingSelectionSession: (handoff) => {
       if (!handoff.sourceId) return false;

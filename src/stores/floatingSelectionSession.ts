@@ -257,7 +257,39 @@ export function bindFloatingSelectionSession(
 }
 
 export function hasFloatingSelectionSession(): boolean {
-  return currentSession?.status === 'active' || moveSessionMachine.hasActiveFloating();
+  return (
+    currentSession?.status === 'active' ||
+    moveSessionMachine.hasActiveFloating() ||
+    moveSessionMachine.isTransferred()
+  );
+}
+
+export function transferFloatingSelectionSession(
+  sessionId: string,
+  token: string
+): Readonly<FloatingSelectionSession> | null {
+  const transferred = moveSessionMachine.transferToTransform(sessionId, token);
+  return transferred ? syncMoveProjectionCache(transferred) : null;
+}
+
+export function restoreTransferredFloatingSelectionSession(
+  sessionId: string,
+  token: string
+): boolean {
+  const restored = moveSessionMachine.restoreTransferred(sessionId, token);
+  if (restored) peekMoveProjection();
+  return restored;
+}
+
+export function releaseTransferredFloatingSelectionSession(
+  sessionId: string,
+  token: string
+): Readonly<FloatingSelectionSession> | null {
+  const session = peekMoveProjection();
+  if (!session || session.sessionId !== sessionId) return null;
+  if (!moveSessionMachine.closeTransferred(sessionId, token)) return null;
+  moveSessionProjectionCache = null;
+  return session;
 }
 
 export function finalizeFloatingSelectionSession(

@@ -1,7 +1,13 @@
 import type { SelectionSnapshot } from '@/stores/selection';
 import type { TransformBounds } from '@/types/transform';
 
-export type MoveSessionPhase = 'idle' | 'preparing' | 'floating' | 'dragging' | 'anchoring';
+export type MoveSessionPhase =
+  | 'idle'
+  | 'preparing'
+  | 'floating'
+  | 'dragging'
+  | 'transferred'
+  | 'anchoring';
 export type MoveSessionHistorySnapshotMode = 'gpu' | 'cpu';
 export type MoveSessionProjectionStatus = 'active' | 'finalizing' | 'closed';
 
@@ -51,6 +57,7 @@ type MoveSessionState =
   | { phase: 'preparing'; token: symbol; sessionId: string; layerId: string }
   | { phase: 'floating'; resources: MoveSessionResources }
   | { phase: 'dragging'; resources: MoveSessionResources }
+  | { phase: 'transferred'; resources: MoveSessionResources; token: string }
   | { phase: 'anchoring'; resources: MoveSessionResources; reason: string };
 
 function cloneOffset(offset: MoveSessionOffset): MoveSessionOffset {
@@ -175,6 +182,7 @@ export class MoveSessionMachine {
     if (this.state.phase === 'preparing') {
       throw new Error(`Cannot anchor move session while preparing (${reason})`);
     }
+    if (this.state.phase === 'transferred') return null;
     if (this.state.phase === 'anchoring') {
       return toProjection(this.state.resources, 'finalizing');
     }
@@ -193,6 +201,37 @@ export class MoveSessionMachine {
   closeFloating(sessionId: string): boolean {
     const resources = this.getResources();
     if (!resources || !this.hasActiveFloating() || resources.sessionId !== sessionId) {
+      return false;
+    }
+    this.state = { phase: 'idle' };
+    return true;
+  }
+
+  transferToTransform(sessionId: string, token: string): MoveSessionProjection | null {
+    if (this.state.phase !== 'floating' && this.state.phase !== 'dragging') return null;
+    if (this.state.resources.sessionId !== sessionId) return null;
+    this.state = { phase: 'transferred', resources: this.state.resources, token };
+    return toProjection(this.state.resources, 'active');
+  }
+
+  restoreTransferred(sessionId: string, token: string): boolean {
+    if (
+      this.state.phase !== 'transferred' ||
+      this.state.resources.sessionId !== sessionId ||
+      this.state.token !== token
+    ) {
+      return false;
+    }
+    this.state = { phase: 'floating', resources: this.state.resources };
+    return true;
+  }
+
+  closeTransferred(sessionId: string, token: string): boolean {
+    if (
+      this.state.phase !== 'transferred' ||
+      this.state.resources.sessionId !== sessionId ||
+      this.state.token !== token
+    ) {
       return false;
     }
     this.state = { phase: 'idle' };
@@ -232,11 +271,21 @@ export class MoveSessionMachine {
     if (this.state.phase === 'anchoring') {
       return toProjection(this.state.resources, 'finalizing');
     }
+    if (this.state.phase === 'transferred') {
+      return toProjection(this.state.resources, 'active');
+    }
     return null;
   }
 
   hasActiveFloating(): boolean {
     return this.state.phase === 'floating' || this.state.phase === 'dragging';
+  }
+
+  isTransferred(sessionId?: string): boolean {
+    return (
+      this.state.phase === 'transferred' &&
+      (sessionId === undefined || this.state.resources.sessionId === sessionId)
+    );
   }
 
   resetForTests(): void {
@@ -253,7 +302,8 @@ export class MoveSessionMachine {
     if (
       this.state.phase === 'floating' ||
       this.state.phase === 'dragging' ||
-      this.state.phase === 'anchoring'
+      this.state.phase === 'anchoring' ||
+      this.state.phase === 'transferred'
     ) {
       return this.state.resources;
     }

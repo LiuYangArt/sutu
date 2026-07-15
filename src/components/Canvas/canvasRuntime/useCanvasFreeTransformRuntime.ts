@@ -53,10 +53,12 @@ interface UseCanvasFreeTransformRuntimeParams {
     transform: GpuTransformRenderParams;
   }) => ImageData | null;
   onGpuTransformFallback: (reason: string, error?: unknown) => void;
-  restoreFloatingSelectionSession?: () => void;
+  restoreFloatingSelectionSession?: (
+    handoff: import('../moveTool/floatingSelectionTransformHandoff').FloatingSelectionTransformHandoff
+  ) => boolean;
   releaseFloatingSelectionSession?: (
     handoff: import('../moveTool/floatingSelectionTransformHandoff').FloatingSelectionTransformHandoff
-  ) => void;
+  ) => boolean;
   renderFloatingSelectionSession?: (
     handoff: import('../moveTool/floatingSelectionTransformHandoff').FloatingSelectionTransformHandoff
   ) => boolean;

@@ -19,6 +19,7 @@ import {
 } from '@/stores/floatingSelectionSession';
 import type { LayerRenderer } from '@/utils/layerRenderer';
 import type { FloatingSelectionTransformHandoff } from '../moveTool/floatingSelectionTransformHandoff';
+import { releaseFloatingSelectionTransformHandoff } from '../moveTool/floatingSelectionTransformHandoff';
 
 type MockedCanvasContext = CanvasRenderingContext2D | GPUCanvasContext | null;
 type RectBounds = { x: number; y: number; width: number; height: number };
@@ -310,9 +311,11 @@ function setupToolHarness(args: {
   clearGpuTransformPreview?: (sourceIds?: readonly string[]) => void;
   onGpuTransformFallback?: (reason: string, error?: unknown) => void;
   onBeforeCanvasMutation?: (reason?: string) => void;
-  restoreFloatingSelectionSession?: () => void;
+  restoreFloatingSelectionSession?: (
+    handoff: import('../moveTool/floatingSelectionTransformHandoff').FloatingSelectionTransformHandoff
+  ) => boolean;
   renderFloatingSelectionSession?: (handoff: FloatingSelectionTransformHandoff) => boolean;
-  releaseFloatingSelectionSession?: (handoff: FloatingSelectionTransformHandoff) => void;
+  releaseFloatingSelectionSession?: (handoff: FloatingSelectionTransformHandoff) => boolean;
 }) {
   let currentImage = args.image;
   const setTool = vi.fn();
@@ -944,9 +947,13 @@ describe('useFreeTransformTool', () => {
       revision: useSelectionStore.getState().selectionMaskBuildId,
       historyEntryId: 'move-history-cancel',
     });
-    const restore = vi.fn();
+    const restore = vi.fn(() => true);
     const render = vi.fn(() => true);
-    const release = vi.fn();
+    const release = vi.fn(
+      (
+        handoff: import('../moveTool/floatingSelectionTransformHandoff').FloatingSelectionTransformHandoff
+      ) => releaseFloatingSelectionTransformHandoff(handoff)
+    );
     const { result } = setupToolHarness({
       image,
       width: 16,
@@ -1007,7 +1014,9 @@ describe('useFreeTransformTool', () => {
       historyEntryId: 'move-history-apply',
     });
     const commitGpuTransform = vi.fn(async () => true);
-    const release = vi.fn();
+    const release = vi.fn((handoff: FloatingSelectionTransformHandoff) =>
+      releaseFloatingSelectionTransformHandoff(handoff)
+    );
     const { result } = setupToolHarness({
       image,
       width: 16,
@@ -1040,6 +1049,39 @@ describe('useFreeTransformTool', () => {
     expect(peekFloatingSelectionSession()).toBeNull();
     expect(useHistoryStore.getState().undoStack).toHaveLength(1);
     expect(useHistoryStore.getState().undoStack[0]?.type).toBe('transform');
+  });
+
+  it('coalesces concurrent apply calls into one GPU commit', async () => {
+    const image = createPatternImage(32, 32);
+    let finishCommit: ((value: boolean) => void) | null = null;
+    const commitGpuTransform = vi.fn(
+      () => new Promise<boolean>((resolve) => (finishCommit = resolve))
+    );
+    const { result } = setupToolHarness({
+      image,
+      width: 32,
+      height: 32,
+      gpuTransformPipelineV1Enabled: true,
+      renderGpuTransformPreview: vi.fn(() => true),
+      commitGpuTransform,
+      clearGpuTransformPreview: vi.fn(),
+    });
+    act(() => {
+      expect(result.current.openSession()).toBe(true);
+      result.current.updateProperties({ x: 2 });
+    });
+    let first!: Promise<boolean>;
+    let second!: Promise<boolean>;
+    act(() => {
+      first = result.current.commitSession({ restorePreviousTool: false });
+      second = result.current.commitSession({ restorePreviousTool: false });
+    });
+    expect(second).toBe(first);
+    expect(result.current.cancelSession({ restorePreviousTool: false })).toBe(false);
+    await act(async () => finishCommit?.(true));
+    await expect(first).resolves.toBe(true);
+    expect(commitGpuTransform).toHaveBeenCalledTimes(1);
+    expect(useHistoryStore.getState().undoStack).toHaveLength(1);
   });
 
   it('writes shared floating session after transform commit with selection', async () => {

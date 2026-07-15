@@ -106,4 +106,15 @@ describe('MoveSessionMachine', () => {
     expect(machine.closeAnchored('move-1')).toBe(true);
     expect(machine.anchorIfActive('after-close')).toBeNull();
   });
+
+  it('requires the exact transfer token and ignores stale finalizers', () => {
+    machine.upsertFloating(createResources());
+    expect(machine.transferToTransform('move-1', 'token-new')).toBeTruthy();
+    expect(machine.beginAnchoring('mutation-guard')).toBeNull();
+    expect(machine.restoreTransferred('move-1', 'token-old')).toBe(false);
+    expect(machine.closeTransferred('move-1', 'token-old')).toBe(false);
+    expect(machine.getPhase()).toBe('transferred');
+    expect(machine.restoreTransferred('move-1', 'token-new')).toBe(true);
+    expect(machine.getPhase()).toBe('floating');
+  });
 });

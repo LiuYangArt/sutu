@@ -1,13 +1,16 @@
 import type { SelectionSnapshot } from '@/stores/selection';
 import {
   bindFloatingSelectionSession,
-  closeTransferredFloatingSelectionSession,
   peekFloatingSelectionSession,
+  releaseTransferredFloatingSelectionSession,
+  restoreTransferredFloatingSelectionSession,
+  transferFloatingSelectionSession,
   type FloatingSelectionSession,
 } from '@/stores/floatingSelectionSession';
 import type { TransformBounds } from '@/types/transform';
 
 export interface FloatingSelectionTransformHandoff {
+  readonly token: string;
   readonly sessionId: string;
   readonly layerId: string;
   readonly originalSourceBounds: TransformBounds;
@@ -30,9 +33,11 @@ export interface FloatingSelectionTransformHandoff {
 
 function toHandoff(
   session: Readonly<FloatingSelectionSession>,
-  selectionAtEntry: SelectionSnapshot
+  selectionAtEntry: SelectionSnapshot,
+  token: string
 ): FloatingSelectionTransformHandoff {
   return {
+    token,
     sessionId: session.sessionId,
     layerId: session.layerId,
     originalSourceBounds: session.sourceBounds,
@@ -71,7 +76,9 @@ export function beginFloatingSelectionTransformHandoff(
     revision: handle.revision,
   });
   if (!bound || bound.ownerTool !== 'move') return null;
-  return toHandoff(bound, selectionAtEntry);
+  const token = `transform-handoff-${crypto.randomUUID()}`;
+  const transferred = transferFloatingSelectionSession(bound.sessionId, token);
+  return transferred ? toHandoff(transferred, selectionAtEntry, token) : null;
 }
 
 export function isFloatingSelectionTransformHandoffActive(
@@ -90,21 +97,14 @@ export function isFloatingSelectionTransformHandoffActive(
   );
 }
 
-export function restoreFloatingSelectionTransformHandoff(): void {
-  const current = peekFloatingSelectionSession();
-  if (!current || current.ownerTool !== 'move' || current.status !== 'active') return;
-  bindFloatingSelectionSession({
-    sessionId: current.sessionId,
-    layerId: current.layerId,
-    revision: current.revision,
-  });
+export function restoreFloatingSelectionTransformHandoff(
+  handoff: FloatingSelectionTransformHandoff
+): boolean {
+  return restoreTransferredFloatingSelectionSession(handoff.sessionId, handoff.token);
 }
 
 export function releaseFloatingSelectionTransformHandoff(
   handoff: FloatingSelectionTransformHandoff
-): void {
-  if (!isFloatingSelectionTransformHandoffActive(handoff)) {
-    throw new Error(`Cannot release stale floating transform handoff ${handoff.sessionId}`);
-  }
-  closeTransferredFloatingSelectionSession(handoff.sessionId);
+): boolean {
+  return !!releaseTransferredFloatingSelectionSession(handoff.sessionId, handoff.token);
 }
