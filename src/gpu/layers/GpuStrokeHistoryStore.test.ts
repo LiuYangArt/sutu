@@ -290,6 +290,37 @@ describe('GpuStrokeHistoryStore', () => {
     expect(intermediateAfter?.destroy).toHaveBeenCalledTimes(1);
     expect(store.apply('entry-overwrite-after', 'redo')?.tiles[0]?.texture).toBe(textures[2]);
   });
+  it('can overwrite a committed move after snapshot with the final transform tile', () => {
+    ensureGpuTextureUsageGlobal();
+    const { device, textures } = createMockDevice();
+    const encoder = createMockEncoder();
+    const layerTexture = createMockTexture() as unknown as GPUTexture;
+    const store = new GpuStrokeHistoryStore({
+      device,
+      tileSize: 16,
+      layerFormat: 'rgba8unorm',
+      budgetBytes: 4096,
+    });
+    store.beginStroke('move-transform', 'layer-1');
+    store.captureBeforeTile('move-transform', encoder, 'layer-1', { x: 0, y: 0 }, layerTexture);
+    store.captureAfterTile('move-transform', encoder, 'layer-1', { x: 0, y: 0 }, layerTexture);
+    store.finalizeStroke('move-transform');
+    const moveAfter = textures[1];
+
+    expect(
+      store.overwriteCommittedAfterTile(
+        'move-transform',
+        encoder,
+        'layer-1',
+        { x: 0, y: 0 },
+        layerTexture
+      )
+    ).toBe(true);
+
+    expect(moveAfter?.destroy).toHaveBeenCalledTimes(1);
+    expect(store.apply('move-transform', 'undo')?.tiles[0]?.texture).toBe(textures[0]);
+    expect(store.apply('move-transform', 'redo')?.tiles[0]?.texture).toBe(textures[2]);
+  });
   it('evicts committed entries from oldest to newest when undo history is pruned', () => {
     ensureGpuTextureUsageGlobal();
     const { device, textures } = createMockDevice();

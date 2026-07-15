@@ -1040,6 +1040,7 @@ describe('useFreeTransformTool', () => {
 
   it('commits a handed-off move as one transform history entry and releases ownership', async () => {
     const image = createOpaqueRectImage(16, 16, { x: 2, y: 2, width: 6, height: 6 });
+    const beforeMoveImage = createOpaqueRectImage(16, 16, { x: 1, y: 1, width: 4, height: 4 });
     applyRectSelectionSnapshot({
       width: 16,
       height: 16,
@@ -1056,14 +1057,17 @@ describe('useFreeTransformTool', () => {
       sourceBounds: { x: 2, y: 2, width: 6, height: 6 },
       mask: new ImageData(6, 6),
       floatingCanvas,
+      sourceId: 'move-source-apply',
       offsetX: 3,
       offsetY: 1,
       canvasWidth: 16,
       canvasHeight: 16,
       revision: useSelectionStore.getState().selectionMaskBuildId,
       historyEntryId: 'move-history-apply',
+      historySnapshotMode: 'gpu',
     });
     const commitGpuTransform = vi.fn(async () => true);
+    const selectionMaskAtEntry = useSelectionStore.getState().selectionMask;
     const release = vi.fn((handoff: FloatingSelectionTransformHandoff) =>
       releaseFloatingSelectionTransformHandoff(handoff)
     );
@@ -1091,7 +1095,8 @@ describe('useFreeTransformTool', () => {
     expect(commitGpuTransform).toHaveBeenCalledWith(
       expect.objectContaining({
         historyEntryId: 'move-history-apply',
-        borrowedSourceId: null,
+        borrowedSourceId: 'move-source-apply',
+        selectionMask: selectionMaskAtEntry,
         finalizeHistoryEntry: true,
       })
     );
@@ -1101,7 +1106,13 @@ describe('useFreeTransformTool', () => {
     expect(useHistoryStore.getState().undoStack[0]?.type).toBe('transform');
     expect(useHistoryStore.getState().undoStack[0]).toMatchObject({
       entryId: 'move-history-apply',
+      snapshotMode: 'gpu',
     });
+    const historyEntry = useHistoryStore.getState().undoStack[0];
+    expect(historyEntry?.type).toBe('transform');
+    if (historyEntry?.type === 'transform') {
+      expect(historyEntry.layers[0]?.beforeImage.data).not.toEqual(beforeMoveImage.data);
+    }
   });
 
   it('restores a sourceId-null handoff when GPU commit fails without CPU splitting', async () => {

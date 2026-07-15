@@ -242,6 +242,37 @@ export class GpuStrokeHistoryStore {
     return true;
   }
 
+  overwriteCommittedAfterTile(
+    entryId: string,
+    encoder: GPUCommandEncoder,
+    layerId: string,
+    coord: TileCoord,
+    sourceTexture: GPUTexture | null
+  ): boolean {
+    const entry = this.committedEntries.get(entryId);
+    if (!entry || entry.layerId !== layerId) return false;
+    const pair = entry.tiles.get(coordKey(coord));
+    if (!pair?.beforeCaptured) return false;
+    if (pair.afterTexture) {
+      pair.afterTexture.destroy();
+      this.usedBytes = Math.max(0, this.usedBytes - this.bytesPerTileSnapshot);
+    }
+    pair.afterCaptured = true;
+    pair.afterTexture = null;
+    if (sourceTexture) {
+      const snapshotTexture = this.createSnapshotTexture('History Committed After Snapshot');
+      encoder.copyTextureToTexture({ texture: sourceTexture }, { texture: snapshotTexture }, [
+        this.tileSize,
+        this.tileSize,
+        1,
+      ]);
+      pair.afterTexture = snapshotTexture;
+      this.usedBytes += this.bytesPerTileSnapshot;
+    }
+    this.captureAfterCount += 1;
+    return true;
+  }
+
   captureBeforeSnapshot(params: {
     entryId: string;
     layerId: string;

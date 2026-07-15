@@ -225,6 +225,20 @@ export function useLayerHistoryNavigation({
           break;
         }
         case 'transform': {
+          const gpuLayer = entry.layers.length === 1 ? entry.layers[0] : null;
+          const gpuApplied =
+            entry.snapshotMode === 'gpu' &&
+            !!gpuLayer &&
+            (await applyGpuStrokeHistory?.(entry.entryId, 'undo', gpuLayer.layerId));
+          if (gpuApplied && gpuLayer) {
+            if (entry.selectionBefore) {
+              entry.selectionAfter = useSelectionStore.getState().createSnapshot();
+              applySelectionSnapshot('undo', entry.selectionBefore);
+            }
+            renderStableFrame('undo');
+            queueThumbnail('undo', gpuLayer.layerId);
+            break;
+          }
           const restoredLayerIds: string[] = [];
           for (const layer of entry.layers) {
             if (!layers.some((candidate) => candidate.id === layer.layerId)) continue;
@@ -525,6 +539,19 @@ export function useLayerHistoryNavigation({
         break;
       }
       case 'transform': {
+        const gpuLayer = entry.layers.length === 1 ? entry.layers[0] : null;
+        const gpuApplied =
+          entry.snapshotMode === 'gpu' &&
+          !!gpuLayer &&
+          (await applyGpuStrokeHistory?.(entry.entryId, 'redo', gpuLayer.layerId));
+        if (gpuApplied && gpuLayer) {
+          if (entry.selectionAfter) {
+            applySelectionSnapshot('redo', entry.selectionAfter);
+          }
+          renderStableFrame('redo');
+          queueThumbnail('redo', gpuLayer.layerId);
+          break;
+        }
         const appliedLayerIds: string[] = [];
         for (const layer of entry.layers) {
           if (!layers.some((candidate) => candidate.id === layer.layerId)) continue;

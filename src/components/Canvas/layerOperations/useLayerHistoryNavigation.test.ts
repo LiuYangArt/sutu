@@ -88,6 +88,41 @@ describe('useLayerHistoryNavigation GPU history', () => {
     flushHistoryThumbnailTasksForTest();
     expect(updateThumbnail).toHaveBeenCalledWith(layer.id);
   });
+
+  it('applies a combined move-transform GPU history entry for undo', async () => {
+    const before = selectionAt(1);
+    const after = selectionAt(5);
+    useHistoryStore.getState().pushTransform({
+      entryId: 'move-transform-1',
+      snapshotMode: 'gpu',
+      layers: [{ layerId: layer.id, beforeImage: new ImageData(1, 1) }],
+      selectionBefore: before,
+      selectionAfter: after,
+    });
+    useSelectionStore.getState().applySnapshot(after);
+
+    const renderer = createRenderer();
+    const applyGpuStrokeHistory = vi.fn().mockResolvedValue(true);
+    const { result } = renderHook(() =>
+      useLayerHistoryNavigation({
+        undo: useHistoryStore.getState().undo,
+        redo: useHistoryStore.getState().redo,
+        layers: [layer],
+        layerRendererRef: { current: renderer } as never,
+        applyGpuStrokeHistory,
+        markLayerDirty: vi.fn(),
+        compositeAndRender: vi.fn(),
+        updateThumbnail: vi.fn(),
+        updateThumbnailWithSize: vi.fn(),
+      })
+    );
+
+    await act(async () => result.current.jumpToHistoryIndex(-1));
+
+    expect(applyGpuStrokeHistory).toHaveBeenCalledWith('move-transform-1', 'undo', layer.id);
+    expect(renderer.setLayerImageData).not.toHaveBeenCalled();
+    expect(useSelectionStore.getState().bounds).toEqual(before.bounds);
+  });
   it('preserves a rejected GPU undo entry and selection when no CPU snapshot can restore pixels', async () => {
     const before = selectionAt(1);
     const after = selectionAt(5);

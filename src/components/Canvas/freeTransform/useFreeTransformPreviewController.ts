@@ -29,8 +29,12 @@ import type { TransformHandleKind } from '../transformMath';
 const HARD_RECT_PROJECTIVE_SOURCE_EDGE_PADDING_PX = 0.5;
 const HARD_RECT_WARP_SOURCE_EDGE_PADDING_PX = 0.75;
 
-export function resolveFreeTransformGpuSourceId(sessionId: string, layerId: string): string {
-  return `${sessionId}:${layerId}`;
+export function resolveFreeTransformGpuSourceId(
+  sessionId: string,
+  layerId: string,
+  borrowedSourceId?: string | null
+): string {
+  return borrowedSourceId ?? `${sessionId}:${layerId}`;
 }
 
 interface UseFreeTransformPreviewControllerParams {
@@ -57,6 +61,7 @@ interface UseFreeTransformPreviewControllerParams {
   renderGpuTransformPreview?: (params: {
     activeLayerId: string | null;
     transforms: GpuTransformRenderParams[];
+    selectionMask?: ImageData | null;
   }) => boolean;
   commitGpuTransform?: (params: {
     layerId: string;
@@ -222,12 +227,14 @@ export function useFreeTransformPreviewController({
 
       const hasSelectionSource =
         !!target.selectionBefore?.hasSelection && !!sourceEntry.gpuSourceCanvas;
+      const borrowedMoveSourceId = sourceEntry.transformHandoff?.sourceId ?? null;
       const useWarp = shouldUseWarpRender(target);
       const previewMaxSubdivisions =
         quality === 'preview' && useWarp
           ? (warpPreviewMaxSubdivisionsRef.current ?? undefined)
           : undefined;
-      const useSelectionMask = !!target.selectionBefore?.hasSelection && !hasSelectionSource;
+      const useSelectionMask =
+        !!target.selectionBefore?.hasSelection && (!hasSelectionSource || !!borrowedMoveSourceId);
       const clampSourceSamplingToBounds =
         !hasSelectionSource || target.selectionProfile === 'hard-rect';
       const sourceEdgePaddingPx = clampSourceSamplingToBounds
@@ -276,9 +283,13 @@ export function useFreeTransformPreviewController({
         }
       }
 
-      // A move session's cached GPU source is captured before the lasso mask is applied.
-      // Upload the already-masked floating canvas under the transform session instead.
-      const sourceId = resolveFreeTransformGpuSourceId(target.sessionId, layerId);
+      // Preserve the move source/history identity across the handoff. The active
+      // selection mask is uploaded separately before preview and commit rendering.
+      const sourceId = resolveFreeTransformGpuSourceId(
+        target.sessionId,
+        layerId,
+        borrowedMoveSourceId
+      );
       gpuTransformSourceIdsRef.current.add(sourceId);
       const transform = useWarp
         ? buildWarpGpuTransformParams({
@@ -322,6 +333,9 @@ export function useFreeTransformPreviewController({
       }
       if (sourceEntry.gpuBaseCanvas) {
         transform.baseLayerCanvas = sourceEntry.gpuBaseCanvas;
+      }
+      if (borrowedMoveSourceId) {
+        transform.sampleSelectionMaskAtSource = true;
       }
       transform.preserveExistingBase = preserveExistingBase;
       logGpuTransformDiag('FreeTransform', 'resolveGpuTransformLayerPayload:success', {
@@ -377,6 +391,7 @@ export function useFreeTransformPreviewController({
         const rendered = renderGpuTransformPreview({
           activeLayerId: target.targetLayerIds[0] ?? null,
           transforms,
+          selectionMask: target.selectionBefore?.selectionMask ?? null,
         });
         if (!rendered) {
           notifyGpuFallback('gpu-transform-preview-render');

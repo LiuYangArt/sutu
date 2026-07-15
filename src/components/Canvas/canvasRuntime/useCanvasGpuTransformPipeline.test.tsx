@@ -67,6 +67,72 @@ describe('useCanvasGpuTransformPipeline', () => {
     resetCanvasDirtyTiles();
   });
 
+  it('uploads the active selection mask before rendering a handed-off transform preview', () => {
+    const canvas = createCanvas(64, 64);
+    const selectionMask = new ImageData(64, 64);
+    const setSelectionMask = vi.fn();
+    const renderLayerStackFrameWithTransformPreview = vi.fn();
+    const gpuRenderer = {
+      setSelectionMask,
+      syncLayerTilesFromCanvas: vi.fn(),
+      syncLayerFromCanvas: vi.fn(),
+      renderLayerStackFrameWithTransformPreview,
+      releaseTransformSources: vi.fn(),
+      transformSelectionMask: vi.fn(),
+    } as unknown as GpuCanvasRenderer;
+    const layerRenderer = {
+      getLayer: vi.fn(() => ({ canvas, ctx: canvas.getContext('2d') })),
+    } as unknown as LayerRenderer;
+    const { result } = renderHook(() =>
+      useCanvasGpuTransformPipeline({
+        width: 64,
+        height: 64,
+        layers: [createLayer('active')],
+        gpuDisplayActive: true,
+        gpuTransformPipelineV1Enabled: true,
+        canvasRef: { current: canvas } as RefObject<HTMLCanvasElement | null>,
+        layerRendererRef: { current: layerRenderer } as RefObject<LayerRenderer | null>,
+        gpuRendererRef: { current: gpuRenderer } as RefObject<GpuCanvasRenderer | null>,
+        gpuStrokeHistoryStoreRef: { current: null },
+        activeGpuTransformPreviewRef: { current: null } as MutableRefObject<null>,
+        gpuCanvasClearedForCpuRef: { current: false },
+        gpuTransformMetricsRef: {
+          current: {
+            previewFrames: 0,
+            previewTotalMs: 0,
+            commitCount: 0,
+            commitTotalMs: 0,
+            fallbackCount: 0,
+            lastFallbackReason: null,
+          },
+        },
+        getVisibleGpuRenderableLayers: () => [
+          { id: 'active', visible: true, opacity: 1, blendMode: 'normal', revision: 1 },
+        ],
+        resolveGpuTilingPreviewEnabled: () => false,
+        tilingPreviewLayout: 'tileXY' as TilingPreviewLayout,
+        markLayerDirty: vi.fn(),
+        compositeAndRender: vi.fn(),
+      })
+    );
+
+    const transform = createTransform(canvas, canvas);
+    transform.preserveExistingBase = true;
+    transform.useSelectionMask = true;
+    expect(
+      result.current.renderGpuTransformPreview({
+        activeLayerId: 'active',
+        transforms: [transform],
+        selectionMask,
+      })
+    ).toBe(true);
+    expect(setSelectionMask).toHaveBeenCalledWith(selectionMask);
+    expect(setSelectionMask.mock.invocationCallOrder[0]).toBeLessThan(
+      renderLayerStackFrameWithTransformPreview.mock.invocationCallOrder[0] ??
+        Number.MAX_SAFE_INTEGER
+    );
+  });
+
   it('reads back and tracks source-only base tiles after transform commit', async () => {
     const sourceCanvas = createCanvas(1024, 512);
     const baseLayerCanvas = createCanvas(1536, 512);
@@ -79,6 +145,7 @@ describe('useCanvasGpuTransformPipeline', () => {
     const compositeAndRender = vi.fn();
 
     const gpuRenderer = {
+      setSelectionMask: vi.fn(),
       syncLayerTilesFromCanvas,
       syncLayerFromCanvas: vi.fn(),
       commitTransform,
@@ -192,6 +259,7 @@ describe('useCanvasGpuTransformPipeline', () => {
     const finalizeStroke = vi.fn();
     const historyStore = { finalizeStroke };
     const gpuRenderer = {
+      setSelectionMask: vi.fn(),
       syncLayerTilesFromCanvas: vi.fn(),
       syncLayerFromCanvas: vi.fn(),
       commitTransform: vi.fn(() => [{ x: 2, y: 0 }]),
@@ -267,6 +335,7 @@ describe('useCanvasGpuTransformPipeline', () => {
     const captureLayerHistoryTiles = vi.fn(() => []);
     const finalizeStroke = vi.fn();
     const gpuRenderer = {
+      setSelectionMask: vi.fn(),
       syncLayerTilesFromCanvas: vi.fn(),
       syncLayerFromCanvas: vi.fn(),
       commitTransform: vi.fn(() => [{ x: 0, y: 0 }]),

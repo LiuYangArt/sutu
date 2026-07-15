@@ -18,6 +18,7 @@ export function captureLayerHistoryTiles(
     historyStore: GpuStrokeHistoryStore;
     phase: 'before' | 'after';
     overwrite?: boolean;
+    committedEntry?: boolean;
     tiles?: readonly TileCoord[];
   }
 ): TileCoord[] {
@@ -32,6 +33,14 @@ export function captureLayerHistoryTiles(
     const texture = ctx.layerStore.getTile(params.layerId, coord)?.texture ?? null;
     if (params.phase === 'before') {
       params.historyStore.captureBeforeTile(
+        params.entryId,
+        encoder,
+        params.layerId,
+        coord,
+        texture
+      );
+    } else if (params.committedEntry) {
+      params.historyStore.overwriteCommittedAfterTile(
         params.entryId,
         encoder,
         params.layerId,

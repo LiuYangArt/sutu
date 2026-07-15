@@ -41,6 +41,7 @@ export interface OpenSessionOptions {
 export interface FreeTransformGpuPreviewPayload {
   activeLayerId: string | null;
   transforms: GpuTransformRenderParams[];
+  selectionMask?: ImageData | null;
 }
 
 export interface FreeTransformGpuCommitPayload {
@@ -52,4 +53,5 @@ export interface FreeTransformGpuCommitPayload {
   additionalAffectedRect?: GpuTransformRenderParams['dirtyRect'];
   borrowedSourceId?: string | null;
   finalizeHistoryEntry?: boolean;
+  selectionMask?: ImageData | null;
 }

@@ -610,9 +610,6 @@ export function Canvas() {
       if (handoff.sourceId) {
         moveGpuPreview.clearMoveSelectionGpuPreview([handoff.sourceId], 'transform-apply');
       }
-      if (handoff.historyEntryId) {
-        gpuStrokeHistoryStoreRef.current?.discardStroke(handoff.historyEntryId);
-      }
       return true;
     },
     renderFloatingSelectionSession: (handoff) => {

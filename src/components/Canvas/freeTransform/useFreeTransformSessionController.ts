@@ -558,6 +558,7 @@ export function useFreeTransformSessionController({
                       }
                     : undefined,
                   borrowedSourceId: sourceMapRef.current.get(layerId)?.transformHandoff?.sourceId,
+                  selectionMask: current.selectionBefore?.selectionMask ?? null,
                   finalizeHistoryEntry:
                     !!sourceMapRef.current.get(layerId)?.transformHandoff?.historyEntryId,
                 }));
@@ -737,8 +738,15 @@ export function useFreeTransformSessionController({
           }
 
           const historySelectionBefore = handoffEntry?.selectionBefore ?? current.selectionBefore;
+          if (handoffEntry?.cpuBeforeImage && historyLayers.length === 1) {
+            historyLayers[0] = {
+              ...historyLayers[0]!,
+              beforeImage: cloneImageData(handoffEntry.cpuBeforeImage),
+            };
+          }
           pushTransform({
             entryId: handoffEntry?.historyEntryId ?? createHistoryEntryId('transform'),
+            snapshotMode: handoffEntry?.historySnapshotMode,
             layers: historyLayers,
             selectionBefore: historySelectionBefore ?? undefined,
             selectionAfter,

@@ -195,6 +195,7 @@ export function useCanvasGpuTransformPipeline({
       }
       const startMs = performance.now();
       try {
+        gpuRenderer.setSelectionMask(payload.selectionMask ?? null);
         const visibleGpuLayers = getVisibleGpuRenderableLayers();
         for (const visibleLayer of visibleGpuLayers) {
           if (visibleLayer.id === transform.layerId) {
@@ -312,6 +313,7 @@ export function useCanvasGpuTransformPipeline({
       }
       const startMs = performance.now();
       try {
+        gpuRenderer.setSelectionMask(params.selectionMask ?? null);
         const visibleGpuLayers = getVisibleGpuRenderableLayers();
         const transformTiles = resolveTransformDirtyTiles(
           params.transform.dirtyRect,
@@ -370,6 +372,7 @@ export function useCanvasGpuTransformPipeline({
               params.transform.dirtyRect ?? { left: 0, top: 0, right: width, bottom: height },
             historyStore,
             phase: 'after',
+            committedEntry: true,
             tiles: affectedTiles,
           });
           historyStore.finalizeStroke(params.historyEntryId);

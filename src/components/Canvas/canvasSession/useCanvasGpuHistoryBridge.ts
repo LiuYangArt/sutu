@@ -13,12 +13,12 @@ import {
 import { useHistoryStore, type HistoryEntry } from '@/stores/history';
 import type { LayerRenderer } from '@/utils/layerRenderer';
 
-function collectLiveGpuHistoryEntries(
+export function collectLiveGpuHistoryEntries(
   entries: readonly HistoryEntry[],
   liveIds: Set<string>
 ): void {
   for (const entry of entries) {
-    if (entry.type !== 'stroke') continue;
+    if (entry.type !== 'stroke' && entry.type !== 'transform') continue;
     if (entry.snapshotMode !== 'gpu') continue;
     if (!entry.entryId) continue;
     liveIds.add(entry.entryId);

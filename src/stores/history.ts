@@ -48,6 +48,7 @@ export interface TransformLayerSnapshot {
 export interface TransformEntry {
   type: 'transform';
   entryId: string;
+  snapshotMode?: StrokeSnapshotMode;
   layers: TransformLayerSnapshot[];
   selectionBefore?: SelectionSnapshot;
   selectionAfter?: SelectionSnapshot;
@@ -195,6 +196,7 @@ interface HistoryState {
   // Push free transform operation (single document history entry)
   pushTransform: (params: {
     entryId: string;
+    snapshotMode?: StrokeSnapshotMode;
     layers: TransformLayerSnapshot[];
     selectionBefore?: SelectionSnapshot;
     selectionAfter?: SelectionSnapshot;
@@ -479,11 +481,12 @@ export const useHistoryStore = create<HistoryState>((set, get) => {
       });
     },
 
-    pushTransform: ({ entryId, layers, selectionBefore, selectionAfter }) => {
+    pushTransform: ({ entryId, snapshotMode, layers, selectionBefore, selectionAfter }) => {
       if (layers.length <= 0) return;
       pushEntry({
         type: 'transform',
         entryId,
+        snapshotMode,
         layers: layers.map(cloneTransformLayerSnapshot),
         selectionBefore,
         selectionAfter,
