@@ -432,6 +432,7 @@ export function useFreeTransformSessionController({
     (options?: { restorePreviousTool?: boolean }): Promise<boolean> => {
       if (finalizePromiseRef.current) return finalizePromiseRef.current;
       const operation = (async (): Promise<boolean> => {
+        let reachedCommitPoint = false;
         try {
           const current = sessionRef.current;
           const renderer = layerRendererRef.current;
@@ -743,6 +744,7 @@ export function useFreeTransformSessionController({
             selectionAfter,
           });
           markDocumentDirty();
+          reachedCommitPoint = true;
 
           for (const layerId of current.targetLayerIds) {
             updateThumbnail(layerId);
@@ -751,7 +753,7 @@ export function useFreeTransformSessionController({
           const restorePreviousTool = options?.restorePreviousTool ?? true;
           const entryTool = (current.entryTool as ToolType | null) ?? prevToolRef.current;
           if (handoffEntry) {
-            if (!releaseFloatingSelectionSession?.(handoffEntry)) return false;
+            releaseFloatingSelectionSession?.(handoffEntry);
           }
           clearSession();
           if (restorePreviousTool && currentTool === 'transform' && entryTool) {
@@ -768,7 +770,7 @@ export function useFreeTransformSessionController({
           const failedHandoff = Array.from(sourceMapRef.current.values()).find(
             (entry) => entry.transformHandoff !== null
           )?.transformHandoff;
-          if (failedHandoff) {
+          if (failedHandoff && !reachedCommitPoint) {
             renderFloatingSelectionSession?.(failedHandoff);
             restoreFloatingSelectionSession?.(failedHandoff);
           }
@@ -777,6 +779,10 @@ export function useFreeTransformSessionController({
             reason: 'exception',
             error: error instanceof Error ? error.message : String(error),
           });
+          if (reachedCommitPoint) {
+            clearSession();
+            return true;
+          }
           return false;
         }
       })();

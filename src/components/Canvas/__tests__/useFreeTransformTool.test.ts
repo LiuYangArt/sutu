@@ -1113,6 +1113,64 @@ describe('useFreeTransformTool', () => {
     expect(useHistoryStore.getState().undoStack).toHaveLength(0);
   });
 
+  it('does not restore or retry after cleanup fails beyond the commit point', async () => {
+    const image = createOpaqueRectImage(16, 16, { x: 2, y: 2, width: 6, height: 6 });
+    applyRectSelectionSnapshot({
+      width: 16,
+      height: 16,
+      bounds: { x: 2, y: 2, width: 6, height: 6 },
+      softEdge: false,
+    });
+    const floatingCanvas = document.createElement('canvas');
+    floatingCanvas.width = 6;
+    floatingCanvas.height = 6;
+    upsertFloatingSelectionSession({
+      sessionId: 'post-commit-cleanup',
+      layerId: 'layer-1',
+      ownerTool: 'move',
+      sourceBounds: { x: 2, y: 2, width: 6, height: 6 },
+      mask: new ImageData(6, 6),
+      floatingCanvas,
+      offsetX: 3,
+      offsetY: 1,
+      canvasWidth: 16,
+      canvasHeight: 16,
+      revision: useSelectionStore.getState().selectionMaskBuildId,
+      historyEntryId: 'post-commit-history',
+    });
+    const restore = vi.fn(() => true);
+    const release = vi.fn(() => {
+      throw new Error('cleanup failed');
+    });
+    const fallback = vi.fn();
+    const { result } = setupToolHarness({
+      image,
+      width: 16,
+      height: 16,
+      gpuTransformPipelineV1Enabled: true,
+      renderGpuTransformPreview: vi.fn(() => true),
+      commitGpuTransform: vi.fn(async () => true),
+      clearGpuTransformPreview: vi.fn(),
+      restoreFloatingSelectionSession: restore,
+      renderFloatingSelectionSession: vi.fn(() => true),
+      releaseFloatingSelectionSession: release,
+      onGpuTransformFallback: fallback,
+    });
+    act(() => {
+      expect(result.current.openSession()).toBe(true);
+      result.current.updateProperties({ x: 6 });
+    });
+    await act(async () => {
+      await expect(result.current.commitSession({ restorePreviousTool: false })).resolves.toBe(
+        true
+      );
+    });
+    expect(restore).not.toHaveBeenCalled();
+    expect(useHistoryStore.getState().undoStack).toHaveLength(1);
+    expect(result.current.isActive).toBe(false);
+    expect(fallback).toHaveBeenCalledWith('gpu-transform-commit-exception', expect.any(Error));
+  });
+
   it('writes shared floating session after transform commit with selection', async () => {
     const width = 24;
     const height = 24;
