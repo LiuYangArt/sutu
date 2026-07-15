@@ -117,4 +117,22 @@ describe('MoveSessionMachine', () => {
     expect(machine.restoreTransferred('move-1', 'token-new')).toBe(true);
     expect(machine.getPhase()).toBe('floating');
   });
+
+  it('does not let an old handoff token close a newer move session', () => {
+    machine.upsertFloating(createResources({ sessionId: 'move-old' }));
+    expect(machine.transferToTransform('move-old', 'token-old')).toBeTruthy();
+    expect(machine.closeTransferred('move-old', 'token-old')).toBe(true);
+
+    machine.upsertFloating(
+      createResources({ sessionId: 'move-new', accumulatedOffset: { dx: 8, dy: 4 } })
+    );
+    expect(machine.closeTransferred('move-old', 'token-old')).toBe(false);
+    expect(machine.restoreTransferred('move-old', 'token-old')).toBe(false);
+    expect(machine.getProjection()).toMatchObject({
+      sessionId: 'move-new',
+      offsetX: 8,
+      offsetY: 4,
+      status: 'active',
+    });
+  });
 });
