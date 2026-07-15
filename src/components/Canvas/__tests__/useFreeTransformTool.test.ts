@@ -1104,6 +1104,68 @@ describe('useFreeTransformTool', () => {
     });
   });
 
+  it('restores a sourceId-null handoff when GPU commit fails without CPU splitting', async () => {
+    const width = 64;
+    const height = 64;
+    const image = createPatternImage(width, height);
+    applyLassoSelectionSnapshot({
+      width,
+      height,
+      bounds: { x: 12, y: 10, width: 28, height: 30 },
+    });
+    const floatingCanvas = document.createElement('canvas');
+    floatingCanvas.width = 28;
+    floatingCanvas.height = 30;
+    upsertFloatingSelectionSession({
+      sessionId: 'handoff-null-source',
+      layerId: 'layer-1',
+      ownerTool: 'move',
+      sourceBounds: { x: 12, y: 10, width: 28, height: 30 },
+      mask: new ImageData(28, 30),
+      floatingCanvas,
+      sourceId: null,
+      offsetX: 8,
+      offsetY: 5,
+      canvasWidth: width,
+      canvasHeight: height,
+      revision: useSelectionStore.getState().selectionMaskBuildId,
+      historyEntryId: 'null-source-history',
+    });
+    const restore = vi.fn((handoff: FloatingSelectionTransformHandoff) =>
+      restoreFloatingSelectionTransformHandoff(handoff)
+    );
+    const { result, renderer } = setupToolHarness({
+      image,
+      width,
+      height,
+      gpuTransformPipelineV1Enabled: true,
+      renderGpuTransformPreview: vi.fn(() => true),
+      commitGpuTransform: vi.fn(async () => false),
+      clearGpuTransformPreview: vi.fn(),
+      restoreFloatingSelectionSession: restore,
+      renderFloatingSelectionSession: vi.fn(() => true),
+    });
+    act(() => {
+      expect(result.current.openSession()).toBe(true);
+      result.current.updateProperties({ x: 30 });
+    });
+    await act(async () => {
+      await expect(result.current.commitSession({ restorePreviousTool: false })).resolves.toBe(
+        false
+      );
+    });
+    expect(restore).toHaveBeenCalledTimes(1);
+    expect(renderer.setLayerImageData).not.toHaveBeenCalled();
+    expect(useHistoryStore.getState().undoStack).toHaveLength(0);
+    expect(peekFloatingSelectionSession()).toMatchObject({
+      sessionId: 'handoff-null-source',
+      sourceId: null,
+      historyEntryId: 'null-source-history',
+      offsetX: 8,
+      offsetY: 5,
+    });
+  });
+
   it('coalesces concurrent apply calls into one GPU commit', async () => {
     const image = createPatternImage(32, 32);
     let finishCommit: ((value: boolean) => void) | null = null;
