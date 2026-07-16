@@ -22,8 +22,8 @@ export function combineMasks(base: ImageData, added: ImageData, mode: SelectionM
         finalAlpha = addedAlpha;
         break;
       case 'add':
-        // Union: Max alpha
-        finalAlpha = Math.max(baseAlpha, addedAlpha);
+        // Soft union: accumulate overlapping coverage and clamp to a valid mask alpha.
+        finalAlpha = Math.min(255, baseAlpha + addedAlpha);
         break;
       case 'subtract':
         // Subtract: Base - Added (clamped)
