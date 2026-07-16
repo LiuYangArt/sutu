@@ -1,6 +1,6 @@
 import { useCallback, useEffect, type MutableRefObject, type RefObject } from 'react';
 import { createHistoryEntryId } from '@/stores/history';
-import { peekFloatingSelectionSession } from '@/stores/floatingSelectionSession';
+import { floatingEditSessionStore } from '../floatingEdit/public';
 import { useDocumentStore, type Layer } from '@/stores/document';
 import type { LayerRenderer, LayerMovePreview } from '@/utils/layerRenderer';
 import type {
@@ -11,6 +11,7 @@ import type {
   GpuStrokeHistoryStore,
 } from '@/gpu';
 import type { FreeTransformGpuPreviewPayload } from '../useFreeTransformTool';
+import { floatingEditPresentationOwner } from '../floatingEdit/presentationOwner';
 import { runGpuMovePreviewFrame } from '../movePreviewGpuSync';
 import { bumpLayerRevisions, reconcileLayerRevisionMap } from '../gpuLayerStackPolicy';
 import { isGpuTransformDiagEnabled, logGpuTransformDiag } from '../transformGpuDiag';
@@ -239,7 +240,7 @@ export function useCanvasGpuSyncRuntime({
 
   const syncGpuLayerToCpu = useCallback(
     async (layerId: string): Promise<boolean> => {
-      const floatingSession = peekFloatingSelectionSession();
+      const floatingSession = floatingEditSessionStore.peek();
       if (floatingSession?.ownerTool === 'move' && floatingSession.layerId === layerId) {
         return false;
       }
@@ -432,7 +433,7 @@ export function useCanvasGpuSyncRuntime({
           const gpuRenderer = gpuRendererRef.current;
           if (!gpuRenderer) return;
           const visibleGpuLayers = getVisibleGpuRenderableLayers();
-          const floatingSession = peekFloatingSelectionSession();
+          const floatingSession = floatingEditSessionStore.peek();
           const idleMoveTransformPreview = movePreview
             ? null
             : buildIdleMoveTransformPreview({
@@ -440,7 +441,25 @@ export function useCanvasGpuSyncRuntime({
                 canvasWidth: docWidth,
                 canvasHeight: docHeight,
               });
-          const activeTransformPreview = movePreview ? null : activeGpuTransformPreviewRef.current;
+          const currentPresentation = floatingEditPresentationOwner.current();
+          if (activeGpuTransformPreviewRef.current) {
+            if (currentPresentation?.kind !== 'transform') {
+              floatingEditPresentationOwner.beginTransform(activeGpuTransformPreviewRef.current);
+            }
+          } else if (movePreview) {
+            if (
+              currentPresentation?.kind !== 'move' ||
+              currentPresentation.payload !== movePreview
+            ) {
+              floatingEditPresentationOwner.present({ kind: 'move', payload: movePreview });
+            }
+          } else {
+            floatingEditPresentationOwner.clear();
+          }
+          const presentation = floatingEditPresentationOwner.current();
+          const ownedMovePreview = presentation?.kind === 'move' ? presentation.payload : null;
+          const activeTransformPreview =
+            presentation?.kind === 'transform' ? presentation.payload : null;
           const transformPreviewCandidate =
             activeTransformPreview?.transforms[0] ?? idleMoveTransformPreview;
           const transformPreviewActiveLayerId =
@@ -457,13 +476,13 @@ export function useCanvasGpuSyncRuntime({
             floatingSession?.ownerTool === 'move' &&
             (floatingSession.status === 'active' || floatingSession.status === 'finalizing') &&
             !!floatingSession.sourceId;
-          const hasOverlayTransform = !!movePreview || canRenderTransformPreview;
+          const hasOverlayTransform = !!ownedMovePreview || canRenderTransformPreview;
           logMoveSelectionPerfDiag('present-frame', {
             path: 'gpu',
             hasOverlayTransform,
             floatingSessionActive: floatingSessionNeedsOverlay,
             floatingSessionStatus: floatingSession?.status ?? null,
-            source: movePreview
+            source: ownedMovePreview
               ? 'cpu-move-preview'
               : idleMoveTransformPreview
                 ? 'idle-move'
@@ -540,17 +559,21 @@ export function useCanvasGpuSyncRuntime({
             return;
           }
           logGpuTransformDiag('Canvas', 'compositeAndRender:move-preview-path', {
-            hasMovePreview: !!movePreview,
+            hasMovePreview: !!ownedMovePreview,
             pendingRestoreLayerId: pendingMovePreviewRestoreRef.current?.layerId ?? null,
           });
           pendingMovePreviewRestoreRef.current = runGpuMovePreviewFrame({
             gpuRenderer,
             visibleLayers: visibleGpuLayers,
-            movePreview: movePreview
+            movePreview: ownedMovePreview
               ? {
-                  layerId: movePreview.layerId,
-                  canvas: movePreview.canvas,
-                  dirtyRect: normalizeMovePreviewRect(movePreview.dirtyRect, docWidth, docHeight),
+                  layerId: ownedMovePreview.layerId,
+                  canvas: ownedMovePreview.canvas,
+                  dirtyRect: normalizeMovePreviewRect(
+                    ownedMovePreview.dirtyRect,
+                    docWidth,
+                    docHeight
+                  ),
                 }
               : null,
             pendingRestore: pendingMovePreviewRestoreRef.current,
@@ -581,7 +604,7 @@ export function useCanvasGpuSyncRuntime({
           });
           return;
         }
-        const cpuFloatingSession = peekFloatingSelectionSession();
+        const cpuFloatingSession = floatingEditSessionStore.peek();
         const cpuFloatingSessionNeedsOverlay =
           cpuFloatingSession?.ownerTool === 'move' &&
           (cpuFloatingSession.status === 'active' || cpuFloatingSession.status === 'finalizing') &&

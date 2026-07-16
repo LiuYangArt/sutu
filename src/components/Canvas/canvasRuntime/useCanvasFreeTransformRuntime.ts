@@ -1,6 +1,6 @@
 import { useCallback, useEffect, type MutableRefObject, type RefObject } from 'react';
 import { useTransformToolbarStore } from '@/stores/transformToolbar';
-import { peekFloatingSelectionSession } from '@/stores/floatingSelectionSession';
+import { floatingEditSessionStore } from '../floatingEdit/public';
 import type { Layer } from '@/stores/document';
 import type { ToolType } from '@/stores/tool';
 import type { LayerRenderer } from '@/utils/layerRenderer';
@@ -175,7 +175,7 @@ export function useCanvasFreeTransformRuntime({
     const layerIds = resolveOpenSyncLayerIds();
     if (layerIds.length <= 0) return true;
 
-    if (peekFloatingSelectionSession()?.ownerTool === 'move') return true;
+    if (floatingEditSessionStore.peek()?.ownerTool === 'move') return true;
 
     logGpuTransformDiag('FreeTransform', 'openSession:sync-pending-gpu-cpu:start', {
       layerIds,

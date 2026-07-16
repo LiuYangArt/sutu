@@ -9,6 +9,7 @@ import type {
   FreeTransformGpuPreviewPayload,
 } from '../useFreeTransformTool';
 import { isGpuTransformDiagEnabled, logGpuTransformDiag } from '../transformGpuDiag';
+import { floatingEditPresentationOwner } from '../floatingEdit/presentationOwner';
 import {
   GPU_TILE_SIZE,
   inflateTransformDirtyRect,
@@ -136,6 +137,7 @@ export function useCanvasGpuTransformPipeline({
         errorMessage: error instanceof Error ? error.message : undefined,
       });
       activeGpuTransformPreviewRef.current = null;
+      floatingEditPresentationOwner.clear('transform');
       const metrics = gpuTransformMetricsRef.current;
       metrics.fallbackCount += 1;
       metrics.lastFallbackReason = reason;
@@ -224,6 +226,7 @@ export function useCanvasGpuTransformPipeline({
           tilingPreviewLayout,
         });
         activeGpuTransformPreviewRef.current = payload;
+        floatingEditPresentationOwner.beginTransform(payload);
         const ctx = canvasRef.current?.getContext('2d');
         ctx?.clearRect(0, 0, width, height);
         gpuCanvasClearedForCpuRef.current = false;
@@ -276,6 +279,7 @@ export function useCanvasGpuTransformPipeline({
         gpuRenderer.releaseTransformSources(sourceIds);
       }
       activeGpuTransformPreviewRef.current = null;
+      floatingEditPresentationOwner.clear('transform');
     },
     [activeGpuTransformPreviewRef, gpuRendererRef]
   );

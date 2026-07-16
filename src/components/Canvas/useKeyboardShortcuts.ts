@@ -2,7 +2,7 @@ import { useEffect, useState, useCallback, type MutableRefObject } from 'react';
 import { isShortcutEventConsumed } from '@/commands/runtime';
 import { useSelectionStore, didSelectionChange } from '@/stores/selection';
 import { useHistoryStore } from '@/stores/history';
-import { hasFloatingSelectionSession } from '@/stores/floatingSelectionSession';
+import { floatingEditSessionStore } from './floatingEdit/public';
 import { useShortcutStore } from '@/shortcuts/store';
 import { ToolType } from '@/stores/tool';
 import { stepBrushSizeBySliderProgress } from '@/utils/sliderScales';
@@ -95,7 +95,7 @@ export function useKeyboardShortcuts({
   const recordSelectionChange = useCallback(
     (action: () => void, reason = 'selection-mutation'): void => {
       const selStore = useSelectionStore.getState();
-      const skipSelectionHistory = hasFloatingSelectionSession();
+      const skipSelectionHistory = floatingEditSessionStore.hasActive();
       onBeforeSelectionMutation?.(reason);
       const before = selStore.createSnapshot();
       action();
@@ -237,7 +237,7 @@ export function useKeyboardShortcuts({
       // ESC: Cancel selection move or creation
       if (e.code === 'Escape') {
         const selState = useSelectionStore.getState();
-        if (hasFloatingSelectionSession()) {
+        if (floatingEditSessionStore.hasActive()) {
           onBeforeSelectionMutation?.('cancel');
           return;
         }

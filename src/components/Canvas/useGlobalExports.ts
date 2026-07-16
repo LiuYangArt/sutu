@@ -11,7 +11,7 @@ import {
 import { type BlendMode, type ResizeCanvasOptions } from '@/stores/document';
 import { CANVAS_DIRTY_TILE_SIZE } from '@/stores/canvasDirtyTiles';
 import { useSettingsStore } from '@/stores/settings';
-import { hasFloatingSelectionSession } from '@/stores/floatingSelectionSession';
+import { floatingEditSessionStore } from './floatingEdit/public';
 import { logMoveSelectionPerfDiag } from './moveSelectionPerfDiag';
 import { LayerRenderer } from '@/utils/layerRenderer';
 import { type M4ParityGateOptions, type M4ParityGateResult } from '@/test/m4FeatureParityGate';
@@ -719,7 +719,7 @@ export function useGlobalExports({
     };
 
     const finalizeFloatingSelectionForReadback = async (): Promise<void> => {
-      if (!hasFloatingSelectionSession()) return;
+      if (!floatingEditSessionStore.hasActive()) return;
       logMoveSelectionPerfDiag('flatten-forced', { reason: 'export-readback' });
       finalizeFloatingSelectionSession?.('export-readback');
       await waitForAnimationFrame();

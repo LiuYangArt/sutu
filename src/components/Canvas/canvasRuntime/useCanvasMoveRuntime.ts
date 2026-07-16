@@ -1,5 +1,5 @@
 import { useEffect, useRef, type MutableRefObject, type RefObject } from 'react';
-import { hasFloatingSelectionSession as hasFloatingSelectionSessionStore } from '@/stores/floatingSelectionSession';
+import { floatingEditSessionStore } from '../floatingEdit/public';
 import type { Layer } from '@/stores/document';
 import type { ToolType } from '@/stores/tool';
 import type { SelectionSnapshot } from '@/stores/selection';
@@ -169,7 +169,7 @@ export function useCanvasMoveRuntime({
       return;
     }
     const didSizeChange = previousSize.width !== width || previousSize.height !== height;
-    if (didSizeChange && hasFloatingSelectionSessionStore()) {
+    if (didSizeChange && floatingEditSessionStore.hasActive()) {
       finalizeFloatingSelectionSessionRef.current('canvas-size-changed');
     }
     observedFloatingSessionSizeRef.current = { width, height };

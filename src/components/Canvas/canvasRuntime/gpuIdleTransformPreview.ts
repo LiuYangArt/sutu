@@ -1,5 +1,5 @@
 import type { GpuTransformRenderParams } from '@/gpu';
-import type { FloatingSelectionSession } from '@/stores/floatingSelectionSession';
+import type { FloatingSelectionSession } from '../floatingEdit/public';
 import { buildMoveGpuTranslationTransform } from '../moveTool/gpuTranslationTransform';
 
 export function buildIdleMoveTransformPreview(args: {

@@ -8,7 +8,7 @@ import type {
   GpuStrokeCommitCoordinator,
 } from '@/gpu';
 import type { LayerRenderer } from '@/utils/layerRenderer';
-import { hasFloatingSelectionSession } from '@/stores/floatingSelectionSession';
+import { floatingEditSessionStore } from '../floatingEdit/public';
 import { logMoveSelectionPerfDiag } from '../moveSelectionPerfDiag';
 import type { CompositeRenderOptions } from './shared';
 import type { EyedropperSampleSize } from '@/stores/tool';
@@ -106,7 +106,7 @@ export function useCanvasGpuDisplayAndExportHelpers({
   tilingPreviewLayout,
 }: UseCanvasGpuDisplayAndExportHelpersParams) {
   const finalizeFloatingSelectionForExport = useCallback((): void => {
-    if (!hasFloatingSelectionSession()) return;
+    if (!floatingEditSessionStore.hasActive()) return;
     logMoveSelectionPerfDiag('flatten-forced', { reason: 'export-readback' });
     finalizeFloatingSelectionSession?.('export-readback');
   }, [finalizeFloatingSelectionSession]);

@@ -10,7 +10,7 @@ import type {
 import type { UseBrushRendererResult } from '../useBrushRenderer';
 import type { TilingPreviewLayout } from '../tilingPreview';
 import { trackCanvasDirtyTiles } from '@/stores/canvasDirtyTiles';
-import { peekFloatingSelectionSession } from '@/stores/floatingSelectionSession';
+import { floatingEditSessionStore } from '../floatingEdit/public';
 import type { FreeTransformGpuPreviewPayload } from '../useFreeTransformTool';
 import { logGpuTransformDiag } from '../transformGpuDiag';
 import {
@@ -88,7 +88,7 @@ export function useCanvasGpuStrokeRuntime({
           return;
         }
       }
-      const floatingSession = peekFloatingSelectionSession();
+      const floatingSession = floatingEditSessionStore.peek();
       const shouldRenderIdleMoveOverlay =
         !showScratch &&
         floatingSession?.ownerTool === 'move' &&

@@ -23,9 +23,13 @@ describe('Canvas transform GPU sync', () => {
     expect(transformCompositeSource).toContain('activeGpuTransformPreviewRef');
     expect(transformCompositeSource).toContain('renderLayerStackFrameWithTransformPreview({');
     expect(transformCompositeSource).toContain('activeTransformPreview?.transforms');
+    expect(gpuSyncRuntimeSource).toContain("currentPresentation?.kind !== 'transform'");
+    expect(gpuSyncRuntimeSource).toMatch(
+      /if \(activeGpuTransformPreviewRef\.current\)[\s\S]*else if \(movePreview\)/
+    );
   });
   it('keeps idle floating move overlay when generic GPU redraw runs', () => {
-    expect(gpuStrokeRuntimeSource).toContain('peekFloatingSelectionSession');
+    expect(gpuStrokeRuntimeSource).toContain('floatingEditSessionStore.peek');
     expect(gpuStrokeRuntimeSource).toContain("floatingSession?.ownerTool === 'move'");
     expect(gpuStrokeRuntimeSource).toContain("floatingSession.status === 'active'");
     expect(gpuStrokeRuntimeSource).toContain('renderGpuFrame:redirect-composite-idle-move-preview');

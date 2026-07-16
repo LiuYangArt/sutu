@@ -3,18 +3,15 @@
  * @issue #130
  */
 import { describe, it, expect } from 'vitest';
+import { FloatingEditPresentationOwner } from '@/components/Canvas/floatingEdit/presentationOwner';
 
 describe('[Feature]: 实现 Free Transform（自由变形）功能，对标 Photoshop', () => {
-  it.todo('should implement test cases for this feature');
+  it('keeps one presentation owner across Move and Transform', () => {
+    const owner = new FloatingEditPresentationOwner();
+    const canvas = document.createElement('canvas');
+    owner.present({ kind: 'move', payload: { layerId: 'layer-1', canvas } });
+    owner.present({ kind: 'transform', payload: { activeLayerId: 'layer-1', transforms: [] } });
 
-  // 示例测试结构:
-  // describe('核心功能', () => {
-  //   it('应该正确处理正常情况', () => {
-  //     expect(true).toBe(true);
-  //   });
-  //
-  //   it('应该正确处理边界情况', () => {
-  //     expect(true).toBe(true);
-  //   });
-  // });
+    expect(owner.current()?.kind).toBe('transform');
+  });
 });

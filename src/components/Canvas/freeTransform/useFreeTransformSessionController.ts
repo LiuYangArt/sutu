@@ -4,12 +4,7 @@ import { useHistoryStore, createHistoryEntryId } from '@/stores/history';
 import type { Layer } from '@/stores/document';
 import type { ToolType } from '@/stores/tool';
 import type { ToastVariant } from '@/stores/toast';
-import {
-  bindFloatingSelectionSession,
-  clearFloatingSelectionSession,
-  peekFloatingSelectionSession,
-  upsertFloatingSelectionSession,
-} from '@/stores/floatingSelectionSession';
+import { floatingEditSessionStore } from '../floatingEdit/public';
 import { useSelectionStore, type SelectionPoint, type SelectionSnapshot } from '@/stores/selection';
 import { traceMaskToPaths } from '@/utils/selectionAlgorithms';
 import type { GpuTransformRenderParams } from '@/gpu';
@@ -223,7 +218,7 @@ export function useFreeTransformSessionController({
       const transformHandoff = targetLayerId
         ? beginFloatingSelectionTransformHandoff(targetLayerId, selectionAtEntry)
         : null;
-      if (peekFloatingSelectionSession()?.ownerTool === 'move' && !transformHandoff) {
+      if (floatingEditSessionStore.peek()?.ownerTool === 'move' && !transformHandoff) {
         pushToast(t('transform.toast.emptyContent'), { variant: 'error' });
         logGpuTransformDiag('FreeTransform', 'openSession:fail', {
           reason: 'floating-selection-handoff-unavailable',
@@ -266,15 +261,15 @@ export function useFreeTransformSessionController({
         return false;
       }
 
-      let reusableFloatingSession: ReturnType<typeof bindFloatingSelectionSession> = null;
+      let reusableFloatingSession: ReturnType<(typeof floatingEditSessionStore)['bind']> = null;
       const canReuseSingleLayerSession =
         targets.length === 1 && !!transformSelectionMask && selectionState.hasSelection;
       if (canReuseSingleLayerSession) {
         const targetLayerId = targets[0]?.id;
         if (targetLayerId && transformSelectionMask) {
-          const handle = peekFloatingSelectionSession();
+          const handle = floatingEditSessionStore.peek();
           reusableFloatingSession = handle
-            ? bindFloatingSelectionSession({
+            ? floatingEditSessionStore.bind({
                 sessionId: handle.sessionId,
                 layerId: targetLayerId,
                 revision: selectionState.selectionMaskBuildId,
@@ -500,7 +495,7 @@ export function useFreeTransformSessionController({
                     sourceBounds: current.sourceBounds,
                   });
                   const revision = useSelectionStore.getState().selectionMaskBuildId;
-                  upsertFloatingSelectionSession({
+                  floatingEditSessionStore.upsert({
                     layerId,
                     sourceBounds: current.sourceBounds,
                     mask: owner.mask,
@@ -517,7 +512,7 @@ export function useFreeTransformSessionController({
               }
             }
             if (!wroteSharedSession) {
-              clearFloatingSelectionSession();
+              floatingEditSessionStore.clear();
             }
             const restorePreviousTool = options?.restorePreviousTool ?? true;
             const entryTool = (current.entryTool as ToolType | null) ?? prevToolRef.current;
@@ -728,7 +723,7 @@ export function useFreeTransformSessionController({
                 selectionMask: selectionAfter.selectionMask,
                 sourceBounds: selectionAfter.bounds,
               });
-              upsertFloatingSelectionSession({
+              floatingEditSessionStore.upsert({
                 layerId,
                 sourceBounds: selectionAfter.bounds,
                 mask: owner.mask,
@@ -741,10 +736,10 @@ export function useFreeTransformSessionController({
                 revision: useSelectionStore.getState().selectionMaskBuildId,
               });
             } else {
-              clearFloatingSelectionSession();
+              floatingEditSessionStore.clear();
             }
           } else if (!handoffEntry) {
-            clearFloatingSelectionSession();
+            floatingEditSessionStore.clear();
           }
 
           const historySelectionBefore = handoffEntry?.selectionBefore ?? current.selectionBefore;
