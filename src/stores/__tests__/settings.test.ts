@@ -73,6 +73,7 @@ describe('settings store newFile persistence', () => {
         recentFiles: [],
         selectionAutoFillEnabled: false,
         selectionAutoFillOpacity: 1,
+        selectionFeatherRadiusPx: 0,
       },
       newFile: {
         customSizePresets: [],

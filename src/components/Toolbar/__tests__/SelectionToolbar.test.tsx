@@ -12,6 +12,7 @@ function resetSelectionToolbarSettings(): void {
       ...state.general,
       selectionAutoFillEnabled: false,
       selectionAutoFillOpacity: 1,
+      selectionFeatherRadiusPx: 0,
     },
   }));
 
@@ -29,6 +30,7 @@ function enableAutoFill(tool: 'select' | 'lasso' = 'select'): void {
       ...state.general,
       selectionAutoFillEnabled: true,
       selectionAutoFillOpacity: 1,
+      selectionFeatherRadiusPx: 0,
     },
   }));
   useToolStore.setState((state) => ({
@@ -45,6 +47,27 @@ describe('SelectionToolbar', () => {
   it('does not render translucent preview toggle', () => {
     render(<SelectionToolbar />);
     expect(screen.queryByRole('button', { name: 'Translucent Preview' })).not.toBeInTheDocument();
+  });
+
+  it('updates feather settings without starting a selection operation', () => {
+    render(<SelectionToolbar />);
+
+    const slider = screen.getByRole('slider', { name: 'Feather' });
+    fireEvent.change(slider, { target: { value: '25' } });
+
+    expect(useSettingsStore.getState().general.selectionFeatherRadiusPx).toBe(25);
+    expect(useSelectionStore.getState().selectionMaskPending).toBe(false);
+  });
+
+  it('clamps feather numeric input to the hard maximum', () => {
+    render(<SelectionToolbar />);
+
+    fireEvent.click(screen.getByText('0px'));
+    const input = screen.getByRole('textbox', { name: 'Feather' });
+    fireEvent.change(input, { target: { value: '1500' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    expect(useSettingsStore.getState().general.selectionFeatherRadiusPx).toBe(1000);
   });
 
   it('updates auto fill opacity from slider', () => {
@@ -91,6 +114,7 @@ describe('SelectionToolbar', () => {
         ...state.general,
         selectionAutoFillEnabled: false,
         selectionAutoFillOpacity: 1,
+        selectionFeatherRadiusPx: 0,
       },
     }));
 

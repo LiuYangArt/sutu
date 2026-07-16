@@ -22,7 +22,6 @@ describe('SelectionStore - snapshot', () => {
 
       selectionMode: 'new',
       lassoMode: 'freehand',
-      featherRadius: 0,
       marchingAntsOffset: 0,
     });
   });
@@ -50,7 +49,6 @@ describe('SelectionStore - snapshot', () => {
 
       selectionMode: 'add',
       lassoMode: 'polygonal',
-      featherRadius: 7,
       marchingAntsOffset: 3,
     });
 
@@ -80,7 +78,6 @@ describe('SelectionStore - snapshot', () => {
     // Preserve user preferences / rendering state
     expect(cleared.selectionMode).toBe('add');
     expect(cleared.lassoMode).toBe('polygonal');
-    expect(cleared.featherRadius).toBe(7);
     expect(cleared.marchingAntsOffset).toBe(3);
 
     useSelectionStore.getState().applySnapshot(snapshot);

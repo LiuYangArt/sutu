@@ -8,6 +8,7 @@ import {
 } from '@/stores/selection';
 import { useHistoryStore } from '@/stores/history';
 import { useDocumentStore } from '@/stores/document';
+import { useSettingsStore } from '@/stores/settings';
 import { commitSkysphereCreationPath } from './selectionSkysphereCommit';
 import {
   createSelectionPoint,
@@ -264,6 +265,7 @@ export function useSelectionHandler({
         });
       }
       setLassoMode(isPurePolygonalRef.current ? 'polygonal' : 'freehand');
+      let commitPromise: Promise<void> | null = null;
       const selectionMaskBuildId = skysphereSelectionContext?.enabled
         ? commitSkysphereCreationPath({
             path: pathSnapshot,
@@ -271,7 +273,8 @@ export function useSelectionHandler({
             context: skysphereSelectionContext,
           })
         : (() => {
-            commitSelection(width, height);
+            const featherRadiusPx = useSettingsStore.getState().general.selectionFeatherRadiusPx;
+            commitPromise = commitSelection(width, height, featherRadiusPx);
             return useSelectionStore.getState().selectionMaskBuildId;
           })();
       selectionHistoryBeforeRef.current = null;
@@ -279,6 +282,14 @@ export function useSelectionHandler({
         void finalizeCommittedCreationMutation(before, mode, selectionMaskBuildId);
       }
       resetGestureRefs();
+      if (commitPromise) {
+        try {
+          await commitPromise;
+        } catch (error) {
+          console.error('[Selection] Commit failed', error);
+          return false;
+        }
+      }
       return true;
     },
     [

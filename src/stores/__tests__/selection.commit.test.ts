@@ -44,7 +44,7 @@ describe('SelectionStore commitSelection', () => {
       { x: 60, y: 80, type: 'polygonal' }
     );
 
-    store.commitSelection(128, 128);
+    void store.commitSelection(128, 128, 0);
 
     const state = useSelectionStore.getState();
     expect(state.hasSelection).toBe(true);
@@ -61,7 +61,7 @@ describe('SelectionStore commitSelection', () => {
       { x: 60, y: 80, type: 'polygonal' }
     );
 
-    store.commitSelection(128, 128);
+    void store.commitSelection(128, 128, 0);
 
     for (let i = 0; i < 20; i += 1) {
       if (!useSelectionStore.getState().selectionMaskPending) break;
@@ -89,7 +89,7 @@ describe('SelectionStore commitSelection', () => {
     const creatingState = useSelectionStore.getState();
     expect(creatingState.creationPoints.length).toBeGreaterThan(20);
 
-    store.commitSelection(128, 128);
+    void store.commitSelection(128, 128, 0);
 
     const state = useSelectionStore.getState();
     expect(state.hasSelection).toBe(true);
@@ -121,7 +121,7 @@ describe('SelectionStore commitSelection', () => {
       { x: 180, y: 210, type: 'polygonal' }
     );
 
-    store.commitSelection(5000, 5000);
+    void store.commitSelection(5000, 5000, 0);
 
     const state = useSelectionStore.getState();
     expect(state.hasSelection).toBe(true);
@@ -187,7 +187,7 @@ describe('SelectionStore commitSelection', () => {
       { x: 20, y: 20, type: 'polygonal' },
       { x: 40, y: 40, type: 'polygonal' }
     );
-    store.commitSelection(width, height);
+    void store.commitSelection(width, height, 0);
 
     const pendingState = useSelectionStore.getState();
     expect(pendingState.selectionMaskPending).toBe(true);
@@ -215,7 +215,7 @@ describe('SelectionStore commitSelection', () => {
     store.addCreationPoint({ x: 36, y: 180, type: 'freehand' });
     store.addCreationPoint({ x: 92, y: 140, type: 'freehand' });
 
-    store.commitSelection(128, 192);
+    void store.commitSelection(128, 192, 0);
 
     const state = useSelectionStore.getState();
     expect(state.hasSelection).toBe(true);
@@ -238,7 +238,7 @@ describe('SelectionStore commitSelection', () => {
     const creatingState = useSelectionStore.getState();
     expect(creatingState.creationPoints.some((point) => point.x > 128 || point.y > 192)).toBe(true);
 
-    store.commitSelection(128, 192);
+    void store.commitSelection(128, 192, 0);
 
     const state = useSelectionStore.getState();
     expect(state.hasSelection).toBe(true);
@@ -408,7 +408,7 @@ describe('SelectionStore commitSelection', () => {
       { x: 60, y: 80, type: 'polygonal' }
     );
 
-    store.commitSelection(128, 128);
+    void store.commitSelection(128, 128, 0);
 
     expect(useSelectionStore.getState().showMarchingAnts).toBe(true);
 

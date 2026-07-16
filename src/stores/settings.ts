@@ -21,6 +21,7 @@ import {
   clampAutosaveIntervalMinutes,
   clampDesktopWorkspaceCheckpointLimit,
   clampSelectionAutoFillOpacity,
+  clampSelectionFeatherRadiusPx,
   clampSplineHoldToEditDurationSec,
   clampTabletBrushSpeedSmoothingSamples,
   clampTabletMaxBrushSpeedPxPerMs,
@@ -357,6 +358,14 @@ export const useSettingsStore = create<SettingsState>()(
       const normalized = clampSelectionAutoFillOpacity(opacity);
       set((state) => {
         state.general.selectionAutoFillOpacity = normalized;
+      });
+      debouncedSave(() => get()._saveSettings());
+    },
+
+    setSelectionFeatherRadiusPx: (radiusPx) => {
+      const normalized = clampSelectionFeatherRadiusPx(radiusPx);
+      set((state) => {
+        state.general.selectionFeatherRadiusPx = normalized;
       });
       debouncedSave(() => get()._saveSettings());
     },

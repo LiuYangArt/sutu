@@ -695,13 +695,13 @@ export function useFreeTransformSessionController({
             }
             const nextPath = traceMaskToPaths(transformedMask);
             const nextBounds = maskBounds(transformedMask);
-            const hasSelection = nextPath.length > 0 && !!nextBounds;
+            const hasSelection = nextBounds !== null;
             const snapshot: SelectionSnapshot = {
               hasSelection,
               selectionMask: hasSelection ? transformedMask : null,
               selectionMaskPending: false,
               selectionPath: hasSelection ? (nextPath as SelectionPoint[][]) : [],
-              bounds: hasSelection ? nextBounds : null,
+              bounds: nextBounds,
             };
             useSelectionStore.getState().applySnapshot(snapshot);
             selectionAfter = snapshot;

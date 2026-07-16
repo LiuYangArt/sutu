@@ -122,6 +122,7 @@ export function createDefaultPersistedSettings(): PersistedSettings {
       recentFiles: [],
       selectionAutoFillEnabled: false,
       selectionAutoFillOpacity: 1,
+      selectionFeatherRadiusPx: 0,
     },
     quickExport: { ...DEFAULT_QUICK_EXPORT_SETTINGS },
     brushLibrary: {

@@ -35,6 +35,7 @@ type CommandWindow = Window & {
   __canvasRedo?: () => void;
   __curvesShortcutSessionActive?: boolean;
   __canvasOpenFreeTransform?: () => boolean;
+  __canvasOpenSelectionFeatherDialog?: () => void;
   __layerPanelStartRename?: () => void;
   __canvasCopyImage?: () => void | Promise<void>;
   __canvasBeforeSelectionMutation?: (reason?: string) => void;
@@ -391,6 +392,17 @@ const commandDefinitions: CommandDefinition[] = [
     defaultBindings: { windows: ['Ctrl+C'], mac: ['Meta+C'] },
     run: () => {
       void getCommandWindow().__canvasCopyImage?.();
+    },
+  },
+  {
+    id: 'selection.feather',
+    titleKey: 'commands.selection.feather',
+    category: 'edit',
+    contexts: ['tool'],
+    visibility: 'user',
+    defaultBindings: { windows: [], mac: [] },
+    run: () => {
+      getCommandWindow().__canvasOpenSelectionFeatherDialog?.();
     },
   },
   {

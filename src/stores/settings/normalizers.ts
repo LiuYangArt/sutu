@@ -258,6 +258,11 @@ export function clampWebDraftAutosaveIntervalSeconds(value: number): number {
   return Math.max(1, Math.floor(value));
 }
 
+export function clampSelectionFeatherRadiusPx(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.max(0, Math.min(1000, Math.round(value)));
+}
+
 export function clampSelectionAutoFillOpacity(value: number): number {
   if (!Number.isFinite(value)) return 1;
   return Math.max(0, Math.min(1, value));
@@ -472,6 +477,9 @@ export function mergeLoadedSettings(loaded: Partial<PersistedSettings>): {
       ),
       selectionAutoFillOpacity: clampSelectionAutoFillOpacity(
         loaded.general.selectionAutoFillOpacity ?? defaults.general.selectionAutoFillOpacity
+      ),
+      selectionFeatherRadiusPx: clampSelectionFeatherRadiusPx(
+        loaded.general.selectionFeatherRadiusPx ?? defaults.general.selectionFeatherRadiusPx
       ),
     };
   }

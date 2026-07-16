@@ -10,11 +10,15 @@ const SHAPE_ICON_PROPS = { size: 20, strokeWidth: 1.75 } as const;
 const ACTION_ICON_PROPS = { size: 19, strokeWidth: 1.6 } as const;
 const UNIT_PERCENT_MIN = 0;
 const UNIT_PERCENT_MAX = 100;
-const SELECTION_VALUE_WIDTH = '36px';
+const FEATHER_MIN = 0;
+const FEATHER_SLIDER_MAX = 100;
+const FEATHER_INPUT_MAX = 1000;
+const SELECTION_VALUE_WIDTH = '42px';
 
 export function SelectionToolbar() {
   const { t } = useI18n();
   const selectionOpacityLabel = t('toolbar.selection.opacity');
+  const selectionFeatherLabel = t('toolbar.selection.feather');
   const currentTool = useToolStore((s) => s.currentTool);
   const selectionShape = useSelectionStore((s) => s.selectionShape);
   const setSelectionShape = useSelectionStore((s) => s.setSelectionShape);
@@ -22,12 +26,20 @@ export function SelectionToolbar() {
   const autoFillOpacity = useSettingsStore((s) => s.general.selectionAutoFillOpacity);
   const setAutoFillEnabled = useSettingsStore((s) => s.setSelectionAutoFillEnabled);
   const setSelectionAutoFillOpacity = useSettingsStore((s) => s.setSelectionAutoFillOpacity);
+  const featherRadiusPx = useSettingsStore((s) => s.general.selectionFeatherRadiusPx);
+  const setSelectionFeatherRadiusPx = useSettingsStore((s) => s.setSelectionFeatherRadiusPx);
   const opacityRangeInput = useStableRangeInput({
     min: 0,
     max: 1,
     step: 0.01,
     disabled: !autoFillEnabled,
     onValueChange: setSelectionAutoFillOpacity,
+  });
+  const featherRangeInput = useStableRangeInput({
+    min: FEATHER_MIN,
+    max: FEATHER_SLIDER_MAX,
+    step: 1,
+    onValueChange: setSelectionFeatherRadiusPx,
   });
   const autoFillOpacityPercent = Math.round(autoFillOpacity * 100);
   const opacitySettingClassName = autoFillEnabled
@@ -68,6 +80,30 @@ export function SelectionToolbar() {
           </button>
         </div>
       )}
+      <div className="setting selection-feather-setting">
+        <span className="setting-label">{selectionFeatherLabel}</span>
+        <input
+          ref={featherRangeInput.inputRef}
+          type="range"
+          min={FEATHER_MIN}
+          max={FEATHER_SLIDER_MAX}
+          step={1}
+          value={Math.min(featherRadiusPx, FEATHER_SLIDER_MAX)}
+          onChange={(event) => setSelectionFeatherRadiusPx(Number(event.target.value))}
+          aria-label={selectionFeatherLabel}
+          {...featherRangeInput.events}
+        />
+        <EditableNumericValue
+          value={featherRadiusPx}
+          displayValue={`${featherRadiusPx}px`}
+          min={FEATHER_MIN}
+          max={FEATHER_INPUT_MAX}
+          editTitle={t('common.clickToEditValue')}
+          inputAriaLabel={selectionFeatherLabel}
+          width={SELECTION_VALUE_WIDTH}
+          onCommit={setSelectionFeatherRadiusPx}
+        />
+      </div>
       <button
         type="button"
         className={`tool-option-btn selection-auto-fill-btn ${autoFillEnabled ? 'active' : ''}`}

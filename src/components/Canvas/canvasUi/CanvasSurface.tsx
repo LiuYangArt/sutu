@@ -1,8 +1,9 @@
-import React, { useEffect } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import type { DocumentKind } from '@/stores/document';
 import { useViewportStore } from '@/stores/viewport';
 import { SelectionOverlay } from '../SelectionOverlay';
 import { SelectionContextMenu } from '../SelectionContextMenu';
+import { SelectionFeatherDialog } from '../SelectionFeatherDialog';
 import { BrushQuickPanel } from '../BrushQuickPanel';
 import { ColorQuickPanel } from '../ColorQuickPanel';
 import { TransformOverlay } from '../TransformOverlay';
@@ -14,6 +15,11 @@ import {
 import { getTilingPreviewDisplaySize, type TilingPreviewLayout } from '../tilingPreview';
 import { SkyspherePreviewSurface } from './SkyspherePreviewSurface';
 import { BRUSH_CURSOR_STROKE } from '../useCursor';
+import { useSelectionStore } from '@/stores/selection';
+import { useSettingsStore } from '@/stores/settings';
+import { useHistoryStore } from '@/stores/history';
+import { didSelectionChange } from '@/stores/selection';
+import { useToastStore } from '@/stores/toast';
 
 interface MenuState {
   open: boolean;
@@ -167,6 +173,35 @@ export function CanvasSurface({
   t,
 }: CanvasSurfaceProps) {
   const setSkysphereViewMode = useViewportStore((s) => s.setSkysphereViewMode);
+  const [selectionFeatherDialogOpen, setSelectionFeatherDialogOpen] = useState(false);
+  const featherInitialValue = useSettingsStore((s) => s.general.selectionFeatherRadiusPx);
+  const pushToast = useToastStore((s) => s.pushToast);
+  const closeSelectionFeatherDialog = useCallback(() => {
+    setSelectionFeatherDialogOpen(false);
+  }, []);
+  const confirmSelectionFeather = useCallback(
+    (radiusPx: number) => {
+      window.requestAnimationFrame(() => {
+        const selectionStore = useSelectionStore.getState();
+        if (selectionStore.selectionMaskPending) return;
+        const before = selectionStore.createSnapshot();
+        void selectionStore
+          .featherCurrentSelection(radiusPx)
+          .then((applied) => {
+            if (!applied) return;
+            const after = useSelectionStore.getState().createSnapshot();
+            if (didSelectionChange(before, after)) {
+              useHistoryStore.getState().pushSelection(before);
+            }
+          })
+          .catch((error) => {
+            console.error('[Selection] Feather current selection failed', error);
+            pushToast(t('selection.feather.error'), { variant: 'error' });
+          });
+      });
+    },
+    [pushToast, t]
+  );
   const skysphereCamera = useViewportStore((s) => s.skysphereCamera);
   const spherePreviewEnabled = documentKind === 'skysphere' && skysphereViewMode === 'sphere';
   const tilingPreviewDisplaySize = getTilingPreviewDisplaySize({
@@ -184,6 +219,18 @@ export function CanvasSurface({
       ? `translate(${-previewOffsetX}px, ${-previewOffsetY}px)`
       : undefined,
   };
+
+  useEffect(() => {
+    window.__canvasOpenSelectionFeatherDialog = () => {
+      if (documentKind === 'skysphere') return;
+      const selection = useSelectionStore.getState();
+      if (!selection.hasSelection || selection.selectionMaskPending) return;
+      setSelectionFeatherDialogOpen(true);
+    };
+    return () => {
+      delete window.__canvasOpenSelectionFeatherDialog;
+    };
+  }, [documentKind]);
 
   useEffect(() => {
     if (documentKind !== 'skysphere') {
@@ -484,6 +531,12 @@ export function CanvasSurface({
           ))}
         </div>
       )}
+      <SelectionFeatherDialog
+        isOpen={selectionFeatherDialogOpen}
+        initialValue={featherInitialValue}
+        onClose={closeSelectionFeatherDialog}
+        onConfirm={confirmSelectionFeather}
+      />
       <SelectionContextMenu
         open={selectionContextMenu.open && isSelectionContextMenuTool && !freeTransform.isActive}
         x={selectionContextMenu.x}

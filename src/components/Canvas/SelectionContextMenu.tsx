@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { Move, Square, SquareDashed, X, Eye, EyeOff } from 'lucide-react';
+import { Blend, Move, Square, SquareDashed, X, Eye, EyeOff } from 'lucide-react';
 import { executeCommandById } from '@/commands/runtime';
 import { useI18n } from '@/i18n';
 import { useShortcutLabel } from '@/shortcuts/store';
@@ -28,6 +28,7 @@ function SelectionContextMenuContent({
   const shortcutFreeTransform = useShortcutLabel('transform.free', 'Ctrl+T');
   const shortcutSelectAll = useShortcutLabel('selection.selectAll', 'Ctrl+A');
   const shortcutDeselectAll = useShortcutLabel('selection.deselectAll', 'Ctrl+D');
+  const shortcutFeather = useShortcutLabel('selection.feather', '');
   const shortcutToggleMarchingAnts = useShortcutLabel('selection.toggleMarchingAnts', 'Ctrl+H');
   const shortcutCancel = useShortcutLabel('selection.cancel', 'Escape');
   const showMarchingAnts = useSelectionStore((state) => state.showMarchingAnts);
@@ -104,6 +105,16 @@ function SelectionContextMenuContent({
         <Square size={14} />
         <span>{t('commands.selection.deselectAll')}</span>
         <span className="context-menu-shortcut">{shortcutDeselectAll}</span>
+      </button>
+      <button
+        type="button"
+        className="context-menu-item"
+        onClick={() => runCommand('selection.feather')}
+        disabled={!canDeselect}
+      >
+        <Blend size={14} />
+        <span>{t('commands.selection.feather')}</span>
+        <span className="context-menu-shortcut">{shortcutFeather}</span>
       </button>
       <button
         type="button"

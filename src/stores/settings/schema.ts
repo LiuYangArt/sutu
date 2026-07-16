@@ -125,6 +125,7 @@ export interface GeneralSettings {
   recentFiles: string[];
   selectionAutoFillEnabled: boolean;
   selectionAutoFillOpacity: number;
+  selectionFeatherRadiusPx: number;
 }
 
 export type BrushPresetSelectionTool = 'brush' | 'eraser';
@@ -195,6 +196,7 @@ export interface SettingsState extends PersistedSettings {
   setOpenLastFileOnStartup: (enabled: boolean) => void;
   setSelectionAutoFillEnabled: (enabled: boolean) => void;
   setSelectionAutoFillOpacity: (opacity: number) => void;
+  setSelectionFeatherRadiusPx: (radiusPx: number) => void;
   addRecentFile: (path: string) => void;
   setRecentFiles: (paths: string[]) => void;
   removeRecentFile: (path: string) => void;

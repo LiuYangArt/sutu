@@ -340,23 +340,47 @@ export function createMaskFromContours(
   return fullMask;
 }
 
+export function calculateMaskAlphaBounds(mask: ImageData): SelectionGeometryBounds | null {
+  let minX = mask.width;
+  let minY = mask.height;
+  let maxX = -1;
+  let maxY = -1;
+
+  for (let y = 0; y < mask.height; y += 1) {
+    for (let x = 0; x < mask.width; x += 1) {
+      const alpha = mask.data[(y * mask.width + x) * 4 + 3] ?? 0;
+      if (alpha <= 0) continue;
+      minX = Math.min(minX, x);
+      minY = Math.min(minY, y);
+      maxX = Math.max(maxX, x);
+      maxY = Math.max(maxY, y);
+    }
+  }
+
+  if (maxX < minX || maxY < minY) return null;
+  return {
+    x: minX,
+    y: minY,
+    width: maxX - minX + 1,
+    height: maxY - minY + 1,
+  };
+}
+
 export function resolveSelectionGeometryFromMask(
   mask: ImageData,
   tracedPath?: SelectionGeometryPoint[][]
 ): SelectionGeometryResult {
-  const selectionPath = clipContoursToDocument(
-    tracedPath ?? traceMaskToPaths(mask),
-    mask.width,
-    mask.height
-  );
-  const bounds = calculateBounds(selectionPath);
-  const hasSelection = selectionPath.length > 0 && !!bounds;
+  const bounds = calculateMaskAlphaBounds(mask);
+  const hasSelection = bounds !== null;
+  const selectionPath = hasSelection
+    ? clipContoursToDocument(tracedPath ?? traceMaskToPaths(mask), mask.width, mask.height)
+    : [];
 
   return {
     hasSelection,
     selectionMask: hasSelection ? mask : null,
-    selectionPath: hasSelection ? selectionPath : [],
-    bounds: hasSelection ? bounds : null,
+    selectionPath,
+    bounds,
   };
 }
 

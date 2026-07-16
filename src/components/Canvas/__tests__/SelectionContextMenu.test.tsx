@@ -27,6 +27,16 @@ describe('SelectionContextMenu', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it('opens feather selection through the unified command and closes the menu', () => {
+    const onClose = vi.fn();
+    render(<SelectionContextMenu open x={120} y={80} canDeselect canCancel onClose={onClose} />);
+
+    fireEvent.click(screen.getByRole('button', { name: /feather selection/i }));
+
+    expect(executeCommandById).toHaveBeenCalledWith('selection.feather');
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it('runs hide selection action when marching ants are visible', () => {
     const onClose = vi.fn();
 
