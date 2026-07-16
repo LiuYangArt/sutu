@@ -520,26 +520,27 @@ export async function captureLinkedCanvasSnapshotAction(args: {
     snapshot,
     pendingResizeSync: state.pendingResizeSync,
   });
+  const latestState = args.get();
   args.set({
     currentBoard: nextBoard,
     managedSnapshots: {
-      ...args.get().managedSnapshots,
+      ...latestState.managedSnapshots,
       [item.id]: cloneProjectSnapshot(snapshot),
     },
     canvasProjectDataCache: {
-      ...args.get().canvasProjectDataCache,
+      ...latestState.canvasProjectDataCache,
       [item.id]: cloneCanvasProjectCacheEntry({
         projectData: snapshot,
         benchmarkSessionId: snapshot.benchmark?.sessionId,
       }),
     },
-    previewUrls: { ...args.get().previewUrls, [item.id]: previewUrl },
+    previewUrls: { ...latestState.previewUrls, [item.id]: previewUrl },
     persistedPreviewDataUrls: {
-      ...args.get().persistedPreviewDataUrls,
+      ...latestState.persistedPreviewDataUrls,
       [item.id]: previewUrl,
     },
-    dirtyManagedItemIds: { ...args.get().dirtyManagedItemIds, [item.id]: true },
-    dirtyPreviewItemIds: { ...args.get().dirtyPreviewItemIds, [item.id]: true },
+    dirtyManagedItemIds: { ...latestState.dirtyManagedItemIds, [item.id]: true },
+    dirtyPreviewItemIds: { ...latestState.dirtyPreviewItemIds, [item.id]: true },
     pendingResizeSync: null,
   });
   return true;

@@ -13,48 +13,35 @@ export async function promptForWorkspaceSavePath(
   });
 }
 
-export async function captureLinkedCanvasBeforeExplicitSave(args: {
-  hasLinkedSession: boolean;
-  get: Parameters<typeof captureLinkedCanvasSnapshotAction>[0]['get'];
-  set: Parameters<typeof captureLinkedCanvasSnapshotAction>[0]['set'];
-}): Promise<boolean> {
-  return !args.hasLinkedSession || (await captureLinkedCanvasSnapshotAction(args));
-}
-
-export async function prepareWorkspaceSave(args: {
-  trigger: ArtboardPersistTrigger;
-  hasLinkedSession: boolean;
-  get: Parameters<typeof captureLinkedCanvasSnapshotAction>[0]['get'];
-  set: Parameters<typeof captureLinkedCanvasSnapshotAction>[0]['set'];
-}): Promise<boolean> {
-  return args.trigger !== 'explicit' || (await captureLinkedCanvasBeforeExplicitSave(args));
-}
+type CaptureSnapshotArgs = Parameters<typeof captureLinkedCanvasSnapshotAction>[0];
+type WorkspaceWriteMode = 'none' | 'dirty' | 'all';
+type WorkspaceSaveAction = (
+  saveAs?: boolean,
+  writeMode?: WorkspaceWriteMode,
+  trigger?: ArtboardPersistTrigger
+) => Promise<boolean>;
 
 export function createWorkspaceSaveAction(args: {
   clearAutosaveTimer: () => void;
-  get: Parameters<typeof captureLinkedCanvasSnapshotAction>[0]['get'];
-  set: Parameters<typeof captureLinkedCanvasSnapshotAction>[0]['set'];
+  get: CaptureSnapshotArgs['get'];
+  set: CaptureSnapshotArgs['set'];
   persist: (
     saveAs: boolean,
-    writeMode: 'none' | 'dirty' | 'all',
+    writeMode: WorkspaceWriteMode,
     trigger: ArtboardPersistTrigger
   ) => Promise<boolean>;
-}) {
-  return async (
-    saveAs = false,
-    writeMode: 'none' | 'dirty' | 'all' = 'all',
-    trigger: ArtboardPersistTrigger = 'internal'
-  ): Promise<boolean> => {
+}): WorkspaceSaveAction {
+  return async (saveAs = false, writeMode = 'all', trigger = 'internal'): Promise<boolean> => {
     args.clearAutosaveTimer();
+
     if (
-      !(await prepareWorkspaceSave({
-        trigger,
-        hasLinkedSession: args.get().linkedSession !== null,
-        get: args.get,
-        set: args.set,
-      }))
-    )
+      trigger === 'explicit' &&
+      args.get().linkedSession !== null &&
+      !(await captureLinkedCanvasSnapshotAction(args))
+    ) {
       return false;
+    }
+
     return await args.persist(saveAs, writeMode, trigger);
   };
 }
