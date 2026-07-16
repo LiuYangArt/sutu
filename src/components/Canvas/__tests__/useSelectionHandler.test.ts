@@ -159,6 +159,33 @@ describe('useSelectionHandler', () => {
     expect(result.current.effectiveLassoMode).toBe('freehand');
   });
 
+  it('丢失 Alt keyup 后，新 PointerEvent 会校准状态并正常提交自由套索', () => {
+    const { result } = renderHook(() => useSelectionHandler({ currentTool: 'lasso', scale: 1 }));
+
+    act(() => {
+      window.dispatchEvent(createAltEvent('keydown'));
+    });
+    expect(result.current.effectiveLassoMode).toBe('polygonal');
+
+    act(() => {
+      result.current.handleSelectionPointerDown(20, 20, {
+        altKey: false,
+        shiftKey: false,
+        ctrlKey: false,
+      } as PointerEvent);
+      result.current.handleSelectionPointerMove(80, 20, {} as PointerEvent);
+      result.current.handleSelectionPointerMove(80, 80, {} as PointerEvent);
+      result.current.handleSelectionPointerMove(20, 80, {} as PointerEvent);
+      result.current.handleSelectionPointerUp(20, 80);
+    });
+
+    const state = useSelectionStore.getState();
+    expect(result.current.effectiveLassoMode).toBe('freehand');
+    expect(state.isCreating).toBe(false);
+    expect(state.hasSelection).toBe(true);
+    expect(state.selectionPath.length).toBeGreaterThan(0);
+  });
+
   it('外部取消 lasso 创建后会同步清理手势状态', () => {
     const { result } = renderHook(() => useSelectionHandler({ currentTool: 'lasso', scale: 1 }));
 

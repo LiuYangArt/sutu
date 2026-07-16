@@ -674,6 +674,11 @@ export function useSelectionHandler({
 
       isMouseDownRef.current = true;
       const isAltPressed = e.altKey;
+      // PointerEvent modifier flags are authoritative for a new gesture. Windows can
+      // occasionally drop the matching keyup, leaving the global Alt state stale.
+      prevAltRef.current = isAltPressed;
+      altPressedRef.current = isAltPressed;
+      setAltPressed(isAltPressed);
       const point = createSelectionPoint(canvasX, canvasY, isAltPressed ? 'polygonal' : 'freehand');
 
       hasDraggedRef.current = false;
@@ -892,7 +897,7 @@ export function useSelectionHandler({
 
       // For lasso tool in polygonal mode (Alt pressed), don't commit yet
       // User needs to release Alt to finish (handled in handleKeyUp)
-      const isAltLassoMode = altPressed;
+      const isAltLassoMode = altPressedRef.current;
       if (isLassoCreationActive() && isAltLassoMode) {
         // Add the point as a vertex
         addCreationPoint({ ...point, type: 'polygonal' });
