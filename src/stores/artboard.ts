@@ -1,5 +1,4 @@
 import { create } from 'zustand';
-import { save } from '@/platform/adapter';
 import { resolveBackgroundFillColor } from '@/appBridgeShared';
 import type { ResizeCanvasOptions } from '@/stores/document';
 import {
@@ -72,6 +71,10 @@ import {
 } from '@/artboard/webRuntimeSave';
 import { resolveSutuCheckpointReason } from '@/artboard/sutuCheckpointPreference';
 import { type CachedDesktopCanvasProjectData } from '@/artboard/snapshotCache';
+import {
+  createWorkspaceSaveAction,
+  promptForWorkspaceSavePath,
+} from '@/artboard/workspaceSaveDialog';
 
 import {
   getBoardScreenCenter,
@@ -79,8 +82,6 @@ import {
   getSelectedArtboardItem,
   shouldPromptForDesktopBoardSave,
 } from '@/artboard/storeUtils';
-const DESKTOP_BOARD_FILE_NAME = 'untitled-artboard.sutu';
-const DESKTOP_BOARD_FILE_FILTERS = [{ name: 'Sutu Workspace', extensions: ['sutu'] }];
 interface WorkspaceSize {
   width: number;
   height: number;
@@ -374,11 +375,7 @@ async function persistCurrentBoardStateNow(
         trigger,
       });
       if (shouldPrompt) {
-        targetPath = await save({
-          title: 'Export Workspace',
-          filters: DESKTOP_BOARD_FILE_FILTERS,
-          defaultPath: targetPath ?? DESKTOP_BOARD_FILE_NAME,
-        });
+        targetPath = await promptForWorkspaceSavePath(targetPath);
       }
       if (!targetPath) {
         set({ isSaving: false });
@@ -599,10 +596,13 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
     }
     return true;
   },
-  saveCurrentBoard: async (saveAs = false, writeMode = 'all', trigger = 'internal') => {
-    clearArtboardAutosaveTimer();
-    return await persistCurrentBoardState(get, set, saveAs, writeMode, trigger);
-  },
+  saveCurrentBoard: createWorkspaceSaveAction({
+    clearAutosaveTimer: clearArtboardAutosaveTimer,
+    get,
+    set,
+    persist: async (saveAs, writeMode, trigger) =>
+      await persistCurrentBoardState(get, set, saveAs, writeMode, trigger),
+  }),
   listCurrentBoardCheckpoints: async () => {
     const state = get();
     if (

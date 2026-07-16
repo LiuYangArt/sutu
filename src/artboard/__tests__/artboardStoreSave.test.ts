@@ -13,8 +13,25 @@ const mocks = vi.hoisted(() => ({
   persistRecentBoardReference: vi.fn(),
 }));
 
-vi.mock('@/platform/adapter', () => ({
-  save: mocks.saveDialog,
+vi.mock('@/artboard/workspaceSaveDialog', () => ({
+  promptForWorkspaceSavePath: mocks.saveDialog,
+  createWorkspaceSaveAction:
+    (args: {
+      clearAutosaveTimer: () => void;
+      persist: (
+        saveAs: boolean,
+        writeMode: 'none' | 'dirty' | 'all',
+        trigger: 'internal' | 'explicit' | 'autosave'
+      ) => Promise<boolean>;
+    }) =>
+    async (
+      saveAs = false,
+      writeMode: 'none' | 'dirty' | 'all' = 'all',
+      trigger: 'internal' | 'explicit' | 'autosave' = 'internal'
+    ) => {
+      args.clearAutosaveTimer();
+      return await args.persist(saveAs, writeMode, trigger);
+    },
 }));
 
 vi.mock('@/artboard/persistence', () => ({
@@ -315,5 +332,14 @@ describe('artboard explicit desktop save', () => {
       managedSnapshotWriteMode: 'all',
       previewWriteMode: 'all',
     });
+  });
+
+  it('requests a workspace path when no saved path exists', async () => {
+    seedStore(null);
+
+    const saved = await useArtboardStore.getState().saveCurrentBoard(true, 'all', 'explicit');
+
+    expect(saved).toBe(true);
+    expect(mocks.saveDialog).toHaveBeenCalledWith(null);
   });
 });

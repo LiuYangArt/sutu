@@ -77,9 +77,12 @@ export function AppMenu(): JSX.Element {
   const recentFiles = useSettingsStore((s) => s.general.recentFiles);
   const appMode = useArtboardStore((s) => s.appMode);
   const createNewArtboard = useArtboardStore((s) => s.createNewArtboard);
+  const currentBoard = useArtboardStore((s) => s.currentBoard);
   const currentBoardPath = useArtboardStore((s) => s.currentBoardPath);
+  const saveCurrentBoard = useArtboardStore((s) => s.saveCurrentBoard);
   const listCurrentBoardCheckpoints = useArtboardStore((s) => s.listCurrentBoardCheckpoints);
   const restoreCurrentBoardCheckpoint = useArtboardStore((s) => s.restoreCurrentBoardCheckpoint);
+  const isArtboardSaving = useArtboardStore((s) => s.isSaving);
 
   // File operations
   const fileSave = useFileStore((s) => s.save);
@@ -92,6 +95,9 @@ export function AppMenu(): JSX.Element {
   const isDirty = useDocumentStore((s) => s.isDirty);
   const filePath = useDocumentStore((s) => s.filePath);
   const showUnsavedIndicator = appMode === 'artboard-browse' ? false : isDirty || !filePath;
+  const isArtboardBrowseMode = appMode === 'artboard-browse';
+  const isEditingArtboardCanvas = appMode === 'artboard-inline-edit' && currentBoard !== null;
+  const isAnySavePending = isSaving || isArtboardSaving;
   const shortcutNew = useShortcutLabel('file.new', 'Ctrl+N');
   const shortcutNewArtboard = useShortcutLabel('file.newArtboard', 'Ctrl+Alt+N');
   const shortcutOpen = useShortcutLabel('file.open', 'Ctrl+O');
@@ -223,6 +229,11 @@ export function AppMenu(): JSX.Element {
     await fileSave(true);
   };
 
+  const handleSaveArtboardWorkspace = async (saveAs: boolean) => {
+    setIsOpen(false);
+    await saveCurrentBoard(saveAs, 'all', 'explicit');
+  };
+
   const handleOpenQuickExport = () => {
     setIsOpen(false);
     const win = window as Window & { __openQuickExportPanel?: () => void };
@@ -318,20 +329,47 @@ export function AppMenu(): JSX.Element {
             />
           ) : null}
 
-          <button className="menu-item" onClick={handleSave} disabled={isSaving}>
+          <button className="menu-item" onClick={handleSave} disabled={isAnySavePending}>
             <Save size={16} />
             <span>
-              {t('toolbar.menu.save')}
+              {t(isArtboardBrowseMode ? 'toolbar.menu.saveArtboardWorkspace' : 'toolbar.menu.save')}
               {showUnsavedIndicator ? ' *' : ''}
             </span>
             <span className="shortcut">{shortcutSave}</span>
           </button>
 
-          <button className="menu-item" onClick={handleSaveAs} disabled={isSaving}>
+          <button className="menu-item" onClick={handleSaveAs} disabled={isAnySavePending}>
             <Save size={16} />
-            <span>{t('toolbar.menu.saveAs')}</span>
+            <span>
+              {t(
+                isArtboardBrowseMode
+                  ? 'toolbar.menu.saveArtboardWorkspaceAs'
+                  : 'toolbar.menu.saveAs'
+              )}
+            </span>
             <span className="shortcut">{shortcutSaveAs}</span>
           </button>
+
+          {isEditingArtboardCanvas ? (
+            <>
+              <button
+                className="menu-item"
+                onClick={() => void handleSaveArtboardWorkspace(false)}
+                disabled={isAnySavePending}
+              >
+                <LayoutGrid size={16} />
+                <span>{t('toolbar.menu.saveArtboardWorkspace')}</span>
+              </button>
+              <button
+                className="menu-item"
+                onClick={() => void handleSaveArtboardWorkspace(true)}
+                disabled={isAnySavePending}
+              >
+                <LayoutGrid size={16} />
+                <span>{t('toolbar.menu.saveArtboardWorkspaceAs')}</span>
+              </button>
+            </>
+          ) : null}
 
           <button className="menu-item" onClick={handleOpenQuickExport}>
             <Share size={16} />

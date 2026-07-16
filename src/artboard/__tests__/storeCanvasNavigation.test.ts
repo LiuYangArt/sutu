@@ -46,7 +46,11 @@ vi.mock('@/artboard/perf', () => ({
   startArtboardPerf: vi.fn(() => vi.fn()),
 }));
 
-import { enterSelectedCanvasAction, returnToBoardAction } from '@/artboard/storeCanvasNavigation';
+import {
+  captureLinkedCanvasSnapshotAction,
+  enterSelectedCanvasAction,
+  returnToBoardAction,
+} from '@/artboard/storeCanvasNavigation';
 import { resetDesktopManagedSnapshotCache } from '@/artboard/snapshotCache';
 import type { CachedDesktopCanvasProjectData } from '@/artboard/snapshotCache';
 
@@ -484,5 +488,31 @@ describe('storeCanvasNavigation returnToBoardAction', () => {
     expect(state.persistedPreviewDataUrls['item-1']).toBe('data:image/png;base64,BAUG');
     expect(persistCurrentBoardState).toHaveBeenCalledWith('dirty', 'internal');
     expect(schedulePersistRetry).not.toHaveBeenCalled();
+  });
+});
+
+describe('storeCanvasNavigation captureLinkedCanvasSnapshotAction', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.buildCurrentProjectSnapshot.mockResolvedValue(createSnapshot());
+  });
+
+  it('captures the edited canvas without leaving inline artboard editing', async () => {
+    const state = createState();
+    state.appMode = 'artboard-inline-edit';
+    const linkedSession = state.linkedSession;
+
+    const captured = await captureLinkedCanvasSnapshotAction({
+      get: () => state,
+      set: (partial: Partial<TestCanvasState>) => {
+        Object.assign(state, partial);
+      },
+    });
+
+    expect(captured).toBe(true);
+    expect(state.appMode).toBe('artboard-inline-edit');
+    expect(state.linkedSession).toEqual(linkedSession);
+    expect(state.managedSnapshots['item-1']).toEqual(createSnapshot());
+    expect(state.previewUrls['item-1']).toBe('data:image/png;base64,BAUG');
   });
 });

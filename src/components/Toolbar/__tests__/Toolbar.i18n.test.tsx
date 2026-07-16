@@ -9,6 +9,7 @@ import { useToolStore } from '@/stores/tool';
 import { useTransformToolbarStore } from '@/stores/transformToolbar';
 import { useViewportStore } from '@/stores/viewport';
 import { useToastStore } from '@/stores/toast';
+import { useArtboardStore } from '@/stores/artboard';
 
 function seedI18n(): void {
   useI18nStore.setState((state) => ({
@@ -32,6 +33,8 @@ function seedI18n(): void {
           'toolbar.menu.noRecentFiles': 'No recent files',
           'toolbar.menu.save': 'Save',
           'toolbar.menu.saveAs': 'Save As',
+          'toolbar.menu.saveArtboardWorkspace': 'Save Artboard Workspace',
+          'toolbar.menu.saveArtboardWorkspaceAs': 'Save Artboard Workspace As .sutu',
           'toolbar.menu.export': 'Quick Export',
           'toolbar.menu.settings': 'Settings',
           'toolbar.menu.about': 'About',
@@ -139,6 +142,13 @@ describe('Toolbar i18n rendering', () => {
       tilingPreviewEnabled: false,
     }));
     useTransformToolbarStore.getState().reset();
+    useArtboardStore.setState((state) => ({
+      ...state,
+      appMode: 'canvas-edit',
+      currentBoard: null,
+      currentBoardPath: null,
+      linkedSession: null,
+    }));
   });
 
   it('renders translated menu labels', () => {
@@ -154,6 +164,77 @@ describe('Toolbar i18n rendering', () => {
     expect(screen.getByText('Quick Export')).toBeInTheDocument();
     expect(screen.getByText('Settings')).toBeInTheDocument();
     expect(screen.getByText('Ctrl+Alt+Shift+U')).toBeInTheDocument();
+  });
+
+  it('uses explicit workspace save labels while browsing an artboard', () => {
+    useArtboardStore.setState((state) => ({
+      ...state,
+      appMode: 'artboard-browse',
+      currentBoard: {
+        version: 1,
+        boardId: 'board-1',
+        title: 'Board',
+        viewport: { scale: 1, offsetX: 0, offsetY: 0 },
+        storageKind: 'web-managed',
+        items: [],
+        lastOpenedItemId: null,
+        snapEnabled: false,
+        gridEnabled: false,
+        createdAtMs: 1,
+        updatedAtMs: 1,
+      },
+    }));
+
+    render(<Toolbar />);
+    fireEvent.click(screen.getByTitle('Menu'));
+
+    expect(screen.getByText('Save Artboard Workspace')).toBeInTheDocument();
+    expect(screen.getByText('Save Artboard Workspace As .sutu')).toBeInTheDocument();
+    expect(screen.queryByText('Save')).not.toBeInTheDocument();
+  });
+
+  it('keeps canvas save actions and adds workspace actions during artboard canvas editing', () => {
+    useArtboardStore.setState((state) => ({
+      ...state,
+      appMode: 'artboard-inline-edit',
+      currentBoard: {
+        version: 1,
+        boardId: 'board-1',
+        title: 'Board',
+        viewport: { scale: 1, offsetX: 0, offsetY: 0 },
+        storageKind: 'web-managed',
+        items: [],
+        lastOpenedItemId: null,
+        snapEnabled: false,
+        gridEnabled: false,
+        createdAtMs: 1,
+        updatedAtMs: 1,
+      },
+    }));
+
+    render(<Toolbar />);
+    fireEvent.click(screen.getByTitle('Menu'));
+
+    expect(screen.getByText((_, element) => element?.textContent === 'Save *')).toBeInTheDocument();
+    expect(screen.getByText('Save As')).toBeInTheDocument();
+    expect(screen.getByText('Save Artboard Workspace')).toBeInTheDocument();
+    expect(screen.getByText('Save Artboard Workspace As .sutu')).toBeInTheDocument();
+  });
+
+  it('disables workspace save actions while an artboard save is pending', () => {
+    useArtboardStore.setState((state) => ({
+      ...state,
+      appMode: 'artboard-browse',
+      isSaving: true,
+    }));
+
+    render(<Toolbar />);
+    fireEvent.click(screen.getByTitle('Menu'));
+
+    expect(screen.getByRole('button', { name: 'Save Artboard Workspace Ctrl+S' })).toBeDisabled();
+    expect(
+      screen.getByRole('button', { name: 'Save Artboard Workspace As .sutu Ctrl+Shift+S' })
+    ).toBeDisabled();
   });
 
   it('enters skysphere mode only for 2:1 canvases', () => {

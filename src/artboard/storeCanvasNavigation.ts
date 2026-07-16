@@ -497,3 +497,50 @@ export async function returnToBoardAction(args: {
   finishReturnPerf({ status: 'success', path: 'runtime-snapshot' });
   return true;
 }
+
+export async function captureLinkedCanvasSnapshotAction(args: {
+  get: () => ArtboardStoreCanvasState;
+  set: (partial: Partial<ArtboardStoreCanvasState>) => void;
+}): Promise<boolean> {
+  const state = args.get();
+  const board = state.currentBoard;
+  const linkedSession = state.linkedSession;
+  if (!board || !linkedSession) return false;
+  const item = board.items.find((candidate) => candidate.id === linkedSession.itemId);
+  if (!item) return false;
+
+  const snapshot = await buildCurrentProjectSnapshot({
+    includeThumbnail: true,
+    includeFlattenedImage: true,
+    includeLayerPngBytes: true,
+  });
+  const { nextBoard, previewUrl } = applySnapshotToBoard({
+    board,
+    item,
+    snapshot,
+    pendingResizeSync: state.pendingResizeSync,
+  });
+  args.set({
+    currentBoard: nextBoard,
+    managedSnapshots: {
+      ...args.get().managedSnapshots,
+      [item.id]: cloneProjectSnapshot(snapshot),
+    },
+    canvasProjectDataCache: {
+      ...args.get().canvasProjectDataCache,
+      [item.id]: cloneCanvasProjectCacheEntry({
+        projectData: snapshot,
+        benchmarkSessionId: snapshot.benchmark?.sessionId,
+      }),
+    },
+    previewUrls: { ...args.get().previewUrls, [item.id]: previewUrl },
+    persistedPreviewDataUrls: {
+      ...args.get().persistedPreviewDataUrls,
+      [item.id]: previewUrl,
+    },
+    dirtyManagedItemIds: { ...args.get().dirtyManagedItemIds, [item.id]: true },
+    dirtyPreviewItemIds: { ...args.get().dirtyPreviewItemIds, [item.id]: true },
+    pendingResizeSync: null,
+  });
+  return true;
+}
