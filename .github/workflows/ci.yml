@@ -18,223 +18,116 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # ============================================
-  # Static Analysis - Fast feedback
-  # ============================================
-  lint:
-    name: Lint & Type Check
-    runs-on: windows-latest
+  frontend-static:
+    name: Frontend Static
+    runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v5
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+        with: { version: 8 }
+      - uses: actions/setup-node@v5
+        with: { node-version: '20', cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - name: Static checks
+        run: |
+          started=$(date +%s%3N)
+          pnpm typecheck
+          pnpm lint
+          pnpm check:tauri-imports
+          pnpm check:floating-edit-boundaries
+          printf '{"job":"frontend-static","duration_ms":%s}\n' "$(( $(date +%s%3N) - started ))" > frontend-static-timing.json
+      - uses: actions/upload-artifact@v6
+        if: always()
         with:
-          version: 8
+          name: frontend-static-timing
+          path: frontend-static-timing.json
+          if-no-files-found: warn
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v5
+  frontend-tests:
+    name: Frontend Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+        with: { version: 8 }
+      - uses: actions/setup-node@v5
+        with: { node-version: '20', cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - name: Vitest with timing
+        run: |
+          started=$(date +%s%3N)
+          pnpm test
+          printf '{"job":"frontend-tests","duration_ms":%s}\n' "$(( $(date +%s%3N) - started ))" > frontend-tests-timing.json
+      - uses: actions/upload-artifact@v6
+        if: always()
         with:
-          node-version: '20'
-          cache: 'pnpm'
+          name: frontend-test-results
+          path: frontend-tests-timing.json
+          if-no-files-found: warn
 
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy, rustfmt
-
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
+  rust:
+    name: Rust (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix: { os: [windows-latest, macos-latest] }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with: { components: clippy, rustfmt }
+      - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+          key: "${{ matrix.os }}-${{ hashFiles('src-tauri/Cargo.lock', 'rust-toolchain*') }}"
+      - run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
+      - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --all-features -- -D warnings
+      - run: cargo test --manifest-path src-tauri/Cargo.toml --lib
 
-      - name: Install frontend dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: TypeScript type check
-        run: pnpm typecheck
-
-      - name: ESLint
-        run: pnpm lint
-
-      - name: Rust format check
-        run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
-
-      - name: Clippy
-        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --all-features -- -D warnings
-
-  lint-rust-macos:
-    name: Rust Lint (macOS)
-    runs-on: macos-latest
+  build-frontend:
+    name: Build Frontend
+    runs-on: ubuntu-latest
+    needs: [frontend-static, frontend-tests]
     steps:
-      - name: Checkout
-        uses: actions/checkout@v5
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
-
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-
-      - name: Clippy
-        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --all-features -- -D warnings
-
-  # ============================================
-  # Unit Tests
-  # ============================================
-  test:
-    name: Tests
-    runs-on: windows-latest
-    needs: lint
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v5
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 8
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v5
-        with:
-          node-version: '20'
-          cache: 'pnpm'
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-
-      - name: Install frontend dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Run input ingress guard tests
-        run: >
-          pnpm test --
-          src/components/Canvas/__tests__/usePointerHandlers.nativeOffset.test.ts
-          src/components/Canvas/__tests__/useUnifiedInputIngress.test.ts
-          src/engine/kritaParityInput/__tests__/unifiedSessionRouterV3.test.ts
-          src/engine/kritaParityInput/__tests__/macnativePipelineV3.test.ts
-          src/engine/kritaParityInput/__tests__/macnativeSeqRewindRecovery.test.ts
-
-      - name: Run frontend tests
-        run: pnpm test -- --coverage
-
-      - name: Run Rust tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml --all-features
-
-      - name: Upload coverage report
-        uses: codecov/codecov-action@v4
-        with:
-          files: ./coverage/lcov.info
-          fail_ci_if_error: false
-
-  # ============================================
-  # Build Verification
-  # ============================================
-  build:
-    name: Build
-    runs-on: windows-latest
-    needs: test
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v5
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 8
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v5
-        with:
-          node-version: '20'
-          cache: 'pnpm'
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-
-      - name: Install frontend dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Build frontend
-        run: pnpm build:dev
-
-      - name: Build Tauri app (debug)
-        run: cargo build --manifest-path src-tauri/Cargo.toml
-
-      - name: Build Tauri app (release)
-        if: github.ref == 'refs/heads/main'
-        run: cargo build --manifest-path src-tauri/Cargo.toml --release
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+        with: { version: 8 }
+      - uses: actions/setup-node@v5
+        with: { node-version: '20', cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build:dev
 
   web-smoke:
     name: Web Smoke (Chromium)
     runs-on: ubuntu-latest
-    needs: build
+    needs: build-frontend
     steps:
-      - name: Checkout
-        uses: actions/checkout@v5
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+        with: { version: 8 }
+      - uses: actions/setup-node@v5
+        with: { node-version: '20', cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm test:e2e:smoke
+      - uses: actions/upload-artifact@v6
+        if: always()
         with:
-          version: 8
+          name: playwright-results
+          path: |
+            test-results/
+            playwright-report/
+          if-no-files-found: warn
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v5
-        with:
-          node-version: '20'
-          cache: 'pnpm'
-
-      - name: Install frontend dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Install Playwright Chromium
-        run: pnpm exec playwright install --with-deps chromium
-
-      - name: Run Web MVP smoke tests
-        run: pnpm exec playwright test e2e/web-mvp-smoke.spec.ts --project=chromium
-
-  # ============================================
-  # Performance Benchmarks (main branch only)
-  # ============================================
-  benchmark:
-    name: Benchmarks
-    runs-on: windows-latest
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-    needs: build
+  final-gate:
+    name: Final Gate
+    if: always()
+    needs: [frontend-static, frontend-tests, rust, build-frontend, web-smoke]
+    runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v5
-
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache Rust dependencies
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-
-      - name: Run benchmarks
-        run: cargo bench --manifest-path src-tauri/Cargo.toml -- --save-baseline main
-
-      - name: Upload benchmark results
-        uses: actions/upload-artifact@v6
-        with:
-          name: benchmark-results
-          path: src-tauri/target/criterion/
-          retention-days: 30
+      - name: Require deterministic gates
+        run: >-
+          test '${{ needs.frontend-static.result }}' = success &&
+          test '${{ needs.frontend-tests.result }}' = success &&
+          test '${{ needs.rust.result }}' = success &&
+          test '${{ needs.build-frontend.result }}' = success &&
+          test '${{ needs.web-smoke.result }}' = success

@@ -10,7 +10,7 @@ const RED = { r: 225, g: 58, b: 58, a: 255 } as const;
 const TRANSPARENT = { r: 0, g: 0, b: 0, a: 0 } as const;
 
 async function waitForAppReady(page: Page): Promise<void> {
-  await page.goto('/');
+  await page.goto('/app');
   await page.waitForLoadState('networkidle');
   const openWebButton = page.getByRole('button', { name: 'Open Web' });
   if (await openWebButton.isVisible().catch(() => false)) await openWebButton.click();

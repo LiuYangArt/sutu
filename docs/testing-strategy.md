@@ -1,6 +1,32 @@
 # 测试与验证策略
 
-> 版本: 0.2.1 | 最后更新: 2026-02-10
+> 版本: 0.3.0 | 最后更新: 2026-07-17
+
+## 0. 验证分层
+
+| 层级 | 入口 | 用途 |
+| --- | --- | --- |
+| Focused | `pnpm test -- <test-file>` | 编码循环，只跑受影响测试 |
+| Quick | `pnpm verify:quick` | 类型检查与边界 guard，目标 30 秒内 |
+| Standard | `pnpm verify:standard` | PR 前端静态检查与完整 Vitest |
+| Strict | `pnpm verify:strict` | 合并前完整 lint、Clippy 与测试 |
+| Nightly | `pnpm test:e2e:nightly` | 压力、large canvas 与 benchmark，不阻塞 PR |
+
+同一次交付只运行所需的最高层级；运行 Strict 后不要再重复 Standard 或
+`check:all`。`code-change-verification` 根据路径补充 Rust `--lib` 或输入模块检查。
+
+Vitest 分为 `unit-node` 与 `unit-dom` 两个 project。纯逻辑测试进入 Node，React、
+hooks、canvas 和浏览器 API 测试保留 jsdom；`pnpm test` 会组合运行两组。
+
+E2E 入口语义固定：`test:e2e`/`:smoke` 为 PR-safe app smoke，`:functional` 为确定性
+核心流程，`:nightly` 为压力、large canvas 和 benchmark。所有应用测试从 `/app`
+进入；nightly chaos 用 `SUTU_E2E_SEED` 和 `SUTU_E2E_CHAOS_ACTIONS` 可复现。
+PR-safe 与 nightly 都不自动重试；失败保留 trace、截图、视频和 error context，避免
+“重试后通过”掩盖 flake。当前 node/jsdom 拆分第一阶段预算为热缓存 P50 ≤25 秒；
+Rust `--lib` 热缓存 P50 ≤8 秒。CI 的前端静态、前端测试和两端 Rust 并行，timing
+JSON 与 Playwright artifacts 用于后续至少 20 次 PR run 的预算校准。Vitest 1.x
+workspace 的 coverage 汇总存在上游限制，`test:coverage` 暂保留旧单配置入口，待升级
+Vitest 后恢复 CI coverage artifact；普通 PR 门禁不因此重复执行两套完整测试。
 
 > [!IMPORTANT]
 > 当前绘画主链路是 GPU-First。测试策略以 `docs/design/done/2026-02-05-gpu-first-brush-design.md`（GPU-first 改造归档）为准：
@@ -374,15 +400,15 @@ export default defineConfig({
   testDir: './e2e',
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
-  retries: process.env.CI ? 2 : 0,
+  retries: 0,
   workers: process.env.CI ? 1 : undefined,
   reporter: 'html',
 
   use: {
     baseURL: 'http://localhost:1420',
-    trace: 'on-first-retry',
+    trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
-    video: 'on-first-retry',
+    video: 'retain-on-failure',
   },
 
   projects: [

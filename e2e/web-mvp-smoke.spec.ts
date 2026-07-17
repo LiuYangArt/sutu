@@ -77,6 +77,19 @@ async function waitForWebAppReady(page: Page): Promise<string[]> {
     )
     .toBe(true);
 
+  await expect
+    .poll(
+      async () =>
+        page.evaluate(() => {
+          const canvas = document.querySelector<HTMLCanvasElement>('[data-testid="main-canvas"]');
+          return Boolean(canvas && canvas.width > 0 && canvas.height > 0);
+        }),
+      { timeout: 10000 }
+    )
+    .toBe(true);
+
+  await page.locator('.canvas-container').focus();
+
   return errors;
 }
 

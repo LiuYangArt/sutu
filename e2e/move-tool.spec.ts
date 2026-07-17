@@ -38,12 +38,8 @@ async function hasFloatingMoveSession(page: Page): Promise<boolean> {
 }
 
 async function waitForAppReady(page: Page): Promise<void> {
-  await page.goto('/');
+  await page.goto('/app');
   await page.waitForLoadState('networkidle');
-  const openWebButton = page.getByRole('button', { name: 'Open Web' });
-  if (await openWebButton.isVisible().catch(() => false)) {
-    await openWebButton.click();
-  }
   await expect(page.getByTestId('main-canvas')).toBeVisible({ timeout: 10000 });
 }
 

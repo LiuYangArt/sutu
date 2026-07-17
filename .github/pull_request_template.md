@@ -2,8 +2,8 @@
 
 ## Validation
 
-- [ ] `pnpm check:all`
-- [ ] `pnpm check:tauri-imports`
+- [ ] `pnpm verify:standard`（PR ready）或 `pnpm verify:strict`（合并前）
+- [ ] 未在最高层验证后重复运行其子检查
 - [ ] `cargo check --manifest-path src-tauri/Cargo.toml --lib`
 
 ## Runtime-First Checklist

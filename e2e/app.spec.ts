@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 
 test.describe('Sutu App', () => {
   test.beforeEach(async ({ page }) => {
-    await page.goto('/');
+    await page.goto('/app');
   });
 
   test('should load the application', async ({ page }) => {
@@ -20,15 +20,7 @@ test.describe('Sutu App', () => {
   });
 
   test('should display toolbar', async ({ page }) => {
-    // Toolbar should be visible
-    const toolbar = page.getByRole('toolbar').or(page.locator('[data-testid="toolbar"]'));
-    // If no toolbar yet, just check the page loads without error
-    const hasToolbar = await toolbar.isVisible().catch(() => false);
-
-    if (!hasToolbar) {
-      // App is still in early development, just verify no errors
-      await expect(page.locator('#root')).toBeVisible();
-    }
+    await expect(page.locator('.toolbar')).toBeVisible({ timeout: 10000 });
   });
 
   test('should have no console errors on load', async ({ page }) => {
@@ -40,7 +32,7 @@ test.describe('Sutu App', () => {
       }
     });
 
-    await page.goto('/');
+    await page.goto('/app');
     await page.waitForLoadState('networkidle');
 
     // Filter out known acceptable errors (e.g., Tauri API not available in browser)
@@ -54,24 +46,19 @@ test.describe('Sutu App', () => {
 
 test.describe('Canvas Interaction', () => {
   test.beforeEach(async ({ page }) => {
-    await page.goto('/');
+    await page.goto('/app');
     await page.waitForLoadState('networkidle');
   });
 
   test('should respond to pointer events on canvas', async ({ page }) => {
     const canvas = page.getByTestId('main-canvas');
 
-    // Skip if canvas not yet implemented
-    if (!(await canvas.isVisible().catch(() => false))) {
-      test.skip();
-      return;
-    }
+    await expect(canvas).toBeVisible({ timeout: 10000 });
 
     // Get canvas bounding box
     const box = await canvas.boundingBox();
     if (!box) {
-      test.skip();
-      return;
+      throw new Error('Main canvas has no bounding box');
     }
 
     // Simulate a simple stroke

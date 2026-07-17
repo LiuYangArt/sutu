@@ -153,9 +153,9 @@ function isDocsOnly(files) {
 
 function buildChecks(profile, files) {
   const checks = [];
-  const quickCommand = process.env.VERIFY_QUICK_COMMAND || 'pnpm typecheck';
-  const strictCommand = process.env.VERIFY_STRICT_COMMAND || 'pnpm check:all';
-  const standardCommands = String(process.env.VERIFY_STANDARD_COMMANDS || 'pnpm typecheck;pnpm test')
+  const quickCommand = process.env.VERIFY_QUICK_COMMAND || 'pnpm verify:quick';
+  const strictCommand = process.env.VERIFY_STRICT_COMMAND || 'pnpm verify:strict';
+  const standardCommands = String(process.env.VERIFY_STANDARD_COMMANDS || 'pnpm verify:standard')
     .split(';')
     .map((item) => item.trim())
     .filter(Boolean);
@@ -174,8 +174,16 @@ function buildChecks(profile, files) {
   }
 
   const touchesInputModule = files.some((file) => file.startsWith('src-tauri/src/input/'));
+  const touchesRust = files.some((file) => file.startsWith('src-tauri/'));
   if (touchesInputModule && profile !== 'strict') {
     checks.push({ name: 'rust-input-lib-check', command: inputRustCheckCommand });
+  } else if (touchesRust && profile === 'standard') {
+    checks.push({
+      name: 'rust-lib-test',
+      command:
+        process.env.VERIFY_RUST_LIB_TEST_COMMAND ||
+        'cargo test --manifest-path src-tauri/Cargo.toml --lib',
+    });
   }
 
   return checks;

@@ -525,7 +525,7 @@ fn list_workspace_checkpoints_from_path(
         .prepare(
             "SELECT checkpoint_id, reason, created_at, source_file_path, source_format_hint
              FROM checkpoints
-             ORDER BY created_at DESC",
+             ORDER BY created_at DESC, rowid DESC",
         )
         .map_err(|err| err.to_string())?;
     let rows = stmt
@@ -762,7 +762,7 @@ fn prune_old_autosave_checkpoints(tx: &Transaction<'_>, keep_count: usize) -> Re
             "SELECT checkpoint_id
              FROM checkpoints
              WHERE reason = ?1
-             ORDER BY created_at DESC",
+             ORDER BY created_at DESC, rowid DESC",
         )
         .map_err(|err| err.to_string())?
         .query_map(

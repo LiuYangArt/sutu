@@ -201,8 +201,11 @@ pnpm tauri dev
 # 格式化所有代码
 pnpm format
 
-# 运行 linter
+# 运行只读 linter（不会修改工作区）
 pnpm lint
+
+# 自动修复 lint
+pnpm lint:fix
 
 # 类型检查
 pnpm typecheck
@@ -210,8 +213,10 @@ pnpm typecheck
 # Rust clippy 检查
 cargo clippy --all-features -- -D warnings
 
-# 所有检查（用于 CI）
-pnpm check:all
+# 快速、标准和严格验证
+pnpm verify:quick
+pnpm verify:standard
+pnpm verify:strict
 ```
 
 ### 4.3 测试
@@ -225,6 +230,10 @@ cargo test
 
 # 运行端到端测试
 pnpm test:e2e
+
+# 确定性功能回归 / nightly 压力与 benchmark
+pnpm test:e2e:functional
+pnpm test:e2e:nightly
 
 # 运行性能基准测试
 cargo bench
@@ -259,14 +268,18 @@ pnpm tauri build
     "build:rust": "cd src-tauri && cargo build",
 
     "format": "prettier --write \"src/**/*.{ts,tsx}\" && cargo fmt --manifest-path src-tauri/Cargo.toml",
-    "lint": "eslint src --ext .ts,.tsx --fix",
+    "lint": "eslint src --ext .ts,.tsx",
+    "lint:fix": "eslint src --ext .ts,.tsx --fix",
     "lint:rust": "cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings",
     "typecheck": "tsc --noEmit",
 
-    "check:all": "pnpm typecheck && pnpm lint && pnpm lint:rust && pnpm test",
+    "verify:quick": "pnpm typecheck && pnpm check:tauri-imports && pnpm check:floating-edit-boundaries",
+    "verify:standard": "pnpm typecheck && pnpm lint && pnpm check:tauri-imports && pnpm check:floating-edit-boundaries && pnpm test",
+    "verify:strict": "pnpm check:all",
+    "check:all": "pnpm typecheck && pnpm check:tauri-imports && pnpm check:floating-edit-boundaries && pnpm lint && pnpm lint:rust && pnpm test",
 
-    "test": "vitest run",
-    "test:watch": "vitest",
+    "test": "vitest run --workspace vitest.workspace.ts",
+    "test:watch": "vitest --workspace vitest.workspace.ts",
     "test:e2e": "playwright test",
 
     "prepare": "husky install"
@@ -471,7 +484,7 @@ cargo clean
 2. pnpm install  # 如果 package.json 有变化
 3. pnpm dev      # 启动开发服务器
 4. 编写代码...
-5. pnpm check:all  # 提交前检查
+5. pnpm verify:standard  # PR 前检查
 6. git commit -m "feat: ..."
 7. git push
 ```
@@ -481,7 +494,7 @@ cargo clean
 ```
 1. git checkout -b feat/layer-panel
 2. 开发功能...
-3. pnpm check:all
+3. pnpm verify:standard
 4. git commit
 5. git push -u origin feat/layer-panel
 6. 创建 Pull Request

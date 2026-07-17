@@ -1,0 +1,41 @@
+name: Nightly Tests
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '30 18 * * *'
+
+jobs:
+  web-nightly:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+        with: { version: 8 }
+      - uses: actions/setup-node@v5
+        with: { node-version: '20', cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      - name: Record timing start
+        run: echo "SUTU_NIGHTLY_STARTED_MS=$(date +%s%3N)" >> "$GITHUB_ENV"
+      - name: Deterministic stress and benchmark
+        env:
+          SUTU_E2E_SEED: ${{ github.run_id }}
+        run: pnpm test:e2e:nightly
+      - name: Write timing artifact
+        if: always()
+        run: >-
+          printf '{"job":"web-nightly","seed":"%s","duration_ms":%s}\n'
+          '${{ github.run_id }}'
+          "$(( $(date +%s%3N) - SUTU_NIGHTLY_STARTED_MS ))"
+          > nightly-timing.json
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: nightly-playwright-results
+          path: |
+            nightly-timing.json
+            test-results/
+            playwright-report/
+          retention-days: 30

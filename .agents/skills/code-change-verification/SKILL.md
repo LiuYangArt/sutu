@@ -43,11 +43,12 @@ node .agents/skills/code-change-verification/scripts/check_file_size_limits.mjs 
 ## Profiles
 
 1. `quick`
-   - Default command: `pnpm typecheck`
+   - Default command: `pnpm verify:quick`
 2. `standard`
-   - Default commands: `pnpm typecheck`, `pnpm test`
+   - Default command: `pnpm verify:standard`
+   - Adds `cargo test --manifest-path src-tauri/Cargo.toml --lib` for Rust paths
 3. `strict`
-   - Default command: `pnpm check:all`
+   - Default command: `pnpm verify:strict`
 
 Extra guard:
 - If changed files include `src-tauri/src/input/`, append:
@@ -59,6 +60,7 @@ Extra guard:
 - `VERIFY_STANDARD_COMMANDS` (split by `;`)
 - `VERIFY_STRICT_COMMAND`
 - `VERIFY_INPUT_RUST_CHECK_COMMAND`
+- `VERIFY_RUST_LIB_TEST_COMMAND`
 - `VERIFY_SKIP_FILE_SIZE_CHECK=true`
 - `VERIFY_FILE_SIZE_COMMAND="<cmd>"`
 

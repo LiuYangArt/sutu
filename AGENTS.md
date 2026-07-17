@@ -17,6 +17,9 @@ Sutu（速涂）是轻量化数字绘画软件，当前以 Windows 为主，兼�
 pnpm dev                 # 前后端开发模式
 pnpm build               # 生产构建
 pnpm check:all           # 类型、lint、测试
+pnpm verify:quick        # 类型与快速边界检查
+pnpm verify:standard     # PR 前端完整验证
+pnpm verify:strict       # 合并前完整验证（不要再重复 standard/check:all）
 pnpm format              # 格式化
 pnpm benchmark:workspace # .sutu 持久化 benchmark
 dev/publish_release.bat  # 版本发布助手
@@ -31,6 +34,7 @@ dev/dev.bat cleanup-web-preview # 清理当前分支 preview
 - 可直接读取文件和日志、编辑范围内代码、运行非破坏性检查；外部写入、破坏性操作、付费操作或明显扩大范围前必须确认。
 - 修改前先检索并复用现有模式。独立读取可并行；后续动作依赖前序结果时保持顺序。
 - 完成意味着：用户目标已满足，最小必要验证已通过，行为变化和风险已说明。无法验证时说明原因、替代证据与下一步。
+- 同一次交付只运行需要的最高验证层级；Strict 后不再重复 Standard 或 `check:all`。
 - 达到完成标准后停止，不为顺手重构、补充示例或改善措辞扩大范围。
 - 开发时拉起的测试进程，验证结束后必须关闭清理。
 

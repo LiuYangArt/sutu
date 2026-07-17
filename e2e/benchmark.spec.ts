@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 
 test.describe('Performance Benchmarks', () => {
   test.beforeEach(async ({ page }) => {
-    await page.goto('/');
+    await page.goto('/app');
   });
 
   test('Benchmark System should be initialized', async ({ page }) => {

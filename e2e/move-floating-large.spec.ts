@@ -31,7 +31,7 @@ const RED: RgbaPixel = { r: 225, g: 58, b: 58, a: 255 };
 const PIXEL_TOLERANCE = 8;
 
 async function waitForAppReady(page: Page): Promise<void> {
-  await page.goto('/');
+  await page.goto('/app');
   await page.waitForLoadState('networkidle');
   const openWebButton = page.getByRole('button', { name: 'Open Web' });
   if (await openWebButton.isVisible().catch(() => false)) {

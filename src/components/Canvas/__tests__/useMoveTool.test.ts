@@ -2017,7 +2017,14 @@ describe('useMoveTool', () => {
       await flushAsync(8);
     });
 
-    expect(prepareMoveSelectionGpuPreview).not.toHaveBeenCalled();
+    expect(prepareMoveSelectionGpuPreview).toHaveBeenCalledTimes(1);
+    expect(prepareMoveSelectionGpuPreview).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        reuseSourceId: null,
+        reuseSourceHasActiveHistory: false,
+        historyEntryId: null,
+      })
+    );
   });
   it('does not commit when the final GPU preview frame fails', async () => {
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
