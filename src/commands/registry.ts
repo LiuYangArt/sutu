@@ -22,6 +22,7 @@ type CommandWindow = Window & {
   __toggleBrushLibrary?: () => void;
   __openBrushLibrary?: () => void;
   __toggleDebugPanel?: () => void;
+  __canvasOpenContextMenu?: (x: number, y: number) => void;
   __canvasOpenColorQuickPanel?: (x: number, y: number) => void;
   __canvasOpenColorQuickPanelAtLastPointer?: () => void;
   __canvasFillLayer?: (color: string) => void;
@@ -100,18 +101,54 @@ const commandDefinitions: CommandDefinition[] = [
     titleKey: 'commands.canvas.contextMenu',
     category: 'view',
     contexts: ['tool'],
-    visibility: 'dev',
-    defaultBindings: { windows: [], mac: [] },
-    run: () => undefined,
+    visibility: 'user',
+    defaultBindings: {
+      windows: [{ pointer: 'MouseRight', gesture: 'click' }],
+      mac: [{ pointer: 'MouseRight', gesture: 'click' }],
+    },
+    run: (ctx) => {
+      const event = ctx.event;
+      if (event && 'clientX' in event && 'clientY' in event) {
+        getCommandWindow().__canvasOpenContextMenu?.(event.clientX, event.clientY);
+      }
+    },
   },
   {
     id: 'view.skysphereOrbit',
     titleKey: 'commands.view.skysphereOrbit',
     category: 'view',
-    contexts: ['tool'],
-    visibility: 'dev',
-    defaultBindings: { windows: [], mac: [] },
-    when: () => useViewportStore.getState().skysphereViewMode === 'sphere',
+    contexts: ['skysphere'],
+    visibility: 'user',
+    defaultBindings: {
+      windows: [{ pointer: 'MouseRight', gesture: 'clickDrag' }],
+      mac: [{ pointer: 'MouseRight', gesture: 'clickDrag' }],
+    },
+    when: () => {
+      return (
+        useDocumentStore.getState().metadata.documentKind === 'skysphere' &&
+        useViewportStore.getState().skysphereViewMode === 'sphere'
+      );
+    },
+    // Resolve-only authorization marker: the per-move orbit deltas are driven
+    // by the canvas-registered Click Drag adapter.
+    run: () => undefined,
+  },
+  {
+    id: 'brush.adjustParameters',
+    titleKey: 'commands.brush.adjustParameters',
+    category: 'tool',
+    contexts: ['canvas2d'],
+    visibility: 'user',
+    defaultBindings: {
+      windows: [{ pointer: 'MouseRight', gesture: 'clickDrag' }],
+      mac: [{ pointer: 'MouseRight', gesture: 'clickDrag' }],
+    },
+    when: () => {
+      const tool = useToolStore.getState().currentTool;
+      return tool === 'brush' || tool === 'eraser';
+    },
+    // Resolve-only authorization marker: size/opacity updates are driven by
+    // the canvas-registered Click Drag adapter.
     run: () => undefined,
   },
   {
@@ -186,7 +223,10 @@ const commandDefinitions: CommandDefinition[] = [
     category: 'view',
     contexts: ['artboard'],
     visibility: 'user',
-    defaultBindings: { windows: ['Alt+Shift+MouseLeft'], mac: ['Alt+Shift+MouseLeft'] },
+    defaultBindings: {
+      windows: [{ pointer: 'Alt+Shift+MouseLeft', gesture: 'clickDrag' }],
+      mac: [{ pointer: 'Alt+Shift+MouseLeft', gesture: 'clickDrag' }],
+    },
     when: () => isArtboardBrowseInteractive(),
     // Resolve-only authorization marker: the drag itself is implemented by
     // the Artboard workspace viewport session.
@@ -198,7 +238,10 @@ const commandDefinitions: CommandDefinition[] = [
     category: 'view',
     contexts: ['artboard'],
     visibility: 'user',
-    defaultBindings: { windows: ['Ctrl+Alt+MouseLeft'], mac: ['Ctrl+Alt+MouseLeft'] },
+    defaultBindings: {
+      windows: [{ pointer: 'Ctrl+Alt+MouseLeft', gesture: 'clickDrag' }],
+      mac: [{ pointer: 'Ctrl+Alt+MouseLeft', gesture: 'clickDrag' }],
+    },
     when: () => isArtboardBrowseInteractive(),
     // Resolve-only authorization marker: the drag itself is implemented by
     // the Artboard workspace viewport session.
@@ -609,7 +652,10 @@ const commandDefinitions: CommandDefinition[] = [
     category: 'tool',
     contexts: ['tool'],
     visibility: 'user',
-    defaultBindings: { windows: ['Shift+MouseRight'], mac: [] },
+    defaultBindings: {
+      windows: [{ pointer: 'Shift+MouseRight', gesture: 'click' }],
+      mac: [],
+    },
     run: (ctx) => {
       const event = ctx.event;
       const win = getCommandWindow();

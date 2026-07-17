@@ -1,10 +1,14 @@
 import type { CommandContext, CommandDefinition } from '@/commands/types';
-import { uniqueNormalizedBindings } from '@/shortcuts/binding';
+import {
+  bindingLookupKey,
+  uniqueShortcutBindings,
+  type ShortcutBinding,
+} from '@/shortcuts/binding';
 
 export interface ShortcutConflict {
   commandId: string;
   otherCommandId: string;
-  binding: string;
+  binding: ShortcutBinding;
   sharedContexts: CommandContext[];
 }
 
@@ -23,22 +27,31 @@ function getCommand(
   return definitionsById.get(commandId) ?? null;
 }
 
-function toBindingSet(bindings: string[] | undefined): Set<string> {
-  return new Set(uniqueNormalizedBindings(bindings ?? []));
+/**
+ * Index bindings by their stable lookup key (kind + gesture + chord), so a
+ * Click and a Click Drag on the same chord never collide while identical
+ * chord + gesture pairs do.
+ */
+function toBindingKeyMap(bindings: ShortcutBinding[] | undefined): Map<string, ShortcutBinding> {
+  const map = new Map<string, ShortcutBinding>();
+  for (const binding of uniqueShortcutBindings(bindings ?? [])) {
+    map.set(bindingLookupKey(binding), binding);
+  }
+  return map;
 }
 
 export function detectConflictsForCommand(
   commandId: string,
-  candidateBindings: string[],
-  allBindings: Record<string, string[]>,
+  candidateBindings: ShortcutBinding[],
+  allBindings: Record<string, ShortcutBinding[]>,
   definitionsById: Map<string, CommandDefinition>
 ): ShortcutConflict[] {
   const definition = getCommand(definitionsById, commandId);
   if (!definition) return [];
 
   const conflicts: ShortcutConflict[] = [];
-  const candidateSet = toBindingSet(candidateBindings);
-  if (candidateSet.size === 0) return conflicts;
+  const candidateMap = toBindingKeyMap(candidateBindings);
+  if (candidateMap.size === 0) return conflicts;
 
   for (const [otherCommandId, otherBindings] of Object.entries(allBindings)) {
     if (otherCommandId === commandId) continue;
@@ -47,9 +60,9 @@ export function detectConflictsForCommand(
     const sharedContexts = resolveSharedContexts(definition, otherDefinition);
     if (sharedContexts.length === 0) continue;
 
-    const otherSet = toBindingSet(otherBindings);
-    for (const binding of candidateSet) {
-      if (!otherSet.has(binding)) continue;
+    const otherMap = toBindingKeyMap(otherBindings);
+    for (const [key, binding] of candidateMap) {
+      if (!otherMap.has(key)) continue;
       conflicts.push({
         commandId,
         otherCommandId,
@@ -63,7 +76,7 @@ export function detectConflictsForCommand(
 }
 
 export function detectAllShortcutConflicts(
-  allBindings: Record<string, string[]>,
+  allBindings: Record<string, ShortcutBinding[]>,
   definitions: CommandDefinition[]
 ): ShortcutConflict[] {
   const definitionsById = new Map(definitions.map((definition) => [definition.id, definition]));
@@ -76,8 +89,8 @@ export function detectAllShortcutConflicts(
     const definition = definitionsById.get(commandId);
     if (!definition) continue;
 
-    const leftBindings = toBindingSet(allBindings[commandId]);
-    if (leftBindings.size === 0) continue;
+    const leftMap = toBindingKeyMap(allBindings[commandId]);
+    if (leftMap.size === 0) continue;
 
     for (let nextIndex = index + 1; nextIndex < commandIds.length; nextIndex += 1) {
       const otherCommandId = commandIds[nextIndex];
@@ -87,9 +100,9 @@ export function detectAllShortcutConflicts(
       const sharedContexts = resolveSharedContexts(definition, otherDefinition);
       if (sharedContexts.length === 0) continue;
 
-      const rightBindings = toBindingSet(allBindings[otherCommandId]);
-      for (const binding of leftBindings) {
-        if (!rightBindings.has(binding)) continue;
+      const rightMap = toBindingKeyMap(allBindings[otherCommandId]);
+      for (const [key, binding] of leftMap) {
+        if (!rightMap.has(key)) continue;
         conflicts.push({
           commandId,
           otherCommandId,

@@ -1,19 +1,39 @@
-import type { CommandDefinition, ShortcutPlatform } from '@/commands/types';
-import { normalizeBinding } from '@/shortcuts/binding';
+import type { CommandDefinition, DefaultBinding, ShortcutPlatform } from '@/commands/types';
+import {
+  bindingLookupKey,
+  isPointerChord,
+  normalizeBinding,
+  type ShortcutBinding,
+} from '@/shortcuts/binding';
 
-function sanitizeBindings(commandId: string, bindings: string[]): string[] {
+export function normalizeDefaultBinding(entry: DefaultBinding): ShortcutBinding | null {
+  if (typeof entry === 'string') {
+    const chord = normalizeBinding(entry);
+    if (!chord) return null;
+    return isPointerChord(chord)
+      ? { kind: 'pointer', chord, gesture: 'click' }
+      : { kind: 'keyboard', chord };
+  }
+  const chord = normalizeBinding(entry.pointer);
+  if (!chord || !isPointerChord(chord)) return null;
+  return { kind: 'pointer', chord, gesture: entry.gesture };
+}
+
+function sanitizeBindings(commandId: string, bindings: DefaultBinding[]): ShortcutBinding[] {
   const unique = new Set<string>();
-  const next: string[] = [];
-  for (const binding of bindings) {
-    const normalized = normalizeBinding(binding);
+  const next: ShortcutBinding[] = [];
+  for (const entry of bindings) {
+    const normalized = normalizeDefaultBinding(entry);
     if (!normalized) {
-      if (binding.trim().length > 0) {
-        console.warn(`[shortcuts] Invalid default binding dropped for ${commandId}: ${binding}`);
+      const printable = typeof entry === 'string' ? entry : entry.pointer;
+      if (printable.trim().length > 0) {
+        console.warn(`[shortcuts] Invalid default binding dropped for ${commandId}: ${printable}`);
       }
       continue;
     }
-    if (unique.has(normalized)) continue;
-    unique.add(normalized);
+    const key = bindingLookupKey(normalized);
+    if (unique.has(key)) continue;
+    unique.add(key);
     next.push(normalized);
   }
   return next;
@@ -22,7 +42,7 @@ function sanitizeBindings(commandId: string, bindings: string[]): string[] {
 export function resolveCommandDefaultBindings(
   definition: CommandDefinition,
   platform: ShortcutPlatform
-): string[] {
+): ShortcutBinding[] {
   return sanitizeBindings(
     definition.id,
     platform === 'mac' ? definition.defaultBindings.mac : definition.defaultBindings.windows
@@ -32,8 +52,8 @@ export function resolveCommandDefaultBindings(
 export function buildDefaultBindingsMap(
   definitions: CommandDefinition[],
   platform: ShortcutPlatform
-): Record<string, string[]> {
-  const result: Record<string, string[]> = {};
+): Record<string, ShortcutBinding[]> {
+  const result: Record<string, ShortcutBinding[]> = {};
   for (const definition of definitions) {
     result[definition.id] = resolveCommandDefaultBindings(definition, platform);
   }

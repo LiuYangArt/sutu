@@ -12,7 +12,7 @@
 
 1. 快捷键事件统一由 `src/commands/runtime.ts` 处理与消费。
 2. 命令定义统一登记在 `src/commands/registry.ts`。
-3. 用户配置统一由 `src/shortcuts/store.ts` 与 `shortcuts.json` 管理。
+3. 用户配置统一由 `src/shortcuts/store.ts` 与 `shortcuts.json`（schema V2，含结构化 binding 与手势设置；V1 仅在内存中迁移，启动不回写）管理。
 4. 路由模式仅允许 unified（禁止 `legacy/hybrid`）。
 
 ## 2. 硬规则（必须遵守）
@@ -79,40 +79,60 @@
 2. unified 初始化后必须让位（例如 `shortcutState.initialized` 后直接 return）。
 3. 新增 PR 若引入旁路监听，必须在 PR 描述写明原因、生命周期、回收计划。
 
-## 6. Pointer shortcut 规范（drag 型，2026-07 新增）
+## 6. Pointer shortcut 规范（Click / Click Drag，2026-07 重写）
 
 ### 6.1 能力边界
 
-快捷键系统处理两类触发：
+快捷键系统处理三类触发：
 
-1. 一次性 command shortcut：keydown 触发一次 `run`。
-2. drag 型 Pointer shortcut：primary `pointerdown` 经 `dispatchShortcutPointerEvent`（resolve-only）解析出 commandId，由调用方建立 drag session；此类命令的 `run` 为 no-op，仅作经统一 runtime 授权的 action 标识（如 `artboard.panViewport`、`artboard.zoomViewport`、`view.skysphereOrbit`）。
+1. 一次性 keyboard command：keydown 触发一次 `run`。
+2. Pointer `Click`：pointerdown 解析候选，pointerup 时位移未超阈值才执行一次 `run`。
+3. Pointer `Click Drag`：pointerdown 解析候选，位移首次超过阈值时启动；有注册 drag adapter 的命令由 session 驱动 `begin/move/end/cancel` 生命周期（如 `brush.adjustParameters`、`view.skysphereOrbit`、`artboard.panViewport`、`artboard.zoomViewport`），无 adapter 的普通 command 在越阈值时执行一次 `run`。
 
-以下输入不属于一次性 command binding 模型，禁止机械迁移：
+binding 显式携带 gesture 类型（shortcuts.json V2）：
 
-- click 型 pointer 命令（依赖 pointerup 阈值做 click/drag 消歧），见 §6.3；
+```ts
+type ShortcutBinding =
+  | { kind: 'keyboard'; chord: string }
+  | { kind: 'pointer'; chord: string; gesture: 'click' | 'clickDrag' };
+```
+
+- gesture 是 binding 的属性，不是 command 的属性；同一 command 可同时拥有 keyboard、Click、Click Drag bindings。
+- 查表与冲突身份键为稳定 lookup key（`keyboard:<chord>` / `pointer:<gesture>:<chord>`），展示文本不作为身份。
+- 同一 chord 的 Click 与 Click Drag 互不冲突；相同 chord + 相同 gesture + 重叠 command context 才冲突。
+
+阈值（`Click Drag Threshold`）：
+
+- 存放于 `shortcuts.json` 的 `settings.clickDragThresholdPx`，默认 `30`，范围 `0..100`，随快捷键配置导入导出与 Reset All。
+- 使用屏幕 CSS px（不随画布缩放变化），按 pointerdown 点到当前点的 `Math.hypot(dx, dy)` 计算；`distance <= threshold` 保持 Click 候选，首次 `distance > threshold` 进入 Click Drag 且 Click 永久作废。
+- 阈值只影响快捷键系统拥有的 Click / Click Drag 手势；图层拖动、滑块、面板移动、套索、Artboard item move、held Space/右键平移等不可改绑的局部拖拽不得读取该阈值。
+
+以下输入仍不属于 command binding 模型，禁止机械迁移：
+
 - Space/Shift/Ctrl/Alt 的按下—保持—松开 held-key 状态（临时平移、线条约束、临时吸管）；
 - 控件/会话局部键盘语义：输入框 Enter 提交 / Escape 回滚、Command Palette 方向键/Enter/Escape、dialog/menu/quick panel 的 Escape 关闭；
 - 作用域内 session command（Curves session 的本地 Undo/Redo、Curve point Delete、Free Transform 与 Stroke Spline 的 Enter/Escape），待 session command/context 模型成熟后再评估迁移。
 
 ### 6.2 Pointer 硬规则
 
-1. drag 型 Pointer shortcut 必须经过 `dispatchShortcutPointerEvent` 统一解析；禁止组件直接根据修饰键状态决定可编辑手势的归属。
-2. `dispatchShortcutPointerEvent` 为 resolve-only 契约：不调用 `run`、不做 `preventDefault`/`stopPropagation`、不写 consumed 标记；DOM 副作用与 drag session 归调用方。每个 pointerdown 最多解析一次，未命中时调用方不得 `preventDefault`。
-3. registry 全部 default binding 必须可通过 `normalizeBinding` 规范化，由 `src/commands/registry.test.ts` 的审计测试守护；非法默认绑定在构建时输出 `console.warn`，不得静默消失。
-4. 用户可见（`visibility: 'user'`）的 Pointer binding 必须可在 Shortcut Keys 设置页录制（录制同时监听 `keydown` 与 primary `pointerdown` 的 button 0/2）。
-5. unified 初始化前的 fallback 逻辑必须与 registry canonical 语义保持 parity，并有测试锁定（如 merge 命令的 initialized 前后归属）。
-6. 继续旁路的局部 session command 必须有明确作用域、生命周期和测试。
-7. 主 Enter 与 Numpad Enter 是同一逻辑键 `Enter`；不得引入区分 `NumpadEnter` 的 binding token。
+1. Pointer shortcut 必须经 `resolvePointerShortcutGestures(pointerdown)` 一次性同时解析 Click 与 Click Drag 候选；禁止组件直接根据修饰键状态决定可编辑手势的归属，禁止在 pointermove/pointerup 重新 resolve。
+2. `resolvePointerShortcutGestures` 为 resolve-only 契约：不调用 `run`、不做 `preventDefault`/`stopPropagation`、不写 consumed 标记；DOM 副作用、capture 与 gesture session 归调用方。每个 pointerdown 最多解析一次，未命中（返回 null）时调用方不得 `preventDefault`，输入必须原样落入下层 handler。
+3. Click / Click Drag 消歧只能由 `src/shortcuts/pointerGestureSession.ts` 的 `PointerShortcutGestureSession` 执行；禁止新增第二套阈值判断或 pointer 分流。阈值一律读取 `useShortcutStore.getState().clickDragThresholdPx`，禁止硬编码。
+4. 一次性 command 的执行统一走 `executeResolvedPointerShortcut(resolution, event)`（Click 在 pointerup、一次性 Click Drag 在越阈值时）；resolution 在 pointerdown 已通过 context/when gate，执行时不得重复 gate。
+5. 连续拖拽 command 通过 `registerPointerClickDragAdapter(commandId, adapter)` 注册 adapter（`begin/move/end/cancel`），由挂载的 surface（Canvas/Artboard）在 effect 中注册并执行返回的 cleanup；adapter `begin` 返回 false 表示 surface 当前无法接管，本次 gesture 结束且不得回退成 Click；adapter 抛错先释放 ownership，补 commandId/phase 上下文后 rethrow，不得吞异常。
+6. 触发后的位移算法归各 adapter 所有（画笔为完整 down delta、天空球为逐 move 增量、Artboard 复用原 session）；session 只判阈值，不做死区扣除或"手感优化"。
+7. registry 全部 default binding 必须可通过 `normalizeDefaultBinding` 规范化，由 `src/commands/registry.test.ts` 的审计测试守护；pointer 默认值必须显式写出 `{ pointer, gesture }` 对象形式。
+8. 用户可见（`visibility: 'user'`）的 Pointer binding 必须可在 Shortcut Keys 设置页录制（录制同时监听 `keydown` 与 primary `pointerdown` 的 button 0/2），且 gesture 类型由页面上的 Click / Click Drag selector 显式选择，不得按 commandId 隐式推断。
+9. unified 初始化前的 fallback 逻辑必须与 registry canonical 语义保持 parity，并有测试锁定（如 merge 命令的 initialized 前后归属）。
+10. 继续旁路的局部 session command 必须有明确作用域、生命周期和测试。
+11. 主 Enter 与 Numpad Enter 是同一逻辑键 `Enter`；不得引入区分 `NumpadEnter` 的 binding token。
 
-### 6.3 click 型 pointer 例外登记
+### 6.3 Ownership 契约
 
-以下命令暂留 `src/components/Canvas/canvasUi/pointerGestureSession.ts` 旧路径，不经过 `dispatchShortcutPointerEvent`：
-
-- `color.openQuickPicker`（默认 `Shift+MouseRight`）
-- `canvas.contextMenu`
-
-原因：其 click/drag 消歧依赖 pointerup 阈值（click 弹面板、drag 调笔刷参数 / orbit 天空球），迁入 pointerdown 解析会把快取面板改为按下即弹，构成行为回归。迁移条件：session command/context 模型成熟后统一处理。
+- interactive surface 只在 `resolvePointerShortcutGestures` 命中至少一个候选时 `preventDefault`、停止下层输入并建立 pointer capture；未命中时完全放行（画布落笔、Artboard item move 等原路径照常运行）。
+- 一旦命中，shortcut session 从 pointerdown 起独占该 pointer：底层绘画/选择/移动不并行，也不在 pointerup 后重放；pointercancel、意外 lostpointercapture、window blur 取消 gesture 且不执行 Click；pointerleave 不结束 session；第二个 pointer 不接管。
+- 这是用户把鼠标 chord 显式绑定给快捷键后的可预期代价，设置页必须展示该说明文案（`shortcutKeys.pointerOwnershipNote`）。
+- `canvas2d` 与 `skysphere` 是互斥的 canvas surface context（与 `tool` 并存激活），使 `brush.adjustParameters` 与 `view.skysphereOrbit` 可合法共享 `MouseRight · Click Drag`；冲突检测只按 definition context 交集判断，不得根据 `when` 函数做静态互斥猜测。
 
 ## 7. 回归检查清单（PR 必检）
 
@@ -129,7 +149,9 @@
 1. `pnpm -s test -- tests/features/m6-6-m6-6-settings-shortcut-keys.feature.ts`
 2. `pnpm -s test -- src/components/Toolbar/__tests__/Toolbar.i18n.test.tsx`
 3. `pnpm -s test -- src/components/Canvas/__tests__/useKeyboardShortcuts.test.ts`
-4. `pnpm -s typecheck`
+4. `pnpm -s test -- src/shortcuts src/commands/runtime.test.ts`
+5. `pnpm -s test -- src/components/Canvas/__tests__/canvasPointerShortcutWiring.test.tsx src/components/Artboard/ArtboardWorkspace.test.tsx`
+6. `pnpm -s typecheck`
 
 手动：
 

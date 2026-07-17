@@ -1,6 +1,70 @@
-import type { ShortcutPlatform } from '@/commands/types';
+import type { PointerGestureType, ShortcutPlatform } from '@/commands/types';
 
 type ModifierToken = 'Ctrl' | 'Meta' | 'Alt' | 'Shift';
+
+/**
+ * A normalized shortcut binding. The pointer gesture type is an explicit
+ * property of the binding — never inferred from the command it is attached
+ * to — so one mouse chord may own both a Click and a Click Drag command.
+ */
+export type ShortcutBinding =
+  | { kind: 'keyboard'; chord: string }
+  | { kind: 'pointer'; chord: string; gesture: PointerGestureType };
+
+const POINTER_KEY_TOKENS = new Set(['MouseLeft', 'MouseRight']);
+
+export function isPointerChord(chord: string): boolean {
+  const keyToken = chord.split('+').pop() ?? '';
+  return POINTER_KEY_TOKENS.has(keyToken);
+}
+
+export function isPointerGestureType(value: unknown): value is PointerGestureType {
+  return value === 'click' || value === 'clickDrag';
+}
+
+/**
+ * Normalize a raw chord string into a structured binding. Pointer chords
+ * become `click` bindings unless `pointerGesture` says otherwise; non-pointer
+ * chords are always keyboard bindings.
+ */
+export function normalizeShortcutBinding(
+  raw: string,
+  pointerGesture: PointerGestureType = 'click'
+): ShortcutBinding | null {
+  const chord = normalizeBinding(raw);
+  if (!chord) return null;
+  if (isPointerChord(chord)) {
+    return { kind: 'pointer', chord, gesture: pointerGesture };
+  }
+  return { kind: 'keyboard', chord };
+}
+
+/**
+ * Stable identity key for a binding, used by lookup maps and conflict
+ * detection. Display text is never an identity.
+ */
+export function bindingLookupKey(binding: ShortcutBinding): string {
+  if (binding.kind === 'keyboard') return `keyboard:${binding.chord}`;
+  return `pointer:${binding.gesture}:${binding.chord}`;
+}
+
+export function uniqueShortcutBindings(bindings: ShortcutBinding[]): ShortcutBinding[] {
+  const next: ShortcutBinding[] = [];
+  const seen = new Set<string>();
+  for (const binding of bindings) {
+    const key = bindingLookupKey(binding);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    next.push(binding);
+  }
+  return next;
+}
+
+/** Canonical developer-facing description used in diagnostics, never in UI. */
+export function describeShortcutBinding(binding: ShortcutBinding): string {
+  if (binding.kind === 'keyboard') return binding.chord;
+  return `${binding.chord} (${binding.gesture})`;
+}
 
 const MODIFIER_ORDER: ModifierToken[] = ['Ctrl', 'Meta', 'Alt', 'Shift'];
 const MODIFIER_SET = new Set<ModifierToken>(MODIFIER_ORDER);
@@ -167,18 +231,6 @@ export function pointerEventToBinding(event: PointerEvent): string | null {
   return composeBinding(modifiers, buttonKey);
 }
 
-export function uniqueNormalizedBindings(bindings: string[]): string[] {
-  const next: string[] = [];
-  const seen = new Set<string>();
-  for (const binding of bindings) {
-    const normalized = normalizeBinding(binding);
-    if (!normalized || seen.has(normalized)) continue;
-    seen.add(normalized);
-    next.push(normalized);
-  }
-  return next;
-}
-
 function mapModifierForDisplay(token: ModifierToken, platform: ShortcutPlatform): string {
   if (platform === 'mac') {
     if (token === 'Meta') return 'Cmd';
@@ -212,13 +264,32 @@ export function formatBindingForDisplay(
   return rendered.join('+');
 }
 
-export function formatBindingsForDisplay(
-  bindings: string[],
+export interface PointerGestureDisplayLabels {
+  click: string;
+  clickDrag: string;
+}
+
+export function formatShortcutBindingForDisplay(
+  binding: ShortcutBinding,
   platform: ShortcutPlatform,
+  gestureLabels: PointerGestureDisplayLabels
+): string {
+  const chordLabel = formatBindingForDisplay(binding.chord, platform);
+  if (binding.kind === 'keyboard') return chordLabel;
+  if (!chordLabel) return '';
+  const gestureLabel =
+    binding.gesture === 'clickDrag' ? gestureLabels.clickDrag : gestureLabels.click;
+  return `${chordLabel} · ${gestureLabel}`;
+}
+
+export function formatShortcutBindingsForDisplay(
+  bindings: ShortcutBinding[],
+  platform: ShortcutPlatform,
+  gestureLabels: PointerGestureDisplayLabels,
   separator: string = ', '
 ): string {
   return bindings
-    .map((binding) => formatBindingForDisplay(binding, platform))
+    .map((binding) => formatShortcutBindingForDisplay(binding, platform, gestureLabels))
     .filter((binding) => binding.length > 0)
     .join(separator);
 }

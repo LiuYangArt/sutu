@@ -1020,7 +1020,6 @@ export function Canvas() {
     freeTransform,
     isBrushQuickPanelTool,
     isSelectionContextMenuTool,
-    canOrbitSkysphere: documentKind === 'skysphere' && skysphereViewMode === 'sphere',
     handlePointerDown,
     handlePointerMove,
     handlePointerUp,

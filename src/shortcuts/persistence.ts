@@ -6,13 +6,13 @@ import {
   readTextFile,
   writeTextFile,
 } from '@/platform/adapter';
-import type { ShortcutsFileV1 } from '@/shortcuts/schema';
+import type { ShortcutsFileV2 } from '@/shortcuts/schema';
 import { parseShortcutsFile } from '@/shortcuts/schema';
 
 export const SHORTCUTS_FILE_NAME = 'shortcuts.json';
 
 export interface LoadShortcutsResult {
-  file: ShortcutsFileV1 | null;
+  file: ShortcutsFileV2 | null;
   warnings: string[];
 }
 
@@ -42,7 +42,7 @@ export async function loadShortcutsFile(
   }
 }
 
-export async function saveShortcutsFile(file: ShortcutsFileV1): Promise<boolean> {
+export async function saveShortcutsFile(file: ShortcutsFileV2): Promise<boolean> {
   if (!isTauriRuntime()) {
     return false;
   }

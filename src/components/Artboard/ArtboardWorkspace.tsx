@@ -26,7 +26,17 @@ import {
   type ArtboardDragSessionHost,
   type ViewportInteractionSource,
 } from '@/components/Artboard/artboardDragSession';
-import { dispatchShortcutPointerEvent } from '@/commands/runtime';
+import {
+  executeResolvedPointerShortcut,
+  resolvePointerShortcutGestures,
+  type ResolvedPointerShortcut,
+} from '@/commands/runtime';
+import {
+  getPointerClickDragAdapter,
+  registerPointerClickDragAdapter,
+} from '@/commands/pointerDragAdapters';
+import { PointerShortcutGestureSession } from '@/shortcuts/pointerGestureSession';
+import { useShortcutStore } from '@/shortcuts/store';
 import {
   finishArtboardFlow,
   getActiveArtboardFlowId,
@@ -238,6 +248,21 @@ export function ArtboardWorkspace({ onRequestCreateCanvas }: ArtboardWorkspacePr
     );
   }
 
+  // The Click / Click Drag seam for rebindable pointer shortcuts (viewport
+  // pan / zoom-drag and any user-configured pointer command).
+  const pointerGestureSessionRef = useRef<PointerShortcutGestureSession<
+    PointerEvent,
+    ResolvedPointerShortcut
+  > | null>(null);
+  if (pointerGestureSessionRef.current === null) {
+    pointerGestureSessionRef.current = new PointerShortcutGestureSession({
+      resolveAdapter: getPointerClickDragAdapter,
+      executeCommand: (candidate, event) => {
+        executeResolvedPointerShortcut(candidate, event);
+      },
+    });
+  }
+
   const flushTransientRuntime = useCallback(() => {
     if (wheelFrameRef.current !== null) {
       window.cancelAnimationFrame(wheelFrameRef.current);
@@ -249,6 +274,92 @@ export function ArtboardWorkspace({ onRequestCreateCanvas }: ArtboardWorkspacePr
     }
     commitViewport(pendingViewportCommitSourceRef.current ?? 'flush');
   }, [commitViewport]);
+
+  // Mounted-surface capability registration: the pan / zoom-drag adapters
+  // translate the gesture lifecycle into the existing viewport sessions and
+  // must disappear together with this workspace.
+  useEffect(() => {
+    const prepareNavigationDrag = (): void => {
+      flushTransientRuntime();
+      selectItem(null);
+      setGuides([]);
+      for (const itemId of Object.keys(transientItemTransformsRef.current)) {
+        clearTransientItemTransform(itemId);
+      }
+    };
+
+    let panPointerId: number | null = null;
+    const unregisterPan = registerPointerClickDragAdapter('artboard.panViewport', {
+      begin(downEvent, activationEvent) {
+        const manager = dragSessionRef.current;
+        if (!manager) return false;
+        prepareNavigationDrag();
+        // The session keeps the original pointerdown as its origin; the
+        // threshold-crossing move applies as the first update.
+        if (!manager.startPan(downEvent.pointerId, downEvent.clientX, downEvent.clientY)) {
+          return false;
+        }
+        panPointerId = downEvent.pointerId;
+        manager.handlePointerMove(activationEvent);
+        return true;
+      },
+      move(event) {
+        dragSessionRef.current?.handlePointerMove(event);
+      },
+      end(event) {
+        panPointerId = null;
+        dragSessionRef.current?.handlePointerUp(event);
+      },
+      cancel() {
+        if (panPointerId !== null) {
+          dragSessionRef.current?.cancelPointer(panPointerId);
+          panPointerId = null;
+        }
+      },
+    });
+
+    let zoomPointerId: number | null = null;
+    const unregisterZoom = registerPointerClickDragAdapter('artboard.zoomViewport', {
+      begin(downEvent, activationEvent) {
+        const manager = dragSessionRef.current;
+        const container = containerRef.current;
+        if (!manager || !container) return false;
+        prepareNavigationDrag();
+        const rect = container.getBoundingClientRect();
+        if (
+          !manager.startZoomDrag(
+            downEvent.pointerId,
+            downEvent.clientY,
+            downEvent.clientX - rect.left,
+            downEvent.clientY - rect.top
+          )
+        ) {
+          return false;
+        }
+        zoomPointerId = downEvent.pointerId;
+        manager.handlePointerMove(activationEvent);
+        return true;
+      },
+      move(event) {
+        dragSessionRef.current?.handlePointerMove(event);
+      },
+      end(event) {
+        zoomPointerId = null;
+        dragSessionRef.current?.handlePointerUp(event);
+      },
+      cancel() {
+        if (zoomPointerId !== null) {
+          dragSessionRef.current?.cancelPointer(zoomPointerId);
+          zoomPointerId = null;
+        }
+      },
+    });
+
+    return () => {
+      unregisterPan();
+      unregisterZoom();
+    };
+  }, [clearTransientItemTransform, flushTransientRuntime, selectItem]);
 
   const scheduleWheelViewportCommit = useCallback(() => {
     if (wheelCommitTimerRef.current !== null) {
@@ -429,6 +540,7 @@ export function ArtboardWorkspace({ onRequestCreateCanvas }: ArtboardWorkspacePr
 
   useEffect(() => {
     const handleBlur = () => {
+      pointerGestureSessionRef.current?.cancelActive('blur');
       dragSessionRef.current?.handleWindowBlur();
     };
     window.addEventListener('blur', handleBlur);
@@ -525,10 +637,11 @@ export function ArtboardWorkspace({ onRequestCreateCanvas }: ArtboardWorkspacePr
       return;
     }
     const manager = dragSessionRef.current;
-    if (!manager) {
+    const gestureSession = pointerGestureSessionRef.current;
+    if (!manager || !gestureSession) {
       return;
     }
-    if (manager.hasActiveSession()) {
+    if (manager.hasActiveSession() || gestureSession.hasActiveSession()) {
       // A drag session already owns this sequence: swallow any further
       // pointerdown so it cannot bubble into item move or selection changes.
       event.preventDefault();
@@ -548,33 +661,31 @@ export function ArtboardWorkspace({ onRequestCreateCanvas }: ArtboardWorkspacePr
       manager.startPan(event.pointerId, event.clientX, event.clientY);
       return;
     }
-    const resolution = dispatchShortcutPointerEvent(event.nativeEvent);
+    const resolution = resolvePointerShortcutGestures(event.nativeEvent);
+    if (!resolution) {
+      return;
+    }
     if (
-      !resolution ||
-      (resolution.commandId !== 'artboard.panViewport' &&
-        resolution.commandId !== 'artboard.zoomViewport')
+      !gestureSession.begin(
+        event.nativeEvent,
+        resolution,
+        useShortcutStore.getState().clickDragThresholdPx
+      )
     ) {
       return;
     }
+    // A bound pointer shortcut owns this sequence from pointerdown on; the
+    // Click Drag itself only starts once the gesture crosses the threshold.
     event.preventDefault();
     event.stopPropagation();
-    flushTransientRuntime();
-    selectItem(null);
-    setGuides([]);
-    for (const itemId of Object.keys(transientItemTransformsRef.current)) {
-      clearTransientItemTransform(itemId);
+    const container = event.currentTarget;
+    if (typeof container.setPointerCapture === 'function') {
+      try {
+        container.setPointerCapture(event.pointerId);
+      } catch {
+        // Pointer capture is best-effort on platform/jsdom edge cases.
+      }
     }
-    if (resolution.commandId === 'artboard.panViewport') {
-      manager.startPan(event.pointerId, event.clientX, event.clientY);
-      return;
-    }
-    const rect = event.currentTarget.getBoundingClientRect();
-    manager.startZoomDrag(
-      event.pointerId,
-      event.clientY,
-      event.clientX - rect.left,
-      event.clientY - rect.top
-    );
   };
 
   const handleCanvasPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -586,19 +697,45 @@ export function ArtboardWorkspace({ onRequestCreateCanvas }: ArtboardWorkspacePr
     }
   };
 
+  const releaseOwnedPointer = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    const container = event.currentTarget;
+    if (typeof container.releasePointerCapture !== 'function') return;
+    try {
+      container.releasePointerCapture(event.pointerId);
+    } catch {
+      // Already released (e.g. the drag session released it on commit).
+    }
+  };
+
   const handleContainerPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (pointerGestureSessionRef.current?.move(event.nativeEvent)) {
+      return;
+    }
     dragSessionRef.current?.handlePointerMove(event.nativeEvent);
   };
 
   const handleContainerPointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (pointerGestureSessionRef.current?.end(event.nativeEvent)) {
+      releaseOwnedPointer(event);
+      return;
+    }
     dragSessionRef.current?.handlePointerUp(event.nativeEvent);
   };
 
   const handleContainerPointerCancel = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (pointerGestureSessionRef.current?.cancel(event.nativeEvent.pointerId, 'pointercancel')) {
+      releaseOwnedPointer(event);
+      return;
+    }
     dragSessionRef.current?.handlePointerCancel(event.nativeEvent);
   };
 
   const handleContainerLostPointerCapture = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (
+      pointerGestureSessionRef.current?.cancel(event.nativeEvent.pointerId, 'lostpointercapture')
+    ) {
+      return;
+    }
     dragSessionRef.current?.handleLostPointerCapture(event.nativeEvent);
   };
 
