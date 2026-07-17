@@ -2,9 +2,17 @@
 
 > 日期：2026-07-17  
 > Issue：[LiuYangArt/sutu#122](https://github.com/LiuYangArt/sutu/issues/122)  
-> 状态：待实施；本文件是下一位 Agent 的自包含 handoff 计划  
+> 状态：已实施（2026-07-17，commit `d4548467`）；本文件是下一位 Agent 的自包含 handoff 计划  
 > 当前分支：`master`；制定计划时工作区无已有改动  
 > 目标交互：在图层面板中 `Ctrl/Cmd + 左键` 点击图层缩略图，以该图层的原始像素 Alpha 替换当前选区。
+
+## 0. 实施结果（2026-07-17 补充）
+
+- 按本计划 §5-§7 全量落地，改动文件与 §6 表一致；算法契约、store 事务、hook、手势、i18n 与 knowledge 文档均已完成。
+- 目标测试 41/41 通过（`selection.layerAlpha.test.ts` 14、`useLayerAlphaSelection.test.tsx` 7、`LayerPanel.multiSelect.test.tsx` 20）；`pnpm build:dev` 通过；`code-change-verification --profile standard` 的 typecheck 通过，test 仅失败于 HEAD 既有用例 `useMoveTool.test.ts`（已用 HEAD 基线复现证明与本次无关）。
+- 浏览器验收通过：蚂蚁线贴合笔触、空图层清选区、Undo 恢复、active/多选不变；截图存于 `artifacts/issue-122/`。
+- 与计划的一处语义确认：背景图层 Ctrl+点击得到全画布选区（因其全不透明，与 Photoshop 行为一致），经产品确认保持现状。
+- 已知遗留：e2e 页面内动态 import `selection.ts` 会得到第二 store 实例，验收断言应以 `.selection-overlay` 像素或 DOM 为准。
 
 ## 1. 结论先行
 
