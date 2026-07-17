@@ -6,7 +6,7 @@
  * existing brush / skysphere math — thresholding and Click-vs-Drag
  * disambiguation live in the shared session, and the deltas below are the
  * exact ones the pre-migration right-button drag used:
- * - brush adjust: size/opacity from the FULL delta since pointerdown;
+ * - brush adjust: size from the FULL horizontal delta since pointerdown;
  * - skysphere orbit: camera rotation from PER-MOVE increments.
  */
 import type { PointerClickDragAdapter } from '@/shortcuts/pointerGestureSession';
@@ -21,7 +21,6 @@ import { clampSkyspherePitch } from './skysphereProjection';
 
 const SKYSPHERE_ORBIT_SENSITIVITY = 0.006;
 const BRUSH_ADJUST_SIZE_PROGRESS_SENSITIVITY = 1 / 400;
-const BRUSH_ADJUST_OPACITY_SENSITIVITY = 0.005;
 const BRUSH_ADJUST_SIZE_MIN = 1;
 const BRUSH_ADJUST_SIZE_MAX = 1000;
 
@@ -52,16 +51,12 @@ export function calculateBrushSizeFromRightDragDelta(startSize: number, deltaX: 
 
 export function createBrushParameterAdjustAdapter(): PointerClickDragAdapter<PointerEvent> {
   let downClientX = 0;
-  let downClientY = 0;
   let startSize = 1;
-  let startOpacity = 1;
 
   const apply = (event: PointerEvent): void => {
     const deltaX = event.clientX - downClientX;
-    const deltaY = event.clientY - downClientY;
     const toolStore = useToolStore.getState();
     toolStore.setCurrentSize(calculateBrushSizeFromRightDragDelta(startSize, deltaX));
-    toolStore.setBrushOpacity(startOpacity - deltaY * BRUSH_ADJUST_OPACITY_SENSITIVITY);
   };
 
   return {
@@ -69,9 +64,7 @@ export function createBrushParameterAdjustAdapter(): PointerClickDragAdapter<Poi
       const toolState = useToolStore.getState();
       if (toolState.currentTool !== 'brush' && toolState.currentTool !== 'eraser') return false;
       downClientX = downEvent.clientX;
-      downClientY = downEvent.clientY;
       startSize = toolState.getCurrentSize();
-      startOpacity = toolState.brushOpacity;
       // Mirrors the legacy behavior: the threshold-crossing move already
       // applies its full down-delta, so the adjustment starts immediately.
       apply(activationEvent);

@@ -147,7 +147,7 @@ const commandDefinitions: CommandDefinition[] = [
       const tool = useToolStore.getState().currentTool;
       return tool === 'brush' || tool === 'eraser';
     },
-    // Resolve-only authorization marker: size/opacity updates are driven by
+    // Resolve-only authorization marker: size updates are driven by
     // the canvas-registered Click Drag adapter.
     run: () => undefined,
   },

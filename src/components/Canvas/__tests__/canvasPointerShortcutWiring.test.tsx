@@ -138,7 +138,7 @@ describe('canvas pointer shortcut wiring', () => {
     expect(result.current.brushQuickPanelAnchor).toEqual({ x: 24, y: 33 });
   });
 
-  it('adjusts brush parameters on a right drag beyond the threshold and suppresses the click', () => {
+  it('adjusts only brush size on a right drag beyond the threshold and suppresses the click', () => {
     const { result, handlePointerDown, handlePointerMove } = renderInteractions();
 
     act(() => {
@@ -146,13 +146,13 @@ describe('canvas pointer shortcut wiring', () => {
         makePointerEvent({ button: 2, clientX: 20, clientY: 30 })
       );
       result.current.handleCanvasPointerMove(
-        makePointerEvent({ type: 'pointermove', button: 2, clientX: 51, clientY: 30 })
+        makePointerEvent({ type: 'pointermove', button: 2, clientX: 51, clientY: 45 })
       );
       result.current.handleCanvasPointerMove(
-        makePointerEvent({ type: 'pointermove', button: 2, clientX: 70, clientY: 30 })
+        makePointerEvent({ type: 'pointermove', button: 2, clientX: 70, clientY: 80 })
       );
       result.current.handleCanvasPointerUp(
-        makePointerEvent({ type: 'pointerup', button: 2, clientX: 70, clientY: 30 })
+        makePointerEvent({ type: 'pointerup', button: 2, clientX: 70, clientY: 80 })
       );
     });
 

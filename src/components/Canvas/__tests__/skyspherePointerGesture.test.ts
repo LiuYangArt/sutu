@@ -80,10 +80,10 @@ describe('brush parameter adjust adapter', () => {
 
     expect(began).toBe(true);
     expect(setCurrentSize).toHaveBeenCalledWith(calculateBrushSizeFromRightDragDelta(20, 20));
-    expect(setBrushOpacity).toHaveBeenCalledWith(0.55);
+    expect(setBrushOpacity).not.toHaveBeenCalled();
   });
 
-  it('keeps computing size and opacity from the original pointerdown on later moves', () => {
+  it('keeps computing size from the original pointerdown without changing opacity', () => {
     const setCurrentSize = vi.fn();
     const setBrushOpacity = vi.fn();
     useToolStore.setState({
@@ -100,7 +100,7 @@ describe('brush parameter adjust adapter', () => {
     adapter.move(makePointerEvent(110, 60));
 
     expect(setCurrentSize).toHaveBeenLastCalledWith(calculateBrushSizeFromRightDragDelta(20, 100));
-    expect(setBrushOpacity).toHaveBeenLastCalledWith(0.5 - 50 * 0.005);
+    expect(setBrushOpacity).not.toHaveBeenCalled();
   });
 
   it('declines to begin when the tool is not brush or eraser', () => {

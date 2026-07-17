@@ -642,7 +642,7 @@
     "commands.edit.copyLayerImage": "复制当前图层图像",
     "commands.color.openQuickPicker": "打开颜色快捷面板",
     "commands.brush.sizeDecrease": "减小画笔大小",
-    "commands.brush.adjustParameters": "调整画笔大小与不透明度",
+    "commands.brush.adjustParameters": "调整画笔大小",
     "commands.brush.sizeIncrease": "增大画笔大小",
     "toolbar.aiGenerator": "Nano Banana AI",
     "toolbar.canvasSize": "画布大小",

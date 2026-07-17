@@ -642,7 +642,7 @@
     "commands.edit.copyLayerImage": "Copy Active Layer Image",
     "commands.color.openQuickPicker": "Open Color Quick Picker",
     "commands.brush.sizeDecrease": "Decrease Brush Size",
-    "commands.brush.adjustParameters": "Adjust Brush Size & Opacity",
+    "commands.brush.adjustParameters": "Adjust Brush Size",
     "commands.brush.sizeIncrease": "Increase Brush Size",
     "toolbar.aiGenerator": "Nano Banana AI",
     "toolbar.canvasSize": "Canvas Size",
