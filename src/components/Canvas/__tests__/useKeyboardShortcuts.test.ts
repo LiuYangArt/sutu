@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { useKeyboardShortcuts } from '../useKeyboardShortcuts';
+import { attachShortcutRuntime } from '@/commands/runtime';
 import { useSelectionStore } from '@/stores/selection';
 import { useHistoryStore } from '@/stores/history';
 import {
@@ -1027,4 +1028,125 @@ describe('useKeyboardShortcuts', () => {
     expect(setIsPanning).toHaveBeenCalledWith(false);
     expect(panStartRef.current).toBeNull();
   });
+});
+
+describe('merge shortcut parity (legacy fallback vs unified runtime)', () => {
+  // Events are pinned to Windows semantics (ctrlKey); mac defaults are covered
+  // by the registry default assertions in src/commands/registry.test.ts.
+  const parityCases: Array<{
+    name: string;
+    init: KeyboardEventInit & { code: string };
+    legacy: 'mergeSelected' | 'mergeAll' | null;
+    unified: 'mergeSelected' | 'mergeAll' | null;
+  }> = [
+    {
+      name: 'Ctrl+E',
+      init: { code: 'KeyE', ctrlKey: true },
+      legacy: 'mergeSelected',
+      unified: 'mergeSelected',
+    },
+    {
+      name: 'Ctrl+Alt+E',
+      init: { code: 'KeyE', ctrlKey: true, altKey: true },
+      legacy: 'mergeAll',
+      unified: 'mergeAll',
+    },
+    {
+      // Compatibility secondary binding (TODO(0.23.0)): unified-only by design.
+      name: 'Ctrl+Alt+Shift+E',
+      init: { code: 'KeyE', ctrlKey: true, altKey: true, shiftKey: true },
+      legacy: null,
+      unified: 'mergeAll',
+    },
+  ];
+
+  const shortcutSnapshot = useShortcutStore.getState();
+
+  type MergeCommandWindow = Window & {
+    __canvasMergeSelectedLayers?: (ids?: string[]) => number;
+    __canvasMergeAllLayers?: () => number;
+  };
+
+  function renderMergeHook() {
+    const handleMergeSelectedLayers = vi.fn();
+    const handleMergeAllLayers = vi.fn();
+    renderHook(() =>
+      useKeyboardShortcuts({
+        currentTool: 'brush',
+        currentSize: 50,
+        setTool: vi.fn(),
+        setCurrentSize: vi.fn(),
+        handleUndo: vi.fn(),
+        handleRedo: vi.fn(),
+        selectAll: vi.fn(),
+        deselectAll: vi.fn(),
+        cancelSelection: vi.fn(),
+        width: 100,
+        height: 100,
+        setIsPanning: vi.fn(),
+        panStartRef: { current: null },
+        handleMergeSelectedLayers,
+        handleMergeAllLayers,
+      })
+    );
+    return { handleMergeSelectedLayers, handleMergeAllLayers };
+  }
+
+  afterEach(() => {
+    const win = window as MergeCommandWindow;
+    delete win.__canvasMergeSelectedLayers;
+    delete win.__canvasMergeAllLayers;
+    useShortcutStore.setState({
+      bindings: shortcutSnapshot.defaultBindings,
+      bindingLabels: shortcutSnapshot.bindingLabels,
+      commandIdsByBinding: shortcutSnapshot.commandIdsByBinding,
+      paletteOpen: false,
+      recording: false,
+      initialized: false,
+    });
+  });
+
+  for (const testCase of parityCases) {
+    it(`routes ${testCase.name} to ${testCase.legacy ?? 'nothing'} before initialization`, () => {
+      const handlers = renderMergeHook();
+
+      act(() => {
+        dispatchWindowKeyDown(testCase.init);
+      });
+
+      expect(handlers.handleMergeSelectedLayers).toHaveBeenCalledTimes(
+        testCase.legacy === 'mergeSelected' ? 1 : 0
+      );
+      expect(handlers.handleMergeAllLayers).toHaveBeenCalledTimes(
+        testCase.legacy === 'mergeAll' ? 1 : 0
+      );
+    });
+
+    it(`routes ${testCase.name} to ${testCase.unified ?? 'nothing'} after initialization`, () => {
+      const handlers = renderMergeHook();
+      const detachRuntime = attachShortcutRuntime();
+      const mergeSelectedSpy = vi.fn();
+      const mergeAllSpy = vi.fn();
+      const win = window as MergeCommandWindow;
+      win.__canvasMergeSelectedLayers = mergeSelectedSpy;
+      win.__canvasMergeAllLayers = mergeAllSpy;
+      useShortcutStore.setState({ initialized: true });
+
+      try {
+        act(() => {
+          dispatchWindowKeyDown(testCase.init);
+        });
+
+        expect(mergeSelectedSpy).toHaveBeenCalledTimes(
+          testCase.unified === 'mergeSelected' ? 1 : 0
+        );
+        expect(mergeAllSpy).toHaveBeenCalledTimes(testCase.unified === 'mergeAll' ? 1 : 0);
+        // The legacy hook must yield to the consumed event: no double dispatch.
+        expect(handlers.handleMergeSelectedLayers).not.toHaveBeenCalled();
+        expect(handlers.handleMergeAllLayers).not.toHaveBeenCalled();
+      } finally {
+        detachRuntime();
+      }
+    });
+  }
 });

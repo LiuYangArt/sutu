@@ -8,7 +8,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { Grid3x3, Magnet, PencilLine, Plus, Trash2 } from 'lucide-react';
-import { isShortcutEventConsumed } from '@/commands/runtime';
+import { registerArtboardWorkspaceActions } from '@/artboard/actionBridge';
 import { ArtboardDeleteDialog } from '@/components/Artboard/ArtboardDeleteDialog';
 import { AppMenu } from '@/components/Toolbar';
 import { ArtboardItemCard } from '@/components/Artboard/ArtboardItemCard';
@@ -19,15 +19,14 @@ import {
   getDefaultGridSize,
   roundBoardValue,
 } from '@/artboard/utils';
-import { hasExceededArtboardItemDragThreshold } from '@/components/Artboard/interactionUtils';
 import type { ArtboardItemV1, ArtboardViewportState } from '@/artboard/types';
+import { computeZoomedViewport, type GuideLine } from '@/artboard/interactionRuntime';
 import {
-  collectMoveSnap,
-  computeZoomedViewport,
-  createMoveSnapTargetCache,
-  type GuideLine,
-  type MoveSnapTargetCache,
-} from '@/artboard/interactionRuntime';
+  ArtboardDragSessionManager,
+  type ArtboardDragSessionHost,
+  type ViewportInteractionSource,
+} from '@/components/Artboard/artboardDragSession';
+import { dispatchShortcutPointerEvent } from '@/commands/runtime';
 import {
   finishArtboardFlow,
   getActiveArtboardFlowId,
@@ -37,57 +36,11 @@ import {
 import { useSettingsStore } from '@/stores/settings';
 import './ArtboardWorkspace.css';
 
-type InteractionState =
-  | {
-      kind: 'pan';
-      pointerId: number;
-      originClientX: number;
-      originClientY: number;
-      viewport: ArtboardViewportState;
-    }
-  | {
-      kind: 'move-item';
-      pointerId: number;
-      itemId: string;
-      item: ArtboardItemV1;
-      originX: number;
-      originY: number;
-      originClientX: number;
-      originClientY: number;
-      startTransform: ArtboardItemV1['transform'];
-      dragActivated: boolean;
-      snapTargets: MoveSnapTargetCache;
-    }
-  | {
-      kind: 'zoom-drag';
-      pointerId: number;
-      originClientY: number;
-      viewport: ArtboardViewportState;
-      centerX: number;
-      centerY: number;
-    };
-
 type TransientItemTransformMap = Record<string, ArtboardItemV1['transform']>;
-
-type ViewportInteractionSource = 'pan' | 'zoom-drag' | 'wheel' | 'flush';
 
 const WHEEL_SETTLE_MS = 120;
 const LABEL_INSET_PX = 10;
 const LABEL_OUTSIDE_GAP_PX = 8;
-
-function toBoardPoint(
-  clientX: number,
-  clientY: number,
-  rect: DOMRect,
-  scale: number,
-  offsetX: number,
-  offsetY: number
-): { x: number; y: number } {
-  return {
-    x: (clientX - rect.left - offsetX) / scale,
-    y: (clientY - rect.top - offsetY) / scale,
-  };
-}
 
 function normalizeViewport(viewport: ArtboardViewportState): ArtboardViewportState {
   return {
@@ -130,7 +83,6 @@ export function ArtboardWorkspace({ onRequestCreateCanvas }: ArtboardWorkspacePr
   const toggleGrid = useArtboardStore((s) => s.toggleGrid);
   const canvasBackground = useSettingsStore((s) => s.appearance.canvasBgColor);
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const interactionRef = useRef<InteractionState | null>(null);
   const boardRef = useRef(board);
   const transientItemTransformsRef = useRef<TransientItemTransformMap>({});
   const transientViewportRef = useRef<ArtboardViewportState | null>(null);
@@ -264,6 +216,28 @@ export function ArtboardWorkspace({ onRequestCreateCanvas }: ArtboardWorkspacePr
     [clearTransientItemTransform, updateItemTransform]
   );
 
+  // One manager owns every browse-mode drag session (pan / zoom-drag /
+  // move-item); the host is re-pointed at the latest callbacks every render.
+  const dragSessionHostRef = useRef<ArtboardDragSessionHost | null>(null);
+  dragSessionHostRef.current = {
+    getContainer: () => containerRef.current,
+    getBoard: () => boardRef.current,
+    getRenderViewport,
+    setTransientViewport,
+    commitViewport,
+    clearTransientViewport,
+    setTransientItemTransform,
+    commitItemTransform,
+    clearTransientItemTransform,
+    setGuides,
+  };
+  const dragSessionRef = useRef<ArtboardDragSessionManager | null>(null);
+  if (dragSessionRef.current === null) {
+    dragSessionRef.current = new ArtboardDragSessionManager(
+      () => dragSessionHostRef.current as ArtboardDragSessionHost
+    );
+  }
+
   const flushTransientRuntime = useCallback(() => {
     if (wheelFrameRef.current !== null) {
       window.cancelAnimationFrame(wheelFrameRef.current);
@@ -332,7 +306,7 @@ export function ArtboardWorkspace({ onRequestCreateCanvas }: ArtboardWorkspacePr
   }, [flushWheelZoom]);
 
   useEffect(() => {
-    interactionRef.current = null;
+    dragSessionRef.current?.reset();
     transientItemTransformsRef.current = {};
     transientViewportRef.current = null;
     pendingViewportCommitSourceRef.current = null;
@@ -353,8 +327,7 @@ export function ArtboardWorkspace({ onRequestCreateCanvas }: ArtboardWorkspacePr
     if (!inlineEditActive) {
       return;
     }
-    interactionRef.current = null;
-    setGuides([]);
+    dragSessionRef.current?.reset();
     flushTransientRuntime();
   }, [flushTransientRuntime, inlineEditActive]);
 
@@ -455,138 +428,14 @@ export function ArtboardWorkspace({ onRequestCreateCanvas }: ArtboardWorkspacePr
   }, [board, setViewport]);
 
   useEffect(() => {
-    const finishInteraction = (pointerId: number) => {
-      const interaction = interactionRef.current;
-      if (!interaction || interaction.pointerId !== pointerId) {
-        return;
-      }
-      interactionRef.current = null;
-      setGuides([]);
-      if (interaction.kind === 'pan' || interaction.kind === 'zoom-drag') {
-        commitViewport(interaction.kind);
-        return;
-      }
-      commitItemTransform(interaction.itemId);
+    const handleBlur = () => {
+      dragSessionRef.current?.handleWindowBlur();
     };
-
-    const handlePointerMove = (event: PointerEvent) => {
-      const interaction = interactionRef.current;
-      const currentBoard = boardRef.current;
-      const container = containerRef.current;
-      const viewport = getRenderViewport();
-      if (!interaction || !currentBoard || !container || !viewport) return;
-      if (event.pointerId !== interaction.pointerId) return;
-      const rect = container.getBoundingClientRect();
-      const boardPoint = toBoardPoint(
-        event.clientX,
-        event.clientY,
-        rect,
-        viewport.scale,
-        viewport.offsetX,
-        viewport.offsetY
-      );
-
-      if (interaction.kind === 'pan') {
-        const finishFramePerf = startArtboardPerf('browse pan frame', {
-          interaction: 'pan',
-          item_count: currentBoard.items.length,
-        });
-        setTransientViewport(
-          {
-            scale: interaction.viewport.scale,
-            offsetX: interaction.viewport.offsetX + (event.clientX - interaction.originClientX),
-            offsetY: interaction.viewport.offsetY + (event.clientY - interaction.originClientY),
-          },
-          'pan'
-        );
-        finishFramePerf({ status: 'transient' });
-        return;
-      }
-
-      if (interaction.kind === 'zoom-drag') {
-        const delta = (interaction.originClientY - event.clientY) * 0.01;
-        const finishFramePerf = startArtboardPerf('browse pan frame', {
-          interaction: 'zoom-drag',
-          item_count: currentBoard.items.length,
-        });
-        setTransientViewport(
-          computeZoomedViewport({
-            viewport: interaction.viewport,
-            scale: interaction.viewport.scale * (1 + delta),
-            centerX: interaction.centerX,
-            centerY: interaction.centerY,
-          }),
-          'zoom-drag'
-        );
-        finishFramePerf({ status: 'transient' });
-        return;
-      }
-
-      if (interaction.kind === 'move-item') {
-        if (!interaction.dragActivated) {
-          if (
-            !hasExceededArtboardItemDragThreshold({
-              originClientX: interaction.originClientX,
-              originClientY: interaction.originClientY,
-              nextClientX: event.clientX,
-              nextClientY: event.clientY,
-            })
-          ) {
-            return;
-          }
-          interaction.dragActivated = true;
-        }
-        const deltaX = boardPoint.x - interaction.originX;
-        const deltaY = boardPoint.y - interaction.originY;
-        const finishFramePerf = startArtboardPerf('browse move frame', {
-          item_id: interaction.itemId,
-          item_count: currentBoard.items.length,
-        });
-        const snapped = collectMoveSnap({
-          item: {
-            documentSize: interaction.item.documentSize,
-            transform: interaction.startTransform,
-          },
-          snapTargets: interaction.snapTargets,
-          proposedX: interaction.startTransform.x + deltaX,
-          proposedY: interaction.startTransform.y + deltaY,
-          gridEnabled: currentBoard.gridEnabled,
-          snapEnabled: currentBoard.snapEnabled,
-        });
-        setTransientItemTransform(interaction.itemId, {
-          ...interaction.startTransform,
-          x: roundBoardValue(snapped.x),
-          y: roundBoardValue(snapped.y),
-        });
-        setGuides(snapped.guides);
-        finishFramePerf({ status: 'transient' });
-        return;
-      }
-    };
-
-    const handlePointerUp = (event: PointerEvent) => {
-      finishInteraction(event.pointerId);
-    };
-
-    const handlePointerCancel = (event: PointerEvent) => {
-      finishInteraction(event.pointerId);
-    };
-
-    window.addEventListener('pointermove', handlePointerMove);
-    window.addEventListener('pointerup', handlePointerUp);
-    window.addEventListener('pointercancel', handlePointerCancel);
+    window.addEventListener('blur', handleBlur);
     return () => {
-      window.removeEventListener('pointermove', handlePointerMove);
-      window.removeEventListener('pointerup', handlePointerUp);
-      window.removeEventListener('pointercancel', handlePointerCancel);
+      window.removeEventListener('blur', handleBlur);
     };
-  }, [
-    commitItemTransform,
-    commitViewport,
-    getRenderViewport,
-    setTransientItemTransform,
-    setTransientViewport,
-  ]);
+  }, []);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -622,34 +471,6 @@ export function ArtboardWorkspace({ onRequestCreateCanvas }: ArtboardWorkspacePr
     };
   }, [board, scheduleWheelViewportCommit]);
 
-  const startPan = useCallback(
-    (event: ReactPointerEvent<HTMLDivElement>, mode: 'pan' | 'zoom-drag') => {
-      const viewport = getRenderViewport();
-      if (!viewport) {
-        return;
-      }
-      if (mode === 'pan') {
-        interactionRef.current = {
-          kind: 'pan',
-          pointerId: event.pointerId,
-          originClientX: event.clientX,
-          originClientY: event.clientY,
-          viewport,
-        };
-        return;
-      }
-      interactionRef.current = {
-        kind: 'zoom-drag',
-        pointerId: event.pointerId,
-        originClientY: event.clientY,
-        viewport,
-        centerX: event.clientX - event.currentTarget.getBoundingClientRect().left,
-        centerY: event.clientY - event.currentTarget.getBoundingClientRect().top,
-      };
-    },
-    [getRenderViewport]
-  );
-
   const handleCreateCanvas = useCallback(() => {
     flushTransientRuntime();
     if (!board) {
@@ -679,35 +500,12 @@ export function ArtboardWorkspace({ onRequestCreateCanvas }: ArtboardWorkspacePr
   }, [enterSelectedCanvas, flushTransientRuntime]);
 
   useEffect(() => {
-    if (appMode !== 'artboard-browse') {
-      return;
-    }
-
-    const handleEnterKeyDown = (event: KeyboardEvent) => {
-      if (
-        event.code !== 'Enter' ||
-        event.repeat ||
-        event.altKey ||
-        event.ctrlKey ||
-        event.metaKey ||
-        event.shiftKey ||
-        isEditableKeyboardTarget(event.target) ||
-        isShortcutEventConsumed(event)
-      ) {
-        return;
-      }
-      if (!selectedItemId || artboardInteractionsBlocked) {
-        return;
-      }
-      event.preventDefault();
-      void handleEnterSelectedCanvas();
-    };
-
-    window.addEventListener('keydown', handleEnterKeyDown);
-    return () => {
-      window.removeEventListener('keydown', handleEnterKeyDown);
-    };
-  }, [appMode, artboardInteractionsBlocked, handleEnterSelectedCanvas, selectedItemId]);
+    return registerArtboardWorkspaceActions({
+      enterSelectedCanvas: () => {
+        handleEnterSelectedCanvas();
+      },
+    });
+  }, [handleEnterSelectedCanvas]);
 
   const handleToggleSnap = useCallback(() => {
     flushTransientRuntime();
@@ -719,24 +517,68 @@ export function ArtboardWorkspace({ onRequestCreateCanvas }: ArtboardWorkspacePr
     toggleGrid();
   }, [flushTransientRuntime, toggleGrid]);
 
-  const handleCanvasPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+  // Capture phase: navigation gestures are resolved here so they take
+  // ownership over the item cards' bubble-phase move-item handling, no
+  // matter whether the pointer went down on empty space or on a card.
+  const handlePointerDownCapture = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (artboardInteractionsBlocked) {
       return;
     }
-    if (
-      event.button === 2 ||
-      (event.button === 0 && (spacePressed || (event.altKey && event.shiftKey)))
-    ) {
-      event.preventDefault();
-      flushTransientRuntime();
-      selectItem(null);
-      startPan(event, 'pan');
+    const manager = dragSessionRef.current;
+    if (!manager) {
       return;
     }
-    if (event.button === 0 && event.ctrlKey && event.altKey) {
+    if (manager.hasActiveSession()) {
+      // A drag session already owns this sequence: swallow any further
+      // pointerdown so it cannot bubble into item move or selection changes.
       event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    if (event.nativeEvent.isPrimary === false) {
+      return;
+    }
+    // Held-gesture pans (right-button drag, Space + left drag) keep their
+    // transient behavior and stay outside the rebindable shortcut system.
+    if (event.button === 2 || (event.button === 0 && spacePressed)) {
+      event.preventDefault();
+      event.stopPropagation();
       flushTransientRuntime();
-      startPan(event, 'zoom-drag');
+      selectItem(null);
+      manager.startPan(event.pointerId, event.clientX, event.clientY);
+      return;
+    }
+    const resolution = dispatchShortcutPointerEvent(event.nativeEvent);
+    if (
+      !resolution ||
+      (resolution.commandId !== 'artboard.panViewport' &&
+        resolution.commandId !== 'artboard.zoomViewport')
+    ) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    flushTransientRuntime();
+    selectItem(null);
+    setGuides([]);
+    for (const itemId of Object.keys(transientItemTransformsRef.current)) {
+      clearTransientItemTransform(itemId);
+    }
+    if (resolution.commandId === 'artboard.panViewport') {
+      manager.startPan(event.pointerId, event.clientX, event.clientY);
+      return;
+    }
+    const rect = event.currentTarget.getBoundingClientRect();
+    manager.startZoomDrag(
+      event.pointerId,
+      event.clientY,
+      event.clientX - rect.left,
+      event.clientY - rect.top
+    );
+  };
+
+  const handleCanvasPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (artboardInteractionsBlocked) {
       return;
     }
     if (event.target === event.currentTarget) {
@@ -744,10 +586,25 @@ export function ArtboardWorkspace({ onRequestCreateCanvas }: ArtboardWorkspacePr
     }
   };
 
+  const handleContainerPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    dragSessionRef.current?.handlePointerMove(event.nativeEvent);
+  };
+
+  const handleContainerPointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
+    dragSessionRef.current?.handlePointerUp(event.nativeEvent);
+  };
+
+  const handleContainerPointerCancel = (event: ReactPointerEvent<HTMLDivElement>) => {
+    dragSessionRef.current?.handlePointerCancel(event.nativeEvent);
+  };
+
+  const handleContainerLostPointerCapture = (event: ReactPointerEvent<HTMLDivElement>) => {
+    dragSessionRef.current?.handleLostPointerCapture(event.nativeEvent);
+  };
+
   const handleItemDoubleClick = useCallback(
     (item: ArtboardItemV1) => {
-      interactionRef.current = null;
-      setGuides([]);
+      dragSessionRef.current?.reset();
       flushTransientRuntime();
       selectItem(item.id);
       void enterSelectedCanvas();
@@ -761,50 +618,18 @@ export function ArtboardWorkspace({ onRequestCreateCanvas }: ArtboardWorkspacePr
       item: ArtboardItemV1,
       transform: ArtboardItemV1['transform']
     ) => {
+      // Reached only when the capture-phase dispatcher did not claim this
+      // pointerdown for a navigation gesture.
       event.stopPropagation();
       event.preventDefault();
-      const viewport = getRenderViewport();
-      if (spacePressed && viewport) {
-        flushTransientRuntime();
-        selectItem(null);
-        interactionRef.current = {
-          kind: 'pan',
-          pointerId: event.pointerId,
-          originClientX: event.clientX,
-          originClientY: event.clientY,
-          viewport,
-        };
+      const manager = dragSessionRef.current;
+      if (!manager) {
         return;
       }
       selectItem(item.id);
-      const rect = containerRef.current?.getBoundingClientRect();
-      const currentBoard = boardRef.current;
-      if (!rect || !viewport || !currentBoard) {
-        return;
-      }
-      const point = toBoardPoint(
-        event.clientX,
-        event.clientY,
-        rect,
-        viewport.scale,
-        viewport.offsetX,
-        viewport.offsetY
-      );
-      interactionRef.current = {
-        kind: 'move-item',
-        pointerId: event.pointerId,
-        itemId: item.id,
-        item,
-        originX: point.x,
-        originY: point.y,
-        originClientX: event.clientX,
-        originClientY: event.clientY,
-        startTransform: { ...transform },
-        dragActivated: false,
-        snapTargets: createMoveSnapTargetCache(currentBoard.items, item.id),
-      };
+      manager.startMoveItem(event.pointerId, item, transform, event.clientX, event.clientY);
     },
-    [flushTransientRuntime, getRenderViewport, selectItem, spacePressed]
+    [selectItem]
   );
 
   if (!board) {
@@ -916,7 +741,12 @@ export function ArtboardWorkspace({ onRequestCreateCanvas }: ArtboardWorkspacePr
         className="artboard-canvas"
         style={{ backgroundColor }}
         onContextMenu={(event) => event.preventDefault()}
+        onPointerDownCapture={handlePointerDownCapture}
         onPointerDown={handleCanvasPointerDown}
+        onPointerMove={handleContainerPointerMove}
+        onPointerUp={handleContainerPointerUp}
+        onPointerCancel={handleContainerPointerCancel}
+        onLostPointerCapture={handleContainerLostPointerCapture}
       >
         {board.gridEnabled ? (
           <div

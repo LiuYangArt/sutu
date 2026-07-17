@@ -1,4 +1,5 @@
 import type { CommandDefinition } from '@/commands/types';
+import { getArtboardWorkspaceAction } from '@/artboard/actionBridge';
 import { useDocumentStore } from '@/stores/document';
 import { useArtboardStore } from '@/stores/artboard';
 import { useFileStore } from '@/stores/file';
@@ -88,6 +89,11 @@ function setCurrentTool(tool: ToolType): void {
   useToolStore.getState().setTool(tool);
 }
 
+function isArtboardBrowseInteractive(): boolean {
+  const state = useArtboardStore.getState();
+  return state.appMode === 'artboard-browse' && state.canvasEntryState !== 'persisting-board';
+}
+
 const commandDefinitions: CommandDefinition[] = [
   {
     id: 'canvas.contextMenu',
@@ -161,9 +167,42 @@ const commandDefinitions: CommandDefinition[] = [
     contexts: ['artboard'],
     visibility: 'user',
     defaultBindings: { windows: ['Enter'], mac: ['Enter'] },
-    run: () => {
-      void useArtboardStore.getState().enterSelectedCanvas();
+    when: () => {
+      return isArtboardBrowseInteractive() && useArtboardStore.getState().selectedItemId !== null;
     },
+    run: () => {
+      const enterSelectedCanvas = getArtboardWorkspaceAction('enterSelectedCanvas');
+      if (!enterSelectedCanvas) {
+        throw new Error(
+          '[commands] artboard.editSelected requires the Artboard workspace action bridge'
+        );
+      }
+      void enterSelectedCanvas();
+    },
+  },
+  {
+    id: 'artboard.panViewport',
+    titleKey: 'commands.artboard.panViewport',
+    category: 'view',
+    contexts: ['artboard'],
+    visibility: 'user',
+    defaultBindings: { windows: ['Alt+Shift+MouseLeft'], mac: ['Alt+Shift+MouseLeft'] },
+    when: () => isArtboardBrowseInteractive(),
+    // Resolve-only authorization marker: the drag itself is implemented by
+    // the Artboard workspace viewport session.
+    run: () => undefined,
+  },
+  {
+    id: 'artboard.zoomViewport',
+    titleKey: 'commands.artboard.zoomViewport',
+    category: 'view',
+    contexts: ['artboard'],
+    visibility: 'user',
+    defaultBindings: { windows: ['Ctrl+Alt+MouseLeft'], mac: ['Ctrl+Alt+MouseLeft'] },
+    when: () => isArtboardBrowseInteractive(),
+    // Resolve-only authorization marker: the drag itself is implemented by
+    // the Artboard workspace viewport session.
+    run: () => undefined,
   },
   {
     id: 'artboard.toggleSnap',
@@ -508,7 +547,7 @@ const commandDefinitions: CommandDefinition[] = [
     category: 'layer',
     contexts: ['tool', 'panel'],
     visibility: 'user',
-    defaultBindings: { windows: ['Ctrl+E', 'Ctrl+Alt+E'], mac: ['Meta+E'] },
+    defaultBindings: { windows: ['Ctrl+E'], mac: ['Meta+E'] },
     run: () => {
       const selectedIds = useDocumentStore.getState().selectedLayerIds;
       getCommandWindow().__canvasMergeSelectedLayers?.(selectedIds);
@@ -520,7 +559,12 @@ const commandDefinitions: CommandDefinition[] = [
     category: 'layer',
     contexts: ['tool', 'panel'],
     visibility: 'user',
-    defaultBindings: { windows: ['Ctrl+Alt+Shift+E'], mac: ['Meta+Alt+E'] },
+    defaultBindings: {
+      // TODO(0.23.0): drop the Ctrl+Alt+Shift+E compatibility secondary
+      // binding, kept for one release cycle after the canonical change.
+      windows: ['Ctrl+Alt+E', 'Ctrl+Alt+Shift+E'],
+      mac: ['Meta+Alt+E'],
+    },
     run: () => {
       getCommandWindow().__canvasMergeAllLayers?.();
     },

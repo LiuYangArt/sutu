@@ -9,7 +9,7 @@ import type {
   CommandContext,
   CommandTrigger,
 } from '@/commands/types';
-import { keyboardEventToBinding } from '@/shortcuts/binding';
+import { keyboardEventToBinding, pointerEventToBinding } from '@/shortcuts/binding';
 import { useShortcutStore } from '@/shortcuts/store';
 import { usePanelStore } from '@/stores/panel';
 import { useSettingsStore } from '@/stores/settings';
@@ -281,6 +281,41 @@ export function executeCommandById(
   if (definition.when && !definition.when(runtimeState)) return false;
   runCommand(definition, trigger, runtimeState);
   return true;
+}
+
+export interface ShortcutPointerResolution {
+  commandId: string;
+}
+
+/**
+ * Resolve-only pointer shortcut dispatch.
+ *
+ * Returns the command selected for this pointerdown through the exact same
+ * binding lookup, context priority, and gates as keyboard dispatch. It never
+ * calls `run`, never touches preventDefault/stopPropagation, and never marks
+ * the event consumed — DOM side effects and drag sessions belong to the
+ * caller, which must resolve each pointerdown at most once.
+ */
+export function dispatchShortcutPointerEvent(
+  event: PointerEvent
+): ShortcutPointerResolution | null {
+  if (event.type !== 'pointerdown') return null;
+  if (event.isPrimary === false) return null;
+
+  const shortcutState = useShortcutStore.getState();
+  if (shortcutState.recording) return null;
+
+  const binding = pointerEventToBinding(event);
+  if (!binding) return null;
+
+  const commandIds = shortcutState.commandIdsByBinding[binding] ?? [];
+  if (commandIds.length === 0) return null;
+
+  const runtimeState = buildRuntimeState(event);
+  const selectedCommand = pickBestCommand(commandIds, runtimeState);
+  if (!selectedCommand) return null;
+
+  return { commandId: selectedCommand.id };
 }
 
 export function attachShortcutRuntime(): () => void {

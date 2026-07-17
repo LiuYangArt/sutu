@@ -14,6 +14,7 @@ import {
   detectConflictsForCommand,
   type ShortcutConflict,
 } from '@/shortcuts/conflict';
+import { mergeShortcutBindingsWithDiagnostics } from '@/shortcuts/mergeBindings';
 import { loadShortcutsFile, saveShortcutsFile } from '@/shortcuts/persistence';
 import { createShortcutsFile, parseShortcutsFile } from '@/shortcuts/schema';
 
@@ -155,16 +156,16 @@ export const useShortcutStore = create<ShortcutStoreState>((set, get) => ({
     let nextBindings = state.defaultBindings;
 
     if (loaded.file) {
-      const candidateBindings = mergeKnownBindings(state.defaultBindings, loaded.file.bindings);
-      const conflicts = detectAllShortcutConflicts(candidateBindings, commandDefinitions);
-      if (conflicts.length > 0) {
-        console.warn(
-          '[shortcuts] Loaded shortcuts.json has conflicts, fallback to defaults',
-          conflicts
-        );
-      } else {
-        nextBindings = candidateBindings;
-      }
+      // Conflicts are adjudicated per binding inside the merge helper; a
+      // conflict never falls the whole file back to defaults, and the
+      // adjudicated result stays in memory without rewriting shortcuts.json.
+      const merged = mergeShortcutBindingsWithDiagnostics(
+        state.defaultBindings,
+        loaded.file.bindings,
+        commandDefinitions
+      );
+      logWarnings(merged.diagnostics);
+      nextBindings = merged.bindings;
     }
 
     const derived = buildDerivedState(nextBindings, state.platform);

@@ -1,12 +1,18 @@
 import type { CommandDefinition, ShortcutPlatform } from '@/commands/types';
 import { normalizeBinding } from '@/shortcuts/binding';
 
-function sanitizeBindings(bindings: string[]): string[] {
+function sanitizeBindings(commandId: string, bindings: string[]): string[] {
   const unique = new Set<string>();
   const next: string[] = [];
   for (const binding of bindings) {
     const normalized = normalizeBinding(binding);
-    if (!normalized || unique.has(normalized)) continue;
+    if (!normalized) {
+      if (binding.trim().length > 0) {
+        console.warn(`[shortcuts] Invalid default binding dropped for ${commandId}: ${binding}`);
+      }
+      continue;
+    }
+    if (unique.has(normalized)) continue;
     unique.add(normalized);
     next.push(normalized);
   }
@@ -18,6 +24,7 @@ export function resolveCommandDefaultBindings(
   platform: ShortcutPlatform
 ): string[] {
   return sanitizeBindings(
+    definition.id,
     platform === 'mac' ? definition.defaultBindings.mac : definition.defaultBindings.windows
   );
 }

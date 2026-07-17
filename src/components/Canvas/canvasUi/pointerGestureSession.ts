@@ -1,3 +1,15 @@
+/**
+ * Click-type pointer gesture session (right-button click vs drag).
+ *
+ * EXCEPTION to the unified pointer dispatcher: `color.openQuickPicker` and
+ * `canvas.contextMenu` stay on this legacy path instead of going through
+ * `dispatchShortcutPointerEvent`, because their click/drag disambiguation
+ * depends on the pointerup threshold (click opens a panel, drag adjusts the
+ * brush or orbits the skysphere). Resolving at pointerdown would fire the
+ * panel on press, which is a behavior regression. See
+ * docs/standards/unified-shortcuts.md (click-type pointer exceptions) for the
+ * exception entry and migration condition.
+ */
 import type React from 'react';
 import { useCallback, useRef } from 'react';
 import { executeCommandById } from '@/commands/runtime';

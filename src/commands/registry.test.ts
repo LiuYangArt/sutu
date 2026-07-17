@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { getCommandDefinitionById } from './registry';
+import { getCommandDefinitionById, getCommandDefinitions } from './registry';
+import { registerArtboardWorkspaceActions } from '@/artboard/actionBridge';
+import { buildDefaultBindingsMap } from '@/commands/bindings/defaultBindings';
+import { normalizeBinding } from '@/shortcuts/binding';
+import { mergeShortcutBindingsWithDiagnostics } from '@/shortcuts/mergeBindings';
+import { useArtboardStore } from '@/stores/artboard';
 import {
   clearFloatingSelectionSession,
   upsertFloatingSelectionSession,
@@ -141,5 +146,152 @@ describe('command registry', () => {
 
     expect(beforeMutation).toHaveBeenCalledWith('cancel');
     expect(cancelSelection).not.toHaveBeenCalled();
+  });
+});
+
+describe('registry default bindings audit', () => {
+  it('keeps every registry default binding normalizable on both platforms', () => {
+    for (const definition of getCommandDefinitions()) {
+      for (const platform of ['windows', 'mac'] as const) {
+        for (const binding of definition.defaultBindings[platform]) {
+          expect(
+            normalizeBinding(binding),
+            `${definition.id} ${platform} binding "${binding}" must normalize`
+          ).not.toBeNull();
+        }
+      }
+    }
+  });
+
+  it('never lets two registry defaults own the same binding in intersecting contexts', () => {
+    for (const platform of ['windows', 'mac'] as const) {
+      const defaults = buildDefaultBindingsMap(getCommandDefinitions(), platform);
+      expect(
+        () => mergeShortcutBindingsWithDiagnostics(defaults, {}, getCommandDefinitions()),
+        `registry defaults must be conflict-free on ${platform}`
+      ).not.toThrow();
+    }
+  });
+});
+
+describe('artboard navigation commands', () => {
+  const runtimeState = {
+    activeContexts: ['artboard' as const],
+    isEditableTarget: false,
+    isComposing: false,
+    panelActive: false,
+    modalActive: false,
+    paletteActive: false,
+    target: null,
+    event: null,
+  };
+
+  const initialArtboardState = useArtboardStore.getState();
+
+  beforeEach(() => {
+    useArtboardStore.setState({
+      appMode: 'artboard-browse',
+      canvasEntryState: 'idle',
+      selectedItemId: 'item-1',
+    });
+  });
+
+  afterEach(() => {
+    useArtboardStore.setState({
+      appMode: initialArtboardState.appMode,
+      canvasEntryState: initialArtboardState.canvasEntryState,
+      selectedItemId: initialArtboardState.selectedItemId,
+    });
+  });
+
+  it('gates artboard.editSelected on browse mode, persistence, and selection', () => {
+    const command = getCommandDefinitionById('artboard.editSelected');
+    expect(command).not.toBeNull();
+
+    expect(command!.when!(runtimeState)).toBe(true);
+
+    useArtboardStore.setState({ selectedItemId: null });
+    expect(command!.when!(runtimeState)).toBe(false);
+
+    useArtboardStore.setState({ selectedItemId: 'item-1', canvasEntryState: 'persisting-board' });
+    expect(command!.when!(runtimeState)).toBe(false);
+
+    useArtboardStore.setState({ canvasEntryState: 'idle', appMode: 'artboard-inline-edit' });
+    expect(command!.when!(runtimeState)).toBe(false);
+  });
+
+  it('gates artboard pan/zoom viewport commands on interactive browse mode', () => {
+    const pan = getCommandDefinitionById('artboard.panViewport');
+    const zoom = getCommandDefinitionById('artboard.zoomViewport');
+    expect(pan).not.toBeNull();
+    expect(zoom).not.toBeNull();
+
+    expect(pan!.when!(runtimeState)).toBe(true);
+    expect(zoom!.when!(runtimeState)).toBe(true);
+
+    useArtboardStore.setState({ canvasEntryState: 'persisting-board' });
+    expect(pan!.when!(runtimeState)).toBe(false);
+
+    useArtboardStore.setState({ canvasEntryState: 'idle', appMode: 'artboard-inline-edit' });
+    expect(pan!.when!(runtimeState)).toBe(false);
+
+    useArtboardStore.setState({ appMode: 'canvas-edit' });
+    expect(zoom!.when!(runtimeState)).toBe(false);
+  });
+
+  it('declares rebindable user-visible pointer defaults for pan/zoom', () => {
+    const pan = getCommandDefinitionById('artboard.panViewport');
+    const zoom = getCommandDefinitionById('artboard.zoomViewport');
+
+    expect(pan!.visibility).toBe('user');
+    expect(zoom!.visibility).toBe('user');
+    expect(pan!.defaultBindings).toEqual({
+      windows: ['Alt+Shift+MouseLeft'],
+      mac: ['Alt+Shift+MouseLeft'],
+    });
+    expect(zoom!.defaultBindings).toEqual({
+      windows: ['Ctrl+Alt+MouseLeft'],
+      mac: ['Ctrl+Alt+MouseLeft'],
+    });
+    expect(pan!.run(commandRuntime)).toBeUndefined();
+    expect(zoom!.run(commandRuntime)).toBeUndefined();
+  });
+
+  it('throws with the command id when the editSelected action bridge is missing', () => {
+    const command = getCommandDefinitionById('artboard.editSelected');
+
+    expect(() => command!.run(commandRuntime)).toThrowError(/artboard\.editSelected/);
+  });
+
+  it('routes editSelected through the registered workspace action bridge', () => {
+    const command = getCommandDefinitionById('artboard.editSelected');
+    const enterSelectedCanvas = vi.fn();
+    const unregister = registerArtboardWorkspaceActions({ enterSelectedCanvas });
+
+    command!.run(commandRuntime);
+    expect(enterSelectedCanvas).toHaveBeenCalledTimes(1);
+
+    unregister();
+    expect(() => command!.run(commandRuntime)).toThrowError(/artboard\.editSelected/);
+  });
+});
+
+describe('merge command canonical bindings', () => {
+  it('locks mergeSelected/mergeAll defaults on both platforms', () => {
+    const mergeSelected = getCommandDefinitionById('layer.mergeSelected');
+    const mergeAll = getCommandDefinitionById('layer.mergeAll');
+
+    expect(mergeSelected).not.toBeNull();
+    expect(mergeAll).not.toBeNull();
+    expect(mergeSelected!.defaultBindings).toEqual({
+      windows: ['Ctrl+E'],
+      mac: ['Meta+E'],
+    });
+    // Ctrl+Alt+Shift+E is a time-boxed compatibility secondary binding
+    // (TODO(0.23.0) in the registry); the canonical binding is Ctrl+Alt+E.
+    expect(mergeAll!.defaultBindings).toEqual({
+      windows: ['Ctrl+Alt+E', 'Ctrl+Alt+Shift+E'],
+      mac: ['Meta+Alt+E'],
+    });
   });
 });

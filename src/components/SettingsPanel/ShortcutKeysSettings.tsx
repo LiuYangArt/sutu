@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Download, RotateCcw, Upload, Plus, Check, X, Redo2 } from 'lucide-react';
-import { keyboardEventToBinding, uniqueNormalizedBindings } from '@/shortcuts/binding';
+import {
+  keyboardEventToBinding,
+  pointerEventToBinding,
+  uniqueNormalizedBindings,
+} from '@/shortcuts/binding';
 import { useShortcutStore } from '@/shortcuts/store';
 import { useI18n } from '@/i18n';
 import { save, writeTextFile } from '@/platform/adapter';
@@ -191,9 +195,36 @@ export function ShortcutKeysSettings(): JSX.Element {
       setCaptureMode(null);
     };
 
+    const handlePointerCapture = (event: PointerEvent): void => {
+      // Clicks on interactive controls (row save/cancel, panel close, settings
+      // navigation) must keep working during capture: ignore them without
+      // intercepting, and without scoping to this panel's subtree.
+      if (
+        event.target instanceof Element &&
+        event.target.closest('button,input,select,textarea,a,[role="button"]')
+      ) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.isPrimary === false) return;
+      if (event.button !== 0 && event.button !== 2) return;
+
+      const binding = pointerEventToBinding(event);
+      if (!binding) return;
+      if (captureMode === 'replace') {
+        setDraftBindings([binding]);
+      } else {
+        setDraftBindings((prev) => uniqueNormalizedBindings([...prev, binding]));
+      }
+      setCaptureMode(null);
+    };
+
     window.addEventListener('keydown', handleCapture, { capture: true });
+    window.addEventListener('pointerdown', handlePointerCapture, { capture: true });
     return () => {
       window.removeEventListener('keydown', handleCapture, { capture: true });
+      window.removeEventListener('pointerdown', handlePointerCapture, { capture: true });
     };
   }, [activeCommandId, captureMode]);
 

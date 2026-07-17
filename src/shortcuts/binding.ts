@@ -27,6 +27,7 @@ function normalizeKeyToken(token: string): string | null {
 
   const lower = trimmed.toLowerCase();
   if (lower === 'esc' || lower === 'escape') return 'Escape';
+  if (lower === 'enter' || lower === 'return') return 'Enter';
   if (lower === 'del' || lower === 'delete') return 'Delete';
   if (lower === 'backspace') return 'Backspace';
   if (lower === 'space' || lower === 'spacebar') return 'Space';
@@ -41,6 +42,18 @@ function normalizeKeyToken(token: string): string | null {
     lower === 'mouse2'
   ) {
     return 'MouseRight';
+  }
+  if (
+    lower === 'mouseleft' ||
+    lower === 'mouse-left' ||
+    lower === 'mouse left' ||
+    lower === 'leftmouse' ||
+    lower === 'left-click' ||
+    lower === 'leftclick' ||
+    lower === 'leftbutton' ||
+    lower === 'mouse1'
+  ) {
+    return 'MouseLeft';
   }
   if (trimmed === '[' || lower === 'bracketleft') return '[';
   if (trimmed === ']' || lower === 'bracketright') return ']';
@@ -102,6 +115,10 @@ function resolveKeyFromKeyboardEvent(event: KeyboardEvent): string | null {
       return 'Backspace';
     case 'Delete':
       return 'Delete';
+    case 'Enter':
+    case 'NumpadEnter':
+      // Main Enter and Numpad Enter share one logical binding key.
+      return 'Enter';
     case 'Escape':
       return 'Escape';
     case 'Space':
@@ -132,7 +149,14 @@ export function keyboardEventToBinding(event: KeyboardEvent): string | null {
 }
 
 export function pointerEventToBinding(event: PointerEvent): string | null {
-  if (event.button !== 2) return null;
+  let buttonKey: 'MouseLeft' | 'MouseRight';
+  if (event.button === 0) {
+    buttonKey = 'MouseLeft';
+  } else if (event.button === 2) {
+    buttonKey = 'MouseRight';
+  } else {
+    return null;
+  }
 
   const modifiers = new Set<ModifierToken>();
   if (event.ctrlKey) modifiers.add('Ctrl');
@@ -140,7 +164,7 @@ export function pointerEventToBinding(event: PointerEvent): string | null {
   if (event.altKey) modifiers.add('Alt');
   if (event.shiftKey) modifiers.add('Shift');
 
-  return composeBinding(modifiers, 'MouseRight');
+  return composeBinding(modifiers, buttonKey);
 }
 
 export function uniqueNormalizedBindings(bindings: string[]): string[] {
@@ -168,6 +192,7 @@ function mapModifierForDisplay(token: ModifierToken, platform: ShortcutPlatform)
 function mapKeyForDisplay(token: string): string {
   if (token === 'Escape') return 'Esc';
   if (token === 'Space') return 'Space';
+  if (token === 'MouseLeft') return 'Mouse Left';
   if (token === 'MouseRight') return 'Mouse Right';
   return token;
 }

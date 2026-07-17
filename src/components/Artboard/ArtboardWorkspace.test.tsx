@@ -13,15 +13,24 @@ vi.mock('@/i18n', () => ({
   }),
 }));
 
-vi.mock('@/stores/settings', () => ({
-  useSettingsStore: (selector: (state: { appearance: { canvasBgColor: string } }) => unknown) =>
-    selector({ appearance: { canvasBgColor: 'dark' } }),
-}));
+vi.mock('@/stores/settings', () => {
+  const settingsState = {
+    isOpen: false,
+    appearance: { canvasBgColor: 'dark' },
+  };
+  const useSettingsStore = (selector: (state: typeof settingsState) => unknown) =>
+    selector(settingsState);
+  useSettingsStore.getState = () => settingsState;
+  return { useSettingsStore };
+});
 
 import { ArtboardWorkspace } from '@/components/Artboard/ArtboardWorkspace';
+import { attachShortcutRuntime, dispatchShortcutKeyboardEvent } from '@/commands/runtime';
 import { useArtboardStore } from '@/stores/artboard';
+import { useShortcutStore } from '@/shortcuts/store';
 
 const initialState = useArtboardStore.getState();
+const initialShortcutState = useShortcutStore.getState();
 
 function createBoard(): ArtboardDocumentV1 {
   return {
@@ -128,19 +137,39 @@ function primeStore() {
 function dispatchPointerEvent(
   target: Window | Element,
   type: string,
-  init: { pointerId: number; clientX?: number; clientY?: number; button?: number }
-) {
+  init: {
+    pointerId: number;
+    clientX?: number;
+    clientY?: number;
+    button?: number;
+    altKey?: boolean;
+    ctrlKey?: boolean;
+    shiftKey?: boolean;
+    metaKey?: boolean;
+    isPrimary?: boolean;
+  }
+): Event {
   const event = new MouseEvent(type, {
     bubbles: true,
     cancelable: true,
     clientX: init.clientX ?? 0,
     clientY: init.clientY ?? 0,
     button: init.button ?? 0,
+    altKey: init.altKey ?? false,
+    ctrlKey: init.ctrlKey ?? false,
+    shiftKey: init.shiftKey ?? false,
+    metaKey: init.metaKey ?? false,
   });
   Object.defineProperty(event, 'pointerId', {
     value: init.pointerId,
   });
+  if (init.isPrimary !== undefined) {
+    Object.defineProperty(event, 'isPrimary', {
+      value: init.isPrimary,
+    });
+  }
   target.dispatchEvent(event);
+  return event;
 }
 function dispatchKeyboardEvent(type: 'keydown' | 'keyup', init: { code: string }) {
   const event = new KeyboardEvent(type, {
@@ -185,54 +214,525 @@ describe('ArtboardWorkspace', () => {
     expect(item.querySelector('img')).toBeNull();
   });
 
-  it('keeps window pointer listeners stable when board state changes', () => {
-    const addEventListenerSpy = vi.spyOn(window, 'addEventListener');
-    const removeEventListenerSpy = vi.spyOn(window, 'removeEventListener');
+  describe('unified pointer navigation gestures', () => {
+    function mockCanvasRect(canvas: HTMLElement) {
+      vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({
+        x: 0,
+        y: 0,
+        left: 0,
+        top: 0,
+        right: 1280,
+        bottom: 720,
+        width: 1280,
+        height: 720,
+        toJSON: () => ({}),
+      } as DOMRect);
+    }
 
-    render(<ArtboardWorkspace />);
+    function restoreShortcutBindings() {
+      useShortcutStore.setState({
+        bindings: initialShortcutState.defaultBindings,
+        bindingLabels: initialShortcutState.bindingLabels,
+        commandIdsByBinding: initialShortcutState.commandIdsByBinding,
+        paletteOpen: false,
+        recording: false,
+      });
+    }
 
-    const pointerMoveAddCount = addEventListenerSpy.mock.calls.filter(
-      ([type]) => type === 'pointermove'
-    ).length;
-    const pointerUpAddCount = addEventListenerSpy.mock.calls.filter(
-      ([type]) => type === 'pointerup'
-    ).length;
-    const pointerCancelAddCount = addEventListenerSpy.mock.calls.filter(
-      ([type]) => type === 'pointercancel'
-    ).length;
-
-    act(() => {
-      useArtboardStore.setState((state) => ({
-        currentBoard: state.currentBoard
-          ? {
-              ...state.currentBoard,
-              items: state.currentBoard.items.map((item) =>
-                item.id === 'item-1'
-                  ? {
-                      ...item,
-                      transform: { ...item.transform, x: item.transform.x + 10 },
-                    }
-                  : item
-              ),
-            }
-          : null,
-      }));
+    afterEach(() => {
+      restoreShortcutBindings();
     });
 
-    expect(addEventListenerSpy.mock.calls.filter(([type]) => type === 'pointermove').length).toBe(
-      pointerMoveAddCount
+    it('pans the viewport with Alt+Shift+left drag starting on empty space', () => {
+      const { setViewport, updateItemTransform } = primeStore();
+      const { container } = render(<ArtboardWorkspace />);
+      const canvas = container.querySelector('.artboard-canvas') as HTMLDivElement;
+      mockCanvasRect(canvas);
+
+      act(() => {
+        dispatchPointerEvent(canvas, 'pointerdown', {
+          button: 0,
+          pointerId: 41,
+          clientX: 40,
+          clientY: 60,
+          altKey: true,
+          shiftKey: true,
+        });
+        dispatchPointerEvent(canvas, 'pointermove', {
+          pointerId: 41,
+          clientX: 90,
+          clientY: 110,
+        });
+        dispatchPointerEvent(canvas, 'pointerup', { pointerId: 41 });
+      });
+
+      expect(updateItemTransform).not.toHaveBeenCalled();
+      expect(setViewport).toHaveBeenCalledTimes(1);
+      expect(setViewport).toHaveBeenCalledWith({ scale: 1, offsetX: 70, offsetY: 80 });
+    });
+
+    it('pans the viewport with Alt+Shift+left drag starting on a canvas card', () => {
+      const { setViewport, updateItemTransform } = primeStore();
+      const { container } = render(<ArtboardWorkspace />);
+      const canvas = container.querySelector('.artboard-canvas') as HTMLDivElement;
+      const item = container.querySelector('[data-artboard-item-id="item-1"]') as HTMLDivElement;
+      mockCanvasRect(canvas);
+
+      act(() => {
+        dispatchPointerEvent(item, 'pointerdown', {
+          button: 0,
+          pointerId: 42,
+          clientX: 40,
+          clientY: 60,
+          altKey: true,
+          shiftKey: true,
+        });
+        dispatchPointerEvent(canvas, 'pointermove', {
+          pointerId: 42,
+          clientX: 90,
+          clientY: 110,
+        });
+        dispatchPointerEvent(canvas, 'pointerup', { pointerId: 42 });
+      });
+
+      expect(updateItemTransform).not.toHaveBeenCalled();
+      expect(setViewport).toHaveBeenCalledTimes(1);
+      expect(setViewport).toHaveBeenCalledWith({ scale: 1, offsetX: 70, offsetY: 80 });
+    });
+
+    it.each([
+      ['empty space', '.artboard-canvas'],
+      ['a canvas card', '[data-artboard-item-id="item-1"]'],
+    ])(
+      'zooms the viewport around the pointerdown position with Ctrl+Alt+left drag from %s',
+      (_label, selector) => {
+        const { setViewport, updateItemTransform } = primeStore();
+        const { container } = render(<ArtboardWorkspace />);
+        const canvas = container.querySelector('.artboard-canvas') as HTMLDivElement;
+        const startTarget = container.querySelector(selector) as HTMLDivElement;
+        mockCanvasRect(canvas);
+
+        act(() => {
+          dispatchPointerEvent(startTarget, 'pointerdown', {
+            button: 0,
+            pointerId: 43,
+            clientX: 400,
+            clientY: 300,
+            ctrlKey: true,
+            altKey: true,
+          });
+          dispatchPointerEvent(canvas, 'pointermove', {
+            pointerId: 43,
+            clientX: 400,
+            clientY: 250,
+          });
+          dispatchPointerEvent(canvas, 'pointerup', { pointerId: 43 });
+        });
+
+        expect(updateItemTransform).not.toHaveBeenCalled();
+        expect(setViewport).toHaveBeenCalledTimes(1);
+        expect(setViewport).toHaveBeenCalledWith({ scale: 1.5, offsetX: -170, offsetY: -105 });
+      }
     );
-    expect(addEventListenerSpy.mock.calls.filter(([type]) => type === 'pointerup').length).toBe(
-      pointerUpAddCount
-    );
-    expect(addEventListenerSpy.mock.calls.filter(([type]) => type === 'pointercancel').length).toBe(
-      pointerCancelAddCount
-    );
-    expect(
-      removeEventListenerSpy.mock.calls.some(
-        ([type]) => type === 'pointermove' || type === 'pointerup' || type === 'pointercancel'
-      )
-    ).toBe(false);
+
+    it('pans the viewport with a right-button drag starting on a canvas card', () => {
+      const { setViewport, updateItemTransform } = primeStore();
+      const { container } = render(<ArtboardWorkspace />);
+      const canvas = container.querySelector('.artboard-canvas') as HTMLDivElement;
+      const item = container.querySelector('[data-artboard-item-id="item-1"]') as HTMLDivElement;
+      mockCanvasRect(canvas);
+
+      act(() => {
+        dispatchPointerEvent(item, 'pointerdown', {
+          button: 2,
+          pointerId: 44,
+          clientX: 40,
+          clientY: 60,
+        });
+        dispatchPointerEvent(canvas, 'pointermove', {
+          pointerId: 44,
+          clientX: 90,
+          clientY: 110,
+        });
+        dispatchPointerEvent(canvas, 'pointerup', { pointerId: 44 });
+      });
+
+      expect(updateItemTransform).not.toHaveBeenCalled();
+      expect(setViewport).toHaveBeenCalledTimes(1);
+      expect(setViewport).toHaveBeenCalledWith({ scale: 1, offsetX: 70, offsetY: 80 });
+    });
+
+    it('ignores a second pointerdown while a drag session is active', () => {
+      const { setViewport } = primeStore();
+      const { container } = render(<ArtboardWorkspace />);
+      const canvas = container.querySelector('.artboard-canvas') as HTMLDivElement;
+      const item = container.querySelector('[data-artboard-item-id="item-1"]') as HTMLDivElement;
+      mockCanvasRect(canvas);
+
+      let secondDown: Event | null = null;
+      act(() => {
+        dispatchPointerEvent(canvas, 'pointerdown', {
+          button: 0,
+          pointerId: 45,
+          clientX: 40,
+          clientY: 60,
+          altKey: true,
+          shiftKey: true,
+        });
+        secondDown = dispatchPointerEvent(item, 'pointerdown', {
+          button: 0,
+          pointerId: 46,
+          clientX: 200,
+          clientY: 200,
+        });
+        // Movement from the second pointer must not affect the active session.
+        dispatchPointerEvent(canvas, 'pointermove', {
+          pointerId: 46,
+          clientX: 400,
+          clientY: 400,
+        });
+        dispatchPointerEvent(canvas, 'pointermove', {
+          pointerId: 45,
+          clientX: 90,
+          clientY: 110,
+        });
+        dispatchPointerEvent(canvas, 'pointerup', { pointerId: 46 });
+        dispatchPointerEvent(canvas, 'pointerup', { pointerId: 45 });
+      });
+
+      expect(secondDown!.defaultPrevented).toBe(true);
+      expect(useArtboardStore.getState().selectItem).toHaveBeenCalledTimes(1);
+      expect(setViewport).toHaveBeenCalledTimes(1);
+      expect(setViewport).toHaveBeenCalledWith({ scale: 1, offsetX: 70, offsetY: 80 });
+    });
+
+    it('does not update or commit for a mismatched pointerId', () => {
+      const { setViewport } = primeStore();
+      const { container } = render(<ArtboardWorkspace />);
+      const canvas = container.querySelector('.artboard-canvas') as HTMLDivElement;
+      mockCanvasRect(canvas);
+
+      act(() => {
+        dispatchPointerEvent(canvas, 'pointerdown', {
+          button: 0,
+          pointerId: 47,
+          clientX: 40,
+          clientY: 60,
+          altKey: true,
+          shiftKey: true,
+        });
+        dispatchPointerEvent(canvas, 'pointermove', {
+          pointerId: 99,
+          clientX: 200,
+          clientY: 220,
+        });
+        dispatchPointerEvent(canvas, 'pointerup', { pointerId: 99 });
+      });
+      expect(setViewport).not.toHaveBeenCalled();
+
+      act(() => {
+        dispatchPointerEvent(canvas, 'pointermove', {
+          pointerId: 47,
+          clientX: 90,
+          clientY: 110,
+        });
+        dispatchPointerEvent(canvas, 'pointerup', { pointerId: 47 });
+      });
+      expect(setViewport).toHaveBeenCalledTimes(1);
+      expect(setViewport).toHaveBeenCalledWith({ scale: 1, offsetX: 70, offsetY: 80 });
+    });
+
+    it('commits once on pointerup and treats the trailing lostpointercapture as a no-op', () => {
+      const { setViewport } = primeStore();
+      const { container } = render(<ArtboardWorkspace />);
+      const canvas = container.querySelector('.artboard-canvas') as HTMLDivElement;
+      mockCanvasRect(canvas);
+
+      act(() => {
+        dispatchPointerEvent(canvas, 'pointerdown', {
+          button: 0,
+          pointerId: 48,
+          clientX: 40,
+          clientY: 60,
+          altKey: true,
+          shiftKey: true,
+        });
+        dispatchPointerEvent(canvas, 'pointermove', {
+          pointerId: 48,
+          clientX: 90,
+          clientY: 110,
+        });
+        dispatchPointerEvent(canvas, 'pointerup', { pointerId: 48 });
+        dispatchPointerEvent(canvas, 'lostpointercapture', { pointerId: 48 });
+      });
+
+      expect(setViewport).toHaveBeenCalledTimes(1);
+    });
+
+    it('rolls back a viewport pan on pointercancel without committing', () => {
+      const { setViewport } = primeStore();
+      const { container } = render(<ArtboardWorkspace />);
+      const canvas = container.querySelector('.artboard-canvas') as HTMLDivElement;
+      mockCanvasRect(canvas);
+
+      act(() => {
+        dispatchPointerEvent(canvas, 'pointerdown', {
+          button: 0,
+          pointerId: 49,
+          clientX: 40,
+          clientY: 60,
+          altKey: true,
+          shiftKey: true,
+        });
+        dispatchPointerEvent(canvas, 'pointermove', {
+          pointerId: 49,
+          clientX: 90,
+          clientY: 110,
+        });
+        dispatchPointerEvent(canvas, 'pointercancel', { pointerId: 49 });
+        dispatchPointerEvent(canvas, 'pointerup', { pointerId: 49 });
+      });
+      expect(setViewport).not.toHaveBeenCalled();
+
+      // A follow-up pan must start from the committed viewport, proving the
+      // cancelled transient viewport was rolled back.
+      act(() => {
+        dispatchPointerEvent(canvas, 'pointerdown', {
+          button: 0,
+          pointerId: 50,
+          clientX: 40,
+          clientY: 60,
+          altKey: true,
+          shiftKey: true,
+        });
+        dispatchPointerEvent(canvas, 'pointermove', {
+          pointerId: 50,
+          clientX: 50,
+          clientY: 70,
+        });
+        dispatchPointerEvent(canvas, 'pointerup', { pointerId: 50 });
+      });
+      expect(setViewport).toHaveBeenCalledTimes(1);
+      expect(setViewport).toHaveBeenCalledWith({ scale: 1, offsetX: 30, offsetY: 40 });
+    });
+
+    it('rolls back a move-item drag on pointercancel without committing', () => {
+      const { updateItemTransform } = primeStore();
+      const { container } = render(<ArtboardWorkspace />);
+      const canvas = container.querySelector('.artboard-canvas') as HTMLDivElement;
+      const item = container.querySelector('[data-artboard-item-id="item-1"]') as HTMLDivElement;
+      mockCanvasRect(canvas);
+
+      act(() => {
+        dispatchPointerEvent(item, 'pointerdown', {
+          button: 0,
+          pointerId: 51,
+          clientX: 40,
+          clientY: 60,
+        });
+        dispatchPointerEvent(canvas, 'pointermove', {
+          pointerId: 51,
+          clientX: 80,
+          clientY: 110,
+        });
+        dispatchPointerEvent(canvas, 'pointercancel', { pointerId: 51 });
+        dispatchPointerEvent(canvas, 'pointerup', { pointerId: 51 });
+      });
+
+      expect(updateItemTransform).not.toHaveBeenCalled();
+    });
+
+    it('rolls back an active session on window blur without committing', () => {
+      const { setViewport, updateItemTransform } = primeStore();
+      const { container } = render(<ArtboardWorkspace />);
+      const canvas = container.querySelector('.artboard-canvas') as HTMLDivElement;
+      const item = container.querySelector('[data-artboard-item-id="item-1"]') as HTMLDivElement;
+      mockCanvasRect(canvas);
+
+      act(() => {
+        dispatchPointerEvent(item, 'pointerdown', {
+          button: 0,
+          pointerId: 52,
+          clientX: 40,
+          clientY: 60,
+        });
+        dispatchPointerEvent(canvas, 'pointermove', {
+          pointerId: 52,
+          clientX: 80,
+          clientY: 110,
+        });
+        window.dispatchEvent(new Event('blur'));
+        dispatchPointerEvent(canvas, 'pointerup', { pointerId: 52 });
+      });
+
+      expect(updateItemTransform).not.toHaveBeenCalled();
+      expect(setViewport).not.toHaveBeenCalled();
+    });
+
+    it('does not start any gesture while interactions are blocked', () => {
+      const { setViewport, updateItemTransform } = primeStore();
+      useArtboardStore.setState({ canvasEntryState: 'persisting-board' });
+      const { container } = render(<ArtboardWorkspace />);
+      const canvas = container.querySelector('.artboard-canvas') as HTMLDivElement;
+      mockCanvasRect(canvas);
+
+      let down: Event | null = null;
+      act(() => {
+        down = dispatchPointerEvent(canvas, 'pointerdown', {
+          button: 0,
+          pointerId: 53,
+          clientX: 40,
+          clientY: 60,
+          altKey: true,
+          shiftKey: true,
+        });
+        dispatchPointerEvent(canvas, 'pointermove', {
+          pointerId: 53,
+          clientX: 90,
+          clientY: 110,
+        });
+        dispatchPointerEvent(canvas, 'pointerup', { pointerId: 53 });
+      });
+
+      expect(down!.defaultPrevented).toBe(false);
+      expect(setViewport).not.toHaveBeenCalled();
+      expect(updateItemTransform).not.toHaveBeenCalled();
+      expect(useArtboardStore.getState().selectItem).not.toHaveBeenCalled();
+    });
+
+    it('ignores non-primary pointerdowns for navigation gestures', () => {
+      const { setViewport } = primeStore();
+      const { container } = render(<ArtboardWorkspace />);
+      const canvas = container.querySelector('.artboard-canvas') as HTMLDivElement;
+      mockCanvasRect(canvas);
+
+      act(() => {
+        dispatchPointerEvent(canvas, 'pointerdown', {
+          button: 0,
+          pointerId: 54,
+          clientX: 40,
+          clientY: 60,
+          altKey: true,
+          shiftKey: true,
+          isPrimary: false,
+        });
+        dispatchPointerEvent(canvas, 'pointermove', {
+          pointerId: 54,
+          clientX: 90,
+          clientY: 110,
+          isPrimary: false,
+        });
+        dispatchPointerEvent(canvas, 'pointerup', { pointerId: 54, isPrimary: false });
+      });
+
+      expect(setViewport).not.toHaveBeenCalled();
+    });
+
+    it('follows rebound bindings and stops when the pan binding is cleared', () => {
+      const { setViewport } = primeStore();
+      const { container } = render(<ArtboardWorkspace />);
+      const canvas = container.querySelector('.artboard-canvas') as HTMLDivElement;
+      mockCanvasRect(canvas);
+
+      act(() => {
+        const result = useShortcutStore
+          .getState()
+          .setCommandBindings('artboard.panViewport', ['Ctrl+Shift+MouseLeft']);
+        expect(result.ok).toBe(true);
+      });
+
+      // The old default binding no longer pans: it falls through to deselect.
+      act(() => {
+        dispatchPointerEvent(canvas, 'pointerdown', {
+          button: 0,
+          pointerId: 55,
+          clientX: 40,
+          clientY: 60,
+          altKey: true,
+          shiftKey: true,
+        });
+        dispatchPointerEvent(canvas, 'pointermove', {
+          pointerId: 55,
+          clientX: 90,
+          clientY: 110,
+        });
+        dispatchPointerEvent(canvas, 'pointerup', { pointerId: 55 });
+      });
+      expect(setViewport).not.toHaveBeenCalled();
+      expect(useArtboardStore.getState().selectItem).toHaveBeenCalledWith(null);
+
+      // The rebound binding pans.
+      act(() => {
+        dispatchPointerEvent(canvas, 'pointerdown', {
+          button: 0,
+          pointerId: 56,
+          clientX: 40,
+          clientY: 60,
+          ctrlKey: true,
+          shiftKey: true,
+        });
+        dispatchPointerEvent(canvas, 'pointermove', {
+          pointerId: 56,
+          clientX: 90,
+          clientY: 110,
+        });
+        dispatchPointerEvent(canvas, 'pointerup', { pointerId: 56 });
+      });
+      expect(setViewport).toHaveBeenCalledTimes(1);
+      expect(setViewport).toHaveBeenCalledWith({ scale: 1, offsetX: 70, offsetY: 80 });
+
+      // Clearing the binding disables the gesture entirely.
+      act(() => {
+        const result = useShortcutStore.getState().setCommandBindings('artboard.panViewport', []);
+        expect(result.ok).toBe(true);
+      });
+      act(() => {
+        dispatchPointerEvent(canvas, 'pointerdown', {
+          button: 0,
+          pointerId: 57,
+          clientX: 40,
+          clientY: 60,
+          ctrlKey: true,
+          shiftKey: true,
+        });
+        dispatchPointerEvent(canvas, 'pointermove', {
+          pointerId: 57,
+          clientX: 90,
+          clientY: 110,
+        });
+        dispatchPointerEvent(canvas, 'pointerup', { pointerId: 57 });
+      });
+      expect(setViewport).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not consume gestures while a shortcut recording is active', () => {
+      const { setViewport } = primeStore();
+      const { container } = render(<ArtboardWorkspace />);
+      const canvas = container.querySelector('.artboard-canvas') as HTMLDivElement;
+      mockCanvasRect(canvas);
+
+      act(() => {
+        useShortcutStore.setState({ recording: true });
+      });
+      act(() => {
+        dispatchPointerEvent(canvas, 'pointerdown', {
+          button: 0,
+          pointerId: 58,
+          clientX: 40,
+          clientY: 60,
+          altKey: true,
+          shiftKey: true,
+        });
+        dispatchPointerEvent(canvas, 'pointermove', {
+          pointerId: 58,
+          clientX: 90,
+          clientY: 110,
+        });
+        dispatchPointerEvent(canvas, 'pointerup', { pointerId: 58 });
+      });
+
+      expect(setViewport).not.toHaveBeenCalled();
+    });
   });
 
   it('keeps move updates transient until pointerup commits once', () => {
@@ -263,7 +763,7 @@ describe('ArtboardWorkspace', () => {
     });
 
     act(() => {
-      dispatchPointerEvent(window, 'pointermove', {
+      dispatchPointerEvent(canvas, 'pointermove', {
         pointerId: 1,
         clientX: 80,
         clientY: 110,
@@ -273,7 +773,7 @@ describe('ArtboardWorkspace', () => {
     expect(updateItemTransform).not.toHaveBeenCalled();
 
     act(() => {
-      dispatchPointerEvent(window, 'pointerup', {
+      dispatchPointerEvent(canvas, 'pointerup', {
         pointerId: 1,
       });
     });
@@ -313,12 +813,12 @@ describe('ArtboardWorkspace', () => {
         clientX: 40,
         clientY: 60,
       });
-      dispatchPointerEvent(window, 'pointermove', {
+      dispatchPointerEvent(canvas, 'pointermove', {
         pointerId: 11,
         clientX: 90,
         clientY: 110,
       });
-      dispatchPointerEvent(window, 'pointerup', {
+      dispatchPointerEvent(canvas, 'pointerup', {
         pointerId: 11,
       });
     });
@@ -335,43 +835,256 @@ describe('ArtboardWorkspace', () => {
       offsetY: 80,
     });
   });
-  it('enters canvas edit when a canvas is selected and Enter is pressed in artboard browse', () => {
-    const { enterSelectedCanvas } = primeStore();
-    const { container } = render(<ArtboardWorkspace />);
-    const item = container.querySelector('[data-artboard-item-id="item-1"]') as HTMLDivElement;
+  describe('Enter command via unified runtime', () => {
+    let detachRuntime: (() => void) | null = null;
 
-    act(() => {
-      dispatchPointerEvent(item, 'pointerdown', {
+    function restoreShortcutBindings() {
+      useShortcutStore.setState({
+        bindings: initialShortcutState.defaultBindings,
+        bindingLabels: initialShortcutState.bindingLabels,
+        commandIdsByBinding: initialShortcutState.commandIdsByBinding,
+        paletteOpen: false,
+        recording: false,
+      });
+    }
+
+    function dispatchEnterKeyDown(init?: {
+      code?: 'Enter' | 'NumpadEnter';
+      repeat?: boolean;
+      composing?: boolean;
+      target?: EventTarget;
+    }) {
+      const event = new KeyboardEvent('keydown', {
+        bubbles: true,
+        cancelable: true,
+        code: init?.code ?? 'Enter',
+        key: 'Enter',
+        repeat: init?.repeat ?? false,
+      });
+      if (init?.composing) {
+        Object.defineProperty(event, 'isComposing', { value: true });
+      }
+      (init?.target ?? window).dispatchEvent(event);
+      return event;
+    }
+
+    function beginSpacePan(canvas: HTMLElement): () => void {
+      dispatchPointerEvent(canvas, 'pointerdown', {
         button: 0,
-        pointerId: 21,
+        pointerId: 31,
         clientX: 40,
         clientY: 60,
       });
-      dispatchPointerEvent(window, 'pointerup', {
-        pointerId: 21,
+      dispatchPointerEvent(canvas, 'pointermove', {
+        pointerId: 31,
+        clientX: 90,
+        clientY: 110,
       });
+      return () => {
+        dispatchPointerEvent(canvas, 'pointerup', { pointerId: 31 });
+      };
+    }
+
+    function trackCallOrder(mocks: {
+      setViewport: { mockImplementation: (fn: () => void) => void };
+      enterSelectedCanvas: { mockImplementation: (fn: () => Promise<boolean>) => void };
+    }): string[] {
+      const order: string[] = [];
+      mocks.setViewport.mockImplementation(() => {
+        order.push('setViewport');
+      });
+      mocks.enterSelectedCanvas.mockImplementation(async () => {
+        order.push('enterSelectedCanvas');
+        return true;
+      });
+      return order;
+    }
+
+    beforeEach(() => {
+      detachRuntime = attachShortcutRuntime();
     });
 
-    act(() => {
-      dispatchKeyboardEvent('keydown', { code: 'Enter' });
+    afterEach(() => {
+      detachRuntime?.();
+      detachRuntime = null;
+      restoreShortcutBindings();
     });
 
-    expect(enterSelectedCanvas).toHaveBeenCalledTimes(1);
-  });
+    it('enters canvas edit once via main Enter and once via Numpad Enter', () => {
+      const { enterSelectedCanvas } = primeStore();
+      render(<ArtboardWorkspace />);
 
-  it('does not enter canvas edit from Enter while board persistence is still blocking interactions', () => {
-    const { enterSelectedCanvas } = primeStore();
-    useArtboardStore.setState({
-      canvasEntryState: 'persisting-board',
+      act(() => {
+        dispatchEnterKeyDown({ code: 'Enter' });
+      });
+      expect(enterSelectedCanvas).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        dispatchEnterKeyDown({ code: 'NumpadEnter' });
+      });
+      expect(enterSelectedCanvas).toHaveBeenCalledTimes(2);
     });
 
-    render(<ArtboardWorkspace />);
+    it('does not trigger without a selection, in inline edit, or while persisting', () => {
+      const { enterSelectedCanvas } = primeStore();
+      const { rerender } = render(<ArtboardWorkspace />);
 
-    act(() => {
-      dispatchKeyboardEvent('keydown', { code: 'Enter' });
+      act(() => {
+        useArtboardStore.setState({ selectedItemId: null });
+      });
+      act(() => {
+        dispatchEnterKeyDown();
+      });
+      expect(enterSelectedCanvas).not.toHaveBeenCalled();
+
+      act(() => {
+        useArtboardStore.setState({
+          selectedItemId: 'item-1',
+          canvasEntryState: 'persisting-board',
+        });
+      });
+      act(() => {
+        dispatchEnterKeyDown();
+      });
+      expect(enterSelectedCanvas).not.toHaveBeenCalled();
+
+      act(() => {
+        useArtboardStore.setState({
+          canvasEntryState: 'idle',
+          appMode: 'artboard-inline-edit',
+        });
+      });
+      rerender(<ArtboardWorkspace />);
+      act(() => {
+        dispatchEnterKeyDown();
+      });
+      expect(enterSelectedCanvas).not.toHaveBeenCalled();
     });
 
-    expect(enterSelectedCanvas).not.toHaveBeenCalled();
+    it('ignores Enter from editable inputs, IME composition, and key repeat', () => {
+      const { enterSelectedCanvas } = primeStore();
+      render(<ArtboardWorkspace />);
+
+      const input = document.createElement('input');
+      document.body.appendChild(input);
+
+      act(() => {
+        dispatchEnterKeyDown({ target: input });
+        dispatchEnterKeyDown({ composing: true });
+        dispatchEnterKeyDown({ repeat: true });
+      });
+
+      expect(enterSelectedCanvas).not.toHaveBeenCalled();
+      input.remove();
+    });
+
+    it('stops triggering for both physical Enters after the binding is cleared', () => {
+      const { enterSelectedCanvas } = primeStore();
+      render(<ArtboardWorkspace />);
+
+      act(() => {
+        const result = useShortcutStore.getState().setCommandBindings('artboard.editSelected', []);
+        expect(result.ok).toBe(true);
+      });
+
+      act(() => {
+        dispatchEnterKeyDown({ code: 'Enter' });
+        dispatchEnterKeyDown({ code: 'NumpadEnter' });
+      });
+
+      expect(enterSelectedCanvas).not.toHaveBeenCalled();
+    });
+
+    it('flushes the transient viewport before entering via the Enter command', () => {
+      const mocks = primeStore();
+      const order = trackCallOrder(mocks);
+      const { container } = render(<ArtboardWorkspace />);
+      const canvas = container.querySelector('.artboard-canvas') as HTMLDivElement;
+
+      act(() => {
+        dispatchKeyboardEvent('keydown', { code: 'Space' });
+      });
+      let finishPan: () => void = () => undefined;
+      act(() => {
+        finishPan = beginSpacePan(canvas);
+      });
+      act(() => {
+        dispatchEnterKeyDown();
+      });
+      act(() => {
+        finishPan();
+        dispatchKeyboardEvent('keyup', { code: 'Space' });
+      });
+
+      expect(order).toEqual(['setViewport', 'enterSelectedCanvas']);
+      expect(mocks.setViewport).toHaveBeenCalledWith({ scale: 1, offsetX: 70, offsetY: 80 });
+    });
+
+    it('flushes the transient viewport before entering via the toolbar button', () => {
+      const mocks = primeStore();
+      const order = trackCallOrder(mocks);
+      const { container } = render(<ArtboardWorkspace />);
+      const canvas = container.querySelector('.artboard-canvas') as HTMLDivElement;
+      const editButton = container.querySelector(
+        'button[title="artboard.toolbar.editCanvas"]'
+      ) as HTMLButtonElement;
+
+      act(() => {
+        dispatchKeyboardEvent('keydown', { code: 'Space' });
+      });
+      let finishPan: () => void = () => undefined;
+      act(() => {
+        finishPan = beginSpacePan(canvas);
+      });
+      act(() => {
+        fireEvent.click(editButton);
+      });
+      act(() => {
+        finishPan();
+        dispatchKeyboardEvent('keyup', { code: 'Space' });
+      });
+
+      expect(order).toEqual(['setViewport', 'enterSelectedCanvas']);
+    });
+
+    it('flushes the transient viewport before entering via double-click', () => {
+      const mocks = primeStore();
+      const order = trackCallOrder(mocks);
+      const { container } = render(<ArtboardWorkspace />);
+      const canvas = container.querySelector('.artboard-canvas') as HTMLDivElement;
+      const item = container.querySelector('[data-artboard-item-id="item-2"]') as HTMLDivElement;
+
+      act(() => {
+        dispatchKeyboardEvent('keydown', { code: 'Space' });
+      });
+      let finishPan: () => void = () => undefined;
+      act(() => {
+        finishPan = beginSpacePan(canvas);
+      });
+      act(() => {
+        fireEvent.doubleClick(item);
+      });
+      act(() => {
+        finishPan();
+        dispatchKeyboardEvent('keyup', { code: 'Space' });
+      });
+
+      expect(order).toEqual(['setViewport', 'enterSelectedCanvas']);
+    });
+
+    it('leaves no bridge residue after the workspace unmounts', () => {
+      primeStore();
+      const { unmount } = render(<ArtboardWorkspace />);
+      unmount();
+
+      const event = new KeyboardEvent('keydown', {
+        bubbles: true,
+        cancelable: true,
+        code: 'Enter',
+        key: 'Enter',
+      });
+      expect(() => dispatchShortcutKeyboardEvent(event)).toThrowError(/artboard\.editSelected/);
+    });
   });
 
   it('enters canvas edit when a canvas card is double-clicked', () => {

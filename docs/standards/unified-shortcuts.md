@@ -2,7 +2,7 @@
 
 > 状态：Active  
 > 适用范围：`src/commands/*`、`src/shortcuts/*`、所有显示快捷键的 UI（Toolbar/Panel/Tooltip/Command Palette）  
-> 最后更新：2026-02-23
+> 最后更新：2026-07-17
 
 ## 1. 目标与边界
 
@@ -79,7 +79,42 @@
 2. unified 初始化后必须让位（例如 `shortcutState.initialized` 后直接 return）。
 3. 新增 PR 若引入旁路监听，必须在 PR 描述写明原因、生命周期、回收计划。
 
-## 6. 回归检查清单（PR 必检）
+## 6. Pointer shortcut 规范（drag 型，2026-07 新增）
+
+### 6.1 能力边界
+
+快捷键系统处理两类触发：
+
+1. 一次性 command shortcut：keydown 触发一次 `run`。
+2. drag 型 Pointer shortcut：primary `pointerdown` 经 `dispatchShortcutPointerEvent`（resolve-only）解析出 commandId，由调用方建立 drag session；此类命令的 `run` 为 no-op，仅作经统一 runtime 授权的 action 标识（如 `artboard.panViewport`、`artboard.zoomViewport`、`view.skysphereOrbit`）。
+
+以下输入不属于一次性 command binding 模型，禁止机械迁移：
+
+- click 型 pointer 命令（依赖 pointerup 阈值做 click/drag 消歧），见 §6.3；
+- Space/Shift/Ctrl/Alt 的按下—保持—松开 held-key 状态（临时平移、线条约束、临时吸管）；
+- 控件/会话局部键盘语义：输入框 Enter 提交 / Escape 回滚、Command Palette 方向键/Enter/Escape、dialog/menu/quick panel 的 Escape 关闭；
+- 作用域内 session command（Curves session 的本地 Undo/Redo、Curve point Delete、Free Transform 与 Stroke Spline 的 Enter/Escape），待 session command/context 模型成熟后再评估迁移。
+
+### 6.2 Pointer 硬规则
+
+1. drag 型 Pointer shortcut 必须经过 `dispatchShortcutPointerEvent` 统一解析；禁止组件直接根据修饰键状态决定可编辑手势的归属。
+2. `dispatchShortcutPointerEvent` 为 resolve-only 契约：不调用 `run`、不做 `preventDefault`/`stopPropagation`、不写 consumed 标记；DOM 副作用与 drag session 归调用方。每个 pointerdown 最多解析一次，未命中时调用方不得 `preventDefault`。
+3. registry 全部 default binding 必须可通过 `normalizeBinding` 规范化，由 `src/commands/registry.test.ts` 的审计测试守护；非法默认绑定在构建时输出 `console.warn`，不得静默消失。
+4. 用户可见（`visibility: 'user'`）的 Pointer binding 必须可在 Shortcut Keys 设置页录制（录制同时监听 `keydown` 与 primary `pointerdown` 的 button 0/2）。
+5. unified 初始化前的 fallback 逻辑必须与 registry canonical 语义保持 parity，并有测试锁定（如 merge 命令的 initialized 前后归属）。
+6. 继续旁路的局部 session command 必须有明确作用域、生命周期和测试。
+7. 主 Enter 与 Numpad Enter 是同一逻辑键 `Enter`；不得引入区分 `NumpadEnter` 的 binding token。
+
+### 6.3 click 型 pointer 例外登记
+
+以下命令暂留 `src/components/Canvas/canvasUi/pointerGestureSession.ts` 旧路径，不经过 `dispatchShortcutPointerEvent`：
+
+- `color.openQuickPicker`（默认 `Shift+MouseRight`）
+- `canvas.contextMenu`
+
+原因：其 click/drag 消歧依赖 pointerup 阈值（click 弹面板、drag 调笔刷参数 / orbit 天空球），迁入 pointerdown 解析会把快取面板改为按下即弹，构成行为回归。迁移条件：session command/context 模型成熟后统一处理。
+
+## 7. 回归检查清单（PR 必检）
 
 1. 新命令可在 Shortcut Keys 页面被搜索并编辑。
 2. 修改绑定后，菜单/面板/tooltip 显示即时更新。
@@ -87,7 +122,7 @@
 4. 导入旧配置（含已废弃 routingMode）后仍强制 unified，且功能可用。
 5. `en-US` 与 `zh-CN` 文案齐全，无硬编码 UI 文案新增。
 
-## 7. 推荐测试
+## 8. 推荐测试
 
 自动化：
 
