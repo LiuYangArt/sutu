@@ -138,6 +138,7 @@
     "commands.selection.feather": "Feather Selection",
     "toolbar.selection.feather": "Feather",
     "selection.feather.error": "Could not feather the selection.",
+    "selection.layerAlpha.error": "Could not load a selection from the layer alpha.",
     "common.clickToEditValue": "Click to edit value",
     "common.create": "Create",
     "common.false": "False",

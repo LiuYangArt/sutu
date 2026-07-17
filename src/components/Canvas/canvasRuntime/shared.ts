@@ -19,6 +19,7 @@ import type {
   MoveSelectionPerfEvent,
 } from '../moveSelectionPerfDiag';
 import type { GradientPreviewPayload } from '../useGradientTool';
+import type { LayerAlphaSelectionStatus } from './useLayerAlphaSelection';
 import { collectTileCoordsForRect } from '../movePreviewGpuSync';
 
 export const MIN_GRADIENT_GUIDE_SCALE = 0.0001;
@@ -251,6 +252,7 @@ declare global {
     __canvasOpenFreeTransform?: () => boolean | Promise<boolean>;
     __canvasOpenSelectionFeatherDialog?: () => void;
     __canvasCommitTransformBeforeLayerSwitch?: (nextLayerId: string) => Promise<boolean>;
+    __canvasLoadLayerAlphaSelection?: (layerId: string) => Promise<LayerAlphaSelectionStatus>;
     __strokeDiagnostics?: {
       onPointBuffered: () => void;
       onStrokeStart: () => void;

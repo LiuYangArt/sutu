@@ -54,6 +54,29 @@ export function combineMasks(base: ImageData, added: ImageData, mode: SelectionM
 }
 
 /**
+ * Normalize raw layer pixels into a selection mask in place: RGB is forced to
+ * white where alpha is non-zero and fully cleared elsewhere, while the alpha
+ * channel keeps the original per-pixel selection weight. The buffer is owned
+ * by the caller and mutated to avoid a second full-canvas allocation.
+ */
+export function normalizeLayerAlphaMask(mask: ImageData): ImageData {
+  const data = mask.data;
+  for (let i = 0; i < data.length; i += 4) {
+    const alpha = data[i + 3] ?? 0;
+    if (alpha > 0) {
+      data[i] = 255;
+      data[i + 1] = 255;
+      data[i + 2] = 255;
+    } else {
+      data[i] = 0;
+      data[i + 1] = 0;
+      data[i + 2] = 0;
+    }
+  }
+  return mask;
+}
+
+/**
  * Trace the contours of a binary mask to generate vector paths.
  * Uses Moore-Neighbor Tracing algorithm to find all boundaries.
  * Returns an array of paths (polygons), where each path is an array of SelectionPoints.

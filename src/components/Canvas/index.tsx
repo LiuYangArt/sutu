@@ -77,6 +77,7 @@ import { useCanvasPointerUiRuntime } from './canvasRuntime/useCanvasPointerUiRun
 import { useCanvasSelectionRuntime } from './canvasRuntime/useCanvasSelectionRuntime';
 import { useCanvasSelectionToolRuntime } from './canvasRuntime/useCanvasSelectionToolRuntime';
 import { useCanvasGpuSyncRuntime } from './canvasRuntime/useCanvasGpuSyncRuntime';
+import { useLayerAlphaSelection } from './canvasRuntime/useLayerAlphaSelection';
 import { resizeGpuCanvasFromCpuLayers } from './canvasRuntime/resizeGpuCanvasFromCpuLayers';
 import { useCanvasGpuStrokeRuntime } from './canvasRuntime/useCanvasGpuStrokeRuntime';
 import { useCanvasStoreViewportRuntime } from './canvasRuntime/useCanvasStoreViewportRuntime';
@@ -740,6 +741,16 @@ export function Canvas() {
       finalizeFloatingSelectionSessionRef.current(reason),
     compositeAndRender,
     tilingPreviewLayout,
+  });
+  useLayerAlphaSelection({
+    width,
+    height,
+    gpuDisplayActive,
+    layerRendererRef,
+    gpuRendererRef,
+    syncGpuLayerToCpu,
+    pushToast,
+    t,
   });
   // prettier-ignore
   useGlobalExports({ layerRendererRef, compositeAndRender, fillActiveLayer, handleClearSelection, handleUndo: handleUndoWithTransform, handleRedo: handleRedoWithTransform, jumpToHistoryIndex, handleClearLayer, handleDuplicateLayer, handleDuplicateActiveLayer, handleCopyImage: handleCopyActiveLayerImage, handlePreviewLayerBlendMode, handleClearLayerBlendModePreview, handleSetLayerOpacity, handleSetLayerBlendMode, handleRemoveLayer, handleRemoveLayers, handleMergeSelectedLayers: (ids?: string[]) => { const selectedIds = ids && ids.length > 0 ? ids : useDocumentStore.getState().selectedLayerIds; return handleMergeSelectedLayers(selectedIds); }, handleMergeAllLayers, handleResizeCanvas, getGpuDiagnosticsSnapshot, resetGpuDiagnostics, getGpuStrokeHistoryStats, getGpuLayerStackCacheStats, getGpuBrushCommitMetricsSnapshot, resetGpuBrushCommitMetrics, getGpuBrushCommitReadbackMode, setGpuBrushCommitReadbackMode, getGpuBrushNoReadbackPilot, setGpuBrushNoReadbackPilot, getStrokeFinalizeDebugSnapshot, markGpuLayerDirty: markLayerDirty, getLayerRevision, exportGpuLayerImageData, exportGpuFlattenedImageData, syncGpuLayerToCpu, syncAllGpuLayersToCpu: syncAllPendingGpuLayersToCpu, finalizeFloatingSelectionSession: (reason?: string) => finalizeFloatingSelectionSessionRef.current(reason), startStrokeCapture, stopStrokeCapture, getLastStrokeCapture, replayStrokeCapture, downloadStrokeCapture });

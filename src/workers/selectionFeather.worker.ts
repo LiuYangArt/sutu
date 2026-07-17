@@ -1,4 +1,8 @@
-import { combineMasks, traceMaskToPaths } from '@/utils/selectionAlgorithms';
+import {
+  combineMasks,
+  normalizeLayerAlphaMask,
+  traceMaskToPaths,
+} from '@/utils/selectionAlgorithms';
 import { featherSelectionMask } from '@/utils/selectionFeather';
 
 type SelectionMode = 'new' | 'add' | 'subtract' | 'intersect';
@@ -26,6 +30,14 @@ type WorkerOperation =
       sourceMask: MaskPayload;
       sourceBounds: SelectionBounds;
       radiusPx: number;
+    }
+  | {
+      kind: 'replace-from-layer-alpha';
+      // Buffer ownership was transferred from the main thread; normalize in
+      // place and transfer the same buffer back.
+      source: MaskPayload;
+      documentWidth: number;
+      documentHeight: number;
     };
 
 type WorkerRequest = {
@@ -125,12 +137,22 @@ function runOperation(operation: WorkerOperation): {
       operation.mode === 'new' || !operation.baseMask
         ? shape
         : combineMasks(maskFromPayload(operation.baseMask), shape, operation.mode);
-  } else {
+  } else if (operation.kind === 'feather-current') {
     mask = featherSelectionMask(
       maskFromPayload(operation.sourceMask),
       operation.sourceBounds,
       operation.radiusPx
     );
+  } else {
+    if (
+      operation.source.width !== operation.documentWidth ||
+      operation.source.height !== operation.documentHeight
+    ) {
+      throw new Error(
+        `Layer alpha source size ${operation.source.width}x${operation.source.height} does not match document size ${operation.documentWidth}x${operation.documentHeight}`
+      );
+    }
+    mask = normalizeLayerAlphaMask(maskFromPayload(operation.source));
   }
   return {
     mask,
@@ -150,14 +172,21 @@ workerScope.onmessage = (event) => {
   const startedAt = performance.now();
   try {
     const result = runOperation(payload.operation);
-    const buffer = new Uint8ClampedArray(result.mask.data).buffer;
+    // For replace-from-layer-alpha the mask wraps the transferred-in buffer, so
+    // hand the same buffer back instead of copying a second full-canvas one.
+    const buffer =
+      payload.operation.kind === 'replace-from-layer-alpha'
+        ? (result.mask.data.buffer as ArrayBuffer)
+        : new Uint8ClampedArray(result.mask.data).buffer;
     console.info('[SelectionFeatherWorker]', {
       requestId: payload.requestId,
       kind: payload.operation.kind,
       radius:
         payload.operation.kind === 'commit-shape'
           ? payload.operation.featherRadiusPx
-          : payload.operation.radiusPx,
+          : payload.operation.kind === 'feather-current'
+            ? payload.operation.radiusPx
+            : 0,
       durationMs: performance.now() - startedAt,
       status: 'completed',
     });

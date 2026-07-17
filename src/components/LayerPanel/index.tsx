@@ -580,6 +580,22 @@ export function LayerPanel(): JSX.Element {
     setDropTargetId(null);
   }
 
+  const handleLoadAlphaSelection = useCallback(
+    (layerId: string) => {
+      const loadAlphaSelection = window.__canvasLoadLayerAlphaSelection;
+      if (!loadAlphaSelection) {
+        pushToast(t('selection.layerAlpha.error'), { variant: 'error' });
+        return;
+      }
+      // The Canvas hook surfaces errors with context and a toast; this catch
+      // only prevents an unhandled rejection at the panel boundary.
+      void loadAlphaSelection(layerId).catch((error: unknown) => {
+        console.warn('[LayerPanel] Layer alpha selection request failed', { layerId, error });
+      });
+    },
+    [pushToast, t]
+  );
+
   const handleLayerActivate = useCallback(
     (layerId: string, e: React.MouseEvent) => {
       const withShift = e.shiftKey;
@@ -806,6 +822,7 @@ export function LayerPanel(): JSX.Element {
               isDropTarget={dropTargetId === layer.id}
               thumbDimensions={{ width: thumbWidth, height: thumbHeight }}
               onActivate={handleLayerActivate}
+              onLoadAlphaSelection={handleLoadAlphaSelection}
               onToggleVisibility={toggleLayerVisibility}
               onContextMenu={handleContextMenu}
               onDragStart={handleDragStart}

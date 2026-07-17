@@ -1,5 +1,5 @@
 import type { SelectionBounds, SelectionMode, SelectionPoint } from './selection';
-import { combineMasks } from '@/utils/selectionAlgorithms';
+import { combineMasks, normalizeLayerAlphaMask } from '@/utils/selectionAlgorithms';
 import { featherSelectionMask } from '@/utils/selectionFeather';
 import { pathToMask, resolveSelectionGeometryFromMask } from './selectionGeometry';
 
@@ -19,6 +19,14 @@ export type SelectionMaskOperation =
       sourceMask: ImageData;
       sourceBounds: SelectionBounds;
       radiusPx: number;
+    }
+  | {
+      kind: 'replace-from-layer-alpha';
+      // Exclusive readback/getImageData result; the adapter may transfer
+      // ownership of its buffer instead of cloning it.
+      source: ImageData;
+      documentWidth: number;
+      documentHeight: number;
     };
 
 export type SelectionMaskOperationResult = {
@@ -70,6 +78,9 @@ type WorkerOperation =
     })
   | (Omit<Extract<SelectionMaskOperation, { kind: 'feather-current' }>, 'sourceMask'> & {
       sourceMask: { width: number; height: number; buffer: ArrayBuffer };
+    })
+  | (Omit<Extract<SelectionMaskOperation, { kind: 'replace-from-layer-alpha' }>, 'source'> & {
+      source: { width: number; height: number; buffer: ArrayBuffer };
     });
 
 type WorkerResponse =
@@ -144,6 +155,17 @@ function rasterizePathWithoutCanvas(
   return mask;
 }
 
+function assertLayerAlphaSourceSize(
+  operation: Extract<SelectionMaskOperation, { kind: 'replace-from-layer-alpha' }>,
+  source: { width: number; height: number }
+): void {
+  if (source.width !== operation.documentWidth || source.height !== operation.documentHeight) {
+    throw new Error(
+      `Layer alpha source size ${source.width}x${source.height} does not match document size ${operation.documentWidth}x${operation.documentHeight}`
+    );
+  }
+}
+
 function runOperationLocally(operation: SelectionMaskOperation): SelectionMaskOperationResult {
   let mask: ImageData;
   if (operation.kind === 'commit-shape') {
@@ -164,8 +186,11 @@ function runOperationLocally(operation: SelectionMaskOperation): SelectionMaskOp
       operation.mode === 'new' || !operation.baseMask
         ? featheredShape
         : combineMasks(operation.baseMask, featheredShape, operation.mode);
-  } else {
+  } else if (operation.kind === 'feather-current') {
     mask = featherSelectionMask(operation.sourceMask, operation.sourceBounds, operation.radiusPx);
+  } else {
+    assertLayerAlphaSourceSize(operation, operation.source);
+    mask = normalizeLayerAlphaMask(operation.source);
   }
 
   const geometry = resolveSelectionGeometryFromMask(mask);
@@ -234,10 +259,20 @@ class WorkerSelectionMaskOperationAdapter implements SelectionMaskOperationAdapt
         const baseMask = operation.baseMask ? cloneImageDataPayload(operation.baseMask) : null;
         if (baseMask) transfer.push(baseMask.buffer);
         payload = { ...operation, baseMask };
-      } else {
+      } else if (operation.kind === 'feather-current') {
         const sourceMask = cloneImageDataPayload(operation.sourceMask);
         transfer.push(sourceMask.buffer);
         payload = { ...operation, sourceMask };
+      } else {
+        // The source is an exclusive readback/getImageData result, so transfer
+        // its buffer instead of cloning a second full-canvas allocation.
+        const source = {
+          width: operation.source.width,
+          height: operation.source.height,
+          buffer: operation.source.data.buffer as ArrayBuffer,
+        };
+        transfer.push(source.buffer);
+        payload = { ...operation, source };
       }
       worker.postMessage(
         { type: 'run_selection_mask_operation', requestId, operation: payload },
@@ -298,7 +333,9 @@ export async function runSelectionMaskOperation(
     const context =
       operation.kind === 'commit-shape'
         ? `kind=${operation.kind} requestId=${requestId} size=${operation.documentWidth}x${operation.documentHeight} radius=${operation.featherRadiusPx}`
-        : `kind=${operation.kind} requestId=${requestId} size=${operation.sourceMask.width}x${operation.sourceMask.height} radius=${operation.radiusPx}`;
+        : operation.kind === 'feather-current'
+          ? `kind=${operation.kind} requestId=${requestId} size=${operation.sourceMask.width}x${operation.sourceMask.height} radius=${operation.radiusPx}`
+          : `kind=${operation.kind} requestId=${requestId} size=${operation.source.width}x${operation.source.height} document=${operation.documentWidth}x${operation.documentHeight}`;
     throw new Error(`Selection mask operation failed (${context}): ${String(error)}`);
   } finally {
     if (activeRequestId === requestId) {

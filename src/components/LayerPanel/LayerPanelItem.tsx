@@ -17,6 +17,7 @@ export interface LayerItemProps {
   isDropTarget: boolean;
   thumbDimensions: { width: number; height: number };
   onActivate: (id: string, e: React.MouseEvent) => void;
+  onLoadAlphaSelection: (id: string) => void;
   onToggleVisibility: (id: string) => void;
   onContextMenu: (e: React.MouseEvent, id: string) => void;
   onDragStart: (e: React.DragEvent, id: string) => void;
@@ -38,6 +39,7 @@ export const LayerItem = memo(function LayerItem({
   isDropTarget,
   thumbDimensions,
   onActivate,
+  onLoadAlphaSelection,
   onToggleVisibility,
   onContextMenu,
   onDragStart,
@@ -126,10 +128,21 @@ export const LayerItem = memo(function LayerItem({
 
       <div
         className="layer-thumbnail"
+        data-testid="layer-thumbnail"
         draggable={false}
         style={{
           width: thumbDimensions.width,
           height: thumbDimensions.height,
+        }}
+        onClick={(e) => {
+          // Load-selection-from-alpha gesture: exactly Ctrl/Cmd + primary click.
+          // Anything else bubbles up to the row handler (activate / multi
+          // select / range select) untouched.
+          if (e.button === 0 && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) {
+            e.preventDefault();
+            e.stopPropagation();
+            onLoadAlphaSelection(layer.id);
+          }
         }}
       >
         {layer.thumbnail && <img src={layer.thumbnail} alt={layer.name} draggable={false} />}

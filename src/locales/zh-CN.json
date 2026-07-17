@@ -138,6 +138,7 @@
     "commands.selection.feather": "羽化选区",
     "toolbar.selection.feather": "羽化",
     "selection.feather.error": "无法羽化选区。",
+    "selection.layerAlpha.error": "无法从图层透明度载入选区。",
     "common.clickToEditValue": "点击编辑数值",
     "common.create": "创建",
     "common.false": "否",

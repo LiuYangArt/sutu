@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { guardSelectionMutation } from './canvasMutationGuard';
+import { useHistoryStore } from './history';
 import {
   runSelectionMaskOperation,
   cancelActiveSelectionMaskOperation,
@@ -145,6 +146,16 @@ interface SelectionState {
   deselectAll: () => void;
   invertSelection: (width: number, height: number) => void;
 
+  // Layer alpha selection (replace selection with a layer's raw pixel alpha)
+  beginLayerAlphaSelection: () => { requestId: number; before: SelectionSnapshot };
+  commitLayerAlphaSelection: (
+    requestId: number,
+    source: ImageData,
+    documentWidth: number,
+    documentHeight: number
+  ) => Promise<'applied' | 'empty' | 'stale'>;
+  failLayerAlphaSelection: (requestId: number, before: SelectionSnapshot) => void;
+
   // Selection move
   beginMove: (startPoint: SelectionPoint) => void;
   updateMove: (currentPoint: SelectionPoint, docWidth: number, docHeight: number) => void;
@@ -226,88 +237,252 @@ function createEllipsePath(start: SelectionPoint, end: SelectionPoint): Selectio
   return points;
 }
 
-export const useSelectionStore = create<SelectionState>()((set, get) => ({
-  // Initial state
-  hasSelection: false,
-  selectionMask: null,
-  selectionMaskPending: false,
-  selectionMaskBuildId: 0,
-  revision: 0,
-  selectionPath: [],
-  bounds: null,
+export const useSelectionStore = create<SelectionState>()((set, get) => {
+  // Bookkeeping for in-flight layer-alpha replacement requests. The stable
+  // "before" snapshot must survive rapid re-clicks so history never records a
+  // pending intermediate state.
+  let layerAlphaBefore: SelectionSnapshot | null = null;
+  let layerAlphaRequestId: number | null = null;
 
-  isCreating: false,
-  creationPoints: [],
-  previewPoint: null,
-  creationStart: null,
-  selectionMode: 'new',
-  lassoMode: 'freehand',
-  selectionShape: 'rect',
+  return {
+    // Initial state
+    hasSelection: false,
+    selectionMask: null,
+    selectionMaskPending: false,
+    selectionMaskBuildId: 0,
+    revision: 0,
+    selectionPath: [],
+    bounds: null,
 
-  // Move state
-  isMoving: false,
-  moveStartPoint: null,
-  originalPath: [],
-  originalBounds: null,
+    isCreating: false,
+    creationPoints: [],
+    previewPoint: null,
+    creationStart: null,
+    selectionMode: 'new',
+    lassoMode: 'freehand',
+    selectionShape: 'rect',
 
-  marchingAntsOffset: 0,
-  showMarchingAnts: true,
+    // Move state
+    isMoving: false,
+    moveStartPoint: null,
+    originalPath: [],
+    originalBounds: null,
 
-  // Actions
-  setSelectionMode: (mode) => set({ selectionMode: mode }),
-  setLassoMode: (mode) => set({ lassoMode: mode }),
-  setSelectionShape: (shape) => set({ selectionShape: shape }),
+    marchingAntsOffset: 0,
+    showMarchingAnts: true,
 
-  beginSelection: (startPoint) => {
-    guardSelectionMutation('begin-selection');
-    set({
-      isCreating: true,
-      creationPoints: startPoint ? [startPoint] : [],
-      creationStart: startPoint ?? null,
-    });
-  },
+    // Actions
+    setSelectionMode: (mode) => set({ selectionMode: mode }),
+    setLassoMode: (mode) => set({ lassoMode: mode }),
+    setSelectionShape: (shape) => set({ selectionShape: shape }),
 
-  addCreationPoint: (point) =>
-    set((state) => ({
-      creationPoints: [...state.creationPoints, point],
-      previewPoint: null, // Clear preview when adding actual point
-    })),
-
-  updatePreviewPoint: (point) =>
-    set({
-      previewPoint: point,
-    }),
-
-  updateCreationRect: (start, end) =>
-    set((state) => ({
-      creationStart: start,
-      creationPoints:
-        state.selectionShape === 'circle'
-          ? createEllipsePath(start, end)
-          : createRectPath(start, end),
-    })),
-
-  commitSelection: async (documentWidth, documentHeight, featherRadiusPx) => {
-    guardSelectionMutation('commit-selection');
-    const state = get();
-    const path = state.creationPoints.map((point) => ({ ...point }));
-    if (path.length < 3) {
+    beginSelection: (startPoint) => {
+      guardSelectionMutation('begin-selection');
       set({
+        isCreating: true,
+        creationPoints: startPoint ? [startPoint] : [],
+        creationStart: startPoint ?? null,
+      });
+    },
+
+    addCreationPoint: (point) =>
+      set((state) => ({
+        creationPoints: [...state.creationPoints, point],
+        previewPoint: null, // Clear preview when adding actual point
+      })),
+
+    updatePreviewPoint: (point) =>
+      set({
+        previewPoint: point,
+      }),
+
+    updateCreationRect: (start, end) =>
+      set((state) => ({
+        creationStart: start,
+        creationPoints:
+          state.selectionShape === 'circle'
+            ? createEllipsePath(start, end)
+            : createRectPath(start, end),
+      })),
+
+    commitSelection: async (documentWidth, documentHeight, featherRadiusPx) => {
+      guardSelectionMutation('commit-selection');
+      const state = get();
+      const path = state.creationPoints.map((point) => ({ ...point }));
+      if (path.length < 3) {
+        set({
+          isCreating: false,
+          creationPoints: [],
+          previewPoint: null,
+          creationStart: null,
+        });
+        return;
+      }
+
+      const clippedGeometry = resolveSelectionGeometryFromContours(
+        [path],
+        documentWidth,
+        documentHeight
+      );
+      if (!clippedGeometry.hasSelection || clippedGeometry.selectionPath.length === 0) {
+        set({
+          hasSelection: false,
+          selectionMask: null,
+          selectionMaskPending: false,
+          selectionMaskBuildId: state.selectionMaskBuildId + 1,
+          revision: state.revision + 1,
+          selectionPath: [],
+          bounds: null,
+          isCreating: false,
+          creationPoints: [],
+          previewPoint: null,
+          creationStart: null,
+        });
+        return;
+      }
+
+      const requestId = state.selectionMaskBuildId + 1;
+      const mode =
+        state.selectionMode === 'new' || !state.hasSelection || !state.selectionMask
+          ? 'new'
+          : state.selectionMode;
+      set({
+        hasSelection: mode === 'new' ? true : state.hasSelection,
+        selectionMask: mode === 'new' ? null : state.selectionMask,
+        selectionMaskPending: true,
+        selectionMaskBuildId: requestId,
+        revision: state.revision + 1,
+        selectionPath: mode === 'new' ? clippedGeometry.selectionPath : state.selectionPath,
+        bounds: mode === 'new' ? clippedGeometry.bounds : state.bounds,
         isCreating: false,
         creationPoints: [],
         previewPoint: null,
         creationStart: null,
+        showMarchingAnts: true,
       });
-      return;
-    }
 
-    const clippedGeometry = resolveSelectionGeometryFromContours(
-      [path],
-      documentWidth,
-      documentHeight
-    );
-    if (!clippedGeometry.hasSelection || clippedGeometry.selectionPath.length === 0) {
+      try {
+        const result = await runSelectionMaskOperation(
+          {
+            kind: 'commit-shape',
+            path: clippedGeometry.selectionPath[0]!.map((point) => ({ ...point })),
+            mode,
+            featherRadiusPx,
+            baseMask: mode === 'new' ? null : state.selectionMask,
+            baseBounds: mode === 'new' ? null : state.bounds,
+            documentWidth,
+            documentHeight,
+          },
+          requestId
+        );
+        set((current) => {
+          if (current.selectionMaskBuildId !== requestId) return current;
+          return {
+            hasSelection: result.hasSelection,
+            selectionMask: result.hasSelection ? result.mask : null,
+            selectionMaskPending: false,
+            revision: current.revision + 1,
+            selectionPath:
+              mode === 'new' && featherRadiusPx === 0 ? clippedGeometry.selectionPath : result.path,
+            bounds: result.bounds,
+            showMarchingAnts: true,
+          };
+        });
+      } catch (error) {
+        set((current) =>
+          current.selectionMaskBuildId === requestId
+            ? { selectionMaskPending: false, revision: current.revision + 1 }
+            : current
+        );
+        throw error;
+      }
+    },
+    featherCurrentSelection: async (radiusPx) => {
+      guardSelectionMutation('feather-selection');
+      const state = get();
+      if (
+        state.selectionMaskPending ||
+        !state.hasSelection ||
+        !state.selectionMask ||
+        !state.bounds
+      ) {
+        return false;
+      }
+
+      const requestId = state.selectionMaskBuildId + 1;
       set({
+        selectionMaskPending: true,
+        selectionMaskBuildId: requestId,
+        revision: state.revision + 1,
+      });
+      try {
+        const result = await runSelectionMaskOperation(
+          {
+            kind: 'feather-current',
+            sourceMask: state.selectionMask,
+            sourceBounds: state.bounds,
+            radiusPx,
+          },
+          requestId
+        );
+        let applied = false;
+        set((current) => {
+          if (current.selectionMaskBuildId !== requestId) return current;
+          applied = true;
+          return {
+            hasSelection: result.hasSelection,
+            selectionMask: result.hasSelection ? result.mask : null,
+            selectionMaskPending: false,
+            revision: current.revision + 1,
+            selectionPath: result.path,
+            bounds: result.bounds,
+          };
+        });
+        return applied;
+      } catch (error) {
+        set((current) =>
+          current.selectionMaskBuildId === requestId
+            ? { selectionMaskPending: false, revision: current.revision + 1 }
+            : current
+        );
+        throw error;
+      }
+    },
+    cancelSelection: () => {
+      guardSelectionMutation('cancel-selection');
+      cancelActiveSelectionMaskOperation('cancel-selection');
+      set((state) => ({
+        isCreating: false,
+        creationPoints: [],
+        previewPoint: null, // Clear preview point
+        creationStart: null,
+        selectionMaskPending: false,
+        selectionMaskBuildId: state.selectionMaskBuildId + 1,
+        revision: state.revision + 1,
+      }));
+    },
+
+    selectAll: (width, height) => {
+      guardSelectionMutation('select-all');
+      const path = createRectPath({ x: 0, y: 0 }, { x: width, y: height });
+      const mask = pathToMask(path, width, height);
+
+      set({
+        hasSelection: true,
+        selectionMask: mask,
+        selectionMaskPending: false,
+        selectionMaskBuildId: get().selectionMaskBuildId + 1,
+        revision: get().revision + 1,
+        selectionPath: [path],
+        bounds: { x: 0, y: 0, width, height },
+        showMarchingAnts: true,
+      });
+    },
+
+    deselectAll: () => {
+      guardSelectionMutation('deselect-all');
+      cancelActiveSelectionMaskOperation('deselect-all');
+      set((state) => ({
         hasSelection: false,
         selectionMask: null,
         selectionMaskPending: false,
@@ -317,377 +492,290 @@ export const useSelectionStore = create<SelectionState>()((set, get) => ({
         bounds: null,
         isCreating: false,
         creationPoints: [],
-        previewPoint: null,
+        previewPoint: null, // Clear preview point
         creationStart: null,
+        // Also clear move state
+        isMoving: false,
+        moveStartPoint: null,
+        originalPath: [],
+        originalBounds: null,
+      }));
+    },
+
+    invertSelection: (width, height) => {
+      guardSelectionMutation('invert-selection');
+      const state = get();
+      if (!state.selectionMask) return;
+
+      // Invert the alpha channel of the mask
+      const mask = state.selectionMask;
+      const inverted = new ImageData(mask.width, mask.height);
+
+      for (let i = 0; i < mask.data.length; i += 4) {
+        // Copy RGB (not used, but keep for consistency)
+        inverted.data[i] = mask.data[i] ?? 0;
+        inverted.data[i + 1] = mask.data[i + 1] ?? 0;
+        inverted.data[i + 2] = mask.data[i + 2] ?? 0;
+        // Invert alpha
+        const alpha = mask.data[i + 3] ?? 0;
+        inverted.data[i + 3] = 255 - alpha;
+      }
+
+      set({
+        selectionMask: inverted,
+        selectionMaskPending: false,
+        selectionMaskBuildId: state.selectionMaskBuildId + 1,
+        revision: state.revision + 1,
+        bounds: { x: 0, y: 0, width, height },
+        // Note: selectionPath would need complex inversion, keeping as-is for now
       });
-      return;
-    }
+    },
 
-    const requestId = state.selectionMaskBuildId + 1;
-    const mode =
-      state.selectionMode === 'new' || !state.hasSelection || !state.selectionMask
-        ? 'new'
-        : state.selectionMode;
-    set({
-      hasSelection: mode === 'new' ? true : state.hasSelection,
-      selectionMask: mode === 'new' ? null : state.selectionMask,
-      selectionMaskPending: true,
-      selectionMaskBuildId: requestId,
-      revision: state.revision + 1,
-      selectionPath: mode === 'new' ? clippedGeometry.selectionPath : state.selectionPath,
-      bounds: mode === 'new' ? clippedGeometry.bounds : state.bounds,
-      isCreating: false,
-      creationPoints: [],
-      previewPoint: null,
-      creationStart: null,
-      showMarchingAnts: true,
-    });
+    beginLayerAlphaSelection: () => {
+      guardSelectionMutation('load-layer-alpha-selection');
+      cancelActiveSelectionMaskOperation('load-layer-alpha-selection');
+      const state = get();
+      const previousStillCurrent =
+        layerAlphaRequestId !== null && state.selectionMaskBuildId === layerAlphaRequestId;
+      if (!previousStillCurrent || !layerAlphaBefore) {
+        layerAlphaBefore = state.createSnapshot();
+      }
+      const before = layerAlphaBefore;
+      const requestId = state.selectionMaskBuildId + 1;
+      layerAlphaRequestId = requestId;
+      // Keep the previous mask/path/bounds visible until the commit lands so the
+      // overlay does not flash empty while readback and the Worker run.
+      set({
+        selectionMaskPending: true,
+        selectionMaskBuildId: requestId,
+        revision: state.revision + 1,
+      });
+      return { requestId, before };
+    },
 
-    try {
+    commitLayerAlphaSelection: async (requestId, source, documentWidth, documentHeight) => {
+      if (get().selectionMaskBuildId !== requestId) return 'stale';
       const result = await runSelectionMaskOperation(
         {
-          kind: 'commit-shape',
-          path: clippedGeometry.selectionPath[0]!.map((point) => ({ ...point })),
-          mode,
-          featherRadiusPx,
-          baseMask: mode === 'new' ? null : state.selectionMask,
-          baseBounds: mode === 'new' ? null : state.bounds,
+          kind: 'replace-from-layer-alpha',
+          source,
           documentWidth,
           documentHeight,
         },
         requestId
       );
-      set((current) => {
-        if (current.selectionMaskBuildId !== requestId) return current;
-        return {
-          hasSelection: result.hasSelection,
-          selectionMask: result.hasSelection ? result.mask : null,
-          selectionMaskPending: false,
-          revision: current.revision + 1,
-          selectionPath:
-            mode === 'new' && featherRadiusPx === 0 ? clippedGeometry.selectionPath : result.path,
-          bounds: result.bounds,
-          showMarchingAnts: true,
-        };
+      // Re-check after the await; no further yield before set(), so the pair is
+      // atomic on the single-threaded event loop.
+      if (get().selectionMaskBuildId !== requestId) return 'stale';
+      const before = layerAlphaBefore;
+      layerAlphaBefore = null;
+      layerAlphaRequestId = null;
+      set((current) => ({
+        hasSelection: result.hasSelection,
+        selectionMask: result.hasSelection ? result.mask : null,
+        selectionMaskPending: false,
+        revision: current.revision + 1,
+        selectionPath: result.path,
+        bounds: result.bounds,
+        showMarchingAnts: true,
+      }));
+      const status = result.hasSelection ? 'applied' : 'empty';
+      if (before !== null && (before.hasSelection || result.hasSelection)) {
+        useHistoryStore.getState().pushSelection(before);
+      }
+      return status;
+    },
+
+    failLayerAlphaSelection: (requestId, before) => {
+      if (get().selectionMaskBuildId !== requestId) return;
+      layerAlphaBefore = null;
+      layerAlphaRequestId = null;
+      set((current) => ({
+        hasSelection: before.hasSelection,
+        selectionMask: before.hasSelection ? before.selectionMask : null,
+        selectionMaskPending: false,
+        revision: current.revision + 1,
+        selectionPath: before.hasSelection ? before.selectionPath : [],
+        bounds: before.hasSelection ? before.bounds : null,
+      }));
+    },
+
+    updateMarchingAnts: () =>
+      set((state) => ({
+        marchingAntsOffset: (state.marchingAntsOffset + 0.15) % 8,
+      })),
+
+    toggleMarchingAntsVisibility: () =>
+      set((state) => ({
+        showMarchingAnts: !state.showMarchingAnts,
+      })),
+
+    isPointInSelection: (x, y) => {
+      const state = get();
+      if (!state.hasSelection) return true; // No selection = all allowed
+      if (!state.selectionMask) {
+        return isPointInSelectionPath(state.selectionPath, x, y);
+      }
+
+      const mask = state.selectionMask;
+      const ix = Math.floor(x);
+      const iy = Math.floor(y);
+
+      if (ix < 0 || ix >= mask.width || iy < 0 || iy >= mask.height) {
+        return false;
+      }
+
+      const idx = (iy * mask.width + ix) * 4 + 3; // Alpha channel
+      return (mask.data[idx] ?? 0) > 0;
+    },
+
+    isPointInBounds: (x, y) => {
+      const state = get();
+      if (!state.hasSelection || !state.bounds) return false;
+      const b = state.bounds;
+      return x >= b.x && x <= b.x + b.width && y >= b.y && y <= b.y + b.height;
+    },
+
+    // Selection move actions
+    beginMove: (startPoint) => {
+      const state = get();
+      if (!state.hasSelection) return;
+
+      set({
+        isMoving: true,
+        moveStartPoint: startPoint,
+        originalPath: JSON.parse(JSON.stringify(state.selectionPath)), // Deep copy for array of arrays
+        originalBounds: state.bounds ? { ...state.bounds } : null,
       });
-    } catch (error) {
-      set((current) =>
-        current.selectionMaskBuildId === requestId
-          ? { selectionMaskPending: false, revision: current.revision + 1 }
-          : current
-      );
-      throw error;
-    }
-  },
-  featherCurrentSelection: async (radiusPx) => {
-    guardSelectionMutation('feather-selection');
-    const state = get();
-    if (
-      state.selectionMaskPending ||
-      !state.hasSelection ||
-      !state.selectionMask ||
-      !state.bounds
-    ) {
-      return false;
-    }
+    },
 
-    const requestId = state.selectionMaskBuildId + 1;
-    set({
-      selectionMaskPending: true,
-      selectionMaskBuildId: requestId,
-      revision: state.revision + 1,
-    });
-    try {
-      const result = await runSelectionMaskOperation(
-        {
-          kind: 'feather-current',
-          sourceMask: state.selectionMask,
-          sourceBounds: state.bounds,
-          radiusPx,
-        },
-        requestId
+    updateMove: (currentPoint, _docWidth, _docHeight) => {
+      const state = get();
+      if (!state.isMoving || !state.moveStartPoint || !state.originalBounds) return;
+
+      // Calculate offset
+      const deltaX = currentPoint.x - state.moveStartPoint.x;
+      const deltaY = currentPoint.y - state.moveStartPoint.y;
+
+      // Translate path points (handle multiple contours)
+      const newPath = state.originalPath.map((contour) =>
+        contour.map((pt) => ({
+          ...pt,
+          x: pt.x + deltaX,
+          y: pt.y + deltaY,
+        }))
       );
-      let applied = false;
-      set((current) => {
-        if (current.selectionMaskBuildId !== requestId) return current;
-        applied = true;
-        return {
-          hasSelection: result.hasSelection,
-          selectionMask: result.hasSelection ? result.mask : null,
-          selectionMaskPending: false,
-          revision: current.revision + 1,
-          selectionPath: result.path,
-          bounds: result.bounds,
-        };
+
+      set({
+        selectionPath: newPath,
+        bounds: calculateBounds(newPath),
       });
-      return applied;
-    } catch (error) {
-      set((current) =>
-        current.selectionMaskBuildId === requestId
-          ? { selectionMaskPending: false, revision: current.revision + 1 }
-          : current
+    },
+
+    commitMove: (docWidth, docHeight) => {
+      const state = get();
+      if (!state.isMoving) return;
+      const resolvedGeometry = resolveSelectionGeometryFromContours(
+        state.selectionPath,
+        docWidth,
+        docHeight
       );
-      throw error;
-    }
-  },
-  cancelSelection: () => {
-    guardSelectionMutation('cancel-selection');
-    cancelActiveSelectionMaskOperation('cancel-selection');
-    set((state) => ({
-      isCreating: false,
-      creationPoints: [],
-      previewPoint: null, // Clear preview point
-      creationStart: null,
-      selectionMaskPending: false,
-      selectionMaskBuildId: state.selectionMaskBuildId + 1,
-      revision: state.revision + 1,
-    }));
-  },
 
-  selectAll: (width, height) => {
-    guardSelectionMutation('select-all');
-    const path = createRectPath({ x: 0, y: 0 }, { x: width, y: height });
-    const mask = pathToMask(path, width, height);
+      set({
+        hasSelection: resolvedGeometry.hasSelection,
+        selectionMask: resolvedGeometry.selectionMask,
+        selectionMaskPending: false,
+        selectionMaskBuildId: state.selectionMaskBuildId + 1,
+        revision: state.revision + 1,
+        selectionPath: resolvedGeometry.selectionPath,
+        bounds: resolvedGeometry.bounds,
+        isMoving: false,
+        moveStartPoint: null,
+        originalPath: [],
+        originalBounds: null,
+      });
+    },
 
-    set({
-      hasSelection: true,
-      selectionMask: mask,
-      selectionMaskPending: false,
-      selectionMaskBuildId: get().selectionMaskBuildId + 1,
-      revision: get().revision + 1,
-      selectionPath: [path],
-      bounds: { x: 0, y: 0, width, height },
-      showMarchingAnts: true,
-    });
-  },
+    commitMoveByOffset: (dx, dy, docWidth, docHeight) => {
+      guardSelectionMutation('commit-selection-move');
+      const state = get();
+      if (!state.hasSelection) return;
 
-  deselectAll: () => {
-    guardSelectionMutation('deselect-all');
-    cancelActiveSelectionMaskOperation('deselect-all');
-    set((state) => ({
-      hasSelection: false,
-      selectionMask: null,
-      selectionMaskPending: false,
-      selectionMaskBuildId: state.selectionMaskBuildId + 1,
-      revision: state.revision + 1,
-      selectionPath: [],
-      bounds: null,
-      isCreating: false,
-      creationPoints: [],
-      previewPoint: null, // Clear preview point
-      creationStart: null,
-      // Also clear move state
-      isMoving: false,
-      moveStartPoint: null,
-      originalPath: [],
-      originalBounds: null,
-    }));
-  },
+      const sourcePath = state.isMoving ? state.originalPath : state.selectionPath;
+      const translatedPath = sourcePath.map((contour) =>
+        contour.map((point) => ({
+          ...point,
+          x: point.x + dx,
+          y: point.y + dy,
+        }))
+      );
+      const selectionMask = state.selectionMask
+        ? translateSelectionMask(state.selectionMask, dx, dy, docWidth, docHeight)
+        : resolveSelectionGeometryFromContours(translatedPath, docWidth, docHeight).selectionMask;
+      const bounds = calculateBounds(translatedPath);
 
-  invertSelection: (width, height) => {
-    guardSelectionMutation('invert-selection');
-    const state = get();
-    if (!state.selectionMask) return;
+      set({
+        hasSelection: translatedPath.length > 0 && !!bounds,
+        selectionMask,
+        selectionMaskPending: false,
+        selectionMaskBuildId: state.selectionMaskBuildId + 1,
+        revision: state.revision + 1,
+        selectionPath: translatedPath,
+        bounds,
+        isMoving: false,
+        moveStartPoint: null,
+        originalPath: [],
+        originalBounds: null,
+      });
+    },
+    cancelMove: () => {
+      const state = get();
+      if (!state.isMoving) return;
 
-    // Invert the alpha channel of the mask
-    const mask = state.selectionMask;
-    const inverted = new ImageData(mask.width, mask.height);
+      // Restore original path and bounds
+      set({
+        selectionPath: state.originalPath,
+        bounds: state.originalBounds,
+        isMoving: false,
+        moveStartPoint: null,
+        originalPath: [],
+        originalBounds: null,
+      });
+    },
 
-    for (let i = 0; i < mask.data.length; i += 4) {
-      // Copy RGB (not used, but keep for consistency)
-      inverted.data[i] = mask.data[i] ?? 0;
-      inverted.data[i + 1] = mask.data[i + 1] ?? 0;
-      inverted.data[i + 2] = mask.data[i + 2] ?? 0;
-      // Invert alpha
-      const alpha = mask.data[i + 3] ?? 0;
-      inverted.data[i + 3] = 255 - alpha;
-    }
+    getSelectionMaskForLayer: () => {
+      const state = get();
+      return state.hasSelection ? state.selectionMask : null;
+    },
 
-    set({
-      selectionMask: inverted,
-      selectionMaskPending: false,
-      selectionMaskBuildId: state.selectionMaskBuildId + 1,
-      revision: state.revision + 1,
-      bounds: { x: 0, y: 0, width, height },
-      // Note: selectionPath would need complex inversion, keeping as-is for now
-    });
-  },
+    createSnapshot: () => {
+      const { hasSelection, selectionMask, selectionMaskPending, selectionPath, bounds } = get();
+      return { hasSelection, selectionMask, selectionMaskPending, selectionPath, bounds };
+    },
 
-  updateMarchingAnts: () =>
-    set((state) => ({
-      marchingAntsOffset: (state.marchingAntsOffset + 0.15) % 8,
-    })),
+    applySnapshot: (snapshot) => {
+      guardSelectionMutation('apply-selection-snapshot');
+      cancelActiveSelectionMaskOperation('apply-selection-snapshot');
+      const hasSelection = snapshot?.hasSelection ?? false;
+      set({
+        hasSelection,
+        selectionMask: hasSelection ? (snapshot?.selectionMask ?? null) : null,
+        selectionMaskPending: false,
+        selectionMaskBuildId: get().selectionMaskBuildId + 1,
+        revision: get().revision + 1,
+        selectionPath: hasSelection ? (snapshot?.selectionPath ?? []) : [],
+        bounds: hasSelection ? (snapshot?.bounds ?? null) : null,
 
-  toggleMarchingAntsVisibility: () =>
-    set((state) => ({
-      showMarchingAnts: !state.showMarchingAnts,
-    })),
+        isCreating: false,
+        creationPoints: [],
+        previewPoint: null,
+        creationStart: null,
 
-  isPointInSelection: (x, y) => {
-    const state = get();
-    if (!state.hasSelection) return true; // No selection = all allowed
-    if (!state.selectionMask) {
-      return isPointInSelectionPath(state.selectionPath, x, y);
-    }
-
-    const mask = state.selectionMask;
-    const ix = Math.floor(x);
-    const iy = Math.floor(y);
-
-    if (ix < 0 || ix >= mask.width || iy < 0 || iy >= mask.height) {
-      return false;
-    }
-
-    const idx = (iy * mask.width + ix) * 4 + 3; // Alpha channel
-    return (mask.data[idx] ?? 0) > 0;
-  },
-
-  isPointInBounds: (x, y) => {
-    const state = get();
-    if (!state.hasSelection || !state.bounds) return false;
-    const b = state.bounds;
-    return x >= b.x && x <= b.x + b.width && y >= b.y && y <= b.y + b.height;
-  },
-
-  // Selection move actions
-  beginMove: (startPoint) => {
-    const state = get();
-    if (!state.hasSelection) return;
-
-    set({
-      isMoving: true,
-      moveStartPoint: startPoint,
-      originalPath: JSON.parse(JSON.stringify(state.selectionPath)), // Deep copy for array of arrays
-      originalBounds: state.bounds ? { ...state.bounds } : null,
-    });
-  },
-
-  updateMove: (currentPoint, _docWidth, _docHeight) => {
-    const state = get();
-    if (!state.isMoving || !state.moveStartPoint || !state.originalBounds) return;
-
-    // Calculate offset
-    const deltaX = currentPoint.x - state.moveStartPoint.x;
-    const deltaY = currentPoint.y - state.moveStartPoint.y;
-
-    // Translate path points (handle multiple contours)
-    const newPath = state.originalPath.map((contour) =>
-      contour.map((pt) => ({
-        ...pt,
-        x: pt.x + deltaX,
-        y: pt.y + deltaY,
-      }))
-    );
-
-    set({
-      selectionPath: newPath,
-      bounds: calculateBounds(newPath),
-    });
-  },
-
-  commitMove: (docWidth, docHeight) => {
-    const state = get();
-    if (!state.isMoving) return;
-    const resolvedGeometry = resolveSelectionGeometryFromContours(
-      state.selectionPath,
-      docWidth,
-      docHeight
-    );
-
-    set({
-      hasSelection: resolvedGeometry.hasSelection,
-      selectionMask: resolvedGeometry.selectionMask,
-      selectionMaskPending: false,
-      selectionMaskBuildId: state.selectionMaskBuildId + 1,
-      revision: state.revision + 1,
-      selectionPath: resolvedGeometry.selectionPath,
-      bounds: resolvedGeometry.bounds,
-      isMoving: false,
-      moveStartPoint: null,
-      originalPath: [],
-      originalBounds: null,
-    });
-  },
-
-  commitMoveByOffset: (dx, dy, docWidth, docHeight) => {
-    guardSelectionMutation('commit-selection-move');
-    const state = get();
-    if (!state.hasSelection) return;
-
-    const sourcePath = state.isMoving ? state.originalPath : state.selectionPath;
-    const translatedPath = sourcePath.map((contour) =>
-      contour.map((point) => ({
-        ...point,
-        x: point.x + dx,
-        y: point.y + dy,
-      }))
-    );
-    const selectionMask = state.selectionMask
-      ? translateSelectionMask(state.selectionMask, dx, dy, docWidth, docHeight)
-      : resolveSelectionGeometryFromContours(translatedPath, docWidth, docHeight).selectionMask;
-    const bounds = calculateBounds(translatedPath);
-
-    set({
-      hasSelection: translatedPath.length > 0 && !!bounds,
-      selectionMask,
-      selectionMaskPending: false,
-      selectionMaskBuildId: state.selectionMaskBuildId + 1,
-      revision: state.revision + 1,
-      selectionPath: translatedPath,
-      bounds,
-      isMoving: false,
-      moveStartPoint: null,
-      originalPath: [],
-      originalBounds: null,
-    });
-  },
-  cancelMove: () => {
-    const state = get();
-    if (!state.isMoving) return;
-
-    // Restore original path and bounds
-    set({
-      selectionPath: state.originalPath,
-      bounds: state.originalBounds,
-      isMoving: false,
-      moveStartPoint: null,
-      originalPath: [],
-      originalBounds: null,
-    });
-  },
-
-  getSelectionMaskForLayer: () => {
-    const state = get();
-    return state.hasSelection ? state.selectionMask : null;
-  },
-
-  createSnapshot: () => {
-    const { hasSelection, selectionMask, selectionMaskPending, selectionPath, bounds } = get();
-    return { hasSelection, selectionMask, selectionMaskPending, selectionPath, bounds };
-  },
-
-  applySnapshot: (snapshot) => {
-    guardSelectionMutation('apply-selection-snapshot');
-    cancelActiveSelectionMaskOperation('apply-selection-snapshot');
-    const hasSelection = snapshot?.hasSelection ?? false;
-    set({
-      hasSelection,
-      selectionMask: hasSelection ? (snapshot?.selectionMask ?? null) : null,
-      selectionMaskPending: false,
-      selectionMaskBuildId: get().selectionMaskBuildId + 1,
-      revision: get().revision + 1,
-      selectionPath: hasSelection ? (snapshot?.selectionPath ?? []) : [],
-      bounds: hasSelection ? (snapshot?.bounds ?? null) : null,
-
-      isCreating: false,
-      creationPoints: [],
-      previewPoint: null,
-      creationStart: null,
-
-      isMoving: false,
-      moveStartPoint: null,
-      originalPath: [],
-      originalBounds: null,
-    });
-  },
-}));
+        isMoving: false,
+        moveStartPoint: null,
+        originalPath: [],
+        originalBounds: null,
+      });
+    },
+  };
+});

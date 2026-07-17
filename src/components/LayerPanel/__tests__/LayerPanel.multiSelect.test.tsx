@@ -312,4 +312,103 @@ describe('LayerPanel multi selection', () => {
     });
     expect(useToastStore.getState().toasts.length).toBeGreaterThan(0);
   });
+
+  it('activates the layer on a plain thumbnail click', () => {
+    render(<LayerPanel />);
+    const thumbnails = screen.getAllByTestId('layer-thumbnail');
+
+    fireEvent.click(thumbnails[2]!);
+
+    expect(useDocumentStore.getState().activeLayerId).toBe('layer_b');
+  });
+
+  it('loads alpha selection on Ctrl+thumbnail click without changing layer selection', () => {
+    const loadAlphaSpy = vi.fn(async () => 'applied' as const);
+    window.__canvasLoadLayerAlphaSelection = loadAlphaSpy;
+
+    render(<LayerPanel />);
+    const thumbnails = screen.getAllByTestId('layer-thumbnail');
+    // layer_c is locked; loading its alpha must still work.
+    fireEvent.click(thumbnails[1]!, { ctrlKey: true });
+
+    expect(loadAlphaSpy).toHaveBeenCalledTimes(1);
+    expect(loadAlphaSpy).toHaveBeenCalledWith('layer_c');
+    const state = useDocumentStore.getState();
+    expect(state.activeLayerId).toBe('layer_d');
+    expect(state.selectedLayerIds).toEqual(['layer_d']);
+    expect(state.layerSelectionAnchorId).toBe('layer_d');
+    expect(useToastStore.getState().toasts).toHaveLength(0);
+
+    delete window.__canvasLoadLayerAlphaSelection;
+  });
+
+  it('treats Meta+thumbnail click the same as Ctrl', () => {
+    const loadAlphaSpy = vi.fn(async () => 'applied' as const);
+    window.__canvasLoadLayerAlphaSelection = loadAlphaSpy;
+
+    render(<LayerPanel />);
+    const thumbnails = screen.getAllByTestId('layer-thumbnail');
+    fireEvent.click(thumbnails[2]!, { metaKey: true });
+
+    expect(loadAlphaSpy).toHaveBeenCalledTimes(1);
+    expect(loadAlphaSpy).toHaveBeenCalledWith('layer_b');
+    expect(useDocumentStore.getState().activeLayerId).toBe('layer_d');
+
+    delete window.__canvasLoadLayerAlphaSelection;
+  });
+
+  it('loads alpha for hidden layers too', () => {
+    const loadAlphaSpy = vi.fn(async () => 'applied' as const);
+    window.__canvasLoadLayerAlphaSelection = loadAlphaSpy;
+    useDocumentStore.setState((state) => ({
+      layers: state.layers.map((layer) =>
+        layer.id === 'layer_b' ? { ...layer, visible: false } : layer
+      ),
+    }));
+
+    render(<LayerPanel />);
+    const thumbnails = screen.getAllByTestId('layer-thumbnail');
+    fireEvent.click(thumbnails[2]!, { ctrlKey: true });
+
+    expect(loadAlphaSpy).toHaveBeenCalledWith('layer_b');
+
+    delete window.__canvasLoadLayerAlphaSelection;
+  });
+
+  it('keeps range selection on Shift+thumbnail click', () => {
+    const loadAlphaSpy = vi.fn(async () => 'applied' as const);
+    window.__canvasLoadLayerAlphaSelection = loadAlphaSpy;
+
+    render(<LayerPanel />);
+    const thumbnails = screen.getAllByTestId('layer-thumbnail');
+    fireEvent.click(thumbnails[1]!, { shiftKey: true });
+
+    expect(loadAlphaSpy).not.toHaveBeenCalled();
+    expect(useDocumentStore.getState().selectedLayerIds).toEqual(['layer_d', 'layer_c']);
+
+    delete window.__canvasLoadLayerAlphaSelection;
+  });
+
+  it('ignores Ctrl+Shift+thumbnail for alpha loading and keeps row semantics', () => {
+    const loadAlphaSpy = vi.fn(async () => 'applied' as const);
+    window.__canvasLoadLayerAlphaSelection = loadAlphaSpy;
+
+    render(<LayerPanel />);
+    const thumbnails = screen.getAllByTestId('layer-thumbnail');
+    fireEvent.click(thumbnails[2]!, { ctrlKey: true, shiftKey: true });
+
+    expect(loadAlphaSpy).not.toHaveBeenCalled();
+    expect(useDocumentStore.getState().selectedLayerIds).toEqual(['layer_d', 'layer_c', 'layer_b']);
+
+    delete window.__canvasLoadLayerAlphaSelection;
+  });
+
+  it('shows an error toast when the canvas bridge is missing', () => {
+    render(<LayerPanel />);
+    const thumbnails = screen.getAllByTestId('layer-thumbnail');
+    fireEvent.click(thumbnails[0]!, { ctrlKey: true });
+
+    expect(useToastStore.getState().toasts.length).toBeGreaterThan(0);
+    expect(useDocumentStore.getState().activeLayerId).toBe('layer_d');
+  });
 });
