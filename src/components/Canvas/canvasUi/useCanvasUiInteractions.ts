@@ -3,10 +3,20 @@ import {
   dispatchGlobalContextMenuOpened,
   subscribeGlobalContextMenuOpened,
 } from '@/utils/contextMenuBus';
-import { useToolStore } from '@/stores/tool';
 import {
-  isPointerGestureShortcutBinding,
-  useRightPointerGestureSession,
+  executeResolvedPointerShortcut,
+  resolvePointerShortcutGestures,
+  type ResolvedPointerShortcut,
+} from '@/commands/runtime';
+import {
+  getPointerClickDragAdapter,
+  registerPointerClickDragAdapter,
+} from '@/commands/pointerDragAdapters';
+import { PointerShortcutGestureSession } from '@/shortcuts/pointerGestureSession';
+import { useShortcutStore } from '@/shortcuts/store';
+import {
+  createBrushParameterAdjustAdapter,
+  createSkysphereOrbitAdapter,
 } from './pointerGestureSession';
 import {
   SELECTION_CONTEXT_MENU_PADDING,
@@ -45,7 +55,6 @@ interface UseCanvasUiInteractionsParams {
   handleTouchGesturePointerUp: (event: React.PointerEvent<HTMLDivElement>) => boolean;
   handleTouchGesturePointerCancel: (event: React.PointerEvent<HTMLDivElement>) => boolean;
   handleTouchGestureLostPointerCapture: (event: React.PointerEvent<HTMLDivElement>) => boolean;
-  canOrbitSkysphere: boolean;
 }
 
 export function useCanvasUiInteractions({
@@ -61,7 +70,6 @@ export function useCanvasUiInteractions({
   handleTouchGesturePointerUp,
   handleTouchGesturePointerCancel,
   handleTouchGestureLostPointerCapture,
-  canOrbitSkysphere,
 }: UseCanvasUiInteractionsParams) {
   const [brushQuickPanelOpen, setBrushQuickPanelOpen] = useState(false);
   const [brushQuickPanelAnchor, setBrushQuickPanelAnchor] = useState({ x: 0, y: 0 });
@@ -81,7 +89,47 @@ export function useCanvasUiInteractions({
     y: 0,
   });
   const transformContextMenuRef = useRef<HTMLDivElement>(null);
-  const currentTool = useToolStore((state) => state.currentTool);
+  const suppressContextMenuRef = useRef(false);
+  // The single Click / Click Drag seam for pointer shortcuts on the canvas.
+  const pointerGestureSessionRef = useRef<PointerShortcutGestureSession<
+    PointerEvent,
+    ResolvedPointerShortcut
+  > | null>(null);
+  if (pointerGestureSessionRef.current === null) {
+    pointerGestureSessionRef.current = new PointerShortcutGestureSession({
+      resolveAdapter: getPointerClickDragAdapter,
+      executeCommand: (candidate, event) => {
+        executeResolvedPointerShortcut(candidate, event);
+      },
+    });
+  }
+
+  // Mounted-surface capabilities: continuous Click Drag adapters live only as
+  // long as the canvas surface itself.
+  useEffect(() => {
+    const unregisterBrushAdjust = registerPointerClickDragAdapter(
+      'brush.adjustParameters',
+      createBrushParameterAdjustAdapter()
+    );
+    const unregisterSkysphereOrbit = registerPointerClickDragAdapter(
+      'view.skysphereOrbit',
+      createSkysphereOrbitAdapter()
+    );
+    return () => {
+      unregisterBrushAdjust();
+      unregisterSkysphereOrbit();
+    };
+  }, []);
+
+  useEffect(() => {
+    const handleWindowBlur = (): void => {
+      pointerGestureSessionRef.current?.cancelActive('blur');
+    };
+    window.addEventListener('blur', handleWindowBlur);
+    return () => {
+      window.removeEventListener('blur', handleWindowBlur);
+    };
+  }, []);
 
   const closeBrushQuickPanel = useCallback(() => {
     setBrushQuickPanelOpen(false);
@@ -197,15 +245,26 @@ export function useCanvasUiInteractions({
       openTransformContextMenu,
     ]
   );
-  const rightPointerGesture = useRightPointerGestureSession({
-    canOrbitSkysphere,
-    openContextMenu: openCurrentContextMenu,
-  });
+  const consumeSuppressContextMenu = useCallback((): boolean => {
+    const suppress = suppressContextMenuRef.current;
+    suppressContextMenuRef.current = false;
+    return suppress;
+  }, []);
 
   useEffect(() => {
     if (isBrushQuickPanelTool) return;
     setBrushQuickPanelOpen(false);
   }, [isBrushQuickPanelTool]);
+
+  useEffect(() => {
+    const win = window as Window & {
+      __canvasOpenContextMenu?: (x: number, y: number) => void;
+    };
+    win.__canvasOpenContextMenu = openCurrentContextMenu;
+    return () => {
+      delete win.__canvasOpenContextMenu;
+    };
+  }, [openCurrentContextMenu]);
 
   useEffect(() => {
     const win = window as Window & {
@@ -273,23 +332,32 @@ export function useCanvasUiInteractions({
         return;
       }
 
-      const colorQuickPickerGestureActive = isPointerGestureShortcutBinding(
-        'color.openQuickPicker',
-        event
-      );
-      const isBrushAdjustTool = currentTool === 'brush' || currentTool === 'eraser';
+      // Pointer shortcuts own the sequence from pointerdown when a Click or
+      // Click Drag binding resolves; everything else falls through to the
+      // normal stroke / selection ingress untouched.
+      const gestureSession = pointerGestureSessionRef.current;
+      const resolution = resolvePointerShortcutGestures(event.nativeEvent);
       if (
-        event.button === 2 &&
-        (freeTransform.isActive ||
-          isSelectionContextMenuTool ||
-          isBrushQuickPanelTool ||
-          canOrbitSkysphere ||
-          colorQuickPickerGestureActive ||
-          isBrushAdjustTool)
+        gestureSession &&
+        resolution &&
+        gestureSession.begin(
+          event.nativeEvent,
+          resolution,
+          useShortcutStore.getState().clickDragThresholdPx
+        )
       ) {
         event.preventDefault();
-        rightPointerGesture.begin(event);
-        event.currentTarget.setPointerCapture(event.pointerId);
+        if (event.nativeEvent.button === 2) {
+          suppressContextMenuRef.current = true;
+        }
+        const target = event.currentTarget;
+        if (typeof target.setPointerCapture === 'function') {
+          try {
+            target.setPointerCapture(event.pointerId);
+          } catch {
+            // Pointer capture is best-effort on platform/jsdom edge cases.
+          }
+        }
         return;
       }
 
@@ -318,14 +386,8 @@ export function useCanvasUiInteractions({
       closeColorQuickPanel,
       closeSelectionContextMenu,
       closeTransformContextMenu,
-      canOrbitSkysphere,
-      currentTool,
-      freeTransform.isActive,
       handlePointerDown,
       handleTouchGesturePointerDown,
-      isBrushQuickPanelTool,
-      isSelectionContextMenuTool,
-      rightPointerGesture,
       selectionContextMenu.open,
       transformContextMenu.open,
     ]
@@ -336,14 +398,14 @@ export function useCanvasUiInteractions({
       if (handleTouchGesturePointerMove(event)) {
         return;
       }
-      if (rightPointerGesture.move(event)) {
+      if (pointerGestureSessionRef.current?.move(event.nativeEvent)) {
         event.preventDefault();
         event.stopPropagation();
         return;
       }
       handlePointerMove(event);
     },
-    [handlePointerMove, handleTouchGesturePointerMove, rightPointerGesture]
+    [handlePointerMove, handleTouchGesturePointerMove]
   );
 
   const handleCanvasPointerUp = useCallback(
@@ -351,18 +413,20 @@ export function useCanvasUiInteractions({
       if (handleTouchGesturePointerUp(event)) {
         return;
       }
-      const rightGestureOutcome = rightPointerGesture.end(event);
-      if (rightGestureOutcome !== 'none') {
+      if (pointerGestureSessionRef.current?.end(event.nativeEvent)) {
         event.preventDefault();
         event.stopPropagation();
-        if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+        if (
+          typeof event.currentTarget.hasPointerCapture === 'function' &&
+          event.currentTarget.hasPointerCapture(event.pointerId)
+        ) {
           event.currentTarget.releasePointerCapture(event.pointerId);
         }
         return;
       }
       handlePointerUp(event);
     },
-    [handlePointerUp, handleTouchGesturePointerUp, rightPointerGesture]
+    [handlePointerUp, handleTouchGesturePointerUp]
   );
 
   const handleCanvasPointerCancel = useCallback(
@@ -370,17 +434,20 @@ export function useCanvasUiInteractions({
       if (handleTouchGesturePointerCancel(event)) {
         return;
       }
-      if (rightPointerGesture.cancel(event.pointerId)) {
+      if (pointerGestureSessionRef.current?.cancel(event.pointerId, 'pointercancel')) {
         event.preventDefault();
         event.stopPropagation();
-        if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+        if (
+          typeof event.currentTarget.hasPointerCapture === 'function' &&
+          event.currentTarget.hasPointerCapture(event.pointerId)
+        ) {
           event.currentTarget.releasePointerCapture(event.pointerId);
         }
         return;
       }
       handlePointerCancel(event);
     },
-    [handlePointerCancel, handleTouchGesturePointerCancel, rightPointerGesture]
+    [handlePointerCancel, handleTouchGesturePointerCancel]
   );
 
   const handleCanvasLostPointerCapture = useCallback(
@@ -388,19 +455,19 @@ export function useCanvasUiInteractions({
       if (handleTouchGestureLostPointerCapture(event)) {
         return;
       }
-      if (rightPointerGesture.cancel(event.pointerId)) {
+      if (pointerGestureSessionRef.current?.cancel(event.pointerId, 'lostpointercapture')) {
         event.preventDefault();
         event.stopPropagation();
         return;
       }
       handlePointerCancel(event);
     },
-    [handlePointerCancel, handleTouchGestureLostPointerCapture, rightPointerGesture]
+    [handlePointerCancel, handleTouchGestureLostPointerCapture]
   );
 
   const handleCanvasContextMenu = useCallback(
     (event: React.MouseEvent<HTMLDivElement>) => {
-      if (rightPointerGesture.consumeSuppressContextMenu()) {
+      if (consumeSuppressContextMenu()) {
         event.preventDefault();
         return;
       }
@@ -409,7 +476,12 @@ export function useCanvasUiInteractions({
       }
       event.preventDefault();
     },
-    [freeTransform.isActive, isBrushQuickPanelTool, isSelectionContextMenuTool, rightPointerGesture]
+    [
+      freeTransform.isActive,
+      isBrushQuickPanelTool,
+      isSelectionContextMenuTool,
+      consumeSuppressContextMenu,
+    ]
   );
 
   const handleCanvasDoubleClick = useCallback(() => {

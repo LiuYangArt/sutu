@@ -1,9 +1,14 @@
 import type { CommandContext, CommandDefinition } from '@/commands/types';
-import { uniqueNormalizedBindings } from '@/shortcuts/binding';
+import {
+  bindingLookupKey,
+  describeShortcutBinding,
+  uniqueShortcutBindings,
+  type ShortcutBinding,
+} from '@/shortcuts/binding';
 import { detectAllShortcutConflicts } from '@/shortcuts/conflict';
 
 export interface MergedShortcutBindings {
-  bindings: Record<string, string[]>;
+  bindings: Record<string, ShortcutBinding[]>;
   diagnostics: string[];
 }
 
@@ -12,8 +17,22 @@ function intersectContexts(left: CommandContext[], right: CommandContext[]): Com
   return left.filter((context) => rightSet.has(context));
 }
 
-function sortedNormalizedDefaults(defaults: Record<string, string[]>, commandId: string): string[] {
-  return uniqueNormalizedBindings(defaults[commandId] ?? []);
+function sortedNormalizedDefaults(
+  defaults: Record<string, ShortcutBinding[]>,
+  commandId: string
+): ShortcutBinding[] {
+  return uniqueShortcutBindings(defaults[commandId] ?? []);
+}
+
+function hasBinding(bindings: ShortcutBinding[] | undefined, lookupKey: string): boolean {
+  return (bindings ?? []).some((binding) => bindingLookupKey(binding) === lookupKey);
+}
+
+function withoutBinding(
+  bindings: ShortcutBinding[] | undefined,
+  lookupKey: string
+): ShortcutBinding[] {
+  return (bindings ?? []).filter((binding) => bindingLookupKey(binding) !== lookupKey);
 }
 
 /**
@@ -30,32 +49,46 @@ function sortedNormalizedDefaults(defaults: Record<string, string[]>, commandId:
  *   binding — there is no whole-file fallback;
  * - two registry defaults owning the same binding in intersecting contexts is
  *   a registry bug and throws instead of guessing an owner.
+ *
+ * Binding identity is the stable lookup key (kind + gesture + chord): a Click
+ * and a Click Drag on the same chord are different bindings and never
+ * adjudicate against each other.
  */
 export function mergeShortcutBindingsWithDiagnostics(
-  defaults: Record<string, string[]>,
-  loaded: Record<string, string[]>,
+  defaults: Record<string, ShortcutBinding[]>,
+  loaded: Record<string, ShortcutBinding[]>,
   definitions: CommandDefinition[]
 ): MergedShortcutBindings {
   const definitionsById = new Map(definitions.map((definition) => [definition.id, definition]));
 
-  const merged: Record<string, string[]> = {};
+  const merged: Record<string, ShortcutBinding[]> = {};
   for (const definition of definitions) {
     if (!Object.prototype.hasOwnProperty.call(loaded, definition.id)) {
       merged[definition.id] = sortedNormalizedDefaults(defaults, definition.id);
       continue;
     }
-    merged[definition.id] = uniqueNormalizedBindings(loaded[definition.id] ?? []);
+    merged[definition.id] = uniqueShortcutBindings(loaded[definition.id] ?? []);
   }
 
   const diagnostics: string[] = [];
   const conflicts = detectAllShortcutConflicts(merged, definitions);
-  const conflictedBindings = [...new Set(conflicts.map((conflict) => conflict.binding))].sort();
+  const conflictedKeys = [
+    ...new Set(conflicts.map((conflict) => bindingLookupKey(conflict.binding))),
+  ].sort();
+  const conflictLabels = new Map<string, string>();
+  for (const conflict of conflicts) {
+    const key = bindingLookupKey(conflict.binding);
+    if (!conflictLabels.has(key)) {
+      conflictLabels.set(key, describeShortcutBinding(conflict.binding));
+    }
+  }
 
-  for (const binding of conflictedBindings) {
+  for (const lookupKey of conflictedKeys) {
+    const label = conflictLabels.get(lookupKey) ?? lookupKey;
     const isDefaultOwner = (commandId: string): boolean =>
-      sortedNormalizedDefaults(defaults, commandId).includes(binding);
+      hasBinding(sortedNormalizedDefaults(defaults, commandId), lookupKey);
     const contenders = Object.keys(merged)
-      .filter((commandId) => merged[commandId]?.includes(binding))
+      .filter((commandId) => hasBinding(merged[commandId], lookupKey))
       .sort((left, right) => {
         const leftDefault = isDefaultOwner(left) ? 0 : 1;
         const rightDefault = isDefaultOwner(right) ? 0 : 1;
@@ -71,7 +104,7 @@ export function mergeShortcutBindingsWithDiagnostics(
         const shared = left && right ? intersectContexts(left.contexts, right.contexts) : [];
         if (shared.length > 0) {
           throw new Error(
-            `[shortcuts] registry default binding conflict: ${binding} is owned by both ` +
+            `[shortcuts] registry default binding conflict: ${label} is owned by both ` +
               `${defaultOwners[index]} and ${defaultOwners[nextIndex]} (contexts: ${shared.join(', ')})`
           );
         }
@@ -113,7 +146,7 @@ export function mergeShortcutBindingsWithDiagnostics(
     }
 
     for (const loser of losers) {
-      merged[loser] = (merged[loser] ?? []).filter((existing) => existing !== binding);
+      merged[loser] = withoutBinding(merged[loser], lookupKey);
     }
 
     if (losers.length > 0) {
@@ -121,7 +154,7 @@ export function mergeShortcutBindingsWithDiagnostics(
         .map((winner) => `${winner} (${winnerReasons.get(winner) ?? 'unknown'})`)
         .join(', ');
       diagnostics.push(
-        `Conflict on ${binding}: contenders=[${contenders.join(', ')}], ` +
+        `Conflict on ${label}: contenders=[${contenders.join(', ')}], ` +
           `winners=[${winnerSummary}], losers=[${losers.join(', ')}], ` +
           `shared contexts=[${[...collidedContexts].sort().join(', ')}]; ` +
           'losers keep their other bindings'
@@ -134,7 +167,7 @@ export function mergeShortcutBindingsWithDiagnostics(
     const summary = remaining
       .map(
         (conflict) =>
-          `${conflict.binding} (${conflict.commandId} vs ${conflict.otherCommandId} ` +
+          `${describeShortcutBinding(conflict.binding)} (${conflict.commandId} vs ${conflict.otherCommandId} ` +
           `in ${conflict.sharedContexts.join(', ')})`
       )
       .join('; ');

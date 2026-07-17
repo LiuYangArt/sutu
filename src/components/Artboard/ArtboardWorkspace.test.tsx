@@ -507,13 +507,59 @@ describe('ArtboardWorkspace', () => {
         });
         dispatchPointerEvent(canvas, 'pointermove', {
           pointerId: 50,
-          clientX: 50,
-          clientY: 70,
+          clientX: 90,
+          clientY: 110,
         });
         dispatchPointerEvent(canvas, 'pointerup', { pointerId: 50 });
       });
       expect(setViewport).toHaveBeenCalledTimes(1);
-      expect(setViewport).toHaveBeenCalledWith({ scale: 1, offsetX: 30, offsetY: 40 });
+      expect(setViewport).toHaveBeenCalledWith({ scale: 1, offsetX: 70, offsetY: 80 });
+    });
+
+    it('does not pan or zoom while the drag stays inside the click drag threshold', () => {
+      const { setViewport } = primeStore();
+      const { container } = render(<ArtboardWorkspace />);
+      const canvas = container.querySelector('.artboard-canvas') as HTMLDivElement;
+      mockCanvasRect(canvas);
+
+      // 18x24 px is exactly 30px — still inside the default 30px threshold.
+      act(() => {
+        dispatchPointerEvent(canvas, 'pointerdown', {
+          button: 0,
+          pointerId: 58,
+          clientX: 40,
+          clientY: 60,
+          altKey: true,
+          shiftKey: true,
+        });
+        dispatchPointerEvent(canvas, 'pointermove', {
+          pointerId: 58,
+          clientX: 58,
+          clientY: 84,
+        });
+        dispatchPointerEvent(canvas, 'pointerup', { pointerId: 58 });
+      });
+      expect(setViewport).not.toHaveBeenCalled();
+
+      // 31px crosses the threshold and pans with the original down origin.
+      act(() => {
+        dispatchPointerEvent(canvas, 'pointerdown', {
+          button: 0,
+          pointerId: 59,
+          clientX: 40,
+          clientY: 60,
+          altKey: true,
+          shiftKey: true,
+        });
+        dispatchPointerEvent(canvas, 'pointermove', {
+          pointerId: 59,
+          clientX: 71,
+          clientY: 60,
+        });
+        dispatchPointerEvent(canvas, 'pointerup', { pointerId: 59 });
+      });
+      expect(setViewport).toHaveBeenCalledTimes(1);
+      expect(setViewport).toHaveBeenCalledWith({ scale: 1, offsetX: 51, offsetY: 30 });
     });
 
     it('rolls back a move-item drag on pointercancel without committing', () => {
@@ -637,7 +683,9 @@ describe('ArtboardWorkspace', () => {
       act(() => {
         const result = useShortcutStore
           .getState()
-          .setCommandBindings('artboard.panViewport', ['Ctrl+Shift+MouseLeft']);
+          .setCommandBindings('artboard.panViewport', [
+            { kind: 'pointer', chord: 'Ctrl+Shift+MouseLeft', gesture: 'clickDrag' },
+          ]);
         expect(result.ok).toBe(true);
       });
 

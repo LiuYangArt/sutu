@@ -256,3 +256,40 @@
     align-items: flex-start;
   }
 }
+
+.shortcut-keys-threshold-row {
+  align-items: center;
+  gap: 10px;
+}
+
+.shortcut-keys-threshold-slider {
+  flex: 0 0 180px;
+  accent-color: var(--primary);
+}
+
+.shortcut-keys-threshold-unit {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.shortcut-keys-ownership-note {
+  margin-top: 6px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.shortcut-gesture-select {
+  margin-left: 6px;
+  padding: 1px 4px;
+  font-size: 11px;
+  color: inherit;
+  background: color-mix(in srgb, var(--primary) 18%, transparent);
+  border: 1px solid color-mix(in srgb, var(--primary) 45%, transparent);
+  border-radius: 4px;
+}
+
+.shortcut-gesture-select:focus-visible {
+  outline: 1px solid var(--primary);
+  outline-offset: 1px;
+}

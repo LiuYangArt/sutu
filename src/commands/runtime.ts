@@ -9,11 +9,18 @@ import type {
   CommandContext,
   CommandTrigger,
 } from '@/commands/types';
-import { keyboardEventToBinding, pointerEventToBinding } from '@/shortcuts/binding';
+import {
+  bindingLookupKey,
+  keyboardEventToBinding,
+  normalizeShortcutBinding,
+  pointerEventToBinding,
+} from '@/shortcuts/binding';
 import { useShortcutStore } from '@/shortcuts/store';
 import { usePanelStore } from '@/stores/panel';
 import { useSettingsStore } from '@/stores/settings';
 import { useArtboardStore } from '@/stores/artboard';
+import { useDocumentStore } from '@/stores/document';
+import { useViewportStore } from '@/stores/viewport';
 
 const EVENT_CONSUMED_COMMAND_KEY = Symbol('sutu.shortcutConsumedCommand');
 const EVENT_CONSUMED_MARK_KEY = Symbol('sutu.shortcutConsumedMark');
@@ -26,6 +33,8 @@ type ShortcutKeyboardEvent = KeyboardEvent & {
 const CONTEXT_PRIORITY: Record<CommandContext, number> = {
   modal: 5,
   palette: 4,
+  canvas2d: 3,
+  skysphere: 3,
   panel: 3,
   artboard: 2,
   tool: 2,
@@ -78,12 +87,21 @@ function resolveActiveContexts(
   panelActive: boolean
 ): CommandContext[] {
   const isArtboardMode = useArtboardStore.getState().appMode === 'artboard-browse';
+  // canvas2d and skysphere are mutually exclusive surface contexts layered
+  // on top of `tool`, so a pointer chord + gesture may legally have one
+  // command per surface mode.
+  const isSkysphereSphere =
+    useDocumentStore.getState().metadata.documentKind === 'skysphere' &&
+    useViewportStore.getState().skysphereViewMode === 'sphere';
+  const canvasSurfaceContext: CommandContext = isSkysphereSphere ? 'skysphere' : 'canvas2d';
   if (paletteActive) return ['palette'];
   if (modalActive) return ['modal'];
   if (panelActive) {
-    return isArtboardMode ? ['panel', 'artboard', 'global'] : ['panel', 'tool', 'global'];
+    return isArtboardMode
+      ? ['panel', 'artboard', 'global']
+      : ['panel', canvasSurfaceContext, 'tool', 'global'];
   }
-  return isArtboardMode ? ['artboard', 'global'] : ['tool', 'global'];
+  return isArtboardMode ? ['artboard', 'global'] : [canvasSurfaceContext, 'tool', 'global'];
 }
 
 function buildRuntimeState(event: KeyboardEvent | PointerEvent | null): CommandRuntimeState {
@@ -255,7 +273,7 @@ export function dispatchShortcutKeyboardEvent(event: KeyboardEvent): boolean {
   const binding = keyboardEventToBinding(event);
   if (!binding) return false;
 
-  const commandIds = shortcutState.commandIdsByBinding[binding] ?? [];
+  const commandIds = shortcutState.commandIdsByBinding[`keyboard:${binding}`] ?? [];
   if (commandIds.length === 0) return false;
 
   const runtimeState = buildRuntimeState(event);
@@ -283,39 +301,84 @@ export function executeCommandById(
   return true;
 }
 
-export interface ShortcutPointerResolution {
+/**
+ * Opaque pointerdown resolution for one gesture type. The runtime state is
+ * captured at pointerdown, so context/when gates never re-run mid-sequence
+ * and command ownership cannot drift.
+ */
+export interface ResolvedPointerShortcut {
   commandId: string;
+  runtimeState: CommandRuntimeState;
+}
+
+export interface PointerShortcutGestureResolution {
+  click: ResolvedPointerShortcut | null;
+  clickDrag: ResolvedPointerShortcut | null;
+}
+
+function resolveGestureCandidate(
+  chord: string,
+  gesture: 'click' | 'clickDrag',
+  runtimeState: CommandRuntimeState
+): ResolvedPointerShortcut | null {
+  const binding = normalizeShortcutBinding(chord, gesture);
+  if (!binding) return null;
+  const commandIds =
+    useShortcutStore.getState().commandIdsByBinding[bindingLookupKey(binding)] ?? [];
+  if (commandIds.length === 0) return null;
+  const selectedCommand = pickBestCommand(commandIds, runtimeState);
+  if (!selectedCommand) return null;
+  return { commandId: selectedCommand.id, runtimeState };
 }
 
 /**
- * Resolve-only pointer shortcut dispatch.
+ * Resolve-only pointer shortcut dispatch for the Click / Click Drag model.
  *
- * Returns the command selected for this pointerdown through the exact same
- * binding lookup, context priority, and gates as keyboard dispatch. It never
- * calls `run`, never touches preventDefault/stopPropagation, and never marks
- * the event consumed — DOM side effects and drag sessions belong to the
- * caller, which must resolve each pointerdown at most once.
+ * Resolves BOTH gesture candidates for this pointerdown through the exact
+ * same binding lookup, context priority, and gates as keyboard dispatch — in
+ * a single pass. It never calls `run`, never touches
+ * preventDefault/stopPropagation, and never marks the event consumed — DOM
+ * side effects, capture, and the gesture session belong to the caller, which
+ * must resolve each pointerdown at most once and must not re-resolve on
+ * pointermove/pointerup.
+ *
+ * Returns null when neither a Click nor a Click Drag candidate exists; the
+ * caller must then let the pointer fall through untouched.
  */
-export function dispatchShortcutPointerEvent(
+export function resolvePointerShortcutGestures(
   event: PointerEvent
-): ShortcutPointerResolution | null {
+): PointerShortcutGestureResolution | null {
   if (event.type !== 'pointerdown') return null;
   if (event.isPrimary === false) return null;
 
   const shortcutState = useShortcutStore.getState();
   if (shortcutState.recording) return null;
 
-  const binding = pointerEventToBinding(event);
-  if (!binding) return null;
-
-  const commandIds = shortcutState.commandIdsByBinding[binding] ?? [];
-  if (commandIds.length === 0) return null;
+  const chord = pointerEventToBinding(event);
+  if (!chord) return null;
 
   const runtimeState = buildRuntimeState(event);
-  const selectedCommand = pickBestCommand(commandIds, runtimeState);
-  if (!selectedCommand) return null;
+  const resolution: PointerShortcutGestureResolution = {
+    click: resolveGestureCandidate(chord, 'click', runtimeState),
+    clickDrag: resolveGestureCandidate(chord, 'clickDrag', runtimeState),
+  };
+  if (!resolution.click && !resolution.clickDrag) return null;
+  return resolution;
+}
 
-  return { commandId: selectedCommand.id };
+/**
+ * Executes a command that was already resolved (and gated) at pointerdown.
+ * Used for Click execution on pointerup and for one-shot Click Drag commands
+ * at threshold crossing; no re-gating happens here.
+ */
+export function executeResolvedPointerShortcut(
+  resolution: ResolvedPointerShortcut,
+  event: PointerEvent
+): boolean {
+  const definition = getCommandDefinitionById(resolution.commandId);
+  if (!definition) return false;
+  runCommand(definition, 'pointerGesture', { ...resolution.runtimeState, event });
+  return true;
 }
 
 export function attachShortcutRuntime(): () => void {

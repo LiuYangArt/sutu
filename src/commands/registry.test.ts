@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getCommandDefinitionById, getCommandDefinitions } from './registry';
 import { registerArtboardWorkspaceActions } from '@/artboard/actionBridge';
-import { buildDefaultBindingsMap } from '@/commands/bindings/defaultBindings';
-import { normalizeBinding } from '@/shortcuts/binding';
+import {
+  buildDefaultBindingsMap,
+  normalizeDefaultBinding,
+} from '@/commands/bindings/defaultBindings';
 import { mergeShortcutBindingsWithDiagnostics } from '@/shortcuts/mergeBindings';
 import { useArtboardStore } from '@/stores/artboard';
 import {
@@ -155,8 +157,8 @@ describe('registry default bindings audit', () => {
       for (const platform of ['windows', 'mac'] as const) {
         for (const binding of definition.defaultBindings[platform]) {
           expect(
-            normalizeBinding(binding),
-            `${definition.id} ${platform} binding "${binding}" must normalize`
+            normalizeDefaultBinding(binding),
+            `${definition.id} ${platform} binding "${JSON.stringify(binding)}" must normalize`
           ).not.toBeNull();
         }
       }
@@ -246,12 +248,12 @@ describe('artboard navigation commands', () => {
     expect(pan!.visibility).toBe('user');
     expect(zoom!.visibility).toBe('user');
     expect(pan!.defaultBindings).toEqual({
-      windows: ['Alt+Shift+MouseLeft'],
-      mac: ['Alt+Shift+MouseLeft'],
+      windows: [{ pointer: 'Alt+Shift+MouseLeft', gesture: 'clickDrag' }],
+      mac: [{ pointer: 'Alt+Shift+MouseLeft', gesture: 'clickDrag' }],
     });
     expect(zoom!.defaultBindings).toEqual({
-      windows: ['Ctrl+Alt+MouseLeft'],
-      mac: ['Ctrl+Alt+MouseLeft'],
+      windows: [{ pointer: 'Ctrl+Alt+MouseLeft', gesture: 'clickDrag' }],
+      mac: [{ pointer: 'Ctrl+Alt+MouseLeft', gesture: 'clickDrag' }],
     });
     expect(pan!.run(commandRuntime)).toBeUndefined();
     expect(zoom!.run(commandRuntime)).toBeUndefined();

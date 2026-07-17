@@ -1,8 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { dispatchShortcutKeyboardEvent, dispatchShortcutPointerEvent } from '@/commands/runtime';
+import {
+  dispatchShortcutKeyboardEvent,
+  executeResolvedPointerShortcut,
+  resolvePointerShortcutGestures,
+} from '@/commands/runtime';
 import { useShortcutStore } from '@/shortcuts/store';
 import { useArtboardStore } from '@/stores/artboard';
+import { useDocumentStore } from '@/stores/document';
 import { useSettingsStore } from '@/stores/settings';
+import { useToolStore } from '@/stores/tool';
 import { useViewportStore } from '@/stores/viewport';
 
 interface PointerEventInitLike {
@@ -13,6 +19,8 @@ interface PointerEventInitLike {
   metaKey?: boolean;
   altKey?: boolean;
   shiftKey?: boolean;
+  clientX?: number;
+  clientY?: number;
   target?: EventTarget | null;
 }
 
@@ -25,6 +33,8 @@ function createPointerEvent(init: PointerEventInitLike = {}): PointerEvent {
     metaKey: init.metaKey ?? false,
     altKey: init.altKey ?? false,
     shiftKey: init.shiftKey ?? false,
+    clientX: init.clientX ?? 0,
+    clientY: init.clientY ?? 0,
     target: init.target ?? null,
     preventDefault: vi.fn(),
     stopPropagation: vi.fn(),
@@ -33,27 +43,32 @@ function createPointerEvent(init: PointerEventInitLike = {}): PointerEvent {
 
 const initialShortcutState = useShortcutStore.getState();
 const initialAppMode = useArtboardStore.getState().appMode;
+const initialToolState = useToolStore.getState();
+const initialDocumentMetadata = useDocumentStore.getState().metadata;
 
-describe('dispatchShortcutPointerEvent', () => {
+function restoreStores(): void {
+  useShortcutStore.setState({
+    bindings: initialShortcutState.defaultBindings,
+    bindingLabels: initialShortcutState.bindingLabels,
+    commandIdsByBinding: initialShortcutState.commandIdsByBinding,
+    paletteOpen: false,
+    recording: false,
+  });
+  useArtboardStore.setState({ appMode: initialAppMode, canvasEntryState: 'idle' });
+  useSettingsStore.setState({ isOpen: false });
+  useViewportStore.setState({ skysphereViewMode: 'plane' });
+  useToolStore.setState({ ...initialToolState, currentTool: 'brush' });
+  useDocumentStore.setState({ metadata: initialDocumentMetadata });
+  document.body.innerHTML = '';
+}
+
+describe('resolvePointerShortcutGestures', () => {
   beforeEach(() => {
-    useArtboardStore.setState({ appMode: 'canvas-edit' });
-    useSettingsStore.setState({ isOpen: false });
-    useViewportStore.setState({ skysphereViewMode: 'plane' });
-    document.body.innerHTML = '';
+    restoreStores();
   });
 
   afterEach(() => {
-    useShortcutStore.setState({
-      bindings: initialShortcutState.defaultBindings,
-      bindingLabels: initialShortcutState.bindingLabels,
-      commandIdsByBinding: initialShortcutState.commandIdsByBinding,
-      paletteOpen: false,
-      recording: false,
-    });
-    useArtboardStore.setState({ appMode: initialAppMode });
-    useSettingsStore.setState({ isOpen: false });
-    useViewportStore.setState({ skysphereViewMode: 'plane' });
-    document.body.innerHTML = '';
+    restoreStores();
     vi.restoreAllMocks();
   });
 
@@ -61,75 +76,118 @@ describe('dispatchShortcutPointerEvent', () => {
     useShortcutStore.setState({ commandIdsByBinding: map });
   }
 
-  it('resolves a bound pointer gesture to its command id', () => {
-    bindCommandIds({ 'Shift+MouseRight': ['color.openQuickPicker'] });
+  it('resolves a bound click gesture to its command id', () => {
+    bindCommandIds({ 'pointer:click:Shift+MouseRight': ['color.openQuickPicker'] });
 
-    const resolution = dispatchShortcutPointerEvent(
+    const resolution = resolvePointerShortcutGestures(
       createPointerEvent({ button: 2, shiftKey: true })
     );
 
-    expect(resolution).toEqual({ commandId: 'color.openQuickPicker' });
+    expect(resolution?.click?.commandId).toBe('color.openQuickPicker');
+    expect(resolution?.clickDrag).toBeNull();
+  });
+
+  it('resolves a bound click drag gesture to its command id', () => {
+    bindCommandIds({ 'pointer:clickDrag:MouseRight': ['brush.adjustParameters'] });
+
+    const resolution = resolvePointerShortcutGestures(createPointerEvent({ button: 2 }));
+
+    expect(resolution?.clickDrag?.commandId).toBe('brush.adjustParameters');
+    expect(resolution?.click).toBeNull();
+  });
+
+  it('resolves click and click drag candidates of one chord in a single pass', () => {
+    // Registry defaults: MouseRight Click opens the canvas context menu,
+    // MouseRight Click Drag adjusts brush parameters (canvas2d, brush tool).
+    const resolution = resolvePointerShortcutGestures(createPointerEvent({ button: 2 }));
+
+    expect(resolution?.click?.commandId).toBe('canvas.contextMenu');
+    expect(resolution?.clickDrag?.commandId).toBe('brush.adjustParameters');
+  });
+
+  it('shares one captured runtime state between both gesture candidates', () => {
+    const resolution = resolvePointerShortcutGestures(createPointerEvent({ button: 2 }));
+
+    expect(resolution?.click?.runtimeState).toBe(resolution?.clickDrag?.runtimeState);
+    expect(resolution?.click?.runtimeState.activeContexts).toContain('canvas2d');
+  });
+
+  it('prefers the skysphere drag command over the canvas2d one in sphere mode', () => {
+    useDocumentStore.setState({
+      metadata: { ...initialDocumentMetadata, documentKind: 'skysphere' },
+    });
+    useViewportStore.setState({ skysphereViewMode: 'sphere' });
+
+    const resolution = resolvePointerShortcutGestures(createPointerEvent({ button: 2 }));
+
+    expect(resolution?.clickDrag?.commandId).toBe('view.skysphereOrbit');
+    expect(resolution?.click?.commandId).toBe('canvas.contextMenu');
+    expect(resolution?.clickDrag?.runtimeState.activeContexts).toContain('skysphere');
+    expect(resolution?.clickDrag?.runtimeState.activeContexts).toContain('tool');
+  });
+
+  it('drops the brush adjust candidate when the tool is not brush or eraser', () => {
+    useToolStore.setState({ ...initialToolState, currentTool: 'move' });
+
+    const resolution = resolvePointerShortcutGestures(createPointerEvent({ button: 2 }));
+
+    expect(resolution?.clickDrag).toBeNull();
+    expect(resolution?.click?.commandId).toBe('canvas.contextMenu');
   });
 
   it('picks the command with the highest active context priority', () => {
     useArtboardStore.setState({ appMode: 'artboard-browse' });
-    bindCommandIds({ 'Shift+MouseRight': ['file.newArtboard', 'artboard.newCanvas'] });
+    bindCommandIds({
+      'pointer:click:Shift+MouseRight': ['file.newArtboard', 'artboard.newCanvas'],
+    });
 
-    const resolution = dispatchShortcutPointerEvent(
+    const resolution = resolvePointerShortcutGestures(
       createPointerEvent({ button: 2, shiftKey: true })
     );
 
-    expect(resolution).toEqual({ commandId: 'artboard.newCanvas' });
-  });
-
-  it('returns at most one command per pointerdown', () => {
-    bindCommandIds({ 'Shift+MouseRight': ['color.openQuickPicker', 'tool.brush'] });
-
-    const resolution = dispatchShortcutPointerEvent(
-      createPointerEvent({ button: 2, shiftKey: true })
-    );
-
-    expect(resolution).not.toBeNull();
-    expect(Object.keys(resolution!)).toEqual(['commandId']);
+    expect(resolution?.click?.commandId).toBe('artboard.newCanvas');
   });
 
   it('returns null when the command palette is active', () => {
-    bindCommandIds({ 'Shift+MouseRight': ['color.openQuickPicker'] });
+    bindCommandIds({ 'pointer:click:Shift+MouseRight': ['color.openQuickPicker'] });
     useShortcutStore.setState({ paletteOpen: true });
 
     expect(
-      dispatchShortcutPointerEvent(createPointerEvent({ button: 2, shiftKey: true }))
+      resolvePointerShortcutGestures(createPointerEvent({ button: 2, shiftKey: true }))
     ).toBeNull();
   });
 
   it('returns null when a modal is active', () => {
-    bindCommandIds({ 'Shift+MouseRight': ['color.openQuickPicker'] });
+    bindCommandIds({ 'pointer:click:Shift+MouseRight': ['color.openQuickPicker'] });
     useSettingsStore.setState({ isOpen: true });
 
     expect(
-      dispatchShortcutPointerEvent(createPointerEvent({ button: 2, shiftKey: true }))
+      resolvePointerShortcutGestures(createPointerEvent({ button: 2, shiftKey: true }))
     ).toBeNull();
   });
 
   it('returns null when the command when-gate rejects', () => {
-    bindCommandIds({ 'Shift+MouseRight': ['view.skysphereOrbit'] });
+    bindCommandIds({ 'pointer:click:Shift+MouseRight': ['view.skysphereOrbit'] });
 
     expect(
-      dispatchShortcutPointerEvent(createPointerEvent({ button: 2, shiftKey: true }))
+      resolvePointerShortcutGestures(createPointerEvent({ button: 2, shiftKey: true }))
     ).toBeNull();
   });
 
   it('shares when-gates and context priority with keyboard dispatch', () => {
     bindCommandIds({
-      F13: ['view.skysphereOrbit'],
-      'Shift+MouseRight': ['view.skysphereOrbit'],
+      'keyboard:F13': ['view.skysphereOrbit'],
+      'pointer:click:Shift+MouseRight': ['view.skysphereOrbit'],
+    });
+    useDocumentStore.setState({
+      metadata: { ...initialDocumentMetadata, documentKind: 'skysphere' },
     });
     useViewportStore.setState({ skysphereViewMode: 'sphere' });
 
-    const pointerResolution = dispatchShortcutPointerEvent(
+    const pointerResolution = resolvePointerShortcutGestures(
       createPointerEvent({ button: 2, shiftKey: true })
     );
-    expect(pointerResolution).toEqual({ commandId: 'view.skysphereOrbit' });
+    expect(pointerResolution?.click?.commandId).toBe('view.skysphereOrbit');
 
     const keyboardEvent = new KeyboardEvent('keydown', {
       code: 'F13',
@@ -140,12 +198,12 @@ describe('dispatchShortcutPointerEvent', () => {
   });
 
   it('returns null for editable targets like keyboard dispatch does', () => {
-    bindCommandIds({ 'Shift+MouseRight': ['color.openQuickPicker'] });
+    bindCommandIds({ 'pointer:click:Shift+MouseRight': ['color.openQuickPicker'] });
     const input = document.createElement('input');
     input.type = 'text';
     document.body.appendChild(input);
 
-    const resolution = dispatchShortcutPointerEvent(
+    const resolution = resolvePointerShortcutGestures(
       createPointerEvent({ button: 2, shiftKey: true, target: input })
     );
 
@@ -155,50 +213,50 @@ describe('dispatchShortcutPointerEvent', () => {
   it('returns null for unbound gestures', () => {
     bindCommandIds({});
     expect(
-      dispatchShortcutPointerEvent(createPointerEvent({ button: 0, altKey: true }))
+      resolvePointerShortcutGestures(createPointerEvent({ button: 0, altKey: true }))
     ).toBeNull();
   });
 
   it('returns null while shortcut recording is active', () => {
-    bindCommandIds({ 'Shift+MouseRight': ['color.openQuickPicker'] });
+    bindCommandIds({ 'pointer:click:Shift+MouseRight': ['color.openQuickPicker'] });
     useShortcutStore.setState({ recording: true });
 
     expect(
-      dispatchShortcutPointerEvent(createPointerEvent({ button: 2, shiftKey: true }))
+      resolvePointerShortcutGestures(createPointerEvent({ button: 2, shiftKey: true }))
     ).toBeNull();
   });
 
   it('returns null for non-pointerdown events', () => {
-    bindCommandIds({ 'Shift+MouseRight': ['color.openQuickPicker'] });
+    bindCommandIds({ 'pointer:click:Shift+MouseRight': ['color.openQuickPicker'] });
 
     expect(
-      dispatchShortcutPointerEvent(
+      resolvePointerShortcutGestures(
         createPointerEvent({ type: 'pointermove', button: 2, shiftKey: true })
       )
     ).toBeNull();
   });
 
   it('returns null for non-primary pointers', () => {
-    bindCommandIds({ 'Shift+MouseRight': ['color.openQuickPicker'] });
+    bindCommandIds({ 'pointer:click:Shift+MouseRight': ['color.openQuickPicker'] });
 
     expect(
-      dispatchShortcutPointerEvent(
+      resolvePointerShortcutGestures(
         createPointerEvent({ isPrimary: false, button: 2, shiftKey: true })
       )
     ).toBeNull();
   });
 
   it('never runs the command and never touches DOM event controls', () => {
-    bindCommandIds({ 'Shift+MouseRight': ['color.openQuickPicker'] });
+    bindCommandIds({ 'pointer:click:Shift+MouseRight': ['color.openQuickPicker'] });
     const openQuickPanel = vi.fn();
     (
       window as { __canvasOpenColorQuickPanel?: (x: number, y: number) => void }
     ).__canvasOpenColorQuickPanel = openQuickPanel;
 
     const event = createPointerEvent({ button: 2, shiftKey: true });
-    const resolution = dispatchShortcutPointerEvent(event);
+    const resolution = resolvePointerShortcutGestures(event);
 
-    expect(resolution).toEqual({ commandId: 'color.openQuickPicker' });
+    expect(resolution?.click?.commandId).toBe('color.openQuickPicker');
     expect(openQuickPanel).not.toHaveBeenCalled();
     expect(event.preventDefault).not.toHaveBeenCalled();
     expect(event.stopPropagation).not.toHaveBeenCalled();
@@ -207,7 +265,73 @@ describe('dispatchShortcutPointerEvent', () => {
   });
 });
 
-describe('dispatchShortcutPointerEvent artboard viewport commands', () => {
+describe('executeResolvedPointerShortcut', () => {
+  beforeEach(() => {
+    restoreStores();
+  });
+
+  afterEach(() => {
+    restoreStores();
+    vi.restoreAllMocks();
+  });
+
+  it('executes the resolved click command with the pointerup event', () => {
+    const openQuickPanel = vi.fn();
+    (
+      window as { __canvasOpenColorQuickPanel?: (x: number, y: number) => void }
+    ).__canvasOpenColorQuickPanel = openQuickPanel;
+
+    const resolution = resolvePointerShortcutGestures(
+      createPointerEvent({ button: 2, shiftKey: true, clientX: 10, clientY: 20 })
+    );
+    expect(resolution?.click?.commandId).toBe('color.openQuickPicker');
+
+    const executed = executeResolvedPointerShortcut(
+      resolution!.click!,
+      createPointerEvent({ type: 'pointerup', button: 2, shiftKey: true, clientX: 12, clientY: 24 })
+    );
+
+    expect(executed).toBe(true);
+    expect(openQuickPanel).toHaveBeenCalledWith(12, 24);
+
+    delete (window as { __canvasOpenColorQuickPanel?: unknown }).__canvasOpenColorQuickPanel;
+  });
+
+  it('executes without re-running the pointerdown gates', () => {
+    const openContextMenu = vi.fn();
+    (
+      window as { __canvasOpenContextMenu?: (x: number, y: number) => void }
+    ).__canvasOpenContextMenu = openContextMenu;
+
+    const resolution = resolvePointerShortcutGestures(createPointerEvent({ button: 2 }));
+    expect(resolution?.click?.commandId).toBe('canvas.contextMenu');
+
+    // A modal opening mid-sequence must not block the already-resolved Click.
+    useSettingsStore.setState({ isOpen: true });
+    expect(
+      executeResolvedPointerShortcut(
+        resolution!.click!,
+        createPointerEvent({ type: 'pointerup', button: 2, clientX: 5, clientY: 6 })
+      )
+    ).toBe(true);
+    expect(openContextMenu).toHaveBeenCalledWith(5, 6);
+
+    delete (window as { __canvasOpenContextMenu?: unknown }).__canvasOpenContextMenu;
+  });
+
+  it('returns false for an unknown command id', () => {
+    const runtimeState = resolvePointerShortcutGestures(createPointerEvent({ button: 2 }))!.click!
+      .runtimeState;
+    expect(
+      executeResolvedPointerShortcut(
+        { commandId: 'ghost.command', runtimeState },
+        createPointerEvent()
+      )
+    ).toBe(false);
+  });
+});
+
+describe('resolvePointerShortcutGestures artboard viewport commands', () => {
   beforeEach(() => {
     useArtboardStore.setState({ appMode: 'artboard-browse', canvasEntryState: 'idle' });
     useSettingsStore.setState({ isOpen: false });
@@ -215,42 +339,38 @@ describe('dispatchShortcutPointerEvent artboard viewport commands', () => {
   });
 
   afterEach(() => {
-    useShortcutStore.setState({
-      bindings: initialShortcutState.defaultBindings,
-      bindingLabels: initialShortcutState.bindingLabels,
-      commandIdsByBinding: initialShortcutState.commandIdsByBinding,
-      paletteOpen: false,
-      recording: false,
-    });
-    useArtboardStore.setState({ appMode: initialAppMode });
-    document.body.innerHTML = '';
+    restoreStores();
     vi.restoreAllMocks();
   });
 
-  it('resolves Alt+Shift+MouseLeft to artboard.panViewport with default bindings', () => {
-    const resolution = dispatchShortcutPointerEvent(
+  it('resolves Alt+Shift+MouseLeft to artboard.panViewport click drag with default bindings', () => {
+    const resolution = resolvePointerShortcutGestures(
       createPointerEvent({ button: 0, altKey: true, shiftKey: true })
     );
 
-    expect(resolution).toEqual({ commandId: 'artboard.panViewport' });
+    expect(resolution?.clickDrag?.commandId).toBe('artboard.panViewport');
+    expect(resolution?.click).toBeNull();
   });
 
-  it('resolves Ctrl+Alt+MouseLeft to artboard.zoomViewport with default bindings', () => {
-    const resolution = dispatchShortcutPointerEvent(
+  it('resolves Ctrl+Alt+MouseLeft to artboard.zoomViewport click drag with default bindings', () => {
+    const resolution = resolvePointerShortcutGestures(
       createPointerEvent({ button: 0, ctrlKey: true, altKey: true })
     );
 
-    expect(resolution).toEqual({ commandId: 'artboard.zoomViewport' });
+    expect(resolution?.clickDrag?.commandId).toBe('artboard.zoomViewport');
+    expect(resolution?.click).toBeNull();
   });
 
   it('returns null while board persistence blocks interactions', () => {
     useArtboardStore.setState({ canvasEntryState: 'persisting-board' });
 
     expect(
-      dispatchShortcutPointerEvent(createPointerEvent({ button: 0, altKey: true, shiftKey: true }))
+      resolvePointerShortcutGestures(
+        createPointerEvent({ button: 0, altKey: true, shiftKey: true })
+      )
     ).toBeNull();
     expect(
-      dispatchShortcutPointerEvent(createPointerEvent({ button: 0, ctrlKey: true, altKey: true }))
+      resolvePointerShortcutGestures(createPointerEvent({ button: 0, ctrlKey: true, altKey: true }))
     ).toBeNull();
   });
 
@@ -258,7 +378,9 @@ describe('dispatchShortcutPointerEvent artboard viewport commands', () => {
     useArtboardStore.setState({ appMode: 'canvas-edit' });
 
     expect(
-      dispatchShortcutPointerEvent(createPointerEvent({ button: 0, altKey: true, shiftKey: true }))
+      resolvePointerShortcutGestures(
+        createPointerEvent({ button: 0, altKey: true, shiftKey: true })
+      )
     ).toBeNull();
   });
 });

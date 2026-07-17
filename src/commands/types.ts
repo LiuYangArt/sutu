@@ -1,4 +1,24 @@
-export type CommandContext = 'global' | 'tool' | 'panel' | 'modal' | 'palette' | 'artboard';
+export type CommandContext =
+  | 'global'
+  | 'tool'
+  | 'panel'
+  | 'modal'
+  | 'palette'
+  | 'artboard'
+  // Mutually exclusive canvas-surface contexts: exactly one of them is active
+  // alongside `tool`, so commands may share one pointer chord + gesture across
+  // the 2D canvas and the skysphere sphere mode without conflicting.
+  | 'canvas2d'
+  | 'skysphere';
+
+export type PointerGestureType = 'click' | 'clickDrag';
+
+/**
+ * Registry default binding entry. Plain strings normalize to a keyboard
+ * binding (or a `click` pointer binding for mouse chords); use the object
+ * form to give a pointer default an explicit gesture type.
+ */
+export type DefaultBinding = string | { pointer: string; gesture: PointerGestureType };
 
 export type RepeatPolicy = 'allow' | 'blockOnRepeat';
 export type EditablePolicy = 'blockInEditable' | 'allowInEditable' | 'onlyInEditable';
@@ -42,8 +62,8 @@ export interface CommandDefinition {
   contexts: CommandContext[];
   visibility: Visibility;
   defaultBindings: {
-    windows: string[];
-    mac: string[];
+    windows: DefaultBinding[];
+    mac: DefaultBinding[];
   };
   repeatPolicy?: RepeatPolicy;
   editablePolicy?: EditablePolicy;

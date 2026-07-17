@@ -282,7 +282,13 @@ export class ArtboardDragSessionManager {
   }
 
   handlePointerCancel(event: PointerEvent): void {
-    const interaction = this.takeInteraction(event.pointerId);
+    this.cancelPointer(event.pointerId);
+  }
+
+  /** Rolls back the session owned by this pointer, if any (pointercancel /
+   * unexpected capture loss / window blur / gesture adapter cancel). */
+  cancelPointer(pointerId: number): void {
+    const interaction = this.takeInteraction(pointerId);
     if (!interaction) return;
     this.releasePointerCapture(interaction.pointerId);
     this.rollback(interaction);

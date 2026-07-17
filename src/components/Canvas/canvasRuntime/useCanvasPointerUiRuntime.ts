@@ -21,7 +21,6 @@ interface UseCanvasPointerUiRuntimeParams {
   freeTransform: FreeTransformUiModel;
   isBrushQuickPanelTool: boolean;
   isSelectionContextMenuTool: boolean;
-  canOrbitSkysphere: boolean;
   handlePointerDown: React.PointerEventHandler<HTMLDivElement>;
   handlePointerMove: React.PointerEventHandler<HTMLDivElement>;
   handlePointerUp: React.PointerEventHandler<HTMLDivElement>;
@@ -38,7 +37,6 @@ export function useCanvasPointerUiRuntime({
   freeTransform,
   isBrushQuickPanelTool,
   isSelectionContextMenuTool,
-  canOrbitSkysphere,
   handlePointerDown,
   handlePointerMove,
   handlePointerUp,
@@ -100,7 +98,6 @@ export function useCanvasPointerUiRuntime({
     freeTransform,
     isBrushQuickPanelTool,
     isSelectionContextMenuTool,
-    canOrbitSkysphere,
     handlePointerDown,
     handlePointerMove,
     handlePointerUp,

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/i18n', () => ({
@@ -17,6 +17,7 @@ function restoreShortcutStore(): void {
     bindings: initialShortcutState.defaultBindings,
     bindingLabels: initialShortcutState.bindingLabels,
     commandIdsByBinding: initialShortcutState.commandIdsByBinding,
+    clickDragThresholdPx: 30,
     paletteOpen: false,
     recording: false,
   });
@@ -33,7 +34,7 @@ function getRow(container: HTMLElement, commandId: string): HTMLElement {
 
 function chipTexts(row: HTMLElement): string[] {
   return Array.from(row.querySelectorAll('.shortcut-chip')).map(
-    (chip) => chip.textContent?.replace('×', '').trim() ?? ''
+    (chip) => chip.childNodes[0]?.textContent?.trim() ?? ''
   );
 }
 
@@ -67,7 +68,7 @@ describe('ShortcutKeysSettings pointer recording', () => {
     vi.restoreAllMocks();
   });
 
-  it('records a pointer binding in append mode and saves it', () => {
+  it('records a pointer binding in append mode and saves it as a click', () => {
     const { container } = render(<ShortcutKeysSettings />);
     const row = getRow(container, 'tool.brush');
     fireEvent.click(within(row).getByText('shortcutKeys.edit'));
@@ -76,12 +77,12 @@ describe('ShortcutKeysSettings pointer recording', () => {
     const table = container.querySelector('.shortcut-keys-table') as HTMLElement;
     fireEvent(table, createPointerDown({ button: 2, altKey: true, shiftKey: true }));
 
-    expect(chipTexts(row)).toEqual(['B', 'Alt+Shift+MouseRight']);
+    expect(chipTexts(row)).toEqual(['B', 'Alt+Shift+Mouse Right · shortcutKeys.gesture.click']);
 
     fireEvent.click(within(row).getByLabelText('common.apply'));
     expect(useShortcutStore.getState().bindings['tool.brush']).toEqual([
-      'B',
-      'Alt+Shift+MouseRight',
+      { kind: 'keyboard', chord: 'B' },
+      { kind: 'pointer', chord: 'Alt+Shift+MouseRight', gesture: 'click' },
     ]);
   });
 
@@ -96,7 +97,49 @@ describe('ShortcutKeysSettings pointer recording', () => {
     const table = container.querySelector('.shortcut-keys-table') as HTMLElement;
     fireEvent(table, createPointerDown({ button: 0, altKey: true, shiftKey: true }));
 
-    expect(chipTexts(row)).toEqual(['Alt+Shift+MouseLeft']);
+    expect(chipTexts(row)).toEqual(['Alt+Shift+Mouse Left · shortcutKeys.gesture.click']);
+  });
+
+  it('keeps the replaced pointer binding gesture type during replace capture', () => {
+    const { container } = render(<ShortcutKeysSettings />);
+    const row = getRow(container, 'artboard.panViewport');
+    fireEvent.click(within(row).getByText('shortcutKeys.edit'));
+
+    // The default is a Click Drag binding; replacing the chord must keep it.
+    expect(chipTexts(row)).toEqual(['Alt+Shift+Mouse Left · shortcutKeys.gesture.clickDrag']);
+    fireEvent.doubleClick(
+      within(row).getByText('Alt+Shift+Mouse Left · shortcutKeys.gesture.clickDrag')
+    );
+
+    const table = container.querySelector('.shortcut-keys-table') as HTMLElement;
+    fireEvent(table, createPointerDown({ button: 2, ctrlKey: true }));
+
+    expect(chipTexts(row)).toEqual(['Ctrl+Mouse Right · shortcutKeys.gesture.clickDrag']);
+  });
+
+  it('switches a pointer chip between click and click drag via the selector', () => {
+    const { container } = render(<ShortcutKeysSettings />);
+    const row = getRow(container, 'artboard.panViewport');
+    fireEvent.click(within(row).getByText('shortcutKeys.edit'));
+
+    const selector = within(row).getByLabelText('shortcutKeys.gesture.label');
+    expect((selector as HTMLSelectElement).value).toBe('clickDrag');
+    fireEvent.change(selector, { target: { value: 'click' } });
+
+    expect(chipTexts(row)).toEqual(['Alt+Shift+Mouse Left · shortcutKeys.gesture.click']);
+
+    fireEvent.click(within(row).getByLabelText('common.apply'));
+    expect(useShortcutStore.getState().bindings['artboard.panViewport']).toEqual([
+      { kind: 'pointer', chord: 'Alt+Shift+MouseLeft', gesture: 'click' },
+    ]);
+  });
+
+  it('does not offer a gesture selector for keyboard chips', () => {
+    const { container } = render(<ShortcutKeysSettings />);
+    const row = getRow(container, 'tool.brush');
+    fireEvent.click(within(row).getByText('shortcutKeys.edit'));
+
+    expect(within(row).queryByLabelText('shortcutKeys.gesture.label')).toBeNull();
   });
 
   it('keeps recording after ignoring middle-button and non-primary presses', () => {
@@ -113,7 +156,7 @@ describe('ShortcutKeysSettings pointer recording', () => {
     expect(row.textContent).toContain('shortcutKeys.captureHint.append');
 
     fireEvent(table, createPointerDown({ button: 2, shiftKey: true }));
-    expect(chipTexts(row)).toEqual(['B', 'Shift+MouseRight']);
+    expect(chipTexts(row)).toEqual(['B', 'Shift+Mouse Right · shortcutKeys.gesture.click']);
   });
 
   it('lets interactive controls work during capture instead of recording them', () => {
@@ -126,7 +169,9 @@ describe('ShortcutKeysSettings pointer recording', () => {
     fireEvent(cancelButton, createPointerDown({ button: 0 }));
     fireEvent.click(cancelButton);
 
-    expect(useShortcutStore.getState().bindings['tool.brush']).toEqual(['B']);
+    expect(useShortcutStore.getState().bindings['tool.brush']).toEqual([
+      { kind: 'keyboard', chord: 'B' },
+    ]);
     expect(within(row).queryByLabelText('common.cancel')).toBeNull();
     expect(chipTexts(row)).toEqual(['B']);
   });
@@ -154,5 +199,60 @@ describe('ShortcutKeysSettings pointer recording', () => {
 
     expect(row.textContent).toContain('shortcutKeys.editHint');
     expect(chipTexts(row)).toEqual(['B']);
+  });
+});
+
+describe('ShortcutKeysSettings click drag threshold', () => {
+  beforeEach(() => {
+    restoreShortcutStore();
+  });
+
+  afterEach(() => {
+    cleanup();
+    restoreShortcutStore();
+    vi.restoreAllMocks();
+  });
+
+  it('updates the threshold immediately from the slider', () => {
+    const { container } = render(<ShortcutKeysSettings />);
+    const slider = container.querySelector('.shortcut-keys-threshold-slider') as HTMLInputElement;
+
+    expect(slider.value).toBe('30');
+    fireEvent.change(slider, { target: { value: '45' } });
+
+    expect(useShortcutStore.getState().clickDragThresholdPx).toBe(45);
+  });
+
+  it('commits the trailing number input with the same clamp semantics', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const { container } = render(<ShortcutKeysSettings />);
+    const numberInput = container.querySelector(
+      '.shortcut-keys-threshold-row .settings-number-input'
+    ) as HTMLInputElement;
+
+    fireEvent.change(numberInput, { target: { value: '80' } });
+    fireEvent.blur(numberInput);
+    expect(useShortcutStore.getState().clickDragThresholdPx).toBe(80);
+
+    fireEvent.change(numberInput, { target: { value: '500' } });
+    fireEvent.keyDown(numberInput, { key: 'Enter' });
+    expect(useShortcutStore.getState().clickDragThresholdPx).toBe(100);
+    expect(numberInput.value).toBe('100');
+  });
+
+  it('restores the threshold on Reset All but not on single-command reset', () => {
+    const { container } = render(<ShortcutKeysSettings />);
+    const slider = container.querySelector('.shortcut-keys-threshold-slider') as HTMLInputElement;
+    fireEvent.change(slider, { target: { value: '55' } });
+    expect(useShortcutStore.getState().clickDragThresholdPx).toBe(55);
+
+    act(() => {
+      useShortcutStore.getState().resetCommandBindings('tool.brush');
+    });
+    expect(useShortcutStore.getState().clickDragThresholdPx).toBe(55);
+
+    fireEvent.click(within(container).getByText('shortcutKeys.resetAll'));
+    expect(useShortcutStore.getState().clickDragThresholdPx).toBe(30);
+    expect(slider.value).toBe('30');
   });
 });

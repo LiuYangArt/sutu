@@ -1,11 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Download, RotateCcw, Upload, Plus, Check, X, Redo2 } from 'lucide-react';
 import {
+  bindingLookupKey,
+  formatShortcutBindingForDisplay,
   keyboardEventToBinding,
   pointerEventToBinding,
-  uniqueNormalizedBindings,
+  uniqueShortcutBindings,
+  type PointerGestureDisplayLabels,
+  type ShortcutBinding,
 } from '@/shortcuts/binding';
+import type { PointerGestureType } from '@/commands/types';
 import { useShortcutStore } from '@/shortcuts/store';
+import { CLICK_DRAG_THRESHOLD_MAX_PX, CLICK_DRAG_THRESHOLD_MIN_PX } from '@/shortcuts/schema';
 import { useI18n } from '@/i18n';
 import { save, writeTextFile } from '@/platform/adapter';
 import { detectConflictsForCommand, type ShortcutConflict } from '@/shortcuts/conflict';
@@ -37,11 +43,14 @@ const EDIT_ICON_PROPS = {
 
 function formatConflictMessage(
   conflicts: ShortcutConflict[],
-  resolveTitle: (commandId: string) => string
+  resolveTitle: (commandId: string) => string,
+  formatBinding: (binding: ShortcutBinding) => string
 ): string {
   if (conflicts.length === 0) return '';
   const list = conflicts
-    .map((conflict) => `${conflict.binding} -> ${resolveTitle(conflict.otherCommandId)}`)
+    .map(
+      (conflict) => `${formatBinding(conflict.binding)} -> ${resolveTitle(conflict.otherCommandId)}`
+    )
     .join('; ');
   return list;
 }
@@ -50,6 +59,9 @@ export function ShortcutKeysSettings(): JSX.Element {
   const { t } = useI18n();
   const commandDefinitions = useShortcutStore((state) => state.commandDefinitions);
   const bindings = useShortcutStore((state) => state.bindings);
+  const platform = useShortcutStore((state) => state.platform);
+  const clickDragThresholdPx = useShortcutStore((state) => state.clickDragThresholdPx);
+  const setClickDragThresholdPx = useShortcutStore((state) => state.setClickDragThresholdPx);
   const setCommandBindings = useShortcutStore((state) => state.setCommandBindings);
   const resetCommandBindings = useShortcutStore((state) => state.resetCommandBindings);
   const resetAllBindings = useShortcutStore((state) => state.resetAllBindings);
@@ -59,11 +71,27 @@ export function ShortcutKeysSettings(): JSX.Element {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [query, setQuery] = useState('');
   const [activeCommandId, setActiveCommandId] = useState<string | null>(null);
-  const [draftBindings, setDraftBindings] = useState<string[]>([]);
+  const [draftBindings, setDraftBindings] = useState<ShortcutBinding[]>([]);
   const [captureMode, setCaptureMode] = useState<'replace' | 'append' | null>(null);
+  const [replaceSourceBinding, setReplaceSourceBinding] = useState<ShortcutBinding | null>(null);
+  const [thresholdDraft, setThresholdDraft] = useState<string | null>(null);
   const [statusText, setStatusText] = useState('');
   const [globalErrorText, setGlobalErrorText] = useState('');
   const [rowInlineErrorText, setRowInlineErrorText] = useState('');
+
+  const gestureLabels = useMemo<PointerGestureDisplayLabels>(
+    () => ({
+      click: t('shortcutKeys.gesture.click'),
+      clickDrag: t('shortcutKeys.gesture.clickDrag'),
+    }),
+    [t]
+  );
+
+  const formatBinding = useCallback(
+    (binding: ShortcutBinding): string =>
+      formatShortcutBindingForDisplay(binding, platform, gestureLabels),
+    [platform, gestureLabels]
+  );
 
   const commandDefinitionsById = useMemo(
     () => new Map(commandDefinitions.map((definition) => [definition.id, definition])),
@@ -139,7 +167,7 @@ export function ShortcutKeysSettings(): JSX.Element {
 
   const liveConflictText = useMemo(() => {
     if (!activeCommandId) return '';
-    const normalizedDraft = uniqueNormalizedBindings(draftBindings);
+    const normalizedDraft = uniqueShortcutBindings(draftBindings);
     const candidateBindings = {
       ...bindings,
       [activeCommandId]: normalizedDraft,
@@ -150,8 +178,15 @@ export function ShortcutKeysSettings(): JSX.Element {
       candidateBindings,
       commandDefinitionsById
     );
-    return formatConflictMessage(conflicts, resolveCommandTitle);
-  }, [activeCommandId, draftBindings, bindings, commandDefinitionsById, resolveCommandTitle]);
+    return formatConflictMessage(conflicts, resolveCommandTitle, formatBinding);
+  }, [
+    activeCommandId,
+    draftBindings,
+    bindings,
+    commandDefinitionsById,
+    resolveCommandTitle,
+    formatBinding,
+  ]);
 
   useEffect(() => {
     setRowInlineErrorText('');
@@ -185,12 +220,13 @@ export function ShortcutKeysSettings(): JSX.Element {
         return;
       }
 
-      const binding = keyboardEventToBinding(event);
-      if (!binding) return;
+      const chord = keyboardEventToBinding(event);
+      if (!chord) return;
+      const binding: ShortcutBinding = { kind: 'keyboard', chord };
       if (captureMode === 'replace') {
         setDraftBindings([binding]);
       } else {
-        setDraftBindings((prev) => uniqueNormalizedBindings([...prev, binding]));
+        setDraftBindings((prev) => uniqueShortcutBindings([...prev, binding]));
       }
       setCaptureMode(null);
     };
@@ -210,12 +246,20 @@ export function ShortcutKeysSettings(): JSX.Element {
       if (event.isPrimary === false) return;
       if (event.button !== 0 && event.button !== 2) return;
 
-      const binding = pointerEventToBinding(event);
-      if (!binding) return;
+      const chord = pointerEventToBinding(event);
+      if (!chord) return;
+      // Recording only captures the chord; the event type stays an explicit
+      // choice — replacing keeps the replaced chip's gesture, anything else
+      // defaults to Click.
+      const gesture: PointerGestureType =
+        captureMode === 'replace' && replaceSourceBinding?.kind === 'pointer'
+          ? replaceSourceBinding.gesture
+          : 'click';
+      const binding: ShortcutBinding = { kind: 'pointer', chord, gesture };
       if (captureMode === 'replace') {
         setDraftBindings([binding]);
       } else {
-        setDraftBindings((prev) => uniqueNormalizedBindings([...prev, binding]));
+        setDraftBindings((prev) => uniqueShortcutBindings([...prev, binding]));
       }
       setCaptureMode(null);
     };
@@ -226,12 +270,13 @@ export function ShortcutKeysSettings(): JSX.Element {
       window.removeEventListener('keydown', handleCapture, { capture: true });
       window.removeEventListener('pointerdown', handlePointerCapture, { capture: true });
     };
-  }, [activeCommandId, captureMode]);
+  }, [activeCommandId, captureMode, replaceSourceBinding]);
 
   const startEditing = (commandId: string): void => {
     setActiveCommandId(commandId);
     setDraftBindings(bindings[commandId] ?? []);
     setCaptureMode(null);
+    setReplaceSourceBinding(null);
     setGlobalErrorText('');
     setRowInlineErrorText('');
     setStatusText('');
@@ -241,7 +286,32 @@ export function ShortcutKeysSettings(): JSX.Element {
     setActiveCommandId(null);
     setDraftBindings([]);
     setCaptureMode(null);
+    setReplaceSourceBinding(null);
     setRowInlineErrorText('');
+  };
+
+  const startReplaceCapture = (binding: ShortcutBinding): void => {
+    setRowInlineErrorText('');
+    setReplaceSourceBinding(binding);
+    setCaptureMode('replace');
+  };
+
+  const updateDraftGesture = (index: number, gesture: PointerGestureType): void => {
+    setRowInlineErrorText('');
+    setDraftBindings((prev) =>
+      prev.map((binding, bindingIndex) =>
+        bindingIndex === index && binding.kind === 'pointer' ? { ...binding, gesture } : binding
+      )
+    );
+  };
+
+  const commitThresholdDraft = (): void => {
+    if (thresholdDraft === null) return;
+    const parsed = Number(thresholdDraft);
+    if (thresholdDraft.trim() !== '' && Number.isFinite(parsed)) {
+      setClickDragThresholdPx(parsed);
+    }
+    setThresholdDraft(null);
   };
 
   const handleSave = (): void => {
@@ -339,7 +409,9 @@ export function ShortcutKeysSettings(): JSX.Element {
       if (!result.ok) {
         setStatusText('');
         if (result.conflicts) {
-          setGlobalErrorText(formatConflictMessage(result.conflicts, resolveCommandTitle));
+          setGlobalErrorText(
+            formatConflictMessage(result.conflicts, resolveCommandTitle, formatBinding)
+          );
         } else {
           setGlobalErrorText(result.error ?? t('shortcutKeys.error.importFailed'));
         }
@@ -359,6 +431,43 @@ export function ShortcutKeysSettings(): JSX.Element {
   return (
     <div className="settings-content shortcut-keys-settings">
       <h3 className="settings-section-title">{t('settings.tab.shortcutKeys')}</h3>
+
+      <div className="settings-section">
+        <label className="settings-label">{t('shortcutKeys.clickDragThreshold')}</label>
+        <div className="settings-row shortcut-keys-threshold-row">
+          <span className="settings-description">
+            {t('shortcutKeys.clickDragThresholdDescription')}
+          </span>
+          <input
+            type="range"
+            className="shortcut-keys-threshold-slider"
+            min={CLICK_DRAG_THRESHOLD_MIN_PX}
+            max={CLICK_DRAG_THRESHOLD_MAX_PX}
+            step={1}
+            value={clickDragThresholdPx}
+            onChange={(event) => setClickDragThresholdPx(Number(event.target.value))}
+            aria-label={t('shortcutKeys.clickDragThreshold')}
+          />
+          <input
+            type="number"
+            className="settings-number-input"
+            min={CLICK_DRAG_THRESHOLD_MIN_PX}
+            max={CLICK_DRAG_THRESHOLD_MAX_PX}
+            step={1}
+            value={thresholdDraft ?? clickDragThresholdPx}
+            onChange={(event) => setThresholdDraft(event.target.value)}
+            onBlur={commitThresholdDraft}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                commitThresholdDraft();
+              }
+            }}
+            aria-label={t('shortcutKeys.clickDragThreshold')}
+          />
+          <span className="shortcut-keys-threshold-unit">px</span>
+        </div>
+        <div className="shortcut-keys-ownership-note">{t('shortcutKeys.pointerOwnershipNote')}</div>
+      </div>
 
       <div className="settings-section">
         <label className="settings-label">{t('shortcutKeys.title')}</label>
@@ -428,9 +537,9 @@ export function ShortcutKeysSettings(): JSX.Element {
                         {currentBindings.length === 0 ? (
                           <span className="shortcut-keys-empty">{t('shortcutKeys.unbound')}</span>
                         ) : (
-                          currentBindings.map((binding) => (
+                          currentBindings.map((binding, bindingIndex) => (
                             <span
-                              key={binding}
+                              key={bindingLookupKey(binding)}
                               className={[
                                 'shortcut-chip',
                                 editing ? 'shortcut-chip-editable' : '',
@@ -442,18 +551,40 @@ export function ShortcutKeysSettings(): JSX.Element {
                                 .join(' ')}
                               onDoubleClick={() => {
                                 if (!editing) return;
-                                setRowInlineErrorText('');
-                                setCaptureMode('replace');
+                                startReplaceCapture(binding);
                               }}
                               title={editing ? t('shortcutKeys.doubleClickToReplace') : undefined}
                             >
-                              {binding}
+                              {formatBinding(binding)}
+                              {editing && binding.kind === 'pointer' && (
+                                <select
+                                  className="shortcut-gesture-select"
+                                  value={binding.gesture}
+                                  aria-label={t('shortcutKeys.gesture.label')}
+                                  onClick={(event) => event.stopPropagation()}
+                                  onDoubleClick={(event) => event.stopPropagation()}
+                                  onChange={(event) =>
+                                    updateDraftGesture(
+                                      bindingIndex,
+                                      event.target.value as PointerGestureType
+                                    )
+                                  }
+                                >
+                                  <option value="click">{t('shortcutKeys.gesture.click')}</option>
+                                  <option value="clickDrag">
+                                    {t('shortcutKeys.gesture.clickDrag')}
+                                  </option>
+                                </select>
+                              )}
                               {editing && (
                                 <button
                                   onClick={(event) => {
                                     event.stopPropagation();
                                     setDraftBindings((prev) =>
-                                      prev.filter((value) => value !== binding)
+                                      prev.filter(
+                                        (value) =>
+                                          bindingLookupKey(value) !== bindingLookupKey(binding)
+                                      )
                                     );
                                   }}
                                   title={t('common.close')}

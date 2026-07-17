@@ -5,9 +5,11 @@ import { getCommandDefinitions } from '@/commands/registry';
 import type { CommandDefinition, ShortcutPlatform } from '@/commands/types';
 import { detectPlatformKind } from '@/utils/platform';
 import {
-  formatBindingsForDisplay,
-  normalizeBinding,
-  uniqueNormalizedBindings,
+  bindingLookupKey,
+  formatShortcutBindingsForDisplay,
+  uniqueShortcutBindings,
+  type PointerGestureDisplayLabels,
+  type ShortcutBinding,
 } from '@/shortcuts/binding';
 import {
   detectAllShortcutConflicts,
@@ -16,7 +18,13 @@ import {
 } from '@/shortcuts/conflict';
 import { mergeShortcutBindingsWithDiagnostics } from '@/shortcuts/mergeBindings';
 import { loadShortcutsFile, saveShortcutsFile } from '@/shortcuts/persistence';
-import { createShortcutsFile, parseShortcutsFile } from '@/shortcuts/schema';
+import {
+  CLICK_DRAG_THRESHOLD_DEFAULT_PX,
+  createShortcutsFile,
+  parseShortcutsFile,
+  sanitizeClickDragThresholdPx,
+} from '@/shortcuts/schema';
+import { useI18nStore } from '@/stores/i18n';
 
 interface SetCommandBindingsResult {
   ok: boolean;
@@ -33,10 +41,11 @@ interface ImportBindingsResult {
 interface ShortcutStoreState {
   platform: ShortcutPlatform;
   commandDefinitions: CommandDefinition[];
-  defaultBindings: Record<string, string[]>;
-  bindings: Record<string, string[]>;
+  defaultBindings: Record<string, ShortcutBinding[]>;
+  bindings: Record<string, ShortcutBinding[]>;
   bindingLabels: Record<string, string>;
   commandIdsByBinding: Record<string, string[]>;
+  clickDragThresholdPx: number;
   paletteOpen: boolean;
   recording: boolean;
   initialized: boolean;
@@ -45,13 +54,14 @@ interface ShortcutStoreState {
   initialize: () => Promise<void>;
   setPaletteOpen: (open: boolean) => void;
   setRecording: (recording: boolean) => void;
-  setCommandBindings: (commandId: string, bindings: string[]) => SetCommandBindingsResult;
+  setCommandBindings: (commandId: string, bindings: ShortcutBinding[]) => SetCommandBindingsResult;
+  setClickDragThresholdPx: (thresholdPx: number) => void;
   resetCommandBindings: (commandId: string) => void;
   resetAllBindings: () => void;
   importBindingsFromJson: (rawText: string) => ImportBindingsResult;
   exportBindingsToJson: () => string;
-  getBindingsForCommand: (commandId: string) => string[];
-  getCommandIdsForBinding: (binding: string) => string[];
+  getBindingsForCommand: (commandId: string) => ShortcutBinding[];
+  getCommandIdsForBinding: (binding: ShortcutBinding) => string[];
 }
 
 const commandDefinitions = getCommandDefinitions();
@@ -66,11 +76,19 @@ function resolveShortcutPlatform(): ShortcutPlatform {
   return 'windows';
 }
 
+function gestureDisplayLabels(): PointerGestureDisplayLabels {
+  const translate = useI18nStore.getState().translate;
+  return {
+    click: translate('shortcutKeys.gesture.click'),
+    clickDrag: translate('shortcutKeys.gesture.clickDrag'),
+  };
+}
+
 function mergeKnownBindings(
-  defaults: Record<string, string[]>,
-  loaded: Record<string, string[]>
-): Record<string, string[]> {
-  const next: Record<string, string[]> = {};
+  defaults: Record<string, ShortcutBinding[]>,
+  loaded: Record<string, ShortcutBinding[]>
+): Record<string, ShortcutBinding[]> {
+  const next: Record<string, ShortcutBinding[]> = {};
   for (const [commandId, defaultBindings] of Object.entries(defaults)) {
     if (!knownCommandIds.has(commandId)) continue;
     if (!Object.prototype.hasOwnProperty.call(loaded, commandId)) {
@@ -78,37 +96,45 @@ function mergeKnownBindings(
       continue;
     }
     const candidate = loaded[commandId];
-    next[commandId] = uniqueNormalizedBindings(candidate ?? []);
+    next[commandId] = uniqueShortcutBindings(candidate ?? []);
   }
   return next;
 }
 
 function buildBindingLabels(
-  bindings: Record<string, string[]>,
+  bindings: Record<string, ShortcutBinding[]>,
   platform: ShortcutPlatform
 ): Record<string, string> {
   const labels: Record<string, string> = {};
+  const gestureLabels = gestureDisplayLabels();
   for (const definition of commandDefinitions) {
-    labels[definition.id] = formatBindingsForDisplay(bindings[definition.id] ?? [], platform);
+    labels[definition.id] = formatShortcutBindingsForDisplay(
+      bindings[definition.id] ?? [],
+      platform,
+      gestureLabels
+    );
   }
   return labels;
 }
 
-function buildCommandIdsByBinding(bindings: Record<string, string[]>): Record<string, string[]> {
+function buildCommandIdsByBinding(
+  bindings: Record<string, ShortcutBinding[]>
+): Record<string, string[]> {
   const next: Record<string, string[]> = {};
   for (const definition of commandDefinitions) {
     const commandId = definition.id;
-    const list = uniqueNormalizedBindings(bindings[commandId] ?? []);
+    const list = uniqueShortcutBindings(bindings[commandId] ?? []);
     for (const binding of list) {
-      if (!next[binding]) next[binding] = [];
-      next[binding].push(commandId);
+      const key = bindingLookupKey(binding);
+      if (!next[key]) next[key] = [];
+      next[key].push(commandId);
     }
   }
   return next;
 }
 
 function buildDerivedState(
-  bindings: Record<string, string[]>,
+  bindings: Record<string, ShortcutBinding[]>,
   platform: ShortcutPlatform
 ): Pick<ShortcutStoreState, 'bindingLabels' | 'commandIdsByBinding'> {
   return {
@@ -124,8 +150,11 @@ function logWarnings(warnings: string[]): void {
   }
 }
 
-async function persistShortcuts(bindings: Record<string, string[]>): Promise<void> {
-  await saveShortcutsFile(createShortcutsFile(bindings));
+async function persistShortcuts(
+  bindings: Record<string, ShortcutBinding[]>,
+  clickDragThresholdPx: number
+): Promise<void> {
+  await saveShortcutsFile(createShortcutsFile(bindings, clickDragThresholdPx));
 }
 
 const platform = resolveShortcutPlatform();
@@ -139,6 +168,7 @@ export const useShortcutStore = create<ShortcutStoreState>((set, get) => ({
   bindings: defaultBindings,
   bindingLabels: initialDerived.bindingLabels,
   commandIdsByBinding: initialDerived.commandIdsByBinding,
+  clickDragThresholdPx: CLICK_DRAG_THRESHOLD_DEFAULT_PX,
   paletteOpen: false,
   recording: false,
   initialized: false,
@@ -154,6 +184,7 @@ export const useShortcutStore = create<ShortcutStoreState>((set, get) => ({
     logWarnings(loaded.warnings);
 
     let nextBindings = state.defaultBindings;
+    let nextThreshold = state.clickDragThresholdPx;
 
     if (loaded.file) {
       // Conflicts are adjudicated per binding inside the merge helper; a
@@ -166,6 +197,7 @@ export const useShortcutStore = create<ShortcutStoreState>((set, get) => ({
       );
       logWarnings(merged.diagnostics);
       nextBindings = merged.bindings;
+      nextThreshold = loaded.file.settings.clickDragThresholdPx;
     }
 
     const derived = buildDerivedState(nextBindings, state.platform);
@@ -173,6 +205,7 @@ export const useShortcutStore = create<ShortcutStoreState>((set, get) => ({
       bindings: nextBindings,
       bindingLabels: derived.bindingLabels,
       commandIdsByBinding: derived.commandIdsByBinding,
+      clickDragThresholdPx: nextThreshold,
       initialized: true,
       loading: false,
       loadError: null,
@@ -194,7 +227,7 @@ export const useShortcutStore = create<ShortcutStoreState>((set, get) => ({
       return { ok: false, error: `Unknown command id: ${commandId}` };
     }
 
-    const normalized = uniqueNormalizedBindings(nextBindings);
+    const normalized = uniqueShortcutBindings(nextBindings);
     const candidateBindings = {
       ...state.bindings,
       [commandId]: normalized,
@@ -215,8 +248,18 @@ export const useShortcutStore = create<ShortcutStoreState>((set, get) => ({
       bindingLabels: derived.bindingLabels,
       commandIdsByBinding: derived.commandIdsByBinding,
     });
-    void persistShortcuts(candidateBindings);
+    void persistShortcuts(candidateBindings, state.clickDragThresholdPx);
     return { ok: true };
+  },
+
+  setClickDragThresholdPx: (thresholdPx) => {
+    const state = get();
+    const warnings: string[] = [];
+    const sanitized = sanitizeClickDragThresholdPx(thresholdPx, warnings);
+    logWarnings(warnings);
+    if (sanitized === state.clickDragThresholdPx) return;
+    set({ clickDragThresholdPx: sanitized });
+    void persistShortcuts(state.bindings, sanitized);
   },
 
   resetCommandBindings: (commandId) => {
@@ -232,7 +275,7 @@ export const useShortcutStore = create<ShortcutStoreState>((set, get) => ({
       bindingLabels: derived.bindingLabels,
       commandIdsByBinding: derived.commandIdsByBinding,
     });
-    void persistShortcuts(candidateBindings);
+    void persistShortcuts(candidateBindings, state.clickDragThresholdPx);
   },
 
   resetAllBindings: () => {
@@ -243,8 +286,9 @@ export const useShortcutStore = create<ShortcutStoreState>((set, get) => ({
       bindings: candidateBindings,
       bindingLabels: derived.bindingLabels,
       commandIdsByBinding: derived.commandIdsByBinding,
+      clickDragThresholdPx: CLICK_DRAG_THRESHOLD_DEFAULT_PX,
     });
-    void persistShortcuts(candidateBindings);
+    void persistShortcuts(candidateBindings, CLICK_DRAG_THRESHOLD_DEFAULT_PX);
   },
 
   importBindingsFromJson: (rawText) => {
@@ -261,20 +305,22 @@ export const useShortcutStore = create<ShortcutStoreState>((set, get) => ({
       return { ok: false, conflicts };
     }
 
+    const nextThreshold = parsed.file.settings.clickDragThresholdPx;
     const derived = buildDerivedState(candidateBindings, state.platform);
     set({
       bindings: candidateBindings,
       bindingLabels: derived.bindingLabels,
       commandIdsByBinding: derived.commandIdsByBinding,
+      clickDragThresholdPx: nextThreshold,
     });
     persistRoutingModeOverride();
-    void persistShortcuts(candidateBindings);
+    void persistShortcuts(candidateBindings, nextThreshold);
     return { ok: true };
   },
 
   exportBindingsToJson: () => {
     const state = get();
-    return JSON.stringify(createShortcutsFile(state.bindings), null, 2);
+    return JSON.stringify(createShortcutsFile(state.bindings, state.clickDragThresholdPx), null, 2);
   },
 
   getBindingsForCommand: (commandId) => {
@@ -283,12 +329,20 @@ export const useShortcutStore = create<ShortcutStoreState>((set, get) => ({
   },
 
   getCommandIdsForBinding: (binding) => {
-    const normalized = normalizeBinding(binding);
-    if (!normalized) return [];
     const state = get();
-    return state.commandIdsByBinding[normalized] ?? [];
+    return state.commandIdsByBinding[bindingLookupKey(binding)] ?? [];
   },
 }));
+
+// Binding labels embed localized pointer-gesture text; rebuild them when the
+// locale changes so menus/tooltips never show stale gesture wording.
+useI18nStore.subscribe((state, previous) => {
+  if (state.currentLocale === previous.currentLocale) return;
+  const shortcutState = useShortcutStore.getState();
+  useShortcutStore.setState({
+    bindingLabels: buildBindingLabels(shortcutState.bindings, shortcutState.platform),
+  });
+});
 
 export async function initializeShortcuts(): Promise<void> {
   await useShortcutStore.getState().initialize();
@@ -298,7 +352,7 @@ export function useShortcutLabel(commandId: string, fallback: string = ''): stri
   return useShortcutStore((state) => state.bindingLabels[commandId] ?? fallback);
 }
 
-export function useShortcutBindings(commandId: string): string[] {
+export function useShortcutBindings(commandId: string): ShortcutBinding[] {
   return useShortcutStore((state) => state.bindings[commandId] ?? []);
 }
 
