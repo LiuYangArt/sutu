@@ -36,6 +36,48 @@ interface SaveProjectResult {
   error?: string;
 }
 
+const ARTBOARD_THUMBNAIL_SIZE = 256;
+
+async function encodeCompositePreviewBytes(args: {
+  compositeCanvas: HTMLCanvasElement;
+  includeThumbnail: boolean;
+  includeFlattenedImage: boolean;
+}): Promise<{
+  thumbnailPngBytes: number[] | undefined;
+  flattenedPngBytes: number[] | undefined;
+}> {
+  const thumbnailCanvas = document.createElement('canvas');
+  thumbnailCanvas.width = ARTBOARD_THUMBNAIL_SIZE;
+  thumbnailCanvas.height = ARTBOARD_THUMBNAIL_SIZE;
+  const thumbnailContext = thumbnailCanvas.getContext('2d');
+  if (!thumbnailContext) {
+    throw new Error('[artboard] Missing thumbnail canvas context');
+  }
+  const scale = Math.min(
+    ARTBOARD_THUMBNAIL_SIZE / args.compositeCanvas.width,
+    ARTBOARD_THUMBNAIL_SIZE / args.compositeCanvas.height
+  );
+  const width = args.compositeCanvas.width * scale;
+  const height = args.compositeCanvas.height * scale;
+  thumbnailContext.drawImage(
+    args.compositeCanvas,
+    (ARTBOARD_THUMBNAIL_SIZE - width) / 2,
+    (ARTBOARD_THUMBNAIL_SIZE - height) / 2,
+    width,
+    height
+  );
+  const [thumbnailBytes, flattenedBytes] = await Promise.all([
+    args.includeThumbnail ? encodeCanvasToPngBytes(thumbnailCanvas) : Promise.resolve(undefined),
+    args.includeFlattenedImage
+      ? encodeCanvasToPngBytes(args.compositeCanvas)
+      : Promise.resolve(undefined),
+  ]);
+  return {
+    thumbnailPngBytes: thumbnailBytes ? Array.from(thumbnailBytes) : undefined,
+    flattenedPngBytes: flattenedBytes ? Array.from(flattenedBytes) : undefined,
+  };
+}
+
 interface LoadDocumentOptions {
   filePath: string | null;
   fileFormat: FileFormat | null;
@@ -212,30 +254,11 @@ export async function buildCurrentProjectSnapshot(options?: {
   let thumbnailPngBytes: number[] | undefined;
   let flattenedPngBytes: number[] | undefined;
   if (options?.flattenedCompositeCanvas) {
-    const compositeCanvas = options.flattenedCompositeCanvas;
-    const thumbnailCanvas = document.createElement('canvas');
-    thumbnailCanvas.width = 256;
-    thumbnailCanvas.height = 256;
-    const thumbnailContext = thumbnailCanvas.getContext('2d');
-    if (!thumbnailContext) {
-      throw new Error('[artboard] Missing thumbnail canvas context');
-    }
-    const scale = Math.min(256 / compositeCanvas.width, 256 / compositeCanvas.height);
-    const width = compositeCanvas.width * scale;
-    const height = compositeCanvas.height * scale;
-    thumbnailContext.drawImage(
-      compositeCanvas,
-      (256 - width) / 2,
-      (256 - height) / 2,
-      width,
-      height
-    );
-    const [thumbnailBytes, flattenedBytes] = await Promise.all([
-      includeThumbnail ? encodeCanvasToPngBytes(thumbnailCanvas) : Promise.resolve(undefined),
-      includeFlattenedImage ? encodeCanvasToPngBytes(compositeCanvas) : Promise.resolve(undefined),
-    ]);
-    thumbnailPngBytes = thumbnailBytes ? Array.from(thumbnailBytes) : undefined;
-    flattenedPngBytes = flattenedBytes ? Array.from(flattenedBytes) : undefined;
+    ({ thumbnailPngBytes, flattenedPngBytes } = await encodeCompositePreviewBytes({
+      compositeCanvas: options.flattenedCompositeCanvas,
+      includeThumbnail,
+      includeFlattenedImage,
+    }));
   } else {
     [thumbnailPngBytes, flattenedPngBytes] = await Promise.all([
       includeThumbnail ? getCanvasThumbnailBytes() : Promise.resolve(undefined),

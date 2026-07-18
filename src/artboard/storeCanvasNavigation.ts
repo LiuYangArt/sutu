@@ -57,6 +57,7 @@ import {
   setReturnPhase,
   settleReturnCommit,
   waitForReturnCaptureLease,
+  type ArtboardReturnGeneration,
   type ArtboardReturnRuntimeState,
 } from '@/artboard/returnRuntime';
 import {
@@ -119,6 +120,28 @@ function persistBoardStateWithRetry(args: {
       console.error(args.errorMessage, error);
       args.schedulePersistRetry();
     });
+}
+
+function omitRecordKey<T>(record: Record<string, T>, key: string): Record<string, T> {
+  const next = { ...record };
+  delete next[key];
+  return next;
+}
+
+function getReturnRuntimePatch(
+  token: ArtboardReturnGeneration,
+  phase: ArtboardReturnRuntimeState['phase'],
+  error: string | null = null,
+  startedAtMs = performance.now()
+): ArtboardReturnRuntimeState {
+  return {
+    generation: token.generation,
+    boardId: token.boardId,
+    itemId: token.itemId,
+    phase,
+    startedAtMs,
+    error,
+  };
 }
 
 function hasProjectSnapshotRasterPayload(projectData: ProjectDataV2): boolean {
@@ -505,14 +528,7 @@ export async function returnToBoardAction(args: {
     canvasEntryState: 'ready',
     canvasHydrationSessionId: null,
     canvasHydrationError: null,
-    returnRuntimeState: {
-      generation: token.generation,
-      boardId: token.boardId,
-      itemId: token.itemId,
-      phase: 'transitioning',
-      startedAtMs: performance.now(),
-      error: null,
-    },
+    returnRuntimeState: getReturnRuntimePatch(token, 'transitioning'),
   });
 
   void persistRecentBoardReference({
@@ -549,11 +565,12 @@ export async function returnToBoardAction(args: {
       setReturnPhase(token, 'capturing');
       if (isReturnGenerationCurrent(token)) {
         args.set({
-          returnRuntimeState: {
-            ...args.get().returnRuntimeState!,
-            phase: 'capturing',
-            error: null,
-          },
+          returnRuntimeState: getReturnRuntimePatch(
+            token,
+            'capturing',
+            null,
+            args.get().returnRuntimeState?.startedAtMs
+          ),
         });
       }
       const displayCanvas = await getCanvasFlattenedImageDisplayCanvas();
@@ -613,9 +630,7 @@ export async function returnToBoardAction(args: {
           ...args.get().persistedPreviewDataUrls,
           [item.id]: previewUrl,
         },
-        displayPreviewCanvases: Object.fromEntries(
-          Object.entries(args.get().displayPreviewCanvases).filter(([id]) => id !== item.id)
-        ),
+        displayPreviewCanvases: omitRecordKey(args.get().displayPreviewCanvases, item.id),
         dirtyManagedItemIds: { ...args.get().dirtyManagedItemIds, [item.id]: true },
         dirtyPreviewItemIds: { ...args.get().dirtyPreviewItemIds, [item.id]: true },
         dirtyOwnershipGenerations: {
@@ -630,7 +645,12 @@ export async function returnToBoardAction(args: {
           ...args.get().pendingDirtyTilePayloadsByItem,
           ...(Object.keys(dirtyTilePayload).length > 0 ? { [item.id]: dirtyTilePayload } : {}),
         },
-        returnRuntimeState: { ...args.get().returnRuntimeState!, phase: 'persisting' },
+        returnRuntimeState: getReturnRuntimePatch(
+          token,
+          'persisting',
+          null,
+          args.get().returnRuntimeState?.startedAtMs
+        ),
       });
       capturePublished = true;
       setReturnPhase(token, 'persisting');
@@ -643,9 +663,7 @@ export async function returnToBoardAction(args: {
         status: 'success',
       });
       args.set({
-        itemSyncStatuses: Object.fromEntries(
-          Object.entries(args.get().itemSyncStatuses).filter(([id]) => id !== item.id)
-        ),
+        itemSyncStatuses: omitRecordKey(args.get().itemSyncStatuses, item.id),
         returnRuntimeState: null,
       });
       finishArtboardFlow(returnFlowId, 'durable-persist-settled', {
@@ -664,11 +682,12 @@ export async function returnToBoardAction(args: {
           ...args.get().itemSyncStatuses,
           [item.id]: { state: 'unsynced', error: message, updatedAtMs: Date.now() },
         },
-        returnRuntimeState: {
-          ...args.get().returnRuntimeState!,
-          phase: 'retrying',
-          error: message,
-        },
+        returnRuntimeState: getReturnRuntimePatch(
+          token,
+          'retrying',
+          message,
+          args.get().returnRuntimeState?.startedAtMs
+        ),
       });
       finishArtboardFlow(returnFlowId, 'return-commit-failed', {
         generation: token.generation,
@@ -683,9 +702,7 @@ export async function returnToBoardAction(args: {
           }
           if (!isReturnGenerationCurrent(token)) return;
           args.set({
-            itemSyncStatuses: Object.fromEntries(
-              Object.entries(args.get().itemSyncStatuses).filter(([id]) => id !== item.id)
-            ),
+            itemSyncStatuses: omitRecordKey(args.get().itemSyncStatuses, item.id),
             returnRuntimeState: null,
           });
           settleReturnCommit(token);
