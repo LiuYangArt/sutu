@@ -9,6 +9,7 @@ function createSelectionSnapshot(hasSelection: boolean): SelectionSnapshot {
     selectionMaskPending: false,
     selectionPath: hasSelection ? [[{ x: 1, y: 1, type: 'polygonal' }]] : [],
     bounds: hasSelection ? { x: 1, y: 1, width: 1, height: 1 } : null,
+    marchingAntsOutline: null,
   };
 }
 

@@ -33,5 +33,7 @@ export function cloneSelectionSnapshot(snapshot: SelectionSnapshot): SelectionSn
           height: snapshot.bounds.height,
         }
       : null,
+    // Display-only cache is immutable; sharing the reference is safe.
+    marchingAntsOutline: snapshot.marchingAntsOutline,
   };
 }

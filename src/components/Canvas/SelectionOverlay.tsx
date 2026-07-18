@@ -1,9 +1,15 @@
-import { useRef, useEffect, useState, useMemo } from 'react';
+import { useRef, useEffect, useState, useMemo, useCallback } from 'react';
 import { useSelectionStore, type SelectionPoint } from '@/stores/selection';
 import { useSelectionMovePreviewStore } from '@/stores/selectionMovePreview';
 import { useSettingsStore } from '@/stores/settings';
 import { useToolStore } from '@/stores/tool';
 import { normalizeHex } from '@/utils/colorUtils';
+import {
+  getMarchingAntsLod,
+  selectMarchingAntsLodId,
+  type MarchingAntsLodId,
+  type MarchingAntsOutline,
+} from '@/utils/marchingAntsLod';
 import {
   projectSkysphereDocToImagePlane,
   type SkyspherePreviewAngles,
@@ -35,6 +41,34 @@ interface SelectionOverlaySkysphereProjection {
 interface RenderableSelectionPath {
   points: SelectionPoint[];
   closePath: boolean;
+}
+
+/** Marching ants advance 9 document px/s (legacy 0.15 per 60Hz frame). */
+const MARCHING_ANTS_DOC_PX_PER_SECOND = 9;
+const MARCHING_ANTS_DASH_PERIOD = 8;
+/** Animation gate: canvas interaction wins over dash phase continuity. */
+const MARCHING_ANTS_FRAME_MS = 1000 / 15;
+
+/**
+ * Machine-readable overlay diagnostics for benchmarks and tests. Updated on
+ * every draw; no logging noise in production.
+ */
+export const selectionOverlayDiag = {
+  drawMs: 0,
+  draws: 0,
+  lodId: null as MarchingAntsLodId | null,
+  contourCount: 0,
+  pointCount: 0,
+  pathBuilds: 0,
+};
+
+export function resetSelectionOverlayDiag(): void {
+  selectionOverlayDiag.drawMs = 0;
+  selectionOverlayDiag.draws = 0;
+  selectionOverlayDiag.lodId = null;
+  selectionOverlayDiag.contourCount = 0;
+  selectionOverlayDiag.pointCount = 0;
+  selectionOverlayDiag.pathBuilds = 0;
 }
 
 function toRgbaWithAlpha(hexColor: string, alpha: number): string {
@@ -123,9 +157,51 @@ function projectSelectionPathToSkysphereImagePlane(
   return projectedPaths;
 }
 
+interface AntsPathCache {
+  source: RenderableSelectionPath[] | null;
+  path2d: Path2D | null;
+}
+
+function buildAntsPath2D(paths: RenderableSelectionPath[]): Path2D | null {
+  if (typeof Path2D === 'undefined') return null;
+  const path2d = new Path2D();
+  for (const path of paths) {
+    if (path.points.length < 2) continue;
+    const first = path.points[0];
+    if (!first) continue;
+    path2d.moveTo(first.x, first.y);
+    for (let i = 1; i < path.points.length; i += 1) {
+      const point = path.points[i];
+      if (point) path2d.lineTo(point.x, point.y);
+    }
+    if (path.closePath) path2d.closePath();
+  }
+  return path2d;
+}
+
+function replayAntsPath(ctx: CanvasRenderingContext2D, paths: RenderableSelectionPath[]): void {
+  ctx.beginPath();
+  for (const path of paths) {
+    if (path.points.length < 2) continue;
+    const first = path.points[0];
+    if (!first) continue;
+    ctx.moveTo(first.x, first.y);
+    for (let i = 1; i < path.points.length; i += 1) {
+      const point = path.points[i];
+      if (point) ctx.lineTo(point.x, point.y);
+    }
+    if (path.closePath) ctx.closePath();
+  }
+}
+
 /**
  * Overlay canvas for rendering marching ants selection border.
  * Separated from main canvas to avoid redrawing the entire canvas on each animation frame.
+ *
+ * Rendering model: the combined ants outline is cached as a Path2D per
+ * (contours, LOD) pair; animation frames only advance lineDashOffset at a
+ * gated 15 FPS and never touch the Zustand store or rebuild contours. Pan,
+ * zoom and move previews are pure context transforms.
  */
 export function SelectionOverlay({
   scale,
@@ -142,26 +218,50 @@ export function SelectionOverlay({
   const brushColor = useToolStore((s) => s.brushColor);
   const movePreviewOffsetX = useSelectionMovePreviewStore((s) => s.offsetX);
   const movePreviewOffsetY = useSelectionMovePreviewStore((s) => s.offsetY);
-  const {
-    hasSelection,
-    selectionPath,
-    creationPoints,
-    previewPoint,
-    isCreating,
-    marchingAntsOffset,
-    showMarchingAnts,
-    updateMarchingAnts,
-  } = useSelectionStore();
+  const hasSelection = useSelectionStore((s) => s.hasSelection);
+  const selectionPath = useSelectionStore((s) => s.selectionPath);
+  const marchingAntsOutline = useSelectionStore((s) => s.marchingAntsOutline);
+  const moveOffset = useSelectionStore((s) => s.moveOffset);
+  const creationPoints = useSelectionStore((s) => s.creationPoints);
+  const previewPoint = useSelectionStore((s) => s.previewPoint);
+  const isCreating = useSelectionStore((s) => s.isCreating);
+  const showMarchingAnts = useSelectionStore((s) => s.showMarchingAnts);
+
+  // LOD pick with hysteresis. Reset whenever a new outline arrives so the
+  // pick restarts from neutral for the new geometry epoch.
+  const lodPickRef = useRef<{ outline: MarchingAntsOutline | null; id: MarchingAntsLodId | null }>({
+    outline: null,
+    id: null,
+  });
+  if (lodPickRef.current.outline !== marchingAntsOutline) {
+    lodPickRef.current = { outline: marchingAntsOutline, id: null };
+  }
+  const activeLodId = marchingAntsOutline
+    ? selectMarchingAntsLodId(scale, lodPickRef.current.id)
+    : null;
+  lodPickRef.current.id = activeLodId;
+
+  // Display contours: the semantic vector path for user-created selections,
+  // otherwise the active display LOD. Display data only — never re-rasterized.
+  const lodContours = useMemo(() => {
+    if (!marchingAntsOutline || !activeLodId) return null;
+    return getMarchingAntsLod(marchingAntsOutline, activeLodId)?.contours ?? null;
+  }, [marchingAntsOutline, activeLodId]);
+  const displayContours = selectionPath.length > 0 ? selectionPath : lodContours;
 
   // Prepare paths for existing selection (Marching Ants)
-  const existingPaths = useMemo(() => {
-    if (!hasSelection || !showMarchingAnts) return [];
+  const existingPaths = useMemo<RenderableSelectionPath[]>(() => {
+    if (!hasSelection || !showMarchingAnts || !displayContours || displayContours.length === 0) {
+      return [];
+    }
     if (skysphereProjection) {
-      return projectSelectionPathToSkysphereImagePlane(selectionPath, skysphereProjection);
+      // LOD is picked before projection so projection cost follows the
+      // display budget, not the raw contour complexity.
+      return projectSelectionPathToSkysphereImagePlane(displayContours, skysphereProjection);
     }
     if (hideExistingPaths) return [];
-    return selectionPath.map((points) => ({ points, closePath: true }));
-  }, [hasSelection, hideExistingPaths, selectionPath, showMarchingAnts, skysphereProjection]);
+    return displayContours.map((points) => ({ points, closePath: true }));
+  }, [hasSelection, hideExistingPaths, displayContours, showMarchingAnts, skysphereProjection]);
 
   // Prepare path for current creation (Solid Line)
   const creatingPath = useMemo(() => {
@@ -188,48 +288,11 @@ export function SelectionOverlay({
     (creatingPath && creatingPath.length >= 2) ||
     (latchedPath && latchedPath.length >= 3);
 
-  // Track container size with ResizeObserver to match canvas buffer to display size
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
+  const pathCacheRef = useRef<AntsPathCache>({ source: null, path2d: null });
+  const lastAntsFrameAtRef = useRef(0);
 
-    const updateSize = () => {
-      // Use the canvas element's actual display size (set by CSS 100%)
-      const rect = canvas.getBoundingClientRect();
-      const dpr = window.devicePixelRatio || 1;
-      const width = Math.round(rect.width * dpr);
-      const height = Math.round(rect.height * dpr);
-      if (width > 0 && height > 0) {
-        setCanvasSize({ width, height });
-      }
-    };
-
-    // Initial size
-    updateSize();
-
-    // Observe size changes
-    const resizeObserver = new ResizeObserver(updateSize);
-    resizeObserver.observe(canvas);
-
-    return () => resizeObserver.disconnect();
-  }, []);
-
-  // Marching ants animation loop
-  useEffect(() => {
-    if (!shouldRender) return;
-
-    let rafId: number;
-    const animate = () => {
-      updateMarchingAnts();
-      rafId = requestAnimationFrame(animate);
-    };
-    rafId = requestAnimationFrame(animate);
-
-    return () => cancelAnimationFrame(rafId);
-  }, [shouldRender, updateMarchingAnts]);
-
-  // Render
-  useEffect(() => {
+  const draw = useCallback(() => {
+    const startedAt = performance.now();
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext('2d');
     if (!canvas || !ctx) return;
@@ -238,7 +301,13 @@ export function SelectionOverlay({
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-    if (!shouldRender) return;
+    if (!shouldRender) {
+      selectionOverlayDiag.drawMs = performance.now() - startedAt;
+      selectionOverlayDiag.draws += 1;
+      selectionOverlayDiag.contourCount = 0;
+      selectionOverlayDiag.pointCount = 0;
+      return;
+    }
 
     // Save context state
     ctx.save();
@@ -283,35 +352,42 @@ export function SelectionOverlay({
       }
     }
 
-    // 3. Render existing selection border above fill previews.
+    // 3. Render existing selection border above fill previews. The combined
+    // outline is cached as a Path2D; animation only shifts lineDashOffset.
     if (existingPaths.length > 0) {
       ctx.save();
-      ctx.translate(movePreviewOffsetX, movePreviewOffsetY);
-      ctx.beginPath();
-      for (const path of existingPaths) {
-        if (path.points.length < 2) continue;
-        const first = path.points[0];
-        if (first) {
-          ctx.moveTo(first.x, first.y);
-          for (let i = 1; i < path.points.length; i++) {
-            const pt = path.points[i];
-            if (pt) ctx.lineTo(pt.x, pt.y);
-          }
-          if (path.closePath) {
-            ctx.closePath();
-          }
-        }
+      ctx.translate(
+        movePreviewOffsetX + (moveOffset?.x ?? 0),
+        movePreviewOffsetY + (moveOffset?.y ?? 0)
+      );
+
+      if (pathCacheRef.current.source !== existingPaths) {
+        pathCacheRef.current = { source: existingPaths, path2d: buildAntsPath2D(existingPaths) };
+        selectionOverlayDiag.pathBuilds += 1;
       }
+      const cachedPath = pathCacheRef.current.path2d;
+      const phase =
+        ((performance.now() * MARCHING_ANTS_DOC_PX_PER_SECOND) / 1000) % MARCHING_ANTS_DASH_PERIOD;
 
       ctx.setLineDash([4 / scale, 4 / scale]);
-      ctx.lineDashOffset = 0;
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
       ctx.lineWidth = 1 / scale;
-      ctx.stroke();
-
-      ctx.lineDashOffset = -marchingAntsOffset / scale;
-      ctx.strokeStyle = 'rgba(0, 0, 0, 0.9)';
-      ctx.stroke();
+      if (cachedPath) {
+        ctx.lineDashOffset = 0;
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+        ctx.stroke(cachedPath);
+        ctx.lineDashOffset = -phase / scale;
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.9)';
+        ctx.stroke(cachedPath);
+      } else {
+        // jsdom / environments without Path2D: replay contours directly.
+        replayAntsPath(ctx, existingPaths);
+        ctx.lineDashOffset = 0;
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+        ctx.stroke();
+        ctx.lineDashOffset = -phase / scale;
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.9)';
+        ctx.stroke();
+      }
       ctx.restore();
     }
 
@@ -339,23 +415,97 @@ export function SelectionOverlay({
 
     // Restore context state
     ctx.restore();
+
+    selectionOverlayDiag.drawMs = performance.now() - startedAt;
+    selectionOverlayDiag.draws += 1;
+    selectionOverlayDiag.lodId = activeLodId;
+    selectionOverlayDiag.contourCount = existingPaths.length;
+    selectionOverlayDiag.pointCount = existingPaths.reduce(
+      (sum, path) => sum + path.points.length,
+      0
+    );
   }, [
+    shouldRender,
     existingPaths,
     creatingPath,
-    shouldRender,
-    marchingAntsOffset,
+    latchedPath,
+    latchedFillStyle,
+    creationFillStyle,
+    selectionAutoFillEnabled,
     scale,
     offsetX,
     offsetY,
-    selectionAutoFillEnabled,
-    selectionAutoFillOpacity,
-    creationFillStyle,
-    latchedPath,
-    latchedFillStyle,
-    canvasSize,
     movePreviewOffsetX,
     movePreviewOffsetY,
+    moveOffset,
+    activeLodId,
   ]);
+
+  // Track container size with ResizeObserver to match canvas buffer to display size
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    const updateSize = () => {
+      // Use the canvas element's actual display size (set by CSS 100%)
+      const rect = canvas.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      const width = Math.round(rect.width * dpr);
+      const height = Math.round(rect.height * dpr);
+      if (width > 0 && height > 0) {
+        setCanvasSize({ width, height });
+      }
+    };
+
+    // Initial size
+    updateSize();
+
+    // Observe size changes
+    const resizeObserver = new ResizeObserver(updateSize);
+    resizeObserver.observe(canvas);
+
+    return () => resizeObserver.disconnect();
+  }, []);
+
+  // Redraw whenever any draw input changes (state, transform, preview) and
+  // after canvas buffer resizes (the buffer is cleared by the resize itself).
+  useEffect(() => {
+    draw();
+  }, [draw, canvasSize]);
+
+  // Marching ants animation loop: rAF is only the scheduler; drawing happens
+  // at most once per 66.7ms time bucket and the dash phase follows real
+  // elapsed time, so 60/120Hz displays animate identically at ~15 FPS.
+  // Pauses while the page is hidden.
+  const antsAnimating = existingPaths.length > 0;
+  useEffect(() => {
+    if (!antsAnimating) return;
+
+    let rafId = 0;
+    const tick = () => {
+      rafId = requestAnimationFrame(tick);
+      if (document.hidden) return;
+      const now = performance.now();
+      const bucket = Math.floor(now / MARCHING_ANTS_FRAME_MS);
+      if (bucket === lastAntsFrameAtRef.current) return;
+      lastAntsFrameAtRef.current = bucket;
+      draw();
+    };
+    rafId = requestAnimationFrame(tick);
+
+    const onVisibilityChange = () => {
+      if (!document.hidden) {
+        // Resume immediately; the phase is time-based so it never jumps.
+        lastAntsFrameAtRef.current = -1;
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [antsAnimating, draw, canvasSize]);
 
   return (
     <canvas

@@ -1,8 +1,10 @@
 import {
+  analyzeLayerAlphaMask,
   combineMasks,
-  normalizeLayerAlphaMask,
   traceMaskToPaths,
+  type AlphaMaskBounds,
 } from '@/utils/selectionAlgorithms';
+import { generateMarchingAntsOutline, type MarchingAntsOutline } from '@/utils/marchingAntsLod';
 import { featherSelectionMask } from '@/utils/selectionFeather';
 
 type SelectionMode = 'new' | 'add' | 'subtract' | 'intersect';
@@ -34,10 +36,17 @@ type WorkerOperation =
   | {
       kind: 'replace-from-layer-alpha';
       // Buffer ownership was transferred from the main thread; normalize in
-      // place and transfer the same buffer back.
+      // place and transfer the same buffer back with the mask-ready message.
       source: MaskPayload;
       documentWidth: number;
       documentHeight: number;
+    }
+  | {
+      kind: 'outline-from-mask';
+      // Display-only outline rebuild for an exact mask the main thread already
+      // owns (transform commit, invert, undo without a cached outline). The
+      // buffer is not returned; only display LODs come back.
+      source: MaskPayload;
     };
 
 type WorkerRequest = {
@@ -144,21 +153,21 @@ function runOperation(operation: WorkerOperation): {
       operation.radiusPx
     );
   } else {
-    if (
-      operation.source.width !== operation.documentWidth ||
-      operation.source.height !== operation.documentHeight
-    ) {
-      throw new Error(
-        `Layer alpha source size ${operation.source.width}x${operation.source.height} does not match document size ${operation.documentWidth}x${operation.documentHeight}`
-      );
-    }
-    mask = normalizeLayerAlphaMask(maskFromPayload(operation.source));
+    throw new Error(`Unsupported single-phase selection operation: ${operation.kind}`);
   }
   return {
     mask,
     bounds: deriveBounds(mask),
     path: traceMaskToPaths(mask),
   };
+}
+
+function runOutlineGeneration(
+  width: number,
+  analysis: { bounds: AlphaMaskBounds | null; threshold: Uint8Array; thresholdPixelCount: number }
+): MarchingAntsOutline | null {
+  if (!analysis.bounds || analysis.thresholdPixelCount === 0) return null;
+  return generateMarchingAntsOutline(analysis.threshold, width, analysis.bounds);
 }
 
 const workerScope = self as unknown as {
@@ -170,22 +179,116 @@ workerScope.onmessage = (event) => {
   const payload = event.data;
   if (payload?.type !== 'run_selection_mask_operation') return;
   const startedAt = performance.now();
+  const { operation, requestId } = payload;
   try {
-    const result = runOperation(payload.operation);
-    // For replace-from-layer-alpha the mask wraps the transferred-in buffer, so
-    // hand the same buffer back instead of copying a second full-canvas one.
-    const buffer =
-      payload.operation.kind === 'replace-from-layer-alpha'
-        ? (result.mask.data.buffer as ArrayBuffer)
-        : new Uint8ClampedArray(result.mask.data).buffer;
+    if (operation.kind === 'replace-from-layer-alpha') {
+      if (
+        operation.source.width !== operation.documentWidth ||
+        operation.source.height !== operation.documentHeight
+      ) {
+        throw new Error(
+          `Layer alpha source size ${operation.source.width}x${operation.source.height} does not match document size ${operation.documentWidth}x${operation.documentHeight}`
+        );
+      }
+      // Phase A: single-pass prep (normalize + exact bounds + threshold bitmap),
+      // then hand the exact mask back immediately so the real selection never
+      // waits for display outline generation.
+      const prepStartedAt = performance.now();
+      const mask = maskFromPayload(operation.source);
+      const analysis = analyzeLayerAlphaMask(mask, { normalize: true });
+      const prepMs = performance.now() - prepStartedAt;
+      const buffer = mask.data.buffer as ArrayBuffer;
+      workerScope.postMessage(
+        {
+          type: 'selection_mask_operation_mask_ready',
+          requestId,
+          width: mask.width,
+          height: mask.height,
+          buffer,
+          hasSelection: analysis.bounds !== null,
+          bounds: analysis.bounds,
+          metrics: {
+            prepMs,
+            selectedPixelCount: analysis.selectedPixelCount,
+            thresholdPixelCount: analysis.thresholdPixelCount,
+          },
+        },
+        [buffer]
+      );
+
+      // Phase B: display-only marching ants LODs from the retained threshold
+      // bitmap. Failures here must not roll back the exact mask.
+      try {
+        const outline = runOutlineGeneration(mask.width, analysis);
+        console.info('[SelectionFeatherWorker]', {
+          requestId,
+          kind: operation.kind,
+          prepMs,
+          outlineMs: outline?.generationMs ?? 0,
+          durationMs: performance.now() - startedAt,
+          status: 'completed',
+        });
+        workerScope.postMessage({
+          type: 'selection_mask_operation_outline_ready',
+          requestId,
+          outline,
+        });
+      } catch (outlineError) {
+        console.error('[SelectionFeatherWorker] outline phase failed', {
+          requestId,
+          kind: operation.kind,
+          bounds: analysis.bounds,
+          thresholdPixelCount: analysis.thresholdPixelCount,
+          error: String(outlineError),
+        });
+        workerScope.postMessage({
+          type: 'selection_mask_operation_outline_error',
+          requestId,
+          reason: String(outlineError),
+        });
+      }
+      return;
+    }
+
+    if (operation.kind === 'outline-from-mask') {
+      const mask = maskFromPayload(operation.source);
+      const analysis = analyzeLayerAlphaMask(mask, { normalize: false });
+      try {
+        const outline = runOutlineGeneration(mask.width, analysis);
+        workerScope.postMessage({
+          type: 'selection_mask_operation_outline_ready',
+          requestId,
+          outline,
+          hasSelection: analysis.bounds !== null,
+          bounds: analysis.bounds,
+        });
+      } catch (outlineError) {
+        console.error('[SelectionFeatherWorker] outline rebuild failed', {
+          requestId,
+          kind: operation.kind,
+          size: `${mask.width}x${mask.height}`,
+          bounds: analysis.bounds,
+          error: String(outlineError),
+        });
+        workerScope.postMessage({
+          type: 'selection_mask_operation_outline_error',
+          requestId,
+          reason: String(outlineError),
+        });
+      }
+      return;
+    }
+
+    const result = runOperation(operation);
+    const buffer = new Uint8ClampedArray(result.mask.data).buffer;
     console.info('[SelectionFeatherWorker]', {
-      requestId: payload.requestId,
-      kind: payload.operation.kind,
+      requestId,
+      kind: operation.kind,
       radius:
-        payload.operation.kind === 'commit-shape'
-          ? payload.operation.featherRadiusPx
-          : payload.operation.kind === 'feather-current'
-            ? payload.operation.radiusPx
+        operation.kind === 'commit-shape'
+          ? operation.featherRadiusPx
+          : operation.kind === 'feather-current'
+            ? operation.radiusPx
             : 0,
       durationMs: performance.now() - startedAt,
       status: 'completed',
@@ -193,7 +296,7 @@ workerScope.onmessage = (event) => {
     workerScope.postMessage(
       {
         type: 'selection_mask_operation_done',
-        requestId: payload.requestId,
+        requestId,
         width: result.mask.width,
         height: result.mask.height,
         buffer,
@@ -206,7 +309,7 @@ workerScope.onmessage = (event) => {
   } catch (error) {
     workerScope.postMessage({
       type: 'selection_mask_operation_error',
-      requestId: payload.requestId,
+      requestId,
       reason: String(error),
     });
   }

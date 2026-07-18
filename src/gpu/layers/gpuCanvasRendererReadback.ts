@@ -117,35 +117,36 @@ export async function readbackTilesToLayer(
   }
 }
 
+/**
+ * Read back a single layer's pixels as a full-canvas RGBA ImageData. Only
+ * tiles actually allocated for this layer are mapped from the GPU; unallocated
+ * regions stay transparent (the output buffer is zero-filled), which keeps
+ * this byte-for-byte identical to walking the full tile grid while avoiding a
+ * transparent-texture map for every empty tile.
+ */
 export async function readbackLayerExport(
   ctx: GpuCanvasRendererReadbackContext,
   params: ReadbackLayerExportParams
 ): Promise<ImageData> {
   const { layerId, targetCtx } = params;
-  const chunkSize = normalizeExportChunkSize(params.chunkSize, ctx.tileSize);
   const out = new Uint8ClampedArray(ctx.width * ctx.height * 4);
-  const chunks = buildExportChunkRects(ctx.width, ctx.height, chunkSize);
 
-  for (const chunk of chunks) {
-    const tiles = ctx.getTilesForRect({
-      left: chunk.x,
-      top: chunk.y,
-      right: chunk.x + chunk.width,
-      bottom: chunk.y + chunk.height,
+  const allocatedTiles = ctx.layerStore
+    .listTiles(layerId)
+    .map((tile) => tile.coord)
+    .sort((a, b) => a.y - b.y || a.x - b.x);
+
+  for (const coord of allocatedTiles) {
+    const rect = ctx.layerStore.getTileRect(coord);
+    if (rect.width <= 0 || rect.height <= 0) continue;
+    const tile = ctx.layerStore.getTile(layerId, coord);
+    if (!tile) continue;
+    await readbackTextureRectToImageData(ctx, {
+      texture: tile.texture,
+      rect,
+      out,
+      destroyTextureAfterReadback: false,
     });
-
-    for (const coord of tiles) {
-      const rect = ctx.layerStore.getTileRect(coord);
-      if (rect.width <= 0 || rect.height <= 0) continue;
-      const tile = ctx.layerStore.getTile(layerId, coord);
-      const sourceTexture = tile?.texture ?? ctx.transparentLayerTexture;
-      await readbackTextureRectToImageData(ctx, {
-        texture: sourceTexture,
-        rect,
-        out,
-        destroyTextureAfterReadback: false,
-      });
-    }
   }
 
   const image = new ImageData(out, ctx.width, ctx.height);

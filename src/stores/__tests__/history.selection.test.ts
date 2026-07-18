@@ -27,6 +27,7 @@ describe('HistoryStore - selection', () => {
       selectionMaskPending: false,
       selectionPath: [[{ x: 0, y: 0, type: 'polygonal' }]],
       bounds: { x: 0, y: 0, width: 1, height: 1 },
+      marchingAntsOutline: null,
     };
 
     store.pushSelection(before);

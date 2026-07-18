@@ -162,6 +162,7 @@ function applyRectSelectionSnapshot(args: {
       ],
     ],
     bounds,
+    marchingAntsOutline: null,
   });
 }
 
@@ -215,6 +216,7 @@ function applyLassoSelectionSnapshot(args: {
       ],
     ],
     bounds,
+    marchingAntsOutline: null,
   });
   return selectionMask;
 }
@@ -1317,6 +1319,7 @@ describe('useFreeTransformTool', () => {
         ],
       ],
       bounds: selectionBounds,
+      marchingAntsOutline: null,
     });
 
     const { result } = setupToolHarness({ image, width, height });
@@ -1370,6 +1373,7 @@ describe('useFreeTransformTool', () => {
         ],
       ],
       bounds: selectionBounds,
+      marchingAntsOutline: null,
     });
 
     const { result, getCurrentImage } = setupToolHarness({ image, width, height });
@@ -1560,6 +1564,7 @@ describe('useFreeTransformTool', () => {
         ],
       ],
       bounds: selectionBounds,
+      marchingAntsOutline: null,
     });
 
     const { result, getCurrentImage } = setupToolHarness({ image, width, height });
@@ -1594,6 +1599,7 @@ describe('useFreeTransformTool', () => {
         ],
       ],
       bounds: selectionBounds,
+      marchingAntsOutline: null,
     });
 
     const { result, getCurrentImage } = setupToolHarness({ image, width, height });
@@ -1640,6 +1646,7 @@ describe('useFreeTransformTool', () => {
         ],
       ],
       bounds: selectionBounds,
+      marchingAntsOutline: null,
     });
 
     const { result, getCurrentImage } = setupToolHarness({ image, width, height });
@@ -1712,6 +1719,7 @@ describe('useFreeTransformTool', () => {
         ],
       ],
       bounds: selectionBounds,
+      marchingAntsOutline: null,
     });
 
     const { result, getCurrentImage } = setupToolHarness({ image, width, height });
@@ -1778,6 +1786,7 @@ describe('useFreeTransformTool', () => {
         ],
       ],
       bounds: { x: 8, y: 6, width: 10, height: 10 },
+      marchingAntsOutline: null,
     });
 
     const { result } = setupToolHarness({ image, width, height });
@@ -2248,10 +2257,35 @@ describe('useFreeTransformTool', () => {
     });
     expect(committed).toBe(true);
 
-    const committedSelectionPath = useSelectionStore
-      .getState()
-      .selectionPath.map((path) => path.map((point) => ({ x: point.x, y: point.y })));
-    expect(previewAfterPointerUp).toEqual(committedSelectionPath);
+    // New display contract: the committed selection is mask-origin (empty
+    // semantic path); the display outline is rebuilt asynchronously from the
+    // exact transformed mask and must cover the same region as the preview.
+    expect(useSelectionStore.getState().selectionPath).toEqual([]);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const outline = useSelectionStore.getState().marchingAntsOutline;
+    expect(outline).not.toBeNull();
+    const fineLod = outline?.lods.find((lod) => lod.id === 'fine');
+    expect(fineLod && fineLod.contours.length > 0).toBe(true);
+
+    const bboxOf = (paths: Array<Array<{ x: number; y: number }>>) => {
+      const xs = paths.flat().map((point) => point.x);
+      const ys = paths.flat().map((point) => point.y);
+      return {
+        minX: Math.min(...xs),
+        minY: Math.min(...ys),
+        maxX: Math.max(...xs),
+        maxY: Math.max(...ys),
+      };
+    };
+    const previewBBox = bboxOf(previewAfterPointerUp);
+    const outlineBBox = bboxOf(fineLod?.contours ?? []);
+    for (const key of ['minX', 'minY', 'maxX', 'maxY'] as const) {
+      expect(Math.abs(outlineBBox[key] - previewBBox[key])).toBeLessThanOrEqual(2);
+    }
   });
 
   it('adds anti-aliased alpha transition on transformed edges', () => {

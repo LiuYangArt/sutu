@@ -25,7 +25,7 @@ describe('SelectionStore feather integration', () => {
     setSelectionMaskOperationAdapterForTests(null);
   });
 
-  it('submits exactly one job for an explicit feather action', async () => {
+  it('submits exactly one mask job for an explicit feather action', async () => {
     const sourceMask = createSoftMask();
     useSelectionStore.setState({
       hasSelection: true,
@@ -49,7 +49,10 @@ describe('SelectionStore feather integration', () => {
 
     await useSelectionStore.getState().featherCurrentSelection(8);
 
-    expect(adapter.run).toHaveBeenCalledTimes(1);
+    // One feather-current mask job; the mask-origin display outline rebuild
+    // is a separate display-only job that never writes history.
+    const kinds = vi.mocked(adapter.run).mock.calls.map(([operation]) => operation.kind);
+    expect(kinds).toEqual(['feather-current', 'outline-from-mask']);
     expect(useSelectionStore.getState().selectionMask).toBe(resultMask);
     expect(useSelectionStore.getState().selectionMaskPending).toBe(false);
   });

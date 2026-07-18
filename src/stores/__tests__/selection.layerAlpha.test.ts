@@ -7,6 +7,8 @@ import {
   setSelectionMaskOperationAdapterForTests,
   type SelectionMaskOperationAdapter,
 } from '../selectionMaskOperations';
+import { MARCHING_ANTS_ALPHA_THRESHOLD } from '@/utils/selectionAlgorithms';
+import { getMarchingAntsLod } from '@/utils/marchingAntsLod';
 
 function makeLayerSource(
   width: number,
@@ -67,6 +69,53 @@ describe('replace-from-layer-alpha operation', () => {
     expect(result.mask.data[3 * 4 + 0]).toBe(255);
   });
 
+  it('preserves every weight of [0, 64, 128, 129, 255] byte-for-byte in the exact mask', async () => {
+    const weights = [0, 64, 128, 129, 255];
+    const source = makeLayerSource(5, 1, (x) => weights[x] ?? 0);
+
+    const result = await runSelectionMaskOperation(
+      { kind: 'replace-from-layer-alpha', source, documentWidth: 5, documentHeight: 1 },
+      11
+    );
+
+    expect(result.hasSelection).toBe(true);
+    expect(Array.from({ length: 5 }, (_, x) => maskAlphaAt(result.mask, x, 0))).toEqual(weights);
+  });
+
+  it('display outline excludes alpha 128 but includes alpha 129', async () => {
+    // 128-block on the left, 129-block on the right, both 2x2 so the tiny
+    // contour filter never hides them.
+    const source = makeLayerSource(8, 2, (x) => {
+      if (x < 2) return MARCHING_ANTS_ALPHA_THRESHOLD;
+      if (x >= 4 && x < 6) return MARCHING_ANTS_ALPHA_THRESHOLD + 1;
+      return 0;
+    });
+
+    const result = await runSelectionMaskOperation(
+      { kind: 'replace-from-layer-alpha', source, documentWidth: 8, documentHeight: 2 },
+      12
+    );
+
+    expect(result.hasSelection).toBe(true);
+    // Exact mask keeps both weights.
+    expect(maskAlphaAt(result.mask, 0, 0)).toBe(128);
+    expect(maskAlphaAt(result.mask, 4, 0)).toBe(129);
+    // Exact bounds span the alpha > 0 region.
+    expect(result.bounds).toEqual({ x: 0, y: 0, width: 6, height: 2 });
+
+    const outline = await result.outlineReady;
+    expect(outline).not.toBeNull();
+    const fine = outline ? getMarchingAntsLod(outline, 'fine') : null;
+    expect(fine).not.toBeNull();
+    const allPoints = fine?.contours.flat() ?? [];
+    expect(allPoints.length).toBeGreaterThan(0);
+    for (const point of allPoints) {
+      // Only the 129 block may produce display contours.
+      expect(point.x).toBeGreaterThanOrEqual(4);
+      expect(point.x).toBeLessThan(6);
+    }
+  });
+
   it('derives bounds from alpha > 0 regardless of RGB garbage', async () => {
     const source = makeLayerSource(4, 4, (x, y) => (x === 2 && y === 1 ? 64 : 0), [200, 100, 50]);
 
@@ -80,7 +129,7 @@ describe('replace-from-layer-alpha operation', () => {
     expect(maskAlphaAt(result.mask, 2, 1)).toBe(64);
   });
 
-  it('traces contours only for alpha > 128 while bounds keep soft pixels', async () => {
+  it('display contours only trace alpha > 128 while bounds keep soft pixels', async () => {
     // 2x2 solid block at (1,1)-(2,2) plus one soft stray pixel at (0,0).
     const source = makeLayerSource(4, 4, (x, y) => {
       if (x === 0 && y === 0) return 64;
@@ -94,10 +143,12 @@ describe('replace-from-layer-alpha operation', () => {
     );
 
     expect(result.bounds).toEqual({ x: 0, y: 0, width: 3, height: 3 });
-    expect(result.path.length).toBeGreaterThan(0);
+    const outline = await result.outlineReady;
+    const fine = outline ? getMarchingAntsLod(outline, 'fine') : null;
+    expect(fine && fine.contours.length > 0).toBe(true);
     // Marching ants approximate the > 128 region only; the soft stray pixel at
     // (0,0) must not produce its own contour.
-    for (const contour of result.path) {
+    for (const contour of fine?.contours ?? []) {
       for (const point of contour) {
         expect(point.x).toBeGreaterThanOrEqual(1);
         expect(point.y).toBeGreaterThanOrEqual(1);
@@ -121,7 +172,9 @@ describe('replace-from-layer-alpha operation', () => {
     expect(maskAlphaAt(result.mask, 0, 0)).toBe(255);
     expect(maskAlphaAt(result.mask, 4, 4)).toBe(255);
     expect(maskAlphaAt(result.mask, 2, 2)).toBe(0);
-    expect(result.path.length).toBeGreaterThanOrEqual(2);
+    const outline = await result.outlineReady;
+    const fine = outline ? getMarchingAntsLod(outline, 'fine') : null;
+    expect(fine && fine.contours.length >= 2).toBe(true);
   });
 
   it('returns an empty result for a fully transparent layer', async () => {
@@ -135,6 +188,7 @@ describe('replace-from-layer-alpha operation', () => {
     expect(result.hasSelection).toBe(false);
     expect(result.path).toEqual([]);
     expect(result.bounds).toBeNull();
+    await expect(result.outlineReady ?? Promise.resolve(null)).resolves.toBeNull();
   });
 
   it('rejects with size context when source size differs from the document', async () => {
@@ -157,6 +211,7 @@ describe('selection store layer alpha replacement', () => {
       selectionMaskPending: false,
       selectionPath: [],
       bounds: null,
+      marchingAntsOutline: null,
       showMarchingAnts: true,
     });
     useHistoryStore.getState().clear();
@@ -168,6 +223,13 @@ describe('selection store layer alpha replacement', () => {
     useSelectionStore.getState().deselectAll();
     useHistoryStore.getState().clear();
   });
+
+  async function flushOutlinePhase(): Promise<void> {
+    // Local adapter resolves outlineReady on microtasks; let them settle.
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  }
 
   function seedStableSelection(): { mask: ImageData; path: { x: number; y: number }[][] } {
     const mask = solidRectSource(4, 4);
@@ -207,7 +269,7 @@ describe('selection store layer alpha replacement', () => {
     expect(before.selectionMaskPending).toBe(false);
   });
 
-  it('commit applies mask, path and bounds atomically and pushes one history entry', async () => {
+  it('commit lands exact mask first, then the display outline without extra history', async () => {
     const revisionBefore = useSelectionStore.getState().revision;
     const { requestId } = useSelectionStore.getState().beginLayerAlphaSelection();
 
@@ -228,17 +290,24 @@ describe('selection store layer alpha replacement', () => {
     // Soft weight survives in the durable mask even though ants ignore it.
     expect(state.selectionMask && maskAlphaAt(state.selectionMask, 0, 0)).toBe(64);
     expect(state.bounds).toEqual({ x: 0, y: 0, width: 3, height: 3 });
-    expect(state.selectionPath.length).toBeGreaterThan(0);
+    // Mask-origin selection: empty semantic path is the legal state.
+    expect(state.selectionPath).toEqual([]);
     expect(state.revision).toBeGreaterThan(revisionBefore);
     expect(state.showMarchingAnts).toBe(true);
 
+    // One history entry for the mask commit; the outline phase adds none.
     const entries = selectionHistoryEntries();
     expect(entries).toHaveLength(1);
     const entry = entries[0];
     expect(entry && entry.type === 'selection' && entry.before.hasSelection).toBe(false);
+
+    await flushOutlinePhase();
+    const withOutline = useSelectionStore.getState();
+    expect(withOutline.marchingAntsOutline).not.toBeNull();
+    expect(selectionHistoryEntries()).toHaveLength(1);
   });
 
-  it('stale commit cannot land and the latest request wins', async () => {
+  it('stale outline cannot land after a newer request wins', async () => {
     const first = useSelectionStore.getState().beginLayerAlphaSelection();
     const second = useSelectionStore.getState().beginLayerAlphaSelection();
     expect(second.requestId).toBe(first.requestId + 1);
@@ -263,6 +332,15 @@ describe('selection store layer alpha replacement', () => {
     expect(state.bounds).toEqual({ x: 1, y: 1, width: 2, height: 2 });
     expect(state.selectionMask && maskAlphaAt(state.selectionMask, 0, 0)).toBe(0);
     expect(selectionHistoryEntries()).toHaveLength(1);
+
+    await flushOutlinePhase();
+    const outline = useSelectionStore.getState().marchingAntsOutline;
+    expect(outline).not.toBeNull();
+    // The outline belongs to the second (winning) mask: no contour near (0,0).
+    const allPoints = outline?.lods.flatMap((lod) => lod.contours.flat()) ?? [];
+    for (const point of allPoints) {
+      expect(point.x === 0 && point.y === 0).toBe(false);
+    }
   });
 
   it('fail restores the previous stable selection', () => {
@@ -352,5 +430,47 @@ describe('selection store layer alpha replacement', () => {
     expect(state.hasSelection).toBe(true);
     expect(state.bounds).toEqual({ x: 1, y: 1, width: 2, height: 2 });
     expect(selectionHistoryEntries()).toHaveLength(0);
+  });
+
+  it('outline phase failure keeps the exact mask and adds no history', async () => {
+    seedStableSelection();
+    useHistoryStore.getState().clear();
+    const outlineError = new Error('outline exploded');
+    const mask = solidRectSource(4, 4);
+    const failingOutlineAdapter: SelectionMaskOperationAdapter = {
+      run: vi.fn(() =>
+        Promise.resolve({
+          mask,
+          hasSelection: true,
+          path: [],
+          bounds: { x: 1, y: 1, width: 2, height: 2 },
+          outlineReady: Promise.reject(outlineError),
+        })
+      ),
+      terminate: vi.fn(),
+    };
+    setSelectionMaskOperationAdapterForTests(failingOutlineAdapter);
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    const { requestId } = useSelectionStore.getState().beginLayerAlphaSelection();
+    const status = await useSelectionStore
+      .getState()
+      .commitLayerAlphaSelection(requestId, solidRectSource(4, 4), 4, 4);
+
+    expect(status).toBe('applied');
+    const state = useSelectionStore.getState();
+    expect(state.selectionMask && maskAlphaAt(state.selectionMask, 1, 1)).toBe(255);
+    expect(state.marchingAntsOutline).toBeNull();
+
+    await flushOutlinePhase();
+    // Mask intact, no extra history, failure logged with context.
+    expect(useSelectionStore.getState().selectionMask).toBe(mask);
+    expect(useSelectionStore.getState().marchingAntsOutline).toBeNull();
+    expect(selectionHistoryEntries()).toHaveLength(1);
+    expect(errorSpy).toHaveBeenCalledWith(
+      expect.stringContaining('outline phase failed'),
+      expect.objectContaining({ requestId })
+    );
+    errorSpy.mockRestore();
   });
 });

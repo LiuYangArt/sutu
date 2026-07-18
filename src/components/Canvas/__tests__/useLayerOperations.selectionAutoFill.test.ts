@@ -39,6 +39,7 @@ function createSelectionSnapshot(mask: ImageData): SelectionSnapshot {
       ],
     ],
     bounds: { x: 0, y: 0, width: mask.width, height: mask.height },
+    marchingAntsOutline: null,
   };
 }
 
@@ -103,6 +104,7 @@ describe('useLayerOperations.applySelectionAutoFillToActiveLayer', () => {
       selectionMaskPending: false,
       selectionPath: [],
       bounds: null,
+      marchingAntsOutline: null,
     };
     const selectionAfter = createSelectionSnapshot(mask);
 
@@ -179,6 +181,7 @@ describe('useLayerOperations.applySelectionAutoFillToActiveLayer', () => {
       selectionMaskPending: false,
       selectionPath: [],
       bounds: null,
+      marchingAntsOutline: null,
     };
 
     const { result } = renderHook(() =>
@@ -230,6 +233,7 @@ describe('useLayerOperations.applySelectionAutoFillToActiveLayer', () => {
       selectionMaskPending: false,
       selectionPath: [],
       bounds: null,
+      marchingAntsOutline: null,
     };
 
     const { result } = renderHook(() =>
@@ -284,6 +288,7 @@ describe('useLayerOperations.applySelectionAutoFillToActiveLayer', () => {
       selectionMaskPending: false,
       selectionPath: [],
       bounds: null,
+      marchingAntsOutline: null,
     };
     const applyGpuSelectionFillToActiveLayer = vi.fn(async (_params: unknown) => true);
 

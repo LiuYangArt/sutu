@@ -25,5 +25,6 @@
     "types": ["@webgpu/types"]
   },
   "include": ["src"],
+  "exclude": ["src/utils/__tests__/marchingAntsPerf.test.ts"],
   "references": [{ "path": "./tsconfig.node.json" }]
 }

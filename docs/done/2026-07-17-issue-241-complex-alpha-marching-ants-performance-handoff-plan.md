@@ -1,10 +1,82 @@
 # Issue #241：复杂 Alpha 选区蚂蚁线性能优化 — Handoff 实施计划
 
-> 状态：待实施，产品语义已对齐
+> 状态：实施完成，等待提交；自动化与基准已通过，内置浏览器验收结果见第 16 节
 > 日期：2026-07-17
+> 最近审查：2026-07-18（基于 `HEAD=d0eba71` 与当前工作区）
 > Issue：[LiuYangArt/sutu#241](https://github.com/LiuYangArt/sutu/issues/241)
 > 前置实现：[Issue #122 Handoff 计划](./2026-07-17-issue-122-layer-alpha-selection-handoff-plan.md)
-> 实施方式：本文是自包含 handoff 计划。后续 Agent 应先测量、再按阶段实施；不得把显示近似写回真实选区 mask。
+> 实施方式：本文是自包含 handoff 计划。后续 Agent 必须接续并保留当前未提交改动，不得 reset/覆盖用户工作；不得把显示近似写回真实选区 mask。
+
+## 0. 2026-07-18 Handoff 检查点
+
+### 0.1 当前工作区与结论
+
+- #241 已有大规模未提交实现：23 个已跟踪文件被修改，另有 LOD、诊断、fixture 和测试等未跟踪文件；尚无 #241 实现提交。下一位 Agent 应先运行 `git status --short` 和 `git diff --check`，在当前分支原地继续，不创建或切换分支。
+- 总体方案成立：exact `selectionMask` 与 display-only outline 分离、两阶段 Worker、稀疏 GPU readback、多档 LOD、15 FPS 和 `Path2D` 缓存均已开始落地。
+- 当前不是“继续调参数”的阶段。类型检查和核心 LOD 测试仍失败，且 Phase B 卸载取消存在生命周期缺口；应先按 0.3 的顺序完成正确性收口。
+- 2026-07-18 审查仅做了只读评估和测试，没有修改现有实现代码。
+
+### 0.2 阶段完成快照
+
+| 阶段 | 当前状态 | 已有实现/证据 | 继续工作 |
+| --- | --- | --- | --- |
+| Phase 0 基准与诊断 | 部分完成 | 新增内存诊断、4096 fixture 和 benchmark 测试草稿 | 修复测试路由/类型；实际生成 artifact；补 DPR、缩放、draw p50/p95 |
+| Phase 1 低风险优化 | 大部分完成 | 单次 mask 分析、bounds/threshold、稀疏 allocated-tile readback、128/129 测试 | 恢复绿灯；确认 `chunkSize` 参数语义或移除无效参数；证明逐字节等价 |
+| Phase 2 语义解耦 | 大部分完成 | mask-origin 允许空 `selectionPath`；move/transform/history 已迁移一部分；新增 mask-origin 测试 | 审计所有生产消费者；补极简 display LOD 不影响真实操作的逐像素测试 |
+| Phase 3 两阶段 Worker 与 LOD | 大部分完成但不可运行 | mask-ready/outline-ready、三档预算、迟滞和 stale guard 已写 | 修复 LOD 调用错误；补 unmount/document-close 取消；复核 history 单写 |
+| Phase 4 动画与绘制 | 主体已写 | 15 FPS gate、真实时间相位、本地状态、`Path2D` 缓存；动画聚焦测试通过 | 补 60/120Hz 相位速度、skysphere 和真实 draw p95 验证 |
+| Phase 5 验收与文档 | 未完成 | 无可用 `artifacts/issue-241/` 结果 | 完成自动化、内置浏览器视觉验收、feature 文档并迁入 `docs/done/` |
+
+### 0.3 当前阻断项与续作顺序
+
+按以下顺序处理；前四项完成并通过窄测试前，不开始 LOD 视觉调参：
+
+1. **修复 LOD 构建阻断。** `src/utils/marchingAntsLod.ts` 当前导入 `forEachBinaryMaskContour`，但 `generateLod()` 调用未导入的 `traceBinaryMaskToPaths`，导致运行时 `ReferenceError`，同时触发 unused import 和隐式 `any`。决定使用 streaming seam 还是数组返回 seam 后，只保留一种一致实现；复杂输入优先 streaming，避免先持有全部 raw contours。
+2. **修复 TypeScript/测试路由。** `src/gpu/layers/gpuCanvasRendererReadback.test.ts` 修改只读 `GPUBuffer.mapState`，且 mock 返回类型不兼容；`src/utils/__tests__/marchingAntsPerf.test.ts` 使用 `node:fs/os/path` 和 `process`，但当前被 DOM 项目/浏览器 tsconfig 收集。应把 benchmark 明确路由到 `unit-node` 或移到独立脚本，而不是扩大浏览器生产类型。
+3. **补齐 Phase B 生命周期。** `useLayerAlphaSelection` 在 Phase A promise 返回后会清空 `inFlightRef`；若随后组件卸载，cleanup 可能无法 terminate/失效仍在运行的 outline Phase B，而 store continuation 仅检查 build id 与 mask 引用。必须让 unmount/document close 取消或使 Phase B revision 失效，并补回归测试。
+4. **去除 free-transform 预览的无预算追踪。** `freeTransformSessionUtils.resolveSelectionPreviewPaths()` 对变换后的 exact mask 调用 `traceMaskToPaths()`；复杂选区会在预览热路径重新产生完整轮廓。真实变换继续使用 exact mask，但预览应优先变换已有 display LOD，或走同一个 budgeted outline seam；不得把 display LOD 用于像素结果。
+5. **明确 display-only 失败处理。** `selectionMaskOperations.ts` 当前用 `outlineReady.catch(() => undefined)` 标记 rejection handled。不要静默吞掉失败；由拥有 request/revision/尺寸上下文的上层显式记录，同时避免产生 unhandled rejection。
+6. **记录或执行模块设计审查。** `src/stores/selection.ts` 已约 1016 行，并新增 outline 调度、两阶段 continuation 和性能诊断。按项目规则必须记录 >1000 行设计审查结论；优先考虑提取 display outline coordinator seam，避免 store 同时承担 selection 真值、Worker 生命周期和诊断。
+7. **绿灯后再做性能/质量优化。** 先生成 baseline/after artifact，再决定是否把 brush-tip 已验证的轮廓重要度和质量门槛移植到 TS display-outline 模块。
+
+### 0.4 已观察到的验证结果
+
+2026-07-18 在 macOS/mac mini 当前工作区执行：
+
+```bash
+pnpm verify:quick
+```
+
+结果：失败于 `tsc --noEmit`。主要错误为 `marchingAntsLod.ts` 未定义调用、GPU readback 测试 mock 类型，以及 benchmark 测试缺少 Node 类型/路由。
+
+```bash
+pnpm exec vitest run \
+  src/utils/__tests__/marchingAntsLod.test.ts \
+  src/components/Canvas/__tests__/SelectionOverlay.animation.test.tsx \
+  src/stores/__tests__/selection.maskOrigin.test.ts \
+  src/gpu/layers/gpuCanvasRendererReadback.test.ts
+```
+
+结果：30/36 通过；6 个 LOD 测试均因 `traceBinaryMaskToPaths is not defined` 失败。其余三个测试文件通过。
+
+另一组 layer-alpha/transform/overlay/GPU 聚焦测试为 74/82 通过；7 个 layer-alpha 用例和 1 个 transform 预览用例受同一 LOD 错误连带失败。修复后必须先复跑这些窄测试，再按第 11 节进入最高必要验证层级。
+
+### 0.5 与画笔 tip 轮廓生成的复用判断
+
+选区蚂蚁线和 ABR 画笔 tip cursor 的共同主链路是：
+
+```text
+Alpha/灰度 -> 固定阈值二值化 -> 轮廓提取 -> 简化/过滤 -> 复杂度预算 -> 多级 LOD
+```
+
+现有参考实现位于：
+
+- `src-tauri/src/abr/cursor.rs`：Marching Squares、RDP、轮廓面积/重要度、确定性排序、质量签名；
+- `src-tauri/src/abr/cursor/lod_generation.rs`：预算驱动的迭代简化、轮廓裁减和多级 LOD。
+
+复用策略：**复用设计、指标、fixture 思路和测试断言，暂不跨 Rust/TypeScript 直接共享代码。** brush tip 是离线导入、输出归一化 SVG，并允许极端情况下使用 bbox/ellipse 兜底；选区 outline 是文档坐标下的异步显示缓存，必须稳定保留主要外轮廓与孔洞位置，不能用 bbox/ellipse 冒充真实边界。可优先借鉴：轮廓重要度、逐级提高容差、确定性排序和质量门槛；选区质量门槛还应覆盖屏幕误差、孔洞/拓扑稳定性和 LOD 切换跳变。
+
+> 接手阅读说明：以下第 1–15 节保留原始目标、设计约束和验收契约。其中第 2 节描述的是实施前基线；当前工作区事实、完成度和执行优先级以第 0 节为准。
 
 ## 1. 目标与已对齐结论
 
@@ -382,8 +454,8 @@ Phase 0 先在同一机器、同一 fixture、同一缩放下记录 baseline。�
 
 改动涉及 `src/**`，实施 Agent 必须使用项目 `code-change-verification` skill，并按其输出契约执行。建议由窄到宽：
 
-```powershell
-pnpm test -- src/stores/__tests__/selection.layerAlpha.test.ts src/stores/__tests__/selectionMaskOperations.test.ts src/components/Canvas/canvasRuntime/useLayerAlphaSelection.test.tsx src/components/Canvas/__tests__/SelectionOverlay.test.tsx
+```bash
+pnpm exec vitest run src/utils/__tests__/marchingAntsLod.test.ts src/stores/__tests__/selection.layerAlpha.test.ts src/stores/__tests__/selection.maskOrigin.test.ts src/components/Canvas/__tests__/SelectionOverlay.animation.test.tsx src/components/Canvas/__tests__/useFreeTransformTool.test.ts src/components/Canvas/freeTransform/useFreeTransformSessionController.test.tsx src/gpu/layers/gpuCanvasRendererReadback.test.ts
 pnpm verify:quick
 pnpm verify:standard
 ```
@@ -436,9 +508,45 @@ Alpha 阈值、真实 mask 精确性和 15 FPS 已由用户对齐，不属于开
 后续实施 Agent 应按顺序使用：
 
 1. `code-change-verification`：任何 `src/**` 改动后的强制验证；
-2. `windows-patch-fallback`：Windows 文件编辑；
+2. `codebase-design`：处理 display outline coordinator seam 和 >1000 行 store 设计审查；
 3. `browser:control-in-app-browser`：本地 UI、缩放、平移和视觉验收；
 4. `code-review`：完成实现后复核“显示近似不得进入真实 mask”这一核心边界；
 5. `code-simplifier`：仅在功能、测试和性能验收通过后，对本次改动范围做行为保持清理。
 
 本任务不需要 `wintab-trace-triage`，因为问题不涉及原生输入与 PointerEvent 一致性。
+
+## 16. 2026-07-18 完成记录
+
+### 16.1 正确性与生命周期收口
+
+- LOD 改为通过 `forEachBinaryMaskContour()` 流式消费原始轮廓，不再先持有全部 raw contour；迭代预算仍由 tracing module 统一约束。
+- benchmark 明确路由到 `unit-node`，Node 测试环境提供最小 `ImageData` adapter；生产 DOM tsconfig 不再收集 Node-only benchmark。
+- layer-alpha hook 在 exact mask 提交后继续跟踪 outline phase；unmount 会 terminate Phase B，但不会回滚已落地的精确 mask。新增回归测试覆盖该行为。
+- free-transform 预览不再对 transformed exact mask 执行无预算 `traceMaskToPaths()`；像素变换仍使用 exact mask，预览只投影已有 semantic path 或 fine display LOD。
+- outline rejection 由 store continuation 带 request、尺寸和 bounds 上下文记录；mask phase 尚未暴露 continuation 时不再创建额外未处理 rejection。
+
+### 16.2 性能 artifact
+
+Mac mini（Apple M4 / 16GB）4096×4096 deterministic fixture：
+
+- legacy：127,220 contours / 2,028,280 points；总计 317.79ms；
+- after：mask prep 50.10ms；三档 outline 288.45ms；总计 338.81ms；
+- fine 49,998 / medium 24,985 / coarse 9,999 points，均严格在预算内；
+- exact mask byte-for-byte 一致。
+
+当前实现的收益是 exact mask 先提交、Phase B Worker 隔离，以及序列化/overlay 绘制点数有界；本 fixture 的 Worker 总计算时间未降低，因此不把结果表述为端到端加速。报告：`artifacts/issue-241/marching-ants-benchmark.{json,md}`。
+
+### 16.3 `selection.ts` >1000 行设计审查
+
+`src/stores/selection.ts` 实施中曾达到 1016 行，触发项目 soft limit；已将 hit-testing seam 提取到 `selectionHitTesting.ts`，最终为 996 行，降为 action-threshold warning。审查结论：本次不继续扩大拆分，理由如下：
+
+- selection truth、history transaction 与 latest-request-wins 仍需在同一 Zustand mutation seam 原子提交；此时提取 shallow coordinator 会扩大跨模块状态接口并增加 stale/history 双写风险。
+- Worker 生命周期、mask prep、display LOD 算法与诊断已分别位于 `selectionMaskOperations.ts`、`selectionFeather.worker.ts`、`marchingAntsLod.ts` 和 `layerAlphaSelectionPerfDiag.ts`；store 只保留事务编排和状态落地。
+- 后续若继续增加第三种异步 selection source，应提取真正拥有 request/revision/Phase A/Phase B 状态机的 display-outline coordinator module；在第二个 adapter 出现前不引入假 seam。
+
+### 16.4 验证
+
+- 聚焦测试：109/109 通过；另新增 Phase B unmount 回归后 layer-alpha 聚焦测试 25/25 通过。
+- `code-change-verification --profile standard --json`：成功；`verify:standard` 全量通过。
+- `marchingAntsPerf.test.ts`：1/1 通过并生成 artifact。
+- 最终项目级结果与内置浏览器检查记录在提交前的交付摘要中。

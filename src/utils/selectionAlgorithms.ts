@@ -1,6 +1,113 @@
 import { SelectionMode, SelectionPoint } from '@/stores/selection';
 
 /**
+ * Alpha threshold for marching-ants display outlines. Only pixels with
+ * alpha > 128 produce preview contours; the exact selection mask always
+ * keeps the full 0-255 weight range. Never raise this for performance.
+ */
+export const MARCHING_ANTS_ALPHA_THRESHOLD = 128;
+
+export interface AlphaMaskBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * Single-pass analysis of a layer-alpha source. Normalizes RGB in place
+ * (white where alpha > 0, cleared elsewhere) while deriving exact alpha > 0
+ * bounds and a compact alpha > 128 threshold bitmap for display tracing.
+ */
+export interface AlphaMaskAnalysis {
+  bounds: AlphaMaskBounds | null;
+  threshold: Uint8Array;
+  selectedPixelCount: number;
+  thresholdPixelCount: number;
+}
+
+export function analyzeLayerAlphaMask(
+  mask: ImageData,
+  options?: { normalize?: boolean }
+): AlphaMaskAnalysis {
+  const normalize = options?.normalize ?? true;
+  const width = mask.width;
+  const height = mask.height;
+  const data = mask.data;
+  const threshold = new Uint8Array(width * height);
+  let minX = width;
+  let minY = height;
+  let maxX = -1;
+  let maxY = -1;
+  let selectedPixelCount = 0;
+  let thresholdPixelCount = 0;
+
+  for (let y = 0; y < height; y += 1) {
+    const rowOffset = y * width;
+    for (let x = 0; x < width; x += 1) {
+      const index = (rowOffset + x) * 4;
+      const alpha = data[index + 3] ?? 0;
+      if (alpha > 0) {
+        if (normalize) {
+          data[index] = 255;
+          data[index + 1] = 255;
+          data[index + 2] = 255;
+        }
+        selectedPixelCount += 1;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      } else if (normalize) {
+        data[index] = 0;
+        data[index + 1] = 0;
+        data[index + 2] = 0;
+      }
+      if (alpha > MARCHING_ANTS_ALPHA_THRESHOLD) {
+        threshold[rowOffset + x] = 1;
+        thresholdPixelCount += 1;
+      }
+    }
+  }
+
+  const bounds =
+    maxX < minX || maxY < minY
+      ? null
+      : { x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1 };
+  return { bounds, threshold, selectedPixelCount, thresholdPixelCount };
+}
+
+/**
+ * Whether the alpha > 128 region of the mask exactly fills one axis-aligned
+ * rectangle. Used to resolve the free-transform selection profile without
+ * relying on display contours.
+ */
+export function isMaskThresholdFilledRect(mask: ImageData): boolean {
+  const width = mask.width;
+  const height = mask.height;
+  const data = mask.data;
+  let minX = width;
+  let minY = height;
+  let maxX = -1;
+  let maxY = -1;
+  let count = 0;
+  for (let y = 0; y < height; y += 1) {
+    const rowOffset = y * width;
+    for (let x = 0; x < width; x += 1) {
+      const alpha = data[(rowOffset + x) * 4 + 3] ?? 0;
+      if (alpha <= MARCHING_ANTS_ALPHA_THRESHOLD) continue;
+      count += 1;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+  }
+  if (count === 0) return false;
+  return count === (maxX - minX + 1) * (maxY - minY + 1);
+}
+
+/**
  * Combine two selection masks based on the boolean operation mode.
  */
 export function combineMasks(base: ImageData, added: ImageData, mode: SelectionMode): ImageData {
@@ -82,110 +189,143 @@ export function normalizeLayerAlphaMask(mask: ImageData): ImageData {
  * Returns an array of paths (polygons), where each path is an array of SelectionPoints.
  */
 export function traceMaskToPaths(mask: ImageData): SelectionPoint[][] {
-  const paths: SelectionPoint[][] = [];
   const width = mask.width;
   const height = mask.height;
   const data = mask.data;
+  const threshold = new Uint8Array(width * height);
+  for (let pixel = 0; pixel < width * height; pixel += 1) {
+    if ((data[pixel * 4 + 3] ?? 0) > MARCHING_ANTS_ALPHA_THRESHOLD) {
+      threshold[pixel] = 1;
+    }
+  }
+  return traceBinaryMaskToPaths(threshold, width, height);
+}
 
-  // Track visited pixels to avoid re-tracing the same contour
-  // We only track the *start* pixels of contours to avoid loops,
-  // but for full robustness with holes, we might need more complex tracking.
-  // For simple implementation: we can modify a copy of the mask or use a visited set for boundary pixels.
-  // Since we need to output paths for "marchants", we need all boundaries (external and holes).
+export interface TraceBinaryMaskOptions {
+  /** Restrict contour discovery to this region (pixels outside read as empty). */
+  bounds?: AlphaMaskBounds | null;
+  /** Hard step cap for a single contour walk. Defaults to 4x pixel count. */
+  maxContourSteps?: number;
+  /** Hard step cap shared by all contour walks. Defaults to 8x pixel count. */
+  maxTotalSteps?: number;
+}
 
-  // Optimization: use a Uint8Array to track visited boundary start points
+/**
+ * Trace contours of a 1-byte-per-pixel binary mask, invoking `onContour` for
+ * each traced contour. Streaming form of {@link traceBinaryMaskToPaths} so
+ * callers can simplify/discard raw contours one at a time instead of holding
+ * every raw point of a complex mask in memory at once. Bounded by explicit
+ * iteration budgets so pathological inputs fail fast with a diagnosable
+ * error instead of occupying a worker for an unbounded time.
+ */
+export function forEachBinaryMaskContour(
+  selected: Uint8Array,
+  width: number,
+  height: number,
+  options: TraceBinaryMaskOptions & { onContour: (contour: SelectionPoint[]) => void }
+): void {
+  if (selected.length < width * height) {
+    throw new Error(
+      `Binary mask buffer too small for tracing: ${selected.length} < ${width * height}`
+    );
+  }
+  const bounds = options?.bounds ?? null;
+  const scanMinX = Math.max(0, bounds?.x ?? 0);
+  const scanMinY = Math.max(0, bounds?.y ?? 0);
+  const scanMaxX = Math.min(width, bounds ? bounds.x + bounds.width : width);
+  const scanMaxY = Math.min(height, bounds ? bounds.y + bounds.height : height);
+  if (scanMaxX <= scanMinX || scanMaxY <= scanMinY) return;
+
+  const pixelCount = width * height;
+  const maxContourSteps = options?.maxContourSteps ?? pixelCount * 4;
+  const maxTotalSteps = options?.maxTotalSteps ?? pixelCount * 8;
+  let totalSteps = 0;
+
+  // Track visited pixels to avoid re-tracing the same contour.
   const visitedStart = new Uint8Array(width * height);
 
-  // Helper to checking pixel validity
   const isSelected = (x: number, y: number): boolean => {
     if (x < 0 || x >= width || y < 0 || y >= height) return false;
-    const idx = (y * width + x) * 4 + 3;
-    return (data[idx] ?? 0) > 128; // Threshold
+    return selected[y * width + x] === 1;
   };
 
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      // Find a starting point for a contour
-      // A point is a start point if it is selected AND it has an empty neighbor (to be a boundary)
-      // Standard Moore-Neighbor tracing usually starts at the first non-zero pixel found.
-
+  for (let y = scanMinY; y < scanMaxY; y += 1) {
+    for (let x = scanMinX; x < scanMaxX; x += 1) {
       const idx = y * width + x;
-      if (isSelected(x, y) && !visitedStart[idx]) {
-        // Must be an edge to start.
-        // We define "edge" as having at least one non-selected 4-neighbor,
-        // OR simply rely on the scanning order: if we hit a pixel and the one to its left (or above) was empty, it's an edge.
+      if (!isSelected(x, y) || visitedStart[idx]) continue;
 
-        // Scan logic: if current is 1 and left is 0 (or x=0), it's a potential outer boundary start.
-        // What about holes? If current is 1 and right is 0, valid start for hole?
-        // Let's stick to standard approach:
-        // Find a white pixel. If captured in 'visited', skip.
+      // Only boundary pixels (at least one empty 4-neighbor) start a contour.
+      const isBoundary =
+        !isSelected(x - 1, y) ||
+        !isSelected(x + 1, y) ||
+        !isSelected(x, y - 1) ||
+        !isSelected(x, y + 1);
+      if (!isBoundary) continue;
 
-        // But simply marking 'visited' for all internal pixels is hard without flood fill.
-        // We will only mark the BOUNDARY pixels as visited in a specific direction?
-        // Actually, Moore-Tracing works by walking the boundary.
-        // We can just keep a set of "pixels already part of a boundary".
+      // Determine entry direction for Moore-Neighbor tracing.
+      let backtrack: { x: number; y: number } | null = null;
+      if (!isSelected(x - 1, y)) backtrack = { x: x - 1, y };
+      else if (!isSelected(x, y - 1)) backtrack = { x, y: y - 1 };
+      else if (!isSelected(x + 1, y)) backtrack = { x: x + 1, y };
+      else if (!isSelected(x, y + 1)) backtrack = { x, y: y + 1 };
+      if (!backtrack) continue;
 
-        // Simple heuristic: If (x,y) is 1, and we haven't processed this contour yet.
-        // To handle holes correctly, we should look for 0->1 transitions (outer) and 1->0 transitions (inner).
-        // But for "marching ants", we just need the lines.
-
-        // Let's accept (x,y) as start if it is 1.
-        // But we need to make sure we don't start tracing a contour we already traced.
-        // A common trick is to mark the boundary pixels in a separate map.
-
-        // BUT, a pixel can be part of multiple vertices? No, usually once per contour.
-        // Let's try: scan until we find a pixel P that is 1 and is not in any existing path?
-        // Too slow to check all paths.
-
-        // Let's use the visitedStart map.
-        // Only start if (x,y) is boundary.
-        const isBoundary =
-          !isSelected(x - 1, y) ||
-          !isSelected(x + 1, y) ||
-          !isSelected(x, y - 1) ||
-          !isSelected(x, y + 1);
-
-        if (isBoundary) {
-          // Check if this pixel is already a known start point to avoid retracing
-          if (visitedStart[idx]) continue;
-
-          // Determine entry direction for Moore-Neighbor tracing
-          let backtrack: { x: number; y: number } | null = null;
-          if (!isSelected(x - 1, y)) backtrack = { x: x - 1, y };
-          else if (!isSelected(x, y - 1)) backtrack = { x, y: y - 1 };
-          else if (!isSelected(x + 1, y)) backtrack = { x: x + 1, y };
-          else if (!isSelected(x, y + 1)) backtrack = { x, y: y + 1 };
-
-          if (backtrack) {
-            const path = mooreNeighborTrace(mask, x, y, backtrack, visitedStart);
-            if (path && path.length > 2) {
-              paths.push(path);
-            }
-          }
-        }
+      const path = mooreNeighborTrace(
+        selected,
+        width,
+        height,
+        x,
+        y,
+        backtrack,
+        visitedStart,
+        maxContourSteps,
+        maxTotalSteps - totalSteps
+      );
+      totalSteps += path.steps;
+      if (path.points.length > 2) {
+        options.onContour(path.points);
       }
     }
   }
+}
 
+/**
+ * Trace contours of a 1-byte-per-pixel binary mask into an array. Bounded by
+ * explicit iteration budgets; for very complex masks prefer
+ * {@link forEachBinaryMaskContour} to avoid holding all raw points at once.
+ */
+export function traceBinaryMaskToPaths(
+  selected: Uint8Array,
+  width: number,
+  height: number,
+  options?: TraceBinaryMaskOptions
+): SelectionPoint[][] {
+  const paths: SelectionPoint[][] = [];
+  forEachBinaryMaskContour(selected, width, height, {
+    ...options,
+    onContour: (contour) => {
+      paths.push(contour);
+    },
+  });
   return paths;
 }
 
 function mooreNeighborTrace(
-  mask: ImageData,
+  selected: Uint8Array,
+  width: number,
+  height: number,
   startX: number,
   startY: number,
   startBacktrack: { x: number; y: number },
-  visitedMap: Uint8Array
-): SelectionPoint[] {
-  const width = mask.width;
-  const height = mask.height;
-  const data = mask.data;
+  visitedMap: Uint8Array,
+  maxContourSteps: number,
+  remainingTotalSteps: number
+): { points: SelectionPoint[]; steps: number } {
   const path: SelectionPoint[] = [];
 
   const isSelected = (x: number, y: number): boolean => {
     if (x < 0 || x >= width || y < 0 || y >= height) return false;
-    const idx = (y * width + x) * 4 + 3;
-    return (data[idx] ?? 0) > 128;
+    return selected[y * width + x] === 1;
   };
 
   let cx = startX;
@@ -196,21 +336,14 @@ function mooreNeighborTrace(
   // Moore-Neighbor tracing
   // B = backtrack (previous empty pixel)
   // C = current pixel (boundary pixel)
-
   path.push({ x: cx, y: cy });
-  visitedMap[cy * width + cx] = 1; // Mark start as visited
+  visitedMap[cy * width + cx] = 1;
 
-  // Clockwise search around C starting from B
-  // Neighbors indexed 0..7
-  // 0: (x-1, y-1) ...
+  let step = 0;
+  let completed = false;
+  const stepCap = Math.min(maxContourSteps, remainingTotalSteps);
 
-  // We need a loop until we return to start
-  // Max iterations to prevent infinite loop
-  let i = 0;
-  const MAX_ITER = width * height * 4;
-
-  while (i < MAX_ITER) {
-    // Find next boundary pixel
+  while (step < stepCap) {
     const neighbors = [
       { x: cx, y: cy - 1 }, // N
       { x: cx + 1, y: cy - 1 }, // NE
@@ -222,14 +355,6 @@ function mooreNeighborTrace(
       { x: cx - 1, y: cy - 1 }, // NW
     ];
 
-    // Find index of B in neighbors
-    // Note: B might not be a direct 8-neighbor if we jumped?
-    // In Moore, B is always one of the 8 neighbors of C.
-    // Actually, B is the pixel we entered from.
-
-    // Special handling: B might be outside if C is on edge.
-
-    // Find the starting direction to search (clockwise from B)
     let bIdx = -1;
     for (let k = 0; k < 8; k++) {
       const n = neighbors[k];
@@ -240,50 +365,54 @@ function mooreNeighborTrace(
     }
 
     if (bIdx === -1) {
-      // Should not happen in standard Moore
-      // Fallback or break
-      console.warn('Lost backtracking neighbor');
+      // Should not happen in standard Moore tracing; keep the partial path.
+      completed = true;
       break;
     }
 
     let nextPixel = null;
     let nextBacktrack = null;
 
-    // Scan clockwise from B
+    // Scan clockwise from B.
     for (let j = 0; j < 8; j++) {
-      const idx = (bIdx + 1 + j) % 8; // Start from neighbor AFTER B
+      const idx = (bIdx + 1 + j) % 8;
       const n = neighbors[idx];
       if (n && isSelected(n.x, n.y)) {
         nextPixel = n;
-        // The previous neighbor (empty) becomes the new backtrack
-        const prevIdx = (idx + 7) % 8; // (idx - 1 + 8) % 8
+        const prevIdx = (idx + 7) % 8;
         nextBacktrack = neighbors[prevIdx];
         break;
       }
     }
 
-    if (nextPixel) {
-      if (nextPixel.x === startX && nextPixel.y === startY) {
-        // Closed loop
-        break;
-      }
-
-      path.push(nextPixel);
-      // Mark as potential start point visited so we don't start new contours here?
-      // Actually, we should mark boundary pixels in visitedMap.
-      visitedMap[nextPixel.y * width + nextPixel.x] = 1;
-
-      cx = nextPixel.x;
-      cy = nextPixel.y;
-      bx = nextBacktrack!.x;
-      by = nextBacktrack!.y;
-    } else {
-      // Isolated pixel
+    if (!nextPixel) {
+      // Isolated pixel.
+      completed = true;
       break;
     }
 
-    i++;
+    if (nextPixel.x === startX && nextPixel.y === startY) {
+      // Closed loop.
+      completed = true;
+      break;
+    }
+
+    path.push(nextPixel);
+    visitedMap[nextPixel.y * width + nextPixel.x] = 1;
+
+    cx = nextPixel.x;
+    cy = nextPixel.y;
+    bx = nextBacktrack!.x;
+    by = nextBacktrack!.y;
+
+    step += 1;
   }
 
-  return path;
+  if (!completed) {
+    throw new Error(
+      `Marching ants trace exceeded iteration budget (size=${width}x${height}, start=${startX},${startY}, contourSteps=${step}, cap=${stepCap})`
+    );
+  }
+
+  return { points: path, steps: step };
 }

@@ -25,6 +25,7 @@ function createSelectionSnapshot(): SelectionSnapshot {
     selectionMaskPending: false,
     selectionPath: [[{ x: 1, y: 1 }]],
     bounds: { x: 1, y: 1, width: 2, height: 2 },
+    marchingAntsOutline: null,
   };
 }
 

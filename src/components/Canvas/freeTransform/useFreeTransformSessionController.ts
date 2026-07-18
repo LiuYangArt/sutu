@@ -5,8 +5,7 @@ import type { Layer } from '@/stores/document';
 import type { ToolType } from '@/stores/tool';
 import type { ToastVariant } from '@/stores/toast';
 import { floatingEditSessionStore } from '../floatingEdit/public';
-import { useSelectionStore, type SelectionPoint, type SelectionSnapshot } from '@/stores/selection';
-import { traceMaskToPaths } from '@/utils/selectionAlgorithms';
+import { useSelectionStore, type SelectionSnapshot } from '@/stores/selection';
 import type { GpuTransformRenderParams } from '@/gpu';
 import type {
   TransformBounds,
@@ -37,8 +36,8 @@ import {
 import {
   isIdentityQuadForBounds,
   isNoOpTransformSession,
+  resolveSelectionTransformProfile,
   resolveTransformSelectionMask,
-  resolveTransformSelectionProfile,
   shouldUseWarpRender,
 } from './freeTransformSessionUtils';
 import {
@@ -226,7 +225,7 @@ export function useFreeTransformSessionController({
         return false;
       }
       const selectionProfile: TransformSelectionProfile = selectionState.hasSelection
-        ? resolveTransformSelectionProfile(selectionState.selectionPath)
+        ? resolveSelectionTransformProfile(selectionState)
         : 'hard-rect';
 
       let sourceBounds: TransformBounds | null = null;
@@ -386,6 +385,7 @@ export function useFreeTransformSessionController({
               selectionMaskPending: false,
               selectionPath: selectionState.selectionPath,
               bounds: selectionState.bounds,
+              marchingAntsOutline: selectionState.marchingAntsOutline,
             }
           : null,
         entryTool: entryTool ?? 'brush',
@@ -693,15 +693,18 @@ export function useFreeTransformSessionController({
                     quad: current.quad,
                   });
             }
-            const nextPath = traceMaskToPaths(transformedMask);
             const nextBounds = maskBounds(transformedMask);
             const hasSelection = nextBounds !== null;
+            // The transformed mask is the exact truth; the semantic path stays
+            // empty and applySnapshot triggers an async display-outline rebuild
+            // instead of tracing unbounded contours here on the main thread.
             const snapshot: SelectionSnapshot = {
               hasSelection,
               selectionMask: hasSelection ? transformedMask : null,
               selectionMaskPending: false,
-              selectionPath: hasSelection ? (nextPath as SelectionPoint[][]) : [],
+              selectionPath: [],
               bounds: nextBounds,
+              marchingAntsOutline: null,
             };
             useSelectionStore.getState().applySnapshot(snapshot);
             selectionAfter = snapshot;

@@ -1,5 +1,6 @@
 import type { SelectionPoint, SelectionSnapshot } from '@/stores/selection';
-import { traceMaskToPaths } from '@/utils/selectionAlgorithms';
+import { isMaskThresholdFilledRect } from '@/utils/selectionAlgorithms';
+import { getMarchingAntsLod } from '@/utils/marchingAntsLod';
 import type {
   TransformBounds,
   TransformPoint,
@@ -17,8 +18,7 @@ import {
   solveHomography,
   type TransformHandleKind,
 } from '../transformMath';
-import { transformSelectionMaskWarp } from '../warpRasterizer';
-import { normalizeMaskToBinary, transformSelectionMaskProjective } from './freeTransformImageUtils';
+import { normalizeMaskToBinary } from './freeTransformImageUtils';
 
 const PIVOT_SNAP_RADIUS_SCREEN_PX = 14;
 
@@ -83,13 +83,41 @@ export function resolveTransformSelectionProfile(
   return shouldUseHardMaskForTransform(selectionPath) ? 'hard-rect' : 'soft-irregular';
 }
 
+/**
+ * Resolve the transform profile from the selection truth, not from display
+ * data. Vector-origin selections keep the historical path-based check;
+ * mask-origin selections (empty semantic path) derive the same profile from
+ * the exact mask: the alpha > 128 region filling one axis-aligned rect.
+ */
+export function resolveSelectionTransformProfile(selectionState: {
+  selectionPath: SelectionPoint[][];
+  selectionMask: ImageData | null;
+}): TransformSelectionProfile {
+  if (selectionState.selectionPath.length > 0) {
+    return resolveTransformSelectionProfile(selectionState.selectionPath);
+  }
+  if (selectionState.selectionMask && isMaskThresholdFilledRect(selectionState.selectionMask)) {
+    return 'hard-rect';
+  }
+  return 'soft-irregular';
+}
+
+function shouldUseHardMaskForTransformState(selectionState: TransformSelectionState): boolean {
+  if (selectionState.selectionPath.length > 0) {
+    return shouldUseHardMaskForTransform(selectionState.selectionPath);
+  }
+  return (
+    selectionState.selectionMask !== null && isMaskThresholdFilledRect(selectionState.selectionMask)
+  );
+}
+
 export function resolveTransformSelectionMask(
   selectionState: TransformSelectionState
 ): ImageData | null {
   if (!selectionState.hasSelection || !selectionState.selectionMask) {
     return null;
   }
-  if (!shouldUseHardMaskForTransform(selectionState.selectionPath)) {
+  if (!shouldUseHardMaskForTransformState(selectionState)) {
     return selectionState.selectionMask;
   }
   return normalizeMaskToBinary(selectionState.selectionMask);
@@ -259,13 +287,30 @@ function cloneSelectionPreviewPaths(
   return paths.map((path) => path.map((point) => ({ x: point.x, y: point.y })));
 }
 
+/**
+ * Display contours available for preview rendering: the semantic path for
+ * vector-origin selections, otherwise the fine display LOD cached on the
+ * snapshot. Never used for pixel operations.
+ */
+function resolveDisplayPreviewContours(
+  selectionBefore: SelectionSnapshot
+): Array<{ x: number; y: number }[]> {
+  if (selectionBefore.selectionPath.length > 0) {
+    return selectionBefore.selectionPath;
+  }
+  const fineLod = selectionBefore.marchingAntsOutline
+    ? getMarchingAntsLod(selectionBefore.marchingAntsOutline, 'fine')
+    : null;
+  return fineLod?.contours ?? [];
+}
+
 function projectSelectionPreviewPaths(
-  session: TransformSessionState
+  session: TransformSessionState,
+  sourcePaths: Array<{ x: number; y: number }[]>
 ): PreviewSelectionPaths | null {
-  if (!session.selectionBefore?.hasSelection || session.selectionBefore.selectionPath.length <= 0) {
+  if (!session.selectionBefore?.hasSelection || sourcePaths.length <= 0) {
     return null;
   }
-  const sourcePaths = session.selectionBefore.selectionPath;
   const sourceQuad = createQuadFromBounds(session.sourceBounds);
   const homography = solveHomography(sourceQuad, session.quad);
   if (!homography) {
@@ -287,36 +332,21 @@ function projectSelectionPreviewPaths(
 export function resolveSelectionPreviewPaths(
   session: TransformSessionState
 ): PreviewSelectionPaths | null {
-  if (!session.selectionBefore?.hasSelection || session.selectionBefore.selectionPath.length <= 0) {
+  if (!session.selectionBefore?.hasSelection) {
     return null;
   }
+  const displayContours = resolveDisplayPreviewContours(session.selectionBefore);
   const selectionMask = session.selectionBefore.selectionMask;
   if (!selectionMask) {
-    return projectSelectionPreviewPaths(session);
+    return displayContours.length > 0
+      ? projectSelectionPreviewPaths(session, displayContours)
+      : null;
   }
   if (isNoOpTransformSession(session)) {
-    return cloneSelectionPreviewPaths(session.selectionBefore.selectionPath);
+    return displayContours.length > 0 ? cloneSelectionPreviewPaths(displayContours) : null;
   }
 
-  const useWarp = shouldUseWarpRender(session);
-  const transformedMask = useWarp
-    ? transformSelectionMaskWarp({
-        selectionMask,
-        sourceBounds: session.sourceBounds,
-        warp: session.warp,
-        subdivisionsX: 48,
-        subdivisionsY: 48,
-      })
-    : transformSelectionMaskProjective({
-        selectionMask,
-        sourceBounds: session.sourceBounds,
-        quad: session.quad,
-      });
-  const tracedPaths = traceMaskToPaths(transformedMask);
-  if (tracedPaths.length > 0) {
-    return cloneSelectionPreviewPaths(tracedPaths);
-  }
-  return projectSelectionPreviewPaths(session);
+  return displayContours.length > 0 ? projectSelectionPreviewPaths(session, displayContours) : null;
 }
 
 export function resolveCornerIndex(handle: TransformHandleKind): number | null {

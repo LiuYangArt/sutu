@@ -3,6 +3,11 @@ import type { GpuCanvasRenderer } from '@/gpu';
 import type { LayerRenderer } from '@/utils/layerRenderer';
 import { useSelectionStore, type SelectionSnapshot } from '@/stores/selection';
 import { cancelActiveSelectionMaskOperation } from '@/stores/selectionMaskOperations';
+import {
+  beginLayerAlphaSelectionPerf,
+  markLayerAlphaSelectionPerf,
+  markLayerAlphaSelectionPerfAt,
+} from '@/utils/layerAlphaSelectionPerfDiag';
 
 export type LayerAlphaSelectionStatus = 'applied' | 'empty' | 'stale';
 
@@ -17,6 +22,25 @@ interface UseLayerAlphaSelectionParams {
   t: (key: string) => string;
 }
 
+type LayerAlphaSelectionBridge = NonNullable<Window['__canvasLoadLayerAlphaSelection']>;
+const mountedLayerAlphaSelectionBridges = new Set<LayerAlphaSelectionBridge>();
+
+function registerLayerAlphaSelectionBridge(bridge: LayerAlphaSelectionBridge): () => void {
+  mountedLayerAlphaSelectionBridges.add(bridge);
+  window.__canvasLoadLayerAlphaSelection = bridge;
+  return () => {
+    mountedLayerAlphaSelectionBridges.delete(bridge);
+    if (window.__canvasLoadLayerAlphaSelection !== bridge) return;
+    const remaining = Array.from(mountedLayerAlphaSelectionBridges);
+    const fallback = remaining[remaining.length - 1];
+    if (fallback) {
+      window.__canvasLoadLayerAlphaSelection = fallback;
+    } else {
+      delete window.__canvasLoadLayerAlphaSelection;
+    }
+  };
+}
+
 /**
  * Installs the LayerPanel -> Canvas bridge that replaces the current selection
  * with a layer's raw pixel alpha. This is an explicit user-triggered edit, so
@@ -26,7 +50,11 @@ interface UseLayerAlphaSelectionParams {
 export function useLayerAlphaSelection(params: UseLayerAlphaSelectionParams): void {
   const paramsRef = useRef(params);
   const disposedRef = useRef(false);
-  const inFlightRef = useRef<{ requestId: number; before: SelectionSnapshot } | null>(null);
+  const inFlightRef = useRef<{
+    requestId: number;
+    before: SelectionSnapshot;
+    phase: 'readback-or-mask' | 'outline';
+  } | null>(null);
 
   useEffect(() => {
     paramsRef.current = params;
@@ -58,45 +86,71 @@ export function useLayerAlphaSelection(params: UseLayerAlphaSelectionParams): vo
 
     const loadLayerAlphaSelection = async (layerId: string): Promise<LayerAlphaSelectionStatus> => {
       const { requestId, before } = useSelectionStore.getState().beginLayerAlphaSelection();
-      inFlightRef.current = { requestId, before };
+      inFlightRef.current = { requestId, before, phase: 'readback-or-mask' };
+      const { width, height, gpuDisplayActive } = paramsRef.current;
+      beginLayerAlphaSelectionPerf({
+        requestId,
+        layerId,
+        sourceMode: gpuDisplayActive ? 'gpu' : 'cpu',
+        documentWidth: width,
+        documentHeight: height,
+      });
       try {
         const source = await readLayerPixels(layerId);
+        markLayerAlphaSelectionPerfAt(requestId, 'readbackMs');
         if (disposedRef.current) return 'stale';
         const store = useSelectionStore.getState();
         if (store.selectionMaskBuildId !== requestId) return 'stale';
-        const { width, height } = paramsRef.current;
-        return await store.commitLayerAlphaSelection(requestId, source, width, height);
+        const status = await store.commitLayerAlphaSelection(requestId, source, width, height);
+        if (status !== 'stale' && inFlightRef.current?.requestId === requestId) {
+          inFlightRef.current.phase = 'outline';
+        }
+        markLayerAlphaSelectionPerfAt(requestId, 'maskReadyMs');
+        markLayerAlphaSelectionPerf(requestId, { status });
+        return status;
       } catch (error) {
         if (disposedRef.current) return 'stale';
         const store = useSelectionStore.getState();
         if (store.selectionMaskBuildId !== requestId) return 'stale';
         store.failLayerAlphaSelection(requestId, before);
-        const { width, height, gpuDisplayActive, pushToast, t } = paramsRef.current;
+        markLayerAlphaSelectionPerf(requestId, { status: 'error', error: String(error) });
+        const {
+          width: failWidth,
+          height: failHeight,
+          gpuDisplayActive: failGpuActive,
+          pushToast,
+          t,
+        } = paramsRef.current;
         console.error('[LayerAlphaSelection] Failed to load layer alpha selection', {
           layerId,
           requestId,
-          sourceMode: gpuDisplayActive ? 'gpu' : 'cpu',
-          size: `${width}x${height}`,
+          sourceMode: failGpuActive ? 'gpu' : 'cpu',
+          size: `${failWidth}x${failHeight}`,
           error,
         });
         pushToast(t('selection.layerAlpha.error'), { variant: 'error' });
         throw error;
       } finally {
-        if (inFlightRef.current?.requestId === requestId) {
+        if (
+          inFlightRef.current?.requestId === requestId &&
+          inFlightRef.current.phase === 'readback-or-mask'
+        ) {
           inFlightRef.current = null;
         }
       }
     };
 
-    window.__canvasLoadLayerAlphaSelection = loadLayerAlphaSelection;
+    const unregisterBridge = registerLayerAlphaSelectionBridge(loadLayerAlphaSelection);
     return () => {
       disposedRef.current = true;
       const inFlight = inFlightRef.current;
       inFlightRef.current = null;
-      delete window.__canvasLoadLayerAlphaSelection;
+      unregisterBridge();
       if (inFlight) {
         cancelActiveSelectionMaskOperation('layer-alpha-selection-unmount');
-        useSelectionStore.getState().failLayerAlphaSelection(inFlight.requestId, inFlight.before);
+        if (inFlight.phase === 'readback-or-mask') {
+          useSelectionStore.getState().failLayerAlphaSelection(inFlight.requestId, inFlight.before);
+        }
       }
     };
   }, []);

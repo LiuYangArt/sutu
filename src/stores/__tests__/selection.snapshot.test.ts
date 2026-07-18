@@ -1,5 +1,24 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { useSelectionStore } from '../selection';
+import type { MarchingAntsOutline } from '@/utils/marchingAntsLod';
+
+function makeOutline(pointCount: number): MarchingAntsOutline {
+  return {
+    lods: [
+      {
+        id: 'fine',
+        step: 1,
+        tolerance: 0.75,
+        contours: [Array.from({ length: pointCount }, (_, index) => ({ x: index, y: index }))],
+        contourCount: 1,
+        pointCount,
+        droppedContourCount: 0,
+      },
+    ],
+    thresholdPixelCount: pointCount,
+    generationMs: 1,
+  };
+}
 
 describe('SelectionStore - snapshot', () => {
   beforeEach(() => {
@@ -9,6 +28,7 @@ describe('SelectionStore - snapshot', () => {
       selectionMaskPending: false,
       selectionPath: [],
       bounds: null,
+      marchingAntsOutline: null,
 
       isCreating: false,
       creationPoints: [],
@@ -19,10 +39,10 @@ describe('SelectionStore - snapshot', () => {
       moveStartPoint: null,
       originalPath: [],
       originalBounds: null,
+      moveOffset: null,
 
       selectionMode: 'new',
       lassoMode: 'freehand',
-      marchingAntsOffset: 0,
     });
   });
 
@@ -49,7 +69,6 @@ describe('SelectionStore - snapshot', () => {
 
       selectionMode: 'add',
       lassoMode: 'polygonal',
-      marchingAntsOffset: 3,
     });
 
     const snapshot = useSelectionStore.getState().createSnapshot();
@@ -78,7 +97,6 @@ describe('SelectionStore - snapshot', () => {
     // Preserve user preferences / rendering state
     expect(cleared.selectionMode).toBe('add');
     expect(cleared.lassoMode).toBe('polygonal');
-    expect(cleared.marchingAntsOffset).toBe(3);
 
     useSelectionStore.getState().applySnapshot(snapshot);
     const restored = useSelectionStore.getState();
@@ -90,5 +108,26 @@ describe('SelectionStore - snapshot', () => {
     // Interaction state should be reset after applying snapshot
     expect(restored.isCreating).toBe(false);
     expect(restored.isMoving).toBe(false);
+  });
+
+  it('snapshot keeps the cached display outline by reference and restores it', () => {
+    const outline = makeOutline(12);
+    const mask = new ImageData(4, 4);
+    useSelectionStore.setState({
+      hasSelection: true,
+      selectionMask: mask,
+      selectionPath: [],
+      bounds: { x: 0, y: 0, width: 4, height: 4 },
+      marchingAntsOutline: outline,
+    });
+
+    const snapshot = useSelectionStore.getState().createSnapshot();
+    expect(snapshot.marchingAntsOutline).toBe(outline);
+
+    useSelectionStore.getState().applySnapshot(null);
+    expect(useSelectionStore.getState().marchingAntsOutline).toBeNull();
+
+    useSelectionStore.getState().applySnapshot(snapshot);
+    expect(useSelectionStore.getState().marchingAntsOutline).toBe(outline);
   });
 });

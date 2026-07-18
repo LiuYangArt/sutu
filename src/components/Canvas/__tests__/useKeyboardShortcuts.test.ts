@@ -807,6 +807,7 @@ describe('useKeyboardShortcuts', () => {
       selectionMaskPending: false,
       selectionPath: [],
       bounds: null,
+      marchingAntsOutline: null,
     };
     const afterMaskA = new ImageData(new Uint8ClampedArray([0, 0, 0, 255]), 1, 1);
     const afterA: SelectionSnapshot = {
@@ -815,6 +816,7 @@ describe('useKeyboardShortcuts', () => {
       selectionMaskPending: false,
       selectionPath: [[{ x: 0, y: 0, type: 'polygonal' }]],
       bounds: { x: 0, y: 0, width: 1, height: 1 },
+      marchingAntsOutline: null,
     };
 
     const beforeD: SelectionSnapshot = afterA;
@@ -824,6 +826,7 @@ describe('useKeyboardShortcuts', () => {
       selectionMaskPending: false,
       selectionPath: [],
       bounds: null,
+      marchingAntsOutline: null,
     };
 
     createSnapshotSpy

@@ -8,6 +8,7 @@ export const nodeTestFiles = [
   'src/utils/freehand/**/*.{test,spec}.ts',
   'src/utils/ai/**/*.{test,spec}.ts',
   'src/utils/__tests__/{brushSpeedEstimator,colorUtils,interpolation,layerBlendMath,lz4,maskCache.softnessProfile,pressureCurve,shapeDynamics,sliderScales,strokeBuffer.compositeMode}.{test,spec}.ts',
+  'src/utils/__tests__/marchingAntsPerf.test.ts',
   'src/engine/kritaParityInput/**/*.{test,spec}.ts',
   'src/shortcuts/__tests__/{mergeBindings,schema,store}.{test,spec}.ts',
   'src/gpu/pipeline/**/*.{test,spec}.ts',

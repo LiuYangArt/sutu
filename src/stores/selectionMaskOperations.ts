@@ -1,5 +1,6 @@
 import type { SelectionBounds, SelectionMode, SelectionPoint } from './selection';
-import { combineMasks, normalizeLayerAlphaMask } from '@/utils/selectionAlgorithms';
+import { analyzeLayerAlphaMask, combineMasks } from '@/utils/selectionAlgorithms';
+import { generateMarchingAntsOutline, type MarchingAntsOutline } from '@/utils/marchingAntsLod';
 import { featherSelectionMask } from '@/utils/selectionFeather';
 import { pathToMask, resolveSelectionGeometryFromMask } from './selectionGeometry';
 
@@ -27,6 +28,12 @@ export type SelectionMaskOperation =
       source: ImageData;
       documentWidth: number;
       documentHeight: number;
+    }
+  | {
+      kind: 'outline-from-mask';
+      // Display-only outline rebuild for an exact mask the main thread keeps
+      // owning; the adapter clones the buffer for the worker.
+      source: ImageData;
     };
 
 export type SelectionMaskOperationResult = {
@@ -34,6 +41,21 @@ export type SelectionMaskOperationResult = {
   hasSelection: boolean;
   path: SelectionPoint[][];
   bounds: SelectionBounds | null;
+  /**
+   * Two-phase layer-alpha operations resolve the main promise as soon as the
+   * exact mask is ready; display-only marching ants LODs arrive later through
+   * this continuation. Display failures reject this promise only, never the
+   * exact-mask phase.
+   */
+  outlineReady?: Promise<MarchingAntsOutline | null>;
+  /** Resolved outline for outline-only operations. */
+  outline?: MarchingAntsOutline | null;
+  /** Worker-side phase-A metrics for layer-alpha operations. */
+  metrics?: {
+    prepMs: number;
+    selectedPixelCount: number;
+    thresholdPixelCount: number;
+  };
 };
 
 export interface SelectionMaskOperationAdapter {
@@ -81,6 +103,9 @@ type WorkerOperation =
     })
   | (Omit<Extract<SelectionMaskOperation, { kind: 'replace-from-layer-alpha' }>, 'source'> & {
       source: { width: number; height: number; buffer: ArrayBuffer };
+    })
+  | (Omit<Extract<SelectionMaskOperation, { kind: 'outline-from-mask' }>, 'source'> & {
+      source: { width: number; height: number; buffer: ArrayBuffer };
     });
 
 type WorkerResponse =
@@ -93,6 +118,30 @@ type WorkerResponse =
       hasSelection: boolean;
       path: SelectionPoint[][];
       bounds: SelectionBounds | null;
+    }
+  | {
+      type: 'selection_mask_operation_mask_ready';
+      requestId: number;
+      width: number;
+      height: number;
+      buffer: ArrayBuffer;
+      hasSelection: boolean;
+      bounds: SelectionBounds | null;
+      metrics: {
+        prepMs: number;
+        selectedPixelCount: number;
+        thresholdPixelCount: number;
+      };
+    }
+  | {
+      type: 'selection_mask_operation_outline_ready';
+      requestId: number;
+      outline: MarchingAntsOutline | null;
+    }
+  | {
+      type: 'selection_mask_operation_outline_error';
+      requestId: number;
+      reason: string;
     }
   | {
       type: 'selection_mask_operation_error';
@@ -166,7 +215,35 @@ function assertLayerAlphaSourceSize(
   }
 }
 
+function runOutlineLocally(mask: ImageData): {
+  hasSelection: boolean;
+  bounds: SelectionBounds | null;
+  outline: MarchingAntsOutline | null;
+} {
+  const analysis = analyzeLayerAlphaMask(mask, { normalize: false });
+  if (!analysis.bounds || analysis.thresholdPixelCount === 0) {
+    return { hasSelection: analysis.bounds !== null, bounds: analysis.bounds, outline: null };
+  }
+  return {
+    hasSelection: true,
+    bounds: analysis.bounds,
+    outline: generateMarchingAntsOutline(analysis.threshold, mask.width, analysis.bounds),
+  };
+}
+
 function runOperationLocally(operation: SelectionMaskOperation): SelectionMaskOperationResult {
+  if (operation.kind === 'outline-from-mask') {
+    const { hasSelection, bounds, outline } = runOutlineLocally(operation.source);
+    return {
+      // Placeholder: outline-only operations never move the exact mask.
+      mask: new ImageData(1, 1),
+      hasSelection,
+      path: [],
+      bounds,
+      outline,
+    };
+  }
+
   let mask: ImageData;
   if (operation.kind === 'commit-shape') {
     const shapeMask =
@@ -190,7 +267,20 @@ function runOperationLocally(operation: SelectionMaskOperation): SelectionMaskOp
     mask = featherSelectionMask(operation.sourceMask, operation.sourceBounds, operation.radiusPx);
   } else {
     assertLayerAlphaSourceSize(operation, operation.source);
-    mask = normalizeLayerAlphaMask(operation.source);
+    // Single-pass prep: normalize in place, exact bounds, threshold bitmap.
+    mask = operation.source;
+    const analysis = analyzeLayerAlphaMask(mask, { normalize: true });
+    const outline =
+      analysis.bounds && analysis.thresholdPixelCount > 0
+        ? generateMarchingAntsOutline(analysis.threshold, mask.width, analysis.bounds)
+        : null;
+    return {
+      mask,
+      hasSelection: analysis.bounds !== null,
+      path: [],
+      bounds: analysis.bounds,
+      outlineReady: Promise.resolve(outline),
+    };
   }
 
   const geometry = resolveSelectionGeometryFromMask(mask);
@@ -205,6 +295,7 @@ function runOperationLocally(operation: SelectionMaskOperation): SelectionMaskOp
 class WorkerSelectionMaskOperationAdapter implements SelectionMaskOperationAdapter {
   private worker: Worker | null = null;
   private rejectPending: ((reason: unknown) => void) | null = null;
+  private outlineRejectPending: ((reason: unknown) => void) | null = null;
 
   run(operation: SelectionMaskOperation, requestId: number): Promise<SelectionMaskOperationResult> {
     if (typeof Worker === 'undefined') {
@@ -224,33 +315,105 @@ class WorkerSelectionMaskOperationAdapter implements SelectionMaskOperationAdapt
 
     return new Promise<SelectionMaskOperationResult>((resolve, reject) => {
       this.rejectPending = reject;
-      worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
+      let outlineResolve: ((outline: MarchingAntsOutline | null) => void) | null = null;
+      let outlineReject: ((reason: unknown) => void) | null = null;
+      const outlineReady = new Promise<MarchingAntsOutline | null>((res, rej) => {
+        outlineResolve = res;
+        outlineReject = rej;
+      });
+      let maskPhaseSettled = false;
+
+      const finish = () => {
         if (this.worker !== worker) return;
         this.worker = null;
         this.rejectPending = null;
+        this.outlineRejectPending = null;
         worker.terminate();
+      };
+
+      worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
+        if (this.worker !== worker) return;
         const payload = event.data;
         if (payload.requestId !== requestId) {
+          finish();
           reject(new Error(`Selection mask operation stale response requestId=${requestId}`));
+          if (maskPhaseSettled) {
+            outlineReject?.(
+              new Error(`Selection mask operation stale response requestId=${requestId}`)
+            );
+          }
           return;
         }
-        if (payload.type === 'selection_mask_operation_error') {
-          reject(new Error(payload.reason));
+        if (payload.type === 'selection_mask_operation_done') {
+          finish();
+          resolve({
+            mask: new ImageData(
+              new Uint8ClampedArray(payload.buffer),
+              payload.width,
+              payload.height
+            ),
+            hasSelection: payload.hasSelection,
+            path: payload.path,
+            bounds: payload.bounds,
+          });
           return;
         }
-        resolve({
-          mask: new ImageData(new Uint8ClampedArray(payload.buffer), payload.width, payload.height),
-          hasSelection: payload.hasSelection,
-          path: payload.path,
-          bounds: payload.bounds,
-        });
+        if (payload.type === 'selection_mask_operation_mask_ready') {
+          // Exact mask phase settled; the worker stays alive for the outline.
+          maskPhaseSettled = true;
+          this.rejectPending = null;
+          this.outlineRejectPending = outlineReject;
+          resolve({
+            mask: new ImageData(
+              new Uint8ClampedArray(payload.buffer),
+              payload.width,
+              payload.height
+            ),
+            hasSelection: payload.hasSelection,
+            path: [],
+            bounds: payload.bounds,
+            outlineReady,
+            metrics: payload.metrics,
+          });
+          return;
+        }
+        if (payload.type === 'selection_mask_operation_outline_ready') {
+          finish();
+          if (operation.kind === 'outline-from-mask') {
+            resolve({
+              // Placeholder: outline-only operations never move the exact mask.
+              mask: new ImageData(1, 1),
+              hasSelection: payload.outline !== null,
+              path: [],
+              bounds: null,
+              outline: payload.outline,
+            });
+          } else {
+            outlineResolve?.(payload.outline);
+          }
+          return;
+        }
+        if (payload.type === 'selection_mask_operation_outline_error') {
+          finish();
+          if (operation.kind === 'outline-from-mask') {
+            reject(new Error(payload.reason));
+          } else {
+            outlineReject?.(new Error(payload.reason));
+          }
+          return;
+        }
+        // selection_mask_operation_error (mask phase or single-phase)
+        finish();
+        reject(new Error(payload.reason));
+        if (maskPhaseSettled) outlineReject?.(new Error(payload.reason));
       };
       worker.onerror = (event) => {
         if (this.worker !== worker) return;
-        this.worker = null;
-        this.rejectPending = null;
-        worker.terminate();
+        finish();
         reject(new Error(event.message || 'Selection mask Worker failed'));
+        if (maskPhaseSettled) {
+          outlineReject?.(new Error(event.message || 'Selection mask Worker failed'));
+        }
       };
 
       let payload: WorkerOperation;
@@ -263,6 +426,11 @@ class WorkerSelectionMaskOperationAdapter implements SelectionMaskOperationAdapt
         const sourceMask = cloneImageDataPayload(operation.sourceMask);
         transfer.push(sourceMask.buffer);
         payload = { ...operation, sourceMask };
+      } else if (operation.kind === 'outline-from-mask') {
+        // The main thread keeps owning its mask; hand the worker a clone.
+        const source = cloneImageDataPayload(operation.source);
+        transfer.push(source.buffer);
+        payload = { ...operation, source };
       } else {
         // The source is an exclusive readback/getImageData result, so transfer
         // its buffer instead of cloning a second full-canvas allocation.
@@ -284,10 +452,13 @@ class WorkerSelectionMaskOperationAdapter implements SelectionMaskOperationAdapt
   terminate(reason: string): void {
     const worker = this.worker;
     const reject = this.rejectPending;
+    const outlineReject = this.outlineRejectPending;
     this.worker = null;
     this.rejectPending = null;
+    this.outlineRejectPending = null;
     worker?.terminate();
     reject?.(new Error(`Selection mask operation cancelled: ${reason}`));
+    outlineReject?.(new Error(`Selection mask operation cancelled: ${reason}`));
   }
 }
 
@@ -323,10 +494,23 @@ export async function runSelectionMaskOperation(
     cancelActivePromise = reject;
   });
 
+  let settledWithOutlinePhase = false;
   try {
     const result = await Promise.race([adapter.run(operation, requestId), cancelled]);
     if (activeRequestId !== requestId) {
       throw new Error(`Selection mask operation stale requestId=${requestId}`);
+    }
+    if (result.outlineReady) {
+      // Two-phase operations stay cancellable until the display outline also
+      // settles; only then release the active slot.
+      settledWithOutlinePhase = true;
+      const releaseWhenOutlineSettles = (): void => {
+        if (activeRequestId === requestId) {
+          activeRequestId = null;
+          cancelActivePromise = null;
+        }
+      };
+      void result.outlineReady.then(releaseWhenOutlineSettles, releaseWhenOutlineSettles);
     }
     return result;
   } catch (error) {
@@ -335,10 +519,12 @@ export async function runSelectionMaskOperation(
         ? `kind=${operation.kind} requestId=${requestId} size=${operation.documentWidth}x${operation.documentHeight} radius=${operation.featherRadiusPx}`
         : operation.kind === 'feather-current'
           ? `kind=${operation.kind} requestId=${requestId} size=${operation.sourceMask.width}x${operation.sourceMask.height} radius=${operation.radiusPx}`
-          : `kind=${operation.kind} requestId=${requestId} size=${operation.source.width}x${operation.source.height} document=${operation.documentWidth}x${operation.documentHeight}`;
+          : operation.kind === 'outline-from-mask'
+            ? `kind=${operation.kind} requestId=${requestId} size=${operation.source.width}x${operation.source.height}`
+            : `kind=${operation.kind} requestId=${requestId} size=${operation.source.width}x${operation.source.height} document=${operation.documentWidth}x${operation.documentHeight}`;
     throw new Error(`Selection mask operation failed (${context}): ${String(error)}`);
   } finally {
-    if (activeRequestId === requestId) {
+    if (!settledWithOutlinePhase && activeRequestId === requestId) {
       activeRequestId = null;
       cancelActivePromise = null;
     }

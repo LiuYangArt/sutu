@@ -54,6 +54,7 @@ describe('HistoryStore - stroke entry', () => {
       selectionMaskPending: false,
       selectionPath: [[{ x: 1, y: 1, type: 'polygonal' }]],
       bounds: { x: 1, y: 1, width: 5, height: 5 },
+      marchingAntsOutline: null,
     };
     const selectionAfter: SelectionSnapshot = {
       hasSelection: true,
@@ -61,6 +62,7 @@ describe('HistoryStore - stroke entry', () => {
       selectionMaskPending: false,
       selectionPath: [[{ x: 3, y: 2, type: 'polygonal' }]],
       bounds: { x: 3, y: 2, width: 5, height: 5 },
+      marchingAntsOutline: null,
     };
 
     store.pushStroke({
@@ -88,6 +90,7 @@ describe('HistoryStore - stroke entry', () => {
       selectionMaskPending: false,
       selectionPath: [[{ x: 0, y: 0, type: 'polygonal' }]],
       bounds: { x: 0, y: 0, width: 1, height: 1 },
+      marchingAntsOutline: null,
     };
     const selectionAfter: SelectionSnapshot = {
       hasSelection: true,
@@ -95,6 +98,7 @@ describe('HistoryStore - stroke entry', () => {
       selectionMaskPending: false,
       selectionPath: [[{ x: 2, y: 2, type: 'polygonal' }]],
       bounds: { x: 2, y: 2, width: 1, height: 1 },
+      marchingAntsOutline: null,
     };
 
     store.pushStroke({

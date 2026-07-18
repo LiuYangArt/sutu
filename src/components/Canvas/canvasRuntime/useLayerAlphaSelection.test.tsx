@@ -5,6 +5,11 @@ import type { GpuCanvasRenderer } from '@/gpu';
 import type { LayerRenderer } from '@/utils/layerRenderer';
 import { useSelectionStore } from '@/stores/selection';
 import { useHistoryStore } from '@/stores/history';
+import {
+  cancelActiveSelectionMaskOperation,
+  setSelectionMaskOperationAdapterForTests,
+  type SelectionMaskOperationAdapter,
+} from '@/stores/selectionMaskOperations';
 import { useLayerAlphaSelection } from './useLayerAlphaSelection';
 
 type HookParams = Parameters<typeof useLayerAlphaSelection>[0];
@@ -83,6 +88,8 @@ describe('useLayerAlphaSelection', () => {
   });
 
   afterEach(() => {
+    cancelActiveSelectionMaskOperation('test-cleanup');
+    setSelectionMaskOperationAdapterForTests(null);
     delete window.__canvasLoadLayerAlphaSelection;
     useSelectionStore.getState().deselectAll();
     useHistoryStore.getState().clear();
@@ -128,6 +135,20 @@ describe('useLayerAlphaSelection', () => {
     rerender({ ...params });
     expect(readbackLayerExport).not.toHaveBeenCalled();
     expect(typeof window.__canvasLoadLayerAlphaSelection).toBe('function');
+  });
+
+  it('restores the bridge owned by the surviving canvas when the latest canvas unmounts', () => {
+    const params = createParams();
+    const older = renderHook(() => useLayerAlphaSelection(params));
+    const olderBridge = window.__canvasLoadLayerAlphaSelection;
+    const newer = renderHook(() => useLayerAlphaSelection(params));
+    expect(window.__canvasLoadLayerAlphaSelection).not.toBe(olderBridge);
+
+    newer.unmount();
+
+    expect(window.__canvasLoadLayerAlphaSelection).toBe(olderBridge);
+    older.unmount();
+    expect(window.__canvasLoadLayerAlphaSelection).toBeUndefined();
   });
 
   it('syncs once and reads the layer ctx when GPU display is inactive', async () => {
@@ -258,5 +279,46 @@ describe('useLayerAlphaSelection', () => {
     await expect(statusPromise).resolves.toBe('stale');
     expect(useSelectionStore.getState().bounds).toEqual({ x: 0, y: 0, width: 4, height: 4 });
     expect(params.pushToast).not.toHaveBeenCalled();
+  });
+
+  it('cancels a pending outline on unmount without rolling back the exact mask', async () => {
+    const pendingOutline = deferred<null>();
+    const terminate = vi.fn(() => pendingOutline.reject(new Error('outline cancelled')));
+    const mask = sourceA();
+    const adapter: SelectionMaskOperationAdapter = {
+      run: vi.fn(async () => ({
+        mask,
+        hasSelection: true,
+        path: [],
+        bounds: { x: 0, y: 0, width: 1, height: 1 },
+        outlineReady: pendingOutline.promise,
+      })),
+      terminate,
+    };
+    setSelectionMaskOperationAdapterForTests(adapter);
+    const params = createParams({
+      gpuRendererRef: {
+        current: {
+          readbackLayerExport: vi.fn(async () => sourceA()),
+        } as unknown as GpuCanvasRenderer,
+      } as RefObject<GpuCanvasRenderer | null>,
+    });
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { unmount } = renderHook(() => useLayerAlphaSelection(params));
+
+    await expect(window.__canvasLoadLayerAlphaSelection!('layer_a')).resolves.toBe('applied');
+    expect(useSelectionStore.getState().selectionMask).toBe(mask);
+
+    unmount();
+    await Promise.resolve();
+
+    expect(terminate).toHaveBeenCalledWith('layer-alpha-selection-unmount');
+    expect(useSelectionStore.getState().selectionMask).toBe(mask);
+    expect(useSelectionStore.getState().selectionMaskPending).toBe(false);
+    expect(errorSpy).toHaveBeenCalledWith(
+      expect.stringContaining('outline phase failed'),
+      expect.objectContaining({ size: '4x4' })
+    );
+    errorSpy.mockRestore();
   });
 });

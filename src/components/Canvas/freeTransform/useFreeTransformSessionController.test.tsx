@@ -35,6 +35,7 @@ describe('useFreeTransformSessionController', () => {
         ],
       ],
       bounds: { x: 2, y: 2, width: 6, height: 6 },
+      marchingAntsOutline: null,
     });
     const floatingCanvas = document.createElement('canvas');
     floatingCanvas.width = 6;

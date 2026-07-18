@@ -25,6 +25,7 @@ function selectionAt(x: number): SelectionSnapshot {
     selectionMaskPending: false,
     selectionPath: [[{ x, y: 0, type: 'polygonal' }]],
     bounds: { x, y: 0, width: 1, height: 1 },
+    marchingAntsOutline: null,
   };
 }
 
