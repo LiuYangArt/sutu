@@ -5,14 +5,55 @@ on:
   schedule:
     - cron: '30 18 * * *'
 
+permissions:
+  actions: read
+  contents: read
+
 jobs:
+  check-changes:
+    runs-on: ubuntu-latest
+    outputs:
+      should-run: ${{ steps.changes.outputs.should-run }}
+    steps:
+      - name: Check for changes since the previous scheduled run
+        id: changes
+        uses: actions/github-script@v8
+        with:
+          script: |
+            if (context.eventName === 'workflow_dispatch') {
+              core.setOutput('should-run', 'true')
+              return
+            }
+
+            const { data } = await github.rest.actions.listWorkflowRuns({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              workflow_id: 'nightly-tests.yml',
+              event: 'schedule',
+              status: 'completed',
+              per_page: 10,
+            })
+            const previousRun = data.workflow_runs.find(
+              (run) => run.id !== context.runId,
+            )
+            const shouldRun = !previousRun || previousRun.head_sha !== context.sha
+
+            core.info(
+              shouldRun
+                ? 'Repository changed since the previous scheduled run.'
+                : `Skipping nightly tests: ${context.sha} was already tested.`,
+            )
+            core.setOutput('should-run', String(shouldRun))
+
   web-nightly:
+    needs: check-changes
+    if: needs.check-changes.outputs.should-run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
       - uses: pnpm/action-setup@v4
-        with: { version: 8 }
+        with: { version: 10 }
       - uses: actions/setup-node@v5
         with: { node-version: '20', cache: pnpm }
       - run: pnpm install --frozen-lockfile
