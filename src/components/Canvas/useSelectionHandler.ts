@@ -685,11 +685,15 @@ export function useSelectionHandler({
 
       isMouseDownRef.current = true;
       const isAltPressed = e.altKey;
+      const isShiftPressed = e.shiftKey;
+      const isCtrlPressed = e.ctrlKey;
       // PointerEvent modifier flags are authoritative for a new gesture. Windows can
-      // occasionally drop the matching keyup, leaving the global Alt state stale.
+      // occasionally drop keyup while the canvas is mounted behind artboard browse.
       prevAltRef.current = isAltPressed;
       altPressedRef.current = isAltPressed;
       setAltPressed(isAltPressed);
+      shiftPressedRef.current = isShiftPressed;
+      ctrlPressedRef.current = isCtrlPressed;
       const point = createSelectionPoint(canvasX, canvasY, isAltPressed ? 'polygonal' : 'freehand');
 
       hasDraggedRef.current = false;
@@ -703,9 +707,7 @@ export function useSelectionHandler({
         return true;
       }
 
-      const isShift = shiftPressedRef.current || e.shiftKey;
-      const isCtrl = ctrlPressedRef.current || e.ctrlKey;
-      const isBooleanOp = isShift || isCtrl;
+      const isBooleanOp = isShiftPressed || isCtrlPressed;
 
       if (hasSelection && !isBooleanOp) {
         const isLassoPolygonalStart = isLassoCreationActive() && isAltPressed;
@@ -736,7 +738,7 @@ export function useSelectionHandler({
       isSelectingRef.current = true;
 
       isPurePolygonalRef.current = isAltPressed;
-      const mode = deriveSelectionMode(isShift, isCtrl);
+      const mode = deriveSelectionMode(isShiftPressed, isCtrlPressed);
 
       setSelectionMode(mode);
       beginSelection(point);

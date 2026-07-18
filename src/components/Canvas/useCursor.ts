@@ -708,7 +708,14 @@ export function useCursor({
     const container = containerRef.current;
     if (!container) return;
 
+    function syncPointerModifiers(e: PointerEvent): void {
+      // Pointer events clear stale key state left by the background canvas.
+      setShiftPressed(e.shiftKey);
+      setCtrlPressed(e.ctrlKey);
+    }
+
     const handleNativePointerMove = (e: PointerEvent) => {
+      syncPointerModifiers(e);
       // Always track mouse position, even when DOM cursor is not shown
       lastMousePosRef.current = { x: e.clientX, y: e.clientY };
 
@@ -734,6 +741,7 @@ export function useCursor({
     };
 
     const handleNativePointerEnter = (e: PointerEvent) => {
+      syncPointerModifiers(e);
       lastMousePosRef.current = { x: e.clientX, y: e.clientY };
 
       const brushCursor = brushCursorRef.current;

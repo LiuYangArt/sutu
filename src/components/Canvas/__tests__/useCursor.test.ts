@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { renderHook } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import {
   useCursor,
   __createCursorSvgForTest,
@@ -310,6 +310,25 @@ describe('useCursor', () => {
 
     const { result } = renderHook(() => useCursor(props));
     expect(result.current.cursorStyle).toContain(', move');
+  });
+
+  it('clears a stale Ctrl cursor modifier from the next canvas pointer event', () => {
+    const container = document.createElement('div');
+    const props = createProps({
+      currentTool: 'lasso',
+      containerRef: { current: container } as React.RefObject<HTMLDivElement>,
+    });
+    const { result } = renderHook(() => useCursor(props));
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Control' }));
+    });
+    const staleModifierCursor = result.current.cursorStyle;
+
+    act(() => {
+      container.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, ctrlKey: false }));
+    });
+    expect(result.current.cursorStyle).not.toBe(staleModifierCursor);
   });
 
   it('reuses cached hardware cursor URL for identical key', () => {

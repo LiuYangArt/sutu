@@ -16,6 +16,15 @@ function createAltEvent(type: 'keydown' | 'keyup'): KeyboardEvent {
   });
 }
 
+function createModifierEvent(type: 'keydown' | 'keyup', key: 'Control' | 'Shift'): KeyboardEvent {
+  return new KeyboardEvent(type, {
+    code: `${key}Left`,
+    key,
+    bubbles: true,
+    cancelable: true,
+  });
+}
+
 function resetSelectionState(): void {
   useSelectionStore.getState().deselectAll();
   useSelectionStore.getState().setSelectionMode('new');
@@ -185,6 +194,24 @@ describe('useSelectionHandler', () => {
     expect(state.hasSelection).toBe(true);
     expect(state.selectionPath.length).toBeGreaterThan(0);
   });
+
+  it.each(['Control', 'Shift'] as const)(
+    '从 artboard 进入 canvas 后由 PointerEvent 清除残留 %s 状态',
+    (modifier) => {
+      const { result } = renderHook(() => useSelectionHandler({ currentTool: 'lasso', scale: 1 }));
+
+      act(() => {
+        window.dispatchEvent(createModifierEvent('keydown', modifier));
+        result.current.handleSelectionPointerDown(20, 20, {
+          altKey: false,
+          shiftKey: false,
+          ctrlKey: false,
+        } as PointerEvent);
+      });
+
+      expect(useSelectionStore.getState().selectionMode).toBe('new');
+    }
+  );
 
   it('外部取消 lasso 创建后会同步清理手势状态', () => {
     const { result } = renderHook(() => useSelectionHandler({ currentTool: 'lasso', scale: 1 }));
