@@ -1,10 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render } from '@testing-library/react';
-import {
-  SelectionOverlay,
-  resetSelectionOverlayDiag,
-  selectionOverlayDiag,
-} from '../SelectionOverlay';
+import { SelectionOverlay } from '../SelectionOverlay';
+import { resetSelectionOverlayDiag, selectionOverlayDiag } from '../selectionOverlayDiag';
 import { useSelectionStore } from '@/stores/selection';
 import { useSelectionMovePreviewStore } from '@/stores/selectionMovePreview';
 import { useSettingsStore } from '@/stores/settings';

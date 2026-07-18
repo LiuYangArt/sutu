@@ -10,6 +10,7 @@ import {
   type MarchingAntsLodId,
   type MarchingAntsOutline,
 } from '@/utils/marchingAntsLod';
+import { selectionOverlayDiag } from './selectionOverlayDiag';
 import {
   projectSkysphereDocToImagePlane,
   type SkyspherePreviewAngles,
@@ -48,28 +49,6 @@ const MARCHING_ANTS_DOC_PX_PER_SECOND = 9;
 const MARCHING_ANTS_DASH_PERIOD = 8;
 /** Animation gate: canvas interaction wins over dash phase continuity. */
 const MARCHING_ANTS_FRAME_MS = 1000 / 15;
-
-/**
- * Machine-readable overlay diagnostics for benchmarks and tests. Updated on
- * every draw; no logging noise in production.
- */
-export const selectionOverlayDiag = {
-  drawMs: 0,
-  draws: 0,
-  lodId: null as MarchingAntsLodId | null,
-  contourCount: 0,
-  pointCount: 0,
-  pathBuilds: 0,
-};
-
-export function resetSelectionOverlayDiag(): void {
-  selectionOverlayDiag.drawMs = 0;
-  selectionOverlayDiag.draws = 0;
-  selectionOverlayDiag.lodId = null;
-  selectionOverlayDiag.contourCount = 0;
-  selectionOverlayDiag.pointCount = 0;
-  selectionOverlayDiag.pathBuilds = 0;
-}
 
 function toRgbaWithAlpha(hexColor: string, alpha: number): string {
   const normalized = normalizeHex(hexColor);
