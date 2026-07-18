@@ -26,6 +26,8 @@ function parseArgs(argv) {
     dir: null,
     json: false,
     labels: [],
+    baseline: null,
+    thresholds: null,
   };
   for (let index = 0; index < argv.length; index += 1) {
     const current = argv[index];
@@ -42,6 +44,16 @@ function parseArgs(argv) {
     if (current === '--label') {
       const next = argv[index + 1] ?? '';
       args.labels.push(next);
+      index += 1;
+      continue;
+    }
+    if (current === '--baseline') {
+      args.baseline = argv[index + 1] ?? null;
+      index += 1;
+      continue;
+    }
+    if (current === '--thresholds') {
+      args.thresholds = argv[index + 1] ?? null;
       index += 1;
       continue;
     }
@@ -137,7 +149,7 @@ function buildGroupKey(record) {
   return parts.join(' | ');
 }
 
-function aggregateRecords(records, labels) {
+export function aggregateRecords(records, labels) {
   const targetLabels = new Set(labels.length > 0 ? labels : DEFAULT_LABELS);
   const groups = new Map();
 
@@ -204,11 +216,48 @@ function printHumanReport(report, filePath) {
   }
 }
 
+export function evaluateThresholds(report, thresholds) {
+  const minimumSamples = Number(thresholds.minimum_samples ?? 20);
+  const failures = [];
+  const rowsByLabel = new Map(report.map((row) => [row.label, row]));
+  for (const label of Object.keys(thresholds.labels ?? {})) {
+    if (!rowsByLabel.has(label)) failures.push(`${label}: required label missing`);
+  }
+  for (const row of report) {
+    const threshold = thresholds.labels?.[row.label];
+    if (!threshold) continue;
+    if (row.count < minimumSamples) {
+      failures.push(`${row.label}: count ${row.count} < ${minimumSamples}`);
+    }
+    if (Number.isFinite(threshold.p95_ms) && row.p95_ms > threshold.p95_ms) {
+      failures.push(`${row.label}: p95 ${row.p95_ms}ms > ${threshold.p95_ms}ms`);
+    }
+  }
+  return failures;
+}
+
 function main() {
   const args = parseArgs(process.argv.slice(2));
   const filePath = resolveTargetFile(args);
   const records = readRecords(filePath);
   const report = aggregateRecords(records, args.labels);
+  const baselineReport = args.baseline
+    ? aggregateRecords(readRecords(path.resolve(args.baseline)), args.labels)
+    : [];
+  const baselineByKey = new Map(
+    baselineReport.map((row) => [`${row.label}|${JSON.stringify(row.dimensions)}`, row])
+  );
+  const rows = report.map((row) => {
+    const baseline = baselineByKey.get(`${row.label}|${JSON.stringify(row.dimensions)}`);
+    return {
+      ...row,
+      baseline_delta_p95_ms: baseline ? roundMs(row.p95_ms - baseline.p95_ms) : null,
+    };
+  });
+  const thresholds = args.thresholds
+    ? JSON.parse(readFileSync(path.resolve(args.thresholds), 'utf8'))
+    : null;
+  const failures = thresholds ? evaluateThresholds(rows, thresholds) : [];
 
   if (report.length === 0) {
     throw new Error(`未在 ${filePath} 中找到可聚合的性能记录`);
@@ -219,24 +268,34 @@ function main() {
       `${JSON.stringify(
         {
           source: filePath,
-          count: report.length,
-          rows: report,
+          status: failures.length === 0 ? 'success' : 'failed',
+          count: rows.length,
+          failure_count: failures.length,
+          failures,
+          rows,
         },
         null,
         2
       )}\n`
     );
+    if (failures.length > 0) process.exitCode = 1;
     return;
   }
 
-  printHumanReport(report, filePath);
+  printHumanReport(rows, filePath);
+  if (failures.length > 0) {
+    process.stderr.write(`${failures.join('\n')}\n`);
+    process.exitCode = 1;
+  }
 }
 
-try {
-  main();
-} catch (error) {
-  process.stderr.write(
-    `[artboard-perf-report] ${error instanceof Error ? error.message : String(error)}\n`
-  );
-  process.exit(1);
+if (import.meta.url === `file://${process.argv[1]}`) {
+  try {
+    main();
+  } catch (error) {
+    process.stderr.write(
+      `[artboard-perf-report] ${error instanceof Error ? error.message : String(error)}\n`
+    );
+    process.exit(1);
+  }
 }

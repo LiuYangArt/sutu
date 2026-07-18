@@ -25,6 +25,10 @@ import {
 } from '@/artboard/canvasEntry';
 import { mountProjectShellIntoDocument } from '@/artboard/projectBridge';
 import { activateLinkedCanvasEntry } from '@/artboard/linkedCanvasSession';
+import {
+  establishResidentCanvasSession,
+  resetResidentCanvasSessionForTests,
+} from '@/artboard/residentCanvasSession';
 import type {
   AppMode,
   ArtboardCanvasEntryState,
@@ -103,6 +107,9 @@ function createState(): TestState {
 }
 
 describe('activateLinkedCanvasEntry', () => {
+  beforeEach(() => {
+    resetResidentCanvasSessionForTests();
+  });
   const rafQueue: FrameRequestCallback[] = [];
 
   beforeEach(() => {
@@ -199,5 +206,33 @@ describe('activateLinkedCanvasEntry', () => {
     expect(mountProjectShellIntoDocument).toHaveBeenCalledTimes(1);
     expect(state.canvasEntryState).toBe('hydrating-layers');
     expect(rafQueue).toHaveLength(1);
+  });
+
+  it('re-enters the same resident canvas without shell mount or layer hydration', () => {
+    establishResidentCanvasSession({
+      boardId: 'board-1',
+      itemId: 'item-1',
+      documentRevision: 'revision-1',
+    });
+    let state = createState();
+    const onHydrationSettled = vi.fn();
+
+    activateLinkedCanvasEntry({
+      get: () => state,
+      set: (partial) => {
+        state = { ...state, ...partial };
+      },
+      item: createItem(),
+      linkedSession: createLinkedSession(),
+      sourcePath: 'C:/boards/canvas-1.ora',
+      resolveProjectData: vi.fn(),
+      onHydrationSettled,
+    });
+
+    expect(mountCanvasEntryShell).not.toHaveBeenCalled();
+    expect(mountProjectShellIntoDocument).not.toHaveBeenCalled();
+    expect(startCanvasHydrationJob).not.toHaveBeenCalled();
+    expect(state.canvasEntryState).toBe('ready');
+    expect(onHydrationSettled).toHaveBeenCalledTimes(1);
   });
 });

@@ -13,6 +13,7 @@ type CanvasExportWindow = Window & {
   __getThumbnailBytes?: () => Promise<number[] | undefined>;
   __getFlattenedImageBytes?: () => Promise<number[] | undefined>;
   __getFlattenedImageDataRaw?: () => Promise<ImageData | null>;
+  __getFlattenedImageDisplayCanvas?: () => Promise<HTMLCanvasElement | undefined>;
   __getLayerImageBytes?: (layerId: string) => Promise<number[] | undefined>;
   __getLayerImageDataRaw?: (layerId: string) => Promise<ImageData | null>;
   __getLayerTileRgbaPayloads?: (
@@ -33,6 +34,9 @@ function getCanvasExportWindow(): CanvasExportWindow {
 
 export async function prepareCanvasSnapshot(): Promise<void> {
   await getCanvasExportWindow().__prepareCanvasSnapshot?.();
+}
+export function canPrepareCanvasSnapshot(): boolean {
+  return typeof getCanvasExportWindow().__prepareCanvasSnapshot === 'function';
 }
 export async function getCanvasLayerImageBytes(layerId: string): Promise<number[] | undefined> {
   return getCanvasExportWindow().__getLayerImageBytes?.(layerId);
@@ -61,6 +65,12 @@ export async function getCanvasFlattenedImageBytes(): Promise<number[] | undefin
 export async function getCanvasFlattenedImageDataRaw(): Promise<ImageData | null> {
   const getter = getCanvasExportWindow().__getFlattenedImageDataRaw;
   return getter ? await getter() : null;
+}
+
+export async function getCanvasFlattenedImageDisplayCanvas(): Promise<
+  HTMLCanvasElement | undefined
+> {
+  return await getCanvasExportWindow().__getFlattenedImageDisplayCanvas?.();
 }
 
 export function getCanvasLayerBitmapRevision(layerId: string): number | null {

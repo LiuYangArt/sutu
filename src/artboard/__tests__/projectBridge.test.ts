@@ -13,6 +13,7 @@ vi.mock('@/platform/formats/service', () => ({
 vi.mock('@/stores/fileCanvasExport', () => ({
   getCanvasFlattenedImageBytes: vi.fn(),
   getCanvasLayerImageBytes: vi.fn(),
+  getCanvasLayerBitmapRevision: vi.fn(),
   getCanvasLayerTileRgbaPayloads: vi.fn(),
   getCanvasThumbnailBytes: vi.fn(),
 }));

@@ -16,6 +16,8 @@ const mocks = vi.hoisted(() => ({
   activateLinkedCanvasEntry: vi.fn(),
   createArtboardLinkedSession: vi.fn(),
   buildCurrentProjectSnapshot: vi.fn(),
+  getCanvasFlattenedImageDisplayCanvas: vi.fn(),
+  canPrepareCanvasSnapshot: vi.fn(() => false),
 }));
 
 vi.mock('@/artboard/projectBridge', () => ({
@@ -26,6 +28,11 @@ vi.mock('@/artboard/projectBridge', () => ({
     height: snapshot.height,
     dpi: snapshot.dpi,
   })),
+}));
+
+vi.mock('@/stores/fileCanvasExport', () => ({
+  getCanvasFlattenedImageDisplayCanvas: mocks.getCanvasFlattenedImageDisplayCanvas,
+  canPrepareCanvasSnapshot: mocks.canPrepareCanvasSnapshot,
 }));
 
 vi.mock('@/artboard/persistence', () => ({
@@ -53,6 +60,14 @@ import {
 } from '@/artboard/storeCanvasNavigation';
 import { resetDesktopManagedSnapshotCache } from '@/artboard/snapshotCache';
 import type { CachedDesktopCanvasProjectData } from '@/artboard/snapshotCache';
+import { resetReturnRuntimeForTests } from '@/artboard/returnRuntime';
+import { captureCanvasEntryRevisionToken } from '@/artboard/canvasEntryRevision';
+
+async function flushBackgroundCommit(): Promise<void> {
+  await Promise.resolve();
+  await Promise.resolve();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
 
 type TestCanvasState = {
   appMode: AppMode;
@@ -76,6 +91,11 @@ type TestCanvasState = {
   persistedPreviewDataUrls: Record<string, string>;
   displayPreviewCanvases: Record<string, HTMLCanvasElement>;
   selectedItemId: string | null;
+  returnRuntimeState: import('@/artboard/returnRuntime').ArtboardReturnRuntimeState | null;
+  canvasEntryRevisionTokens: Record<
+    string,
+    import('@/artboard/canvasEntryRevision').CanvasEntryRevisionToken
+  >;
 };
 
 function createBoard(): ArtboardDocumentV1 {
@@ -178,6 +198,8 @@ function createState(): TestCanvasState {
     persistedPreviewDataUrls: {},
     displayPreviewCanvases: {},
     selectedItemId: 'item-1',
+    returnRuntimeState: null,
+    canvasEntryRevisionTokens: {},
   };
 }
 
@@ -188,6 +210,7 @@ describe('storeCanvasNavigation enterSelectedCanvasAction', () => {
     mocks.persistRecentBoardReference.mockResolvedValue(undefined);
     mocks.loadWebManagedObjectSnapshot.mockResolvedValue(createSnapshot());
     mocks.buildCurrentProjectSnapshot.mockResolvedValue(createSnapshot());
+    mocks.getCanvasFlattenedImageDisplayCanvas.mockResolvedValue(undefined);
     mocks.createArtboardLinkedSession.mockImplementation((value) => value);
     mocks.activateLinkedCanvasEntry.mockImplementation(
       (args: { resolveProjectData: () => Promise<unknown>; onHydrationSettled?: () => void }) => {
@@ -403,6 +426,7 @@ describe('storeCanvasNavigation enterSelectedCanvasAction', () => {
 describe('storeCanvasNavigation returnToBoardAction', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    resetReturnRuntimeForTests();
     resetDesktopManagedSnapshotCache();
     mocks.persistRecentBoardReference.mockResolvedValue(undefined);
     mocks.buildCurrentProjectSnapshot.mockResolvedValue(createSnapshot());
@@ -424,6 +448,8 @@ describe('storeCanvasNavigation returnToBoardAction', () => {
     expect(returned).toBe(true);
     expect(state.appMode).toBe('artboard-browse');
     expect(state.linkedSession).toBeNull();
+    expect(state.managedSnapshots['item-1']).toBeUndefined();
+    await flushBackgroundCommit();
     expect(state.managedSnapshots['item-1']).toEqual(createSnapshot());
     expect(persistCurrentBoardState).toHaveBeenCalledWith('dirty', 'internal');
   });
@@ -477,8 +503,9 @@ describe('storeCanvasNavigation returnToBoardAction', () => {
     expect(returned).toBe(true);
     expect(events[0]).toBe('set:artboard-browse');
     expect(state.appMode).toBe('artboard-browse');
-    expect(state.canvasEntryState).toBe('idle');
+    expect(state.canvasEntryState).toBe('ready');
     expect(state.linkedSession).toBeNull();
+    await flushBackgroundCommit();
     expect(mocks.buildCurrentProjectSnapshot).toHaveBeenCalledWith({
       includeThumbnail: true,
       includeFlattenedImage: true,
@@ -488,6 +515,95 @@ describe('storeCanvasNavigation returnToBoardAction', () => {
     expect(state.persistedPreviewDataUrls['item-1']).toBe('data:image/png;base64,BAUG');
     expect(persistCurrentBoardState).toHaveBeenCalledWith('dirty', 'internal');
     expect(schedulePersistRetry).not.toHaveBeenCalled();
+  });
+
+  it('switches to browse before the snapshot promise settles', async () => {
+    const state = createState();
+    let resolveSnapshot: ((snapshot: ProjectDataV2) => void) | null = null;
+    mocks.buildCurrentProjectSnapshot.mockReturnValue(
+      new Promise<ProjectDataV2>((resolve) => {
+        resolveSnapshot = resolve;
+      })
+    );
+
+    const returned = await returnToBoardAction({
+      get: () => state,
+      set: (partial: Partial<TestCanvasState>) => Object.assign(state, partial),
+      persistCurrentBoardState: vi.fn(async () => true),
+      schedulePersistRetry: vi.fn(),
+    });
+
+    expect(returned).toBe(true);
+    expect(state.appMode).toBe('artboard-browse');
+    expect(state.returnRuntimeState?.phase).toBe('capturing');
+    expect(state.managedSnapshots['item-1']).toBeUndefined();
+    (resolveSnapshot as ((snapshot: ProjectDataV2) => void) | null)?.(createSnapshot());
+    await flushBackgroundCommit();
+    expect(state.managedSnapshots['item-1']).toEqual(createSnapshot());
+  });
+
+  it('does not start a second return commit for the same generation', async () => {
+    const state = createState();
+    let resolveSnapshot: ((snapshot: ProjectDataV2) => void) | null = null;
+    mocks.buildCurrentProjectSnapshot.mockReturnValue(
+      new Promise<ProjectDataV2>((resolve) => {
+        resolveSnapshot = resolve;
+      })
+    );
+    const args = {
+      get: () => state,
+      set: (partial: Partial<TestCanvasState>) => Object.assign(state, partial),
+      persistCurrentBoardState: vi.fn(async () => true),
+      schedulePersistRetry: vi.fn(),
+    };
+    expect(await returnToBoardAction(args)).toBe(true);
+    await Promise.resolve();
+    state.linkedSession = createLinkedSession();
+    expect(await returnToBoardAction(args)).toBe(false);
+    expect(mocks.buildCurrentProjectSnapshot).toHaveBeenCalledTimes(1);
+    (resolveSnapshot as ((snapshot: ProjectDataV2) => void) | null)?.(createSnapshot());
+    await flushBackgroundCommit();
+  });
+
+  it('keeps browse interactive and marks the item unsynced after background failure', async () => {
+    const state = createState();
+    mocks.buildCurrentProjectSnapshot.mockRejectedValue(new Error('encode failed'));
+    const schedulePersistRetry = vi.fn();
+    expect(
+      await returnToBoardAction({
+        get: () => state,
+        set: (partial: Partial<TestCanvasState>) => Object.assign(state, partial),
+        persistCurrentBoardState: vi.fn(async () => true),
+        schedulePersistRetry,
+      })
+    ).toBe(true);
+    await flushBackgroundCommit();
+    expect(state.appMode).toBe('artboard-browse');
+    expect(state.itemSyncStatuses['item-1']).toMatchObject({
+      state: 'unsynced',
+      error: 'encode failed',
+    });
+    expect(schedulePersistRetry).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses the zero-change path without starting display or snapshot exports', async () => {
+    const state = createState();
+    state.canvasEntryRevisionTokens['item-1'] = captureCanvasEntryRevisionToken({
+      pendingResizeGeneration: null,
+    });
+
+    expect(
+      await returnToBoardAction({
+        get: () => state,
+        set: (partial: Partial<TestCanvasState>) => Object.assign(state, partial),
+        persistCurrentBoardState: vi.fn(async () => true),
+        schedulePersistRetry: vi.fn(),
+      })
+    ).toBe(true);
+
+    expect(state.appMode).toBe('artboard-browse');
+    expect(mocks.getCanvasFlattenedImageDisplayCanvas).not.toHaveBeenCalled();
+    expect(mocks.buildCurrentProjectSnapshot).not.toHaveBeenCalled();
   });
 });
 

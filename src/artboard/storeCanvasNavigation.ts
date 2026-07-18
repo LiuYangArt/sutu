@@ -20,13 +20,23 @@ import {
   loadWebManagedObjectSnapshot,
   persistRecentBoardReference,
 } from '@/artboard/persistence';
-import { buildCurrentProjectSnapshot, cloneProjectSnapshot } from '@/artboard/projectBridge';
+import {
+  buildCurrentProjectDirtyTilePayloadSnapshot,
+  buildCurrentProjectSnapshot,
+  cloneProjectSnapshot,
+} from '@/artboard/projectBridge';
+import { getCanvasDirtyTileSnapshot } from '@/stores/canvasDirtyTiles';
 import {
   activateLinkedCanvasEntry,
   createArtboardLinkedSession,
   type ResolvedCanvasProjectData,
 } from '@/artboard/linkedCanvasSession';
-import { finishArtboardFlow, startArtboardFlow, startArtboardPerf } from '@/artboard/perf';
+import {
+  finishArtboardFlow,
+  markArtboardFlow,
+  startArtboardFlow,
+  startArtboardPerf,
+} from '@/artboard/perf';
 import {
   getCachedDesktopCanvasProjectData,
   getCachedDesktopManagedSnapshot,
@@ -35,6 +45,30 @@ import {
   type CachedDesktopCanvasProjectData,
 } from '@/artboard/snapshotCache';
 import { applySnapshotToBoard } from '@/artboard/runtimeSnapshot';
+import {
+  canPrepareCanvasSnapshot,
+  getCanvasFlattenedImageDisplayCanvas,
+} from '@/stores/fileCanvasExport';
+import {
+  beginReturnTransition,
+  isReturnGenerationCurrent,
+  releaseReturnCaptureLease,
+  retainReturnRetry,
+  setReturnPhase,
+  settleReturnCommit,
+  waitForReturnCaptureLease,
+  type ArtboardReturnRuntimeState,
+} from '@/artboard/returnRuntime';
+import {
+  canReuseResidentCanvasSession,
+  invalidateResidentCanvasSession,
+  setResidentCanvasSessionState,
+} from '@/artboard/residentCanvasSession';
+import {
+  captureCanvasEntryRevisionToken,
+  isCanvasEntryRevisionUnchanged,
+  type CanvasEntryRevisionToken,
+} from '@/artboard/canvasEntryRevision';
 
 interface ArtboardStoreCanvasState {
   appMode: AppMode;
@@ -57,6 +91,9 @@ interface ArtboardStoreCanvasState {
   persistedPreviewDataUrls: Record<string, string>;
   displayPreviewCanvases: Record<string, HTMLCanvasElement>;
   selectedItemId: string | null;
+  returnRuntimeState?: ArtboardReturnRuntimeState | null;
+  canvasEntryRevisionTokens?: Record<string, CanvasEntryRevisionToken>;
+  dirtyOwnershipGenerations?: Record<string, number>;
 }
 
 interface PersistCurrentBoardStateFn {
@@ -230,6 +267,9 @@ export async function enterSelectedCanvasAction(args: {
   cancelPendingAutosave: () => void;
   schedulePersistRetry: () => void;
 }): Promise<boolean> {
+  const blockedState = args.get();
+  if (!blockedState.currentBoard || !args.selectedItem) return false;
+  await waitForReturnCaptureLease();
   const state = args.get();
   const board = state.currentBoard;
   const selectedItem = args.selectedItem;
@@ -238,6 +278,13 @@ export async function enterSelectedCanvasAction(args: {
   }
   if (selectedItem.source.ownership !== 'managed') {
     return false;
+  }
+  const enterFlowId = startArtboardFlow('enter-canvas', {
+    board_id: board.boardId,
+    item_id: selectedItem.id,
+  });
+  if (!canReuseResidentCanvasSession({ boardId: board.boardId, itemId: selectedItem.id })) {
+    invalidateResidentCanvasSession();
   }
 
   args.cancelPendingAutosave();
@@ -292,6 +339,17 @@ export async function enterSelectedCanvasAction(args: {
     sourcePath,
     initialProjectData: warmProjectData,
     onHydrationSettled: () => {
+      const current = args.get();
+      if (current.canvasEntryState === 'ready') {
+        args.set({
+          canvasEntryRevisionTokens: {
+            ...(current.canvasEntryRevisionTokens ?? {}),
+            [refreshedItem.id]: captureCanvasEntryRevisionToken({
+              pendingResizeGeneration: null,
+            }),
+          },
+        });
+      }
       startBackgroundPersist();
     },
     resolveProjectData: async () => {
@@ -389,6 +447,10 @@ export async function enterSelectedCanvasAction(args: {
     },
   });
   finishModeSwitchPerf({ status: 'success' });
+  markArtboardFlow(enterFlowId, 'mode-switched', {
+    cache_state: warmProjectData?.cacheState ?? 'cold',
+    cache_source: warmProjectData?.cacheSource ?? 'desktop-file',
+  });
 
   void persistRecentBoardReference({
     runtime: getCurrentRuntimeKind(),
@@ -415,6 +477,9 @@ export async function returnToBoardAction(args: {
   if (!item) {
     return false;
   }
+  const token = beginReturnTransition(board.boardId, item.id);
+  if (!token) return false;
+  setResidentCanvasSessionState(board.boardId, item.id, 'leased-for-return');
   const runtime = getCurrentRuntimeKind();
   const finishReturnPerf = startArtboardPerf('return to board total', {
     item_id: item.id,
@@ -423,78 +488,217 @@ export async function returnToBoardAction(args: {
     board_id: board.boardId,
     item_id: item.id,
   });
-  const snapshot = await buildCurrentProjectSnapshot({
-    includeThumbnail: true,
-    // Artboard card preview must keep using the full-resolution flattened image.
-    // Thumbnail is only a fallback and must never become the default return payload again.
-    includeFlattenedImage: true,
-    includeLayerPngBytes: true,
+  const entryToken = state.canvasEntryRevisionTokens?.[item.id];
+  const currentRevisionToken = captureCanvasEntryRevisionToken({
+    pendingResizeGeneration: state.pendingResizeSync ? token.generation : null,
   });
-  const { nextBoard, previewUrl } = applySnapshotToBoard({
-    board,
-    item,
-    snapshot,
-    pendingResizeSync: state.pendingResizeSync,
-  });
-
+  const isZeroChange = Boolean(
+    entryToken &&
+    !canPrepareCanvasSnapshot() &&
+    isCanvasEntryRevisionUnchanged(entryToken, currentRevisionToken)
+  );
   args.set({
     appMode: 'artboard-browse',
-    currentBoard: nextBoard,
     selectedItemId: item.id,
     linkedSession: null,
     pendingResizeSync: null,
-    canvasEntryState: 'idle',
+    canvasEntryState: 'ready',
     canvasHydrationSessionId: null,
     canvasHydrationError: null,
-    managedSnapshots: {
-      ...args.get().managedSnapshots,
-      [item.id]: cloneProjectSnapshot(snapshot),
-    },
-    canvasProjectDataCache: {
-      ...args.get().canvasProjectDataCache,
-      [item.id]: cloneCanvasProjectCacheEntry({
-        projectData: snapshot,
-        benchmarkSessionId: snapshot.benchmark?.sessionId,
-      }),
-    },
-    previewUrls: {
-      ...args.get().previewUrls,
-      [item.id]: previewUrl,
-    },
-    persistedPreviewDataUrls: {
-      ...args.get().persistedPreviewDataUrls,
-      [item.id]: previewUrl,
-    },
-    dirtyManagedItemIds: {
-      ...args.get().dirtyManagedItemIds,
-      [item.id]: true,
-    },
-    dirtyPreviewItemIds: {
-      ...args.get().dirtyPreviewItemIds,
-      [item.id]: true,
+    returnRuntimeState: {
+      generation: token.generation,
+      boardId: token.boardId,
+      itemId: token.itemId,
+      phase: 'transitioning',
+      startedAtMs: performance.now(),
+      error: null,
     },
   });
 
   void persistRecentBoardReference({
     runtime,
     boardPath: args.get().currentBoardPath,
-    boardId: nextBoard.boardId,
+    boardId: board.boardId,
     linkedSession: null,
   });
 
-  persistBoardStateWithRetry({
-    persistCurrentBoardState: args.persistCurrentBoardState,
-    schedulePersistRetry: args.schedulePersistRetry,
-    errorMessage: '[artboard] deferred runtime persist after return failed',
-  });
-
-  finishArtboardFlow(returnFlowId, 'artboard-selectable', {
+  markArtboardFlow(returnFlowId, 'artboard-selectable', {
     status: 'success',
     path: 'runtime-snapshot',
-    canvas_entry_state: 'idle',
-    return_commit_state: 'idle',
+    canvas_entry_state: 'ready',
+    return_commit_state: 'capturing',
   });
-  finishReturnPerf({ status: 'success', path: 'runtime-snapshot' });
+  finishReturnPerf({ status: 'transitioned', path: 'background-snapshot' });
+
+  if (isZeroChange) {
+    releaseReturnCaptureLease(token);
+    setResidentCanvasSessionState(token.boardId, token.itemId, 'ready');
+    args.set({ returnRuntimeState: null });
+    finishArtboardFlow(returnFlowId, 'zero-change-settled', {
+      status: 'success',
+      return_path: 'zero-change',
+      generation: token.generation,
+    });
+    settleReturnCommit(token);
+    return true;
+  }
+
+  const runCommit = async (): Promise<void> => {
+    let capturePublished = false;
+    try {
+      setReturnPhase(token, 'capturing');
+      if (isReturnGenerationCurrent(token)) {
+        args.set({
+          returnRuntimeState: {
+            ...args.get().returnRuntimeState!,
+            phase: 'capturing',
+            error: null,
+          },
+        });
+      }
+      const displayCanvas = await getCanvasFlattenedImageDisplayCanvas();
+      if (displayCanvas && isReturnGenerationCurrent(token)) {
+        args.set({
+          displayPreviewCanvases: {
+            ...args.get().displayPreviewCanvases,
+            [item.id]: displayCanvas,
+          },
+        });
+        markArtboardFlow(returnFlowId, 'preview-head-published', {
+          generation: token.generation,
+          return_path: 'dirty',
+        });
+      }
+      const dirtyTiles = getCanvasDirtyTileSnapshot();
+      const dirtyTilePayload =
+        Object.keys(dirtyTiles).length > 0
+          ? await buildCurrentProjectDirtyTilePayloadSnapshot(dirtyTiles)
+          : {};
+      const snapshot = await buildCurrentProjectSnapshot({
+        includeThumbnail: true,
+        includeFlattenedImage: true,
+        includeLayerPngBytes: true,
+        flattenedCompositeCanvas: displayCanvas,
+        previousSnapshot: args.get().managedSnapshots[item.id],
+        previousLayerBitmapRevisions: entryToken?.layerBitmapRevisions,
+      });
+      releaseReturnCaptureLease(token);
+      setResidentCanvasSessionState(token.boardId, token.itemId, 'ready');
+      if (!isReturnGenerationCurrent(token)) return;
+      const latestBoard = args.get().currentBoard;
+      if (!latestBoard || latestBoard.boardId !== token.boardId) return;
+      const latestItem = latestBoard.items.find((candidate) => candidate.id === token.itemId);
+      if (!latestItem) return;
+      const { nextBoard, previewUrl } = applySnapshotToBoard({
+        board: latestBoard,
+        item: latestItem,
+        snapshot,
+        pendingResizeSync: state.pendingResizeSync,
+      });
+      args.set({
+        currentBoard: nextBoard,
+        managedSnapshots: {
+          ...args.get().managedSnapshots,
+          [item.id]: cloneProjectSnapshot(snapshot),
+        },
+        canvasProjectDataCache: {
+          ...args.get().canvasProjectDataCache,
+          [item.id]: cloneCanvasProjectCacheEntry({
+            projectData: snapshot,
+            benchmarkSessionId: snapshot.benchmark?.sessionId,
+          }),
+        },
+        previewUrls: { ...args.get().previewUrls, [item.id]: previewUrl },
+        persistedPreviewDataUrls: {
+          ...args.get().persistedPreviewDataUrls,
+          [item.id]: previewUrl,
+        },
+        displayPreviewCanvases: Object.fromEntries(
+          Object.entries(args.get().displayPreviewCanvases).filter(([id]) => id !== item.id)
+        ),
+        dirtyManagedItemIds: { ...args.get().dirtyManagedItemIds, [item.id]: true },
+        dirtyPreviewItemIds: { ...args.get().dirtyPreviewItemIds, [item.id]: true },
+        dirtyOwnershipGenerations: {
+          ...(args.get().dirtyOwnershipGenerations ?? {}),
+          [item.id]: token.generation,
+        },
+        pendingDirtyTilesByItem: {
+          ...args.get().pendingDirtyTilesByItem,
+          ...(Object.keys(dirtyTiles).length > 0 ? { [item.id]: dirtyTiles } : {}),
+        },
+        pendingDirtyTilePayloadsByItem: {
+          ...args.get().pendingDirtyTilePayloadsByItem,
+          ...(Object.keys(dirtyTilePayload).length > 0 ? { [item.id]: dirtyTilePayload } : {}),
+        },
+        returnRuntimeState: { ...args.get().returnRuntimeState!, phase: 'persisting' },
+      });
+      capturePublished = true;
+      setReturnPhase(token, 'persisting');
+      const persisted = await args.persistCurrentBoardState('dirty', 'internal');
+      if (!persisted) throw new Error('[artboard] Background return persist was not accepted');
+      if (!isReturnGenerationCurrent(token)) return;
+      if (args.get().dirtyOwnershipGenerations?.[item.id] !== token.generation) return;
+      markArtboardFlow(returnFlowId, 'durable-persist-settled', {
+        generation: token.generation,
+        status: 'success',
+      });
+      args.set({
+        itemSyncStatuses: Object.fromEntries(
+          Object.entries(args.get().itemSyncStatuses).filter(([id]) => id !== item.id)
+        ),
+        returnRuntimeState: null,
+      });
+      finishArtboardFlow(returnFlowId, 'durable-persist-settled', {
+        generation: token.generation,
+        status: 'success',
+      });
+      settleReturnCommit(token);
+    } catch (error) {
+      releaseReturnCaptureLease(token);
+      invalidateResidentCanvasSession();
+      if (!isReturnGenerationCurrent(token)) return;
+      const message = error instanceof Error ? error.message : String(error);
+      setReturnPhase(token, 'retrying', message);
+      args.set({
+        itemSyncStatuses: {
+          ...args.get().itemSyncStatuses,
+          [item.id]: { state: 'unsynced', error: message, updatedAtMs: Date.now() },
+        },
+        returnRuntimeState: {
+          ...args.get().returnRuntimeState!,
+          phase: 'retrying',
+          error: message,
+        },
+      });
+      finishArtboardFlow(returnFlowId, 'return-commit-failed', {
+        generation: token.generation,
+        status: 'failed',
+        error: message,
+      });
+      if (capturePublished) {
+        retainReturnRetry(token, async () => {
+          const persisted = await args.persistCurrentBoardState('dirty', 'internal');
+          if (!persisted) {
+            throw new Error('[artboard] Background return retry was not accepted');
+          }
+          if (!isReturnGenerationCurrent(token)) return;
+          args.set({
+            itemSyncStatuses: Object.fromEntries(
+              Object.entries(args.get().itemSyncStatuses).filter(([id]) => id !== item.id)
+            ),
+            returnRuntimeState: null,
+          });
+          settleReturnCommit(token);
+        });
+      }
+      args.schedulePersistRetry();
+      console.error(
+        `[artboard] return commit failed for ${item.id} generation ${token.generation}`,
+        error
+      );
+    }
+  };
+  void runCommit();
   return true;
 }
 

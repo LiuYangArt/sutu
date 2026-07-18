@@ -39,6 +39,7 @@
     "test:coverage": "vitest run --config vitest.config.ts --coverage",
     "benchmark:workspace": "cargo run --manifest-path src-tauri/Cargo.toml --release --bin sutu_workspace_benchmark",
     "benchmark:artboard-report": "node scripts/artboard-perf-report.mjs",
+    "benchmark:artboard-navigation": "node scripts/artboard-navigation-benchmark.mjs",
     "issue:triage": "node scripts/issue-triage.mjs",
     "task:today": "node scripts/local-daily-priority.mjs",
     "prepare": "husky",

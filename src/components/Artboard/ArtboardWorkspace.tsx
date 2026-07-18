@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -38,7 +39,7 @@ import {
 import { PointerShortcutGestureSession } from '@/shortcuts/pointerGestureSession';
 import { useShortcutStore } from '@/shortcuts/store';
 import {
-  finishArtboardFlow,
+  finishActiveArtboardFlowAfterPaint,
   getActiveArtboardFlowId,
   markArtboardFlow,
   startArtboardPerf,
@@ -123,6 +124,13 @@ export function ArtboardWorkspace({ onRequestCreateCanvas }: ArtboardWorkspacePr
       board?.items.some((item) => item.id === selectedItemId && item.kind === 'canvas') ?? false,
     [board, selectedItemId]
   );
+  useLayoutEffect(() => {
+    if (appMode !== 'artboard-browse') return;
+    markArtboardFlow(getActiveArtboardFlowId('return-to-board'), 'artboard-committed');
+    void finishActiveArtboardFlowAfterPaint('return-to-board', 'return click -> artboard painted', {
+      canvas_entry_state: canvasEntryState,
+    });
+  }, [appMode, canvasEntryState]);
   useEffect(() => {
     const activeReturnFlowId = getActiveArtboardFlowId('return-to-board');
     if (!activeReturnFlowId) {
@@ -140,7 +148,7 @@ export function ArtboardWorkspace({ onRequestCreateCanvas }: ArtboardWorkspacePr
       });
       return;
     }
-    finishArtboardFlow(activeReturnFlowId, 'artboard-selectable', {
+    markArtboardFlow(activeReturnFlowId, 'artboard-selectable', {
       status: 'success',
       canvas_entry_state: canvasEntryState,
     });

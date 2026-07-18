@@ -5,6 +5,11 @@ import { useArtboardStore } from './stores/artboard';
 import { useViewportStore } from './stores/viewport';
 import { getSafeDevicePixelRatio } from './components/Canvas/canvasGeometry';
 import { useI18n } from './i18n';
+import {
+  finishActiveArtboardFlowAfterPaint,
+  getActiveArtboardFlowId,
+  markArtboardFlow,
+} from '@/artboard/perf';
 
 interface AppCanvasWorkspaceProps {
   isBackground: boolean;
@@ -42,6 +47,18 @@ export function AppCanvasWorkspace(props: AppCanvasWorkspaceProps): JSX.Element 
     }
     return board.items.find((item) => item.id === props.linkedSession?.itemId) ?? null;
   }, [board, props.linkedSession, props.presentationMode]);
+
+  useLayoutEffect(() => {
+    if (props.presentationMode !== 'artboard-inline') return;
+    const flowId = getActiveArtboardFlowId('enter-canvas');
+    markArtboardFlow(flowId, 'canvas-shell-committed');
+    void finishActiveArtboardFlowAfterPaint(
+      'enter-canvas',
+      'enter click -> canvas shell painted',
+      { item_id: props.linkedSession?.itemId ?? null },
+      { finish: false }
+    );
+  }, [props.linkedSession?.itemId, props.presentationMode]);
 
   useLayoutEffect(() => {
     if (props.presentationMode !== 'artboard-inline' || !board || !activeInlineItem) {

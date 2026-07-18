@@ -18,6 +18,17 @@
 Vitest 分为 `unit-node` 与 `unit-dom` 两个 project。纯逻辑测试进入 Node，React、
 hooks、canvas 和浏览器 API 测试保留 jsdom；`pnpm test` 会组合运行两组。
 
+### Artboard navigation performance
+
+在真实 macOS Tauri WebView 中设置 `localStorage.setItem('sutu.artboardPerf', '1')` 并重启应用，完成固定 Artboard ↔ Canvas 往返后运行：
+
+```bash
+pnpm benchmark:artboard-navigation -- --input '/absolute/path/artboard-perf-....ndjson' --session '<fixture-session>'
+pnpm benchmark:artboard-report -- --file 'artifacts/artboard-navigation/<fixture-session>/navigation.ndjson' --thresholds scripts/artboard-navigation-thresholds.json --json
+```
+
+采样 artifacts 位于 `artifacts/artboard-navigation/<session>/`，不提交大型本机样本。每个 runtime/cache/path 分组至少 20 个样本，才能给出 P95 通过结论。
+
 E2E 入口语义固定：`test:e2e`/`:smoke` 为 PR-safe app smoke，`:functional` 为确定性
 核心流程，`:nightly` 为压力、large canvas 和 benchmark。所有应用测试从 `/app`
 进入；nightly chaos 用 `SUTU_E2E_SEED` 和 `SUTU_E2E_CHAOS_ACTIONS` 可复现。

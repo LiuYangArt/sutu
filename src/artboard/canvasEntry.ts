@@ -1,4 +1,9 @@
-import { logArtboardPerf, startArtboardPerf } from '@/artboard/perf';
+import {
+  finishArtboardFlow,
+  getActiveArtboardFlowId,
+  logArtboardPerf,
+  startArtboardPerf,
+} from '@/artboard/perf';
 import {
   cloneProjectSnapshot,
   hydrateProjectLayerImages,
@@ -204,6 +209,11 @@ export async function startCanvasHydrationJob(args: {
     logArtboardPerf('enter click -> first interactive stroke ready', {
       duration_ms: Math.round(totalEnterMs * 100) / 100,
       item_id: args.item.id,
+      ...createCanvasCachePerfPayload(resolved),
+      layer_count: resolved.projectData.layers.length,
+    });
+    finishArtboardFlow(getActiveArtboardFlowId('enter-canvas'), 'first-interactive', {
+      status: 'success',
       ...createCanvasCachePerfPayload(resolved),
       layer_count: resolved.projectData.layers.length,
     });

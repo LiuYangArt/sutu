@@ -206,3 +206,34 @@ export function finishArtboardFlow(
     activeArtboardFlowIds.delete(flow.kind);
   }
 }
+
+function waitForAnimationFrame(): Promise<void> {
+  return new Promise((resolve) => requestAnimationFrame(() => resolve()));
+}
+
+export async function finishActiveArtboardFlowAfterPaint(
+  kind: string,
+  label: string,
+  payload?: ArtboardPerfPayload,
+  options?: { finish?: boolean }
+): Promise<void> {
+  const flowId = getActiveArtboardFlowId(kind);
+  if (!flowId) return;
+  const flow = artboardFlows.get(flowId);
+  if (!flow) return;
+  await waitForAnimationFrame();
+  await waitForAnimationFrame();
+  const durationMs = performance.now() - flow.startedAtMs;
+  logArtboardPerf(label, {
+    duration_ms: roundPerfMs(durationMs),
+    flow_kind: kind,
+    flow_id: flowId,
+    ...(flow.payload ?? {}),
+    ...(payload ?? {}),
+  });
+  if (options?.finish !== false) {
+    finishArtboardFlow(flowId, 'painted', payload);
+  } else {
+    markArtboardFlow(flowId, 'painted', payload);
+  }
+}

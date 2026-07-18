@@ -9,6 +9,7 @@ import type {
 import { toUint8Array } from '@/platform/formats/types';
 import { useDocumentStore, type FileFormat, type Layer } from '@/stores/document';
 import { resetCanvasDirtyTiles } from '@/stores/canvasDirtyTiles';
+import { encodeCanvasToPngBytes } from '@/utils/pngEncode';
 import { compressLz4PrependSize } from '@/utils/lz4';
 import { useViewportStore } from '@/stores/viewport';
 import {
@@ -19,6 +20,7 @@ import {
 } from '@/stores/fileStoreUtils';
 import {
   getCanvasFlattenedImageBytes,
+  getCanvasLayerBitmapRevision,
   getCanvasLayerImageBytes,
   getCanvasLayerTileRgbaPayloads,
   getCanvasThumbnailBytes,
@@ -174,6 +176,9 @@ export async function buildCurrentProjectSnapshot(options?: {
   includeThumbnail?: boolean;
   includeFlattenedImage?: boolean;
   includeLayerPngBytes?: boolean;
+  flattenedCompositeCanvas?: HTMLCanvasElement;
+  previousSnapshot?: ProjectDataV2;
+  previousLayerBitmapRevisions?: Record<string, number | null>;
 }): Promise<ProjectDataV2> {
   await prepareCanvasSnapshotIfNeeded();
   const docStore = useDocumentStore.getState();
@@ -183,6 +188,20 @@ export async function buildCurrentProjectSnapshot(options?: {
       if (layer.type !== 'raster' || !includeLayerPngBytes) {
         return layerToLayerDataV2(layer, undefined);
       }
+      const currentRevision = getCanvasLayerBitmapRevision(layer.id);
+      const previousLayer = options?.previousSnapshot?.layers.find(
+        (candidate) => candidate.id === layer.id
+      );
+      const previousRevision = options?.previousLayerBitmapRevisions?.[layer.id] ?? null;
+      const previousBytes = previousLayer ? toUint8Array(previousLayer.layerPngBytes) : undefined;
+      if (
+        currentRevision !== null &&
+        previousRevision === currentRevision &&
+        previousBytes &&
+        previousBytes.length > 0
+      ) {
+        return layerToLayerDataV2(layer, Array.from(previousBytes));
+      }
       const layerBytes = await getCanvasLayerImageBytes(layer.id);
       return layerToLayerDataV2(layer, layerBytes);
     })
@@ -190,10 +209,39 @@ export async function buildCurrentProjectSnapshot(options?: {
 
   const includeThumbnail = options?.includeThumbnail ?? true;
   const includeFlattenedImage = options?.includeFlattenedImage ?? false;
-  const [thumbnailPngBytes, flattenedPngBytes] = await Promise.all([
-    includeThumbnail ? getCanvasThumbnailBytes() : Promise.resolve(undefined),
-    includeFlattenedImage ? getCanvasFlattenedImageBytes() : Promise.resolve(undefined),
-  ]);
+  let thumbnailPngBytes: number[] | undefined;
+  let flattenedPngBytes: number[] | undefined;
+  if (options?.flattenedCompositeCanvas) {
+    const compositeCanvas = options.flattenedCompositeCanvas;
+    const thumbnailCanvas = document.createElement('canvas');
+    thumbnailCanvas.width = 256;
+    thumbnailCanvas.height = 256;
+    const thumbnailContext = thumbnailCanvas.getContext('2d');
+    if (!thumbnailContext) {
+      throw new Error('[artboard] Missing thumbnail canvas context');
+    }
+    const scale = Math.min(256 / compositeCanvas.width, 256 / compositeCanvas.height);
+    const width = compositeCanvas.width * scale;
+    const height = compositeCanvas.height * scale;
+    thumbnailContext.drawImage(
+      compositeCanvas,
+      (256 - width) / 2,
+      (256 - height) / 2,
+      width,
+      height
+    );
+    const [thumbnailBytes, flattenedBytes] = await Promise.all([
+      includeThumbnail ? encodeCanvasToPngBytes(thumbnailCanvas) : Promise.resolve(undefined),
+      includeFlattenedImage ? encodeCanvasToPngBytes(compositeCanvas) : Promise.resolve(undefined),
+    ]);
+    thumbnailPngBytes = thumbnailBytes ? Array.from(thumbnailBytes) : undefined;
+    flattenedPngBytes = flattenedBytes ? Array.from(flattenedBytes) : undefined;
+  } else {
+    [thumbnailPngBytes, flattenedPngBytes] = await Promise.all([
+      includeThumbnail ? getCanvasThumbnailBytes() : Promise.resolve(undefined),
+      includeFlattenedImage ? getCanvasFlattenedImageBytes() : Promise.resolve(undefined),
+    ]);
+  }
 
   if (includeThumbnail) {
     ensureRequiredBytes(thumbnailPngBytes, '[artboard] Missing thumbnail bytes');

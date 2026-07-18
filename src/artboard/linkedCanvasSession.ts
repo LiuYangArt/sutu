@@ -14,6 +14,10 @@ import type {
 } from '@/artboard/types';
 import { createId } from '@/artboard/utils';
 import { startArtboardPerf } from '@/artboard/perf';
+import {
+  canReuseResidentCanvasSession,
+  establishResidentCanvasSession,
+} from '@/artboard/residentCanvasSession';
 
 interface CanvasEntryStoreState {
   appMode: AppMode;
@@ -81,6 +85,23 @@ export function activateLinkedCanvasEntry(args: {
   onHydrationSettled?: () => void;
 }): string {
   const hydrationSessionId = createId('canvasHydration');
+  if (
+    canReuseResidentCanvasSession({
+      boardId: args.linkedSession.boardId,
+      itemId: args.linkedSession.itemId,
+    })
+  ) {
+    args.set({
+      appMode: 'artboard-inline-edit',
+      linkedSession: args.linkedSession,
+      pendingResizeSync: null,
+      canvasEntryState: 'ready',
+      canvasHydrationSessionId: null,
+      canvasHydrationError: null,
+    });
+    args.onHydrationSettled?.();
+    return hydrationSessionId;
+  }
   if (args.initialProjectData) {
     const finishShellPerf = startArtboardPerf('canvas shell mount', {
       item_id: args.item.id,
@@ -120,7 +141,21 @@ export function activateLinkedCanvasEntry(args: {
       resolveProjectData: args.resolveProjectData,
       initialProjectData: args.initialProjectData,
       centerOnLoad: false,
-      onSettled: args.onHydrationSettled,
+      onSettled: () => {
+        const state = args.get();
+        if (
+          state.canvasEntryState === 'ready' &&
+          state.linkedSession?.itemId === args.item.id &&
+          state.linkedSession.boardId === args.linkedSession.boardId
+        ) {
+          establishResidentCanvasSession({
+            boardId: args.linkedSession.boardId,
+            itemId: args.item.id,
+            documentRevision: hydrationSessionId,
+          });
+        }
+        args.onHydrationSettled?.();
+      },
     });
   });
 

@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "minimum_samples": 20,
+  "labels": {
+    "enter click -> canvas shell painted": { "p95_ms": 80 },
+    "enter click -> first interactive stroke ready": { "p95_ms": 120 },
+    "return click -> artboard painted": { "p95_ms": 50 },
+    "return click -> artboard pointer enabled": { "p95_ms": 60 },
+    "return click -> preview head published": { "p95_ms": 300 },
+    "return click -> durable persist settled": { "p95_ms": 1200 }
+  }
+}
