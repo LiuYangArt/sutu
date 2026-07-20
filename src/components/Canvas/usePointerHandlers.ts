@@ -716,11 +716,9 @@ export function usePointerHandlers({
     }
     invalidateEyedropperSession(activeEyedropperSession.pointerId ?? undefined);
   }, [currentTool, invalidateEyedropperSession]);
-  useEffect(() => {
-    return () => {
-      invalidateEyedropperSession();
-    };
-  }, [invalidateEyedropperSession]);
+  const invalidateEyedropperSessionRef = useRef(invalidateEyedropperSession);
+  invalidateEyedropperSessionRef.current = invalidateEyedropperSession;
+  useEffect(() => () => invalidateEyedropperSessionRef.current(), []);
   const processPointerMoveNative = useCallback(
     (nativeEvent: PointerEvent) => {
       if (isLastStrokeSplineEditing() || isLastStrokeHoldTransitioning()) {

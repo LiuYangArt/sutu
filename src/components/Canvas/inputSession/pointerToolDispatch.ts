@@ -207,12 +207,7 @@ export function handlePointerMoveToolDispatch(
   if (currentTool === 'eyedropper') {
     const eyedropperSession = eyedropperSessionRef.current;
     if (eyedropperSession.active && eyedropperSession.pointerId === nativeEvent.pointerId) {
-      const hasPointerContact =
-        (typeof lastEvent.pressure === 'number' && lastEvent.pressure > 0) ||
-        lastEvent.buttons !== 0;
-      if (hasPointerContact) {
-        queueEyedropperSample(nativeEvent.pointerId, mappedHoverPoint.x, mappedHoverPoint.y);
-      }
+      queueEyedropperSample(nativeEvent.pointerId, mappedHoverPoint.x, mappedHoverPoint.y);
     }
     return { handled: true, canvas, rect, lastEvent, mappedHoverPoint };
   }
