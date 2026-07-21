@@ -484,6 +484,7 @@ export function CanvasSurface({
         <div
           ref={transformContextMenuRef}
           className="layer-context-menu"
+          data-canvas-input-boundary="true"
           style={{
             position: 'fixed',
             left: transformContextMenu.x,

@@ -1004,23 +1004,38 @@ describe('usePointerHandlers', () => {
     expect(params.finishCurrentStroke).toHaveBeenCalledTimes(1);
   });
 
-  it('ignores pointerdown when canvas input is locked by toolbar interaction', async () => {
+  it('blocks pointerdown after a canvas input boundary acquires the global lock', async () => {
     const ctx = createHookContext();
     const params = createHookParams(ctx, 'brush');
-    const { result } = renderPointerHandlers(params);
+    const boundary = document.createElement('div');
+    boundary.dataset.canvasInputBoundary = 'true';
+    ctx.container.append(boundary);
+    document.body.append(ctx.container);
+    const { result, unmount } = renderPointerHandlers(params);
     const down = createReactPointerEvent(createNativePointerEvent({ pointerId: 9 }));
 
-    useUiInteractionStore.getState().acquireCanvasInputLock();
+    try {
+      act(() => {
+        dispatchWindowPointerEvent(boundary, 'pointerdown', 9, { buttons: 1 });
+      });
+      expect(useUiInteractionStore.getState().isCanvasInputLocked).toBe(true);
 
-    await act(async () => {
-      result.current.handlePointerDown(down);
-      await Promise.resolve();
-    });
+      await act(async () => {
+        result.current.handlePointerDown(down);
+        await Promise.resolve();
+      });
 
-    expect(ctx.setPointerCaptureSpy).not.toHaveBeenCalled();
-    expect(params.onBeforeCanvasMutation).not.toHaveBeenCalled();
-    expect(params.captureBeforeImage).not.toHaveBeenCalled();
-    expect(params.initializeBrushStroke).not.toHaveBeenCalled();
+      expect(ctx.setPointerCaptureSpy).not.toHaveBeenCalled();
+      expect(params.onBeforeCanvasMutation).not.toHaveBeenCalled();
+      expect(params.captureBeforeImage).not.toHaveBeenCalled();
+      expect(params.initializeBrushStroke).not.toHaveBeenCalled();
+    } finally {
+      act(() => {
+        dispatchWindowPointerEvent(boundary, 'pointerup', 9);
+      });
+      unmount();
+      ctx.container.remove();
+    }
   });
 
   it('builds classic Shift+Click segment on pointerup with pressure interpolation', async () => {
