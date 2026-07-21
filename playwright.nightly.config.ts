@@ -13,6 +13,7 @@ export default defineConfig({
         ...project.use?.launchOptions,
         args: [
           ...(project.use?.launchOptions?.args ?? []),
+          '--use-webgpu-adapter=swiftshader',
           '--disable-vulkan-surface',
         ],
       },
