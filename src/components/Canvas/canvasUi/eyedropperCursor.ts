@@ -1,0 +1,6 @@
+export const EYEDROPPER_CURSOR_HOTSPOT = { x: 12, y: 12 } as const;
+export const EYEDROPPER_CURSOR_TIP = { x: 3, y: 21 } as const;
+export const EYEDROPPER_CURSOR_PATH_OFFSET = {
+  x: EYEDROPPER_CURSOR_HOTSPOT.x - EYEDROPPER_CURSOR_TIP.x,
+  y: EYEDROPPER_CURSOR_HOTSPOT.y - EYEDROPPER_CURSOR_TIP.y,
+} as const;
