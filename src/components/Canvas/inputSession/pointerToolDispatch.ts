@@ -72,6 +72,7 @@ interface PointerDownViewportGestureParams {
   requestFinishCurrentStroke: () => Promise<void>;
   beginPointerSession: (pointerId: number, isTrusted: boolean) => void;
   setIsPanning: (isPanning: boolean) => void;
+  isPanningRef: MutableRefObject<boolean>;
   panStartRef: MutableRefObject<{ x: number; y: number } | null>;
   isZoomingRef: MutableRefObject<boolean>;
   zoomStartRef: MutableRefObject<{ x: number; y: number; startScale: number } | null>;
@@ -244,6 +245,7 @@ export function handlePointerUpToolDispatch(params: PointerUpToolDispatchParams)
   };
 
   if (isPanningRef.current) {
+    isPanningRef.current = false;
     setIsPanning(false);
     panStartRef.current = null;
     teardownUnifiedIngressStroke(`${completionPrefix}.pan_end`);
@@ -309,6 +311,7 @@ export async function handlePointerDownViewportGesture(
     requestFinishCurrentStroke,
     beginPointerSession,
     setIsPanning,
+    isPanningRef,
     panStartRef,
     isZoomingRef,
     zoomStartRef,
@@ -317,6 +320,7 @@ export async function handlePointerDownViewportGesture(
 
   if (spacePressed) {
     beginPointerSession(pe.pointerId, pe.isTrusted);
+    isPanningRef.current = true;
     setIsPanning(true);
     panStartRef.current = { x: pe.clientX, y: pe.clientY };
     return true;

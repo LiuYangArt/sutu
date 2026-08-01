@@ -123,7 +123,7 @@ function createHookParams(ctx: HookContext, tool: ToolType = 'brush') {
     currentTool: tool,
     eyedropperSampleSize: 1 as EyedropperSampleSize,
     scale: 1,
-    spacePressed: false,
+    spacePressedRef: { current: false },
     isPanning: false,
     setIsPanning: vi.fn(),
     panStartRef: { current: null },
@@ -263,6 +263,79 @@ describe('usePointerHandlers', () => {
     });
 
     expect(ctx.setPointerCaptureSpy).toHaveBeenCalledWith(21);
+  });
+
+  it('starts panning from the synchronous Space state without starting a brush stroke', async () => {
+    const ctx = createHookContext();
+    const params = createHookParams(ctx, 'brush');
+    const { result } = renderPointerHandlers(params);
+
+    params.spacePressedRef.current = true;
+    await act(async () => {
+      result.current.handlePointerDown(
+        createReactPointerEvent(
+          createNativePointerEvent({ pointerId: 22, clientX: 48, clientY: 64 })
+        )
+      );
+      await Promise.resolve();
+    });
+
+    expect(params.setIsPanning).toHaveBeenCalledWith(true);
+    expect(params.panStartRef.current).toEqual({ x: 48, y: 64 });
+    expect(params.captureBeforeImage).not.toHaveBeenCalled();
+    expect(params.initializeBrushStroke).not.toHaveBeenCalled();
+  });
+
+  it('keeps a Space pan owned until pointerup after Space is released', async () => {
+    const ctx = createHookContext();
+    const params = createHookParams(ctx, 'brush');
+    const { result } = renderPointerHandlers(params);
+
+    params.spacePressedRef.current = true;
+    await act(async () => {
+      result.current.handlePointerDown(
+        createReactPointerEvent(
+          createNativePointerEvent({ pointerId: 23, clientX: 40, clientY: 50 })
+        )
+      );
+      await Promise.resolve();
+    });
+
+    params.spacePressedRef.current = false;
+    act(() => {
+      result.current.handlePointerMove(
+        createReactPointerEvent(
+          createNativePointerEvent({
+            pointerId: 23,
+            clientX: 55,
+            clientY: 70,
+            type: 'pointermove',
+            buttons: 1,
+          })
+        )
+      );
+    });
+
+    expect(params.pan).toHaveBeenCalledWith(15, 20);
+    expect(params.initializeBrushStroke).not.toHaveBeenCalled();
+
+    act(() => {
+      result.current.handlePointerUp(
+        createReactPointerEvent(
+          createNativePointerEvent({
+            pointerId: 23,
+            clientX: 55,
+            clientY: 70,
+            type: 'pointerup',
+            pressure: 0,
+            buttons: 0,
+          })
+        )
+      );
+    });
+
+    expect(params.setIsPanning).toHaveBeenLastCalledWith(false);
+    expect(params.panStartRef.current).toBeNull();
   });
 
   it('blocks normal pointer consumption while spline editing is active', () => {

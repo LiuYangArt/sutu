@@ -998,7 +998,7 @@ describe('useKeyboardShortcuts', () => {
 
   it('tracks Space pressed and resets panning state on keyup', () => {
     const setIsPanning = vi.fn();
-    const panStartRef = { current: { x: 1, y: 2 } as { x: number; y: number } | null };
+    const panStartRef = { current: null as { x: number; y: number } | null };
 
     const { result } = renderHook(() =>
       useKeyboardShortcuts({
@@ -1022,14 +1022,76 @@ describe('useKeyboardShortcuts', () => {
       dispatchWindowKeyDown({ code: 'Space' });
     });
     expect(result.current.spacePressed).toBe(true);
+    expect(result.current.spacePressedRef.current).toBe(true);
 
     act(() => {
       dispatchWindowKeyUp({ code: 'Space' });
     });
 
     expect(result.current.spacePressed).toBe(false);
+    expect(result.current.spacePressedRef.current).toBe(false);
     expect(setIsPanning).toHaveBeenCalledWith(false);
     expect(panStartRef.current).toBeNull();
+  });
+
+  it('does not end an active pan when Space is released before pointerup', () => {
+    const setIsPanning = vi.fn();
+    const panStartRef = { current: { x: 1, y: 2 } as { x: number; y: number } | null };
+
+    const { result } = renderHook(() =>
+      useKeyboardShortcuts({
+        currentTool: 'brush',
+        currentSize: 50,
+        setTool: vi.fn(),
+        setCurrentSize: vi.fn(),
+        handleUndo: vi.fn(),
+        handleRedo: vi.fn(),
+        selectAll: vi.fn(),
+        deselectAll: vi.fn(),
+        cancelSelection: vi.fn(),
+        width: 100,
+        height: 100,
+        setIsPanning,
+        panStartRef,
+      })
+    );
+
+    act(() => {
+      dispatchWindowKeyDown({ code: 'Space' });
+      dispatchWindowKeyUp({ code: 'Space' });
+    });
+
+    expect(result.current.spacePressedRef.current).toBe(false);
+    expect(setIsPanning).not.toHaveBeenCalled();
+    expect(panStartRef.current).toEqual({ x: 1, y: 2 });
+  });
+
+  it('clears the synchronous Space state when the window loses focus', () => {
+    const { result } = renderHook(() =>
+      useKeyboardShortcuts({
+        currentTool: 'brush',
+        currentSize: 50,
+        setTool: vi.fn(),
+        setCurrentSize: vi.fn(),
+        handleUndo: vi.fn(),
+        handleRedo: vi.fn(),
+        selectAll: vi.fn(),
+        deselectAll: vi.fn(),
+        cancelSelection: vi.fn(),
+        width: 100,
+        height: 100,
+        setIsPanning: vi.fn(),
+        panStartRef: { current: null },
+      })
+    );
+
+    act(() => {
+      dispatchWindowKeyDown({ code: 'Space' });
+      window.dispatchEvent(new Event('blur'));
+    });
+
+    expect(result.current.spacePressed).toBe(false);
+    expect(result.current.spacePressedRef.current).toBe(false);
   });
 });
 

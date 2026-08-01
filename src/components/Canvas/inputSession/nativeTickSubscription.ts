@@ -205,6 +205,7 @@ export function subscribeNativeTick(
       gateState.isZooming ||
       gateState.currentTool === 'move';
     if (blockedByGesture) {
+      consumeNativeRoutedPoints('native_tick');
       return;
     }
 

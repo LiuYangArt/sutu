@@ -67,6 +67,7 @@ export function createFocusIsolationController({
 }: CreateFocusIsolationControllerParams): FocusIsolationController {
   function resetGestureOwnership(): void {
     if (isPanningRef.current) {
+      isPanningRef.current = false;
       setIsPanning(false);
       panStartRef.current = null;
     }

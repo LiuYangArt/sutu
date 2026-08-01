@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, type MutableRefObject } from 'react';
+import { useEffect, useRef, useState, useCallback, type MutableRefObject } from 'react';
 import { isShortcutEventConsumed } from '@/commands/runtime';
 import { useSelectionStore, didSelectionChange } from '@/stores/selection';
 import { useHistoryStore } from '@/stores/history';
@@ -89,8 +89,12 @@ export function useKeyboardShortcuts({
   handleOpenCurvesPanel,
   handleToggleHistoryPanel,
   handleOpenFreeTransform,
-}: UseKeyboardShortcutsParams): { spacePressed: boolean } {
+}: UseKeyboardShortcutsParams): {
+  spacePressed: boolean;
+  spacePressedRef: MutableRefObject<boolean>;
+} {
   const [spacePressed, setSpacePressed] = useState(false);
+  const spacePressedRef = useRef(false);
   const pushSelection = useHistoryStore((s) => s.pushSelection);
   const recordSelectionChange = useCallback(
     (action: () => void, reason = 'selection-mutation'): void => {
@@ -123,6 +127,7 @@ export function useKeyboardShortcuts({
       const isUnifiedMode = shortcutState.initialized;
       const editableTarget = isEditableTarget(e.target);
       if (e.code === 'Space' && !e.repeat && !editableTarget) {
+        spacePressedRef.current = true;
         setSpacePressed(true);
       }
       if (isUnifiedMode) {
@@ -257,6 +262,7 @@ export function useKeyboardShortcuts({
       switch (e.code) {
         case 'Space':
           e.preventDefault();
+          spacePressedRef.current = true;
           setSpacePressed(true);
           break;
 
@@ -336,19 +342,28 @@ export function useKeyboardShortcuts({
 
     const handleKeyUp = (e: KeyboardEvent) => {
       if (e.code === 'Space') {
+        spacePressedRef.current = false;
         setSpacePressed(false);
-        setIsPanning(false);
-        panStartRef.current = null;
+        if (panStartRef.current === null) {
+          setIsPanning(false);
+        }
       }
       // Alt key release is handled in useAltEyedropper
     };
 
+    const handleWindowBlur = () => {
+      spacePressedRef.current = false;
+      setSpacePressed(false);
+    };
+
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('keyup', handleKeyUp);
+    window.addEventListener('blur', handleWindowBlur);
 
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
+      window.removeEventListener('blur', handleWindowBlur);
     };
   }, [
     setIsPanning,
@@ -377,5 +392,5 @@ export function useKeyboardShortcuts({
     toggleSelectionShape,
   ]);
 
-  return { spacePressed };
+  return { spacePressed, spacePressedRef };
 }

@@ -39,6 +39,7 @@ interface ProcessPointerDownCanvasEntryParams {
   zoomStartRef: MutableRefObject<{ x: number; y: number; startScale: number } | null>;
   isSelectionToolActive: boolean;
   setIsPanning: (isPanning: boolean) => void;
+  isPanningRef: MutableRefObject<boolean>;
   updateShiftLineCursor: (x: number, y: number) => void;
   requestFinishCurrentStroke: () => Promise<void>;
   beginPointerSession: (pointerId: number, isTrusted: boolean) => void;
@@ -162,6 +163,7 @@ export async function processPointerDownCanvasEntry(
     zoomStartRef,
     isSelectionToolActive,
     setIsPanning,
+    isPanningRef,
     updateShiftLineCursor,
     requestFinishCurrentStroke,
     beginPointerSession,
@@ -221,6 +223,7 @@ export async function processPointerDownCanvasEntry(
         requestFinishCurrentStroke,
         beginPointerSession,
         setIsPanning,
+        isPanningRef,
         panStartRef,
         isZoomingRef,
         zoomStartRef,
