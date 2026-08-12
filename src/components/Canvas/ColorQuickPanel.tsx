@@ -1,6 +1,5 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ColorPanel } from '@/components/ColorPanel';
-import { useUiInteractionStore } from '@/stores/uiInteraction';
 import { calculateBrushQuickPanelPosition } from './brushQuickPanelPosition';
 import './BrushQuickPanel.css';
 import './ColorQuickPanel.css';
@@ -48,28 +47,7 @@ export function ColorQuickPanel({
   onHoveringChange,
 }: ColorQuickPanelProps): JSX.Element | null {
   const panelRef = useRef<HTMLDivElement | null>(null);
-  const activePointerLockIdsRef = useRef<Set<number>>(new Set());
   const [position, setPosition] = useState<PanelPosition>({ left: 12, top: 12 });
-
-  const releaseAllCanvasInputLocks = useCallback(() => {
-    if (activePointerLockIdsRef.current.size <= 0) return;
-    const store = useUiInteractionStore.getState();
-    for (const _pointerId of activePointerLockIdsRef.current) {
-      store.releaseCanvasInputLock();
-    }
-    activePointerLockIdsRef.current.clear();
-  }, []);
-
-  const acquireCanvasInputLockForPointer = useCallback((pointerId: number) => {
-    if (activePointerLockIdsRef.current.has(pointerId)) return;
-    activePointerLockIdsRef.current.add(pointerId);
-    useUiInteractionStore.getState().acquireCanvasInputLock();
-  }, []);
-
-  const releaseCanvasInputLockForPointer = useCallback((pointerId: number) => {
-    if (!activePointerLockIdsRef.current.delete(pointerId)) return;
-    useUiInteractionStore.getState().releaseCanvasInputLock();
-  }, []);
 
   useLayoutEffect(() => {
     if (!isOpen) return;
@@ -79,10 +57,7 @@ export function ColorQuickPanel({
   useEffect(() => {
     if (isOpen) return;
     onHoveringChange?.(false);
-    releaseAllCanvasInputLocks();
-  }, [isOpen, onHoveringChange, releaseAllCanvasInputLocks]);
-
-  useEffect(() => releaseAllCanvasInputLocks, [releaseAllCanvasInputLocks]);
+  }, [isOpen, onHoveringChange]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -115,26 +90,15 @@ export function ColorQuickPanel({
     };
   }, [anchorX, anchorY, isOpen, onRequestClose]);
 
-  const handlePanelPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
-    acquireCanvasInputLockForPointer(event.pointerId);
-    event.stopPropagation();
-  };
-
-  const finishPointerInteraction = (event: React.PointerEvent<HTMLDivElement>) => {
-    releaseCanvasInputLockForPointer(event.pointerId);
-  };
-
   if (!isOpen) return null;
 
   return (
     <div
       ref={panelRef}
       className="brush-quick-panel color-quick-panel"
+      data-canvas-input-boundary="true"
       style={{ left: position.left, top: position.top }}
-      onPointerDown={handlePanelPointerDown}
-      onPointerUp={finishPointerInteraction}
-      onPointerCancel={finishPointerInteraction}
-      onLostPointerCapture={finishPointerInteraction}
+      onPointerDown={(event) => event.stopPropagation()}
       onPointerEnter={() => onHoveringChange?.(true)}
       onPointerLeave={() => onHoveringChange?.(false)}
       onContextMenu={(event) => event.preventDefault()}

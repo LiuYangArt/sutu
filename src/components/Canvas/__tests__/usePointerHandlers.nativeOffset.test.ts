@@ -168,7 +168,7 @@ function createHookParams(ctx: HookContext, tool: ToolType = 'brush') {
     currentTool: tool,
     eyedropperSampleSize: 1,
     scale: 1,
-    spacePressed: false,
+    spacePressedRef: { current: false },
     isPanning: false,
     setIsPanning: vi.fn(),
     panStartRef: { current: null },
@@ -637,10 +637,10 @@ describe('usePointerHandlers native geometry path', () => {
     expect(readPointBufferSinceMock).not.toHaveBeenCalled();
   });
 
-  it('does not start native pump while space pan gesture is active', () => {
+  it('drains native pump packets without starting a stroke during Space pan', () => {
     const ctx = createHookContext();
     const params = createHookParams(ctx, 'brush');
-    params.spacePressed = true;
+    params.spacePressedRef.current = true;
     params.isPanning = true;
 
     getTabletStateMock.mockReturnValue({
@@ -648,6 +648,11 @@ describe('usePointerHandlers native geometry path', () => {
       backend: 'macnative',
       activeBackend: 'macnative',
       currentPoint: null,
+    });
+    readPointBufferSinceMock.mockReturnValue({
+      points: [],
+      nextSeq: 0,
+      bufferEpoch: 0,
     });
 
     let rafCallback: FrameRequestCallback | null = null;
@@ -666,7 +671,9 @@ describe('usePointerHandlers native geometry path', () => {
       act(() => {
         rafCallback?.(0);
       });
-      expect(readPointBufferSinceMock).not.toHaveBeenCalled();
+      expect(readPointBufferSinceMock).toHaveBeenCalledWith(0);
+      expect(params.captureBeforeImage).not.toHaveBeenCalled();
+      expect(params.initializeBrushStroke).not.toHaveBeenCalled();
     } finally {
       rafSpy.mockRestore();
       cancelSpy.mockRestore();

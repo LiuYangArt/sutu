@@ -25,7 +25,7 @@ interface StartNativePumpLoopParams {
   pointIndexRef: MutableRefObject<number>;
   lastInputPosRef: MutableRefObject<{ x: number; y: number } | null>;
   currentTool: ToolType;
-  spacePressed: boolean;
+  spacePressedRef: MutableRefObject<boolean>;
   getNowMs: () => number;
   canvasRef: RefObject<HTMLCanvasElement | null>;
   consumeNativeRoutedPoints: (stage: 'native_pump') => { events: NativePointRecord[] };
@@ -108,7 +108,7 @@ export function startNativePumpLoop(params: StartNativePumpLoopParams): () => vo
     pointIndexRef,
     lastInputPosRef,
     currentTool,
-    spacePressed,
+    spacePressedRef,
     getNowMs,
     canvasRef,
     consumeNativeRoutedPoints,
@@ -156,7 +156,15 @@ export function startNativePumpLoop(params: StartNativePumpLoopParams): () => vo
       isStrokeTool(currentTool) && isNativeTabletStreamingState(tabletState);
     const domInactiveForMs = getNowMs() - lastDomPointerActivityMsRef.current;
     const gestureOwnsPointer =
-      spacePressed || isPanningRef.current || isZoomingRef.current || currentTool === 'move';
+      spacePressedRef.current ||
+      isPanningRef.current ||
+      isZoomingRef.current ||
+      currentTool === 'move';
+    if (nativeBackendActive && gestureOwnsPointer) {
+      consumeNativeRoutedPoints('native_pump');
+      rafId = requestAnimationFrame(tick);
+      return;
+    }
     const allowPumpFallbackConsume =
       (
         window as typeof window & {

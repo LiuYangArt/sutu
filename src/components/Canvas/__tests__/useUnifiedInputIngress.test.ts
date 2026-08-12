@@ -103,6 +103,62 @@ describe('useUnifiedInputIngress', () => {
     expect(batch?.diagnosticsDelta.gesture_block_drop_count).toBe(1);
   });
 
+  it('does not replay native points collected during a gesture after the gate opens', () => {
+    let gestureActive = true;
+    readPointBufferSinceMock.mockImplementation((readCursor: number) => {
+      if (readCursor === 0) {
+        return {
+          points: [
+            {
+              ...makePoint({ seq: 1, stroke_id: 8, phase: 'down', source: 'wintab' }),
+              device_id: 'd1',
+              x: 10,
+              y: 20,
+              pressure: 0.5,
+              tilt_x: 0,
+              tilt_y: 0,
+              rotation: 0,
+              timestamp_ms: 1,
+            },
+            {
+              ...makePoint({ seq: 2, stroke_id: 8, phase: 'up', source: 'wintab' }),
+              device_id: 'd1',
+              x: 12,
+              y: 22,
+              pressure: 0,
+              tilt_x: 0,
+              tilt_y: 0,
+              rotation: 0,
+              timestamp_ms: 2,
+            },
+          ],
+          nextSeq: 2,
+          bufferEpoch: 0,
+        };
+      }
+      return { points: [], nextSeq: 2, bufferEpoch: 0 };
+    });
+
+    const { result } = renderHook(() =>
+      useUnifiedInputIngress({
+        getGateState: () =>
+          createIngressGateStateV3({
+            spacePressed: gestureActive,
+            isPanning: gestureActive,
+          }),
+      })
+    );
+
+    const blockedBatch = result.current.consumeNativeRoutedPoints('test.gesture_block');
+    expect(blockedBatch.events).toHaveLength(0);
+    expect(blockedBatch.cursor.seq).toBe(2);
+
+    gestureActive = false;
+    const afterGestureBatch = result.current.consumeNativeRoutedPoints('test.after_gesture');
+    expect(afterGestureBatch.events).toHaveLength(0);
+    expect(readPointBufferSinceMock.mock.calls[1]?.[0]).toBe(2);
+  });
+
   it('routes pointer ingress points with synthetic seq', () => {
     const { result } = renderHook(() =>
       useUnifiedInputIngress({

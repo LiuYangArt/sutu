@@ -123,7 +123,7 @@ function createHookParams(ctx: HookContext, tool: ToolType = 'brush') {
     currentTool: tool,
     eyedropperSampleSize: 1 as EyedropperSampleSize,
     scale: 1,
-    spacePressed: false,
+    spacePressedRef: { current: false },
     isPanning: false,
     setIsPanning: vi.fn(),
     panStartRef: { current: null },
@@ -214,15 +214,20 @@ function renderPointerHandlers(params: ReturnType<typeof createHookParams>) {
 
 function dispatchWindowPointerEvent(
   target: EventTarget,
-  type: 'pointerdown' | 'pointerup' | 'pointercancel',
-  pointerId: number
+  type: 'pointerdown' | 'pointermove' | 'pointerup' | 'pointercancel' | 'lostpointercapture',
+  pointerId: number,
+  options: { clientX?: number; clientY?: number; pressure?: number; buttons?: number } = {}
 ): void {
   const event = new Event(type, { bubbles: true, cancelable: true }) as PointerEvent;
   Object.defineProperty(event, 'pointerId', { value: pointerId });
   Object.defineProperty(event, 'button', { value: 0 });
-  Object.defineProperty(event, 'buttons', { value: type === 'pointerdown' ? 1 : 0 });
-  Object.defineProperty(event, 'clientX', { value: 40 });
-  Object.defineProperty(event, 'clientY', { value: 40 });
+  Object.defineProperty(event, 'buttons', {
+    value: options.buttons ?? (type === 'pointerdown' ? 1 : 0),
+  });
+  Object.defineProperty(event, 'pressure', { value: options.pressure ?? 0 });
+  Object.defineProperty(event, 'clientX', { value: options.clientX ?? 40 });
+  Object.defineProperty(event, 'clientY', { value: options.clientY ?? 40 });
+  Object.defineProperty(event, 'getCoalescedEvents', { value: () => [] });
   target.dispatchEvent(event);
 }
 
@@ -258,6 +263,79 @@ describe('usePointerHandlers', () => {
     });
 
     expect(ctx.setPointerCaptureSpy).toHaveBeenCalledWith(21);
+  });
+
+  it('starts panning from the synchronous Space state without starting a brush stroke', async () => {
+    const ctx = createHookContext();
+    const params = createHookParams(ctx, 'brush');
+    const { result } = renderPointerHandlers(params);
+
+    params.spacePressedRef.current = true;
+    await act(async () => {
+      result.current.handlePointerDown(
+        createReactPointerEvent(
+          createNativePointerEvent({ pointerId: 22, clientX: 48, clientY: 64 })
+        )
+      );
+      await Promise.resolve();
+    });
+
+    expect(params.setIsPanning).toHaveBeenCalledWith(true);
+    expect(params.panStartRef.current).toEqual({ x: 48, y: 64 });
+    expect(params.captureBeforeImage).not.toHaveBeenCalled();
+    expect(params.initializeBrushStroke).not.toHaveBeenCalled();
+  });
+
+  it('keeps a Space pan owned until pointerup after Space is released', async () => {
+    const ctx = createHookContext();
+    const params = createHookParams(ctx, 'brush');
+    const { result } = renderPointerHandlers(params);
+
+    params.spacePressedRef.current = true;
+    await act(async () => {
+      result.current.handlePointerDown(
+        createReactPointerEvent(
+          createNativePointerEvent({ pointerId: 23, clientX: 40, clientY: 50 })
+        )
+      );
+      await Promise.resolve();
+    });
+
+    params.spacePressedRef.current = false;
+    act(() => {
+      result.current.handlePointerMove(
+        createReactPointerEvent(
+          createNativePointerEvent({
+            pointerId: 23,
+            clientX: 55,
+            clientY: 70,
+            type: 'pointermove',
+            buttons: 1,
+          })
+        )
+      );
+    });
+
+    expect(params.pan).toHaveBeenCalledWith(15, 20);
+    expect(params.initializeBrushStroke).not.toHaveBeenCalled();
+
+    act(() => {
+      result.current.handlePointerUp(
+        createReactPointerEvent(
+          createNativePointerEvent({
+            pointerId: 23,
+            clientX: 55,
+            clientY: 70,
+            type: 'pointerup',
+            pressure: 0,
+            buttons: 0,
+          })
+        )
+      );
+    });
+
+    expect(params.setIsPanning).toHaveBeenLastCalledWith(false);
+    expect(params.panStartRef.current).toBeNull();
   });
 
   it('blocks normal pointer consumption while spline editing is active', () => {
@@ -447,59 +525,128 @@ describe('usePointerHandlers', () => {
     expect(params.updateShiftLineCursor).toHaveBeenCalled();
   });
 
-  it('samples eyedropper continuously on drag', async () => {
+  it.each(['mouse', 'pen'] as const)(
+    'samples eyedropper continuously during %s drag when move contact fields are zero',
+    async (pointerType) => {
+      const ctx = createHookContext();
+      const sampleGpuPixelColor = vi.fn(async (x: number, y: number) => {
+        if (x === 12 && y === 18) return '#111111';
+        if (x === 80 && y === 80) return '#222222';
+        return '#333333';
+      });
+      const params = createHookParams(ctx, 'eyedropper');
+      params.useGpuDisplay = true;
+      params.sampleGpuPixelColor = sampleGpuPixelColor;
+
+      const { result } = renderPointerHandlers(params);
+      const down = createReactPointerEvent(
+        createNativePointerEvent({ pointerId: 5, pointerType, clientX: 12, clientY: 18 })
+      );
+      const move1 = createReactPointerEvent(
+        createNativePointerEvent({
+          pointerId: 5,
+          pointerType,
+          clientX: 40,
+          clientY: 40,
+          pressure: 0,
+          buttons: 0,
+        })
+      );
+      const move2 = createReactPointerEvent(
+        createNativePointerEvent({
+          pointerId: 5,
+          pointerType,
+          clientX: 80,
+          clientY: 80,
+          pressure: 0,
+          buttons: 0,
+        })
+      );
+
+      await act(async () => {
+        result.current.handlePointerDown(down);
+        await Promise.resolve();
+      });
+
+      act(() => {
+        result.current.handlePointerMove(move1);
+        result.current.handlePointerMove(move2);
+      });
+
+      await act(async () => {
+        await waitForFrame();
+      });
+
+      expect(sampleGpuPixelColor).toHaveBeenCalled();
+      expect(sampleGpuPixelColor).toHaveBeenCalledWith(12, 18, 1);
+      expect(sampleGpuPixelColor).toHaveBeenCalledWith(80, 80, 1);
+      expect(params.setBrushColor).toHaveBeenCalledWith('#111111');
+      expect(params.setBrushColor).toHaveBeenLastCalledWith('#222222');
+    }
+  );
+
+  it('keeps the eyedropper session active when sampling callbacks change after a color commit', async () => {
     const ctx = createHookContext();
-    const sampleGpuPixelColor = vi.fn(async (x: number, y: number) => {
-      if (x === 12 && y === 18) return '#111111';
-      if (x === 80 && y === 80) return '#222222';
-      return '#333333';
-    });
+    let sampledColor = '#111111';
+    const sampleGpuPixelColor = async () => sampledColor;
+    const firstSetBrushColor = vi.fn();
     const params = createHookParams(ctx, 'eyedropper');
     params.useGpuDisplay = true;
     params.sampleGpuPixelColor = sampleGpuPixelColor;
+    params.setBrushColor = firstSetBrushColor;
 
-    const { result } = renderPointerHandlers(params);
-    const down = createReactPointerEvent(
-      createNativePointerEvent({ pointerId: 5, clientX: 12, clientY: 18 })
-    );
-    const move1 = createReactPointerEvent(
-      createNativePointerEvent({
-        pointerId: 5,
-        clientX: 40,
-        clientY: 40,
-        pressure: 0.8,
-        buttons: 1,
-      })
-    );
-    const move2 = createReactPointerEvent(
-      createNativePointerEvent({
-        pointerId: 5,
-        clientX: 80,
-        clientY: 80,
-        pressure: 0.9,
-        buttons: 1,
-      })
+    const { result, rerender } = renderHook(
+      ({ sampleColor, commitColor }) =>
+        usePointerHandlers({
+          ...params,
+          sampleGpuPixelColor: sampleColor,
+          setBrushColor: commitColor,
+        } as unknown as Parameters<typeof usePointerHandlers>[0]),
+      {
+        initialProps: {
+          sampleColor: sampleGpuPixelColor,
+          commitColor: firstSetBrushColor,
+        },
+      }
     );
 
     await act(async () => {
-      result.current.handlePointerDown(down);
+      result.current.handlePointerDown(
+        createReactPointerEvent(
+          createNativePointerEvent({ pointerId: 25, clientX: 12, clientY: 18 })
+        )
+      );
       await Promise.resolve();
     });
 
-    act(() => {
-      result.current.handlePointerMove(move1);
-      result.current.handlePointerMove(move2);
-    });
+    expect(firstSetBrushColor).toHaveBeenCalledWith('#111111');
 
+    const secondSetBrushColor = vi.fn();
+    const nextSampleGpuPixelColor = async () => sampledColor;
+    rerender({
+      sampleColor: nextSampleGpuPixelColor,
+      commitColor: secondSetBrushColor,
+    });
+    sampledColor = '#222222';
+
+    act(() => {
+      result.current.handlePointerMove(
+        createReactPointerEvent(
+          createNativePointerEvent({
+            pointerId: 25,
+            clientX: 80,
+            clientY: 80,
+            pressure: 0,
+            buttons: 0,
+          })
+        )
+      );
+    });
     await act(async () => {
       await waitForFrame();
     });
 
-    expect(sampleGpuPixelColor).toHaveBeenCalled();
-    expect(sampleGpuPixelColor).toHaveBeenCalledWith(12, 18, 1);
-    expect(sampleGpuPixelColor).toHaveBeenCalledWith(80, 80, 1);
-    expect(params.setBrushColor).toHaveBeenCalledWith('#111111');
-    expect(params.setBrushColor).toHaveBeenLastCalledWith('#222222');
+    expect(secondSetBrushColor).toHaveBeenLastCalledWith('#222222');
   });
 
   it('passes eyedropper sample size into GPU sampling', async () => {
@@ -680,19 +827,9 @@ describe('usePointerHandlers', () => {
     params.sampleGpuPixelColor = sampleGpuPixelColor;
 
     const { result } = renderPointerHandlers(params);
-    const down = createReactPointerEvent(
-      createNativePointerEvent({ pointerId: 8, clientX: 30, clientY: 30 })
-    );
     const hoverMove = createReactPointerEvent(
       createNativePointerEvent({ pointerId: 8, clientX: 60, clientY: 60, pressure: 0, buttons: 0 })
     );
-
-    await act(async () => {
-      result.current.handlePointerDown(down);
-      await Promise.resolve();
-    });
-    sampleGpuPixelColor.mockClear();
-    vi.mocked(params.setBrushColor).mockClear();
 
     act(() => {
       result.current.handlePointerMove(hoverMove);
@@ -705,6 +842,105 @@ describe('usePointerHandlers', () => {
     expect(sampleGpuPixelColor).not.toHaveBeenCalled();
     expect(params.setBrushColor).not.toHaveBeenCalled();
   });
+
+  it('continues eyedropper sampling through window fallback outside the canvas', async () => {
+    const ctx = createHookContext();
+    const sampleGpuPixelColor = vi.fn(async () => '#303030');
+    const params = createHookParams(ctx, 'eyedropper');
+    params.useGpuDisplay = true;
+    params.sampleGpuPixelColor = sampleGpuPixelColor;
+
+    const { result } = renderPointerHandlers(params);
+    await act(async () => {
+      result.current.handlePointerDown(
+        createReactPointerEvent(
+          createNativePointerEvent({ pointerId: 19, clientX: 20, clientY: 20 })
+        )
+      );
+      await Promise.resolve();
+    });
+    sampleGpuPixelColor.mockClear();
+    vi.mocked(params.setBrushColor).mockClear();
+
+    act(() => {
+      dispatchWindowPointerEvent(window, 'pointermove', 19, {
+        clientX: 90,
+        clientY: 90,
+        pressure: 0,
+        buttons: 0,
+      });
+    });
+    await act(async () => {
+      await waitForFrame();
+    });
+
+    expect(sampleGpuPixelColor).toHaveBeenCalledWith(90, 90, 1);
+    expect(params.setBrushColor).toHaveBeenLastCalledWith('#303030');
+  });
+
+  it.each(['pointerup', 'pointercancel', 'lostpointercapture', 'blur'] as const)(
+    'stops eyedropper sampling after %s',
+    async (endReason) => {
+      const ctx = createHookContext();
+      const sampleGpuPixelColor = vi.fn(async () => '#202020');
+      const params = createHookParams(ctx, 'eyedropper');
+      params.useGpuDisplay = true;
+      params.sampleGpuPixelColor = sampleGpuPixelColor;
+
+      const { result } = renderPointerHandlers(params);
+      const down = createReactPointerEvent(
+        createNativePointerEvent({ pointerId: 18, clientX: 20, clientY: 20 })
+      );
+      const end = createReactPointerEvent(
+        createNativePointerEvent({
+          pointerId: 18,
+          clientX: 20,
+          clientY: 20,
+          pressure: 0,
+          buttons: 0,
+          type: endReason === 'blur' ? 'pointercancel' : endReason,
+        })
+      );
+      const moveAfterEnd = createReactPointerEvent(
+        createNativePointerEvent({
+          pointerId: 18,
+          clientX: 90,
+          clientY: 90,
+          pressure: 0,
+          buttons: 0,
+        })
+      );
+
+      await act(async () => {
+        result.current.handlePointerDown(down);
+        await Promise.resolve();
+      });
+
+      act(() => {
+        if (endReason === 'pointerup') {
+          result.current.handlePointerUp(end);
+        } else if (endReason === 'blur') {
+          window.dispatchEvent(new Event('blur'));
+        } else if (endReason === 'lostpointercapture') {
+          dispatchWindowPointerEvent(window, 'lostpointercapture', 18);
+        } else {
+          result.current.handlePointerCancel(end);
+        }
+      });
+      sampleGpuPixelColor.mockClear();
+      vi.mocked(params.setBrushColor).mockClear();
+
+      act(() => {
+        result.current.handlePointerMove(moveAfterEnd);
+      });
+      await act(async () => {
+        await waitForFrame();
+      });
+
+      expect(sampleGpuPixelColor).not.toHaveBeenCalled();
+      expect(params.setBrushColor).not.toHaveBeenCalled();
+    }
+  );
 
   it('deduplicates eyedropper sampling for identical pixel moves', async () => {
     const ctx = createHookContext();
@@ -841,23 +1077,38 @@ describe('usePointerHandlers', () => {
     expect(params.finishCurrentStroke).toHaveBeenCalledTimes(1);
   });
 
-  it('ignores pointerdown when canvas input is locked by toolbar interaction', async () => {
+  it('blocks pointerdown after a canvas input boundary acquires the global lock', async () => {
     const ctx = createHookContext();
     const params = createHookParams(ctx, 'brush');
-    const { result } = renderPointerHandlers(params);
+    const boundary = document.createElement('div');
+    boundary.dataset.canvasInputBoundary = 'true';
+    ctx.container.append(boundary);
+    document.body.append(ctx.container);
+    const { result, unmount } = renderPointerHandlers(params);
     const down = createReactPointerEvent(createNativePointerEvent({ pointerId: 9 }));
 
-    useUiInteractionStore.getState().acquireCanvasInputLock();
+    try {
+      act(() => {
+        dispatchWindowPointerEvent(boundary, 'pointerdown', 9, { buttons: 1 });
+      });
+      expect(useUiInteractionStore.getState().isCanvasInputLocked).toBe(true);
 
-    await act(async () => {
-      result.current.handlePointerDown(down);
-      await Promise.resolve();
-    });
+      await act(async () => {
+        result.current.handlePointerDown(down);
+        await Promise.resolve();
+      });
 
-    expect(ctx.setPointerCaptureSpy).not.toHaveBeenCalled();
-    expect(params.onBeforeCanvasMutation).not.toHaveBeenCalled();
-    expect(params.captureBeforeImage).not.toHaveBeenCalled();
-    expect(params.initializeBrushStroke).not.toHaveBeenCalled();
+      expect(ctx.setPointerCaptureSpy).not.toHaveBeenCalled();
+      expect(params.onBeforeCanvasMutation).not.toHaveBeenCalled();
+      expect(params.captureBeforeImage).not.toHaveBeenCalled();
+      expect(params.initializeBrushStroke).not.toHaveBeenCalled();
+    } finally {
+      act(() => {
+        dispatchWindowPointerEvent(boundary, 'pointerup', 9);
+      });
+      unmount();
+      ctx.container.remove();
+    }
   });
 
   it('builds classic Shift+Click segment on pointerup with pressure interpolation', async () => {

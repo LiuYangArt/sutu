@@ -13,7 +13,6 @@ import { SliderRow } from '@/components/BrushPanel/BrushPanelComponents';
 import { calculateBrushQuickPanelPosition } from './brushQuickPanelPosition';
 import { appHyphenStorageKey } from '@/constants/appMeta';
 import { useStableScrollbarDrag } from '@/hooks/useStableScrollbarDrag';
-import { useUiInteractionStore } from '@/stores/uiInteraction';
 import './BrushQuickPanel.css';
 
 interface BrushQuickPanelProps {
@@ -251,7 +250,6 @@ export function BrushQuickPanel({
   onHoveringChange,
 }: BrushQuickPanelProps): JSX.Element | null {
   const panelRef = useRef<HTMLDivElement>(null);
-  const activePointerLockIdsRef = useRef<Set<number>>(new Set());
   const [searchQuery, setSearchQuery] = useState('');
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
   const [position, setPosition] = useState<PanelPosition>({
@@ -431,36 +429,7 @@ export function BrushQuickPanel({
     };
   }, [isOpen, updatePanelLayout]);
 
-  const releaseAllCanvasInputLocks = useCallback(() => {
-    if (activePointerLockIdsRef.current.size <= 0) return;
-    const store = useUiInteractionStore.getState();
-    for (const _pointerId of activePointerLockIdsRef.current) {
-      store.releaseCanvasInputLock();
-    }
-    activePointerLockIdsRef.current.clear();
-  }, []);
-
-  useEffect(() => {
-    if (!isOpen) {
-      releaseAllCanvasInputLocks();
-    }
-  }, [isOpen, releaseAllCanvasInputLocks]);
-
-  useEffect(() => releaseAllCanvasInputLocks, [releaseAllCanvasInputLocks]);
-
-  const acquireCanvasInputLockForPointer = useCallback((pointerId: number) => {
-    if (activePointerLockIdsRef.current.has(pointerId)) return;
-    activePointerLockIdsRef.current.add(pointerId);
-    useUiInteractionStore.getState().acquireCanvasInputLock();
-  }, []);
-
-  const releaseCanvasInputLockForPointer = useCallback((pointerId: number) => {
-    if (!activePointerLockIdsRef.current.delete(pointerId)) return;
-    useUiInteractionStore.getState().releaseCanvasInputLock();
-  }, []);
-
   const handlePanelPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
-    acquireCanvasInputLockForPointer(event.pointerId);
     event.stopPropagation();
     if (event.button !== 0) return;
     if (isPanelInteractiveTarget(event.target)) return;
@@ -501,7 +470,6 @@ export function BrushQuickPanel({
   };
 
   const finishDrag = (event: React.PointerEvent<HTMLDivElement>) => {
-    releaseCanvasInputLockForPointer(event.pointerId);
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
 
@@ -532,6 +500,7 @@ export function BrushQuickPanel({
     <div
       ref={panelRef}
       className={`brush-quick-panel ${isDragging ? 'dragging' : ''}`}
+      data-canvas-input-boundary="true"
       style={{
         left: position.left,
         top: position.top,

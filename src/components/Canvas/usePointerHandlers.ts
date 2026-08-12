@@ -65,7 +65,7 @@ export function usePointerHandlers({
   currentTool,
   eyedropperSampleSize,
   scale,
-  spacePressed,
+  spacePressedRef,
   isPanning,
   setIsPanning,
   panStartRef,
@@ -331,14 +331,14 @@ export function usePointerHandlers({
   const pointerInputLatencyProfilerRef = latencyProfilerRef as PointerInputLatencyProfilerRef;
   const getIngressGateState = useCallback(() => {
     return createIngressGateStateV3({
-      spacePressed,
+      spacePressed: spacePressedRef.current,
       isPanning: isPanningRef.current,
       isZooming: isZoomingRef.current,
       currentTool,
       isCanvasInputLocked:
         useUiInteractionStore.getState().isCanvasInputLocked || isLastStrokeSplineEditing(),
     });
-  }, [currentTool, isLastStrokeSplineEditing, spacePressed, isZoomingRef]);
+  }, [currentTool, isLastStrokeSplineEditing, isZoomingRef, spacePressedRef]);
   const {
     consumeNativeRoutedPoints,
     discardNativeRoutedPoints,
@@ -716,11 +716,9 @@ export function usePointerHandlers({
     }
     invalidateEyedropperSession(activeEyedropperSession.pointerId ?? undefined);
   }, [currentTool, invalidateEyedropperSession]);
-  useEffect(() => {
-    return () => {
-      invalidateEyedropperSession();
-    };
-  }, [invalidateEyedropperSession]);
+  const invalidateEyedropperSessionRef = useRef(invalidateEyedropperSession);
+  invalidateEyedropperSessionRef.current = invalidateEyedropperSession;
+  useEffect(() => () => invalidateEyedropperSessionRef.current(), []);
   const processPointerMoveNative = useCallback(
     (nativeEvent: PointerEvent) => {
       if (isLastStrokeSplineEditing() || isLastStrokeHoldTransitioning()) {
@@ -1192,6 +1190,7 @@ export function usePointerHandlers({
       if (isLastStrokeSplineEditing() || isLastStrokeHoldTransitioning()) {
         return;
       }
+      const spacePressedAtPointerDown = spacePressedRef.current;
       const pointerDownSessionResult = preparePointerDownSession({
         pe,
         currentTool,
@@ -1230,7 +1229,7 @@ export function usePointerHandlers({
         containerRef,
         canvasRef,
         currentTool,
-        spacePressed,
+        spacePressed: spacePressedAtPointerDown,
         scale,
         layers,
         activeLayerId,
@@ -1251,6 +1250,7 @@ export function usePointerHandlers({
         zoomStartRef,
         isSelectionToolActive,
         setIsPanning,
+        isPanningRef,
         updateShiftLineCursor,
         requestFinishCurrentStroke,
         beginPointerSession,
@@ -1294,7 +1294,7 @@ export function usePointerHandlers({
       markDomPointerActivity,
       leaveFocusIsolation,
       containerRef,
-      spacePressed,
+      spacePressedRef,
       setIsPanning,
       panStartRef,
       currentTool,
@@ -1368,7 +1368,7 @@ export function usePointerHandlers({
       pointIndexRef,
       lastInputPosRef,
       currentTool,
-      spacePressed,
+      spacePressedRef,
       getNowMs,
       canvasRef,
       consumeNativeRoutedPoints,
@@ -1395,7 +1395,7 @@ export function usePointerHandlers({
     buildNativeTeardownTracePayload,
     cancelPendingNativeTailGrace,
     currentTool,
-    spacePressed,
+    spacePressedRef,
     canvasRef,
     layers,
     activeLayerId,

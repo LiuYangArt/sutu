@@ -142,7 +142,7 @@ function createHookParams(ctx: HookContext, tool: ToolType = 'brush') {
     currentTool: tool,
     eyedropperSampleSize: 1,
     scale: 1,
-    spacePressed: false,
+    spacePressedRef: { current: false },
     isPanning: false,
     setIsPanning: vi.fn(),
     panStartRef: { current: null },

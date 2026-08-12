@@ -15,6 +15,14 @@
 - Release the lock on `pointerup`, `pointercancel`, `lostpointercapture`, panel close, and unmount.
 - Added a regression test to assert that quick-panel interaction locks canvas input and releases it on pointer end.
 
+## 2026-07-21 recurrence and generalized fix
+
+- The color quick panel reproduced the same symptom because its picker children stop `pointerdown` propagation before the panel-level lock handler runs.
+- Canvas-embedded UI now declares `data-canvas-input-boundary="true"` instead of owning a second, component-local lock lifecycle.
+- `bindNonCanvasPointerLock` recognizes that boundary during window capture, locks before child handlers run, and discards buffered native points.
+- The same boundary is applied to the brush/color quick panels and the Canvas-embedded transform menu. UI outside `.canvas-container` remains covered by the existing non-canvas path.
+- `lostpointercapture` releases the lock only after buttons are up; an unexpected capture loss while the pen is still down keeps native input blocked until the real end event.
+
 ## Verification
 - `pnpm vitest run src/components/Canvas/__tests__/BrushQuickPanel.test.tsx`
 - `node .agents/skills/code-change-verification/scripts/verify_code_change.mjs --profile quick --paths "src/components/Canvas/BrushQuickPanel.tsx,src/components/Canvas/__tests__/BrushQuickPanel.test.tsx" --json`

@@ -25,7 +25,7 @@ export interface UsePointerHandlersParams {
   currentTool: ToolType;
   eyedropperSampleSize: EyedropperSampleSize;
   scale: number;
-  spacePressed: boolean;
+  spacePressedRef: MutableRefObject<boolean>;
   isPanning: boolean;
   setIsPanning: (isPanning: boolean) => void;
   panStartRef: MutableRefObject<{ x: number; y: number } | null>;

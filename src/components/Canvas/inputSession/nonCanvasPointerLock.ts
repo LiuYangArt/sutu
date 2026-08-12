@@ -1,11 +1,19 @@
 import type { MutableRefObject, RefObject } from 'react';
 import { useUiInteractionStore } from '@/stores/uiInteraction';
 
+const CANVAS_INPUT_BOUNDARY_SELECTOR = '[data-canvas-input-boundary="true"]';
+
 interface BindNonCanvasPointerLockParams {
   containerRef: RefObject<HTMLDivElement | null>;
   nonCanvasPointerIdsRef: MutableRefObject<Set<number>>;
   markDomPointerActivity: () => void;
   discardBufferedNativePoints: (reason: string) => void;
+}
+
+function isCanvasInputBoundaryEvent(event: PointerEvent): boolean {
+  return event
+    .composedPath()
+    .some((target) => target instanceof Element && target.matches(CANVAS_INPUT_BOUNDARY_SELECTOR));
 }
 
 export function bindNonCanvasPointerLock({
@@ -14,10 +22,11 @@ export function bindNonCanvasPointerLock({
   markDomPointerActivity,
   discardBufferedNativePoints,
 }: BindNonCanvasPointerLockParams): () => void {
-  const isInsideCanvasContainer = (target: EventTarget | null): boolean => {
+  const isCanvasInputTarget = (event: PointerEvent): boolean => {
+    if (isCanvasInputBoundaryEvent(event)) return false;
     const container = containerRef.current;
     if (!container) return false;
-    return target instanceof Node ? container.contains(target) : false;
+    return event.target instanceof Node ? container.contains(event.target) : false;
   };
 
   const acquireNonCanvasLock = (pointerId: number): void => {
@@ -42,7 +51,7 @@ export function bindNonCanvasPointerLock({
   };
 
   const handleGlobalPointerDownCapture = (event: PointerEvent): void => {
-    if (isInsideCanvasContainer(event.target)) return;
+    if (isCanvasInputTarget(event)) return;
     acquireNonCanvasLock(event.pointerId);
     markDomPointerActivity();
     discardBufferedNativePoints('global.pointerdown.discard');
@@ -52,6 +61,11 @@ export function bindNonCanvasPointerLock({
     releaseNonCanvasLock(event.pointerId);
     markDomPointerActivity();
     discardBufferedNativePoints('global.pointerend.discard');
+  };
+
+  const handleLostPointerCapture = (event: PointerEvent): void => {
+    if (!nonCanvasPointerIdsRef.current.has(event.pointerId) || event.buttons !== 0) return;
+    handleGlobalPointerEndCapture(event);
   };
 
   const handleWindowBlur = (): void => {
@@ -72,6 +86,10 @@ export function bindNonCanvasPointerLock({
     capture: true,
     passive: true,
   });
+  window.addEventListener('lostpointercapture', handleLostPointerCapture, {
+    capture: true,
+    passive: true,
+  });
   window.addEventListener('blur', handleWindowBlur);
 
   return () => {
@@ -82,6 +100,9 @@ export function bindNonCanvasPointerLock({
       capture: true,
     });
     window.removeEventListener('pointercancel', handleGlobalPointerEndCapture, {
+      capture: true,
+    });
+    window.removeEventListener('lostpointercapture', handleLostPointerCapture, {
       capture: true,
     });
     window.removeEventListener('blur', handleWindowBlur);
