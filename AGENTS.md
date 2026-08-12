@@ -120,6 +120,7 @@ dev/dev.bat cleanup-web-preview # 清理当前分支 preview
 - Web preview：部署或更新使用 `web-preview-deploy`；清理使用 `web-preview-cleanup`。
 - 高优缺陷批处理：批处理 `priority:p0/p1` 或 `severity:P0/P1` issue 且每个 issue 一个 PR 时，使用 `p0p1-nightly-autofix`。
 - iPad 真机：涉及 `apps/ipad-native` 部署、Apple Pencil、Metal、签名、信任或 DDI 时，使用 `.agents/skills/ipad-device-deploy/SKILL.md`，优先运行其 `scripts/deploy_sutupad.sh`。
+- HeavyPaint 笔刷逆向：分析 HeavyPaint 笔刷/工具实现、颜色抖动算法或移植其笔刷技术时，使用 `heavypaint-brush-analysis`；已完成样例见 `docs/research/` 下两篇 heavypaint 分析文档。
 - deploy、cleanup、autofix、triage 等 workflow skill 的结果契约包含 `status`、`summary`、`next_action`，适用时包含 `retry_command`；变更契约时同步更新 skill 文档和脚本说明。
 
 ## 文档入口
