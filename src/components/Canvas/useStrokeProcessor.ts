@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, type RefObject, type MutableRefObject } from 'react';
-import { ToolType } from '@/stores/tool';
+import { isStrokeTool, type ToolType } from '@/stores/tool';
 import { useFileStore } from '@/stores/file';
 import { useTabletStore } from '@/stores/tablet';
 import { LatencyProfiler } from '@/benchmark/LatencyProfiler';
@@ -12,15 +12,12 @@ import { isNativeTabletStreamingState } from './inputUtils';
 import { logTabletTrace } from '@/utils/tabletTrace';
 import type { InputBufferResetOptions } from './inputSession/createInputBufferReset';
 import type { SyntheticStrokePoint } from './splineStroke/types';
-import {
-  normalizeSyntheticStrokePoints,
-  replaySyntheticStrokePoints,
-} from './splineStroke/syntheticReplay';
-const MAX_POINTS_PER_FRAME = 80;
-const TARGET_BUILDUP_DABS_PER_SEC = 5;
-const BUILDUP_INTERVAL_MS = 1000 / TARGET_BUILDUP_DABS_PER_SEC;
-const MAX_BUILDUP_DABS_PER_FRAME = 1;
-
+import type { FanBrushPoint, FanBrushRenderSettings } from '@/gpu/fanBrush/fanBrushGeometry';
+import { useFanBrushStrokeRuntime } from './fanBrush/useFanBrushStrokeRuntime';
+import { FAN_BRUSH_TEXTURES, type FanBrushTextureDefinition } from '@/stores/fanBrushTextures';
+import { useFanBrushStore } from '@/stores/fanBrush';
+import { normalizeSyntheticStrokePoints, replaySyntheticStrokePoints } from './splineStroke/syntheticReplay';
+const MAX_POINTS_PER_FRAME = 80, BUILDUP_INTERVAL_MS = 200, MAX_BUILDUP_DABS_PER_FRAME = 1;
 function buildSyntheticReplaySeed(point: SyntheticStrokePoint, index: number): number {
   const timestampPart =
     typeof point.timestampMs === 'number' && Number.isFinite(point.timestampMs)
@@ -28,7 +25,6 @@ function buildSyntheticReplaySeed(point: SyntheticStrokePoint, index: number): n
       : index * 9973;
   return (timestampPart ^ Math.imul(index + 1, 0x9e3779b1)) >>> 0;
 }
-
 interface QueuedPoint {
   x: number;
   y: number;
@@ -78,9 +74,6 @@ interface DebugRect {
 function isBrushStrokeState(state: string): boolean {
   return state === 'active' || state === 'finishing';
 }
-function isStrokeTool(tool: ToolType): boolean {
-  return tool === 'brush' || tool === 'eraser';
-}
 interface UseStrokeProcessorParams {
   canvasRef: RefObject<HTMLCanvasElement | null>;
   layerRendererRef: RefObject<LayerRenderer | null>;
@@ -116,6 +109,8 @@ interface UseStrokeProcessorParams {
   fpsCounterRef: MutableRefObject<FPSCounter>;
   latencyProfilerRef: MutableRefObject<LatencyProfiler>;
   beginBrushStroke: (hardness: number, wetEdge: number) => Promise<void>;
+  renderFanBrush?: (points: readonly FanBrushPoint[], settings: FanBrushRenderSettings) => void;
+  prewarmFanBrushTexture?: (texture: FanBrushTextureDefinition) => Promise<void>;
   processBrushPoint: (
     x: number,
     y: number,
@@ -206,6 +201,8 @@ export function useStrokeProcessor({
   fpsCounterRef,
   latencyProfilerRef,
   beginBrushStroke,
+  renderFanBrush,
+  prewarmFanBrushTexture,
   processBrushPoint,
   endBrushStroke,
   finishPreviewBrushStroke,
@@ -231,6 +228,8 @@ export function useStrokeProcessor({
     return layer?.ctx ?? null;
   }, [activeLayerId, layerRendererRef]);
   const lastPressureRef = useRef(0);
+  const activeStrokeToolRef = useRef<ToolType | null>(null);
+  const fanBrushRuntime = useFanBrushStrokeRuntime(renderFanBrush);
   const lastDynamicsRef = useRef<{ tiltX: number; tiltY: number; rotation: number }>({
     tiltX: 0,
     tiltY: 0,
@@ -392,6 +391,13 @@ export function useStrokeProcessor({
       dynamics?: StrokePointDynamics,
       inputMeta?: StrokePointInputMeta
     ) => {
+      const strokeTool = activeStrokeToolRef.current ?? currentTool;
+      if (strokeTool === 'fan-brush') {
+        fanBrushRuntime.process(x, y, pressure, pointIndex);
+        lastRenderedPosRef.current = lastInputPosRef.current = { x, y };
+        lastPressureRef.current = pressure;
+        return;
+      }
       processSinglePointWithConfig(
         x,
         y,
@@ -402,7 +408,7 @@ export function useStrokeProcessor({
         inputMeta
       );
     },
-    [getBrushConfig, processSinglePointWithConfig]
+    [currentTool, fanBrushRuntime, getBrushConfig, lastInputPosRef, lastRenderedPosRef, processSinglePointWithConfig]
   );
   const processBrushPointWithConfig = useCallback(
     (
@@ -505,7 +511,7 @@ export function useStrokeProcessor({
         isStrokeTool(currentTool) && isDrawingRef.current && strokeStateRef.current === 'active';
       if (canBuildupTick) {
         const config = getBrushConfig();
-        if (config.buildupEnabled && !processedAnyPoints) {
+        if (currentTool !== 'fan-brush' && config.buildupEnabled && !processedAnyPoints) {
           buildupAccMsRef.current += dtMs;
           let steps = 0;
           while (
@@ -595,6 +601,8 @@ export function useStrokeProcessor({
     lastInputPosRef.current = null;
     lastDynamicsRef.current = { tiltX: 0, tiltY: 0, rotation: 0 };
     lastSessionLaneMetaRef.current = DEFAULT_SESSION_LANE_META;
+    fanBrushRuntime.reset();
+    activeStrokeToolRef.current = null;
   }, [
     isDrawingRef,
     strokeStateRef,
@@ -602,6 +610,8 @@ export function useStrokeProcessor({
     lastRenderedPosRef,
     lastInputPosRef,
     lastDynamicsRef,
+    fanBrushRuntime,
+    activeStrokeToolRef,
     resetInputBuffers,
   ]);
   const finalizeStroke = useCallback(async () => {
@@ -720,9 +730,9 @@ export function useStrokeProcessor({
     onShiftLineStrokeEnd,
     lastRenderedPosRef,
     lastInputPosRef,
-    lastDynamicsRef,
     rememberSessionLaneMeta,
     inputQueueRef,
+    strokeStateRef,
     resetInputBuffers,
     resetStrokeRuntimeState,
   ]);
@@ -879,28 +889,24 @@ export function useStrokeProcessor({
   const finishCurrentStroke = useCallback(async () => {
     if (!isDrawingRef.current) return;
     const state = strokeStateRef.current;
-    if (state === 'starting') {
-      pendingEndRef.current = true;
-      return;
-    }
+    if (state === 'starting') return void (pendingEndRef.current = true);
     if (state === 'active') {
       strokeStateRef.current = 'finishing';
       await finalizeStroke();
-      return;
     }
   }, [finalizeStroke, isDrawingRef, strokeStateRef, pendingEndRef]);
-  /**
-   * Initialize brush stroke asynchronously.
-   * Handles state transitions and replaying buffered input.
-   */
   const initializeBrushStroke = useCallback(async () => {
     try {
+      if (currentTool === 'fan-brush') {
+        if (brushBackend !== 'gpu' || !useGpuDisplay) throw new Error('Fan brush requires WebGPU display');
+        if (!prewarmFanBrushTexture) throw new Error('Fan brush texture loader unavailable');
+        await prewarmFanBrushTexture(FAN_BRUSH_TEXTURES[useFanBrushStore.getState().textureId]);
+        fanBrushRuntime.begin();
+      }
+      activeStrokeToolRef.current = currentTool;
       const wetEdgeValue = wetEdgeEnabled ? wetEdge : 0;
       await beginBrushStroke(brushHardness, wetEdgeValue);
-      if (strokeStateRef.current !== 'starting') {
-        resetInputBuffers({ clearPendingPoints: true });
-        return;
-      }
+      if (strokeStateRef.current !== 'starting') return resetInputBuffers({ clearPendingPoints: true });
       strokeStateRef.current = 'active';
       window.__strokeDiagnostics?.onStateChange('active');
       const points = pendingPointsRef.current;
@@ -961,30 +967,27 @@ export function useStrokeProcessor({
         await finalizeStroke();
       }
     } catch (err) {
-      console.error('Failed to begin stroke:', err);
-      strokeStateRef.current = 'idle';
-      resetInputBuffers({ clearPendingPoints: true, clearQueuedPoints: true });
-      pendingEndRef.current = false;
-      isDrawingRef.current = false;
-      useFileStore.getState().setWebDraftStrokeActive(false);
-      lastDynamicsRef.current = { tiltX: 0, tiltY: 0, rotation: 0 };
-      lastSessionLaneMetaRef.current = DEFAULT_SESSION_LANE_META;
+      clearStrokeWithoutHistoryMutation({ clearNativePointBuffer: true, includeComposite: true });
+      discardCapturedStrokeHistory();
+      throw Object.assign(new Error('Failed to begin stroke'), { cause: err });
     }
   }, [
     beginBrushStroke,
     brushHardness,
-    wetEdgeEnabled,
-    wetEdge,
+    brushBackend,
+    clearStrokeWithoutHistoryMutation,
+    currentTool,
+    discardCapturedStrokeHistory,
+    fanBrushRuntime,
     finalizeStroke,
-    processBrushPointWithConfig,
     getBrushConfig,
+    processBrushPointWithConfig,
     rememberSessionLaneMeta,
-    strokeStateRef,
-    pendingEndRef,
-    isDrawingRef,
-    pendingPointsRef,
-    lastDynamicsRef,
     resetInputBuffers,
+    isDrawingRef, pendingEndRef, pendingPointsRef, prewarmFanBrushTexture, strokeStateRef,
+    useGpuDisplay,
+    wetEdge,
+    wetEdgeEnabled,
   ]);
   return {
     finishCurrentStroke,

@@ -150,7 +150,7 @@ describe('useRawPointerInput backend gating', () => {
         containerRef: { current: container },
         canvasRef: { current: canvas },
         isDrawingRef: { current: true },
-        currentTool: 'brush',
+        currentTool: 'fan-brush',
         strokeStateRef: { current: 'active' },
         pendingPointsRef: pendingPointsRef as never,
         inputQueueRef: inputQueueRef as never,

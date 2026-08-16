@@ -1,4 +1,3 @@
-// Flow/Opacity three-level brush renderer with GPU/CPU backends.
 import { useRef, useCallback, useEffect, useState } from 'react';
 import { StrokeAccumulator, type StrokeFinalizeDebugSnapshot } from '@/utils/strokeBuffer';
 import type { DabParams } from '@/utils/strokeDabParams';
@@ -67,6 +66,8 @@ import type {
   UseBrushRendererProps,
   UseBrushRendererResult,
 } from './brushRenderer/types';
+import { useFanBrushRenderer } from './brushRenderer/useFanBrushRenderer';
+import type { FanBrushTextureDefinition } from '@/stores/fanBrushTextures';
 export type {
   BrushRenderConfig,
   UseBrushRendererProps,
@@ -100,9 +101,7 @@ export function useBrushRenderer({
   const [forceCpu, setForceCpu] = useState(false);
   const pushToast = useToastStore((s) => s.pushToast);
   const dualBrush = useToolStore((s) => s.dualBrush);
-  // CPU backend (Canvas 2D)
   const cpuBufferRef = useRef<StrokeAccumulator | null>(null);
-  // GPU backend (WebGPU)
   const gpuBufferRef = useRef<GPUStrokeAccumulator | null>(null);
   const primaryPipelineRef = useRef<KritaPressurePipeline>(
     new KritaPressurePipeline(createInitialPipelineConfig())
@@ -223,7 +222,6 @@ export function useBrushRenderer({
         dualBrush: null,
       };
       strokeFinalizeDebugSnapshotRef.current = null;
-      // Shape Dynamics: Reset direction tracking for new stroke
       prevDabPosRef.current = null;
       prevSecondaryDabPosRef.current = null;
       initialDirectionRef.current = null;
@@ -279,6 +277,18 @@ export function useBrushRenderer({
     },
     [backend]
   );
+  const renderFanBrush = useFanBrushRenderer({
+    backend,
+    gpuBufferRef,
+    strokeOpacityRef,
+    strokeCompositeModeRef,
+    lastDabPosRef,
+    lastDabSampleRef,
+  });
+  const prewarmFanBrushTexture = useCallback(async (texture: FanBrushTextureDefinition): Promise<void> => {
+    if (backend !== 'gpu' || !gpuBufferRef.current) throw new Error('Fan brush prototype requires WebGPU');
+    await gpuBufferRef.current.prewarmFanBrushTexture(texture);
+  }, [backend]);
   const stampDabWithTiling = useCallback(
     (dabParams: DabParams, config: BrushRenderConfig): void => {
       if (config.surfaceMode === 'skysphere3d') {
@@ -648,9 +658,6 @@ export function useBrushRenderer({
     },
     [renderPrimaryDabs, stampSecondaryDabs]
   );
-  /**
-   * Process a point and render dabs to stroke buffer
-   */
   const processPoint = useCallback(
     (
       x: number,
@@ -778,23 +785,14 @@ export function useBrushRenderer({
 
     previewVisibleRef.current = true;
   }, [backend, finalizeStrokeOnce]);
-  /**
-   * Get preview canvas for stroke visualization
-   */
   const getPreviewCanvas = useCallback(() => {
     if (backend === 'gpu' && gpuBufferRef.current) {
       return gpuBufferRef.current.getCanvas();
     }
     return cpuBufferRef.current?.getCanvas() ?? null;
   }, [backend]);
-  /**
-   * Get preview opacity (stroke-level opacity applied during compositing)
-   */
   const getPreviewOpacity = useCallback(() => strokeOpacityRef.current, []);
   const getPreviewCompositeMode = useCallback(() => strokeCompositeModeRef.current, []);
-  /**
-   * Check if stroke is active
-   */
   const isStrokeActive = useCallback(() => {
     if (backend === 'gpu' && gpuBufferRef.current) {
       return gpuBufferRef.current.isActive();
@@ -966,6 +964,8 @@ export function useBrushRenderer({
   }, [backend, forceCpu, pushToast]);
   return {
     beginStroke,
+    renderFanBrush,
+    prewarmFanBrushTexture,
     processPoint,
     endStroke,
     finishPreviewStroke,

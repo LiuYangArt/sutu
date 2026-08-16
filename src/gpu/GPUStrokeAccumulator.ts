@@ -87,19 +87,21 @@ import {
   resizeStrokeAccumulator,
 } from './strokeAccumulator/runtimeLifecycle';
 import { deferGpuResourceDestroy } from './utils/deferGpuResourceDestroy';
-
+import { FanBrushPipeline } from './fanBrush/FanBrushPipeline';
+import type { FanBrushPoint, FanBrushRenderSettings } from './fanBrush/fanBrushGeometry';
+import { renderFanBrushToAccumulator } from './fanBrush/renderFanBrushToAccumulator';
+import type { FanBrushTextureDefinition } from '@/stores/fanBrushTextures';
 export class GPUStrokeAccumulator {
   private device: GPUDevice;
   private pingPongBuffer: PingPongBuffer;
   private instanceBuffer: InstanceBuffer;
   private computeBrushPipeline: ComputeBrushPipeline;
+  private fanBrushPipeline: FanBrushPipeline;
   private profiler: GPUProfiler;
-
   private textureInstanceBuffer: TextureInstanceBuffer;
   private computeTextureBrushPipeline: ComputeTextureBrushPipeline;
   private textureAtlas: TextureAtlas;
   protected patternCache: GPUPatternCache;
-
   private secondaryInstanceBuffer: InstanceBuffer;
   private secondaryTextureInstanceBuffer: TextureInstanceBuffer;
   private dualMaskBuffer: PingPongBuffer;
@@ -108,7 +110,6 @@ export class GPUStrokeAccumulator {
   private computeDualMaskPipeline: ComputeDualMaskPipeline;
   private computeDualTextureMaskPipeline: ComputeDualTextureMaskPipeline;
   private computeDualBlendPipeline: ComputeDualBlendPipeline;
-
   private dualBrushEnabled: boolean = false;
   private dualMaskActive: boolean = false;
   protected dualBrushMode: DualBlendMode | null = null;
@@ -117,11 +118,9 @@ export class GPUStrokeAccumulator {
   private dualBrushTextureId: string | null = null;
   private dualStrokePrewarmKey: string | null = null;
   private dualStrokePrewarmPromise: Promise<void> | null = null;
-
   private fallbackRequest: string | null = null;
-
   private strokeMode: 'parametric' | 'texture' = 'parametric';
-
+  private fanBrushActive = false;
   private currentPatternSettings: GPUPatternSettings | null = null;
   private strokeLevelPatternPreviewActive: boolean = false;
   protected currentNoiseEnabled: boolean = false;
@@ -129,10 +128,9 @@ export class GPUStrokeAccumulator {
   protected currentNoiseSizeJitter: number = 0;
   protected currentNoiseDensityJitter: number = 0;
   private noiseTexture: GPUTexture;
-
   private width: number;
   private height: number;
-  private active: boolean = false;
+  private active = false;
   private dirtyRect: Rect = { left: 0, top: 0, right: 0, bottom: 0 };
   private lastPrimaryBatchRect: Rect | null = null;
   private lastPrimaryBatchLabel: string | null = null;
@@ -146,10 +144,8 @@ export class GPUStrokeAccumulator {
   private pendingPreviewRect: Rect | null = null;
   private previewPendingSinceMs: number | null = null;
   private lastPreviewPendingWarnMs: number = 0;
-
   private previewCanvas: HTMLCanvasElement;
   private previewCtx: CanvasRenderingContext2D;
-
   protected dabsSinceLastFlush: number = 0;
 
   private previewReadbackBuffer: GPUBuffer | null = null;
@@ -160,17 +156,15 @@ export class GPUStrokeAccumulator {
   private previewReadbackRecreatePending: boolean = false;
 
   private currentPreviewPromise: Promise<void> | null = null;
-
   private deviceLost: boolean = false;
   private uncapturedErrorHandler: ((event: Event) => void) | null = null;
 
   protected cachedRenderScaleMode: GPURenderScaleMode = 'off';
-
-  private currentRenderScale: number = 1.0;
+  private currentRenderScale = 1.0;
   private currentSurfaceMode: StrokeSurfaceMode = 'plane';
   private currentSkysphereProjection: SkysphereStrokeProjectionContext | null = null;
 
-  protected cpuTimer: CPUTimer = new CPUTimer();
+  protected cpuTimer = new CPUTimer();
 
   private diagnosticEvents: GpuDiagnosticEvent[] = [];
   private uncapturedErrors: GpuUncapturedErrorSnapshot[] = [];
@@ -189,8 +183,8 @@ export class GPUStrokeAccumulator {
   private diagnosticsResetAtMs: number = 0;
 
   private wetEdgePipeline: ComputeWetEdgePipeline;
-  private wetEdgeEnabled: boolean = false;
-  private wetEdgeStrength: number = 0;
+  private wetEdgeEnabled = false;
+  private wetEdgeStrength = 0;
   protected wetEdgeHardness: number = 0;
 
   constructor(device: GPUDevice, width: number, height: number) {
@@ -201,6 +195,7 @@ export class GPUStrokeAccumulator {
     this.pingPongBuffer = new PingPongBuffer(device, width, height);
     this.instanceBuffer = new InstanceBuffer(device);
     this.computeBrushPipeline = new ComputeBrushPipeline(device);
+    this.fanBrushPipeline = new FanBrushPipeline(device, this.pingPongBuffer.format);
     this.computeBrushPipeline.updateCanvasSize(width, height);
     this.profiler = new GPUProfiler();
 
@@ -404,7 +399,16 @@ export class GPUStrokeAccumulator {
   }
 
   beginStroke(): void {
+    this.fanBrushActive = false;
     beginStrokeAccumulator(this);
+  }
+
+  renderFanBrush(points: readonly FanBrushPoint[], settings: FanBrushRenderSettings): void {
+    renderFanBrushToAccumulator(this, this.fanBrushPipeline, points, settings);
+  }
+
+  async prewarmFanBrushTexture(texture: FanBrushTextureDefinition): Promise<void> {
+    return this.fanBrushPipeline.prewarm(texture);
   }
 
   clear(): void {
@@ -748,6 +752,7 @@ export class GPUStrokeAccumulator {
   }
 
   flush(): void {
+    if (this.fanBrushActive) return;
     if (this.deviceLost && this.dualBrushEnabled) {
       this.requestCpuFallback('GPU device lost');
       return;
@@ -871,6 +876,7 @@ export class GPUStrokeAccumulator {
   }
 
   getScratchTexture(): GPUTexture {
+    if (this.fanBrushActive) return this.pingPongBuffer.source;
     return this.getPresentableTexture();
   }
 

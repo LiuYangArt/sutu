@@ -1,13 +1,9 @@
 import type { MutableRefObject, RefObject } from 'react';
-import type { ToolType } from '@/stores/tool';
+import { isStrokeTool, type ToolType } from '@/stores/tool';
 import { processRawPointerIngress } from './pointerStrokeMove';
 import type { QueuedPoint } from './types';
 
 type PointerIngressEvent = Parameters<typeof import('../inputUtils').parseNativeTabletSample>[0];
-
-function isStrokeTool(tool: ToolType): boolean {
-  return tool === 'brush' || tool === 'eraser';
-}
 
 interface ProcessPointerRawIngressBridgeParams {
   events: PointerEvent[];

@@ -1,6 +1,6 @@
 import type { MutableRefObject, RefObject } from 'react';
 import { useTabletStore } from '@/stores/tablet';
-import type { ToolType } from '@/stores/tool';
+import { isStrokeTool, type ToolType } from '@/stores/tool';
 import { useUiInteractionStore } from '@/stores/uiInteraction';
 import { isNativeTabletStreamingState, parseNativeTabletSample } from '../inputUtils';
 import { consumeNativePumpBatch } from './nativeIngressHandlers';
@@ -88,10 +88,6 @@ interface StartNativePumpLoopParams {
     rect?: DOMRect
   ) => { x: number; y: number };
   discardBufferedNativePoints: (reason: string) => void;
-}
-
-function isStrokeTool(tool: ToolType): boolean {
-  return tool === 'brush' || tool === 'eraser';
 }
 
 export function startNativePumpLoop(params: StartNativePumpLoopParams): () => void {

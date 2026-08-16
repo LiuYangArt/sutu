@@ -1,6 +1,6 @@
 import type { MutableRefObject, RefObject } from 'react';
 import { useTabletStore } from '@/stores/tablet';
-import type { BrushLineMode, ToolType } from '@/stores/tool';
+import { isStrokeTool, type BrushLineMode, type ToolType } from '@/stores/tool';
 import type { LatencyProfiler } from '@/benchmark/LatencyProfiler';
 import { isNativeTabletStreamingState, parseNativeTabletSample } from '../inputUtils';
 import { consumeNativeTickBatch } from './nativeIngressHandlers';
@@ -100,10 +100,6 @@ interface NativeTickSubscriptionParams {
     payload: Record<string, unknown>,
     gesture?: ClassicGestureState | null
   ) => void;
-}
-
-function isStrokeTool(tool: ToolType): boolean {
-  return tool === 'brush' || tool === 'eraser';
 }
 
 export function subscribeNativeTick(

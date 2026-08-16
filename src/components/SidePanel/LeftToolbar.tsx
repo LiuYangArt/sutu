@@ -4,6 +4,7 @@
  */
 import {
   Brush,
+  Fan,
   Eraser,
   Pipette,
   Move,
@@ -27,6 +28,7 @@ type ToolItem = { id: ToolType; icon: ComponentType<LucideProps> };
 
 const TOOL_COMMAND_IDS: Record<ToolType, string> = {
   brush: 'tool.brush',
+  'fan-brush': 'tool.fanBrush',
   eraser: 'tool.eraser',
   eyedropper: 'tool.eyedropper',
   gradient: 'tool.gradient',
@@ -39,6 +41,7 @@ const TOOL_COMMAND_IDS: Record<ToolType, string> = {
 
 const TOOLS: ToolItem[] = [
   { id: 'brush', icon: Brush },
+  { id: 'fan-brush', icon: Fan },
   { id: 'eraser', icon: Eraser },
   { id: 'eyedropper', icon: Pipette },
   { id: 'gradient', icon: GradientToolIcon },
@@ -58,7 +61,13 @@ function getToolTooltip(
   if (tool.id === 'zoom') {
     return `${t(`leftToolbar.tool.${tool.id}`)} (${shortcut}) - ${t('leftToolbar.zoomDoubleClickHint')}`;
   }
-  return `${t(`leftToolbar.tool.${tool.id}`)} (${shortcut})`;
+  const label = t(`leftToolbar.tool.${tool.id}`);
+  if (tool.id === 'fan-brush') {
+    return shortcut
+      ? `${t('leftToolbar.tool.fan-brush.hint')} (${shortcut})`
+      : t('leftToolbar.tool.fan-brush.hint');
+  }
+  return shortcut ? `${label} (${shortcut})` : label;
 }
 
 function getToolIcon(tool: ToolItem, selectionShape: SelectionShape): ComponentType<LucideProps> {

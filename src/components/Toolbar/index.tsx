@@ -36,6 +36,7 @@ import { isTauriRuntime } from '@/platform/runtime';
 import type { CheckpointMenuSummary } from './WorkspaceCheckpointSubmenu';
 import { GradientToolIcon } from '@/components/common/GradientToolIcon';
 import { BrushToolbar } from './BrushToolbar';
+import { FanBrushToolbar } from './FanBrushToolbar';
 import { GradientToolbar } from './GradientToolbar';
 import { EyedropperToolbar } from './EyedropperToolbar';
 import { SelectionToolbar } from './SelectionToolbar';
@@ -523,6 +524,7 @@ export function Toolbar(): JSX.Element {
 
       <div className="toolbar-section tool-options">
         {(currentTool === 'brush' || currentTool === 'eraser') && <BrushToolbar />}
+        {currentTool === 'fan-brush' && <FanBrushToolbar />}
         {currentTool === 'gradient' && <GradientToolbar />}
         {currentTool === 'eyedropper' && <EyedropperToolbar />}
         {(currentTool === 'select' || currentTool === 'lasso') && <SelectionToolbar />}

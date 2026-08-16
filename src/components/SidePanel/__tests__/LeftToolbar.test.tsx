@@ -28,4 +28,10 @@ describe('LeftToolbar', () => {
     const circleIcon = marqueeButton.querySelector('svg');
     expect(circleIcon?.classList.contains('lucide-circle-dashed')).toBe(true);
   });
+
+  it('selects the fan brush from its dedicated entry', () => {
+    render(<LeftToolbar />);
+    act(() => screen.getByTitle(/Fan Brush/).click());
+    expect(useToolStore.getState().currentTool).toBe('fan-brush');
+  });
 });

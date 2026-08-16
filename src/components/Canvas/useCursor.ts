@@ -47,6 +47,7 @@ const ZOOM_TOOL_CURSOR = (() => {
 /** Cursor style for each tool type */
 const TOOL_CURSORS: Record<ToolType, string> = {
   brush: 'none',
+  'fan-brush': 'crosshair',
   eraser: 'none',
   eyedropper: 'none', // Custom SVG cursor is generated dynamically
   gradient: 'crosshair',

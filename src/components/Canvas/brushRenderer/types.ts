@@ -21,6 +21,8 @@ import type { MaskType } from '@/utils/strokeBuffer';
 import type { ToolSmoothingMode } from '@/engine/kritaParityInput/toolSmoothing/types';
 import type { CanvasWrapMode } from '../tilingDab';
 import type { SkysphereStrokeProjectionContext, StrokeSurfaceMode } from '@/types/skysphere';
+import type { FanBrushPoint, FanBrushRenderSettings } from '@/gpu/fanBrush/fanBrushGeometry';
+import type { FanBrushTextureDefinition } from '@/stores/fanBrushTextures';
 export type { SkysphereStrokeProjectionContext, StrokeSurfaceMode } from '@/types/skysphere';
 
 export type LowPressureDabClassification =
@@ -103,6 +105,8 @@ export interface UseBrushRendererProps {
 
 export interface UseBrushRendererResult {
   beginStroke: (hardness?: number, wetEdge?: number) => Promise<void>;
+  renderFanBrush: (points: readonly FanBrushPoint[], settings: FanBrushRenderSettings) => void;
+  prewarmFanBrushTexture: (texture: FanBrushTextureDefinition) => Promise<void>;
   processPoint: (
     x: number,
     y: number,

@@ -1,6 +1,6 @@
 import type { MutableRefObject } from 'react';
 import { useTabletStore } from '@/stores/tablet';
-import type { ToolType } from '@/stores/tool';
+import { isStrokeTool, type ToolType } from '@/stores/tool';
 import { useUiInteractionStore } from '@/stores/uiInteraction';
 import { isNativeTabletStreamingState, resolveStreamingBackendName } from '../inputUtils';
 import { logTabletTrace } from '@/utils/tabletTrace';
@@ -37,10 +37,6 @@ interface PreparePointerDownSessionParams {
 type PreparePointerDownSessionResult =
   | { proceed: false }
   | { proceed: true; tabletStateSnapshot: ReturnType<typeof useTabletStore.getState> };
-
-function isStrokeTool(tool: ToolType): boolean {
-  return tool === 'brush' || tool === 'eraser';
-}
 
 function normalizeBackendSessionKey(backendName: string | null): string {
   if (typeof backendName !== 'string' || backendName.length <= 0) {

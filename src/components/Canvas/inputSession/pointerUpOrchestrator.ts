@@ -1,5 +1,5 @@
 import type { MutableRefObject, RefObject } from 'react';
-import type { BrushLineMode, ToolType } from '@/stores/tool';
+import { isStrokeTool, type BrushLineMode, type ToolType } from '@/stores/tool';
 import { buildNativeTailTraceFields, type NativeTailEvidenceSnapshot } from './nativeTailGrace';
 import { handlePointerUpToolDispatch } from './pointerToolDispatch';
 import { processPointerStrokeCompletion } from './pointerStrokeCompletion';
@@ -216,7 +216,7 @@ export function processPointerUpOrchestrator(params: ProcessPointerUpOrchestrato
     return;
   }
 
-  if (currentTool === 'brush' || currentTool === 'eraser') {
+  if (isStrokeTool(currentTool)) {
     if (isDrawingRef.current) {
       const canvas = canvasRef.current;
       if (canvas) {

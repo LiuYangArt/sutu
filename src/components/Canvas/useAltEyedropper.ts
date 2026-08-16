@@ -1,12 +1,8 @@
 import { useEffect } from 'react';
-import { useToolStore, type ToolType } from '@/stores/tool';
+import { isStrokeTool, useToolStore, type ToolType } from '@/stores/tool';
 
 function isAltKeyEvent(e: KeyboardEvent): boolean {
   return e.code === 'AltLeft' || e.code === 'AltRight' || e.key === 'Alt' || e.key === 'AltGraph';
-}
-
-function isBrushLikeTool(tool: ToolType): boolean {
-  return tool === 'brush' || tool === 'eraser';
 }
 
 /**
@@ -34,7 +30,7 @@ export function useAltEyedropper(
     const handleKeyDown = (e: KeyboardEvent) => {
       if (!isAltKeyEvent(e) || e.repeat) return;
       const store = useToolStore.getState();
-      if (!isBrushLikeTool(store.currentTool)) return;
+      if (!isStrokeTool(store.currentTool)) return;
       e.preventDefault();
       // Finish current stroke before switching (fire-and-forget for async)
       onBeforeSwitch?.();

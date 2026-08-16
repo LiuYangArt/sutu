@@ -966,6 +966,29 @@ describe('useKeyboardShortcuts', () => {
     expect(cancelSelection).toHaveBeenCalledTimes(1);
   });
 
+  it('uses Escape to cancel only an active fan brush stroke', () => {
+    const abortCurrentStroke = vi.fn();
+    const cancelSelection = vi.fn();
+    const isDrawingRef = { current: true };
+    renderHook(() =>
+      useKeyboardShortcuts({
+        currentTool: 'fan-brush', currentSize: 50, setTool: vi.fn(), setCurrentSize: vi.fn(),
+        handleUndo: vi.fn(), handleRedo: vi.fn(), selectAll: vi.fn(), deselectAll: vi.fn(),
+        cancelSelection, width: 100, height: 100, setIsPanning: vi.fn(), panStartRef: { current: null },
+        abortCurrentStroke, isDrawingRef,
+      })
+    );
+
+    act(() => dispatchWindowKeyDown({ code: 'Escape' }));
+    expect(abortCurrentStroke).toHaveBeenCalledTimes(1);
+    expect(cancelSelection).not.toHaveBeenCalled();
+
+    isDrawingRef.current = false;
+    act(() => dispatchWindowKeyDown({ code: 'Escape' }));
+    expect(abortCurrentStroke).toHaveBeenCalledTimes(1);
+    expect(cancelSelection).toHaveBeenCalledTimes(1);
+  });
+
   it('does not consume Space inside editable fields in unified shortcut mode', () => {
     useShortcutStore.setState({ initialized: true });
     const input = document.createElement('textarea');

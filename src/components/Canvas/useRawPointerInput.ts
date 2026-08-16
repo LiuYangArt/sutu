@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, MutableRefObject, RefObject } from 'rea
 import { useTabletStore } from '@/stores/tablet';
 import { isNativeTabletStreamingState, parsePointerEventSample } from './inputUtils';
 import { clientToCanvasPoint } from './canvasGeometry';
+import { isStrokeTool, type ToolType } from '@/stores/tool';
 
 // Check if pointerrawupdate is supported (non-standard, mainly Chromium)
 export const supportsPointerRawUpdate =
@@ -31,7 +32,7 @@ interface RawPointerInputConfig {
   containerRef: RefObject<HTMLDivElement | null>;
   canvasRef: RefObject<HTMLCanvasElement | null>;
   isDrawingRef: MutableRefObject<boolean>;
-  currentTool: string;
+  currentTool: ToolType;
   usingRawInputRef?: MutableRefObject<boolean>;
   pointerIngressHandlerRef?: MutableRefObject<((events: PointerEvent[]) => void) | null>;
   strokeStateRef: MutableRefObject<string>;
@@ -94,7 +95,7 @@ export function useRawPointerInput({
         setUsingRawInput(false);
         return;
       }
-      if (!isDrawingRef.current || (currentTool !== 'brush' && currentTool !== 'eraser')) {
+      if (!isDrawingRef.current || !isStrokeTool(currentTool)) {
         setUsingRawInput(false);
         return;
       }

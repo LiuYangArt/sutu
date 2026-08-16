@@ -1,5 +1,5 @@
 import { useEffect, type MutableRefObject } from 'react';
-import type { ToolType } from '@/stores/tool';
+import { isStrokeTool, type ToolType } from '@/stores/tool';
 import { isLineTool } from './shared';
 
 interface UseCanvasStrokeLifecycleEffectsParams {
@@ -21,7 +21,12 @@ export function useCanvasStrokeLifecycleEffects({
 }: UseCanvasStrokeLifecycleEffectsParams): void {
   useEffect(() => {
     const prevTool = previousLineToolRef.current;
-    if (isLineTool(prevTool) && !isLineTool(currentTool) && isDrawingRef.current) {
+    const strokeRuntimeChanged =
+      prevTool !== currentTool && (isStrokeTool(prevTool) || isStrokeTool(currentTool));
+    if (
+      isDrawingRef.current &&
+      ((isLineTool(prevTool) && !isLineTool(currentTool)) || strokeRuntimeChanged)
+    ) {
       void finishCurrentStroke();
     }
     previousLineToolRef.current = currentTool;

@@ -1,4 +1,4 @@
-import type { ToolType } from '@/stores/tool';
+import { isStrokeTool, type ToolType } from '@/stores/tool';
 import type { BlendMode } from '@/stores/document';
 import type { GpuLayerBlendModeM3 } from '@/gpu';
 
@@ -81,10 +81,7 @@ export function isGpuHistoryPathAvailable(args: {
   currentTool: ToolType | null;
 }): boolean {
   const { gpuDisplayActive, currentTool } = args;
-  return (
-    gpuDisplayActive &&
-    (currentTool === 'brush' || currentTool === 'eraser' || currentTool === 'gradient')
-  );
+  return gpuDisplayActive && (isStrokeTool(currentTool) || currentTool === 'gradient');
 }
 
 export function reconcileLayerRevisionMap(

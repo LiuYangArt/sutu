@@ -15,6 +15,7 @@ interface DestroyHost {
   dualMaskBuffer: { destroy: () => void };
   instanceBuffer: { destroy: () => void };
   computeBrushPipeline: { destroy: () => void };
+  fanBrushPipeline: { destroy: () => void };
   textureInstanceBuffer: { destroy: () => void };
   computeTextureBrushPipeline: { destroy: () => void };
   textureAtlas: { destroy: () => void };
@@ -56,6 +57,7 @@ export function destroyStrokeAccumulatorResources(hostInput: unknown): void {
       host.device,
       host.instanceBuffer,
       host.computeBrushPipeline,
+      host.fanBrushPipeline,
       host.textureInstanceBuffer,
       host.computeTextureBrushPipeline,
       host.textureAtlas,

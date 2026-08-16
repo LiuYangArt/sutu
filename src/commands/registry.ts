@@ -700,6 +700,17 @@ const commandDefinitions: CommandDefinition[] = [
     },
   },
   {
+    id: 'tool.fanBrush',
+    titleKey: 'leftToolbar.tool.fan-brush',
+    category: 'tool',
+    contexts: ['tool'],
+    visibility: 'user',
+    defaultBindings: { windows: [], mac: [] },
+    run: () => {
+      setCurrentTool('fan-brush');
+    },
+  },
+  {
     id: 'tool.eraser',
     titleKey: 'leftToolbar.tool.eraser',
     category: 'tool',

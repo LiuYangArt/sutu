@@ -1,5 +1,4 @@
 import { clientToCanvasPoint } from '../canvasGeometry';
-import type { ToolType } from '@/stores/tool';
 
 export function pointerEventToCanvasPoint(
   canvas: HTMLCanvasElement,
@@ -25,9 +24,7 @@ export function normalizedPointerDownPhysicalY(event: Pick<PointerEvent, 'client
   return clientY * getDevicePixelRatio();
 }
 
-export function isStrokeTool(tool: ToolType): boolean {
-  return tool === 'brush' || tool === 'eraser';
-}
+export { isStrokeTool } from '@/stores/tool';
 
 export function resolvePointerEventHostTimeUsForSeed(evt: Pick<PointerEvent, 'timeStamp'>): number {
   if (typeof evt.timeStamp === 'number' && Number.isFinite(evt.timeStamp) && evt.timeStamp >= 0) {

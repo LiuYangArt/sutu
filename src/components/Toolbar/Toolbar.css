@@ -252,6 +252,31 @@
   gap: 16px;
 }
 
+.fan-brush-settings { gap: 12px; }
+.fan-brush-style-select { position: relative; }
+.fan-brush-style-trigger { height: 28px; min-width: 154px; display: flex; align-items: center; gap: 7px; padding: 0 7px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: transparent; color: var(--text-primary); font-size: 11px; }
+.fan-brush-style-trigger:hover { background: var(--surface-hover); border-color: var(--border-strong); }
+.fan-brush-preview { display: block; width: 42px; height: 16px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: repeating-linear-gradient(12deg, transparent 0 2px, currentColor 2px 3px, transparent 3px 5px), linear-gradient(90deg, var(--bg-primary), var(--bg-elevated)); transform: skewX(-12deg); }
+.fan-brush-preview--dry-fan { opacity: 0.64; background-size: 8px 8px, auto; }
+.fan-brush-preview--color-fan { color: var(--accent); filter: saturate(1.4); }
+.fan-brush-style-dropdown { position: absolute; left: 0; top: calc(100% + 4px); z-index: var(--z-popover); min-width: 190px; padding: 4px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-secondary); box-shadow: var(--mica-shadow); }
+.fan-brush-style-option { width: 100%; height: 32px; display: grid; grid-template-columns: 48px 1fr; align-items: center; gap: 8px; padding: 0 6px; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--text-primary); font-size: 11px; text-align: left; }
+.fan-brush-style-option:hover { background: var(--surface-hover); }
+.fan-brush-style-option.active { background: var(--primary-bg); border-color: var(--primary-border); }
+.fan-brush-setting { gap: 6px; }
+.fan-brush-setting .setting-label { min-width: 0; }
+.fan-brush-texture-select { position: relative; }
+.fan-brush-texture-trigger { height: 28px; display: flex; align-items: center; gap: 4px; padding: 3px 5px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: transparent; color: var(--text-primary); }
+.fan-brush-texture-trigger:hover { background: var(--surface-hover); border-color: var(--border-strong); }
+.fan-brush-texture-preview { display: block; width: 48px; height: 20px; border-radius: var(--radius-sm); background-color: var(--bg-primary); background-repeat: no-repeat; background-size: 190% auto; border: 1px solid var(--border); filter: contrast(1.05); }
+.fan-brush-texture-dropdown { position: absolute; left: 0; top: calc(100% + 4px); z-index: var(--z-popover); width: 248px; padding: 8px; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg-secondary); box-shadow: var(--mica-shadow); }
+.fan-brush-texture-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.fan-brush-texture-option { min-width: 0; padding: 5px; display: flex; flex-direction: column; align-items: stretch; gap: 5px; border: 1px solid transparent; border-radius: var(--radius-sm); background: var(--bg-tertiary); color: var(--text-primary); font-size: 10px; text-align: center; }
+.fan-brush-texture-option:hover { border-color: var(--accent); background: var(--surface-hover); }
+.fan-brush-texture-option.active { border-color: var(--accent); background: var(--primary-bg); }
+.fan-brush-texture-option .fan-brush-texture-preview { width: 100%; height: 44px; background-size: 230% auto; }
+.fan-brush-texture-option span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 .gradient-settings {
   gap: 10px;
 }

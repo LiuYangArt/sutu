@@ -28,6 +28,7 @@ interface RuntimeLifecycleHost {
   dualMaskCopyPixels: number;
   previewMaxCopyBytes: number;
   strokeMode: 'parametric' | 'texture';
+  fanBrushActive: boolean;
   lastPrimaryBatchRect: { left: number; top: number; right: number; bottom: number } | null;
   lastPrimaryBatchLabel: string | null;
   lastDualBatchRect: { left: number; top: number; right: number; bottom: number } | null;
@@ -138,6 +139,7 @@ export function clearStrokeAccumulator(hostInput: unknown): void {
   host.secondaryInstanceBuffer.clear();
   host.secondaryTextureInstanceBuffer.clear();
   host.strokeMode = 'parametric';
+  host.fanBrushActive = false;
   host.dirtyRect = {
     left: host.width,
     top: host.height,

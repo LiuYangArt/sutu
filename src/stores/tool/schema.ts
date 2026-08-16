@@ -3,6 +3,7 @@ import type { ToolSmoothingMode } from '@/engine/kritaParityInput/toolSmoothing/
 
 export type ToolType =
   | 'brush'
+  | 'fan-brush'
   | 'eraser'
   | 'eyedropper'
   | 'gradient'
@@ -11,6 +12,10 @@ export type ToolType =
   | 'select'
   | 'lasso'
   | 'zoom';
+
+export function isStrokeTool(tool: ToolType | null | undefined): tool is ToolType {
+  return tool === 'brush' || tool === 'eraser' || tool === 'fan-brush';
+}
 
 export type PressureCurve = 'linear' | 'soft' | 'hard' | 'sCurve';
 export type BrushLineMode = 'classic' | 'ruler';

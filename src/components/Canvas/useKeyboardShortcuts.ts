@@ -64,6 +64,8 @@ interface UseKeyboardShortcutsParams {
   handleOpenCurvesPanel?: () => void;
   handleToggleHistoryPanel?: () => void;
   handleOpenFreeTransform?: () => void;
+  abortCurrentStroke?: () => void | Promise<void>;
+  isDrawingRef?: MutableRefObject<boolean>;
 }
 
 export function useKeyboardShortcuts({
@@ -89,6 +91,8 @@ export function useKeyboardShortcuts({
   handleOpenCurvesPanel,
   handleToggleHistoryPanel,
   handleOpenFreeTransform,
+  abortCurrentStroke,
+  isDrawingRef,
 }: UseKeyboardShortcutsParams): {
   spacePressed: boolean;
   spacePressedRef: MutableRefObject<boolean>;
@@ -241,6 +245,12 @@ export function useKeyboardShortcuts({
 
       // ESC: Cancel selection move or creation
       if (e.code === 'Escape') {
+        if (currentTool === 'fan-brush' && isDrawingRef?.current) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          void abortCurrentStroke?.();
+          return;
+        }
         const selState = useSelectionStore.getState();
         if (floatingEditSessionStore.hasActive()) {
           onBeforeSelectionMutation?.('cancel');
@@ -389,6 +399,8 @@ export function useKeyboardShortcuts({
     handleOpenCurvesPanel,
     handleToggleHistoryPanel,
     handleOpenFreeTransform,
+    abortCurrentStroke,
+    isDrawingRef,
     toggleSelectionShape,
   ]);
 

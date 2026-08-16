@@ -1,7 +1,7 @@
 import type { MutableRefObject } from 'react';
 import { useFileStore } from '@/stores/file';
 import { useTabletStore } from '@/stores/tablet';
-import type { BrushLineMode, ToolType } from '@/stores/tool';
+import { isStrokeTool, type BrushLineMode, type ToolType } from '@/stores/tool';
 import type { QueuedPoint, InputSessionSeedStateLabel, InputSessionDropReasonLabel } from './types';
 import type { ClassicGestureState } from './classicShiftSession';
 import { logTabletTrace } from '@/utils/tabletTrace';
@@ -95,10 +95,6 @@ interface PointerStrokeStartParams {
     event: Pick<PointerEvent, 'clientX' | 'clientY'>,
     rect?: DOMRect
   ) => { x: number; y: number };
-}
-
-function isStrokeTool(tool: ToolType): boolean {
-  return tool === 'brush' || tool === 'eraser';
 }
 
 export async function processPointerStrokeStart(
