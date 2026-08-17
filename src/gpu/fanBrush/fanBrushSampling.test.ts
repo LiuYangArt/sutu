@@ -1,0 +1,59 @@
+import { describe, expect, it } from 'vitest';
+import {
+  computeFanBrushSamplingParameters,
+  FAN_BRUSH_REFERENCE_DISTORTION,
+  FAN_BRUSH_BRISTLE_MIN_ALPHA,
+  fanBrushTextureUvRange,
+} from './fanBrushSampling';
+
+describe('fan brush sampling', () => {
+  it('keeps the undistorted texture window inside the source image', () => {
+    const parameters = computeFanBrushSamplingParameters({
+      distortion: 58,
+      colorJitter: 22,
+      saturation: 0.75,
+      textureScaleX: 9.5,
+      textureScaleY: 1.9,
+    });
+    const range = fanBrushTextureUvRange(0.5, parameters.textureScaleY);
+    expect(range[0]).toBeGreaterThan(0);
+    expect(range[1]).toBeLessThan(1);
+  });
+
+  it('keeps faint source bristles at the default density', () => {
+    expect(FAN_BRUSH_BRISTLE_MIN_ALPHA).toBeLessThan(0.1);
+  });
+
+  it('matches the reference distortion and expands its sampling window', () => {
+    const parameters = computeFanBrushSamplingParameters({
+      distortion: 58,
+      colorJitter: 22,
+      saturation: 1,
+      textureScaleX: 9.5,
+      textureScaleY: 1.9,
+    });
+    expect(parameters.distortion).toBeCloseTo(FAN_BRUSH_REFERENCE_DISTORTION);
+    expect(parameters.textureScaleY).toBeLessThan(1.9);
+  });
+
+  it('makes color strength and saturation affect separate shader inputs', () => {
+    const quiet = computeFanBrushSamplingParameters({
+      distortion: 0,
+      colorJitter: 0,
+      saturation: 0,
+      textureScaleX: 9.5,
+      textureScaleY: 1.9,
+    });
+    const vivid = computeFanBrushSamplingParameters({
+      distortion: 0,
+      colorJitter: 100,
+      saturation: 1,
+      textureScaleX: 9.5,
+      textureScaleY: 1.9,
+    });
+    expect(quiet.colorJitter).toBe(0);
+    expect(vivid.colorJitter).toBe(0.5);
+    expect(quiet.vibrancy).toBe(0);
+    expect(vivid.vibrancy).toBe(2);
+  });
+});
