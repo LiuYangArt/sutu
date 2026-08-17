@@ -16,6 +16,7 @@ import type { FanBrushPoint, FanBrushRenderSettings } from '@/gpu/fanBrush/fanBr
 import { useFanBrushStrokeRuntime } from './fanBrush/useFanBrushStrokeRuntime';
 import { FAN_BRUSH_TEXTURES, type FanBrushTextureDefinition } from '@/stores/fanBrushTextures';
 import { useFanBrushStore } from '@/stores/fanBrush';
+import { drawStrokeDebugRects, type StrokeDebugRect } from './strokeDebugRects';
 import {
   normalizeSyntheticStrokePoints,
   replaySyntheticStrokePoints,
@@ -71,11 +72,6 @@ const DEFAULT_SESSION_LANE_META: SessionLaneMeta = {
   ingressPath: 'pointerdown_seed',
   seedState: 'seed_bound',
 };
-interface DebugRect {
-  rect: { left: number; top: number; right: number; bottom: number };
-  label: string;
-  color: string;
-}
 function isBrushStrokeState(state: string): boolean {
   return state === 'active' || state === 'finishing';
 }
@@ -135,44 +131,13 @@ interface UseStrokeProcessorParams {
   hasPreviewStroke?: () => boolean;
   getLastDabPosition: () => { x: number; y: number } | null;
   getLastDabSample: () => { x: number; y: number; pressure: number } | null;
-  getDebugRects: () => DebugRect[] | null;
+  getDebugRects: () => StrokeDebugRect[] | null;
   flushPending: () => void;
   compositeAndRender: () => void;
   saveStrokeToHistory: () => void;
   discardCapturedStrokeHistory: () => void;
   updateThumbnail: (layerId: string) => void;
   resetInputBuffers: (options?: InputBufferResetOptions) => void;
-}
-function drawDebugRects(
-  ctx: CanvasRenderingContext2D,
-  rects: Array<{
-    rect: { left: number; top: number; right: number; bottom: number };
-    label: string;
-    color: string;
-  }>
-): void {
-  if (rects.length === 0) return;
-  ctx.save();
-  ctx.lineWidth = 1;
-  ctx.setLineDash([4, 2]);
-  ctx.font = '12px monospace';
-  ctx.textBaseline = 'top';
-  const canvasWidth = ctx.canvas.width;
-  const canvasHeight = ctx.canvas.height;
-  for (const { rect, label, color } of rects) {
-    const left = Math.max(0, Math.floor(rect.left));
-    const top = Math.max(0, Math.floor(rect.top));
-    const right = Math.min(canvasWidth, Math.ceil(rect.right));
-    const bottom = Math.min(canvasHeight, Math.ceil(rect.bottom));
-    const width = right - left;
-    const height = bottom - top;
-    if (width <= 0 || height <= 0) continue;
-    ctx.strokeStyle = color;
-    ctx.strokeRect(left + 0.5, top + 0.5, width, height);
-    ctx.fillStyle = color;
-    ctx.fillText(label, left + 2, top + 2);
-  }
-  ctx.restore();
 }
 export function useStrokeProcessor({
   canvasRef,
@@ -307,7 +272,7 @@ export function useStrokeProcessor({
       if (window.__gpuBrushDebugRects) {
         const rects = getDebugRects();
         if (rects && rects.length > 0) {
-          drawDebugRects(ctx, rects);
+          drawStrokeDebugRects(ctx, rects);
         }
       }
       renderGuideLine(ctx);
@@ -335,7 +300,7 @@ export function useStrokeProcessor({
     if (window.__gpuBrushDebugRects) {
       const rects = getDebugRects();
       if (rects && rects.length > 0) {
-        drawDebugRects(ctx, rects);
+        drawStrokeDebugRects(ctx, rects);
       }
     }
     renderGuideLine(ctx);

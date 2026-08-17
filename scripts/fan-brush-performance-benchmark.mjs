@@ -89,6 +89,7 @@ const result = {
     cleared_gib: (clearedPixels * BYTES_PER_PIXEL) / 1024 ** 3,
     uploaded_vertices: uploadedVertices,
     uploaded_mib: (uploadedVertices * 6 * 4) / 1024 ** 2,
+    bind_group_creations: stage === 'cached' ? 1 : drawCount,
     ...benchmarkCpu(indices, normalizedStage),
   },
 };

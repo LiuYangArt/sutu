@@ -72,6 +72,7 @@ function hexToRgb(color: string): [number, number, number] {
 interface TexturePair {
   bristle: GPUTexture;
   noise: GPUTexture;
+  bindGroup: GPUBindGroup;
 }
 
 export class FanBrushPipeline {
@@ -154,7 +155,20 @@ export class FanBrushPipeline {
       this.loadTexture(definition.bristleUrl, `${definition.id} Bristles`),
       this.loadTexture(definition.noiseUrl, `${definition.id} Noise`),
     ]).then(([bristle, noise]) => {
-      const pair = { bristle, noise };
+      const pair = {
+        bristle,
+        noise,
+        bindGroup: this.device.createBindGroup({
+          layout: this.pipeline.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: this.uniformBuffer } },
+            { binding: 1, resource: bristle.createView() },
+            { binding: 2, resource: this.bristleSampler },
+            { binding: 3, resource: noise.createView() },
+            { binding: 4, resource: this.noiseSampler },
+          ],
+        }),
+      };
       this.textures.set(definition.id, pair);
       this.pendingTextures.delete(definition.id);
       return pair;
@@ -267,19 +281,7 @@ export class FanBrushPipeline {
       colorAttachments: [{ view: target.createView(), loadOp: 'load', storeOp: 'store' }],
     });
     pass.setPipeline(this.pipeline);
-    pass.setBindGroup(
-      0,
-      this.device.createBindGroup({
-        layout: this.pipeline.getBindGroupLayout(0),
-        entries: [
-          { binding: 0, resource: { buffer: this.uniformBuffer } },
-          { binding: 1, resource: pair.bristle.createView() },
-          { binding: 2, resource: this.bristleSampler },
-          { binding: 3, resource: pair.noise.createView() },
-          { binding: 4, resource: this.noiseSampler },
-        ],
-      })
-    );
+    pass.setBindGroup(0, pair.bindGroup);
     pass.setVertexBuffer(0, this.vertexBuffer);
     pass.draw(vertices.length);
     pass.end();
