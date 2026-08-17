@@ -16,8 +16,13 @@ import type { FanBrushPoint, FanBrushRenderSettings } from '@/gpu/fanBrush/fanBr
 import { useFanBrushStrokeRuntime } from './fanBrush/useFanBrushStrokeRuntime';
 import { FAN_BRUSH_TEXTURES, type FanBrushTextureDefinition } from '@/stores/fanBrushTextures';
 import { useFanBrushStore } from '@/stores/fanBrush';
-import { normalizeSyntheticStrokePoints, replaySyntheticStrokePoints } from './splineStroke/syntheticReplay';
-const MAX_POINTS_PER_FRAME = 80, BUILDUP_INTERVAL_MS = 200, MAX_BUILDUP_DABS_PER_FRAME = 1;
+import {
+  normalizeSyntheticStrokePoints,
+  replaySyntheticStrokePoints,
+} from './splineStroke/syntheticReplay';
+const MAX_POINTS_PER_FRAME = 80,
+  BUILDUP_INTERVAL_MS = 200,
+  MAX_BUILDUP_DABS_PER_FRAME = 1;
 function buildSyntheticReplaySeed(point: SyntheticStrokePoint, index: number): number {
   const timestampPart =
     typeof point.timestampMs === 'number' && Number.isFinite(point.timestampMs)
@@ -408,7 +413,14 @@ export function useStrokeProcessor({
         inputMeta
       );
     },
-    [currentTool, fanBrushRuntime, getBrushConfig, lastInputPosRef, lastRenderedPosRef, processSinglePointWithConfig]
+    [
+      currentTool,
+      fanBrushRuntime,
+      getBrushConfig,
+      lastInputPosRef,
+      lastRenderedPosRef,
+      processSinglePointWithConfig,
+    ]
   );
   const processBrushPointWithConfig = useCallback(
     (
@@ -560,6 +572,7 @@ export function useStrokeProcessor({
         buildupAccMsRef.current = 0;
       }
       if (needsRenderRef.current) {
+        fanBrushRuntime.flush();
         compositeAndRenderWithPreview();
         needsRenderRef.current = false;
       }
@@ -667,7 +680,7 @@ export function useStrokeProcessor({
         resetInputBuffers({ clearQueuedPoints: true });
         processedTailQueue = true;
       }
-      if (processedTailQueue) {
+      if (processedTailQueue || fanBrushRuntime.flush()) {
         flushPending();
         if (useGpuDisplay) {
           renderGpuFrame(true);
@@ -898,7 +911,8 @@ export function useStrokeProcessor({
   const initializeBrushStroke = useCallback(async () => {
     try {
       if (currentTool === 'fan-brush') {
-        if (brushBackend !== 'gpu' || !useGpuDisplay) throw new Error('Fan brush requires WebGPU display');
+        if (brushBackend !== 'gpu' || !useGpuDisplay)
+          throw new Error('Fan brush requires WebGPU display');
         if (!prewarmFanBrushTexture) throw new Error('Fan brush texture loader unavailable');
         await prewarmFanBrushTexture(FAN_BRUSH_TEXTURES[useFanBrushStore.getState().textureId]);
         fanBrushRuntime.begin();
@@ -906,7 +920,8 @@ export function useStrokeProcessor({
       activeStrokeToolRef.current = currentTool;
       const wetEdgeValue = wetEdgeEnabled ? wetEdge : 0;
       await beginBrushStroke(brushHardness, wetEdgeValue);
-      if (strokeStateRef.current !== 'starting') return resetInputBuffers({ clearPendingPoints: true });
+      if (strokeStateRef.current !== 'starting')
+        return resetInputBuffers({ clearPendingPoints: true });
       strokeStateRef.current = 'active';
       window.__strokeDiagnostics?.onStateChange('active');
       const points = pendingPointsRef.current;
@@ -984,7 +999,11 @@ export function useStrokeProcessor({
     processBrushPointWithConfig,
     rememberSessionLaneMeta,
     resetInputBuffers,
-    isDrawingRef, pendingEndRef, pendingPointsRef, prewarmFanBrushTexture, strokeStateRef,
+    isDrawingRef,
+    pendingEndRef,
+    pendingPointsRef,
+    prewarmFanBrushTexture,
+    strokeStateRef,
     useGpuDisplay,
     wetEdge,
     wetEdgeEnabled,
