@@ -22,6 +22,17 @@ describe('fan brush geometry', () => {
     expect(vertices[0]).toMatchObject({ u: 0, v: 1 });
     expect(vertices[5]).toMatchObject({ x: 12, y: 34.1, u: 1, v: 0 });
   });
+  it('keeps radial fade coordinates independent of stroke length', () => {
+    const shortStroke = buildFanBrushTriangles(points.slice(0, 3));
+    const longStroke = buildFanBrushTriangles([
+      ...points,
+      { x: 120, y: 80, pressure: 1, index: 4 },
+    ]);
+    expect(shortStroke[0]?.v).toBe(1);
+    expect(shortStroke[1]?.v).toBe(0);
+    expect(longStroke[0]?.v).toBe(1);
+    expect(longStroke[longStroke.length - 1]?.v).toBe(0);
+  });
   it('computes a padded and clamped dirty rectangle', () => {
     expect(computeFanBrushDirtyRect(points, 24, 36, 4)).toEqual({
       left: 6,

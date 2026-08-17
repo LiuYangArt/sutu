@@ -5,8 +5,15 @@ import {
   FAN_BRUSH_BRISTLE_MIN_ALPHA,
   fanBrushTextureUvRange,
 } from './fanBrushSampling';
+import { FAN_BRUSH_TEXTURES } from '@/stores/fanBrushTextures';
 
 describe('fan brush sampling', () => {
+  it('fades only the charcoal texture toward the cursor', () => {
+    expect(FAN_BRUSH_TEXTURES['charcoal-taper'].cursorFadeStrength).toBe(1);
+    expect(FAN_BRUSH_TEXTURES['dry-fibers'].cursorFadeStrength).toBe(0);
+    expect(FAN_BRUSH_TEXTURES['wide-rake'].cursorFadeStrength).toBe(0);
+  });
+
   it('keeps the undistorted texture window inside the source image', () => {
     const parameters = computeFanBrushSamplingParameters({
       distortion: 58,

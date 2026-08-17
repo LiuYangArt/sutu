@@ -10,6 +10,7 @@ export interface FanBrushTextureDefinition {
   centerV: number;
   scaleX: number;
   scaleY: number;
+  cursorFadeStrength: number;
 }
 
 export const FAN_BRUSH_TEXTURES: Readonly<Record<FanBrushTextureId, FanBrushTextureDefinition>> = {
@@ -20,6 +21,7 @@ export const FAN_BRUSH_TEXTURES: Readonly<Record<FanBrushTextureId, FanBrushText
     centerV: 0.5,
     scaleX: 9.5,
     scaleY: 1.9,
+    cursorFadeStrength: 1,
   },
   'dry-fibers': {
     id: 'dry-fibers',
@@ -28,6 +30,7 @@ export const FAN_BRUSH_TEXTURES: Readonly<Record<FanBrushTextureId, FanBrushText
     centerV: 0.5,
     scaleX: 7.2,
     scaleY: 2.4,
+    cursorFadeStrength: 0,
   },
   'wide-rake': {
     id: 'wide-rake',
@@ -36,6 +39,7 @@ export const FAN_BRUSH_TEXTURES: Readonly<Record<FanBrushTextureId, FanBrushText
     centerV: 0.5,
     scaleX: 5.4,
     scaleY: 1.5,
+    cursorFadeStrength: 0,
   },
 };
 

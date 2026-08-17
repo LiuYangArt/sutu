@@ -56,12 +56,15 @@ fn vibrantColorDelta(noise01: vec3f) -> vec3f {
   let densityThreshold = mix(0.72, uniforms.centerV.w, clamp(uniforms.canvasOpacityDensity.w / 100.0, 0.0, 1.0));
   mask = smoothstep(densityThreshold - 0.08, densityThreshold + 0.08, mask);
   let edge = pow(clamp(1.0 - input.uv.x * 0.22, 0.0, 1.0), max(0.15, uniforms.distortionJitterWidthEdge.w));
+  let radialProgress = 1.0 - input.uv.y;
+  let cursorFade = 1.0 - smoothstep(0.08, 1.0, radialProgress);
+  let textureFade = mix(1.0, cursorFade, uniforms.noiseSeedScale.w);
   let jitterAmount = uniforms.distortionJitterWidthEdge.y;
   let textureTint = mix(vec3f(1.0), bristle.rgb, jitterAmount);
   let baseColor = uniforms.colorScaleY.xyz * textureTint;
   let pathDecay = mix(1.0, 1.0 - input.uv.x, 0.2);
   let color = clamp(baseColor + vibrantColorDelta(noise.rgb) * jitterAmount * 6.0 * pathDecay, vec3f(0.0), vec3f(1.0));
-  return vec4f(color, mask * edge * uniforms.canvasOpacityDensity.z);
+  return vec4f(color, mask * edge * textureFade * uniforms.canvasOpacityDensity.z);
 }`;
 
 function hexToRgb(color: string): [number, number, number] {
@@ -252,7 +255,7 @@ export class FanBrushPipeline {
         settings.noiseFrequency,
         settings.seedOffset + settings.strokeSeed,
         sampling.textureScaleX,
-        0,
+        settings.texture.cursorFadeStrength,
         r,
         g,
         b,
