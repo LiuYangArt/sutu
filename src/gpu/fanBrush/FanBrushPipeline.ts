@@ -72,7 +72,6 @@ function hexToRgb(color: string): [number, number, number] {
 interface TexturePair {
   bristle: GPUTexture;
   noise: GPUTexture;
-  bindGroup: GPUBindGroup;
 }
 
 export class FanBrushPipeline {
@@ -84,7 +83,6 @@ export class FanBrushPipeline {
   private readonly noiseSampler: GPUSampler;
   private readonly textures = new Map<string, TexturePair>();
   private readonly pendingTextures = new Map<string, Promise<TexturePair>>();
-  private readonly indexBuffer: GPUBuffer;
 
   constructor(
     private readonly device: GPUDevice,
@@ -129,11 +127,6 @@ export class FanBrushPipeline {
       size: 80,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
-    this.indexBuffer = device.createBuffer({
-      label: 'Fan Brush Indices',
-      size: 4096,
-      usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST,
-    });
     this.bristleSampler = device.createSampler({
       magFilter: 'linear',
       minFilter: 'linear',
@@ -161,20 +154,7 @@ export class FanBrushPipeline {
       this.loadTexture(definition.bristleUrl, `${definition.id} Bristles`),
       this.loadTexture(definition.noiseUrl, `${definition.id} Noise`),
     ]).then(([bristle, noise]) => {
-      const pair = {
-        bristle,
-        noise,
-        bindGroup: this.device.createBindGroup({
-          layout: this.pipeline.getBindGroupLayout(0),
-          entries: [
-            { binding: 0, resource: { buffer: this.uniformBuffer } },
-            { binding: 1, resource: bristle.createView() },
-            { binding: 2, resource: this.bristleSampler },
-            { binding: 3, resource: noise.createView() },
-            { binding: 4, resource: this.noiseSampler },
-          ],
-        }),
-      };
+      const pair = { bristle, noise };
       this.textures.set(definition.id, pair);
       this.pendingTextures.delete(definition.id);
       return pair;
@@ -235,15 +215,6 @@ export class FanBrushPipeline {
       });
     }
     this.device.queue.writeBuffer(this.vertexBuffer, 0, data);
-    const indexCount = Math.max(0, (vertices.length - 2) * 3);
-    const indices = new Uint16Array(indexCount);
-    for (let index = 0; index < vertices.length - 2; index += 1) {
-      const offset = index * 3;
-      indices[offset] = 0;
-      indices[offset + 1] = index + 1;
-      indices[offset + 2] = index + 2;
-    }
-    this.device.queue.writeBuffer(this.indexBuffer, 0, indices);
     const [r, g, b] = hexToRgb(settings.color);
     const sampling = computeFanBrushSamplingParameters({
       distortion: settings.distortion,
@@ -296,17 +267,27 @@ export class FanBrushPipeline {
       colorAttachments: [{ view: target.createView(), loadOp: 'load', storeOp: 'store' }],
     });
     pass.setPipeline(this.pipeline);
-    pass.setBindGroup(0, pair.bindGroup);
+    pass.setBindGroup(
+      0,
+      this.device.createBindGroup({
+        layout: this.pipeline.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: this.uniformBuffer } },
+          { binding: 1, resource: pair.bristle.createView() },
+          { binding: 2, resource: this.bristleSampler },
+          { binding: 3, resource: pair.noise.createView() },
+          { binding: 4, resource: this.noiseSampler },
+        ],
+      })
+    );
     pass.setVertexBuffer(0, this.vertexBuffer);
-    pass.setIndexBuffer(this.indexBuffer, 'uint16');
-    pass.drawIndexed(indexCount);
+    pass.draw(vertices.length);
     pass.end();
     this.device.queue.submit([encoder.finish()]);
   }
 
   destroy(): void {
     this.vertexBuffer?.destroy();
-    this.indexBuffer.destroy();
     this.uniformBuffer.destroy();
     for (const pair of this.textures.values()) {
       pair.bristle.destroy();
