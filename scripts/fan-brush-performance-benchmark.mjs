@@ -55,18 +55,34 @@ function benchmarkCpu(indices, stage) {
 }
 
 const { stage } = parseArgs(process.argv.slice(2));
-const normalizedStage = stage === 'baseline' ? 'baseline' : stage === 'indexed' ? 'indexed' : 'coalesced';
+const normalizedStage =
+  stage === 'baseline'
+    ? 'baseline'
+    : stage === 'indexed'
+      ? 'indexed'
+      : stage === 'coalesced'
+        ? 'coalesced'
+        : 'combined';
 const indices = renderIndices(normalizedStage);
 const drawCount = indices.length;
-const clearSubmitsPerDraw = normalizedStage === 'baseline' || normalizedStage === 'coalesced' ? 1 : 0;
+const clearSubmitsPerDraw =
+  normalizedStage === 'baseline' || normalizedStage === 'coalesced' ? 1 : 0;
 const drawSubmits = drawCount;
 const gpuSubmitCount = drawSubmits + drawCount * clearSubmitsPerDraw;
 const clearTargets = 3;
 const clearedPixels = drawCount * clearTargets * CANVAS_WIDTH * CANVAS_HEIGHT;
-const uploadedVertices = indices.reduce((sum, index) => sum + vertexCount(index + 1, normalizedStage), 0);
+const uploadedVertices = indices.reduce(
+  (sum, index) => sum + vertexCount(index + 1, normalizedStage),
+  0
+);
 const result = {
   stage,
-  fixture: { point_count: POINT_COUNT, input_hz: INPUT_HZ, display_hz: DISPLAY_HZ, canvas: [CANVAS_WIDTH, CANVAS_HEIGHT] },
+  fixture: {
+    point_count: POINT_COUNT,
+    input_hz: INPUT_HZ,
+    display_hz: DISPLAY_HZ,
+    canvas: [CANVAS_WIDTH, CANVAS_HEIGHT],
+  },
   metrics: {
     draw_count: drawCount,
     gpu_submit_count: gpuSubmitCount,

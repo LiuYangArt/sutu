@@ -13,7 +13,10 @@ interface FanAccumulatorHost {
   width: number;
   height: number;
   device: GPUDevice;
-  pingPongBuffer: { source: GPUTexture; clear: (device: GPUDevice) => void };
+  pingPongBuffer: {
+    source: GPUTexture;
+    getClearTargets: () => readonly GPUTexture[];
+  };
   beginStroke: () => void;
   expandDirtyRectForRect: (rect: Rect) => void;
   requestPreviewUpdate: (rect: Rect | null) => void;
@@ -28,11 +31,17 @@ export function renderFanBrushToAccumulator(
   const host = hostInput as FanAccumulatorHost;
   if (!host.active) host.beginStroke();
   host.fanBrushActive = true;
-  host.pingPongBuffer.clear(host.device);
   const vertices = buildFanBrushTriangles(points);
   const rect = computeFanBrushDirtyRect(points, host.width, host.height);
   if (!rect || vertices.length === 0) return;
-  pipeline.render(host.pingPongBuffer.source, vertices, settings, host.width, host.height);
+  pipeline.render(
+    host.pingPongBuffer.source,
+    vertices,
+    settings,
+    host.width,
+    host.height,
+    host.pingPongBuffer.getClearTargets()
+  );
   host.expandDirtyRectForRect(rect);
   host.requestPreviewUpdate(rect);
 }

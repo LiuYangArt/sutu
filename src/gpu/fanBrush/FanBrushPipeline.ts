@@ -192,7 +192,8 @@ export class FanBrushPipeline {
     vertices: readonly FanBrushVertex[],
     settings: FanBrushRenderSettings,
     width: number,
-    height: number
+    height: number,
+    clearTargets: readonly GPUTexture[] = [target]
   ): void {
     if (vertices.length === 0) return;
     const pair = this.textures.get(settings.texture.id);
@@ -249,6 +250,19 @@ export class FanBrushPipeline {
       ])
     );
     const encoder = this.device.createCommandEncoder({ label: 'Fan Brush Encoder' });
+    for (const clearTarget of clearTargets) {
+      const clearPass = encoder.beginRenderPass({
+        colorAttachments: [
+          {
+            view: clearTarget.createView(),
+            clearValue: { r: 0, g: 0, b: 0, a: 0 },
+            loadOp: 'clear',
+            storeOp: 'store',
+          },
+        ],
+      });
+      clearPass.end();
+    }
     const pass = encoder.beginRenderPass({
       colorAttachments: [{ view: target.createView(), loadOp: 'load', storeOp: 'store' }],
     });

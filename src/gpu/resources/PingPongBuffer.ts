@@ -210,6 +210,12 @@ export class PingPongBuffer {
     device.queue.submit([encoder.finish()]);
   }
 
+  getClearTargets(): readonly GPUTexture[] {
+    return this.displayTexture
+      ? [this.textureA, this.textureB, this.displayTexture]
+      : [this.textureA, this.textureB];
+  }
+
   /**
    * Resize the buffers (clears content)
    */
