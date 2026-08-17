@@ -87,6 +87,19 @@ export function buildFanBrushTriangles(points: readonly FanBrushPoint[]): FanBru
   return vertices;
 }
 
+export function buildFanBrushFan(points: readonly FanBrushPoint[]): FanBrushVertex[] {
+  if (points.length < 3) return [];
+  const segmentCount = points.length - 2;
+  return points.map((point, index) => ({
+    x: point.x,
+    y: point.y,
+    u: index === 0 ? 0 : (index - 1) / segmentCount,
+    v: index === 0 ? 1 : 0,
+    pressure: point.pressure,
+    stableIndex: point.index,
+  }));
+}
+
 export function computeFanBrushDirtyRect(
   points: readonly FanBrushPoint[],
   width: number,

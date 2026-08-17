@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildFanBrushTriangles,
+  buildFanBrushFan,
   compactFanBrushPoints,
   computeFanBrushDirtyRect,
   MAX_FAN_BRUSH_POINTS,
@@ -21,6 +22,13 @@ describe('fan brush geometry', () => {
     expect(vertices[3]).toMatchObject({ x: 10.2, y: 20.8, stableIndex: 0 });
     expect(vertices[0]).toMatchObject({ u: 0, v: 1 });
     expect(vertices[5]).toMatchObject({ x: 12, y: 34.1, u: 1, v: 0 });
+  });
+  it('builds an equivalent compact triangle fan', () => {
+    const vertices = buildFanBrushFan(points);
+    expect(vertices).toHaveLength(points.length);
+    expect(vertices[0]).toMatchObject({ x: 10.2, y: 20.8, u: 0, v: 1 });
+    expect(vertices[1]).toMatchObject({ x: 20, y: 20, u: 0, v: 0 });
+    expect(vertices[3]).toMatchObject({ x: 12, y: 34.1, u: 1, v: 0 });
   });
   it('computes a padded and clamped dirty rectangle', () => {
     expect(computeFanBrushDirtyRect(points, 24, 36, 4)).toEqual({

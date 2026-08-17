@@ -62,7 +62,9 @@ const normalizedStage =
       ? 'indexed'
       : stage === 'coalesced'
         ? 'coalesced'
-        : 'combined';
+        : stage === 'combined'
+          ? 'combined'
+          : 'indexed';
 const indices = renderIndices(normalizedStage);
 const drawCount = indices.length;
 const clearSubmitsPerDraw =

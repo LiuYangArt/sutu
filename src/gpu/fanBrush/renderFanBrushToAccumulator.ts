@@ -1,6 +1,6 @@
 import { FanBrushPipeline } from './FanBrushPipeline';
 import {
-  buildFanBrushTriangles,
+  buildFanBrushFan,
   computeFanBrushDirtyRect,
   type FanBrushPoint,
   type FanBrushRenderSettings,
@@ -31,7 +31,7 @@ export function renderFanBrushToAccumulator(
   const host = hostInput as FanAccumulatorHost;
   if (!host.active) host.beginStroke();
   host.fanBrushActive = true;
-  const vertices = buildFanBrushTriangles(points);
+  const vertices = buildFanBrushFan(points);
   const rect = computeFanBrushDirtyRect(points, host.width, host.height);
   if (!rect || vertices.length === 0) return;
   pipeline.render(
