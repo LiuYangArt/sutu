@@ -2,7 +2,7 @@ import type { FanBrushSettings, FanBrushStyle } from '@/stores/fanBrush';
 import type { FanBrushTextureDefinition } from '@/stores/fanBrushTextures';
 import type { Rect } from '@/utils/strokeBuffer';
 
-export const MAX_FAN_BRUSH_POINTS = 512;
+export const MAX_FAN_BRUSH_POINTS = 8192;
 export const FAN_BRUSH_MIN_SAMPLE_DISTANCE = 1.5;
 
 export interface FanBrushPoint {
@@ -48,12 +48,30 @@ export function compactFanBrushPoints(
 ): FanBrushPoint[] {
   if (points.length < maximumPoints) return [...points];
   const compacted = [points[0]!];
-  for (let index = 1; index < points.length - 1; index += 2) {
-    compacted.push(points[index]!);
+  for (let index = 1; index < points.length - 2; index += 2) {
+    const first = points[index]!;
+    const second = points[index + 1]!;
+    const previous = compacted[compacted.length - 1]!;
+    const following = points[index + 2]!;
+    const firstDeviation = pointLineDistance(first, previous, following);
+    const secondDeviation = pointLineDistance(second, previous, following);
+    compacted.push(firstDeviation >= secondDeviation ? first : second);
   }
   const last = points[points.length - 1]!;
   if (compacted[compacted.length - 1] !== last) compacted.push(last);
   return compacted;
+}
+
+function pointLineDistance(point: FanBrushPoint, start: FanBrushPoint, end: FanBrushPoint): number {
+  const dx = end.x - start.x;
+  const dy = end.y - start.y;
+  const lengthSquared = dx * dx + dy * dy;
+  if (lengthSquared === 0) return Math.hypot(point.x - start.x, point.y - start.y);
+  const t = Math.max(
+    0,
+    Math.min(1, ((point.x - start.x) * dx + (point.y - start.y) * dy) / lengthSquared)
+  );
+  return Math.hypot(point.x - (start.x + t * dx), point.y - (start.y + t * dy));
 }
 
 export function buildFanBrushTriangles(points: readonly FanBrushPoint[]): FanBrushVertex[] {

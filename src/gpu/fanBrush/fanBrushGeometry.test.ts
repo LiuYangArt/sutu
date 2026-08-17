@@ -47,4 +47,25 @@ describe('fan brush geometry', () => {
     expect(compacted[compacted.length - 1]).toBe(capped[capped.length - 1]);
     expect(shouldAppendFanBrushPoint(compacted, { x: 2048, y: 0 })).toBe(true);
   });
+  it('keeps long ordinary strokes intact well beyond the previous limit', () => {
+    const longStroke = Array.from({ length: 4096 }, (_, index) => ({
+      x: index,
+      y: Math.sin(index / 20) * 100,
+      pressure: 1,
+      index,
+    }));
+    expect(compactFanBrushPoints(longStroke)).toHaveLength(longStroke.length);
+  });
+  it('preserves the sharper point from each pair when an extreme stroke must be compacted', () => {
+    const capped = Array.from({ length: MAX_FAN_BRUSH_POINTS }, (_, index) => ({
+      x: index,
+      y: index === 2 ? 100 : 0,
+      pressure: 1,
+      index,
+    }));
+    const compacted = compactFanBrushPoints(capped);
+    expect(compacted).toContain(capped[2]);
+    expect(compacted[0]).toBe(capped[0]);
+    expect(compacted[compacted.length - 1]).toBe(capped[capped.length - 1]);
+  });
 });

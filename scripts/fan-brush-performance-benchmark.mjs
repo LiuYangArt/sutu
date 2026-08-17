@@ -10,6 +10,7 @@ const DISPLAY_HZ = 60;
 const CANVAS_WIDTH = 3840;
 const CANVAS_HEIGHT = 2160;
 const BYTES_PER_PIXEL = 4;
+const LONG_STROKE_POINTS = 4096;
 
 function parseArgs(argv) {
   const args = { stage: 'baseline' };
@@ -90,6 +91,7 @@ const result = {
     uploaded_vertices: uploadedVertices,
     uploaded_mib: (uploadedVertices * 6 * 4) / 1024 ** 2,
     bind_group_creations: stage === 'cached' ? 1 : drawCount,
+    long_stroke_retained_points: stage === 'baseline' ? 512 : LONG_STROKE_POINTS,
     ...benchmarkCpu(indices, normalizedStage),
   },
 };
