@@ -3,6 +3,61 @@
 > 分析日期：2026-08-12 · 对象：[HEAVYPAINT 3](https://www.heavypaint.com/hp3-3/)（纯浏览器 WebGL2 绘图应用）
 > 取证方式：前端源码未压缩，可直接读取 `https://www.heavypaint.com/hp3-3/scripts/*.js`；本文行号基于 2026-08-12 抓取的版本。姊妹篇：[Fan Charcoal 笔刷分析](./2026-08-12-heavypaint-fan-charcoal-brush-analysis.md)。
 
+> 2026-08-18 复核：HeavyPaint 当前源码已改变 accumulate Lasso 的随机种子。`u_randomOffset` 现在同时包含 `stroke.time` 和当前 `stroke.pl.length`，因此拖动过程中每次全量重绘都会得到新的整笔色偏、噪声窗口和纹理形变。下文原先“cjS 在整次手势中固定”的判断只适用于 2026-08-12 抓取版本，不能作为当前移植依据。
+
+## 2026-08-18 当前实现差异复核
+
+### Solid 预览回归
+
+Sutu 的最终纯色提交仍然正常，丢失的是创建中和提交等待期间的预览。原因是 Lasso 的 `solid` 只在 `Canvas/index.tsx` 调用选区运行时的时候被换算为“启用自动填充”，但两处实际绘制预览的入口仍读取原始全局开关：
+
+- `useCanvasSelectionRuntime` 收到的仍是 `general.selectionAutoFillEnabled`，所以不会锁存抬笔后的填充预览。
+- `SelectionOverlay` 也直接读取同一个全局开关，所以拖动中的闭合轮廓不会填色。
+
+正确修复是计算一个统一的“本次工具是否显示 Solid 预览”状态，并同时传给选区会话、锁存预览和 `SelectionOverlay`；不能通过修改全局设置或复制一套 Lasso 专用预览解决。
+
+### 当前 HeavyPaint 的持续颜色变化
+
+当前 `twgl.js:3317-3324` 对 `shape=lasso + accumulate=true` 增加了：
+
+```js
+const pointCountSeed = stroke.pl.length
+seed1 = stroke.time + pointCountSeed * 12.9898
+seed2 = stroke.time + 4000 + pointCountSeed * 78.233
+u_randomOffset = [random(seed1), random(seed2)]
+```
+
+同一个 `u_randomOffset` 同时驱动：
+
+1. vertex shader 的 `cjS` 整体颜色变化；
+2. fragment shader 的 `noiseOffset = u_randomOffset * rtO`；
+3. 低频 `dC` 色云；
+4. `dA` 纹理形变。
+
+所以它的精确语义是：**单次 draw 内颜色一致，但随着路径点数增长，每次 accumulate 全量重绘都会换一组颜色和噪声场，并叠加到前面的结果上。** 这不是每像素白噪声，也不是只在起笔时随机一次。
+
+### Sutu 与当前 HeavyPaint 的主要差异
+
+| 项目 | HeavyPaint 当前实现 | Sutu `a6c8c69` | 影响 |
+| --- | --- | --- | --- |
+| 随机演进 | `stroke.time + 当前路径坐标长度` | 纹理窗口按 RAF 序号变化，`Color Stroke` 固定为起笔时间 | Sutu 缺少持续整笔色变，且结果受帧调度影响 |
+| 随机一致性 | cjS、dC、dA 共用同一个 `u_randomOffset` | 整笔色偏与纹理噪声使用不同种子 | 颜色、纹理和形变没有同步流动 |
+| 低频色云 | `uv * (0.022, 0.026) + offset * 0.2` | 直接以纹理 UV 采样彩色噪声 | Sutu 色彩尺度更碎，缺少大范围云状变化 |
+| 纹理形变 | 同一低频噪声驱动 `dA=0.54` | 未实现 dA | Sutu 颗粒场更静态 |
+| 整笔色偏 | 每次路径增长后的重绘重新计算 cjS | 起笔后固定 | 与用户观察的核心差异一致 |
+| 可重复性 | 由笔画时间与路径长度决定 | 部分由实际渲染帧序号决定 | 不同机器或帧率可能得到不同结果 |
+| 颗粒采样 | `toolTextureAntialias=false`，NEAREST | mask 使用 LINEAR | Sutu 颗粒更软 |
+| mask 贴图 | HeavyPaint 原始 `radialGradientGrainy.webp` | Sutu 自生成径向颗粒 | 颗粒分布仍不可能像素等价 |
+
+下一次代码修正应以“路径长度驱动的一套共享随机量”为最小核心，不应仅把 `Color Stroke` 从固定种子改成 RAF 序号。否则表面上颜色会动，但仍会偏离 HeavyPaint，并破坏确定性回放。
+
+### 2026-08-18 修复落地
+
+- Solid 模式现在用同一个有效状态控制拖动预览、抬笔等待预览和最终填充，不再依赖选区工具的旧自动填充开关。
+- Texture 的随机量改为 `strokeTime + 当前清理后路径坐标长度`，不再使用实际渲染帧序号；相同路径可重复，路径增长时持续变化。
+- 整笔色偏、低频色云和纹理形变共用同一随机偏移；低频采样尺度、`dA=0.54`、`dC=0.29`、`rtO=0.2` 与当前 HeavyPaint Lasso Tex 对齐。
+- 颗粒遮罩改为最近邻、边缘钳制。Sutu 仍使用自生成的共享纹理资产，因此颗粒像素分布不是 HeavyPaint 原贴图的像素等价复制。
+
 ## 结论速览
 
 Lasso Tex 是"**自由套索轮廓 + 纹理填充**"工具：
@@ -11,7 +66,7 @@ Lasso Tex 是"**自由套索轮廓 + 纹理填充**"工具：
 
 - 一条笔画 = 一个任意形状（可自交）的填充多边形，一次 draw call
 - 纹理锚定在"笔画尾部坐标系"，尺度远超轮廓本身 → 填充呈现流动的渐变色 wash，而非贴图平铺
-- 颜色抖动 = 整笔随机色调（cjS）+ 低频噪声色云（dC），与形变共用同一噪声场
+- 颜色抖动 = 每次全量重绘统一随机色调（cjS）+ 低频噪声色云（dC），与形变共用同一组随路径增长变化的随机量
 - 稀疏颗粒 alpha 贴图 + accumulate 混合 → 反复涂抹可堆积颗粒密度（炭笔/喷枪手感）
 
 ## 一、预设参数
@@ -129,7 +184,7 @@ vec4 noiseColor = texture(u_noiseT, uv * finalUV + noiseOffset);
 | 通道 | 生效值（含 `clM=0.44 × 0.5` 缩放） | 效果 |
 | --- | --- | --- |
 | `cjP` 每顶点 | 0 | 关闭 |
-| `cjS` 整笔 | `1 × 0.22 = 0.22` | 每条笔画整体向一个随机 vibrant 色调偏移 22%——"笔笔颜色略有不同" |
+| `cjS` 单次重绘整体 | `1 × 0.22 = 0.22` | 单次 draw 使用统一 vibrant 色偏；当前版本会随 accumulate Lasso 的路径长度增长而重新取样 |
 | `dC` 噪声色 | `0.29 × 0.22 = 0.064`（shader 内 ×6 → 幅度 ≈ ±0.38） | 低频 vibrant 色云，**与形变同一噪声采样** → 色彩起伏严格贴合形状扭曲 |
 | `txC` 贴图混色 | `1 × 0.22 = 0.22` | `colBase = lerp(纯色, 纯色×贴图RGB, 0.22)`，贴图近白 → 轻微明度调制 |
 | `yMix` 衰减 | `colorJitterDecayInternal=0` → 恒 1 | 抖动在笔画内均匀分布 |
@@ -137,7 +192,7 @@ vec4 noiseColor = texture(u_noiseT, uv * finalUV + noiseOffset);
 两点 lasso 专属细节：
 
 - 顶点子种子用位置而非位移（`shaders.js:111-113`）：`u_shape == 4.0` 时 `pointRandSeed = u_randomOffset + a_position.xy * 0.137 + ...`——因为 lasso 顶点是剖分产物，没有逐点 disp 语义
-- `cjS` 的随机源是 `random2dTo3d(u_randomOffset)`，整笔一个常量，在 vertex shader 里混入 `v_color`，开销为零
+- `cjS` 的随机源是 `random2dTo3d(u_randomOffset)`；单次 draw 内是常量，但当前 HeavyPaint 会用路径长度更新 `u_randomOffset`，所以同一手势的后续 accumulate pass 会改变整体色偏
 
 ## 六、渲染管线
 
@@ -153,7 +208,7 @@ vec4 noiseColor = texture(u_noiseT, uv * finalUV + noiseOffset);
 2. **笔画对齐 UV 框架**：以笔画终点为原点、最近拖动方向为轴向的局部坐标系，让纹理朝向自然跟随运笔——实现只要一次坐标系投影，不依赖 GPU 特性
 3. **超大尺度 + 负尺度镜像采样**：`size*10` 的 UV 尺度加负值翻转，一张小贴图就能给任意大小形状提供无重复感的渐变 wash；配合 1.5px 内缩钳制防边缘串色
 4. **稀疏颗粒 alpha + accumulate**：填充工具不一定要实心——稀疏点阵 alpha 配合 `ONE, ONE_MINUS_SRC_ALPHA` 逐笔堆积，一次实现"喷枪/炭笔密度随手数增长"的物理手感
-5. **cjS 整笔色调抖动**：一个 uniform 实现的"每笔颜色微差"，是性价比最高的生动感来源；与低频 `dC` 色云叠加即可得到丰富但不脏的色彩
+5. **共享随机量驱动的持续色调变化**：cjS、低频 `dC` 和 `dA` 使用同一随机偏移，并在 accumulate Lasso 路径增长时一起变化；移植时必须按路径长度演进，不能按实际帧率演进
 
 ## 附录：取证来源
 
@@ -168,3 +223,4 @@ vec4 noiseColor = texture(u_noiseT, uv * finalUV + noiseOffset);
 | stroke shader | `scripts/shaders.js:2-358`（lasso 种子分支 :111、UV 缩放 :278-286、噪声 :287-294、颜色 :317-318） |
 | 贴图 | `https://www.heavypaint.com/hp3-3/assets/toolTextures/radialGradientGrainy.webp`（485²，alpha=径向颗粒场，均值≈14/255） |
 | clM 缩放 | `scripts/canvas.js:363`、`scripts/state.js:663`（`['cjP','dC','txC','cjS'] × clM × 0.5`） |
+| 2026-08-18 持续随机复核 | 当前 `scripts/twgl.js:3317-3324`（Lasso accumulate 的 `pointCountSeed`）、`scripts/shaders.js:111-126`（cjS）、`:274-318`（noiseOffset、dA、dC） |

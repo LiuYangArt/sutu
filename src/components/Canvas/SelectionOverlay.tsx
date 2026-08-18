@@ -20,6 +20,7 @@ interface SelectionOverlayProps {
   scale: number;
   offsetX: number;
   offsetY: number;
+  fillPreviewEnabled?: boolean;
   latchedFillPreview?: SelectionOverlayLatchedFillPreview | null;
   hideExistingPaths?: boolean;
   skysphereProjection?: SelectionOverlaySkysphereProjection | null;
@@ -186,13 +187,13 @@ export function SelectionOverlay({
   scale,
   offsetX,
   offsetY,
+  fillPreviewEnabled = false,
   latchedFillPreview = null,
   hideExistingPaths = false,
   skysphereProjection = null,
 }: SelectionOverlayProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [canvasSize, setCanvasSize] = useState({ width: 1920, height: 1080 });
-  const selectionAutoFillEnabled = useSettingsStore((s) => s.general.selectionAutoFillEnabled);
   const selectionAutoFillOpacity = useSettingsStore((s) => s.general.selectionAutoFillOpacity);
   const brushColor = useToolStore((s) => s.brushColor);
   const movePreviewOffsetX = useSelectionMovePreviewStore((s) => s.offsetX);
@@ -298,7 +299,7 @@ export function SelectionOverlay({
     ctx.scale(scale, scale);
 
     // 1. Render latched fill preview so marching ants remain above the fill.
-    if (latchedPath && selectionAutoFillEnabled) {
+    if (latchedPath && fillPreviewEnabled) {
       const first = latchedPath[0];
       if (first) {
         ctx.beginPath();
@@ -317,7 +318,7 @@ export function SelectionOverlay({
     if (creatingPath && creatingPath.length >= 2) {
       const first = creatingPath[0];
       if (first) {
-        if (selectionAutoFillEnabled && creatingPath.length >= 3) {
+        if (fillPreviewEnabled && creatingPath.length >= 3) {
           ctx.beginPath();
           ctx.moveTo(first.x, first.y);
           for (let i = 1; i < creatingPath.length; i++) {
@@ -410,7 +411,7 @@ export function SelectionOverlay({
     latchedPath,
     latchedFillStyle,
     creationFillStyle,
-    selectionAutoFillEnabled,
+    fillPreviewEnabled,
     scale,
     offsetX,
     offsetY,

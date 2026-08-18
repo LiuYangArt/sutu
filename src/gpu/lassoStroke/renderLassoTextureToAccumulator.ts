@@ -1,5 +1,6 @@
 import type { Rect } from '@/utils/strokeBuffer';
 import {
+  computeLassoRandomOffset,
   tessellateLassoStroke,
   type LassoStrokePoint,
   type LassoTessellationResult,
@@ -29,13 +30,27 @@ export function renderLassoTextureToAccumulator(
   if (!host.active) host.beginStroke();
   const mesh = tessellateLassoStroke(points, { size: settings.size, subd: settings.subd });
   if (!mesh.bounds || mesh.vertices.length === 0) return mesh;
+  const firstPoint = mesh.points[0]!;
+  const randomOffset = computeLassoRandomOffset(
+    settings.strokeTime,
+    firstPoint.x,
+    firstPoint.y,
+    mesh.points.length * 2
+  );
   const paddedBounds = {
     left: Math.max(0, Math.floor(mesh.bounds.left - 8)),
     top: Math.max(0, Math.floor(mesh.bounds.top - 8)),
     right: Math.min(host.width, Math.ceil(mesh.bounds.right + 8)),
     bottom: Math.min(host.height, Math.ceil(mesh.bounds.bottom + 8)),
   };
-  pipeline.render(host.pingPongBuffer.source, mesh.vertices, settings, host.width, host.height);
+  pipeline.render(
+    host.pingPongBuffer.source,
+    mesh.vertices,
+    settings,
+    host.width,
+    host.height,
+    randomOffset
+  );
   host.expandDirtyRectForRect(paddedBounds);
   host.requestPreviewUpdate(paddedBounds);
   return mesh;

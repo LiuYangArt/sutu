@@ -75,7 +75,8 @@ describe('LassoTextureStrokePipeline', () => {
         texture,
       },
       256,
-      256
+      256,
+      [0.25, 0.75]
     );
     const target = (descriptor!.fragment as GPUFragmentState).targets![0]!;
     expect(target!.blend!.color).toMatchObject({
@@ -84,5 +85,15 @@ describe('LassoTextureStrokePipeline', () => {
     });
     expect(renderPassDescriptor!.colorAttachments[0]!.loadOp).toBe('load');
     expect(pass.draw).toHaveBeenCalledWith(3);
+    const uniformWrite = vi
+      .mocked(device.queue.writeBuffer)
+      .mock.calls.find((call) => call[2] instanceof Float32Array && call[2].length === 16);
+    expect(Array.from(uniformWrite![2] as Float32Array).slice(8, 12)).toEqual([0.25, 0.75, 0, 0]);
+    expect(vi.mocked(device.createSampler).mock.calls[0]![0]).toMatchObject({
+      magFilter: 'nearest',
+      minFilter: 'nearest',
+      addressModeU: 'clamp-to-edge',
+      addressModeV: 'clamp-to-edge',
+    });
   });
 });

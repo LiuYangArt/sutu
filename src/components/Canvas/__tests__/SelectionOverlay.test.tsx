@@ -118,23 +118,15 @@ describe('SelectionOverlay', () => {
   });
 
   it('does not fill preview when selection auto fill is disabled', async () => {
-    render(<SelectionOverlay scale={1} offsetX={0} offsetY={0} />);
+    render(<SelectionOverlay scale={1} offsetX={0} offsetY={0} fillPreviewEnabled={false} />);
 
     await waitFor(() => {
       expect(ctx.fill).not.toHaveBeenCalled();
     });
   });
 
-  it('uses full preview alpha when auto fill opacity is 1', async () => {
-    useSettingsStore.setState((state) => ({
-      ...state,
-      general: {
-        ...state.general,
-        selectionAutoFillEnabled: true,
-      },
-    }));
-
-    render(<SelectionOverlay scale={1} offsetX={0} offsetY={0} />);
+  it('uses the lasso mode preview state even when the legacy auto-fill switch is off', async () => {
+    render(<SelectionOverlay scale={1} offsetX={0} offsetY={0} fillPreviewEnabled />);
 
     await waitFor(() => {
       expect(ctx.fill).toHaveBeenCalled();
@@ -151,7 +143,7 @@ describe('SelectionOverlay', () => {
       },
     }));
 
-    render(<SelectionOverlay scale={1} offsetX={0} offsetY={0} />);
+    render(<SelectionOverlay scale={1} offsetX={0} offsetY={0} fillPreviewEnabled />);
 
     await waitFor(() => {
       expect(ctx.fill).toHaveBeenCalled();
@@ -169,7 +161,7 @@ describe('SelectionOverlay', () => {
       },
     }));
 
-    render(<SelectionOverlay scale={1} offsetX={0} offsetY={0} />);
+    render(<SelectionOverlay scale={1} offsetX={0} offsetY={0} fillPreviewEnabled />);
 
     await waitFor(() => {
       expect(ctx.fill).toHaveBeenCalled();
@@ -204,6 +196,7 @@ describe('SelectionOverlay', () => {
         scale={1}
         offsetX={0}
         offsetY={0}
+        fillPreviewEnabled
         latchedFillPreview={{
           path: latchedPath,
           color: '#112233',

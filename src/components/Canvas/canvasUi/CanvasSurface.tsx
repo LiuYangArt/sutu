@@ -81,6 +81,7 @@ interface CanvasSurfaceProps {
   pendingSelectionAutoFillPreview: React.ComponentProps<
     typeof SelectionOverlay
   >['latchedFillPreview'];
+  selectionFillPreviewEnabled: boolean;
   hasSelection: boolean;
   isSelectionMoving: boolean;
   isCreatingSelection: boolean;
@@ -150,6 +151,7 @@ export function CanvasSurface({
   selectionContextMenu,
   freeTransform,
   pendingSelectionAutoFillPreview,
+  selectionFillPreviewEnabled,
   hasSelection,
   isSelectionMoving,
   isCreatingSelection,
@@ -259,6 +261,7 @@ export function CanvasSurface({
           scale={displayScale}
           offsetX={offsetX}
           offsetY={offsetY}
+          fillPreviewEnabled={selectionFillPreviewEnabled}
           latchedFillPreview={pendingSelectionAutoFillPreview}
           hideExistingPaths={spherePreviewEnabled}
           skysphereProjection={

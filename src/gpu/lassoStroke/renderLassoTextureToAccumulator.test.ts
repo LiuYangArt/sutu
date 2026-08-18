@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { computeLassoRandomOffset } from './lassoTessellation';
 import { renderLassoTextureToAccumulator } from './renderLassoTextureToAccumulator';
 import type { LassoTextureStrokePipeline } from './LassoTextureStrokePipeline';
 
@@ -37,5 +38,12 @@ describe('renderLassoTextureToAccumulator', () => {
     renderLassoTextureToAccumulator(host, pipeline, points, settings);
     expect(beginStroke).toHaveBeenCalledTimes(1);
     expect(render).toHaveBeenCalledTimes(2);
+    const firstOffset = render.mock.calls[0]![5];
+    const secondOffset = render.mock.calls[1]![5];
+    expect(firstOffset).toEqual(computeLassoRandomOffset(1, 0, 0, 6));
+    expect(secondOffset).toEqual(firstOffset);
+
+    renderLassoTextureToAccumulator(host, pipeline, [...points, { x: 0, y: 100 }], settings);
+    expect(render.mock.calls[2]![5]).not.toEqual(firstOffset);
   });
 });

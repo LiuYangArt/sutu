@@ -7,14 +7,13 @@ export interface LassoTextureRenderSettings {
   size: number;
   subd?: number;
   strokeTime: number;
-  frameSeed?: number;
   jitter: number;
   colorStroke: number;
   texture: ToolTextureDefinition;
 }
 
 const SHADER = /* wgsl */ `
-struct Uniforms { canvasOpacity: vec4f, color: vec4f, offset: vec4f, variation: vec4f }
+struct Uniforms { canvasOpacity: vec4f, color: vec4f, randomOffset: vec4f, variation: vec4f }
 struct Input { @location(0) position: vec2f, @location(1) uv: vec2f, @location(2) pressure: f32, @location(3) pointIndex: f32 }
 struct Output { @builtin(position) position: vec4f, @location(0) uv: vec2f, @location(1) pressure: f32, @location(2) pointIndex: f32 }
 @group(0) @binding(0) var<uniform> uniforms: Uniforms;
@@ -22,8 +21,31 @@ struct Output { @builtin(position) position: vec4f, @location(0) uv: vec2f, @loc
 @group(0) @binding(2) var maskSampler: sampler;
 @group(0) @binding(3) var colorTexture: texture_2d<f32>;
 @group(0) @binding(4) var colorSampler: sampler;
-fn random3(seed: f32) -> vec3f {
-  return fract(sin(vec3f(seed, seed + 19.19, seed + 47.47)) * vec3f(43758.5453, 22578.1459, 19642.349));
+fn hashU32(input: u32) -> u32 {
+  var value = input;
+  value += value << 10u;
+  value ^= value >> 6u;
+  value += value << 3u;
+  value ^= value >> 11u;
+  value += value << 15u;
+  return value;
+}
+fn hashVec2(value: vec2u) -> u32 {
+  return hashU32(value.x ^ hashU32(value.y));
+}
+fn floatConstruct(input: u32) -> f32 {
+  let mantissa = (input & 0x007fffffu) | 0x3f800000u;
+  return bitcast<f32>(mantissa) - 1.0;
+}
+fn randomVec2(value: vec2f) -> f32 {
+  return floatConstruct(hashVec2(bitcast<vec2u>(value)));
+}
+fn random2dTo3d(value: vec2f) -> vec3f {
+  return vec3f(
+    randomVec2(value),
+    randomVec2(value + vec2f(1.234, 5.678)),
+    randomVec2(value + vec2f(9.012, 3.456))
+  );
 }
 fn vibrantColorDelta(noise01: vec3f) -> vec3f {
   let delta = noise01 - vec3f(0.5);
@@ -39,16 +61,21 @@ fn vibrantColorDelta(noise01: vec3f) -> vec3f {
   return output;
 }
 @fragment fn fs_main(input: Output) -> @location(0) vec4f {
-  let pointOffset = vec2f(fract(input.pointIndex * 0.017), fract(input.pointIndex * 0.031)) * 0.025;
-  let uv = (input.uv - vec2f(0.5)) * vec2f(-2.21, -3.0) + vec2f(0.5) + uniforms.offset.xy + pointOffset;
-  let mask = textureSample(maskTexture, maskSampler, uv);
-  let noise = textureSample(colorTexture, colorSampler, uv + uniforms.offset.zw);
+  let noise = textureSample(
+    colorTexture,
+    colorSampler,
+    input.uv * vec2f(0.022, 0.026) + uniforms.randomOffset.xy * 0.2
+  );
+  let distortionAmount = 0.54;
+  let textureFit = vec2f(-2.21, -3.0) / (1.0 + 0.45 * distortionAmount);
+  let textureUv = (input.uv - vec2f(0.5)) / textureFit + vec2f(0.5);
+  let distortedUv = textureUv + (noise.rg - vec2f(0.5)) * distortionAmount * 2.0;
+  let mask = textureSample(maskTexture, maskSampler, distortedUv);
   let alpha = clamp(mask.a * uniforms.canvasOpacity.z * input.pressure, 0.0, 1.0);
   let jitterScale = uniforms.variation.x * 0.5;
-  let strokeDelta = vibrantColorDelta(random3(uniforms.variation.w));
+  let strokeDelta = vibrantColorDelta(random2dTo3d(uniforms.randomOffset.xy));
   let strokeColor = uniforms.color.rgb + strokeDelta * uniforms.variation.y * jitterScale;
-  let textureColor = strokeColor;
-  let rgb = clamp(textureColor + vibrantColorDelta(noise.rgb) * 0.29 * jitterScale * 6.0, vec3f(0.0), vec3f(1.0));
+  let rgb = clamp(strokeColor + vibrantColorDelta(noise.rgb) * 0.29 * jitterScale * 6.0, vec3f(0.0), vec3f(1.0));
   return vec4f(rgb * alpha, alpha);
 }`;
 
@@ -61,10 +88,6 @@ interface TexturePair {
 function rgb(hex: string): [number, number, number] {
   const value = Number.parseInt(hex.replace('#', ''), 16);
   return [((value >> 16) & 255) / 255, ((value >> 8) & 255) / 255, (value & 255) / 255];
-}
-
-function fract(value: number): number {
-  return value - Math.floor(value);
 }
 
 export class LassoTextureStrokePipeline {
@@ -124,10 +147,10 @@ export class LassoTextureStrokePipeline {
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
     this.maskSampler = device.createSampler({
-      magFilter: 'linear',
-      minFilter: 'linear',
-      addressModeU: 'repeat',
-      addressModeV: 'repeat',
+      magFilter: 'nearest',
+      minFilter: 'nearest',
+      addressModeU: 'clamp-to-edge',
+      addressModeV: 'clamp-to-edge',
     });
     this.colorSampler = device.createSampler({
       magFilter: 'linear',
@@ -146,7 +169,8 @@ export class LassoTextureStrokePipeline {
     vertices: readonly LassoTextureVertex[],
     settings: LassoTextureRenderSettings,
     width: number,
-    height: number
+    height: number,
+    randomOffset: readonly [number, number]
   ): void {
     if (vertices.length === 0) return;
     const pair = this.textures.get(settings.texture.id);
@@ -161,8 +185,6 @@ export class LassoTextureStrokePipeline {
     this.ensureCapacity(data.byteLength);
     this.device.queue.writeBuffer(this.vertexBuffer!, 0, data);
     const [r, g, b] = rgb(settings.color);
-    const frameSeed = (settings.frameSeed ?? vertices.length) + settings.strokeTime * 0.001;
-    const strokeSeed = settings.strokeTime * 0.001;
     this.device.queue.writeBuffer(
       this.uniformBuffer,
       0,
@@ -175,14 +197,14 @@ export class LassoTextureStrokePipeline {
         g,
         b,
         0,
-        fract(frameSeed * 0.1031),
-        fract(frameSeed * 0.11369),
-        fract(frameSeed * 0.13787),
-        fract(frameSeed * 0.17389),
+        randomOffset[0],
+        randomOffset[1],
+        0,
+        0,
         Math.max(0, Math.min(1, settings.jitter)),
         Math.max(0, Math.min(1, settings.colorStroke)),
-        1,
-        strokeSeed,
+        2,
+        0,
       ])
     );
     const encoder = this.device.createCommandEncoder({ label: 'Lasso Texture Stroke Encoder' });
