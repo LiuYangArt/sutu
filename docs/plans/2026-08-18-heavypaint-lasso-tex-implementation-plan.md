@@ -1,7 +1,9 @@
 # HeavyPaint Lasso Tex 集成方案
 
+> **已否决：不得用于实现。** 该方案错误地把 Lasso Tex 建模为 Selection mask 完成后的填充，不能表达 HeavyPaint `accumulate=true` 的实时绘画语义。后续唯一实施依据为 [HeavyPaint Lasso Tex 第二次重建方案](./2026-08-18-heavypaint-lasso-tex-rebuild-plan.md)。
+
 > 日期：2026-08-18  
-> 状态：方案，未实现  
+> 状态：已否决；不得作为实现依据
 > 目标：在 Sutu 现有 Lasso 工具中加入 HeavyPaint 风格的颗粒纹理填充，最终像素效果与参考实现一致，同时保留 Sutu 的选区、历史记录和 GPU-first 架构。
 
 ## 1. 结论

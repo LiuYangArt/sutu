@@ -150,7 +150,7 @@ describe('gpuLayerStackPolicy', () => {
     expect(next.has('legacy')).toBe(false);
   });
 
-  it('enables gpu history on gpu display brush-like and gradient path', () => {
+  it('enables gpu history on gpu display paint paths', () => {
     expect(
       isGpuHistoryPathAvailable({
         gpuDisplayActive: true,
@@ -167,6 +167,12 @@ describe('gpuLayerStackPolicy', () => {
       isGpuHistoryPathAvailable({
         gpuDisplayActive: true,
         currentTool: 'gradient',
+      })
+    ).toBe(true);
+    expect(
+      isGpuHistoryPathAvailable({
+        gpuDisplayActive: true,
+        currentTool: 'lasso',
       })
     ).toBe(true);
   });

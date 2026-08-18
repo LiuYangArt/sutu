@@ -6,6 +6,7 @@ import {
   type PressureCurvePreset,
 } from '@/utils/pressureCurve';
 import { normalizeLanguageMode } from '@/i18n/localePreference';
+import { isToolTextureId, type ToolTextureId } from '@/stores/toolTextures';
 import type {
   QuickExportBackgroundPreset,
   QuickExportFormat,
@@ -48,9 +49,23 @@ import type {
   BridgeSettings,
   CursorLodDebugSettings,
   NewFileSettings,
+  LassoResultMode,
   PersistedSettings,
   TabletSettings,
 } from './schema';
+
+export function normalizeLassoResultMode(value: unknown): LassoResultMode {
+  return value === 'solid' || value === 'texture' ? value : 'selection';
+}
+
+export function normalizeLassoTextureId(value: unknown): ToolTextureId {
+  return isToolTextureId(value) ? value : 'radial-grain';
+}
+
+export function clampLassoTextureSize(value: number): number {
+  if (!Number.isFinite(value)) return 200;
+  return Math.max(1, Math.min(1000, Math.round(value)));
+}
 
 function parseTabletBackend(value: unknown): TabletSettings['backend'] | null {
   if (value === 'wintab') return 'wintab';
@@ -480,6 +495,20 @@ export function mergeLoadedSettings(loaded: Partial<PersistedSettings>): {
       ),
       selectionFeatherRadiusPx: clampSelectionFeatherRadiusPx(
         loaded.general.selectionFeatherRadiusPx ?? defaults.general.selectionFeatherRadiusPx
+      ),
+      lassoResultMode: normalizeLassoResultMode(loaded.general.lassoResultMode),
+      lassoTextureId: normalizeLassoTextureId(loaded.general.lassoTextureId),
+      lassoTextureSize: clampLassoTextureSize(
+        Number(loaded.general.lassoTextureSize ?? defaults.general.lassoTextureSize)
+      ),
+      lassoTextureJitter: clampSelectionAutoFillOpacity(
+        loaded.general.lassoTextureJitter ?? defaults.general.lassoTextureJitter
+      ),
+      lassoTextureColorStroke: clampSelectionAutoFillOpacity(
+        loaded.general.lassoTextureColorStroke ?? defaults.general.lassoTextureColorStroke
+      ),
+      lassoTextureOpacity: clampSelectionAutoFillOpacity(
+        loaded.general.lassoTextureOpacity ?? defaults.general.lassoTextureOpacity
       ),
     };
   }

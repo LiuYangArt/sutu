@@ -49,6 +49,17 @@ export {
 // Core
 export { GPUContext, shouldUseGPU, reportGPUFallback } from './context';
 export { GPUStrokeAccumulator } from './GPUStrokeAccumulator';
+export {
+  prewarmAccumulatorFanBrush,
+  renderAccumulatorFanBrush,
+} from './fanBrush/fanBrushAccumulatorHost';
+export {
+  prewarmAccumulatorLassoTexture,
+  renderAccumulatorLassoTexture,
+} from './lassoStroke/lassoStrokeAccumulatorHost';
+export { LassoTextureStrokePipeline } from './lassoStroke/LassoTextureStrokePipeline';
+export type { LassoTextureRenderSettings } from './lassoStroke/LassoTextureStrokePipeline';
+export type { LassoStrokePoint, LassoTessellationResult } from './lassoStroke/lassoTessellation';
 export { GPUProfiler, CPUTimer } from './profiler';
 export type { GpuTilingPreviewSupportResult } from './tilingPreviewLimits';
 export { evaluateGpuTilingPreviewSupport } from './tilingPreviewLimits';

@@ -81,7 +81,10 @@ export function isGpuHistoryPathAvailable(args: {
   currentTool: ToolType | null;
 }): boolean {
   const { gpuDisplayActive, currentTool } = args;
-  return gpuDisplayActive && (isStrokeTool(currentTool) || currentTool === 'gradient');
+  return (
+    gpuDisplayActive &&
+    (isStrokeTool(currentTool) || currentTool === 'gradient' || currentTool === 'lasso')
+  );
 }
 
 export function reconcileLayerRevisionMap(

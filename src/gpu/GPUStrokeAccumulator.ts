@@ -87,16 +87,18 @@ import {
   resizeStrokeAccumulator,
 } from './strokeAccumulator/runtimeLifecycle';
 import { deferGpuResourceDestroy } from './utils/deferGpuResourceDestroy';
-import { FanBrushPipeline } from './fanBrush/FanBrushPipeline';
-import type { FanBrushPoint, FanBrushRenderSettings } from './fanBrush/fanBrushGeometry';
-import { renderFanBrushToAccumulator } from './fanBrush/renderFanBrushToAccumulator';
-import type { FanBrushTextureDefinition } from '@/stores/fanBrushTextures';
+import { FanBrushAccumulatorExtension } from './fanBrush/fanBrushAccumulatorHost';
+import {
+  createLassoStrokeAccumulatorExtension,
+  type LassoStrokeAccumulatorExtension,
+} from './lassoStroke/lassoStrokeAccumulatorExtension';
 export class GPUStrokeAccumulator {
   private device: GPUDevice;
   private pingPongBuffer: PingPongBuffer;
   private instanceBuffer: InstanceBuffer;
   private computeBrushPipeline: ComputeBrushPipeline;
-  private fanBrushPipeline: FanBrushPipeline;
+  readonly fanBrush: FanBrushAccumulatorExtension;
+  readonly lassoStroke: LassoStrokeAccumulatorExtension;
   private profiler: GPUProfiler;
   private textureInstanceBuffer: TextureInstanceBuffer;
   private computeTextureBrushPipeline: ComputeTextureBrushPipeline;
@@ -195,7 +197,8 @@ export class GPUStrokeAccumulator {
     this.pingPongBuffer = new PingPongBuffer(device, width, height);
     this.instanceBuffer = new InstanceBuffer(device);
     this.computeBrushPipeline = new ComputeBrushPipeline(device);
-    this.fanBrushPipeline = new FanBrushPipeline(device, this.pingPongBuffer.format);
+    this.fanBrush = new FanBrushAccumulatorExtension(device, this.pingPongBuffer.format, this);
+    this.lassoStroke = createLassoStrokeAccumulatorExtension(device, this);
     this.computeBrushPipeline.updateCanvasSize(width, height);
     this.profiler = new GPUProfiler();
 
@@ -401,14 +404,6 @@ export class GPUStrokeAccumulator {
   beginStroke(): void {
     this.fanBrushActive = false;
     beginStrokeAccumulator(this);
-  }
-
-  renderFanBrush(points: readonly FanBrushPoint[], settings: FanBrushRenderSettings): void {
-    renderFanBrushToAccumulator(this, this.fanBrushPipeline, points, settings);
-  }
-
-  async prewarmFanBrushTexture(texture: FanBrushTextureDefinition): Promise<void> {
-    return this.fanBrushPipeline.prewarm(texture);
   }
 
   clear(): void {

@@ -117,6 +117,29 @@
   justify-content: center;
 }
 
+.selection-lasso-mode-select {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.selection-lasso-mode-select select {
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+}
+
+.selection-lasso-setting {
+  gap: 6px;
+}
+
+.selection-lasso-setting input[type='range'] {
+  width: 104px;
+}
+
 .selection-auto-fill-btn {
   width: 32px;
   padding: 0;
@@ -382,7 +405,7 @@
 }
 .fan-brush-texture-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   gap: 6px;
 }
 .fan-brush-texture-option {

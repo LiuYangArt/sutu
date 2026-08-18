@@ -32,7 +32,14 @@ interface ProcessPointerUpOrchestratorParams {
   getNowMs: () => number;
   markDomPointerActivity: () => void;
   getNativeTailEvidenceSnapshot: () => NativeTailEvidenceSnapshot;
-  handleSelectionPointerUp: (canvasX: number, canvasY: number) => void;
+  handleSelectionPointerUp: (
+    canvasX: number,
+    canvasY: number,
+    completion: {
+      reason: 'pointerup' | 'pointercancel' | 'lostpointercapture';
+      pointerId: number;
+    }
+  ) => void;
   handleMovePointerUp: (
     canvasX: number,
     canvasY: number,
@@ -172,6 +179,13 @@ export function processPointerUpOrchestrator(params: ProcessPointerUpOrchestrato
 
   markDomPointerActivity();
   const activePointerId = activePointerIdRef.current;
+  if (
+    isSelectionToolActive &&
+    activePointerId === null &&
+    completionPrefix === 'lostpointercapture'
+  ) {
+    return;
+  }
   if (activePointerId !== null && nativeEvent.pointerId !== activePointerId) {
     return;
   }

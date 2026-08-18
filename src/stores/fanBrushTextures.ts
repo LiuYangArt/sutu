@@ -1,7 +1,6 @@
-import bristleAtlasUrl from '@/assets/fan-brush/generated/fan-charcoal-bristles.png';
-import colorNoiseUrl from '@/assets/fan-brush/generated/fan-charcoal-color-noise.png';
+import { TOOL_TEXTURE_IDS, TOOL_TEXTURES, type ToolTextureId } from './toolTextures';
 
-export type FanBrushTextureId = 'charcoal-taper' | 'dry-fibers' | 'wide-rake';
+export type FanBrushTextureId = ToolTextureId;
 
 export interface FanBrushTextureDefinition {
   id: FanBrushTextureId;
@@ -16,8 +15,8 @@ export interface FanBrushTextureDefinition {
 export const FAN_BRUSH_TEXTURES: Readonly<Record<FanBrushTextureId, FanBrushTextureDefinition>> = {
   'charcoal-taper': {
     id: 'charcoal-taper',
-    bristleUrl: bristleAtlasUrl,
-    noiseUrl: colorNoiseUrl,
+    bristleUrl: TOOL_TEXTURES['charcoal-taper'].maskUrl,
+    noiseUrl: TOOL_TEXTURES['charcoal-taper'].colorNoiseUrl,
     centerV: 0.5,
     scaleX: 9.5,
     scaleY: 1.9,
@@ -25,8 +24,8 @@ export const FAN_BRUSH_TEXTURES: Readonly<Record<FanBrushTextureId, FanBrushText
   },
   'dry-fibers': {
     id: 'dry-fibers',
-    bristleUrl: bristleAtlasUrl,
-    noiseUrl: colorNoiseUrl,
+    bristleUrl: TOOL_TEXTURES['dry-fibers'].maskUrl,
+    noiseUrl: TOOL_TEXTURES['dry-fibers'].colorNoiseUrl,
     centerV: 0.5,
     scaleX: 7.2,
     scaleY: 2.4,
@@ -34,13 +33,22 @@ export const FAN_BRUSH_TEXTURES: Readonly<Record<FanBrushTextureId, FanBrushText
   },
   'wide-rake': {
     id: 'wide-rake',
-    bristleUrl: bristleAtlasUrl,
-    noiseUrl: colorNoiseUrl,
+    bristleUrl: TOOL_TEXTURES['wide-rake'].maskUrl,
+    noiseUrl: TOOL_TEXTURES['wide-rake'].colorNoiseUrl,
     centerV: 0.5,
     scaleX: 5.4,
     scaleY: 1.5,
     cursorFadeStrength: 0,
   },
+  'radial-grain': {
+    id: 'radial-grain',
+    bristleUrl: TOOL_TEXTURES['radial-grain'].maskUrl,
+    noiseUrl: TOOL_TEXTURES['radial-grain'].colorNoiseUrl,
+    centerV: 0.5,
+    scaleX: 3.4,
+    scaleY: 3.4,
+    cursorFadeStrength: 0,
+  },
 };
 
-export const FAN_BRUSH_TEXTURE_IDS = Object.keys(FAN_BRUSH_TEXTURES) as FanBrushTextureId[];
+export const FAN_BRUSH_TEXTURE_IDS = TOOL_TEXTURE_IDS;

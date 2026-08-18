@@ -162,53 +162,56 @@ export function useCanvasGpuStrokeRuntime({
     ]
   );
 
-  const commitStrokeGpu = useCallback(async (): Promise<GpuStrokeCommitResult> => {
-    const coordinator = gpuCommitCoordinatorRef.current;
-    if (!coordinator) {
-      clearPendingGpuHistoryEntry();
-      return {
-        committed: false,
-        dirtyRect: null,
-        dirtyTiles: [],
-        timings: { prepareMs: 0, commitMs: 0, readbackMs: 0 },
-      };
-    }
-    const historyStore = gpuStrokeHistoryStoreRef.current;
-    const historyEntryId = pendingGpuHistoryEntryIdRef.current;
-    const commitOptions =
-      historyStore && historyEntryId
-        ? {
-            historyEntryId,
-            historyStore,
-          }
-        : undefined;
-    let result: GpuStrokeCommitResult;
-    try {
-      result = await coordinator.commit(activeLayerId, commitOptions);
-    } finally {
-      clearPendingGpuHistoryEntry();
-    }
-    if (activeLayerId && result.dirtyTiles.length > 0) {
-      trackCanvasDirtyTiles(activeLayerId, result.dirtyTiles, GPU_TILE_SIZE);
-    }
-    if (
-      activeLayerId &&
-      result.dirtyTiles.length > 0 &&
-      coordinator.getReadbackMode() === 'disabled'
-    ) {
-      trackPendingGpuCpuSyncTiles(activeLayerId, result.dirtyTiles);
-      schedulePendingGpuCpuSync(activeLayerId);
-    }
-    return result;
-  }, [
-    activeLayerId,
-    clearPendingGpuHistoryEntry,
-    gpuCommitCoordinatorRef,
-    gpuStrokeHistoryStoreRef,
-    pendingGpuHistoryEntryIdRef,
-    schedulePendingGpuCpuSync,
-    trackPendingGpuCpuSyncTiles,
-  ]);
+  const commitStrokeGpu = useCallback(
+    async (targetLayerId: string | null = activeLayerId): Promise<GpuStrokeCommitResult> => {
+      const coordinator = gpuCommitCoordinatorRef.current;
+      if (!coordinator) {
+        clearPendingGpuHistoryEntry();
+        return {
+          committed: false,
+          dirtyRect: null,
+          dirtyTiles: [],
+          timings: { prepareMs: 0, commitMs: 0, readbackMs: 0 },
+        };
+      }
+      const historyStore = gpuStrokeHistoryStoreRef.current;
+      const historyEntryId = pendingGpuHistoryEntryIdRef.current;
+      const commitOptions =
+        historyStore && historyEntryId
+          ? {
+              historyEntryId,
+              historyStore,
+            }
+          : undefined;
+      let result: GpuStrokeCommitResult;
+      try {
+        result = await coordinator.commit(targetLayerId, commitOptions);
+      } finally {
+        clearPendingGpuHistoryEntry();
+      }
+      if (targetLayerId && result.dirtyTiles.length > 0) {
+        trackCanvasDirtyTiles(targetLayerId, result.dirtyTiles, GPU_TILE_SIZE);
+      }
+      if (
+        targetLayerId &&
+        result.dirtyTiles.length > 0 &&
+        coordinator.getReadbackMode() === 'disabled'
+      ) {
+        trackPendingGpuCpuSyncTiles(targetLayerId, result.dirtyTiles);
+        schedulePendingGpuCpuSync(targetLayerId);
+      }
+      return result;
+    },
+    [
+      activeLayerId,
+      clearPendingGpuHistoryEntry,
+      gpuCommitCoordinatorRef,
+      gpuStrokeHistoryStoreRef,
+      pendingGpuHistoryEntryIdRef,
+      schedulePendingGpuCpuSync,
+      trackPendingGpuCpuSyncTiles,
+    ]
+  );
 
   return {
     renderGpuFrame,

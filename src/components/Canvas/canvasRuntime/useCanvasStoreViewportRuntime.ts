@@ -69,7 +69,16 @@ export function useCanvasStoreViewportRuntime({
   const isSelectionContextMenuTool = currentTool === 'select' || currentTool === 'lasso';
   const {
     brush: { renderMode, forceDomCursorDebug, splineHoldToEditDurationSec },
-    general: { selectionAutoFillEnabled, selectionAutoFillOpacity },
+    general: {
+      selectionAutoFillEnabled,
+      selectionAutoFillOpacity,
+      lassoResultMode,
+      lassoTextureId,
+      lassoTextureSize,
+      lassoTextureJitter,
+      lassoTextureColorStroke,
+      lassoTextureOpacity,
+    },
     tablet: {
       pressureCurvePoints,
       maxBrushSpeedPxPerMs,
@@ -238,6 +247,12 @@ export function useCanvasStoreViewportRuntime({
     splineHoldToEditDurationSec,
     selectionAutoFillEnabled,
     selectionAutoFillOpacity,
+    lassoResultMode,
+    lassoTextureId,
+    lassoTextureSize,
+    lassoTextureJitter,
+    lassoTextureColorStroke,
+    lassoTextureOpacity,
     pressureCurvePoints,
     maxBrushSpeedPxPerMs,
     brushSpeedSmoothingSamples,

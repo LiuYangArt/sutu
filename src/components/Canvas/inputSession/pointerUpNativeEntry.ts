@@ -35,7 +35,14 @@ interface ProcessPointerUpNativeEntryParams {
   getNowMs: () => number;
   markDomPointerActivity: () => void;
   getNativeTailEvidenceSnapshot: () => NativeTailEvidenceSnapshot;
-  handleSelectionPointerUp: (canvasX: number, canvasY: number) => void;
+  handleSelectionPointerUp: (
+    canvasX: number,
+    canvasY: number,
+    completion: {
+      reason: 'pointerup' | 'pointercancel' | 'lostpointercapture';
+      pointerId: number;
+    }
+  ) => void;
   handleMovePointerUp: (
     canvasX: number,
     canvasY: number,

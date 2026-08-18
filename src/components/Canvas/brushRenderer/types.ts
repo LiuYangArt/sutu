@@ -23,6 +23,12 @@ import type { CanvasWrapMode } from '../tilingDab';
 import type { SkysphereStrokeProjectionContext, StrokeSurfaceMode } from '@/types/skysphere';
 import type { FanBrushPoint, FanBrushRenderSettings } from '@/gpu/fanBrush/fanBrushGeometry';
 import type { FanBrushTextureDefinition } from '@/stores/fanBrushTextures';
+import type { ToolTextureDefinition } from '@/stores/toolTextures';
+import type {
+  LassoStrokePoint,
+  LassoTessellationResult,
+} from '@/gpu/lassoStroke/lassoTessellation';
+import type { LassoTextureRenderSettings } from '@/gpu/lassoStroke/LassoTextureStrokePipeline';
 export type { SkysphereStrokeProjectionContext, StrokeSurfaceMode } from '@/types/skysphere';
 
 export type LowPressureDabClassification =
@@ -107,6 +113,11 @@ export interface UseBrushRendererResult {
   beginStroke: (hardness?: number, wetEdge?: number) => Promise<void>;
   renderFanBrush: (points: readonly FanBrushPoint[], settings: FanBrushRenderSettings) => void;
   prewarmFanBrushTexture: (texture: FanBrushTextureDefinition) => Promise<void>;
+  renderLassoTexture: (
+    points: readonly LassoStrokePoint[],
+    settings: LassoTextureRenderSettings
+  ) => LassoTessellationResult;
+  prewarmLassoTexture: (texture: ToolTextureDefinition) => Promise<void>;
   processPoint: (
     x: number,
     y: number,
@@ -144,9 +155,6 @@ export interface UseBrushRendererResult {
   getScratchHandle: () => GpuScratchHandle | null;
   prepareStrokeEndGpu: () => Promise<GpuStrokePrepareResult>;
   clearScratchGpu: () => void;
-  getGpuScratchTexture: () => GPUTexture | null;
-  prepareEndStrokeGpu: () => Promise<void>;
-  clearGpuScratch: () => void;
   getGpuDirtyRect: () => Rect | null;
   getGpuRenderScale: () => number;
   getGpuDiagnosticsSnapshot: () => unknown;

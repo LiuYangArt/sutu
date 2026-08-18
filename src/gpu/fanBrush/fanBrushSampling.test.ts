@@ -12,6 +12,10 @@ describe('fan brush sampling', () => {
     expect(FAN_BRUSH_TEXTURES['charcoal-taper'].cursorFadeStrength).toBe(1);
     expect(FAN_BRUSH_TEXTURES['dry-fibers'].cursorFadeStrength).toBe(0);
     expect(FAN_BRUSH_TEXTURES['wide-rake'].cursorFadeStrength).toBe(0);
+    expect(FAN_BRUSH_TEXTURES['radial-grain'].cursorFadeStrength).toBe(0);
+    expect(
+      new Set(Object.values(FAN_BRUSH_TEXTURES).map((texture) => texture.bristleUrl)).size
+    ).toBe(4);
   });
 
   it('keeps the undistorted texture window inside the source image', () => {

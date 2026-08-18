@@ -409,6 +409,49 @@ describe('usePointerHandlers classic/native pointerup', () => {
     );
   });
 
+  it('forwards selection pointerup once and ignores trailing lostpointercapture', async () => {
+    ingressMocks.consumeNativeRoutedPoints.mockReturnValue(makeEmptyNativeBatch());
+    const ctx = createHookContext();
+    const params = createHookParams(ctx, 'lasso');
+    params.isSelectionToolActive = true;
+    vi.mocked(params.handleSelectionPointerDown).mockReturnValue(true);
+
+    const { result } = renderHook(() =>
+      usePointerHandlers(params as unknown as Parameters<typeof usePointerHandlers>[0])
+    );
+    const down = createReactPointerEvent(
+      createNativePointerEvent({ pointerId: 27, type: 'pointerdown' })
+    );
+    const up = createReactPointerEvent(
+      createNativePointerEvent({ pointerId: 27, type: 'pointerup', buttons: 0, pressure: 0 })
+    );
+
+    await act(async () => {
+      result.current.handlePointerDown(down);
+      await Promise.resolve();
+    });
+    act(() => {
+      result.current.handlePointerUp(up);
+      result.current.handlePointerCancel(
+        createReactPointerEvent(
+          createNativePointerEvent({
+            pointerId: 27,
+            type: 'lostpointercapture',
+            buttons: 0,
+            pressure: 0,
+          })
+        )
+      );
+    });
+
+    expect(params.handleSelectionPointerUp).toHaveBeenCalledTimes(1);
+    expect(params.handleSelectionPointerUp).toHaveBeenCalledWith(
+      expect.any(Number),
+      expect.any(Number),
+      { reason: 'pointerup', pointerId: 27 }
+    );
+  });
+
   it('tears down unified ingress stroke with pointercancel stage', async () => {
     ingressMocks.consumeNativeRoutedPoints.mockImplementation((stage: string) => {
       if (stage === 'pointerdown.seed') {

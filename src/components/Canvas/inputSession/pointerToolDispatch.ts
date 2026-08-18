@@ -55,7 +55,14 @@ interface PointerUpToolDispatchParams {
   isZoomingRef: MutableRefObject<boolean>;
   zoomStartRef: MutableRefObject<{ x: number; y: number; startScale: number } | null>;
   isSelectionToolActive: boolean;
-  handleSelectionPointerUp: (canvasX: number, canvasY: number) => void;
+  handleSelectionPointerUp: (
+    canvasX: number,
+    canvasY: number,
+    completion: {
+      reason: 'pointerup' | 'pointercancel' | 'lostpointercapture';
+      pointerId: number;
+    }
+  ) => void;
   handleMovePointerUp: (canvasX: number, canvasY: number, e: PointerEvent) => boolean;
   handleGradientPointerUp?: (canvasX: number, canvasY: number, e: PointerEvent) => void;
   handleTransformPointerUp?: (canvasX: number, canvasY: number, e: PointerEvent) => void;
@@ -262,7 +269,18 @@ export function handlePointerUpToolDispatch(params: PointerUpToolDispatchParams)
   }
 
   if (isSelectionToolActive) {
-    withCanvasPoint((canvasX, canvasY) => handleSelectionPointerUp(canvasX, canvasY));
+    if (
+      completionPrefix === 'pointerup' ||
+      completionPrefix === 'pointercancel' ||
+      completionPrefix === 'lostpointercapture'
+    ) {
+      withCanvasPoint((canvasX, canvasY) =>
+        handleSelectionPointerUp(canvasX, canvasY, {
+          reason: completionPrefix,
+          pointerId: nativeEvent.pointerId,
+        })
+      );
+    }
     teardownUnifiedIngressStroke(`${completionPrefix}.selection_end`);
     endPointerSession(nativeEvent.pointerId);
     return true;

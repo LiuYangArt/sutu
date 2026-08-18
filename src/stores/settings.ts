@@ -22,6 +22,7 @@ import {
   clampDesktopWorkspaceCheckpointLimit,
   clampSelectionAutoFillOpacity,
   clampSelectionFeatherRadiusPx,
+  clampLassoTextureSize,
   clampSplineHoldToEditDurationSec,
   clampTabletBrushSpeedSmoothingSamples,
   clampTabletMaxBrushSpeedPxPerMs,
@@ -36,6 +37,8 @@ import {
   normalizeBridgePort,
   normalizeCursorLodDebugSettings,
   normalizeLanguage,
+  normalizeLassoResultMode,
+  normalizeLassoTextureId,
   normalizeProviderKind,
   normalizeRecentFiles,
   normalizeTabletBackend,
@@ -62,6 +65,7 @@ export {
   type NewFileLastUsedSettings,
   type NewFileOrientation,
   type NewFileSettings,
+  type LassoResultMode,
   type PanelBgColorId,
   type PersistedSettings,
   type RenderMode,
@@ -366,6 +370,48 @@ export const useSettingsStore = create<SettingsState>()(
       const normalized = clampSelectionFeatherRadiusPx(radiusPx);
       set((state) => {
         state.general.selectionFeatherRadiusPx = normalized;
+      });
+      debouncedSave(() => get()._saveSettings());
+    },
+
+    setLassoResultMode: (mode) => {
+      set((state) => {
+        state.general.lassoResultMode = normalizeLassoResultMode(mode);
+      });
+      debouncedSave(() => get()._saveSettings());
+    },
+
+    setLassoTextureId: (id) => {
+      set((state) => {
+        state.general.lassoTextureId = normalizeLassoTextureId(id);
+      });
+      debouncedSave(() => get()._saveSettings());
+    },
+
+    setLassoTextureSize: (size) => {
+      set((state) => {
+        state.general.lassoTextureSize = clampLassoTextureSize(size);
+      });
+      debouncedSave(() => get()._saveSettings());
+    },
+
+    setLassoTextureJitter: (jitter) => {
+      set((state) => {
+        state.general.lassoTextureJitter = clampSelectionAutoFillOpacity(jitter);
+      });
+      debouncedSave(() => get()._saveSettings());
+    },
+
+    setLassoTextureColorStroke: (colorStroke) => {
+      set((state) => {
+        state.general.lassoTextureColorStroke = clampSelectionAutoFillOpacity(colorStroke);
+      });
+      debouncedSave(() => get()._saveSettings());
+    },
+
+    setLassoTextureOpacity: (opacity) => {
+      set((state) => {
+        state.general.lassoTextureOpacity = clampSelectionAutoFillOpacity(opacity);
       });
       debouncedSave(() => get()._saveSettings());
     },

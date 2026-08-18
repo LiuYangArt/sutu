@@ -4,6 +4,7 @@ import type { DabParams } from '@/utils/strokeDabParams';
 import { DualBrushSettings, useToolStore } from '@/stores/tool';
 import {
   GPUStrokeAccumulator,
+  prewarmAccumulatorFanBrush,
   reportGPUFallback,
   type RenderBackend,
   type StrokeCompositeMode,
@@ -68,6 +69,7 @@ import type {
 } from './brushRenderer/types';
 import { useFanBrushRenderer } from './brushRenderer/useFanBrushRenderer';
 import type { FanBrushTextureDefinition } from '@/stores/fanBrushTextures';
+import { useLassoTextureRenderer } from './brushRenderer/useLassoTextureRenderer';
 export type {
   BrushRenderConfig,
   UseBrushRendererProps,
@@ -285,10 +287,20 @@ export function useBrushRenderer({
     lastDabPosRef,
     lastDabSampleRef,
   });
-  const prewarmFanBrushTexture = useCallback(async (texture: FanBrushTextureDefinition): Promise<void> => {
-    if (backend !== 'gpu' || !gpuBufferRef.current) throw new Error('Fan brush prototype requires WebGPU');
-    await gpuBufferRef.current.prewarmFanBrushTexture(texture);
-  }, [backend]);
+  const prewarmFanBrushTexture = useCallback(
+    async (texture: FanBrushTextureDefinition): Promise<void> => {
+      if (backend !== 'gpu' || !gpuBufferRef.current)
+        throw new Error('Fan brush prototype requires WebGPU');
+      await prewarmAccumulatorFanBrush(gpuBufferRef.current, texture);
+    },
+    [backend]
+  );
+  const { renderLassoTexture, prewarmLassoTexture } = useLassoTextureRenderer({
+    backend,
+    gpuBufferRef,
+    strokeOpacityRef,
+    strokeCompositeModeRef,
+  });
   const stampDabWithTiling = useCallback(
     (dabParams: DabParams, config: BrushRenderConfig): void => {
       if (config.surfaceMode === 'skysphere3d') {
@@ -904,16 +916,6 @@ export function useBrushRenderer({
     }
     releaseGpuCommitLock();
   }, [backend, releaseGpuCommitLock]);
-  // Backward-compatible aliases during API transition.
-  const getGpuScratchTexture = useCallback(() => {
-    return getScratchHandle()?.texture ?? null;
-  }, [getScratchHandle]);
-  const prepareEndStrokeGpu = useCallback(async () => {
-    await prepareStrokeEndGpu();
-  }, [prepareStrokeEndGpu]);
-  const clearGpuScratch = useCallback(() => {
-    clearScratchGpu();
-  }, [clearScratchGpu]);
   const getGpuDirtyRect = useCallback(() => {
     if (backend === 'gpu' && gpuBufferRef.current) {
       return gpuBufferRef.current.getDirtyRect();
@@ -966,6 +968,8 @@ export function useBrushRenderer({
     beginStroke,
     renderFanBrush,
     prewarmFanBrushTexture,
+    renderLassoTexture,
+    prewarmLassoTexture,
     processPoint,
     endStroke,
     finishPreviewStroke,
@@ -985,9 +989,6 @@ export function useBrushRenderer({
     getScratchHandle,
     prepareStrokeEndGpu,
     clearScratchGpu,
-    getGpuScratchTexture,
-    prepareEndStrokeGpu,
-    clearGpuScratch,
     getGpuDirtyRect,
     getGpuRenderScale,
     getGpuDiagnosticsSnapshot,

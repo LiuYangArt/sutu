@@ -97,4 +97,25 @@ describe('useCanvasGpuStrokeRuntime', () => {
     expect(renderLayerStackFrame).toHaveBeenCalledTimes(1);
     expect(compositeAndRender).not.toHaveBeenCalled();
   });
+
+  it('commits to the layer locked by the caller', async () => {
+    const commit = vi.fn(async () => ({
+      committed: true,
+      dirtyRect: { left: 0, top: 0, right: 8, bottom: 8 },
+      dirtyTiles: [{ x: 0, y: 0 }],
+      timings: { prepareMs: 0, commitMs: 0, readbackMs: 0 },
+    }));
+    const params = createRuntimeParams({
+      gpuCommitCoordinatorRef: {
+        current: { commit, getReadbackMode: () => 'enabled' },
+      },
+    });
+    const { result } = renderHook(() => useCanvasGpuStrokeRuntime(params));
+
+    await act(async () => {
+      await result.current.commitStrokeGpu('layer-at-pointer-down');
+    });
+
+    expect(commit).toHaveBeenCalledWith('layer-at-pointer-down', undefined);
+  });
 });

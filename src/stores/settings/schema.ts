@@ -1,6 +1,7 @@
 import type { QuickExportSettings } from '@/utils/quickExport';
 import type { PressureCurveControlPoint } from '@/utils/pressureCurve';
 import type { LanguageMode } from '@/i18n/localePreference';
+import type { ToolTextureId } from '@/stores/toolTextures';
 import type {
   AiGenerationMode,
   AiGenerationSettings,
@@ -126,7 +127,15 @@ export interface GeneralSettings {
   selectionAutoFillEnabled: boolean;
   selectionAutoFillOpacity: number;
   selectionFeatherRadiusPx: number;
+  lassoResultMode: LassoResultMode;
+  lassoTextureId: ToolTextureId;
+  lassoTextureSize: number;
+  lassoTextureJitter: number;
+  lassoTextureColorStroke: number;
+  lassoTextureOpacity: number;
 }
+
+export type LassoResultMode = 'selection' | 'solid' | 'texture';
 
 export type BrushPresetSelectionTool = 'brush' | 'eraser';
 
@@ -197,6 +206,12 @@ export interface SettingsState extends PersistedSettings {
   setSelectionAutoFillEnabled: (enabled: boolean) => void;
   setSelectionAutoFillOpacity: (opacity: number) => void;
   setSelectionFeatherRadiusPx: (radiusPx: number) => void;
+  setLassoResultMode: (mode: LassoResultMode) => void;
+  setLassoTextureId: (id: ToolTextureId) => void;
+  setLassoTextureSize: (size: number) => void;
+  setLassoTextureJitter: (jitter: number) => void;
+  setLassoTextureColorStroke: (colorStroke: number) => void;
+  setLassoTextureOpacity: (opacity: number) => void;
   addRecentFile: (path: string) => void;
   setRecentFiles: (paths: string[]) => void;
   removeRecentFile: (path: string) => void;

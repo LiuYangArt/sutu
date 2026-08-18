@@ -124,6 +124,124 @@ describe('useSelectionHandler', () => {
     expect(state.selectionPath.length).toBeGreaterThan(0);
   });
 
+  it('lasso texture 生命周期锁定 session、pointer 和 layer，抬笔后恢复原选区', async () => {
+    useSelectionStore.getState().selectAll(256, 256);
+    const selectionBefore = useSelectionStore.getState().createSnapshot();
+    const started = vi.fn();
+    const updated = vi.fn((_payload: unknown) => undefined);
+    const finished = vi.fn(async (_payload: unknown) => true);
+    const cancelled = vi.fn();
+    const { result, rerender } = renderHook(
+      ({ layerId }) =>
+        useSelectionHandler({
+          currentTool: 'lasso',
+          scale: 1,
+          lassoTextureLayerId: layerId,
+          lassoTextureLifecycle: { started, updated, finished, cancelled },
+        }),
+      { initialProps: { layerId: 'layer-a' } }
+    );
+
+    act(() => {
+      result.current.handleSelectionPointerDown(20, 20, {
+        pointerId: 41,
+        altKey: false,
+        shiftKey: false,
+        ctrlKey: false,
+      } as PointerEvent);
+      result.current.handleSelectionPointerMove(80, 20, { pointerId: 99 } as PointerEvent);
+      expect(updated).not.toHaveBeenCalled();
+      result.current.handleSelectionPointerMove(80, 20, { pointerId: 41 } as PointerEvent);
+      rerender({ layerId: 'layer-b' });
+      result.current.handleSelectionPointerMove(80, 80, { pointerId: 41 } as PointerEvent);
+    });
+
+    const startedPayload = started.mock.calls[0]?.[0];
+    expect(startedPayload).toMatchObject({ sessionId: 1, pointerId: 41, layerId: 'layer-a' });
+    expect(updated).toHaveBeenCalled();
+    expect(updated.mock.calls[updated.mock.calls.length - 1]?.[0]).toMatchObject({
+      sessionId: 1,
+      pointerId: 41,
+      layerId: 'layer-a',
+    });
+
+    act(() => {
+      window.dispatchEvent(createAltEvent('keydown'));
+      window.dispatchEvent(createAltEvent('keyup'));
+    });
+    expect(finished).not.toHaveBeenCalled();
+
+    act(() => {
+      result.current.handleSelectionPointerUp(80, 80, { reason: 'pointerup', pointerId: 41 });
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(finished).toHaveBeenCalledTimes(1);
+    expect(finished.mock.calls[0]?.[0]).toMatchObject({
+      sessionId: 1,
+      pointerId: 41,
+      layerId: 'layer-a',
+    });
+    expect(cancelled).not.toHaveBeenCalled();
+    const state = useSelectionStore.getState();
+    expect(state.hasSelection).toBe(selectionBefore.hasSelection);
+    expect(state.selectionMask).toBe(selectionBefore.selectionMask);
+    expect(useHistoryStore.getState().undoStack).toHaveLength(0);
+  });
+
+  it('lasso texture cancel 和 lostcapture 只取消匹配 session，尾随事件 no-op', async () => {
+    const started = vi.fn();
+    const updated = vi.fn();
+    const finished = vi.fn(async () => true);
+    const cancelled = vi.fn();
+    const { result } = renderHook(() =>
+      useSelectionHandler({
+        currentTool: 'lasso',
+        scale: 1,
+        lassoTextureLayerId: 'layer-a',
+        lassoTextureLifecycle: { started, updated, finished, cancelled },
+      })
+    );
+
+    act(() => {
+      result.current.handleSelectionPointerDown(10, 10, {
+        pointerId: 51,
+        altKey: false,
+        shiftKey: false,
+        ctrlKey: false,
+      } as PointerEvent);
+      result.current.handleSelectionPointerMove(50, 10, {} as PointerEvent);
+      result.current.handleSelectionPointerMove(50, 50, {} as PointerEvent);
+      result.current.handleSelectionPointerUp(50, 50, {
+        reason: 'pointercancel',
+        pointerId: 99,
+      });
+    });
+    expect(cancelled).not.toHaveBeenCalled();
+
+    act(() => {
+      result.current.handleSelectionPointerUp(50, 50, {
+        reason: 'pointercancel',
+        pointerId: 51,
+      });
+      result.current.handleSelectionPointerUp(50, 50, {
+        reason: 'lostpointercapture',
+        pointerId: 51,
+      });
+    });
+
+    expect(cancelled).toHaveBeenCalledTimes(1);
+    expect(cancelled.mock.calls[0]?.[0]).toMatchObject({
+      sessionId: 1,
+      pointerId: 51,
+      layerId: 'layer-a',
+      reason: 'pointercancel',
+    });
+    expect(finished).not.toHaveBeenCalled();
+  });
+
   it('选区工具下 Alt 按键会阻止默认行为，避免系统菜单抢焦点', () => {
     const { rerender } = renderHook(
       ({ tool }) => useSelectionHandler({ currentTool: tool, scale: 1 }),

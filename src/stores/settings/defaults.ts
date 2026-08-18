@@ -123,6 +123,12 @@ export function createDefaultPersistedSettings(): PersistedSettings {
       selectionAutoFillEnabled: false,
       selectionAutoFillOpacity: 1,
       selectionFeatherRadiusPx: 0,
+      lassoResultMode: 'selection',
+      lassoTextureId: 'radial-grain',
+      lassoTextureSize: 200,
+      lassoTextureJitter: 0.44,
+      lassoTextureColorStroke: 1,
+      lassoTextureOpacity: 1,
     },
     quickExport: { ...DEFAULT_QUICK_EXPORT_SETTINGS },
     brushLibrary: {

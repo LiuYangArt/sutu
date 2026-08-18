@@ -56,7 +56,14 @@ export interface UsePointerHandlersParams {
     canvasY: number,
     e: PointerEvent | React.PointerEvent
   ) => void;
-  handleSelectionPointerUp: (canvasX: number, canvasY: number) => void;
+  handleSelectionPointerUp: (
+    canvasX: number,
+    canvasY: number,
+    completion?: {
+      reason: 'pointerup' | 'pointercancel' | 'lostpointercapture';
+      pointerId: number;
+    }
+  ) => void;
   handleMovePointerDown: (
     canvasX: number,
     canvasY: number,

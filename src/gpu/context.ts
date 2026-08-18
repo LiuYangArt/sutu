@@ -114,7 +114,9 @@ export class GPUContext {
 
       // Handle uncaptured errors
       device.addEventListener('uncapturederror', (event) => {
-        console.error('[GPUContext] Uncaptured error:', event.error);
+        console.error(
+          `[GPUContext] Uncaptured error: ${event.error.constructor.name}: ${event.error.message}`
+        );
       });
 
       this.state = {
