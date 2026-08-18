@@ -6,6 +6,7 @@ const gpuState = vi.hoisted(() => ({
     destroy: ReturnType<typeof vi.fn>;
     resolvePrewarm: () => void;
   }>,
+  initializePromise: null as Promise<boolean> | null,
 }));
 
 vi.mock('@/gpu', () => {
@@ -18,7 +19,7 @@ vi.mock('@/gpu', () => {
     }
 
     async initialize(): Promise<boolean> {
-      return true;
+      return gpuState.initializePromise ?? true;
     }
   }
 
@@ -94,11 +95,36 @@ vi.mock('@/gpu', () => {
 describe('useBrushRenderer GPU init lifecycle', () => {
   beforeEach(() => {
     gpuState.instances.length = 0;
+    gpuState.initializePromise = null;
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
     gpuState.instances.length = 0;
+    gpuState.initializePromise = null;
+  });
+
+  it('does not create GPU resources after unmount cancels pending context initialization', async () => {
+    let resolveInitialize: ((supported: boolean) => void) | null = null;
+    gpuState.initializePromise = new Promise<boolean>((resolve) => {
+      resolveInitialize = resolve;
+    });
+
+    const { unmount } = renderHook(() =>
+      useBrushRenderer({
+        width: 128,
+        height: 128,
+        renderMode: 'gpu',
+      })
+    );
+
+    unmount();
+    await act(async () => {
+      resolveInitialize?.(true);
+      await gpuState.initializePromise;
+    });
+
+    expect(gpuState.instances).toHaveLength(0);
   });
 
   it('defers destroy until pending prewarm finishes when hook unmounts during GPU init', async () => {

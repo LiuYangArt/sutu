@@ -40,6 +40,9 @@ export function initializeBrushRendererGpu({
     try {
       const ctx = GPUContext.getInstance();
       const supported = await ctx.initialize();
+      if (cancelled) {
+        return;
+      }
       if (supported && ctx.device) {
         pendingGpuBuffer = new GPUStrokeAccumulator(ctx.device, width, height);
         const initialDualBrush = useToolStore.getState().dualBrush;
