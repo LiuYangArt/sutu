@@ -16,6 +16,8 @@ export const nodeTestFiles = [
   'src/gpu/utils/**/*.{test,spec}.ts',
   'src/gpu/layers/{dirtyTileClip,displayViewport,gpuPickSampling,tileGradientCompositeShader,tileCurvesCompositeShader,tileSelectionFillCompositeShader}.{test,spec}.ts',
   'src/strokeLab/**/*.{test,spec}.ts',
+  'src/stores/__tests__/{abrDesktopWebParity,abrWasmLibraryImport}.{test,spec}.ts',
+  'src/platform/formats/__tests__/wasmRoundtrip.{test,spec}.ts',
 ];
 
 export default defineConfig({

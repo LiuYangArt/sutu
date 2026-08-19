@@ -1,5 +1,13 @@
 import { installBrowserStorageMocks, resetBrowserStorageMocks } from '@/test/browserStorageMocks';
 
+if (typeof globalThis.navigator === 'undefined') {
+  Object.defineProperty(globalThis, 'navigator', {
+    value: {},
+    writable: true,
+    configurable: true,
+  });
+}
+
 if (typeof globalThis.ImageData === 'undefined') {
   class NodeImageData {
     readonly data: Uint8ClampedArray;

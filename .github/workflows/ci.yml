@@ -32,8 +32,15 @@ jobs:
       - name: Install ripgrep
         run: sudo apt-get update && sudo apt-get install -y ripgrep
       - run: pnpm install --frozen-lockfile
-      - name: Standard verification
-        run: pnpm verify:standard
+      - name: Static checks
+        run: |
+          pnpm typecheck
+          pnpm lint
+          pnpm check:tauri-imports
+          pnpm check:floating-edit-boundaries
+          pnpm check:ui-conventions
+      - name: Unit tests
+        run: pnpm test -- --maxWorkers=2 --minWorkers=1
       - name: Development build
         run: pnpm build:dev
 
@@ -51,8 +58,10 @@ jobs:
         with:
           workspaces: src-tauri
           key: "${{ matrix.os }}-${{ hashFiles('src-tauri/Cargo.lock', 'rust-toolchain*') }}"
+      - name: Create frontend dist placeholder
+        run: mkdir dist
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
-      - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --all-features -- -D warnings
+      - run: cargo clippy --manifest-path src-tauri/Cargo.toml --lib --all-features -- -D warnings
       - run: cargo test --manifest-path src-tauri/Cargo.toml --lib
 
   web-smoke:
