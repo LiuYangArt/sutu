@@ -29,7 +29,6 @@ const RED_HEX = '#e13a3a';
 const BLUE: RgbaPixel = { r: 74, g: 128, b: 200, a: 255 };
 const RED: RgbaPixel = { r: 225, g: 58, b: 58, a: 255 };
 const PIXEL_TOLERANCE = 8;
-const NIGHTLY_CANVAS_SIZE = 2048;
 
 async function waitForAppReady(page: Page): Promise<void> {
   await page.goto('/app');
@@ -90,24 +89,24 @@ async function enableMoveDiag(page: Page): Promise<void> {
 }
 
 async function resizeLargeDocument(page: Page): Promise<void> {
-  await page.evaluate((canvasSize) => {
+  await page.evaluate(() => {
     const win = window as Window & { __canvasResize?: (options: unknown) => void };
     win.__canvasResize?.({
-      width: canvasSize,
-      height: canvasSize,
+      width: 4000,
+      height: 4000,
       anchor: 'top-left',
       scaleContent: false,
       extensionColor: '#ffffff',
       resampleMode: 'nearest',
     });
-  }, NIGHTLY_CANVAS_SIZE);
+  });
   await expect
     .poll(
       async () =>
         page.getByTestId('main-canvas').evaluate((canvas) => (canvas as HTMLCanvasElement).width),
       { timeout: 5000 }
     )
-    .toBe(NIGHTLY_CANVAS_SIZE);
+    .toBe(4000);
 }
 
 async function addRasterLayer(page: Page, name: string): Promise<string> {
@@ -136,7 +135,7 @@ async function createThreeLayerDocument(page: Page): Promise<void> {
   const activeLayerId = await addRasterLayer(page, 'move-target');
   await fillLayer(page, RED_HEX);
   await page.evaluate(
-    async ({ middleId, activeId, canvasSize }) => {
+    async ({ middleId, activeId }) => {
       const win = window as Window & {
         __loadLayerImages?: (
           layersData: Array<{
@@ -152,16 +151,16 @@ async function createThreeLayerDocument(page: Page): Promise<void> {
         win.__loadLayerImages?.([
           {
             id,
-            rgbaBytes: new Uint8Array(canvasSize * canvasSize * 4),
-            rgbaWidth: canvasSize,
-            rgbaHeight: canvasSize,
+            rgbaBytes: new Uint8Array(4000 * 4000 * 4),
+            rgbaWidth: 4000,
+            rgbaHeight: 4000,
             skipThumbnail: true,
           },
         ]);
       await clear(middleId);
       await clear(activeId);
     },
-    { middleId: middleLayerId, activeId: activeLayerId, canvasSize: NIGHTLY_CANVAS_SIZE }
+    { middleId: middleLayerId, activeId: activeLayerId }
   );
   await page.waitForTimeout(300);
 }
@@ -515,8 +514,8 @@ test.describe('Floating Selection Move On Large Canvas', () => {
       { label: 'restored gesture 8 destination', x: 1400, y: 1400 },
       { label: 'restored gesture 9 destination', x: 2200, y: 940 },
       { label: 'final moved content', x: startCenter.x + totalDx, y: startCenter.y + totalDy },
-      { label: 'middle layer cleared probe', x: 1900, y: 1900 },
-      { label: 'outside canvas background', x: 2000, y: 2000 },
+      { label: 'middle layer cleared probe', x: 2200, y: 2200 },
+      { label: 'outside canvas background', x: 3600, y: 3600 },
     ]);
 
     const expectedByLabel: Record<string, RgbaPixel> = {
