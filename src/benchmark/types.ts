@@ -18,15 +18,6 @@ export interface FrameStats {
   consecutiveDrops: number; // Longest streak of dropped frames
 }
 
-export interface TrailAnalysis {
-  pointCount: number;
-  latencies: number[]; // Latency for each point
-  avgLatencyFirst10: number; // Average latency of the first 10 points
-  avgLatencyLast10: number; // Average latency of the last 10 points
-  latencyDrift: number; // Latency drift (last10 - first10)
-  hasTrailingLag: boolean; // Whether trailing lag issues are present
-}
-
 export interface LagometerStats {
   avgLagDistance: number; // Average lag distance (pixels)
   maxLagDistance: number; // Peak lag distance

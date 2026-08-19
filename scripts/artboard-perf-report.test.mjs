@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { aggregateRecords, evaluateThresholds } from './artboard-perf-report.mjs';
+import { aggregateRecords, evaluateThresholds } from './artboard-perf-report-core.mjs';
 
 describe('artboard perf report', () => {
   it('aggregates p50 and p95 values', () => {

@@ -1,7 +1,6 @@
 //! Tauri commands - IPC interface between frontend and backend
 
 use crate::brush::{BrushEngine, StrokeSegment};
-use crate::input::wintab_spike::SpikeResult;
 use crate::input::{
     InputQueueMetrics, PressureCurve, RawInputPoint, TabletBackend, TabletConfig, TabletEventV3,
     TabletInfo, TabletStatus, TabletV3Diagnostics,
@@ -105,23 +104,6 @@ fn uuid_simple() -> String {
         .unwrap_or_default();
 
     format!("{:x}{:x}", now.as_secs(), now.subsec_nanos())
-}
-
-/// Run WinTab spike test to verify tablet integration
-#[tauri::command]
-pub fn run_wintab_spike(hwnd: Option<isize>) -> SpikeResult {
-    use crate::input::wintab_spike::spike;
-
-    tracing::info!("Running WinTab spike test...");
-    spike::run_wintab_spike(hwnd.unwrap_or(0))
-}
-
-/// Check if WinTab is available
-#[tauri::command]
-pub fn check_wintab_available() -> bool {
-    use crate::input::wintab_spike::spike;
-
-    spike::check_wintab_available()
 }
 
 // ============================================================================

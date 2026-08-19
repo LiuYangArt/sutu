@@ -28,12 +28,6 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 sutu-core-formats = { path = "../crates/sutu-core-formats" }
 
-# Network benchmark
-axum = { version = "0.7", features = ["ws"] }
-tokio-stream = "0.1"
-tower-http = { version = "0.5", features = ["cors"] }
-
-
 # Tablet input
 indexmap = "2.11.4"
 

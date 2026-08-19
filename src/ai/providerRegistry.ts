@@ -1,4 +1,4 @@
-import { type ProviderKind, AI_PROVIDER_KINDS } from '@/types/ai';
+import type { ProviderKind } from '@/types/ai';
 import { geminiAdapter } from './providerAdapters/geminiAdapter';
 import { gptgodAdapter } from './providerAdapters/gptgodAdapter';
 import { openrouterAdapter } from './providerAdapters/openrouterAdapter';
@@ -14,8 +14,4 @@ const ADAPTER_MAP: Record<ProviderKind, ProviderAdapter> = {
 
 export function getProviderAdapter(kind: ProviderKind): ProviderAdapter {
   return ADAPTER_MAP[kind];
-}
-
-export function getSupportedProviderKinds(): ProviderKind[] {
-  return [...AI_PROVIDER_KINDS];
 }

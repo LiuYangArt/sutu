@@ -122,13 +122,13 @@ interface UseStrokeProcessorParams {
     inputMeta?: StrokePointInputMeta
   ) => void;
   endBrushStroke: (ctx: CanvasRenderingContext2D) => Promise<void>;
-  finishPreviewBrushStroke?: () => Promise<void>;
+  finishPreviewBrushStroke: () => Promise<void>;
   abortBrushStroke: () => void;
   getPreviewCanvas: () => HTMLCanvasElement | null;
   getPreviewOpacity: () => number;
   getPreviewCompositeMode: () => StrokeCompositeMode;
   isStrokeActive: () => boolean;
-  hasPreviewStroke?: () => boolean;
+  hasPreviewStroke: () => boolean;
   getLastDabPosition: () => { x: number; y: number } | null;
   getLastDabSample: () => { x: number; y: number; pressure: number } | null;
   getDebugRects: () => StrokeDebugRect[] | null;
@@ -249,20 +249,8 @@ export function useStrokeProcessor({
     },
     [getShiftLineGuide, scale, isDrawingRef]
   );
-  const resolveHasPreviewStroke = useCallback(() => {
-    if (typeof hasPreviewStroke === 'function') {
-      return hasPreviewStroke();
-    }
-    return isStrokeActive();
-  }, [hasPreviewStroke, isStrokeActive]);
-  const finishPreviewStrokeCompat = useCallback(async (): Promise<void> => {
-    if (typeof finishPreviewBrushStroke !== 'function') {
-      return;
-    }
-    await finishPreviewBrushStroke();
-  }, [finishPreviewBrushStroke]);
   const compositeAndRenderWithPreview = useCallback(() => {
-    const showPreview = resolveHasPreviewStroke();
+    const showPreview = hasPreviewStroke();
     if (useGpuDisplay) {
       renderGpuFrame(showPreview);
       const canvas = canvasRef.current;
@@ -309,7 +297,7 @@ export function useStrokeProcessor({
     renderGpuFrame,
     width,
     height,
-    resolveHasPreviewStroke,
+    hasPreviewStroke,
     getPreviewCanvas,
     getPreviewOpacity,
     getPreviewCompositeMode,
@@ -787,14 +775,14 @@ export function useStrokeProcessor({
         return;
       }
       await replaySyntheticPointsWithInputMeta(normalizedPoints, brushSnapshot);
-      await finishPreviewStrokeCompat();
+      await finishPreviewBrushStroke();
       compositeAndRenderWithPreview();
     },
     [
       clearStrokeWithoutHistoryMutation,
       compositeAndRender,
       compositeAndRenderWithPreview,
-      finishPreviewStrokeCompat,
+      finishPreviewBrushStroke,
       replaySyntheticPointsWithInputMeta,
     ]
   );

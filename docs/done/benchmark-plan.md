@@ -287,7 +287,6 @@ function checkMemoryPressure(): MemoryStats | { supported: false } {
 │  LatencyProfiler         → 输入/渲染延迟测量        │
 │  FPSCounter              → 帧率和帧时间统计         │
 │  QueueDepthMonitor       → 输入队列深度监控         │
-│  StrokeTrailAnalyzer     → 长笔触延迟曲线分析       │
 │  MemoryProfiler          → 内存使用监控             │
 ├─────────────────────────────────────────────────────┤
 │  BenchmarkRunner         → 自动化测试执行器         │
@@ -303,7 +302,6 @@ src/benchmark/
 ├── FPSCounter.ts             # 帧率统计
 ├── QueueDepthMonitor.ts      # 队列深度监控
 ├── LagometerMonitor.ts       # 🆕 视觉滞后距离监控
-├── StrokeTrailAnalyzer.ts    # 长笔触尾端延迟分析
 ├── MemoryProfiler.ts         # 内存/GC 监控
 ├── RealisticInputSimulator.ts # 🆕 基于时间的真实模拟器
 ├── BenchmarkRunner.ts        # 测试执行器
@@ -421,28 +419,6 @@ class FPSCounter {
 }
 ```
 
-### 3. StrokeTrailAnalyzer
-
-```typescript
-interface TrailAnalysis {
-  pointCount: number;
-  latencies: number[]; // 每个点的延迟
-  avgLatencyFirst10: number; // 前 10 个点的平均延迟
-  avgLatencyLast10: number; // 后 10 个点的平均延迟
-  latencyDrift: number; // 尾端延迟增量 (last10 - first10)
-  hasTrailingLag: boolean; // 是否存在尾端延迟问题
-}
-
-class StrokeTrailAnalyzer {
-  // 分析单条笔触的延迟曲线
-  analyzeStroke(measurements: LatencyMeasurement[]): TrailAnalysis;
-
-  // 判断是否存在"长笔触不跟手"问题
-  // 阈值：尾端延迟增量 > 5ms
-  detectTrailingLag(analysis: TrailAnalysis): boolean;
-}
-```
-
 ### 4. LagometerMonitor 🆕
 
 ```typescript
@@ -552,28 +528,6 @@ test('Input-to-render latency should be under 8ms', async () => {
 
   // 🆕 检查 CPU/GPU 耗时分布
   console.log(`CPU: ${stats.avgCpuEncodeTime}ms, GPU: ${stats.avgGpuExecuteTime}ms`);
-});
-```
-
-### 场景 2：长笔触尾端延迟测试
-
-```typescript
-test('Long stroke should not have trailing lag > 5ms', async () => {
-  const profiler = new LatencyProfiler(gpuDevice);
-  const analyzer = new StrokeTrailAnalyzer();
-  profiler.install();
-
-  // 🔑 使用真实模拟器
-  const simulator = new RealisticInputSimulator(canvas);
-  await simulator.drawStroke(
-    { x: 50, y: 50 },
-    { x: 1000, y: 500 },
-    { steps: 500, frequencyHz: 120 }
-  );
-
-  const analysis = analyzer.analyzeStroke(profiler.getMeasurements());
-  expect(analysis.latencyDrift).toBeLessThan(5);
-  expect(analysis.hasTrailingLag).toBe(false);
 });
 ```
 
@@ -765,11 +719,6 @@ if (!navigator.gpu) {
 - [ ] 创建 `src/benchmark/LatencyProfiler.ts`
 - [ ] 创建 `src/benchmark/FPSCounter.ts`
 - [ ] 集成到 Canvas 组件
-
-### Phase 2: 长笔触分析 (预计 1 小时)
-
-- [ ] 创建 `src/benchmark/StrokeTrailAnalyzer.ts`
-- [ ] 添加延迟曲线可视化
 
 ### Phase 3: 自动化测试 (预计 1 小时)
 

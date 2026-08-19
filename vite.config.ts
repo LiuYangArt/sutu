@@ -117,7 +117,7 @@ export default defineConfig({
             if (normalizedId.includes('/@tauri-apps/')) {
               return 'vendor-tauri';
             }
-            if (normalizedId.includes('/lucide-react/') || normalizedId.includes('/react-colorful/')) {
+            if (normalizedId.includes('/lucide-react/')) {
               return 'vendor-ui';
             }
             if (normalizedId.includes('/lz4js/')) {

@@ -230,8 +230,6 @@ pub fn run() {
             commands::create_document,
             commands::get_system_info,
             commands::process_stroke,
-            commands::run_wintab_spike,
-            commands::check_wintab_available,
             commands::init_tablet,
             commands::switch_tablet_backend,
             commands::start_tablet,

@@ -6,7 +6,6 @@ mod macos_backend;
 mod pointer_backend;
 mod tablet;
 pub mod wintab_backend;
-pub mod wintab_spike;
 
 pub use backend::{
     InputEventQueue, InputPhase, InputQueueMetrics, InputSource, NativeTabletEventV3,

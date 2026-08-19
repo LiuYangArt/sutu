@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { spawnSync } from 'node:child_process';
 
 const script = '.agents/skills/code-change-verification/scripts/verify_code_change.mjs';
+const passCommand = `${JSON.stringify(process.execPath)} -e "process.exit(0)"`;
 
 function selectChecks(profile, paths) {
   const result = spawnSync(process.execPath, [script, '--profile', profile, '--paths', paths, '--json'], {
@@ -10,11 +11,11 @@ function selectChecks(profile, paths) {
     env: {
       ...process.env,
       VERIFY_SKIP_FILE_SIZE_CHECK: 'true',
-      VERIFY_QUICK_COMMAND: 'true quick',
-      VERIFY_STANDARD_COMMANDS: 'true standard',
-      VERIFY_STRICT_COMMAND: 'true strict',
-      VERIFY_INPUT_RUST_CHECK_COMMAND: 'true input-rust',
-      VERIFY_RUST_LIB_TEST_COMMAND: 'true rust-lib',
+      VERIFY_QUICK_COMMAND: passCommand,
+      VERIFY_STANDARD_COMMANDS: passCommand,
+      VERIFY_STRICT_COMMAND: passCommand,
+      VERIFY_INPUT_RUST_CHECK_COMMAND: passCommand,
+      VERIFY_RUST_LIB_TEST_COMMAND: passCommand,
     },
   });
   expect(result.status).toBe(0);
@@ -30,21 +31,21 @@ describe('code change verification check selection', () => {
 
   it('selects one standard frontend entrypoint without duplicated subcommands', () => {
     expect(selectChecks('standard', 'src/utils/colorUtils.ts')).toEqual([
-      { name: 'standard', command: 'true standard' },
+      { name: 'standard', command: passCommand },
     ]);
   });
 
   it('adds Rust lib tests for ordinary Rust changes', () => {
     expect(selectChecks('standard', 'src-tauri/src/core/formats/mod.rs')).toEqual([
-      { name: 'standard', command: 'true standard' },
-      { name: 'rust-lib-test', command: 'true rust-lib' },
+      { name: 'standard', command: passCommand },
+      { name: 'rust-lib-test', command: passCommand },
     ]);
   });
 
   it('uses the mandatory input check for input-module changes', () => {
     expect(selectChecks('standard', 'src-tauri/src/input/mod.rs')).toEqual([
-      { name: 'standard', command: 'true standard' },
-      { name: 'rust-input-lib-check', command: 'true input-rust' },
+      { name: 'standard', command: passCommand },
+      { name: 'rust-input-lib-check', command: passCommand },
     ]);
   });
 });

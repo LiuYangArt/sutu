@@ -26,10 +26,7 @@ describe('useStrokeProcessor history wiring', () => {
     expect(strokeProcessorSource).toContain('const abortCurrentStroke = useCallback(async () => {');
     expect(strokeProcessorSource).toContain('const renderSyntheticStrokePreview = useCallback(');
     expect(strokeProcessorSource).toContain('const applySyntheticStroke = useCallback(');
-    expect(strokeProcessorSource).toContain(
-      'const finishPreviewStrokeCompat = useCallback(async (): Promise<void> => {'
-    );
-    expect(strokeProcessorSource).toContain('await finishPreviewStrokeCompat();');
+    expect(strokeProcessorSource).toContain('await finishPreviewBrushStroke();');
     expect(strokeProcessorSource).toContain('await captureBeforeImage();');
     expect(strokeProcessorSource).toContain('saveStrokeToHistory();');
     expect(strokeProcessorSource).toContain('discardCapturedStrokeHistory();');
