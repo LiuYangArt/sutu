@@ -1,5 +1,9 @@
 // @vitest-environment node
 
+declare const process: {
+  env: Record<string, string | undefined>;
+};
+
 import { beforeAll, describe, expect, it } from 'vitest';
 import { coerceBrushLibrarySnapshot, type BrushLibrarySnapshot } from '@/stores/brushLibraryShared';
 import { import_abr_to_library_from_bytes } from '@/wasm/sutu-abr-wasm/pkg/sutu_abr_wasm';
@@ -9,6 +13,9 @@ import {
   resolveRepoPath,
   runCargoBin,
 } from './abrNodeTestUtils';
+
+const describeDesktopWebParity =
+  process.env.SKIP_DESKTOP_WEB_PARITY === '1' ? describe.skip : describe;
 
 interface RawLibraryImportResult {
   snapshot: unknown;
@@ -85,7 +92,7 @@ beforeAll(async () => {
   await ensureAbrWasmInitialized();
 });
 
-describe('abr desktop/web parity', () => {
+describeDesktopWebParity('abr desktop/web parity', () => {
   it('matches desktop canonical snapshot for liuyang_paintbrushes.abr', async () => {
     const bytes = new Uint8Array(await readRepoFile(['abr', 'liuyang_paintbrushes.abr']));
     const webResult = import_abr_to_library_from_bytes(

@@ -38,9 +38,9 @@ jobs:
           pnpm check:floating-edit-boundaries
           pnpm check:ui-conventions
       - name: Unit tests
-        run: >-
-          pnpm test -- --maxWorkers=2 --minWorkers=1
-          --exclude src/stores/__tests__/abrDesktopWebParity.test.ts
+        env:
+          SKIP_DESKTOP_WEB_PARITY: '1'
+        run: pnpm test -- --maxWorkers=2 --minWorkers=1
       - name: Development build
         run: pnpm build:dev
 
