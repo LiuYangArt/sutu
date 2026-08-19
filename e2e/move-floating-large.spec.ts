@@ -90,17 +90,17 @@ async function enableMoveDiag(page: Page): Promise<void> {
 }
 
 async function resizeLargeDocument(page: Page): Promise<void> {
-  await page.evaluate(() => {
+  await page.evaluate((canvasSize) => {
     const win = window as Window & { __canvasResize?: (options: unknown) => void };
     win.__canvasResize?.({
-      width: NIGHTLY_CANVAS_SIZE,
-      height: NIGHTLY_CANVAS_SIZE,
+      width: canvasSize,
+      height: canvasSize,
       anchor: 'top-left',
       scaleContent: false,
       extensionColor: '#ffffff',
       resampleMode: 'nearest',
     });
-  });
+  }, NIGHTLY_CANVAS_SIZE);
   await expect
     .poll(
       async () =>
@@ -136,7 +136,7 @@ async function createThreeLayerDocument(page: Page): Promise<void> {
   const activeLayerId = await addRasterLayer(page, 'move-target');
   await fillLayer(page, RED_HEX);
   await page.evaluate(
-    async ({ middleId, activeId }) => {
+    async ({ middleId, activeId, canvasSize }) => {
       const win = window as Window & {
         __loadLayerImages?: (
           layersData: Array<{
@@ -152,16 +152,16 @@ async function createThreeLayerDocument(page: Page): Promise<void> {
         win.__loadLayerImages?.([
           {
             id,
-            rgbaBytes: new Uint8Array(NIGHTLY_CANVAS_SIZE * NIGHTLY_CANVAS_SIZE * 4),
-            rgbaWidth: NIGHTLY_CANVAS_SIZE,
-            rgbaHeight: NIGHTLY_CANVAS_SIZE,
+            rgbaBytes: new Uint8Array(canvasSize * canvasSize * 4),
+            rgbaWidth: canvasSize,
+            rgbaHeight: canvasSize,
             skipThumbnail: true,
           },
         ]);
       await clear(middleId);
       await clear(activeId);
     },
-    { middleId: middleLayerId, activeId: activeLayerId }
+    { middleId: middleLayerId, activeId: activeLayerId, canvasSize: NIGHTLY_CANVAS_SIZE }
   );
   await page.waitForTimeout(300);
 }
