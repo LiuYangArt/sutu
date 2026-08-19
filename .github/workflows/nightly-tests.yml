@@ -1,13 +1,17 @@
-name: Nightly Tests
+name: Scheduled Functional Tests
 
 on:
   workflow_dispatch:
   schedule:
-    - cron: '30 18 * * *'
+    - cron: '30 18 * * 1'
 
 permissions:
   actions: read
   contents: read
+
+concurrency:
+  group: scheduled-functional
+  cancel-in-progress: true
 
 jobs:
   check-changes:
@@ -41,15 +45,15 @@ jobs:
             core.info(
               shouldRun
                 ? 'Repository changed since the previous scheduled run.'
-                : `Skipping nightly tests: ${context.sha} was already tested.`,
+                : `Skipping scheduled tests: ${context.sha} was already tested.`,
             )
             core.setOutput('should-run', String(shouldRun))
 
-  web-nightly:
+  web-functional:
     needs: check-changes
     if: needs.check-changes.outputs.should-run == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
       - uses: pnpm/action-setup@v4
@@ -57,26 +61,20 @@ jobs:
       - uses: actions/setup-node@v5
         with: { node-version: '20', cache: pnpm }
       - run: pnpm install --frozen-lockfile
+      - name: Cache Playwright Chromium
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ hashFiles('pnpm-lock.yaml') }}
       - run: pnpm exec playwright install --with-deps chromium
-      - name: Record timing start
-        run: echo "SUTU_NIGHTLY_STARTED_MS=$(date +%s%3N)" >> "$GITHUB_ENV"
-      - name: Deterministic stress and benchmark
-        env:
-          SUTU_E2E_SEED: ${{ github.run_id }}
+      - name: Run Web MVP regression
         run: pnpm test:e2e:nightly
-      - name: Write timing artifact
-        if: always()
-        run: >-
-          printf '{"job":"web-nightly","seed":"%s","duration_ms":%s}\n'
-          '${{ github.run_id }}'
-          "$(( $(date +%s%3N) - SUTU_NIGHTLY_STARTED_MS ))"
-          > nightly-timing.json
       - uses: actions/upload-artifact@v6
         if: always()
         with:
-          name: nightly-playwright-results
+          name: scheduled-functional-results
           path: |
-            nightly-timing.json
             test-results/
             playwright-report/
-          retention-days: 30
+          retention-days: 14
+          if-no-files-found: warn

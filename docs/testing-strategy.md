@@ -1,6 +1,6 @@
 # 测试与验证策略
 
-> 版本: 0.3.0 | 最后更新: 2026-07-17
+> 版本: 0.4.0 | 最后更新: 2026-08-19
 
 ## 0. 验证分层
 
@@ -10,7 +10,8 @@
 | Quick | `pnpm verify:quick` | 类型检查与边界 guard，目标 30 秒内 |
 | Standard | `pnpm verify:standard` | PR 前端静态检查与完整 Vitest |
 | Strict | `pnpm verify:strict` | 合并前完整 lint、Clippy 与测试 |
-| Nightly | `pnpm test:e2e:nightly` | 压力、large canvas 与 benchmark，不阻塞 PR |
+| Scheduled | `pnpm test:e2e:nightly` | GitHub 每周轻量功能回归，不承担 GPU 压测 |
+| GPU Stress | `pnpm exec playwright test -c playwright.gpu-stress.config.ts` | 真实 GPU 上的大画布、稳定性与性能验证 |
 
 同一次交付只运行所需的最高层级；运行 Strict 后不要再重复 Standard 或
 `check:all`。`code-change-verification` 根据路径补充 Rust `--lib` 或输入模块检查。
@@ -30,14 +31,28 @@ pnpm benchmark:artboard-report -- --file 'artifacts/artboard-navigation/<fixture
 采样 artifacts 位于 `artifacts/artboard-navigation/<session>/`，不提交大型本机样本。每个 runtime/cache/path 分组至少 20 个样本，才能给出 P95 通过结论。
 
 E2E 入口语义固定：`test:e2e`/`:smoke` 为 PR-safe app smoke，`:functional` 为确定性
-核心流程，`:nightly` 为压力、large canvas 和 benchmark。所有应用测试从 `/app`
-进入；nightly chaos 用 `SUTU_E2E_SEED` 和 `SUTU_E2E_CHAOS_ACTIONS` 可复现。
-PR-safe 与 nightly 都不自动重试；失败保留 trace、截图、视频和 error context，避免
-“重试后通过”掩盖 flake。当前 node/jsdom 拆分第一阶段预算为热缓存 P50 ≤25 秒；
-Rust `--lib` 热缓存 P50 ≤8 秒。CI 的前端静态、前端测试和两端 Rust 并行，timing
-JSON 与 Playwright artifacts 用于后续至少 20 次 PR run 的预算校准。Vitest 1.x
+核心流程，`:nightly` 为 GitHub 定时运行的轻量 Web MVP 回归。4000×4000、大量重复操作、
+设备丢失与性能基准只进入 `playwright.gpu-stress.config.ts`，在带 `gpu` 标签的 Windows
+self-hosted runner 或本地真实 GPU 上执行。GitHub 托管 runner 的 SwiftShader 只能验证
+浏览器兼容性，不能作为显存容量、真实 GPU 稳定性或性能结论。
+
+PR-safe、scheduled 与 GPU stress 都不自动重试；失败保留 trace、截图、视频和 error
+context，避免“重试后通过”掩盖 flake。定时功能测试不包含复杂移动、变换和压力场景。
+当前 node/jsdom 拆分第一阶段预算为热缓存 P50 ≤25 秒；Rust `--lib` 热缓存 P50 ≤8 秒。Vitest 1.x
 workspace 的 coverage 汇总存在上游限制，`test:coverage` 暂保留旧单配置入口，待升级
 Vitest 后恢复 CI coverage artifact；普通 PR 门禁不因此重复执行两套完整测试。
+
+### CI 运行边界
+
+| 层级 | 触发 | 内容 | 目标 |
+| --- | --- | --- | --- |
+| PR / master | 每次变更 | Standard、前端构建、Windows/macOS Rust、单条 Chromium smoke | 确定性合并门禁 |
+| Scheduled | 每周且代码有变化 | Web MVP 核心功能回归 | 发现跨流程回归 |
+| GPU Hardware | 手动 | 4000×4000、大画布移动、闪烁与 GPU 压力 | 真实硬件稳定性 |
+
+普通 CI 缓存 Playwright Chromium；首次运行仍需下载浏览器，后续由缓存复用。GPU Hardware
+workflow 在没有带 `self-hosted, windows, gpu` 标签的 runner 时会保持排队，不应改到托管
+runner 上硬跑。
 
 > [!IMPORTANT]
 > 当前绘画主链路是 GPU-First。测试策略以 `docs/design/done/2026-02-05-gpu-first-brush-design.md`（GPU-first 改造归档）为准：

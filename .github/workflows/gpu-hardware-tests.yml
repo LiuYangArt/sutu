@@ -1,0 +1,36 @@
+name: GPU Hardware Tests
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gpu-hardware-tests
+  cancel-in-progress: false
+
+jobs:
+  gpu-stress:
+    name: GPU Stress (Windows)
+    runs-on: [self-hosted, windows, gpu]
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+        with: { version: 10 }
+      - uses: actions/setup-node@v5
+        with: { node-version: '20', cache: pnpm }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install chromium
+      - name: Run large-canvas and GPU stress suites
+        run: pnpm exec playwright test -c playwright.gpu-stress.config.ts
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: gpu-hardware-results
+          path: |
+            test-results/
+            playwright-report/
+          retention-days: 30
+          if-no-files-found: warn
