@@ -175,6 +175,12 @@ describe('gpuLayerStackPolicy', () => {
         currentTool: 'lasso',
       })
     ).toBe(true);
+    expect(
+      isGpuHistoryPathAvailable({
+        gpuDisplayActive: true,
+        currentTool: 'texture-lasso',
+      })
+    ).toBe(true);
   });
 
   it('disables gpu history when gpu display is inactive or tool is not brush-like', () => {

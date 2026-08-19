@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef } from 'react';
-import type { SelectionPoint, SelectionSnapshot } from '@/stores/selection';
+import type { SelectionPoint } from '@/stores/selection';
 import type {
   LassoTextureSessionCancelledPayload,
   LassoTextureSessionIdentity,
@@ -20,7 +20,6 @@ export type LassoTextureSessionPhase =
   | 'discard';
 
 export interface LassoTextureSessionContext extends LassoTextureSessionIdentity {
-  selectionBefore: SelectionSnapshot;
   startedAtMs: number;
 }
 
@@ -119,7 +118,6 @@ function createRenderContext(
     sessionId: session.sessionId,
     pointerId: session.pointerId,
     layerId: session.layerId,
-    selectionBefore: session.selectionBefore,
     startedAtMs: session.startedAtMs,
     path: clonePath(path),
     frameIndex: session.frameIndex,
@@ -319,7 +317,6 @@ export function useLassoTextureStrokeSession(
         sessionId: payload.sessionId,
         pointerId: payload.pointerId,
         layerId: payload.layerId,
-        selectionBefore: payload.selectionBefore,
         startedAtMs: performance.now(),
         token,
         status: 'starting',

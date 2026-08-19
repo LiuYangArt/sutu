@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { isStrokeTool, useToolStore, type ToolType } from '@/stores/tool';
+import { supportsTemporaryEyedropper, useToolStore, type ToolType } from '@/stores/tool';
 
 function isAltKeyEvent(e: KeyboardEvent): boolean {
   return e.code === 'AltLeft' || e.code === 'AltRight' || e.key === 'Alt' || e.key === 'AltGraph';
@@ -30,10 +30,12 @@ export function useAltEyedropper(
     const handleKeyDown = (e: KeyboardEvent) => {
       if (!isAltKeyEvent(e) || e.repeat) return;
       const store = useToolStore.getState();
-      if (!isStrokeTool(store.currentTool)) return;
+      if (!supportsTemporaryEyedropper(store.currentTool)) return;
       e.preventDefault();
-      // Finish current stroke before switching (fire-and-forget for async)
-      onBeforeSwitch?.();
+      // Texture lasso cancels itself when the temporary tool switch occurs.
+      if (store.currentTool !== 'texture-lasso') {
+        onBeforeSwitch?.();
+      }
       mutablePreviousToolRef.current = store.currentTool;
       store.setTool('eyedropper');
     };

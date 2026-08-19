@@ -16,7 +16,13 @@ type EventToCanvasPoint = (
 
 type StrokeSurfaceMode = 'plane' | 'skysphere3d';
 function isSkysphereSurfaceTool(tool: ToolType): boolean {
-  return isStrokeTool(tool) || tool === 'eyedropper' || tool === 'select' || tool === 'lasso';
+  return (
+    isStrokeTool(tool) ||
+    tool === 'eyedropper' ||
+    tool === 'select' ||
+    tool === 'lasso' ||
+    tool === 'texture-lasso'
+  );
 }
 
 interface UseSkysphereEventToCanvasPointParams {

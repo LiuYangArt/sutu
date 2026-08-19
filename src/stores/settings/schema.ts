@@ -128,14 +128,14 @@ export interface GeneralSettings {
   selectionAutoFillOpacity: number;
   selectionFeatherRadiusPx: number;
   lassoResultMode: LassoResultMode;
-  lassoTextureId: ToolTextureId;
-  lassoTextureSize: number;
-  lassoTextureJitter: number;
-  lassoTextureColorStroke: number;
-  lassoTextureOpacity: number;
+  textureLassoTextureId: ToolTextureId;
+  textureLassoSize: number;
+  textureLassoJitter: number;
+  textureLassoColorStroke: number;
+  textureLassoOpacity: number;
 }
 
-export type LassoResultMode = 'selection' | 'solid' | 'texture';
+export type LassoResultMode = 'selection' | 'solid';
 
 export type BrushPresetSelectionTool = 'brush' | 'eraser';
 
@@ -207,11 +207,11 @@ export interface SettingsState extends PersistedSettings {
   setSelectionAutoFillOpacity: (opacity: number) => void;
   setSelectionFeatherRadiusPx: (radiusPx: number) => void;
   setLassoResultMode: (mode: LassoResultMode) => void;
-  setLassoTextureId: (id: ToolTextureId) => void;
-  setLassoTextureSize: (size: number) => void;
-  setLassoTextureJitter: (jitter: number) => void;
-  setLassoTextureColorStroke: (colorStroke: number) => void;
-  setLassoTextureOpacity: (opacity: number) => void;
+  setTextureLassoTextureId: (id: ToolTextureId) => void;
+  setTextureLassoSize: (size: number) => void;
+  setTextureLassoJitter: (jitter: number) => void;
+  setTextureLassoColorStroke: (colorStroke: number) => void;
+  setTextureLassoOpacity: (opacity: number) => void;
   addRecentFile: (path: string) => void;
   setRecentFiles: (paths: string[]) => void;
   removeRecentFile: (path: string) => void;

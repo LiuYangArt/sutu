@@ -48,21 +48,21 @@ import type {
   BrushLibrarySettings,
   BridgeSettings,
   CursorLodDebugSettings,
-  NewFileSettings,
   LassoResultMode,
+  NewFileSettings,
   PersistedSettings,
   TabletSettings,
 } from './schema';
 
 export function normalizeLassoResultMode(value: unknown): LassoResultMode {
-  return value === 'solid' || value === 'texture' ? value : 'selection';
+  return value === 'solid' ? 'solid' : 'selection';
 }
 
-export function normalizeLassoTextureId(value: unknown): ToolTextureId {
+export function normalizeTextureLassoTextureId(value: unknown): ToolTextureId {
   return isToolTextureId(value) ? value : 'radial-grain';
 }
 
-export function clampLassoTextureSize(value: number): number {
+export function clampTextureLassoSize(value: number): number {
   if (!Number.isFinite(value)) return 200;
   return Math.max(1, Math.min(1000, Math.round(value)));
 }
@@ -497,18 +497,18 @@ export function mergeLoadedSettings(loaded: Partial<PersistedSettings>): {
         loaded.general.selectionFeatherRadiusPx ?? defaults.general.selectionFeatherRadiusPx
       ),
       lassoResultMode: normalizeLassoResultMode(loaded.general.lassoResultMode),
-      lassoTextureId: normalizeLassoTextureId(loaded.general.lassoTextureId),
-      lassoTextureSize: clampLassoTextureSize(
-        Number(loaded.general.lassoTextureSize ?? defaults.general.lassoTextureSize)
+      textureLassoTextureId: normalizeTextureLassoTextureId(loaded.general.textureLassoTextureId),
+      textureLassoSize: clampTextureLassoSize(
+        Number(loaded.general.textureLassoSize ?? defaults.general.textureLassoSize)
       ),
-      lassoTextureJitter: clampSelectionAutoFillOpacity(
-        loaded.general.lassoTextureJitter ?? defaults.general.lassoTextureJitter
+      textureLassoJitter: clampSelectionAutoFillOpacity(
+        loaded.general.textureLassoJitter ?? defaults.general.textureLassoJitter
       ),
-      lassoTextureColorStroke: clampSelectionAutoFillOpacity(
-        loaded.general.lassoTextureColorStroke ?? defaults.general.lassoTextureColorStroke
+      textureLassoColorStroke: clampSelectionAutoFillOpacity(
+        loaded.general.textureLassoColorStroke ?? defaults.general.textureLassoColorStroke
       ),
-      lassoTextureOpacity: clampSelectionAutoFillOpacity(
-        loaded.general.lassoTextureOpacity ?? defaults.general.lassoTextureOpacity
+      textureLassoOpacity: clampSelectionAutoFillOpacity(
+        loaded.general.textureLassoOpacity ?? defaults.general.textureLassoOpacity
       ),
     };
   }

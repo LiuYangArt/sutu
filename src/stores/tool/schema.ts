@@ -11,10 +11,15 @@ export type ToolType =
   | 'move'
   | 'select'
   | 'lasso'
+  | 'texture-lasso'
   | 'zoom';
 
 export function isStrokeTool(tool: ToolType | null | undefined): tool is ToolType {
   return tool === 'brush' || tool === 'eraser' || tool === 'fan-brush';
+}
+
+export function supportsTemporaryEyedropper(tool: ToolType | null | undefined): boolean {
+  return tool === 'brush' || tool === 'eraser' || tool === 'fan-brush' || tool === 'texture-lasso';
 }
 
 export type PressureCurve = 'linear' | 'soft' | 'hard' | 'sCurve';

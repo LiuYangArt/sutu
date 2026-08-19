@@ -40,6 +40,7 @@ import { FanBrushToolbar } from './FanBrushToolbar';
 import { GradientToolbar } from './GradientToolbar';
 import { EyedropperToolbar } from './EyedropperToolbar';
 import { SelectionToolbar } from './SelectionToolbar';
+import { TextureLassoToolbar } from './TextureLassoToolbar';
 import { ZoomToolOptions } from './ZoomToolOptions';
 import { TransformToolbar } from './TransformToolbar';
 import { WorkspaceCheckpointSubmenu } from './WorkspaceCheckpointSubmenu';
@@ -528,6 +529,7 @@ export function Toolbar(): JSX.Element {
         {currentTool === 'gradient' && <GradientToolbar />}
         {currentTool === 'eyedropper' && <EyedropperToolbar />}
         {(currentTool === 'select' || currentTool === 'lasso') && <SelectionToolbar />}
+        {currentTool === 'texture-lasso' && <TextureLassoToolbar />}
         {(currentTool === 'zoom' || currentTool === 'move') && <ZoomToolOptions />}
         {currentTool === 'transform' && <TransformToolbar />}
       </div>

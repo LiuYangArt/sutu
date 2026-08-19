@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { SelectionPoint, SelectionSnapshot } from '@/stores/selection';
+import type { SelectionPoint } from '@/stores/selection';
 import type {
   LassoTextureSessionCancelledPayload,
   LassoTextureSessionPathPayload,
@@ -16,15 +16,6 @@ interface Deferred<Value> {
   resolve: (value: Value) => void;
   reject: (reason?: unknown) => void;
 }
-
-const selectionBefore: SelectionSnapshot = {
-  hasSelection: false,
-  selectionMask: null,
-  selectionMaskPending: false,
-  selectionPath: [],
-  bounds: null,
-  marchingAntsOutline: null,
-};
 
 const firstPoint: SelectionPoint = { x: 1, y: 1, type: 'freehand' };
 const pathA: SelectionPoint[] = [
@@ -55,8 +46,6 @@ function started(
     pointerId,
     layerId,
     point: firstPoint,
-    mode: 'new',
-    selectionBefore,
   };
 }
 

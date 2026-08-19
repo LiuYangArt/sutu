@@ -75,11 +75,11 @@ describe('settings store newFile persistence', () => {
         selectionAutoFillOpacity: 1,
         selectionFeatherRadiusPx: 0,
         lassoResultMode: 'selection',
-        lassoTextureId: 'radial-grain',
-        lassoTextureSize: 200,
-        lassoTextureJitter: 0.44,
-        lassoTextureColorStroke: 1,
-        lassoTextureOpacity: 1,
+        textureLassoTextureId: 'radial-grain',
+        textureLassoSize: 200,
+        textureLassoJitter: 0.44,
+        textureLassoColorStroke: 1,
+        textureLassoOpacity: 1,
       },
       newFile: {
         customSizePresets: [],
@@ -157,11 +157,11 @@ describe('settings store newFile persistence', () => {
     expect(state.general.selectionAutoFillOpacity).toBe(1);
     expect(state.general).toMatchObject({
       lassoResultMode: 'selection',
-      lassoTextureId: 'radial-grain',
-      lassoTextureSize: 200,
-      lassoTextureJitter: 0.44,
-      lassoTextureColorStroke: 1,
-      lassoTextureOpacity: 1,
+      textureLassoTextureId: 'radial-grain',
+      textureLassoSize: 200,
+      textureLassoJitter: 0.44,
+      textureLassoColorStroke: 1,
+      textureLassoOpacity: 1,
     });
     expect(state.quickExport).toEqual(DEFAULT_QUICK_EXPORT_SETTINGS);
     expect(state.brushLibrary.selectedPresetByTool).toEqual({

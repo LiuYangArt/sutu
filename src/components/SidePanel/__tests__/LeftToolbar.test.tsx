@@ -31,7 +31,13 @@ describe('LeftToolbar', () => {
 
   it('selects the fan brush from its dedicated entry', () => {
     render(<LeftToolbar />);
-    act(() => screen.getByTitle(/Fan Brush/).click());
+    act(() => screen.getByTitle(/Fan Brush.*\(F\)/).click());
     expect(useToolStore.getState().currentTool).toBe('fan-brush');
+  });
+
+  it('shows the texture lasso shortcut in its tooltip', () => {
+    render(<LeftToolbar />);
+
+    expect(screen.getByTitle('Texture Lasso (L)')).toBeInTheDocument();
   });
 });

@@ -70,6 +70,12 @@ describe('useCursor', () => {
     vi.restoreAllMocks();
   });
 
+  it('uses a crosshair for texture lasso', () => {
+    const { result } = renderHook(() => useCursor(createProps({ currentTool: 'texture-lasso' })));
+
+    expect(result.current.cursorStyle).toBe('crosshair');
+  });
+
   it('<=24 硬件模式优先选择 LOD2', () => {
     const btoaSpy = vi.spyOn(globalThis, 'btoa');
     const props = createProps({

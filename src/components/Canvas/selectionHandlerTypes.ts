@@ -23,8 +23,6 @@ export interface LassoTextureSessionIdentity {
 
 export interface LassoTextureSessionStartedPayload extends LassoTextureSessionIdentity {
   point: SelectionPoint;
-  mode: SelectionMode;
-  selectionBefore: SelectionSnapshot;
 }
 
 export interface LassoTextureSessionPathPayload extends LassoTextureSessionIdentity {
@@ -49,8 +47,6 @@ export interface UseSelectionHandlerProps {
   startLassoSplineSession?: (path: SelectionPoint[]) => Promise<boolean> | boolean;
   isLassoSplineEditingActive?: () => boolean;
   onBeforeSelectionMutation?: () => void;
-  lassoTextureLayerId?: string | null;
-  lassoTextureLifecycle?: LassoTextureLifecycleCallbacks;
   onSelectionCommitStart?: (payload: { path: SelectionPoint[]; mode: SelectionMode }) => void;
   onSelectionCommitted?: (payload: {
     before: SelectionSnapshot;

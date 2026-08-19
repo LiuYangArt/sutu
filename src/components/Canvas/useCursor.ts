@@ -55,6 +55,7 @@ const TOOL_CURSORS: Record<ToolType, string> = {
   move: MOVE_TOOL_CURSOR,
   select: 'crosshair',
   lasso: 'crosshair',
+  'texture-lasso': 'crosshair',
   zoom: ZOOM_TOOL_CURSOR,
 };
 

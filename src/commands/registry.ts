@@ -705,7 +705,7 @@ const commandDefinitions: CommandDefinition[] = [
     category: 'tool',
     contexts: ['tool'],
     visibility: 'user',
-    defaultBindings: { windows: [], mac: [] },
+    defaultBindings: { windows: ['F'], mac: ['F'] },
     run: () => {
       setCurrentTool('fan-brush');
     },
@@ -782,6 +782,17 @@ const commandDefinitions: CommandDefinition[] = [
     defaultBindings: { windows: ['V'], mac: ['V'] },
     run: () => {
       setCurrentTool('move');
+    },
+  },
+  {
+    id: 'tool.textureLasso',
+    titleKey: 'leftToolbar.tool.texture-lasso',
+    category: 'tool',
+    contexts: ['tool'],
+    visibility: 'user',
+    defaultBindings: { windows: ['L'], mac: ['L'] },
+    run: () => {
+      setCurrentTool('texture-lasso');
     },
   },
   {

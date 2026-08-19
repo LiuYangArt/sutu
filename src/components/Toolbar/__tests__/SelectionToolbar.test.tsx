@@ -14,11 +14,11 @@ function resetSelectionToolbarSettings(): void {
       selectionAutoFillOpacity: 1,
       selectionFeatherRadiusPx: 0,
       lassoResultMode: 'selection',
-      lassoTextureId: 'radial-grain',
-      lassoTextureSize: 200,
-      lassoTextureJitter: 0.44,
-      lassoTextureColorStroke: 1,
-      lassoTextureOpacity: 1,
+      textureLassoTextureId: 'radial-grain',
+      textureLassoSize: 200,
+      textureLassoJitter: 0.44,
+      textureLassoColorStroke: 1,
+      textureLassoOpacity: 1,
     },
   }));
 
@@ -100,20 +100,6 @@ describe('SelectionToolbar', () => {
     expect(useSettingsStore.getState().general.selectionAutoFillOpacity).toBeCloseTo(0.42);
   });
 
-  it('updates auto fill opacity from numeric input in lasso mode', () => {
-    enableAutoFill('lasso');
-    useSettingsStore.getState().setLassoResultMode('solid');
-
-    render(<SelectionToolbar />);
-
-    fireEvent.click(screen.getByText('100%'));
-    const input = screen.getByRole('textbox', { name: 'Opacity' });
-    fireEvent.change(input, { target: { value: '35' } });
-    fireEvent.blur(input);
-
-    expect(useSettingsStore.getState().general.selectionAutoFillOpacity).toBeCloseTo(0.35);
-  });
-
   it('shows only feather for lasso selection result', () => {
     useToolStore.setState((state) => ({ ...state, currentTool: 'lasso' }));
     render(<SelectionToolbar />);
@@ -122,59 +108,17 @@ describe('SelectionToolbar', () => {
     expect(screen.queryByRole('slider', { name: 'Opacity' })).not.toBeInTheDocument();
   });
 
-  it('uses the shared toolbar dropdown for lasso result selection', () => {
+  it('switches lasso from selection to solid fill', () => {
     useToolStore.setState((state) => ({ ...state, currentTool: 'lasso' }));
     render(<SelectionToolbar />);
 
     const trigger = screen.getByRole('button', { name: 'Lasso Result' });
-    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
-
     fireEvent.click(trigger);
-    expect(trigger).toHaveAttribute('aria-expanded', 'true');
-    fireEvent.click(screen.getByRole('option', { name: 'Texture' }));
+    fireEvent.click(screen.getByRole('option', { name: 'Solid' }));
 
-    expect(useSettingsStore.getState().general.lassoResultMode).toBe('texture');
-    expect(screen.queryByRole('listbox', { name: 'Lasso Result' })).not.toBeInTheDocument();
-  });
-
-  it('closes the lasso result dropdown with Escape', () => {
-    useToolStore.setState((state) => ({ ...state, currentTool: 'lasso' }));
-    render(<SelectionToolbar />);
-
-    fireEvent.click(screen.getByRole('button', { name: 'Lasso Result' }));
-    fireEvent.keyDown(window, { key: 'Escape' });
-
-    expect(screen.queryByRole('listbox', { name: 'Lasso Result' })).not.toBeInTheDocument();
-  });
-
-  it('updates all lasso texture settings', () => {
-    useToolStore.setState((state) => ({ ...state, currentTool: 'lasso' }));
-    useSettingsStore.getState().setLassoResultMode('texture');
-    render(<SelectionToolbar />);
-
-    fireEvent.click(screen.getByTitle('Texture'));
-    fireEvent.click(screen.getByRole('option', { name: 'Dry Fibers' }));
-
-    fireEvent.change(screen.getByRole('slider', { name: 'Size' }), {
-      target: { value: '350' },
-    });
-    fireEvent.change(screen.getByRole('slider', { name: 'Jitter' }), {
-      target: { value: '25' },
-    });
-    fireEvent.change(screen.getByRole('slider', { name: 'Color Stroke' }), {
-      target: { value: '60' },
-    });
-    fireEvent.change(screen.getByRole('slider', { name: 'Opacity' }), {
-      target: { value: '75' },
-    });
-
-    expect(useSettingsStore.getState().general).toMatchObject({
-      lassoTextureId: 'dry-fibers',
-      lassoTextureSize: 350,
-      lassoTextureJitter: 0.25,
-      lassoTextureColorStroke: 0.6,
-      lassoTextureOpacity: 0.75,
-    });
+    expect(useSettingsStore.getState().general.lassoResultMode).toBe('solid');
+    expect(screen.getByRole('slider', { name: 'Opacity' })).toBeInTheDocument();
+    expect(screen.queryByRole('slider', { name: 'Feather' })).not.toBeInTheDocument();
   });
 
   it('disables opacity slider when auto fill is off and enables it after toggle', () => {

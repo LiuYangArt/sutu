@@ -8,7 +8,6 @@ import { useSelectionHandler } from '../useSelectionHandler';
 import type { BrushRenderConfig } from '../useBrushRenderer';
 import type { LastStrokeSplineSeed } from '../splineStroke/types';
 import { useCanvasLassoSplineSession } from '../splineStroke/useCanvasLassoSplineSession';
-import type { LassoTextureLifecycleCallbacks } from '../selectionHandlerTypes';
 
 interface UseCanvasSelectionToolRuntimeParams {
   activeLayerId: string | null;
@@ -46,7 +45,6 @@ interface UseCanvasSelectionToolRuntimeParams {
   cancelSelectionCreation: () => void;
   clearPendingSelectionAutoFillPreview: () => void;
   latchPendingSelectionAutoFillPreview: (path: SelectionPoint[]) => void;
-  lassoTextureLifecycle?: LassoTextureLifecycleCallbacks;
 }
 
 export function useCanvasSelectionToolRuntime({
@@ -79,7 +77,6 @@ export function useCanvasSelectionToolRuntime({
   cancelSelectionCreation,
   clearPendingSelectionAutoFillPreview,
   latchPendingSelectionAutoFillPreview,
-  lassoTextureLifecycle,
 }: UseCanvasSelectionToolRuntimeParams) {
   const lassoSplineSessionStartRef = useRef<(path: SelectionPoint[]) => Promise<boolean>>(
     async () => false
@@ -137,8 +134,6 @@ export function useCanvasSelectionToolRuntime({
     startLassoSplineSession: (path) => lassoSplineSessionStartRef.current(path),
     isLassoSplineEditingActive: () => lassoSplineEditingActiveRef.current(),
     onBeforeSelectionMutation,
-    lassoTextureLayerId: lassoTextureLifecycle ? activeLayerId : null,
-    lassoTextureLifecycle,
     onSelectionCommitStart: selectionAutoFillEnabled
       ? ({ path }) => {
           latchPendingSelectionAutoFillPreview(path);

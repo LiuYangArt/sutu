@@ -48,6 +48,16 @@ describe('useAltEyedropper', () => {
     expect(useToolStore.getState().currentTool).toBe('fan-brush');
   });
 
+  it('should restore texture lasso after temporary eyedropper use', () => {
+    useToolStore.setState({ currentTool: 'texture-lasso' });
+    renderHook(() => useAltEyedropper(previousToolRef as React.RefObject<ToolType | null>));
+
+    window.dispatchEvent(createAltKeyEvent('keydown'));
+    expect(useToolStore.getState().currentTool).toBe('eyedropper');
+    window.dispatchEvent(createAltKeyEvent('keyup'));
+    expect(useToolStore.getState().currentTool).toBe('texture-lasso');
+  });
+
   it('should NOT switch to eyedropper when Alt is pressed with other tools', () => {
     useToolStore.setState({ currentTool: 'lasso' });
 

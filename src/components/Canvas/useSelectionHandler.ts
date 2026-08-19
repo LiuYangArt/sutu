@@ -30,7 +30,6 @@ import {
 } from './selectionLassoHoldTrace';
 import { buildActiveLassoHoldConversionPath } from './selectionLassoHoldPath';
 import { createHoldDetector } from './splineStroke/holdDetector';
-import { useLassoTextureLifecycleSession } from './lassoTextureLifecycleSession';
 import {
   DEFAULT_SPLINE_HOLD_DURATION_MS,
   LASSO_ALT_DRAG_THRESHOLD_PX,
@@ -48,8 +47,6 @@ export function useSelectionHandler({
   startLassoSplineSession,
   isLassoSplineEditingActive,
   onBeforeSelectionMutation,
-  lassoTextureLayerId,
-  lassoTextureLifecycle,
   onSelectionCommitStart,
   onSelectionCommitted,
   skysphereSelectionContext,
@@ -164,13 +161,6 @@ export function useSelectionHandler({
 
     selectionHistoryBeforeRef.current = null;
   }, []);
-
-  const lassoTextureSession = useLassoTextureLifecycleSession({
-    selectionHistoryBeforeRef,
-    resetGestureRefs,
-  });
-  const lassoTextureSessionRef = useRef(lassoTextureSession);
-  lassoTextureSessionRef.current = lassoTextureSession;
 
   const waitForSelectionCommitSettled = useCallback(
     async (selectionMaskBuildId: number): Promise<void> => {
@@ -312,11 +302,7 @@ export function useSelectionHandler({
     function commitCreationIfNeeded(): void {
       const state = useSelectionStore.getState();
       const isCreatingSelection = isSelectingRef.current || state.isCreating;
-      if (
-        !isCreatingSelection ||
-        isLassoSplineEditing() ||
-        lassoTextureSessionRef.current.isActive()
-      ) {
+      if (!isCreatingSelection || isLassoSplineEditing()) {
         return;
       }
       void commitSelectionCreationPath(state.creationPoints);
@@ -416,7 +402,6 @@ export function useSelectionHandler({
       hold_duration_ms: splineHoldDurationMs,
       ...summarizeSelectionPath(path),
     });
-    lassoTextureSessionRef.current.cancel('spline-conversion');
     lassoHoldTransitioningRef.current = true;
     void Promise.resolve(startLassoSplineSession(path))
       .then((started) => {
@@ -675,9 +660,7 @@ export function useSelectionHandler({
       return;
     }
     if (wasSelectionTool && !isSelectionToolNow) {
-      if (!lassoTextureSessionRef.current.cancel('tool-change')) {
-        commitCreationIfNeeded();
-      }
+      commitCreationIfNeeded();
     }
     previousToolRef.current = currentTool;
   }, [commitCreationIfNeeded, currentTool, isLassoSplineEditing]);
@@ -746,18 +729,6 @@ export function useSelectionHandler({
 
       setSelectionMode(mode);
       beginSelection(point);
-      const selectionBefore =
-        selectionHistoryBeforeRef.current ?? useSelectionStore.getState().createSnapshot();
-      if (isLassoCreationActive() && lassoTextureLifecycle && lassoTextureLayerId) {
-        lassoTextureSessionRef.current.start({
-          pointerId: Number.isFinite(e.pointerId) ? e.pointerId : null,
-          layerId: lassoTextureLayerId,
-          point,
-          mode,
-          selectionBefore,
-          lifecycle: lassoTextureLifecycle,
-        });
-      }
       isAltDragFreehandRef.current = false;
       if (isLassoCreationActive()) {
         trackLassoHoldPoint(point, 'down', e);
@@ -778,8 +749,6 @@ export function useSelectionHandler({
       captureBeforeIfNeeded,
       setSelectionMode,
       trackLassoHoldPoint,
-      lassoTextureLayerId,
-      lassoTextureLifecycle,
     ]
   );
 
@@ -788,11 +757,6 @@ export function useSelectionHandler({
       if (isLassoSplineEditing()) {
         return;
       }
-      if (
-        Number.isFinite(e.pointerId) &&
-        !lassoTextureSessionRef.current.matchesPointer(e.pointerId)
-      )
-        return;
       const point = createSelectionPoint(canvasX, canvasY);
       if (isMoving) {
         hasDraggedRef.current = true; // Mark that actual drag happened
@@ -831,7 +795,6 @@ export function useSelectionHandler({
           if (isMouseDownRef.current) {
             if (isAltDragFreehandRef.current) {
               addCreationPoint({ ...point, type: 'freehand' });
-              lassoTextureSessionRef.current.update(useSelectionStore.getState().creationPoints);
               trackLassoHoldPoint(point, 'move', e);
               isPurePolygonalRef.current = false;
               return;
@@ -848,7 +811,6 @@ export function useSelectionHandler({
                   addCreationPoint({ ...polygonalDragStartRef.current, type: 'polygonal' });
                 }
                 addCreationPoint({ ...point, type: 'freehand' });
-                lassoTextureSessionRef.current.update(useSelectionStore.getState().creationPoints);
                 trackLassoHoldPoint(point, 'move', e);
                 polygonalDragStartRef.current = null;
                 isAltDragFreehandRef.current = true;
@@ -865,7 +827,6 @@ export function useSelectionHandler({
           isAltDragFreehandRef.current = false;
           updatePreviewPoint(null);
           addCreationPoint({ ...point, type: 'freehand' });
-          lassoTextureSessionRef.current.update(useSelectionStore.getState().creationPoints);
           trackLassoHoldPoint(point, 'move', e);
           isPurePolygonalRef.current = false;
         }
@@ -888,21 +849,11 @@ export function useSelectionHandler({
     (
       canvasX: number,
       canvasY: number,
-      completion?: {
+      _completion?: {
         reason: 'pointerup' | 'pointercancel' | 'lostpointercapture';
         pointerId: number;
       }
     ): void => {
-      if (completion && !lassoTextureSessionRef.current.matchesPointer(completion.pointerId))
-        return;
-      if (
-        lassoTextureSessionRef.current.isActive() &&
-        completion &&
-        completion.reason !== 'pointerup'
-      ) {
-        lassoTextureSessionRef.current.cancel(completion.reason, completion.pointerId);
-        return;
-      }
       isMouseDownRef.current = false;
       isAltDragFreehandRef.current = false;
       if (isLassoSplineEditing()) {
@@ -939,17 +890,9 @@ export function useSelectionHandler({
       }
       marqueeResizePointRef.current = point;
 
-      if (lassoTextureSessionRef.current.isActive()) {
-        void lassoTextureSessionRef.current.finish(
-          useSelectionStore.getState().creationPoints,
-          completion?.pointerId
-        );
-        return;
-      }
       const isAltLassoMode = altPressedRef.current;
       if (isLassoCreationActive() && isAltLassoMode) {
         addCreationPoint({ ...point, type: 'polygonal' });
-        lassoTextureSessionRef.current.update(useSelectionStore.getState().creationPoints);
         lastPointRef.current = point;
         polygonalDragStartRef.current = null; // Reset for next click
         return;

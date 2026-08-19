@@ -85,6 +85,7 @@ import { useCanvasStrokeLifecycleEffects } from './canvasRuntime/useCanvasStroke
 import { toCursorBrushTexture } from './canvasRuntime/cursorBrushTexture';
 import { useCanvasLocalEditHistory } from './canvasRuntime/useCanvasLocalEditHistory';
 import { useLassoTextureStrokeSession } from './lassoTexture/useLassoTextureStrokeSession';
+import { useTextureLassoHandler } from './useTextureLassoHandler';
 import { TOOL_TEXTURES, type ToolTextureId } from '@/stores/toolTextures';
 import { useFileStore } from '@/stores/file';
 import './Canvas.css';
@@ -196,7 +197,7 @@ export function Canvas() {
   // Profiling
   const latencyProfilerRef = useRef(new LatencyProfiler());
   // prettier-ignore
-  const { currentTool, brushRoundness, brushAngle, brushTexture, brushColor, eyedropperSampleSize, backgroundColor, lineMode, brushOpacity, brushFlow, brushHardness, brushMaskType, brushSpacing, shapeDynamics, scatter, colorDynamics, transfer, wetEdge, wetEdgeEnabled, buildupEnabled, shapeDynamicsEnabled, scatterEnabled, colorDynamicsEnabled, transferEnabled, textureEnabled, textureSettings, noiseEnabled, dualBrush, dualBrushEnabled, setTool, setCurrentSize, setBrushColor, pressureCurve, pressureFlowEnabled, pressureOpacityEnabled, pressureSizeEnabled, toolSmoothingMode, tilingEnabled, tilingPreviewEnabled, eraserBackgroundMode, setTilingPreviewEnabled, setGpuTilingPreviewRuntimeSupport, brushConfigCommitRevision, currentSize, isBrushQuickPanelTool, isSelectionContextMenuTool, renderMode, forceDomCursorDebug, splineHoldToEditDurationSec, selectionAutoFillEnabled, selectionAutoFillOpacity, lassoResultMode, lassoTextureId, lassoTextureSize, lassoTextureJitter, lassoTextureColorStroke, lassoTextureOpacity, maxBrushSpeedPxPerMs, brushSpeedSmoothingSamples, pressureInputGuaranteesDab, globalPressureLut, width, height, metadata, activeLayerId, selectedLayerIds, setActiveLayer, layers, initDocument, backgroundFillColor, consumePendingHistoryLayerAdd, pushAddLayer, openPanel, togglePanel, isPanning, scale, setScale, setIsPanning, pan, zoomIn, zoomOut, zoomSkysphereFov, offsetX, offsetY, displayScale } = useCanvasStoreViewportRuntime({ devicePixelRatio, containerRef });
+  const { currentTool, brushRoundness, brushAngle, brushTexture, brushColor, eyedropperSampleSize, backgroundColor, lineMode, brushOpacity, brushFlow, brushHardness, brushMaskType, brushSpacing, shapeDynamics, scatter, colorDynamics, transfer, wetEdge, wetEdgeEnabled, buildupEnabled, shapeDynamicsEnabled, scatterEnabled, colorDynamicsEnabled, transferEnabled, textureEnabled, textureSettings, noiseEnabled, dualBrush, dualBrushEnabled, setTool, setCurrentSize, setBrushColor, pressureCurve, pressureFlowEnabled, pressureOpacityEnabled, pressureSizeEnabled, toolSmoothingMode, tilingEnabled, tilingPreviewEnabled, eraserBackgroundMode, setTilingPreviewEnabled, setGpuTilingPreviewRuntimeSupport, brushConfigCommitRevision, currentSize, isBrushQuickPanelTool, isSelectionContextMenuTool, renderMode, forceDomCursorDebug, splineHoldToEditDurationSec, selectionAutoFillEnabled, selectionAutoFillOpacity, lassoResultMode, textureLassoTextureId, textureLassoSize, textureLassoJitter, textureLassoColorStroke, textureLassoOpacity, maxBrushSpeedPxPerMs, brushSpeedSmoothingSamples, pressureInputGuaranteesDab, globalPressureLut, width, height, metadata, activeLayerId, selectedLayerIds, setActiveLayer, layers, initDocument, backgroundFillColor, consumePendingHistoryLayerAdd, pushAddLayer, openPanel, togglePanel, isPanning, scale, setScale, setIsPanning, pan, zoomIn, zoomOut, zoomSkysphereFov, offsetX, offsetY, displayScale } = useCanvasStoreViewportRuntime({ devicePixelRatio, containerRef });
   const effectiveSelectionAutoFillEnabled =
     currentTool === 'lasso' ? lassoResultMode === 'solid' : selectionAutoFillEnabled;
   // prettier-ignore
@@ -711,21 +712,21 @@ export function Canvas() {
     schedulePendingGpuCpuSync,
   });
   const lassoTextureLifecycle = useLassoTextureStrokeSession({
-    enabled: currentTool === 'lasso' && lassoResultMode === 'texture',
+    enabled: currentTool === 'texture-lasso',
     activeLayerId,
     prewarm: async (context) => {
       if (!gpuDisplayActive) {
         throw new Error('Lasso Texture requires the GPU display path');
       }
       lassoTextureSettingsBySessionRef.current.set(context.sessionId, {
-        textureId: lassoTextureId,
-        size: lassoTextureSize,
-        jitter: lassoTextureJitter,
-        colorStroke: lassoTextureColorStroke,
-        opacity: lassoTextureOpacity,
+        textureId: textureLassoTextureId,
+        size: textureLassoSize,
+        jitter: textureLassoJitter,
+        colorStroke: textureLassoColorStroke,
+        opacity: textureLassoOpacity,
         color: brushColor,
       });
-      await prewarmLassoTexture(TOOL_TEXTURES[lassoTextureId]);
+      await prewarmLassoTexture(TOOL_TEXTURES[textureLassoTextureId]);
     },
     capture: async () => captureBeforeImage(),
     begin: async () => beginBrushStroke(100, 0),
@@ -758,7 +759,21 @@ export function Canvas() {
     updateThumbnail,
     onError: (error, phase) => {
       console.error('[LassoTexture] Session failed', { phase, error });
-      pushToast(t('toolbar.selection.textureUnavailable'), { variant: 'error' });
+      pushToast(t('toolbar.textureLasso.unavailable'), { variant: 'error' });
+    },
+  });
+  const textureLassoHandler = useTextureLassoHandler({
+    currentTool,
+    activeLayerId,
+    canDrawOnActiveLayer: Boolean(
+      activeLayerId &&
+      layers.some((layer) => layer.id === activeLayerId && layer.visible && !layer.locked)
+    ),
+    lifecycle: {
+      started: lassoTextureLifecycle.start,
+      updated: lassoTextureLifecycle.update,
+      finished: lassoTextureLifecycle.finish,
+      cancelled: lassoTextureLifecycle.cancel,
     },
   });
   // prettier-ignore
@@ -920,7 +935,18 @@ export function Canvas() {
   // prettier-ignore
   const { overlay: strokeSplineOverlay, canLocalRedo: canRedoLastStrokeSplineSession, hoverHandle: strokeSplineHoverHandle, startSessionFromCapture: startLastStrokeSplineSession, startSessionFromSplineSeed: startLastStrokeSplineSessionFromSeed, undoLocal: undoLastStrokeSplineSession, redoLocal: redoLastStrokeSplineSession, isEditingActive: isLastStrokeSplineEditingActive } = useCanvasSplineSession({ activeLayerId, currentTool, abortCurrentStroke, renderSyntheticStrokePreview, applySyntheticStroke, onApplyFailed: (error) => { console.warn('[SplineStroke] apply failed', error); pushToast(t('splineStroke.toast.applyFailed'), { variant: 'error' }); }, displayScale, offsetX, offsetY, commitLabel: t('splineStroke.action.commit'), cancelLabel: t('splineStroke.action.cancel'), closedLabel: t('splineStroke.action.closed'), circleLabel: t('splineStroke.action.circle'), polygonLabel: t('splineStroke.action.polygon'), suspendAutoCommitForTemporaryEyedropper: isTemporaryAltEyedropperActive, brushConfigCommitRevision, liveBrushSyncToken: splineLiveBrushSyncToken, getBrushConfig });
   // prettier-ignore
-  const { handleSelectionPointerDown, handleSelectionPointerMove, handleSelectionPointerUp, handleSelectionDoubleClick: _handleSelectionDoubleClick, isSelectionToolActive, lassoSplineOverlay, canUndoLassoSplineSession, canRedoLassoSplineSession, lassoSplineHoverHandle, undoLassoSplineSession, redoLassoSplineSession, isLassoSplineEditingActive } = useCanvasSelectionToolRuntime({ activeLayerId, currentTool, documentKind, skysphereViewMode, skysphereCamera, width, height, scale, displayScale, offsetX, offsetY, splineHoldDurationMs: Math.round(splineHoldToEditDurationSec * 1000), lassoCommitLabel: t('splineStroke.action.commit'), lassoCancelLabel: t('splineStroke.action.cancel'), lassoCircleLabel: t('splineStroke.action.circle'), lassoPolygonLabel: t('splineStroke.action.polygon'), lassoToStrokeLabel: t('splineStroke.action.toStrokeSpline'), suspendAutoCommitForTemporaryEyedropper: isTemporaryAltEyedropperActive, selectionAutoFillEnabled: effectiveSelectionAutoFillEnabled, selectionAutoFillOpacity, brushColor, getBrushConfig, switchToBrushTool: () => setTool('brush'), startStrokeSplineSessionFromSeed: startLastStrokeSplineSessionFromSeed, applySelectionAutoFillToActiveLayer, onBeforeSelectionMutation, cancelSelectionCreation: cancelSelection, clearPendingSelectionAutoFillPreview, latchPendingSelectionAutoFillPreview, lassoTextureLifecycle: lassoResultMode === 'texture' ? { started: lassoTextureLifecycle.start, updated: lassoTextureLifecycle.update, finished: lassoTextureLifecycle.finish, cancelled: lassoTextureLifecycle.cancel } : undefined });
+  const { handleSelectionPointerDown, handleSelectionPointerMove, handleSelectionPointerUp, handleSelectionDoubleClick: _handleSelectionDoubleClick, isSelectionToolActive: isBaseSelectionToolActive, lassoSplineOverlay, canUndoLassoSplineSession, canRedoLassoSplineSession, lassoSplineHoverHandle, undoLassoSplineSession, redoLassoSplineSession, isLassoSplineEditingActive } = useCanvasSelectionToolRuntime({ activeLayerId, currentTool, documentKind, skysphereViewMode, skysphereCamera, width, height, scale, displayScale, offsetX, offsetY, splineHoldDurationMs: Math.round(splineHoldToEditDurationSec * 1000), lassoCommitLabel: t('splineStroke.action.commit'), lassoCancelLabel: t('splineStroke.action.cancel'), lassoCircleLabel: t('splineStroke.action.circle'), lassoPolygonLabel: t('splineStroke.action.polygon'), lassoToStrokeLabel: t('splineStroke.action.toStrokeSpline'), suspendAutoCommitForTemporaryEyedropper: isTemporaryAltEyedropperActive, selectionAutoFillEnabled: effectiveSelectionAutoFillEnabled, selectionAutoFillOpacity, brushColor, getBrushConfig, switchToBrushTool: () => setTool('brush'), startStrokeSplineSessionFromSeed: startLastStrokeSplineSessionFromSeed, applySelectionAutoFillToActiveLayer, onBeforeSelectionMutation, cancelSelectionCreation: cancelSelection, clearPendingSelectionAutoFillPreview, latchPendingSelectionAutoFillPreview });
+  const isSelectionToolActive =
+    isBaseSelectionToolActive || textureLassoHandler.isTextureLassoToolActive;
+  const handleCanvasSelectionPointerDown = textureLassoHandler.isTextureLassoToolActive
+    ? textureLassoHandler.handleTextureLassoPointerDown
+    : handleSelectionPointerDown;
+  const handleCanvasSelectionPointerMove = textureLassoHandler.isTextureLassoToolActive
+    ? textureLassoHandler.handleTextureLassoPointerMove
+    : handleSelectionPointerMove;
+  const handleCanvasSelectionPointerUp = textureLassoHandler.isTextureLassoToolActive
+    ? textureLassoHandler.handleTextureLassoPointerUp
+    : handleSelectionPointerUp;
   useCanvasLocalEditHistory({
     localUndoRef,
     localRedoRef,
@@ -1019,9 +1045,9 @@ export function Canvas() {
     startLastStrokeSplineSession,
     isLastStrokeSplineEditingActive,
     isSelectionToolActive,
-    handleSelectionPointerDown,
-    handleSelectionPointerMove,
-    handleSelectionPointerUp,
+    handleSelectionPointerDown: handleCanvasSelectionPointerDown,
+    handleSelectionPointerMove: handleCanvasSelectionPointerMove,
+    handleSelectionPointerUp: handleCanvasSelectionPointerUp,
     handleMovePointerDown,
     handleMovePointerMove,
     handleMovePointerUp,

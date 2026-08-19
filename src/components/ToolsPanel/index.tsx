@@ -5,6 +5,7 @@ import {
   Move,
   SquareDashed,
   Lasso,
+  Blend,
   ZoomIn as ZoomIcon,
   type LucideProps,
 } from 'lucide-react';
@@ -24,6 +25,7 @@ const TOOLS: { id: ToolType; label: string; icon: ComponentType<LucideProps> }[]
   { id: 'move', label: 'Move (V)', icon: Move },
   { id: 'select', label: 'Rectangular Select (M)', icon: SquareDashed },
   { id: 'lasso', label: 'Lasso (S)', icon: Lasso },
+  { id: 'texture-lasso', label: 'Texture Lasso', icon: Blend },
   { id: 'zoom', label: 'Zoom (Z) - Double-click to reset to 100%', icon: ZoomIcon },
 ];
 

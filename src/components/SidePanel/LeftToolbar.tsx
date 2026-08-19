@@ -11,6 +11,7 @@ import {
   CircleDashed,
   SquareDashed,
   Lasso,
+  Blend,
   ZoomIn as ZoomIcon,
   type LucideProps,
 } from 'lucide-react';
@@ -19,7 +20,7 @@ import { useToolStore, ToolType } from '@/stores/tool';
 import { useSelectionStore, type SelectionShape } from '@/stores/selection';
 import { useViewportStore } from '@/stores/viewport';
 import { useI18n } from '@/i18n';
-import { useShortcutStore } from '@/shortcuts/store';
+import { useShortcutLabel } from '@/shortcuts/store';
 import { GradientToolIcon } from '@/components/common/GradientToolIcon';
 import './SidePanel.css';
 
@@ -36,6 +37,7 @@ const TOOL_COMMAND_IDS: Record<ToolType, string> = {
   move: 'tool.move',
   select: 'tool.select',
   lasso: 'tool.lasso',
+  'texture-lasso': 'tool.textureLasso',
   zoom: 'tool.zoom',
 };
 
@@ -48,16 +50,11 @@ const TOOLS: ToolItem[] = [
   { id: 'move', icon: Move },
   { id: 'select', icon: SquareDashed },
   { id: 'lasso', icon: Lasso },
+  { id: 'texture-lasso', icon: Blend },
   { id: 'zoom', icon: ZoomIcon },
 ];
 
-function getToolTooltip(
-  tool: ToolItem,
-  t: (key: string) => string,
-  labels: Record<string, string>
-): string {
-  const commandId = TOOL_COMMAND_IDS[tool.id];
-  const shortcut = labels[commandId] ?? '';
+function getToolTooltip(tool: ToolItem, t: (key: string) => string, shortcut: string): string {
   if (tool.id === 'zoom') {
     return `${t(`leftToolbar.tool.${tool.id}`)} (${shortcut}) - ${t('leftToolbar.zoomDoubleClickHint')}`;
   }
@@ -80,12 +77,39 @@ function getToolIcon(tool: ToolItem, selectionShape: SelectionShape): ComponentT
   return SquareDashed;
 }
 
-export function LeftToolbar(): JSX.Element {
+function ToolButton({
+  tool,
+  currentTool,
+  selectionShape,
+  onSelect,
+  onDoubleClick,
+}: {
+  tool: ToolItem;
+  currentTool: ToolType;
+  selectionShape: SelectionShape;
+  onSelect: (toolId: ToolType) => void;
+  onDoubleClick: (toolId: ToolType) => void;
+}): JSX.Element {
   const { t } = useI18n();
+  const shortcut = useShortcutLabel(TOOL_COMMAND_IDS[tool.id]);
+  const IconComponent = getToolIcon(tool, selectionShape);
+
+  return (
+    <button
+      className={`tool-grid-btn ${currentTool === tool.id ? 'active' : ''}`}
+      onClick={() => onSelect(tool.id)}
+      onDoubleClick={() => onDoubleClick(tool.id)}
+      title={getToolTooltip(tool, t, shortcut)}
+    >
+      <IconComponent {...ICON_PROPS} />
+    </button>
+  );
+}
+
+export function LeftToolbar(): JSX.Element {
   const { currentTool, setTool } = useToolStore();
   const selectionShape = useSelectionStore((s) => s.selectionShape);
   const setScale = useViewportStore((s) => s.setScale);
-  const shortcutLabels = useShortcutStore((state) => state.bindingLabels);
 
   const handleToolDoubleClick = (toolId: ToolType) => {
     if (toolId === 'zoom') {
@@ -97,17 +121,15 @@ export function LeftToolbar(): JSX.Element {
     <aside className="left-toolbar">
       <div className="toolbar-tools">
         {TOOLS.map((tool) => {
-          const IconComponent = getToolIcon(tool, selectionShape);
           return (
-            <button
+            <ToolButton
               key={tool.id}
-              className={`tool-grid-btn ${currentTool === tool.id ? 'active' : ''}`}
-              onClick={() => setTool(tool.id)}
-              onDoubleClick={() => handleToolDoubleClick(tool.id)}
-              title={getToolTooltip(tool, t, shortcutLabels)}
-            >
-              <IconComponent {...ICON_PROPS} />
-            </button>
+              tool={tool}
+              currentTool={currentTool}
+              selectionShape={selectionShape}
+              onSelect={setTool}
+              onDoubleClick={handleToolDoubleClick}
+            />
           );
         })}
       </div>

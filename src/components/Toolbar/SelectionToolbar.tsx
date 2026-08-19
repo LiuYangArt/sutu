@@ -5,7 +5,6 @@ import { useSelectionStore } from '@/stores/selection';
 import { useI18n } from '@/i18n';
 import { useStableRangeInput } from '@/hooks/useStableRangeInput';
 import { EditableNumericValue } from './EditableNumericValue';
-import { ToolTexturePicker } from './ToolTexturePicker';
 import { ToolbarSelect, type ToolbarSelectOption } from './ToolbarSelect';
 
 const SHAPE_ICON_PROPS = { size: 20, strokeWidth: 1.75 } as const;
@@ -72,16 +71,10 @@ export function SelectionToolbar() {
   const setSolidOpacity = useSettingsStore((s) => s.setSelectionAutoFillOpacity);
   const setFeather = useSettingsStore((s) => s.setSelectionFeatherRadiusPx);
   const setLassoResultMode = useSettingsStore((s) => s.setLassoResultMode);
-  const setLassoTextureId = useSettingsStore((s) => s.setLassoTextureId);
-  const setLassoTextureSize = useSettingsStore((s) => s.setLassoTextureSize);
-  const setLassoTextureJitter = useSettingsStore((s) => s.setLassoTextureJitter);
-  const setLassoTextureColorStroke = useSettingsStore((s) => s.setLassoTextureColorStroke);
-  const setLassoTextureOpacity = useSettingsStore((s) => s.setLassoTextureOpacity);
   const isLasso = currentTool === 'lasso';
-  const lassoResultOptions: readonly ToolbarSelectOption<'selection' | 'solid' | 'texture'>[] = [
+  const lassoResultOptions: readonly ToolbarSelectOption<'selection' | 'solid'>[] = [
     { value: 'selection', label: t('toolbar.selection.lassoResult.selection') },
     { value: 'solid', label: t('toolbar.selection.lassoResult.solid') },
-    { value: 'texture', label: t('toolbar.selection.lassoResult.texture') },
   ];
 
   const selectOpacityInput = useStableRangeInput({
@@ -186,50 +179,6 @@ export function SelectionToolbar() {
               unit="%"
               onChange={(value) => setSolidOpacity(value / 100)}
             />
-          )}
-          {settings.lassoResultMode === 'texture' && (
-            <>
-              <ToolTexturePicker
-                selectedId={settings.lassoTextureId}
-                onSelect={setLassoTextureId}
-              />
-              <LassoRangeSetting
-                label={t('toolbar.selection.textureSize')}
-                value={settings.lassoTextureSize}
-                min={1}
-                max={1000}
-                step={1}
-                unit="px"
-                onChange={setLassoTextureSize}
-              />
-              <LassoRangeSetting
-                label={t('toolbar.selection.jitter')}
-                value={Math.round(settings.lassoTextureJitter * 100)}
-                min={0}
-                max={100}
-                step={1}
-                unit="%"
-                onChange={(value) => setLassoTextureJitter(value / 100)}
-              />
-              <LassoRangeSetting
-                label={t('toolbar.selection.colorStroke')}
-                value={Math.round(settings.lassoTextureColorStroke * 100)}
-                min={0}
-                max={100}
-                step={1}
-                unit="%"
-                onChange={(value) => setLassoTextureColorStroke(value / 100)}
-              />
-              <LassoRangeSetting
-                label={t('toolbar.selection.opacity')}
-                value={Math.round(settings.lassoTextureOpacity * 100)}
-                min={0}
-                max={100}
-                step={1}
-                unit="%"
-                onChange={(value) => setLassoTextureOpacity(value / 100)}
-              />
-            </>
           )}
         </>
       )}
