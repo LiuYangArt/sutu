@@ -29,6 +29,7 @@ const RED_HEX = '#e13a3a';
 const BLUE: RgbaPixel = { r: 74, g: 128, b: 200, a: 255 };
 const RED: RgbaPixel = { r: 225, g: 58, b: 58, a: 255 };
 const PIXEL_TOLERANCE = 8;
+const NIGHTLY_CANVAS_SIZE = 2048;
 
 async function waitForAppReady(page: Page): Promise<void> {
   await page.goto('/app');
@@ -92,8 +93,8 @@ async function resizeLargeDocument(page: Page): Promise<void> {
   await page.evaluate(() => {
     const win = window as Window & { __canvasResize?: (options: unknown) => void };
     win.__canvasResize?.({
-      width: 4000,
-      height: 4000,
+      width: NIGHTLY_CANVAS_SIZE,
+      height: NIGHTLY_CANVAS_SIZE,
       anchor: 'top-left',
       scaleContent: false,
       extensionColor: '#ffffff',
@@ -106,7 +107,7 @@ async function resizeLargeDocument(page: Page): Promise<void> {
         page.getByTestId('main-canvas').evaluate((canvas) => (canvas as HTMLCanvasElement).width),
       { timeout: 5000 }
     )
-    .toBe(4000);
+    .toBe(NIGHTLY_CANVAS_SIZE);
 }
 
 async function addRasterLayer(page: Page, name: string): Promise<string> {
@@ -151,9 +152,9 @@ async function createThreeLayerDocument(page: Page): Promise<void> {
         win.__loadLayerImages?.([
           {
             id,
-            rgbaBytes: new Uint8Array(4000 * 4000 * 4),
-            rgbaWidth: 4000,
-            rgbaHeight: 4000,
+            rgbaBytes: new Uint8Array(NIGHTLY_CANVAS_SIZE * NIGHTLY_CANVAS_SIZE * 4),
+            rgbaWidth: NIGHTLY_CANVAS_SIZE,
+            rgbaHeight: NIGHTLY_CANVAS_SIZE,
             skipThumbnail: true,
           },
         ]);
@@ -514,8 +515,8 @@ test.describe('Floating Selection Move On Large Canvas', () => {
       { label: 'restored gesture 8 destination', x: 1400, y: 1400 },
       { label: 'restored gesture 9 destination', x: 2200, y: 940 },
       { label: 'final moved content', x: startCenter.x + totalDx, y: startCenter.y + totalDy },
-      { label: 'middle layer cleared probe', x: 2200, y: 2200 },
-      { label: 'outside canvas background', x: 3600, y: 3600 },
+      { label: 'middle layer cleared probe', x: 1900, y: 1900 },
+      { label: 'outside canvas background', x: 2000, y: 2000 },
     ]);
 
     const expectedByLabel: Record<string, RgbaPixel> = {

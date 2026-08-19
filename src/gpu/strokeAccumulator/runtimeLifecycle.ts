@@ -226,9 +226,6 @@ export function resizeStrokeAccumulator(hostInput: unknown, width: number, heigh
 
   host.width = width;
   host.height = height;
-  if (width * height >= 16_000_000 && host.device.limits.maxBufferSize <= 536_870_912) {
-    host.currentRenderScale = Math.min(host.currentRenderScale, 0.5);
-  }
   host.pingPongBuffer.resize(width, height, host.currentRenderScale);
   host.dualResourcesMatchCanvas = false;
   syncPipelineCanvasSizes(host);
