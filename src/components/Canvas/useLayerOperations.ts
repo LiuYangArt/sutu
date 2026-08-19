@@ -154,15 +154,6 @@ export function useLayerOperations({
 
       const imageData = cpuFallbackBeforeImage ?? renderer.getLayerImageData(activeLayerId);
       if (imageData) {
-        if (gpuEntry?.snapshotMode === 'cpu') {
-          console.warn(
-            '[GPU History] beginStroke returned CPU mode; using CPU stroke history fallback',
-            {
-              layerId: activeLayerId,
-              entryId: gpuEntry.entryId,
-            }
-          );
-        }
         beforeImageRef.current = {
           layerId: activeLayerId,
           entryId: gpuEntry?.entryId ?? createHistoryEntryId(cpuEntryIdPrefix),

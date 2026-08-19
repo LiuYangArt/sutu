@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SelectionMaskOperationAdapter } from '../selectionMaskOperations';
 import {
   cancelActiveSelectionMaskOperation,
+  isSelectionMaskOperationCancelled,
   runSelectionMaskOperation,
   setSelectionMaskOperationAdapterForTests,
 } from '../selectionMaskOperations';
@@ -96,6 +97,8 @@ describe('selection mask operation runner', () => {
 
     expect(adapter.terminate).toHaveBeenCalledTimes(1);
     await replacement;
-    await expect(stale).rejects.toThrow(/cancelled|stale/i);
+    const cancelled = await stale.catch((error: unknown) => error);
+    expect(isSelectionMaskOperationCancelled(cancelled)).toBe(true);
+    expect(cancelled).toMatchObject({ reason: 'superseded' });
   });
 });

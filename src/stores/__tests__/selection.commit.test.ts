@@ -121,6 +121,8 @@ describe('SelectionStore commitSelection', () => {
       { x: 180, y: 210, type: 'polygonal' }
     );
 
+    const getContext = vi.mocked(HTMLCanvasElement.prototype.getContext);
+    getContext.mockClear();
     void store.commitSelection(5000, 5000, 0);
 
     const state = useSelectionStore.getState();
@@ -128,6 +130,7 @@ describe('SelectionStore commitSelection', () => {
     expect(state.selectionPath).toHaveLength(1);
     expect(state.selectionMaskPending).toBe(true);
     expect(state.bounds).toEqual({ x: 120, y: 130, width: 60, height: 80 });
+    expect(getContext).not.toHaveBeenCalled();
   });
 
   it('mask 未就绪时按 selectionPath 命中测试', () => {

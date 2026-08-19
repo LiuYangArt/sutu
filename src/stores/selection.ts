@@ -11,6 +11,7 @@ import {
   calculateMaskAlphaBounds,
   pathToMask,
   resolveSelectionGeometryFromContours,
+  resolveSelectionPathGeometryFromContours,
 } from './selectionGeometry';
 import { translateMarchingAntsOutline, type MarchingAntsOutline } from '@/utils/marchingAntsLod';
 import {
@@ -343,7 +344,7 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
         return;
       }
 
-      const clippedGeometry = resolveSelectionGeometryFromContours(
+      const clippedGeometry = resolveSelectionPathGeometryFromContours(
         [path],
         documentWidth,
         documentHeight

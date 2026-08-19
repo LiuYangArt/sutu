@@ -4,6 +4,19 @@ import { generateMarchingAntsOutline, type MarchingAntsOutline } from '@/utils/m
 import { featherSelectionMask } from '@/utils/selectionFeather';
 import { pathToMask, resolveSelectionGeometryFromMask } from './selectionGeometry';
 
+export class SelectionMaskOperationCancelledError extends Error {
+  readonly reason: string;
+
+  constructor(reason: string) {
+    super(`Selection mask operation cancelled: ${reason}`);
+    this.name = 'SelectionMaskOperationCancelledError';
+    this.reason = reason;
+  }
+}
+
+export function isSelectionMaskOperationCancelled(error: unknown): boolean {
+  return error instanceof SelectionMaskOperationCancelledError;
+}
 export type SelectionMaskOperation =
   | {
       kind: 'commit-shape';
@@ -457,8 +470,8 @@ class WorkerSelectionMaskOperationAdapter implements SelectionMaskOperationAdapt
     this.rejectPending = null;
     this.outlineRejectPending = null;
     worker?.terminate();
-    reject?.(new Error(`Selection mask operation cancelled: ${reason}`));
-    outlineReject?.(new Error(`Selection mask operation cancelled: ${reason}`));
+    reject?.(new SelectionMaskOperationCancelledError(reason));
+    outlineReject?.(new SelectionMaskOperationCancelledError(reason));
   }
 }
 
@@ -476,7 +489,7 @@ export function setSelectionMaskOperationAdapterForTests(
 export function cancelActiveSelectionMaskOperation(reason: string): void {
   if (activeRequestId === null) return;
   adapter.terminate(reason);
-  cancelActivePromise?.(new Error(`Selection mask operation cancelled: ${reason}`));
+  cancelActivePromise?.(new SelectionMaskOperationCancelledError(reason));
   activeRequestId = null;
   cancelActivePromise = null;
 }
@@ -514,6 +527,9 @@ export async function runSelectionMaskOperation(
     }
     return result;
   } catch (error) {
+    if (isSelectionMaskOperationCancelled(error)) {
+      throw error;
+    }
     const context =
       operation.kind === 'commit-shape'
         ? `kind=${operation.kind} requestId=${requestId} size=${operation.documentWidth}x${operation.documentHeight} radius=${operation.featherRadiusPx}`

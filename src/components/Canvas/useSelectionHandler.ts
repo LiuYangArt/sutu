@@ -9,6 +9,7 @@ import {
 import { useHistoryStore } from '@/stores/history';
 import { useDocumentStore } from '@/stores/document';
 import { useSettingsStore } from '@/stores/settings';
+import { isSelectionMaskOperationCancelled } from '@/stores/selectionMaskOperations';
 import { commitSkysphereCreationPath } from './selectionSkysphereCommit';
 import {
   createSelectionPoint,
@@ -280,7 +281,9 @@ export function useSelectionHandler({
         try {
           await commitPromise;
         } catch (error) {
-          console.error('[Selection] Commit failed', error);
+          if (!isSelectionMaskOperationCancelled(error)) {
+            console.error('[Selection] Commit failed', error);
+          }
           return false;
         }
       }

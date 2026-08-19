@@ -1,4 +1,4 @@
-import { useCallback, useEffect, type MutableRefObject, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, type MutableRefObject, type RefObject } from 'react';
 import { createHistoryEntryId } from '@/stores/history';
 import { floatingEditSessionStore } from '../floatingEdit/public';
 import { useDocumentStore, type Layer } from '@/stores/document';
@@ -138,6 +138,7 @@ export function useCanvasGpuSyncRuntime({
   getGpuRenderScale,
   clearPendingGpuHistoryEntry,
 }: UseCanvasGpuSyncRuntimeParams) {
+  const gpuHistoryCpuFallbackLoggedRef = useRef(false);
   const requestRender = useCallback(() => {
     needsRenderRef.current = true;
   }, [needsRenderRef]);
@@ -728,9 +729,10 @@ export function useCanvasGpuSyncRuntime({
       const statsBeforeHistory = historyStore.getStats();
       const snapshotMode = historyStore.beginStroke(entryId, layerId, options);
       pendingGpuHistoryEntryIdRef.current = snapshotMode === 'gpu' ? entryId : null;
-      if (snapshotMode !== 'gpu') {
+      if (snapshotMode !== 'gpu' && !gpuHistoryCpuFallbackLoggedRef.current) {
+        gpuHistoryCpuFallbackLoggedRef.current = true;
         console.warn(
-          '[GPU History] beginStroke returned CPU mode; using CPU stroke history fallback',
+          '[GPU History] GPU history budget reached; using CPU history for subsequent strokes',
           {
             layerId,
             entryId,
@@ -746,6 +748,7 @@ export function useCanvasGpuSyncRuntime({
       gpuHistoryEnabled,
       gpuStrokeHistoryStoreRef,
       pendingGpuHistoryEntryIdRef,
+      gpuHistoryCpuFallbackLoggedRef,
     ]
   );
 

@@ -280,7 +280,7 @@ workerScope.onmessage = (event) => {
     }
 
     const result = runOperation(operation);
-    const buffer = new Uint8ClampedArray(result.mask.data).buffer;
+    const buffer = result.mask.data.buffer as ArrayBuffer;
     console.info('[SelectionFeatherWorker]', {
       requestId,
       kind: operation.kind,

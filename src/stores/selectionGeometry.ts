@@ -384,13 +384,27 @@ export function resolveSelectionGeometryFromMask(
   };
 }
 
+export function resolveSelectionPathGeometryFromContours(
+  contours: SelectionGeometryPoint[][],
+  width: number,
+  height: number
+): Pick<SelectionGeometryResult, 'hasSelection' | 'selectionPath' | 'bounds'> {
+  const selectionPath = clipContoursToDocument(contours, width, height);
+  const bounds = calculateBounds(selectionPath);
+  return {
+    hasSelection: bounds !== null,
+    selectionPath,
+    bounds,
+  };
+}
 export function resolveSelectionGeometryFromContours(
   contours: SelectionGeometryPoint[][],
   width: number,
   height: number
 ): SelectionGeometryResult {
-  const clippedContours = clipContoursToDocument(contours, width, height);
-  if (clippedContours.length === 0) {
+  const pathGeometry = resolveSelectionPathGeometryFromContours(contours, width, height);
+  const clippedContours = pathGeometry.selectionPath;
+  if (!pathGeometry.hasSelection || clippedContours.length === 0) {
     return {
       hasSelection: false,
       selectionMask: null,
