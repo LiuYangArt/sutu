@@ -181,6 +181,17 @@ Use CSS variables for all z-index values. Never use magic numbers.
 
 ---
 
+## Toolbar Dropdowns
+
+- Tool option dropdowns must use the shared `ToolbarSelect` component in `src/components/Toolbar/ToolbarSelect.tsx`.
+- Do not add native `<select>` elements under `src/components/Toolbar/`; their expanded menu cannot reliably inherit the app theme.
+- Do not create tool-specific dropdown chrome when the shared trigger, menu, hover, and active states satisfy the interaction.
+- A new dropdown must support an accessible label, selected state, outside-click close, and `Escape` close.
+- Visual review must cover both collapsed and expanded states in the dark theme. Interaction tests must cover opening, selecting, and closing.
+- `pnpm check:ui-conventions` enforces the native-select boundary for toolbar source files.
+
+---
+
 ## Prohibited Patterns
 
 ### Never Hardcode

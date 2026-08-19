@@ -679,6 +679,7 @@
     "toolbar.redo": "Redo",
     "toolbar.resetZoom": "Reset Zoom",
     "toolbar.undo": "Undo",
+    "toolbar.transform.mode": "Transform Mode",
     "toolbar.zoomIn": "Zoom In",
     "toolbar.zoomOut": "Zoom Out",
     "i18n.test.onlyEnglish": "English-only fallback text",

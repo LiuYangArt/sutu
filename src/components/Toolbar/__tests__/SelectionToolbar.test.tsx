@@ -122,6 +122,31 @@ describe('SelectionToolbar', () => {
     expect(screen.queryByRole('slider', { name: 'Opacity' })).not.toBeInTheDocument();
   });
 
+  it('uses the shared toolbar dropdown for lasso result selection', () => {
+    useToolStore.setState((state) => ({ ...state, currentTool: 'lasso' }));
+    render(<SelectionToolbar />);
+
+    const trigger = screen.getByRole('button', { name: 'Lasso Result' });
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+
+    fireEvent.click(trigger);
+    expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(screen.getByRole('option', { name: 'Texture' }));
+
+    expect(useSettingsStore.getState().general.lassoResultMode).toBe('texture');
+    expect(screen.queryByRole('listbox', { name: 'Lasso Result' })).not.toBeInTheDocument();
+  });
+
+  it('closes the lasso result dropdown with Escape', () => {
+    useToolStore.setState((state) => ({ ...state, currentTool: 'lasso' }));
+    render(<SelectionToolbar />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Lasso Result' }));
+    fireEvent.keyDown(window, { key: 'Escape' });
+
+    expect(screen.queryByRole('listbox', { name: 'Lasso Result' })).not.toBeInTheDocument();
+  });
+
   it('updates all lasso texture settings', () => {
     useToolStore.setState((state) => ({ ...state, currentTool: 'lasso' }));
     useSettingsStore.getState().setLassoResultMode('texture');

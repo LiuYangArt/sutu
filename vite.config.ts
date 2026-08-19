@@ -89,7 +89,7 @@ export default defineConfig({
       '@tauri-apps/plugin-fs',
       '@tauri-apps/plugin-opener',
       'lucide-react',
-      'libtess/libtess.cat.js',
+      'libtess',
       'lz4js',
       'zustand',
       'zustand/middleware',

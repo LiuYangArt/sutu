@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useI18n } from '@/i18n';
 import type { TransformMode } from '@/types/transform';
 import { useTransformToolbarStore } from '@/stores/transformToolbar';
+import { ToolbarSelect, type ToolbarSelectOption } from './ToolbarSelect';
 
 const MODE_ORDER: TransformMode[] = ['auto', 'warp'];
 
@@ -69,6 +70,10 @@ export function TransformToolbar(): JSX.Element | null {
     ],
     [t]
   );
+  const modeOptions: readonly ToolbarSelectOption<TransformMode>[] = MODE_ORDER.map((mode) => ({
+    value: mode,
+    label: t(`transform.mode.${mode}`),
+  }));
 
   function commitPropertyValue(key: TransformPropertyKey): void {
     const raw = propertyDraft[key].trim();
@@ -99,17 +104,13 @@ export function TransformToolbar(): JSX.Element | null {
 
   return (
     <div className="toolbar-section transform-toolbar" data-testid="transform-toolbar">
-      <select
+      <ToolbarSelect
+        ariaLabel={t('toolbar.transform.mode')}
         value={modeLock}
-        onChange={(event) => onSetModeLock(event.target.value as TransformMode)}
-        className="pressure-select transform-mode-select"
-      >
-        {MODE_ORDER.map((mode) => (
-          <option key={mode} value={mode}>
-            {t(`transform.mode.${mode}`)}
-          </option>
-        ))}
-      </select>
+        options={modeOptions}
+        onChange={onSetModeLock}
+        className="transform-mode-select"
+      />
       {modeLock === 'warp' ? (
         <span className="transform-warp-hint">{t('transform.warp.hint')}</span>
       ) : null}

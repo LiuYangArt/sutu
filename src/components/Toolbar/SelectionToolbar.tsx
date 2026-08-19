@@ -6,6 +6,7 @@ import { useI18n } from '@/i18n';
 import { useStableRangeInput } from '@/hooks/useStableRangeInput';
 import { EditableNumericValue } from './EditableNumericValue';
 import { ToolTexturePicker } from './ToolTexturePicker';
+import { ToolbarSelect, type ToolbarSelectOption } from './ToolbarSelect';
 
 const SHAPE_ICON_PROPS = { size: 20, strokeWidth: 1.75 } as const;
 const ACTION_ICON_PROPS = { size: 19, strokeWidth: 1.6 } as const;
@@ -77,6 +78,11 @@ export function SelectionToolbar() {
   const setLassoTextureColorStroke = useSettingsStore((s) => s.setLassoTextureColorStroke);
   const setLassoTextureOpacity = useSettingsStore((s) => s.setLassoTextureOpacity);
   const isLasso = currentTool === 'lasso';
+  const lassoResultOptions: readonly ToolbarSelectOption<'selection' | 'solid' | 'texture'>[] = [
+    { value: 'selection', label: t('toolbar.selection.lassoResult.selection') },
+    { value: 'solid', label: t('toolbar.selection.lassoResult.solid') },
+    { value: 'texture', label: t('toolbar.selection.lassoResult.texture') },
+  ];
 
   const selectOpacityInput = useStableRangeInput({
     min: 0,
@@ -152,20 +158,15 @@ export function SelectionToolbar() {
 
       {isLasso && (
         <>
-          <label className="selection-lasso-mode-select">
+          <div className="selection-lasso-mode-select">
             <span className="setting-label">{t('toolbar.selection.lassoResultMode')}</span>
-            <select
-              aria-label={t('toolbar.selection.lassoResultMode')}
+            <ToolbarSelect
+              ariaLabel={t('toolbar.selection.lassoResultMode')}
               value={settings.lassoResultMode}
-              onChange={(event) =>
-                setLassoResultMode(event.target.value as 'selection' | 'solid' | 'texture')
-              }
-            >
-              <option value="selection">{t('toolbar.selection.lassoResult.selection')}</option>
-              <option value="solid">{t('toolbar.selection.lassoResult.solid')}</option>
-              <option value="texture">{t('toolbar.selection.lassoResult.texture')}</option>
-            </select>
-          </label>
+              options={lassoResultOptions}
+              onChange={setLassoResultMode}
+            />
+          </div>
           {settings.lassoResultMode === 'selection' && (
             <FeatherSetting
               label={t('toolbar.selection.feather')}

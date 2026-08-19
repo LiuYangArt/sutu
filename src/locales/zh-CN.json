@@ -679,6 +679,7 @@
     "toolbar.redo": "重做",
     "toolbar.resetZoom": "重置缩放",
     "toolbar.undo": "撤销",
+    "toolbar.transform.mode": "变形模式",
     "toolbar.zoomIn": "放大",
     "toolbar.zoomOut": "缩小",
     "brushPanel.comingSoon": "即将上线",

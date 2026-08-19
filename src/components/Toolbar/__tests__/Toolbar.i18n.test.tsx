@@ -53,6 +53,7 @@ function seedI18n(): void {
           'toolbar.resetZoom': 'Reset Zoom',
           'toolbar.undo': 'Undo',
           'toolbar.redo': 'Redo',
+          'toolbar.transform.mode': 'Transform Mode',
           'toolbar.brush.size': 'Size',
           'toolbar.brush.flow': 'Flow',
           'toolbar.brush.opacity': 'Opacity',
@@ -309,11 +310,11 @@ describe('Toolbar i18n rendering', () => {
     render(<Toolbar />);
 
     expect(screen.getByTestId('transform-toolbar')).toBeInTheDocument();
-    const modeSelect = screen.getByRole('combobox');
-    const options = Array.from(modeSelect.querySelectorAll('option')).map((option) =>
-      option.textContent?.trim()
-    );
-    expect(options).toEqual(['Auto', 'Warp']);
+    fireEvent.click(screen.getByRole('button', { name: 'Transform Mode' }));
+    expect(screen.getAllByRole('option').map((option) => option.textContent?.trim())).toEqual([
+      'Auto',
+      'Warp',
+    ]);
     expect(screen.getByRole('button', { name: 'Commit' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
   });

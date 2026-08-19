@@ -1,4 +1,4 @@
-import libtess from 'libtess/libtess.cat.js';
+import libtess from 'libtess';
 
 export interface LassoStrokePoint {
   x: number;
