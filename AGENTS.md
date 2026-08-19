@@ -121,6 +121,7 @@ dev/dev.bat cleanup-web-preview # 清理当前分支 preview
 - 高优缺陷批处理：批处理 `priority:p0/p1` 或 `severity:P0/P1` issue 且每个 issue 一个 PR 时，使用 `p0p1-nightly-autofix`。
 - iPad 真机：涉及 `apps/ipad-native` 部署、Apple Pencil、Metal、签名、信任或 DDI 时，使用 `.agents/skills/ipad-device-deploy/SKILL.md`，优先运行其 `scripts/deploy_sutupad.sh`。
 - HeavyPaint 笔刷逆向：分析 HeavyPaint 笔刷/工具实现、颜色抖动算法或移植其笔刷技术时，使用 `heavypaint-brush-analysis`；已完成样例见 `docs/research/` 下两篇 heavypaint 分析文档。
+- Rebelle 水彩逆向：分析 Rebelle 网页原型的水彩扩散、湿干颜料、混色、纸张、Blow/Tilt/DropEngine，或评估其技术如何用于 Sutu 时，使用 `rebelle-watercolor-analysis`；权威样例为 `docs/research/2026-08-19-rebelle-web-watercolor-technical-analysis.md`。
 - deploy、cleanup、autofix、triage 等 workflow skill 的结果契约包含 `status`、`summary`、`next_action`，适用时包含 `retry_command`；变更契约时同步更新 skill 文档和脚本说明。
 
 ## 文档入口

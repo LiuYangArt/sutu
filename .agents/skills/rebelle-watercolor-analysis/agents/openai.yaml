@@ -1,0 +1,4 @@
+interface:
+  display_name: "Rebelle Watercolor Analysis"
+  short_description: "Analyze Rebelle watercolor simulation and color mixing"
+  default_prompt: "Use $rebelle-watercolor-analysis to analyze this Rebelle watercolor behavior and produce an evidence-backed report."
