@@ -27,6 +27,7 @@ interface RuntimeLifecycleHost {
   dualMaskCopyCount: number;
   dualMaskCopyPixels: number;
   previewMaxCopyBytes: number;
+  dualResourcesMatchCanvas: boolean;
   strokeMode: 'parametric' | 'texture';
   fanBrushActive: boolean;
   lastPrimaryBatchRect: { left: number; top: number; right: number; bottom: number } | null;
@@ -83,6 +84,7 @@ interface RuntimeLifecycleHost {
   recreateDualBlendTexture: () => void;
   recreateReadbackBuffers: () => void;
   clearDualBlendTexture: () => void;
+  ensureDualResourcesAtCanvasSize: () => void;
 }
 
 function syncPipelineCanvasSizes(host: RuntimeLifecycleHost): void {
@@ -124,9 +126,13 @@ export function syncStrokeAccumulatorRenderScale(hostInput: unknown): void {
     host.cachedRenderScaleMode = mode;
     host.currentRenderScale = targetScale;
     host.pingPongBuffer.setRenderScale(targetScale);
-    host.dualMaskBuffer.setRenderScale(targetScale);
+    if (host.dualResourcesMatchCanvas) {
+      host.dualMaskBuffer.setRenderScale(targetScale);
+    }
     syncPipelineCanvasSizes(host);
-    host.recreateDualBlendTexture();
+    if (host.dualResourcesMatchCanvas) {
+      host.recreateDualBlendTexture();
+    }
     host.recreateReadbackBuffers();
   }
 }
@@ -206,6 +212,7 @@ export function beginStrokeAccumulator(hostInput: unknown): void {
   }
   host.pingPongBuffer.clear(host.device);
   if (dualBrushEnabled) {
+    host.ensureDualResourcesAtCanvasSize();
     host.dualMaskBuffer.clear(host.device);
     host.clearDualBlendTexture();
   }
@@ -220,9 +227,8 @@ export function resizeStrokeAccumulator(hostInput: unknown, width: number, heigh
   host.width = width;
   host.height = height;
   host.pingPongBuffer.resize(width, height, host.currentRenderScale);
-  host.dualMaskBuffer.resize(width, height, host.currentRenderScale);
+  host.dualResourcesMatchCanvas = false;
   syncPipelineCanvasSizes(host);
-  host.recreateDualBlendTexture();
   host.previewCanvas.width = width;
   host.previewCanvas.height = height;
   host.recreateReadbackBuffers();

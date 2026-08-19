@@ -175,6 +175,7 @@ export class GPUStrokeAccumulator {
   private lastSubmitAtMs: number | null = null;
   private dualMaskCopyCount: number = 0;
   private dualMaskCopyPixels: number = 0;
+  private dualResourcesMatchCanvas = true;
   private previewMaxCopyBytes: number = 0;
   private diagDualMaskCopyCount: number = 0;
   private diagDualMaskCopyPixels: number = 0;
@@ -306,6 +307,25 @@ export class GPUStrokeAccumulator {
     deferGpuResourceDestroy(this.device, previousTexture);
   }
 
+  protected ensureDualResourcesAtCanvasSize(): void {
+    if (this.dualResourcesMatchCanvas) return;
+    this.dualMaskBuffer.resize(this.width, this.height, this.currentRenderScale);
+    this.computeDualMaskPipeline.updateCanvasSize(
+      this.dualMaskBuffer.textureWidth,
+      this.dualMaskBuffer.textureHeight
+    );
+    this.computeDualTextureMaskPipeline.updateCanvasSize(
+      this.dualMaskBuffer.textureWidth,
+      this.dualMaskBuffer.textureHeight
+    );
+    this.computeDualBlendPipeline.updateCanvasSize(
+      this.pingPongBuffer.textureWidth,
+      this.pingPongBuffer.textureHeight
+    );
+    this.recreateDualBlendTexture();
+    this.dualResourcesMatchCanvas = true;
+  }
+
   private prewarmPipelines(): void {
     prewarmStrokeAccumulatorPipelines({
       device: this.device,
@@ -417,6 +437,7 @@ export class GPUStrokeAccumulator {
     mode?: DualBlendMode | null,
     texture?: BrushTexture | null
   ): void {
+    if (enabled) this.ensureDualResourcesAtCanvasSize();
     this.dualBrushEnabled = enabled;
     if (enabled && texture) {
       const textureId = texture.id;
