@@ -6,6 +6,7 @@ describe('resizeStrokeAccumulator', () => {
       width: 1920,
       height: 1080,
       currentRenderScale: 1,
+      device: { limits: { maxBufferSize: 268_435_456 } },
       pingPongBuffer: { resize: vi.fn(), textureWidth: 4000, textureHeight: 4000 },
       dualMaskBuffer: { resize: vi.fn(), textureWidth: 1920, textureHeight: 1080 },
       computeBrushPipeline: { updateCanvasSize: vi.fn() },
@@ -28,7 +29,7 @@ describe('resizeStrokeAccumulator', () => {
 
     resizeStrokeAccumulator(host, 4000, 4000);
 
-    expect(host.pingPongBuffer.resize).toHaveBeenCalledWith(4000, 4000, 1);
+    expect(host.pingPongBuffer.resize).toHaveBeenCalledWith(4000, 4000, 0.5);
     expect(host.dualMaskBuffer.resize).not.toHaveBeenCalled();
     expect(host.recreateDualBlendTexture).not.toHaveBeenCalled();
     expect(host.dualResourcesMatchCanvas).toBe(false);
