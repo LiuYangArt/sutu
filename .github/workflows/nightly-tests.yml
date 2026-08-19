@@ -78,3 +78,25 @@ jobs:
             playwright-report/
           retention-days: 14
           if-no-files-found: warn
+
+  desktop-web-parity:
+    needs: check-changes
+    if: needs.check-changes.outputs.should-run == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+        with: { version: 10 }
+      - uses: actions/setup-node@v5
+        with: { node-version: '20', cache: pnpm }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: "windows-abr-parity-${{ hashFiles('src-tauri/Cargo.lock', 'rust-toolchain*') }}"
+      - run: pnpm install --frozen-lockfile
+      - name: Run desktop/web ABR parity
+        run: >-
+          pnpm test:unit:node -- --maxWorkers=1 --minWorkers=1
+          src/stores/__tests__/abrDesktopWebParity.test.ts
