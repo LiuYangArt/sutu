@@ -1,5 +1,5 @@
-import { readFile } from 'node:fs/promises';
-import { execFileSync } from 'node:child_process';
+import { readFile, readdir } from 'node:fs/promises';
+import path from 'node:path';
 
 const allowDirectStoreAccess = new Set([
   'src/components/Canvas/floatingEdit/public.ts',
@@ -10,8 +10,9 @@ const allowDirectStoreAccess = new Set([
   'src/components/Canvas/moveTool/floatingSelectionTransformHandoff.ts',
 ]);
 
-const files = execFileSync('rg', ['--files', 'src/components/Canvas'], { encoding: 'utf8' })
-  .split(/\r?\n/u)
+const canvasDirectory = 'src/components/Canvas';
+const files = (await readdir(canvasDirectory, { recursive: true }))
+  .map((file) => path.join(canvasDirectory, file))
   .filter((file) => file.endsWith('.ts') || file.endsWith('.tsx'))
   .filter(
     (file) =>

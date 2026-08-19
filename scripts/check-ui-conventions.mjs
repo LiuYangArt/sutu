@@ -1,10 +1,9 @@
-import { readFileSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { readFileSync, readdirSync } from 'node:fs';
+import path from 'node:path';
 
-const toolbarFiles = execFileSync('rg', ['--files', 'src/components/Toolbar'], {
-  encoding: 'utf8',
-})
-  .split(/\r?\n/u)
+const toolbarDirectory = 'src/components/Toolbar';
+const toolbarFiles = readdirSync(toolbarDirectory, { recursive: true })
+  .map((file) => path.join(toolbarDirectory, file))
   .filter((file) => file.endsWith('.tsx'))
   .filter((file) => !file.includes('__tests__') && !file.endsWith('.test.tsx'));
 
