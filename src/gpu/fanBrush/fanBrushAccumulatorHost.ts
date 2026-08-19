@@ -4,26 +4,30 @@ import type { FanBrushPoint, FanBrushRenderSettings } from './fanBrushGeometry';
 import { renderFanBrushToAccumulator } from './renderFanBrushToAccumulator';
 
 export class FanBrushAccumulatorExtension {
-  private readonly pipeline: FanBrushPipeline;
+  private pipeline: FanBrushPipeline | null = null;
 
   constructor(
-    device: GPUDevice,
-    format: GPUTextureFormat,
+    private readonly device: GPUDevice,
+    private readonly format: GPUTextureFormat,
     private readonly host: unknown
-  ) {
-    this.pipeline = new FanBrushPipeline(device, format);
+  ) {}
+
+  private getPipeline(): FanBrushPipeline {
+    this.pipeline ??= new FanBrushPipeline(this.device, this.format);
+    return this.pipeline;
   }
 
   render(points: readonly FanBrushPoint[], settings: FanBrushRenderSettings): void {
-    renderFanBrushToAccumulator(this.host, this.pipeline, points, settings);
+    renderFanBrushToAccumulator(this.host, this.getPipeline(), points, settings);
   }
 
   async prewarm(texture: FanBrushTextureDefinition): Promise<void> {
-    await this.pipeline.prewarm(texture);
+    await this.getPipeline().prewarm(texture);
   }
 
   destroy(): void {
-    this.pipeline.destroy();
+    this.pipeline?.destroy();
+    this.pipeline = null;
   }
 }
 

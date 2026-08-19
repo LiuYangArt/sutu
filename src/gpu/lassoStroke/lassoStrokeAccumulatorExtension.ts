@@ -18,28 +18,32 @@ interface LassoAccumulatorHost {
 }
 
 export class LassoStrokeAccumulatorExtension {
-  private readonly pipeline: LassoTextureStrokePipeline;
+  private pipeline: LassoTextureStrokePipeline | null = null;
 
   constructor(
-    device: GPUDevice,
+    private readonly device: GPUDevice,
     private readonly host: LassoAccumulatorHost
-  ) {
-    this.pipeline = new LassoTextureStrokePipeline(device, host.pingPongBuffer.format);
+  ) {}
+
+  private getPipeline(): LassoTextureStrokePipeline {
+    this.pipeline ??= new LassoTextureStrokePipeline(this.device, this.host.pingPongBuffer.format);
+    return this.pipeline;
   }
 
   render(
     points: readonly LassoStrokePoint[],
     settings: LassoTextureRenderSettings
   ): LassoTessellationResult {
-    return renderLassoTextureToAccumulator(this.host, this.pipeline, points, settings);
+    return renderLassoTextureToAccumulator(this.host, this.getPipeline(), points, settings);
   }
 
   async prewarm(texture: ToolTextureDefinition): Promise<void> {
-    await this.pipeline.prewarm(texture);
+    await this.getPipeline().prewarm(texture);
   }
 
   destroy(): void {
-    this.pipeline.destroy();
+    this.pipeline?.destroy();
+    this.pipeline = null;
   }
 }
 

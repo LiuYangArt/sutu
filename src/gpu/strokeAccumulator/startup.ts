@@ -233,15 +233,12 @@ export function initializeStrokeAccumulatorPresentableTextures(args: {
   dualMaskBuffer: PingPongBuffer;
   dualBlendTexture: GPUTexture;
   computeDualBlendPipeline: ComputeDualBlendPipeline;
-  wetEdgePipeline: ComputeWetEdgePipeline;
   prewarmDualMaskCompute: () => void;
   prewarmDualReadback: () => void;
   pushDiagnosticEvent: (kind: string, payload: Record<string, unknown>) => void;
 }): void {
   try {
-    args.pingPongBuffer.ensureDisplayTexture();
     args.pingPongBuffer.clear(args.device);
-    args.dualMaskBuffer.clear(args.device);
 
     const fullRect: Rect = {
       left: 0,
@@ -259,6 +256,7 @@ export function initializeStrokeAccumulatorPresentableTextures(args: {
       maxBufferSize: args.device.limits.maxBufferSize,
     });
     if (!dualPrewarm.skip) {
+      args.dualMaskBuffer.clear(args.device);
       args.computeDualBlendPipeline.dispatch(
         encoder,
         args.pingPongBuffer.source,
@@ -269,16 +267,6 @@ export function initializeStrokeAccumulatorPresentableTextures(args: {
         args.currentRenderScale
       );
     }
-
-    args.wetEdgePipeline.dispatch(
-      encoder,
-      args.pingPongBuffer.source,
-      args.pingPongBuffer.display,
-      fullRect,
-      0,
-      0,
-      args.currentRenderScale
-    );
 
     args.device.queue.submit([encoder.finish()]);
     if (!dualPrewarm.skip) {

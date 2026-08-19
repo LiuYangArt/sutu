@@ -307,7 +307,6 @@ export class GPUStrokeAccumulator {
   }
 
   private prewarmPipelines(): void {
-    this.pingPongBuffer.ensureDisplayTexture();
     prewarmStrokeAccumulatorPipelines({
       device: this.device,
       format: this.pingPongBuffer.format,
@@ -328,7 +327,6 @@ export class GPUStrokeAccumulator {
       dualMaskBuffer: this.dualMaskBuffer,
       dualBlendTexture: this.dualBlendTexture,
       computeDualBlendPipeline: this.computeDualBlendPipeline,
-      wetEdgePipeline: this.wetEdgePipeline,
       prewarmDualMaskCompute: () => this.prewarmDualMaskCompute(),
       prewarmDualReadback: () => this.prewarmDualReadback(),
       pushDiagnosticEvent: (kind, payload) => this.pushDiagnosticEvent(kind, payload),

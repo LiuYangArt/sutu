@@ -183,7 +183,6 @@ export function clearStrokeAccumulator(hostInput: unknown): void {
   host.dualMaskCopyCount = 0;
   host.dualMaskCopyPixels = 0;
   host.previewMaxCopyBytes = 0;
-  host.dualMaskBuffer.clear(host.device);
 }
 
 export function beginStrokeAccumulator(hostInput: unknown): void {
