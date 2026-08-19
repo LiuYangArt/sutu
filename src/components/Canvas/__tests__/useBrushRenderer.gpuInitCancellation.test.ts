@@ -5,6 +5,7 @@ const gpuState = vi.hoisted(() => ({
   instances: [] as Array<{
     destroy: ReturnType<typeof vi.fn>;
     resolvePrewarm: () => void;
+    prewarmDualStroke: ReturnType<typeof vi.fn<[], Promise<void>>>;
   }>,
   initializePromise: null as Promise<boolean> | null,
 }));
@@ -37,12 +38,13 @@ vi.mock('@/gpu', () => {
       gpuState.instances.push({
         destroy: this.destroy,
         resolvePrewarm: this.resolvePrewarmInternal,
+        prewarmDualStroke: this.prewarmDualStroke,
       });
     }
 
-    async prewarmDualStroke(): Promise<void> {
+    prewarmDualStroke = vi.fn(async (): Promise<void> => {
       await this.prewarmPromise;
-    }
+    });
 
     prewarmDualBrushTexture(): void {}
     resize(): void {}
@@ -127,7 +129,7 @@ describe('useBrushRenderer GPU init lifecycle', () => {
     expect(gpuState.instances).toHaveLength(0);
   });
 
-  it('defers destroy until pending prewarm finishes when hook unmounts during GPU init', async () => {
+  it('publishes the GPU buffer without prewarming disabled dual brush resources', async () => {
     const { unmount } = renderHook(() =>
       useBrushRenderer({
         width: 128,
@@ -145,14 +147,8 @@ describe('useBrushRenderer GPU init lifecycle', () => {
       throw new Error('expected pending GPU instance');
     }
 
+    expect(instance.prewarmDualStroke).not.toHaveBeenCalled();
     unmount();
-    expect(instance.destroy).not.toHaveBeenCalled();
-
-    await act(async () => {
-      instance.resolvePrewarm();
-      await Promise.resolve();
-    });
-
     expect(instance.destroy).toHaveBeenCalledTimes(1);
   });
 });
