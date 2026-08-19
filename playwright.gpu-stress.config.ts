@@ -4,6 +4,16 @@ import baseConfig from './playwright.config';
 export default defineConfig({
   ...baseConfig,
   testMatch: ['move-floating-large.spec.ts', 'stroke-flicker.spec.ts'],
+  projects: baseConfig.projects?.map((project) => ({
+    ...project,
+    use: {
+      ...project.use,
+      launchOptions: {
+        ...project.use?.launchOptions,
+        args: [...(project.use?.launchOptions?.args ?? []), '--enable-unsafe-webgpu'],
+      },
+    },
+  })),
   timeout: 120_000,
   retries: 0,
   workers: 1,

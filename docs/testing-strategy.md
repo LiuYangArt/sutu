@@ -46,11 +46,11 @@ Vitest 后恢复 CI coverage artifact；普通 PR 门禁不因此重复执行两
 
 | 层级 | 触发 | 内容 | 目标 |
 | --- | --- | --- | --- |
-| PR / master | 每次变更 | Standard、前端构建、Windows/macOS Rust、单条 Chromium smoke | 确定性合并门禁 |
-| Scheduled | 每周且代码有变化 | Web MVP 核心功能回归 | 发现跨流程回归 |
+| PR / master | 每次变更 | Standard、前端构建、Windows/macOS Rust、CPU 路径 Chromium smoke | 确定性合并门禁 |
+| Scheduled | 每周且代码有变化 | CPU 路径 Web MVP 核心功能回归 | 发现跨流程回归 |
 | GPU Hardware | 手动 | 4000×4000、大画布移动、闪烁与 GPU 压力 | 真实硬件稳定性 |
 
-普通 CI 缓存 Playwright Chromium；首次运行仍需下载浏览器，后续由缓存复用。GPU Hardware
+普通 CI 不强制开启 WebGPU，并缓存 Playwright Chromium；首次运行仍需下载浏览器，后续由缓存复用。GPU Hardware
 workflow 在没有带 `self-hosted, windows, gpu` 标签的 runner 时会保持排队，不应改到托管
 runner 上硬跑。
 
