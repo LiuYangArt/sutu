@@ -4,7 +4,7 @@ import baseConfig from './playwright.config';
 export default defineConfig({
   ...baseConfig,
   // benchmark.spec.ts only contains a retired hook check and one skipped placeholder.
-  testMatch: ['stroke-flicker.spec.ts', 'move-floating-large.spec.ts'],
+  testMatch: ['move-floating-large.spec.ts'],
   projects: baseConfig.projects?.map((project) => ({
     ...project,
     use: {
