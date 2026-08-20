@@ -5,6 +5,7 @@ import {
   clearFloatingSelectionSession,
   upsertFloatingSelectionSession,
 } from '@/stores/floatingSelectionSession';
+import { useHistoryStore } from '@/stores/history';
 
 function createCanvas(width: number, height: number): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
@@ -96,6 +97,43 @@ describe('useCanvasGpuStrokeRuntime', () => {
 
     expect(renderLayerStackFrame).toHaveBeenCalledTimes(1);
     expect(compositeAndRender).not.toHaveBeenCalled();
+  });
+
+  it('removes GPU history entries evicted for the actual dirty tiles', async () => {
+    const removeEntriesById = vi
+      .spyOn(useHistoryStore.getState(), 'removeEntriesById')
+      .mockImplementation(() => undefined);
+    const commit = vi.fn(
+      async (
+        _layerId: string,
+        options?: {
+          onHistoryEntriesEvicted?: (entryIds: readonly string[]) => void;
+        }
+      ) => {
+        options?.onHistoryEntriesEvicted?.(['history-old']);
+        return {
+          committed: true,
+          dirtyRect: { left: 0, top: 0, right: 8, bottom: 8 },
+          dirtyTiles: [{ x: 0, y: 0 }],
+          timings: { prepareMs: 0, commitMs: 0, readbackMs: 0 },
+        };
+      }
+    );
+    const params = createRuntimeParams({
+      pendingGpuHistoryEntryIdRef: { current: 'history-current' },
+      gpuStrokeHistoryStoreRef: { current: {} },
+      gpuCommitCoordinatorRef: {
+        current: { commit, getReadbackMode: () => 'enabled' },
+      },
+    });
+    const { result } = renderHook(() => useCanvasGpuStrokeRuntime(params));
+
+    await act(async () => {
+      await result.current.commitStrokeGpu('layerA');
+    });
+
+    expect(removeEntriesById).toHaveBeenCalledWith(['history-old']);
+    removeEntriesById.mockRestore();
   });
 
   it('commits to the layer locked by the caller', async () => {

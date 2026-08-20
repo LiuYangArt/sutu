@@ -121,18 +121,18 @@ export function useLayerOperations({
       preferGpuHistory = true,
       captureCpuBackupForGpu = false,
       cpuEntryIdPrefix = 'stroke',
-      dirtyRect?: Rect,
-      evictOldestToFit = false
+      dirtyRect?: Rect
     ): Promise<void> => {
       const renderer = layerRendererRef.current;
       if (!renderer || !activeLayerId) return;
 
-      const expectedBytes = resolveGpuHistoryExpectedBytes(dirtyRect, width, height);
+      const expectedBytes = dirtyRect
+        ? resolveGpuHistoryExpectedBytes(dirtyRect, width, height)
+        : 0;
       const gpuEntry =
         preferGpuHistory && gpuHistoryEnabled && beginGpuStrokeHistory
           ? await beginGpuStrokeHistory(activeLayerId, {
               expectedBytes,
-              ...(evictOldestToFit ? { evictOldestToFit: true } : {}),
             })
           : null;
       if (gpuEntry?.snapshotMode === 'gpu') {
@@ -364,9 +364,9 @@ export function useLayerOperations({
 
       onBeforeCanvasMutation?.();
 
-      await captureBeforeImage(true, true, 'selection-fill');
-      const historyMeta = getCapturedStrokeHistoryMeta();
       const dirtyRect = resolveSelectionFillDirtyRect(width, height, selectionAfter);
+      await captureBeforeImage(true, true, 'selection-fill', dirtyRect);
+      const historyMeta = getCapturedStrokeHistoryMeta();
 
       try {
         const applied = await applyGpuSelectionFillToActiveLayer({
@@ -390,11 +390,10 @@ export function useLayerOperations({
         }
       } catch (error) {
         discardCapturedStrokeHistory();
-        console.error('[GPU_SELECTION_FILL_FAILED]', { layerId: activeLayerId, error });
         pushToast('GPU_SELECTION_FILL_FAILED: GPU selection fill threw an error.', {
           variant: 'error',
         });
-        return false;
+        throw Object.assign(new Error('GPU selection fill failed'), { cause: error });
       }
 
       saveStrokeToHistory({ selectionBefore, selectionAfter });

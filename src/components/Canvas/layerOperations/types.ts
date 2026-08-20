@@ -19,7 +19,7 @@ export interface UseLayerOperationsParams {
   gpuHistoryEnabled?: boolean;
   beginGpuStrokeHistory?: (
     layerId: string,
-    options?: { expectedBytes?: number; forceCpu?: boolean; evictOldestToFit?: boolean }
+    options?: { expectedBytes?: number; forceCpu?: boolean }
   ) =>
     | { entryId: string; snapshotMode: StrokeSnapshotMode }
     | Promise<{ entryId: string; snapshotMode: StrokeSnapshotMode } | null>

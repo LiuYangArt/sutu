@@ -41,6 +41,32 @@ describe('useTextureLassoHandler', () => {
     expect(cancelled).not.toHaveBeenCalled();
   });
 
+  it('does not start a new path while the previous session is finishing', () => {
+    const started = vi.fn();
+    const { result } = renderHook(() =>
+      useTextureLassoHandler({
+        currentTool: 'texture-lasso',
+        activeLayerId: 'layer-a',
+        canDrawOnActiveLayer: true,
+        lifecycle: {
+          started,
+          updated: vi.fn(),
+          finished: vi.fn(async () => true),
+          cancelled: vi.fn(),
+          isBusy: () => true,
+        },
+      })
+    );
+
+    expect(
+      result.current.handleTextureLassoPointerDown(10, 10, {
+        button: 0,
+        pointerId: 8,
+      } as PointerEvent)
+    ).toBe(false);
+    expect(started).not.toHaveBeenCalled();
+  });
+
   it('cancels the active path on tool change', () => {
     const cancelled = vi.fn();
     const lifecycle = {

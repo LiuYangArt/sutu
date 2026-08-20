@@ -106,12 +106,6 @@ export function useCanvasSelectionToolRuntime({
             });
           },
         });
-        if (!applied) {
-          console.error('[GPU_SELECTION_FILL_FAILED]', {
-            layerId: activeLayerId,
-            reason: 'auto-fill returned false',
-          });
-        }
         return applied;
       } finally {
         clearPendingSelectionAutoFillPreview();

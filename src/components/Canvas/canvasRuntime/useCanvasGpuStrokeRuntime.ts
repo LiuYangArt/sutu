@@ -1,5 +1,6 @@
 import { useCallback, type MutableRefObject, type RefObject } from 'react';
 import type { LayerRenderer } from '@/utils/layerRenderer';
+import { useHistoryStore } from '@/stores/history';
 import type {
   GpuCanvasRenderer,
   GpuRenderableLayer,
@@ -181,6 +182,9 @@ export function useCanvasGpuStrokeRuntime({
           ? {
               historyEntryId,
               historyStore,
+              onHistoryEntriesEvicted: (entryIds: readonly string[]) => {
+                useHistoryStore.getState().removeEntriesById(entryIds);
+              },
             }
           : undefined;
       let result: GpuStrokeCommitResult;

@@ -38,6 +38,7 @@ describe('GpuStrokeCommitCoordinator', () => {
     const gpuRenderer = {
       commitStroke,
       readbackTilesToLayer,
+      getTilesForRect: vi.fn(() => [{ x: 0, y: 0 }]),
     } as unknown as GpuCanvasRenderer;
 
     const prepareQueue: GpuStrokePrepareResult[] = [
@@ -151,6 +152,7 @@ describe('GpuStrokeCommitCoordinator', () => {
     const gpuRenderer = {
       commitStroke,
       readbackTilesToLayer,
+      getTilesForRect: vi.fn(() => [{ x: 0, y: 0 }]),
     } as unknown as GpuCanvasRenderer;
 
     const prepareStrokeEndGpu = vi.fn(async () => makeScratchPrepareResult());
@@ -160,6 +162,10 @@ describe('GpuStrokeCommitCoordinator', () => {
     );
     const historyStore = {
       finalizeStroke: vi.fn(),
+      getBytesPerTileSnapshot: vi.fn(() => 1024),
+      evictOldestCommittedUntilFits: vi.fn(() => ['history-old']),
+      getUsedBytes: vi.fn(() => 0),
+      getBudgetBytes: vi.fn(() => 4096),
     } as unknown as GpuStrokeHistoryStore;
 
     const coordinator = new GpuStrokeCommitCoordinator({
@@ -170,9 +176,11 @@ describe('GpuStrokeCommitCoordinator', () => {
     });
     coordinator.setReadbackMode('disabled');
 
+    const onHistoryEntriesEvicted = vi.fn();
     const result = await coordinator.commit('layer-1', {
       historyEntryId: 'history-entry-1',
       historyStore,
+      onHistoryEntriesEvicted,
     });
 
     expect(result.committed).toBe(true);
@@ -185,6 +193,8 @@ describe('GpuStrokeCommitCoordinator', () => {
         },
       })
     );
+    expect(historyStore.evictOldestCommittedUntilFits).toHaveBeenCalledWith(2048);
+    expect(onHistoryEntriesEvicted).toHaveBeenCalledWith(['history-old']);
     expect(historyStore.finalizeStroke).toHaveBeenCalledWith('history-entry-1');
   });
 });

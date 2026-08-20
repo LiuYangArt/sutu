@@ -42,6 +42,25 @@ import {
   type UseSelectionHandlerProps,
 } from './selectionHandlerTypes';
 
+export async function waitForSelectionMaskBuild(selectionMaskBuildId: number): Promise<void> {
+  const initialState = useSelectionStore.getState();
+  if (
+    initialState.selectionMaskBuildId !== selectionMaskBuildId ||
+    !initialState.selectionMaskPending
+  ) {
+    return;
+  }
+
+  await new Promise<void>((resolve) => {
+    const unsubscribe = useSelectionStore.subscribe((state) => {
+      if (state.selectionMaskBuildId !== selectionMaskBuildId || !state.selectionMaskPending) {
+        unsubscribe();
+        resolve();
+      }
+    });
+  });
+}
+
 export function useSelectionHandler({
   currentTool,
   splineHoldDurationMs = DEFAULT_SPLINE_HOLD_DURATION_MS,
@@ -163,53 +182,19 @@ export function useSelectionHandler({
     selectionHistoryBeforeRef.current = null;
   }, []);
 
-  const waitForSelectionCommitSettled = useCallback(
-    async (selectionMaskBuildId: number): Promise<void> => {
-      const initialState = useSelectionStore.getState();
-      if (
-        initialState.selectionMaskBuildId !== selectionMaskBuildId ||
-        !initialState.selectionMaskPending
-      ) {
-        return;
-      }
-
-      await new Promise<void>((resolve) => {
-        let done = false;
-        let timeoutId: ReturnType<typeof setTimeout> | null = null;
-        const finish = () => {
-          if (done) return;
-          done = true;
-          if (timeoutId !== null) {
-            clearTimeout(timeoutId);
-          }
-          unsubscribe();
-          resolve();
-        };
-
-        const unsubscribe = useSelectionStore.subscribe((state) => {
-          if (state.selectionMaskBuildId < selectionMaskBuildId) {
-            return;
-          }
-          if (!state.selectionMaskPending) {
-            finish();
-          }
-        });
-
-        timeoutId = setTimeout(finish, 2000);
-      });
-    },
-    []
-  );
-
   const finalizeCommittedCreationMutation = useCallback(
     async (
       before: SelectionSnapshot,
       mode: SelectionMode,
       selectionMaskBuildId: number
     ): Promise<void> => {
-      await waitForSelectionCommitSettled(selectionMaskBuildId);
+      await waitForSelectionMaskBuild(selectionMaskBuildId);
 
-      const after = useSelectionStore.getState().createSnapshot();
+      const settledState = useSelectionStore.getState();
+      if (settledState.selectionMaskBuildId !== selectionMaskBuildId) {
+        return;
+      }
+      const after = settledState.createSnapshot();
       if (!didSelectionChange(before, after)) {
         return;
       }
@@ -230,7 +215,7 @@ export function useSelectionHandler({
 
       useHistoryStore.getState().pushSelection(before);
     },
-    [onSelectionCommitted, waitForSelectionCommitSettled]
+    [onSelectionCommitted]
   );
 
   const commitSelectionCreationPath = useCallback(

@@ -61,6 +61,7 @@ export interface LassoTextureStrokeSessionCallbacks {
   update: (payload: LassoTextureSessionPathPayload) => void;
   finish: (payload: LassoTextureSessionPathPayload) => Promise<boolean>;
   cancel: (payload: LassoTextureSessionCancelledPayload) => void;
+  isBusy: () => boolean;
 }
 
 type SessionStatus = 'starting' | 'active' | 'finishing' | 'cancelled' | 'finished';
@@ -459,5 +460,7 @@ export function useLassoTextureStrokeSession(
     [terminateSession]
   );
 
-  return { start, update, finish, cancel };
+  const isBusy = useCallback((): boolean => sessionRef.current !== null, []);
+
+  return { start, update, finish, cancel, isBusy };
 }

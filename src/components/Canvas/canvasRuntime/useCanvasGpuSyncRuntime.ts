@@ -712,7 +712,7 @@ export function useCanvasGpuSyncRuntime({
   const beginGpuStrokeHistory = useCallback(
     async (
       layerId: string,
-      options: { expectedBytes?: number; forceCpu?: boolean; evictOldestToFit?: boolean } = {}
+      options: { expectedBytes?: number; forceCpu?: boolean } = {}
     ): Promise<{ entryId: string; snapshotMode: 'cpu' | 'gpu' } | null> => {
       if (!gpuHistoryEnabled) {
         clearPendingGpuHistoryEntry();
@@ -725,20 +725,26 @@ export function useCanvasGpuSyncRuntime({
       }
       const entryId = createHistoryEntryId();
       const expectedBytes = Math.max(0, Math.floor(options.expectedBytes ?? 0));
-      const statsBeforeHistory = historyStore.getStats();
-      if (!options.forceCpu && options.evictOldestToFit && expectedBytes > 0) {
-        const evictedEntryIds = historyStore.evictOldestCommittedUntilFits(expectedBytes);
+      const beginOptions = { ...options };
+      if (!options.forceCpu) {
+        const bytesToReserve = Math.max(expectedBytes, historyStore.getBytesPerTileSnapshot() * 2);
+        const evictedEntryIds = historyStore.evictOldestCommittedUntilFits(bytesToReserve);
         useHistoryStore.getState().removeEntriesById(evictedEntryIds);
+        if (expectedBytes === 0) {
+          beginOptions.expectedBytes = historyStore.getBytesPerTileSnapshot() * 2;
+        }
       }
-      const snapshotMode = historyStore.beginStroke(entryId, layerId, options);
+      const statsBeforeHistory = historyStore.getStats();
+      const snapshotMode = historyStore.beginStroke(entryId, layerId, beginOptions);
       pendingGpuHistoryEntryIdRef.current = snapshotMode === 'gpu' ? entryId : null;
       if (snapshotMode !== 'gpu') {
         console.warn(
-          '[GPU History] GPU history budget reached; using CPU history for subsequent strokes',
+          '[GPU History] GPU snapshot unavailable; using CPU history for this operation',
           {
             layerId,
             entryId,
             expectedBytes,
+            forceCpu: beginOptions.forceCpu === true,
             stats: statsBeforeHistory,
           }
         );

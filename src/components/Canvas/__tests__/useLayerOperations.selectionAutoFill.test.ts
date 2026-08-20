@@ -103,7 +103,7 @@ describe('useLayerOperations.applySelectionAutoFillToActiveLayer', () => {
     await act(async () => result.current.captureBeforeImage());
 
     expect(beginGpuStrokeHistory).toHaveBeenCalledWith(layer.id, {
-      expectedBytes: 8 * 1024 * 1024,
+      expectedBytes: 0,
     });
     expect(getLayerImageData).not.toHaveBeenCalled();
   });

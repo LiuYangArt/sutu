@@ -42,6 +42,7 @@ export interface GpuStrokeCommitCoordinatorOptions {
 export interface GpuStrokeCommitOptions {
   historyEntryId?: string | null;
   historyStore?: GpuStrokeHistoryStore | null;
+  onHistoryEntriesEvicted?: (entryIds: readonly string[]) => void;
 }
 
 interface GpuCommitMetricsAccumulatorState {
@@ -182,6 +183,18 @@ export class GpuStrokeCommitCoordinator {
         this.clearScratchGpu();
         console.warn('[GpuStrokeCommitCoordinator] Missing target layer', { layerId });
         return this.createEarlyExitResult(prepareMs, prepareResult.dirtyRect);
+      }
+
+      if (historyStore && historyEntryId) {
+        const expectedBytes =
+          this.gpuRenderer.getTilesForRect(prepareResult.dirtyRect).length *
+          historyStore.getBytesPerTileSnapshot() *
+          2;
+        const evictedEntryIds = historyStore.evictOldestCommittedUntilFits(expectedBytes);
+        options.onHistoryEntriesEvicted?.(evictedEntryIds);
+        if (historyStore.getUsedBytes() + expectedBytes > historyStore.getBudgetBytes()) {
+          throw new Error('GPU history budget cannot fit this stroke');
+        }
       }
 
       const commitStart = performance.now();

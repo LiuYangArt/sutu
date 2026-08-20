@@ -731,8 +731,7 @@ export function Canvas() {
       });
       await prewarmLassoTexture(TOOL_TEXTURES[textureLassoTextureId]);
     },
-    capture: async () =>
-      captureBeforeImage(true, false, 'stroke', getGpuDirtyRect() ?? undefined, true),
+    capture: async () => captureBeforeImage(true, false, 'stroke', getGpuDirtyRect() ?? undefined),
     begin: async () => beginBrushStroke(100, 0),
     render: (context) => {
       const locked = lassoTextureSettingsBySessionRef.current.get(context.sessionId);
@@ -779,6 +778,7 @@ export function Canvas() {
       updated: lassoTextureLifecycle.update,
       finished: lassoTextureLifecycle.finish,
       cancelled: lassoTextureLifecycle.cancel,
+      isBusy: lassoTextureLifecycle.isBusy,
     },
   });
   // prettier-ignore

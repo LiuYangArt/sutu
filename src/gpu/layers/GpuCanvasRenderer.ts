@@ -2114,7 +2114,7 @@ export class GpuCanvasRenderer {
     });
   }
 
-  private getTilesForRect(rect: Rect): TileCoord[] {
+  getTilesForRect(rect: Rect): TileCoord[] {
     return getTileCoordsForRect({
       rect,
       tileSize: this.tileSize,

@@ -56,7 +56,8 @@ export function useTextureLassoHandler({
         currentTool !== 'texture-lasso' ||
         event.button !== 0 ||
         !activeLayerId ||
-        !canDrawOnActiveLayer
+        !canDrawOnActiveLayer ||
+        lifecycleRef.current.isBusy?.()
       ) {
         return false;
       }

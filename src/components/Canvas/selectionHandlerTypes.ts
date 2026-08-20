@@ -38,6 +38,7 @@ export interface LassoTextureLifecycleCallbacks {
   updated: (payload: LassoTextureSessionPathPayload) => void;
   finished: (payload: LassoTextureSessionPathPayload) => boolean | Promise<boolean>;
   cancelled: (payload: LassoTextureSessionCancelledPayload) => void;
+  isBusy?: () => boolean;
 }
 
 export interface UseSelectionHandlerProps {

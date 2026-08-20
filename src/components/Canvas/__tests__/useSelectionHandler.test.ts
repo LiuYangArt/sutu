@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
-import { useSelectionHandler } from '../useSelectionHandler';
+import { useSelectionHandler, waitForSelectionMaskBuild } from '../useSelectionHandler';
 import { useDocumentStore } from '@/stores/document';
 import { useHistoryStore } from '@/stores/history';
 import { useSelectionStore } from '@/stores/selection';
@@ -57,6 +57,33 @@ function resetTestTimers(): void {
   vi.clearAllTimers();
   vi.useRealTimers();
 }
+
+describe('waitForSelectionMaskBuild', () => {
+  it('waits for the requested build without a fixed timeout', async () => {
+    vi.useFakeTimers();
+    useSelectionStore.setState({
+      selectionMaskBuildId: 42,
+      selectionMaskPending: true,
+    });
+
+    let settled = false;
+    const waiting = waitForSelectionMaskBuild(42).then(() => {
+      settled = true;
+    });
+
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(settled).toBe(false);
+
+    act(() => {
+      useSelectionStore.setState({
+        selectionMaskBuildId: 42,
+        selectionMaskPending: false,
+      });
+    });
+    await waiting;
+    expect(settled).toBe(true);
+  });
+});
 
 describe('useSelectionHandler', () => {
   beforeEach(() => {
