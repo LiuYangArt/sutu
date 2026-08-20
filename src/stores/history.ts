@@ -207,6 +207,7 @@ interface HistoryState {
   redo: () => HistoryEntry | null;
   canUndo: () => boolean;
   canRedo: () => boolean;
+  removeEntriesById: (entryIds: readonly string[]) => void;
   clear: () => void;
 }
 
@@ -524,6 +525,17 @@ export const useHistoryStore = create<HistoryState>((set, get) => {
 
     canUndo: () => get().undoStack.length > 0,
     canRedo: () => get().redoStack.length > 0,
+
+    removeEntriesById: (entryIds) => {
+      if (entryIds.length === 0) return;
+      const ids = new Set(entryIds);
+      const keepEntry = (entry: HistoryEntry): boolean =>
+        (entry.type !== 'stroke' && entry.type !== 'transform') || !ids.has(entry.entryId);
+      set((state) => ({
+        undoStack: state.undoStack.filter(keepEntry),
+        redoStack: state.redoStack.filter(keepEntry),
+      }));
+    },
 
     clear: () => {
       set({ undoStack: [], redoStack: [] });

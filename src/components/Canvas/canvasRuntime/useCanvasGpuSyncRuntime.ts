@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, type MutableRefObject, type RefObject } from 'react';
-import { createHistoryEntryId } from '@/stores/history';
+import { useCallback, useEffect, type MutableRefObject, type RefObject } from 'react';
+import { createHistoryEntryId, useHistoryStore } from '@/stores/history';
 import { floatingEditSessionStore } from '../floatingEdit/public';
 import { useDocumentStore, type Layer } from '@/stores/document';
 import type { LayerRenderer, LayerMovePreview } from '@/utils/layerRenderer';
@@ -138,7 +138,6 @@ export function useCanvasGpuSyncRuntime({
   getGpuRenderScale,
   clearPendingGpuHistoryEntry,
 }: UseCanvasGpuSyncRuntimeParams) {
-  const gpuHistoryCpuFallbackLoggedRef = useRef(false);
   const requestRender = useCallback(() => {
     needsRenderRef.current = true;
   }, [needsRenderRef]);
@@ -713,7 +712,7 @@ export function useCanvasGpuSyncRuntime({
   const beginGpuStrokeHistory = useCallback(
     async (
       layerId: string,
-      options: { expectedBytes?: number; forceCpu?: boolean } = {}
+      options: { expectedBytes?: number; forceCpu?: boolean; evictOldestToFit?: boolean } = {}
     ): Promise<{ entryId: string; snapshotMode: 'cpu' | 'gpu' } | null> => {
       if (!gpuHistoryEnabled) {
         clearPendingGpuHistoryEntry();
@@ -727,10 +726,13 @@ export function useCanvasGpuSyncRuntime({
       const entryId = createHistoryEntryId();
       const expectedBytes = Math.max(0, Math.floor(options.expectedBytes ?? 0));
       const statsBeforeHistory = historyStore.getStats();
+      if (!options.forceCpu && options.evictOldestToFit && expectedBytes > 0) {
+        const evictedEntryIds = historyStore.evictOldestCommittedUntilFits(expectedBytes);
+        useHistoryStore.getState().removeEntriesById(evictedEntryIds);
+      }
       const snapshotMode = historyStore.beginStroke(entryId, layerId, options);
       pendingGpuHistoryEntryIdRef.current = snapshotMode === 'gpu' ? entryId : null;
-      if (snapshotMode !== 'gpu' && !gpuHistoryCpuFallbackLoggedRef.current) {
-        gpuHistoryCpuFallbackLoggedRef.current = true;
+      if (snapshotMode !== 'gpu') {
         console.warn(
           '[GPU History] GPU history budget reached; using CPU history for subsequent strokes',
           {
@@ -748,7 +750,6 @@ export function useCanvasGpuSyncRuntime({
       gpuHistoryEnabled,
       gpuStrokeHistoryStoreRef,
       pendingGpuHistoryEntryIdRef,
-      gpuHistoryCpuFallbackLoggedRef,
     ]
   );
 

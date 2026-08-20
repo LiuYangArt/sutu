@@ -40,6 +40,7 @@ export interface UseLassoTextureStrokeSessionParams {
   begin: (context: LassoTextureSessionContext) => void | Promise<void>;
   render: (context: LassoTextureRenderContext) => void;
   renderGpuFrame: (context: LassoTextureRenderContext) => void;
+  waitForRenderWork: (context: LassoTextureRenderContext) => Promise<void>;
   commit: (
     context: LassoTextureSessionContext
   ) => LassoTextureCommitResult | Promise<LassoTextureCommitResult>;
@@ -72,6 +73,7 @@ interface LiveSession extends LassoTextureSessionContext {
   renderedVersion: number;
   frameIndex: number;
   rafId: number | null;
+  renderWorkPromise: Promise<boolean> | null;
   cleanupDone: boolean;
   readyPromise: Promise<boolean>;
   finishPromise: Promise<boolean> | null;
@@ -79,24 +81,6 @@ interface LiveSession extends LassoTextureSessionContext {
 
 function clonePath(path: readonly SelectionPoint[]): SelectionPoint[] {
   return path.map((point) => ({ ...point }));
-}
-
-function pathsEqual(left: readonly SelectionPoint[], right: readonly SelectionPoint[]): boolean {
-  if (left.length !== right.length) return false;
-  for (let index = 0; index < left.length; index += 1) {
-    const leftPoint = left[index];
-    const rightPoint = right[index];
-    if (
-      !leftPoint ||
-      !rightPoint ||
-      leftPoint.x !== rightPoint.x ||
-      leftPoint.y !== rightPoint.y ||
-      leftPoint.type !== rightPoint.type
-    ) {
-      return false;
-    }
-  }
-  return true;
 }
 
 function identityMatches(
@@ -204,24 +188,23 @@ export function useLassoTextureStrokeSession(
     [cleanupSession]
   );
 
-  const setLatestPath = useCallback(
-    (session: LiveSession, path: readonly SelectionPoint[]): void => {
-      if (pathsEqual(session.latestPath, path)) return;
-      session.latestPath = clonePath(path);
-      session.latestVersion += 1;
-    },
-    []
-  );
+  const setLatestPath = useCallback((session: LiveSession, path: SelectionPoint[]): void => {
+    session.latestPath = path;
+    session.latestVersion += 1;
+  }, []);
 
   const renderLatest = useCallback(
     (session: LiveSession): boolean => {
       if (!isCurrent(session) || session.latestPath.length < 3) return false;
-      if (session.renderedVersion === session.latestVersion) return false;
+      if (session.renderedVersion === session.latestVersion || session.renderWorkPromise)
+        return false;
 
       const context = createRenderContext(session, session.latestPath);
+      let renderWork: Promise<void>;
       try {
         callbacksRef.current.render(context);
         callbacksRef.current.renderGpuFrame(context);
+        renderWork = callbacksRef.current.waitForRenderWork(context);
       } catch (error) {
         reportError(error, 'render', session);
         terminateSession(session, true);
@@ -229,6 +212,19 @@ export function useLassoTextureStrokeSession(
       }
       session.renderedVersion = session.latestVersion;
       session.frameIndex += 1;
+      const trackedWork = renderWork
+        .then(() => true)
+        .catch((error: unknown) => {
+          reportError(error, 'render', session);
+          if (isCurrent(session)) terminateSession(session, true);
+          return false;
+        })
+        .finally(() => {
+          if (session.renderWorkPromise === trackedWork) {
+            session.renderWorkPromise = null;
+          }
+        });
+      session.renderWorkPromise = trackedWork;
       return true;
     },
     [isCurrent, reportError, terminateSession]
@@ -238,16 +234,28 @@ export function useLassoTextureStrokeSession(
     (session: LiveSession): void => {
       if (!isCurrent(session) || session.status !== 'active' || session.latestPath.length < 3)
         return;
-      if (session.renderedVersion === session.latestVersion || session.rafId !== null) return;
+      if (
+        session.renderedVersion === session.latestVersion ||
+        session.rafId !== null ||
+        session.renderWorkPromise
+      ) {
+        return;
+      }
       session.rafId = requestAnimationFrame(() => {
         session.rafId = null;
         renderLatest(session);
-        if (
-          isCurrent(session) &&
-          session.status === 'active' &&
-          session.renderedVersion !== session.latestVersion
-        ) {
-          scheduleLatest(session);
+        const pendingWork = session.renderWorkPromise;
+        if (pendingWork) {
+          void pendingWork.then((completed) => {
+            if (
+              completed &&
+              isCurrent(session) &&
+              session.status === 'active' &&
+              session.renderedVersion !== session.latestVersion
+            ) {
+              scheduleLatest(session);
+            }
+          });
         }
       });
     },
@@ -265,18 +273,6 @@ export function useLassoTextureStrokeSession(
         return false;
       }
       if (!isCurrent(session)) return false;
-
-      try {
-        await callbacksRef.current.capture(session);
-      } catch (error) {
-        reportError(error, 'capture', session);
-        if (isCurrent(session)) terminateSession(session, true);
-        return false;
-      }
-      if (!isCurrent(session)) {
-        callSafely('discard', session, callbacksRef.current.discard);
-        return false;
-      }
 
       try {
         await callbacksRef.current.begin(session);
@@ -325,6 +321,7 @@ export function useLassoTextureStrokeSession(
         renderedVersion: 0,
         frameIndex: 0,
         rafId: null,
+        renderWorkPromise: null,
         cleanupDone: false,
         readyPromise: Promise.resolve(false),
         finishPromise: null,
@@ -377,7 +374,20 @@ export function useLassoTextureStrokeSession(
           return false;
         }
 
+        const pendingWork = session.renderWorkPromise;
+        if (pendingWork && !(await pendingWork)) return false;
         if (session.renderedVersion !== session.latestVersion && !renderLatest(session)) {
+          return false;
+        }
+        const finalWork = session.renderWorkPromise;
+        if (finalWork && !(await finalWork)) return false;
+        if (!isCurrent(session)) return false;
+
+        try {
+          await callbacksRef.current.capture(session);
+        } catch (error) {
+          reportError(error, 'capture', session);
+          terminateSession(session, true);
           return false;
         }
         if (!isCurrent(session)) return false;
@@ -396,6 +406,7 @@ export function useLassoTextureStrokeSession(
           return false;
         }
         if (!result.committed) {
+          reportError(new Error('Lasso Texture GPU commit produced no output'), 'commit', session);
           terminateSession(session, true);
           return false;
         }

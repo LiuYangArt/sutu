@@ -77,6 +77,37 @@ describe('useLayerOperations.applySelectionAutoFillToActiveLayer', () => {
     } as any);
   });
 
+  it('does not read the full layer when GPU history capture succeeds', async () => {
+    const layer = createLayer('layer_gpu_history');
+    const getLayerImageData = vi.fn(() => createBlankImageData(1024, 1024));
+    const beginGpuStrokeHistory = vi.fn(async () => ({
+      entryId: 'gpu-history-entry',
+      snapshotMode: 'gpu' as const,
+    }));
+    const { result } = renderHook(() =>
+      useLayerOperations({
+        layerRendererRef: {
+          current: { getLayerImageData } as unknown as LayerRenderer,
+        },
+        activeLayerId: layer.id,
+        layers: [layer],
+        width: 1024,
+        height: 1024,
+        compositeAndRender: vi.fn(),
+        markLayerDirty: vi.fn(),
+        gpuHistoryEnabled: true,
+        beginGpuStrokeHistory,
+      })
+    );
+
+    await act(async () => result.current.captureBeforeImage());
+
+    expect(beginGpuStrokeHistory).toHaveBeenCalledWith(layer.id, {
+      expectedBytes: 8 * 1024 * 1024,
+    });
+    expect(getLayerImageData).not.toHaveBeenCalled();
+  });
+
   it('writes stroke history with selection snapshots when auto fill succeeds', async () => {
     const layer = createLayer('layer_auto_fill');
     useDocumentStore.setState({

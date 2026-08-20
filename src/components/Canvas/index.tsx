@@ -85,6 +85,7 @@ import { useCanvasStrokeLifecycleEffects } from './canvasRuntime/useCanvasStroke
 import { toCursorBrushTexture } from './canvasRuntime/cursorBrushTexture';
 import { useCanvasLocalEditHistory } from './canvasRuntime/useCanvasLocalEditHistory';
 import { useLassoTextureStrokeSession } from './lassoTexture/useLassoTextureStrokeSession';
+import { waitForLassoTextureGpuWork } from './lassoTexture/waitForLassoTextureGpuWork';
 import { useTextureLassoHandler } from './useTextureLassoHandler';
 import { TOOL_TEXTURES, type ToolTextureId } from '@/stores/toolTextures';
 import { useFileStore } from '@/stores/file';
@@ -248,6 +249,8 @@ export function Canvas() {
     getScratchHandle,
     prepareStrokeEndGpu,
     clearScratchGpu,
+
+    getGpuDirtyRect,
     getGpuRenderScale,
     getGpuDiagnosticsSnapshot,
     resetGpuDiagnostics,
@@ -728,7 +731,8 @@ export function Canvas() {
       });
       await prewarmLassoTexture(TOOL_TEXTURES[textureLassoTextureId]);
     },
-    capture: async () => captureBeforeImage(),
+    capture: async () =>
+      captureBeforeImage(true, false, 'stroke', getGpuDirtyRect() ?? undefined, true),
     begin: async () => beginBrushStroke(100, 0),
     render: (context) => {
       const locked = lassoTextureSettingsBySessionRef.current.get(context.sessionId);
@@ -744,6 +748,7 @@ export function Canvas() {
       });
     },
     renderGpuFrame: () => renderGpuFrame(true),
+    waitForRenderWork: waitForLassoTextureGpuWork,
     commit: (context) => commitStrokeGpu(context.layerId),
     abort: (context) => {
       lassoTextureSettingsBySessionRef.current.delete(context.sessionId);

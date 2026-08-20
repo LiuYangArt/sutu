@@ -77,6 +77,7 @@ function createParams(
     begin: vi.fn(),
     render: vi.fn(),
     renderGpuFrame: vi.fn(),
+    waitForRenderWork: vi.fn(async () => undefined),
     commit: vi.fn(() => ({ committed: true })),
     abort: vi.fn(),
     discard: vi.fn(),
@@ -137,7 +138,7 @@ describe('useLassoTextureStrokeSession', () => {
     prewarm.resolve();
     await flushAsyncWork();
 
-    expect(params.capture).toHaveBeenCalledOnce();
+    expect(params.capture).not.toHaveBeenCalled();
     expect(params.begin).toHaveBeenCalledOnce();
     expect(frames.size).toBe(1);
 
@@ -177,10 +178,12 @@ describe('useLassoTextureStrokeSession', () => {
     });
     await flushAsyncWork();
 
-    const firstFrame = [...frames.values()][0];
+    const [firstFrameId, firstFrame] = [...frames.entries()][0] ?? [];
     expect(firstFrame).toBeDefined();
+    if (firstFrameId !== undefined) frames.delete(firstFrameId);
     act(() => firstFrame?.(16));
     expect(params.render).toHaveBeenNthCalledWith(1, expect.objectContaining({ path: pathA }));
+    await flushAsyncWork();
 
     act(() => result.current.update(pathPayload(pathB)));
     const secondFrame = [...frames.values()][0];
@@ -189,6 +192,57 @@ describe('useLassoTextureStrokeSession', () => {
 
     expect(params.render).toHaveBeenNthCalledWith(2, expect.objectContaining({ path: pathB }));
     expect(params.renderGpuFrame).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps at most one GPU frame in flight and renders only the latest queued path', async () => {
+    const gpuWork = deferred<void>();
+    const params = createParams({ waitForRenderWork: vi.fn(() => gpuWork.promise) });
+    const { result } = renderHook(() => useLassoTextureStrokeSession(params));
+
+    act(() => {
+      result.current.start(started());
+      result.current.update(pathPayload(pathA));
+    });
+    await flushAsyncWork();
+
+    const [firstFrameId, firstFrame] = [...frames.entries()][0] ?? [];
+    expect(firstFrame).toBeDefined();
+    if (firstFrameId !== undefined) frames.delete(firstFrameId);
+    act(() => firstFrame?.(16));
+    expect(params.render).toHaveBeenCalledOnce();
+
+    act(() => {
+      result.current.update(pathPayload(pathB));
+      result.current.update(pathPayload(pathC));
+    });
+    expect(frames.size).toBe(0);
+    expect(params.render).toHaveBeenCalledOnce();
+
+    gpuWork.resolve();
+    await flushAsyncWork();
+    expect(frames.size).toBe(1);
+
+    const latestFrame = [...frames.values()][0];
+    act(() => latestFrame?.(32));
+    expect(params.render).toHaveBeenCalledTimes(2);
+    expect(params.render).toHaveBeenLastCalledWith(expect.objectContaining({ path: pathC }));
+  });
+
+  it('reports an uncommitted GPU result instead of silently discarding it', async () => {
+    const params = createParams({ commit: vi.fn(() => ({ committed: false })) });
+    const { result } = renderHook(() => useLassoTextureStrokeSession(params));
+
+    act(() => result.current.start(started()));
+    await flushAsyncWork();
+
+    await expect(result.current.finish(pathPayload(pathC))).resolves.toBe(false);
+    expect(params.onError).toHaveBeenCalledWith(
+      expect.objectContaining({ message: 'Lasso Texture GPU commit produced no output' }),
+      'commit',
+      expect.objectContaining({ sessionId: 1 })
+    );
+    expect(params.abort).toHaveBeenCalledOnce();
+    expect(params.discard).toHaveBeenCalledOnce();
   });
 
   it('drains the final path once and shares duplicate finish work', async () => {
@@ -216,6 +270,7 @@ describe('useLassoTextureStrokeSession', () => {
     expect(params.render).toHaveBeenCalledOnce();
     expect(params.render).toHaveBeenCalledWith(expect.objectContaining({ path: pathC }));
     expect(params.renderGpuFrame).toHaveBeenCalledOnce();
+    expect(params.capture).toHaveBeenCalledOnce();
     expect(params.commit).toHaveBeenCalledOnce();
 
     commit.resolve({ committed: true });

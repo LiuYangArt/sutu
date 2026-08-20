@@ -102,6 +102,32 @@ describe('GpuStrokeHistoryStore', () => {
     expect(textures[1]?.destroy).toHaveBeenCalledTimes(1);
   });
 
+  it('evicts the oldest committed GPU entries before admitting new history work', () => {
+    ensureGpuTextureUsageGlobal();
+    const { device, textures } = createMockDevice();
+    const encoder = createMockEncoder();
+    const layerTexture = createMockTexture() as unknown as GPUTexture;
+    const store = new GpuStrokeHistoryStore({
+      device,
+      tileSize: 16,
+      layerFormat: 'rgba8unorm',
+      budgetBytes: 2048,
+    });
+
+    for (const entryId of ['entry-oldest', 'entry-newer']) {
+      expect(store.beginStroke(entryId, 'layer-1')).toBe('gpu');
+      store.captureBeforeTile(entryId, encoder, 'layer-1', { x: 0, y: 0 }, layerTexture);
+      store.finalizeStroke(entryId);
+    }
+
+    expect(store.getStats().usedBytes).toBe(2048);
+    expect(store.evictOldestCommittedUntilFits(1024)).toEqual(['entry-oldest']);
+    expect(store.apply('entry-oldest', 'undo')).toBeNull();
+    expect(store.apply('entry-newer', 'undo')).not.toBeNull();
+    expect(store.getStats().usedBytes).toBe(1024);
+    expect(textures[0]?.destroy).toHaveBeenCalledOnce();
+  });
+
   it('releases consumed floating destination snapshots so used bytes stay bounded', () => {
     ensureGpuTextureUsageGlobal();
     const { device, textures } = createMockDevice();

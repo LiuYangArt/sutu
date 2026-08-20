@@ -143,6 +143,22 @@ export class GpuStrokeHistoryStore {
     return this.bytesPerTileSnapshot;
   }
 
+  evictOldestCommittedUntilFits(expectedBytes: number): string[] {
+    const requiredBytes = Math.max(0, Math.floor(expectedBytes));
+    const evictedEntryIds: string[] = [];
+    while (requiredBytes <= this.budgetBytes && this.usedBytes + requiredBytes > this.budgetBytes) {
+      const oldest = this.committedEntries.entries().next().value as
+        | [string, CommittedStrokeEntry]
+        | undefined;
+      if (!oldest) break;
+      const [entryId, entry] = oldest;
+      this.committedEntries.delete(entryId);
+      this.destroyTilePairs(entry.tiles);
+      evictedEntryIds.push(entryId);
+    }
+    return evictedEntryIds;
+  }
+
   beginStroke(
     entryId: string,
     layerId: string,

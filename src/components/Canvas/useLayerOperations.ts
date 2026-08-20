@@ -25,6 +25,22 @@ import { useLayerAssetOperations } from './layerOperations/useLayerAssetOperatio
 import { useLayerHistoryNavigation } from './layerOperations/useLayerHistoryNavigation';
 import { useLayerStackOperations } from './layerOperations/useLayerStackOperations';
 import { GPU_TILE_SIZE } from './canvasRuntime/shared';
+import type { Rect } from '@/utils/strokeBuffer';
+
+function resolveGpuHistoryExpectedBytes(
+  dirtyRect: Rect | undefined,
+  width: number,
+  height: number
+): number {
+  const left = dirtyRect ? Math.max(0, Math.floor(dirtyRect.left)) : 0;
+  const top = dirtyRect ? Math.max(0, Math.floor(dirtyRect.top)) : 0;
+  const right = dirtyRect ? Math.min(width, Math.ceil(dirtyRect.right)) : width;
+  const bottom = dirtyRect ? Math.min(height, Math.ceil(dirtyRect.bottom)) : height;
+  if (right <= left || bottom <= top) return 0;
+  const tileColumns = Math.ceil(right / GPU_TILE_SIZE) - Math.floor(left / GPU_TILE_SIZE);
+  const tileRows = Math.ceil(bottom / GPU_TILE_SIZE) - Math.floor(top / GPU_TILE_SIZE);
+  return tileColumns * tileRows * 2 * GPU_TILE_SIZE * GPU_TILE_SIZE * 4;
+}
 
 export type {
   ApplyGpuSelectionFillToActiveLayerParams,
@@ -104,25 +120,20 @@ export function useLayerOperations({
     async (
       preferGpuHistory = true,
       captureCpuBackupForGpu = false,
-      cpuEntryIdPrefix = 'stroke'
+      cpuEntryIdPrefix = 'stroke',
+      dirtyRect?: Rect,
+      evictOldestToFit = false
     ): Promise<void> => {
       const renderer = layerRendererRef.current;
       if (!renderer || !activeLayerId) return;
 
-      const cpuFallbackBeforeImage = renderer.getLayerImageData(activeLayerId);
-      const expectedBytes = cpuFallbackBeforeImage
-        ? Math.ceil(
-            (cpuFallbackBeforeImage.width * cpuFallbackBeforeImage.height * 4) /
-              (GPU_TILE_SIZE * GPU_TILE_SIZE * 4)
-          ) *
-          2 *
-          GPU_TILE_SIZE *
-          GPU_TILE_SIZE *
-          4
-        : undefined;
+      const expectedBytes = resolveGpuHistoryExpectedBytes(dirtyRect, width, height);
       const gpuEntry =
         preferGpuHistory && gpuHistoryEnabled && beginGpuStrokeHistory
-          ? await beginGpuStrokeHistory(activeLayerId, { expectedBytes })
+          ? await beginGpuStrokeHistory(activeLayerId, {
+              expectedBytes,
+              ...(evictOldestToFit ? { evictOldestToFit: true } : {}),
+            })
           : null;
       if (gpuEntry?.snapshotMode === 'gpu') {
         if (captureCpuBackupForGpu) {
@@ -152,7 +163,7 @@ export function useLayerOperations({
 
       await syncGpuLayerForHistory?.(activeLayerId);
 
-      const imageData = cpuFallbackBeforeImage ?? renderer.getLayerImageData(activeLayerId);
+      const imageData = renderer.getLayerImageData(activeLayerId);
       if (imageData) {
         beforeImageRef.current = {
           layerId: activeLayerId,
@@ -168,6 +179,8 @@ export function useLayerOperations({
       gpuHistoryEnabled,
       layerRendererRef,
       syncGpuLayerForHistory,
+      width,
+      height,
     ]
   );
 

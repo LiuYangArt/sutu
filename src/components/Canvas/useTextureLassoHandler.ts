@@ -89,7 +89,7 @@ export function useTextureLassoHandler({
         sessionId: session.sessionId,
         pointerId: session.pointerId,
         layerId: session.layerId,
-        path: clonePath(session.path),
+        path: session.path,
       });
     },
     []

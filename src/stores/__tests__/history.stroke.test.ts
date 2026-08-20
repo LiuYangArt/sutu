@@ -45,6 +45,29 @@ describe('HistoryStore - stroke entry', () => {
     expect(entry.beforeImage).toBeUndefined();
   });
 
+  it('removes evicted GPU entries from both history stacks', () => {
+    const store = useHistoryStore.getState();
+    store.pushStroke({
+      layerId: 'layer_a',
+      entryId: 'gpu-entry-old',
+      snapshotMode: 'gpu',
+    });
+    store.pushStroke({
+      layerId: 'layer_a',
+      entryId: 'gpu-entry-keep',
+      snapshotMode: 'gpu',
+    });
+    store.undo();
+
+    useHistoryStore.getState().removeEntriesById(['gpu-entry-old']);
+
+    expect(useHistoryStore.getState().undoStack).toHaveLength(0);
+    const remainingRedo = useHistoryStore.getState().redoStack[0];
+    expect(remainingRedo?.type).toBe('stroke');
+    if (!remainingRedo || remainingRedo.type !== 'stroke') return;
+    expect(remainingRedo.entryId).toBe('gpu-entry-keep');
+  });
+
   it('stores move stroke selection snapshots for undo/redo sync', () => {
     const store = useHistoryStore.getState();
     const image = new ImageData(new Uint8ClampedArray([1, 2, 3, 4]), 1, 1);
