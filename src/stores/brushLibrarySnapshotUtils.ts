@@ -37,18 +37,6 @@ export function normalizeSnapshot(snapshot: BrushLibrarySnapshot): BrushLibraryS
   };
 }
 
-export function snapshotState(snapshot: BrushLibrarySnapshot): {
-  presets: BrushLibrarySnapshot['presets'];
-  tips: BrushLibrarySnapshot['tips'];
-  groups: BrushLibrarySnapshot['groups'];
-} {
-  return {
-    presets: snapshot.presets,
-    tips: snapshot.tips,
-    groups: snapshot.groups,
-  };
-}
-
 export function buildTexturePrewarmCandidates(snapshot: BrushLibrarySnapshot): Array<{
   id: string;
   width: number;

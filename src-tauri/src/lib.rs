@@ -227,9 +227,6 @@ pub fn run() {
             build_not_found()
         })
         .invoke_handler(tauri::generate_handler![
-            commands::create_document,
-            commands::get_system_info,
-            commands::process_stroke,
             commands::init_tablet,
             commands::switch_tablet_backend,
             commands::start_tablet,
@@ -270,7 +267,6 @@ pub fn run() {
             commands::load_sutu_canvas_snapshot_transport,
             commands::touch_sutu_session,
             commands::close_sutu_session,
-            commands::detect_file_format,
             commands::delete_file_if_exists,
             commands::write_binary_file,
             commands::reveal_in_explorer,

@@ -10,8 +10,6 @@ export type {
   DabInstanceData,
   TextureDabInstanceData,
   GPUContextState,
-  FrameMetrics,
-  PerformanceSummary,
   BoundingBox,
   RenderBackend,
   IGPUStrokeAccumulator,
@@ -60,20 +58,8 @@ export {
 export { LassoTextureStrokePipeline } from './lassoStroke/LassoTextureStrokePipeline';
 export type { LassoTextureRenderSettings } from './lassoStroke/LassoTextureStrokePipeline';
 export type { LassoStrokePoint, LassoTessellationResult } from './lassoStroke/lassoTessellation';
-export { GPUProfiler, CPUTimer } from './profiler';
 export type { GpuTilingPreviewSupportResult } from './tilingPreviewLimits';
 export { evaluateGpuTilingPreviewSupport } from './tilingPreviewLimits';
-
-// Resources
-export { PingPongBuffer } from './resources/PingPongBuffer';
-export { InstanceBuffer } from './resources/InstanceBuffer';
-export { TextureInstanceBuffer } from './resources/TextureInstanceBuffer';
-export { TextureAtlas } from './resources/TextureAtlas';
-
-// Benchmarks
-export { runM0Baseline } from './benchmarks/m0Baseline';
-export { runFormatCompare } from './benchmarks/formatCompare';
-export { runTileSizeCompare } from './benchmarks/tileSizeCompare';
 
 // Layers
 export { GpuCanvasRenderer } from './layers/GpuCanvasRenderer';

@@ -34,10 +34,6 @@ interface PrimaryFlushHost {
       height: number;
     } | null;
   };
-  cpuTimer: {
-    start: () => void;
-    stop: () => number;
-  };
   currentRenderScale: number;
   currentSurfaceMode: 'plane' | 'skysphere3d';
   currentSkysphereProjection: SkysphereStrokeProjectionContext | null;
@@ -152,10 +148,6 @@ interface PrimaryFlushHost {
   wetEdgeStrength: number;
   wetEdgeHardness: number;
   dualPostPending: boolean;
-  profiler: {
-    resolveTimestamps: (encoder: GPUCommandEncoder) => Promise<unknown>;
-    recordFrame: (args: { dabCount: number; cpuTimeMs: number }) => void;
-  };
   shouldUseStrokeLevelPatternPass: () => boolean;
   applyWetEdgeToDisplay: (
     encoder: GPUCommandEncoder,
@@ -208,7 +200,6 @@ export function flushStrokeAccumulatorPrimaryBatch(
     return false;
   }
 
-  host.cpuTimer.start();
   const dabs = host.instanceBuffer.getDabsData();
   const dispatchProjective =
     host.currentSurfaceMode === 'skysphere3d' && host.currentSkysphereProjection !== null;
@@ -289,8 +280,6 @@ export function flushStrokeAccumulatorPrimaryBatch(
       setDualPostPending: (pending) => {
         host.dualPostPending = pending;
       },
-      profiler: host.profiler,
-      cpuTimer: host.cpuTimer,
       lastPrimaryBatchRect: host.lastPrimaryBatchRect,
       shouldUseStrokeLevelPatternPass: host.shouldUseStrokeLevelPatternPass,
       ...createPrimaryFlushFinalizeCallbacks(host),
@@ -323,7 +312,6 @@ export function flushStrokeAccumulatorTextureBatch(
     return false;
   }
 
-  host.cpuTimer.start();
   const dabs = host.textureInstanceBuffer.getDabsData();
   const dispatchProjective =
     host.currentSurfaceMode === 'skysphere3d' && host.currentSkysphereProjection !== null;
@@ -406,8 +394,6 @@ export function flushStrokeAccumulatorTextureBatch(
       setDualPostPending: (pending) => {
         host.dualPostPending = pending;
       },
-      profiler: host.profiler,
-      cpuTimer: host.cpuTimer,
       lastPrimaryBatchRect: host.lastPrimaryBatchRect,
       shouldUseStrokeLevelPatternPass: host.shouldUseStrokeLevelPatternPass,
       ...createPrimaryFlushFinalizeCallbacks(host),

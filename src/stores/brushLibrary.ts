@@ -39,7 +39,6 @@ import {
   normalizePreset,
   normalizeSnapshot,
   pruneWebSnapshotResources,
-  snapshotState,
 } from '@/stores/brushLibrarySnapshotUtils';
 import {
   findPresetById,
@@ -337,7 +336,9 @@ export const useBrushLibraryStore = create<BrushLibraryState>((set, get) => {
   ): void {
     const sanitizedSelection = sanitizeSelectionByTool(snapshot.presets, selection);
     const nextState: Partial<BrushLibraryState> = {
-      ...snapshotState(snapshot),
+      presets: snapshot.presets,
+      tips: snapshot.tips,
+      groups: snapshot.groups,
       selectedPresetByTool: sanitizedSelection,
       hasLoaded: true,
     };

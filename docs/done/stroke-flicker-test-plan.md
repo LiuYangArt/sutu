@@ -51,22 +51,12 @@ Phase 2.7 状态机 + 输入缓冲已解决大部分抬笔闪烁问题，但**�
 
 ## 测试入口
 
-### 方式 1：批处理入口 (推荐)
+### 方式 1：命令行入口（推荐）
 
-双击运行 `.dev/test.bat`，选择测试类型：
-
-```
-  ============================================
-       PaintBoard Test Runner
-  ============================================
-
-  [1] unit           Run unit tests (Vitest)
-  [2] e2e            Run E2E tests (Playwright)
-  [3] visual         Open GPU/CPU comparison page
-  [4] all            Run all automated tests
-  [5] e2e:flicker    Run flicker stress tests
-  [6] e2e:headed     Run E2E with browser visible
-  [0] exit           Exit
+```bash
+pnpm test
+pnpm test:e2e
+pnpm exec playwright test e2e/stroke-flicker.spec.ts --headed
 ```
 
 ### 方式 2：Debug 快捷键

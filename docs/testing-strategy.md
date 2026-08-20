@@ -289,52 +289,7 @@ describe('Color Utils', () => {
 
 ## 4. 集成测试
 
-### 4.1 Tauri IPC 测试
-
-```rust
-// src-tauri/src/commands.rs
-#[cfg(test)]
-mod tests {
-    use tauri::test::{mock_builder, MockRuntime};
-    use crate::commands::*;
-
-    #[tokio::test]
-    async fn test_create_document() {
-        let app = mock_builder().build().unwrap();
-
-        let result = create_document(
-            app.handle(),
-            1920,
-            1080,
-            72,
-        ).await;
-
-        assert!(result.is_ok());
-        let doc = result.unwrap();
-        assert_eq!(doc.width, 1920);
-        assert_eq!(doc.height, 1080);
-    }
-
-    #[tokio::test]
-    async fn test_brush_stroke_processing() {
-        let app = mock_builder().build().unwrap();
-
-        let input_points = vec![
-            RawInputPoint { x: 0.0, y: 0.0, pressure: 0.5, .. },
-            RawInputPoint { x: 10.0, y: 10.0, pressure: 0.7, .. },
-            RawInputPoint { x: 20.0, y: 15.0, pressure: 0.8, .. },
-        ];
-
-        let result = process_stroke(app.handle(), input_points).await;
-
-        assert!(result.is_ok());
-        let segments = result.unwrap();
-        assert!(!segments.is_empty());
-    }
-}
-```
-
-### 4.2 WebGPU 渲染测试（GPU-first）
+### 4.1 WebGPU 渲染测试（GPU-first）
 
 ```typescript
 // src/gpu/layers/GpuStrokeCommitCoordinator.test.ts

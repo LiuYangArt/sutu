@@ -18,7 +18,6 @@ import { ComputeDualTextureMaskPipeline } from './pipeline/ComputeDualTextureMas
 import { ComputeDualBlendPipeline } from './pipeline/ComputeDualBlendPipeline';
 import { GPUPatternCache } from './resources/GPUPatternCache';
 import { TextureAtlas, type GPUBrushTexture } from './resources/TextureAtlas';
-import { GPUProfiler, CPUTimer } from './profiler';
 import type { BrushTexture, DualBlendMode, DualBrushSettings } from '@/stores/tool';
 import { type GPURenderScaleMode } from '@/stores/settings';
 import {
@@ -99,7 +98,6 @@ export class GPUStrokeAccumulator {
   private computeBrushPipeline: ComputeBrushPipeline;
   readonly fanBrush: FanBrushAccumulatorExtension;
   readonly lassoStroke: LassoStrokeAccumulatorExtension;
-  private profiler: GPUProfiler;
   private textureInstanceBuffer: TextureInstanceBuffer;
   private computeTextureBrushPipeline: ComputeTextureBrushPipeline;
   private textureAtlas: TextureAtlas;
@@ -166,8 +164,6 @@ export class GPUStrokeAccumulator {
   private currentSurfaceMode: StrokeSurfaceMode = 'plane';
   private currentSkysphereProjection: SkysphereStrokeProjectionContext | null = null;
 
-  protected cpuTimer = new CPUTimer();
-
   private diagnosticEvents: GpuDiagnosticEvent[] = [];
   private uncapturedErrors: GpuUncapturedErrorSnapshot[] = [];
   private submitHistory: Array<{ label: string; atMs: number }> = [];
@@ -201,8 +197,6 @@ export class GPUStrokeAccumulator {
     this.fanBrush = new FanBrushAccumulatorExtension(device, this.pingPongBuffer.format, this);
     this.lassoStroke = createLassoStrokeAccumulatorExtension(device, this);
     this.computeBrushPipeline.updateCanvasSize(width, height);
-    this.profiler = new GPUProfiler();
-
     this.textureInstanceBuffer = new TextureInstanceBuffer(device);
     this.computeTextureBrushPipeline = new ComputeTextureBrushPipeline(device);
     this.computeTextureBrushPipeline.updateCanvasSize(width, height);
@@ -244,8 +238,6 @@ export class GPUStrokeAccumulator {
     this.previewCtx = ctx;
 
     this.createReadbackBuffer();
-
-    void this.profiler.init(device);
 
     void this.device.lost.then((info) => {
       console.warn('[GPUStrokeAccumulator] GPU device lost:', info.message);
@@ -921,10 +913,6 @@ export class GPUStrokeAccumulator {
 
   getDimensions(): { width: number; height: number } {
     return { width: this.width, height: this.height };
-  }
-
-  getPerformanceSummary() {
-    return this.profiler.getSummary();
   }
 
   resetDiagnostics(): void {

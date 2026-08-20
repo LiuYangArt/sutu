@@ -312,11 +312,6 @@ pub fn report_benchmark(session_id: String, phase: String, duration_ms: f64) -> 
 }
 
 #[tauri::command]
-pub fn detect_file_format(path: String) -> Option<FileFormat> {
-    FileFormat::from_path(&path)
-}
-
-#[tauri::command]
 pub fn delete_file_if_exists(path: String) -> Result<(), String> {
     let path_ref = Path::new(&path);
     if !path_ref.exists() {

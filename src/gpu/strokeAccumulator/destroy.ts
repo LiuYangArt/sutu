@@ -29,7 +29,6 @@ interface DestroyHost {
   computeDualBlendPipeline: { destroy: () => void };
   wetEdgePipeline: { destroy: () => void };
   noiseTexture: GPUTexture;
-  profiler: { destroy: () => void };
 }
 
 export function destroyStrokeAccumulatorResources(hostInput: unknown): void {
@@ -72,8 +71,7 @@ export function destroyStrokeAccumulatorResources(hostInput: unknown): void {
       host.computeDualBlendPipeline,
       host.wetEdgePipeline,
       host.noiseTexture,
-      currentReadbackBuffer,
-      host.profiler
+      currentReadbackBuffer
     );
   });
 }

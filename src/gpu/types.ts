@@ -43,28 +43,6 @@ export interface GPUContextState {
 }
 
 /**
- * Frame performance metrics
- */
-export interface FrameMetrics {
-  frameId: number;
-  inputEventTime: DOMHighResTimeStamp;
-  dabCount: number;
-  gpuTimeMs: number;
-  cpuTimeMs: number;
-  totalLatencyMs: number;
-}
-
-/**
- * Performance summary statistics
- */
-export interface PerformanceSummary {
-  avgLatency: number;
-  p95Latency: number;
-  avgDabCount: number;
-  avgGpuTime: number;
-}
-
-/**
  * Bounding box for scissor test
  */
 export interface BoundingBox {

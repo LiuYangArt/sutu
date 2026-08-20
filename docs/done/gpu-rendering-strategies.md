@@ -626,7 +626,7 @@ function PerformanceOverlay({ profiler }: { profiler: GPUPerformanceProfiler }) 
       </div>
       <div>Dabs/frame: {stats.avgDabCount.toFixed(1)}</div>
       <div>GPU: {stats.avgGpuTime.toFixed(2)}ms</div>
-      <LatencyGraph data={profiler.getRecentLatencies()} />
+      <LatencyGraph data={latencySamples} />
     </div>
   );
 }

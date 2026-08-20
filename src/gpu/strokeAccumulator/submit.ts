@@ -103,11 +103,6 @@ export interface PrimaryFlushFinalizeHost {
   wetEdgeStrength: number;
   pingPongBuffer: { source: GPUTexture };
   setDualPostPending: (pending: boolean) => void;
-  profiler: {
-    resolveTimestamps: (encoder: GPUCommandEncoder) => Promise<unknown>;
-    recordFrame: (args: { dabCount: number; cpuTimeMs: number }) => void;
-  };
-  cpuTimer: { stop: () => number };
   lastPrimaryBatchRect: Rect | null;
   shouldUseStrokeLevelPatternPass: () => boolean;
   applyWetEdgeToDisplay: (
@@ -135,8 +130,6 @@ export interface PrimaryFlushFinalizeSource {
   wetEdgeStrength: number;
   pingPongBuffer: { source: GPUTexture };
   setDualPostPending: (pending: boolean) => void;
-  profiler: PrimaryFlushFinalizeHost['profiler'];
-  cpuTimer: PrimaryFlushFinalizeHost['cpuTimer'];
   lastPrimaryBatchRect: Rect | null;
   shouldUseStrokeLevelPatternPass: () => boolean;
   applyWetEdgeToDisplay: PrimaryFlushFinalizeHost['applyWetEdgeToDisplay'];
@@ -155,8 +148,6 @@ export function createPrimaryFlushFinalizeHost(
     wetEdgeStrength: typedSource.wetEdgeStrength,
     pingPongBuffer: typedSource.pingPongBuffer,
     setDualPostPending: typedSource.setDualPostPending,
-    profiler: typedSource.profiler,
-    cpuTimer: typedSource.cpuTimer,
     lastPrimaryBatchRect: typedSource.lastPrimaryBatchRect,
     shouldUseStrokeLevelPatternPass: typedSource.shouldUseStrokeLevelPatternPass,
     applyWetEdgeToDisplay: typedSource.applyWetEdgeToDisplay,
@@ -198,7 +189,6 @@ export function finalizePrimaryFlush(
     host.setDualPostPending(true);
   }
 
-  void host.profiler.resolveTimestamps(args.encoder);
   host.submitEncoder(args.encoder, args.submitLabel);
   if (
     !args.deferPost &&
@@ -214,12 +204,6 @@ export function finalizePrimaryFlush(
   ) {
     return false;
   }
-
-  const cpuTime = host.cpuTimer.stop();
-  host.profiler.recordFrame({
-    dabCount: args.dabsLength,
-    cpuTimeMs: cpuTime,
-  });
 
   if (!args.deferPost) {
     host.requestPreviewUpdate(host.lastPrimaryBatchRect);
