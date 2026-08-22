@@ -133,6 +133,7 @@ export interface GeneralSettings {
   textureLassoJitter: number;
   textureLassoColorStroke: number;
   textureLassoOpacity: number;
+  textureLassoConstrainToLasso: boolean;
 }
 
 export type LassoResultMode = 'selection' | 'solid';
@@ -212,6 +213,7 @@ export interface SettingsState extends PersistedSettings {
   setTextureLassoJitter: (jitter: number) => void;
   setTextureLassoColorStroke: (colorStroke: number) => void;
   setTextureLassoOpacity: (opacity: number) => void;
+  setTextureLassoConstrainToLasso: (enabled: boolean) => void;
   addRecentFile: (path: string) => void;
   setRecentFiles: (paths: string[]) => void;
   removeRecentFile: (path: string) => void;

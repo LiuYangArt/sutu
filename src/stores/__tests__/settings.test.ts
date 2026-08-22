@@ -80,6 +80,7 @@ describe('settings store newFile persistence', () => {
         textureLassoJitter: 0.44,
         textureLassoColorStroke: 1,
         textureLassoOpacity: 1,
+        textureLassoConstrainToLasso: false,
       },
       newFile: {
         customSizePresets: [],
@@ -162,6 +163,7 @@ describe('settings store newFile persistence', () => {
       textureLassoJitter: 0.44,
       textureLassoColorStroke: 1,
       textureLassoOpacity: 1,
+      textureLassoConstrainToLasso: false,
     });
     expect(state.quickExport).toEqual(DEFAULT_QUICK_EXPORT_SETTINGS);
     expect(state.brushLibrary.selectedPresetByTool).toEqual({
@@ -360,6 +362,7 @@ describe('settings store newFile persistence', () => {
     useSettingsStore.getState().setEnableContinuousWebDraftAutosave(false);
     useSettingsStore.getState().setWebDraftAutosaveIntervalSeconds(12);
     useSettingsStore.getState().setOpenLastFileOnStartup(false);
+    useSettingsStore.getState().setTextureLassoConstrainToLasso(true);
     useSettingsStore.getState().setQuickExport({
       lastPath: 'D:\\exports\\sample.png',
       lastFormat: 'png',
@@ -392,6 +395,7 @@ describe('settings store newFile persistence', () => {
         recentFiles?: string[];
         selectionAutoFillEnabled?: boolean;
         selectionAutoFillOpacity?: number;
+        textureLassoConstrainToLasso?: boolean;
       };
       quickExport?: {
         lastPath?: string;
@@ -426,6 +430,7 @@ describe('settings store newFile persistence', () => {
     ]);
     expect(parsed.general?.selectionAutoFillEnabled).toBe(false);
     expect(parsed.general?.selectionAutoFillOpacity).toBe(1);
+    expect(parsed.general?.textureLassoConstrainToLasso).toBe(true);
     expect(parsed.quickExport?.lastPath).toBe('D:\\exports\\sample.png');
     expect(parsed.quickExport?.lastFormat).toBe('png');
     expect(parsed.quickExport?.maxSize).toBe(1000);

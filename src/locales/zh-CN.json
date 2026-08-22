@@ -848,6 +848,7 @@
     "toolbar.textureLasso.jitter": "抖动",
     "toolbar.textureLasso.colorStroke": "颜色笔触",
     "toolbar.textureLasso.opacity": "不透明度",
+    "toolbar.textureLasso.constrainToLasso": "限制在套索内",
     "toolbar.textureLasso.unavailable": "纹理套索无法启动，请检查 WebGPU 和所选纹理。",
     "toolbar.selection.shapeGroup": "选区形状",
     "toolbar.selection.shapeRect": "矩形选区",

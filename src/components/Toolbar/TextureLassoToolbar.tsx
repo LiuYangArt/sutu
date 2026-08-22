@@ -1,3 +1,4 @@
+import { SquareDashed } from 'lucide-react';
 import { useStableRangeInput } from '@/hooks/useStableRangeInput';
 import { useI18n } from '@/i18n';
 import { useSettingsStore } from '@/stores/settings';
@@ -58,10 +59,21 @@ export function TextureLassoToolbar(): JSX.Element {
   const setJitter = useSettingsStore((state) => state.setTextureLassoJitter);
   const setColorStroke = useSettingsStore((state) => state.setTextureLassoColorStroke);
   const setOpacity = useSettingsStore((state) => state.setTextureLassoOpacity);
+  const setConstrainToLasso = useSettingsStore((state) => state.setTextureLassoConstrainToLasso);
 
   return (
     <div className="selection-toolbar">
       <ToolTexturePicker selectedId={settings.textureLassoTextureId} onSelect={setTexture} />
+      <button
+        type="button"
+        className={`tool-option-btn ${settings.textureLassoConstrainToLasso ? 'active' : ''}`}
+        onClick={() => setConstrainToLasso(!settings.textureLassoConstrainToLasso)}
+        title={t('toolbar.textureLasso.constrainToLasso')}
+        aria-label={t('toolbar.textureLasso.constrainToLasso')}
+        aria-pressed={settings.textureLassoConstrainToLasso}
+      >
+        <SquareDashed size={18} strokeWidth={1.5} />
+      </button>
       <RangeSetting
         label={t('toolbar.textureLasso.size')}
         value={settings.textureLassoSize}

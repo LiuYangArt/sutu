@@ -849,6 +849,7 @@
     "toolbar.textureLasso.jitter": "Jitter",
     "toolbar.textureLasso.colorStroke": "Color Stroke",
     "toolbar.textureLasso.opacity": "Opacity",
+    "toolbar.textureLasso.constrainToLasso": "Constrain to Lasso",
     "toolbar.textureLasso.unavailable": "Texture Lasso could not start. Check WebGPU and the selected texture.",
     "toolbar.selection.shapeGroup": "Marquee Shape",
     "toolbar.selection.shapeRect": "Rectangular Marquee",

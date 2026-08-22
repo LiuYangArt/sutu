@@ -1,4 +1,5 @@
 import type { Rect } from '@/utils/strokeBuffer';
+import { LassoTextureClipPipeline } from './LassoTextureClipPipeline';
 import {
   computeLassoRandomOffset,
   tessellateLassoStroke,
@@ -14,7 +15,11 @@ interface Host {
   active: boolean;
   width: number;
   height: number;
-  pingPongBuffer: { source: GPUTexture };
+  pingPongBuffer: {
+    source: GPUTexture;
+    textureWidth: number;
+    textureHeight: number;
+  };
   beginStroke: () => void;
   expandDirtyRectForRect: (rect: Rect) => void;
   requestPreviewUpdate: (rect: Rect | null) => void;
@@ -24,7 +29,8 @@ export function renderLassoTextureToAccumulator(
   hostInput: unknown,
   pipeline: LassoTextureStrokePipeline,
   points: readonly LassoStrokePoint[],
-  settings: LassoTextureRenderSettings
+  settings: LassoTextureRenderSettings,
+  clipPipeline: LassoTextureClipPipeline | null = null
 ): LassoTessellationResult {
   const host = hostInput as Host;
   if (!host.active) host.beginStroke();
@@ -51,7 +57,18 @@ export function renderLassoTextureToAccumulator(
     host.height,
     randomOffset
   );
-  host.expandDirtyRectForRect(paddedBounds);
-  host.requestPreviewUpdate(paddedBounds);
+  const previewBounds = clipPipeline
+    ? clipPipeline.render(
+        host.pingPongBuffer.source,
+        mesh.vertices,
+        paddedBounds,
+        host.width,
+        host.height,
+        host.pingPongBuffer.textureWidth,
+        host.pingPongBuffer.textureHeight
+      )
+    : paddedBounds;
+  host.expandDirtyRectForRect(previewBounds);
+  host.requestPreviewUpdate(previewBounds);
   return mesh;
 }

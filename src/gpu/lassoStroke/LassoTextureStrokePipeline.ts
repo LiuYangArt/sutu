@@ -9,6 +9,7 @@ export interface LassoTextureRenderSettings {
   strokeTime: number;
   jitter: number;
   colorStroke: number;
+  constrainToLasso: boolean;
   texture: ToolTextureDefinition;
 }
 

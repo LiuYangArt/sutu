@@ -129,6 +129,7 @@ export function createDefaultPersistedSettings(): PersistedSettings {
       textureLassoJitter: 0.44,
       textureLassoColorStroke: 1,
       textureLassoOpacity: 1,
+      textureLassoConstrainToLasso: false,
     },
     quickExport: { ...DEFAULT_QUICK_EXPORT_SETTINGS },
     brushLibrary: {

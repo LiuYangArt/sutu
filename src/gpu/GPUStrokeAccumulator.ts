@@ -80,6 +80,7 @@ import {
   shouldUseStrokeAccumulatorPatternPass,
   submitStrokeAccumulatorPatternPostProcess,
 } from './strokeAccumulator/postProcess';
+import { getStrokeAccumulatorPresentableTexture } from './strokeAccumulator/presentableTexture';
 import {
   beginStrokeAccumulator,
   clearStrokeAccumulator,
@@ -409,14 +410,17 @@ export class GPUStrokeAccumulator {
 
   resize(width: number, height: number): void {
     resizeStrokeAccumulator(this, width, height);
+    this.lassoStroke.resize();
   }
 
   beginStroke(): void {
     this.fanBrushActive = false;
+    this.lassoStroke.resetSession();
     beginStrokeAccumulator(this);
   }
 
   clear(): void {
+    this.lassoStroke.resetSession();
     clearStrokeAccumulator(this);
   }
 
@@ -972,17 +976,10 @@ export class GPUStrokeAccumulator {
     });
   }
 
+  /** Read by the presentable-texture policy module to keep output selection out of this host. */
   public getPresentableTexture(): GPUTexture {
-    if (this.wetEdgeEnabled && this.wetEdgeStrength > 0.01) {
-      return this.pingPongBuffer.display;
-    }
-    if (this.dualMaskActive) {
-      return this.dualBlendTexture;
-    }
-    if (this.strokeLevelPatternPreviewActive) {
-      return this.pingPongBuffer.display;
-    }
-    return this.pingPongBuffer.source;
+    void [this.strokeLevelPatternPreviewActive, this.wetEdgeEnabled, this.wetEdgeStrength];
+    return getStrokeAccumulatorPresentableTexture(this);
   }
 
   destroy(): void {

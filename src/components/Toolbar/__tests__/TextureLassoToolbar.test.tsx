@@ -14,6 +14,7 @@ describe('TextureLassoToolbar', () => {
         textureLassoJitter: 0.44,
         textureLassoColorStroke: 1,
         textureLassoOpacity: 1,
+        textureLassoConstrainToLasso: false,
       },
     }));
   });
@@ -34,6 +35,9 @@ describe('TextureLassoToolbar', () => {
     fireEvent.change(screen.getByRole('slider', { name: 'Opacity' }), {
       target: { value: '75' },
     });
+    const constrainButton = screen.getByRole('button', { name: 'Constrain to Lasso' });
+    expect(constrainButton).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(constrainButton);
 
     expect(useSettingsStore.getState().general).toMatchObject({
       textureLassoTextureId: 'dry-fibers',
@@ -41,6 +45,8 @@ describe('TextureLassoToolbar', () => {
       textureLassoJitter: 0.25,
       textureLassoColorStroke: 0.6,
       textureLassoOpacity: 0.75,
+      textureLassoConstrainToLasso: true,
     });
+    expect(constrainButton).toHaveAttribute('aria-pressed', 'true');
   });
 });

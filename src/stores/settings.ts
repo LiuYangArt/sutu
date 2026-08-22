@@ -415,6 +415,13 @@ export const useSettingsStore = create<SettingsState>()(
       debouncedSave(() => get()._saveSettings());
     },
 
+    setTextureLassoConstrainToLasso: (enabled) => {
+      set((state) => {
+        state.general.textureLassoConstrainToLasso = enabled;
+      });
+      debouncedSave(() => get()._saveSettings());
+    },
+
     addRecentFile: (path) => {
       set((state) => {
         state.general.recentFiles = buildRecentFilesWith(path, state.general.recentFiles);

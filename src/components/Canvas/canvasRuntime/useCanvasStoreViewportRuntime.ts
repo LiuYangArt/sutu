@@ -78,6 +78,7 @@ export function useCanvasStoreViewportRuntime({
       textureLassoJitter,
       textureLassoColorStroke,
       textureLassoOpacity,
+      textureLassoConstrainToLasso,
     },
     tablet: {
       pressureCurvePoints,
@@ -253,6 +254,7 @@ export function useCanvasStoreViewportRuntime({
     textureLassoJitter,
     textureLassoColorStroke,
     textureLassoOpacity,
+    textureLassoConstrainToLasso,
     pressureCurvePoints,
     maxBrushSpeedPxPerMs,
     brushSpeedSmoothingSamples,

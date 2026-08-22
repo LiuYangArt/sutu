@@ -72,6 +72,7 @@ describe('LassoTextureStrokePipeline', () => {
         strokeTime: 1,
         jitter: 0.44,
         colorStroke: 1,
+        constrainToLasso: false,
         texture,
       },
       256,

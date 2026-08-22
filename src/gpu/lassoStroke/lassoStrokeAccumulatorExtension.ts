@@ -1,6 +1,7 @@
 import type { ToolTextureDefinition } from '@/stores/toolTextures';
 import type { Rect } from '@/utils/strokeBuffer';
 import type { LassoStrokePoint, LassoTessellationResult } from './lassoTessellation';
+import { LassoTextureClipPipeline } from './LassoTextureClipPipeline';
 import {
   LassoTextureStrokePipeline,
   type LassoTextureRenderSettings,
@@ -8,7 +9,12 @@ import {
 import { renderLassoTextureToAccumulator } from './renderLassoTextureToAccumulator';
 
 interface LassoAccumulatorHost {
-  pingPongBuffer: { format: GPUTextureFormat; source: GPUTexture };
+  pingPongBuffer: {
+    format: GPUTextureFormat;
+    source: GPUTexture;
+    textureWidth: number;
+    textureHeight: number;
+  };
   active: boolean;
   width: number;
   height: number;
@@ -19,6 +25,7 @@ interface LassoAccumulatorHost {
 
 export class LassoStrokeAccumulatorExtension {
   private pipeline: LassoTextureStrokePipeline | null = null;
+  private clipPipeline: LassoTextureClipPipeline | null = null;
 
   constructor(
     private readonly device: GPUDevice,
@@ -30,11 +37,37 @@ export class LassoStrokeAccumulatorExtension {
     return this.pipeline;
   }
 
+  private getClipPipeline(): LassoTextureClipPipeline {
+    this.clipPipeline ??= new LassoTextureClipPipeline(
+      this.device,
+      this.host.pingPongBuffer.format
+    );
+    return this.clipPipeline;
+  }
+
   render(
     points: readonly LassoStrokePoint[],
     settings: LassoTextureRenderSettings
   ): LassoTessellationResult {
-    return renderLassoTextureToAccumulator(this.host, this.getPipeline(), points, settings);
+    return renderLassoTextureToAccumulator(
+      this.host,
+      this.getPipeline(),
+      points,
+      settings,
+      settings.constrainToLasso ? this.getClipPipeline() : null
+    );
+  }
+
+  getPresentableTexture(): GPUTexture | null {
+    return this.clipPipeline?.getPresentableTexture() ?? null;
+  }
+
+  resetSession(): void {
+    this.clipPipeline?.resetSession();
+  }
+
+  resize(): void {
+    this.clipPipeline?.resize();
   }
 
   async prewarm(texture: ToolTextureDefinition): Promise<void> {
@@ -43,7 +76,9 @@ export class LassoStrokeAccumulatorExtension {
 
   destroy(): void {
     this.pipeline?.destroy();
+    this.clipPipeline?.destroy();
     this.pipeline = null;
+    this.clipPipeline = null;
   }
 }
 

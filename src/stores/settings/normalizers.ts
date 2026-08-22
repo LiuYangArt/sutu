@@ -510,6 +510,10 @@ export function mergeLoadedSettings(loaded: Partial<PersistedSettings>): {
       textureLassoOpacity: clampSelectionAutoFillOpacity(
         loaded.general.textureLassoOpacity ?? defaults.general.textureLassoOpacity
       ),
+      textureLassoConstrainToLasso: normalizeBoolean(
+        loaded.general.textureLassoConstrainToLasso,
+        defaults.general.textureLassoConstrainToLasso
+      ),
     };
   }
 

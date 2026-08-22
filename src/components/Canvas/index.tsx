@@ -121,6 +121,7 @@ export function Canvas() {
         jitter: number;
         colorStroke: number;
         opacity: number;
+        constrainToLasso: boolean;
         color: string;
       }
     >()
@@ -198,7 +199,7 @@ export function Canvas() {
   // Profiling
   const latencyProfilerRef = useRef(new LatencyProfiler());
   // prettier-ignore
-  const { currentTool, brushRoundness, brushAngle, brushTexture, brushColor, eyedropperSampleSize, backgroundColor, lineMode, brushOpacity, brushFlow, brushHardness, brushMaskType, brushSpacing, shapeDynamics, scatter, colorDynamics, transfer, wetEdge, wetEdgeEnabled, buildupEnabled, shapeDynamicsEnabled, scatterEnabled, colorDynamicsEnabled, transferEnabled, textureEnabled, textureSettings, noiseEnabled, dualBrush, dualBrushEnabled, setTool, setCurrentSize, setBrushColor, pressureCurve, pressureFlowEnabled, pressureOpacityEnabled, pressureSizeEnabled, toolSmoothingMode, tilingEnabled, tilingPreviewEnabled, eraserBackgroundMode, setTilingPreviewEnabled, setGpuTilingPreviewRuntimeSupport, brushConfigCommitRevision, currentSize, isBrushQuickPanelTool, isSelectionContextMenuTool, renderMode, forceDomCursorDebug, splineHoldToEditDurationSec, selectionAutoFillEnabled, selectionAutoFillOpacity, lassoResultMode, textureLassoTextureId, textureLassoSize, textureLassoJitter, textureLassoColorStroke, textureLassoOpacity, maxBrushSpeedPxPerMs, brushSpeedSmoothingSamples, pressureInputGuaranteesDab, globalPressureLut, width, height, metadata, activeLayerId, selectedLayerIds, setActiveLayer, layers, initDocument, backgroundFillColor, consumePendingHistoryLayerAdd, pushAddLayer, openPanel, togglePanel, isPanning, scale, setScale, setIsPanning, pan, zoomIn, zoomOut, zoomSkysphereFov, offsetX, offsetY, displayScale } = useCanvasStoreViewportRuntime({ devicePixelRatio, containerRef });
+  const { currentTool, brushRoundness, brushAngle, brushTexture, brushColor, eyedropperSampleSize, backgroundColor, lineMode, brushOpacity, brushFlow, brushHardness, brushMaskType, brushSpacing, shapeDynamics, scatter, colorDynamics, transfer, wetEdge, wetEdgeEnabled, buildupEnabled, shapeDynamicsEnabled, scatterEnabled, colorDynamicsEnabled, transferEnabled, textureEnabled, textureSettings, noiseEnabled, dualBrush, dualBrushEnabled, setTool, setCurrentSize, setBrushColor, pressureCurve, pressureFlowEnabled, pressureOpacityEnabled, pressureSizeEnabled, toolSmoothingMode, tilingEnabled, tilingPreviewEnabled, eraserBackgroundMode, setTilingPreviewEnabled, setGpuTilingPreviewRuntimeSupport, brushConfigCommitRevision, currentSize, isBrushQuickPanelTool, isSelectionContextMenuTool, renderMode, forceDomCursorDebug, splineHoldToEditDurationSec, selectionAutoFillEnabled, selectionAutoFillOpacity, lassoResultMode, textureLassoTextureId, textureLassoSize, textureLassoJitter, textureLassoColorStroke, textureLassoOpacity, textureLassoConstrainToLasso, maxBrushSpeedPxPerMs, brushSpeedSmoothingSamples, pressureInputGuaranteesDab, globalPressureLut, width, height, metadata, activeLayerId, selectedLayerIds, setActiveLayer, layers, initDocument, backgroundFillColor, consumePendingHistoryLayerAdd, pushAddLayer, openPanel, togglePanel, isPanning, scale, setScale, setIsPanning, pan, zoomIn, zoomOut, zoomSkysphereFov, offsetX, offsetY, displayScale } = useCanvasStoreViewportRuntime({ devicePixelRatio, containerRef });
   const effectiveSelectionAutoFillEnabled =
     currentTool === 'lasso' ? lassoResultMode === 'solid' : selectionAutoFillEnabled;
   // prettier-ignore
@@ -727,6 +728,7 @@ export function Canvas() {
         jitter: textureLassoJitter,
         colorStroke: textureLassoColorStroke,
         opacity: textureLassoOpacity,
+        constrainToLasso: textureLassoConstrainToLasso,
         color: brushColor,
       });
       await prewarmLassoTexture(TOOL_TEXTURES[textureLassoTextureId]);
@@ -742,6 +744,7 @@ export function Canvas() {
         size: locked.size,
         jitter: locked.jitter,
         colorStroke: locked.colorStroke,
+        constrainToLasso: locked.constrainToLasso,
         strokeTime: context.startedAtMs,
         texture: TOOL_TEXTURES[locked.textureId],
       });
