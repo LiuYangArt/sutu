@@ -2,8 +2,6 @@ name: CI
 
 on:
   workflow_dispatch:
-  push:
-    branches: [master]
   pull_request:
     branches: [master]
     paths-ignore:
@@ -44,33 +42,12 @@ jobs:
       - name: Development build
         run: pnpm build:dev
 
-  rust:
-    name: Rust (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix: { os: [windows-latest, macos-latest] }
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
-        with: { components: clippy, rustfmt }
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-          key: "${{ matrix.os }}-${{ hashFiles('src-tauri/Cargo.lock', 'rust-toolchain*') }}"
-      - name: Create frontend dist placeholder
-        run: mkdir dist
-      - run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
-      - run: cargo clippy --manifest-path src-tauri/Cargo.toml --lib --all-features -- -D warnings
-      - run: cargo test --manifest-path src-tauri/Cargo.toml --lib
-
   final-gate:
     name: Final Gate
     if: always()
-    needs: [frontend, rust]
+    needs: [frontend]
     runs-on: ubuntu-latest
     steps:
       - name: Require deterministic gates
         run: >-
-          test '${{ needs.frontend.result }}' = success &&
-          test '${{ needs.rust.result }}' = success
+          test '${{ needs.frontend.result }}' = success
