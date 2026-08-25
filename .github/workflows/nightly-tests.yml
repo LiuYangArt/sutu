@@ -2,8 +2,6 @@ name: Scheduled Functional Tests
 
 on:
   workflow_dispatch:
-  schedule:
-    - cron: '30 18 * * 1'
 
 permissions:
   actions: read
