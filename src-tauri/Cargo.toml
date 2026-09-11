@@ -94,15 +94,18 @@ opt-level = "s"
 strip = true
 
 [profile.dev]
+# Keep fast incremental rebuilds while avoiding full Windows debug symbols.
 incremental = true
+debug = 1
 
-# Optimize dependencies and the formats crate in dev builds so image
-# encode/decode (PSD/PNG) performance is representative of release.
+# Dependencies dominate debug artifact size and rarely need local symbols.
 [profile.dev.package."*"]
 opt-level = 2
+debug = 0
 
 [profile.dev.package.sutu-core-formats]
 opt-level = 2
+debug = 0
 
 [lints.clippy]
 unwrap_used = "warn"

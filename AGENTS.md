@@ -22,6 +22,8 @@ pnpm verify:standard     # PR 前端完整验证
 pnpm verify:strict       # 合并前完整验证（不要再重复 standard/check:all）
 pnpm format              # 格式化
 pnpm benchmark:workspace # .sutu 持久化 benchmark
+pnpm rust:cache:prune    # 增量缓存超过 20 GB 时清理（pnpm dev 会自动执行）
+pnpm rust:cache:clean    # 立即清理 Rust 增量缓存
 dev/publish_release.bat  # 版本发布助手
 dev/dev.bat deploy-web   # 部署当前分支 Web preview
 dev/dev.bat cleanup-web-preview # 清理当前分支 preview

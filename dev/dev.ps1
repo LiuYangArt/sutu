@@ -174,7 +174,7 @@ try {
 
         "dev" {
             Write-Step "Starting development server..."
-            pnpm tauri dev
+            pnpm dev
         }
 
         "build" {

@@ -82,7 +82,7 @@ goto done
 :dev
 echo.
 echo [Sutu] Starting development server...
-call pnpm tauri dev
+call pnpm dev
 goto done
 
 :dev_frontend
