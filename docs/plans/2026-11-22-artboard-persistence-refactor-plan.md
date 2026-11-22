@@ -452,3 +452,21 @@ sutu 目标改用版本号；前端停止发送 dirty tiles；Rust 按图层清�
 **未采纳：**
 
 - “沿用阶段 1 按快照引用结算，不引入全局版本计数器”。快照引用只在内存里有效，打开 `.sutu` 的规则需要在重启后知道哪些画布还没同步，所以仍使用持久化的版本号。
+
+## 附录 B：第 4 步 benchmark
+
+2026-11-22，`pnpm benchmark:workspace`（release 构建），提交 `fdf0e6de`。场景：一个 4096×4096 画布、4 个图层、每次保存改动 1024 个 tile，各重复 4 次。两种写法改动相同。
+
+| 场景 | 保存 p50 | 保存 p95 | 重新读取画布 | 文件大小 |
+|---|---|---|---|---|
+| `dirty_tiles_transport_1024`（旧：只发 tile） | 515 ms | 518 ms | 2948 ms | 100 MB |
+| `full_png_zero_tiles_1024`（新：完整 PNG，零 tile） | 210 ms | 634 ms | 131 ms | 197 MB（其中 98 MB 为 freelist） |
+
+说明：
+
+- 这是 Rust 端耗时，直接调用 `save_sutu_board`，不含 IPC。
+- 新写法每次保存约 98 MB 图层 PNG（测试图案压缩率低）。JSON IPC 用 `number[]` 传输，约为字节数的 4 倍。第 4 步之前，前端对脏画布已经发送完整 PNG，同时附带 tile，所以 IPC 传输量没有增加，只是去掉了 tile 部分。
+- 重新读取变快，因为不再需要把 tile heads 合成到底图上。
+- 文件变大，因为被替换的底图 blob 释放后进入 freelist（后续写入可复用）。这次运行中提交后维护没有回收它们，是否需要调整维护阈值未评估。
+- 重新读取后，图层 PNG 与最后一次保存逐字节相同（benchmark 内校验）。
+- 端到端耗时（前端打包、IPC、Rust）尚未测量，需要在桌面端用 `[artboard perf] sutu save roundtrip` 日志确认。
