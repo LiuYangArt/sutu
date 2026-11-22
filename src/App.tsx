@@ -30,6 +30,7 @@ import { useArtboardCanvasWarmup } from './hooks/useArtboardCanvasWarmup';
 import { useArtboardCanvasCreateDialog } from './hooks/useArtboardCanvasCreateDialog';
 import { useBridgeFrameRuntime } from './hooks/useBridgeFrameRuntime';
 import { flushArtboardForExit } from './appExitPersistence';
+import { usesArtboardWorkspace, usesCanvasAutosave } from './appPersistMode';
 import { waitForPersistIdle } from '@/appExitSaveWait';
 import { useAppExitStore } from '@/stores/appExit';
 import { AppExitOverlay } from '@/components/AppExitOverlay/AppExitOverlay';
@@ -148,6 +149,7 @@ function App() {
     selectedItemId,
   });
   const isCanvasDocumentMode = appMode === 'canvas-edit' || appMode === 'artboard-inline-edit';
+  const isCanvasAutosaveMode = usesCanvasAutosave(appMode);
   const isArtboardSceneVisible =
     appMode === 'artboard-browse' || appMode === 'artboard-inline-edit';
   const {
@@ -188,7 +190,7 @@ function App() {
   const webDraftStrokeActive = useFileStore((s) => s.webDraftStrokeActive);
   const restoreOnStartup = useFileStore((s) => s.restoreOnStartup);
   const restoreArtboardOnStartup = useArtboardStore((s) => s.restoreOnStartup);
-  const returnToBoard = useArtboardStore((s) => s.returnToBoard);
+  const flushBoardForExit = useArtboardStore((s) => s.flushBoardForExit);
   const saveCurrentBoard = useArtboardStore((s) => s.saveCurrentBoard);
   const webDraftDirtySinceRef = useRef<number | null>(null);
   const handleDrawingShortcuts = useCallback(
@@ -542,7 +544,7 @@ function App() {
   }, [initDocument, restoreArtboardOnStartup, restoreOnStartup, settingsLoaded]);
 
   useEffect(() => {
-    if (!isReady || !settingsLoaded || !isCanvasDocumentMode) return;
+    if (!isReady || !settingsLoaded || !isCanvasAutosaveMode) return;
     if (!isTauri()) return;
     const intervalMs = Math.max(1, autosaveIntervalMinutes) * 60 * 1000;
     const timer = window.setInterval(() => {
@@ -552,10 +554,10 @@ function App() {
     return () => {
       window.clearInterval(timer);
     };
-  }, [isCanvasDocumentMode, isReady, settingsLoaded, autosaveIntervalMinutes, runAutoSaveTick]);
+  }, [isCanvasAutosaveMode, isReady, settingsLoaded, autosaveIntervalMinutes, runAutoSaveTick]);
 
   useEffect(() => {
-    if (isTauri() || !isCanvasDocumentMode) {
+    if (isTauri() || !isCanvasAutosaveMode) {
       webDraftDirtySinceRef.current = null;
       return;
     }
@@ -566,11 +568,11 @@ function App() {
     if (webDraftDirtySinceRef.current === null) {
       webDraftDirtySinceRef.current = Date.now();
     }
-  }, [isCanvasDocumentMode, isDocumentDirty]);
+  }, [isCanvasAutosaveMode, isDocumentDirty]);
 
   useEffect(() => {
     if (
-      !isCanvasDocumentMode ||
+      !isCanvasAutosaveMode ||
       !isReady ||
       !settingsLoaded ||
       isTauri() ||
@@ -627,7 +629,7 @@ function App() {
       }
     };
   }, [
-    isCanvasDocumentMode,
+    isCanvasAutosaveMode,
     isReady,
     settingsLoaded,
     isDocumentDirty,
@@ -648,12 +650,9 @@ function App() {
 
     try {
       await flushArtboardForExit({
-        hasBoard: appMode !== 'canvas-edit' && isArtboardSceneVisible && currentBoard !== null,
-        hasLinkedSession:
-          appMode !== 'canvas-edit' && isArtboardSceneVisible && linkedSession !== null,
-        returnToBoard,
+        hasBoard: usesArtboardWorkspace(appMode) && currentBoard !== null,
+        flushBoard: flushBoardForExit,
         runAutoSaveTick: async () => await runAutoSaveTick('beforeunload', true),
-        saveCurrentBoard,
       });
     } catch (error) {
       appExitInProgressRef.current = false;
@@ -679,15 +678,7 @@ function App() {
       console.warn('[App] Failed to destroy window after autosave', error);
       return false;
     }
-  }, [
-    appMode,
-    currentBoard,
-    isArtboardSceneVisible,
-    linkedSession,
-    returnToBoard,
-    runAutoSaveTick,
-    saveCurrentBoard,
-  ]);
+  }, [appMode, currentBoard, flushBoardForExit, runAutoSaveTick]);
 
   useEffect(() => {
     window.__requestAppExit = () => {
@@ -701,7 +692,7 @@ function App() {
   useEffect(() => {
     const handleBeforeUnload = () => {
       if (appExitInProgressRef.current) return;
-      if (appMode === 'artboard-browse') {
+      if (usesArtboardWorkspace(appMode)) {
         void saveCurrentBoard(false);
         return;
       }
@@ -719,7 +710,7 @@ function App() {
     }
 
     const handlePageHide = () => {
-      if (appMode === 'artboard-browse') {
+      if (usesArtboardWorkspace(appMode)) {
         void saveCurrentBoard(false);
         return;
       }
@@ -727,7 +718,7 @@ function App() {
     };
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
-        if (appMode === 'artboard-browse') {
+        if (usesArtboardWorkspace(appMode)) {
           void saveCurrentBoard(false);
           return;
         }

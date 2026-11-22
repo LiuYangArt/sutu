@@ -162,21 +162,20 @@ describe('startup and exit', () => {
     fakeCanvas.draw(board.bgA, px(86));
     fakeCanvas.failNextCapture();
 
-    const state = app.store.getState();
     await expect(
       runUntilSettled(
         app.flushArtboardForExit({
           hasBoard: true,
-          hasLinkedSession: true,
-          returnToBoard: state.returnToBoard,
+          flushBoard: app.store.getState().flushBoardForExit,
           runAutoSaveTick: async () => {
             throw new Error('canvas-only autosave must not run for an artboard');
           },
-          saveCurrentBoard: state.saveCurrentBoard,
         })
       )
-    ).rejects.toThrow('Artboard autosave on exit failed');
+    ).rejects.toThrow('GPU readback failed');
     expect(app.store.getState().itemSyncStatuses[board.itemA]?.cause).toBe('capture');
+    expect(app.store.getState().appMode).toBe('artboard-inline-edit');
+    expect(fakeCanvas.layers()).toEqual([{ id: board.bgA, bytes: px(86) }]);
   });
 });
 

@@ -417,7 +417,6 @@ describe('App startup restore fallback', () => {
       expect(flushArtboardForExit).toHaveBeenCalledWith(
         expect.objectContaining({
           hasBoard: false,
-          hasLinkedSession: false,
         })
       );
     });

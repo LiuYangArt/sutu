@@ -276,18 +276,17 @@ describe('artboard persistence regressions (plan §3.2)', () => {
     // Real captures read back the GPU and encode PNGs, so they take a few frames.
     fakeCanvas.setCaptureDelay(10);
 
-    const state = app.store.getState();
     await runUntilSettled(
       app.flushArtboardForExit({
         hasBoard: true,
-        hasLinkedSession: true,
-        returnToBoard: state.returnToBoard,
+        flushBoard: app.store.getState().flushBoardForExit,
         runAutoSaveTick: async () => {
           throw new Error('canvas-only autosave must not run for an artboard');
         },
-        saveCurrentBoard: state.saveCurrentBoard,
       })
     );
+    // Exit does not leave the canvas; the window is destroyed instead.
+    expect(app.store.getState().appMode).toBe('artboard-inline-edit');
 
     // The window is destroyed right after the flush resolves.
     app = await restartApp();
