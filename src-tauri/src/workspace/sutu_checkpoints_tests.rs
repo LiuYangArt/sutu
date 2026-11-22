@@ -1,6 +1,7 @@
 use super::super::sutu_file::{
     save_sutu_board, SutuBoardSaveRequest, SutuPreviewPayload, SutuWriteMode,
 };
+use super::super::sutu_tiles::SutuDirtyTileRasterPayload;
 use super::*;
 use image::{ImageBuffer, ImageFormat, Rgba};
 use serde_json::Value;
@@ -267,5 +268,100 @@ fn prunes_sutu_checkpoints_to_keep_count() {
 
     let summaries = list_sutu_checkpoints(&path).expect("checkpoint list should succeed");
     assert!(summaries.len() <= 2);
+    cleanup_sutu_path(&path);
+}
+
+fn read_first_pixel(bytes: &[u8]) -> [u8; 4] {
+    let image = image::load_from_memory_with_format(bytes, ImageFormat::Png)
+        .expect("png decoding should succeed")
+        .to_rgba8();
+    image.get_pixel(0, 0).0
+}
+
+fn make_solid_tile_rgba(rgba: [u8; 4]) -> Vec<u8> {
+    let mut bytes = vec![0u8; 256 * 256 * 4];
+    for pixel in bytes.chunks_exact_mut(4) {
+        pixel.copy_from_slice(&rgba);
+    }
+    bytes
+}
+
+/// Regression for artboard persistence plan §3.2 #5: a checkpoint must keep pixels that
+/// only live in tile heads, not just the (older) layer base blob.
+#[test]
+#[ignore = "artboard persistence phase 2 step 4: fold tile heads into the base before checkpointing"]
+fn issue_5_checkpoint_keeps_pixels_stored_in_tile_heads() {
+    let path = temp_sutu_path("issue_5_tile_heads");
+    let initial = save_sutu_board(SutuBoardSaveRequest {
+        path: path.clone(),
+        board: sample_board_json("Board"),
+        previews: HashMap::new(),
+        managed_snapshots: HashMap::from([("item_a".to_string(), sample_project(1))]),
+        dirty_tiles_by_item: HashMap::new(),
+        dirty_tile_payloads_by_item: HashMap::new(),
+        managed_snapshot_write_mode: SutuWriteMode::All,
+        preview_write_mode: SutuWriteMode::None,
+        session_id: None,
+        dirty_item_ids: vec![],
+        dirty_preview_item_ids: vec![],
+    })
+    .expect("initial save should succeed");
+    let session_id = initial
+        .session
+        .as_ref()
+        .and_then(|session| session.session_id.clone());
+
+    let mut shell_project = sample_project(1);
+    shell_project.layers[0].layer_png_bytes = None;
+    shell_project.thumbnail_png_bytes = None;
+    shell_project.flattened_png_bytes = None;
+    save_sutu_board(SutuBoardSaveRequest {
+        path: path.clone(),
+        board: sample_board_json("Board"),
+        previews: HashMap::new(),
+        managed_snapshots: HashMap::from([("item_a".to_string(), shell_project)]),
+        dirty_tiles_by_item: HashMap::new(),
+        dirty_tile_payloads_by_item: HashMap::from([(
+            "item_a".to_string(),
+            HashMap::from([(
+                "layer_1".to_string(),
+                vec![SutuDirtyTileRasterPayload {
+                    x: 0,
+                    y: 0,
+                    rgba_bytes: lz4_flex::compress_prepend_size(&make_solid_tile_rgba([
+                        77, 88, 99, 255,
+                    ])),
+                    rgba_base64: None,
+                    rgba_byte_length: None,
+                    rgba_codec: "raw_rgba_lz4".to_string(),
+                }],
+            )]),
+        )]),
+        managed_snapshot_write_mode: SutuWriteMode::Dirty,
+        preview_write_mode: SutuWriteMode::None,
+        session_id,
+        dirty_item_ids: vec![],
+        dirty_preview_item_ids: vec![],
+    })
+    .expect("tile payload save should succeed");
+
+    let checkpoint = save_sutu_checkpoint(SutuCheckpointSaveRequest {
+        path: path.clone(),
+        reason: SutuCheckpointReason::ManualSaveSync,
+        keep_count: Some(3),
+    })
+    .expect("checkpoint save should succeed");
+
+    let restored = load_sutu_checkpoint(&path, &checkpoint.checkpoint_id)
+        .expect("checkpoint load should succeed")
+        .expect("checkpoint should exist");
+    let restored_layer = restored
+        .managed_snapshots
+        .get("item_a")
+        .and_then(|project| project.layers.first())
+        .and_then(|layer| layer.layer_png_bytes.as_deref())
+        .expect("checkpoint layer bytes should exist");
+    assert_eq!(read_first_pixel(restored_layer), [77, 88, 99, 255]);
+
     cleanup_sutu_path(&path);
 }

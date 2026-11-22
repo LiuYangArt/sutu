@@ -188,7 +188,7 @@ describe('projectBridge loadProjectSnapshotIntoDocument', () => {
     expect(snapshot.thumbnailPngBytes).toEqual([5, 6, 7]);
   });
 
-  it('exports fresh layer pixels on every snapshot even when nothing bumped a revision', async () => {
+  it('#1 exports fresh layer pixels on every snapshot even when nothing bumped a revision', async () => {
     // GPU stroke commits change layer pixels without bumping the CPU->GPU layer revision,
     // so every snapshot must read the current pixels instead of reusing earlier bytes.
     vi.mocked(getCanvasThumbnailBytes).mockResolvedValue([5, 6, 7]);

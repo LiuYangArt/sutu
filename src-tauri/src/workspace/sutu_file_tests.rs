@@ -828,3 +828,99 @@ fn stale_open_session_becomes_recovery_candidate() {
 
 #[path = "sutu_file_maintenance_tests.rs"]
 mod maintenance_tests;
+
+fn solid_tile_payload_save(
+    path: &str,
+    session_id: Option<String>,
+    rgba: [u8; 4],
+) -> SutuBoardSaveResult {
+    let mut shell_project = sample_project(1);
+    shell_project.layers[0].layer_png_bytes = None;
+    shell_project.thumbnail_png_bytes = None;
+    shell_project.flattened_png_bytes = None;
+    save_sutu_board(SutuBoardSaveRequest {
+        path: path.to_string(),
+        board: sample_board_json(),
+        previews: HashMap::new(),
+        managed_snapshots: HashMap::from([("item_a".to_string(), shell_project)]),
+        dirty_tiles_by_item: HashMap::new(),
+        dirty_tile_payloads_by_item: HashMap::from([(
+            "item_a".to_string(),
+            HashMap::from([(
+                "layer_1".to_string(),
+                vec![SutuDirtyTileRasterPayload {
+                    x: 0,
+                    y: 0,
+                    rgba_bytes: compress_prepend_size(&make_solid_tile_rgba(
+                        rgba[0], rgba[1], rgba[2], rgba[3],
+                    )),
+                    rgba_base64: None,
+                    rgba_byte_length: None,
+                    rgba_codec: "raw_rgba_lz4".to_string(),
+                }],
+            )]),
+        )]),
+        managed_snapshot_write_mode: SutuWriteMode::Dirty,
+        preview_write_mode: SutuWriteMode::None,
+        session_id,
+        dirty_item_ids: vec![],
+        dirty_preview_item_ids: vec![],
+    })
+    .expect("dirty tile payload save should succeed")
+}
+
+/// Regression for artboard persistence plan §3.2 #4: a later save that carries a full new
+/// layer PNG but no tile for an area must not be overridden by an older tile head.
+#[test]
+#[ignore = "artboard persistence phase 2 step 4: clear tile heads for layers that receive full pixels"]
+fn issue_4_stale_tile_head_does_not_cover_newer_layer_png() {
+    let path = temp_sutu_path("issue_4_stale_tile_head");
+    let initial = save_sutu_board(SutuBoardSaveRequest {
+        path: path.clone(),
+        board: sample_board_json(),
+        previews: HashMap::new(),
+        managed_snapshots: HashMap::from([("item_a".to_string(), sample_project(1))]),
+        dirty_tiles_by_item: HashMap::new(),
+        dirty_tile_payloads_by_item: HashMap::new(),
+        managed_snapshot_write_mode: SutuWriteMode::All,
+        preview_write_mode: SutuWriteMode::None,
+        session_id: None,
+        dirty_item_ids: vec![],
+        dirty_preview_item_ids: vec![],
+    })
+    .expect("initial save should succeed");
+    let session_id = initial
+        .session
+        .as_ref()
+        .and_then(|session| session.session_id.clone());
+    solid_tile_payload_save(&path, session_id.clone(), [77, 88, 99, 255]);
+
+    let mut newer_project = sample_project(1);
+    newer_project.layers[0].layer_png_bytes = Some(make_png_bytes(200, 10, 10, 255));
+    save_sutu_board(SutuBoardSaveRequest {
+        path: path.clone(),
+        board: sample_board_json(),
+        previews: HashMap::new(),
+        managed_snapshots: HashMap::from([("item_a".to_string(), newer_project)]),
+        dirty_tiles_by_item: HashMap::new(),
+        dirty_tile_payloads_by_item: HashMap::new(),
+        managed_snapshot_write_mode: SutuWriteMode::Dirty,
+        preview_write_mode: SutuWriteMode::None,
+        session_id,
+        dirty_item_ids: vec!["item_a".to_string()],
+        dirty_preview_item_ids: vec![],
+    })
+    .expect("full png save should succeed");
+
+    let restored = load_sutu_canvas_snapshot(&path, "item_a")
+        .expect("single canvas load should succeed")
+        .expect("single canvas snapshot should exist");
+    let restored_layer = restored
+        .layers
+        .first()
+        .and_then(|layer| layer.layer_png_bytes.as_deref())
+        .expect("restored layer bytes should exist");
+    assert_eq!(read_first_pixel(restored_layer), [200, 10, 10, 255]);
+
+    let _ = fs::remove_file(&path);
+}

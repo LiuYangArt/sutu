@@ -335,7 +335,7 @@ describe('artboard explicit desktop save', () => {
     });
   });
 
-  it('keeps pending .sutu changes across internal workspace saves', async () => {
+  it('#2 keeps pending .sutu changes across internal workspace saves', async () => {
     seedStore('C:/artboards/board.sutu');
 
     expect(await useArtboardStore.getState().saveCurrentBoard(false, 'dirty', 'internal')).toBe(
@@ -375,7 +375,7 @@ describe('artboard explicit desktop save', () => {
     expect(state.pendingDirtyTilePayloadsByItem).toEqual({});
   });
 
-  it('does not revert canvas or board changes made while a save is running', async () => {
+  it('#3 does not revert canvas or board changes made while a save is running', async () => {
     seedStore('C:/artboards/board.sutu');
     const newerSnapshot = { ...createSnapshot(), thumbnailPngBytes: [9, 9] };
     mocks.saveWebBoardRuntime.mockImplementationOnce(async (state: ArtboardRuntimeBoardState) => {
