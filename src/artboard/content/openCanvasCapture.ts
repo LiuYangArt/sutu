@@ -42,6 +42,7 @@ export async function captureOpenCanvas(
             boardId: board.boardId,
             itemId,
             epoch: canvasContentRegistry.getEpoch(),
+            hydrationSessionId: state.canvasHydrationSessionId,
             pendingResizeSync: state.pendingResizeSync,
           },
           abortIfContentChanged: options?.abortIfContentChanged,

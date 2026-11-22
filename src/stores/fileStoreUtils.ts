@@ -1,5 +1,10 @@
 import type { Layer, FileFormat } from './document';
-import type { LayerDataV2, LayerImageLoadPayload, ProjectFormat } from '@/platform/formats/types';
+import type {
+  BinaryPayload,
+  LayerDataV2,
+  LayerImageLoadPayload,
+  ProjectFormat,
+} from '@/platform/formats/types';
 import type { WebCanvasDraftRepositoryErrorCode } from './webCanvasDraftPersistence';
 
 export function detectFileFormatFromPath(path: string): FileFormat | null {
@@ -117,7 +122,7 @@ export function hasSamePathOrder(left: string[], right: string[]): boolean {
   return left.every((value, index) => value === right[index]);
 }
 
-export function layerToLayerDataV2(layer: Layer, layerPngBytes?: number[]): LayerDataV2 {
+export function layerToLayerDataV2(layer: Layer, layerPngBytes?: BinaryPayload): LayerDataV2 {
   return {
     id: layer.id,
     name: layer.name,

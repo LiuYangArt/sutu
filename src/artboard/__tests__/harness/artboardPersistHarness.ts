@@ -66,6 +66,9 @@ interface HarnessState {
   hydrateGate: Promise<void> | null;
   captureDelayMs: number;
   captureCount: number;
+  /** Layer PNG reads through `getCanvasLayerPng`, by layer id. */
+  layerReads: string[];
+  layerPngSource: 'gpu' | 'cpu';
   failNextCapture: boolean;
   saveRequests: FakeSutuSaveRequest[];
   blankCounter: number;
@@ -105,6 +108,8 @@ function createInitialState(): HarnessState {
     hydrateGate: null,
     captureDelayMs: 0,
     captureCount: 0,
+    layerReads: [],
+    layerPngSource: 'gpu',
     failNextCapture: false,
     saveRequests: [],
     blankCounter: 0,
@@ -166,17 +171,29 @@ async function waitMs(ms: number): Promise<void> {
 export function createProjectBridgeMock(actual: ProjectBridgeModule): ProjectBridgeModule {
   return {
     ...actual,
-    buildCurrentProjectSnapshot: async () => {
+    buildCurrentProjectSnapshot: async (options) => {
       const state = harnessState();
-      await waitMs(state.captureDelayMs);
       const doc = harnessState().doc;
       if (!doc) throw new Error('[harness] capture without a mounted canvas');
+      // Layers are read like the real capture: through `readLayerPng` when given.
+      const readLayerPng = options?.readLayerPng;
+      const layerBytes = readLayerPng
+        ? await Promise.all(doc.layers.map(async (layer) => await readLayerPng(layer.id)))
+        : null;
+      await waitMs(state.captureDelayMs);
       if (state.failNextCapture) {
         state.failNextCapture = false;
         throw new Error('[harness] GPU readback failed');
       }
       state.captureCount += 1;
-      return captureFakeCanvas(doc);
+      const snapshot = captureFakeCanvas(doc);
+      if (layerBytes) {
+        snapshot.layers = snapshot.layers.map((layer, index) => ({
+          ...layer,
+          layerPngBytes: layerBytes[index],
+        }));
+      }
+      return snapshot;
     },
     mountCanvasLoadingShellIntoDocument: (options) => {
       harnessState().doc = {
@@ -249,6 +266,16 @@ export function createFileCanvasExportMock(actual: FileCanvasExportModule): File
   return {
     ...actual,
     getCanvasFlattenedImageDisplayCanvas: async () => undefined,
+    getCanvasLayerPng: async (layerId) => {
+      const state = harnessState();
+      const layer = state.doc?.layers.find((candidate) => candidate.id === layerId);
+      if (!layer) return undefined;
+      state.layerReads.push(layerId);
+      return {
+        bytes: Uint8Array.from(layer.bytes ?? BLANK_LAYER_PNG),
+        source: state.layerPngSource,
+      };
+    },
   };
 }
 
@@ -462,6 +489,23 @@ export const fakeCanvas = {
       harnessState().hydrateGate = null;
       release();
     };
+  },
+  /** Add a raster layer to the mounted canvas (marks its content changed). */
+  addLayer(layerId: string, bytes: number[]): void {
+    const doc = harnessState().doc;
+    if (!doc) throw new Error('[harness] no mounted canvas');
+    doc.layers.push({ id: layerId, name: layerId, isBackground: false, bytes: [...bytes] });
+    activity().markLayerContentChanged(layerId);
+  },
+  /** Layer ids read back since the last call. */
+  takeLayerReads(): string[] {
+    const reads = harnessState().layerReads;
+    harnessState().layerReads = [];
+    return reads;
+  },
+  /** Read layers from the CPU fallback canvas instead of the GPU. */
+  setLayerPngSource(source: 'gpu' | 'cpu'): void {
+    harnessState().layerPngSource = source;
   },
   setCaptureDelay(ms: number): void {
     harnessState().captureDelayMs = ms;

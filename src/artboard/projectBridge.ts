@@ -1,6 +1,7 @@
 import { invoke, getRuntimeAdapterKind, writeFile } from '@/platform/adapter';
 import { saveProjectToBytes } from '@/platform/formats/service';
 import type {
+  BinaryPayload,
   LayerDataV2,
   LayerImageLoadPayload,
   ProjectDataV2,
@@ -211,6 +212,11 @@ export async function buildCurrentProjectSnapshot(options?: {
   includeFlattenedImage?: boolean;
   includeLayerPngBytes?: boolean;
   flattenedCompositeCanvas?: HTMLCanvasElement;
+  /**
+   * Reads one layer PNG; called after pending strokes and floating selections were
+   * committed. Captures pass one that reuses unchanged layers (`layerPngReuse.ts`).
+   */
+  readLayerPng?: (layerId: string) => Promise<BinaryPayload | undefined>;
 }): Promise<ProjectDataV2> {
   await prepareCanvasSnapshotIfNeeded();
   const docStore = useDocumentStore.getState();
@@ -222,7 +228,9 @@ export async function buildCurrentProjectSnapshot(options?: {
       if (layer.type !== 'raster' || !includeLayerPngBytes) {
         return layerToLayerDataV2(layer, undefined);
       }
-      const layerBytes = await getCanvasLayerImageBytes(layer.id);
+      const layerBytes = options?.readLayerPng
+        ? await options.readLayerPng(layer.id)
+        : await getCanvasLayerImageBytes(layer.id);
       return layerToLayerDataV2(layer, layerBytes);
     })
   );

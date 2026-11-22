@@ -97,6 +97,7 @@ export function returnToBoardAction(args: {
     boardId: board.boardId,
     itemId: item.id,
     epoch: canvasContentRegistry.getEpoch(),
+    hydrationSessionId: state.canvasHydrationSessionId,
     pendingResizeSync,
   };
   void runCaptureExclusive(async () => {

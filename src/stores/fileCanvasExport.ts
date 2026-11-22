@@ -4,6 +4,15 @@ import type {
 } from '@/artboard/types';
 import type { LayerImageLoadPayload } from '@/platform/formats/types';
 
+/**
+ * A layer PNG read from the mounted canvas. `gpu`: read from the GPU layer textures, the
+ * source layer content versions track. `cpu`: the CPU fallback canvas.
+ */
+export interface CanvasLayerPng {
+  bytes: Uint8Array;
+  source: 'gpu' | 'cpu';
+}
+
 type LayerImageLoader = (
   layers: LayerImageLoadPayload[],
   benchmarkSessionId?: string
@@ -15,6 +24,7 @@ type CanvasExportWindow = Window & {
   __getFlattenedImageDataRaw?: () => Promise<ImageData | null>;
   __getFlattenedImageDisplayCanvas?: () => Promise<HTMLCanvasElement | undefined>;
   __getLayerImageBytes?: (layerId: string) => Promise<number[] | undefined>;
+  __getLayerImagePng?: (layerId: string) => Promise<CanvasLayerPng | undefined>;
   __getLayerImageDataRaw?: (layerId: string) => Promise<ImageData | null>;
   __getLayerTileRgbaPayloads?: (
     layerId: string,
@@ -40,6 +50,10 @@ export function canPrepareCanvasSnapshot(): boolean {
 }
 export async function getCanvasLayerImageBytes(layerId: string): Promise<number[] | undefined> {
   return getCanvasExportWindow().__getLayerImageBytes?.(layerId);
+}
+
+export async function getCanvasLayerPng(layerId: string): Promise<CanvasLayerPng | undefined> {
+  return await getCanvasExportWindow().__getLayerImagePng?.(layerId);
 }
 
 export async function getCanvasLayerImageDataRaw(layerId: string): Promise<ImageData | null> {

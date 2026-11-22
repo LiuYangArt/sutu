@@ -1,3 +1,4 @@
+import type { CanvasLayerPng } from '@/stores/fileCanvasExport';
 import { useEffect, useRef, type RefObject } from 'react';
 import {
   BaseDirectory,
@@ -301,6 +302,7 @@ export function useGlobalExports({
       __canvasClearSelection?: () => void;
       __getLayerImageData?: (layerId: string) => Promise<string | undefined>;
       __getLayerImageBytes?: (layerId: string) => Promise<number[] | undefined>;
+      __getLayerImagePng?: (layerId: string) => Promise<CanvasLayerPng | undefined>;
       __getLayerImageDataRaw?: (layerId: string) => Promise<ImageData | null>;
       __getLayerTileRgbaPayloads?: (
         layerId: string,
@@ -766,14 +768,14 @@ export function useGlobalExports({
       if (!exportGpuLayerImageData) return null;
       return await exportGpuLayerImageData(layerId);
     };
-    win.__getLayerImageBytes = async (layerId: string): Promise<number[] | undefined> => {
+    const readLayerPng = async (layerId: string): Promise<CanvasLayerPng | undefined> => {
       await finalizeFloatingSelectionForReadback();
       if (exportGpuLayerImageData) {
         try {
           const image = await exportGpuLayerImageData(layerId);
           if (image) {
             const bytes = await encodeImageDataToPngBytes(image);
-            return bytes ? Array.from(bytes) : undefined;
+            return bytes ? { bytes, source: 'gpu' } : undefined;
           }
         } catch (error) {
           console.warn('[M5] GPU layer bytes export failed, fallback to CPU path', error);
@@ -785,7 +787,12 @@ export function useGlobalExports({
       const layer = layerRendererRef.current.getLayer(layerId);
       if (!layer) return undefined;
       const bytes = await canvasToPngBytes(layer.canvas);
-      return bytes ? Array.from(bytes) : undefined;
+      return bytes ? { bytes, source: 'cpu' } : undefined;
+    };
+    win.__getLayerImagePng = readLayerPng;
+    win.__getLayerImageBytes = async (layerId: string): Promise<number[] | undefined> => {
+      const png = await readLayerPng(layerId);
+      return png ? Array.from(png.bytes) : undefined;
     };
     win.__getLayerTileRgbaPayloads = async (
       layerId: string,
@@ -896,6 +903,7 @@ export function useGlobalExports({
       delete win.__canvasClearSelection;
       delete win.__getLayerImageData;
       delete win.__getLayerImageBytes;
+      delete win.__getLayerImagePng;
       delete win.__getLayerImageDataRaw;
       delete win.__getLayerTileRgbaPayloads;
       delete win.__getLayerBitmapRevision;

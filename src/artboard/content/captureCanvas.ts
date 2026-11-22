@@ -1,4 +1,6 @@
 import { canvasContentRegistry } from '@/artboard/content/canvasContentRegistry';
+import { createLayerPngReader } from '@/artboard/content/layerPngReuse';
+import { startArtboardPerf } from '@/artboard/perf';
 import { normalizeSnapshot, toProjectData } from '@/artboard/content/snapshotCodec';
 import { buildCurrentProjectSnapshot } from '@/artboard/projectBridge';
 import { setResidentCanvasContentVersion } from '@/artboard/residentCanvasSession';
@@ -18,6 +20,8 @@ export interface CaptureTarget {
   itemId: string;
   /** Registry epoch the canvas was entered in; a load since then discards the capture. */
   epoch: number;
+  /** Hydration session of the mounted canvas; scopes layer PNG reuse to one mount. */
+  hydrationSessionId: string | null;
   pendingResizeSync: ArtboardResizeSyncState | null;
 }
 
@@ -67,13 +71,23 @@ export async function captureCanvasNow(args: {
       },
     });
   }
+  const layerPngReader = createLayerPngReader(target);
+  const finishPerf = startArtboardPerf('capture canvas', {
+    item_id: target.itemId,
+    idle: args.abortIfContentChanged === true,
+  });
   const raw = await buildCurrentProjectSnapshot({
     includeThumbnail: true,
     includeFlattenedImage: true,
     includeLayerPngBytes: true,
     flattenedCompositeCanvas: displayCanvas,
+    readLayerPng: layerPngReader.read,
   });
   const snapshot = normalizeSnapshot(raw, 'capture');
+  finishPerf({
+    layers_read: layerPngReader.stats.read,
+    layers_reused: layerPngReader.stats.reused,
+  });
   if (args.abortIfContentChanged && readContentActivity() !== activityBefore) {
     args.set({ displayPreviewCanvases: omitKey(args.get().displayPreviewCanvases, target.itemId) });
     return null;
@@ -86,6 +100,7 @@ export async function captureCanvasNow(args: {
   if (!item) return null;
 
   const version = canvasContentRegistry.commitSnapshot(target.itemId, snapshot);
+  layerPngReader.remember(version);
   const { nextBoard, previewUrl } = applySnapshotToBoard({
     board,
     item,
