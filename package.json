@@ -7,8 +7,8 @@
   "scripts": {
     "sync:app-meta": "node scripts/sync-app-meta.mjs",
     "sync:icons": "node scripts/sync-icons.mjs",
-    "rust:cache:prune": "node scripts/prune-rust-incremental-cache.mjs",
-    "rust:cache:clean": "node scripts/prune-rust-incremental-cache.mjs --force",
+    "rust:cache:prune": "node scripts/prune-rust-debug-cache.mjs",
+    "rust:cache:clean": "node scripts/prune-rust-debug-cache.mjs --force",
     "dev": "pnpm rust:cache:prune && pnpm sync:app-meta && tauri dev",
     "dev:release": "pnpm sync:app-meta && tauri dev --release",
     "dev:frontend": "vite",
