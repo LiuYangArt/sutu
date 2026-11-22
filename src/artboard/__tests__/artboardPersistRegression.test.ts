@@ -6,9 +6,8 @@
  * `it.fails` and name the plan step (§8) expected to fix them; when that step lands the
  * `.fails` marker is removed. Acceptance is "restart, reload, compare every layer".
  *
- * Status after step 4: #1-#8, #10, #11, #13-#15 pass; #9 (step 5) and #12 (step 6) are
- * still known bugs. #10 and #13 were planned for steps 6 and 4 but the step 3 save path
- * already fixes them.
+ * Status after step 5: #1-#11, #13-#15 pass; #12 (step 6) is still a known bug. #10 and
+ * #13 were planned for steps 6 and 4 but the step 3 save path already fixes them.
  *
  * Issues covered elsewhere:
  * - #1 at the capture level: `projectBridge.test.ts`.
@@ -17,6 +16,7 @@
  * - #5: `src-tauri/src/workspace/sutu_checkpoints_tests.rs` (Rust: tile heads are folded
  *   into layer bases before a checkpoint).
  * - Navigation and explicit `.sutu` save behavior: `artboardNavigationSave.test.ts`.
+ * - `.sutu` open rules (#9 and the other cases of plan §5.9): `artboardOpenRules.test.ts`.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { failNextIndexedDbTransaction, getIndexedDbRecord } from '@/test/browserStorageMocks';
@@ -246,30 +246,27 @@ describe('artboard persistence regressions (plan §3.2)', () => {
     expectCanvasLayers(durable.layers[board.itemA], { [board.bgA]: board.initialA });
   });
 
-  knownBug(
-    '#9 [step 5] opening an unchanged .sutu keeps workspace edits not yet saved to it',
-    async () => {
-      fakeTauri.useRuntime('tauri');
-      let app = await bootApp();
-      fakeTauri.useRuntime('tauri');
-      fakeTauri.setSaveDialogPath(SUTU_PATH);
-      const board = await setupTwoCanvasBoard(app);
-      await explicitSave(app);
+  it('#9 opening an unchanged .sutu keeps workspace edits not yet saved to it', async () => {
+    fakeTauri.useRuntime('tauri');
+    let app = await bootApp();
+    fakeTauri.useRuntime('tauri');
+    fakeTauri.setSaveDialogPath(SUTU_PATH);
+    const board = await setupTwoCanvasBoard(app);
+    await explicitSave(app);
 
-      await enterCanvas(app, board.itemA);
-      fakeCanvas.draw(board.bgA, px(91));
-      await returnToBoard(app);
+    await enterCanvas(app, board.itemA);
+    fakeCanvas.draw(board.bgA, px(91));
+    await returnToBoard(app);
 
-      app = await restartApp();
-      const opened = await runUntilSettled(app.store.getState().openBoardFromPath(SUTU_PATH));
-      expect(opened).toBe(true);
-      await settle(600);
+    app = await restartApp();
+    const opened = await runUntilSettled(app.store.getState().openBoardFromPath(SUTU_PATH));
+    expect(opened).toBe(true);
+    await settle(600);
 
-      app = await restartApp();
-      const durable = await readWorkspaceCanvases(app, board.boardId);
-      expectCanvasLayers(durable.layers[board.itemA], { [board.bgA]: px(91) });
-    }
-  );
+    app = await restartApp();
+    const durable = await readWorkspaceCanvases(app, board.boardId);
+    expectCanvasLayers(durable.layers[board.itemA], { [board.bgA]: px(91) });
+  });
 
   it('#10 closing the app from inside a canvas keeps the last strokes', async () => {
     let app = await bootApp();

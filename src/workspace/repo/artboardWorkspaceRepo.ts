@@ -66,6 +66,32 @@ export interface WorkspaceBoardCommit {
   deleteObjectIds: readonly string[];
 }
 
+/**
+ * Copy of a workspace board kept before a `.sutu` file replaced it (plan §5.9 rule 4).
+ * Holds the canvas snapshots themselves: the file may reuse the same object ids, so the
+ * next workspace write overwrites the objects. One backup per board; a newer one replaces
+ * it. Stored in the objects store under {@link boardBackupObjectId}.
+ */
+export interface WorkspaceBoardBackupRecord {
+  id: string;
+  objectType: 'board-backup';
+  boardId: string;
+  createdAtMs: number;
+  board: ArtboardDocumentV1;
+  sync: WorkspaceSyncRecord | null;
+  /** Canvas snapshots by item id, as stored in the workspace. */
+  managedSnapshots: Record<string, ProjectDataV2>;
+}
+
+export function boardBackupObjectId(boardId: string): string {
+  return `board-backup:${boardId}`;
+}
+
+export interface WorkspaceBoardHead {
+  writerRevision: number;
+  sync: WorkspaceSyncRecord | null;
+}
+
 export class WorkspaceWriterConflictError extends Error {
   constructor(boardId: string, expected: number, actual: number) {
     super(
@@ -81,6 +107,11 @@ export interface ArtboardWorkspaceRepo {
   loadWorkspaceBoard(boardId: string): Promise<LoadedWorkspaceBoard>;
   loadRuntimeBoard(boardId: string): Promise<ArtboardRuntimeBoardState>;
   readWriterRevision(boardId: string): Promise<number>;
+  /** Writer revision and sync record of a stored board; `null` when it has no record. */
+  readBoardHead(boardId: string): Promise<WorkspaceBoardHead | null>;
+  /** Back up the stored board with its canvases in one transaction; false without a record. */
+  backupBoard(boardId: string): Promise<boolean>;
+  loadBoardBackup(boardId: string): Promise<WorkspaceBoardBackupRecord | null>;
   loadManagedObjectSnapshot(objectId: string): Promise<ProjectDataV2 | null>;
 }
 
@@ -278,6 +309,80 @@ export const idbArtboardWorkspaceRepo: ArtboardWorkspaceRepo = {
 
   async readWriterRevision(boardId) {
     return (await readBoardRecord(boardId))?.writerRevision ?? 0;
+  },
+
+  async readBoardHead(boardId) {
+    const record = await readBoardRecord(boardId);
+    if (!record) return null;
+    return { writerRevision: record.writerRevision ?? 0, sync: record.sync ?? null };
+  },
+
+  async backupBoard(boardId) {
+    const db = await openArtboardWorkspaceDb();
+    let backedUp = false;
+    try {
+      const transaction = db.transaction([BOARDS_STORE, OBJECTS_STORE], 'readwrite');
+      const done = transactionDone(transaction);
+      const objectsStore = transaction.objectStore(OBJECTS_STORE);
+      const boardRequest = transaction.objectStore(BOARDS_STORE).get(boardId) as IDBRequest<
+        PersistedArtboardBoardRecord | undefined
+      >;
+      // Only request callbacks inside the transaction, so it stays active until the put.
+      boardRequest.onsuccess = () => {
+        const record = boardRequest.result;
+        if (!record) return;
+        const managedSnapshots: Record<string, ProjectDataV2> = {};
+        const objectItems = record.board.items.flatMap((item) =>
+          item.source.ownership === 'managed' && item.source.webObjectId
+            ? [{ itemId: item.id, objectId: item.source.webObjectId }]
+            : []
+        );
+        const putBackup = () => {
+          objectsStore.put({
+            id: boardBackupObjectId(boardId),
+            objectType: 'board-backup',
+            boardId,
+            createdAtMs: Date.now(),
+            board: record.board,
+            sync: record.sync ?? null,
+            managedSnapshots,
+          } satisfies WorkspaceBoardBackupRecord);
+          backedUp = true;
+        };
+        let pending = objectItems.length;
+        if (pending === 0) putBackup();
+        for (const { itemId, objectId } of objectItems) {
+          const objectRequest = objectsStore.get(objectId) as IDBRequest<
+            PersistedArtboardObjectRecord | undefined
+          >;
+          objectRequest.onsuccess = () => {
+            const project = objectRequest.result?.project;
+            if (project) managedSnapshots[itemId] = project;
+            pending -= 1;
+            if (pending === 0) putBackup();
+          };
+        }
+      };
+      await done;
+      return backedUp;
+    } finally {
+      db.close();
+    }
+  },
+
+  async loadBoardBackup(boardId) {
+    const db = await openArtboardWorkspaceDb();
+    try {
+      const transaction = db.transaction([OBJECTS_STORE], 'readonly');
+      const record = await requestToPromise(
+        transaction.objectStore(OBJECTS_STORE).get(boardBackupObjectId(boardId)) as IDBRequest<
+          WorkspaceBoardBackupRecord | undefined
+        >
+      );
+      return record ?? null;
+    } finally {
+      db.close();
+    }
   },
 
   async loadManagedObjectSnapshot(objectId) {

@@ -5,11 +5,19 @@ import {
 } from '@/artboard/content/canvasContentRegistry';
 import { normalizeSnapshot } from '@/artboard/content/snapshotCodec';
 import { cancelPendingWorkspaceSaves, flushWorkspace } from '@/artboard/persist/boardPersistence';
-import { attachWorkspaceWriter } from '@/artboard/persist/workspaceTarget';
+import {
+  attachWorkspaceWriter,
+  buildLoadedWorkspaceContent,
+} from '@/artboard/persist/workspaceTarget';
 import { invalidateResidentCanvasSession } from '@/artboard/residentCanvasSession';
 import { waitForPendingCapture } from '@/artboard/returnRuntime';
+import {
+  buildMaterializedRuntimeBoardPatch,
+  type MaterializedRuntimeBoardPatch,
+} from '@/artboard/storeMaterialize';
 import type { ArtboardDocumentV1 } from '@/artboard/types';
 import type { ProjectDataV2 } from '@/platform/formats/types';
+import type { LoadedWorkspaceBoard } from '@/workspace/repo/artboardWorkspaceRepo';
 
 /**
  * Before another board replaces the loaded one: finish captures and write what the
@@ -51,6 +59,34 @@ export function activateLoadedBoard(args: {
   attachWorkspaceWriter(args.content.boardId, args.writerRevision);
   // Versions restart per load, so a resident canvas from before can never be reused.
   invalidateResidentCanvasSession();
+}
+
+/**
+ * Make a board read from the workspace the loaded one (registry, writer, resident canvas)
+ * and return the store patch for it.
+ */
+export function activateWorkspaceBoard(args: {
+  loaded: LoadedWorkspaceBoard;
+  sutuPath: string | null;
+  sutuCommitId: string | null;
+}): MaterializedRuntimeBoardPatch & { linkedSession: null } {
+  const { loaded, sutuPath } = args;
+  activateLoadedBoard({
+    content: buildLoadedWorkspaceContent({
+      runtimeBoard: loaded.runtimeBoard,
+      sync: loaded.sync,
+      sutuPath,
+    }),
+    writerRevision: loaded.writerRevision,
+  });
+  return {
+    ...buildMaterializedRuntimeBoardPatch({ ...loaded.runtimeBoard, boardPath: sutuPath }),
+    linkedSession: null,
+    currentBoardPath: sutuPath,
+    isBoardTempPath: false,
+    sutuSession: null,
+    sutuCommitId: args.sutuCommitId,
+  };
 }
 
 /** Keep the workspace object ids of canvases that already exist in the current board. */

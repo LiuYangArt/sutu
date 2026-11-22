@@ -72,13 +72,12 @@ import {
   markWorkspaceSyncRecordStale,
   requestWorkspaceSave,
 } from '@/artboard/persist/boardPersistence';
-import {
-  buildLoadedWorkspaceContent,
-  resolveStoredSutuCommitId,
-} from '@/artboard/persist/workspaceTarget';
+import { resolveStoredSutuCommitId } from '@/artboard/persist/workspaceTarget';
+import { resolveSutuOpen } from '@/artboard/sutuOpenSource';
 import { writeSutu } from '@/artboard/persist/sutuTarget';
 import {
   activateLoadedBoard,
+  activateWorkspaceBoard,
   buildFreshBoardContent,
   prepareBoardSwitch,
   reuseWorkspaceObjectIds,
@@ -243,17 +242,51 @@ function installRuntimeBoard(
   });
 }
 
-/** Load a `.sutu` file as the current board; the workspace save then stores it. */
-async function importSutuBoard(set: StoreSet, path: string): Promise<ArtboardRuntimeBoardState> {
+/**
+ * First steps of every load (plan §5.9): capture the open canvas, finish captures and write
+ * the current board to the workspace. A canvas whose read-back failed has strokes only on
+ * the GPU, so the load fails instead of discarding them.
+ */
+async function prepareLoad(get: StoreGet, set: StoreSet): Promise<void> {
+  await captureOpenCanvas(get, set);
+  await waitForPendingCapture();
+  assertNoFailedCapture(get());
   await prepareBoardSwitch();
+}
+
+/**
+ * Open a `.sutu` file as the current board. The open rules (`sutuOpenSource.ts`) pick the
+ * file or the workspace copy; with the file, the workspace save then stores it.
+ */
+async function openSutuBoard(
+  get: StoreGet,
+  set: StoreSet,
+  path: string
+): Promise<ArtboardRuntimeBoardState> {
   const loaded = await loadDesktopBoardForWorkspace(path);
+  await prepareLoad(get, set);
   const board = normalizeBoardForWorkspace(loaded.runtimeBoard.board);
+  const resolved = await resolveSutuOpen({
+    boardId: board.boardId,
+    path,
+    fileCommitId: loaded.commitId,
+  });
+  if (resolved.source === 'workspace') {
+    set(
+      activateWorkspaceBoard({
+        loaded: resolved.workspace,
+        sutuPath: path,
+        sutuCommitId: loaded.commitId,
+      })
+    );
+    return resolved.workspace.runtimeBoard;
+  }
   const runtimeBoard = { ...loaded.runtimeBoard, board };
   installRuntimeBoard(set, {
     runtimeBoard,
     // The file holds this content; the workspace does not yet.
     persisted: { workspace: 0, sutu: 1 },
-    writerRevision: await readWorkspaceWriterRevision(board.boardId),
+    writerRevision: resolved.writerRevision,
     patch: {
       currentBoardPath: path,
       isBoardTempPath: false,
@@ -267,27 +300,20 @@ async function importSutuBoard(set: StoreSet, path: string): Promise<ArtboardRun
 
 /** Load a board from the workspace (startup restore). */
 async function loadBoardFromWorkspace(
+  get: StoreGet,
   set: StoreSet,
   boardId: string,
   sutuPath: string | null
 ): Promise<ArtboardRuntimeBoardState> {
-  await prepareBoardSwitch();
+  await prepareLoad(get, set);
   const loaded = await loadWorkspaceBoard(boardId);
-  activateLoadedBoard({
-    content: buildLoadedWorkspaceContent({
-      runtimeBoard: loaded.runtimeBoard,
-      sync: loaded.sync,
+  set(
+    activateWorkspaceBoard({
+      loaded,
       sutuPath,
-    }),
-    writerRevision: loaded.writerRevision,
-  });
-  set({
-    ...buildMaterializedRuntimeBoardPatch({ ...loaded.runtimeBoard, boardPath: sutuPath }),
-    currentBoardPath: sutuPath,
-    isBoardTempPath: false,
-    sutuSession: null,
-    sutuCommitId: resolveStoredSutuCommitId(loaded.sync, sutuPath),
-  });
+      sutuCommitId: resolveStoredSutuCommitId(loaded.sync, sutuPath),
+    })
+  );
   return loaded.runtimeBoard;
 }
 
@@ -623,7 +649,7 @@ export const useArtboardStore = create<ArtboardState>((set, get) => {
       });
     },
     createNewArtboard: async () => {
-      await prepareBoardSwitch();
+      await prepareLoad(get, set);
       const board = createEmptyBoard('web-managed');
       installRuntimeBoard(set, {
         runtimeBoard: {
@@ -681,7 +707,7 @@ export const useArtboardStore = create<ArtboardState>((set, get) => {
           set({ isLoading: false });
           return false;
         }
-        await prepareBoardSwitch();
+        await prepareLoad(get, set);
         const board = normalizeBoardForWorkspace(
           reuseWorkspaceObjectIds(runtimeBoard.board, get().currentBoard)
         );
@@ -709,7 +735,7 @@ export const useArtboardStore = create<ArtboardState>((set, get) => {
     openBoardFromPath: async (path) => {
       set({ isLoading: true });
       try {
-        const runtimeBoard = await importSutuBoard(set, path);
+        const runtimeBoard = await openSutuBoard(get, set, path);
         await persistRecentBoardReference({
           runtime: 'tauri',
           boardPath: path,
@@ -732,6 +758,7 @@ export const useArtboardStore = create<ArtboardState>((set, get) => {
         const linked = session.linkedSession;
         if (linked?.boardId) {
           const runtimeBoard = await loadBoardFromWorkspace(
+            get,
             set,
             linked.boardId,
             runtime === 'tauri' ? linked.boardPath : null
@@ -747,6 +774,7 @@ export const useArtboardStore = create<ArtboardState>((set, get) => {
         const recentBoardId = session.recentBoardId ?? session.recentWebBoardId;
         if (recentBoardId) {
           await loadBoardFromWorkspace(
+            get,
             set,
             recentBoardId,
             runtime === 'tauri' ? session.recentDesktopBoardPath : null
@@ -756,7 +784,7 @@ export const useArtboardStore = create<ArtboardState>((set, get) => {
         }
 
         if (runtime === 'tauri' && session.recentDesktopBoardPath) {
-          const runtimeBoard = await importSutuBoard(set, session.recentDesktopBoardPath);
+          const runtimeBoard = await openSutuBoard(get, set, session.recentDesktopBoardPath);
           await persistRecentBoardReference({
             runtime: 'tauri',
             boardPath: session.recentDesktopBoardPath,

@@ -478,6 +478,14 @@ export const fakeTauri = {
   saveRequests(): FakeSutuSaveRequest[] {
     return harnessState().saveRequests.map((request) => ({ ...request }));
   },
+  /** Another writer saves `file` to `path` (new commit id). */
+  writeFileExternally(path: string, file: Omit<FakeSutuFile, 'commitId'>): void {
+    harnessState().sutuFiles.set(path, {
+      board: structuredClone(file.board),
+      managedSnapshots: structuredClone(file.managedSnapshots),
+      commitId: nextCommitId(),
+    });
+  },
   putCheckpoint(checkpointId: string, file: Omit<FakeSutuFile, 'commitId'>): void {
     harnessState().checkpoints.set(checkpointId, {
       board: structuredClone(file.board),

@@ -7,7 +7,7 @@ import type {
   ArtboardSutuSessionState,
 } from '@/artboard/types';
 
-interface MaterializedRuntimeBoardPatch {
+export interface MaterializedRuntimeBoardPatch {
   currentBoard: ArtboardRuntimeBoardState['board'];
   currentBoardPath: string | null;
   isBoardTempPath: boolean;
