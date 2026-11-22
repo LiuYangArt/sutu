@@ -1,4 +1,3 @@
-import { cloneProjectSnapshot } from '@/artboard/projectBridge';
 import type {
   ArtboardDocumentV1,
   ArtboardItemV1,
@@ -13,10 +12,30 @@ const ARTBOARD_DB_VERSION = 1;
 const BOARDS_STORE = 'boards';
 const OBJECTS_STORE = 'objects';
 
+/** Persisted content versions of one canvas (see the artboard content registry). */
+export interface WorkspaceSyncItemRecord {
+  /** Version of the canvas object stored in the workspace. */
+  version: number;
+  /** Version last written to the `.sutu` file at `sutuPath`. */
+  persistedSutu: number;
+}
+
+export interface WorkspaceSyncRecord {
+  boardVersion: number;
+  boardPersistedSutu: number;
+  /** `.sutu` file the `persistedSutu` versions refer to. */
+  sutuPath: string | null;
+  items: Record<string, WorkspaceSyncItemRecord>;
+}
+
 interface PersistedArtboardBoardRecord {
   id: string;
   board: ArtboardDocumentV1;
   updatedAtMs: number;
+  /** Incremented by every write; a mismatch means another writer touched the board. */
+  writerRevision?: number;
+  /** Missing on records written before content versions existed. */
+  sync?: WorkspaceSyncRecord;
 }
 
 interface PersistedArtboardObjectRecord {
@@ -26,18 +45,38 @@ interface PersistedArtboardObjectRecord {
   updatedAtMs: number;
 }
 
-export interface SaveRuntimeBoardOptions {
-  managedSnapshotItemIdsToPersist?: readonly string[];
+export interface LoadedWorkspaceBoard {
+  /** Snapshots exactly as stored (`number[]` in old records, `Uint8Array` in new ones). */
+  runtimeBoard: ArtboardRuntimeBoardState;
+  writerRevision: number;
+  sync: WorkspaceSyncRecord | null;
+}
+
+export interface WorkspaceBoardCommit {
+  board: ArtboardDocumentV1;
+  /** Writer revision the caller last saw; the commit fails when the record differs. */
+  expectedWriterRevision: number;
+  sync: WorkspaceSyncRecord;
+  putObjects: ReadonlyArray<{ objectId: string; project: ProjectDataV2 }>;
+  deleteObjectIds: readonly string[];
+}
+
+export class WorkspaceWriterConflictError extends Error {
+  constructor(boardId: string, expected: number, actual: number) {
+    super(
+      `[artboard] Workspace board ${boardId} was written by another writer (expected revision ${expected}, found ${actual})`
+    );
+    this.name = 'WorkspaceWriterConflictError';
+  }
 }
 
 export interface ArtboardWorkspaceRepo {
-  saveRuntimeBoard(
-    state: ArtboardRuntimeBoardState,
-    options?: SaveRuntimeBoardOptions
-  ): Promise<ArtboardRuntimeBoardState>;
+  /** Write the board record, changed canvas objects and deletions in one transaction. */
+  commitBoard(commit: WorkspaceBoardCommit): Promise<{ writerRevision: number }>;
+  loadWorkspaceBoard(boardId: string): Promise<LoadedWorkspaceBoard>;
   loadRuntimeBoard(boardId: string): Promise<ArtboardRuntimeBoardState>;
+  readWriterRevision(boardId: string): Promise<number>;
   loadManagedObjectSnapshot(objectId: string): Promise<ProjectDataV2 | null>;
-  deleteManagedObject(objectId: string): Promise<void>;
 }
 
 function requestToPromise<T>(request: IDBRequest<T>): Promise<T> {
@@ -94,10 +133,10 @@ function normalizeManagedItem(item: ArtboardItemV1): ArtboardItemV1 {
   };
 }
 
-function normalizeBoardForWorkspace(board: ArtboardDocumentV1): ArtboardDocumentV1 {
+/** Workspace form of a board: managed canvases are workspace objects with stable ids. */
+export function normalizeBoardForWorkspace(board: ArtboardDocumentV1): ArtboardDocumentV1 {
   return {
     ...board,
-    updatedAtMs: Date.now(),
     storageKind: 'web-managed',
     managedCanvasRoot: undefined,
     previewRoot: undefined,
@@ -120,118 +159,134 @@ function createPreviewEntry(args: {
   };
 }
 
-export const idbArtboardWorkspaceRepo: ArtboardWorkspaceRepo = {
-  async saveRuntimeBoard(state, options) {
-    const managedSnapshotItemIdsToPersist = options?.managedSnapshotItemIdsToPersist
-      ? new Set(options.managedSnapshotItemIdsToPersist)
-      : null;
-    const db = await openArtboardWorkspaceDb();
-    const transaction = db.transaction([BOARDS_STORE, OBJECTS_STORE], 'readwrite');
-    const boardsStore = transaction.objectStore(BOARDS_STORE);
-    const objectsStore = transaction.objectStore(OBJECTS_STORE);
-    const normalizedBoard = normalizeBoardForWorkspace(state.board);
-
-    boardsStore.put({
-      id: normalizedBoard.boardId,
-      board: normalizedBoard,
-      updatedAtMs: normalizedBoard.updatedAtMs,
-    } satisfies PersistedArtboardBoardRecord);
-
-    for (const item of normalizedBoard.items) {
-      if (item.source.ownership !== 'managed' || !item.source.webObjectId) {
-        continue;
-      }
-      if (managedSnapshotItemIdsToPersist && !managedSnapshotItemIdsToPersist.has(item.id)) {
-        continue;
-      }
-      const snapshot = state.managedSnapshots[item.id];
-      if (!snapshot) {
-        continue;
-      }
-      objectsStore.put({
-        id: item.source.webObjectId,
-        objectType: 'canvas',
-        project: cloneProjectSnapshot(snapshot),
-        updatedAtMs: Date.now(),
-      } satisfies PersistedArtboardObjectRecord);
-    }
-
-    await transactionDone(transaction);
+async function readBoardRecord(boardId: string): Promise<PersistedArtboardBoardRecord | null> {
+  const db = await openArtboardWorkspaceDb();
+  try {
+    const transaction = db.transaction([BOARDS_STORE], 'readonly');
+    const record = await requestToPromise(
+      transaction.objectStore(BOARDS_STORE).get(boardId) as IDBRequest<
+        PersistedArtboardBoardRecord | undefined
+      >
+    );
+    return record ?? null;
+  } finally {
     db.close();
+  }
+}
 
-    return {
-      ...state,
-      board: normalizedBoard,
-      isBoardTempPath: false,
-    };
+export const idbArtboardWorkspaceRepo: ArtboardWorkspaceRepo = {
+  async commitBoard(commit) {
+    const db = await openArtboardWorkspaceDb();
+    const boardId = commit.board.boardId;
+    const nextWriterRevision = commit.expectedWriterRevision + 1;
+    let conflict: WorkspaceWriterConflictError | null = null;
+    try {
+      const transaction = db.transaction([BOARDS_STORE, OBJECTS_STORE], 'readwrite');
+      const done = transactionDone(transaction);
+      const boardsStore = transaction.objectStore(BOARDS_STORE);
+      const objectsStore = transaction.objectStore(OBJECTS_STORE);
+      const updatedAtMs = Date.now();
+      const existingRequest = boardsStore.get(boardId) as IDBRequest<
+        PersistedArtboardBoardRecord | undefined
+      >;
+      // Check and write inside the request callback so the transaction stays active.
+      existingRequest.onsuccess = () => {
+        const actual = existingRequest.result?.writerRevision ?? 0;
+        if (actual !== commit.expectedWriterRevision) {
+          conflict = new WorkspaceWriterConflictError(
+            boardId,
+            commit.expectedWriterRevision,
+            actual
+          );
+          transaction.abort();
+          return;
+        }
+        boardsStore.put({
+          id: boardId,
+          board: { ...commit.board, updatedAtMs },
+          updatedAtMs,
+          writerRevision: nextWriterRevision,
+          sync: commit.sync,
+        } satisfies PersistedArtboardBoardRecord);
+        for (const object of commit.putObjects) {
+          objectsStore.put({
+            id: object.objectId,
+            objectType: 'canvas',
+            project: object.project,
+            updatedAtMs,
+          } satisfies PersistedArtboardObjectRecord);
+        }
+        for (const objectId of commit.deleteObjectIds) {
+          objectsStore.delete(objectId);
+        }
+      };
+      try {
+        await done;
+      } catch (error) {
+        throw conflict ?? error;
+      }
+      return { writerRevision: nextWriterRevision };
+    } finally {
+      db.close();
+    }
   },
 
-  async loadRuntimeBoard(boardId) {
-    const db = await openArtboardWorkspaceDb();
-    const transaction = db.transaction([BOARDS_STORE], 'readonly');
-    const boardsStore = transaction.objectStore(BOARDS_STORE);
-    const boardRecord = await requestToPromise(
-      boardsStore.get(boardId) as IDBRequest<PersistedArtboardBoardRecord | undefined>
-    );
+  async loadWorkspaceBoard(boardId) {
+    const boardRecord = await readBoardRecord(boardId);
     if (!boardRecord?.board) {
-      db.close();
       throw new Error('[artboard] Workspace board not found');
     }
-    db.close();
 
     const managedSnapshots: Record<string, ProjectDataV2> = {};
     const previews: Record<string, ArtboardRuntimePreviewEntry> = {};
-    const normalizedBoard = normalizeBoardForWorkspace(boardRecord.board);
-    const resolvedItems = await Promise.all(
-      normalizedBoard.items.map(async (item) => {
-        const normalizedItem = normalizeManagedItem(item);
-        if (normalizedItem.source.ownership !== 'managed' || !normalizedItem.source.webObjectId) {
-          previews[normalizedItem.id] = createPreviewEntry({ item: normalizedItem });
-          return normalizedItem;
-        }
-
-        const snapshot =
-          (await idbArtboardWorkspaceRepo.loadManagedObjectSnapshot(
-            normalizedItem.source.webObjectId
-          )) ?? undefined;
+    const board = normalizeBoardForWorkspace(boardRecord.board);
+    await Promise.all(
+      board.items.map(async (item) => {
+        const objectId = item.source.ownership === 'managed' ? item.source.webObjectId : undefined;
+        const snapshot = objectId
+          ? ((await idbArtboardWorkspaceRepo.loadManagedObjectSnapshot(objectId)) ?? undefined)
+          : undefined;
         if (snapshot) {
-          managedSnapshots[normalizedItem.id] = snapshot;
+          managedSnapshots[item.id] = snapshot;
         }
-        previews[normalizedItem.id] = createPreviewEntry({ item: normalizedItem, snapshot });
-        return normalizedItem;
+        previews[item.id] = createPreviewEntry({ item, snapshot });
       })
     );
 
     return {
-      board: {
-        ...normalizedBoard,
-        items: resolvedItems,
+      runtimeBoard: {
+        board,
+        boardPath: null,
+        isBoardTempPath: false,
+        previews,
+        managedSnapshots,
+        sutuSession: null,
       },
-      boardPath: null,
-      isBoardTempPath: false,
-      previews,
-      managedSnapshots,
-      sutuSession: null,
+      writerRevision: boardRecord.writerRevision ?? 0,
+      sync: boardRecord.sync ?? null,
     };
+  },
+
+  async loadRuntimeBoard(boardId) {
+    return (await idbArtboardWorkspaceRepo.loadWorkspaceBoard(boardId)).runtimeBoard;
+  },
+
+  async readWriterRevision(boardId) {
+    return (await readBoardRecord(boardId))?.writerRevision ?? 0;
   },
 
   async loadManagedObjectSnapshot(objectId) {
     const db = await openArtboardWorkspaceDb();
-    const transaction = db.transaction([OBJECTS_STORE], 'readonly');
-    const objectRecord = await requestToPromise(
-      transaction.objectStore(OBJECTS_STORE).get(objectId) as IDBRequest<
-        PersistedArtboardObjectRecord | undefined
-      >
-    );
-    db.close();
-    return objectRecord?.project ? cloneProjectSnapshot(objectRecord.project) : null;
-  },
-
-  async deleteManagedObject(objectId) {
-    const db = await openArtboardWorkspaceDb();
-    const transaction = db.transaction([OBJECTS_STORE], 'readwrite');
-    transaction.objectStore(OBJECTS_STORE).delete(objectId);
-    await transactionDone(transaction);
-    db.close();
+    try {
+      const transaction = db.transaction([OBJECTS_STORE], 'readonly');
+      const objectRecord = await requestToPromise(
+        transaction.objectStore(OBJECTS_STORE).get(objectId) as IDBRequest<
+          PersistedArtboardObjectRecord | undefined
+        >
+      );
+      return objectRecord?.project ?? null;
+    } finally {
+      db.close();
+    }
   },
 };

@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { ArtboardRuntimeBoardState } from '@/artboard/types';
 import type { ProjectDataV2 } from '@/platform/formats/types';
-import { idbArtboardWorkspaceRepo } from './artboardWorkspaceRepo';
+import {
+  idbArtboardWorkspaceRepo,
+  normalizeBoardForWorkspace,
+  WorkspaceWriterConflictError,
+  type WorkspaceSyncRecord,
+} from './artboardWorkspaceRepo';
 
 function createSnapshot(overrides?: Partial<ProjectDataV2>): ProjectDataV2 {
   return {
@@ -85,67 +90,91 @@ function createRuntimeBoardState(): ArtboardRuntimeBoardState {
   };
 }
 
+const SYNC: WorkspaceSyncRecord = {
+  boardVersion: 3,
+  boardPersistedSutu: 0,
+  sutuPath: null,
+  items: { 'item-1': { version: 1, persistedSutu: 0 }, 'item-2': { version: 2, persistedSutu: 0 } },
+};
+
+async function commitInitialBoard() {
+  const runtime = createRuntimeBoardState();
+  const board = normalizeBoardForWorkspace(runtime.board);
+  const objectIds = board.items.map((item) => item.source.webObjectId ?? '');
+  const result = await idbArtboardWorkspaceRepo.commitBoard({
+    board,
+    expectedWriterRevision: 0,
+    sync: SYNC,
+    putObjects: board.items.map((item, index) => ({
+      objectId: objectIds[index] ?? '',
+      project: runtime.managedSnapshots[item.id] ?? createSnapshot(),
+    })),
+    deleteObjectIds: [],
+  });
+  return { board, objectIds, writerRevision: result.writerRevision };
+}
+
 describe('artboardWorkspaceRepo', () => {
-  it('persists and restores a workspace runtime board from IndexedDB', async () => {
-    const saved = await idbArtboardWorkspaceRepo.saveRuntimeBoard(createRuntimeBoardState());
-    const restored = await idbArtboardWorkspaceRepo.loadRuntimeBoard(saved.board.boardId);
+  it('commits a board with its canvases and sync versions and reads it back', async () => {
+    const { board, writerRevision } = await commitInitialBoard();
+    expect(writerRevision).toBe(1);
 
-    expect(saved.board.storageKind).toBe('web-managed');
-    expect(saved.board.items[0]?.source.runtime).toBe('web-managed');
-    expect(saved.board.items[0]?.source.webObjectId).toBeTruthy();
-    expect(restored.board.storageKind).toBe('web-managed');
-    expect(restored.managedSnapshots['item-1']).toEqual(createSnapshot());
-    expect(restored.previews['item-1']?.dataUrl.startsWith('data:image/png')).toBe(true);
-  });
-
-  it('can read and delete a managed object snapshot independently', async () => {
-    const saved = await idbArtboardWorkspaceRepo.saveRuntimeBoard(createRuntimeBoardState());
-    const objectId = saved.board.items[0]?.source.webObjectId;
-    if (!objectId) {
-      throw new Error('expected saved object id');
-    }
-
-    expect(await idbArtboardWorkspaceRepo.loadManagedObjectSnapshot(objectId)).toEqual(
-      createSnapshot()
+    const loaded = await idbArtboardWorkspaceRepo.loadWorkspaceBoard(board.boardId);
+    expect(loaded.writerRevision).toBe(1);
+    expect(loaded.sync).toEqual(SYNC);
+    expect(loaded.runtimeBoard.board.storageKind).toBe('web-managed');
+    expect(loaded.runtimeBoard.board.items.map((item) => item.source.webObjectId)).toEqual(
+      board.items.map((item) => item.source.webObjectId)
     );
-
-    await idbArtboardWorkspaceRepo.deleteManagedObject(objectId);
-
-    expect(await idbArtboardWorkspaceRepo.loadManagedObjectSnapshot(objectId)).toBeNull();
+    expect(loaded.runtimeBoard.managedSnapshots['item-2']?.width).toBe(800);
   });
 
-  it('persists only the requested managed snapshot subset without deleting existing objects', async () => {
-    const saved = await idbArtboardWorkspaceRepo.saveRuntimeBoard(createRuntimeBoardState());
-    const item1ObjectId = saved.board.items[0]?.source.webObjectId;
-    const item2ObjectId = saved.board.items[1]?.source.webObjectId;
-    if (!item1ObjectId || !item2ObjectId) {
-      throw new Error('expected saved object ids');
-    }
+  it('writes the board record and object deletions in the same transaction', async () => {
+    const { board, objectIds, writerRevision } = await commitInitialBoard();
+    const [objectA, objectB] = objectIds;
+    if (!objectA || !objectB) throw new Error('expected two objects');
 
-    const nextRuntimeBoard: ArtboardRuntimeBoardState = {
-      ...saved,
-      managedSnapshots: {
-        'item-1': createSnapshot({ width: 700 }),
-        'item-2': createSnapshot({ width: 900 }),
-      },
-    };
-    const returned = await idbArtboardWorkspaceRepo.saveRuntimeBoard(nextRuntimeBoard, {
-      managedSnapshotItemIdsToPersist: ['item-1'],
+    await idbArtboardWorkspaceRepo.commitBoard({
+      board: { ...board, items: board.items.slice(0, 1) },
+      expectedWriterRevision: writerRevision,
+      sync: { ...SYNC, items: { 'item-1': { version: 1, persistedSutu: 0 } } },
+      putObjects: [],
+      deleteObjectIds: [objectB],
     });
 
-    expect(await idbArtboardWorkspaceRepo.loadManagedObjectSnapshot(item1ObjectId)).toEqual(
-      createSnapshot({ width: 700 })
-    );
-    expect(await idbArtboardWorkspaceRepo.loadManagedObjectSnapshot(item2ObjectId)).toEqual(
-      createSnapshot({ width: 800 })
-    );
-    expect(returned.managedSnapshots['item-1']).toEqual(createSnapshot({ width: 700 }));
-    expect(returned.managedSnapshots['item-2']).toEqual(createSnapshot({ width: 900 }));
-    expect(returned.previews).toBe(nextRuntimeBoard.previews);
+    const loaded = await idbArtboardWorkspaceRepo.loadWorkspaceBoard(board.boardId);
+    expect(loaded.runtimeBoard.board.items.map((item) => item.id)).toEqual(['item-1']);
+    expect(await idbArtboardWorkspaceRepo.loadManagedObjectSnapshot(objectA)).not.toBeNull();
+    expect(await idbArtboardWorkspaceRepo.loadManagedObjectSnapshot(objectB)).toBeNull();
+  });
+
+  it('rejects a commit from a writer that missed a newer revision and changes nothing', async () => {
+    const { board, objectIds } = await commitInitialBoard();
+    const [objectA] = objectIds;
+    if (!objectA) throw new Error('expected an object');
+
+    await expect(
+      idbArtboardWorkspaceRepo.commitBoard({
+        board: { ...board, title: 'Stale writer' },
+        expectedWriterRevision: 0,
+        sync: SYNC,
+        putObjects: [{ objectId: objectA, project: createSnapshot({ width: 1 }) }],
+        deleteObjectIds: [],
+      })
+    ).rejects.toBeInstanceOf(WorkspaceWriterConflictError);
+
+    const loaded = await idbArtboardWorkspaceRepo.loadWorkspaceBoard(board.boardId);
+    expect(loaded.runtimeBoard.board.title).toBe('Runtime Board');
+    expect(loaded.writerRevision).toBe(1);
+    expect((await idbArtboardWorkspaceRepo.loadManagedObjectSnapshot(objectA))?.width).toBe(640);
+  });
+
+  it('reports revision 0 for a board the workspace does not hold', async () => {
+    expect(await idbArtboardWorkspaceRepo.readWriterRevision('board-missing')).toBe(0);
   });
 
   it('throws when a workspace board does not exist', async () => {
-    await expect(idbArtboardWorkspaceRepo.loadRuntimeBoard('missing-board')).rejects.toThrow(
+    await expect(idbArtboardWorkspaceRepo.loadWorkspaceBoard('board-missing')).rejects.toThrow(
       'Workspace board not found'
     );
   });

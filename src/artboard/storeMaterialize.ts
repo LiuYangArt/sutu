@@ -8,8 +8,6 @@ import type {
   ArtboardRuntimeBoardState,
   ArtboardSutuSessionState,
 } from '@/artboard/types';
-import { cloneProjectSnapshot } from '@/artboard/projectBridge';
-import type { CachedDesktopCanvasProjectData } from '@/artboard/snapshotCache';
 
 interface MaterializedRuntimeBoardPatch {
   currentBoard: ArtboardRuntimeBoardState['board'];
@@ -17,13 +15,7 @@ interface MaterializedRuntimeBoardPatch {
   isBoardTempPath: boolean;
   selectedItemId: string | null;
   previewUrls: Record<string, string>;
-  persistedPreviewDataUrls: Record<string, string>;
   displayPreviewCanvases: Record<string, HTMLCanvasElement>;
-  managedSnapshots: ArtboardRuntimeBoardState['managedSnapshots'];
-  canvasProjectDataCache: Record<string, CachedDesktopCanvasProjectData>;
-  workspaceDirtyItemIds: Record<string, true>;
-  dirtyManagedItemIds: Record<string, true>;
-  dirtyPreviewItemIds: Record<string, true>;
   pendingDirtyTilesByItem: Record<string, ArtboardManagedDirtyTileSnapshot>;
   pendingDirtyTilePayloadsByItem: Record<string, ArtboardManagedDirtyTilePayloadSnapshot>;
   itemSyncStatuses: ArtboardItemSyncStatusMap;
@@ -41,17 +33,9 @@ function buildPreviewUrls(runtimeBoard: ArtboardRuntimeBoardState): Record<strin
   );
 }
 
-function cloneManagedSnapshots(
-  snapshots: ArtboardRuntimeBoardState['managedSnapshots']
-): ArtboardRuntimeBoardState['managedSnapshots'] {
-  return Object.fromEntries(
-    Object.entries(snapshots).map(([itemId, snapshot]) => [itemId, cloneProjectSnapshot(snapshot)])
-  );
-}
-
 /**
- * Replace the in-memory board with a freshly loaded runtime board (open, restore, checkpoint).
- * Saves must not go through here: they settle against the live store instead.
+ * Store patch for a freshly loaded board (open, restore, checkpoint). Canvas content goes
+ * to the content registry, not the store.
  */
 export function buildMaterializedRuntimeBoardPatch(
   runtimeBoard: ArtboardRuntimeBoardState
@@ -64,13 +48,7 @@ export function buildMaterializedRuntimeBoardPatch(
     isBoardTempPath: runtimeBoard.isBoardTempPath,
     selectedItemId: runtimeBoard.board.lastOpenedItemId,
     previewUrls,
-    persistedPreviewDataUrls: { ...previewUrls },
     displayPreviewCanvases: {},
-    managedSnapshots: cloneManagedSnapshots(runtimeBoard.managedSnapshots),
-    canvasProjectDataCache: {},
-    workspaceDirtyItemIds: {},
-    dirtyManagedItemIds: {},
-    dirtyPreviewItemIds: {},
     pendingDirtyTilesByItem: {},
     pendingDirtyTilePayloadsByItem: {},
     itemSyncStatuses: {},

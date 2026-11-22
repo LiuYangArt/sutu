@@ -21,7 +21,6 @@ import {
 
 interface CanvasEntryStoreState {
   appMode: AppMode;
-  managedSnapshots: Record<string, ProjectDataV2>;
   linkedSession: ArtboardLinkedSessionState | null;
   pendingResizeSync: ArtboardResizeSyncState | null;
   canvasEntryState: ArtboardCanvasEntryState;
@@ -37,6 +36,8 @@ export interface ResolvedCanvasProjectData {
   sourceKind: 'memory' | 'disk';
   cacheState: 'warm' | 'cold';
   cacheSource:
+    | 'content-registry'
+    | 'workspace-object'
     | 'store-canvas-project'
     | 'store-managed-snapshot'
     | 'desktop-canvas-project'
@@ -82,6 +83,8 @@ export function activateLinkedCanvasEntry(args: {
   sourcePath: string | null;
   resolveProjectData: () => Promise<ResolvedCanvasProjectData | null>;
   initialProjectData?: ResolvedCanvasProjectData | null;
+  /** Registry version of the content being mounted; the resident session records it. */
+  contentVersion: number | null;
   onHydrationSettled?: () => void;
 }): string {
   const hydrationSessionId = createId('canvasHydration');
@@ -89,6 +92,7 @@ export function activateLinkedCanvasEntry(args: {
     canReuseResidentCanvasSession({
       boardId: args.linkedSession.boardId,
       itemId: args.linkedSession.itemId,
+      contentVersion: args.contentVersion,
     })
   ) {
     args.set({
@@ -144,6 +148,7 @@ export function activateLinkedCanvasEntry(args: {
       onSettled: () => {
         const state = args.get();
         if (
+          args.contentVersion !== null &&
           state.canvasEntryState === 'ready' &&
           state.linkedSession?.itemId === args.item.id &&
           state.linkedSession.boardId === args.linkedSession.boardId
@@ -152,6 +157,7 @@ export function activateLinkedCanvasEntry(args: {
             boardId: args.linkedSession.boardId,
             itemId: args.item.id,
             documentRevision: hydrationSessionId,
+            contentVersion: args.contentVersion,
           });
         }
         args.onHydrationSettled?.();

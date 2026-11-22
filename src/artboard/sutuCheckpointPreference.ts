@@ -1,4 +1,4 @@
-import type { ArtboardPersistTrigger } from '@/artboard/persistQueue';
+import type { ArtboardPersistTrigger } from '@/artboard/types';
 import type { ArtboardCheckpointReason } from '@/artboard/types';
 
 interface ResolveSutuCheckpointReasonArgs {

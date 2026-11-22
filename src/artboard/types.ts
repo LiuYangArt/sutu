@@ -129,6 +129,8 @@ export interface ArtboardItemSyncStatus {
   state: ArtboardItemSyncState;
   error: string | null;
   updatedAtMs: number;
+  /** What failed: reading the canvas back (`capture`) or writing the workspace. */
+  cause: 'capture' | 'workspace';
 }
 
 export type ArtboardItemSyncStatusMap = Record<string, ArtboardItemSyncStatus>;
@@ -193,3 +195,5 @@ export interface SaveDesktopBoardRuntimeOptions {
   checkpointReason?: ArtboardCheckpointReason;
   keepCheckpointCount?: number;
 }
+
+export type ArtboardPersistTrigger = 'explicit' | 'internal' | 'autosave';

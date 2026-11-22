@@ -36,11 +36,9 @@ import type {
   ArtboardLinkedSessionState,
   ArtboardResizeSyncState,
 } from '@/artboard/types';
-import type { ProjectDataV2 } from '@/platform/formats/types';
 
 interface TestState {
   appMode: AppMode;
-  managedSnapshots: Record<string, ProjectDataV2>;
   linkedSession: ArtboardLinkedSessionState | null;
   pendingResizeSync: ArtboardResizeSyncState | null;
   canvasEntryState: ArtboardCanvasEntryState;
@@ -97,7 +95,6 @@ function createLinkedSession(): ArtboardLinkedSessionState {
 function createState(): TestState {
   return {
     appMode: 'artboard-browse',
-    managedSnapshots: {},
     linkedSession: null,
     pendingResizeSync: null,
     canvasEntryState: 'idle',
@@ -140,6 +137,7 @@ describe('activateLinkedCanvasEntry', () => {
       linkedSession: createLinkedSession(),
       sourcePath: 'C:/boards/canvas-1.ora',
       resolveProjectData: vi.fn(),
+      contentVersion: 5,
     });
 
     expect(mountCanvasEntryShell).toHaveBeenCalledTimes(1);
@@ -167,6 +165,7 @@ describe('activateLinkedCanvasEntry', () => {
       linkedSession: createLinkedSession(),
       sourcePath: 'C:/boards/canvas-1.ora',
       resolveProjectData: vi.fn(),
+      contentVersion: 5,
     });
 
     rafQueue.shift()?.(performance.now());
@@ -200,6 +199,7 @@ describe('activateLinkedCanvasEntry', () => {
         layerImagePayloads: [],
       },
       resolveProjectData: vi.fn(),
+      contentVersion: 5,
     });
 
     expect(mountCanvasEntryShell).not.toHaveBeenCalled();
@@ -213,6 +213,7 @@ describe('activateLinkedCanvasEntry', () => {
       boardId: 'board-1',
       itemId: 'item-1',
       documentRevision: 'revision-1',
+      contentVersion: 5,
     });
     let state = createState();
     const onHydrationSettled = vi.fn();
@@ -226,6 +227,7 @@ describe('activateLinkedCanvasEntry', () => {
       linkedSession: createLinkedSession(),
       sourcePath: 'C:/boards/canvas-1.ora',
       resolveProjectData: vi.fn(),
+      contentVersion: 5,
       onHydrationSettled,
     });
 
@@ -234,5 +236,30 @@ describe('activateLinkedCanvasEntry', () => {
     expect(startCanvasHydrationJob).not.toHaveBeenCalled();
     expect(state.canvasEntryState).toBe('ready');
     expect(onHydrationSettled).toHaveBeenCalledTimes(1);
+  });
+
+  it('mounts again when the resident canvas holds an older content version', () => {
+    establishResidentCanvasSession({
+      boardId: 'board-1',
+      itemId: 'item-1',
+      documentRevision: 'revision-1',
+      contentVersion: 4,
+    });
+    let state = createState();
+
+    activateLinkedCanvasEntry({
+      get: () => state,
+      set: (partial) => {
+        state = { ...state, ...partial };
+      },
+      item: createItem(),
+      linkedSession: createLinkedSession(),
+      sourcePath: 'C:/boards/canvas-1.ora',
+      resolveProjectData: vi.fn(),
+      contentVersion: 5,
+    });
+
+    expect(mountCanvasEntryShell).toHaveBeenCalledTimes(1);
+    expect(state.canvasEntryState).toBe('shell-ready');
   });
 });

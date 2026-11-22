@@ -5,7 +5,6 @@ import {
   startArtboardPerf,
 } from '@/artboard/perf';
 import {
-  cloneProjectSnapshot,
   hydrateProjectLayerImages,
   mountCanvasLoadingShellIntoDocument,
   mountProjectShellIntoDocument,
@@ -17,11 +16,9 @@ interface CanvasHydrationRuntimeState {
   appMode: AppMode;
   linkedSession: { itemId: string } | null;
   canvasHydrationSessionId: string | null;
-  managedSnapshots: Record<string, ProjectDataV2>;
 }
 
 interface CanvasHydrationRuntimePatch {
-  managedSnapshots?: Record<string, ProjectDataV2>;
   canvasEntryState?: ArtboardCanvasEntryState;
   canvasHydrationError?: string | null;
 }
@@ -32,6 +29,8 @@ export interface ResolvedCanvasProjectData {
   sourceKind: 'memory' | 'disk';
   cacheState: 'warm' | 'cold';
   cacheSource:
+    | 'content-registry'
+    | 'workspace-object'
     | 'store-canvas-project'
     | 'store-managed-snapshot'
     | 'desktop-canvas-project'
@@ -143,13 +142,6 @@ export async function startCanvasHydrationJob(args: {
       finishEnterPerf({ status: 'skipped', phase: 'project-load' });
       return;
     }
-
-    args.set({
-      managedSnapshots: {
-        ...args.get().managedSnapshots,
-        [args.item.id]: cloneProjectSnapshot(resolved.projectData),
-      },
-    });
 
     if (!args.initialProjectData) {
       const finishShellPerf = startArtboardPerf('canvas shell mount', {

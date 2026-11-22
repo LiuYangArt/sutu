@@ -1,4 +1,4 @@
-import type { ArtboardPersistTrigger } from '@/artboard/persistQueue';
+import type { ArtboardPersistTrigger } from '@/artboard/types';
 
 type SaveCurrentBoardFn = (
   saveAs?: boolean,

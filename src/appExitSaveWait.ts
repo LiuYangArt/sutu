@@ -1,13 +1,9 @@
-import { getArtboardPersistQueueStats } from '@/artboard/persistQueue';
+import { isBoardPersistenceIdle } from '@/artboard/persist/boardPersistence';
 import { useFileStore } from '@/stores/file';
 
 function isPersistIdle(): boolean {
   const fileState = useFileStore.getState();
-  const queueStats = getArtboardPersistQueueStats();
-
-  return (
-    !fileState.isSaving && !fileState.isLoading && !queueStats.running && !queueStats.hasPendingJob
-  );
+  return !fileState.isSaving && !fileState.isLoading && isBoardPersistenceIdle();
 }
 
 export async function waitForPersistIdle(pollIntervalMs = 100): Promise<void> {

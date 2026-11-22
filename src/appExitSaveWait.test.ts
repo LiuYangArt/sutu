@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { resetArtboardPersistQueue } from '@/artboard/persistQueue';
+import { resetReturnRuntimeForTests, runCaptureExclusive } from '@/artboard/returnRuntime';
 import { waitForPersistIdle } from '@/appExitSaveWait';
 import { useFileStore } from '@/stores/file';
 
@@ -10,13 +10,13 @@ async function flushMicrotasks(): Promise<void> {
 describe('waitForPersistIdle', () => {
   beforeEach(() => {
     vi.useFakeTimers();
-    resetArtboardPersistQueue();
+    resetReturnRuntimeForTests();
     useFileStore.setState({ isSaving: false, isLoading: false });
   });
 
   afterEach(() => {
     useFileStore.setState({ isSaving: false, isLoading: false });
-    resetArtboardPersistQueue();
+    resetReturnRuntimeForTests();
     vi.useRealTimers();
   });
 
@@ -41,6 +41,28 @@ describe('waitForPersistIdle', () => {
     useFileStore.setState({ isSaving: false });
     await vi.advanceTimersByTimeAsync(100);
 
+    await promise;
+    expect(resolved).toBe(true);
+  });
+
+  it('waits until a canvas capture finishes', async () => {
+    let finishCapture: () => void = () => undefined;
+    void runCaptureExclusive(
+      () =>
+        new Promise<void>((resolve) => {
+          finishCapture = resolve;
+        })
+    );
+    let resolved = false;
+    const promise = waitForPersistIdle(100).then(() => {
+      resolved = true;
+    });
+
+    await vi.advanceTimersByTimeAsync(300);
+    expect(resolved).toBe(false);
+
+    finishCapture();
+    await vi.advanceTimersByTimeAsync(100);
     await promise;
     expect(resolved).toBe(true);
   });

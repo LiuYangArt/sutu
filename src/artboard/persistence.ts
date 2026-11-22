@@ -19,7 +19,10 @@ import {
 } from '@/artboard/sutuSavePayload';
 import { bytesToDataUrl, resolvePreviewDataUrl } from '@/artboard/utils';
 import { saveSutuCheckpoint } from '@/artboard/sutuCheckpoints';
-import { idbArtboardWorkspaceRepo } from '@/workspace/repo/artboardWorkspaceRepo';
+import {
+  idbArtboardWorkspaceRepo,
+  type LoadedWorkspaceBoard,
+} from '@/workspace/repo/artboardWorkspaceRepo';
 
 const SESSION_STORAGE_KEY = 'sutu.artboard.session.v1';
 const lastObservedSutuFileSizes = new Map<string, number>();
@@ -465,7 +468,11 @@ export async function hydrateDesktopBoardPreviews(
   ).previews;
 }
 
-export async function importDesktopBoardRuntimeToWorkspace(
+/**
+ * Read a `.sutu` file for opening it as the current board. Nothing is written: the caller
+ * loads it into the content registry and the workspace save stores it.
+ */
+export async function loadDesktopBoardForWorkspace(
   boardPath: string
 ): Promise<ArtboardRuntimeBoardState> {
   assertSutuBoardPath(boardPath);
@@ -474,37 +481,20 @@ export async function importDesktopBoardRuntimeToWorkspace(
     includeManagedSnapshots: true,
     acquireSession: false,
   });
-  const savedRuntimeBoard = await idbArtboardWorkspaceRepo.saveRuntimeBoard({
-    ...importedRuntimeBoard,
-    boardPath,
-    isBoardTempPath: false,
-    sutuSession: null,
-  });
   return {
-    ...savedRuntimeBoard,
+    ...importedRuntimeBoard,
     boardPath,
     isBoardTempPath: false,
     sutuSession: null,
   };
 }
 
-export interface SaveWebBoardRuntimeOptions {
-  managedSnapshotItemIdsToPersist?: readonly string[];
+export async function loadWorkspaceBoard(boardId: string): Promise<LoadedWorkspaceBoard> {
+  return await idbArtboardWorkspaceRepo.loadWorkspaceBoard(boardId);
 }
 
-export async function saveWebBoardRuntime(
-  state: ArtboardRuntimeBoardState,
-  options?: SaveWebBoardRuntimeOptions
-): Promise<ArtboardRuntimeBoardState> {
-  return await idbArtboardWorkspaceRepo.saveRuntimeBoard(state, options);
-}
-
-export async function loadWebBoardRuntime(boardId: string): Promise<ArtboardRuntimeBoardState> {
-  return await idbArtboardWorkspaceRepo.loadRuntimeBoard(boardId);
-}
-
-export async function deleteWebManagedObject(objectId: string): Promise<void> {
-  await idbArtboardWorkspaceRepo.deleteManagedObject(objectId);
+export async function readWorkspaceWriterRevision(boardId: string): Promise<number> {
+  return await idbArtboardWorkspaceRepo.readWriterRevision(boardId);
 }
 
 export async function loadWebManagedObjectSnapshot(

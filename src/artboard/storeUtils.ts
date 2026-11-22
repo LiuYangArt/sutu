@@ -1,5 +1,5 @@
 import type { ArtboardDocumentV1, ArtboardItemV1 } from '@/artboard/types';
-import type { ArtboardPersistTrigger } from '@/artboard/persistQueue';
+import type { ArtboardPersistTrigger } from '@/artboard/types';
 
 export function getBoardScreenCenter(args: {
   workspaceSize: { width: number; height: number };

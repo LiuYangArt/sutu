@@ -7,6 +7,7 @@ import type {
   SaveDesktopBoardRuntimeOptions,
 } from '@/artboard/types';
 import { bytesToBase64, dataUrlToBase64Payload, getBase64ByteLength } from '@/artboard/utils';
+import { toIpcProjectData, type IpcProjectData } from '@/artboard/content/snapshotCodec';
 
 export type SutuWriteMode = 'none' | 'dirty' | 'all';
 
@@ -35,7 +36,8 @@ export interface SutuBoardSaveRequestV2 {
   path: string;
   board: ArtboardRuntimeBoardState['board'];
   previews?: Record<string, SutuPreviewPayload>;
-  managedSnapshots?: Record<string, ProjectDataV2>;
+  /** JSON IPC: byte arrays must be `number[]` (a `Uint8Array` would serialize as an object). */
+  managedSnapshots?: Record<string, IpcProjectData>;
   dirtyTilesByItem?: Record<string, ArtboardManagedDirtyTileSnapshot>;
   dirtyTilePayloadsByItem?: Record<string, SutuDirtyTilePayloadRequestSnapshot>;
   sessionId: string | null;
@@ -318,7 +320,14 @@ export function buildSutuBoardSaveRequest(args: {
     path: args.targetPath,
     board: args.state.board,
     previews: toOptionalRecord(previewPayloads.payloads),
-    managedSnapshots: toOptionalRecord(managedSnapshotsForRequest),
+    managedSnapshots: toOptionalRecord(
+      Object.fromEntries(
+        Object.entries(managedSnapshotsForRequest).map(([itemId, snapshot]) => [
+          itemId,
+          toIpcProjectData(snapshot),
+        ])
+      )
+    ),
     dirtyTilesByItem: toOptionalRecord(args.options?.dirtyTilesByItem),
     dirtyTilePayloadsByItem: toOptionalRecord(dirtyTilePayloadsByItem),
     sessionId: args.state.sutuSession?.sessionId ?? null,

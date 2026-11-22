@@ -58,12 +58,11 @@ describe('buildMaterializedRuntimeBoardPatch', () => {
     expect(patch.canvasEntryState).toBe('idle');
     expect(patch.pendingResizeSync).toBeNull();
     expect(patch.itemSyncStatuses).toEqual({});
-    expect(patch.workspaceDirtyItemIds).toEqual({});
-    expect(patch.dirtyManagedItemIds).toEqual({});
+    expect(patch.pendingDirtyTilesByItem).toEqual({});
     expect(patch.selectedItemId).toBe('item_a');
   });
 
-  it('takes previews and managed snapshots from the loaded runtime board', () => {
+  it('takes previews from the loaded runtime board and leaves content to the registry', () => {
     const runtimeBoard = createRuntimeBoardState();
     runtimeBoard.previews = {
       item_a: { itemId: 'item_a', dataUrl: 'persisted-preview' },
@@ -74,9 +73,7 @@ describe('buildMaterializedRuntimeBoardPatch', () => {
     const patch = buildMaterializedRuntimeBoardPatch(runtimeBoard);
 
     expect(patch.previewUrls.item_a).toBe('persisted-preview');
-    expect(patch.persistedPreviewDataUrls.item_a).toBe('persisted-preview');
     expect(patch.displayPreviewCanvases).toEqual({});
-    expect(patch.managedSnapshots.item_a).toEqual(snapshot);
-    expect(patch.managedSnapshots.item_a).not.toBe(snapshot);
+    expect(patch).not.toHaveProperty('managedSnapshots');
   });
 });

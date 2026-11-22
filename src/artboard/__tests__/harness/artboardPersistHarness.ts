@@ -25,6 +25,7 @@ type StoreModule = typeof import('@/stores/artboard');
 type RepoModule = typeof import('@/workspace/repo/artboardWorkspaceRepo');
 type ExitModule = typeof import('@/appExitPersistence');
 type ResidentModule = typeof import('@/artboard/residentCanvasSession');
+type RegistryModule = typeof import('@/artboard/content/canvasContentRegistry');
 type ProjectBridgeModule = typeof import('@/artboard/projectBridge');
 type FileCanvasExportModule = typeof import('@/stores/fileCanvasExport');
 type AdapterModule = typeof import('@/platform/adapter');
@@ -56,11 +57,23 @@ interface HarnessState {
   hydrateGate: Promise<void> | null;
   captureDelayMs: number;
   captureCount: number;
+  failNextCapture: boolean;
+  saveRequests: FakeSutuSaveRequest[];
   blankCounter: number;
   commitCounter: number;
   saveDialogPath: string | null;
   sutuFiles: Map<string, FakeSutuFile>;
   checkpoints: Map<string, FakeSutuFile>;
+}
+
+/** What the app sent with one `save_sutu_board` call. */
+export interface FakeSutuSaveRequest {
+  path: string;
+  managedSnapshotWriteMode: string | undefined;
+  /** Canvases whose snapshot the request carries. */
+  snapshotItemIds: string[];
+  /** Every layer byte array in the request is a plain array (JSON IPC safe). */
+  bytesArePlainArrays: boolean;
 }
 
 const HARNESS_KEY = '__sutuArtboardPersistHarness';
@@ -80,6 +93,8 @@ function createInitialState(): HarnessState {
     hydrateGate: null,
     captureDelayMs: 0,
     captureCount: 0,
+    failNextCapture: false,
+    saveRequests: [],
     blankCounter: 0,
     commitCounter: 0,
     saveDialogPath: null,
@@ -144,6 +159,10 @@ export function createProjectBridgeMock(actual: ProjectBridgeModule): ProjectBri
       await waitMs(state.captureDelayMs);
       const doc = harnessState().doc;
       if (!doc) throw new Error('[harness] capture without a mounted canvas');
+      if (state.failNextCapture) {
+        state.failNextCapture = false;
+        throw new Error('[harness] GPU readback failed');
+      }
       state.captureCount += 1;
       return captureFakeCanvas(doc);
     },
@@ -227,6 +246,7 @@ interface InvokePayload {
     path?: string;
     board?: ArtboardDocumentV1;
     managedSnapshots?: Record<string, ProjectDataV2>;
+    managedSnapshotWriteMode?: string;
     reason?: string;
   };
   path?: string;
@@ -259,6 +279,17 @@ function fakeInvoke(command: string, payload?: InvokePayload): unknown {
     case 'save_sutu_board': {
       const request = payload?.request;
       if (!request?.path || !request.board) throw new Error('[harness] bad save_sutu_board');
+      const requested = Object.values(request.managedSnapshots ?? {});
+      state.saveRequests.push({
+        path: request.path,
+        managedSnapshotWriteMode: request.managedSnapshotWriteMode,
+        snapshotItemIds: Object.keys(request.managedSnapshots ?? {}).sort(),
+        bytesArePlainArrays: requested.every((snapshot) =>
+          snapshot.layers.every(
+            (layer) => layer.layerPngBytes === undefined || Array.isArray(layer.layerPngBytes)
+          )
+        ),
+      });
       const previous = state.sutuFiles.get(request.path);
       const itemIds = new Set(request.board.items.map((item) => item.id));
       const managedSnapshots: Record<string, ProjectDataV2> = {};
@@ -328,20 +359,23 @@ export interface ArtboardHarnessApp {
   repo: RepoModule['idbArtboardWorkspaceRepo'];
   flushArtboardForExit: ExitModule['flushArtboardForExit'];
   resident: ResidentModule;
+  registry: RegistryModule['canvasContentRegistry'];
 }
 
 async function importApp(): Promise<ArtboardHarnessApp> {
-  const [storeModule, repoModule, exitModule, residentModule] = await Promise.all([
+  const [storeModule, repoModule, exitModule, residentModule, registryModule] = await Promise.all([
     import('@/stores/artboard'),
     import('@/workspace/repo/artboardWorkspaceRepo'),
     import('@/appExitPersistence'),
     import('@/artboard/residentCanvasSession'),
+    import('@/artboard/content/canvasContentRegistry'),
   ]);
   return {
     store: storeModule.useArtboardStore,
     repo: repoModule.idbArtboardWorkspaceRepo,
     flushArtboardForExit: exitModule.flushArtboardForExit,
     resident: residentModule,
+    registry: registryModule.canvasContentRegistry,
   };
 }
 
@@ -396,6 +430,9 @@ export const fakeCanvas = {
   captureCount(): number {
     return harnessState().captureCount;
   },
+  failNextCapture(): void {
+    harnessState().failNextCapture = true;
+  },
 };
 
 export const fakeIo = {
@@ -427,6 +464,9 @@ export const fakeTauri = {
     const file = harnessState().sutuFiles.get(path);
     if (!file) throw new Error(`[harness] missing .sutu file ${path}`);
     return file;
+  },
+  saveRequests(): FakeSutuSaveRequest[] {
+    return harnessState().saveRequests.map((request) => ({ ...request }));
   },
   putCheckpoint(checkpointId: string, file: Omit<FakeSutuFile, 'commitId'>): void {
     harnessState().checkpoints.set(checkpointId, {
@@ -490,7 +530,7 @@ export async function createBoardWithCanvases(
   if (!board) throw new Error('[harness] board was not created');
   const itemIds = board.items.map((item) => item.id);
   const backgroundLayerIds = itemIds.map((itemId) => {
-    const snapshot = app.store.getState().managedSnapshots[itemId];
+    const snapshot = app.registry.get(itemId)?.snapshot;
     const layerId = snapshot?.layers[0]?.id;
     if (!layerId) throw new Error(`[harness] canvas ${itemId} has no background layer`);
     return layerId;
