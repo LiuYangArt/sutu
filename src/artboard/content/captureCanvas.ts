@@ -4,6 +4,7 @@ import { buildCurrentProjectSnapshot } from '@/artboard/projectBridge';
 import { setResidentCanvasContentVersion } from '@/artboard/residentCanvasSession';
 import { applySnapshotToBoard } from '@/artboard/runtimeSnapshot';
 import type { ArtboardDocumentV1, ArtboardResizeSyncState } from '@/artboard/types';
+import { getCanvasContentChangeCount, getPaintInputActivity } from '@/stores/canvasContentActivity';
 import { getCanvasFlattenedImageDisplayCanvas } from '@/stores/fileCanvasExport';
 
 export interface CaptureStoreState {
@@ -35,17 +36,28 @@ function omitKey<T>(record: Record<string, T>, key: string): Record<string, T> {
   return next;
 }
 
+function readContentActivity(): string {
+  const paint = getPaintInputActivity();
+  return `${getCanvasContentChangeCount()}:${paint.strokeActive}:${paint.lastPaintInputAtMs}`;
+}
+
 /**
  * Read the mounted canvas back from the GPU and commit it to the content registry.
  * Returns the new content version, or null when the board changed meanwhile (the capture
  * is then discarded). Throws when a layer could not be read.
+ *
+ * `abortIfContentChanged` (idle capture): the user may paint while the layers are read, so
+ * a capture during which any layer was written or a stroke started is discarded (null)
+ * instead of committing layers read at different moments.
  */
 export async function captureCanvasNow(args: {
   get: () => CaptureStoreState;
   set: (partial: Partial<CaptureStoreState>) => void;
   target: CaptureTarget;
+  abortIfContentChanged?: boolean;
 }): Promise<number | null> {
   const { target } = args;
+  const activityBefore = readContentActivity();
   const displayCanvas = await getCanvasFlattenedImageDisplayCanvas();
   if (displayCanvas && isTargetCurrent(target, args.get().currentBoard)) {
     args.set({
@@ -62,6 +74,10 @@ export async function captureCanvasNow(args: {
     flattenedCompositeCanvas: displayCanvas,
   });
   const snapshot = normalizeSnapshot(raw, 'capture');
+  if (args.abortIfContentChanged && readContentActivity() !== activityBefore) {
+    args.set({ displayPreviewCanvases: omitKey(args.get().displayPreviewCanvases, target.itemId) });
+    return null;
+  }
 
   const state = args.get();
   const board = state.currentBoard;

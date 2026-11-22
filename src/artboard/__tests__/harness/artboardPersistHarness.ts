@@ -29,6 +29,15 @@ type RegistryModule = typeof import('@/artboard/content/canvasContentRegistry');
 type ProjectBridgeModule = typeof import('@/artboard/projectBridge');
 type FileCanvasExportModule = typeof import('@/stores/fileCanvasExport');
 type AdapterModule = typeof import('@/platform/adapter');
+type ActivityModule = typeof import('@/stores/canvasContentActivity');
+
+/** Content activity module of the running app instance (replaced on every restart). */
+let appActivity: ActivityModule | null = null;
+
+function activity(): ActivityModule {
+  if (!appActivity) throw new Error('[harness] app not booted');
+  return appActivity;
+}
 
 interface FakeCanvasLayer {
   id: string;
@@ -371,13 +380,16 @@ export interface ArtboardHarnessApp {
 }
 
 async function importApp(): Promise<ArtboardHarnessApp> {
-  const [storeModule, repoModule, exitModule, residentModule, registryModule] = await Promise.all([
-    import('@/stores/artboard'),
-    import('@/workspace/repo/artboardWorkspaceRepo'),
-    import('@/appExitPersistence'),
-    import('@/artboard/residentCanvasSession'),
-    import('@/artboard/content/canvasContentRegistry'),
-  ]);
+  const [storeModule, repoModule, exitModule, residentModule, registryModule, activityModule] =
+    await Promise.all([
+      import('@/stores/artboard'),
+      import('@/workspace/repo/artboardWorkspaceRepo'),
+      import('@/appExitPersistence'),
+      import('@/artboard/residentCanvasSession'),
+      import('@/artboard/content/canvasContentRegistry'),
+      import('@/stores/canvasContentActivity'),
+    ]);
+  appActivity = activityModule;
   return {
     store: storeModule.useArtboardStore,
     repo: repoModule.idbArtboardWorkspaceRepo,
@@ -410,12 +422,29 @@ export async function runUntilSettled<T>(promise: Promise<T>, maxMs = 5000): Pro
 }
 
 export const fakeCanvas = {
-  /** Replace the pixels of a layer on the mounted GPU canvas (a stroke commit). */
+  /**
+   * Replace the pixels of a layer on the mounted GPU canvas (a GPU commit). Marks the layer
+   * content changed like the real commit paths do.
+   */
   draw(layerId: string, bytes: number[]): void {
     const doc = harnessState().doc;
     const layer = doc?.layers.find((candidate) => candidate.id === layerId);
     if (!layer) throw new Error(`[harness] no mounted layer ${layerId}`);
     layer.bytes = [...bytes];
+    activity().markLayerContentChanged(layerId);
+  },
+  /** A paint stroke starts (pointer down); its pixels land with {@link fakeCanvas.draw}. */
+  beginStroke(): void {
+    activity().notePaintStrokeActive(true);
+  },
+  endStroke(): void {
+    activity().notePaintStrokeActive(false);
+  },
+  /** A complete stroke: start, commit the pixels, end. */
+  stroke(layerId: string, bytes: number[]): void {
+    fakeCanvas.beginStroke();
+    fakeCanvas.draw(layerId, bytes);
+    fakeCanvas.endStroke();
   },
   layers(): Array<{ id: string; bytes: number[] | null }> {
     return (harnessState().doc?.layers ?? []).map((layer) => ({
@@ -508,6 +537,8 @@ export async function bootApp(): Promise<ArtboardHarnessApp> {
       'clearInterval',
       'requestAnimationFrame',
       'cancelAnimationFrame',
+      // Idle capture measures quiet time and capture intervals with Date.now().
+      'Date',
     ],
   });
   vi.resetModules();

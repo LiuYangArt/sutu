@@ -2,12 +2,11 @@
  * Regression tests for the artboard persistence plan
  * (`docs/plans/2026-11-22-artboard-persistence-refactor-plan.md`, §3.2).
  *
- * Each test is named after its issue number. Tests for issues that are not fixed yet use
- * `it.fails` and name the plan step (§8) expected to fix them; when that step lands the
- * `.fails` marker is removed. Acceptance is "restart, reload, compare every layer".
+ * Each test is named after its issue number. Acceptance is "restart, reload, compare every
+ * layer".
  *
- * Status after step 5: #1-#11, #13-#15 pass; #12 (step 6) is still a known bug. #10 and
- * #13 were planned for steps 6 and 4 but the step 3 save path already fixes them.
+ * Status after step 6: #1-#15 pass. #13 was planned for step 4 but the step 3 save path
+ * already fixed it. #10 and #12 are also covered by `artboardExitAndIdle.test.ts`.
  *
  * Issues covered elsewhere:
  * - #1 at the capture level: `projectBridge.test.ts`.
@@ -54,15 +53,6 @@ vi.mock('@/platform/adapter', async (importOriginal) => {
 });
 
 const SUTU_PATH = 'C:/artboards/board.sutu';
-
-/**
- * Known open issues are expected to fail. Set `ARTBOARD_SHOW_KNOWN_BUGS=1` to run them as
- * plain tests and see the actual assertion failure (used to check they fail for the
- * intended reason, not because of a broken setup).
- */
-const testEnv = (globalThis as { process?: { env: Record<string, string | undefined> } }).process
-  ?.env;
-const knownBug = testEnv?.ARTBOARD_SHOW_KNOWN_BUGS === '1' ? it : it.fails;
 
 afterEach(async () => {
   await shutdownHarness();
@@ -310,21 +300,19 @@ describe('artboard persistence regressions (plan §3.2)', () => {
     expect(durable.layers[board.itemA]?.[board.bgA]).not.toEqual(BLANK_LAYER_PNG);
   });
 
-  knownBug(
-    '#12 [step 6] a crash while editing loses at most the last 30 s of strokes',
-    async () => {
-      let app = await bootApp();
-      const board = await setupTwoCanvasBoard(app);
-      await enterCanvas(app, board.itemA);
-      fakeCanvas.draw(board.bgA, px(121));
-      // Step 6 must also signal the end of the stroke here once idle capture exists.
-      await settle(61_000, 500);
+  it('#12 a crash while editing loses at most the last 30 s of strokes', async () => {
+    let app = await bootApp();
+    const board = await setupTwoCanvasBoard(app);
+    await enterCanvas(app, board.itemA);
+    fakeCanvas.stroke(board.bgA, px(121));
+    // Idle capture runs 30 s after entry at the latest (2 s quiet after the stroke).
+    await settle(33_000, 500);
 
-      app = await restartApp();
-      const durable = await readWorkspaceCanvases(app, board.boardId);
-      expectCanvasLayers(durable.layers[board.itemA], { [board.bgA]: px(121) });
-    }
-  );
+    // The process is killed while still in the canvas.
+    app = await restartApp();
+    const durable = await readWorkspaceCanvases(app, board.boardId);
+    expectCanvasLayers(durable.layers[board.itemA], { [board.bgA]: px(121) });
+  });
 
   it('#13 an internal workspace save keeps the .sutu session', async () => {
     fakeTauri.useRuntime('tauri');

@@ -1,3 +1,4 @@
+import { markLayerContentChanged } from '@/stores/canvasContentActivity';
 import { useCallback, useEffect, type MutableRefObject, type RefObject } from 'react';
 import { createHistoryEntryId, useHistoryStore } from '@/stores/history';
 import { floatingEditSessionStore } from '../floatingEdit/public';
@@ -163,6 +164,7 @@ export function useCanvasGpuSyncRuntime({
         allLayerIds,
         dirtyLayerIds: normalizedDirtyLayerIds,
       });
+      markLayerContentChanged(normalizedDirtyLayerIds);
     },
     [layerRevisionMapRef, layers]
   );

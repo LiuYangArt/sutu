@@ -22,7 +22,8 @@ export type OpenCanvasCaptureResult = 'captured' | 'stale' | 'not-open';
  * unsynced (cause `capture`) and rethrows.
  */
 export async function captureOpenCanvas(
-  access: OpenCanvasStoreAccess
+  access: OpenCanvasStoreAccess,
+  options?: { abortIfContentChanged?: boolean }
 ): Promise<OpenCanvasCaptureResult> {
   const { get, set } = access;
   const state = get();
@@ -43,6 +44,7 @@ export async function captureOpenCanvas(
             epoch: canvasContentRegistry.getEpoch(),
             pendingResizeSync: state.pendingResizeSync,
           },
+          abortIfContentChanged: options?.abortIfContentChanged,
         })
     );
   } catch (error) {

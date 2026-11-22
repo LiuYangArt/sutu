@@ -69,6 +69,7 @@ import {
   captureOpenCanvas,
   flushBoardForExit,
 } from '@/artboard/content/openCanvasCapture';
+import { installIdleCapture, persistBoardOnPageHide } from '@/artboard/content/idleCapture';
 import {
   BOARD_EDIT_SAVE_DEBOUNCE_MS,
   configureBoardPersistence,
@@ -176,6 +177,8 @@ interface ArtboardState {
   returnToBoard: () => Promise<boolean>;
   /** App exit: capture the open canvas and write the workspace; throws on failure. */
   flushBoardForExit: () => Promise<void>;
+  /** Web page hide or close: write the workspace, capturing the open canvas if idle. */
+  persistBoardOnPageHide: () => Promise<void>;
   recordResizeSync: (
     options: ResizeCanvasOptions,
     previousWidth: number,
@@ -914,6 +917,7 @@ export const useArtboardStore = create<ArtboardState>((set, get) => {
       }),
     returnToBoard: async () => returnToBoardAction({ get, set }),
     flushBoardForExit: async () => await flushBoardForExit({ get, set }),
+    persistBoardOnPageHide: async () => await persistBoardOnPageHide({ get, set }),
     recordResizeSync: (options, previousWidth, previousHeight) => {
       const state = get();
       if (!state.linkedSession) return;
@@ -945,3 +949,5 @@ export const useArtboardStore = create<ArtboardState>((set, get) => {
     },
   };
 });
+
+installIdleCapture(useArtboardStore);

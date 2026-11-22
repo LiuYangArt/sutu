@@ -1,3 +1,4 @@
+import { notePaintStrokeActive } from '@/stores/canvasContentActivity';
 import { create } from 'zustand';
 import { exists, getRuntimeAdapterKind, invoke, save, open, writeFile } from '@/platform/adapter';
 import { useDocumentStore, FileFormat, Layer } from './document';
@@ -981,6 +982,7 @@ export const useFileStore = create<FileState>((set, get) => ({
   setWebDraftStrokeActive: (active) => {
     const shouldMarkPaintInput = active || webDraftStrokeActive;
     webDraftStrokeActive = active;
+    notePaintStrokeActive(active);
     if (shouldMarkPaintInput) lastPaintInputAtMs = Date.now();
     set({ webDraftStrokeActive: active });
   },

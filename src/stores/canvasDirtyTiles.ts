@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { markLayerContentChanged } from '@/stores/canvasContentActivity';
 
 export interface CanvasDirtyTileCoord {
   x: number;
@@ -72,6 +73,7 @@ export const useCanvasDirtyTileStore = create<CanvasDirtyTileState>((set) => ({
       if (tiles.length === 0) {
         return state;
       }
+      markLayerContentChanged(layerId);
       const nextLayerEntries = {
         ...(state.dirtyTileKeysByLayer[layerId] ?? {}),
       };

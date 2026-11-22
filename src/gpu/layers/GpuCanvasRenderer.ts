@@ -1,3 +1,4 @@
+import { markLayerContentChanged } from '@/stores/canvasContentActivity';
 import tileCompositeShader from '../shaders/tileComposite.wgsl?raw';
 import tileLayerBlendShader from '../shaders/tileLayerBlend.wgsl?raw';
 import tileGradientCompositeShader from '../shaders/tileGradientComposite.wgsl?raw';
@@ -615,6 +616,7 @@ export class GpuCanvasRenderer {
     this.width = width;
     this.height = height;
     this.layerStore.resize(width, height);
+    markLayerContentChanged();
     this.invalidateBelowCache('canvas-resize');
     this.rebuildVisibleTiles();
   }
@@ -1870,6 +1872,7 @@ export class GpuCanvasRenderer {
 
   private bumpLayerContentGeneration(layerId: string): void {
     this.layerContentGenerations.set(layerId, this.getLayerContentGeneration(layerId) + 1);
+    markLayerContentChanged(layerId);
   }
 
   private pruneLayerRevisionState(layers: readonly GpuRenderableLayer[]): void {

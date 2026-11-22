@@ -191,7 +191,7 @@ function App() {
   const restoreOnStartup = useFileStore((s) => s.restoreOnStartup);
   const restoreArtboardOnStartup = useArtboardStore((s) => s.restoreOnStartup);
   const flushBoardForExit = useArtboardStore((s) => s.flushBoardForExit);
-  const saveCurrentBoard = useArtboardStore((s) => s.saveCurrentBoard);
+  const persistBoardOnPageHide = useArtboardStore((s) => s.persistBoardOnPageHide);
   const webDraftDirtySinceRef = useRef<number | null>(null);
   const handleDrawingShortcuts = useCallback(
     (e: KeyboardEvent) => {
@@ -693,7 +693,9 @@ function App() {
     const handleBeforeUnload = () => {
       if (appExitInProgressRef.current) return;
       if (usesArtboardWorkspace(appMode)) {
-        void saveCurrentBoard(false);
+        void persistBoardOnPageHide().catch((error: unknown) => {
+          console.error('[App] Workspace write on page hide failed', error);
+        });
         return;
       }
       void flushWebDraftNow('beforeunload');
@@ -702,7 +704,7 @@ function App() {
     return () => {
       window.removeEventListener('beforeunload', handleBeforeUnload);
     };
-  }, [appMode, flushWebDraftNow, saveCurrentBoard]);
+  }, [appMode, flushWebDraftNow, persistBoardOnPageHide]);
 
   useEffect(() => {
     if (isTauri()) {
@@ -711,7 +713,9 @@ function App() {
 
     const handlePageHide = () => {
       if (usesArtboardWorkspace(appMode)) {
-        void saveCurrentBoard(false);
+        void persistBoardOnPageHide().catch((error: unknown) => {
+          console.error('[App] Workspace write on page hide failed', error);
+        });
         return;
       }
       void flushWebDraftNow('pagehide');
@@ -719,7 +723,9 @@ function App() {
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
         if (usesArtboardWorkspace(appMode)) {
-          void saveCurrentBoard(false);
+          void persistBoardOnPageHide().catch((error: unknown) => {
+            console.error('[App] Workspace write on page hide failed', error);
+          });
           return;
         }
         void flushWebDraftNow('visibilitychange');
@@ -732,7 +738,7 @@ function App() {
       window.removeEventListener('pagehide', handlePageHide);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [appMode, flushWebDraftNow, saveCurrentBoard]);
+  }, [appMode, flushWebDraftNow, persistBoardOnPageHide]);
 
   useEffect(() => {
     let unlisten: (() => void) | null = null;
