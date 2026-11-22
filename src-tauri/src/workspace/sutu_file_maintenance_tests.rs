@@ -18,7 +18,10 @@ fn empty_board_json() -> Value {
 
 fn sample_project_with_large_blobs() -> ProjectDataCore {
     let mut project = sample_project(77);
-    project.layers[0].layer_png_bytes = Some(vec![1u8; 6 * 1024 * 1024]);
+    // Large incompressible-size payload; only the PNG signature is checked on save.
+    let mut layer_bytes = vec![1u8; 6 * 1024 * 1024];
+    layer_bytes[..8].copy_from_slice(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]);
+    project.layers[0].layer_png_bytes = Some(layer_bytes);
     project.thumbnail_png_bytes = Some(vec![2u8; 2 * 1024 * 1024]);
     project.flattened_png_bytes = Some(vec![3u8; 2 * 1024 * 1024]);
     project
@@ -45,6 +48,7 @@ fn prunes_commit_history_and_unreferenced_tile_blobs() {
         session_id: None,
         dirty_item_ids: vec![],
         dirty_preview_item_ids: vec![],
+        layer_pixels_complete: false,
     })
     .expect("initial save should succeed");
     let session_id = initial
@@ -86,6 +90,7 @@ fn prunes_commit_history_and_unreferenced_tile_blobs() {
             session_id: Some(session_id.clone()),
             dirty_item_ids: vec!["item_a".to_string()],
             dirty_preview_item_ids: vec![],
+            layer_pixels_complete: false,
         })
         .expect("dirty tile save should succeed");
         last_result = Some(result);
@@ -130,6 +135,7 @@ fn post_commit_maintenance_reclaims_file_growth_after_clearing_board() {
         session_id: None,
         dirty_item_ids: vec![],
         dirty_preview_item_ids: vec![],
+        layer_pixels_complete: false,
     })
     .expect("initial save should succeed");
 
@@ -148,6 +154,7 @@ fn post_commit_maintenance_reclaims_file_growth_after_clearing_board() {
             .and_then(|session| session.session_id.clone()),
         dirty_item_ids: vec![],
         dirty_preview_item_ids: vec![],
+        layer_pixels_complete: false,
     })
     .expect("clear save should succeed");
     let cleared_benchmark = cleared
@@ -176,6 +183,7 @@ fn post_commit_maintenance_reclaims_file_growth_after_clearing_board() {
             .and_then(|session| session.session_id.clone()),
         dirty_item_ids: vec![],
         dirty_preview_item_ids: vec![],
+        layer_pixels_complete: false,
     })
     .expect("settled save should succeed");
     let settled_benchmark = settled

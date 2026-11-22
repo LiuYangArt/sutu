@@ -38,6 +38,7 @@ struct ReportSummary {
     scenario_count: usize,
     metadata_only_p50_ms: Option<f64>,
     dirty_tile_transport_p50_ms: Option<f64>,
+    full_png_save_p50_ms: Option<f64>,
     interleaved_transport_p50_ms: Option<f64>,
     manual_checkpoint_sync_total_p50_ms: Option<f64>,
     manual_checkpoint_dedup_hit_p50_ms: Option<f64>,
@@ -134,6 +135,7 @@ fn main() -> Result<(), String> {
         run_metadata_only_layout_benchmark()?,
         run_manual_checkpoint_benchmark()?,
         run_dirty_tile_benchmark()?,
+        run_full_png_benchmark()?,
         run_interleaved_8k_benchmark()?,
     ];
 
@@ -149,6 +151,7 @@ fn main() -> Result<(), String> {
                 &scenarios,
                 "dirty_tile_transport_save",
             ),
+            full_png_save_p50_ms: find_operation_p50(&scenarios, "full_png_save"),
             interleaved_transport_p50_ms: find_operation_p50(
                 &scenarios,
                 "interleaved_dirty_tile_transport_save",
@@ -209,6 +212,7 @@ fn run_metadata_only_layout_benchmark() -> Result<ScenarioReport, String> {
         session_id: None,
         dirty_item_ids: vec![],
         dirty_preview_item_ids: vec![],
+        layer_pixels_complete: false,
     };
     let saved = save_sutu_board(initial_request)?;
     let session_id = saved
@@ -235,6 +239,7 @@ fn run_metadata_only_layout_benchmark() -> Result<ScenarioReport, String> {
             session_id: session_id.clone(),
             dirty_item_ids: vec![],
             dirty_preview_item_ids: vec![],
+            layer_pixels_complete: false,
         })?;
         metadata_samples.push(OperationSample {
             total_ms: result
@@ -297,6 +302,7 @@ fn run_dirty_tile_benchmark() -> Result<ScenarioReport, String> {
         session_id: None,
         dirty_item_ids: vec![],
         dirty_preview_item_ids: vec![],
+        layer_pixels_complete: false,
     })?;
     let session_id = saved
         .session
@@ -323,6 +329,7 @@ fn run_dirty_tile_benchmark() -> Result<ScenarioReport, String> {
             session_id: session_id.clone(),
             dirty_item_ids: vec![item_id.clone()],
             dirty_preview_item_ids: vec![],
+            layer_pixels_complete: false,
         })?;
         dirty_samples.push(OperationSample {
             total_ms: result
@@ -360,6 +367,107 @@ fn run_dirty_tile_benchmark() -> Result<ScenarioReport, String> {
     })
 }
 
+/// Same canvas and change as `dirty_tiles_transport_1024`, sent the way the artboard
+/// frontend saves since phase 2: full layer PNGs, no tiles.
+fn run_full_png_benchmark() -> Result<ScenarioReport, String> {
+    let path = temp_sutu_path("full_png_zero_tiles_1024");
+    let spec = ProjectSpec {
+        width: 4096,
+        height: 4096,
+        layer_count: 4,
+        preview_size: 384,
+        filled_tiles_per_layer: 256,
+    };
+    let board = sample_board_json(1, spec.width, spec.height);
+    let item_id = "item_0".to_string();
+    let saved = save_sutu_board(SutuBoardSaveRequest {
+        path: path.clone(),
+        board: board.clone(),
+        previews: make_previews(1, spec.preview_size, 73),
+        managed_snapshots: HashMap::from([(
+            item_id.clone(),
+            make_project_for_item(&spec, 71, true),
+        )]),
+        dirty_tiles_by_item: HashMap::new(),
+        dirty_tile_payloads_by_item: HashMap::new(),
+        managed_snapshot_write_mode: SutuWriteMode::All,
+        preview_write_mode: SutuWriteMode::All,
+        session_id: None,
+        dirty_item_ids: vec![],
+        dirty_preview_item_ids: vec![],
+        layer_pixels_complete: true,
+    })?;
+    let session_id = saved
+        .session
+        .as_ref()
+        .and_then(|session| session.session_id.clone());
+    let mut samples = Vec::new();
+    let mut layer_png_bytes_per_save = 0usize;
+    let mut last_project = None;
+    for iteration in 0..4 {
+        let project = make_project_for_item(&spec, 90 + iteration as u8, true);
+        layer_png_bytes_per_save = project
+            .layers
+            .iter()
+            .map(|layer| layer.layer_png_bytes.as_ref().map_or(0, Vec::len))
+            .sum();
+        let result = save_sutu_board(SutuBoardSaveRequest {
+            path: path.clone(),
+            board: board.clone(),
+            previews: HashMap::new(),
+            managed_snapshots: HashMap::from([(item_id.clone(), project.clone())]),
+            dirty_tiles_by_item: HashMap::new(),
+            dirty_tile_payloads_by_item: HashMap::new(),
+            managed_snapshot_write_mode: SutuWriteMode::Dirty,
+            preview_write_mode: SutuWriteMode::None,
+            session_id: session_id.clone(),
+            dirty_item_ids: vec![item_id.clone()],
+            dirty_preview_item_ids: vec![],
+            layer_pixels_complete: true,
+        })?;
+        samples.push(OperationSample {
+            total_ms: result
+                .benchmark
+                .as_ref()
+                .map(|value| value.total_ms)
+                .unwrap_or_default(),
+            save_benchmark: result.benchmark,
+        });
+        last_project = Some(project);
+    }
+    let load_canvas_sample = time_load_canvas_snapshot(&path, &item_id)?;
+    let reloaded = load_sutu_canvas_snapshot(&path, &item_id)?
+        .ok_or_else(|| "full PNG benchmark canvas is missing after save".to_string())?;
+    let expected = last_project.ok_or_else(|| "full PNG benchmark ran no saves".to_string())?;
+    let layers_match = reloaded.layers.len() == expected.layers.len()
+        && reloaded
+            .layers
+            .iter()
+            .zip(&expected.layers)
+            .all(|(loaded, sent)| loaded.layer_png_bytes == sent.layer_png_bytes);
+    if !layers_match {
+        return Err("full PNG benchmark reloaded layers differ from the last save".to_string());
+    }
+    let db_stats = collect_db_stats(&path)?;
+    Ok(ScenarioReport {
+        id: "full_png_zero_tiles_1024".to_string(),
+        description: "Same canvas and change as dirty_tiles_transport_1024, saved as full layer PNGs with layer_pixels_complete and no dirty tiles (artboard save path since phase 2).".to_string(),
+        canvas_width: spec.width,
+        canvas_height: spec.height,
+        layer_count: spec.layer_count,
+        iterations: samples.len(),
+        operation_summaries: vec![
+            summarize_operation("full_png_save", &samples),
+            summarize_operation("load_canvas_snapshot", &[load_canvas_sample]),
+        ],
+        db_stats,
+        notes: vec![
+            format!("Layer PNG bytes per save: {layer_png_bytes_per_save}. JSON IPC sends them as number[] (about 4 bytes per byte); this benchmark calls Rust directly and does not measure IPC."),
+            "Reloaded layer PNG bytes match the last save exactly (no tile heads left).".to_string(),
+        ],
+    })
+}
+
 fn run_interleaved_8k_benchmark() -> Result<ScenarioReport, String> {
     let path = temp_sutu_path("interleaved_8k_transport");
     let spec = ProjectSpec {
@@ -386,6 +494,7 @@ fn run_interleaved_8k_benchmark() -> Result<ScenarioReport, String> {
         session_id: None,
         dirty_item_ids: vec![],
         dirty_preview_item_ids: vec![],
+        layer_pixels_complete: false,
     })?;
     let session_id = saved
         .session
@@ -408,6 +517,7 @@ fn run_interleaved_8k_benchmark() -> Result<ScenarioReport, String> {
             session_id: session_id.clone(),
             dirty_item_ids: vec![],
             dirty_preview_item_ids: vec![],
+            layer_pixels_complete: false,
         })?;
         metadata_samples.push(OperationSample {
             total_ms: metadata_result
@@ -435,6 +545,7 @@ fn run_interleaved_8k_benchmark() -> Result<ScenarioReport, String> {
             session_id: session_id.clone(),
             dirty_item_ids: vec![item_id.clone()],
             dirty_preview_item_ids: vec![],
+            layer_pixels_complete: false,
         })?;
         dirty_samples.push(OperationSample {
             total_ms: dirty_result

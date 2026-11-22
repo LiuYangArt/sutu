@@ -122,6 +122,7 @@ fn saves_lists_and_loads_sutu_checkpoint_roundtrip() {
         session_id: None,
         dirty_item_ids: vec![],
         dirty_preview_item_ids: vec![],
+        layer_pixels_complete: false,
     })
     .expect("initial save should succeed");
 
@@ -152,6 +153,7 @@ fn saves_lists_and_loads_sutu_checkpoint_roundtrip() {
         session_id: initial_save.session.and_then(|session| session.session_id),
         dirty_item_ids: vec![],
         dirty_preview_item_ids: vec![],
+        layer_pixels_complete: false,
     })
     .expect("second save should succeed");
 
@@ -197,6 +199,7 @@ fn dedups_autosave_checkpoint_when_state_is_unchanged() {
         session_id: None,
         dirty_item_ids: vec![],
         dirty_preview_item_ids: vec![],
+        layer_pixels_complete: false,
     })
     .expect("initial save should succeed");
 
@@ -238,6 +241,7 @@ fn prunes_sutu_checkpoints_to_keep_count() {
         session_id: None,
         dirty_item_ids: vec![],
         dirty_preview_item_ids: vec![],
+        layer_pixels_complete: false,
     })
     .expect("initial save should succeed");
 
@@ -255,6 +259,7 @@ fn prunes_sutu_checkpoints_to_keep_count() {
             session_id: session_id.clone(),
             dirty_item_ids: vec![],
             dirty_preview_item_ids: vec![],
+            layer_pixels_complete: false,
         })
         .expect("board update should succeed");
 
@@ -289,7 +294,6 @@ fn make_solid_tile_rgba(rgba: [u8; 4]) -> Vec<u8> {
 /// Regression for artboard persistence plan §3.2 #5: a checkpoint must keep pixels that
 /// only live in tile heads, not just the (older) layer base blob.
 #[test]
-#[ignore = "artboard persistence phase 2 step 4: fold tile heads into the base before checkpointing"]
 fn issue_5_checkpoint_keeps_pixels_stored_in_tile_heads() {
     let path = temp_sutu_path("issue_5_tile_heads");
     let initial = save_sutu_board(SutuBoardSaveRequest {
@@ -304,6 +308,7 @@ fn issue_5_checkpoint_keeps_pixels_stored_in_tile_heads() {
         session_id: None,
         dirty_item_ids: vec![],
         dirty_preview_item_ids: vec![],
+        layer_pixels_complete: false,
     })
     .expect("initial save should succeed");
     let session_id = initial
@@ -342,6 +347,7 @@ fn issue_5_checkpoint_keeps_pixels_stored_in_tile_heads() {
         session_id,
         dirty_item_ids: vec![],
         dirty_preview_item_ids: vec![],
+        layer_pixels_complete: false,
     })
     .expect("tile payload save should succeed");
 
@@ -362,6 +368,95 @@ fn issue_5_checkpoint_keeps_pixels_stored_in_tile_heads() {
         .and_then(|layer| layer.layer_png_bytes.as_deref())
         .expect("checkpoint layer bytes should exist");
     assert_eq!(read_first_pixel(restored_layer), [77, 88, 99, 255]);
+
+    cleanup_sutu_path(&path);
+}
+
+fn save_item_a_tile(path: &str, session_id: Option<String>, rgba: [u8; 4]) {
+    let mut shell_project = sample_project(1);
+    shell_project.layers[0].layer_png_bytes = None;
+    shell_project.thumbnail_png_bytes = None;
+    shell_project.flattened_png_bytes = None;
+    save_sutu_board(SutuBoardSaveRequest {
+        path: path.to_string(),
+        board: sample_board_json("Board"),
+        previews: HashMap::new(),
+        managed_snapshots: HashMap::from([("item_a".to_string(), shell_project)]),
+        dirty_tiles_by_item: HashMap::new(),
+        dirty_tile_payloads_by_item: HashMap::from([(
+            "item_a".to_string(),
+            HashMap::from([(
+                "layer_1".to_string(),
+                vec![SutuDirtyTileRasterPayload {
+                    x: 0,
+                    y: 0,
+                    rgba_bytes: lz4_flex::compress_prepend_size(&make_solid_tile_rgba(rgba)),
+                    rgba_base64: None,
+                    rgba_byte_length: None,
+                    rgba_codec: "raw_rgba_lz4".to_string(),
+                }],
+            )]),
+        )]),
+        managed_snapshot_write_mode: SutuWriteMode::Dirty,
+        preview_write_mode: SutuWriteMode::None,
+        session_id,
+        dirty_item_ids: vec![],
+        dirty_preview_item_ids: vec![],
+        layer_pixels_complete: false,
+    })
+    .expect("tile payload save should succeed");
+}
+
+/// The dedup check compares only base rows: an earlier identical checkpoint must not hide
+/// pixels that were saved as tile heads after it.
+#[test]
+fn checkpoint_after_tile_save_is_not_deduped_to_the_earlier_one() {
+    let path = temp_sutu_path("checkpoint_tile_dedup");
+    let initial = save_sutu_board(SutuBoardSaveRequest {
+        path: path.clone(),
+        board: sample_board_json("Board"),
+        previews: HashMap::new(),
+        managed_snapshots: HashMap::from([("item_a".to_string(), sample_project(1))]),
+        dirty_tiles_by_item: HashMap::new(),
+        dirty_tile_payloads_by_item: HashMap::new(),
+        managed_snapshot_write_mode: SutuWriteMode::All,
+        preview_write_mode: SutuWriteMode::None,
+        session_id: None,
+        dirty_item_ids: vec![],
+        dirty_preview_item_ids: vec![],
+        layer_pixels_complete: false,
+    })
+    .expect("initial save should succeed");
+    let session_id = initial
+        .session
+        .as_ref()
+        .and_then(|session| session.session_id.clone());
+    let checkpoint_request = || SutuCheckpointSaveRequest {
+        path: path.clone(),
+        reason: SutuCheckpointReason::ManualSaveSync,
+        keep_count: Some(3),
+    };
+    let first_checkpoint =
+        save_sutu_checkpoint(checkpoint_request()).expect("first checkpoint should succeed");
+
+    save_item_a_tile(&path, session_id, [11, 22, 33, 255]);
+    let second_checkpoint =
+        save_sutu_checkpoint(checkpoint_request()).expect("second checkpoint should succeed");
+    assert_ne!(
+        second_checkpoint.checkpoint_id,
+        first_checkpoint.checkpoint_id
+    );
+
+    let restored = load_sutu_checkpoint(&path, &second_checkpoint.checkpoint_id)
+        .expect("checkpoint load should succeed")
+        .expect("checkpoint should exist");
+    let restored_layer = restored
+        .managed_snapshots
+        .get("item_a")
+        .and_then(|project| project.layers.first())
+        .and_then(|layer| layer.layer_png_bytes.as_deref())
+        .expect("checkpoint layer bytes should exist");
+    assert_eq!(read_first_pixel(restored_layer), [11, 22, 33, 255]);
 
     cleanup_sutu_path(&path);
 }

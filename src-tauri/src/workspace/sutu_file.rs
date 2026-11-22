@@ -1,12 +1,12 @@
 use super::sutu_checkpoints::{delete_orphan_blobs, sutu_checkpoint_schema_sql};
 use super::sutu_file_load::{
-    load_all_canvas_snapshots, load_canvas_snapshot, load_canvas_snapshot_transport, load_previews,
-    SutuCanvasLoadPayloadV2,
+    compose_layer_png_with_tile_heads, load_all_canvas_snapshots, load_canvas_snapshot,
+    load_canvas_snapshot_transport, load_previews, SutuCanvasLoadPayloadV2,
 };
 use super::sutu_sessions::{
-    clear_crashed_sutu_sessions, ensure_sutu_write_session, open_sutu_session,
-    record_sutu_successful_commit, refresh_sutu_session_state, session_schema_sql,
-    SutuSessionState,
+    clear_crashed_sutu_sessions, ensure_sutu_write_session, load_active_commit_id,
+    open_sutu_session, record_sutu_successful_commit, refresh_sutu_session_state,
+    session_schema_sql, SutuSessionState,
 };
 #[cfg(test)]
 use super::sutu_sessions::{SutuAccessMode, SUTU_SESSION_STALE_TIMEOUT_MS};
@@ -23,9 +23,7 @@ use self::maintenance::{
     SUTU_MAX_RECENT_COMMITS,
 };
 use crate::app_meta::APP_DISPLAY_NAME;
-#[cfg(test)]
-use crate::core::contracts::LayerDataCore;
-use crate::core::contracts::ProjectDataCore;
+use crate::core::contracts::{LayerDataCore, ProjectDataCore};
 use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use hex::encode as hex_encode;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
@@ -93,6 +91,11 @@ pub struct SutuBoardSaveRequest {
     pub dirty_item_ids: Vec<String>,
     #[serde(default)]
     pub dirty_preview_item_ids: Vec<String>,
+    /// Every raster layer of each written snapshot carries its full pixels, so a raster
+    /// layer without PNG bytes is empty. Old requests leave this false: a layer without
+    /// PNG bytes then keeps its stored base and tile heads.
+    #[serde(default)]
+    pub layer_pixels_complete: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -126,6 +129,7 @@ pub struct SutuBoardSaveBenchmark {
     pub auto_vacuum_mode: u64,
     pub board_item_count: usize,
     pub managed_snapshot_count: usize,
+    pub written_snapshot_count: usize,
     pub preview_count: usize,
     pub dirty_item_count: usize,
     pub dirty_preview_item_count: usize,
@@ -155,6 +159,9 @@ pub struct SutuBoardLoadResult {
     pub previews: HashMap<String, SutuPreviewPayload>,
     pub managed_snapshots: HashMap<String, ProjectDataCore>,
     pub session: Option<SutuSessionState>,
+    /// Commit the file was at when this content was read (same read transaction).
+    #[serde(default)]
+    pub commit_id: Option<String>,
 }
 
 pub fn save_sutu_board(request: SutuBoardSaveRequest) -> Result<SutuBoardSaveResult, String> {
@@ -215,7 +222,14 @@ pub fn save_sutu_board(request: SutuBoardSaveRequest) -> Result<SutuBoardSaveRes
         if !should_write {
             continue;
         }
-        write_canvas_snapshot(&tx, item_id, snapshot, now_ms)?;
+        write_canvas_snapshot(
+            &tx,
+            item_id,
+            snapshot,
+            request.layer_pixels_complete,
+            now_ms,
+        )?;
+        benchmark.written_snapshot_count += 1;
     }
     benchmark.snapshot_write_ms = snapshot_write_timer.elapsed().as_secs_f64() * 1000.0;
 
@@ -268,20 +282,19 @@ pub fn save_sutu_board(request: SutuBoardSaveRequest) -> Result<SutuBoardSaveRes
     benchmark.delete_removed_layer_heads_ms =
         delete_removed_layer_heads_timer.elapsed().as_secs_f64() * 1000.0;
 
-    let commit_kind = if dirty_tile_count > 0 {
-        "dirty_tiles"
-    } else {
-        match request.managed_snapshot_write_mode {
-            SutuWriteMode::All => "full_snapshot",
-            SutuWriteMode::Dirty | SutuWriteMode::None => "metadata_only",
-        }
-    };
+    let commit_kind = classify_commit_kind(
+        dirty_tile_count,
+        benchmark.written_snapshot_count,
+        board_item_ids.len(),
+    );
     benchmark.commit_kind = commit_kind.to_string();
     let commit_metadata_json = serde_json::to_string(&serde_json::json!({
         "boardId": request.board.get("boardId").and_then(Value::as_str),
         "lastOpenedItemId": request.board.get("lastOpenedItemId").and_then(Value::as_str),
         "managedSnapshotWriteMode": request.managed_snapshot_write_mode,
         "previewWriteMode": request.preview_write_mode,
+        "layerPixelsComplete": request.layer_pixels_complete,
+        "writtenSnapshotCount": benchmark.written_snapshot_count,
         "dirtyItemCount": request.dirty_item_ids.len(),
         "dirtyPreviewItemCount": request.dirty_preview_item_ids.len(),
         "dirtyTileItemCount": dirty_tile_item_count,
@@ -345,7 +358,9 @@ pub fn load_sutu_board(
     } else {
         None
     };
-    let board_json: String = connection
+    // One read transaction, so the commit id describes exactly the content returned.
+    let tx = connection.transaction().map_err(|err| err.to_string())?;
+    let board_json: String = tx
         .query_row(
             "SELECT board_json FROM artboard_document WHERE singleton = 1",
             [],
@@ -353,18 +368,21 @@ pub fn load_sutu_board(
         )
         .map_err(|err| err.to_string())?;
     let board: Value = serde_json::from_str(&board_json).map_err(|err| err.to_string())?;
-    let previews = load_previews(&connection)?;
+    let previews = load_previews(&tx)?;
     let managed_snapshots = if include_managed_snapshots {
-        load_all_canvas_snapshots(&connection)?
+        load_all_canvas_snapshots(&tx)?
     } else {
         HashMap::new()
     };
+    let commit_id = load_active_commit_id(&tx)?;
+    tx.commit().map_err(|err| err.to_string())?;
 
     Ok(SutuBoardLoadResult {
         board,
         previews,
         managed_snapshots,
         session,
+        commit_id,
     })
 }
 
@@ -539,6 +557,23 @@ fn extract_board_item_ids(board: &Value) -> Result<HashSet<&str>, String> {
         ids.insert(item_id);
     }
     Ok(ids)
+}
+
+/// Commit kind by what the save actually wrote (informational, kept in `commits`).
+fn classify_commit_kind(
+    dirty_tile_count: usize,
+    written_snapshot_count: usize,
+    board_item_count: usize,
+) -> &'static str {
+    if dirty_tile_count > 0 {
+        "dirty_tiles"
+    } else if written_snapshot_count == 0 {
+        "metadata_only"
+    } else if written_snapshot_count >= board_item_count {
+        "full_snapshot"
+    } else {
+        "canvas_snapshots"
+    }
 }
 
 fn summarize_dirty_tile_records(records: &[SutuTileWriteRecord]) -> (usize, usize, usize) {
@@ -725,12 +760,134 @@ fn preserve_or_upsert_blob(
     }
     Ok(existing_blob_id.map(str::to_owned))
 }
+const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+
+fn assert_layer_png(item_id: &str, layer_id: &str, bytes: &[u8]) -> Result<(), String> {
+    if bytes.starts_with(&PNG_SIGNATURE) {
+        return Ok(());
+    }
+    Err(format!(
+        "[sutu] layer {layer_id} of canvas {item_id} has invalid PNG bytes ({} bytes)",
+        bytes.len()
+    ))
+}
+
+/// The request replaces all pixels of this layer: it carries a PNG, or the request says
+/// its layers are complete and this raster layer has no pixel data at all (empty).
+fn layer_has_full_pixels(layer: &LayerDataCore, layer_pixels_complete: bool) -> bool {
+    if layer.layer_png_bytes.is_some() {
+        return true;
+    }
+    layer_pixels_complete
+        && layer.layer_type == "raster"
+        && layer.raster_payload.is_none()
+        && layer.legacy_image_data_base64.is_none()
+}
+
+fn delete_layer_tile_heads(
+    tx: &Transaction<'_>,
+    item_id: &str,
+    layer_id: &str,
+) -> Result<(), String> {
+    tx.execute(
+        "DELETE FROM layer_tile_heads WHERE canvas_id = ?1 AND layer_id = ?2",
+        params![item_id, layer_id],
+    )
+    .map_err(|err| err.to_string())?;
+    Ok(())
+}
+
+/// Bake the tile heads of a canvas into its layer base blobs and drop the heads, so the
+/// `canvas_layers` rows alone describe the pixels (checkpoints copy only those rows).
+pub(super) fn fold_tile_heads_into_layer_bases(
+    tx: &Transaction<'_>,
+    item_id: &str,
+    now_ms: i64,
+) -> Result<(), String> {
+    let Some((width, height)) = tx
+        .query_row(
+            "SELECT width, height FROM canvas_snapshots WHERE item_id = ?1",
+            params![item_id],
+            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+        )
+        .optional()
+        .map_err(|err| err.to_string())?
+    else {
+        return Ok(());
+    };
+    let canvas_width = u32::try_from(width).map_err(|err| err.to_string())?;
+    let canvas_height = u32::try_from(height).map_err(|err| err.to_string())?;
+    let layers = tx
+        .prepare(
+            "SELECT layer_order, layer_id, offset_x, offset_y, layer_blob_id
+             FROM canvas_layers
+             WHERE item_id = ?1
+               AND EXISTS(
+                   SELECT 1 FROM layer_tile_heads
+                   WHERE canvas_id = canvas_layers.item_id
+                     AND layer_id = canvas_layers.layer_id
+               )",
+        )
+        .map_err(|err| err.to_string())?
+        .query_map(params![item_id], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i32>(2)?,
+                row.get::<_, i32>(3)?,
+                row.get::<_, Option<String>>(4)?,
+            ))
+        })
+        .map_err(|err| err.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|err| err.to_string())?;
+
+    for (layer_order, layer_id, offset_x, offset_y, layer_blob_id) in layers {
+        let (png_bytes, next_offset_x, next_offset_y) = compose_layer_png_with_tile_heads(
+            tx,
+            item_id,
+            &layer_id,
+            canvas_width,
+            canvas_height,
+            (offset_x, offset_y),
+            layer_blob_id.as_deref(),
+        )?;
+        let next_blob_id = upsert_optional_blob(tx, png_bytes.as_deref(), "layer-png", now_ms)?;
+        tx.execute(
+            "UPDATE canvas_layers
+             SET layer_blob_id = ?1, offset_x = ?2, offset_y = ?3
+             WHERE item_id = ?4 AND layer_order = ?5",
+            params![
+                next_blob_id,
+                next_offset_x,
+                next_offset_y,
+                item_id,
+                layer_order
+            ],
+        )
+        .map_err(|err| err.to_string())?;
+    }
+    // Heads of layers that no longer exist are never shown; drop them too.
+    tx.execute(
+        "DELETE FROM layer_tile_heads WHERE canvas_id = ?1",
+        params![item_id],
+    )
+    .map_err(|err| err.to_string())?;
+    Ok(())
+}
+
 fn write_canvas_snapshot(
     tx: &Transaction<'_>,
     item_id: &str,
     snapshot: &ProjectDataCore,
+    layer_pixels_complete: bool,
     now_ms: i64,
 ) -> Result<(), String> {
+    for layer in &snapshot.layers {
+        if let Some(bytes) = layer.layer_png_bytes.as_deref() {
+            assert_layer_png(item_id, &layer.id, bytes)?;
+        }
+    }
     let (existing_thumbnail_blob_id, existing_flattened_blob_id, existing_layer_blob_ids) =
         load_existing_snapshot_blob_refs(tx, item_id)?;
     let thumbnail_blob_id = preserve_or_upsert_blob(
@@ -788,15 +945,16 @@ fn write_canvas_snapshot(
     .map_err(|err| err.to_string())?;
 
     for (layer_order, layer) in snapshot.layers.iter().enumerate() {
-        let layer_blob_id = preserve_or_upsert_blob(
-            tx,
+        let layer_blob_id = if layer_has_full_pixels(layer, layer_pixels_complete) {
+            // New full pixels replace the base and every older tile head of this layer;
+            // tiles sent in the same request are written afterwards and stay on top.
+            delete_layer_tile_heads(tx, item_id, &layer.id)?;
+            upsert_optional_blob(tx, layer.layer_png_bytes.as_deref(), "layer-png", now_ms)?
+        } else {
             existing_layer_blob_ids
                 .get(layer.id.as_str())
-                .and_then(|blob_id| blob_id.as_deref()),
-            layer.layer_png_bytes.as_deref(),
-            "layer-png",
-            now_ms,
-        )?;
+                .and_then(Clone::clone)
+        };
         tx.execute(
             "INSERT INTO canvas_layers (
                 item_id,

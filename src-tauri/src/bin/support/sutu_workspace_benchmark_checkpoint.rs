@@ -33,6 +33,7 @@ pub(super) fn run_manual_checkpoint_benchmark() -> Result<ScenarioReport, String
         session_id: None,
         dirty_item_ids: vec![],
         dirty_preview_item_ids: vec![],
+        layer_pixels_complete: false,
     };
     let saved = save_sutu_board(initial_request)?;
     let session_id = saved
@@ -67,6 +68,7 @@ pub(super) fn run_manual_checkpoint_benchmark() -> Result<ScenarioReport, String
             session_id: session_id.clone(),
             dirty_item_ids: vec![],
             dirty_preview_item_ids: vec![],
+            layer_pixels_complete: false,
         })?;
         metadata_samples.push(OperationSample {
             total_ms: save_result

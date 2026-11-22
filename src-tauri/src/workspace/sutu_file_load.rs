@@ -407,6 +407,33 @@ struct LayerRasterSource<'a> {
     layer_blob_id: Option<&'a str>,
 }
 
+/// Layer PNG with its tile heads drawn over the base blob, cropped to its content.
+/// Returns the PNG (`None` when fully transparent) and the new layer offset.
+pub(super) fn compose_layer_png_with_tile_heads(
+    connection: &Connection,
+    item_id: &str,
+    layer_id: &str,
+    canvas_width: u32,
+    canvas_height: u32,
+    (offset_x, offset_y): (i32, i32),
+    layer_blob_id: Option<&str>,
+) -> Result<(Option<Vec<u8>>, i32, i32), String> {
+    load_layer_png_bytes_from_tile_heads(
+        connection,
+        LayerCanvasLoadContext {
+            item_id,
+            canvas_width,
+            canvas_height,
+        },
+        LayerRasterSource {
+            layer_id,
+            offset_x,
+            offset_y,
+            layer_blob_id,
+        },
+    )
+}
+
 fn load_layer_png_bytes_from_tile_heads(
     connection: &Connection,
     context: LayerCanvasLoadContext<'_>,

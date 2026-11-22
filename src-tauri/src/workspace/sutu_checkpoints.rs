@@ -1,4 +1,6 @@
-use super::sutu_file::{open_sutu_connection, SutuBoardLoadResult, SutuPreviewPayload};
+use super::sutu_file::{
+    fold_tile_heads_into_layer_bases, open_sutu_connection, SutuBoardLoadResult, SutuPreviewPayload,
+};
 use super::sutu_file_load::load_blob_bytes;
 use crate::core::contracts::{LayerDataCore, ProjectDataCore};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
@@ -183,6 +185,12 @@ pub fn save_sutu_checkpoint(
     let now_ms = unix_timestamp_ms();
     let keep_count = resolve_keep_count(request.keep_count);
 
+    // Checkpoints copy only the layer base rows: bake tile heads into them first. This runs
+    // before the dedup check, whose signature does not cover tile heads.
+    for item_id in &board_item_ids {
+        fold_tile_heads_into_layer_bases(&tx, item_id, now_ms)?;
+    }
+
     let dedup_head_kind = match request.reason {
         SutuCheckpointReason::Autosave => Some(SUTU_CHECKPOINT_HEAD_ACTIVE),
         SutuCheckpointReason::ManualSaveSync => Some(SUTU_CHECKPOINT_HEAD_LAST_MANUAL_SYNC),
@@ -312,6 +320,8 @@ pub fn load_sutu_checkpoint(
         previews: load_checkpoint_previews(&connection, checkpoint_id)?,
         managed_snapshots: load_checkpoint_snapshots(&connection, checkpoint_id)?,
         session: None,
+        // Checkpoint content is not the file head, so no file commit describes it.
+        commit_id: None,
     }))
 }
 

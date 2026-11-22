@@ -267,7 +267,12 @@ fn mark_stale_sutu_sessions(tx: &Transaction<'_>, now_ms: i64) -> Result<Vec<Str
     Ok(crashed_ids)
 }
 
-fn load_head_commit_id(tx: &Transaction<'_>, head_kind: &str) -> Result<Option<String>, String> {
+/// Commit the file is currently at (`None` for a file that was never saved).
+pub fn load_active_commit_id(connection: &Connection) -> Result<Option<String>, String> {
+    load_head_commit_id(connection, SUTU_HEAD_ACTIVE)
+}
+
+fn load_head_commit_id(tx: &Connection, head_kind: &str) -> Result<Option<String>, String> {
     tx.query_row(
         "SELECT commit_id FROM project_heads WHERE head_kind = ?1",
         params![head_kind],

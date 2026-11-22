@@ -124,6 +124,7 @@ fn roundtrip_save_and_load_sutu_board() {
         session_id: None,
         dirty_item_ids: vec![],
         dirty_preview_item_ids: vec![],
+        layer_pixels_complete: false,
     })
     .expect("save_sutu_board should succeed");
 
@@ -181,6 +182,7 @@ fn save_sutu_board_decodes_base64_preview_payloads() {
         session_id: None,
         dirty_item_ids: vec![],
         dirty_preview_item_ids: vec![],
+        layer_pixels_complete: false,
     })
     .expect("save_sutu_board should accept base64 previews");
 
@@ -218,6 +220,7 @@ fn dirty_tile_payloads_commit_without_layer_png_fallback() {
         session_id: None,
         dirty_item_ids: vec![],
         dirty_preview_item_ids: vec![],
+        layer_pixels_complete: false,
     })
     .expect("initial save should succeed");
 
@@ -254,6 +257,7 @@ fn dirty_tile_payloads_commit_without_layer_png_fallback() {
             .and_then(|session| session.session_id.clone()),
         dirty_item_ids: vec![],
         dirty_preview_item_ids: vec![],
+        layer_pixels_complete: false,
     })
     .expect("dirty tile payload save should succeed");
 
@@ -285,6 +289,7 @@ fn load_transport_returns_shell_and_raster_layers() {
         session_id: None,
         dirty_item_ids: vec![],
         dirty_preview_item_ids: vec![],
+        layer_pixels_complete: false,
     })
     .expect("initial save should succeed");
 
@@ -320,6 +325,7 @@ fn load_transport_returns_shell_and_raster_layers() {
             .and_then(|session| session.session_id.clone()),
         dirty_item_ids: vec![],
         dirty_preview_item_ids: vec![],
+        layer_pixels_complete: false,
     })
     .expect("dirty tile payload save should succeed");
 
@@ -358,6 +364,7 @@ fn dirty_write_mode_preserves_existing_snapshot_rows() {
         session_id: None,
         dirty_item_ids: vec![],
         dirty_preview_item_ids: vec![],
+        layer_pixels_complete: false,
     };
     let initial_result = save_sutu_board(initial_request).expect("initial save should succeed");
 
@@ -376,6 +383,7 @@ fn dirty_write_mode_preserves_existing_snapshot_rows() {
             .and_then(|session| session.session_id.clone()),
         dirty_item_ids: vec![],
         dirty_preview_item_ids: vec![],
+        layer_pixels_complete: false,
     };
     save_sutu_board(dirty_request).expect("dirty save should succeed");
 
@@ -417,6 +425,7 @@ fn dirty_tile_manifest_updates_commit_heads() {
         session_id: None,
         dirty_item_ids: vec!["item_a".to_string()],
         dirty_preview_item_ids: vec![],
+        layer_pixels_complete: false,
     })
     .expect("dirty tile save should succeed");
 
@@ -522,6 +531,7 @@ fn dirty_tiles_can_commit_without_snapshot_row_rewrite() {
         session_id: None,
         dirty_item_ids: vec![],
         dirty_preview_item_ids: vec![],
+        layer_pixels_complete: false,
     })
     .expect("initial save should succeed");
 
@@ -546,6 +556,7 @@ fn dirty_tiles_can_commit_without_snapshot_row_rewrite() {
             .and_then(|session| session.session_id.clone()),
         dirty_item_ids: vec![],
         dirty_preview_item_ids: vec![],
+        layer_pixels_complete: false,
     })
     .expect("dirty tile save should succeed without snapshot rewrite");
 
@@ -583,6 +594,7 @@ fn load_prefers_tile_heads_over_stale_snapshot_layer_blob() {
         session_id: None,
         dirty_item_ids: vec![],
         dirty_preview_item_ids: vec![],
+        layer_pixels_complete: false,
     })
     .expect("initial save should succeed");
 
@@ -609,6 +621,7 @@ fn load_prefers_tile_heads_over_stale_snapshot_layer_blob() {
             .and_then(|session| session.session_id.clone()),
         dirty_item_ids: vec![],
         dirty_preview_item_ids: vec![],
+        layer_pixels_complete: false,
     })
     .expect("dirty tile save should succeed");
 
@@ -654,6 +667,7 @@ fn removing_layer_clears_stale_tile_heads() {
         session_id: None,
         dirty_item_ids: vec![],
         dirty_preview_item_ids: vec![],
+        layer_pixels_complete: false,
     })
     .expect("initial save should succeed");
 
@@ -674,6 +688,7 @@ fn removing_layer_clears_stale_tile_heads() {
             .and_then(|session| session.session_id.clone()),
         dirty_item_ids: vec![],
         dirty_preview_item_ids: vec![],
+        layer_pixels_complete: false,
     })
     .expect("layer removal save should succeed");
 
@@ -705,6 +720,7 @@ fn acquire_session_returns_read_only_when_writer_exists() {
         preview_write_mode: SutuWriteMode::None,
         dirty_item_ids: vec![],
         dirty_preview_item_ids: vec![],
+        layer_pixels_complete: false,
     })
     .expect("initial save should succeed");
 
@@ -745,6 +761,7 @@ fn stale_open_session_becomes_recovery_candidate() {
         preview_write_mode: SutuWriteMode::None,
         dirty_item_ids: vec![],
         dirty_preview_item_ids: vec![],
+        layer_pixels_complete: false,
     })
     .expect("initial save should succeed");
     let stale_session_id = saved
@@ -808,6 +825,7 @@ fn stale_open_session_becomes_recovery_candidate() {
         preview_write_mode: SutuWriteMode::None,
         dirty_item_ids: vec![],
         dirty_preview_item_ids: vec![],
+        layer_pixels_complete: false,
     })
     .expect("recovery save should succeed");
     assert_eq!(
@@ -865,6 +883,7 @@ fn solid_tile_payload_save(
         session_id,
         dirty_item_ids: vec![],
         dirty_preview_item_ids: vec![],
+        layer_pixels_complete: false,
     })
     .expect("dirty tile payload save should succeed")
 }
@@ -872,7 +891,6 @@ fn solid_tile_payload_save(
 /// Regression for artboard persistence plan §3.2 #4: a later save that carries a full new
 /// layer PNG but no tile for an area must not be overridden by an older tile head.
 #[test]
-#[ignore = "artboard persistence phase 2 step 4: clear tile heads for layers that receive full pixels"]
 fn issue_4_stale_tile_head_does_not_cover_newer_layer_png() {
     let path = temp_sutu_path("issue_4_stale_tile_head");
     let initial = save_sutu_board(SutuBoardSaveRequest {
@@ -887,6 +905,7 @@ fn issue_4_stale_tile_head_does_not_cover_newer_layer_png() {
         session_id: None,
         dirty_item_ids: vec![],
         dirty_preview_item_ids: vec![],
+        layer_pixels_complete: false,
     })
     .expect("initial save should succeed");
     let session_id = initial
@@ -909,6 +928,7 @@ fn issue_4_stale_tile_head_does_not_cover_newer_layer_png() {
         session_id,
         dirty_item_ids: vec!["item_a".to_string()],
         dirty_preview_item_ids: vec![],
+        layer_pixels_complete: false,
     })
     .expect("full png save should succeed");
 
@@ -921,6 +941,201 @@ fn issue_4_stale_tile_head_does_not_cover_newer_layer_png() {
         .and_then(|layer| layer.layer_png_bytes.as_deref())
         .expect("restored layer bytes should exist");
     assert_eq!(read_first_pixel(restored_layer), [200, 10, 10, 255]);
+
+    let _ = fs::remove_file(&path);
+}
+
+fn read_pixel(bytes: &[u8], x: u32, y: u32) -> [u8; 4] {
+    let image = image::load_from_memory_with_format(bytes, ImageFormat::Png)
+        .expect("png decoding should succeed")
+        .to_rgba8();
+    image.get_pixel(x, y).0
+}
+
+/// Canvas two tiles wide, so a save can carry one tile and not the other.
+fn wide_project(layer_png: Option<Vec<u8>>) -> ProjectDataCore {
+    let mut project = sample_project(1);
+    project.width = 600;
+    project.layers[0].layer_png_bytes = layer_png;
+    project.thumbnail_png_bytes = None;
+    project.flattened_png_bytes = None;
+    project
+}
+
+fn save_wide_canvas(
+    path: &str,
+    session_id: Option<String>,
+    project: ProjectDataCore,
+    tiles: &[(i32, [u8; 4])],
+    layer_pixels_complete: bool,
+) -> SutuBoardSaveResult {
+    let tile_payloads = tiles
+        .iter()
+        .map(|(tile_x, rgba)| SutuDirtyTileRasterPayload {
+            x: *tile_x,
+            y: 0,
+            rgba_bytes: compress_prepend_size(&make_solid_tile_rgba(
+                rgba[0], rgba[1], rgba[2], rgba[3],
+            )),
+            rgba_base64: None,
+            rgba_byte_length: None,
+            rgba_codec: "raw_rgba_lz4".to_string(),
+        })
+        .collect::<Vec<_>>();
+    let dirty_tile_payloads_by_item = if tile_payloads.is_empty() {
+        HashMap::new()
+    } else {
+        HashMap::from([(
+            "item_a".to_string(),
+            HashMap::from([("layer_1".to_string(), tile_payloads)]),
+        )])
+    };
+    save_sutu_board(SutuBoardSaveRequest {
+        path: path.to_string(),
+        board: sample_board_json(),
+        previews: HashMap::new(),
+        managed_snapshots: HashMap::from([("item_a".to_string(), project)]),
+        dirty_tiles_by_item: HashMap::new(),
+        dirty_tile_payloads_by_item,
+        managed_snapshot_write_mode: SutuWriteMode::Dirty,
+        preview_write_mode: SutuWriteMode::None,
+        session_id,
+        dirty_item_ids: vec!["item_a".to_string()],
+        dirty_preview_item_ids: vec![],
+        layer_pixels_complete,
+    })
+    .expect("wide canvas save should succeed")
+}
+
+fn load_item_a_layer(path: &str) -> LayerDataCore {
+    load_sutu_canvas_snapshot(path, "item_a")
+        .expect("single canvas load should succeed")
+        .expect("single canvas snapshot should exist")
+        .layers
+        .into_iter()
+        .next()
+        .expect("canvas should have a layer")
+}
+
+fn count_tile_heads(path: &str) -> i64 {
+    open_sutu_connection(Path::new(path))
+        .expect("connection should open")
+        .query_row("SELECT COUNT(*) FROM layer_tile_heads", [], |row| {
+            row.get(0)
+        })
+        .expect("tile head count should load")
+}
+
+/// Old-format requests (no PNG, tiles only) must keep earlier heads: tile A from the first
+/// tile save survives a second save that only carries tile B.
+#[test]
+fn tile_only_saves_keep_earlier_tile_heads() {
+    let path = temp_sutu_path("tile_only_keeps_heads");
+    let first = save_wide_canvas(
+        &path,
+        None,
+        wide_project(Some(make_png_bytes(1, 2, 3, 255))),
+        &[],
+        false,
+    );
+    let session_id = first.session.and_then(|session| session.session_id);
+    let tile_a = [(0, [10, 20, 30, 255])];
+    let tile_b = [(1, [40, 50, 60, 255])];
+    save_wide_canvas(
+        &path,
+        session_id.clone(),
+        wide_project(None),
+        &tile_a,
+        false,
+    );
+    save_wide_canvas(&path, session_id, wide_project(None), &tile_b, false);
+
+    let bytes = load_item_a_layer(&path)
+        .layer_png_bytes
+        .expect("layer bytes should exist");
+    assert_eq!(read_pixel(&bytes, 0, 0), [10, 20, 30, 255]);
+    assert_eq!(read_pixel(&bytes, 300, 0), [40, 50, 60, 255]);
+
+    let _ = fs::remove_file(&path);
+}
+
+/// With `layer_pixels_complete`, a raster layer without PNG is empty: its old base and
+/// tile heads must not come back.
+#[test]
+fn complete_request_without_png_clears_layer_base_and_heads() {
+    let path = temp_sutu_path("complete_request_clears_layer");
+    let first = save_wide_canvas(
+        &path,
+        None,
+        wide_project(Some(make_png_bytes(1, 2, 3, 255))),
+        &[],
+        false,
+    );
+    let session_id = first.session.and_then(|session| session.session_id);
+    let tile_a = [(0, [10, 20, 30, 255])];
+    save_wide_canvas(
+        &path,
+        session_id.clone(),
+        wide_project(None),
+        &tile_a,
+        false,
+    );
+    assert_eq!(count_tile_heads(&path), 1);
+
+    let saved = save_wide_canvas(&path, session_id, wide_project(None), &[], true);
+    assert_eq!(
+        saved.benchmark.map(|benchmark| benchmark.commit_kind),
+        Some("full_snapshot".to_string())
+    );
+    assert_eq!(count_tile_heads(&path), 0);
+    assert!(load_item_a_layer(&path).layer_png_bytes.is_none());
+
+    let _ = fs::remove_file(&path);
+}
+
+#[test]
+fn save_rejects_layer_bytes_that_are_not_png() {
+    let path = temp_sutu_path("rejects_non_png_layer");
+    let mut project = sample_project(1);
+    project.layers[0].layer_png_bytes = Some(vec![1, 2, 3, 4]);
+    let error = save_sutu_board(SutuBoardSaveRequest {
+        path: path.clone(),
+        board: sample_board_json(),
+        previews: HashMap::new(),
+        managed_snapshots: HashMap::from([("item_a".to_string(), project)]),
+        dirty_tiles_by_item: HashMap::new(),
+        dirty_tile_payloads_by_item: HashMap::new(),
+        managed_snapshot_write_mode: SutuWriteMode::All,
+        preview_write_mode: SutuWriteMode::None,
+        session_id: None,
+        dirty_item_ids: vec![],
+        dirty_preview_item_ids: vec![],
+        layer_pixels_complete: true,
+    })
+    .expect_err("non-PNG layer bytes must be rejected");
+    assert!(error.contains("invalid PNG bytes"), "{error}");
+
+    let _ = fs::remove_file(&path);
+}
+
+#[test]
+fn load_returns_the_commit_id_of_the_last_save() {
+    let path = temp_sutu_path("load_returns_commit_id");
+    let saved = save_wide_canvas(
+        &path,
+        None,
+        wide_project(Some(make_png_bytes(1, 2, 3, 255))),
+        &[],
+        true,
+    );
+    let saved_commit_id = saved
+        .session
+        .and_then(|session| session.active_commit_id)
+        .expect("save should report its commit");
+
+    let loaded = load_sutu_board(&path, true, false).expect("load should succeed");
+    assert!(loaded.session.is_none());
+    assert_eq!(loaded.commit_id, Some(saved_commit_id));
 
     let _ = fs::remove_file(&path);
 }
