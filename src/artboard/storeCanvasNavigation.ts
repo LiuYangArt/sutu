@@ -46,9 +46,10 @@ import {
 } from '@/artboard/snapshotCache';
 import { applySnapshotToBoard } from '@/artboard/runtimeSnapshot';
 import {
-  canPrepareCanvasSnapshot,
-  getCanvasFlattenedImageDisplayCanvas,
-} from '@/stores/fileCanvasExport';
+  mergePendingDirtyTilePayloads,
+  mergePendingDirtyTiles,
+} from '@/artboard/persistSettlement';
+import { getCanvasFlattenedImageDisplayCanvas } from '@/stores/fileCanvasExport';
 import {
   beginReturnTransition,
   isReturnGenerationCurrent,
@@ -65,11 +66,6 @@ import {
   invalidateResidentCanvasSession,
   setResidentCanvasSessionState,
 } from '@/artboard/residentCanvasSession';
-import {
-  captureCanvasEntryRevisionToken,
-  isCanvasEntryRevisionUnchanged,
-  type CanvasEntryRevisionToken,
-} from '@/artboard/canvasEntryRevision';
 
 interface ArtboardStoreCanvasState {
   appMode: AppMode;
@@ -78,6 +74,7 @@ interface ArtboardStoreCanvasState {
   isBoardTempPath: boolean;
   managedSnapshots: Record<string, ProjectDataV2>;
   canvasProjectDataCache: Record<string, CachedDesktopCanvasProjectData>;
+  workspaceDirtyItemIds: Record<string, true>;
   dirtyManagedItemIds: Record<string, true>;
   dirtyPreviewItemIds: Record<string, true>;
   pendingDirtyTilesByItem: Record<string, ArtboardManagedDirtyTileSnapshot>;
@@ -93,7 +90,6 @@ interface ArtboardStoreCanvasState {
   displayPreviewCanvases: Record<string, HTMLCanvasElement>;
   selectedItemId: string | null;
   returnRuntimeState?: ArtboardReturnRuntimeState | null;
-  canvasEntryRevisionTokens?: Record<string, CanvasEntryRevisionToken>;
   dirtyOwnershipGenerations?: Record<string, number>;
 }
 
@@ -361,20 +357,7 @@ export async function enterSelectedCanvasAction(args: {
     linkedSession,
     sourcePath,
     initialProjectData: warmProjectData,
-    onHydrationSettled: () => {
-      const current = args.get();
-      if (current.canvasEntryState === 'ready') {
-        args.set({
-          canvasEntryRevisionTokens: {
-            ...(current.canvasEntryRevisionTokens ?? {}),
-            [refreshedItem.id]: captureCanvasEntryRevisionToken({
-              pendingResizeGeneration: null,
-            }),
-          },
-        });
-      }
-      startBackgroundPersist();
-    },
+    onHydrationSettled: startBackgroundPersist,
     resolveProjectData: async () => {
       const cachedCanvasProjectInStore = args.get().canvasProjectDataCache[refreshedItem.id];
       if (cachedCanvasProjectInStore) {
@@ -511,15 +494,6 @@ export async function returnToBoardAction(args: {
     board_id: board.boardId,
     item_id: item.id,
   });
-  const entryToken = state.canvasEntryRevisionTokens?.[item.id];
-  const currentRevisionToken = captureCanvasEntryRevisionToken({
-    pendingResizeGeneration: state.pendingResizeSync ? token.generation : null,
-  });
-  const isZeroChange = Boolean(
-    entryToken &&
-    !canPrepareCanvasSnapshot() &&
-    isCanvasEntryRevisionUnchanged(entryToken, currentRevisionToken)
-  );
   args.set({
     appMode: 'artboard-browse',
     selectedItemId: item.id,
@@ -545,19 +519,6 @@ export async function returnToBoardAction(args: {
     return_commit_state: 'capturing',
   });
   finishReturnPerf({ status: 'transitioned', path: 'background-snapshot' });
-
-  if (isZeroChange) {
-    releaseReturnCaptureLease(token);
-    setResidentCanvasSessionState(token.boardId, token.itemId, 'ready');
-    args.set({ returnRuntimeState: null });
-    finishArtboardFlow(returnFlowId, 'zero-change-settled', {
-      status: 'success',
-      return_path: 'zero-change',
-      generation: token.generation,
-    });
-    settleReturnCommit(token);
-    return true;
-  }
 
   const runCommit = async (): Promise<void> => {
     let capturePublished = false;
@@ -596,8 +557,6 @@ export async function returnToBoardAction(args: {
         includeFlattenedImage: true,
         includeLayerPngBytes: true,
         flattenedCompositeCanvas: displayCanvas,
-        previousSnapshot: args.get().managedSnapshots[item.id],
-        previousLayerBitmapRevisions: entryToken?.layerBitmapRevisions,
       });
       releaseReturnCaptureLease(token);
       setResidentCanvasSessionState(token.boardId, token.itemId, 'ready');
@@ -631,6 +590,7 @@ export async function returnToBoardAction(args: {
           [item.id]: previewUrl,
         },
         displayPreviewCanvases: omitRecordKey(args.get().displayPreviewCanvases, item.id),
+        workspaceDirtyItemIds: { ...args.get().workspaceDirtyItemIds, [item.id]: true },
         dirtyManagedItemIds: { ...args.get().dirtyManagedItemIds, [item.id]: true },
         dirtyPreviewItemIds: { ...args.get().dirtyPreviewItemIds, [item.id]: true },
         dirtyOwnershipGenerations: {
@@ -639,11 +599,25 @@ export async function returnToBoardAction(args: {
         },
         pendingDirtyTilesByItem: {
           ...args.get().pendingDirtyTilesByItem,
-          ...(Object.keys(dirtyTiles).length > 0 ? { [item.id]: dirtyTiles } : {}),
+          ...(Object.keys(dirtyTiles).length > 0
+            ? {
+                [item.id]: mergePendingDirtyTiles(
+                  args.get().pendingDirtyTilesByItem[item.id],
+                  dirtyTiles
+                ),
+              }
+            : {}),
         },
         pendingDirtyTilePayloadsByItem: {
           ...args.get().pendingDirtyTilePayloadsByItem,
-          ...(Object.keys(dirtyTilePayload).length > 0 ? { [item.id]: dirtyTilePayload } : {}),
+          ...(Object.keys(dirtyTilePayload).length > 0
+            ? {
+                [item.id]: mergePendingDirtyTilePayloads(
+                  args.get().pendingDirtyTilePayloadsByItem[item.id],
+                  dirtyTilePayload
+                ),
+              }
+            : {}),
         },
         returnRuntimeState: getReturnRuntimePatch(
           token,
@@ -760,6 +734,7 @@ export async function captureLinkedCanvasSnapshotAction(args: {
       ...latestState.persistedPreviewDataUrls,
       [item.id]: previewUrl,
     },
+    workspaceDirtyItemIds: { ...latestState.workspaceDirtyItemIds, [item.id]: true },
     dirtyManagedItemIds: { ...latestState.dirtyManagedItemIds, [item.id]: true },
     dirtyPreviewItemIds: { ...latestState.dirtyPreviewItemIds, [item.id]: true },
     pendingResizeSync: null,

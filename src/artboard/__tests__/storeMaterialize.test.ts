@@ -51,171 +51,32 @@ function createSnapshot(layerPngBytes: number[]): ProjectDataV2 {
 }
 
 describe('buildMaterializedRuntimeBoardPatch', () => {
-  it('resets navigation state for board browse materialization', () => {
-    const patch = buildMaterializedRuntimeBoardPatch(createRuntimeBoardState(), {
-      linkedSession: null,
-      selectedItemId: 'item_a',
-      previewUrls: {},
-      persistedPreviewDataUrls: {},
-      displayPreviewCanvases: {},
-      managedSnapshots: {},
-      canvasProjectDataCache: {},
-      pendingDirtyTilesByItem: {},
-      itemSyncStatuses: {
-        item_a: { state: 'retrying', error: 'boom', updatedAtMs: 1 },
-      },
-      pendingResizeSync: {
-        itemId: 'item_a',
-        previousWidth: 100,
-        previousHeight: 100,
-        nextWidth: 120,
-        nextHeight: 120,
-        anchor: 'center',
-      },
-      canvasEntryState: 'hydrating-layers',
-      canvasHydrationSessionId: 'session_a',
-      canvasHydrationError: 'error',
-      sutuSession: null,
-    });
+  it('resets navigation and dirty state for board browse materialization', () => {
+    const patch = buildMaterializedRuntimeBoardPatch(createRuntimeBoardState());
 
     expect(patch.appMode).toBe('artboard-browse');
     expect(patch.canvasEntryState).toBe('idle');
     expect(patch.pendingResizeSync).toBeNull();
     expect(patch.itemSyncStatuses).toEqual({});
+    expect(patch.workspaceDirtyItemIds).toEqual({});
+    expect(patch.dirtyManagedItemIds).toEqual({});
+    expect(patch.selectedItemId).toBe('item_a');
   });
 
-  it('preserves canvas navigation state during in-session saves', () => {
-    const resizeSync = {
-      itemId: 'item_a',
-      previousWidth: 100,
-      previousHeight: 100,
-      nextWidth: 120,
-      nextHeight: 120,
-      anchor: 'center' as const,
-    };
-    const patch = buildMaterializedRuntimeBoardPatch(
-      createRuntimeBoardState(),
-      {
-        linkedSession: {
-          boardId: 'board_test',
-          boardPath: 'C:\\boards\\board_test.sutu',
-          itemId: 'item_a',
-          viewport: { scale: 1, offsetX: 0, offsetY: 0 },
-          selectedItemId: 'item_a',
-          storageKind: 'desktop-file',
-          sourcePath: 'C:\\boards\\item_a.ora',
-          sourceWebObjectId: null,
-          sourceFormat: 'ora',
-          isBoardTempPath: false,
-        },
-        selectedItemId: 'item_a',
-        previewUrls: {},
-        persistedPreviewDataUrls: {},
-        displayPreviewCanvases: {},
-        managedSnapshots: {},
-        canvasProjectDataCache: {},
-        pendingDirtyTilesByItem: {},
-        itemSyncStatuses: {
-          item_a: { state: 'retrying', error: null, updatedAtMs: 1 },
-        },
-        pendingResizeSync: resizeSync,
-        canvasEntryState: 'hydrating-layers',
-        canvasHydrationSessionId: 'session_a',
-        canvasHydrationError: null,
-        sutuSession: null,
-      },
-      { preserveNavigationState: true }
-    );
-
-    expect(patch.appMode).toBeUndefined();
-    expect(patch.canvasEntryState).toBe('hydrating-layers');
-    expect(patch.canvasHydrationSessionId).toBe('session_a');
-    expect(patch.pendingResizeSync).toEqual(resizeSync);
-    expect(patch.itemSyncStatuses).toEqual({
-      item_a: { state: 'retrying', error: null, updatedAtMs: 1 },
-    });
-  });
-
-  it('preserves the live artboard selection during in-session saves', () => {
-    const runtimeBoard = createRuntimeBoardState();
-    runtimeBoard.board.lastOpenedItemId = 'item_a';
-
-    const patch = buildMaterializedRuntimeBoardPatch(
-      runtimeBoard,
-      {
-        linkedSession: null,
-        selectedItemId: 'item_b',
-        previewUrls: {},
-        persistedPreviewDataUrls: {},
-        displayPreviewCanvases: {},
-        managedSnapshots: {},
-        canvasProjectDataCache: {},
-        pendingDirtyTilesByItem: {},
-        itemSyncStatuses: {},
-        pendingResizeSync: null,
-        canvasEntryState: 'idle',
-        canvasHydrationSessionId: null,
-        canvasHydrationError: null,
-        sutuSession: null,
-      },
-      { preserveNavigationState: true }
-    );
-
-    expect(patch.selectedItemId).toBe('item_b');
-    expect(patch.currentBoard.lastOpenedItemId).toBe('item_b');
-  });
-  it('preserves live preview and managed snapshot state during in-session saves', () => {
+  it('takes previews and managed snapshots from the loaded runtime board', () => {
     const runtimeBoard = createRuntimeBoardState();
     runtimeBoard.previews = {
       item_a: { itemId: 'item_a', dataUrl: 'persisted-preview' },
     };
-    runtimeBoard.managedSnapshots = {};
-    const liveSnapshot = createSnapshot([5, 6, 7]);
+    const snapshot = createSnapshot([5, 6, 7]);
+    runtimeBoard.managedSnapshots = { item_a: snapshot };
 
-    const patch = buildMaterializedRuntimeBoardPatch(
-      runtimeBoard,
-      {
-        linkedSession: {
-          boardId: 'board_test',
-          boardPath: 'C:\\boards\\board_test.sutu',
-          itemId: 'item_a',
-          viewport: { scale: 1, offsetX: 0, offsetY: 0 },
-          selectedItemId: 'item_a',
-          storageKind: 'desktop-file',
-          sourcePath: 'C:\\boards\\item_a.ora',
-          sourceWebObjectId: null,
-          sourceFormat: 'ora',
-          isBoardTempPath: false,
-        },
-        selectedItemId: 'item_a',
-        previewUrls: {
-          item_a: 'live-preview',
-        },
-        persistedPreviewDataUrls: {
-          item_a: 'persisted-preview-live-state',
-        },
-        displayPreviewCanvases: {
-          item_a: document.createElement('canvas'),
-        },
-        managedSnapshots: {
-          item_a: liveSnapshot,
-        },
-        canvasProjectDataCache: {},
-        pendingDirtyTilesByItem: {},
-        itemSyncStatuses: {},
-        pendingResizeSync: null,
-        canvasEntryState: 'ready',
-        canvasHydrationSessionId: 'session_live',
-        canvasHydrationError: null,
-        sutuSession: null,
-      },
-      { preserveNavigationState: true }
-    );
+    const patch = buildMaterializedRuntimeBoardPatch(runtimeBoard);
 
-    expect(patch.previewUrls.item_a).toBe('live-preview');
-    expect(patch.persistedPreviewDataUrls.item_a).toBe('persisted-preview-live-state');
-    expect(patch.displayPreviewCanvases.item_a).toBeInstanceOf(HTMLCanvasElement);
-    expect(patch.managedSnapshots.item_a).toEqual(liveSnapshot);
-    expect(patch.canvasEntryState).toBe('ready');
+    expect(patch.previewUrls.item_a).toBe('persisted-preview');
+    expect(patch.persistedPreviewDataUrls.item_a).toBe('persisted-preview');
+    expect(patch.displayPreviewCanvases).toEqual({});
+    expect(patch.managedSnapshots.item_a).toEqual(snapshot);
+    expect(patch.managedSnapshots.item_a).not.toBe(snapshot);
   });
 });

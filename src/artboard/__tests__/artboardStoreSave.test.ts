@@ -208,6 +208,7 @@ function seedStore(boardPath: string | null): void {
     managedSnapshots: runtimeBoard.managedSnapshots,
     canvasProjectDataCache: {},
     sutuSession: null,
+    workspaceDirtyItemIds: { 'item-1': true },
     dirtyManagedItemIds: { 'item-1': true },
     dirtyPreviewItemIds: { 'item-1': true },
     pendingDirtyTilesByItem: {
@@ -332,6 +333,100 @@ describe('artboard explicit desktop save', () => {
       managedSnapshotWriteMode: 'all',
       previewWriteMode: 'all',
     });
+  });
+
+  it('keeps pending .sutu changes across internal workspace saves', async () => {
+    seedStore('C:/artboards/board.sutu');
+
+    expect(await useArtboardStore.getState().saveCurrentBoard(false, 'dirty', 'internal')).toBe(
+      true
+    );
+
+    let state = useArtboardStore.getState();
+    expect(mocks.saveDesktopBoardRuntime).not.toHaveBeenCalled();
+    expect(state.workspaceDirtyItemIds).toEqual({});
+    expect(state.dirtyManagedItemIds).toEqual({ 'item-1': true });
+    expect(state.dirtyPreviewItemIds).toEqual({ 'item-1': true });
+    expect(Object.keys(state.pendingDirtyTilesByItem)).toEqual(['item-1']);
+    expect(Object.keys(state.pendingDirtyTilePayloadsByItem)).toEqual(['item-1']);
+
+    expect(await useArtboardStore.getState().saveCurrentBoard(false, 'all', 'explicit')).toBe(true);
+
+    const options = mocks.saveDesktopBoardRuntime.mock.calls[0]?.[3] as
+      | SaveDesktopBoardRuntimeOptions
+      | undefined;
+    expect(options).toMatchObject({ managedSnapshotWriteMode: 'dirty', dirtyItemIds: ['item-1'] });
+    state = useArtboardStore.getState();
+    expect(state.dirtyManagedItemIds).toEqual({});
+    expect(state.pendingDirtyTilesByItem).toEqual({});
+    expect(state.pendingDirtyTilePayloadsByItem).toEqual({});
+  });
+
+  it('drops pending .sutu changes on internal saves when no .sutu target exists', async () => {
+    seedStore(null);
+
+    expect(await useArtboardStore.getState().saveCurrentBoard(false, 'dirty', 'internal')).toBe(
+      true
+    );
+
+    const state = useArtboardStore.getState();
+    expect(state.workspaceDirtyItemIds).toEqual({});
+    expect(state.dirtyManagedItemIds).toEqual({});
+    expect(state.pendingDirtyTilePayloadsByItem).toEqual({});
+  });
+
+  it('does not revert canvas or board changes made while a save is running', async () => {
+    seedStore('C:/artboards/board.sutu');
+    const newerSnapshot = { ...createSnapshot(), thumbnailPngBytes: [9, 9] };
+    mocks.saveWebBoardRuntime.mockImplementationOnce(async (state: ArtboardRuntimeBoardState) => {
+      const live = useArtboardStore.getState();
+      const board = live.currentBoard;
+      if (!board) throw new Error('expected board');
+      useArtboardStore.setState({
+        currentBoard: {
+          ...board,
+          items: board.items.map((item) =>
+            item.id === 'item-2' ? { ...item, transform: { x: 50, y: 60, scale: 1 } } : item
+          ),
+        },
+        managedSnapshots: { ...live.managedSnapshots, 'item-1': newerSnapshot },
+        workspaceDirtyItemIds: { ...live.workspaceDirtyItemIds, 'item-1': true },
+        dirtyManagedItemIds: { ...live.dirtyManagedItemIds, 'item-1': true },
+      });
+      return structuredClone(state);
+    });
+
+    expect(await useArtboardStore.getState().saveCurrentBoard(false, 'dirty', 'internal')).toBe(
+      true
+    );
+
+    const state = useArtboardStore.getState();
+    expect(state.managedSnapshots['item-1']).toBe(newerSnapshot);
+    expect(state.workspaceDirtyItemIds).toEqual({ 'item-1': true });
+    expect(state.dirtyManagedItemIds).toEqual({ 'item-1': true });
+    expect(state.currentBoard?.items[1]?.transform).toEqual({ x: 50, y: 60, scale: 1 });
+  });
+
+  it('leaves a board opened during the save untouched', async () => {
+    seedStore('C:/artboards/board.sutu');
+    const otherBoard = { ...createBoard(), boardId: 'board-2', items: [] };
+    mocks.saveWebBoardRuntime.mockImplementationOnce(async (state: ArtboardRuntimeBoardState) => {
+      useArtboardStore.setState({
+        currentBoard: otherBoard,
+        currentBoardPath: null,
+        workspaceDirtyItemIds: {},
+        dirtyManagedItemIds: {},
+      });
+      return structuredClone(state);
+    });
+
+    expect(await useArtboardStore.getState().saveCurrentBoard(false, 'all', 'explicit')).toBe(true);
+
+    const state = useArtboardStore.getState();
+    expect(state.currentBoard).toBe(otherBoard);
+    expect(state.currentBoardPath).toBeNull();
+    expect(state.isSaving).toBe(false);
+    expect(mocks.persistRecentBoardReference).not.toHaveBeenCalled();
   });
 
   it('requests a workspace path when no saved path exists', async () => {

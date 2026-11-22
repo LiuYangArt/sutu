@@ -70,6 +70,10 @@ import {
   resolveWebRuntimeSaveOptions,
 } from '@/artboard/webRuntimeSave';
 import { resolveSutuCheckpointReason } from '@/artboard/sutuCheckpointPreference';
+import {
+  buildPersistSettlementPatch,
+  resolveSutuWrittenItemIds,
+} from '@/artboard/persistSettlement';
 import { type CachedDesktopCanvasProjectData } from '@/artboard/snapshotCache';
 import {
   createWorkspaceSaveAction,
@@ -107,6 +111,7 @@ interface ArtboardState {
   managedSnapshots: Record<string, ReturnType<typeof cloneProjectSnapshot>>;
   canvasProjectDataCache: Record<string, CachedDesktopCanvasProjectData>;
   sutuSession: ArtboardSutuSessionState | null;
+  workspaceDirtyItemIds: Record<string, true>;
   dirtyManagedItemIds: Record<string, true>;
   dirtyPreviewItemIds: Record<string, true>;
   pendingDirtyTilesByItem: Record<string, ArtboardManagedDirtyTileSnapshot>;
@@ -197,28 +202,9 @@ function getArtboardDeleteTarget(args: {
 
 function materializeRuntimeBoard(
   set: (partial: Partial<ArtboardState>) => void,
-  runtimeBoard: ArtboardRuntimeBoardState,
-  state: Pick<
-    ArtboardState,
-    | 'linkedSession'
-    | 'selectedItemId'
-    | 'previewUrls'
-    | 'persistedPreviewDataUrls'
-    | 'displayPreviewCanvases'
-    | 'managedSnapshots'
-    | 'canvasProjectDataCache'
-    | 'pendingDirtyTilesByItem'
-    | 'pendingDirtyTilePayloadsByItem'
-    | 'pendingResizeSync'
-    | 'itemSyncStatuses'
-    | 'canvasEntryState'
-    | 'canvasHydrationSessionId'
-    | 'canvasHydrationError'
-    | 'sutuSession'
-  >,
-  options?: { preserveNavigationState?: boolean }
+  runtimeBoard: ArtboardRuntimeBoardState
 ): void {
-  set(buildMaterializedRuntimeBoardPatch(runtimeBoard, state, options));
+  set(buildMaterializedRuntimeBoardPatch(runtimeBoard));
 }
 
 function cloneCanvasProjectCacheEntry(
@@ -231,16 +217,6 @@ function cloneCanvasProjectCacheEntry(
       : undefined,
     benchmarkSessionId: entry.benchmarkSessionId,
   };
-}
-
-function shouldPreserveNavigationState(
-  state: Pick<ArtboardState, 'linkedSession' | 'appMode'>
-): boolean {
-  return (
-    state.linkedSession !== null ||
-    state.appMode === 'canvas-edit' ||
-    state.appMode === 'artboard-inline-edit'
-  );
 }
 
 async function createCanvasOnBoard(
@@ -319,6 +295,7 @@ async function createCanvasOnBoard(
         benchmarkSessionId: snapshot.benchmark?.sessionId,
       }),
     },
+    workspaceDirtyItemIds: mergeDirtyRecord(state.workspaceDirtyItemIds, [item.id]),
     dirtyManagedItemIds: mergeDirtyRecord(state.dirtyManagedItemIds, [item.id]),
     dirtyPreviewItemIds: mergeDirtyRecord(state.dirtyPreviewItemIds, [item.id]),
   });
@@ -359,12 +336,13 @@ async function persistCurrentBoardStateNow(
       }),
       resolveWebRuntimeSaveOptions({
         writeMode,
-        dirtyManagedItemIds: state.dirtyManagedItemIds,
+        workspaceDirtyItemIds: state.workspaceDirtyItemIds,
       })
     );
 
     let exportedBoardPath = state.currentBoardPath;
     let exportedSutuSession = null;
+    let sutuWrittenItemIds: Set<string> | null = null;
 
     if (runtime === 'tauri' && trigger === 'explicit') {
       let targetPath = exportedBoardPath;
@@ -416,33 +394,47 @@ async function persistCurrentBoardStateNow(
       );
       exportedBoardPath = targetPath;
       exportedSutuSession = exportedRuntimeBoard.sutuSession;
+      sutuWrittenItemIds = resolveSutuWrittenItemIds({
+        writeMode: explicitSaveWriteMode,
+        board: state.currentBoard,
+        state,
+      });
       runtimeBoard = {
         ...runtimeBoard,
         boardPath: targetPath,
       };
     }
 
-    const liveState = get();
-    materializeRuntimeBoard(set, runtimeBoard, liveState, {
-      preserveNavigationState: shouldPreserveNavigationState(liveState),
-    });
+    if (get().currentBoard?.boardId !== state.currentBoard.boardId) {
+      // Another board was opened while this run was writing: its path and dirty state
+      // belong to that board, so leave them untouched.
+      set({ isSaving: false });
+      finishPersistPerf({ status: 'success', reason: 'board-switched' });
+      return true;
+    }
     await persistRecentBoardReference({
       runtime,
       boardPath: exportedBoardPath,
       boardId: runtimeBoard.board.boardId,
       linkedSession: get().linkedSession,
     });
-    const boardItemIds = state.currentBoard.items.map((item) => item.id);
+    // Settle against the live store instead of writing the start-of-run state back.
+    const liveState = get();
     set({
+      ...buildPersistSettlementPatch({
+        start: state,
+        startBoard: state.currentBoard,
+        live: liveState,
+        runtime,
+        writeMode,
+        exportedBoardPath,
+        sutuWrittenItemIds,
+        savedBoard: runtimeBoard.board,
+      }),
       isSaving: false,
       currentBoardPath: exportedBoardPath,
       isBoardTempPath: false,
       sutuSession: exportedSutuSession,
-      dirtyManagedItemIds: {},
-      dirtyPreviewItemIds: {},
-      pendingDirtyTilesByItem: {},
-      pendingDirtyTilePayloadsByItem: {},
-      itemSyncStatuses: omitItemSyncStatuses(state.itemSyncStatuses, boardItemIds),
     });
     finishPersistPerf({
       status: 'success',
@@ -520,6 +512,7 @@ async function deleteBoardItemById(
     displayPreviewCanvases: nextDisplayPreviewCanvases,
     managedSnapshots: nextManagedSnapshots,
     canvasProjectDataCache: nextCanvasProjectDataCache,
+    workspaceDirtyItemIds: omitDirtyRecord(state.workspaceDirtyItemIds, [selectedItem.id]),
     dirtyManagedItemIds: omitDirtyRecord(state.dirtyManagedItemIds, [selectedItem.id]),
     dirtyPreviewItemIds: omitDirtyRecord(state.dirtyPreviewItemIds, [selectedItem.id]),
     itemSyncStatuses: omitItemSyncStatuses(state.itemSyncStatuses, [selectedItem.id]),
@@ -541,6 +534,7 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
   managedSnapshots: {},
   canvasProjectDataCache: {},
   sutuSession: null,
+  workspaceDirtyItemIds: {},
   dirtyManagedItemIds: {},
   dirtyPreviewItemIds: {},
   pendingDirtyTilesByItem: {},
@@ -579,6 +573,7 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
       managedSnapshots: {},
       canvasProjectDataCache: {},
       sutuSession: null,
+      workspaceDirtyItemIds: {},
       dirtyManagedItemIds: {},
       dirtyPreviewItemIds: {},
       pendingDirtyTilesByItem: {},
@@ -638,7 +633,7 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
         set({ isLoading: false });
         return false;
       }
-      materializeRuntimeBoard(set, runtimeBoard, state);
+      materializeRuntimeBoard(set, runtimeBoard);
       const saved = await persistCurrentBoardState(get, set, false, 'all', 'internal');
       set({ isLoading: false });
       return saved;
@@ -652,7 +647,7 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
     set({ isLoading: true });
     try {
       const runtimeBoard = await importDesktopBoardRuntimeToWorkspace(path);
-      materializeRuntimeBoard(set, runtimeBoard, get());
+      materializeRuntimeBoard(set, runtimeBoard);
       await persistRecentBoardReference({
         runtime: 'tauri',
         boardPath: path,
@@ -681,15 +676,10 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
     try {
       if (session.linkedSession?.boardId) {
         const runtimeBoard = await loadWebBoardRuntime(session.linkedSession.boardId);
-        materializeRuntimeBoard(
-          set,
-          {
-            ...runtimeBoard,
-            boardPath:
-              runtime === 'tauri' ? session.linkedSession.boardPath : runtimeBoard.boardPath,
-          },
-          get()
-        );
+        materializeRuntimeBoard(set, {
+          ...runtimeBoard,
+          boardPath: runtime === 'tauri' ? session.linkedSession.boardPath : runtimeBoard.boardPath,
+        });
         if (runtime === 'tauri') {
           set({
             currentBoardPath: session.linkedSession.boardPath,
@@ -745,15 +735,10 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
       const recentBoardId = session.recentBoardId ?? session.recentWebBoardId;
       if (recentBoardId) {
         const runtimeBoard = await loadWebBoardRuntime(recentBoardId);
-        materializeRuntimeBoard(
-          set,
-          {
-            ...runtimeBoard,
-            boardPath:
-              runtime === 'tauri' ? session.recentDesktopBoardPath : runtimeBoard.boardPath,
-          },
-          get()
-        );
+        materializeRuntimeBoard(set, {
+          ...runtimeBoard,
+          boardPath: runtime === 'tauri' ? session.recentDesktopBoardPath : runtimeBoard.boardPath,
+        });
         if (runtime === 'tauri') {
           set({
             currentBoardPath: session.recentDesktopBoardPath,
@@ -769,7 +754,7 @@ export const useArtboardStore = create<ArtboardState>((set, get) => ({
         const runtimeBoard = await importDesktopBoardRuntimeToWorkspace(
           session.recentDesktopBoardPath
         );
-        materializeRuntimeBoard(set, runtimeBoard, get());
+        materializeRuntimeBoard(set, runtimeBoard);
         set({
           currentBoardPath: session.recentDesktopBoardPath,
           isBoardTempPath: false,

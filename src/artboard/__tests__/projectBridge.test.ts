@@ -13,7 +13,6 @@ vi.mock('@/platform/formats/service', () => ({
 vi.mock('@/stores/fileCanvasExport', () => ({
   getCanvasFlattenedImageBytes: vi.fn(),
   getCanvasLayerImageBytes: vi.fn(),
-  getCanvasLayerBitmapRevision: vi.fn(),
   getCanvasLayerTileRgbaPayloads: vi.fn(),
   getCanvasThumbnailBytes: vi.fn(),
 }));
@@ -188,6 +187,41 @@ describe('projectBridge loadProjectSnapshotIntoDocument', () => {
     expect(snapshot.layers[0]?.layerPngBytes).toEqual([1, 2, 3, 4]);
     expect(snapshot.thumbnailPngBytes).toEqual([5, 6, 7]);
   });
+
+  it('exports fresh layer pixels on every snapshot even when nothing bumped a revision', async () => {
+    // GPU stroke commits change layer pixels without bumping the CPU->GPU layer revision,
+    // so every snapshot must read the current pixels instead of reusing earlier bytes.
+    vi.mocked(getCanvasThumbnailBytes).mockResolvedValue([5, 6, 7]);
+    useDocumentStore.setState({
+      width: 640,
+      height: 360,
+      dpi: 72,
+      layers: [
+        {
+          id: 'layer_bg',
+          name: 'Background',
+          type: 'raster',
+          visible: true,
+          locked: false,
+          opacity: 100,
+          blendMode: 'normal',
+          isBackground: true,
+        },
+      ],
+      activeLayerId: 'layer_bg',
+      selectedLayerIds: ['layer_bg'],
+      layerSelectionAnchorId: 'layer_bg',
+    });
+
+    vi.mocked(getCanvasLayerImageBytes).mockResolvedValueOnce([1, 1, 1]);
+    const first = await buildCurrentProjectSnapshot({ includeThumbnail: true });
+    vi.mocked(getCanvasLayerImageBytes).mockResolvedValueOnce([2, 2, 2]);
+    const second = await buildCurrentProjectSnapshot({ includeThumbnail: true });
+
+    expect(first.layers[0]?.layerPngBytes).toEqual([1, 1, 1]);
+    expect(second.layers[0]?.layerPngBytes).toEqual([2, 2, 2]);
+  });
+
   it('can build shell-only snapshots without layer png bytes', async () => {
     const prepareCanvasSnapshot = vi.fn(async () => {});
     (

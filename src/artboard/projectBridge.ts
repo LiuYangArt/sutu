@@ -20,7 +20,6 @@ import {
 } from '@/stores/fileStoreUtils';
 import {
   getCanvasFlattenedImageBytes,
-  getCanvasLayerBitmapRevision,
   getCanvasLayerImageBytes,
   getCanvasLayerTileRgbaPayloads,
   getCanvasThumbnailBytes,
@@ -219,30 +218,16 @@ export async function buildCurrentProjectSnapshot(options?: {
   includeFlattenedImage?: boolean;
   includeLayerPngBytes?: boolean;
   flattenedCompositeCanvas?: HTMLCanvasElement;
-  previousSnapshot?: ProjectDataV2;
-  previousLayerBitmapRevisions?: Record<string, number | null>;
 }): Promise<ProjectDataV2> {
   await prepareCanvasSnapshotIfNeeded();
   const docStore = useDocumentStore.getState();
   const includeLayerPngBytes = options?.includeLayerPngBytes ?? true;
+  // Always read layer pixels: the layer bitmap revision only tracks CPU->GPU uploads,
+  // GPU stroke commits do not bump it, so it cannot prove layer content is unchanged.
   const layers = await Promise.all(
     docStore.layers.map(async (layer) => {
       if (layer.type !== 'raster' || !includeLayerPngBytes) {
         return layerToLayerDataV2(layer, undefined);
-      }
-      const currentRevision = getCanvasLayerBitmapRevision(layer.id);
-      const previousLayer = options?.previousSnapshot?.layers.find(
-        (candidate) => candidate.id === layer.id
-      );
-      const previousRevision = options?.previousLayerBitmapRevisions?.[layer.id] ?? null;
-      const previousBytes = previousLayer ? toUint8Array(previousLayer.layerPngBytes) : undefined;
-      if (
-        currentRevision !== null &&
-        previousRevision === currentRevision &&
-        previousBytes &&
-        previousBytes.length > 0
-      ) {
-        return layerToLayerDataV2(layer, Array.from(previousBytes));
       }
       const layerBytes = await getCanvasLayerImageBytes(layer.id);
       return layerToLayerDataV2(layer, layerBytes);

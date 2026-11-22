@@ -17,7 +17,6 @@ const mocks = vi.hoisted(() => ({
   createArtboardLinkedSession: vi.fn(),
   buildCurrentProjectSnapshot: vi.fn(),
   getCanvasFlattenedImageDisplayCanvas: vi.fn(),
-  canPrepareCanvasSnapshot: vi.fn(() => false),
 }));
 
 vi.mock('@/artboard/projectBridge', () => ({
@@ -32,7 +31,6 @@ vi.mock('@/artboard/projectBridge', () => ({
 
 vi.mock('@/stores/fileCanvasExport', () => ({
   getCanvasFlattenedImageDisplayCanvas: mocks.getCanvasFlattenedImageDisplayCanvas,
-  canPrepareCanvasSnapshot: mocks.canPrepareCanvasSnapshot,
 }));
 
 vi.mock('@/artboard/persistence', () => ({
@@ -61,7 +59,6 @@ import {
 import { resetDesktopManagedSnapshotCache } from '@/artboard/snapshotCache';
 import type { CachedDesktopCanvasProjectData } from '@/artboard/snapshotCache';
 import { resetReturnRuntimeForTests } from '@/artboard/returnRuntime';
-import { captureCanvasEntryRevisionToken } from '@/artboard/canvasEntryRevision';
 
 async function flushBackgroundCommit(): Promise<void> {
   await Promise.resolve();
@@ -77,6 +74,7 @@ type TestCanvasState = {
   managedSnapshots: Record<string, ProjectDataV2>;
   canvasProjectDataCache: Record<string, CachedDesktopCanvasProjectData>;
   sutuSession: null;
+  workspaceDirtyItemIds: Record<string, true>;
   dirtyManagedItemIds: Record<string, true>;
   dirtyPreviewItemIds: Record<string, true>;
   pendingDirtyTilesByItem: Record<string, Record<string, Array<{ x: number; y: number }>>>;
@@ -92,10 +90,6 @@ type TestCanvasState = {
   displayPreviewCanvases: Record<string, HTMLCanvasElement>;
   selectedItemId: string | null;
   returnRuntimeState: import('@/artboard/returnRuntime').ArtboardReturnRuntimeState | null;
-  canvasEntryRevisionTokens: Record<
-    string,
-    import('@/artboard/canvasEntryRevision').CanvasEntryRevisionToken
-  >;
 };
 
 function createBoard(): ArtboardDocumentV1 {
@@ -184,6 +178,7 @@ function createState(): TestCanvasState {
     managedSnapshots: {},
     canvasProjectDataCache: {},
     sutuSession: null,
+    workspaceDirtyItemIds: {},
     dirtyManagedItemIds: {},
     dirtyPreviewItemIds: {},
     pendingDirtyTilesByItem: {},
@@ -199,7 +194,6 @@ function createState(): TestCanvasState {
     displayPreviewCanvases: {},
     selectedItemId: 'item-1',
     returnRuntimeState: null,
-    canvasEntryRevisionTokens: {},
   };
 }
 
@@ -586,24 +580,28 @@ describe('storeCanvasNavigation returnToBoardAction', () => {
     expect(schedulePersistRetry).toHaveBeenCalledTimes(1);
   });
 
-  it('uses the zero-change path without starting display or snapshot exports', async () => {
+  it('captures fresh canvas pixels on every return and marks both save targets dirty', async () => {
     const state = createState();
-    state.canvasEntryRevisionTokens['item-1'] = captureCanvasEntryRevisionToken({
-      pendingResizeGeneration: null,
-    });
+    state.managedSnapshots['item-1'] = createSnapshot();
+    const persistCurrentBoardState = vi.fn(async () => true);
 
     expect(
       await returnToBoardAction({
         get: () => state,
         set: (partial: Partial<TestCanvasState>) => Object.assign(state, partial),
-        persistCurrentBoardState: vi.fn(async () => true),
+        persistCurrentBoardState,
         schedulePersistRetry: vi.fn(),
       })
     ).toBe(true);
+    await flushBackgroundCommit();
 
-    expect(state.appMode).toBe('artboard-browse');
-    expect(mocks.getCanvasFlattenedImageDisplayCanvas).not.toHaveBeenCalled();
-    expect(mocks.buildCurrentProjectSnapshot).not.toHaveBeenCalled();
+    expect(mocks.buildCurrentProjectSnapshot).toHaveBeenCalledTimes(1);
+    expect(mocks.buildCurrentProjectSnapshot.mock.calls[0]?.[0]).not.toHaveProperty(
+      'previousSnapshot'
+    );
+    expect(state.workspaceDirtyItemIds).toEqual({ 'item-1': true });
+    expect(state.dirtyManagedItemIds).toEqual({ 'item-1': true });
+    expect(persistCurrentBoardState).toHaveBeenCalledWith('dirty', 'internal');
   });
 });
 

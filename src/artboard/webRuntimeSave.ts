@@ -28,7 +28,7 @@ export function createWebRuntimeBoardState(args: {
 
 export function resolveWebRuntimeSaveOptions(args: {
   writeMode: ArtboardDesktopSnapshotWriteMode;
-  dirtyManagedItemIds: Record<string, true>;
+  workspaceDirtyItemIds: Record<string, true>;
 }): SaveWebBoardRuntimeOptions | undefined {
   if (args.writeMode === 'all') {
     return undefined;
@@ -37,6 +37,6 @@ export function resolveWebRuntimeSaveOptions(args: {
     return { managedSnapshotItemIdsToPersist: [] };
   }
   return {
-    managedSnapshotItemIdsToPersist: Object.keys(args.dirtyManagedItemIds),
+    managedSnapshotItemIdsToPersist: Object.keys(args.workspaceDirtyItemIds),
   };
 }
