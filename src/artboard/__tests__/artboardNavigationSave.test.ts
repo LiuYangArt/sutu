@@ -139,6 +139,45 @@ describe('canvas navigation', () => {
   });
 });
 
+describe('startup and exit', () => {
+  it('restores a new board that was never entered after a restart', async () => {
+    let app = await bootApp();
+    const board = await setupBoard(app);
+
+    app = await restartApp();
+    expect(await runUntilSettled(app.store.getState().restoreOnStartup())).toBe(true);
+    expect(app.store.getState().currentBoard?.boardId).toBe(board.boardId);
+    expect(app.store.getState().currentBoard?.items.map((item) => item.id)).toEqual([
+      board.itemA,
+      board.itemB,
+    ]);
+  });
+
+  it('stops exit when the open canvas cannot be read back', async () => {
+    const app = await bootApp();
+    const board = await setupBoard(app);
+    await enterCanvas(app, board.itemA);
+    fakeCanvas.draw(board.bgA, px(86));
+    fakeCanvas.failNextCapture();
+
+    const state = app.store.getState();
+    await expect(
+      runUntilSettled(
+        app.flushArtboardForExit({
+          hasBoard: true,
+          hasLinkedSession: true,
+          returnToBoard: state.returnToBoard,
+          runAutoSaveTick: async () => {
+            throw new Error('canvas-only autosave must not run for an artboard');
+          },
+          saveCurrentBoard: state.saveCurrentBoard,
+        })
+      )
+    ).rejects.toThrow('Artboard autosave on exit failed');
+    expect(app.store.getState().itemSyncStatuses[board.itemA]?.cause).toBe('capture');
+  });
+});
+
 describe('explicit .sutu save', () => {
   it('asks for a path on the first save and writes nothing when cancelled', async () => {
     fakeTauri.useRuntime('tauri');

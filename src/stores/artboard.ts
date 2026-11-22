@@ -443,6 +443,19 @@ async function saveToSutuFile(get: StoreGet, set: StoreSet, saveAs: boolean): Pr
   return true;
 }
 
+/**
+ * A canvas whose read-back failed has strokes only on the GPU: report the save as failed
+ * so exit stops instead of dropping them.
+ */
+function assertNoFailedCapture(state: Pick<ArtboardState, 'itemSyncStatuses'>): void {
+  const failed = Object.entries(state.itemSyncStatuses)
+    .filter(([, status]) => status.cause === 'capture')
+    .map(([itemId]) => itemId);
+  if (failed.length > 0) {
+    throw new Error(`[artboard] Canvas content could not be read back: ${failed.join(', ')}`);
+  }
+}
+
 async function saveCurrentBoardNow(
   get: StoreGet,
   set: StoreSet,
@@ -459,6 +472,7 @@ async function saveCurrentBoardNow(
     // A return capture still running holds the newest content of its canvas.
     await waitForPendingCapture();
     await flushWorkspace();
+    assertNoFailedCapture(get());
     if (explicit && runtime === 'tauri' && !(await saveToSutuFile(get, set, saveAs))) {
       finishPersistPerf({ status: 'cancelled', reason: 'missing-target-path' });
       return false;
@@ -627,6 +641,12 @@ export const useArtboardStore = create<ArtboardState>((set, get) => {
         patch: { selectedItemId: null },
       });
       requestWorkspaceSave();
+      await persistRecentBoardReference({
+        runtime: getCurrentRuntimeKind(),
+        boardPath: null,
+        boardId: board.boardId,
+        linkedSession: null,
+      });
       return true;
     },
     saveCurrentBoard: async (saveAs = false, _writeMode = 'all', trigger = 'internal') =>
