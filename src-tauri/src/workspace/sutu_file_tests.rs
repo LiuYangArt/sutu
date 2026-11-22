@@ -1139,3 +1139,32 @@ fn load_returns_the_commit_id_of_the_last_save() {
 
     let _ = fs::remove_file(&path);
 }
+
+/// JSON field names the frontend sends and reads (`sutuSavePayload.ts`, `persistence.ts`).
+#[test]
+fn ipc_field_names_match_the_frontend_contract() {
+    let request_json = |extra: &str| {
+        format!(
+            r#"{{"path":"C:/board.sutu","board":{{"items":[]}},"sessionId":null,
+                "managedSnapshotWriteMode":"dirty","previewWriteMode":"none",
+                "dirtyItemIds":[],"dirtyPreviewItemIds":[]{extra}}}"#
+        )
+    };
+    let complete: SutuBoardSaveRequest =
+        serde_json::from_str(&request_json(r#","layerPixelsComplete":true"#))
+            .expect("request with the flag should parse");
+    assert!(complete.layer_pixels_complete);
+    let legacy: SutuBoardSaveRequest =
+        serde_json::from_str(&request_json("")).expect("request without the flag should parse");
+    assert!(!legacy.layer_pixels_complete);
+
+    let loaded = serde_json::to_value(SutuBoardLoadResult {
+        board: serde_json::json!({ "items": [] }),
+        previews: HashMap::new(),
+        managed_snapshots: HashMap::new(),
+        session: None,
+        commit_id: Some("commit_1".to_string()),
+    })
+    .expect("load result should serialize");
+    assert_eq!(loaded.get("commitId"), Some(&serde_json::json!("commit_1")));
+}
