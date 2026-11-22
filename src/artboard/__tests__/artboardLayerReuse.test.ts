@@ -126,6 +126,18 @@ describe('layer PNG reuse between captures', () => {
     expectCanvasLayers(await durableA({ boardId, itemA }), { [bgA]: px(87), [OVERLAY]: px(85) });
   });
 
+  it('reads every layer while a free transform is open', async () => {
+    const app = await bootApp();
+    const { useTransformToolbarStore } = await import('@/stores/transformToolbar');
+    const board = await setupTwoLayerCanvas(app);
+
+    // Committing the transform is part of the capture; only real reads wait for it.
+    useTransformToolbarStore.setState({ isActive: true });
+    await capture(app);
+
+    expect(fakeCanvas.takeLayerReads().sort()).toEqual([board.bgA, OVERLAY].sort());
+  });
+
   it('does not reuse after another snapshot replaced the captured one', async () => {
     const app = await bootApp();
     const board = await setupTwoLayerCanvas(app);

@@ -106,7 +106,9 @@ describe('pixel write entry points', () => {
       source('/src/components/Canvas/canvasRuntime/useCanvasGpuSyncRuntime.ts'),
       'const markLayerDirty = useCallback('
     );
-    expect(body).toContain('markLayerContentChanged(normalizedDirtyLayerIds)');
+    expect(body).toMatch(
+      /markLayerContentChanged\(\s*normalizedDirtyLayerIds && normalizedDirtyLayerIds\.length > 0/
+    );
   });
 
   it('marks GPU commits in markLayerTiles', () => {

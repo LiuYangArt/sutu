@@ -217,6 +217,46 @@ describe('projectBridge loadProjectSnapshotIntoDocument', () => {
     expect(second.layers[0]?.layerPngBytes).toEqual([2, 2, 2]);
   });
 
+  it('reads layers through readLayerPng after preparing the canvas', async () => {
+    const order: string[] = [];
+    (window as Window & { __prepareCanvasSnapshot?: () => Promise<void> }).__prepareCanvasSnapshot =
+      async () => {
+        order.push('prepare');
+      };
+    vi.mocked(getCanvasThumbnailBytes).mockResolvedValue([5, 6, 7]);
+    vi.mocked(getCanvasLayerImageBytes).mockClear();
+    useDocumentStore.setState({
+      width: 640,
+      height: 360,
+      dpi: 72,
+      layers: [
+        {
+          id: 'layer_bg',
+          name: 'Background',
+          type: 'raster',
+          visible: true,
+          locked: false,
+          opacity: 100,
+          blendMode: 'normal',
+          isBackground: true,
+        },
+      ],
+    });
+    const reused = Uint8Array.from([9, 9]);
+
+    const snapshot = await buildCurrentProjectSnapshot({
+      includeThumbnail: true,
+      readLayerPng: async (layerId) => {
+        order.push(`read:${layerId}`);
+        return reused;
+      },
+    });
+
+    expect(order).toEqual(['prepare', 'read:layer_bg']);
+    expect(getCanvasLayerImageBytes).not.toHaveBeenCalled();
+    expect(snapshot.layers[0]?.layerPngBytes).toBe(reused);
+  });
+
   it('can build shell-only snapshots without layer png bytes', async () => {
     const prepareCanvasSnapshot = vi.fn(async () => {});
     (

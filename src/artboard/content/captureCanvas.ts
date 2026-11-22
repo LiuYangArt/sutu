@@ -59,6 +59,12 @@ export async function captureCanvasNow(args: {
   set: (partial: Partial<CaptureStoreState>) => void;
   target: CaptureTarget;
   abortIfContentChanged?: boolean;
+  /**
+   * Idle capture: checked again right before the layers are prepared and read. Preparing
+   * finishes strokes and commits floating selections, so it must not start once the user
+   * began one.
+   */
+  canStartReadBack?: () => boolean;
 }): Promise<number | null> {
   const { target } = args;
   const activityBefore = readContentActivity();
@@ -70,6 +76,13 @@ export async function captureCanvasNow(args: {
         [target.itemId]: displayCanvas,
       },
     });
+  }
+  if (
+    args.abortIfContentChanged &&
+    (readContentActivity() !== activityBefore || args.canStartReadBack?.() === false)
+  ) {
+    args.set({ displayPreviewCanvases: omitKey(args.get().displayPreviewCanvases, target.itemId) });
+    return null;
   }
   const layerPngReader = createLayerPngReader(target);
   const finishPerf = startArtboardPerf('capture canvas', {

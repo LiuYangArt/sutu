@@ -164,7 +164,12 @@ export function useCanvasGpuSyncRuntime({
         allLayerIds,
         dirtyLayerIds: normalizedDirtyLayerIds,
       });
-      markLayerContentChanged(normalizedDirtyLayerIds);
+      // bumpLayerRevisions treats an empty list as all layers; mark the same set.
+      markLayerContentChanged(
+        normalizedDirtyLayerIds && normalizedDirtyLayerIds.length > 0
+          ? normalizedDirtyLayerIds
+          : undefined
+      );
     },
     [layerRevisionMapRef, layers]
   );

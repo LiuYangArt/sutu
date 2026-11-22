@@ -65,6 +65,8 @@ interface HarnessState {
   doc: FakeCanvasDocument | null;
   hydrateGate: Promise<void> | null;
   captureDelayMs: number;
+  /** Delay of the composite read that starts every capture. */
+  displayCanvasDelayMs: number;
   captureCount: number;
   /** Layer PNG reads through `getCanvasLayerPng`, by layer id. */
   layerReads: string[];
@@ -107,6 +109,7 @@ function createInitialState(): HarnessState {
     doc: null,
     hydrateGate: null,
     captureDelayMs: 0,
+    displayCanvasDelayMs: 0,
     captureCount: 0,
     layerReads: [],
     layerPngSource: 'gpu',
@@ -265,7 +268,10 @@ export function createProjectBridgeMock(actual: ProjectBridgeModule): ProjectBri
 export function createFileCanvasExportMock(actual: FileCanvasExportModule): FileCanvasExportModule {
   return {
     ...actual,
-    getCanvasFlattenedImageDisplayCanvas: async () => undefined,
+    getCanvasFlattenedImageDisplayCanvas: async () => {
+      await waitMs(harnessState().displayCanvasDelayMs);
+      return undefined;
+    },
     getCanvasLayerPng: async (layerId) => {
       const state = harnessState();
       const layer = state.doc?.layers.find((candidate) => candidate.id === layerId);
@@ -507,6 +513,9 @@ export const fakeCanvas = {
   setLayerPngSource(source: 'gpu' | 'cpu'): void {
     harnessState().layerPngSource = source;
   },
+  setDisplayCanvasDelay(ms: number): void {
+    harnessState().displayCanvasDelayMs = ms;
+  },
   setCaptureDelay(ms: number): void {
     harnessState().captureDelayMs = ms;
   },
@@ -600,6 +609,7 @@ export async function restartApp(): Promise<ArtboardHarnessApp> {
   state.doc = null;
   state.hydrateGate = null;
   state.captureDelayMs = 0;
+  state.displayCanvasDelayMs = 0;
   vi.resetModules();
   return await importApp();
 }

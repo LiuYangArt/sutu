@@ -64,16 +64,19 @@ function sessionKey(state: IdleCaptureStoreState): string | null {
   return `${state.currentBoard.boardId}:${state.linkedSession.itemId}:${state.canvasHydrationSessionId ?? ''}`;
 }
 
-/** Nothing the user is still doing would be committed or torn by a capture now. */
-function isCanvasQuiet(state: IdleCaptureStoreState): boolean {
+/** No stroke, floating selection or free transform that a capture would commit. */
+function isEditQuiet(): boolean {
   return (
     !getPaintInputActivity().strokeActive &&
     !hasFloatingSelectionSession() &&
-    !useTransformToolbarStore.getState().isActive &&
-    !hasPendingCapture() &&
-    !captureInFlight &&
-    !state.isSaving &&
-    !state.isLoading
+    !useTransformToolbarStore.getState().isActive
+  );
+}
+
+/** Nothing the user is still doing would be committed or torn by a capture now. */
+function isCanvasQuiet(state: IdleCaptureStoreState): boolean {
+  return (
+    isEditQuiet() && !hasPendingCapture() && !captureInFlight && !state.isSaving && !state.isLoading
   );
 }
 
@@ -91,7 +94,11 @@ async function captureIfChanged(
   current.lastCaptureAtMs = now;
   captureInFlight = true;
   try {
-    const result = await captureOpenCanvas(access, { abortIfContentChanged: true });
+    const result = await captureOpenCanvas(access, {
+      abortIfContentChanged: true,
+      // The capture ran isCanvasQuiet itself; a stroke may start before the read-back.
+      canStartReadBack: () => isEditQuiet(),
+    });
     if (session !== current) return;
     if (result === 'captured') {
       current.capturedStamp = stamp;

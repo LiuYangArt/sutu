@@ -222,6 +222,29 @@ describe('idle capture while editing', () => {
     expectCanvasLayers(await durableA(board), { [board.bgA]: px(69) });
   });
 
+  it('does not start the read-back when a stroke began during the composite read', async () => {
+    const app = await bootApp();
+    const { hasPendingCapture } = await import('@/artboard/returnRuntime');
+    const board = await setupBoard(app);
+    await enterCanvas(app, board.itemA);
+    const capturesBefore = fakeCanvas.captureCount();
+    fakeCanvas.stroke(board.bgA, px(72));
+    fakeCanvas.setDisplayCanvasDelay(400);
+    fakeCanvas.takeLayerReads();
+    for (let elapsed = 0; !hasPendingCapture(); elapsed += 100) {
+      if (elapsed > 40_000) throw new Error('idle capture did not start');
+      await settle(100, 100);
+    }
+
+    // Preparing the read-back would finish this stroke early.
+    fakeCanvas.beginStroke();
+    await settle(1_000, 50);
+
+    expect(hasPendingCapture()).toBe(false);
+    expect(fakeCanvas.takeLayerReads()).toEqual([]);
+    expect(fakeCanvas.captureCount()).toBe(capturesBefore);
+  });
+
   it('marks the canvas unsynced when an idle capture fails', async () => {
     const app = await bootApp();
     const board = await setupBoard(app);
