@@ -2,8 +2,6 @@ import type {
   AppMode,
   ArtboardCanvasEntryState,
   ArtboardItemSyncStatusMap,
-  ArtboardManagedDirtyTilePayloadSnapshot,
-  ArtboardManagedDirtyTileSnapshot,
   ArtboardResizeSyncState,
   ArtboardRuntimeBoardState,
   ArtboardSutuSessionState,
@@ -16,8 +14,6 @@ interface MaterializedRuntimeBoardPatch {
   selectedItemId: string | null;
   previewUrls: Record<string, string>;
   displayPreviewCanvases: Record<string, HTMLCanvasElement>;
-  pendingDirtyTilesByItem: Record<string, ArtboardManagedDirtyTileSnapshot>;
-  pendingDirtyTilePayloadsByItem: Record<string, ArtboardManagedDirtyTilePayloadSnapshot>;
   itemSyncStatuses: ArtboardItemSyncStatusMap;
   appMode: AppMode;
   pendingResizeSync: ArtboardResizeSyncState | null;
@@ -25,6 +21,8 @@ interface MaterializedRuntimeBoardPatch {
   canvasHydrationSessionId: string | null;
   canvasHydrationError: string | null;
   sutuSession: ArtboardSutuSessionState | null;
+  /** `.sutu` commit the loaded content matches; load paths that know it override this. */
+  sutuCommitId: string | null;
 }
 
 function buildPreviewUrls(runtimeBoard: ArtboardRuntimeBoardState): Record<string, string> {
@@ -49,10 +47,9 @@ export function buildMaterializedRuntimeBoardPatch(
     selectedItemId: runtimeBoard.board.lastOpenedItemId,
     previewUrls,
     displayPreviewCanvases: {},
-    pendingDirtyTilesByItem: {},
-    pendingDirtyTilePayloadsByItem: {},
     itemSyncStatuses: {},
     sutuSession: runtimeBoard.sutuSession,
+    sutuCommitId: null,
     pendingResizeSync: null,
     canvasEntryState: 'idle',
     canvasHydrationSessionId: null,

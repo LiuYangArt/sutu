@@ -58,7 +58,7 @@ describe('buildMaterializedRuntimeBoardPatch', () => {
     expect(patch.canvasEntryState).toBe('idle');
     expect(patch.pendingResizeSync).toBeNull();
     expect(patch.itemSyncStatuses).toEqual({});
-    expect(patch.pendingDirtyTilesByItem).toEqual({});
+    expect(patch.sutuCommitId).toBeNull();
     expect(patch.selectedItemId).toBe('item_a');
   });
 

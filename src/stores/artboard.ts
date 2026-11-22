@@ -15,8 +15,6 @@ import type {
   ArtboardItemSyncStatusMap,
   ArtboardItemV1,
   ArtboardLinkedSessionState,
-  ArtboardManagedDirtyTilePayloadSnapshot,
-  ArtboardManagedDirtyTileSnapshot,
   ArtboardPersistTrigger,
   ArtboardResizeSyncState,
   ArtboardRuntimeBoardState,
@@ -74,7 +72,10 @@ import {
   markWorkspaceSyncRecordStale,
   requestWorkspaceSave,
 } from '@/artboard/persist/boardPersistence';
-import { buildLoadedWorkspaceContent } from '@/artboard/persist/workspaceTarget';
+import {
+  buildLoadedWorkspaceContent,
+  resolveStoredSutuCommitId,
+} from '@/artboard/persist/workspaceTarget';
 import { writeSutu } from '@/artboard/persist/sutuTarget';
 import {
   activateLoadedBoard,
@@ -124,9 +125,11 @@ interface ArtboardState {
   previewUrls: Record<string, string>;
   displayPreviewCanvases: Record<string, HTMLCanvasElement>;
   sutuSession: ArtboardSutuSessionState | null;
-  /** `.sutu` tile heads collected since the last explicit save (until plan step 4). */
-  pendingDirtyTilesByItem: Record<string, ArtboardManagedDirtyTileSnapshot>;
-  pendingDirtyTilePayloadsByItem: Record<string, ArtboardManagedDirtyTilePayloadSnapshot>;
+  /**
+   * Commit of `currentBoardPath` that the registry's persisted `.sutu` versions describe
+   * (stored in the workspace sync record). `null` when unknown or never saved.
+   */
+  sutuCommitId: string | null;
   itemSyncStatuses: ArtboardItemSyncStatusMap;
   linkedSession: ArtboardLinkedSessionState | null;
   pendingResizeSync: ArtboardResizeSyncState | null;
@@ -244,14 +247,19 @@ function installRuntimeBoard(
 async function importSutuBoard(set: StoreSet, path: string): Promise<ArtboardRuntimeBoardState> {
   await prepareBoardSwitch();
   const loaded = await loadDesktopBoardForWorkspace(path);
-  const board = normalizeBoardForWorkspace(loaded.board);
-  const runtimeBoard = { ...loaded, board };
+  const board = normalizeBoardForWorkspace(loaded.runtimeBoard.board);
+  const runtimeBoard = { ...loaded.runtimeBoard, board };
   installRuntimeBoard(set, {
     runtimeBoard,
     // The file holds this content; the workspace does not yet.
     persisted: { workspace: 0, sutu: 1 },
     writerRevision: await readWorkspaceWriterRevision(board.boardId),
-    patch: { currentBoardPath: path, isBoardTempPath: false, sutuSession: null },
+    patch: {
+      currentBoardPath: path,
+      isBoardTempPath: false,
+      sutuSession: null,
+      sutuCommitId: loaded.commitId,
+    },
   });
   requestWorkspaceSave();
   return runtimeBoard;
@@ -278,6 +286,7 @@ async function loadBoardFromWorkspace(
     currentBoardPath: sutuPath,
     isBoardTempPath: false,
     sutuSession: null,
+    sutuCommitId: resolveStoredSutuCommitId(loaded.sync, sutuPath),
   });
   return loaded.runtimeBoard;
 }
@@ -407,8 +416,6 @@ async function saveToSutuFile(get: StoreGet, set: StoreSet, saveAs: boolean): Pr
     targetPath,
     // A new target file gets everything; the current one only what changed since.
     writeMode: shouldPrompt || targetPath !== state.currentBoardPath ? 'all' : 'dirty',
-    pendingDirtyTilesByItem: latest.pendingDirtyTilesByItem,
-    pendingDirtyTilePayloadsByItem: latest.pendingDirtyTilePayloadsByItem,
     checkpointReason: resolveSutuCheckpointReason({
       isSutuTarget: isSutuBoardPath(targetPath),
       enableSutuInternalCheckpoints: settings.enableSutuInternalCheckpoints,
@@ -418,20 +425,11 @@ async function saveToSutuFile(get: StoreGet, set: StoreSet, saveAs: boolean): Pr
   });
   if (get().currentBoard?.boardId !== board.boardId) return true;
 
-  // Tiles of canvases captured again during the write belong to the next save.
-  const settledItemIds = result.written.items
-    .filter((item) => canvasContentRegistry.get(item.itemId)?.version === item.version)
-    .map((item) => item.itemId);
-  const live = get();
   set({
     currentBoardPath: targetPath,
     isBoardTempPath: false,
     sutuSession: result.sutuSession,
-    pendingDirtyTilesByItem: omitRecordKeys(live.pendingDirtyTilesByItem, settledItemIds),
-    pendingDirtyTilePayloadsByItem: omitRecordKeys(
-      live.pendingDirtyTilePayloadsByItem,
-      settledItemIds
-    ),
+    sutuCommitId: result.commitId,
   });
   markWorkspaceSyncRecordStale();
   await persistRecentBoardReference({
@@ -517,10 +515,6 @@ function deleteBoardItemById(get: StoreGet, set: StoreSet, itemId: string): bool
       selectedItemId: nextSelectedItemId,
       previewUrls: omitRecordKeys(state.previewUrls, [item.id]),
       displayPreviewCanvases: omitRecordKeys(state.displayPreviewCanvases, [item.id]),
-      pendingDirtyTilesByItem: omitRecordKeys(state.pendingDirtyTilesByItem, [item.id]),
-      pendingDirtyTilePayloadsByItem: omitRecordKeys(state.pendingDirtyTilePayloadsByItem, [
-        item.id,
-      ]),
       itemSyncStatuses: omitRecordKeys(state.itemSyncStatuses, [item.id]),
       pendingDeleteItemId: null,
     },
@@ -575,7 +569,12 @@ export const useArtboardStore = create<ArtboardState>((set, get) => {
   configureBoardPersistence({
     readContext: () => {
       const state = get();
-      return { board: state.currentBoard, sutuPath: workspaceSutuPath(state) };
+      const sutuPath = workspaceSutuPath(state);
+      return {
+        board: state.currentBoard,
+        sutuPath,
+        sutuCommitId: sutuPath === null ? null : state.sutuCommitId,
+      };
     },
     onWorkspaceSynced: (syncedItemIds) => {
       const statuses = get().itemSyncStatuses;
@@ -603,8 +602,7 @@ export const useArtboardStore = create<ArtboardState>((set, get) => {
     previewUrls: {},
     displayPreviewCanvases: {},
     sutuSession: null,
-    pendingDirtyTilesByItem: {},
-    pendingDirtyTilePayloadsByItem: {},
+    sutuCommitId: null,
     itemSyncStatuses: {},
     linkedSession: null,
     pendingResizeSync: null,
@@ -692,7 +690,12 @@ export const useArtboardStore = create<ArtboardState>((set, get) => {
           // Neither the workspace nor the file head holds the checkpoint content.
           persisted: { workspace: 0, sutu: 0 },
           writerRevision: await readWorkspaceWriterRevision(board.boardId),
-          patch: { currentBoardPath: boardPath, sutuSession: state.sutuSession },
+          // The file head is unchanged; its content is just no longer the board's.
+          patch: {
+            currentBoardPath: boardPath,
+            sutuSession: state.sutuSession,
+            sutuCommitId: state.sutuCommitId,
+          },
         });
         await flushWorkspace();
         set({ isLoading: false });

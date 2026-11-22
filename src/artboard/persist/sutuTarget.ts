@@ -7,19 +7,20 @@ import { saveDesktopBoardRuntime } from '@/artboard/persistence';
 import type {
   ArtboardCheckpointReason,
   ArtboardDocumentV1,
-  ArtboardManagedDirtyTilePayloadSnapshot,
-  ArtboardManagedDirtyTileSnapshot,
   ArtboardSutuSessionState,
 } from '@/artboard/types';
 import type { ProjectDataV2 } from '@/platform/formats/types';
 
 /**
- * `.sutu` target for explicit saves (transitional until plan step 4 replaces the payload).
- * Content comes from the registry; dirty canvases are those whose version is newer than
- * the version last written to the file.
+ * `.sutu` target for explicit saves. Content comes from the registry; dirty canvases are
+ * those whose version is newer than the version last written to the file. Every written
+ * canvas carries full layer PNGs (no dirty tiles), so the file replaces each written
+ * layer and its older tile heads.
  */
 export interface SutuWriteResult {
   sutuSession: ArtboardSutuSessionState | null;
+  /** Commit the file is at after this save. */
+  commitId: string;
   /** Canvas versions now in the file. */
   written: WrittenVersions;
 }
@@ -31,8 +32,6 @@ export async function writeSutu(args: {
   sutuSession: ArtboardSutuSessionState | null;
   targetPath: string;
   writeMode: 'all' | 'dirty';
-  pendingDirtyTilesByItem: Record<string, ArtboardManagedDirtyTileSnapshot>;
-  pendingDirtyTilePayloadsByItem: Record<string, ArtboardManagedDirtyTilePayloadSnapshot>;
   checkpointReason?: ArtboardCheckpointReason;
   keepCheckpointCount?: number;
 }): Promise<SutuWriteResult> {
@@ -86,12 +85,14 @@ export async function writeSutu(args: {
       previewWriteMode: args.writeMode,
       dirtyItemIds: writtenItemIds,
       dirtyPreviewItemIds: writtenItemIds,
-      dirtyTilesByItem: args.pendingDirtyTilesByItem,
-      dirtyTilePayloadsByItem: args.pendingDirtyTilePayloadsByItem,
       checkpointReason: args.checkpointReason,
       keepCheckpointCount: args.keepCheckpointCount,
     }
   );
+  const commitId = result.sutuSession?.activeCommitId;
+  if (!commitId) {
+    throw new Error(`[artboard] .sutu save to ${args.targetPath} returned no commit id`);
+  }
   registry.markPersisted('sutu', written);
-  return { sutuSession: result.sutuSession, written };
+  return { sutuSession: result.sutuSession, commitId, written };
 }

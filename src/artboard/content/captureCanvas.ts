@@ -1,30 +1,15 @@
 import { canvasContentRegistry } from '@/artboard/content/canvasContentRegistry';
 import { normalizeSnapshot, toProjectData } from '@/artboard/content/snapshotCodec';
-import {
-  mergePendingDirtyTilePayloads,
-  mergePendingDirtyTiles,
-} from '@/artboard/persistSettlement';
-import {
-  buildCurrentProjectDirtyTilePayloadSnapshot,
-  buildCurrentProjectSnapshot,
-} from '@/artboard/projectBridge';
+import { buildCurrentProjectSnapshot } from '@/artboard/projectBridge';
 import { setResidentCanvasContentVersion } from '@/artboard/residentCanvasSession';
 import { applySnapshotToBoard } from '@/artboard/runtimeSnapshot';
-import type {
-  ArtboardDocumentV1,
-  ArtboardManagedDirtyTilePayloadSnapshot,
-  ArtboardManagedDirtyTileSnapshot,
-  ArtboardResizeSyncState,
-} from '@/artboard/types';
-import { getCanvasDirtyTileSnapshot } from '@/stores/canvasDirtyTiles';
+import type { ArtboardDocumentV1, ArtboardResizeSyncState } from '@/artboard/types';
 import { getCanvasFlattenedImageDisplayCanvas } from '@/stores/fileCanvasExport';
 
 export interface CaptureStoreState {
   currentBoard: ArtboardDocumentV1 | null;
   previewUrls: Record<string, string>;
   displayPreviewCanvases: Record<string, HTMLCanvasElement>;
-  pendingDirtyTilesByItem: Record<string, ArtboardManagedDirtyTileSnapshot>;
-  pendingDirtyTilePayloadsByItem: Record<string, ArtboardManagedDirtyTilePayloadSnapshot>;
 }
 
 export interface CaptureTarget {
@@ -70,11 +55,6 @@ export async function captureCanvasNow(args: {
       },
     });
   }
-  const dirtyTiles = getCanvasDirtyTileSnapshot();
-  const dirtyTilePayload =
-    Object.keys(dirtyTiles).length > 0
-      ? await buildCurrentProjectDirtyTilePayloadSnapshot(dirtyTiles)
-      : {};
   const raw = await buildCurrentProjectSnapshot({
     includeThumbnail: true,
     includeFlattenedImage: true,
@@ -102,27 +82,6 @@ export async function captureCanvasNow(args: {
     currentBoard: nextBoard,
     previewUrls: { ...state.previewUrls, [target.itemId]: previewUrl },
     displayPreviewCanvases: omitKey(state.displayPreviewCanvases, target.itemId),
-    // `.sutu` tile heads until step 4 replaces them; see `mergePendingDirtyTiles`.
-    pendingDirtyTilesByItem:
-      Object.keys(dirtyTiles).length > 0
-        ? {
-            ...state.pendingDirtyTilesByItem,
-            [target.itemId]: mergePendingDirtyTiles(
-              state.pendingDirtyTilesByItem[target.itemId],
-              dirtyTiles
-            ),
-          }
-        : state.pendingDirtyTilesByItem,
-    pendingDirtyTilePayloadsByItem:
-      Object.keys(dirtyTilePayload).length > 0
-        ? {
-            ...state.pendingDirtyTilePayloadsByItem,
-            [target.itemId]: mergePendingDirtyTilePayloads(
-              state.pendingDirtyTilePayloadsByItem[target.itemId],
-              dirtyTilePayload
-            ),
-          }
-        : state.pendingDirtyTilePayloadsByItem,
   });
   return version;
 }

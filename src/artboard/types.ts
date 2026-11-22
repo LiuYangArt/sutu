@@ -190,8 +190,6 @@ export interface SaveDesktopBoardRuntimeOptions {
   previewWriteMode?: ArtboardDesktopSnapshotWriteMode;
   dirtyItemIds?: string[];
   dirtyPreviewItemIds?: string[];
-  dirtyTilesByItem?: Record<string, ArtboardManagedDirtyTileSnapshot>;
-  dirtyTilePayloadsByItem?: Record<string, ArtboardManagedDirtyTilePayloadSnapshot>;
   checkpointReason?: ArtboardCheckpointReason;
   keepCheckpointCount?: number;
 }

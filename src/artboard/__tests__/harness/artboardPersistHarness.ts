@@ -74,6 +74,9 @@ export interface FakeSutuSaveRequest {
   snapshotItemIds: string[];
   /** Every layer byte array in the request is a plain array (JSON IPC safe). */
   bytesArePlainArrays: boolean;
+  /** The request carries dirty tile fields (the artboard save path must not). */
+  hasDirtyTiles: boolean;
+  layerPixelsComplete: boolean;
 }
 
 const HARNESS_KEY = '__sutuArtboardPersistHarness';
@@ -166,7 +169,6 @@ export function createProjectBridgeMock(actual: ProjectBridgeModule): ProjectBri
       state.captureCount += 1;
       return captureFakeCanvas(doc);
     },
-    buildCurrentProjectDirtyTilePayloadSnapshot: async () => ({}),
     mountCanvasLoadingShellIntoDocument: (options) => {
       harnessState().doc = {
         width: options.width,
@@ -247,6 +249,9 @@ interface InvokePayload {
     board?: ArtboardDocumentV1;
     managedSnapshots?: Record<string, ProjectDataV2>;
     managedSnapshotWriteMode?: string;
+    layerPixelsComplete?: boolean;
+    dirtyTilesByItem?: unknown;
+    dirtyTilePayloadsByItem?: unknown;
     reason?: string;
   };
   path?: string;
@@ -289,6 +294,8 @@ function fakeInvoke(command: string, payload?: InvokePayload): unknown {
             (layer) => layer.layerPngBytes === undefined || Array.isArray(layer.layerPngBytes)
           )
         ),
+        hasDirtyTiles: 'dirtyTilesByItem' in request || 'dirtyTilePayloadsByItem' in request,
+        layerPixelsComplete: request.layerPixelsComplete === true,
       });
       const previous = state.sutuFiles.get(request.path);
       const itemIds = new Set(request.board.items.map((item) => item.id));
@@ -315,6 +322,7 @@ function fakeInvoke(command: string, payload?: InvokePayload): unknown {
         previews: {},
         managedSnapshots: structuredClone(file.managedSnapshots),
         session: null,
+        commitId: file.commitId,
       };
     }
     case 'save_sutu_checkpoint':
@@ -392,6 +400,8 @@ export async function runUntilSettled<T>(promise: Promise<T>, maxMs = 5000): Pro
   const tracked = promise.finally(() => {
     done = true;
   });
+  // A rejection is rethrown by the final `await`; mark it handled while timers advance.
+  tracked.catch(() => undefined);
   for (let elapsed = 0; !done && elapsed < maxMs; elapsed += 1) {
     await vi.advanceTimersByTimeAsync(1);
   }

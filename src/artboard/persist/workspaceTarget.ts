@@ -37,6 +37,8 @@ export interface WorkspaceWriteContext {
   board: ArtboardDocumentV1 | null;
   /** `.sutu` file the persisted `.sutu` versions refer to. */
   sutuPath: string | null;
+  /** Commit of that file the persisted `.sutu` versions describe. */
+  sutuCommitId: string | null;
 }
 
 export interface WorkspaceWriteResult {
@@ -47,6 +49,7 @@ function buildSyncRecord(args: {
   registry: CanvasContentRegistry;
   dirty: DirtySet;
   sutuPath: string | null;
+  sutuCommitId: string | null;
 }): WorkspaceSyncRecord {
   const writtenVersions = new Map(args.dirty.items.map((item) => [item.itemId, item.version]));
   const boardMeta = args.registry.getBoardMeta();
@@ -62,6 +65,7 @@ function buildSyncRecord(args: {
     boardVersion: args.dirty.boardVersion ?? boardMeta.persisted.workspace,
     boardPersistedSutu: boardMeta.persisted.sutu,
     sutuPath: args.sutuPath,
+    sutuCommitId: args.sutuCommitId,
     items,
   };
 }
@@ -101,7 +105,12 @@ export async function writeWorkspace(args: {
     }
     return { objectId, project: toProjectData(item.snapshot) };
   });
-  const sync = buildSyncRecord({ registry, dirty, sutuPath: context.sutuPath });
+  const sync = buildSyncRecord({
+    registry,
+    dirty,
+    sutuPath: context.sutuPath,
+    sutuCommitId: context.sutuCommitId,
+  });
   const writerAtStart = writer;
   const result = await idbArtboardWorkspaceRepo.commitBoard({
     board: normalizeBoardForWorkspace(board),
@@ -125,6 +134,15 @@ export async function writeWorkspace(args: {
 }
 
 const LEGACY_PERSISTED: PersistedVersions = { workspace: 1, sutu: 0 };
+
+/** `.sutu` commit stored with the sync record, when it refers to the file opened now. */
+export function resolveStoredSutuCommitId(
+  sync: WorkspaceSyncRecord | null,
+  sutuPath: string | null
+): string | null {
+  if (!sync || sutuPath === null || sync.sutuPath !== sutuPath) return null;
+  return sync.sutuCommitId ?? null;
+}
 
 /**
  * Registry content for a board read back from the workspace. Records written before

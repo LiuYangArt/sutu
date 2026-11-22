@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildSutuBoardSaveRequest } from '@/artboard/sutuSavePayload';
-import { bytesToBase64, bytesToDataUrl } from '@/artboard/utils';
+import { bytesToDataUrl } from '@/artboard/utils';
 import type { ArtboardRuntimeBoardState } from '@/artboard/types';
 import type { ProjectDataV2 } from '@/platform/formats/types';
 
@@ -166,28 +166,15 @@ describe('sutuSavePayload benchmark helpers', () => {
     expect(benchmark.flattenedBytes).toBe(512);
   });
 
-  it('encodes preview and dirty tile payload transport as base64 request fields', () => {
-    const { request, benchmark } = buildSutuBoardSaveRequest({
+  it('sends previews as base64, no dirty tiles, and marks layer pixels complete', () => {
+    const { request } = buildSutuBoardSaveRequest({
       state: createRuntimeState(1),
-      targetPath: 'C:\\bench\\dirty-tiles.sutu',
+      targetPath: 'C:\bench\full-pixels.sutu',
       options: {
         managedSnapshotWriteMode: 'dirty',
         previewWriteMode: 'dirty',
         dirtyItemIds: ['item-0'],
         dirtyPreviewItemIds: ['item-0'],
-        dirtyTilePayloadsByItem: {
-          'item-0': {
-            'layer-1': [
-              {
-                x: 1,
-                y: 2,
-                rgbaBase64: bytesToBase64(createBytes(1024, 7)),
-                rgbaByteLength: 1024,
-                rgbaCodec: 'raw_rgba_lz4',
-              },
-            ],
-          },
-        },
       },
     });
 
@@ -198,53 +185,9 @@ describe('sutuSavePayload benchmark helpers', () => {
       })
     );
     expect(request.previews?.['item-0']?.bytes).toBeUndefined();
-    expect(request.dirtyTilePayloadsByItem?.['item-0']?.['layer-1']?.[0]).toEqual(
-      expect.objectContaining({
-        rgbaBase64: expect.any(String),
-        rgbaByteLength: 1024,
-        rgbaCodec: 'raw_rgba_lz4',
-      })
-    );
-    expect(
-      request.dirtyTilePayloadsByItem?.['item-0']?.['layer-1']?.[0]?.rgbaBytes
-    ).toBeUndefined();
-    expect(benchmark.dirtyTilePayloadItemCount).toBe(1);
-    expect(benchmark.dirtyTilePayloadLayerCount).toBe(1);
-    expect(benchmark.dirtyTilePayloadCount).toBe(1);
-    expect(benchmark.dirtyTilePayloadBytes).toBe(1024);
-  });
-
-  it('encodes raw dirty tile bytes into base64 request payloads when needed', () => {
-    const rawBytes = createBytes(64, 21);
-    const { request, benchmark } = buildSutuBoardSaveRequest({
-      state: createRuntimeState(1),
-      targetPath: 'C:\\bench\\dirty-tiles-raw.sutu',
-      options: {
-        managedSnapshotWriteMode: 'dirty',
-        previewWriteMode: 'none',
-        dirtyItemIds: ['item-0'],
-        dirtyTilePayloadsByItem: {
-          'item-0': {
-            'layer-1': [
-              {
-                x: 3,
-                y: 4,
-                rgbaBytes: rawBytes,
-                rgbaCodec: 'raw_rgba',
-              },
-            ],
-          },
-        },
-      },
-    });
-
-    expect(request.dirtyTilePayloadsByItem?.['item-0']?.['layer-1']?.[0]).toEqual({
-      x: 3,
-      y: 4,
-      rgbaBase64: bytesToBase64(rawBytes),
-      rgbaByteLength: rawBytes.length,
-      rgbaCodec: 'raw_rgba',
-    });
-    expect(benchmark.dirtyTilePayloadBytes).toBe(rawBytes.length);
+    expect(request.layerPixelsComplete).toBe(true);
+    expect(Object.keys(request)).not.toContain('dirtyTilesByItem');
+    expect(Object.keys(request)).not.toContain('dirtyTilePayloadsByItem');
+    expect(Object.keys(request.managedSnapshots ?? {})).toEqual(['item-0']);
   });
 });

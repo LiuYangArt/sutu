@@ -3,6 +3,8 @@
  * repo (GPU canvas and Tauri faked by the persistence harness).
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { getIndexedDbRecord } from '@/test/browserStorageMocks';
+import type { WorkspaceSyncRecord } from '@/workspace/repo/artboardWorkspaceRepo';
 import {
   bootApp,
   createBoardWithCanvases,
@@ -221,6 +223,12 @@ describe('explicit .sutu save', () => {
       { path: SUTU_COPY_PATH, managedSnapshotWriteMode: 'all', snapshotItemIds: bothItems },
     ]);
     expect(fakeTauri.saveRequests().every((request) => request.bytesArePlainArrays)).toBe(true);
+    // Full layer PNGs only: Rust replaces each written layer and drops its old tile heads.
+    expect(
+      fakeTauri
+        .saveRequests()
+        .every((request) => !request.hasDirtyTiles && request.layerPixelsComplete)
+    ).toBe(true);
     expect(app.store.getState().currentBoardPath).toBe(SUTU_COPY_PATH);
   });
 
@@ -247,4 +255,49 @@ describe('explicit .sutu save', () => {
       snapshotItemIds: [board.itemA],
     });
   });
+
+  it('stores the file commit of the last save in the workspace sync record', async () => {
+    fakeTauri.useRuntime('tauri');
+    let app = await bootApp();
+    fakeTauri.useRuntime('tauri');
+    fakeTauri.setSaveDialogPath(SUTU_PATH);
+    const board = await setupBoard(app);
+    expect(await explicitSave(app)).toBe(true);
+    const savedCommitId = fakeTauri.file(SUTU_PATH).commitId;
+    expect(app.store.getState().sutuCommitId).toBe(savedCommitId);
+    expect(readSyncRecord(board.boardId)?.sutuCommitId).toBe(savedCommitId);
+
+    // A later internal save rewrites the record and must keep the commit id.
+    await enterCanvas(app, board.itemA);
+    fakeCanvas.draw(board.bgA, px(87));
+    await returnToBoard(app);
+    expect(readSyncRecord(board.boardId)?.sutuCommitId).toBe(savedCommitId);
+
+    app = await restartApp();
+    expect(await runUntilSettled(app.store.getState().restoreOnStartup())).toBe(true);
+    expect(app.store.getState().sutuCommitId).toBe(savedCommitId);
+  });
+
+  it('takes the commit id from the file when opening it', async () => {
+    fakeTauri.useRuntime('tauri');
+    let app = await bootApp();
+    fakeTauri.useRuntime('tauri');
+    fakeTauri.setSaveDialogPath(SUTU_PATH);
+    const board = await setupBoard(app);
+    expect(await explicitSave(app)).toBe(true);
+
+    app = await restartApp();
+    expect(await runUntilSettled(app.store.getState().openBoardFromPath(SUTU_PATH))).toBe(true);
+    await settle(100);
+    const fileCommitId = fakeTauri.file(SUTU_PATH).commitId;
+    expect(app.store.getState().sutuCommitId).toBe(fileCommitId);
+    expect(readSyncRecord(board.boardId)?.sutuCommitId).toBe(fileCommitId);
+  });
 });
+
+function readSyncRecord(boardId: string): WorkspaceSyncRecord | undefined {
+  const record = getIndexedDbRecord('sutu-artboards', 'boards', boardId) as
+    | { sync?: WorkspaceSyncRecord }
+    | undefined;
+  return record?.sync;
+}

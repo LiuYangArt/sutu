@@ -44,6 +44,8 @@ interface SutuBoardRuntimePayload {
   previews: Record<string, SutuPreviewPayload>;
   managedSnapshots: Record<string, ProjectDataV2>;
   session: SutuSessionPayload | null;
+  /** File commit the content was read at (same read transaction). */
+  commitId?: string | null;
 }
 
 interface SutuBoardSaveResultPayload {
@@ -191,8 +193,6 @@ function logSutuSaveBenchmark(args: {
     decoded_preview_bytes: args.requestBenchmark.decodedPreviewBytes,
     managed_snapshot_count: args.requestBenchmark.managedSnapshotCount,
     managed_layer_bytes: args.requestBenchmark.managedLayerBytes,
-    dirty_tile_payload_count: args.requestBenchmark.dirtyTilePayloadCount,
-    dirty_tile_payload_bytes: args.requestBenchmark.dirtyTilePayloadBytes,
     rust_total_ms: args.resultBenchmark?.totalMs ?? null,
     rust_snapshot_write_ms: args.resultBenchmark?.snapshotWriteMs ?? null,
     rust_preview_write_ms: args.resultBenchmark?.previewWriteMs ?? null,
@@ -291,7 +291,7 @@ async function loadSutuBoardRuntime(args: {
   boardPath: string;
   includeManagedSnapshots: boolean;
   acquireSession: boolean;
-}): Promise<ArtboardRuntimeBoardState> {
+}): Promise<ArtboardRuntimeBoardState & { commitId: string | null }> {
   const payload = await invoke<SutuBoardRuntimePayload>('load_sutu_board', {
     path: args.boardPath,
     includeManagedSnapshots: args.includeManagedSnapshots,
@@ -315,6 +315,7 @@ async function loadSutuBoardRuntime(args: {
       ])
     ),
     sutuSession: payload.session,
+    commitId: payload.commitId ?? null,
   };
 }
 
@@ -470,22 +471,26 @@ export async function hydrateDesktopBoardPreviews(
 
 /**
  * Read a `.sutu` file for opening it as the current board. Nothing is written: the caller
- * loads it into the content registry and the workspace save stores it.
+ * loads it into the content registry and the workspace save stores it. `commitId` is the
+ * file commit the content belongs to (`null` for a file that was never saved).
  */
 export async function loadDesktopBoardForWorkspace(
   boardPath: string
-): Promise<ArtboardRuntimeBoardState> {
+): Promise<{ runtimeBoard: ArtboardRuntimeBoardState; commitId: string | null }> {
   assertSutuBoardPath(boardPath);
-  const importedRuntimeBoard = await loadSutuBoardRuntime({
+  const { commitId, ...importedRuntimeBoard } = await loadSutuBoardRuntime({
     boardPath,
     includeManagedSnapshots: true,
     acquireSession: false,
   });
   return {
-    ...importedRuntimeBoard,
-    boardPath,
-    isBoardTempPath: false,
-    sutuSession: null,
+    runtimeBoard: {
+      ...importedRuntimeBoard,
+      boardPath,
+      isBoardTempPath: false,
+      sutuSession: null,
+    },
+    commitId,
   };
 }
 

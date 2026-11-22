@@ -6,14 +6,16 @@
  * `it.fails` and name the plan step (§8) expected to fix them; when that step lands the
  * `.fails` marker is removed. Acceptance is "restart, reload, compare every layer".
  *
- * Status after step 3: #1-#3, #6-#8, #10, #11, #13-#15 pass; #9 (step 5) and #12 (step 6)
- * are still known bugs. #10 and #13 were planned for steps 6 and 4 but the step 3 save path
+ * Status after step 4: #1-#8, #10, #11, #13-#15 pass; #9 (step 5) and #12 (step 6) are
+ * still known bugs. #10 and #13 were planned for steps 6 and 4 but the step 3 save path
  * already fixes them.
  *
  * Issues covered elsewhere:
  * - #1 at the capture level: `projectBridge.test.ts`.
- * - #4: `src-tauri/src/workspace/sutu_file_tests.rs` (ignored until step 4).
- * - #5: `src-tauri/src/workspace/sutu_checkpoints_tests.rs` (ignored until step 4).
+ * - #4: `src-tauri/src/workspace/sutu_file_tests.rs` (Rust: a layer saved with full pixels
+ *   drops its tile heads); the frontend side is in `artboardNavigationSave.test.ts`.
+ * - #5: `src-tauri/src/workspace/sutu_checkpoints_tests.rs` (Rust: tile heads are folded
+ *   into layer bases before a checkpoint).
  * - Navigation and explicit `.sutu` save behavior: `artboardNavigationSave.test.ts`.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';

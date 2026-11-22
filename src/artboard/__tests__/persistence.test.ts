@@ -15,7 +15,6 @@ interface MockSutuBoardRecord {
   board: ArtboardRuntimeBoardState['board'];
   previews: Record<string, { mimeType: string; bytes: number[] }>;
   managedSnapshots: Record<string, ProjectDataV2>;
-  dirtyTilesByItem: Record<string, Record<string, Array<{ x: number; y: number }>>>;
   session?: { sessionId: string | null } | null;
 }
 
@@ -69,7 +68,6 @@ vi.mock('@/platform/adapter', () => ({
           ])
         ),
         managedSnapshots: structuredClone(request.managedSnapshots ?? {}),
-        dirtyTilesByItem: structuredClone(request.dirtyTilesByItem ?? {}),
       });
       return { path: request.path, updatedAtMs: 1, session: null };
     }
@@ -330,33 +328,6 @@ describe('artboard desktop persistence', () => {
         keepCount: 5,
       },
     ]);
-  });
-
-  it('forwards dirty tile manifests into sutu save requests', async () => {
-    const targetPath = PERSISTED_BOARD_PATH;
-
-    await saveDesktopBoardRuntime(createRuntimeBoardState(), targetPath, false, {
-      managedSnapshotWriteMode: 'dirty',
-      previewWriteMode: 'none',
-      dirtyItemIds: ['item_a'],
-      dirtyTilesByItem: {
-        item_a: {
-          layer_a: [
-            { x: 1, y: 2 },
-            { x: 3, y: 4 },
-          ],
-        },
-      },
-    });
-
-    expect(sutuBoards.get(targetPath)?.dirtyTilesByItem).toEqual({
-      item_a: {
-        layer_a: [
-          { x: 1, y: 2 },
-          { x: 3, y: 4 },
-        ],
-      },
-    });
   });
 
   it('loads desktop boards in lightweight mode by default', async () => {

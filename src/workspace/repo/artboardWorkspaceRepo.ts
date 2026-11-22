@@ -25,6 +25,11 @@ export interface WorkspaceSyncRecord {
   boardPersistedSutu: number;
   /** `.sutu` file the `persistedSutu` versions refer to. */
   sutuPath: string | null;
+  /**
+   * Commit of `sutuPath` that the `persistedSutu` versions describe. Missing on records
+   * written before it existed.
+   */
+  sutuCommitId?: string | null;
   items: Record<string, WorkspaceSyncItemRecord>;
 }
 
