@@ -21,7 +21,7 @@ use crate::abr::import_shared::build_preset_with_id;
 #[cfg(test)]
 use crate::abr::CursorLodPathLenLimits;
 #[cfg(test)]
-use crate::file::{FileFormat, ProjectData};
+use crate::file::FileFormat;
 
 #[cfg(target_os = "windows")]
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -590,12 +590,6 @@ pub fn set_wintab_trace_enabled(enabled: bool) -> Result<bool, String> {
     Ok(crate::input::wintab_backend::is_wintab_trace_enabled())
 }
 
-/// Query current WinTab backend trace toggle state.
-#[tauri::command]
-pub fn get_wintab_trace_enabled() -> Result<bool, String> {
-    Ok(crate::input::wintab_backend::is_wintab_trace_enabled())
-}
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
@@ -753,30 +747,6 @@ mod tests {
         )
     }
 
-    fn sample_legacy_project() -> ProjectData {
-        ProjectData {
-            width: 1,
-            height: 1,
-            dpi: 72,
-            layers: vec![crate::file::LayerData {
-                id: "layer_legacy".to_string(),
-                name: "Legacy Layer".to_string(),
-                layer_type: "raster".to_string(),
-                visible: true,
-                locked: false,
-                opacity: 1.0,
-                blend_mode: "normal".to_string(),
-                is_background: Some(true),
-                image_data: Some(encode_png_data_url(255, 0, 0, 255)),
-                offset_x: 0,
-                offset_y: 0,
-            }],
-            flattened_image: Some(encode_png_data_url(255, 0, 0, 255)),
-            thumbnail: Some(encode_png_data_url(255, 0, 0, 255)),
-            benchmark: None,
-        }
-    }
-
     fn sample_core_project() -> crate::core::contracts::ProjectDataCore {
         use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 
@@ -838,24 +808,6 @@ mod tests {
         assert_eq!(loaded.width, 1);
         assert_eq!(loaded.height, 1);
         assert_eq!(loaded.layers.len(), 1);
-
-        let _ = std::fs::remove_file(path);
-    }
-
-    #[tokio::test]
-    async fn test_save_project_legacy_is_compatible_with_load_project_v2() {
-        let path = temp_file_path("psd");
-        let result = save_project(path.clone(), FileFormat::Psd, sample_legacy_project())
-            .await
-            .expect("legacy save should return result");
-        assert!(result.success);
-
-        let loaded = load_project_v2(path.clone())
-            .await
-            .expect("load v2 should succeed after legacy save");
-        assert_eq!(loaded.width, 1);
-        assert_eq!(loaded.height, 1);
-        assert!(!loaded.layers.is_empty());
 
         let _ = std::fs::remove_file(path);
     }

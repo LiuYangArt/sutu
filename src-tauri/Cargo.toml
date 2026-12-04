@@ -40,16 +40,6 @@ byteorder = "1.5"
 # Base64 encoding for brush textures
 base64 = "0.22"
 
-# PSD file support
-psd = "0.3"
-
-# WebP encoding (faster than PNG for layer caching)
-webp = "0.3"
-
-# File format support (ORA, TIFF)
-zip = { version = "2.1", default-features = false, features = ["deflate"] }
-quick-xml = { version = "0.31", features = ["serialize"] }
-tiff = "0.9"
 rayon = "1.10"
 parking_lot = "0.12"
 lz4_flex = "0.11"
@@ -72,13 +62,6 @@ objc2 = { version = "0.6", default-features = false }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSEvent", "NSWindow", "block2"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["NSGeometry"] }
 block2 = "0.6"
-
-[dev-dependencies]
-criterion = { version = "0.5", features = ["html_reports"] }
-
-[[bench]]
-name = "brush_benchmark"
-harness = false
 
 [features]
 default = ["custom-protocol", "desktop-crate", "parallel-import"]

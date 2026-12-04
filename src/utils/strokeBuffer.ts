@@ -11,11 +11,9 @@
  * 3. Layer Level: Composites stroke with Opacity as ceiling
  *
  * Performance optimization:
- * - Soft brushes (hardness < 95%) use Rust SIMD backend for mask calculation
- * - Persistent buffer avoids frequent getImageData/putImageData calls
+ * - Persistent ImageData buffer avoids frequent getImageData/putImageData calls
  */
 
-import { invoke } from '@/platform/adapter';
 import { MaskCache, type MaskCacheParams } from './maskCache';
 import { TextureMaskCache } from './textureMaskCache';
 import type { BrushTexture, DualBrushSettings } from '@/stores/tool';
@@ -121,10 +119,6 @@ export class StrokeAccumulator {
   private syncImageDataWidth: number = 0;
   private syncImageDataHeight: number = 0;
 
-  // Legacy fields (kept for compatibility)
-  private persistentBuffer: Uint8ClampedArray | null = null;
-  private useRustPath: boolean = false;
-
   // Wet Edge settings (Photoshop-compatible stroke-level effect)
   private wetEdgeEnabled: boolean = false;
   private wetEdgeStrength: number = 1.0;
@@ -185,10 +179,6 @@ export class StrokeAccumulator {
       // Build LUT for this stroke's hardness/strength combination
       this.buildWetEdgeLut(hardness, wetEdge);
     }
-
-    // DISABLED: Rust SIMD path has too much IPC overhead
-    this.useRustPath = false;
-    this.persistentBuffer = null;
   }
 
   /**
@@ -266,8 +256,6 @@ export class StrokeAccumulator {
     this.active = false;
     this.imageData = null;
     this.bufferData = null;
-    this.persistentBuffer = null;
-    this.useRustPath = false;
     this.wetEdgeEnabled = false;
     this.wetEdgeStrength = 1.0;
     this.wetEdgeHardness = 0;
@@ -296,78 +284,6 @@ export class StrokeAccumulator {
    */
   isActive(): boolean {
     return this.active;
-  }
-
-  /**
-   * Expand dirty rect from Rust dirty rect tuple (left, top, width, height)
-   */
-  private expandDirtyRectFromRust(rect: [number, number, number, number]): void {
-    const [left, top, width, height] = rect;
-    if (width === 0 || height === 0) return;
-    this.dirtyRect.left = Math.min(this.dirtyRect.left, left);
-    this.dirtyRect.top = Math.min(this.dirtyRect.top, top);
-    this.dirtyRect.right = Math.max(this.dirtyRect.right, left + width);
-    this.dirtyRect.bottom = Math.max(this.dirtyRect.bottom, top + height);
-  }
-
-  /**
-   * Stamp a dab using Rust SIMD backend (for soft brushes)
-   * Uses persistent buffer to avoid IPC overhead per dab
-   */
-  async stampDabRust(params: DabParams): Promise<void> {
-    if (!this.persistentBuffer) {
-      // Fallback to JS path if buffer not initialized
-      this.stampDab(params);
-      return;
-    }
-
-    const rgb = hexToRgb(params.color);
-    const radius = params.size / 2;
-
-    try {
-      const [newBuffer, dirtyRect] = await invoke<[number[], [number, number, number, number]]>(
-        'stamp_soft_dab',
-        {
-          buffer: Array.from(this.persistentBuffer),
-          bufferWidth: this.width,
-          bufferHeight: this.height,
-          cx: params.x,
-          cy: params.y,
-          radius: radius,
-          hardness: params.hardness,
-          roundness: params.roundness ?? 1,
-          color: [rgb.r, rgb.g, rgb.b] as [number, number, number],
-          flow: params.flow,
-          dabOpacity: params.dabOpacity ?? 1,
-        }
-      );
-
-      // Update persistent buffer
-      this.persistentBuffer = new Uint8ClampedArray(newBuffer);
-      this.expandDirtyRectFromRust(dirtyRect);
-    } catch (error) {
-      console.error('Rust dab stamp failed, falling back to JS:', error);
-      this.stampDab(params);
-    }
-  }
-
-  /**
-   * Check if using Rust SIMD path
-   */
-  isUsingRustPath(): boolean {
-    return this.useRustPath;
-  }
-
-  /**
-   * Sync persistent buffer to canvas (call before endStroke when using Rust path)
-   */
-  private syncBufferToCanvas(): void {
-    if (!this.persistentBuffer) return;
-
-    // Create ImageData from the persistent buffer
-    const imageData = this.ctx.createImageData(this.width, this.height);
-    imageData.data.set(this.persistentBuffer);
-    this.ctx.putImageData(imageData, 0, 0);
   }
 
   /**
@@ -872,11 +788,6 @@ export class StrokeAccumulator {
     // Flush any pending canvas sync before compositing
     this.syncPendingToCanvas();
 
-    // Sync persistent buffer to canvas (for Rust path)
-    if (this.useRustPath) {
-      this.syncBufferToCanvas();
-    }
-
     this.active = false;
 
     // Clamp dirty rect to buffer bounds
@@ -933,10 +844,6 @@ export class StrokeAccumulator {
     }
 
     this.syncPendingToCanvas();
-
-    if (this.useRustPath) {
-      this.syncBufferToCanvas();
-    }
 
     this.active = false;
 

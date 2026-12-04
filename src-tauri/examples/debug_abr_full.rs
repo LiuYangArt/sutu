@@ -51,10 +51,9 @@ fn main() {
             let expected = pixel_count * channels;
             println!("  -> Expected Uncompressed: {}", expected);
 
-            // Try decoding using logic from commands.rs
+            // Try decoding using local PackBits helper
             use byteorder::{BigEndian, ReadBytesExt};
             use std::io::Cursor;
-            use sutu_lib::file::psd::compression::packbits_decode;
 
             let mut decoded_data = None;
             let offsets = vec![2, 0];
@@ -175,4 +174,40 @@ fn main() {
             }
         }
     }
+}
+
+fn packbits_decode(input: &[u8], expected_len: usize) -> Result<Vec<u8>, String> {
+    use byteorder::ReadBytesExt;
+    use std::io::{Cursor, Read};
+
+    let mut output = Vec::with_capacity(expected_len);
+    let mut cursor = Cursor::new(input);
+
+    while output.len() < expected_len && cursor.position() < input.len() as u64 {
+        let n = cursor.read_i8().map_err(|e| e.to_string())?;
+        if n >= 0 {
+            let count = (n as usize) + 1;
+            let mut bytes = vec![0u8; count];
+            cursor.read_exact(&mut bytes).map_err(|e| e.to_string())?;
+            output.extend(bytes);
+        } else if n > -128 {
+            let count = (1 - n as i16) as usize;
+            let byte = cursor.read_u8().map_err(|e| e.to_string())?;
+            output.resize(output.len() + count, byte);
+        }
+    }
+
+    if output.len() < expected_len {
+        return Err(format!(
+            "Size mismatch: expected {}, got {}",
+            expected_len,
+            output.len()
+        ));
+    }
+
+    if output.len() > expected_len {
+        output.truncate(expected_len);
+    }
+
+    Ok(output)
 }

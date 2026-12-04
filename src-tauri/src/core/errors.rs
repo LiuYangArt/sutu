@@ -15,12 +15,6 @@ pub enum CoreError {
     InvalidInput(String),
 }
 
-impl From<crate::file::FileError> for CoreError {
-    fn from(value: crate::file::FileError) -> Self {
-        Self::FileFormat(value.to_string())
-    }
-}
-
 impl From<sutu_core_formats::CoreError> for CoreError {
     fn from(value: sutu_core_formats::CoreError) -> Self {
         match value.code() {

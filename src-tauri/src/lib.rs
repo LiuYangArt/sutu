@@ -138,14 +138,15 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_opener::init())
-        // Register custom protocol for serving layer images
+        // Register custom protocol for serving cached layer/brush/pattern assets
         // Usage: <img src="project://layer/{layer_id}" />
-        //        <img src="project://thumbnail" />
+        //        <img src="project://brush/{brush_id}" />
+        //        <img src="project://pattern/{pattern_id}" />
         .register_uri_scheme_protocol("project", |_ctx, request| {
             let path = request.uri().path();
             tracing::trace!("project:// request: {}", path);
 
-            // Parse path: /layer/{id} or /thumbnail or /brush/{id}
+            // Parse path: /layer/{id}, /brush/{id}, or /pattern/{id}
             if let Some(layer_id) = path.strip_prefix("/layer/") {
                 tracing::trace!("Looking up layer in cache: {}", layer_id);
                 if let Some(cached) = file::get_cached_layer(layer_id) {
@@ -218,10 +219,6 @@ pub fn run() {
                 }
 
                 tracing::warn!("Pattern cache MISS: {} (thumb={:?})", pattern_id, thumb);
-            } else if path == "/thumbnail" {
-                if let Some(cached) = file::get_cached_thumbnail() {
-                    return build_response(cached.data, cached.mime_type);
-                }
             }
 
             build_not_found()
@@ -233,9 +230,7 @@ pub fn run() {
             commands::stop_tablet,
             commands::get_tablet_status,
             commands::set_wintab_trace_enabled,
-            commands::get_wintab_trace_enabled,
             commands::push_pointer_event,
-            commands::stamp_soft_dab,
             commands::import_abr_file,
             commands::import_abr_to_brush_library,
             // Brush Library
@@ -248,10 +243,8 @@ pub fn run() {
             commands::save_brush_preset,
             commands::save_brush_preset_as,
             // File operations
-            commands::save_project,
             commands::save_project_v2,
             commands::save_project_v2_raw,
-            commands::load_project,
             commands::load_project_v2,
             commands::log_frontend_event,
             commands::save_workspace_checkpoint,

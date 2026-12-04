@@ -6,11 +6,9 @@ use crate::brush::library as brush_library;
 use crate::brush::library::{
     BrushLibraryImportResult, BrushLibraryPreset, BrushLibraryPresetPayload, BrushLibrarySnapshot,
 };
-use crate::brush::soft_dab::{render_soft_dab, GaussParams};
 use crate::brush::{cache_brush_gray_ref, cache_pattern_rgba};
-use crate::core::adapters::{project_core_to_legacy, project_legacy_to_core};
 use crate::core::contracts::ProjectDataCore;
-use crate::file::{FileFormat, FileOperationResult, ProjectData};
+use crate::file::{FileFormat, FileOperationResult};
 use crate::input::InputPhase;
 use crate::pattern::{
     self, AddPatternFromBrushResult, ImportResult as PatternImportResult, PatternMode,
@@ -85,53 +83,6 @@ pub fn push_pointer_event(payload: PointerEventPayload) -> Result<(), String> {
     }
 
     Ok(())
-}
-
-/// Dirty rectangle from soft dab rendering
-pub type SoftDabResult = (Vec<u8>, (usize, usize, usize, usize));
-
-/// Stamp a soft brush dab using SIMD-optimized Gaussian mask
-#[tauri::command]
-#[allow(clippy::too_many_arguments)]
-pub fn stamp_soft_dab(
-    buffer: Vec<u8>,
-    buffer_width: usize,
-    buffer_height: usize,
-    cx: f32,
-    cy: f32,
-    radius: f32,
-    hardness: f32,
-    roundness: f32,
-    color: (u8, u8, u8),
-    flow: f32,
-    dab_opacity: f32,
-) -> Result<SoftDabResult, String> {
-    let expected_size = buffer_width * buffer_height * 4;
-    if buffer.len() != expected_size {
-        return Err(format!(
-            "Buffer size mismatch: expected {}, got {}",
-            expected_size,
-            buffer.len()
-        ));
-    }
-
-    let mut buffer = buffer;
-    let params = GaussParams::new(hardness, radius, roundness);
-
-    let dirty_rect = render_soft_dab(
-        &mut buffer,
-        buffer_width,
-        buffer_height,
-        cx,
-        cy,
-        radius,
-        &params,
-        color,
-        flow,
-        dab_opacity,
-    );
-
-    Ok((buffer, dirty_rect))
 }
 
 #[tauri::command]
@@ -218,16 +169,6 @@ fn import_abr_file_internal(
 }
 
 #[tauri::command]
-pub async fn save_project(
-    path: String,
-    format: FileFormat,
-    project: ProjectData,
-) -> Result<FileOperationResult, String> {
-    let project_core = project_legacy_to_core(&project)?;
-    save_project_v2(path, format, project_core, None).await
-}
-
-#[tauri::command]
 pub async fn save_project_v2(
     path: String,
     format: FileFormat,
@@ -264,12 +205,6 @@ pub async fn save_project_v2(
             Ok(FileOperationResult::error(e.to_string()))
         }
     }
-}
-
-#[tauri::command]
-pub async fn load_project(path: String) -> Result<ProjectData, String> {
-    let project_core = load_project_v2(path).await?;
-    Ok(project_core_to_legacy(&project_core))
 }
 
 #[tauri::command]

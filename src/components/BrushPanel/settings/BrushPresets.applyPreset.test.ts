@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyPresetToToolStore } from './BrushPresets';
+import { applyPresetToToolStore } from './applyPresetToToolStore';
 import { BrushPreset, DEFAULT_ROUND_BRUSH, DEFAULT_TEXTURE_SETTINGS } from '../types';
 import {
   DEFAULT_COLOR_DYNAMICS,

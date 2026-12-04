@@ -269,12 +269,7 @@ export function useBrushRenderer({
       if (backend === 'gpu' && gpuBufferRef.current) {
         gpuBufferRef.current.stampDab(dabParams);
       } else if (cpuBufferRef.current) {
-        const cpuBuffer = cpuBufferRef.current;
-        if (cpuBuffer.isUsingRustPath()) {
-          void cpuBuffer.stampDabRust(dabParams);
-        } else {
-          cpuBuffer.stampDab(dabParams);
-        }
+        cpuBufferRef.current.stampDab(dabParams);
       }
     },
     [backend]
