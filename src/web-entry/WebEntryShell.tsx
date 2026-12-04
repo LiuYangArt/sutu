@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { useI18n } from '@/i18n';
 import { APP_DISPLAY_NAME } from '@/constants/appMeta';
 import App from '@/App';
@@ -9,12 +9,21 @@ import {
   resolveWebEntryRuntimeKind,
   resolveWebEntryView,
 } from '@/web-entry/runtime';
-import { WebLandingPage } from '@/web-entry/WebLandingPage';
-import { TailFrozenBezierLab } from '@/strokeLab/TailFrozenBezierLab';
-import { LeashSplineLab } from '@/strokeLab/LeashSplineLab';
 import { dismissStartupShell } from '@/utils/startupShell';
 import { logStartupTrace, startStartupTrace } from '@/utils/startupTrace';
 import './webEntry.css';
+
+const LazyWebLandingPage = lazy(async () => ({
+  default: (await import('@/web-entry/WebLandingPage')).WebLandingPage,
+}));
+
+const LazyTailFrozenBezierLab = lazy(async () => ({
+  default: (await import('@/strokeLab/TailFrozenBezierLab')).TailFrozenBezierLab,
+}));
+
+const LazyLeashSplineLab = lazy(async () => ({
+  default: (await import('@/strokeLab/LeashSplineLab')).LeashSplineLab,
+}));
 
 function toggleWebEntryMode(enabled: boolean): void {
   if (typeof document === 'undefined') return;
@@ -103,25 +112,39 @@ export function WebEntryShell() {
     setPathname(navigateToWebApp());
   }, []);
 
+  const loadingFallback = (
+    <div className="loading">
+      <span>{t('app.loading', { appName: APP_DISPLAY_NAME })}</span>
+    </div>
+  );
+
   if (currentView === 'app') {
     return <App />;
   }
 
   if (currentView === 'stroke-lab') {
-    return <TailFrozenBezierLab />;
-  }
-
-  if (currentView === 'stroke-lab-leash') {
-    return <LeashSplineLab />;
-  }
-
-  if (!landingReady) {
     return (
-      <div className="loading">
-        <span>{t('app.loading', { appName: APP_DISPLAY_NAME })}</span>
-      </div>
+      <Suspense fallback={loadingFallback}>
+        <LazyTailFrozenBezierLab />
+      </Suspense>
     );
   }
 
-  return <WebLandingPage onOpenWebApp={handleOpenWebApp} />;
+  if (currentView === 'stroke-lab-leash') {
+    return (
+      <Suspense fallback={loadingFallback}>
+        <LazyLeashSplineLab />
+      </Suspense>
+    );
+  }
+
+  if (!landingReady) {
+    return loadingFallback;
+  }
+
+  return (
+    <Suspense fallback={loadingFallback}>
+      <LazyWebLandingPage onOpenWebApp={handleOpenWebApp} />
+    </Suspense>
+  );
 }

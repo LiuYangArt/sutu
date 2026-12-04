@@ -268,26 +268,55 @@ export const idbArtboardWorkspaceRepo: ArtboardWorkspaceRepo = {
   },
 
   async loadWorkspaceBoard(boardId) {
-    const boardRecord = await readBoardRecord(boardId);
-    if (!boardRecord?.board) {
+    const db = await openArtboardWorkspaceDb();
+    let boardRecord: PersistedArtboardBoardRecord | null = null;
+    let normalizedBoard: ArtboardDocumentV1 | null = null;
+    const managedSnapshots: Record<string, ProjectDataV2> = {};
+    try {
+      const transaction = db.transaction([BOARDS_STORE, OBJECTS_STORE], 'readonly');
+      const done = transactionDone(transaction);
+      const boardsStore = transaction.objectStore(BOARDS_STORE);
+      const objectsStore = transaction.objectStore(OBJECTS_STORE);
+      const boardRequest = boardsStore.get(boardId) as IDBRequest<
+        PersistedArtboardBoardRecord | undefined
+      >;
+      // Issue object reads inside the board callback so everything runs in one transaction.
+      boardRequest.onsuccess = () => {
+        const record = boardRequest.result;
+        if (!record?.board) return;
+        boardRecord = record;
+        const normalized = normalizeBoardForWorkspace(record.board);
+        normalizedBoard = normalized;
+        for (const item of normalized.items) {
+          const objectId =
+            item.source.ownership === 'managed' ? item.source.webObjectId : undefined;
+          if (!objectId) continue;
+          const objectRequest = objectsStore.get(objectId) as IDBRequest<
+            PersistedArtboardObjectRecord | undefined
+          >;
+          objectRequest.onsuccess = () => {
+            const project = objectRequest.result?.project;
+            if (project) {
+              managedSnapshots[item.id] = project;
+            }
+          };
+        }
+      };
+      await done;
+    } finally {
+      db.close();
+    }
+
+    const loadedRecord = boardRecord as PersistedArtboardBoardRecord | null;
+    const board = normalizedBoard as ArtboardDocumentV1 | null;
+    if (!loadedRecord?.board || !board) {
       throw new Error('[artboard] Workspace board not found');
     }
 
-    const managedSnapshots: Record<string, ProjectDataV2> = {};
     const previews: Record<string, ArtboardRuntimePreviewEntry> = {};
-    const board = normalizeBoardForWorkspace(boardRecord.board);
-    await Promise.all(
-      board.items.map(async (item) => {
-        const objectId = item.source.ownership === 'managed' ? item.source.webObjectId : undefined;
-        const snapshot = objectId
-          ? ((await idbArtboardWorkspaceRepo.loadManagedObjectSnapshot(objectId)) ?? undefined)
-          : undefined;
-        if (snapshot) {
-          managedSnapshots[item.id] = snapshot;
-        }
-        previews[item.id] = createPreviewEntry({ item, snapshot });
-      })
-    );
+    for (const item of board.items) {
+      previews[item.id] = createPreviewEntry({ item, snapshot: managedSnapshots[item.id] });
+    }
 
     return {
       runtimeBoard: {
@@ -298,8 +327,8 @@ export const idbArtboardWorkspaceRepo: ArtboardWorkspaceRepo = {
         managedSnapshots,
         sutuSession: null,
       },
-      writerRevision: boardRecord.writerRevision ?? 0,
-      sync: boardRecord.sync ?? null,
+      writerRevision: loadedRecord.writerRevision ?? 0,
+      sync: loadedRecord.sync ?? null,
     };
   },
 

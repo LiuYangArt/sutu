@@ -15,7 +15,10 @@ import {
   useFileStore,
 } from './stores/file';
 import { attachShortcutRuntime, isShortcutEventConsumed } from './commands/runtime';
-import { restoreStartupBrushPresetSelection } from './stores/startupBrushPreset';
+import {
+  prepareStartupBrushRuntime,
+  preloadStartupBrushLibrary,
+} from './stores/startupBrushPreset';
 import { usePanelStore } from './stores/panel';
 import { useHistoryStore } from './stores/history';
 import { useViewportStore } from './stores/viewport';
@@ -131,8 +134,10 @@ function App() {
     width: s.width,
     height: s.height,
   }));
+  const appInitializeStartedRef = useRef(false);
   const tabletInitializedRef = useRef(false);
   const startupRestoreTriggeredRef = useRef(false);
+  const brushLibraryPreloadTriggeredRef = useRef(false);
   const appExitInProgressRef = useRef(false);
 
   useSutuSessionHeartbeat(currentBoardPath, sutuSession);
@@ -404,75 +409,91 @@ function App() {
     return document.querySelector('canvas[data-testid="main-canvas"]');
   }, []);
 
-  // Initialize tablet at App level (runs once)
+  // Initialize app stores and tablet at App level (runs once)
   useEffect(() => {
     const initialize = async () => {
-      const finishAppInitPerf = startStartupTrace('app initialize effect');
-      // Initialize settings first (load from file, apply CSS variables)
-      const finishSettingsPerf = startStartupTrace('app initialize settings');
-      await initializeSettings();
-      finishSettingsPerf();
-      const finishShortcutsPerf = startStartupTrace('app initialize shortcuts');
-      await initializeShortcuts();
-      finishShortcutsPerf();
-      const finishLocalePerf = startStartupTrace('app initialize locale');
-      await initializeLocaleFromSettings();
-      finishLocalePerf();
-      const finishGradientPerf = startStartupTrace('app initialize gradient store');
-      await initializeGradientStore();
-      finishGradientPerf();
+      if (!appInitializeStartedRef.current) {
+        appInitializeStartedRef.current = true;
+        const finishAppInitPerf = startStartupTrace('app initialize effect');
 
-      // Restore brush preset selection metadata from settings file.
-      // Runtime brush params come from useToolStore persistence and should not be overridden here.
-      const finishBrushPresetPerf = startStartupTrace('app initialize startup brush preset');
-      await restoreStartupBrushPresetSelection();
-      finishBrushPresetPerf();
+        const settingsChain = (async () => {
+          const finishSettingsPerf = startStartupTrace('app initialize settings');
+          await initializeSettings();
+          finishSettingsPerf();
 
-      // Use ref to prevent double initialization in StrictMode
-      if (tabletInitializedRef.current) return;
-      tabletInitializedRef.current = true;
+          const finishLocalePerf = startStartupTrace('app initialize locale');
+          await initializeLocaleFromSettings();
+          finishLocalePerf();
 
-      // Wait for Tauri to be ready
-      const tauriReady = await waitForTauri();
-      if (!tauriReady) {
-        console.warn('[App] Tauri not available, tablet features disabled');
-        finishAppInitPerf({ tauri_ready: false });
-        return;
-      }
+          const finishBrushRuntimePerf = startStartupTrace('app initialize startup brush runtime');
+          await prepareStartupBrushRuntime();
+          finishBrushRuntimePerf();
+        })();
 
-      try {
-        if (isTauri()) {
-          await syncBridgeRuntimeConfig(bridgeSettings);
-          const docState = useDocumentStore.getState();
-          await syncBridgeStreamTargetSizeIfNeeded(
-            docState.width > 0 ? docState.width : null,
-            docState.height > 0 ? docState.height : null
-          );
-        } else {
-          getWebSocketBridgeRuntime().configure({
-            url: bridgeSettings.websocketUrl,
-            enableConnection: bridgeSettings.enableConnection,
-          });
+        const shortcutsTask = (async () => {
+          const finishShortcutsPerf = startStartupTrace('app initialize shortcuts');
+          await initializeShortcuts();
+          finishShortcutsPerf();
+        })();
+
+        const gradientTask = (async () => {
+          const finishGradientPerf = startStartupTrace('app initialize gradient store');
+          await initializeGradientStore();
+          finishGradientPerf();
+        })();
+
+        await Promise.all([settingsChain, shortcutsTask, gradientTask]);
+
+        // Use ref to prevent double initialization in StrictMode
+        if (tabletInitializedRef.current) {
+          finishAppInitPerf({ tauri_ready: false, reused: true });
+          return;
         }
-      } catch (error) {
-        console.warn('[Bridge] Failed to sync runtime config on startup', error);
-      }
+        tabletInitializedRef.current = true;
 
-      // Use settings from store (now loaded from file)
-      const tabletSettings = useSettingsStore.getState().tablet;
-      await initTablet({
-        backend: tabletSettings.backend,
-        pollingRate: tabletSettings.pollingRate,
-        pressureCurve: tabletSettings.pressureCurve,
-      });
+        // Wait for Tauri to be ready
+        const tauriReady = await waitForTauri();
+        if (!tauriReady) {
+          console.warn('[App] Tauri not available, tablet features disabled');
+          finishAppInitPerf({ tauri_ready: false });
+          return;
+        }
 
-      if (tabletSettings.autoStart) {
-        await startTablet();
+        const loadedBridgeSettings = useSettingsStore.getState().bridge;
+        try {
+          if (isTauri()) {
+            await syncBridgeRuntimeConfig(loadedBridgeSettings);
+            const docState = useDocumentStore.getState();
+            await syncBridgeStreamTargetSizeIfNeeded(
+              docState.width > 0 ? docState.width : null,
+              docState.height > 0 ? docState.height : null
+            );
+          } else {
+            getWebSocketBridgeRuntime().configure({
+              url: loadedBridgeSettings.websocketUrl,
+              enableConnection: loadedBridgeSettings.enableConnection,
+            });
+          }
+        } catch (error) {
+          console.warn('[Bridge] Failed to sync runtime config on startup', error);
+        }
+
+        // Use settings from store (now loaded from file)
+        const tabletSettings = useSettingsStore.getState().tablet;
+        await initTablet({
+          backend: tabletSettings.backend,
+          pollingRate: tabletSettings.pollingRate,
+          pressureCurve: tabletSettings.pressureCurve,
+        });
+
+        if (tabletSettings.autoStart) {
+          await startTablet();
+        }
+        finishAppInitPerf({ tauri_ready: true });
       }
-      finishAppInitPerf({ tauri_ready: true });
     };
 
-    initialize();
+    void initialize();
 
     // Cleanup only on actual unmount (App never unmounts in normal use)
     return () => {
@@ -500,7 +521,7 @@ function App() {
   ]);
 
   useEffect(() => {
-    if (!settingsLoaded || startupRestoreTriggeredRef.current) return;
+    if (startupRestoreTriggeredRef.current) return;
     startupRestoreTriggeredRef.current = true;
 
     const restore = async () => {
@@ -509,10 +530,6 @@ function App() {
       logStartupTrace('app startup restore scheduled', {
         app_mode: useArtboardStore.getState().appMode,
       });
-      await new Promise<void>((resolve) =>
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
-      );
-      logStartupTrace('app startup restore after double raf');
       const restoredArtboard = await restoreArtboardOnStartup();
       if (restoredArtboard) {
         finishStartupPerf({ restored: 'artboard' });
@@ -520,6 +537,7 @@ function App() {
         setIsReady(true);
         return;
       }
+      await initializeSettings();
       const restoredDocument = await restoreOnStartup();
       if (restoredDocument) {
         finishStartupPerf({ restored: 'document' });
@@ -541,7 +559,48 @@ function App() {
     };
 
     void restore();
-  }, [initDocument, restoreArtboardOnStartup, restoreOnStartup, settingsLoaded]);
+  }, [initDocument, restoreArtboardOnStartup, restoreOnStartup]);
+
+  useEffect(() => {
+    if (!isReady || !settingsLoaded || brushLibraryPreloadTriggeredRef.current) return;
+
+    let cancelled = false;
+    let idleHandle: number | null = null;
+    let timeoutHandle: number | null = null;
+    const idleWindow = window as Window & {
+      requestIdleCallback?: (cb: IdleRequestCallback, opts?: IdleRequestOptions) => number;
+      cancelIdleCallback?: (handle: number) => void;
+    };
+
+    const runPreload = () => {
+      if (cancelled || brushLibraryPreloadTriggeredRef.current) return;
+      brushLibraryPreloadTriggeredRef.current = true;
+      const finishBrushLibraryPreload = startStartupTrace('app background brush library preload');
+      void preloadStartupBrushLibrary()
+        .catch((error) => {
+          console.warn('[App] Background brush library preload failed', error);
+        })
+        .finally(() => {
+          finishBrushLibraryPreload();
+        });
+    };
+
+    if (typeof idleWindow.requestIdleCallback === 'function') {
+      idleHandle = idleWindow.requestIdleCallback(() => runPreload(), { timeout: 1500 });
+    } else {
+      timeoutHandle = window.setTimeout(() => runPreload(), 300);
+    }
+
+    return () => {
+      cancelled = true;
+      if (idleHandle !== null) {
+        idleWindow.cancelIdleCallback?.(idleHandle);
+      }
+      if (timeoutHandle !== null) {
+        window.clearTimeout(timeoutHandle);
+      }
+    };
+  }, [isReady, settingsLoaded]);
 
   useEffect(() => {
     if (!isReady || !settingsLoaded || !isCanvasAutosaveMode) return;

@@ -3,7 +3,7 @@ import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ArtboardDocumentV1 } from '@/artboard/types';
 
-vi.mock('@/components/Toolbar', () => ({
+vi.mock('@/components/Toolbar/AppMenu', () => ({
   AppMenu: () => null,
 }));
 

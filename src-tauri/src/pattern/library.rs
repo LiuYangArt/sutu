@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use super::pat::{parse_pat_file, ParsedPattern};
 use super::types::{AddPatternFromBrushResult, ImportResult, PatternMode, PatternResource};
@@ -26,7 +27,7 @@ pub struct PatternIndex {
 }
 
 /// Global pattern library instance
-static LIBRARY: RwLock<Option<PatternLibrary>> = RwLock::new(None);
+static LIBRARY: OnceLock<RwLock<PatternLibrary>> = OnceLock::new();
 
 /// Pattern library manager
 #[derive(Debug)]
@@ -416,30 +417,41 @@ fn get_library_dir() -> PathBuf {
         .join("patterns")
 }
 
-/// Initialize the global pattern library
+fn get_or_init_library() -> &'static RwLock<PatternLibrary> {
+    LIBRARY.get_or_init(|| {
+        let library_dir = get_library_dir();
+        let library = PatternLibrary::load(library_dir);
+        tracing::info!("Pattern library initialized");
+        RwLock::new(library)
+    })
+}
+
+/// Initialize the global pattern library in a background thread
 pub fn init_library() {
-    let library_dir = get_library_dir();
-    let mut guard = LIBRARY.write();
-    *guard = Some(PatternLibrary::load(library_dir));
-    tracing::info!("Pattern library initialized");
+    if let Err(err) = std::thread::Builder::new()
+        .name("pattern-library-init".into())
+        .spawn(|| {
+            let _ = get_or_init_library();
+        })
+    {
+        tracing::warn!(
+            "Failed to spawn pattern library init thread, loading synchronously: {}",
+            err
+        );
+        let _ = get_or_init_library();
+    }
 }
 
 /// Get all patterns from the library
 pub fn get_all_patterns() -> Vec<PatternResource> {
-    let guard = LIBRARY.read();
-    guard
-        .as_ref()
-        .map(|lib| lib.get_all_patterns())
-        .unwrap_or_default()
+    let guard = get_or_init_library().read();
+    guard.get_all_patterns()
 }
 
 /// Import a .pat file into the library
 pub fn import_pat_file(path: &Path) -> Result<ImportResult, String> {
-    let mut guard = LIBRARY.write();
-    let lib = guard
-        .as_mut()
-        .ok_or_else(|| "Library not initialized".to_string())?;
-    lib.import_pat_file(path)
+    let mut guard = get_or_init_library().write();
+    guard.import_pat_file(path)
 }
 
 /// Add pattern from brush to library
@@ -451,47 +463,32 @@ pub fn add_from_brush(
     height: u32,
     mode: PatternMode,
 ) -> Result<AddPatternFromBrushResult, String> {
-    let mut guard = LIBRARY.write();
-    let lib = guard
-        .as_mut()
-        .ok_or_else(|| "Library not initialized".to_string())?;
-    lib.add_from_brush(brush_id, name, rgba_data, width, height, mode)
+    let mut guard = get_or_init_library().write();
+    guard.add_from_brush(brush_id, name, rgba_data, width, height, mode)
 }
 
 /// Delete a pattern
 pub fn delete_pattern(id: &str) -> Result<(), String> {
-    let mut guard = LIBRARY.write();
-    let lib = guard
-        .as_mut()
-        .ok_or_else(|| "Library not initialized".to_string())?;
-    lib.delete_pattern(id)
+    let mut guard = get_or_init_library().write();
+    guard.delete_pattern(id)
 }
 
 /// Rename a pattern
 pub fn rename_pattern(id: &str, new_name: String) -> Result<(), String> {
-    let mut guard = LIBRARY.write();
-    let lib = guard
-        .as_mut()
-        .ok_or_else(|| "Library not initialized".to_string())?;
-    lib.rename_pattern(id, new_name)
+    let mut guard = get_or_init_library().write();
+    guard.rename_pattern(id, new_name)
 }
 
 /// Move pattern to group
 pub fn move_to_group(id: &str, group: String) -> Result<(), String> {
-    let mut guard = LIBRARY.write();
-    let lib = guard
-        .as_mut()
-        .ok_or_else(|| "Library not initialized".to_string())?;
-    lib.move_to_group(id, group)
+    let mut guard = get_or_init_library().write();
+    guard.move_to_group(id, group)
 }
 
 /// Rename a group
 pub fn rename_group(old_name: &str, new_name: String) -> Result<(), String> {
-    let mut guard = LIBRARY.write();
-    let lib = guard
-        .as_mut()
-        .ok_or_else(|| "Library not initialized".to_string())?;
-    lib.rename_group(old_name, new_name)
+    let mut guard = get_or_init_library().write();
+    guard.rename_group(old_name, new_name)
 }
 
 #[cfg(test)]

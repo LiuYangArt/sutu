@@ -156,6 +156,8 @@ export function computeViewportForItemBounds(args: {
   };
 }
 
+const BASE64_CHUNK_SIZE = 0x4000;
+
 function encodeBase64FromBytes(array: Uint8Array): string {
   const maybeBuffer = (
     globalThis as {
@@ -165,11 +167,12 @@ function encodeBase64FromBytes(array: Uint8Array): string {
   if (maybeBuffer) {
     return maybeBuffer.from(array).toString('base64');
   }
-  let binary = '';
-  for (let index = 0; index < array.length; index += 1) {
-    binary += String.fromCharCode(array[index]!);
+  const chunks: string[] = [];
+  for (let offset = 0; offset < array.length; offset += BASE64_CHUNK_SIZE) {
+    const end = Math.min(offset + BASE64_CHUNK_SIZE, array.length);
+    chunks.push(String.fromCharCode(...array.subarray(offset, end)));
   }
-  return btoa(binary);
+  return btoa(chunks.join(''));
 }
 
 function encodeBase64FromText(text: string): string {

@@ -4,6 +4,7 @@ use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::OnceLock;
 
 use crate::abr::BrushPreset;
 use crate::app_meta::APP_CONFIG_DIR_NAME;
@@ -25,7 +26,7 @@ struct BrushLibraryIndex {
     groups: HashMap<String, Vec<String>>,
 }
 
-static LIBRARY: RwLock<Option<BrushLibrary>> = RwLock::new(None);
+static LIBRARY: OnceLock<RwLock<BrushLibrary>> = OnceLock::new();
 
 #[derive(Debug)]
 pub struct BrushLibrary {
@@ -494,19 +495,32 @@ fn get_library_dir() -> PathBuf {
         .join("brushes")
 }
 
+fn get_or_init_library() -> &'static RwLock<BrushLibrary> {
+    LIBRARY.get_or_init(|| {
+        let library_dir = get_library_dir();
+        let library = BrushLibrary::load(library_dir);
+        tracing::info!("Brush library initialized");
+        RwLock::new(library)
+    })
+}
+
 pub fn init_library() {
-    let library_dir = get_library_dir();
-    let mut guard = LIBRARY.write();
-    *guard = Some(BrushLibrary::load(library_dir));
-    tracing::info!("Brush library initialized");
+    if let Err(err) = std::thread::Builder::new()
+        .name("brush-library-init".into())
+        .spawn(|| {
+            let _ = get_or_init_library();
+        })
+    {
+        tracing::warn!(
+            "Failed to spawn brush library init thread, loading synchronously: {}",
+            err
+        );
+        let _ = get_or_init_library();
+    }
 }
 
 pub fn get_library_snapshot() -> BrushLibrarySnapshot {
-    with_library_read(BrushLibrary::snapshot).unwrap_or(BrushLibrarySnapshot {
-        presets: Vec::new(),
-        tips: Vec::new(),
-        groups: Vec::new(),
-    })
+    with_library_read(BrushLibrary::snapshot)
 }
 
 pub fn import_from_abr(
@@ -549,19 +563,16 @@ pub fn save_preset_as(
     with_library_write(|library| library.save_preset_as(payload, new_name, target_group))
 }
 
-fn with_library_read<T>(f: impl FnOnce(&BrushLibrary) -> T) -> Option<T> {
-    let guard = LIBRARY.read();
-    guard.as_ref().map(f)
+fn with_library_read<T>(f: impl FnOnce(&BrushLibrary) -> T) -> T {
+    let guard = get_or_init_library().read();
+    f(&guard)
 }
 
 fn with_library_write<T>(
     f: impl FnOnce(&mut BrushLibrary) -> Result<T, String>,
 ) -> Result<T, String> {
-    let mut guard = LIBRARY.write();
-    let library = guard
-        .as_mut()
-        .ok_or_else(|| "Brush library not initialized".to_string())?;
-    f(library)
+    let mut guard = get_or_init_library().write();
+    f(&mut guard)
 }
 
 #[cfg(test)]

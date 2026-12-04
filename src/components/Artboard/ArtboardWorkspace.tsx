@@ -11,7 +11,7 @@ import {
 import { Grid3x3, Magnet, PencilLine, Plus, Trash2 } from 'lucide-react';
 import { registerArtboardWorkspaceActions } from '@/artboard/actionBridge';
 import { ArtboardDeleteDialog } from '@/components/Artboard/ArtboardDeleteDialog';
-import { AppMenu } from '@/components/Toolbar';
+import { AppMenu } from '@/components/Toolbar/AppMenu';
 import { ArtboardItemCard } from '@/components/Artboard/ArtboardItemCard';
 import { useArtboardStore } from '@/stores/artboard';
 import { useI18n } from '@/i18n';
@@ -45,6 +45,7 @@ import {
   startArtboardPerf,
 } from '@/artboard/perf';
 import { useSettingsStore } from '@/stores/settings';
+import '@/components/Toolbar/ToolbarChrome.css';
 import './ArtboardWorkspace.css';
 
 type TransientItemTransformMap = Record<string, ArtboardItemV1['transform']>;

@@ -9,7 +9,7 @@ import type {
   ImportAbrOptions,
   PatternInfo,
 } from '@/components/BrushPanel/types';
-import { applyPresetToToolStore } from '@/components/BrushPanel/settings/BrushPresets';
+import { applyPresetToToolStore } from '@/components/BrushPanel/settings/applyPresetToToolStore';
 import {
   formatAbrImportWarnings,
   importAbrToBrushLibraryFromSource,
@@ -317,6 +317,8 @@ async function fetchLibrarySnapshot(): Promise<BrushLibrarySnapshot> {
   return normalizeSnapshot(snapshot);
 }
 
+let loadLibraryInFlight: Promise<void> | null = null;
+
 export const useBrushLibraryStore = create<BrushLibraryState>((set, get) => {
   function commitSelection(selection: BrushPresetSelectionByTool): void {
     set({ selectedPresetByTool: selection });
@@ -445,77 +447,103 @@ export const useBrushLibraryStore = create<BrushLibraryState>((set, get) => {
 
     loadLibrary: async () => {
       const { hasLoaded, isLoading } = get();
-      if (hasLoaded || isLoading) {
+      if (hasLoaded) {
+        return;
+      }
+      if (loadLibraryInFlight) {
+        await loadLibraryInFlight;
+        return;
+      }
+      if (isLoading) {
         return;
       }
 
-      set({ isLoading: true, error: null });
-      try {
-        if (getRuntimeAdapterKind() === 'web') {
-          setPersistenceState(
-            'restoring',
-            createPersistenceNotice({
-              status: 'restoring',
-              stage: null,
-              reason: null,
-              action: null,
-              detail: '',
-            })
-          );
-          const restored = await loadPersistedWebBrushLibraryState();
-          if (restored.kind === 'success') {
-            useToolStore.getState().setPatterns(restored.state.patterns);
-            commitSnapshot(normalizeSnapshot(restored.state.snapshot), get().selectedPresetByTool, {
-              isLoading: false,
-              persistenceStatus: 'ready',
-              persistenceNotice: restored.state.warning
-                ? createPersistenceNotice({
-                    status: 'persist-warning',
-                    stage: restored.state.warning.stage,
-                    reason: restored.state.warning.code,
-                    action:
-                      restored.state.warning.code === 'quota-exceeded'
-                        ? 'reimport'
-                        : 'clear-web-cache',
-                    detail: restored.state.warning.message,
-                    storageInfo: restored.state.storageInfo,
-                  })
-                : null,
-              storageInfo: restored.state.storageInfo,
-            });
-            return;
-          }
+      const run = (async () => {
+        set({ isLoading: true, error: null });
+        try {
+          if (getRuntimeAdapterKind() === 'web') {
+            setPersistenceState(
+              'restoring',
+              createPersistenceNotice({
+                status: 'restoring',
+                stage: null,
+                reason: null,
+                action: null,
+                detail: '',
+              })
+            );
+            const restored = await loadPersistedWebBrushLibraryState();
+            if (restored.kind === 'success') {
+              useToolStore.getState().setPatterns(restored.state.patterns);
+              commitSnapshot(
+                normalizeSnapshot(restored.state.snapshot),
+                get().selectedPresetByTool,
+                {
+                  isLoading: false,
+                  persistenceStatus: 'ready',
+                  persistenceNotice: restored.state.warning
+                    ? createPersistenceNotice({
+                        status: 'persist-warning',
+                        stage: restored.state.warning.stage,
+                        reason: restored.state.warning.code,
+                        action:
+                          restored.state.warning.code === 'quota-exceeded'
+                            ? 'reimport'
+                            : 'clear-web-cache',
+                        detail: restored.state.warning.message,
+                        storageInfo: restored.state.storageInfo,
+                      })
+                    : null,
+                  storageInfo: restored.state.storageInfo,
+                }
+              );
+              return;
+            }
 
-          if (restored.kind === 'empty') {
+            if (restored.kind === 'empty') {
+              useToolStore.getState().setPatterns([]);
+              commitSnapshot(createEmptySnapshot(), get().selectedPresetByTool, {
+                isLoading: false,
+                persistenceStatus: restored.warning ? 'persist-warning' : 'ready',
+                persistenceNotice: restored.warning
+                  ? createPersistenceNotice({
+                      status: 'persist-warning',
+                      stage: restored.warning.stage,
+                      reason:
+                        restored.warning.stage === 'migrate-legacy'
+                          ? 'legacy-migration-warning'
+                          : restored.warning.code,
+                      action: 'clear-web-cache',
+                      detail: restored.warning.message,
+                      storageInfo: restored.storageInfo,
+                    })
+                  : null,
+                storageInfo: restored.storageInfo,
+              });
+              return;
+            }
+
+            if (restored.kind === 'origin-mismatch') {
+              useToolStore.getState().setPatterns([]);
+              commitSnapshot(createEmptySnapshot(), get().selectedPresetByTool, {
+                isLoading: false,
+                persistenceStatus: 'origin-mismatch',
+                persistenceNotice: issueToPersistenceNotice(
+                  'origin-mismatch',
+                  restored.issue,
+                  restored.storageInfo
+                ),
+                storageInfo: restored.storageInfo,
+              });
+              return;
+            }
+
             useToolStore.getState().setPatterns([]);
             commitSnapshot(createEmptySnapshot(), get().selectedPresetByTool, {
               isLoading: false,
-              persistenceStatus: restored.warning ? 'persist-warning' : 'ready',
-              persistenceNotice: restored.warning
-                ? createPersistenceNotice({
-                    status: 'persist-warning',
-                    stage: restored.warning.stage,
-                    reason:
-                      restored.warning.stage === 'migrate-legacy'
-                        ? 'legacy-migration-warning'
-                        : restored.warning.code,
-                    action: 'clear-web-cache',
-                    detail: restored.warning.message,
-                    storageInfo: restored.storageInfo,
-                  })
-                : null,
-              storageInfo: restored.storageInfo,
-            });
-            return;
-          }
-
-          if (restored.kind === 'origin-mismatch') {
-            useToolStore.getState().setPatterns([]);
-            commitSnapshot(createEmptySnapshot(), get().selectedPresetByTool, {
-              isLoading: false,
-              persistenceStatus: 'origin-mismatch',
+              persistenceStatus: 'restore-error',
               persistenceNotice: issueToPersistenceNotice(
-                'origin-mismatch',
+                'restore-error',
                 restored.issue,
                 restored.storageInfo
               ),
@@ -524,24 +552,20 @@ export const useBrushLibraryStore = create<BrushLibraryState>((set, get) => {
             return;
           }
 
-          useToolStore.getState().setPatterns([]);
-          commitSnapshot(createEmptySnapshot(), get().selectedPresetByTool, {
-            isLoading: false,
-            persistenceStatus: 'restore-error',
-            persistenceNotice: issueToPersistenceNotice(
-              'restore-error',
-              restored.issue,
-              restored.storageInfo
-            ),
-            storageInfo: restored.storageInfo,
-          });
-          return;
+          const snapshot = await fetchLibrarySnapshot();
+          commitSnapshot(snapshot, get().selectedPresetByTool, { isLoading: false });
+        } catch (err) {
+          set({ isLoading: false, error: String(err) });
         }
+      })();
 
-        const snapshot = await fetchLibrarySnapshot();
-        commitSnapshot(snapshot, get().selectedPresetByTool, { isLoading: false });
-      } catch (err) {
-        set({ isLoading: false, error: String(err) });
+      loadLibraryInFlight = run;
+      try {
+        await run;
+      } finally {
+        if (loadLibraryInFlight === run) {
+          loadLibraryInFlight = null;
+        }
       }
     },
 

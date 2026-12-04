@@ -1,0 +1,133 @@
+/* App Menu */
+.app-menu {
+  position: relative;
+}
+
+.menu-btn {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-md);
+  background: transparent;
+  border: none;
+  color: var(--primary);
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+  outline: none;
+}
+
+.menu-btn:focus {
+  outline: none;
+}
+
+.menu-btn:hover {
+  background: var(--surface-hover);
+}
+
+.menu-dropdown {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  min-width: 180px;
+  background-color: var(--mica-bg-solid);
+  border: 1px solid var(--mica-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--mica-shadow-lg);
+  padding: 4px;
+  z-index: var(--z-dropdown); /* Above panels */
+}
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 12px;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+  font-size: 13px;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 0.15s ease;
+  position: relative;
+  outline: none;
+}
+
+.menu-item:focus {
+  outline: none;
+}
+
+.menu-item:hover {
+  background: var(--surface-hover);
+}
+
+.menu-item.has-submenu {
+  cursor: default;
+}
+
+.menu-item .submenu-arrow {
+  margin-left: auto;
+  color: var(--text-muted);
+}
+
+.menu-divider {
+  height: 1px;
+  background: var(--divider);
+  margin: 4px 8px;
+}
+
+/* Submenu */
+.submenu {
+  position: absolute;
+  left: 100%; /* Align to parent edge */
+  top: -4px; /* Align with parent padding */
+  min-width: 160px;
+  background-color: var(--mica-bg-solid);
+  border: 1px solid var(--mica-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--mica-shadow-lg);
+  padding: 4px;
+  z-index: var(--z-popover); /* Above menu-dropdown */
+}
+
+/* Bridge area to prevent submenu from closing when moving mouse */
+.menu-item.has-submenu::after {
+  content: '';
+  position: absolute;
+  right: -8px;
+  top: 0;
+  width: 12px;
+  height: 100%;
+}
+
+.submenu .menu-item {
+  font-size: 12px;
+  padding: 6px 10px;
+}
+
+.submenu .menu-item.submenu-empty {
+  color: var(--text-muted);
+  cursor: default;
+  pointer-events: none;
+}
+
+.submenu .menu-item.recent-file-item {
+  max-width: 320px;
+}
+
+.recent-file-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.menu-item .shortcut {
+  margin-left: auto;
+  color: var(--text-muted);
+  font-size: 11px;
+}

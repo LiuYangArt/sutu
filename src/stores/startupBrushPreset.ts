@@ -1,4 +1,3 @@
-import { useBrushLibraryStore } from '@/stores/brushLibrary';
 import { useToolStore } from '@/stores/tool';
 import { decodeBase64ToImageData } from '@/utils/imageUtils';
 
@@ -24,9 +23,25 @@ async function predecodeStartupBrushTextureIfNeeded(): Promise<void> {
   }
 }
 
-export async function restoreStartupBrushPresetSelection(): Promise<void> {
+/**
+ * Minimal startup brush preparation: decode any persisted active brush texture
+ * without importing or loading the full brush library.
+ */
+export async function prepareStartupBrushRuntime(): Promise<void> {
+  await predecodeStartupBrushTextureIfNeeded();
+}
+
+/**
+ * Background preload of the full brush library after the startup shell has dismissed.
+ */
+export async function preloadStartupBrushLibrary(): Promise<void> {
+  const { useBrushLibraryStore } = await import('@/stores/brushLibrary');
   const brushLibraryStore = useBrushLibraryStore.getState();
   brushLibraryStore.hydrateSelectionFromSettings();
   await brushLibraryStore.loadLibrary();
+}
+
+export async function restoreStartupBrushPresetSelection(): Promise<void> {
+  await preloadStartupBrushLibrary();
   await predecodeStartupBrushTextureIfNeeded();
 }

@@ -153,6 +153,8 @@ const lifecycleMocks = vi.hoisted(() => ({
   initializeShortcuts: vi.fn(async () => undefined),
   initializeLocaleFromSettings: vi.fn(async () => undefined),
   initializeGradientStore: vi.fn(async () => undefined),
+  prepareStartupBrushRuntime: vi.fn(async () => undefined),
+  preloadStartupBrushLibrary: vi.fn(async () => undefined),
   restoreStartupBrushPresetSelection: vi.fn(async () => undefined),
   waitForTauri: vi.fn(async () => false),
   syncBridgeRuntimeConfig: vi.fn(async () => undefined),
@@ -234,6 +236,8 @@ vi.mock('./commands/runtime', () => ({
 }));
 
 vi.mock('./stores/startupBrushPreset', () => ({
+  prepareStartupBrushRuntime: lifecycleMocks.prepareStartupBrushRuntime,
+  preloadStartupBrushLibrary: lifecycleMocks.preloadStartupBrushLibrary,
   restoreStartupBrushPresetSelection: lifecycleMocks.restoreStartupBrushPresetSelection,
 }));
 
@@ -365,6 +369,11 @@ describe('App startup restore fallback', () => {
     viewportState.requestFitOnNextLayoutIfNeeded.mockClear();
     fileState.restoreOnStartup.mockClear();
     fileState.restoreOnStartup.mockResolvedValue(false);
+    settingsState.isLoaded = true;
+    lifecycleMocks.initializeSettings.mockClear();
+    lifecycleMocks.initializeSettings.mockResolvedValue(undefined);
+    lifecycleMocks.prepareStartupBrushRuntime.mockClear();
+    lifecycleMocks.preloadStartupBrushLibrary.mockClear();
     lifecycleMocks.dismissStartupShell.mockClear();
     vi.mocked(flushArtboardForExit).mockClear();
 
@@ -420,5 +429,57 @@ describe('App startup restore fallback', () => {
         })
       );
     });
+  });
+
+  it('starts artboard restore immediately without waiting for settingsLoaded or brush library preload', async () => {
+    settingsState.isLoaded = false;
+    artboardState.restoreOnStartup.mockResolvedValue(true);
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(artboardState.restoreOnStartup).toHaveBeenCalledTimes(1);
+    });
+    expect(lifecycleMocks.preloadStartupBrushLibrary).not.toHaveBeenCalled();
+  });
+
+  it('schedules background brush library preload only after startup is ready and settings are loaded', async () => {
+    const idleCallbacks: IdleRequestCallback[] = [];
+    const idleWindow = window as Window & {
+      requestIdleCallback?: (cb: IdleRequestCallback, opts?: IdleRequestOptions) => number;
+      cancelIdleCallback?: (handle: number) => void;
+    };
+    const originalRequestIdleCallback = idleWindow.requestIdleCallback;
+    const originalCancelIdleCallback = idleWindow.cancelIdleCallback;
+    idleWindow.requestIdleCallback = vi.fn((cb: IdleRequestCallback) => {
+      idleCallbacks.push(cb);
+      return idleCallbacks.length;
+    });
+    idleWindow.cancelIdleCallback = vi.fn();
+
+    try {
+      settingsState.isLoaded = true;
+      artboardState.restoreOnStartup.mockResolvedValue(true);
+
+      render(<App />);
+
+      await waitFor(() => {
+        expect(artboardState.restoreOnStartup).toHaveBeenCalledTimes(1);
+        expect(idleCallbacks.length).toBe(1);
+      });
+      expect(lifecycleMocks.preloadStartupBrushLibrary).not.toHaveBeenCalled();
+
+      idleCallbacks[0]!({
+        didTimeout: false,
+        timeRemaining: () => 50,
+      });
+
+      await waitFor(() => {
+        expect(lifecycleMocks.preloadStartupBrushLibrary).toHaveBeenCalledTimes(1);
+      });
+    } finally {
+      idleWindow.requestIdleCallback = originalRequestIdleCallback;
+      idleWindow.cancelIdleCallback = originalCancelIdleCallback;
+    }
   });
 });
