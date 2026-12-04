@@ -863,6 +863,98 @@ describe('useGlobalExports', () => {
     expect(compositeAndRender).toHaveBeenCalledTimes(1);
   });
 
+  it('uses the latest markGpuLayerDirty and compositeAndRender when layers update mid-hydration', async () => {
+    useDocumentStore.setState({
+      layers: [
+        {
+          id: 'layer_canvas2',
+          name: 'Canvas 2 Layer',
+          type: 'raster',
+          visible: true,
+          locked: false,
+          opacity: 100,
+          blendMode: 'normal',
+        },
+      ],
+      activeLayerId: 'layer_canvas2',
+    });
+
+    const canvas2 = document.createElement('canvas');
+    let hasCanvas2Layer = false;
+    const layerRenderer = {
+      getLayer: (id: string) => {
+        if (id === 'layer_canvas2' && hasCanvas2Layer) {
+          return { canvas: canvas2, ctx: canvas2.getContext('2d') };
+        }
+        return undefined;
+      },
+      composite: () => canvas2,
+    } as any;
+    const layerRendererRef = { current: layerRenderer } as any;
+
+    const markGpuLayerDirtyV1 = vi.fn();
+    const compositeAndRenderV1 = vi.fn();
+    const markGpuLayerDirtyV2 = vi.fn();
+    const compositeAndRenderV2 = vi.fn();
+
+    const baseHandlers = {
+      fillActiveLayer: vi.fn(),
+      handleClearSelection: vi.fn(),
+      handleUndo: vi.fn(),
+      handleRedo: vi.fn(),
+      handleClearLayer: vi.fn(),
+      handleDuplicateLayer: vi.fn(),
+      handleRemoveLayer: vi.fn(),
+      handleResizeCanvas: vi.fn(),
+    };
+
+    const { rerender } = renderHook(
+      (props: {
+        markGpuLayerDirty: (layerIds?: string | string[]) => void;
+        compositeAndRender: () => void;
+      }) =>
+        useGlobalExports({
+          layerRendererRef,
+          markGpuLayerDirty: props.markGpuLayerDirty,
+          compositeAndRender: props.compositeAndRender,
+          ...baseHandlers,
+        }),
+      {
+        initialProps: {
+          markGpuLayerDirty: markGpuLayerDirtyV1,
+          compositeAndRender: compositeAndRenderV1,
+        },
+      }
+    );
+
+    const win = window as any;
+    const loadPromise = win.__loadLayerImages([
+      {
+        id: 'layer_canvas2',
+        rgbaBytes: [0, 255, 0, 255],
+        rgbaWidth: 1,
+        rgbaHeight: 1,
+        rgbaCodec: 'raw_rgba',
+      },
+    ]);
+
+    // Simulate switching to Canvas 2 while __loadLayerImages is waiting for its renderer layer.
+    hasCanvas2Layer = true;
+    rerender({
+      markGpuLayerDirty: markGpuLayerDirtyV2,
+      compositeAndRender: compositeAndRenderV2,
+    });
+
+    await act(async () => {
+      await loadPromise;
+    });
+
+    expect(markGpuLayerDirtyV1).not.toHaveBeenCalled();
+    expect(compositeAndRenderV1).not.toHaveBeenCalled();
+    expect(markGpuLayerDirtyV2).toHaveBeenCalledWith(['layer_canvas2']);
+    expect(compositeAndRenderV2).toHaveBeenCalledTimes(1);
+  });
+
   it('updates layer thumbnail after __loadLayerImages draws pixels (legacy base64 path)', async () => {
     // Seed document store with a layer so updateLayerThumbnail can apply.
     useDocumentStore.setState({

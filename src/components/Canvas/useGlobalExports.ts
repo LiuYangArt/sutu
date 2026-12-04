@@ -282,6 +282,10 @@ export function useGlobalExports({
     canvas: HTMLCanvasElement;
     ctx: CanvasRenderingContext2D;
   } | null>(null);
+  const markGpuLayerDirtyRef = useRef(markGpuLayerDirty);
+  markGpuLayerDirtyRef.current = markGpuLayerDirty;
+  const compositeAndRenderRef = useRef(compositeAndRender);
+  compositeAndRenderRef.current = compositeAndRender;
 
   useEffect(() => {
     const win = window as Window & {
@@ -291,10 +295,10 @@ export function useGlobalExports({
       win,
       layerRendererRef,
       bridgeScaleStagingRef,
-      markGpuLayerDirty,
-      compositeAndRender,
+      markGpuLayerDirty: (layerIds) => markGpuLayerDirtyRef.current?.(layerIds),
+      compositeAndRender: () => compositeAndRenderRef.current(),
     });
-  }, [layerRendererRef, markGpuLayerDirty, compositeAndRender]);
+  }, [layerRendererRef]);
 
   useEffect(() => {
     const win = window as Window & {

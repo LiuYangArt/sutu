@@ -152,7 +152,8 @@ export function useCanvasGpuSyncRuntime({
 
   const markLayerDirty = useCallback(
     (dirtyLayerIds?: string | string[]) => {
-      const allLayerIds = layers.map((layer) => layer.id);
+      const storeLayers = useDocumentStore.getState().layers;
+      const allLayerIds = (storeLayers.length > 0 ? storeLayers : layers).map((layer) => layer.id);
       const normalizedDirtyLayerIds =
         typeof dirtyLayerIds === 'string'
           ? [dirtyLayerIds]
@@ -182,7 +183,9 @@ export function useCanvasGpuSyncRuntime({
   );
 
   const getVisibleGpuRenderableLayers = useCallback((): GpuRenderableLayer[] => {
-    return layers
+    const storeLayers = useDocumentStore.getState().layers;
+    const activeLayers = storeLayers.length > 0 ? storeLayers : layers;
+    return activeLayers
       .filter((layer) => layer.visible)
       .map((layer) => ({
         id: layer.id,
