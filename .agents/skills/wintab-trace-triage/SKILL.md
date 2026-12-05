@@ -30,7 +30,7 @@ await window.__tabletInputTraceSet(false)
 ```
 4. Run analyzer:
 ```bash
-node scripts/debug/analyze-tablet-trace.mjs --file "C:\Users\LiuYang\AppData\Roaming\com.sutu\debug\tablet-input-trace.ndjson" --tail 12000
+node scripts/debug/analyze-tablet-trace.mjs --file "C:\Users\<User>\AppData\Roaming\com.sutu\debug\tablet-input-trace.ndjson" --tail 12000
 ```
 5. Inspect `stroke summary` and `suspicious strokes`.
 

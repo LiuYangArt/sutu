@@ -23,7 +23,7 @@ Two completed analyses are the canonical examples and evidence base; read them b
 ## Step 1 — Fetch The Source
 
 ```bash
-bash .agents/skills/heavypaint-brush-analysis/scripts/fetch_heavypaint_source.sh /tmp/hp3 --textures <tex1.webp,tex2.webp>
+bash docs/research/guides/fetch_heavypaint_source.sh /tmp/hp3 --textures <tex1.webp,tex2.webp>
 ```
 
 This downloads `index.html` plus every script it references (~56 JS files) into the outdir, and any named textures into `textures/`. Texture names come from the preset you find in step 2. The script auto-skips unreachable files and SPA-fallback HTML responses.

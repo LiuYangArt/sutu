@@ -20,6 +20,7 @@ export interface NodeChildProcessLike {
 
 interface NodeFsPromisesLike {
   readFile(path: string): Promise<Uint8Array>;
+  access(path: string): Promise<void>;
 }
 
 interface NodePathLike {
@@ -43,6 +44,17 @@ export async function readRepoFile(relativePathSegments: string[]): Promise<Uint
   const fs = await importNodeModule<NodeFsPromisesLike>('node:fs/promises');
   const absolutePath = await resolveRepoPath(...relativePathSegments);
   return fs.readFile(absolutePath);
+}
+
+export async function hasRepoPath(...segments: string[]): Promise<boolean> {
+  const fs = await importNodeModule<NodeFsPromisesLike>('node:fs/promises');
+  const absolutePath = await resolveRepoPath(...segments);
+  try {
+    await fs.access(absolutePath);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export async function runCargoBin(

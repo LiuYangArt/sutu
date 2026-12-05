@@ -63,7 +63,7 @@ function printHelp() {
   process.stdout.write(
     [
       'Usage:',
-      '  node .agents/skills/code-change-verification/scripts/check_file_size_limits.mjs [options]',
+      '  node scripts/check_file_size_limits.mjs [options]',
       '',
       'Options:',
       '  --repo-root <path>',

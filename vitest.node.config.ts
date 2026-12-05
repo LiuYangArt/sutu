@@ -3,7 +3,6 @@ import path from 'path';
 import { coverageConfig } from './vitest.config';
 
 export const nodeTestFiles = [
-  '.agents/skills/**/*.test.mjs',
   'scripts/**/*.test.mjs',
   'src/utils/{colorDynamics,layerName,noiseTexture,patternManager,platform,quickExport,scatterDynamics,textureDynamics,textureEachTipSemantics,textureMaskCache,textureRendering,transferDynamics}.{test,spec}.ts',
   'src/utils/freehand/**/*.{test,spec}.ts',

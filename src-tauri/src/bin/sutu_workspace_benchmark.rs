@@ -1,3 +1,5 @@
+#![allow(clippy::print_stdout)]
+
 use image::{ImageBuffer, ImageFormat, Rgba};
 use lz4_flex::compress_prepend_size;
 use rusqlite::Connection;

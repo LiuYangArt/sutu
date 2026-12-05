@@ -9,13 +9,26 @@ import { coerceBrushLibrarySnapshot, type BrushLibrarySnapshot } from '@/stores/
 import { import_abr_to_library_from_bytes } from '@/wasm/sutu-abr-wasm/pkg/sutu_abr_wasm';
 import {
   ensureAbrWasmInitialized,
+  hasRepoPath,
   readRepoFile,
   resolveRepoPath,
   runCargoBin,
 } from './abrNodeTestUtils';
 
-const describeDesktopWebParity =
-  process.env.SKIP_DESKTOP_WEB_PARITY === '1' ? describe.skip : describe;
+const hasFrontendDist = await hasRepoPath('dist');
+const skippedForMissingDist =
+  process.env.SKIP_DESKTOP_WEB_PARITY !== '1' &&
+  !hasFrontendDist &&
+  process.env.FORCE_DESKTOP_WEB_PARITY !== '1';
+if (skippedForMissingDist) {
+  console.warn(
+    '[abrDesktopWebParity] Skipping desktop/web parity test because dist/ is missing (required by tauri::generate_context!()); build dist/ or set FORCE_DESKTOP_WEB_PARITY=1 to force.'
+  );
+}
+const shouldSkipDesktopWebParity =
+  process.env.SKIP_DESKTOP_WEB_PARITY === '1' || skippedForMissingDist;
+
+const describeDesktopWebParity = shouldSkipDesktopWebParity ? describe.skip : describe;
 
 interface RawLibraryImportResult {
   snapshot: unknown;

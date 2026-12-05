@@ -1,7 +1,0 @@
-{
-  "status": "success",
-  "summary": "One-line result",
-  "artifacts": [],
-  "next_action": "What to do next",
-  "retry_command": "Exact rerun command"
-}

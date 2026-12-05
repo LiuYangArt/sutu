@@ -93,3 +93,4 @@ debug = 0
 [lints.clippy]
 unwrap_used = "warn"
 expect_used = "warn"
+print_stdout = "warn"

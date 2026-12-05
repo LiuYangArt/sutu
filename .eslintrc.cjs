@@ -35,7 +35,7 @@ module.exports = {
       'error',
       { argsIgnorePattern: '^_', varsIgnorePattern: '^_' },
     ],
-    '@typescript-eslint/no-explicit-any': 'warn',
+    '@typescript-eslint/no-explicit-any': 'error',
     '@typescript-eslint/explicit-function-return-type': 'off',
     '@typescript-eslint/explicit-module-boundary-types': 'off',
 
@@ -49,6 +49,12 @@ module.exports = {
     'no-var': 'error',
   },
   overrides: [
+    {
+      files: ['src/**/*.test.{ts,tsx}', 'src/**/*.spec.{ts,tsx}', 'src/**/__tests__/**/*.{ts,tsx}'],
+      rules: {
+        '@typescript-eslint/no-explicit-any': 'warn',
+      },
+    },
     {
       files: ['src/components/Canvas/**/*.{ts,tsx}'],
       excludedFiles: [
@@ -77,5 +83,5 @@ module.exports = {
       },
     },
   ],
-  ignorePatterns: ['dist', 'node_modules', 'src-tauri/target'],
+  ignorePatterns: ['dist', 'node_modules', 'src-tauri/target', 'src/wasm/**/pkg'],
 };

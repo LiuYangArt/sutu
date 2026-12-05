@@ -35,7 +35,7 @@ Never promote a field interpretation to an official physical name. The prototype
 Run from the repository root:
 
 ```bash
-bash .agents/skills/rebelle-watercolor-analysis/scripts/fetch_rebelle_experimental.sh /tmp/rebelle-experimental
+bash docs/research/guides/fetch_rebelle_experimental.sh /tmp/rebelle-experimental
 ```
 
 The script downloads the try page, prototype program, paper textures, and brush texture; rejects HTML fallbacks; produces a formatted source copy when Prettier is available; and records SHA-256 hashes.

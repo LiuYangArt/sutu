@@ -57,7 +57,7 @@ pub fn report_phase(session_id: &str, phase: &str, duration_ms: f64) -> Option<S
                 // Print the final report and get the formatted string
                 let report = format_report(session);
                 // Print to terminal
-                println!("{}", report);
+                tracing::info!(target: "sutu::benchmark", "{}", report);
                 // Clear session after report
                 *session_guard = None;
                 // Return for frontend console

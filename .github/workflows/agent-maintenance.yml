@@ -11,8 +11,6 @@ on:
         options:
           - verify
           - task-report
-          - playbook-audit
-          - playbook-scaffold
 
 permissions:
   contents: read
@@ -45,7 +43,9 @@ jobs:
 
       - name: Run verification profile
         if: ${{ inputs.mode == 'verify' }}
-        run: node .agents/skills/code-change-verification/scripts/verify_code_change.mjs --profile standard --json
+        env:
+          SKIP_DESKTOP_WEB_PARITY: '1'
+        run: pnpm verify:standard
 
       - name: Run task report
         if: ${{ inputs.mode == 'task-report' }}
@@ -53,11 +53,3 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: node scripts/local-daily-priority.mjs
-
-      - name: Run playbook audit
-        if: ${{ inputs.mode == 'playbook-audit' }}
-        run: node .agents/skills/agent-workflow-playbook/scripts/audit_agent_workflow.mjs --mode audit-only --format markdown
-
-      - name: Run playbook scaffold
-        if: ${{ inputs.mode == 'playbook-scaffold' }}
-        run: node .agents/skills/agent-workflow-playbook/scripts/audit_agent_workflow.mjs --mode scaffold --format markdown

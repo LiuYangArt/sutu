@@ -30,7 +30,7 @@ export function buildThresholds() {
 
 export function buildPolicy() {
   const includeRegex = new RegExp(
-    process.env.FILE_SIZE_GUARD_INCLUDE_REGEX || '^(src/|src-tauri/|scripts/|\\.agents/skills/)',
+    process.env.FILE_SIZE_GUARD_INCLUDE_REGEX || '^(src/|src-tauri/|scripts/)',
   );
   const excludeRegex = new RegExp(
     process.env.FILE_SIZE_GUARD_EXCLUDE_REGEX ||
@@ -117,14 +117,7 @@ export function readPreviousLineCount(repoRoot, filePath, baseRef = 'HEAD') {
 }
 
 export function resolveFileSizeGuardScriptPath(repoRoot) {
-  return path.join(
-    repoRoot,
-    '.agents',
-    'skills',
-    'code-change-verification',
-    'scripts',
-    'check_file_size_limits.mjs',
-  );
+  return path.join(repoRoot, 'scripts', 'check_file_size_limits.mjs');
 }
 
 export function classifyFileSize(entry, thresholds) {

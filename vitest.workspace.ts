@@ -6,7 +6,7 @@ import { nodeTestFiles } from './vitest.node.config';
 const allTestFiles = [
   'src/**/*.{test,spec}.{ts,tsx}',
   'tests/features/**/*.feature.ts',
-  '.agents/skills/**/*.test.mjs',
+  'scripts/**/*.test.mjs',
 ];
 
 const alias = { '@': path.resolve(__dirname, './src') };

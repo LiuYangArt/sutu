@@ -35,6 +35,8 @@ jobs:
           pnpm check:tauri-imports
           pnpm check:floating-edit-boundaries
           pnpm check:ui-conventions
+          pnpm check:shortcut-boundaries
+          pnpm check:core-boundaries
       - name: Unit tests
         env:
           SKIP_DESKTOP_WEB_PARITY: '1'

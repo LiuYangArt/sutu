@@ -1,4 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import enUS from '@/locales/en-US.json';
+import zhCN from '@/locales/zh-CN.json';
+import { getCommandDefinitions } from '@/commands/registry';
 
 const fsMocks = vi.hoisted(() => ({
   exists: vi.fn(),
@@ -135,5 +138,50 @@ describe('i18n store', () => {
     expect(warnSpy).toHaveBeenCalled();
 
     warnSpy.mockRestore();
+  });
+});
+
+describe('locale catalog integrity', () => {
+  const INTENTIONAL_EN_ONLY_FIXTURE_KEYS = new Set(['i18n.test.onlyEnglish']);
+  const SHORTCUT_LITERAL_PATTERN = /(Ctrl\+|Meta\+|Cmd\+)/i;
+
+  it('keeps en-US and zh-CN keys in sync', () => {
+    const enKeys = Object.keys(enUS.messages);
+    const zhKeys = Object.keys(zhCN.messages);
+    const zhKeySet = new Set(zhKeys);
+    const enKeySet = new Set(enKeys);
+
+    const missingInZh = enKeys.filter(
+      (key) => !INTENTIONAL_EN_ONLY_FIXTURE_KEYS.has(key) && !zhKeySet.has(key)
+    );
+    const missingInEn = zhKeys.filter((key) => !enKeySet.has(key));
+
+    expect(missingInZh).toEqual([]);
+    expect(missingInEn).toEqual([]);
+  });
+
+  it('provides en-US and zh-CN translations for every registered command titleKey', () => {
+    const enMessages = enUS.messages as Record<string, string>;
+    const zhMessages = zhCN.messages as Record<string, string>;
+    const missing = getCommandDefinitions()
+      .map((definition) => definition.titleKey)
+      .filter((key) => !enMessages[key] || !zhMessages[key]);
+
+    expect(missing).toEqual([]);
+  });
+
+  it('uses dotted keys without whitespace and avoids hardcoded shortcut modifiers in translations', () => {
+    for (const [localeCode, catalog] of [
+      ['en-US', enUS.messages],
+      ['zh-CN', zhCN.messages],
+    ] as const) {
+      const badKeys = Object.keys(catalog).filter((key) => /\s/.test(key) || !key.includes('.'));
+      expect(badKeys, `${localeCode} contains malformed i18n keys`).toEqual([]);
+
+      const hardcodedShortcuts = Object.entries(catalog)
+        .filter(([, value]) => SHORTCUT_LITERAL_PATTERN.test(String(value)))
+        .map(([key]) => key);
+      expect(hardcodedShortcuts, `${localeCode} hardcodes shortcut modifiers`).toEqual([]);
+    }
   });
 });
