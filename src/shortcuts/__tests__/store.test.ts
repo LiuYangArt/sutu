@@ -10,7 +10,12 @@ vi.mock('@/shortcuts/persistence', () => ({
 
 import { loadShortcutsFile, saveShortcutsFile } from '@/shortcuts/persistence';
 import { CLICK_DRAG_THRESHOLD_DEFAULT_PX, createShortcutsFile } from '@/shortcuts/schema';
-import { useShortcutStore } from '@/shortcuts/store';
+import {
+  getShortcutLabel,
+  useShortcutBindings,
+  useShortcutLabel,
+  useShortcutStore,
+} from '@/shortcuts/store';
 
 const mockedLoad = vi.mocked(loadShortcutsFile);
 const mockedSave = vi.mocked(saveShortcutsFile);
@@ -215,5 +220,51 @@ describe('shortcut store click drag threshold', () => {
 
     expect(importResult.ok).toBe(true);
     expect(useShortcutStore.getState().clickDragThresholdPx).toBe(33);
+  });
+});
+
+describe('shortcut label lookups', () => {
+  beforeEach(() => {
+    mockedLoad.mockReset();
+    mockedSave.mockClear();
+    restoreStore();
+  });
+
+  afterEach(() => {
+    restoreStore();
+    vi.restoreAllMocks();
+  });
+
+  it('derives labels from registry defaults before initialize and tracks rebinding/unbinding', () => {
+    const initialNewLabel = getShortcutLabel('file.new');
+    expect(initialNewLabel.length).toBeGreaterThan(0);
+    expect(getShortcutLabel('selection.feather')).toBe('');
+
+    const rebindResult = useShortcutStore
+      .getState()
+      .setCommandBindings('file.new', [keyboard('Alt+Shift+N')]);
+    expect(rebindResult.ok).toBe(true);
+    expect(getShortcutLabel('file.new')).toBe('Alt+Shift+N');
+
+    const unbindResult = useShortcutStore.getState().setCommandBindings('file.new', []);
+    expect(unbindResult.ok).toBe(true);
+    expect(getShortcutLabel('file.new')).toBe('');
+  });
+
+  it('rejects hardcoded fallback strings and unregistered command ids at compile time', () => {
+    const useVerifyCompileTimeConstraints = () => {
+      // @ts-expect-error - fallback strings are forbidden; labels must come from the shortcut store
+      useShortcutLabel('file.new', 'Ctrl+N');
+      // @ts-expect-error - fallback strings are forbidden; labels must come from the shortcut store
+      getShortcutLabel('file.new', 'Ctrl+N');
+      // @ts-expect-error - unregistered command ids must not compile
+      useShortcutLabel('file.nonexistent');
+      // @ts-expect-error - unregistered command ids must not compile
+      getShortcutLabel('file.nonexistent');
+      // @ts-expect-error - unregistered command ids must not compile
+      useShortcutBindings('file.nonexistent');
+    };
+
+    expect(typeof useVerifyCompileTimeConstraints).toBe('function');
   });
 });

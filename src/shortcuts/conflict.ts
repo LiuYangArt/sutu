@@ -77,7 +77,7 @@ export function detectConflictsForCommand(
 
 export function detectAllShortcutConflicts(
   allBindings: Record<string, ShortcutBinding[]>,
-  definitions: CommandDefinition[]
+  definitions: readonly CommandDefinition[]
 ): ShortcutConflict[] {
   const definitionsById = new Map(definitions.map((definition) => [definition.id, definition]));
   const conflicts: ShortcutConflict[] = [];

@@ -25,12 +25,12 @@ function SelectionContextMenuContent({
 }: Omit<SelectionContextMenuProps, 'open'>): JSX.Element {
   const { t } = useI18n();
   const menuRef = useRef<HTMLDivElement | null>(null);
-  const shortcutFreeTransform = useShortcutLabel('transform.free', 'Ctrl+T');
-  const shortcutSelectAll = useShortcutLabel('selection.selectAll', 'Ctrl+A');
-  const shortcutDeselectAll = useShortcutLabel('selection.deselectAll', 'Ctrl+D');
-  const shortcutFeather = useShortcutLabel('selection.feather', '');
-  const shortcutToggleMarchingAnts = useShortcutLabel('selection.toggleMarchingAnts', 'Ctrl+H');
-  const shortcutCancel = useShortcutLabel('selection.cancel', 'Escape');
+  const shortcutFreeTransform = useShortcutLabel('transform.free');
+  const shortcutSelectAll = useShortcutLabel('selection.selectAll');
+  const shortcutDeselectAll = useShortcutLabel('selection.deselectAll');
+  const shortcutFeather = useShortcutLabel('selection.feather');
+  const shortcutToggleMarchingAnts = useShortcutLabel('selection.toggleMarchingAnts');
+  const shortcutCancel = useShortcutLabel('selection.cancel');
   const showMarchingAnts = useSelectionStore((state) => state.showMarchingAnts);
 
   useEffect(() => {

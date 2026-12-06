@@ -59,11 +59,11 @@ export interface CommandDefinition {
   id: string;
   titleKey: string;
   category: CommandCategory;
-  contexts: CommandContext[];
+  contexts: readonly CommandContext[];
   visibility: Visibility;
   defaultBindings: {
-    windows: DefaultBinding[];
-    mac: DefaultBinding[];
+    readonly windows: readonly DefaultBinding[];
+    readonly mac: readonly DefaultBinding[];
   };
   repeatPolicy?: RepeatPolicy;
   editablePolicy?: EditablePolicy;

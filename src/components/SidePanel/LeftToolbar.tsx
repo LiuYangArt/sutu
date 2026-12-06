@@ -20,6 +20,7 @@ import { useToolStore, ToolType } from '@/stores/tool';
 import { useSelectionStore, type SelectionShape } from '@/stores/selection';
 import { useViewportStore } from '@/stores/viewport';
 import { useI18n } from '@/i18n';
+import type { CommandId } from '@/commands/registry';
 import { useShortcutLabel } from '@/shortcuts/store';
 import { GradientToolIcon } from '@/components/common/GradientToolIcon';
 import './SidePanel.css';
@@ -27,7 +28,7 @@ import './SidePanel.css';
 const ICON_PROPS = { size: 24, strokeWidth: 1.5 } as const;
 type ToolItem = { id: ToolType; icon: ComponentType<LucideProps> };
 
-const TOOL_COMMAND_IDS: Record<ToolType, string> = {
+const TOOL_COMMAND_IDS: Record<ToolType, CommandId> = {
   brush: 'tool.brush',
   'fan-brush': 'tool.fanBrush',
   eraser: 'tool.eraser',

@@ -12,7 +12,10 @@ export interface MergedShortcutBindings {
   diagnostics: string[];
 }
 
-function intersectContexts(left: CommandContext[], right: CommandContext[]): CommandContext[] {
+function intersectContexts(
+  left: readonly CommandContext[],
+  right: readonly CommandContext[]
+): CommandContext[] {
   const rightSet = new Set(right);
   return left.filter((context) => rightSet.has(context));
 }
@@ -57,7 +60,7 @@ function withoutBinding(
 export function mergeShortcutBindingsWithDiagnostics(
   defaults: Record<string, ShortcutBinding[]>,
   loaded: Record<string, ShortcutBinding[]>,
-  definitions: CommandDefinition[]
+  definitions: readonly CommandDefinition[]
 ): MergedShortcutBindings {
   const definitionsById = new Map(definitions.map((definition) => [definition.id, definition]));
 

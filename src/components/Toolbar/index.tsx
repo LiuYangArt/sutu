@@ -59,7 +59,7 @@ export function Toolbar(): JSX.Element {
   } = useViewportStore();
 
   const { canUndo, canRedo } = useHistoryStore();
-  const quickExportShortcut = useShortcutLabel('file.quickExport', 'Ctrl+Shift+E');
+  const quickExportShortcut = useShortcutLabel('file.quickExport');
 
   const zoomPercent = Math.round(scale * 100);
 

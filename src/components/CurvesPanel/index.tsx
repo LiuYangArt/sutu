@@ -124,8 +124,8 @@ function resolveHistogramByChannel(
 }
 
 export function CurvesPanel(): JSX.Element {
-  const shortcutUndo = useShortcutLabel('edit.undo', 'Ctrl+Z');
-  const shortcutRedo = useShortcutLabel('edit.redo', 'Ctrl+Y');
+  const shortcutUndo = useShortcutLabel('edit.undo');
+  const shortcutRedo = useShortcutLabel('edit.redo');
   const closePanel = usePanelStore((s) => s.closePanel);
   const pointIdRef = useRef(0);
   const graphRef = useRef<SVGSVGElement | null>(null);

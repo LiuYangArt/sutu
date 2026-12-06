@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { buildDefaultBindingsMap } from '@/commands/bindings/defaultBindings';
 import { persistRoutingModeOverride } from '@/commands/routingMode';
-import { getCommandDefinitions } from '@/commands/registry';
+import { getCommandDefinitions, type CommandId } from '@/commands/registry';
 import type { CommandDefinition, ShortcutPlatform } from '@/commands/types';
 import { detectPlatformKind } from '@/utils/platform';
 import {
@@ -40,7 +40,7 @@ interface ImportBindingsResult {
 
 interface ShortcutStoreState {
   platform: ShortcutPlatform;
-  commandDefinitions: CommandDefinition[];
+  commandDefinitions: readonly CommandDefinition[];
   defaultBindings: Record<string, ShortcutBinding[]>;
   bindings: Record<string, ShortcutBinding[]>;
   bindingLabels: Record<string, string>;
@@ -65,10 +65,10 @@ interface ShortcutStoreState {
 }
 
 const commandDefinitions = getCommandDefinitions();
-const definitionsById = new Map(
+const definitionsById = new Map<string, CommandDefinition>(
   commandDefinitions.map((definition) => [definition.id, definition])
 );
-const knownCommandIds = new Set(commandDefinitions.map((definition) => definition.id));
+const knownCommandIds = new Set<string>(commandDefinitions.map((definition) => definition.id));
 
 function resolveShortcutPlatform(): ShortcutPlatform {
   const platform = detectPlatformKind();
@@ -348,14 +348,14 @@ export async function initializeShortcuts(): Promise<void> {
   await useShortcutStore.getState().initialize();
 }
 
-export function useShortcutLabel(commandId: string, fallback: string = ''): string {
-  return useShortcutStore((state) => state.bindingLabels[commandId] ?? fallback);
+export function useShortcutLabel(commandId: CommandId): string {
+  return useShortcutStore((state) => state.bindingLabels[commandId] ?? '');
 }
 
-export function useShortcutBindings(commandId: string): ShortcutBinding[] {
+export function useShortcutBindings(commandId: CommandId): ShortcutBinding[] {
   return useShortcutStore((state) => state.bindings[commandId] ?? []);
 }
 
-export function getShortcutLabel(commandId: string, fallback: string = ''): string {
-  return useShortcutStore.getState().bindingLabels[commandId] ?? fallback;
+export function getShortcutLabel(commandId: CommandId): string {
+  return useShortcutStore.getState().bindingLabels[commandId] ?? '';
 }

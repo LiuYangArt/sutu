@@ -66,7 +66,7 @@ function PressureToggle({
 export function BrushToolbar(): JSX.Element {
   const { t } = useI18n();
   const pushToast = useToastStore((s) => s.pushToast);
-  const brushLibraryShortcut = useShortcutLabel('panel.brushLibrary.toggle', 'Ctrl+F5');
+  const brushLibraryShortcut = useShortcutLabel('panel.brushLibrary.toggle');
   const {
     currentTool,
     brushSize,
