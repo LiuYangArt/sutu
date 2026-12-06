@@ -78,17 +78,17 @@ export function AppMenu(): JSX.Element {
   const isArtboardBrowseMode = appMode === 'artboard-browse';
   const isEditingArtboardCanvas = appMode === 'artboard-inline-edit' && currentBoard !== null;
   const isAnySavePending = isSaving || isArtboardSaving;
-  const shortcutNew = useShortcutLabel('file.new', 'Ctrl+N');
-  const shortcutNewArtboard = useShortcutLabel('file.newArtboard', 'Ctrl+Alt+N');
-  const shortcutOpen = useShortcutLabel('file.open', 'Ctrl+O');
-  const shortcutSave = useShortcutLabel('file.save', 'Ctrl+S');
-  const shortcutSaveAs = useShortcutLabel('file.saveAs', 'Ctrl+Shift+S');
-  const shortcutQuickExport = useShortcutLabel('file.quickExport', 'Ctrl+Shift+E');
-  const shortcutSettings = useShortcutLabel('settings.toggle', 'Ctrl+Alt+Shift+U');
-  const shortcutBrushPanel = useShortcutLabel('panel.brushSettings.toggle', 'F5');
-  const shortcutHistoryPanel = useShortcutLabel('panel.history.toggle', 'Ctrl+Shift+H');
-  const shortcutPatternLibrary = useShortcutLabel('panel.patternLibrary.toggle', 'F6');
-  const shortcutBrushLibrary = useShortcutLabel('panel.brushLibrary.toggle', 'Ctrl+F5');
+  const shortcutNew = useShortcutLabel('file.new');
+  const shortcutNewArtboard = useShortcutLabel('file.newArtboard');
+  const shortcutOpen = useShortcutLabel('file.open');
+  const shortcutSave = useShortcutLabel('file.save');
+  const shortcutSaveAs = useShortcutLabel('file.saveAs');
+  const shortcutQuickExport = useShortcutLabel('file.quickExport');
+  const shortcutSettings = useShortcutLabel('settings.toggle');
+  const shortcutBrushPanel = useShortcutLabel('panel.brushSettings.toggle');
+  const shortcutHistoryPanel = useShortcutLabel('panel.history.toggle');
+  const shortcutPatternLibrary = useShortcutLabel('panel.patternLibrary.toggle');
+  const shortcutBrushLibrary = useShortcutLabel('panel.brushLibrary.toggle');
 
   // Close menu when clicking outside
   useEffect(() => {

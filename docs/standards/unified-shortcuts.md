@@ -19,7 +19,7 @@
 
 1. 禁止新增非 unified 分发路径，禁止恢复 `legacy/hybrid` 选项。
 2. 任何用户可见快捷键功能，必须先有 command 定义，再做 UI 接入。
-3. 快捷键展示文案必须来自 `useShortcutLabel(commandId, fallback)`，禁止硬编码。
+3. 快捷键展示文案必须来自 `useShortcutLabel(commandId)`，禁止硬编码或传兜底字符串（由 `CommandId` 联合类型与单参签名在编译期强制约束）。
 4. 需要出现在 Shortcut Keys 设置页的命令，`visibility` 必须为 `user`。
 5. 新增命令必须提供 `defaultBindings.windows` 与 `defaultBindings.mac`。
 6. UI 可见文案必须有 i18n key；不得把快捷键字符串写死在翻译文本中。
@@ -53,7 +53,7 @@
 
 ### 4.1 菜单与上下文菜单
 
-1. 通过 `const shortcutX = useShortcutLabel('<command.id>', '<fallback>')` 读取展示值。
+1. 通过 `const shortcutX = useShortcutLabel('<command.id>')` 读取展示值（store 按当前平台同步派生默认标签，禁止传入硬编码兜底字符串）。
 2. 菜单行右侧使用统一样式类 `.shortcut` 或既有菜单快捷键样式类。
 3. 未绑定时显示空字符串，不显示硬编码兜底提示词（如 `Unbound`）到菜单右侧。
 

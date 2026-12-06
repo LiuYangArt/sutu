@@ -19,7 +19,10 @@ export function normalizeDefaultBinding(entry: DefaultBinding): ShortcutBinding 
   return { kind: 'pointer', chord, gesture: entry.gesture };
 }
 
-function sanitizeBindings(commandId: string, bindings: DefaultBinding[]): ShortcutBinding[] {
+function sanitizeBindings(
+  commandId: string,
+  bindings: readonly DefaultBinding[]
+): ShortcutBinding[] {
   const unique = new Set<string>();
   const next: ShortcutBinding[] = [];
   for (const entry of bindings) {
@@ -50,7 +53,7 @@ export function resolveCommandDefaultBindings(
 }
 
 export function buildDefaultBindingsMap(
-  definitions: CommandDefinition[],
+  definitions: readonly CommandDefinition[],
   platform: ShortcutPlatform
 ): Record<string, ShortcutBinding[]> {
   const result: Record<string, ShortcutBinding[]> = {};

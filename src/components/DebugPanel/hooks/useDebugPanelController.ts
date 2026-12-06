@@ -44,7 +44,7 @@ import type { GpuLayerStackCacheStatsSnapshot } from '../types';
 export function useDebugPanelController({ canvas }: Pick<DebugPanelProps, 'canvas'>) {
   const panelContentScroll = useStableScrollbarDrag<HTMLDivElement>();
   const isDevBuild = import.meta.env.DEV || import.meta.env.MODE === 'test';
-  const toggleDebugShortcut = useShortcutLabel('debug.toggle', 'Ctrl+Shift+D');
+  const toggleDebugShortcut = useShortcutLabel('debug.toggle');
   const [activeTab, setActiveTab] = useState<'gpu-tests' | 'general'>('gpu-tests');
   const [results, setResults] = useState<TestResult[]>([]);
   const [runningTest, setRunningTest] = useState<string | null>(null);

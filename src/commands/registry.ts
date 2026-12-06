@@ -95,7 +95,7 @@ function isArtboardBrowseInteractive(): boolean {
   return state.appMode === 'artboard-browse' && state.canvasEntryState !== 'persisting-board';
 }
 
-const commandDefinitions: CommandDefinition[] = [
+const commandDefinitions = [
   {
     id: 'canvas.contextMenu',
     titleKey: 'commands.canvas.contextMenu',
@@ -832,13 +832,15 @@ const commandDefinitions: CommandDefinition[] = [
       toolStore.setCurrentSize(stepBrushSizeBySliderProgress(toolStore.getCurrentSize(), 1));
     },
   },
-];
+] as const satisfies readonly CommandDefinition[];
 
-const commandDefinitionsById = new Map(
+export type CommandId = (typeof commandDefinitions)[number]['id'];
+
+const commandDefinitionsById = new Map<string, CommandDefinition>(
   commandDefinitions.map((definition) => [definition.id, definition])
 );
 
-export function getCommandDefinitions(): CommandDefinition[] {
+export function getCommandDefinitions(): readonly CommandDefinition[] {
   return commandDefinitions;
 }
 

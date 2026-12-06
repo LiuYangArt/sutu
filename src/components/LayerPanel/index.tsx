@@ -787,14 +787,14 @@ export function LayerPanel(): JSX.Element {
   const contextHasLayer = contextMenu.layerId !== null;
   const canMergeContextSelection = contextSelectionCount > 1;
   const canDeleteContextSelection = contextSelectionCount > 0 && layers.length > 1;
-  const shortcutCreateLayer = useShortcutLabel('layer.create', 'N');
-  const shortcutRenameLayer = useShortcutLabel('layer.rename', 'F2');
-  const shortcutOpenCurves = useShortcutLabel('panel.curves.open', 'Ctrl+M');
-  const shortcutFreeTransform = useShortcutLabel('transform.free', 'Ctrl+T');
-  const shortcutCopyLayerImage = useShortcutLabel('edit.copyLayerImage', 'Ctrl+C');
-  const shortcutMergeSelected = useShortcutLabel('layer.mergeSelected', 'Ctrl+E');
-  const shortcutMergeAll = useShortcutLabel('layer.mergeAll', 'Ctrl+Alt+E');
-  const shortcutDelete = useShortcutLabel('layer.deleteOrClearSelection', 'Delete');
+  const shortcutCreateLayer = useShortcutLabel('layer.create');
+  const shortcutRenameLayer = useShortcutLabel('layer.rename');
+  const shortcutOpenCurves = useShortcutLabel('panel.curves.open');
+  const shortcutFreeTransform = useShortcutLabel('transform.free');
+  const shortcutCopyLayerImage = useShortcutLabel('edit.copyLayerImage');
+  const shortcutMergeSelected = useShortcutLabel('layer.mergeSelected');
+  const shortcutMergeAll = useShortcutLabel('layer.mergeAll');
+  const shortcutDelete = useShortcutLabel('layer.deleteOrClearSelection');
 
   return (
     <aside className="layer-panel">
