@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { X, Share, FolderOpen, ArrowUp } from 'lucide-react';
+import { X, Share, FolderOpen, ArrowUp, Copy } from 'lucide-react';
 import { getRuntimeAdapterKind, invoke, save, writeFile } from '@/platform/adapter';
 import { useDocumentStore } from '@/stores/document';
 import { useSettingsStore } from '@/stores/settings';
@@ -252,6 +252,64 @@ export function QuickExportPanel({ isOpen, onClose }: QuickExportPanelProps): JS
     }
   };
 
+  const copyExportedBlobToClipboard = async (pngBytes: Uint8Array): Promise<void> => {
+    try {
+      const clipboardApi = navigator.clipboard as
+        | (Clipboard & { write?: (items: ClipboardItem[]) => Promise<void> })
+        | undefined;
+      if (!clipboardApi?.write || typeof ClipboardItem === 'undefined') {
+        throw new Error('Clipboard image write is not supported');
+      }
+      const normalized = new Uint8Array(pngBytes.byteLength);
+      normalized.set(pngBytes);
+      const blob = new Blob([normalized.buffer], { type: 'image/png' });
+      await clipboardApi.write([new ClipboardItem({ 'image/png': blob })]);
+      pushToast(t('quickExport.toast.copiedImage'), { variant: 'success' });
+    } catch (error) {
+      pushToast(t('quickExport.toast.copyImageFailed', { message: getErrorMessage(error) }), {
+        variant: 'error',
+      });
+    }
+  };
+
+  const handleCopyCurrentToClipboard = async () => {
+    const maxSize = parsedMaxSize ?? documentMaxSize;
+    setIsExporting(true);
+    try {
+      const win = window as Window & {
+        __getFlattenedImage?: () => Promise<string | undefined>;
+      };
+      const flattenedDataUrl = await win.__getFlattenedImage?.();
+      if (!flattenedDataUrl) {
+        throw new Error(t('quickExport.error.flattenedImageUnavailable'));
+      }
+      const outputSize = resolveQuickExportOutputSize(doc.width, doc.height, maxSize);
+      const image = await loadImageFromDataUrl(flattenedDataUrl);
+      const exportCanvas = document.createElement('canvas');
+      exportCanvas.width = outputSize.width;
+      exportCanvas.height = outputSize.height;
+      const ctx = exportCanvas.getContext('2d');
+      if (!ctx) {
+        throw new Error(t('quickExport.error.canvasContextUnavailable'));
+      }
+      if (!effectiveTransparentBackground) {
+        ctx.fillStyle = resolveQuickExportBackgroundColor(backgroundPreset, backgroundColor);
+        ctx.fillRect(0, 0, outputSize.width, outputSize.height);
+      }
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(image, 0, 0, outputSize.width, outputSize.height);
+      const pngBytes = await canvasToBytes(exportCanvas, 'image/png');
+      await copyExportedBlobToClipboard(pngBytes);
+    } catch (error) {
+      pushToast(t('quickExport.toast.copyImageFailed', { message: getErrorMessage(error) }), {
+        variant: 'error',
+      });
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
   const handleExport = async () => {
     const maxSize = parsedMaxSize;
     const path = exportPath.trim();
@@ -310,6 +368,11 @@ export function QuickExportPanel({ isOpen, onClose }: QuickExportPanelProps): JS
       );
 
       await writeQuickExportFile(outputPath, bytes, isWebRuntime);
+      const pngBytesForClipboard = isWebRuntime
+        ? format === 'png'
+          ? bytes
+          : await canvasToBytes(exportCanvas, 'image/png')
+        : null;
 
       setExportPath(outputPath);
       setQuickExport({
@@ -319,7 +382,29 @@ export function QuickExportPanel({ isOpen, onClose }: QuickExportPanelProps): JS
         transparentBackground: effectiveTransparentBackground,
         backgroundPreset,
       });
-      pushToast(t('quickExport.toast.exportedTo', { path: outputPath }), { variant: 'success' });
+      pushToast(t('quickExport.toast.exportedTo', { path: outputPath }), {
+        variant: 'success',
+        action: isWebRuntime
+          ? {
+              label: t('quickExport.action.copyImage'),
+              onClick: () => {
+                if (pngBytesForClipboard) {
+                  void copyExportedBlobToClipboard(pngBytesForClipboard);
+                }
+              },
+            }
+          : {
+              label: t('quickExport.action.revealFolder'),
+              onClick: () => {
+                void invoke('reveal_in_explorer', { path: outputPath }).catch((error) => {
+                  pushToast(
+                    t('quickExport.toast.openExplorerFailed', { message: getErrorMessage(error) }),
+                    { variant: 'error' }
+                  );
+                });
+              },
+            },
+      });
     } catch (error) {
       pushToast(t('quickExport.toast.exportFailed', { message: getErrorMessage(error) }), {
         variant: 'error',
@@ -393,19 +478,29 @@ export function QuickExportPanel({ isOpen, onClose }: QuickExportPanelProps): JS
               >
                 <FolderOpen size={15} />
               </button>
-              <button
-                className="quick-export-path-btn"
-                onClick={handleReveal}
-                disabled={isWebRuntime || !isLikelyValidQuickExportPath(exportPath)}
-                type="button"
-                title={
-                  isWebRuntime
-                    ? t('quickExport.revealUnavailableOnWeb')
-                    : t('quickExport.revealInExplorer')
-                }
-              >
-                <ArrowUp size={15} />
-              </button>
+              {isWebRuntime ? (
+                <button
+                  className="quick-export-path-btn"
+                  onClick={() => void handleCopyCurrentToClipboard()}
+                  disabled={isExporting}
+                  type="button"
+                  title={t('quickExport.action.copyImage')}
+                  aria-label={t('quickExport.action.copyImage')}
+                >
+                  <Copy size={15} />
+                </button>
+              ) : (
+                <button
+                  className="quick-export-path-btn"
+                  onClick={handleReveal}
+                  disabled={!isLikelyValidQuickExportPath(exportPath)}
+                  type="button"
+                  title={t('quickExport.revealInExplorer')}
+                  aria-label={t('quickExport.revealInExplorer')}
+                >
+                  <ArrowUp size={15} />
+                </button>
+              )}
             </div>
           </div>
 

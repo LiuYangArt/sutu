@@ -1,6 +1,7 @@
 import { Suspense, lazy } from 'react';
 import type { DocumentKind, ResizeCanvasOptions } from '@/stores/document';
 import type { NewFileCreateValues } from './NewFilePanel';
+import type { CanvasSizePrefill } from './CanvasSizePanel/CanvasSizePanel';
 
 const DebugPanel = lazy(() => import('./DebugPanel'));
 const PatternLibraryPanel = lazy(async () => {
@@ -34,6 +35,7 @@ interface AppDeferredPanelsProps {
   showBrushLibrary: boolean;
   setShowBrushLibrary: (value: boolean | ((previous: boolean) => boolean)) => void;
   showCanvasSizePanel: boolean;
+  canvasSizePrefill?: CanvasSizePrefill | null;
   setShowCanvasSizePanel: (value: boolean | ((previous: boolean) => boolean)) => void;
   showQuickExportPanel: boolean;
   setShowQuickExportPanel: (value: boolean | ((previous: boolean) => boolean)) => void;
@@ -62,6 +64,7 @@ export function AppDeferredPanels({
   showBrushLibrary,
   setShowBrushLibrary,
   showCanvasSizePanel,
+  canvasSizePrefill,
   setShowCanvasSizePanel,
   showQuickExportPanel,
   setShowQuickExportPanel,
@@ -102,6 +105,7 @@ export function AppDeferredPanels({
         <Suspense fallback={null}>
           <CanvasSizePanel
             isOpen={showCanvasSizePanel}
+            prefill={canvasSizePrefill}
             onClose={() => setShowCanvasSizePanel(false)}
             onApply={(options) => {
               resizeCanvas(options);

@@ -1,6 +1,7 @@
 import { Suspense, type ReactNode } from 'react';
 import type { DocumentKind, ResizeCanvasOptions } from '@/stores/document';
 import type { NewFileCreateValues } from '@/components/NewFilePanel';
+import type { CanvasSizePrefill } from '@/components/CanvasSizePanel/CanvasSizePanel';
 import {
   LazyAppDeferredPanels,
   LazyCommandPalette,
@@ -16,6 +17,7 @@ interface AppOverlaysProps {
   showBrushLibrary: boolean;
   setShowBrushLibrary: (value: boolean | ((previous: boolean) => boolean)) => void;
   showCanvasSizePanel: boolean;
+  canvasSizePrefill?: CanvasSizePrefill | null;
   setShowCanvasSizePanel: (value: boolean | ((previous: boolean) => boolean)) => void;
   showQuickExportPanel: boolean;
   setShowQuickExportPanel: (value: boolean | ((previous: boolean) => boolean)) => void;

@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { recordRecentBrushPresetId } from '@/utils/recentBrushPresets';
 import { getRuntimeAdapterKind, invoke } from '@/platform/adapter';
 import { useToolStore } from '@/stores/tool';
 import { prewarmBrushTextures } from '@/utils/brushLoader';
@@ -812,6 +813,7 @@ export const useBrushLibraryStore = create<BrushLibraryState>((set, get) => {
       }
 
       applyPresetToToolStore(preset, tips);
+      recordRecentBrushPresetId(id);
       const nextSelection = setSelectedPresetIdForTool(get().selectedPresetByTool, tool, id);
       commitSelection(nextSelection);
     },

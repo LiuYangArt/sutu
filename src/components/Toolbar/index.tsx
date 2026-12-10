@@ -5,7 +5,7 @@ import {
   ZoomOut,
   ImageUpscale,
   Share,
-  Banana,
+  Sparkles,
   CornerUpLeft,
   Globe2,
 } from 'lucide-react';
@@ -18,6 +18,7 @@ import { useDocumentStore } from '@/stores/document';
 import { useToastStore } from '@/stores/toast';
 import { useI18n } from '@/i18n';
 import { useShortcutLabel } from '@/shortcuts/store';
+import { formatHistoryEntryLabel } from '@/components/HistoryPanel/historyTimeline';
 import { AppMenu } from './AppMenu';
 import { BrushToolbar } from './BrushToolbar';
 import { FanBrushToolbar } from './FanBrushToolbar';
@@ -58,8 +59,21 @@ export function Toolbar(): JSX.Element {
     toggleSkysphereViewMode,
   } = useViewportStore();
 
-  const { canUndo, canRedo } = useHistoryStore();
+  const { canUndo, canRedo, undoStack, redoStack } = useHistoryStore();
   const quickExportShortcut = useShortcutLabel('file.quickExport');
+  const undoShortcut = useShortcutLabel('edit.undo');
+  const redoShortcut = useShortcutLabel('edit.redo');
+
+  const topUndoEntry = undoStack[undoStack.length - 1];
+  const topRedoEntry = redoStack[redoStack.length - 1];
+  const undoTitleBase = topUndoEntry
+    ? t('toolbar.undoAction', { action: formatHistoryEntryLabel(topUndoEntry) })
+    : t('toolbar.undo');
+  const redoTitleBase = topRedoEntry
+    ? t('toolbar.redoAction', { action: formatHistoryEntryLabel(topRedoEntry) })
+    : t('toolbar.redo');
+  const undoTitle = undoShortcut ? `${undoTitleBase} (${undoShortcut})` : undoTitleBase;
+  const redoTitle = redoShortcut ? `${redoTitleBase} (${redoShortcut})` : redoTitleBase;
 
   const zoomPercent = Math.round(scale * 100);
 
@@ -89,7 +103,29 @@ export function Toolbar(): JSX.Element {
 
   const handleEnterSkysphereMode = () => {
     if (documentWidth !== documentHeight * SKYSPHERE_ASPECT_WIDTH) {
-      pushToast(t('toolbar.skysphereEnter.requires2to1'), { variant: 'error' });
+      const targetHeight = Math.max(1, documentHeight);
+      const targetWidth = targetHeight * SKYSPHERE_ASPECT_WIDTH;
+      pushToast(t('toolbar.skysphereEnter.requires2to1'), {
+        variant: 'error',
+        durationMs: 6000,
+        action: {
+          label: t('toolbar.skysphereEnter.resizeTo2to1'),
+          onClick: () => {
+            const win = window as Window & {
+              __openCanvasSizePanel?: (prefill?: {
+                width: number;
+                height: number;
+                keepAspectRatio?: boolean;
+              }) => void;
+            };
+            win.__openCanvasSizePanel?.({
+              width: targetWidth,
+              height: targetHeight,
+              keepAspectRatio: false,
+            });
+          },
+        },
+      });
       return;
     }
     setDocumentKind('skysphere');
@@ -154,7 +190,7 @@ export function Toolbar(): JSX.Element {
           </button>
         )}
         <button onClick={handleOpenAiGeneratorPanel} title={t('toolbar.aiGenerator')}>
-          <Banana {...ICON_PROPS} />
+          <Sparkles {...ICON_PROPS} />
         </button>
       </div>
 
@@ -179,7 +215,8 @@ export function Toolbar(): JSX.Element {
           data-testid="undo-btn"
           disabled={!canUndo()}
           onClick={handleUndo}
-          title={t('toolbar.undo')}
+          title={undoTitle}
+          aria-label={undoTitle}
         >
           <Undo2 {...ICON_PROPS} />
         </button>
@@ -187,7 +224,8 @@ export function Toolbar(): JSX.Element {
           data-testid="redo-btn"
           disabled={!canRedo()}
           onClick={handleRedo}
-          title={t('toolbar.redo')}
+          title={redoTitle}
+          aria-label={redoTitle}
         >
           <Redo2 {...ICON_PROPS} />
         </button>

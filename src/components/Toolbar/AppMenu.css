@@ -4,6 +4,7 @@
 }
 
 .menu-btn {
+  position: relative;
   width: 32px;
   height: 32px;
   padding: 0;
@@ -25,6 +26,26 @@
 
 .menu-btn:hover {
   background: var(--surface-hover);
+}
+
+.menu-unsaved-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: var(--warning);
+  pointer-events: none;
+}
+
+.menu-item.active {
+  color: var(--primary);
+}
+
+.menu-item-check {
+  color: var(--primary);
+  flex-shrink: 0;
 }
 
 .menu-dropdown {

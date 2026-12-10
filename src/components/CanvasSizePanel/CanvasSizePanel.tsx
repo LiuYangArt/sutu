@@ -52,14 +52,22 @@ function resolveExtensionColor(preset: ExtensionPreset, backgroundColor: string)
   }
 }
 
+export interface CanvasSizePrefill {
+  width: number;
+  height: number;
+  keepAspectRatio?: boolean;
+}
+
 interface CanvasSizePanelProps {
   isOpen: boolean;
+  prefill?: CanvasSizePrefill | null;
   onClose: () => void;
   onApply: (options: ResizeCanvasOptions) => void;
 }
 
 export function CanvasSizePanel({
   isOpen,
+  prefill,
   onClose,
   onApply,
 }: CanvasSizePanelProps): JSX.Element | null {
@@ -85,16 +93,18 @@ export function CanvasSizePanel({
 
   useEffect(() => {
     if (!isOpen) return;
-    setNewWidth(String(currentWidth));
-    setNewHeight(String(currentHeight));
-    setKeepAspectRatio(true);
+    const initWidth = prefill?.width ?? currentWidth;
+    const initHeight = prefill?.height ?? currentHeight;
+    setNewWidth(String(initWidth));
+    setNewHeight(String(initHeight));
+    setKeepAspectRatio(prefill?.keepAspectRatio ?? true);
     setScaleContent(false);
     setAnchor('center');
     setExtensionPreset('transparent');
     setResampleMode('bicubic');
     aspectRatioRef.current = currentWidth / currentHeight;
     lastEditedRef.current = 'width';
-  }, [isOpen, currentWidth, currentHeight]);
+  }, [isOpen, currentWidth, currentHeight, prefill]);
 
   const parsedSize = useMemo(() => {
     return {

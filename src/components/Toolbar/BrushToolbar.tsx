@@ -1,4 +1,4 @@
-import { Eye, Paintbrush, Ruler, SlidersHorizontal, Waves } from 'lucide-react';
+import { Eye, Paintbrush, PenTool, Ruler, SlidersHorizontal, Waves } from 'lucide-react';
 import { useNonLinearSlider } from '@/hooks/useNonLinearSlider';
 import { useStableRangeInput } from '@/hooks/useStableRangeInput';
 import { useDocumentStore } from '@/stores/document';
@@ -54,11 +54,14 @@ function PressureToggle({
 }) {
   return (
     <button
+      type="button"
       className={`pressure-toggle ${enabled ? 'active' : ''}`}
       onClick={onToggle}
       title={title}
+      aria-label={title}
+      aria-pressed={enabled}
     >
-      P
+      <PenTool size={11} strokeWidth={2} />
     </button>
   );
 }

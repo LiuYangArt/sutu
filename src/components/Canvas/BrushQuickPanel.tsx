@@ -1,5 +1,15 @@
-import { useEffect, useMemo, useRef, useState, useCallback, useLayoutEffect } from 'react';
-import { ChevronDown, ChevronRight, Search } from 'lucide-react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useCallback,
+  useLayoutEffect,
+  useSyncExternalStore,
+} from 'react';
+import { ChevronDown, ChevronRight, Search, X } from 'lucide-react';
+import { useI18n } from '@/i18n';
+import { getRecentBrushPresetIds, subscribeRecentBrushPresetIds } from '@/utils/recentBrushPresets';
 import { useToolStore } from '@/stores/tool';
 import {
   useBrushLibraryStore,
@@ -68,7 +78,8 @@ const PANEL_SCROLLABLE_SELECTOR = '.brush-quick-library';
 function groupPresets(
   presets: BrushLibraryPreset[],
   groups: BrushLibraryGroup[],
-  searchQuery: string
+  searchQuery: string,
+  ungroupedLabel: string
 ): GroupedBrushPresets[] {
   const query = searchQuery.trim().toLowerCase();
   const filtered =
@@ -100,7 +111,7 @@ function groupPresets(
   const ungrouped = filtered.filter((preset) => !groupedIds.has(preset.id));
   if (ungrouped.length > 0) {
     grouped.push({
-      name: 'Ungrouped',
+      name: ungroupedLabel,
       presets: ungrouped,
     });
   }
@@ -249,6 +260,7 @@ export function BrushQuickPanel({
   onRequestClose,
   onHoveringChange,
 }: BrushQuickPanelProps): JSX.Element | null {
+  const { t } = useI18n();
   const panelRef = useRef<HTMLDivElement>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
@@ -274,9 +286,24 @@ export function BrushQuickPanel({
   const applyPresetById = useBrushLibraryStore((state) => state.applyPresetById);
   const clearError = useBrushLibraryStore((state) => state.clearError);
 
+  const recentPresetIds = useSyncExternalStore(
+    subscribeRecentBrushPresetIds,
+    getRecentBrushPresetIds,
+    getRecentBrushPresetIds
+  );
+
+  const recentPresets = useMemo(() => {
+    if (searchQuery.trim().length > 0 || recentPresetIds.length === 0) return [];
+    const presetMap = new Map(presets.map((preset) => [preset.id, preset]));
+    return recentPresetIds
+      .map((id) => presetMap.get(id))
+      .filter((preset): preset is BrushLibraryPreset => Boolean(preset));
+  }, [presets, recentPresetIds, searchQuery]);
+
+  const ungroupedLabel = t('brushQuickPanel.ungrouped');
   const groupedPresets = useMemo(
-    () => groupPresets(presets, groups, searchQuery),
-    [presets, groups, searchQuery]
+    () => groupPresets(presets, groups, searchQuery, ungroupedLabel),
+    [presets, groups, searchQuery, ungroupedLabel]
   );
 
   const updatePanelLayout = useCallback((nextSize: PanelSize, viewport: ViewportSize): void => {
@@ -520,7 +547,7 @@ export function BrushQuickPanel({
         <div className="brush-quick-top">
           <section className="brush-quick-size-card">
             <SliderRow
-              label="Size"
+              label={t('brushQuickPanel.size')}
               value={currentSize}
               min={1}
               max={1000}
@@ -537,14 +564,22 @@ export function BrushQuickPanel({
             type="text"
             value={searchQuery}
             onChange={(event) => setSearchQuery(event.target.value)}
-            placeholder="Search brushes..."
+            placeholder={t('brushQuickPanel.searchPlaceholder')}
+            aria-label={t('brushQuickPanel.searchPlaceholder')}
           />
         </div>
 
         {error && (
           <div className="brush-quick-error">
             <span>{error}</span>
-            <button onClick={clearError}>x</button>
+            <button
+              type="button"
+              onClick={clearError}
+              title={t('common.close')}
+              aria-label={t('common.close')}
+            >
+              <X size={13} />
+            </button>
           </div>
         )}
 
@@ -554,51 +589,92 @@ export function BrushQuickPanel({
           {...brushLibraryScroll.events}
         >
           {isLoading ? (
-            <div className="brush-quick-empty">Loading brush library...</div>
+            <div className="brush-quick-empty">{t('brushQuickPanel.loading')}</div>
           ) : groupedPresets.length === 0 ? (
-            <div className="brush-quick-empty">No brushes matched the search.</div>
+            <div className="brush-quick-empty">{t('brushQuickPanel.empty')}</div>
           ) : (
-            groupedPresets.map((group) => {
-              const isCollapsed = collapsedGroups.has(group.name);
-              return (
-                <div key={group.name} className="brush-quick-group">
+            <>
+              {recentPresets.length > 0 && (
+                <div className="brush-quick-group">
                   <div className="brush-quick-group-title">
                     <div className="brush-quick-group-title-main">
-                      <span className="brush-quick-group-name">{group.name}</span>
-                      <span className="brush-quick-group-count">{group.presets.length}</span>
+                      <span className="brush-quick-group-name">{t('brushQuickPanel.recent')}</span>
+                      <span className="brush-quick-group-count">{recentPresets.length}</span>
                     </div>
-                    <button
-                      className="brush-quick-group-toggle-btn"
-                      onClick={() => toggleGroupCollapsed(group.name)}
-                      title={isCollapsed ? 'Expand group' : 'Collapse group'}
-                      aria-label={`${isCollapsed ? 'Expand' : 'Collapse'} group ${group.name}`}
-                    >
-                      {isCollapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
-                    </button>
                   </div>
-
-                  {!isCollapsed && (
-                    <div className="brush-quick-grid">
-                      {group.presets.map((preset) => (
-                        <button
-                          key={preset.id}
-                          aria-label={preset.name}
-                          className={`brush-quick-grid-item ${selectedPresetId === preset.id ? 'selected' : ''}`}
-                          onClick={() => applyPresetById(preset.id)}
-                          title={preset.name}
-                        >
-                          <BrushPresetThumbnail
-                            preset={preset}
-                            size={30}
-                            className="brush-quick-thumb"
-                          />
-                        </button>
-                      ))}
-                    </div>
-                  )}
+                  <div className="brush-quick-grid">
+                    {recentPresets.map((preset) => (
+                      <button
+                        key={`recent-${preset.id}`}
+                        type="button"
+                        aria-label={preset.name}
+                        className={`brush-quick-grid-item ${selectedPresetId === preset.id ? 'selected' : ''}`}
+                        onClick={() => applyPresetById(preset.id)}
+                        title={preset.name}
+                      >
+                        <BrushPresetThumbnail
+                          preset={preset}
+                          size={30}
+                          className="brush-quick-thumb"
+                        />
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              );
-            })
+              )}
+              {groupedPresets.map((group) => {
+                const isCollapsed = collapsedGroups.has(group.name);
+                return (
+                  <div key={group.name} className="brush-quick-group">
+                    <div className="brush-quick-group-title">
+                      <div className="brush-quick-group-title-main">
+                        <span className="brush-quick-group-name">{group.name}</span>
+                        <span className="brush-quick-group-count">{group.presets.length}</span>
+                      </div>
+                      <button
+                        type="button"
+                        className="brush-quick-group-toggle-btn"
+                        onClick={() => toggleGroupCollapsed(group.name)}
+                        title={
+                          isCollapsed
+                            ? t('brushLibrary.expandGroup')
+                            : t('brushLibrary.collapseGroup')
+                        }
+                        aria-label={t('brushLibrary.toggleGroupAria', {
+                          action: isCollapsed
+                            ? t('brushLibrary.expand')
+                            : t('brushLibrary.collapse'),
+                          groupName: group.name,
+                        })}
+                      >
+                        {isCollapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+                      </button>
+                    </div>
+
+                    {!isCollapsed && (
+                      <div className="brush-quick-grid">
+                        {group.presets.map((preset) => (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            aria-label={preset.name}
+                            className={`brush-quick-grid-item ${selectedPresetId === preset.id ? 'selected' : ''}`}
+                            onClick={() => applyPresetById(preset.id)}
+                            title={preset.name}
+                          >
+                            <BrushPresetThumbnail
+                              preset={preset}
+                              size={30}
+                              className="brush-quick-thumb"
+                            />
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </>
           )}
         </div>
       </div>

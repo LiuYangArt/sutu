@@ -10,6 +10,7 @@ import {
   LogOut,
   Info,
   ChevronRight,
+  Check,
   Paintbrush,
   Grid3x3,
   Share,
@@ -233,8 +234,21 @@ export function AppMenu(): JSX.Element {
 
   return (
     <div className="app-menu" ref={menuRef}>
-      <button className="menu-btn" onClick={handleToggleMenu} title={t('toolbar.menu.title')}>
+      <button
+        type="button"
+        className="menu-btn"
+        onClick={handleToggleMenu}
+        title={t('toolbar.menu.title')}
+        aria-label={showUnsavedIndicator ? t('toolbar.menu.titleUnsaved') : t('toolbar.menu.title')}
+      >
         <Menu size={20} strokeWidth={1.5} />
+        {showUnsavedIndicator && (
+          <span
+            className="menu-unsaved-dot"
+            title={t('toolbar.menu.titleUnsaved')}
+            aria-hidden="true"
+          />
+        )}
       </button>
 
       {isOpen && (
@@ -376,18 +390,39 @@ export function AppMenu(): JSX.Element {
 
             {activeSubmenu === 'panels' && (
               <div className="submenu">
-                <button className="menu-item" onClick={handleToggleBrushPanel}>
+                <button
+                  type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={Boolean(brushPanel?.isOpen)}
+                  className={`menu-item ${brushPanel?.isOpen ? 'active' : ''}`}
+                  onClick={handleToggleBrushPanel}
+                >
                   <Paintbrush size={14} />
                   <span>{t('toolbar.menu.panels.brushSettings')}</span>
+                  {brushPanel?.isOpen && <Check size={12} className="menu-item-check" />}
                   <span className="shortcut">{shortcutBrushPanel}</span>
                 </button>
-                <button className="menu-item" onClick={handleToggleGradientPanel}>
+                <button
+                  type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={Boolean(gradientPanel?.isOpen)}
+                  className={`menu-item ${gradientPanel?.isOpen ? 'active' : ''}`}
+                  onClick={handleToggleGradientPanel}
+                >
                   <GradientToolIcon size={14} strokeWidth={1.5} />
                   <span>{t('toolbar.menu.panels.gradientEditor')}</span>
+                  {gradientPanel?.isOpen && <Check size={12} className="menu-item-check" />}
                 </button>
-                <button className="menu-item" onClick={handleToggleHistoryPanel}>
+                <button
+                  type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={Boolean(historyPanel?.isOpen)}
+                  className={`menu-item ${historyPanel?.isOpen ? 'active' : ''}`}
+                  onClick={handleToggleHistoryPanel}
+                >
                   <Undo2 size={14} />
                   <span>{t('toolbar.menu.panels.history')}</span>
+                  {historyPanel?.isOpen && <Check size={12} className="menu-item-check" />}
                   <span className="shortcut">{shortcutHistoryPanel}</span>
                 </button>
                 <button

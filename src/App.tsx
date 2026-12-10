@@ -2,6 +2,7 @@ import { Suspense, useEffect, useState, useRef, useCallback } from 'react';
 import { getCurrentWindow, isTauriRuntime } from '@/platform/adapter';
 import { ArtboardWorkspace } from './components/Artboard/ArtboardWorkspace';
 import type { NewFileCreateValues } from './components/NewFilePanel';
+import type { CanvasSizePrefill } from './components/CanvasSizePanel/CanvasSizePanel';
 import { useDocumentStore, type ResizeCanvasOptions } from './stores/document';
 import type { DocumentKind } from '@/platform/formats/types';
 import { useSelectionStore } from './stores/selection';
@@ -59,7 +60,7 @@ declare global {
     __openBrushLibrary?: () => void;
     __toggleBrushLibrary?: () => void;
     __toggleDebugPanel?: () => void;
-    __openCanvasSizePanel?: () => void;
+    __openCanvasSizePanel?: (prefill?: CanvasSizePrefill) => void;
     __openQuickExportPanel?: () => void;
     __requestNewFile?: (mode?: DocumentKind) => void;
     __requestAppExit?: () => void;
@@ -106,6 +107,7 @@ function App() {
   const [showPatternLibrary, setShowPatternLibrary] = useState(false);
   const [showBrushLibrary, setShowBrushLibrary] = useState(false);
   const [showCanvasSizePanel, setShowCanvasSizePanel] = useState(false);
+  const [canvasSizePrefill, setCanvasSizePrefill] = useState<CanvasSizePrefill | null>(null);
   const [showQuickExportPanel, setShowQuickExportPanel] = useState(false);
   const [showNewFilePanel, setShowNewFilePanel] = useState(false);
   const [pendingNewDocumentKind, setPendingNewDocumentKind] = useState<DocumentKind>('canvas');
@@ -350,7 +352,10 @@ function App() {
   }, []);
 
   useEffect(() => {
-    window.__openCanvasSizePanel = () => setShowCanvasSizePanel(true);
+    window.__openCanvasSizePanel = (prefill) => {
+      setCanvasSizePrefill(prefill ?? null);
+      setShowCanvasSizePanel(true);
+    };
     return () => {
       delete window.__openCanvasSizePanel;
     };
@@ -1016,7 +1021,11 @@ function App() {
         showBrushLibrary={showBrushLibrary}
         setShowBrushLibrary={setShowBrushLibrary}
         showCanvasSizePanel={showCanvasSizePanel}
-        setShowCanvasSizePanel={setShowCanvasSizePanel}
+        canvasSizePrefill={canvasSizePrefill}
+        setShowCanvasSizePanel={(value) => {
+          setShowCanvasSizePanel(value);
+          if (value === false) setCanvasSizePrefill(null);
+        }}
         showQuickExportPanel={showQuickExportPanel}
         setShowQuickExportPanel={setShowQuickExportPanel}
         showUnsavedChangesDialog={showUnsavedChangesDialog}
