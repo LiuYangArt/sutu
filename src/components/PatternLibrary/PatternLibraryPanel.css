@@ -297,3 +297,32 @@
   color: var(--text-primary);
   outline: none;
 }
+
+.pattern-library-error-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.pattern-library-error-retry {
+  padding: 2px 8px;
+  border: 1px solid var(--danger);
+  border-radius: var(--radius-sm);
+  font-size: 11px;
+}
+
+.pattern-library-skeleton-grid {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.pattern-library-skeleton-card {
+  height: 96px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border-subtle);
+}

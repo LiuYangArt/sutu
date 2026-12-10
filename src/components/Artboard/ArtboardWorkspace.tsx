@@ -982,6 +982,27 @@ export function ArtboardWorkspace({ onRequestCreateCanvas }: ArtboardWorkspacePr
           ))}
         </div>
 
+        {board.items.length === 0 && !inlineEditActive ? (
+          <div className="artboard-empty-guide">
+            <div className="artboard-empty-guide__card mica-panel">
+              <h3>{t('artboard.emptyCanvasTitle')}</h3>
+              <p>{t('artboard.emptyCanvasHint')}</p>
+              <button
+                type="button"
+                className="tool-option-btn tool-option-btn--with-icon artboard-empty-guide__cta"
+                onClick={handleCreateCanvas}
+                disabled={canvasEntryBlocked}
+              >
+                <Plus size={16} />
+                <span>{t('artboard.toolbar.newCanvas')}</span>
+                {shortcutNewCanvas && (
+                  <kbd className="artboard-toolbar__kbd">{shortcutNewCanvas}</kbd>
+                )}
+              </button>
+            </div>
+          </div>
+        ) : null}
+
         <div className="artboard-label-layer" aria-hidden="true">
           {itemRenderStates.map((itemState) => (
             <div

@@ -548,6 +548,14 @@ export function NewFilePanel({
             </div>
           </div>
 
+          {!canCreate && (
+            <div className="new-file-validation" role="alert">
+              {parsedWidth === null || parsedHeight === null
+                ? t('newFile.validation.invalidSize')
+                : t('newFile.validation.skyspherePresetOnly')}
+            </div>
+          )}
+
           <div className="new-file-actions">
             <button className="new-file-btn" onClick={onClose} type="button">
               {t('common.cancel')}

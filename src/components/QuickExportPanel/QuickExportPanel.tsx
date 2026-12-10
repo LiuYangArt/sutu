@@ -466,6 +466,7 @@ export function QuickExportPanel({ isOpen, onClose }: QuickExportPanelProps): JS
                 className="quick-export-path-input"
                 aria-label={t('quickExport.aria.exportPath')}
                 value={exportPath}
+                title={exportPath || undefined}
                 onChange={(e) => setExportPath(e.target.value)}
                 onBlur={handlePathBlur}
                 placeholder={t('quickExport.selectExportPathPlaceholder')}
@@ -572,6 +573,16 @@ export function QuickExportPanel({ isOpen, onClose }: QuickExportPanelProps): JS
               <option value="current-bg">{t('quickExport.background.currentBackground')}</option>
             </select>
           </div>
+          {!isLikelyValidQuickExportPath(exportPath) && (
+            <div className="quick-export-validation" role="alert">
+              {t('quickExport.validation.pathRequired')}
+            </div>
+          )}
+          {parsedMaxSize === null && (
+            <div className="quick-export-validation" role="alert">
+              {t('quickExport.validation.invalidMaxSize')}
+            </div>
+          )}
         </div>
       </div>
     </div>

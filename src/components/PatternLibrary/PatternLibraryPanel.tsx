@@ -237,9 +237,28 @@ export function PatternLibraryPanel({
 
         {/* Error message */}
         {error && (
-          <div className="pattern-library-error">
+          <div className="pattern-library-error" role="alert">
             <span>{error}</span>
-            <button onClick={clearError}>×</button>
+            <div className="pattern-library-error-actions">
+              <button
+                type="button"
+                className="pattern-library-error-retry"
+                onClick={() => {
+                  clearError();
+                  void loadPatterns();
+                }}
+              >
+                {t('common.retry')}
+              </button>
+              <button
+                type="button"
+                onClick={clearError}
+                title={t('common.close')}
+                aria-label={t('common.close')}
+              >
+                <X size={14} />
+              </button>
+            </div>
           </div>
         )}
 
@@ -250,17 +269,38 @@ export function PatternLibraryPanel({
           {...contentScroll.events}
         >
           {isLoading ? (
-            <div className="pattern-library-loading">{t('patternLibrary.loading')}</div>
-          ) : groupedPatterns.length === 0 ? (
-            <div className="pattern-library-empty">
-              <FolderPlus size={48} strokeWidth={1} />
-              <h3>{t('patternLibrary.noPatterns')}</h3>
-              <p>{t('patternLibrary.importHint')}</p>
-              <button className="pattern-library-btn primary" onClick={handleImport}>
-                <Upload size={14} />
-                {t('patternLibrary.importPatterns')}
-              </button>
+            <div className="pattern-library-loading" aria-busy="true">
+              <div className="pattern-library-skeleton-grid" aria-hidden="true">
+                {Array.from({ length: 8 }).map((_, idx) => (
+                  <div key={idx} className="pattern-library-skeleton-card" />
+                ))}
+              </div>
+              <span>{t('patternLibrary.loading')}</span>
             </div>
+          ) : groupedPatterns.length === 0 ? (
+            searchQuery.trim().length > 0 && patternCount > 0 ? (
+              <div className="pattern-library-empty">
+                <Search size={40} strokeWidth={1.25} />
+                <h3>{t('patternLibrary.noSearchResults', { query: searchQuery.trim() })}</h3>
+                <button
+                  type="button"
+                  className="pattern-library-btn"
+                  onClick={() => setSearchQuery('')}
+                >
+                  {t('patternLibrary.clearSearch')}
+                </button>
+              </div>
+            ) : (
+              <div className="pattern-library-empty">
+                <FolderPlus size={48} strokeWidth={1} />
+                <h3>{t('patternLibrary.noPatterns')}</h3>
+                <p>{t('patternLibrary.importHint')}</p>
+                <button className="pattern-library-btn primary" onClick={handleImport}>
+                  <Upload size={14} />
+                  {t('patternLibrary.importPatterns')}
+                </button>
+              </div>
+            )
           ) : (
             groupedPatterns.map((group) => (
               <div key={group.name} className="pattern-group">

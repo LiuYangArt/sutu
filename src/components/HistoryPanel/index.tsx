@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
+import { History } from 'lucide-react';
 import { useHistoryStore, type HistoryEntry } from '@/stores/history';
 import {
   buildHistoryTimeline,
@@ -66,7 +67,13 @@ export function HistoryPanel(): JSX.Element {
   );
 
   if (entries.length === 0) {
-    return <div className="history-panel__empty">{t('historyPanel.empty')}</div>;
+    return (
+      <div className="history-panel__empty">
+        <History size={28} strokeWidth={1.3} aria-hidden="true" />
+        <div className="history-panel__empty-title">{t('historyPanel.empty')}</div>
+        <div className="history-panel__empty-hint">{t('historyPanel.emptyHint')}</div>
+      </div>
+    );
   }
 
   return (

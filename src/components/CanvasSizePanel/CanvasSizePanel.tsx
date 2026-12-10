@@ -39,6 +39,29 @@ function getAnchorLabel(anchor: ResizeCanvasOptions['anchor']): string {
   }
 }
 
+function getAnchorTitleKey(anchor: ResizeCanvasOptions['anchor']): string {
+  switch (anchor) {
+    case 'top-left':
+      return 'canvasSize.anchor.topLeft';
+    case 'top':
+      return 'canvasSize.anchor.top';
+    case 'top-right':
+      return 'canvasSize.anchor.topRight';
+    case 'left':
+      return 'canvasSize.anchor.left';
+    case 'center':
+      return 'canvasSize.anchor.center';
+    case 'right':
+      return 'canvasSize.anchor.right';
+    case 'bottom-left':
+      return 'canvasSize.anchor.bottomLeft';
+    case 'bottom':
+      return 'canvasSize.anchor.bottom';
+    case 'bottom-right':
+      return 'canvasSize.anchor.bottomRight';
+  }
+}
+
 function resolveExtensionColor(preset: ExtensionPreset, backgroundColor: string): string {
   switch (preset) {
     case 'transparent':
@@ -299,17 +322,21 @@ export function CanvasSizePanel({
             <div className="canvas-size-section-title">{t('canvasSize.anchor')}</div>
             <fieldset className="canvas-size-anchor-fieldset" disabled={scaleContent}>
               <div className="canvas-size-anchor-grid">
-                {anchors.map((a) => (
-                  <button
-                    key={a}
-                    type="button"
-                    className={`canvas-size-anchor-btn ${a === anchor ? 'selected' : ''}`}
-                    onClick={() => setAnchor(a)}
-                    title={a}
-                  >
-                    {getAnchorLabel(a)}
-                  </button>
-                ))}
+                {anchors.map((a) => {
+                  const anchorLabel = t(getAnchorTitleKey(a));
+                  return (
+                    <button
+                      key={a}
+                      type="button"
+                      className={`canvas-size-anchor-btn ${a === anchor ? 'selected' : ''}`}
+                      onClick={() => setAnchor(a)}
+                      title={anchorLabel}
+                      aria-label={anchorLabel}
+                    >
+                      {getAnchorLabel(a)}
+                    </button>
+                  );
+                })}
               </div>
             </fieldset>
           </div>
@@ -346,6 +373,12 @@ export function CanvasSizePanel({
               </select>
             </div>
           </div>
+
+          {!canApply && (
+            <div className="canvas-size-validation" role="alert">
+              {t('canvasSize.validation.invalidSize')}
+            </div>
+          )}
 
           <div className="canvas-size-actions">
             <button className="canvas-size-btn" onClick={onClose} type="button">

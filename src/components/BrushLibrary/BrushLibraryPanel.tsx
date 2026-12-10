@@ -467,9 +467,28 @@ export function BrushLibraryPanel({ isOpen, onClose }: BrushLibraryPanelProps): 
         )}
 
         {error && (
-          <div className="brush-library-error">
+          <div className="brush-library-error" role="alert">
             <span>{error}</span>
-            <button onClick={clearError}>x</button>
+            <div className="brush-library-error-actions">
+              <button
+                type="button"
+                className="brush-library-error-retry"
+                onClick={() => {
+                  clearError();
+                  void loadLibrary();
+                }}
+              >
+                {t('common.retry')}
+              </button>
+              <button
+                type="button"
+                onClick={clearError}
+                title={t('common.close')}
+                aria-label={t('common.close')}
+              >
+                <X size={14} />
+              </button>
+            </div>
           </div>
         )}
 
@@ -479,21 +498,42 @@ export function BrushLibraryPanel({ isOpen, onClose }: BrushLibraryPanelProps): 
           {...contentScroll.events}
         >
           {isLoading ? (
-            <div className="brush-library-loading">
-              {persistenceStatus === 'restoring'
-                ? t('brushLibrary.web.loading.restore')
-                : t('brushLibrary.loading')}
+            <div className="brush-library-loading" aria-busy="true">
+              <div className="brush-library-skeleton-grid" aria-hidden="true">
+                {Array.from({ length: 8 }).map((_, idx) => (
+                  <div key={idx} className="brush-library-skeleton-card" />
+                ))}
+              </div>
+              <span>
+                {persistenceStatus === 'restoring'
+                  ? t('brushLibrary.web.loading.restore')
+                  : t('brushLibrary.loading')}
+              </span>
             </div>
           ) : groupedPresets.length === 0 ? (
-            <div className="brush-library-empty">
-              <FolderPlus size={48} strokeWidth={1} />
-              <h3>{t('brushLibrary.noBrushes')}</h3>
-              <p>{t('brushLibrary.importHint')}</p>
-              <button className="brush-library-btn primary" onClick={handleImport}>
-                <Upload size={14} />
-                {t('brushLibrary.importBrushes')}
-              </button>
-            </div>
+            searchQuery.trim().length > 0 && presetCount > 0 ? (
+              <div className="brush-library-empty">
+                <Search size={40} strokeWidth={1.25} />
+                <h3>{t('brushLibrary.noSearchResults', { query: searchQuery.trim() })}</h3>
+                <button
+                  type="button"
+                  className="brush-library-btn"
+                  onClick={() => setSearchQuery('')}
+                >
+                  {t('brushLibrary.clearSearch')}
+                </button>
+              </div>
+            ) : (
+              <div className="brush-library-empty">
+                <FolderPlus size={48} strokeWidth={1} />
+                <h3>{t('brushLibrary.noBrushes')}</h3>
+                <p>{t('brushLibrary.importHint')}</p>
+                <button className="brush-library-btn primary" onClick={handleImport}>
+                  <Upload size={14} />
+                  {t('brushLibrary.importBrushes')}
+                </button>
+              </div>
+            )
           ) : (
             groupedPresets.map((group) => {
               const isVirtualGroup = group.presets.every((preset) => preset.group !== group.name);
