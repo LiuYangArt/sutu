@@ -37,7 +37,7 @@ import {
   registerPointerClickDragAdapter,
 } from '@/commands/pointerDragAdapters';
 import { PointerShortcutGestureSession } from '@/shortcuts/pointerGestureSession';
-import { useShortcutStore } from '@/shortcuts/store';
+import { useShortcutLabel, useShortcutStore } from '@/shortcuts/store';
 import {
   finishActiveArtboardFlowAfterPaint,
   getActiveArtboardFlowId,
@@ -778,6 +778,22 @@ export function ArtboardWorkspace({ onRequestCreateCanvas }: ArtboardWorkspacePr
     [selectItem]
   );
 
+  const shortcutNewCanvas = useShortcutLabel('artboard.newCanvas');
+  const shortcutDeleteSelected = useShortcutLabel('artboard.deleteSelected');
+  const shortcutEditSelected = useShortcutLabel('artboard.editSelected');
+  const shortcutToggleSnap = useShortcutLabel('artboard.toggleSnap');
+  const shortcutToggleGrid = useShortcutLabel('artboard.toggleGrid');
+
+  const handleResetZoom = useCallback(() => {
+    if (!board) return;
+    flushTransientRuntime();
+    setViewport({
+      scale: 1,
+      offsetX: roundBoardValue(board.viewport.offsetX),
+      offsetY: roundBoardValue(board.viewport.offsetY),
+    });
+  }, [board, flushTransientRuntime, setViewport]);
+
   if (!board) {
     return <div className="artboard-empty">{t('artboard.empty')}</div>;
   }
@@ -825,27 +841,39 @@ export function ArtboardWorkspace({ onRequestCreateCanvas }: ArtboardWorkspacePr
               onClick={handleCreateCanvas}
               disabled={canvasEntryBlocked}
               title={t('artboard.toolbar.newCanvas')}
+              aria-keyshortcuts={shortcutNewCanvas || undefined}
             >
               <Plus size={16} />
               <span>{t('artboard.toolbar.newCanvas')}</span>
+              {shortcutNewCanvas && (
+                <kbd className="artboard-toolbar__kbd">{shortcutNewCanvas}</kbd>
+              )}
             </button>
             <button
               className="tool-option-btn tool-option-btn--with-icon"
               onClick={handleDeleteSelected}
               disabled={!selectedItemId || canvasEntryBlocked}
               title={t('artboard.toolbar.delete')}
+              aria-keyshortcuts={shortcutDeleteSelected || undefined}
             >
               <Trash2 size={16} />
               <span>{t('artboard.toolbar.delete')}</span>
+              {shortcutDeleteSelected && (
+                <kbd className="artboard-toolbar__kbd">{shortcutDeleteSelected}</kbd>
+              )}
             </button>
             <button
               className="tool-option-btn tool-option-btn--with-icon"
               onClick={handleEnterSelectedCanvas}
               disabled={!selectedItemId || canvasEntryBlocked}
               title={t('artboard.toolbar.editCanvas')}
+              aria-keyshortcuts={shortcutEditSelected || undefined}
             >
               <PencilLine size={16} />
               <span>{t('artboard.toolbar.editCanvas')}</span>
+              {shortcutEditSelected && (
+                <kbd className="artboard-toolbar__kbd">{shortcutEditSelected}</kbd>
+              )}
             </button>
           </div>
 
@@ -857,27 +885,42 @@ export function ArtboardWorkspace({ onRequestCreateCanvas }: ArtboardWorkspacePr
               onClick={handleToggleSnap}
               disabled={canvasEntryBlocked}
               title={t('artboard.toolbar.snap')}
+              aria-keyshortcuts={shortcutToggleSnap || undefined}
             >
               <Magnet size={16} />
               <span>{t('artboard.toolbar.snap')}</span>
+              {shortcutToggleSnap && (
+                <kbd className="artboard-toolbar__kbd">{shortcutToggleSnap}</kbd>
+              )}
             </button>
             <button
               className={`tool-option-btn tool-option-btn--with-icon ${board.gridEnabled ? 'active' : ''}`}
               onClick={handleToggleGrid}
               disabled={canvasEntryBlocked}
               title={t('artboard.toolbar.grid')}
+              aria-keyshortcuts={shortcutToggleGrid || undefined}
             >
               <Grid3x3 size={16} />
               <span>{t('artboard.toolbar.grid')}</span>
+              {shortcutToggleGrid && (
+                <kbd className="artboard-toolbar__kbd">{shortcutToggleGrid}</kbd>
+              )}
             </button>
           </div>
 
           <div className="toolbar-divider" />
 
           <div className="toolbar-section">
-            <div className="toolbar-zoom-readout artboard-toolbar__zoom">
+            <button
+              type="button"
+              className="toolbar-zoom-readout artboard-toolbar__zoom"
+              onClick={handleResetZoom}
+              disabled={canvasEntryBlocked}
+              title={t('toolbar.resetZoom')}
+              aria-label={t('toolbar.resetZoom')}
+            >
               {Math.round(renderViewport.scale * 100)}%
-            </div>
+            </button>
           </div>
         </header>
       ) : null}

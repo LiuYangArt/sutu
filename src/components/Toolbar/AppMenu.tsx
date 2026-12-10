@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import {
   Undo2,
   Menu,
@@ -14,6 +14,7 @@ import {
   Paintbrush,
   Grid3x3,
   Share,
+  Terminal,
 } from 'lucide-react';
 import { usePanelStore } from '@/stores/panel';
 import { useSettingsStore } from '@/stores/settings';
@@ -21,7 +22,7 @@ import { useFileStore } from '@/stores/file';
 import { useArtboardStore } from '@/stores/artboard';
 import { useDocumentStore } from '@/stores/document';
 import { useI18n } from '@/i18n';
-import { useShortcutLabel } from '@/shortcuts/store';
+import { useShortcutLabel, useShortcutStore } from '@/shortcuts/store';
 import { isTauriRuntime } from '@/platform/runtime';
 import type { CheckpointMenuSummary } from './WorkspaceCheckpointSubmenu';
 import { GradientToolIcon } from '@/components/common/GradientToolIcon';
@@ -43,6 +44,8 @@ export function AppMenu(): JSX.Element {
   const [workspaceCheckpoints, setWorkspaceCheckpoints] = useState<CheckpointMenuSummary[]>([]);
   const [workspaceCheckpointLoading, setWorkspaceCheckpointLoading] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const dropdownRef = useRef<HTMLDivElement>(null);
   const isDesktopRuntime = isTauriRuntime();
 
   // Floating panels shown in menu.
@@ -90,6 +93,8 @@ export function AppMenu(): JSX.Element {
   const shortcutHistoryPanel = useShortcutLabel('panel.history.toggle');
   const shortcutPatternLibrary = useShortcutLabel('panel.patternLibrary.toggle');
   const shortcutBrushLibrary = useShortcutLabel('panel.brushLibrary.toggle');
+  const shortcutCommandPalette = useShortcutLabel('palette.open');
+  const setPaletteOpen = useShortcutStore((s) => s.setPaletteOpen);
 
   // Close menu when clicking outside
   useEffect(() => {
@@ -221,6 +226,61 @@ export function AppMenu(): JSX.Element {
     win.__openQuickExportPanel?.();
   };
 
+  const handleOpenCommandPalette = () => {
+    setIsOpen(false);
+    setActiveSubmenu('none');
+    setPaletteOpen(true);
+  };
+
+  const handleMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      if (activeSubmenu !== 'none') {
+        setActiveSubmenu('none');
+        return;
+      }
+      setIsOpen(false);
+      menuButtonRef.current?.focus();
+      return;
+    }
+
+    if (
+      event.key !== 'ArrowDown' &&
+      event.key !== 'ArrowUp' &&
+      event.key !== 'Home' &&
+      event.key !== 'End'
+    ) {
+      return;
+    }
+
+    const container = dropdownRef.current;
+    if (!container) return;
+    const focusableItems = Array.from(
+      container.querySelectorAll<HTMLButtonElement>(':scope > button.menu-item:not(:disabled)')
+    );
+    if (focusableItems.length === 0) return;
+
+    event.preventDefault();
+    const currentIndex = focusableItems.findIndex((item) => item === document.activeElement);
+    if (event.key === 'Home') {
+      focusableItems[0]?.focus();
+      return;
+    }
+    if (event.key === 'End') {
+      focusableItems[focusableItems.length - 1]?.focus();
+      return;
+    }
+    const delta = event.key === 'ArrowDown' ? 1 : -1;
+    const nextIndex =
+      currentIndex < 0
+        ? delta > 0
+          ? 0
+          : focusableItems.length - 1
+        : (currentIndex + delta + focusableItems.length) % focusableItems.length;
+    focusableItems[nextIndex]?.focus();
+  };
+
   const handleToggleMenu = () => {
     setActiveSubmenu('none');
     setIsOpen((prev) => !prev);
@@ -235,9 +295,12 @@ export function AppMenu(): JSX.Element {
   return (
     <div className="app-menu" ref={menuRef}>
       <button
+        ref={menuButtonRef}
         type="button"
         className="menu-btn"
         onClick={handleToggleMenu}
+        aria-haspopup="menu"
+        aria-expanded={isOpen}
         title={t('toolbar.menu.title')}
         aria-label={showUnsavedIndicator ? t('toolbar.menu.titleUnsaved') : t('toolbar.menu.title')}
       >
@@ -252,7 +315,7 @@ export function AppMenu(): JSX.Element {
       </button>
 
       {isOpen && (
-        <div className="menu-dropdown">
+        <div ref={dropdownRef} className="menu-dropdown" role="menu" onKeyDown={handleMenuKeyDown}>
           <button className="menu-item" onClick={handleNew}>
             <FilePlus size={16} />
             <span>{t('toolbar.menu.new')}</span>
@@ -373,7 +436,13 @@ export function AppMenu(): JSX.Element {
 
           <div className="menu-divider" />
 
-          <button className="menu-item" onClick={handleOpenSettings}>
+          <button type="button" className="menu-item" onClick={handleOpenCommandPalette}>
+            <Terminal size={16} />
+            <span>{t('commands.palette.open')}</span>
+            <span className="shortcut">{shortcutCommandPalette}</span>
+          </button>
+
+          <button type="button" className="menu-item" onClick={handleOpenSettings}>
             <Settings size={16} />
             <span>{t('toolbar.menu.settings')}</span>
             <span className="shortcut">{shortcutSettings}</span>

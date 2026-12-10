@@ -867,6 +867,38 @@ export function LayerPanel(): JSX.Element {
               role="listbox"
               aria-label={t('layerPanel.blendMode')}
               onMouseLeave={clearBlendModePreview}
+              onKeyDown={(e) => {
+                if (
+                  e.key !== 'ArrowDown' &&
+                  e.key !== 'ArrowUp' &&
+                  e.key !== 'Home' &&
+                  e.key !== 'End'
+                ) {
+                  return;
+                }
+                const options = Array.from(
+                  e.currentTarget.querySelectorAll<HTMLButtonElement>('button.blend-mode-option')
+                );
+                if (options.length === 0) return;
+                e.preventDefault();
+                const currentIdx = options.findIndex((opt) => opt === document.activeElement);
+                if (e.key === 'Home') {
+                  options[0]?.focus();
+                  return;
+                }
+                if (e.key === 'End') {
+                  options[options.length - 1]?.focus();
+                  return;
+                }
+                const delta = e.key === 'ArrowDown' ? 1 : -1;
+                const nextIdx =
+                  currentIdx < 0
+                    ? delta > 0
+                      ? 0
+                      : options.length - 1
+                    : (currentIdx + delta + options.length) % options.length;
+                options[nextIdx]?.focus();
+              }}
               ref={blendDropdownScroll.containerRef}
               {...blendDropdownScroll.events}
             >

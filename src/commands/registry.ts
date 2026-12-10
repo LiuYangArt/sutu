@@ -16,6 +16,7 @@ import { getNextAutoLayerName } from '@/utils/layerName';
 
 type CommandWindow = Window & {
   __requestNewFile?: (mode?: 'canvas' | 'skysphere') => void;
+  __openCanvasSizePanel?: () => void;
   __openQuickExportPanel?: () => void;
   __togglePatternLibrary?: () => void;
   __openPatternLibrary?: () => void;
@@ -421,9 +422,65 @@ const commandDefinitions = [
     category: 'view',
     contexts: ['global'],
     visibility: 'user',
-    defaultBindings: { windows: ['F3'], mac: ['F3', 'Meta+Shift+P'] },
+    defaultBindings: { windows: ['F3', 'Ctrl+K'], mac: ['F3', 'Meta+Shift+P', 'Meta+K'] },
     run: ({ setPaletteOpen }) => {
       setPaletteOpen(true);
+    },
+  },
+  {
+    id: 'canvas.size',
+    titleKey: 'toolbar.canvasSize',
+    category: 'edit',
+    contexts: ['tool', 'global'],
+    visibility: 'user',
+    defaultBindings: { windows: [], mac: [] },
+    run: () => {
+      getCommandWindow().__openCanvasSizePanel?.();
+    },
+  },
+  {
+    id: 'panel.aiGenerator.toggle',
+    titleKey: 'toolbar.aiGenerator',
+    category: 'panel',
+    contexts: ['global'],
+    visibility: 'user',
+    defaultBindings: { windows: [], mac: [] },
+    run: () => {
+      usePanelStore.getState().togglePanel('ai-generator-panel');
+    },
+  },
+  {
+    id: 'panel.gradientEditor.toggle',
+    titleKey: 'toolbar.menu.panels.gradientEditor',
+    category: 'panel',
+    contexts: ['global'],
+    visibility: 'user',
+    defaultBindings: { windows: [], mac: [] },
+    run: () => {
+      usePanelStore.getState().togglePanel('gradient-panel');
+    },
+  },
+  {
+    id: 'view.resetZoom',
+    titleKey: 'commands.view.resetZoom',
+    category: 'view',
+    contexts: ['tool'],
+    visibility: 'user',
+    defaultBindings: { windows: ['Ctrl+0'], mac: ['Meta+0'] },
+    run: () => {
+      useViewportStore.getState().resetZoom();
+    },
+  },
+  {
+    id: 'view.skysphereToggle',
+    titleKey: 'commands.view.skysphereToggle',
+    category: 'view',
+    contexts: ['skysphere', 'canvas2d'],
+    visibility: 'user',
+    defaultBindings: { windows: [], mac: [] },
+    when: () => useDocumentStore.getState().metadata.documentKind === 'skysphere',
+    run: () => {
+      useViewportStore.getState().toggleSkysphereViewMode();
     },
   },
   {

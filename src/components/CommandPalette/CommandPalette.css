@@ -75,11 +75,48 @@
   background: var(--primary-bg);
 }
 
+.command-palette-item.is-unavailable {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.command-palette-item.is-unavailable:hover {
+  border-color: transparent;
+  background: transparent;
+}
+
+.command-palette-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
 .command-palette-title {
   font-size: 13px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.command-palette-badge {
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--primary-bg);
+  color: var(--primary);
+  font-size: 10px;
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+.command-palette-reason {
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-tertiary);
+  color: var(--text-muted);
+  font-size: 10px;
+  flex-shrink: 0;
 }
 
 .command-palette-meta {
@@ -92,6 +129,6 @@
 }
 
 .command-palette-shortcut {
-  font-family: 'Consolas', 'SFMono-Regular', Menlo, Monaco, monospace;
+  font-family: var(--font-mono);
   color: var(--text-primary);
 }
