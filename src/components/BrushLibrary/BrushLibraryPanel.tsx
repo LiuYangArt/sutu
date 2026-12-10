@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { confirm, getRuntimeAdapterKind } from '@/platform/adapter';
 import {
   ArrowRightLeft,
@@ -20,6 +20,7 @@ import {
 import { useI18n } from '@/i18n';
 import { pickAbrImportSources } from '@/utils/abrImportService';
 import { useStableScrollbarDrag } from '@/hooks/useStableScrollbarDrag';
+import { useModalDialog } from '@/hooks/useModalDialog';
 import './BrushLibraryPanel.css';
 
 interface BrushLibraryPanelProps {
@@ -30,6 +31,8 @@ interface BrushLibraryPanelProps {
 export function BrushLibraryPanel({ isOpen, onClose }: BrushLibraryPanelProps): JSX.Element | null {
   const { t } = useI18n();
   const contentScroll = useStableScrollbarDrag<HTMLDivElement>();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
   const isWebRuntime = getRuntimeAdapterKind() === 'web';
   const presetCount = useBrushLibraryStore((state) => state.presets.length);
@@ -222,6 +225,13 @@ export function BrushLibraryPanel({ isOpen, onClose }: BrushLibraryPanelProps): 
     });
   };
 
+  const { backdropProps, dialogProps } = useModalDialog({
+    isOpen,
+    onClose,
+    initialFocusRef: searchInputRef,
+    dialogRef,
+  });
+
   if (!isOpen) {
     return null;
   }
@@ -267,11 +277,25 @@ export function BrushLibraryPanel({ isOpen, onClose }: BrushLibraryPanelProps): 
   })();
 
   return (
-    <div className="brush-library-overlay">
-      <div className="brush-library-panel mica-panel" onClick={(event) => event.stopPropagation()}>
+    <div className="brush-library-overlay" role="presentation" {...backdropProps}>
+      <div
+        ref={dialogRef}
+        className="brush-library-panel mica-panel"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="brush-library-dialog-title"
+        {...dialogProps}
+        onClick={(event) => event.stopPropagation()}
+      >
         <div className="mica-panel-header brush-library-header">
-          <h2>{t('brushLibrary.title')}</h2>
-          <button className="brush-library-close-btn" onClick={onClose}>
+          <h2 id="brush-library-dialog-title">{t('brushLibrary.title')}</h2>
+          <button
+            type="button"
+            className="brush-library-close-btn"
+            onClick={onClose}
+            title={t('common.close')}
+            aria-label={t('common.close')}
+          >
             <X size={18} />
           </button>
         </div>
@@ -280,6 +304,7 @@ export function BrushLibraryPanel({ isOpen, onClose }: BrushLibraryPanelProps): 
           <div className="brush-library-search">
             <Search size={14} />
             <input
+              ref={searchInputRef}
               type="text"
               placeholder={t('brushLibrary.searchPlaceholder')}
               value={searchQuery}

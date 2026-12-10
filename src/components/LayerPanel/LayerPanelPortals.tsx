@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Copy,
@@ -10,6 +11,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useI18n } from '@/i18n';
+import { useViewportClampedPosition } from '@/hooks/useViewportClampedPosition';
 
 const CONTEXT_MENU_ESTIMATED_WIDTH = 240;
 const CONTEXT_MENU_ESTIMATED_HEIGHT = 404;
@@ -60,21 +62,6 @@ interface LayerPanelPortalsProps {
   onApplyRenameDialog: () => void;
 }
 
-function clampContextMenuPosition(x: number, y: number): { left: number; top: number } {
-  const maxLeft = Math.max(
-    CONTEXT_MENU_GUTTER,
-    window.innerWidth - CONTEXT_MENU_ESTIMATED_WIDTH - CONTEXT_MENU_GUTTER
-  );
-  const maxTop = Math.max(
-    CONTEXT_MENU_GUTTER,
-    window.innerHeight - CONTEXT_MENU_ESTIMATED_HEIGHT - CONTEXT_MENU_GUTTER
-  );
-  return {
-    left: Math.min(Math.max(x, CONTEXT_MENU_GUTTER), maxLeft),
-    top: Math.min(Math.max(y, CONTEXT_MENU_GUTTER), maxTop),
-  };
-}
-
 export function LayerPanelPortals({
   contextMenu,
   contextSelectionCount,
@@ -106,6 +93,7 @@ export function LayerPanelPortals({
   onApplyRenameDialog,
 }: LayerPanelPortalsProps): JSX.Element {
   const { t } = useI18n();
+  const contextMenuRef = useRef<HTMLDivElement | null>(null);
   const contextDeleteLabel =
     contextSelectionCount > 1
       ? t('layerPanel.contextMenu.deleteLayers', { count: contextSelectionCount })
@@ -118,13 +106,24 @@ export function LayerPanelPortals({
     renameDialog.mode === 'batch'
       ? t('layerPanel.renameDialog.baseName')
       : t('layerPanel.renameDialog.layerName');
-  const contextMenuPosition = clampContextMenuPosition(contextMenu.x, contextMenu.y);
+  const contextMenuPosition = useViewportClampedPosition(
+    contextMenuRef,
+    contextMenu.x,
+    contextMenu.y,
+    contextMenu.visible,
+    {
+      width: CONTEXT_MENU_ESTIMATED_WIDTH,
+      height: CONTEXT_MENU_ESTIMATED_HEIGHT,
+      gutter: CONTEXT_MENU_GUTTER,
+    }
+  );
 
   return (
     <>
       {contextMenu.visible &&
         createPortal(
           <div
+            ref={contextMenuRef}
             className="layer-context-menu"
             style={{
               position: 'fixed',
@@ -245,6 +244,7 @@ export function LayerPanelPortals({
                   data-testid="layer-rename-input"
                   onChange={(e) => onRenameDialogChange(e.target.value)}
                   onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                     if (e.key === 'Enter') {
                       e.preventDefault();
                       onApplyRenameDialog();

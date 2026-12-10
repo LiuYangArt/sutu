@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { X, Share, FolderOpen, ArrowUp } from 'lucide-react';
 import { getRuntimeAdapterKind, invoke, save, writeFile } from '@/platform/adapter';
 import { useDocumentStore } from '@/stores/document';
@@ -6,6 +6,7 @@ import { useSettingsStore } from '@/stores/settings';
 import { useToolStore } from '@/stores/tool';
 import { useToastStore } from '@/stores/toast';
 import { useI18n } from '@/i18n';
+import { useModalDialog } from '@/hooks/useModalDialog';
 import {
   buildDefaultQuickExportPath,
   getExtensionForQuickExportFormat,
@@ -129,6 +130,7 @@ export function QuickExportPanel({ isOpen, onClose }: QuickExportPanelProps): JS
   const [backgroundPreset, setBackgroundPreset] =
     useState<QuickExportBackgroundPreset>('current-bg');
   const [isExporting, setIsExporting] = useState(false);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -327,14 +329,36 @@ export function QuickExportPanel({ isOpen, onClose }: QuickExportPanelProps): JS
     }
   };
 
+  const { backdropProps, dialogProps } = useModalDialog({
+    isOpen,
+    onClose,
+    disabled: isExporting,
+    onSubmit: canExport ? () => void handleExport() : undefined,
+    dialogRef,
+  });
+
   if (!isOpen) return null;
 
   return (
-    <div className="quick-export-overlay">
-      <div className="quick-export-panel mica-panel" onClick={(e) => e.stopPropagation()}>
+    <div className="quick-export-overlay" role="presentation" {...backdropProps}>
+      <div
+        ref={dialogRef}
+        className="quick-export-panel mica-panel"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="quick-export-dialog-title"
+        {...dialogProps}
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="mica-panel-header quick-export-header">
-          <h2>{t('quickExport.title')}</h2>
-          <button className="quick-export-close-btn" onClick={onClose} title={t('common.close')}>
+          <h2 id="quick-export-dialog-title">{t('quickExport.title')}</h2>
+          <button
+            type="button"
+            className="quick-export-close-btn"
+            onClick={onClose}
+            title={t('common.close')}
+            aria-label={t('common.close')}
+          >
             <X size={18} />
           </button>
         </div>

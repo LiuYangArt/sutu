@@ -8,7 +8,7 @@
  * - Organize into groups
  */
 
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import { X, Upload, Trash2, Edit2, FolderPlus, Search } from 'lucide-react';
 import { open } from '@/platform/adapter';
 import { LZ4Image } from '@/components/common/LZ4Image';
@@ -20,6 +20,7 @@ import {
 } from '@/stores/pattern';
 import { useI18n } from '@/i18n';
 import { useStableScrollbarDrag } from '@/hooks/useStableScrollbarDrag';
+import { useModalDialog } from '@/hooks/useModalDialog';
 import './PatternLibraryPanel.css';
 
 interface PatternLibraryPanelProps {
@@ -36,6 +37,8 @@ export function PatternLibraryPanel({
 }: PatternLibraryPanelProps): JSX.Element | null {
   const { t } = useI18n();
   const contentScroll = useStableScrollbarDrag<HTMLDivElement>();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const patternCount = usePatternLibraryStore((s) => s.patterns.length);
   const {
     isLoading,
@@ -125,15 +128,37 @@ export function PatternLibraryPanel({
     }
   };
 
+  const { backdropProps, dialogProps } = useModalDialog({
+    isOpen,
+    onClose,
+    dismissOnEscape: editingId === null,
+    initialFocusRef: searchInputRef,
+    dialogRef,
+  });
+
   if (!isOpen) return null;
 
   return (
-    <div className="pattern-library-overlay">
-      <div className="pattern-library-panel mica-panel" onClick={(e) => e.stopPropagation()}>
+    <div className="pattern-library-overlay" role="presentation" {...backdropProps}>
+      <div
+        ref={dialogRef}
+        className="pattern-library-panel mica-panel"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="pattern-library-dialog-title"
+        {...dialogProps}
+        onClick={(e) => e.stopPropagation()}
+      >
         {/* Header */}
         <div className="mica-panel-header pattern-library-header">
-          <h2>{t('patternLibrary.title')}</h2>
-          <button className="pattern-library-close-btn" onClick={onClose}>
+          <h2 id="pattern-library-dialog-title">{t('patternLibrary.title')}</h2>
+          <button
+            type="button"
+            className="pattern-library-close-btn"
+            onClick={onClose}
+            title={t('common.close')}
+            aria-label={t('common.close')}
+          >
             <X size={18} />
           </button>
         </div>
@@ -143,6 +168,7 @@ export function PatternLibraryPanel({
           <div className="pattern-library-search">
             <Search size={14} />
             <input
+              ref={searchInputRef}
               type="text"
               placeholder={t('patternLibrary.searchPlaceholder')}
               value={searchQuery}
@@ -239,8 +265,12 @@ export function PatternLibraryPanel({
                           onChange={(e) => setEditName(e.target.value)}
                           onBlur={handleRenameSubmit}
                           onKeyDown={(e) => {
+                            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                             if (e.key === 'Enter') handleRenameSubmit();
-                            if (e.key === 'Escape') setEditingId(null);
+                            if (e.key === 'Escape') {
+                              e.stopPropagation();
+                              setEditingId(null);
+                            }
                           }}
                           autoFocus
                           onClick={(e) => e.stopPropagation()}

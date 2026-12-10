@@ -5,6 +5,7 @@ import type { PanelGeometry } from '../../../stores/panel';
 import { usePanelDrag } from './usePanelDrag';
 import { usePanelResize, ResizeDirection } from './usePanelResize';
 import React, { useCallback, useEffect, useRef } from 'react';
+import { useI18n } from '@/i18n';
 import { useStableScrollbarDrag } from '@/hooks/useStableScrollbarDrag';
 import {
   calculateNewAlignment,
@@ -54,6 +55,7 @@ export const FloatingPanel = React.memo(function FloatingPanel({
   minWidth = 200,
   minHeight = 150,
 }: FloatingPanelProps) {
+  const { t } = useI18n();
   const panel = usePanelStore((s) => s.panels[panelId]);
   const updateGeometry = usePanelStore((s) => s.updateGeometry);
   const updateAlignment = usePanelStore((s) => s.updateAlignment);
@@ -237,25 +239,32 @@ export const FloatingPanel = React.memo(function FloatingPanel({
         <div className={Style.windowControls}>
           {isMinimizable && (
             <button
+              type="button"
               className={Style.iconBtn}
               onPointerDown={stopHeaderPointerDown}
               onClick={(e) => {
                 e.stopPropagation();
                 minimizePanel(panelId);
               }}
-              title={panel.isCollapsed ? 'Expand' : 'Collapse'}
+              title={panel.isCollapsed ? t('floatingPanel.expand') : t('floatingPanel.collapse')}
+              aria-label={
+                panel.isCollapsed ? t('floatingPanel.expand') : t('floatingPanel.collapse')
+              }
             >
               {panel.isCollapsed ? <Maximize2 size={14} /> : <Minus size={14} />}
             </button>
           )}
           {isClosable && (
             <button
+              type="button"
               className={Style.iconBtn}
               onPointerDown={stopHeaderPointerDown}
               onClick={(e) => {
                 e.stopPropagation();
                 closePanel(panelId);
               }}
+              title={t('common.close')}
+              aria-label={t('common.close')}
             >
               <X size={14} />
             </button>

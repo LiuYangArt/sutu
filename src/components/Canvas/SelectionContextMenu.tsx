@@ -6,6 +6,7 @@ import { useI18n } from '@/i18n';
 import { useShortcutLabel } from '@/shortcuts/store';
 import { useSelectionStore } from '@/stores/selection';
 import { subscribeGlobalContextMenuOpened } from '@/utils/contextMenuBus';
+import { useViewportClampedPosition } from '@/hooks/useViewportClampedPosition';
 
 interface SelectionContextMenuProps {
   open: boolean;
@@ -25,6 +26,10 @@ function SelectionContextMenuContent({
 }: Omit<SelectionContextMenuProps, 'open'>): JSX.Element {
   const { t } = useI18n();
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const clampedPosition = useViewportClampedPosition(menuRef, x, y, true, {
+    width: 240,
+    height: 224,
+  });
   const shortcutFreeTransform = useShortcutLabel('transform.free');
   const shortcutSelectAll = useShortcutLabel('selection.selectAll');
   const shortcutDeselectAll = useShortcutLabel('selection.deselectAll');
@@ -68,8 +73,8 @@ function SelectionContextMenuContent({
       className="layer-context-menu"
       style={{
         position: 'fixed',
-        left: x,
-        top: y,
+        left: clampedPosition.left,
+        top: clampedPosition.top,
       }}
       onPointerDown={(event) => {
         event.stopPropagation();

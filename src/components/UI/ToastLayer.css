@@ -5,36 +5,92 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  z-index: 10000;
+  z-index: var(--z-tooltip);
   pointer-events: none;
 }
 
 .toast {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
   min-width: 220px;
-  max-width: 360px;
+  max-width: 400px;
   padding: 10px 12px;
-  background: rgba(24, 24, 26, 0.92);
-  color: #f2f2f2;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-left: 3px solid var(--toast-accent, #3b82f6);
-  border-radius: 8px;
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.35);
+  background: var(--mica-bg-solid);
+  color: var(--text-primary);
+  border: 1px solid var(--border-strong);
+  border-left: 3px solid var(--toast-accent, var(--primary));
+  border-radius: var(--radius-lg);
+  box-shadow: var(--mica-shadow-lg);
   font-size: 13px;
-  line-height: 1.3;
+  line-height: 1.35;
   letter-spacing: 0.2px;
+  pointer-events: auto;
   animation: toast-in 160ms ease-out;
 }
 
+.toast__message {
+  flex: 1;
+  min-width: 0;
+  word-break: break-word;
+}
+
+.toast__controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.toast__action {
+  padding: 3px 8px;
+  border: 1px solid var(--primary-border);
+  border-radius: var(--radius-sm);
+  background: var(--primary-bg);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.25;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.toast__action:hover {
+  background: var(--primary);
+  border-color: var(--primary-hover);
+}
+
+.toast__close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.toast__close:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
 .toast--error {
-  --toast-accent: #ef4444;
+  --toast-accent: var(--danger);
 }
 
 .toast--info {
-  --toast-accent: #3b82f6;
+  --toast-accent: var(--primary);
 }
 
 .toast--success {
-  --toast-accent: #22c55e;
+  --toast-accent: var(--success);
 }
 
 @keyframes toast-in {
@@ -45,6 +101,12 @@
   to {
     opacity: 1;
     transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast {
+    animation: none;
   }
 }
 

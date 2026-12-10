@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { useI18n } from '@/i18n';
+import { useModalDialog } from '@/hooks/useModalDialog';
 import './ConfirmUnsavedChangesDialog.css';
 
 interface ConfirmDialogAction {
@@ -57,11 +58,21 @@ export function ConfirmUnsavedChangesDialog({
 }: ConfirmUnsavedChangesDialogProps): JSX.Element | null {
   const { t } = useI18n();
   const [pendingActionIndex, setPendingActionIndex] = useState<number | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const cancelBtnRef = useRef<HTMLButtonElement | null>(null);
+  const isActionPending = pendingActionIndex !== null;
+
+  const { backdropProps, dialogProps } = useModalDialog({
+    isOpen,
+    onClose: onCancel,
+    disabled: isActionPending,
+    initialFocusRef: cancelBtnRef,
+    dialogRef,
+  });
 
   if (!isOpen) return null;
 
   const resolvedActions = actions ?? createDefaultActions({ t, onDontSave, onSave });
-  const isActionPending = pendingActionIndex !== null;
 
   async function handleAction(action: ConfirmDialogAction, index: number): Promise<void> {
     if (isActionPending) return;
@@ -74,19 +85,24 @@ export function ConfirmUnsavedChangesDialog({
   }
 
   return (
-    <div className="confirm-unsaved-overlay" role="presentation">
+    <div className="confirm-unsaved-overlay" role="presentation" {...backdropProps}>
       <div
+        ref={dialogRef}
         className="confirm-unsaved-panel mica-panel"
         role="dialog"
         aria-modal="true"
+        aria-labelledby="confirm-unsaved-title"
+        {...dialogProps}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mica-panel-header confirm-unsaved-header">
-          <h2>{title ?? t('confirmUnsaved.title')}</h2>
+          <h2 id="confirm-unsaved-title">{title ?? t('confirmUnsaved.title')}</h2>
           <button
+            type="button"
             className="confirm-unsaved-close-btn"
             onClick={onCancel}
             title={closeLabel ?? t('common.close')}
+            aria-label={closeLabel ?? t('common.close')}
             disabled={isActionPending}
           >
             <X size={18} />
@@ -98,6 +114,7 @@ export function ConfirmUnsavedChangesDialog({
 
           <div className="confirm-unsaved-actions">
             <button
+              ref={cancelBtnRef}
               className="confirm-unsaved-btn"
               onClick={onCancel}
               type="button"

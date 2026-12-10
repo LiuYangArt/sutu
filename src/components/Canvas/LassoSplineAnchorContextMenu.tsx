@@ -6,6 +6,7 @@ import {
   dispatchGlobalContextMenuOpened,
   subscribeGlobalContextMenuOpened,
 } from '@/utils/contextMenuBus';
+import { useViewportClampedPosition } from '@/hooks/useViewportClampedPosition';
 import type { SplineAnchorKind } from './splineStroke/types';
 
 interface LassoSplineAnchorContextMenuProps {
@@ -32,6 +33,10 @@ function LassoSplineAnchorContextMenuContent({
 }: Omit<LassoSplineAnchorContextMenuProps, 'open'>): JSX.Element {
   const { t } = useI18n();
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const clampedPosition = useViewportClampedPosition(menuRef, x, y, true, {
+    width: 196,
+    height: 120,
+  });
 
   useEffect(() => {
     const handleOutsidePointerDown = (event: PointerEvent): void => {
@@ -67,7 +72,7 @@ function LassoSplineAnchorContextMenuContent({
     <div
       ref={menuRef}
       className="layer-context-menu"
-      style={{ position: 'fixed', left: x, top: y }}
+      style={{ position: 'fixed', left: clampedPosition.left, top: clampedPosition.top }}
       onPointerDown={(event) => {
         event.stopPropagation();
       }}

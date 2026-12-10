@@ -8,6 +8,7 @@ import {
 } from '@/stores/settings';
 import { useToastStore } from '@/stores/toast';
 import { useI18n } from '@/i18n';
+import { useModalDialog } from '@/hooks/useModalDialog';
 import {
   buildAllSizePresets,
   findPresetMatchByDimensions,
@@ -98,6 +99,7 @@ export function NewFilePanel({
   const [orientation, setOrientation] = useState<NewFileOrientation>('landscape');
   const [customPresetName, setCustomPresetName] = useState('');
   const wasOpenRef = useRef(false);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!isOpen) {
@@ -325,14 +327,37 @@ export function NewFilePanel({
     pushToast(t('newFile.toast.customPresetDeleted'), { variant: 'info' });
   }
 
+  const { backdropProps, dialogProps } = useModalDialog({
+    isOpen,
+    onClose,
+    onSubmit: canCreate ? handleCreate : undefined,
+    dialogRef,
+  });
+
   if (!isOpen) return null;
 
   return (
-    <div className="new-file-overlay">
-      <div className="new-file-panel mica-panel" onClick={(e) => e.stopPropagation()}>
+    <div className="new-file-overlay" role="presentation" {...backdropProps}>
+      <div
+        ref={dialogRef}
+        className="new-file-panel mica-panel"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="new-file-dialog-title"
+        {...dialogProps}
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="mica-panel-header new-file-header">
-          <h2>{t(isSkysphereMode ? 'newFile.skysphere.title' : 'newFile.title')}</h2>
-          <button className="new-file-close-btn" onClick={onClose} title={t('common.close')}>
+          <h2 id="new-file-dialog-title">
+            {t(isSkysphereMode ? 'newFile.skysphere.title' : 'newFile.title')}
+          </h2>
+          <button
+            type="button"
+            className="new-file-close-btn"
+            onClick={onClose}
+            title={t('common.close')}
+            aria-label={t('common.close')}
+          >
             <X size={18} />
           </button>
         </div>
@@ -467,8 +492,16 @@ export function NewFilePanel({
                   <input
                     type="text"
                     value={customPresetName}
+                    data-modal-enter-ignore="true"
                     placeholder={t('newFile.presetNamePlaceholder')}
                     onChange={(e) => setCustomPresetName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleSavePreset();
+                      }
+                    }}
                   />
                   <button type="button" className="new-file-btn" onClick={handleSavePreset}>
                     {t('newFile.savePreset')}

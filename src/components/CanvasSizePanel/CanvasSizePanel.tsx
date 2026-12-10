@@ -3,6 +3,7 @@ import { X, Link2, Unlink2 } from 'lucide-react';
 import { useDocumentStore, type ResizeCanvasOptions } from '@/stores/document';
 import { useToolStore } from '@/stores/tool';
 import { useI18n } from '@/i18n';
+import { useModalDialog } from '@/hooks/useModalDialog';
 import './CanvasSizePanel.css';
 
 type ExtensionPreset = 'transparent' | 'white' | 'black' | 'current-bg';
@@ -79,6 +80,8 @@ export function CanvasSizePanel({
 
   const aspectRatioRef = useRef(currentWidth / currentHeight);
   const lastEditedRef = useRef<LastEditedField>('width');
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const widthInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -167,6 +170,14 @@ export function CanvasSizePanel({
     onApply(options);
   };
 
+  const { backdropProps, dialogProps } = useModalDialog({
+    isOpen,
+    onClose,
+    onSubmit: canApply ? handleApply : undefined,
+    initialFocusRef: widthInputRef,
+    dialogRef,
+  });
+
   if (!isOpen) return null;
 
   const anchors: ResizeCanvasOptions['anchor'][] = [
@@ -182,11 +193,25 @@ export function CanvasSizePanel({
   ];
 
   return (
-    <div className="canvas-size-overlay">
-      <div className="canvas-size-panel mica-panel" onClick={(e) => e.stopPropagation()}>
+    <div className="canvas-size-overlay" role="presentation" {...backdropProps}>
+      <div
+        ref={dialogRef}
+        className="canvas-size-panel mica-panel"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="canvas-size-dialog-title"
+        {...dialogProps}
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="mica-panel-header canvas-size-header">
-          <h2>{t('canvasSize.title')}</h2>
-          <button className="canvas-size-close-btn" onClick={onClose} title={t('common.close')}>
+          <h2 id="canvas-size-dialog-title">{t('canvasSize.title')}</h2>
+          <button
+            type="button"
+            className="canvas-size-close-btn"
+            onClick={onClose}
+            title={t('common.close')}
+            aria-label={t('common.close')}
+          >
             <X size={18} />
           </button>
         </div>
@@ -203,6 +228,7 @@ export function CanvasSizePanel({
             <div className="canvas-size-field">
               <label>{t('canvasSize.width')}</label>
               <input
+                ref={widthInputRef}
                 type="number"
                 min={1}
                 step={1}
