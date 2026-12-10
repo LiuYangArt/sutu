@@ -15,6 +15,24 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  animation: command-palette-in 140ms ease-out;
+}
+
+@keyframes command-palette-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .command-palette-panel {
+    animation: none;
+  }
 }
 
 .command-palette-search {

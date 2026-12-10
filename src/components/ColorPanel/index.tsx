@@ -79,6 +79,7 @@ export function ColorPanel() {
 
   // Use HSVA locally to control Saturation and Hue separately.
   const [hsva, setHsva] = useState<HsvaColor>(() => hexToHsva(brushColor));
+  const [hexDraft, setHexDraft] = useState(() => toCanonicalHex(brushColor));
   const hsvaRef = useRef<HsvaColor>(hsva);
   const pendingPickerHexRef = useRef<string | null>(null);
 
@@ -110,7 +111,24 @@ export function ColorPanel() {
     // For achromatic colors hue is undefined in hex; preserve current picker hue.
     const newHsva = parsed.s === 0 ? { ...parsed, h: hsvaRef.current.h } : parsed;
     syncLocalHsva(newHsva);
+    setHexDraft(toCanonicalHex(brushColor));
   }, [brushColor, syncLocalHsva]);
+
+  const commitHexDraft = useCallback(
+    (rawValue: string) => {
+      const cleaned = rawValue.trim().replace(/^#/, '');
+      if (/^[0-9a-fA-F]{3}$|^[0-9a-fA-F]{6}$/.test(cleaned)) {
+        const canonical = `#${normalizeHex(cleaned).toUpperCase()}`;
+        setHexDraft(canonical);
+        if (!isSameColorToken(brushColor, canonical)) {
+          setBrushColor(canonical);
+        }
+        return;
+      }
+      setHexDraft(toCanonicalHex(brushColor));
+    },
+    [brushColor, setBrushColor]
+  );
 
   const handleSaturationChange = useCallback(
     (newColor: HsvaColor) => {
@@ -149,6 +167,7 @@ export function ColorPanel() {
               type="button"
               className="main-color-swatch background"
               style={{ backgroundColor: backgroundColor }}
+              onClick={swapColors}
               title={t('colorPanel.backgroundColor')}
               aria-label={t('colorPanel.backgroundColor')}
             />
@@ -156,6 +175,7 @@ export function ColorPanel() {
               type="button"
               className="main-color-swatch foreground"
               style={{ backgroundColor: brushColor }}
+              onClick={() => void handleCopyHex()}
               title={t('colorPanel.foregroundColor')}
               aria-label={t('colorPanel.foregroundColor')}
             />
@@ -240,6 +260,29 @@ export function ColorPanel() {
             <div className="hue-wrapper">
               <VerticalHueSlider hue={hsva.h} onChange={handleHueChange} />
             </div>
+          </div>
+          <div className="color-hex-row">
+            <input
+              type="text"
+              className="color-hex-input"
+              aria-label={t('colorPanel.hexInputLabel')}
+              value={hexDraft}
+              spellCheck={false}
+              onChange={(event) => setHexDraft(event.target.value)}
+              onBlur={() => commitHexDraft(hexDraft)}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  commitHexDraft(hexDraft);
+                  event.currentTarget.blur();
+                } else if (event.key === 'Escape') {
+                  event.preventDefault();
+                  setHexDraft(toCanonicalHex(brushColor));
+                  event.currentTarget.blur();
+                }
+              }}
+            />
           </div>
         </div>
       </div>

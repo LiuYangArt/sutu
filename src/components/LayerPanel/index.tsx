@@ -53,6 +53,9 @@ export function LayerPanel(): JSX.Element {
   });
   const blendMenuRef = useRef<HTMLDivElement | null>(null);
   const renameInputRef = useRef<HTMLInputElement>(null);
+  const soloVisibilitySnapshotRef = useRef<Map<string, boolean> | null>(null);
+  const visibilityScrubTargetRef = useRef<boolean | null>(null);
+  const visibilityScrubHandledClickRef = useRef(false);
 
   const {
     layers,
@@ -796,12 +799,90 @@ export function LayerPanel(): JSX.Element {
   const shortcutMergeAll = useShortcutLabel('layer.mergeAll');
   const shortcutDelete = useShortcutLabel('layer.deleteOrClearSelection');
 
+  useEffect(() => {
+    const stopVisibilityScrub = () => {
+      visibilityScrubTargetRef.current = null;
+    };
+    window.addEventListener('pointerup', stopVisibilityScrub);
+    window.addEventListener('pointercancel', stopVisibilityScrub);
+    return () => {
+      window.removeEventListener('pointerup', stopVisibilityScrub);
+      window.removeEventListener('pointercancel', stopVisibilityScrub);
+    };
+  }, []);
+
+  const handleToggleLayerVisibility = useCallback(
+    (layerId: string, event?: React.MouseEvent) => {
+      if (visibilityScrubHandledClickRef.current) {
+        visibilityScrubHandledClickRef.current = false;
+        return;
+      }
+      if (event?.altKey) {
+        const currentLayers = useDocumentStore.getState().layers;
+        const othersVisible = currentLayers.some((item) => item.id !== layerId && item.visible);
+        if (othersVisible) {
+          soloVisibilitySnapshotRef.current = new Map(
+            currentLayers.map((item) => [item.id, item.visible])
+          );
+          for (const item of currentLayers) {
+            const shouldBeVisible = item.id === layerId;
+            if (item.visible !== shouldBeVisible) {
+              toggleLayerVisibility(item.id);
+            }
+          }
+        } else {
+          const snapshot = soloVisibilitySnapshotRef.current;
+          soloVisibilitySnapshotRef.current = null;
+          for (const item of currentLayers) {
+            const targetVisible = snapshot?.get(item.id) ?? true;
+            if (item.visible !== targetVisible) {
+              toggleLayerVisibility(item.id);
+            }
+          }
+        }
+        return;
+      }
+      soloVisibilitySnapshotRef.current = null;
+      toggleLayerVisibility(layerId);
+    },
+    [toggleLayerVisibility]
+  );
+
+  const handleVisibilityPointerDown = useCallback(
+    (layerId: string) => {
+      const targetLayer = useDocumentStore.getState().layers.find((item) => item.id === layerId);
+      if (!targetLayer) return;
+      const nextVisible = !targetLayer.visible;
+      visibilityScrubTargetRef.current = nextVisible;
+      visibilityScrubHandledClickRef.current = true;
+      soloVisibilitySnapshotRef.current = null;
+      toggleLayerVisibility(layerId);
+    },
+    [toggleLayerVisibility]
+  );
+
+  const handleVisibilityPointerEnter = useCallback(
+    (layerId: string) => {
+      const targetVisible = visibilityScrubTargetRef.current;
+      if (targetVisible === null) return;
+      const layer = useDocumentStore.getState().layers.find((item) => item.id === layerId);
+      if (!layer || layer.visible === targetVisible) return;
+      toggleLayerVisibility(layerId);
+    },
+    [toggleLayerVisibility]
+  );
+
   return (
     <aside className="layer-panel">
       <div
         className="layer-list"
         ref={layerListScroll.containerRef}
         {...layerListScroll.events}
+        onDoubleClick={(e) => {
+          if (e.target === e.currentTarget) {
+            handleAddLayer();
+          }
+        }}
         onDragOver={(e) => {
           e.preventDefault();
           e.dataTransfer.dropEffect = 'move';
@@ -823,7 +904,9 @@ export function LayerPanel(): JSX.Element {
               thumbDimensions={{ width: thumbWidth, height: thumbHeight }}
               onActivate={handleLayerActivate}
               onLoadAlphaSelection={handleLoadAlphaSelection}
-              onToggleVisibility={toggleLayerVisibility}
+              onToggleVisibility={handleToggleLayerVisibility}
+              onVisibilityPointerDown={handleVisibilityPointerDown}
+              onVisibilityPointerEnter={handleVisibilityPointerEnter}
               onContextMenu={handleContextMenu}
               onDragStart={handleDragStart}
               onDragOver={handleDragOver}
@@ -839,6 +922,11 @@ export function LayerPanel(): JSX.Element {
       </div>
 
       <footer className="layer-panel-footer">
+        {selectedLayerIds.length > 1 && (
+          <div className="layer-multi-select-badge" data-testid="layer-multi-select-badge">
+            {t('layerPanel.multiSelectBadge', { count: selectedLayerIds.length })}
+          </div>
+        )}
         <div className={`blend-mode-select ${!activeLayer ? 'disabled' : ''}`} ref={blendMenuRef}>
           <button
             type="button"

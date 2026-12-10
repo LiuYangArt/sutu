@@ -18,7 +18,9 @@ export interface LayerItemProps {
   thumbDimensions: { width: number; height: number };
   onActivate: (id: string, e: React.MouseEvent) => void;
   onLoadAlphaSelection: (id: string) => void;
-  onToggleVisibility: (id: string) => void;
+  onToggleVisibility: (id: string, e?: React.MouseEvent) => void;
+  onVisibilityPointerDown?: (id: string, e: React.PointerEvent) => void;
+  onVisibilityPointerEnter?: (id: string) => void;
   onContextMenu: (e: React.MouseEvent, id: string) => void;
   onDragStart: (e: React.DragEvent, id: string) => void;
   onDragOver: (e: React.DragEvent, id: string) => void;
@@ -41,6 +43,8 @@ export const LayerItem = memo(function LayerItem({
   onActivate,
   onLoadAlphaSelection,
   onToggleVisibility,
+  onVisibilityPointerDown,
+  onVisibilityPointerEnter,
   onContextMenu,
   onDragStart,
   onDragOver,
@@ -112,12 +116,21 @@ export const LayerItem = memo(function LayerItem({
       </div>
 
       <button
+        type="button"
         className={`visibility-toggle ${layer.visible ? 'visible' : 'hidden'}`}
         data-testid="layer-visibility-toggle"
         draggable={false}
+        onPointerDown={(e) => {
+          if (e.button !== 0 || e.altKey) return;
+          e.stopPropagation();
+          onVisibilityPointerDown?.(layer.id, e);
+        }}
+        onPointerEnter={() => {
+          onVisibilityPointerEnter?.(layer.id);
+        }}
         onClick={(e) => {
           e.stopPropagation();
-          onToggleVisibility(layer.id);
+          onToggleVisibility(layer.id, e);
         }}
         title={
           layer.visible ? t('layerPanel.layerItem.hideLayer') : t('layerPanel.layerItem.showLayer')

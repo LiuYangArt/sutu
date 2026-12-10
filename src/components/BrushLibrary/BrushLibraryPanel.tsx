@@ -46,6 +46,7 @@ export function BrushLibraryPanel({ isOpen, onClose }: BrushLibraryPanelProps): 
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
   const [promptState, setPromptState] = useState<BrushLibraryPromptState>(null);
   const [confirmClearCacheOpen, setConfirmClearCacheOpen] = useState(false);
+  const [isDragOverAbr, setIsDragOverAbr] = useState(false);
   const pushToast = useToastStore((state) => state.pushToast);
   const isWebRuntime = getRuntimeAdapterKind() === 'web';
   const presetCount = useBrushLibraryStore((state) => state.presets.length);
@@ -101,6 +102,23 @@ export function BrushLibraryPanel({ isOpen, onClose }: BrushLibraryPanelProps): 
       }
     } catch (err) {
       console.error('[BrushLibrary] import failed', err);
+    }
+  };
+
+  const handleDropAbrFiles = async (event: React.DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setIsDragOverAbr(false);
+    const files = Array.from(event.dataTransfer.files).filter((file) =>
+      file.name.toLowerCase().endsWith('.abr')
+    );
+    if (files.length === 0) return;
+    try {
+      for (const file of files) {
+        await importAbrFile({ kind: 'file', file });
+      }
+    } catch (err) {
+      console.error('[BrushLibrary] drag-drop import failed', err);
     }
   };
 
@@ -358,13 +376,28 @@ export function BrushLibraryPanel({ isOpen, onClose }: BrushLibraryPanelProps): 
     <div className="brush-library-overlay" role="presentation" {...backdropProps}>
       <div
         ref={dialogRef}
-        className="brush-library-panel mica-panel"
+        className={`brush-library-panel mica-panel ${isDragOverAbr ? 'is-drag-over' : ''}`}
         role="dialog"
         aria-modal="true"
         aria-labelledby="brush-library-dialog-title"
         {...dialogProps}
         onClick={(event) => event.stopPropagation()}
+        onDragOver={(event) => {
+          event.preventDefault();
+          if (!isDragOverAbr) setIsDragOverAbr(true);
+        }}
+        onDragLeave={(event) => {
+          if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+          setIsDragOverAbr(false);
+        }}
+        onDrop={(event) => void handleDropAbrFiles(event)}
       >
+        {isDragOverAbr && (
+          <div className="brush-library-drop-banner" aria-live="polite">
+            <Upload size={16} />
+            <span>{t('brushLibrary.dropHint')}</span>
+          </div>
+        )}
         <div className="mica-panel-header brush-library-header">
           <h2 id="brush-library-dialog-title">{t('brushLibrary.title')}</h2>
           <button

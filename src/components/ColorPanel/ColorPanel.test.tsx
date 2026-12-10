@@ -205,4 +205,18 @@ describe('ColorPanel', () => {
 
     expect(screen.getByTestId('mock-hue-slider')).toHaveAttribute('data-hue', '120');
   });
+
+  it('commits edited HEX values and swaps colors when clicking background swatch', () => {
+    render(<ColorPanel />);
+    const hexInput = screen.getByLabelText('HEX color value');
+    expect(hexInput).toHaveValue('#112233');
+
+    fireEvent.change(hexInput, { target: { value: 'ff00aa' } });
+    fireEvent.keyDown(hexInput, { key: 'Enter' });
+    expect(useToolStore.getState().brushColor).toBe('#FF00AA');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Background Color' }));
+    expect(useToolStore.getState().brushColor).toBe('#AABBCC');
+    expect(useToolStore.getState().backgroundColor).toBe('#FF00AA');
+  });
 });

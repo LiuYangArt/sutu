@@ -3,6 +3,7 @@ import { useNonLinearSlider } from '@/hooks/useNonLinearSlider';
 import { useStableRangeInput } from '@/hooks/useStableRangeInput';
 import { useDocumentStore } from '@/stores/document';
 import { useToolStore } from '@/stores/tool';
+import { useTabletStore } from '@/stores/tablet';
 import { usePanelStore } from '@/stores/panel';
 import { useToastStore } from '@/stores/toast';
 import { useShortcutLabel } from '@/shortcuts/store';
@@ -100,6 +101,13 @@ export function BrushToolbar(): JSX.Element {
     toggleEraserBackgroundMode,
   } = useToolStore();
   const { width: canvasWidth, height: canvasHeight } = useDocumentStore();
+  const tabletStatus = useTabletStore((s) => s.status);
+  const tabletStreaming = useTabletStore((s) => s.isStreaming);
+  const isTabletPressureReady = tabletStatus === 'Connected' || tabletStreaming;
+  const resolvePressureTitle = (enabled: boolean, baseLabel: string): string =>
+    enabled && !isTabletPressureReady
+      ? t('toolbar.brush.pressureNoTabletHint', { label: baseLabel })
+      : baseLabel;
 
   // Brush panel toggle
   const brushPanelOpen = usePanelStore((s) => s.panels['brush-panel']?.isOpen);
@@ -204,7 +212,7 @@ export function BrushToolbar(): JSX.Element {
         <PressureToggle
           enabled={pressureSizeEnabled}
           onToggle={togglePressureSize}
-          title={t('toolbar.brush.pressureAffectsSize')}
+          title={resolvePressureTitle(pressureSizeEnabled, t('toolbar.brush.pressureAffectsSize'))}
         />
         <input
           ref={sizeRangeInput.inputRef}
@@ -235,7 +243,7 @@ export function BrushToolbar(): JSX.Element {
         <PressureToggle
           enabled={pressureFlowEnabled}
           onToggle={togglePressureFlow}
-          title={t('toolbar.brush.pressureAffectsFlow')}
+          title={resolvePressureTitle(pressureFlowEnabled, t('toolbar.brush.pressureAffectsFlow'))}
         />
         <input
           ref={flowRangeInput.inputRef}
@@ -266,7 +274,10 @@ export function BrushToolbar(): JSX.Element {
         <PressureToggle
           enabled={pressureOpacityEnabled}
           onToggle={togglePressureOpacity}
-          title={t('toolbar.brush.pressureAffectsOpacity')}
+          title={resolvePressureTitle(
+            pressureOpacityEnabled,
+            t('toolbar.brush.pressureAffectsOpacity')
+          )}
         />
         <input
           ref={opacityRangeInput.inputRef}

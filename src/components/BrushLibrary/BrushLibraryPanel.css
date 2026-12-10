@@ -10,12 +10,31 @@
 }
 
 .brush-library-panel {
+  position: relative;
   width: 760px;
   height: 560px;
   max-width: 92vw;
   max-height: 84vh;
   display: flex;
   flex-direction: column;
+}
+
+.brush-library-panel.is-drag-over {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px var(--primary-border);
+}
+
+.brush-library-drop-banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 16px;
+  background: var(--primary-bg);
+  color: var(--text-primary);
+  border-bottom: 1px solid var(--primary-border);
+  font-size: 12px;
+  font-weight: 500;
 }
 
 .brush-library-header {
