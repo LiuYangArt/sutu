@@ -101,50 +101,53 @@ function SelectionContextMenuContent({
         <span>{t('commands.selection.selectAll')}</span>
         <span className="context-menu-shortcut">{shortcutSelectAll}</span>
       </button>
-      <button
-        type="button"
-        className="context-menu-item"
-        onClick={() => runCommand('selection.deselectAll')}
-        disabled={!canDeselect}
-      >
-        <Square size={14} />
-        <span>{t('commands.selection.deselectAll')}</span>
-        <span className="context-menu-shortcut">{shortcutDeselectAll}</span>
-      </button>
-      <button
-        type="button"
-        className="context-menu-item"
-        onClick={() => runCommand('selection.feather')}
-        disabled={!canDeselect}
-      >
-        <Blend size={14} />
-        <span>{t('commands.selection.feather')}</span>
-        <span className="context-menu-shortcut">{shortcutFeather}</span>
-      </button>
-      <button
-        type="button"
-        className="context-menu-item"
-        onClick={() => runCommand('selection.toggleMarchingAnts')}
-        disabled={!canDeselect}
-      >
-        {showMarchingAnts ? <EyeOff size={14} /> : <Eye size={14} />}
-        <span>
-          {showMarchingAnts
-            ? t('commands.selection.hideMarchingAnts')
-            : t('commands.selection.showMarchingAnts')}
-        </span>
-        <span className="context-menu-shortcut">{shortcutToggleMarchingAnts}</span>
-      </button>
-      <button
-        type="button"
-        className="context-menu-item"
-        onClick={() => runCommand('selection.cancel')}
-        disabled={!canCancel}
-      >
-        <X size={14} />
-        <span>{t('commands.selection.cancel')}</span>
-        <span className="context-menu-shortcut">{shortcutCancel}</span>
-      </button>
+      {canDeselect && (
+        <>
+          <div className="context-menu-divider" />
+          <button
+            type="button"
+            className="context-menu-item"
+            onClick={() => runCommand('selection.deselectAll')}
+          >
+            <Square size={14} />
+            <span>{t('commands.selection.deselectAll')}</span>
+            <span className="context-menu-shortcut">{shortcutDeselectAll}</span>
+          </button>
+          <button
+            type="button"
+            className="context-menu-item"
+            onClick={() => runCommand('selection.feather')}
+          >
+            <Blend size={14} />
+            <span>{t('commands.selection.feather')}</span>
+            <span className="context-menu-shortcut">{shortcutFeather}</span>
+          </button>
+          <button
+            type="button"
+            className="context-menu-item"
+            onClick={() => runCommand('selection.toggleMarchingAnts')}
+          >
+            {showMarchingAnts ? <EyeOff size={14} /> : <Eye size={14} />}
+            <span>
+              {showMarchingAnts
+                ? t('commands.selection.hideMarchingAnts')
+                : t('commands.selection.showMarchingAnts')}
+            </span>
+            <span className="context-menu-shortcut">{shortcutToggleMarchingAnts}</span>
+          </button>
+        </>
+      )}
+      {canCancel && (
+        <button
+          type="button"
+          className="context-menu-item"
+          onClick={() => runCommand('selection.cancel')}
+        >
+          <X size={14} />
+          <span>{t('commands.selection.cancel')}</span>
+          <span className="context-menu-shortcut">{shortcutCancel}</span>
+        </button>
+      )}
     </div>,
     document.body
   );

@@ -74,6 +74,8 @@
     "patternLibrary.clearSearch": "Clear Search",
     "quickExport.validation.pathRequired": "Choose or enter a valid export file path.",
     "quickExport.validation.invalidMaxSize": "Max size must be a positive integer.",
+    "brushPanel.activeEffectsCount": "{{count}} active",
+    "settings.brush.advancedRenderer": "Advanced Renderer Settings ({{mode}})",
     "toast.regionLabel": "Notifications",
     "app.panel.brushSettings": "Brush Settings",
     "app.panel.aiGenerator": "AI Generator",

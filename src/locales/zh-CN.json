@@ -74,6 +74,8 @@
     "patternLibrary.clearSearch": "清空搜索",
     "quickExport.validation.pathRequired": "请先选择或输入有效的导出路径。",
     "quickExport.validation.invalidMaxSize": "最大边长必须为正整数。",
+    "brushPanel.activeEffectsCount": "已启用 {{count}} 项",
+    "settings.brush.advancedRenderer": "高级渲染设置（{{mode}}）",
     "toast.regionLabel": "通知消息",
     "app.panel.brushSettings": "画笔设置",
     "app.panel.aiGenerator": "AI 生成器",

@@ -567,54 +567,16 @@ function BrushSettings() {
     setSplineHoldDurationInput(String(normalized));
   };
 
+  const activeRenderModeLabel = t(
+    RENDER_MODES.find((m) => m.id === renderMode)?.labelKey ??
+      'settings.brush.renderer.mode.gpu.label'
+  );
+
   return (
     <div className="settings-content">
       <h3 className="settings-section-title">{t('settings.tab.brush')}</h3>
 
-      {/* Renderer Settings */}
       <div className="settings-section">
-        <label className="settings-label">{t('settings.brush.renderer.title')}</label>
-
-        <div className="settings-row">
-          <span>{t('settings.brush.renderer.mode')}</span>
-          <select
-            className="settings-select"
-            value={renderMode}
-            onChange={(e) => setRenderMode(e.target.value as RenderMode)}
-            title={t(
-              RENDER_MODES.find((m) => m.id === renderMode)?.descriptionKey ??
-                'settings.brush.renderer.mode.gpu.description'
-            )}
-          >
-            {RENDER_MODES.map((mode) => (
-              <option key={mode.id} value={mode.id}>
-                {t(mode.labelKey)}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        {renderMode === 'gpu' && (
-          <div className="settings-row">
-            <span>{t('settings.brush.renderer.downsample')}</span>
-            <select
-              className="settings-select"
-              value={gpuRenderScaleMode}
-              onChange={(e) => setGpuRenderScaleMode(e.target.value as GPURenderScaleMode)}
-              title={t(
-                GPU_RENDER_SCALE_MODES.find((m) => m.id === gpuRenderScaleMode)?.descriptionKey ??
-                  'settings.brush.renderer.downsample.off.description'
-              )}
-            >
-              {GPU_RENDER_SCALE_MODES.map((mode) => (
-                <option key={mode.id} value={mode.id}>
-                  {t(mode.labelKey)}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-
         <div className="settings-row">
           <span title={t('settings.brush.splineHoldToEditDuration.description')}>
             {t('settings.brush.splineHoldToEditDuration.label')}
@@ -635,23 +597,74 @@ function BrushSettings() {
             }}
           />
         </div>
-
-        {isDevBuild && (
-          <div className="settings-row">
-            <span title={forceDomCursorDebugDescription}>
-              {t('settings.brush.cursor.forceDomDebug.label')}
-            </span>
-            <label className="toggle-switch">
-              <input
-                type="checkbox"
-                checked={forceDomCursorDebug}
-                onChange={(e) => setForceDomCursorDebug(e.target.checked)}
-              />
-              <span className="toggle-slider" />
-            </label>
-          </div>
-        )}
       </div>
+
+      {/* Advanced Renderer Settings (Progressive Disclosure) */}
+      <details className="settings-advanced-disclosure">
+        <summary className="settings-advanced-summary">
+          {t('settings.brush.advancedRenderer', { mode: activeRenderModeLabel })}
+        </summary>
+
+        <div className="settings-section">
+          <label className="settings-label">{t('settings.brush.renderer.title')}</label>
+
+          <div className="settings-row">
+            <span>{t('settings.brush.renderer.mode')}</span>
+            <select
+              className="settings-select"
+              value={renderMode}
+              onChange={(e) => setRenderMode(e.target.value as RenderMode)}
+              title={t(
+                RENDER_MODES.find((m) => m.id === renderMode)?.descriptionKey ??
+                  'settings.brush.renderer.mode.gpu.description'
+              )}
+            >
+              {RENDER_MODES.map((mode) => (
+                <option key={mode.id} value={mode.id}>
+                  {t(mode.labelKey)}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {renderMode === 'gpu' && (
+            <div className="settings-row">
+              <span>{t('settings.brush.renderer.downsample')}</span>
+              <select
+                className="settings-select"
+                value={gpuRenderScaleMode}
+                onChange={(e) => setGpuRenderScaleMode(e.target.value as GPURenderScaleMode)}
+                title={t(
+                  GPU_RENDER_SCALE_MODES.find((m) => m.id === gpuRenderScaleMode)?.descriptionKey ??
+                    'settings.brush.renderer.downsample.off.description'
+                )}
+              >
+                {GPU_RENDER_SCALE_MODES.map((mode) => (
+                  <option key={mode.id} value={mode.id}>
+                    {t(mode.labelKey)}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {isDevBuild && (
+            <div className="settings-row">
+              <span title={forceDomCursorDebugDescription}>
+                {t('settings.brush.cursor.forceDomDebug.label')}
+              </span>
+              <label className="toggle-switch">
+                <input
+                  type="checkbox"
+                  checked={forceDomCursorDebug}
+                  onChange={(e) => setForceDomCursorDebug(e.target.checked)}
+                />
+                <span className="toggle-slider" />
+              </label>
+            </div>
+          )}
+        </div>
+      </details>
 
       {isDevBuild && (
         <div className="settings-section">

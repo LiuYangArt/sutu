@@ -125,8 +125,15 @@ export function BrushSettingsSidebar({
     build_up: { checked: buildupEnabled, onChange: toggleBuildup },
   };
 
+  const enabledCount = Object.values(toggleMap).filter((item) => item.checked).length;
+
   return (
     <div className="brush-sidebar">
+      {enabledCount > 0 && (
+        <div className="brush-sidebar-summary">
+          {t('brushPanel.activeEffectsCount', { count: enabledCount })}
+        </div>
+      )}
       <div
         className="brush-sidebar-tabs"
         ref={sidebarTabsScroll.containerRef}
@@ -140,8 +147,8 @@ export function BrushSettingsSidebar({
             <div
               key={tab.id}
               className={`sidebar-item ${activeTabId === tab.id ? 'active' : ''} ${
-                tab.disabled ? 'disabled' : ''
-              }`}
+                toggle?.checked ? 'is-enabled' : ''
+              } ${tab.disabled ? 'disabled' : ''}`}
               onClick={() => !tab.disabled && onTabSelect(tab.id)}
               title={tab.disabled ? t('brushPanel.comingSoon') : tab.label}
             >

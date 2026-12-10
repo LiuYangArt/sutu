@@ -662,10 +662,29 @@ export function AIGeneratorPanel(): JSX.Element {
       {activeTab === 'generate' && (
         <>
           <section className="ai-generator-section">
-            <div className="ai-generator-section-title">{t('aiGenerator.preset.title')}</div>
+            <div className="ai-generator-mode">
+              <button
+                type="button"
+                className={`ai-generator-mode-btn${aiGeneration.lastMode === 'text2img' ? ' active' : ''}`}
+                onClick={() => setAiMode('text2img')}
+              >
+                {t('aiGenerator.mode.text2img')}
+              </button>
+              <button
+                type="button"
+                className={`ai-generator-mode-btn${aiGeneration.lastMode === 'img2img' ? ' active' : ''}`}
+                onClick={() => setAiMode('img2img')}
+              >
+                {t('aiGenerator.mode.img2img')}
+              </button>
+            </div>
+          </section>
+
+          <section className="ai-generator-section">
             <div className="ai-generator-preset-row">
               <select
                 className="ai-generator-preset-select"
+                aria-label={t('aiGenerator.preset.title')}
                 value={selectedPresetId ?? ''}
                 onChange={(event) => handlePresetChange(event.target.value || null)}
               >
@@ -676,32 +695,48 @@ export function AIGeneratorPanel(): JSX.Element {
                   </option>
                 ))}
               </select>
-              <div className="ai-generator-actions ai-generator-actions--preset">
-                <button type="button" className="ai-generator-btn ghost" onClick={handleAddPreset}>
-                  <Plus size={14} />
-                  <span>{t('aiGenerator.preset.add')}</span>
-                </button>
-                <button type="button" className="ai-generator-btn ghost" onClick={handleSavePreset}>
-                  <Save size={14} />
-                  <span>{t('aiGenerator.preset.save')}</span>
-                </button>
-                <button
-                  type="button"
-                  className="ai-generator-btn ghost"
-                  onClick={handleRenamePreset}
-                >
-                  <RefreshCw size={14} />
-                  <span>{t('aiGenerator.preset.rename')}</span>
-                </button>
-                <button
-                  type="button"
-                  className="ai-generator-btn ghost danger"
-                  onClick={handleDeletePreset}
-                >
-                  <Trash2 size={14} />
-                  <span>{t('aiGenerator.preset.delete')}</span>
-                </button>
-              </div>
+              <details className="ai-generator-presets-disclosure">
+                <summary className="ai-generator-presets-summary">
+                  <span>{t('aiGenerator.preset.title')}</span>
+                  {selectedPreset && (
+                    <span className="ai-generator-meta">{selectedPreset.name}</span>
+                  )}
+                </summary>
+                <div className="ai-generator-actions ai-generator-actions--preset">
+                  <button
+                    type="button"
+                    className="ai-generator-btn ghost"
+                    onClick={handleAddPreset}
+                  >
+                    <Plus size={14} />
+                    <span>{t('aiGenerator.preset.add')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="ai-generator-btn ghost"
+                    onClick={handleSavePreset}
+                  >
+                    <Save size={14} />
+                    <span>{t('aiGenerator.preset.save')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="ai-generator-btn ghost"
+                    onClick={handleRenamePreset}
+                  >
+                    <RefreshCw size={14} />
+                    <span>{t('aiGenerator.preset.rename')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="ai-generator-btn ghost danger"
+                    onClick={handleDeletePreset}
+                  >
+                    <Trash2 size={14} />
+                    <span>{t('aiGenerator.preset.delete')}</span>
+                  </button>
+                </div>
+              </details>
             </div>
           </section>
 
@@ -752,25 +787,6 @@ export function AIGeneratorPanel(): JSX.Element {
               <Sparkles size={14} />
               <span>{generateButtonLabel}</span>
             </button>
-          </section>
-
-          <section className="ai-generator-section">
-            <div className="ai-generator-mode">
-              <button
-                type="button"
-                className={`ai-generator-mode-btn${aiGeneration.lastMode === 'text2img' ? ' active' : ''}`}
-                onClick={() => setAiMode('text2img')}
-              >
-                {t('aiGenerator.mode.text2img')}
-              </button>
-              <button
-                type="button"
-                className={`ai-generator-mode-btn${aiGeneration.lastMode === 'img2img' ? ' active' : ''}`}
-                onClick={() => setAiMode('img2img')}
-              >
-                {t('aiGenerator.mode.img2img')}
-              </button>
-            </div>
           </section>
         </>
       )}

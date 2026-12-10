@@ -47,7 +47,7 @@ export function BrushPanel(): JSX.Element {
     void loadLibrary();
   }, [loadLibrary]);
 
-  // Tab Configuration - Renderer moved to Settings panel
+  // Implemented brush tabs only (unimplemented placeholders are omitted)
   const tabs: TabConfig[] = [
     { id: 'tip_shape', label: t('brushPanel.tab.tipShape') },
     { id: 'shape_dynamics', label: t('brushPanel.tab.shapeDynamics') },
@@ -56,12 +56,9 @@ export function BrushPanel(): JSX.Element {
     { id: 'dual_brush', label: t('brushPanel.tab.dualBrush') },
     { id: 'color_dynamics', label: t('brushPanel.tab.colorDynamics') },
     { id: 'transfer', label: t('brushPanel.tab.transfer') },
-    { id: 'brush_pose', label: t('brushPanel.tab.brushPose'), disabled: true },
     { id: 'noise', label: t('brushPanel.tab.noise') },
     { id: 'wet_edges', label: t('brushPanel.tab.wetEdges') },
     { id: 'build_up', label: t('brushPanel.tab.buildUp') },
-    { id: 'smoothing', label: t('brushPanel.tab.smoothing'), disabled: true },
-    { id: 'protect_texture', label: t('brushPanel.tab.protectTexture'), disabled: true },
   ];
 
   const tabContentMap: Record<string, JSX.Element> = {

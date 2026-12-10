@@ -318,61 +318,65 @@ export function CanvasSizePanel({
             </div>
           </div>
 
-          <div className="canvas-size-section">
-            <div className="canvas-size-section-title">{t('canvasSize.anchor')}</div>
-            <fieldset className="canvas-size-anchor-fieldset" disabled={scaleContent}>
-              <div className="canvas-size-anchor-grid">
-                {anchors.map((a) => {
-                  const anchorLabel = t(getAnchorTitleKey(a));
-                  return (
-                    <button
-                      key={a}
-                      type="button"
-                      className={`canvas-size-anchor-btn ${a === anchor ? 'selected' : ''}`}
-                      onClick={() => setAnchor(a)}
-                      title={anchorLabel}
-                      aria-label={anchorLabel}
-                    >
-                      {getAnchorLabel(a)}
-                    </button>
-                  );
-                })}
+          {!scaleContent ? (
+            <>
+              <div className="canvas-size-section">
+                <div className="canvas-size-section-title">{t('canvasSize.anchor')}</div>
+                <div className="canvas-size-anchor-grid">
+                  {anchors.map((a) => {
+                    const anchorLabel = t(getAnchorTitleKey(a));
+                    return (
+                      <button
+                        key={a}
+                        type="button"
+                        className={`canvas-size-anchor-btn ${a === anchor ? 'selected' : ''}`}
+                        onClick={() => setAnchor(a)}
+                        title={anchorLabel}
+                        aria-label={anchorLabel}
+                      >
+                        {getAnchorLabel(a)}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-            </fieldset>
-          </div>
 
-          <div className="canvas-size-row">
-            <div className="canvas-size-field">
-              <label>{t('canvasSize.extensionFill')}</label>
-              <select
-                className="canvas-size-select"
-                value={extensionPreset}
-                onChange={(e) => setExtensionPreset(e.target.value as ExtensionPreset)}
-                disabled={scaleContent}
-              >
-                <option value="transparent">{t('canvasSize.background.transparent')}</option>
-                <option value="white">{t('canvasSize.background.white')}</option>
-                <option value="black">{t('canvasSize.background.black')}</option>
-                <option value="current-bg">{t('canvasSize.background.currentBackground')}</option>
-              </select>
+              <div className="canvas-size-row">
+                <div className="canvas-size-field">
+                  <label>{t('canvasSize.extensionFill')}</label>
+                  <select
+                    className="canvas-size-select"
+                    value={extensionPreset}
+                    onChange={(e) => setExtensionPreset(e.target.value as ExtensionPreset)}
+                  >
+                    <option value="transparent">{t('canvasSize.background.transparent')}</option>
+                    <option value="white">{t('canvasSize.background.white')}</option>
+                    <option value="black">{t('canvasSize.background.black')}</option>
+                    <option value="current-bg">
+                      {t('canvasSize.background.currentBackground')}
+                    </option>
+                  </select>
+                </div>
+              </div>
+            </>
+          ) : (
+            <div className="canvas-size-row">
+              <div className="canvas-size-field">
+                <label>{t('canvasSize.resample')}</label>
+                <select
+                  className="canvas-size-select"
+                  value={resampleMode}
+                  onChange={(e) =>
+                    setResampleMode(e.target.value as ResizeCanvasOptions['resampleMode'])
+                  }
+                >
+                  <option value="nearest">{t('canvasSize.resampleNearest')}</option>
+                  <option value="bilinear">{t('canvasSize.resampleBilinear')}</option>
+                  <option value="bicubic">{t('canvasSize.resampleBicubic')}</option>
+                </select>
+              </div>
             </div>
-
-            <div className="canvas-size-field">
-              <label>{t('canvasSize.resample')}</label>
-              <select
-                className="canvas-size-select"
-                value={resampleMode}
-                onChange={(e) =>
-                  setResampleMode(e.target.value as ResizeCanvasOptions['resampleMode'])
-                }
-                disabled={!scaleContent}
-              >
-                <option value="nearest">{t('canvasSize.resampleNearest')}</option>
-                <option value="bilinear">{t('canvasSize.resampleBilinear')}</option>
-                <option value="bicubic">{t('canvasSize.resampleBicubic')}</option>
-              </select>
-            </div>
-          </div>
+          )}
 
           {!canApply && (
             <div className="canvas-size-validation" role="alert">

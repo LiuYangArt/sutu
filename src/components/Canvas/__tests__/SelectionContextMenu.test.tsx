@@ -55,7 +55,7 @@ describe('SelectionContextMenu', () => {
     expect(screen.getByRole('button', { name: /show selection/i })).toBeInTheDocument();
   });
 
-  it('keeps Free Transform enabled without a selection', () => {
+  it('hides selection-only actions and keeps Free Transform enabled without a selection', () => {
     render(
       <SelectionContextMenu
         open
@@ -68,8 +68,9 @@ describe('SelectionContextMenu', () => {
     );
 
     expect(screen.getByRole('button', { name: /free transform/i })).toBeEnabled();
-    expect(screen.getByRole('button', { name: /deselect/i })).toBeDisabled();
-    expect(screen.getByRole('button', { name: /hide selection/i })).toBeDisabled();
-    expect(screen.getByRole('button', { name: /cancel selection/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /select all/i })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: /deselect/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /hide selection/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /cancel selection/i })).not.toBeInTheDocument();
   });
 });

@@ -318,3 +318,24 @@
     animation: none;
   }
 }
+
+.ai-generator-presets-disclosure {
+  padding-top: 4px;
+}
+
+.ai-generator-presets-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  list-style: none;
+}
+
+.ai-generator-presets-disclosure[open] .ai-generator-presets-summary {
+  margin-bottom: 8px;
+  color: var(--text-primary);
+}
