@@ -92,6 +92,7 @@ interface GradientState {
   saveCustomAsPreset: (name: string) => string;
   renamePreset: (id: string, name: string) => void;
   deletePreset: (id: string) => void;
+  restorePreset: (preset: GradientPreset, index?: number) => void;
 
   loadFromDisk: () => Promise<void>;
   saveToDisk: () => Promise<void>;
@@ -635,6 +636,19 @@ export const useGradientStore = create<GradientState>()(
             const fallback = state.presets[0]!;
             applyPresetToCustomGradient(state, fallback, { setActivePresetId: true });
           }
+        });
+      },
+
+      restorePreset: (preset, index) => {
+        updateAndPersist((state) => {
+          if (state.presets.some((item) => item.id === preset.id)) return;
+          const restored = normalizePreset(clonePreset(preset));
+          const insertIndex =
+            typeof index === 'number' && Number.isFinite(index)
+              ? Math.max(0, Math.min(state.presets.length, index))
+              : state.presets.length;
+          state.presets.splice(insertIndex, 0, restored);
+          applyPresetToCustomGradient(state, restored, { setActivePresetId: true });
         });
       },
 

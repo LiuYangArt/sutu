@@ -1,6 +1,8 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useGradientStore, type GradientPreset } from '@/stores/gradient';
 import { useToolStore } from '@/stores/tool';
+import { useToastStore } from '@/stores/toast';
+import { InlinePromptModal } from '@/components/UI/InlinePromptModal';
 import { GradientBar } from './GradientBar';
 import { StopEditor } from './StopEditor';
 import { PresetGrid } from './PresetGrid';
@@ -8,12 +10,10 @@ import { useI18n } from '@/i18n';
 import { getGradientPresetDisplayName } from './presetI18n';
 import './GradientEditor.css';
 
-function askName(message: string, initialValue: string): string | null {
-  const input = window.prompt(message, initialValue);
-  if (input === null) return null;
-  const trimmed = input.trim();
-  return trimmed.length > 0 ? trimmed : null;
-}
+type GradientPromptState =
+  | { kind: 'save'; initialValue: string }
+  | { kind: 'rename'; id: string; initialValue: string }
+  | null;
 
 function resolvePreset(presets: GradientPreset[], id: string): GradientPreset | null {
   return presets.find((preset) => preset.id === id) ?? null;
@@ -48,6 +48,9 @@ export function GradientEditor(): JSX.Element {
   const saveCustomAsPreset = useGradientStore((s) => s.saveCustomAsPreset);
   const renamePreset = useGradientStore((s) => s.renamePreset);
   const deletePreset = useGradientStore((s) => s.deletePreset);
+  const restorePreset = useGradientStore((s) => s.restorePreset);
+  const pushToast = useToastStore((s) => s.pushToast);
+  const [promptState, setPromptState] = useState<GradientPromptState>(null);
 
   const foregroundColor = useToolStore((s) => s.brushColor);
   const backgroundColor = useToolStore((s) => s.backgroundColor);
@@ -73,32 +76,37 @@ export function GradientEditor(): JSX.Element {
   }, [activePreset, customGradient.name, t]);
 
   function handleSaveCustomPreset(): void {
-    const name = askName(t('gradientEditor.prompt.savePresetAs'), displayGradientName);
-    if (!name) return;
-    saveCustomAsPreset(name);
+    setPromptState({ kind: 'save', initialValue: displayGradientName });
   }
 
   function handleRenamePreset(id: string): void {
     const preset = resolvePreset(presets, id);
     if (!preset) return;
-    const name = askName(
-      t('gradientEditor.prompt.renamePreset'),
-      getGradientPresetDisplayName(preset, t)
-    );
-    if (!name) return;
-    renamePreset(id, name);
+    setPromptState({
+      kind: 'rename',
+      id,
+      initialValue: getGradientPresetDisplayName(preset, t),
+    });
   }
 
   function handleDeletePreset(id: string): void {
-    const preset = resolvePreset(presets, id);
+    const originalIndex = presets.findIndex((item) => item.id === id);
+    const preset = originalIndex >= 0 ? presets[originalIndex] : null;
     if (!preset) return;
-    const ok = window.confirm(
-      t('gradientEditor.confirm.deletePreset', {
-        presetName: getGradientPresetDisplayName(preset, t),
-      })
-    );
-    if (!ok) return;
+    const presetSnapshot: GradientPreset = {
+      ...preset,
+      colorStops: preset.colorStops.map((stop) => ({ ...stop })),
+      opacityStops: preset.opacityStops.map((stop) => ({ ...stop })),
+    };
+    const presetDisplayName = getGradientPresetDisplayName(preset, t);
     deletePreset(id);
+    pushToast(t('gradientEditor.toast.deletedPreset', { presetName: presetDisplayName }), {
+      variant: 'info',
+      action: {
+        label: t('common.undo'),
+        onClick: () => restorePreset(presetSnapshot, originalIndex),
+      },
+    });
   }
 
   return (
@@ -154,6 +162,30 @@ export function GradientEditor(): JSX.Element {
           onRemoveOpacityStop={removeOpacityStop}
         />
       </section>
+
+      <InlinePromptModal
+        isOpen={promptState !== null}
+        title={
+          promptState?.kind === 'rename'
+            ? t('gradientEditor.rename')
+            : t('gradientEditor.saveCurrent')
+        }
+        label={
+          promptState?.kind === 'rename'
+            ? t('gradientEditor.prompt.renamePreset')
+            : t('gradientEditor.prompt.savePresetAs')
+        }
+        initialValue={promptState?.initialValue ?? ''}
+        onConfirm={(nextName) => {
+          if (promptState?.kind === 'rename') {
+            renamePreset(promptState.id, nextName);
+          } else if (promptState?.kind === 'save') {
+            saveCustomAsPreset(nextName);
+          }
+          setPromptState(null);
+        }}
+        onCancel={() => setPromptState(null)}
+      />
     </div>
   );
 }

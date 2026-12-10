@@ -21,6 +21,8 @@ import {
 import { useI18n } from '@/i18n';
 import { useStableScrollbarDrag } from '@/hooks/useStableScrollbarDrag';
 import { useModalDialog } from '@/hooks/useModalDialog';
+import { useToastStore } from '@/stores/toast';
+import { scheduleDeferredUndoDelete } from '@/utils/deferredUndoDelete';
 import './PatternLibraryPanel.css';
 
 interface PatternLibraryPanelProps {
@@ -53,6 +55,7 @@ export function PatternLibraryPanel({
   } = usePatternLibraryStore();
 
   const groupedPatterns = useGroupedPatterns();
+  const pushToast = useToastStore((s) => s.pushToast);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
@@ -83,17 +86,40 @@ export function PatternLibraryPanel({
     }
   }, [importPatFile]);
 
-  // Handle delete
-  const handleDelete = useCallback(async () => {
-    if (selectedId) {
-      try {
-        await deletePattern(selectedId);
-        setSelectedId(null);
-      } catch (e) {
-        console.error('Delete failed:', e);
-      }
-    }
-  }, [selectedId, deletePattern]);
+  // Handle delete with undo toast
+  const handleDelete = useCallback(() => {
+    if (!selectedId) return;
+    const snapshotPatterns = usePatternLibraryStore.getState().patterns;
+    const target = snapshotPatterns.find((p) => p.id === selectedId);
+    if (!target) return;
+
+    const deletedId = target.id;
+    scheduleDeferredUndoDelete({
+      message: t('patternLibrary.toast.deletedPattern', { patternName: target.name }),
+      undoLabel: t('common.undo'),
+      applyOptimistic: () => {
+        usePatternLibraryStore.setState((state) => ({
+          patterns: state.patterns.filter((p) => p.id !== deletedId),
+        }));
+        setSelectedId((prev) => (prev === deletedId ? null : prev));
+      },
+      restore: () => {
+        usePatternLibraryStore.setState({ patterns: snapshotPatterns });
+        setSelectedId(deletedId);
+      },
+      commit: async () => {
+        await deletePattern(deletedId);
+      },
+      onCommitError: (err) => {
+        pushToast(
+          t('patternLibrary.toast.deleteFailed', {
+            message: err instanceof Error ? err.message : String(err),
+          }),
+          { variant: 'error' }
+        );
+      },
+    });
+  }, [selectedId, deletePattern, pushToast, t]);
 
   // Handle rename
   const handleRenameStart = (pattern: PatternResource) => {

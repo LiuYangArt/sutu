@@ -11,6 +11,7 @@ import { useDocumentStore } from '@/stores/document';
 import { useSelectionStore } from '@/stores/selection';
 import { useSettingsStore } from '@/stores/settings';
 import { useToastStore } from '@/stores/toast';
+import { InlinePromptModal } from '@/components/UI/InlinePromptModal';
 import {
   AI_IMG2IMG_MAX_SIZE_RANGE,
   AI_IMG2IMG_QUALITY_RANGE,
@@ -54,6 +55,10 @@ type AIGeneratorPanelWindow = Window & {
 type PanelTab = 'generate' | 'settings';
 type ConnectionStatus = 'idle' | 'testing' | 'success' | 'error';
 type ImageSize = { width: number; height: number };
+type PresetPromptState =
+  | { kind: 'add'; initialValue: string }
+  | { kind: 'rename'; id: string; initialValue: string }
+  | null;
 const MAX_CONCURRENT_GENERATIONS = 10;
 const GENERATE_SHORTCUT_KEY = 'Enter';
 
@@ -191,6 +196,7 @@ export function AIGeneratorPanel(): JSX.Element {
   const hasSelection = useSelectionStore((state) => state.hasSelection);
 
   const [activeTab, setActiveTab] = useState<PanelTab>('generate');
+  const [presetPromptState, setPresetPromptState] = useState<PresetPromptState>(null);
   const [activeGenerationCount, setActiveGenerationCount] = useState(0);
   const activeGenerationCountRef = useRef(0);
   const [isTestingProvider, setIsTestingProvider] = useState(false);
@@ -353,19 +359,10 @@ export function AIGeneratorPanel(): JSX.Element {
       pushToast(t('aiGenerator.toast.emptyPrompt'), { variant: 'error' });
       return;
     }
-    const name = window
-      .prompt(t('aiGenerator.preset.promptName'), t('aiGenerator.preset.defaultName'))
-      ?.trim();
-    if (!name) return;
-    const preset = {
-      id: createAiPresetId(),
-      name,
-      prompt: aiGeneration.lastPrompt,
-      updatedAt: new Date().toISOString(),
-    };
-    setAiPresets([...aiGeneration.presets, preset]);
-    setSelectedPresetId(preset.id);
-    pushToast(t('aiGenerator.toast.presetAdded', { name }), { variant: 'success' });
+    setPresetPromptState({
+      kind: 'add',
+      initialValue: t('aiGenerator.preset.defaultName'),
+    });
   };
 
   const handlePresetChange = (nextPresetId: string | null) => {
@@ -402,21 +399,39 @@ export function AIGeneratorPanel(): JSX.Element {
       pushToast(t('aiGenerator.toast.presetMissing'), { variant: 'error' });
       return;
     }
-    const nextName = window
-      .prompt(t('aiGenerator.preset.promptRename'), selectedPreset.name)
-      ?.trim();
-    if (!nextName) return;
-    const nextPresets = aiGeneration.presets.map((preset) =>
-      preset.id === selectedPreset.id
-        ? {
-            ...preset,
-            name: nextName,
-            updatedAt: new Date().toISOString(),
-          }
-        : preset
-    );
-    setAiPresets(nextPresets);
-    pushToast(t('aiGenerator.toast.presetRenamed', { name: nextName }), { variant: 'success' });
+    setPresetPromptState({
+      kind: 'rename',
+      id: selectedPreset.id,
+      initialValue: selectedPreset.name,
+    });
+  };
+
+  const handleConfirmPresetPrompt = (name: string) => {
+    if (!presetPromptState) return;
+    if (presetPromptState.kind === 'add') {
+      const preset = {
+        id: createAiPresetId(),
+        name,
+        prompt: aiGeneration.lastPrompt,
+        updatedAt: new Date().toISOString(),
+      };
+      setAiPresets([...aiGeneration.presets, preset]);
+      setSelectedPresetId(preset.id);
+      pushToast(t('aiGenerator.toast.presetAdded', { name }), { variant: 'success' });
+    } else {
+      const nextPresets = aiGeneration.presets.map((preset) =>
+        preset.id === presetPromptState.id
+          ? {
+              ...preset,
+              name,
+              updatedAt: new Date().toISOString(),
+            }
+          : preset
+      );
+      setAiPresets(nextPresets);
+      pushToast(t('aiGenerator.toast.presetRenamed', { name }), { variant: 'success' });
+    }
+    setPresetPromptState(null);
   };
 
   const handleDeletePreset = () => {
@@ -424,14 +439,29 @@ export function AIGeneratorPanel(): JSX.Element {
       pushToast(t('aiGenerator.toast.presetMissing'), { variant: 'error' });
       return;
     }
-    const confirmed = window.confirm(
-      t('aiGenerator.confirm.deletePreset', { name: selectedPreset.name })
+    const deletedPreset = { ...selectedPreset };
+    const originalIndex = aiGeneration.presets.findIndex(
+      (preset) => preset.id === deletedPreset.id
     );
-    if (!confirmed) return;
-    const nextPresets = aiGeneration.presets.filter((preset) => preset.id !== selectedPreset.id);
+    const nextPresets = aiGeneration.presets.filter((preset) => preset.id !== deletedPreset.id);
     setAiPresets(nextPresets);
     setSelectedPresetId(nextPresets[0]?.id ?? null);
-    pushToast(t('aiGenerator.toast.presetDeleted'), { variant: 'success' });
+    pushToast(t('aiGenerator.toast.presetDeleted'), {
+      variant: 'info',
+      action: {
+        label: t('common.undo'),
+        onClick: () => {
+          const current = useSettingsStore.getState().aiGeneration.presets;
+          if (current.some((item) => item.id === deletedPreset.id)) return;
+          const restored = [...current];
+          const insertAt =
+            originalIndex >= 0 ? Math.min(originalIndex, restored.length) : restored.length;
+          restored.splice(insertAt, 0, deletedPreset);
+          setAiPresets(restored);
+          setSelectedPresetId(deletedPreset.id);
+        },
+      },
+    });
   };
 
   const handleSmartRatio = () => {
@@ -891,6 +921,22 @@ export function AIGeneratorPanel(): JSX.Element {
           </div>
         </section>
       )}
+      <InlinePromptModal
+        isOpen={presetPromptState !== null}
+        title={
+          presetPromptState?.kind === 'rename'
+            ? t('aiGenerator.preset.rename')
+            : t('aiGenerator.preset.add')
+        }
+        label={
+          presetPromptState?.kind === 'rename'
+            ? t('aiGenerator.preset.promptRename')
+            : t('aiGenerator.preset.promptName')
+        }
+        initialValue={presetPromptState?.initialValue ?? ''}
+        onConfirm={handleConfirmPresetPrompt}
+        onCancel={() => setPresetPromptState(null)}
+      />
     </div>
   );
 }

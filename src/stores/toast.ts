@@ -2,6 +2,8 @@ import { create } from 'zustand';
 
 export type ToastVariant = 'info' | 'error' | 'success';
 
+export type ToastDismissReason = 'timeout' | 'close' | 'action';
+
 export interface ToastAction {
   label: string;
   onClick: () => void | Promise<void>;
@@ -15,6 +17,7 @@ export interface Toast {
   durationMs: number;
   action?: ToastAction;
   dismissible: boolean;
+  onDismiss?: (reason: ToastDismissReason) => void;
 }
 
 export interface PushToastOptions {
@@ -22,12 +25,13 @@ export interface PushToastOptions {
   durationMs?: number;
   action?: ToastAction;
   dismissible?: boolean;
+  onDismiss?: (reason: ToastDismissReason) => void;
 }
 
 interface ToastState {
   toasts: Toast[];
   pushToast: (message: string, options?: PushToastOptions) => string;
-  removeToast: (id: string) => void;
+  removeToast: (id: string, reason?: ToastDismissReason) => void;
   pauseToast: (id: string) => void;
   resumeToast: (id: string) => void;
 }
@@ -86,23 +90,26 @@ export const useToastStore = create<ToastState>((set, get) => ({
         options?.durationMs ?? (hasAction ? ACTION_DEFAULT_DURATION_MS : DEFAULT_DURATION_MS),
       action: options?.action,
       dismissible: options?.dismissible ?? true,
+      onDismiss: options?.onDismiss,
     };
 
     set((state) => ({ toasts: [...state.toasts, toast] }));
 
     if (toast.durationMs > 0 && Number.isFinite(toast.durationMs)) {
       scheduleToastRemoval(toast.id, toast.durationMs, (expiredId) => {
-        get().removeToast(expiredId);
+        get().removeToast(expiredId, 'timeout');
       });
     }
 
     return toast.id;
   },
-  removeToast: (id) => {
+  removeToast: (id, reason = 'close') => {
     clearToastTimer(id);
+    const existing = get().toasts.find((toast) => toast.id === id);
     set((state) => ({
       toasts: state.toasts.filter((toast) => toast.id !== id),
     }));
+    existing?.onDismiss?.(reason);
   },
   pauseToast: (id) => {
     const entry = toastTimers.get(id);
@@ -124,7 +131,7 @@ export const useToastStore = create<ToastState>((set, get) => ({
       return;
     }
     scheduleToastRemoval(id, entry.remainingMs, (expiredId) => {
-      get().removeToast(expiredId);
+      get().removeToast(expiredId, 'timeout');
     });
   },
 }));

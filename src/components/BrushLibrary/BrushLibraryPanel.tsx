@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { confirm, getRuntimeAdapterKind } from '@/platform/adapter';
+import { getRuntimeAdapterKind } from '@/platform/adapter';
 import {
   ArrowRightLeft,
   ChevronDown,
@@ -21,7 +21,17 @@ import { useI18n } from '@/i18n';
 import { pickAbrImportSources } from '@/utils/abrImportService';
 import { useStableScrollbarDrag } from '@/hooks/useStableScrollbarDrag';
 import { useModalDialog } from '@/hooks/useModalDialog';
+import { InlinePromptModal } from '@/components/UI/InlinePromptModal';
+import { ConfirmUnsavedChangesDialog } from '@/components/ConfirmUnsavedChangesDialog';
+import { useToastStore } from '@/stores/toast';
+import { scheduleDeferredUndoDelete } from '@/utils/deferredUndoDelete';
 import './BrushLibraryPanel.css';
+
+type BrushLibraryPromptState =
+  | { kind: 'rename-preset'; id: string; initialValue: string }
+  | { kind: 'move-preset'; id: string; initialValue: string }
+  | { kind: 'rename-group'; groupName: string; initialValue: string }
+  | null;
 
 interface BrushLibraryPanelProps {
   isOpen: boolean;
@@ -34,10 +44,18 @@ export function BrushLibraryPanel({ isOpen, onClose }: BrushLibraryPanelProps): 
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
+  const [promptState, setPromptState] = useState<BrushLibraryPromptState>(null);
+  const [confirmClearCacheOpen, setConfirmClearCacheOpen] = useState(false);
+  const pushToast = useToastStore((state) => state.pushToast);
   const isWebRuntime = getRuntimeAdapterKind() === 'web';
   const presetCount = useBrushLibraryStore((state) => state.presets.length);
   const tipsCount = useBrushLibraryStore((state) => state.tips.length);
+  const groups = useBrushLibraryStore((state) => state.groups);
   const selectedPresetId = useSelectedPresetIdForCurrentTool();
+  const existingGroupNames = useMemo(
+    () => groups.map((group) => group.name).filter((name) => name.trim().length > 0),
+    [groups]
+  );
   const {
     isLoading,
     error,
@@ -75,18 +93,6 @@ export function BrushLibraryPanel({ isOpen, onClose }: BrushLibraryPanelProps): 
     }
   }, [isOpen, presetCount, loadLibrary]);
 
-  const confirmDelete = async (message: string): Promise<boolean> =>
-    confirm(message, {
-      title: t('brushLibrary.title'),
-      kind: 'warning',
-    });
-
-  const confirmClearWebCache = async (): Promise<boolean> =>
-    confirm(t('brushLibrary.web.confirm.clearCache'), {
-      title: t('brushLibrary.title'),
-      kind: 'warning',
-    });
-
   const handleImport = async () => {
     try {
       const sources = await pickAbrImportSources({ multiple: true });
@@ -98,31 +104,70 @@ export function BrushLibraryPanel({ isOpen, onClose }: BrushLibraryPanelProps): 
     }
   };
 
-  const handleDelete = async () => {
+  const handleDelete = () => {
     const presetId = selectedPresetId;
     if (!presetId) {
       return;
     }
-    const confirmed = await confirmDelete(
-      t('brushLibrary.confirm.deletePreset', {
-        presetName: selectedPreset?.name ?? presetId,
-      })
-    );
-    if (!confirmed) {
-      return;
-    }
-    try {
-      await deletePreset(presetId);
-    } catch (err) {
-      console.error('[BrushLibrary] delete failed', err);
-    }
+    const storeSnapshot = useBrushLibraryStore.getState();
+    const targetPreset = storeSnapshot.presets.find((preset) => preset.id === presetId);
+    if (!targetPreset) return;
+
+    const previousPresets = storeSnapshot.presets;
+    const previousGroups = storeSnapshot.groups;
+    const previousSelection = { ...storeSnapshot.selectedPresetByTool };
+
+    scheduleDeferredUndoDelete({
+      message: t('brushLibrary.toast.deletedPreset', { presetName: targetPreset.name }),
+      undoLabel: t('common.undo'),
+      applyOptimistic: () => {
+        useBrushLibraryStore.setState((state) => ({
+          presets: state.presets.filter((preset) => preset.id !== presetId),
+          groups: state.groups
+            .map((group) => ({
+              ...group,
+              presetIds: group.presetIds.filter((id) => id !== presetId),
+            }))
+            .filter((group) => group.presetIds.length > 0),
+          selectedPresetByTool: {
+            brush:
+              state.selectedPresetByTool.brush === presetId
+                ? null
+                : state.selectedPresetByTool.brush,
+            eraser:
+              state.selectedPresetByTool.eraser === presetId
+                ? null
+                : state.selectedPresetByTool.eraser,
+          },
+        }));
+      },
+      restore: () => {
+        useBrushLibraryStore.setState({
+          presets: previousPresets,
+          groups: previousGroups,
+          selectedPresetByTool: previousSelection,
+        });
+      },
+      commit: async () => {
+        await deletePreset(presetId);
+      },
+      onCommitError: (err) => {
+        pushToast(
+          t('brushLibrary.toast.deleteFailed', {
+            message: err instanceof Error ? err.message : String(err),
+          }),
+          { variant: 'error' }
+        );
+      },
+    });
   };
 
-  const handleClearWebCache = async () => {
-    const confirmed = await confirmClearWebCache();
-    if (!confirmed) {
-      return;
-    }
+  const handleClearWebCache = () => {
+    setConfirmClearCacheOpen(true);
+  };
+
+  const handleConfirmClearWebCache = async () => {
+    setConfirmClearCacheOpen(false);
     try {
       await clearWebBrushCache();
     } catch (err) {
@@ -130,87 +175,118 @@ export function BrushLibraryPanel({ isOpen, onClose }: BrushLibraryPanelProps): 
     }
   };
 
-  const handleRenamePreset = async () => {
+  const handleRenamePreset = () => {
     if (!selectedPreset) {
       return;
     }
-
-    const newName = window.prompt(t('brushLibrary.prompt.presetName'), selectedPreset.name)?.trim();
-    if (!newName || newName === selectedPreset.name) {
-      return;
-    }
-
-    try {
-      await renamePreset(selectedPreset.id, newName);
-    } catch (err) {
-      console.error('[BrushLibrary] rename preset failed', err);
-    }
+    setPromptState({
+      kind: 'rename-preset',
+      id: selectedPreset.id,
+      initialValue: selectedPreset.name,
+    });
   };
 
-  const handleMovePreset = async () => {
+  const handleMovePreset = () => {
     if (!selectedPreset) {
       return;
     }
-
-    const group = window
-      .prompt(t('brushLibrary.prompt.targetGroup'), selectedPreset.group ?? '')
-      ?.trim();
-    if (!group) {
-      return;
-    }
-
-    try {
-      await movePresetToGroup(selectedPreset.id, group);
-    } catch (err) {
-      console.error('[BrushLibrary] move preset failed', err);
-    }
+    setPromptState({
+      kind: 'move-preset',
+      id: selectedPreset.id,
+      initialValue: selectedPreset.group ?? '',
+    });
   };
 
-  const handleRenameGroup = async (groupName: string) => {
-    const nextName = window.prompt(t('brushLibrary.prompt.renameGroup'), groupName)?.trim();
-    if (!nextName || nextName === groupName) {
-      return;
-    }
+  const handleRenameGroup = (groupName: string) => {
+    setPromptState({
+      kind: 'rename-group',
+      groupName,
+      initialValue: groupName,
+    });
+  };
 
+  const handleConfirmPrompt = async (nextValue: string) => {
+    if (!promptState) return;
     try {
-      await renameGroup(groupName, nextName);
-      setCollapsedGroups((prev) => {
-        if (!prev.has(groupName)) {
-          return prev;
+      if (promptState.kind === 'rename-preset') {
+        if (nextValue !== promptState.initialValue) {
+          await renamePreset(promptState.id, nextValue);
         }
-
-        const next = new Set(prev);
-        next.delete(groupName);
-        next.add(nextName);
-        return next;
-      });
+      } else if (promptState.kind === 'move-preset') {
+        await movePresetToGroup(promptState.id, nextValue);
+      } else if (promptState.kind === 'rename-group') {
+        if (nextValue !== promptState.groupName) {
+          await renameGroup(promptState.groupName, nextValue);
+          setCollapsedGroups((prev) => {
+            if (!prev.has(promptState.groupName)) return prev;
+            const next = new Set(prev);
+            next.delete(promptState.groupName);
+            next.add(nextValue);
+            return next;
+          });
+        }
+      }
+      setPromptState(null);
     } catch (err) {
-      console.error('[BrushLibrary] rename group failed', err);
+      console.error('[BrushLibrary] prompt action failed', err);
     }
   };
 
-  const handleDeleteGroup = async (groupName: string, presetTotal: number) => {
-    const confirmed = await confirmDelete(
-      t('brushLibrary.confirm.deleteGroup', { groupName, presetTotal })
+  const handleDeleteGroup = (groupName: string, presetTotal: number) => {
+    const storeSnapshot = useBrushLibraryStore.getState();
+    const previousPresets = storeSnapshot.presets;
+    const previousGroups = storeSnapshot.groups;
+    const previousSelection = { ...storeSnapshot.selectedPresetByTool };
+    const previousCollapsed = new Set(collapsedGroups);
+    const removedIds = new Set(
+      previousPresets.filter((preset) => preset.group === groupName).map((preset) => preset.id)
     );
-    if (!confirmed) {
-      return;
-    }
 
-    try {
-      await deleteGroup(groupName);
-      setCollapsedGroups((prev) => {
-        if (!prev.has(groupName)) {
-          return prev;
-        }
-
-        const next = new Set(prev);
-        next.delete(groupName);
-        return next;
-      });
-    } catch (err) {
-      console.error('[BrushLibrary] delete group failed', err);
-    }
+    scheduleDeferredUndoDelete({
+      message: t('brushLibrary.toast.deletedGroup', { groupName, presetTotal }),
+      undoLabel: t('common.undo'),
+      applyOptimistic: () => {
+        useBrushLibraryStore.setState((state) => ({
+          presets: state.presets.filter((preset) => preset.group !== groupName),
+          groups: state.groups.filter((group) => group.name !== groupName),
+          selectedPresetByTool: {
+            brush:
+              state.selectedPresetByTool.brush && removedIds.has(state.selectedPresetByTool.brush)
+                ? null
+                : state.selectedPresetByTool.brush,
+            eraser:
+              state.selectedPresetByTool.eraser && removedIds.has(state.selectedPresetByTool.eraser)
+                ? null
+                : state.selectedPresetByTool.eraser,
+          },
+        }));
+        setCollapsedGroups((prev) => {
+          if (!prev.has(groupName)) return prev;
+          const next = new Set(prev);
+          next.delete(groupName);
+          return next;
+        });
+      },
+      restore: () => {
+        useBrushLibraryStore.setState({
+          presets: previousPresets,
+          groups: previousGroups,
+          selectedPresetByTool: previousSelection,
+        });
+        setCollapsedGroups(previousCollapsed);
+      },
+      commit: async () => {
+        await deleteGroup(groupName);
+      },
+      onCommitError: (err) => {
+        pushToast(
+          t('brushLibrary.toast.deleteFailed', {
+            message: err instanceof Error ? err.message : String(err),
+          }),
+          { variant: 'error' }
+        );
+      },
+    });
   };
 
   const toggleGroupCollapsed = (groupName: string) => {
@@ -228,6 +304,8 @@ export function BrushLibraryPanel({ isOpen, onClose }: BrushLibraryPanelProps): 
   const { backdropProps, dialogProps } = useModalDialog({
     isOpen,
     onClose,
+    dismissOnEscape: promptState === null && !confirmClearCacheOpen,
+    dismissOnBackdrop: promptState === null && !confirmClearCacheOpen,
     initialFocusRef: searchInputRef,
     dialogRef,
   });
@@ -318,7 +396,7 @@ export function BrushLibraryPanel({ isOpen, onClose }: BrushLibraryPanelProps): 
               {t('brushLibrary.importAbr')}
             </button>
             {isWebRuntime && (
-              <button className="brush-library-btn" onClick={() => void handleClearWebCache()}>
+              <button className="brush-library-btn" onClick={handleClearWebCache}>
                 <Trash2 size={14} />
                 {t('brushLibrary.web.clearCache')}
               </button>
@@ -370,7 +448,7 @@ export function BrushLibraryPanel({ isOpen, onClose }: BrushLibraryPanelProps): 
                   className="brush-library-btn"
                   onClick={() => {
                     if (persistenceNotice.action === 'clear-web-cache') {
-                      void handleClearWebCache();
+                      handleClearWebCache();
                       return;
                     }
                     void handleImport();
@@ -428,9 +506,7 @@ export function BrushLibraryPanel({ isOpen, onClose }: BrushLibraryPanelProps): 
                       <span className="brush-group-count">{group.presets.length}</span>
                       <button
                         className="brush-group-icon-btn"
-                        onClick={() => {
-                          void handleRenameGroup(group.name);
-                        }}
+                        onClick={() => handleRenameGroup(group.name)}
                         disabled={isVirtualGroup}
                         title={
                           isVirtualGroup
@@ -443,9 +519,7 @@ export function BrushLibraryPanel({ isOpen, onClose }: BrushLibraryPanelProps): 
                       </button>
                       <button
                         className="brush-group-icon-btn danger"
-                        onClick={() => {
-                          void handleDeleteGroup(group.name, group.presets.length);
-                        }}
+                        onClick={() => handleDeleteGroup(group.name, group.presets.length)}
                         disabled={isVirtualGroup}
                         title={
                           isVirtualGroup
@@ -510,6 +584,42 @@ export function BrushLibraryPanel({ isOpen, onClose }: BrushLibraryPanelProps): 
           <span>{t('brushLibrary.footer.tips', { count: tipsCount })}</span>
         </div>
       </div>
+
+      <InlinePromptModal
+        isOpen={promptState !== null}
+        title={
+          promptState?.kind === 'move-preset'
+            ? t('brushLibrary.moveSelectedPreset')
+            : promptState?.kind === 'rename-group'
+              ? t('brushLibrary.renameGroup')
+              : t('brushLibrary.renameSelectedPreset')
+        }
+        label={
+          promptState?.kind === 'move-preset'
+            ? t('brushLibrary.prompt.targetGroup')
+            : promptState?.kind === 'rename-group'
+              ? t('brushLibrary.prompt.renameGroup')
+              : t('brushLibrary.prompt.presetName')
+        }
+        initialValue={promptState?.initialValue ?? ''}
+        suggestions={promptState?.kind === 'move-preset' ? existingGroupNames : undefined}
+        onConfirm={handleConfirmPrompt}
+        onCancel={() => setPromptState(null)}
+      />
+
+      <ConfirmUnsavedChangesDialog
+        isOpen={confirmClearCacheOpen}
+        title={t('brushLibrary.title')}
+        message={t('brushLibrary.web.confirm.clearCache')}
+        onCancel={() => setConfirmClearCacheOpen(false)}
+        actions={[
+          {
+            label: t('brushLibrary.web.clearCache'),
+            onClick: handleConfirmClearWebCache,
+            tone: 'danger',
+          },
+        ]}
+      />
     </div>
   );
 }

@@ -14,36 +14,21 @@ import { NoiseSettings } from './settings/NoiseSettings';
 import { useBrushLibraryStore, useSelectedPresetIdForCurrentTool } from '@/stores/brushLibrary';
 import { useI18n } from '@/i18n';
 import { useStableScrollbarDrag } from '@/hooks/useStableScrollbarDrag';
+import { InlinePromptModal } from '@/components/UI/InlinePromptModal';
 
-interface PresetDialogResult {
-  name: string;
-  group: string | null;
-}
-
-function promptPresetInfo(
-  promptNameLabel: string,
-  promptGroupLabel: string,
-  defaultName: string,
-  defaultGroup: string | null | undefined
-): PresetDialogResult | null {
-  const name = window.prompt(promptNameLabel, defaultName)?.trim();
-  if (!name) {
-    return null;
-  }
-
-  const group = window.prompt(promptGroupLabel, defaultGroup ?? '')?.trim();
-  return {
-    name,
-    group: group || null,
-  };
+interface SavePresetPromptState {
+  defaultName: string;
+  defaultGroup: string;
 }
 
 export function BrushPanel(): JSX.Element {
   const { t } = useI18n();
   const brushContentScroll = useStableScrollbarDrag<HTMLDivElement>();
   const [activeTab, setActiveTab] = useState('tip_shape');
+  const [savePromptState, setSavePromptState] = useState<SavePresetPromptState | null>(null);
   const loadLibrary = useBrushLibraryStore((state) => state.loadLibrary);
   const presets = useBrushLibraryStore((state) => state.presets);
+  const groups = useBrushLibraryStore((state) => state.groups);
   const selectedPresetId = useSelectedPresetIdForCurrentTool();
   const saveActivePreset = useBrushLibraryStore((state) => state.saveActivePreset);
   const saveActivePresetAs = useBrushLibraryStore((state) => state.saveActivePresetAs);
@@ -52,6 +37,10 @@ export function BrushPanel(): JSX.Element {
   const activePreset = useMemo(
     () => presets.find((preset) => preset.id === selectedPresetId) ?? null,
     [presets, selectedPresetId]
+  );
+  const existingGroupNames = useMemo(
+    () => groups.map((group) => group.name).filter((name) => name.trim().length > 0),
+    [groups]
   );
 
   useEffect(() => {
@@ -107,14 +96,10 @@ export function BrushPanel(): JSX.Element {
     try {
       const saved = await saveActivePreset();
       if (!saved) {
-        const presetInfo = promptPresetInfo(
-          t('brushPanel.prompt.presetName'),
-          t('brushPanel.prompt.groupNameOptional'),
-          activePreset?.name ?? t('brushPanel.defaultNewBrushPreset'),
-          activePreset?.group
-        );
-        if (!presetInfo) return;
-        await saveActivePresetAs(presetInfo.name, presetInfo.group);
+        setSavePromptState({
+          defaultName: activePreset?.name ?? t('brushPanel.defaultNewBrushPreset'),
+          defaultGroup: activePreset?.group ?? '',
+        });
         return;
       }
 
@@ -124,22 +109,20 @@ export function BrushPanel(): JSX.Element {
     }
   };
 
-  const handleSaveAs = async () => {
-    try {
-      const defaultName = activePreset?.name
-        ? `${activePreset.name} ${t('brushPanel.copySuffix')}`
-        : t('brushPanel.defaultNewBrushPreset');
-      const presetInfo = promptPresetInfo(
-        t('brushPanel.prompt.presetName'),
-        t('brushPanel.prompt.groupNameOptional'),
-        defaultName,
-        activePreset?.group
-      );
-      if (!presetInfo) {
-        return;
-      }
+  const handleSaveAs = () => {
+    const defaultName = activePreset?.name
+      ? `${activePreset.name} ${t('brushPanel.copySuffix')}`
+      : t('brushPanel.defaultNewBrushPreset');
+    setSavePromptState({
+      defaultName,
+      defaultGroup: activePreset?.group ?? '',
+    });
+  };
 
-      await saveActivePresetAs(presetInfo.name, presetInfo.group);
+  const handleConfirmSavePresetAs = async (name: string, group?: string) => {
+    try {
+      await saveActivePresetAs(name, group?.trim() ? group.trim() : null);
+      setSavePromptState(null);
     } catch (err) {
       console.error('[BrushPanel] save as failed', err);
     }
@@ -152,7 +135,7 @@ export function BrushPanel(): JSX.Element {
         activeTabId={activeTab}
         onTabSelect={setActiveTab}
         onSave={() => void handleSave()}
-        onSaveAs={() => void handleSaveAs()}
+        onSaveAs={handleSaveAs}
       />
       <div
         className="brush-content brush-panel"
@@ -161,6 +144,20 @@ export function BrushPanel(): JSX.Element {
       >
         {renderContent()}
       </div>
+      <InlinePromptModal
+        isOpen={savePromptState !== null}
+        title={t('brushPanel.dialog.savePresetTitle')}
+        label={t('brushPanel.prompt.presetName')}
+        initialValue={savePromptState?.defaultName ?? ''}
+        confirmLabel={t('common.save')}
+        secondaryField={{
+          label: t('brushPanel.prompt.groupNameOptional'),
+          initialValue: savePromptState?.defaultGroup ?? '',
+          suggestions: existingGroupNames,
+        }}
+        onConfirm={handleConfirmSavePresetAs}
+        onCancel={() => setSavePromptState(null)}
+      />
     </div>
   );
 }

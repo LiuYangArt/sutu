@@ -7,6 +7,13 @@ import {
   type NewFileOrientation,
 } from '@/stores/settings';
 import { useToolStore } from '@/stores/tool';
+import { useToastStore } from '@/stores/toast';
+import { t } from '@/i18n';
+import {
+  buildRestoreDeletedItemPatch,
+  captureDeletedArtboardItemBackup,
+  type DeletedArtboardItemBackup,
+} from '@/artboard/undoDeleteItem';
 import type {
   AppMode,
   ArtboardCanvasEntryState,
@@ -173,6 +180,7 @@ interface ArtboardState {
   requestDeleteSelected: () => void;
   cancelDeleteSelected: () => void;
   deleteSelected: () => Promise<boolean>;
+  restoreDeletedItem: (backup: DeletedArtboardItemBackup) => boolean;
   enterSelectedCanvas: () => Promise<boolean>;
   returnToBoard: () => Promise<boolean>;
   /** App exit: capture the open canvas and write the workspace; throws on failure. */
@@ -883,14 +891,7 @@ export const useArtboardStore = create<ArtboardState>((set, get) => {
       }));
     },
     requestDeleteSelected: () => {
-      const state = get();
-      const selectedItem = getArtboardDeleteTarget({
-        currentBoard: state.currentBoard,
-        selectedItemId: state.selectedItemId,
-        pendingDeleteItemId: null,
-      });
-      if (!selectedItem) return;
-      set({ pendingDeleteItemId: selectedItem.id });
+      void get().deleteSelected();
     },
     cancelDeleteSelected: () => {
       if (!get().pendingDeleteItemId) return;
@@ -903,8 +904,41 @@ export const useArtboardStore = create<ArtboardState>((set, get) => {
         selectedItemId: state.selectedItemId,
         pendingDeleteItemId: state.pendingDeleteItemId,
       });
-      if (!selectedItem) return false;
-      return deleteBoardItemById(get, set, selectedItem.id);
+      if (!selectedItem || !state.currentBoard) return false;
+      const backup = await captureDeletedArtboardItemBackup({
+        boardId: state.currentBoard.boardId,
+        items: state.currentBoard.items,
+        item: selectedItem,
+        previewUrl: state.previewUrls[selectedItem.id],
+        displayPreviewCanvas: state.displayPreviewCanvases[selectedItem.id],
+      });
+      const deleted = deleteBoardItemById(get, set, selectedItem.id);
+      if (deleted) {
+        useToastStore
+          .getState()
+          .pushToast(t('artboard.toast.deleted', { name: backup.item.name }), {
+            variant: 'info',
+            action: {
+              label: t('common.undo'),
+              onClick: () => {
+                get().restoreDeletedItem(backup);
+              },
+            },
+          });
+      }
+      return deleted;
+    },
+    restoreDeletedItem: (backup) => {
+      const state = get();
+      const patch = buildRestoreDeletedItemPatch({
+        board: state.currentBoard,
+        previewUrls: state.previewUrls,
+        displayPreviewCanvases: state.displayPreviewCanvases,
+        backup,
+      });
+      if (!patch) return false;
+      commitBoardEdit(set, patch, 0);
+      return true;
     },
     enterSelectedCanvas: async () =>
       await enterSelectedCanvasAction({

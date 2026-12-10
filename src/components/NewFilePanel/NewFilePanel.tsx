@@ -306,11 +306,11 @@ export function NewFilePanel({
       return;
     }
 
-    const confirmed = window.confirm(
-      t('newFile.confirm.deleteCustomPreset', { presetName: preset.name })
-    );
-    if (!confirmed) return;
-
+    const deletedPreset = {
+      name: preset.name,
+      width: preset.width,
+      height: preset.height,
+    };
     removeCustomSizePreset(preset.id);
 
     const resolvedWidth = parsePositiveInt(width);
@@ -324,7 +324,16 @@ export function NewFilePanel({
       setSelectedPresetId(null);
     }
 
-    pushToast(t('newFile.toast.customPresetDeleted'), { variant: 'info' });
+    pushToast(t('newFile.toast.customPresetDeleted'), {
+      variant: 'info',
+      action: {
+        label: t('common.undo'),
+        onClick: () => {
+          const restoredId = addCustomSizePreset(deletedPreset);
+          setSelectedPresetId(restoredId);
+        },
+      },
+    });
   }
 
   const { backdropProps, dialogProps } = useModalDialog({

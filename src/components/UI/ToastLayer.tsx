@@ -19,7 +19,7 @@ export function ToastLayer() {
     if (!action) return;
     void action.onClick();
     if (action.dismissOnClick !== false) {
-      removeToast(toast.id);
+      removeToast(toast.id, 'action');
     }
   };
 

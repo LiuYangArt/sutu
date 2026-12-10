@@ -145,7 +145,7 @@ describe('NewFilePanel', () => {
     expect(deleteButton).toBeDisabled();
   });
 
-  it('deletes custom preset after confirm', () => {
+  it('deletes custom preset immediately and allows undo via toast action', () => {
     useSettingsStore.setState((state) => ({
       ...state,
       newFile: {
@@ -174,7 +174,13 @@ describe('NewFilePanel', () => {
 
     fireEvent.click(deleteButton);
 
-    expect(window.confirm).toHaveBeenCalled();
+    expect(window.confirm).not.toHaveBeenCalled();
     expect(useSettingsStore.getState().newFile.customSizePresets).toHaveLength(0);
+
+    const toastWithAction = useToastStore.getState().toasts.find((toast) => Boolean(toast.action));
+    expect(toastWithAction?.action).toBeDefined();
+    toastWithAction?.action?.onClick();
+    expect(useSettingsStore.getState().newFile.customSizePresets).toHaveLength(1);
+    expect(useSettingsStore.getState().newFile.customSizePresets[0]?.name).toBe('Card');
   });
 });
