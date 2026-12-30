@@ -25,6 +25,20 @@ function doesAnyAabbIntersectTile(
       aabb.maxY >= tileMinY &&
       aabb.minY < tileMaxY
     ) {
+      // The AABB tested the canvas axes. Test the other two separating axes
+      // in tip space, projecting the entire tile (including partial edge tiles).
+      if (aabb.tip) {
+        const { x, y, cos, sin, halfWidth, halfHeight } = aabb.tip;
+        const hw = (tileMaxX - tileMinX) / 2;
+        const hh = (tileMaxY - tileMinY) / 2;
+        const dx = tileMinX + hw - x;
+        const dy = tileMinY + hh - y;
+        if (
+          Math.abs(dx * cos + dy * sin) > halfWidth + hw * Math.abs(cos) + hh * Math.abs(sin) ||
+          Math.abs(dy * cos - dx * sin) > halfHeight + hw * Math.abs(sin) + hh * Math.abs(cos)
+        )
+          continue;
+      }
       return true;
     }
   }
@@ -35,6 +49,7 @@ export function buildSparseAccumulationItems(args: {
   encoder: GPUCommandEncoder;
   plane: SparseScratchPlane;
   workTile: SparseScratchTile;
+  zeroTile?: SparseScratchTile;
   bbox: BoundingBox;
   binning?: PreparedTileBinning;
   dabBounds?: readonly DabTightAabb[];
@@ -85,16 +100,21 @@ export function buildSparseAccumulationItems(args: {
         iy0 = Math.max(tileOriginY, binning.binOriginY, Math.floor(iy0 / 8) * 8);
       }
 
+      // On first touch there is no previous content to preserve. Planar
+      // shaders read transparent black outside the shared 1x1 zero texture.
+      const firstInput = args.zeroTile && !plane.getTile(sx, sy) ? args.zeroTile : null;
       const accumTile = plane.getOrAllocateTile(sx, sy, encoder);
+      const input = firstInput ?? accumTile;
+      const output = firstInput ? accumTile : workTile;
       items.push({
-        inputTexture: accumTile.texture,
-        inputView: accumTile.view,
-        outputTexture: workTile.texture,
-        outputView: workTile.view,
+        inputTexture: input.texture,
+        inputView: input.view,
+        outputTexture: output.texture,
+        outputView: output.view,
         bbox: { x: ix0, y: iy0, width: ix1 - ix0, height: iy1 - iy0 },
         texOriginX: tileOriginX,
         texOriginY: tileOriginY,
-        copyBackToInput: true,
+        copyBackToInput: !firstInput,
       });
     }
   }
@@ -188,6 +208,7 @@ export function buildSparseDualBlendItems(args: {
   dualMaskPlane: SparseScratchPlane;
   outputPlane: SparseScratchPlane;
   zeroTile: SparseScratchTile;
+  skipUnmasked?: boolean;
   bbox: BoundingBox;
 }): DualBlendSparseTileItem[] {
   const { encoder, primaryPlane, dualMaskPlane, outputPlane, zeroTile, bbox } = args;
@@ -221,7 +242,10 @@ export function buildSparseDualBlendItems(args: {
       const iy1 = Math.min(maxY, tileEndY);
       if (ix1 <= ix0 || iy1 <= iy0) continue;
 
-      const dualTile = dualMaskPlane.getTile(sx, sy) ?? zeroTile;
+      const maskTile = dualMaskPlane.getTile(sx, sy);
+      // Retain existing outputs so mode changes can overwrite old pixels.
+      if (!maskTile && args.skipUnmasked && !outputPlane.getTile(sx, sy)) continue;
+      const dualTile = maskTile ?? zeroTile;
       const outputTile = outputPlane.getOrAllocateTile(sx, sy, encoder);
       items.push({
         primaryTexture: primaryTile.texture,

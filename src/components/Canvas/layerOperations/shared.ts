@@ -44,6 +44,8 @@ export function toPushStrokeParams(pending: PendingStrokeHistory): PushStrokePar
     entryId: pending.entryId,
     snapshotMode: 'cpu',
     beforeImage: pending.beforeImage,
+    snapshotRegion: pending.snapshotRegion,
+    transferBeforeImage: Boolean(pending.snapshotRegion),
   };
 }
 

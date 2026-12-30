@@ -32,6 +32,7 @@ export interface DabTightAabb {
   minY: number;
   maxX: number;
   maxY: number;
+  tip?: { x: number; y: number; cos: number; sin: number; halfWidth: number; halfHeight: number };
 }
 
 export interface DabTileBinBuildResult {
@@ -168,12 +169,24 @@ export function computeTextureDabTightAabb(
   halfX += DAB_AABB_SAFETY_PAD_PX;
   halfY += DAB_AABB_SAFETY_PAD_PX;
 
-  return {
+  const bounds: DabTightAabb = {
     minX: dab.x - halfX,
     minY: dab.y - halfY,
     maxX: dab.x + halfX,
     maxY: dab.y + halfY,
   };
+  // Keep the two tip axes for rejecting empty corners of large rotated stamps.
+  if (dab.size >= 512 && Math.abs(cos * sin) > 0.001) {
+    bounds.tip = {
+      x: dab.x,
+      y: dab.y,
+      cos,
+      sin,
+      halfWidth: dims.halfWidth + DAB_AABB_SAFETY_PAD_PX,
+      halfHeight: dims.halfHeight + DAB_AABB_SAFETY_PAD_PX,
+    };
+  }
+  return bounds;
 }
 
 interface TileBinScratch {

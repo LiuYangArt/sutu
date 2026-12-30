@@ -204,7 +204,7 @@ export function useLayerHistoryNavigation({
 
           const cpuReadStartedAt = performance.now();
           await syncGpuLayerForHistory?.(entry.layerId);
-          const currentImageData = renderer.getLayerImageData(entry.layerId);
+          const currentImageData = renderer.getLayerImageData(entry.layerId, entry.snapshotRegion);
           logMoveSelectionPerfPhaseEnd('undo-cpu-read-end', cpuReadStartedAt, {
             layerId: entry.layerId,
             entryId: entry.entryId,
@@ -214,7 +214,12 @@ export function useLayerHistoryNavigation({
           if (currentImageData) {
             entry.afterImage = currentImageData;
           }
-          renderer.setLayerImageData(entry.layerId, entry.beforeImage);
+          if (entry.snapshotRegion) {
+            const { x, y } = entry.snapshotRegion;
+            renderer.setLayerImageData(entry.layerId, entry.beforeImage, x, y);
+          } else {
+            renderer.setLayerImageData(entry.layerId, entry.beforeImage);
+          }
           if (entry.selectionBefore) {
             entry.selectionAfter = useSelectionStore.getState().createSnapshot();
             applySelectionSnapshot('undo', entry.selectionBefore);
@@ -529,7 +534,12 @@ export function useLayerHistoryNavigation({
           return false;
         }
 
-        renderer.setLayerImageData(entry.layerId, entry.afterImage);
+        if (entry.snapshotRegion) {
+          const { x, y } = entry.snapshotRegion;
+          renderer.setLayerImageData(entry.layerId, entry.afterImage, x, y);
+        } else {
+          renderer.setLayerImageData(entry.layerId, entry.afterImage);
+        }
         if (entry.selectionAfter) {
           applySelectionSnapshot('redo', entry.selectionAfter);
         }

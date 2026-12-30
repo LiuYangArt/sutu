@@ -26,6 +26,7 @@ import { useLayerAssetOperations } from './layerOperations/useLayerAssetOperatio
 import { useLayerHistoryNavigation } from './layerOperations/useLayerHistoryNavigation';
 import { useLayerStackOperations } from './layerOperations/useLayerStackOperations';
 import { GPU_TILE_SIZE } from './canvasRuntime/shared';
+import { computeTileDrawRegion } from '@/gpu/layers/dirtyTileClip';
 import type { Rect } from '@/utils/strokeBuffer';
 
 function resolveGpuHistoryExpectedBytes(
@@ -207,7 +208,7 @@ export function useLayerOperations({
   }, []);
 
   const downgradeCapturedStrokeHistoryToCpu = useCallback(
-    async (layerId: string, entryId: string): Promise<boolean> => {
+    async (layerId: string, entryId: string, dirtyRect?: Rect): Promise<boolean> => {
       const renderer = layerRendererRef.current;
       if (!renderer) return false;
       const pending = beforeImageRef.current;
@@ -227,7 +228,11 @@ export function useLayerOperations({
         return true;
       }
       await syncGpuLayerForHistory?.(layerId);
-      const imageData = renderer.getLayerImageData(layerId);
+      // Match the exact integer clip used by commitStroke, including canvas edges.
+      const snapshotRegion = dirtyRect
+        ? (computeTileDrawRegion({ originX: 0, originY: 0, width, height }, dirtyRect) ?? undefined)
+        : undefined;
+      const imageData = renderer.getLayerImageData(layerId, snapshotRegion);
       if (!imageData) {
         beforeImageRef.current = null;
         return false;
@@ -237,10 +242,11 @@ export function useLayerOperations({
         entryId,
         snapshotMode: 'cpu',
         beforeImage: imageData,
+        snapshotRegion,
       };
       return true;
     },
-    [layerRendererRef, syncGpuLayerForHistory]
+    [height, layerRendererRef, syncGpuLayerForHistory, width]
   );
 
   const getCapturedStrokeHistoryMeta = useCallback((): CapturedStrokeHistoryMeta | null => {

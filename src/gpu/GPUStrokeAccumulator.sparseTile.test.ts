@@ -7,6 +7,8 @@ import {
 import { GpuCanvasRenderer } from './layers/GpuCanvasRenderer';
 import { useSettingsStore } from '@/stores/settings';
 import { useToolStore } from '@/stores/tool';
+import { DEFAULT_TEXTURE_SETTINGS } from '@/components/BrushPanel/types';
+import { patternManager } from '@/utils/patternManager';
 
 const globalWithGpu = globalThis as unknown as Record<string, unknown>;
 const originalGlobals = {
@@ -266,6 +268,97 @@ function createConstrained8192MockDevice() {
 }
 
 describe('GPUStrokeAccumulator Phase 6B Sparse Tile Scratch on 16000x16000 with maxTextureDimension2D=8192', () => {
+  it.each([true, false])(
+    'resolves the full dual footprint once with a flushed tail = %s',
+    async (flushTail) => {
+      const env = createConstrained8192MockDevice();
+      const acc = new GPUStrokeAccumulator(env.device, 10000, 10000);
+      const stamp = (x: number) => {
+        const point = { x, y: 5000, size: 5000 };
+        acc.stampDab({ ...point, flow: 1, hardness: 1, color: '#000000' });
+        acc.stampSecondaryDab({
+          ...point,
+          dualBrush: {
+            ...useToolStore.getState().dualBrush,
+            enabled: true,
+            size: 5000,
+            mode: 'darken',
+          },
+        });
+      };
+      try {
+        acc.setPreviewReadbackEnabled(false);
+        acc.beginStroke();
+        stamp(2000);
+        acc.flush();
+        acc.consumeDisplayDirtyInfo();
+        stamp(8000);
+        if (flushTail) {
+          acc.flush();
+          expect(acc.consumeDisplayDirtyInfo().updateRect?.left).toBeGreaterThan(5000);
+        }
+        await acc.prepareEndStroke();
+        expect(acc.consumeDisplayDirtyInfo().updateRect).toMatchObject({ left: 0, right: 10000 });
+        const dispatches = env.computeDispatches.length;
+        await acc.prepareEndStroke();
+        expect(env.computeDispatches).toHaveLength(dispatches);
+        expect(acc.consumeDisplayDirtyInfo().updateRect).toBeNull();
+      } finally {
+        acc.destroy();
+      }
+    }
+  );
+
+  it('refreshes the entire dual stroke once when a late pattern becomes available', () => {
+    const env = createConstrained8192MockDevice();
+    const acc = new GPUStrokeAccumulator(env.device, 10000, 10000);
+    const pattern = { id: 'late-paper', width: 1, height: 1, data: new Uint8Array(4) };
+    const load = vi.spyOn(patternManager, 'loadPattern').mockResolvedValue(pattern);
+    const stamp = (x: number) => {
+      const point = { x, y: 5000, size: 5000 };
+      acc.stampDab({
+        ...point,
+        flow: 1,
+        hardness: 1,
+        color: '#000000',
+        textureSettings: {
+          ...DEFAULT_TEXTURE_SETTINGS,
+          patternId: pattern.id,
+          textureEachTip: false,
+        },
+      });
+      acc.stampSecondaryDab({
+        ...point,
+        dualBrush: {
+          ...useToolStore.getState().dualBrush,
+          enabled: true,
+          size: 5000,
+          mode: 'darken',
+        },
+      });
+      acc.flush();
+      return acc.consumeDisplayDirtyInfo().updateRect;
+    };
+    try {
+      acc.setPreviewReadbackEnabled(false);
+      acc.beginStroke();
+      expect(stamp(2000)?.left).toBe(0);
+      patternManager.registerPattern(pattern);
+      expect(stamp(8000)).toMatchObject({ left: 0, right: 10000 });
+      expect(stamp(8100)?.left).toBeGreaterThan(5000);
+      acc.clear();
+      acc.beginStroke();
+      stamp(2000);
+      expect(
+        env.createdTextures.filter((t) => t.label === 'Pattern Texture: late-paper')
+      ).toHaveLength(1);
+    } finally {
+      load.mockRestore();
+      patternManager.removePattern(pattern.id);
+      acc.destroy();
+    }
+  });
+
   it('initializes at 16000x16000 with 0 pooled tiles, never allocates >512px textures, and uses distinct dynamic offsets across tiles', () => {
     const prevTool = useToolStore.getState();
     const prevSettings = useSettingsStore.getState().brush;

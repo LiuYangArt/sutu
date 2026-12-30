@@ -247,11 +247,18 @@ export function createLoadLayerImagesHandler(args: {
           throw new Error(`Missing PNG bytes for layer ${layerData.id}.`);
         }
         const renderStart = performance.now();
-        const bitmap = await createImageBitmap(
-          new Blob([Uint8Array.from(pngBytes).buffer], { type: 'image/png' })
-        );
-        layer.ctx.clearRect(0, 0, layer.canvas.width, layer.canvas.height);
-        drawImageSourceWithPlacement(layer.ctx, bitmap, offsetX, offsetY, drawWidth, drawHeight);
+        // Use just the layer view, not the complete recovery buffer or an extra PNG copy.
+        const part =
+          pngBytes.buffer instanceof ArrayBuffer
+            ? new Uint8Array(pngBytes.buffer, pngBytes.byteOffset, pngBytes.byteLength)
+            : Uint8Array.from(pngBytes);
+        const bitmap = await createImageBitmap(new Blob([part], { type: 'image/png' }));
+        try {
+          layer.ctx.clearRect(0, 0, layer.canvas.width, layer.canvas.height);
+          drawImageSourceWithPlacement(layer.ctx, bitmap, offsetX, offsetY, drawWidth, drawHeight);
+        } finally {
+          bitmap.close();
+        }
         if (!layerData.skipThumbnail) {
           const thumbnailStart = performance.now();
           updateThumbnailForLayer(layerData.id, layer.canvas);

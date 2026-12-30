@@ -635,13 +635,19 @@ export class LayerRenderer {
   /**
    * Get ImageData from a layer
    */
-  getLayerImageData(id: string): ImageData | null {
+  getLayerImageData(id: string, region?: CompositeRegion): ImageData | null {
     const layer = this.layers.get(id);
     if (!layer) return null;
+    const { x, y, width, height } = region ?? {
+      x: 0,
+      y: 0,
+      width: this.width,
+      height: this.height,
+    };
     if (!layer.hasAllocatedCanvas() && !layer.getPendingFillColor()) {
-      return new ImageData(this.width, this.height);
+      return new ImageData(width, height);
     }
-    return layer.ctx.getImageData(0, 0, this.width, this.height);
+    return layer.ctx.getImageData(x, y, width, height);
   }
 
   /**

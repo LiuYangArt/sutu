@@ -3,9 +3,9 @@ use crate::core::contracts::ProjectDataCore;
 use crate::file::FileFormat;
 use crate::workspace::{
     save_workspace_checkpoint_with_metrics, WorkspaceCheckpointReason,
-    WorkspaceCheckpointSaveRequest, WorkspaceCheckpointSaveResult,
+    WorkspaceCheckpointSaveRequest, WorkspaceCheckpointSaveResult, WorkspaceRecoveryPayload,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::ops::Range;
 use std::time::Instant;
@@ -34,7 +34,7 @@ struct WorkspaceCheckpointRawHeader {
     flattened_blob: Option<WorkspaceRawBlob>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct WorkspaceRawLayerBlob {
     layer_id: String,
@@ -42,11 +42,97 @@ struct WorkspaceRawLayerBlob {
     byte_length: usize,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct WorkspaceRawBlob {
     offset: usize,
     byte_length: usize,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkspaceRecoveryHeader {
+    #[serde(flatten)]
+    payload: WorkspaceRecoveryPayload,
+    layer_blobs: Vec<WorkspaceRawLayerBlob>,
+    thumbnail_blob: Option<WorkspaceRawBlob>,
+    flattened_blob: Option<WorkspaceRawBlob>,
+}
+
+// Reuse the SUWC save layout in the reverse direction. Serializing even one
+// 10k PNG as a JSON byte array can exceed WebView2's V8 string length limit.
+pub(super) fn workspace_recovery_response(
+    payload: Option<WorkspaceRecoveryPayload>,
+) -> Result<tauri::ipc::Response, String> {
+    let Some(mut payload) = payload else {
+        return Ok(tauri::ipc::Response::new(
+            tauri::ipc::InvokeResponseBody::Json("null".into()),
+        ));
+    };
+    let project = &mut payload.project;
+    let mut blobs = Vec::new();
+    let mut size = 0usize;
+    let mut append = |bytes: Vec<u8>| -> Result<WorkspaceRawBlob, String> {
+        let offset = size;
+        let byte_length = bytes.len();
+        size = size
+            .checked_add(byte_length)
+            .ok_or("Workspace PNG size overflow")?;
+        blobs.push(bytes);
+        Ok(WorkspaceRawBlob {
+            offset,
+            byte_length,
+        })
+    };
+    let mut layer_blobs = Vec::new();
+    for layer in &mut project.layers {
+        if layer.raster_payload.is_some() || layer.legacy_image_data_base64.is_some() {
+            return Err(format!(
+                "Unexpected inline pixels for workspace layer {}",
+                layer.id
+            ));
+        }
+        if let Some(bytes) = layer.layer_png_bytes.take() {
+            let blob = append(bytes)?;
+            layer_blobs.push(WorkspaceRawLayerBlob {
+                layer_id: layer.id.clone(),
+                offset: blob.offset,
+                byte_length: blob.byte_length,
+            });
+        }
+    }
+    if project.flattened_raster_payload.is_some()
+        || project.legacy_flattened_image_base64.is_some()
+        || project.legacy_thumbnail_base64.is_some()
+    {
+        return Err("Unexpected inline workspace preview pixels".into());
+    }
+    let thumbnail_blob = project
+        .thumbnail_png_bytes
+        .take()
+        .map(&mut append)
+        .transpose()?;
+    let flattened_blob = project.flattened_png_bytes.take().map(append).transpose()?;
+    let header = WorkspaceRecoveryHeader {
+        payload,
+        layer_blobs,
+        thumbnail_blob,
+        flattened_blob,
+    };
+    let mut frame = Vec::from(*WORKSPACE_RAW_MAGIC);
+    frame.extend_from_slice(&WORKSPACE_RAW_VERSION.to_le_bytes());
+    frame.extend_from_slice(&0u32.to_le_bytes());
+    serde_json::to_writer(&mut frame, &header).map_err(|error| error.to_string())?;
+    let header_len = u32::try_from(frame.len() - WORKSPACE_RAW_PREFIX_LEN)
+        .map_err(|_| "Workspace recovery header exceeds u32 limit")?;
+    frame[8..12].copy_from_slice(&header_len.to_le_bytes());
+    frame
+        .try_reserve_exact(size)
+        .map_err(|error| error.to_string())?;
+    for bytes in blobs {
+        frame.extend_from_slice(&bytes);
+    }
+    Ok(tauri::ipc::Response::new(frame))
 }
 
 #[tauri::command]
@@ -335,6 +421,46 @@ mod tests {
             legacy_thumbnail_base64: None,
             benchmark: None,
         }
+    }
+
+    #[test]
+    fn recovery_returns_raw_suwc_and_roundtrips_pngs_without_json_pixels() {
+        use tauri::ipc::{InvokeResponseBody, IpcResponse};
+        let mut project = sample_project_shell();
+        let png = encode_solid_png(8, 8, [42, 11, 7, 255]);
+        let top = encode_solid_png(8, 8, [4, 2, 1, 80]);
+        project.layers[0].layer_png_bytes = Some(png.clone());
+        project.layers[2].layer_png_bytes = Some(top.clone());
+        project.thumbnail_png_bytes = Some(encode_solid_png(1, 1, [15, 22, 31, 255]));
+        project.flattened_png_bytes = Some(png);
+        let payload = WorkspaceRecoveryPayload {
+            checkpoint_id: "ws_roundtrip".into(),
+            created_at_ms: 1234,
+            reason: WorkspaceCheckpointReason::Autosave,
+            source_file_path: Some("test.psd".into()),
+            source_format_hint: None,
+            project: project.clone(),
+        };
+        let response = workspace_recovery_response(Some(payload)).unwrap();
+        let InvokeResponseBody::Raw(frame) = response.body().unwrap() else {
+            panic!("Workspace pixels must not go through JSON");
+        };
+        let header_len = u32::from_le_bytes(frame[8..12].try_into().unwrap()) as usize;
+        let header: serde_json::Value =
+            serde_json::from_slice(&frame[12..12 + header_len]).unwrap();
+        assert_eq!(header["checkpointId"], "ws_roundtrip");
+        assert_eq!(header["createdAtMs"], 1234);
+        assert_eq!(header["sourceFilePath"], "test.psd");
+        assert_eq!(header["layerBlobs"].as_array().unwrap().len(), 2);
+        let restored = parse_workspace_checkpoint_raw_frame(&frame).unwrap();
+        assert_eq!(
+            serde_json::to_value(restored.project).unwrap(),
+            serde_json::to_value(project).unwrap()
+        );
+        assert!(matches!(
+            workspace_recovery_response(None).unwrap().body().unwrap(),
+            InvokeResponseBody::Json(value) if value == "null"
+        ));
     }
 
     fn make_frame(header: serde_json::Value, blobs: &[u8]) -> Vec<u8> {

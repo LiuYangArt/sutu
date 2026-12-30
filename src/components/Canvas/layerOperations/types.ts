@@ -4,7 +4,7 @@ import type { Layer, ResizeCanvasOptions } from '@/stores/document';
 import type { GradientPoint, GradientRenderConfig } from '@/utils/gradientRenderer';
 import type { Rect } from '@/utils/strokeBuffer';
 import type { LayerRenderer } from '@/utils/layerRenderer';
-import type { LayerPropsChange, StrokeSnapshotMode } from '@/stores/history';
+import type { LayerPropsChange, StrokeEntry, StrokeSnapshotMode } from '@/stores/history';
 
 export interface UseLayerOperationsParams {
   layerRendererRef: RefObject<LayerRenderer | null>;
@@ -54,6 +54,7 @@ export type PendingStrokeHistory =
       entryId: string;
       snapshotMode: 'cpu';
       beforeImage: ImageData;
+      snapshotRegion?: StrokeEntry['snapshotRegion'];
     }
   | {
       layerId: string;

@@ -115,6 +115,25 @@ function createDualBlendMock(args: {
 }
 
 describe('GPUStrokeAccumulator texture post-process scheduling regression', () => {
+  it.each([
+    ['darken', false, 0],
+    ['multiply', false, 0],
+    ['colorBurn', false, 0],
+    ['linearBurn', false, 0],
+    ['darken', true, 1],
+    ['overlay', false, 1],
+    ['colorDodge', false, 1],
+    ['hardMix', false, 1],
+    ['linearHeight', false, 1],
+  ] as const)('unmasked tiles in %s with wet edge %s allocate %i outputs', (mode, wet, count) => {
+    const mock = createDualBlendMock({ wetEdgeEnabled: wet, wetEdgeStrength: wet ? 1 : 0 });
+    mock.dualBrushMode = mode;
+    (
+      GPUStrokeAccumulator.prototype as unknown as { applyDualBlend: () => void }
+    ).applyDualBlend.call(mock);
+    expect((mock.dualBlendScratch as SparseScratchPlane).getTileCount()).toBe(count);
+  });
+
   it('applyDualBlend: should use prototype pattern-pass host contract without throwing', () => {
     const mock = createDualBlendMock({
       wetEdgeEnabled: false,

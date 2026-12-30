@@ -149,6 +149,7 @@ export class GPUStrokeAccumulator {
   private lastDualBatchRect: Rect | null = null;
   private lastDualBatchLabel: string | null = null;
   protected pendingDualBlendRect: Rect | null = null;
+  protected lastDualBlendRect: Rect | null = null;
   protected pendingDisplayUpdateRect: Rect | null = null;
   protected strokeSessionId = 0;
   protected fullPostProcessDirty = false;
@@ -670,7 +671,7 @@ export class GPUStrokeAccumulator {
     }
   }
 
-  flush(): void {
+  flush(finalize = false): void {
     if (this.fanBrushActive) return;
     if (this.deviceLost && this.dualBrushEnabled) {
       this.requestCpuFallback('GPU device lost');
@@ -687,10 +688,29 @@ export class GPUStrokeAccumulator {
     const secondaryDidFlush = this.flushSecondaryBatches();
     if (this.fallbackRequest) return;
 
-    if (this.dualMaskActive && (primaryDidFlush || secondaryDidFlush || this.dualPostPending)) {
-      this.applyDualBlend();
-      this.dualPostPending = false;
+    if (!this.dualMaskActive) return;
+    const changed = primaryDidFlush || secondaryDidFlush || this.dualPostPending;
+    if (finalize) {
+      // Resolve the complete primary footprint from the accumulated planes.
+      // Fold any queued tail dabs into this pass and skip it if already complete.
+      const bounds = clampStrokeAccumulatorDirtyRect(this.dirtyRect, this.width, this.height);
+      const last = this.lastDualBlendRect;
+      if (!this.hasDirtyRect(bounds)) return;
+      if (
+        !changed &&
+        last &&
+        last.left <= bounds.left &&
+        last.top <= bounds.top &&
+        last.right >= bounds.right &&
+        last.bottom >= bounds.bottom
+      )
+        return;
+      this.pendingDualBlendRect = bounds;
+    } else if (!changed) {
+      return;
     }
+    this.applyDualBlend();
+    this.dualPostPending = false;
   }
 
   private flushBatch(deferPost: boolean = false): boolean {
@@ -745,7 +765,7 @@ export class GPUStrokeAccumulator {
       onDeviceLost: () => {
         console.warn('[GPUStrokeAccumulator] GPU device lost during prepareEndStroke');
       },
-      flush: () => this.flush(),
+      flush: () => this.flush(true),
       waitForSubmittedWork: () => this.device.queue.onSubmittedWorkDone(),
       getCurrentPreviewPromise: () => this.currentPreviewPromise,
       isPreviewReadbackEnabled: () => this.previewReadbackEnabled,

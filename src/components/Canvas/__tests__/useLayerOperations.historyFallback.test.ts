@@ -57,6 +57,56 @@ describe('useLayerOperations.downgradeCapturedStrokeHistoryToCpu', () => {
     });
   });
 
+  it('owns only the clipped region and restores it at the original offset across undo and redo', async () => {
+    const layer = createLayer('layer_1');
+    useDocumentStore.setState({ layers: [layer], activeLayerId: layer.id });
+    const before = createSolidImageData(2, 3, [10, 40, 200, 255]);
+    const after = createSolidImageData(2, 3, [220, 20, 60, 255]);
+    const read = vi.fn().mockReturnValueOnce(before).mockReturnValueOnce(after);
+    const write = vi.fn();
+    const renderer = {
+      getLayerImageData: read,
+      setLayerImageData: write,
+      getLayer: () => ({ canvas: document.createElement('canvas') }),
+    } as unknown as LayerRenderer;
+    const { result } = renderHook(() =>
+      useLayerOperations({
+        layerRendererRef: { current: renderer },
+        activeLayerId: layer.id,
+        layers: [layer],
+        width: 10000,
+        height: 10000,
+        compositeAndRender: vi.fn(),
+        markLayerDirty: vi.fn(),
+        gpuHistoryEnabled: true,
+        beginGpuStrokeHistory: async () => ({ entryId: 'edge', snapshotMode: 'gpu' }),
+      })
+    );
+    const region = { x: 9998, y: 5000, width: 2, height: 3 };
+    await act(async () => {
+      await result.current.captureBeforeImage();
+      await result.current.downgradeCapturedStrokeHistoryToCpu(layer.id, 'edge', {
+        left: 9998.2,
+        top: 5000.1,
+        right: 11320,
+        bottom: 5002.9,
+      });
+      result.current.saveStrokeToHistory();
+    });
+    const entry = useHistoryStore.getState().undoStack[0];
+    expect(entry?.type === 'stroke' && entry.beforeImage).toBe(before);
+    expect(read).toHaveBeenCalledWith(layer.id, region);
+    await act(async () => {
+      result.current.handleUndo();
+    });
+    await waitFor(() => expect(write).toHaveBeenCalledWith(layer.id, before, 9998, 5000));
+    expect(read).toHaveBeenNthCalledWith(2, layer.id, region);
+    await act(async () => {
+      result.current.handleRedo();
+    });
+    await waitFor(() => expect(write).toHaveBeenCalledWith(layer.id, after, 9998, 5000));
+  });
+
   it('downgrades an active GPU stroke capture to CPU and restores pixels across undo and redo', async () => {
     const layer = createLayer('layer_1');
     useDocumentStore.setState({

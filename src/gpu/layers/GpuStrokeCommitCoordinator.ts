@@ -48,7 +48,11 @@ export interface GpuStrokeCommitOptions {
   historyEntryId?: string | null;
   historyStore?: GpuStrokeHistoryStore | null;
   onHistoryEntriesEvicted?: (entryIds: readonly string[]) => void;
-  onHistoryFallbackToCpu?: (layerId: string, entryId: string) => Promise<boolean> | boolean | void;
+  onHistoryFallbackToCpu?: (
+    layerId: string,
+    entryId: string,
+    dirtyRect: Rect
+  ) => Promise<boolean> | boolean | void;
 }
 
 interface GpuCommitMetricsAccumulatorState {
@@ -235,7 +239,7 @@ export class GpuStrokeCommitCoordinator {
           discardHistoryIfNeeded();
           historyStore.recordFallback?.();
           if (options.onHistoryFallbackToCpu) {
-            await options.onHistoryFallbackToCpu(layerId, historyEntryId);
+            await options.onHistoryFallbackToCpu(layerId, historyEntryId, prepareResult.dirtyRect);
           } else {
             console.warn(
               '[GpuStrokeCommitCoordinator] GPU history budget exceeded; committing stroke without GPU history capture',

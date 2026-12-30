@@ -1,4 +1,4 @@
-import { patternManager } from '@/utils/patternManager';
+import { patternManager, type PatternData } from '@/utils/patternManager';
 
 /**
  * GPUPatternCache - Manages GPU pattern textures
@@ -10,7 +10,8 @@ import { patternManager } from '@/utils/patternManager';
  */
 export class GPUPatternCache {
   private device: GPUDevice;
-  private currentPatternId: string | null = null;
+  private cachedPattern: PatternData | null = null;
+  private active = false;
   private texture: GPUTexture | null = null;
 
   constructor(device: GPUDevice) {
@@ -23,33 +24,16 @@ export class GPUPatternCache {
    * @returns true if a valid texture is available (newly loaded or existing)
    */
   update(patternId: string | null): boolean {
-    // Case 1: Clear pattern
-    if (!patternId) {
-      if (this.texture) {
-        // We don't strictly need to destroy immediately if we want to cache,
-        // but for now let's keep it simple.
-        // Actually, let's NOT destroy it if it's just a toggle off,
-        // but since we only track ONE current texture, we might as well.
-        // If we want to support fast toggling, we would keep it.
-        // But patternId is usually persistent per brush.
-        // If the brush changes to one without pattern, patternId becomes null.
-        this.currentPatternId = null;
-      }
-      return false;
-    }
-
-    // Case 2: Same pattern already loaded
-    if (this.currentPatternId === patternId && this.texture) {
-      return true;
-    }
-
-    // Case 3: Load new pattern
-    const pattern = patternManager.getPattern(patternId);
+    // Deactivate on stroke end or a cache miss. Never substitute a previous
+    // pattern while loading a new one. Reuse the upload across consecutive strokes.
+    const pattern = patternId ? patternManager.getPattern(patternId) : null;
     if (!pattern) {
-      // Pattern data not loaded in PatternManager yet
-      // Caller should trigger async load via patternManager if needed,
-      // but rendering will proceed without pattern this frame.
+      this.active = false;
       return false;
+    }
+    if (this.cachedPattern === pattern && this.texture) {
+      this.active = true;
+      return true;
     }
 
     // Destroy old texture:
@@ -75,7 +59,8 @@ export class GPUPatternCache {
       { width: pattern.width, height: pattern.height }
     );
 
-    this.currentPatternId = patternId;
+    this.cachedPattern = pattern;
+    this.active = true;
     return true;
   }
 
@@ -83,7 +68,7 @@ export class GPUPatternCache {
    * Get the current valid texture
    */
   getTexture(): GPUTexture | null {
-    return this.currentPatternId ? this.texture : null;
+    return this.active ? this.texture : null;
   }
 
   /**
@@ -92,6 +77,7 @@ export class GPUPatternCache {
   destroy(): void {
     this.texture?.destroy();
     this.texture = null;
-    this.currentPatternId = null;
+    this.cachedPattern = null;
+    this.active = false;
   }
 }

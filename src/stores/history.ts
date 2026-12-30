@@ -25,12 +25,16 @@ export interface StrokeEntry {
   snapshotMode: StrokeSnapshotMode;
   beforeImage?: ImageData;
   afterImage?: ImageData; // Filled during undo, used for redo
+  snapshotRegion?: { x: number; y: number; width: number; height: number };
   selectionBefore?: SelectionSnapshot;
   selectionAfter?: SelectionSnapshot;
   timestamp: number;
 }
 
 export interface PushStrokeParams {
+  snapshotRegion?: StrokeEntry['snapshotRegion'];
+  /** The caller relinquishes its private ImageData when pushing this entry. */
+  transferBeforeImage?: boolean;
   layerId: string;
   entryId: string;
   snapshotMode: StrokeSnapshotMode;
@@ -334,6 +338,8 @@ export const useHistoryStore = create<HistoryState>((set, get) => {
       entryId,
       snapshotMode,
       beforeImage,
+      snapshotRegion,
+      transferBeforeImage,
       selectionBefore,
       selectionAfter,
     }) => {
@@ -349,7 +355,9 @@ export const useHistoryStore = create<HistoryState>((set, get) => {
         layerId,
         entryId,
         snapshotMode,
-        beforeImage: beforeImage ? cloneImageData(beforeImage) : undefined,
+        beforeImage:
+          beforeImage && !transferBeforeImage ? cloneImageData(beforeImage) : beforeImage,
+        snapshotRegion,
         selectionBefore,
         selectionAfter,
         timestamp: Date.now(),

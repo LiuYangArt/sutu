@@ -7,6 +7,11 @@ import type { SparseTileComputeDispatchItem } from '../pipeline/computeBrushUnif
 import type { BoundingBox } from '../types';
 import { flushStrokeAccumulatorPrimaryBatch } from './primaryFlush';
 import {
+  buildSparseAccumulationItems,
+  buildSparseDualBlendItems,
+  buildTextureDabTightAabbs,
+} from './sparseTileDispatch';
+import {
   applyStrokeAccumulatorDualBlend,
   flushStrokeAccumulatorSecondaryBatches,
 } from './dualPost';
@@ -73,6 +78,7 @@ function createFakeDeviceForScissorClear() {
       finish: vi.fn(() => ({}) as GPUCommandBuffer),
     })),
     queue: {
+      writeTexture: vi.fn(),
       submit: vi.fn(),
       onSubmittedWorkDone: vi.fn(async () => undefined),
     },
@@ -138,9 +144,84 @@ describe('Phase 2.2 local batch writeback, scissor clear, and incremental post-p
     });
   });
 
-  it('primary and secondary flushes write back only tight batchBbox and narrow post-process to incrementalRect', () => {
+  it('keeps all four rotated tips while skipping empty corners and only copying revisited tiles', () => {
     const { device } = createFakeDeviceForScissorClear();
-    (device.queue as unknown as { writeTexture: ReturnType<typeof vi.fn> }).writeTexture = vi.fn();
+    const pool = new SparseScratchTilePool(device);
+    const plane = new SparseScratchPlane(pool, 10000, 10000);
+    const dab = {
+      x: 5000,
+      y: 5000,
+      size: 5000,
+      roundness: 1,
+      angle: Math.PI / 4,
+      r: 1,
+      g: 0,
+      b: 0,
+      dabOpacity: 1,
+      flow: 1,
+      texWidth: 128,
+      texHeight: 128,
+    };
+    const dispatch = () =>
+      buildSparseAccumulationItems({
+        encoder: device.createCommandEncoder(),
+        plane,
+        workTile: pool.workTile,
+        zeroTile: pool.zeroTile,
+        bbox: { x: 1460, y: 1460, width: 7080, height: 7080 },
+        dabBounds: buildTextureDabTightAabbs([dab]),
+      });
+    const first = dispatch();
+    expect(first.length).toBeLessThanOrEqual(128);
+    expect(
+      first.every((item) => !item.copyBackToInput && item.inputTexture === pool.zeroTile.texture)
+    ).toBe(true);
+    for (const [x, y] of [
+      [1465, 5000],
+      [8534, 5000],
+      [5000, 1465],
+      [5000, 8534],
+    ] as const) {
+      expect(plane.getTile(x >> 9, y >> 9)).not.toBeNull();
+    }
+    expect(plane.getTile(3, 3)).toBeNull();
+    const second = dispatch();
+    expect(second).toHaveLength(first.length);
+    expect(
+      second.every(
+        (item, i) => item.copyBackToInput && item.inputTexture === first[i]!.outputTexture
+      )
+    ).toBe(true);
+  });
+
+  it('skips untouched mask tiles only until a later secondary pass reaches them', () => {
+    const { device } = createFakeDeviceForScissorClear();
+    const pool = new SparseScratchTilePool(device);
+    const primaryPlane = new SparseScratchPlane(pool, 1536, 512);
+    const dualMaskPlane = new SparseScratchPlane(pool, 1536, 512);
+    const outputPlane = new SparseScratchPlane(pool, 1536, 512);
+    const encoder = device.createCommandEncoder();
+    for (let sx = 0; sx < 3; sx++) primaryPlane.getOrAllocateTile(sx, 0, encoder);
+    dualMaskPlane.getOrAllocateTile(1, 0, encoder);
+    const blend = (skipUnmasked: boolean) =>
+      buildSparseDualBlendItems({
+        encoder,
+        primaryPlane,
+        dualMaskPlane,
+        outputPlane,
+        zeroTile: pool.zeroTile,
+        skipUnmasked,
+        bbox: { x: 0, y: 0, width: 1536, height: 512 },
+      });
+    expect(blend(true).map((item) => item.texOriginX)).toEqual([512]);
+    dualMaskPlane.getOrAllocateTile(2, 0, encoder);
+    expect(blend(true).map((item) => item.texOriginX)).toEqual([512, 1024]);
+    expect(blend(false)).toHaveLength(3);
+    expect(blend(true)[0]!.dualMaskTexture).toBe(pool.zeroTile.texture);
+  });
+
+  it('primary and secondary flushes write directly on first touch and narrow post-process to incrementalRect', () => {
+    const { device } = createFakeDeviceForScissorClear();
     const scratchPool = new SparseScratchTilePool(device);
     const primaryScratch = new SparseScratchPlane(scratchPool, 6000, 6000);
     const displayScratch = new SparseScratchPlane(scratchPool, 6000, 6000);
@@ -321,9 +402,11 @@ describe('Phase 2.2 local batch writeback, scissor clear, and incremental post-p
     applyStrokeAccumulatorDualBlend(host);
 
     expect(primaryItemsCaptured).toHaveLength(1);
-    expect(primaryItemsCaptured[0]!.copyBackToInput).toBe(true);
+    expect(primaryItemsCaptured[0]!.copyBackToInput).toBe(false);
+    expect(primaryItemsCaptured[0]!.inputTexture).toBe(scratchPool.zeroTile.texture);
     expect(dualItemsCaptured).toHaveLength(1);
-    expect(dualItemsCaptured[0]!.copyBackToInput).toBe(true);
+    expect(dualItemsCaptured[0]!.copyBackToInput).toBe(false);
+    expect(dualItemsCaptured[0]!.inputTexture).toBe(scratchPool.zeroTile.texture);
     expect(dualBlendDispatch).toHaveBeenCalledTimes(1);
     expect(wetEdgeDispatch).toHaveBeenCalledTimes(1);
 

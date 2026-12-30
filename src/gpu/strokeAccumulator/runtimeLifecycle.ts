@@ -61,6 +61,7 @@ interface RuntimeLifecycleHost {
   lastDualBatchRect: Rect | null;
   lastDualBatchLabel: string | null;
   pendingDualBlendRect?: Rect | null;
+  lastDualBlendRect?: Rect | null;
   pendingDisplayUpdateRect?: Rect | null;
   strokeSessionId?: number;
   fullPostProcessDirty?: boolean;
@@ -291,6 +292,7 @@ export function clearStrokeAccumulator(hostInput: unknown): void {
   host.lastDualBatchRect = null;
   host.lastDualBatchLabel = null;
   host.pendingDualBlendRect = null;
+  host.lastDualBlendRect = null;
   host.pendingDisplayUpdateRect = null;
   host.strokeSessionId = (host.strokeSessionId ?? 0) + 1;
   host.fullPostProcessDirty = false;

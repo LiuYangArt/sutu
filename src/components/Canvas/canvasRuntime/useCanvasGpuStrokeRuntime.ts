@@ -1,5 +1,6 @@
 import { useCallback, type MutableRefObject, type RefObject } from 'react';
 import type { LayerRenderer } from '@/utils/layerRenderer';
+import type { Rect } from '@/utils/strokeBuffer';
 import { useHistoryStore } from '@/stores/history';
 import type {
   GpuCanvasRenderer,
@@ -44,7 +45,11 @@ interface UseCanvasGpuStrokeRuntimeParams {
   resolveGpuTilingPreviewEnabled: (mode?: 'normal' | 'force') => boolean;
   compositeAndRender: () => void;
   clearPendingGpuHistoryEntry: () => void;
-  downgradeCapturedStrokeHistoryToCpu?: (layerId: string, entryId: string) => Promise<boolean>;
+  downgradeCapturedStrokeHistoryToCpu?: (
+    layerId: string,
+    entryId: string,
+    dirtyRect: Rect
+  ) => Promise<boolean>;
   trackPendingGpuCpuSyncTiles: (layerId: string, tiles: Array<{ x: number; y: number }>) => void;
   schedulePendingGpuCpuSync: (layerId: string) => void;
 }
@@ -192,10 +197,7 @@ export function useCanvasGpuStrokeRuntime({
               onHistoryEntriesEvicted: (entryIds: readonly string[]) => {
                 useHistoryStore.getState().removeEntriesById(entryIds);
               },
-              onHistoryFallbackToCpu: downgradeCapturedStrokeHistoryToCpu
-                ? (layerId: string, entryId: string) =>
-                    downgradeCapturedStrokeHistoryToCpu(layerId, entryId)
-                : undefined,
+              onHistoryFallbackToCpu: downgradeCapturedStrokeHistoryToCpu,
             }
           : undefined;
       let result: GpuStrokeCommitResult;

@@ -38,6 +38,7 @@ interface StampHost {
   };
   patternCache: {
     update: (patternId: string | null) => void;
+    getTexture: () => GPUTexture | null;
   };
   flushTextureBatch: (deferPost?: boolean) => boolean;
   flushBatch: (deferPost?: boolean) => boolean;
@@ -65,7 +66,20 @@ function syncPatternCache(host: StampHost): void {
   if (!patternManager.hasPattern(patternId)) {
     void patternManager.loadPattern(patternId);
   }
+  const previousTexture = host.patternCache.getTexture();
   host.patternCache.update(patternId);
+  // A stroke-level pattern can arrive between flushes without a settings
+  // change. Reprocess earlier dabs once, including the dual blend, so the
+  // new pattern does not stop at the current batch rectangle.
+  if (
+    !host.currentPatternSettings?.textureEachTip &&
+    previousTexture !== host.patternCache.getTexture() &&
+    host.dirtyRect &&
+    host.dirtyRect.right > host.dirtyRect.left &&
+    host.dirtyRect.bottom > host.dirtyRect.top
+  ) {
+    host.fullPostProcessDirty = true;
+  }
 }
 
 function syncDabNoiseAndPatternState(

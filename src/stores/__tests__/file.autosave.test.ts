@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 const coreMocks = vi.hoisted(() => ({
   invoke: vi.fn(),
@@ -56,7 +56,10 @@ import { useTransformToolbarStore } from '../transformToolbar';
 import { loadPersistedWebCanvasDraft, persistWebCanvasDraft } from '../webCanvasDraftPersistence';
 import {
   PNG_SIGNATURE_BYTES,
+  WORKSPACE_CHECKPOINT_RAW_MAGIC_BYTES,
+  WORKSPACE_CHECKPOINT_RAW_VERSION,
   WORKSPACE_CHECKPOINT_RAW_PREFIX_LEN,
+  readWorkspaceRecoveryFrame,
   type WorkspaceCheckpointRawHeader,
 } from '../workspaceCheckpointRawFrame';
 import type { Layer } from '../document';
@@ -109,6 +112,42 @@ function decodeWorkspaceRawFrame(frame: Uint8Array): {
     header,
     blobs: frame.slice(headerEnd),
   };
+}
+
+function recoveryFrame(
+  checkpointId: string,
+  sourceFilePath: string | null,
+  sourceFormatHint: string | null
+) {
+  const png = makeFakePngBytes(42);
+  const header = new TextEncoder().encode(
+    JSON.stringify({
+      checkpointId,
+      reason: 'autosave',
+      createdAtMs: 1234,
+      sourceFilePath,
+      sourceFormatHint,
+      project: createLoadedProject(),
+      layerBlobs: [{ layerId: 'layer_1', offset: 0, byteLength: png.length }],
+    })
+  );
+  const frame = new Uint8Array(WORKSPACE_CHECKPOINT_RAW_PREFIX_LEN + header.length + png.length);
+  frame.set(WORKSPACE_CHECKPOINT_RAW_MAGIC_BYTES);
+  const view = new DataView(frame.buffer);
+  view.setUint32(4, WORKSPACE_CHECKPOINT_RAW_VERSION, true);
+  view.setUint32(8, header.length, true);
+  frame.set(header, WORKSPACE_CHECKPOINT_RAW_PREFIX_LEN);
+  frame.set(png, frame.length - png.length);
+  return frame.buffer;
+}
+
+function mockRecoveryLoader() {
+  const loader = vi.fn(async () => undefined);
+  vi.stubGlobal('__loadLayerImages', loader);
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  return loader;
 }
 
 function createLoadedProject() {
@@ -1252,7 +1291,21 @@ describe('file store autosave and startup restore', () => {
     expect(fsMocks.writeTextFile).not.toHaveBeenCalled();
   });
 
+  it('keeps PNG views in the recovery buffer and rejects malformed frames', () => {
+    const frame = recoveryFrame('checkpoint', null, null);
+    const payload = readWorkspaceRecoveryFrame(frame);
+    const png = payload?.project.layers[0]?.layerPngBytes as Uint8Array;
+    expect(png.buffer).toBe(frame);
+    expect(png).toEqual(makeFakePngBytes(42));
+    expect(() => readWorkspaceRecoveryFrame(frame.slice(0, -1))).toThrow(/Truncated/);
+    expect(() => readWorkspaceRecoveryFrame(frame.slice(0, 13))).toThrow(/header/);
+    new DataView(frame).setUint32(4, 999, true);
+    expect(() => readWorkspaceRecoveryFrame(frame)).toThrow(/version/);
+    expect(readWorkspaceRecoveryFrame(null)).toBeNull();
+  });
+
   it('restores desktop workspace recovery even when startup toggle is disabled', async () => {
+    const loader = mockRecoveryLoader();
     useSettingsStore.setState((state) => ({
       ...state,
       general: {
@@ -1263,14 +1316,7 @@ describe('file store autosave and startup restore', () => {
 
     coreMocks.invoke.mockImplementation(async (cmd: string) => {
       if (cmd === 'load_workspace_recovery') {
-        return {
-          checkpointId: 'ws_checkpoint_restore',
-          reason: 'autosave',
-          createdAtMs: 1234,
-          sourceFilePath: null,
-          sourceFormatHint: null,
-          project: createLoadedProject(),
-        };
+        return recoveryFrame('ws_checkpoint_restore', null, null);
       }
       if (cmd === 'list_workspace_checkpoints') return [];
       if (cmd === 'load_workspace_checkpoint') return null;
@@ -1282,21 +1328,19 @@ describe('file store autosave and startup restore', () => {
 
     expect(restored).toBe(true);
     expect(getInvokeCalls('load_workspace_recovery').length).toBe(1);
+    expect(loader).toHaveBeenCalledWith(
+      [expect.objectContaining({ id: 'layer_1', pngBytes: makeFakePngBytes(42) })],
+      undefined
+    );
     expect(useDocumentStore.getState().width).toBe(800);
     expect(useDocumentStore.getState().height).toBe(600);
     expect(useDocumentStore.getState().isDirty).toBe(true);
   });
   it('restores desktop workspace recovery first and keeps unsynced edits dirty', async () => {
+    mockRecoveryLoader();
     coreMocks.invoke.mockImplementation(async (cmd: string, payload?: Record<string, unknown>) => {
       if (cmd === 'load_workspace_recovery') {
-        return {
-          checkpointId: 'ws_checkpoint_restore',
-          reason: 'autosave',
-          createdAtMs: 1234,
-          sourceFilePath: 'C:/work/recovered.psd',
-          sourceFormatHint: 'psd',
-          project: createLoadedProject(),
-        };
+        return recoveryFrame('ws_checkpoint_restore', 'C:/work/recovered.psd', 'psd');
       }
       if (cmd === 'list_workspace_checkpoints') {
         return [];
@@ -1330,6 +1374,7 @@ describe('file store autosave and startup restore', () => {
   });
 
   it('lists and opens a chosen desktop workspace checkpoint', async () => {
+    const loader = mockRecoveryLoader();
     coreMocks.invoke.mockImplementation(async (cmd: string) => {
       if (cmd === 'list_workspace_checkpoints') {
         return [
@@ -1346,14 +1391,7 @@ describe('file store autosave and startup restore', () => {
         ];
       }
       if (cmd === 'load_workspace_checkpoint') {
-        return {
-          checkpointId: 'ws_checkpoint_listed',
-          reason: 'autosave',
-          createdAtMs: 1234,
-          sourceFilePath: 'C:/work/listed.ora',
-          sourceFormatHint: 'ora',
-          project: createLoadedProject(),
-        };
+        return recoveryFrame('ws_checkpoint_listed', 'C:/work/listed.ora', 'ora');
       }
       if (cmd === 'load_workspace_recovery') {
         return null;
@@ -1370,6 +1408,7 @@ describe('file store autosave and startup restore', () => {
       .openDesktopWorkspaceCheckpoint('ws_checkpoint_listed');
     expect(opened).toBe(true);
     expect(useDocumentStore.getState().filePath).toBe('C:/work/listed.ora');
+    expect(loader).toHaveBeenCalledOnce();
     expect(useDocumentStore.getState().fileFormat).toBe('ora');
     expect(useDocumentStore.getState().isDirty).toBe(true);
   });

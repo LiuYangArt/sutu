@@ -153,10 +153,11 @@ export function flushStrokeAccumulatorSecondaryBatches(hostInput: unknown): bool
             plane: host.dualMaskScratch,
             workTile,
             bbox: batchBbox,
+            zeroTile: dispatchProjective ? undefined : host.scratchPool.zeroTile,
             dabBounds: dispatchProjective ? undefined : buildParametricDabTightAabbs(dabs),
           });
           for (const item of items) {
-            copiedPixelsInChunk += item.bbox.width * item.bbox.height;
+            if (item.copyBackToInput) copiedPixelsInChunk += item.bbox.width * item.bbox.height;
           }
           return items;
         };
@@ -256,10 +257,11 @@ export function flushStrokeAccumulatorSecondaryBatches(hostInput: unknown): bool
             plane: host.dualMaskScratch,
             workTile,
             bbox: batchBbox,
+            zeroTile: dispatchProjective ? undefined : host.scratchPool.zeroTile,
             dabBounds: dispatchProjective ? undefined : buildTextureDabTightAabbs(dabs, 1),
           });
           for (const item of items) {
-            copiedPixelsInChunk += item.bbox.width * item.bbox.height;
+            if (item.copyBackToInput) copiedPixelsInChunk += item.bbox.width * item.bbox.height;
           }
           return items;
         };
@@ -309,6 +311,7 @@ export function flushStrokeAccumulatorSecondaryBatches(hostInput: unknown): bool
 interface DualBlendHost {
   width?: number;
   height?: number;
+  lastDualBlendRect?: Rect | null;
   dualBrushMode: DualBlendMode | null;
   dualMaskActive: boolean;
   currentRenderScale: number;
@@ -423,6 +426,14 @@ export function applyStrokeAccumulatorDualBlend(hostInput: unknown): void {
     dualMaskPlane: host.dualMaskScratch,
     outputPlane: host.dualBlendScratch,
     zeroTile: host.scratchPool.zeroTile,
+    // These modes map a missing mask to zero alpha. Wet edge may have
+    // already written the primary pattern into the final display plane.
+    skipUnmasked:
+      !(host.wetEdgeEnabled && host.wetEdgeStrength > 0.01) &&
+      (host.dualBrushMode === 'darken' ||
+        host.dualBrushMode === 'multiply' ||
+        host.dualBrushMode === 'colorBurn' ||
+        host.dualBrushMode === 'linearBurn'),
     bbox,
   });
   host.computeDualBlendPipeline.dispatchTiles(
@@ -445,6 +456,7 @@ export function applyStrokeAccumulatorDualBlend(hostInput: unknown): void {
   }
 
   host.submitEncoder(encoder, 'Dual Blend Encoder');
+  host.lastDualBlendRect = rect;
   host.pendingDisplayUpdateRect = unionLogicalRects(host.pendingDisplayUpdateRect, rect);
   host.requestPreviewUpdate(null);
 }

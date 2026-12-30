@@ -1,3 +1,4 @@
+use super::commands_workspace_raw::workspace_recovery_response;
 use crate::app_meta::APP_LOG_TARGET;
 use crate::core::contracts::ProjectDataCore;
 use crate::workspace::{
@@ -15,7 +16,6 @@ use crate::workspace::{
     SutuBoardLoadResult, SutuBoardSaveRequest, SutuBoardSaveResult, SutuCanvasLoadPayloadV2,
     SutuCheckpointSaveRequest, SutuCheckpointSaveResult, SutuCheckpointSummary,
     WorkspaceCheckpointSaveRequest, WorkspaceCheckpointSaveResult, WorkspaceCheckpointSummary,
-    WorkspaceRecoveryPayload,
 };
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -55,8 +55,12 @@ pub async fn dismiss_workspace_recovery(checkpoint_id: String) -> Result<(), Str
 }
 
 #[tauri::command]
-pub async fn load_workspace_recovery() -> Result<Option<WorkspaceRecoveryPayload>, String> {
-    load_workspace_recovery_impl()
+pub async fn load_workspace_recovery() -> Result<tauri::ipc::Response, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        workspace_recovery_response(load_workspace_recovery_impl()?)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]
@@ -67,8 +71,12 @@ pub async fn list_workspace_checkpoints() -> Result<Vec<WorkspaceCheckpointSumma
 #[tauri::command]
 pub async fn load_workspace_checkpoint(
     checkpoint_id: String,
-) -> Result<Option<WorkspaceRecoveryPayload>, String> {
-    load_workspace_checkpoint_impl(&checkpoint_id)
+) -> Result<tauri::ipc::Response, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        workspace_recovery_response(load_workspace_checkpoint_impl(&checkpoint_id)?)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 #[tauri::command]
 pub async fn save_sutu_checkpoint(

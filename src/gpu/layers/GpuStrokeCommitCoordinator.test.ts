@@ -271,7 +271,12 @@ describe('GpuStrokeCommitCoordinator', () => {
     expect(historyStore.discardStroke).toHaveBeenCalledTimes(1);
     expect(historyStore.discardStroke).toHaveBeenCalledWith('giant-stroke-entry');
     expect(historyStore.recordFallback).toHaveBeenCalledTimes(1);
-    expect(onHistoryFallbackToCpu).toHaveBeenCalledWith('layer-1', 'giant-stroke-entry');
+    expect(onHistoryFallbackToCpu).toHaveBeenCalledWith('layer-1', 'giant-stroke-entry', {
+      left: 0,
+      top: 0,
+      right: 6000,
+      bottom: 6000,
+    });
     expect(callOrder).toEqual(['fallback-to-cpu', 'commit-stroke']);
     expect(commitStroke).toHaveBeenCalledWith(
       expect.objectContaining({

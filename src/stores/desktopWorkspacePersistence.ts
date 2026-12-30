@@ -6,7 +6,10 @@ import type {
   WorkspaceCheckpointSaveResult,
   WorkspaceRecoveryPayload,
 } from '@/platform/workspace/types';
-import { buildWorkspaceCheckpointRawFrame } from './workspaceCheckpointRawFrame';
+import {
+  buildWorkspaceCheckpointRawFrame,
+  readWorkspaceRecoveryFrame,
+} from './workspaceCheckpointRawFrame';
 
 export type DesktopWorkspaceCheckpointTransport = 'raw' | 'json';
 
@@ -149,7 +152,7 @@ export async function saveDesktopWorkspaceCheckpoint(
 }
 
 export async function loadDesktopWorkspaceRecovery(): Promise<WorkspaceRecoveryPayload | null> {
-  return await invoke<WorkspaceRecoveryPayload | null>('load_workspace_recovery');
+  return readWorkspaceRecoveryFrame(await invoke<ArrayBuffer | null>('load_workspace_recovery'));
 }
 
 export async function listDesktopWorkspaceCheckpoints(): Promise<WorkspaceCheckpointSummary[]> {
@@ -159,7 +162,7 @@ export async function listDesktopWorkspaceCheckpoints(): Promise<WorkspaceCheckp
 export async function loadDesktopWorkspaceCheckpoint(
   checkpointId: string
 ): Promise<WorkspaceRecoveryPayload | null> {
-  return await invoke<WorkspaceRecoveryPayload | null>('load_workspace_checkpoint', {
-    checkpointId,
-  });
+  return readWorkspaceRecoveryFrame(
+    await invoke<ArrayBuffer | null>('load_workspace_checkpoint', { checkpointId })
+  );
 }
