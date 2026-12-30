@@ -1,11 +1,10 @@
-import { useCallback, type RefObject } from 'react';
+import { useCallback, type MutableRefObject, type RefObject } from 'react';
 import { useSelectionStore } from '@/stores/selection';
 import type { Layer } from '@/stores/document';
 import type { LayerRenderer } from '@/utils/layerRenderer';
 import type { Rect } from '@/utils/strokeBuffer';
 import type {
   GpuCanvasRenderer,
-  GpuGradientRenderParams,
   GpuRenderableLayer,
   GpuStrokeCommitCoordinator,
   GpuStrokeHistoryStore,
@@ -22,6 +21,10 @@ import {
   syncStoreSelectionMaskToGpu,
 } from './useCanvasGpuSelectionSync';
 import { getAllocatedOrFilledLayerCanvas, syncLayerCanvasToGpu } from './syncLayerToGpu';
+import {
+  toGpuGradientRenderParams,
+  type ActiveGpuGradientPreview,
+} from './useCanvasGradientRuntime';
 
 interface CapturedStrokeHistoryMeta {
   layerId: string;
@@ -35,6 +38,8 @@ interface UseCanvasGpuFillAndGradientCommitParams {
   layerRendererRef: RefObject<LayerRenderer | null>;
   gpuStrokeHistoryStoreRef: RefObject<GpuStrokeHistoryStore | null>;
   gpuCommitCoordinatorRef: RefObject<GpuStrokeCommitCoordinator | null>;
+  activeGpuGradientPreviewRef?: MutableRefObject<ActiveGpuGradientPreview | null>;
+  hasPendingGpuCpuSyncTiles?: (layerId: string) => boolean;
   getVisibleGpuRenderableLayers: () => GpuRenderableLayer[];
   syncGpuLayerTilesToCpu: (
     layerId: string,
@@ -62,6 +67,8 @@ export function useCanvasGpuFillAndGradientCommit({
   layerRendererRef,
   gpuStrokeHistoryStoreRef,
   gpuCommitCoordinatorRef,
+  activeGpuGradientPreviewRef,
+  hasPendingGpuCpuSyncTiles,
   getVisibleGpuRenderableLayers,
   syncGpuLayerTilesToCpu,
   trackPendingGpuCpuSyncTiles,
@@ -227,25 +234,12 @@ export function useCanvasGpuFillAndGradientCommit({
         syncStoreSelectionMaskToGpu(gpuRenderer);
         const visibleGpuLayers = getVisibleGpuRenderableLayers();
         for (const visibleLayer of visibleGpuLayers) {
+          if (hasPendingGpuCpuSyncTiles?.(visibleLayer.id)) continue;
           const sourceLayer = renderer.getLayer(visibleLayer.id);
           if (!sourceLayer) continue;
           syncLayerCanvasToGpu(gpuRenderer, sourceLayer, visibleLayer.revision, visibleLayer.id);
         }
-        const gradientParams: GpuGradientRenderParams = {
-          shape: params.shape,
-          colorStops: params.colorStops,
-          opacityStops: params.opacityStops,
-          blendMode: params.blendMode,
-          opacity: params.opacity,
-          reverse: params.reverse,
-          dither: params.dither,
-          transparency: params.transparency,
-          foregroundColor: params.foregroundColor,
-          backgroundColor: params.backgroundColor,
-          start: params.start,
-          end: params.end,
-          dirtyRect: params.dirtyRect,
-        };
+        const gradientParams = toGpuGradientRenderParams(params, params.dirtyRect);
         const committedTiles = gpuRenderer.commitGradient({
           layerId: params.layerId,
           gradient: gradientParams,
@@ -264,7 +258,11 @@ export function useCanvasGpuFillAndGradientCommit({
         }
         shouldFinalizeHistory = true;
         trackCanvasDirtyTiles(params.layerId, committedTiles, GPU_TILE_SIZE);
+        if (activeGpuGradientPreviewRef) {
+          activeGpuGradientPreviewRef.current = null;
+        }
         if (readbackMode === 'enabled') {
+          compositeAndRender();
           await gpuRenderer.readbackTilesToLayer({
             layerId: params.layerId,
             tiles: committedTiles,
@@ -273,10 +271,10 @@ export function useCanvasGpuFillAndGradientCommit({
         } else {
           trackPendingGpuCpuSyncTiles(params.layerId, committedTiles);
           schedulePendingGpuCpuSync(params.layerId);
+          compositeAndRender();
         }
         saveStrokeToHistory();
         updateThumbnail(params.layerId);
-        compositeAndRender();
         return true;
       } catch (error) {
         discardCapturedStrokeHistory();
@@ -291,6 +289,7 @@ export function useCanvasGpuFillAndGradientCommit({
       }
     },
     [
+      activeGpuGradientPreviewRef,
       captureBeforeImage,
       clearPendingGpuHistoryEntry,
       compositeAndRender,
@@ -300,6 +299,7 @@ export function useCanvasGpuFillAndGradientCommit({
       gpuCommitCoordinatorRef,
       gpuRendererRef,
       gpuStrokeHistoryStoreRef,
+      hasPendingGpuCpuSyncTiles,
       layerRendererRef,
       layers,
       onBeforeCanvasMutation,

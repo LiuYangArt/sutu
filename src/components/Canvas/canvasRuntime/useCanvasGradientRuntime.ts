@@ -1,12 +1,39 @@
-import { useCallback, type RefObject } from 'react';
+import { useCallback, type MutableRefObject, type RefObject } from 'react';
 import type { LayerRenderer } from '@/utils/layerRenderer';
 import type { Rect } from '@/utils/strokeBuffer';
-import type { GpuCanvasRenderer, GpuRenderableLayer } from '@/gpu';
+import type { GpuCanvasRenderer, GpuGradientRenderParams, GpuRenderableLayer } from '@/gpu';
 import type { ApplyGradientToActiveLayerParams } from '../useLayerOperations';
 import { syncLayerCanvasToGpu } from './syncLayerToGpu';
 import type { GradientPreviewPayload } from '../useGradientTool';
 import type { TilingPreviewLayout } from '../tilingPreview';
 import { drawGradientGuideOverlay, type CompositeRenderOptions } from './shared';
+
+export interface ActiveGpuGradientPreview {
+  layerId: string;
+  gradientParams: ApplyGradientToActiveLayerParams;
+  dirtyRect: Rect | null;
+}
+
+export function toGpuGradientRenderParams(
+  gradientParams: ApplyGradientToActiveLayerParams,
+  dirtyRect: Rect | null
+): GpuGradientRenderParams {
+  return {
+    shape: gradientParams.shape,
+    colorStops: gradientParams.colorStops,
+    opacityStops: gradientParams.opacityStops,
+    blendMode: gradientParams.blendMode,
+    opacity: gradientParams.opacity,
+    reverse: gradientParams.reverse,
+    dither: gradientParams.dither,
+    transparency: gradientParams.transparency,
+    foregroundColor: gradientParams.foregroundColor,
+    backgroundColor: gradientParams.backgroundColor,
+    start: gradientParams.start,
+    end: gradientParams.end,
+    dirtyRect,
+  };
+}
 
 interface UseCanvasGradientRuntimeParams {
   width: number;
@@ -16,6 +43,8 @@ interface UseCanvasGradientRuntimeParams {
   gradientPreviewCanvasRef: RefObject<HTMLCanvasElement | null>;
   layerRendererRef: RefObject<LayerRenderer | null>;
   gpuRendererRef: RefObject<GpuCanvasRenderer | null>;
+  activeGpuGradientPreviewRef?: MutableRefObject<ActiveGpuGradientPreview | null>;
+  hasPendingGpuCpuSyncTiles?: (layerId: string) => boolean;
   getVisibleGpuRenderableLayers: () => GpuRenderableLayer[];
   resolveGpuTilingPreviewEnabled: () => boolean;
   tilingPreviewLayout: TilingPreviewLayout;
@@ -30,6 +59,8 @@ export function useCanvasGradientRuntime({
   gradientPreviewCanvasRef,
   layerRendererRef,
   gpuRendererRef,
+  activeGpuGradientPreviewRef,
+  hasPendingGpuCpuSyncTiles,
   getVisibleGpuRenderableLayers,
   resolveGpuTilingPreviewEnabled,
   tilingPreviewLayout,
@@ -68,17 +99,14 @@ export function useCanvasGradientRuntime({
   );
 
   const renderGpuGradientPreview = useCallback(
-    (payload: {
-      layerId: string;
-      gradientParams: ApplyGradientToActiveLayerParams;
-      dirtyRect: Rect | null;
-    }) => {
+    (payload: ActiveGpuGradientPreview) => {
       if (!gpuDisplayActive) return;
       const gpuRenderer = gpuRendererRef.current;
       const renderer = layerRendererRef.current;
       if (!gpuRenderer || !renderer) return;
       const visibleGpuLayers = getVisibleGpuRenderableLayers();
       for (const visibleLayer of visibleGpuLayers) {
+        if (hasPendingGpuCpuSyncTiles?.(visibleLayer.id)) continue;
         const layer = renderer.getLayer(visibleLayer.id);
         if (!layer) continue;
         syncLayerCanvasToGpu(gpuRenderer, layer, visibleLayer.revision, visibleLayer.id);
@@ -88,27 +116,18 @@ export function useCanvasGradientRuntime({
         activeLayerId: payload.layerId,
         tilingPreviewEnabled: resolveGpuTilingPreviewEnabled(),
         tilingPreviewLayout,
-        gradient: {
-          shape: payload.gradientParams.shape,
-          colorStops: payload.gradientParams.colorStops,
-          opacityStops: payload.gradientParams.opacityStops,
-          blendMode: payload.gradientParams.blendMode,
-          opacity: payload.gradientParams.opacity,
-          reverse: payload.gradientParams.reverse,
-          dither: payload.gradientParams.dither,
-          transparency: payload.gradientParams.transparency,
-          foregroundColor: payload.gradientParams.foregroundColor,
-          backgroundColor: payload.gradientParams.backgroundColor,
-          start: payload.gradientParams.start,
-          end: payload.gradientParams.end,
-          dirtyRect: payload.dirtyRect,
-        },
+        gradient: toGpuGradientRenderParams(payload.gradientParams, payload.dirtyRect),
       });
+      if (activeGpuGradientPreviewRef) {
+        activeGpuGradientPreviewRef.current = payload;
+      }
     },
     [
+      activeGpuGradientPreviewRef,
       getVisibleGpuRenderableLayers,
       gpuDisplayActive,
       gpuRendererRef,
+      hasPendingGpuCpuSyncTiles,
       layerRendererRef,
       resolveGpuTilingPreviewEnabled,
       tilingPreviewLayout,
@@ -116,9 +135,12 @@ export function useCanvasGradientRuntime({
   );
 
   const clearGpuGradientPreview = useCallback(() => {
+    if (activeGpuGradientPreviewRef) {
+      activeGpuGradientPreviewRef.current = null;
+    }
     if (!gpuDisplayActive) return;
     compositeAndRender();
-  }, [compositeAndRender, gpuDisplayActive]);
+  }, [activeGpuGradientPreviewRef, compositeAndRender, gpuDisplayActive]);
 
   return {
     clearGradientPreview,

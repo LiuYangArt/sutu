@@ -53,6 +53,8 @@ interface GradientSession {
   end: GradientPoint;
   dirtyRect: Rect | null;
   useGpuPath: boolean;
+  hasRenderedCpuPreview: boolean;
+  hasRenderedGpuPreview: boolean;
   gradientConfig: Omit<ApplyGradientToActiveLayerParams, 'start' | 'end'>;
   baseImageData: ImageData;
   previewCanvas: HTMLCanvasElement;
@@ -158,11 +160,10 @@ async function commitGradientWithFallback(args: {
   applyGpuGradientToActiveLayer?: (
     params: ApplyGradientToActiveLayerParams & { layerId: string; dirtyRect: Rect | null }
   ) => Promise<boolean>;
-}): Promise<void> {
+}): Promise<boolean> {
   const { session, params, applyGradientToActiveLayer, applyGpuGradientToActiveLayer } = args;
   if (!session.useGpuPath || !applyGpuGradientToActiveLayer) {
-    await applyGradientToActiveLayer(params);
-    return;
+    return await applyGradientToActiveLayer(params);
   }
 
   const applied = await applyGpuGradientToActiveLayer({
@@ -171,8 +172,9 @@ async function commitGradientWithFallback(args: {
     dirtyRect: session.dirtyRect,
   });
   if (!applied) {
-    await applyGradientToActiveLayer(params);
+    return await applyGradientToActiveLayer(params);
   }
+  return true;
 }
 
 export function useGradientTool({
@@ -209,6 +211,8 @@ export function useGradientTool({
 } {
   const sessionRef = useRef<GradientSession | null>(null);
   const rafRef = useRef<number | null>(null);
+  const isCommittingRef = useRef(false);
+  const commitGenerationRef = useRef(0);
 
   const cancelScheduledPreview = useCallback(() => {
     if (rafRef.current !== null) {
@@ -219,10 +223,17 @@ export function useGradientTool({
 
   const stopSession = useCallback(() => {
     cancelScheduledPreview();
+    const activeSession = sessionRef.current;
     sessionRef.current = null;
-    clearGpuPreview?.();
+    if (!activeSession) return;
+    if (activeSession.hasRenderedGpuPreview) {
+      clearGpuPreview?.();
+    }
     clearPreview();
   }, [cancelScheduledPreview, clearGpuPreview, clearPreview]);
+
+  const stopSessionRef = useRef(stopSession);
+  stopSessionRef.current = stopSession;
 
   const renderPreviewFrame = useCallback(() => {
     rafRef.current = null;
@@ -254,6 +265,7 @@ export function useGradientTool({
         gradientParams: params,
         dirtyRect: session.dirtyRect,
       });
+      session.hasRenderedGpuPreview = true;
       renderPreview(guidePayload);
       return;
     }
@@ -269,6 +281,7 @@ export function useGradientTool({
     const previewCtx = session.previewCanvas.getContext('2d');
     if (!previewCtx) return;
     previewCtx.putImageData(previewImage, 0, 0);
+    session.hasRenderedCpuPreview = true;
 
     renderPreview({
       ...guidePayload,
@@ -301,6 +314,7 @@ export function useGradientTool({
     ): boolean => {
       if (currentTool !== 'gradient') return false;
       if (event.button !== 0) return false;
+      if (isCommittingRef.current) return false;
       if (!activeLayerId) return false;
 
       const layerState = layers.find((item) => item.id === activeLayerId);
@@ -323,6 +337,8 @@ export function useGradientTool({
         end: start,
         dirtyRect: resolveGradientDirtyRect(width, height, selectionState),
         useGpuPath,
+        hasRenderedCpuPreview: false,
+        hasRenderedGpuPreview: false,
         gradientConfig: buildGradientConfig(),
         baseImageData,
         previewCanvas: createPreviewCanvas(width, height),
@@ -365,7 +381,9 @@ export function useGradientTool({
 
       if (isZeroLengthGradient(session.start, session.end)) {
         sessionRef.current = null;
-        clearGpuPreview?.();
+        if (session.hasRenderedGpuPreview) {
+          clearGpuPreview?.();
+        }
         clearPreview();
         return;
       }
@@ -376,14 +394,55 @@ export function useGradientTool({
         end: session.end,
       };
       sessionRef.current = null;
-      clearGpuPreview?.();
-      clearPreview();
-      void commitGradientWithFallback({
-        session,
-        params,
-        applyGradientToActiveLayer,
-        applyGpuGradientToActiveLayer,
-      });
+
+      let hasGpuPreviewToCleanup = session.hasRenderedGpuPreview;
+      if (session.useGpuPath && applyGpuGradientToActiveLayer) {
+        // Lock the GPU preview to the final release endpoint while hiding only the 2D guide line,
+        // avoiding a flash back to the uncommitted layer while async history capture / commit runs.
+        if (renderGpuPreview && canRenderSelectionPreview(useSelectionStore.getState())) {
+          renderGpuPreview({
+            layerId: session.layerId,
+            gradientParams: params,
+            dirtyRect: session.dirtyRect,
+          });
+          hasGpuPreviewToCleanup = true;
+        }
+        clearPreview();
+      } else if (session.hasRenderedCpuPreview) {
+        // Hide the guide line immediately but keep the rendered CPU preview on top until commit finishes.
+        renderPreview({
+          layerId: session.layerId,
+          previewLayerCanvas: session.previewCanvas,
+        });
+      } else {
+        clearPreview();
+      }
+
+      const commitId = ++commitGenerationRef.current;
+      isCommittingRef.current = true;
+      void (async () => {
+        let applied = false;
+        try {
+          applied = await commitGradientWithFallback({
+            session,
+            params,
+            applyGradientToActiveLayer,
+            applyGpuGradientToActiveLayer,
+          });
+        } finally {
+          if (commitGenerationRef.current === commitId) {
+            isCommittingRef.current = false;
+            if (!sessionRef.current) {
+              if (!applied && hasGpuPreviewToCleanup) {
+                clearGpuPreview?.();
+              }
+              if (!session.useGpuPath) {
+                clearPreview();
+              }
+            }
+          }
+        }
+      })();
     },
     [
       applyGpuGradientToActiveLayer,
@@ -391,6 +450,8 @@ export function useGradientTool({
       cancelScheduledPreview,
       clearGpuPreview,
       clearPreview,
+      renderGpuPreview,
+      renderPreview,
     ]
   );
 
@@ -408,9 +469,11 @@ export function useGradientTool({
 
   useEffect(() => {
     return () => {
-      stopSession();
+      commitGenerationRef.current += 1;
+      isCommittingRef.current = false;
+      stopSessionRef.current();
     };
-  }, [stopSession]);
+  }, []);
 
   return {
     handleGradientPointerDown,

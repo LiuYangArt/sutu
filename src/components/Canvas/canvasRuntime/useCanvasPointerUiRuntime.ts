@@ -1,4 +1,4 @@
-import { useCallback, useEffect, type MutableRefObject, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, type MutableRefObject, type RefObject } from 'react';
 import type React from 'react';
 import { useCanvasTouchGestures } from '../useCanvasTouchGestures';
 import { useCanvasUiInteractions } from '../canvasUi/useCanvasUiInteractions';
@@ -88,11 +88,14 @@ export function useCanvasPointerUiRuntime({
     };
   }, [handleRawPointerIngressEvents, rawPointerIngressHandlerRef]);
 
+  const cancelGradientSessionRef = useRef(cancelGradientSession);
+  cancelGradientSessionRef.current = cancelGradientSession;
+
   useEffect(() => {
     return () => {
-      cancelGradientSession();
+      cancelGradientSessionRef.current();
     };
-  }, [cancelGradientSession]);
+  }, []);
 
   return useCanvasUiInteractions({
     freeTransform,

@@ -67,7 +67,10 @@ import { useCanvasGpuTransformPipeline } from './canvasRuntime/useCanvasGpuTrans
 import { useCanvasGpuMovePreviewPipeline } from './canvasRuntime/useCanvasGpuMovePreviewPipeline';
 import { useCanvasFreeTransformRuntime } from './canvasRuntime/useCanvasFreeTransformRuntime';
 import { useCanvasMoveRuntime } from './canvasRuntime/useCanvasMoveRuntime';
-import { useCanvasGradientRuntime } from './canvasRuntime/useCanvasGradientRuntime';
+import {
+  useCanvasGradientRuntime,
+  type ActiveGpuGradientPreview,
+} from './canvasRuntime/useCanvasGradientRuntime';
 import { useCanvasGpuFillAndGradientCommit } from './canvasRuntime/useCanvasGpuFillAndGradientCommit';
 import { useCanvasLayerLifecycle } from './canvasRuntime/useCanvasLayerLifecycle';
 import { useCanvasWheelZoom } from './canvasRuntime/useCanvasWheelZoom';
@@ -159,6 +162,7 @@ export function Canvas() {
   const requestTilingPreviewRefreshRef = useRef<(mode?: 'normal' | 'force') => void>(() => {});
   const tilingPreviewUnsupportedToastSignatureRef = useRef<string | null>(null);
   const activeGpuTransformPreviewRef = useRef<FreeTransformGpuPreviewPayload | null>(null);
+  const activeGpuGradientPreviewRef = useRef<ActiveGpuGradientPreview | null>(null);
   const finalizeFloatingSelectionSessionRef = useRef<(reason?: string) => void>(() => undefined);
   const hasFloatingSelectionSessionRef = useRef<() => boolean>(() => false);
   const openFreeTransformRef = useRef<() => boolean | Promise<boolean>>(() => false);
@@ -477,6 +481,7 @@ export function Canvas() {
     pendingGpuHistoryEntryIdRef,
     pendingMovePreviewRestoreRef,
     activeGpuTransformPreviewRef,
+    activeGpuGradientPreviewRef,
     gpuCanvasClearedForCpuRef,
     requestTilingPreviewRefreshRef,
     getGpuRenderScale,
@@ -782,7 +787,7 @@ export function Canvas() {
     },
   });
   // prettier-ignore
-  const { commitSelectionFillGpu, commitGradientGpu } = useCanvasGpuFillAndGradientCommit({ layers, gpuRendererRef, layerRendererRef, gpuStrokeHistoryStoreRef, gpuCommitCoordinatorRef, getVisibleGpuRenderableLayers, syncGpuLayerTilesToCpu, trackPendingGpuCpuSyncTiles, schedulePendingGpuCpuSync, onBeforeCanvasMutation, captureBeforeImage, getCapturedStrokeHistoryMeta, discardCapturedStrokeHistory, saveStrokeToHistory, updateThumbnail, compositeAndRender, clearPendingGpuHistoryEntry });
+  const { commitSelectionFillGpu, commitGradientGpu } = useCanvasGpuFillAndGradientCommit({ layers, gpuRendererRef, layerRendererRef, gpuStrokeHistoryStoreRef, gpuCommitCoordinatorRef, activeGpuGradientPreviewRef, hasPendingGpuCpuSyncTiles, getVisibleGpuRenderableLayers, syncGpuLayerTilesToCpu, trackPendingGpuCpuSyncTiles, schedulePendingGpuCpuSync, onBeforeCanvasMutation, captureBeforeImage, getCapturedStrokeHistoryMeta, discardCapturedStrokeHistory, saveStrokeToHistory, updateThumbnail, compositeAndRender, clearPendingGpuHistoryEntry });
   commitSelectionFillGpuRef.current = commitSelectionFillGpu;
   const {
     getGpuBrushCommitMetricsSnapshot,
@@ -1015,7 +1020,7 @@ export function Canvas() {
     splineHoverHandle,
   });
   // prettier-ignore
-  const { clearGradientPreview, renderGradientPreview, renderGpuGradientPreview, clearGpuGradientPreview } = useCanvasGradientRuntime({ width, height, displayScale, gpuDisplayActive, gradientPreviewCanvasRef, layerRendererRef, gpuRendererRef, getVisibleGpuRenderableLayers, resolveGpuTilingPreviewEnabled, tilingPreviewLayout, compositeAndRender });
+  const { clearGradientPreview, renderGradientPreview, renderGpuGradientPreview, clearGpuGradientPreview } = useCanvasGradientRuntime({ width, height, displayScale, gpuDisplayActive, gradientPreviewCanvasRef, layerRendererRef, gpuRendererRef, activeGpuGradientPreviewRef, hasPendingGpuCpuSyncTiles, getVisibleGpuRenderableLayers, resolveGpuTilingPreviewEnabled, tilingPreviewLayout, compositeAndRender });
   // prettier-ignore
   useCanvasCurvesRuntime({ activeLayerId, layers, width, height, layerRendererRef, gradientPreviewCanvasRef, gpuRendererRef, gpuCommitCoordinatorRef, gpuDisplayActive, gpuCurvesPathAvailable, enableGpuCurves: ENABLE_GPU_CURVES, onBeforeCanvasMutation, clearGradientPreview, compositeAndRender, markLayerDirty, updateThumbnail, getVisibleGpuRenderableLayers, resolveGpuTilingPreviewEnabled, tilingPreviewLayout, trackPendingGpuCpuSyncTiles, schedulePendingGpuCpuSync, discardCapturedStrokeHistory, clearPendingGpuHistoryEntry });
   // prettier-ignore

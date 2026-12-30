@@ -222,7 +222,235 @@ describe('useGradientTool', () => {
     });
 
     expect(applyGpuGradientToActiveLayer).toHaveBeenCalledTimes(1);
-    expect(clearGpuPreview).toHaveBeenCalled();
+    expect(clearGpuPreview).not.toHaveBeenCalled();
+  });
+
+  it('keeps gpu gradient preview visible while async gpu commit is in flight', async () => {
+    const layer = createLayer('layer_gpu_no_flicker');
+    const renderer = createMockLayerRenderer();
+    const renderPreview = vi.fn();
+    const clearPreview = vi.fn();
+    const renderGpuPreview = vi.fn();
+    const clearGpuPreview = vi.fn();
+    let resolveGpuCommit!: (applied: boolean) => void;
+    const applyGpuGradientToActiveLayer = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveGpuCommit = resolve;
+        })
+    );
+
+    const { result } = renderHook(() =>
+      useGradientTool({
+        currentTool: 'gradient',
+        activeLayerId: layer.id,
+        layers: [layer],
+        width: 2,
+        height: 2,
+        layerRendererRef: { current: renderer },
+        applyGradientToActiveLayer: vi.fn(async (_params: unknown) => true),
+        applyGpuGradientToActiveLayer,
+        useGpuGradientPath: true,
+        renderGpuPreview,
+        clearGpuPreview,
+        renderPreview,
+        clearPreview,
+      })
+    );
+
+    act(() => {
+      result.current.handleGradientPointerDown(0, 0, {
+        button: 0,
+        shiftKey: false,
+      } as PointerEvent);
+      result.current.handleGradientPointerMove(1, 0, { shiftKey: false } as PointerEvent);
+      flushNextFrame();
+    });
+
+    act(() => {
+      result.current.handleGradientPointerUp(2, 0, { shiftKey: false } as PointerEvent);
+    });
+
+    // Guide overlay clears immediately, GPU preview locks to release endpoint without clearing to old layer.
+    expect(clearPreview).toHaveBeenCalledTimes(1);
+    expect(clearGpuPreview).not.toHaveBeenCalled();
+    expect(renderGpuPreview).toHaveBeenCalledTimes(2);
+    expect(renderGpuPreview.mock.calls[1]?.[0]).toMatchObject({
+      layerId: layer.id,
+      gradientParams: { start: { x: 0, y: 0 }, end: { x: 2, y: 0 } },
+    });
+    // Blocks re-entrant pointer down while commit is still in flight.
+    expect(
+      result.current.handleGradientPointerDown(0, 0, {
+        button: 0,
+        shiftKey: false,
+      } as PointerEvent)
+    ).toBe(false);
+
+    await act(async () => {
+      resolveGpuCommit(true);
+    });
+
+    expect(clearGpuPreview).not.toHaveBeenCalled();
+    expect(
+      result.current.handleGradientPointerDown(0, 0, {
+        button: 0,
+        shiftKey: false,
+      } as PointerEvent)
+    ).toBe(true);
+  });
+
+  it('clears gpu preview when both gpu commit and cpu fallback fail', async () => {
+    const layer = createLayer('layer_gpu_fail');
+    const renderer = createMockLayerRenderer();
+    const clearGpuPreview = vi.fn();
+    const applyGpuGradientToActiveLayer = vi.fn(async (_params: unknown) => false);
+    const applyGradientToActiveLayer = vi.fn(async (_params: unknown) => false);
+
+    const { result } = renderHook(() =>
+      useGradientTool({
+        currentTool: 'gradient',
+        activeLayerId: layer.id,
+        layers: [layer],
+        width: 2,
+        height: 2,
+        layerRendererRef: { current: renderer },
+        applyGradientToActiveLayer,
+        applyGpuGradientToActiveLayer,
+        useGpuGradientPath: true,
+        renderGpuPreview: vi.fn(),
+        clearGpuPreview,
+        renderPreview: vi.fn(),
+        clearPreview: vi.fn(),
+      })
+    );
+
+    act(() => {
+      result.current.handleGradientPointerDown(0, 0, {
+        button: 0,
+        shiftKey: false,
+      } as PointerEvent);
+      result.current.handleGradientPointerMove(2, 0, { shiftKey: false } as PointerEvent);
+      flushNextFrame();
+    });
+
+    await act(async () => {
+      result.current.handleGradientPointerUp(2, 0, { shiftKey: false } as PointerEvent);
+    });
+
+    expect(applyGpuGradientToActiveLayer).toHaveBeenCalledTimes(1);
+    expect(applyGradientToActiveLayer).toHaveBeenCalledTimes(1);
+    expect(clearGpuPreview).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps cpu preview visible without guide while async cpu commit is in flight', async () => {
+    const layer = createLayer('layer_cpu_no_flicker');
+    const renderer = createMockLayerRenderer();
+    const renderPreview = vi.fn();
+    const clearPreview = vi.fn();
+    let resolveCpuCommit!: (applied: boolean) => void;
+    const applyGradientToActiveLayer = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveCpuCommit = resolve;
+        })
+    );
+
+    const { result } = renderHook(() =>
+      useGradientTool({
+        currentTool: 'gradient',
+        activeLayerId: layer.id,
+        layers: [layer],
+        width: 2,
+        height: 2,
+        layerRendererRef: { current: renderer },
+        applyGradientToActiveLayer,
+        renderPreview,
+        clearPreview,
+      })
+    );
+
+    act(() => {
+      result.current.handleGradientPointerDown(0, 0, {
+        button: 0,
+        shiftKey: false,
+      } as PointerEvent);
+      result.current.handleGradientPointerMove(2, 0, { shiftKey: false } as PointerEvent);
+      flushNextFrame();
+    });
+
+    act(() => {
+      result.current.handleGradientPointerUp(2, 0, { shiftKey: false } as PointerEvent);
+    });
+
+    // Must not clear overlay before CPU commit finishes compositing to main canvas.
+    expect(clearPreview).not.toHaveBeenCalled();
+    expect(renderPreview).toHaveBeenCalledTimes(2);
+    const holdPayload = renderPreview.mock.calls[1]?.[0] as GradientPreviewPayload | undefined;
+    expect(holdPayload?.previewLayerCanvas).toBeInstanceOf(HTMLCanvasElement);
+    expect(holdPayload?.guide).toBeUndefined();
+
+    await act(async () => {
+      resolveCpuCommit(true);
+    });
+
+    expect(clearPreview).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not trigger clearGpuPreview on callback re-render when idle or committing', async () => {
+    const layer = createLayer('layer_stable_cleanup');
+    const renderer = createMockLayerRenderer();
+    const clearGpuPreview1 = vi.fn();
+    const clearGpuPreview2 = vi.fn();
+    let resolveGpuCommit!: (applied: boolean) => void;
+    const applyGpuGradientToActiveLayer = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveGpuCommit = resolve;
+        })
+    );
+
+    const { result, rerender } = renderHook(
+      ({ clearGpuPreview }) =>
+        useGradientTool({
+          currentTool: 'gradient',
+          activeLayerId: layer.id,
+          layers: [layer],
+          width: 2,
+          height: 2,
+          layerRendererRef: { current: renderer },
+          applyGradientToActiveLayer: vi.fn(async (_params: unknown) => true),
+          applyGpuGradientToActiveLayer,
+          useGpuGradientPath: true,
+          renderGpuPreview: vi.fn(),
+          clearGpuPreview,
+          renderPreview: vi.fn(),
+          clearPreview: vi.fn(),
+        }),
+      { initialProps: { clearGpuPreview: clearGpuPreview1 } }
+    );
+
+    rerender({ clearGpuPreview: clearGpuPreview2 });
+    expect(clearGpuPreview1).not.toHaveBeenCalled();
+    expect(clearGpuPreview2).not.toHaveBeenCalled();
+
+    act(() => {
+      result.current.handleGradientPointerDown(0, 0, {
+        button: 0,
+        shiftKey: false,
+      } as PointerEvent);
+      result.current.handleGradientPointerMove(2, 0, { shiftKey: false } as PointerEvent);
+      flushNextFrame();
+      result.current.handleGradientPointerUp(2, 0, { shiftKey: false } as PointerEvent);
+    });
+
+    rerender({ clearGpuPreview: clearGpuPreview1 });
+    expect(clearGpuPreview1).not.toHaveBeenCalled();
+    expect(clearGpuPreview2).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolveGpuCommit(true);
+    });
   });
 
   it('falls back to cpu commit when gpu commit returns false', async () => {

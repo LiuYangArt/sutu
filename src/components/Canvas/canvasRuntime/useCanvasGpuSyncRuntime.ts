@@ -24,6 +24,10 @@ import { buildIdleMoveTransformPreview } from './gpuIdleTransformPreview';
 import { selectionBoundsToRect, syncSelectionMaskSnapshotToGpu } from './useCanvasGpuSelectionSync';
 import { getAllocatedOrFilledLayerCanvas, syncLayerCanvasToGpu } from './syncLayerToGpu';
 import {
+  toGpuGradientRenderParams,
+  type ActiveGpuGradientPreview,
+} from './useCanvasGradientRuntime';
+import {
   type CompositeClipRect,
   type CompositeRenderOptions,
   GPU_TILE_SIZE,
@@ -103,6 +107,7 @@ interface UseCanvasGpuSyncRuntimeParams {
     dirtyRect: CompositeClipRect | null;
   } | null>;
   activeGpuTransformPreviewRef: MutableRefObject<FreeTransformGpuPreviewPayload | null>;
+  activeGpuGradientPreviewRef?: MutableRefObject<ActiveGpuGradientPreview | null>;
   gpuCanvasClearedForCpuRef: MutableRefObject<boolean>;
   requestTilingPreviewRefreshRef: MutableRefObject<(mode?: 'normal' | 'force') => void>;
   getGpuRenderScale: () => number;
@@ -133,6 +138,7 @@ export function useCanvasGpuSyncRuntime({
   pendingGpuHistoryEntryIdRef,
   pendingMovePreviewRestoreRef,
   activeGpuTransformPreviewRef,
+  activeGpuGradientPreviewRef,
   gpuCanvasClearedForCpuRef,
   requestTilingPreviewRefreshRef,
   getGpuRenderScale,
@@ -156,6 +162,12 @@ export function useCanvasGpuSyncRuntime({
 
   useEffect(() => {
     const liveIds = new Set(layers.map((layer) => layer.id));
+    if (
+      activeGpuGradientPreviewRef?.current &&
+      !liveIds.has(activeGpuGradientPreviewRef.current.layerId)
+    ) {
+      activeGpuGradientPreviewRef.current = null;
+    }
     for (const trackedLayerId of Array.from(layerRevisionMapRef.current.keys())) {
       if (!liveIds.has(trackedLayerId)) {
         pendingGpuCpuSyncTilesRef.current.delete(trackedLayerId);
@@ -166,7 +178,13 @@ export function useCanvasGpuSyncRuntime({
       layerRevisionMapRef.current,
       layers.map((layer) => layer.id)
     );
-  }, [gpuRendererRef, layerRevisionMapRef, layers, pendingGpuCpuSyncTilesRef]);
+  }, [
+    activeGpuGradientPreviewRef,
+    gpuRendererRef,
+    layerRevisionMapRef,
+    layers,
+    pendingGpuCpuSyncTilesRef,
+  ]);
 
   const markLayerDirty = useCallback(
     (dirtyLayerIds?: string | string[]) => {
@@ -178,6 +196,16 @@ export function useCanvasGpuSyncRuntime({
           : Array.isArray(dirtyLayerIds)
             ? dirtyLayerIds
             : undefined;
+      const activeGradientPreview = activeGpuGradientPreviewRef?.current;
+      if (
+        activeGpuGradientPreviewRef &&
+        activeGradientPreview &&
+        (!normalizedDirtyLayerIds ||
+          normalizedDirtyLayerIds.length === 0 ||
+          normalizedDirtyLayerIds.includes(activeGradientPreview.layerId))
+      ) {
+        activeGpuGradientPreviewRef.current = null;
+      }
       layerRevisionMapRef.current = bumpLayerRevisions({
         current: layerRevisionMapRef.current,
         allLayerIds,
@@ -190,7 +218,7 @@ export function useCanvasGpuSyncRuntime({
           : undefined
       );
     },
-    [layerRevisionMapRef, layers]
+    [activeGpuGradientPreviewRef, layerRevisionMapRef, layers]
   );
 
   const getLayerRevision = useCallback(
@@ -497,6 +525,38 @@ export function useCanvasGpuSyncRuntime({
             });
             return;
           }
+          const activeGradientPreview = activeGpuGradientPreviewRef?.current ?? null;
+          if (
+            !ownedMovePreview &&
+            activeGradientPreview &&
+            visibleGpuLayers.some((layer) => layer.id === activeGradientPreview.layerId)
+          ) {
+            for (const visibleLayer of visibleGpuLayers) {
+              if (hasPendingGpuCpuSyncTiles(visibleLayer.id)) continue;
+              const sourceLayer = renderer.getLayer(visibleLayer.id);
+              if (!sourceLayer) continue;
+              syncLayerCanvasToGpu(
+                gpuRenderer,
+                sourceLayer,
+                visibleLayer.revision,
+                visibleLayer.id
+              );
+            }
+            gpuRenderer.renderLayerStackFrameWithGradientPreview({
+              layers: visibleGpuLayers,
+              activeLayerId: activeGradientPreview.layerId,
+              tilingPreviewEnabled: gpuTilingPreviewEnabled,
+              tilingPreviewLayout,
+              gradient: toGpuGradientRenderParams(
+                activeGradientPreview.gradientParams,
+                activeGradientPreview.dirtyRect
+              ),
+            });
+            const ctx = canvas.getContext('2d');
+            if (ctx) ctx.clearRect(0, 0, docWidth, docHeight);
+            gpuCanvasClearedForCpuRef.current = false;
+            return;
+          }
           logGpuTransformDiag('Canvas', 'compositeAndRender:move-preview-path', {
             hasMovePreview: !!ownedMovePreview,
             pendingRestoreLayerId: pendingMovePreviewRestoreRef.current?.layerId ?? null,
@@ -633,6 +693,7 @@ export function useCanvasGpuSyncRuntime({
       }
     },
     [
+      activeGpuGradientPreviewRef,
       activeGpuTransformPreviewRef,
       activeLayerId,
       canvasRef,
