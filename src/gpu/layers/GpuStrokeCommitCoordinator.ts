@@ -30,13 +30,18 @@ function normalizeCompositeMode(mode: StrokeCompositeMode): StrokeCompositeMode 
   return mode === 'erase' ? 'erase' : 'paint';
 }
 
+export type GpuStrokeCommitTargetLayer =
+  | { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D }
+  | {
+      getBaseLayerCanvas: () => HTMLCanvasElement | null;
+      getReadbackCtx: () => CanvasRenderingContext2D;
+    };
+
 export interface GpuStrokeCommitCoordinatorOptions {
   gpuRenderer: GpuCanvasRenderer;
   prepareStrokeEndGpu: () => Promise<GpuStrokePrepareResult>;
   clearScratchGpu: () => void;
-  getTargetLayer: (
-    layerId: string
-  ) => { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null;
+  getTargetLayer: (layerId: string) => GpuStrokeCommitTargetLayer | null;
 }
 
 export interface GpuStrokeCommitOptions {
@@ -79,9 +84,7 @@ export class GpuStrokeCommitCoordinator {
   private gpuRenderer: GpuCanvasRenderer;
   private prepareStrokeEndGpu: () => Promise<GpuStrokePrepareResult>;
   private clearScratchGpu: () => void;
-  private getTargetLayer: (
-    layerId: string
-  ) => { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null;
+  private getTargetLayer: (layerId: string) => GpuStrokeCommitTargetLayer | null;
   private metrics: GpuCommitMetricsAccumulatorState = createEmptyCommitMetricsState();
   private readbackMode: GpuBrushCommitReadbackMode = 'enabled';
 
@@ -199,16 +202,19 @@ export class GpuStrokeCommitCoordinator {
 
       const commitStart = performance.now();
       const compositeMode = normalizeCompositeMode(prepareResult.compositeMode);
+      const baseLayerCanvas =
+        'getBaseLayerCanvas' in layer ? layer.getBaseLayerCanvas() : layer.canvas;
       const dirtyTiles = this.gpuRenderer.commitStroke({
         layerId,
-        scratchTexture: prepareResult.scratch.texture,
+        scratchTexture: prepareResult.scratch.texture ?? null,
+        scratchSource: prepareResult.scratch.sparseSource ?? null,
         dirtyRect: prepareResult.dirtyRect,
         strokeOpacity: prepareResult.strokeOpacity,
         compositeMode,
         renderScale: prepareResult.scratch.renderScale,
         applyDither: true,
         ditherStrength: 1.0,
-        baseLayerCanvas: layer.canvas,
+        baseLayerCanvas,
         historyCapture:
           historyStore && historyEntryId
             ? {
@@ -223,10 +229,11 @@ export class GpuStrokeCommitCoordinator {
       let readbackMs = 0;
       if (dirtyTiles.length > 0 && this.readbackMode === 'enabled') {
         const readbackStart = performance.now();
+        const targetCtx = 'getReadbackCtx' in layer ? layer.getReadbackCtx() : layer.ctx;
         await this.gpuRenderer.readbackTilesToLayer({
           layerId,
           tiles: dirtyTiles,
-          targetCtx: layer.ctx,
+          targetCtx,
         });
         readbackMs = performance.now() - readbackStart;
       } else if (dirtyTiles.length > 0) {

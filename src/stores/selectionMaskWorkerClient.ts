@@ -4,11 +4,21 @@ import {
   unpackSelectionGpuR8FromTransfer,
   type SelectionGpuR8TransferPayload,
 } from './selectionGpuMaskPayload';
+import {
+  buildCompactSelectionMaskFromImageData,
+  createLazySelectionImageData,
+  getCompactSelectionMaskFromImageData,
+  packCompactSelectionMaskForTransfer,
+  unpackCompactSelectionMaskFromTransfer,
+  type CompactSelectionMask,
+  type CompactSelectionMaskTransferPayload,
+} from './compactSelectionMask';
 import type {
   SelectionMaskOperation,
   SelectionMaskOperationAdapter,
   SelectionMaskOperationResult,
 } from './selectionMaskOperations';
+
 export class SelectionMaskOperationCancelledError extends Error {
   readonly reason: string;
 
@@ -28,9 +38,11 @@ type MaskTransferPayload = { width: number; height: number; buffer: ArrayBuffer 
 type WorkerOperationPayload =
   | (Omit<Extract<SelectionMaskOperation, { kind: 'commit-shape' }>, 'baseMask'> & {
       baseMask: MaskTransferPayload | null;
+      baseCompactMask?: CompactSelectionMaskTransferPayload | null;
     })
   | (Omit<Extract<SelectionMaskOperation, { kind: 'feather-current' }>, 'sourceMask'> & {
       sourceMask: MaskTransferPayload | null;
+      sourceCompactMask?: CompactSelectionMaskTransferPayload | null;
       documentWidth: number;
       documentHeight: number;
     })
@@ -38,16 +50,18 @@ type WorkerOperationPayload =
       source: MaskTransferPayload;
     })
   | (Omit<Extract<SelectionMaskOperation, { kind: 'outline-from-mask' }>, 'source'> & {
-      source: MaskTransferPayload;
+      source: MaskTransferPayload | null;
+      sourceCompactMask?: CompactSelectionMaskTransferPayload | null;
     });
 
 type WorkerResponseMessage =
   | {
       type: 'selection_mask_operation_done';
       requestId: number;
-      width: number;
-      height: number;
-      buffer: ArrayBuffer;
+      width?: number;
+      height?: number;
+      buffer?: ArrayBuffer;
+      compactMask?: CompactSelectionMaskTransferPayload | null;
       hasSelection: boolean;
       path: SelectionPoint[][];
       bounds: SelectionBounds | null;
@@ -57,9 +71,10 @@ type WorkerResponseMessage =
   | {
       type: 'selection_mask_operation_mask_ready';
       requestId: number;
-      width: number;
-      height: number;
-      buffer: ArrayBuffer;
+      width?: number;
+      height?: number;
+      buffer?: ArrayBuffer;
+      compactMask?: CompactSelectionMaskTransferPayload | null;
       hasSelection: boolean;
       bounds: SelectionBounds | null;
       gpuMaskR8?: SelectionGpuR8TransferPayload | null;
@@ -105,6 +120,41 @@ export interface PersistentSelectionMaskWorkerClientOptions {
 function cloneImageDataPayload(mask: ImageData): MaskTransferPayload {
   const data = new Uint8ClampedArray(mask.data);
   return { width: mask.width, height: mask.height, buffer: data.buffer };
+}
+
+function cloneCompactMaskPayload(
+  compact: CompactSelectionMask
+): CompactSelectionMaskTransferPayload {
+  const copy = new Uint8Array(compact.alpha);
+  return packCompactSelectionMaskForTransfer({
+    ...compact,
+    alpha: copy,
+  });
+}
+
+function decodeWorkerMaskResponse(payload: {
+  compactMask?: CompactSelectionMaskTransferPayload | null;
+  width?: number;
+  height?: number;
+  buffer?: ArrayBuffer;
+  bounds: SelectionBounds | null;
+}): { mask: ImageData; compactMask: CompactSelectionMask | null } {
+  if (payload.compactMask) {
+    const compactMask = unpackCompactSelectionMaskFromTransfer(payload.compactMask);
+    return {
+      mask: createLazySelectionImageData(compactMask),
+      compactMask,
+    };
+  }
+  const mask = new ImageData(
+    new Uint8ClampedArray(payload.buffer!),
+    payload.width!,
+    payload.height!
+  );
+  return {
+    mask,
+    compactMask: buildCompactSelectionMaskFromImageData(mask, payload.bounds),
+  };
 }
 
 function defaultCreateWorker(): Worker {
@@ -191,16 +241,13 @@ export class PersistentSelectionMaskWorkerClient implements SelectionMaskOperati
 
     if (payload.type === 'selection_mask_operation_done') {
       this.activeRequest = null;
-      const mask = new ImageData(
-        new Uint8ClampedArray(payload.buffer),
-        payload.width,
-        payload.height
-      );
+      const { mask, compactMask } = decodeWorkerMaskResponse(payload);
       const mirrorRevision = payload.mirrorRevision ?? null;
       this.mirroredMaskRef = payload.hasSelection ? mask : null;
       this.mirroredRevision = payload.hasSelection ? mirrorRevision : null;
       active.resolve({
         mask,
+        compactMask: payload.hasSelection ? compactMask : null,
         hasSelection: payload.hasSelection,
         path: payload.path,
         bounds: payload.bounds,
@@ -212,16 +259,13 @@ export class PersistentSelectionMaskWorkerClient implements SelectionMaskOperati
 
     if (payload.type === 'selection_mask_operation_mask_ready') {
       active.phase = 'phaseB';
-      const mask = new ImageData(
-        new Uint8ClampedArray(payload.buffer),
-        payload.width,
-        payload.height
-      );
+      const { mask, compactMask } = decodeWorkerMaskResponse(payload);
       const mirrorRevision = payload.mirrorRevision ?? null;
       this.mirroredMaskRef = payload.hasSelection ? mask : null;
       this.mirroredRevision = payload.hasSelection ? mirrorRevision : null;
       active.resolve({
         mask,
+        compactMask: payload.hasSelection ? compactMask : null,
         hasSelection: payload.hasSelection,
         path: [],
         bounds: payload.bounds,
@@ -326,31 +370,52 @@ export class PersistentSelectionMaskWorkerClient implements SelectionMaskOperati
         const useMirror =
           operation.mode !== 'new' &&
           this.canReuseWorkerMirror(operation.baseMask, operation.baseRevision);
-        const baseMask =
+        const embeddedCompact =
           operation.mode === 'new' || !operation.baseMask || useMirror
             ? null
+            : getCompactSelectionMaskFromImageData(operation.baseMask);
+        const baseCompactMask = embeddedCompact ? cloneCompactMaskPayload(embeddedCompact) : null;
+        const baseMask =
+          operation.mode === 'new' || !operation.baseMask || useMirror || baseCompactMask
+            ? null
             : cloneImageDataPayload(operation.baseMask);
+        if (baseCompactMask) transfer.push(baseCompactMask.buffer);
         if (baseMask) transfer.push(baseMask.buffer);
         payload = {
           ...operation,
           baseMask,
+          baseCompactMask,
           baseRevision: useMirror ? operation.baseRevision : null,
         };
       } else if (operation.kind === 'feather-current') {
         const useMirror = this.canReuseWorkerMirror(operation.sourceMask, operation.sourceRevision);
-        const sourceMask = useMirror ? null : cloneImageDataPayload(operation.sourceMask);
+        const embeddedCompact = useMirror
+          ? null
+          : getCompactSelectionMaskFromImageData(operation.sourceMask);
+        const sourceCompactMask = embeddedCompact ? cloneCompactMaskPayload(embeddedCompact) : null;
+        const sourceMask =
+          useMirror || sourceCompactMask ? null : cloneImageDataPayload(operation.sourceMask);
+        if (sourceCompactMask) transfer.push(sourceCompactMask.buffer);
         if (sourceMask) transfer.push(sourceMask.buffer);
         payload = {
           ...operation,
           sourceMask,
+          sourceCompactMask,
           sourceRevision: useMirror ? operation.sourceRevision : null,
           documentWidth: operation.sourceMask.width,
           documentHeight: operation.sourceMask.height,
         };
       } else if (operation.kind === 'outline-from-mask') {
-        const source = cloneImageDataPayload(operation.source);
-        transfer.push(source.buffer);
-        payload = { ...operation, source };
+        const embeddedCompact = getCompactSelectionMaskFromImageData(operation.source);
+        if (embeddedCompact) {
+          const sourceCompactMask = cloneCompactMaskPayload(embeddedCompact);
+          transfer.push(sourceCompactMask.buffer);
+          payload = { ...operation, source: null, sourceCompactMask };
+        } else {
+          const source = cloneImageDataPayload(operation.source);
+          transfer.push(source.buffer);
+          payload = { ...operation, source };
+        }
       } else {
         const source: MaskTransferPayload = {
           width: operation.source.width,

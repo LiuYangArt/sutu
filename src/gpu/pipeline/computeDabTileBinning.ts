@@ -54,6 +54,23 @@ export interface PreparedTileBinning {
   gridCols: number;
   gridRows: number;
   buffersRecreated: boolean;
+  hasDabsInRegion?: (x: number, y: number, width: number, height: number) => boolean;
+}
+
+export function alignBboxOriginToBinGrid(bbox: BoundingBox): BoundingBox {
+  if (bbox.width <= 0 || bbox.height <= 0) {
+    return bbox;
+  }
+  const alignedX = Math.floor(bbox.x / COMPUTE_DAB_TILE_SIZE) * COMPUTE_DAB_TILE_SIZE;
+  const alignedY = Math.floor(bbox.y / COMPUTE_DAB_TILE_SIZE) * COMPUTE_DAB_TILE_SIZE;
+  const right = bbox.x + bbox.width;
+  const bottom = bbox.y + bbox.height;
+  return {
+    x: alignedX,
+    y: alignedY,
+    width: Math.max(0, right - alignedX),
+    height: Math.max(0, bottom - alignedY),
+  };
 }
 
 export function shouldEnableComputeTileBinning(bbox: BoundingBox, dabCount: number): boolean {
@@ -335,29 +352,10 @@ export class ComputeDabTileBinningContext {
     return this.binDataBuffer;
   }
 
-  prepareForParametricDabs(bbox: BoundingBox, dabs: DabInstanceData[]): PreparedTileBinning {
-    if (!shouldEnableComputeTileBinning(bbox, dabs.length)) {
-      return {
-        enabled: false,
-        binOriginX: bbox.x,
-        binOriginY: bbox.y,
-        gridCols: 1,
-        gridRows: 1,
-        buffersRecreated: false,
-      };
-    }
-
-    this.reusableBounds.length = dabs.length;
-    for (let i = 0; i < dabs.length; i += 1) {
-      this.reusableBounds[i] = computeParametricDabTightAabb(dabs[i]!);
-    }
-    return this.buildAndUpload(bbox, this.reusableBounds);
-  }
-
-  prepareForTextureDabs(
+  prepareForParametricDabs(
     bbox: BoundingBox,
-    dabs: TextureDabInstanceData[],
-    minDiameter: number = 0
+    dabs: DabInstanceData[],
+    alignOriginToTileGrid: boolean = false
   ): PreparedTileBinning {
     if (!shouldEnableComputeTileBinning(bbox, dabs.length)) {
       return {
@@ -370,11 +368,37 @@ export class ComputeDabTileBinningContext {
       };
     }
 
+    const effectiveBbox = alignOriginToTileGrid ? alignBboxOriginToBinGrid(bbox) : bbox;
+    this.reusableBounds.length = dabs.length;
+    for (let i = 0; i < dabs.length; i += 1) {
+      this.reusableBounds[i] = computeParametricDabTightAabb(dabs[i]!);
+    }
+    return this.buildAndUpload(effectiveBbox, this.reusableBounds);
+  }
+
+  prepareForTextureDabs(
+    bbox: BoundingBox,
+    dabs: TextureDabInstanceData[],
+    minDiameter: number = 0,
+    alignOriginToTileGrid: boolean = false
+  ): PreparedTileBinning {
+    if (!shouldEnableComputeTileBinning(bbox, dabs.length)) {
+      return {
+        enabled: false,
+        binOriginX: bbox.x,
+        binOriginY: bbox.y,
+        gridCols: 1,
+        gridRows: 1,
+        buffersRecreated: false,
+      };
+    }
+
+    const effectiveBbox = alignOriginToTileGrid ? alignBboxOriginToBinGrid(bbox) : bbox;
     this.reusableBounds.length = dabs.length;
     for (let i = 0; i < dabs.length; i += 1) {
       this.reusableBounds[i] = computeTextureDabTightAabb(dabs[i]!, minDiameter);
     }
-    return this.buildAndUpload(bbox, this.reusableBounds);
+    return this.buildAndUpload(effectiveBbox, this.reusableBounds);
   }
 
   private buildAndUpload(
@@ -407,13 +431,41 @@ export class ComputeDabTileBinningContext {
       label: `${this.labelPrefix} tile bin upload`,
     });
 
+    const gridCols = result.gridCols;
+    const gridRows = result.gridRows;
+    const tileMeta = result.tileMeta;
+    const binOriginX = bbox.x;
+    const binOriginY = bbox.y;
+
     return {
       enabled: true,
-      binOriginX: bbox.x,
-      binOriginY: bbox.y,
-      gridCols: result.gridCols,
-      gridRows: result.gridRows,
+      binOriginX,
+      binOriginY,
+      gridCols,
+      gridRows,
       buffersRecreated,
+      hasDabsInRegion: (x: number, y: number, width: number, height: number): boolean => {
+        if (width <= 0 || height <= 0) return false;
+        const c0 = Math.max(0, Math.floor((x - binOriginX) / COMPUTE_DAB_TILE_SIZE));
+        const r0 = Math.max(0, Math.floor((y - binOriginY) / COMPUTE_DAB_TILE_SIZE));
+        const c1 = Math.min(
+          gridCols - 1,
+          Math.floor((x + width - 1 - binOriginX) / COMPUTE_DAB_TILE_SIZE)
+        );
+        const r1 = Math.min(
+          gridRows - 1,
+          Math.floor((y + height - 1 - binOriginY) / COMPUTE_DAB_TILE_SIZE)
+        );
+        for (let r = r0; r <= r1; r += 1) {
+          const rowBase = r * gridCols;
+          for (let c = c0; c <= c1; c += 1) {
+            if ((tileMeta[(rowBase + c) * 2 + 1] ?? 0) > 0) {
+              return true;
+            }
+          }
+        }
+        return false;
+      },
     };
   }
 

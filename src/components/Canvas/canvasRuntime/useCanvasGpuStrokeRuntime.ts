@@ -19,6 +19,7 @@ import {
   TILING_PREVIEW_FRAME_BUDGET_MS,
   TILING_PREVIEW_OVER_BUDGET_STREAK_LIMIT,
 } from './shared';
+import { syncLayerCanvasToGpu } from './syncLayerToGpu';
 
 interface UseCanvasGpuStrokeRuntimeParams {
   activeLayerId: string | null;
@@ -110,7 +111,7 @@ export function useCanvasGpuStrokeRuntime({
       for (const visibleLayer of visibleGpuLayers) {
         const layer = renderer.getLayer(visibleLayer.id);
         if (!layer) continue;
-        gpuRenderer.syncLayerFromCanvas(visibleLayer.id, layer.canvas, visibleLayer.revision);
+        syncLayerCanvasToGpu(gpuRenderer, layer, visibleLayer.revision, visibleLayer.id);
       }
       const scratchHandle = showScratch ? getScratchHandle() : null;
       const strokeOpacity = showScratch ? getPreviewOpacity() : 1;
@@ -122,6 +123,7 @@ export function useCanvasGpuStrokeRuntime({
         layers: visibleGpuLayers,
         activeLayerId,
         scratchTexture: showScratch ? (scratchHandle?.texture ?? null) : null,
+        scratchSource: showScratch ? (scratchHandle?.sparseSource ?? null) : null,
         scratchDirtyRect: showScratch ? (scratchHandle?.dirtyRect ?? null) : null,
         scratchUpdateRect: showScratch ? (scratchHandle?.updateRect ?? null) : null,
         scratchStrokeSessionId: showScratch ? (scratchHandle?.strokeSessionId ?? null) : null,

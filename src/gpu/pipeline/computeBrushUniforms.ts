@@ -4,10 +4,71 @@
  */
 
 import type { BoundingBox, GPUPatternSettings } from '../types';
+import { deferGpuResourceDestroy } from '../utils/deferGpuResourceDestroy';
 
 export const COMPUTE_BRUSH_UNIFORM_BUFFER_SIZE = 128;
 export const COMPUTE_BRUSH_MAX_DABS_PER_BATCH = 128;
 export const COMPUTE_BRUSH_MAX_TILES_PER_BATCH = 256;
+
+export interface SparseTileComputeDispatchItem {
+  inputTexture: GPUTexture;
+  inputView?: GPUTextureView;
+  outputTexture: GPUTexture;
+  outputView?: GPUTextureView;
+  bbox: BoundingBox;
+  texOriginX: number;
+  texOriginY: number;
+  copyBackToInput?: boolean;
+}
+
+export function ensureComputeUniformBufferSlots(args: {
+  device: GPUDevice;
+  label: string;
+  stride: number;
+  currentSlots: number;
+  requiredSlots: number;
+  currentBuffer: GPUBuffer;
+}): {
+  buffer: GPUBuffer;
+  slots: number;
+  scratch: ArrayBuffer;
+  scratchView: DataView;
+} | null {
+  if (args.requiredSlots <= args.currentSlots) return null;
+  let nextSlots = Math.max(1, args.currentSlots);
+  while (nextSlots < args.requiredSlots) {
+    nextSlots *= 2;
+  }
+  const byteSize = args.stride * nextSlots;
+  const buffer = args.device.createBuffer({
+    label: args.label,
+    size: byteSize,
+    usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+  });
+  deferGpuResourceDestroy(args.device, args.currentBuffer);
+  const scratch = new ArrayBuffer(byteSize);
+  return {
+    buffer,
+    slots: nextSlots,
+    scratch,
+    scratchView: new DataView(scratch),
+  };
+}
+
+export function encodeCopySparseWorkTileBack(
+  encoder: GPUCommandEncoder,
+  item: SparseTileComputeDispatchItem
+): void {
+  if (!item.copyBackToInput || item.bbox.width <= 0 || item.bbox.height <= 0) return;
+  const localX = item.bbox.x - item.texOriginX;
+  const localY = item.bbox.y - item.texOriginY;
+  if (localX < 0 || localY < 0) return;
+  encoder.copyTextureToTexture(
+    { texture: item.outputTexture, origin: { x: localX, y: localY } },
+    { texture: item.inputTexture, origin: { x: localX, y: localY } },
+    [item.bbox.width, item.bbox.height]
+  );
+}
 
 const PATTERN_BLEND_MODE_IDS: Record<string, number> = {
   multiply: 0,
@@ -79,6 +140,8 @@ export interface BrushComputeUniformParams {
   binOriginY?: number;
   binGridCols?: number;
   binningEnabled?: boolean;
+  texOriginX?: number;
+  texOriginY?: number;
 }
 
 /**
@@ -107,6 +170,8 @@ export function writeBrushComputeUniformData(
     binOriginY = 0,
     binGridCols = 1,
     binningEnabled = false,
+    texOriginX = 0,
+    texOriginY = 0,
   } = params;
 
   // Block 0: Bounding Box (bytes 0..15)
@@ -159,4 +224,10 @@ export function writeBrushComputeUniformData(
   view.setUint32(byteOffset + 100, binOriginY, true);
   view.setUint32(byteOffset + 104, Math.max(1, binGridCols), true);
   view.setUint32(byteOffset + 108, binningEnabled ? 1 : 0, true);
+
+  // Block 6: Sparse Scratch Tile Origin (bytes 112..127)
+  view.setUint32(byteOffset + 112, texOriginX >>> 0, true);
+  view.setUint32(byteOffset + 116, texOriginY >>> 0, true);
+  view.setUint32(byteOffset + 120, 0, true);
+  view.setUint32(byteOffset + 124, 0, true);
 }

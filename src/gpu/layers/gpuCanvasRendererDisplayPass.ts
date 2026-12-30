@@ -4,6 +4,7 @@ import type {
   GpuGradientRenderParams,
   GpuRenderableLayer,
   GpuTransformRenderParams,
+  SparseScratchCompositeSource,
   StrokeCompositeMode,
 } from '../types';
 import type { TileCoord, TileRect } from './GpuLayerStore';
@@ -67,6 +68,8 @@ export interface LayerStackDisplayPassContext {
     activeLayer: GpuRenderableLayer;
     activeSource: TileSourceRef;
     scratchView: GPUTextureView | null;
+    scratchOriginX?: number;
+    scratchOriginY?: number;
     skipScratchComposite: boolean;
     selectionView: GPUTextureView;
     strokeOpacity: number;
@@ -89,6 +92,7 @@ export interface LayerStackDisplayPassParams {
   activeLayer: GpuRenderableLayer | null;
   aboveLayers: GpuRenderableLayer[];
   scratchTexture: GPUTexture | null;
+  scratchSource?: SparseScratchCompositeSource | null;
   scratchView: GPUTextureView | null;
   scratchDirtyRect: Rect | null | undefined;
   scratchUpdateRect: Rect | null | undefined;
@@ -170,7 +174,7 @@ function buildNextOverlayState(
       updateRect: params.transformPreview.dirtyRect ?? fullDocRect,
     };
   }
-  if (params.scratchTexture && params.scratchView) {
+  if ((params.scratchTexture && params.scratchView) || params.scratchSource) {
     const hasFullDirtyRect = params.scratchDirtyRect === undefined;
     const dirtyRect = hasFullDirtyRect
       ? fullDocRect
@@ -186,6 +190,7 @@ function buildNextOverlayState(
     return {
       mode: 'scratch',
       scratchTexture: params.scratchTexture,
+      scratchSource: params.scratchSource ?? null,
       strokeSessionId: params.scratchStrokeSessionId,
       strokeOpacity: params.strokeOpacity,
       compositeMode: params.compositeMode,
@@ -310,9 +315,15 @@ export function executeLayerStackDisplayPass(
 
     if (activeLayer) {
       const baseActiveSource = resolveLayerTileRef(ctx.compositeContext, activeLayer.id, coord);
+      const sparseTile = params.scratchSource
+        ? params.scratchSource.getTileForDocTile(rect.originX, rect.originY, params.renderScale)
+        : null;
+      const tileScratchView = params.scratchSource
+        ? (sparseTile?.view ?? null)
+        : params.scratchView;
       const skipScratchComposite = shouldSkipActiveScratchComposite({
         tileRect: rect,
-        scratchView: params.scratchView,
+        scratchView: tileScratchView,
         strokeOpacity: params.strokeOpacity,
         scratchDirtyRect: params.scratchDirtyRect,
         hasActiveSelectionMask: params.hasActiveSelectionMask,
@@ -324,7 +335,9 @@ export function executeLayerStackDisplayPass(
         tileRect: rect,
         activeLayer,
         activeSource: baseActiveSource,
-        scratchView: params.scratchView,
+        scratchView: tileScratchView,
+        scratchOriginX: sparseTile?.originX ?? 0,
+        scratchOriginY: sparseTile?.originY ?? 0,
         skipScratchComposite,
         selectionView: params.selectionView,
         strokeOpacity: params.strokeOpacity,

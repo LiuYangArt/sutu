@@ -17,6 +17,7 @@ import {
 } from './shared';
 import { trackCanvasDirtyTiles } from '@/stores/canvasDirtyTiles';
 import { unionGpuTransformAffectedTiles } from './gpuTransformAffectedTiles';
+import { syncLayerCanvasToGpu } from './syncLayerToGpu';
 
 interface GpuTransformMetricsSnapshot {
   previewFrames: number;
@@ -212,11 +213,7 @@ export function useCanvasGpuTransformPipeline({
           }
           const sourceLayer = renderer.getLayer(visibleLayer.id);
           if (!sourceLayer) continue;
-          gpuRenderer.syncLayerFromCanvas(
-            visibleLayer.id,
-            sourceLayer.canvas,
-            visibleLayer.revision
-          );
+          syncLayerCanvasToGpu(gpuRenderer, sourceLayer, visibleLayer.revision, visibleLayer.id);
         }
         gpuRenderer.renderLayerStackFrameWithTransformPreview({
           layers: visibleGpuLayers,
@@ -340,11 +337,7 @@ export function useCanvasGpuTransformPipeline({
           }
           const sourceLayer = renderer.getLayer(visibleLayer.id);
           if (!sourceLayer) continue;
-          gpuRenderer.syncLayerFromCanvas(
-            visibleLayer.id,
-            sourceLayer.canvas,
-            visibleLayer.revision
-          );
+          syncLayerCanvasToGpu(gpuRenderer, sourceLayer, visibleLayer.revision, visibleLayer.id);
         }
         const historyStore = gpuStrokeHistoryStoreRef.current;
         const captureGpuHistory =

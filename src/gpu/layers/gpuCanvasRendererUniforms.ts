@@ -4,12 +4,20 @@ import { deferGpuResourceDestroy } from '../utils/deferGpuResourceDestroy';
 import { TRANSPARENT_BACKDROP_EPS } from '@/utils/layerBlendMath';
 import type {
   GpuGradientRenderParams,
+  GpuRenderableLayer,
   GpuTransformRenderParams,
   StrokeCompositeMode,
 } from '../types';
 import type { Rect } from '@/utils/strokeBuffer';
 
-export interface TileCompositeUniformWriteArgs {
+export interface SelectionUniformBindingArgs {
+  selectionOriginX?: number;
+  selectionOriginY?: number;
+  selectionMode?: number;
+  selectionExtentPacked?: number;
+}
+
+export interface TileCompositeUniformWriteArgs extends SelectionUniformBindingArgs {
   canvasWidth: number;
   canvasHeight: number;
   tileOriginX: number;
@@ -21,9 +29,11 @@ export interface TileCompositeUniformWriteArgs {
   applyDither: boolean;
   ditherStrength: number;
   renderScale: number;
+  scratchOriginX?: number;
+  scratchOriginY?: number;
 }
 
-export interface GradientUniformWriteArgs {
+export interface GradientUniformWriteArgs extends SelectionUniformBindingArgs {
   canvasWidth: number;
   canvasHeight: number;
   tileOriginX: number;
@@ -39,14 +49,14 @@ export interface GradientUniformWriteArgs {
   blendMode: number;
 }
 
-export interface CurvesUniformWriteArgs {
+export interface CurvesUniformWriteArgs extends SelectionUniformBindingArgs {
   canvasWidth: number;
   canvasHeight: number;
   tileOriginX: number;
   tileOriginY: number;
 }
 
-export interface SelectionFillUniformWriteArgs {
+export interface SelectionFillUniformWriteArgs extends SelectionUniformBindingArgs {
   canvasWidth: number;
   canvasHeight: number;
   tileOriginX: number;
@@ -54,7 +64,7 @@ export interface SelectionFillUniformWriteArgs {
   fillColor: [number, number, number, number];
 }
 
-export interface TransformUniformWriteArgs {
+export interface TransformUniformWriteArgs extends SelectionUniformBindingArgs {
   canvasWidth: number;
   canvasHeight: number;
   tileOriginX: number;
@@ -157,6 +167,15 @@ export function packTileCompositeUniform(
   view.setFloat32(byteOffset + 32, data.ditherStrength, true);
   view.setFloat32(byteOffset + 36, data.renderScale, true);
   view.setUint32(byteOffset + 40, toUintFlag(data.compositeMode === 'erase'), true);
+  view.setUint32(byteOffset + 44, (data.selectionMode ?? 0) >>> 0, true);
+  view.setUint32(byteOffset + 48, (data.selectionOriginX ?? 0) >>> 0, true);
+  view.setUint32(byteOffset + 52, (data.selectionOriginY ?? 0) >>> 0, true);
+  view.setUint32(byteOffset + 56, (data.selectionExtentPacked ?? 0) >>> 0, true);
+  view.setUint32(byteOffset + 60, 0, true);
+  view.setUint32(byteOffset + 64, (data.scratchOriginX ?? 0) >>> 0, true);
+  view.setUint32(byteOffset + 68, (data.scratchOriginY ?? 0) >>> 0, true);
+  view.setUint32(byteOffset + 72, 0, true);
+  view.setUint32(byteOffset + 76, 0, true);
 }
 
 export function packLayerBlendUniform(
@@ -234,8 +253,12 @@ export function writeGradientUniform(args: {
   view.setUint32(44, data.shape >>> 0, true);
   view.setUint32(48, data.blendMode >>> 0, true);
   view.setFloat32(52, TRANSPARENT_BACKDROP_EPS, true);
-  view.setUint32(56, 0, true);
-  view.setUint32(60, 0, true);
+  view.setUint32(56, (data.selectionOriginX ?? 0) >>> 0, true);
+  view.setUint32(60, (data.selectionOriginY ?? 0) >>> 0, true);
+  view.setUint32(64, (data.selectionMode ?? 0) >>> 0, true);
+  view.setUint32(68, (data.selectionExtentPacked ?? 0) >>> 0, true);
+  view.setUint32(72, 0, true);
+  view.setUint32(76, 0, true);
   device.queue.writeBuffer(buffer, offset, gradientData);
   return offset;
 }
@@ -254,10 +277,10 @@ export function writeCurvesUniform(args: {
   view.setUint32(4, data.canvasHeight >>> 0, true);
   view.setUint32(8, data.tileOriginX >>> 0, true);
   view.setUint32(12, data.tileOriginY >>> 0, true);
-  view.setUint32(16, 0, true);
-  view.setUint32(20, 0, true);
-  view.setUint32(24, 0, true);
-  view.setUint32(28, 0, true);
+  view.setUint32(16, (data.selectionOriginX ?? 0) >>> 0, true);
+  view.setUint32(20, (data.selectionOriginY ?? 0) >>> 0, true);
+  view.setUint32(24, (data.selectionMode ?? 0) >>> 0, true);
+  view.setUint32(28, (data.selectionExtentPacked ?? 0) >>> 0, true);
   device.queue.writeBuffer(buffer, offset, curvesData);
   return offset;
 }
@@ -280,6 +303,10 @@ export function writeSelectionFillUniform(args: {
   view.setFloat32(20, data.fillColor[1], true);
   view.setFloat32(24, data.fillColor[2], true);
   view.setFloat32(28, data.fillColor[3], true);
+  view.setUint32(32, (data.selectionOriginX ?? 0) >>> 0, true);
+  view.setUint32(36, (data.selectionOriginY ?? 0) >>> 0, true);
+  view.setUint32(40, (data.selectionMode ?? 0) >>> 0, true);
+  view.setUint32(44, (data.selectionExtentPacked ?? 0) >>> 0, true);
   device.queue.writeBuffer(buffer, offset, selectionData);
   return offset;
 }
@@ -341,6 +368,10 @@ function writeTransformUniformData(
     (toUintFlag(data.skipDestinationPaste) << 3) |
     (toUintFlag(data.useSelectionMask) << 4);
   view.setUint32(byteOffset + 124, samplingFlags, true);
+  view.setUint32(byteOffset + 128, (data.selectionOriginX ?? 0) >>> 0, true);
+  view.setUint32(byteOffset + 132, (data.selectionOriginY ?? 0) >>> 0, true);
+  view.setUint32(byteOffset + 136, (data.selectionMode ?? 0) >>> 0, true);
+  view.setUint32(byteOffset + 140, (data.selectionExtentPacked ?? 0) >>> 0, true);
 }
 
 export function writeTransformUniform(args: {
@@ -421,6 +452,67 @@ export function encodeGradientShape(shape: GpuGradientRenderParams['shape']): nu
     case 'diamond':
       return 4;
     case 'linear':
+    default:
+      return 0;
+  }
+}
+
+export function encodeLayerBlendMode(blendMode: GpuRenderableLayer['blendMode']): number {
+  switch (blendMode) {
+    case 'normal':
+      return 0;
+    case 'dissolve':
+      return 1;
+    case 'darken':
+      return 2;
+    case 'multiply':
+      return 3;
+    case 'color-burn':
+      return 4;
+    case 'linear-burn':
+      return 5;
+    case 'darker-color':
+      return 6;
+    case 'lighten':
+      return 7;
+    case 'screen':
+      return 8;
+    case 'color-dodge':
+      return 9;
+    case 'linear-dodge':
+      return 10;
+    case 'lighter-color':
+      return 11;
+    case 'overlay':
+      return 12;
+    case 'soft-light':
+      return 13;
+    case 'hard-light':
+      return 14;
+    case 'vivid-light':
+      return 15;
+    case 'linear-light':
+      return 16;
+    case 'pin-light':
+      return 17;
+    case 'hard-mix':
+      return 18;
+    case 'difference':
+      return 19;
+    case 'exclusion':
+      return 20;
+    case 'subtract':
+      return 21;
+    case 'divide':
+      return 22;
+    case 'hue':
+      return 23;
+    case 'saturation':
+      return 24;
+    case 'color':
+      return 25;
+    case 'luminosity':
+      return 26;
     default:
       return 0;
   }

@@ -1,5 +1,6 @@
 import { useCallback, useRef } from 'react';
 import { useSelectionStore } from '@/stores/selection';
+import { toNativeImageData } from '@/stores/compactSelectionMask';
 import { useDocumentStore, type Layer, type ResizeCanvasOptions } from '@/stores/document';
 import { createHistoryEntryId, type LayerPropsChange, useHistoryStore } from '@/stores/history';
 import { isZeroLengthGradient, renderGradientToImageData } from '@/utils/gradientRenderer';
@@ -520,7 +521,7 @@ export function useLayerOperations({
       if (!maskCtx) return;
 
       // Put the mask data
-      maskCtx.putImageData(selectionMask, 0, 0);
+      maskCtx.putImageData(toNativeImageData(selectionMask), 0, 0);
 
       // Composite: Destination-Out to erase where mask is defined
       const ctx = layer.ctx;

@@ -22,6 +22,7 @@ import {
 } from '../moveTool/moveSelectionPerfTracking';
 import { buildIdleMoveTransformPreview } from './gpuIdleTransformPreview';
 import { selectionBoundsToRect, syncSelectionMaskSnapshotToGpu } from './useCanvasGpuSelectionSync';
+import { getAllocatedOrFilledLayerCanvas, syncLayerCanvasToGpu } from './syncLayerToGpu';
 import {
   type CompositeClipRect,
   type CompositeRenderOptions,
@@ -466,10 +467,11 @@ export function useCanvasGpuSyncRuntime({
               }
               const sourceLayer = renderer.getLayer(visibleLayer.id);
               if (!sourceLayer) continue;
-              gpuRenderer.syncLayerFromCanvas(
-                visibleLayer.id,
-                sourceLayer.canvas,
-                visibleLayer.revision
+              syncLayerCanvasToGpu(
+                gpuRenderer,
+                sourceLayer,
+                visibleLayer.revision,
+                visibleLayer.id
               );
             }
             pendingMovePreviewRestoreRef.current = null;
@@ -514,7 +516,12 @@ export function useCanvasGpuSyncRuntime({
                 }
               : null,
             pendingRestore: pendingMovePreviewRestoreRef.current,
-            getLayerCanvas: (layerId: string) => renderer.getLayer(layerId)?.canvas ?? null,
+            getLayerCanvas: (layerId: string) =>
+              getAllocatedOrFilledLayerCanvas(renderer.getLayer(layerId)),
+            syncLayer: (layerId: string, revision: number) => {
+              const sourceLayer = renderer.getLayer(layerId);
+              if (sourceLayer) syncLayerCanvasToGpu(gpuRenderer, sourceLayer, revision, layerId);
+            },
             width: docWidth,
             height: docHeight,
             tileSize: GPU_TILE_SIZE,

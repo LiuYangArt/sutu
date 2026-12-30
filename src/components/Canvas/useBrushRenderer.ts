@@ -46,6 +46,7 @@ import {
   mapStamperPressureToBrush,
   resolveEffectiveDynamicsConfig,
   resolveDabFlowAndOpacity,
+  resolveGpuScratchHandle,
   resolveRenderableDabSizeAndOpacity,
   resolveStrokeProgress,
   resolveTilingRadius,
@@ -818,21 +819,13 @@ export function useBrushRenderer({
   const setGpuPreviewReadbackEnabled = useCallback((enabled: boolean) => {
     gpuBufferRef.current?.setPreviewReadbackEnabled(enabled);
   }, []);
-  const getScratchHandle = useCallback((): GpuScratchHandle | null => {
-    if (backend === 'gpu' && gpuBufferRef.current) {
-      const texture = gpuBufferRef.current.getScratchTexture();
-      if (!texture) return null;
-      const dirtyInfo = gpuBufferRef.current.consumeDisplayDirtyInfo();
-      return {
-        texture,
-        renderScale: gpuBufferRef.current.getRenderScale(),
-        dirtyRect: dirtyInfo.dirtyRect,
-        updateRect: dirtyInfo.updateRect,
-        strokeSessionId: dirtyInfo.strokeSessionId,
-      };
-    }
-    return null;
-  }, [backend]);
+  const getScratchHandle = useCallback(
+    (): GpuScratchHandle | null =>
+      backend === 'gpu' && gpuBufferRef.current
+        ? resolveGpuScratchHandle(gpuBufferRef.current, true)
+        : null,
+    [backend]
+  );
   const releaseGpuCommitLock = useCallback(() => {
     if (!gpuCommitLockActiveRef.current) return;
     gpuCommitLockActiveRef.current = false;
@@ -854,17 +847,11 @@ export function useBrushRenderer({
       }
       try {
         await gpuBuffer.prepareEndStroke();
-        const texture = gpuBuffer.getScratchTexture();
         return {
           dirtyRect: gpuBuffer.getDirtyRect(),
           strokeOpacity: strokeOpacityRef.current,
           compositeMode: strokeCompositeModeRef.current,
-          scratch: texture
-            ? {
-                texture,
-                renderScale: gpuBuffer.getRenderScale(),
-              }
-            : null,
+          scratch: resolveGpuScratchHandle(gpuBuffer, false),
         };
       } catch (error) {
         releaseGpuCommitLock();

@@ -11,8 +11,13 @@ interface DestroyHost {
   previewUpdatePending: boolean;
   previewReadbackRecreatePending: boolean;
   pendingPreviewRect: { left: number; top: number; right: number; bottom: number } | null;
-  pingPongBuffer: { destroy: () => void };
-  dualMaskBuffer: { destroy: () => void };
+  primaryScratch?: { destroy: () => void };
+  displayScratch?: { destroy: () => void };
+  dualMaskScratch?: { destroy: () => void };
+  dualBlendScratch?: { destroy: () => void };
+  scratchPool?: { destroy: () => void };
+  pingPongBuffer?: { destroy: () => void };
+  dualMaskBuffer?: { destroy: () => void };
   instanceBuffer: { destroy: () => void };
   computeBrushPipeline: { destroy: () => void };
   fanBrush: { destroy: () => void };
@@ -22,7 +27,7 @@ interface DestroyHost {
   textureAtlas: { destroy: () => void };
   secondaryInstanceBuffer: { destroy: () => void };
   secondaryTextureInstanceBuffer: { destroy: () => void };
-  dualBlendTexture: GPUTexture;
+  dualBlendTexture?: GPUTexture;
   dualTextureAtlas: { destroy: () => void };
   computeDualMaskPipeline: { destroy: () => void };
   computeDualTextureMaskPipeline: { destroy: () => void };
@@ -49,8 +54,13 @@ export function destroyStrokeAccumulatorResources(hostInput: unknown): void {
   host.previewReadbackRecreatePending = false;
   host.pendingPreviewRect = null;
 
-  host.pingPongBuffer.destroy();
-  host.dualMaskBuffer.destroy();
+  host.primaryScratch?.destroy();
+  host.displayScratch?.destroy();
+  host.dualMaskScratch?.destroy();
+  host.dualBlendScratch?.destroy();
+  host.scratchPool?.destroy();
+  host.pingPongBuffer?.destroy();
+  host.dualMaskBuffer?.destroy();
 
   void Promise.allSettled([pendingPreviewPromise ?? Promise.resolve()]).finally(() => {
     deferGpuResourceDestroy(

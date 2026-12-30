@@ -36,6 +36,7 @@ interface RunGpuMovePreviewFrameOptions<TLayer extends { id: string; revision: n
   movePreview: CompositeMovePreviewPayload | null;
   pendingRestore: PendingMovePreviewRestore | null;
   getLayerCanvas: (layerId: string) => HTMLCanvasElement | null;
+  syncLayer?: (layerId: string, revision: number) => void;
   width: number;
   height: number;
   tileSize: number;
@@ -101,6 +102,7 @@ export function runGpuMovePreviewFrame<TLayer extends { id: string; revision: nu
   movePreview,
   pendingRestore,
   getLayerCanvas,
+  syncLayer,
   width,
   height,
   tileSize,
@@ -135,6 +137,10 @@ export function runGpuMovePreviewFrame<TLayer extends { id: string; revision: nu
     }
 
     if (shouldSkipLayerSyncFromCanvas?.(visibleLayer.id)) continue;
+    if (syncLayer) {
+      syncLayer(visibleLayer.id, visibleLayer.revision);
+      continue;
+    }
     const layerCanvas = getLayerCanvas(visibleLayer.id);
     if (!layerCanvas) continue;
     gpuRenderer.syncLayerFromCanvas(visibleLayer.id, layerCanvas, visibleLayer.revision);

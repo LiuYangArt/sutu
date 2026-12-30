@@ -15,6 +15,8 @@ export type {
   IGPUStrokeAccumulator,
   GPUDabParams,
   StrokeCompositeMode,
+  SparseScratchTileRef,
+  SparseScratchCompositeSource,
   GpuScratchHandle,
   GpuStrokePrepareResult,
   GpuStrokeCommitResult,
@@ -47,6 +49,15 @@ export {
 // Core
 export { GPUContext, shouldUseGPU, reportGPUFallback } from './context';
 export { GPUStrokeAccumulator } from './GPUStrokeAccumulator';
+export {
+  SparseScratchTilePool,
+  SparseScratchPlane,
+  SPARSE_SCRATCH_TILE_SIZE,
+  SPARSE_SCRATCH_BYTES_PER_TILE,
+  DEFAULT_MAX_IDLE_SCRATCH_TILES,
+  resolveSparseTileCoordForDocTile,
+} from './resources/SparseScratchPool';
+export type { SparseScratchTile, SparseScratchPoolStats } from './resources/SparseScratchPool';
 export {
   prewarmAccumulatorFanBrush,
   renderAccumulatorFanBrush,

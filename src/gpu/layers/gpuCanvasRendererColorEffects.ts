@@ -12,9 +12,9 @@ import { deferGpuResourceDestroy } from '../utils/deferGpuResourceDestroy';
 import type { GpuStrokeHistoryStore } from './GpuStrokeHistoryStore';
 import { SelectionMaskGpu } from './SelectionMaskGpu';
 
-const GRADIENT_UNIFORM_BYTES = 64;
+const GRADIENT_UNIFORM_BYTES = 80;
 const CURVES_UNIFORM_BYTES = 32;
-const SELECTION_FILL_UNIFORM_BYTES = 32;
+const SELECTION_FILL_UNIFORM_BYTES = 48;
 
 export interface CommitStrokeHistoryCapture {
   entryId: string;
@@ -115,12 +115,20 @@ export interface GpuCanvasRendererColorEffectContext {
     shape: number;
     blendMode: number;
     transparentBackdropEps: number;
+    selectionOriginX: number;
+    selectionOriginY: number;
+    selectionMode: number;
+    selectionExtentPacked: number;
   }) => number;
   writeCurvesUniforms: (args: {
     canvasWidth: number;
     canvasHeight: number;
     tileOriginX: number;
     tileOriginY: number;
+    selectionOriginX: number;
+    selectionOriginY: number;
+    selectionMode: number;
+    selectionExtentPacked: number;
   }) => number;
   writeSelectionFillUniforms: (args: {
     canvasWidth: number;
@@ -128,6 +136,10 @@ export interface GpuCanvasRendererColorEffectContext {
     tileOriginX: number;
     tileOriginY: number;
     fillColor: [number, number, number, number];
+    selectionOriginX: number;
+    selectionOriginY: number;
+    selectionMode: number;
+    selectionExtentPacked: number;
   }) => number;
   encodeBlendMode: (blendMode: GpuGradientRenderParams['blendMode']) => number;
   encodeGradientShape: (shape: GpuGradientRenderParams['shape']) => number;
@@ -517,6 +529,7 @@ export function renderGradientCompositePass(
   args: RenderGradientCompositePassArgs
 ): void {
   const { encoder, targetView, tileView, selectionView, tileRect, drawRegion, gradient } = args;
+  const sel = ctx.selectionMask.getMaskBindingInfo();
   const uniformOffset = ctx.writeGradientUniforms({
     canvasWidth: ctx.width,
     canvasHeight: ctx.height,
@@ -532,6 +545,10 @@ export function renderGradientCompositePass(
     shape: ctx.encodeGradientShape(gradient.shape),
     blendMode: ctx.encodeBlendMode(gradient.blendMode),
     transparentBackdropEps: TRANSPARENT_BACKDROP_EPS,
+    selectionOriginX: sel.originX,
+    selectionOriginY: sel.originY,
+    selectionMode: sel.mode,
+    selectionExtentPacked: sel.extentPacked,
   });
 
   const bindGroup = ctx.device.createBindGroup({
@@ -575,11 +592,16 @@ export function renderCurvesCompositePass(
   args: RenderCurvesCompositePassArgs
 ): void {
   const { encoder, targetView, tileView, selectionView, tileRect, drawRegion } = args;
+  const sel = ctx.selectionMask.getMaskBindingInfo();
   const uniformOffset = ctx.writeCurvesUniforms({
     canvasWidth: ctx.width,
     canvasHeight: ctx.height,
     tileOriginX: tileRect.originX,
     tileOriginY: tileRect.originY,
+    selectionOriginX: sel.originX,
+    selectionOriginY: sel.originY,
+    selectionMode: sel.mode,
+    selectionExtentPacked: sel.extentPacked,
   });
 
   const bindGroup = ctx.device.createBindGroup({
@@ -625,12 +647,17 @@ export function renderSelectionFillCompositePass(
   args: RenderSelectionFillCompositePassArgs
 ): void {
   const { encoder, targetView, tileView, selectionView, tileRect, drawRegion, fillColor } = args;
+  const sel = ctx.selectionMask.getMaskBindingInfo();
   const uniformOffset = ctx.writeSelectionFillUniforms({
     canvasWidth: ctx.width,
     canvasHeight: ctx.height,
     tileOriginX: tileRect.originX,
     tileOriginY: tileRect.originY,
     fillColor,
+    selectionOriginX: sel.originX,
+    selectionOriginY: sel.originY,
+    selectionMode: sel.mode,
+    selectionExtentPacked: sel.extentPacked,
   });
 
   const bindGroup = ctx.device.createBindGroup({

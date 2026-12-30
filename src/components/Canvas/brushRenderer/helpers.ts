@@ -19,6 +19,7 @@ import type {
   LowPressureDabClassification,
   LowPressureDabClassificationCounters,
 } from './types';
+import type { GPUStrokeAccumulator, GpuScratchHandle } from '@/gpu';
 
 const MIN_ROUNDNESS = 0.01;
 const STROKE_PROGRESS_DISTANCE_PX = 1200;
@@ -289,6 +290,28 @@ export function resolveRenderableDabSizeAndOpacity(
   return {
     size: 1,
     dabOpacity: safeOpacity * coverage,
+  };
+}
+
+export function resolveGpuScratchHandle(
+  gpuBuffer: GPUStrokeAccumulator,
+  includeDirtyInfo: boolean
+): GpuScratchHandle | null {
+  const sparseSource =
+    typeof gpuBuffer.getScratchSource === 'function' ? gpuBuffer.getScratchSource() : null;
+  const texture = sparseSource ? null : gpuBuffer.getScratchTexture();
+  if (!sparseSource && !texture) return null;
+  if (!includeDirtyInfo) {
+    return { texture, sparseSource, renderScale: gpuBuffer.getRenderScale() };
+  }
+  const dirtyInfo = gpuBuffer.consumeDisplayDirtyInfo();
+  return {
+    texture,
+    sparseSource,
+    renderScale: gpuBuffer.getRenderScale(),
+    dirtyRect: dirtyInfo.dirtyRect,
+    updateRect: dirtyInfo.updateRect,
+    strokeSessionId: dirtyInfo.strokeSessionId,
   };
 }
 

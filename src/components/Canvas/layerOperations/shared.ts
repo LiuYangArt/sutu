@@ -1,10 +1,11 @@
 import type React from 'react';
 import type { SelectionPoint, SelectionSnapshot } from '@/stores/selection';
 import { useSelectionStore } from '@/stores/selection';
+import { toNativeImageData } from '@/stores/compactSelectionMask';
 import { useDocumentStore, type Layer } from '@/stores/document';
 import type { PushStrokeParams } from '@/stores/history';
 import { LayerRenderer } from '@/utils/layerRenderer';
-import { renderLayerThumbnail } from '@/utils/layerThumbnail';
+import { renderEmptyLayerThumbnail, renderLayerThumbnail } from '@/utils/layerThumbnail';
 import type { Rect } from '@/utils/strokeBuffer';
 import type {
   DecodedImageSource,
@@ -75,7 +76,7 @@ export function fillWithMask(
   const maskLayer = createCanvasContext2D(width, height);
   if (!maskLayer) return;
 
-  maskLayer.ctx.putImageData(mask, 0, 0);
+  maskLayer.ctx.putImageData(toNativeImageData(mask), 0, 0);
   maskLayer.ctx.globalCompositeOperation = 'source-in';
   maskLayer.ctx.fillStyle = color;
   maskLayer.ctx.fillRect(0, 0, width, height);
@@ -150,7 +151,7 @@ export function applyLayerDuplicateContent(
 
   const maskLayer = createCanvasContext2D(width, height);
   if (!maskLayer) return;
-  maskLayer.ctx.putImageData(selectionMask, 0, 0);
+  maskLayer.ctx.putImageData(toNativeImageData(selectionMask), 0, 0);
 
   tempLayer.ctx.save();
   tempLayer.ctx.globalCompositeOperation = 'destination-in';
@@ -435,6 +436,9 @@ export function updateLayerThumbnailWithRenderer(
   const layer = layerRendererRef.current.getLayer(layerId);
   if (!layer) return;
 
-  const thumb = renderLayerThumbnail(layer.canvas, docWidth, docHeight);
+  const thumb =
+    layer.hasAllocatedCanvas && !layer.hasAllocatedCanvas()
+      ? renderEmptyLayerThumbnail(docWidth, docHeight, layer.getPendingFillColor?.() ?? null)
+      : renderLayerThumbnail(layer.canvas, docWidth, docHeight);
   if (thumb) updateLayerThumbnail(layerId, thumb);
 }

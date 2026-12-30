@@ -28,6 +28,7 @@ import {
   syncSelectionMaskSnapshotToGpu,
   syncStoreSelectionMaskToGpu,
 } from './useCanvasGpuSelectionSync';
+import { syncLayerCanvasToGpu } from './syncLayerToGpu';
 
 interface MoveGpuPreviewSession {
   sessionId: string;
@@ -162,7 +163,7 @@ export function useCanvasGpuMovePreviewPipeline({
         if (layer.id === activeLayerId) continue;
         const sourceLayer = layerRenderer.getLayer(layer.id);
         if (!sourceLayer) continue;
-        gpuRenderer.syncLayerFromCanvas(layer.id, sourceLayer.canvas, layer.revision);
+        syncLayerCanvasToGpu(gpuRenderer, sourceLayer, layer.revision, layer.id);
       }
       return true;
     },

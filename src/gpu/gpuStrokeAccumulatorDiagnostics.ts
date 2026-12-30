@@ -230,6 +230,7 @@ export function buildStrokeAccumulatorDiagnosticSnapshot(args: {
   events: GpuDiagnosticEvent[];
   fallbackRequest: string | null;
   deviceLost: boolean;
+  sparseScratch?: Record<string, unknown>;
 }): Record<string, unknown> {
   return {
     diagnosticsSessionId: args.diagnosticsSessionId,
@@ -269,5 +270,6 @@ export function buildStrokeAccumulatorDiagnosticSnapshot(args: {
     events: args.events.slice(-20),
     fallbackRequest: args.fallbackRequest,
     deviceLost: args.deviceLost,
+    ...(args.sparseScratch ? { sparseScratch: args.sparseScratch } : {}),
   };
 }

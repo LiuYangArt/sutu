@@ -1,4 +1,5 @@
 import type { Rect } from '@/utils/strokeBuffer';
+import type { SparseScratchPlane } from '@/gpu/resources/SparseScratchPool';
 import { LassoTextureClipPipeline } from './LassoTextureClipPipeline';
 import {
   computeLassoRandomOffset,
@@ -15,7 +16,9 @@ interface Host {
   active: boolean;
   width: number;
   height: number;
-  pingPongBuffer: {
+  currentRenderScale?: number;
+  primaryScratch?: SparseScratchPlane;
+  pingPongBuffer?: {
     source: GPUTexture;
     textureWidth: number;
     textureHeight: number;
@@ -30,7 +33,8 @@ export function renderLassoTextureToAccumulator(
   pipeline: LassoTextureStrokePipeline,
   points: readonly LassoStrokePoint[],
   settings: LassoTextureRenderSettings,
-  clipPipeline: LassoTextureClipPipeline | null = null
+  clipPipeline: LassoTextureClipPipeline | null = null,
+  clippedSparsePlane: SparseScratchPlane | null = null
 ): LassoTessellationResult {
   const host = hostInput as Host;
   if (!host.active) host.beginStroke();
@@ -49,18 +53,44 @@ export function renderLassoTextureToAccumulator(
     right: Math.min(host.width, Math.ceil(mesh.bounds.right + 8)),
     bottom: Math.min(host.height, Math.ceil(mesh.bounds.bottom + 8)),
   };
-  pipeline.render(
-    host.pingPongBuffer.source,
-    mesh.vertices,
-    settings,
-    host.width,
-    host.height,
-    randomOffset,
-    host.pingPongBuffer.textureWidth,
-    host.pingPongBuffer.textureHeight
-  );
-  const previewBounds = clipPipeline
-    ? clipPipeline.render(
+
+  let previewBounds = paddedBounds;
+  if (host.primaryScratch) {
+    const scale = host.currentRenderScale ?? 1.0;
+    pipeline.renderToSparsePlane(
+      host.primaryScratch,
+      mesh.vertices,
+      settings,
+      paddedBounds,
+      host.width,
+      host.height,
+      scale,
+      randomOffset
+    );
+    if (clipPipeline && clippedSparsePlane) {
+      previewBounds = clipPipeline.renderSparse(
+        host.primaryScratch,
+        clippedSparsePlane,
+        mesh.vertices,
+        paddedBounds,
+        host.width,
+        host.height,
+        scale
+      );
+    }
+  } else if (host.pingPongBuffer) {
+    pipeline.render(
+      host.pingPongBuffer.source,
+      mesh.vertices,
+      settings,
+      host.width,
+      host.height,
+      randomOffset,
+      host.pingPongBuffer.textureWidth,
+      host.pingPongBuffer.textureHeight
+    );
+    if (clipPipeline) {
+      previewBounds = clipPipeline.render(
         host.pingPongBuffer.source,
         mesh.vertices,
         paddedBounds,
@@ -68,8 +98,9 @@ export function renderLassoTextureToAccumulator(
         host.height,
         host.pingPongBuffer.textureWidth,
         host.pingPongBuffer.textureHeight
-      )
-    : paddedBounds;
+      );
+    }
+  }
   host.expandDirtyRectForRect(previewBounds);
   host.requestPreviewUpdate(previewBounds);
   return mesh;

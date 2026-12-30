@@ -9,11 +9,23 @@ import {
   padAndClampLogicalRect,
   unionLogicalRects,
 } from './batchWriteback';
+import {
+  buildParametricDabTightAabbs,
+  buildSparseAccumulationItems,
+  buildSparseDualBlendItems,
+  buildSparseWetEdgeItems,
+  buildTextureDabTightAabbs,
+} from './sparseTileDispatch';
+import { buildStrokeAccumulatorScaledBoundingBox } from './postProcess';
 import { dispatchSecondaryMaskBatches, shouldLogSecondaryUploadDebug } from './submit';
 import type { BoundingBox, DabInstanceData, TextureDabInstanceData } from '@/gpu/types';
 import type { Rect } from '@/utils/strokeBuffer';
 import type { DualBlendMode } from '@/stores/tool';
 import type { SkysphereStrokeProjectionContext } from '@/types/skysphere';
+import type { SparseTileComputeDispatchItem } from '@/gpu/pipeline/computeBrushUniforms';
+import type { DualBlendSparseTileItem } from '@/gpu/pipeline/ComputeDualBlendPipeline';
+import type { WetEdgeSparseTileItem } from '@/gpu/pipeline/ComputeWetEdgePipeline';
+import type { SparseScratchPlane, SparseScratchTilePool } from '@/gpu/resources/SparseScratchPool';
 
 interface SecondaryFlushHost {
   secondaryInstanceBuffer: {
@@ -26,46 +38,37 @@ interface SecondaryFlushHost {
     getDabsData: () => ArrayLike<unknown> & { length: number };
     clear: () => void;
   };
-  dualMaskBuffer: {
-    textureWidth: number;
-    textureHeight: number;
-    source: GPUTexture;
-    dest: GPUTexture;
-    copyDestToSourceTexelRect?: (encoder: GPUCommandEncoder, bbox: BoundingBox) => number;
-  };
+  scratchPool: SparseScratchTilePool;
+  dualMaskScratch: SparseScratchPlane;
   dualTextureAtlas: {
     getCurrentTexture: () => { texture: GPUTexture } | null;
   };
   computeDualMaskPipeline: {
-    dispatch: (
+    dispatchSparseTiles: (
       encoder: GPUCommandEncoder,
-      source: GPUTexture,
-      dest: GPUTexture,
-      dabs: ArrayLike<unknown>
+      dabs: DabInstanceData[],
+      resolveTiles: (batchBbox: BoundingBox) => readonly SparseTileComputeDispatchItem[]
     ) => boolean;
-    dispatchProjective: (
+    dispatchProjectiveSparseTiles: (
       encoder: GPUCommandEncoder,
-      source: GPUTexture,
-      dest: GPUTexture,
-      dabs: ArrayLike<unknown>,
-      projectionContext: SkysphereStrokeProjectionContext
+      dabs: DabInstanceData[],
+      projectionContext: SkysphereStrokeProjectionContext,
+      resolveTiles: (batchBbox: BoundingBox) => readonly SparseTileComputeDispatchItem[]
     ) => boolean;
   };
   computeDualTextureMaskPipeline: {
-    dispatch: (
+    dispatchSparseTiles: (
       encoder: GPUCommandEncoder,
-      source: GPUTexture,
-      dest: GPUTexture,
       texture: GPUTexture,
-      dabs: ArrayLike<unknown>
+      dabs: TextureDabInstanceData[],
+      resolveTiles: (batchBbox: BoundingBox) => readonly SparseTileComputeDispatchItem[]
     ) => boolean;
-    dispatchProjective: (
+    dispatchProjectiveSparseTiles: (
       encoder: GPUCommandEncoder,
-      source: GPUTexture,
-      dest: GPUTexture,
       texture: GPUTexture,
-      dabs: ArrayLike<unknown>,
-      projectionContext: SkysphereStrokeProjectionContext
+      dabs: TextureDabInstanceData[],
+      projectionContext: SkysphereStrokeProjectionContext,
+      resolveTiles: (batchBbox: BoundingBox) => readonly SparseTileComputeDispatchItem[]
     ) => boolean;
   };
   device: {
@@ -93,6 +96,7 @@ export function flushStrokeAccumulatorSecondaryBatches(hostInput: unknown): bool
   const host = hostInput as SecondaryFlushHost;
   let didFlush = false;
   const maxDabsPerDispatch = 128;
+  const workTile = host.scratchPool.workTile;
 
   if (host.secondaryInstanceBuffer.count > 0) {
     const allDabs = host.secondaryInstanceBuffer.getDabsData() as DabInstanceData[];
@@ -103,14 +107,14 @@ export function flushStrokeAccumulatorSecondaryBatches(hostInput: unknown): bool
         ? computeSkysphereProjectiveBoundingBox(
             chunkDabs,
             host.currentSkysphereProjection!,
-            host.dualMaskBuffer.textureWidth,
-            host.dualMaskBuffer.textureHeight,
+            host.dualMaskScratch.textureWidth,
+            host.dualMaskScratch.textureHeight,
             host.currentRenderScale
           )
         : computeParametricBatchTexelBbox(
             chunkDabs,
-            host.dualMaskBuffer.textureWidth,
-            host.dualMaskBuffer.textureHeight
+            host.dualMaskScratch.textureWidth,
+            host.dualMaskScratch.textureHeight
           );
     const dualBbox = resolveChunkBbox(allDabs);
     host.lastDualBatchRect = rectFromBbox(dualBbox, host.currentRenderScale);
@@ -124,12 +128,7 @@ export function flushStrokeAccumulatorSecondaryBatches(hostInput: unknown): bool
 
     if (host.shouldLogUploadDebug()) {
       const estimatedUploadBytes = allDabs.length * 48;
-      if (
-        shouldLogSecondaryUploadDebug({
-          dabCount: allDabs.length,
-          estimatedUploadBytes,
-        })
-      ) {
+      if (shouldLogSecondaryUploadDebug({ dabCount: allDabs.length, estimatedUploadBytes })) {
         console.warn('[GPUStrokeAccumulator] Dual secondary upload stats', {
           dabs: allDabs.length,
           estimatedUploadBytes,
@@ -138,6 +137,7 @@ export function flushStrokeAccumulatorSecondaryBatches(hostInput: unknown): bool
       }
     }
 
+    let copiedPixelsInChunk = 0;
     const secondaryResult = dispatchSecondaryMaskBatches({
       allDabs,
       maxDabsPerDispatch,
@@ -145,26 +145,31 @@ export function flushStrokeAccumulatorSecondaryBatches(hostInput: unknown): bool
         host.device.createCommandEncoder({
           label: 'Dual Mask Batch Encoder',
         }),
-      dispatchBatch: (encoder, dabs) =>
-        dispatchProjective
-          ? host.computeDualMaskPipeline.dispatchProjective(
+      dispatchBatch: (encoder, dabs) => {
+        copiedPixelsInChunk = 0;
+        const resolveTiles = (batchBbox: BoundingBox) => {
+          const items = buildSparseAccumulationItems({
+            encoder,
+            plane: host.dualMaskScratch,
+            workTile,
+            bbox: batchBbox,
+            dabBounds: dispatchProjective ? undefined : buildParametricDabTightAabbs(dabs),
+          });
+          for (const item of items) {
+            copiedPixelsInChunk += item.bbox.width * item.bbox.height;
+          }
+          return items;
+        };
+        return dispatchProjective
+          ? host.computeDualMaskPipeline.dispatchProjectiveSparseTiles(
               encoder,
-              host.dualMaskBuffer.source,
-              host.dualMaskBuffer.dest,
               dabs,
-              host.currentSkysphereProjection!
+              host.currentSkysphereProjection!,
+              resolveTiles
             )
-          : host.computeDualMaskPipeline.dispatch(
-              encoder,
-              host.dualMaskBuffer.source,
-              host.dualMaskBuffer.dest,
-              dabs
-            ),
-      copyDestToSource: (encoder, dabs) => {
-        const chunkBbox = resolveChunkBbox(dabs);
-        if (chunkBbox.width <= 0 || chunkBbox.height <= 0) return 0;
-        return host.dualMaskBuffer.copyDestToSourceTexelRect?.(encoder, chunkBbox) ?? 0;
+          : host.computeDualMaskPipeline.dispatchSparseTiles(encoder, dabs, resolveTiles);
       },
+      copyDestToSource: () => copiedPixelsInChunk,
       onDispatchFailed: () => {
         host.requestCpuFallback('GPU dual mask compute failed');
       },
@@ -179,8 +184,8 @@ export function flushStrokeAccumulatorSecondaryBatches(hostInput: unknown): bool
       dabs: allDabs.length,
       dispatchCount: secondaryResult.dispatchCount,
       bbox: dualBbox,
-      textureWidth: host.dualMaskBuffer.textureWidth,
-      textureHeight: host.dualMaskBuffer.textureHeight,
+      textureWidth: host.dualMaskScratch.textureWidth,
+      textureHeight: host.dualMaskScratch.textureHeight,
       cumulativeCopyCount: host.dualMaskCopyCount,
     });
     if (host.fallbackRequest) {
@@ -205,14 +210,14 @@ export function flushStrokeAccumulatorSecondaryBatches(hostInput: unknown): bool
         ? computeSkysphereProjectiveTextureBoundingBox(
             chunkDabs,
             host.currentSkysphereProjection!,
-            host.dualMaskBuffer.textureWidth,
-            host.dualMaskBuffer.textureHeight,
+            host.dualMaskScratch.textureWidth,
+            host.dualMaskScratch.textureHeight,
             host.currentRenderScale
           )
         : computeTextureBatchTexelBbox(
             chunkDabs,
-            host.dualMaskBuffer.textureWidth,
-            host.dualMaskBuffer.textureHeight
+            host.dualMaskScratch.textureWidth,
+            host.dualMaskScratch.textureHeight
           );
     const dualTextureBbox = resolveChunkBbox(allDabs);
     host.lastDualBatchRect = rectFromBbox(dualTextureBbox, host.currentRenderScale);
@@ -226,12 +231,7 @@ export function flushStrokeAccumulatorSecondaryBatches(hostInput: unknown): bool
 
     if (host.shouldLogUploadDebug()) {
       const estimatedUploadBytes = allDabs.length * 48;
-      if (
-        shouldLogSecondaryUploadDebug({
-          dabCount: allDabs.length,
-          estimatedUploadBytes,
-        })
-      ) {
+      if (shouldLogSecondaryUploadDebug({ dabCount: allDabs.length, estimatedUploadBytes })) {
         console.warn('[GPUStrokeAccumulator] Dual texture secondary upload stats', {
           dabs: allDabs.length,
           estimatedUploadBytes,
@@ -240,6 +240,7 @@ export function flushStrokeAccumulatorSecondaryBatches(hostInput: unknown): bool
       }
     }
 
+    let copiedPixelsInChunk = 0;
     const secondaryTextureResult = dispatchSecondaryMaskBatches({
       allDabs,
       maxDabsPerDispatch,
@@ -247,28 +248,37 @@ export function flushStrokeAccumulatorSecondaryBatches(hostInput: unknown): bool
         host.device.createCommandEncoder({
           label: 'Dual Texture Mask Batch Encoder',
         }),
-      dispatchBatch: (encoder, dabs) =>
-        dispatchProjective
-          ? host.computeDualTextureMaskPipeline.dispatchProjective(
+      dispatchBatch: (encoder, dabs) => {
+        copiedPixelsInChunk = 0;
+        const resolveTiles = (batchBbox: BoundingBox) => {
+          const items = buildSparseAccumulationItems({
+            encoder,
+            plane: host.dualMaskScratch,
+            workTile,
+            bbox: batchBbox,
+            dabBounds: dispatchProjective ? undefined : buildTextureDabTightAabbs(dabs, 1),
+          });
+          for (const item of items) {
+            copiedPixelsInChunk += item.bbox.width * item.bbox.height;
+          }
+          return items;
+        };
+        return dispatchProjective
+          ? host.computeDualTextureMaskPipeline.dispatchProjectiveSparseTiles(
               encoder,
-              host.dualMaskBuffer.source,
-              host.dualMaskBuffer.dest,
               currentTexture.texture,
               dabs,
-              host.currentSkysphereProjection!
+              host.currentSkysphereProjection!,
+              resolveTiles
             )
-          : host.computeDualTextureMaskPipeline.dispatch(
+          : host.computeDualTextureMaskPipeline.dispatchSparseTiles(
               encoder,
-              host.dualMaskBuffer.source,
-              host.dualMaskBuffer.dest,
               currentTexture.texture,
-              dabs
-            ),
-      copyDestToSource: (encoder, dabs) => {
-        const chunkBbox = resolveChunkBbox(dabs);
-        if (chunkBbox.width <= 0 || chunkBbox.height <= 0) return 0;
-        return host.dualMaskBuffer.copyDestToSourceTexelRect?.(encoder, chunkBbox) ?? 0;
+              dabs,
+              resolveTiles
+            );
       },
+      copyDestToSource: () => copiedPixelsInChunk,
       onDispatchFailed: () => {
         host.requestCpuFallback('GPU dual texture mask compute failed');
       },
@@ -283,8 +293,8 @@ export function flushStrokeAccumulatorSecondaryBatches(hostInput: unknown): bool
       dabs: allDabs.length,
       dispatchCount: secondaryTextureResult.dispatchCount,
       bbox: dualTextureBbox,
-      textureWidth: host.dualMaskBuffer.textureWidth,
-      textureHeight: host.dualMaskBuffer.textureHeight,
+      textureWidth: host.dualMaskScratch.textureWidth,
+      textureHeight: host.dualMaskScratch.textureHeight,
       cumulativeCopyCount: host.dualMaskCopyCount,
     });
     if (host.fallbackRequest) {
@@ -308,37 +318,24 @@ interface DualBlendHost {
   pendingDualBlendRect?: Rect | null;
   pendingDisplayUpdateRect?: Rect | null;
   fullPostProcessDirty?: boolean;
-  dualBlendTouched?: boolean;
-  pingPongBuffer: {
-    textureWidth: number;
-    textureHeight: number;
-    source: GPUTexture;
-    display: GPUTexture;
-  };
-  dualMaskBuffer: {
-    source: GPUTexture;
-  };
-  dualBlendTexture: GPUTexture;
+  scratchPool: SparseScratchTilePool;
+  primaryScratch: SparseScratchPlane;
+  displayScratch: SparseScratchPlane;
+  dualMaskScratch: SparseScratchPlane;
+  dualBlendScratch: SparseScratchPlane;
   computeDualBlendPipeline: {
-    dispatch: (
+    dispatchTiles: (
       encoder: GPUCommandEncoder,
-      primaryInputTexture: GPUTexture,
-      dualMaskTexture: GPUTexture,
-      outputTexture: GPUTexture,
-      rect: Rect,
-      mode: number,
-      renderScale: number
+      items: readonly DualBlendSparseTileItem[],
+      blendMode: number
     ) => void;
   };
   wetEdgePipeline: {
-    dispatch: (
+    dispatchTiles: (
       encoder: GPUCommandEncoder,
-      inputTexture: GPUTexture,
-      outputTexture: GPUTexture,
-      rect: Rect,
+      items: readonly WetEdgeSparseTileItem[],
       hardness: number,
-      strength: number,
-      renderScale: number
+      strength: number
     ) => void;
   };
   wetEdgeHardness: number;
@@ -349,10 +346,10 @@ interface DualBlendHost {
   getCombinedDirtyRect: () => Rect;
   applyStrokeLevelPatternPass: (
     encoder: GPUCommandEncoder,
-    inputTexture: GPUTexture,
-    outputTexture: GPUTexture,
+    inputPlane: SparseScratchPlane,
+    outputPlane: SparseScratchPlane,
     logicalRect: Rect
-  ) => GPUTexture | null;
+  ) => SparseScratchPlane | null;
   beginWetEdgeDebug: (context: string) => { start: number; label: string | null };
   endWetEdgeDebug: (context: string, start: number, label: string | null) => void;
   pushDiagnosticEvent: (kind: string, payload: Record<string, unknown>) => void;
@@ -367,9 +364,9 @@ export function applyStrokeAccumulatorDualBlend(hostInput: unknown): void {
   }
 
   const logicalWidth =
-    host.width ?? Math.ceil(host.pingPongBuffer.textureWidth / (host.currentRenderScale || 1));
+    host.width ?? Math.ceil(host.primaryScratch.textureWidth / (host.currentRenderScale || 1));
   const logicalHeight =
-    host.height ?? Math.ceil(host.pingPongBuffer.textureHeight / (host.currentRenderScale || 1));
+    host.height ?? Math.ceil(host.primaryScratch.textureHeight / (host.currentRenderScale || 1));
   let rect: Rect;
   if (host.fullPostProcessDirty) {
     host.fullPostProcessDirty = false;
@@ -388,17 +385,28 @@ export function applyStrokeAccumulatorDualBlend(hostInput: unknown): void {
     return;
   }
 
+  const bbox = buildStrokeAccumulatorScaledBoundingBox({
+    rect,
+    renderScale: host.currentRenderScale,
+    textureWidth: host.primaryScratch.textureWidth,
+    textureHeight: host.primaryScratch.textureHeight,
+    hasDirtyRect: (candidate) => host.hasDirtyRect(candidate),
+  });
+  if (!bbox) {
+    return;
+  }
+
   const encoder = host.device.createCommandEncoder({
     label: 'Dual Blend Encoder',
   });
 
-  const primaryInputTexture = host.applyStrokeLevelPatternPass(
+  const primaryInputPlane = host.applyStrokeLevelPatternPass(
     encoder,
-    host.pingPongBuffer.source,
-    host.pingPongBuffer.display,
+    host.primaryScratch,
+    host.displayScratch,
     rect
   );
-  if (!primaryInputTexture) {
+  if (!primaryInputPlane) {
     return;
   }
 
@@ -409,29 +417,30 @@ export function applyStrokeAccumulatorDualBlend(hostInput: unknown): void {
     renderScale: host.currentRenderScale,
   });
 
-  host.dualBlendTouched = true;
-  host.computeDualBlendPipeline.dispatch(
+  const dualBlendItems = buildSparseDualBlendItems({
     encoder,
-    primaryInputTexture,
-    host.dualMaskBuffer.source,
-    host.dualBlendTexture,
-    rect,
-    mapDualBlendMode(host.dualBrushMode),
-    host.currentRenderScale
+    primaryPlane: primaryInputPlane,
+    dualMaskPlane: host.dualMaskScratch,
+    outputPlane: host.dualBlendScratch,
+    zeroTile: host.scratchPool.zeroTile,
+    bbox,
+  });
+  host.computeDualBlendPipeline.dispatchTiles(
+    encoder,
+    dualBlendItems,
+    mapDualBlendMode(host.dualBrushMode)
   );
 
   if (host.wetEdgeEnabled && host.wetEdgeStrength > 0.01) {
     const wetDebug = host.beginWetEdgeDebug('dual');
     const hardness = host.strokeMode === 'texture' ? 0.0 : host.wetEdgeHardness;
-    host.wetEdgePipeline.dispatch(
+    const wetItems = buildSparseWetEdgeItems({
       encoder,
-      host.dualBlendTexture,
-      host.pingPongBuffer.display,
-      rect,
-      hardness,
-      host.wetEdgeStrength,
-      host.currentRenderScale
-    );
+      inputPlane: host.dualBlendScratch,
+      outputPlane: host.displayScratch,
+      bbox,
+    });
+    host.wetEdgePipeline.dispatchTiles(encoder, wetItems, hardness, host.wetEdgeStrength);
     host.endWetEdgeDebug('dual', wetDebug.start, wetDebug.label);
   }
 

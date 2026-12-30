@@ -1,10 +1,12 @@
 import { useSettingsStore } from '@/stores/settings';
 import { useToolStore } from '@/stores/tool';
 import type { Rect } from '@/utils/strokeBuffer';
+import type { SparseScratchPlane } from '@/gpu/resources/SparseScratchPool';
 import { computeAutoDownsampleDecision, hasStrokeAccumulatorRect } from './shared';
 import { normalizeNoiseJitter, normalizeNoiseSize } from './utils';
 import { STROKE_CLEAR_PAD_TEXELS, isValidLogicalRect, unionLogicalRects } from './batchWriteback';
 import { clampStrokeAccumulatorDirtyRect } from './finalize';
+import { clearStrokeAccumulatorTextureRect } from './startup';
 
 export function consumeStrokeAccumulatorDisplayDirtyInfo(hostInput: unknown): {
   dirtyRect: Rect | null;
@@ -25,7 +27,6 @@ export function consumeStrokeAccumulatorDisplayDirtyInfo(hostInput: unknown): {
     strokeSessionId: host.strokeSessionId ?? 0,
   };
 }
-import { clearStrokeAccumulatorTextureRect } from './startup';
 
 interface RuntimeLifecycleHost {
   width: number;
@@ -52,7 +53,7 @@ interface RuntimeLifecycleHost {
   dualMaskCopyCount: number;
   dualMaskCopyPixels: number;
   previewMaxCopyBytes: number;
-  dualResourcesMatchCanvas: boolean;
+  dualResourcesMatchCanvas?: boolean;
   strokeMode: 'parametric' | 'texture';
   fanBrushActive: boolean;
   lastPrimaryBatchRect: Rect | null;
@@ -88,7 +89,11 @@ interface RuntimeLifecycleHost {
   currentRenderScale: number;
   currentSurfaceMode: 'plane' | 'skysphere3d';
   currentSkysphereProjection: unknown;
-  pingPongBuffer: {
+  primaryScratch?: SparseScratchPlane;
+  displayScratch?: SparseScratchPlane;
+  dualMaskScratch?: SparseScratchPlane;
+  dualBlendScratch?: SparseScratchPlane;
+  pingPongBuffer?: {
     format?: GPUTextureFormat;
     clear: (device: GPUDevice) => void;
     clearRect?: (
@@ -99,11 +104,10 @@ interface RuntimeLifecycleHost {
     ensureDisplayTexture: () => void;
     resize: (width: number, height: number, scale: number) => boolean | void;
     setRenderScale: (scale: number) => boolean | void;
-  } & {
     textureWidth: number;
     textureHeight: number;
   };
-  dualMaskBuffer: {
+  dualMaskBuffer?: {
     format?: GPUTextureFormat;
     clear: (device: GPUDevice) => void;
     clearRect?: (
@@ -113,7 +117,6 @@ interface RuntimeLifecycleHost {
     ) => boolean;
     resize: (width: number, height: number, scale: number) => boolean | void;
     setRenderScale: (scale: number) => boolean | void;
-  } & {
     textureWidth: number;
     textureHeight: number;
   };
@@ -129,24 +132,47 @@ interface RuntimeLifecycleHost {
   computeDualTextureMaskPipeline: { updateCanvasSize: (width: number, height: number) => void };
   computeDualBlendPipeline: { updateCanvasSize: (width: number, height: number) => void };
   device: GPUDevice;
-  recreateDualBlendTexture: () => void;
+  recreateDualBlendTexture?: () => void;
   recreateReadbackBuffers: () => void;
-  clearDualBlendTexture: () => void;
-  ensureDualResourcesAtCanvasSize: () => void;
+  clearDualBlendTexture?: () => void;
+  ensureDualResourcesAtCanvasSize?: () => void;
 }
 
 function syncPipelineCanvasSizes(host: RuntimeLifecycleHost): void {
-  const pingWidth = host.pingPongBuffer.textureWidth;
-  const pingHeight = host.pingPongBuffer.textureHeight;
-  const dualWidth = host.dualMaskBuffer.textureWidth;
-  const dualHeight = host.dualMaskBuffer.textureHeight;
+  const texW =
+    host.primaryScratch?.textureWidth ??
+    host.pingPongBuffer?.textureWidth ??
+    Math.max(1, Math.floor(host.width * host.currentRenderScale));
+  const texH =
+    host.primaryScratch?.textureHeight ??
+    host.pingPongBuffer?.textureHeight ??
+    Math.max(1, Math.floor(host.height * host.currentRenderScale));
+  const dualW = host.dualMaskScratch?.textureWidth ?? host.dualMaskBuffer?.textureWidth ?? texW;
+  const dualH = host.dualMaskScratch?.textureHeight ?? host.dualMaskBuffer?.textureHeight ?? texH;
 
-  host.computeBrushPipeline.updateCanvasSize(pingWidth, pingHeight);
-  host.computeTextureBrushPipeline.updateCanvasSize(pingWidth, pingHeight);
-  host.wetEdgePipeline.updateCanvasSize(pingWidth, pingHeight);
-  host.computeDualMaskPipeline.updateCanvasSize(dualWidth, dualHeight);
-  host.computeDualTextureMaskPipeline.updateCanvasSize(dualWidth, dualHeight);
-  host.computeDualBlendPipeline.updateCanvasSize(pingWidth, pingHeight);
+  host.computeBrushPipeline.updateCanvasSize(texW, texH);
+  host.computeTextureBrushPipeline.updateCanvasSize(texW, texH);
+  host.wetEdgePipeline.updateCanvasSize(texW, texH);
+  host.computeDualMaskPipeline.updateCanvasSize(dualW, dualH);
+  host.computeDualTextureMaskPipeline.updateCanvasSize(dualW, dualH);
+  host.computeDualBlendPipeline.updateCanvasSize(texW, texH);
+}
+
+function syncSparsePlaneDimensions(host: RuntimeLifecycleHost): void {
+  if (!host.primaryScratch) return;
+  const texW = Math.max(1, Math.floor(host.width * host.currentRenderScale));
+  const texH = Math.max(1, Math.floor(host.height * host.currentRenderScale));
+  host.primaryScratch.setLogicalTexelDimensions(texW, texH);
+  host.displayScratch?.setLogicalTexelDimensions(texW, texH);
+  host.dualMaskScratch?.setLogicalTexelDimensions(texW, texH);
+  host.dualBlendScratch?.setLogicalTexelDimensions(texW, texH);
+}
+
+function releaseAllSparsePlanes(host: RuntimeLifecycleHost): void {
+  host.primaryScratch?.releaseAll();
+  host.displayScratch?.releaseAll();
+  host.dualMaskScratch?.releaseAll();
+  host.dualBlendScratch?.releaseAll();
 }
 
 export function syncStrokeAccumulatorWetEdgeSettings(hostInput: unknown): void {
@@ -175,6 +201,15 @@ export function syncStrokeAccumulatorRenderScale(hostInput: unknown): void {
     host.cachedRenderScaleMode = mode;
     host.currentRenderScale = targetScale;
 
+    if (host.primaryScratch) {
+      if (scaleChanged) {
+        syncSparsePlaneDimensions(host);
+      }
+      syncPipelineCanvasSizes(host);
+      return;
+    }
+
+    if (!host.pingPongBuffer) return;
     const primaryRecreated = host.pingPongBuffer.setRenderScale(targetScale) === true;
     if (scaleChanged || primaryRecreated) {
       host.primaryClearInitialized = false;
@@ -182,7 +217,7 @@ export function syncStrokeAccumulatorRenderScale(hostInput: unknown): void {
     }
 
     let dualRecreated = false;
-    if (host.dualResourcesMatchCanvas) {
+    if (host.dualResourcesMatchCanvas && host.dualMaskBuffer) {
       dualRecreated = host.dualMaskBuffer.setRenderScale(targetScale) === true;
       if (scaleChanged || dualRecreated) {
         host.dualClearInitialized = false;
@@ -192,10 +227,8 @@ export function syncStrokeAccumulatorRenderScale(hostInput: unknown): void {
     }
 
     syncPipelineCanvasSizes(host);
-    // Avoid destroying and recreating full-canvas dualBlendTexture & readback buffers
-    // when renderScale switches in-place within preallocated physical texture capacity.
     if (host.dualResourcesMatchCanvas && (primaryRecreated || dualRecreated)) {
-      host.recreateDualBlendTexture();
+      host.recreateDualBlendTexture?.();
     }
     if (primaryRecreated) {
       host.recreateReadbackBuffers();
@@ -205,18 +238,26 @@ export function syncStrokeAccumulatorRenderScale(hostInput: unknown): void {
 
 export function clearStrokeAccumulator(hostInput: unknown): void {
   const host = hostInput as RuntimeLifecycleHost;
-  if (isValidLogicalRect(host.dirtyRect)) {
-    host.lastPrimaryClearRect = unionLogicalRects(host.lastPrimaryClearRect, host.dirtyRect);
-  }
-  const combinedDualRect = unionLogicalRects(
-    isValidLogicalRect(host.dirtyRect) ? host.dirtyRect : null,
-    isValidLogicalRect(host.dualDirtyRect) ? host.dualDirtyRect : null
-  );
-  if (host.dualMaskActive || isValidLogicalRect(host.dualDirtyRect)) {
-    host.lastDualClearRect = unionLogicalRects(host.lastDualClearRect, combinedDualRect);
-  }
-  if (host.dualBlendTouched) {
-    host.lastDualBlendClearRect = unionLogicalRects(host.lastDualBlendClearRect, combinedDualRect);
+  if (host.primaryScratch) {
+    // O(1) pool recycle: zero GPU clear passes needed!
+    releaseAllSparsePlanes(host);
+  } else {
+    if (isValidLogicalRect(host.dirtyRect)) {
+      host.lastPrimaryClearRect = unionLogicalRects(host.lastPrimaryClearRect, host.dirtyRect);
+    }
+    const combinedDualRect = unionLogicalRects(
+      isValidLogicalRect(host.dirtyRect) ? host.dirtyRect : null,
+      isValidLogicalRect(host.dualDirtyRect) ? host.dualDirtyRect : null
+    );
+    if (host.dualMaskActive || isValidLogicalRect(host.dualDirtyRect)) {
+      host.lastDualClearRect = unionLogicalRects(host.lastDualClearRect, combinedDualRect);
+    }
+    if (host.dualBlendTouched) {
+      host.lastDualBlendClearRect = unionLogicalRects(
+        host.lastDualBlendClearRect,
+        combinedDualRect
+      );
+    }
   }
 
   host.active = false;
@@ -255,8 +296,12 @@ export function clearStrokeAccumulator(hostInput: unknown): void {
     right: 0,
     bottom: 0,
   };
-  if (host.previewReadbackEnabled !== false) {
-    host.previewCtx.clearRect(0, 0, host.width, host.height);
+  if (
+    host.previewReadbackEnabled !== false &&
+    host.previewCanvas.width > 1 &&
+    host.previewCanvas.height > 1
+  ) {
+    host.previewCtx.clearRect(0, 0, host.previewCanvas.width, host.previewCanvas.height);
   }
   host.dabsSinceLastFlush = 0;
   host.currentPatternSettings = null;
@@ -288,14 +333,20 @@ export function beginStrokeAccumulator(hostInput: unknown): void {
   syncStrokeAccumulatorWetEdgeSettings(host);
 
   const toolState = useToolStore.getState();
-  const dualBrushEnabled = Boolean(toolState.dualBrushEnabled);
   host.currentNoiseEnabled = Boolean(toolState.noiseEnabled);
   host.currentNoiseSize = normalizeNoiseSize(toolState.noiseSettings?.size);
   host.currentNoiseSizeJitter = normalizeNoiseJitter(toolState.noiseSettings?.sizeJitter);
   host.currentNoiseDensityJitter = normalizeNoiseJitter(toolState.noiseSettings?.densityJitter);
 
+  // Sparse tile scratch path: tiles were already recycled in O(1) by clearStrokeAccumulator(),
+  // and each tile is hardware fast-cleared on first touch. Zero upfront GPU work here!
+  if (host.primaryScratch) {
+    return;
+  }
+
+  const dualBrushEnabled = Boolean(toolState.dualBrushEnabled);
   if (host.wetEdgeEnabled) {
-    host.pingPongBuffer.ensureDisplayTexture();
+    host.pingPongBuffer?.ensureDisplayTexture();
   }
 
   const clearState: { encoder: GPUCommandEncoder | null } = { encoder: null };
@@ -306,26 +357,28 @@ export function beginStrokeAccumulator(hostInput: unknown): void {
     return clearState.encoder;
   };
 
-  if (!host.primaryClearInitialized) {
-    host.pingPongBuffer.clear(host.device);
-    host.primaryClearInitialized = true;
-    host.lastPrimaryClearRect = null;
-  } else if (host.lastPrimaryClearRect) {
-    if (host.pingPongBuffer.clearRect) {
-      host.pingPongBuffer.clearRect(ensureClearEncoder(), host.lastPrimaryClearRect, {
-        padTexels: STROKE_CLEAR_PAD_TEXELS,
-      });
-    } else {
+  if (host.pingPongBuffer) {
+    if (!host.primaryClearInitialized) {
       host.pingPongBuffer.clear(host.device);
+      host.primaryClearInitialized = true;
+      host.lastPrimaryClearRect = null;
+    } else if (host.lastPrimaryClearRect) {
+      if (host.pingPongBuffer.clearRect) {
+        host.pingPongBuffer.clearRect(ensureClearEncoder(), host.lastPrimaryClearRect, {
+          padTexels: STROKE_CLEAR_PAD_TEXELS,
+        });
+      } else {
+        host.pingPongBuffer.clear(host.device);
+      }
+      host.lastPrimaryClearRect = null;
     }
-    host.lastPrimaryClearRect = null;
   }
 
-  if (dualBrushEnabled) {
-    host.ensureDualResourcesAtCanvasSize();
+  if (dualBrushEnabled && host.dualMaskBuffer && host.pingPongBuffer) {
+    host.ensureDualResourcesAtCanvasSize?.();
     if (!host.dualClearInitialized) {
       host.dualMaskBuffer.clear(host.device);
-      host.clearDualBlendTexture();
+      host.clearDualBlendTexture?.();
       host.dualClearInitialized = true;
       host.lastDualClearRect = null;
       host.lastDualBlendClearRect = null;
@@ -356,7 +409,12 @@ export function beginStrokeAccumulator(hostInput: unknown): void {
       host.lastDualClearRect = null;
       host.lastDualBlendClearRect = null;
     }
-  } else if (host.wetEdgeEnabled && host.lastDualBlendClearRect && host.dualBlendTexture) {
+  } else if (
+    host.wetEdgeEnabled &&
+    host.lastDualBlendClearRect &&
+    host.dualBlendTexture &&
+    host.pingPongBuffer
+  ) {
     clearStrokeAccumulatorTextureRect({
       device: host.device,
       encoder: ensureClearEncoder(),
@@ -384,7 +442,19 @@ export function resizeStrokeAccumulator(hostInput: unknown, width: number, heigh
 
   host.width = width;
   host.height = height;
-  host.pingPongBuffer.resize(width, height, host.currentRenderScale);
+  if (host.primaryScratch) {
+    syncSparsePlaneDimensions(host);
+    syncPipelineCanvasSizes(host);
+    if (host.previewReadbackEnabled !== false && host.previewCanvas.width > 1) {
+      host.previewCanvas.width = width;
+      host.previewCanvas.height = height;
+    }
+    host.recreateReadbackBuffers();
+    clearStrokeAccumulator(host);
+    return;
+  }
+
+  host.pingPongBuffer?.resize(width, height, host.currentRenderScale);
   host.dualResourcesMatchCanvas = false;
   host.primaryClearInitialized = false;
   host.dualClearInitialized = false;

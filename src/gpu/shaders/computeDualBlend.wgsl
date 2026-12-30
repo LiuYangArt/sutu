@@ -12,6 +12,8 @@ struct Uniforms {
   canvas_size: vec2<u32>,
   blend_mode: u32,
   padding: u32,
+  tex_origin: vec2<u32>,
+  _tex_pad: vec2<u32>,
 };
 
 @group(0) @binding(0) var<uniform> uniforms: Uniforms;
@@ -80,9 +82,40 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     return;
   }
 
-  let coord = vec2<i32>(i32(pixel_x), i32(pixel_y));
-  let primary = textureLoad(primary_tex, coord, 0);
-  let secondary = textureLoad(dual_tex, coord, 0).r;
+  let coord = vec2<i32>(
+    i32(pixel_x) - i32(uniforms.tex_origin.x),
+    i32(pixel_y) - i32(uniforms.tex_origin.y)
+  );
+  let p_dims = vec2<i32>(textureDimensions(primary_tex));
+  let in_primary =
+    coord.x >= 0 && coord.y >= 0 && coord.x < p_dims.x && coord.y < p_dims.y;
+  let primary = select(
+    vec4<f32>(0.0),
+    textureLoad(
+      primary_tex,
+      vec2<i32>(
+        clamp(coord.x, 0, max(0, p_dims.x - 1)),
+        clamp(coord.y, 0, max(0, p_dims.y - 1))
+      ),
+      0
+    ),
+    in_primary
+  );
+  let d_dims = vec2<i32>(textureDimensions(dual_tex));
+  let in_dual =
+    coord.x >= 0 && coord.y >= 0 && coord.x < d_dims.x && coord.y < d_dims.y;
+  let secondary = select(
+    0.0,
+    textureLoad(
+      dual_tex,
+      vec2<i32>(
+        clamp(coord.x, 0, max(0, d_dims.x - 1)),
+        clamp(coord.y, 0, max(0, d_dims.y - 1))
+      ),
+      0
+    ).r,
+    in_dual
+  );
 
   if (primary.a < 0.001 && secondary < 0.001) {
     textureStore(output_tex, coord, primary);

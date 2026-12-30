@@ -1,16 +1,19 @@
 import type { SelectionBounds, SelectionMode, SelectionPoint } from '@/stores/selection';
 import {
-  buildSelectionGpuR8FromAlphaPlane,
-  type SelectionGpuR8Upload,
-} from '@/stores/selectionGpuMaskPayload';
+  buildCompactSelectionMaskFromImageData,
+  buildSelectionGpuR8FromCompactMask,
+  createCompactSelectionMask,
+  createEmptyCompactSelectionMask,
+  createLazySelectionImageData,
+  type CompactSelectionMask,
+} from '@/stores/compactSelectionMask';
+import type { SelectionGpuR8Upload } from '@/stores/selectionGpuMaskPayload';
 import { MARCHING_ANTS_ALPHA_THRESHOLD, traceBinaryMaskToPaths } from '@/utils/selectionAlgorithms';
 import {
   blurAlphaChannelRoi,
   clampSelectionBoundsToMask,
   getSelectionFeatherSupportPadding,
 } from '@/utils/selectionFeather';
-
-const IS_LITTLE_ENDIAN = new Uint8Array(new Uint32Array([0x01020304]).buffer)[0] === 0x04;
 
 export interface LocalAlphaPatch {
   originX: number;
@@ -23,17 +26,15 @@ export interface LocalAlphaPatch {
 
 export interface SelectionMaskKernelResult {
   mask: ImageData;
+  compactMask: CompactSelectionMask;
   bounds: SelectionBounds | null;
   path: SelectionPoint[][];
   gpuMaskR8: SelectionGpuR8Upload | null;
   mirrorRevision: number;
 }
 
-export interface WorkerAlphaMirrorState {
-  width: number;
-  height: number;
-  alpha: Uint8Array;
-  bounds: SelectionBounds | null;
+interface WorkerCompactMirrorState {
+  compact: CompactSelectionMask;
   revision: number;
 }
 
@@ -59,22 +60,6 @@ function intersectBounds(
   const bottom = Math.min(a.y + a.height, b.y + b.height);
   if (right <= left || bottom <= top) return null;
   return { x: left, y: top, width: right - left, height: bottom - top };
-}
-
-function clearAlphaBounds(
-  alpha: Uint8Array,
-  docWidth: number,
-  bounds: SelectionBounds | null
-): void {
-  if (!bounds) return;
-  const startY = Math.max(0, bounds.y);
-  const endY = bounds.y + bounds.height;
-  const startX = Math.max(0, bounds.x);
-  const endX = bounds.x + bounds.width;
-  for (let y = startY; y < endY; y += 1) {
-    const rowStart = y * docWidth;
-    alpha.fill(0, rowStart + startX, rowStart + endX);
-  }
 }
 
 function tryRasterizeIntegerAxisAlignedRect(
@@ -127,6 +112,83 @@ function tryRasterizeIntegerAxisAlignedRect(
   };
 }
 
+export function rasterizePathToLocalAlphaCpu(
+  path: SelectionPoint[],
+  docWidth: number,
+  docHeight: number
+): LocalAlphaPatch | null {
+  if (path.length < 3 || docWidth <= 0 || docHeight <= 0) return null;
+  const fastRect = tryRasterizeIntegerAxisAlignedRect(path, docWidth, docHeight);
+  if (fastRect) return fastRect;
+
+  let minX = docWidth;
+  let minY = docHeight;
+  let maxX = 0;
+  let maxY = 0;
+  for (const point of path) {
+    minX = Math.min(minX, Math.floor(point.x));
+    minY = Math.min(minY, Math.floor(point.y));
+    maxX = Math.max(maxX, Math.ceil(point.x));
+    maxY = Math.max(maxY, Math.ceil(point.y));
+  }
+  const startX = Math.max(0, minX);
+  const startY = Math.max(0, minY);
+  const endX = Math.min(docWidth, maxX);
+  const endY = Math.min(docHeight, maxY);
+  const localW = endX - startX;
+  const localH = endY - startY;
+  if (localW <= 0 || localH <= 0) return null;
+
+  const isInside = (x: number, y: number): boolean => {
+    let inside = false;
+    for (
+      let index = 0, previous = path.length - 1;
+      index < path.length;
+      previous = index, index += 1
+    ) {
+      const a = path[index];
+      const b = path[previous];
+      if (!a || !b) continue;
+      if (a.y > y === b.y > y) continue;
+      const crossingX = ((b.x - a.x) * (y - a.y)) / (b.y - a.y || 1e-6) + a.x;
+      if (x < crossingX) inside = !inside;
+    }
+    return inside;
+  };
+
+  const alpha = new Uint8Array(localW * localH);
+  let bMinX = localW;
+  let bMinY = localH;
+  let bMaxX = -1;
+  let bMaxY = -1;
+  for (let ly = 0; ly < localH; ly += 1) {
+    const py = startY + ly + 0.5;
+    const row = ly * localW;
+    for (let lx = 0; lx < localW; lx += 1) {
+      if (!isInside(startX + lx + 0.5, py)) continue;
+      alpha[row + lx] = 255;
+      if (lx < bMinX) bMinX = lx;
+      if (lx > bMaxX) bMaxX = lx;
+      if (ly < bMinY) bMinY = ly;
+      if (ly > bMaxY) bMaxY = ly;
+    }
+  }
+  if (bMaxX < bMinX || bMaxY < bMinY) return null;
+  return {
+    originX: startX,
+    originY: startY,
+    width: localW,
+    height: localH,
+    alpha,
+    bounds: {
+      x: startX + bMinX,
+      y: startY + bMinY,
+      width: bMaxX - bMinX + 1,
+      height: bMaxY - bMinY + 1,
+    },
+  };
+}
+
 export function rasterizePathToLocalAlpha(
   path: SelectionPoint[],
   docWidth: number,
@@ -136,6 +198,10 @@ export function rasterizePathToLocalAlpha(
 
   const fastRect = tryRasterizeIntegerAxisAlignedRect(path, docWidth, docHeight);
   if (fastRect) return fastRect;
+
+  if (typeof OffscreenCanvas === 'undefined') {
+    return rasterizePathToLocalAlphaCpu(path, docWidth, docHeight);
+  }
 
   let minX = Infinity;
   let minY = Infinity;
@@ -218,6 +284,75 @@ export function extractLocalAlphaPatchFromRgba(
       height: bMaxY - bMinY + 1,
     },
   };
+}
+
+function cropPatchToCompactMask(
+  patch: LocalAlphaPatch,
+  docWidth: number,
+  docHeight: number
+): CompactSelectionMask {
+  const sb = patch.bounds;
+  const bw = sb.width;
+  const bh = sb.height;
+  if (
+    patch.originX === sb.x &&
+    patch.originY === sb.y &&
+    patch.width === bw &&
+    patch.height === bh
+  ) {
+    return createCompactSelectionMask(docWidth, docHeight, sb, patch.alpha);
+  }
+  const compactAlpha = new Uint8Array(bw * bh);
+  for (let y = 0; y < bh; y += 1) {
+    const srcStart = (sb.y + y - patch.originY) * patch.width + (sb.x - patch.originX);
+    compactAlpha.set(patch.alpha.subarray(srcStart, srcStart + bw), y * bw);
+  }
+  return createCompactSelectionMask(docWidth, docHeight, sb, compactAlpha);
+}
+
+function tightenLocalAlphaToCompactMask(
+  alpha: Uint8Array,
+  originX: number,
+  originY: number,
+  width: number,
+  height: number,
+  docWidth: number,
+  docHeight: number
+): CompactSelectionMask {
+  let minX = width;
+  let minY = height;
+  let maxX = -1;
+  let maxY = -1;
+  for (let y = 0; y < height; y += 1) {
+    const row = y * width;
+    for (let x = 0; x < width; x += 1) {
+      if ((alpha[row + x] ?? 0) === 0) continue;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+  }
+  if (maxX < minX || maxY < minY) {
+    return createEmptyCompactSelectionMask(docWidth, docHeight);
+  }
+  const outW = maxX - minX + 1;
+  const outH = maxY - minY + 1;
+  const bounds: SelectionBounds = {
+    x: originX + minX,
+    y: originY + minY,
+    width: outW,
+    height: outH,
+  };
+  if (minX === 0 && minY === 0 && outW === width && outH === height) {
+    return createCompactSelectionMask(docWidth, docHeight, bounds, alpha);
+  }
+  const cropped = new Uint8Array(outW * outH);
+  for (let y = 0; y < outH; y += 1) {
+    const srcStart = (minY + y) * width + minX;
+    cropped.set(alpha.subarray(srcStart, srcStart + outW), y * outW);
+  }
+  return createCompactSelectionMask(docWidth, docHeight, bounds, cropped);
 }
 
 function featherLocalAlphaPatch(
@@ -310,53 +445,153 @@ export function traceAlphaPlaneBounded(
   );
 }
 
-function materializeMaskFromAlphaPlane(
-  alpha: Uint8Array,
-  docWidth: number,
-  docHeight: number,
-  bounds: SelectionBounds | null
-): ImageData {
-  // Intentionally touch only pixels inside `bounds` so OS/V8 lazy zero pages
-  // outside `bounds` are never faulted on large canvases.
-  const mask = new ImageData(docWidth, docHeight);
-  if (!bounds) return mask;
-  const startX = bounds.x;
-  const endX = bounds.x + bounds.width;
-  const startY = bounds.y;
-  const endY = bounds.y + bounds.height;
+export function traceCompactMaskContours(compact: CompactSelectionMask): SelectionPoint[][] {
+  const bounds = compact.bounds;
+  if (!bounds || bounds.width <= 0 || bounds.height <= 0) return [];
+  if (compact.isFullCanvasSolid) {
+    const w = compact.docWidth;
+    const h = compact.docHeight;
+    return [
+      [
+        { x: 0, y: 0 },
+        { x: w, y: 0 },
+        { x: w, y: h },
+        { x: 0, y: h },
+        { x: 0, y: 0 },
+      ],
+    ];
+  }
+  const localW = bounds.width;
+  const localH = bounds.height;
+  const localThreshold = new Uint8Array(localW * localH);
+  let hasThresholdPixel = false;
 
-  if (IS_LITTLE_ENDIAN) {
-    const out32 = new Uint32Array(mask.data.buffer);
-    for (let y = startY; y < endY; y += 1) {
-      const rowBase = y * docWidth;
-      for (let x = startX; x < endX; x += 1) {
-        const a = alpha[rowBase + x]!;
-        if (a !== 0) {
-          out32[rowBase + x] = 0x00ffffff | (a << 24);
-        }
+  for (let i = 0; i < compact.alpha.length; i += 1) {
+    if ((compact.alpha[i] ?? 0) > MARCHING_ANTS_ALPHA_THRESHOLD) {
+      localThreshold[i] = 1;
+      hasThresholdPixel = true;
+    }
+  }
+
+  if (!hasThresholdPixel) return [];
+  const localPaths = traceBinaryMaskToPaths(localThreshold, localW, localH);
+  if (bounds.x === 0 && bounds.y === 0) return localPaths;
+  return localPaths.map((contour) =>
+    contour.map((pt) => ({
+      ...pt,
+      x: pt.x + bounds.x,
+      y: pt.y + bounds.y,
+    }))
+  );
+}
+
+function readCompactPixel(compact: CompactSelectionMask, x: number, y: number): number {
+  if (compact.isFullCanvasSolid) return 255;
+  const b = compact.bounds;
+  if (!b) return 0;
+  const lx = x - b.x;
+  const ly = y - b.y;
+  if (lx < 0 || lx >= b.width || ly < 0 || ly >= b.height) return 0;
+  return compact.alpha[ly * b.width + lx] ?? 0;
+}
+
+function applyBooleanPatchToCompact(
+  base: CompactSelectionMask,
+  shapePatch: LocalAlphaPatch | null,
+  mode: Exclude<SelectionMode, 'new'>
+): CompactSelectionMask {
+  const docWidth = base.docWidth;
+  const docHeight = base.docHeight;
+  const baseBounds = base.bounds;
+  const shapeBounds = shapePatch?.bounds ?? null;
+
+  if (mode === 'add') {
+    if (!shapePatch || !shapeBounds) return base;
+    if (!baseBounds) return cropPatchToCompactMask(shapePatch, docWidth, docHeight);
+    if (base.isFullCanvasSolid) return base;
+    const union = unionBounds(baseBounds, shapeBounds);
+    if (!union) return createEmptyCompactSelectionMask(docWidth, docHeight);
+    const out = new Uint8Array(union.width * union.height);
+    for (let y = baseBounds.y; y < baseBounds.y + baseBounds.height; y += 1) {
+      const srcStart = (y - baseBounds.y) * baseBounds.width;
+      const dstStart = (y - union.y) * union.width + (baseBounds.x - union.x);
+      out.set(base.alpha.subarray(srcStart, srcStart + baseBounds.width), dstStart);
+    }
+    for (let y = shapeBounds.y; y < shapeBounds.y + shapeBounds.height; y += 1) {
+      const dstRow = (y - union.y) * union.width - union.x;
+      const patchRow = (y - shapePatch.originY) * shapePatch.width - shapePatch.originX;
+      for (let x = shapeBounds.x; x < shapeBounds.x + shapeBounds.width; x += 1) {
+        const addA = shapePatch.alpha[patchRow + x] ?? 0;
+        if (addA === 0) continue;
+        const next = (out[dstRow + x] ?? 0) + addA;
+        out[dstRow + x] = next > 255 ? 255 : next;
       }
     }
-    return mask;
+    return createCompactSelectionMask(docWidth, docHeight, union, out);
   }
 
-  const out = mask.data;
-  for (let y = startY; y < endY; y += 1) {
-    const rowBase = y * docWidth;
-    for (let x = startX; x < endX; x += 1) {
-      const a = alpha[rowBase + x] ?? 0;
-      if (a === 0) continue;
-      const dst = (rowBase + x) * 4;
-      out[dst] = 255;
-      out[dst + 1] = 255;
-      out[dst + 2] = 255;
-      out[dst + 3] = a;
+  if (mode === 'subtract') {
+    if (!baseBounds || !shapePatch || !shapeBounds) return base;
+    const overlap = intersectBounds(baseBounds, shapeBounds);
+    if (!overlap) return base;
+    const out = new Uint8Array(baseBounds.width * baseBounds.height);
+    if (base.isFullCanvasSolid) {
+      out.fill(255);
+    } else {
+      out.set(base.alpha);
+    }
+    for (let y = overlap.y; y < overlap.y + overlap.height; y += 1) {
+      const dstRow = (y - baseBounds.y) * baseBounds.width - baseBounds.x;
+      const patchRow = (y - shapePatch.originY) * shapePatch.width - shapePatch.originX;
+      for (let x = overlap.x; x < overlap.x + overlap.width; x += 1) {
+        const subA = shapePatch.alpha[patchRow + x] ?? 0;
+        if (subA === 0) continue;
+        const baseA = out[dstRow + x] ?? 0;
+        out[dstRow + x] = baseA > subA ? baseA - subA : 0;
+      }
+    }
+    return tightenLocalAlphaToCompactMask(
+      out,
+      baseBounds.x,
+      baseBounds.y,
+      baseBounds.width,
+      baseBounds.height,
+      docWidth,
+      docHeight
+    );
+  }
+
+  // intersect
+  if (!baseBounds || !shapePatch || !shapeBounds) {
+    return createEmptyCompactSelectionMask(docWidth, docHeight);
+  }
+  const overlap = intersectBounds(baseBounds, shapeBounds);
+  if (!overlap) {
+    return createEmptyCompactSelectionMask(docWidth, docHeight);
+  }
+  const out = new Uint8Array(overlap.width * overlap.height);
+  for (let y = overlap.y; y < overlap.y + overlap.height; y += 1) {
+    const dstRow = (y - overlap.y) * overlap.width - overlap.x;
+    const patchRow = (y - shapePatch.originY) * shapePatch.width - shapePatch.originX;
+    for (let x = overlap.x; x < overlap.x + overlap.width; x += 1) {
+      const baseA = readCompactPixel(base, x, y);
+      const shapeA = shapePatch.alpha[patchRow + x] ?? 0;
+      out[dstRow + x] = baseA < shapeA ? baseA : shapeA;
     }
   }
-  return mask;
+  return tightenLocalAlphaToCompactMask(
+    out,
+    overlap.x,
+    overlap.y,
+    overlap.width,
+    overlap.height,
+    docWidth,
+    docHeight
+  );
 }
 
 export class SelectionMaskWorkerKernel {
-  private mirror: WorkerAlphaMirrorState | null = null;
+  private mirror: WorkerCompactMirrorState | null = null;
   private nextRevision = 1;
 
   getMirrorRevision(): number | null {
@@ -364,20 +599,7 @@ export class SelectionMaskWorkerKernel {
   }
 
   getMirrorBounds(): SelectionBounds | null {
-    return this.mirror?.bounds ? { ...this.mirror.bounds } : null;
-  }
-
-  private ensureMirror(width: number, height: number): WorkerAlphaMirrorState {
-    if (!this.mirror || this.mirror.width !== width || this.mirror.height !== height) {
-      this.mirror = {
-        width,
-        height,
-        alpha: new Uint8Array(width * height),
-        bounds: null,
-        revision: 0,
-      };
-    }
-    return this.mirror;
+    return this.mirror?.compact.bounds ? { ...this.mirror.compact.bounds } : null;
   }
 
   private allocateRevision(): number {
@@ -386,49 +608,18 @@ export class SelectionMaskWorkerKernel {
     return rev;
   }
 
+  seedMirrorFromCompactMask(compact: CompactSelectionMask): number {
+    const rev = this.allocateRevision();
+    this.mirror = {
+      compact,
+      revision: rev,
+    };
+    return rev;
+  }
+
   seedMirrorFromImageData(mask: ImageData, hintBounds?: SelectionBounds | null): number {
-    const mirror = this.ensureMirror(mask.width, mask.height);
-    clearAlphaBounds(mirror.alpha, mirror.width, mirror.bounds);
-
-    const scanBounds = hintBounds
-      ? clampSelectionBoundsToMask(hintBounds, mask.width, mask.height, 0)
-      : { x: 0, y: 0, width: mask.width, height: mask.height };
-
-    if (!scanBounds) {
-      mirror.bounds = null;
-      mirror.revision = this.allocateRevision();
-      return mirror.revision;
-    }
-
-    let minX = mask.width;
-    let minY = mask.height;
-    let maxX = -1;
-    let maxY = -1;
-    const src = mask.data;
-    const startX = scanBounds.x;
-    const endX = scanBounds.x + scanBounds.width;
-    const startY = scanBounds.y;
-    const endY = scanBounds.y + scanBounds.height;
-
-    for (let y = startY; y < endY; y += 1) {
-      const rowBase = y * mask.width;
-      for (let x = startX; x < endX; x += 1) {
-        const a = src[(rowBase + x) * 4 + 3] ?? 0;
-        if (a === 0) continue;
-        mirror.alpha[rowBase + x] = a;
-        if (x < minX) minX = x;
-        if (x > maxX) maxX = x;
-        if (y < minY) minY = y;
-        if (y > maxY) maxY = y;
-      }
-    }
-
-    mirror.bounds =
-      maxX < minX || maxY < minY
-        ? null
-        : { x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1 };
-    mirror.revision = this.allocateRevision();
-    return mirror.revision;
+    const compact = buildCompactSelectionMaskFromImageData(mask, hintBounds);
+    return this.seedMirrorFromCompactMask(compact);
   }
 
   commitShape(args: {
@@ -436,6 +627,7 @@ export class SelectionMaskWorkerKernel {
     mode: SelectionMode;
     featherRadiusPx: number;
     baseMask: ImageData | null;
+    baseCompactMask?: CompactSelectionMask | null;
     baseBounds: SelectionBounds | null;
     baseRevision?: number | null;
     skipPathTrace?: boolean;
@@ -446,6 +638,7 @@ export class SelectionMaskWorkerKernel {
       mode,
       featherRadiusPx,
       baseMask,
+      baseCompactMask = null,
       baseBounds,
       baseRevision,
       skipPathTrace,
@@ -453,7 +646,6 @@ export class SelectionMaskWorkerKernel {
       documentHeight,
     } = args;
 
-    const mirror = this.ensureMirror(documentWidth, documentHeight);
     const shapePatch =
       args.shapePatch && featherRadiusPx > 0
         ? featherLocalAlphaPatch(args.shapePatch, documentWidth, documentHeight, featherRadiusPx)
@@ -462,232 +654,136 @@ export class SelectionMaskWorkerKernel {
     const hasMirrorHit =
       mode !== 'new' &&
       baseMask === null &&
+      baseCompactMask === null &&
       typeof baseRevision === 'number' &&
-      mirror.revision === baseRevision;
+      this.mirror !== null &&
+      this.mirror.revision === baseRevision &&
+      this.mirror.compact.docWidth === documentWidth &&
+      this.mirror.compact.docHeight === documentHeight;
 
     const effectiveMode: SelectionMode =
-      mode === 'new' || (!hasMirrorHit && baseMask === null) ? 'new' : mode;
+      mode === 'new' || (!hasMirrorHit && baseMask === null && baseCompactMask === null)
+        ? 'new'
+        : mode;
 
+    let nextCompact: CompactSelectionMask;
     if (effectiveMode === 'new') {
-      clearAlphaBounds(mirror.alpha, documentWidth, mirror.bounds);
-      if (shapePatch) {
-        const sb = shapePatch.bounds;
-        for (let y = sb.y; y < sb.y + sb.height; y += 1) {
-          const srcStart =
-            (y - shapePatch.originY) * shapePatch.width + (sb.x - shapePatch.originX);
-          const dstStart = y * documentWidth + sb.x;
-          mirror.alpha.set(shapePatch.alpha.subarray(srcStart, srcStart + sb.width), dstStart);
-        }
-        mirror.bounds = { ...sb };
-      } else {
-        mirror.bounds = null;
-      }
+      nextCompact = shapePatch
+        ? cropPatchToCompactMask(shapePatch, documentWidth, documentHeight)
+        : createEmptyCompactSelectionMask(documentWidth, documentHeight);
     } else {
-      if (!hasMirrorHit && baseMask) {
-        this.seedMirrorFromImageData(baseMask, baseBounds);
+      let baseCompact: CompactSelectionMask;
+      if (hasMirrorHit && this.mirror) {
+        baseCompact = this.mirror.compact;
+      } else if (baseCompactMask) {
+        baseCompact = baseCompactMask;
+      } else {
+        baseCompact = buildCompactSelectionMaskFromImageData(baseMask!, baseBounds);
       }
-      this.applyBooleanPatchToMirror(mirror, shapePatch, effectiveMode);
+      nextCompact = applyBooleanPatchToCompact(baseCompact, shapePatch, effectiveMode);
     }
 
-    mirror.revision = this.allocateRevision();
-    return this.buildKernelResult(mirror, Boolean(skipPathTrace));
+    const revision = this.seedMirrorFromCompactMask(nextCompact);
+    return this.buildKernelResult(nextCompact, revision, Boolean(skipPathTrace));
   }
 
   featherCurrent(args: {
     sourceMask: ImageData | null;
+    sourceCompactMask?: CompactSelectionMask | null;
     sourceBounds: SelectionBounds;
     sourceRevision?: number | null;
     radiusPx: number;
     documentWidth: number;
     documentHeight: number;
   }): SelectionMaskKernelResult {
-    const { sourceMask, sourceBounds, sourceRevision, radiusPx, documentWidth, documentHeight } =
-      args;
-    const mirror = this.ensureMirror(documentWidth, documentHeight);
+    const {
+      sourceMask,
+      sourceCompactMask = null,
+      sourceBounds,
+      sourceRevision,
+      radiusPx,
+      documentWidth,
+      documentHeight,
+    } = args;
+
     const hasMirrorHit =
       sourceMask === null &&
+      sourceCompactMask === null &&
       typeof sourceRevision === 'number' &&
-      mirror.revision === sourceRevision;
+      this.mirror !== null &&
+      this.mirror.revision === sourceRevision &&
+      this.mirror.compact.docWidth === documentWidth &&
+      this.mirror.compact.docHeight === documentHeight;
 
-    if (!hasMirrorHit && sourceMask) {
-      this.seedMirrorFromImageData(sourceMask, sourceBounds);
+    let baseCompact: CompactSelectionMask;
+    if (hasMirrorHit && this.mirror) {
+      baseCompact = this.mirror.compact;
+    } else if (sourceCompactMask) {
+      baseCompact = sourceCompactMask;
+    } else if (sourceMask) {
+      baseCompact = buildCompactSelectionMaskFromImageData(sourceMask, sourceBounds);
+    } else {
+      baseCompact = createEmptyCompactSelectionMask(documentWidth, documentHeight);
     }
 
     const padding = getSelectionFeatherSupportPadding(radiusPx);
+    let nextCompact = baseCompact;
     if (padding > 0) {
       const roi = clampSelectionBoundsToMask(sourceBounds, documentWidth, documentHeight, padding);
       if (!roi) {
-        clearAlphaBounds(mirror.alpha, documentWidth, mirror.bounds);
-        mirror.bounds = null;
+        nextCompact = createEmptyCompactSelectionMask(documentWidth, documentHeight);
       } else {
         const input = new Uint8ClampedArray(roi.width * roi.height);
-        for (let y = 0; y < roi.height; y += 1) {
-          const srcStart = (roi.y + y) * documentWidth + roi.x;
-          input.set(mirror.alpha.subarray(srcStart, srcStart + roi.width), y * roi.width);
-        }
-        const blurred = blurAlphaChannelRoi(input, roi.width, roi.height, radiusPx);
-        clearAlphaBounds(mirror.alpha, documentWidth, mirror.bounds);
-        let minX = documentWidth;
-        let minY = documentHeight;
-        let maxX = -1;
-        let maxY = -1;
-        for (let y = 0; y < roi.height; y += 1) {
-          const dstRow = (roi.y + y) * documentWidth + roi.x;
-          const srcRow = y * roi.width;
-          for (let x = 0; x < roi.width; x += 1) {
-            const a = blurred[srcRow + x] ?? 0;
-            if (a === 0) continue;
-            mirror.alpha[dstRow + x] = a;
-            const dx = roi.x + x;
-            const dy = roi.y + y;
-            if (dx < minX) minX = dx;
-            if (dx > maxX) maxX = dx;
-            if (dy < minY) minY = dy;
-            if (dy > maxY) maxY = dy;
+        if (baseCompact.isFullCanvasSolid) {
+          input.fill(255);
+        } else if (baseCompact.bounds) {
+          const cb = baseCompact.bounds;
+          const copyLeft = Math.max(roi.x, cb.x);
+          const copyTop = Math.max(roi.y, cb.y);
+          const copyRight = Math.min(roi.x + roi.width, cb.x + cb.width);
+          const copyBottom = Math.min(roi.y + roi.height, cb.y + cb.height);
+          const copyW = copyRight - copyLeft;
+          if (copyW > 0 && copyBottom > copyTop) {
+            for (let y = copyTop; y < copyBottom; y += 1) {
+              const srcStart = (y - cb.y) * cb.width + (copyLeft - cb.x);
+              const dstStart = (y - roi.y) * roi.width + (copyLeft - roi.x);
+              input.set(baseCompact.alpha.subarray(srcStart, srcStart + copyW), dstStart);
+            }
           }
         }
-        mirror.bounds =
-          maxX < minX || maxY < minY
-            ? null
-            : { x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1 };
+        const blurred = blurAlphaChannelRoi(input, roi.width, roi.height, radiusPx);
+        const blurredU8 = new Uint8Array(blurred.buffer, blurred.byteOffset, blurred.byteLength);
+        nextCompact = tightenLocalAlphaToCompactMask(
+          blurredU8,
+          roi.x,
+          roi.y,
+          roi.width,
+          roi.height,
+          documentWidth,
+          documentHeight
+        );
       }
     }
 
-    mirror.revision = this.allocateRevision();
-    return this.buildKernelResult(mirror, false);
-  }
-
-  private applyBooleanPatchToMirror(
-    mirror: WorkerAlphaMirrorState,
-    shapePatch: LocalAlphaPatch | null,
-    mode: Exclude<SelectionMode, 'new'>
-  ): void {
-    const docWidth = mirror.width;
-    const baseBounds = mirror.bounds;
-    const shapeBounds = shapePatch?.bounds ?? null;
-
-    if (mode === 'add') {
-      if (!shapePatch || !shapeBounds) return;
-      for (let y = shapeBounds.y; y < shapeBounds.y + shapeBounds.height; y += 1) {
-        const docRow = y * docWidth;
-        const patchRow = (y - shapePatch.originY) * shapePatch.width - shapePatch.originX;
-        for (let x = shapeBounds.x; x < shapeBounds.x + shapeBounds.width; x += 1) {
-          const addA = shapePatch.alpha[patchRow + x] ?? 0;
-          if (addA === 0) continue;
-          const next = (mirror.alpha[docRow + x] ?? 0) + addA;
-          mirror.alpha[docRow + x] = next > 255 ? 255 : next;
-        }
-      }
-      mirror.bounds = unionBounds(baseBounds, shapeBounds);
-      return;
-    }
-
-    if (mode === 'subtract') {
-      if (!baseBounds || !shapePatch || !shapeBounds) return;
-      const overlap = intersectBounds(baseBounds, shapeBounds);
-      if (!overlap) return;
-      for (let y = overlap.y; y < overlap.y + overlap.height; y += 1) {
-        const docRow = y * docWidth;
-        const patchRow = (y - shapePatch.originY) * shapePatch.width - shapePatch.originX;
-        for (let x = overlap.x; x < overlap.x + overlap.width; x += 1) {
-          const subA = shapePatch.alpha[patchRow + x] ?? 0;
-          if (subA === 0) continue;
-          const baseA = mirror.alpha[docRow + x] ?? 0;
-          mirror.alpha[docRow + x] = baseA > subA ? baseA - subA : 0;
-        }
-      }
-      mirror.bounds = this.tightenBounds(mirror.alpha, docWidth, baseBounds);
-      return;
-    }
-
-    // intersect
-    if (!baseBounds) return;
-    const overlap = intersectBounds(baseBounds, shapeBounds);
-    if (!overlap || !shapePatch) {
-      clearAlphaBounds(mirror.alpha, docWidth, baseBounds);
-      mirror.bounds = null;
-      return;
-    }
-
-    // Clear base pixels outside overlap, and intersect inside overlap.
-    const baseRight = baseBounds.x + baseBounds.width;
-    const baseBottom = baseBounds.y + baseBounds.height;
-    const overlapRight = overlap.x + overlap.width;
-    const overlapBottom = overlap.y + overlap.height;
-    for (let y = baseBounds.y; y < baseBottom; y += 1) {
-      const docRow = y * docWidth;
-      if (y < overlap.y || y >= overlapBottom) {
-        mirror.alpha.fill(0, docRow + baseBounds.x, docRow + baseRight);
-        continue;
-      }
-      if (overlap.x > baseBounds.x) {
-        mirror.alpha.fill(0, docRow + baseBounds.x, docRow + overlap.x);
-      }
-      if (overlapRight < baseRight) {
-        mirror.alpha.fill(0, docRow + overlapRight, docRow + baseRight);
-      }
-      const patchRow = (y - shapePatch.originY) * shapePatch.width - shapePatch.originX;
-      for (let x = overlap.x; x < overlapRight; x += 1) {
-        const baseA = mirror.alpha[docRow + x] ?? 0;
-        const shapeA = shapePatch.alpha[patchRow + x] ?? 0;
-        mirror.alpha[docRow + x] = baseA < shapeA ? baseA : shapeA;
-      }
-    }
-    mirror.bounds = this.tightenBounds(mirror.alpha, docWidth, overlap);
-  }
-
-  private tightenBounds(
-    alpha: Uint8Array,
-    docWidth: number,
-    searchBounds: SelectionBounds
-  ): SelectionBounds | null {
-    let minX = searchBounds.x + searchBounds.width;
-    let minY = searchBounds.y + searchBounds.height;
-    let maxX = -1;
-    let maxY = -1;
-    const endX = searchBounds.x + searchBounds.width;
-    const endY = searchBounds.y + searchBounds.height;
-
-    for (let y = searchBounds.y; y < endY; y += 1) {
-      const docRow = y * docWidth;
-      for (let x = searchBounds.x; x < endX; x += 1) {
-        if ((alpha[docRow + x] ?? 0) === 0) continue;
-        if (x < minX) minX = x;
-        if (x > maxX) maxX = x;
-        if (y < minY) minY = y;
-        if (y > maxY) maxY = y;
-      }
-    }
-    if (maxX < minX || maxY < minY) return null;
-    return { x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1 };
+    const revision = this.seedMirrorFromCompactMask(nextCompact);
+    return this.buildKernelResult(nextCompact, revision, false);
   }
 
   private buildKernelResult(
-    mirror: WorkerAlphaMirrorState,
+    compact: CompactSelectionMask,
+    revision: number,
     skipPathTrace: boolean
   ): SelectionMaskKernelResult {
-    const mask = materializeMaskFromAlphaPlane(
-      mirror.alpha,
-      mirror.width,
-      mirror.height,
-      mirror.bounds
-    );
-    const gpuMaskR8 = buildSelectionGpuR8FromAlphaPlane(
-      mirror.alpha,
-      mirror.width,
-      mirror.height,
-      mirror.bounds
-    );
-    const path =
-      skipPathTrace || !mirror.bounds
-        ? []
-        : traceAlphaPlaneBounded(mirror.alpha, mirror.width, mirror.bounds);
+    const mask = createLazySelectionImageData(compact);
+    const gpuMaskR8 = buildSelectionGpuR8FromCompactMask(compact);
+    const path = skipPathTrace || !compact.bounds ? [] : traceCompactMaskContours(compact);
     return {
       mask,
-      bounds: mirror.bounds ? { ...mirror.bounds } : null,
+      compactMask: compact,
+      bounds: compact.bounds ? { ...compact.bounds } : null,
       path,
       gpuMaskR8,
-      mirrorRevision: mirror.revision,
+      mirrorRevision: revision,
     };
   }
 }

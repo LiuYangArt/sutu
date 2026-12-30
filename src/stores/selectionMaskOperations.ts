@@ -1,17 +1,24 @@
 import type { SelectionBounds, SelectionMode, SelectionPoint } from './selection';
-import { analyzeLayerAlphaMask, combineMasks } from '@/utils/selectionAlgorithms';
+import { analyzeLayerAlphaMask } from '@/utils/selectionAlgorithms';
 import { generateMarchingAntsOutline, type MarchingAntsOutline } from '@/utils/marchingAntsLod';
-import { featherSelectionMask } from '@/utils/selectionFeather';
-import { pathToMask, resolveSelectionGeometryFromMask } from './selectionGeometry';
 import {
-  buildSelectionGpuR8FromImageData,
-  type SelectionGpuR8Upload,
-} from './selectionGpuMaskPayload';
+  buildCompactSelectionMaskFromImageData,
+  buildSelectionGpuR8FromCompactMask,
+  createLazySelectionImageData,
+  getCompactSelectionMaskFromImageData,
+  type CompactSelectionMask,
+} from './compactSelectionMask';
+import type { SelectionGpuR8Upload } from './selectionGpuMaskPayload';
 import {
   isSelectionMaskOperationCancelled,
   PersistentSelectionMaskWorkerClient,
   SelectionMaskOperationCancelledError,
 } from './selectionMaskWorkerClient';
+import {
+  rasterizePathToLocalAlpha,
+  rasterizePathToLocalAlphaCpu,
+  SelectionMaskWorkerKernel,
+} from '@/workers/selectionMaskWorkerKernel';
 
 export { isSelectionMaskOperationCancelled, SelectionMaskOperationCancelledError };
 
@@ -48,6 +55,7 @@ export type SelectionMaskOperation =
 
 export type SelectionMaskOperationResult = {
   mask: ImageData;
+  compactMask?: CompactSelectionMask | null;
   hasSelection: boolean;
   path: SelectionPoint[][];
   bounds: SelectionBounds | null;
@@ -100,52 +108,6 @@ export function translateSelectionMask(
   return result;
 }
 
-function rasterizePathWithoutCanvas(
-  path: SelectionPoint[],
-  width: number,
-  height: number
-): ImageData {
-  const mask = new ImageData(width, height);
-  if (path.length < 3) return mask;
-  let minX = width;
-  let minY = height;
-  let maxX = 0;
-  let maxY = 0;
-  for (const point of path) {
-    minX = Math.min(minX, Math.floor(point.x));
-    minY = Math.min(minY, Math.floor(point.y));
-    maxX = Math.max(maxX, Math.ceil(point.x));
-    maxY = Math.max(maxY, Math.ceil(point.y));
-  }
-  const isInside = (x: number, y: number): boolean => {
-    let inside = false;
-    for (
-      let index = 0, previous = path.length - 1;
-      index < path.length;
-      previous = index, index += 1
-    ) {
-      const a = path[index];
-      const b = path[previous];
-      if (!a || !b) continue;
-      if (a.y > y === b.y > y) continue;
-      const crossingX = ((b.x - a.x) * (y - a.y)) / (b.y - a.y || 1e-6) + a.x;
-      if (x < crossingX) inside = !inside;
-    }
-    return inside;
-  };
-  for (let y = Math.max(0, minY); y < Math.min(height, maxY); y += 1) {
-    for (let x = Math.max(0, minX); x < Math.min(width, maxX); x += 1) {
-      if (!isInside(x + 0.5, y + 0.5)) continue;
-      const target = (y * width + x) * 4;
-      mask.data[target] = 255;
-      mask.data[target + 1] = 255;
-      mask.data[target + 2] = 255;
-      mask.data[target + 3] = 255;
-    }
-  }
-  return mask;
-}
-
 function assertLayerAlphaSourceSize(
   operation: Extract<SelectionMaskOperation, { kind: 'replace-from-layer-alpha' }>,
   source: { width: number; height: number }
@@ -173,6 +135,8 @@ function runOutlineLocally(mask: ImageData): {
   };
 }
 
+const localFallbackKernel = new SelectionMaskWorkerKernel();
+
 function runOperationLocally(operation: SelectionMaskOperation): SelectionMaskOperationResult {
   if (operation.kind === 'outline-from-mask') {
     const { hasSelection, bounds, outline } = runOutlineLocally(operation.source);
@@ -185,53 +149,80 @@ function runOperationLocally(operation: SelectionMaskOperation): SelectionMaskOp
     };
   }
 
-  let mask: ImageData;
   if (operation.kind === 'commit-shape') {
-    const shapeMask =
+    const shapePatch =
       import.meta.env.MODE === 'test'
-        ? rasterizePathWithoutCanvas(
+        ? rasterizePathToLocalAlphaCpu(
             operation.path,
             operation.documentWidth,
             operation.documentHeight
           )
-        : pathToMask(operation.path, operation.documentWidth, operation.documentHeight);
-    const shapeGeometry = resolveSelectionGeometryFromMask(shapeMask);
-    const featheredShape =
-      operation.featherRadiusPx > 0 && shapeGeometry.bounds
-        ? featherSelectionMask(shapeMask, shapeGeometry.bounds, operation.featherRadiusPx)
-        : shapeMask;
-    mask =
+        : rasterizePathToLocalAlpha(
+            operation.path,
+            operation.documentWidth,
+            operation.documentHeight
+          );
+    const baseCompact =
       operation.mode === 'new' || !operation.baseMask
-        ? featheredShape
-        : combineMasks(operation.baseMask, featheredShape, operation.mode);
-  } else if (operation.kind === 'feather-current') {
-    mask = featherSelectionMask(operation.sourceMask, operation.sourceBounds, operation.radiusPx);
-  } else {
-    assertLayerAlphaSourceSize(operation, operation.source);
-    mask = operation.source;
-    const analysis = analyzeLayerAlphaMask(mask, { normalize: true });
-    const outline =
-      analysis.bounds && analysis.thresholdPixelCount > 0
-        ? generateMarchingAntsOutline(analysis.threshold, mask.width, analysis.bounds)
-        : null;
+        ? null
+        : getCompactSelectionMaskFromImageData(operation.baseMask);
+    const result = localFallbackKernel.commitShape({
+      shapePatch,
+      mode: operation.mode,
+      featherRadiusPx: operation.featherRadiusPx,
+      baseMask: baseCompact ? null : operation.baseMask,
+      baseCompactMask: baseCompact,
+      baseBounds: operation.baseBounds,
+      skipPathTrace: operation.skipPathTrace,
+      documentWidth: operation.documentWidth,
+      documentHeight: operation.documentHeight,
+    });
     return {
-      mask,
-      hasSelection: analysis.bounds !== null,
-      path: [],
-      bounds: analysis.bounds,
-      gpuMaskR8: buildSelectionGpuR8FromImageData(mask, analysis.bounds),
-      outlineReady: Promise.resolve(outline),
+      mask: result.mask,
+      compactMask: result.compactMask,
+      hasSelection: result.bounds !== null,
+      path: operation.skipPathTrace ? [] : result.path,
+      bounds: result.bounds,
+      gpuMaskR8: result.gpuMaskR8,
     };
   }
 
-  const geometry = resolveSelectionGeometryFromMask(mask);
+  if (operation.kind === 'feather-current') {
+    const sourceCompact = getCompactSelectionMaskFromImageData(operation.sourceMask);
+    const result = localFallbackKernel.featherCurrent({
+      sourceMask: sourceCompact ? null : operation.sourceMask,
+      sourceCompactMask: sourceCompact,
+      sourceBounds: operation.sourceBounds,
+      radiusPx: operation.radiusPx,
+      documentWidth: operation.sourceMask.width,
+      documentHeight: operation.sourceMask.height,
+    });
+    return {
+      mask: result.mask,
+      compactMask: result.compactMask,
+      hasSelection: result.bounds !== null,
+      path: result.path,
+      bounds: result.bounds,
+      gpuMaskR8: result.gpuMaskR8,
+    };
+  }
+
+  assertLayerAlphaSourceSize(operation, operation.source);
+  const mask = operation.source;
+  const analysis = analyzeLayerAlphaMask(mask, { normalize: true });
+  const compactMask = buildCompactSelectionMaskFromImageData(mask, analysis.bounds);
+  const outline =
+    analysis.bounds && analysis.thresholdPixelCount > 0
+      ? generateMarchingAntsOutline(analysis.threshold, mask.width, analysis.bounds)
+      : null;
   return {
-    mask,
-    hasSelection: geometry.hasSelection,
-    path:
-      operation.kind === 'commit-shape' && operation.skipPathTrace ? [] : geometry.selectionPath,
-    bounds: geometry.bounds,
-    gpuMaskR8: buildSelectionGpuR8FromImageData(mask, geometry.bounds),
+    mask: createLazySelectionImageData(compactMask),
+    compactMask,
+    hasSelection: analysis.bounds !== null,
+    path: [],
+    bounds: analysis.bounds,
+    gpuMaskR8: buildSelectionGpuR8FromCompactMask(compactMask),
+    outlineReady: Promise.resolve(outline),
   };
 }
 

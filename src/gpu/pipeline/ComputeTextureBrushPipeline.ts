@@ -24,10 +24,17 @@ import {
   COMPUTE_BRUSH_UNIFORM_BUFFER_SIZE,
   createDefaultBrushLinearSampler,
   createSolidTexture1x1,
+  encodeCopySparseWorkTileBack,
+  ensureComputeUniformBufferSlots,
   shouldLogBrushUploadDebug,
   writeBrushComputeUniformData,
+  type SparseTileComputeDispatchItem,
 } from './computeBrushUniforms';
-import { buildComputeDispatchChunks, ComputeDabTileBinningContext } from './computeDabTileBinning';
+import {
+  buildComputeDispatchChunks,
+  ComputeDabTileBinningContext,
+  type PreparedTileBinning,
+} from './computeDabTileBinning';
 import {
   computeTextureDabsPreciseBbox,
   packTextureDabDataInto,
@@ -54,6 +61,7 @@ export class ComputeTextureBrushPipeline {
   private dummyPatternTexture: GPUTexture;
   private dummyNoiseTexture: GPUTexture;
   private uniformStride: number;
+  private uniformSlots: number = COMPUTE_BRUSH_MAX_TILES_PER_BATCH;
   private dabStride: number;
 
   private uniformScratch: ArrayBuffer;
@@ -245,12 +253,31 @@ export class ComputeTextureBrushPipeline {
     this.cachedBindGroups.clear();
   }
 
-  dispatch(
+  private ensureUniformSlotCapacity(requiredSlots: number): void {
+    const grown = ensureComputeUniformBufferSlots({
+      device: this.device,
+      label: 'Compute Texture Brush Uniforms',
+      stride: this.uniformStride,
+      currentSlots: this.uniformSlots,
+      requiredSlots,
+      currentBuffer: this.uniformBuffer,
+    });
+    if (!grown) return;
+    this.uniformBuffer = grown.buffer;
+    this.uniformSlots = grown.slots;
+    this.uniformScratch = grown.scratch;
+    this.uniformScratchView = grown.scratchView;
+    this.cachedBindGroups.clear();
+  }
+
+  dispatchSparseTiles(
     encoder: GPUCommandEncoder,
-    inputTexture: GPUTexture,
-    outputTexture: GPUTexture,
     brushTexture: GPUBrushTexture,
     dabs: TextureDabInstanceData[],
+    resolveTiles: (
+      batchBbox: BoundingBox,
+      binning: PreparedTileBinning
+    ) => readonly SparseTileComputeDispatchItem[],
     patternTexture: GPUTexture | null = null,
     patternSettings: GPUPatternSettings | null = null,
     noiseTexture: GPUTexture | null = null,
@@ -258,15 +285,10 @@ export class ComputeTextureBrushPipeline {
     noiseStrength: number = 1.0,
     noiseScale: number = 100,
     noiseSizeJitter: number = 0,
-    noiseDensityJitter: number = 0
+    noiseDensityJitter: number = 0,
+    alignBinOriginToTileGrid: boolean = true
   ): boolean {
     if (dabs.length === 0) return true;
-
-    const usePattern =
-      patternTexture !== null && patternSettings !== null && patternSettings.patternId !== null;
-    const activePatternTexture = usePattern ? patternTexture! : this.dummyPatternTexture;
-    const activeNoiseTexture = noiseTexture ?? this.dummyNoiseTexture;
-
     if (dabs.length > COMPUTE_BRUSH_MAX_DABS_PER_BATCH) {
       if (shouldLogBrushUploadDebug()) {
         console.warn('[ComputeTextureBrushPipeline] Too many dabs for single dispatch', {
@@ -278,37 +300,10 @@ export class ComputeTextureBrushPipeline {
     }
 
     const bbox = computeTextureDabsPreciseBbox(dabs, this.canvasWidth, this.canvasHeight, 4, 0);
-    if (bbox.width <= 0 || bbox.height <= 0) {
-      return true;
-    }
-
-    const tiles = buildComputeDispatchChunks(bbox);
-    if (tiles.length === 0) return true;
-
-    if (tiles.length > COMPUTE_BRUSH_MAX_TILES_PER_BATCH) {
-      if (shouldLogBrushUploadDebug()) {
-        console.warn('[ComputeTextureBrushPipeline] Too many tiles for fixed uniform buffer', {
-          tiles: tiles.length,
-          max: COMPUTE_BRUSH_MAX_TILES_PER_BATCH,
-          bbox,
-        });
-      }
-      return false;
-    }
-
-    packTextureDabDataInto(dabs, this.dabScratchView, 0, 0);
-    safeWriteBuffer({
-      device: this.device,
-      dstBuffer: this.dabBuffer,
-      dstOffset: 0,
-      src: this.dabScratch,
-      srcOffset: 0,
-      size: dabs.length * TEXTURE_DAB_DATA_SIZE,
-      label: 'ComputeTextureBrush dab upload',
-    });
+    if (bbox.width <= 0 || bbox.height <= 0) return true;
 
     const binning = this.tileBinningEnabled
-      ? this.tileBinning.prepareForTextureDabs(bbox, dabs, 0)
+      ? this.tileBinning.prepareForTextureDabs(bbox, dabs, 0, alignBinOriginToTileGrid)
       : {
           enabled: false,
           binOriginX: bbox.x,
@@ -321,9 +316,30 @@ export class ComputeTextureBrushPipeline {
       this.cachedBindGroups.clear();
     }
 
-    for (let t = 0; t < tiles.length; t += 1) {
-      writeBrushComputeUniformData(this.uniformScratchView, t * this.uniformStride, {
-        bbox: tiles[t]!,
+    const items = resolveTiles(bbox, binning);
+    if (items.length === 0) return true;
+
+    this.ensureUniformSlotCapacity(items.length);
+    const usePattern =
+      patternTexture !== null && patternSettings !== null && patternSettings.patternId !== null;
+    const activePatternTexture = usePattern ? patternTexture! : this.dummyPatternTexture;
+    const activeNoiseTexture = noiseTexture ?? this.dummyNoiseTexture;
+
+    packTextureDabDataInto(dabs, this.dabScratchView, 0, 0);
+    safeWriteBuffer({
+      device: this.device,
+      dstBuffer: this.dabBuffer,
+      dstOffset: 0,
+      src: this.dabScratch,
+      srcOffset: 0,
+      size: dabs.length * TEXTURE_DAB_DATA_SIZE,
+      label: 'ComputeTextureBrush dab upload',
+    });
+
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i]!;
+      writeBrushComputeUniformData(this.uniformScratchView, i * this.uniformStride, {
+        bbox: item.bbox,
         canvasWidth: this.canvasWidth,
         canvasHeight: this.canvasHeight,
         dabCount: dabs.length,
@@ -339,6 +355,8 @@ export class ComputeTextureBrushPipeline {
         binOriginY: binning.binOriginY,
         binGridCols: binning.gridCols,
         binningEnabled: binning.enabled,
+        texOriginX: item.texOriginX,
+        texOriginY: item.texOriginY,
       });
     }
 
@@ -348,28 +366,281 @@ export class ComputeTextureBrushPipeline {
       dstOffset: 0,
       src: this.uniformScratch,
       srcOffset: 0,
-      size: tiles.length * this.uniformStride,
+      size: items.length * this.uniformStride,
       label: 'ComputeTextureBrush uniform upload',
     });
 
-    const bindGroup = this.getOrCreateBindGroup(
-      inputTexture,
-      outputTexture,
-      brushTexture,
-      activePatternTexture,
-      activeNoiseTexture
+    this.encodeSparseItemsPass(
+      encoder,
+      this.pipeline,
+      'Compute Texture Brush Pass',
+      items,
+      (item) =>
+        this.getOrCreateBindGroup(
+          item.inputTexture,
+          item.outputTexture,
+          brushTexture,
+          activePatternTexture,
+          activeNoiseTexture,
+          item.inputView,
+          item.outputView
+        )
     );
-    const pass = encoder.beginComputePass({ label: 'Compute Texture Brush Pass' });
-    pass.setPipeline(this.pipeline);
+    return true;
+  }
 
-    for (let t = 0; t < tiles.length; t += 1) {
-      const tile = tiles[t]!;
-      pass.setBindGroup(0, bindGroup, [t * this.uniformStride, 0]);
-      pass.dispatchWorkgroups(Math.ceil(tile.width / 8), Math.ceil(tile.height / 8));
+  private encodeSparseItemsPass(
+    encoder: GPUCommandEncoder,
+    pipeline: GPUComputePipeline,
+    label: string,
+    items: readonly SparseTileComputeDispatchItem[],
+    getBindGroup: (item: SparseTileComputeDispatchItem) => GPUBindGroup
+  ): void {
+    const anyCopyBack = items.some((item) => item.copyBackToInput);
+    if (!anyCopyBack) {
+      const pass = encoder.beginComputePass({ label });
+      pass.setPipeline(pipeline);
+      for (let i = 0; i < items.length; i += 1) {
+        const item = items[i]!;
+        pass.setBindGroup(0, getBindGroup(item), [i * this.uniformStride, 0]);
+        pass.dispatchWorkgroups(Math.ceil(item.bbox.width / 8), Math.ceil(item.bbox.height / 8));
+      }
+      pass.end();
+      return;
     }
 
-    pass.end();
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i]!;
+      const pass = encoder.beginComputePass({ label });
+      pass.setPipeline(pipeline);
+      pass.setBindGroup(0, getBindGroup(item), [i * this.uniformStride, 0]);
+      pass.dispatchWorkgroups(Math.ceil(item.bbox.width / 8), Math.ceil(item.bbox.height / 8));
+      pass.end();
+      encodeCopySparseWorkTileBack(encoder, item);
+    }
+  }
+
+  dispatchProjectiveSparseTiles(
+    encoder: GPUCommandEncoder,
+    brushTexture: GPUBrushTexture,
+    dabs: TextureDabInstanceData[],
+    projectionContext: SkysphereStrokeProjectionContext,
+    resolveTiles: (batchBbox: BoundingBox) => readonly SparseTileComputeDispatchItem[],
+    patternTexture: GPUTexture | null = null,
+    patternSettings: GPUPatternSettings | null = null,
+    noiseTexture: GPUTexture | null = null,
+    noiseEnabled: boolean = false,
+    noiseStrength: number = 1.0,
+    noiseScale: number = 100,
+    noiseSizeJitter: number = 0,
+    noiseDensityJitter: number = 0
+  ): boolean {
+    if (dabs.length === 0) return true;
+    if (dabs.length > COMPUTE_BRUSH_MAX_DABS_PER_BATCH) return false;
+
+    const context = normalizeSkysphereProjectionContext(
+      projectionContext,
+      this.canvasWidth,
+      this.canvasHeight
+    );
+    const bbox = computeSkysphereProjectiveTextureBoundingBox(
+      dabs,
+      context,
+      this.canvasWidth,
+      this.canvasHeight,
+      context.documentWidth > 0 ? this.canvasWidth / context.documentWidth : 1
+    );
+    if (bbox.width <= 0 || bbox.height <= 0) return true;
+
+    const items = resolveTiles(bbox);
+    if (items.length === 0) return true;
+
+    this.ensureUniformSlotCapacity(items.length);
+    const usePattern =
+      patternTexture !== null && patternSettings !== null && patternSettings.patternId !== null;
+    const activePatternTexture = usePattern ? patternTexture! : this.dummyPatternTexture;
+    const activeNoiseTexture = noiseTexture ?? this.dummyNoiseTexture;
+
+    packTextureDabDataInto(dabs, this.dabScratchView, 0, 0);
+    safeWriteBuffer({
+      device: this.device,
+      dstBuffer: this.dabBuffer,
+      dstOffset: 0,
+      src: this.dabScratch,
+      srcOffset: 0,
+      size: dabs.length * TEXTURE_DAB_DATA_SIZE,
+      label: 'ComputeTextureBrush projective sparse dab upload',
+    });
+
+    writeSkysphereProjectionUniformData(this.projectionUniformScratchView, 0, context);
+    safeWriteBuffer({
+      device: this.device,
+      dstBuffer: this.projectionUniformBuffer,
+      dstOffset: 0,
+      src: this.projectionUniformScratch,
+      srcOffset: 0,
+      size: SKYSPHERE_PROJECTION_UNIFORM_BYTES,
+      label: 'ComputeTextureBrush projective sparse uniform upload',
+    });
+
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i]!;
+      writeBrushComputeUniformData(this.uniformScratchView, i * this.uniformStride, {
+        bbox: item.bbox,
+        canvasWidth: this.canvasWidth,
+        canvasHeight: this.canvasHeight,
+        dabCount: dabs.length,
+        hasPattern: usePattern,
+        patternTexture,
+        patternSettings,
+        noiseEnabled,
+        noiseStrength,
+        noiseScale,
+        noiseSizeJitter,
+        noiseDensityJitter,
+        binningEnabled: false,
+        texOriginX: item.texOriginX,
+        texOriginY: item.texOriginY,
+      });
+    }
+
+    safeWriteBuffer({
+      device: this.device,
+      dstBuffer: this.uniformBuffer,
+      dstOffset: 0,
+      src: this.uniformScratch,
+      srcOffset: 0,
+      size: items.length * this.uniformStride,
+      label: 'ComputeTextureBrush projective sparse tile uniform upload',
+    });
+
+    const pipeline = this.getOrCreateProjectivePipeline();
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i]!;
+      const bindGroup = this.getOrCreateProjectiveBindGroup(
+        item.inputTexture,
+        item.outputTexture,
+        brushTexture,
+        activePatternTexture,
+        activeNoiseTexture,
+        item.inputView,
+        item.outputView
+      );
+      const pass = encoder.beginComputePass({
+        label: 'Compute Texture Brush Skysphere Projective Sparse Pass',
+      });
+      pass.setPipeline(pipeline);
+      pass.setBindGroup(0, bindGroup, [i * this.uniformStride, 0]);
+      pass.dispatchWorkgroups(Math.ceil(item.bbox.width / 8), Math.ceil(item.bbox.height / 8));
+      pass.end();
+      encodeCopySparseWorkTileBack(encoder, item);
+    }
+
     return true;
+  }
+
+  dispatchStrokeLevelPatternSparseTiles(
+    encoder: GPUCommandEncoder,
+    items: readonly SparseTileComputeDispatchItem[],
+    brushTexture: GPUBrushTexture,
+    patternTexture: GPUTexture,
+    patternSettings: GPUPatternSettings
+  ): boolean {
+    if (patternSettings.textureEachTip || items.length === 0) return true;
+    this.ensureUniformSlotCapacity(items.length);
+
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i]!;
+      writeBrushComputeUniformData(this.uniformScratchView, i * this.uniformStride, {
+        bbox: item.bbox,
+        canvasWidth: this.canvasWidth,
+        canvasHeight: this.canvasHeight,
+        dabCount: 0,
+        hasPattern: true,
+        patternTexture,
+        patternSettings,
+        noiseEnabled: false,
+        noiseStrength: 0.0,
+        noiseScale: 100,
+        noiseSizeJitter: 0,
+        noiseDensityJitter: 0,
+        binningEnabled: false,
+        texOriginX: item.texOriginX,
+        texOriginY: item.texOriginY,
+      });
+    }
+
+    safeWriteBuffer({
+      device: this.device,
+      dstBuffer: this.uniformBuffer,
+      dstOffset: 0,
+      src: this.uniformScratch,
+      srcOffset: 0,
+      size: items.length * this.uniformStride,
+      label: 'ComputeTextureBrush sparse stroke-level pattern uniforms',
+    });
+
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i]!;
+      const bindGroup = this.getOrCreateBindGroup(
+        item.inputTexture,
+        item.outputTexture,
+        brushTexture,
+        patternTexture,
+        this.dummyNoiseTexture,
+        item.inputView,
+        item.outputView
+      );
+      const pass = encoder.beginComputePass({
+        label: 'Compute Texture Brush Stroke-Level Pattern Sparse Pass',
+      });
+      pass.setPipeline(this.pipeline);
+      pass.setBindGroup(0, bindGroup, [i * this.uniformStride, 0]);
+      pass.dispatchWorkgroups(Math.ceil(item.bbox.width / 8), Math.ceil(item.bbox.height / 8));
+      pass.end();
+      encodeCopySparseWorkTileBack(encoder, item);
+    }
+
+    return true;
+  }
+
+  dispatch(
+    encoder: GPUCommandEncoder,
+    inputTexture: GPUTexture,
+    outputTexture: GPUTexture,
+    brushTexture: GPUBrushTexture,
+    dabs: TextureDabInstanceData[],
+    patternTexture: GPUTexture | null = null,
+    patternSettings: GPUPatternSettings | null = null,
+    noiseTexture: GPUTexture | null = null,
+    noiseEnabled: boolean = false,
+    noiseStrength: number = 1.0,
+    noiseScale: number = 100,
+    noiseSizeJitter: number = 0,
+    noiseDensityJitter: number = 0
+  ): boolean {
+    return this.dispatchSparseTiles(
+      encoder,
+      brushTexture,
+      dabs,
+      (bbox) =>
+        buildComputeDispatchChunks(bbox).map((chunk) => ({
+          inputTexture,
+          outputTexture,
+          bbox: chunk,
+          texOriginX: 0,
+          texOriginY: 0,
+        })),
+      patternTexture,
+      patternSettings,
+      noiseTexture,
+      noiseEnabled,
+      noiseStrength,
+      noiseScale,
+      noiseSizeJitter,
+      noiseDensityJitter,
+      false
+    );
   }
 
   dispatchProjective(
@@ -388,116 +659,28 @@ export class ComputeTextureBrushPipeline {
     noiseSizeJitter: number = 0,
     noiseDensityJitter: number = 0
   ): boolean {
-    if (dabs.length === 0) return true;
-    if (dabs.length > COMPUTE_BRUSH_MAX_DABS_PER_BATCH) {
-      if (shouldLogBrushUploadDebug()) {
-        console.warn('[ComputeTextureBrushPipeline] Too many dabs for projective dispatch', {
-          dabs: dabs.length,
-          max: COMPUTE_BRUSH_MAX_DABS_PER_BATCH,
-        });
-      }
-      return false;
-    }
-
-    const usePattern =
-      patternTexture !== null && patternSettings !== null && patternSettings.patternId !== null;
-    const activePatternTexture = usePattern ? patternTexture! : this.dummyPatternTexture;
-    const activeNoiseTexture = noiseTexture ?? this.dummyNoiseTexture;
-    const context = normalizeSkysphereProjectionContext(
-      projectionContext,
-      this.canvasWidth,
-      this.canvasHeight
-    );
-    const bbox = computeSkysphereProjectiveTextureBoundingBox(
-      dabs,
-      context,
-      this.canvasWidth,
-      this.canvasHeight,
-      context.documentWidth > 0 ? this.canvasWidth / context.documentWidth : 1
-    );
-    if (bbox.width <= 0 || bbox.height <= 0) return true;
-
-    const tiles = buildComputeDispatchChunks(bbox);
-    if (tiles.length === 0) return true;
-    if (tiles.length > COMPUTE_BRUSH_MAX_TILES_PER_BATCH) {
-      if (shouldLogBrushUploadDebug()) {
-        console.warn('[ComputeTextureBrushPipeline] Too many tiles for projective dispatch', {
-          tiles: tiles.length,
-          max: COMPUTE_BRUSH_MAX_TILES_PER_BATCH,
-          bbox,
-        });
-      }
-      return false;
-    }
-
-    packTextureDabDataInto(dabs, this.dabScratchView, 0, 0);
-    safeWriteBuffer({
-      device: this.device,
-      dstBuffer: this.dabBuffer,
-      dstOffset: 0,
-      src: this.dabScratch,
-      srcOffset: 0,
-      size: dabs.length * TEXTURE_DAB_DATA_SIZE,
-      label: 'ComputeTextureBrush projective dab upload',
-    });
-
-    writeSkysphereProjectionUniformData(this.projectionUniformScratchView, 0, context);
-    safeWriteBuffer({
-      device: this.device,
-      dstBuffer: this.projectionUniformBuffer,
-      dstOffset: 0,
-      src: this.projectionUniformScratch,
-      srcOffset: 0,
-      size: SKYSPHERE_PROJECTION_UNIFORM_BYTES,
-      label: 'ComputeTextureBrush projective uniform upload',
-    });
-
-    for (let t = 0; t < tiles.length; t += 1) {
-      writeBrushComputeUniformData(this.uniformScratchView, t * this.uniformStride, {
-        bbox: tiles[t]!,
-        canvasWidth: this.canvasWidth,
-        canvasHeight: this.canvasHeight,
-        dabCount: dabs.length,
-        hasPattern: usePattern,
-        patternTexture,
-        patternSettings,
-        noiseEnabled,
-        noiseStrength,
-        noiseScale,
-        noiseSizeJitter,
-        noiseDensityJitter,
-        binningEnabled: false,
-      });
-    }
-
-    safeWriteBuffer({
-      device: this.device,
-      dstBuffer: this.uniformBuffer,
-      dstOffset: 0,
-      src: this.uniformScratch,
-      srcOffset: 0,
-      size: tiles.length * this.uniformStride,
-      label: 'ComputeTextureBrush projective tile uniform upload',
-    });
-
-    const bindGroup = this.getOrCreateProjectiveBindGroup(
-      inputTexture,
-      outputTexture,
+    return this.dispatchProjectiveSparseTiles(
+      encoder,
       brushTexture,
-      activePatternTexture,
-      activeNoiseTexture
+      dabs,
+      projectionContext,
+      (bbox) =>
+        buildComputeDispatchChunks(bbox).map((chunk) => ({
+          inputTexture,
+          outputTexture,
+          bbox: chunk,
+          texOriginX: 0,
+          texOriginY: 0,
+        })),
+      patternTexture,
+      patternSettings,
+      noiseTexture,
+      noiseEnabled,
+      noiseStrength,
+      noiseScale,
+      noiseSizeJitter,
+      noiseDensityJitter
     );
-    const pass = encoder.beginComputePass({
-      label: 'Compute Texture Brush Skysphere Projective Pass',
-    });
-    pass.setPipeline(this.getOrCreateProjectivePipeline());
-    for (let t = 0; t < tiles.length; t += 1) {
-      const tile = tiles[t]!;
-      pass.setBindGroup(0, bindGroup, [t * this.uniformStride, 0]);
-      pass.dispatchWorkgroups(Math.ceil(tile.width / 8), Math.ceil(tile.height / 8));
-    }
-    pass.end();
-    return true;
   }
 
   dispatchStrokeLevelPattern(
@@ -512,68 +695,22 @@ export class ComputeTextureBrushPipeline {
     if (patternSettings.textureEachTip || bbox.width <= 0 || bbox.height <= 0) {
       return true;
     }
-
-    const tiles = buildComputeDispatchChunks(bbox);
-    if (tiles.length === 0) return true;
-    if (tiles.length > COMPUTE_BRUSH_MAX_TILES_PER_BATCH) {
-      if (shouldLogBrushUploadDebug()) {
-        console.warn('[ComputeTextureBrushPipeline] Too many tiles for stroke-level pattern pass', {
-          tiles: tiles.length,
-          max: COMPUTE_BRUSH_MAX_TILES_PER_BATCH,
-          bbox,
-        });
-      }
-      return false;
-    }
-
-    for (let t = 0; t < tiles.length; t += 1) {
-      writeBrushComputeUniformData(this.uniformScratchView, t * this.uniformStride, {
-        bbox: tiles[t]!,
-        canvasWidth: this.canvasWidth,
-        canvasHeight: this.canvasHeight,
-        dabCount: 0,
-        hasPattern: true,
-        patternTexture,
-        patternSettings,
-        noiseEnabled: false,
-        noiseStrength: 0.0,
-        noiseScale: 100,
-        noiseSizeJitter: 0,
-        noiseDensityJitter: 0,
-        binningEnabled: false,
-      });
-    }
-
-    safeWriteBuffer({
-      device: this.device,
-      dstBuffer: this.uniformBuffer,
-      dstOffset: 0,
-      src: this.uniformScratch,
-      srcOffset: 0,
-      size: tiles.length * this.uniformStride,
-      label: 'ComputeTextureBrush stroke-level pattern uniforms',
-    });
-
-    const bindGroup = this.getOrCreateBindGroup(
-      inputTexture,
-      outputTexture,
+    const items: SparseTileComputeDispatchItem[] = buildComputeDispatchChunks(bbox).map(
+      (chunk) => ({
+        inputTexture,
+        outputTexture,
+        bbox: chunk,
+        texOriginX: 0,
+        texOriginY: 0,
+      })
+    );
+    return this.dispatchStrokeLevelPatternSparseTiles(
+      encoder,
+      items,
       brushTexture,
       patternTexture,
-      this.dummyNoiseTexture
+      patternSettings
     );
-    const pass = encoder.beginComputePass({
-      label: 'Compute Texture Brush Stroke-Level Pattern Pass',
-    });
-    pass.setPipeline(this.pipeline);
-
-    for (let t = 0; t < tiles.length; t += 1) {
-      const tile = tiles[t]!;
-      pass.setBindGroup(0, bindGroup, [t * this.uniformStride, 0]);
-      pass.dispatchWorkgroups(Math.ceil(tile.width / 8), Math.ceil(tile.height / 8));
-    }
-
-    pass.end();
-    return true;
   }
 
   private getOrCreateProjectiveBindGroup(
@@ -581,11 +718,14 @@ export class ComputeTextureBrushPipeline {
     outputTexture: GPUTexture,
     brushTexture: GPUBrushTexture,
     patternTexture: GPUTexture,
-    noiseTexture: GPUTexture
+    noiseTexture: GPUTexture,
+    inputView?: GPUTextureView,
+    outputView?: GPUTextureView
   ): GPUBindGroup {
     const key = `projective_${inputTexture.label || 'inp'}_${outputTexture.label || 'out'}_${brushTexture.texture.label || 'brush'}_${patternTexture.label || 'none'}_${noiseTexture.label || 'noise'}`;
     let bindGroup = this.cachedBindGroups.get(key);
     if (!bindGroup) {
+      if (this.cachedBindGroups.size >= 512) this.cachedBindGroups.clear();
       bindGroup = this.device.createBindGroup({
         label: `Compute Texture Brush Projective BindGroup (${key})`,
         layout: this.getOrCreateProjectiveBindGroupLayout(),
@@ -598,8 +738,8 @@ export class ComputeTextureBrushPipeline {
             binding: 1,
             resource: { buffer: this.dabBuffer, offset: 0, size: this.dabStride },
           },
-          { binding: 2, resource: inputTexture.createView() },
-          { binding: 3, resource: outputTexture.createView() },
+          { binding: 2, resource: inputView ?? inputTexture.createView() },
+          { binding: 3, resource: outputView ?? outputTexture.createView() },
           { binding: 4, resource: brushTexture.view },
           { binding: 5, resource: patternTexture.createView() },
           { binding: 6, resource: noiseTexture.createView() },
@@ -617,11 +757,14 @@ export class ComputeTextureBrushPipeline {
     outputTexture: GPUTexture,
     brushTexture: GPUBrushTexture,
     patternTexture: GPUTexture,
-    noiseTexture: GPUTexture
+    noiseTexture: GPUTexture,
+    inputView?: GPUTextureView,
+    outputView?: GPUTextureView
   ): GPUBindGroup {
     const key = `${inputTexture.label || 'inp'}_${outputTexture.label || 'out'}_${brushTexture.texture.label || 'brush'}_${patternTexture.label || 'none'}_${noiseTexture.label || 'noise'}`;
     let bindGroup = this.cachedBindGroups.get(key);
     if (!bindGroup) {
+      if (this.cachedBindGroups.size >= 512) this.cachedBindGroups.clear();
       bindGroup = this.device.createBindGroup({
         label: `Compute Texture Brush BindGroup (${key})`,
         layout: this.bindGroupLayout,
@@ -634,8 +777,8 @@ export class ComputeTextureBrushPipeline {
             binding: 1,
             resource: { buffer: this.dabBuffer, offset: 0, size: this.dabStride },
           },
-          { binding: 2, resource: inputTexture.createView() },
-          { binding: 3, resource: outputTexture.createView() },
+          { binding: 2, resource: inputView ?? inputTexture.createView() },
+          { binding: 3, resource: outputView ?? outputTexture.createView() },
           { binding: 4, resource: brushTexture.view },
           { binding: 5, resource: patternTexture.createView() },
           { binding: 6, resource: noiseTexture.createView() },

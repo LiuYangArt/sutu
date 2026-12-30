@@ -28,6 +28,8 @@ struct Uniforms {
   canvas_size: vec2<u32>,   // Full canvas size (for bounds protection)
   hardness: f32,            // Brush hardness (0-1)
   strength: f32,            // Wet edge strength (0-1)
+  tex_origin: vec2<u32>,    // Sparse scratch tile origin (0,0 for full-canvas texture)
+  _tex_pad: vec2<u32>,
 };
 
 @group(0) @binding(0) var<uniform> uniforms: Uniforms;
@@ -99,10 +101,27 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     return;
   }
 
-  let coord = vec2<i32>(i32(pixel_x), i32(pixel_y));
+  let coord = vec2<i32>(
+    i32(pixel_x) - i32(uniforms.tex_origin.x),
+    i32(pixel_y) - i32(uniforms.tex_origin.y)
+  );
 
   // Read current pixel from raw accumulator
-  let color = textureLoad(input_tex, coord, 0);
+  let input_dims = vec2<i32>(textureDimensions(input_tex));
+  let in_input =
+    coord.x >= 0 && coord.y >= 0 && coord.x < input_dims.x && coord.y < input_dims.y;
+  let color = select(
+    vec4<f32>(0.0),
+    textureLoad(
+      input_tex,
+      vec2<i32>(
+        clamp(coord.x, 0, max(0, input_dims.x - 1)),
+        clamp(coord.y, 0, max(0, input_dims.y - 1))
+      ),
+      0
+    ),
+    in_input
+  );
 
   // Early exit for transparent pixels (1/255 threshold)
   // This is a significant optimization for typical strokes

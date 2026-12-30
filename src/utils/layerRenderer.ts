@@ -1,5 +1,6 @@
 import { BlendMode, type ResizeCanvasOptions } from '@/stores/document';
 import { compositePixelWithTransparentFallback, TRANSPARENT_BACKDROP_EPS } from './layerBlendMath';
+import { LazyLayerCanvas } from './lazyLayerCanvas';
 import type { StrokeCompositeMode } from './strokeBuffer';
 
 /**
@@ -13,6 +14,8 @@ export interface LayerCanvas {
   opacity: number;
   blendMode: BlendMode;
   isBackground: boolean; // Background layer cannot be erased to transparency
+  hasAllocatedCanvas?: () => boolean;
+  getPendingFillColor?: () => string | null;
 }
 
 export interface LayerMovePreview {
@@ -166,44 +169,82 @@ function configureResample(
 }
 
 /**
- * LayerRenderer manages multiple canvas layers and composites them
+ * LayerRenderer manages multiple canvas layers and composites them.
+ * All backing 2D HTMLCanvasElement instances (layers, compositeCanvas, previewLayerCanvas)
+ * are instantiated lazily on first CPU access so GPU-First large-canvas sessions keep
+ * 0-byte 2D canvas allocations for untouched transparent layers.
  */
 export class LayerRenderer {
   private width: number;
   private height: number;
-  private layers: Map<string, LayerCanvas> = new Map();
+  private layers: Map<string, LazyLayerCanvas> = new Map();
   private layerOrder: string[] = [];
-  private compositeCanvas: HTMLCanvasElement;
-  private compositeCtx: CanvasRenderingContext2D;
-  private previewLayerCanvas: HTMLCanvasElement;
-  private previewLayerCtx: CanvasRenderingContext2D;
+  private compositeCanvas: HTMLCanvasElement | null = null;
+  private compositeCtx: CanvasRenderingContext2D | null = null;
+  private previewLayerCanvas: HTMLCanvasElement | null = null;
+  private previewLayerCtx: CanvasRenderingContext2D | null = null;
 
   constructor(width: number, height: number) {
     this.width = width;
     this.height = height;
+  }
 
-    // Create composite canvas for final output
-    this.compositeCanvas = document.createElement('canvas');
-    this.compositeCanvas.width = width;
-    this.compositeCanvas.height = height;
-    const ctx = this.compositeCanvas.getContext('2d', {
+  getWidth(): number {
+    return this.width;
+  }
+
+  getHeight(): number {
+    return this.height;
+  }
+
+  hasAllocatedCompositeCanvas(): boolean {
+    return this.compositeCanvas !== null;
+  }
+
+  hasAllocatedPreviewCanvas(): boolean {
+    return this.previewLayerCanvas !== null;
+  }
+
+  private ensureCompositeCanvas(): {
+    canvas: HTMLCanvasElement;
+    ctx: CanvasRenderingContext2D;
+  } {
+    if (this.compositeCanvas && this.compositeCtx) {
+      return { canvas: this.compositeCanvas, ctx: this.compositeCtx };
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = this.width;
+    canvas.height = this.height;
+    const ctx = canvas.getContext('2d', {
       alpha: true,
       willReadFrequently: true,
     });
     if (!ctx) throw new Error('Failed to create composite canvas context');
+    this.compositeCanvas = canvas;
     this.compositeCtx = ctx;
+    return { canvas, ctx };
+  }
 
+  private ensurePreviewLayerCanvas(): {
+    canvas: HTMLCanvasElement;
+    ctx: CanvasRenderingContext2D;
+  } {
+    if (this.previewLayerCanvas && this.previewLayerCtx) {
+      return { canvas: this.previewLayerCanvas, ctx: this.previewLayerCtx };
+    }
     // Scratch canvas for compositing active layer + stroke preview as a group
     // This ensures layer opacity affects preview consistently (WYSIWYG).
-    this.previewLayerCanvas = document.createElement('canvas');
-    this.previewLayerCanvas.width = width;
-    this.previewLayerCanvas.height = height;
-    const previewCtx = this.previewLayerCanvas.getContext('2d', {
+    const canvas = document.createElement('canvas');
+    canvas.width = this.width;
+    canvas.height = this.height;
+    const ctx = canvas.getContext('2d', {
       alpha: true,
       willReadFrequently: true,
     });
-    if (!previewCtx) throw new Error('Failed to create preview layer canvas context');
-    this.previewLayerCtx = previewCtx;
+    if (!ctx) throw new Error('Failed to create preview layer canvas context');
+    this.previewLayerCanvas = canvas;
+    this.previewLayerCtx = ctx;
+    return { canvas, ctx };
   }
 
   private composeLayerWithPreview(
@@ -216,7 +257,7 @@ export class LayerRenderer {
     const opacity = Math.max(0, Math.min(1, previewOpacity));
     const previewCompositeOp: GlobalCompositeOperation =
       compositeMode === 'erase' ? 'destination-out' : 'source-over';
-    const ctx = this.previewLayerCtx;
+    const { canvas: previewLayerCanvas, ctx } = this.ensurePreviewLayerCanvas();
     const normalizedRegion = normalizeCompositeRegion(region ?? undefined, this.width, this.height);
 
     if (!normalizedRegion) {
@@ -233,7 +274,7 @@ export class LayerRenderer {
       }
 
       ctx.restore();
-      return this.previewLayerCanvas;
+      return previewLayerCanvas;
     }
 
     const { x, y, width, height } = normalizedRegion;
@@ -254,11 +295,11 @@ export class LayerRenderer {
     }
 
     ctx.restore();
-    return this.previewLayerCanvas;
+    return previewLayerCanvas;
   }
 
   /**
-   * Create a new layer canvas
+   * Create a new layer (2D backing canvas is lazily allocated on first CPU access).
    */
   createLayer(
     id: string,
@@ -270,36 +311,16 @@ export class LayerRenderer {
       isBackground?: boolean;
     } = {}
   ): LayerCanvas {
-    const canvas = document.createElement('canvas');
-    canvas.width = this.width;
-    canvas.height = this.height;
-
-    const ctx = canvas.getContext('2d', {
-      alpha: true,
-      desynchronized: true,
-      willReadFrequently: true,
-    });
-
-    if (!ctx) throw new Error(`Failed to create layer canvas context for ${id}`);
-
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-
-    // Fill with background color if specified
-    if (options.fillColor) {
-      ctx.fillStyle = options.fillColor;
-      ctx.fillRect(0, 0, this.width, this.height);
-    }
-
-    const layer: LayerCanvas = {
+    const layer = new LazyLayerCanvas({
       id,
-      canvas,
-      ctx,
+      width: this.width,
+      height: this.height,
       visible: options.visible ?? true,
       opacity: options.opacity ?? 100,
       blendMode: options.blendMode ?? 'normal',
       isBackground: options.isBackground ?? false,
-    };
+      fillColor: options.fillColor,
+    });
 
     this.layers.set(id, layer);
 
@@ -353,8 +374,6 @@ export class LayerRenderer {
    * Composite all visible layers to the output canvas.
    * Optionally composites a stroke preview into the active layer (display-only),
    * so that layer opacity/blend mode is applied consistently (WYSIWYG).
-   *
-   * @param preview - Optional stroke preview config for the active layer
    */
   composite(
     preview?: {
@@ -366,17 +385,18 @@ export class LayerRenderer {
     region?: CompositeRegion,
     movePreview?: LayerMovePreview
   ): HTMLCanvasElement {
+    const { canvas: compositeCanvas, ctx: compositeCtx } = this.ensureCompositeCanvas();
     const normalizedRegion = normalizeCompositeRegion(region, this.width, this.height);
 
     if (normalizedRegion) {
-      this.compositeCtx.clearRect(
+      compositeCtx.clearRect(
         normalizedRegion.x,
         normalizedRegion.y,
         normalizedRegion.width,
         normalizedRegion.height
       );
     } else {
-      this.compositeCtx.clearRect(0, 0, this.width, this.height);
+      compositeCtx.clearRect(0, 0, this.width, this.height);
     }
 
     // Draw layers in order (bottom to top)
@@ -384,11 +404,39 @@ export class LayerRenderer {
       const layer = this.layers.get(id);
       if (!layer || !layer.visible) continue;
 
-      let sourceCanvas = layer.canvas;
-      if (movePreview && id === movePreview.activeLayerId) {
-        sourceCanvas = movePreview.canvas;
+      const isMovePreviewTarget = Boolean(movePreview && id === movePreview.activeLayerId);
+      const isStrokePreviewTarget = Boolean(
+        preview && id === preview.activeLayerId && preview.opacity > 0
+      );
+
+      if (!isMovePreviewTarget && !isStrokePreviewTarget && !layer.hasAllocatedCanvas()) {
+        const pendingFill = layer.getPendingFillColor();
+        if (!pendingFill) {
+          // Untouched transparent layer contributes zero pixels; skip without allocating a 2D canvas.
+          continue;
+        }
+        if (layer.blendMode === 'normal') {
+          compositeCtx.save();
+          compositeCtx.globalAlpha = layer.opacity / 100;
+          compositeCtx.globalCompositeOperation = 'source-over';
+          compositeCtx.fillStyle = pendingFill;
+          if (normalizedRegion) {
+            compositeCtx.fillRect(
+              normalizedRegion.x,
+              normalizedRegion.y,
+              normalizedRegion.width,
+              normalizedRegion.height
+            );
+          } else {
+            compositeCtx.fillRect(0, 0, this.width, this.height);
+          }
+          compositeCtx.restore();
+          continue;
+        }
       }
-      if (preview && id === preview.activeLayerId && preview.opacity > 0) {
+
+      let sourceCanvas = isMovePreviewTarget ? movePreview!.canvas : layer.canvas;
+      if (isStrokePreviewTarget && preview) {
         sourceCanvas = this.composeLayerWithPreview(
           sourceCanvas,
           preview.canvas,
@@ -401,7 +449,7 @@ export class LayerRenderer {
 
       if (layer.blendMode !== 'normal') {
         compositeLayerWithBlend({
-          dstCtx: this.compositeCtx,
+          dstCtx: compositeCtx,
           sourceCanvas,
           width: this.width,
           height: this.height,
@@ -412,12 +460,12 @@ export class LayerRenderer {
         continue;
       }
 
-      // normal 快路径：保持 Canvas2D 直接合成性能
-      this.compositeCtx.save();
-      this.compositeCtx.globalAlpha = layerOpacity;
-      this.compositeCtx.globalCompositeOperation = 'source-over';
+      // normal fast path: preserve direct Canvas2D drawImage compositing
+      compositeCtx.save();
+      compositeCtx.globalAlpha = layerOpacity;
+      compositeCtx.globalCompositeOperation = 'source-over';
       if (normalizedRegion) {
-        this.compositeCtx.drawImage(
+        compositeCtx.drawImage(
           sourceCanvas,
           normalizedRegion.x,
           normalizedRegion.y,
@@ -429,38 +477,44 @@ export class LayerRenderer {
           normalizedRegion.height
         );
       } else {
-        this.compositeCtx.drawImage(sourceCanvas, 0, 0);
+        compositeCtx.drawImage(sourceCanvas, 0, 0);
       }
-      this.compositeCtx.restore();
+      compositeCtx.restore();
     }
 
-    return this.compositeCanvas;
+    return compositeCanvas;
   }
 
   /**
-   * Get the composite canvas
+   * Get the composite canvas (materializes on demand).
    */
   getCompositeCanvas(): HTMLCanvasElement {
-    return this.compositeCanvas;
+    return this.ensureCompositeCanvas().canvas;
   }
 
   /**
-   * Resize all layers
+   * Resize all layers without materializing unallocated 2D canvases.
    */
   resize(width: number, height: number): void {
     this.width = width;
     this.height = height;
 
-    // Resize composite canvas
-    this.compositeCanvas.width = width;
-    this.compositeCanvas.height = height;
+    if (this.compositeCanvas) {
+      this.compositeCanvas.width = width;
+      this.compositeCanvas.height = height;
+    }
 
-    // Resize preview scratch canvas
-    this.previewLayerCanvas.width = width;
-    this.previewLayerCanvas.height = height;
+    if (this.previewLayerCanvas) {
+      this.previewLayerCanvas.width = width;
+      this.previewLayerCanvas.height = height;
+    }
 
-    // Resize each layer canvas (note: this clears content)
     for (const layer of this.layers.values()) {
+      if (!layer.hasAllocatedCanvas()) {
+        layer.resizeUnallocatedDimensions(width, height);
+        continue;
+      }
+
       // Save current content
       const imageData = layer.ctx.getImageData(
         0,
@@ -481,7 +535,8 @@ export class LayerRenderer {
   }
 
   /**
-   * Resize canvas with advanced options (anchor/scale/resample/fill)
+   * Resize canvas with advanced options (anchor/scale/resample/fill) while keeping
+   * untouched blank/uniform layers unallocated whenever possible.
    */
   resizeWithOptions(options: ResizeCanvasOptions): void {
     const newWidth = options.width;
@@ -498,17 +553,52 @@ export class LayerRenderer {
     this.width = newWidth;
     this.height = newHeight;
 
-    // Resize composite canvas
-    this.compositeCanvas.width = newWidth;
-    this.compositeCanvas.height = newHeight;
+    if (this.compositeCanvas) {
+      this.compositeCanvas.width = newWidth;
+      this.compositeCanvas.height = newHeight;
+    }
 
-    // Resize preview scratch canvas
-    this.previewLayerCanvas.width = newWidth;
-    this.previewLayerCanvas.height = newHeight;
+    if (this.previewLayerCanvas) {
+      this.previewLayerCanvas.width = newWidth;
+      this.previewLayerCanvas.height = newHeight;
+    }
 
-    // Resize each layer canvas (note: this clears content)
+    const oldCoversNew =
+      offset.x <= 0 &&
+      offset.y <= 0 &&
+      offset.x + oldWidth >= newWidth &&
+      offset.y + oldHeight >= newHeight;
+
     for (const layer of this.layers.values()) {
-      // Backup current content
+      if (!layer.hasAllocatedCanvas()) {
+        const pendingFill = layer.getPendingFillColor();
+        const needsExtensionFill =
+          !options.scaleContent && layer.isBackground && options.extensionColor !== 'transparent';
+
+        if (!pendingFill) {
+          if (!needsExtensionFill) {
+            layer.resizeUnallocatedDimensions(newWidth, newHeight);
+            continue;
+          }
+          // Unallocated transparent background extended with solid color -> uniform fill.
+          layer.resizeUnallocatedDimensions(newWidth, newHeight);
+          layer.setPendingFillColor(options.extensionColor);
+          continue;
+        }
+
+        // Uniform solid pending fill stays uniform when scaled, cropped inside old bounds,
+        // or extended with the exact same color.
+        if (
+          options.scaleContent ||
+          oldCoversNew ||
+          (needsExtensionFill && options.extensionColor === pendingFill)
+        ) {
+          layer.resizeUnallocatedDimensions(newWidth, newHeight);
+          continue;
+        }
+      }
+
+      // Backup current content (materializes only if needed for non-uniform crop/extend)
       const tmp = document.createElement('canvas');
       tmp.width = oldWidth;
       tmp.height = oldHeight;
@@ -548,6 +638,9 @@ export class LayerRenderer {
   getLayerImageData(id: string): ImageData | null {
     const layer = this.layers.get(id);
     if (!layer) return null;
+    if (!layer.hasAllocatedCanvas() && !layer.getPendingFillColor()) {
+      return new ImageData(this.width, this.height);
+    }
     return layer.ctx.getImageData(0, 0, this.width, this.height);
   }
 
@@ -561,12 +654,17 @@ export class LayerRenderer {
   }
 
   /**
-   * Clear a single layer's content
-   * For background layers, fill with white instead of making transparent
+   * Clear a single layer's content without allocating a 2D canvas if unallocated.
+   * For background layers, fill with white instead of making transparent.
    */
   clearLayer(id: string, backgroundFillColor = '#ffffff'): void {
     const layer = this.layers.get(id);
     if (!layer) return;
+    if (!layer.hasAllocatedCanvas()) {
+      layer.setPendingFillColor(layer.isBackground ? backgroundFillColor : null);
+      return;
+    }
+
     layer.ctx.clearRect(0, 0, this.width, this.height);
 
     // Background layer should be filled with white after clearing
@@ -577,12 +675,14 @@ export class LayerRenderer {
   }
 
   /**
-   * Clear all layers
+   * Clear all layers without allocating compositeCanvas.
    */
   clear(): void {
     this.layers.clear();
     this.layerOrder = [];
-    this.compositeCtx.clearRect(0, 0, this.width, this.height);
+    if (this.compositeCtx) {
+      this.compositeCtx.clearRect(0, 0, this.width, this.height);
+    }
   }
 
   /**

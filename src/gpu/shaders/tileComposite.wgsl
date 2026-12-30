@@ -7,7 +7,12 @@ struct Uniforms {
   dither_strength: f32,
   render_scale: f32,
   composite_mode: u32,
+  selection_mode: u32,
+  selection_origin: vec2<u32>,
+  selection_extent_packed: u32,
   _padding: u32,
+  scratch_origin: vec2<u32>,
+  _scratch_pad: vec2<u32>,
 };
 
 @group(0) @binding(0) var<uniform> uniforms: Uniforms;
@@ -53,6 +58,41 @@ fn apply_dither(color: vec3<f32>, x: u32, y: u32, strength: f32) -> vec3<f32> {
   return clamp(color + vec3<f32>(dither, dither, dither), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
+fn sample_selection_mask(global_xy: vec2<u32>) -> f32 {
+  if (uniforms.selection_mode == 0u) {
+    return 1.0;
+  }
+  if (uniforms.selection_mode == 2u) {
+    return 0.0;
+  }
+  let selection_dims = textureDimensions(selection_tex);
+  let packed_w = uniforms.selection_extent_packed & 0xffffu;
+  let packed_h = (uniforms.selection_extent_packed >> 16u) & 0xffffu;
+  let sel_w = select(selection_dims.x, packed_w, packed_w != 0u);
+  let sel_h = select(selection_dims.y, packed_h, packed_h != 0u);
+  if (
+    global_xy.x < uniforms.selection_origin.x ||
+    global_xy.y < uniforms.selection_origin.y ||
+    global_xy.x >= uniforms.selection_origin.x + sel_w ||
+    global_xy.y >= uniforms.selection_origin.y + sel_h
+  ) {
+    return 0.0;
+  }
+  let local_x = global_xy.x - uniforms.selection_origin.x;
+  let local_y = global_xy.y - uniforms.selection_origin.y;
+  let tex_x = select(
+    min(u32((f32(local_x) * f32(selection_dims.x)) / f32(sel_w)), selection_dims.x - 1u),
+    min(local_x, selection_dims.x - 1u),
+    sel_w == selection_dims.x
+  );
+  let tex_y = select(
+    min(u32((f32(local_y) * f32(selection_dims.y)) / f32(sel_h)), selection_dims.y - 1u),
+    min(local_y, selection_dims.y - 1u),
+    sel_h == selection_dims.y
+  );
+  return textureLoad(selection_tex, vec2<i32>(i32(tex_x), i32(tex_y)), 0).r;
+}
+
 fn composite_pixel(pos: vec4<f32>) -> vec4<f32> {
   let pos_u = vec2<u32>(u32(pos.x), u32(pos.y));
   let global = pos_u + uniforms.position_origin;
@@ -78,15 +118,28 @@ fn composite_pixel(pos: vec4<f32>) -> vec4<f32> {
   let scratch_dims = textureDimensions(scratch_tex);
   let effective_scratch_w = max(1u, u32(floor(f32(uniforms.canvas_size.x) * uniforms.render_scale)));
   let effective_scratch_h = max(1u, u32(floor(f32(uniforms.canvas_size.y) * uniforms.render_scale)));
-  let max_scratch_x = min(scratch_dims.x, effective_scratch_w) - 1u;
-  let max_scratch_y = min(scratch_dims.y, effective_scratch_h) - 1u;
-  let scaled_x = min(u32(floor(f32(global.x) * uniforms.render_scale)), max_scratch_x);
-  let scaled_y = min(u32(floor(f32(global.y) * uniforms.render_scale)), max_scratch_y);
-  let src = textureLoad(scratch_tex, vec2<i32>(i32(scaled_x), i32(scaled_y)), 0);
-  let selection_dims = textureDimensions(selection_tex);
-  let sel_x = min(global.x, selection_dims.x - 1u);
-  let sel_y = min(global.y, selection_dims.y - 1u);
-  let mask = textureLoad(selection_tex, vec2<i32>(i32(sel_x), i32(sel_y)), 0).r;
+  let scaled_x = min(u32(floor(f32(global.x) * uniforms.render_scale)), effective_scratch_w - 1u);
+  let scaled_y = min(u32(floor(f32(global.y) * uniforms.render_scale)), effective_scratch_h - 1u);
+  let scratch_local_x = i32(scaled_x) - i32(uniforms.scratch_origin.x);
+  let scratch_local_y = i32(scaled_y) - i32(uniforms.scratch_origin.y);
+  let in_scratch =
+    scratch_local_x >= 0 &&
+    scratch_local_y >= 0 &&
+    scratch_local_x < i32(scratch_dims.x) &&
+    scratch_local_y < i32(scratch_dims.y);
+  let src = select(
+    vec4<f32>(0.0),
+    textureLoad(
+      scratch_tex,
+      vec2<i32>(
+        clamp(scratch_local_x, 0, max(0, i32(scratch_dims.x) - 1)),
+        clamp(scratch_local_y, 0, max(0, i32(scratch_dims.y) - 1))
+      ),
+      0
+    ),
+    in_scratch
+  );
+  let mask = sample_selection_mask(global);
 
   let src_alpha = clamp(src.a * uniforms.stroke_opacity * mask, 0.0, 1.0);
   if (src_alpha <= 0.0001) {

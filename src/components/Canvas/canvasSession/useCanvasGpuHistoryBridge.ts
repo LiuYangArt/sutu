@@ -10,6 +10,7 @@ import {
 } from '@/gpu';
 import { useHistoryStore, type HistoryEntry } from '@/stores/history';
 import type { LayerRenderer } from '@/utils/layerRenderer';
+import { getAllocatedOrFilledLayerCanvas } from '../canvasRuntime/syncLayerToGpu';
 
 export function collectLiveGpuHistoryEntries(
   entries: readonly HistoryEntry[],
@@ -84,8 +85,8 @@ export function useCanvasGpuHistoryBridge({
         height,
       });
     }
-    gpuRendererRef.current.setLayerCanvasResolver(
-      (layerId) => layerRendererRef.current?.getLayer(layerId)?.canvas ?? null
+    gpuRendererRef.current.setLayerCanvasResolver((layerId) =>
+      getAllocatedOrFilledLayerCanvas(layerRendererRef.current?.getLayer(layerId))
     );
 
     const maxBufferBytes = device.limits?.maxBufferSize ?? 0;
@@ -154,7 +155,10 @@ export function useCanvasGpuHistoryBridge({
       getTargetLayer: (layerId: string) => {
         const layer = layerRendererRef.current?.getLayer(layerId);
         if (!layer) return null;
-        return { canvas: layer.canvas, ctx: layer.ctx };
+        return {
+          getBaseLayerCanvas: () => getAllocatedOrFilledLayerCanvas(layer),
+          getReadbackCtx: () => layer.ctx,
+        };
       },
     });
     coordinator.setReadbackMode('disabled');

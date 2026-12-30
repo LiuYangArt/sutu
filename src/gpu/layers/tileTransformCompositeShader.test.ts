@@ -8,13 +8,15 @@ describe('tileTransformComposite shader selection sampling', () => {
     expect(shaderSource).not.toContain('tile_origin: vec2<u32>;');
   });
 
-  it('rejects selection coordinates outside texture bounds', () => {
+  it('rejects selection coordinates outside bounded selection rect and supports mode fast paths', () => {
+    expect(shaderSource).toContain('selection_origin: vec2<u32>,');
+    expect(shaderSource).toContain('selection_mode: u32,');
     expect(shaderSource).toContain('let selection_dims = textureDimensions(selection_tex);');
-    expect(shaderSource).toContain('document_xy.x < 0.0 ||');
-    expect(shaderSource).toContain('document_xy.x >= f32(selection_dims.x) ||');
-    expect(shaderSource).toContain(
-      'vec2<i32>(i32(floor(document_xy.x)), i32(floor(document_xy.y)))'
-    );
+    expect(shaderSource).toContain('if (uniforms.selection_mode == 0u)');
+    expect(shaderSource).toContain('if (uniforms.selection_mode == 2u)');
+    expect(shaderSource).toContain('local_xy.x < 0.0 ||');
+    expect(shaderSource).toContain('local_xy.x >= f32(sel_w) ||');
+    expect(shaderSource).toContain('min(i32(floor(local_xy.x)), i32(selection_dims.x) - 1)');
   });
 
   it('does not sample selection texture with unclamped global coordinates', () => {

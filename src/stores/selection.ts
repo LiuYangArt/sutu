@@ -9,9 +9,19 @@ import {
 } from './selectionMaskOperations';
 import type { SelectionGpuR8Upload } from './selectionGpuMaskPayload';
 import {
+  buildCompactSelectionMaskFromImageData,
+  buildSelectionGpuR8FromCompactMask,
+  createFullCanvasCompactSelectionMask,
+  createLazySelectionImageData,
+  getCompactSelectionMaskFromImageData,
+  invertCompactSelectionMask,
+  sampleCompactSelectionAlpha,
+  translateSelectionMaskState,
+  type CompactSelectionMask,
+} from './compactSelectionMask';
+import {
   calculateBounds,
   calculateMaskAlphaBounds,
-  pathToMask,
   resolveSelectionGeometryFromContours,
   resolveSelectionPathGeometryFromContours,
 } from './selectionGeometry';
@@ -64,6 +74,7 @@ export interface SelectionBounds {
 export interface SelectionSnapshot {
   hasSelection: boolean;
   selectionMask: ImageData | null;
+  compactSelectionMask?: CompactSelectionMask | null;
   gpuMaskR8?: SelectionGpuR8Upload | null;
   selectionMaskPending: boolean;
   selectionPath: SelectionPoint[][];
@@ -84,7 +95,8 @@ export function didSelectionChange(before: SelectionSnapshot, after: SelectionSn
 interface SelectionState {
   // Core selection data
   hasSelection: boolean;
-  selectionMask: ImageData | null; // Bitmap mask (0-255 alpha) — the only pixel truth
+  selectionMask: ImageData | null; // Lazy-materialized ImageData view backed by compactSelectionMask
+  compactSelectionMask: CompactSelectionMask | null; // Compact bounded R8 pixel truth
   gpuMaskR8: SelectionGpuR8Upload | null; // Pre-aligned R8 upload buffer matching bounds
   selectionMaskRevision: number | null; // Worker alpha-mirror revision token
   selectionMaskPending: boolean; // Mask is building asynchronously
@@ -176,6 +188,21 @@ interface SelectionState {
   applySnapshot: (snapshot: SelectionSnapshot | null) => void;
 }
 
+const IDLE_CREATION_STATE = {
+  isCreating: false,
+  creationPoints: [] as SelectionPoint[],
+  previewPoint: null as SelectionPoint | null,
+  creationStart: null as SelectionPoint | null,
+};
+
+const IDLE_MOVE_STATE = {
+  isMoving: false,
+  moveStartPoint: null as SelectionPoint | null,
+  originalPath: [] as SelectionPoint[][],
+  originalBounds: null as SelectionBounds | null,
+  moveOffset: null as SelectionPoint | null,
+};
+
 export const useSelectionStore = create<SelectionState>()((set, get) => {
   // Bookkeeping for in-flight layer-alpha replacement requests. The stable
   // "before" snapshot must survive rapid re-clicks so history never records a
@@ -218,6 +245,7 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
     // Initial state
     hasSelection: false,
     selectionMask: null,
+    compactSelectionMask: null,
     gpuMaskR8: null,
     selectionMaskRevision: null,
     selectionMaskPending: false,
@@ -227,20 +255,13 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
     bounds: null,
     marchingAntsOutline: null,
 
-    isCreating: false,
-    creationPoints: [],
-    previewPoint: null,
-    creationStart: null,
+    ...IDLE_CREATION_STATE,
     selectionMode: 'new',
     lassoMode: 'freehand',
     selectionShape: 'rect',
 
     // Move state
-    isMoving: false,
-    moveStartPoint: null,
-    originalPath: [],
-    originalBounds: null,
-    moveOffset: null,
+    ...IDLE_MOVE_STATE,
 
     showMarchingAnts: true,
 
@@ -283,12 +304,7 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
       const state = get();
       const path = state.creationPoints.map((point) => ({ ...point }));
       if (path.length < 3) {
-        set({
-          isCreating: false,
-          creationPoints: [],
-          previewPoint: null,
-          creationStart: null,
-        });
+        set({ ...IDLE_CREATION_STATE });
         return;
       }
 
@@ -302,6 +318,7 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
         set({
           hasSelection: false,
           selectionMask: null,
+          compactSelectionMask: null,
           gpuMaskR8: null,
           selectionMaskRevision: null,
           selectionMaskPending: false,
@@ -311,10 +328,7 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
           bounds: null,
           marchingAntsOutline: null,
           moveOffset: null,
-          isCreating: false,
-          creationPoints: [],
-          previewPoint: null,
-          creationStart: null,
+          ...IDLE_CREATION_STATE,
         });
         return;
       }
@@ -327,6 +341,7 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
       set({
         hasSelection: mode === 'new' ? true : state.hasSelection,
         selectionMask: mode === 'new' ? null : state.selectionMask,
+        compactSelectionMask: mode === 'new' ? null : state.compactSelectionMask,
         gpuMaskR8: mode === 'new' ? null : state.gpuMaskR8,
         selectionMaskRevision: mode === 'new' ? null : state.selectionMaskRevision,
         selectionMaskPending: true,
@@ -336,10 +351,7 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
         bounds: mode === 'new' ? clippedGeometry.bounds : state.bounds,
         marchingAntsOutline: mode === 'new' ? null : state.marchingAntsOutline,
         moveOffset: null,
-        isCreating: false,
-        creationPoints: [],
-        previewPoint: null,
-        creationStart: null,
+        ...IDLE_CREATION_STATE,
         showMarchingAnts: true,
       });
 
@@ -364,6 +376,9 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
           return {
             hasSelection: result.hasSelection,
             selectionMask: result.hasSelection ? result.mask : null,
+            compactSelectionMask: result.hasSelection
+              ? (result.compactMask ?? getCompactSelectionMaskFromImageData(result.mask))
+              : null,
             gpuMaskR8: result.hasSelection ? (result.gpuMaskR8 ?? null) : null,
             selectionMaskRevision: result.hasSelection ? (result.maskRevision ?? null) : null,
             selectionMaskPending: false,
@@ -421,6 +436,9 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
           return {
             hasSelection: result.hasSelection,
             selectionMask: result.hasSelection ? result.mask : null,
+            compactSelectionMask: result.hasSelection
+              ? (result.compactMask ?? getCompactSelectionMaskFromImageData(result.mask))
+              : null,
             gpuMaskR8: result.hasSelection ? (result.gpuMaskR8 ?? null) : null,
             selectionMaskRevision: result.hasSelection ? (result.maskRevision ?? null) : null,
             selectionMaskPending: false,
@@ -447,10 +465,7 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
       guardSelectionMutation('cancel-selection');
       cancelActiveSelectionMaskOperation('cancel-selection');
       set((state) => ({
-        isCreating: false,
-        creationPoints: [],
-        previewPoint: null, // Clear preview point
-        creationStart: null,
+        ...IDLE_CREATION_STATE,
         selectionMaskPending: false,
         selectionMaskBuildId: state.selectionMaskBuildId + 1,
         revision: state.revision + 1,
@@ -462,11 +477,13 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
       guardSelectionMutation('select-all');
       clearSelectionMaskWorkerMirrorRef();
       const path = createRectPath({ x: 0, y: 0 }, { x: width, y: height });
-      const mask = pathToMask(path, width, height);
+      const compact = createFullCanvasCompactSelectionMask(width, height);
+      const mask = createLazySelectionImageData(compact);
 
       set({
         hasSelection: true,
         selectionMask: mask,
+        compactSelectionMask: compact,
         gpuMaskR8: null,
         selectionMaskRevision: null,
         selectionMaskPending: false,
@@ -487,6 +504,7 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
       set((state) => ({
         hasSelection: false,
         selectionMask: null,
+        compactSelectionMask: null,
         gpuMaskR8: null,
         selectionMaskRevision: null,
         selectionMaskPending: false,
@@ -495,15 +513,8 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
         selectionPath: [],
         bounds: null,
         marchingAntsOutline: null,
-        isCreating: false,
-        creationPoints: [],
-        previewPoint: null,
-        creationStart: null,
-        isMoving: false,
-        moveStartPoint: null,
-        originalPath: [],
-        originalBounds: null,
-        moveOffset: null,
+        ...IDLE_CREATION_STATE,
+        ...IDLE_MOVE_STATE,
       }));
     },
 
@@ -512,25 +523,17 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
       const state = get();
       if (!state.selectionMask) return;
 
-      // Invert the alpha channel of the mask
-      const mask = state.selectionMask;
-      const inverted = new ImageData(mask.width, mask.height);
-
-      for (let i = 0; i < mask.data.length; i += 4) {
-        // Copy RGB (not used, but keep for consistency)
-        inverted.data[i] = mask.data[i] ?? 0;
-        inverted.data[i + 1] = mask.data[i + 1] ?? 0;
-        inverted.data[i + 2] = mask.data[i + 2] ?? 0;
-        // Invert alpha
-        const alpha = mask.data[i + 3] ?? 0;
-        inverted.data[i + 3] = 255 - alpha;
-      }
-
+      const baseCompact =
+        getCompactSelectionMaskFromImageData(state.selectionMask) ??
+        buildCompactSelectionMaskFromImageData(state.selectionMask, state.bounds);
+      const invertedCompact = invertCompactSelectionMask(baseCompact, width, height);
+      const inverted = createLazySelectionImageData(invertedCompact);
       const maskOrigin = state.selectionPath.length === 0;
       clearSelectionMaskWorkerMirrorRef();
       set({
         selectionMask: inverted,
-        gpuMaskR8: null,
+        compactSelectionMask: invertedCompact,
+        gpuMaskR8: buildSelectionGpuR8FromCompactMask(invertedCompact),
         selectionMaskRevision: null,
         selectionMaskPending: false,
         selectionMaskBuildId: state.selectionMaskBuildId + 1,
@@ -590,6 +593,9 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
       set((current) => ({
         hasSelection: result.hasSelection,
         selectionMask: committedMask,
+        compactSelectionMask: result.hasSelection
+          ? (result.compactMask ?? getCompactSelectionMaskFromImageData(committedMask))
+          : null,
         gpuMaskR8: result.hasSelection ? (result.gpuMaskR8 ?? null) : null,
         selectionMaskRevision: result.hasSelection ? (result.maskRevision ?? null) : null,
         selectionMaskPending: false,
@@ -656,6 +662,10 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
       set((current) => ({
         hasSelection: before.hasSelection,
         selectionMask: before.hasSelection ? before.selectionMask : null,
+        compactSelectionMask: before.hasSelection
+          ? (before.compactSelectionMask ??
+            getCompactSelectionMaskFromImageData(before.selectionMask))
+          : null,
         gpuMaskR8: before.hasSelection ? (before.gpuMaskR8 ?? null) : null,
         selectionMaskRevision: null,
         selectionMaskPending: false,
@@ -681,20 +691,16 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
     isPointInSelection: (x, y) => {
       const state = get();
       if (!state.hasSelection) return true; // No selection = all allowed
-      if (!state.selectionMask) {
-        return isPointInSelectionPath(state.selectionPath, x, y);
-      }
-
+      const compact =
+        getCompactSelectionMaskFromImageData(state.selectionMask) ??
+        (state.selectionMask ? null : state.compactSelectionMask);
+      if (compact) return sampleCompactSelectionAlpha(compact, x, y) > 0;
+      if (!state.selectionMask) return isPointInSelectionPath(state.selectionPath, x, y);
       const mask = state.selectionMask;
       const ix = Math.floor(x);
       const iy = Math.floor(y);
-
-      if (ix < 0 || ix >= mask.width || iy < 0 || iy >= mask.height) {
-        return false;
-      }
-
-      const idx = (iy * mask.width + ix) * 4 + 3; // Alpha channel
-      return (mask.data[idx] ?? 0) > 0;
+      if (ix < 0 || ix >= mask.width || iy < 0 || iy >= mask.height) return false;
+      return (mask.data[(iy * mask.width + ix) * 4 + 3] ?? 0) > 0;
     },
 
     isPointInBounds: (x, y) => {
@@ -765,12 +771,18 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
           docWidth,
           docHeight
         );
-
+        const compact = resolvedGeometry.selectionMask
+          ? buildCompactSelectionMaskFromImageData(
+              resolvedGeometry.selectionMask,
+              resolvedGeometry.bounds
+            )
+          : null;
         clearSelectionMaskWorkerMirrorRef();
         set({
           hasSelection: resolvedGeometry.hasSelection,
-          selectionMask: resolvedGeometry.selectionMask,
-          gpuMaskR8: null,
+          selectionMask: compact ? createLazySelectionImageData(compact) : null,
+          compactSelectionMask: compact,
+          gpuMaskR8: buildSelectionGpuR8FromCompactMask(compact),
           selectionMaskRevision: null,
           selectionMaskPending: false,
           selectionMaskBuildId: state.selectionMaskBuildId + 1,
@@ -778,43 +790,45 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
           selectionPath: resolvedGeometry.selectionPath,
           bounds: resolvedGeometry.bounds,
           marchingAntsOutline: null,
-          isMoving: false,
-          moveStartPoint: null,
-          originalPath: [],
-          originalBounds: null,
-          moveOffset: null,
+          ...IDLE_MOVE_STATE,
         });
         return;
       }
 
       const deltaX = state.moveOffset?.x ?? 0;
       const deltaY = state.moveOffset?.y ?? 0;
-      const translatedMask = state.selectionMask
-        ? translateSelectionMask(state.selectionMask, deltaX, deltaY, docWidth, docHeight)
-        : null;
-      const translatedBounds = translatedMask ? calculateMaskAlphaBounds(translatedMask) : null;
-      const outlineDeltaX = Math.round(deltaX);
-      const outlineDeltaY = Math.round(deltaY);
+      const moved = state.selectionMask
+        ? translateSelectionMaskState({
+            sourceMask: state.selectionMask,
+            dx: deltaX,
+            dy: deltaY,
+            docWidth,
+            docHeight,
+            fallbackTranslate: translateSelectionMask,
+            fallbackBounds: calculateMaskAlphaBounds,
+          })
+        : { selectionMask: null, compactSelectionMask: null, gpuMaskR8: null, bounds: null };
       clearSelectionMaskWorkerMirrorRef();
 
       set({
-        hasSelection: translatedBounds !== null,
-        selectionMask: translatedBounds ? translatedMask : null,
-        gpuMaskR8: null,
+        hasSelection: moved.bounds !== null,
+        selectionMask: moved.selectionMask,
+        compactSelectionMask: moved.compactSelectionMask,
+        gpuMaskR8: moved.gpuMaskR8,
         selectionMaskRevision: null,
         selectionMaskPending: false,
         selectionMaskBuildId: state.selectionMaskBuildId + 1,
         revision: state.revision + 1,
         selectionPath: [],
-        bounds: translatedBounds,
+        bounds: moved.bounds,
         marchingAntsOutline: state.marchingAntsOutline
-          ? translateMarchingAntsOutline(state.marchingAntsOutline, outlineDeltaX, outlineDeltaY)
+          ? translateMarchingAntsOutline(
+              state.marchingAntsOutline,
+              Math.round(deltaX),
+              Math.round(deltaY)
+            )
           : null,
-        isMoving: false,
-        moveStartPoint: null,
-        originalPath: [],
-        originalBounds: null,
-        moveOffset: null,
+        ...IDLE_MOVE_STATE,
       });
     },
 
@@ -824,25 +838,27 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
       if (!state.hasSelection) return;
 
       if (state.selectionMask && state.selectionPath.length === 0) {
-        const translatedMask = translateSelectionMask(
-          state.selectionMask,
+        const moved = translateSelectionMaskState({
+          sourceMask: state.selectionMask,
           dx,
           dy,
           docWidth,
-          docHeight
-        );
-        const translatedBounds = calculateMaskAlphaBounds(translatedMask);
+          docHeight,
+          fallbackTranslate: translateSelectionMask,
+          fallbackBounds: calculateMaskAlphaBounds,
+        });
         clearSelectionMaskWorkerMirrorRef();
         set({
-          hasSelection: translatedBounds !== null,
-          selectionMask: translatedBounds ? translatedMask : null,
-          gpuMaskR8: null,
+          hasSelection: moved.bounds !== null,
+          selectionMask: moved.selectionMask,
+          compactSelectionMask: moved.compactSelectionMask,
+          gpuMaskR8: moved.gpuMaskR8,
           selectionMaskRevision: null,
           selectionMaskPending: false,
           selectionMaskBuildId: state.selectionMaskBuildId + 1,
           revision: state.revision + 1,
           selectionPath: [],
-          bounds: translatedBounds,
+          bounds: moved.bounds,
           marchingAntsOutline: state.marchingAntsOutline
             ? translateMarchingAntsOutline(
                 state.marchingAntsOutline,
@@ -850,44 +866,44 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
                 Math.round(dy)
               )
             : null,
-          isMoving: false,
-          moveStartPoint: null,
-          originalPath: [],
-          originalBounds: null,
-          moveOffset: null,
+          ...IDLE_MOVE_STATE,
         });
         return;
       }
 
       const sourcePath = state.isMoving ? state.originalPath : state.selectionPath;
       const translatedPath = sourcePath.map((contour) =>
-        contour.map((point) => ({
-          ...point,
-          x: point.x + dx,
-          y: point.y + dy,
-        }))
+        contour.map((point) => ({ ...point, x: point.x + dx, y: point.y + dy }))
       );
-      const selectionMask = state.selectionMask
-        ? translateSelectionMask(state.selectionMask, dx, dy, docWidth, docHeight)
-        : resolveSelectionGeometryFromContours(translatedPath, docWidth, docHeight).selectionMask;
+      const moved = state.selectionMask
+        ? translateSelectionMaskState({
+            sourceMask: state.selectionMask,
+            dx,
+            dy,
+            docWidth,
+            docHeight,
+            fallbackTranslate: translateSelectionMask,
+            fallbackBounds: calculateMaskAlphaBounds,
+          })
+        : null;
+      const selectionMask =
+        moved?.selectionMask ??
+        resolveSelectionGeometryFromContours(translatedPath, docWidth, docHeight).selectionMask;
       const bounds = calculateBounds(translatedPath);
       clearSelectionMaskWorkerMirrorRef();
 
       set({
         hasSelection: translatedPath.length > 0 && !!bounds,
         selectionMask,
-        gpuMaskR8: null,
+        compactSelectionMask: moved?.compactSelectionMask ?? null,
+        gpuMaskR8: moved?.gpuMaskR8 ?? null,
         selectionMaskRevision: null,
         selectionMaskPending: false,
         selectionMaskBuildId: state.selectionMaskBuildId + 1,
         revision: state.revision + 1,
         selectionPath: translatedPath,
         bounds,
-        isMoving: false,
-        moveStartPoint: null,
-        originalPath: [],
-        originalBounds: null,
-        moveOffset: null,
+        ...IDLE_MOVE_STATE,
       });
     },
     cancelMove: () => {
@@ -899,11 +915,7 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
       set({
         selectionPath: state.originalPath,
         bounds: state.originalBounds,
-        isMoving: false,
-        moveStartPoint: null,
-        originalPath: [],
-        originalBounds: null,
-        moveOffset: null,
+        ...IDLE_MOVE_STATE,
       });
     },
 
@@ -916,6 +928,7 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
       const {
         hasSelection,
         selectionMask,
+        compactSelectionMask,
         gpuMaskR8,
         selectionMaskPending,
         selectionPath,
@@ -925,6 +938,7 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
       return {
         hasSelection,
         selectionMask,
+        compactSelectionMask,
         gpuMaskR8,
         selectionMaskPending,
         selectionPath,
@@ -938,9 +952,13 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
       cancelActiveSelectionMaskOperation('apply-selection-snapshot');
       clearSelectionMaskWorkerMirrorRef();
       const hasSelection = snapshot?.hasSelection ?? false;
+      const restoredMask = hasSelection ? (snapshot?.selectionMask ?? null) : null;
       set({
         hasSelection,
-        selectionMask: hasSelection ? (snapshot?.selectionMask ?? null) : null,
+        selectionMask: restoredMask,
+        compactSelectionMask: hasSelection
+          ? (snapshot?.compactSelectionMask ?? getCompactSelectionMaskFromImageData(restoredMask))
+          : null,
         gpuMaskR8: hasSelection ? (snapshot?.gpuMaskR8 ?? null) : null,
         selectionMaskRevision: null,
         selectionMaskPending: false,
@@ -949,15 +967,8 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
         selectionPath: hasSelection ? (snapshot?.selectionPath ?? []) : [],
         bounds: hasSelection ? (snapshot?.bounds ?? null) : null,
         marchingAntsOutline: hasSelection ? (snapshot?.marchingAntsOutline ?? null) : null,
-        isCreating: false,
-        creationPoints: [],
-        previewPoint: null,
-        creationStart: null,
-        isMoving: false,
-        moveStartPoint: null,
-        originalPath: [],
-        originalBounds: null,
-        moveOffset: null,
+        ...IDLE_CREATION_STATE,
+        ...IDLE_MOVE_STATE,
       });
       // A mask-origin selection restored without its cached display outline
       // (e.g. history entry captured while the outline was pending) rebuilds

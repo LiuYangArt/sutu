@@ -1,7 +1,9 @@
 struct Uniforms {
   canvas_size: vec2<u32>,
   tile_origin: vec2<u32>,
-  _pad0: vec4<u32>,
+  selection_origin: vec2<u32>,
+  selection_mode: u32,
+  selection_extent_packed: u32,
 };
 
 @group(0) @binding(0) var<uniform> uniforms: Uniforms;
@@ -38,6 +40,41 @@ fn sample_lut(lut: texture_2d<f32>, value: f32) -> f32 {
   return textureLoad(lut, vec2<i32>(idx, 0), 0).r;
 }
 
+fn sample_selection_mask(global_xy: vec2<u32>) -> f32 {
+  if (uniforms.selection_mode == 0u) {
+    return 1.0;
+  }
+  if (uniforms.selection_mode == 2u) {
+    return 0.0;
+  }
+  let selection_dims = textureDimensions(selection_tex);
+  let packed_w = uniforms.selection_extent_packed & 0xffffu;
+  let packed_h = (uniforms.selection_extent_packed >> 16u) & 0xffffu;
+  let sel_w = select(selection_dims.x, packed_w, packed_w != 0u);
+  let sel_h = select(selection_dims.y, packed_h, packed_h != 0u);
+  if (
+    global_xy.x < uniforms.selection_origin.x ||
+    global_xy.y < uniforms.selection_origin.y ||
+    global_xy.x >= uniforms.selection_origin.x + sel_w ||
+    global_xy.y >= uniforms.selection_origin.y + sel_h
+  ) {
+    return 0.0;
+  }
+  let local_x = global_xy.x - uniforms.selection_origin.x;
+  let local_y = global_xy.y - uniforms.selection_origin.y;
+  let tex_x = select(
+    min(u32((f32(local_x) * f32(selection_dims.x)) / f32(sel_w)), selection_dims.x - 1u),
+    min(local_x, selection_dims.x - 1u),
+    sel_w == selection_dims.x
+  );
+  let tex_y = select(
+    min(u32((f32(local_y) * f32(selection_dims.y)) / f32(sel_h)), selection_dims.y - 1u),
+    min(local_y, selection_dims.y - 1u),
+    sel_h == selection_dims.y
+  );
+  return textureLoad(selection_tex, vec2<i32>(i32(tex_x), i32(tex_y)), 0).r;
+}
+
 @fragment
 fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
   let local_xy = vec2<u32>(u32(position.x), u32(position.y));
@@ -56,10 +93,7 @@ fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
   }
 
   let dst = textureLoad(dst_tex, vec2<i32>(i32(local_xy.x), i32(local_xy.y)), 0);
-  let selection_dims = textureDimensions(selection_tex);
-  let sel_x = min(global_xy.x, selection_dims.x - 1u);
-  let sel_y = min(global_xy.y, selection_dims.y - 1u);
-  let selection = textureLoad(selection_tex, vec2<i32>(i32(sel_x), i32(sel_y)), 0).r;
+  let selection = sample_selection_mask(global_xy);
   if (selection <= 0.0) {
     return dst;
   }

@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { PingPongBuffer } from '../resources/PingPongBuffer';
+import { SparseScratchPlane, SparseScratchTilePool } from '../resources/SparseScratchPool';
+import type { DualBlendSparseTileItem } from '../pipeline/ComputeDualBlendPipeline';
+import type { WetEdgeSparseTileItem } from '../pipeline/ComputeWetEdgePipeline';
+import type { SparseTileComputeDispatchItem } from '../pipeline/computeBrushUniforms';
+import type { BoundingBox } from '../types';
 import { flushStrokeAccumulatorPrimaryBatch } from './primaryFlush';
 import {
   applyStrokeAccumulatorDualBlend,
@@ -134,8 +139,16 @@ describe('Phase 2.2 local batch writeback, scissor clear, and incremental post-p
   });
 
   it('primary and secondary flushes write back only tight batchBbox and narrow post-process to incrementalRect', () => {
-    const copyPrimary = vi.fn(() => 100);
-    const copyDual = vi.fn(() => 80);
+    const { device } = createFakeDeviceForScissorClear();
+    (device.queue as unknown as { writeTexture: ReturnType<typeof vi.fn> }).writeTexture = vi.fn();
+    const scratchPool = new SparseScratchTilePool(device);
+    const primaryScratch = new SparseScratchPlane(scratchPool, 6000, 6000);
+    const displayScratch = new SparseScratchPlane(scratchPool, 6000, 6000);
+    const dualMaskScratch = new SparseScratchPlane(scratchPool, 6000, 6000);
+    const dualBlendScratch = new SparseScratchPlane(scratchPool, 6000, 6000);
+
+    const primaryItemsCaptured: SparseTileComputeDispatchItem[] = [];
+    const dualItemsCaptured: SparseTileComputeDispatchItem[] = [];
     const wetEdgeDispatch = vi.fn();
     const dualBlendDispatch = vi.fn();
     const patternPass = vi.fn((_enc, input) => input);
@@ -154,7 +167,6 @@ describe('Phase 2.2 local batch writeback, scissor clear, and incremental post-p
       lastDualBatchLabel: null as string | null,
       pendingDualBlendRect: null as Rect | null,
       fullPostProcessDirty: false,
-      dualBlendTouched: false,
       dualBrushMode: 'multiply' as const,
       dualMaskActive: true,
       dualPostPending: false,
@@ -167,9 +179,7 @@ describe('Phase 2.2 local batch writeback, scissor clear, and incremental post-p
       dualMaskCopyPixels: 0,
       diagDualMaskCopyCount: 0,
       diagDualMaskCopyPixels: 0,
-      device: {
-        createCommandEncoder: vi.fn((args: { label: string }) => ({ label: args.label })),
-      },
+      device,
       instanceBuffer: {
         count: 1,
         getDabsData: vi.fn(() => [
@@ -227,37 +237,69 @@ describe('Phase 2.2 local batch writeback, scissor clear, and incremental post-p
       currentNoiseSize: 80,
       currentNoiseSizeJitter: 0,
       currentNoiseDensityJitter: 0,
-      pingPongBuffer: {
-        source: { label: 'src' } as GPUTexture,
-        dest: { label: 'dst' } as GPUTexture,
-        display: { label: 'disp' } as GPUTexture,
-        textureWidth: 6000,
-        textureHeight: 6000,
-        copyDestToSourceTexelRect: copyPrimary,
+      scratchPool,
+      primaryScratch,
+      displayScratch,
+      dualMaskScratch,
+      dualBlendScratch,
+      computeBrushPipeline: {
+        dispatchSparseTiles: vi.fn(
+          (
+            _enc: GPUCommandEncoder,
+            _dabs: unknown,
+            resolveTiles: (
+              bbox: BoundingBox,
+              binning: {
+                enabled: boolean;
+                binOriginX: number;
+                binOriginY: number;
+                gridCols: number;
+                gridRows: number;
+                buffersRecreated: boolean;
+              }
+            ) => readonly SparseTileComputeDispatchItem[]
+          ) => {
+            const items = resolveTiles(
+              { x: 1974, y: 1974, width: 52, height: 52 },
+              {
+                enabled: false,
+                binOriginX: 1974,
+                binOriginY: 1974,
+                gridCols: 1,
+                gridRows: 1,
+                buffersRecreated: false,
+              }
+            );
+            primaryItemsCaptured.push(...items);
+            return true;
+          }
+        ),
+        dispatchProjectiveSparseTiles: vi.fn(() => true),
       },
-      dualMaskBuffer: {
-        source: { label: 'dsrc' } as GPUTexture,
-        dest: { label: 'ddst' } as GPUTexture,
-        textureWidth: 6000,
-        textureHeight: 6000,
-        copyDestToSourceTexelRect: copyDual,
-      },
-      dualBlendTexture: { label: 'dblend' } as GPUTexture,
-      computeBrushPipeline: { dispatch: vi.fn(() => true), dispatchProjective: vi.fn(() => true) },
       computeTextureBrushPipeline: {
-        dispatch: vi.fn(() => true),
-        dispatchProjective: vi.fn(() => true),
+        dispatchSparseTiles: vi.fn(() => true),
+        dispatchProjectiveSparseTiles: vi.fn(() => true),
       },
       computeDualMaskPipeline: {
-        dispatch: vi.fn(() => true),
-        dispatchProjective: vi.fn(() => true),
+        dispatchSparseTiles: vi.fn(
+          (
+            _enc: GPUCommandEncoder,
+            _dabs: unknown,
+            resolveTiles: (bbox: BoundingBox) => readonly SparseTileComputeDispatchItem[]
+          ) => {
+            const items = resolveTiles({ x: 1998, y: 1988, width: 44, height: 44 });
+            dualItemsCaptured.push(...items);
+            return true;
+          }
+        ),
+        dispatchProjectiveSparseTiles: vi.fn(() => true),
       },
       computeDualTextureMaskPipeline: {
-        dispatch: vi.fn(() => true),
-        dispatchProjective: vi.fn(() => true),
+        dispatchSparseTiles: vi.fn(() => true),
+        dispatchProjectiveSparseTiles: vi.fn(() => true),
       },
-      computeDualBlendPipeline: { dispatch: dualBlendDispatch },
-      wetEdgePipeline: { dispatch: wetEdgeDispatch },
+      computeDualBlendPipeline: { dispatchTiles: dualBlendDispatch },
+      wetEdgePipeline: { dispatchTiles: wetEdgeDispatch },
       shouldUseStrokeLevelPatternPass: vi.fn(() => false),
       applyWetEdgeToDisplay: vi.fn(),
       submitEncoder: vi.fn(),
@@ -278,16 +320,21 @@ describe('Phase 2.2 local batch writeback, scissor clear, and incremental post-p
     expect(flushStrokeAccumulatorSecondaryBatches(host)).toBe(true);
     applyStrokeAccumulatorDualBlend(host);
 
-    expect(copyPrimary).toHaveBeenCalledTimes(1);
-    expect(copyDual).toHaveBeenCalledTimes(1);
+    expect(primaryItemsCaptured).toHaveLength(1);
+    expect(primaryItemsCaptured[0]!.copyBackToInput).toBe(true);
+    expect(dualItemsCaptured).toHaveLength(1);
+    expect(dualItemsCaptured[0]!.copyBackToInput).toBe(true);
     expect(dualBlendDispatch).toHaveBeenCalledTimes(1);
     expect(wetEdgeDispatch).toHaveBeenCalledTimes(1);
 
-    const dispatchedRect = dualBlendDispatch.mock.calls[0]![4] as Rect;
+    const dualBlendItems = dualBlendDispatch.mock.calls[0]![1] as DualBlendSparseTileItem[];
+    const wetEdgeItems = wetEdgeDispatch.mock.calls[0]![1] as WetEdgeSparseTileItem[];
+    expect(dualBlendItems).toHaveLength(1);
+    expect(wetEdgeItems).toHaveLength(1);
     // Incremental rect must be tightly bounded around (2000, 2000), NOT the 4700x4700 dirtyRect
-    expect(dispatchedRect.right - dispatchedRect.left).toBeLessThan(200);
-    expect(dispatchedRect.bottom - dispatchedRect.top).toBeLessThan(200);
-    expect(wetEdgeDispatch.mock.calls[0]![3]).toEqual(dispatchedRect);
+    expect(dualBlendItems[0]!.bbox.width).toBeLessThan(200);
+    expect(dualBlendItems[0]!.bbox.height).toBeLessThan(200);
+    expect(wetEdgeItems[0]!.bbox).toEqual(dualBlendItems[0]!.bbox);
   });
 
   it('produces identical final pixels for multi-batch incremental WetEdge+DualBrush+StrokePattern vs full-dirtyRect pass', () => {

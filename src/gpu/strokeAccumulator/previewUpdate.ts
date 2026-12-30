@@ -1,5 +1,6 @@
 import { useSelectionStore } from '@/stores/selection';
 import type { Rect } from '@/utils/strokeBuffer';
+import type { SparseScratchCompositeSource } from '@/gpu/types';
 import { isLargePreviewReadback, runPreviewReadbackUpdate } from './previewReadback';
 
 interface PreviewUpdateHost {
@@ -24,14 +25,20 @@ interface PreviewUpdateHost {
   currentRenderScale: number;
   device: GPUDevice;
   previewCtx: CanvasRenderingContext2D;
-  pingPongBuffer: {
+  primaryScratch?: {
+    textureWidth: number;
+    textureHeight: number;
+  };
+  pingPongBuffer?: {
     textureWidth: number;
     textureHeight: number;
   };
   lastPreviewPendingWarnMs: number;
+  ensurePreviewCanvasSize?: () => void;
   flushPendingReadbackBufferRecreate: () => void;
   getPreviewUpdateRect: () => { rect: Rect; source: 'combined-dirty' | 'batch-union' };
   ensurePreviewReadbackBufferCapacity: (minBytes: number) => void;
+  getScratchSource?: () => SparseScratchCompositeSource | null;
   getPresentableTexture: () => GPUTexture;
   submitEncoder: (encoder: GPUCommandEncoder, label: string) => void;
   nowMs: () => number;
@@ -54,6 +61,7 @@ export async function updateStrokeAccumulatorPreview(hostInput: unknown): Promis
     return host.currentPreviewPromise;
   }
 
+  host.ensurePreviewCanvasSize?.();
   host.flushPendingReadbackBufferRecreate();
 
   if (!host.previewReadbackBuffer) {
@@ -97,20 +105,32 @@ export async function updateStrokeAccumulatorPreview(hostInput: unknown): Promis
       const scale = host.currentRenderScale;
       const maxBufferSize = host.device.limits.maxBufferSize;
       const selectionState = useSelectionStore.getState();
+      const sparseSource = host.getScratchSource?.() ?? null;
+      const textureWidth =
+        sparseSource?.textureWidth ??
+        host.primaryScratch?.textureWidth ??
+        host.pingPongBuffer?.textureWidth ??
+        Math.max(1, Math.floor(host.width * scale));
+      const textureHeight =
+        sparseSource?.textureHeight ??
+        host.primaryScratch?.textureHeight ??
+        host.pingPongBuffer?.textureHeight ??
+        Math.max(1, Math.floor(host.height * scale));
       const result = await runPreviewReadbackUpdate({
         preferredRect: preferred.rect,
         source: preferred.source,
         width: host.width,
         height: host.height,
         scale,
-        textureWidth: host.pingPongBuffer.textureWidth,
-        textureHeight: host.pingPongBuffer.textureHeight,
+        textureWidth,
+        textureHeight,
         maxBufferSize,
         ensureReadbackBufferCapacity: (minBytes) =>
           host.ensurePreviewReadbackBufferCapacity(minBytes),
         getReadbackBuffer: () => host.previewReadbackBuffer,
         device: host.device,
-        presentableTexture: host.getPresentableTexture(),
+        sparseSource,
+        presentableTexture: sparseSource ? null : host.getPresentableTexture(),
         previewCtx: host.previewCtx,
         selectionMask: selectionState.hasSelection ? selectionState.selectionMask : null,
         submitEncoder: (encoder, label) => host.submitEncoder(encoder, label),

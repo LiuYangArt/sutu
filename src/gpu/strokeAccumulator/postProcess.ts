@@ -1,11 +1,15 @@
 import type { Rect } from '@/utils/strokeBuffer';
 import type { BoundingBox, GPUPatternSettings } from '@/gpu/types';
 import type { GPUBrushTexture } from '@/gpu/resources/TextureAtlas';
+import type { SparseTileComputeDispatchItem } from '@/gpu/pipeline/computeBrushUniforms';
+import type { WetEdgeSparseTileItem } from '@/gpu/pipeline/ComputeWetEdgePipeline';
+import type { SparseScratchPlane } from '@/gpu/resources/SparseScratchPool';
 import { computeTextureCopyRectFromLogicalRect } from '@/gpu/utils/textureCopyRect';
 import {
   resolveStrokeAccumulatorPreviewUpdateRect,
   shouldUseBatchUnionRectForStrokeAccumulatorPreview,
 } from '@/gpu/gpuStrokeAccumulatorPreview';
+import { buildSparsePostProcessItems, buildSparseWetEdgeItems } from './sparseTileDispatch';
 
 interface PatternResourcesHost {
   currentPatternSettings: GPUPatternSettings | null;
@@ -69,34 +73,26 @@ interface StrokePatternPassHost extends PatternResourcesHost {
   strokeMode: 'parametric' | 'texture';
   strokeLevelPatternPreviewActive: boolean;
   currentRenderScale: number;
-  pingPongBuffer: {
-    textureWidth: number;
-    textureHeight: number;
-    source: GPUTexture;
-    display: GPUTexture;
-  };
+  primaryScratch: SparseScratchPlane;
+  displayScratch: SparseScratchPlane;
   textureAtlas: {
     getCurrentTexture: () => GPUBrushTexture | null;
   };
   computeTextureBrushPipeline: {
-    dispatchStrokeLevelPattern: (
+    dispatchStrokeLevelPatternSparseTiles: (
       encoder: GPUCommandEncoder,
-      inputTexture: GPUTexture,
-      outputTexture: GPUTexture,
+      items: readonly SparseTileComputeDispatchItem[],
       brushTexture: GPUBrushTexture,
       patternTexture: GPUTexture,
-      patternSettings: GPUPatternSettings,
-      bbox: BoundingBox
+      patternSettings: GPUPatternSettings
     ) => boolean;
   };
   computeBrushPipeline: {
-    dispatchStrokeLevelPattern: (
+    dispatchStrokeLevelPatternSparseTiles: (
       encoder: GPUCommandEncoder,
-      inputTexture: GPUTexture,
-      outputTexture: GPUTexture,
+      items: readonly SparseTileComputeDispatchItem[],
       patternTexture: GPUTexture,
-      patternSettings: GPUPatternSettings,
-      bbox: BoundingBox
+      patternSettings: GPUPatternSettings
     ) => boolean;
   };
   requestCpuFallback: (reason: string) => void;
@@ -106,29 +102,40 @@ export function applyStrokeAccumulatorPatternPass(
   hostInput: unknown,
   args: {
     encoder: GPUCommandEncoder;
-    inputTexture: GPUTexture;
-    outputTexture: GPUTexture;
+    inputPlane: SparseScratchPlane;
+    outputPlane: SparseScratchPlane;
     logicalRect: Rect;
     brushTexture?: GPUBrushTexture | null;
   }
-): GPUTexture | null {
+): SparseScratchPlane | null {
   const host = hostInput as StrokePatternPassHost;
   const resources = getStrokeAccumulatorPatternResources(host);
   if (!resources) {
     host.strokeLevelPatternPreviewActive = false;
-    return args.inputTexture;
+    return args.inputPlane;
   }
 
   const bbox = buildStrokeAccumulatorScaledBoundingBox({
     rect: args.logicalRect,
     renderScale: host.currentRenderScale,
-    textureWidth: host.pingPongBuffer.textureWidth,
-    textureHeight: host.pingPongBuffer.textureHeight,
+    textureWidth: args.inputPlane.textureWidth,
+    textureHeight: args.inputPlane.textureHeight,
     hasDirtyRect: (rect) => rect.right > rect.left && rect.bottom > rect.top,
   });
   if (!bbox) {
     host.strokeLevelPatternPreviewActive = false;
-    return args.inputTexture;
+    return args.inputPlane;
+  }
+
+  const items = buildSparsePostProcessItems({
+    encoder: args.encoder,
+    inputPlane: args.inputPlane,
+    outputPlane: args.outputPlane,
+    bbox,
+  });
+  if (items.length === 0) {
+    host.strokeLevelPatternPreviewActive = false;
+    return args.inputPlane;
   }
 
   let success = false;
@@ -136,25 +143,21 @@ export function applyStrokeAccumulatorPatternPass(
     const activeBrushTexture = args.brushTexture ?? host.textureAtlas.getCurrentTexture();
     if (!activeBrushTexture) {
       host.strokeLevelPatternPreviewActive = false;
-      return args.inputTexture;
+      return args.inputPlane;
     }
-    success = host.computeTextureBrushPipeline.dispatchStrokeLevelPattern(
+    success = host.computeTextureBrushPipeline.dispatchStrokeLevelPatternSparseTiles(
       args.encoder,
-      args.inputTexture,
-      args.outputTexture,
+      items,
       activeBrushTexture,
       resources.texture,
-      resources.settings,
-      bbox
+      resources.settings
     );
   } else {
-    success = host.computeBrushPipeline.dispatchStrokeLevelPattern(
+    success = host.computeBrushPipeline.dispatchStrokeLevelPatternSparseTiles(
       args.encoder,
-      args.inputTexture,
-      args.outputTexture,
+      items,
       resources.texture,
-      resources.settings,
-      bbox
+      resources.settings
     );
   }
 
@@ -165,27 +168,19 @@ export function applyStrokeAccumulatorPatternPass(
   }
 
   host.strokeLevelPatternPreviewActive = true;
-  return args.outputTexture;
+  return args.outputPlane;
 }
 
 interface WetEdgeDisplayHost {
   wetEdgePipeline: {
-    dispatch: (
+    dispatchTiles: (
       encoder: GPUCommandEncoder,
-      inputTexture: GPUTexture,
-      outputTexture: GPUTexture,
-      rect: Rect,
+      items: readonly WetEdgeSparseTileItem[],
       hardness: number,
-      strength: number,
-      renderScale: number
+      strength: number
     ) => void;
   };
-  pingPongBuffer: {
-    textureWidth: number;
-    textureHeight: number;
-    source: GPUTexture;
-    display: GPUTexture;
-  };
+  displayScratch: SparseScratchPlane;
   dirtyRect: Rect;
   wetEdgeStrength: number;
   currentRenderScale: number;
@@ -195,7 +190,7 @@ export function applyStrokeAccumulatorWetEdgeDisplay(
   hostInput: unknown,
   args: {
     encoder: GPUCommandEncoder;
-    inputTexture: GPUTexture;
+    inputPlane: SparseScratchPlane;
     context: 'primary' | 'primary-texture';
     hardness: number;
     logicalRect?: Rect | null;
@@ -203,23 +198,29 @@ export function applyStrokeAccumulatorWetEdgeDisplay(
 ): void {
   const host = hostInput as WetEdgeDisplayHost;
   const targetRect = args.logicalRect ?? host.dirtyRect;
-  host.wetEdgePipeline.dispatch(
-    args.encoder,
-    args.inputTexture,
-    host.pingPongBuffer.display,
-    targetRect,
-    args.hardness,
-    host.wetEdgeStrength,
-    host.currentRenderScale
-  );
+  const bbox = buildStrokeAccumulatorScaledBoundingBox({
+    rect: targetRect,
+    renderScale: host.currentRenderScale,
+    textureWidth: args.inputPlane.textureWidth,
+    textureHeight: args.inputPlane.textureHeight,
+    hasDirtyRect: (rect) => rect.right > rect.left && rect.bottom > rect.top,
+  });
+  if (!bbox) return;
+
+  const items = buildSparseWetEdgeItems({
+    encoder: args.encoder,
+    inputPlane: args.inputPlane,
+    outputPlane: host.displayScratch,
+    bbox,
+  });
+  host.wetEdgePipeline.dispatchTiles(args.encoder, items, args.hardness, host.wetEdgeStrength);
 }
 
 interface StrokePostSubmitHost extends StrokePatternPassHost, WetEdgeDisplayHost {
   device: {
     createCommandEncoder: (args: { label: string }) => GPUCommandEncoder;
   };
-  dualBlendTexture: GPUTexture;
-  dualBlendTouched?: boolean;
+  dualBlendScratch: SparseScratchPlane;
   submitEncoder: (encoder: GPUCommandEncoder, label: string) => void;
 }
 
@@ -245,16 +246,11 @@ export function submitStrokeAccumulatorPatternPostProcess(
   const postEncoder = host.device.createCommandEncoder({
     label: args.postEncoderLabel,
   });
-  const strokePatternOutput = args.wetEdgeActive
-    ? host.dualBlendTexture
-    : host.pingPongBuffer.display;
-  if (args.wetEdgeActive) {
-    host.dualBlendTouched = true;
-  }
+  const strokePatternOutput = args.wetEdgeActive ? host.dualBlendScratch : host.displayScratch;
   const strokePatternInput = applyStrokeAccumulatorPatternPass(host, {
     encoder: postEncoder,
-    inputTexture: host.pingPongBuffer.source,
-    outputTexture: strokePatternOutput,
+    inputPlane: host.primaryScratch,
+    outputPlane: strokePatternOutput,
     logicalRect: targetRect,
     brushTexture: args.brushTexture ?? null,
   });
@@ -265,7 +261,7 @@ export function submitStrokeAccumulatorPatternPostProcess(
   if (args.wetEdgeActive) {
     applyStrokeAccumulatorWetEdgeDisplay(host, {
       encoder: postEncoder,
-      inputTexture: strokePatternInput,
+      inputPlane: strokePatternInput,
       context: args.context,
       hardness: args.wetEdgeHardness,
       logicalRect: targetRect,

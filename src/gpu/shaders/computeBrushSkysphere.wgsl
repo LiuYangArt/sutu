@@ -64,6 +64,15 @@ struct Uniforms {
   noise_size_jitter: f32,
   noise_density_jitter: f32,
   _noise_padding: f32,
+
+  // Block 5: 128x128 Tile Binning (unused in projective path, preserves 128B shared layout)
+  bin_origin: vec2<u32>,
+  bin_grid_cols: u32,
+  binning_enabled: u32,
+
+  // Block 6: Sparse Scratch Tile Origin (bytes 112..127)
+  tex_origin: vec2<u32>,
+  _tex_pad: vec2<u32>,
 };
 
 
@@ -530,17 +539,36 @@ fn main(
     return;
   }
 
+  let pixel_coord = vec2<i32>(
+    i32(pixel_x) - i32(uniforms.tex_origin.x),
+    i32(pixel_y) - i32(uniforms.tex_origin.y)
+  );
+  let input_dims = vec2<i32>(textureDimensions(input_tex));
+  let in_input =
+    pixel_coord.x >= 0 &&
+    pixel_coord.y >= 0 &&
+    pixel_coord.x < input_dims.x &&
+    pixel_coord.y < input_dims.y;
+  var color = select(
+    vec4<f32>(0.0),
+    textureLoad(
+      input_tex,
+      vec2<i32>(
+        clamp(pixel_coord.x, 0, max(0, input_dims.x - 1)),
+        clamp(pixel_coord.y, 0, max(0, input_dims.y - 1))
+      ),
+      0
+    ),
+    in_input
+  );
+
   let pixel = vec2<f32>(f32(pixel_x) + 0.5, f32(pixel_y) + 0.5); // Pixel center
   let projected = project_doc_to_image_plane(pixel);
   if (!projected.visible) {
+    textureStore(output_tex, pixel_coord, color);
     return;
   }
   let surface_pixel = projected.surf;
-
-  // -------------------------------------------------------------------------
-  // Step 4: Read current pixel from INPUT texture
-  // -------------------------------------------------------------------------
-  var color = textureLoad(input_tex, vec2<i32>(i32(pixel_x), i32(pixel_y)), 0);
 
   // -------------------------------------------------------------------------
   // Step 5: Iterate all dabs, blend in order (read from shared memory)
@@ -619,5 +647,5 @@ fn main(
   // -------------------------------------------------------------------------
   // Step 7: Write to OUTPUT texture
   // -------------------------------------------------------------------------
-  textureStore(output_tex, vec2<i32>(i32(pixel_x), i32(pixel_y)), color);
+  textureStore(output_tex, pixel_coord, color);
 }

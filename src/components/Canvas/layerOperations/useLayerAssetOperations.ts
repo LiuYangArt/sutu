@@ -1,5 +1,6 @@
 import { useCallback } from 'react';
 import { useSelectionStore } from '@/stores/selection';
+import { toNativeImageData } from '@/stores/compactSelectionMask';
 import { useDocumentStore } from '@/stores/document';
 import type { ToastVariant } from '@/stores/toast';
 import { useToolStore } from '@/stores/tool';
@@ -281,7 +282,11 @@ export function useLayerAssetOperations({
         pushToast('Copy failed: cannot access selection mask.', { variant: 'error' });
         return;
       }
-      maskCtx.putImageData(selectionMask, -boundedSelection.x, -boundedSelection.y);
+      maskCtx.putImageData(
+        toNativeImageData(selectionMask),
+        -boundedSelection.x,
+        -boundedSelection.y
+      );
       copyCtx.save();
       copyCtx.globalCompositeOperation = 'destination-in';
       copyCtx.drawImage(maskCanvas, 0, 0);

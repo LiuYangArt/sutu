@@ -3,6 +3,7 @@ import type { LayerRenderer } from '@/utils/layerRenderer';
 import type { Rect } from '@/utils/strokeBuffer';
 import type { GpuCanvasRenderer, GpuRenderableLayer } from '@/gpu';
 import type { ApplyGradientToActiveLayerParams } from '../useLayerOperations';
+import { syncLayerCanvasToGpu } from './syncLayerToGpu';
 import type { GradientPreviewPayload } from '../useGradientTool';
 import type { TilingPreviewLayout } from '../tilingPreview';
 import { drawGradientGuideOverlay, type CompositeRenderOptions } from './shared';
@@ -80,7 +81,7 @@ export function useCanvasGradientRuntime({
       for (const visibleLayer of visibleGpuLayers) {
         const layer = renderer.getLayer(visibleLayer.id);
         if (!layer) continue;
-        gpuRenderer.syncLayerFromCanvas(visibleLayer.id, layer.canvas, visibleLayer.revision);
+        syncLayerCanvasToGpu(gpuRenderer, layer, visibleLayer.revision, visibleLayer.id);
       }
       gpuRenderer.renderLayerStackFrameWithGradientPreview({
         layers: visibleGpuLayers,

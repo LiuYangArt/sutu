@@ -485,6 +485,12 @@ export function renderCompositePass(
     tileView: GPUTextureView;
     scratchView: GPUTextureView;
     selectionView: GPUTextureView;
+    selectionOriginX?: number;
+    selectionOriginY?: number;
+    selectionMode?: number;
+    selectionExtentPacked?: number;
+    scratchOriginX?: number;
+    scratchOriginY?: number;
     tileRect: TileRect;
     drawRegion?: TileDrawRegion;
     strokeOpacity: number;
@@ -502,6 +508,12 @@ export function renderCompositePass(
     tileView,
     scratchView,
     selectionView,
+    selectionOriginX = 0,
+    selectionOriginY = 0,
+    selectionMode = 0,
+    selectionExtentPacked = 0,
+    scratchOriginX = 0,
+    scratchOriginY = 0,
     tileRect,
     drawRegion,
     strokeOpacity,
@@ -525,6 +537,12 @@ export function renderCompositePass(
     applyDither,
     ditherStrength,
     renderScale,
+    selectionOriginX,
+    selectionOriginY,
+    selectionMode,
+    selectionExtentPacked,
+    scratchOriginX,
+    scratchOriginY,
   });
 
   const bindGroup = acquireTileCompositeBindGroup(

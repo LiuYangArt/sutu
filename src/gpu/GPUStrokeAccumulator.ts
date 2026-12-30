@@ -1,12 +1,21 @@
 import type { Rect } from '@/utils/strokeBuffer';
-import type { GPUDabParams, StrokeCompositeMode, GPUPatternSettings } from './types';
+import type {
+  GPUDabParams,
+  StrokeCompositeMode,
+  GPUPatternSettings,
+  SparseScratchCompositeSource,
+} from './types';
 import {
   areSkysphereProjectionContextsEqual,
   type SkysphereStrokeProjectionContext,
   type StrokeSurfaceMode,
 } from '@/types/skysphere';
 import { calculateEffectiveRadius } from './types';
-import { PingPongBuffer } from './resources/PingPongBuffer';
+import {
+  SparseScratchPlane,
+  SparseScratchTilePool,
+  type SparseScratchPoolStats,
+} from './resources/SparseScratchPool';
 import { InstanceBuffer } from './resources/InstanceBuffer';
 import { TextureInstanceBuffer } from './resources/TextureInstanceBuffer';
 import { useSelectionStore } from '@/stores/selection';
@@ -38,7 +47,6 @@ import {
 import {
   createStrokeAccumulatorPreviewReadbackBuffer,
   ensureStrokeAccumulatorPreviewReadbackBufferCapacity,
-  prewarmStrokeAccumulatorDualReadback,
 } from './gpuStrokeAccumulatorReadback';
 import { mergeStrokeAccumulatorPendingPreviewRect } from './gpuStrokeAccumulatorPreview';
 export { computeAutoDownsampleDecision } from './strokeAccumulator/shared';
@@ -61,11 +69,7 @@ import {
   flushStrokeAccumulatorTextureBatch,
 } from './strokeAccumulator/primaryFlush';
 import {
-  clearStrokeAccumulatorTexture,
-  createStrokeAccumulatorDualBlendTexture,
   createStrokeAccumulatorNoiseTexture,
-  initializeStrokeAccumulatorPresentableTextures,
-  prewarmStrokeAccumulatorDualMaskCompute,
   prewarmStrokeAccumulatorPipelines,
 } from './strokeAccumulator/startup';
 import {
@@ -80,7 +84,10 @@ import {
   shouldUseStrokeAccumulatorPatternPass,
   submitStrokeAccumulatorPatternPostProcess,
 } from './strokeAccumulator/postProcess';
-import { getStrokeAccumulatorPresentableTexture } from './strokeAccumulator/presentableTexture';
+import {
+  getStrokeAccumulatorPresentableSparsePlane,
+  getStrokeAccumulatorPresentableTexture,
+} from './strokeAccumulator/presentableTexture';
 import {
   beginStrokeAccumulator,
   clearStrokeAccumulator,
@@ -93,9 +100,14 @@ import {
   createLassoStrokeAccumulatorExtension,
   type LassoStrokeAccumulatorExtension,
 } from './lassoStroke/lassoStrokeAccumulatorExtension';
+
 export class GPUStrokeAccumulator {
   private device: GPUDevice;
-  private pingPongBuffer: PingPongBuffer;
+  private scratchPool: SparseScratchTilePool;
+  private primaryScratch: SparseScratchPlane;
+  private displayScratch: SparseScratchPlane;
+  private dualMaskScratch: SparseScratchPlane;
+  private dualBlendScratch: SparseScratchPlane;
   private instanceBuffer: InstanceBuffer;
   private computeBrushPipeline: ComputeBrushPipeline;
   readonly fanBrush: FanBrushAccumulatorExtension;
@@ -106,8 +118,6 @@ export class GPUStrokeAccumulator {
   protected patternCache: GPUPatternCache;
   private secondaryInstanceBuffer: InstanceBuffer;
   private secondaryTextureInstanceBuffer: TextureInstanceBuffer;
-  private dualMaskBuffer: PingPongBuffer;
-  private dualBlendTexture: GPUTexture;
   private dualTextureAtlas: TextureAtlas;
   private computeDualMaskPipeline: ComputeDualMaskPipeline;
   private computeDualTextureMaskPipeline: ComputeDualTextureMaskPipeline;
@@ -142,12 +152,6 @@ export class GPUStrokeAccumulator {
   protected pendingDisplayUpdateRect: Rect | null = null;
   protected strokeSessionId = 0;
   protected fullPostProcessDirty = false;
-  protected dualBlendTouched = false;
-  protected primaryClearInitialized = false;
-  protected dualClearInitialized = false;
-  protected lastPrimaryClearRect: Rect | null = null;
-  protected lastDualClearRect: Rect | null = null;
-  protected lastDualBlendClearRect: Rect | null = null;
   private lastPreviewUpdateRect: Rect | null = null;
   private lastPreviewUpdateSource: PreviewReadbackSource | null = null;
   private lastPreviewUpdateMs: number | null = null;
@@ -183,7 +187,6 @@ export class GPUStrokeAccumulator {
   private lastSubmitAtMs: number | null = null;
   private dualMaskCopyCount: number = 0;
   private dualMaskCopyPixels: number = 0;
-  private dualResourcesMatchCanvas = true;
   private previewMaxCopyBytes: number = 0;
   private diagDualMaskCopyCount: number = 0;
   private diagDualMaskCopyPixels: number = 0;
@@ -203,10 +206,15 @@ export class GPUStrokeAccumulator {
     this.width = width;
     this.height = height;
 
-    this.pingPongBuffer = new PingPongBuffer(device, width, height);
+    this.scratchPool = new SparseScratchTilePool(device);
+    this.primaryScratch = new SparseScratchPlane(this.scratchPool, width, height);
+    this.displayScratch = new SparseScratchPlane(this.scratchPool, width, height);
+    this.dualMaskScratch = new SparseScratchPlane(this.scratchPool, width, height);
+    this.dualBlendScratch = new SparseScratchPlane(this.scratchPool, width, height);
+
     this.instanceBuffer = new InstanceBuffer(device);
     this.computeBrushPipeline = new ComputeBrushPipeline(device);
-    this.fanBrush = new FanBrushAccumulatorExtension(device, this.pingPongBuffer.format, this);
+    this.fanBrush = new FanBrushAccumulatorExtension(device, this.scratchPool.format, this);
     this.lassoStroke = createLassoStrokeAccumulatorExtension(device, this);
     this.computeBrushPipeline.updateCanvasSize(width, height);
     this.textureInstanceBuffer = new TextureInstanceBuffer(device);
@@ -214,35 +222,26 @@ export class GPUStrokeAccumulator {
     this.computeTextureBrushPipeline.updateCanvasSize(width, height);
     this.textureAtlas = new TextureAtlas(device);
     this.patternCache = new GPUPatternCache(device);
-    this.noiseTexture = this.createNoiseTexture();
+    this.noiseTexture = createStrokeAccumulatorNoiseTexture(this.device);
 
     this.secondaryInstanceBuffer = new InstanceBuffer(device);
     this.secondaryTextureInstanceBuffer = new TextureInstanceBuffer(device);
-    this.dualMaskBuffer = new PingPongBuffer(device, width, height);
     this.dualTextureAtlas = new TextureAtlas(device);
     this.computeDualMaskPipeline = new ComputeDualMaskPipeline(device);
-    this.computeDualMaskPipeline.updateCanvasSize(
-      this.dualMaskBuffer.textureWidth,
-      this.dualMaskBuffer.textureHeight
-    );
+    this.computeDualMaskPipeline.updateCanvasSize(width, height);
     this.computeDualTextureMaskPipeline = new ComputeDualTextureMaskPipeline(device);
-    this.computeDualTextureMaskPipeline.updateCanvasSize(
-      this.dualMaskBuffer.textureWidth,
-      this.dualMaskBuffer.textureHeight
-    );
+    this.computeDualTextureMaskPipeline.updateCanvasSize(width, height);
     this.computeDualBlendPipeline = new ComputeDualBlendPipeline(device);
-    this.computeDualBlendPipeline.updateCanvasSize(
-      this.pingPongBuffer.textureWidth,
-      this.pingPongBuffer.textureHeight
-    );
-    this.dualBlendTexture = this.createDualBlendTexture();
+    this.computeDualBlendPipeline.updateCanvasSize(width, height);
 
     this.wetEdgePipeline = new ComputeWetEdgePipeline(device);
     this.wetEdgePipeline.updateCanvasSize(width, height);
 
+    // Lazy 1x1 preview canvas: avoids allocating 1 GB 2D backing store on 16K documents
+    // when GPU display mode runs with previewReadbackEnabled = false.
     this.previewCanvas = document.createElement('canvas');
-    this.previewCanvas.width = width;
-    this.previewCanvas.height = height;
+    this.previewCanvas.width = 1;
+    this.previewCanvas.height = 1;
     const ctx = this.previewCanvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) {
       throw new Error('[GPUStrokeAccumulator] Failed to create preview canvas context');
@@ -258,9 +257,9 @@ export class GPUStrokeAccumulator {
 
     this.uncapturedErrorHandler = (event: Event) => {
       const gpuEvent = event as GPUUncapturedErrorEvent;
-      const errorInfo = this.serializeError(gpuEvent.error);
+      const errorInfo = serializeStrokeAccumulatorError(gpuEvent.error);
       const snapshot: GpuUncapturedErrorSnapshot = {
-        atMs: this.nowMs(),
+        atMs: getStrokeAccumulatorNowMs(),
         message: errorInfo.message,
         name: errorInfo.name,
         constructorName: errorInfo.constructorName,
@@ -276,7 +275,9 @@ export class GPUStrokeAccumulator {
           ...snapshot,
           recentSubmits: this.submitHistory.slice(-5),
           previewPendingMs:
-            this.previewPendingSinceMs === null ? 0 : this.nowMs() - this.previewPendingSinceMs,
+            this.previewPendingSinceMs === null
+              ? 0
+              : getStrokeAccumulatorNowMs() - this.previewPendingSinceMs,
         },
         true
       );
@@ -284,61 +285,9 @@ export class GPUStrokeAccumulator {
     this.device.addEventListener('uncapturederror', this.uncapturedErrorHandler);
     this.resetDiagnostics();
 
-    this.prewarmPipelines();
-    this.initializePresentableTextures();
-    this.primaryClearInitialized = true;
-    this.dualClearInitialized = true;
-  }
-
-  private createDualBlendTexture(): GPUTexture {
-    return createStrokeAccumulatorDualBlendTexture({
-      device: this.device,
-      format: this.pingPongBuffer.format,
-      textureWidth: this.pingPongBuffer.capacityWidth,
-      textureHeight: this.pingPongBuffer.capacityHeight,
-    });
-  }
-
-  protected clearDualBlendTexture(): void {
-    clearStrokeAccumulatorTexture({ device: this.device, texture: this.dualBlendTexture });
-  }
-
-  private createNoiseTexture(): GPUTexture {
-    return createStrokeAccumulatorNoiseTexture(this.device);
-  }
-
-  protected recreateDualBlendTexture(): void {
-    const previousTexture = this.dualBlendTexture;
-    this.dualBlendTexture = this.createDualBlendTexture();
-    deferGpuResourceDestroy(this.device, previousTexture);
-  }
-
-  protected ensureDualResourcesAtCanvasSize(): void {
-    if (this.dualResourcesMatchCanvas) return;
-    this.dualMaskBuffer.resize(this.width, this.height, this.currentRenderScale);
-    this.computeDualMaskPipeline.updateCanvasSize(
-      this.dualMaskBuffer.textureWidth,
-      this.dualMaskBuffer.textureHeight
-    );
-    this.computeDualTextureMaskPipeline.updateCanvasSize(
-      this.dualMaskBuffer.textureWidth,
-      this.dualMaskBuffer.textureHeight
-    );
-    this.computeDualBlendPipeline.updateCanvasSize(
-      this.pingPongBuffer.textureWidth,
-      this.pingPongBuffer.textureHeight
-    );
-    this.recreateDualBlendTexture();
-    this.dualResourcesMatchCanvas = true;
-    this.dualClearInitialized = false;
-    this.lastDualClearRect = null;
-    this.lastDualBlendClearRect = null;
-  }
-
-  private prewarmPipelines(): void {
     prewarmStrokeAccumulatorPipelines({
       device: this.device,
-      format: this.pingPongBuffer.format,
+      format: this.scratchPool.format,
       computeDualMaskPipeline: this.computeDualMaskPipeline,
       computeDualTextureMaskPipeline: this.computeDualTextureMaskPipeline,
       computeDualBlendPipeline: this.computeDualBlendPipeline,
@@ -346,37 +295,11 @@ export class GPUStrokeAccumulator {
     });
   }
 
-  private initializePresentableTextures(): void {
-    initializeStrokeAccumulatorPresentableTextures({
-      device: this.device,
-      width: this.width,
-      height: this.height,
-      currentRenderScale: this.currentRenderScale,
-      pingPongBuffer: this.pingPongBuffer,
-      dualMaskBuffer: this.dualMaskBuffer,
-      dualBlendTexture: this.dualBlendTexture,
-      computeDualBlendPipeline: this.computeDualBlendPipeline,
-      prewarmDualMaskCompute: () => this.prewarmDualMaskCompute(),
-      prewarmDualReadback: () => this.prewarmDualReadback(),
-      pushDiagnosticEvent: (kind, payload) => this.pushDiagnosticEvent(kind, payload),
-    });
-  }
-
-  private prewarmDualMaskCompute(): void {
-    prewarmStrokeAccumulatorDualMaskCompute({
-      device: this.device,
-      dualMaskBuffer: this.dualMaskBuffer,
-      computeDualMaskPipeline: this.computeDualMaskPipeline,
-    });
-  }
-
-  private prewarmDualReadback(): void {
-    prewarmStrokeAccumulatorDualReadback({
-      device: this.device,
-      dualBlendTexture: this.dualBlendTexture,
-      textureWidth: this.pingPongBuffer.textureWidth,
-      textureHeight: this.pingPongBuffer.textureHeight,
-    });
+  protected ensurePreviewCanvasSize(): void {
+    if (this.previewCanvas.width !== this.width || this.previewCanvas.height !== this.height) {
+      this.previewCanvas.width = this.width;
+      this.previewCanvas.height = this.height;
+    }
   }
 
   private createReadbackBuffer(): void {
@@ -400,9 +323,7 @@ export class GPUStrokeAccumulator {
       currentSize: this.previewReadbackBufferSizeBytes,
       minBytes,
     });
-    if (!next) {
-      return;
-    }
+    if (!next) return;
     this.previewReadbackBuffer = next.buffer;
     this.previewReadbackBufferSizeBytes = next.size;
   }
@@ -449,7 +370,6 @@ export class GPUStrokeAccumulator {
     mode?: DualBlendMode | null,
     texture?: BrushTexture | null
   ): void {
-    if (enabled) this.ensureDualResourcesAtCanvasSize();
     this.dualBrushEnabled = enabled;
     if (enabled && texture) {
       const textureId = texture.id;
@@ -485,30 +405,21 @@ export class GPUStrokeAccumulator {
   }
 
   public async prewarmDualStroke(dualBrush?: DualBrushSettings | null): Promise<void> {
-    if (!dualBrush) {
-      return;
-    }
+    if (!dualBrush) return;
 
     const key = dualBrush.texture?.id ?? 'parametric';
-    if (this.dualStrokePrewarmKey === key) {
-      return;
-    }
+    if (this.dualStrokePrewarmKey === key) return;
 
     if (this.dualStrokePrewarmPromise) {
       await this.dualStrokePrewarmPromise;
-      if (this.dualStrokePrewarmKey === key) {
-        return;
-      }
+      if (this.dualStrokePrewarmKey === key) return;
     }
 
     this.dualStrokePrewarmPromise = (async () => {
       if (dualBrush.texture) {
         await this.prewarmDualBrushTextureAsync(dualBrush.texture);
       }
-
-      if (this.active) {
-        return;
-      }
+      if (this.active) return;
 
       const prewarmBrush: DualBrushSettings = {
         ...dualBrush,
@@ -516,7 +427,6 @@ export class GPUStrokeAccumulator {
         bothAxes: false,
         count: 1,
       };
-
       this.beginStroke();
       this.stampSecondaryDab({
         x: 1,
@@ -531,7 +441,6 @@ export class GPUStrokeAccumulator {
         await this.currentPreviewPromise;
       }
       this.clear();
-
       this.dualStrokePrewarmKey = key;
     })().finally(() => {
       this.dualStrokePrewarmPromise = null;
@@ -613,33 +522,34 @@ export class GPUStrokeAccumulator {
 
   protected applyStrokeLevelPatternPass(
     encoder: GPUCommandEncoder,
-    inputTexture: GPUTexture,
-    outputTexture: GPUTexture,
+    inputPlane: SparseScratchPlane,
+    outputPlane: SparseScratchPlane,
     logicalRect: Rect
-  ): GPUTexture | null {
+  ): SparseScratchPlane | null {
     return applyStrokeAccumulatorPatternPass(this, {
       encoder,
-      inputTexture,
-      outputTexture,
+      inputPlane,
+      outputPlane,
       logicalRect,
     });
   }
 
   protected applyWetEdgeToDisplay(
     encoder: GPUCommandEncoder,
-    inputTexture: GPUTexture,
+    inputPlane: SparseScratchPlane,
     context: 'primary' | 'primary-texture',
     hardness: number,
     logicalRect?: Rect | null
   ): void {
     applyStrokeAccumulatorWetEdgeDisplay(this, {
       encoder,
-      inputTexture,
+      inputPlane,
       context,
       hardness,
       logicalRect,
     });
   }
+
   protected submitStrokeLevelPostProcess(args: {
     runPostProcessPass: boolean;
     wetEdgeActive: boolean;
@@ -676,43 +586,34 @@ export class GPUStrokeAccumulator {
       hasDirtyRect: (rect) => hasStrokeAccumulatorRect(rect),
     });
     this.pendingPreviewRect = result.pendingPreviewRect;
-    return {
-      rect: result.rect,
-      source: result.source,
-    };
+    return { rect: result.rect, source: result.source };
   }
 
-  private nowMs(): number {
+  protected nowMs(): number {
     return getStrokeAccumulatorNowMs();
-  }
-
-  private shouldLogDiagnostics(): boolean {
-    return shouldLogStrokeAccumulatorDiagnostics();
   }
 
   protected getDiagnosticCopyBytesThreshold(): number {
     return getStrokeAccumulatorDiagnosticCopyBytesThreshold();
   }
 
-  private getDiagnosticPendingThresholdMs(): number {
+  protected getDiagnosticPendingThresholdMs(): number {
     return getStrokeAccumulatorDiagnosticPendingThresholdMs();
   }
 
-  private rectArea(rect: Rect | null): number {
+  protected rectArea(rect: Rect | null): number {
     return getStrokeAccumulatorRectArea(rect);
+  }
+
+  protected serializeError(error: unknown) {
+    return serializeStrokeAccumulatorError(error);
   }
 
   protected beginWetEdgeDebug(_context: string): { start: number; label: string | null } {
     return { start: this.nowMs(), label: null };
   }
+
   protected endWetEdgeDebug(_context: string, _start: number, _label: string | null): void {}
-  private serializeError(error: unknown): {
-    name: string;
-    message: string;
-    constructorName: string;
-  } {
-    return serializeStrokeAccumulatorError(error);
-  }
 
   private pushDiagnosticEvent(
     kind: string,
@@ -725,20 +626,16 @@ export class GPUStrokeAccumulator {
       atMs: this.nowMs(),
       payload,
       forceLog,
-      logDiagnostics: this.shouldLogDiagnostics(),
+      logDiagnostics: shouldLogStrokeAccumulatorDiagnostics(),
     });
-  }
-
-  private recordSubmit(label: string): void {
-    const atMs = this.nowMs();
-    this.lastSubmitLabel = label;
-    this.lastSubmitAtMs = atMs;
-    recordStrokeAccumulatorSubmit({ submitHistory: this.submitHistory, label, atMs });
   }
 
   protected submitEncoder(encoder: GPUCommandEncoder, label: string): void {
     const commandBuffer = encoder.finish();
-    this.recordSubmit(label);
+    const atMs = this.nowMs();
+    this.lastSubmitLabel = label;
+    this.lastSubmitAtMs = atMs;
+    recordStrokeAccumulatorSubmit({ submitHistory: this.submitHistory, label, atMs });
     this.device.queue.submit([commandBuffer]);
   }
 
@@ -751,9 +648,7 @@ export class GPUStrokeAccumulator {
   }
 
   protected requestPreviewUpdate(rect: Rect | null): void {
-    if (!this.previewReadbackEnabled) {
-      return;
-    }
+    if (!this.previewReadbackEnabled) return;
     this.addPendingPreviewRect(rect);
     this.previewNeedsUpdate = true;
     if (this.previewUpdatePending && this.previewPendingSinceMs !== null) {
@@ -783,21 +678,14 @@ export class GPUStrokeAccumulator {
     }
 
     const deferPost = this.dualMaskActive;
-
     const primaryDidFlush =
       this.strokeMode === 'texture'
         ? this.flushTextureBatch(deferPost)
         : this.flushBatch(deferPost);
-
-    if (this.fallbackRequest) {
-      return;
-    }
+    if (this.fallbackRequest) return;
 
     const secondaryDidFlush = this.flushSecondaryBatches();
-
-    if (this.fallbackRequest) {
-      return;
-    }
+    if (this.fallbackRequest) return;
 
     if (this.dualMaskActive && (primaryDidFlush || secondaryDidFlush || this.dualPostPending)) {
       this.applyDualBlend();
@@ -824,6 +712,7 @@ export class GPUStrokeAccumulator {
   protected hasDirtyRect(rect: Rect): boolean {
     return hasStrokeAccumulatorRect(rect);
   }
+
   private requestCpuFallback(reason: string): void {
     if (this.fallbackRequest) return;
     this.fallbackRequest = reason;
@@ -869,6 +758,7 @@ export class GPUStrokeAccumulator {
     opacity: number,
     compositeMode: StrokeCompositeMode = 'paint'
   ): Rect {
+    this.ensurePreviewCanvasSize();
     const selectionState = useSelectionStore.getState();
     compositePreviewToLayer({
       previewCanvas: this.previewCanvas,
@@ -881,13 +771,12 @@ export class GPUStrokeAccumulator {
       compositeMode,
       selectionMask: selectionState.hasSelection ? selectionState.selectionMask : null,
     });
-
     this.active = false;
-
     return clampStrokeAccumulatorDirtyRect(this.dirtyRect, this.width, this.height);
   }
 
   getCanvas(): HTMLCanvasElement {
+    this.ensurePreviewCanvasSize();
     return this.previewCanvas;
   }
 
@@ -899,9 +788,23 @@ export class GPUStrokeAccumulator {
     }
   }
 
+  getScratchSource(): SparseScratchCompositeSource {
+    const plane = getStrokeAccumulatorPresentableSparsePlane(this);
+    return plane ?? this.primaryScratch;
+  }
+
+  getScratchPoolStats(): SparseScratchPoolStats {
+    return this.scratchPool.getStats();
+  }
+
+  /** Legacy single-texture accessor retained for unit-test compatibility. */
   getScratchTexture(): GPUTexture {
-    if (this.fanBrushActive) return this.pingPongBuffer.source;
-    return this.getPresentableTexture();
+    const legacy = this as unknown as { pingPongBuffer?: { source: GPUTexture } };
+    if (legacy.pingPongBuffer) {
+      if (this.fanBrushActive) return legacy.pingPongBuffer.source;
+      return this.getPresentableTexture();
+    }
+    return this.scratchPool.zeroTile.texture;
   }
 
   getRenderScale(): number {
@@ -983,10 +886,11 @@ export class GPUStrokeAccumulator {
       events: this.diagnosticEvents,
       fallbackRequest: this.fallbackRequest,
       deviceLost: this.deviceLost,
+      sparseScratch: this.scratchPool.getStats() as unknown as Record<string, unknown>,
     });
   }
 
-  /** Read by the presentable-texture policy module to keep output selection out of this host. */
+  /** Legacy single-texture accessor retained for unit-test compatibility. */
   public getPresentableTexture(): GPUTexture {
     void [this.strokeLevelPatternPreviewActive, this.wetEdgeEnabled, this.wetEdgeStrength];
     return getStrokeAccumulatorPresentableTexture(this);
@@ -1000,6 +904,10 @@ export class GPUStrokeAccumulator {
       this.secondaryInstanceBuffer,
       this.secondaryTextureInstanceBuffer,
       this.noiseTexture,
+      this.primaryScratch,
+      this.displayScratch,
+      this.dualMaskScratch,
+      this.dualBlendScratch,
     ];
     destroyStrokeAccumulatorResources(this);
   }

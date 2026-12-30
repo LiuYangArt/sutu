@@ -6,14 +6,17 @@ import {
   type FanBrushRenderSettings,
 } from './fanBrushGeometry';
 import type { Rect } from '@/utils/strokeBuffer';
+import type { SparseScratchPlane } from '@/gpu/resources/SparseScratchPool';
 
 interface FanAccumulatorHost {
   active: boolean;
   fanBrushActive: boolean;
   width: number;
   height: number;
+  currentRenderScale?: number;
   device: GPUDevice;
-  pingPongBuffer: {
+  primaryScratch?: SparseScratchPlane;
+  pingPongBuffer?: {
     source: GPUTexture;
     textureWidth?: number;
     textureHeight?: number;
@@ -36,16 +39,28 @@ export function renderFanBrushToAccumulator(
   const vertices = buildFanBrushTriangles(points);
   const rect = computeFanBrushDirtyRect(points, host.width, host.height);
   if (!rect || vertices.length === 0) return;
-  pipeline.render(
-    host.pingPongBuffer.source,
-    vertices,
-    settings,
-    host.width,
-    host.height,
-    host.pingPongBuffer.getClearTargets(),
-    host.pingPongBuffer.textureWidth,
-    host.pingPongBuffer.textureHeight
-  );
+  if (host.primaryScratch) {
+    pipeline.renderToSparsePlane(
+      host.primaryScratch,
+      vertices,
+      settings,
+      rect,
+      host.width,
+      host.height,
+      host.currentRenderScale ?? 1.0
+    );
+  } else if (host.pingPongBuffer) {
+    pipeline.render(
+      host.pingPongBuffer.source,
+      vertices,
+      settings,
+      host.width,
+      host.height,
+      host.pingPongBuffer.getClearTargets(),
+      host.pingPongBuffer.textureWidth,
+      host.pingPongBuffer.textureHeight
+    );
+  }
   host.expandDirtyRectForRect(rect);
   host.requestPreviewUpdate(rect);
 }

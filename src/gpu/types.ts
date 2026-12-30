@@ -57,8 +57,31 @@ export interface BoundingBox {
  */
 export type RenderBackend = 'gpu' | 'canvas2d';
 
+export interface SparseScratchTileRef {
+  readonly texture: GPUTexture;
+  readonly view: GPUTextureView;
+  readonly originX: number;
+  readonly originY: number;
+}
+
+export interface SparseScratchCompositeSource {
+  readonly kind: 'sparse-tile-scratch';
+  readonly tileSize: number;
+  readonly textureWidth: number;
+  readonly textureHeight: number;
+  readonly version: number;
+  getTileAtTexelCoords(sx: number, sy: number): SparseScratchTileRef | null;
+  getTileForDocTile(
+    docTileOriginX: number,
+    docTileOriginY: number,
+    renderScale: number
+  ): SparseScratchTileRef | null;
+  hasTileForTexelCoords(sx: number, sy: number): boolean;
+}
+
 export interface GpuScratchHandle {
-  texture: GPUTexture;
+  texture?: GPUTexture | null;
+  sparseSource?: SparseScratchCompositeSource | null;
   renderScale: number;
   dirtyRect?: Rect | null;
   updateRect?: Rect | null;

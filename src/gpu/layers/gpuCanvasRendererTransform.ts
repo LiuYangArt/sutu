@@ -146,6 +146,10 @@ export interface TransformUniformWriteArgs {
   destinationQuad: readonly [number, number, number, number, number, number, number, number];
   quality: GpuTransformRenderParams['quality'];
   clipToCell: boolean;
+  selectionOriginX?: number;
+  selectionOriginY?: number;
+  selectionMode?: number;
+  selectionExtentPacked?: number;
 }
 
 function getTransformCells(args: {
@@ -479,6 +483,10 @@ export function renderTransformCompositePass(args: {
   tileView: GPUTextureView;
   sourceView: GPUTextureView;
   selectionView: GPUTextureView;
+  selectionOriginX?: number;
+  selectionOriginY?: number;
+  selectionMode?: number;
+  selectionExtentPacked?: number;
   tileRect: TileRect;
   drawRegion?: TileDrawRegion;
   transform: GpuTransformRenderParams;
@@ -502,6 +510,10 @@ export function renderTransformCompositePass(args: {
     tileView,
     sourceView,
     selectionView,
+    selectionOriginX = 0,
+    selectionOriginY = 0,
+    selectionMode = 0,
+    selectionExtentPacked = 0,
     tileRect,
     drawRegion,
     transform,
@@ -565,6 +577,10 @@ export function renderTransformCompositePass(args: {
       destinationQuad: cell.destinationQuad,
       quality: transform.quality,
       clipToCell: true,
+      selectionOriginX,
+      selectionOriginY,
+      selectionMode,
+      selectionExtentPacked,
     }))
   );
   if (uniformOffsets.length !== cellRenderQueue.length) {

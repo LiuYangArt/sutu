@@ -9,6 +9,9 @@ struct Uniforms {
   shape: u32,
   blend_mode: u32,
   transparent_backdrop_eps: f32,
+  selection_origin: vec2<u32>,
+  selection_mode: u32,
+  selection_extent_packed: u32,
   _pad0: vec2<u32>,
 };
 
@@ -413,6 +416,41 @@ fn compute_gradient_t(shape: u32, point: vec2<f32>, start: vec2<f32>, end: vec2<
   }
 }
 
+fn sample_selection_mask(global_xy: vec2<u32>) -> f32 {
+  if (uniforms.selection_mode == 0u) {
+    return 1.0;
+  }
+  if (uniforms.selection_mode == 2u) {
+    return 0.0;
+  }
+  let selection_dims = textureDimensions(selection_tex);
+  let packed_w = uniforms.selection_extent_packed & 0xffffu;
+  let packed_h = (uniforms.selection_extent_packed >> 16u) & 0xffffu;
+  let sel_w = select(selection_dims.x, packed_w, packed_w != 0u);
+  let sel_h = select(selection_dims.y, packed_h, packed_h != 0u);
+  if (
+    global_xy.x < uniforms.selection_origin.x ||
+    global_xy.y < uniforms.selection_origin.y ||
+    global_xy.x >= uniforms.selection_origin.x + sel_w ||
+    global_xy.y >= uniforms.selection_origin.y + sel_h
+  ) {
+    return 0.0;
+  }
+  let local_x = global_xy.x - uniforms.selection_origin.x;
+  let local_y = global_xy.y - uniforms.selection_origin.y;
+  let tex_x = select(
+    min(u32((f32(local_x) * f32(selection_dims.x)) / f32(sel_w)), selection_dims.x - 1u),
+    min(local_x, selection_dims.x - 1u),
+    sel_w == selection_dims.x
+  );
+  let tex_y = select(
+    min(u32((f32(local_y) * f32(selection_dims.y)) / f32(sel_h)), selection_dims.y - 1u),
+    min(local_y, selection_dims.y - 1u),
+    sel_h == selection_dims.y
+  );
+  return textureLoad(selection_tex, vec2<i32>(i32(tex_x), i32(tex_y)), 0).r;
+}
+
 @fragment
 fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
   let local_xy = vec2<u32>(u32(pos.x), u32(pos.y));
@@ -440,10 +478,7 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     );
   }
 
-  let selection_dims = textureDimensions(selection_tex);
-  let sel_x = min(global_xy.x, selection_dims.x - 1u);
-  let sel_y = min(global_xy.y, selection_dims.y - 1u);
-  let mask = textureLoad(selection_tex, vec2<i32>(i32(sel_x), i32(sel_y)), 0).r;
+  let mask = sample_selection_mask(global_xy);
 
   var src_alpha = clamp(src.a * uniforms.opacity * mask, 0.0, 1.0);
   if (uniforms.blend_mode == 1u) {

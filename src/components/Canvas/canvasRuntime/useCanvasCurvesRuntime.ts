@@ -28,6 +28,7 @@ import {
   syncStoreSelectionMaskToGpu,
   useCanvasGpuSelectionSync,
 } from './useCanvasGpuSelectionSync';
+import { getAllocatedOrFilledLayerCanvas, syncLayerCanvasToGpu } from './syncLayerToGpu';
 
 interface UseCanvasCurvesRuntimeParams {
   activeLayerId: string | null;
@@ -132,7 +133,7 @@ export function useCanvasCurvesRuntime({
       for (const visibleLayer of visibleGpuLayers) {
         const layer = renderer.getLayer(visibleLayer.id);
         if (!layer) continue;
-        gpuRenderer.syncLayerFromCanvas(visibleLayer.id, layer.canvas, visibleLayer.revision);
+        syncLayerCanvasToGpu(gpuRenderer, layer, visibleLayer.revision, visibleLayer.id);
       }
       const dirtyRect = resolveSelectionDirtyRect(width, height, session.selectionBounds);
       const luts = curvesPayloadToLuts(payload);
@@ -238,11 +239,7 @@ export function useCanvasCurvesRuntime({
         for (const visibleLayer of visibleGpuLayers) {
           const sourceLayer = renderer.getLayer(visibleLayer.id);
           if (!sourceLayer) continue;
-          gpuRenderer.syncLayerFromCanvas(
-            visibleLayer.id,
-            sourceLayer.canvas,
-            visibleLayer.revision
-          );
+          syncLayerCanvasToGpu(gpuRenderer, sourceLayer, visibleLayer.revision, visibleLayer.id);
         }
         const dirtyRect = resolveSelectionDirtyRect(width, height, session.selectionBounds);
         const luts = curvesPayloadToLuts(payload);
@@ -256,7 +253,7 @@ export function useCanvasCurvesRuntime({
         const committedTiles = gpuRenderer.commitCurves({
           layerId: session.layerId,
           curves: curvesParams,
-          baseLayerCanvas: layer.canvas,
+          baseLayerCanvas: getAllocatedOrFilledLayerCanvas(layer),
         });
         if (committedTiles.length === 0) {
           discardCapturedStrokeHistory();

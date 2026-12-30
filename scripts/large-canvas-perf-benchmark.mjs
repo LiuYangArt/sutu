@@ -21,6 +21,7 @@ import {
   runM4ParityGateScenario,
   runScenarioS2DenseKernel,
 } from './large-canvas-perf-phase5-kernel.mjs';
+import { runScenarioS6Giant16kSparse } from './large-canvas-perf-phase6-sparse.mjs';
 
 async function getFreePort() {
   const server = net.createServer();
@@ -36,7 +37,7 @@ function parseArgs(argv) {
     stage: 'baseline',
     out: path.resolve('debug_output', 'large-canvas-perf-report.json'),
     url: null,
-    scenarios: ['S1', 'S2', 'S2_DENSEKERNEL', 'S3', 'S4', 'S5', 'M4_PARITY'],
+    scenarios: ['S1', 'S2', 'S2_DENSEKERNEL', 'S3', 'S4', 'S5', 'S6_GIANT16KSPARSE', 'M4_PARITY'],
   };
   for (let i = 0; i < argv.length; i += 1) {
     const cur = argv[i];
@@ -581,6 +582,9 @@ async function main() {
     if (args.scenarios.includes('S3')) results.S3 = await runScenarioS3(page);
     if (args.scenarios.includes('S4')) results.S4 = await runScenarioS4Residency(page);
     if (args.scenarios.includes('S5')) results.S5 = await runScenarioS5(page);
+    if (args.scenarios.includes('S6_GIANT16KSPARSE')) {
+      results.S6_giant16kSparse = await runScenarioS6Giant16kSparse(page);
+    }
     if (args.scenarios.includes('M4_PARITY')) {
       results.m4ParityGate = await runM4ParityGateScenario(page);
     }

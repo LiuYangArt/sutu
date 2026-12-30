@@ -48,8 +48,7 @@ export function useCanvasLayerLifecycle({
       layerRendererRef.current = new LayerRenderer(width, height);
     } else {
       const renderer = layerRendererRef.current;
-      const compositeCanvas = renderer.getCompositeCanvas();
-      if (compositeCanvas.width !== width || compositeCanvas.height !== height) {
+      if (renderer.getWidth() !== width || renderer.getHeight() !== height) {
         renderer.resize(width, height);
       }
     }

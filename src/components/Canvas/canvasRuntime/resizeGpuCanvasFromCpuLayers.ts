@@ -1,5 +1,6 @@
 import type { GpuCanvasRenderer, GpuRenderableLayer } from '@/gpu';
 import type { LayerRenderer } from '@/utils/layerRenderer';
+import { syncLayerCanvasToGpu } from './syncLayerToGpu';
 
 interface ResizeGpuCanvasFromCpuLayersParams {
   nextWidth: number;
@@ -26,6 +27,6 @@ export function resizeGpuCanvasFromCpuLayers({
     if (!layerIdSet.has(layer.id)) continue;
     const sourceLayer = renderer.getLayer(layer.id);
     if (!sourceLayer) continue;
-    gpuRenderer.syncLayerFromCanvas(layer.id, sourceLayer.canvas, layer.revision);
+    syncLayerCanvasToGpu(gpuRenderer, sourceLayer, layer.revision, layer.id);
   }
 }

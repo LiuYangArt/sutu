@@ -27,6 +27,8 @@ struct Uniforms {
   canvas_size: vec2<u32>,
   dab_count: u32,
   padding: u32,
+  tex_origin: vec2<u32>,
+  _tex_pad: vec2<u32>,
 };
 
 struct SkysphereProjectionUniforms {
@@ -178,13 +180,36 @@ fn main(
     return;
   }
 
+  let pixel_coord = vec2<i32>(
+    i32(pixel_x) - i32(uniforms.tex_origin.x),
+    i32(pixel_y) - i32(uniforms.tex_origin.y)
+  );
+  let input_dims = vec2<i32>(textureDimensions(input_tex));
+  let in_input =
+    pixel_coord.x >= 0 &&
+    pixel_coord.y >= 0 &&
+    pixel_coord.x < input_dims.x &&
+    pixel_coord.y < input_dims.y;
+  var mask_value = select(
+    0.0,
+    textureLoad(
+      input_tex,
+      vec2<i32>(
+        clamp(pixel_coord.x, 0, max(0, input_dims.x - 1)),
+        clamp(pixel_coord.y, 0, max(0, input_dims.y - 1))
+      ),
+      0
+    ).r,
+    in_input
+  );
+
   let pixel = vec2<f32>(f32(pixel_x) + 0.5, f32(pixel_y) + 0.5);
   let projected = project_doc_to_image_plane(pixel);
   if (!projected.visible) {
+    textureStore(output_tex, pixel_coord, vec4<f32>(mask_value, 0.0, 0.0, 0.0));
     return;
   }
 
-  var mask_value = textureLoad(input_tex, vec2<i32>(i32(pixel_x), i32(pixel_y)), 0).r;
   let brush_tex_dims = vec2<f32>(textureDimensions(brush_texture, 0));
 
   for (var i = 0u; i < shared_dab_count; i++) {
@@ -204,5 +229,5 @@ fn main(
     }
   }
 
-  textureStore(output_tex, vec2<i32>(i32(pixel_x), i32(pixel_y)), vec4<f32>(mask_value, 0.0, 0.0, 0.0));
+  textureStore(output_tex, pixel_coord, vec4<f32>(mask_value, 0.0, 0.0, 0.0));
 }

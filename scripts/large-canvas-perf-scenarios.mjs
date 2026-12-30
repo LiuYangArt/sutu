@@ -33,6 +33,8 @@ export function installLargeCanvasPerfProbeScript() {
     onSubmittedWorkDoneTotalMs: 0,
     mapAsyncCount: 0,
     mapAsyncTotalMs: 0,
+    maxScratchTextureDim: 0,
+    scratchTextureCreateCount: 0,
     reset() {
       this.workerCreateCount = 0;
       this.workerTerminateCount = 0;
@@ -59,6 +61,8 @@ export function installLargeCanvasPerfProbeScript() {
       this.onSubmittedWorkDoneTotalMs = 0;
       this.mapAsyncCount = 0;
       this.mapAsyncTotalMs = 0;
+      this.maxScratchTextureDim = 0;
+      this.scratchTextureCreateCount = 0;
     },
   };
 
@@ -127,9 +131,15 @@ export function installLargeCanvasPerfProbeScript() {
       const tex = origCreateTexture.call(this, desc);
       const label = desc?.label ?? '';
       const format = desc?.format ?? 'rgba8unorm';
+      const w = Array.isArray(desc?.size) ? (desc.size[0] ?? 1) : (desc?.size?.width ?? 1);
+      const h = Array.isArray(desc?.size) ? (desc.size[1] ?? 1) : (desc?.size?.height ?? 1);
       textureMeta.set(tex, { label, format });
       if (label === 'Selection Mask') {
         probe.selectionMaskTextureCreateCount += 1;
+      }
+      if (label.startsWith('SparseScratch')) {
+        probe.scratchTextureCreateCount += 1;
+        probe.maxScratchTextureDim = Math.max(probe.maxScratchTextureDim, w, h);
       }
       return tex;
     };

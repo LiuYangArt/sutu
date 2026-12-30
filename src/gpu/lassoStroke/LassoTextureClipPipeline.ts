@@ -1,20 +1,26 @@
 import { deferGpuResourceDestroy } from '@/gpu/utils/deferGpuResourceDestroy';
+import {
+  SPARSE_SCRATCH_TILE_SIZE,
+  type SparseScratchPlane,
+} from '@/gpu/resources/SparseScratchPool';
 import type { Rect } from '@/utils/strokeBuffer';
 import type { LassoTextureVertex } from './lassoTessellation';
 
 const MASK_FORMAT: GPUTextureFormat = 'r8unorm';
 const MASK_SAMPLE_COUNT = 4;
+const CLIP_MASK_UNIFORM_BYTES = 16;
+const INITIAL_CLIP_UNIFORM_SLOTS = 64;
 
 const MASK_SHADER = /* wgsl */ `
-struct Uniforms { canvasSize: vec2f, padding: vec2f }
+struct Uniforms { canvasSize: vec2f, tileOrigin: vec2f }
 @group(0) @binding(0) var<uniform> uniforms: Uniforms;
 
 struct MeshInput { @location(0) position: vec2f }
 
 @vertex fn meshVertex(input: MeshInput) -> @builtin(position) vec4f {
   return vec4f(
-    input.position.x / uniforms.canvasSize.x * 2.0 - 1.0,
-    1.0 - input.position.y / uniforms.canvasSize.y * 2.0,
+    (input.position.x - uniforms.tileOrigin.x) / uniforms.canvasSize.x * 2.0 - 1.0,
+    1.0 - (input.position.y - uniforms.tileOrigin.y) / uniforms.canvasSize.y * 2.0,
     0.0,
     1.0
   );
@@ -65,16 +71,32 @@ export class LassoTextureClipPipeline {
   private readonly maskMeshPipeline: GPURenderPipeline;
   private readonly maskClearPipeline: GPURenderPipeline;
   private readonly clipPipeline: GPURenderPipeline;
-  private readonly uniformBuffer: GPUBuffer;
+  private readonly maskBindGroupLayout: GPUBindGroupLayout | null;
+  private readonly usesDynamicUniformOffset: boolean;
+  private uniformBuffer: GPUBuffer;
+  private readonly uniformStride: number;
+  private uniformSlots = INITIAL_CLIP_UNIFORM_SLOTS;
+  private maskBindGroup: GPUBindGroup | null = null;
   private vertexBuffer: GPUBuffer | null = null;
   private vertexCapacity = 0;
+
+  // Legacy full-canvas path resources (allocated only if legacy render() is called directly)
   private maskMultisampleTexture: GPUTexture | null = null;
   private maskTexture: GPUTexture | null = null;
   private outputTexture: GPUTexture | null = null;
   private textureWidth = 0;
   private textureHeight = 0;
+
+  // Sparse 512x512 shared temporary mask resources (1.25 MiB total for any canvas size)
+  private sparseMaskMsaaTexture: GPUTexture | null = null;
+  private sparseMaskMsaaView: GPUTextureView | null = null;
+  private sparseMaskResolvedTexture: GPUTexture | null = null;
+  private sparseMaskResolvedView: GPUTextureView | null = null;
+  private sparseTileSize = 0;
+
   private previousBounds: Rect | null = null;
   private active = false;
+  private sparseActive = false;
 
   constructor(
     private readonly device: GPUDevice,
@@ -88,9 +110,33 @@ export class LassoTextureClipPipeline {
       label: 'Lasso Texture Clip Composite Shader',
       code: CLIP_SHADER,
     });
+    const alignment = device.limits?.minUniformBufferOffsetAlignment ?? 256;
+    this.uniformStride = Math.ceil(CLIP_MASK_UNIFORM_BYTES / alignment) * alignment;
+    this.usesDynamicUniformOffset =
+      typeof device.createBindGroupLayout === 'function' &&
+      typeof device.createPipelineLayout === 'function' &&
+      typeof GPUShaderStage !== 'undefined';
+
+    if (this.usesDynamicUniformOffset) {
+      this.maskBindGroupLayout = device.createBindGroupLayout({
+        label: 'Lasso Texture Clip Mask Bind Group Layout',
+        entries: [
+          {
+            binding: 0,
+            visibility: GPUShaderStage.VERTEX,
+            buffer: { type: 'uniform', hasDynamicOffset: true },
+          },
+        ],
+      });
+    } else {
+      this.maskBindGroupLayout = null;
+    }
+
     this.maskMeshPipeline = device.createRenderPipeline({
       label: 'Lasso Texture Clip Mask Mesh Pipeline',
-      layout: 'auto',
+      layout: this.maskBindGroupLayout
+        ? device.createPipelineLayout({ bindGroupLayouts: [this.maskBindGroupLayout] })
+        : 'auto',
       vertex: {
         module: maskModule,
         entryPoint: 'meshVertex',
@@ -126,9 +172,198 @@ export class LassoTextureClipPipeline {
     });
     this.uniformBuffer = device.createBuffer({
       label: 'Lasso Texture Clip Uniforms',
-      size: 16,
+      size: this.usesDynamicUniformOffset
+        ? this.uniformStride * this.uniformSlots
+        : CLIP_MASK_UNIFORM_BYTES,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
+  }
+
+  private ensureUniformSlotCapacity(requiredSlots: number): void {
+    if (!this.usesDynamicUniformOffset || requiredSlots <= this.uniformSlots) return;
+    let nextSlots = this.uniformSlots;
+    while (nextSlots < requiredSlots) nextSlots *= 2;
+    const prev = this.uniformBuffer;
+    this.uniformSlots = nextSlots;
+    this.uniformBuffer = this.device.createBuffer({
+      label: 'Lasso Texture Clip Uniforms',
+      size: this.uniformStride * this.uniformSlots,
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    });
+    this.maskBindGroup = null;
+    deferGpuResourceDestroy(this.device, prev);
+  }
+
+  private getMaskBindGroup(): GPUBindGroup {
+    if (!this.maskBindGroup) {
+      const layout = this.maskBindGroupLayout ?? this.maskMeshPipeline.getBindGroupLayout(0);
+      this.maskBindGroup = this.device.createBindGroup({
+        label: 'Lasso Texture Clip Mask Bind Group',
+        layout,
+        entries: [
+          {
+            binding: 0,
+            resource: this.usesDynamicUniformOffset
+              ? { buffer: this.uniformBuffer, offset: 0, size: CLIP_MASK_UNIFORM_BYTES }
+              : { buffer: this.uniformBuffer },
+          },
+        ],
+      });
+    }
+    return this.maskBindGroup;
+  }
+
+  private ensureSparseMaskResources(tileSize: number): void {
+    if (
+      this.sparseMaskMsaaTexture &&
+      this.sparseMaskResolvedTexture &&
+      this.sparseTileSize === tileSize
+    ) {
+      return;
+    }
+    deferGpuResourceDestroy(
+      this.device,
+      this.sparseMaskMsaaTexture,
+      this.sparseMaskResolvedTexture
+    );
+    this.sparseTileSize = tileSize;
+    this.sparseMaskMsaaTexture = this.device.createTexture({
+      label: 'Lasso Texture Clip Sparse MSAA Mask 512',
+      size: [tileSize, tileSize],
+      format: MASK_FORMAT,
+      sampleCount: MASK_SAMPLE_COUNT,
+      usage: GPUTextureUsage.RENDER_ATTACHMENT,
+    });
+    this.sparseMaskMsaaView = this.sparseMaskMsaaTexture.createView();
+    this.sparseMaskResolvedTexture = this.device.createTexture({
+      label: 'Lasso Texture Clip Sparse Mask 512',
+      size: [tileSize, tileSize],
+      format: MASK_FORMAT,
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+    });
+    this.sparseMaskResolvedView = this.sparseMaskResolvedTexture.createView();
+  }
+
+  renderSparse(
+    sourcePlane: SparseScratchPlane,
+    outputPlane: SparseScratchPlane,
+    vertices: readonly LassoTextureVertex[],
+    bounds: Rect,
+    logicalWidth: number,
+    logicalHeight: number,
+    renderScale: number
+  ): Rect {
+    const updateBounds = unionRect(this.previousBounds, bounds);
+    outputPlane.releaseAll();
+
+    const scale = renderScale > 0 && Number.isFinite(renderScale) ? renderScale : 1.0;
+    const tileSize = sourcePlane.tileSize || SPARSE_SCRATCH_TILE_SIZE;
+    this.ensureSparseMaskResources(tileSize);
+    if (!this.sparseMaskMsaaView || !this.sparseMaskResolvedView) {
+      throw new Error('Lasso Texture sparse clip mask resources unavailable');
+    }
+
+    const texW = Math.max(1, Math.floor(logicalWidth * scale));
+    const texH = Math.max(1, Math.floor(logicalHeight * scale));
+    const minTexX = Math.max(0, Math.floor(bounds.left * scale));
+    const minTexY = Math.max(0, Math.floor(bounds.top * scale));
+    const maxTexX = Math.min(texW, Math.ceil(bounds.right * scale));
+    const maxTexY = Math.min(texH, Math.ceil(bounds.bottom * scale));
+    if (maxTexX <= minTexX || maxTexY <= minTexY || vertices.length === 0) {
+      this.previousBounds = bounds;
+      this.sparseActive = true;
+      return updateBounds;
+    }
+
+    const sx0 = Math.floor(minTexX / tileSize);
+    const sy0 = Math.floor(minTexY / tileSize);
+    const sx1 = Math.floor((maxTexX - 1) / tileSize);
+    const sy1 = Math.floor((maxTexY - 1) / tileSize);
+    const activeTiles: Array<{ sx: number; sy: number; sourceView: GPUTextureView }> = [];
+    for (let sy = sy0; sy <= sy1; sy += 1) {
+      for (let sx = sx0; sx <= sx1; sx += 1) {
+        const srcTile = sourcePlane.getTile(sx, sy);
+        if (srcTile) {
+          activeTiles.push({ sx, sy, sourceView: srcTile.view });
+        }
+      }
+    }
+
+    if (activeTiles.length === 0) {
+      this.previousBounds = bounds;
+      this.sparseActive = true;
+      return updateBounds;
+    }
+
+    const vertexData = new Float32Array(vertices.length * 2);
+    vertices.forEach((vertex, index) => vertexData.set([vertex.x, vertex.y], index * 2));
+    this.ensureVertexCapacity(vertexData.byteLength);
+    this.device.queue.writeBuffer(this.vertexBuffer!, 0, vertexData);
+
+    this.ensureUniformSlotCapacity(activeTiles.length);
+    const logicalWindowSize = tileSize / scale;
+    const strideFloats = this.uniformStride / 4;
+    const uniformStaging = new Float32Array(activeTiles.length * strideFloats);
+    for (let i = 0; i < activeTiles.length; i += 1) {
+      const { sx, sy } = activeTiles[i]!;
+      uniformStaging.set(
+        [logicalWindowSize, logicalWindowSize, (sx * tileSize) / scale, (sy * tileSize) / scale],
+        i * strideFloats
+      );
+    }
+    this.device.queue.writeBuffer(this.uniformBuffer, 0, uniformStaging);
+
+    const maskBindGroup = this.getMaskBindGroup();
+    const encoder = this.device.createCommandEncoder({
+      label: 'Lasso Texture Clip Sparse Encoder',
+    });
+    for (let i = 0; i < activeTiles.length; i += 1) {
+      const { sx, sy, sourceView } = activeTiles[i]!;
+      const maskPass = encoder.beginRenderPass({
+        colorAttachments: [
+          {
+            view: this.sparseMaskMsaaView,
+            resolveTarget: this.sparseMaskResolvedView,
+            clearValue: { r: 0, g: 0, b: 0, a: 0 },
+            loadOp: 'clear',
+            storeOp: 'store',
+          },
+        ],
+      });
+      maskPass.setPipeline(this.maskMeshPipeline);
+      if (this.usesDynamicUniformOffset) {
+        maskPass.setBindGroup(0, maskBindGroup, [i * this.uniformStride]);
+      } else {
+        maskPass.setBindGroup(0, maskBindGroup);
+      }
+      maskPass.setVertexBuffer(0, this.vertexBuffer!);
+      maskPass.draw(vertices.length);
+      maskPass.end();
+
+      const outputTile = outputPlane.getOrAllocateTile(sx, sy, encoder);
+      const clipPass = encoder.beginRenderPass({
+        colorAttachments: [{ view: outputTile.view, loadOp: 'load', storeOp: 'store' }],
+      });
+      clipPass.setPipeline(this.clipPipeline);
+      clipPass.setBindGroup(
+        0,
+        this.device.createBindGroup({
+          label: 'Lasso Texture Clip Sparse Composite Bind Group',
+          layout: this.clipPipeline.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: sourceView },
+            { binding: 1, resource: this.sparseMaskResolvedView },
+          ],
+        })
+      );
+      clipPass.draw(3);
+      clipPass.end();
+    }
+    this.device.queue.submit([encoder.finish()]);
+
+    this.previousBounds = bounds;
+    this.sparseActive = true;
+    return updateBounds;
   }
 
   render(
@@ -181,14 +416,11 @@ export class LassoTextureClipPipeline {
     maskPass.setPipeline(this.maskClearPipeline);
     maskPass.draw(3);
     maskPass.setPipeline(this.maskMeshPipeline);
-    maskPass.setBindGroup(
-      0,
-      this.device.createBindGroup({
-        label: 'Lasso Texture Clip Mask Bind Group',
-        layout: this.maskMeshPipeline.getBindGroupLayout(0),
-        entries: [{ binding: 0, resource: { buffer: this.uniformBuffer } }],
-      })
-    );
+    if (this.usesDynamicUniformOffset) {
+      maskPass.setBindGroup(0, this.getMaskBindGroup(), [0]);
+    } else {
+      maskPass.setBindGroup(0, this.getMaskBindGroup());
+    }
     maskPass.setVertexBuffer(0, this.vertexBuffer!);
     maskPass.draw(vertices.length);
     maskPass.end();
@@ -220,12 +452,17 @@ export class LassoTextureClipPipeline {
     return updateBounds;
   }
 
+  isSparseActive(): boolean {
+    return this.sparseActive;
+  }
+
   getPresentableTexture(): GPUTexture | null {
     return this.active ? this.outputTexture : null;
   }
 
   resetSession(): void {
     this.active = false;
+    this.sparseActive = false;
     this.previousBounds = null;
   }
 
@@ -238,6 +475,15 @@ export class LassoTextureClipPipeline {
     this.vertexBuffer?.destroy();
     this.uniformBuffer.destroy();
     this.releaseTextures();
+    deferGpuResourceDestroy(
+      this.device,
+      this.sparseMaskMsaaTexture,
+      this.sparseMaskResolvedTexture
+    );
+    this.sparseMaskMsaaTexture = null;
+    this.sparseMaskMsaaView = null;
+    this.sparseMaskResolvedTexture = null;
+    this.sparseMaskResolvedView = null;
   }
 
   private ensureResources(width: number, height: number): boolean {

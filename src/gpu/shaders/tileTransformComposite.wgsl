@@ -11,6 +11,9 @@ struct TransformUniforms {
   cell_clip: u32,
   source_edge_padding_px: f32,
   sampling_flags: u32,
+  selection_origin: vec2<u32>,
+  selection_mode: u32,
+  selection_extent_packed: u32,
 };
 
 const CELL_CLIP_EPSILON = 1e-3;
@@ -86,20 +89,40 @@ fn within_canvas(global_xy: vec2<u32>) -> bool {
 }
 
 fn sample_selection_alpha(document_xy: vec2<f32>) -> f32 {
+  if (uniforms.selection_mode == 0u) {
+    return 1.0;
+  }
+  if (uniforms.selection_mode == 2u) {
+    return 0.0;
+  }
   let selection_dims = textureDimensions(selection_tex);
+  let packed_w = uniforms.selection_extent_packed & 0xffffu;
+  let packed_h = (uniforms.selection_extent_packed >> 16u) & 0xffffu;
+  let sel_w = select(selection_dims.x, packed_w, packed_w != 0u);
+  let sel_h = select(selection_dims.y, packed_h, packed_h != 0u);
+  let local_xy = document_xy - vec2<f32>(
+    f32(uniforms.selection_origin.x),
+    f32(uniforms.selection_origin.y)
+  );
   if (
-    document_xy.x < 0.0 ||
-    document_xy.y < 0.0 ||
-    document_xy.x >= f32(selection_dims.x) ||
-    document_xy.y >= f32(selection_dims.y)
+    local_xy.x < 0.0 ||
+    local_xy.y < 0.0 ||
+    local_xy.x >= f32(sel_w) ||
+    local_xy.y >= f32(sel_h)
   ) {
     return 0.0;
   }
-  return textureLoad(
-    selection_tex,
-    vec2<i32>(i32(floor(document_xy.x)), i32(floor(document_xy.y))),
-    0
-  ).r;
+  let tex_x = select(
+    min(i32(floor((local_xy.x * f32(selection_dims.x)) / f32(sel_w))), i32(selection_dims.x) - 1),
+    min(i32(floor(local_xy.x)), i32(selection_dims.x) - 1),
+    sel_w == selection_dims.x
+  );
+  let tex_y = select(
+    min(i32(floor((local_xy.y * f32(selection_dims.y)) / f32(sel_h))), i32(selection_dims.y) - 1),
+    min(i32(floor(local_xy.y)), i32(selection_dims.y) - 1),
+    sel_h == selection_dims.y
+  );
+  return textureLoad(selection_tex, vec2<i32>(tex_x, tex_y), 0).r;
 }
 
 fn has_sampling_flag(flag: u32) -> bool {

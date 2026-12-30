@@ -72,6 +72,10 @@ struct Uniforms {
   bin_origin: vec2<u32>,
   bin_grid_cols: u32,
   binning_enabled: u32,
+
+  // Block 6: Sparse Scratch Tile Origin (bytes 112..127)
+  tex_origin: vec2<u32>,
+  _tex_pad: vec2<u32>,
 };
 
 @group(0) @binding(0) var<uniform> uniforms: Uniforms;
@@ -489,8 +493,28 @@ fn main(
   // -------------------------------------------------------------------------
   // Step 4: Read current pixel from INPUT texture
   // -------------------------------------------------------------------------
-  let pixel_coord = vec2<i32>(i32(pixel_x), i32(pixel_y));
-  var color = textureLoad(input_tex, pixel_coord, 0);
+  let pixel_coord = vec2<i32>(
+    i32(pixel_x) - i32(uniforms.tex_origin.x),
+    i32(pixel_y) - i32(uniforms.tex_origin.y)
+  );
+  let input_dims = vec2<i32>(textureDimensions(input_tex));
+  let in_input =
+    pixel_coord.x >= 0 &&
+    pixel_coord.y >= 0 &&
+    pixel_coord.x < input_dims.x &&
+    pixel_coord.y < input_dims.y;
+  var color = select(
+    vec4<f32>(0.0),
+    textureLoad(
+      input_tex,
+      vec2<i32>(
+        clamp(pixel_coord.x, 0, max(0, input_dims.x - 1)),
+        clamp(pixel_coord.y, 0, max(0, input_dims.y - 1))
+      ),
+      0
+    ),
+    in_input
+  );
 
   // CRITICAL INVARIANT: Phase 2.2 copies the entire batchBbox from output_tex
   // back to input_tex. Empty 128x128 tiles MUST passthrough input_tex -> output_tex
@@ -575,5 +599,5 @@ fn main(
   // -------------------------------------------------------------------------
   // Step 7: Write to OUTPUT texture
   // -------------------------------------------------------------------------
-  textureStore(output_tex, vec2<i32>(i32(pixel_x), i32(pixel_y)), color);
+  textureStore(output_tex, pixel_coord, color);
 }

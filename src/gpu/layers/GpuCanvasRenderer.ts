@@ -83,6 +83,7 @@ import {
   createRendererUniformBuffer,
   ensureRendererUniformBufferCapacity,
   encodeGradientShape,
+  encodeLayerBlendMode,
   packTileCompositeUniform,
   resolveSelectionFillColor,
   toGradientLutInput,
@@ -105,6 +106,7 @@ import type {
   GpuGradientRenderParams,
   GpuRenderableLayer,
   GpuTransformRenderParams,
+  SparseScratchCompositeSource,
   StrokeCompositeMode,
 } from '../types';
 import {
@@ -128,7 +130,8 @@ interface RenderFrameParams {
 }
 interface CommitStrokeParams {
   layerId: string;
-  scratchTexture: GPUTexture;
+  scratchTexture?: GPUTexture | null;
+  scratchSource?: SparseScratchCompositeSource | null;
   dirtyRect: Rect;
   strokeOpacity: number;
   compositeMode: StrokeCompositeMode;
@@ -143,6 +146,7 @@ interface RenderLayerStackFrameParams {
   layers: GpuRenderableLayer[];
   activeLayerId: string | null;
   scratchTexture: GPUTexture | null;
+  scratchSource?: SparseScratchCompositeSource | null;
   scratchDirtyRect?: Rect | null;
   scratchUpdateRect?: Rect | null;
   scratchStrokeSessionId?: number | null;
@@ -192,17 +196,17 @@ export interface GpuLayerStackCacheStats {
 }
 
 const DEFAULT_DITHER_STRENGTH = 1.0;
-const UNIFORM_STRUCT_BYTES = 48;
+const UNIFORM_STRUCT_BYTES = 80;
 const INITIAL_UNIFORM_SLOTS = 1024;
 const LAYER_BLEND_UNIFORM_BYTES = 32;
 const INITIAL_LAYER_BLEND_UNIFORM_SLOTS = 1024;
-const GRADIENT_UNIFORM_BYTES = 64;
+const GRADIENT_UNIFORM_BYTES = 80;
 const INITIAL_GRADIENT_UNIFORM_SLOTS = 1024;
 const CURVES_UNIFORM_BYTES = 32;
 const INITIAL_CURVES_UNIFORM_SLOTS = 1024;
-const SELECTION_FILL_UNIFORM_BYTES = 32;
+const SELECTION_FILL_UNIFORM_BYTES = 48;
 const INITIAL_SELECTION_FILL_UNIFORM_SLOTS = 1024;
-const TRANSFORM_UNIFORM_BYTES = 128;
+const TRANSFORM_UNIFORM_BYTES = 144;
 const INITIAL_TRANSFORM_UNIFORM_SLOTS = 1024;
 export class GpuCanvasRenderer {
   private device: GPUDevice;
@@ -606,6 +610,16 @@ export class GpuCanvasRenderer {
   releaseTransformSources(sourceIds?: readonly string[]): void {
     releaseTransformSourceTextures(this.device, this.transformSourceTextures, sourceIds);
   }
+  syncEmptyLayer(layerId: string, revision: number): void {
+    const prevRevision = this.layerRevisions.get(layerId);
+    if (prevRevision === revision) return;
+    this.layerStore.removeLayer(layerId);
+    this.layerStore.ensureLayer(layerId);
+    this.layerRevisions.set(layerId, revision);
+    this.composedTileCache.markAllDirty();
+    this.bumpLayerContentGeneration(layerId);
+  }
+
   syncLayerFromCanvas(layerId: string, canvas: HTMLCanvasElement, revision: number): void {
     this.residencyHelper.rememberLayerCanvas(layerId, canvas);
     const prevRevision = this.layerRevisions.get(layerId);
@@ -653,7 +667,8 @@ export class GpuCanvasRenderer {
     const scratchView = scratchTexture
       ? getStableTextureView(scratchTexture)
       : this.transparentScratchView;
-    const selectionView = this.selectionMask.getTextureView() ?? this.whiteMaskView;
+    const sel = this.selectionMask.getMaskBindingInfo();
+    const selectionView = sel.view ?? this.whiteMaskView;
 
     for (const coord of activeVisibleTiles) {
       const rect = this.layerStore.getTileRect(coord);
@@ -681,6 +696,10 @@ export class GpuCanvasRenderer {
         applyDither: false,
         ditherStrength: DEFAULT_DITHER_STRENGTH,
         renderScale,
+        selectionOriginX: sel.originX,
+        selectionOriginY: sel.originY,
+        selectionMode: sel.mode,
+        selectionExtentPacked: sel.extentPacked,
       });
 
       const bindGroup = this.bindGroupCache.getTileCompositeBindGroup({
@@ -706,7 +725,14 @@ export class GpuCanvasRenderer {
 
   renderLayerStackFrame(params: RenderLayerStackFrameParams): void {
     this.syncCanvasDimensionsIfNeeded();
-    const { layers, activeLayerId, scratchTexture, strokeOpacity, renderScale } = params;
+    const {
+      layers,
+      activeLayerId,
+      scratchTexture,
+      scratchSource = null,
+      strokeOpacity,
+      renderScale,
+    } = params;
     const gradientPreview = params.gradientPreview ?? null;
     const curvesPreview = params.curvesPreview ?? null;
     const transformPreview = params.transformPreview ?? null;
@@ -883,6 +909,7 @@ export class GpuCanvasRenderer {
         activeLayer,
         aboveLayers,
         scratchTexture,
+        scratchSource,
         scratchView,
         scratchDirtyRect: params.scratchDirtyRect,
         scratchUpdateRect: params.scratchUpdateRect,
@@ -914,6 +941,8 @@ export class GpuCanvasRenderer {
     activeLayer: GpuRenderableLayer;
     activeSource: TileSourceRef;
     scratchView: GPUTextureView | null;
+    scratchOriginX?: number;
+    scratchOriginY?: number;
     skipScratchComposite: boolean;
     selectionView: GPUTextureView;
     strokeOpacity: number;
@@ -933,6 +962,8 @@ export class GpuCanvasRenderer {
       tileRect: rect,
       activeLayer,
       scratchView,
+      scratchOriginX = 0,
+      scratchOriginY = 0,
       skipScratchComposite,
       selectionView,
       strokeOpacity: clampedStrokeOpacity,
@@ -1028,6 +1059,10 @@ export class GpuCanvasRenderer {
               { texture: this.activePreviewTexture },
               [this.tileSize, this.tileSize, 1]
             );
+            const sel =
+              transformPreview.useSelectionMask || transformPreview.moveSourceSelectionAndHole
+                ? this.selectionMask.getMaskBindingInfo()
+                : null;
             const didRenderTransformPreview = renderTransformCompositePass({
               device: this.device,
               width: this.width,
@@ -1048,7 +1083,11 @@ export class GpuCanvasRenderer {
               targetView: this.activePreviewView,
               tileView: activeSource.view,
               sourceView: transformSourceView,
-              selectionView: transformPreview.useSelectionMask ? selectionView : this.whiteMaskView,
+              selectionView: sel?.view ?? this.whiteMaskView,
+              selectionOriginX: sel?.originX ?? 0,
+              selectionOriginY: sel?.originY ?? 0,
+              selectionMode: sel?.mode ?? 0,
+              selectionExtentPacked: sel?.extentPacked ?? 0,
               tileRect: rect,
               drawRegion: previewDrawRegion,
               transform: transformPreview,
@@ -1066,12 +1105,19 @@ export class GpuCanvasRenderer {
         }
       }
     } else if (scratchView && !skipScratchComposite) {
+      const sel = this.selectionMask.getMaskBindingInfo();
       renderCompositePass(compositeContext, {
         encoder,
         targetView: this.activePreviewView,
         tileView: activeSource.view,
         scratchView,
         selectionView,
+        selectionOriginX: sel.originX,
+        selectionOriginY: sel.originY,
+        selectionMode: sel.mode,
+        selectionExtentPacked: sel.extentPacked,
+        scratchOriginX,
+        scratchOriginY,
         tileRect: rect,
         strokeOpacity: clampedStrokeOpacity,
         compositeMode,
@@ -1193,9 +1239,11 @@ export class GpuCanvasRenderer {
       this.estimateTransformUniformSlotsForTiles(tiles.length, transform)
     );
     this.transformUniformWriteIndex = 0;
-    const selectionView = transform.useSelectionMask
-      ? (this.selectionMask.getTextureView() ?? this.whiteMaskView)
-      : this.whiteMaskView;
+    const sel =
+      transform.useSelectionMask || transform.moveSourceSelectionAndHole
+        ? this.selectionMask.getMaskBindingInfo()
+        : null;
+    const selectionView = sel?.view ?? this.whiteMaskView;
     const transformCellBuckets = bucketTransformCellsByTiles({
       transform,
       tiles,
@@ -1267,6 +1315,10 @@ export class GpuCanvasRenderer {
           tileView: existingTile.view,
           sourceView,
           selectionView,
+          selectionOriginX: sel?.originX ?? 0,
+          selectionOriginY: sel?.originY ?? 0,
+          selectionMode: sel?.mode ?? 0,
+          selectionExtentPacked: sel?.extentPacked ?? 0,
           tileRect: rect,
           drawRegion,
           transform,
@@ -1309,6 +1361,10 @@ export class GpuCanvasRenderer {
           tileView: this.transparentLayerView,
           sourceView,
           selectionView,
+          selectionOriginX: sel?.originX ?? 0,
+          selectionOriginY: sel?.originY ?? 0,
+          selectionMode: sel?.mode ?? 0,
+          selectionExtentPacked: sel?.extentPacked ?? 0,
           tileRect: rect,
           drawRegion,
           transform,
@@ -1350,7 +1406,8 @@ export class GpuCanvasRenderer {
   commitStroke(params: CommitStrokeParams): TileCoord[] {
     const {
       layerId,
-      scratchTexture,
+      scratchTexture = null,
+      scratchSource = null,
       dirtyRect,
       strokeOpacity,
       compositeMode,
@@ -1362,12 +1419,13 @@ export class GpuCanvasRenderer {
     const clampedOpacity = Math.max(0, Math.min(1, strokeOpacity));
     const ditherStrength = params.ditherStrength ?? DEFAULT_DITHER_STRENGTH;
     const tiles = this.getTilesForRect(dirtyRect);
-    if (tiles.length === 0) return [];
+    if (tiles.length === 0 || (!scratchSource && !scratchTexture)) return [];
 
     this.tileCompositeUniforms.reset();
     this.tileCompositeUniforms.ensureCapacity(tiles.length);
-    const scratchView = getStableTextureView(scratchTexture);
-    const selectionView = this.selectionMask.getTextureView() ?? this.whiteMaskView;
+    const fullScratchView = scratchTexture ? getStableTextureView(scratchTexture) : null;
+    const sel = this.selectionMask.getMaskBindingInfo();
+    const selectionView = sel.view ?? this.whiteMaskView;
 
     const encoder = this.device.createCommandEncoder();
     const compositeContext = this.createCompositeContext();
@@ -1382,6 +1440,14 @@ export class GpuCanvasRenderer {
       if (rect.width <= 0 || rect.height <= 0) continue;
       const drawRegion = computeTileDrawRegion(rect, dirtyRect);
       if (!drawRegion) continue;
+
+      const sparseTile = scratchSource
+        ? scratchSource.getTileForDocTile(rect.originX, rect.originY, renderScale)
+        : null;
+      const tileScratchView = scratchSource ? (sparseTile?.view ?? null) : fullScratchView;
+      if (!tileScratchView) continue;
+      const scratchOriginX = sparseTile?.originX ?? 0;
+      const scratchOriginY = sparseTile?.originY ?? 0;
 
       let existingTile = this.residencyHelper.ensureTileResident(
         this.layerStore,
@@ -1404,70 +1470,54 @@ export class GpuCanvasRenderer {
         existingTile?.texture ?? null
       );
 
+      const preserveOutsideDirtyRegion =
+        Boolean(existingTile) && !this.isFullTileDraw(drawRegion, rect);
+      const targetTile = existingTile ?? this.layerStore.getOrCreateTile(layerId, coord);
+      if (existingTile && preserveOutsideDirtyRegion) {
+        encoder.copyTextureToTexture(
+          { texture: existingTile.texture },
+          { texture: activeLayerTmpTexture },
+          [this.tileSize, this.tileSize, 1]
+        );
+      }
+
+      renderCompositePass(compositeContext, {
+        encoder,
+        targetView: existingTile ? activeLayerTmpView : targetTile.view,
+        tileView: existingTile ? existingTile.view : this.transparentLayerView,
+        scratchView: tileScratchView,
+        selectionView,
+        selectionOriginX: sel.originX,
+        selectionOriginY: sel.originY,
+        selectionMode: sel.mode,
+        selectionExtentPacked: sel.extentPacked,
+        scratchOriginX,
+        scratchOriginY,
+        tileRect: rect,
+        drawRegion,
+        strokeOpacity: clampedOpacity,
+        compositeMode,
+        renderScale,
+        applyDither,
+        ditherStrength,
+        loadExistingTarget: preserveOutsideDirtyRegion,
+        uniformIndex: drawIndex,
+      });
+
       if (existingTile) {
-        const preserveOutsideDirtyRegion = !this.isFullTileDraw(drawRegion, rect);
-        if (preserveOutsideDirtyRegion) {
-          encoder.copyTextureToTexture(
-            { texture: existingTile.texture },
-            { texture: activeLayerTmpTexture },
-            [this.tileSize, this.tileSize, 1]
-          );
-        }
-
-        renderCompositePass(compositeContext, {
-          encoder,
-          targetView: activeLayerTmpView,
-          tileView: existingTile.view,
-          scratchView,
-          selectionView,
-          tileRect: rect,
-          drawRegion,
-          strokeOpacity: clampedOpacity,
-          compositeMode,
-          renderScale,
-          applyDither,
-          ditherStrength,
-          loadExistingTarget: preserveOutsideDirtyRegion,
-          uniformIndex: drawIndex,
-        });
-
         encoder.copyTextureToTexture(
           { texture: activeLayerTmpTexture },
           { texture: existingTile.texture },
           [this.tileSize, this.tileSize, 1]
         );
-        historyCapture?.store.captureAfterTile(
-          historyCapture.entryId,
-          encoder,
-          layerId,
-          coord,
-          existingTile.texture
-        );
-      } else {
-        const newTile = this.layerStore.getOrCreateTile(layerId, coord);
-        renderCompositePass(compositeContext, {
-          encoder,
-          targetView: newTile.view,
-          tileView: this.transparentLayerView,
-          scratchView,
-          selectionView,
-          tileRect: rect,
-          drawRegion,
-          strokeOpacity: clampedOpacity,
-          compositeMode,
-          renderScale,
-          applyDither,
-          ditherStrength,
-          uniformIndex: drawIndex,
-        });
-        historyCapture?.store.captureAfterTile(
-          historyCapture.entryId,
-          encoder,
-          layerId,
-          coord,
-          newTile.texture
-        );
       }
+      historyCapture?.store.captureAfterTile(
+        historyCapture.entryId,
+        encoder,
+        layerId,
+        coord,
+        targetTile.texture
+      );
       this.layerStore.setTilePinned(layerId, coord, true);
       committedTiles.push(coord);
       drawIndex += 1;
@@ -1768,64 +1818,7 @@ export class GpuCanvasRenderer {
   }
 
   private encodeBlendMode(blendMode: GpuRenderableLayer['blendMode']): number {
-    switch (blendMode) {
-      case 'normal':
-        return 0;
-      case 'dissolve':
-        return 1;
-      case 'darken':
-        return 2;
-      case 'multiply':
-        return 3;
-      case 'color-burn':
-        return 4;
-      case 'linear-burn':
-        return 5;
-      case 'darker-color':
-        return 6;
-      case 'lighten':
-        return 7;
-      case 'screen':
-        return 8;
-      case 'color-dodge':
-        return 9;
-      case 'linear-dodge':
-        return 10;
-      case 'lighter-color':
-        return 11;
-      case 'overlay':
-        return 12;
-      case 'soft-light':
-        return 13;
-      case 'hard-light':
-        return 14;
-      case 'vivid-light':
-        return 15;
-      case 'linear-light':
-        return 16;
-      case 'pin-light':
-        return 17;
-      case 'hard-mix':
-        return 18;
-      case 'difference':
-        return 19;
-      case 'exclusion':
-        return 20;
-      case 'subtract':
-        return 21;
-      case 'divide':
-        return 22;
-      case 'hue':
-        return 23;
-      case 'saturation':
-        return 24;
-      case 'color':
-        return 25;
-      case 'luminosity':
-        return 26;
-      default:
-        return 0;
-    }
+    return encodeLayerBlendMode(blendMode);
   }
 
   private createBelowCacheSignature(

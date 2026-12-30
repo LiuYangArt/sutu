@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import rendererSource from './GpuCanvasRenderer.ts?raw';
+import { encodeLayerBlendMode } from './gpuCanvasRendererUniforms';
 
 const EXPECTED_BLEND_MODE_ENCODINGS = [
   ['normal', 0],
@@ -31,20 +32,16 @@ const EXPECTED_BLEND_MODE_ENCODINGS = [
   ['luminosity', 26],
 ] as const;
 
-const normalizedRendererSource = rendererSource.replace(/\r\n/g, '\n');
-
 describe('GpuCanvasRenderer blend mode encoding', () => {
   it('keeps the expected blend mode to numeric protocol mapping', () => {
-    expect(normalizedRendererSource).toContain(
-      "private encodeBlendMode(blendMode: GpuRenderableLayer['blendMode']): number {"
-    );
+    expect(rendererSource).toContain('return encodeLayerBlendMode(blendMode);');
 
     for (const [mode, code] of EXPECTED_BLEND_MODE_ENCODINGS) {
-      expect(normalizedRendererSource).toContain(`case '${mode}':\n        return ${code};`);
+      expect(encodeLayerBlendMode(mode)).toBe(code);
     }
   });
 
   it('keeps normal as the default fallback encoding', () => {
-    expect(normalizedRendererSource).toContain('default:\n        return 0;');
+    expect(encodeLayerBlendMode('unknown-mode' as never)).toBe(0);
   });
 });

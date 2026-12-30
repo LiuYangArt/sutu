@@ -226,8 +226,8 @@ describe('GpuCanvasRenderer transform path', () => {
     expect(transformShaderSource).toContain('if (!has_sampling_flag(USE_SELECTION_MASK_FLAG)) {');
     expect(transformShaderSource).toContain('return 1.0;');
   });
-  it('encodes move source selection and authoritative source-hole without growing uniforms', () => {
-    expect(rendererSource).toContain('const TRANSFORM_UNIFORM_BYTES = 128;');
+  it('encodes move source selection, source-hole, and bounded selection origin/mode in uniforms', () => {
+    expect(rendererSource).toContain('const TRANSFORM_UNIFORM_BYTES = 144;');
     expect(transformHelperSource).toContain(
       'moveSourceSelectionAndHole: transform.moveSourceSelectionAndHole ?? false'
     );
@@ -262,9 +262,10 @@ describe('GpuCanvasRenderer transform path', () => {
     expect(rendererSource).toContain('callers must upload the mask needed by each consuming pass');
   });
 
-  it('uploads selection masks by bounded rect', () => {
+  it('uploads selection masks into bounded local textures with origin metadata', () => {
     expect(selectionMaskSource).toContain('normalizeUploadRect(mask, bounds)');
-    expect(selectionMaskSource).toContain('origin: { x: uploadRect.left, y: uploadRect.top }');
+    expect(selectionMaskSource).toContain('size: [targetW, targetH]');
+    expect(selectionMaskSource).toContain('origin: { x: 0, y: 0 }');
     expect(selectionMaskSource).toContain('const uploadWidth = uploadRect.right - uploadRect.left');
     expect(rendererSource).toContain('this.selectionMask.update(mask, bounds, gpuMaskR8);');
   });

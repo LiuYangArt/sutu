@@ -1,5 +1,6 @@
 import type { Rect } from '@/utils/strokeBuffer';
 import type { GPUBrushTexture } from '@/gpu/resources/TextureAtlas';
+import type { SparseScratchPlane } from '@/gpu/resources/SparseScratchPool';
 
 export interface CopyRect {
   left: number;
@@ -102,14 +103,14 @@ export function dispatchSecondaryMaskBatches<T>(args: {
 export interface PrimaryFlushFinalizeHost {
   wetEdgeEnabled: boolean;
   wetEdgeStrength: number;
-  pingPongBuffer: { source: GPUTexture };
+  primaryScratch: SparseScratchPlane;
   setDualPostPending: (pending: boolean) => void;
   lastPrimaryBatchRect: Rect | null;
   postProcessRect: Rect | null;
   shouldUseStrokeLevelPatternPass: () => boolean;
   applyWetEdgeToDisplay: (
     encoder: GPUCommandEncoder,
-    inputTexture: GPUTexture,
+    inputPlane: SparseScratchPlane,
     context: 'primary' | 'primary-texture',
     hardness: number,
     logicalRect?: Rect | null
@@ -132,7 +133,7 @@ export interface PrimaryFlushFinalizeHost {
 export interface PrimaryFlushFinalizeSource {
   wetEdgeEnabled: boolean;
   wetEdgeStrength: number;
-  pingPongBuffer: { source: GPUTexture };
+  primaryScratch: SparseScratchPlane;
   setDualPostPending: (pending: boolean) => void;
   lastPrimaryBatchRect: Rect | null;
   postProcessRect?: Rect | null;
@@ -151,7 +152,7 @@ export function createPrimaryFlushFinalizeHost(
   return {
     wetEdgeEnabled: typedSource.wetEdgeEnabled,
     wetEdgeStrength: typedSource.wetEdgeStrength,
-    pingPongBuffer: typedSource.pingPongBuffer,
+    primaryScratch: typedSource.primaryScratch,
     setDualPostPending: typedSource.setDualPostPending,
     lastPrimaryBatchRect: typedSource.lastPrimaryBatchRect,
     postProcessRect: typedSource.postProcessRect ?? typedSource.lastPrimaryBatchRect,
@@ -186,7 +187,7 @@ export function finalizePrimaryFlush(
     if (!runPostProcessPass && wetEdgeActive) {
       host.applyWetEdgeToDisplay(
         args.encoder,
-        host.pingPongBuffer.source,
+        host.primaryScratch,
         args.context,
         args.wetEdgeHardness,
         host.postProcessRect

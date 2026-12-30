@@ -1,5 +1,9 @@
 import type { Rect } from '@/utils/strokeBuffer';
-import type { GpuRenderableLayer, StrokeCompositeMode } from '../types';
+import type {
+  GpuRenderableLayer,
+  SparseScratchCompositeSource,
+  StrokeCompositeMode,
+} from '../types';
 import type { TileCoord, TileRect } from './GpuLayerStore';
 import { deferGpuResourceDestroy } from '../utils/deferGpuResourceDestroy';
 import type { TilingPreviewLayout } from './gpuCanvasRendererComposite';
@@ -416,6 +420,7 @@ export type ComposedOverlayMode = 'none' | 'scratch' | 'gradient' | 'curves' | '
 export interface ComposedFrameOverlayState {
   mode: ComposedOverlayMode;
   scratchTexture: GPUTexture | null;
+  scratchSource?: SparseScratchCompositeSource | null;
   strokeSessionId: number | null;
   strokeOpacity: number;
   compositeMode: StrokeCompositeMode;
@@ -493,6 +498,7 @@ export function resolveComposedOverlayInvalidation(args: {
   // Both prev and next are in 'scratch' mode.
   const strokeIdentityChanged =
     prev.scratchTexture !== next.scratchTexture ||
+    (prev.scratchSource ?? null) !== (next.scratchSource ?? null) ||
     prev.strokeOpacity !== next.strokeOpacity ||
     prev.compositeMode !== next.compositeMode ||
     prev.renderScale !== next.renderScale ||

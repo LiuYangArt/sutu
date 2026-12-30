@@ -1,28 +1,42 @@
 /**
  * ComputeWetEdgePipeline - WebGPU Compute Pipeline for Wet Edge Post-Processing
  *
- * This pipeline applies wet edge effect as a stroke-level post-process.
- * It reads from the raw accumulator buffer and writes to a separate display texture,
- * ensuring the raw buffer remains unmodified (avoiding idempotency issues).
- *
- * Key design:
- * - Wet Edge is a "read-only display filter", not an in-place modification
- * - Algorithm matches CPU strokeBuffer.ts:buildWetEdgeLut() exactly
- * - Parameters: centerOpacity=0.65, maxBoost=1.8, minBoost=1.4, gamma=1.3
+ * Uses dynamic uniform offsets so multi-tile sparse dispatches in a single encoder
+ * never overwrite each other's bbox_offset / tex_origin.
  */
 
 import type { Rect } from '@/utils/strokeBuffer';
-
-// Import shader source
+import type { BoundingBox } from '../types';
+import { safeWriteBuffer } from '../utils/safeGpuUpload';
+import {
+  alignTo,
+  COMPUTE_BRUSH_MAX_TILES_PER_BATCH,
+  ensureComputeUniformBufferSlots,
+} from './computeBrushUniforms';
 import wetEdgeShaderCode from '../shaders/computeWetEdge.wgsl?raw';
+
+const WET_EDGE_UNIFORM_BYTES = 48;
+
+export interface WetEdgeSparseTileItem {
+  inputTexture: GPUTexture;
+  inputView?: GPUTextureView;
+  outputTexture: GPUTexture;
+  outputView?: GPUTextureView;
+  bbox: BoundingBox;
+  texOriginX: number;
+  texOriginY: number;
+}
 
 export class ComputeWetEdgePipeline {
   private device: GPUDevice;
   private pipeline!: GPUComputePipeline;
   private bindGroupLayout!: GPUBindGroupLayout;
   private uniformBuffer: GPUBuffer;
+  private uniformStride: number;
+  private uniformSlots: number = COMPUTE_BRUSH_MAX_TILES_PER_BATCH;
+  private uniformScratch: ArrayBuffer;
+  private uniformScratchView: DataView;
 
-  // BindGroup cache (reduce GC pressure)
   private cachedBindGroups: Map<string, GPUBindGroup> = new Map();
 
   private canvasWidth: number = 0;
@@ -31,25 +45,29 @@ export class ComputeWetEdgePipeline {
   constructor(device: GPUDevice) {
     this.device = device;
 
-    // Uniform buffer: bbox_offset(8) + bbox_size(8) + canvas_size(8) + hardness(4) + strength(4) = 32 bytes
+    this.uniformStride = alignTo(
+      WET_EDGE_UNIFORM_BYTES,
+      device.limits.minUniformBufferOffsetAlignment
+    );
     this.uniformBuffer = device.createBuffer({
       label: 'Wet Edge Uniforms',
-      size: 32,
+      size: this.uniformStride * this.uniformSlots,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
+    this.uniformScratch = new ArrayBuffer(this.uniformStride * this.uniformSlots);
+    this.uniformScratchView = new DataView(this.uniformScratch);
 
     this.initPipeline();
   }
 
   private initPipeline(): void {
-    // Bind group layout
     this.bindGroupLayout = this.device.createBindGroupLayout({
       label: 'Wet Edge Bind Group Layout',
       entries: [
         {
           binding: 0,
           visibility: GPUShaderStage.COMPUTE,
-          buffer: { type: 'uniform' },
+          buffer: { type: 'uniform', hasDynamicOffset: true },
         },
         {
           binding: 1,
@@ -79,31 +97,92 @@ export class ComputeWetEdgePipeline {
     });
   }
 
-  /**
-   * Update canvas size (for bounds protection)
-   */
   updateCanvasSize(width: number, height: number): void {
     this.canvasWidth = width;
     this.canvasHeight = height;
-    // Clear cached BindGroups (texture size may have changed)
     this.cachedBindGroups.clear();
   }
 
-  /**
-   * Apply wet edge effect to the stroke buffer
-   *
-   * IMPORTANT: This reads from inputTexture (raw accumulator) and writes to
-   * outputTexture (display buffer). It does NOT modify the raw accumulator,
-   * avoiding the idempotency issue where Alpha = f(f(Alpha)) would corrupt the image.
-   *
-   * @param encoder - Command encoder
-   * @param inputTexture - Raw accumulator texture (read-only)
-   * @param outputTexture - Display texture (write target)
-   * @param dirtyRect - Region to process (in logical coordinates)
-   * @param hardness - Brush hardness (0-1)
-   * @param strength - Wet edge strength (0-1)
-   * @param renderScale - Current render scale (for coordinate conversion)
-   */
+  private ensureUniformSlotCapacity(requiredSlots: number): void {
+    const grown = ensureComputeUniformBufferSlots({
+      device: this.device,
+      label: 'Wet Edge Uniforms',
+      stride: this.uniformStride,
+      currentSlots: this.uniformSlots,
+      requiredSlots,
+      currentBuffer: this.uniformBuffer,
+    });
+    if (!grown) return;
+    this.uniformBuffer = grown.buffer;
+    this.uniformSlots = grown.slots;
+    this.uniformScratch = grown.scratch;
+    this.uniformScratchView = grown.scratchView;
+    this.cachedBindGroups.clear();
+  }
+
+  private writeUniformSlot(
+    slotIndex: number,
+    bbox: BoundingBox,
+    hardness: number,
+    strength: number,
+    texOriginX: number,
+    texOriginY: number
+  ): void {
+    const off = slotIndex * this.uniformStride;
+    this.uniformScratchView.setUint32(off + 0, bbox.x >>> 0, true);
+    this.uniformScratchView.setUint32(off + 4, bbox.y >>> 0, true);
+    this.uniformScratchView.setUint32(off + 8, bbox.width >>> 0, true);
+    this.uniformScratchView.setUint32(off + 12, bbox.height >>> 0, true);
+    this.uniformScratchView.setUint32(off + 16, this.canvasWidth >>> 0, true);
+    this.uniformScratchView.setUint32(off + 20, this.canvasHeight >>> 0, true);
+    this.uniformScratchView.setFloat32(off + 24, hardness, true);
+    this.uniformScratchView.setFloat32(off + 28, strength, true);
+    this.uniformScratchView.setUint32(off + 32, texOriginX >>> 0, true);
+    this.uniformScratchView.setUint32(off + 36, texOriginY >>> 0, true);
+    this.uniformScratchView.setUint32(off + 40, 0, true);
+    this.uniformScratchView.setUint32(off + 44, 0, true);
+  }
+
+  dispatchTiles(
+    encoder: GPUCommandEncoder,
+    items: readonly WetEdgeSparseTileItem[],
+    hardness: number,
+    strength: number
+  ): void {
+    if (items.length === 0) return;
+    this.ensureUniformSlotCapacity(items.length);
+
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i]!;
+      this.writeUniformSlot(i, item.bbox, hardness, strength, item.texOriginX, item.texOriginY);
+    }
+
+    safeWriteBuffer({
+      device: this.device,
+      dstBuffer: this.uniformBuffer,
+      dstOffset: 0,
+      src: this.uniformScratch,
+      srcOffset: 0,
+      size: items.length * this.uniformStride,
+      label: 'WetEdge sparse uniforms',
+    });
+
+    const pass = encoder.beginComputePass({ label: 'Wet Edge Sparse Pass' });
+    pass.setPipeline(this.pipeline);
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i]!;
+      const bindGroup = this.getOrCreateBindGroup(
+        item.inputTexture,
+        item.outputTexture,
+        item.inputView,
+        item.outputView
+      );
+      pass.setBindGroup(0, bindGroup, [i * this.uniformStride]);
+      pass.dispatchWorkgroups(Math.ceil(item.bbox.width / 8), Math.ceil(item.bbox.height / 8));
+    }
+    pass.end();
+  }
+
   dispatch(
     encoder: GPUCommandEncoder,
     inputTexture: GPUTexture,
@@ -113,7 +192,6 @@ export class ComputeWetEdgePipeline {
     strength: number,
     renderScale: number = 1.0
   ): void {
-    // Convert logical coordinates to texture coordinates
     const scale = renderScale;
     const bboxX = Math.max(0, Math.floor(dirtyRect.left * scale));
     const bboxY = Math.max(0, Math.floor(dirtyRect.top * scale));
@@ -124,55 +202,43 @@ export class ComputeWetEdgePipeline {
 
     if (bboxW <= 0 || bboxH <= 0) return;
 
-    // Upload uniforms
-    // Layout: bbox_offset(u32x2) + bbox_size(u32x2) + canvas_size(u32x2) + hardness(f32) + strength(f32)
-    const uniformData = new ArrayBuffer(32);
-    const u32View = new Uint32Array(uniformData);
-    const f32View = new Float32Array(uniformData);
-
-    u32View[0] = bboxX;
-    u32View[1] = bboxY;
-    u32View[2] = bboxW;
-    u32View[3] = bboxH;
-    u32View[4] = this.canvasWidth;
-    u32View[5] = this.canvasHeight;
-    f32View[6] = hardness;
-    f32View[7] = strength;
-
-    this.device.queue.writeBuffer(this.uniformBuffer, 0, uniformData);
-
-    // Get or create BindGroup
-    const bindGroup = this.getOrCreateBindGroup(inputTexture, outputTexture);
-
-    // Dispatch compute shader
-    const pass = encoder.beginComputePass({ label: 'Wet Edge Pass' });
-    pass.setPipeline(this.pipeline);
-    pass.setBindGroup(0, bindGroup);
-
-    // Workgroup size is 8x8, so dispatch enough workgroups to cover bbox
-    const workgroupsX = Math.ceil(bboxW / 8);
-    const workgroupsY = Math.ceil(bboxH / 8);
-    pass.dispatchWorkgroups(workgroupsX, workgroupsY);
-
-    pass.end();
+    this.dispatchTiles(
+      encoder,
+      [
+        {
+          inputTexture,
+          outputTexture,
+          bbox: { x: bboxX, y: bboxY, width: bboxW, height: bboxH },
+          texOriginX: 0,
+          texOriginY: 0,
+        },
+      ],
+      hardness,
+      strength
+    );
   }
 
-  /**
-   * Get or create BindGroup (with caching for performance)
-   */
-  private getOrCreateBindGroup(inputTexture: GPUTexture, outputTexture: GPUTexture): GPUBindGroup {
-    // Use texture label as cache key
+  private getOrCreateBindGroup(
+    inputTexture: GPUTexture,
+    outputTexture: GPUTexture,
+    inputView?: GPUTextureView,
+    outputView?: GPUTextureView
+  ): GPUBindGroup {
     const key = `${inputTexture.label || 'input'}_${outputTexture.label || 'output'}`;
 
     let bindGroup = this.cachedBindGroups.get(key);
     if (!bindGroup) {
+      if (this.cachedBindGroups.size >= 512) this.cachedBindGroups.clear();
       bindGroup = this.device.createBindGroup({
         label: `Wet Edge BindGroup (${key})`,
         layout: this.bindGroupLayout,
         entries: [
-          { binding: 0, resource: { buffer: this.uniformBuffer } },
-          { binding: 1, resource: inputTexture.createView() },
-          { binding: 2, resource: outputTexture.createView() },
+          {
+            binding: 0,
+            resource: { buffer: this.uniformBuffer, offset: 0, size: this.uniformStride },
+          },
+          { binding: 1, resource: inputView ?? inputTexture.createView() },
+          { binding: 2, resource: outputView ?? outputTexture.createView() },
         ],
       });
       this.cachedBindGroups.set(key, bindGroup);
@@ -181,16 +247,10 @@ export class ComputeWetEdgePipeline {
     return bindGroup;
   }
 
-  /**
-   * Clear cache (call when textures are recreated)
-   */
   clearCache(): void {
     this.cachedBindGroups.clear();
   }
 
-  /**
-   * Release GPU resources
-   */
   destroy(): void {
     this.uniformBuffer.destroy();
     this.cachedBindGroups.clear();

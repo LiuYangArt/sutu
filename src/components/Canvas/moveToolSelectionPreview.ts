@@ -1,4 +1,5 @@
 import type { SelectionSnapshot } from '@/stores/selection';
+import { toNativeImageData } from '@/stores/compactSelectionMask';
 import {
   clearCanvasWithOptionalClip,
   drawCanvasAtOffset,
@@ -43,7 +44,7 @@ export function createCanvasWithContext(
 export function createCanvasFromImageData(imageData: ImageData): HTMLCanvasElement | null {
   const created = createCanvasWithContext(imageData.width, imageData.height);
   if (!created) return null;
-  created.ctx.putImageData(imageData, 0, 0);
+  created.ctx.putImageData(toNativeImageData(imageData), 0, 0);
   return created.canvas;
 }
 

@@ -21,6 +21,7 @@ import {
   syncSelectionMaskSnapshotToGpu,
   syncStoreSelectionMaskToGpu,
 } from './useCanvasGpuSelectionSync';
+import { getAllocatedOrFilledLayerCanvas, syncLayerCanvasToGpu } from './syncLayerToGpu';
 
 interface CapturedStrokeHistoryMeta {
   layerId: string;
@@ -135,11 +136,7 @@ export function useCanvasGpuFillAndGradientCommit({
         for (const visibleLayer of visibleGpuLayers) {
           const sourceLayer = renderer.getLayer(visibleLayer.id);
           if (!sourceLayer) continue;
-          gpuRenderer.syncLayerFromCanvas(
-            visibleLayer.id,
-            sourceLayer.canvas,
-            visibleLayer.revision
-          );
+          syncLayerCanvasToGpu(gpuRenderer, sourceLayer, visibleLayer.revision, visibleLayer.id);
         }
         const committedTiles = gpuRenderer.commitSelectionFill({
           layerId: params.layerId,
@@ -148,7 +145,7 @@ export function useCanvasGpuFillAndGradientCommit({
             opacity: params.opacity,
             dirtyRect: params.dirtyRect,
           },
-          baseLayerCanvas: layer.canvas,
+          baseLayerCanvas: getAllocatedOrFilledLayerCanvas(layer),
           historyCapture:
             historyStore && historyEntryId
               ? {
@@ -232,11 +229,7 @@ export function useCanvasGpuFillAndGradientCommit({
         for (const visibleLayer of visibleGpuLayers) {
           const sourceLayer = renderer.getLayer(visibleLayer.id);
           if (!sourceLayer) continue;
-          gpuRenderer.syncLayerFromCanvas(
-            visibleLayer.id,
-            sourceLayer.canvas,
-            visibleLayer.revision
-          );
+          syncLayerCanvasToGpu(gpuRenderer, sourceLayer, visibleLayer.revision, visibleLayer.id);
         }
         const gradientParams: GpuGradientRenderParams = {
           shape: params.shape,
@@ -256,7 +249,7 @@ export function useCanvasGpuFillAndGradientCommit({
         const committedTiles = gpuRenderer.commitGradient({
           layerId: params.layerId,
           gradient: gradientParams,
-          baseLayerCanvas: layer.canvas,
+          baseLayerCanvas: getAllocatedOrFilledLayerCanvas(layer),
           historyCapture:
             historyStore && historyEntryId
               ? {
