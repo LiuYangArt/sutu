@@ -39,7 +39,10 @@ const adapterMocks = vi.hoisted(() => ({
     hide: vi.fn(async () => undefined),
     show: vi.fn(async () => undefined),
     destroy: vi.fn(async () => undefined),
-    onCloseRequested: vi.fn(async () => () => undefined),
+    onCloseRequested: vi.fn(
+      async (_handler: (event: { preventDefault: () => void }) => Promise<void> | void) => () =>
+        undefined
+    ),
   })),
 }));
 
@@ -352,10 +355,13 @@ vi.mock('./appBridgeShared', () => ({
 }));
 
 import { flushArtboardForExit } from './appExitPersistence';
+import { useAppExitStore } from './stores/appExit';
 import App from './App';
 
 describe('App startup restore fallback', () => {
   beforeEach(() => {
+    useAppExitStore.getState().reset();
+    adapterMocks.isTauriRuntime.mockReturnValue(false);
     artboardState.appMode = 'artboard-browse';
     artboardState.currentBoard = null;
     artboardState.currentBoardPath = null;
@@ -481,5 +487,101 @@ describe('App startup restore fallback', () => {
       idleWindow.requestIdleCallback = originalRequestIdleCallback;
       idleWindow.cancelIdleCallback = originalCancelIdleCallback;
     }
+  });
+
+  it('calls event.preventDefault synchronously on duplicate close requests while exit save is in flight', async () => {
+    let closeHandler: ((event: { preventDefault: () => void }) => Promise<void> | void) | null =
+      null;
+    const destroyMock = vi.fn(async () => undefined);
+    adapterMocks.isTauriRuntime.mockReturnValue(true);
+    adapterMocks.getCurrentWindow.mockReturnValue({
+      hide: vi.fn(async () => undefined),
+      show: vi.fn(async () => undefined),
+      destroy: destroyMock,
+      onCloseRequested: vi.fn(async (handler) => {
+        closeHandler = handler;
+        return () => undefined;
+      }),
+    });
+    lifecycleMocks.waitForTauri.mockResolvedValue(true);
+    artboardState.appMode = 'canvas-edit';
+    artboardState.currentBoard = null;
+    artboardState.linkedSession = null;
+
+    let finishExitFlush: (() => void) | null = null;
+    vi.mocked(flushArtboardForExit).mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finishExitFlush = resolve;
+        })
+    );
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(closeHandler).not.toBeNull();
+    });
+
+    const firstEvent = { preventDefault: vi.fn() };
+    const firstClosePromise = closeHandler!(firstEvent);
+    expect(firstEvent.preventDefault).toHaveBeenCalledTimes(1);
+
+    await waitFor(() => {
+      expect(finishExitFlush).not.toBeNull();
+    });
+
+    // Second X / Alt+F4 while first save is still in flight must also synchronously preventDefault
+    // and never destroy the window prematurely.
+    const secondEvent = { preventDefault: vi.fn() };
+    const secondClosePromise = closeHandler!(secondEvent);
+    expect(secondEvent.preventDefault).toHaveBeenCalledTimes(1);
+    await secondClosePromise;
+    expect(destroyMock).not.toHaveBeenCalled();
+
+    finishExitFlush!();
+    await firstClosePromise;
+    expect(destroyMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('destroys window cleanly when clean saved file exit short-circuits', async () => {
+    let closeHandler: ((event: { preventDefault: () => void }) => Promise<void> | void) | null =
+      null;
+    const destroyMock = vi.fn(async () => undefined);
+    adapterMocks.isTauriRuntime.mockReturnValue(true);
+    adapterMocks.getCurrentWindow.mockReturnValue({
+      hide: vi.fn(async () => undefined),
+      show: vi.fn(async () => undefined),
+      destroy: destroyMock,
+      onCloseRequested: vi.fn(async (handler) => {
+        closeHandler = handler;
+        return () => undefined;
+      }),
+    });
+    lifecycleMocks.waitForTauri.mockResolvedValue(true);
+    artboardState.appMode = 'canvas-edit';
+    artboardState.currentBoard = null;
+    artboardState.linkedSession = null;
+    fileState.runAutoSaveTick.mockResolvedValueOnce(true);
+    vi.mocked(flushArtboardForExit).mockImplementationOnce(async ({ runAutoSaveTick }) => {
+      const ok = await runAutoSaveTick();
+      if (!ok) throw new Error('expected ok');
+    });
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(closeHandler).not.toBeNull();
+    });
+
+    const event = { preventDefault: vi.fn() };
+    await closeHandler!(event);
+
+    expect(event.preventDefault).toHaveBeenCalledTimes(1);
+    expect(fileState.runAutoSaveTick).toHaveBeenCalledWith(
+      'beforeunload',
+      true,
+      expect.any(Number)
+    );
+    expect(destroyMock).toHaveBeenCalledTimes(1);
   });
 });

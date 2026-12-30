@@ -24,6 +24,17 @@ interface PendingEncodeRequest {
   resolve: (bytes: Uint8Array | null) => void;
 }
 
+export interface PngEncodeTimingMetrics {
+  imageBitmapMs: number;
+  pngEncodeMs: number;
+  path: 'worker' | 'toBlob' | 'dataUrl';
+}
+
+export interface PngEncodeTimedResult {
+  bytes: Uint8Array;
+  timing: PngEncodeTimingMetrics;
+}
+
 const TO_BLOB_TIMEOUT_MS = 200;
 
 let pngEncodeWorker: Worker | null | undefined;
@@ -220,13 +231,30 @@ async function encodeCanvasWithWorker(canvas: HTMLCanvasElement): Promise<Uint8A
   }
 }
 
-async function encodeImageDataWithWorker(imageData: ImageData): Promise<Uint8Array | null> {
+async function encodeImageDataWithWorkerTimed(
+  imageData: ImageData
+): Promise<PngEncodeTimedResult | null> {
   if (typeof createImageBitmap !== 'function') {
     return null;
   }
   try {
+    const bitmapStart = performance.now();
     const bitmap = await createImageBitmap(imageData);
-    return await encodeBitmapWithWorker(bitmap);
+    const imageBitmapMs = Math.max(0, performance.now() - bitmapStart);
+    const encodeStart = performance.now();
+    const bytes = await encodeBitmapWithWorker(bitmap);
+    const pngEncodeMs = Math.max(0, performance.now() - encodeStart);
+    if (!bytes) {
+      return null;
+    }
+    return {
+      bytes,
+      timing: {
+        imageBitmapMs,
+        pngEncodeMs,
+        path: 'worker',
+      },
+    };
   } catch {
     return null;
   }
@@ -263,19 +291,49 @@ export async function encodeCanvasToPngBytes(
   return encodeCanvasWithDataUrl(canvas);
 }
 
-export async function encodeImageDataToPngBytes(
+export async function encodeImageDataToPngBytesWithTiming(
   imageData: ImageData
-): Promise<Uint8Array | undefined> {
-  const workerBytes = await encodeImageDataWithWorker(imageData);
-  if (workerBytes) {
-    return workerBytes;
+): Promise<PngEncodeTimedResult | undefined> {
+  const workerResult = await encodeImageDataWithWorkerTimed(imageData);
+  if (workerResult) {
+    return workerResult;
   }
 
+  const fallbackStart = performance.now();
   const canvas = imageDataToCanvas(imageData);
   if (!canvas) {
     return undefined;
   }
-  return await encodeCanvasToPngBytes(canvas);
+  const blobBytes = await encodeCanvasWithToBlob(canvas);
+  if (blobBytes) {
+    return {
+      bytes: blobBytes,
+      timing: {
+        imageBitmapMs: 0,
+        pngEncodeMs: Math.max(0, performance.now() - fallbackStart),
+        path: 'toBlob',
+      },
+    };
+  }
+  const dataUrlBytes = encodeCanvasWithDataUrl(canvas);
+  if (!dataUrlBytes) {
+    return undefined;
+  }
+  return {
+    bytes: dataUrlBytes,
+    timing: {
+      imageBitmapMs: 0,
+      pngEncodeMs: Math.max(0, performance.now() - fallbackStart),
+      path: 'dataUrl',
+    },
+  };
+}
+
+export async function encodeImageDataToPngBytes(
+  imageData: ImageData
+): Promise<Uint8Array | undefined> {
+  const result = await encodeImageDataToPngBytesWithTiming(imageData);
+  return result?.bytes;
 }
 
 export function resetPngEncodeWorkerForTests(): void {

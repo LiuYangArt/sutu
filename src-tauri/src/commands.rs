@@ -12,9 +12,11 @@ use tauri::{AppHandle, Emitter};
 mod commands_brush_and_io;
 mod commands_save_raw;
 mod commands_workspace;
+mod commands_workspace_raw;
 pub use commands_brush_and_io::*;
 pub use commands_save_raw::*;
 pub use commands_workspace::*;
+pub use commands_workspace_raw::*;
 
 #[cfg(test)]
 use crate::abr::import_shared::build_preset_with_id;

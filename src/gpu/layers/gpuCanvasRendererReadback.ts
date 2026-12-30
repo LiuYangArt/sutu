@@ -6,6 +6,7 @@ import {
   normalizeExportChunkSize,
 } from './exportReadback';
 import { GpuLayerStore, type TileCoord, type TileRect } from './GpuLayerStore';
+import { recordLastGpuLayerReadbackTileCount } from '@/stores/desktopWorkspaceMetrics';
 import {
   getDeviceReadbackStagingPool,
   type GpuReadbackStagingPool,
@@ -214,6 +215,7 @@ export async function readbackLayerExport(
     .listTiles(layerId)
     .map((tile) => tile.coord)
     .sort((a, b) => a.y - b.y || a.x - b.x);
+  recordLastGpuLayerReadbackTileCount(layerId, allocatedTiles.length);
 
   for (const coord of allocatedTiles) {
     const rect = ctx.layerStore.getTileRect(coord);

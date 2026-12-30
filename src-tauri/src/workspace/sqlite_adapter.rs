@@ -3,15 +3,16 @@ use super::schema::{
     WorkspaceCheckpointSummary, WorkspaceRecoveryPayload, HEAD_ACTIVE, HEAD_LAST_MANUAL_SYNC,
     HEAD_RECOVERABLE, WORKSPACE_SCHEMA_VERSION,
 };
-use crate::app_meta::{APP_CONFIG_DIR_NAME, APP_DISPLAY_NAME, APP_IDENTIFIER};
+use crate::app_meta::{APP_CONFIG_DIR_NAME, APP_DISPLAY_NAME, APP_IDENTIFIER, APP_LOG_TARGET};
 use crate::file::FileFormat;
 use hex::encode as hex_encode;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use sutu_core_formats::{generate_session_id, LayerDataCore, ProjectDataCore};
 
 const WORKSPACE_DB_FILE_NAME: &str = "workspace.db";
@@ -29,13 +30,39 @@ type CheckpointProjectRecord = (
 pub fn save_workspace_checkpoint(
     request: WorkspaceCheckpointSaveRequest,
 ) -> Result<WorkspaceCheckpointSaveResult, String> {
+    save_workspace_checkpoint_with_metrics(request, "internal", 0.0)
+}
+
+pub fn save_workspace_checkpoint_with_metrics(
+    request: WorkspaceCheckpointSaveRequest,
+    transport: &str,
+    parse_ms: f64,
+) -> Result<WorkspaceCheckpointSaveResult, String> {
     let db_path = resolve_workspace_db_path()?;
-    save_workspace_checkpoint_to_path(&db_path, &request)
+    save_workspace_checkpoint_to_path_with_metrics(&db_path, &request, transport, parse_ms)
 }
 
 pub fn load_workspace_recovery() -> Result<Option<WorkspaceRecoveryPayload>, String> {
     let db_path = resolve_workspace_db_path()?;
     load_workspace_recovery_from_path(&db_path)
+}
+
+pub fn dismiss_workspace_recovery(checkpoint_id: &str) -> Result<(), String> {
+    dismiss_workspace_recovery_from_path(&resolve_workspace_db_path()?, checkpoint_id)
+}
+
+// Retain history and never dismiss a newer checkpoint written by another window.
+fn dismiss_workspace_recovery_from_path(db_path: &Path, checkpoint_id: &str) -> Result<(), String> {
+    if !db_path.try_exists().map_err(|err| err.to_string())? {
+        return Ok(());
+    }
+    open_workspace_connection(db_path)?
+        .execute(
+            "DELETE FROM checkpoint_heads WHERE head_kind = ?1 AND checkpoint_id = ?2",
+            params![HEAD_RECOVERABLE, checkpoint_id],
+        )
+        .map_err(|err| err.to_string())?;
+    Ok(())
 }
 
 pub fn list_workspace_checkpoints() -> Result<Vec<WorkspaceCheckpointSummary>, String> {
@@ -70,13 +97,36 @@ fn resolve_workspace_db_path() -> Result<PathBuf, String> {
     Ok(workspace_dir.join(WORKSPACE_DB_FILE_NAME))
 }
 
-fn save_workspace_checkpoint_to_path(
+fn wal_file_len(db_path: &Path) -> u64 {
+    let mut wal_os: OsString = db_path.as_os_str().to_os_string();
+    wal_os.push("-wal");
+    fs::metadata(PathBuf::from(wal_os))
+        .map(|metadata| metadata.len())
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+pub(crate) fn save_workspace_checkpoint_to_path(
     db_path: &Path,
     request: &WorkspaceCheckpointSaveRequest,
 ) -> Result<WorkspaceCheckpointSaveResult, String> {
+    save_workspace_checkpoint_to_path_with_metrics(db_path, request, "test", 0.0)
+}
+
+fn save_workspace_checkpoint_to_path_with_metrics(
+    db_path: &Path,
+    request: &WorkspaceCheckpointSaveRequest,
+    transport: &str,
+    parse_ms: f64,
+) -> Result<WorkspaceCheckpointSaveResult, String> {
+    let total_start = Instant::now();
+    let db_open_start = Instant::now();
     let mut connection = open_workspace_connection(db_path)?;
+    let db_open_ms = db_open_start.elapsed().as_secs_f64() * 1000.0;
     let tx = connection.transaction().map_err(|err| err.to_string())?;
     let now_ms = unix_timestamp_ms();
+    let mut hash_ns: u128 = 0;
+    let mut blob_write_ns: u128 = 0;
 
     ensure_workspace_meta(
         &tx,
@@ -88,17 +138,21 @@ fn save_workspace_checkpoint_to_path(
 
     let parent_checkpoint_id = get_head_checkpoint_id(&tx, HEAD_ACTIVE)?;
     let checkpoint_id = format!("ws_{}", generate_session_id());
-    let thumbnail_blob_id = upsert_optional_blob(
+    let thumbnail_blob_id = upsert_optional_blob_timed(
         &tx,
         request.project.thumbnail_png_bytes.as_deref(),
         "thumbnail-png",
         now_ms,
+        &mut hash_ns,
+        &mut blob_write_ns,
     )?;
-    let flattened_blob_id = upsert_optional_blob(
+    let flattened_blob_id = upsert_optional_blob_timed(
         &tx,
         request.project.flattened_png_bytes.as_deref(),
         "flattened-png",
         now_ms,
+        &mut hash_ns,
+        &mut blob_write_ns,
     )?;
 
     tx.execute(
@@ -134,8 +188,14 @@ fn save_workspace_checkpoint_to_path(
     .map_err(|err| err.to_string())?;
 
     for (layer_order, layer) in request.project.layers.iter().enumerate() {
-        let layer_blob_id =
-            upsert_optional_blob(&tx, layer.layer_png_bytes.as_deref(), "layer-png", now_ms)?;
+        let layer_blob_id = upsert_optional_blob_timed(
+            &tx,
+            layer.layer_png_bytes.as_deref(),
+            "layer-png",
+            now_ms,
+            &mut hash_ns,
+            &mut blob_write_ns,
+        )?;
         tx.execute(
             "INSERT INTO checkpoint_layers (
                 checkpoint_id,
@@ -181,10 +241,40 @@ fn save_workspace_checkpoint_to_path(
         upsert_head(&tx, HEAD_LAST_MANUAL_SYNC, &checkpoint_id, now_ms)?;
     }
 
+    let prune_start = Instant::now();
     prune_old_autosave_checkpoints(&tx, keep_autosave_count)?;
     delete_orphan_blobs(&tx)?;
-    tx.commit().map_err(|err| err.to_string())?;
+    let prune_ms = prune_start.elapsed().as_secs_f64() * 1000.0;
 
+    let wal_bytes_before_commit = wal_file_len(db_path);
+    let commit_start = Instant::now();
+    tx.commit().map_err(|err| err.to_string())?;
+    let commit_ms = commit_start.elapsed().as_secs_f64() * 1000.0;
+    let wal_bytes_after_commit = wal_file_len(db_path);
+
+    let hash_ms = (hash_ns as f64) / 1_000_000.0;
+    let blob_write_ms = (blob_write_ns as f64) / 1_000_000.0;
+    let total_ms = total_start.elapsed().as_secs_f64() * 1000.0;
+
+    tracing::info!(
+        target: APP_LOG_TARGET,
+        "[workspace] checkpoint saved: transport={} checkpoint_id={} reason={} size={}x{} layers={} parse_ms={:.2} db_open_ms={:.2} hash_ms={:.2} blob_write_ms={:.2} prune_ms={:.2} commit_ms={:.2} wal_bytes_before_commit={} wal_bytes_after_commit={} total_ms={:.2}",
+        transport,
+        checkpoint_id,
+        request.reason.as_str(),
+        request.project.width,
+        request.project.height,
+        request.project.layers.len(),
+        parse_ms,
+        db_open_ms,
+        hash_ms,
+        blob_write_ms,
+        prune_ms,
+        commit_ms,
+        wal_bytes_before_commit,
+        wal_bytes_after_commit,
+        total_ms,
+    );
     tracing::info!(
         target: APP_IDENTIFIER,
         "workspace checkpoint saved: {} ({})",
@@ -197,6 +287,13 @@ fn save_workspace_checkpoint_to_path(
         workspace_db_path: db_path.to_string_lossy().to_string(),
         recoverable: !request.clear_recoverable,
     })
+}
+
+#[cfg(test)]
+pub(crate) fn load_workspace_recovery_from_path_for_test(
+    db_path: &Path,
+) -> Result<Option<WorkspaceRecoveryPayload>, String> {
+    load_workspace_recovery_from_path(db_path)
 }
 
 fn load_workspace_recovery_from_path(
@@ -392,16 +489,22 @@ fn ensure_workspace_meta(
     Ok(())
 }
 
-fn upsert_optional_blob(
+fn upsert_optional_blob_timed(
     tx: &Transaction<'_>,
     bytes: Option<&[u8]>,
     media_kind: &str,
     now_ms: i64,
+    hash_ns: &mut u128,
+    blob_write_ns: &mut u128,
 ) -> Result<Option<String>, String> {
     let Some(bytes) = bytes else {
         return Ok(None);
     };
+    let hash_start = Instant::now();
     let content_hash = hash_bytes(bytes);
+    *hash_ns += hash_start.elapsed().as_nanos();
+
+    let write_start = Instant::now();
     tx.execute(
         "INSERT OR IGNORE INTO binary_blobs (
             blob_id,
@@ -421,6 +524,7 @@ fn upsert_optional_blob(
         ],
     )
     .map_err(|err| err.to_string())?;
+    *blob_write_ns += write_start.elapsed().as_nanos();
     Ok(Some(content_hash))
 }
 
@@ -948,6 +1052,36 @@ mod tests {
         assert_eq!(blob_count, 3);
 
         let _ = fs::remove_file(db_path);
+    }
+
+    #[test]
+    fn dismisses_only_the_observed_recovery_head_and_keeps_history() {
+        let db_path = temp_workspace_db_path("dismiss");
+        let result = save_workspace_checkpoint_to_path(
+            &db_path,
+            &WorkspaceCheckpointSaveRequest {
+                project: sample_project(32),
+                reason: WorkspaceCheckpointReason::Autosave,
+                source_file_path: None,
+                source_format_hint: None,
+                clear_recoverable: false,
+                keep_autosave_count: Some(3),
+            },
+        )
+        .unwrap();
+        dismiss_workspace_recovery_from_path(&db_path, "older").unwrap();
+        assert!(load_workspace_recovery_from_path(&db_path)
+            .unwrap()
+            .is_some());
+        dismiss_workspace_recovery_from_path(&db_path, &result.checkpoint_id).unwrap();
+        assert!(load_workspace_recovery_from_path(&db_path)
+            .unwrap()
+            .is_none());
+        assert!(
+            load_workspace_checkpoint_from_path(&db_path, &result.checkpoint_id)
+                .unwrap()
+                .is_some()
+        );
     }
 
     #[test]

@@ -138,7 +138,7 @@ function App() {
   }));
   const appInitializeStartedRef = useRef(false);
   const tabletInitializedRef = useRef(false);
-  const startupRestoreTriggeredRef = useRef(false);
+  const startupRestoreRef = useRef<Promise<void> | null>(null);
   const brushLibraryPreloadTriggeredRef = useRef(false);
   const appExitInProgressRef = useRef(false);
 
@@ -526,8 +526,7 @@ function App() {
   ]);
 
   useEffect(() => {
-    if (startupRestoreTriggeredRef.current) return;
-    startupRestoreTriggeredRef.current = true;
+    if (startupRestoreRef.current) return;
 
     const restore = async () => {
       const finishStartupPerf = startArtboardPerf('app startup ready gate');
@@ -563,7 +562,7 @@ function App() {
       setIsReady(true);
     };
 
-    void restore();
+    startupRestoreRef.current = restore();
   }, [initDocument, restoreArtboardOnStartup, restoreOnStartup]);
 
   useEffect(() => {
@@ -612,6 +611,7 @@ function App() {
     if (!isTauri()) return;
     const intervalMs = Math.max(1, autosaveIntervalMinutes) * 60 * 1000;
     const timer = window.setInterval(() => {
+      if (useAppExitStore.getState().phase !== 'idle') return;
       void runAutoSaveTick();
     }, intervalMs);
 
@@ -707,16 +707,27 @@ function App() {
     if (appExitInProgressRef.current) {
       return false;
     }
+    const exitRequestedAt = performance.now();
     appExitInProgressRef.current = true;
     useAppExitStore.getState().setSaving();
 
-    await waitForPersistIdle();
-
     try {
+      await startupRestoreRef.current;
+      await waitForPersistIdle();
+      const workspace = useArtboardStore.getState();
       await flushArtboardForExit({
-        hasBoard: usesArtboardWorkspace(appMode) && currentBoard !== null,
+        hasBoard: usesArtboardWorkspace(workspace.appMode) && workspace.currentBoard !== null,
         flushBoard: flushBoardForExit,
-        runAutoSaveTick: async () => await runAutoSaveTick('beforeunload', true),
+        runAutoSaveTick: async () => {
+          const saved = await runAutoSaveTick('beforeunload', true, exitRequestedAt);
+          if (!saved) {
+            const lastError = useFileStore.getState().error;
+            if (lastError) {
+              throw new Error(lastError);
+            }
+          }
+          return saved;
+        },
       });
     } catch (error) {
       appExitInProgressRef.current = false;
@@ -742,7 +753,7 @@ function App() {
       console.warn('[App] Failed to destroy window after autosave', error);
       return false;
     }
-  }, [appMode, currentBoard, flushBoardForExit, runAutoSaveTick]);
+  }, [flushBoardForExit, runAutoSaveTick]);
 
   useEffect(() => {
     window.__requestAppExit = () => {
@@ -815,9 +826,9 @@ function App() {
         if (disposed) return;
         const appWindow = getCurrentWindow();
         const teardown = await appWindow.onCloseRequested(async (event) => {
-          if (appExitInProgressRef.current) return;
-          logAppExitEvent('[AppExit] close requested event received');
           event.preventDefault();
+          if (appExitInProgressRef.current) return;
+          void logAppExitEvent('[AppExit] close requested event received');
           await requestAppExit();
         });
         if (disposed) {

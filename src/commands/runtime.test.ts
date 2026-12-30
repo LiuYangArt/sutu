@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   dispatchShortcutKeyboardEvent,
+  executeCommandById,
   executeResolvedPointerShortcut,
   resolvePointerShortcutGestures,
 } from '@/commands/runtime';
 import { useShortcutStore } from '@/shortcuts/store';
+import { useAppExitStore } from '@/stores/appExit';
 import { useArtboardStore } from '@/stores/artboard';
 import { useDocumentStore } from '@/stores/document';
 import { useSettingsStore } from '@/stores/settings';
@@ -47,6 +49,7 @@ const initialToolState = useToolStore.getState();
 const initialDocumentMetadata = useDocumentStore.getState().metadata;
 
 function restoreStores(): void {
+  useAppExitStore.getState().reset();
   useShortcutStore.setState({
     bindings: initialShortcutState.defaultBindings,
     bindingLabels: initialShortcutState.bindingLabels,
@@ -382,5 +385,62 @@ describe('resolvePointerShortcutGestures artboard viewport commands', () => {
         createPointerEvent({ button: 0, altKey: true, shiftKey: true })
       )
     ).toBeNull();
+  });
+});
+
+describe('app exit shortcut gating', () => {
+  beforeEach(() => {
+    restoreStores();
+  });
+
+  afterEach(() => {
+    restoreStores();
+    vi.restoreAllMocks();
+  });
+
+  it('blocks keyboard shortcuts, direct commands, and pointer shortcuts while appExit phase is non-idle and restores on reset', () => {
+    const openContextMenu = vi.fn();
+    (window as { __canvasOpenContextMenu?: unknown }).__canvasOpenContextMenu = openContextMenu;
+
+    const resolvedBeforeExit = resolvePointerShortcutGestures(createPointerEvent({ button: 2 }));
+    expect(resolvedBeforeExit?.click?.commandId).toBe('canvas.contextMenu');
+
+    useAppExitStore.getState().setSaving();
+
+    const keyEvent = new KeyboardEvent('keydown', {
+      key: 'z',
+      code: 'KeyZ',
+      ctrlKey: true,
+      cancelable: true,
+    });
+    expect(dispatchShortcutKeyboardEvent(keyEvent)).toBe(false);
+    expect(executeCommandById('canvas.contextMenu', 'palette')).toBe(false);
+    expect(resolvePointerShortcutGestures(createPointerEvent({ button: 2 }))).toBeNull();
+    expect(
+      executeResolvedPointerShortcut(
+        resolvedBeforeExit!.click!,
+        createPointerEvent({ type: 'pointerup', button: 2, clientX: 4, clientY: 8 })
+      )
+    ).toBe(false);
+    expect(openContextMenu).not.toHaveBeenCalled();
+
+    // Error overlay phase continues blocking shortcuts until user cancels exit.
+    useAppExitStore.getState().setError('disk full');
+    expect(dispatchShortcutKeyboardEvent(keyEvent)).toBe(false);
+    expect(resolvePointerShortcutGestures(createPointerEvent({ button: 2 }))).toBeNull();
+
+    // Cancel exit -> resets to idle and restores shortcuts immediately.
+    useAppExitStore.getState().reset();
+    const resolvedAfterReset = resolvePointerShortcutGestures(createPointerEvent({ button: 2 }));
+    expect(resolvedAfterReset?.click?.commandId).toBe('canvas.contextMenu');
+    expect(
+      executeResolvedPointerShortcut(
+        resolvedAfterReset!.click!,
+        createPointerEvent({ type: 'pointerup', button: 2, clientX: 12, clientY: 16 })
+      )
+    ).toBe(true);
+    expect(openContextMenu).toHaveBeenCalledWith(12, 16);
+
+    delete (window as { __canvasOpenContextMenu?: unknown }).__canvasOpenContextMenu;
   });
 });

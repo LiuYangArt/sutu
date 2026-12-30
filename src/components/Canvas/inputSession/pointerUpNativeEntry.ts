@@ -1,5 +1,6 @@
 import type { MutableRefObject, RefObject } from 'react';
 import type { BrushLineMode, ToolType } from '@/stores/tool';
+import { isAppExitBlockingInput } from '@/stores/appExit';
 import { useUiInteractionStore } from '@/stores/uiInteraction';
 import { handlePointerUpFocusIsolation } from './pointerUpFocusIsolation';
 import { processPointerUpOrchestrator } from './pointerUpOrchestrator';
@@ -8,7 +9,9 @@ import type { NativeTailEvidenceSnapshot } from './nativeTailGrace';
 import type { QueuedPoint } from './types';
 
 function isCanvasInputBlocked(isDrawing: boolean): boolean {
-  return useUiInteractionStore.getState().isCanvasInputLocked && !isDrawing;
+  return (
+    (useUiInteractionStore.getState().isCanvasInputLocked || isAppExitBlockingInput()) && !isDrawing
+  );
 }
 
 interface ProcessPointerUpNativeEntryParams {

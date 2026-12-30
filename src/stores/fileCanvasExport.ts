@@ -4,6 +4,13 @@ import type {
 } from '@/artboard/types';
 import type { LayerImageLoadPayload } from '@/platform/formats/types';
 
+export interface CanvasLayerPngTiming {
+  gpuReadbackMs: number;
+  imageBitmapMs: number;
+  pngEncodeMs: number;
+  allocatedTileCount: number;
+}
+
 /**
  * A layer PNG read from the mounted canvas. `gpu`: read from the GPU layer textures, the
  * source layer content versions track. `cpu`: the CPU fallback canvas.
@@ -11,6 +18,7 @@ import type { LayerImageLoadPayload } from '@/platform/formats/types';
 export interface CanvasLayerPng {
   bytes: Uint8Array;
   source: 'gpu' | 'cpu';
+  timing?: CanvasLayerPngTiming;
 }
 
 type LayerImageLoader = (
@@ -24,7 +32,10 @@ type CanvasExportWindow = Window & {
   __getFlattenedImageDataRaw?: () => Promise<ImageData | null>;
   __getFlattenedImageDisplayCanvas?: () => Promise<HTMLCanvasElement | undefined>;
   __getLayerImageBytes?: (layerId: string) => Promise<number[] | undefined>;
-  __getLayerImagePng?: (layerId: string) => Promise<CanvasLayerPng | undefined>;
+  __getLayerImagePng?: (
+    layerId: string,
+    purpose?: 'recovery'
+  ) => Promise<CanvasLayerPng | undefined>;
   __getLayerImageDataRaw?: (layerId: string) => Promise<ImageData | null>;
   __getLayerTileRgbaPayloads?: (
     layerId: string,
@@ -52,8 +63,11 @@ export async function getCanvasLayerImageBytes(layerId: string): Promise<number[
   return getCanvasExportWindow().__getLayerImageBytes?.(layerId);
 }
 
-export async function getCanvasLayerPng(layerId: string): Promise<CanvasLayerPng | undefined> {
-  return await getCanvasExportWindow().__getLayerImagePng?.(layerId);
+export async function getCanvasLayerPng(
+  layerId: string,
+  purpose?: 'recovery'
+): Promise<CanvasLayerPng | undefined> {
+  return await getCanvasExportWindow().__getLayerImagePng?.(layerId, purpose);
 }
 
 export async function getCanvasLayerImageDataRaw(layerId: string): Promise<ImageData | null> {
@@ -133,7 +147,12 @@ async function waitForCanvasLayerImageLoader(): Promise<LayerImageLoader> {
 
 export async function loadCanvasLayerImagesWhenReady(
   layers: LayerImageLoadPayload[],
-  benchmarkSessionId?: string
+  benchmarkSessionId?: string,
+  options?: {
+    onDeferredHydrated?: () => void;
+    scheduleHydration?: (hydrate: () => Promise<void>) => Promise<void>;
+    isCurrentDocument?: () => boolean;
+  }
 ): Promise<'loaded' | 'deferred'> {
   const win = getCanvasExportWindow();
   if (win.__loadLayerImages) {
@@ -143,9 +162,12 @@ export async function loadCanvasLayerImagesWhenReady(
 
   const hydrate = async () => {
     const loader = await waitForCanvasLayerImageLoader();
+    if (options?.isCurrentDocument?.() === false) return;
     await loader(layers, benchmarkSessionId);
+    options?.onDeferredHydrated?.();
   };
-  void hydrate().catch((error) => {
+  const scheduled = options?.scheduleHydration ? options.scheduleHydration(hydrate) : hydrate();
+  void scheduled.catch((error) => {
     console.error('[file] Deferred canvas layer hydration failed', error);
   });
   return 'deferred';

@@ -50,14 +50,10 @@ export async function readAutosaveSessionData(): Promise<AutosaveSessionData> {
 }
 
 export async function writeAutosaveSessionData(data: AutosaveSessionData): Promise<void> {
-  try {
-    await ensureAppConfigDir();
-    await writeTextFile(SESSION_FILE, JSON.stringify(data, null, 2), {
-      baseDir: BaseDirectory.AppConfig,
-    });
-  } catch {
-    // Session persistence is best-effort.
-  }
+  await ensureAppConfigDir();
+  await writeTextFile(SESSION_FILE, JSON.stringify(data, null, 2), {
+    baseDir: BaseDirectory.AppConfig,
+  });
 }
 
 export async function updateAutosaveSessionData(
@@ -65,6 +61,9 @@ export async function updateAutosaveSessionData(
 ): Promise<AutosaveSessionData> {
   const prev = await readAutosaveSessionData();
   const next = updater(prev);
+  if (next.lastSavedPath === prev.lastSavedPath && next.hasUnsavedTemp === prev.hasUnsavedTemp) {
+    return next;
+  }
   await writeAutosaveSessionData(next);
   return next;
 }

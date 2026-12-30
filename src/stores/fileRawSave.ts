@@ -28,6 +28,7 @@ export interface FileOperationResult {
   success: boolean;
   path?: string;
   error?: string;
+  workspaceSynced?: boolean;
 }
 
 export interface DesktopSavePayload {
@@ -242,10 +243,10 @@ async function collectRawSaveFrameArgs(
   };
 }
 
-async function trySaveProjectRaw(payload: DesktopSavePayload): Promise<boolean> {
-  if (payload.format !== 'psd' && payload.format !== 'ora') return false;
+async function trySaveProjectRaw(payload: DesktopSavePayload): Promise<FileOperationResult | null> {
+  if (payload.format !== 'psd' && payload.format !== 'ora') return null;
   const frameArgs = await collectRawSaveFrameArgs(payload);
-  if (!frameArgs) return false;
+  if (!frameArgs) return null;
 
   let frame: Uint8Array;
   try {
@@ -256,16 +257,22 @@ async function trySaveProjectRaw(payload: DesktopSavePayload): Promise<boolean> 
       error
     );
     const fallbackFrameArgs = await collectRawSaveFrameArgs(payload);
-    if (!fallbackFrameArgs) return false;
+    if (!fallbackFrameArgs) return null;
     frame = buildRawSaveFrame(fallbackFrameArgs);
   }
   const result = await invokeRawProjectSave(frame);
-  if (result?.success) return true;
+  if (result?.success) {
+    return {
+      success: true,
+      path: result.path ?? payload.path,
+      workspaceSynced: result.workspaceSynced,
+    };
+  }
   console.warn(
     '[file] Raw project save returned failure, falling back to JSON save',
     result?.error
   );
-  return false;
+  return null;
 }
 
 async function saveProjectJson(payload: DesktopSavePayload): Promise<FileOperationResult> {
@@ -280,15 +287,15 @@ async function saveProjectJson(payload: DesktopSavePayload): Promise<FileOperati
 export async function saveDesktopProjectWithRawFallback(
   args: DesktopRawSaveFallbackArgs
 ): Promise<FileOperationResult> {
-  let savedRaw = false;
+  let rawResult: FileOperationResult | null = null;
   if (args.useRaw) {
     try {
-      savedRaw = await trySaveProjectRaw(args.payload);
+      rawResult = await trySaveProjectRaw(args.payload);
     } catch (rawError) {
       console.warn('[file] Raw project save failed, falling back to JSON save', rawError);
     }
   }
-  if (savedRaw) return { success: true, path: args.payload.path };
+  if (rawResult?.success) return rawResult;
   const project = args.useRaw ? await args.buildJsonFallbackProject() : args.payload.project;
   return saveProjectJson({ ...args.payload, project });
 }

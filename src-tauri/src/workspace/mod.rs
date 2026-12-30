@@ -12,7 +12,7 @@ pub use schema::{
 };
 pub use sqlite_adapter::{
     list_workspace_checkpoints, load_workspace_checkpoint, load_workspace_recovery,
-    save_workspace_checkpoint,
+    save_workspace_checkpoint, save_workspace_checkpoint_with_metrics,
 };
 pub use sutu_checkpoints::{
     list_sutu_checkpoints, load_sutu_checkpoint, save_sutu_checkpoint, SutuCheckpointReason,

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useTabletStore } from '@/stores/tablet';
+import { isAppExitBlockingInput } from '@/stores/appExit';
 import { useUiInteractionStore } from '@/stores/uiInteraction';
 import { parseNativeTabletSample } from './inputUtils';
 import { getMostRecentTabletTrace, logTabletTrace } from '@/utils/tabletTrace';
@@ -336,7 +337,9 @@ export function usePointerHandlers({
       isZooming: isZoomingRef.current,
       currentTool,
       isCanvasInputLocked:
-        useUiInteractionStore.getState().isCanvasInputLocked || isLastStrokeSplineEditing(),
+        useUiInteractionStore.getState().isCanvasInputLocked ||
+        isAppExitBlockingInput() ||
+        isLastStrokeSplineEditing(),
     });
   }, [currentTool, isLastStrokeSplineEditing, isZoomingRef, spacePressedRef]);
   const {
@@ -724,7 +727,10 @@ export function usePointerHandlers({
       if (isLastStrokeSplineEditing() || isLastStrokeHoldTransitioning()) {
         return;
       }
-      if (useUiInteractionStore.getState().isCanvasInputLocked && !isDrawingRef.current) {
+      if (
+        (useUiInteractionStore.getState().isCanvasInputLocked || isAppExitBlockingInput()) &&
+        !isDrawingRef.current
+      ) {
         return;
       }
       if (focusIsolationRef.current) {

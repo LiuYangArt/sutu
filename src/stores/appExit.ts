@@ -17,3 +17,7 @@ export const useAppExitStore = create<AppExitState>((set) => ({
   setError: (message) => set({ phase: 'error', errorMessage: message }),
   reset: () => set({ phase: 'idle', errorMessage: null }),
 }));
+
+export function isAppExitBlockingInput(): boolean {
+  return useAppExitStore.getState().phase !== 'idle';
+}

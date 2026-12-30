@@ -16,6 +16,7 @@ import {
   pointerEventToBinding,
 } from '@/shortcuts/binding';
 import { useShortcutStore } from '@/shortcuts/store';
+import { isAppExitBlockingInput } from '@/stores/appExit';
 import { usePanelStore } from '@/stores/panel';
 import { useSettingsStore } from '@/stores/settings';
 import { useArtboardStore } from '@/stores/artboard';
@@ -265,6 +266,7 @@ export function isShortcutEventConsumed(event: KeyboardEvent): boolean {
 }
 
 export function dispatchShortcutKeyboardEvent(event: KeyboardEvent): boolean {
+  if (isAppExitBlockingInput()) return false;
   if (isShortcutEventConsumed(event)) return true;
 
   const shortcutState = useShortcutStore.getState();
@@ -293,6 +295,7 @@ export function executeCommandById(
   trigger: CommandTrigger = 'palette',
   event: KeyboardEvent | PointerEvent | null = null
 ): boolean {
+  if (isAppExitBlockingInput()) return false;
   const definition = getCommandDefinitionById(commandId);
   if (!definition) return false;
   const runtimeState = buildRuntimeState(event);
@@ -348,6 +351,7 @@ function resolveGestureCandidate(
 export function resolvePointerShortcutGestures(
   event: PointerEvent
 ): PointerShortcutGestureResolution | null {
+  if (isAppExitBlockingInput()) return null;
   if (event.type !== 'pointerdown') return null;
   if (event.isPrimary === false) return null;
 
@@ -375,6 +379,7 @@ export function executeResolvedPointerShortcut(
   resolution: ResolvedPointerShortcut,
   event: PointerEvent
 ): boolean {
+  if (isAppExitBlockingInput()) return false;
   const definition = getCommandDefinitionById(resolution.commandId);
   if (!definition) return false;
   runCommand(definition, 'pointerGesture', { ...resolution.runtimeState, event });

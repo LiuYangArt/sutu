@@ -28,7 +28,8 @@ import {
   cloneCanvasElement,
   imageDataToCanvas,
 } from '@/components/Canvas/displayPreview';
-import { encodeCanvasToPngBytes, encodeImageDataToPngBytes } from '@/utils/pngEncode';
+import { encodeCanvasToPngBytes, encodeImageDataToPngBytesWithTiming } from '@/utils/pngEncode';
+import { consumeLastGpuLayerReadbackTileCount } from '@/stores/desktopWorkspaceMetrics';
 import { bytesToBase64 } from '@/artboard/utils';
 import { compressLz4PrependSize } from '@/utils/lz4';
 import type { StrokeFinalizeDebugSnapshot } from '@/utils/strokeBuffer';
@@ -306,7 +307,10 @@ export function useGlobalExports({
       __canvasClearSelection?: () => void;
       __getLayerImageData?: (layerId: string) => Promise<string | undefined>;
       __getLayerImageBytes?: (layerId: string) => Promise<number[] | undefined>;
-      __getLayerImagePng?: (layerId: string) => Promise<CanvasLayerPng | undefined>;
+      __getLayerImagePng?: (
+        layerId: string,
+        purpose?: 'recovery'
+      ) => Promise<CanvasLayerPng | undefined>;
       __getLayerImageDataRaw?: (layerId: string) => Promise<ImageData | null>;
       __getLayerTileRgbaPayloads?: (
         layerId: string,
@@ -772,26 +776,56 @@ export function useGlobalExports({
       if (!exportGpuLayerImageData) return null;
       return await exportGpuLayerImageData(layerId);
     };
-    const readLayerPng = async (layerId: string): Promise<CanvasLayerPng | undefined> => {
-      await finalizeFloatingSelectionForReadback();
+    const readLayerPng = async (
+      layerId: string,
+      purpose?: 'recovery'
+    ): Promise<CanvasLayerPng | undefined> => {
+      if (purpose !== 'recovery') await finalizeFloatingSelectionForReadback();
       if (exportGpuLayerImageData) {
         try {
+          const readbackStart = performance.now();
           const image = await exportGpuLayerImageData(layerId);
+          const gpuReadbackMs = Math.max(0, performance.now() - readbackStart);
+          const allocatedTileCount = consumeLastGpuLayerReadbackTileCount(layerId);
           if (image) {
-            const bytes = await encodeImageDataToPngBytes(image);
-            return bytes ? { bytes, source: 'gpu' } : undefined;
+            const encoded = await encodeImageDataToPngBytesWithTiming(image);
+            return encoded
+              ? {
+                  bytes: encoded.bytes,
+                  source: 'gpu',
+                  timing: {
+                    gpuReadbackMs,
+                    imageBitmapMs: encoded.timing.imageBitmapMs,
+                    pngEncodeMs: encoded.timing.pngEncodeMs,
+                    allocatedTileCount,
+                  },
+                }
+              : undefined;
           }
         } catch (error) {
+          if (purpose === 'recovery') throw error;
           console.warn('[M5] GPU layer bytes export failed, fallback to CPU path', error);
         }
       }
 
+      const cpuStart = performance.now();
       await syncGpuLayerToCpu?.(layerId);
       if (!layerRendererRef.current) return undefined;
       const layer = layerRendererRef.current.getLayer(layerId);
       if (!layer) return undefined;
       const bytes = await canvasToPngBytes(layer.canvas);
-      return bytes ? { bytes, source: 'cpu' } : undefined;
+      return bytes
+        ? {
+            bytes,
+            source: 'cpu',
+            timing: {
+              gpuReadbackMs: 0,
+              imageBitmapMs: 0,
+              pngEncodeMs: Math.max(0, performance.now() - cpuStart),
+              allocatedTileCount: 0,
+            },
+          }
+        : undefined;
     };
     win.__getLayerImagePng = readLayerPng;
     win.__getLayerImageBytes = async (layerId: string): Promise<number[] | undefined> => {

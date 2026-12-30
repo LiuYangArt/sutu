@@ -730,6 +730,10 @@ describe('useGlobalExports', () => {
       })
     );
 
+    await expect(win.__getLayerImagePng('layerA', 'recovery')).rejects.toThrow(
+      'gpu layer export failed'
+    );
+    expect(syncGpuLayerToCpu).not.toHaveBeenCalled();
     await expect(win.__getLayerImageData('layerA')).resolves.toMatch(/^data:/);
     await expect(win.__getFlattenedImage()).resolves.toMatch(/^data:/);
     expect(syncGpuLayerToCpu).toHaveBeenCalled();

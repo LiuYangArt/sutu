@@ -84,25 +84,34 @@ pub async fn save_project_v2_raw(
     let result = tauri::async_runtime::spawn_blocking(move || {
         let path_ref = Path::new(&save_path);
         crate::core::formats::save_project_core(path_ref, format, &project)?;
-        if let Some(options) = workspace_checkpoint {
+        let workspace_synced = if let Some(options) = workspace_checkpoint {
             let checkpoint_project = build_workspace_checkpoint_project(&project)?;
             let request = build_workspace_checkpoint_request(checkpoint_project, options);
-            if let Err(error) = save_workspace_checkpoint_impl(request) {
-                tracing::warn!(
-                    "Failed to sync desktop workspace after raw manual save: {}",
-                    error
-                );
+            match save_workspace_checkpoint_impl(request) {
+                Ok(_) => Some(true),
+                Err(error) => {
+                    tracing::warn!(
+                        "Failed to sync desktop workspace after raw manual save: {}",
+                        error
+                    );
+                    Some(false)
+                }
             }
-        }
-        Ok::<(), CoreError>(())
+        } else {
+            None
+        };
+        Ok::<Option<bool>, CoreError>(workspace_synced)
     })
     .await
     .map_err(|error| error.to_string())?;
 
     match result {
-        Ok(()) => {
+        Ok(workspace_synced) => {
             tracing::info!("Project saved successfully via raw IPC: {}", path);
-            Ok(FileOperationResult::success(path))
+            Ok(FileOperationResult::success_with_workspace_sync(
+                path,
+                workspace_synced,
+            ))
         }
         Err(error) => {
             tracing::error!("Failed to save project via raw IPC: {}", error);

@@ -1,6 +1,7 @@
 import type { MutableRefObject, RefObject } from 'react';
 import { useTabletStore } from '@/stores/tablet';
 import { isStrokeTool, type ToolType } from '@/stores/tool';
+import { isAppExitBlockingInput } from '@/stores/appExit';
 import { useUiInteractionStore } from '@/stores/uiInteraction';
 import { isNativeTabletStreamingState, parseNativeTabletSample } from '../inputUtils';
 import { consumeNativePumpBatch } from './nativeIngressHandlers';
@@ -140,7 +141,8 @@ export function startNativePumpLoop(params: StartNativePumpLoopParams): () => vo
       return;
     }
 
-    const canvasInputLocked = useUiInteractionStore.getState().isCanvasInputLocked;
+    const canvasInputLocked =
+      useUiInteractionStore.getState().isCanvasInputLocked || isAppExitBlockingInput();
     if (canvasInputLocked && !isDrawingRef.current) {
       discardBufferedNativePoints('native_pump.canvas_lock_discard');
       rafId = requestAnimationFrame(tick);

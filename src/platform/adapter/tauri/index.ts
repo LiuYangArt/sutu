@@ -167,7 +167,7 @@ export const tauriPlatformAdapter: PlatformAdapter = {
         destroy: () => window.destroy(),
         onCloseRequested: async (handler) =>
           window.onCloseRequested((event) => {
-            void handler(event);
+            return handler(event);
           }),
         onMoved: async (handler) =>
           window.onMoved((event) => {

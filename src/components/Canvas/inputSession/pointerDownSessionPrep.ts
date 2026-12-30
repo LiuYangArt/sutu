@@ -1,6 +1,7 @@
 import type { MutableRefObject } from 'react';
 import { useTabletStore } from '@/stores/tablet';
 import { isStrokeTool, type ToolType } from '@/stores/tool';
+import { isAppExitBlockingInput } from '@/stores/appExit';
 import { useUiInteractionStore } from '@/stores/uiInteraction';
 import { isNativeTabletStreamingState, resolveStreamingBackendName } from '../inputUtils';
 import { logTabletTrace } from '@/utils/tabletTrace';
@@ -125,7 +126,7 @@ export function preparePointerDownSession(
   } = params;
 
   markDomPointerActivity();
-  if (useUiInteractionStore.getState().isCanvasInputLocked) {
+  if (useUiInteractionStore.getState().isCanvasInputLocked || isAppExitBlockingInput()) {
     logTabletTrace('frontend.pointerdown.blocked_input_lock', {
       pointer_id: pe.pointerId,
       client_x: pe.clientX,

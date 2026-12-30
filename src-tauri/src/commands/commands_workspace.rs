@@ -11,11 +11,11 @@ use crate::workspace::{
     load_workspace_checkpoint as load_workspace_checkpoint_impl,
     load_workspace_recovery as load_workspace_recovery_impl,
     save_sutu_board as save_sutu_board_impl, save_sutu_checkpoint as save_sutu_checkpoint_impl,
-    save_workspace_checkpoint as save_workspace_checkpoint_impl,
-    touch_sutu_session as touch_sutu_session_impl, SutuBoardLoadResult, SutuBoardSaveRequest,
-    SutuBoardSaveResult, SutuCanvasLoadPayloadV2, SutuCheckpointSaveRequest,
-    SutuCheckpointSaveResult, SutuCheckpointSummary, WorkspaceCheckpointSaveRequest,
-    WorkspaceCheckpointSaveResult, WorkspaceCheckpointSummary, WorkspaceRecoveryPayload,
+    save_workspace_checkpoint_with_metrics, touch_sutu_session as touch_sutu_session_impl,
+    SutuBoardLoadResult, SutuBoardSaveRequest, SutuBoardSaveResult, SutuCanvasLoadPayloadV2,
+    SutuCheckpointSaveRequest, SutuCheckpointSaveResult, SutuCheckpointSummary,
+    WorkspaceCheckpointSaveRequest, WorkspaceCheckpointSaveResult, WorkspaceCheckpointSummary,
+    WorkspaceRecoveryPayload,
 };
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -29,16 +29,29 @@ pub async fn log_frontend_event(message: String) -> Result<(), String> {
 pub async fn save_workspace_checkpoint(
     request: WorkspaceCheckpointSaveRequest,
 ) -> Result<WorkspaceCheckpointSaveResult, String> {
-    tracing::info!(
-        target: APP_LOG_TARGET,
-        "[workspace] save_workspace_checkpoint received: reason={} size={}x{} layers={} clear_recoverable={}",
-        request.reason.as_str(),
-        request.project.width,
-        request.project.height,
-        request.project.layers.len(),
-        request.clear_recoverable
-    );
-    save_workspace_checkpoint_impl(request)
+    tauri::async_runtime::spawn_blocking(move || {
+        tracing::info!(
+            target: APP_LOG_TARGET,
+            "[workspace] save_workspace_checkpoint received: reason={} size={}x{} layers={} clear_recoverable={}",
+            request.reason.as_str(),
+            request.project.width,
+            request.project.height,
+            request.project.layers.len(),
+            request.clear_recoverable
+        );
+        save_workspace_checkpoint_with_metrics(request, "json", 0.0)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn dismiss_workspace_recovery(checkpoint_id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::workspace::sqlite_adapter::dismiss_workspace_recovery(&checkpoint_id)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]

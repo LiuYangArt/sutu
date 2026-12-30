@@ -2,6 +2,10 @@ import { create } from 'zustand';
 import { immer } from 'zustand/middleware/immer';
 import { guardCanvasMutation } from './canvasMutationGuard';
 import { resetCanvasDirtyTiles } from './canvasDirtyTiles';
+import {
+  bumpDocumentSessionEpoch,
+  clearDesktopWorkspaceBaselineFingerprints,
+} from './desktopWorkspaceState';
 
 // Types
 export interface Layer {
@@ -214,6 +218,7 @@ export const useDocumentStore = create<DocumentState>()(
     initDocument: (config) => {
       guardCanvasMutation('init-document');
       resetCanvasDirtyTiles();
+      bumpDocumentSessionEpoch();
       set((state) => {
         state.width = config.width;
         state.height = config.height;
@@ -272,11 +277,13 @@ export const useDocumentStore = create<DocumentState>()(
     reset: () => {
       guardCanvasMutation('reset-document');
       resetCanvasDirtyTiles();
+      bumpDocumentSessionEpoch();
       set(initialState);
     },
 
     resizeCanvas: (options) => {
       guardCanvasMutation('resize-canvas');
+      bumpDocumentSessionEpoch();
       const win = window as Window & {
         __canvasResize?: (opts: ResizeCanvasOptions) => void;
       };
@@ -586,14 +593,19 @@ export const useDocumentStore = create<DocumentState>()(
     },
 
     // File management actions
-    setFilePath: (path, format) =>
+    setFilePath: (path, format) => {
+      const current = get();
+      if (current.filePath !== path || current.fileFormat !== format) {
+        clearDesktopWorkspaceBaselineFingerprints();
+      }
       set((state) => {
         state.filePath = path;
         state.fileFormat = format;
         if (path) {
           state.isDirty = false;
         }
-      }),
+      });
+    },
 
     setDirty: (dirty) => {
       if (!dirty) {
