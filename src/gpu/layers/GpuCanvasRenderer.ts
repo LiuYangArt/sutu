@@ -28,6 +28,10 @@ import {
   buildComposedStackSignature,
 } from './layerStackCache';
 import { computeTileDrawRegion, type TileDrawRegion } from './dirtyTileClip';
+import {
+  estimateStrokeHistoryBytesForRenderer,
+  type EstimateStrokeHistoryBytesParams,
+} from './gpuStrokeHistoryEstimate';
 import { getTilesForRect as getTileCoordsForRect } from './gpuTileRect';
 import { GpuBindGroupCache, getStableTextureView } from './gpuBindGroupCache';
 import { GpuUniformBatchBuffer } from './gpuUniformBatchBuffer';
@@ -2067,6 +2071,14 @@ export class GpuCanvasRenderer {
       tileSize: this.tileSize,
       width: this.width,
       height: this.height,
+    });
+  }
+
+  estimateStrokeHistoryBytes(params: EstimateStrokeHistoryBytesParams): number {
+    return estimateStrokeHistoryBytesForRenderer({
+      ...params,
+      layerStore: this.layerStore,
+      getTilesForRect: (rect) => this.getTilesForRect(rect),
     });
   }
 

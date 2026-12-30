@@ -2,7 +2,7 @@ import { useSettingsStore } from '@/stores/settings';
 import { useToolStore } from '@/stores/tool';
 import type { Rect } from '@/utils/strokeBuffer';
 import type { SparseScratchPlane } from '@/gpu/resources/SparseScratchPool';
-import { computeAutoDownsampleDecision, hasStrokeAccumulatorRect } from './shared';
+import { hasStrokeAccumulatorRect, resolveAutoRenderScale } from './shared';
 import { normalizeNoiseJitter, normalizeNoiseSize } from './utils';
 import { STROKE_CLEAR_PAD_TEXELS, isValidLogicalRect, unionLogicalRects } from './batchWriteback';
 import { clampStrokeAccumulatorDirtyRect } from './finalize';
@@ -186,15 +186,28 @@ export function syncStrokeAccumulatorWetEdgeSettings(hostInput: unknown): void {
 export function syncStrokeAccumulatorRenderScale(hostInput: unknown): void {
   const host = hostInput as RuntimeLifecycleHost;
   const { gpuRenderScaleMode: mode } = useSettingsStore.getState().brush;
-  const { brushHardness, brushSize, brushTexture } = useToolStore.getState();
-
-  const shouldDownsample = computeAutoDownsampleDecision({
-    mode,
+  const {
+    currentTool,
+    brushHardness,
     brushSize,
+    eraserSize,
+    brushTexture,
+    dualBrushEnabled,
+    dualBrush,
+  } = useToolStore.getState();
+
+  const activeToolSize = currentTool === 'eraser' ? eraserSize : brushSize;
+  const effectiveBrushSize =
+    dualBrushEnabled && Number.isFinite(dualBrush?.size)
+      ? Math.max(activeToolSize, dualBrush.size)
+      : activeToolSize;
+
+  const targetScale = resolveAutoRenderScale({
+    mode,
+    brushSize: effectiveBrushSize,
     brushHardness,
     hasTextureMainTip: brushTexture !== null,
   });
-  const targetScale = shouldDownsample ? 0.5 : 1.0;
 
   if (mode !== host.cachedRenderScaleMode || targetScale !== host.currentRenderScale) {
     const scaleChanged = targetScale !== host.currentRenderScale;

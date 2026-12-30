@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { computeAutoDownsampleDecision } from './GPUStrokeAccumulator';
+import { computeAutoDownsampleDecision, resolveAutoRenderScale } from './GPUStrokeAccumulator';
 import { PingPongBuffer } from './resources/PingPongBuffer';
 import { syncStrokeAccumulatorRenderScale } from './strokeAccumulator/runtimeLifecycle';
 import { useSettingsStore } from '@/stores/settings';
@@ -85,6 +85,62 @@ describe('computeAutoDownsampleDecision', () => {
         hasTextureMainTip: true,
       })
     ).toBe(false);
+  });
+});
+
+describe('resolveAutoRenderScale', () => {
+  it('returns 0.25 for soft or textured brushes larger than 2000px in auto mode', () => {
+    expect(
+      resolveAutoRenderScale({
+        mode: 'auto',
+        brushSize: 2001,
+        brushHardness: 20,
+        hasTextureMainTip: false,
+      })
+    ).toBe(0.25);
+    expect(
+      resolveAutoRenderScale({
+        mode: 'auto',
+        brushSize: 5000,
+        brushHardness: 100,
+        hasTextureMainTip: true,
+      })
+    ).toBe(0.25);
+  });
+
+  it('keeps 0.5 for 300 < size <= 2000 and 1.0 for <= 300, hard procedural tips, or off mode', () => {
+    expect(
+      resolveAutoRenderScale({
+        mode: 'auto',
+        brushSize: 2000,
+        brushHardness: 20,
+        hasTextureMainTip: false,
+      })
+    ).toBe(0.5);
+    expect(
+      resolveAutoRenderScale({
+        mode: 'auto',
+        brushSize: 300,
+        brushHardness: 0,
+        hasTextureMainTip: true,
+      })
+    ).toBe(1);
+    expect(
+      resolveAutoRenderScale({
+        mode: 'auto',
+        brushSize: 5000,
+        brushHardness: 80,
+        hasTextureMainTip: false,
+      })
+    ).toBe(1);
+    expect(
+      resolveAutoRenderScale({
+        mode: 'off',
+        brushSize: 5000,
+        brushHardness: 0,
+        hasTextureMainTip: true,
+      })
+    ).toBe(1);
   });
 });
 
@@ -196,12 +252,36 @@ describe('Phase 5.3 zero-recreation dynamic renderScale switching', () => {
       expect(host.recreateDualBlendTexture).not.toHaveBeenCalled();
       expect(host.recreateReadbackBuffers).not.toHaveBeenCalled();
       expect(host.computeBrushPipeline.updateCanvasSize).toHaveBeenCalledWith(6000, 6000);
+
+      // Eraser tool at 5000px must read eraserSize (even if brushSize is small) and trigger 0.25x
+      useToolStore.setState({
+        currentTool: 'eraser',
+        brushSize: 20,
+        eraserSize: 5000,
+        brushHardness: 10,
+        brushTexture: null,
+        dualBrushEnabled: false,
+      });
+      syncStrokeAccumulatorRenderScale(host);
+      expect(host.currentRenderScale).toBe(0.25);
+      expect(host.computeBrushPipeline.updateCanvasSize).toHaveBeenCalledWith(1500, 1500);
+
+      // Off mode keeps native 1.0x even at 5000px
+      useSettingsStore.setState({
+        brush: { ...prevSettings, gpuRenderScaleMode: 'off' },
+      });
+      syncStrokeAccumulatorRenderScale(host);
+      expect(host.currentRenderScale).toBe(1.0);
+      expect(host.computeBrushPipeline.updateCanvasSize).toHaveBeenCalledWith(6000, 6000);
     } finally {
       useSettingsStore.setState({ brush: prevSettings });
       useToolStore.setState({
+        currentTool: prevTool.currentTool,
         brushSize: prevTool.brushSize,
+        eraserSize: prevTool.eraserSize,
         brushHardness: prevTool.brushHardness,
         brushTexture: prevTool.brushTexture,
+        dualBrushEnabled: prevTool.dualBrushEnabled,
       });
     }
   });

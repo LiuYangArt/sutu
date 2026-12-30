@@ -156,4 +156,40 @@ describe('useCanvasGpuStrokeRuntime', () => {
 
     expect(commit).toHaveBeenCalledWith('layer-at-pointer-down', undefined);
   });
+
+  it('forwards downgradeCapturedStrokeHistoryToCpu as onHistoryFallbackToCpu', async () => {
+    const downgradeCapturedStrokeHistoryToCpu = vi.fn(async () => true);
+    const commit = vi.fn(
+      async (
+        layerId: string,
+        options?: {
+          historyEntryId?: string | null;
+          onHistoryFallbackToCpu?: (layerId: string, entryId: string) => Promise<boolean>;
+        }
+      ) => {
+        await options?.onHistoryFallbackToCpu?.(layerId, options.historyEntryId ?? '');
+        return {
+          committed: true,
+          dirtyRect: { left: 0, top: 0, right: 8, bottom: 8 },
+          dirtyTiles: [{ x: 0, y: 0 }],
+          timings: { prepareMs: 0, commitMs: 0, readbackMs: 0 },
+        };
+      }
+    );
+    const params = createRuntimeParams({
+      pendingGpuHistoryEntryIdRef: { current: 'giant-entry-1' },
+      gpuStrokeHistoryStoreRef: { current: {} },
+      gpuCommitCoordinatorRef: {
+        current: { commit, getReadbackMode: () => 'disabled' },
+      },
+      downgradeCapturedStrokeHistoryToCpu,
+    });
+    const { result } = renderHook(() => useCanvasGpuStrokeRuntime(params));
+
+    await act(async () => {
+      await result.current.commitStrokeGpu('layerA');
+    });
+
+    expect(downgradeCapturedStrokeHistoryToCpu).toHaveBeenCalledWith('layerA', 'giant-entry-1');
+  });
 });

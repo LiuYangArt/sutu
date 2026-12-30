@@ -10,6 +10,8 @@ import {
   DEFAULT_TRANSFER_SETTINGS,
   FORCED_BRUSH_MASK_TYPE,
   LOCKED_NOISE_SETTINGS,
+  MAX_BRUSH_SIZE,
+  MIN_BRUSH_SIZE,
   RECENT_SWATCH_LIMIT,
   type BrushTexture,
   type BrushToolProfile,
@@ -21,7 +23,8 @@ import {
 
 type BrushProfileTool = 'brush' | 'eraser';
 
-export const clampSize = (size: number): number => Math.max(1, Math.min(1000, size));
+export const clampSize = (size: number): number =>
+  Math.max(MIN_BRUSH_SIZE, Math.min(MAX_BRUSH_SIZE, size));
 export const clampTextureScale = (scale: number): number => Math.max(1, Math.min(1000, scale));
 export const clampDualSizeRatio = (ratio: number): number => Math.max(0, Math.min(10, ratio));
 

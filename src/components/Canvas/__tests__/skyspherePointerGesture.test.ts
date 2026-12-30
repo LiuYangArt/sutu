@@ -109,6 +109,14 @@ describe('brush parameter adjust adapter', () => {
 
     expect(adapter.begin(makePointerEvent(10, 10), makePointerEvent(50, 10))).toBe(false);
   });
+
+  it('scales right-drag brush adjustment smoothly up to 5000px and back to 1px', () => {
+    expect(calculateBrushSizeFromRightDragDelta(1, 200)).toBe(100);
+    expect(calculateBrushSizeFromRightDragDelta(1, 300)).toBe(966);
+    expect(calculateBrushSizeFromRightDragDelta(1, 400)).toBe(5000);
+    expect(calculateBrushSizeFromRightDragDelta(1, 600)).toBe(5000);
+    expect(calculateBrushSizeFromRightDragDelta(5000, -400)).toBe(1);
+  });
 });
 
 describe('skysphere orbit adapter', () => {

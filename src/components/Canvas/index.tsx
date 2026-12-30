@@ -514,6 +514,7 @@ export function Canvas() {
     getCapturedStrokeHistoryMeta,
     saveStrokeToHistory,
     discardCapturedStrokeHistory,
+    downgradeCapturedStrokeHistoryToCpu,
     fillActiveLayer,
     applySelectionAutoFillToActiveLayer,
     applyGradientToActiveLayer,
@@ -707,6 +708,7 @@ export function Canvas() {
     resolveGpuTilingPreviewEnabled,
     compositeAndRender,
     clearPendingGpuHistoryEntry,
+    downgradeCapturedStrokeHistoryToCpu,
     trackPendingGpuCpuSyncTiles,
     schedulePendingGpuCpuSync,
   });

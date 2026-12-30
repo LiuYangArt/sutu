@@ -205,4 +205,21 @@ describe('SparseScratchTilePool & SparseScratchPlane', () => {
       }
     }
   });
+
+  it('clamps edge doc tiles cleanly at 0.25x when canvas width is not a multiple of 4 (e.g. 2049px)', () => {
+    const env = createFakeDevice(8192);
+    const pool = new SparseScratchTilePool(env.device);
+    // 2049 * 0.25 = floor(512.25) = 512 texels -> all texels [0..511] live in sx=0
+    const plane = new SparseScratchPlane(pool, 512, 512);
+    const enc = env.device.createCommandEncoder();
+    const tile00 = plane.getOrAllocateTile(0, 0, enc);
+
+    const edgeRef = plane.getTileForDocTile(2048, 0, 0.25);
+    expect(edgeRef).not.toBeNull();
+    expect(edgeRef?.texture).toBe(tile00.texture);
+    expect(edgeRef?.originX).toBe(0);
+    expect(edgeRef?.originY).toBe(0);
+
+    pool.destroy();
+  });
 });

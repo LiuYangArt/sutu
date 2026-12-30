@@ -14,7 +14,7 @@ import { useBrushLibraryStore, type BrushTipResource } from '@/stores/brushLibra
 import { SliderRow, SelectRow, SelectOption } from '../BrushPanelComponents';
 import { BrushPresetThumbnail } from '../BrushPresetThumbnail';
 import { loadBrushTexture } from '@/utils/brushLoader';
-import { BRUSH_SIZE_SLIDER_CONFIG } from '@/utils/sliderScales';
+import { BRUSH_SIZE_SLIDER_CONFIG, MAX_BRUSH_SIZE, MIN_BRUSH_SIZE } from '@/utils/sliderScales';
 import { VirtualizedTipGrid } from '../VirtualizedTipGrid';
 import { useI18n } from '@/i18n';
 
@@ -211,8 +211,8 @@ export function DualBrushSettings(): JSX.Element {
         <SliderRow
           label={t('toolbar.brush.size')}
           value={dualBrush.size}
-          min={1}
-          max={1000}
+          min={MIN_BRUSH_SIZE}
+          max={MAX_BRUSH_SIZE}
           displayValue={`${Math.round(dualBrush.size)} px (${ratioPercent}%)`}
           onChange={(v) => setDualBrush({ size: v })}
           disabled={disabled}

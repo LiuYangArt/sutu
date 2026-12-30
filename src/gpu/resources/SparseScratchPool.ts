@@ -321,12 +321,17 @@ export class SparseScratchPlane implements SparseScratchCompositeSource {
     docTileOriginY: number,
     renderScale: number
   ): SparseScratchTileRef | null {
-    const { sx, sy } = resolveSparseTileCoordForDocTile(
-      docTileOriginX,
-      docTileOriginY,
-      renderScale,
-      this.tileSize
+    const safeScale = renderScale > 0 && Number.isFinite(renderScale) ? renderScale : 1.0;
+    const clampedTexX = Math.min(
+      Math.floor(docTileOriginX * safeScale),
+      Math.max(0, this._textureWidth - 1)
     );
+    const clampedTexY = Math.min(
+      Math.floor(docTileOriginY * safeScale),
+      Math.max(0, this._textureHeight - 1)
+    );
+    const sx = Math.floor(clampedTexX / this.tileSize);
+    const sy = Math.floor(clampedTexY / this.tileSize);
     return this.getTileRef(sx, sy);
   }
 

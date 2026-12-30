@@ -143,6 +143,11 @@ export class GpuStrokeHistoryStore {
     return this.bytesPerTileSnapshot;
   }
 
+  recordFallback(): void {
+    this.fallbackCount += 1;
+    this.lastFallbackAtMs = performance.now();
+  }
+
   evictOldestCommittedUntilFits(expectedBytes: number): string[] {
     const requiredBytes = Math.max(0, Math.floor(expectedBytes));
     const evictedEntryIds: string[] = [];
@@ -175,8 +180,7 @@ export class GpuStrokeHistoryStore {
     const mode: GpuStrokeHistorySnapshotMode =
       options.forceCpu === true || budgetRejected ? 'cpu' : 'gpu';
     if (mode === 'cpu') {
-      this.fallbackCount += 1;
-      this.lastFallbackAtMs = performance.now();
+      this.recordFallback();
       return mode;
     }
 

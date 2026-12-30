@@ -219,8 +219,23 @@ describe('ToolStore', () => {
     it('should clamp brush size to valid range', () => {
       const store = useToolStore.getState();
 
-      store.setBrushSize(1000);
-      expect(useToolStore.getState().brushSize).toBe(1000); // Max is 1000
+      store.setBrushSize(5000);
+      expect(useToolStore.getState().brushSize).toBe(5000); // Max is 5000
+
+      store.setBrushSize(6500);
+      expect(useToolStore.getState().brushSize).toBe(5000);
+
+      store.setEraserSize(5000);
+      expect(useToolStore.getState().eraserSize).toBe(5000);
+
+      store.setBrushSize(5000);
+      store.setDualBrush({ size: 5000 });
+      expect(useToolStore.getState().dualBrush.size).toBe(5000);
+      expect(useToolStore.getState().dualBrush.sizeRatio).toBeCloseTo(1);
+
+      // Percentage-based texture scale remains capped at 1000%
+      store.setTextureSettings({ scale: 2500 });
+      expect(useToolStore.getState().textureSettings.scale).toBe(1000);
 
       store.setBrushSize(0);
       expect(useToolStore.getState().brushSize).toBe(1);

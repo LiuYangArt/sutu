@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import {
+  BRUSH_SIZE_SLIDER_CONFIG,
+  MAX_BRUSH_SIZE,
+  MIN_BRUSH_SIZE,
   countToSliderProgress,
   sliderProgressToValue,
   stepBrushSizeBySliderProgress,
@@ -114,9 +117,50 @@ describe('sliderScales', () => {
     });
 
     it('clamps at max value', () => {
-      // Try to go above max
-      const newSize = stepBrushSizeBySliderProgress(1000, 1);
-      expect(newSize).toBeLessThanOrEqual(1000);
+      // Try to go above max (5000)
+      const newSize = stepBrushSizeBySliderProgress(MAX_BRUSH_SIZE, 1);
+      expect(newSize).toBe(MAX_BRUSH_SIZE);
+    });
+
+    it('maps 1..5000 non-linear brush slider curve checkpoints accurately', () => {
+      expect(
+        sliderProgressToValue(0, MIN_BRUSH_SIZE, MAX_BRUSH_SIZE, 1, BRUSH_SIZE_SLIDER_CONFIG)
+      ).toBe(1);
+      expect(
+        sliderProgressToValue(0.25, MIN_BRUSH_SIZE, MAX_BRUSH_SIZE, 1, BRUSH_SIZE_SLIDER_CONFIG)
+      ).toBe(51);
+      expect(
+        sliderProgressToValue(0.5, MIN_BRUSH_SIZE, MAX_BRUSH_SIZE, 1, BRUSH_SIZE_SLIDER_CONFIG)
+      ).toBe(100);
+      expect(
+        sliderProgressToValue(0.75, MIN_BRUSH_SIZE, MAX_BRUSH_SIZE, 1, BRUSH_SIZE_SLIDER_CONFIG)
+      ).toBe(966);
+      expect(
+        sliderProgressToValue(1, MIN_BRUSH_SIZE, MAX_BRUSH_SIZE, 1, BRUSH_SIZE_SLIDER_CONFIG)
+      ).toBe(5000);
+    });
+
+    it('steps strictly monotonically from 1px to 5000px and back to 1px without stalling at 100px', () => {
+      let size = MIN_BRUSH_SIZE;
+      let upSteps = 0;
+      while (size < MAX_BRUSH_SIZE) {
+        const next = stepBrushSizeBySliderProgress(size, 1);
+        expect(next).toBeGreaterThan(size);
+        size = next;
+        upSteps += 1;
+        expect(upSteps).toBeLessThan(100);
+      }
+      expect(size).toBe(MAX_BRUSH_SIZE);
+
+      let downSteps = 0;
+      while (size > MIN_BRUSH_SIZE) {
+        const next = stepBrushSizeBySliderProgress(size, -1);
+        expect(next).toBeLessThan(size);
+        size = next;
+        downSteps += 1;
+        expect(downSteps).toBeLessThan(100);
+      }
+      expect(size).toBe(MIN_BRUSH_SIZE);
     });
 
     it('small brush has smaller increment than large brush', () => {

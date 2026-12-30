@@ -14,6 +14,8 @@ import { useToolStore } from '@/stores/tool';
 import { useViewportStore } from '@/stores/viewport';
 import {
   BRUSH_SIZE_SLIDER_CONFIG,
+  MAX_BRUSH_SIZE,
+  MIN_BRUSH_SIZE,
   countToSliderProgress,
   sliderProgressToValue,
 } from '@/utils/sliderScales';
@@ -21,8 +23,8 @@ import { clampSkyspherePitch } from './skysphereProjection';
 
 const SKYSPHERE_ORBIT_SENSITIVITY = 0.006;
 const BRUSH_ADJUST_SIZE_PROGRESS_SENSITIVITY = 1 / 400;
-const BRUSH_ADJUST_SIZE_MIN = 1;
-const BRUSH_ADJUST_SIZE_MAX = 1000;
+const BRUSH_ADJUST_SIZE_MIN = MIN_BRUSH_SIZE;
+const BRUSH_ADJUST_SIZE_MAX = MAX_BRUSH_SIZE;
 
 export function rotateSkysphereCameraByClientDelta(deltaX: number, deltaY: number): void {
   useViewportStore.getState().setSkysphereCamera((current) => ({

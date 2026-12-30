@@ -44,6 +44,7 @@ interface UseCanvasGpuStrokeRuntimeParams {
   resolveGpuTilingPreviewEnabled: (mode?: 'normal' | 'force') => boolean;
   compositeAndRender: () => void;
   clearPendingGpuHistoryEntry: () => void;
+  downgradeCapturedStrokeHistoryToCpu?: (layerId: string, entryId: string) => Promise<boolean>;
   trackPendingGpuCpuSyncTiles: (layerId: string, tiles: Array<{ x: number; y: number }>) => void;
   schedulePendingGpuCpuSync: (layerId: string) => void;
 }
@@ -71,6 +72,7 @@ export function useCanvasGpuStrokeRuntime({
   resolveGpuTilingPreviewEnabled,
   compositeAndRender,
   clearPendingGpuHistoryEntry,
+  downgradeCapturedStrokeHistoryToCpu,
   trackPendingGpuCpuSyncTiles,
   schedulePendingGpuCpuSync,
 }: UseCanvasGpuStrokeRuntimeParams) {
@@ -190,6 +192,10 @@ export function useCanvasGpuStrokeRuntime({
               onHistoryEntriesEvicted: (entryIds: readonly string[]) => {
                 useHistoryStore.getState().removeEntriesById(entryIds);
               },
+              onHistoryFallbackToCpu: downgradeCapturedStrokeHistoryToCpu
+                ? (layerId: string, entryId: string) =>
+                    downgradeCapturedStrokeHistoryToCpu(layerId, entryId)
+                : undefined,
             }
           : undefined;
       let result: GpuStrokeCommitResult;
@@ -214,6 +220,7 @@ export function useCanvasGpuStrokeRuntime({
     [
       activeLayerId,
       clearPendingGpuHistoryEntry,
+      downgradeCapturedStrokeHistoryToCpu,
       gpuCommitCoordinatorRef,
       gpuStrokeHistoryStoreRef,
       pendingGpuHistoryEntryIdRef,

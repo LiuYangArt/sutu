@@ -7,13 +7,13 @@ import { useTabletStore } from '@/stores/tablet';
 import { usePanelStore } from '@/stores/panel';
 import { useToastStore } from '@/stores/toast';
 import { useShortcutLabel } from '@/shortcuts/store';
-import { BRUSH_SIZE_SLIDER_CONFIG } from '@/utils/sliderScales';
+import { BRUSH_SIZE_SLIDER_CONFIG, MAX_BRUSH_SIZE, MIN_BRUSH_SIZE } from '@/utils/sliderScales';
 import { useI18n } from '@/i18n';
 import { EditableNumericValue } from './EditableNumericValue';
 
 const ICON_PROPS = { size: 18, strokeWidth: 1.5 } as const;
-const BRUSH_SIZE_MIN = 1;
-const BRUSH_SIZE_MAX = 1000;
+const BRUSH_SIZE_MIN = MIN_BRUSH_SIZE;
+const BRUSH_SIZE_MAX = MAX_BRUSH_SIZE;
 const UNIT_PERCENT_MIN = 1;
 const UNIT_PERCENT_MAX = 100;
 const UNIT_VALUE_MIN = 0.01;

@@ -1,5 +1,6 @@
 import type { PatternInfo, TextureSettings } from '@/components/BrushPanel/types';
 import type { ToolSmoothingMode } from '@/engine/kritaParityInput/toolSmoothing/types';
+export { MIN_BRUSH_SIZE, MAX_BRUSH_SIZE } from '@/utils/sliderScales';
 
 export type ToolType =
   | 'brush'

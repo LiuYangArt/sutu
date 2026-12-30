@@ -30,6 +30,9 @@ export function decodeFloat16(value: number): number {
   return FLOAT16_TO_FLOAT32_LUT[value & 0xffff] ?? 0;
 }
 
+export const AUTO_DOWNSAMPLE_HALF_SCALE_THRESHOLD_PX = 300;
+export const AUTO_DOWNSAMPLE_QUARTER_SCALE_THRESHOLD_PX = 2000;
+
 export interface AutoDownsampleDecisionInput {
   mode: GPURenderScaleMode;
   brushSize: number;
@@ -37,16 +40,20 @@ export interface AutoDownsampleDecisionInput {
   hasTextureMainTip: boolean;
 }
 
-export function computeAutoDownsampleDecision({
+export function resolveAutoRenderScale({
   mode,
   brushSize,
   brushHardness,
   hasTextureMainTip,
-}: AutoDownsampleDecisionInput): boolean {
-  if (mode !== 'auto') return false;
-  if (brushSize <= 300) return false;
-  if (hasTextureMainTip) return true;
-  return brushHardness < 70;
+}: AutoDownsampleDecisionInput): 1 | 0.5 | 0.25 {
+  if (mode !== 'auto') return 1;
+  if (brushSize <= AUTO_DOWNSAMPLE_HALF_SCALE_THRESHOLD_PX) return 1;
+  if (!hasTextureMainTip && brushHardness >= 70) return 1;
+  return brushSize > AUTO_DOWNSAMPLE_QUARTER_SCALE_THRESHOLD_PX ? 0.25 : 0.5;
+}
+
+export function computeAutoDownsampleDecision(input: AutoDownsampleDecisionInput): boolean {
+  return resolveAutoRenderScale(input) < 1;
 }
 
 export function hasStrokeAccumulatorRect(rect: Rect): boolean {

@@ -22,6 +22,9 @@ export interface NonLinearSliderConfig {
   secondHalfExponent?: number;
 }
 
+export const MIN_BRUSH_SIZE = 1;
+export const MAX_BRUSH_SIZE = 5000;
+
 const PS_LIKE_MID_VALUE = 100;
 const PS_LIKE_SECOND_HALF_EXPONENT = 2.5;
 
@@ -155,16 +158,16 @@ export const TEXTURE_SCALE_SLIDER_CONFIG: NonLinearSliderConfig = {
  *
  * @param currentSize Current brush size in pixels
  * @param direction +1 to increase, -1 to decrease
- * @param min Minimum brush size (default: 1)
- * @param max Maximum brush size (default: 1000)
+ * @param min Minimum brush size (default: MIN_BRUSH_SIZE = 1)
+ * @param max Maximum brush size (default: MAX_BRUSH_SIZE = 5000)
  * @param stepRatio How much slider progress to step (default: 0.025 = 2.5%)
  * @returns New brush size
  */
 export function stepBrushSizeBySliderProgress(
   currentSize: number,
   direction: 1 | -1,
-  min = 1,
-  max = 1000,
+  min = MIN_BRUSH_SIZE,
+  max = MAX_BRUSH_SIZE,
   stepRatio = 0.025
 ): number {
   // Convert current size to slider progress (0.0 - 1.0)

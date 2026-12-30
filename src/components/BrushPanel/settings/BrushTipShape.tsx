@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { useToolStore } from '@/stores/tool';
 import { useBrushLibraryStore, type BrushTipResource } from '@/stores/brushLibrary';
 import { SliderRow } from '../BrushPanelComponents';
-import { BRUSH_SIZE_SLIDER_CONFIG } from '@/utils/sliderScales';
+import { BRUSH_SIZE_SLIDER_CONFIG, MAX_BRUSH_SIZE, MIN_BRUSH_SIZE } from '@/utils/sliderScales';
 import { BrushPresetThumbnail } from '../BrushPresetThumbnail';
 import { VirtualizedTipGrid } from '../VirtualizedTipGrid';
 import { useI18n } from '@/i18n';
@@ -102,8 +102,8 @@ export function BrushTipShape(): JSX.Element {
       <SliderRow
         label={t('toolbar.brush.size')}
         value={brushSize}
-        min={1}
-        max={1000}
+        min={MIN_BRUSH_SIZE}
+        max={MAX_BRUSH_SIZE}
         displayValue={`${brushSize}px`}
         onChange={setBrushSize}
         nonLinearConfig={BRUSH_SIZE_SLIDER_CONFIG}

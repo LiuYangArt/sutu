@@ -14,6 +14,7 @@ import {
   writeSkysphereProjectionUniformData,
 } from '../skysphereProjectiveBounds';
 import {
+  COMPUTE_BRUSH_MAX_TILES_PER_BATCH,
   encodeCopySparseWorkTileBack,
   ensureComputeUniformBufferSlots,
   type SparseTileComputeDispatchItem,
@@ -28,9 +29,6 @@ const DAB_DATA_SIZE = 48;
 const DAB_DATA_FLOATS = 12;
 
 const UNIFORM_BUFFER_SIZE = 48;
-
-// Keep a fixed-capacity uniform buffer to avoid unbounded growth on pathological inputs.
-const MAX_TILES_PER_BATCH = 256;
 
 function alignTo(value: number, alignment: number): number {
   return Math.ceil(value / alignment) * alignment;
@@ -54,7 +52,7 @@ export class ComputeDualMaskPipeline {
   private projectionUniformScratch: ArrayBuffer;
   private projectionUniformScratchView: DataView;
   private uniformStride: number;
-  private uniformSlots: number = MAX_TILES_PER_BATCH;
+  private uniformSlots: number = COMPUTE_BRUSH_MAX_TILES_PER_BATCH;
   private dabStride: number;
 
   // CPU-side scratch buffers (fixed size)
@@ -77,10 +75,10 @@ export class ComputeDualMaskPipeline {
     );
     this.uniformBuffer = device.createBuffer({
       label: 'Compute Dual Mask Uniforms',
-      size: this.uniformStride * MAX_TILES_PER_BATCH,
+      size: this.uniformStride * COMPUTE_BRUSH_MAX_TILES_PER_BATCH,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
-    this.uniformScratch = new ArrayBuffer(this.uniformStride * MAX_TILES_PER_BATCH);
+    this.uniformScratch = new ArrayBuffer(this.uniformStride * COMPUTE_BRUSH_MAX_TILES_PER_BATCH);
     this.uniformScratchView = new DataView(this.uniformScratch);
 
     this.dabStride = alignTo(
@@ -471,16 +469,7 @@ export class ComputeDualMaskPipeline {
       return true;
     }
 
-    if (tiles.length > MAX_TILES_PER_BATCH) {
-      if (shouldLogUploadDebug()) {
-        console.warn('[ComputeDualMaskPipeline] Too many tiles for fixed uniform buffer', {
-          tiles: tiles.length,
-          max: MAX_TILES_PER_BATCH,
-          bbox,
-        });
-      }
-      return false;
-    }
+    this.ensureUniformSlotCapacity(tiles.length);
 
     this.packDabDataInto(dabs, this.dabScratchView, 0);
     safeWriteBuffer({
@@ -557,16 +546,7 @@ export class ComputeDualMaskPipeline {
 
     const tiles = this.buildTiles(bbox);
     if (tiles.length === 0) return true;
-    if (tiles.length > MAX_TILES_PER_BATCH) {
-      if (shouldLogUploadDebug()) {
-        console.warn('[ComputeDualMaskPipeline] Too many tiles for projective dispatch', {
-          tiles: tiles.length,
-          max: MAX_TILES_PER_BATCH,
-          bbox,
-        });
-      }
-      return false;
-    }
+    this.ensureUniformSlotCapacity(tiles.length);
 
     this.packDabDataInto(dabs, this.dabScratchView, 0);
     safeWriteBuffer({

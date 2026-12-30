@@ -49,7 +49,7 @@ import {
   ensureStrokeAccumulatorPreviewReadbackBufferCapacity,
 } from './gpuStrokeAccumulatorReadback';
 import { mergeStrokeAccumulatorPendingPreviewRect } from './gpuStrokeAccumulatorPreview';
-export { computeAutoDownsampleDecision } from './strokeAccumulator/shared';
+export { computeAutoDownsampleDecision, resolveAutoRenderScale } from './strokeAccumulator/shared';
 import { hasStrokeAccumulatorRect } from './strokeAccumulator/shared';
 import { compositePreviewToLayer } from './strokeAccumulator/utils';
 import { type PreviewReadbackSource } from './strokeAccumulator/previewReadback';

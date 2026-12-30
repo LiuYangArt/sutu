@@ -48,6 +48,7 @@ export interface GpuStrokeCommitOptions {
   historyEntryId?: string | null;
   historyStore?: GpuStrokeHistoryStore | null;
   onHistoryEntriesEvicted?: (entryIds: readonly string[]) => void;
+  onHistoryFallbackToCpu?: (layerId: string, entryId: string) => Promise<boolean> | boolean | void;
 }
 
 interface GpuCommitMetricsAccumulatorState {
@@ -165,45 +166,93 @@ export class GpuStrokeCommitCoordinator {
     const historyEntryId = options.historyEntryId ?? null;
     const historyStore = options.historyStore ?? null;
     let shouldFinalizeHistory = false;
-    const finalizeHistory = () => {
-      if (shouldFinalizeHistory && historyStore && historyEntryId) {
-        historyStore.finalizeStroke(historyEntryId);
+    let activeGpuHistory = Boolean(historyStore && historyEntryId);
+    let historyDiscarded = false;
+    let scratchPrepared = false;
+    let scratchCleared = false;
+
+    const ensureScratchCleared = () => {
+      if (scratchPrepared && !scratchCleared) {
+        scratchCleared = true;
+        this.clearScratchGpu();
+      }
+    };
+
+    const discardHistoryIfNeeded = () => {
+      if (!historyDiscarded && historyStore && historyEntryId) {
+        historyDiscarded = true;
+        historyStore.discardStroke?.(historyEntryId);
       }
     };
 
     try {
       const prepareStart = performance.now();
       const prepareResult = await this.prepareStrokeEndGpu();
+      scratchPrepared = true;
       const prepareMs = performance.now() - prepareStart;
 
       if (!layerId || !prepareResult.scratch || !hasDrawableDirtyRect(prepareResult.dirtyRect)) {
-        this.clearScratchGpu();
+        ensureScratchCleared();
         return this.createEarlyExitResult(prepareMs, prepareResult.dirtyRect);
       }
 
       const layer = this.getTargetLayer(layerId);
       if (!layer) {
-        this.clearScratchGpu();
+        ensureScratchCleared();
         console.warn('[GpuStrokeCommitCoordinator] Missing target layer', { layerId });
         return this.createEarlyExitResult(prepareMs, prepareResult.dirtyRect);
       }
 
-      if (historyStore && historyEntryId) {
+      const baseLayerCanvas =
+        'getBaseLayerCanvas' in layer ? layer.getBaseLayerCanvas() : layer.canvas;
+
+      if (activeGpuHistory && historyStore && historyEntryId) {
         const expectedBytes =
-          this.gpuRenderer.getTilesForRect(prepareResult.dirtyRect).length *
-          historyStore.getBytesPerTileSnapshot() *
-          2;
-        const evictedEntryIds = historyStore.evictOldestCommittedUntilFits(expectedBytes);
-        options.onHistoryEntriesEvicted?.(evictedEntryIds);
-        if (historyStore.getUsedBytes() + expectedBytes > historyStore.getBudgetBytes()) {
-          throw new Error('GPU history budget cannot fit this stroke');
+          typeof this.gpuRenderer.estimateStrokeHistoryBytes === 'function'
+            ? this.gpuRenderer.estimateStrokeHistoryBytes({
+                layerId,
+                dirtyRect: prepareResult.dirtyRect,
+                scratchSource: prepareResult.scratch.sparseSource ?? null,
+                renderScale: prepareResult.scratch.renderScale,
+                baseLayerCanvas,
+                bytesPerTileSnapshot: historyStore.getBytesPerTileSnapshot(),
+              })
+            : this.gpuRenderer.getTilesForRect(prepareResult.dirtyRect).length *
+              historyStore.getBytesPerTileSnapshot() *
+              2;
+
+        const budgetBytes = historyStore.getBudgetBytes();
+        if (expectedBytes <= budgetBytes) {
+          const evictedEntryIds = historyStore.evictOldestCommittedUntilFits(expectedBytes);
+          options.onHistoryEntriesEvicted?.(evictedEntryIds);
+        }
+
+        if (
+          expectedBytes > budgetBytes ||
+          historyStore.getUsedBytes() + expectedBytes > budgetBytes
+        ) {
+          activeGpuHistory = false;
+          discardHistoryIfNeeded();
+          historyStore.recordFallback?.();
+          if (options.onHistoryFallbackToCpu) {
+            await options.onHistoryFallbackToCpu(layerId, historyEntryId);
+          } else {
+            console.warn(
+              '[GpuStrokeCommitCoordinator] GPU history budget exceeded; committing stroke without GPU history capture',
+              {
+                layerId,
+                historyEntryId,
+                expectedBytes,
+                usedBytes: historyStore.getUsedBytes(),
+                budgetBytes,
+              }
+            );
+          }
         }
       }
 
       const commitStart = performance.now();
       const compositeMode = normalizeCompositeMode(prepareResult.compositeMode);
-      const baseLayerCanvas =
-        'getBaseLayerCanvas' in layer ? layer.getBaseLayerCanvas() : layer.canvas;
       const dirtyTiles = this.gpuRenderer.commitStroke({
         layerId,
         scratchTexture: prepareResult.scratch.texture ?? null,
@@ -216,7 +265,7 @@ export class GpuStrokeCommitCoordinator {
         ditherStrength: 1.0,
         baseLayerCanvas,
         historyCapture:
-          historyStore && historyEntryId
+          activeGpuHistory && historyStore && historyEntryId
             ? {
                 entryId: historyEntryId,
                 store: historyStore,
@@ -224,7 +273,7 @@ export class GpuStrokeCommitCoordinator {
             : undefined,
       });
       const commitMs = performance.now() - commitStart;
-      shouldFinalizeHistory = dirtyTiles.length > 0;
+      shouldFinalizeHistory = activeGpuHistory && dirtyTiles.length > 0;
 
       let readbackMs = 0;
       if (dirtyTiles.length > 0 && this.readbackMode === 'enabled') {
@@ -240,7 +289,7 @@ export class GpuStrokeCommitCoordinator {
         this.metrics.readbackBypassedCount += 1;
       }
 
-      this.clearScratchGpu();
+      ensureScratchCleared();
 
       const result = {
         committed: dirtyTiles.length > 0,
@@ -256,7 +305,12 @@ export class GpuStrokeCommitCoordinator {
       this.recordCommitSample(result);
       return result;
     } finally {
-      finalizeHistory();
+      ensureScratchCleared();
+      if (shouldFinalizeHistory && historyStore && historyEntryId) {
+        historyStore.finalizeStroke(historyEntryId);
+      } else {
+        discardHistoryIfNeeded();
+      }
     }
   }
 }

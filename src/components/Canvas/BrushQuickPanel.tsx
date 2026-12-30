@@ -18,7 +18,7 @@ import {
   type BrushLibraryPreset,
 } from '@/stores/brushLibrary';
 import { BrushPresetThumbnail } from '@/components/BrushPanel/BrushPresetThumbnail';
-import { BRUSH_SIZE_SLIDER_CONFIG } from '@/utils/sliderScales';
+import { BRUSH_SIZE_SLIDER_CONFIG, MAX_BRUSH_SIZE, MIN_BRUSH_SIZE } from '@/utils/sliderScales';
 import { SliderRow } from '@/components/BrushPanel/BrushPanelComponents';
 import { calculateBrushQuickPanelPosition } from './brushQuickPanelPosition';
 import { appHyphenStorageKey } from '@/constants/appMeta';
@@ -549,8 +549,8 @@ export function BrushQuickPanel({
             <SliderRow
               label={t('brushQuickPanel.size')}
               value={currentSize}
-              min={1}
-              max={1000}
+              min={MIN_BRUSH_SIZE}
+              max={MAX_BRUSH_SIZE}
               displayValue={`${Math.round(currentSize)}px`}
               onChange={(nextSize) => setCurrentSize(Math.round(nextSize))}
               nonLinearConfig={BRUSH_SIZE_SLIDER_CONFIG}

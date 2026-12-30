@@ -197,4 +197,178 @@ describe('GpuStrokeCommitCoordinator', () => {
     expect(onHistoryEntriesEvicted).toHaveBeenCalledWith(['history-old']);
     expect(historyStore.finalizeStroke).toHaveBeenCalledWith('history-entry-1');
   });
+
+  it('falls back to CPU history online without throwing or evicting existing GPU entries when a giant stroke exceeds budget', async () => {
+    const dirtyTiles = Array.from({ length: 144 }, (_, index) => ({
+      x: index % 12,
+      y: Math.floor(index / 12),
+    }));
+    const commitStroke = vi.fn(() => dirtyTiles);
+    const readbackTilesToLayer = vi.fn(async () => undefined);
+    const estimateStrokeHistoryBytes = vi.fn(() => 288 * 1024 * 1024);
+    const gpuRenderer = {
+      commitStroke,
+      readbackTilesToLayer,
+      getTilesForRect: vi.fn(() => dirtyTiles),
+      estimateStrokeHistoryBytes,
+    } as unknown as GpuCanvasRenderer;
+
+    const prepareStrokeEndGpu = vi.fn(async () => ({
+      dirtyRect: { left: 0, top: 0, right: 6000, bottom: 6000 },
+      strokeOpacity: 1,
+      compositeMode: 'paint' as const,
+      scratch: {
+        texture: {} as GPUTexture,
+        renderScale: 1,
+      },
+    }));
+    const clearScratchGpu = vi.fn();
+    const getTargetLayer = vi.fn(
+      () => ({ canvas: {} as HTMLCanvasElement, ctx: {} as CanvasRenderingContext2D }) as const
+    );
+
+    const historyStore = {
+      finalizeStroke: vi.fn(),
+      discardStroke: vi.fn(() => true),
+      recordFallback: vi.fn(),
+      getBytesPerTileSnapshot: vi.fn(() => 1024 * 1024),
+      evictOldestCommittedUntilFits: vi.fn(() => ['should-not-evict']),
+      getUsedBytes: vi.fn(() => 8 * 1024 * 1024),
+      getBudgetBytes: vi.fn(() => 256 * 1024 * 1024),
+    } as unknown as GpuStrokeHistoryStore;
+
+    const coordinator = new GpuStrokeCommitCoordinator({
+      gpuRenderer,
+      prepareStrokeEndGpu,
+      clearScratchGpu,
+      getTargetLayer,
+    });
+    coordinator.setReadbackMode('disabled');
+
+    const callOrder: string[] = [];
+    const onHistoryEntriesEvicted = vi.fn();
+    const onHistoryFallbackToCpu = vi.fn(async () => {
+      callOrder.push('fallback-to-cpu');
+      return true;
+    });
+    commitStroke.mockImplementation(() => {
+      callOrder.push('commit-stroke');
+      return dirtyTiles;
+    });
+
+    const result = await coordinator.commit('layer-1', {
+      historyEntryId: 'giant-stroke-entry',
+      historyStore,
+      onHistoryEntriesEvicted,
+      onHistoryFallbackToCpu,
+    });
+
+    expect(result.committed).toBe(true);
+    expect(result.dirtyTiles).toHaveLength(144);
+    expect(estimateStrokeHistoryBytes).toHaveBeenCalledTimes(1);
+    expect(historyStore.evictOldestCommittedUntilFits).not.toHaveBeenCalled();
+    expect(onHistoryEntriesEvicted).not.toHaveBeenCalled();
+    expect(historyStore.discardStroke).toHaveBeenCalledTimes(1);
+    expect(historyStore.discardStroke).toHaveBeenCalledWith('giant-stroke-entry');
+    expect(historyStore.recordFallback).toHaveBeenCalledTimes(1);
+    expect(onHistoryFallbackToCpu).toHaveBeenCalledWith('layer-1', 'giant-stroke-entry');
+    expect(callOrder).toEqual(['fallback-to-cpu', 'commit-stroke']);
+    expect(commitStroke).toHaveBeenCalledWith(
+      expect.objectContaining({
+        layerId: 'layer-1',
+        historyCapture: undefined,
+      })
+    );
+    expect(historyStore.finalizeStroke).not.toHaveBeenCalled();
+    expect(clearScratchGpu).toHaveBeenCalledTimes(1);
+  });
+
+  it('commits without throwing when over-budget and no CPU fallback handler is provided', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const commitStroke = vi.fn(() => [{ x: 0, y: 0 }]);
+    const gpuRenderer = {
+      commitStroke,
+      readbackTilesToLayer: vi.fn(async () => undefined),
+      getTilesForRect: vi.fn(() => [{ x: 0, y: 0 }]),
+      estimateStrokeHistoryBytes: vi.fn(() => 512 * 1024 * 1024),
+    } as unknown as GpuCanvasRenderer;
+
+    const clearScratchGpu = vi.fn();
+    const historyStore = {
+      finalizeStroke: vi.fn(),
+      discardStroke: vi.fn(() => true),
+      recordFallback: vi.fn(),
+      getBytesPerTileSnapshot: vi.fn(() => 1024 * 1024),
+      evictOldestCommittedUntilFits: vi.fn(() => []),
+      getUsedBytes: vi.fn(() => 0),
+      getBudgetBytes: vi.fn(() => 256 * 1024 * 1024),
+    } as unknown as GpuStrokeHistoryStore;
+
+    const coordinator = new GpuStrokeCommitCoordinator({
+      gpuRenderer,
+      prepareStrokeEndGpu: vi.fn(async () => makeScratchPrepareResult()),
+      clearScratchGpu,
+      getTargetLayer: vi.fn(
+        () => ({ canvas: {} as HTMLCanvasElement, ctx: {} as CanvasRenderingContext2D }) as const
+      ),
+    });
+    coordinator.setReadbackMode('disabled');
+
+    const result = await coordinator.commit('layer-1', {
+      historyEntryId: 'standalone-giant-entry',
+      historyStore,
+    });
+
+    expect(result.committed).toBe(true);
+    expect(commitStroke).toHaveBeenCalledWith(
+      expect.objectContaining({ historyCapture: undefined })
+    );
+    expect(clearScratchGpu).toHaveBeenCalledTimes(1);
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    warnSpy.mockRestore();
+  });
+
+  it('always clears scratch and discards active GPU history if commitStroke throws', async () => {
+    const commitStroke = vi.fn(() => {
+      throw new Error('simulated GPU commit failure');
+    });
+    const gpuRenderer = {
+      commitStroke,
+      readbackTilesToLayer: vi.fn(async () => undefined),
+      getTilesForRect: vi.fn(() => [{ x: 0, y: 0 }]),
+    } as unknown as GpuCanvasRenderer;
+
+    const clearScratchGpu = vi.fn();
+    const historyStore = {
+      finalizeStroke: vi.fn(),
+      discardStroke: vi.fn(() => true),
+      recordFallback: vi.fn(),
+      getBytesPerTileSnapshot: vi.fn(() => 1024),
+      evictOldestCommittedUntilFits: vi.fn(() => []),
+      getUsedBytes: vi.fn(() => 0),
+      getBudgetBytes: vi.fn(() => 4096),
+    } as unknown as GpuStrokeHistoryStore;
+
+    const coordinator = new GpuStrokeCommitCoordinator({
+      gpuRenderer,
+      prepareStrokeEndGpu: vi.fn(async () => makeScratchPrepareResult()),
+      clearScratchGpu,
+      getTargetLayer: vi.fn(
+        () => ({ canvas: {} as HTMLCanvasElement, ctx: {} as CanvasRenderingContext2D }) as const
+      ),
+    });
+    coordinator.setReadbackMode('disabled');
+
+    await expect(
+      coordinator.commit('layer-1', {
+        historyEntryId: 'failing-entry',
+        historyStore,
+      })
+    ).rejects.toThrow('simulated GPU commit failure');
+
+    expect(clearScratchGpu).toHaveBeenCalledTimes(1);
+    expect(historyStore.finalizeStroke).not.toHaveBeenCalled();
+    expect(historyStore.discardStroke).toHaveBeenCalledTimes(1);
+    expect(historyStore.discardStroke).toHaveBeenCalledWith('failing-entry');
+  });
 });

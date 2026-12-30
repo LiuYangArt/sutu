@@ -206,6 +206,43 @@ export function useLayerOperations({
     beforeImageRef.current = null;
   }, []);
 
+  const downgradeCapturedStrokeHistoryToCpu = useCallback(
+    async (layerId: string, entryId: string): Promise<boolean> => {
+      const renderer = layerRendererRef.current;
+      if (!renderer) return false;
+      const pending = beforeImageRef.current;
+      if (!pending || pending.layerId !== layerId || pending.entryId !== entryId) {
+        return false;
+      }
+      if (pending.snapshotMode === 'cpu') {
+        return true;
+      }
+      if (pending?.beforeImage) {
+        beforeImageRef.current = {
+          layerId,
+          entryId,
+          snapshotMode: 'cpu',
+          beforeImage: pending.beforeImage,
+        };
+        return true;
+      }
+      await syncGpuLayerForHistory?.(layerId);
+      const imageData = renderer.getLayerImageData(layerId);
+      if (!imageData) {
+        beforeImageRef.current = null;
+        return false;
+      }
+      beforeImageRef.current = {
+        layerId,
+        entryId,
+        snapshotMode: 'cpu',
+        beforeImage: imageData,
+      };
+      return true;
+    },
+    [layerRendererRef, syncGpuLayerForHistory]
+  );
+
   const getCapturedStrokeHistoryMeta = useCallback((): CapturedStrokeHistoryMeta | null => {
     const pending = beforeImageRef.current;
     if (!pending) return null;
@@ -803,6 +840,7 @@ export function useLayerOperations({
     getCapturedStrokeHistoryMeta,
     saveStrokeToHistory,
     discardCapturedStrokeHistory,
+    downgradeCapturedStrokeHistoryToCpu,
     fillActiveLayer,
     applySelectionAutoFillToActiveLayer,
     applyGradientToActiveLayer,

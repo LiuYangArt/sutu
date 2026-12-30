@@ -426,16 +426,7 @@ export class ComputeDualTextureMaskPipeline {
     const tiles = buildComputeDispatchChunks(bbox);
     if (tiles.length === 0) return true;
 
-    if (tiles.length > COMPUTE_BRUSH_MAX_TILES_PER_BATCH) {
-      if (shouldLogBrushUploadDebug()) {
-        console.warn('[ComputeDualTextureMaskPipeline] Too many tiles for fixed uniform buffer', {
-          tiles: tiles.length,
-          max: COMPUTE_BRUSH_MAX_TILES_PER_BATCH,
-          bbox,
-        });
-      }
-      return false;
-    }
+    this.ensureUniformSlotCapacity(tiles.length);
 
     packTextureDabDataInto(dabs, this.dabScratchView, 0, 1);
     safeWriteBuffer({
@@ -516,16 +507,7 @@ export class ComputeDualTextureMaskPipeline {
 
     const tiles = buildComputeDispatchChunks(bbox);
     if (tiles.length === 0) return true;
-    if (tiles.length > COMPUTE_BRUSH_MAX_TILES_PER_BATCH) {
-      if (shouldLogBrushUploadDebug()) {
-        console.warn('[ComputeDualTextureMaskPipeline] Too many tiles for projective dispatch', {
-          tiles: tiles.length,
-          max: COMPUTE_BRUSH_MAX_TILES_PER_BATCH,
-          bbox,
-        });
-      }
-      return false;
-    }
+    this.ensureUniformSlotCapacity(tiles.length);
 
     packTextureDabDataInto(dabs, this.dabScratchView, 0, 1);
     safeWriteBuffer({

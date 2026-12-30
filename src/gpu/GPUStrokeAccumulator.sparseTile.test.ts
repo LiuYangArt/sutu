@@ -551,4 +551,112 @@ describe('GPUStrokeAccumulator Phase 6B Sparse Tile Scratch on 16000x16000 with 
     }
     expect(maxDiff).toBe(0);
   });
+
+  it('handles 5000px zero-hardness brush at 1.0x (>256 tiles dynamic uniform growth) and 0.25x auto scale with idle pool recovery', () => {
+    const prevTool = useToolStore.getState();
+    const prevSettings = useSettingsStore.getState().brush;
+    const env = createConstrained8192MockDevice();
+
+    try {
+      const acc = new GPUStrokeAccumulator(env.device, 16000, 16000);
+      acc.setPreviewReadbackEnabled(false);
+
+      // 1. Native 1.0x ('off'): 5000px hardness=0 spans ~9000x9000 -> ~324 tiles (>256 default uniform slots!)
+      useSettingsStore.setState({ brush: { ...prevSettings, gpuRenderScaleMode: 'off' } });
+      useToolStore.setState({
+        currentTool: 'brush',
+        wetEdgeEnabled: false,
+        wetEdge: 0,
+        dualBrushEnabled: false,
+        brushSize: 5000,
+        brushHardness: 0,
+        brushTexture: null,
+      });
+
+      acc.beginStroke();
+      expect(acc.getRenderScale()).toBe(1.0);
+      env.computeDispatches.length = 0;
+
+      acc.stampDab({ x: 8000, y: 8000, size: 5000, flow: 1, hardness: 0, color: '#ff0000' });
+      acc.flush();
+
+      expect(acc.consumeFallbackRequest()).toBeNull();
+      expect(env.computeDispatches.length).toBeGreaterThan(256);
+      // Every single tile in the >256 batch must have a distinct dynamic uniform offset
+      const dynamicOffsets = env.computeDispatches.map((d) => d.dynamicOffsets[0]!);
+      expect(new Set(dynamicOffsets).size).toBe(env.computeDispatches.length);
+
+      const peakStats = acc.getScratchPoolStats();
+      expect(peakStats.activeTileCount).toBeGreaterThan(256);
+
+      // Ending / clearing stroke recycles pool back down to <= 48 idle tiles
+      acc.clear();
+      const postClearStats = acc.getScratchPoolStats();
+      expect(postClearStats.activeTileCount).toBe(0);
+      expect(postClearStats.idleTileCount).toBeLessThanOrEqual(48);
+      expect(postClearStats.totalEvictions).toBeGreaterThan(200);
+
+      // 2. Auto 0.25x: 5000px hardness=0 drops to 0.25x (~25 sparse tiles instead of ~324!)
+      useSettingsStore.setState({ brush: { ...prevSettings, gpuRenderScaleMode: 'auto' } });
+      acc.beginStroke();
+      expect(acc.getRenderScale()).toBe(0.25);
+      env.computeDispatches.length = 0;
+
+      acc.stampDab({ x: 8000, y: 8000, size: 5000, flow: 1, hardness: 0, color: '#00ff00' });
+      acc.flush();
+
+      expect(acc.consumeFallbackRequest()).toBeNull();
+      expect(env.computeDispatches.length).toBeGreaterThan(0);
+      expect(env.computeDispatches.length).toBeLessThanOrEqual(36);
+      expect(acc.getScratchPoolStats().activeTileCount).toBeLessThanOrEqual(36);
+
+      // Verify GpuCanvasRenderer.commitStroke maps 0.25x sparse tiles cleanly with exact scratchOrigin
+      const gpuContext = {
+        configure: vi.fn(),
+        getCurrentTexture: vi.fn(() => ({ createView: () => env.swapchainView })),
+      };
+      const canvas = {
+        width: 1280,
+        height: 800,
+        getContext: vi.fn(() => gpuContext),
+      } as unknown as HTMLCanvasElement;
+      const renderer = new GpuCanvasRenderer(env.device, canvas, {
+        tileSize: 512,
+        layerFormat: 'rgba8unorm',
+        width: 16000,
+        height: 16000,
+      });
+      env.tileCompositeUniformWrites.length = 0;
+      const committedQuarter = renderer.commitStroke({
+        layerId: 'layer-5000',
+        scratchSource: acc.getScratchSource(),
+        dirtyRect: acc.getDirtyRect(),
+        strokeOpacity: 1,
+        compositeMode: 'paint',
+        renderScale: 0.25,
+        applyDither: true,
+        ditherStrength: 1,
+      });
+      expect(committedQuarter.length).toBeGreaterThan(0);
+      for (const write of env.tileCompositeUniformWrites) {
+        const expectedTexX = Math.floor(write.tileOriginX * 0.25);
+        const expectedTexY = Math.floor(write.tileOriginY * 0.25);
+        expect(write.scratchOriginX).toBe(Math.floor(expectedTexX / 512) * 512);
+        expect(write.scratchOriginY).toBe(Math.floor(expectedTexY / 512) * 512);
+      }
+
+      acc.destroy();
+    } finally {
+      useToolStore.setState({
+        currentTool: prevTool.currentTool,
+        wetEdgeEnabled: prevTool.wetEdgeEnabled,
+        wetEdge: prevTool.wetEdge,
+        dualBrushEnabled: prevTool.dualBrushEnabled,
+        brushSize: prevTool.brushSize,
+        brushHardness: prevTool.brushHardness,
+        brushTexture: prevTool.brushTexture,
+      });
+      useSettingsStore.setState({ brush: prevSettings });
+    }
+  });
 });
