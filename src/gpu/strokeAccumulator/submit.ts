@@ -73,29 +73,30 @@ export function dispatchSecondaryMaskBatches<T>(args: {
   allDabs: T[];
   maxDabsPerDispatch: number;
   createEncoder: () => GPUCommandEncoder;
-  copySourceToDest: (encoder: GPUCommandEncoder) => void;
   dispatchBatch: (encoder: GPUCommandEncoder, dabs: T[]) => boolean;
+  copyDestToSource: (encoder: GPUCommandEncoder, dabs: T[]) => number;
   onDispatchFailed: () => void;
-  swap: () => void;
   submit: (encoder: GPUCommandEncoder) => void;
-}): boolean {
+}): { didFlush: boolean; dispatchCount: number; copiedPixels: number } {
   let didFlush = false;
+  let dispatchCount = 0;
+  let copiedPixels = 0;
   for (let start = 0; start < args.allDabs.length; start += args.maxDabsPerDispatch) {
     const dabs = args.allDabs.slice(start, start + args.maxDabsPerDispatch);
     const encoder = args.createEncoder();
-    args.copySourceToDest(encoder);
 
     if (!args.dispatchBatch(encoder, dabs)) {
       args.onDispatchFailed();
-      return false;
+      return { didFlush: false, dispatchCount, copiedPixels };
     }
 
-    args.swap();
+    copiedPixels += args.copyDestToSource(encoder, dabs);
     args.submit(encoder);
+    dispatchCount += 1;
     didFlush = true;
   }
 
-  return didFlush;
+  return { didFlush, dispatchCount, copiedPixels };
 }
 
 export interface PrimaryFlushFinalizeHost {
@@ -104,12 +105,14 @@ export interface PrimaryFlushFinalizeHost {
   pingPongBuffer: { source: GPUTexture };
   setDualPostPending: (pending: boolean) => void;
   lastPrimaryBatchRect: Rect | null;
+  postProcessRect: Rect | null;
   shouldUseStrokeLevelPatternPass: () => boolean;
   applyWetEdgeToDisplay: (
     encoder: GPUCommandEncoder,
     inputTexture: GPUTexture,
     context: 'primary' | 'primary-texture',
-    hardness: number
+    hardness: number,
+    logicalRect?: Rect | null
   ) => void;
   submitEncoder: (encoder: GPUCommandEncoder, label: string) => void;
   submitStrokeLevelPostProcess: (args: {
@@ -120,6 +123,7 @@ export interface PrimaryFlushFinalizeHost {
     postEncoderLabel: string;
     submitLabel: string;
     brushTexture?: GPUBrushTexture | null;
+    logicalRect?: Rect | null;
   }) => boolean;
   requestPreviewUpdate: (rect: Rect | null) => void;
   addPendingPreviewRect: (rect: Rect | null) => void;
@@ -131,6 +135,7 @@ export interface PrimaryFlushFinalizeSource {
   pingPongBuffer: { source: GPUTexture };
   setDualPostPending: (pending: boolean) => void;
   lastPrimaryBatchRect: Rect | null;
+  postProcessRect?: Rect | null;
   shouldUseStrokeLevelPatternPass: () => boolean;
   applyWetEdgeToDisplay: PrimaryFlushFinalizeHost['applyWetEdgeToDisplay'];
   submitEncoder: PrimaryFlushFinalizeHost['submitEncoder'];
@@ -149,6 +154,7 @@ export function createPrimaryFlushFinalizeHost(
     pingPongBuffer: typedSource.pingPongBuffer,
     setDualPostPending: typedSource.setDualPostPending,
     lastPrimaryBatchRect: typedSource.lastPrimaryBatchRect,
+    postProcessRect: typedSource.postProcessRect ?? typedSource.lastPrimaryBatchRect,
     shouldUseStrokeLevelPatternPass: typedSource.shouldUseStrokeLevelPatternPass,
     applyWetEdgeToDisplay: typedSource.applyWetEdgeToDisplay,
     submitEncoder: typedSource.submitEncoder,
@@ -182,7 +188,8 @@ export function finalizePrimaryFlush(
         args.encoder,
         host.pingPongBuffer.source,
         args.context,
-        args.wetEdgeHardness
+        args.wetEdgeHardness,
+        host.postProcessRect
       );
     }
   } else {
@@ -200,6 +207,7 @@ export function finalizePrimaryFlush(
       postEncoderLabel: args.postEncoderLabel,
       submitLabel: args.postEncoderLabel,
       brushTexture: args.brushTexture ?? null,
+      logicalRect: host.postProcessRect,
     })
   ) {
     return false;

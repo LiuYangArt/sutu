@@ -9,6 +9,7 @@ import {
 } from '@/types/skysphere';
 import { computeSkysphereProjectiveDirtyRect } from '../skysphereProjectiveBounds';
 import { computeTextureEffectiveRadius } from './utils';
+import { unionLogicalRects } from './batchWriteback';
 
 export interface DualStampConfig {
   effectiveSize: number;
@@ -151,6 +152,8 @@ interface SecondaryStampHost {
   flush: () => void;
   dualMaskActive: boolean;
   dualPostPending: boolean;
+  dirtyRect?: { left: number; top: number; right: number; bottom: number };
+  pendingDualBlendRect?: { left: number; top: number; right: number; bottom: number } | null;
   secondaryTextureInstanceBuffer: {
     push: (dab: TextureDabInstanceData) => void;
     count: number;
@@ -161,7 +164,12 @@ interface SecondaryStampHost {
   };
   flushSecondaryBatches: () => boolean;
   expandDualDirtyRect: (x: number, y: number, radius: number) => void;
-  expandDualDirtyRectForRect?: (rect: { left: number; top: number; right: number; bottom: number }) => void;
+  expandDualDirtyRectForRect?: (rect: {
+    left: number;
+    top: number;
+    right: number;
+    bottom: number;
+  }) => void;
   currentSurfaceMode: 'plane' | 'skysphere3d';
   currentSkysphereProjection: SkysphereStrokeProjectionContext | null;
   width: number;
@@ -249,6 +257,9 @@ export function stampStrokeAccumulatorSecondaryDab(
     shouldAbort: () => Boolean(host.fallbackRequest),
     onTextureDab: (dab) => {
       host.secondaryTextureInstanceBuffer.push(dab);
+      if (!host.dualMaskActive && host.dirtyRect) {
+        host.pendingDualBlendRect = unionLogicalRects(host.pendingDualBlendRect, host.dirtyRect);
+      }
       host.dualMaskActive = true;
 
       if (host.secondaryTextureInstanceBuffer.count < MAX_SAFE_SECONDARY_BATCH_SIZE) {
@@ -263,6 +274,9 @@ export function stampStrokeAccumulatorSecondaryDab(
     },
     onParametricDab: (dab) => {
       host.secondaryInstanceBuffer.push(dab);
+      if (!host.dualMaskActive && host.dirtyRect) {
+        host.pendingDualBlendRect = unionLogicalRects(host.pendingDualBlendRect, host.dirtyRect);
+      }
       host.dualMaskActive = true;
 
       if (host.secondaryInstanceBuffer.count < MAX_SAFE_SECONDARY_BATCH_SIZE) {

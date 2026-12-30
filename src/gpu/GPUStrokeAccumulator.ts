@@ -84,6 +84,7 @@ import { getStrokeAccumulatorPresentableTexture } from './strokeAccumulator/pres
 import {
   beginStrokeAccumulator,
   clearStrokeAccumulator,
+  consumeStrokeAccumulatorDisplayDirtyInfo,
   resizeStrokeAccumulator,
 } from './strokeAccumulator/runtimeLifecycle';
 import { deferGpuResourceDestroy } from './utils/deferGpuResourceDestroy';
@@ -137,6 +138,16 @@ export class GPUStrokeAccumulator {
   private lastPrimaryBatchLabel: string | null = null;
   private lastDualBatchRect: Rect | null = null;
   private lastDualBatchLabel: string | null = null;
+  protected pendingDualBlendRect: Rect | null = null;
+  protected pendingDisplayUpdateRect: Rect | null = null;
+  protected strokeSessionId = 0;
+  protected fullPostProcessDirty = false;
+  protected dualBlendTouched = false;
+  protected primaryClearInitialized = false;
+  protected dualClearInitialized = false;
+  protected lastPrimaryClearRect: Rect | null = null;
+  protected lastDualClearRect: Rect | null = null;
+  protected lastDualBlendClearRect: Rect | null = null;
   private lastPreviewUpdateRect: Rect | null = null;
   private lastPreviewUpdateSource: PreviewReadbackSource | null = null;
   private lastPreviewUpdateMs: number | null = null;
@@ -275,14 +286,16 @@ export class GPUStrokeAccumulator {
 
     this.prewarmPipelines();
     this.initializePresentableTextures();
+    this.primaryClearInitialized = true;
+    this.dualClearInitialized = true;
   }
 
   private createDualBlendTexture(): GPUTexture {
     return createStrokeAccumulatorDualBlendTexture({
       device: this.device,
       format: this.pingPongBuffer.format,
-      textureWidth: this.pingPongBuffer.textureWidth,
-      textureHeight: this.pingPongBuffer.textureHeight,
+      textureWidth: this.pingPongBuffer.capacityWidth,
+      textureHeight: this.pingPongBuffer.capacityHeight,
     });
   }
 
@@ -317,6 +330,9 @@ export class GPUStrokeAccumulator {
     );
     this.recreateDualBlendTexture();
     this.dualResourcesMatchCanvas = true;
+    this.dualClearInitialized = false;
+    this.lastDualClearRect = null;
+    this.lastDualBlendClearRect = null;
   }
 
   private prewarmPipelines(): void {
@@ -580,6 +596,7 @@ export class GPUStrokeAccumulator {
     this.dirtyRect.top = Math.min(this.dirtyRect.top, rect.top);
     this.dirtyRect.right = Math.max(this.dirtyRect.right, rect.right);
     this.dirtyRect.bottom = Math.max(this.dirtyRect.bottom, rect.bottom);
+    this.pendingDisplayUpdateRect = { ...this.dirtyRect };
   }
 
   protected expandDualDirtyRect(x: number, y: number, radius: number): void {
@@ -612,16 +629,17 @@ export class GPUStrokeAccumulator {
     encoder: GPUCommandEncoder,
     inputTexture: GPUTexture,
     context: 'primary' | 'primary-texture',
-    hardness: number
+    hardness: number,
+    logicalRect?: Rect | null
   ): void {
     applyStrokeAccumulatorWetEdgeDisplay(this, {
       encoder,
       inputTexture,
       context,
       hardness,
+      logicalRect,
     });
   }
-
   protected submitStrokeLevelPostProcess(args: {
     runPostProcessPass: boolean;
     wetEdgeActive: boolean;
@@ -630,6 +648,7 @@ export class GPUStrokeAccumulator {
     postEncoderLabel: string;
     submitLabel: string;
     brushTexture?: GPUBrushTexture | null;
+    logicalRect?: Rect | null;
   }): boolean {
     return submitStrokeAccumulatorPatternPostProcess(this, args);
   }
@@ -684,14 +703,9 @@ export class GPUStrokeAccumulator {
   }
 
   protected beginWetEdgeDebug(_context: string): { start: number; label: string | null } {
-    return {
-      start: this.nowMs(),
-      label: null,
-    };
+    return { start: this.nowMs(), label: null };
   }
-
   protected endWetEdgeDebug(_context: string, _start: number, _label: string | null): void {}
-
   private serializeError(error: unknown): {
     name: string;
     message: string;
@@ -898,6 +912,10 @@ export class GPUStrokeAccumulator {
     return { ...this.dirtyRect };
   }
 
+  consumeDisplayDirtyInfo() {
+    return consumeStrokeAccumulatorDisplayDirtyInfo(this);
+  }
+
   getDebugRects(): DebugRect[] {
     const combined = this.getCombinedDirtyRect();
     return buildStrokeAccumulatorDebugRects({
@@ -925,20 +943,12 @@ export class GPUStrokeAccumulator {
     this.uncapturedErrors = [];
     this.diagnosticEvents = [];
     this.submitHistory = [];
-    this.lastSubmitLabel = null;
+    this.lastSubmitLabel = this.lastPrimaryBatchLabel = this.lastDualBatchLabel = null;
     this.lastSubmitAtMs = null;
-    this.previewUpdateCount = 0;
-    this.previewUpdateSkipCount = 0;
-    this.previewMaxCopyBytes = 0;
-    this.diagDualMaskCopyCount = 0;
-    this.diagDualMaskCopyPixels = 0;
-    this.diagPreviewUpdateCount = 0;
-    this.diagPreviewSkipCount = 0;
-    this.diagPreviewMaxCopyBytes = 0;
-    this.dualMaskCopyCount = 0;
-    this.dualMaskCopyPixels = 0;
-    this.lastPrimaryBatchLabel = null;
-    this.lastDualBatchLabel = null;
+    this.previewUpdateCount = this.previewUpdateSkipCount = this.previewMaxCopyBytes = 0;
+    this.diagDualMaskCopyCount = this.diagDualMaskCopyPixels = 0;
+    this.diagPreviewUpdateCount = this.diagPreviewSkipCount = this.diagPreviewMaxCopyBytes = 0;
+    this.dualMaskCopyCount = this.dualMaskCopyPixels = 0;
   }
 
   getDiagnosticSnapshot(): Record<string, unknown> {

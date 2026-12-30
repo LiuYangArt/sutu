@@ -6,6 +6,10 @@ import type { ComputeDualTextureMaskPipeline } from '@/gpu/pipeline/ComputeDualT
 import type { ComputeWetEdgePipeline } from '@/gpu/pipeline/ComputeWetEdgePipeline';
 import { getNoisePattern } from '@/utils/noiseTexture';
 import { decideDualStartupPrewarmPolicy } from '@/gpu/utils/startupPrewarmPolicy';
+import {
+  encodeScissorClearTexelRect,
+  resolveClampedScissorRect,
+} from '@/gpu/resources/scissorClearQuad';
 
 export function createStrokeAccumulatorDualBlendTexture(args: {
   device: GPUDevice;
@@ -44,6 +48,35 @@ export function clearStrokeAccumulatorTexture(args: {
   });
   pass.end();
   args.device.queue.submit([encoder.finish()]);
+}
+
+export function clearStrokeAccumulatorTextureRect(args: {
+  device: GPUDevice;
+  encoder: GPUCommandEncoder;
+  texture: GPUTexture;
+  format: GPUTextureFormat;
+  rect: Rect;
+  renderScale: number;
+  textureWidth: number;
+  textureHeight: number;
+  padTexels?: number;
+}): boolean {
+  const scissorRect = resolveClampedScissorRect({
+    rect: args.rect,
+    renderScale: args.renderScale,
+    textureWidth: args.textureWidth,
+    textureHeight: args.textureHeight,
+    padTexels: args.padTexels ?? 0,
+  });
+  if (!scissorRect) return false;
+  encodeScissorClearTexelRect({
+    device: args.device,
+    encoder: args.encoder,
+    texture: args.texture,
+    format: args.format,
+    rect: scissorRect,
+  });
+  return true;
 }
 
 export function createStrokeAccumulatorNoiseTexture(device: GPUDevice): GPUTexture {
@@ -196,7 +229,6 @@ export function prewarmStrokeAccumulatorDualMaskCompute(args: {
     const encoder = args.device.createCommandEncoder({
       label: 'Prewarm Dual Mask Encoder',
     });
-    args.dualMaskBuffer.copySourceToDest(encoder);
     args.computeDualMaskPipeline.dispatch(
       encoder,
       args.dualMaskBuffer.source,
@@ -218,6 +250,12 @@ export function prewarmStrokeAccumulatorDualMaskCompute(args: {
         },
       ]
     );
+    args.dualMaskBuffer.copyDestToSourceTexelRect(encoder, {
+      x: 0,
+      y: 0,
+      width: Math.min(8, texW),
+      height: Math.min(8, texH),
+    });
     args.device.queue.submit([encoder.finish()]);
   } catch (error) {
     console.warn('[GPUStrokeAccumulator] Dual mask prewarm failed:', error);

@@ -1,14 +1,16 @@
-import { mapDualBlendMode } from './utils';
-import { computeDabsBoundingBox, computeTextureDabsBoundingBox, rectFromBbox } from './utils';
+import { mapDualBlendMode, rectFromBbox } from './utils';
 import {
   computeSkysphereProjectiveBoundingBox,
   computeSkysphereProjectiveTextureBoundingBox,
 } from '../skysphereProjectiveBounds';
 import {
-  computeSecondaryDispatchMetrics,
-  dispatchSecondaryMaskBatches,
-  shouldLogSecondaryUploadDebug,
-} from './submit';
+  computeParametricBatchTexelBbox,
+  computeTextureBatchTexelBbox,
+  padAndClampLogicalRect,
+  unionLogicalRects,
+} from './batchWriteback';
+import { dispatchSecondaryMaskBatches, shouldLogSecondaryUploadDebug } from './submit';
+import type { BoundingBox, DabInstanceData, TextureDabInstanceData } from '@/gpu/types';
 import type { Rect } from '@/utils/strokeBuffer';
 import type { DualBlendMode } from '@/stores/tool';
 import type { SkysphereStrokeProjectionContext } from '@/types/skysphere';
@@ -29,8 +31,7 @@ interface SecondaryFlushHost {
     textureHeight: number;
     source: GPUTexture;
     dest: GPUTexture;
-    copySourceToDest: (encoder: GPUCommandEncoder) => void;
-    swap: () => void;
+    copyDestToSourceTexelRect?: (encoder: GPUCommandEncoder, bbox: BoundingBox) => number;
   };
   dualTextureAtlas: {
     getCurrentTexture: () => { texture: GPUTexture } | null;
@@ -83,6 +84,7 @@ interface SecondaryFlushHost {
   diagDualMaskCopyPixels: number;
   lastDualBatchRect: Rect | null;
   lastDualBatchLabel: string | null;
+  pendingDualBlendRect?: Rect | null;
   currentSurfaceMode: 'plane' | 'skysphere3d';
   currentSkysphereProjection: SkysphereStrokeProjectionContext | null;
 }
@@ -93,48 +95,32 @@ export function flushStrokeAccumulatorSecondaryBatches(hostInput: unknown): bool
   const maxDabsPerDispatch = 128;
 
   if (host.secondaryInstanceBuffer.count > 0) {
-    const allDabs = host.secondaryInstanceBuffer.getDabsData() as unknown as Parameters<
-      typeof computeDabsBoundingBox
-    >[0];
+    const allDabs = host.secondaryInstanceBuffer.getDabsData() as DabInstanceData[];
     const dispatchProjective =
       host.currentSurfaceMode === 'skysphere3d' && host.currentSkysphereProjection !== null;
-    const dualBbox = dispatchProjective
-      ? computeSkysphereProjectiveBoundingBox(
-          allDabs,
-          host.currentSkysphereProjection!,
-          host.dualMaskBuffer.textureWidth,
-          host.dualMaskBuffer.textureHeight,
-          host.currentRenderScale
-        )
-      : computeDabsBoundingBox(
-          allDabs,
-          host.dualMaskBuffer.textureWidth,
-          host.dualMaskBuffer.textureHeight
-        );
-    const metrics = computeSecondaryDispatchMetrics({
-      dabCount: allDabs.length,
-      maxDabsPerDispatch,
-      textureWidth: host.dualMaskBuffer.textureWidth,
-      textureHeight: host.dualMaskBuffer.textureHeight,
-    });
-    host.dualMaskCopyCount += metrics.dispatchCount;
-    host.dualMaskCopyPixels += metrics.copiedPixels;
-    host.diagDualMaskCopyCount += metrics.dispatchCount;
-    host.diagDualMaskCopyPixels += metrics.copiedPixels;
+    const resolveChunkBbox = (chunkDabs: DabInstanceData[]): BoundingBox =>
+      dispatchProjective
+        ? computeSkysphereProjectiveBoundingBox(
+            chunkDabs,
+            host.currentSkysphereProjection!,
+            host.dualMaskBuffer.textureWidth,
+            host.dualMaskBuffer.textureHeight,
+            host.currentRenderScale
+          )
+        : computeParametricBatchTexelBbox(
+            chunkDabs,
+            host.dualMaskBuffer.textureWidth,
+            host.dualMaskBuffer.textureHeight
+          );
+    const dualBbox = resolveChunkBbox(allDabs);
     host.lastDualBatchRect = rectFromBbox(dualBbox, host.currentRenderScale);
     host.lastDualBatchLabel = 'dual-batch';
+    host.pendingDualBlendRect = unionLogicalRects(
+      host.pendingDualBlendRect,
+      host.lastDualBatchRect
+    );
     host.addPendingPreviewRect(host.lastDualBatchRect);
     host.secondaryInstanceBuffer.clear();
-
-    host.pushDiagnosticEvent('dual-secondary-flush', {
-      kind: 'parametric',
-      dabs: allDabs.length,
-      dispatchCount: metrics.dispatchCount,
-      bbox: dualBbox,
-      textureWidth: host.dualMaskBuffer.textureWidth,
-      textureHeight: host.dualMaskBuffer.textureHeight,
-      cumulativeCopyCount: host.dualMaskCopyCount,
-    });
 
     if (host.shouldLogUploadDebug()) {
       const estimatedUploadBytes = allDabs.length * 48;
@@ -152,14 +138,13 @@ export function flushStrokeAccumulatorSecondaryBatches(hostInput: unknown): bool
       }
     }
 
-    const secondaryDidFlush = dispatchSecondaryMaskBatches({
+    const secondaryResult = dispatchSecondaryMaskBatches({
       allDabs,
       maxDabsPerDispatch,
       createEncoder: () =>
         host.device.createCommandEncoder({
           label: 'Dual Mask Batch Encoder',
         }),
-      copySourceToDest: (encoder) => host.dualMaskBuffer.copySourceToDest(encoder),
       dispatchBatch: (encoder, dabs) =>
         dispatchProjective
           ? host.computeDualMaskPipeline.dispatchProjective(
@@ -175,16 +160,33 @@ export function flushStrokeAccumulatorSecondaryBatches(hostInput: unknown): bool
               host.dualMaskBuffer.dest,
               dabs
             ),
+      copyDestToSource: (encoder, dabs) => {
+        const chunkBbox = resolveChunkBbox(dabs);
+        if (chunkBbox.width <= 0 || chunkBbox.height <= 0) return 0;
+        return host.dualMaskBuffer.copyDestToSourceTexelRect?.(encoder, chunkBbox) ?? 0;
+      },
       onDispatchFailed: () => {
         host.requestCpuFallback('GPU dual mask compute failed');
       },
-      swap: () => host.dualMaskBuffer.swap(),
       submit: (encoder) => host.submitEncoder(encoder, 'Dual Mask Batch Encoder'),
+    });
+    host.dualMaskCopyCount += secondaryResult.dispatchCount;
+    host.dualMaskCopyPixels += secondaryResult.copiedPixels;
+    host.diagDualMaskCopyCount += secondaryResult.dispatchCount;
+    host.diagDualMaskCopyPixels += secondaryResult.copiedPixels;
+    host.pushDiagnosticEvent('dual-secondary-flush', {
+      kind: 'parametric',
+      dabs: allDabs.length,
+      dispatchCount: secondaryResult.dispatchCount,
+      bbox: dualBbox,
+      textureWidth: host.dualMaskBuffer.textureWidth,
+      textureHeight: host.dualMaskBuffer.textureHeight,
+      cumulativeCopyCount: host.dualMaskCopyCount,
     });
     if (host.fallbackRequest) {
       return false;
     }
-    didFlush = didFlush || secondaryDidFlush;
+    didFlush = didFlush || secondaryResult.didFlush;
   }
 
   if (host.secondaryTextureInstanceBuffer.count > 0) {
@@ -195,48 +197,32 @@ export function flushStrokeAccumulatorSecondaryBatches(hostInput: unknown): bool
       return didFlush;
     }
 
-    const allDabs = host.secondaryTextureInstanceBuffer.getDabsData() as unknown as Parameters<
-      typeof computeTextureDabsBoundingBox
-    >[0];
+    const allDabs = host.secondaryTextureInstanceBuffer.getDabsData() as TextureDabInstanceData[];
     const dispatchProjective =
       host.currentSurfaceMode === 'skysphere3d' && host.currentSkysphereProjection !== null;
-    const dualTextureBbox = dispatchProjective
-      ? computeSkysphereProjectiveTextureBoundingBox(
-          allDabs,
-          host.currentSkysphereProjection!,
-          host.dualMaskBuffer.textureWidth,
-          host.dualMaskBuffer.textureHeight,
-          host.currentRenderScale
-        )
-      : computeTextureDabsBoundingBox(
-          allDabs,
-          host.dualMaskBuffer.textureWidth,
-          host.dualMaskBuffer.textureHeight
-        );
-    const metrics = computeSecondaryDispatchMetrics({
-      dabCount: allDabs.length,
-      maxDabsPerDispatch,
-      textureWidth: host.dualMaskBuffer.textureWidth,
-      textureHeight: host.dualMaskBuffer.textureHeight,
-    });
-    host.dualMaskCopyCount += metrics.dispatchCount;
-    host.dualMaskCopyPixels += metrics.copiedPixels;
-    host.diagDualMaskCopyCount += metrics.dispatchCount;
-    host.diagDualMaskCopyPixels += metrics.copiedPixels;
+    const resolveChunkBbox = (chunkDabs: TextureDabInstanceData[]): BoundingBox =>
+      dispatchProjective
+        ? computeSkysphereProjectiveTextureBoundingBox(
+            chunkDabs,
+            host.currentSkysphereProjection!,
+            host.dualMaskBuffer.textureWidth,
+            host.dualMaskBuffer.textureHeight,
+            host.currentRenderScale
+          )
+        : computeTextureBatchTexelBbox(
+            chunkDabs,
+            host.dualMaskBuffer.textureWidth,
+            host.dualMaskBuffer.textureHeight
+          );
+    const dualTextureBbox = resolveChunkBbox(allDabs);
     host.lastDualBatchRect = rectFromBbox(dualTextureBbox, host.currentRenderScale);
     host.lastDualBatchLabel = 'dual-texture-batch';
+    host.pendingDualBlendRect = unionLogicalRects(
+      host.pendingDualBlendRect,
+      host.lastDualBatchRect
+    );
     host.addPendingPreviewRect(host.lastDualBatchRect);
     host.secondaryTextureInstanceBuffer.clear();
-
-    host.pushDiagnosticEvent('dual-secondary-flush', {
-      kind: 'texture',
-      dabs: allDabs.length,
-      dispatchCount: metrics.dispatchCount,
-      bbox: dualTextureBbox,
-      textureWidth: host.dualMaskBuffer.textureWidth,
-      textureHeight: host.dualMaskBuffer.textureHeight,
-      cumulativeCopyCount: host.dualMaskCopyCount,
-    });
 
     if (host.shouldLogUploadDebug()) {
       const estimatedUploadBytes = allDabs.length * 48;
@@ -254,14 +240,13 @@ export function flushStrokeAccumulatorSecondaryBatches(hostInput: unknown): bool
       }
     }
 
-    const secondaryTextureDidFlush = dispatchSecondaryMaskBatches({
+    const secondaryTextureResult = dispatchSecondaryMaskBatches({
       allDabs,
       maxDabsPerDispatch,
       createEncoder: () =>
         host.device.createCommandEncoder({
           label: 'Dual Texture Mask Batch Encoder',
         }),
-      copySourceToDest: (encoder) => host.dualMaskBuffer.copySourceToDest(encoder),
       dispatchBatch: (encoder, dabs) =>
         dispatchProjective
           ? host.computeDualTextureMaskPipeline.dispatchProjective(
@@ -279,29 +264,54 @@ export function flushStrokeAccumulatorSecondaryBatches(hostInput: unknown): bool
               currentTexture.texture,
               dabs
             ),
+      copyDestToSource: (encoder, dabs) => {
+        const chunkBbox = resolveChunkBbox(dabs);
+        if (chunkBbox.width <= 0 || chunkBbox.height <= 0) return 0;
+        return host.dualMaskBuffer.copyDestToSourceTexelRect?.(encoder, chunkBbox) ?? 0;
+      },
       onDispatchFailed: () => {
         host.requestCpuFallback('GPU dual texture mask compute failed');
       },
-      swap: () => host.dualMaskBuffer.swap(),
       submit: (encoder) => host.submitEncoder(encoder, 'Dual Texture Mask Batch Encoder'),
+    });
+    host.dualMaskCopyCount += secondaryTextureResult.dispatchCount;
+    host.dualMaskCopyPixels += secondaryTextureResult.copiedPixels;
+    host.diagDualMaskCopyCount += secondaryTextureResult.dispatchCount;
+    host.diagDualMaskCopyPixels += secondaryTextureResult.copiedPixels;
+    host.pushDiagnosticEvent('dual-secondary-flush', {
+      kind: 'texture',
+      dabs: allDabs.length,
+      dispatchCount: secondaryTextureResult.dispatchCount,
+      bbox: dualTextureBbox,
+      textureWidth: host.dualMaskBuffer.textureWidth,
+      textureHeight: host.dualMaskBuffer.textureHeight,
+      cumulativeCopyCount: host.dualMaskCopyCount,
     });
     if (host.fallbackRequest) {
       return false;
     }
-    didFlush = didFlush || secondaryTextureDidFlush;
+    didFlush = didFlush || secondaryTextureResult.didFlush;
   }
 
   return didFlush;
 }
 
 interface DualBlendHost {
+  width?: number;
+  height?: number;
   dualBrushMode: DualBlendMode | null;
   dualMaskActive: boolean;
   currentRenderScale: number;
   wetEdgeEnabled: boolean;
   wetEdgeStrength: number;
   strokeMode: 'parametric' | 'texture';
+  pendingDualBlendRect?: Rect | null;
+  pendingDisplayUpdateRect?: Rect | null;
+  fullPostProcessDirty?: boolean;
+  dualBlendTouched?: boolean;
   pingPongBuffer: {
+    textureWidth: number;
+    textureHeight: number;
     source: GPUTexture;
     display: GPUTexture;
   };
@@ -356,7 +366,24 @@ export function applyStrokeAccumulatorDualBlend(hostInput: unknown): void {
     return;
   }
 
-  const rect = host.getCombinedDirtyRect();
+  const logicalWidth =
+    host.width ?? Math.ceil(host.pingPongBuffer.textureWidth / (host.currentRenderScale || 1));
+  const logicalHeight =
+    host.height ?? Math.ceil(host.pingPongBuffer.textureHeight / (host.currentRenderScale || 1));
+  let rect: Rect;
+  if (host.fullPostProcessDirty) {
+    host.fullPostProcessDirty = false;
+    rect = host.getCombinedDirtyRect();
+  } else {
+    const incremental = padAndClampLogicalRect({
+      rect: host.pendingDualBlendRect,
+      width: logicalWidth,
+      height: logicalHeight,
+    });
+    rect = incremental ?? host.getCombinedDirtyRect();
+  }
+  host.pendingDualBlendRect = null;
+
   if (!host.hasDirtyRect(rect)) {
     return;
   }
@@ -382,6 +409,7 @@ export function applyStrokeAccumulatorDualBlend(hostInput: unknown): void {
     renderScale: host.currentRenderScale,
   });
 
+  host.dualBlendTouched = true;
   host.computeDualBlendPipeline.dispatch(
     encoder,
     primaryInputTexture,
@@ -408,5 +436,6 @@ export function applyStrokeAccumulatorDualBlend(hostInput: unknown): void {
   }
 
   host.submitEncoder(encoder, 'Dual Blend Encoder');
+  host.pendingDisplayUpdateRect = unionLogicalRects(host.pendingDisplayUpdateRect, rect);
   host.requestPreviewUpdate(null);
 }

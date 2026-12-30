@@ -13,6 +13,9 @@ interface EvaluateGpuTilingPreviewSupportParams {
   gridSize?: number;
   mode?: 'tileXY' | 'panoramaX';
   panoramaSideRatio?: number;
+  viewportPresentation?: boolean;
+  viewportWidth?: number;
+  viewportHeight?: number;
 }
 
 const DEFAULT_GRID_SIZE = 3;
@@ -35,6 +38,19 @@ export function evaluateGpuTilingPreviewSupport(
     Number.isFinite(params.maxTextureDimension2D)
       ? Math.max(1, Math.floor(params.maxTextureDimension2D))
       : null;
+
+  if (params.viewportPresentation) {
+    const viewportRequiredWidth = Math.max(1, Math.floor(params.viewportWidth ?? 1));
+    const viewportRequiredHeight = Math.max(1, Math.floor(params.viewportHeight ?? 1));
+    return {
+      supported:
+        limit !== null && viewportRequiredWidth <= limit && viewportRequiredHeight <= limit,
+      requiredWidth: viewportRequiredWidth,
+      requiredHeight: viewportRequiredHeight,
+      maxTextureDimension2D: limit,
+      maxCanvasDimension: limit,
+    };
+  }
 
   return {
     supported: limit !== null && requiredWidth <= limit && requiredHeight <= limit,

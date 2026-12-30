@@ -7,7 +7,8 @@ import type {
 import { CurvesLut } from './CurvesLut';
 import { computeTileDrawRegion, type TileDrawRegion } from './dirtyTileClip';
 import { GradientRampLut, type GradientRampLutUpdateInput } from './GradientRampLut';
-import { GpuLayerStore, type TileCoord, type TileRect } from './GpuLayerStore';
+import { GpuLayerStore, type TileCoord, type TileHandle, type TileRect } from './GpuLayerStore';
+import { deferGpuResourceDestroy } from '../utils/deferGpuResourceDestroy';
 import type { GpuStrokeHistoryStore } from './GpuStrokeHistoryStore';
 import { SelectionMaskGpu } from './SelectionMaskGpu';
 
@@ -137,6 +138,11 @@ export interface GpuCanvasRendererColorEffectContext {
     bottom: number;
   }) => TileCoord[];
   createTempTileTexture: () => GPUTexture;
+  ensureTileResident?: (
+    layerId: string,
+    coord: TileCoord,
+    fallbackCanvas?: HTMLCanvasElement | null
+  ) => TileHandle | null;
   isFullTileDraw: (drawRegion: TileDrawRegion, tileRect: TileRect) => boolean;
   bumpLayerContentGeneration: (layerId: string) => void;
   resolveSelectionFillColor: (
@@ -179,7 +185,9 @@ export function commitGradientEffect(
     const drawRegion = computeTileDrawRegion(rect, gradientDirtyRect);
     if (!drawRegion) continue;
 
-    let existingTile = ctx.layerStore.getTile(layerId, coord);
+    let existingTile = ctx.ensureTileResident
+      ? ctx.ensureTileResident(layerId, coord, baseLayerCanvas)
+      : ctx.layerStore.getTile(layerId, coord);
     if (!existingTile && baseLayerCanvas) {
       ctx.layerStore.uploadTilesFromCanvas(layerId, baseLayerCanvas, [coord], {
         onlyMissing: true,
@@ -252,12 +260,13 @@ export function commitGradientEffect(
       );
     }
 
+    ctx.layerStore.setTilePinned(layerId, coord, true);
     committedTiles.push(coord);
   }
 
   ctx.device.queue.submit([encoder.finish()]);
   if (activeLayerTmpTexture) {
-    activeLayerTmpTexture.destroy();
+    deferGpuResourceDestroy(ctx.device, activeLayerTmpTexture);
   }
   if (committedTiles.length > 0) {
     ctx.bumpLayerContentGeneration(layerId);
@@ -295,7 +304,9 @@ export function commitCurvesEffect(
     const drawRegion = computeTileDrawRegion(rect, curvesDirtyRect);
     if (!drawRegion) continue;
 
-    let existingTile = ctx.layerStore.getTile(layerId, coord);
+    let existingTile = ctx.ensureTileResident
+      ? ctx.ensureTileResident(layerId, coord, baseLayerCanvas)
+      : ctx.layerStore.getTile(layerId, coord);
     if (!existingTile && baseLayerCanvas) {
       ctx.layerStore.uploadTilesFromCanvas(layerId, baseLayerCanvas, [coord], {
         onlyMissing: true,
@@ -368,12 +379,13 @@ export function commitCurvesEffect(
       );
     }
 
+    ctx.layerStore.setTilePinned(layerId, coord, true);
     committedTiles.push(coord);
   }
 
   ctx.device.queue.submit([encoder.finish()]);
   if (activeLayerTmpTexture) {
-    activeLayerTmpTexture.destroy();
+    deferGpuResourceDestroy(ctx.device, activeLayerTmpTexture);
   }
   if (committedTiles.length > 0) {
     ctx.bumpLayerContentGeneration(layerId);
@@ -411,7 +423,9 @@ export function commitSelectionFillEffect(
     const drawRegion = computeTileDrawRegion(rect, fillDirtyRect);
     if (!drawRegion) continue;
 
-    let existingTile = ctx.layerStore.getTile(layerId, coord);
+    let existingTile = ctx.ensureTileResident
+      ? ctx.ensureTileResident(layerId, coord, baseLayerCanvas)
+      : ctx.layerStore.getTile(layerId, coord);
     if (!existingTile && baseLayerCanvas) {
       ctx.layerStore.uploadTilesFromCanvas(layerId, baseLayerCanvas, [coord], {
         onlyMissing: true,
@@ -484,12 +498,13 @@ export function commitSelectionFillEffect(
       );
     }
 
+    ctx.layerStore.setTilePinned(layerId, coord, true);
     committedTiles.push(coord);
   }
 
   ctx.device.queue.submit([encoder.finish()]);
   if (activeLayerTmpTexture) {
-    activeLayerTmpTexture.destroy();
+    deferGpuResourceDestroy(ctx.device, activeLayerTmpTexture);
   }
   if (committedTiles.length > 0) {
     ctx.bumpLayerContentGeneration(layerId);

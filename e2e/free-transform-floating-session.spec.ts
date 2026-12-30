@@ -131,20 +131,21 @@ async function samplePixel(
   return page.evaluate(
     async ({ point: requestedPoint, source: requestedSource }) => {
       let dataUrl: string | undefined;
+      let isViewportPresented = false;
+      let gpu: HTMLCanvasElement | null = null;
       if (requestedSource === 'authoritative') {
         const win = window as Window & { __getFlattenedImage?: () => Promise<string | undefined> };
         dataUrl = await win.__getFlattenedImage?.();
       } else {
-        const gpu = document.querySelector(
+        gpu = document.querySelector(
           '[data-testid="gpu-canvas"]'
         ) as HTMLCanvasElement | null;
         const main = document.querySelector(
           '[data-testid="main-canvas"]'
         ) as HTMLCanvasElement | null;
-        dataUrl =
-          gpu && window.getComputedStyle(gpu).display !== 'none'
-            ? gpu.toDataURL('image/png')
-            : main?.toDataURL('image/png');
+        const useGpu = Boolean(gpu && window.getComputedStyle(gpu).display !== 'none');
+        isViewportPresented = useGpu && gpu?.dataset.presentationMode === 'viewport';
+        dataUrl = useGpu ? gpu?.toDataURL('image/png') : main?.toDataURL('image/png');
       }
       if (!dataUrl) throw new Error(`Missing ${requestedSource} canvas image`);
       const image = new Image();
@@ -156,9 +157,31 @@ async function samplePixel(
       const context = canvas.getContext('2d');
       if (!context) throw new Error('2D context unavailable');
       context.drawImage(image, 0, 0);
+      let sampleX = Math.round(requestedPoint.x);
+      let sampleY = Math.round(requestedPoint.y);
+      if (isViewportPresented && gpu) {
+        const offsetX = Number.parseFloat(gpu.dataset.viewportOffsetX ?? '0');
+        const offsetY = Number.parseFloat(gpu.dataset.viewportOffsetY ?? '0');
+        const scale = Number.parseFloat(gpu.dataset.viewportScale ?? '1');
+        const dpr = Number.parseFloat(
+          gpu.dataset.viewportDpr ?? String(window.devicePixelRatio || 1)
+        );
+        const viewportWidth = Number.parseFloat(gpu.dataset.viewportWidth ?? '0');
+        const viewportHeight = Number.parseFloat(gpu.dataset.viewportHeight ?? '0');
+        const cssX = offsetX + (requestedPoint.x + 0.5) * scale;
+        const cssY = offsetY + (requestedPoint.y + 0.5) * scale;
+        sampleX =
+          viewportWidth > 0
+            ? Math.floor((cssX / viewportWidth) * canvas.width)
+            : Math.floor(cssX * dpr);
+        sampleY =
+          viewportHeight > 0
+            ? Math.floor((cssY / viewportHeight) * canvas.height)
+            : Math.floor(cssY * dpr);
+      }
       const data = context.getImageData(
-        Math.max(0, Math.min(canvas.width - 1, Math.round(requestedPoint.x))),
-        Math.max(0, Math.min(canvas.height - 1, Math.round(requestedPoint.y))),
+        Math.max(0, Math.min(canvas.width - 1, sampleX)),
+        Math.max(0, Math.min(canvas.height - 1, sampleY)),
         1,
         1
       ).data;

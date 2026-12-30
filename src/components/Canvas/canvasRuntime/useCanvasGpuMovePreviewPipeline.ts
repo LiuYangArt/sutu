@@ -24,6 +24,10 @@ import {
   commitGpuMoveInitialPlacement,
   computeGpuMoveSessionDirtyRect,
 } from './gpuMoveInitialPlacement';
+import {
+  syncSelectionMaskSnapshotToGpu,
+  syncStoreSelectionMaskToGpu,
+} from './useCanvasGpuSelectionSync';
 
 interface MoveGpuPreviewSession {
   sessionId: string;
@@ -289,7 +293,11 @@ export function useCanvasGpuMovePreviewPipeline({
             );
           }
         }
-        gpuRenderer.setSelectionMask(session.selectionMask);
+        syncSelectionMaskSnapshotToGpu(
+          gpuRenderer,
+          session.selectionMask,
+          session.selectionMaskBounds
+        );
         logMoveSelectionPerfDiag('gpu-preview-mask-mode', {
           sessionId: session.sessionId,
           layerId: session.layerId,
@@ -302,7 +310,7 @@ export function useCanvasGpuMovePreviewPipeline({
         if (shouldCutInitialHole) {
           const initialPlacementSelectionMask = params.initialPlacementSelectionMask;
           if (!initialPlacementSelectionMask) {
-            gpuRenderer.setSelectionMask(null);
+            syncStoreSelectionMaskToGpu(gpuRenderer);
             return null;
           }
           const expectedBytes = estimateMoveSessionHistoryBytes(
@@ -330,12 +338,16 @@ export function useCanvasGpuMovePreviewPipeline({
                 sessionId: session.sessionId,
                 layerId: session.layerId,
               });
-              gpuRenderer.setSelectionMask(null);
+              syncStoreSelectionMaskToGpu(gpuRenderer);
               return null;
             }
             session.cpuBeforeImage = cpuBeforeImage;
           }
-          gpuRenderer.setSelectionMask(initialPlacementSelectionMask);
+          syncSelectionMaskSnapshotToGpu(
+            gpuRenderer,
+            initialPlacementSelectionMask,
+            session.selectionMaskBounds
+          );
           const captured = gpuRenderer.captureLayerTransformSource({
             sourceId: params.sourceId,
             layerId: params.layerId,
@@ -349,7 +361,7 @@ export function useCanvasGpuMovePreviewPipeline({
           if (!captured) {
             if (beganHistoryEntry) historyStore.discardStroke(entryId);
             gpuRenderer.releaseTransformSources([session.sourceId]);
-            gpuRenderer.setSelectionMask(null);
+            syncStoreSelectionMaskToGpu(gpuRenderer);
             return null;
           }
           const committedTiles = commitGpuMoveInitialPlacement({
@@ -363,14 +375,18 @@ export function useCanvasGpuMovePreviewPipeline({
           if (committedTiles.length === 0) {
             if (beganHistoryEntry) historyStore.discardStroke(entryId);
             gpuRenderer.releaseTransformSources([session.sourceId]);
-            gpuRenderer.setSelectionMask(null);
+            syncStoreSelectionMaskToGpu(gpuRenderer);
             return null;
           }
           trackCanvasDirtyTiles(session.layerId, committedTiles, GPU_TILE_SIZE);
           trackPendingGpuCpuSyncTiles(session.layerId, committedTiles);
           session.historyEntryId = entryId;
           session.initialPlacementCommitted = true;
-          gpuRenderer.setSelectionMask(session.selectionMask);
+          syncSelectionMaskSnapshotToGpu(
+            gpuRenderer,
+            session.selectionMask,
+            session.selectionMaskBounds
+          );
         }
 
         if (!renderTransform(session, transform)) {
@@ -378,7 +394,7 @@ export function useCanvasGpuMovePreviewPipeline({
             if (beganHistoryEntry) historyStore.discardStroke(entryId);
             gpuRenderer.releaseTransformSources([session.sourceId]);
           }
-          gpuRenderer.setSelectionMask(null);
+          syncStoreSelectionMaskToGpu(gpuRenderer);
           return null;
         }
         logMoveSelectionPerfDiag('source-upload', {
@@ -401,7 +417,7 @@ export function useCanvasGpuMovePreviewPipeline({
         if (shouldCutInitialHole) {
           gpuRenderer.releaseTransformSources([session.sourceId]);
         }
-        gpuRenderer.setSelectionMask(null);
+        syncStoreSelectionMaskToGpu(gpuRenderer);
         const contextualError = new Error(
           `Failed to prepare GPU move preview ${params.sessionId} for layer ${params.layerId}`
         );
@@ -490,7 +506,11 @@ export function useCanvasGpuMovePreviewPipeline({
         });
       }
       try {
-        gpuRenderer.setSelectionMask(session.selectionMask);
+        syncSelectionMaskSnapshotToGpu(
+          gpuRenderer,
+          session.selectionMask,
+          session.selectionMaskBounds
+        );
         const committedTiles = anchorGpuMoveInitialPlacement({
           gpuRenderer,
           historyStore,
@@ -565,7 +585,7 @@ export function useCanvasGpuMovePreviewPipeline({
       }
       if (clearsActiveSession) {
         activeSessionRef.current = null;
-        gpuRendererRef.current?.setSelectionMask(null);
+        syncStoreSelectionMaskToGpu(gpuRendererRef.current);
       }
     },
     [gpuRendererRef]

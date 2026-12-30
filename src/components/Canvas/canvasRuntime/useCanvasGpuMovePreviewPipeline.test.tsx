@@ -101,7 +101,11 @@ describe('useCanvasGpuMovePreviewPipeline', () => {
       historyEntryId: expect.any(String),
     });
     expect(syncLayerTilesFromCanvas).not.toHaveBeenCalled();
-    expect(setSelectionMask).toHaveBeenCalledWith(selectionMask);
+    expect(setSelectionMask).toHaveBeenCalledWith(
+      selectionMask,
+      { left: 20, top: 16, right: 52, bottom: 40 },
+      null
+    );
     const firstPreviewTransform =
       renderLayerStackFrameWithTransformPreview.mock.calls[0]?.[0]?.transforms[0];
     expect(firstPreviewTransform).toMatchObject({
@@ -346,7 +350,11 @@ describe('useCanvasGpuMovePreviewPipeline', () => {
       entryId: 'move-entry',
     });
     expect(committed?.committedTiles).toEqual([{ x: 0, y: 0 }]);
-    expect(setSelectionMask).toHaveBeenCalledWith(selectionMask);
+    expect(setSelectionMask).toHaveBeenCalledWith(
+      selectionMask,
+      { left: 8, top: 8, right: 24, bottom: 24 },
+      null
+    );
 
     expect(setSelectionMask.mock.invocationCallOrder[0]).toBeLessThan(
       commitTransform.mock.invocationCallOrder[0] ?? 0

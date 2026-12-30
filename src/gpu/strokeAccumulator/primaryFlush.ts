@@ -1,15 +1,19 @@
-import { rectFromBbox, computeTextureDabsBoundingBox } from './utils';
+import { rectFromBbox } from './utils';
 import {
   computeSkysphereProjectiveBoundingBox,
   computeSkysphereProjectiveTextureBoundingBox,
 } from '../skysphereProjectiveBounds';
 import {
-  createPrimaryFlushFinalizeHost,
-  finalizePrimaryFlush,
-  resolveCopyRectFromDirtyRect,
-  resolvePaddedCopyRectFromDirtyRect,
-} from './submit';
+  clampTexelBoundingBox,
+  computeParametricBatchTexelBbox,
+  computeTextureBatchTexelBbox,
+  padAndClampLogicalRect,
+  unionLogicalRects,
+} from './batchWriteback';
+import { createPrimaryFlushFinalizeHost, finalizePrimaryFlush } from './submit';
 
+import type { BoundingBox, DabInstanceData, TextureDabInstanceData } from '@/gpu/types';
+import type { Rect } from '@/utils/strokeBuffer';
 import type { SkysphereStrokeProjectionContext } from '@/types/skysphere';
 
 interface PrimaryFlushHost {
@@ -37,27 +41,23 @@ interface PrimaryFlushHost {
   currentRenderScale: number;
   currentSurfaceMode: 'plane' | 'skysphere3d';
   currentSkysphereProjection: SkysphereStrokeProjectionContext | null;
-  lastPrimaryBatchRect: { left: number; top: number; right: number; bottom: number } | null;
+  lastPrimaryBatchRect: Rect | null;
   lastPrimaryBatchLabel: string | null;
+  pendingDualBlendRect?: Rect | null;
+  pendingDisplayUpdateRect?: Rect | null;
+  fullPostProcessDirty?: boolean;
   device: {
     createCommandEncoder: (args: { label: string }) => GPUCommandEncoder;
   };
   width: number;
   height: number;
-  dirtyRect: { left: number; top: number; right: number; bottom: number };
+  dirtyRect: Rect;
   pingPongBuffer: {
     source: GPUTexture;
     dest: GPUTexture;
     textureWidth: number;
     textureHeight: number;
-    copyRect: (
-      encoder: GPUCommandEncoder,
-      left: number,
-      top: number,
-      width: number,
-      height: number
-    ) => void;
-    swap: () => void;
+    copyDestToSourceTexelRect?: (encoder: GPUCommandEncoder, bbox: BoundingBox) => number;
   };
   computeBrushPipeline: {
     dispatch: (
@@ -153,7 +153,8 @@ interface PrimaryFlushHost {
     encoder: GPUCommandEncoder,
     inputTexture: GPUTexture,
     context: 'primary' | 'primary-texture',
-    hardness: number
+    hardness: number,
+    logicalRect?: Rect | null
   ) => void;
   submitEncoder: (encoder: GPUCommandEncoder, label: string) => void;
   submitStrokeLevelPostProcess: (args: {
@@ -164,13 +165,10 @@ interface PrimaryFlushHost {
     postEncoderLabel: string;
     submitLabel: string;
     brushTexture?: unknown;
+    logicalRect?: Rect | null;
   }) => boolean;
-  requestPreviewUpdate: (
-    rect: { left: number; top: number; right: number; bottom: number } | null
-  ) => void;
-  addPendingPreviewRect: (
-    rect: { left: number; top: number; right: number; bottom: number } | null
-  ) => void;
+  requestPreviewUpdate: (rect: Rect | null) => void;
+  addPendingPreviewRect: (rect: Rect | null) => void;
   requestCpuFallback: (reason: string) => void;
 }
 
@@ -182,13 +180,26 @@ function createPrimaryFlushFinalizeCallbacks(host: PrimaryFlushHost): {
   addPendingPreviewRect: PrimaryFlushHost['addPendingPreviewRect'];
 } {
   return {
-    applyWetEdgeToDisplay: (encoder, inputTexture, context, hardness) =>
-      host.applyWetEdgeToDisplay(encoder, inputTexture, context, hardness),
+    applyWetEdgeToDisplay: (encoder, inputTexture, context, hardness, logicalRect) =>
+      host.applyWetEdgeToDisplay(encoder, inputTexture, context, hardness, logicalRect),
     submitEncoder: (encoder, label) => host.submitEncoder(encoder, label),
     submitStrokeLevelPostProcess: (args) => host.submitStrokeLevelPostProcess(args),
     requestPreviewUpdate: (rect) => host.requestPreviewUpdate(rect),
     addPendingPreviewRect: (rect) => host.addPendingPreviewRect(rect),
   };
+}
+
+function resolveIncrementalPrimaryPostRect(host: PrimaryFlushHost, deferPost: boolean): Rect {
+  if (!deferPost && host.fullPostProcessDirty) {
+    host.fullPostProcessDirty = false;
+    return host.dirtyRect;
+  }
+  const incremental = padAndClampLogicalRect({
+    rect: host.lastPrimaryBatchRect,
+    width: host.width,
+    height: host.height,
+  });
+  return incremental ?? host.dirtyRect;
 }
 
 export function flushStrokeAccumulatorPrimaryBatch(
@@ -203,7 +214,7 @@ export function flushStrokeAccumulatorPrimaryBatch(
   const dabs = host.instanceBuffer.getDabsData();
   const dispatchProjective =
     host.currentSurfaceMode === 'skysphere3d' && host.currentSkysphereProjection !== null;
-  const bbox = dispatchProjective
+  const computedBbox = dispatchProjective
     ? computeSkysphereProjectiveBoundingBox(
         dabs as Parameters<typeof computeSkysphereProjectiveBoundingBox>[0],
         host.currentSkysphereProjection!,
@@ -211,29 +222,30 @@ export function flushStrokeAccumulatorPrimaryBatch(
         host.pingPongBuffer.textureHeight,
         host.currentRenderScale
       )
-    : host.instanceBuffer.getBoundingBox();
+    : computeParametricBatchTexelBbox(
+        dabs as ArrayLike<DabInstanceData>,
+        host.pingPongBuffer.textureWidth,
+        host.pingPongBuffer.textureHeight
+      );
+  const bbox =
+    computedBbox.width > 0 && computedBbox.height > 0
+      ? computedBbox
+      : clampTexelBoundingBox(
+          host.instanceBuffer.getBoundingBox(),
+          host.pingPongBuffer.textureWidth,
+          host.pingPongBuffer.textureHeight
+        );
   host.lastPrimaryBatchRect = rectFromBbox(bbox, host.currentRenderScale);
   host.lastPrimaryBatchLabel = 'primary-batch';
+  host.pendingDualBlendRect = unionLogicalRects(
+    host.pendingDualBlendRect,
+    host.lastPrimaryBatchRect
+  );
   host.instanceBuffer.flush();
 
   const encoder = host.device.createCommandEncoder({
     label: 'Brush Batch Encoder',
   });
-  const copyRect = resolvePaddedCopyRectFromDirtyRect({
-    dirtyRect: host.dirtyRect,
-    width: host.width,
-    height: host.height,
-    pad: 4,
-  });
-  if (copyRect) {
-    host.pingPongBuffer.copyRect(
-      encoder,
-      copyRect.left,
-      copyRect.top,
-      copyRect.width,
-      copyRect.height
-    );
-  }
 
   const success = dispatchProjective
     ? host.computeBrushPipeline.dispatchProjective(
@@ -271,7 +283,14 @@ export function flushStrokeAccumulatorPrimaryBatch(
     return false;
   }
 
-  host.pingPongBuffer.swap();
+  if (bbox.width > 0 && bbox.height > 0) {
+    host.pingPongBuffer.copyDestToSourceTexelRect?.(encoder, bbox);
+  }
+  const postProcessRect = resolveIncrementalPrimaryPostRect(host, deferPost);
+  host.pendingDisplayUpdateRect = unionLogicalRects(
+    host.pendingDisplayUpdateRect,
+    unionLogicalRects(host.lastPrimaryBatchRect, postProcessRect)
+  );
   return finalizePrimaryFlush(
     createPrimaryFlushFinalizeHost({
       wetEdgeEnabled: host.wetEdgeEnabled,
@@ -281,6 +300,7 @@ export function flushStrokeAccumulatorPrimaryBatch(
         host.dualPostPending = pending;
       },
       lastPrimaryBatchRect: host.lastPrimaryBatchRect,
+      postProcessRect,
       shouldUseStrokeLevelPatternPass: host.shouldUseStrokeLevelPatternPass,
       ...createPrimaryFlushFinalizeCallbacks(host),
     }),
@@ -323,29 +343,22 @@ export function flushStrokeAccumulatorTextureBatch(
         host.pingPongBuffer.textureHeight,
         host.currentRenderScale
       )
-    : computeTextureDabsBoundingBox(
-        dabs as Parameters<typeof computeTextureDabsBoundingBox>[0],
+    : computeTextureBatchTexelBbox(
+        dabs as ArrayLike<TextureDabInstanceData>,
         host.pingPongBuffer.textureWidth,
         host.pingPongBuffer.textureHeight
       );
   host.lastPrimaryBatchRect = rectFromBbox(textureBbox, host.currentRenderScale);
   host.lastPrimaryBatchLabel = 'primary-texture-batch';
+  host.pendingDualBlendRect = unionLogicalRects(
+    host.pendingDualBlendRect,
+    host.lastPrimaryBatchRect
+  );
   host.textureInstanceBuffer.flush();
 
   const encoder = host.device.createCommandEncoder({
     label: 'Texture Brush Batch Encoder',
   });
-
-  const copyRect = resolveCopyRectFromDirtyRect(host.dirtyRect);
-  if (copyRect) {
-    host.pingPongBuffer.copyRect(
-      encoder,
-      copyRect.left,
-      copyRect.top,
-      copyRect.width,
-      copyRect.height
-    );
-  }
 
   const success = dispatchProjective
     ? host.computeTextureBrushPipeline.dispatchProjective(
@@ -385,7 +398,14 @@ export function flushStrokeAccumulatorTextureBatch(
     return false;
   }
 
-  host.pingPongBuffer.swap();
+  if (textureBbox.width > 0 && textureBbox.height > 0) {
+    host.pingPongBuffer.copyDestToSourceTexelRect?.(encoder, textureBbox);
+  }
+  const postProcessRect = resolveIncrementalPrimaryPostRect(host, deferPost);
+  host.pendingDisplayUpdateRect = unionLogicalRects(
+    host.pendingDisplayUpdateRect,
+    unionLogicalRects(host.lastPrimaryBatchRect, postProcessRect)
+  );
   return finalizePrimaryFlush(
     createPrimaryFlushFinalizeHost({
       wetEdgeEnabled: host.wetEdgeEnabled,
@@ -395,6 +415,7 @@ export function flushStrokeAccumulatorTextureBatch(
         host.dualPostPending = pending;
       },
       lastPrimaryBatchRect: host.lastPrimaryBatchRect,
+      postProcessRect,
       shouldUseStrokeLevelPatternPass: host.shouldUseStrokeLevelPatternPass,
       ...createPrimaryFlushFinalizeCallbacks(host),
     }),

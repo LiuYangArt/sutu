@@ -1,4 +1,4 @@
-import { useCallback, useEffect, type RefObject } from 'react';
+import { useCallback, type RefObject } from 'react';
 import { useDocumentStore, type Layer } from '@/stores/document';
 import { useHistoryStore } from '@/stores/history';
 import type { LayerRenderer } from '@/utils/layerRenderer';
@@ -22,13 +22,18 @@ import {
   createCurvesRuntimeError,
   resolveSelectionDirtyRect,
 } from '../canvasSession/curvesSessionUtils';
+import {
+  selectionBoundsToRect,
+  syncSelectionMaskSnapshotToGpu,
+  syncStoreSelectionMaskToGpu,
+  useCanvasGpuSelectionSync,
+} from './useCanvasGpuSelectionSync';
 
 interface UseCanvasCurvesRuntimeParams {
   activeLayerId: string | null;
   layers: Layer[];
   width: number;
   height: number;
-  selectionMask: ImageData | null;
   layerRendererRef: RefObject<LayerRenderer | null>;
   gradientPreviewCanvasRef: RefObject<HTMLCanvasElement | null>;
   gpuRendererRef: RefObject<GpuCanvasRenderer | null>;
@@ -58,7 +63,6 @@ export function useCanvasCurvesRuntime({
   layers,
   width,
   height,
-  selectionMask,
   layerRendererRef,
   gradientPreviewCanvasRef,
   gpuRendererRef,
@@ -161,14 +165,19 @@ export function useCanvasCurvesRuntime({
   );
 
   const restoreGpuSelectionMaskFromStore = useCallback(() => {
-    const gpuRenderer = gpuRendererRef.current;
-    if (!gpuRenderer) return;
-    gpuRenderer.setSelectionMask(selectionMask ?? null);
-  }, [gpuRendererRef, selectionMask]);
+    syncStoreSelectionMaskToGpu(gpuRendererRef.current);
+  }, [gpuRendererRef]);
 
   const applyCurvesSessionSelectionMask = useCallback(
-    (mask: ImageData | null) => {
-      gpuRendererRef.current?.setSelectionMask(mask);
+    (
+      mask: ImageData | null,
+      bounds?: { x: number; y: number; width: number; height: number } | null
+    ) => {
+      syncSelectionMaskSnapshotToGpu(
+        gpuRendererRef.current,
+        mask,
+        bounds ? selectionBoundsToRect(bounds) : undefined
+      );
     },
     [gpuRendererRef]
   );
@@ -428,10 +437,9 @@ export function useCanvasCurvesRuntime({
     commitCurvesCpu,
   });
 
-  useEffect(() => {
-    if (gpuRendererRef.current) {
-      if (hasActiveCurvesSession()) return;
-      gpuRendererRef.current.setSelectionMask(selectionMask ?? null);
-    }
-  }, [gpuRendererRef, hasActiveCurvesSession, selectionMask]);
+  useCanvasGpuSelectionSync({
+    gpuRendererRef,
+    gpuDisplayActive,
+    isSuspended: hasActiveCurvesSession,
+  });
 }

@@ -48,19 +48,20 @@ interface CanvasSurfaceProps {
   offsetX: number;
   offsetY: number;
   displayScale: number;
+  devicePixelRatio: number;
+  viewportWidth: number;
+  viewportHeight: number;
   clipPathKey: string;
   cursorStyle: React.CSSProperties['cursor'];
   viewportStyle: React.CSSProperties;
   tilingCenterFrameStyle: React.CSSProperties;
   tilingPreviewActive: boolean;
   gpuDisplayActive: boolean;
-  gpuCanvasDisplayWidth: number;
-  gpuCanvasDisplayHeight: number;
   showGpuCanvas: boolean;
-  gpuTilingPreviewDisplayActive: boolean;
   tilingPreviewLayout: TilingPreviewLayout;
   documentKind: DocumentKind;
   skysphereViewMode: 'plane' | 'sphere';
+  getSkysphereGpuPanoramaTexture: () => GPUTexture | null;
   onRequestSkyspherePreviewFrame: () => void;
   isDrawingRef: React.MutableRefObject<boolean>;
   showDomCursor: boolean;
@@ -120,19 +121,20 @@ export function CanvasSurface({
   offsetX,
   offsetY,
   displayScale,
+  devicePixelRatio,
+  viewportWidth,
+  viewportHeight,
   clipPathKey,
   cursorStyle,
   viewportStyle,
   tilingCenterFrameStyle,
   tilingPreviewActive,
   gpuDisplayActive,
-  gpuCanvasDisplayWidth,
-  gpuCanvasDisplayHeight,
   showGpuCanvas,
-  gpuTilingPreviewDisplayActive,
   tilingPreviewLayout,
   documentKind,
   skysphereViewMode,
+  getSkysphereGpuPanoramaTexture,
   onRequestSkyspherePreviewFrame,
   isDrawingRef,
   showDomCursor,
@@ -215,13 +217,6 @@ export function CanvasSurface({
   const previewOffsetX =
     tilingPreviewLayout === 'panoramaX' ? -tilingPreviewDisplaySize.sidePreviewWidth : -width;
   const previewOffsetY = tilingPreviewLayout === 'panoramaX' ? 0 : -height;
-  const renderableCanvasStyle: React.CSSProperties = {
-    left: gpuTilingPreviewDisplayActive ? previewOffsetX : 0,
-    top: gpuTilingPreviewDisplayActive ? previewOffsetY : 0,
-    transform: gpuTilingPreviewDisplayActive
-      ? `translate(${-previewOffsetX}px, ${-previewOffsetY}px)`
-      : undefined,
-  };
 
   useEffect(() => {
     window.__canvasOpenSelectionFeatherDialog = () => {
@@ -256,6 +251,21 @@ export function CanvasSurface({
       style={{ cursor: cursorStyle }}
     >
       <div className="canvas-checkerboard" style={{ clipPath: clipPathKey }} />
+      <canvas
+        ref={gpuCanvasRef}
+        className="gpu-canvas"
+        data-testid="gpu-canvas"
+        data-presentation-mode="viewport"
+        data-viewport-offset-x={String(offsetX)}
+        data-viewport-offset-y={String(offsetY)}
+        data-viewport-scale={String(displayScale)}
+        data-viewport-dpr={String(devicePixelRatio)}
+        data-viewport-width={String(viewportWidth)}
+        data-viewport-height={String(viewportHeight)}
+        style={{
+          display: showGpuCanvas && !spherePreviewEnabled ? 'block' : 'none',
+        }}
+      />
       {!freeTransform.isActive ? (
         <SelectionOverlay
           scale={displayScale}
@@ -300,24 +310,11 @@ export function CanvasSurface({
           }}
         />
         <canvas
-          ref={gpuCanvasRef}
-          width={gpuCanvasDisplayWidth}
-          height={gpuCanvasDisplayHeight}
-          className="gpu-canvas"
-          data-testid="gpu-canvas"
-          style={{
-            display: showGpuCanvas ? 'block' : 'none',
-            left: gpuTilingPreviewDisplayActive ? previewOffsetX : 0,
-            top: gpuTilingPreviewDisplayActive ? previewOffsetY : 0,
-          }}
-        />
-        <canvas
           ref={canvasRef}
           width={width}
           height={height}
           className="main-canvas"
           data-testid="main-canvas"
-          style={renderableCanvasStyle}
         />
         <canvas
           ref={gradientPreviewCanvasRef}
@@ -325,12 +322,12 @@ export function CanvasSurface({
           height={height}
           className="gradient-preview-canvas"
           data-testid="gradient-preview-canvas"
-          style={renderableCanvasStyle}
         />
         {spherePreviewEnabled ? (
           <SkyspherePreviewSurface
             canvasRef={canvasRef}
             gpuCanvasRef={gpuCanvasRef}
+            getGpuPanoramaTexture={getSkysphereGpuPanoramaTexture}
             width={width}
             height={height}
             showGpuCanvas={showGpuCanvas}

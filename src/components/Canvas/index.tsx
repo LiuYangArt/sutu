@@ -216,7 +216,6 @@ export function Canvas() {
     hasSelection,
     isCreatingSelection,
     isSelectionMoving,
-    selectionMask,
     selectionMaskPending,
   } = useCanvasSelectionRuntime({
     hasFloatingSelectionSessionRef,
@@ -294,6 +293,7 @@ export function Canvas() {
         height,
         maxTextureDimension2D: gpuMaxTextureDimension2D,
         mode: tilingPreviewLayout,
+        viewportPresentation: true,
       }),
     [gpuMaxTextureDimension2D, height, tilingPreviewLayout, width]
   );
@@ -362,10 +362,6 @@ export function Canvas() {
   }, []);
   useCanvasGpuHistoryBridge({
     gpuAvailable,
-    gpuDisplayActive,
-    gpuTilingPreviewRuntimeSupported,
-    tilingEnabled: effectiveTilingEnabled,
-    tilingPreviewEnabled,
     width,
     height,
     tileSize: GPU_TILE_SIZE,
@@ -474,7 +470,6 @@ export function Canvas() {
     isDrawingRef,
     tilingPreviewStrokeEndOnlyRef,
     canvasRef,
-    gpuCanvasRef,
     layerRendererRef,
     gpuRendererRef,
     gpuCommitCoordinatorRef,
@@ -796,9 +791,9 @@ export function Canvas() {
     sampleGpuPixelColor,
     showGpuCanvas,
     tilingPreviewActive,
-    gpuTilingPreviewDisplayActive,
-    gpuCanvasDisplayWidth,
-    gpuCanvasDisplayHeight,
+    viewportWidth,
+    viewportHeight,
+    getSkysphereGpuPanoramaTexture,
     exportGpuLayerImageData,
     exportGpuFlattenedImageData,
     // prettier-ignore
@@ -819,6 +814,7 @@ export function Canvas() {
     prevGpuDisplayActiveRef,
     prevGpuDisplayLayerIdRef,
     canvasRef,
+    gpuCanvasRef,
     tilingPreviewCanvasRef,
     isDrawingRef,
     tilingPreviewLoopRafRef,
@@ -837,6 +833,13 @@ export function Canvas() {
       finalizeFloatingSelectionSessionRef.current(reason),
     compositeAndRender,
     tilingPreviewLayout,
+    containerRef,
+    gpuAvailable,
+    offsetX,
+    offsetY,
+    displayScale,
+    devicePixelRatio,
+    spherePreviewEnabled: documentKind === 'skysphere' && skysphereViewMode === 'sphere',
   });
   useLayerAlphaSelection({
     width,
@@ -860,7 +863,7 @@ export function Canvas() {
     isSkysphereSphereView: documentKind === 'skysphere' && skysphereViewMode === 'sphere',
   });
   // prettier-ignore
-  const { getBrushConfig, splineLiveBrushSyncToken } = useCanvasBrushConfig({ activeLayerId, layers, currentTool, eraserBackgroundMode, brushColor, backgroundFillColor, backgroundColor, currentSize, brushFlow, brushOpacity, brushHardness, brushMaskType, brushSpacing, brushRoundness, brushAngle, pressureSizeEnabled, pressureFlowEnabled, pressureOpacityEnabled, globalPressureLut, maxBrushSpeedPxPerMs, brushSpeedSmoothingSamples, pressureInputGuaranteesDab, toolSmoothingMode, pressureCurve, brushTexture, shapeDynamicsEnabled, shapeDynamics, scatterEnabled, scatter, colorDynamicsEnabled, colorDynamics, wetEdgeEnabled, wetEdge, buildupEnabled, transferEnabled, transfer, textureEnabled, textureSettings, noiseEnabled, dualBrushEnabled, dualBrush, tilingEnabled: effectiveTilingEnabled, documentKind, skysphereViewMode, skysphereCamera, gpuDisplayActive, gpuSelectionPipelineV2Enabled, hasSelection, selectionMask, selectionMaskPending, displayScale });
+  const { getBrushConfig, splineLiveBrushSyncToken } = useCanvasBrushConfig({ activeLayerId, layers, currentTool, eraserBackgroundMode, brushColor, backgroundFillColor, backgroundColor, currentSize, brushFlow, brushOpacity, brushHardness, brushMaskType, brushSpacing, brushRoundness, brushAngle, pressureSizeEnabled, pressureFlowEnabled, pressureOpacityEnabled, globalPressureLut, maxBrushSpeedPxPerMs, brushSpeedSmoothingSamples, pressureInputGuaranteesDab, toolSmoothingMode, pressureCurve, brushTexture, shapeDynamicsEnabled, shapeDynamics, scatterEnabled, scatter, colorDynamicsEnabled, colorDynamics, wetEdgeEnabled, wetEdge, buildupEnabled, transferEnabled, transfer, textureEnabled, textureSettings, noiseEnabled, dualBrushEnabled, dualBrush, tilingEnabled: effectiveTilingEnabled, documentKind, skysphereViewMode, skysphereCamera, gpuDisplayActive, gpuSelectionPipelineV2Enabled, displayScale });
   const {
     finishCurrentStroke,
     initializeBrushStroke,
@@ -1012,7 +1015,7 @@ export function Canvas() {
   // prettier-ignore
   const { clearGradientPreview, renderGradientPreview, renderGpuGradientPreview, clearGpuGradientPreview } = useCanvasGradientRuntime({ width, height, displayScale, gpuDisplayActive, gradientPreviewCanvasRef, layerRendererRef, gpuRendererRef, getVisibleGpuRenderableLayers, resolveGpuTilingPreviewEnabled, tilingPreviewLayout, compositeAndRender });
   // prettier-ignore
-  useCanvasCurvesRuntime({ activeLayerId, layers, width, height, selectionMask, layerRendererRef, gradientPreviewCanvasRef, gpuRendererRef, gpuCommitCoordinatorRef, gpuDisplayActive, gpuCurvesPathAvailable, enableGpuCurves: ENABLE_GPU_CURVES, onBeforeCanvasMutation, clearGradientPreview, compositeAndRender, markLayerDirty, updateThumbnail, getVisibleGpuRenderableLayers, resolveGpuTilingPreviewEnabled, tilingPreviewLayout, trackPendingGpuCpuSyncTiles, schedulePendingGpuCpuSync, discardCapturedStrokeHistory, clearPendingGpuHistoryEntry });
+  useCanvasCurvesRuntime({ activeLayerId, layers, width, height, layerRendererRef, gradientPreviewCanvasRef, gpuRendererRef, gpuCommitCoordinatorRef, gpuDisplayActive, gpuCurvesPathAvailable, enableGpuCurves: ENABLE_GPU_CURVES, onBeforeCanvasMutation, clearGradientPreview, compositeAndRender, markLayerDirty, updateThumbnail, getVisibleGpuRenderableLayers, resolveGpuTilingPreviewEnabled, tilingPreviewLayout, trackPendingGpuCpuSyncTiles, schedulePendingGpuCpuSync, discardCapturedStrokeHistory, clearPendingGpuHistoryEntry });
   // prettier-ignore
   const { handleGradientPointerDown, handleGradientPointerMove, handleGradientPointerUp, cancelGradientSession } = useGradientTool({ currentTool, activeLayerId, layers, width, height, layerRendererRef, applyGradientToActiveLayer, applyGpuGradientToActiveLayer: commitGradientGpu, useGpuGradientPath: gpuDisplayActive, renderGpuPreview: renderGpuGradientPreview, clearGpuPreview: clearGpuGradientPreview, renderPreview: renderGradientPreview, clearPreview: clearGradientPreview });
   const {
@@ -1148,6 +1151,6 @@ export function Canvas() {
   const [x, y, w, h] = [offsetX, offsetY, width * displayScale, height * displayScale];
   const clipPathKey = `polygon(${x}px ${y}px, ${x + w}px ${y}px, ${x + w}px ${y + h}px, ${x}px ${y + h}px)`;
   // prettier-ignore
-  const canvasSurfaceProps = { containerRef, canvasRef, gpuCanvasRef, tilingPreviewCanvasRef, gradientPreviewCanvasRef, brushCursorRef, eyedropperCursorRef, transformContextMenuRef, width, height, offsetX, offsetY, displayScale, clipPathKey, cursorStyle, viewportStyle, tilingCenterFrameStyle, tilingPreviewActive, gpuDisplayActive, gpuCanvasDisplayWidth, gpuCanvasDisplayHeight, showGpuCanvas, gpuTilingPreviewDisplayActive, tilingPreviewLayout, documentKind, skysphereViewMode, onRequestSkyspherePreviewFrame: () => compositeAndRender({ skipTilingPreviewRefresh: true }), isDrawingRef, showDomCursor, showEyedropperDomCursor, resolvedDomCursorPath, currentSize, brushRoundness, brushAngle, brushQuickPanelOpen, brushQuickPanelAnchor, brushQuickPanelHovering, colorQuickPanelOpen, colorQuickPanelAnchor, colorQuickPanelHovering, transformContextMenu, selectionContextMenu, freeTransform, pendingSelectionAutoFillPreview, selectionFillPreviewEnabled: effectiveSelectionAutoFillEnabled, hasSelection, isSelectionMoving, isCreatingSelection, selectionMaskPending, isSelectionContextMenuTool, strokeSplineOverlay: activeSplineOverlay, onCanvasPointerDown: handleCanvasPointerDown, onCanvasPointerMove: handleCanvasPointerMove, onCanvasPointerUp: handleCanvasPointerUp, onCanvasPointerCancel: handleCanvasPointerCancel, onCanvasLostPointerCapture: handleCanvasLostPointerCapture, onCanvasContextMenu: handleCanvasContextMenu, onCanvasDoubleClick: handleCanvasDoubleClick, onCloseBrushQuickPanel: closeBrushQuickPanel, onBrushQuickPanelHoveringChange: setBrushQuickPanelHovering, onCloseColorQuickPanel: closeColorQuickPanel, onColorQuickPanelHoveringChange: setColorQuickPanelHovering, onCloseTransformContextMenu: closeTransformContextMenu, onCloseSelectionContextMenu: closeSelectionContextMenu, onRunTransformContextAction: runTransformContextAction, onSetTransformModeLock: freeTransform.setModeLock, t } satisfies React.ComponentProps<typeof CanvasSurface>;
+  const canvasSurfaceProps = { containerRef, canvasRef, gpuCanvasRef, tilingPreviewCanvasRef, gradientPreviewCanvasRef, brushCursorRef, eyedropperCursorRef, transformContextMenuRef, width, height, offsetX, offsetY, displayScale, devicePixelRatio, viewportWidth, viewportHeight, clipPathKey, cursorStyle, viewportStyle, tilingCenterFrameStyle, tilingPreviewActive, gpuDisplayActive, showGpuCanvas, tilingPreviewLayout, documentKind, skysphereViewMode, getSkysphereGpuPanoramaTexture, onRequestSkyspherePreviewFrame: () => { gpuRendererRef.current?.setSkyspherePanoramaEnabled(true); compositeAndRender({ skipTilingPreviewRefresh: true }); }, isDrawingRef, showDomCursor, showEyedropperDomCursor, resolvedDomCursorPath, currentSize, brushRoundness, brushAngle, brushQuickPanelOpen, brushQuickPanelAnchor, brushQuickPanelHovering, colorQuickPanelOpen, colorQuickPanelAnchor, colorQuickPanelHovering, transformContextMenu, selectionContextMenu, freeTransform, pendingSelectionAutoFillPreview, selectionFillPreviewEnabled: effectiveSelectionAutoFillEnabled, hasSelection, isSelectionMoving, isCreatingSelection, selectionMaskPending, isSelectionContextMenuTool, strokeSplineOverlay: activeSplineOverlay, onCanvasPointerDown: handleCanvasPointerDown, onCanvasPointerMove: handleCanvasPointerMove, onCanvasPointerUp: handleCanvasPointerUp, onCanvasPointerCancel: handleCanvasPointerCancel, onCanvasLostPointerCapture: handleCanvasLostPointerCapture, onCanvasContextMenu: handleCanvasContextMenu, onCanvasDoubleClick: handleCanvasDoubleClick, onCloseBrushQuickPanel: closeBrushQuickPanel, onBrushQuickPanelHoveringChange: setBrushQuickPanelHovering, onCloseColorQuickPanel: closeColorQuickPanel, onColorQuickPanelHoveringChange: setColorQuickPanelHovering, onCloseTransformContextMenu: closeTransformContextMenu, onCloseSelectionContextMenu: closeSelectionContextMenu, onRunTransformContextAction: runTransformContextAction, onSetTransformModeLock: freeTransform.setModeLock, t } satisfies React.ComponentProps<typeof CanvasSurface>;
   return <CanvasSurface {...canvasSurfaceProps} />;
 }

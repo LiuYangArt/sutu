@@ -64,6 +64,11 @@ struct Uniforms {
   noise_size_jitter: f32,
   noise_density_jitter: f32,
   _noise_padding: f32,
+
+  // Block 5: 128x128 Tile Binning
+  bin_origin: vec2<u32>,
+  bin_grid_cols: u32,
+  binning_enabled: u32,
 };
 
 @group(0) @binding(0) var<uniform> uniforms: Uniforms;
@@ -73,6 +78,7 @@ struct Uniforms {
 @group(0) @binding(4) var<storage, read> gaussian_table: array<f32>;  // Gaussian LUT
 @group(0) @binding(5) var pattern_texture: texture_2d<f32>; // Pattern texture
 @group(0) @binding(6) var noise_texture: texture_2d<f32>; // Noise texture (RGBA8, grayscale)
+@group(0) @binding(7) var<storage, read> tile_bin_data: array<u32>; // Packed [meta (offset, count), dab_indices]
 
 // ============================================================================
 // Shared Memory Optimization: Cache Dab Data to Workgroup Shared Memory
@@ -80,6 +86,7 @@ struct Uniforms {
 const MAX_SHARED_DABS: u32 = 128u;
 var<workgroup> shared_dabs: array<DabData, MAX_SHARED_DABS>;
 var<workgroup> shared_dab_count: u32;
+var<workgroup> shared_bin_offset: u32;
 
 // ============================================================================
 // Error Function Approximation
@@ -436,26 +443,47 @@ fn compute_ellipse_distance(pixel: vec2<f32>, dab: DabData) -> f32 {
 @compute @workgroup_size(8, 8)
 fn main(
   @builtin(global_invocation_id) gid: vec3<u32>,
-  @builtin(local_invocation_id) lid: vec3<u32>,
+  @builtin(workgroup_id) wgid: vec3<u32>,
   @builtin(local_invocation_index) local_idx: u32
 ) {
   // -------------------------------------------------------------------------
   // Step 1: Cooperatively load Dab data to Shared Memory
+  // (128x128 Tile-binned subset when binning_enabled != 0, else full batch)
   // -------------------------------------------------------------------------
-  let dabs_to_load = min(uniforms.dab_count, MAX_SHARED_DABS);
-  if (local_idx == 0u) {
-    shared_dab_count = dabs_to_load;
-  }
-  workgroupBarrier();
-
-  // Each thread loads some dabs (64 threads / workgroup, up to 128 dabs)
   let threads_per_workgroup = 64u;
-  var load_idx = local_idx;
-  while (load_idx < dabs_to_load) {
-    shared_dabs[load_idx] = dabs[load_idx];
-    load_idx += threads_per_workgroup;
+  if (uniforms.binning_enabled != 0u) {
+    let bin_x = ((uniforms.bbox_offset.x - uniforms.bin_origin.x) + wgid.x * 8u) >> 7u;
+    let bin_y = ((uniforms.bbox_offset.y - uniforms.bin_origin.y) + wgid.y * 8u) >> 7u;
+    let bin_idx = bin_y * uniforms.bin_grid_cols + bin_x;
+    if (local_idx == 0u) {
+      shared_bin_offset = tile_bin_data[bin_idx * 2u];
+      shared_dab_count = min(tile_bin_data[bin_idx * 2u + 1u], MAX_SHARED_DABS);
+    }
+    workgroupBarrier();
+
+    let bin_count = shared_dab_count;
+    let bin_offset = shared_bin_offset;
+    var load_idx = local_idx;
+    while (load_idx < bin_count) {
+      let dab_idx = tile_bin_data[bin_offset + load_idx];
+      shared_dabs[load_idx] = dabs[dab_idx];
+      load_idx += threads_per_workgroup;
+    }
+    workgroupBarrier();
+  } else {
+    let dabs_to_load = min(uniforms.dab_count, MAX_SHARED_DABS);
+    if (local_idx == 0u) {
+      shared_dab_count = dabs_to_load;
+    }
+    workgroupBarrier();
+
+    var load_idx = local_idx;
+    while (load_idx < dabs_to_load) {
+      shared_dabs[load_idx] = dabs[load_idx];
+      load_idx += threads_per_workgroup;
+    }
+    workgroupBarrier();
   }
-  workgroupBarrier();
 
   // -------------------------------------------------------------------------
   // Step 2: Calculate actual pixel coordinates
@@ -478,12 +506,21 @@ fn main(
     return;
   }
 
-  let pixel = vec2<f32>(f32(pixel_x) + 0.5, f32(pixel_y) + 0.5); // Pixel center
-
   // -------------------------------------------------------------------------
   // Step 4: Read current pixel from INPUT texture
   // -------------------------------------------------------------------------
-  var color = textureLoad(input_tex, vec2<i32>(i32(pixel_x), i32(pixel_y)), 0);
+  let pixel_coord = vec2<i32>(i32(pixel_x), i32(pixel_y));
+  var color = textureLoad(input_tex, pixel_coord, 0);
+
+  // CRITICAL INVARIANT: Phase 2.2 copies the entire batchBbox from output_tex
+  // back to input_tex. Empty 128x128 tiles MUST passthrough input_tex -> output_tex
+  // before returning early so stale scratchWorkTex pixels never corrupt accumTex!
+  if (shared_dab_count == 0u && uniforms.dab_count > 0u) {
+    textureStore(output_tex, pixel_coord, color);
+    return;
+  }
+
+  let pixel = vec2<f32>(f32(pixel_x) + 0.5, f32(pixel_y) + 0.5); // Pixel center
 
   // -------------------------------------------------------------------------
   // Step 5: Iterate all dabs, blend in order (read from shared memory)

@@ -1,8 +1,17 @@
 import type { GpuRenderableLayer, StrokeCompositeMode } from '../types';
 import type { TileDrawRegion } from './dirtyTileClip';
 import { computeClampedDisplayViewport } from './displayViewport';
-import { GpuLayerStore, type TileCoord, type TileRect } from './GpuLayerStore';
-import { writeLayerBlendUniform, writeTileCompositeUniform } from './gpuCanvasRendererUniforms';
+import { GpuLayerStore, type TileCoord, type TileHandle, type TileRect } from './GpuLayerStore';
+import {
+  packLayerBlendUniform,
+  packTileCompositeUniform,
+  writeLayerBlendUniform,
+  writeTileCompositeUniform,
+  type TileCompositeUniformWriteArgs,
+} from './gpuCanvasRendererUniforms';
+import type { GpuBindGroupCache } from './gpuBindGroupCache';
+import type { GpuUniformBatchBuffer } from './gpuUniformBatchBuffer';
+import type { LruTileTextureCache } from './gpuTileCompositeCache';
 
 export type TilingPreviewLayout = 'tileXY' | 'panoramaX';
 
@@ -36,6 +45,8 @@ export type TileSourceKind =
   | 'transparent'
   | 'layer'
   | 'below-cache'
+  | 'above-cache'
+  | 'composed-cache'
   | 'work-a'
   | 'work-b'
   | 'active-preview';
@@ -58,6 +69,7 @@ export interface GpuCanvasRendererCompositeContext {
   uniformData: ArrayBuffer;
   uniformStride: number;
   uniformStructBytes: number;
+  tileCompositeUniformBatch?: GpuUniformBatchBuffer;
   defaultDitherStrength: number;
   bindGroupLayout: GPUBindGroupLayout;
   commitPipeline: GPURenderPipeline;
@@ -73,16 +85,22 @@ export interface GpuCanvasRendererCompositeContext {
   layerBlendPipeline: GPURenderPipeline;
   layerBlendUniformBuffer: GPUBuffer;
   layerBlendUniformBytes: number;
+  layerBlendUniformBatch?: GpuUniformBatchBuffer;
   nextLayerBlendUniformOffset: () => number;
+  bindGroupCache?: GpuBindGroupCache;
   normalizeBlendMode: (
     blendMode: GpuRenderableLayer['blendMode']
   ) => GpuRenderableLayer['blendMode'];
   encodeBlendMode: (blendMode: GpuRenderableLayer['blendMode']) => number;
   createTileRenderTexture: (label: string) => GPUTexture;
-  belowCacheTiles: Map<string, { texture: GPUTexture; view: GPUTextureView }>;
+  belowCacheTiles: LruTileTextureCache | Map<string, { texture: GPUTexture; view: GPUTextureView }>;
+  aboveCacheTiles?: LruTileTextureCache;
   getTileKey: (coord: TileCoord) => string;
+  ensureTileResident?: (layerId: string, coord: TileCoord) => TileHandle | null;
   recordBelowCacheHit: () => void;
   recordBelowCacheMiss: () => void;
+  recordAboveCacheHit?: () => void;
+  recordAboveCacheMiss?: () => void;
 }
 
 function resolveLayerCompositeTarget(
@@ -120,7 +138,9 @@ export function resolveLayerTileRef(
   layerId: string,
   coord: TileCoord
 ): TileSourceRef {
-  const tile = ctx.layerStore.getTile(layerId, coord);
+  const tile = ctx.ensureTileResident
+    ? ctx.ensureTileResident(layerId, coord)
+    : ctx.layerStore.getTile(layerId, coord);
   if (tile) {
     return {
       texture: tile.texture,
@@ -144,15 +164,16 @@ export function blendLayerIntoCurrent(
     layer: GpuRenderableLayer;
     source: TileSourceRef;
     tileRect: TileRect;
+    targetOverride?: TileSourceRef;
   }
 ): TileSourceRef {
-  const { encoder, current, layer, source, tileRect } = args;
+  const { encoder, current, layer, source, tileRect, targetOverride } = args;
   const opacity = Math.max(0, Math.min(1, layer.opacity / 100));
-  if (opacity <= 0) {
+  if (opacity <= 0 || source.source === 'transparent') {
     return current;
   }
 
-  const target = resolveLayerCompositeTarget(ctx, current);
+  const target = targetOverride ?? resolveLayerCompositeTarget(ctx, current);
 
   renderLayerBlendPass(ctx, {
     encoder,
@@ -165,6 +186,12 @@ export function blendLayerIntoCurrent(
   });
 
   return target;
+}
+
+function isLruTileCache(
+  cache: GpuCanvasRendererCompositeContext['belowCacheTiles']
+): cache is LruTileTextureCache {
+  return typeof (cache as LruTileTextureCache).getClean === 'function';
 }
 
 export function resolveBelowCompositeTile(
@@ -185,8 +212,18 @@ export function resolveBelowCompositeTile(
     };
   }
 
+  if (belowLayers.length === 1) {
+    const only = belowLayers[0]!;
+    if (only.opacity >= 100 && only.blendMode === 'normal') {
+      ctx.recordBelowCacheHit();
+      return resolveLayerTileRef(ctx, only.id, coord);
+    }
+  }
+
   const key = ctx.getTileKey(coord);
-  const cached = ctx.belowCacheTiles.get(key);
+  const cached = isLruTileCache(ctx.belowCacheTiles)
+    ? ctx.belowCacheTiles.getClean(key)
+    : ctx.belowCacheTiles.get(key);
   if (cached) {
     ctx.recordBelowCacheHit();
     return {
@@ -197,9 +234,21 @@ export function resolveBelowCompositeTile(
   }
 
   ctx.recordBelowCacheMiss();
-  const belowTarget = ctx.createTileRenderTexture(`Below Cache ${key}`);
-  const belowTargetView = belowTarget.createView();
-  ctx.belowCacheTiles.set(key, { texture: belowTarget, view: belowTargetView });
+  let belowTarget: GPUTexture;
+  let belowTargetView: GPUTextureView;
+  if (isLruTileCache(ctx.belowCacheTiles)) {
+    const acquired = ctx.belowCacheTiles.acquireForWrite(
+      key,
+      () => ctx.createTileRenderTexture(`Below Cache ${key}`),
+      true
+    );
+    belowTarget = acquired.texture;
+    belowTargetView = acquired.view;
+  } else {
+    belowTarget = ctx.createTileRenderTexture(`Below Cache ${key}`);
+    belowTargetView = belowTarget.createView();
+    ctx.belowCacheTiles.set(key, { texture: belowTarget, view: belowTargetView });
+  }
 
   let current: TileSourceRef = {
     texture: ctx.transparentLayerTexture,
@@ -230,6 +279,93 @@ export function resolveBelowCompositeTile(
   };
 }
 
+/**
+ * Pre-composites a contiguous run of 'normal' above layers (length >= 2) into aboveCacheTiles.
+ * Non-normal modes (including 'dissolve') must never be passed into this helper.
+ */
+export function resolveAboveNormalRunTile(
+  ctx: GpuCanvasRendererCompositeContext,
+  args: {
+    encoder: GPUCommandEncoder;
+    coord: TileCoord;
+    tileRect: TileRect;
+    runId: string;
+    layers: readonly GpuRenderableLayer[];
+  }
+): TileSourceRef {
+  const { encoder, coord, tileRect, runId, layers } = args;
+  const key = `${runId}:${ctx.getTileKey(coord)}`;
+  const cached = ctx.aboveCacheTiles?.getClean(key) ?? null;
+  if (cached) {
+    ctx.recordAboveCacheHit?.();
+    return {
+      texture: cached.texture,
+      view: cached.view,
+      source: 'above-cache',
+    };
+  }
+
+  const resolvedSources = layers.map((layer) => ({
+    layer,
+    source: resolveLayerTileRef(ctx, layer.id, coord),
+  }));
+  const nonEmptySources = resolvedSources.filter((item) => item.source.source !== 'transparent');
+  if (nonEmptySources.length === 0) {
+    ctx.recordAboveCacheHit?.();
+    return {
+      texture: ctx.transparentLayerTexture,
+      view: ctx.transparentLayerView,
+      source: 'transparent',
+    };
+  }
+
+  ctx.recordAboveCacheMiss?.();
+  const acquired = ctx.aboveCacheTiles
+    ? ctx.aboveCacheTiles.acquireForWrite(
+        key,
+        () => ctx.createTileRenderTexture(`Above Cache ${key}`),
+        true
+      )
+    : (() => {
+        const texture = ctx.createTileRenderTexture(`Above Cache ${key}`);
+        return { texture, view: texture.createView(), dirty: false };
+      })();
+
+  const targetRef: TileSourceRef = {
+    texture: acquired.texture,
+    view: acquired.view,
+    source: 'above-cache',
+  };
+
+  let current: TileSourceRef = {
+    texture: ctx.transparentLayerTexture,
+    view: ctx.transparentLayerView,
+    source: 'transparent',
+  };
+
+  for (let i = 0; i < nonEmptySources.length; i += 1) {
+    const item = nonEmptySources[i]!;
+    const isLast = i === nonEmptySources.length - 1;
+    current = blendLayerIntoCurrent(ctx, {
+      encoder,
+      current,
+      layer: item.layer,
+      source: item.source,
+      tileRect,
+      targetOverride: isLast ? targetRef : undefined,
+    });
+  }
+
+  if (current.texture !== acquired.texture) {
+    encoder.copyTextureToTexture({ texture: current.texture }, { texture: acquired.texture }, [
+      ctx.tileSize,
+      ctx.tileSize,
+      1,
+    ]);
+  }
+  return targetRef;
+}
+
 export function drawDisplayTileInstances(
   ctx: GpuCanvasRendererCompositeContext,
   args: {
@@ -237,18 +373,27 @@ export function drawDisplayTileInstances(
     tileView: GPUTextureView;
     tileRect: TileRect;
     uniformIndex: number;
+    allocateUniformIndex?: () => number;
     tilingPreviewEnabled: boolean;
     tilingPreviewCellOffsets: ReadonlyArray<TilingPreviewCellOffset>;
   }
 ): number {
-  const { pass, tileView, tileRect, uniformIndex, tilingPreviewEnabled, tilingPreviewCellOffsets } =
-    args;
+  const {
+    pass,
+    tileView,
+    tileRect,
+    uniformIndex,
+    allocateUniformIndex,
+    tilingPreviewEnabled,
+    tilingPreviewCellOffsets,
+  } = args;
   if (!tilingPreviewEnabled) {
+    const slotIndex = allocateUniformIndex ? allocateUniformIndex() : uniformIndex;
     return drawDisplayTile(ctx, {
       pass,
       tileView,
       tileRect,
-      uniformIndex,
+      uniformIndex: slotIndex,
       canvasWidth: ctx.presentationWidth,
       canvasHeight: ctx.presentationHeight,
     })
@@ -260,11 +405,12 @@ export function drawDisplayTileInstances(
   for (const offset of tilingPreviewCellOffsets) {
     const drawOffsetX = (offset.x + 1) * ctx.width;
     const drawOffsetY = (offset.y + 1) * ctx.height;
+    const slotIndex = allocateUniformIndex ? allocateUniformIndex() : uniformIndex + drawCount;
     const drawn = drawDisplayTile(ctx, {
       pass,
       tileView,
       tileRect,
-      uniformIndex: uniformIndex + drawCount,
+      uniformIndex: slotIndex,
       canvasWidth: ctx.presentationWidth,
       canvasHeight: ctx.presentationHeight,
       drawOffsetX,
@@ -276,6 +422,59 @@ export function drawDisplayTileInstances(
   }
 
   return drawCount;
+}
+
+function writeCompositeUniformSlot(
+  ctx: GpuCanvasRendererCompositeContext,
+  index: number,
+  data: TileCompositeUniformWriteArgs
+): { uniformBuffer: GPUBuffer; uniformOffset: number } {
+  if (ctx.tileCompositeUniformBatch) {
+    const slot = ctx.tileCompositeUniformBatch.writeSlotAt(index);
+    packTileCompositeUniform(slot.view, slot.byteOffset, data);
+    return {
+      uniformBuffer: ctx.tileCompositeUniformBatch.buffer,
+      uniformOffset: slot.byteOffset,
+    };
+  }
+  const uniformOffset = writeTileCompositeUniform({
+    device: ctx.device,
+    buffer: ctx.uniformBuffer,
+    uniformData: ctx.uniformData,
+    uniformStride: ctx.uniformStride,
+    index,
+    data,
+  });
+  return { uniformBuffer: ctx.uniformBuffer, uniformOffset };
+}
+
+function acquireTileCompositeBindGroup(
+  ctx: GpuCanvasRendererCompositeContext,
+  uniformBuffer: GPUBuffer,
+  tileView: GPUTextureView,
+  scratchView: GPUTextureView,
+  selectionView: GPUTextureView
+): GPUBindGroup {
+  if (ctx.bindGroupCache) {
+    return ctx.bindGroupCache.getTileCompositeBindGroup({
+      device: ctx.device,
+      layout: ctx.bindGroupLayout,
+      uniformBuffer,
+      uniformStructBytes: ctx.uniformStructBytes,
+      tileView,
+      scratchView,
+      selectionView,
+    });
+  }
+  return ctx.device.createBindGroup({
+    layout: ctx.bindGroupLayout,
+    entries: [
+      { binding: 0, resource: { buffer: uniformBuffer, size: ctx.uniformStructBytes } },
+      { binding: 1, resource: tileView },
+      { binding: 2, resource: scratchView },
+      { binding: 3, resource: selectionView },
+    ],
+  });
 }
 
 export function renderCompositePass(
@@ -314,36 +513,27 @@ export function renderCompositePass(
     uniformIndex,
   } = args;
 
-  const uniformOffset = writeTileCompositeUniform({
-    device: ctx.device,
-    buffer: ctx.uniformBuffer,
-    uniformData: ctx.uniformData,
-    uniformStride: ctx.uniformStride,
-    index: uniformIndex,
-    data: {
-      canvasWidth: ctx.width,
-      canvasHeight: ctx.height,
-      tileOriginX: tileRect.originX,
-      tileOriginY: tileRect.originY,
-      positionOriginX: tileRect.originX,
-      positionOriginY: tileRect.originY,
-      strokeOpacity,
-      compositeMode,
-      applyDither,
-      ditherStrength,
-      renderScale,
-    },
+  const { uniformBuffer, uniformOffset } = writeCompositeUniformSlot(ctx, uniformIndex, {
+    canvasWidth: ctx.width,
+    canvasHeight: ctx.height,
+    tileOriginX: tileRect.originX,
+    tileOriginY: tileRect.originY,
+    positionOriginX: tileRect.originX,
+    positionOriginY: tileRect.originY,
+    strokeOpacity,
+    compositeMode,
+    applyDither,
+    ditherStrength,
+    renderScale,
   });
 
-  const bindGroup = ctx.device.createBindGroup({
-    layout: ctx.bindGroupLayout,
-    entries: [
-      { binding: 0, resource: { buffer: ctx.uniformBuffer, size: ctx.uniformStructBytes } },
-      { binding: 1, resource: tileView },
-      { binding: 2, resource: scratchView },
-      { binding: 3, resource: selectionView },
-    ],
-  });
+  const bindGroup = acquireTileCompositeBindGroup(
+    ctx,
+    uniformBuffer,
+    tileView,
+    scratchView,
+    selectionView
+  );
 
   const pass = encoder.beginRenderPass({
     colorAttachments: [
@@ -399,36 +589,27 @@ function drawDisplayTile(
     return false;
   }
 
-  const uniformOffset = writeTileCompositeUniform({
-    device: ctx.device,
-    buffer: ctx.uniformBuffer,
-    uniformData: ctx.uniformData,
-    uniformStride: ctx.uniformStride,
-    index: uniformIndex,
-    data: {
-      canvasWidth,
-      canvasHeight,
-      tileOriginX: displayRect.originX,
-      tileOriginY: displayRect.originY,
-      positionOriginX: 0,
-      positionOriginY: 0,
-      strokeOpacity: 0,
-      compositeMode: 'paint',
-      applyDither: false,
-      ditherStrength: ctx.defaultDitherStrength,
-      renderScale: 1,
-    },
+  const { uniformBuffer, uniformOffset } = writeCompositeUniformSlot(ctx, uniformIndex, {
+    canvasWidth,
+    canvasHeight,
+    tileOriginX: displayRect.originX,
+    tileOriginY: displayRect.originY,
+    positionOriginX: 0,
+    positionOriginY: 0,
+    strokeOpacity: 0,
+    compositeMode: 'paint',
+    applyDither: false,
+    ditherStrength: ctx.defaultDitherStrength,
+    renderScale: 1,
   });
 
-  const bindGroup = ctx.device.createBindGroup({
-    layout: ctx.bindGroupLayout,
-    entries: [
-      { binding: 0, resource: { buffer: ctx.uniformBuffer, size: ctx.uniformStructBytes } },
-      { binding: 1, resource: tileView },
-      { binding: 2, resource: ctx.transparentScratchView },
-      { binding: 3, resource: ctx.whiteMaskView },
-    ],
-  });
+  const bindGroup = acquireTileCompositeBindGroup(
+    ctx,
+    uniformBuffer,
+    tileView,
+    ctx.transparentScratchView,
+    ctx.whiteMaskView
+  );
 
   pass.setViewport(viewport.x, viewport.y, viewport.width, viewport.height, 0, 1);
   pass.setScissorRect(viewport.x, viewport.y, viewport.width, viewport.height);
@@ -450,32 +631,56 @@ function renderLayerBlendPass(
   }
 ): void {
   const { encoder, targetView, baseView, sourceView, tileRect, layerOpacity, blendMode } = args;
-  const uniformOffset = ctx.nextLayerBlendUniformOffset();
-  writeLayerBlendUniform({
-    device: ctx.device,
-    buffer: ctx.layerBlendUniformBuffer,
-    offset: uniformOffset,
-    tileRect,
-    layerOpacity,
-    blendMode: ctx.encodeBlendMode(blendMode),
-    uniformBytes: ctx.layerBlendUniformBytes,
-  });
+  const encodedBlendMode = ctx.encodeBlendMode(blendMode);
+  let uniformBuffer: GPUBuffer;
+  let uniformOffset: number;
 
-  const bindGroup = ctx.device.createBindGroup({
-    layout: ctx.layerBlendBindGroupLayout,
-    entries: [
-      {
-        binding: 0,
-        resource: {
-          buffer: ctx.layerBlendUniformBuffer,
-          offset: uniformOffset,
-          size: ctx.layerBlendUniformBytes,
-        },
-      },
-      { binding: 1, resource: baseView },
-      { binding: 2, resource: sourceView },
-    ],
-  });
+  if (ctx.layerBlendUniformBatch) {
+    const slot = ctx.layerBlendUniformBatch.allocateSlot();
+    packLayerBlendUniform(slot.view, slot.byteOffset, {
+      tileRect,
+      layerOpacity,
+      blendMode: encodedBlendMode,
+    });
+    uniformBuffer = ctx.layerBlendUniformBatch.buffer;
+    uniformOffset = slot.byteOffset;
+  } else {
+    uniformOffset = ctx.nextLayerBlendUniformOffset();
+    writeLayerBlendUniform({
+      device: ctx.device,
+      buffer: ctx.layerBlendUniformBuffer,
+      offset: uniformOffset,
+      tileRect,
+      layerOpacity,
+      blendMode: encodedBlendMode,
+      uniformBytes: ctx.layerBlendUniformBytes,
+    });
+    uniformBuffer = ctx.layerBlendUniformBuffer;
+  }
+
+  const bindGroup = ctx.bindGroupCache
+    ? ctx.bindGroupCache.getLayerBlendBindGroup({
+        device: ctx.device,
+        layout: ctx.layerBlendBindGroupLayout,
+        uniformBuffer,
+        uniformBytes: ctx.layerBlendUniformBytes,
+        baseView,
+        sourceView,
+      })
+    : ctx.device.createBindGroup({
+        layout: ctx.layerBlendBindGroupLayout,
+        entries: [
+          {
+            binding: 0,
+            resource: {
+              buffer: uniformBuffer,
+              size: ctx.layerBlendUniformBytes,
+            },
+          },
+          { binding: 1, resource: baseView },
+          { binding: 2, resource: sourceView },
+        ],
+      });
 
   const pass = encoder.beginRenderPass({
     colorAttachments: [
@@ -488,7 +693,7 @@ function renderLayerBlendPass(
     ],
   });
   pass.setPipeline(ctx.layerBlendPipeline);
-  pass.setBindGroup(0, bindGroup);
+  pass.setBindGroup(0, bindGroup, [uniformOffset]);
   pass.setViewport(0, 0, tileRect.width, tileRect.height, 0, 1);
   pass.setScissorRect(0, 0, tileRect.width, tileRect.height);
   pass.draw(6, 1, 0, 0);

@@ -19,7 +19,8 @@ function getSelectionAutoFillGpuCommitBlock(source: string): string {
 describe('selection auto-fill gpu wiring', () => {
   it('uses committed selection snapshot mask before gpu fill commit', () => {
     const block = getSelectionAutoFillGpuCommitBlock(gpuFillGradientSource);
-    expect(block).toContain('gpuRenderer.setSelectionMask(params.selectionMask);');
+    expect(block).toContain('syncSelectionMaskSnapshotToGpu(');
+    expect(block).toContain('params.selectionMask');
   });
 
   it('forces immediate gpu->cpu tile sync after selection fill commit', () => {

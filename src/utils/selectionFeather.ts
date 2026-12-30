@@ -7,7 +7,7 @@ function clampRadius(radiusPx: number): number {
   return Math.max(0, Math.round(radiusPx));
 }
 
-function clampBoundsToMask(
+export function clampSelectionBoundsToMask(
   bounds: SelectionBounds,
   width: number,
   height: number,
@@ -74,6 +74,26 @@ export function getSelectionFeatherSupportPadding(radiusPx: number): number {
   return Math.ceil(radius / FEATHER_PASS_COUNT) * FEATHER_PASS_COUNT;
 }
 
+export function blurAlphaChannelRoi(
+  initialInput: Uint8ClampedArray,
+  width: number,
+  height: number,
+  radiusPx: number
+): Uint8ClampedArray {
+  const radius = clampRadius(radiusPx);
+  if (radius === 0) return initialInput;
+  const passRadius = Math.max(1, Math.ceil(radius / FEATHER_PASS_COUNT));
+  let input: Uint8ClampedArray = initialInput;
+  let output: Uint8ClampedArray = new Uint8ClampedArray(input.length);
+  for (let pass = 0; pass < FEATHER_PASS_COUNT; pass += 1) {
+    blurHorizontal(input, output, width, height, passRadius);
+    [input, output] = [output, input];
+    blurVertical(input, output, width, height, passRadius);
+    [input, output] = [output, input];
+  }
+  return input;
+}
+
 export function featherSelectionMask(
   sourceMask: ImageData,
   sourceBounds: SelectionBounds,
@@ -88,8 +108,7 @@ export function featherSelectionMask(
     );
   }
 
-  const passRadius = Math.max(1, Math.ceil(radius / FEATHER_PASS_COUNT));
-  const roi = clampBoundsToMask(
+  const roi = clampSelectionBoundsToMask(
     sourceBounds,
     sourceMask.width,
     sourceMask.height,
@@ -99,21 +118,15 @@ export function featherSelectionMask(
     return new ImageData(sourceMask.width, sourceMask.height);
   }
 
-  let input = new Uint8ClampedArray(roi.width * roi.height);
-  let output = new Uint8ClampedArray(input.length);
+  const roiInput = new Uint8ClampedArray(roi.width * roi.height);
   for (let y = 0; y < roi.height; y += 1) {
     for (let x = 0; x < roi.width; x += 1) {
       const sourceIndex = ((y + roi.y) * sourceMask.width + x + roi.x) * 4 + 3;
-      input[y * roi.width + x] = sourceMask.data[sourceIndex] ?? 0;
+      roiInput[y * roi.width + x] = sourceMask.data[sourceIndex] ?? 0;
     }
   }
 
-  for (let pass = 0; pass < FEATHER_PASS_COUNT; pass += 1) {
-    blurHorizontal(input, output, roi.width, roi.height, passRadius);
-    [input, output] = [output, input];
-    blurVertical(input, output, roi.width, roi.height, passRadius);
-    [input, output] = [output, input];
-  }
+  const input = blurAlphaChannelRoi(roiInput, roi.width, roi.height, radius);
 
   const result = new ImageData(sourceMask.width, sourceMask.height);
   for (let y = 0; y < roi.height; y += 1) {

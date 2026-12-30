@@ -7,14 +7,18 @@ struct TextureDabData {
   center_y: f32,
   size: f32,
   roundness: f32,
-  angle: f32,
+  cos_neg_angle: f32,
+  sin_neg_angle: f32,
   color_r: f32,
   color_g: f32,
   color_b: f32,
   dab_opacity: f32,
   flow: f32,
-  tex_width: f32,
-  tex_height: f32,
+  half_width: f32,
+  half_height: f32,
+  inv_half_width: f32,
+  inv_half_height: f32,
+  effective_radius: f32,
 };
 
 struct Uniforms {
@@ -51,88 +55,57 @@ struct SkysphereProjectionResult {
 @group(0) @binding(3) var output_tex: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(4) var brush_texture: texture_2d<f32>;
 @group(0) @binding(5) var<uniform> sky_projection: SkysphereProjectionUniforms;
+@group(0) @binding(6) var brush_sampler: sampler;
 
 const MAX_SHARED_DABS: u32 = 128u;
 var<workgroup> shared_dabs: array<TextureDabData, MAX_SHARED_DABS>;
 var<workgroup> shared_dab_count: u32;
 
-fn sample_texture_bilinear(tex: texture_2d<f32>, uv: vec2<f32>) -> f32 {
-  let tex_dims = vec2<f32>(textureDimensions(tex));
-  let texel_coord = uv * tex_dims - 0.5;
-  let texel_floor = floor(texel_coord);
-  let frac = texel_coord - texel_floor;
-
-  let x0 = i32(clamp(texel_floor.x, 0.0, tex_dims.x - 1.0));
-  let y0 = i32(clamp(texel_floor.y, 0.0, tex_dims.y - 1.0));
-  let x1 = i32(clamp(texel_floor.x + 1.0, 0.0, tex_dims.x - 1.0));
-  let y1 = i32(clamp(texel_floor.y + 1.0, 0.0, tex_dims.y - 1.0));
-
-  let s00 = textureLoad(tex, vec2<i32>(x0, y0), 0).r;
-  let s10 = textureLoad(tex, vec2<i32>(x1, y0), 0).r;
-  let s01 = textureLoad(tex, vec2<i32>(x0, y1), 0).r;
-  let s11 = textureLoad(tex, vec2<i32>(x1, y1), 0).r;
-  return mix(mix(s00, s10, frac.x), mix(s01, s11, frac.x), frac.y);
+fn compute_texture_lod(tex_dims: vec2<f32>, half_width: f32, half_height: f32) -> f32 {
+  let min_texels_per_px = min(
+    tex_dims.x / max(1.0, 2.0 * half_width),
+    tex_dims.y / max(1.0, 2.0 * half_height)
+  );
+  return select(0.0, max(0.0, log2(min_texels_per_px) - 0.5), min_texels_per_px >= 1.5);
 }
 
-fn calculate_half_dimensions(dab: TextureDabData) -> vec2<f32> {
-  let safe_tex_w = max(dab.tex_width, 1.0);
-  let safe_tex_h = max(dab.tex_height, 1.0);
-  let tex_aspect = safe_tex_w / safe_tex_h;
-  let diameter = max(1.0, dab.size);
-
-  var half_width = diameter * 0.5;
-  var half_height = diameter * 0.5;
-  if (tex_aspect > 1.0) {
-    half_height = half_width / tex_aspect;
-  } else {
-    half_width = half_height * tex_aspect;
-  }
-
-  return vec2<f32>(half_width, half_height * dab.roundness);
-}
-
-fn compute_texture_mask(pixel: vec2<f32>, dab: TextureDabData) -> f32 {
+fn compute_texture_mask(pixel: vec2<f32>, dab: TextureDabData, tex_dims: vec2<f32>) -> f32 {
   let offset = pixel - vec2<f32>(dab.center_x, dab.center_y);
-  let cos_a = cos(-dab.angle);
-  let sin_a = sin(-dab.angle);
   let rotated = vec2<f32>(
-    offset.x * cos_a - offset.y * sin_a,
-    offset.x * sin_a + offset.y * cos_a
+    offset.x * dab.cos_neg_angle - offset.y * dab.sin_neg_angle,
+    offset.x * dab.sin_neg_angle + offset.y * dab.cos_neg_angle
   );
 
-  let half_dims = calculate_half_dimensions(dab);
-  let radius = dab.size / 2.0;
+  let radius = dab.size * 0.5;
   let SMALL_BRUSH_THRESHOLD = 3.0;
 
   if (radius < SMALL_BRUSH_THRESHOLD) {
     let scaled_offset = vec2<f32>(rotated.x, rotated.y / max(dab.roundness, 0.01));
     let dist = length(scaled_offset);
-    let min_half_dim = min(half_dims.x, half_dims.y);
+    let min_half_dim = min(dab.half_width, dab.half_height);
     let sigma = max(min_half_dim, 0.5) * 1.2;
     var alpha = exp(-(dist * dist) / (2.0 * sigma * sigma));
 
     if (radius >= 1.5) {
-      let normalized = rotated / half_dims;
-      let uv = (normalized + 1.0) / 2.0;
+      let normalized = vec2<f32>(rotated.x * dab.inv_half_width, rotated.y * dab.inv_half_height);
+      let uv = (normalized + 1.0) * 0.5;
       if (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0) {
-        alpha = mix(alpha, sample_texture_bilinear(brush_texture, uv), (radius - 1.5) / 1.5);
+        let lod = compute_texture_lod(tex_dims, dab.half_width, dab.half_height);
+        alpha = mix(alpha, textureSampleLevel(brush_texture, brush_sampler, uv, lod).r, (radius - 1.5) / 1.5);
       }
     }
 
     return min(1.0, alpha);
   }
 
-  let normalized = rotated / half_dims;
-  let uv = (normalized + 1.0) / 2.0;
+  let normalized = vec2<f32>(rotated.x * dab.inv_half_width, rotated.y * dab.inv_half_height);
+  let uv = (normalized + 1.0) * 0.5;
   if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
     return 0.0;
   }
 
-  return sample_texture_bilinear(brush_texture, uv);
-}
-
-fn calculate_effective_radius(dab: TextureDabData) -> f32 {
-  return length(calculate_half_dimensions(dab));
+  let lod = compute_texture_lod(tex_dims, dab.half_width, dab.half_height);
+  return textureSampleLevel(brush_texture, brush_sampler, uv, lod).r;
 }
 
 fn alpha_darken_mask(dst: f32, src: f32) -> f32 {
@@ -212,14 +185,15 @@ fn main(
   }
 
   var mask_value = textureLoad(input_tex, vec2<i32>(i32(pixel_x), i32(pixel_y)), 0).r;
+  let brush_tex_dims = vec2<f32>(textureDimensions(brush_texture, 0));
 
   for (var i = 0u; i < shared_dab_count; i++) {
     let dab = shared_dabs[i];
-    if (distance(projected.surf, vec2<f32>(dab.center_x, dab.center_y)) > calculate_effective_radius(dab) + 1.0) {
+    if (distance(projected.surf, vec2<f32>(dab.center_x, dab.center_y)) > dab.effective_radius + 1.0) {
       continue;
     }
 
-    let mask = compute_texture_mask(projected.surf, dab);
+    let mask = compute_texture_mask(projected.surf, dab, brush_tex_dims);
     if (mask < 0.001) {
       continue;
     }

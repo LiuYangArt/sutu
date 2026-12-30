@@ -198,14 +198,16 @@ export function applyStrokeAccumulatorWetEdgeDisplay(
     inputTexture: GPUTexture;
     context: 'primary' | 'primary-texture';
     hardness: number;
+    logicalRect?: Rect | null;
   }
 ): void {
   const host = hostInput as WetEdgeDisplayHost;
+  const targetRect = args.logicalRect ?? host.dirtyRect;
   host.wetEdgePipeline.dispatch(
     args.encoder,
     args.inputTexture,
     host.pingPongBuffer.display,
-    host.dirtyRect,
+    targetRect,
     args.hardness,
     host.wetEdgeStrength,
     host.currentRenderScale
@@ -217,6 +219,7 @@ interface StrokePostSubmitHost extends StrokePatternPassHost, WetEdgeDisplayHost
     createCommandEncoder: (args: { label: string }) => GPUCommandEncoder;
   };
   dualBlendTexture: GPUTexture;
+  dualBlendTouched?: boolean;
   submitEncoder: (encoder: GPUCommandEncoder, label: string) => void;
 }
 
@@ -230,6 +233,7 @@ export function submitStrokeAccumulatorPatternPostProcess(
     postEncoderLabel: string;
     submitLabel: string;
     brushTexture?: GPUBrushTexture | null;
+    logicalRect?: Rect | null;
   }
 ): boolean {
   const host = hostInput as StrokePostSubmitHost;
@@ -237,17 +241,21 @@ export function submitStrokeAccumulatorPatternPostProcess(
     return true;
   }
 
+  const targetRect = args.logicalRect ?? host.dirtyRect;
   const postEncoder = host.device.createCommandEncoder({
     label: args.postEncoderLabel,
   });
   const strokePatternOutput = args.wetEdgeActive
     ? host.dualBlendTexture
     : host.pingPongBuffer.display;
+  if (args.wetEdgeActive) {
+    host.dualBlendTouched = true;
+  }
   const strokePatternInput = applyStrokeAccumulatorPatternPass(host, {
     encoder: postEncoder,
     inputTexture: host.pingPongBuffer.source,
     outputTexture: strokePatternOutput,
-    logicalRect: host.dirtyRect,
+    logicalRect: targetRect,
     brushTexture: args.brushTexture ?? null,
   });
   if (!strokePatternInput) {
@@ -260,6 +268,7 @@ export function submitStrokeAccumulatorPatternPostProcess(
       inputTexture: strokePatternInput,
       context: args.context,
       hardness: args.wetEdgeHardness,
+      logicalRect: targetRect,
     });
   }
   host.submitEncoder(postEncoder, args.submitLabel);

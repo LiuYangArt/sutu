@@ -12,6 +12,7 @@ import {
   resolveNativeStrokePoints,
 } from '../inputUtils';
 import { bindNativeSeedToDomPointerDown } from './nativeSeedBinding';
+import { waitForPendingSelectionMaskBeforeStroke } from './selectionMaskStrokeGate';
 
 type StrokeSeedPoint = Omit<QueuedPoint, 'pointIndex'>;
 
@@ -543,6 +544,10 @@ export async function processPointerStrokeStart(
 
   window.__strokeDiagnostics?.onStrokeStart();
   await runStrokeBootstrap(async () => {
+    await waitForPendingSelectionMaskBeforeStroke();
+    if (strokeStateRef.current !== 'starting' || !isDrawingRef.current) {
+      return;
+    }
     await captureBeforeImage();
     await initializeBrushStroke();
   });

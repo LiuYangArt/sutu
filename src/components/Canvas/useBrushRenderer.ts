@@ -822,9 +822,13 @@ export function useBrushRenderer({
     if (backend === 'gpu' && gpuBufferRef.current) {
       const texture = gpuBufferRef.current.getScratchTexture();
       if (!texture) return null;
+      const dirtyInfo = gpuBufferRef.current.consumeDisplayDirtyInfo();
       return {
         texture,
         renderScale: gpuBufferRef.current.getRenderScale(),
+        dirtyRect: dirtyInfo.dirtyRect,
+        updateRect: dirtyInfo.updateRect,
+        strokeSessionId: dirtyInfo.strokeSessionId,
       };
     }
     return null;

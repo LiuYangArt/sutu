@@ -2,7 +2,12 @@ import { alignTo } from '../utils/textureCopyRect';
 import { deferGpuResourceDestroy } from '../utils/deferGpuResourceDestroy';
 import type { Rect } from '@/utils/strokeBuffer';
 import type { GpuTransformCell, GpuTransformRenderParams } from '../types';
-import { TRANSFORM_CELL_EPSILON } from './gpuCanvasRendererUtils';
+import {
+  TRANSFORM_CELL_EPSILON,
+  pointInQuad,
+  projectPointByHomography,
+  sampleBilinearMaskAlpha,
+} from './gpuCanvasRendererUtils';
 import type { TileDrawRegion } from './dirtyTileClip';
 import type { TileCoord, TileRect } from './GpuLayerStore';
 
@@ -31,11 +36,21 @@ export function captureLayerTransformSource(
       listTiles: (layerId: string) => Array<{ coord: TileCoord; texture: GPUTexture }>;
       getTileRect: (coord: TileCoord) => TileRect;
     };
+    ensureEvictedTilesResident?: (layerId: string) => number;
     transformSourceTextures: TransformSourceTextureCache;
   }
 ): boolean {
-  const { device, layerFormat, layerStore, transformSourceTextures, sourceId, layerId, bounds } =
-    args;
+  const {
+    device,
+    layerFormat,
+    layerStore,
+    ensureEvictedTilesResident,
+    transformSourceTextures,
+    sourceId,
+    layerId,
+    bounds,
+  } = args;
+  ensureEvictedTilesResident?.(layerId);
   const left = Math.floor(bounds.left);
   const top = Math.floor(bounds.top);
   const width = Math.max(0, Math.ceil(bounds.right) - left);
@@ -686,4 +701,66 @@ export function renderTransformCompositePass(args: {
   compositePass.end();
 
   return true;
+}
+
+export function transformSelectionMaskByCells(params: {
+  selectionMask: ImageData;
+  transform: GpuTransformRenderParams;
+}): ImageData {
+  const { selectionMask, transform } = params;
+  const output = new ImageData(selectionMask.width, selectionMask.height);
+  const sourceBounds = transform.sourceBounds;
+  if (!sourceBounds || transform.cells.length <= 0) {
+    return output;
+  }
+
+  const dirtyRect = transform.dirtyRect ?? {
+    left: 0,
+    top: 0,
+    right: output.width,
+    bottom: output.height,
+  };
+  const left = Math.max(0, Math.floor(dirtyRect.left));
+  const top = Math.max(0, Math.floor(dirtyRect.top));
+  const right = Math.min(output.width, Math.ceil(dirtyRect.right));
+  const bottom = Math.min(output.height, Math.ceil(dirtyRect.bottom));
+
+  for (const cell of transform.cells) {
+    const quad = cell.destinationQuad;
+    const minX = Math.min(quad[0] ?? 0, quad[2] ?? 0, quad[4] ?? 0, quad[6] ?? 0);
+    const maxX = Math.max(quad[0] ?? 0, quad[2] ?? 0, quad[4] ?? 0, quad[6] ?? 0);
+    const minY = Math.min(quad[1] ?? 0, quad[3] ?? 0, quad[5] ?? 0, quad[7] ?? 0);
+    const maxY = Math.max(quad[1] ?? 0, quad[3] ?? 0, quad[5] ?? 0, quad[7] ?? 0);
+    const cellLeft = Math.max(left, Math.floor(minX));
+    const cellTop = Math.max(top, Math.floor(minY));
+    const cellRight = Math.min(right - 1, Math.ceil(maxX));
+    const cellBottom = Math.min(bottom - 1, Math.ceil(maxY));
+    if (cellRight < cellLeft || cellBottom < cellTop) continue;
+
+    for (let y = cellTop; y <= cellBottom; y += 1) {
+      for (let x = cellLeft; x <= cellRight; x += 1) {
+        if (!pointInQuad(x, y, quad)) continue;
+        const projected = projectPointByHomography(cell.inverseMatrix, x, y);
+        if (!projected) continue;
+        if (
+          projected.x < sourceBounds.left ||
+          projected.y < sourceBounds.top ||
+          projected.x >= sourceBounds.right ||
+          projected.y >= sourceBounds.bottom
+        ) {
+          continue;
+        }
+        const alpha = sampleBilinearMaskAlpha(selectionMask, projected.x, projected.y);
+        if (alpha <= 0) continue;
+        const outIndex = (y * output.width + x) * 4;
+        const existingAlpha = output.data[outIndex + 3] ?? 0;
+        const nextAlpha = Math.max(existingAlpha, Math.round(Math.max(0, Math.min(255, alpha))));
+        output.data[outIndex] = 0;
+        output.data[outIndex + 1] = 0;
+        output.data[outIndex + 2] = 0;
+        output.data[outIndex + 3] = nextAlpha;
+      }
+    }
+  }
+  return output;
 }

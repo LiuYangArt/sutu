@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type MutableRefObject } from 'react';
 import { registerCanvasMutationGuard } from '@/stores/canvasMutationGuard';
 import { useSelectionStore, type SelectionPoint } from '@/stores/selection';
+import { prewarmSelectionMaskWorker } from '@/stores/selectionMaskOperations';
 import type { PendingSelectionAutoFillPreview } from './shared';
 
 interface UseCanvasSelectionRuntimeParams {
@@ -98,11 +99,24 @@ export function useCanvasSelectionRuntime({
     [brushColor, selectionAutoFillEnabled]
   );
 
-  const { selectAll, deselectAll, cancelSelection } = useSelectionStore();
+  useEffect(() => {
+    if (typeof Worker === 'undefined') return;
+    if (typeof window.requestIdleCallback === 'function') {
+      const idleId = window.requestIdleCallback(() => prewarmSelectionMaskWorker(), {
+        timeout: 1500,
+      });
+      return () => window.cancelIdleCallback(idleId);
+    }
+    const timer = window.setTimeout(() => prewarmSelectionMaskWorker(), 200);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  const selectAll = useSelectionStore((state) => state.selectAll);
+  const deselectAll = useSelectionStore((state) => state.deselectAll);
+  const cancelSelection = useSelectionStore((state) => state.cancelSelection);
   const hasSelection = useSelectionStore((state) => state.hasSelection);
   const isCreatingSelection = useSelectionStore((state) => state.isCreating);
   const isSelectionMoving = useSelectionStore((state) => state.isMoving);
-  const selectionMask = useSelectionStore((state) => state.selectionMask);
   const selectionMaskPending = useSelectionStore((state) => state.selectionMaskPending);
 
   return {
@@ -118,7 +132,6 @@ export function useCanvasSelectionRuntime({
     hasSelection,
     isCreatingSelection,
     isSelectionMoving,
-    selectionMask,
     selectionMaskPending,
   };
 }

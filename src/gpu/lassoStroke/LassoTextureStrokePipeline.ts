@@ -171,7 +171,9 @@ export class LassoTextureStrokePipeline {
     settings: LassoTextureRenderSettings,
     width: number,
     height: number,
-    randomOffset: readonly [number, number]
+    randomOffset: readonly [number, number],
+    viewportWidth?: number,
+    viewportHeight?: number
   ): void {
     if (vertices.length === 0) return;
     const pair = this.textures.get(settings.texture.id);
@@ -212,6 +214,15 @@ export class LassoTextureStrokePipeline {
     const pass = encoder.beginRenderPass({
       colorAttachments: [{ view: target.createView(), loadOp: 'load', storeOp: 'store' }],
     });
+    if (
+      viewportWidth &&
+      viewportHeight &&
+      typeof target.width === 'number' &&
+      typeof target.height === 'number' &&
+      (viewportWidth < target.width || viewportHeight < target.height)
+    ) {
+      pass.setViewport(0, 0, viewportWidth, viewportHeight, 0, 1);
+    }
     pass.setPipeline(this.pipeline);
     pass.setBindGroup(0, pair.bindGroup);
     pass.setVertexBuffer(0, this.vertexBuffer!);

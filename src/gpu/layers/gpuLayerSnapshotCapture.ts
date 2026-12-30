@@ -1,5 +1,5 @@
 import type { Rect } from '@/utils/strokeBuffer';
-import type { GpuLayerStore, TileCoord } from './GpuLayerStore';
+import type { GpuLayerStore, TileCoord, TileHandle } from './GpuLayerStore';
 import type { GpuStrokeHistoryStore, GpuStrokeHistoryTileSnapshot } from './GpuStrokeHistoryStore';
 
 export interface GpuLayerSnapshotCaptureContext {
@@ -7,6 +7,7 @@ export interface GpuLayerSnapshotCaptureContext {
   transparentLayerTexture: GPUTexture;
   getTilesForRect: (rect: Rect) => TileCoord[];
   layerStore: GpuLayerStore;
+  ensureTileResident?: (layerId: string, coord: TileCoord) => TileHandle | null;
 }
 
 export function captureLayerHistoryTiles(
@@ -30,7 +31,10 @@ export function captureLayerHistoryTiles(
   for (const coord of tiles) {
     const rect = ctx.layerStore.getTileRect(coord);
     if (rect.width <= 0 || rect.height <= 0) continue;
-    const texture = ctx.layerStore.getTile(params.layerId, coord)?.texture ?? null;
+    const tile = ctx.ensureTileResident
+      ? ctx.ensureTileResident(params.layerId, coord)
+      : ctx.layerStore.getTile(params.layerId, coord);
+    const texture = tile?.texture ?? null;
     if (params.phase === 'before') {
       params.historyStore.captureBeforeTile(
         params.entryId,
@@ -81,11 +85,15 @@ export function captureLayerTileSnapshot(
     encoder,
     layerId: params.layerId,
     dirtyRect: params.dirtyRect,
-    tiles: tiles.map((coord) => ({
-      coord,
-      texture:
-        ctx.layerStore.getTile(params.layerId, coord)?.texture ?? ctx.transparentLayerTexture,
-    })),
+    tiles: tiles.map((coord) => {
+      const tile = ctx.ensureTileResident
+        ? ctx.ensureTileResident(params.layerId, coord)
+        : ctx.layerStore.getTile(params.layerId, coord);
+      return {
+        coord,
+        texture: tile?.texture ?? ctx.transparentLayerTexture,
+      };
+    }),
   });
   ctx.device.queue.submit([encoder.finish()]);
   return snapshot;

@@ -43,4 +43,36 @@ describe('evaluateGpuTilingPreviewSupport', () => {
       }).supported
     ).toBe(false);
   });
+
+  it('unlocks 6000x6000 and 10000x10000 tiling preview in viewport presentation mode', () => {
+    expect(
+      evaluateGpuTilingPreviewSupport({
+        width: 6000,
+        height: 6000,
+        maxTextureDimension2D: 8192,
+        mode: 'tileXY',
+        viewportPresentation: true,
+        viewportWidth: 2560,
+        viewportHeight: 1440,
+      })
+    ).toEqual({
+      supported: true,
+      requiredWidth: 2560,
+      requiredHeight: 1440,
+      maxTextureDimension2D: 8192,
+      maxCanvasDimension: 8192,
+    });
+
+    expect(
+      evaluateGpuTilingPreviewSupport({
+        width: 10000,
+        height: 10000,
+        maxTextureDimension2D: 16384,
+        mode: 'panoramaX',
+        viewportPresentation: true,
+        viewportWidth: 3840,
+        viewportHeight: 2160,
+      }).supported
+    ).toBe(true);
+  });
 });

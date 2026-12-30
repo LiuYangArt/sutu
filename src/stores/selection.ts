@@ -4,8 +4,10 @@ import { useHistoryStore } from './history';
 import {
   runSelectionMaskOperation,
   cancelActiveSelectionMaskOperation,
+  clearSelectionMaskWorkerMirrorRef,
   translateSelectionMask,
 } from './selectionMaskOperations';
+import type { SelectionGpuR8Upload } from './selectionGpuMaskPayload';
 import {
   calculateBounds,
   calculateMaskAlphaBounds,
@@ -19,6 +21,7 @@ import {
   markLayerAlphaSelectionPerfAt,
 } from '@/utils/layerAlphaSelectionPerfDiag';
 import { isPointInSelectionPath } from './selectionHitTesting';
+import { createEllipsePath, createRectPath } from './selectionShapePaths';
 
 /**
  * Selection mode for boolean operations
@@ -61,6 +64,7 @@ export interface SelectionBounds {
 export interface SelectionSnapshot {
   hasSelection: boolean;
   selectionMask: ImageData | null;
+  gpuMaskR8?: SelectionGpuR8Upload | null;
   selectionMaskPending: boolean;
   selectionPath: SelectionPoint[][];
   bounds: SelectionBounds | null;
@@ -81,6 +85,8 @@ interface SelectionState {
   // Core selection data
   hasSelection: boolean;
   selectionMask: ImageData | null; // Bitmap mask (0-255 alpha) — the only pixel truth
+  gpuMaskR8: SelectionGpuR8Upload | null; // Pre-aligned R8 upload buffer matching bounds
+  selectionMaskRevision: number | null; // Worker alpha-mirror revision token
   selectionMaskPending: boolean; // Mask is building asynchronously
   selectionMaskBuildId: number; // Async build token for stale-result guard
   revision: number; // Stable durable selection identity for cross-tool sessions
@@ -170,66 +176,6 @@ interface SelectionState {
   applySnapshot: (snapshot: SelectionSnapshot | null) => void;
 }
 
-/**
- * Create rectangle path from two corner points
- */
-function createRectPath(start: SelectionPoint, end: SelectionPoint): SelectionPoint[] {
-  const x1 = Math.min(start.x, end.x);
-  const y1 = Math.min(start.y, end.y);
-  const x2 = Math.max(start.x, end.x);
-  const y2 = Math.max(start.y, end.y);
-
-  const points = [
-    { x: x1, y: y1 },
-    { x: x2, y: y1 },
-    { x: x2, y: y2 },
-    { x: x1, y: y2 },
-    { x: x1, y: y1 },
-  ];
-
-  return points.map((p) => ({ ...p, type: 'polygonal' }));
-}
-
-/**
- * Create ellipse path from two corner points (bounding rectangle)
- */
-function createEllipsePath(start: SelectionPoint, end: SelectionPoint): SelectionPoint[] {
-  const x1 = Math.min(start.x, end.x);
-  const y1 = Math.min(start.y, end.y);
-  const x2 = Math.max(start.x, end.x);
-  const y2 = Math.max(start.y, end.y);
-  const centerX = (x1 + x2) / 2;
-  const centerY = (y1 + y2) / 2;
-  const radiusX = (x2 - x1) / 2;
-  const radiusY = (y2 - y1) / 2;
-
-  // Use adaptive segment count to avoid polygonal edges on large ellipses.
-  // Keep an upper bound to control per-frame generation cost while dragging.
-  const maxRadius = Math.max(radiusX, radiusY);
-  const perimeterApprox =
-    Math.PI *
-    (3 * (radiusX + radiusY) - Math.sqrt((3 * radiusX + radiusY) * (radiusX + 3 * radiusY)));
-  const chordTargetPx = 10; // target edge length in pixels
-  const byPerimeter = Math.ceil(perimeterApprox / chordTargetPx);
-
-  const maxSagittaPx = 0.35; // max arc-to-chord deviation in pixels
-  const ratio = maxRadius > 0 ? 1 - maxSagittaPx / maxRadius : 1;
-  const angle = Math.acos(Math.max(-1, Math.min(1, ratio)));
-  const bySagitta = angle > 0 ? Math.ceil(Math.PI / angle) : 0;
-
-  const segments = Math.max(48, Math.min(360, Math.max(byPerimeter, bySagitta)));
-  const points: SelectionPoint[] = [];
-  for (let i = 0; i <= segments; i += 1) {
-    const theta = (i / segments) * Math.PI * 2;
-    points.push({
-      x: centerX + Math.cos(theta) * radiusX,
-      y: centerY + Math.sin(theta) * radiusY,
-      type: 'polygonal',
-    });
-  }
-  return points;
-}
-
 export const useSelectionStore = create<SelectionState>()((set, get) => {
   // Bookkeeping for in-flight layer-alpha replacement requests. The stable
   // "before" snapshot must survive rapid re-clicks so history never records a
@@ -272,6 +218,8 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
     // Initial state
     hasSelection: false,
     selectionMask: null,
+    gpuMaskR8: null,
+    selectionMaskRevision: null,
     selectionMaskPending: false,
     selectionMaskBuildId: 0,
     revision: 0,
@@ -350,9 +298,12 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
         documentHeight
       );
       if (!clippedGeometry.hasSelection || clippedGeometry.selectionPath.length === 0) {
+        clearSelectionMaskWorkerMirrorRef();
         set({
           hasSelection: false,
           selectionMask: null,
+          gpuMaskR8: null,
+          selectionMaskRevision: null,
           selectionMaskPending: false,
           selectionMaskBuildId: state.selectionMaskBuildId + 1,
           revision: state.revision + 1,
@@ -376,6 +327,8 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
       set({
         hasSelection: mode === 'new' ? true : state.hasSelection,
         selectionMask: mode === 'new' ? null : state.selectionMask,
+        gpuMaskR8: mode === 'new' ? null : state.gpuMaskR8,
+        selectionMaskRevision: mode === 'new' ? null : state.selectionMaskRevision,
         selectionMaskPending: true,
         selectionMaskBuildId: requestId,
         revision: state.revision + 1,
@@ -399,6 +352,8 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
             featherRadiusPx,
             baseMask: mode === 'new' ? null : state.selectionMask,
             baseBounds: mode === 'new' ? null : state.bounds,
+            baseRevision: mode === 'new' ? null : state.selectionMaskRevision,
+            skipPathTrace: mode === 'new' && featherRadiusPx === 0,
             documentWidth,
             documentHeight,
           },
@@ -409,6 +364,8 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
           return {
             hasSelection: result.hasSelection,
             selectionMask: result.hasSelection ? result.mask : null,
+            gpuMaskR8: result.hasSelection ? (result.gpuMaskR8 ?? null) : null,
+            selectionMaskRevision: result.hasSelection ? (result.maskRevision ?? null) : null,
             selectionMaskPending: false,
             revision: current.revision + 1,
             selectionPath:
@@ -451,6 +408,7 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
             kind: 'feather-current',
             sourceMask: state.selectionMask,
             sourceBounds: state.bounds,
+            sourceRevision: state.selectionMaskRevision,
             radiusPx,
           },
           requestId
@@ -463,10 +421,10 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
           return {
             hasSelection: result.hasSelection,
             selectionMask: result.hasSelection ? result.mask : null,
+            gpuMaskR8: result.hasSelection ? (result.gpuMaskR8 ?? null) : null,
+            selectionMaskRevision: result.hasSelection ? (result.maskRevision ?? null) : null,
             selectionMaskPending: false,
             revision: current.revision + 1,
-            // Mask-origin selections keep an empty semantic path; the display
-            // outline is rebuilt from the feathered mask asynchronously.
             selectionPath: maskOrigin ? [] : result.path,
             bounds: result.bounds,
             marchingAntsOutline: maskOrigin ? null : current.marchingAntsOutline,
@@ -502,12 +460,15 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
 
     selectAll: (width, height) => {
       guardSelectionMutation('select-all');
+      clearSelectionMaskWorkerMirrorRef();
       const path = createRectPath({ x: 0, y: 0 }, { x: width, y: height });
       const mask = pathToMask(path, width, height);
 
       set({
         hasSelection: true,
         selectionMask: mask,
+        gpuMaskR8: null,
+        selectionMaskRevision: null,
         selectionMaskPending: false,
         selectionMaskBuildId: get().selectionMaskBuildId + 1,
         revision: get().revision + 1,
@@ -522,9 +483,12 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
     deselectAll: () => {
       guardSelectionMutation('deselect-all');
       cancelActiveSelectionMaskOperation('deselect-all');
+      clearSelectionMaskWorkerMirrorRef();
       set((state) => ({
         hasSelection: false,
         selectionMask: null,
+        gpuMaskR8: null,
+        selectionMaskRevision: null,
         selectionMaskPending: false,
         selectionMaskBuildId: state.selectionMaskBuildId + 1,
         revision: state.revision + 1,
@@ -533,9 +497,8 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
         marchingAntsOutline: null,
         isCreating: false,
         creationPoints: [],
-        previewPoint: null, // Clear preview point
+        previewPoint: null,
         creationStart: null,
-        // Also clear move state
         isMoving: false,
         moveStartPoint: null,
         originalPath: [],
@@ -564,15 +527,15 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
       }
 
       const maskOrigin = state.selectionPath.length === 0;
+      clearSelectionMaskWorkerMirrorRef();
       set({
         selectionMask: inverted,
+        gpuMaskR8: null,
+        selectionMaskRevision: null,
         selectionMaskPending: false,
         selectionMaskBuildId: state.selectionMaskBuildId + 1,
         revision: state.revision + 1,
         bounds: { x: 0, y: 0, width, height },
-        // Note: selectionPath would need complex inversion, keeping as-is for now.
-        // For mask-origin selections the stale display outline must not stay
-        // visible against the inverted mask; rebuild it asynchronously.
         marchingAntsOutline: maskOrigin ? null : state.marchingAntsOutline,
       });
       if (maskOrigin) {
@@ -627,6 +590,8 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
       set((current) => ({
         hasSelection: result.hasSelection,
         selectionMask: committedMask,
+        gpuMaskR8: result.hasSelection ? (result.gpuMaskR8 ?? null) : null,
+        selectionMaskRevision: result.hasSelection ? (result.maskRevision ?? null) : null,
         selectionMaskPending: false,
         revision: current.revision + 1,
         selectionPath: [],
@@ -687,9 +652,12 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
       if (get().selectionMaskBuildId !== requestId) return;
       layerAlphaBefore = null;
       layerAlphaRequestId = null;
+      clearSelectionMaskWorkerMirrorRef();
       set((current) => ({
         hasSelection: before.hasSelection,
         selectionMask: before.hasSelection ? before.selectionMask : null,
+        gpuMaskR8: before.hasSelection ? (before.gpuMaskR8 ?? null) : null,
+        selectionMaskRevision: null,
         selectionMaskPending: false,
         revision: current.revision + 1,
         selectionPath: before.hasSelection ? before.selectionPath : [],
@@ -798,9 +766,12 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
           docHeight
         );
 
+        clearSelectionMaskWorkerMirrorRef();
         set({
           hasSelection: resolvedGeometry.hasSelection,
           selectionMask: resolvedGeometry.selectionMask,
+          gpuMaskR8: null,
+          selectionMaskRevision: null,
           selectionMaskPending: false,
           selectionMaskBuildId: state.selectionMaskBuildId + 1,
           revision: state.revision + 1,
@@ -816,9 +787,6 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
         return;
       }
 
-      // Mask-origin move: translate the exact mask (0-255 alpha preserved) and
-      // derive exact bounds from the result. The display outline follows by
-      // the same integer delta so ants stay aligned with the mask.
       const deltaX = state.moveOffset?.x ?? 0;
       const deltaY = state.moveOffset?.y ?? 0;
       const translatedMask = state.selectionMask
@@ -827,10 +795,13 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
       const translatedBounds = translatedMask ? calculateMaskAlphaBounds(translatedMask) : null;
       const outlineDeltaX = Math.round(deltaX);
       const outlineDeltaY = Math.round(deltaY);
+      clearSelectionMaskWorkerMirrorRef();
 
       set({
         hasSelection: translatedBounds !== null,
         selectionMask: translatedBounds ? translatedMask : null,
+        gpuMaskR8: null,
+        selectionMaskRevision: null,
         selectionMaskPending: false,
         selectionMaskBuildId: state.selectionMaskBuildId + 1,
         revision: state.revision + 1,
@@ -853,7 +824,6 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
       if (!state.hasSelection) return;
 
       if (state.selectionMask && state.selectionPath.length === 0) {
-        // Mask-origin selection: exact mask translation with exact bounds.
         const translatedMask = translateSelectionMask(
           state.selectionMask,
           dx,
@@ -862,9 +832,12 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
           docHeight
         );
         const translatedBounds = calculateMaskAlphaBounds(translatedMask);
+        clearSelectionMaskWorkerMirrorRef();
         set({
           hasSelection: translatedBounds !== null,
           selectionMask: translatedBounds ? translatedMask : null,
+          gpuMaskR8: null,
+          selectionMaskRevision: null,
           selectionMaskPending: false,
           selectionMaskBuildId: state.selectionMaskBuildId + 1,
           revision: state.revision + 1,
@@ -898,10 +871,13 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
         ? translateSelectionMask(state.selectionMask, dx, dy, docWidth, docHeight)
         : resolveSelectionGeometryFromContours(translatedPath, docWidth, docHeight).selectionMask;
       const bounds = calculateBounds(translatedPath);
+      clearSelectionMaskWorkerMirrorRef();
 
       set({
         hasSelection: translatedPath.length > 0 && !!bounds,
         selectionMask,
+        gpuMaskR8: null,
+        selectionMaskRevision: null,
         selectionMaskPending: false,
         selectionMaskBuildId: state.selectionMaskBuildId + 1,
         revision: state.revision + 1,
@@ -940,6 +916,7 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
       const {
         hasSelection,
         selectionMask,
+        gpuMaskR8,
         selectionMaskPending,
         selectionPath,
         bounds,
@@ -948,6 +925,7 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
       return {
         hasSelection,
         selectionMask,
+        gpuMaskR8,
         selectionMaskPending,
         selectionPath,
         bounds,
@@ -958,22 +936,23 @@ export const useSelectionStore = create<SelectionState>()((set, get) => {
     applySnapshot: (snapshot) => {
       guardSelectionMutation('apply-selection-snapshot');
       cancelActiveSelectionMaskOperation('apply-selection-snapshot');
+      clearSelectionMaskWorkerMirrorRef();
       const hasSelection = snapshot?.hasSelection ?? false;
       set({
         hasSelection,
         selectionMask: hasSelection ? (snapshot?.selectionMask ?? null) : null,
+        gpuMaskR8: hasSelection ? (snapshot?.gpuMaskR8 ?? null) : null,
+        selectionMaskRevision: null,
         selectionMaskPending: false,
         selectionMaskBuildId: get().selectionMaskBuildId + 1,
         revision: get().revision + 1,
         selectionPath: hasSelection ? (snapshot?.selectionPath ?? []) : [],
         bounds: hasSelection ? (snapshot?.bounds ?? null) : null,
         marchingAntsOutline: hasSelection ? (snapshot?.marchingAntsOutline ?? null) : null,
-
         isCreating: false,
         creationPoints: [],
         previewPoint: null,
         creationStart: null,
-
         isMoving: false,
         moveStartPoint: null,
         originalPath: [],

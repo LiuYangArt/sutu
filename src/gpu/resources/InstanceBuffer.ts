@@ -17,7 +17,6 @@
 
 import {
   DAB_INSTANCE_SIZE,
-  DAB_FLOATS_PER_INSTANCE,
   INITIAL_INSTANCE_CAPACITY,
   calculateEffectiveRadius,
   type DabInstanceData,
@@ -25,12 +24,14 @@ import {
 } from '../types';
 
 export class InstanceBuffer {
-  private buffer: GPUBuffer;
+  private buffer: GPUBuffer | null = null;
   private capacity: number;
   private device: GPUDevice;
 
-  // CPU-side staging data
-  private cpuData: Float32Array;
+  // Double-buffered dab arrays so getDabsData() avoids per-flush allocations
+  // while keeping the returned array valid across flush()/clear() until the next flush.
+  private pendingDabs: DabInstanceData[] = [];
+  private retiredDabs: DabInstanceData[] = [];
   private pendingCount: number = 0;
 
   // Cached bounding box
@@ -42,12 +43,6 @@ export class InstanceBuffer {
   constructor(device: GPUDevice, initialCapacity: number = INITIAL_INSTANCE_CAPACITY) {
     this.device = device;
     this.capacity = initialCapacity;
-    this.cpuData = new Float32Array(initialCapacity * DAB_FLOATS_PER_INSTANCE);
-
-    this.buffer = device.createBuffer({
-      size: initialCapacity * DAB_INSTANCE_SIZE,
-      usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
-    });
   }
 
   /**
@@ -55,22 +50,39 @@ export class InstanceBuffer {
    */
   push(dab: DabInstanceData): void {
     if (this.pendingCount >= this.capacity) {
-      this.grow();
+      this.capacity *= 2;
     }
 
-    const offset = this.pendingCount * DAB_FLOATS_PER_INSTANCE;
-    this.cpuData[offset + 0] = dab.x;
-    this.cpuData[offset + 1] = dab.y;
-    this.cpuData[offset + 2] = dab.size;
-    this.cpuData[offset + 3] = dab.hardness;
-    this.cpuData[offset + 4] = dab.r;
-    this.cpuData[offset + 5] = dab.g;
-    this.cpuData[offset + 6] = dab.b;
-    this.cpuData[offset + 7] = dab.dabOpacity;
-    this.cpuData[offset + 8] = dab.flow;
-    this.cpuData[offset + 9] = dab.roundness;
-    this.cpuData[offset + 10] = dab.angleCos;
-    this.cpuData[offset + 11] = dab.angleSin;
+    const existing = this.pendingDabs[this.pendingCount];
+    if (existing) {
+      existing.x = dab.x;
+      existing.y = dab.y;
+      existing.size = dab.size;
+      existing.hardness = dab.hardness;
+      existing.r = dab.r;
+      existing.g = dab.g;
+      existing.b = dab.b;
+      existing.dabOpacity = dab.dabOpacity;
+      existing.flow = dab.flow;
+      existing.roundness = dab.roundness;
+      existing.angleCos = dab.angleCos;
+      existing.angleSin = dab.angleSin;
+    } else {
+      this.pendingDabs.push({
+        x: dab.x,
+        y: dab.y,
+        size: dab.size,
+        hardness: dab.hardness,
+        r: dab.r,
+        g: dab.g,
+        b: dab.b,
+        dabOpacity: dab.dabOpacity,
+        flow: dab.flow,
+        roundness: dab.roundness,
+        angleCos: dab.angleCos,
+        angleSin: dab.angleSin,
+      });
+    }
 
     const effectiveRadius = calculateEffectiveRadius(dab.size, dab.hardness);
     this.minX = Math.min(this.minX, dab.x - effectiveRadius);
@@ -79,6 +91,7 @@ export class InstanceBuffer {
     this.maxY = Math.max(this.maxY, dab.y + effectiveRadius);
 
     this.pendingCount++;
+    this.pendingDabs.length = this.pendingCount;
   }
 
   /**
@@ -101,24 +114,13 @@ export class InstanceBuffer {
   }
 
   /**
-   * Upload pending data to GPU and reset for next batch
-   * @returns Buffer and instance count for draw call
+   * Reset pending batch without redundant writes to the legacy vertex GPUBuffer.
    */
-  flush(): { buffer: GPUBuffer; count: number } {
-    if (this.pendingCount > 0) {
-      this.device.queue.writeBuffer(
-        this.buffer,
-        0,
-        this.cpuData.buffer,
-        0,
-        this.pendingCount * DAB_INSTANCE_SIZE
-      );
-    }
-
+  flush(): { buffer: GPUBuffer | null; count: number } {
     const count = this.pendingCount;
+    this.rotatePendingArray();
     this.pendingCount = 0;
     this.resetBoundingBox();
-
     return { buffer: this.buffer, count };
   }
 
@@ -126,8 +128,16 @@ export class InstanceBuffer {
    * Clear pending data without uploading
    */
   clear(): void {
+    this.rotatePendingArray();
     this.pendingCount = 0;
     this.resetBoundingBox();
+  }
+
+  private rotatePendingArray(): void {
+    const previous = this.retiredDabs;
+    this.retiredDabs = this.pendingDabs;
+    this.pendingDabs = previous;
+    this.pendingDabs.length = 0;
   }
 
   private resetBoundingBox(): void {
@@ -138,30 +148,12 @@ export class InstanceBuffer {
   }
 
   /**
-   * Get pending dab data for per-dab loop rendering
-   * Returns array of dab data without clearing the buffer
+   * Get pending dab data for compute dispatch without copying.
+   * Returned array remains stable across the immediately following flush()/clear().
    */
   getDabsData(): DabInstanceData[] {
-    const dabs: DabInstanceData[] = [];
-    for (let i = 0; i < this.pendingCount; i++) {
-      const offset = i * DAB_FLOATS_PER_INSTANCE;
-      dabs.push({
-        x: this.cpuData[offset + 0]!,
-        y: this.cpuData[offset + 1]!,
-        size: this.cpuData[offset + 2]!,
-        hardness: this.cpuData[offset + 3]!,
-        r: this.cpuData[offset + 4]!,
-        g: this.cpuData[offset + 5]!,
-        b: this.cpuData[offset + 6]!,
-        dabOpacity: this.cpuData[offset + 7]!,
-        flow: this.cpuData[offset + 8]!,
-        roundness: this.cpuData[offset + 9]!,
-        angleCos: this.cpuData[offset + 10]!,
-        angleSin: this.cpuData[offset + 11]!,
-      });
-    }
-
-    return dabs;
+    this.pendingDabs.length = this.pendingCount;
+    return this.pendingDabs;
   }
 
   /**
@@ -172,34 +164,26 @@ export class InstanceBuffer {
   }
 
   /**
-   * Get the GPU buffer (for binding)
+   * Lazily allocate legacy vertex buffer only if explicitly requested
    */
   get gpuBuffer(): GPUBuffer {
+    if (!this.buffer) {
+      this.buffer = this.device.createBuffer({
+        size: this.capacity * DAB_INSTANCE_SIZE,
+        usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
+      });
+    }
     return this.buffer;
-  }
-
-  /**
-   * Double the buffer capacity
-   */
-  private grow(): void {
-    const newCapacity = this.capacity * 2;
-    const newCpuData = new Float32Array(newCapacity * DAB_FLOATS_PER_INSTANCE);
-    newCpuData.set(this.cpuData);
-    this.cpuData = newCpuData;
-
-    this.buffer.destroy();
-    this.buffer = this.device.createBuffer({
-      size: newCapacity * DAB_INSTANCE_SIZE,
-      usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
-    });
-
-    this.capacity = newCapacity;
   }
 
   /**
    * Release GPU resources
    */
   destroy(): void {
-    this.buffer.destroy();
+    this.buffer?.destroy();
+    this.buffer = null;
+    this.pendingDabs.length = 0;
+    this.retiredDabs.length = 0;
+    this.pendingCount = 0;
   }
 }

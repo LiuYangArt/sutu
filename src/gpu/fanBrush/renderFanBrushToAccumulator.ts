@@ -15,6 +15,8 @@ interface FanAccumulatorHost {
   device: GPUDevice;
   pingPongBuffer: {
     source: GPUTexture;
+    textureWidth?: number;
+    textureHeight?: number;
     getClearTargets: () => readonly GPUTexture[];
   };
   beginStroke: () => void;
@@ -40,7 +42,9 @@ export function renderFanBrushToAccumulator(
     settings,
     host.width,
     host.height,
-    host.pingPongBuffer.getClearTargets()
+    host.pingPongBuffer.getClearTargets(),
+    host.pingPongBuffer.textureWidth,
+    host.pingPongBuffer.textureHeight
   );
   host.expandDirtyRectForRect(rect);
   host.requestPreviewUpdate(rect);

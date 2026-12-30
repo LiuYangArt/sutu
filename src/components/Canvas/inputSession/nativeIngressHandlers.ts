@@ -9,6 +9,7 @@ import { parseNativeTabletSample } from '../inputUtils';
 import { teardownSessionWithFinish } from './nativeTeardown';
 import type { ClassicGestureState } from './classicShiftSession';
 import type { QueuedPoint } from './types';
+import { waitForPendingSelectionMaskBeforeStroke } from './selectionMaskStrokeGate';
 
 type NativePointRecord = Parameters<typeof parseNativeTabletSample>[0] & {
   pointer_id: number;
@@ -419,6 +420,10 @@ export function bootstrapNativeStrokeFromIngress(params: NativeBootstrapParams):
   });
 
   void runStrokeBootstrap(async () => {
+    await waitForPendingSelectionMaskBeforeStroke();
+    if (strokeStateRef.current !== 'starting' || !isDrawingRef.current) {
+      return;
+    }
     await captureBeforeImage();
     await initializeBrushStroke();
   });

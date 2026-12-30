@@ -31,7 +31,8 @@ export interface SkysphereMeshData {
 }
 
 export interface SkysphereMeshPreviewRenderParams {
-  source: HTMLCanvasElement;
+  source?: HTMLCanvasElement | null;
+  sourceTexture?: GPUTexture | null;
   documentWidth: number;
   documentHeight: number;
   angles: SkyspherePreviewAngles;
@@ -173,6 +174,8 @@ export class SkysphereMeshPreviewRenderer {
   private sourceTexture: GPUTexture | null = null;
   private sourceTextureView: GPUTextureView | null = null;
   private bindGroup: GPUBindGroup | null = null;
+  private externalSourceTexture: GPUTexture | null = null;
+  private externalBindGroup: GPUBindGroup | null = null;
   private sourceWidth = 0;
   private sourceHeight = 0;
   private configuredWidth = 0;
@@ -277,22 +280,45 @@ export class SkysphereMeshPreviewRenderer {
       throw new Error('[SkysphereMeshPreviewRenderer] Cannot render after destroy');
     }
     if (params.documentWidth <= 0 || params.documentHeight <= 0) return;
-    if (params.source.width <= 0 || params.source.height <= 0) return;
 
-    const crop = resolveSourceCrop(params.source, params.documentWidth, params.documentHeight);
     this.configureCanvas(params.documentWidth, params.documentHeight);
-    this.ensureSourceTexture(crop.width, crop.height);
-    const sourceTexture = this.sourceTexture;
-    const bindGroup = this.bindGroup;
-    if (!sourceTexture || !bindGroup) {
-      throw new Error('[SkysphereMeshPreviewRenderer] Source texture was not initialized');
+    let activeBindGroup: GPUBindGroup | null = null;
+
+    if (params.sourceTexture) {
+      if (this.externalSourceTexture !== params.sourceTexture || !this.externalBindGroup) {
+        this.externalSourceTexture = params.sourceTexture;
+        this.externalBindGroup = this.device.createBindGroup({
+          label: 'Skysphere Preview External Source Bind Group',
+          layout: this.bindGroupLayout,
+          entries: [
+            { binding: 0, resource: { buffer: this.uniformBuffer } },
+            { binding: 1, resource: this.sampler },
+            { binding: 2, resource: params.sourceTexture.createView() },
+          ],
+        });
+      }
+      activeBindGroup = this.externalBindGroup;
+    } else {
+      const source = params.source;
+      if (!source || source.width <= 0 || source.height <= 0) return;
+      const crop = resolveSourceCrop(source, params.documentWidth, params.documentHeight);
+      this.ensureSourceTexture(crop.width, crop.height);
+      const sourceTexture = this.sourceTexture;
+      if (!sourceTexture || !this.bindGroup) {
+        throw new Error('[SkysphereMeshPreviewRenderer] Source texture was not initialized');
+      }
+
+      this.device.queue.copyExternalImageToTexture(
+        { source, origin: { x: crop.x, y: crop.y } },
+        { texture: sourceTexture },
+        { width: crop.width, height: crop.height }
+      );
+      activeBindGroup = this.bindGroup;
     }
 
-    this.device.queue.copyExternalImageToTexture(
-      { source: params.source, origin: { x: crop.x, y: crop.y } },
-      { texture: sourceTexture },
-      { width: crop.width, height: crop.height }
-    );
+    if (!activeBindGroup) {
+      throw new Error('[SkysphereMeshPreviewRenderer] Source bind group was not initialized');
+    }
     this.writeUniforms(params.angles, params.documentWidth / params.documentHeight);
 
     const encoder = this.device.createCommandEncoder({ label: 'Skysphere Preview Encoder' });
@@ -308,7 +334,7 @@ export class SkysphereMeshPreviewRenderer {
       ],
     });
     pass.setPipeline(this.pipeline);
-    pass.setBindGroup(0, bindGroup);
+    pass.setBindGroup(0, activeBindGroup);
     pass.setVertexBuffer(0, this.vertexBuffer);
     pass.setIndexBuffer(this.indexBuffer, 'uint32');
     pass.drawIndexed(this.indexCount);
@@ -326,6 +352,8 @@ export class SkysphereMeshPreviewRenderer {
     this.sourceTexture = null;
     this.sourceTextureView = null;
     this.bindGroup = null;
+    this.externalSourceTexture = null;
+    this.externalBindGroup = null;
   }
 
   private configureCanvas(documentWidth: number, documentHeight: number): void {

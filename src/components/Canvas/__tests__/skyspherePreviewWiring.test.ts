@@ -24,4 +24,11 @@ describe('skysphere preview wiring', () => {
     expect(skysphereMeshPreviewSource).not.toContain('CPU_FALLBACK_SOURCE_MAX_WIDTH');
     expect(skysphereMeshPreviewSource).not.toContain('CPU_FALLBACK_TARGET_MAX_WIDTH');
   });
+
+  it('decouples GPU skysphere preview from the 2D viewport swapchain via offscreen panorama texture', () => {
+    expect(canvasSurfaceSource).toContain('getGpuPanoramaTexture={getSkysphereGpuPanoramaTexture}');
+    expect(skysphereSurfaceSource).toContain('getGpuPanoramaTexture?.()');
+    expect(skysphereSurfaceSource).toContain('sourceTexture: panoramaTexture');
+    expect(skysphereMeshPreviewSource).toContain('if (params.sourceTexture)');
+  });
 });

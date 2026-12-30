@@ -13,8 +13,9 @@ import { logMoveSelectionPerfDiag } from '../moveSelectionPerfDiag';
 import type { CompositeRenderOptions } from './shared';
 import type { EyedropperSampleSize } from '@/stores/tool';
 import { readAverageColorFromContext } from '../colorSampling';
-import { getTilingPreviewDisplaySize, type TilingPreviewLayout } from '../tilingPreview';
+import type { TilingPreviewLayout } from '../tilingPreview';
 import { useCanvasTilingPreviewRuntime } from './useCanvasTilingPreviewRuntime';
+import { useCanvasGpuViewportSync } from './useCanvasGpuViewportSync';
 
 type TilingPreviewMode = 'normal' | 'force';
 
@@ -51,6 +52,7 @@ interface UseCanvasGpuDisplayAndExportHelpersParams {
   prevGpuDisplayActiveRef: MutableRefObject<boolean>;
   prevGpuDisplayLayerIdRef: MutableRefObject<string | null>;
   canvasRef: RefObject<HTMLCanvasElement | null>;
+  gpuCanvasRef: RefObject<HTMLCanvasElement | null>;
   tilingPreviewCanvasRef: RefObject<HTMLCanvasElement | null>;
   isDrawingRef: MutableRefObject<boolean>;
   tilingPreviewLoopRafRef: MutableRefObject<number | null>;
@@ -68,6 +70,13 @@ interface UseCanvasGpuDisplayAndExportHelpersParams {
   finalizeFloatingSelectionSession?: (reason?: string) => void;
   compositeAndRender: (options?: CompositeRenderOptions) => void;
   tilingPreviewLayout: TilingPreviewLayout;
+  containerRef: RefObject<HTMLDivElement | null>;
+  gpuAvailable: boolean;
+  offsetX: number;
+  offsetY: number;
+  displayScale: number;
+  devicePixelRatio: number;
+  spherePreviewEnabled: boolean;
 }
 
 export function useCanvasGpuDisplayAndExportHelpers({
@@ -87,6 +96,7 @@ export function useCanvasGpuDisplayAndExportHelpers({
   prevGpuDisplayActiveRef,
   prevGpuDisplayLayerIdRef,
   canvasRef,
+  gpuCanvasRef,
   tilingPreviewCanvasRef,
   isDrawingRef,
   tilingPreviewLoopRafRef,
@@ -104,7 +114,33 @@ export function useCanvasGpuDisplayAndExportHelpers({
   finalizeFloatingSelectionSession,
   compositeAndRender,
   tilingPreviewLayout,
+  containerRef,
+  gpuAvailable,
+  offsetX,
+  offsetY,
+  displayScale,
+  devicePixelRatio,
+  spherePreviewEnabled,
 }: UseCanvasGpuDisplayAndExportHelpersParams) {
+  const viewportMetrics = useCanvasGpuViewportSync({
+    containerRef,
+    gpuCanvasRef,
+    gpuRendererRef,
+    gpuAvailable,
+    gpuDisplayActive,
+    isDrawingRef,
+    width,
+    height,
+    offsetX,
+    offsetY,
+    displayScale,
+    devicePixelRatio,
+    spherePreviewEnabled,
+    compositeAndRender,
+  });
+  const getSkysphereGpuPanoramaTexture = useCallback((): GPUTexture | null => {
+    return gpuRendererRef.current?.getSkyspherePanoramaTexture() ?? null;
+  }, [gpuRendererRef]);
   const finalizeFloatingSelectionForExport = useCallback((): void => {
     if (!floatingEditSessionStore.hasActive()) return;
     logMoveSelectionPerfDiag('flatten-forced', { reason: 'export-readback' });
@@ -226,17 +262,6 @@ export function useCanvasGpuDisplayAndExportHelpers({
   const tilingPreviewActive = tilingEnabled && tilingPreviewEnabled;
   const gpuTilingPreviewDisplayActive =
     gpuDisplayActive && tilingPreviewActive && gpuTilingPreviewRuntimeSupported;
-  const tilingPreviewDisplaySize = getTilingPreviewDisplaySize({
-    width,
-    height,
-    layout: tilingPreviewLayout,
-  });
-  const gpuCanvasDisplayWidth = gpuTilingPreviewDisplayActive
-    ? tilingPreviewDisplaySize.width
-    : width;
-  const gpuCanvasDisplayHeight = gpuTilingPreviewDisplayActive
-    ? tilingPreviewDisplaySize.height
-    : height;
 
   useCanvasTilingPreviewRuntime({
     tilingPreviewActive,
@@ -296,8 +321,9 @@ export function useCanvasGpuDisplayAndExportHelpers({
     showGpuCanvas,
     tilingPreviewActive,
     gpuTilingPreviewDisplayActive,
-    gpuCanvasDisplayWidth,
-    gpuCanvasDisplayHeight,
+    viewportWidth: viewportMetrics.viewportWidth,
+    viewportHeight: viewportMetrics.viewportHeight,
+    getSkysphereGpuPanoramaTexture,
     exportGpuLayerImageData,
     exportGpuFlattenedImageData,
   };

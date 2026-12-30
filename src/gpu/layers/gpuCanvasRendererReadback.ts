@@ -6,12 +6,20 @@ import {
   normalizeExportChunkSize,
 } from './exportReadback';
 import { GpuLayerStore, type TileCoord, type TileRect } from './GpuLayerStore';
+import {
+  getDeviceReadbackStagingPool,
+  type GpuReadbackStagingPool,
+} from './gpuReadbackStagingPool';
 import type { GpuRenderableLayer } from '../types';
+
+const DEFAULT_READBACK_CHUNK_TILES = 4;
 
 type FlattenedTileSourceKind =
   | 'transparent'
   | 'layer'
   | 'below-cache'
+  | 'above-cache'
+  | 'composed-cache'
   | 'work-a'
   | 'work-b'
   | 'active-preview';
@@ -26,6 +34,10 @@ export interface ReadbackTarget {
   layerId: string;
   tiles: TileCoord[];
   targetCtx: CanvasRenderingContext2D;
+  chunkTileCount?: number;
+  shouldAbort?: () => boolean;
+  maxPutImageDataMsPerSlice?: number;
+  onTileWritten?: (coord: TileCoord) => void;
 }
 
 export interface ReadbackLayerExportParams {
@@ -46,10 +58,12 @@ export interface GpuCanvasRendererReadbackContext {
   height: number;
   tileSize: number;
   layerStore: GpuLayerStore;
+  stagingPool?: GpuReadbackStagingPool;
   transparentLayerTexture: GPUTexture;
   transparentLayerView: GPUTextureView;
   getTilesForRect: (rect: Rect) => TileCoord[];
   createTempTileTexture: () => GPUTexture;
+  ensureEvictedTilesResident?: (layerId: string, coords?: readonly TileCoord[]) => number;
   resolveLayerTileRef: (layerId: string, coord: TileCoord) => FlattenedTileSourceRef;
   blendLayerIntoCurrent: (args: {
     encoder: GPUCommandEncoder;
@@ -58,61 +72,125 @@ export interface GpuCanvasRendererReadbackContext {
     source: FlattenedTileSourceRef;
     tileRect: TileRect;
   }) => FlattenedTileSourceRef;
+  resetLayerBlendUniforms?: (requiredSlots?: number) => void;
+  flushLayerBlendUniforms?: () => void;
+}
+
+interface QueuedTileReadback {
+  coord: TileCoord;
+  rect: TileRect;
+  bytesPerRow: number;
+  buffer: GPUBuffer;
 }
 
 export async function readbackTilesToLayer(
   ctx: GpuCanvasRendererReadbackContext,
   params: ReadbackTarget
 ): Promise<void> {
-  const { layerId, tiles, targetCtx } = params;
+  const { layerId, tiles, targetCtx, shouldAbort, maxPutImageDataMsPerSlice, onTileWritten } =
+    params;
   if (tiles.length === 0) return;
 
-  await ctx.device.queue.onSubmittedWorkDone();
+  const chunkSize = Math.max(
+    1,
+    Math.min(4, Math.floor(params.chunkTileCount ?? DEFAULT_READBACK_CHUNK_TILES))
+  );
+  const stagingPool = ctx.stagingPool ?? getDeviceReadbackStagingPool(ctx.device);
+  const fullTileBufferBytes = computeReadbackBytesPerRow(ctx.tileSize) * ctx.tileSize;
+  let putImageDataMsUsed = 0;
+  let writtenCount = 0;
 
-  for (const coord of tiles) {
-    const tile = ctx.layerStore.getTile(layerId, coord);
-    if (!tile) continue;
+  for (let start = 0; start < tiles.length; start += chunkSize) {
+    if (shouldAbort?.()) {
+      return;
+    }
+    if (
+      maxPutImageDataMsPerSlice !== undefined &&
+      writtenCount > 0 &&
+      putImageDataMsUsed >= maxPutImageDataMsPerSlice
+    ) {
+      return;
+    }
 
-    const rect = ctx.layerStore.getTileRect(coord);
-    if (rect.width <= 0 || rect.height <= 0) continue;
-
-    const bytesPerRow = computeReadbackBytesPerRow(rect.width);
-    const bufferSize = bytesPerRow * rect.height;
-    const readbackBuffer = ctx.device.createBuffer({
-      label: 'Tile Readback',
-      size: bufferSize,
-      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
-    });
+    const chunkCoords = tiles.slice(start, start + chunkSize);
+    const queued: QueuedTileReadback[] = [];
+    const skippedCoords: TileCoord[] = [];
+    let encoder: GPUCommandEncoder | null = null;
 
     try {
-      const encoder = ctx.device.createCommandEncoder();
-      encoder.copyTextureToBuffer(
-        { texture: tile.texture, origin: { x: 0, y: 0 } },
-        { buffer: readbackBuffer, bytesPerRow },
-        [rect.width, rect.height]
-      );
+      for (const coord of chunkCoords) {
+        const tile = ctx.layerStore.getTile(layerId, coord);
+        if (!tile) {
+          skippedCoords.push(coord);
+          continue;
+        }
+        const rect = ctx.layerStore.getTileRect(coord);
+        if (rect.width <= 0 || rect.height <= 0) {
+          skippedCoords.push(coord);
+          continue;
+        }
+
+        const bytesPerRow = computeReadbackBytesPerRow(rect.width);
+        const bufferSize = Math.max(bytesPerRow * rect.height, fullTileBufferBytes);
+        const readbackBuffer = stagingPool.acquire(bufferSize, 'Tile Readback');
+        encoder ??= ctx.device.createCommandEncoder({ label: 'Batched Tile Readback' });
+        encoder.copyTextureToBuffer(
+          { texture: tile.texture, origin: { x: 0, y: 0 } },
+          { buffer: readbackBuffer, bytesPerRow },
+          [rect.width, rect.height]
+        );
+        queued.push({ coord, rect, bytesPerRow, buffer: readbackBuffer });
+      }
+
+      for (const coord of skippedCoords) {
+        ctx.layerStore.setTilePinned?.(layerId, coord, false);
+        onTileWritten?.(coord);
+      }
+
+      if (queued.length === 0 || !encoder) {
+        continue;
+      }
+
       ctx.device.queue.submit([encoder.finish()]);
+      await Promise.all(queued.map((entry) => entry.buffer.mapAsync(GPUMapMode.READ)));
 
-      await readbackBuffer.mapAsync(GPUMapMode.READ);
-      const mapped = new Uint8Array(readbackBuffer.getMappedRange());
-      const data = new Uint8ClampedArray(rect.width * rect.height * 4);
+      for (const entry of queued) {
+        if (shouldAbort?.()) {
+          return;
+        }
+        if (
+          maxPutImageDataMsPerSlice !== undefined &&
+          writtenCount > 0 &&
+          putImageDataMsUsed >= maxPutImageDataMsPerSlice
+        ) {
+          return;
+        }
 
-      for (let y = 0; y < rect.height; y += 1) {
-        const rowStart = y * bytesPerRow;
-        const dstStart = y * rect.width * 4;
-        data.set(mapped.subarray(rowStart, rowStart + rect.width * 4), dstStart);
+        const t0 = performance.now();
+        const { coord, rect, bytesPerRow, buffer } = entry;
+        const mapped = new Uint8Array(buffer.getMappedRange(0, bytesPerRow * rect.height));
+        const data = new Uint8ClampedArray(rect.width * rect.height * 4);
+        const rowBytes = rect.width * 4;
+
+        for (let y = 0; y < rect.height; y += 1) {
+          const rowStart = y * bytesPerRow;
+          data.set(mapped.subarray(rowStart, rowStart + rowBytes), y * rowBytes);
+        }
+
+        targetCtx.putImageData(
+          new ImageData(data, rect.width, rect.height),
+          rect.originX,
+          rect.originY
+        );
+        putImageDataMsUsed += performance.now() - t0;
+        writtenCount += 1;
+        ctx.layerStore.setTilePinned?.(layerId, coord, false);
+        onTileWritten?.(coord);
       }
-
-      targetCtx.putImageData(
-        new ImageData(data, rect.width, rect.height),
-        rect.originX,
-        rect.originY
-      );
     } finally {
-      if (readbackBuffer.mapState === 'mapped') {
-        readbackBuffer.unmap();
+      for (const entry of queued) {
+        stagingPool.release(entry.buffer);
       }
-      readbackBuffer.destroy();
     }
   }
 }
@@ -131,6 +209,7 @@ export async function readbackLayerExport(
   const { layerId, targetCtx } = params;
   const out = new Uint8ClampedArray(ctx.width * ctx.height * 4);
 
+  ctx.ensureEvictedTilesResident?.(layerId);
   const allocatedTiles = ctx.layerStore
     .listTiles(layerId)
     .map((tile) => tile.coord)
@@ -209,6 +288,7 @@ async function composeFlattenedTileTexture(
   }
 ): Promise<GPUTexture> {
   const { coord, tileRect, layers } = args;
+  ctx.resetLayerBlendUniforms?.(Math.max(1, layers.length));
   const encoder = ctx.device.createCommandEncoder();
 
   let current: FlattenedTileSourceRef = {
@@ -234,6 +314,7 @@ async function composeFlattenedTileTexture(
     ctx.tileSize,
     1,
   ]);
+  ctx.flushLayerBlendUniforms?.();
   ctx.device.queue.submit([encoder.finish()]);
   await ctx.device.queue.onSubmittedWorkDone();
   return copyTarget;

@@ -8,6 +8,7 @@ type SkyspherePreviewBackend = 'gpu' | 'fallback';
 interface SkyspherePreviewSurfaceProps {
   canvasRef: React.RefObject<HTMLCanvasElement>;
   gpuCanvasRef: React.RefObject<HTMLCanvasElement>;
+  getGpuPanoramaTexture?: () => GPUTexture | null;
   width: number;
   height: number;
   showGpuCanvas: boolean;
@@ -18,6 +19,7 @@ interface SkyspherePreviewSurfaceProps {
 export function SkyspherePreviewSurface({
   canvasRef,
   gpuCanvasRef,
+  getGpuPanoramaTexture,
   width,
   height,
   showGpuCanvas,
@@ -55,8 +57,13 @@ export function SkyspherePreviewSurface({
   );
 
   const drawPreview = useCallback(async () => {
-    const source = showGpuCanvas ? gpuCanvasRef.current : canvasRef.current;
-    if (!source) return;
+    const panoramaTexture = showGpuCanvas ? (getGpuPanoramaTexture?.() ?? null) : null;
+    // Never sample the 2D viewport-sized gpu-canvas as an equirectangular panorama;
+    // in GPU mode prefer the dedicated offscreen panorama texture and fall back to main-canvas.
+    const fallbackSource =
+      showGpuCanvas && !getGpuPanoramaTexture ? gpuCanvasRef.current : canvasRef.current;
+    const source = fallbackSource;
+    if (!panoramaTexture && !source) return;
 
     if (!gpuFailedRef.current) {
       const target = gpuPreviewCanvasRef.current;
@@ -73,7 +80,8 @@ export function SkyspherePreviewSurface({
           rendererRef.current = renderer;
         }
         renderer.render({
-          source,
+          source: panoramaTexture ? null : source,
+          sourceTexture: panoramaTexture,
           documentWidth: width,
           documentHeight: height,
           angles: anglesRef.current,
@@ -91,8 +99,18 @@ export function SkyspherePreviewSurface({
       }
     }
 
-    drawFallbackPreview(source);
-  }, [canvasRef, drawFallbackPreview, gpuCanvasRef, height, showGpuCanvas, width]);
+    if (source) {
+      drawFallbackPreview(source);
+    }
+  }, [
+    canvasRef,
+    drawFallbackPreview,
+    getGpuPanoramaTexture,
+    gpuCanvasRef,
+    height,
+    showGpuCanvas,
+    width,
+  ]);
 
   const requestAndDrawPreview = useCallback(() => {
     if (previewRefreshPendingRef.current) return;

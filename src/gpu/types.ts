@@ -60,6 +60,9 @@ export type RenderBackend = 'gpu' | 'canvas2d';
 export interface GpuScratchHandle {
   texture: GPUTexture;
   renderScale: number;
+  dirtyRect?: Rect | null;
+  updateRect?: Rect | null;
+  strokeSessionId?: number;
 }
 
 export type StrokeCompositeMode = 'paint' | 'erase';

@@ -3,6 +3,7 @@ import type { DocumentKind, Layer } from '@/stores/document';
 import type { SkysphereCamera } from '@/stores/viewport';
 import type { ToolType } from '@/stores/tool';
 import { LOCKED_NOISE_SETTINGS } from '@/stores/tool';
+import { useSelectionStore } from '@/stores/selection';
 import type { BrushRenderConfig } from '../useBrushRenderer';
 
 interface UseCanvasBrushConfigParams {
@@ -53,9 +54,6 @@ interface UseCanvasBrushConfigParams {
   skysphereCamera: SkysphereCamera;
   gpuDisplayActive: boolean;
   gpuSelectionPipelineV2Enabled: boolean;
-  hasSelection: boolean;
-  selectionMask: ImageData | null;
-  selectionMaskPending: boolean;
   displayScale: number;
 }
 
@@ -112,9 +110,6 @@ export function useCanvasBrushConfig({
   skysphereCamera,
   gpuDisplayActive,
   gpuSelectionPipelineV2Enabled,
-  hasSelection,
-  selectionMask,
-  selectionMaskPending,
   displayScale,
 }: UseCanvasBrushConfigParams): UseCanvasBrushConfigResult {
   const getBrushConfig = useCallback((): BrushRenderConfig => {
@@ -139,6 +134,8 @@ export function useCanvasBrushConfig({
             surfaceHeight: 0,
           }
         : undefined;
+
+    const liveSelection = useSelectionStore.getState();
 
     return {
       size: currentSize,
@@ -190,8 +187,8 @@ export function useCanvasBrushConfig({
       selectionHandledByGpu:
         gpuDisplayActive &&
         gpuSelectionPipelineV2Enabled &&
-        !selectionMaskPending &&
-        (!hasSelection || !!selectionMask),
+        !liveSelection.selectionMaskPending &&
+        (!liveSelection.hasSelection || !!liveSelection.selectionMask),
     };
   }, [
     currentSize,
@@ -242,9 +239,6 @@ export function useCanvasBrushConfig({
     skysphereCamera,
     gpuDisplayActive,
     gpuSelectionPipelineV2Enabled,
-    hasSelection,
-    selectionMask,
-    selectionMaskPending,
   ]);
 
   const splineLiveBrushSyncToken = useMemo(

@@ -19,10 +19,20 @@
   top: 0;
   left: 0;
   box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5);
+  z-index: 2;
+}
+
+.gpu-canvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
   z-index: 1;
 }
 
-.gpu-canvas,
 .tiling-preview-canvas,
 .main-canvas,
 .gradient-preview-canvas {
@@ -31,10 +41,6 @@
   left: 0;
   display: block;
   pointer-events: none;
-}
-
-.gpu-canvas {
-  z-index: 0;
 }
 
 .tiling-preview-canvas {
@@ -117,7 +123,6 @@
 }
 
 .canvas-viewport--sphere-preview .main-canvas,
-.canvas-viewport--sphere-preview .gpu-canvas,
 .canvas-viewport--sphere-preview .tiling-preview-canvas,
 .canvas-viewport--sphere-preview .gradient-preview-canvas {
   visibility: hidden;

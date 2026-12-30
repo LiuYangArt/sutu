@@ -14,6 +14,7 @@ import type { InputBufferResetOptions } from './inputSession/createInputBufferRe
 import type { SyntheticStrokePoint } from './splineStroke/types';
 import type { FanBrushPoint, FanBrushRenderSettings } from '@/gpu/fanBrush/fanBrushGeometry';
 import { useFanBrushStrokeRuntime } from './fanBrush/useFanBrushStrokeRuntime';
+import { useDebouncedStrokeThumbnail } from './strokeProcessor/useDebouncedStrokeThumbnail';
 import { FAN_BRUSH_TEXTURES, type FanBrushTextureDefinition } from '@/stores/fanBrushTextures';
 import { useFanBrushStore } from '@/stores/fanBrush';
 import { drawStrokeDebugRects, type StrokeDebugRect } from './strokeDebugRects';
@@ -208,6 +209,14 @@ export function useStrokeProcessor({
   const lastSessionLaneMetaRef = useRef<SessionLaneMeta>(DEFAULT_SESSION_LANE_META);
   const buildupAccMsRef = useRef(0);
   const rafPrevTimeRef = useRef<number | null>(null);
+  const mainCanvasOverlayDirtyRef = useRef(true);
+  useEffect(() => {
+    mainCanvasOverlayDirtyRef.current = true;
+  }, [useGpuDisplay, width, height]);
+  const { scheduleStrokeEndThumbnailUpdate } = useDebouncedStrokeThumbnail({
+    isDrawingRef,
+    updateThumbnail,
+  });
   const rememberSessionLaneMeta = useCallback(
     (input: {
       sessionOwner?: 'dom_seeded' | 'native_fallback';
@@ -256,14 +265,19 @@ export function useStrokeProcessor({
       const canvas = canvasRef.current;
       const ctx = canvas?.getContext('2d');
       if (!canvas || !ctx) return;
+      const debugRects = window.__gpuBrushDebugRects ? getDebugRects() : null;
+      const hasDebugRects = Boolean(debugRects && debugRects.length > 0);
+      const hasGuideLine = Boolean(getShiftLineGuide());
+      const needsOverlay = hasDebugRects || hasGuideLine;
+      if (!needsOverlay && !mainCanvasOverlayDirtyRef.current) return;
       ctx.clearRect(0, 0, width, height);
-      if (window.__gpuBrushDebugRects) {
-        const rects = getDebugRects();
-        if (rects && rects.length > 0) {
-          drawStrokeDebugRects(ctx, rects);
-        }
+      if (hasDebugRects && debugRects) {
+        drawStrokeDebugRects(ctx, debugRects);
       }
-      renderGuideLine(ctx);
+      if (hasGuideLine) {
+        renderGuideLine(ctx);
+      }
+      mainCanvasOverlayDirtyRef.current = needsOverlay;
       return;
     }
     const canvas = canvasRef.current;
@@ -292,6 +306,7 @@ export function useStrokeProcessor({
       }
     }
     renderGuideLine(ctx);
+    mainCanvasOverlayDirtyRef.current = true;
   }, [
     useGpuDisplay,
     renderGpuFrame,
@@ -302,6 +317,7 @@ export function useStrokeProcessor({
     getPreviewOpacity,
     getPreviewCompositeMode,
     getDebugRects,
+    getShiftLineGuide,
     activeLayerId,
     renderGuideLine,
     canvasRef,
@@ -670,7 +686,7 @@ export function useStrokeProcessor({
       saveStrokeToHistory();
       if (activeLayerId) {
         useFileStore.getState().invalidateWebDraftLayerExportCache(activeLayerId);
-        updateThumbnail(activeLayerId);
+        scheduleStrokeEndThumbnailUpdate(activeLayerId);
       }
     } else {
       discardCapturedStrokeHistory();
@@ -689,7 +705,7 @@ export function useStrokeProcessor({
     saveStrokeToHistory,
     discardCapturedStrokeHistory,
     activeLayerId,
-    updateThumbnail,
+    scheduleStrokeEndThumbnailUpdate,
     getLastDabPosition,
     getLastDabSample,
     isStrokeActive,

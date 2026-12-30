@@ -1,5 +1,5 @@
 import { markLayerContentChanged } from '@/stores/canvasContentActivity';
-import { useCallback, useEffect, type MutableRefObject, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, type MutableRefObject, type RefObject } from 'react';
 import { createHistoryEntryId, useHistoryStore } from '@/stores/history';
 import { floatingEditSessionStore } from '../floatingEdit/public';
 import { useDocumentStore, type Layer } from '@/stores/document';
@@ -20,16 +20,16 @@ import {
   logMoveSelectionPerfDiag,
   logMoveSelectionPerfPhaseEnd,
 } from '../moveTool/moveSelectionPerfTracking';
-import { getTilingPreviewDisplaySize } from '../tilingPreview';
 import { buildIdleMoveTransformPreview } from './gpuIdleTransformPreview';
+import { selectionBoundsToRect, syncSelectionMaskSnapshotToGpu } from './useCanvasGpuSelectionSync';
 import {
   type CompositeClipRect,
   type CompositeRenderOptions,
   GPU_TILE_SIZE,
-  parseTrackedTileCoordKeys,
   resolveTileCoordsForRectWithFallback,
   tileCoordKey,
 } from './shared';
+import { GpuBackgroundSyncController } from './gpuBackgroundSyncScheduler';
 
 interface NormalizedCompositeRegion {
   x: number;
@@ -92,7 +92,6 @@ interface UseCanvasGpuSyncRuntimeParams {
   isDrawingRef: MutableRefObject<boolean>;
   tilingPreviewStrokeEndOnlyRef: MutableRefObject<boolean>;
   canvasRef: RefObject<HTMLCanvasElement | null>;
-  gpuCanvasRef: RefObject<HTMLCanvasElement | null>;
   layerRendererRef: RefObject<LayerRenderer | null>;
   gpuRendererRef: RefObject<GpuCanvasRenderer | null>;
   gpuCommitCoordinatorRef: RefObject<GpuStrokeCommitCoordinator | null>;
@@ -126,7 +125,6 @@ export function useCanvasGpuSyncRuntime({
   isDrawingRef,
   tilingPreviewStrokeEndOnlyRef,
   canvasRef,
-  gpuCanvasRef,
   layerRendererRef,
   gpuRendererRef,
   gpuCommitCoordinatorRef,
@@ -143,12 +141,31 @@ export function useCanvasGpuSyncRuntime({
     needsRenderRef.current = true;
   }, [needsRenderRef]);
 
+  const backgroundSyncControllerRef = useRef<GpuBackgroundSyncController | null>(null);
+  if (!backgroundSyncControllerRef.current) {
+    backgroundSyncControllerRef.current = new GpuBackgroundSyncController({
+      pendingGpuCpuSyncTilesRef,
+      pendingGpuCpuSyncLayerRef,
+      pendingGpuCpuSyncRafRef,
+      isDrawingRef,
+      layerRendererRef,
+      gpuRendererRef,
+    });
+  }
+
   useEffect(() => {
+    const liveIds = new Set(layers.map((layer) => layer.id));
+    for (const trackedLayerId of Array.from(layerRevisionMapRef.current.keys())) {
+      if (!liveIds.has(trackedLayerId)) {
+        pendingGpuCpuSyncTilesRef.current.delete(trackedLayerId);
+        gpuRendererRef.current?.removeLayer(trackedLayerId);
+      }
+    }
     layerRevisionMapRef.current = reconcileLayerRevisionMap(
       layerRevisionMapRef.current,
       layers.map((layer) => layer.id)
     );
-  }, [layerRevisionMapRef, layers]);
+  }, [gpuRendererRef, layerRevisionMapRef, layers, pendingGpuCpuSyncTilesRef]);
 
   const markLayerDirty = useCallback(
     (dirtyLayerIds?: string | string[]) => {
@@ -207,8 +224,9 @@ export function useCanvasGpuSyncRuntime({
       for (const tile of tiles) {
         layerTiles.add(tileCoordKey(tile.x, tile.y));
       }
+      gpuRendererRef.current?.setLayerTilesPinned(layerId, tiles, true);
     },
-    [pendingGpuCpuSyncTilesRef]
+    [gpuRendererRef, pendingGpuCpuSyncTilesRef]
   );
 
   const hasPendingGpuCpuSyncTiles = useCallback(
@@ -218,58 +236,18 @@ export function useCanvasGpuSyncRuntime({
 
   const syncGpuLayerTilesToCpu = useCallback(
     async (layerId: string, tiles: Array<{ x: number; y: number }>): Promise<boolean> => {
-      if (tiles.length === 0) return false;
-      const gpuRenderer = gpuRendererRef.current;
-      const renderer = layerRendererRef.current;
-      if (!gpuRenderer || !renderer) return false;
-      const layer = renderer.getLayer(layerId);
-      if (!layer) return false;
-      try {
-        await gpuRenderer.readbackTilesToLayer({
-          layerId,
-          tiles,
-          targetCtx: layer.ctx,
-        });
-        const trackedTileKeys = pendingGpuCpuSyncTilesRef.current.get(layerId);
-        if (trackedTileKeys) {
-          for (const tile of tiles) {
-            trackedTileKeys.delete(tileCoordKey(tile.x, tile.y));
-          }
-          if (trackedTileKeys.size === 0) {
-            pendingGpuCpuSyncTilesRef.current.delete(layerId);
-          }
-        }
-        return true;
-      } catch (error) {
-        console.warn('[NoReadback] Failed to sync GPU tiles to CPU layer', { layerId, error });
-        return false;
-      }
+      return (
+        backgroundSyncControllerRef.current?.syncLayerTilesToCpu(layerId, tiles, {
+          cooperative: false,
+        }) ?? false
+      );
     },
-    [gpuRendererRef, layerRendererRef, pendingGpuCpuSyncTilesRef]
+    []
   );
 
-  const syncGpuLayerToCpu = useCallback(
-    async (layerId: string): Promise<boolean> => {
-      const floatingSession = floatingEditSessionStore.peek();
-      if (floatingSession?.ownerTool === 'move' && floatingSession.layerId === layerId) {
-        return false;
-      }
-      const gpuRenderer = gpuRendererRef.current;
-      const renderer = layerRendererRef.current;
-      if (!gpuRenderer || !renderer) return false;
-      const layer = renderer.getLayer(layerId);
-      if (!layer) return false;
-      const trackedTileKeys = pendingGpuCpuSyncTilesRef.current.get(layerId);
-      if (!trackedTileKeys || trackedTileKeys.size === 0) return false;
-      const tiles = parseTrackedTileCoordKeys(trackedTileKeys);
-      if (tiles.length === 0) {
-        pendingGpuCpuSyncTilesRef.current.delete(layerId);
-        return false;
-      }
-      return syncGpuLayerTilesToCpu(layerId, tiles);
-    },
-    [gpuRendererRef, layerRendererRef, pendingGpuCpuSyncTilesRef, syncGpuLayerTilesToCpu]
-  );
+  const syncGpuLayerToCpu = useCallback(async (layerId: string): Promise<boolean> => {
+    return backgroundSyncControllerRef.current?.syncLayerToCpuForced(layerId) ?? false;
+  }, []);
 
   const syncAllPendingGpuLayersToCpu = useCallback(async (): Promise<number> => {
     if (syncPendingGpuCpuPromiseRef.current) {
@@ -294,49 +272,16 @@ export function useCanvasGpuSyncRuntime({
     return pending;
   }, [pendingGpuCpuSyncTilesRef, syncPendingGpuCpuPromiseRef, syncGpuLayerToCpu]);
 
-  const schedulePendingGpuCpuSync = useCallback(
-    (layerId: string) => {
-      pendingGpuCpuSyncLayerRef.current = layerId;
-      if (pendingGpuCpuSyncRafRef.current !== null) return;
-      const run = async () => {
-        pendingGpuCpuSyncRafRef.current = null;
-        const targetLayerId = pendingGpuCpuSyncLayerRef.current;
-        if (!targetLayerId) return;
-        if (isDrawingRef.current) {
-          pendingGpuCpuSyncRafRef.current = requestAnimationFrame(() => {
-            void run();
-          });
-          return;
-        }
-        await syncGpuLayerToCpu(targetLayerId);
-        const stillPending = pendingGpuCpuSyncTilesRef.current.get(targetLayerId);
-        if (stillPending && stillPending.size > 0) {
-          pendingGpuCpuSyncRafRef.current = requestAnimationFrame(() => {
-            void run();
-          });
-        }
-      };
-      pendingGpuCpuSyncRafRef.current = requestAnimationFrame(() => {
-        void run();
-      });
-    },
-    [
-      isDrawingRef,
-      pendingGpuCpuSyncLayerRef,
-      pendingGpuCpuSyncRafRef,
-      pendingGpuCpuSyncTilesRef,
-      syncGpuLayerToCpu,
-    ]
-  );
+  const schedulePendingGpuCpuSync = useCallback((layerId: string) => {
+    backgroundSyncControllerRef.current?.schedule(layerId);
+  }, []);
 
   useEffect(() => {
+    const controller = backgroundSyncControllerRef.current;
     return () => {
-      if (pendingGpuCpuSyncRafRef.current !== null) {
-        cancelAnimationFrame(pendingGpuCpuSyncRafRef.current);
-        pendingGpuCpuSyncRafRef.current = null;
-      }
+      controller?.dispose();
     };
-  }, [pendingGpuCpuSyncRafRef]);
+  }, []);
 
   const getGpuBrushNoReadbackPilot = useCallback((): boolean => {
     return gpuCommitCoordinatorRef.current?.getReadbackMode() === 'disabled';
@@ -394,30 +339,8 @@ export function useCanvasGpuSyncRuntime({
         const { width: docWidth, height: docHeight } = useDocumentStore.getState();
         if (canvas.width !== docWidth) canvas.width = docWidth;
         if (canvas.height !== docHeight) canvas.height = docHeight;
-        const gpuTilingPreviewDisplayActive =
-          gpuDisplayActive &&
-          tilingEnabled &&
-          tilingPreviewEnabled &&
-          gpuTilingPreviewRuntimeSupported;
         const documentKind = useDocumentStore.getState().metadata.documentKind;
         const tilingPreviewLayout = documentKind === 'skysphere' ? 'panoramaX' : 'tileXY';
-        const tilingPreviewDisplaySize = getTilingPreviewDisplaySize({
-          width: docWidth,
-          height: docHeight,
-          layout: tilingPreviewLayout,
-        });
-        const gpuCanvasTargetWidth = gpuTilingPreviewDisplayActive
-          ? tilingPreviewDisplaySize.width
-          : docWidth;
-        const gpuCanvasTargetHeight = gpuTilingPreviewDisplayActive
-          ? tilingPreviewDisplaySize.height
-          : docHeight;
-        const gpuCanvas = gpuCanvasRef.current;
-        if (gpuCanvas) {
-          if (gpuCanvas.width !== gpuCanvasTargetWidth) gpuCanvas.width = gpuCanvasTargetWidth;
-          if (gpuCanvas.height !== gpuCanvasTargetHeight) gpuCanvas.height = gpuCanvasTargetHeight;
-        }
-        gpuRendererRef.current?.setPresentationSize(gpuCanvasTargetWidth, gpuCanvasTargetHeight);
         const clipRect = options?.clipRect ?? null;
         const movePreview = options?.movePreview ?? null;
         const normalizedRegion = normalizeCompositeRegion(clipRect, docWidth, docHeight);
@@ -551,7 +474,11 @@ export function useCanvasGpuSyncRuntime({
             }
             pendingMovePreviewRestoreRef.current = null;
             if (idleMoveTransformPreview && floatingSession?.ownerTool === 'move') {
-              gpuRenderer.setSelectionMask(floatingSession.mask);
+              syncSelectionMaskSnapshotToGpu(
+                gpuRenderer,
+                floatingSession.mask,
+                selectionBoundsToRect(floatingSession.sourceBounds)
+              );
             }
             gpuRenderer.renderLayerStackFrameWithTransformPreview({
               layers: visibleGpuLayers,
@@ -705,17 +632,13 @@ export function useCanvasGpuSyncRuntime({
       getGpuRenderScale,
       getVisibleGpuRenderableLayers,
       gpuCanvasClearedForCpuRef,
-      gpuCanvasRef,
       gpuDisplayActive,
       gpuRendererRef,
       hasPendingGpuCpuSyncTiles,
-      gpuTilingPreviewRuntimeSupported,
       layerRendererRef,
       pendingMovePreviewRestoreRef,
       requestTilingPreviewRefreshRef,
       resolveGpuTilingPreviewEnabled,
-      tilingEnabled,
-      tilingPreviewEnabled,
     ]
   );
 

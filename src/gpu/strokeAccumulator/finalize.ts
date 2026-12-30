@@ -36,14 +36,17 @@ export async function prepareStrokeAccumulatorEnd(args: {
   }
 
   args.flush();
-  await args.waitForSubmittedWork();
+  const previewReadbackEnabled = args.isPreviewReadbackEnabled();
+  if (previewReadbackEnabled) {
+    await args.waitForSubmittedWork();
+  }
 
   const currentPreviewPromise = args.getCurrentPreviewPromise();
   if (currentPreviewPromise) {
     await currentPreviewPromise;
   }
 
-  if (args.isPreviewReadbackEnabled()) {
+  if (previewReadbackEnabled) {
     await args.updatePreview();
   }
 }

@@ -16,6 +16,11 @@ import type {
 } from '../useLayerOperations';
 import { trackCanvasDirtyTiles } from '@/stores/canvasDirtyTiles';
 import { GPU_TILE_SIZE } from './shared';
+import {
+  selectionBoundsToRect,
+  syncSelectionMaskSnapshotToGpu,
+  syncStoreSelectionMaskToGpu,
+} from './useCanvasGpuSelectionSync';
 
 interface CapturedStrokeHistoryMeta {
   layerId: string;
@@ -119,7 +124,13 @@ export function useCanvasGpuFillAndGradientCommit({
       };
       try {
         // Ensure this commit uses the exact selection snapshot passed from commit workflow.
-        gpuRenderer.setSelectionMask(params.selectionMask);
+        syncSelectionMaskSnapshotToGpu(
+          gpuRenderer,
+          params.selectionMask,
+          selectionState.selectionMask === params.selectionMask
+            ? selectionBoundsToRect(selectionState.bounds)
+            : params.dirtyRect
+        );
         const visibleGpuLayers = getVisibleGpuRenderableLayers();
         for (const visibleLayer of visibleGpuLayers) {
           const sourceLayer = renderer.getLayer(visibleLayer.id);
@@ -171,6 +182,7 @@ export function useCanvasGpuFillAndGradientCommit({
         });
       } finally {
         finalizeHistory();
+        syncStoreSelectionMaskToGpu(gpuRenderer);
       }
     },
     [
@@ -215,6 +227,7 @@ export function useCanvasGpuFillAndGradientCommit({
         }
       };
       try {
+        syncStoreSelectionMaskToGpu(gpuRenderer);
         const visibleGpuLayers = getVisibleGpuRenderableLayers();
         for (const visibleLayer of visibleGpuLayers) {
           const sourceLayer = renderer.getLayer(visibleLayer.id);

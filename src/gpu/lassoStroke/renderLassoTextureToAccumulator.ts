@@ -55,7 +55,9 @@ export function renderLassoTextureToAccumulator(
     settings,
     host.width,
     host.height,
-    randomOffset
+    randomOffset,
+    host.pingPongBuffer.textureWidth,
+    host.pingPongBuffer.textureHeight
   );
   const previewBounds = clipPipeline
     ? clipPipeline.render(

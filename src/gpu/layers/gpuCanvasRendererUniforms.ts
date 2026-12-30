@@ -1,5 +1,6 @@
 import type { GradientRampLutUpdateInput } from './GradientRampLut';
 import type { TileRect } from './GpuLayerStore';
+import { deferGpuResourceDestroy } from '../utils/deferGpuResourceDestroy';
 import { TRANSPARENT_BACKDROP_EPS } from '@/utils/layerBlendMath';
 import type {
   GpuGradientRenderParams,
@@ -115,6 +116,68 @@ export function createRendererUniformBuffer(args: {
   });
 }
 
+export function ensureRendererUniformBufferCapacity(args: {
+  device: GPUDevice;
+  label: string;
+  stride: number;
+  currentSlots: number;
+  requiredSlots: number;
+  currentBuffer: GPUBuffer;
+}): { buffer: GPUBuffer; slots: number } | null {
+  if (args.requiredSlots <= args.currentSlots) return null;
+  let nextSlots = args.currentSlots;
+  while (nextSlots < args.requiredSlots) {
+    nextSlots *= 2;
+  }
+  deferGpuResourceDestroy(args.device, args.currentBuffer);
+  return {
+    slots: nextSlots,
+    buffer: createRendererUniformBuffer({
+      device: args.device,
+      label: args.label,
+      stride: args.stride,
+      slots: nextSlots,
+    }),
+  };
+}
+
+export function packTileCompositeUniform(
+  view: DataView,
+  byteOffset: number,
+  data: TileCompositeUniformWriteArgs
+): void {
+  view.setUint32(byteOffset, data.canvasWidth, true);
+  view.setUint32(byteOffset + 4, data.canvasHeight, true);
+  view.setUint32(byteOffset + 8, data.tileOriginX, true);
+  view.setUint32(byteOffset + 12, data.tileOriginY, true);
+  view.setUint32(byteOffset + 16, data.positionOriginX, true);
+  view.setUint32(byteOffset + 20, data.positionOriginY, true);
+  view.setFloat32(byteOffset + 24, data.strokeOpacity, true);
+  view.setUint32(byteOffset + 28, toUintFlag(data.applyDither), true);
+  view.setFloat32(byteOffset + 32, data.ditherStrength, true);
+  view.setFloat32(byteOffset + 36, data.renderScale, true);
+  view.setUint32(byteOffset + 40, toUintFlag(data.compositeMode === 'erase'), true);
+}
+
+export function packLayerBlendUniform(
+  view: DataView,
+  byteOffset: number,
+  args: {
+    tileRect: TileRect;
+    layerOpacity: number;
+    blendMode: number;
+  }
+): void {
+  view.setUint32(byteOffset, args.blendMode, true);
+  view.setFloat32(byteOffset + 4, args.layerOpacity, true);
+  view.setFloat32(byteOffset + 8, TRANSPARENT_BACKDROP_EPS, true);
+  view.setUint32(byteOffset + 12, 0, true);
+  view.setUint32(byteOffset + 16, args.tileRect.originX >>> 0, true);
+  view.setUint32(byteOffset + 20, args.tileRect.originY >>> 0, true);
+  view.setUint32(byteOffset + 24, 0, true);
+  view.setUint32(byteOffset + 28, 0, true);
+}
+
 export function writeTileCompositeUniform(args: {
   device: GPUDevice;
   buffer: GPUBuffer;
@@ -126,17 +189,7 @@ export function writeTileCompositeUniform(args: {
   const { device, buffer, uniformData, uniformStride, index, data } = args;
   const offset = index * uniformStride;
   const view = new DataView(uniformData);
-  view.setUint32(0, data.canvasWidth, true);
-  view.setUint32(4, data.canvasHeight, true);
-  view.setUint32(8, data.tileOriginX, true);
-  view.setUint32(12, data.tileOriginY, true);
-  view.setUint32(16, data.positionOriginX, true);
-  view.setUint32(20, data.positionOriginY, true);
-  view.setFloat32(24, data.strokeOpacity, true);
-  view.setUint32(28, toUintFlag(data.applyDither), true);
-  view.setFloat32(32, data.ditherStrength, true);
-  view.setFloat32(36, data.renderScale, true);
-  view.setUint32(40, toUintFlag(data.compositeMode === 'erase'), true);
+  packTileCompositeUniform(view, 0, data);
   device.queue.writeBuffer(buffer, offset, uniformData);
   return offset;
 }
@@ -153,14 +206,7 @@ export function writeLayerBlendUniform(args: {
   const { device, buffer, offset, tileRect, layerOpacity, blendMode, uniformBytes } = args;
   const blendData = new ArrayBuffer(uniformBytes);
   const blendView = new DataView(blendData);
-  blendView.setUint32(0, blendMode, true);
-  blendView.setFloat32(4, layerOpacity, true);
-  blendView.setFloat32(8, TRANSPARENT_BACKDROP_EPS, true);
-  blendView.setUint32(12, 0, true);
-  blendView.setUint32(16, tileRect.originX >>> 0, true);
-  blendView.setUint32(20, tileRect.originY >>> 0, true);
-  blendView.setUint32(24, 0, true);
-  blendView.setUint32(28, 0, true);
+  packLayerBlendUniform(blendView, 0, { tileRect, layerOpacity, blendMode });
   device.queue.writeBuffer(buffer, offset, blendData);
 }
 

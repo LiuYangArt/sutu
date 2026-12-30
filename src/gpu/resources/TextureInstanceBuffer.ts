@@ -5,18 +5,10 @@
  * Layout: 48 bytes per instance (12 floats)
  */
 
-import {
-  TEXTURE_DAB_INSTANCE_SIZE,
-  TEXTURE_DAB_FLOATS_PER_INSTANCE,
-  INITIAL_INSTANCE_CAPACITY,
-  type TextureDabInstanceData,
-} from '../types';
+import { INITIAL_INSTANCE_CAPACITY, type TextureDabInstanceData } from '../types';
 
 export class TextureInstanceBuffer {
-  private device: GPUDevice;
-  private buffer: GPUBuffer;
   private capacity: number;
-  private data: Float32Array;
   private _count: number = 0;
 
   // Bounding box for scissor optimization
@@ -25,19 +17,13 @@ export class TextureInstanceBuffer {
   private maxX: number = -Infinity;
   private maxY: number = -Infinity;
 
-  // Pending dabs for batch processing
+  // Double-buffered dab arrays avoid per-flush spread copies and GC churn
+  // while keeping getDabsData() valid across the immediately following flush()/clear().
   private pendingDabs: TextureDabInstanceData[] = [];
+  private retiredDabs: TextureDabInstanceData[] = [];
 
-  constructor(device: GPUDevice) {
-    this.device = device;
+  constructor(_device?: GPUDevice) {
     this.capacity = INITIAL_INSTANCE_CAPACITY;
-    this.data = new Float32Array(this.capacity * TEXTURE_DAB_FLOATS_PER_INSTANCE);
-
-    this.buffer = device.createBuffer({
-      label: 'Texture Instance Buffer',
-      size: this.capacity * TEXTURE_DAB_INSTANCE_SIZE,
-      usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
-    });
   }
 
   /**
@@ -51,44 +37,25 @@ export class TextureInstanceBuffer {
    * Push a new dab instance
    */
   push(dab: TextureDabInstanceData): void {
-    // Grow buffer if needed
     if (this._count >= this.capacity) {
-      this.grow();
+      this.capacity *= 2;
     }
 
-    // Write to data array
-    const offset = this._count * TEXTURE_DAB_FLOATS_PER_INSTANCE;
-    this.data[offset] = dab.x;
-    this.data[offset + 1] = dab.y;
-    this.data[offset + 2] = dab.size;
-    this.data[offset + 3] = dab.roundness;
-    this.data[offset + 4] = dab.angle;
-    this.data[offset + 5] = dab.r;
-    this.data[offset + 6] = dab.g;
-    this.data[offset + 7] = dab.b;
-    this.data[offset + 8] = dab.dabOpacity;
-    this.data[offset + 9] = dab.flow;
-    this.data[offset + 10] = dab.texWidth;
-    this.data[offset + 11] = dab.texHeight;
-
-    // Update bounding box (approximate based on size)
     const halfSize = dab.size / 2;
     this.minX = Math.min(this.minX, dab.x - halfSize);
     this.minY = Math.min(this.minY, dab.y - halfSize);
     this.maxX = Math.max(this.maxX, dab.x + halfSize);
     this.maxY = Math.max(this.maxY, dab.y + halfSize);
 
-    // Store for batch processing
     this.pendingDabs.push(dab);
-
     this._count++;
   }
 
   /**
-   * Get pending dabs data for per-dab rendering
+   * Get pending dabs data for compute dispatch without copying
    */
   getDabsData(): TextureDabInstanceData[] {
-    return [...this.pendingDabs];
+    return this.pendingDabs;
   }
 
   /**
@@ -107,66 +74,44 @@ export class TextureInstanceBuffer {
   }
 
   /**
-   * Flush data to GPU and return buffer for rendering
+   * Reset pending batch without redundant writes to the legacy vertex GPUBuffer.
    */
-  flush(): { buffer: GPUBuffer; count: number } {
-    if (this._count === 0) {
-      return { buffer: this.buffer, count: 0 };
-    }
-
-    // Upload data to GPU
-    const uploadSize = this._count * TEXTURE_DAB_INSTANCE_SIZE;
-    this.device.queue.writeBuffer(this.buffer, 0, this.data.buffer, 0, uploadSize);
-
+  flush(): { buffer: GPUBuffer | null; count: number } {
     const count = this._count;
-
-    // Reset for next batch
+    this.rotatePendingArray();
     this._count = 0;
-    this.pendingDabs = [];
     this.minX = Infinity;
     this.minY = Infinity;
     this.maxX = -Infinity;
     this.maxY = -Infinity;
-
-    return { buffer: this.buffer, count };
+    return { buffer: null, count };
   }
 
   /**
    * Clear the buffer
    */
   clear(): void {
+    this.rotatePendingArray();
     this._count = 0;
-    this.pendingDabs = [];
     this.minX = Infinity;
     this.minY = Infinity;
     this.maxX = -Infinity;
     this.maxY = -Infinity;
   }
 
-  /**
-   * Grow buffer capacity
-   */
-  private grow(): void {
-    const newCapacity = this.capacity * 2;
-    const newData = new Float32Array(newCapacity * TEXTURE_DAB_FLOATS_PER_INSTANCE);
-    newData.set(this.data);
-    this.data = newData;
-
-    // Destroy old buffer and create new one
-    this.buffer.destroy();
-    this.buffer = this.device.createBuffer({
-      label: 'Texture Instance Buffer',
-      size: newCapacity * TEXTURE_DAB_INSTANCE_SIZE,
-      usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
-    });
-
-    this.capacity = newCapacity;
+  private rotatePendingArray(): void {
+    const previous = this.retiredDabs;
+    this.retiredDabs = this.pendingDabs;
+    this.pendingDabs = previous;
+    this.pendingDabs.length = 0;
   }
 
   /**
-   * Release GPU resources
+   * Release resources
    */
   destroy(): void {
-    this.buffer.destroy();
+    this.pendingDabs.length = 0;
+    this.retiredDabs.length = 0;
+    this._count = 0;
   }
 }

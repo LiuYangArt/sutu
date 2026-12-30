@@ -46,8 +46,8 @@ interface PickRendererInternals extends PickReadbackLayoutSource {
   height: number;
   tileSize: number;
   layerFormat: GPUTextureFormat;
-  layerBlendUniformWriteIndex: number;
-  ensureLayerBlendUniformCapacity: (requiredSlots: number) => void;
+  resetLayerBlendUniformBatch: (requiredSlots?: number) => void;
+  flushLayerBlendUniformBatch: () => void;
   createCompositeContext: () => GpuCanvasRendererCompositeContext;
   createTileRenderTexture: (label: string) => GPUTexture;
 }
@@ -112,8 +112,7 @@ export async function samplePixelColorWithGpuPick(
     const readbackLayout = buildReadbackLayout(renderer, sampleRect);
     if (readbackLayout.plans.length === 0) return null;
 
-    renderer.layerBlendUniformWriteIndex = 0;
-    renderer.ensureLayerBlendUniformCapacity(
+    renderer.resetLayerBlendUniformBatch(
       readbackLayout.plans.length * Math.max(1, visibleLayers.length)
     );
 
@@ -141,6 +140,7 @@ export async function samplePixelColorWithGpuPick(
       );
     }
 
+    renderer.flushLayerBlendUniformBatch();
     renderer.device.queue.submit([encoder.finish()]);
     await readbackBuffer.mapAsync(GPUMapMode.READ, 0, mapSize);
     const mapped = new Uint8Array(readbackBuffer.getMappedRange(0, mapSize));

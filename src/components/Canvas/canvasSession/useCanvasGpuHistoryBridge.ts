@@ -1,6 +1,4 @@
 import { useCallback, useEffect } from 'react';
-import { useDocumentStore } from '@/stores/document';
-import { getTilingPreviewDisplaySize } from '../tilingPreview';
 import type { MutableRefObject } from 'react';
 import {
   GPUContext,
@@ -25,52 +23,8 @@ export function collectLiveGpuHistoryEntries(
   }
 }
 
-function resolveRendererPresentationSize(args: {
-  gpuDisplayActive: boolean;
-  gpuTilingPreviewRuntimeSupported: boolean;
-  tilingEnabled: boolean;
-  tilingPreviewEnabled: boolean;
-  width: number;
-  height: number;
-}): {
-  presentationWidth: number;
-  presentationHeight: number;
-} {
-  const {
-    gpuDisplayActive,
-    gpuTilingPreviewRuntimeSupported,
-    tilingEnabled,
-    tilingPreviewEnabled,
-    width,
-    height,
-  } = args;
-  const tilingPreviewDisplayActive =
-    gpuDisplayActive && tilingEnabled && tilingPreviewEnabled && gpuTilingPreviewRuntimeSupported;
-  if (!tilingPreviewDisplayActive) {
-    return {
-      presentationWidth: width,
-      presentationHeight: height,
-    };
-  }
-
-  const documentKind = useDocumentStore.getState().metadata.documentKind;
-  const displaySize = getTilingPreviewDisplaySize({
-    width,
-    height,
-    layout: documentKind === 'skysphere' ? 'panoramaX' : 'tileXY',
-  });
-  return {
-    presentationWidth: displaySize.width,
-    presentationHeight: displaySize.height,
-  };
-}
-
 interface UseCanvasGpuHistoryBridgeParams {
   gpuAvailable: boolean;
-  gpuDisplayActive: boolean;
-  gpuTilingPreviewRuntimeSupported: boolean;
-  tilingEnabled: boolean;
-  tilingPreviewEnabled: boolean;
   width: number;
   height: number;
   tileSize: number;
@@ -89,10 +43,6 @@ interface UseCanvasGpuHistoryBridgeParams {
 
 export function useCanvasGpuHistoryBridge({
   gpuAvailable,
-  gpuDisplayActive,
-  gpuTilingPreviewRuntimeSupported,
-  tilingEnabled,
-  tilingPreviewEnabled,
   width,
   height,
   tileSize,
@@ -130,10 +80,20 @@ export function useCanvasGpuHistoryBridge({
       gpuRendererRef.current = new GpuCanvasRenderer(device, gpuCanvas, {
         tileSize,
         layerFormat,
+        width,
+        height,
       });
     }
+    gpuRendererRef.current.setLayerCanvasResolver(
+      (layerId) => layerRendererRef.current?.getLayer(layerId)?.canvas ?? null
+    );
 
-    const budgetInfo = loadResidencyBudget();
+    const maxBufferBytes = device.limits?.maxBufferSize ?? 0;
+    const defaultFallbackBudgetBytes = Math.max(
+      512 * 1024 * 1024,
+      Math.min(1024 * 1024 * 1024, Math.floor(maxBufferBytes * 0.5))
+    );
+    const budgetInfo = loadResidencyBudget(defaultFallbackBudgetBytes);
     gpuRendererRef.current.setResidencyBudgetBytes(budgetInfo.budgetBytes);
     const historyBudgetBytes = resolveGpuHistoryBudgetBytes(budgetInfo.budgetBytes);
     if (!gpuStrokeHistoryStoreRef.current) {
@@ -168,31 +128,18 @@ export function useCanvasGpuHistoryBridge({
     }
 
     gpuRendererRef.current.resize(width, height);
-    const { presentationWidth, presentationHeight } = resolveRendererPresentationSize({
-      gpuDisplayActive,
-      gpuTilingPreviewRuntimeSupported,
-      tilingEnabled,
-      tilingPreviewEnabled,
-      width,
-      height,
-    });
-    gpuRendererRef.current.setPresentationSize(presentationWidth, presentationHeight);
   }, [
     gpuAvailable,
     gpuCanvasRef,
-    gpuDisplayActive,
     gpuRendererRef,
     gpuResidencyLogEnabled,
     gpuStrokeHistoryStoreRef,
-    gpuTilingPreviewRuntimeSupported,
     height,
     layerFormat,
     pruneGpuStrokeHistory,
     resolveGpuHistoryBudgetBytes,
     residencyBudgetLoggedRef,
     tileSize,
-    tilingEnabled,
-    tilingPreviewEnabled,
     width,
   ]);
 

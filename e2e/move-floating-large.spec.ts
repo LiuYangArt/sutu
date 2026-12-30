@@ -337,8 +337,10 @@ async function samplePresentedPixel(page: Page, point: LogicalPoint): Promise<Rg
   return page.evaluate(async (requestedPoint) => {
     const gpu = document.querySelector('[data-testid="gpu-canvas"]') as HTMLCanvasElement | null;
     const main = document.querySelector('[data-testid="main-canvas"]') as HTMLCanvasElement | null;
-    const source = gpu && window.getComputedStyle(gpu).display !== 'none' ? gpu : main;
+    const useGpu = Boolean(gpu && window.getComputedStyle(gpu).display !== 'none');
+    const source = useGpu ? gpu : main;
     if (!source) throw new Error('Presented canvas is unavailable');
+    const isViewportPresented = useGpu && gpu?.dataset.presentationMode === 'viewport';
     const image = await new Promise<HTMLImageElement>((resolve, reject) => {
       const nextImage = new Image();
       nextImage.onload = () => resolve(nextImage);
@@ -351,8 +353,30 @@ async function samplePresentedPixel(page: Page, point: LogicalPoint): Promise<Rg
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('2D context is unavailable');
     ctx.drawImage(image, 0, 0);
-    const x = Math.max(0, Math.min(canvas.width - 1, Math.round(requestedPoint.x)));
-    const y = Math.max(0, Math.min(canvas.height - 1, Math.round(requestedPoint.y)));
+    let sampleX = Math.round(requestedPoint.x);
+    let sampleY = Math.round(requestedPoint.y);
+    if (isViewportPresented && gpu) {
+      const offsetX = Number.parseFloat(gpu.dataset.viewportOffsetX ?? '0');
+      const offsetY = Number.parseFloat(gpu.dataset.viewportOffsetY ?? '0');
+      const scale = Number.parseFloat(gpu.dataset.viewportScale ?? '1');
+      const dpr = Number.parseFloat(
+        gpu.dataset.viewportDpr ?? String(window.devicePixelRatio || 1)
+      );
+      const viewportWidth = Number.parseFloat(gpu.dataset.viewportWidth ?? '0');
+      const viewportHeight = Number.parseFloat(gpu.dataset.viewportHeight ?? '0');
+      const cssX = offsetX + (requestedPoint.x + 0.5) * scale;
+      const cssY = offsetY + (requestedPoint.y + 0.5) * scale;
+      sampleX =
+        viewportWidth > 0
+          ? Math.floor((cssX / viewportWidth) * canvas.width)
+          : Math.floor(cssX * dpr);
+      sampleY =
+        viewportHeight > 0
+          ? Math.floor((cssY / viewportHeight) * canvas.height)
+          : Math.floor(cssY * dpr);
+    }
+    const x = Math.max(0, Math.min(canvas.width - 1, sampleX));
+    const y = Math.max(0, Math.min(canvas.height - 1, sampleY));
     const pixel = ctx.getImageData(x, y, 1, 1).data;
     return { r: pixel[0] ?? 0, g: pixel[1] ?? 0, b: pixel[2] ?? 0, a: pixel[3] ?? 0 };
   }, point);

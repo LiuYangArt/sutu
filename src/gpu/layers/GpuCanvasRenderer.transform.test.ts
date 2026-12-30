@@ -266,7 +266,7 @@ describe('GpuCanvasRenderer transform path', () => {
     expect(selectionMaskSource).toContain('normalizeUploadRect(mask, bounds)');
     expect(selectionMaskSource).toContain('origin: { x: uploadRect.left, y: uploadRect.top }');
     expect(selectionMaskSource).toContain('const uploadWidth = uploadRect.right - uploadRect.left');
-    expect(rendererSource).toContain('this.selectionMask.update(mask, bounds);');
+    expect(rendererSource).toContain('this.selectionMask.update(mask, bounds, gpuMaskR8);');
   });
 
   it('documents that moveSourceSelectionAndHole depends on the active session mask shape', () => {

@@ -1,13 +1,8 @@
 import { markLayerContentChanged } from '@/stores/canvasContentActivity';
-import tileCompositeShader from '../shaders/tileComposite.wgsl?raw';
-import tileLayerBlendShader from '../shaders/tileLayerBlend.wgsl?raw';
-import tileGradientCompositeShader from '../shaders/tileGradientComposite.wgsl?raw';
-import tileCurvesCompositeShader from '../shaders/tileCurvesComposite.wgsl?raw';
-import tileSelectionFillCompositeShader from '../shaders/tileSelectionFillComposite.wgsl?raw';
-import tileTransformCompositeShader from '../shaders/tileTransformComposite.wgsl?raw';
+import { createRendererCorePipelines } from './gpuCanvasRendererPipelines';
 import { GpuLayerStore, type TileCoord, type TileRect } from './GpuLayerStore';
 import { TileResidencyManager } from './TileResidencyManager';
-import { SelectionMaskGpu } from './SelectionMaskGpu';
+import { SelectionMaskGpu, type SelectionGpuR8Upload } from './SelectionMaskGpu';
 import { GradientRampLut } from './GradientRampLut';
 import { CurvesLut } from './CurvesLut';
 import {
@@ -27,9 +22,30 @@ import {
   captureLayerHistoryTiles as captureLayerHistoryTilesToStore,
   captureLayerTileSnapshot as captureLayerTileSnapshotToStore,
 } from './gpuLayerSnapshotCapture';
-import { buildBelowCacheSignature } from './layerStackCache';
+import {
+  buildAboveCacheSignature,
+  buildBelowCacheSignature,
+  buildComposedStackSignature,
+} from './layerStackCache';
 import { computeTileDrawRegion, type TileDrawRegion } from './dirtyTileClip';
 import { getTilesForRect as getTileCoordsForRect } from './gpuTileRect';
+import { GpuBindGroupCache, getStableTextureView } from './gpuBindGroupCache';
+import { GpuUniformBatchBuffer } from './gpuUniformBatchBuffer';
+import {
+  DEFAULT_TILE_CACHE_LRU_LIMIT,
+  LruTileTextureCache,
+  resolveActiveVisibleTiles,
+  type ComposedFrameOverlayState,
+} from './gpuTileCompositeCache';
+import { executeLayerStackDisplayPass } from './gpuCanvasRendererDisplayPass';
+import {
+  areViewportTransformsEqual,
+  createViewportDisplayPipelineResources,
+  VIEWPORT_DISPLAY_UNIFORM_BYTES,
+  type ViewportDisplayPipelineResources,
+  type ViewportTransformParams,
+} from './gpuViewportDisplay';
+import { GpuSkyspherePanoramaSource } from './gpuSkyspherePanoramaSource';
 
 import { computeClampedDisplayViewport } from './displayViewport';
 import {
@@ -44,10 +60,10 @@ import {
 import {
   bucketTransformCellsByTiles,
   captureLayerTransformSource as captureLayerTransformSourceTexture,
-  createTransformCompositePipelines,
   releaseTransformSources as releaseTransformSourceTextures,
   renderTransformCompositePass,
   resolveTransformSourceView,
+  transformSelectionMaskByCells,
   type CaptureLayerTransformSourceParams,
   type TransformCompositePipelines,
   type TransformSourceTextureCache,
@@ -57,25 +73,32 @@ import {
   drawDisplayTileInstances,
   resolveTilingPreviewCellOffsets,
   renderCompositePass,
-  resolveBelowCompositeTile,
   resolveLayerTileRef,
   type GpuCanvasRendererCompositeContext,
+  type TileSourceRef,
   type TilingPreviewLayout,
 } from './gpuCanvasRendererComposite';
 import { samplePixelColorWithGpuPick, type GpuPickSamplingParams } from './gpuPickSampling';
 import {
   createRendererUniformBuffer,
+  ensureRendererUniformBufferCapacity,
   encodeGradientShape,
+  packTileCompositeUniform,
   resolveSelectionFillColor,
   toGradientLutInput,
   writeCurvesUniform,
   writeGradientUniform,
   writeSelectionFillUniform,
-  writeTileCompositeUniform,
   writeTransformUniformBatch,
 } from './gpuCanvasRendererUniforms';
 import type { TransformUniformWriteArgs as RendererTransformUniformWriteArgs } from './gpuCanvasRendererUniforms';
 import { alignTo } from '../utils/textureCopyRect';
+import { deferGpuResourceDestroy } from '../utils/deferGpuResourceDestroy';
+import {
+  GpuLayerResidencyHelper,
+  sampleLayerPixelWithResidency,
+  type LayerCanvasResolver,
+} from './gpuCanvasRendererResidency';
 import type { Rect } from '@/utils/strokeBuffer';
 import type {
   GpuCurvesRenderParams,
@@ -88,14 +111,13 @@ import {
   createSolidMaskTexture1x1,
   createSolidTexture1x1Float,
   createSolidTextureUnorm,
-  pointInQuad,
-  projectPointByHomography,
-  sampleBilinearMaskAlpha,
 } from './gpuCanvasRendererUtils';
 
 interface GpuCanvasRendererOptions {
   tileSize: number;
   layerFormat: GPUTextureFormat;
+  width?: number;
+  height?: number;
 }
 interface RenderFrameParams {
   layerId: string;
@@ -121,6 +143,9 @@ interface RenderLayerStackFrameParams {
   layers: GpuRenderableLayer[];
   activeLayerId: string | null;
   scratchTexture: GPUTexture | null;
+  scratchDirtyRect?: Rect | null;
+  scratchUpdateRect?: Rect | null;
+  scratchStrokeSessionId?: number | null;
   strokeOpacity: number;
   compositeMode?: StrokeCompositeMode;
   renderScale: number;
@@ -156,6 +181,13 @@ export interface GpuLayerStackCacheStats {
   belowCacheHits: number;
   belowCacheMisses: number;
   belowCacheTileCount: number;
+  aboveCacheHits?: number;
+  aboveCacheMisses?: number;
+  aboveCacheTileCount?: number;
+  composedCacheHits?: number;
+  composedCacheMisses?: number;
+  composedCacheTileCount?: number;
+  activeVisibleTileCount?: number;
   lastInvalidationReason: string | null;
 }
 
@@ -179,25 +211,23 @@ export class GpuCanvasRenderer {
   private canvasFormat: GPUTextureFormat;
   private layerStore: GpuLayerStore;
   private residency: TileResidencyManager;
+  private residencyHelper = new GpuLayerResidencyHelper();
   private selectionMask: SelectionMaskGpu;
 
-  private uniformBuffer: GPUBuffer;
+  private tileCompositeUniforms: GpuUniformBatchBuffer;
   private uniformData: ArrayBuffer;
-  private uniformStride: number;
-  private uniformSlots: number;
   private bindGroupLayout: GPUBindGroupLayout;
-  private pipelineLayout: GPUPipelineLayout;
   private displayPipeline: GPURenderPipeline;
   private commitPipeline: GPURenderPipeline;
   private layerBlendBindGroupLayout: GPUBindGroupLayout;
-  private layerBlendPipelineLayout: GPUPipelineLayout;
   private layerBlendPipeline: GPURenderPipeline;
-  private layerBlendUniformBuffer: GPUBuffer;
-  private layerBlendUniformStride: number;
-  private layerBlendUniformSlots: number;
-  private layerBlendUniformWriteIndex = 0;
+  private layerBlendUniforms: GpuUniformBatchBuffer;
+  private bindGroupCache = new GpuBindGroupCache();
+  private viewportDisplayResources: ViewportDisplayPipelineResources;
+  private viewportDisplayUniforms: GpuUniformBatchBuffer;
+  private viewportTransform: ViewportTransformParams | null = null;
+  private skyspherePanorama: GpuSkyspherePanoramaSource;
   private gradientBindGroupLayout: GPUBindGroupLayout;
-  private gradientPipelineLayout: GPUPipelineLayout;
   private gradientPipeline: GPURenderPipeline;
   private gradientUniformBuffer: GPUBuffer;
   private gradientUniformStride: number;
@@ -205,7 +235,6 @@ export class GpuCanvasRenderer {
   private gradientUniformWriteIndex = 0;
   private gradientRampLut: GradientRampLut;
   private curvesBindGroupLayout: GPUBindGroupLayout;
-  private curvesPipelineLayout: GPUPipelineLayout;
   private curvesPipeline: GPURenderPipeline;
   private curvesUniformBuffer: GPUBuffer;
   private curvesUniformStride: number;
@@ -213,7 +242,6 @@ export class GpuCanvasRenderer {
   private curvesUniformWriteIndex = 0;
   private curvesLut: CurvesLut;
   private selectionFillBindGroupLayout: GPUBindGroupLayout;
-  private selectionFillPipelineLayout: GPUPipelineLayout;
   private selectionFillPipeline: GPURenderPipeline;
   private selectionFillUniformBuffer: GPUBuffer;
   private selectionFillUniformStride: number;
@@ -251,13 +279,25 @@ export class GpuCanvasRenderer {
   private tileSize: number;
   private layerFormat: GPUTextureFormat;
   private visibleTiles: TileCoord[] = [];
+  private visibleDocRect: Rect | null = null;
+  private visibleTileKeySignature: string = '';
+  private lastActiveVisibleTileCount = 0;
   private layerRevisions: Map<string, number> = new Map();
   private layerContentGenerations: Map<string, number> = new Map();
-  private belowCacheTiles: Map<string, { texture: GPUTexture; view: GPUTextureView }> = new Map();
+  private belowCacheTiles: LruTileTextureCache;
   private belowCacheSignature: string | null = null;
   private belowCacheHits = 0;
   private belowCacheMisses = 0;
   private belowCacheLastInvalidationReason: string | null = null;
+  private aboveCacheTiles: LruTileTextureCache;
+  private aboveCacheSignature: string | null = null;
+  private aboveCacheHits = 0;
+  private aboveCacheMisses = 0;
+  private composedTileCache: LruTileTextureCache;
+  private composedCacheSignature: string | null = null;
+  private composedOverlayState: ComposedFrameOverlayState | null = null;
+  private composedCacheHits = 0;
+  private composedCacheMisses = 0;
 
   constructor(device: GPUDevice, canvas: HTMLCanvasElement, options: GpuCanvasRendererOptions) {
     this.device = device;
@@ -270,8 +310,8 @@ export class GpuCanvasRenderer {
     this.canvasFormat = navigator.gpu.getPreferredCanvasFormat();
     this.tileSize = options.tileSize;
     this.layerFormat = options.layerFormat;
-    this.width = canvas.width;
-    this.height = canvas.height;
+    this.width = options.width ?? canvas.width;
+    this.height = options.height ?? canvas.height;
     this.presentationWidth = canvas.width;
     this.presentationHeight = canvas.height;
 
@@ -292,150 +332,53 @@ export class GpuCanvasRenderer {
     });
 
     this.selectionMask = new SelectionMaskGpu(device);
+    this.belowCacheTiles = new LruTileTextureCache(device, DEFAULT_TILE_CACHE_LRU_LIMIT);
+    this.aboveCacheTiles = new LruTileTextureCache(device, DEFAULT_TILE_CACHE_LRU_LIMIT);
+    this.composedTileCache = new LruTileTextureCache(device, DEFAULT_TILE_CACHE_LRU_LIMIT);
 
     this.uniformData = new ArrayBuffer(UNIFORM_STRUCT_BYTES);
-    this.uniformStride = alignTo(
-      UNIFORM_STRUCT_BYTES,
-      device.limits.minUniformBufferOffsetAlignment
-    );
-    this.uniformSlots = INITIAL_UNIFORM_SLOTS;
-    this.uniformBuffer = createRendererUniformBuffer({
+    this.tileCompositeUniforms = new GpuUniformBatchBuffer({
       device,
       label: 'Tile Composite Uniforms',
-      stride: this.uniformStride,
-      slots: this.uniformSlots,
+      structBytes: UNIFORM_STRUCT_BYTES,
+      initialSlots: INITIAL_UNIFORM_SLOTS,
     });
 
-    this.bindGroupLayout = device.createBindGroupLayout({
-      entries: [
-        {
-          binding: 0,
-          visibility: GPUShaderStage.FRAGMENT,
-          buffer: {
-            type: 'uniform',
-            hasDynamicOffset: true,
-            minBindingSize: UNIFORM_STRUCT_BYTES,
-          },
-        },
-        { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
-        {
-          binding: 2,
-          visibility: GPUShaderStage.FRAGMENT,
-          texture: { sampleType: 'unfilterable-float' },
-        },
-        { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
-      ],
+    const corePipelines = createRendererCorePipelines({
+      device,
+      canvasFormat: this.canvasFormat,
+      layerFormat: this.layerFormat,
+      uniformStructBytes: UNIFORM_STRUCT_BYTES,
+      layerBlendUniformBytes: LAYER_BLEND_UNIFORM_BYTES,
+      gradientUniformBytes: GRADIENT_UNIFORM_BYTES,
+      curvesUniformBytes: CURVES_UNIFORM_BYTES,
+      selectionFillUniformBytes: SELECTION_FILL_UNIFORM_BYTES,
+      transformUniformBytes: TRANSFORM_UNIFORM_BYTES,
     });
-
-    this.pipelineLayout = device.createPipelineLayout({
-      bindGroupLayouts: [this.bindGroupLayout],
-    });
-
-    const shaderModule = device.createShaderModule({
-      label: 'Tile Composite Shader',
-      code: tileCompositeShader,
-    });
-
-    this.displayPipeline = device.createRenderPipeline({
-      label: 'Tile Display Pipeline',
-      layout: this.pipelineLayout,
-      vertex: { module: shaderModule, entryPoint: 'vs_main' },
-      fragment: {
-        module: shaderModule,
-        entryPoint: 'fs_display',
-        targets: [{ format: this.canvasFormat }],
-      },
-      primitive: { topology: 'triangle-list' },
-    });
-
-    this.commitPipeline = device.createRenderPipeline({
-      label: 'Tile Commit Pipeline',
-      layout: this.pipelineLayout,
-      vertex: { module: shaderModule, entryPoint: 'vs_main' },
-      fragment: {
-        module: shaderModule,
-        entryPoint: 'fs_main',
-        targets: [{ format: this.layerFormat }],
-      },
-      primitive: { topology: 'triangle-list' },
-    });
-
-    const layerBlendShaderModule = device.createShaderModule({
-      label: 'Tile Layer Blend Shader',
-      code: tileLayerBlendShader,
-    });
-    this.layerBlendBindGroupLayout = device.createBindGroupLayout({
-      entries: [
-        {
-          binding: 0,
-          visibility: GPUShaderStage.FRAGMENT,
-          buffer: { type: 'uniform', minBindingSize: LAYER_BLEND_UNIFORM_BYTES },
-        },
-        { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
-        { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
-      ],
-    });
-    this.layerBlendPipelineLayout = device.createPipelineLayout({
-      bindGroupLayouts: [this.layerBlendBindGroupLayout],
-    });
-    this.layerBlendPipeline = device.createRenderPipeline({
-      label: 'Tile Layer Blend Pipeline',
-      layout: this.layerBlendPipelineLayout,
-      vertex: { module: layerBlendShaderModule, entryPoint: 'vs_main' },
-      fragment: {
-        module: layerBlendShaderModule,
-        entryPoint: 'fs_main',
-        targets: [{ format: this.layerFormat }],
-      },
-      primitive: { topology: 'triangle-list' },
-    });
-    this.layerBlendUniformStride = alignTo(
-      LAYER_BLEND_UNIFORM_BYTES,
-      device.limits.minUniformBufferOffsetAlignment
-    );
-    this.layerBlendUniformSlots = INITIAL_LAYER_BLEND_UNIFORM_SLOTS;
-    this.layerBlendUniformBuffer = createRendererUniformBuffer({
+    this.bindGroupLayout = corePipelines.bindGroupLayout;
+    this.displayPipeline = corePipelines.displayPipeline;
+    this.commitPipeline = corePipelines.commitPipeline;
+    this.layerBlendBindGroupLayout = corePipelines.layerBlendBindGroupLayout;
+    this.layerBlendPipeline = corePipelines.layerBlendPipeline;
+    this.layerBlendUniforms = new GpuUniformBatchBuffer({
       device,
       label: 'Tile Layer Blend Uniforms',
-      stride: this.layerBlendUniformStride,
-      slots: this.layerBlendUniformSlots,
+      structBytes: LAYER_BLEND_UNIFORM_BYTES,
+      initialSlots: INITIAL_LAYER_BLEND_UNIFORM_SLOTS,
     });
-
-    const gradientShaderModule = device.createShaderModule({
-      label: 'Tile Gradient Composite Shader',
-      code: tileGradientCompositeShader,
+    this.viewportDisplayResources = createViewportDisplayPipelineResources(
+      device,
+      this.canvasFormat
+    );
+    this.viewportDisplayUniforms = new GpuUniformBatchBuffer({
+      device,
+      label: 'Tile Viewport Display Uniforms',
+      structBytes: VIEWPORT_DISPLAY_UNIFORM_BYTES,
+      initialSlots: INITIAL_UNIFORM_SLOTS,
     });
-    this.gradientBindGroupLayout = device.createBindGroupLayout({
-      entries: [
-        {
-          binding: 0,
-          visibility: GPUShaderStage.FRAGMENT,
-          buffer: {
-            type: 'uniform',
-            hasDynamicOffset: true,
-            minBindingSize: GRADIENT_UNIFORM_BYTES,
-          },
-        },
-        { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
-        { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
-        { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
-        { binding: 4, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
-      ],
-    });
-    this.gradientPipelineLayout = device.createPipelineLayout({
-      bindGroupLayouts: [this.gradientBindGroupLayout],
-    });
-    this.gradientPipeline = device.createRenderPipeline({
-      label: 'Tile Gradient Composite Pipeline',
-      layout: this.gradientPipelineLayout,
-      vertex: { module: gradientShaderModule, entryPoint: 'vs_main' },
-      fragment: {
-        module: gradientShaderModule,
-        entryPoint: 'fs_main',
-        targets: [{ format: this.layerFormat }],
-      },
-      primitive: { topology: 'triangle-list' },
-    });
+    this.skyspherePanorama = new GpuSkyspherePanoramaSource(device);
+    this.gradientBindGroupLayout = corePipelines.gradientBindGroupLayout;
+    this.gradientPipeline = corePipelines.gradientPipeline;
     this.gradientUniformStride = alignTo(
       GRADIENT_UNIFORM_BYTES,
       device.limits.minUniformBufferOffsetAlignment
@@ -448,44 +391,8 @@ export class GpuCanvasRenderer {
       slots: this.gradientUniformSlots,
     });
     this.gradientRampLut = new GradientRampLut(device);
-
-    const curvesShaderModule = device.createShaderModule({
-      label: 'Tile Curves Composite Shader',
-      code: tileCurvesCompositeShader,
-    });
-    this.curvesBindGroupLayout = device.createBindGroupLayout({
-      entries: [
-        {
-          binding: 0,
-          visibility: GPUShaderStage.FRAGMENT,
-          buffer: {
-            type: 'uniform',
-            hasDynamicOffset: true,
-            minBindingSize: CURVES_UNIFORM_BYTES,
-          },
-        },
-        { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
-        { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
-        { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
-        { binding: 4, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
-        { binding: 5, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
-        { binding: 6, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
-      ],
-    });
-    this.curvesPipelineLayout = device.createPipelineLayout({
-      bindGroupLayouts: [this.curvesBindGroupLayout],
-    });
-    this.curvesPipeline = device.createRenderPipeline({
-      label: 'Tile Curves Composite Pipeline',
-      layout: this.curvesPipelineLayout,
-      vertex: { module: curvesShaderModule, entryPoint: 'vs_main' },
-      fragment: {
-        module: curvesShaderModule,
-        entryPoint: 'fs_main',
-        targets: [{ format: this.layerFormat }],
-      },
-      primitive: { topology: 'triangle-list' },
-    });
+    this.curvesBindGroupLayout = corePipelines.curvesBindGroupLayout;
+    this.curvesPipeline = corePipelines.curvesPipeline;
     this.curvesUniformStride = alignTo(
       CURVES_UNIFORM_BYTES,
       device.limits.minUniformBufferOffsetAlignment
@@ -498,40 +405,8 @@ export class GpuCanvasRenderer {
       slots: this.curvesUniformSlots,
     });
     this.curvesLut = new CurvesLut(device);
-
-    const selectionFillShaderModule = device.createShaderModule({
-      label: 'Tile Selection Fill Composite Shader',
-      code: tileSelectionFillCompositeShader,
-    });
-    this.selectionFillBindGroupLayout = device.createBindGroupLayout({
-      entries: [
-        {
-          binding: 0,
-          visibility: GPUShaderStage.FRAGMENT,
-          buffer: {
-            type: 'uniform',
-            hasDynamicOffset: true,
-            minBindingSize: SELECTION_FILL_UNIFORM_BYTES,
-          },
-        },
-        { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
-        { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
-      ],
-    });
-    this.selectionFillPipelineLayout = device.createPipelineLayout({
-      bindGroupLayouts: [this.selectionFillBindGroupLayout],
-    });
-    this.selectionFillPipeline = device.createRenderPipeline({
-      label: 'Tile Selection Fill Composite Pipeline',
-      layout: this.selectionFillPipelineLayout,
-      vertex: { module: selectionFillShaderModule, entryPoint: 'vs_main' },
-      fragment: {
-        module: selectionFillShaderModule,
-        entryPoint: 'fs_main',
-        targets: [{ format: this.layerFormat }],
-      },
-      primitive: { topology: 'triangle-list' },
-    });
+    this.selectionFillBindGroupLayout = corePipelines.selectionFillBindGroupLayout;
+    this.selectionFillPipeline = corePipelines.selectionFillPipeline;
     this.selectionFillUniformStride = alignTo(
       SELECTION_FILL_UNIFORM_BYTES,
       device.limits.minUniformBufferOffsetAlignment
@@ -543,32 +418,8 @@ export class GpuCanvasRenderer {
       stride: this.selectionFillUniformStride,
       slots: this.selectionFillUniformSlots,
     });
-    const transformShaderModule = device.createShaderModule({
-      label: 'Tile Transform Composite Shader',
-      code: tileTransformCompositeShader,
-    });
-    this.transformBindGroupLayout = device.createBindGroupLayout({
-      entries: [
-        {
-          binding: 0,
-          visibility: GPUShaderStage.FRAGMENT,
-          buffer: {
-            type: 'uniform',
-            hasDynamicOffset: true,
-            minBindingSize: TRANSFORM_UNIFORM_BYTES,
-          },
-        },
-        { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
-        { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
-        { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
-      ],
-    });
-    this.transformPipelines = createTransformCompositePipelines({
-      device,
-      shaderModule: transformShaderModule,
-      bindGroupLayout: this.transformBindGroupLayout,
-      layerFormat: this.layerFormat,
-    });
+    this.transformBindGroupLayout = corePipelines.transformBindGroupLayout;
+    this.transformPipelines = corePipelines.transformPipelines;
     this.transformUniformStride = alignTo(
       TRANSFORM_UNIFORM_BYTES,
       device.limits.minUniformBufferOffsetAlignment
@@ -613,12 +464,66 @@ export class GpuCanvasRenderer {
   }
 
   resize(width: number, height: number): void {
+    if (width === this.width && height === this.height) return;
     this.width = width;
     this.height = height;
     this.layerStore.resize(width, height);
     markLayerContentChanged();
-    this.invalidateBelowCache('canvas-resize');
+    this.invalidateAllLayerStackCaches('canvas-resize');
     this.rebuildVisibleTiles();
+  }
+
+  setViewportTransform(transform: ViewportTransformParams | null): boolean {
+    const normalized = transform ? { ...transform } : null;
+    if (areViewportTransformsEqual(this.viewportTransform, normalized)) {
+      return false;
+    }
+    this.viewportTransform = normalized;
+    return true;
+  }
+
+  getViewportTransform(): ViewportTransformParams | null {
+    return this.viewportTransform ? { ...this.viewportTransform } : null;
+  }
+
+  getPresentationSize(): { width: number; height: number } {
+    return { width: this.presentationWidth, height: this.presentationHeight };
+  }
+
+  setSkyspherePanoramaEnabled(enabled: boolean): boolean {
+    return this.skyspherePanorama.setEnabled(enabled);
+  }
+
+  getSkyspherePanoramaTexture(): GPUTexture | null {
+    return this.skyspherePanorama.getTexture();
+  }
+
+  setVisibleDocRect(rect: Rect | null): boolean {
+    this.visibleDocRect = rect ? { ...rect } : null;
+    const nextTiles = this.getActiveVisibleTiles(false);
+    const nextSig = nextTiles.map((coord) => `${coord.x}_${coord.y}`).join(',');
+    const changed = nextSig !== this.visibleTileKeySignature;
+    this.visibleTileKeySignature = nextSig;
+    return changed;
+  }
+
+  getVisibleDocRect(): Rect | null {
+    return this.visibleDocRect ? { ...this.visibleDocRect } : null;
+  }
+
+  getActiveVisibleTiles(
+    tilingPreviewEnabled: boolean = false,
+    tilingPreviewLayout?: TilingPreviewLayout
+  ): TileCoord[] {
+    return resolveActiveVisibleTiles({
+      allTiles: this.visibleTiles,
+      visibleDocRect: this.visibleDocRect,
+      width: this.width,
+      height: this.height,
+      tilingPreviewEnabled,
+      tilingPreviewLayout,
+      getTilesForRect: this.getTilesForRect.bind(this),
+    });
   }
 
   setPresentationSize(width: number, height: number): void {
@@ -638,12 +543,36 @@ export class GpuCanvasRenderer {
     });
   }
   /** Updates the renderer-wide selection mask texture; callers must upload the mask needed by each consuming pass before rendering or committing. */
-  setSelectionMask(mask: ImageData | null, bounds?: Rect | null): void {
-    this.selectionMask.update(mask, bounds);
+  setSelectionMask(
+    mask: ImageData | null,
+    bounds?: Rect | null,
+    gpuMaskR8?: SelectionGpuR8Upload | null
+  ): void {
+    this.selectionMask.update(mask, bounds, gpuMaskR8);
   }
 
   setResidencyBudgetBytes(maxBytes: number): void {
     this.residency.setBudgetBytes(maxBytes);
+  }
+
+  setLayerCanvasResolver(resolver: LayerCanvasResolver | null): void {
+    this.residencyHelper.setLayerCanvasResolver(resolver);
+  }
+
+  setLayerTilesPinned(layerId: string, tiles: readonly TileCoord[], pinned: boolean): void {
+    this.layerStore.setTilesPinned(layerId, tiles, pinned);
+  }
+
+  unpinLayerTiles(layerId: string): void {
+    this.layerStore.unpinLayer(layerId);
+  }
+
+  removeLayer(layerId: string): void {
+    this.residencyHelper.forgetLayer(layerId);
+    this.layerStore.removeLayer(layerId);
+    this.layerRevisions.delete(layerId);
+    this.layerContentGenerations.delete(layerId);
+    this.invalidateAllLayerStackCaches(`remove-${layerId}`);
   }
 
   getLayerStackCacheStats(): GpuLayerStackCacheStats {
@@ -652,6 +581,13 @@ export class GpuCanvasRenderer {
       belowCacheHits: this.belowCacheHits,
       belowCacheMisses: this.belowCacheMisses,
       belowCacheTileCount: this.belowCacheTiles.size,
+      aboveCacheHits: this.aboveCacheHits,
+      aboveCacheMisses: this.aboveCacheMisses,
+      aboveCacheTileCount: this.aboveCacheTiles.size,
+      composedCacheHits: this.composedCacheHits,
+      composedCacheMisses: this.composedCacheMisses,
+      composedCacheTileCount: this.composedTileCache.size,
+      activeVisibleTileCount: this.lastActiveVisibleTileCount,
       lastInvalidationReason: this.belowCacheLastInvalidationReason,
     };
   }
@@ -661,6 +597,8 @@ export class GpuCanvasRenderer {
       device: this.device,
       layerFormat: this.layerFormat,
       layerStore: this.layerStore,
+      ensureEvictedTilesResident: (layerId) =>
+        this.residencyHelper.ensureEvictedTilesResident(this.layerStore, layerId),
       transformSourceTextures: this.transformSourceTextures,
       ...args,
     });
@@ -669,16 +607,22 @@ export class GpuCanvasRenderer {
     releaseTransformSourceTextures(this.device, this.transformSourceTextures, sourceIds);
   }
   syncLayerFromCanvas(layerId: string, canvas: HTMLCanvasElement, revision: number): void {
+    this.residencyHelper.rememberLayerCanvas(layerId, canvas);
     const prevRevision = this.layerRevisions.get(layerId);
     if (prevRevision === revision) return;
     this.layerStore.uploadLayerFromCanvas(layerId, canvas);
+    this.layerStore.unpinLayer(layerId);
     this.layerRevisions.set(layerId, revision);
+    this.composedTileCache.markAllDirty();
     this.bumpLayerContentGeneration(layerId);
   }
 
   syncLayerTilesFromCanvas(layerId: string, canvas: HTMLCanvasElement, tiles: TileCoord[]): void {
+    this.residencyHelper.rememberLayerCanvas(layerId, canvas);
     this.layerStore.uploadTilesFromCanvas(layerId, canvas, tiles);
     if (tiles.length > 0) {
+      this.layerStore.setTilesPinned(layerId, tiles, false);
+      this.invalidateComposedTilesForCoords(tiles);
       this.bumpLayerContentGeneration(layerId);
     }
   }
@@ -688,7 +632,9 @@ export class GpuCanvasRenderer {
     const { layerId, scratchTexture, strokeOpacity, renderScale } = params;
     const compositeMode = params.compositeMode ?? 'paint';
     const clampedOpacity = Math.max(0, Math.min(1, strokeOpacity));
-    this.ensureUniformBufferCapacity(this.visibleTiles.length);
+    const activeVisibleTiles = this.getActiveVisibleTiles(false);
+    this.tileCompositeUniforms.reset();
+    this.tileCompositeUniforms.ensureCapacity(Math.max(1, activeVisibleTiles.length));
     const view = this.context.getCurrentTexture().createView();
     const encoder = this.device.createCommandEncoder();
     const pass = encoder.beginRenderPass({
@@ -704,11 +650,12 @@ export class GpuCanvasRenderer {
 
     pass.setPipeline(this.displayPipeline);
 
-    const scratchView = scratchTexture ? scratchTexture.createView() : this.transparentScratchView;
+    const scratchView = scratchTexture
+      ? getStableTextureView(scratchTexture)
+      : this.transparentScratchView;
     const selectionView = this.selectionMask.getTextureView() ?? this.whiteMaskView;
-    let drawIndex = 0;
 
-    for (const coord of this.visibleTiles) {
+    for (const coord of activeVisibleTiles) {
       const rect = this.layerStore.getTileRect(coord);
       if (rect.width <= 0 || rect.height <= 0) continue;
       const viewport = computeClampedDisplayViewport(
@@ -718,48 +665,42 @@ export class GpuCanvasRenderer {
       );
       if (!viewport) continue;
 
-      const tile = this.layerStore.getTile(layerId, coord);
+      const tile = this.residencyHelper.ensureTileResident(this.layerStore, layerId, coord);
       const tileView = tile ? tile.view : this.transparentLayerView;
 
-      const uniformOffset = writeTileCompositeUniform({
-        device: this.device,
-        buffer: this.uniformBuffer,
-        uniformData: this.uniformData,
-        uniformStride: this.uniformStride,
-        index: drawIndex,
-        data: {
-          canvasWidth: this.width,
-          canvasHeight: this.height,
-          tileOriginX: rect.originX,
-          tileOriginY: rect.originY,
-          positionOriginX: 0,
-          positionOriginY: 0,
-          strokeOpacity: clampedOpacity,
-          compositeMode,
-          applyDither: false,
-          ditherStrength: DEFAULT_DITHER_STRENGTH,
-          renderScale,
-        },
+      const slot = this.tileCompositeUniforms.allocateSlot();
+      packTileCompositeUniform(slot.view, slot.byteOffset, {
+        canvasWidth: this.width,
+        canvasHeight: this.height,
+        tileOriginX: rect.originX,
+        tileOriginY: rect.originY,
+        positionOriginX: 0,
+        positionOriginY: 0,
+        strokeOpacity: clampedOpacity,
+        compositeMode,
+        applyDither: false,
+        ditherStrength: DEFAULT_DITHER_STRENGTH,
+        renderScale,
       });
 
-      const bindGroup = this.device.createBindGroup({
+      const bindGroup = this.bindGroupCache.getTileCompositeBindGroup({
+        device: this.device,
         layout: this.bindGroupLayout,
-        entries: [
-          { binding: 0, resource: { buffer: this.uniformBuffer, size: UNIFORM_STRUCT_BYTES } },
-          { binding: 1, resource: tileView },
-          { binding: 2, resource: scratchView },
-          { binding: 3, resource: selectionView },
-        ],
+        uniformBuffer: this.tileCompositeUniforms.buffer,
+        uniformStructBytes: UNIFORM_STRUCT_BYTES,
+        tileView,
+        scratchView,
+        selectionView,
       });
 
       pass.setViewport(viewport.x, viewport.y, viewport.width, viewport.height, 0, 1);
       pass.setScissorRect(viewport.x, viewport.y, viewport.width, viewport.height);
-      pass.setBindGroup(0, bindGroup, [uniformOffset]);
+      pass.setBindGroup(0, bindGroup, [slot.byteOffset]);
       pass.draw(6, 1, 0, 0);
-      drawIndex += 1;
     }
 
     pass.end();
+    this.tileCompositeUniforms.flush();
     this.device.queue.submit([encoder.finish()]);
   }
 
@@ -775,19 +716,23 @@ export class GpuCanvasRenderer {
     this.pruneLayerRevisionState(layers);
     const visibleLayers = layers.filter((layer) => layer.visible);
     if (visibleLayers.length === 0) {
-      const view = this.context.getCurrentTexture().createView();
       const encoder = this.device.createCommandEncoder();
-      const pass = encoder.beginRenderPass({
-        colorAttachments: [
-          {
-            view,
-            clearValue: { r: 0, g: 0, b: 0, a: 0 },
-            loadOp: 'clear',
-            storeOp: 'store',
-          },
-        ],
-      });
-      pass.end();
+      if (this.skyspherePanorama.isEnabled()) {
+        this.skyspherePanorama.clear(encoder, this.width, this.height);
+      } else {
+        const view = this.context.getCurrentTexture().createView();
+        const pass = encoder.beginRenderPass({
+          colorAttachments: [
+            {
+              view,
+              clearValue: { r: 0, g: 0, b: 0, a: 0 },
+              loadOp: 'clear',
+              storeOp: 'store',
+            },
+          ],
+        });
+        pass.end();
+      }
       this.device.queue.submit([encoder.finish()]);
       this.flushRetiredTransformUniformBuffers();
       return;
@@ -797,7 +742,7 @@ export class GpuCanvasRenderer {
       ? visibleLayers.findIndex((layer) => layer.id === activeLayerId)
       : -1;
     const belowLayers = activeIndex > 0 ? visibleLayers.slice(0, activeIndex) : [];
-    const activeLayer = activeIndex >= 0 ? visibleLayers[activeIndex] : null;
+    const activeLayer = activeIndex >= 0 ? (visibleLayers[activeIndex] ?? null) : null;
     const aboveLayers = activeIndex >= 0 ? visibleLayers.slice(activeIndex + 1) : visibleLayers;
 
     const belowSignature = this.createBelowCacheSignature(activeLayer?.id ?? null, belowLayers);
@@ -805,266 +750,344 @@ export class GpuCanvasRenderer {
       this.invalidateBelowCache('below-signature-changed');
       this.belowCacheSignature = belowSignature;
     }
+    const aboveSignature = buildAboveCacheSignature({
+      activeLayerId: activeLayer?.id ?? null,
+      aboveLayers,
+      getContentGeneration: (layerId) => this.getLayerContentGeneration(layerId),
+    });
+    if (aboveSignature !== this.aboveCacheSignature) {
+      this.aboveCacheTiles.clear();
+      this.aboveCacheSignature = aboveSignature;
+    }
+    const composedSignature = buildComposedStackSignature({
+      activeLayerId: activeLayer?.id ?? null,
+      visibleLayers,
+      getContentGeneration: (layerId) => this.getLayerContentGeneration(layerId),
+    });
+    if (composedSignature !== this.composedCacheSignature) {
+      this.composedTileCache.markAllDirty();
+      this.composedCacheSignature = composedSignature;
+      this.composedOverlayState = null;
+    }
 
+    const activeVisibleTiles = this.getActiveVisibleTiles(
+      tilingPreviewEnabled,
+      params.tilingPreview?.layout
+    );
+    this.lastActiveVisibleTileCount = activeVisibleTiles.length;
     const displayInstanceCount = tilingPreviewEnabled ? tilingPreviewCellOffsets.length : 1;
-    this.ensureUniformBufferCapacity(this.visibleTiles.length * (displayInstanceCount + 1));
+    this.tileCompositeUniforms.reset();
+    this.tileCompositeUniforms.ensureCapacity(
+      Math.max(1, activeVisibleTiles.length * (displayInstanceCount + 1))
+    );
+    this.viewportDisplayUniforms.reset();
+    if (this.viewportTransform || this.skyspherePanorama.isEnabled()) {
+      this.viewportDisplayUniforms.ensureCapacity(
+        Math.max(1, activeVisibleTiles.length * displayInstanceCount)
+      );
+    }
     const estimatedBlendPasses =
-      this.visibleTiles.length * Math.max(1, visibleLayers.length) + visibleLayers.length;
-    this.ensureLayerBlendUniformCapacity(estimatedBlendPasses);
+      activeVisibleTiles.length * Math.max(1, visibleLayers.length) + visibleLayers.length;
+    this.layerBlendUniforms.reset();
+    this.layerBlendUniforms.ensureCapacity(Math.max(1, estimatedBlendPasses));
     if (gradientPreview) {
-      this.ensureGradientUniformBufferCapacity(this.visibleTiles.length);
+      this.ensureGradientUniformBufferCapacity(Math.max(1, activeVisibleTiles.length));
       this.gradientRampLut.update(toGradientLutInput(gradientPreview));
     }
     if (curvesPreview) {
-      this.ensureCurvesUniformBufferCapacity(this.visibleTiles.length);
+      this.ensureCurvesUniformBufferCapacity(Math.max(1, activeVisibleTiles.length));
       this.curvesLut.update(curvesPreview);
     }
     if (transformPreview) {
       this.ensureTransformUniformBufferCapacity(
-        this.estimateTransformUniformSlotsForTiles(this.visibleTiles.length, transformPreview)
+        this.estimateTransformUniformSlotsForTiles(
+          Math.max(1, activeVisibleTiles.length),
+          transformPreview
+        )
       );
     }
     const transformCellBuckets =
       transformPreview && transformPreview.layerId === activeLayer?.id
         ? bucketTransformCellsByTiles({
             transform: transformPreview,
-            tiles: this.visibleTiles,
+            tiles: activeVisibleTiles,
             tileSize: this.tileSize,
           })
         : null;
-    this.layerBlendUniformWriteIndex = 0;
     this.gradientUniformWriteIndex = 0;
     this.curvesUniformWriteIndex = 0;
     this.transformUniformWriteIndex = 0;
     const selectionView = this.selectionMask.getTextureView() ?? this.whiteMaskView;
-    const scratchView = scratchTexture ? scratchTexture.createView() : null;
+    const scratchView = scratchTexture ? getStableTextureView(scratchTexture) : null;
     const clampedStrokeOpacity = Math.max(0, Math.min(1, strokeOpacity));
     const colorEffectContext = this.createColorEffectContext();
     const compositeContext = this.createCompositeContext();
-
-    const encoder = this.device.createCommandEncoder();
-    const canvasView = this.context.getCurrentTexture().createView();
-
+    const canvasView = this.skyspherePanorama.isEnabled()
+      ? null
+      : this.context.getCurrentTexture().createView();
     let uniformIndex = 0;
-    let hasDrawnTile = false;
-    for (const coord of this.visibleTiles) {
-      const rect = this.layerStore.getTileRect(coord);
-      if (rect.width <= 0 || rect.height <= 0) continue;
+    void drawDisplayTileInstances;
 
-      let current = resolveBelowCompositeTile(compositeContext, {
-        encoder,
-        coord,
-        tileRect: rect,
-        belowLayers,
-      });
-
-      if (activeLayer) {
-        let activeSource = resolveLayerTileRef(compositeContext, activeLayer.id, coord);
-        if (gradientPreview) {
-          const previewDrawRegion = gradientPreview.dirtyRect
-            ? computeTileDrawRegion(rect, gradientPreview.dirtyRect)
-            : { x: 0, y: 0, width: rect.width, height: rect.height };
-          if (previewDrawRegion) {
-            const preserveOutsideDirtyRegion = !this.isFullTileDraw(previewDrawRegion, rect);
-            if (preserveOutsideDirtyRegion) {
-              encoder.copyTextureToTexture(
-                { texture: activeSource.texture },
-                { texture: this.activePreviewTexture },
-                [this.tileSize, this.tileSize, 1]
-              );
-            }
-            renderGradientCompositePass(colorEffectContext, {
-              encoder,
-              targetView: this.activePreviewView,
-              tileView: activeSource.view,
-              selectionView,
-              tileRect: rect,
-              drawRegion: previewDrawRegion,
-              gradient: gradientPreview,
-              loadExistingTarget: preserveOutsideDirtyRegion,
-            });
-            activeSource = {
-              texture: this.activePreviewTexture,
-              view: this.activePreviewView,
-              source: 'active-preview',
-            };
-          }
-        } else if (curvesPreview) {
-          const previewDrawRegion = curvesPreview.dirtyRect
-            ? computeTileDrawRegion(rect, curvesPreview.dirtyRect)
-            : { x: 0, y: 0, width: rect.width, height: rect.height };
-          if (previewDrawRegion) {
-            const preserveOutsideDirtyRegion = !this.isFullTileDraw(previewDrawRegion, rect);
-            if (preserveOutsideDirtyRegion) {
-              encoder.copyTextureToTexture(
-                { texture: activeSource.texture },
-                { texture: this.activePreviewTexture },
-                [this.tileSize, this.tileSize, 1]
-              );
-            }
-            renderCurvesCompositePass(colorEffectContext, {
-              encoder,
-              targetView: this.activePreviewView,
-              tileView: activeSource.view,
-              selectionView,
-              tileRect: rect,
-              drawRegion: previewDrawRegion,
-              curves: curvesPreview,
-              loadExistingTarget: preserveOutsideDirtyRegion,
-            });
-            activeSource = {
-              texture: this.activePreviewTexture,
-              view: this.activePreviewView,
-              source: 'active-preview',
-            };
-          }
-        } else if (transformPreview && transformPreview.layerId === activeLayer.id) {
-          const transformCellsForTile = transformCellBuckets?.get(this.getTileKey(coord));
-          if (!transformCellsForTile || transformCellsForTile.length <= 0) {
-            // Keep active source unchanged when warp cells do not intersect this tile.
-          } else {
-            const previewDrawRegion = transformPreview.dirtyRect
-              ? computeTileDrawRegion(rect, transformPreview.dirtyRect)
-              : { x: 0, y: 0, width: rect.width, height: rect.height };
-            if (previewDrawRegion) {
-              const transformSourceView = resolveTransformSourceView({
-                device: this.device,
-                layerFormat: this.layerFormat,
-                transform: transformPreview,
-                transformSourceTextures: this.transformSourceTextures,
-              });
-              if (transformSourceView) {
-                // Prime the target with the current tile content before drawing clipped transform cells.
-                // A tile may have drawRegion=full while cell coverage is sparse, so clear+partial draw
-                // can leak transparent checkerboard blocks.
-                encoder.copyTextureToTexture(
-                  { texture: activeSource.texture },
-                  { texture: this.activePreviewTexture },
-                  [this.tileSize, this.tileSize, 1]
-                );
-                const didRenderTransformPreview = renderTransformCompositePass({
-                  device: this.device,
-                  width: this.width,
-                  height: this.height,
-                  tileSize: this.tileSize,
-                  transformUniformByteSize: TRANSFORM_UNIFORM_BYTES,
-                  transformBindGroupLayout: this.transformBindGroupLayout,
-                  transformUniformBuffer: this.transformUniformBuffer,
-                  transformPipeline: this.transformPipelines.composite,
-                  transformCellSamplePipeline: this.transformPipelines.cellSample,
-                  transformCellCompositePipeline: this.transformPipelines.cellComposite,
-                  transformCellPingTexture: this.transformCellPingTexture,
-                  transformCellPingView: this.transformCellPingView,
-                  writeTransformUniforms: (uniforms) =>
-                    this.writeTransformUniformBatchToBuffer(uniforms),
-                  encoder,
-                  targetTexture: this.activePreviewTexture,
-                  targetView: this.activePreviewView,
-                  tileView: activeSource.view,
-                  sourceView: transformSourceView,
-                  selectionView: transformPreview.useSelectionMask
-                    ? selectionView
-                    : this.whiteMaskView,
-                  tileRect: rect,
-                  drawRegion: previewDrawRegion,
-                  transform: transformPreview,
-                  candidateCells: transformCellsForTile,
-                  loadExistingTarget: true,
-                });
-                if (didRenderTransformPreview) {
-                  activeSource = {
-                    texture: this.activePreviewTexture,
-                    view: this.activePreviewView,
-                    source: 'active-preview',
-                  };
-                }
-              }
-            }
-          }
-        } else if (scratchView) {
-          renderCompositePass(compositeContext, {
-            encoder,
-            targetView: this.activePreviewView,
-            tileView: activeSource.view,
-            scratchView,
-            selectionView,
-            tileRect: rect,
-            strokeOpacity: clampedStrokeOpacity,
-            compositeMode,
-            renderScale,
-            applyDither: false,
-            ditherStrength: DEFAULT_DITHER_STRENGTH,
-            uniformIndex,
-          });
+    const result = executeLayerStackDisplayPass(
+      {
+        device: this.device,
+        width: this.width,
+        height: this.height,
+        presentationWidth: this.presentationWidth,
+        presentationHeight: this.presentationHeight,
+        tileSize: this.tileSize,
+        displayPipeline: this.displayPipeline,
+        canvasView,
+        viewportTransform: this.viewportTransform,
+        viewportDisplayResources: this.viewportDisplayResources,
+        viewportDisplayUniforms: this.viewportDisplayUniforms,
+        bindGroupCache: this.bindGroupCache,
+        skyspherePanorama: this.skyspherePanorama,
+        transparentLayerTexture: this.transparentLayerTexture,
+        transparentLayerView: this.transparentLayerView,
+        compositeContext,
+        belowCache: this.belowCacheTiles,
+        aboveCache: this.aboveCacheTiles,
+        composedCache: this.composedTileCache,
+        getTileKey: this.getTileKey.bind(this),
+        getTileRect: (coord) => this.layerStore.getTileRect(coord),
+        getTilesForRect: this.getTilesForRect.bind(this),
+        createTileRenderTexture: this.createTileRenderTexture.bind(this),
+        allocateCompositeUniformIndex: () => {
+          const next = uniformIndex;
           uniformIndex += 1;
-          activeSource = {
-            texture: this.activePreviewTexture,
-            view: this.activePreviewView,
-            source: 'active-preview',
-          };
-        }
-
-        current = blendLayerIntoCurrent(compositeContext, {
-          encoder,
-          current,
-          layer: activeLayer,
-          source: activeSource,
-          tileRect: rect,
-        });
-      }
-
-      for (const layer of aboveLayers) {
-        const source = resolveLayerTileRef(compositeContext, layer.id, coord);
-        current = blendLayerIntoCurrent(compositeContext, {
-          encoder,
-          current,
-          layer,
-          source,
-          tileRect: rect,
-        });
-      }
-
-      const displayPass = encoder.beginRenderPass({
-        colorAttachments: [
-          {
-            view: canvasView,
-            clearValue: { r: 0, g: 0, b: 0, a: 0 },
-            loadOp: hasDrawnTile ? 'load' : 'clear',
-            storeOp: 'store',
-          },
-        ],
-      });
-      displayPass.setPipeline(this.displayPipeline);
-      const drawCount = drawDisplayTileInstances(compositeContext, {
-        pass: displayPass,
-        tileView: current.view,
-        tileRect: rect,
-        uniformIndex,
+          return next;
+        },
+        flushUniformBuffers: () => {
+          this.tileCompositeUniforms.flush();
+          this.layerBlendUniforms.flush();
+          this.viewportDisplayUniforms.flush();
+        },
+        recordComposedCacheHit: () => {
+          this.composedCacheHits += 1;
+        },
+        recordComposedCacheMiss: () => {
+          this.composedCacheMisses += 1;
+        },
+        resolveActiveLayerSource: (args) =>
+          this.resolveActiveLayerTileSource({
+            ...args,
+            colorEffectContext,
+            compositeContext,
+            transformCellBuckets,
+          }),
+      },
+      {
+        activeVisibleTiles,
+        belowLayers,
+        activeLayer,
+        aboveLayers,
+        scratchTexture,
+        scratchView,
+        scratchDirtyRect: params.scratchDirtyRect,
+        scratchUpdateRect: params.scratchUpdateRect,
+        scratchStrokeSessionId: params.scratchStrokeSessionId ?? null,
+        strokeOpacity: clampedStrokeOpacity,
+        compositeMode,
+        renderScale,
+        selectionView,
+        hasActiveSelectionMask: this.selectionMask.hasActiveMask(),
+        selectionBounds: this.selectionMask.getActiveBounds(),
+        selectionMaskGeneration: this.selectionMask.getGeneration(),
+        gradientPreview,
+        curvesPreview,
+        transformPreview,
         tilingPreviewEnabled,
-        tilingPreviewCellOffsets,
-      });
-      displayPass.end();
-      if (drawCount > 0) {
-        hasDrawnTile = true;
-        uniformIndex += drawCount;
+        tilingPreviewLayout: params.tilingPreview?.layout,
+        previousOverlayState: this.composedOverlayState,
       }
+    );
+
+    this.composedOverlayState = result.nextOverlayState;
+    this.flushRetiredTransformUniformBuffers();
+  }
+
+  private resolveActiveLayerTileSource(args: {
+    encoder: GPUCommandEncoder;
+    coord: TileCoord;
+    tileRect: TileRect;
+    activeLayer: GpuRenderableLayer;
+    activeSource: TileSourceRef;
+    scratchView: GPUTextureView | null;
+    skipScratchComposite: boolean;
+    selectionView: GPUTextureView;
+    strokeOpacity: number;
+    compositeMode: StrokeCompositeMode;
+    renderScale: number;
+    gradientPreview: GpuGradientRenderParams | null;
+    curvesPreview: GpuCurvesRenderParams | null;
+    transformPreview: GpuTransformRenderParams | null;
+    allocateCompositeUniformIndex: () => number;
+    colorEffectContext: GpuCanvasRendererColorEffectContext;
+    compositeContext: GpuCanvasRendererCompositeContext;
+    transformCellBuckets: ReturnType<typeof bucketTransformCellsByTiles> | null;
+  }): TileSourceRef {
+    const {
+      encoder,
+      coord,
+      tileRect: rect,
+      activeLayer,
+      scratchView,
+      skipScratchComposite,
+      selectionView,
+      strokeOpacity: clampedStrokeOpacity,
+      compositeMode,
+      renderScale,
+      gradientPreview,
+      curvesPreview,
+      transformPreview,
+      allocateCompositeUniformIndex,
+      colorEffectContext,
+      compositeContext,
+      transformCellBuckets,
+    } = args;
+    let activeSource = args.activeSource;
+
+    if (gradientPreview) {
+      const previewDrawRegion = gradientPreview.dirtyRect
+        ? computeTileDrawRegion(rect, gradientPreview.dirtyRect)
+        : { x: 0, y: 0, width: rect.width, height: rect.height };
+      if (previewDrawRegion) {
+        const preserveOutsideDirtyRegion = !this.isFullTileDraw(previewDrawRegion, rect);
+        if (preserveOutsideDirtyRegion) {
+          encoder.copyTextureToTexture(
+            { texture: activeSource.texture },
+            { texture: this.activePreviewTexture },
+            [this.tileSize, this.tileSize, 1]
+          );
+        }
+        renderGradientCompositePass(colorEffectContext, {
+          encoder,
+          targetView: this.activePreviewView,
+          tileView: activeSource.view,
+          selectionView,
+          tileRect: rect,
+          drawRegion: previewDrawRegion,
+          gradient: gradientPreview,
+          loadExistingTarget: preserveOutsideDirtyRegion,
+        });
+        activeSource = {
+          texture: this.activePreviewTexture,
+          view: this.activePreviewView,
+          source: 'active-preview',
+        };
+      }
+    } else if (curvesPreview) {
+      const previewDrawRegion = curvesPreview.dirtyRect
+        ? computeTileDrawRegion(rect, curvesPreview.dirtyRect)
+        : { x: 0, y: 0, width: rect.width, height: rect.height };
+      if (previewDrawRegion) {
+        const preserveOutsideDirtyRegion = !this.isFullTileDraw(previewDrawRegion, rect);
+        if (preserveOutsideDirtyRegion) {
+          encoder.copyTextureToTexture(
+            { texture: activeSource.texture },
+            { texture: this.activePreviewTexture },
+            [this.tileSize, this.tileSize, 1]
+          );
+        }
+        renderCurvesCompositePass(colorEffectContext, {
+          encoder,
+          targetView: this.activePreviewView,
+          tileView: activeSource.view,
+          selectionView,
+          tileRect: rect,
+          drawRegion: previewDrawRegion,
+          curves: curvesPreview,
+          loadExistingTarget: preserveOutsideDirtyRegion,
+        });
+        activeSource = {
+          texture: this.activePreviewTexture,
+          view: this.activePreviewView,
+          source: 'active-preview',
+        };
+      }
+    } else if (transformPreview && transformPreview.layerId === activeLayer.id) {
+      const transformCellsForTile = transformCellBuckets?.get(this.getTileKey(coord));
+      if (transformCellsForTile && transformCellsForTile.length > 0) {
+        const previewDrawRegion = transformPreview.dirtyRect
+          ? computeTileDrawRegion(rect, transformPreview.dirtyRect)
+          : { x: 0, y: 0, width: rect.width, height: rect.height };
+        if (previewDrawRegion) {
+          const transformSourceView = resolveTransformSourceView({
+            device: this.device,
+            layerFormat: this.layerFormat,
+            transform: transformPreview,
+            transformSourceTextures: this.transformSourceTextures,
+          });
+          if (transformSourceView) {
+            // Prime the target with the current tile content before drawing clipped transform cells.
+            // A tile may have drawRegion=full while cell coverage is sparse, so clear+partial draw
+            // can leak transparent checkerboard blocks.
+            encoder.copyTextureToTexture(
+              { texture: activeSource.texture },
+              { texture: this.activePreviewTexture },
+              [this.tileSize, this.tileSize, 1]
+            );
+            const didRenderTransformPreview = renderTransformCompositePass({
+              device: this.device,
+              width: this.width,
+              height: this.height,
+              tileSize: this.tileSize,
+              transformUniformByteSize: TRANSFORM_UNIFORM_BYTES,
+              transformBindGroupLayout: this.transformBindGroupLayout,
+              transformUniformBuffer: this.transformUniformBuffer,
+              transformPipeline: this.transformPipelines.composite,
+              transformCellSamplePipeline: this.transformPipelines.cellSample,
+              transformCellCompositePipeline: this.transformPipelines.cellComposite,
+              transformCellPingTexture: this.transformCellPingTexture,
+              transformCellPingView: this.transformCellPingView,
+              writeTransformUniforms: (uniforms) =>
+                this.writeTransformUniformBatchToBuffer(uniforms),
+              encoder,
+              targetTexture: this.activePreviewTexture,
+              targetView: this.activePreviewView,
+              tileView: activeSource.view,
+              sourceView: transformSourceView,
+              selectionView: transformPreview.useSelectionMask ? selectionView : this.whiteMaskView,
+              tileRect: rect,
+              drawRegion: previewDrawRegion,
+              transform: transformPreview,
+              candidateCells: transformCellsForTile,
+              loadExistingTarget: true,
+            });
+            if (didRenderTransformPreview) {
+              activeSource = {
+                texture: this.activePreviewTexture,
+                view: this.activePreviewView,
+                source: 'active-preview',
+              };
+            }
+          }
+        }
+      }
+    } else if (scratchView && !skipScratchComposite) {
+      renderCompositePass(compositeContext, {
+        encoder,
+        targetView: this.activePreviewView,
+        tileView: activeSource.view,
+        scratchView,
+        selectionView,
+        tileRect: rect,
+        strokeOpacity: clampedStrokeOpacity,
+        compositeMode,
+        renderScale,
+        applyDither: false,
+        ditherStrength: DEFAULT_DITHER_STRENGTH,
+        uniformIndex: allocateCompositeUniformIndex(),
+      });
+      activeSource = {
+        texture: this.activePreviewTexture,
+        view: this.activePreviewView,
+        source: 'active-preview',
+      };
     }
 
-    if (!hasDrawnTile) {
-      const clearPass = encoder.beginRenderPass({
-        colorAttachments: [
-          {
-            view: canvasView,
-            clearValue: { r: 0, g: 0, b: 0, a: 0 },
-            loadOp: 'clear',
-            storeOp: 'store',
-          },
-        ],
-      });
-      clearPass.end();
-    }
-    this.device.queue.submit([encoder.finish()]);
-    this.flushRetiredTransformUniformBuffers();
+    return activeSource;
   }
 
   samplePixelColor(params: GpuPickSamplingParams): ReturnType<typeof samplePixelColorWithGpuPick> {
@@ -1192,7 +1215,12 @@ export class GpuCanvasRenderer {
       const drawRegion = computeTileDrawRegion(rect, dirtyRect);
       if (!drawRegion) continue;
 
-      let existingTile = this.layerStore.getTile(layerId, coord);
+      let existingTile = this.residencyHelper.ensureTileResident(
+        this.layerStore,
+        layerId,
+        coord,
+        baseLayerCanvas
+      );
       if (!existingTile && baseLayerCanvas) {
         this.layerStore.uploadTilesFromCanvas(layerId, baseLayerCanvas, [coord], {
           onlyMissing: true,
@@ -1295,16 +1323,18 @@ export class GpuCanvasRenderer {
         );
       }
 
+      this.layerStore.setTilePinned(layerId, coord, true);
       committedTiles.push(coord);
     }
 
     this.device.queue.submit([encoder.finish()]);
     this.flushRetiredTransformUniformBuffers();
     if (activeLayerTmpTexture) {
-      activeLayerTmpTexture.destroy();
+      deferGpuResourceDestroy(this.device, activeLayerTmpTexture);
     }
     if (committedTiles.length > 0) {
       this.invalidateBelowCache(`transform-${layerId}`);
+      this.invalidateComposedTilesForCoords(committedTiles);
       this.bumpLayerContentGeneration(layerId);
     }
     return committedTiles;
@@ -1314,62 +1344,7 @@ export class GpuCanvasRenderer {
     selectionMask: ImageData;
     transform: GpuTransformRenderParams;
   }): ImageData {
-    const { selectionMask, transform } = params;
-    const output = new ImageData(selectionMask.width, selectionMask.height);
-    const sourceBounds = transform.sourceBounds;
-    if (!sourceBounds || transform.cells.length <= 0) {
-      return output;
-    }
-
-    const dirtyRect = transform.dirtyRect ?? {
-      left: 0,
-      top: 0,
-      right: output.width,
-      bottom: output.height,
-    };
-    const left = Math.max(0, Math.floor(dirtyRect.left));
-    const top = Math.max(0, Math.floor(dirtyRect.top));
-    const right = Math.min(output.width, Math.ceil(dirtyRect.right));
-    const bottom = Math.min(output.height, Math.ceil(dirtyRect.bottom));
-
-    for (const cell of transform.cells) {
-      const quad = cell.destinationQuad;
-      const minX = Math.min(quad[0] ?? 0, quad[2] ?? 0, quad[4] ?? 0, quad[6] ?? 0);
-      const maxX = Math.max(quad[0] ?? 0, quad[2] ?? 0, quad[4] ?? 0, quad[6] ?? 0);
-      const minY = Math.min(quad[1] ?? 0, quad[3] ?? 0, quad[5] ?? 0, quad[7] ?? 0);
-      const maxY = Math.max(quad[1] ?? 0, quad[3] ?? 0, quad[5] ?? 0, quad[7] ?? 0);
-      const cellLeft = Math.max(left, Math.floor(minX));
-      const cellTop = Math.max(top, Math.floor(minY));
-      const cellRight = Math.min(right - 1, Math.ceil(maxX));
-      const cellBottom = Math.min(bottom - 1, Math.ceil(maxY));
-      if (cellRight < cellLeft || cellBottom < cellTop) continue;
-
-      for (let y = cellTop; y <= cellBottom; y += 1) {
-        for (let x = cellLeft; x <= cellRight; x += 1) {
-          if (!pointInQuad(x, y, quad)) continue;
-          const projected = projectPointByHomography(cell.inverseMatrix, x, y);
-          if (!projected) continue;
-          if (
-            projected.x < sourceBounds.left ||
-            projected.y < sourceBounds.top ||
-            projected.x >= sourceBounds.right ||
-            projected.y >= sourceBounds.bottom
-          ) {
-            continue;
-          }
-          const alpha = sampleBilinearMaskAlpha(selectionMask, projected.x, projected.y);
-          if (alpha <= 0) continue;
-          const outIndex = (y * output.width + x) * 4;
-          const existingAlpha = output.data[outIndex + 3] ?? 0;
-          const nextAlpha = Math.max(existingAlpha, Math.round(Math.max(0, Math.min(255, alpha))));
-          output.data[outIndex] = 0;
-          output.data[outIndex + 1] = 0;
-          output.data[outIndex + 2] = 0;
-          output.data[outIndex + 3] = nextAlpha;
-        }
-      }
-    }
-    return output;
+    return transformSelectionMaskByCells(params);
   }
 
   commitStroke(params: CommitStrokeParams): TileCoord[] {
@@ -1389,14 +1364,15 @@ export class GpuCanvasRenderer {
     const tiles = this.getTilesForRect(dirtyRect);
     if (tiles.length === 0) return [];
 
-    this.ensureUniformBufferCapacity(tiles.length);
-    const scratchView = scratchTexture.createView();
+    this.tileCompositeUniforms.reset();
+    this.tileCompositeUniforms.ensureCapacity(tiles.length);
+    const scratchView = getStableTextureView(scratchTexture);
     const selectionView = this.selectionMask.getTextureView() ?? this.whiteMaskView;
 
     const encoder = this.device.createCommandEncoder();
     const compositeContext = this.createCompositeContext();
-    let activeLayerTmpTexture: GPUTexture | null = null;
-    let activeLayerTmpView: GPUTextureView | null = null;
+    const activeLayerTmpTexture = this.workTileTextureA;
+    const activeLayerTmpView = this.workTileViewA;
     const committedTiles: TileCoord[] = [];
 
     let drawIndex = 0;
@@ -1407,7 +1383,12 @@ export class GpuCanvasRenderer {
       const drawRegion = computeTileDrawRegion(rect, dirtyRect);
       if (!drawRegion) continue;
 
-      let existingTile = this.layerStore.getTile(layerId, coord);
+      let existingTile = this.residencyHelper.ensureTileResident(
+        this.layerStore,
+        layerId,
+        coord,
+        baseLayerCanvas
+      );
       if (!existingTile && baseLayerCanvas) {
         this.layerStore.uploadTilesFromCanvas(layerId, baseLayerCanvas, [coord], {
           onlyMissing: true,
@@ -1424,10 +1405,6 @@ export class GpuCanvasRenderer {
       );
 
       if (existingTile) {
-        if (!activeLayerTmpTexture || !activeLayerTmpView) {
-          activeLayerTmpTexture = this.createTempTileTexture();
-          activeLayerTmpView = activeLayerTmpTexture.createView();
-        }
         const preserveOutsideDirtyRegion = !this.isFullTileDraw(drawRegion, rect);
         if (preserveOutsideDirtyRegion) {
           encoder.copyTextureToTexture(
@@ -1491,26 +1468,30 @@ export class GpuCanvasRenderer {
           newTile.texture
         );
       }
+      this.layerStore.setTilePinned(layerId, coord, true);
       committedTiles.push(coord);
       drawIndex += 1;
     }
 
+    this.tileCompositeUniforms.flush();
     this.device.queue.submit([encoder.finish()]);
-    if (activeLayerTmpTexture) {
-      activeLayerTmpTexture.destroy();
-    }
     if (committedTiles.length > 0) {
+      this.invalidateComposedTilesForCoords(committedTiles);
       this.bumpLayerContentGeneration(layerId);
     }
     return committedTiles;
   }
 
   commitGradient(params: CommitGradientParams): TileCoord[] {
-    return commitGradientEffect(this.createColorEffectContext(), params);
+    const tiles = commitGradientEffect(this.createColorEffectContext(), params);
+    if (tiles.length > 0) this.invalidateComposedTilesForCoords(tiles);
+    return tiles;
   }
 
   commitCurves(params: CommitCurvesParams): TileCoord[] {
-    return commitCurvesEffect(this.createColorEffectContext(), params);
+    const tiles = commitCurvesEffect(this.createColorEffectContext(), params);
+    if (tiles.length > 0) this.invalidateComposedTilesForCoords(tiles);
+    return tiles;
   }
 
   commitSelectionFill(params: CommitSelectionFillParams): TileCoord[] {
@@ -1578,8 +1559,13 @@ export class GpuCanvasRenderer {
       encodeGradientShape,
       getTilesForRect: this.getTilesForRect.bind(this),
       createTempTileTexture: this.createTempTileTexture.bind(this),
+      ensureTileResident: (layerId, coord, fallbackCanvas) =>
+        this.residencyHelper.ensureTileResident(this.layerStore, layerId, coord, fallbackCanvas),
       isFullTileDraw: this.isFullTileDraw.bind(this),
-      bumpLayerContentGeneration: this.bumpLayerContentGeneration.bind(this),
+      bumpLayerContentGeneration: (layerId) => {
+        this.composedTileCache.markAllDirty();
+        this.bumpLayerContentGeneration(layerId);
+      },
       resolveSelectionFillColor,
       toGradientLutInput,
       resetGradientUniformWriteIndex: () => {
@@ -1603,10 +1589,11 @@ export class GpuCanvasRenderer {
       presentationHeight: this.presentationHeight,
       tileSize: this.tileSize,
       layerStore: this.layerStore,
-      uniformBuffer: this.uniformBuffer,
+      uniformBuffer: this.tileCompositeUniforms.buffer,
       uniformData: this.uniformData,
-      uniformStride: this.uniformStride,
+      uniformStride: this.tileCompositeUniforms.strideBytes,
       uniformStructBytes: UNIFORM_STRUCT_BYTES,
+      tileCompositeUniformBatch: this.tileCompositeUniforms,
       defaultDitherStrength: DEFAULT_DITHER_STRENGTH,
       bindGroupLayout: this.bindGroupLayout,
       commitPipeline: this.commitPipeline,
@@ -1620,19 +1607,30 @@ export class GpuCanvasRenderer {
       workTileViewB: this.workTileViewB,
       layerBlendBindGroupLayout: this.layerBlendBindGroupLayout,
       layerBlendPipeline: this.layerBlendPipeline,
-      layerBlendUniformBuffer: this.layerBlendUniformBuffer,
+      layerBlendUniformBuffer: this.layerBlendUniforms.buffer,
       layerBlendUniformBytes: LAYER_BLEND_UNIFORM_BYTES,
-      nextLayerBlendUniformOffset: this.nextLayerBlendUniformOffset.bind(this),
+      layerBlendUniformBatch: this.layerBlendUniforms,
+      nextLayerBlendUniformOffset: () => this.layerBlendUniforms.allocateSlot().byteOffset,
+      bindGroupCache: this.bindGroupCache,
       normalizeBlendMode: this.normalizeBlendMode.bind(this),
       encodeBlendMode: this.encodeBlendMode.bind(this),
       createTileRenderTexture: this.createTileRenderTexture.bind(this),
       belowCacheTiles: this.belowCacheTiles,
+      aboveCacheTiles: this.aboveCacheTiles,
       getTileKey: this.getTileKey.bind(this),
+      ensureTileResident: (layerId, coord) =>
+        this.residencyHelper.ensureTileResident(this.layerStore, layerId, coord),
       recordBelowCacheHit: () => {
         this.belowCacheHits += 1;
       },
       recordBelowCacheMiss: () => {
         this.belowCacheMisses += 1;
+      },
+      recordAboveCacheHit: () => {
+        this.aboveCacheHits += 1;
+      },
+      recordAboveCacheMiss: () => {
+        this.aboveCacheMisses += 1;
       },
     };
   }
@@ -1649,9 +1647,14 @@ export class GpuCanvasRenderer {
       transparentLayerView: this.transparentLayerView,
       getTilesForRect: this.getTilesForRect.bind(this),
       createTempTileTexture: this.createTempTileTexture.bind(this),
+      ensureEvictedTilesResident: (layerId, coords) =>
+        this.residencyHelper.ensureEvictedTilesResident(this.layerStore, layerId, null, coords),
       resolveLayerTileRef: (layerId, coord) =>
         resolveLayerTileRef(compositeContext, layerId, coord),
       blendLayerIntoCurrent: (args) => blendLayerIntoCurrent(compositeContext, args),
+      resetLayerBlendUniforms: (requiredSlots = 1) =>
+        this.resetLayerBlendUniformBatch(requiredSlots),
+      flushLayerBlendUniforms: () => this.flushLayerBlendUniformBatch(),
     };
   }
 
@@ -1670,6 +1673,8 @@ export class GpuCanvasRenderer {
         transparentLayerTexture: this.transparentLayerTexture,
         layerStore: this.layerStore,
         getTilesForRect: this.getTilesForRect.bind(this),
+        ensureTileResident: (layerId, coord) =>
+          this.residencyHelper.ensureTileResident(this.layerStore, layerId, coord),
       },
       params
     );
@@ -1685,6 +1690,8 @@ export class GpuCanvasRenderer {
         transparentLayerTexture: this.transparentLayerTexture,
         layerStore: this.layerStore,
         getTilesForRect: this.getTilesForRect.bind(this),
+        ensureTileResident: (layerId, coord) =>
+          this.residencyHelper.ensureTileResident(this.layerStore, layerId, coord),
       },
       params
     );
@@ -1710,12 +1717,14 @@ export class GpuCanvasRenderer {
         this.tileSize,
         1,
       ]);
+      this.layerStore.setTilePinned(layerId, item.coord, true);
       appliedTiles.push(item.coord);
     }
 
     if (appliedTiles.length > 0) {
       this.device.queue.submit([encoder.finish()]);
       this.invalidateBelowCache(`history-${layerId}`);
+      this.invalidateComposedTilesForCoords(appliedTiles);
       this.bumpLayerContentGeneration(layerId);
     }
     return appliedTiles;
@@ -1730,7 +1739,7 @@ export class GpuCanvasRenderer {
   }
 
   async readbackFlattenedExport(params: ReadbackFlattenedExportParams): Promise<ImageData> {
-    this.layerBlendUniformWriteIndex = 0;
+    this.resetLayerBlendUniformBatch(Math.max(1, params.layers.length));
     return readbackFlattenedExport(this.createReadbackContext(), params);
   }
 
@@ -1739,53 +1748,17 @@ export class GpuCanvasRenderer {
     canvasX: number,
     canvasY: number
   ): Promise<[number, number, number, number] | null> {
-    const pixelX = Math.floor(canvasX);
-    const pixelY = Math.floor(canvasY);
-    if (pixelX < 0 || pixelX >= this.width || pixelY < 0 || pixelY >= this.height) {
-      return null;
-    }
-
-    const tileCoord = {
-      x: Math.floor(pixelX / this.tileSize),
-      y: Math.floor(pixelY / this.tileSize),
-    };
-    const tile = this.layerStore.getTile(layerId, tileCoord);
-    if (!tile) {
-      return [0, 0, 0, 0];
-    }
-
-    const tileRect = this.layerStore.getTileRect(tileCoord);
-    const localX = pixelX - tileRect.originX;
-    const localY = pixelY - tileRect.originY;
-    if (localX < 0 || localX >= tileRect.width || localY < 0 || localY >= tileRect.height) {
-      return [0, 0, 0, 0];
-    }
-
-    const bytesPerRow = alignTo(4, 256);
-    const readbackBuffer = this.device.createBuffer({
-      label: 'Pixel Readback',
-      size: bytesPerRow,
-      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+    return sampleLayerPixelWithResidency({
+      device: this.device,
+      width: this.width,
+      height: this.height,
+      tileSize: this.tileSize,
+      layerStore: this.layerStore,
+      residencyHelper: this.residencyHelper,
+      layerId,
+      canvasX,
+      canvasY,
     });
-
-    try {
-      const encoder = this.device.createCommandEncoder();
-      encoder.copyTextureToBuffer(
-        { texture: tile.texture, origin: { x: localX, y: localY } },
-        { buffer: readbackBuffer, bytesPerRow },
-        [1, 1]
-      );
-      this.device.queue.submit([encoder.finish()]);
-
-      await readbackBuffer.mapAsync(GPUMapMode.READ);
-      const mapped = new Uint8Array(readbackBuffer.getMappedRange());
-      return [mapped[0] ?? 0, mapped[1] ?? 0, mapped[2] ?? 0, mapped[3] ?? 0];
-    } finally {
-      if (readbackBuffer.mapState === 'mapped') {
-        readbackBuffer.unmap();
-      }
-      readbackBuffer.destroy();
-    }
   }
 
   private normalizeBlendMode(
@@ -1890,12 +1863,34 @@ export class GpuCanvasRenderer {
   }
 
   private invalidateBelowCache(reason: string): void {
-    for (const entry of this.belowCacheTiles.values()) {
-      entry.texture.destroy();
-    }
     this.belowCacheTiles.clear();
     this.belowCacheSignature = null;
     this.belowCacheLastInvalidationReason = reason;
+  }
+
+  private invalidateAllLayerStackCaches(reason: string): void {
+    this.invalidateBelowCache(reason);
+    this.aboveCacheTiles.clear();
+    this.aboveCacheSignature = null;
+    this.composedTileCache.clear();
+    this.composedCacheSignature = null;
+    this.composedOverlayState = null;
+    this.skyspherePanorama.invalidate();
+  }
+
+  private invalidateComposedTilesForCoords(coords: readonly TileCoord[]): void {
+    for (const coord of coords) {
+      this.composedTileCache.markDirty(this.getTileKey(coord));
+    }
+  }
+
+  private resetLayerBlendUniformBatch(requiredSlots: number = 1): void {
+    this.layerBlendUniforms.reset();
+    this.layerBlendUniforms.ensureCapacity(Math.max(1, requiredSlots));
+  }
+
+  private flushLayerBlendUniformBatch(): void {
+    this.layerBlendUniforms.flush();
   }
 
   private getTileKey(coord: TileCoord): string {
@@ -1924,84 +1919,49 @@ export class GpuCanvasRenderer {
     });
   }
 
-  private ensureUniformBufferCapacity(drawCount: number): void {
-    if (drawCount <= this.uniformSlots) return;
-    let nextSlots = this.uniformSlots;
-    while (nextSlots < drawCount) {
-      nextSlots *= 2;
-    }
-    this.uniformBuffer.destroy();
-    this.uniformSlots = nextSlots;
-    this.uniformBuffer = createRendererUniformBuffer({
-      device: this.device,
-      label: 'Tile Composite Uniforms',
-      stride: this.uniformStride,
-      slots: this.uniformSlots,
-    });
-  }
-
-  private ensureLayerBlendUniformCapacity(requiredSlots: number): void {
-    if (requiredSlots <= this.layerBlendUniformSlots) return;
-    let nextSlots = this.layerBlendUniformSlots;
-    while (nextSlots < requiredSlots) {
-      nextSlots *= 2;
-    }
-    this.layerBlendUniformBuffer.destroy();
-    this.layerBlendUniformSlots = nextSlots;
-    this.layerBlendUniformBuffer = createRendererUniformBuffer({
-      device: this.device,
-      label: 'Tile Layer Blend Uniforms',
-      stride: this.layerBlendUniformStride,
-      slots: this.layerBlendUniformSlots,
-    });
-  }
-
   private ensureGradientUniformBufferCapacity(requiredSlots: number): void {
-    if (requiredSlots <= this.gradientUniformSlots) return;
-    let nextSlots = this.gradientUniformSlots;
-    while (nextSlots < requiredSlots) {
-      nextSlots *= 2;
-    }
-    this.gradientUniformBuffer.destroy();
-    this.gradientUniformSlots = nextSlots;
-    this.gradientUniformBuffer = createRendererUniformBuffer({
+    const grown = ensureRendererUniformBufferCapacity({
       device: this.device,
       label: 'Tile Gradient Composite Uniforms',
       stride: this.gradientUniformStride,
-      slots: this.gradientUniformSlots,
+      currentSlots: this.gradientUniformSlots,
+      requiredSlots,
+      currentBuffer: this.gradientUniformBuffer,
     });
+    if (grown) {
+      this.gradientUniformSlots = grown.slots;
+      this.gradientUniformBuffer = grown.buffer;
+    }
   }
 
   private ensureCurvesUniformBufferCapacity(requiredSlots: number): void {
-    if (requiredSlots <= this.curvesUniformSlots) return;
-    let nextSlots = this.curvesUniformSlots;
-    while (nextSlots < requiredSlots) {
-      nextSlots *= 2;
-    }
-    this.curvesUniformBuffer.destroy();
-    this.curvesUniformSlots = nextSlots;
-    this.curvesUniformBuffer = createRendererUniformBuffer({
+    const grown = ensureRendererUniformBufferCapacity({
       device: this.device,
       label: 'Tile Curves Composite Uniforms',
       stride: this.curvesUniformStride,
-      slots: this.curvesUniformSlots,
+      currentSlots: this.curvesUniformSlots,
+      requiredSlots,
+      currentBuffer: this.curvesUniformBuffer,
     });
+    if (grown) {
+      this.curvesUniformSlots = grown.slots;
+      this.curvesUniformBuffer = grown.buffer;
+    }
   }
 
   private ensureSelectionFillUniformBufferCapacity(requiredSlots: number): void {
-    if (requiredSlots <= this.selectionFillUniformSlots) return;
-    let nextSlots = this.selectionFillUniformSlots;
-    while (nextSlots < requiredSlots) {
-      nextSlots *= 2;
-    }
-    this.selectionFillUniformBuffer.destroy();
-    this.selectionFillUniformSlots = nextSlots;
-    this.selectionFillUniformBuffer = createRendererUniformBuffer({
+    const grown = ensureRendererUniformBufferCapacity({
       device: this.device,
       label: 'Tile Selection Fill Composite Uniforms',
       stride: this.selectionFillUniformStride,
-      slots: this.selectionFillUniformSlots,
+      currentSlots: this.selectionFillUniformSlots,
+      requiredSlots,
+      currentBuffer: this.selectionFillUniformBuffer,
     });
+    if (grown) {
+      this.selectionFillUniformSlots = grown.slots;
+      this.selectionFillUniformBuffer = grown.buffer;
+    }
   }
 
   private ensureTransformUniformBufferCapacity(requiredSlots: number): void {
@@ -2053,15 +2013,6 @@ export class GpuCanvasRenderer {
           this.flushRetiredTransformUniformBuffers();
         }
       });
-  }
-
-  private nextLayerBlendUniformOffset(): number {
-    if (this.layerBlendUniformWriteIndex >= this.layerBlendUniformSlots) {
-      this.ensureLayerBlendUniformCapacity(this.layerBlendUniformWriteIndex + 1);
-    }
-    const offset = this.layerBlendUniformWriteIndex * this.layerBlendUniformStride;
-    this.layerBlendUniformWriteIndex += 1;
-    return offset;
   }
 
   private nextGradientUniformOffset(): number {

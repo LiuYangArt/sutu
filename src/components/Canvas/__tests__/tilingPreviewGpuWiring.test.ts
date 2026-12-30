@@ -52,26 +52,18 @@ describe('Canvas tiling preview GPU wiring', () => {
     );
   });
 
-  it('keeps cpu preview canvas as fallback and moves gpu canvas to centered 3x presentation', () => {
+  it('keeps cpu preview canvas as fallback and renders gpu tiling preview inside the viewport swapchain', () => {
     expect(canvasSurfaceSource).toContain(
       "display: tilingPreviewActive && !gpuDisplayActive ? 'block' : 'none'"
     );
-    expect(canvasRuntimeCompositeSource).toMatch(
-      /const gpuCanvasDisplayWidth = gpuTilingPreviewDisplayActive\s+\? tilingPreviewDisplaySize\.width\s+: width;/
-    );
-    expect(canvasRuntimeCompositeSource).toMatch(
-      /const gpuCanvasDisplayHeight = gpuTilingPreviewDisplayActive\s+\? tilingPreviewDisplaySize\.height\s+: height;/
+    expect(canvasSurfaceSource).toContain('data-presentation-mode="viewport"');
+    expect(canvasSurfaceSource).toContain(
+      "display: showGpuCanvas && !spherePreviewEnabled ? 'block' : 'none'"
     );
     expect(canvasSurfaceSource).toContain(
       "tilingPreviewLayout === 'panoramaX' ? -tilingPreviewDisplaySize.sidePreviewWidth : -width"
     );
-    expect(canvasSurfaceSource).toContain(
-      'left: gpuTilingPreviewDisplayActive ? previewOffsetX : 0'
-    );
-    expect(canvasSurfaceSource).toContain(
-      'top: gpuTilingPreviewDisplayActive ? previewOffsetY : 0'
-    );
-    expect(canvasSurfaceSource).toContain('transform: gpuTilingPreviewDisplayActive');
+    expect(canvasSource).toContain('viewportPresentation: true');
   });
 
   it('forces a GPU preview repaint when tiling preview state or layout changes', () => {

@@ -30,7 +30,12 @@ describe('computeTextureBrushSkysphere shader contracts', () => {
   it('projects doc texels to image-plane brush pixels for texture masks', () => {
     expect(textureProjectiveShaderSource).toContain('fn project_doc_to_image_plane');
     expect(textureProjectiveShaderSource).toContain('brush_pixel = projected.surf;');
-    expect(textureProjectiveShaderSource).toContain('compute_texture_mask(brush_pixel, dab)');
+    expect(textureProjectiveShaderSource).toContain(
+      'compute_texture_mask(brush_pixel, dab, brush_tex_dims)'
+    );
+    expect(textureProjectiveShaderSource).toContain(
+      'textureSampleLevel(brush_texture, brush_sampler, uv, lod)'
+    );
     expect(textureProjectiveShaderSource).toContain('if (!projected.visible)');
   });
 });
@@ -38,11 +43,18 @@ describe('computeTextureBrushSkysphere shader contracts', () => {
 describe('dual brush skysphere shader contracts', () => {
   it('projects doc texels before evaluating parametric and texture secondary masks', () => {
     expect(dualMaskProjectiveShaderSource).toContain('fn project_doc_to_image_plane');
-    expect(dualMaskProjectiveShaderSource).toContain('compute_ellipse_distance(projected.surf, dab)');
+    expect(dualMaskProjectiveShaderSource).toContain(
+      'compute_ellipse_distance(projected.surf, dab)'
+    );
     expect(dualMaskProjectiveShaderSource).toContain('if (!projected.visible)');
 
     expect(dualTextureProjectiveShaderSource).toContain('fn project_doc_to_image_plane');
-    expect(dualTextureProjectiveShaderSource).toContain('compute_texture_mask(projected.surf, dab)');
+    expect(dualTextureProjectiveShaderSource).toContain(
+      'compute_texture_mask(projected.surf, dab, brush_tex_dims)'
+    );
+    expect(dualTextureProjectiveShaderSource).toContain(
+      'textureSampleLevel(brush_texture, brush_sampler, uv, lod)'
+    );
     expect(dualTextureProjectiveShaderSource).toContain('if (!projected.visible)');
   });
 });

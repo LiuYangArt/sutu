@@ -210,7 +210,9 @@ export class FanBrushPipeline {
     settings: FanBrushRenderSettings,
     width: number,
     height: number,
-    clearTargets: readonly GPUTexture[] = [target]
+    clearTargets: readonly GPUTexture[] = [target],
+    viewportWidth?: number,
+    viewportHeight?: number
   ): void {
     if (vertices.length === 0) return;
     const pair = this.textures.get(settings.texture.id);
@@ -283,6 +285,15 @@ export class FanBrushPipeline {
     const pass = encoder.beginRenderPass({
       colorAttachments: [{ view: target.createView(), loadOp: 'load', storeOp: 'store' }],
     });
+    if (
+      viewportWidth &&
+      viewportHeight &&
+      typeof target.width === 'number' &&
+      typeof target.height === 'number' &&
+      (viewportWidth < target.width || viewportHeight < target.height)
+    ) {
+      pass.setViewport(0, 0, viewportWidth, viewportHeight, 0, 1);
+    }
     pass.setPipeline(this.pipeline);
     pass.setBindGroup(0, pair.bindGroup);
     pass.setVertexBuffer(0, this.vertexBuffer);

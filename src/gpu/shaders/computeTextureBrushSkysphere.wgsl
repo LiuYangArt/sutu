@@ -16,22 +16,25 @@
 // Data Structures
 // ============================================================================
 
-// IMPORTANT: This struct must match the TypeScript packTextureDabData() layout exactly!
-// Using individual f32 fields to avoid WGSL alignment issues.
-// Total: 12 floats = 48 bytes per dab (no implicit padding)
+// IMPORTANT: This struct must match textureDabPacker.ts packTextureDabDataInto() exactly!
+// Total: 16 floats = 64 bytes per dab (16-byte / 64-byte aligned, no implicit padding)
 struct TextureDabData {
   center_x: f32,          // Dab center X (offset 0)
   center_y: f32,          // Dab center Y (offset 4)
   size: f32,              // Dab diameter (offset 8)
   roundness: f32,         // Brush roundness 0-1 (offset 12)
-  angle: f32,             // Rotation angle in radians (offset 16)
-  color_r: f32,           // RGB color R (offset 20)
-  color_g: f32,           // RGB color G (offset 24)
-  color_b: f32,           // RGB color B (offset 28)
-  dab_opacity: f32,       // Alpha Darken ceiling (offset 32)
-  flow: f32,              // Flow multiplier (offset 36)
-  tex_width: f32,         // Original texture width (offset 40)
-  tex_height: f32,        // Original texture height (offset 44)
+  cos_neg_angle: f32,     // cos(-angle), precomputed on CPU (offset 16)
+  sin_neg_angle: f32,     // sin(-angle), precomputed on CPU (offset 20)
+  color_r: f32,           // RGB color R (offset 24)
+  color_g: f32,           // RGB color G (offset 28)
+  color_b: f32,           // RGB color B (offset 32)
+  dab_opacity: f32,       // Alpha Darken ceiling (offset 36)
+  flow: f32,              // Flow multiplier (offset 40)
+  half_width: f32,        // Precomputed half width (offset 44)
+  half_height: f32,       // Precomputed half height after roundness (offset 48)
+  inv_half_width: f32,    // 1.0 / half_width (offset 52)
+  inv_half_height: f32,   // 1.0 / half_height (offset 56)
+  effective_radius: f32,  // length(half_width, half_height) (offset 60)
 };
 
 struct Uniforms {
@@ -95,6 +98,7 @@ const ENABLE_SKYSPHERE_PROJECTION: bool = true;
 @group(0) @binding(5) var pattern_texture: texture_2d<f32>; // Pattern texture
 @group(0) @binding(6) var noise_texture: texture_2d<f32>; // Noise texture (RGBA8, grayscale)
 @group(0) @binding(7) var<uniform> sky_projection: SkysphereProjectionUniforms;
+@group(0) @binding(8) var brush_sampler: sampler;
 
 // ============================================================================
 // Shared Memory Optimization: Cache Dab Data to Workgroup Shared Memory
@@ -195,36 +199,12 @@ fn alpha_darken_blend(dst: vec4<f32>, src_color: vec3<f32>, src_alpha: f32, ceil
   return vec4<f32>(new_rgb, new_alpha);
 }
 
-// ============================================================================
-// Manual Bilinear Interpolation for Texture Sampling
-// Compute shaders cannot use textureSample(), so we implement bilinear manually
-// ============================================================================
-fn sample_texture_bilinear(tex: texture_2d<f32>, uv: vec2<f32>) -> f32 {
-  let tex_dims = vec2<f32>(textureDimensions(tex));
-
-  // Convert UV (0-1) to texel coordinates
-  let texel_coord = uv * tex_dims - 0.5;
-
-  // Get integer and fractional parts
-  let texel_floor = floor(texel_coord);
-  let frac = texel_coord - texel_floor;
-
-  // Clamp to valid range (Clamp to Edge)
-  let x0 = i32(clamp(texel_floor.x, 0.0, tex_dims.x - 1.0));
-  let y0 = i32(clamp(texel_floor.y, 0.0, tex_dims.y - 1.0));
-  let x1 = i32(clamp(texel_floor.x + 1.0, 0.0, tex_dims.x - 1.0));
-  let y1 = i32(clamp(texel_floor.y + 1.0, 0.0, tex_dims.y - 1.0));
-
-  // Sample 4 texels
-  let s00 = textureLoad(tex, vec2<i32>(x0, y0), 0).r;
-  let s10 = textureLoad(tex, vec2<i32>(x1, y0), 0).r;
-  let s01 = textureLoad(tex, vec2<i32>(x0, y1), 0).r;
-  let s11 = textureLoad(tex, vec2<i32>(x1, y1), 0).r;
-
-  // Bilinear interpolation
-  let top = mix(s00, s10, frac.x);
-  let bottom = mix(s01, s11, frac.x);
-  return mix(top, bottom, frac.y);
+fn compute_texture_lod(tex_dims: vec2<f32>, half_width: f32, half_height: f32) -> f32 {
+  let min_texels_per_px = min(
+    tex_dims.x / max(1.0, 2.0 * half_width),
+    tex_dims.y / max(1.0, 2.0 * half_height)
+  );
+  return select(0.0, max(0.0, log2(min_texels_per_px) - 0.5), min_texels_per_px >= 1.5);
 }
 
 // ============================================================================
@@ -387,67 +367,35 @@ fn calculate_pattern_multiplier(
   return target_mask / base;
 }
 
-// ============================================================================
-// Calculate half dimensions considering texture aspect ratio and roundness
-// ============================================================================
-fn calculate_half_dimensions(dab: TextureDabData) -> vec2<f32> {
-  let safe_tex_w = max(dab.tex_width, 1.0);
-  let safe_tex_h = max(dab.tex_height, 1.0);
-  let tex_aspect = safe_tex_w / safe_tex_h;
-  var half_width: f32;
-  var half_height: f32;
-
-  if (tex_aspect >= 1.0) {
-    half_width = dab.size / 2.0;
-    half_height = half_width / tex_aspect;
-  } else {
-    half_height = dab.size / 2.0;
-    half_width = half_height * tex_aspect;
-  }
-
-  return vec2<f32>(half_width, half_height * dab.roundness);
-}
-
-// ============================================================================
-// Compute Texture Mask with Rotation, Roundness, and Aspect Ratio
-// Transforms pixel position to UV space considering all brush parameters
-// ============================================================================
-fn compute_texture_mask(pixel: vec2<f32>, dab: TextureDabData) -> f32 {
+fn compute_texture_mask(pixel: vec2<f32>, dab: TextureDabData, tex_dims: vec2<f32>) -> f32 {
   let offset = pixel - vec2<f32>(dab.center_x, dab.center_y);
 
-  // Inverse rotation (rotate pixel back to dab's local space)
-  let cos_a = cos(-dab.angle);
-  let sin_a = sin(-dab.angle);
+  // Inverse rotation using CPU-precomputed cos(-angle) and sin(-angle)
   let rotated = vec2<f32>(
-    offset.x * cos_a - offset.y * sin_a,
-    offset.x * sin_a + offset.y * cos_a
+    offset.x * dab.cos_neg_angle - offset.y * dab.sin_neg_angle,
+    offset.x * dab.sin_neg_angle + offset.y * dab.cos_neg_angle
   );
 
-  let half_dims = calculate_half_dimensions(dab);
-  let radius = dab.size / 2.0;
-
-  // =========================================================================
-  // SMALL BRUSH OPTIMIZATION (applies to ALL hardness levels)
-  // =========================================================================
-  // For very small brushes (size < 6px, radius < 3px), use Gaussian spot model
+  let radius = dab.size * 0.5;
   let SMALL_BRUSH_THRESHOLD = 3.0;
 
   if (radius < SMALL_BRUSH_THRESHOLD) {
     let scaled_offset = vec2<f32>(rotated.x, rotated.y / max(dab.roundness, 0.01));
     let dist = length(scaled_offset);
 
-    let min_half_dim = min(half_dims.x, half_dims.y);
+    let min_half_dim = min(dab.half_width, dab.half_height);
     let base_sigma = max(min_half_dim, 0.5);
     let sigma = base_sigma * 1.2;
 
     var alpha = exp(-(dist * dist) / (2.0 * sigma * sigma));
 
     if (radius >= 1.5) {
-      let normalized = rotated / half_dims;
-      let uv = (normalized + 1.0) / 2.0;
+      let normalized = vec2<f32>(rotated.x * dab.inv_half_width, rotated.y * dab.inv_half_height);
+      let uv = (normalized + 1.0) * 0.5;
 
       if (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0) {
-        let tex_mask = sample_texture_bilinear(brush_texture, uv);
+        let lod = compute_texture_lod(tex_dims, dab.half_width, dab.half_height);
+        let tex_mask = textureSampleLevel(brush_texture, brush_sampler, uv, lod).r;
         let blend = (radius - 1.5) / 1.5;
         alpha = mix(alpha, tex_mask, blend);
       }
@@ -456,26 +404,15 @@ fn compute_texture_mask(pixel: vec2<f32>, dab: TextureDabData) -> f32 {
     return min(1.0, alpha);
   }
 
-  // =========================================================================
-  // NORMAL SIZE BRUSHES (radius >= 3px) - Full texture sampling
-  // =========================================================================
-  let normalized = rotated / half_dims;
-  let uv = (normalized + 1.0) / 2.0;
+  let normalized = vec2<f32>(rotated.x * dab.inv_half_width, rotated.y * dab.inv_half_height);
+  let uv = (normalized + 1.0) * 0.5;
 
   if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) {
     return 0.0;
   }
 
-  return sample_texture_bilinear(brush_texture, uv);
-}
-
-// ============================================================================
-// Calculate effective bounding radius for early culling
-// After rotation, the bounding circle is the diagonal
-// ============================================================================
-fn calculate_effective_radius(dab: TextureDabData) -> f32 {
-  let half_dims = calculate_half_dimensions(dab);
-  return length(half_dims);
+  let lod = compute_texture_lod(tex_dims, dab.half_width, dab.half_height);
+  return textureSampleLevel(brush_texture, brush_sampler, uv, lod).r;
 }
 
 fn positive_modulo_f32(value: f32, modulo: f32) -> f32 {
@@ -567,6 +504,7 @@ fn main(
   // Step 4: Read current pixel from INPUT texture
   // -------------------------------------------------------------------------
   var color = textureLoad(input_tex, vec2<i32>(i32(pixel_x), i32(pixel_y)), 0);
+  let brush_tex_dims = vec2<f32>(textureDimensions(brush_texture, 0));
 
   // -------------------------------------------------------------------------
   // Step 5: Iterate all dabs, blend in order (read from shared memory)
@@ -574,16 +512,15 @@ fn main(
   for (var i = 0u; i < shared_dab_count; i++) {
     let dab = shared_dabs[i];
 
-    // Fast distance check for early culling
+    // Fast distance check using CPU-precomputed effective radius
     let dab_center = vec2<f32>(dab.center_x, dab.center_y);
-    let effective_radius = calculate_effective_radius(dab);
     let dist = distance(brush_pixel, dab_center);
-    if (dist > effective_radius + 1.0) {
+    if (dist > dab.effective_radius + 1.0) {
       continue;
     }
 
     // A. Compute Tip Mask (Tip Shape)
-    var mask = compute_texture_mask(brush_pixel, dab);
+    var mask = compute_texture_mask(brush_pixel, dab, brush_tex_dims);
     if (mask < 0.001) {
       continue;
     }

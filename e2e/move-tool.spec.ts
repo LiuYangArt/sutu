@@ -413,18 +413,15 @@ async function waitForPixel(page: Page, point: LabeledPoint, expected: RgbaPixel
 async function samplePresentedPixel(page: Page, point: LabeledPoint): Promise<SampledPixel> {
   return page.evaluate(
     async ({ point: requestedPoint }) => {
-      const dataUrl = await (async () => {
-        const gpu = document.querySelector(
-          '[data-testid="gpu-canvas"]'
-        ) as HTMLCanvasElement | null;
-        if (gpu && window.getComputedStyle(gpu).display !== 'none') {
-          return gpu.toDataURL('image/png');
-        }
-        const main = document.querySelector(
-          '[data-testid="main-canvas"]'
-        ) as HTMLCanvasElement | null;
-        return main?.toDataURL('image/png');
-      })();
+      const gpu = document.querySelector(
+        '[data-testid="gpu-canvas"]'
+      ) as HTMLCanvasElement | null;
+      const main = document.querySelector(
+        '[data-testid="main-canvas"]'
+      ) as HTMLCanvasElement | null;
+      const useGpu = Boolean(gpu && window.getComputedStyle(gpu).display !== 'none');
+      const isViewportPresented = useGpu && gpu?.dataset.presentationMode === 'viewport';
+      const dataUrl = useGpu ? gpu?.toDataURL('image/png') : main?.toDataURL('image/png');
       if (!dataUrl) throw new Error('Presented canvas is unavailable');
       const image = await new Promise<HTMLImageElement>((resolve, reject) => {
         const nextImage = new Image();
@@ -439,8 +436,30 @@ async function samplePresentedPixel(page: Page, point: LabeledPoint): Promise<Sa
       if (!ctx) throw new Error('2D context is unavailable');
       ctx.drawImage(image, 0, 0);
       const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-      const x = Math.max(0, Math.min(imageData.width - 1, Math.round(requestedPoint.x)));
-      const y = Math.max(0, Math.min(imageData.height - 1, Math.round(requestedPoint.y)));
+      let sampleX = Math.round(requestedPoint.x);
+      let sampleY = Math.round(requestedPoint.y);
+      if (isViewportPresented && gpu) {
+        const offsetX = Number.parseFloat(gpu.dataset.viewportOffsetX ?? '0');
+        const offsetY = Number.parseFloat(gpu.dataset.viewportOffsetY ?? '0');
+        const scale = Number.parseFloat(gpu.dataset.viewportScale ?? '1');
+        const dpr = Number.parseFloat(
+          gpu.dataset.viewportDpr ?? String(window.devicePixelRatio || 1)
+        );
+        const viewportWidth = Number.parseFloat(gpu.dataset.viewportWidth ?? '0');
+        const viewportHeight = Number.parseFloat(gpu.dataset.viewportHeight ?? '0');
+        const cssX = offsetX + (requestedPoint.x + 0.5) * scale;
+        const cssY = offsetY + (requestedPoint.y + 0.5) * scale;
+        sampleX =
+          viewportWidth > 0
+            ? Math.floor((cssX / viewportWidth) * imageData.width)
+            : Math.floor(cssX * dpr);
+        sampleY =
+          viewportHeight > 0
+            ? Math.floor((cssY / viewportHeight) * imageData.height)
+            : Math.floor(cssY * dpr);
+      }
+      const x = Math.max(0, Math.min(imageData.width - 1, sampleX));
+      const y = Math.max(0, Math.min(imageData.height - 1, sampleY));
       const index = (y * imageData.width + x) * 4;
       return {
         label: requestedPoint.label,

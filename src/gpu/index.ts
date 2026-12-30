@@ -63,6 +63,15 @@ export { evaluateGpuTilingPreviewSupport } from './tilingPreviewLimits';
 
 // Layers
 export { GpuCanvasRenderer } from './layers/GpuCanvasRenderer';
+export type {
+  ViewportTransformParams,
+  ViewportDisplayFilterMode,
+} from './layers/gpuViewportDisplay';
+export {
+  computeViewportPhysicalSize,
+  docPointToViewportPhysicalPixel,
+  resolveViewportDisplayFilterMode,
+} from './layers/gpuViewportDisplay';
 export { GpuLayerStore } from './layers/GpuLayerStore';
 export { TileResidencyManager } from './layers/TileResidencyManager';
 export { SelectionMaskGpu } from './layers/SelectionMaskGpu';

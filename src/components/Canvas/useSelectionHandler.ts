@@ -9,7 +9,10 @@ import {
 import { useHistoryStore } from '@/stores/history';
 import { useDocumentStore } from '@/stores/document';
 import { useSettingsStore } from '@/stores/settings';
-import { isSelectionMaskOperationCancelled } from '@/stores/selectionMaskOperations';
+import {
+  isSelectionMaskOperationCancelled,
+  prewarmSelectionMaskWorker,
+} from '@/stores/selectionMaskOperations';
 import { commitSkysphereCreationPath } from './selectionSkysphereCommit';
 import {
   createSelectionPoint,
@@ -71,23 +74,27 @@ export function useSelectionHandler({
   onSelectionCommitted,
   skysphereSelectionContext,
 }: UseSelectionHandlerProps): SelectionHandlerResult {
-  const {
-    isCreating,
-    hasSelection,
-    isMoving,
-    beginSelection,
-    addCreationPoint,
-    updatePreviewPoint,
-    updateCreationRect,
-    commitSelection,
-    isPointInSelection,
-    beginMove,
-    updateMove,
-    commitMove,
-    deselectAll,
-    setSelectionMode,
-    setLassoMode,
-  } = useSelectionStore();
+  const isCreating = useSelectionStore((s) => s.isCreating);
+  const hasSelection = useSelectionStore((s) => s.hasSelection);
+  const isMoving = useSelectionStore((s) => s.isMoving);
+  const beginSelection = useSelectionStore((s) => s.beginSelection);
+  const addCreationPoint = useSelectionStore((s) => s.addCreationPoint);
+  const updatePreviewPoint = useSelectionStore((s) => s.updatePreviewPoint);
+  const updateCreationRect = useSelectionStore((s) => s.updateCreationRect);
+  const commitSelection = useSelectionStore((s) => s.commitSelection);
+  const isPointInSelection = useSelectionStore((s) => s.isPointInSelection);
+  const beginMove = useSelectionStore((s) => s.beginMove);
+  const updateMove = useSelectionStore((s) => s.updateMove);
+  const commitMove = useSelectionStore((s) => s.commitMove);
+  const deselectAll = useSelectionStore((s) => s.deselectAll);
+  const setSelectionMode = useSelectionStore((s) => s.setSelectionMode);
+  const setLassoMode = useSelectionStore((s) => s.setLassoMode);
+
+  useEffect(() => {
+    if (isSelectionTool(currentTool)) {
+      prewarmSelectionMaskWorker();
+    }
+  }, [currentTool]);
 
   const startPointRef = useRef<SelectionPoint | null>(null);
   const isSelectingRef = useRef(false);

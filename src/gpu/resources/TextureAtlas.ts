@@ -15,6 +15,8 @@ import type { BrushTexture } from '@/stores/tool';
 import { loadBrushTexture } from '@/utils/brushLoader';
 import { decodeBase64ToImageData, decodeBase64ToImageDataSync } from '@/utils/imageUtils';
 import { hasProjectProtocolTransport } from '@/utils/projectProtocolUrl';
+import { deferGpuResourceDestroy } from '../utils/deferGpuResourceDestroy';
+import { computeMipLevelCount, generateTextureMipmaps } from './brushMipmapGenerator';
 
 export interface GPUBrushTexture {
   texture: GPUTexture;
@@ -22,6 +24,7 @@ export interface GPUBrushTexture {
   width: number;
   height: number;
   sampler: GPUSampler;
+  mipLevelCount?: number;
 }
 
 export class TextureAtlas {
@@ -37,11 +40,12 @@ export class TextureAtlas {
   constructor(device: GPUDevice) {
     this.device = device;
 
-    // Create default sampler with linear filtering
+    // Create default sampler with trilinear mipmap filtering
     this.defaultSampler = device.createSampler({
       label: 'Brush Texture Sampler',
       magFilter: 'linear',
       minFilter: 'linear',
+      mipmapFilter: 'linear',
       addressModeU: 'clamp-to-edge',
       addressModeV: 'clamp-to-edge',
     });
@@ -195,10 +199,13 @@ export class TextureAtlas {
     height: number,
     textureId: string
   ): GPUBrushTexture {
-    // Create GPU texture with unique label for BindGroup cache key
+    const mipLevelCount = computeMipLevelCount(width, height);
+
+    // Create GPU texture with full mip chain and unique label for BindGroup cache key
     const texture = this.device.createTexture({
       label: `Brush Texture ${textureId}`,
       size: [width, height],
+      mipLevelCount,
       format: 'rgba8unorm',
       usage:
         GPUTextureUsage.TEXTURE_BINDING |
@@ -206,18 +213,26 @@ export class TextureAtlas {
         GPUTextureUsage.RENDER_ATTACHMENT,
     });
 
-    // Upload data
-    this.device.queue.writeTexture({ texture }, imageData.data, { bytesPerRow: width * 4 }, [
-      width,
-      height,
-    ]);
+    // Upload mip level 0
+    this.device.queue.writeTexture(
+      { texture, mipLevel: 0 },
+      imageData.data,
+      { bytesPerRow: width * 4 },
+      [width, height]
+    );
+
+    // Build energy-conserving mipmap chain (handles odd / NPOT ABR dimensions)
+    if (mipLevelCount > 1) {
+      generateTextureMipmaps(this.device, texture, width, height, mipLevelCount);
+    }
 
     return {
       texture,
-      view: texture.createView(),
+      view: texture.createView({ baseMipLevel: 0, mipLevelCount }),
       width,
       height,
       sampler: this.defaultSampler,
+      mipLevelCount,
     };
   }
 
@@ -228,7 +243,7 @@ export class TextureAtlas {
     const textureId = texture.id;
     const cached = this.textureCache.get(textureId);
     if (cached) {
-      cached.texture.destroy();
+      deferGpuResourceDestroy(this.device, cached.texture);
       this.textureCache.delete(textureId);
 
       if (this.currentTextureId === textureId) {
@@ -244,7 +259,7 @@ export class TextureAtlas {
    */
   clear(): void {
     for (const gpuTexture of this.textureCache.values()) {
-      gpuTexture.texture.destroy();
+      deferGpuResourceDestroy(this.device, gpuTexture.texture);
     }
     this.textureCache.clear();
     this.currentTextureId = null;

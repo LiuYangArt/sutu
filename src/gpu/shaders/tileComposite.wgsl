@@ -76,8 +76,12 @@ fn composite_pixel(pos: vec4<f32>) -> vec4<f32> {
   let dst = textureLoad(layer_tex, local_i, 0);
 
   let scratch_dims = textureDimensions(scratch_tex);
-  let scaled_x = min(u32(floor(f32(global.x) * uniforms.render_scale)), scratch_dims.x - 1u);
-  let scaled_y = min(u32(floor(f32(global.y) * uniforms.render_scale)), scratch_dims.y - 1u);
+  let effective_scratch_w = max(1u, u32(floor(f32(uniforms.canvas_size.x) * uniforms.render_scale)));
+  let effective_scratch_h = max(1u, u32(floor(f32(uniforms.canvas_size.y) * uniforms.render_scale)));
+  let max_scratch_x = min(scratch_dims.x, effective_scratch_w) - 1u;
+  let max_scratch_y = min(scratch_dims.y, effective_scratch_h) - 1u;
+  let scaled_x = min(u32(floor(f32(global.x) * uniforms.render_scale)), max_scratch_x);
+  let scaled_y = min(u32(floor(f32(global.y) * uniforms.render_scale)), max_scratch_y);
   let src = textureLoad(scratch_tex, vec2<i32>(i32(scaled_x), i32(scaled_y)), 0);
   let selection_dims = textureDimensions(selection_tex);
   let sel_x = min(global.x, selection_dims.x - 1u);

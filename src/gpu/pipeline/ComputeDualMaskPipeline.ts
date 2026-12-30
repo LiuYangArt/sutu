@@ -525,7 +525,7 @@ export class ComputeDualMaskPipeline {
       maxY = Math.max(maxY, dab.y + effectiveRadius);
     }
 
-    const margin = 2;
+    const margin = 4;
     const x = Math.max(0, Math.floor(minX) - margin);
     const y = Math.max(0, Math.floor(minY) - margin);
     const right = Math.min(this.canvasWidth, Math.ceil(maxX) + margin);

@@ -496,8 +496,9 @@ export function useCursor({
   const [shiftPressed, setShiftPressed] = useState(false);
   const [ctrlPressed, setCtrlPressed] = useState(false);
 
-  // Get selection state
-  const { hasSelection, isPointInSelection, isCreating: isCreatingSelection } = useSelectionStore();
+  // Get selection state with narrow selectors to avoid re-renders on mask/path churn
+  const hasSelection = useSelectionStore((s) => s.hasSelection);
+  const isCreatingSelection = useSelectionStore((s) => s.isCreating);
   const isSelectionTool = currentTool === 'select' || currentTool === 'lasso';
   const isInteracting = spacePressed || isPanning;
   const screenBrushSize = currentSize * scale;
@@ -599,19 +600,12 @@ export function useCursor({
       const { x: canvasX, y: canvasY } = clientToCanvasPoint(canvas, clientX, clientY);
 
       // Use isPointInSelection to check actual mask, not just bounding box
-      const isOver = isPointInSelection(canvasX, canvasY);
+      const isOver = useSelectionStore.getState().isPointInSelection(canvasX, canvasY);
       if (isOver !== isOverSelection) {
         setIsOverSelection(isOver);
       }
     },
-    [
-      isSelectionTool,
-      hasSelection,
-      isCreatingSelection,
-      canvasRef,
-      isPointInSelection,
-      isOverSelection,
-    ]
+    [isSelectionTool, hasSelection, isCreatingSelection, canvasRef, isOverSelection]
   );
 
   // Generate SVG cursor URL synchronously using useMemo

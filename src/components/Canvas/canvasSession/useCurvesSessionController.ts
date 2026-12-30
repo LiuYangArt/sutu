@@ -42,7 +42,10 @@ interface UseCurvesSessionControllerParams {
   enableGpuCurves: boolean;
   clearCurvesPreviewVisual: () => void;
   restoreGpuSelectionMaskFromStore: () => void;
-  applySessionSelectionMask: (mask: ImageData | null) => void;
+  applySessionSelectionMask: (
+    mask: ImageData | null,
+    bounds?: { x: number; y: number; width: number; height: number } | null
+  ) => void;
   renderCurvesPreviewCpu: (session: CurvesSessionState, payload: CurvesPreviewPayload) => void;
   renderCurvesPreviewGpu: (session: CurvesSessionState, payload: CurvesPreviewPayload) => void;
   commitCurvesGpu: (
@@ -246,7 +249,7 @@ export function useCurvesSessionController({
     useDocumentStore.getState().setLayerSwitchLockedLayerId(activeLayerId);
 
     if (renderMode === 'gpu') {
-      applySessionSelectionMask(selectionMaskSnapshot);
+      applySessionSelectionMask(selectionMaskSnapshot, selectionState.bounds);
     }
 
     return {

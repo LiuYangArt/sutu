@@ -22,6 +22,8 @@ interface StampHost {
   currentNoiseDensityJitter: number;
   currentPatternSettings: GPUPatternSettings | null;
   strokeLevelPatternPreviewActive: boolean;
+  dirtyRect?: { left: number; top: number; right: number; bottom: number };
+  fullPostProcessDirty?: boolean;
   textureAtlas: {
     setTextureSync: (texture: NonNullable<GPUDabParams['texture']>) => boolean;
     setTexture: (texture: NonNullable<GPUDabParams['texture']>) => Promise<void>;
@@ -100,6 +102,13 @@ function syncDabNoiseAndPatternState(
   if (hasPatternSettingsChanged(host.currentPatternSettings, nextPatternSettings)) {
     actions.flushOnPatternChange();
     host.dabsSinceLastFlush = 0;
+    if (
+      host.dirtyRect &&
+      host.dirtyRect.right > host.dirtyRect.left &&
+      host.dirtyRect.bottom > host.dirtyRect.top
+    ) {
+      host.fullPostProcessDirty = true;
+    }
   }
 
   host.currentPatternSettings = nextPatternSettings;

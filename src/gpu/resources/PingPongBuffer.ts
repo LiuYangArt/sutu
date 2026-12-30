@@ -1,4 +1,7 @@
 import { deferGpuResourceDestroy } from '@/gpu/utils/deferGpuResourceDestroy';
+import type { Rect } from '@/utils/strokeBuffer';
+import type { BoundingBox } from '@/gpu/types';
+import { encodeScissorClearTexelRect, resolveClampedScissorRect } from './scissorClearQuad';
 
 /**
  * PingPongBuffer - Double buffering for WebGPU stroke accumulation
@@ -14,20 +17,27 @@ import { deferGpuResourceDestroy } from '@/gpu/utils/deferGpuResourceDestroy';
 export class PingPongBuffer {
   private textureA: GPUTexture;
   private textureB: GPUTexture;
+  private viewA: GPUTextureView;
+  private viewB: GPUTextureView;
   private currentSource: GPUTexture;
   private currentDest: GPUTexture;
+  private currentSourceView: GPUTextureView;
+  private currentDestView: GPUTextureView;
   private device: GPUDevice;
 
   // Display texture for wet edge post-processing (lazy initialized to save VRAM)
   // This texture is separate from ping-pong to avoid idempotency issues
   private displayTexture: GPUTexture | null = null;
+  private cachedDisplayView: GPUTextureView | null = null;
 
   readonly format: GPUTextureFormat = 'rgba16float';
   private _width: number; // Logical width (canvas size)
   private _height: number; // Logical height (canvas size)
   private _renderScale: number = 1.0; // Render scale (1.0 = full res)
-  private _textureWidth: number; // Actual texture width
-  private _textureHeight: number; // Actual texture height
+  private _textureWidth: number; // Active effective texel width for current renderScale
+  private _textureHeight: number; // Active effective texel height for current renderScale
+  private _capacityWidth: number; // Allocated physical GPUTexture width
+  private _capacityHeight: number; // Allocated physical GPUTexture height
 
   constructor(device: GPUDevice, width: number, height: number, renderScale: number = 1.0) {
     this.device = device;
@@ -36,16 +46,24 @@ export class PingPongBuffer {
     this._renderScale = renderScale;
     this._textureWidth = Math.max(1, Math.floor(width * renderScale));
     this._textureHeight = Math.max(1, Math.floor(height * renderScale));
+    // Allocate full logical capacity upfront so renderScale switches (e.g. 1.0 <-> 0.5)
+    // reuse physical textures with zero destroy/createTexture stalls.
+    this._capacityWidth = Math.max(1, Math.floor(width), this._textureWidth);
+    this._capacityHeight = Math.max(1, Math.floor(height), this._textureHeight);
 
     // Create textures with unique labels (critical for BindGroup caching)
     this.textureA = device.createTexture(
-      this.createTextureDescriptor(this._textureWidth, this._textureHeight, 'A')
+      this.createTextureDescriptor(this._capacityWidth, this._capacityHeight, 'A')
     );
     this.textureB = device.createTexture(
-      this.createTextureDescriptor(this._textureWidth, this._textureHeight, 'B')
+      this.createTextureDescriptor(this._capacityWidth, this._capacityHeight, 'B')
     );
+    this.viewA = this.textureA.createView();
+    this.viewB = this.textureB.createView();
     this.currentSource = this.textureA;
     this.currentDest = this.textureB;
+    this.currentSourceView = this.viewA;
+    this.currentDestView = this.viewB;
   }
 
   private createTextureDescriptor(
@@ -80,6 +98,14 @@ export class PingPongBuffer {
     return this.currentDest;
   }
 
+  get sourceView(): GPUTextureView {
+    return this.currentSourceView;
+  }
+
+  get destView(): GPUTextureView {
+    return this.currentDestView;
+  }
+
   get width(): number {
     return this._width;
   }
@@ -88,14 +114,24 @@ export class PingPongBuffer {
     return this._height;
   }
 
-  /** Actual texture width (may differ from logical width when scaled) */
+  /** Active effective texture width (may be smaller than capacityWidth when scaled) */
   get textureWidth(): number {
     return this._textureWidth;
   }
 
-  /** Actual texture height (may differ from logical height when scaled) */
+  /** Active effective texture height (may be smaller than capacityHeight when scaled) */
   get textureHeight(): number {
     return this._textureHeight;
+  }
+
+  /** Allocated physical GPUTexture width */
+  get capacityWidth(): number {
+    return this._capacityWidth;
+  }
+
+  /** Allocated physical GPUTexture height */
+  get capacityHeight(): number {
+    return this._capacityHeight;
   }
 
   /** Current render scale (0.5-1.0) */
@@ -106,13 +142,13 @@ export class PingPongBuffer {
   /**
    * Get or create the display texture for wet edge post-processing.
    * Lazy initialization to save ~32MB VRAM for 4K canvas when wet edge is not used.
-   * This texture is separate from ping-pong swap to avoid idempotency issues.
+   * Allocated at full physical capacity so renderScale switches never recreate it.
    */
   ensureDisplayTexture(): GPUTexture {
     if (!this.displayTexture) {
       this.displayTexture = this.device.createTexture({
         label: 'Wet Edge Display Texture',
-        size: [this._textureWidth, this._textureHeight],
+        size: [this._capacityWidth, this._capacityHeight],
         format: this.format,
         usage:
           GPUTextureUsage.TEXTURE_BINDING |
@@ -120,6 +156,7 @@ export class PingPongBuffer {
           GPUTextureUsage.RENDER_ATTACHMENT |
           GPUTextureUsage.COPY_SRC,
       });
+      this.cachedDisplayView = this.displayTexture.createView();
     }
     return this.displayTexture;
   }
@@ -131,12 +168,18 @@ export class PingPongBuffer {
     return this.ensureDisplayTexture();
   }
 
+  get displayView(): GPUTextureView {
+    this.ensureDisplayTexture();
+    return this.cachedDisplayView!;
+  }
+
   /**
    * Swap source and destination roles
    * Call this after each render pass
    */
   swap(): void {
     [this.currentSource, this.currentDest] = [this.currentDest, this.currentSource];
+    [this.currentSourceView, this.currentDestView] = [this.currentDestView, this.currentSourceView];
   }
 
   /**
@@ -169,6 +212,35 @@ export class PingPongBuffer {
   }
 
   /**
+   * Copy a texel-space batch rectangle from scratch dest back to authoritative source.
+   * Avoids full-stroke dirtyRect copies and ping-pong swaps.
+   */
+  copyDestToSourceTexelRect(encoder: GPUCommandEncoder, bbox: BoundingBox): number {
+    if (bbox.width <= 0 || bbox.height <= 0) return 0;
+
+    const clampedX = Math.max(0, Math.min(Math.floor(bbox.x), this._textureWidth));
+    const clampedY = Math.max(0, Math.min(Math.floor(bbox.y), this._textureHeight));
+    const clampedRight = Math.max(
+      clampedX,
+      Math.min(Math.ceil(bbox.x + bbox.width), this._textureWidth)
+    );
+    const clampedBottom = Math.max(
+      clampedY,
+      Math.min(Math.ceil(bbox.y + bbox.height), this._textureHeight)
+    );
+    const clampedW = clampedRight - clampedX;
+    const clampedH = clampedBottom - clampedY;
+    if (clampedW <= 0 || clampedH <= 0) return 0;
+
+    encoder.copyTextureToTexture(
+      { texture: this.currentDest, origin: { x: clampedX, y: clampedY } },
+      { texture: this.currentSource, origin: { x: clampedX, y: clampedY } },
+      [clampedW, clampedH]
+    );
+    return clampedW * clampedH;
+  }
+
+  /**
    * Copy source texture to destination (full frame)
    * This preserves the previous frame state in areas not covered by new dabs
    */
@@ -180,16 +252,47 @@ export class PingPongBuffer {
   }
 
   /**
+   * Locally clear a logical rectangle across clear targets using loadOp:'load' + scissor quad.
+   * Never uses loadOp:'clear', which ignores scissor rects per WebGPU spec.
+   */
+  clearRect(
+    encoder: GPUCommandEncoder,
+    rect: Rect,
+    options?: { padTexels?: number; targets?: readonly GPUTexture[] }
+  ): boolean {
+    const scissorRect = resolveClampedScissorRect({
+      rect,
+      renderScale: this._renderScale,
+      textureWidth: this._textureWidth,
+      textureHeight: this._textureHeight,
+      padTexels: options?.padTexels ?? 0,
+    });
+    if (!scissorRect) return false;
+
+    const targets = options?.targets ?? this.getClearTargets();
+    for (const texture of targets) {
+      encodeScissorClearTexelRect({
+        device: this.device,
+        encoder,
+        texture,
+        format: this.format,
+        rect: scissorRect,
+      });
+    }
+    return true;
+  }
+
+  /**
    * Clear both buffers to transparent
    */
   clear(device: GPUDevice): void {
     const encoder = device.createCommandEncoder();
 
-    const clearTexture = (texture: GPUTexture) => {
+    const clearView = (view: GPUTextureView) => {
       const pass = encoder.beginRenderPass({
         colorAttachments: [
           {
-            view: texture.createView(),
+            view,
             clearValue: { r: 0, g: 0, b: 0, a: 0 },
             loadOp: 'clear',
             storeOp: 'store',
@@ -199,12 +302,12 @@ export class PingPongBuffer {
       pass.end();
     };
 
-    const texturesToClear: GPUTexture[] = [this.textureA, this.textureB];
-    if (this.displayTexture) {
-      texturesToClear.push(this.displayTexture);
+    const viewsToClear: GPUTextureView[] = [this.viewA, this.viewB];
+    if (this.cachedDisplayView) {
+      viewsToClear.push(this.cachedDisplayView);
     }
-    for (const texture of texturesToClear) {
-      clearTexture(texture);
+    for (const view of viewsToClear) {
+      clearView(view);
     }
 
     device.queue.submit([encoder.finish()]);
@@ -217,42 +320,70 @@ export class PingPongBuffer {
   }
 
   /**
-   * Resize the buffers (clears content)
+   * Resize the buffers or switch active logical renderScale.
+   * Reuses existing physical GPUTextures with zero reallocation when the document
+   * dimensions are unchanged and the requested scale fits within allocated capacity.
+   *
+   * @returns true if physical GPU textures were recreated, false if reused in-place.
    */
-  resize(width: number, height: number, renderScale?: number): void {
+  resize(width: number, height: number, renderScale?: number): boolean {
     const newScale = renderScale ?? this._renderScale;
     const newTextureW = Math.max(1, Math.floor(width * newScale));
     const newTextureH = Math.max(1, Math.floor(height * newScale));
+    const docSizeChanged = width !== this._width || height !== this._height;
 
     if (
-      width === this._width &&
-      height === this._height &&
+      !docSizeChanged &&
+      newScale === this._renderScale &&
       newTextureW === this._textureWidth &&
       newTextureH === this._textureHeight
     ) {
-      return;
+      return false;
     }
+
+    // In-place renderScale transition: keep physical textures allocated and update
+    // only the active effective sub-region dimensions (zero createTexture / destroy).
+    if (
+      !docSizeChanged &&
+      newTextureW <= this._capacityWidth &&
+      newTextureH <= this._capacityHeight
+    ) {
+      this._renderScale = newScale;
+      this._textureWidth = newTextureW;
+      this._textureHeight = newTextureH;
+      return false;
+    }
+
+    const newCapacityW = Math.max(1, Math.floor(width), newTextureW);
+    const newCapacityH = Math.max(1, Math.floor(height), newTextureH);
 
     const previousTextureA = this.textureA;
     const previousTextureB = this.textureB;
     const previousDisplayTexture = this.displayTexture;
 
     this.displayTexture = null;
+    this.cachedDisplayView = null;
 
     this.textureA = this.device.createTexture(
-      this.createTextureDescriptor(newTextureW, newTextureH, 'A')
+      this.createTextureDescriptor(newCapacityW, newCapacityH, 'A')
     );
     this.textureB = this.device.createTexture(
-      this.createTextureDescriptor(newTextureW, newTextureH, 'B')
+      this.createTextureDescriptor(newCapacityW, newCapacityH, 'B')
     );
+    this.viewA = this.textureA.createView();
+    this.viewB = this.textureB.createView();
     this.currentSource = this.textureA;
     this.currentDest = this.textureB;
+    this.currentSourceView = this.viewA;
+    this.currentDestView = this.viewB;
 
     this._width = width;
     this._height = height;
     this._renderScale = newScale;
     this._textureWidth = newTextureW;
     this._textureHeight = newTextureH;
+    this._capacityWidth = newCapacityW;
+    this._capacityHeight = newCapacityH;
 
     deferGpuResourceDestroy(
       this.device,
@@ -260,13 +391,15 @@ export class PingPongBuffer {
       previousTextureB,
       previousDisplayTexture
     );
+    return true;
   }
 
   /**
-   * Change render scale (recreates textures if needed)
+   * Change render scale without reallocating physical textures when within capacity.
+   * @returns true if physical GPU textures were recreated, false if reused in-place.
    */
-  setRenderScale(scale: number): void {
-    this.resize(this._width, this._height, scale);
+  setRenderScale(scale: number): boolean {
+    return this.resize(this._width, this._height, scale);
   }
 
   /**
@@ -277,6 +410,7 @@ export class PingPongBuffer {
     const previousTextureB = this.textureB;
     const previousDisplayTexture = this.displayTexture;
     this.displayTexture = null;
+    this.cachedDisplayView = null;
     deferGpuResourceDestroy(
       this.device,
       previousTextureA,
