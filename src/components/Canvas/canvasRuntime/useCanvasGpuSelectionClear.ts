@@ -1,3 +1,4 @@
+import { rendererDeviceLost } from '@/gpu/layers/rendererDeviceLifetime';
 import { useRef, type RefObject } from 'react';
 import type { GpuCanvasRenderer } from '@/gpu/layers/GpuCanvasRenderer';
 import type { GpuStrokeHistoryStore } from '@/gpu/layers/GpuStrokeHistoryStore';
@@ -79,6 +80,7 @@ export function useCanvasGpuSelectionClear(inputs: Inputs): ClearRuntime {
     busy: () => {
       const p = latest.current;
       return (
+        rendererDeviceLost(p.gpuRendererRef.current) ||
         p.strokeStateRef.current !== 'idle' ||
         !!p.isDrawingRef.current ||
         !!p.hasFloatingSelectionSessionRef.current?.()

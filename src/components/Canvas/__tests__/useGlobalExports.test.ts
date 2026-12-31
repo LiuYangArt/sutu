@@ -1,3 +1,4 @@
+import { dispatchDocumentAction } from '@/document/actions';
 import { runCanvasHistory } from '@/commands/canvasHistory';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
@@ -330,7 +331,7 @@ describe('useGlobalExports', () => {
     const win = window as any;
 
     expect(typeof win.__canvasFillLayer).toBe('function');
-    expect(typeof win.__canvasClearSelection).toBe('function');
+    expect(win.__canvasClearSelection).toBeUndefined();
     expect(typeof win.__canvasHistoryJumpTo).toBe('function');
     expect(typeof win.__canvasClearLayer).toBe('function');
     expect(typeof win.__canvasDuplicateLayer).toBe('function');
@@ -376,7 +377,7 @@ describe('useGlobalExports', () => {
 
     act(() => {
       win.__canvasFillLayer('#ffffff');
-      win.__canvasClearSelection();
+      void dispatchDocumentAction({ type: 'selection.clear' });
       runCanvasHistory('undo');
       runCanvasHistory('redo');
       win.__canvasClearLayer();
@@ -485,6 +486,8 @@ describe('useGlobalExports', () => {
 
     unmount();
 
+    await expect(dispatchDocumentAction({ type: 'selection.clear' })).resolves.toBe(false);
+    expect(handleClearSelection).toHaveBeenCalledTimes(1);
     expect(win.__canvasFillLayer).toBeUndefined();
     expect(win.__canvasClearSelection).toBeUndefined();
     expect(win.__getLayerImageData).toBeUndefined();

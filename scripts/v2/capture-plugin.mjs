@@ -17,9 +17,20 @@ export function capturePlugin(profile, runtime, synthetic = false) {
         return code.replace(marker, 'if(window.__v2Run)return;' + marker);
       }
       if (id.endsWith('/stores/file.ts')) {
-        const marker = 'await prepareCanvasSnapshot();';
+        const marker = 'const persistResult = await persistWebCanvasDraft({';
         if (!code.includes(marker)) throw Error('Missing web snapshot marker');
-        return code.replace(marker, marker + 'window.__v2Run?.snapshotReady?.();');
+        return code.replace(marker, 'window.__v2Run?.snapshotReady?.();' + marker);
+      }
+      if (synthetic && id.endsWith('/Canvas/useGlobalExports.ts')) {
+        const gpu = 'return imageDataToCanvas(gpuImage) ?? undefined;';
+        const cpu = 'return cloneCanvasElement(compositeCanvas) ?? compositeCanvas;';
+        const encode = "return compositeCanvas?.toDataURL('image/png');";
+        if (![gpu, cpu, encode].every((m) => code.includes(m)))
+          throw Error('Missing pixel boundary');
+        return code
+          .replace(gpu, "window.__v2Run?.probe('gpuReadback',gpuImage);" + gpu)
+          .replace(cpu, "window.__v2Run?.probe('cpuComposite',compositeCanvas);" + cpu)
+          .replace(encode, "window.__v2Run?.probe('beforePng',compositeCanvas);" + encode);
       }
       if (id.endsWith('/stores/desktopWorkspacePersistence.ts')) {
         const marker = 'const result = await invoke<WorkspaceCheckpointSaveResult>(';

@@ -16,7 +16,20 @@ export async function digest(value) {
   ).join('');
 }
 export async function imageHash(pixels = true) {
-  const data = await window.__getFlattenedImage();
+  const active = window.__v2Run;
+  if (
+    active?.automatic &&
+    pixels &&
+    active.report.engine.length === 10 &&
+    !active.report.firstImage
+  )
+    active.probing = true;
+  let data;
+  try {
+    data = await window.__getFlattenedImage();
+  } finally {
+    if (active) active.probing = false;
+  }
   if (!data?.startsWith('data:image/png')) throw Error('Missing PNG export');
   if (!pixels) return digest(data);
   const image = new Image();
@@ -49,6 +62,10 @@ export async function imageHash(pixels = true) {
         }
         sample.changed.push(y * 8192 + i, pixels[i]);
       }
+    }
+    if (sample && y <= 2540 && y + 256 > 2540) {
+      const offset = ((2540 - y) * 8192 + 2914) * 4;
+      run.report.pixelStages.decoded = Array.from(bytes.slice(offset, offset + 4));
     }
     hashes.push(Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))));
   }
@@ -111,6 +128,7 @@ export async function prepare() {
     jobs: [],
     points: [],
     engine: [],
+    pixelStages: { x: 2914, y: 2540 },
     submits: [],
     overflow: false,
   };
@@ -122,6 +140,16 @@ export async function prepare() {
   }
   window.__v2Run = {
     report,
+    probe(stage, source) {
+      if (!this.probing || !source) return;
+      const { x, y } = report.pixelStages;
+      const offset = (y * source.width + x) * 4;
+      report.pixelStages[stage] = Array.from(
+        source instanceof ImageData
+          ? source.data.slice(offset, offset + 4)
+          : source.getContext('2d').getImageData(x, y, 1, 1).data
+      );
+    },
     meta: (meta) => replayMeta(meta, report.points.length - 1, spec.seed),
     engine: (raw, randomSeed, dabs) =>
       append(report.engine, {

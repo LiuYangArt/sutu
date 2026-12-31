@@ -31,7 +31,7 @@ type CanvasExportWindow = Window & {
   __getFlattenedImageBytes?: () => Promise<number[] | undefined>;
   __getFlattenedImageDataRaw?: () => Promise<ImageData | null>;
   __getFlattenedImageDisplayCanvas?: () => Promise<HTMLCanvasElement | undefined>;
-  __getLayerImageBytes?: (layerId: string) => Promise<number[] | undefined>;
+  __getLayerImageBytes?: (layerId: string, purpose?: 'recovery') => Promise<number[] | undefined>;
   __getLayerImagePng?: (
     layerId: string,
     purpose?: 'recovery'
@@ -59,8 +59,12 @@ export async function prepareCanvasSnapshot(): Promise<void> {
 export function canPrepareCanvasSnapshot(): boolean {
   return typeof getCanvasExportWindow().__prepareCanvasSnapshot === 'function';
 }
-export async function getCanvasLayerImageBytes(layerId: string): Promise<number[] | undefined> {
-  return getCanvasExportWindow().__getLayerImageBytes?.(layerId);
+export async function getCanvasLayerImageBytes(
+  layerId: string,
+  purpose?: 'recovery'
+): Promise<number[] | undefined> {
+  const read = getCanvasExportWindow().__getLayerImageBytes;
+  return purpose ? read?.(layerId, purpose) : read?.(layerId);
 }
 
 export async function getCanvasLayerPng(

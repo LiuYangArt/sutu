@@ -1,3 +1,4 @@
+import { documentTarget, prepareWrite } from '@/document/transactions';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 const coreMocks = vi.hoisted(() => ({
@@ -377,6 +378,59 @@ describe('file store autosave and startup restore', () => {
     const restoredDraft = await loadPersistedWebDraftOrThrow();
     expect(restoredDraft.width).toBe(900);
     expect(useDocumentStore.getState().isDirty).toBe(true);
+  });
+
+  it('never persists mixed layer revisions if a document commit wins the draft read', async () => {
+    setWebRuntime();
+    seedSingleRasterDocument();
+    const api = window as ExportWindow;
+    const file = useFileStore.getState();
+    api.__getLayerBitmapRevision = () => 3;
+    const read = vi
+      .fn()
+      .mockImplementationOnce(async () => {
+        const write = prepareWrite(
+          {
+            ...documentTarget(),
+            layerId: 'a',
+            selectionGeneration: 1,
+            expectedSelectionRevision: null,
+          },
+          () => true
+        );
+        expect(write?.commit(() => true)).toBe(true);
+        return [1];
+      })
+      .mockResolvedValue([2]);
+    api.__getLayerImageBytes = read;
+    await expect(file.runAutoSaveTick('idle')).resolves.toBe(false);
+    expect((await loadPersistedWebCanvasDraft()).kind).not.toBe('success');
+    await expect(file.runAutoSaveTick('idle')).resolves.toBe(true);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect((await loadPersistedWebCanvasDraft()).kind).toBe('success');
+  });
+
+  it('discards an idle draft if a complete stroke overlaps PNG encoding without finishing the stroke', async () => {
+    setWebRuntime();
+    seedSingleRasterDocument();
+    const api = window as ExportWindow;
+    const file = useFileStore.getState();
+    api.__getLayerBitmapRevision = () => 7;
+    const read = vi
+      .fn()
+      .mockImplementationOnce(async () => {
+        file.setWebDraftStrokeActive(true);
+        file.setWebDraftStrokeActive(false);
+        return [1];
+      })
+      .mockResolvedValue([2]);
+    api.__getLayerImageBytes = read;
+    await expect(file.runAutoSaveTick('idle')).resolves.toBe(false);
+    expect(api.__prepareCanvasSnapshot).not.toHaveBeenCalled();
+    await expect(file.runAutoSaveTick('idle')).resolves.toBe(true);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(read).toHaveBeenCalledWith(expect.any(String), 'recovery');
+    expect(api.__prepareCanvasSnapshot).not.toHaveBeenCalled();
   });
 
   it('reuses cached raster PNG bytes when bitmap revision is unchanged', async () => {

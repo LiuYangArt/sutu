@@ -1,3 +1,4 @@
+import { observeRendererDevice, rendererDeviceLost } from './rendererDeviceLifetime';
 import { copyHistoryTiles } from './gpuTransformHistory';
 import { markLayerContentChanged } from '@/stores/canvasContentActivity';
 import { createRendererCorePipelines } from './gpuCanvasRendererPipelines';
@@ -146,7 +147,6 @@ const SELECTION_FILL_UNIFORM_BYTES = 48;
 const INITIAL_SELECTION_FILL_UNIFORM_SLOTS = 1024;
 const TRANSFORM_UNIFORM_BYTES = 144;
 const INITIAL_TRANSFORM_UNIFORM_SLOTS = 1024;
-const lostDevices = new WeakSet<GPUDevice>();
 
 export class GpuCanvasRenderer {
   private device: GPUDevice;
@@ -246,7 +246,7 @@ export class GpuCanvasRenderer {
 
   constructor(device: GPUDevice, canvas: HTMLCanvasElement, options: GpuCanvasRendererOptions) {
     this.device = device;
-    void device.lost?.then(() => lostDevices.add(device));
+    observeRendererDevice(this, device);
     this.canvas = canvas;
     this.context = canvas.getContext('webgpu') as GPUCanvasContext;
     if (!this.context) {
@@ -1503,7 +1503,7 @@ export class GpuCanvasRenderer {
   }
 
   commitSelectionClear(req: ClearRequest) {
-    if (lostDevices.has(this.device)) throw Error('Selection clear rejected after GPU device loss');
+    if (rendererDeviceLost(this)) throw Error('Selection clear rejected after GPU device loss');
     if (this.layerFormat !== 'rgba8unorm') return 'format';
     return commitSelectionClear(
       {
@@ -1736,7 +1736,7 @@ export class GpuCanvasRenderer {
     layerId: string;
     tiles: GpuStrokeHistoryTileApplyItem[];
   }): TileCoord[] {
-    if (lostDevices.has(this.device)) throw Error('Cannot replay history after GPU device loss');
+    if (rendererDeviceLost(this)) throw Error('Cannot replay history after GPU device loss');
     const appliedTiles = copyHistoryTiles(
       this.device,
       this.layerStore,
@@ -1752,8 +1752,7 @@ export class GpuCanvasRenderer {
   }
 
   async readbackTilesToLayer(params: ReadbackTarget): Promise<void> {
-    if (lostDevices.has(this.device))
-      throw Error('Cannot read pending tiles after GPU device loss');
+    if (rendererDeviceLost(this)) throw Error('Cannot read pending tiles after GPU device loss');
     await readbackTilesToLayer(this.createReadbackContext(), params);
   }
 

@@ -292,8 +292,8 @@ export function useCanvasGpuDisplayAndExportHelpers({
   });
 
   const exportGpuLayerImageData = useCallback(
-    async (layerId: string): Promise<ImageData | null> => {
-      finalizeFloatingSelectionForExport();
+    async (layerId: string, purpose?: 'recovery'): Promise<ImageData | null> => {
+      if (purpose !== 'recovery') finalizeFloatingSelectionForExport();
       const gpuRenderer = gpuRendererRef.current;
       if (!gpuRenderer || !gpuDisplayActive) return null;
       return gpuRenderer.readbackLayerExport({

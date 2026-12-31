@@ -1,3 +1,8 @@
+import {
+  documentTarget,
+  committedSnapshotCurrent,
+  documentWriteActive,
+} from '@/document/transactions';
 import { notePaintStrokeActive } from '@/stores/canvasContentActivity';
 import { create } from 'zustand';
 import { exists, getRuntimeAdapterKind, invoke, save, open, writeFile } from '@/platform/adapter';
@@ -137,14 +142,19 @@ interface WebDraftSnapshotBuildMetrics {
   reusedRasterLayerCount: number;
 }
 
-export const WEB_DRAFT_IDLE_DELAY_MS = 1_500;
-export const WEB_DRAFT_MAX_DIRTY_WINDOW_MS = 20_000;
+export {
+  WEB_DRAFT_IDLE_DELAY_MS,
+  WEB_DRAFT_MAX_DIRTY_WINDOW_MS,
+  resolveWebDraftAutosaveDelayMs,
+} from './webDraftSchedule';
 export const AUTOSAVE_INPUT_IDLE_MS = 2_000;
 const WEB_DRAFT_TOAST_COOLDOWN_MS = 60_000;
 
 let lastWebDraftSaveAt = 0;
 let lastWebDraftToast: { code: string; at: number } | null = null;
 let webDraftStrokeActive = false;
+let paintGeneration = 0;
+class SnapshotSuperseded extends Error {}
 let lastPaintInputAtMs = 0;
 // The recovery head belongs to the workspace, so it survives document switches.
 let observedRecoveryId: string | null = null;
@@ -241,29 +251,6 @@ export function getWebDraftAutosaveMinIntervalMs(): number {
   return Math.max(1, useSettingsStore.getState().general.webDraftAutosaveIntervalSeconds) * 1000;
 }
 
-export function resolveWebDraftAutosaveDelayMs(args: {
-  now: number;
-  lastSaveAt: number;
-  dirtySinceAt: number | null;
-  minIntervalMs: number;
-  idleDelayMs?: number;
-  maxDirtyWindowMs?: number;
-}): number {
-  const idleDelayMs = args.idleDelayMs ?? WEB_DRAFT_IDLE_DELAY_MS;
-  const maxDirtyWindowMs = args.maxDirtyWindowMs ?? WEB_DRAFT_MAX_DIRTY_WINDOW_MS;
-  const remainingIntervalMs = Math.max(0, args.lastSaveAt + args.minIntervalMs - args.now);
-  const idleEligibleDelayMs = Math.max(idleDelayMs, remainingIntervalMs);
-  if (args.dirtySinceAt === null) {
-    return idleEligibleDelayMs;
-  }
-  const dirtyAgeMs = Math.max(0, args.now - args.dirtySinceAt);
-  if (dirtyAgeMs >= maxDirtyWindowMs) {
-    return 0;
-  }
-  const remainingDirtyWindowMs = Math.max(0, maxDirtyWindowMs - dirtyAgeMs);
-  return Math.min(idleEligibleDelayMs, remainingDirtyWindowMs);
-}
-
 function shouldShowWebDraftToast(code: string): boolean {
   const now = Date.now();
   if (
@@ -309,6 +296,7 @@ function notifyWebDraftRestored(sourceName: string | null): void {
 }
 
 interface ProjectSnapshotOptions {
+  backgroundRead?: () => boolean;
   includeThumbnail: boolean;
   includeFlattenedImage: boolean;
   forceRasterLayerExport?: boolean;
@@ -337,7 +325,15 @@ async function buildLayerSnapshotData(
     return layerToLayerDataV2(layer, reusablePngBytes);
   }
 
-  const layerPngBytes = await getCanvasLayerImageBytes(layer.id);
+  const layerPngBytes = await getCanvasLayerImageBytes(
+    layer.id,
+    options.backgroundRead ? 'recovery' : undefined
+  );
+  if (
+    options.backgroundRead &&
+    (!options.backgroundRead() || getCanvasLayerBitmapRevision(layer.id) !== bitmapRevision)
+  )
+    throw new SnapshotSuperseded();
   ensureRequiredBytes(layerPngBytes, `[file] Missing layer bytes for raster layer: ${layer.id}`);
 
   if (bitmapRevision === null) {
@@ -354,8 +350,9 @@ async function buildLayerSnapshotData(
   return layerToLayerDataV2(layer, layerPngBytes);
 }
 
-function isBackgroundDesktopAutosaveBlockedByEdit(): boolean {
+function isBackgroundAutosaveBlockedByEdit(): boolean {
   return (
+    documentWriteActive() ||
     webDraftStrokeActive ||
     hasFloatingSelectionSession() ||
     useTransformToolbarStore.getState().isActive
@@ -365,7 +362,7 @@ function isBackgroundDesktopAutosaveBlockedByEdit(): boolean {
 async function buildProjectDataSnapshotV2(
   options: ProjectSnapshotOptions
 ): Promise<{ snapshot: ProjectDataV2; metrics: WebDraftSnapshotBuildMetrics }> {
-  await prepareCanvasSnapshot();
+  if (!options.backgroundRead) await prepareCanvasSnapshot();
   const docStore = useDocumentStore.getState();
   reconcileWebDraftLayerExportCache(docStore.layers);
   const metrics: WebDraftSnapshotBuildMetrics = {
@@ -517,7 +514,21 @@ async function persistCurrentWebDraft(
   if (fileState.isSaving || fileState.isLoading) return false;
 
   const docStore = useDocumentStore.getState();
-  if (!docStore.isDirty || (!options?.force && webDraftStrokeActive)) return false;
+  if (
+    !docStore.isDirty ||
+    documentWriteActive() ||
+    (!options?.force && isBackgroundAutosaveBlockedByEdit())
+  )
+    return false;
+  const target = documentTarget();
+  const paint = paintGeneration;
+  const backgroundRead = options?.force
+    ? undefined
+    : () =>
+        paint === paintGeneration &&
+        committedSnapshotCurrent(target) &&
+        !isBackgroundAutosaveBlockedByEdit() &&
+        useDocumentStore.getState().layers === docStore.layers;
   if (!options?.force && !useSettingsStore.getState().general.enableContinuousWebDraftAutosave) {
     return false;
   }
@@ -533,9 +544,11 @@ async function persistCurrentWebDraft(
     const { snapshot, metrics } = await buildProjectDataSnapshotV2({
       includeThumbnail: false,
       includeFlattenedImage: false,
+      backgroundRead,
       forceRasterLayerExport: options?.force === true,
     });
 
+    if (backgroundRead && !backgroundRead()) return false;
     const persistResult = await persistWebCanvasDraft({
       snapshot,
       sourceName: getDisplayNameFromPath(docStore.filePath),
@@ -560,6 +573,7 @@ async function persistCurrentWebDraft(
     }
     return true;
   } catch (error) {
+    if (error instanceof SnapshotSuperseded || (backgroundRead && !backgroundRead())) return false;
     const errorMessage = error instanceof Error ? error.message : String(error);
     set({ error: errorMessage });
     notifyWebDraftSaveIssue('corrupt-data');
@@ -936,7 +950,7 @@ export const useFileStore = create<FileState>((set, get) => ({
       if (useAppExitStore.getState().phase === 'saving') return false;
       if (isDesktopPersistBusy() || fileState.isSaving || fileState.isLoading) return false;
       if (
-        isBackgroundDesktopAutosaveBlockedByEdit() ||
+        isBackgroundAutosaveBlockedByEdit() ||
         (lastPaintInputAtMs > 0 && Date.now() - lastPaintInputAtMs < AUTOSAVE_INPUT_IDLE_MS)
       ) {
         return false;
@@ -953,7 +967,7 @@ export const useFileStore = create<FileState>((set, get) => ({
           if (useAppExitStore.getState().phase === 'saving') return false;
           if (currentFileState.isSaving || currentFileState.isLoading) return false;
           if (
-            isBackgroundDesktopAutosaveBlockedByEdit() ||
+            isBackgroundAutosaveBlockedByEdit() ||
             (lastPaintInputAtMs > 0 && Date.now() - lastPaintInputAtMs < AUTOSAVE_INPUT_IDLE_MS)
           ) {
             return false;
@@ -1032,7 +1046,7 @@ export const useFileStore = create<FileState>((set, get) => ({
 
           const captureResult = await buildDesktopWorkspaceSnapshot({
             force,
-            isBackgroundEditActive: isBackgroundDesktopAutosaveBlockedByEdit,
+            isBackgroundEditActive: isBackgroundAutosaveBlockedByEdit,
           });
           if (captureResult.status === 'aborted-by-edit') {
             return false;
@@ -1259,6 +1273,7 @@ export const useFileStore = create<FileState>((set, get) => ({
 
   setWebDraftStrokeActive: (active) => {
     const shouldMarkPaintInput = active || webDraftStrokeActive;
+    if (active) paintGeneration++;
     webDraftStrokeActive = active;
     notePaintStrokeActive(active);
     if (shouldMarkPaintInput) lastPaintInputAtMs = Date.now();

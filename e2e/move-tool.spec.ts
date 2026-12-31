@@ -413,9 +413,7 @@ async function waitForPixel(page: Page, point: LabeledPoint, expected: RgbaPixel
 async function samplePresentedPixel(page: Page, point: LabeledPoint): Promise<SampledPixel> {
   return page.evaluate(
     async ({ point: requestedPoint }) => {
-      const gpu = document.querySelector(
-        '[data-testid="gpu-canvas"]'
-      ) as HTMLCanvasElement | null;
+      const gpu = document.querySelector('[data-testid="gpu-canvas"]') as HTMLCanvasElement | null;
       const main = document.querySelector(
         '[data-testid="main-canvas"]'
       ) as HTMLCanvasElement | null;
@@ -483,9 +481,13 @@ function expectPixelMatches(actual: SampledPixel, expected: RgbaPixel): void {
 }
 
 async function resizeMoveRegressionDocument(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    const path = '/src/document/actions.ts';
+    const { dispatchDocumentAction } = await import(path);
+    await dispatchDocumentAction({ type: 'selection.clear' });
+  });
   await page.evaluate(({ width, height }) => {
     const win = window as Window & {
-      __canvasClearSelection?: () => void;
       __canvasResize?: (options: {
         width: number;
         height: number;
@@ -495,7 +497,6 @@ async function resizeMoveRegressionDocument(page: Page): Promise<void> {
         resampleMode: 'nearest';
       }) => void;
     };
-    win.__canvasClearSelection?.();
     win.__canvasResize?.({
       width,
       height,
@@ -935,6 +936,41 @@ test.describe('Move Tool', () => {
 
     await page.mouse.up();
   });
+  test('Delete respects lasso boundaries and restores the exact layer after undo', async ({
+    page,
+  }) => {
+    const probe = { label: 'inside', x: 62, y: 52 };
+    const outside = { label: 'outside', x: 12, y: 12 };
+    await prepareMoveRegressionScene(
+      page,
+      [
+        { x: 40, y: 35 },
+        { x: 90, y: 35 },
+        { x: 90, y: 80 },
+        { x: 40, y: 80 },
+        { x: 40, y: 35 },
+      ],
+      probe
+    );
+    const before = await getAuthoritativeRenderDataUrl(page);
+    expect(before).toBeTruthy();
+    await page.keyboard.press('Delete');
+    await waitForPixel(page, probe, { r: 0, g: 0, b: 0, a: 0 });
+    await waitForPixel(page, outside, MOVE_REGRESSION_BLUE);
+    const cleared = await getAuthoritativeRenderDataUrl(page);
+    expect(cleared === before).toBe(false);
+    await page.getByTestId('undo-btn').click();
+    await waitForPixel(page, probe, MOVE_REGRESSION_RED);
+    await expect
+      .poll(async () => (await getAuthoritativeRenderDataUrl(page)) === before)
+      .toBe(true);
+    await page.getByTestId('redo-btn').click();
+    await waitForPixel(page, probe, { r: 0, g: 0, b: 0, a: 0 });
+    await expect
+      .poll(async () => (await getAuthoritativeRenderDataUrl(page)) === cleared)
+      .toBe(true);
+  });
+
   test('commits two consecutive lasso moves without duplicate source content', async ({ page }) => {
     const lassoPath = [
       { x: 40, y: 35 },

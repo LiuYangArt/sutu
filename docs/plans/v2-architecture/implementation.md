@@ -51,6 +51,20 @@ pnpm v2:verify:mac
 - [x] 在 artifacts/v2/pair-J57b1N/summary.json 两端首笔整图哈希一致，各有 215849 个非背景像素。每端 110 条历史和 20 个成功后台任务，其中 18 个与绘画重叠。首笔导出按行保存最多 40 万个非背景位置和 RGBA，以便查找 firstPixelDifference。截断或缺记录时 null 不能判断一致，必须查 sameFirstStrokePixels。早期 pair-ZsIVeh 的 Tauri 稀疏记录采到了空白底图，不能据此定位历史分歧。
 - [ ] 不能从单次相等推断任意 GPU 调度下逐像素确定。保持生产笔刷和提交频率，独立调查剩余分歧。复跑见 artifacts/v2/pair-r2TFY2/summary.json。两端引擎记录、首笔笔印和 215849 个覆盖位置相同，2 个像素的通道值相差 1。首个差异 (2914, 2540)，Tauri 为 RGBA (128,138,199,255)，Electron 为 (128,139,199,255)。差异位于笔印生成之后，尚不能区分合成、读回与导出解码。下次在这些边界逐级取样。编译及检查记录在 artifacts/v2/macos/round3，runner.log 首部指向逐项日志目录。Windows 只做输入库交叉检查和静态库构建。
 
+### 第四轮 · 选区删除与提交快照
+
+本轮直接接入 Tauri 与 Web 共用的现有画布，不依赖 Electron 放行。
+
+- [x] App、命令注册表和移动工具驱动不再调用 window.\_\_canvasClearSelection。交互命令进入 src/document/actions.ts 的 selection.clear，再由挂载的画布调用 layerOperations/clearSelectionRuntime.ts。无选区时保留原有删除图层逻辑。
+- [x] src/document/transactions.ts 用窗口内 workspaceId、会话 docId、documentEpoch、deviceEpoch、已提交动作 revision 和全画布像素变更计数校验目标。WriteTarget 另外绑定 layerId、选区生成号及遮罩 revision。当前仅支持每个渲染器一个活动文档，身份不跨进程持久化。显式请求不确认浮动选区，不追随排在前面的写入。交互 Delete 延续原队列对前序操作与已发起选区构建的处理。
+- [x] prepareWrite 独占写令牌，校验图层、锁、画笔、变换、关闭状态与遮罩。GPU 复用暂存纹理、提交前复核与失败后的历史恢复。CPU 二值局部选区按 512 像素瓦片暂存，只写有选区覆盖的块，失败还原原区域。全选使用单次清除，羽化保持原始遮罩几何。CPU 区域快照和二值暂存像素预算为 512 MiB，不含羽化工作画布、GPU 和历史缓存。成功发布单条历史后 revision 增一。新增中途写入失败、历史失败、设备失效、切换文档、过期显式目标及撤销重做检查。
+- [x] Web 闲时草稿通过 layerPngReader.ts 走 recovery 读取，不调用会结束笔画的 prepareCanvasSnapshot。落笔、版本变化、文档切换或写入进行中会跳过或丢弃本次后台快照，由空闲计时器重试。桌面恢复沿用元数据、会话和逐层版本复核，并检查写令牌。此处采用乐观一致性检查，不保留可供任意时刻历史读取的多版本副本。强制保存及退出路径单独处理。
+- [x] Chromium 实际键鼠覆盖全选、局部套索、Delete、历史和工具栏撤销重做。独立 Web 场景按住画笔跨过空闲时间，再收笔并读取 IndexedDB。复现入口为 `pnpm test:e2e:nightly` 和 `pnpm exec playwright test -c playwright.functional.config.ts -g 'Delete respects lasso'`。
+- [x] 隔离 8192² 模拟回放见 artifacts/v2/pair-YWnkfH/summary.json。两端分别 1100 点、110 笔、20 个后台任务、18 次重叠。原始文件 capture.workload.pixelStages 在 (2914,2540) 的 GPU 读回值已经不同，Tauri 的绿色为 138，Electron 为 139。各自到编码前、解码后的值均未改变。该点的差异可追溯到 GPU 读回或更早阶段。尚未分离着色器、合成与读回。
+- [ ] 仍需逐个接入其他写入口，尤其历史跳转、填充与移动，统一跨操作 revision。先拆分 file.ts 的后台快照逻辑与 useLayerOperations.ts 的操作注册。设备失效时旧目标作废，使用已失效设备的清除被拒绝。独立 CPU 和替换设备路径有模拟覆盖，未实现全局冻结、设备重建、WAL 重放或 GPU-only Undo 恢复。宿主切换继续受真实输入和实际显示门槛约束。
+
+扩展回归见 artifacts/v2/macos/round4。移动工具全套无界面 7 通过、6 失败，有窗口 9 通过、4 失败。用 Vite 读入第三轮 14a3f141 的修改前源码与原测试，分别为 6 通过、6 失败和 8 通过、4 失败。两种模式各自的失败用例与基线完全一致。本轮新增套索删除在两种模式都通过。无界面实例未取得 WebGPU 适配器，存在预览计数与浮动历史失败。有窗口实例出现画布取样透明及混合模式比较失败。保留原断言。对应日志为 move.log、baseline.log、headed.log 和 base-headed.log。runner.log 指向串行验证目录。
+
 ### 真机入口和证据门槛
 
 先从同一会话采集渲染进程 User Timing 与系统显示跟踪，保留设备、显示器、进程、窗口及校准记录。macOS 用 Web Inspector 或 Chromium DevTools 记录标记，配合 Instruments Metal System Trace 与 Core Animation 审核合成链。必须能从持有实际 drawable 的进程取得 presentedTime。Windows 用 Chromium 或 WebView2 跟踪的 User Timing 和 Viz 合成帧标识，结合 ETW 的对应交换链、Displayed QPC 与最终状态。保存原始文件为单个归档，使用 `shasum -a 256` 或 Get-FileHash 将摘要填入 osTraceSha256。归档摘要只检验文件一致性。
@@ -71,4 +85,4 @@ pnpm v2:pen tauri.json electron.json
 
 - [ ] 仍缺 WKWebView 和 Chromium 合成器到实际 drawable 或 ETW 显示帧的可审计内容关联与平台导出器。当前仅解析外部显示记录，脚本不能鉴别伪造的来源。Tauri 窗口身份需由外部跟踪提供。performance.mark、GPU 完成与 rAF 均不证明 Present。真实数位板、实际呈现、两平台九项分位数和主观手感全部未测。保留 Tauri，禁止据模拟数据放行。
 - [x] 六个包共享根 Cargo.lock，默认构建 src-tauri。ABR、PAT 和笔刷库导入由 sutu-core-formats 提供，桌面保留重导出，WASM 移除四个源码引用。分别执行 `pnpm v2:formats`、`cargo test --locked -p sutu-core-formats --features parallel-import --lib` 和 `pnpm v2:abr`。WASM 固定串行路径。安装 wasm32-unknown-unknown 与 wasm-bindgen-cli 0.2.114 后执行 `pnpm v2:wasm`，可用 WASM_BINDGEN 指定工具路径。核对两套 JS、声明及二进制与当前仓库逐字节一致，见 round3/wasm-abi-final.log。
-- [ ] 独立实现文档串行仲裁、临时瓦片提交与失败回滚、设备丢失恢复及 WAL 关闭。随后分别验证 AI 控制面和权限、插件撤销与 UI 原语。调色精度另测。外部 ArtBoard 服务及插件按联动文档独立交付，不进入当前原型。
+- [ ] 将选区删除的串行仲裁和回滚扩展到其他编辑，实现设备丢失恢复及 WAL 关闭。随后分别验证 AI 控制面和权限、插件撤销与 UI 原语。调色精度另测。外部 ArtBoard 服务及插件按联动文档独立交付，不进入当前原型。

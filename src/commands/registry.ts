@@ -1,3 +1,4 @@
+import { dispatchDocumentAction } from '@/document/actions';
 import { runCanvasHistory } from '@/commands/canvasHistory';
 import { toneCommands } from './toneCommands';
 import { isToneTool } from '@/utils/toneStroke';
@@ -31,7 +32,6 @@ type CommandWindow = Window & {
   __canvasOpenColorQuickPanel?: (x: number, y: number) => void;
   __canvasOpenColorQuickPanelAtLastPointer?: () => void;
   __canvasFillLayer?: (color: string) => void;
-  __canvasClearSelection?: () => void;
   __canvasRemoveLayer?: (id: string) => void;
   __canvasRemoveLayers?: (ids: string[]) => void;
   __canvasDuplicateLayer?: (from: string, to: string) => void;
@@ -73,7 +73,7 @@ function removeActiveLayerOrClearSelection(): void {
   const win = getCommandWindow();
   const { hasSelection, selectionMaskPending } = useSelectionStore.getState();
   if (selectionMaskPending || hasSelection) {
-    win.__canvasClearSelection?.();
+    void dispatchDocumentAction({ type: 'selection.clear' });
     return;
   }
 

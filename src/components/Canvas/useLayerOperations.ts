@@ -1,3 +1,4 @@
+import type { WriteTarget } from '@/document/transactions';
 import { updateWhenLayerReady } from './canvasRuntime/gpuBackgroundSyncScheduler';
 import { useCallback, useRef } from 'react';
 import { useSelectionStore } from '@/stores/selection';
@@ -540,17 +541,20 @@ export function useLayerOperations({
     [layerRendererRef, hasPendingGpuCpuSyncTiles, updateThumbnail]
   );
   const handleClearSelection = useCallback(
-    () =>
-      requestClear({
-        layerRendererRef,
-        clearRuntime,
-        markLayerDirty,
-        compositeAndRender,
-        onBeforeCanvasMutation,
-        syncGpuLayerForHistory,
-        hasPendingGpuCpuSyncTiles,
-        updateThumbnail: updateHistoryThumbnail,
-      }),
+    (target?: Readonly<WriteTarget>) =>
+      requestClear(
+        {
+          layerRendererRef,
+          clearRuntime,
+          markLayerDirty,
+          compositeAndRender,
+          onBeforeCanvasMutation,
+          syncGpuLayerForHistory,
+          hasPendingGpuCpuSyncTiles,
+          updateThumbnail: updateHistoryThumbnail,
+        },
+        target
+      ),
     [
       layerRendererRef,
       clearRuntime,

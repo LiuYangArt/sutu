@@ -1,3 +1,5 @@
+import type { WriteTarget } from '@/document/transactions';
+import { registerDocumentActions } from '@/document/actions';
 import { registerCanvasHistory } from '@/commands/canvasHistory';
 import { waitForCanvasEdits } from './layerOperations/canvasEditOrder';
 import type { CanvasLayerPng } from '@/stores/fileCanvasExport';
@@ -30,8 +32,8 @@ import {
   cloneCanvasElement,
   imageDataToCanvas,
 } from '@/components/Canvas/displayPreview';
-import { encodeCanvasToPngBytes, encodeImageDataToPngBytesWithTiming } from '@/utils/pngEncode';
-import { consumeLastGpuLayerReadbackTileCount } from '@/stores/desktopWorkspaceMetrics';
+import { encodeCanvasToPngBytes } from '@/utils/pngEncode';
+import { createLayerPngReader } from './layerPngReader';
 import { bytesToBase64 } from '@/artboard/utils';
 import { compressLz4PrependSize } from '@/utils/lz4';
 import type { StrokeFinalizeDebugSnapshot } from '@/utils/strokeBuffer';
@@ -75,7 +77,7 @@ interface UseGlobalExportsParams {
   layerRendererRef: RefObject<LayerRenderer | null>;
   compositeAndRender: () => void;
   fillActiveLayer: (color: string) => void;
-  handleClearSelection: () => void;
+  handleClearSelection: (target?: Readonly<WriteTarget>) => void | Promise<boolean>;
   handleUndo: () => void;
   handleRedo: () => void;
   jumpToHistoryIndex?: (targetIndex: number) => Promise<boolean>;
@@ -105,7 +107,7 @@ interface UseGlobalExportsParams {
   getStrokeFinalizeDebugSnapshot?: () => StrokeFinalizeDebugSnapshot | null;
   markGpuLayerDirty?: (layerIds?: string | string[]) => void;
   getLayerRevision?: (layerId: string) => number;
-  exportGpuLayerImageData?: (layerId: string) => Promise<ImageData | null>;
+  exportGpuLayerImageData?: (layerId: string, purpose?: 'recovery') => Promise<ImageData | null>;
   exportGpuFlattenedImageData?: () => Promise<ImageData | null>;
   syncGpuLayerToCpu?: (layerId: string) => Promise<boolean>;
   syncAllGpuLayersToCpu?: () => Promise<number>;
@@ -306,9 +308,11 @@ export function useGlobalExports({
   useEffect(() => {
     const win = window as Window & {
       __canvasFillLayer?: (color: string) => void;
-      __canvasClearSelection?: () => void;
       __getLayerImageData?: (layerId: string) => Promise<string | undefined>;
-      __getLayerImageBytes?: (layerId: string) => Promise<number[] | undefined>;
+      __getLayerImageBytes?: (
+        layerId: string,
+        purpose?: 'recovery'
+      ) => Promise<number[] | undefined>;
       __getLayerImagePng?: (
         layerId: string,
         purpose?: 'recovery'
@@ -416,7 +420,9 @@ export function useGlobalExports({
     };
 
     win.__canvasFillLayer = fillActiveLayer;
-    win.__canvasClearSelection = handleClearSelection;
+    const unregisterClear = registerDocumentActions((action) =>
+      handleClearSelection(action.target)
+    );
     const unregisterHistory = registerCanvasHistory({ undo: handleUndo, redo: handleRedo });
     win.__canvasHistoryJumpTo = async (targetIndex: number) => {
       if (!Number.isInteger(targetIndex)) return false;
@@ -776,61 +782,18 @@ export function useGlobalExports({
       if (!exportGpuLayerImageData) return null;
       return await exportGpuLayerImageData(layerId);
     };
-    const readLayerPng = async (
+    const readLayerPng = createLayerPngReader({
+      layerRendererRef,
+      finalizeFloatingSelectionForReadback,
+      exportGpuLayerImageData,
+      syncGpuLayerToCpu,
+    });
+    win.__getLayerImagePng = readLayerPng;
+    win.__getLayerImageBytes = async (
       layerId: string,
       purpose?: 'recovery'
-    ): Promise<CanvasLayerPng | undefined> => {
-      if (purpose !== 'recovery') await finalizeFloatingSelectionForReadback();
-      else await waitForCanvasEdits(layerRendererRef);
-      if (exportGpuLayerImageData) {
-        try {
-          const readbackStart = performance.now();
-          const image = await exportGpuLayerImageData(layerId);
-          const gpuReadbackMs = Math.max(0, performance.now() - readbackStart);
-          const allocatedTileCount = consumeLastGpuLayerReadbackTileCount(layerId);
-          if (image) {
-            const encoded = await encodeImageDataToPngBytesWithTiming(image);
-            return encoded
-              ? {
-                  bytes: encoded.bytes,
-                  source: 'gpu',
-                  timing: {
-                    gpuReadbackMs,
-                    imageBitmapMs: encoded.timing.imageBitmapMs,
-                    pngEncodeMs: encoded.timing.pngEncodeMs,
-                    allocatedTileCount,
-                  },
-                }
-              : undefined;
-          }
-        } catch (error) {
-          if (purpose === 'recovery') throw error;
-          console.warn('[M5] GPU layer bytes export failed, fallback to CPU path', error);
-        }
-      }
-
-      const cpuStart = performance.now();
-      await syncGpuLayerToCpu?.(layerId);
-      if (!layerRendererRef.current) return undefined;
-      const layer = layerRendererRef.current.getLayer(layerId);
-      if (!layer) return undefined;
-      const bytes = await canvasToPngBytes(layer.canvas);
-      return bytes
-        ? {
-            bytes,
-            source: 'cpu',
-            timing: {
-              gpuReadbackMs: 0,
-              imageBitmapMs: 0,
-              pngEncodeMs: Math.max(0, performance.now() - cpuStart),
-              allocatedTileCount: 0,
-            },
-          }
-        : undefined;
-    };
-    win.__getLayerImagePng = readLayerPng;
-    win.__getLayerImageBytes = async (layerId: string): Promise<number[] | undefined> => {
-      const png = await readLayerPng(layerId);
+    ): Promise<number[] | undefined> => {
+      const png = await readLayerPng(layerId, purpose);
       return png ? Array.from(png.bytes) : undefined;
     };
     win.__getLayerTileRgbaPayloads = async (
@@ -940,7 +903,7 @@ export function useGlobalExports({
 
     return () => {
       delete win.__canvasFillLayer;
-      delete win.__canvasClearSelection;
+      unregisterClear();
       delete win.__getLayerImageData;
       delete win.__getLayerImageBytes;
       delete win.__getLayerImagePng;

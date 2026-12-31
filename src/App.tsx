@@ -1,3 +1,4 @@
+import { dispatchDocumentAction } from '@/document/actions';
 import { Suspense, useEffect, useState, useRef, useCallback } from 'react';
 import { getCurrentWindow, isTauriRuntime } from '@/platform/adapter';
 import { ArtboardWorkspace } from './components/Artboard/ArtboardWorkspace';
@@ -66,7 +67,6 @@ declare global {
     __requestNewFile?: (mode?: DocumentKind) => void;
     __requestAppExit?: () => void;
     __canvasFillLayer?: (color: string) => void;
-    __canvasClearSelection?: () => void;
     __canvasRemoveLayer?: (id: string) => void;
     __canvasRemoveLayers?: (ids: string[]) => void;
     __canvasBeforeSelectionMutation?: (reason?: string) => void;
@@ -291,7 +291,7 @@ function App() {
 
         const { hasSelection, selectionMaskPending } = useSelectionStore.getState();
         if (selectionMaskPending || hasSelection) {
-          window.__canvasClearSelection?.();
+          void dispatchDocumentAction({ type: 'selection.clear' });
           return;
         }
 
