@@ -1,3 +1,4 @@
+import { inputBlocked } from '@/document/transactions';
 import { publishSelection } from '@/document/selectionWrite';
 import { useEffect, useRef, useState, useCallback, type MutableRefObject } from 'react';
 import { isShortcutEventConsumed } from '@/commands/runtime';
@@ -103,6 +104,7 @@ export function useKeyboardShortcuts({
 
   const recordSelectionChange = useCallback(
     (action: () => void, reason = 'selection-mutation'): void => {
+      if (inputBlocked()) return;
       const skipSelectionHistory = floatingEditSessionStore.hasActive();
       onBeforeSelectionMutation?.(reason);
       publishSelection(action, !skipSelectionHistory);

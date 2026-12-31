@@ -161,6 +161,7 @@ export interface LayerPropsChange {
 }
 
 interface LayerPropsEntry {
+  atomic?: boolean;
   type: 'layerProps';
   changes: LayerPropsChange[];
   timestamp: number;
@@ -235,7 +236,7 @@ interface HistoryState {
     beforeSelection: LayerSelectionStateSnapshot;
     afterSelection: LayerSelectionStateSnapshot;
   }) => void;
-  pushLayerProps: (changes: LayerPropsChange[]) => void;
+  pushLayerProps: (changes: LayerPropsChange[], atomic?: boolean) => void;
 
   // Push canvas resize operation (with full layer snapshots)
   pushResizeCanvas: (
@@ -502,13 +503,18 @@ export const useHistoryStore = create<HistoryState>((set, get) => {
       });
     },
 
-    pushLayerProps: (changes) => {
+    pushLayerProps: (changes, atomic = false) => {
       if (changes.length === 0) return;
       const nextChanges = changes.map(cloneLayerPropsChange);
       const now = Date.now();
       set((state) => {
         const lastEntry = state.undoStack[state.undoStack.length - 1];
-        if (lastEntry?.type === 'layerProps' && canMergeLayerPropsEntry(lastEntry, nextChanges)) {
+        if (
+          !atomic &&
+          lastEntry?.type === 'layerProps' &&
+          !lastEntry.atomic &&
+          canMergeLayerPropsEntry(lastEntry, nextChanges)
+        ) {
           const mergedEntry = createLayerPropsEntry(
             mergeOpacityOnlyLayerPropsChanges(lastEntry.changes, nextChanges),
             now
@@ -521,7 +527,10 @@ export const useHistoryStore = create<HistoryState>((set, get) => {
           };
         }
 
-        const newUndoStack = [...state.undoStack, createLayerPropsEntry(nextChanges, now)];
+        const newUndoStack = [
+          ...state.undoStack,
+          { ...createLayerPropsEntry(nextChanges, now), ...(atomic ? { atomic } : {}) },
+        ];
         if (newUndoStack.length > state.maxHistorySize) {
           newUndoStack.shift();
         }

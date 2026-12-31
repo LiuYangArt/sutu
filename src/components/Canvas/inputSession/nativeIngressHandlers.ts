@@ -1,4 +1,4 @@
-import { documentTarget, sameDocument, documentWriteActive } from '@/document/transactions';
+import { documentTarget, sameDocument, inputBlocked } from '@/document/transactions';
 import type { MutableRefObject } from 'react';
 import { useFileStore } from '@/stores/file';
 import { useTabletStore } from '@/stores/tablet';
@@ -210,7 +210,7 @@ function buildQueuedPointFromNormalized(params: {
 }
 
 export function bootstrapNativeStrokeFromIngress(params: NativeBootstrapParams): boolean {
-  if (documentWriteActive()) return false;
+  if (inputBlocked('stroke-end')) return false;
   const strokeOrigin = documentTarget();
   const {
     nativePoint,
@@ -427,9 +427,9 @@ export function bootstrapNativeStrokeFromIngress(params: NativeBootstrapParams):
     if (strokeStateRef.current !== 'starting' || !isDrawingRef.current) {
       return;
     }
-    if (!sameDocument(strokeOrigin) || documentWriteActive()) return;
+    if (!sameDocument(strokeOrigin) || inputBlocked('stroke-end')) return;
     await captureBeforeImage();
-    if (!sameDocument(strokeOrigin) || documentWriteActive()) return;
+    if (!sameDocument(strokeOrigin) || inputBlocked('stroke-end')) return;
     await initializeBrushStroke();
   });
   return true;

@@ -62,6 +62,10 @@ pub struct WorkspaceCheckpointSaveResult {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceRecoveryPayload {
+    #[serde(default)]
+    pub journal_degraded: bool,
+    #[serde(default)]
+    pub journal_revision: u64,
     pub checkpoint_id: String,
     pub reason: WorkspaceCheckpointReason,
     pub created_at_ms: i64,

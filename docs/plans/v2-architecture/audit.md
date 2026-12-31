@@ -1,6 +1,6 @@
 # Sutu v2 架构审计与集中验收
 
-审计基线为本地分支 `v2/architecture-refactor` 的第十五轮，起点 `d6c89d09`。本文与 [实施记录](implementation.md) 配套。主架构是候选目标，SDK 是草案。每行的「已实现」只覆盖该行描述的范围。证据缩写 Rn 指 `/Users/apple/CodeProjects/sutu/artifacts/v2/macos/round<n>/`，旧轮次保留当时的构建和结果。命令均从仓库根目录运行。没有实际证据的条目不计通过。
+审计基线为本地分支 `v2/architecture-refactor` 的第十六轮，起点 `2025ed50`。本文与 [实施记录](implementation.md) 配套。主架构是候选目标，SDK 是草案。每行的「已实现」只覆盖该行描述的范围。证据缩写 Rn 指 `/Users/apple/CodeProjects/sutu/artifacts/v2/macos/round<n>/`，旧轮次保留当时的构建和结果。命令均从仓库根目录运行。没有实际证据的条目不计通过。
 
 **结论**　保留 Tauri。正式迁移还缺内容帧到实际显示的可审计关联、两平台实笔对照和分平台像素容差。软件层也仍有独立交付，不能把剩余工作归结为手感验收。
 
@@ -32,10 +32,10 @@
 
 | 要求 | 级别 | 代码、证据与差距 |
 | --- | --- | --- |
-| 命令、交互、文档动作、外部任务四层 | 部分 | `src/commands/registry.ts`、`src/components/Canvas/useSelectionHandler.ts`、`src/document/{transactions,selectionWrite,patchApproval}.ts`。R15 selection-host3.log、mixed2.log。选区、羽化、图层和置入分开仲裁，仍有直接 store 操作及会话级门控，尚未统一成全程独占状态机 |
+| 命令、交互、文档动作、外部任务四层 | 部分 | `src/commands/registry.ts`、`src/components/Canvas/useSelectionHandler.ts`、`src/document/{transactions,selectionWrite,patchApproval}.ts`。R15 selection-host3.log、mixed2.log。R16 统一判定笔画、选区、移动、变换、曲线和提交状态。见 interaction.test.ts、final/move.log。原生笔标识仍由 V3 管理，直接 store 写和外部任务尚未全部统一 |
 | 图层创建、更新、删除、合并、置入、选区、笔画、调整 | 部分 | `stackTransaction.ts`、`mergeTransaction.ts`、`strokeWrite.ts`、`surfaceTransaction.ts`、`placeImage.ts`、`fillLayer.ts`、`src/document/layerProperties.ts`。R10 stack-final.log、R13 edits.log、R15 patch-layer-host.log。曲线是已有调色提交入口。SDK levels、HSL、色彩平衡、破坏性 LUT 和外部确定性 stroke.draw 尚未实现 |
-| 单写者、版本、准备和失败回滚 | 部分 | `src/document/transactions.ts`、`historyTraversal.ts`、`transformHistory.ts`、`clearSelectionRuntime.ts`。R15 mixed2.log、strict-final.log。多步跳转按身份逆向补偿，遇冲突冻结。补偿保留单步版本递增，不等于整批离屏 COW 一次发布。任意跨类型 dispatchTransaction 仍缺 |
-| 日志、检查点和设备失效 | 部分 | `src/document/{layerRecovery,checkpointRetry,clearHistoryRecovery}.ts`、`src-tauri/src/workspace/{sqlite_adapter,layer_recovery,recovery_tiles,pixel_recovery}.rs`。R15 rust2.log、patch-layer-host.log。持久化绝对区域、超预算检查点与小图清空一步撤销。缺失或损坏的瓦片回退完整基线，仍须补恢复降级提示、设备重建和故障后重新开放写入 |
+| 单写者、版本、准备和失败回滚 | 部分 | `src/document/transactions.ts`、`historyTraversal.ts`、`transformHistory.ts`、`clearSelectionRuntime.ts`。R15 mixed2.log、strict-final.log。多步跳转按身份逆向补偿，遇冲突冻结。补偿保留单步版本递增，不等于整批离屏 COW 一次发布。R16 的 `dispatchLayerBatch` 已对透明度和混合模式跨层一次发布、单条历史。见 rebuild-final.log。仍缺像素和结构混批的离屏预算控制 |
+| 日志、检查点和设备失效 | 部分 | `src/document/{layerRecovery,checkpointRetry,clearHistoryRecovery}.ts`、`src-tauri/src/workspace/{sqlite_adapter,layer_recovery,recovery_tiles,pixel_recovery}.rs`。R15 rust2.log、patch-layer-host.log。持久化绝对区域、超预算检查点与小图清空一步撤销。R16 的 `src/components/DeviceRecovery.tsx` 和 `src/stores/deviceRecovery.ts` 在确认后重挂画布，按绑定检查点恢复，损坏日志回退有提示。rust-final.log、rebuild-final.log 验证主动销毁后的设备重建、恢复像素和再次写入。没有绑定恢复点时拒绝替换。真实驱动故障未测 |
 | spec、inspect、目标校验和权限 | 部分 | `packages/contracts/access.ts`、`src/document/localApi.ts`、`scripts/v2/patch-stdio.mjs`。R6 api-final.log、R15 strict-final.log。仅隔离 MCP 工具清单，inspect 为闲置时子集，contentBounds 为空，未提供完整动态 schema、笔刷和插件目录、忙碌时已提交只读镜像 |
 | snapshot、commit_image、资源租约及 Skysphere | 部分 | `packages/contracts/snapshot.ts`、`src/document/{patch,patchApproval,localApi}.ts`、`src/components/LayerPanel/PatchDialog.tsx`、`src/components/Canvas/canvasUi/skysphereProjection.ts`。R8 patch-final.log、R15 patch-layer-host.log。局部图层和 R8 蒙版、替换及新图层、陈旧目标拒绝；缺完整合成瓦片池、跨会话固定资产、额外羽化及所有快捷置入方式。全景拒绝普通矩形回贴 |
 | Live CLI、授权通道、Headless 和 exec | 未做 | 现有 `scripts/v2/patch-stdio.mjs` 仅隔离 fixture。未开放生产管道或网络。需当前用户 ACL 或私有 socket、令牌、请求超时、显式授权及会话锁；隐藏 Electron GPU 运行与可见应用互斥写入另验 |
@@ -60,7 +60,7 @@
 
 ## 下一批独立交付的完成条件
 
-1. **事务和恢复**。将现有会话门控收敛为文档状态机。验证自动填充、选择、曲线、图层和多步历史在并发保存、过期回调、显存预算拒绝和中间失败时，已提交读取不见半成品，撤销栈与像素保持一致。注入设备丢失后重建设备并恢复最近有效检查点与增量，UI 明示恢复版本、降级与被丢弃历史。分别测试关窗时待写、失败重试和拒绝新写。无需引入无限历史。
+1. **事务和恢复**。继续收敛尚能绕过仲裁的直接 store 写。自动填充与选区、像素与结构混批需要共享离屏预算及失败销毁，不能靠多步撤销伪装为原子提交。补活动交互时的独立只读镜像、无恢复点时保全可读 CPU 内容、重建过程中再次丢失设备及重试耗尽后的退出测试。无需引入无限历史。
 2. **控制面和 SDK**。先从共享契约生成带边界的 spec 与检查结果，维护增量内容边界，完成局部合成读回和批处理失败原子性。用隔离客户端验证身份、撤权、取消、超时、作废代次和拒绝跨文档写入。SDK 再验 manifest、简单表单、面板卸载和资源释放。不开放未授权的真实文档通道。
 3. **独立产品工作**。UI 原语按实际调用方迁移，需沙盒、键盘、拖拽和视觉回归。ICC 和精度由标准样本验证。ArtBoard 先在仓库内完成几何历史与旧格式样本，再按独立授权对接。不要把上述工作并入原生输入基准或默认切换。
 4. **实机前的软件依赖**。平台跟踪导出器须证明每帧首次包含目标输入，并提供可独立核验的显示身份链。若宿主公共 API 无法证明，停止在未测，不安排无效实笔跑分。需要 Windows 构建环境的工作也不能由 Mac 静态检查代替。

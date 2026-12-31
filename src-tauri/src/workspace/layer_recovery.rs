@@ -246,9 +246,9 @@ pub(super) fn replay(
     db: &Connection,
     base: &str,
     project: &mut ProjectDataCore,
-) -> Result<(), String> {
+) -> Result<u64, String> {
     let Some(j) = read(db, base)? else {
-        return Ok(());
+        return Ok(0);
     };
     let ids: HashSet<_> = project.layers.iter().map(|l| &l.id).collect();
     if ids.len() != project.layers.len() || !j.values.keys().all(|id| ids.contains(id)) {
@@ -289,7 +289,7 @@ pub(super) fn replay(
     project.legacy_flattened_image_base64 = None;
     project.thumbnail_png_bytes = None;
     project.legacy_thumbnail_base64 = None;
-    Ok(())
+    Ok(j.latest.revision)
 }
 
 pub fn load_clear_undo(checkpoint_id: String) -> Result<Option<LayerRevision>, String> {

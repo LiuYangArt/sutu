@@ -240,10 +240,12 @@ fn pixel_journal_reopens_and_rejects_shifted_or_truncated_patches() {
     assert!(append(&db, revision(2, 0, red)).is_err());
     assert!(append(&db, revision(2, 1, vec![1])).is_err());
     for _ in 0..2 {
-        let p = load_workspace_recovery_from_path(&db)
+        let recovered = load_workspace_recovery_from_path(&db)
             .expect("reopen")
-            .expect("head")
-            .project;
+            .expect("head");
+        assert!(!recovered.journal_degraded);
+        assert_eq!(recovered.journal_revision, 1);
+        let p = recovered.project;
         let image = image::load_from_memory(p.layers[0].layer_png_bytes.as_ref().expect("png"))
             .expect("decode")
             .into_rgba8();
@@ -263,10 +265,10 @@ fn pixel_journal_reopens_and_rejects_shifted_or_truncated_patches() {
     assert_eq!(original, [255, 0, 0, 255]);
     conn.execute_batch("UPDATE recovery_tiles SET rgba=zeroblob(4)")
         .unwrap();
-    let fallback = load_workspace_recovery_from_path(&db)
-        .unwrap()
-        .unwrap()
-        .project;
+    let recovery = load_workspace_recovery_from_path(&db).unwrap().unwrap();
+    assert!(recovery.journal_degraded);
+    assert_eq!(recovery.journal_revision, 0);
+    let fallback = recovery.project;
     let image = image::load_from_memory(fallback.layers[0].layer_png_bytes.as_ref().unwrap())
         .unwrap()
         .into_rgba8();

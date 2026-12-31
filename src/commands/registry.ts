@@ -1,3 +1,4 @@
+import { inputBlocked } from '@/document/transactions';
 import { publishSelection } from '@/document/selectionWrite';
 import { cancelSwitch } from '@/document/switchCancellation';
 import { quickColor, lastColor, copyImage, contextMenu } from '@/document/interactionActions';
@@ -54,6 +55,7 @@ function notifyBeforeSelectionMutation(reason?: string): void {
 }
 
 function runSelectionMutation(action: () => void, reason = 'selection-mutation'): void {
+  if (inputBlocked()) return;
   const skipSelectionHistory = hasFloatingSelectionSession();
   notifyBeforeSelectionMutation(reason);
   publishSelection(action, !skipSelectionHistory);

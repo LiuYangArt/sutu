@@ -14,7 +14,8 @@ export function transformWriter(
       selectionGeneration: selection.selectionMaskBuildId,
       expectedSelectionRevision: selection.selectionMaskRevision,
     },
-    valid
+    valid,
+    'transform'
   );
   if (!writer) return null;
   return {

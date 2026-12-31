@@ -2,7 +2,8 @@ import { curvesActions, pendingReadback } from '@/document/surfaceActions';
 import {
   documentTarget,
   prepareWrite,
-  documentWriteActive,
+  inputBlocked,
+  observeInteraction,
   sameDocument,
   committedSnapshotCurrent,
   requireDocumentRecovery,
@@ -115,6 +116,7 @@ export function useCurvesSessionController({
   commitCurvesCpu,
 }: UseCurvesSessionControllerParams) {
   const curvesSessionRef = useRef<CurvesSessionState | null>(null);
+  useEffect(() => observeInteraction('curves', () => !!curvesSessionRef.current), []);
 
   const cancelCurvesPreviewSchedule = useCallback(() => {
     const session = curvesSessionRef.current;
@@ -207,7 +209,7 @@ export function useCurvesSessionController({
   }, [renderCurvesPreviewCpu, renderCurvesPreviewGpu]);
 
   const beginCurvesSession = useCallback((): CurvesSessionInfo | null => {
-    if (documentWriteActive() || curvesSessionRef.current?.committing) return null;
+    if (inputBlocked('curves') || curvesSessionRef.current?.committing) return null;
     disposeCurvesSession();
 
     const renderer = layerRendererRef.current;
@@ -371,7 +373,8 @@ export function useCurvesSessionController({
           selectionGeneration: selection.selectionMaskBuildId,
           expectedSelectionRevision: selection.selectionMaskRevision,
         },
-        session.owns
+        session.owns,
+        'curves'
       );
       if (!tx) return createCurvesSessionInvalidCommitResult();
       session.committing = true;

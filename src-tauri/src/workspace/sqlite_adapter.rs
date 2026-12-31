@@ -322,10 +322,20 @@ fn load_workspace_recovery_from_path(
         load_checkpoint_project(&connection, &checkpoint_id)?;
     let (meta_source_file_path, meta_source_format_hint) = load_workspace_meta(&connection)?;
 
-    if let Err(error) = layer_recovery::replay(&connection, &checkpoint_id, &mut project) {
-        tracing::warn!(target: APP_LOG_TARGET,"Layer journal unavailable, recovering base checkpoint: {}",error);
-    }
+    let (journal_degraded, journal_revision) = match layer_recovery::replay(
+        &connection,
+        &checkpoint_id,
+        &mut project,
+    ) {
+        Ok(revision) => (false, revision),
+        Err(error) => {
+            tracing::warn!(target: APP_LOG_TARGET,"Layer journal unavailable, recovering base checkpoint: {}",error);
+            (true, 0)
+        }
+    };
     Ok(Some(WorkspaceRecoveryPayload {
+        journal_revision,
+        journal_degraded,
         checkpoint_id,
         reason,
         created_at_ms,
@@ -713,6 +723,8 @@ fn load_workspace_checkpoint_from_path(
 
     Ok(Some(WorkspaceRecoveryPayload {
         checkpoint_id: checkpoint_id.to_string(),
+        journal_degraded: false,
+        journal_revision: 0,
         reason,
         created_at_ms,
         source_file_path: source_file_path.or(meta_source_file_path),

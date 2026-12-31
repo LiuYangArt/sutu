@@ -23,7 +23,8 @@ export function publishSelection(
       selectionGeneration: generation,
       expectedSelectionRevision: selection.selectionMaskRevision,
     },
-    () => useSelectionStore.getState().selectionMaskBuildId === generation
+    () => useSelectionStore.getState().selectionMaskBuildId === generation,
+    'selection'
   );
   if (!tx) return false;
   try {

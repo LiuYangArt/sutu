@@ -38,7 +38,11 @@ export function bindMoveWrite(ref: UseMoveToolParams['layerRendererRef'], id: st
     useSelectionStore.getState().selectionMaskRevision === target.expectedSelectionRevision;
   function acquire() {
     // Baseline GPU uploads mirror CPU data. Reject edits by other writers.
-    const tx = prepareWrite({ ...target, contentVersion: documentTarget().contentVersion }, valid);
+    const tx = prepareWrite(
+      { ...target, contentVersion: documentTarget().contentVersion },
+      valid,
+      'move'
+    );
     if (!tx) throw Error('STALE_MOVE');
     return tx;
   }

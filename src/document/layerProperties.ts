@@ -7,7 +7,13 @@ import { useTransformToolbarStore } from '@/stores/transformToolbar';
 import type { LayerRenderer } from '@/utils/layerRenderer';
 import { BLEND_MODE_MENU_ITEMS } from '@/utils/blendModeMenu';
 import { beginLayerEdit, layerPreviewActive } from './layerRecovery';
-import { documentTarget, prepareWrite, sameDocument, documentWriteActive } from './transactions';
+import {
+  committedSnapshotCurrent,
+  documentTarget,
+  prepareWrite,
+  sameDocument,
+  documentWriteActive,
+} from './transactions';
 
 type Patch = { opacity: number } | { blendMode: Layer['blendMode'] };
 export interface LayerEffects {
@@ -18,7 +24,62 @@ export interface LayerEffects {
 }
 
 export function commitLayerProperties(ids: string[], patch: Patch, effects: LayerEffects) {
-  const unique = [...new Set(ids)];
+  return commitPlan([{ ids, patch }], effects);
+}
+type Batch = readonly import('./actions').LayerAction[];
+type Target = ReturnType<typeof documentTarget>;
+type BatchWriter = (actions: Batch, target: Target) => number;
+let mounted: BatchWriter | undefined;
+export function registerLayerBatch(handler: BatchWriter) {
+  mounted = handler;
+  return () => {
+    if (mounted === handler) mounted = undefined;
+  };
+}
+export function dispatchLayerBatch(actions: Batch, target: Target) {
+  return mounted?.(actions, target) ?? 0;
+}
+export function applyLayerBatch(actions: Batch, target: Target, effects: LayerEffects) {
+  if (
+    !effects.renderer ||
+    layerPreviewActive() ||
+    !actions.length ||
+    actions.length > 128 ||
+    actions.some(
+      (a) =>
+        !a.ids.length ||
+        !['layer.opacity', 'layer.blendMode'].includes(a.type) ||
+        (a.type === 'layer.opacity' && (a.value < 0 || a.value > 100))
+    )
+  )
+    return 0;
+  return commitPlan(
+    actions.map((a) => ({
+      ids: a.ids,
+      patch: a.type === 'layer.opacity' ? { opacity: a.value } : { blendMode: a.value },
+    })),
+    effects,
+    target
+  );
+}
+function commitPlan(
+  plan: { ids: string[]; patch: Patch }[],
+  effects: LayerEffects,
+  expected?: Target
+) {
+  const patches = new Map<string, Partial<Pick<Layer, 'opacity' | 'blendMode'>>>();
+  for (const { ids, patch } of plan) {
+    if (
+      'opacity' in patch
+        ? !Number.isFinite(patch.opacity)
+        : !BLEND_MODE_MENU_ITEMS.some(
+            (item) => item.kind === 'mode' && item.value === patch.blendMode
+          )
+    )
+      return 0;
+    for (const id of ids) patches.set(id, { ...patches.get(id), ...patch });
+  }
+  const unique = [...patches.keys()];
   if (
     isAppExitBlockingInput() ||
     getPaintInputActivity().strokeActive ||
@@ -28,19 +89,12 @@ export function commitLayerProperties(ids: string[], patch: Patch, effects: Laye
     useTransformToolbarStore.getState().isActive
   )
     return 0;
-  if (
-    'opacity' in patch
-      ? !Number.isFinite(patch.opacity)
-      : !BLEND_MODE_MENU_ITEMS.some(
-          (item) => item.kind === 'mode' && item.value === patch.blendMode
-        )
-  )
-    return 0;
+  if (expected && !committedSnapshotCurrent(expected)) return 0;
   const origin = documentTarget();
   const available = () =>
     unique.every((id) => useDocumentStore.getState().layers.some((l) => l.id === id && !l.locked));
   if (!available()) return 0;
-  effects.before?.();
+  if (!expected) effects.before?.();
   if (!sameDocument(origin) || !available()) return 0;
   const doc = useDocumentStore.getState();
   const selection = useSelectionStore.getState();
@@ -52,9 +106,11 @@ export function commitLayerProperties(ids: string[], patch: Patch, effects: Laye
   };
   const changes: LayerPropsChange[] = [];
   const next = doc.layers.map((layer) => {
-    if (!unique.includes(layer.id)) return layer;
-    const opacity = 'opacity' in patch ? Math.min(100, Math.max(0, patch.opacity)) : layer.opacity;
-    const blendMode = 'blendMode' in patch ? patch.blendMode : layer.blendMode;
+    const patch = patches.get(layer.id);
+    if (!patch) return layer;
+    const opacity =
+      patch.opacity !== undefined ? Math.min(100, Math.max(0, patch.opacity)) : layer.opacity;
+    const blendMode = patch.blendMode ?? layer.blendMode;
     if (opacity === layer.opacity && blendMode === layer.blendMode) return layer;
     changes.push({
       layerId: layer.id,
@@ -66,7 +122,7 @@ export function commitLayerProperties(ids: string[], patch: Patch, effects: Laye
     return { ...layer, opacity, blendMode };
   });
   if (!changes.length) return 0;
-  return publish(doc, target, changes, next, effects);
+  return publish(doc, target, changes, next, effects, undefined, !!expected);
 }
 
 export function replayLayerProperties(direction: 'undo' | 'redo', effects: LayerEffects) {
@@ -117,7 +173,8 @@ function publish(
   changes: LayerPropsChange[],
   next: Layer[],
   effects: LayerEffects,
-  advance?: () => boolean
+  advance?: () => boolean,
+  atomic = false
 ) {
   const tx = prepareWrite(target, () => {
     const mask = useSelectionStore.getState();
@@ -148,7 +205,7 @@ function publish(
         useDocumentStore.setState({ layers: next, isDirty: true });
         if (advance) {
           if (!advance()) throw Error('Stale history');
-        } else history.pushLayerProps(changes);
+        } else history.pushLayerProps(changes, atomic);
         if (useHistoryStore.getState().undoStack === history.undoStack)
           throw Error('Layer history missing');
       } catch (error) {

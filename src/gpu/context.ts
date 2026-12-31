@@ -100,16 +100,21 @@ export class GPUContext {
 
       // Handle device loss
       device.lost.then((info) => {
+        if (this.state.device !== device) return;
+        this.state = {
+          device: null,
+          adapter: null,
+          features: new Set(),
+          limits: null,
+          supported: false,
+        };
+        this.initPromise = null;
         console.error('[GPUContext] Device lost:', info.message);
         if (typeof window !== 'undefined') {
           window.dispatchEvent(
             new CustomEvent('sutu:gpu-device-lost', { detail: { message: info.message } })
           );
         }
-        this.state.device = null;
-        this.state.supported = false;
-        // Reset init promise to allow re-initialization
-        this.initPromise = null;
       });
 
       // Handle uncaptured errors

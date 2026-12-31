@@ -1,5 +1,11 @@
 import { transformWriter } from './transformWriter';
-import { documentTarget, sameDocument, requireDocumentRecovery } from '@/document/transactions';
+import {
+  observeInteraction,
+  inputBlocked,
+  documentTarget,
+  sameDocument,
+  requireDocumentRecovery,
+} from '@/document/transactions';
 import { StaleTransformSource } from './transformSourceLease';
 import { createTransformSources } from './gpuTransformSessionSource';
 import {
@@ -7,7 +13,7 @@ import {
   publishTransformSelection,
   summarizeAlphaSource,
 } from './transformSelection';
-import { useCallback, useRef } from 'react';
+import { useEffect, useCallback, useRef } from 'react';
 import type { MutableRefObject, RefObject } from 'react';
 import { useHistoryStore, createHistoryEntryId } from '@/stores/history';
 import type { Layer } from '@/stores/document';
@@ -158,6 +164,7 @@ export function useFreeTransformSessionController({
   const pushTransform = useHistoryStore((state) => state.pushTransform);
   const finalizePromiseRef = useRef<Promise<boolean> | null>(null);
 
+  useEffect(() => observeInteraction('transform', () => !!sessionRef.current), [sessionRef]);
   const openSession = useCallback(
     (options?: OpenSessionOptions): boolean => {
       logGpuTransformDiag('FreeTransform', 'openSession:start', {
@@ -176,6 +183,7 @@ export function useFreeTransformSessionController({
         return false;
       }
       if (sessionRef.current) return true;
+      if (inputBlocked()) return false;
 
       const selectionState = useSelectionStore.getState();
       const targets = resolveTargets(

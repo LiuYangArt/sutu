@@ -1,6 +1,6 @@
 import { createMoveSession, createMoveSessionId } from './moveTool/createMoveSession';
 import { bindMoveWrite } from './moveTool/moveWrite';
-import { documentWriteActive } from '@/document/transactions';
+import { inputBlocked, observeInteraction } from '@/document/transactions';
 import { useCallback, useEffect, useRef } from 'react';
 import type {
   MoveDownEventLike,
@@ -72,6 +72,7 @@ export function useMoveTool({
   clearMoveSelectionGpuPreview,
 }: UseMoveToolParams) {
   const moveSessionRef = useRef<MoveSession | null>(null);
+  useEffect(() => observeInteraction('move', () => !!moveSessionRef.current), []);
   const pendingMovePointerRef = useRef<PendingMovePointer | null>(null);
   const movePreviewRafRef = useRef<number | null>(null);
   const historyPreparationInFlightRef = useRef(false);
@@ -486,7 +487,7 @@ export function useMoveTool({
 
   const startMoveSession = useCallback(
     (canvasX: number, canvasY: number, event: MoveDownEventLike): boolean => {
-      if (documentWriteActive() || moveSessionRef.current || historyPreparationInFlightRef.current)
+      if (inputBlocked() || moveSessionRef.current || historyPreparationInFlightRef.current)
         return true;
 
       if (event.ctrlKey) {

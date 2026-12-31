@@ -1,3 +1,4 @@
+import { DeviceRecovery } from './components/DeviceRecovery';
 import { removeActiveLayerOrClearSelection } from './commands/deleteSelectionOrLayers';
 import { dispatchDocumentAction } from '@/document/actions';
 import { Suspense, useEffect, useState, useRef, useCallback } from 'react';
@@ -100,6 +101,7 @@ type ExitWindowHandle = {
 };
 function App() {
   const { t, currentLocale } = useI18n();
+  const [canvasGeneration, rebuildCanvas] = useState(0);
   const [isReady, setIsReady] = useState(false);
   const [showDebugPanel, setShowDebugPanel] = useState(false);
   const [showPatternLibrary, setShowPatternLibrary] = useState(false);
@@ -987,6 +989,7 @@ function App() {
 
   return (
     <div className="app">
+      <DeviceRecovery remount={() => rebuildCanvas((n) => n + 1)} />
       {shouldRenderCanvasChrome ? (
         <Suspense fallback={null}>
           <LazyToolbar />
@@ -998,6 +1001,7 @@ function App() {
         ) : null}
         {shouldRenderCanvasWorkspace ? (
           <AppCanvasWorkspace
+            key={canvasGeneration}
             isBackground={isBackgroundCanvasWorkspace}
             isOverlay={isInlineCanvasWorkspace}
             linkedSession={linkedSession}

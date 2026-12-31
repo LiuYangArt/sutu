@@ -5,7 +5,11 @@ import { editStack } from './layerOperations/stackTransaction';
 import { registerPlacement } from '@/document/patch';
 import { requestPlacement } from './layerOperations/placeImage';
 import { requestFill } from './layerOperations/fillLayer';
-import { commitLayerProperties } from '@/document/layerProperties';
+import {
+  applyLayerBatch,
+  registerLayerBatch,
+  commitLayerProperties,
+} from '@/document/layerProperties';
 import { beginLayerEdit, setLayerPreview } from '@/document/layerRecovery';
 import { documentWriteActive, documentTarget, sameDocument } from '@/document/transactions';
 import { waitForCanvasEdits } from './layerOperations/canvasEditOrder';
@@ -720,6 +724,20 @@ export function useLayerOperations({
       markLayerDirty,
       handleClearLayerBlendModePreview,
     ]
+  );
+  useEffect(
+    () =>
+      registerLayerBatch((actions, target) =>
+        applyLayerBatch(actions, target, {
+          renderer: layerRendererRef.current,
+          busy: () => !!waitForCanvasEdits(layerRendererRef),
+          refresh: (ids) => {
+            compositeAndRender();
+            markLayerDirty(ids);
+          },
+        })
+      ),
+    [layerRendererRef, compositeAndRender, markLayerDirty]
   );
   const handleSetLayerOpacity = useCallback(
     (ids: string[], opacity: number) => edit(ids, { opacity }),

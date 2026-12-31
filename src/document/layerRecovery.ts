@@ -77,7 +77,12 @@ export function beginPixelEdit(id: string, region: Rect, clearBefore?: ImageData
 }
 
 let cursor: Cursor | undefined;
+let durable: { docId: string; id: string } | undefined;
+export function recoveryCheckpointFor(docId: string) {
+  return durable?.docId === docId ? durable.id : null;
+}
 export function bindLayerCheckpoint(checkpointId: string | null) {
+  durable = checkpointId ? { docId: documentTarget().docId, id: checkpointId } : undefined;
   recovery?.cancel();
   cursor = checkpointId
     ? { ...snapshot(), checkpointId, footprints: new Map(), sequence: 0 }

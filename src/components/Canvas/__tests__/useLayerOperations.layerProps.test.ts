@@ -1,4 +1,8 @@
-import { commitLayerProperties, replayLayerProperties } from '@/document/layerProperties';
+import {
+  applyLayerBatch,
+  commitLayerProperties,
+  replayLayerProperties,
+} from '@/document/layerProperties';
 import { documentTarget, documentWriteActive, prepareWrite } from '@/document/transactions';
 import { bindLayerCheckpoint, beginLayerEdit } from '@/document/layerRecovery';
 import { markLayerContentChanged } from '@/stores/canvasContentActivity';
@@ -40,6 +44,27 @@ describe('useLayerOperations layer props history', () => {
     });
   });
 
+  it('isolates a compound property entry between two opacity drags', () => {
+    const layers = [createLayer('a', 'A'), createLayer('b', 'B')];
+    useDocumentStore.setState({ layers });
+    const effects = {
+      renderer: { updateLayer: vi.fn() } as unknown as LayerRenderer,
+      refresh: vi.fn(),
+    };
+    commitLayerProperties(['a'], { opacity: 91 }, effects);
+    const target = documentTarget();
+    const plan = [
+      { type: 'layer.opacity' as const, ids: ['a', 'b'], value: 45 },
+      { type: 'layer.blendMode' as const, ids: ['a'], value: 'multiply' as const },
+    ];
+    expect(applyLayerBatch(plan, target, effects)).toBe(2);
+    expect(applyLayerBatch(plan, target, effects)).toBe(0);
+    expect(documentTarget().expectedRevision).toBe(target.expectedRevision + 1);
+    commitLayerProperties(['a'], { opacity: 12 }, effects);
+    expect(useHistoryStore.getState().undoStack).toHaveLength(3);
+    for (let i = 0; i < 2; i++) expect(replayLayerProperties('undo', effects)).toBe(true);
+    expect(useDocumentStore.getState().layers).toEqual([{ ...layers[0], opacity: 91 }, layers[1]]);
+  });
   it('rolls back the entire batch on partial renderer failure and releases the writer', () => {
     const layers = [createLayer('a', 'A'), createLayer('b', 'B')];
     useDocumentStore.setState({ layers });

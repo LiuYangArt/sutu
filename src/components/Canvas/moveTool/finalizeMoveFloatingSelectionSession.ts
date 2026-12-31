@@ -157,7 +157,8 @@ export function finalizeMoveFloatingSelectionSession<
           },
           () =>
             moveOriginCurrent(candidate.sessionId) &&
-            peekFloatingSelectionSession()?.sessionId === candidate.sessionId
+            peekFloatingSelectionSession()?.sessionId === candidate.sessionId,
+          'move'
         )
       : undefined;
   if (tx === null) throw Error('FLOATING_WRITE_BUSY');

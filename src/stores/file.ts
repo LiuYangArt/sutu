@@ -1,3 +1,4 @@
+import { createDeviceRecovery, prepareRecoveryHistory } from './deviceRecovery';
 import { createDesktopSwitch } from './desktopSwitch';
 import { readDraft } from './switchDrafts';
 import { createProjectLoader } from './projectActivation';
@@ -453,6 +454,9 @@ async function loadWorkspacePayloadIntoDocument(
   );
 }
 
+export const rebuildFromCheckpoint = createDeviceRecovery((payload, undo) =>
+  loadWorkspacePayloadIntoDocument(payload, useFileStore.setState, undo)
+);
 async function saveProjectToTarget(
   targetPath: string,
   targetFormat: FileFormat,
@@ -1068,7 +1072,7 @@ export const useFileStore = create<FileState>((set, get) => ({
       const workspaceRecovery = await loadDesktopWorkspaceRecovery();
       if (workspaceRecovery) {
         observedRecoveryId = workspaceRecovery.checkpointId;
-        const restoreUndo = await prepareClearUndo(workspaceRecovery);
+        const restoreUndo = await prepareRecoveryHistory(workspaceRecovery);
         return await enqueueDesktopPersistTask('load', async () =>
           loadWorkspacePayloadIntoDocument(workspaceRecovery, set, restoreUndo)
         );

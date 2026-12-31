@@ -74,8 +74,32 @@ export function documentWriteActive() {
   return current().writer !== null || documentNeedsRecovery();
 }
 
+type Interaction = 'stroke-end' | 'selection' | 'transform' | 'move' | 'curves';
+const probes = new Map<Interaction, () => boolean>();
+// Sample live refs at both acquisition and publication. React snapshots lag pointer dispatch.
+export function observeInteraction(mode: Interaction, probe: () => boolean) {
+  probes.set(mode, probe);
+  return () => {
+    if (probes.get(mode) === probe) probes.delete(mode);
+  };
+}
+function interactionState(owner?: Interaction) {
+  if (owner !== 'stroke-end' && getPaintInputActivity().strokeActive) return 'stroke';
+  for (const [kind, active] of probes)
+    if (kind !== owner && active()) return kind === 'stroke-end' ? 'stroke' : kind;
+  return 'idle';
+}
+export function documentWriteState(owner?: Interaction) {
+  if (documentNeedsRecovery()) return 'recovery';
+  if (isAppExitBlockingInput()) return 'closing';
+  if (current().writer || historyTraversalActive()) return 'committing';
+  return interactionState(owner);
+}
+export function inputBlocked(owner?: Interaction) {
+  return documentWriteState(owner) !== 'idle';
+}
 // No await between the final check, publishing pixels and publishing history.
-export function prepareWrite(target: WriteTarget, validate: () => boolean, mode?: 'stroke-end') {
+export function prepareWrite(target: WriteTarget, validate: () => boolean, mode?: Interaction) {
   const s = current();
   const token = Symbol();
   const valid = () =>
@@ -84,7 +108,8 @@ export function prepareWrite(target: WriteTarget, validate: () => boolean, mode?
     target.contentVersion === getCanvasContentChangeCount() &&
     (target.authorized?.() ?? true) &&
     !isAppExitBlockingInput() &&
-    (mode === 'stroke-end' || !getPaintInputActivity().strokeActive) &&
+    !s.recoveryRequired &&
+    interactionState(mode) === 'idle' &&
     validate();
   if (documentWriteActive() || !valid()) return null;
   s.writer = token;
@@ -134,7 +159,7 @@ export function historyTraversalActive() {
   return !!traversal && sameDocument(traversal);
 }
 export function beginHistoryTraversal() {
-  if (historyTraversalActive() || documentWriteActive()) return;
+  if (inputBlocked()) return;
   const owner = documentTarget();
   traversal = owner;
   return () => {
@@ -142,5 +167,5 @@ export function beginHistoryTraversal() {
   };
 }
 export function documentReadBlocked() {
-  return documentWriteActive() || historyTraversalActive();
+  return documentWriteActive() || historyTraversalActive() || interactionState() !== 'idle';
 }

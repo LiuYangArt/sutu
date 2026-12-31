@@ -1,3 +1,4 @@
+import { exerciseRebuild } from './rebuild-ui.mjs';
 import { exerciseSelection } from './selection-ui.mjs';
 import { exerciseDrafts, checkInterruptedDraft } from './draft-ui.mjs';
 import { exerciseSurface, exerciseResizeBands } from './surface-ui.mjs';
@@ -133,6 +134,7 @@ async function start() {
       await waitForPersistIdle();
       return true;
     }
+    if (selfTest && write && name === 'rebuild') return exerciseRebuild();
     if (selfTest && write && name === 'selection') return exerciseSelection();
     if (selfTest && write && name === 'resizeBands') return exerciseResizeBands();
     if (selfTest && write && name === 'surface') return exerciseSurface(args.kind);

@@ -276,11 +276,29 @@ Mac 原目录 `/Users/apple/CodeProjects/sutu`，下表日志相对 `artifacts/v
 | 离线移动场景 | 设 `d=artifacts/v2/macos/round15` 后运行 `node "$d/offline.mjs" && pnpm exec playwright test -c "$d/offline.config.ts" --headed`，move.log 13/13。混合历史 GPU 拒绝注入及栈回退见 mixed2.log |
 | `node scripts/v2/pair.mjs --audit session-9OEgEn session-tRknbh` | replay.log 指向 artifacts/v2/pair-Gn8pwm/summary.json，复用旧模拟数据，未重新采实笔。acceptance.mjs 默认仅帮助，negative.log 确认拒绝模拟报告 |
 
+#### R16 交互仲裁、属性批处理和设备重建
+
+基线 `2025ed50`。本轮仍使用 Tauri，证据根目录为 `/Users/apple/CodeProjects/sutu/artifacts/v2/macos/round16/`。下列命令从仓库根目录执行。
+
+- `src/document/transactions.ts` 的 `documentWriteState` 直接读取活动笔画、移动和自由变换会话、选区指针及蒙版任务、曲线预览和退出状态。输入开始、事务准备及发布分别检查。仅相应工具收尾可越过自身占用。笔画内部衔接沿用原生路由器。选区忽略其他指针，取消、失焦、Escape 和捕获丢失回退起始选区。普通命令不能借用该资格。繁忙读取返回忙碌或延后，不强制结束交互。
+- `src/document/layerProperties.ts` 接收显式目标和最多 128 项透明度、混合模式操作。先检查整批图层与数值，按顺序合并同一属性，更新渲染器失败时逆序补偿。成功一次发布图层树、版本、不可合并的复合历史及日志。返回改变的图层数，拒绝或无变化返回零。仅内部调用，未开放外部管道。
+- `src/gpu/context.ts` 先作废当前设备，再通知画布，迟到的旧设备回调不影响新设备。`DeviceRecovery.tsx` 冻结写入，允许暂停或确认恢复。只接受此文档已绑定且仍是 SQLite 可恢复头的检查点。等待队列、水合和新设备，重建后显示时间及日志版本，丢弃不可恢复的 GPU 历史，安排新检查点。Rust 通过 SUWC 头返回实际重放序号和降级标志。日志损坏时提示并跳过清空撤销恢复。无匹配恢复点保留暂停，不能承诺未落盘的笔画。
+- 首次严格检查暴露多边形套索连续按下问题。首次移动回归中移动工具设置的 `isMoving` 被重复计为独立选区写入，证据见 `debug/log`。改用实际选区指针和工具会话后按相同断言重跑。首次隔离构建的静态 GPU 导入产生循环分块并启动超时，恢复时按需载入后通过。
+
+| 复现命令 | 证据与覆盖 |
+| --- | --- |
+| `pnpm v2:patch:build` 后依次运行 `node scripts/v2/rebuild-test.mjs`、`node scripts/v2/selection-test.mjs`、`node scripts/v2/patch-layer-test.mjs` | build-final.log、rebuild-final.log、selection-final.log、patch-layer-final.log。隔离 WKWebView 拒绝无效批次及旧版本，点击撤销、重做，主动调用 GPUDevice.destroy，点击恢复，校验新设备、262144 字节 RGBA、日志属性和后续写入。另验 524288 字节蒙版、双层重启和 ORA |
+| `cargo test --locked --manifest-path src-tauri/Cargo.toml --lib workspace` | rust-final.log，46 通过，1 项默认忽略。含同长度瓦片损坏回退、重放序号和 SUWC 状态 |
+| 设 `d=artifacts/v2/macos/round16/final`，运行 `node "$d/offline.mjs" && pnpm exec playwright test -c "$d/offline.config.ts" --headed` | final/move.log，13 项通过，离线加载实际应用，连续移动、取消、撤销、混合模式与选区像素 |
+| `pnpm verify:v2`、`pnpm verify:strict`、`node scripts/v2/check-production.mjs` | v2-final.log 409 项通过。strict-final.log 2418 项通过、2 跳过、8 待办、126 条 ESLint 警告，Clippy 通过。bundle.log 23 个生产分块无旧画布符号。另见 target2.log 的 38 项定向测试，覆盖过期恢复头、降级提示和指针隔离 |
+
+本轮没有测试真实驱动异常、断电、物理笔压、Present 或 Windows。未验证设备重新申请失败后的 CPU 绘制质量。尚未提供忙态只读镜像或任意像素、结构操作混批。下一阶段先交付控制面和可信宿主，其他缺口按 [审计](audit.md) 分开验收。
+
 #### 后续交付顺序与完成定义
 
 按独立可验收的用户流程推进。已通过的入口转为固定回归。只有涉及输入、窗口、显示或性能路径时才重跑双宿主负载。
 
-1. **文档事务与保存**。完善自动填充与多步跳转的会话隔离、设备重建和降级提示，覆盖检查点重试耗尽后的退出阻止。
+1. **文档事务与保存**。完善自动填充与多步跳转的会话隔离、恢复期间再次失效和缺少检查点时的保全，覆盖检查点重试耗尽后的退出阻止。
 2. **工作区与退出**。明确活跃、驻留、未加载画布的所有权，覆盖超限转存、取消水合和逐文档资源释放。用两个隔离文档交叉切换、丢失设备、退出失败重试验证所有权。把已接入操作对应的全局桥逐条移除，按旧驱动回归。
 3. **控制面、格式与插件**。独立进程复用同一 action 和共享格式，验证读写目标、跨会话资产清理、撤权、退出、导出像素与错误码。补格式 path/bytes 对照、受信任清单和生命周期释放，按真实组件收敛 UI 原语及弹窗键盘行为。外部工具接真实文档前另做身份与逐次授权。
 4. **ArtBoard**。先用自生成旧版样本验证导入、裁切和扩边坐标、批注冲突与断线补拉，再单独交付带锁的独立进程及客户端。接外部项目需要另行授权。
