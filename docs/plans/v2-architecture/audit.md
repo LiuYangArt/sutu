@@ -1,6 +1,6 @@
 # Sutu v2 架构审计与集中验收
 
-审计基线为本地分支 `v2/architecture-refactor` 的第二十一轮，功能验证提交 `addf4137e248de0c5dc4401a764a0e42dcce6a60`，完整回放基线 `c93f01ff`。本文与 [实施记录](implementation.md) 配套。主架构是候选目标，SDK 是草案。每行的「已实现」只覆盖该行描述的范围。证据缩写 Rn 指 `/Users/apple/CodeProjects/sutu/artifacts/v2/macos/round<n>/`，旧轮次保留当时的构建和结果。命令均从仓库根目录运行。没有实际证据的条目不计通过。
+审计基线为本地分支 `v2/architecture-refactor` 的第二十二轮，事务与恢复提交 `892b35d24dcb16b0bd30203b97d0c98a79a2fe3b`，R21 功能验证提交 `addf4137e248de0c5dc4401a764a0e42dcce6a60`，完整回放基线 `c93f01ff`。本文与 [实施记录](implementation.md) 配套。主架构是候选目标，SDK 是草案。每行的「已实现」只覆盖该行描述的范围。证据缩写 Rn 指 `/Users/apple/CodeProjects/sutu/artifacts/v2/macos/round<n>/`，旧轮次保留当时的构建和结果。命令均从仓库根目录运行。没有实际证据的条目不计通过。
 
 **结论**　保留 Tauri。正式迁移还缺内容帧到实际显示的可审计关联、两平台实笔对照和实时分组下的一致性证据。软件层也仍有独立交付，不能把剩余工作归结为手感验收。
 
@@ -38,9 +38,9 @@
 | --- | --- | --- |
 | 命令、交互、文档动作、外部任务四层 | 部分 | `src/commands/registry.ts`、`src/components/Canvas/useSelectionHandler.ts`、`src/document/{transactions,selectionWrite,patchApproval}.ts`。R15 selection-host3.log、mixed2.log。R16 统一判定笔画、选区、移动、变换、曲线和提交状态。见 interaction.test.ts、final/move.log。原生笔标识仍由 V3 管理，直接 store 写和外部任务尚未全部统一 |
 | 图层创建、更新、删除、合并、置入、选区、笔画、调整 | 部分 | `stackTransaction.ts`、`mergeTransaction.ts`、`strokeWrite.ts`、`surfaceTransaction.ts`、`placeImage.ts`、`fillLayer.ts`、`src/document/layerProperties.ts`。R10 stack-final.log、R13 edits.log、R15 patch-layer-host.log。曲线是已有调色提交入口。SDK levels、HSL、色彩平衡、破坏性 LUT 和外部确定性 stroke.draw 尚未实现 |
-| 单写者、版本、准备和失败回滚 | 部分 | `src/document/transactions.ts`、`historyTraversal.ts`、`transformHistory.ts`、`clearSelectionRuntime.ts`。R15 mixed2.log、strict-final.log。多步跳转按身份逆向补偿，遇冲突冻结。补偿保留单步版本递增，不等于整批离屏 COW 一次发布。R16 的 `dispatchLayerBatch` 已对透明度和混合模式跨层一次发布、单条历史。见 rebuild-final.log。R21 的 `placeImage.ts` 将置入像素、新建层与初始不透明度绑定为一条历史，见 color5.log。仍缺通用混批的离屏预算控制 |
-| 日志、检查点和设备失效 | 部分 | `src/document/{layerRecovery,checkpointRetry,clearHistoryRecovery}.ts`、`src-tauri/src/workspace/{sqlite_adapter,layer_recovery,recovery_tiles,pixel_recovery}.rs`。R15 rust2.log、patch-layer-host.log。持久化绝对区域、超预算检查点与小图清空一步撤销。R16 的 `src/components/DeviceRecovery.tsx` 和 `src/stores/deviceRecovery.ts` 在确认后重挂画布，按绑定检查点恢复，损坏日志回退有提示。rust-final.log、rebuild-final.log 验证主动销毁后的设备重建、恢复像素和再次写入。没有绑定恢复点时拒绝替换。R21 的 `src/document/cpuRescue.ts` 支持冻结后另存当前栅格层可读的 CPU 副本，可能不完整。见 unit2.log 与 rebuild.log。真实驱动故障未测 |
-| spec、inspect、目标校验和权限 | 部分 | `packages/contracts/access.ts`、`src/document/localApi.ts`、`scripts/v2/patch-stdio.mjs`。R17 patch-jobs.log、patch-layer-jobs.log。按授权返回能力、单位、租约和限制。已提交镜像覆盖观察到的版本与本会话已租用的像素。新置入图层记录内容边界，其他无索引图层返回未知。仍缺完整动态 schema、笔刷和插件目录 |
+| 单写者、版本、准备和失败回滚 | 部分 | `src/document/transactions.ts`、`historyTraversal.ts`、`transformHistory.ts`、`clearSelectionRuntime.ts`。R15 mixed2.log、strict-final.log。多步跳转按身份逆向补偿，遇冲突冻结。补偿保留单步版本递增，不等于整批离屏 COW 一次发布。R16 的 `dispatchLayerBatch` 已对透明度和混合模式跨层一次发布、单条历史。见 rebuild-final.log。R21 的 `placeImage.ts` 将置入像素、新建层与初始不透明度绑定为一条历史，见 color5.log。R22 的 `batchPlan.ts`、`layerProperties.ts` 和 `localApi.ts` 为属性批处理和独立置入路径分别设限。双层注入故障逆序补偿见 layer3.log。任意像素与结构组合仍拒绝 |
+| 日志、检查点和设备失效 | 部分 | `src/document/{layerRecovery,checkpointRetry,clearHistoryRecovery}.ts`、`src-tauri/src/workspace/{sqlite_adapter,layer_recovery,recovery_tiles,pixel_recovery}.rs`。R15 rust2.log、patch-layer-host.log。持久化绝对区域、超预算检查点与小图清空一步撤销。R16 的 `src/components/DeviceRecovery.tsx` 和 `src/stores/deviceRecovery.ts` 在确认后重挂画布，按绑定检查点恢复，损坏日志回退有提示。rust-final.log、rebuild-final.log 验证主动销毁后的设备重建、恢复像素和再次写入。没有绑定恢复点时拒绝替换。R21 的 `src/document/cpuRescue.ts` 支持冻结后另存当前栅格层可读的 CPU 副本，可能不完整。见 unit2.log 与 rebuild.log。R22 的 rebuild3.log 验证重建失败后保留 CPU 副本及重试。真实驱动故障未测 |
+| spec、inspect、目标校验和权限 | 部分 | `packages/contracts/access.ts`、`src/document/localApi.ts`、`scripts/v2/patch-stdio.mjs`。R17 patch-jobs.log、patch-layer-jobs.log。按授权返回能力、单位、租约和限制。已提交镜像覆盖观察到的版本与本会话已租用的像素。新置入图层记录内容边界，其他无索引图层返回未知。R22 的 `committedMirror.ts`、`tileChanges.ts` 和 `layerVersions.ts` 记录带版本的脏瓦片，版本缺口回退整层失效。忙态只读已有租约的匹配区域。仍缺完整动态 schema、笔刷和插件目录 |
 | snapshot、commit_image、资源租约及 Skysphere | 部分 | `packages/contracts/snapshot.ts`、`src/document/{patch,patchApproval,localApi}.ts`、`src/components/LayerPanel/PatchDialog.tsx`、`src/components/Canvas/canvasUi/skysphereProjection.ts`。R17 patch-ui-jobs.log、patch-layer-jobs.log。选区矩形内的可见图层合成只读，活动图层与 R8 蒙版可单次授权替换或新建图层，陈旧目标拒绝。缺完整合成瓦片池、跨会话固定资产、额外羽化及所有快捷置入方式。全景拒绝普通矩形回贴 |
 | Live CLI、授权通道、Headless 和 exec | 未做 | 现有 `scripts/v2/patch-stdio.mjs` 仅隔离 fixture。未开放生产管道或网络。需当前用户 ACL 或私有 socket、令牌、请求超时、显式授权及会话锁；隐藏 Electron GPU 运行与可见应用互斥写入另验 |
 
@@ -62,10 +62,16 @@
 | daemon、AGY 与旧数据适配 | 需外部项目 | 方案第一节的 OS 独占锁、实例校验、Token、Origin、空闲排空、HTTP/WS、四个 MCP 工具、保存/上传/视口/反馈包接口和旧 JSON 兼容均未对接。未访问外部项目 |
 | 插件交互、确认与补拉 | 未做 | 依赖 SDK 和服务。需验证批次侧栏、弹窗、拖入、双击、Alt 参考、快捷回传、确认后隐藏、断线补拉。与内部工作区独立 |
 
+## R22 事务、恢复和读取的验收边界
+
+- UI 图层面板和可信 `document.batch` 共用 `commitPlan` 与 `publish`。只有获宿主单独授权的内部调用方能批量写，未给现有外部客户端或 PNG 插件增权。属性批处理限透明度、混合模式，置入新图层自带像素和初始属性走专用事务。超范围整批拒绝，不拆分执行。预算与证据详见实施记录。
+- 设备重建先逐层保留可读的栅格副本，再尝试重挂。超预算或编码失败阻止重挂。重建失败保持冻结，原检查点身份发生变化时拒绝重试。本轮实际销毁 GPUDevice，同时用应用内注入模拟再次失效。未模拟真实供电或驱动故障。
+- 增量事件报告脏瓦片或整层失效。区域读取必须匹配已有租约和文档版本，未预取的区域明确拒绝。没有在绘画过程中额外读回 GPU，也未建立任意区域的全量 CPU 镜像。
+
 ## 下一批独立交付的完成条件
 
-1. **事务和恢复**。继续收敛尚能绕过仲裁的直接 store 写。自动填充与选区、像素与结构混批需要共享离屏预算及失败销毁，不能靠多步撤销伪装为原子提交。补未预取区域的已提交镜像、跨层 CPU 副本的一致性验证、重建过程中再次丢失设备及重试耗尽后的退出测试。无需引入无限历史。
-2. **控制面和 SDK**。内置 PNG 与选区合成垂直路径已覆盖。下一步需要所有像素写路径的增量边界、可恢复游标与独立客户端身份和取消协议、通用受信任清单及面板资源释放。未开放真实文档的外部通道。UI 和色彩可以独立推进。
+1. **事务和恢复**。继续收敛尚能绕过仲裁的直接 store 写。自动填充与选区、像素与结构混批需要共享离屏预算及失败销毁，不能靠多步撤销伪装为原子提交。R22 已覆盖重建期间再次失效与保留副本，仍需验证重试耗尽后的退出阻止、设备丢失后的完整提交态重建及更广的读隔离。CPU 抢救层不能保证是最终提交像素。无需引入无限历史。
+2. **控制面和 SDK**。内置 PNG 与选区合成垂直路径已覆盖。下一步需要补未覆盖写路径的增量边界和收缩后精确内容范围、可恢复游标与独立客户端身份和取消协议、通用受信任清单及面板资源释放。未开放真实文档的外部通道。UI 和色彩可以独立推进。
 3. **独立产品工作**。继续迁移弹层与绘画控件，补完整主题和视觉基准。用标准参考转换核对 ICC 读写和高位深误差。ArtBoard 先在仓库内完成几何历史与旧格式样本，再按独立授权对接。不要把上述工作并入原生输入基准或默认切换。
 4. **实机前的软件依赖**。平台跟踪导出器须证明每帧首次包含目标输入，并提供可独立核验的显示身份链。若宿主公共 API 无法证明，停止在未测，不安排无效实笔跑分。需要 Windows 构建环境的工作也不能由 Mac 静态检查代替。
 
@@ -79,7 +85,7 @@
 
 ### Tauri 功能复验，无需数位板
 
-在有本地编译工具和锁定依赖的仓库根目录执行一次 `node scripts/v2/acceptance.mjs --functional`。本轮已在 Mac 执行。脚本打印独立的 `artifacts/v2/functional-*/`。查看 summary.json 的 head、dirty、tauri 与五个 steps，并保留同目录日志。它使用带测试入口的 Tauri 构建和隔离生成数据，不依赖个人画稿。依次检查构建、色卡与实际快速导出、新图层像素和透明度一次撤销及强制重开、局部置入确认和撤权、显示 LUT 隔离、设备销毁后的 CPU 副本和恢复。Apple 平台额外通过 ImageIO 读取嵌入配置。真实故障、系统另存对话框、签名安装包和物理呈现均不在覆盖范围。任何步骤失败检查对应日志。成功只表示这组 Tauri 功能通过，electronReplacement 仍为 blocked。
+在有本地编译工具和锁定依赖的仓库根目录执行一次 `node scripts/v2/acceptance.mjs --functional`。R21 已在 Mac 执行。R22 另行执行了置入、故障及重建专项，见实施记录。脚本打印独立的 `artifacts/v2/functional-*/`。查看 summary.json 的 head、dirty、tauri 与五个 steps，并保留同目录日志。它使用带测试入口的 Tauri 构建和隔离生成数据，不依赖个人画稿。依次检查构建、色卡与实际快速导出、新图层像素和透明度一次撤销及强制重开、局部置入确认和撤权、显示 LUT 隔离、设备销毁后的 CPU 副本和恢复。Apple 平台额外通过 ImageIO 读取嵌入配置。真实故障、系统另存对话框、签名安装包和物理呈现均不在覆盖范围。任何步骤失败检查对应日志。成功只表示这组 Tauri 功能通过，electronReplacement 仍为 blocked。
 
 ### Electron 替换前的平台研发
 
