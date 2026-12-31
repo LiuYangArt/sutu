@@ -34,6 +34,14 @@ try {
       SUTU_POC_SMOKE: process.argv.includes('--smoke') ? '1' : '0',
     },
   });
+  if (process.argv.includes('--manual'))
+    console.log(
+      'Isolated host PID',
+      child.pid,
+      'profile',
+      profile,
+      '(verify actual compositor PID before recording)'
+    );
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => child.kill());
   process.exitCode = await new Promise((resolve, reject) => {
     child.on('error', reject);

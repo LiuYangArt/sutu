@@ -192,6 +192,15 @@ export async function prepare() {
             job.persistStart = now();
             release();
           };
+        if (kind === 'autoSave') {
+          run.persisted = (id) => {
+            job.checkpointId = id;
+            job.persistedAt = now();
+          };
+          run.superseded = (id) => {
+            if (job.checkpointId === id) job.superseded = true;
+          };
+        }
         report.jobs.push(job);
         const task = (async () => {
           try {
@@ -205,6 +214,8 @@ export async function prepare() {
           } finally {
             job.end = now();
             if (kind === 'autoSave') {
+              run.persisted = undefined;
+              run.superseded = undefined;
               run.snapshotReady = undefined;
               run.checkpointReady = undefined;
               release();

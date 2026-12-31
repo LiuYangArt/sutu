@@ -68,6 +68,10 @@ for (const [runtime, script] of [
                 ).commits.filter(Boolean).length;
           result.historyAndPixels =
             changes === 110 && before !== after && before === undo && after === redo;
+          result.recovered = evidence.recovered;
+          result.supersededCheckpoints = w.jobs
+            .filter((j) => j.superseded && j.persistedAt && !j.ok)
+            .map((j) => j.checkpointId);
           result.completedJobs = w.jobs.filter((j) => j.ok).length;
         }
         result.viewport = c.viewport;

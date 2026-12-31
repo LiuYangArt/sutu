@@ -154,7 +154,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (candidate)
     requireEvidence(
       candidate.calibration.traceId !== baseline.calibration.traceId &&
-        candidate.calibration.ingressHash !== baseline.calibration.ingressHash,
+        candidate.calibration.ingressHash !== baseline.calibration.ingressHash &&
+        candidate.calibration.osTraceSha256 !== baseline.calibration.osTraceSha256,
       'Reused capture'
     );
   const result = next ? compare(baseline, candidate) : { baseline: summarize(baseline, 'tauri') };

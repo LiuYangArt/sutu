@@ -165,6 +165,7 @@ describe('platform evidence parsing (fixtures only)', () => {
   });
   it.each([
     (r) => (r.synthetic = true),
+    (r) => (r.capture.workload.jobs[2].ok = false),
     (r, t) => (t.links[0].marker = 'sutu-submit-other-1'),
     (r, t) => (t.links[0].compositorToken = 'wrong'),
     (r, t) => t.displays[0].windowId++,

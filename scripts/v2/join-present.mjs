@@ -1,6 +1,6 @@
 import { assemble, requirePhysical } from './evidence.mjs';
-import { readFileSync, createReadStream } from 'node:fs';
-import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { archiveHash, verifyLedger } from './platform-present.mjs';
 import { pathToFileURL } from 'node:url';
 import { summarize } from './pen-baseline.mjs';
 
@@ -55,15 +55,11 @@ export function joinPresent({ environment, counters, calibration, inputs, frames
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const read = (file) => JSON.parse(readFileSync(file, 'utf8'));
-  const data = assemble(read(process.argv[2]), read(process.argv[3]));
+  const trace = read(process.argv[3]);
+  verifyLedger(trace);
+  const data = assemble(read(process.argv[2]), trace);
   if (!process.argv[4]) throw Error('Supply the original platform trace file');
-  const digest = createHash('sha256');
-  let bytes = 0;
-  for await (const chunk of createReadStream(process.argv[4])) {
-    bytes += chunk.length;
-    digest.update(chunk);
-  }
-  if (!bytes || digest.digest('hex') !== data.calibration.osTraceSha256)
+  if ((await archiveHash(process.argv[4])) !== data.calibration.osTraceSha256)
     throw Error('Platform trace fingerprint mismatch');
   const result = { ...joinPresent(data), synthetic: false };
   requirePhysical(result);

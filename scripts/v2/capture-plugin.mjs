@@ -19,7 +19,24 @@ export function capturePlugin(profile, runtime, synthetic = false) {
       if (id.endsWith('/stores/file.ts')) {
         const marker = 'const persistResult = await persistWebCanvasDraft({';
         if (!code.includes(marker)) throw Error('Missing web snapshot marker');
-        return code.replace(marker, 'window.__v2Run?.snapshotReady?.();' + marker);
+        const receipt = 'observedRecoveryId = outcome.result.checkpointId;';
+        const drift =
+          "throw new Error('[file] Document changed while committing workspace recovery');";
+        const branch = code.indexOf('} else return false;', code.indexOf(drift));
+        if (!code.includes(receipt) || !code.includes(drift) || branch < 0)
+          throw Error('Missing autosave receipt');
+        // Keep the real return value. A durable checkpoint may already be superseded.
+        return (
+          code.slice(0, branch) +
+          code
+            .slice(branch)
+            .replace(
+              '} else return false;',
+              '} else { window.__v2Run?.superseded?.(outcome.result.checkpointId); return false; }'
+            )
+        )
+          .replace(receipt, receipt + 'window.__v2Run?.persisted?.(observedRecoveryId);')
+          .replace(marker, 'window.__v2Run?.snapshotReady?.();' + marker);
       }
       if (synthetic && id.endsWith('/Canvas/useGlobalExports.ts')) {
         const gpu = 'return imageDataToCanvas(gpuImage) ?? undefined;';

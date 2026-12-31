@@ -84,13 +84,30 @@ export async function exercise(host) {
     const report = await run.finish();
     key('F9');
     for (let n = 0; n < 300 && !document.title.includes('Saved '); n++) await delay(50);
+    const { loadDesktopWorkspaceRecovery } =
+      await import('/src/stores/desktopWorkspacePersistence.ts');
+    const head = await loadDesktopWorkspaceRecovery();
+    const last = report.jobs.filter((j) => j.kind === 'autoSave').at(-1);
+    const recovered = {
+      checkpointId: head?.checkpointId,
+      width: head?.project.width,
+      height: head?.project.height,
+      layers: head?.project.layers.length,
+    };
     const overlap = report.jobs
       .filter((j) => j.ok && report.points.some((p) => j.start < p.at && p.at < j.end))
       .map((j) => j.kind);
     return {
       ...host,
       synthetic: true,
+      recovered,
       ok:
+        !!last?.ok &&
+        !!last.checkpointId &&
+        last.checkpointId === recovered.checkpointId &&
+        recovered.width === 8192 &&
+        recovered.height === 8192 &&
+        recovered.layers === 1 &&
         changes.every(Boolean) &&
         document.title.includes('Saved 1100 samples') &&
         overlap.includes('export') &&

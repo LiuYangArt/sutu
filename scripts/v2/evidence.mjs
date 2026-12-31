@@ -87,7 +87,16 @@ export function workloadProof(w, strokes) {
   for (const kind of ['autoSave', 'export']) {
     const tasks = w.jobs.filter((j) => j.kind === kind);
     check(
-      tasks.length === 10 && tasks.every((j, i) => j.stroke === (i + 1) * 10),
+      tasks.length === 10 &&
+        tasks.every(
+          (j, i) =>
+            j.stroke === (i + 1) * 10 &&
+            j.ok === true &&
+            positive(j.start) &&
+            positive(j.end) &&
+            j.end > j.start &&
+            (kind !== 'export' || /^[a-f0-9]{64}$/.test(j.hash))
+        ),
       'Invalid background schedule'
     );
     check(

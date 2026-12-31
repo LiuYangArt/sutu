@@ -101,6 +101,14 @@ try {
     },
   });
   const timeout = manual ? null : setTimeout(() => child.kill(), workload ? 300000 : 45000);
+  if (process.argv.includes('--manual'))
+    console.log(
+      'Isolated host PID',
+      child.pid,
+      'profile',
+      profile,
+      '(verify actual compositor PID before recording)'
+    );
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => child.kill());
   await new Promise((resolve, reject) => {
     child.on('exit', resolve);
