@@ -23,14 +23,10 @@ tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rmp-serde = "1"
-tokio = { version = "1", features = ["full"] }
 thiserror = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 sutu-core-formats = { path = "../crates/sutu-core-formats" }
-
-# Tablet input
-indexmap = "2.11.4"
 
 # Image processing
 image = "0.25"
@@ -41,7 +37,6 @@ byteorder = "1.5"
 # Base64 encoding for brush textures
 base64 = "0.22"
 
-rayon = "1.10"
 parking_lot = "0.12"
 lz4_flex = "0.11"
 dirs = "5"
@@ -55,8 +50,6 @@ zstd = "0.13"
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.56", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging"] }
 raw-window-handle = "0.6"
-wintab_lite = { version = "1.0.1", features = ["libloading"] }
-libloading = "0.8"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = { version = "0.6", default-features = false }
@@ -64,33 +57,16 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["NSEven
 objc2-foundation = { version = "0.3", default-features = false, features = ["NSGeometry"] }
 block2 = "0.6"
 
+[dev-dependencies]
+indexmap = "2.11.4"
+tokio = { version = "1", features = ["macros", "rt"] }
+
 [features]
 phase0-probe = []
 default = ["custom-protocol", "desktop-crate", "parallel-import"]
 custom-protocol = ["tauri/custom-protocol"]
 desktop-crate = []
-parallel-import = []
-
-[profile.release]
-panic = "abort"
-codegen-units = 1
-lto = true
-opt-level = "s"
-strip = true
-
-[profile.dev]
-# Keep fast incremental rebuilds while avoiding full Windows debug symbols.
-incremental = true
-debug = 1
-
-# Dependencies dominate debug artifact size and rarely need local symbols.
-[profile.dev.package."*"]
-opt-level = 2
-debug = 0
-
-[profile.dev.package.sutu-core-formats]
-opt-level = 2
-debug = 0
+parallel-import = ["sutu-core-formats/parallel-import"]
 
 [lints.clippy]
 unwrap_used = "warn"

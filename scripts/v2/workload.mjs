@@ -1,3 +1,4 @@
+import { replayMeta } from './replay.mjs';
 import { useDocumentStore as doc } from '/src/stores/document.ts';
 import { useHistoryStore as history } from '/src/stores/history.ts';
 import { useToolStore as tools } from '/src/stores/tool.ts';
@@ -28,17 +29,30 @@ export async function imageHash(pixels = true) {
   tile.height = 256;
   const ctx = tile.getContext('2d', { willReadFrequently: true });
   const hashes = [];
+  const run = window.__v2Run;
+  const sample =
+    run?.automatic && run.report.engine.length > 0 && !run.report.firstImage
+      ? { changed: [], truncated: false }
+      : null;
   for (let y = 0; y < 8192; y += 256) {
     ctx.clearRect(0, 0, 8192, 256);
     ctx.drawImage(image, 0, y, 8192, 256, 0, 0, 8192, 256);
-    hashes.push(
-      Array.from(
-        new Uint8Array(
-          await crypto.subtle.digest('SHA-256', ctx.getImageData(0, 0, 8192, 256).data)
-        )
-      )
-    );
+    const bytes = ctx.getImageData(0, 0, 8192, 256).data;
+    if (sample && !sample.truncated) {
+      const pixels = new Uint32Array(bytes.buffer);
+      sample.background ??= pixels[0];
+      for (let i = 0; i < pixels.length; i++) {
+        if (pixels[i] === sample.background) continue;
+        if (sample.changed.length >= 800000) {
+          sample.truncated = true;
+          break;
+        }
+        sample.changed.push(y * 8192 + i, pixels[i]);
+      }
+    }
+    hashes.push(Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))));
   }
+  if (sample) run.report.firstImage = sample;
   return digest(hashes);
 }
 export function depth() {
@@ -87,6 +101,7 @@ export async function prepare() {
   await pause(1000);
   const profile = preset();
   const report = {
+    traceId: crypto.randomUUID(),
     spec,
     path,
     profile,
@@ -95,6 +110,7 @@ export async function prepare() {
     loadHash: await digest(spec),
     jobs: [],
     points: [],
+    engine: [],
     submits: [],
     overflow: false,
   };
@@ -106,14 +122,22 @@ export async function prepare() {
   }
   window.__v2Run = {
     report,
+    meta: (meta) => replayMeta(meta, report.points.length - 1, spec.seed),
+    engine: (raw, randomSeed, dabs) =>
+      append(report.engine, {
+        ...raw,
+        randomSeed,
+        dabs: report.engine.length < 10 ? dabs : undefined,
+      }),
     random: () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296,
     point: (source, phase, deviceUs, hostUs) =>
       append(report.points, { source, phase, deviceUs, hostUs, at: now() }),
     submit: () => {
       const id = report.submits.length + 1;
       if (report.overflow) return;
-      append(report.submits, { id, at: now(), points: report.points.length });
-      performance.mark('sutu-submit-' + id);
+      const marker = 'sutu-submit-' + report.traceId + '-' + id;
+      append(report.submits, { id, marker, at: now(), points: report.points.length });
+      performance.mark(marker);
     },
     finish: async () => {
       await Promise.all([...pending]);
@@ -174,4 +198,24 @@ export function checkpoint() {
 export function committed() {
   const top = history.getState().undoStack.at(-1);
   return Boolean(top && top !== previous);
+}
+
+// Reproduce a delayed untrusted mirror after the native fallback owns the first stroke.
+export function mirrorDown({ x, y }) {
+  if (!window.__v2Run?.automatic || window.__v2Run.report.engine[0]?.phase !== 'down')
+    throw Error('Native down not observed');
+  document.elementFromPoint(x, y).dispatchEvent(
+    new PointerEvent('pointerdown', {
+      bubbles: true,
+      clientX: x,
+      clientY: y,
+      pointerType: 'pen',
+      pointerId: 123,
+      pressure: 0.1,
+      button: 0,
+      buttons: 1,
+      isPrimary: true,
+    })
+  );
+  window.__v2Run.report.mirroredDown = true;
 }

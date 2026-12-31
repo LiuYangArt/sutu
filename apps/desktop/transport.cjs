@@ -5,23 +5,24 @@ function transport(native, port, windowId) {
     closed = false,
     ready = false;
   const pending = new Set();
-  function send(batch) {
+  function send(batch, reason) {
     pending.add(++id);
-    port.postMessage({ windowId, generation, id, batch });
+    port.postMessage({ windowId, generation, id, batch, ...(reason ? { reason } : {}) });
   }
   let cancel = false;
   function invalidate(reason) {
     const coalesced = native.reset();
     console.info(JSON.stringify({ windowId, generation, reason, coalesced }));
     generation++;
-    cancel = true;
+    cancel = reason;
     pump();
   }
   function pump() {
     while (ready && !closed && pending.size < 2) {
       if (cancel) {
+        const reason = cancel;
         cancel = false;
-        send(null);
+        send(null, reason);
         continue;
       }
       const batch = native.read();

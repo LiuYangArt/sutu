@@ -35,6 +35,7 @@ it('bounds in-flight packets, ignores duplicate ACKs and fences mapping changes'
     generation: 2,
     id: 4,
     batch: null,
+    reason: 'move',
   });
   chunks.push(Float64Array.of(5));
   ack(3);

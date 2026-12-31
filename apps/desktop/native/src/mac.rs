@@ -9,15 +9,19 @@ struct Capture {
     ring: Ring<512>,
     seq: u64,
     aborted: bool,
+    contact: bool,
+    wait_for_lift: bool,
 }
 thread_local! {
     static CAPTURE:RefCell<Capture>=RefCell::new(Capture{
-        adapter:MacNativeAdapterV3::new("macnative".into(),1.,1.),ring:Ring::default(),seq:0,aborted:false
+        adapter:MacNativeAdapterV3::new("macnative".into(),1.,1.),ring:Ring::default(),seq:0,aborted:false,contact:false,wait_for_lift:false
     });
 }
 #[no_mangle]
 pub extern "C" fn reset_input() {
     CAPTURE.with_borrow_mut(|c| {
+        c.wait_for_lift |= c.contact;
+        c.contact = false;
         c.adapter.reset();
         c.ring = Ring::default();
         c.aborted = false;
@@ -42,6 +46,18 @@ pub extern "C" fn sample_input(
         if c.aborted {
             return false;
         }
+        // An old drag must not open a new stroke after a mapping change.
+        if c.wait_for_lift {
+            if kind == 1 {
+                c.wait_for_lift = false;
+            } else {
+                if kind == 3 || (kind == 0 && pressure <= 0.0) {
+                    c.wait_for_lift = false;
+                }
+                return false;
+            }
+        }
+        c.contact = kind == 1 || kind == 2 || (kind == 0 && pressure > 0.0);
         let kind = match kind {
             0 => Kind::TabletPoint,
             1 => Kind::MouseDown,
@@ -119,6 +135,18 @@ mod tests {
     use super::*;
     fn send(kind: u32, us: u64) -> bool {
         sample_input(kind, 42, 200., 100., 15., 20., 0.5, 4., 5., 30., us, us)
+    }
+    #[test]
+    fn discard_old_drag_but_accept_first_new_down() {
+        reset_input();
+        assert!(send(1, 100));
+        reset_input();
+        assert!(!send(2, 101));
+        assert!(!send(3, 102));
+        assert!(send(1, 103));
+        let mut out = [0.; 416];
+        assert_eq!(unsafe { read_input(out.as_mut_ptr()) }, 13);
+        assert_eq!(out[3], 1.);
     }
     #[test]
     fn capture_batch_and_abort() {

@@ -1,5 +1,6 @@
 const expected = process.platform === 'win32' ? 'wintab' : 'macnative';
 const { contextBridge, ipcRenderer } = require('electron');
+const mappingListeners = new Set();
 let identity,
   consume,
   channel,
@@ -25,6 +26,10 @@ ipcRenderer.once('input-port', (event, { windowId, backend }) => {
     last = data.id;
     try {
       consume(data.batch);
+      // A mapping fence must follow all old batches and precede the first fresh down.
+      if (data.batch === null && ['move', 'resize', 'focus'].includes(data.reason)) {
+        for (const listener of mappingListeners) listener(generation);
+      }
       channel.postMessage(last);
     } catch (error) {
       ipcRenderer.send('input-failed');
@@ -49,8 +54,9 @@ contextBridge.exposeInMainWorld('sutuDesktop', {
     channel?.postMessage('ready');
   },
   onMoved(fn) {
-    const callback = () => fn();
-    ipcRenderer.on('moved', callback);
-    return () => ipcRenderer.removeListener('moved', callback);
+    mappingListeners.add(fn);
+    return () => {
+      mappingListeners.delete(fn);
+    };
   },
 });

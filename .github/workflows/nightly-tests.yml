@@ -10,6 +10,10 @@ on:
       - 'scripts/v2/**'
       - 'src-tauri/**'
       - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.cargo/config.toml'
+      - 'apps/desktop/native/**'
       - 'packages/**'
       - 'plugins/**'
       - 'src/wasm/**'
@@ -51,7 +55,7 @@ jobs:
             const all = !pr || changed.length < pr.changed_files
             const paths = changed.flatMap(f => [f.filename, f.previous_filename].filter(Boolean))
             const common = all || paths.some(p => /^(\.github\/workflows\/|package\.json|pnpm-lock\.yaml|packages\/|scripts\/v2\/)/.test(p))
-            core.setOutput('formats', common || paths.some(p => /^(?:(crates|abr|src-tauri|src\/(wasm|platform))\/|src\/stores\/(?!tablet\.ts$))/.test(p)))
+            core.setOutput('formats', common || paths.some(p => /^(?:(Cargo\.(toml|lock)|\.cargo\/config\.toml)$|(crates|abr|src-tauri|src\/(wasm|platform))\/|src\/stores\/(?!tablet\.ts$))/.test(p)))
             core.setOutput('web', common || paths.some(p => /^(plugins|e2e|src\/(gpu|engine|components\/Canvas|platform))\//.test(p)))
 
   migration:
@@ -109,8 +113,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri
-          key: "windows-abr-parity-${{ hashFiles('src-tauri/Cargo.lock', 'rust-toolchain*') }}"
+          workspaces: . -> src-tauri/target
+          key: "windows-abr-parity-${{ hashFiles('Cargo.lock', 'rust-toolchain*') }}"
       - run: pnpm install --frozen-lockfile
       - run: pnpm v2:formats
       - name: Build frontend if missing and require desktop/web ABR parity

@@ -6,7 +6,7 @@ use crate::abr::error::AbrError;
 
 fn skip_padded_section(cursor: &mut Cursor<&[u8]>, section_size: usize) -> Option<()> {
     cursor.seek(SeekFrom::Current(section_size as i64)).ok()?;
-    if section_size % 2 != 0 {
+    if section_size & 1 != 0 {
         cursor.seek(SeekFrom::Current(1)).ok()?;
     }
     Some(())

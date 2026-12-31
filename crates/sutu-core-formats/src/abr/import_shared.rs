@@ -2,7 +2,7 @@ use crate::abr::{AbrBrush, AbrParser, BrushPreset, CursorLodPathLenLimits};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-#[cfg(feature = "parallel-import")]
+#[cfg(all(feature = "parallel-import", not(target_arch = "wasm32")))]
 use rayon::prelude::*;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -289,7 +289,7 @@ fn build_import_result_with_assets(
         });
     }
 
-    #[cfg(feature = "parallel-import")]
+    #[cfg(all(feature = "parallel-import", not(target_arch = "wasm32")))]
     let mut built_presets: Vec<BuiltPreset> = pending_preset_builds
         .into_par_iter()
         .map(|pending| {
@@ -318,7 +318,7 @@ fn build_import_result_with_assets(
         })
         .collect();
 
-    #[cfg(not(feature = "parallel-import"))]
+    #[cfg(not(all(feature = "parallel-import", not(target_arch = "wasm32"))))]
     let mut built_presets: Vec<BuiltPreset> = pending_preset_builds
         .into_iter()
         .map(|pending| {

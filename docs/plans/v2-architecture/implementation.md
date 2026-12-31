@@ -39,12 +39,23 @@ pnpm v2:verify:mac
 
 不要在模拟 V3 上再独立发送不关联的 DOM 笔事件。实测此组合可以产生两条历史，尚需真机核查原生与 DOM 并发路由。曾观察到 Web 草稿准备快照中断首笔、Tauri 后台快照被新编辑取消。自动场景在快照准备完成之后开始下一笔，同时记录实际重叠。保留生产的防干扰和取消逻辑。Web 后台草稿在执行时再次检查画笔活动，单测确认按下时跳过、收笔后允许写入。固定负载运行时由场景独占 Web 空闲计时，防止第二个自动定时器改变负载。仍需独立回归生产自然调度下刻意在快照准备中落笔的情况。
 
-### 本轮 Mac 实测
+### 第二轮 Mac 实测
 
 - [x] 严格检查、两宿主启动与模拟 V3 回放。统一窗口后两端视口 748 × 748，各自 1100 个输入与处理点逐个相符。每端 110 笔历史变化，10 次自动保存、10 次导出成功，分别有 9 次与绘画重叠。各自整图像素在首笔撤销、重做后正确恢复。
 - [ ] 相同坐标和压力下首笔跨宿主像素哈希不同。同一宿主的重复回放也可不同。下一步先记录并锁定引擎实际使用的时间增量、随机种子和缩放，再按瓦片定位首个分歧，不能从现有结果推断为宿主渲染错误。另一次 Electron 窗口移动触发隔离后首笔未进入历史，需专门验证启动移动与焦点恢复。
 
+### 第三轮 Mac 回归
+
+- [x] 仅隔离自动回放在笔刷入口按索引注入 18 ms 步长和逐点种子，保留入口两种原始时钟并逐项比对。在手绘模式不替换驱动时间。记录 1100 个引擎样本和首笔笔印。sameEngine、sameInput、mirroredDown 和同一负载均为自动检查项。
+- [x] 窗口移动、焦点重置与样本通过同一有界通道串行交付。拒绝过期代次，失焦保持隔离，移动后旧 drag 等待抬笔或新的 down。Electron 实际移窗后再开始首笔。两端首笔混入非可信 DOM 镜像事件，已验证不会额外创建历史。可信 DOM 后到仍走原有接管逻辑，物理设备双路事件待测。
+- [x] 在 artifacts/v2/pair-J57b1N/summary.json 两端首笔整图哈希一致，各有 215849 个非背景像素。每端 110 条历史和 20 个成功后台任务，其中 18 个与绘画重叠。首笔导出按行保存最多 40 万个非背景位置和 RGBA，以便查找 firstPixelDifference。截断或缺记录时 null 不能判断一致，必须查 sameFirstStrokePixels。早期 pair-ZsIVeh 的 Tauri 稀疏记录采到了空白底图，不能据此定位历史分歧。
+- [ ] 不能从单次相等推断任意 GPU 调度下逐像素确定。保持生产笔刷和提交频率，独立调查剩余分歧。复跑见 artifacts/v2/pair-r2TFY2/summary.json。两端引擎记录、首笔笔印和 215849 个覆盖位置相同，2 个像素的通道值相差 1。首个差异 (2914, 2540)，Tauri 为 RGBA (128,138,199,255)，Electron 为 (128,139,199,255)。差异位于笔印生成之后，尚不能区分合成、读回与导出解码。下次在这些边界逐级取样。编译及检查记录在 artifacts/v2/macos/round3，runner.log 首部指向逐项日志目录。Windows 只做输入库交叉检查和静态库构建。
+
 ### 真机入口和证据门槛
+
+先从同一会话采集渲染进程 User Timing 与系统显示跟踪，保留设备、显示器、进程、窗口及校准记录。macOS 用 Web Inspector 或 Chromium DevTools 记录标记，配合 Instruments Metal System Trace 与 Core Animation 审核合成链。必须能从持有实际 drawable 的进程取得 presentedTime。Windows 用 Chromium 或 WebView2 跟踪的 User Timing 和 Viz 合成帧标识，结合 ETW 的对应交换链、Displayed QPC 与最终状态。保存原始文件为单个归档，使用 `shasum -a 256` 或 Get-FileHash 将摘要填入 osTraceSha256。归档摘要只检验文件一致性。
+
+traceId 取自 workload.traceId。links 中的 marker 必须等于该提交的 sutu-submit-加会话 UUID、连字符和提交序号。links 与 displays 都需记录相同的 surfaceId、compositorToken、windowId、generation。现有公共 Web 接口不暴露从内容提交到实际显示的完整身份链。若无法证明首次可见内容与合成帧、显示表面的对应关系，保留原始文件并标未测，禁止用相邻时间戳配对。
 
 平台采集器完成前暂缓正式手验。届时运行 `node scripts/v2/pair.mjs --manual`。每个窗口等 Capture ready，Shift+F7 在全新会话创建测试画布，预热 10 笔，Shift+F8 开始正式 100 笔。每组 10 笔中第 1、6 笔轻压起笔画长线，其余快速短线，正常收笔。看到 Pause 等到 GO，最后一组等到提示 Shift+F9 后按键保存，确认终端打印 ingress 文件，再关闭当前会话。独立复现使用 `pnpm v2:tauri --manual` 和 `pnpm v2:electron --manual`。另开临时会话验证失焦、移窗、跨屏、收笔和退出。禁止打开个人画稿。超过 150000 点整轮无效。目标路径哈希不证明手绘轨迹一致，仍须审计实际轨迹和驱动设置。
 
@@ -53,11 +64,11 @@ pnpm v2:verify:mac
 links 按每笔 down、中间 move、up 排列，每项含 windowId、generation、bufferEpoch、strokeId、seq、pointerId、driverRawUs、pointIndex（从零开始）、submitId、frameId、synthetic 为 false 及 basis 为 first-visible-content。必须由外部跟踪证明该帧首次包含该输入。收笔允许无新笔刷点。关联失败、未校准、时钟漂移、混源和不完整负载均拒绝。夹具见 scripts/v2/evidence.test.mjs。
 
 ```sh
-node scripts/v2/join-present.mjs tauri-ingress.json tauri-trace.json > tauri.json
-node scripts/v2/join-present.mjs electron-ingress.json electron-trace.json > electron.json
+node scripts/v2/join-present.mjs tauri-ingress.json tauri-trace.json tauri.trace.zip > tauri.json
+node scripts/v2/join-present.mjs electron-ingress.json electron-trace.json electron.trace.zip > electron.json
 pnpm v2:pen tauri.json electron.json
 ```
 
 - [ ] 仍缺 WKWebView 和 Chromium 合成器到实际 drawable 或 ETW 显示帧的可审计内容关联与平台导出器。当前仅解析外部显示记录，脚本不能鉴别伪造的来源。Tauri 窗口身份需由外部跟踪提供。performance.mark、GPU 完成与 rAF 均不证明 Present。真实数位板、实际呈现、两平台九项分位数和主观手感全部未测。保留 Tauri，禁止据模拟数据放行。
-- [ ] 独立验证格式核心，先消除 abr-wasm 对 src-tauri 的四处源码引用，再评估 Cargo workspace。保持 ABR 快照及 PSD/ORA 路径、字节、回环测试。
+- [x] 六个包共享根 Cargo.lock，默认构建 src-tauri。ABR、PAT 和笔刷库导入由 sutu-core-formats 提供，桌面保留重导出，WASM 移除四个源码引用。分别执行 `pnpm v2:formats`、`cargo test --locked -p sutu-core-formats --features parallel-import --lib` 和 `pnpm v2:abr`。WASM 固定串行路径。安装 wasm32-unknown-unknown 与 wasm-bindgen-cli 0.2.114 后执行 `pnpm v2:wasm`，可用 WASM_BINDGEN 指定工具路径。核对两套 JS、声明及二进制与当前仓库逐字节一致，见 round3/wasm-abi-final.log。
 - [ ] 独立实现文档串行仲裁、临时瓦片提交与失败回滚、设备丢失恢复及 WAL 关闭。随后分别验证 AI 控制面和权限、插件撤销与 UI 原语。调色精度另测。外部 ArtBoard 服务及插件按联动文档独立交付，不进入当前原型。

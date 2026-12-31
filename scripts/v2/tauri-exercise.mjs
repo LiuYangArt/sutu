@@ -1,6 +1,6 @@
 // Only imported by the isolated synthetic launcher. No driver timestamps are generated.
 import { emit } from '@tauri-apps/api/event';
-import { prepare, depth, checkpoint, committed, imageHash } from './workload.mjs';
+import { prepare, depth, checkpoint, committed, imageHash, mirrorDown } from './workload.mjs';
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const key = (code) => window.dispatchEvent(new KeyboardEvent('keydown', { code, shiftKey: true }));
 export async function exercise(host) {
@@ -42,6 +42,7 @@ export async function exercise(host) {
           },
         });
         await delay(18);
+        if (i === 0 && phase === 'down') mirrorDown({ x: clientX, y: clientY });
       }
       await pen(points[0], 'down');
       for (const point of points.slice(1)) await pen(point, 'move');

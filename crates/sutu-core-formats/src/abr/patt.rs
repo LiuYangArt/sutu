@@ -288,7 +288,7 @@ fn read_pascal_string(cursor: &mut Cursor<&[u8]>) -> Result<String, AbrError> {
     let mut bytes = vec![0u8; len];
     cursor.read_exact(&mut bytes)?;
     // Align to 2-byte boundary
-    if len % 2 == 0 {
+    if len & 1 == 0 {
         cursor.seek(SeekFrom::Current(1)).ok();
     }
     String::from_utf8(bytes).map_err(|e| AbrError::StringDecode(e.to_string()))
@@ -458,8 +458,7 @@ mod tests {
     fn test_parse_liuyang_patterns() {
         // Test with actual ABR file
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .unwrap()
+            .join("../..")
             .join("abr/liuyang_paintbrushes.abr");
 
         if !path.exists() {
@@ -495,8 +494,7 @@ mod tests {
     fn test_decode_pattern_images() {
         // Test decode_image for all patterns
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .unwrap()
+            .join("../..")
             .join("abr/liuyang_paintbrushes.abr");
 
         if !path.exists() {
@@ -582,7 +580,7 @@ mod tests {
                 return Some(section_data);
             } else {
                 cursor.seek(SeekFrom::Current(section_size as i64)).ok();
-                if section_size % 2 != 0 {
+                if section_size & 1 != 0 {
                     cursor.seek(SeekFrom::Current(1)).ok();
                 }
             }

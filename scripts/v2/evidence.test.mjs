@@ -24,6 +24,7 @@ function fixture() {
     path = Array(110).fill([1, 2]);
   const hashes = { presetHash: hash(profile), trajectoryHash: hash(path), loadHash: hash(spec) };
   const workload = {
+    traceId: 'fixture',
     profile,
     path,
     spec,
@@ -57,6 +58,7 @@ function fixture() {
     physicalTablet: true,
     synthetic: false,
     traceId: 'fixture',
+    osTraceSha256: hash('raw-trace'),
     driverOffsetUs: 0,
     driverErrorUs: 0,
     environment: {
@@ -109,8 +111,12 @@ function fixture() {
     };
     capture.rows.push(row);
     workload.points.push({ ...row, at: receivedUs + 1 });
-    workload.submits.push({ id: seq, at: receivedUs + 2, points: seq });
+    const marker = 'sutu-submit-fixture-' + seq;
+    const surface = { surfaceId: 'window-surface', compositorToken: 'token-' + seq };
+    workload.submits.push({ marker, id: seq, at: receivedUs + 2, points: seq });
     trace.links.push({
+      marker,
+      ...surface,
       ...identity,
       synthetic: false,
       windowId: 1,
@@ -122,6 +128,9 @@ function fixture() {
       driverRawUs: row.driverUs,
     });
     trace.displays.push({
+      ...surface,
+      windowId: 1,
+      generation: 1,
       synthetic: false,
       event: 'present',
       frameId: seq,
@@ -156,6 +165,12 @@ describe('platform evidence parsing (fixtures only)', () => {
   });
   it.each([
     (r) => (r.synthetic = true),
+    (r, t) => (t.links[0].marker = 'sutu-submit-other-1'),
+    (r, t) => (t.links[0].compositorToken = 'wrong'),
+    (r, t) => t.displays[0].windowId++,
+    (r, t) => t.displays[0].generation++,
+    (r, t) => (t.displays[0].surfaceId = 'wrong'),
+    (r, t) => delete t.osTraceSha256,
     (r, t) => (t.displays[0].event = 'gpuComplete'),
     (r, t) => (t.displays[0].event = 'rAF'),
     (r, t) => t.displays.push(t.displays[0]),

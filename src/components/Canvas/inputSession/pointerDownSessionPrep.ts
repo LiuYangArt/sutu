@@ -125,6 +125,19 @@ export function preparePointerDownSession(
     duplicatePointerDownIgnoreWindowMs,
   } = params;
 
+  // A mirrored script event cannot take ownership from a live native stroke.
+  // Trusted late DOM arrivals still follow the normal adoption path below.
+  if (
+    !pe.isTrusted &&
+    pe.pointerType === 'pen' &&
+    isStrokeTool(currentTool) &&
+    sessionStartedWithoutTrustedDownRef.current &&
+    isDrawingRef.current &&
+    activePointerIdRef.current !== null &&
+    isNativeTabletStreamingState(useTabletStore.getState())
+  ) {
+    return { proceed: false };
+  }
   markDomPointerActivity();
   if (useUiInteractionStore.getState().isCanvasInputLocked || isAppExitBlockingInput()) {
     logTabletTrace('frontend.pointerdown.blocked_input_lock', {

@@ -124,7 +124,8 @@ export function createFocusIsolationController({
   };
 
   const enterFocusIsolation = (reason: string): void => {
-    focusIsolationRef.current = true;
+    // Ordered desktop resets have already discarded all earlier generations.
+    focusIsolationRef.current = reason !== 'desktop_mapping_fence' || !document.hasFocus();
     resetGestureOwnership();
     usingRawInput.current = false;
     resetNativeWaitRecoveryState();
@@ -178,10 +179,16 @@ export function subscribeWindowMoveIsolation(
   enterFocusIsolation: (reason: string) => void
 ): (() => void) | void {
   const input = desktopInput();
-  if (input)
-    return input.onMoved(() => {
-      if (!isFocusIsolationActive()) enterFocusIsolation('window_moved');
+  if (input) {
+    let lastGeneration = 0;
+    return input.onMoved((generation) => {
+      if (generation !== undefined) {
+        if (!Number.isSafeInteger(generation) || generation <= lastGeneration) return;
+        lastGeneration = generation;
+        enterFocusIsolation('desktop_mapping_fence');
+      } else if (!isFocusIsolationActive()) enterFocusIsolation('window_moved');
     });
+  }
   if (!getRuntimeCapabilities().windowMovement) {
     return;
   }

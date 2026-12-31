@@ -17,7 +17,7 @@ function revision() {
     .filter(Boolean)
     .sort();
   const hash = createHash('sha256');
-  hash.update(git('diff', '--binary', 'HEAD'));
+  hash.update(execFileSync('git', ['diff', '--binary', 'HEAD'], { maxBuffer: 64 * 1024 * 1024 }));
   for (const file of names) {
     hash.update(file);
     try {
@@ -56,6 +56,8 @@ const commands = [
     cargo('test', dir),
     cargo('clippy', dir, '--all-targets -- -D warnings'),
   ]),
+  'cargo check --locked --workspace --all-targets',
+  'cargo clippy --locked -p sutu-core-formats --all-targets --features parallel-import -- -D warnings',
   'pnpm v2:formats',
   'pnpm v2:abr',
   'pnpm test:e2e:nightly',

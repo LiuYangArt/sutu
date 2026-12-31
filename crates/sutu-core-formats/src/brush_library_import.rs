@@ -4,12 +4,6 @@ use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::Path;
 
-#[cfg(feature = "desktop-crate")]
-use crate::brush::library_contract::{
-    BrushLibraryGroup, BrushLibraryImportResult, BrushLibraryPreset, BrushLibrarySnapshot,
-    BrushTipResource,
-};
-#[cfg(not(feature = "desktop-crate"))]
 use crate::brush_library_contract::{
     BrushLibraryGroup, BrushLibraryImportResult, BrushLibraryPreset, BrushLibrarySnapshot,
     BrushTipResource,
@@ -516,8 +510,7 @@ mod tests {
     #[test]
     fn liuyang_dual_brush_secondary_tip_is_present_after_merge() {
         let repo_root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .expect("workspace root should exist")
+            .join("../..")
             .to_path_buf();
         let path = repo_root.join("abr").join("liuyang_paintbrushes.abr");
         if !path.exists() {

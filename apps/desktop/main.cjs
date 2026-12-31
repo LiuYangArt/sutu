@@ -80,11 +80,10 @@ app
     win.on('blur', () => {
       if (!disposed) link.invalidate('blur');
     });
-    for (const name of ['move', 'resize'])
+    for (const name of ['move', 'resize', 'focus'])
       win.on(name, () => {
         if (!disposed) {
           link.invalidate(name);
-          wc.send('moved');
         }
       });
     await win.loadURL(url);
@@ -116,6 +115,14 @@ app
       return;
     }
     if (smoke) {
+      // Do not inject the first packet into the hidden window's old generation.
+      await wc.executeJavaScript(`(async()=>{
+        for(let i=0;i<150;i++){
+          if(document.hasFocus() && sutuDesktop.identity().generation > 1)return;
+          await new Promise(resolve=>setTimeout(resolve,20));
+        }
+        throw Error('Missing initial focus fence');
+      })()`);
       await wc.executeJavaScript(`(async()=>{
         for(let i=0;i<100;i++){
           window.dispatchEvent(new KeyboardEvent('keydown',{code:'F8',shiftKey:true}));

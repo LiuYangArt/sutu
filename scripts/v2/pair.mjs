@@ -1,3 +1,4 @@
+import { firstPixelDifference } from './replay.mjs';
 // Sequential isolated host sessions. No dependency installation, driver control or release action.
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
@@ -122,13 +123,28 @@ for (const [runtime, script] of [
     process.exitCode = 1;
 }
 const [a, b] = report.results;
+if (!manual && a.file && b.file) {
+  const [left, right] = [a, b].map(
+    (p) => JSON.parse(readFileSync(p.file, 'utf8')).capture.workload
+  );
+  if (left?.engine && right?.engine) {
+    report.mirroredDown = left.mirroredDown === true && right.mirroredDown === true;
+    report.engineDifference = left.engine.findIndex(
+      (point, i) => JSON.stringify(point) !== JSON.stringify(right.engine[i])
+    );
+    report.sameEngine = report.mirroredDown =
+      left.mirroredDown === true && right.mirroredDown === true;
+    left.engine.length === 1100 && right.engine.length === 1100 && report.engineDifference === -1;
+    report.firstPixelDifference = firstPixelDifference(left.firstImage, right.firstImage);
+  }
+}
 report.samePlan = ['head', 'presetHash', 'loadHash', 'trajectoryHash'].every(
   (k) => a[k] && a[k] === b[k]
 );
 if (!manual) {
   report.sameInput = Boolean(a.inputHash && a.inputHash === b.inputHash);
   report.sameFirstStrokePixels = Boolean(a.pixels?.after && a.pixels.after === b.pixels?.after);
-  if (!report.sameInput) process.exitCode = 1;
+  if (!report.sameInput || !report.sameEngine || !report.mirroredDown) process.exitCode = 1;
 }
 if (!report.samePlan) process.exitCode = 1;
 writeFileSync(dir + '/summary.json', JSON.stringify(report, null, 2));

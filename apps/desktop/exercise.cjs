@@ -6,6 +6,18 @@ module.exports = async (wc, dir, feed) => {
   const path = await evaluate(
     "(async()=>{window.work=await import('/scripts/v2/workload.mjs');return work.prepare()})()"
   );
+  const win = wc.getOwnerBrowserWindow();
+  const [x, y] = win.getPosition();
+  const generation = await evaluate('sutuDesktop.identity().generation');
+  win.setPosition(x > 30 ? x - 10 : x + 10, y);
+  for (
+    let i = 0;
+    i < 100 && (await evaluate('sutuDesktop.identity().generation')) === generation;
+    i++
+  )
+    await wait(20);
+  if ((await evaluate('sutuDesktop.identity().generation')) <= generation)
+    throw Error('Missing movement fence');
   const box = await evaluate(
     "document.querySelector('[data-testid=main-canvas]').getBoundingClientRect().toJSON()"
   );
@@ -44,6 +56,11 @@ module.exports = async (wc, dir, feed) => {
       );
     };
     pen(points[0], 1);
+    if (i === 0) {
+      for (let n = 0; n < 100 && !(await evaluate('__v2Run.report.engine.length')); n++)
+        await wait(5);
+      await evaluate('work.mirrorDown(' + JSON.stringify(loc(points[0])) + ')');
+    }
 
     for (const p of points.slice(1)) {
       await wait(18);

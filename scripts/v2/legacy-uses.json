@@ -231,11 +231,5 @@
   },
   "e2e/web-mvp-smoke.spec.ts": {
     "runtime probe": 1
-  },
-  "crates/sutu-abr-wasm/src/lib.rs": {
-    "source link ../../../src-tauri/src/abr/mod.rs": 1,
-    "source link ../../../src-tauri/src/abr/import_shared.rs": 1,
-    "source link ../../../src-tauri/src/brush/library_contract.rs": 1,
-    "source link ../../../src-tauri/src/brush/library_import.rs": 1
   }
 }

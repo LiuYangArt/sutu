@@ -3,7 +3,7 @@ export type RuntimeKind = 'web' | 'tauri' | 'electron';
 export interface DesktopInput {
   readonly backend: 'macnative' | 'wintab';
   subscribe(consume: (batch: Float64Array | null) => void): () => void;
-  onMoved(consume: () => void): () => void;
+  onMoved(consume: (generation?: number) => void): () => void;
   ready(): void;
 }
 declare global {

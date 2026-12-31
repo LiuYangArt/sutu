@@ -21,7 +21,7 @@ export function requirePhysical(run) {
       c.method === 'bracketed-monotonic' &&
       Number.isFinite(c.maxErrorUs) &&
       c.maxErrorUs >= 1000 &&
-      [c.platformHash, c.ingressHash].every((x) => /^[a-f0-9]{64}$/.test(x)),
+      [c.platformHash, c.ingressHash, c.osTraceSha256].every((x) => /^[a-f0-9]{64}$/.test(x)),
     'Missing physical evidence or synthetic run'
   );
   check(
@@ -125,6 +125,8 @@ export function assemble(raw, trace) {
       trace.synthetic === false &&
       trace.physicalTablet === true &&
       traceId &&
+      traceId === r.workload?.traceId &&
+      /^[a-f0-9]{64}$/.test(trace.osTraceSha256) &&
       e.presentSource === sources[e.platform] &&
       raw.head === e.build &&
       trace.ingressHash === hash(raw),
@@ -205,10 +207,21 @@ export function assemble(raw, trace) {
   );
   for (const field of ['presetHash', 'trajectoryHash', 'loadHash'])
     check(w[field] === e[field], 'Unbound scenario');
+  const surfaces = new Map();
   const frames = new Map(),
     used = new Set();
   for (const f of trace.displays) {
     check(!frames.has(f.frameId), 'Duplicate frame');
+    check(
+      typeof f.surfaceId === 'string' &&
+        f.surfaceId.trim() &&
+        typeof f.compositorToken === 'string' &&
+        f.compositorToken.trim() &&
+        positive(f.windowId) &&
+        positive(f.generation),
+      'Missing compositor identity'
+    );
+    surfaces.set(f.frameId, f);
     frames.set(f.frameId, displayedUs(f, e.platform));
   }
   check(trace.links.length === selected.length, 'Missing or extra mappings');
@@ -221,6 +234,17 @@ export function assemble(raw, trace) {
     const { windowId, generation, submitId, frameId, pointIndex } = link;
     const submit = w.submits[submitId - 1];
     const point = w.points[pointIndex];
+    const display = surfaces.get(frameId);
+    check(
+      display &&
+        display.windowId === windowId &&
+        display.generation === generation &&
+        display.surfaceId === link.surfaceId &&
+        display.compositorToken === link.compositorToken &&
+        link.marker === submit?.marker &&
+        link.marker === 'sutu-submit-' + traceId + '-' + submitId,
+      'No exact compositor mapping'
+    );
     check(
       link.synthetic === false &&
         link.basis === 'first-visible-content' &&
@@ -294,6 +318,7 @@ export function assemble(raw, trace) {
       driverErrorUs,
       ingressHash: hash(raw),
       platformHash: hash(trace),
+      osTraceSha256: trace.osTraceSha256,
     },
     inputs,
     frames: mapped,

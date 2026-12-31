@@ -4,7 +4,7 @@
 //!
 //! This is the main library crate that exposes all modules for the Tauri backend.
 
-pub mod abr;
+pub use sutu_core_formats::abr;
 pub mod app_meta;
 pub mod bench;
 pub mod benchmark;

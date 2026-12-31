@@ -32,15 +32,24 @@ export function capturePlugin(profile, runtime, synthetic = false) {
         return code.replace(submit, submit + 'window.__v2Run?.submit();');
       }
       if (/brushRenderer\/(processPoint|finalizeStroke)\.ts$/.test(id)) {
-        const marker = 'const sessionOwner =';
-        if (id.endsWith('processPoint.ts') && !code.includes(marker))
-          throw Error('Missing input marker');
+        const marker = 'const timestampMs =';
+        const engine = 'const pipelineDabs: RenderPipelineDab[]';
+        if (id.endsWith('processPoint.ts') && (!code.includes(marker) || !code.includes(engine)))
+          throw Error('Missing brush clock');
         return code
           .replaceAll('Math.random', '(window.__v2Run?.random ?? Math.random)')
+          .replace('    inputMeta,', '    inputMeta:incomingMeta,')
           .replace(
             marker,
-            'window.__v2Run?.point(normalizedSource,normalizedPhase,rawDeviceTimeUs,rawHostTimeUs);' +
-              marker
+            `let inputMeta=incomingMeta;
+          window.__v2Run?.point(inputMeta?.source,inputMeta?.phase,inputMeta?.deviceTimeUs,inputMeta?.hostTimeUs);
+          if(window.__v2Run?.automatic)inputMeta=window.__v2Run.meta(inputMeta);
+          ` + marker
+          )
+          .replace(
+            engine,
+            'window.__v2Run?.engine(rawSample,inputMeta?.randomSeed,pipelineResult.paint_infos);' +
+              engine
           );
       }
     },

@@ -2,8 +2,7 @@ use super::AbrParser;
 
 fn resolve_test_file_path(name: &str) -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
+        .join("../..")
         .join("abr")
         .join(name)
 }
