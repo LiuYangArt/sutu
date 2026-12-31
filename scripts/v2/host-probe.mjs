@@ -1,3 +1,4 @@
+import { probeClock } from './clock.mjs';
 // Loaded only by the local smoke launchers.
 export async function probe(runtime) {
   try {
@@ -24,7 +25,8 @@ export async function probe(runtime) {
           requestedBackend === backend &&
           activeBackend === backend &&
           state.node === 'undefined';
-        return { ...state, ok };
+        const clock = await probeClock(runtime);
+        return { ...state, ok, clock };
       }
       await new Promise((resolve) => setTimeout(resolve, 100));
     }

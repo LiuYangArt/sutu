@@ -1,13 +1,13 @@
-pub mod coordinate_mapper;
+pub use sutu_input::coordinate_mapper;
 pub use sutu_input::coordinate_mapper_mac;
 pub use sutu_input::macnative_adapter;
-pub mod phase_machine;
+pub use sutu_input::phase_machine;
 pub use sutu_input::phase_machine_mac;
-pub mod timebase;
+pub use sutu_input::timebase;
 pub use sutu_input::timebase_mac;
 pub use sutu_input::types;
 #[cfg(target_os = "windows")]
-pub mod wintab_adapter;
+pub use sutu_input::wintab_adapter;
 
 pub use coordinate_mapper::CoordinateMapper;
 pub use coordinate_mapper_mac::{CoordinateMapperMac, MappedCoordinateMac};

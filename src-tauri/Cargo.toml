@@ -65,6 +65,7 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["NSG
 block2 = "0.6"
 
 [features]
+phase0-probe = []
 default = ["custom-protocol", "desktop-crate", "parallel-import"]
 custom-protocol = ["tauri/custom-protocol"]
 desktop-crate = []

@@ -217,7 +217,14 @@ impl MonitorRuntime {
         };
 
         let sample = self.with_adapter(|adapter| adapter.process_raw_sample(raw));
-        if let Some(sample) = sample {
+        if let Some(mut sample) = sample {
+            // Mouse events still follow V3 routing, but cannot prove a tablet timestamp.
+            if event.r#type() != NSEventType::TabletPoint
+                && (event.r#type() == NSEventType::MouseCancelled
+                    || event.subtype() != objc2_app_kit::NSEventSubtype::TabletPoint)
+            {
+                sample.driver_time_us = None;
+            }
             let _ = self.events.enqueue_sample(sample);
         }
     }

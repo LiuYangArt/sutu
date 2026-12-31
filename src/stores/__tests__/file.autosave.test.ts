@@ -364,19 +364,15 @@ describe('file store autosave and startup restore', () => {
     }));
   });
 
-  it('persists dirty web drafts into IndexedDB on autosave tick', async () => {
+  it('defers background web drafts until pen up before persisting to IndexedDB', async () => {
     setWebRuntime();
-    useDocumentStore.setState({
-      width: 900,
-      height: 700,
-      dpi: 72,
-      layers: [],
-      filePath: null,
-      fileFormat: null,
-      isDirty: true,
-    });
-
-    await useFileStore.getState().runAutoSaveTick();
+    seedSingleRasterDocument();
+    useDocumentStore.setState({ layers: [] });
+    const file = useFileStore.getState();
+    file.setWebDraftStrokeActive(true);
+    await expect(file.runAutoSaveTick('idle')).resolves.toBe(false);
+    file.setWebDraftStrokeActive(false);
+    await expect(file.runAutoSaveTick('idle')).resolves.toBe(true);
 
     const restoredDraft = await loadPersistedWebDraftOrThrow();
     expect(restoredDraft.width).toBe(900);

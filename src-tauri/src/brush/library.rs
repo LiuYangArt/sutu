@@ -489,7 +489,7 @@ fn unique_id_token() -> String {
 }
 
 fn get_library_dir() -> PathBuf {
-    dirs::data_dir()
+    crate::app_meta::data_root()
         .unwrap_or_else(|| PathBuf::from("."))
         .join(APP_CONFIG_DIR_NAME)
         .join("brushes")

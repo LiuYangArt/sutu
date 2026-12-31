@@ -1,11 +1,14 @@
+const expected = process.platform === 'win32' ? 'wintab' : 'macnative';
 const { contextBridge, ipcRenderer } = require('electron');
-let consume,
+let identity,
+  consume,
   channel,
   ready = false,
   generation = 0,
   last = 0;
 ipcRenderer.once('input-port', (event, { windowId, backend }) => {
-  if (backend !== 'macnative') throw new Error('Backend mismatch');
+  if (backend !== expected) throw new Error('Backend mismatch');
+  identity = windowId;
   channel = event.ports[0];
   channel.onmessage = ({ data }) => {
     if (
@@ -31,7 +34,9 @@ ipcRenderer.once('input-port', (event, { windowId, backend }) => {
   if (ready) channel.postMessage('ready');
 });
 contextBridge.exposeInMainWorld('sutuDesktop', {
-  backend: 'macnative',
+  identity: () => ({ windowId: identity, generation }),
+  backend: expected,
+  clock: () => ipcRenderer.invoke('clock-sample'),
   subscribe(fn) {
     if (consume) throw new Error('Duplicate input subscriber');
     consume = fn;

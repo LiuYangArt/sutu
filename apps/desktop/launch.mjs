@@ -11,7 +11,13 @@ const profile = mkdtempSync(dir + 'session-');
 const server = await createServer({
   root,
   cacheDir: dir + '/vite',
-  plugins: [capturePlugin(profile, 'electron', process.argv.includes('--smoke'))],
+  plugins: [
+    capturePlugin(
+      profile,
+      'electron',
+      process.argv.includes('--smoke') || process.argv.includes('--workload')
+    ),
+  ],
   server: { host: '127.0.0.1', port: 0, hmr: false },
 });
 try {
@@ -24,6 +30,7 @@ try {
       ...process.env,
       SUTU_POC_URL: 'http://127.0.0.1:' + server.httpServer.address().port + '/app',
       SUTU_POC_PROFILE: profile,
+      SUTU_POC_WORKLOAD: process.argv.includes('--workload') ? '1' : '0',
       SUTU_POC_SMOKE: process.argv.includes('--smoke') ? '1' : '0',
     },
   });

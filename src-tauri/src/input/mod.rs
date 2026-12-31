@@ -1,11 +1,11 @@
 //! Input module - handles tablet/pen input processing
 
-mod backend;
+use sutu_input::backend;
 pub mod krita_v3;
 mod macos_backend;
 mod pointer_backend;
 mod tablet;
-pub mod wintab_backend;
+pub use sutu_input::wintab_backend;
 
 pub use backend::{
     InputEventQueue, InputPhase, InputQueueMetrics, InputSource, NativeTabletEventV3,

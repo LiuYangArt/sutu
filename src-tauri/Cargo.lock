@@ -4246,7 +4246,12 @@ dependencies = [
 name = "sutu-input"
 version = "0.1.0"
 dependencies = [
+ "libc",
+ "libloading 0.8.9",
  "serde",
+ "tracing",
+ "windows 0.56.0",
+ "wintab_lite",
 ]
 
 [[package]]

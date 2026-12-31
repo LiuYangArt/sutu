@@ -62,6 +62,8 @@ pub struct NativeTabletEventV3 {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub device_time_us: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub driver_time_us: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub debug_coords: Option<NativeTabletDebugCoordsV3>,
 }
 

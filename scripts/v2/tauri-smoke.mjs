@@ -4,20 +4,22 @@ import { spawn, execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-if (process.platform !== 'darwin') throw Error('Profile isolation is currently macOS only');
+if (!['win32', 'darwin'].includes(process.platform)) throw Error('Unsupported host');
 const root = process.cwd();
 const output = path.resolve('artifacts/v2/tauri');
 mkdirSync(output, { recursive: true });
 const profile = mkdtempSync(output + '/session-');
 const endpoint = '/v2-report-' + randomUUID();
+const workload = process.argv.includes('--workload');
 const manual = process.argv.includes('--manual');
+if (workload && manual) throw Error('Incompatible modes');
 let report;
 const server = await createServer({
   root,
   cacheDir: output + '/vite',
   server: { host: '127.0.0.1', port: 0, hmr: false },
   plugins: [
-    ...(manual ? [capturePlugin(profile, 'tauri')] : []),
+    ...(manual || workload ? [capturePlugin(profile, 'tauri', workload)] : []),
     {
       name: 'isolated-input-probe',
       transformIndexHtml() {
@@ -26,7 +28,7 @@ const server = await createServer({
             tag: 'script',
             attrs: { type: 'module' },
             children: `import {probe} from '/scripts/v2/host-probe.mjs';
- probe('tauri').then(result=>fetch('${endpoint}',{method:'POST',body:JSON.stringify(result)}));`,
+ probe('tauri')${workload ? ".then(async host=>(await import('/scripts/v2/tauri-exercise.mjs')).exercise(host))" : ''}.then(result=>fetch('${endpoint}',{method:'POST',body:JSON.stringify(result)}));`,
           },
         ];
       },
@@ -41,7 +43,7 @@ const server = await createServer({
           }
           let data = '';
           req.on('data', (chunk) => {
-            if (data.length < 4096) data += chunk;
+            if (data.length < 16384) data += chunk;
           });
           req.on('end', () => {
             try {
@@ -66,7 +68,7 @@ try {
   await server.transformRequest('/src/main.tsx');
   await server.waitForRequestsIdle();
   const devUrl = 'http://127.0.0.1:' + server.httpServer.address().port;
-  const config = { identifier: 'com.sutu.phase0', build: { devUrl } };
+  const config = { identifier: 'com.sutu.phase0.' + randomUUID(), build: { devUrl } };
   execFileSync(
     'cargo',
     [
@@ -80,15 +82,23 @@ try {
       'sutu',
       '--no-default-features',
       '--features',
-      'desktop-crate,parallel-import',
+      'desktop-crate,parallel-import,phase0-probe',
     ],
     { stdio: 'inherit', env: { ...process.env, TAURI_CONFIG: JSON.stringify(config) } }
   );
-  child = spawn(output + '/target/debug/sutu', [], {
+  child = spawn(output + '/target/debug/sutu' + (process.platform === 'win32' ? '.exe' : ''), [], {
     stdio: 'inherit',
-    env: { ...process.env, HOME: profile, CFFIXED_USER_HOME: profile, SUTU_OPEN_DEVTOOLS: '0' },
+    env: {
+      ...process.env,
+      HOME: profile,
+      CFFIXED_USER_HOME: profile,
+      SUTU_TEST_DATA_DIR: profile,
+      SUTU_WORKSPACE_DB_PATH: profile + '/workspace.sqlite',
+      WEBVIEW2_USER_DATA_FOLDER: profile + '/webview2',
+      SUTU_OPEN_DEVTOOLS: '0',
+    },
   });
-  const timeout = manual ? null : setTimeout(() => child.kill(), 45000);
+  const timeout = manual ? null : setTimeout(() => child.kill(), workload ? 300000 : 45000);
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => child.kill());
   await new Promise((resolve, reject) => {
     child.on('exit', resolve);

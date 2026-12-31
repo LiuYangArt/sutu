@@ -10,13 +10,13 @@ export function decodeBatch(
   if (
     !(batch instanceof Float64Array) ||
     !batch.length ||
-    batch.length > 32 * 12 ||
-    batch.length % 12 ||
+    batch.length > 32 * 13 ||
+    batch.length % 13 ||
     !batch.every(Number.isFinite)
   )
     throw new Error('Invalid tablet batch');
   const points: NativeTabletEventV3[] = [];
-  for (let i = 0; i < batch.length; i += 12) {
+  for (let i = 0; i < batch.length; i += 13) {
     const {
       0: seq,
       1: stroke_id,
@@ -30,12 +30,13 @@ export function decodeBatch(
       9: rotation_deg,
       10: host_time_us,
       11: device_time_us,
-    } = batch.subarray(i, i + 12) as Float64Array &
-      Record<0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11, number>;
+      12: driver,
+    } = batch.subarray(i, i + 13) as Float64Array &
+      Record<0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12, number>;
     const phase = phases[kind];
     if (
       !phase ||
-      ![seq, stroke_id, pointer_id, host_time_us, device_time_us].every(
+      ![seq, stroke_id, pointer_id, host_time_us, device_time_us, driver].every(
         (n) => Number.isSafeInteger(n) && n >= 0
       ) ||
       pressure_0_1 < 0 ||
@@ -57,6 +58,7 @@ export function decodeBatch(
       rotation_deg,
       host_time_us,
       device_time_us,
+      driver_time_us: driver || null,
     });
   }
   return points;

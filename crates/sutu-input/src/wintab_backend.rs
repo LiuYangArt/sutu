@@ -8,7 +8,10 @@ use super::backend::{
     TabletEventV3, TabletInfo, TabletStatus,
 };
 #[cfg(target_os = "windows")]
-use super::krita_v3::{NativeTabletDebugCoordsV3, PacketPositionMapper, WinTabAdapter};
+use crate::{
+    types::NativeTabletDebugCoordsV3,
+    wintab_adapter::{PacketPositionMapper, WinTabAdapter},
+};
 #[cfg(target_os = "windows")]
 use std::collections::HashMap;
 #[cfg(target_os = "windows")]
@@ -21,6 +24,8 @@ use std::thread::JoinHandle;
 #[cfg(target_os = "windows")]
 use std::time::Duration;
 
+#[cfg(windows)]
+use crate::packet_stream::PacketStream;
 #[cfg(target_os = "windows")]
 use windows::Win32::Foundation::{GetLastError, SetLastError, HWND, POINT, RECT, WIN32_ERROR};
 #[cfg(target_os = "windows")]
@@ -28,7 +33,16 @@ use windows::Win32::Graphics::Gdi::MapWindowPoints;
 #[cfg(target_os = "windows")]
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 #[cfg(target_os = "windows")]
-use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, GetForegroundWindow};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetClientRect, GetForegroundWindow, GetWindowThreadProcessId,
+};
+
+#[cfg(windows)]
+fn owner(hwnd: HWND) -> Option<u32> {
+    let mut pid = 0;
+    let tid = unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    (tid != 0 && pid == std::process::id()).then_some(tid)
+}
 #[cfg(target_os = "windows")]
 use wintab_lite::{cast_void, Packet, AXIS, CXO, DVC, HCTX, INT, LOGCONTEXT, LPVOID, WTI, WTPKT};
 
@@ -153,6 +167,8 @@ pub struct WinTabBackend {
     #[cfg(target_os = "windows")]
     pressure_max: f32,
     #[cfg(target_os = "windows")]
+    stream: Option<Arc<PacketStream>>,
+    #[cfg(windows)]
     hwnd: Option<isize>, // Window handle for WinTab context
 }
 
@@ -170,8 +186,20 @@ impl WinTabBackend {
             #[cfg(target_os = "windows")]
             pressure_max: 32767.0,
             #[cfg(target_os = "windows")]
+            stream: None,
+            #[cfg(windows)]
             hwnd: None,
         }
+    }
+
+    #[cfg(windows)]
+    pub fn bind_stream(&mut self, hwnd: isize, stream: Arc<PacketStream>) -> Result<(), String> {
+        if hwnd == 0 || owner(HWND(hwnd)).is_none() || self.poll_thread.is_some() {
+            return Err("Invalid WinTab window owner".into());
+        }
+        self.set_hwnd(hwnd);
+        self.stream = Some(stream);
+        Ok(())
     }
 
     /// Set the window handle for the WinTab context
@@ -346,6 +374,13 @@ impl TabletBackend for WinTabBackend {
         // Pressure curve shaping is handled by shared runtime config paths.
         let hwnd_value = self.hwnd; // Copy the stored HWND
 
+        let stream = self.stream.clone();
+        let owner_tid = hwnd_value.and_then(|h| owner(HWND(h)));
+        if stream.is_some() && owner_tid.is_none() {
+            self.running.store(false, Ordering::SeqCst);
+            return Err("Lost WinTab window".into());
+        }
+        let (ready, started) = std::sync::mpsc::sync_channel(1);
         let handle = thread::spawn(move || {
             // Load WinTab functions in this thread
             let Ok((_lib, wt_info, wt_open, wt_close, wt_packets_get, wt_enable, wt_overlap)) =
@@ -379,7 +414,7 @@ impl TabletBackend for WinTabBackend {
                 let hwnd = unsafe { GetForegroundWindow() };
                 HWND(hwnd.0)
             };
-            if hwnd_val.0 == 0 {
+            if hwnd_val.0 == 0 || (stream.is_some() && owner(hwnd_val) != owner_tid) {
                 tracing::error!(
                     "[WinTab] Failed to resolve a target HWND for system-context mapping"
                 );
@@ -396,8 +431,12 @@ impl TabletBackend for WinTabBackend {
             // Enable the context and bring it to the top of the overlap order
             // This ensures the context receives tablet data even when window loses focus
             unsafe {
-                wt_enable(context_ptr, 1);
-                wt_overlap(context_ptr, 1);
+                let enabled = wt_enable(context_ptr, 1);
+                let top = wt_overlap(context_ptr, 1);
+                if stream.is_some() && (enabled == 0 || top == 0) {
+                    wt_close(context_ptr);
+                    return;
+                }
             }
             tracing::info!("[WinTab] Context enabled and set to top of overlap order");
 
@@ -458,10 +497,49 @@ impl TabletBackend for WinTabBackend {
             );
             let mut adapters: HashMap<u32, WinTabAdapter> = HashMap::new();
 
+            if stream.is_some() && ready.send(()).is_err() {
+                unsafe {
+                    wt_close(context_ptr);
+                }
+                return;
+            }
+            let mut generation = 0;
+            let mut suspended = false;
             let mut was_in_proximity = false;
             let mut loop_count: u64 = 0;
 
-            while running.load(Ordering::SeqCst) {
+            let mut mapping = None;
+            'poll: while running.load(Ordering::SeqCst) {
+                if let Some(s) = &stream {
+                    if owner(hwnd_val) != owner_tid {
+                        s.fail("WinTab HWND no longer belongs to the captured thread");
+                        break;
+                    }
+                    let current = s.generation();
+                    let Ok(origin) = resolve_client_origin_screen_px(hwnd_val) else {
+                        s.fail("WinTab client origin unavailable");
+                        break;
+                    };
+                    let scale = unsafe { GetDpiForWindow(hwnd_val) };
+                    if scale == 0 {
+                        s.fail("WinTab DPI unavailable");
+                        break;
+                    }
+                    if mapping
+                        .replace((origin, scale))
+                        .is_some_and(|old| old != (origin, scale))
+                        && generation == current
+                    {
+                        s.cancel(generation);
+                    }
+                    if current != generation {
+                        generation = current;
+                        adapters.clear();
+                        was_in_proximity = false;
+                        suspended = true;
+                        dpi = unsafe { GetDpiForWindow(hwnd_val) }.max(1);
+                    }
+                }
                 loop_count += 1;
                 if loop_count % 20 == 0 {
                     let current_dpi = unsafe { GetDpiForWindow(hwnd_val) };
@@ -473,9 +551,13 @@ impl TabletBackend for WinTabBackend {
                 // Periodically re-enable context to prevent it from being disabled
                 // This is a workaround for WinTab context being disabled by other apps
                 if loop_count % CONTEXT_REENABLE_INTERVAL_LOOPS == 0 {
-                    unsafe {
-                        wt_enable(context_ptr, 1);
-                        wt_overlap(context_ptr, 1);
+                    let enabled = unsafe { wt_enable(context_ptr, 1) };
+                    let top = unsafe { wt_overlap(context_ptr, 1) };
+                    if let Some(s) = &stream {
+                        if enabled == 0 || top == 0 {
+                            s.fail("WinTab context reactivation failed");
+                            break;
+                        }
                     }
                 }
 
@@ -492,6 +574,22 @@ impl TabletBackend for WinTabBackend {
                     )
                 };
 
+                if let Some(s) = &stream {
+                    if count < 0 {
+                        s.fail("WinTab packet read failed");
+                        break;
+                    }
+                    if !is_wintab_target_window_focused(hwnd_val) {
+                        if was_in_proximity {
+                            s.cancel(generation);
+                        }
+                        was_in_proximity = false;
+                        adapters.clear();
+                        suspended = true;
+                        thread::sleep(Duration::from_millis(polling_interval_ms));
+                        continue;
+                    }
+                }
                 if count > 0 {
                     let window_focused = is_wintab_target_window_focused(hwnd_val);
                     if !window_focused && was_in_proximity {
@@ -503,6 +601,12 @@ impl TabletBackend for WinTabBackend {
                         // Check proximity from pkStatus (TPS::PROXIMITY = 0x01)
                         let proximity_bit = packet.pkStatus.bits() & 0x01 != 0;
                         let contact_bit = packet.pkButtons.0 & 0x01 != 0;
+                        if stream.is_some() && suspended {
+                            if contact_bit || packet.pkNormalPressure > 0 {
+                                continue;
+                            }
+                            suspended = false;
+                        }
                         if should_drop_unfocused_contact_sample(
                             window_focused,
                             contact_bit,
@@ -523,9 +627,9 @@ impl TabletBackend for WinTabBackend {
                         let in_proximity =
                             proximity_bit || contact_bit || packet.pkNormalPressure > 0;
 
-                        if in_proximity && !was_in_proximity {
+                        if stream.is_none() && in_proximity && !was_in_proximity {
                             let _ = events.enqueue_event(TabletEventV3::ProximityEnter);
-                        } else if !in_proximity && was_in_proximity {
+                        } else if stream.is_none() && !in_proximity && was_in_proximity {
                             let _ = events.enqueue_event(TabletEventV3::ProximityLeave);
                         }
                         was_in_proximity = in_proximity;
@@ -547,6 +651,10 @@ impl TabletBackend for WinTabBackend {
                                 match map_wintab_screen_to_client_px(hwnd_val, screen_x, screen_y) {
                                     Ok(mapped) => mapped,
                                     Err(error) => {
+                                        if let Some(s) = &stream {
+                                            s.fail("WinTab coordinate mapping failed");
+                                            break 'poll;
+                                        }
                                         tracing::warn!(
                                         "[WinTab] Failed to map screen->client for hwnd={} raw_x={} raw_y={} screen_x_px={:.2} screen_y_px={:.2}: {}",
                                         hwnd_val.0,
@@ -628,7 +736,11 @@ impl TabletBackend for WinTabBackend {
                                     packet.pkStatus.bits()
                                 );
                             }
-                            let _ = events.enqueue_sample(sample);
+                            if let Some(s) = &stream {
+                                s.push(generation, sample);
+                            } else {
+                                let _ = events.enqueue_sample(sample);
+                            }
                         }
                     }
                 }
@@ -644,6 +756,10 @@ impl TabletBackend for WinTabBackend {
         });
 
         self.poll_thread = Some(handle);
+        if self.stream.is_some() && started.recv_timeout(Duration::from_secs(3)).is_err() {
+            self.stop();
+            return Err("WinTab context did not open on the polling thread".into());
+        }
         tracing::info!("[WinTab] Started");
         Ok(())
     }
@@ -662,6 +778,7 @@ impl TabletBackend for WinTabBackend {
         }
         self.events.clear();
 
+        #[cfg(windows)]
         tracing::info!("[WinTab] Stopped");
     }
 

@@ -517,7 +517,7 @@ async function persistCurrentWebDraft(
   if (fileState.isSaving || fileState.isLoading) return false;
 
   const docStore = useDocumentStore.getState();
-  if (!docStore.isDirty) return false;
+  if (!docStore.isDirty || (!options?.force && webDraftStrokeActive)) return false;
   if (!options?.force && !useSettingsStore.getState().general.enableContinuousWebDraftAutosave) {
     return false;
   }

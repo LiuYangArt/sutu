@@ -592,6 +592,14 @@ pub fn set_wintab_trace_enabled(enabled: bool) -> Result<bool, String> {
     Ok(crate::input::wintab_backend::is_wintab_trace_enabled())
 }
 
+#[tauri::command]
+pub fn v2_monotonic_us(app: tauri::AppHandle) -> Result<[u64; 3], String> {
+    if !cfg!(feature = "phase0-probe") || !app.config().identifier.starts_with("com.sutu.phase0") {
+        return Err("Phase 0 probe unavailable".into());
+    }
+    Ok(sutu_input::clock::calibration_sample())
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {

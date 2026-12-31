@@ -2,16 +2,17 @@ const { app, BrowserWindow, MessageChannelMain, ipcMain } = require('electron');
 const path = require('node:path');
 const { transport } = require('./transport.cjs');
 const url = process.env.SUTU_POC_URL;
-if (process.platform !== 'darwin' || !/^http:\/\/127\.0\.0\.1:\d+\/app$/.test(url))
-  throw new Error('Only the isolated macnative host is available');
+const expected = { darwin: 'macnative', win32: 'wintab' }[process.platform];
+if (!expected || !/^http:\/\/127\.0\.0\.1:\d+\/app$/.test(url))
+  throw new Error('Unsupported platform or untrusted launch URL');
 app.setPath('userData', process.env.SUTU_POC_PROFILE);
 app
   .whenReady()
   .then(async () => {
     const native = require('./native/target/monitor.node');
     const win = new BrowserWindow({
-      width: 1280,
-      height: 860,
+      width: 1400,
+      height: 900,
       show: false,
       webPreferences: {
         sandbox: true,
@@ -34,7 +35,15 @@ app
       {
         reset: native.reset,
         read: () => {
-          if (!injected) return native.read();
+          if (!injected) {
+            try {
+              return native.read();
+            } catch (error) {
+              console.error('Input failure', error);
+              app.exit(1);
+              return new Float64Array();
+            }
+          }
           const batch = injected;
           injected = undefined;
           return batch;
@@ -44,11 +53,17 @@ app
       win.id
     );
     const backend = native.start(win.getNativeWindowHandle(), link.pump);
-    if (backend !== 'macnative') throw new Error('Native input mismatch');
+    if (backend !== expected) throw new Error('Native input mismatch');
+    ipcMain.handle('clock-sample', (event) => {
+      if (event.sender !== wc || event.senderFrame !== wc.mainFrame)
+        throw Error('Invalid clock client');
+      return native.clock();
+    });
     let disposed = false;
     const cleanup = () => {
       if (disposed) return;
       disposed = true;
+      ipcMain.removeHandler('clock-sample');
       link.close();
       console.info('monitor stopped, final coalesced moves:', native.stop());
     };
@@ -91,6 +106,15 @@ app
     );
     if (!result.ok) throw new Error('Invalid host');
     win.show();
+    if (process.env.SUTU_POC_WORKLOAD === '1') {
+      await require('./exercise.cjs')(wc, process.env.SUTU_POC_PROFILE, (batch) => {
+        if (injected?.length >= 32 * 13) throw Error('Synthetic input backpressure');
+        injected = injected ? new Float64Array([...injected, ...batch]) : batch;
+        link.pump();
+      });
+      app.quit();
+      return;
+    }
     if (smoke) {
       await wc.executeJavaScript(`(async()=>{
         for(let i=0;i<100;i++){
@@ -101,7 +125,7 @@ app
         throw Error('Recorder unavailable');
       })()`);
       // Synthetic hover exercises the isolated MessagePort without claiming a hardware sample.
-      injected = new Float64Array([1, 1, 123, 0, 31, 47, 0, 0, 0, 0, Date.now() * 1000, 1]);
+      injected = new Float64Array([1, 1, 123, 0, 31, 47, 0, 0, 0, 0, Date.now() * 1000, 1, 0]);
       link.pump();
       const received = await wc.executeJavaScript(`(async()=>{
    const {useTabletStore}=await import('/src/stores/tablet.ts');

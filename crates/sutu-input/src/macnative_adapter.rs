@@ -155,6 +155,7 @@ impl MacNativeAdapterV3 {
             rotation_deg: normalize_rotation_deg(raw.rotation_deg),
             host_time_us,
             device_time_us,
+            driver_time_us: raw.device_time_us,
             debug_coords: None,
         })
     }

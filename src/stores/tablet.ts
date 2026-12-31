@@ -115,6 +115,7 @@ export interface NativeTabletEventV3 {
   tilt_y_deg: number;
   rotation_deg: number;
   host_time_us: number;
+  driver_time_us?: number | null;
   device_time_us?: number | null;
   debug_coords?: NativeTabletDebugCoordsV3 | null;
 }
@@ -288,6 +289,7 @@ function createSyntheticNativeUpPoint(point: TabletInputPoint): TabletInputPoint
     pressure: 0,
     host_time_us: nextHostTimeUs,
     device_time_us: nextDeviceTimeUs,
+    driver_time_us: null,
     timestamp_ms: nextTimestampMs,
   };
 }

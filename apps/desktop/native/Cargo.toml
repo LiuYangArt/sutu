@@ -5,7 +5,11 @@ version = "0.1.0"
 publish = false
 
 [lib]
-crate-type = ["staticlib"]
+crate-type = ["staticlib","cdylib"]
 
 [dependencies]
 sutu-input = { path = "../../../crates/sutu-input" }
+
+[target.'cfg(windows)'.dependencies]
+napi = { version = "2", default-features = false, features = ["napi6", "dyn-symbols"] }
+napi-derive = "2"

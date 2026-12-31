@@ -17,7 +17,7 @@ it('keeps file and session operations out of the isolated desktop input host', (
   expect(getRuntimeCapabilities('tauri').sessionHeartbeat).toBe(true);
   expect(getRuntimeCapabilities('web').tablet).toBe(false);
 });
-const down = [1, 7, 3, 1, 50, 60, 0.25, 12, -4, 33, 11, 10];
+const down = [1, 7, 3, 1, 50, 60, 0.25, 12, -4, 33, 11, 10, 9];
 it('rejects malformed packets without partially publishing', () => {
   for (const row of [
     [],

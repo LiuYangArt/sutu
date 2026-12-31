@@ -57,7 +57,7 @@ static napi_value start(napi_env env, napi_callback_info info) {
 }
 static napi_value readBatch(napi_env env,napi_callback_info info) {
     MAIN()
-    double batch[32*12];
+    double batch[32*13];
     int n=read_input(batch);
     napi_value result,buffer;
     if(n<0) { CHECK(napi_get_null(env,&result)) return result; }
@@ -82,13 +82,19 @@ static napi_value stop(napi_env env,napi_callback_info info) {
     }
     return reset(env,info);
 }
+static napi_value clockSample(napi_env env,napi_callback_info info) {
+    napi_value result;
+    CHECK(napi_create_double(env,(double)(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)/1000),&result))
+    return result;
+}
 NAPI_MODULE_INIT() {
     napi_property_descriptor methods[]={
+        {"clock",NULL,clockSample,NULL,NULL,NULL,napi_default,NULL},
         {"start",NULL,start,NULL,NULL,NULL,napi_default,NULL},
         {"read",NULL,readBatch,NULL,NULL,NULL,napi_default,NULL},
         {"reset",NULL,reset,NULL,NULL,NULL,napi_default,NULL},
         {"stop",NULL,stop,NULL,NULL,NULL,napi_default,NULL}
     };
-    CHECK(napi_define_properties(env,exports,4,methods))
+    CHECK(napi_define_properties(env,exports,5,methods))
     return exports;
 }

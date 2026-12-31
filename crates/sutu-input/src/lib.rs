@@ -18,3 +18,21 @@ pub struct TabletV3Diagnostics {
     pub pressure_clamp_count: u64,
     pub pressure_total_count: u64,
 }
+pub mod backend;
+pub mod clock;
+pub mod coordinate_mapper;
+pub mod phase_machine;
+pub mod timebase;
+pub mod wintab_backend;
+
+pub mod packet_stream;
+#[cfg(windows)]
+pub mod wintab_adapter;
+
+pub fn current_time_us() -> u64 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_micros() as u64)
+        .unwrap_or(0)
+}

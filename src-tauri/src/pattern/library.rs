@@ -411,7 +411,7 @@ impl PatternLibrary {
 
 /// Get the library directory path
 fn get_library_dir() -> PathBuf {
-    dirs::data_dir()
+    crate::app_meta::data_root()
         .unwrap_or_else(|| PathBuf::from("."))
         .join(APP_CONFIG_DIR_NAME)
         .join("patterns")

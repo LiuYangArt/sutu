@@ -161,6 +161,7 @@ impl WinTabAdapter {
             ),
             host_time_us,
             device_time_us: Some((packet.pkTime as u64).saturating_mul(1000)),
+            driver_time_us: crate::clock::packet_ticks_us(packet.pkTime),
             debug_coords: None,
         })
     }

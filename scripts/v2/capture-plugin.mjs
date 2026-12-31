@@ -8,12 +8,48 @@ export function capturePlugin(profile, runtime, synthetic = false) {
   const head = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
   return {
     name: 'v2-manual-capture',
+    enforce: 'pre',
+    transform(code, id) {
+      // The workload clock owns idle ticks. Do not race a second web timer.
+      if (id.endsWith('/src/App.tsx')) {
+        const marker = "const saved = await runAutoSaveTick('idle');";
+        if (!code.includes(marker)) throw Error('Missing idle timer');
+        return code.replace(marker, 'if(window.__v2Run)return;' + marker);
+      }
+      if (id.endsWith('/stores/file.ts')) {
+        const marker = 'await prepareCanvasSnapshot();';
+        if (!code.includes(marker)) throw Error('Missing web snapshot marker');
+        return code.replace(marker, marker + 'window.__v2Run?.snapshotReady?.();');
+      }
+      if (id.endsWith('/stores/desktopWorkspacePersistence.ts')) {
+        const marker = 'const result = await invoke<WorkspaceCheckpointSaveResult>(';
+        if (!code.includes(marker)) throw Error('Missing workspace marker');
+        return code.replace(marker, 'window.__v2Run?.checkpointReady?.();' + marker);
+      }
+      if (id.endsWith('/gpuCanvasRendererDisplayPass.ts')) {
+        const submit = 'ctx.device.queue.submit([encoder.finish()]);';
+        if (!code.includes(submit)) throw Error('Missing display submit');
+        return code.replace(submit, submit + 'window.__v2Run?.submit();');
+      }
+      if (/brushRenderer\/(processPoint|finalizeStroke)\.ts$/.test(id)) {
+        const marker = 'const sessionOwner =';
+        if (id.endsWith('processPoint.ts') && !code.includes(marker))
+          throw Error('Missing input marker');
+        return code
+          .replaceAll('Math.random', '(window.__v2Run?.random ?? Math.random)')
+          .replace(
+            marker,
+            'window.__v2Run?.point(normalizedSource,normalizedPhase,rawDeviceTimeUs,rawHostTimeUs);' +
+              marker
+          );
+      }
+    },
     transformIndexHtml() {
       return [
         {
           tag: 'script',
           attrs: { type: 'module' },
-          children: `import {arm} from '/scripts/v2/record-ingress.mjs';arm('${runtime}','${endpoint}');`,
+          children: `import {arm} from '/scripts/v2/record-ingress.mjs';arm('${runtime}','${endpoint}',${synthetic});`,
         },
       ];
     },

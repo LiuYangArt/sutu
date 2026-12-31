@@ -8,7 +8,7 @@ use std::collections::VecDeque;
 use std::sync::{Condvar, Mutex};
 use std::time::Duration;
 
-pub use super::krita_v3::types::{
+pub use crate::types::{
     InputPhaseV3 as InputPhase, InputSourceV3 as InputSource, NativeTabletEventV3,
 };
 
@@ -40,6 +40,8 @@ pub enum TabletStatus {
 
 /// Events emitted by the tablet backend (V3 payloads).
 #[derive(Debug, Clone, Serialize, Deserialize)]
+// Keep hot-path samples inline without allocating a Box for each event.
+#[allow(clippy::large_enum_variant)]
 pub enum TabletEventV3 {
     /// Input point received
     Input(NativeTabletEventV3),
@@ -65,7 +67,7 @@ pub struct InputQueueMetrics {
     pub latency_last_us: u64,
 }
 
-pub use sutu_input::TabletV3Diagnostics;
+pub use crate::TabletV3Diagnostics;
 
 const LATENCY_HISTORY_LIMIT: usize = 1024;
 const LOSSLESS_WAIT_SLICE_MS: u64 = 10;
@@ -371,6 +373,7 @@ mod tests {
             rotation_deg: 0.0,
             host_time_us,
             device_time_us: Some(host_time_us),
+            driver_time_us: None,
             debug_coords: None,
         }
     }

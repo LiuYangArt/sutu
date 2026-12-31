@@ -1,3 +1,4 @@
+import { assemble, requirePhysical } from './evidence.mjs';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { summarize } from './pen-baseline.mjs';
@@ -52,6 +53,9 @@ export function joinPresent({ environment, counters, calibration, inputs, frames
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const data = JSON.parse(readFileSync(process.argv[2], 'utf8'));
-  console.log(JSON.stringify(joinPresent(data), null, 2));
+  const read = (file) => JSON.parse(readFileSync(file, 'utf8'));
+  const data = assemble(read(process.argv[2]), read(process.argv[3]));
+  const result = { ...joinPresent(data), synthetic: false };
+  requirePhysical(result);
+  console.log(JSON.stringify(result, null, 2));
 }
