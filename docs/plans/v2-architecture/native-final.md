@@ -34,3 +34,21 @@ R25 以 `7e3ca9ac` 为基线。仅验证独立窗口中的原生生产者与消�
 ## 继续条件
 
 当前最小依赖是一个能返回非零真实回执的 Mac 图形环境，以及实际应用最终纹理和输入标记可审计交接的工程路径。先证明同一内容在两个宿主的最终表面可追踪，且丢失、遮挡及旧代次均可判拒。双端固定负载一致、采集预演可复现后才有用户实笔价值。改用原生交换链必须重建双宿主基线。R24 的两像素差异和原先的性能与可靠性门槛仍在。
+
+## R26 · Electron 离屏 WebGPU 到 Metal
+
+**可交接，未获得实际显示证据。** 使用现有 Electron 45.8.2、Chromium 156.0.8078.159、Node 头文件和 macOS SDK。库版本与源码对应。没有安装依赖、修改已安装应用或把这个诊断入口接入 Sutu。该路径只能用于支持离屏共享纹理的 Electron 测试窗口。
+
+- [Electron 45.8.2 的对象合同](https://github.com/electron/electron/blob/v45.8.2/docs/api/structures/offscreen-shared-texture.md) 给出捕获时间、可能有间隔的计数、格式和资源句柄。[OSR 源码](https://github.com/electron/electron/blob/v45.8.2/shell/browser/osr/osr_video_consumer.cc#L129-L180) 在 Apple 平台克隆资源并用 IOSurfaceRef 填充共享句柄。引用由释放对象保留。frameCount 和 timestamp 均不能说明首次显示了哪次输入。
+- 在 Mac 仓库根目录执行 `sh scripts/v2/swapchain/osr/run.sh`。构建独立 N-API 模块并启动隔离 profile。只打开本地 marker.html，渲染进程启用沙箱，不开放 Node、文件选择或原生桥 IPC。只有主进程将 paint 事件的受信句柄原样传入原生模块。指针属于当前进程，不能从文件、网络或页面解析，也不能发给另一个进程使用。
+- 自制 WebGPU 片元着色器将 8 位输入序号、8 位内容版本和逐位反码编码为 32 条黑白带。仅一项请求在途。原生代码检查纹理格式和尺寸，从 IOSurface 创建 Metal 视图，拷贝到真实 CAMetalDrawable，再从目标读回整行并核对反码和期望值。真实负例将序号 41 的版本 90 交给等待版本 91 的消费者，drawable 0 因不符未调用 present。随后三帧 41/91、42/92、43/93 均匹配。标记是测试内容本身，不代表旧引擎画笔、8K 合成或笔迹的首次可见性。
+- 没有得到浏览器生产端的显式 MTLSharedEvent 或同步值。接收边界是 OSR paint 对已捕获帧的租用。原生读取仅在租约内进行，Metal 命令完成和标记通过后才请求显示。主线程诊断性 waitUntilCompleted 保证 GPU 消费结束后再由 finally 调用 texture.release()。5 次 paint 均已释放，包括初始空帧和错误版本。实际交付不能照搬阻塞等待，需要有界异步归还、资源代次和可验证的生产者就绪协议。
+- 源 IOSurface 映射没有显式 CPU 整帧中转。每个被检查的 256 × 128 BGRA8 纹理做一次 131072 字节 GPU 拷贝、一次 1024 字节诊断行回读。Chromium 内部合成或复制开销未知。不能称全链路零拷贝。以下毫秒值只来自一次三帧隔离实验。JS 请求至 paint 包含跨进程调用与调度，原生导入至等待结束包含 drawable 获取和命令编码。各自用同一时钟求差，列间存在重叠，不做相加或性能外推。
+
+| 输入/版本 | drawableID | 请求到 paint | paint 到 release | 原生导入至等待结束 | GPU 命令区间 | presentedTime |
+| --- | --- | --- | --- | --- | --- | --- |
+| 41/91 | 1 | 4.745 | 1.361 | 1.096 | 0.0102 | 0 |
+| 42/92 | 2 | 9.168 | 1.727 | 1.563 | 0.0101 | 0 |
+| 43/93 | 3 | 4.507 | 1.248 | 1.061 | 0.0114 | 0 |
+
+主进程独立窗口收到三次 addPresentedHandler，均为零时间。离线检查用 `node scripts/v2/swapchain/osr/review.mjs artifacts/v2/osr-C9B1nl/report.json`。退出码 4 表示没有取得全部显示证据。禁止将此结果导入正式呈现账本。没有发现可以向 WKWebView 同等索取纹理的公开接口。缺少实际显示回执、原画布身份映射和对照宿主方案时，到此停止该路径实验。

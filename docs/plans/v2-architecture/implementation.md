@@ -465,6 +465,12 @@ R24 的 v2.log 对应 `pnpm verify:v2` 485 项通过，strict.log 对应 `pnpm v
 - 三帧分别为合成输入 41、42、43，内容版本 91、92、93，drawableID 0、1、2。共享事件值和目标像素均匹配。每帧一次 61440 字节 GPU 拷贝和一次单像素诊断。回执均为零，退出码 4，handoff=true、allDisplayed=false、webGpuContent=false、hardwareApproval=false。没有生成 WebView ledger。
 - `artifacts/v2/macos/round25/` 中 probe.log、probe.exit 保存原型输出，v2.log 对应 `pnpm verify:v2` 503 项通过，strict.log 对应 `pnpm verify:strict` 2526 项通过、2 跳过、8 待办，126 条 ESLint 警告，Mac Clippy 通过。解析器 18 项测试包含人为构造的成功回执和过期、丢帧、预测、错配负例。真实窗口没有获得正时间。Windows 未编译运行。后续依赖和退出条件见 [原生交换链评审](native-final.md)。
 
+#### R26 · Electron 离屏共享纹理
+
+在 Mac 仓库根目录执行 `sh scripts/v2/swapchain/osr/run.sh`。现有 Electron 的真实 WebGPU 输出经 IOSurface 导入独立 Metal 窗口。原始记录位于 `artifacts/v2/osr-C9B1nl/` 的 events.jsonl、report.json 和 summary.json。版本拒绝、复制开销和各帧时序见 [原生评审](native-final.md)。三帧的实际显示均未确认，在线和离线检查都返回 4。未接入正式显示账本。
+
+`artifacts/v2/macos/round26/` 中 final.log 和 final.exit 为原型结果，review.json 与 summary.json 一致。v2.log 对应 `pnpm verify:v2` 517 项通过，strict.log 对应 `pnpm verify:strict` 2540 项通过、2 跳过、8 待办，ESLint 126 条警告、Mac Clippy 通过。14 项 OSR 解析器测试的正时间为内存夹具，不计入实测。
+
 #### 后续交付顺序与完成定义
 
 按独立可验收的用户流程推进。已通过的入口转为固定回归。只有涉及输入、窗口、显示或性能路径时才重跑双宿主负载。
