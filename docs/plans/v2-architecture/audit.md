@@ -1,6 +1,6 @@
 # Sutu v2 架构审计与集中验收
 
-审计基线为本地分支 `v2/architecture-refactor` 的第十六轮，起点 `2025ed50`。本文与 [实施记录](implementation.md) 配套。主架构是候选目标，SDK 是草案。每行的「已实现」只覆盖该行描述的范围。证据缩写 Rn 指 `/Users/apple/CodeProjects/sutu/artifacts/v2/macos/round<n>/`，旧轮次保留当时的构建和结果。命令均从仓库根目录运行。没有实际证据的条目不计通过。
+审计基线为本地分支 `v2/architecture-refactor` 的第十七轮，起点 `15f1c0a5`。本文与 [实施记录](implementation.md) 配套。主架构是候选目标，SDK 是草案。每行的「已实现」只覆盖该行描述的范围。证据缩写 Rn 指 `/Users/apple/CodeProjects/sutu/artifacts/v2/macos/round<n>/`，旧轮次保留当时的构建和结果。命令均从仓库根目录运行。没有实际证据的条目不计通过。
 
 **结论**　保留 Tauri。正式迁移还缺内容帧到实际显示的可审计关联、两平台实笔对照和分平台像素容差。软件层也仍有独立交付，不能把剩余工作归结为手感验收。
 
@@ -36,15 +36,15 @@
 | 图层创建、更新、删除、合并、置入、选区、笔画、调整 | 部分 | `stackTransaction.ts`、`mergeTransaction.ts`、`strokeWrite.ts`、`surfaceTransaction.ts`、`placeImage.ts`、`fillLayer.ts`、`src/document/layerProperties.ts`。R10 stack-final.log、R13 edits.log、R15 patch-layer-host.log。曲线是已有调色提交入口。SDK levels、HSL、色彩平衡、破坏性 LUT 和外部确定性 stroke.draw 尚未实现 |
 | 单写者、版本、准备和失败回滚 | 部分 | `src/document/transactions.ts`、`historyTraversal.ts`、`transformHistory.ts`、`clearSelectionRuntime.ts`。R15 mixed2.log、strict-final.log。多步跳转按身份逆向补偿，遇冲突冻结。补偿保留单步版本递增，不等于整批离屏 COW 一次发布。R16 的 `dispatchLayerBatch` 已对透明度和混合模式跨层一次发布、单条历史。见 rebuild-final.log。仍缺像素和结构混批的离屏预算控制 |
 | 日志、检查点和设备失效 | 部分 | `src/document/{layerRecovery,checkpointRetry,clearHistoryRecovery}.ts`、`src-tauri/src/workspace/{sqlite_adapter,layer_recovery,recovery_tiles,pixel_recovery}.rs`。R15 rust2.log、patch-layer-host.log。持久化绝对区域、超预算检查点与小图清空一步撤销。R16 的 `src/components/DeviceRecovery.tsx` 和 `src/stores/deviceRecovery.ts` 在确认后重挂画布，按绑定检查点恢复，损坏日志回退有提示。rust-final.log、rebuild-final.log 验证主动销毁后的设备重建、恢复像素和再次写入。没有绑定恢复点时拒绝替换。真实驱动故障未测 |
-| spec、inspect、目标校验和权限 | 部分 | `packages/contracts/access.ts`、`src/document/localApi.ts`、`scripts/v2/patch-stdio.mjs`。R6 api-final.log、R15 strict-final.log。仅隔离 MCP 工具清单，inspect 为闲置时子集，contentBounds 为空，未提供完整动态 schema、笔刷和插件目录、忙碌时已提交只读镜像 |
-| snapshot、commit_image、资源租约及 Skysphere | 部分 | `packages/contracts/snapshot.ts`、`src/document/{patch,patchApproval,localApi}.ts`、`src/components/LayerPanel/PatchDialog.tsx`、`src/components/Canvas/canvasUi/skysphereProjection.ts`。R8 patch-final.log、R15 patch-layer-host.log。局部图层和 R8 蒙版、替换及新图层、陈旧目标拒绝；缺完整合成瓦片池、跨会话固定资产、额外羽化及所有快捷置入方式。全景拒绝普通矩形回贴 |
+| spec、inspect、目标校验和权限 | 部分 | `packages/contracts/access.ts`、`src/document/localApi.ts`、`scripts/v2/patch-stdio.mjs`。R17 patch-jobs.log、patch-layer-jobs.log。按授权返回能力、单位、租约和限制。已提交镜像覆盖观察到的版本与本会话已租用的像素。新置入图层记录内容边界，其他无索引图层返回未知。仍缺完整动态 schema、笔刷和插件目录 |
+| snapshot、commit_image、资源租约及 Skysphere | 部分 | `packages/contracts/snapshot.ts`、`src/document/{patch,patchApproval,localApi}.ts`、`src/components/LayerPanel/PatchDialog.tsx`、`src/components/Canvas/canvasUi/skysphereProjection.ts`。R17 patch-ui-jobs.log、patch-layer-jobs.log。选区矩形内的可见图层合成只读，活动图层与 R8 蒙版可单次授权替换或新建图层，陈旧目标拒绝。缺完整合成瓦片池、跨会话固定资产、额外羽化及所有快捷置入方式。全景拒绝普通矩形回贴 |
 | Live CLI、授权通道、Headless 和 exec | 未做 | 现有 `scripts/v2/patch-stdio.mjs` 仅隔离 fixture。未开放生产管道或网络。需当前用户 ACL 或私有 socket、令牌、请求超时、显式授权及会话锁；隐藏 Electron GPU 运行与可见应用互斥写入另验 |
 
 ## 主架构第四、五节与 SDK 示例
 
 | 要求 | 级别 | 代码、证据与差距 |
 | --- | --- | --- |
-| 信任、能力、撤权、生命周期 | 部分 | `src/document/trustedTools.ts`、`packages/contracts/access.ts`、`src/document/patchApproval.ts`。R15 strict-final.log。仅编译内置工具，懒加载与代次撤权；无外部代码加载或安全沙箱。通用 manifest、暴露二次授权、AbortSignal、Worker 重启与资源清理未齐 |
+| 信任、能力、撤权、生命周期 | 部分 | `src/document/trustedTools.ts`、`packages/contracts/access.ts`、`src/document/patchApproval.ts`。R17 jobs.log、patch-ui-jobs.log。固定内置清单、按需加载、分离读和确认写、合成只读、按代次撤权、超时和退出中止、回收监听及租约。审计仅驻内存。无外部代码加载或安全沙箱。通用清单、Worker 重启和扩展面板生命周期未齐 |
 | SDK 生成、面板、命令、事件、存储、只读叠层、Worker 资产 | 部分 | `scripts/v2/sdk.test.mjs` 编译三段示例，`packages/contracts/` 维护部分可执行契约。R15 v2-final.log。缺统一代码生成、入门模板、注册和卸载 API、跨窗口可序列化同步、单例 Import Map、错误边界与热重载压力测试 |
 | UI 原语与样式约束 | 部分 | `src/components/{OpacityRange,BlendModeOptions}.tsx`、`scripts/v2/boundaries.mjs`。R15 v2-final.log。未完成独立 ui-kit、主题 tokens、布局及弹层、绘画原语、SchemaPanel、沙盒和跨包依赖图。现有检查只覆盖规则定义的范围 |
 | 包结构和官方轻插件 | 未做 | 根 Cargo 工作区及部分 contracts 已有。尚缺完整 engine、ui-core、plugin-sdk、mcp-cli、storage 和 native-node 拆包，AI、快捷导出和 ArtBoard 未作为通用插件分发。自定义 WGSL 与陌生代码隔离不属首版 |
@@ -60,8 +60,8 @@
 
 ## 下一批独立交付的完成条件
 
-1. **事务和恢复**。继续收敛尚能绕过仲裁的直接 store 写。自动填充与选区、像素与结构混批需要共享离屏预算及失败销毁，不能靠多步撤销伪装为原子提交。补活动交互时的独立只读镜像、无恢复点时保全可读 CPU 内容、重建过程中再次丢失设备及重试耗尽后的退出测试。无需引入无限历史。
-2. **控制面和 SDK**。先从共享契约生成带边界的 spec 与检查结果，维护增量内容边界，完成局部合成读回和批处理失败原子性。用隔离客户端验证身份、撤权、取消、超时、作废代次和拒绝跨文档写入。SDK 再验 manifest、简单表单、面板卸载和资源释放。不开放未授权的真实文档通道。
+1. **事务和恢复**。继续收敛尚能绕过仲裁的直接 store 写。自动填充与选区、像素与结构混批需要共享离屏预算及失败销毁，不能靠多步撤销伪装为原子提交。补未预取区域的已提交镜像、无恢复点时保全可读 CPU 内容、重建过程中再次丢失设备及重试耗尽后的退出测试。无需引入无限历史。
+2. **控制面和 SDK**。内置 PNG 与选区合成垂直路径已覆盖。下一步需要所有像素写路径的增量边界、可恢复游标与独立客户端身份和取消协议、通用受信任清单及面板资源释放。未开放真实文档的外部通道。UI 和色彩可以独立推进。
 3. **独立产品工作**。UI 原语按实际调用方迁移，需沙盒、键盘、拖拽和视觉回归。ICC 和精度由标准样本验证。ArtBoard 先在仓库内完成几何历史与旧格式样本，再按独立授权对接。不要把上述工作并入原生输入基准或默认切换。
 4. **实机前的软件依赖**。平台跟踪导出器须证明每帧首次包含目标输入，并提供可独立核验的显示身份链。若宿主公共 API 无法证明，停止在未测，不安排无效实笔跑分。需要 Windows 构建环境的工作也不能由 Mac 静态检查代替。
 

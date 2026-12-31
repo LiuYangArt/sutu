@@ -294,6 +294,22 @@ Mac 原目录 `/Users/apple/CodeProjects/sutu`，下表日志相对 `artifacts/v
 
 本轮没有测试真实驱动异常、断电、物理笔压、Present 或 Windows。未验证设备重新申请失败后的 CPU 绘制质量。尚未提供忙态只读镜像或任意像素、结构操作混批。下一阶段先交付控制面和可信宿主，其他缺口按 [审计](audit.md) 分开验收。
 
+#### R17 受控读取与内置任务生命周期
+
+基线 `15f1c0a5`。证据目录为 `/Users/apple/CodeProjects/sutu/artifacts/v2/macos/round17/`。本轮只用临时生成的文档和本地进程管道。
+
+- `src/document/localApi.ts` 以 `api.spec` 返回当前代次获准的能力和单位。`document.inspect` 返回图层、选区与显式目标。`committedMirror.ts` 保存可独立复制的已提交元数据。交互期间仅当文档、设备和版本仍匹配时提供缓存。`asset.committed` 只复制已取得的图像或蒙版，不能在笔画中触发新读回。没有可用镜像时返回 BUSY。恢复和退出时拒读。
+- `document.events` 按会话序号返回最多 64 条观察到的变化，包括图层身份、顺序变化和选区版本。游标过旧要求 RESYNC_REQUIRED，使用 inspect 重新取得游标。连续提交可能合并观察，事件不能用作恢复日志。`contentBounds.ts` 只索引新置入图层的实际非透明区域，后续未索引像素写入使其失效。未知与已知空图层分开返回。
+- `gpuCanvasRendererReadback.ts` 按选区矩形裁切相交瓦片，只分配区域输出，逐片复查授权。CPU 使用已有合成画布，缺失时拒绝。合成结果是矩形内容，蒙版独立提供。合成授权不能用于写入。活动层置入沿用 R8 蒙版、单次写入及单步历史。
+- `PatchDialog.tsx` 在图层面板打开，未同意前不授予读取。拒绝、撤回、只读合成和预览后确认写入分别记录任务、代次、文档和版本。审计保留最近 128 条内存事件。`trustedTools.ts` 仅加载编译内置 PNG 模块。模块加载、解码、读回和动作调用串行，每次最多 30 秒。撤权、退出和文档退役作废能力并发出 AbortSignal。已提交给浏览器的解码或 GPU 操作可能仍会完成，迟到结果不能继续发布。
+- 真实文档没有外部监听器或生产 MCP 通道。`node scripts/v2/patch-stdio.mjs` 只启动隔离夹具，默认只读，显式 `--allow-fixture-write` 才提供 place。生产授权入口仅内置图层面板。本轮未安装插件，未验证不可信代码隔离、跨进程生产授权、任意像素和结构混批或无检查点 CPU 救援。
+
+| 复现方式 | 证据 |
+| --- | --- |
+| `pnpm v2:patch:build` 后串行 `node scripts/v2/patch-ui-test.mjs`、`node scripts/v2/patch-test.mjs`、`node scripts/v2/patch-layer-test.mjs` | build-jobs.log、patch-ui-jobs.log、patch-jobs.log、patch-layer-jobs.log。隔离 Tauri 实际点击、任务审计关联、MCP 握手与读写能力、64×32 合成像素、新层边界、撤销重做、原目录重启及 ORA。忙态采用笔画活动标志注入，未测实笔 |
+| `pnpm exec vitest run src/document/localApi.test.ts` | jobs.log。22 项覆盖代次、权限、过期、事件、超时、撤权、退出和迟到任务 |
+| `pnpm verify:v2`、`pnpm verify:strict`、`node scripts/v2/check-production.mjs` | v2-jobs.log 420 项通过。strict-jobs.log 2429 项通过，2 跳过，8 待办，126 条 ESLint 警告，Clippy 通过。bundle-jobs.log 24 个生产分块未检出旧画布符号 |
+
 #### 后续交付顺序与完成定义
 
 按独立可验收的用户流程推进。已通过的入口转为固定回归。只有涉及输入、窗口、显示或性能路径时才重跑双宿主负载。

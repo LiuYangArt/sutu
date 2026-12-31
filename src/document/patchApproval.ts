@@ -5,13 +5,20 @@ import { useDocumentStore } from '@/stores/document';
 import { useSelectionStore } from '@/stores/selection';
 
 const PIXELS = 1024 * 1024;
-const audit: { time: number; docId: string; layerId: string; revision: number; event: string }[] =
-  [];
+const audit: {
+  generation: number;
+  jobId: string;
+  time: number;
+  docId: string;
+  layerId: string;
+  revision: number;
+  event: string;
+}[] = [];
 export function approvalEvents() {
   return audit.map((row) => ({ ...row }));
 }
 
-async function decodePng(file: Blob) {
+async function decodePng(file: Blob, signal: AbortSignal) {
   if (!file.size || file.size > 8 * 1024 * 1024) throw Error('LIMIT');
   const header = new Uint8Array(await file.slice(0, 24).arrayBuffer());
   if (
@@ -19,6 +26,7 @@ async function decodePng(file: Blob) {
     ![137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82].every((v, i) => header[i] === v)
   )
     throw Error('INVALID_PNG');
+  signal.throwIfAborted();
   const view = new DataView(header.buffer);
   const width = view.getUint32(16),
     height = view.getUint32(20);
@@ -26,6 +34,7 @@ async function decodePng(file: Blob) {
     throw Error('LIMIT');
   const bitmap = await createImageBitmap(file);
   try {
+    signal.throwIfAborted();
     if (bitmap.width !== width || bitmap.height !== height) throw Error('INVALID_PNG');
     const canvas = document.createElement('canvas');
     canvas.width = width;
@@ -46,11 +55,18 @@ export function createApproval() {
     origin = documentTarget();
   const layer = doc.layers.find((l) => l.id === doc.activeLayerId);
   const layerId = layer?.id ?? '';
-  const host = trustedToolHost();
+  const jobId = crypto.randomUUID();
+  let generation = 0;
+  const host = trustedToolHost((event, n) => {
+    generation = n;
+    log(event);
+  });
   let phase: 'new' | 'reading' | 'preview' | 'writing' | 'closed' = 'new';
-  let release: (() => Promise<unknown>) | undefined;
+
   const log = (event: string) => {
     audit.push({
+      jobId,
+      generation,
       time: Date.now(),
       docId: origin.docId,
       revision: origin.expectedRevision,
@@ -61,17 +77,18 @@ export function createApproval() {
   };
   function revoke(reason = 'revoke') {
     if (phase === 'closed') return;
+    if (phase === 'new' && reason === 'revoke') log('deny');
     phase = 'closed';
-    const done = release?.();
-    release = undefined;
-    host.deactivate();
+
+    host.deactivate(reason === 'committed' ? 'completed' : 'REVOKED');
     log(reason);
-    void done?.catch((error) => console.warn('[Placement] Release after invalidation', error));
   }
   const valid = () => {
     const current = useDocumentStore.getState(),
       s = useSelectionStore.getState();
     return (
+      phase !== 'closed' &&
+      (phase === 'new' || host.active()) &&
       committedSnapshotCurrent(origin) &&
       current.activeLayerId === layerId &&
       current.layers === doc.layers &&
@@ -82,6 +99,39 @@ export function createApproval() {
       s.selectionMask === selection.selectionMask
     );
   };
+  async function composite() {
+    if (phase !== 'new' || !valid()) throw Error('STALE_SNAPSHOT');
+    const region = selection.bounds;
+    if (!selection.hasSelection || !region || region.width * region.height > PIXELS)
+      throw Error('LIMIT');
+    phase = 'reading';
+    const call = await host.activate('builtin.local-png', 1, true);
+    const view = await call({ op: 'document.inspect', version: 1 });
+    if (!('target' in view) || !valid()) throw Error('STALE_SNAPSHOT');
+    const snap = await call({
+      version: 1,
+      op: 'layer.snapshot',
+      scope: 'selection',
+      source: 'composite',
+      target: view.target,
+    });
+    if (!('image' in snap)) throw Error('UNKNOWN_ASSET');
+    const bytes = await call({
+      op: 'asset.read',
+      version: 1,
+      target: view.target,
+      snapshotId: snap.snapshotId,
+      assetId: snap.image.assetId,
+    });
+    if (!(bytes instanceof Uint8Array)) throw Error('UNKNOWN_ASSET');
+    const result = await host.run((signal) =>
+      decodePng(new Blob([bytes.slice()], { type: 'image/png' }), signal)
+    );
+    if (!valid() || performance.now() >= snap.expiresAt) throw Error('STALE_SNAPSHOT');
+    log('composite-ready');
+    phase = 'preview';
+    return { result, expiresAt: snap.expiresAt };
+  }
   async function preview(file: File, policy: 'fit' | 'cover', newLayer = false) {
     if (phase !== 'new' || !valid()) throw Error('STALE_SNAPSHOT');
     const region = selection.bounds;
@@ -100,7 +150,7 @@ export function createApproval() {
     phase = 'reading';
     const call = await host.activate('builtin.local-png', 1);
     log('read');
-    const result = await decodePng(file);
+    const result = await host.run((signal) => decodePng(file, signal));
     if (!valid()) throw Error('STALE_SNAPSHOT');
     const view = await call({ op: 'document.inspect', version: 1 });
     if (!('target' in view) || !valid()) throw Error('STALE_SNAPSHOT');
@@ -112,13 +162,15 @@ export function createApproval() {
     });
     if (!('image' in snap) || !snap.mask) throw Error('NO_SELECTION');
     const binding = { version: 1, snapshotId: snap.snapshotId, target: view.target };
-    release = () => call({ ...binding, op: 'snapshot.release' });
+
     const read = (assetId: string) => call({ ...binding, op: 'asset.read', assetId });
     const bytes = await read(snap.image.assetId),
       mask = await read(snap.mask.assetId);
     if (!(bytes instanceof Uint8Array) || !(mask instanceof Uint8Array))
       throw Error('UNKNOWN_ASSET');
-    const before = await decodePng(new Blob([bytes.slice()], { type: 'image/png' }));
+    const before = await host.run((signal) =>
+      decodePng(new Blob([bytes.slice()], { type: 'image/png' }), signal)
+    );
     const image = {
       width: result.width,
       height: result.height,
@@ -151,7 +203,7 @@ export function createApproval() {
           featherPolicy: 'reuse_mask',
           ...(newLayer ? { destination: 'new-layer' } : {}),
         });
-        release = undefined;
+
         revoke('committed');
       } finally {
         revoke('rejected');
@@ -160,6 +212,8 @@ export function createApproval() {
     return { before, after, apply, expiresAt: snap.expiresAt };
   }
   return {
+    job: () => ({ jobId, generation, phase, docId: origin.docId, layerId }),
+    composite,
     preview,
     revoke,
     valid,

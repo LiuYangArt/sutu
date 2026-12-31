@@ -295,24 +295,38 @@ export function useCanvasGpuDisplayAndExportHelpers({
 
   useEffect(
     () =>
-      registerRegionReader(async (layerId, region) => {
+      registerRegionReader(async (layerId, region, composite, checkpoint) => {
         const renderer = layerRendererRef.current;
         if (!renderer) throw Error('NO_RENDERER');
         await waitForCanvasEdits(layerRendererRef);
         if (renderer !== layerRendererRef.current) throw Error('STALE_SNAPSHOT');
         const gpu = gpuRendererRef.current;
         if (gpuDisplayActive && !gpu) throw Error('DEVICE_LOST');
-        const image =
-          gpuDisplayActive && gpu
-            ? await gpu.readbackLayerExport({ layerId, region })
-            : renderer.getLayerImageData(layerId, region);
+        checkpoint?.();
+        let image: ImageData | null | undefined;
+        if (gpuDisplayActive && gpu) {
+          image = composite
+            ? await gpu.readbackFlattenedExport({
+                region,
+                layers: getVisibleGpuRenderableLayers(),
+                checkpoint,
+              })
+            : await gpu.readbackLayerExport({ layerId, region });
+        } else if (composite) {
+          if (!renderer.hasAllocatedCompositeCanvas()) throw Error('COMPOSITE_UNAVAILABLE');
+          image = renderer
+            .composite(undefined, region)
+            .getContext('2d')
+            ?.getImageData(region.x, region.y, region.width, region.height);
+        } else image = renderer.getLayerImageData(layerId, region);
+        checkpoint?.();
         if (!image || image.width !== region.width || image.height !== region.height)
           throw Error('INVALID_REGION');
         const bytes = await encodeImageDataToPngBytes(image);
         if (!bytes) throw Error('ENCODE_FAILED');
         return bytes;
       }),
-    [layerRendererRef, gpuDisplayActive, gpuRendererRef]
+    [layerRendererRef, gpuDisplayActive, gpuRendererRef, getVisibleGpuRenderableLayers]
   );
 
   const exportGpuLayerImageData = useCallback(

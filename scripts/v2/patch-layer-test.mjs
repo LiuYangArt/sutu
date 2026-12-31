@@ -20,6 +20,15 @@ try {
   assert.deepEqual(placed.layerIds, [...base.layerIds, placed.activeId]);
   assert.deepEqual(placed.pixels.slice(1, 4), expected);
   assert.notEqual(placed.checkpoint, base.checkpoint);
+  const mirror = await host.call('mirror');
+  console.log('COMMITTED MIRROR', mirror);
+  assert.equal(mirror.state, 'stroke');
+  assert.equal(mirror.layer.boundsKnown, true);
+  assert.deepEqual(mirror.layer.contentBounds, { x: 41, y: 73, width: 64, height: 32 });
+  assert.deepEqual(mirror.pixels.slice(0, 4), [20, 100, 200, 255]);
+  assert.deepEqual(mirror.pixels.slice(8), [255, 0, 0, 255]);
+  assert.equal(mirror.pixels[7], 255);
+  assert.ok(mirror.pixels[4] > 20 && mirror.pixels[4] < 255);
   const undo = await check({ direction: 'undo' });
   assert.deepEqual(undo.layerIds, base.layerIds);
   assert.equal(undo.activeId, base.activeId);

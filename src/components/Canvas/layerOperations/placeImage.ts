@@ -1,3 +1,4 @@
+import { recordNewLayer } from '@/document/contentBounds';
 import { uploadPlacement } from './placementTiles';
 import { guardCanvasMutation } from '@/stores/canvasMutationGuard';
 import { requestRecoveryCheckpoint, beginPixelEdit } from '@/document/layerRecovery';
@@ -80,6 +81,7 @@ function publishNewLayer(
   });
   if (!ok) return false;
   uploadPlacement(id, region, runtime, true);
+  recordNewLayer(id, region, pixels);
   requestRecoveryCheckpoint();
   runtime.updateThumbnail(id);
   runtime.compositeAndRender();

@@ -272,6 +272,8 @@
     "patch.layerHint": "The right preview shows the new layer alone. Apply the selection mask once and preserve the original layer. Access expires after 30 seconds.",
     "patch.before": "Current layer",
     "patch.after": "Preview",
+    "patch.composite": "Read visible layers in this selection once",
+    "patch.compositeLabel": "Composite · read only",
     "patch.scope": "Allow the local placement tool to read this selection once. Choose a local PNG up to 8 MiB. Both images must be at most 1,048,576 pixels. Nothing is uploaded.",
     "patch.png": "Local PNG",
     "patch.fit": "Fit inside selection instead of cropping to cover",

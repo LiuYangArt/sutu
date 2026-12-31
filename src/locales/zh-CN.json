@@ -272,6 +272,8 @@
     "patch.layerHint": "右侧仅预览新图层。保留原图层，按选区蒙版一次置入。授权 30 秒后失效。",
     "patch.before": "当前图层",
     "patch.after": "置入预览",
+    "patch.composite": "允许一次读取选区内所有可见图层",
+    "patch.compositeLabel": "合成预览 · 只读",
     "patch.scope": "允许本地置入工具读取一次当前图层的选区。请选择不超过 8 MiB 的本地 PNG。选区和图片均限 1,048,576 像素。不会上传图片。",
     "patch.png": "本地 PNG",
     "patch.fit": "完整放入选区，保留未覆盖部分（默认居中裁剪）",

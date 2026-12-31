@@ -21,7 +21,12 @@ export function placeImage(p: Placement) {
   return handler?.(p) ?? Promise.resolve(false);
 }
 
-type RegionReader = (id: string, region: Rect) => Promise<Uint8Array>;
+type RegionReader = (
+  id: string,
+  region: Rect,
+  composite?: boolean,
+  checkpoint?: () => void
+) => Promise<Uint8Array>;
 let reader: RegionReader | undefined;
 export function registerRegionReader(next: RegionReader) {
   reader = next;
@@ -29,10 +34,15 @@ export function registerRegionReader(next: RegionReader) {
     if (reader === next) reader = undefined;
   };
 }
-export async function readRegion(id: string, region: Rect) {
+export async function readRegion(
+  id: string,
+  region: Rect,
+  composite = false,
+  checkpoint?: () => void
+) {
   const active = reader;
   if (!active) throw Error('NO_RENDERER');
-  const bytes = await active(id, region);
+  const bytes = await active(id, region, composite, checkpoint);
   if (active !== reader) throw Error('STALE_SNAPSHOT');
   return bytes;
 }

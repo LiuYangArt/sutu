@@ -3,6 +3,7 @@ export type Grant = 'canvas:read' | 'canvas:write';
 export type Capability =
   | 'document.inspect'
   | 'layer.snapshot'
+  | 'composite.snapshot'
   | 'selection.clear'
   | 'image.stage'
   | 'image.commit';

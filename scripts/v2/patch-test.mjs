@@ -36,9 +36,22 @@ async function client(write) {
     await request('notifications/initialized', {}, true);
     assert.deepEqual(
       (await request('tools/list')).result.tools.map((t) => t.name),
-      write ? ['inspect', 'snapshot', 'place'] : ['inspect', 'snapshot']
+      ['spec', 'events', 'composite', 'release', 'inspect', 'snapshot', ...(write ? ['place'] : [])]
     );
+    const spec = value(await call('spec'));
+    assert.equal(spec.enabled.includes('image.commit'), write);
+    assert.equal(spec.limits.leaseMs, 30000);
+    assert.equal(!!spec.placement, write);
     const before = value(await call('inspect'));
+    assert.equal((await call('events', { after: -1 })).error.code, -32602);
+    assert.deepEqual(value(await call('events', { after: before.sequence })).events, []);
+    const composite = value(await call('composite'));
+    assert.equal(composite.view.source, 'composite');
+    assert.equal(Buffer.from(composite.png, 'base64').readUInt32BE(16), 64);
+    assert.equal(
+      value(await call('release', { snapshotId: composite.view.snapshotId })).released,
+      true
+    );
     const { view, png, mask } = value(await call('snapshot'));
     assert.equal(before.docId, view.docId);
     assert.deepEqual(view.exportRect, { x: 41, y: 73, width: 64, height: 32 });
@@ -57,6 +70,9 @@ async function client(write) {
       );
       const placed = value(await call('place', args));
       assert.equal(placed.revision, before.revision + 1);
+      const delta = value(await call('events', { after: before.sequence }));
+      assert.equal(delta.events.at(-1).revision, placed.revision);
+      assert.ok(delta.events.at(-1).layerIds.includes(before.activeLayerId));
       assert.equal((await call('place', args)).result.content[0].text, 'STALE_SNAPSHOT');
     } else assert.equal((await call('place', args)).error.code, -32602);
     console.log({ write, protocol: init.result.protocolVersion, view });

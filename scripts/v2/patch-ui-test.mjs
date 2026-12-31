@@ -11,6 +11,10 @@ try {
   ]);
   const events = ui.events.map((row) => row.event);
   assert.equal(events.filter((e) => e === 'allow-once').length, 1);
+  assert.ok(events.includes('deny') && events.includes('composite-ready'));
+  const readOnly = ui.events.find((e) => e.event === 'allow-composite');
+  assert.ok(readOnly.generation > 0);
+  assert.ok(!ui.events.some((e) => e.jobId === readOnly.jobId && e.event === 'allow-once'));
   assert.ok(events.includes('revoke') && events.includes('committed'));
   const result = await host.call('verify');
   const undo = await host.call('verify', { direction: 'undo' });

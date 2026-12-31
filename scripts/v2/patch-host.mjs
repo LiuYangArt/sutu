@@ -105,13 +105,20 @@ async function start() {
     generation: 1,
     declared: ['canvas:read', 'canvas:write'],
     granted: write === true ? ['canvas:read', 'canvas:write'] : ['canvas:read'],
-    capabilities: ['document.inspect', 'layer.snapshot', 'image.stage', 'image.commit'],
+    capabilities: [
+      'composite.snapshot',
+      'document.inspect',
+      'layer.snapshot',
+      'image.stage',
+      'image.commit',
+    ],
   };
   const guard = () => {
     if (documentTarget().docId !== id || doc.getState().filePath) throw Error('STALE_FIXTURE');
     return principal;
   };
   const call = createLocalApi(guard);
+  call.watch();
   let current;
   const inspect = () => call({ op: 'document.inspect', version: 1 });
   async function run({ name, args }) {
@@ -171,10 +178,59 @@ async function start() {
       }
       return checkpoints;
     }
+    if (selfTest && name === 'mirror') {
+      const { notePaintStrokeActive, getPaintInputActivity } =
+        await import('/src/stores/canvasContentActivity.ts');
+      const { view, png } = await run({ name: 'composite', args: {} });
+      const bitmap = await createImageBitmap(
+        new Blob([Uint8Array.from(atob(png), (v) => v.charCodeAt(0))], { type: 'image/png' })
+      );
+      const ctx = document.createElement('canvas').getContext('2d');
+      ctx.drawImage(bitmap, 0, 0);
+      bitmap.close();
+      const pixels = [...ctx.getImageData(0, 0, 3, 1).data];
+      notePaintStrokeActive(true);
+      try {
+        const busy = await inspect();
+        const bytes = await call({
+          ...current,
+          op: 'asset.committed',
+          assetId: view.image.assetId,
+        });
+        if (
+          !busy.cached ||
+          busy.writeState !== 'stroke' ||
+          encode(bytes) !== png ||
+          !getPaintInputActivity().strokeActive
+        )
+          throw Error('BAD_MIRROR');
+        return {
+          pixels,
+          layer: busy.layers.find((l) => l.id === busy.activeLayerId),
+          state: busy.writeState,
+        };
+      } finally {
+        notePaintStrokeActive(false);
+      }
+    }
+    if (name === 'spec') return call({ version: 1, op: 'api.spec' });
     if (name === 'inspect') return inspect();
-    if (name === 'snapshot') {
+    if (name === 'events') return call({ version: 1, op: 'document.events', after: args.after });
+    if (name === 'release') {
+      if (!current || current.snapshotId !== args.snapshotId) throw Error('STALE_SNAPSHOT');
+      const released = await call({ ...current, op: 'snapshot.release' });
+      current = undefined;
+      return released;
+    }
+    if (name === 'snapshot' || name === 'composite') {
       const { target } = await inspect();
-      const view = await call({ op: 'layer.snapshot', target, scope: 'selection', version: 1 });
+      const view = await call({
+        op: 'layer.snapshot',
+        target,
+        scope: 'selection',
+        version: 1,
+        ...(name === 'composite' ? { source: 'composite' } : {}),
+      });
       current = { target, snapshotId: view.snapshotId, version: 1 };
       const read = async (assetId) => encode(await call({ ...current, op: 'asset.read', assetId }));
       return { view, png: await read(view.image.assetId), mask: await read(view.mask.assetId) };

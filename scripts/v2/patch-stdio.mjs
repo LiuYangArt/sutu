@@ -28,6 +28,15 @@ function tool(name, description, fields = {}) {
   };
 }
 const tools = [
+  tool('spec', 'Get the granted fixture capabilities and pixel contract limits'),
+  tool('events', 'Read observed committed document deltas after a cursor', {
+    after: { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+  }),
+  tool(
+    'composite',
+    'Read visible layers within the isolated selection, replacing the current lease'
+  ),
+  tool('release', 'Release the current snapshot', { snapshotId: properties.snapshotId }),
   tool('inspect', 'Inspect the isolated fixture only'),
   tool(
     'snapshot',
@@ -45,6 +54,14 @@ if (write)
 const object = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const valid = (name, args) => {
   if (!object(args)) return false;
+  if (name === 'events')
+    return Object.keys(args).length === 1 && Number.isSafeInteger(args.after) && args.after >= 0;
+  if (name === 'release')
+    return (
+      Object.keys(args).length === 1 &&
+      typeof args.snapshotId === 'string' &&
+      /^[0-9a-f-]{36}$/.test(args.snapshotId)
+    );
   if (name !== 'place') return !Object.keys(args).length;
   if (
     Object.keys(args).length !== 5 ||

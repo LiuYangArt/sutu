@@ -1,3 +1,5 @@
+import { committedMirror } from './committedMirror';
+import { layerExtent } from './contentBounds';
 import { readRegion, placeImage, type ResultImage } from './patch';
 import { authorize, type Authority } from '../../packages/contracts/access';
 import { checkPlacement, patchToSource } from '../../packages/contracts/snapshot';
@@ -8,7 +10,7 @@ import { hasFloatingSelectionSession } from '@/stores/floatingSelectionSession';
 import { getPaintInputActivity } from '@/stores/canvasContentActivity';
 import { getCanvasLayerPng } from '@/stores/fileCanvasExport';
 import { isAppExitBlockingInput } from '@/stores/appExit';
-import { documentTarget, documentReadBlocked } from './transactions';
+import { onDocumentCommit, documentTarget, documentReadBlocked } from './transactions';
 import { layerPreviewActive } from './layerRecovery';
 import { dispatchDocumentAction } from './actions';
 
@@ -68,7 +70,7 @@ function inspectState(ownWrite = false) {
         opacity: opacity / 100,
         blendMode,
         parentId: parent ?? null,
-        contentBounds: null,
+        ...layerExtent(id),
       })
     ),
     selectionRevision: selection.revision,
@@ -130,9 +132,31 @@ function maskFor({ selection: s, doc }: State) {
 
 // One active lease per adapter. RPC callers supply data only, never grant or validation callbacks.
 export function createLocalApi(authority: () => Authority, now = () => performance.now()) {
+  const mirror = committedMirror<State['view']>();
   const principal = authority();
+  let disposed = false;
+  let detach: (() => void) | undefined;
+  function watch() {
+    if (detach) return;
+    const origin = documentTarget();
+    detach = onDocumentCommit(() => {
+      if (documentTarget().docId !== origin.docId) {
+        detach?.();
+        detach = undefined;
+        mirror.reset();
+        return;
+      }
+      try {
+        check('document.inspect');
+        mirror.publish(inspectState().view);
+      } catch {
+        // No active snapshot refresh while a preview, traversal or stroke owns the canvas.
+      }
+    });
+  }
   const { pluginId, generation } = principal;
   function check(op: Parameters<typeof authorize>[1]) {
+    if (disposed) throw Error('REVOKED');
     const host = authority();
     if (host.pluginId !== pluginId || host.generation !== generation) throw Error('REVOKED');
     authorize(host, op);
@@ -142,7 +166,7 @@ export function createLocalApi(authority: () => Authority, now = () => performan
   let capturing = false;
   let expiry: ReturnType<typeof setTimeout> | undefined;
   let staged: { snapshotId: string; assetId: string; image: ResultImage } | undefined;
-  async function capture(state: State, local: boolean) {
+  async function capture(state: State, local: boolean, composite: boolean) {
     const { doc, selection, target, t } = state;
     if (!doc.layers.some((l) => l.id === target.layerId && l.type === 'raster'))
       throw Error('UNSUPPORTED_LAYER');
@@ -158,11 +182,15 @@ export function createLocalApi(authority: () => Authority, now = () => performan
     const region = local
       ? state.view.selectionBounds!
       : { x: 0, y: 0, width: doc.width, height: doc.height };
+    const checkpoint = () => {
+      check('layer.snapshot');
+      if (composite) check('composite.snapshot');
+      if (!unchanged(state, inspectState())) throw Error('STALE_SNAPSHOT');
+    };
     const png = local
-      ? { bytes: await readRegion(target.layerId, region) }
+      ? { bytes: await readRegion(target.layerId, region, composite, checkpoint) }
       : await getCanvasLayerPng(target.layerId, 'recovery');
-    check('layer.snapshot');
-    if (!unchanged(state, inspectState())) throw Error('STALE_SNAPSHOT');
+    checkpoint();
     if (!png?.bytes.length || png.bytes.length + (mask?.length ?? 0) > 64 * 1024 * 1024)
       throw Error('ASSET_UNAVAILABLE');
     const bytes = png.bytes.slice();
@@ -186,6 +214,7 @@ export function createLocalApi(authority: () => Authority, now = () => performan
     const metadata = {
       ...state.view,
       op: 'layer.snapshot' as const,
+      source: composite ? 'composite' : 'layer',
       ...lease,
       targetLayerId: target.layerId,
       image: { assetId, ...imageSize, mimeType: 'image/png', expiresAt: lease.expiresAt },
@@ -213,7 +242,15 @@ export function createLocalApi(authority: () => Authority, now = () => performan
     };
     return { state, lease, metadata, local, image: bytes, mask, maskId, assetId };
   }
-  return async function request(input: unknown) {
+  function view() {
+    try {
+      return mirror.publish(inspectState().view);
+    } catch (error) {
+      if (!(error instanceof Error) || error.message !== 'BUSY') throw error;
+      return mirror.read();
+    }
+  }
+  async function request(input: unknown) {
     const op = (input as { op?: unknown } | null)?.op;
     // A stale target cannot accept a write, but the caller can retrieve its own
     // result for a manual retry until release, supersession or lease expiry.
@@ -231,27 +268,80 @@ export function createLocalApi(authority: () => Authority, now = () => performan
         throw Error('UNKNOWN_ASSET');
       return staged.image.rgba.slice();
     }
+    if (op === 'api.spec') {
+      exact(input, ['op', 'version']);
+      if (input.version !== 1) throw Error('INVALID_REQUEST');
+      check('document.inspect');
+      const host = authority();
+      const enabled = host.capabilities.filter((capability) => {
+        try {
+          authorize(host, capability);
+          return true;
+        } catch {
+          return false;
+        }
+      });
+      return {
+        op: 'api.spec' as const,
+        schemaVersion: 1,
+        pluginId,
+        generation,
+        enabled: [...enabled],
+        units: { opacity: 'fraction', coordinates: 'documentPixels' },
+        limits: {
+          selectionPixels: 4194304,
+          layerPixels: 16777216,
+          leaseMs: 30000,
+          assetBytes: 67108864,
+          eventWindow: 64,
+        },
+        scopes: enabled.includes('composite.snapshot') ? ['layer', 'composite'] : ['layer'],
+        placement: enabled.includes('image.commit')
+          ? {
+              sizeMismatchPolicy: ['fit', 'cover', 'reject'],
+              featherPolicy: ['reuse_mask'],
+              destinations: ['replace', 'new-layer'],
+            }
+          : null,
+      };
+    }
+    if (op === 'document.events') {
+      exact(input, ['op', 'version', 'after']);
+      if (input.version !== 1) throw Error('INVALID_REQUEST');
+      check('document.inspect');
+      view();
+      return { op: 'document.events' as const, ...mirror.since(input.after) };
+    }
     if (op === 'document.inspect') {
       exact(input, ['version', 'op']);
       if (input.version !== 1) throw Error('INVALID_REQUEST');
       check(op);
-      return { ...inspectState().view, op: 'document.inspect' as const };
+      return { ...view(), op: 'document.inspect' as const };
     }
     if (op === 'layer.snapshot') {
       const local = (input as { scope?: unknown }).scope === 'selection';
-      exact(input, ['version', 'op', 'target', ...(local ? ['scope'] : [])]);
+      const composite = local && (input as { source?: unknown }).source === 'composite';
+      exact(input, [
+        'version',
+        'op',
+        'target',
+        ...(local ? ['scope'] : []),
+        ...(composite ? ['source'] : []),
+      ]);
+      if (composite) check('composite.snapshot');
       if (input.version !== 1) throw Error('INVALID_REQUEST');
       check(op);
       const state = inspectState();
       requireTarget(input.target, state.target);
       if (capturing) throw Error('BUSY');
       capturing = true;
-      const result = await capture(state, local).finally(() => {
+      const result = await capture(state, local, composite).finally(() => {
         capturing = false;
       });
       check('layer.snapshot');
       if (!unchanged(state, inspectState())) throw Error('STALE_SNAPSHOT');
       staged = undefined;
+      if (composite) check('composite.snapshot');
       current = result;
       clearTimeout(expiry);
       expiry = setTimeout(() => {
@@ -261,6 +351,7 @@ export function createLocalApi(authority: () => Authority, now = () => performan
       return structuredClone(result.metadata);
     }
     if (
+      op !== 'asset.committed' &&
       op !== 'asset.read' &&
       op !== 'selection.clear' &&
       op !== 'image.stage' &&
@@ -273,7 +364,7 @@ export function createLocalApi(authority: () => Authority, now = () => performan
       'op',
       'target',
       'snapshotId',
-      ...(op === 'asset.read' ? ['assetId'] : []),
+      ...(op === 'asset.read' || op === 'asset.committed' ? ['assetId'] : []),
       ...(op === 'image.stage' ? ['width', 'height', 'rgba'] : []),
       ...(op === 'image.commit'
         ? [
@@ -297,11 +388,27 @@ export function createLocalApi(authority: () => Authority, now = () => performan
       clearTimeout(expiry);
       return { released: true };
     }
+    if (op === 'asset.committed') {
+      check('layer.snapshot');
+      if (!current || current.lease.snapshotId !== snapshotId || now() >= current.lease.expiresAt)
+        throw Error('STALE_SNAPSHOT');
+      requireTarget(input.target, current.state.target);
+      if (current.metadata.source === 'composite') check('composite.snapshot');
+      const live = view();
+      requireTarget(input.target, live.target);
+      if (input.assetId === current.assetId) return current.image.slice();
+      if (input.assetId === current.maskId && current.mask) return current.mask.slice();
+      throw Error('UNKNOWN_ASSET');
+    }
     const validate = (ownWrite = false) => {
       check(op === 'asset.read' ? 'layer.snapshot' : op);
       const active = inspectState(ownWrite);
       const record = current;
       if (!record) throw Error('STALE_SNAPSHOT');
+      if (record.metadata.source === 'composite') {
+        check('composite.snapshot');
+        if (op !== 'asset.read') throw Error('READ_ONLY');
+      }
       requireTarget(input.target, record.state.target);
       if (
         active.t.docId !== record.lease.docId ||
@@ -406,5 +513,17 @@ export function createLocalApi(authority: () => Authority, now = () => performan
       clearTimeout(expiry);
     }
     return { ok, revision: t.expectedRevision + 1 };
-  };
+  }
+  return Object.assign(request, {
+    watch,
+    dispose() {
+      disposed = true;
+      detach?.();
+      detach = undefined;
+      clearTimeout(expiry);
+      current = undefined;
+      staged = undefined;
+      mirror.reset();
+    },
+  });
 }

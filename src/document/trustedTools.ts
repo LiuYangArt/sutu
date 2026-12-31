@@ -1,7 +1,12 @@
 import type { Authority } from '../../packages/contracts/access';
 import type { createLocalApi } from './localApi';
+import { useDocumentStore } from '@/stores/document';
+import { useSelectionStore } from '@/stores/selection';
+import { documentTarget, sameDocument } from './transactions';
+import { onDocumentRetired } from '@/stores/desktopWorkspaceState';
+import { useAppExitStore, isAppExitBlockingInput } from '@/stores/appExit';
 
-// Compiled-in tools only. No manifest-supplied paths, worker or network permissions.
+// Compiled-in code only. This manifest cannot supply a path or an executable.
 const builtin = {
   id: 'builtin.local-png',
   sdkVersion: 1,
@@ -10,35 +15,131 @@ const builtin = {
   load: () => import('./localApi'),
 } as const;
 type Request = ReturnType<typeof createLocalApi>;
-export function trustedToolHost() {
-  let generation = 0;
-  let current: Authority | undefined;
-  let pending: Promise<Request> | undefined;
-  function deactivate() {
-    if (!current) return;
-    current.generation = ++generation;
-    current.granted = [];
-    current.trusted = false;
+type Call = (input: unknown) => ReturnType<Request>;
+let serial = 0;
+export function trustedToolHost(report: (event: string, generation: number) => void = () => {}) {
+  let current: Authority | undefined, pending: Promise<Call> | undefined;
+  let dispose: (() => void) | undefined;
+  let lifetime: AbortController | undefined;
+  let busy = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let detach: (() => void) | undefined;
+  function deactivate(reason = 'REVOKED') {
+    const subject = current;
+    if (!subject) return;
     current = undefined;
     pending = undefined;
+    subject.trusted = false;
+    subject.granted = [];
+    clearTimeout(timer);
+    detach?.();
+    detach = undefined;
+    dispose?.();
+    dispose = undefined;
+    busy = false;
+    const closed = lifetime;
+    lifetime = undefined;
+    closed?.abort(Error(reason));
+    report(reason, subject.generation);
   }
-  function activate(id: string, version: number) {
+  // Limit every host operation, including the local decoder, to its original grant.
+  async function run<T>(work: (signal: AbortSignal) => Promise<T>) {
+    const owner = current,
+      signal = lifetime?.signal;
+    if (!owner || !signal) throw Error('REVOKED');
+    if (busy) throw Error('BUSY');
+    busy = true;
+    let stop!: () => void;
+    const cancelled = new Promise<never>((_, reject) => {
+      stop = () => reject(signal.reason);
+      signal.addEventListener('abort', stop, { once: true });
+    });
+    timer = setTimeout(() => {
+      if (current === owner) deactivate('TIMEOUT');
+    }, 30000);
+    try {
+      const value = await Promise.race([work(signal), cancelled]);
+      signal.throwIfAborted();
+      return value;
+    } finally {
+      signal.removeEventListener('abort', stop);
+      if (current === owner) {
+        clearTimeout(timer);
+        busy = false;
+      }
+    }
+  }
+  function activate(id: string, version: number, composite = false) {
     if (id !== builtin.id || version !== builtin.sdkVersion) throw Error('UNSUPPORTED_TOOL');
-    if (pending) return pending;
+    if (isAppExitBlockingInput()) throw Error('CLOSING');
+    if (pending) {
+      if (current?.capabilities.includes('composite.snapshot') !== composite)
+        throw Error('SCOPE_CONFLICT');
+      return pending;
+    }
+    const origin = documentTarget();
+    const layerId = useDocumentStore.getState().activeLayerId;
+    const selection = useSelectionStore.getState();
+    let captured = false;
     const principal: Authority = {
       pluginId: id,
-      generation: ++generation,
+      generation: ++serial,
       trusted: true,
       declared: builtin.permissions,
-      capabilities: builtin.capabilities,
+      capabilities: composite
+        ? ['document.inspect', 'layer.snapshot', 'composite.snapshot']
+        : builtin.capabilities,
       granted: ['canvas:read'],
     };
     current = principal;
-    pending = builtin
-      .load()
+    lifetime = new AbortController();
+    const retire = onDocumentRetired(() => deactivate('REVOKED'));
+    const exit = useAppExitStore.subscribe((s) => {
+      if (s.phase !== 'idle') deactivate('CLOSING');
+    });
+    detach = () => {
+      retire();
+      exit();
+    };
+    report(composite ? 'allow-composite' : 'allow-read', principal.generation);
+    const guard = () => {
+      if (current !== principal || !sameDocument(origin) || isAppExitBlockingInput())
+        throw Error('REVOKED');
+      return principal;
+    };
+    pending = run(() => builtin.load())
       .then((module) => {
-        if (current !== principal) throw Error('REVOKED');
-        return module.createLocalApi(() => principal);
+        guard();
+        const request = module.createLocalApi(guard);
+        dispose = request.dispose;
+        request.watch();
+        return async (input: unknown) => {
+          guard();
+          if (busy) throw Error('BUSY');
+          const args = input as { op?: unknown; source?: unknown; scope?: unknown };
+          if (args?.op === 'layer.snapshot') {
+            const live = useSelectionStore.getState();
+            if (captured || composite !== (args.source === 'composite')) throw Error('DENIED');
+            if (
+              !live.hasSelection ||
+              !live.bounds ||
+              live.bounds.width * live.bounds.height > 1048576 ||
+              (args.scope !== 'selection' && !live.compactSelectionMask?.isFullCanvasSolid)
+            )
+              throw Error('DENIED');
+            if (
+              live.revision !== selection.revision ||
+              live.selectionMaskBuildId !== selection.selectionMaskBuildId ||
+              layerId !== useDocumentStore.getState().activeLayerId ||
+              origin.expectedRevision !== documentTarget().expectedRevision
+            )
+              throw Error('STALE_SNAPSHOT');
+            captured = true;
+          }
+          const result = await run(() => request(input));
+          guard();
+          return result;
+        };
       })
       .catch((error) => {
         if (current === principal) deactivate();
@@ -47,8 +148,8 @@ export function trustedToolHost() {
     return pending;
   }
   function allowWrite() {
-    if (!current) throw Error('REVOKED');
+    if (!current || !current.capabilities.includes('image.commit')) throw Error('REVOKED');
     current.granted = ['canvas:read', 'canvas:write'];
   }
-  return { activate, allowWrite, deactivate, active: () => !!current };
+  return { activate, allowWrite, deactivate, run, active: () => !!current };
 }

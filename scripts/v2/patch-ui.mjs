@@ -16,6 +16,35 @@ const click = async (id) => (await find('[data-testid=patch-' + id + ']')).click
 export async function exerciseUi(newLayer = false) {
   const depth = () => history.getState().undoStack.length;
   const initial = depth();
+  await click('open');
+  await click('cancel');
+  await wait(80);
+  await click('open');
+  await click('composite');
+  const ref = await find('[data-testid=patch-dialog] canvas');
+  await wait(100);
+  const job = ref.closest('dialog').dataset;
+  if (
+    job.jobPhase !== 'preview' ||
+    !approvalEvents().some(
+      (row) =>
+        row.jobId === job.jobId &&
+        row.generation === Number(job.generation) &&
+        row.event === 'composite-ready'
+    )
+  )
+    throw Error('JOB_AUDIT_MISMATCH');
+  const rgba = [...ref.getContext('2d').getImageData(1, 1, 1, 1).data];
+  if (
+    ref.width !== 64 ||
+    ref.height !== 32 ||
+    rgba.join() !== '20,100,200,255' ||
+    document.querySelector('[data-testid=patch-apply]')
+  )
+    throw Error('BAD_REFERENCE ' + rgba);
+  await click('cancel');
+  await wait(80);
+  if (depth() !== initial) throw Error('REFERENCE_MUTATED');
   const canvas = document.createElement('canvas');
   canvas.width = 64;
   canvas.height = 32;

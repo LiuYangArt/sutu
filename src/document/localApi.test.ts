@@ -212,3 +212,148 @@ it('loads only registered tools and revokes pending loads, old sessions and in-f
   await expect(fresh(inspect)).resolves.toHaveProperty('target');
   tools.deactivate();
 });
+
+it('reads detached committed state during a stroke without new readback or an implicit finish', async () => {
+  const { call, asset, view, query } = await setup();
+  const original = view.layers[0]!.name;
+  view.layers[0]!.name = 'tampered';
+  notePaintStrokeActive(true);
+  useDocumentStore.setState({
+    layers: useDocumentStore.getState().layers.map((l) => ({ ...l, name: 'in flight' })),
+  });
+  const busy = await call(inspect);
+  expect(busy).toMatchObject({ cached: true, writeState: 'stroke', layers: [{ name: original }] });
+  expect(await call({ ...asset, op: 'asset.committed' })).toEqual(new Uint8Array([1, 2]));
+  await expect(call(query)).rejects.toThrow('BUSY');
+  expect(read).toHaveBeenCalledTimes(1);
+  invalidateDocumentDevice();
+  await expect(call(inspect)).rejects.toThrow('BUSY');
+  call.dispose();
+  await expect(call(inspect)).rejects.toThrow('REVOKED');
+});
+it('reports changed layer identities, rejects lagging cursors and resets across documents', async () => {
+  const { call, view } = await setup();
+  if (!('sequence' in view)) throw Error('missing cursor');
+  const events = (after: number) => call({ op: 'document.events', version: 1, after });
+  for (let i = 0; i < 66; i++) {
+    useDocumentStore.setState({
+      layers: useDocumentStore.getState().layers.map((l) => ({ ...l, name: String(i) })),
+    });
+    await call(inspect);
+  }
+  await expect(events(view.sequence)).rejects.toThrow('RESYNC_REQUIRED');
+  expect(await events(view.sequence + 65)).toMatchObject({ events: [{ layerIds: ['a'] }] });
+  bumpDocumentSessionEpoch();
+  await expect(events(view.sequence)).rejects.toThrow('RESYNC_REQUIRED');
+  call.dispose();
+});
+it.each(['timeout', 'exit', 'revoke'] as const)(
+  'cancels a stalled composite job on %s',
+  async (reason) => {
+    const { registerRegionReader } = await import('./patch');
+    const { useAppExitStore } = await import('@/stores/appExit');
+    const detach = registerRegionReader(() => new Promise(() => {}));
+    const tools = trustedToolHost();
+    vi.useFakeTimers();
+    try {
+      const call = await tools.activate('builtin.local-png', 1, true);
+      expect(() => tools.allowWrite()).toThrow('REVOKED');
+      const view = await call(inspect);
+      if (!('target' in view)) throw Error('no target');
+      const input = { op: 'layer.snapshot', version: 1, target: view.target, scope: 'selection' };
+      await expect(call(input)).rejects.toThrow('DENIED');
+      const pending = call({ ...input, source: 'composite' });
+      const outcome = expect(pending).rejects.toThrow(
+        { exit: 'CLOSING', timeout: 'TIMEOUT', revoke: 'REVOKED' }[reason]
+      );
+      await expect(call(inspect)).rejects.toThrow('BUSY');
+      if (reason === 'timeout') await vi.advanceTimersByTimeAsync(30001);
+      else if (reason === 'exit') useAppExitStore.getState().setSaving();
+      else tools.deactivate();
+      await outcome;
+      expect(tools.active()).toBe(false);
+      await expect(call(inspect)).rejects.toThrow('REVOKED');
+    } finally {
+      tools.deactivate();
+      detach();
+      useAppExitStore.getState().reset();
+      vi.useRealTimers();
+    }
+  }
+);
+it('invalidates indexed bounds on the next pixel generation without scanning the canvas', async () => {
+  const { recordNewLayer, layerExtent } = await import('./contentBounds');
+  const { markLayerContentChanged } = await import('@/stores/canvasContentActivity');
+  markLayerContentChanged('a');
+  const image = new ImageData(2, 2);
+  image.data[7] = 255;
+  recordNewLayer('a', { x: 1, y: 1, width: 2, height: 2 }, image);
+  expect(layerExtent('a').contentBounds).toEqual({ x: 2, y: 1, width: 1, height: 1 });
+  markLayerContentChanged('a');
+  expect(layerExtent('a')).toMatchObject({ boundsKnown: false, contentBounds: null });
+});
+it('refreshes the observed revision after commit before the next stroke', async () => {
+  const { prepareWrite, documentTarget } = await import('./transactions');
+  const { call, view } = await setup();
+  call.watch();
+  try {
+    const tx = prepareWrite(
+      {
+        ...documentTarget(),
+        layerId: 'a',
+        selectionGeneration: 0,
+        expectedSelectionRevision: null,
+      },
+      () => true
+    );
+    expect(tx?.commit(() => true)).toBe(true);
+    await Promise.resolve();
+    notePaintStrokeActive(true);
+    expect(await call(inspect)).toMatchObject({
+      cached: true,
+      revision: view.revision + 1,
+      writeState: 'stroke',
+    });
+  } finally {
+    call.dispose();
+  }
+});
+
+it.each(['timeout', 'exit', 'revoke'])(
+  'aborts pending local work on %s without touching the next grant',
+  async (reason) => {
+    const { useAppExitStore } = await import('@/stores/appExit');
+    const report = vi.fn();
+    const tools = trustedToolHost(report);
+    const open = () => tools.activate('builtin.local-png', 1);
+    const old = await open();
+    vi.useFakeTimers();
+    try {
+      let signal!: AbortSignal, finish!: () => void;
+      const job = tools.run((s) => {
+        signal = s;
+        return new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+      });
+      const code = reason === 'timeout' ? 'TIMEOUT' : reason === 'exit' ? 'CLOSING' : 'REVOKED';
+      const rejected = expect(job).rejects.toThrow(code);
+      await expect(old(inspect)).rejects.toThrow('BUSY');
+      if (reason === 'timeout') await vi.advanceTimersByTimeAsync(30000);
+      else if (reason === 'exit') useAppExitStore.getState().setSaving();
+      else tools.deactivate();
+      await rejected;
+      expect(report).toHaveBeenLastCalledWith(code, expect.any(Number));
+      expect(signal.aborted).toBe(true);
+      useAppExitStore.getState().reset();
+      const next = await open();
+      finish();
+      await expect(old(inspect)).rejects.toThrow('REVOKED');
+      await expect(next(inspect)).resolves.toHaveProperty('target');
+    } finally {
+      tools.deactivate();
+      useAppExitStore.getState().reset();
+      vi.useRealTimers();
+    }
+  }
+);

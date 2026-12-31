@@ -23,6 +23,7 @@ function PatchDialog({ close }: { close: () => void }) {
   const { t } = useI18n();
   const dialog = useRef<HTMLDialogElement>(null);
   const [session] = useState(createApproval);
+  const [reference, setReference] = useState<{ result: ImageData; expiresAt: number }>();
   const [file, setFile] = useState<File>();
   const [newLayer, setNewLayer] = useState(false);
   const [fit, setFit] = useState(false);
@@ -50,15 +51,33 @@ function PatchDialog({ close }: { close: () => void }) {
   useEffect(() => {
     if (error || busy) return;
     const timer = setInterval(() => {
-      if (!session.valid() || (preview && performance.now() >= preview.expiresAt)) {
+      if (
+        !session.valid() ||
+        (reference && performance.now() >= reference.expiresAt) ||
+        (preview && performance.now() >= preview.expiresAt)
+      ) {
         session.revoke('expired');
+        setReference(undefined);
         setPreview(undefined);
         setFile(undefined);
         setError('patch.stale');
       }
     }, 250);
     return () => clearInterval(timer);
-  }, [preview, busy, session, error]);
+  }, [reference, preview, busy, session, error]);
+  async function inspectComposite() {
+    if (busy || error) return;
+    setBusy(true);
+    try {
+      const ref = await session.composite();
+      if (!closed.current) setReference(ref);
+    } catch {
+      session.revoke('rejected');
+      if (!closed.current) setError('patch.failure');
+    } finally {
+      if (!closed.current) setBusy(false);
+    }
+  }
   async function proceed() {
     if (!file || busy || error) return;
     setBusy(true);
@@ -90,12 +109,16 @@ function PatchDialog({ close }: { close: () => void }) {
       if (!closed.current) setBusy(false);
     }
   }
+  const job = session.job();
   return createPortal(
     <dialog
       className="patch-dialog mica-panel"
       ref={dialog}
       aria-labelledby="patch-title"
       data-testid="patch-dialog"
+      data-job-id={job.jobId}
+      data-job-phase={job.phase}
+      data-generation={job.generation}
       onCancel={(e) => {
         e.preventDefault();
         cancel();
@@ -109,6 +132,8 @@ function PatchDialog({ close }: { close: () => void }) {
       </p>
       {error ? (
         <p role="alert">{t(error)}</p>
+      ) : reference ? (
+        <Sample pixels={reference.result} label={t('patch.compositeLabel')} />
       ) : preview ? (
         <>
           <div className="patch-compare">
@@ -119,6 +144,14 @@ function PatchDialog({ close }: { close: () => void }) {
         </>
       ) : (
         <>
+          <button
+            type="button"
+            disabled={busy}
+            data-testid="patch-composite"
+            onClick={() => void inspectComposite()}
+          >
+            {t('patch.composite')}
+          </button>
           <p>{t('patch.scope')}</p>
           <input
             type="file"
@@ -152,7 +185,7 @@ function PatchDialog({ close }: { close: () => void }) {
         <button type="button" data-testid="patch-cancel" onClick={cancel}>
           {t(error ? 'patch.close' : 'patch.cancel')}
         </button>
-        {!error && (
+        {!error && !reference && (
           <button
             type="button"
             className="patch-primary"

@@ -98,6 +98,21 @@ export function documentWriteState(owner?: Interaction) {
 export function inputBlocked(owner?: Interaction) {
   return documentWriteState(owner) !== 'idle';
 }
+const committed = new Set<() => void>();
+export function onDocumentCommit(handler: () => void) {
+  committed.add(handler);
+  return () => {
+    committed.delete(handler);
+  };
+}
+function notifyCommitted() {
+  if (!committed.size) return;
+  const target = documentTarget();
+  queueMicrotask(() => {
+    if (!sameDocument(target)) return;
+    for (const listener of committed) listener();
+  });
+}
 // No await between the final check, publishing pixels and publishing history.
 export function prepareWrite(target: WriteTarget, validate: () => boolean, mode?: Interaction) {
   const s = current();
@@ -130,6 +145,7 @@ export function prepareWrite(target: WriteTarget, validate: () => boolean, mode?
         return false;
       s.revision++;
       abort();
+      notifyCommitted();
       return true;
     },
     abort,
@@ -138,6 +154,7 @@ export function prepareWrite(target: WriteTarget, validate: () => boolean, mode?
       if (!publish()) return false;
       s.revision++;
       abort();
+      notifyCommitted();
       return true;
     },
   };
